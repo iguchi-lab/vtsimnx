@@ -17,7 +17,7 @@ AirconSpec = dict[str, dict[str, dict[str, float]] | bool]
 
 @lru_cache(maxsize=1)
 def _catalog() -> tuple[dict[str, CatalogValue], ...]:
-    with files(__package__).joinpath("catalog_2026.csv").open(encoding="utf-8", newline="") as stream:
+    with files(__package__).joinpath("catalog_2026.csv").open(encoding="utf-8") as stream:
         return tuple({
             key: (int(value) if key in _NUMERIC_FIELDS else
                   (float(value) if value else None) if key.startswith(_MODES + ("apf_",)) else value or None)
