@@ -55,6 +55,7 @@ exclude = ["vtsimnx.tests*"]
 
 [tool.setuptools.package-data]
 vtsimnx = ["materials/*.csv"]
+"vtsimnx.models.room_ac" = ["catalog_2026.csv"]
 
 [tool.pytest.ini_options]
 testpaths = ["vtsimnx/tests"]
