@@ -1,5 +1,7 @@
 # 熱交換換気（顕熱・全熱）
 
+住宅用機器の公表仕様と入力への対応は [全熱交換器の仕様調査](erv_catalog.md) を参照。
+
 > **使い方** — 先に [入力JSONの組み立て](ai_input_guide.md)。正本は [builder_json.md](../engine/docs/builder_json.md) §11.0。
 
 エアコンのような室温制御ではありません。外気と還気のあいだで熱（全熱時は湿気も）を回収し、給気の温湿度境界を決めます。`recovery` が `sensible` なら顕熱だけ、`total` なら顕熱と湿気です。
