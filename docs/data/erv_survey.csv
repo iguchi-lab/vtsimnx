@@ -1,0 +1,12 @@
+id,system_id,setting,frequency_hz,listed_airflow_m3h,external_static_pressure_pa,power_w,temperature_efficiency_cooling_pct,temperature_efficiency_heating_pct,enthalpy_efficiency_cooling_pct,enthalpy_efficiency_heating_pct,humidity_efficiency_cooling_pct,humidity_efficiency_heating_pct,evidence_type
+ERV-01,vent_01,high,50,110,0,39,60,60,40,44,,,manufacturer_specification
+ERV-01,vent_01,low,50,65,0,21,73,73,55,60,,,manufacturer_specification
+ERV-02,vent_01,high,50,150,0,35,62,62,42,46,,,manufacturer_specification
+ERV-02,vent_01,low,50,90,0,22,70,70,52,57,,,manufacturer_specification
+ERV-03,vent_02,120_standard,,120,,35,72,82,,,,,manufacturer_manual
+ERV-03,vent_02,120_low,,70,,13.5,74,85,,,,,manufacturer_manual
+ERV-03,vent_02,90_standard,,90,,19.5,73,83,,,,,manufacturer_manual
+ERV-03,vent_02,90_low,,50,,10,76,86,,,,,manufacturer_manual
+ERV-03,vent_02,70_standard,,70,,15.5,74,85,,,,,manufacturer_manual
+ERV-03,vent_02,70_low,,40,,7.5,78,86,,,,,manufacturer_manual
+ERV-04,vent_03,listed,50/60,182,120,90,85,90,74,78,,,manufacturer_specification
