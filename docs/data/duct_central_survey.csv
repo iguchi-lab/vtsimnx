@@ -1,0 +1,10 @@
+id,series_id,evidence_type,indoor_units,outdoor_units,cooling_capacity_min_kw,cooling_capacity_mid_kw,cooling_capacity_rated_kw,cooling_capacity_max_kw,heating_capacity_min_kw,heating_capacity_mid_kw,heating_capacity_rated_kw,heating_capacity_max_kw,cooling_total_power_rated_kw,heating_total_power_rated_kw,cooling_total_power_mid_kw,heating_total_power_mid_kw,cooling_fan_input_rated_w,heating_fan_input_rated_w,cooling_airflow_rated_m3h,heating_airflow_rated_m3h,cooling_airflow_mid_m3h,heating_airflow_mid_m3h,cooling_airflow_design_m3h,heating_airflow_design_m3h,listed_indoor_airflow_low_range_m3h,listed_indoor_airflow_high_range_m3h,listed_indoor_airflow_boost_m3h,listed_external_static_pressure_pa,indoor_fan_motor_output_w_each,indoor_fan_motor_count,needs_more_data
+DC-01,system_01,manufacturer_specification,1,1,1.0,,4.0,5.0,0.9,,4.0,6.5,1.09,0.905,,,,,,,,,,,,,,150,120,3,yes
+DC-02,system_01,manufacturer_specification,1,1,,,5.6,,,,6.7,,1.69,1.75,,,,,,,,,,,,,,,,,yes
+DC-03,system_02,manufacturer_specification,1,1,2.2,3.3,7.1,8.0,2.2,3.7,8.0,10.6,2.22,2.13,0.94,0.93,,,,,,,,,1020–1080,1140–1200,1320,162–172,200,1,yes
+DC-04,system_02,manufacturer_specification,1,1,2.7,5.1,10.0,11.2,2.7,5.1,11.2,15.6,2.74,2.87,1.32,1.2,,,,,,,,,1320–1380,1620–1680,1800,157–176,200,1,yes
+DC-05,system_03,equipment_compatibility_list,1,2,,,,,,,,,,,,,,,,,,,,,,,,,,,yes
+DC-06,system_03,equipment_compatibility_list,1,2,,,,,,,,,,,,,,,,,,,,,,,,,,,yes
+DC-07,system_03,equipment_compatibility_list,1,2,,,,,,,,,,,,,,,,,,,,,,,,,,,yes
+DC-08,system_04,manufacturer_publication,,,,,5.6,,,,6.3,,,,,,,,,,,,,,,,,,,,yes
+DC-09,system_04,manufacturer_publication,,,,,7.1,,,,8.0,,,,,,,,,,,,,,,,,,,,yes

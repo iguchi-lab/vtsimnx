@@ -1,5 +1,7 @@
 # 全館空調（DUCT_CENTRAL）の風量・最低能力
 
+機器の公表仕様と未確認項目は [住宅用ダクト式全館空調機の仕様調査](duct_central_catalog.md) を参照。
+
 > **使い方** — 先に [空調のモデルと制御](aircon_model_and_control.md)。正本は [空調制御原則](../engine/docs/aircon_control_principles.md) と [空調制御手順](../engine/docs/aircon_control_overview.md)。
 
 処理熱に応じて循環風量を変えるモデルです。カタログの `Q.min` では停止も風量床も決まりません。制御用の最低能力は `ac_spec.min_process`、負荷ゼロ時の風量は `vol_zero` です。
