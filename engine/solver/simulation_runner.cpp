@@ -26,6 +26,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace {
@@ -75,17 +76,17 @@ bool acceptedStateConverged(simulation::Context& ctx,
             (!linear.factorized || terms.updateVertices != linear.updateVertices)) return false;
         // Ideal-room-load set nodes carry a moisture residual equal to the
         // ideal AC sink S_ac = -required_moisture_kg_s. Explain it before
-        // accepting the coupled state.
+        // accepting the coupled state. Collect once; a nested vertex scan is N².
+        std::unordered_map<std::string, double> idealRemovalBySetKey;
+        for (auto ac : boost::make_iterator_range(boost::vertices(graph))) {
+            const auto& n = graph[ac];
+            if (!aircon::humidity_control::idealRoomLoadHumidityActive(n)) continue;
+            if (n.set_node.empty() || !std::isfinite(n.required_moisture_kg_s)) continue;
+            idealRemovalBySetKey[n.set_node] += std::max(0.0, n.required_moisture_kg_s);
+        }
         auto idealRemovalAt = [&](Vertex roomV) -> double {
-            double removal = 0.0;
-            for (auto ac : boost::make_iterator_range(boost::vertices(graph))) {
-                const auto& n = graph[ac];
-                if (!aircon::humidity_control::idealRoomLoadHumidityActive(n)) continue;
-                if (n.set_node != graph[roomV].key) continue;
-                if (std::isfinite(n.required_moisture_kg_s))
-                    removal += std::max(0.0, n.required_moisture_kg_s);
-            }
-            return removal;
+            auto it = idealRemovalBySetKey.find(graph[roomV].key);
+            return it == idealRemovalBySetKey.end() ? 0.0 : it->second;
         };
 
         double residualSquared = 0.0;

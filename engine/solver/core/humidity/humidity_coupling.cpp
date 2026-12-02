@@ -456,6 +456,17 @@ void evaluateMoistureBalanceTerms(const Graph& tGraph,
         active.insert(v);
     }
 
+    // 理想空調の除湿対象は節点ごとではなく、先に一度だけ集める。
+    // 内側で全節点を探すと N² になり、等級6（約3000節点）では湿度更新の大半を占めた。
+    std::unordered_set<std::string> idealSetKeys;
+    for (auto ac : boost::make_iterator_range(boost::vertices(tGraph))) {
+        const auto& n = tGraph[ac];
+        if (!aircon::humidity_control::idealRoomLoadHumidityActive(n)) continue;
+        if (!n.set_node.empty()) {
+            idealSetKeys.insert(n.set_node);
+        }
+    }
+
     for (auto v : boost::make_iterator_range(boost::vertices(tGraph))) {
         const size_t i = idxOf(v);
         const double xi = xOf(v);
@@ -509,15 +520,7 @@ void evaluateMoistureBalanceTerms(const Graph& tGraph,
                              + out.materialTransport[i]);
         // Ideal-room-load set nodes keep a nonzero residual that is the AC sink;
         // do not treat it as an unsolved moisture defect.
-        bool idealSetNode = false;
-        for (auto ac : boost::make_iterator_range(boost::vertices(tGraph))) {
-            const auto& n = tGraph[ac];
-            if (!aircon::humidity_control::idealRoomLoadHumidityActive(n)) continue;
-            if (n.set_node == tGraph[v].key) {
-                idealSetNode = true;
-                break;
-            }
-        }
+        const bool idealSetNode = idealSetKeys.count(tGraph[v].key) != 0;
         // 方程式を解いた calc_x ノードのみ residual を検算する
         if (active.count(v) != 0 && !idealSetNode) {
             out.maxAbsResidual = std::max(out.maxAbsResidual, std::abs(out.residual[i]));
