@@ -53,7 +53,7 @@ struct TopologyCache {
     using RowIndexMap = thermal_linear_utils::RowIndexMap;
     std::vector<RowIndexMap> rowIndexMaps;
 
-    // --- b(右辺)だけ更新するための前計算（係数状態が変わった時だけ作り直す） ---
+    // --- b(右辺)だけ更新するための前計算（行列再利用時だけ作り直す） ---
     struct KnownTerm {
         Vertex v = std::numeric_limits<Vertex>::max(); // known vertex (non-calc_t)
         double coeff = 0.0;                            // b -= coeff * T_known
@@ -253,6 +253,7 @@ void rebuildTopologyCache(ThermalNetwork& network, const Graph& graph, size_t cu
 
 std::uint64_t computeCoeffSignature(const Graph& graph, const TopologyCache& topo);
 CoeffSignatureBreakdown computeCoeffSignatureBreakdown(const Graph& graph, const TopologyCache& topo);
+void fillFixedRowAirconVertex(const Graph& graph, TopologyCache& topo);
 void rebuildRhsPrecomputeForCoeffSig(const Graph& graph, TopologyCache& topo, std::uint64_t coeffSig);
 void buildRhsOnlyAbsoluteFast(const Graph& graph, const TopologyCache& topo, std::vector<double>& bOut);
 
