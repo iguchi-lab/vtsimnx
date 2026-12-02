@@ -576,6 +576,49 @@ void testMoistureTransferTypePhaseChangeOnly() {
     (void)logs;
 }
 
+void testIdealSetNodeExcludedFromMaxAbsResidual() {
+    auto ROOM = makeAir("ROOM", false, 24.0, 50.0, 0.012);
+    ROOM.calc_x = true;
+    auto OTHER = makeAir("OTHER", false, 24.0, 50.0, 0.010);
+    OTHER.calc_x = true;
+    auto AC = makeAir("AC", false, 14.0, 0.0, 0.008);
+    AC.type = "aircon";
+    AC.calc_x = false;
+    AC.on = true;
+    AC.current_mode = "COOLING";
+    AC.control_mode = "ideal_room_load";
+    AC.set_node = "ROOM";
+    AC.current_pre_temp = 24.0;
+    AC.current_pre_rh = 50.0;
+
+    ThermalNetwork thermal;
+    thermal.addNode(ROOM);
+    thermal.addNode(OTHER);
+    thermal.addNode(AC);
+    VentilationNetwork vent;
+    vent.addNode(ROOM);
+    vent.addNode(OTHER);
+    vent.addNode(AC);
+
+    HumidityNetwork humidity;
+    HumidityNetworkTerms terms;
+    humidity.buildTerms(static_cast<const ThermalNetwork&>(thermal).nodeStateView(), vent, terms);
+    Graph& g = thermal.getGraph();
+    const auto vRoom = thermal.getKeyToVertex().at("ROOM");
+    terms.genByVertex[vRoom] = 0.001; // 空調シンクとして残る残差
+
+    std::vector<double> xN(boost::num_vertices(g), 0.0);
+    for (auto v : boost::make_iterator_range(boost::vertices(g))) {
+        xN[static_cast<size_t>(v)] = g[v].current_x;
+    }
+    MoistureBalanceTerms bal;
+    core::humidity::evaluateMoistureBalanceTerms(g, terms, xN, 60.0, bal);
+    const size_t iRoom = static_cast<size_t>(vRoom);
+    expectTrue(std::abs(bal.residual[iRoom]) > 1e-6, "set-node residual is the AC sink");
+    expectTrue(bal.maxAbsResidual + 1e-12 < std::abs(bal.residual[iRoom]),
+               "ideal set-node residual is not an unsolved moisture defect");
+}
+
 void testCoupledOutdoorHumidInflow() {
     // 熱⇔湿度の簡易連成: 同T湿潤外気の流入で室 x・エンタルピーが上昇する
     ThermalSolverLinearDirect::resetDirectTSolverContext();
@@ -880,6 +923,7 @@ int main() {
         testFlagOffRegression();
         testFurnitureCapacityDoesNotInflateVaporStorage();
         testMoistureTransferTypePhaseChangeOnly();
+        testIdealSetNodeExcludedFromMaxAbsResidual();
         testCoupledOutdoorHumidInflow();
         testCoolingSupplyHumiditySameTimestepPropagation();
         testApplySupplyHumidityChangeDetectionIgnoresRemovalOnly();
