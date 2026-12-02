@@ -90,13 +90,27 @@ std::uint64_t computeCoeffSignature(const Graph& graph, const TopologyCache& top
     return computeCoeffSignatureBreakdown(graph, topo).combined();
 }
 
+void fillFixedRowAirconVertex(const Graph& graph, TopologyCache& topo) {
+    const size_t n = topo.parameterIndexToVertex.size();
+    topo.fixedRowAirconVertex.assign(n, std::numeric_limits<Vertex>::max());
+    for (size_t i = 0; i < n; ++i) {
+        const Vertex rowV = topo.parameterIndexToVertex[i];
+        for (auto v_ac : topo.airconBySetVertex[static_cast<size_t>(rowV)]) {
+            if (graph[v_ac].getTypeCode() == VertexProperties::TypeCode::Aircon && graph[v_ac].on) {
+                topo.fixedRowAirconVertex[i] = v_ac;
+                break;
+            }
+        }
+    }
+}
+
 void rebuildRhsPrecomputeForCoeffSig(const Graph& graph, TopologyCache& topo, std::uint64_t coeffSig) {
     const size_t n = topo.parameterIndexToVertex.size();
     topo.knownTermsByRow.assign(n, {});
     topo.heatGenByRow.assign(n, {});
     topo.responseHistByRow.assign(n, {});
     topo.moistConstRhsByRow.assign(n, {});
-    topo.fixedRowAirconVertex.assign(n, std::numeric_limits<Vertex>::max());
+    fillFixedRowAirconVertex(graph, topo);
 
     auto addKnown = [&](size_t row, Vertex v, double coeff) {
         if (std::abs(coeff) < 1e-15) return;
@@ -118,13 +132,6 @@ void rebuildRhsPrecomputeForCoeffSig(const Graph& graph, TopologyCache& topo, st
     for (size_t i = 0; i < n; ++i) {
         Vertex rowV = topo.parameterIndexToVertex[i];
 
-        // 固定温度行（set_node の aircon が ON）
-        for (auto v_ac : topo.airconBySetVertex[static_cast<size_t>(rowV)]) {
-            if (graph[v_ac].getTypeCode() == VertexProperties::TypeCode::Aircon && graph[v_ac].on) {
-                topo.fixedRowAirconVertex[i] = v_ac;
-                break;
-            }
-        }
         if (topo.fixedRowAirconVertex[i] != std::numeric_limits<Vertex>::max()) {
             continue;
         }

@@ -113,6 +113,8 @@ int main() {
     expectEqU64(s1.calls, s0.calls + 1, "DirectT: calls increments");
     expectEqU64(s1.fullBuild, s0.fullBuild + 1, "DirectT: first call uses fullBuild");
     expectEqU64(s1.solveFull, s0.solveFull + 1, "DirectT: first call uses solveFull");
+    expectEqU64(s1.rhsPrecomputeRebuild, s0.rhsPrecomputeRebuild,
+                "DirectT: fullBuild does not prepare rhs-only terms");
 
     try {
         ThermalSolverLinearDirect::solveTemperaturesLinearDirect(net, constants, log);
@@ -125,6 +127,8 @@ int main() {
     expectEqU64(s2.calls, s1.calls + 1, "DirectT: calls increments (2)");
     expectEqU64(s2.rhsOnlyBuild, s1.rhsOnlyBuild + 1, "DirectT: second call uses rhsOnlyBuild (cached)");
     expectEqU64(s2.solveCached, s1.solveCached + 1, "DirectT: second call uses solveCached (cached)");
+    expectEqU64(s2.rhsPrecomputeRebuild, s1.rhsPrecomputeRebuild + 1,
+                "DirectT: rhs-only path prepares rhs terms once");
 
     // ------------------------------------------------------------
     // coeffSig を変える（aircon on/off）→ fullBuild に戻る
@@ -142,6 +146,8 @@ int main() {
     expectEqU64(s3.calls, s2.calls + 1, "DirectT: calls increments (3)");
     expectEqU64(s3.fullBuild, s2.fullBuild + 1, "DirectT: aircon toggle -> fullBuild");
     expectEqU64(s3.solveFull, s2.solveFull + 1, "DirectT: aircon toggle -> solveFull");
+    expectEqU64(s3.rhsPrecomputeRebuild, s2.rhsPrecomputeRebuild,
+                "DirectT: coeff change skips unused rhs precompute");
 
     // もう一回（状態不変: aircon off）→ rhsOnlyBuild に戻る
     try {
@@ -155,6 +161,8 @@ int main() {
     expectEqU64(s4.calls, s3.calls + 1, "DirectT: calls increments (4)");
     expectEqU64(s4.rhsOnlyBuild, s3.rhsOnlyBuild + 1, "DirectT: fourth call uses rhsOnlyBuild (cached)");
     expectEqU64(s4.solveCached, s3.solveCached + 1, "DirectT: fourth call uses solveCached (cached)");
+    expectEqU64(s4.rhsPrecomputeRebuild, s3.rhsPrecomputeRebuild + 1,
+                "DirectT: reused factorization rebuilds rhs terms");
 
     // ------------------------------------------------------------
     // coeffSig を変える（advection flow_rate を閾値以上に変化）→ fullBuild に戻る
@@ -175,6 +183,8 @@ int main() {
     expectEqU64(s5.calls, s4.calls + 1, "DirectT: calls increments (5)");
     expectEqU64(s5.fullBuild, s4.fullBuild + 1, "DirectT: flow change -> fullBuild");
     expectEqU64(s5.solveFull, s4.solveFull + 1, "DirectT: flow change -> solveFull");
+    expectEqU64(s5.rhsPrecomputeRebuild, s4.rhsPrecomputeRebuild,
+                "DirectT: flow change skips unused rhs precompute");
 
     // A stopped zero-volume mixing node has no energy equation. Its gauge
     // must survive RHS-only reuse, but must never hide an applied heat source.

@@ -16,6 +16,7 @@ struct DirectTSolverContext;
 struct DirectTCacheStats {
     std::uint64_t calls = 0;
     std::uint64_t coeffSigChanged = 0;
+    std::uint64_t rhsPrecomputeRebuild = 0;
     std::uint64_t rhsOnlyBuild = 0;
     std::uint64_t fullBuild = 0;
     std::uint64_t solveCached = 0;

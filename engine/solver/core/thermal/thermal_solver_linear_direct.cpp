@@ -36,6 +36,7 @@ DirectTCacheStats getDirectTCacheStats(detail::DirectTSolverContext& ctx) {
     DirectTCacheStats s;
     s.calls = stats.calls;
     s.coeffSigChanged = stats.coeffSigChanged;
+    s.rhsPrecomputeRebuild = stats.rhsPrecomputeRebuild;
     s.rhsOnlyBuild = stats.rhsOnlyBuild;
     s.fullBuild = stats.fullBuild;
     s.solveCached = stats.solveCached;
@@ -147,14 +148,6 @@ void solveTemperaturesLinearDirect(ThermalNetwork& network,
     }
     ctx.lastCoeffSig = coeffSig;
     ctx.lastCoeffSigBreakdown = coeffSigBreakdown;
-    if (ctx.topology.rhsCoeffSig != coeffSig ||
-        ctx.topology.fixedRowAirconVertex.size() != n ||
-        ctx.topology.knownTermsByRow.size() != n ||
-        ctx.topology.responseHistByRow.size() != n ||
-        ctx.topology.moistConstRhsByRow.size() != n) {
-        ++ctx.stats.rhsPrecomputeRebuild;
-        detail::rebuildRhsPrecomputeForCoeffSig(graph, ctx.topology, coeffSig);
-    }
 
     bool canReuseFactorization = true;
     if (!ctx.sparseLu.analyzed) { canReuseFactorization = false; ++ctx.stats.reuseMissNotAnalyzed; }
@@ -165,10 +158,22 @@ void solveTemperaturesLinearDirect(ThermalNetwork& network,
     if (ctx.sparseLu.n != static_cast<int>(n)) { canReuseFactorization = false; ++ctx.stats.reuseMissSizeMismatch; }
     if (ctx.sparseLu.coeffSig != coeffSig) { canReuseFactorization = false; ++ctx.stats.reuseMissCoeffSigMismatch; }
 
+    // 右辺前計算は行列再利用時だけ使う。湿りエンタルピー連成では係数が毎反復変わり、
+    // 先に組むと fullBuild と二重になる。固定温度行だけは検算用に常に同期する。
     if (canReuseFactorization) {
+        if (ctx.topology.rhsCoeffSig != coeffSig ||
+            ctx.topology.fixedRowAirconVertex.size() != n ||
+            ctx.topology.knownTermsByRow.size() != n ||
+            ctx.topology.responseHistByRow.size() != n ||
+            ctx.topology.moistConstRhsByRow.size() != n) {
+            ++ctx.stats.rhsPrecomputeRebuild;
+            detail::rebuildRhsPrecomputeForCoeffSig(graph, ctx.topology, coeffSig);
+        }
         ++ctx.stats.rhsOnlyBuild;
         detail::buildRhsOnlyAbsoluteFast(graph, ctx.topology, ctx.system.b);
     } else {
+        detail::fillFixedRowAirconVertex(graph, ctx.topology);
+        ctx.topology.rhsCoeffSig = 0;
         ++ctx.stats.fullBuild;
         detail::buildLinearSystemAbsoluteFast(graph, ctx.topology, ctx.system);
     }
