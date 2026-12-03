@@ -1,5 +1,6 @@
 #pragma once
 
+#include "aircon/heating_fan_speed_search.h"
 #include "aircon/aircon_onoff.h"
 #include "aircon/aircon_operation_mode.h"
 #include "network/ventilation_network.h"
@@ -38,7 +39,9 @@ bool updateDuctCentralFanAffinity(VentilationNetwork& ventNetwork,
                                   double ratioTol,
                                   bool* fanPresent = nullptr,
                                   bool increaseOnly = false,
-                                  bool dampUpdate = false);
+                                  bool dampUpdate = false,
+                                  HeatingFanSpeedSearch* search = nullptr,
+                                  double heatForFlowW = 0.0);
 
 // 冷暖房の設定温度拘束を小風量で解くと、内側連成が風量補正前に発散しうる。
 // 候補の必要負荷に応じてファン速度または fixed_flow を増やす。
@@ -47,7 +50,7 @@ bool updateDuctCentralFanAffinity(VentilationNetwork& ventNetwork,
 bool increaseAirflowForCoupledSolve(VentilationNetwork& ventNetwork,
                                        const Graph& thermalGraph,
                                        std::ostream& logs,
-                                       bool logEnabled);
+                                       bool logEnabled, const HeatingFanSpeedSearch* search = nullptr);
 
 // 風量比に使う基準熱量。計測コイル熱は室温が自由なときだけ。
 struct FlowHeatBasis {

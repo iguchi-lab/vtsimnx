@@ -1,6 +1,7 @@
 #pragma once
 
 #include "vtsim_solver.h"
+#include "aircon/heating_fan_speed_search.h"
 #include "aircon/aircon_onoff.h"
 #include "aircon/aircon_operation_mode.h"
 #include "aircon/aircon_capacity.h"
@@ -313,7 +314,8 @@ public:
                                           std::ostream& logs,
                                           bool* supplyHumidityChanged = nullptr,
                                           double humidityAbsTol = 1e-9,
-                                          std::vector<AirconStateProposal>* outProposals = nullptr) const;
+                                          std::vector<AirconStateProposal>* outProposals = nullptr,
+                                          aircon::airflow::HeatingFanSpeedSearch* search = nullptr) const;
 
     // 潜熱処理量を熱方程式の heat_source へ反映する（冷房時のみ有効）。
     // relaxation=1.0 で全量反映。<1.0 で緩和反映。

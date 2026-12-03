@@ -221,7 +221,9 @@ void runSimulation(VentilationNetwork& ventNetwork,
         std::fill(heatSources.humidityLatent.begin(), heatSources.humidityLatent.end(), 0.0);
     }
 
+    aircon::airflow::HeatingFanSpeedSearch heatingFanSearch;
     auto innerCtx = simulation::makeInnerCouplingContext(ctx);
+    if (ctx.aircon.getAirconKeys().size() == 1) innerCtx.fanSearch = &heatingFanSearch;
 
     const std::uint64_t airconSigBefore = airconStateSignature(ctx.thermal);
     const bool forceMinTwo = ctx.aircon.shouldForceMinTwoCouplingIters(airconSigBefore);
@@ -237,6 +239,7 @@ void runSimulation(VentilationNetwork& ventNetwork,
     bool outerLoopConverged = false;
     bool stateAcceptanceRejected = false;
     for (std::size_t iteration = 0; controlIterations < maxOuter; ++iteration) {
+        heatingFanSearch.beginIteration();
         stateAcceptanceRejected = false;
         if (metrics) metrics->outerIterations = iteration + 1;
         // 外側反復開始時: 空調顕熱をクリア（scheduled / latent は維持）
@@ -278,6 +281,7 @@ void runSimulation(VentilationNetwork& ventNetwork,
             const std::string airconMeta =
                 simulation::appendLoopMeta(ctx.meta, loopIndex1Based);
             auto airconCtx = simulation::makeAirconIterationContext(ctx, airconMeta);
+            airconCtx.fanSearch = innerCtx.fanSearch;
             const auto airconAction =
                 runAirconIteration(airconCtx, step.flowRates, totalIterations);
 

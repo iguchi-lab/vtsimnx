@@ -80,7 +80,7 @@ AirconIterationAction runAirconIteration(AirconIterationContext& ctx,
         const auto t0 = std::chrono::steady_clock::now();
         ductFlowAdjusted = ctx.aircon.checkAndAdjustDuctCentralAirflow(
             ctx.thermal, ctx.ventilation, flowRates, ctx.logs, &supplyHumidityChanged,
-            humidityAbsTol, &proposals);
+            humidityAbsTol, &proposals, ctx.fanSearch);
         if (metrics) {
             metrics->airconMs +=
                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0)
