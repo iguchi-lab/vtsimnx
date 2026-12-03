@@ -245,7 +245,7 @@ void runInnerCoupling(InnerCouplingContext& ctx,
         // 能力探索中は対象外。減速などの最終制御は内側収束後に行う。
         if (ctx.constants.temperatureCalc &&
             aircon::airflow::increaseAirflowForCoupledSolve(
-                ctx.ventilation, ctx.thermal.getGraph(), ctx.logs, logEnabled)) {
+                ctx.ventilation, ctx.thermal.getGraph(), ctx.logs, logEnabled, ctx.fanSearch)) {
             detail::restoreTemperaturesByVertex(
                 ctx.thermal.getGraph(), ctx.ventilation, snap.temperature);
             detail::invalidateAirconRequiredHeat(ctx.thermal.getGraph());

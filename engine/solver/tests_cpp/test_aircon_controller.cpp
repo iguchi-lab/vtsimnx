@@ -425,6 +425,37 @@ void testSettledFanTrialAdvancesToDehumidification() {
 } // namespace
 
 int main() {
+    {
+        aircon::airflow::HeatingFanSpeedSearch search;
+        auto sample = [&](double speed, double request, double heat, bool minimum = false) {
+            search.beginIteration();
+            return search.nextSpeed(speed, request, heat, minimum);
+        };
+        // A slow but progressing solve must keep using the ordinary update.
+        for (int i = 0; i < 42; ++i) {
+            expectTrue(!sample(0.4 - i * 0.001, 0.2, 900.0 - i),
+                       "moving fan command should not activate the speed search");
+        }
+        // Three repeats of a three-point orbit, followed by a sign change.
+        for (int i = 0; i < 8; ++i) {
+            expectTrue(!sample(0.12 + 0.001 * (i % 3), 0.11, 900.0 + i % 3),
+                       "incomplete three-cycle should keep ordinary control");
+        }
+        auto proposal = sample(0.122, 0.11, 902.0);
+        expectTrue(proposal && *proposal == 0.11, "cycle should try the load command");
+        expectTrue(search.holdsSpeed(false), "hold the fan during inner coupling");
+        proposal = sample(0.11, 0.13, 950.0);
+        expectTrue(proposal && std::abs(*proposal - 0.116) < 1e-12,
+                   "opposite residuals should bisect the speed bracket");
+        proposal = sample(0.116, 0.1164, 925.0);
+        expectTrue(proposal && *proposal == 0.116, "accept a small speed residual");
+        expectTrue(!sample(0.116, 0.13, 920.0, true), "minimum-process change resets search");
+        sample(0.116, 0.13, 920.0, true);
+        expectTrue(sample(0.116, 0.13, 920.0, true).has_value(), "fixed orbit detected");
+        search.beginIteration(); // ordinary airflow stage skipped (e.g. capacity adjustment)
+        search.beginIteration();
+        expectTrue(!search.holdsSpeed(true), "skipped airflow stage invalidates bracket");
+    }
     testMixedDischargeSaturationAcceptance();
     testAirflowRestoresControlRegime();
     testSettledFanTrialAdvancesToDehumidification();

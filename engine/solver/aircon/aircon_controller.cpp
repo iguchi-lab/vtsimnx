@@ -1110,7 +1110,8 @@ bool AirconController::checkAndAdjustDuctCentralAirflow(ThermalNetwork& thermalN
                                                         std::ostream& logs,
                                                         bool* supplyHumidityChanged,
                                                         double humidityAbsTol,
-                                                        std::vector<AirconStateProposal>* outProposals) const {
+                                                        std::vector<AirconStateProposal>* outProposals,
+                                                        aircon::airflow::HeatingFanSpeedSearch* search) const {
     bool adjustmentMade = false;
     constexpr double kMinFlowTol = 1e-6;        // [m3/s]
     constexpr double kRelativeFlowTol = 1e-3;   // [-]
@@ -1204,10 +1205,14 @@ bool AirconController::checkAndAdjustDuctCentralAirflow(ThermalNetwork& thermalN
         // 達成風量が目標と 1e-3 m3/s 以内なら速度比も触らない（0.05→0.05 の再計算防止）。
         bool fanPresent = false;
         bool edgeUpdated = false;
-        if (std::abs(currentFlow - targetFlow) > kAbsFlowMatch) {
+        auto* heatingSearch = nodeProps.current_mode == "HEATING" &&
+            nodeProps.aircon_control_state != AirconControlState::CapacityLimited ? search : nullptr;
+        if (std::abs(currentFlow - targetFlow) > kAbsFlowMatch ||
+            (heatingSearch && heatingSearch->holdsSpeed(nodeProps.aircon_min_process_hold))) {
             edgeUpdated = aircon::airflow::updateDuctCentralFanAffinity(
                 ventNetwork, nodeProps, context.operationMode, nodeProps.key, targetFlow,
-                kRelativeFlowTol, &fanPresent, /*increaseOnly=*/false, /*dampUpdate=*/true);
+                kRelativeFlowTol, &fanPresent, /*increaseOnly=*/false, /*dampUpdate=*/true,
+                heatingSearch, heatForFlowW);
             if (!fanPresent && !nodeProps.in_node.empty()) {
                 edgeUpdated = aircon::airflow::updateDuctCentralCircuitFixedFlows(
                     ventNetwork, nodeProps.in_node, nodeProps.key, targetFlow, flowTol);

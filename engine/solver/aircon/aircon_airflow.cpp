@@ -179,7 +179,8 @@ bool updateDuctCentralFanAffinity(VentilationNetwork& ventNetwork,
                                   double ratioTol,
                                   bool* fanPresent,
                                   bool increaseOnly,
-                                  bool dampUpdate) {
+                                  bool dampUpdate, HeatingFanSpeedSearch* search,
+                                  double heatForFlowW) {
     if (fanPresent) *fanPresent = false;
     if (airconNode.empty()) return false;
 
@@ -206,6 +207,15 @@ bool updateDuctCentralFanAffinity(VentilationNetwork& ventNetwork,
     for (auto e : fans) {
         auto& edge = graph[e];
         ensureFanRatedCurve(edge);
+        if (search && fans.size() == 1 && vDsgn && edge.q_max_rated > 0.0) {
+            const double speed = edge.q_max / edge.q_max_rated;
+            const auto next = search->nextSpeed(speed, lambda, heatForFlowW, nodeProps.aircon_min_process_hold);
+            if (next) {
+                if (*next == speed) return false;
+                applyFanAffinity(edge, *next);
+                return true;
+            }
+        }
         EdgeProperties desired = edge;
         applyFanAffinity(desired, lambda);
         const double qScale = std::max({edge.q_max_rated, edge.q_max, desired.q_max, 1e-6});
@@ -230,7 +240,7 @@ bool updateDuctCentralFanAffinity(VentilationNetwork& ventNetwork,
 bool increaseAirflowForCoupledSolve(VentilationNetwork& ventNetwork,
                                        const Graph& thermalGraph,
                                        std::ostream& logs,
-                                       bool logEnabled) {
+                                       bool logEnabled, const HeatingFanSpeedSearch* search) {
     bool updated = false;
     for (auto v : boost::make_iterator_range(boost::vertices(thermalGraph))) {
         const auto& node = thermalGraph[v];
@@ -239,6 +249,9 @@ bool increaseAirflowForCoupledSolve(VentilationNetwork& ventNetwork,
             node.set_node.empty() ||
             node.aircon_control_state == AirconControlState::CapacityLimited ||
             !std::isfinite(node.required_heat_w) || node.required_heat_w == 0.0) {
+            continue;
+        }
+        if (search && node.current_mode == "HEATING" && search->holdsSpeed(node.aircon_min_process_hold)) {
             continue;
         }
         const OperationMode mode = node.current_mode == "AUTO"

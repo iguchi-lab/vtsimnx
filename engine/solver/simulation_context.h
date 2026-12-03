@@ -1,5 +1,6 @@
 #pragma once
 
+#include "aircon/heating_fan_speed_search.h"
 #include "simulation_metrics.h"
 #include "vtsim_solver.h"
 #include "vtsimnx_solver_timing.h"
@@ -39,6 +40,7 @@ struct InnerCouplingContext {
     TimingList& timings;
     std::string_view meta;
     TimestepSolveMetrics* metrics = nullptr;
+    aircon::airflow::HeatingFanSpeedSearch* fanSearch = nullptr;
 };
 
 struct AirconIterationContext {
@@ -50,6 +52,7 @@ struct AirconIterationContext {
     TimingList& timings;
     std::string_view meta;
     TimestepSolveMetrics* metrics = nullptr;
+    aircon::airflow::HeatingFanSpeedSearch* fanSearch = nullptr;
 };
 
 inline int toLogIndex1Based(std::size_t zeroBased) noexcept {
