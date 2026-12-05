@@ -1,8 +1,11 @@
 #include <cmath>
+#include <functional>
 #include <iostream>
+#include <map>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <streambuf>
 #include <vector>
 
 #include <boost/range/iterator_range.hpp>
@@ -429,6 +432,165 @@ void testDirectTContextsIndependentAcrossNetworks() {
     expectTrue(statsB2.calls == 1, "netB unchanged");
 }
 
+void testNumericalStopDoesNotDecideFinalAcceptance() {
+    std::ostringstream logs;
+    auto c = baseConstants();
+    c.logVerbosity = 1;
+    const auto ext = makeVentNode("EXT", false, 10.0);
+    const auto room = makeVentNode("ROOM", true, 4.9);
+    VentilationNetwork net;
+    net.buildFromData({ext, room}, {makeFixedFlow("EXT->ROOM", "EXT", "ROOM", 0.1)},
+                      c, logs);
+    const auto rejected = net.solvePressureDetailed(c, logs);
+    expectTrue(logs.str().find("ceres_term=CONVERGENCE") != std::string::npos,
+               "stationary but unbalanced candidate terminates numerically");
+    expectTrue(!rejected.accepted && !net.getLastPressureConverged(),
+               "numerically converged candidate is rejected by flow balance");
+    expectNear(rejected.balances.at("ROOM"), 0.1, 1e-12,
+               "rejected result retains the evaluated candidate residual");
+
+    logs.str("");
+    logs.clear();
+    c.maxInnerIterations = 0;
+    c.ventilationTolerance = 1e-6;
+    auto inlet = makeOpening("EXT->ROOM", "EXT", "ROOM");
+    auto outlet = makeOpening("ROOM->LOW", "ROOM", "LOW");
+    for (auto* edge : {&inlet, &outlet}) {
+        edge->type = "gap";
+        edge->a = 1e-6;
+        edge->n = 1.81;
+    }
+    net.buildFromData({ext, room, makeVentNode("LOW", false, 0.0)}, {inlet, outlet}, c, logs);
+    const auto accepted = net.solvePressureDetailed(c, logs);
+    expectTrue(logs.str().find("ceres_term=OTHER") != std::string::npos,
+               "zero numerical iterations need not report convergence");
+    expectTrue(accepted.accepted && accepted.method == "primary" && net.getLastPressureConverged(),
+               "physically balanced final candidate is independently accepted");
+    expectTrue(std::abs(accepted.balances.at("ROOM")) <= c.ventilationTolerance,
+               "accepted result contains the checked balance");
+    expectNear(accepted.flows.at({"EXT", "ROOM"}) - accepted.flows.at({"ROOM", "LOW"}),
+               accepted.balances.at("ROOM"), 1e-15, "accepted flows match the checked balance");
+}
+
+struct FallbackTestAbort {};
+
+class FallbackLogObserver : public std::streambuf {
+public:
+    explicit FallbackLogObserver(std::function<void(const std::string&)> onLine)
+        : onLine_(std::move(onLine)) {}
+
+protected:
+    int_type overflow(int_type ch) override {
+        if (traits_type::eq_int_type(ch, traits_type::eof())) return traits_type::not_eof(ch);
+        const char c = traits_type::to_char_type(ch);
+        if (c == '\n') {
+            onLine_(line_);
+            line_.clear();
+        } else {
+            line_.push_back(c);
+        }
+        return ch;
+    }
+
+private:
+    std::function<void(const std::string&)> onLine_;
+    std::string line_;
+};
+
+void testSupernodeRestoresEdgesAtEachStage() {
+    struct Checkpoint {
+        const char* label;
+        bool frozen;
+    };
+    const Checkpoint checkpoints[] = {
+        {"[A] スーパーノード代表圧フェーズ開始", false},
+        {"[A] 固定流量化ブランチ=", true},
+        {"[B] 固定流量下でフルノード再解フェーズ開始", true},
+        {"Stage B Ceres/仮物理未達", true},
+        {"restored mass_maxAbs=", false},
+        {"通常ソルバーを再実行します", false},
+    };
+    const auto checkpointCount = static_cast<int>(sizeof(checkpoints) / sizeof(checkpoints[0]));
+    for (int abortAt = -1; abortAt < checkpointCount; ++abortAt) {
+        VentilationNetwork net;
+        auto& graph = net.getGraph();
+        std::map<std::string, EdgeProperties> original;
+        auto checkEdges = [&](bool frozen) {
+            std::size_t changed = 0;
+            for (auto e : boost::make_iterator_range(boost::edges(graph))) {
+                const auto& branch = graph[e];
+                const auto& old = original.at(branch.unique_id);
+                expectTrue(branch.current_enabled == old.current_enabled,
+                           branch.unique_id + ": enable state preserved");
+                if (frozen && branch.type == "fixed_flow" && old.type != "fixed_flow") {
+                    ++changed;
+                    if (!old.current_enabled) {
+                        expectNear(branch.current_vol, 0.0, 0.0, "disabled frozen branch has zero flow");
+                    }
+                } else {
+                    expectTrue(branch.type == old.type, branch.unique_id + ": branch type restored");
+                    expectNear(branch.current_vol, old.current_vol, 0.0,
+                               branch.unique_id + ": original fixed volume restored");
+                }
+            }
+            if (frozen) expectTrue(changed > 0, "temporary fixed branches really exist");
+        };
+        std::vector<bool> observed(checkpointCount, false);
+        FallbackLogObserver observer([&](const std::string& line) {
+            for (int i = 0; i < checkpointCount; ++i) {
+                if (line.find(checkpoints[i].label) == std::string::npos) continue;
+                checkEdges(checkpoints[i].frozen);
+                observed[i] = true;
+                if (i == abortAt) throw FallbackTestAbort{};
+            }
+        });
+        std::ostream logs(&observer);
+        logs.exceptions(std::ios::badbit);
+        auto c = baseConstants();
+        c.logVerbosity = 1;
+        c.ventilationTolerance = 1e-9;
+        auto gap = [&](const std::string& key, const std::string& a, const std::string& b,
+                       double conductance) {
+            auto edge = makeOpening(key, a, b);
+            edge.type = "gap";
+            edge.a = conductance;
+            edge.n = 1.0;
+            edge.current_vol = 0.015; // Inactive for a gap, but must survive freezing.
+            return edge;
+        };
+        // At about 100 Pa, balancing the prescribed A->B flow would need a
+        // pressure difference across the strong gap smaller than a double ULP.
+        // The grouped problem can balance; the restored full problem cannot.
+        auto disabled = gap("disabled", "A", "C", 0.02);
+        disabled.current_enabled = false;
+        net.buildFromData({makeVentNode("EXT", false, 100.0),
+                           makeVentNode("A", true, 100.0),
+                           makeVentNode("B", true, 100.0),
+                           makeVentNode("C", true, 100.0)},
+                          {gap("strong", "A", "B", 1e16), gap("weak", "B", "C", 0.01),
+                           gap("to-exterior", "C", "EXT", 0.01),
+                           gap("boundary", "A", "EXT", 0.01), disabled,
+                           makeFixedFlow("prescribed", "A", "B", 0.125)}, c, logs);
+        for (auto e : boost::make_iterator_range(boost::edges(graph))) {
+            original.emplace(graph[e].unique_id, graph[e]);
+        }
+        bool interrupted = false;
+        try {
+            const auto result = net.solvePressureDetailed(c, logs);
+            expectTrue(!result.accepted, "normal fallback exit rejects the unbalanced candidate");
+        } catch (const FallbackTestAbort&) {
+            interrupted = true;
+        }
+        expectTrue(interrupted == (abortAt != -1), "test reached the requested checkpoint");
+        if (abortAt == -1) {
+            for (bool seen : observed) expectTrue(seen, "normal run reached all stages");
+        } else {
+            expectTrue(observed[abortAt], "exception interrupted a real fallback stage");
+        }
+        checkEdges(false);
+    }
+}
+
 // 不採用圧力→フォールバック時、Ceres CONVERGENCE を UNKNOWN と出さない
 void testFallbackLogsConvergenceNotUnknown() {
     std::ostringstream logs;
@@ -476,6 +638,8 @@ int main() {
         testDeadEndTreeHydrostaticsAndFanRestart();
         testFailedReducedSolveRestoresTopologyAndState();
         testDirectTContextsIndependentAcrossNetworks();
+        testNumericalStopDoesNotDecideFinalAcceptance();
+        testSupernodeRestoresEdgesAtEachStage();
         testFallbackLogsConvergenceNotUnknown();
         std::cout << "[OK] all tests passed\n";
         return 0;

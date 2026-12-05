@@ -11,6 +11,7 @@
 struct PressureSolveResult {
     PressureMap pressures;
     FlowRateMap flows;
+    ventilation::BranchFlowRateMap branchFlows;
     FlowBalanceMap balances;
     bool accepted = false;
     ventilation::BalanceMetrics metrics{};
@@ -42,10 +43,12 @@ inline PressureSolveResult makePressureSolveResult(
         ventilation::BalanceMetrics metrics = {},
         std::string method = {},
         int ceresIterations = 0,
-        bool usedFallback = false) {
+        bool usedFallback = false,
+        ventilation::BranchFlowRateMap branchFlows = {}) {
     PressureSolveResult r;
     r.pressures = std::move(pressures);
     r.flows = std::move(flows);
+    r.branchFlows = std::move(branchFlows);
     r.balances = std::move(balances);
     r.accepted = accepted;
     r.metrics = metrics;

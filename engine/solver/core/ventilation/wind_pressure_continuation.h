@@ -53,6 +53,13 @@ std::vector<std::string> identifyWindPressureNodes(
 
 using PressureSolveFn = std::function<PressureSolveResult(bool refine)>;
 
+// Describe the reported candidate independently of text logging.
+nlohmann::json describePressureCandidate(
+    const Graph& graph,
+    const std::unordered_map<std::string, Vertex>& keyToVertex,
+    const PressureSolveResult& result,
+    const char* kind);
+
 // 通常求解を先に行い、不合格かつ履歴があり風圧が変わっていれば継続する。
 // 中間解は初期値にだけ使い、失敗時はグラフ圧を呼び出し前に戻す。
 PressureSolveResult runWindPressureContinuation(

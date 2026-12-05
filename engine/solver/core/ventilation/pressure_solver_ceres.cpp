@@ -248,20 +248,20 @@ PressureSolver::Impl::TrialResult PressureSolver::Impl::runUltraPreciseTrial(
 // プライマリソルバー（初回圧力計算）
 // =============================================================================
 
-void PressureSolver::Impl::runPrimarySolvers(const SimulationConstants& constants,
+void PressureSolver::Impl::searchPrimaryPressure(const SimulationConstants& constants,
                                        ceres::Problem& problem,
                                        ceres::Solver::Summary& summary,
                                        SolverSetup& setup,
                                        double massBalanceMaxAbs,
-                                       bool& physicalAccepted,
                                        bool refineForCoupling) {
-    physicalAccepted = false;
-    auto checkPhysical = [&]() -> bool {
+    bool stopSearch = false;
+    // A trial can end the search, but this flag never authorizes its output.
+    auto checkSearchStop = [&]() -> bool {
         if (!std::isfinite(summary.final_cost)) return false;
         PressureMap pressureMap = extractPressures(setup.pressures, setup.nodeNames);
         auto eval = evaluatePressureSolution(pressureMap, massBalanceMaxAbs);
         if (eval.flowOk && eval.accepted) {
-            physicalAccepted = true;
+            stopSearch = true;
             writeDomainLog(logFile_, "圧力", "物理収支合格のため試行を終了します (mass_maxAbs=" +
                                    std::to_string(eval.solvedNodeMetrics.maxAbs) + ")");
             return true;
@@ -284,7 +284,6 @@ void PressureSolver::Impl::runPrimarySolvers(const SimulationConstants& constant
         writeDomainLog(logFile_, "圧力", "連成収束のため勾配精密化から開始します（物理許容値は維持）");
     }
     for (const auto& t : trials) {
-        if (physicalAccepted) break;
         // The first trial can satisfy the flow tolerance with pressure drift.
         // On explicit coupling requests, start at the existing normalized retry.
         if (refineForCoupling && &t == &trials.front()) continue;
@@ -296,10 +295,10 @@ void PressureSolver::Impl::runPrimarySolvers(const SimulationConstants& constant
                         constants.ventilationTolerance,
                         [&](ceres::Solver::Options& o) { t.configure(o, constants); }, {}, t.normalizeFlowResiduals);
         // Ceres 終了理由は診断のみ。物理合格で試行終了（NO_CONVERGENCE でも可）。
-        if (checkPhysical()) break;
+        if (checkSearchStop()) break;
     }
 
-    if (!physicalAccepted) {
+    if (!stopSearch) {
         writeDomainLog(logFile_, "圧力", "⑤段階的緩和法でソルバーを再実行します...");
         TrialResult r = runTwoStageRelaxation(
             constants,
@@ -323,7 +322,7 @@ void PressureSolver::Impl::runPrimarySolvers(const SimulationConstants& constant
                 writeDomainLog(logFile_, "圧力", oss.str());
             });
         (void)r;
-        if (checkPhysical()) {
+        if (checkSearchStop()) {
             writeDomainLog(logFile_, "圧力", "段階的緩和法で物理収支が合格しました");
         } else {
             std::ostringstream oss;
@@ -343,7 +342,7 @@ void PressureSolver::Impl::runPrimarySolvers(const SimulationConstants& constant
         }
     }
 
-    if (!physicalAccepted) {
+    if (!stopSearch) {
         (void)runSolverTrial(
             "[圧力] ⑥Line Search方式でソルバーを再実行します...",
             "[圧力] Line Search方式: Ceres相対停止 (CONVERGENCE)。物理収支は別判定",
@@ -353,12 +352,12 @@ void PressureSolver::Impl::runPrimarySolvers(const SimulationConstants& constant
             [&](ceres::Solver::Options& options) {
                 ventilation::configureLineSearchLbfgs(options, constants);
             });
-        if (checkPhysical()) {
+        if (checkSearchStop()) {
             writeDomainLog(logFile_, "圧力", "Line Search方式で物理収支が合格しました");
         }
     }
 
-    if (!physicalAccepted) {
+    if (!stopSearch) {
         writeDomainLog(logFile_, "圧力", "⑦超精密設定で最終試行します...");
         const double refCost = summary.final_cost;
         TrialResult r = runUltraPreciseTrial(
@@ -370,7 +369,7 @@ void PressureSolver::Impl::runPrimarySolvers(const SimulationConstants& constant
             [&](double usedTol) {
                 writeDomainLog(logFile_, "圧力", "調整済み許容誤差: " + std::to_string(usedTol));
             });
-        if (checkPhysical()) {
+        if (checkSearchStop()) {
             writeDomainLog(logFile_, "圧力", "超精密設定で物理収支が合格しました");
         } else {
             std::ostringstream oss;
@@ -390,7 +389,7 @@ void PressureSolver::Impl::runPrimarySolvers(const SimulationConstants& constant
         }
     }
 
-    if (!physicalAccepted) {
+    if (!stopSearch) {
         writeDomainLog(logFile_, "圧力", "全てのソルバー手法で物理収支合格に至りませんでした"
                            "（Ceres相対停止と物理合否は別判定）");
         std::ostringstream oss;

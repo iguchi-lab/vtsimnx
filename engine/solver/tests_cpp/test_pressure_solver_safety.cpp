@@ -61,6 +61,7 @@ void testEdgeMutationGuardRestoreNormalAndException() {
     ep.type = "gap";
     ep.unique_id = "e1";
     ep.current_vol = 1.25;
+    ep.current_enabled = false;
     bool ok = false;
     Edge e;
     boost::tie(e, ok) = boost::add_edge(a, b, ep, g);
@@ -78,6 +79,8 @@ void testEdgeMutationGuardRestoreNormalAndException() {
     try {
         ventilation::EdgeMutationGuard guard(g);
         guard.convertToFixedFlow(e, -3.0);
+        g[e].current_enabled = true;
+        guard.convertToFixedFlow(e, 4.0);
         expectTrue(g[e].type == "fixed_flow", "mutated before throw");
         throw std::runtime_error("boom");
     } catch (const std::runtime_error&) {
@@ -85,6 +88,7 @@ void testEdgeMutationGuardRestoreNormalAndException() {
     }
     expectTrue(g[e].type == "gap", "restored type after exception");
     expectNear(g[e].current_vol, 1.25, 1e-15, "restored vol after exception");
+    expectTrue(!g[e].current_enabled, "restored enable state after repeated conversion and exception");
 }
 
 void testFixedPressureBoundaryExcludedFromAcceptance() {

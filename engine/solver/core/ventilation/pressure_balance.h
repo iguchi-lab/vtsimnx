@@ -5,8 +5,12 @@
 #include <cmath>
 #include <cstddef>
 #include <string>
+#include <unordered_map>
 
 namespace ventilation {
+
+// Signed volume flow in the branch's configured direction, indexed by unique_id.
+using BranchFlowRateMap = std::unordered_map<std::string, double>;
 
 // 換気体積流量収支の物理指標。
 // ventilationTolerance は「計算圧力ノード（calc_p）体積流量収支の最大絶対値 [m³/s]」として解釈する。
@@ -139,6 +143,7 @@ inline bool acceptInterfaceFlowConsistency(
 // primary / fallback 共通の解評価結果（出力用 balance は全ノード）。
 struct PressureSolutionEvaluation {
     FlowRateMap flows;
+    BranchFlowRateMap branchFlows;
     FlowBalanceMap allNodeBalances;
     BalanceMetrics solvedNodeMetrics;
     bool flowOk = false;

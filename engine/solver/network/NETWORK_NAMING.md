@@ -38,7 +38,7 @@
 ネットワーク内部の状態更新（外部入力を伴わないもの）は `update*` を使う。
 
 - 例:
-  - `updateFlowRatesInGraph(...)`
+  - `applySolveResults(const PressureSolveResult&)` — 採用済みの枝ID別風量を反映
   - `updateNodePressures(...)`
 
 ## 4. Terms Builder の統一

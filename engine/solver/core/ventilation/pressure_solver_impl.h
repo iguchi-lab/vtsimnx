@@ -62,12 +62,12 @@ struct PressureSolver::Impl {
                                  const std::vector<std::vector<Edge>>* incidentEdgesByVertex,
                                  ceres::Problem& problem,
                                  double anchorWeight = 1.0);
-    void runPrimarySolvers(const SimulationConstants& constants,
+    // Updates the numerical candidate. Final acceptance is checked by the caller.
+    void searchPrimaryPressure(const SimulationConstants& constants,
                            ceres::Problem& problem,
                            ceres::Solver::Summary& summary,
                            SolverSetup& setup,
                            double massBalanceMaxAbs,
-                           bool& physicalAccepted,
                            bool refineForCoupling = false);
     TrialResult runSolverTrial(const std::string& startLog,
                                const std::string& successLog,
@@ -180,16 +180,18 @@ struct PressureSolver::Impl {
 
     struct FlowComputationResult {
         FlowRateMap flows;
+        ventilation::BranchFlowRateMap branchFlows;
         bool ok = true;
         std::string detail;
     };
 
-    FlowComputationResult calculateFlowRates(const PressureMap& pressureMap);
+    FlowComputationResult calculateFlowRates(const PressureMap& pressureMap, bool keepBranchFlows);
     std::optional<std::map<std::string, double>> calculateIndividualFlowRates(const PressureMap& pressureMap);
 
     ventilation::PressureSolutionEvaluation evaluatePressureSolution(
         const PressureMap& pressureMap,
-        double massBalanceMaxAbs);
+        double massBalanceMaxAbs,
+        bool keepBranchFlows = false);
 
     ventilation::InterfaceFlowConsistency evaluateInterfaceFlowConsistency(
         const PressureMap& pressureMap,

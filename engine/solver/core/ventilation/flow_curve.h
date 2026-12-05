@@ -1,0 +1,116 @@
+#pragma once
+
+#include "../../vtsim_solver.h"
+#include "../../archenv/include/archenv.h"
+
+#include <cmath>
+#include <optional>
+
+namespace ventilation::flow_curve {
+
+struct PressureHead {
+    static constexpr double linearLimit = archenv::TOLERANCE_SMALL;
+    double delta;
+    double magnitude;
+
+    explicit PressureHead(double dp) : delta(dp), magnitude(std::abs(dp)) {}
+    bool usePowerLaw() const { return magnitude >= linearLimit; }
+    double sign() const { return delta >= 0.0 ? 1.0 : -1.0; }
+};
+
+inline double openingCoefficient(const EdgeProperties& edge) {
+    return edge.alpha * edge.area * std::sqrt(2.0 / archenv::DENSITY_DRY_AIR);
+}
+
+inline std::optional<double> pressureLossCoefficient(const EdgeProperties& edge) {
+    double loss = edge.k_total;
+    if (!(loss > 0.0) && edge.friction_factor > 0.0 &&
+        edge.length >= 0.0 && edge.diameter > 0.0) {
+        loss = edge.friction_factor * edge.length / edge.diameter + edge.zeta_total;
+    }
+    if (!(edge.area > 0.0) || !(loss > 0.0)) return std::nullopt;
+    return edge.area * std::sqrt(2.0 / (archenv::DENSITY_DRY_AIR * loss));
+}
+
+inline double squareRootFlow(const PressureHead& head, double coefficient) {
+    if (head.usePowerLaw()) return head.sign() * coefficient * std::sqrt(head.magnitude);
+    return coefficient * std::sqrt(head.linearLimit) * (head.delta / head.linearLimit);
+}
+
+inline double squareRootDerivative(const PressureHead& head, double coefficient) {
+    if (head.usePowerLaw()) return 0.5 * coefficient / std::sqrt(head.magnitude);
+    return coefficient * std::sqrt(head.linearLimit) / head.linearLimit;
+}
+
+struct GapCurve {
+    double coefficient;
+    double exponent;
+
+    explicit GapCurve(const EdgeProperties& edge)
+        : coefficient(edge.a), exponent(1.0 / (edge.n == 0.0 ? 1.0 : edge.n)) {}
+
+    double linearSlope() const {
+        return coefficient * std::pow(PressureHead::linearLimit, exponent - 1.0);
+    }
+};
+
+struct FanCurve {
+    static constexpr double width = archenv::TOLERANCE_MEDIUM;
+
+    double shutoffWeight;
+    double middleWeight;
+    double freeFlowWeight;
+    double middleFlow;
+    double lowPressureFlow;
+    double middleSlope;
+    double lowPressureSlope;
+
+    // Retain the legacy floating-point evaluation order. The flow path scaled
+    // by reciprocal, while the derivative divided by the smoothing width.
+    template<bool ForDerivative>
+    static FanCurve at(double dp, const EdgeProperties& edge) {
+        const double pressure = -dp;
+        auto weight = [pressure](double threshold) {
+            const double delta = pressure - threshold;
+            const double x = ForDerivative ? delta / width : (1.0 / width) * delta;
+            return std::tanh(x);
+        };
+        const double high = weight(edge.p_max + width);
+        const double mid = weight(edge.p1 + width);
+        const double low = weight(width);
+        const double s1 = 0.5 * (high + 1.0);
+        const double s2 = 0.5 * (mid + 1.0);
+        const double s0 = 0.5 * (low + 1.0);
+        const double span = edge.p1 - edge.p_max;
+        const bool flatMiddle = edge.p1 == edge.p_max;
+        const bool flatLow = edge.p1 == 0.0;
+
+        FanCurve curve{
+            s1, s2 * (1.0 - s1), 1.0 - s0,
+            flatMiddle ? edge.q1 : edge.q1 * (pressure - edge.p_max) / span,
+            flatLow ? edge.q_max
+                    : edge.q1 + (edge.q_max - edge.q1) * (pressure - edge.p1) / (-edge.p1),
+            0.0, 0.0,
+            s0 * (1.0 - s2), 0.0, 0.0, 0.0,
+        };
+        if constexpr (ForDerivative) {
+            auto slope = [](double t) { return 0.5 * (1.0 - t * t) * (1.0 / width); };
+            const double ds1 = slope(high);
+            const double ds2 = slope(mid);
+            const double ds0 = slope(low);
+            curve.middleSlope = flatMiddle ? 0.0 : edge.q1 / span;
+            curve.lowPressureSlope = flatLow ? 0.0 : (edge.q_max - edge.q1) / (-edge.p1);
+            curve.middleWeightSlope = ds2 * (1.0 - s1) + s2 * (-ds1);
+            curve.lowPressureWeightSlope = ds0 * (1.0 - s2) + s0 * (-ds2);
+            curve.freeFlowWeightSlope = -ds0;
+        }
+        return curve;
+    }
+
+    double lowPressureWeight;
+    double middleWeightSlope;
+    double lowPressureWeightSlope;
+    double freeFlowWeightSlope;
+};
+
+} // namespace ventilation::flow_curve

@@ -173,7 +173,7 @@ int main() {
             expectTrue(result2.accepted, "disabled extra opening still accepted");
             expectNear(result2.pressures.at("ROOM"), 50.0, 1e-4, "disabled opening: room pressure unchanged");
             expectTrue(result2.flows.count({"ROOM", "OUT_L"}) > 0, "disabled opening: outflow key exists");
-            vent.applySolveResults(result2.pressures, result2.flows);
+            vent.applySolveResults(result2);
             bool sawDisabled = false;
             for (auto e : boost::make_iterator_range(boost::edges(vent.getGraph()))) {
                 if (vent.getGraph()[e].key == "ROOM->OUT_L(disabled)") {
