@@ -8,6 +8,7 @@
 #include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
 // === 物理定数 ===
 namespace PhysicalConstants {
@@ -97,6 +98,9 @@ struct SimulationConstants {
     bool logFallbackDetails = true;
     // フォールバック関連の補助出力(csv/txt)を有効化
     bool exportFallbackArtifacts = true;
+    // 外壁風圧の固定圧ノード。未指定なら calc_p=false の全ノード。
+    // 空配列は風圧継続を無効化する。
+    std::optional<std::vector<std::string>> windPressureNodes;
 };
 
 // thermalTolerance のみ設定したテスト/旧コード向けの実効値。

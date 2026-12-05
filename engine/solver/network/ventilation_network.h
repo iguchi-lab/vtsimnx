@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/ventilation/pressure_solve_result.h"
+#include "core/ventilation/wind_pressure_continuation.h"
 #include "network/node_state_view.h"
 #include "vtsim_solver.h"
 #include <cstdint>
@@ -47,6 +48,9 @@ private:
 
     // 直近の圧力計算が収束したかどうか
     bool lastPressureConverged = false;
+
+    // 外壁風圧継続用の受理履歴（インスタンス単位。開始・再構築で空）
+    ventilation::WindPressureHistory windPressureHistory_;
 
     // 圧力ソルバ: 密度キャッシュ + 構造シグネチャ（構造不変時はソルバ再利用）
     mutable std::vector<double> densityByVertex_;
@@ -134,6 +138,11 @@ public:
     void refreshDensityCache();
     std::uint64_t pressureStructureSignature() const;
     void invalidatePressureSolverContext();
+
+    ventilation::WindPressureHistory& windPressureHistory() { return windPressureHistory_; }
+    const ventilation::WindPressureHistory& windPressureHistory() const {
+        return windPressureHistory_;
+    }
 
 };
 

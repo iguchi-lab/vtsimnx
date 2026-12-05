@@ -147,6 +147,11 @@ class SimulationSection(_StrictExtraBase):
     max_inner_iteration: Optional[int] = Field(default=None, strict=True, gt=0)
     max_coupling_iteration: Optional[int] = Field(default=None, strict=True, gt=0)
     max_aircon_control_iteration: Optional[int] = Field(default=None, strict=True, gt=0)
+    wind_pressure_nodes: Optional[List[str]] = Field(
+        default=None,
+        description="外壁風圧の固定圧ノードキー。未指定なら calc_p=false の全ノード。"
+        "空配列で風圧継続を無効化する。",
+    )
 
     @field_validator("warmup", mode="before")
     @classmethod

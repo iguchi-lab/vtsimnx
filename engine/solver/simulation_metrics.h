@@ -20,6 +20,8 @@ struct TimestepSolveMetrics {
     std::size_t pressureSolveCalls = 0;
     std::size_t pressureCeresIterations = 0;
     std::size_t pressureFallbackCount = 0;
+    std::size_t pressureWindContinuationAttempts = 0;
+    std::size_t pressureWindContinuationAccepted = 0;
     std::size_t thermalRhsOnlyBuilds = 0;
     std::size_t thermalFullBuilds = 0;
     std::size_t humidityPatternAnalyzes = 0;
@@ -66,6 +68,8 @@ struct TimestepSolveMetrics {
             {"pressure_solve_calls", pressureSolveCalls},
             {"pressure_ceres_iterations", pressureCeresIterations},
             {"pressure_fallback_count", pressureFallbackCount},
+            {"pressure_wind_continuation_attempts", pressureWindContinuationAttempts},
+            {"pressure_wind_continuation_accepted", pressureWindContinuationAccepted},
             {"thermal_rhs_only_builds", thermalRhsOnlyBuilds},
             {"thermal_full_builds", thermalFullBuilds},
             {"humidity_pattern_analyzes", humidityPatternAnalyzes},

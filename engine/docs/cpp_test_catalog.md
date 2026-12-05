@@ -45,6 +45,16 @@
     - 差圧100Pa時に2枝の `flow_rate` が別値になることを確認
   - 合格基準: 各枝の `flow_rate` が `calculateUnifiedFlow` 再計算値に一致
 
+- `vtsimnx_solver_cpp_test_wind_pressure_continuation`
+  - 検証内容: 外壁風圧継続の履歴・補間・復元・インスタンス分離
+  - 具体例:
+    - 通常合格は継続せず `pressure_solve_calls==1`
+    - 履歴なし・同一風圧では継続しない
+    - N=8 で目標到達時だけ履歴を更新し、最終段だけ refine
+    - 全段失敗時は風圧・室圧初期値を呼び出し前に戻す
+    - 別 `VentilationNetwork` は履歴を共有しない
+  - 合格基準: 上記の受理/復元/メトリクスが一致
+
 ### 2.2 パーサ/入力バリデーション
 
 - `vtsimnx_solver_cpp_test_parser_thermal_branches`

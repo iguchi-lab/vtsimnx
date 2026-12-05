@@ -390,6 +390,33 @@ SimulationConstants parseSimulationConstants(const nlohmann::json& config,
         oss << "  濃度計算フラグ: " << parser_utils::boolToString(outConstants.concentrationCalc);
     });
 
+    if (sim.contains("wind_pressure_nodes") && !sim["wind_pressure_nodes"].is_null()) {
+        if (!sim["wind_pressure_nodes"].is_array()) {
+            throw std::runtime_error(
+                "Missing or invalid 'simulation.wind_pressure_nodes' (array of strings required)");
+        }
+        std::vector<std::string> keys;
+        keys.reserve(sim["wind_pressure_nodes"].size());
+        for (const auto& item : sim["wind_pressure_nodes"]) {
+            if (!item.is_string()) {
+                throw std::runtime_error(
+                    "Missing or invalid 'simulation.wind_pressure_nodes' (array of strings required)");
+            }
+            keys.push_back(item.get<std::string>());
+        }
+        outConstants.windPressureNodes = std::move(keys);
+        logLine([&](std::ostringstream& oss) {
+            oss << "  風圧継続ノード:";
+            if (outConstants.windPressureNodes->empty()) {
+                oss << " （無効）";
+            } else {
+                for (const auto& key : *outConstants.windPressureNodes) {
+                    oss << " " << key;
+                }
+            }
+        });
+    }
+
     // 潜熱フィードバックは moisture 連成＋温度計算が必須（非連成だと熱へ未反映になる）
     if (outConstants.latentCouplingMode != 0) {
         if (!outConstants.moistureCouplingEnabled) {

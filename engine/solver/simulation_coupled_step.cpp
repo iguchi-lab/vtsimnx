@@ -2,6 +2,7 @@
 
 #include "core/thermal/thermal_solver_linear_direct.h"
 #include "core/ventilation/passive_dead_end_reduction.h"
+#include "core/ventilation/wind_pressure_continuation.h"
 #include "hrv/hrv_controller.h"
 #include "network/thermal_network.h"
 #include "network/ventilation_network.h"
@@ -30,6 +31,9 @@ CoupledStepData performCoupledStepCalculation(VentilationNetwork& ventNetwork,
 
     // 換気計算
     if (constants.pressureCalc) {
+        // 行き止まり除去の前に固定圧境界を識別する（葉の calc_p=false 化を風圧と混同しない）。
+        const auto windKeys = ventilation::identifyWindPressureNodes(
+            ventNetwork.getGraph(), constants.windPressureNodes, logs);
         ventilation::PassiveDeadEndReduction reduction(ventNetwork.getGraph());
         std::unique_ptr<ScopedLogSection> pressureScope;
         if (logEnabled) pressureScope = std::make_unique<ScopedLogSection>(logs, "圧力計算");
@@ -37,15 +41,12 @@ CoupledStepData performCoupledStepCalculation(VentilationNetwork& ventNetwork,
         {
             ScopedTimer timer(timings, "pressure_solve_iteration", meta);
             const auto t0 = std::chrono::steady_clock::now();
-            pressureResult = ventNetwork.solvePressureDetailed(constants, logs, refinePressure);
+            pressureResult = ventilation::solvePressureWithWindContinuation(
+                ventNetwork, constants, logs, refinePressure, windKeys, metrics);
             if (metrics) {
                 const auto t1 = std::chrono::steady_clock::now();
                 metrics->pressureMs +=
                     std::chrono::duration<double, std::milli>(t1 - t0).count();
-                ++metrics->pressureSolveCalls;
-                metrics->pressureCeresIterations +=
-                    static_cast<std::size_t>(std::max(0, pressureResult.ceresIterations));
-                if (pressureResult.usedFallback) ++metrics->pressureFallbackCount;
             }
         }
         reduction.expand(pressureResult, constants.ventilationTolerance);

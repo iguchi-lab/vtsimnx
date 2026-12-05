@@ -41,6 +41,7 @@ set(VENTILATION_PRESSURE_SOURCES
     core/ventilation/pressure_solver_fallback_stage_b.cpp
     core/ventilation/pressure_solver_fallback_decision.cpp
     core/ventilation/pressure_constraints.cpp
+    core/ventilation/wind_pressure_continuation.cpp
 )
 
 set(CORE_SOURCES
@@ -169,6 +170,7 @@ if(VTSIMNX_BUILD_CPP_TESTS)
         pressure_sparse_blocks
         pressure_solver_safety
         pressure_acceptance_coupling
+        wind_pressure_continuation
         vent_parallel_branch_flow_rates
         flow_rate_key_collision
         network_rebuild

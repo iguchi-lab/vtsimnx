@@ -82,6 +82,7 @@ class SimConfigType(TypedDict):
     max_inner_iteration: NotRequired[int]
     max_coupling_iteration: NotRequired[int]
     max_aircon_control_iteration: NotRequired[int]
+    wind_pressure_nodes: NotRequired[List[str]]  # 外壁風圧ノード。未指定は calc_p=false 全ノード、[] で継続無効
 
 
 class NodeType(TypedDict):
