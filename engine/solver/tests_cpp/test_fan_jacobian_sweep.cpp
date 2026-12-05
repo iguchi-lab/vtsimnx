@@ -41,9 +41,78 @@ double numericDerivative(const EdgeProperties& e, double dp) {
     return (f(dp + h) - f(dp - h)) / (2.0 * h);
 }
 
+void checkPassiveBranches() {
+    const double eps = archenv::TOLERANCE_SMALL;
+    EdgeProperties edge{};
+    edge.current_enabled = true;
+    edge.alpha = 0.65;
+    edge.area = 0.02;
+    edge.a = 0.004;
+    edge.n = 1.8;
+    edge.friction_factor = 0.02;
+    edge.length = 8.0;
+    edge.diameter = 0.1;
+    edge.zeta_total = 0.4;
+    for (const char* type : {"simple_opening", "gap", "pressure_loss"}) {
+        edge.type = type;
+        auto flow = [&](double dp) { return FlowCalculation::calculateUnifiedFlow(dp, edge); };
+        auto derivative = [&](double dp) { return FlowJacobianCommon::calculateJacobian(dp, edge); };
+        expectNear(flow(0.0), 0.0, 0.0, std::string(type) + ": zero pressure");
+        for (double dp : {0.5 * eps, 2.0 * eps, 0.25, 1.0, 10.0}) {
+            expectTrue(flow(dp) > 0.0, std::string(type) + ": positive pressure gives flow");
+            expectNear(flow(-dp), -flow(dp), 0.0, std::string(type) + ": reverse flow");
+            expectNear(derivative(-dp), derivative(dp), 0.0, std::string(type) + ": reverse slope");
+            const double h = dp * 1e-4;
+            const double finiteDifference = (flow(dp + h) - flow(dp - h)) / (2 * h);
+            expectNear(derivative(dp), finiteDifference, std::abs(finiteDifference) * 1e-7,
+                       std::string(type) + ": derivative matches flow on each side of splice");
+        }
+        // The curve is continuous at the splice; do not require equal slopes there.
+        expectNear(flow(std::nextafter(eps, 0.0)), flow(eps), std::abs(flow(eps)) * 1e-14,
+                   std::string(type) + ": continuous splice");
+    }
+
+    auto explicitLoss = edge;
+    explicitLoss.k_total = edge.friction_factor * edge.length / edge.diameter + edge.zeta_total;
+    expectNear(FlowCalculation::calculateUnifiedFlow(-5.0, edge),
+               FlowCalculation::calculateUnifiedFlow(-5.0, explicitLoss), 0.0, "derived duct loss");
+    expectNear(FlowJacobianCommon::calculateJacobian(-5.0, edge),
+               FlowJacobianCommon::calculateJacobian(-5.0, explicitLoss), 0.0, "derived duct slope");
+    edge.area = 0.0;
+    expectNear(FlowCalculation::calculateUnifiedFlow(5.0, edge), 0.0, 0.0, "invalid duct flow");
+    expectNear(FlowJacobianCommon::calculateJacobian(5.0, edge), 0.0, 0.0, "invalid duct slope");
+    edge.type = "gap";
+    edge.n = 0.0;
+    expectNear(FlowCalculation::calculateUnifiedFlow(-2.0, edge), -2.0 * edge.a, 0.0, "default exponent");
+    expectNear(FlowJacobianCommon::calculateJacobian(-2.0, edge), edge.a, 0.0, "default slope");
+}
+
+void checkFanDegeneratePoints() {
+    EdgeProperties edge{};
+    edge.type = "fan";
+    edge.current_enabled = true;
+    edge.p_max = 100.0;
+    edge.q1 = 0.02;
+    edge.q_max = 0.03;
+    const double width = archenv::TOLERANCE_MEDIUM;
+    for (double p1 : {0.0, edge.p_max}) {
+        edge.p1 = p1;
+        for (double dp : {-125.0, -100.0 + 0.3 * width, -50.0, -0.7 * width, 10.0}) {
+            const double hi = dp + width * 1e-3;
+            const double lo = dp - width * 1e-3;
+            const double numeric = (FlowCalculation::calculateUnifiedFlow(hi, edge)
+                                    - FlowCalculation::calculateUnifiedFlow(lo, edge)) / (hi - lo);
+            expectNear(FlowJacobianCommon::calculateJacobian(dp, edge), numeric,
+                       1e-6 + std::abs(numeric) * 2e-5, "fan degenerate transition");
+        }
+    }
+}
+
 } // namespace
 
 int main() {
+    checkPassiveBranches();
+    checkFanDegeneratePoints();
     std::mt19937 rng(123456u);
     std::uniform_real_distribution<double> uni01(0.0, 1.0);
 

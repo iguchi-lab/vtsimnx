@@ -569,18 +569,10 @@ PressureSolver::Impl::SolverResult PressureSolver::Impl::solvePressures(
     if (!eval.flowOk) {
         writeDomainLog(logFile_, "圧力", "[WARN] primary 解の風量評価に失敗。fallback を試行します。");
         network_.setLastPressureConverged(false);
-        auto fallbackResult = runFallbackLoop(constants, setup, summary);
-        if (fallbackResult) {
-            return *fallbackResult;
-        }
-        return makePressureSolveResult(pressureMap, {}, {}, /*accepted=*/false, {}, "");
-    }
-
-    const auto& metrics = eval.solvedNodeMetrics;
-    const bool massAccepted = physicalAccepted || eval.accepted;
-    const bool ceresSaidConverged = (summary.termination_type == ceres::CONVERGENCE);
-
-    {
+    } else {
+        const auto& metrics = eval.solvedNodeMetrics;
+        const bool massAccepted = physicalAccepted || eval.accepted;
+        const bool ceresSaidConverged = summary.termination_type == ceres::CONVERGENCE;
         std::ostringstream oss;
         oss << std::scientific << std::setprecision(6);
         oss << "圧力計算評価 | ceres_term="
@@ -592,19 +584,18 @@ PressureSolver::Impl::SolverResult PressureSolver::Impl::solvePressures(
             << " | physical_accepted=" << (massAccepted ? 1 : 0)
             << " | iter=" << summary.iterations.size();
         writeDomainLog(logFile_, "圧力", oss.str());
-    }
-
-    if (massAccepted) {
-        network_.setLastPressureConverged(true);
-        std::ostringstream oss;
-        oss << std::scientific << std::setprecision(6) << metrics.maxAbs;
-        writeDomainLog(logFile_, "圧力",
-                 "物理収支合格 | mass_maxAbs=" + oss.str() +
-                     " | tol=" + std::to_string(tols.massBalanceMaxAbs));
-        return makePressureSolveResult(
-            pressureMap, eval.flows, eval.allNodeBalances,
-            /*accepted=*/true, metrics, "primary",
-            static_cast<int>(summary.num_successful_steps), /*usedFallback=*/false);
+        if (massAccepted) {
+            network_.setLastPressureConverged(true);
+            std::ostringstream acceptedLog;
+            acceptedLog << std::scientific << std::setprecision(6) << metrics.maxAbs;
+            writeDomainLog(logFile_, "圧力",
+                     "物理収支合格 | mass_maxAbs=" + acceptedLog.str() +
+                         " | tol=" + std::to_string(tols.massBalanceMaxAbs));
+            return makePressureSolveResult(
+                pressureMap, eval.flows, eval.allNodeBalances,
+                /*accepted=*/true, metrics, "primary",
+                static_cast<int>(summary.num_successful_steps), /*usedFallback=*/false);
+        }
     }
 
     auto fallbackResult = runFallbackLoop(constants, setup, summary);
@@ -613,7 +604,10 @@ PressureSolver::Impl::SolverResult PressureSolver::Impl::solvePressures(
     }
 
     network_.setLastPressureConverged(false);
+    if (!eval.flowOk) {
+        return makePressureSolveResult(pressureMap, {}, {}, /*accepted=*/false, {}, "");
+    }
     return makePressureSolveResult(
         pressureMap, eval.flows, eval.allNodeBalances,
-        /*accepted=*/false, metrics, "");
+        /*accepted=*/false, eval.solvedNodeMetrics, "");
 }

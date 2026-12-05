@@ -12,125 +12,40 @@
 // 返すのは dQ/d(dp)（= dQ/dp_source、dQ/dp_target は符号で分配する）。
 
 namespace FlowJacobian {
-// simple_openingのヤコビアン（解析）
 inline double calcSimpleOpeningJacobian(double dp, const EdgeProperties& edgeData) {
-    const double eps = archenv::TOLERANCE_SMALL;
-    const double abs_dp = std::abs(dp);
-    const double K = edgeData.alpha * edgeData.area * std::sqrt(2.0 / archenv::DENSITY_DRY_AIR);
-    if (abs_dp >= eps) {
-        // sign^2 = 1 なので符号は不要
-        return 0.5 * K / std::sqrt(abs_dp);
-    }
-    // 小差圧では線形近似の傾き
-    return K * std::sqrt(eps) / eps;
+    using namespace ventilation::flow_curve;
+    return squareRootDerivative(PressureHead(dp), openingCoefficient(edgeData));
 }
 
-// gapのヤコビアン（解析）
 inline double calcGapJacobian(double dp, const EdgeProperties& edgeData) {
-    const double eps = archenv::TOLERANCE_SMALL;
-    const double abs_dp = std::abs(dp);
-    double n = edgeData.n;
-    if (n == 0.0) n = 1.0;
-    const double a = edgeData.a;
-    if (abs_dp >= eps) {
-        // sign^2 = 1 なので符号は不要
-        return a * (1.0 / n) * std::pow(abs_dp, 1.0 / n - 1.0);
+    using namespace ventilation::flow_curve;
+    const PressureHead head(dp);
+    const GapCurve gap(edgeData);
+    if (head.usePowerLaw()) {
+        return gap.coefficient * gap.exponent * std::pow(head.magnitude, gap.exponent - 1.0);
     }
-    return a * std::pow(eps, 1.0 / n - 1.0);
+    return gap.linearSlope();
 }
 
-// pressure_loss のヤコビアン（解析）
 inline double calcPressureLossJacobian(double dp, const EdgeProperties& edgeData) {
-    const double eps = archenv::TOLERANCE_SMALL;
-    const double area = edgeData.area;
-
-    double k_total = edgeData.k_total;
-    if (!(k_total > 0.0) && edgeData.friction_factor > 0.0 && edgeData.length >= 0.0 && edgeData.diameter > 0.0) {
-        k_total = edgeData.friction_factor * edgeData.length / edgeData.diameter + edgeData.zeta_total;
-    }
-    if (!(area > 0.0) || !(k_total > 0.0)) {
-        return 0.0;
-    }
-
-    const double abs_dp = std::abs(dp);
-    const double C = area * std::sqrt(2.0 / (archenv::DENSITY_DRY_AIR * k_total));
-    if (abs_dp >= eps) {
-        return 0.5 * C / std::sqrt(abs_dp);
-    }
-    return C * std::sqrt(eps) / eps;
+    using namespace ventilation::flow_curve;
+    const auto coefficient = pressureLossCoefficient(edgeData);
+    return coefficient ? squareRootDerivative(PressureHead(dp), *coefficient) : 0.0;
 }
 } // namespace FlowJacobian
 
 namespace FanJacobian {
-// fanのヤコビアン（FlowCalculation::calcFanFlow のスムージング(tanh)に一致させる）
 inline double calcFanJacobian(double dp, const EdgeProperties& edgeData) {
-    const double q_max = edgeData.q_max;
-    const double p_max = edgeData.p_max;
-    const double p1 = edgeData.p1;
-    const double q1 = edgeData.q1;
-
-    const double x = -dp; // dp_fan
-    const double tol = archenv::TOLERANCE_MEDIUM;
-    if (!(tol > 0.0)) return 0.0;
-
-    auto smooth = [tol](double x0, double thr) {
-        const double t = (x0 - thr) / tol;
-        return 0.5 * (std::tanh(t) + 1.0);
-    };
-    auto dsmooth_dx = [tol](double x0, double thr) {
-        const double t = (x0 - thr) / tol;
-        const double th = std::tanh(t);
-        // sech^2(t) = 1 - tanh^2(t)
-        return 0.5 * (1.0 - th * th) * (1.0 / tol);
-    };
-
-    const double s1  = smooth(x, p_max + tol);
-    const double ds1 = dsmooth_dx(x, p_max + tol);
-
-    const double s2  = smooth(x, p1 + tol);
-    const double ds2 = dsmooth_dx(x, p1 + tol);
-
-    const double s0  = smooth(x, tol);
-    const double ds0 = dsmooth_dx(x, tol);
-
-    const double cond1 = s1;
-    const double cond2 = s2 * (1.0 - cond1);
-    const double cond3 = s0 * (1.0 - s2);
-    const double dcond1 = ds1;
-    const double dcond2 = ds2 * (1.0 - cond1) + s2 * (-dcond1);
-    const double dcond3 = ds0 * (1.0 - s2) + s0 * (-ds2);
-    const double dcond4 = -ds0;
-
-    double flow2 = 0.0;
-    double dflow2_dx = 0.0;
-    if (edgeData.p1 == edgeData.p_max) {
-        flow2 = q1;
-        dflow2_dx = 0.0;
-    } else {
-        const double denom = (p1 - p_max);
-        flow2 = q1 * (x - p_max) / denom;
-        dflow2_dx = q1 / denom;
-    }
-
-    double flow3 = 0.0;
-    double dflow3_dx = 0.0;
-    if (edgeData.p1 == 0.0) {
-        flow3 = q_max;
-        dflow3_dx = 0.0;
-    } else {
-        flow3 = q1 + (q_max - q1) * (x - p1) / (-p1);
-        dflow3_dx = (q_max - q1) / (-p1);
-    }
-
-    // flow = cond2*flow2 + cond3*flow3 + cond4*q_max
-    const double dflow_dx =
-        dcond2 * flow2 + cond2 * dflow2_dx +
-        dcond3 * flow3 + cond3 * dflow3_dx +
-        dcond4 * q_max;
-
-    const double dflow_ddp = -dflow_dx;
-    if (!std::isfinite(dflow_ddp)) return 0.0;
-    return dflow_ddp;
+    using ventilation::flow_curve::FanCurve;
+    if (!(FanCurve::width > 0.0)) return 0.0;
+    const auto curve = FanCurve::at<true>(dp, edgeData);
+    // Fan pressure is -dp. Convert the derivative back to the branch sign.
+    const double derivative = -(
+        curve.middleWeightSlope * curve.middleFlow + curve.middleWeight * curve.middleSlope +
+        curve.lowPressureWeightSlope * curve.lowPressureFlow
+        + curve.lowPressureWeight * curve.lowPressureSlope +
+        curve.freeFlowWeightSlope * edgeData.q_max);
+    return std::isfinite(derivative) ? derivative : 0.0;
 }
 } // namespace FanJacobian
 

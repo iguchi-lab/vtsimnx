@@ -223,28 +223,82 @@ std::vector<std::string> identifyWindPressureNodes(
     return keys;
 }
 
-PressureSolveResult runWindPressureContinuation(
+namespace {
+
+// Trial pressures must not survive a rejected solve or an exception.
+class PressureTrials {
+public:
+    PressureTrials(Graph& graph, const std::unordered_map<std::string, Vertex>& keys)
+        : graph_(graph), keys_(keys), snapshot_(snapshotPressures(graph)) {}
+
+    PressureTrials(const PressureTrials&) = delete;
+    PressureTrials& operator=(const PressureTrials&) = delete;
+
+    ~PressureTrials() {
+        if (!accepted_) reset();
+    }
+
+    void reset() { restorePressures(graph_, keys_, snapshot_); }
+    void accept() noexcept { accepted_ = true; }
+    const PressureMap& snapshot() const { return snapshot_; }
+
+private:
+    Graph& graph_;
+    const std::unordered_map<std::string, Vertex>& keys_;
+    PressureMap snapshot_;
+    bool accepted_ = false;
+};
+
+std::optional<PressureSolveResult> retryAtFixedWind(
         Graph& graph,
         const std::unordered_map<std::string, Vertex>& keyToVertex,
-        WindPressureHistory& history,
+        PressureTrials& trials,
+        const PressureSolveResult& first,
         std::ostream& logs,
         bool refinePressure,
         const PressureSolveFn& solve,
         simulation::TimestepSolveMetrics* metrics) {
-    const auto snapshot = snapshotPressures(graph);
-    auto first = solve(refinePressure);
-    recordSolveMetrics(metrics, first);
-    if (first.accepted) {
-        history.commitAcceptedTarget();
-        return first;
+    PressureMap candidate;
+    PressureMap midpoint;
+    for (const auto& [key, pressure] : first.pressures) {
+        const auto vertex = keyToVertex.find(key);
+        const auto previous = trials.snapshot().find(key);
+        if (vertex == keyToVertex.end() || !graph[vertex->second].calc_p ||
+            previous == trials.snapshot().end() || !std::isfinite(pressure)) continue;
+        candidate.emplace(key, pressure);
+        midpoint.emplace(key, 0.5 * (previous->second + pressure));
     }
-
-    logWorstUnknownResidual(graph, keyToVertex, first, logs);
-    if (!history.eligible()) {
-        restorePressures(graph, keyToVertex, snapshot);
-        return first;
+    struct Attempt { const char* name; const PressureMap* seed; bool refine; };
+    const Attempt attempts[] = {
+        {"candidate", &candidate, true},
+        {"midpoint", &midpoint, true},
+        {"original", nullptr, !refinePressure},
+    };
+    for (const auto& attempt : attempts) {
+        if (attempt.seed && attempt.seed->empty()) continue;
+        trials.reset();
+        if (attempt.seed) applyUnknownPressures(graph, keyToVertex, *attempt.seed);
+        auto retry = solve(attempt.refine);
+        recordSolveMetrics(metrics, retry);
+        std::ostringstream oss;
+        oss << std::scientific << "[FixedWindRetry] seed=" << attempt.name
+            << " refine=" << attempt.refine << " accepted=" << retry.accepted
+            << " residual_m3_s=" << retry.metrics.maxAbs << " method=" << retry.method;
+        writeDomainLog(logs, "圧力", oss.str());
+        if (retry.accepted) return retry;
     }
+    return std::nullopt;
+}
 
+std::optional<PressureSolveResult> retryAcrossWindChange(
+        Graph& graph,
+        const std::unordered_map<std::string, Vertex>& keyToVertex,
+        PressureTrials& trials,
+        const WindPressureHistory& history,
+        std::ostream& logs,
+        bool refinePressure,
+        const PressureSolveFn& solve,
+        simulation::TimestepSolveMetrics* metrics) {
     if (metrics != nullptr) {
         ++metrics->pressureWindContinuationAttempts;
     }
@@ -256,7 +310,7 @@ PressureSolveResult runWindPressureContinuation(
     }
 
     for (int divisions : kWindContinuationDivisions) {
-        restorePressures(graph, keyToVertex, snapshot);
+        trials.reset();
         for (int i = 0; i <= divisions; ++i) {
             setInterpolatedWind(graph, keyToVertex, history.start(), history.target(),
                                 i, divisions);
@@ -277,7 +331,6 @@ PressureSolveResult runWindPressureContinuation(
                 break;
             }
             if (i == divisions) {
-                history.commitAcceptedTarget();
                 if (metrics != nullptr) {
                     ++metrics->pressureWindContinuationAccepted;
                 }
@@ -287,8 +340,41 @@ PressureSolveResult runWindPressureContinuation(
         }
     }
 
-    restorePressures(graph, keyToVertex, snapshot);
-    return first;
+    return std::nullopt;
+}
+
+} // namespace
+
+PressureSolveResult runWindPressureContinuation(
+        Graph& graph,
+        const std::unordered_map<std::string, Vertex>& keyToVertex,
+        WindPressureHistory& history,
+        std::ostream& logs,
+        bool refinePressure,
+        const PressureSolveFn& solve,
+        simulation::TimestepSolveMetrics* metrics) {
+    PressureTrials trials(graph, keyToVertex);
+    auto first = solve(refinePressure);
+    recordSolveMetrics(metrics, first);
+    if (first.accepted) {
+        history.commitAcceptedTarget();
+        trials.accept();
+        return first;
+    }
+
+    logWorstUnknownResidual(graph, keyToVertex, first, logs);
+    std::optional<PressureSolveResult> retry;
+    if (history.eligible()) {
+        retry = retryAcrossWindChange(graph, keyToVertex, trials, history, logs,
+                                      refinePressure, solve, metrics);
+    } else if (!history.target().empty() && history.accepted() == history.target()) {
+        retry = retryAtFixedWind(graph, keyToVertex, trials, first, logs,
+                                refinePressure, solve, metrics);
+    }
+    if (!retry) return first;
+    history.commitAcceptedTarget();
+    trials.accept();
+    return std::move(*retry);
 }
 
 PressureSolveResult solvePressureWithWindContinuation(

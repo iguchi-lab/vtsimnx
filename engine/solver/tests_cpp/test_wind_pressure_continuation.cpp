@@ -237,6 +237,65 @@ void testSkipWithoutHistoryOrUnchangedWind() {
                "unchanged wind does not continue");
 }
 
+void testFixedWindRetryUsesMidpointWithoutChangingBoundary() {
+    std::ostringstream logs;
+    auto net = makeTwoNodeNet(3.0, 1.0, logs);
+    auto& history = net.windPressureHistory();
+    history.prepare(net.getGraph(), net.getKeyToVertex(), {"EXT"});
+    history.commitAcceptedTarget();
+    simulation::TimestepSolveMetrics metrics;
+    const double expectedSeeds[] = {1.0, 5.0, 3.0};
+    std::size_t calls = 0;
+    auto result = ventilation::runWindPressureContinuation(
+        net.getGraph(), net.getKeyToVertex(), history, logs, false,
+        [&](bool refine) {
+            expectTrue(calls < 3, "unexpected fixed-wind attempt");
+            expectNear(net.getNode("EXT").current_p, 3.0, 0.0, "fixed boundary");
+            expectNear(net.getNode("ROOM").current_p, expectedSeeds[calls], 0.0, "retry seed");
+            expectTrue(refine == (calls != 0), "retry refinement");
+            auto trial = fakeResult(net.getGraph(), ++calls == 3, 0.0);
+            if (!trial.accepted) trial.pressures["ROOM"] = 5.0;
+            // Even a candidate with a wrong fixed pressure must not alter it.
+            trial.pressures["EXT"] = 99.0;
+            return trial;
+        }, &metrics);
+    expectTrue(result.accepted && calls == 3, "midpoint retry accepted");
+    expectTrue(metrics.pressureSolveCalls == 3, "all solves counted");
+    expectTrue(metrics.pressureWindContinuationAttempts == 0, "no wind interpolation");
+    expectNear(net.getNode("EXT").current_p, 3.0, 0.0, "accepted boundary");
+}
+
+void testRetryExceptionRestoresGraph() {
+    for (double target : {3.0, 7.0}) {
+        std::ostringstream logs;
+        auto net = makeTwoNodeNet(3.0, 1.0, logs);
+        auto& history = net.windPressureHistory();
+        history.prepare(net.getGraph(), net.getKeyToVertex(), {"EXT"});
+        history.commitAcceptedTarget();
+        net.getNode("EXT").current_p = target;
+        history.prepare(net.getGraph(), net.getKeyToVertex(), {"EXT"});
+        int calls = 0;
+        bool threw = false;
+        try {
+            (void)ventilation::runWindPressureContinuation(
+                net.getGraph(), net.getKeyToVertex(), history, logs, false,
+                [&](bool) {
+                    if (++calls == 2) {
+                        net.getNode("ROOM").current_p = 99.0;
+                        throw std::runtime_error("test retry exception");
+                    }
+                    return fakeResult(net.getGraph(), false, 0.2);
+                });
+        } catch (const std::runtime_error& e) {
+            threw = std::string(e.what()) == "test retry exception";
+        }
+        expectTrue(threw && calls == 2, "retry exception propagated");
+        expectNear(net.getNode("EXT").current_p, target, 0.0, "restored boundary");
+        expectNear(net.getNode("ROOM").current_p, 1.0, 0.0, "restored unknown pressure");
+        expectNear(history.accepted().at("EXT"), 3.0, 0.0, "history unchanged");
+    }
+}
+
 void testSeparateInstancesDoNotShareHistory() {
     std::ostringstream logs;
     auto netA = makeTwoNodeNet(1.0, 0.0, logs);
@@ -366,6 +425,8 @@ int main() {
         testContinuationWalksN8AndCommits();
         testRestoreOnFailureDoesNotCommit();
         testSkipWithoutHistoryOrUnchangedWind();
+        testFixedWindRetryUsesMidpointWithoutChangingBoundary();
+        testRetryExceptionRestoresGraph();
         testSeparateInstancesDoNotShareHistory();
         testRebuildClearsHistory();
         testCoupledOrdinaryIdentityAndJumpRestore();
