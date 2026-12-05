@@ -1,10 +1,13 @@
 #include <cmath>
 #include <iostream>
-#include <limits>
+#include <sstream>
+#include <stdexcept>
 #include <string>
 #include <vector>
  
-#include "core/ventilation/flow_calculation.h"
+#include "core/ventilation/passive_dead_end_reduction.h"
+#include "network/humidity_network.h"
+#include "network/thermal_network.h"
 #include "network/ventilation_network.h"
  
 namespace {
@@ -58,98 +61,122 @@ EdgeProperties makeGapEdge(const std::string& key,
     return e;
 }
  
-} // namespace
- 
-int main() {
-    // 回帰テスト:
-    // - FlowRateMap は (source,target) の合算（並列枝は合算）になりうる
-    // - それを各枝へそのまま配ると並列枝が同じ flow_rate になってしまう
-    // - updateFlowRatesInGraph() は差圧から枝ごとの流量を再計算して更新すべき
+void testAcceptedBranchesReachHeatAndHumidity() {
+    std::ostringstream logs;
+    SimulationConstants constants{};
+    constants.pressureCalc = true;
+    constants.temperatureCalc = true;
+    constants.ventilationTolerance = 1e-8;
+    auto low = makeNode("LOW");
+    auto high = makeNode("HIGH");
+    low.calc_p = high.calc_p = false;
+    high.current_p = 5.0;
+    std::vector<VertexProperties> nodes{low, high};
+    auto disabled = makeGapEdge("disabled", "disabled", "LOW", "HIGH", 0.4, 1.0);
+    disabled.current_enabled = false;
+    auto prescribed = makeGapEdge("prescribed", "prescribed", "LOW", "HIGH", 0.2, 1.0);
+    prescribed.has_prescribed_vol = true;
+    prescribed.vol = {0.03};
+    prescribed.current_vol = 0.03;
+    std::vector<EdgeProperties> edges{
+        makeGapEdge("small", "small", "LOW", "HIGH", 0.01, 1.0),
+        makeGapEdge("large", "large", "LOW", "HIGH", 0.02, 1.0),
+        disabled, prescribed,
+    };
     VentilationNetwork net;
-    net.addNode(makeNode("A"));
-    net.addNode(makeNode("B"));
- 
-    // A->B の並列枝2本（係数aが異なるので、同一差圧でも流量は異なる）
-    net.addEdge(makeGapEdge("A->B(1)", "A->B(1)", "A", "B", /*a=*/0.01, /*n=*/1.0));
-    net.addEdge(makeGapEdge("A->B(2)", "A->B(2)", "A", "B", /*a=*/0.02, /*n=*/1.0));
- 
-    // 差圧 dp = 100Pa を作る（高さ補正は0）
-    PressureMap pm;
-    pm["A"] = 100.0;
-    pm["B"] = 0.0;
-    net.updateNodePressures(pm);
- 
-    // 合算 flowRates（旧実装ではこれが各枝にそのまま配られていた）
-    FlowRateMap flowRates;
-    flowRates[{ "A", "B" }] = 999.0;
- 
-    net.updateFlowRatesInGraph(flowRates);
- 
-    const Graph& g = net.getGraph();
-    double q1 = std::numeric_limits<double>::quiet_NaN();
-    double q2 = std::numeric_limits<double>::quiet_NaN();
-    double exp1 = std::numeric_limits<double>::quiet_NaN();
-    double exp2 = std::numeric_limits<double>::quiet_NaN();
- 
-    for (auto e : boost::make_iterator_range(boost::edges(g))) {
-        const auto& ep = g[e];
-        if (ep.key == "A->B(1)") {
-            q1 = ep.flow_rate;
-            exp1 = FlowCalculation::calculateUnifiedFlow(/*dp=*/100.0, ep);
-            expectNear(q1, exp1, 1e-12, "parallel(1): flow_rate matches per-edge recompute");
-        } else if (ep.key == "A->B(2)") {
-            q2 = ep.flow_rate;
-            exp2 = FlowCalculation::calculateUnifiedFlow(/*dp=*/100.0, ep);
-            expectNear(q2, exp2, 1e-12, "parallel(2): flow_rate matches per-edge recompute");
-        }
+    ThermalNetwork thermal;
+    net.buildFromData(nodes, edges, constants, logs);
+    thermal.buildFromData(nodes, {}, edges, constants, logs);
+    const auto result = net.solvePressureDetailed(constants, logs);
+    expectTrue(result.accepted, "fixed boundaries have a valid evaluated flow");
+    expectNear(result.branchFlows.at("small"), -0.05, 1e-15, "small branch reverses");
+    expectNear(result.branchFlows.at("large"), -0.10, 1e-15, "large branch reverses separately");
+    expectNear(result.branchFlows.at("disabled"), 0.0, 0.0, "disabled branch is recorded as zero");
+    expectNear(result.branchFlows.at("prescribed"), 0.03, 0.0, "prescribed flow takes precedence");
+    expectNear(result.flows.at({"LOW", "HIGH"}), -0.12, 1e-15, "legacy pair sum");
+    expectNear(result.balances.at("LOW"), 0.12, 1e-15, "balance uses the evaluated branch values");
+
+    auto incomplete = result;
+    incomplete.branchFlows.erase("large");
+    incomplete.pressures.at("LOW") = 99.0;
+    bool rejected = false;
+    try {
+        net.applySolveResults(incomplete);
+    } catch (const std::invalid_argument&) {
+        rejected = true;
     }
- 
-    expectTrue(std::isfinite(q1) && std::isfinite(q2), "both parallel branch flow rates are set");
-    expectTrue(std::isfinite(exp1) && std::isfinite(exp2), "expected flow rates are finite");
-    expectTrue(std::abs(q1 - q2) > 1e-9, "parallel branches should not share the same flow_rate");
+    expectTrue(rejected, "incomplete snapshot must be rejected");
+    expectNear(net.getNode("LOW").current_p, 0.0, 0.0, "no partial pressure update");
 
-    // -----------------------------
-    // disabled / vol 指定枝は updateFlowRatesInGraph でも unified と同じ結果
-    // -----------------------------
-    {
-        VentilationNetwork net2;
-        net2.addNode(makeNode("A"));
-        net2.addNode(makeNode("B"));
-
-        EdgeProperties open = makeGapEdge("OPEN", "OPEN", "A", "B", 0.01, 1.0);
-        open.current_enabled = false;
-        net2.addEdge(open);
-
-        EdgeProperties volEdge{};
-        volEdge.key = "VOL";
-        volEdge.unique_id = "VOL";
-        volEdge.type = "gap";
-        volEdge.source = "A";
-        volEdge.target = "B";
-        volEdge.a = 0.05;
-        volEdge.n = 1.0;
-        volEdge.has_prescribed_vol = true;
-        volEdge.current_vol = 0.3;
-        volEdge.current_enabled = true;
-        net2.addEdge(volEdge);
-
-        PressureMap pm2;
-        pm2["A"] = 50.0;
-        pm2["B"] = 0.0;
-        net2.updateNodePressures(pm2);
-        net2.updateFlowRatesInGraph({});
-
-        const Graph& g2 = net2.getGraph();
-        for (auto e : boost::make_iterator_range(boost::edges(g2))) {
-            const auto& ep = g2[e];
-            if (ep.key == "OPEN") {
-                expectNear(ep.flow_rate, 0.0, 0.0, "disabled gap: stored flow_rate == 0");
-            } else if (ep.key == "VOL") {
-                expectNear(ep.flow_rate, 0.3, 0.0, "vol-specified gap: stored flow_rate == current_vol");
-            }
+    // Force a recomputation to give a different answer. Commit must still use
+    // the evaluated snapshot even if the graph's resistances are edited meanwhile.
+    auto& graph = net.getGraph();
+    for (auto edge : boost::make_iterator_range(boost::edges(graph))) graph[edge].a = 0.0;
+    net.applySolveResults(result);
+    thermal.syncFlowRatesFromVentilationNetwork(net);
+    const auto& heatGraph = thermal.getGraph();
+    for (auto edge : boost::make_iterator_range(boost::edges(graph))) {
+        const auto& ep = graph[edge];
+        expectNear(ep.flow_rate, result.branchFlows.at(ep.unique_id), 0.0, ep.unique_id + " accepted flow");
+        const std::string heatId = "advection_" + ep.unique_id;
+        bool found = false;
+        for (auto he : boost::make_iterator_range(boost::edges(heatGraph))) {
+            if (heatGraph[he].unique_id != heatId) continue;
+            expectNear(heatGraph[he].flow_rate, ep.flow_rate, 0.0, heatId + " not recomputed");
+            found = true;
         }
+        expectTrue(found, heatId + " exists");
     }
 
+    HumidityNetwork humidity;
+    HumidityNetworkTerms terms;
+    humidity.buildTerms({heatGraph, thermal.getKeyToVertex()}, net, terms);
+    const auto lowIndex = thermal.getKeyToVertex().at("LOW");
+    const auto highIndex = thermal.getKeyToVertex().at("HIGH");
+    const auto& incoming = terms.inflow.at(lowIndex);
+    expectTrue(incoming.size() == 1 && incoming.front().first == highIndex,
+               "humidity uses HIGH as the upstream node for reverse branches");
+    if (!incoming.empty()) {
+        expectNear(incoming.front().second, 0.15 * PhysicalConstants::DENSITY_DRY_AIR, 1e-15,
+                   "humidity sums both reverse branches and excludes the disabled branch");
+    }
+    expectNear(terms.outSum.at(lowIndex), 0.03 * PhysicalConstants::DENSITY_DRY_AIR, 1e-15,
+               "humidity keeps the forward fixed-flow branch separate");
+}
+
+void testRestoredDeadEndKeepsEvaluatedZero() {
+    std::ostringstream logs;
+    SimulationConstants constants{};
+    constants.pressureCalc = true;
+    constants.ventilationTolerance = 1e-8;
+    auto boundary = makeNode("EXT");
+    boundary.calc_p = false;
+    boundary.current_p = 10.0;
+    auto end = makeNode("END");
+    end.current_t = 30.0;
+    auto branch = makeGapEdge("leaf", "leaf", "EXT", "END", 0.01, 1.0);
+    branch.h_from = 1.0;
+    branch.h_to = 2.0;
+    VentilationNetwork net;
+    net.buildFromData({boundary, end}, {branch}, constants, logs);
+    ventilation::PassiveDeadEndReduction reduction(net.getGraph());
+    auto result = net.solvePressureDetailed(constants, logs);
+    expectNear(result.branchFlows.at("leaf"), 0.0, 0.0, "reduced branch evaluated as zero");
+    reduction.expand(result, constants.ventilationTolerance);
+    expectTrue(result.accepted && net.getNode("END").calc_p, "restored topology accepts the solution");
+    expectNear(result.balances.at("END"), 0.0, 0.0, "restored leaf balance");
+    net.applySolveResults(result);
+    const auto& graph = net.getGraph();
+    const auto edge = *boost::edges(graph).first;
+    expectTrue(graph[edge].current_enabled, "leaf is enabled after restoration");
+    expectNear(graph[edge].flow_rate, result.branchFlows.at("leaf"), 0.0, "restored leaf uses the same zero");
+}
+
+} // namespace
+
+int main() {
+    testAcceptedBranchesReachHeatAndHumidity();
+    testRestoredDeadEndKeepsEvaluatedZero();
     if (g_failures == 0) {
         std::cout << "[OK] all tests passed\n";
         return 0;
@@ -157,5 +184,3 @@ int main() {
     std::cerr << "[NG] failures=" << g_failures << "\n";
     return 1;
 }
-
-

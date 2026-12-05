@@ -105,9 +105,6 @@ public:
         result.accepted = result.accepted && acceptMassBalance(result.metrics, tolerance);
     }
 
-    void applyExactZeroFlows() {
-        for (const auto& leaf : leaves_) graph_[leaf.edge].flow_rate = 0.0;
-    }
 };
 
 } // namespace ventilation

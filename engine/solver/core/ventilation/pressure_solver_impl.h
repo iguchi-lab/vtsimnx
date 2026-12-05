@@ -180,16 +180,18 @@ struct PressureSolver::Impl {
 
     struct FlowComputationResult {
         FlowRateMap flows;
+        ventilation::BranchFlowRateMap branchFlows;
         bool ok = true;
         std::string detail;
     };
 
-    FlowComputationResult calculateFlowRates(const PressureMap& pressureMap);
+    FlowComputationResult calculateFlowRates(const PressureMap& pressureMap, bool keepBranchFlows);
     std::optional<std::map<std::string, double>> calculateIndividualFlowRates(const PressureMap& pressureMap);
 
     ventilation::PressureSolutionEvaluation evaluatePressureSolution(
         const PressureMap& pressureMap,
-        double massBalanceMaxAbs);
+        double massBalanceMaxAbs,
+        bool keepBranchFlows = false);
 
     ventilation::InterfaceFlowConsistency evaluateInterfaceFlowConsistency(
         const PressureMap& pressureMap,

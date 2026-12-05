@@ -40,7 +40,7 @@ inline double calcFanFlow(double dp, const EdgeProperties& edgeData) {
 }
 
 // 統一風量計算インターフェース。
-// 戻り値は体積流量 [m³/s]。updateFlowRatesInGraph と同じ有効／固定判定を使う。
+// 戻り値は枝の指定方向を正とする体積流量 [m³/s]。
 // law は resolveFlowLaw で問題作成時に決め、同じ区分をヤコビアンにも渡す。
 inline double calculateUnifiedFlow(double dp, const EdgeProperties& edgeData, FlowLaw law) {
     switch (law) {
