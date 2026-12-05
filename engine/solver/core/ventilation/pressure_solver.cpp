@@ -416,6 +416,26 @@ ventilation::PressureSolutionEvaluation PressureSolver::Impl::evaluatePressureSo
     return eval;
 }
 
+namespace {
+
+// Only the evaluation of the pressure map being returned determines acceptance.
+PressureSolveResult makeEvaluatedPressureResult(
+        PressureMap pressures,
+        ventilation::PressureSolutionEvaluation evaluation,
+        const char* method,
+        const ceres::Solver::Summary& searchSummary,
+        bool usedFallback = false) {
+    const bool accepted = evaluation.accepted;
+    return makePressureSolveResult(
+        std::move(pressures), std::move(evaluation.flows),
+        std::move(evaluation.allNodeBalances), accepted, evaluation.solvedNodeMetrics,
+        accepted ? method : "",
+        accepted ? static_cast<int>(searchSummary.num_successful_steps) : 0,
+        accepted && usedFallback);
+}
+
+} // namespace
+
 ventilation::InterfaceFlowConsistency PressureSolver::Impl::evaluateInterfaceFlowConsistency(
         const PressureMap& pressureMap,
         const std::vector<std::pair<Edge, double>>& frozenFlows) const {
@@ -461,8 +481,7 @@ std::optional<PressureSolver::Impl::SolverResult> PressureSolver::Impl::tryPrima
     }
 
     ceres::Solver::Summary summary;
-    bool physicalAccepted = false;
-    runPrimarySolvers(constants, *problemPtr, summary, setup, massBalanceMaxAbs, physicalAccepted);
+    searchPrimaryPressure(constants, *problemPtr, summary, setup, massBalanceMaxAbs);
 
     PressureMap pressureMap = extractPressures(setup.pressures, setup.nodeNames);
     auto eval = evaluatePressureSolution(pressureMap, massBalanceMaxAbs);
@@ -476,14 +495,12 @@ std::optional<PressureSolver::Impl::SolverResult> PressureSolver::Impl::tryPrima
             << " | accepted=" << (eval.accepted ? 1 : 0);
         writeDomainLog(logFile_, "圧力", oss.str());
     }
-    if (!eval.flowOk || !eval.accepted) {
+    if (!eval.accepted) {
         return std::nullopt;
     }
     network_.setLastPressureConverged(true);
-    return makePressureSolveResult(
-        pressureMap, eval.flows, eval.allNodeBalances,
-        /*accepted=*/true, eval.solvedNodeMetrics, "fallback_warmstart",
-        static_cast<int>(summary.num_successful_steps), /*usedFallback=*/true);
+    return makeEvaluatedPressureResult(std::move(pressureMap), std::move(eval),
+                                       "fallback_warmstart", summary, /*usedFallback=*/true);
 }
 
 std::optional<std::map<std::string, double>> PressureSolver::Impl::calculateIndividualFlowRates(
@@ -560,9 +577,8 @@ PressureSolver::Impl::SolverResult PressureSolver::Impl::solvePressures(
     ceres::Problem& problem = *primaryProblem_;
 
     ceres::Solver::Summary summary;
-    bool physicalAccepted = false;
-    runPrimarySolvers(constants, problem, summary, setup, tols.massBalanceMaxAbs, physicalAccepted,
-                      refineForCoupling);
+    searchPrimaryPressure(constants, problem, summary, setup, tols.massBalanceMaxAbs,
+                          refineForCoupling);
 
     PressureMap pressureMap = extractPressures(pressures, nodeNames);
     auto eval = evaluatePressureSolution(pressureMap, tols.massBalanceMaxAbs);
@@ -571,7 +587,6 @@ PressureSolver::Impl::SolverResult PressureSolver::Impl::solvePressures(
         network_.setLastPressureConverged(false);
     } else {
         const auto& metrics = eval.solvedNodeMetrics;
-        const bool massAccepted = physicalAccepted || eval.accepted;
         const bool ceresSaidConverged = summary.termination_type == ceres::CONVERGENCE;
         std::ostringstream oss;
         oss << std::scientific << std::setprecision(6);
@@ -581,20 +596,18 @@ PressureSolver::Impl::SolverResult PressureSolver::Impl::solvePressures(
             << " | mass_maxAbs=" << metrics.maxAbs
             << " | mass_tol=" << tols.massBalanceMaxAbs
             << " | solved_nodes=" << metrics.nodeCount
-            << " | physical_accepted=" << (massAccepted ? 1 : 0)
+            << " | physical_accepted=" << (eval.accepted ? 1 : 0)
             << " | iter=" << summary.iterations.size();
         writeDomainLog(logFile_, "圧力", oss.str());
-        if (massAccepted) {
+        if (eval.accepted) {
             network_.setLastPressureConverged(true);
             std::ostringstream acceptedLog;
             acceptedLog << std::scientific << std::setprecision(6) << metrics.maxAbs;
             writeDomainLog(logFile_, "圧力",
                      "物理収支合格 | mass_maxAbs=" + acceptedLog.str() +
                          " | tol=" + std::to_string(tols.massBalanceMaxAbs));
-            return makePressureSolveResult(
-                pressureMap, eval.flows, eval.allNodeBalances,
-                /*accepted=*/true, metrics, "primary",
-                static_cast<int>(summary.num_successful_steps), /*usedFallback=*/false);
+            return makeEvaluatedPressureResult(std::move(pressureMap), std::move(eval),
+                                               "primary", summary);
         }
     }
 
@@ -604,10 +617,6 @@ PressureSolver::Impl::SolverResult PressureSolver::Impl::solvePressures(
     }
 
     network_.setLastPressureConverged(false);
-    if (!eval.flowOk) {
-        return makePressureSolveResult(pressureMap, {}, {}, /*accepted=*/false, {}, "");
-    }
-    return makePressureSolveResult(
-        pressureMap, eval.flows, eval.allNodeBalances,
-        /*accepted=*/false, eval.solvedNodeMetrics, "");
+    return makeEvaluatedPressureResult(std::move(pressureMap), std::move(eval),
+                                       "primary", summary);
 }

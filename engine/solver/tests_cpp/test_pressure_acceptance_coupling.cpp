@@ -429,6 +429,46 @@ void testDirectTContextsIndependentAcrossNetworks() {
     expectTrue(statsB2.calls == 1, "netB unchanged");
 }
 
+void testNumericalStopDoesNotDecideFinalAcceptance() {
+    std::ostringstream logs;
+    auto c = baseConstants();
+    c.logVerbosity = 1;
+    const auto ext = makeVentNode("EXT", false, 10.0);
+    const auto room = makeVentNode("ROOM", true, 4.9);
+    VentilationNetwork net;
+    net.buildFromData({ext, room}, {makeFixedFlow("EXT->ROOM", "EXT", "ROOM", 0.1)},
+                      c, logs);
+    const auto rejected = net.solvePressureDetailed(c, logs);
+    expectTrue(logs.str().find("ceres_term=CONVERGENCE") != std::string::npos,
+               "stationary but unbalanced candidate terminates numerically");
+    expectTrue(!rejected.accepted && !net.getLastPressureConverged(),
+               "numerically converged candidate is rejected by flow balance");
+    expectNear(rejected.balances.at("ROOM"), 0.1, 1e-12,
+               "rejected result retains the evaluated candidate residual");
+
+    logs.str("");
+    logs.clear();
+    c.maxInnerIterations = 0;
+    c.ventilationTolerance = 1e-6;
+    auto inlet = makeOpening("EXT->ROOM", "EXT", "ROOM");
+    auto outlet = makeOpening("ROOM->LOW", "ROOM", "LOW");
+    for (auto* edge : {&inlet, &outlet}) {
+        edge->type = "gap";
+        edge->a = 1e-6;
+        edge->n = 1.81;
+    }
+    net.buildFromData({ext, room, makeVentNode("LOW", false, 0.0)}, {inlet, outlet}, c, logs);
+    const auto accepted = net.solvePressureDetailed(c, logs);
+    expectTrue(logs.str().find("ceres_term=OTHER") != std::string::npos,
+               "zero numerical iterations need not report convergence");
+    expectTrue(accepted.accepted && accepted.method == "primary" && net.getLastPressureConverged(),
+               "physically balanced final candidate is independently accepted");
+    expectTrue(std::abs(accepted.balances.at("ROOM")) <= c.ventilationTolerance,
+               "accepted result contains the checked balance");
+    expectNear(accepted.flows.at({"EXT", "ROOM"}) - accepted.flows.at({"ROOM", "LOW"}),
+               accepted.balances.at("ROOM"), 1e-15, "accepted flows match the checked balance");
+}
+
 // 不採用圧力→フォールバック時、Ceres CONVERGENCE を UNKNOWN と出さない
 void testFallbackLogsConvergenceNotUnknown() {
     std::ostringstream logs;
@@ -476,6 +516,7 @@ int main() {
         testDeadEndTreeHydrostaticsAndFanRestart();
         testFailedReducedSolveRestoresTopologyAndState();
         testDirectTContextsIndependentAcrossNetworks();
+        testNumericalStopDoesNotDecideFinalAcceptance();
         testFallbackLogsConvergenceNotUnknown();
         std::cout << "[OK] all tests passed\n";
         return 0;
