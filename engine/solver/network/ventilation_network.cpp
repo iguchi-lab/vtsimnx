@@ -141,6 +141,7 @@ void VentilationNetwork::buildFromData(const std::vector<VertexProperties>& allN
     keyToVertex.clear();
     invalidateCaches();
     lastPressureConverged = false;
+    windPressureHistory_.clear();
 
     // pressureCalc=false でも、熱計算（移流）で換気ブランチの fixed_flow 等が必要になるため
     // 換気回路網自体は構築しておく（圧力は解かない）。

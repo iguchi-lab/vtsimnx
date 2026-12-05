@@ -386,6 +386,10 @@ static bool runSimulationLoop(const InputData& inputData,
                 runMetrics.pressureSolveCalls += stepMetrics.pressureSolveCalls;
                 runMetrics.pressureCeresIterations += stepMetrics.pressureCeresIterations;
                 runMetrics.pressureFallbackCount += stepMetrics.pressureFallbackCount;
+                runMetrics.pressureWindContinuationAttempts +=
+                    stepMetrics.pressureWindContinuationAttempts;
+                runMetrics.pressureWindContinuationAccepted +=
+                    stepMetrics.pressureWindContinuationAccepted;
                 runMetrics.thermalRhsOnlyBuilds += stepMetrics.thermalRhsOnlyBuilds;
                 runMetrics.thermalFullBuilds += stepMetrics.thermalFullBuilds;
                 runMetrics.humidityPatternAnalyzes += stepMetrics.humidityPatternAnalyzes;

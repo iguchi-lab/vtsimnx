@@ -1,0 +1,319 @@
+#include "core/ventilation/wind_pressure_continuation.h"
+
+#include "core/ventilation/flow_calculation.h"
+#include "core/ventilation/pressure_solver.h"
+#include "network/ventilation_network.h"
+#include "utils/utils.h"
+
+#include <algorithm>
+#include <cmath>
+#include <iomanip>
+#include <sstream>
+#include <utility>
+
+#include <boost/range/iterator_range.hpp>
+
+namespace ventilation {
+namespace {
+
+std::map<std::string, double> snapshotPressures(const Graph& graph) {
+    std::map<std::string, double> out;
+    for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
+        out.emplace(graph[v].key, graph[v].current_p);
+    }
+    return out;
+}
+
+void restorePressures(Graph& graph,
+                      const std::unordered_map<std::string, Vertex>& keyToVertex,
+                      const std::map<std::string, double>& snapshot) {
+    for (const auto& entry : snapshot) {
+        const auto it = keyToVertex.find(entry.first);
+        if (it != keyToVertex.end()) {
+            graph[it->second].current_p = entry.second;
+        }
+    }
+}
+
+void applyUnknownPressures(Graph& graph,
+                           const std::unordered_map<std::string, Vertex>& keyToVertex,
+                           const PressureMap& pressures) {
+    for (const auto& entry : pressures) {
+        const auto it = keyToVertex.find(entry.first);
+        if (it == keyToVertex.end()) continue;
+        auto& node = graph[it->second];
+        if (node.calc_p) {
+            node.current_p = entry.second;
+        }
+    }
+}
+
+void setInterpolatedWind(Graph& graph,
+                         const std::unordered_map<std::string, Vertex>& keyToVertex,
+                         const std::map<std::string, double>& start,
+                         const std::map<std::string, double>& target,
+                         int step,
+                         int divisions) {
+    const bool atTarget = (step == divisions);
+    const double fraction = static_cast<double>(step) / static_cast<double>(divisions);
+    for (const auto& entry : target) {
+        const auto it = keyToVertex.find(entry.first);
+        if (it == keyToVertex.end()) continue;
+        if (atTarget) {
+            graph[it->second].current_p = entry.second;
+            continue;
+        }
+        const auto startIt = start.find(entry.first);
+        const double origin = (startIt == start.end()) ? entry.second : startIt->second;
+        graph[it->second].current_p = origin + fraction * (entry.second - origin);
+    }
+}
+
+std::string formatWindMap(const std::map<std::string, double>& wind) {
+    std::ostringstream oss;
+    oss << std::scientific << std::setprecision(6);
+    bool first = true;
+    for (const auto& entry : wind) {
+        if (!first) oss << ',';
+        first = false;
+        oss << entry.first << '=' << entry.second;
+    }
+    return oss.str();
+}
+
+void recordSolveMetrics(simulation::TimestepSolveMetrics* metrics,
+                        const PressureSolveResult& result) {
+    if (metrics == nullptr) return;
+    ++metrics->pressureSolveCalls;
+    metrics->pressureCeresIterations +=
+        static_cast<std::size_t>(std::max(0, result.ceresIterations));
+    if (result.usedFallback) ++metrics->pressureFallbackCount;
+}
+
+void logWorstUnknownResidual(const Graph& graph,
+                             const std::unordered_map<std::string, Vertex>& keyToVertex,
+                             const PressureSolveResult& result,
+                             std::ostream& logs) {
+    std::string worst;
+    double maxAbs = 0.0;
+    for (const auto& entry : result.balances) {
+        const auto it = keyToVertex.find(entry.first);
+        if (it == keyToVertex.end() || !graph[it->second].calc_p) continue;
+        const double absRes = std::abs(entry.second);
+        if (absRes > maxAbs) {
+            maxAbs = absRes;
+            worst = entry.first;
+        }
+    }
+    if (worst.empty()) return;
+
+    const double signedResidual = result.balances.at(worst);
+    {
+        std::ostringstream oss;
+        oss << std::scientific << std::setprecision(6);
+        oss << "[INFO] 風圧継続診断: 残差最大の未知圧ノード=" << worst
+            << " signed_residual_m3_s=" << signedResidual;
+        writeDomainLog(logs, "圧力", oss.str());
+    }
+
+    const Vertex vertex = keyToVertex.at(worst);
+    auto totalPressure = [&](Vertex v, double height) {
+        const auto& node = graph[v];
+        const auto pIt = result.pressures.find(node.key);
+        const double p = (pIt == result.pressures.end()) ? node.current_p : pIt->second;
+        return p - calculateDensity(node.current_t) * archenv::GRAVITY * height;
+    };
+    for (auto e : boost::make_iterator_range(boost::edges(graph))) {
+        const Vertex a = boost::source(e, graph);
+        const Vertex b = boost::target(e, graph);
+        if (a != vertex && b != vertex) continue;
+        const auto& branch = graph[e];
+        const double dp = totalPressure(a, branch.h_from) - totalPressure(b, branch.h_to);
+        std::ostringstream oss;
+        oss << std::scientific << std::setprecision(6);
+        oss << "[INFO] 風圧継続診断: branch=" << branch.unique_id
+            << " from=" << graph[a].key << " to=" << graph[b].key
+            << " type=" << branch.type
+            << " enabled=" << (branch.current_enabled ? 1 : 0)
+            << " dp_pa=" << dp
+            << " q_m3_s=" << FlowCalculation::calculateUnifiedFlow(dp, branch);
+        writeDomainLog(logs, "圧力", oss.str());
+    }
+}
+
+} // namespace
+
+void WindPressureHistory::clear() {
+    accepted_.clear();
+    start_.clear();
+    target_.clear();
+    eligible_ = false;
+}
+
+bool WindPressureHistory::prepare(const Graph& graph,
+                                  const std::unordered_map<std::string, Vertex>& keyToVertex,
+                                  const std::vector<std::string>& windKeys) {
+    eligible_ = false;
+    start_.clear();
+    target_.clear();
+    for (const auto& key : windKeys) {
+        const auto it = keyToVertex.find(key);
+        if (it == keyToVertex.end()) continue;
+        target_.emplace(key, graph[it->second].current_p);
+    }
+    if (target_.empty() || accepted_.empty()) {
+        return false;
+    }
+    if (accepted_.size() != target_.size()) {
+        accepted_.clear();
+        return false;
+    }
+    for (const auto& entry : target_) {
+        if (accepted_.find(entry.first) == accepted_.end()) {
+            accepted_.clear();
+            return false;
+        }
+    }
+    if (accepted_ == target_) {
+        return false;
+    }
+    start_ = accepted_;
+    eligible_ = true;
+    return true;
+}
+
+void WindPressureHistory::commitAcceptedTarget() {
+    accepted_ = target_;
+}
+
+std::vector<std::string> identifyWindPressureNodes(
+        const Graph& graph,
+        const std::optional<std::vector<std::string>>& configured,
+        std::ostream& logs) {
+    std::vector<std::string> keys;
+    if (configured.has_value()) {
+        for (const auto& key : *configured) {
+            bool found = false;
+            for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
+                if (graph[v].key != key) continue;
+                found = true;
+                if (!graph[v].calc_p) {
+                    keys.push_back(key);
+                } else {
+                    writeDomainLog(logs, "圧力",
+                                   "[WARN] wind_pressure_nodes の '" + key +
+                                       "' は calc_p=true のため風圧継続の対象外です");
+                }
+                break;
+            }
+            if (!found) {
+                writeDomainLog(logs, "圧力",
+                               "[WARN] wind_pressure_nodes の '" + key +
+                                   "' が換気回路網にありません");
+            }
+        }
+        return keys;
+    }
+    for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
+        if (!graph[v].calc_p) {
+            keys.push_back(graph[v].key);
+        }
+    }
+    std::sort(keys.begin(), keys.end());
+    return keys;
+}
+
+PressureSolveResult runWindPressureContinuation(
+        Graph& graph,
+        const std::unordered_map<std::string, Vertex>& keyToVertex,
+        WindPressureHistory& history,
+        std::ostream& logs,
+        bool refinePressure,
+        const PressureSolveFn& solve,
+        simulation::TimestepSolveMetrics* metrics) {
+    const auto snapshot = snapshotPressures(graph);
+    auto first = solve(refinePressure);
+    recordSolveMetrics(metrics, first);
+    if (first.accepted) {
+        history.commitAcceptedTarget();
+        return first;
+    }
+
+    logWorstUnknownResidual(graph, keyToVertex, first, logs);
+    if (!history.eligible()) {
+        restorePressures(graph, keyToVertex, snapshot);
+        return first;
+    }
+
+    if (metrics != nullptr) {
+        ++metrics->pressureWindContinuationAttempts;
+    }
+    {
+        std::ostringstream oss;
+        oss << "[INFO] 風圧継続: 開始 start={" << formatWindMap(history.start())
+            << "} target={" << formatWindMap(history.target()) << "}";
+        writeDomainLog(logs, "圧力", oss.str());
+    }
+
+    for (int divisions : kWindContinuationDivisions) {
+        restorePressures(graph, keyToVertex, snapshot);
+        for (int i = 0; i <= divisions; ++i) {
+            setInterpolatedWind(graph, keyToVertex, history.start(), history.target(),
+                                i, divisions);
+            const bool refine = refinePressure && (i == divisions);
+            auto next = solve(refine);
+            recordSolveMetrics(metrics, next);
+            {
+                std::ostringstream oss;
+                oss << std::scientific << std::setprecision(6);
+                oss << "[INFO] 風圧継続: N=" << divisions << " i=" << i << "/" << divisions
+                    << " accepted=" << (next.accepted ? 1 : 0)
+                    << " method=" << (next.method.empty() ? "none" : next.method)
+                    << " residual_m3_s=" << next.metrics.maxAbs
+                    << " refine=" << (refine ? 1 : 0);
+                writeDomainLog(logs, "圧力", oss.str());
+            }
+            if (!next.accepted) {
+                break;
+            }
+            if (i == divisions) {
+                history.commitAcceptedTarget();
+                if (metrics != nullptr) {
+                    ++metrics->pressureWindContinuationAccepted;
+                }
+                return next;
+            }
+            applyUnknownPressures(graph, keyToVertex, next.pressures);
+        }
+    }
+
+    restorePressures(graph, keyToVertex, snapshot);
+    return first;
+}
+
+PressureSolveResult solvePressureWithWindContinuation(
+        VentilationNetwork& network,
+        const SimulationConstants& constants,
+        std::ostream& logs,
+        bool refinePressure,
+        const std::vector<std::string>& windKeys,
+        simulation::TimestepSolveMetrics* metrics) {
+    auto& history = network.windPressureHistory();
+    history.prepare(network.getGraph(), network.getKeyToVertex(), windKeys);
+    auto result = runWindPressureContinuation(
+        network.getGraph(),
+        network.getKeyToVertex(),
+        history,
+        logs,
+        refinePressure,
+        [&](bool refine) {
+            return network.solvePressureDetailed(constants, logs, refine);
+        },
+        metrics);
+    if (!result.accepted) {
+        network.setLastPressureConverged(false);
+    }
+    return result;
+}
+
+} // namespace ventilation

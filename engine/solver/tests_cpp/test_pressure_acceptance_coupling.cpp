@@ -14,6 +14,7 @@
 #include "network/ventilation_network.h"
 #include "simulation_coupled_step.h"
 #include "simulation_error.h"
+#include "simulation_metrics.h"
 #include "types/common_types.h"
 #include "vtsimnx_solver_timing.h"
 
@@ -253,6 +254,28 @@ void testAcceptedPressureAppliedInCoupledStep() {
     expectTrue(ventNet.getLastPressureConverged(), "accepted flag");
 }
 
+void testOrdinaryAcceptedDoesNotUseWindContinuation() {
+    std::ostringstream logs;
+    TimingList timings;
+    auto constants = baseConstants();
+    auto outH = makeVentNode("OUT_H", false, 100.0);
+    auto room = makeVentNode("ROOM", true, 0.0);
+    auto outL = makeVentNode("OUT_L", false, 0.0);
+    VentilationNetwork ventNet;
+    ThermalNetwork thermal;
+    ventNet.buildFromData({outH, room, outL},
+                          {makeOpening("OUT_H->ROOM", "OUT_H", "ROOM"),
+                           makeOpening("ROOM->OUT_L", "ROOM", "OUT_L")},
+                          constants, logs);
+    simulation::TimestepSolveMetrics metrics;
+    auto step = performCoupledStepCalculation(ventNet, thermal, constants, logs, timings,
+                                              "id", &metrics);
+    expectNear(step.pressureMap.at("ROOM"), 50.0, 1e-3, "identity room");
+    expectTrue(metrics.pressureSolveCalls == 1, "identity: one pressure solve");
+    expectTrue(metrics.pressureWindContinuationAttempts == 0, "identity: no continuation");
+    expectTrue(logs.str().find("風圧継続: 開始") == std::string::npos, "identity: no log");
+}
+
 void testDeadEndRoundoffAndSmallPrescribedFlow() {
     for (bool prescribed : {false, true}) {
         std::ostringstream logs;
@@ -448,6 +471,7 @@ int main() {
         testFixedPressureOnlyAccepted();
         testThermalNoActiveNodeState();
         testAcceptedPressureAppliedInCoupledStep();
+        testOrdinaryAcceptedDoesNotUseWindContinuation();
         testDeadEndRoundoffAndSmallPrescribedFlow();
         testDeadEndTreeHydrostaticsAndFanRestart();
         testFailedReducedSolveRestoresTopologyAndState();
