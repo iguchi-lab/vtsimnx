@@ -1,6 +1,6 @@
 # 第十四章 検証方法及び適用限界
 
-対象 commit・版・確認日は[第一章](01_general.md)に同じ。文書版：本文初稿 0.2。\
+対象 commit・版・確認日は[第一章](01_general.md)に同じ。文書版：本文初稿 0.3（第一章の注記を参照）。\
 [全体目次](README.md)
 
 ## 1. 基準
@@ -57,7 +57,21 @@ python docs/specification/examples/verify_examples.py
 
 ## 6. 初稿の範囲
 
-14章すべてに本文を置くが、全節の詳細化完了とはしない。第二章の補助関数ごとの係数、第三～五章の全入力項目の範囲・エラー表、第七章の圧力フォールバック全戦略、第八章の面生成細則、第十一章の能力探索・待ち時間、第十二章の機種別係数表と冷媒計算の完全展開を残作業とする。
+14章すべてに本文を置くが、全節の詳細化完了とはしない。第二章の補助関数ごとの係数、第三～五章の全入力項目の範囲・エラー表、第七章の圧力フォールバックのうち L-BFGS の使用条件・集約選定閾値（試行順は0.3で表 7-1 に記載）、第八章の面生成細則、第十一章の能力探索・待ち時間、第十二章の機種別係数表と冷媒計算の完全展開を残作業とする。
 
 既存実装説明へのリンクは根拠であり、この不足を本文記載済みと数えない。
 2026-09-17：確認方法、対象及び未実行範囲を明示。
+
+## 7. 0.3 改訂の確認範囲
+
+0.3 で追記した第二・七・八・十一章の内容は、対象 commit のソース読解と、各変更に付属する検証記録との照合で確認した。本改訂の作業では C++ ビルド・CTest・pytest を再実行していない。各変更の実行による確認は、次の記録に記載された範囲に限る。
+
+| 対象 | 記録 | 記録された確認 |
+|---|---|---|
+| 圧力の疎なパラメータ構成 | [pressure_sparse_blocks](../pressure_sparse_blocks_2026-11-15.md) | C++29件、engine Python553件、人工回路網の既知解、標準住宅AC4台の年間一致 |
+| 流量式の区分 | [flow_dispatch](../flow_dispatch_2026-11-15.md) | 同上の回帰と区分の切替試験 |
+| 圧力のみ未収束時の精密化 | [gap_house_replay](../gap_house_replay_2026-11-15.md) | Issue #33 元入力の1月744時間・5条件 |
+| Ao/Af の復元 | [aoaf_report_restoration](../aoaf_report_restoration_2026-11-16.md) | 報告書の湿潤条件の参照値、24試験、168時間の住宅計算 |
+| 湿度要求の風量選定 | [humidity_airflow_control](../humidity_airflow_control_2026-11-15.md) | 5潜熱方式の年間計算と独立の水分収支 |
+| 複数台湿度制御 | [humidity_capacity_coupling](../humidity_capacity_coupling_2026-11-15.md) | 回帰試験、合成気象の年間、住宅の季節・年間各24条件 |
+| 窓透過日射の配分、零容量層、暖房ファン探索、NaT | 各 commit の単体テスト（test_scr_distribution_simheat.py、test_surfaces_response_conduction.py、test_aircon_controller.cpp、test_to_jsonable.py） | テストの存在と内容を読解。本改訂での実行はしていない |

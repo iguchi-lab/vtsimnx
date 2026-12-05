@@ -94,6 +94,10 @@ flowchart LR
 | `aircon_temperature` | K | 空調ON/OFFの温度差判定 |
 | `thermal_balance` | W | 熱収支RMSEの合否 |
 | `thermal_linear_residual` | 相対 | DirectT の `max\|Ax-b\| / max(1,\|b\|)` 判定 |
+| `aircon_restart_band` | K | 停止後の再起動ヒステリシス床。既定1.0、0で床なし、有限の非負値。`thermal` からはコピーしない。`ideal_room_load` は常に0 |
+| `coupling_pressure` | Pa | 連成反復の圧力変化の停止判定。未指定・0以下は `convergence` |
+| `coupling_temperature` | K | 連成反復の温度変化の停止判定。未指定・0以下は `convergence` |
+| `coupling_humidity` | kg/kg | 連成反復の湿度変化の停止判定。未指定・0以下は `convergence` |
 
 ---
 
@@ -255,6 +259,28 @@ builder / validation は、時系列になり得るフィールドを **`simulat
 `warmup.start` は評価開始より後の暦日にする（1/1開始なら 12/15）。`index` にその月日が含まれない期間（1月だけ等）はエラー。助走後の `warmup.steps` / `eval_start` / `eval_length` は builder が埋める。
 
 `calc_flag` は builder が自動設定します（入力で省略してOK）。
+
+反復上限・連成・ログ・風圧（任意。builder は検証して計算用 JSON へ引き継ぐ）:
+
+| キー | 型・範囲 | 既定 | 意味 |
+|---|---|---|---|
+| `iteration.max_inner` | 正の整数 | 100 | 内側連成の反復上限 |
+| `iteration.max_coupling` | 正の整数 | `max_inner` | 連成反復の上限 |
+| `iteration.max_aircon_control` | 正の整数 | `max_inner` | 空調制御の外側反復の上限 |
+| `max_inner_iteration` 等 | 正の整数 | — | 旧形式。`iteration` があれば `max_inner` は `iteration` を優先。`max_coupling_iteration`・`max_aircon_control_iteration` は `iteration` の同名値より後に読まれ上書きする |
+| `coupling.moisture_enabled` | bool | true | 換気・熱・湿気の3回路網連成 |
+| `coupling.temperature_relaxation` | (0,1] | 1.0 | 温度Picard緩和の上限（振動時はさらに下げる） |
+| `coupling.humidity_relaxation` | (0,1] | 1.0 | 湿度の緩和係数 |
+| `coupling.latent_relaxation` | (0,1] | 0.5 | 潜熱フィードバックの緩和 |
+| `coupling.latent_coupling_mode` | `disabled` / `from_phase_change` / `from_humidity_change`（0/2/1） | `disabled` | 潜熱→熱。`from_humidity_change` は非推奨（警告） |
+| `coupling.latent_absolute_tolerance_w` / `latent_relative_tolerance` | 非負 | 1.0 W / 1e-3 | 潜熱源の収束 `\|ΔQ\| ≤ abs + rel·max(\|Q_old\|,\|Q_new\|)` |
+| `coupling.moist_enthalpy_enabled` | bool | false | 換気移流・空気蓄熱・空調処理を湿り空気エンタルピーで解く |
+| `coupling.humidity_solver_tolerance` | 正 | 1e-9 | 湿気の直接法の残差許容 |
+| `coupling.humidity_solver_max_iter` | 正の整数 | — | 廃止予定。直接法のため無視（警告） |
+| `log.verbosity` | 0〜3 | 1 | 0 silent、1 normal、2 verbose、3 debug |
+| `wind_pressure_nodes` | 文字列配列 | 未指定 | 風圧継続の対象とする固定圧ノード。未指定なら行き止まり除去前の `calc_p=false` 全ノード、空配列で無効 |
+
+`wind_pressure_nodes` の継続処理は、外壁の固定圧が前時刻の受理値から跳躍して通常の圧力求解が不合格のときだけ働く（[仕様書 第七章](../../docs/specification/07_ventilation.md)）。
 
 補足（濃度/湿度）:
 
@@ -421,7 +447,9 @@ builder の raw_config では `key` 記法（`A->B` / `->外部` 等）から `s
 - `solar`（任意）: 日射取得 [W/m²]（スカラー or 時系列）
 - `nocturnal` / `night_radiation`（任意）: 夜間放射 [W/m²]（スカラー or 時系列。`nocturnal` 推奨）
 - `epsilon`（任意）: 長波放射率（夜間放射・室内放射で使用）
-- `eta` / `SCR` / `SCC`（任意）: 日射吸収・配分割合（ガラス透過日射など）
+- `eta` / `SCR` / `SCC`（任意）: 日射吸収・配分割合（ガラス透過日射など）。小文字 `scr` / `scc` も受理
+- `scr_distribution`（任意）: `"simheat"` のみ（省略時と同じ）。`A*solar*SCR` を床50%・その他50%に分け、群内を面積×吸収率で按分して合計を保存する。受熱面 `eta` を再度掛ける旧配分は選べない（[`surface_usage.md`](../../docs/surface_usage.md)）
+- `whole_window_u`（任意、正）: 両側表面抵抗を含む窓全体の熱貫流率 [W/(m²·K)]。`part="glass"` だけで使え、`u_value`・`layers`・`response` との併用はエラー。窓本体の抵抗を `1/U − 1/alpha_i − 1/alpha_o`（`alpha_i`・`alpha_o` の既定は総合熱伝達率 1/0.11・1/0.04）とし、正でなければエラー。室内長波放射枝は生成しない（[`envelope_rating.md`](../../docs/envelope_rating.md)）
 - `a_capacity`（任意）: 表面熱容量まわりの係数（RC 展開で使用）
 - `response_method` / `response_terms`（任意）: 当該 surface だけ応答係数生成を上書き
 - `comment`（任意）
@@ -458,6 +486,11 @@ RC/CTFの詳細は以下:
 - `p_max` / `p1` / `q1` / `q_max`（任意）: 揃っていれば固定風量の代わりにファン枝を作る。`vol` はファン枝に書かない
 - `area` / `k_total`（任意）: ファン時の空調→吹出つなぎ（`pressure_loss`）。省略時は `area=0.05`、`k_total=1`
 - `in`/`out`（任意）: 吸込/吹出ノード（省略時は `set`）。`set` と異なってよい（遠隔 set）
+- `control_mode`（任意）: `temperature_priority`（既定）/ `humidity_priority` / `temperature_humidity` / `ideal_room_load`。各方式は [`aircon_room_humidity_modes.md`](../../docs/aircon_room_humidity_modes.md)
+- `pre_rh`（任意）: 室RH目標 [%]。温度優先では未達評価のみ。湿度優先・温湿度満足・`ideal_room_load` の冷房時は必須
+- `max_overcooling`（任意）: 湿度優先の許容過冷却幅 [K]、既定2.0、有限の非負値
+- `min_coil_temperature`（任意）: 冷却コイル最低温度 [℃]、既定5.0、0〜20。BF・Ao/Afでは温度優先にも適用
+- `reheat_cop`（任意）: 温湿度満足の再熱COP、既定1.0、正
 
 ---
 

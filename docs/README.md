@@ -9,7 +9,7 @@
 4. 解説・記録  PDF / 点検メモ  モデル解説と、当時の確認記録
 ```
 
-現行ソフトウェアの版は `pyproject.toml`（v1.8.1）です。解説書 PDF の版番号は別です。食い違う場合は、実装契約（`engine/docs/`）とコードを優先します。
+現行ソフトウェアの版は `pyproject.toml`（v1.10.0）です。解説書 PDF の版番号は別です。食い違う場合は、実装契約（`engine/docs/`）とコードを優先します。
 
 ## 何をしたいか
 
@@ -24,7 +24,7 @@
 | 未収束の原因を調べ、保存した入力を再実行する | [収束診断手順](../engine/docs/convergence_diagnostics.md) |
 | HTTP の要求と応答を確認する | [API 契約](../engine/docs/api_reference.md) |
 | 式と計算手順の規範を読む | [仕様書](specification/README.md) |
-| モデルの解説を通読する | [技術解説書 v3.3（PDF）](vtsimnx_calculation_model_and_implementation_flow_ja_v3.3.pdf) |
+| モデルの解説を通読する | [技術解説書 v3.4（PDF）](vtsimnx_calculation_model_and_implementation_flow_ja_v3.4.pdf) |
 
 ## 最短の読み順
 
@@ -46,8 +46,11 @@
 | [`response_factor_method.md`](response_factor_method.md) | 応答係数法・CTF |
 | [`aircon_model_and_control.md`](aircon_model_and_control.md) | 空調の接続・制御・潜熱・電力 |
 | [`aircon_humidity_control.md`](aircon_humidity_control.md) | 潜熱処理と `pre_rh` |
+| [`aircon_room_humidity_modes.md`](aircon_room_humidity_modes.md) | 温度優先・湿度優先・温湿度満足・`ideal_room_load` |
 | [`duct_central_airflow_control.md`](duct_central_airflow_control.md) | 全館空調の風量と最低能力 |
 | [`heat_recovery_vent.md`](heat_recovery_vent.md) | 熱交換換気 |
+| [`envelope_rating.md`](envelope_rating.md) | 外皮性能（UA・ηAC・ηAH）と窓の仕様 |
+| [`room_ac_catalog.md`](room_ac_catalog.md) / [`duct_central_catalog.md`](duct_central_catalog.md) / [`erv_catalog.md`](erv_catalog.md) | 匿名化した機器仕様（ルームエアコン・全館空調・熱交換換気） |
 | [`schedule_usage.md`](schedule_usage.md) | 8760 スケジュール |
 | [`archenv_comfort_nocturnal_wind_usage.md`](archenv_comfort_nocturnal_wind_usage.md) | 風圧・夜間放射・地盤・PMV |
 | [`vs_simheat_example.md`](vs_simheat_example.md) | 標準住宅の基本ケース（AC4台）・SimHeat 比較（単室 ideal_room_load 含む） |
@@ -81,9 +84,12 @@
 - 圧力反復中の種別判定: [風量・微分の共通化](flow_dispatch_2026-11-15.md)。一時的な固定流量化と時刻ごとの有効状態を含む検証。
 - Ao/Af法の報告書式への復元: [2026-11-16の変更・検証](aoaf_report_restoration_2026-11-16.md)。現在時刻の連成と乾湿境界補正の範囲を明記。
 - 湿度要求による発停・風量選定: [2026-11-15の修正・検証記録](humidity_airflow_control_2026-11-15.md)。実回路網での候補比較、乾きコイルへの移行、実状態と安全余裕目標の区別。
+- 隙間比較の元入力と、圧力だけが残る連成反復: [2026-11-15の再現・修正記録](gap_house_replay_2026-11-15.md)。
+- 複数台湿度制御の能力制限と収束: [2026-11-15の修正・検証記録](humidity_capacity_coupling_2026-11-15.md)。
+- Issue #24・#33〜#35 の改良: [2026-11-14の記録](issue_improvements_2026-11-14.md)。未実装として残した項目を含む。
 
 - 仕様本文: [`specification/README.md`](specification/README.md)。章立ての契約であり、チュートリアルではありません。
-- 技術解説書 v3.3: [PDF](vtsimnx_calculation_model_and_implementation_flow_ja_v3.3.pdf) / [DOCX](vtsimnx_calculation_model_and_implementation_flow_ja_v3.3.docx)。パッケージ v1.8.0 時点の説明です。文書版とソフトウェア版は別です。
+- 技術解説書 v3.4: [PDF](vtsimnx_calculation_model_and_implementation_flow_ja_v3.4.pdf) / [DOCX](vtsimnx_calculation_model_and_implementation_flow_ja_v3.4.docx)。2026-12-05 の main（v1.10.0 以降、commit `aeaeddf`）時点の説明です。文書版とソフトウェア版は別です。v3.3（v1.8.0 時点）は [DOCX](vtsimnx_calculation_model_and_implementation_flow_ja_v3.3.docx) を履歴資料として残します。
 - 当時の確認メモ: [v1.8.0](documentation_review_2026-09_v180.md) / [v1.7.5](documentation_review_2026-09_v175.md) / [空調章](documentation_review_2026-09_aircon_refinement.md) / [v1.7.4](documentation_review_2026-09_v174.md) / [初回](documentation_review_2026-09.md)。現行と異なる場合は、対象 commit を明記した解説と各ガイドを優先します。
 
 ## 関連
