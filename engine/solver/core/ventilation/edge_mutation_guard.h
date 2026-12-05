@@ -34,16 +34,18 @@ public:
         st.edge = edge;
         st.type = ep.type;
         st.currentVol = ep.current_vol;
+        st.enabled = ep.current_enabled;
         originals_.push_back(std::move(st));
         ep.current_vol = flow;
         ep.type = "fixed_flow";
     }
 
-    void restore() {
+    void restore() noexcept {
         for (auto it = originals_.rbegin(); it != originals_.rend(); ++it) {
             auto& ep = graph_[it->edge];
-            ep.type = it->type;
+            ep.type.swap(it->type);
             ep.current_vol = it->currentVol;
+            ep.current_enabled = it->enabled;
         }
         originals_.clear();
     }
@@ -56,6 +58,7 @@ private:
         Edge edge{};
         std::string type;
         double currentVol = 0.0;
+        bool enabled = false;
     };
 
     Graph& graph_;
