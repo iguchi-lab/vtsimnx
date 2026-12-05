@@ -58,15 +58,28 @@ def test_output_indicates_failure_helpers():
     assert typed["run_id"] == "r2"
 
 
-def test_runs_marks_failed_when_solver_returns_error_status():
+def test_runs_marks_failed_when_solver_returns_error_status(monkeypatch):
     import app.services.simulation as sim_svc
 
-    sim_svc.run_solver = lambda _cfg, **_kw: {
+    diagnostics = {
+        "event_count": 1,
+        "omitted_event_count": 0,
+        "events": [{"kind": "final_rejection", "timestep": 735, "accepted": False}],
+        "last_event": {
+            "kind": "final_rejection",
+            "timestep": 735,
+            "accepted": False,
+            "worst_residual": {"node": "台所", "signed_m3_s": 7.22e-7},
+        },
+    }
+    monkeypatch.setattr(sim_svc, "run_solver", lambda _cfg, **_kw: {
         "status": "error",
-        "error": "solver failed: singular matrix",
+        "error": "Pressure solver did not accept solution",
+        "error_code": "pressure_not_converged",
+        "pressure_diagnostics": diagnostics,
         "artifact_dir": "artifacts.err",
         "result_files": {},
-    }
+    })
     with TestClient(app) as client:
         resp = client.post("/runs", json={"config": MIN_CFG})
         assert resp.status_code == 202
@@ -83,10 +96,11 @@ def test_runs_marks_failed_when_solver_returns_error_status():
                 break
             time.sleep(0.05)
         assert status == "failed"
-        assert body["error"]["code"] == "solver_error"
-        assert "singular" in body["error"]["message"]
+        assert body["error"]["code"] == "pressure_not_converged"
+        assert body["error"]["pressure_diagnostics"] == diagnostics
         result = client.get(f"/runs/{run_id}/result")
         assert result.status_code == 500
+        assert result.json()["error"]["pressure_diagnostics"] == diagnostics
 
 
 def test_job_prune_by_ttl_and_max_records():

@@ -251,49 +251,24 @@ VentilationNetwork::solvePressure(const SimulationConstants& constants, std::ost
     return solvePressureDetailed(constants, logs).asTuple();
 }
 
-// 流量マップからグラフを一括更新
-void VentilationNetwork::updateFlowRatesInGraph(const FlowRateMap& flowRates) {
-    // NOTE:
-    // `flowRates` はノードペア（source,target）ごとの合計流量（並列枝は合算）を持つ。
-    // これをそのまま各ブランチへ配ると「並列枝が同じ流量になってしまう」ため、
-    // ブランチ（エッジ）ごとに差圧から流量を再計算して graph[edge].flow_rate を更新する。
-    (void)flowRates;
-
-    auto edge_range = boost::edges(graph);
-    for (auto edge : boost::make_iterator_range(edge_range)) {
-        Vertex sourceVertex = boost::source(edge, graph);
-        Vertex targetVertex = boost::target(edge, graph);
-        const auto& sourceNode = graph[sourceVertex];
-        const auto& targetNode = graph[targetVertex];
-        auto& edgeData = graph[edge];
-
-        // 無効／固定体積流量は dp 不要。圧力依存枝のみ差圧から再計算。
-        // 判定条件は FlowCalculation::calculateUnifiedFlow と同一。
-        double flow = 0.0;
-        if (!edgeData.current_enabled || FlowCalculation::isFixedVolumeFlowEdge(edgeData)) {
-            flow = FlowCalculation::calculateUnifiedFlow(/*dp=*/0.0, edgeData);
-        } else {
-            const double rho_source = calculateDensity(sourceNode.current_t);
-            const double rho_target = calculateDensity(targetNode.current_t);
-            const double source_total_pressure = sourceNode.current_p - rho_source * archenv::GRAVITY * edgeData.h_from;
-            const double target_total_pressure = targetNode.current_p - rho_target * archenv::GRAVITY * edgeData.h_to;
-            const double dp = source_total_pressure - target_total_pressure;
-
-            const double recomputed = FlowCalculation::calculateUnifiedFlow(dp, edgeData);
-            flow = std::isfinite(recomputed) ? recomputed : 0.0;
-        }
-
-        edgeData.flow_rate = flow;
+// Commit only a complete, evaluated solution. The node-pair totals remain
+// available for API compatibility; transport uses signed per-branch values.
+void VentilationNetwork::applySolveResults(const PressureSolveResult& result) {
+    if (!result.accepted || result.branchFlows.size() != boost::num_edges(graph)) {
+        throw std::invalid_argument("Cannot apply a rejected or incomplete pressure solution");
     }
-}
-
-// 圧力と風量を同時に更新
-void VentilationNetwork::applySolveResults(const PressureMap& pressureMap, const FlowRateMap& flowRates) {
-    // 圧力を更新
-    updateNodePressures(pressureMap);
-    
-    // 風量を更新
-    updateFlowRatesInGraph(flowRates);
+    std::vector<std::pair<Edge, double>> flows;
+    flows.reserve(result.branchFlows.size());
+    for (auto edge : boost::make_iterator_range(boost::edges(graph))) {
+        const auto it = result.branchFlows.find(graph[edge].unique_id);
+        if (it == result.branchFlows.end() || !std::isfinite(it->second)) {
+            throw std::invalid_argument("Missing or non-finite flow for ventilation branch: "
+                                        + graph[edge].unique_id);
+        }
+        flows.emplace_back(edge, it->second);
+    }
+    updateNodePressures(result.pressures);
+    for (const auto& [edge, flow] : flows) graph[edge].flow_rate = flow;
 }
 
 // タイムステップに応じてノードとエッジの時変プロパティを更新

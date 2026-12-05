@@ -238,7 +238,7 @@ static bool runSimulationLoop(const InputData& inputData,
         const bool enableDetailedTimings =
             (simConstants.logVerbosity >= 2) || (std::getenv("VTSIMNX_TIMINGS") != nullptr);
         setTimingsEnabled(enableDetailedTimings);
-        simulation::TimestepSolveMetrics runMetrics;
+        auto& runMetrics = runMetricsOut;
 
         // lengthがタイムステップの回数、timestepが1タイムステップの秒数
         writeLog(logs, "タイムステップループ開始: length=" +
@@ -374,7 +374,15 @@ static bool runSimulationLoop(const InputData& inputData,
             if (simConstants.pressureCalc || simConstants.temperatureCalc || simConstants.humidityCalc || simConstants.concentrationCalc) {
                 ScopedTimer timer(timings, "runSimulation", stepMeta);
                 simulation::TimestepSolveMetrics stepMetrics;
-                runSimulation(ventNetwork, thermalNetwork, humidityNetwork, contaminantNetwork, airconController, simConstants, timestepResult, logs, timings, stepMeta, &stepMetrics);
+                try {
+                    runSimulation(ventNetwork, thermalNetwork, humidityNetwork, contaminantNetwork, airconController, simConstants, timestepResult, logs, timings, stepMeta, &stepMetrics);
+                } catch (...) {
+                    runMetrics.pressureDiagnostics.appendTimestep(
+                        stepMetrics.pressureDiagnostics, static_cast<std::size_t>(timestepIndex + 1));
+                    throw;
+                }
+                runMetrics.pressureDiagnostics.appendTimestep(
+                    stepMetrics.pressureDiagnostics, static_cast<std::size_t>(timestepIndex + 1));
                 // ラン全体に加算
                 runMetrics.outerIterations += stepMetrics.outerIterations;
                 if (stepMetrics.outerIterationsMax > runMetrics.outerIterationsMax) {
@@ -537,7 +545,6 @@ static bool runSimulationLoop(const InputData& inputData,
 
         clearLogTimestepMeta(logs);
         writeLog(logs, "タイムステップループ終了");
-        runMetricsOut = runMetrics;
         return true;
     } catch (const simulation::Error& e) {
         err = std::string("シミュレーション実行中にエラーが発生しました: ") + e.what();
@@ -606,6 +613,7 @@ static bool writeOutputData(const char* outputPath,
         out["timings"] = timingArray;
     }
     out["metrics"] = runMetrics.toJson();
+    out["pressure_diagnostics"] = runMetrics.pressureDiagnostics.toJson();
 
     if (!ArtifactIO::writeJsonToFile(outputPath, out, err)) {
         return false;
@@ -622,7 +630,8 @@ static bool writeErrorOutput(const char* outputPath,
                              const std::string& errorMessage,
                              const std::string& errorCode,
                              const TimingList& timings,
-                             std::string& err) {
+                             std::string& err,
+                             const simulation::PressureDiagnostics* pressureDiagnostics = nullptr) {
     json out = {
         {"status", "error"},
         {"format_version", kOutputFormatVersion},
@@ -633,6 +642,9 @@ static bool writeErrorOutput(const char* outputPath,
     };
     if (!errorCode.empty()) {
         out["error_code"] = errorCode;
+    }
+    if (pressureDiagnostics && pressureDiagnostics->count != 0) {
+        out["pressure_diagnostics"] = pressureDiagnostics->toJson();
     }
     // index 情報（可能なら出す）
     try {
@@ -1093,7 +1105,9 @@ int runVtsimnxSolverApp(const char* inputPath, const char* outputPath) {
         }
     } else {
         std::string writeErr;
-        if (!writeErrorOutput(outputPath, artifactDirName, logFileName, inputData.inputJson, inputData.inputContent, err, errorCode, timings, writeErr)) {
+        if (!writeErrorOutput(outputPath, artifactDirName, logFileName, inputData.inputJson,
+                              inputData.inputContent, err, errorCode, timings, writeErr,
+                              &runMetrics.pressureDiagnostics)) {
             std::cerr << writeErr << "\n";
             return 1;
         }

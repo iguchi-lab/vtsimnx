@@ -50,10 +50,13 @@ CoupledStepData performCoupledStepCalculation(VentilationNetwork& ventNetwork,
             }
         }
         reduction.expand(pressureResult, constants.ventilationTolerance);
-        step.pressureMap = std::move(pressureResult.pressures);
-        step.flowRates = std::move(pressureResult.flows);
-        step.flowBalance = std::move(pressureResult.balances);
-
+        if (!pressureResult.accepted && metrics) {
+            auto event = ventilation::describePressureCandidate(
+                ventNetwork.getGraph(), ventNetwork.getKeyToVertex(), pressureResult,
+                "final_rejection");
+            event["tolerance_m3_s"] = constants.ventilationTolerance;
+            metrics->pressureDiagnostics.record(std::move(event));
+        }
         // 不採用解はグラフへ反映せず、熱計算にも進まない（ThermalNotConverged で隠さない）
         if (!pressureResult.accepted) {
             ventNetwork.setLastPressureConverged(false);
@@ -62,8 +65,10 @@ CoupledStepData performCoupledStepCalculation(VentilationNetwork& ventNetwork,
                 std::string("Pressure solver did not accept solution during coupled step (method=") +
                     (pressureResult.method.empty() ? "none" : pressureResult.method) + ")");
         }
-        ventNetwork.applySolveResults(step.pressureMap, step.flowRates);
-        reduction.applyExactZeroFlows();
+        ventNetwork.applySolveResults(pressureResult);
+        step.pressureMap = std::move(pressureResult.pressures);
+        step.flowRates = std::move(pressureResult.flows);
+        step.flowBalance = std::move(pressureResult.balances);
     }
 
     // 熱計算
