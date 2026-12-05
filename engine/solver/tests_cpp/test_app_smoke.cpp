@@ -100,6 +100,8 @@ int main() {
         expectTrue(out.contains("artifact_dir") && out["artifact_dir"].is_string(), "output.artifact_dir exists");
         expectTrue(out.contains("result_files") && out["result_files"].is_object(), "output.result_files exists");
         expectTrue(out["result_files"].contains("schema"), "output.result_files.schema exists");
+        expectTrue(out.at("pressure_diagnostics").at("event_count") == 0,
+                   "success exposes an empty diagnostics report");
 
         if (out.contains("artifact_dir") && out["artifact_dir"].is_string()) {
             const fs::path artifactDir = base / out["artifact_dir"].get<std::string>();
@@ -108,6 +110,31 @@ int main() {
             expectTrue(fs::exists(schemaPath), "schema.json exists");
         }
     }
+
+    // A constant inlet into a room with no outlet cannot balance at any pressure.
+    // Diagnostics must survive the failed timestep even with verbosity zero.
+    auto badPressure = cfg;
+    badPressure["simulation"]["calc_flag"]["p"] = true;
+    badPressure["nodes"] = json::array({
+        {{"key", "EXT"}, {"type", "normal"}, {"p", 10.0}},
+        {{"key", "ROOM"}, {"type", "normal"}, {"calc_p", true}, {"p", 0.0}},
+    });
+    badPressure["ventilation_branches"] = json::array({
+        {{"key", "EXT->ROOM"}, {"source", "EXT"}, {"target", "ROOM"},
+         {"type", "fixed_flow"}, {"vol", 0.1}},
+    });
+    const auto pressureInput = base / "pressure_error_input.json";
+    const auto pressureOutput = base / "pressure_error_output.json";
+    std::ofstream(pressureInput) << badPressure.dump();
+    (void)runVtsimnxSolverApp(pressureInput.c_str(), pressureOutput.c_str());
+    const auto pressureError = json::parse(readAll(pressureOutput));
+    expectTrue(pressureError.value("status", "") == "error" &&
+               pressureError.value("error_code", "") == "pressure_not_converged",
+               "pressure failure code is preserved");
+    const auto& final = pressureError.at("pressure_diagnostics").at("last_event");
+    expectTrue(final.at("kind") == "final_rejection" && final.at("timestep") == 1 &&
+               final.at("accepted") == false && final.at("worst_residual").at("node") == "ROOM",
+               "log disabled: last event identifies the failing node and timestep");
 
     // 各タイムステップの先頭で applyPreset() が走ることを確認する。
     // 期待: 長さ2ステップなら「エアコン設定（初期化）」ログが2回出る。

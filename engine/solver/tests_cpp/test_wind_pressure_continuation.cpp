@@ -157,6 +157,7 @@ void testContinuationWalksN8AndCommits() {
             calls.emplace_back(refine, wind);
             const bool ok = std::abs(wind - lastOk) <= 1.0 + 1e-12;
             auto r = fakeResult(net.getGraph(), ok, ok ? 0.0 : 1.0);
+            r.balances["EXT"] = -100.0; // A fixed boundary is not a pressure unknown.
             if (ok) lastOk = wind;
             return r;
         },
@@ -172,6 +173,12 @@ void testContinuationWalksN8AndCommits() {
     expectTrue(calls.back().first, "i=N refines");
     expectNear(calls.back().second, 8.0, 0.0, "final wind is target");
     expectNear(result.pressures.at("ROOM"), 4.0, 1e-12, "accepted room from final wind");
+    const auto& events = metrics.pressureDiagnostics.events;
+    expectTrue(events.size() == 10 && events[0].at("worst_residual").at("node") == "ROOM" &&
+               events[1].at("kind") == "wind_continuation" &&
+               events[1].at("at_target") == false && events[1].at("accepted") == true &&
+               events.back().at("divisions") == 8 && events.back().at("segment") == 8 &&
+               events.back().at("at_target") == true, "wind diagnostic distinguishes seeds and final solve");
 }
 
 void testRestoreOnFailureDoesNotCommit() {
@@ -263,6 +270,34 @@ void testFixedWindRetryUsesMidpointWithoutChangingBoundary() {
     expectTrue(metrics.pressureSolveCalls == 3, "all solves counted");
     expectTrue(metrics.pressureWindContinuationAttempts == 0, "no wind interpolation");
     expectNear(net.getNode("EXT").current_p, 3.0, 0.0, "accepted boundary");
+    const auto diagnostics = metrics.pressureDiagnostics.toJson();
+    const auto& events = diagnostics.at("events");
+    expectTrue(events.size() == 3 &&
+               events[0].at("kind") == "initial_rejection" &&
+               events[0].at("worst_residual").at("node") == "ROOM" &&
+               events[1].at("seed") == "candidate" && events[1].at("accepted") == false &&
+               events[2].at("seed") == "midpoint" && events[2].at("accepted") == true,
+               "structured diagnostics capture node and outcome without reading the log");
+}
+
+void testPressureDiagnosticsKeepLastEventWhenTruncated() {
+    simulation::PressureDiagnostics step;
+    simulation::PressureDiagnostics run;
+    for (std::size_t i = 0; i < step.eventLimit + 2; ++i) {
+        step.record({{"kind", "wind_continuation"}, {"segment", i}});
+    }
+    run.appendTimestep(step, 4);
+    simulation::PressureDiagnostics failure;
+    failure.record({{"kind", "final_rejection"}, {"accepted", false}});
+    run.appendTimestep(failure, 9);
+    const auto payload = run.toJson();
+    expectTrue(payload.at("event_count") == step.eventLimit + 3 &&
+               payload.at("omitted_event_count") == 3 &&
+               payload.at("events").size() == step.eventLimit &&
+               payload.at("events")[0].at("timestep") == 4 &&
+               payload.at("last_event").at("timestep") == 9 &&
+               payload.at("last_event").at("kind") == "final_rejection",
+               "bounded report retains the final failure and its timestep");
 }
 
 void testRetryExceptionRestoresGraph() {
@@ -426,6 +461,7 @@ int main() {
         testRestoreOnFailureDoesNotCommit();
         testSkipWithoutHistoryOrUnchangedWind();
         testFixedWindRetryUsesMidpointWithoutChangingBoundary();
+        testPressureDiagnosticsKeepLastEventWhenTruncated();
         testRetryExceptionRestoresGraph();
         testSeparateInstancesDoNotShareHistory();
         testRebuildClearsHistory();

@@ -5,10 +5,44 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #include <nlohmann/json.hpp>
 
 namespace simulation {
+
+// Keep reports bounded even in long annual runs. The last event is saved
+// separately so an error at the end of a truncated run remains diagnosable.
+struct PressureDiagnostics {
+    static constexpr std::size_t eventLimit = 128;
+    std::size_t count = 0;
+    nlohmann::json events = nlohmann::json::array();
+    nlohmann::json last;
+
+    void record(nlohmann::json event) {
+        ++count;
+        if (events.size() < eventLimit) events.push_back(event);
+        last = std::move(event);
+    }
+
+    void appendTimestep(const PressureDiagnostics& step, std::size_t timestep) {
+        if (step.count == 0) return;
+        count += step.count;
+        for (const auto& event : step.events) {
+            if (events.size() == eventLimit) break;
+            auto stamped = event;
+            stamped["timestep"] = timestep;
+            events.push_back(std::move(stamped));
+        }
+        last = step.last;
+        last["timestep"] = timestep;
+    }
+
+    nlohmann::json toJson() const {
+        return {{"event_count", count}, {"omitted_event_count", count - events.size()},
+                {"events", events}, {"last_event", last}};
+    }
+};
 
 // タイムステップ単位の連成・ソルバ計測。
 struct TimestepSolveMetrics {
@@ -22,6 +56,7 @@ struct TimestepSolveMetrics {
     std::size_t pressureFallbackCount = 0;
     std::size_t pressureWindContinuationAttempts = 0;
     std::size_t pressureWindContinuationAccepted = 0;
+    PressureDiagnostics pressureDiagnostics;
     std::size_t thermalRhsOnlyBuilds = 0;
     std::size_t thermalFullBuilds = 0;
     std::size_t humidityPatternAnalyzes = 0;

@@ -50,6 +50,13 @@ CoupledStepData performCoupledStepCalculation(VentilationNetwork& ventNetwork,
             }
         }
         reduction.expand(pressureResult, constants.ventilationTolerance);
+        if (!pressureResult.accepted && metrics) {
+            auto event = ventilation::describePressureCandidate(
+                ventNetwork.getGraph(), ventNetwork.getKeyToVertex(), pressureResult,
+                "final_rejection");
+            event["tolerance_m3_s"] = constants.ventilationTolerance;
+            metrics->pressureDiagnostics.record(std::move(event));
+        }
         step.pressureMap = std::move(pressureResult.pressures);
         step.flowRates = std::move(pressureResult.flows);
         step.flowBalance = std::move(pressureResult.balances);

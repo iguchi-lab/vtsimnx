@@ -208,6 +208,26 @@ builder で展開した計算用 JSON と生成件数を返す（ソルバは起
 
 ## GET /runs/{run_id}/result
 
+成功した実行では `result.pressure_diagnostics` に圧力求解の診断を返します。
+失敗した実行では、診断がある場合に `GET /runs/{run_id}` の
+`error.pressure_diagnostics` と、このエンドポイントの HTTP 500 の
+`error.pressure_diagnostics` から取得できます。詳細ログの有効化は不要です。
+
+- `events` は時系列順の先頭128件、`event_count` は総数、
+  `omitted_event_count` は一覧に入らなかった件数です。
+  `last_event` は省略の有無にかかわらず最後のイベントを示し、記録がなければ `null` です。
+- 各イベントの `timestep` は助走期間を含む1始まりのステップです。
+  `kind` は `initial_rejection`、`supernode_fallback`、`fixed_wind_retry`、
+  `wind_continuation`、`final_rejection` のいずれかです。
+  `accepted` はその圧力候補の採否、`method` は採用解法などの既存の圧力解法名です。
+- `worst_residual` は評価できた未知圧ノードのうち流量収支残差の絶対値が最大の
+  ノード名 `node` と、符号付き残差 `signed_m3_s` を含みます。
+  正は流入超過です。残差が得られない場合は `null` です。
+- 同一風圧での再試行には `seed` と `refine`、風圧継続には
+  `divisions`、`segment`、`at_target` が加わります。
+  `at_target: false` の採用候補は次段の初期値であり、時刻の最終解ではありません。
+  圧力不収束時は `final_rejection` に `tolerance_m3_s` も入ります。
+
 完了時のみ `POST /run` と同じ `SimulationResponse` を返します。未完了は **409**。
 
 ## DELETE /runs/{run_id}

@@ -90,24 +90,26 @@ void recordSolveMetrics(simulation::TimestepSolveMetrics* metrics,
     if (result.usedFallback) ++metrics->pressureFallbackCount;
 }
 
+const FlowBalanceMap::value_type* worstUnknownResidual(
+        const Graph& graph, const std::unordered_map<std::string, Vertex>& keyToVertex,
+        const PressureSolveResult& result) {
+    const FlowBalanceMap::value_type* worst = nullptr;
+    for (const auto& entry : result.balances) {
+        const auto it = keyToVertex.find(entry.first);
+        if (it == keyToVertex.end() || !graph[it->second].calc_p ||
+            !std::isfinite(entry.second)) continue;
+        if (!worst || std::abs(entry.second) > std::abs(worst->second)) worst = &entry;
+    }
+    return worst;
+}
+
 void logWorstUnknownResidual(const Graph& graph,
                              const std::unordered_map<std::string, Vertex>& keyToVertex,
                              const PressureSolveResult& result,
                              std::ostream& logs) {
-    std::string worst;
-    double maxAbs = 0.0;
-    for (const auto& entry : result.balances) {
-        const auto it = keyToVertex.find(entry.first);
-        if (it == keyToVertex.end() || !graph[it->second].calc_p) continue;
-        const double absRes = std::abs(entry.second);
-        if (absRes > maxAbs) {
-            maxAbs = absRes;
-            worst = entry.first;
-        }
-    }
-    if (worst.empty()) return;
-
-    const double signedResidual = result.balances.at(worst);
+    const auto* residual = worstUnknownResidual(graph, keyToVertex, result);
+    if (!residual || residual->second == 0.0) return;
+    const auto& [worst, signedResidual] = *residual;
     {
         std::ostringstream oss;
         oss << std::scientific << std::setprecision(6);
@@ -142,6 +144,20 @@ void logWorstUnknownResidual(const Graph& graph,
 }
 
 } // namespace
+
+nlohmann::json describePressureCandidate(
+        const Graph& graph,
+        const std::unordered_map<std::string, Vertex>& keyToVertex,
+        const PressureSolveResult& result,
+        const char* kind) {
+    nlohmann::json event{{"kind", kind}, {"accepted", result.accepted},
+                        {"method", result.method}, {"worst_residual", nullptr}};
+    if (const auto* residual = worstUnknownResidual(graph, keyToVertex, result)) {
+        event["worst_residual"] = {{"node", residual->first},
+                                  {"signed_m3_s", residual->second}};
+    }
+    return event;
+}
 
 void WindPressureHistory::clear() {
     accepted_.clear();
@@ -280,6 +296,12 @@ std::optional<PressureSolveResult> retryAtFixedWind(
         if (attempt.seed) applyUnknownPressures(graph, keyToVertex, *attempt.seed);
         auto retry = solve(attempt.refine);
         recordSolveMetrics(metrics, retry);
+        if (metrics) {
+            auto event = describePressureCandidate(graph, keyToVertex, retry, "fixed_wind_retry");
+            event["seed"] = attempt.name;
+            event["refine"] = attempt.refine;
+            metrics->pressureDiagnostics.record(std::move(event));
+        }
         std::ostringstream oss;
         oss << std::scientific << "[FixedWindRetry] seed=" << attempt.name
             << " refine=" << attempt.refine << " accepted=" << retry.accepted
@@ -317,6 +339,14 @@ std::optional<PressureSolveResult> retryAcrossWindChange(
             const bool refine = refinePressure && (i == divisions);
             auto next = solve(refine);
             recordSolveMetrics(metrics, next);
+            if (metrics) {
+                auto event = describePressureCandidate(graph, keyToVertex, next, "wind_continuation");
+                event["divisions"] = divisions;
+                event["segment"] = i;
+                // Intermediate successes are seeds, not accepted timestep solutions.
+                event["at_target"] = i == divisions;
+                metrics->pressureDiagnostics.record(std::move(event));
+            }
             {
                 std::ostringstream oss;
                 oss << std::scientific << std::setprecision(6);
@@ -357,12 +387,20 @@ PressureSolveResult runWindPressureContinuation(
     auto first = solve(refinePressure);
     recordSolveMetrics(metrics, first);
     if (first.accepted) {
+        if (metrics && first.usedFallback) {
+            metrics->pressureDiagnostics.record(
+                describePressureCandidate(graph, keyToVertex, first, "supernode_fallback"));
+        }
         history.commitAcceptedTarget();
         trials.accept();
         return first;
     }
 
     logWorstUnknownResidual(graph, keyToVertex, first, logs);
+    if (metrics) {
+        metrics->pressureDiagnostics.record(
+            describePressureCandidate(graph, keyToVertex, first, "initial_rejection"));
+    }
     std::optional<PressureSolveResult> retry;
     if (history.eligible()) {
         retry = retryAcrossWindChange(graph, keyToVertex, trials, history, logs,
