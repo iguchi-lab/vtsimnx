@@ -82,7 +82,7 @@ python examples/run_calc_minimal.py
 | 使い方 | [`docs/`](docs/README.md) | 入力の意味、単位、機能ガイド |
 | 実装契約 | [`engine/docs/`](engine/docs/README.md) | フィールド正本、HTTP、計算ループ |
 | 規範仕様 | [`docs/specification/`](docs/specification/README.md) | 章立ての仕様本文 |
-| 解説・記録 | [技術解説書 v3.3](docs/vtsimnx_calculation_model_and_implementation_flow_ja_v3.3.pdf) | モデル解説と点検メモ |
+| 解説・記録 | [技術解説書 v3.4](docs/vtsimnx_calculation_model_and_implementation_flow_ja_v3.4.pdf) | モデル解説と点検メモ |
 
 入力 JSON の入口: [`docs/ai_input_guide.md`](docs/ai_input_guide.md)  
 AI への指令: [`docs/ai_authoring.md`](docs/ai_authoring.md)  

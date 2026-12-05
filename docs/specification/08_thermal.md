@@ -1,6 +1,6 @@
 # 第八章 熱計算
 
-対象 commit・版・確認日は[第一章](01_general.md)に同じ。文書版：本文初稿 0.2。\
+対象 commit・版・確認日は[第一章](01_general.md)に同じ。文書版：本文初稿 0.3（第一章の注記を参照）。\
 [全体目次](README.md)
 
 ## 1. 適用範囲・記号
@@ -29,7 +29,9 @@ conductance 枝の出力熱流は式 (8-2) による。
 
 厚さ d、熱伝導率 λ の層の抵抗は d/(λA)、容量は体積比熱 c_v に対し A d c_v である。層間・表面への配分は surface_rc の生成規則による。対流係数 h を使用する面は hA の伝熱係数へ変換する。
 
-放射・日射・夜間放射は、ビルダーが生成した係数又は発生量を用いる。ソルバに surface の面積や日射を再度掛けて二重計上しない。面間放射の係数生成、日射の室内配分の全分岐は生成側の独立節として追加詳細化する。
+放射・日射・夜間放射は、ビルダーが生成した係数又は発生量を用いる。ソルバに surface の面積や日射を再度掛けて二重計上しない。面間放射の係数生成は生成側の独立節として追加詳細化する。
+
+ガラス面の透過日射は、Q_tr=A·solar [W]、Q_rad=Q_tr·SCR、Q_conv=Q_tr·SCC とする（2026-11-23、`e9f32bd`）。SCR が未指定なら eta、それも無ければ0.8、SCC が未指定なら0とする。Q_conv は室空気ノードへ加える。Q_rad は同じ室の床群へ50%、壁・天井群へ50%を配り、各群内は受熱面 i の A_i η_i の比で按分して Σ Q_i=Q_rad とする（AE-Sim/Heat の配分に相当）。受熱面の η で Q_rad をさらに減じない。片方の群しかない場合はその群が全量を受け、群内の A_i η_i の和が0の場合は面積比とする。面積の和も0の群には配分しない（その分は回路網へ入らない）。Q_rad が正の時刻があるのに受熱面がない場合は入力エラー、全時刻で0の場合は放射配分を作らない。surfaces[].scr_distribution は大文字小文字を区別せず "simheat" だけを受理し、省略時も同じ処理とする。u_value と whole_window_u の窓で共通である。短波の多重反射は追跡しない。
 
 ## 4. 換気による熱輸送
 
@@ -61,6 +63,8 @@ target 側にも固有の係数を用いる。a、b の単位は W/(m² K)、c �
 
 初期温度で温度履歴を埋め、熱流履歴は0から開始する。履歴は受理された時間段階で更新し、連成反復で時間を進めない。
 
+自動係数生成では、v_capa=0 の層を状態に数えない（2026-11-19、`ab464a0`）。容量層が1つ以上あり全層ではない場合、容量層だけを状態とし、隣り合う容量層の間の抵抗を R_half,i+Σ(d/λ)（間の零容量層）+R_half,j、両端の抵抗を表面側の零容量層の Σ(d/λ) と端の容量層の半層抵抗の和とする。状態が1つの場合、target 側の抵抗は最後の半層抵抗とする。
+
 自動係数生成で sum_c>0.9999 の場合、U=1/Σ(d/λ) の定常係数 a=[U]、b=[−U]、c=[] へ戻す。等号はこの分岐に含まない。抵抗が正でない場合は U=0 とする。この処理では蓄熱と時間遅れを失う。
 
 ## 6. 数値処理・出力・制約
@@ -73,7 +77,8 @@ thermal_temperature [°C] と thermal_heat_rate_* [W] を出力する。伝導�
 
 G=10 W/K、T_s=20°C、T_t=5°C の伝導枝は150 W。容量のみなら (C/Δt+G)T^{n+1}=C T^n/Δt+G T_b+Q の一室既知解と比較する。
 
-根拠：[熱流関数](../../engine/solver/core/thermal/heat_calculation.h)、[熱行列](../../engine/solver/core/thermal/thermal_direct_build.cpp)、[湿り空気](../../engine/solver/core/thermal/thermal_moist_air.h)、[応答係数生成](../../engine/app/builder/surface_response.py)、[RC生成](../../engine/app/builder/surface_rc.py)。
+根拠：[熱流関数](../../engine/solver/core/thermal/heat_calculation.h)、[熱行列](../../engine/solver/core/thermal/thermal_direct_build.cpp)、[湿り空気](../../engine/solver/core/thermal/thermal_moist_air.h)、[応答係数生成](../../engine/app/builder/surface_response.py)、[RC生成](../../engine/app/builder/surface_rc.py)、[日射配分](../../engine/app/builder/surface_solar.py)。
 SPEC-08-001：容量の離散化。SPEC-08-002：CTF 面積とフォールバック。
 [既存既知解テスト](../../engine/solver/tests_cpp/test_core_physics_known_solutions.cpp)。今回 C++ 実行は未実施。
 2026-09-17：熱収支・移流・CTF を初稿化。
+2026-12-05（0.3）：窓透過日射の保存的な室内配分と、零容量層を含む応答係数生成を追記。
