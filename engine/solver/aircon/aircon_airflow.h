@@ -27,10 +27,12 @@ bool updateDuctCentralCircuitFixedFlows(VentilationNetwork& ventNetwork,
                                         double targetFlowM3s,
                                         double flowTolM3s);
 
+enum class FanSpeedUpdate { Direct, IncreaseOnly, Damped };
+
 // subtype=aircon のファン枝があるとき、負荷比 λ=targetFlow/V_dsgn で定格 PQ を相似縮小する。
 // q' = λ q_rated、p' = λ² p_rated。実風量は圧力計算の交点であり、枝へ vol は書かない。
 // fanPresent が非 null なら、対象ファン枝の有無を返す。曲線が変わったとき true。
-// dampUpdateなら速度比を旧値と目標の中点へ更新。収束判定は緩和前の目標差を使う。
+// Damped は速度比を旧値と目標の中点へ更新。収束判定は緩和前の目標差を使う。
 bool updateDuctCentralFanAffinity(VentilationNetwork& ventNetwork,
                                   const VertexProperties& nodeProps,
                                   OperationMode operationMode,
@@ -38,10 +40,8 @@ bool updateDuctCentralFanAffinity(VentilationNetwork& ventNetwork,
                                   double targetFlowM3s,
                                   double ratioTol,
                                   bool* fanPresent = nullptr,
-                                  bool increaseOnly = false,
-                                  bool dampUpdate = false,
-                                  HeatingFanSpeedSearch* search = nullptr,
-                                  double heatForFlowW = 0.0);
+                                  FanSpeedUpdate update = FanSpeedUpdate::Direct,
+                                  HeatingFanSpeedSearch* search = nullptr);
 
 // 冷暖房の設定温度拘束を小風量で解くと、内側連成が風量補正前に発散しうる。
 // 候補の必要負荷に応じてファン速度または fixed_flow を増やす。
@@ -50,7 +50,7 @@ bool updateDuctCentralFanAffinity(VentilationNetwork& ventNetwork,
 bool increaseAirflowForCoupledSolve(VentilationNetwork& ventNetwork,
                                        const Graph& thermalGraph,
                                        std::ostream& logs,
-                                       bool logEnabled, const HeatingFanSpeedSearch* search = nullptr);
+                                       bool logEnabled, HeatingFanSpeedSearch* search = nullptr);
 
 // 風量比に使う基準熱量。計測コイル熱は室温が自由なときだけ。
 struct FlowHeatBasis {

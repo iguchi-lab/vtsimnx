@@ -178,9 +178,8 @@ bool updateDuctCentralFanAffinity(VentilationNetwork& ventNetwork,
                                   double targetFlowM3s,
                                   double ratioTol,
                                   bool* fanPresent,
-                                  bool increaseOnly,
-                                  bool dampUpdate, HeatingFanSpeedSearch* search,
-                                  double heatForFlowW) {
+                                  FanSpeedUpdate update,
+                                  HeatingFanSpeedSearch* search) {
     if (fanPresent) *fanPresent = false;
     if (airconNode.empty()) return false;
 
@@ -209,7 +208,7 @@ bool updateDuctCentralFanAffinity(VentilationNetwork& ventNetwork,
         ensureFanRatedCurve(edge);
         if (search && fans.size() == 1 && vDsgn && edge.q_max_rated > 0.0) {
             const double speed = edge.q_max / edge.q_max_rated;
-            const auto next = search->nextSpeed(speed, lambda, heatForFlowW, nodeProps.aircon_min_process_hold);
+            const auto next = search->proposeSpeed(speed, lambda, nodeProps.aircon_min_process_hold);
             if (next) {
                 if (*next == speed) return false;
                 applyFanAffinity(edge, *next);
@@ -220,7 +219,7 @@ bool updateDuctCentralFanAffinity(VentilationNetwork& ventNetwork,
         applyFanAffinity(desired, lambda);
         const double qScale = std::max({edge.q_max_rated, edge.q_max, desired.q_max, 1e-6});
         const double pScale = std::max({edge.p_max_rated, edge.p_max, desired.p_max, 1e-6});
-        if (increaseOnly && desired.q_max <= edge.q_max + ratioTol * qScale) continue;
+        if (update == FanSpeedUpdate::IncreaseOnly && desired.q_max <= edge.q_max + ratioTol * qScale) continue;
         const bool same =
             std::abs(edge.q_max - desired.q_max) <= ratioTol * qScale &&
             std::abs(edge.q1 - desired.q1) <= ratioTol * qScale &&
@@ -231,7 +230,7 @@ bool updateDuctCentralFanAffinity(VentilationNetwork& ventNetwork,
             ? std::clamp(edge.q_max / edge.q_max_rated, 0.0, 1.0) : lambda;
         // 風量依存の負荷へ一度で追従すると二周期になりうる。
         // 目標そのものへの残差で判定してから反復更新だけを緩和する。
-        applyFanAffinity(edge, dampUpdate ? 0.5 * (currentLambda + lambda) : lambda);
+        applyFanAffinity(edge, update == FanSpeedUpdate::Damped ? 0.5 * (currentLambda + lambda) : lambda);
         updated = true;
     }
     return updated;
@@ -240,7 +239,7 @@ bool updateDuctCentralFanAffinity(VentilationNetwork& ventNetwork,
 bool increaseAirflowForCoupledSolve(VentilationNetwork& ventNetwork,
                                        const Graph& thermalGraph,
                                        std::ostream& logs,
-                                       bool logEnabled, const HeatingFanSpeedSearch* search) {
+                                       bool logEnabled, HeatingFanSpeedSearch* search) {
     bool updated = false;
     for (auto v : boost::make_iterator_range(boost::vertices(thermalGraph))) {
         const auto& node = thermalGraph[v];
@@ -251,7 +250,7 @@ bool increaseAirflowForCoupledSolve(VentilationNetwork& ventNetwork,
             !std::isfinite(node.required_heat_w) || node.required_heat_w == 0.0) {
             continue;
         }
-        if (search && node.current_mode == "HEATING" && search->holdsSpeed(node.aircon_min_process_hold)) {
+        if (search && node.current_mode == "HEATING" && search->ownsSpeed()) {
             continue;
         }
         const OperationMode mode = node.current_mode == "AUTO"
@@ -280,7 +279,7 @@ bool increaseAirflowForCoupledSolve(VentilationNetwork& ventNetwork,
         bool fanPresent = false;
         bool changed = updateDuctCentralFanAffinity(ventNetwork, node, mode,
                                                    node.key, *target, 1e-3, &fanPresent,
-                                                   /*increaseOnly=*/true);
+                                                   FanSpeedUpdate::IncreaseOnly);
         if (!fanPresent && !node.in_node.empty()) {
             double currentFlow = 0.0;
             const auto& vg = ventNetwork.getGraph();
@@ -300,6 +299,7 @@ bool increaseAirflowForCoupledSolve(VentilationNetwork& ventNetwork,
             }
         }
         if (!changed) continue;
+        if (fanPresent && search && node.current_mode == "HEATING") search->recordPredictorIncrease();
         updated = true;
         if (logEnabled) {
             writeDomainLog(logs, "空調", node.key +

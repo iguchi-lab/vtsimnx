@@ -3,47 +3,60 @@
 #include "simulation_error.h"
 
 #include <cmath>
-#include <vector>
 #include <optional>
 
 namespace aircon::airflow {
 
-// One timestep, one heating fan. Ordinary control keeps its original update
-// until speed, residual and load repeat for three consecutive periods.
+// One timestep, one heating fan. Transfer control to the outer solve when
+// the predictor and corrector repeatedly undo each other's updates.
 class HeatingFanSpeedSearch {
 public:
     void beginIteration() {
-        if (!observed_ && !history_.empty()) *this = HeatingFanSpeedSearch{};
-        observed_ = false;
+        // A skipped airflow evaluation means another control stage took over.
+        if (!evaluated_) *this = HeatingFanSpeedSearch{};
+        evaluated_ = false;
+        predictorIncreased_ = false;
     }
 
-    bool holdsSpeed(bool minimumProcess) const {
-        return active_ && minimumProcess == minimumProcess_;
-    }
+    void recordPredictorIncrease() { predictorIncreased_ = true; }
+    bool ownsSpeed() const { return active_; }
 
-    std::optional<double> nextSpeed(double speed, double requested, double heatW,
-                                    bool minimumProcess) {
-        if (minimumProcess != minimumProcess_) *this = HeatingFanSpeedSearch{};
+    // A missing proposal leaves ordinary control in charge. Returning the
+    // current ratio accepts the search residual without changing the curve.
+    std::optional<double> proposeSpeed(double speed, double requested, bool minimumProcess) {
+        if (minimumProcess != minimumProcess_) {
+            // The residual belongs to a different operating regime. Keep
+            // ownership of the speed, but discard the previous bracket.
+            positiveResidualSpeed_.reset();
+            negativeResidualSpeed_.reset();
+            resetConflictTracking();
+        }
         minimumProcess_ = minimumProcess;
-        observed_ = true;
+        evaluated_ = true;
         const double residual = requested - speed;
-        history_.push_back({speed, residual, heatW});
-        if (history_.size() > 3 * maxPeriod) history_.erase(history_.begin());
-
         constexpr double speedTolerance = 0.001;
+        if (std::abs(residual) <= speedTolerance) {
+            resetConflictTracking();
+            return active_ ? std::optional<double>{speed} : std::nullopt;
+        }
         if (!active_) {
-            if (std::abs(residual) <= speedTolerance || !repeats()) return std::nullopt;
+            const int direction = residual > 0 ? 1 : -1;
+            conflicts_ = predictorIncreased_ && direction < 0 ? conflicts_ + 1 : 0;
+            if (previousDirection_ && previousDirection_ != direction) ++reversals_;
+            previousDirection_ = direction;
+            constexpr int repeatedConflicts = 6;
+            constexpr int repeatedReversals = 4;
+            if (conflicts_ < repeatedConflicts && reversals_ < repeatedReversals) return std::nullopt;
             active_ = true;
         }
-        if (std::abs(residual) <= speedTolerance) return speed;
 
         // With only one sign, evaluate the command implied by the load.
         // Once both signs are available, stay inside the bracket.
-        if (residual > 0) positive_ = speed;
-        else negative_ = speed;
-        if (!positive_ || !negative_) return requested;
-        const double midpoint = (*positive_ + *negative_) / 2;
-        if (midpoint == *positive_ || midpoint == *negative_) {
+        if (residual > 0) positiveResidualSpeed_ = speed;
+        else negativeResidualSpeed_ = speed;
+        if (!positiveResidualSpeed_ || !negativeResidualSpeed_) return requested;
+        const double midpoint = (*positiveResidualSpeed_ + *negativeResidualSpeed_) / 2;
+        if (midpoint == *positiveResidualSpeed_ || midpoint == *negativeResidualSpeed_) {
             throw simulation::Error(simulation::ErrorCode::AirconMaxIterations,
                                     "Heating fan speed bracket stalled before residual convergence");
         }
@@ -51,32 +64,19 @@ public:
     }
 
 private:
-    struct Sample { double speed, residual, heatW; };
-    static constexpr std::size_t maxPeriod = 4;
-
-    bool repeats() const {
-        const auto n = history_.size();
-        for (std::size_t period = 1; period <= maxPeriod && 3 * period <= n; ++period) {
-            bool matched = true;
-            for (auto i = n - 2 * period; i < n; ++i) {
-                const auto& a = history_[i];
-                const auto& b = history_[i - period];
-                if (std::abs(a.speed - b.speed) >= 1e-5 ||
-                    std::abs(a.residual - b.residual) >= 1e-5 ||
-                    std::abs(a.heatW - b.heatW) >= 0.1) {
-                    matched = false;
-                    break;
-                }
-            }
-            if (matched) return true;
-        }
-        return false;
+    void resetConflictTracking() {
+        previousDirection_ = 0;
+        reversals_ = 0;
+        conflicts_ = 0;
     }
 
-    std::vector<Sample> history_;
-    std::optional<double> positive_, negative_;
+    std::optional<double> positiveResidualSpeed_, negativeResidualSpeed_;
+    int conflicts_ = 0;
+    int reversals_ = 0;
+    int previousDirection_ = 0;
+    bool predictorIncreased_ = false;
     bool minimumProcess_ = false;
-    bool observed_ = false;
+    bool evaluated_ = false;
     bool active_ = false;
 };
 } // namespace aircon::airflow

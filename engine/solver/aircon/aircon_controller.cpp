@@ -78,7 +78,7 @@ void AirconController::initializeModels(ThermalNetwork& thermalNetwork,
     airconKeysOrdered_.clear();
     lastAppliedMode_.clear();
     clearCouplingWarmStart();
-    clearCapacityLimitBracket();
+    resetTimestepControlSearches();
 
     // acmodel側のログ設定
     acmodel::setLogger([&logs](const std::string& message) {
@@ -184,7 +184,7 @@ void AirconController::clearModelsForTesting() {
     airconKeysOrdered_.clear();
     lastAppliedMode_.clear();
     clearCouplingWarmStart();
-    clearCapacityLimitBracket();
+    resetTimestepControlSearches();
 }
 
 acmodel::AirconSpec* AirconController::getModel(const std::string& airconKey) const {
@@ -353,7 +353,7 @@ void AirconController::prepareAirflowForSolve(ThermalNetwork& thermalNetwork,
                 bool fan = false;
                 const double target = search.ratio * node.ac_spec["V_inner"]["cooling"]["dsgn"].get<double>();
                 aircon::airflow::updateDuctCentralFanAffinity(ventNetwork, node, OperationMode::Cooling,
-                    key, target, 1e-6, &fan, false, false);
+                    key, target, 1e-6, &fan);
                 if (!fan) aircon::airflow::updateDuctCentralCircuitFixedFlows(
                     ventNetwork, node.in_node, key, target, 1e-6);
                 continue;
@@ -382,7 +382,7 @@ void AirconController::prepareAirflowForSolve(ThermalNetwork& thermalNetwork,
         }
         bool fan = false;
         aircon::airflow::updateDuctCentralFanAffinity(ventNetwork, node, mode, key, target,
-                                                     1e-3, &fan, false, false);
+                                                     1e-3, &fan);
         if (!fan) aircon::airflow::updateDuctCentralCircuitFixedFlows(
             ventNetwork, node.in_node, key, target, 1e-4);
     }
@@ -946,7 +946,7 @@ bool AirconController::checkAndAdjustCapacity(ThermalNetwork& thermalNetwork,
                         bool fan = false;
                         bool changed = aircon::airflow::updateDuctCentralFanAffinity(
                             ventNetwork, nodeProps, context.operationMode, airconKey, *flow,
-                            1e-3, &fan, false, false);
+                            1e-3, &fan);
                         if (!fan) changed = aircon::airflow::updateDuctCentralCircuitFixedFlows(
                             ventNetwork, nodeProps.in_node, airconKey, *flow, 1e-4);
                         if (changed) {
@@ -1128,7 +1128,7 @@ bool AirconController::checkAndAdjustDuctCentralAirflow(ThermalNetwork& thermalN
             bool fan = false;
             const auto mode = aircon::network_utils::fanMode(nodeProps);
             bool changed = aircon::airflow::updateDuctCentralFanAffinity(
-                ventNetwork, nodeProps, mode, airconKey, nodeProps.vol_zero, 1e-3, &fan, false, false);
+                ventNetwork, nodeProps, mode, airconKey, nodeProps.vol_zero, 1e-3, &fan);
             if (!fan) changed = aircon::airflow::updateDuctCentralCircuitFixedFlows(
                 ventNetwork, nodeProps.in_node, airconKey, nodeProps.vol_zero, 1e-4);
             if (changed) {
@@ -1207,12 +1207,15 @@ bool AirconController::checkAndAdjustDuctCentralAirflow(ThermalNetwork& thermalN
         bool edgeUpdated = false;
         auto* heatingSearch = nodeProps.current_mode == "HEATING" &&
             nodeProps.aircon_control_state != AirconControlState::CapacityLimited ? search : nullptr;
-        if (std::abs(currentFlow - targetFlow) > kAbsFlowMatch ||
-            (heatingSearch && heatingSearch->holdsSpeed(nodeProps.aircon_min_process_hold))) {
+        const bool searchWasActive = heatingSearch && heatingSearch->ownsSpeed();
+        if (std::abs(currentFlow - targetFlow) > kAbsFlowMatch || searchWasActive) {
             edgeUpdated = aircon::airflow::updateDuctCentralFanAffinity(
                 ventNetwork, nodeProps, context.operationMode, nodeProps.key, targetFlow,
-                kRelativeFlowTol, &fanPresent, /*increaseOnly=*/false, /*dampUpdate=*/true,
-                heatingSearch, heatForFlowW);
+                kRelativeFlowTol, &fanPresent, aircon::airflow::FanSpeedUpdate::Damped,
+                heatingSearch);
+            if (heatingSearch && !searchWasActive && heatingSearch->ownsSpeed()) {
+                writeDomainLog(logs, "空調", airconKey + " 暖房ファン速度探索に切替");
+            }
             if (!fanPresent && !nodeProps.in_node.empty()) {
                 edgeUpdated = aircon::airflow::updateDuctCentralCircuitFixedFlows(
                     ventNetwork, nodeProps.in_node, nodeProps.key, targetFlow, flowTol);
@@ -1424,7 +1427,7 @@ AirconController::applyLatentFeedbackToThermal(ThermalNetwork& thermalNetwork,
     return stats;
 }
 
-void AirconController::clearCapacityLimitBracket() const {
+void AirconController::resetTimestepControlSearches() const {
     capacityLimitBracket_.clear();
     capacityFlowBoost_.clear();
     capacityRecoveryAttempted_.clear();
