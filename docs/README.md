@@ -89,7 +89,7 @@
 - Issue #24・#33〜#35 の改良: [2026-11-14の記録](issue_improvements_2026-11-14.md)。未実装として残した項目を含む。
 
 - 仕様本文: [`specification/README.md`](specification/README.md)。章立ての契約であり、チュートリアルではありません。
-- 技術解説書 v3.4: [PDF](vtsimnx_calculation_model_and_implementation_flow_ja_v3.4.pdf) / [DOCX](vtsimnx_calculation_model_and_implementation_flow_ja_v3.4.docx)。2026-12-06 の main（v1.10.0 以降、commit `751c392`）時点の説明です。第1章に既存の計算手法（VentSim、CONTAM、NETS、SMASH、SimHeat、EESLISM、BEST-H、THERB for HAM、WEBプログラム、電中研モデル、EnergyPlus）との関係を記載しています。文書版とソフトウェア版は別です。v3.3（v1.8.0 時点）は [DOCX](vtsimnx_calculation_model_and_implementation_flow_ja_v3.3.docx) を履歴資料として残します。
+- 技術解説書 v3.4: [PDF](vtsimnx_calculation_model_and_implementation_flow_ja_v3.4.pdf) / [DOCX](vtsimnx_calculation_model_and_implementation_flow_ja_v3.4.docx)。2026-12-06 の main（v1.10.0 以降、commit `751c392`）時点の説明です。第1章に既存の計算手法（VentSim、CONTAM、NETS、SMASH、SimHeat、EESLISM、BEST-H、THERB for HAM、WEBプログラム、基整促E7・E17、電中研モデル、EnergyPlus）との関係を記載しています。文書版とソフトウェア版は別です。v3.3（v1.8.0 時点）は [DOCX](vtsimnx_calculation_model_and_implementation_flow_ja_v3.3.docx) を履歴資料として残します。
 - 当時の確認メモ: [v1.8.0](documentation_review_2026-09_v180.md) / [v1.7.5](documentation_review_2026-09_v175.md) / [空調章](documentation_review_2026-09_aircon_refinement.md) / [v1.7.4](documentation_review_2026-09_v174.md) / [初回](documentation_review_2026-09.md)。現行と異なる場合は、対象 commit を明記した解説と各ガイドを優先します。
 
 ## 関連
