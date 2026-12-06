@@ -177,10 +177,15 @@
 | `out` | 吹出ノード | string | 省略時は `set` |
 | `outside` | 外気状態の参照ノード | string | 必須。`nodes[].key` |
 | `pre_temp` | 要求設定温度 | number \| number[] | ℃ |
-| `pre_rh` | 室RHの評価・制御用設定値 | number \| number[] | %、任意 |
+| `pre_rh` | 室RHの評価・制御用設定値 | number \| number[] | %。温度優先では任意、湿度優先・温湿度満足・`ideal_room_load` の冷房時は必須 |
+| `control_mode` | 室温・室湿度の制御方式 | string | `temperature_priority`（既定）/ `humidity_priority` / `temperature_humidity` / `ideal_room_load` |
+| `max_overcooling` | 湿度優先の許容過冷却幅 | number | K、既定2.0、有限の非負値 |
+| `min_coil_temperature` | 冷却コイルの最低温度 | number | ℃、既定5.0、0〜20 |
+| `reheat_cop` | 温湿度満足の再熱COP | number | 既定1.0（電気ヒーター）、正 |
 | `mode` | 運転モード | string \| number[] | `OFF` / `HEATING` / `COOLING` / `AUTO` 等 |
 | `model` | 能力・COPモデル | string | `RAC` / `CRIEPI` / `DUCT_CENTRAL` 等 |
 | `vol` | 固定風量の初期値 | number \| number[] | m³/s。PQ指定時はファン枝へ書かれない |
+| `vol_zero` | 停止・熱処理負荷0時の循環風量 | number | m³/s、`DUCT_CENTRAL`。未指定は0（ファン停止） |
 | `ac_spec` | 機器性能 | object | `Q`, `P`, `P_fan`, `V_inner`, `V_outer` 等 |
 | `p_max`, `p1` | ファンPQの静圧 | number | Pa。4点を一組で指定 |
 | `q_max`, `q1` | ファンPQの風量 | number | m³/s。4点を一組で指定 |

@@ -1,6 +1,6 @@
 # 第二章 Python モジュール
 
-対象 commit・版・確認日は[第一章](01_general.md)に同じ。文書版：本文初稿 0.2。\
+対象 commit・版・確認日は[第一章](01_general.md)に同じ。文書版：本文初稿 0.3（第一章の注記を参照）。\
 [全体目次](README.md)
 
 ## 1. 適用範囲及び構成
@@ -16,6 +16,8 @@ Python モジュールは入力データの作成、環境条件の補助計算�
 | run_calc | HTTP 実行及び結果コンテナ | raw 入力 → CalcRunResult 又は dict |
 | artifacts | manifest・schema・数値系列取得と復元 | bytes → DataFrame |
 | units | フィールド・系列の単位表 | 名前 → 単位文字列 |
+| envelope_rating（`vt.envelope_performance`） | 住宅の外皮性能（UA、ηAC、ηAH、部位別内訳）。窓の U・η を仕様から解決 | 面の入力と評価条件 → 指標と内訳 |
+| models.standard_house（`vt.standard_house`） | 標準住宅の部位・等級4～7・床断熱／基礎断熱・隙間換気回路のカタログ | 条件 → raw JSON の部品 |
 
 公開面の安定性は [api_stability.py](../../vtsimnx/api_stability.py) と [public_api.md](../public_api.md)による。各補助関数の詳細係数までの転記は本初稿の残作業として管理する。
 
@@ -37,7 +39,9 @@ Python モジュールは入力データの作成、環境条件の補助計算�
 
 入力辞書を deepcopy し、時刻正規化、JSON 互換化の順に処理する。送信 payload は {"config": 正規化済み辞書} とする。request_output_path に保存するのは外側の config 包装を含まない辞書である。
 
-timeout は物理計算の Δt 又は反復上限を変更しない。結果の dataframes プロパティは取得済みの系列だけを返す。未取得系列は get_series_df 等で取得する。
+timeout は物理計算の Δt 又は反復上限を変更しない。
+
+simulation.warmup を指定した計算では、結果系列の先頭の助走行を落としてから DataFrame を返す。行数はサーバー出力の warmup（steps 等）を優先し、無ければ送信した config の warmup.start・steps・eval_length から求める。系列長が評価期間と助走の和に一致しない場合は落とさない。wait_for_run で再開した結果もサーバー出力の warmup を用い、期間情報を持たない旧結果では全行を返す。助走行を落とした後は評価期間の index を付け直す。結果の dataframes プロパティは取得済みの系列だけを返す。未取得系列は get_series_df 等で取得する。
 
 ## 3. JSON 互換化
 
@@ -49,11 +53,12 @@ timeout は物理計算の Δt 又は反復上限を変更しない。結果の 
 | Path | パス文字列 |
 | Series、Index、ndarray、tuple | 配列（要素を再帰変換） |
 | DataFrame | 列名 → 値配列の辞書（行 index を含めない） |
+| pandas の NaT | None（JSON の null）。datetime 判定より前に判定する |
 | numpy scalar | Python scalar にして再帰変換 |
 | dict | キーを str にし、値を再帰変換 |
 | 対応しない型 | TypeError |
 
-null への変換は、そのフィールドで欠損値が許可されることを保証しない。後段の検証条件を適用する。NaT の型別挙動は datetime 判定との順序も関係するため、全ての日時欠損が必ず null になるとは規定しない。
+null への変換は、そのフィールドで欠損値が許可されることを保証しない。後段の検証条件を適用する。pd.NaT は datetime の ISO 文字列化より前に null とする（2026-11-23、`ec8d3a1`）。Series・DataFrame 内の NaT も要素ごとの再帰で null になる。
 
 ## 4. 時刻正規化
 
@@ -74,3 +79,4 @@ CalcRunResult は系列を遅延取得する。raise_on_error=False では取得
 根拠：[run_calc.py](../../vtsimnx/run_calc/run_calc.py)、[jsonable.py](../../vtsimnx/utils/jsonable.py)、[_index.py](../../vtsimnx/run_calc/_index.py)。
 SPEC-02-001：入力のコピーと正規化順。SPEC-02-002：時刻変換。検証記録は第十四章。
 2026-09-17：クライアント契約とモジュールの役割を初稿化。
+2026-12-05（0.3）：外皮性能・標準住宅モジュール、NaT の null 化、助走行の除去を追記。
