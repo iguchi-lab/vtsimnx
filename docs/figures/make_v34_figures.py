@@ -40,7 +40,7 @@ def fig_methods_map():
     cols = [
         ("換気回路網", ["VentSim", "CONTAM", "NETS\n（熱・換気回路網）"]),
         ("動的熱負荷・\n建物と設備", ["HASP →\nBEST・BEST-H", "SMASH・SimHeat", "EESLISM"]),
-        ("熱・空気・湿気", ["THERB for HAM", "EnergyPlus", "TRNSYS"]),
+        ("熱・空気・湿気", ["THERB for HAM", "ESP-r", "EnergyPlus", "TRNSYS"]),
         ("潜熱・空調機", ["潜熱委員会の\nSimHeat 改修", "電中研モデル"]),
         ("省エネルギー基準", ["WEB プログラム\n（エアコン電力式）", "E7・E17\n（熱負荷計算法）"]),
     ]
@@ -71,7 +71,7 @@ def fig_methods_map():
         ystart = top - 1.35 - (2 if i in (0, 1) else 1) * 0.86 - 0.05
         ax.add_patch(FancyArrowPatch((cx, ystart), (cx, vy + vh + 0.03), arrowstyle="-|>",
                                      mutation_scale=8, color=LINE, lw=0.9))
-        ax.text(cx, (ystart + vy + vh) / 2, lab, ha="center", va="center", fontsize=7.4,
+        ax.text(cx, (ystart + vy + vh) / 2 - (0.45 if i == 1 else 0), lab, ha="center", va="center", fontsize=7.4,
                 color=MUTED, linespacing=1.2, bbox=dict(fc="white", ec="none", pad=1.0))
     fig.savefig(OUT / "fig1-2_methods_map.png", bbox_inches="tight", facecolor="white")
     plt.close(fig)
