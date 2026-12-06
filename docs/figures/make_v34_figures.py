@@ -40,7 +40,7 @@ def fig_methods_map():
     cols = [
         ("換気回路網", ["VentSim", "CONTAM", "NETS\n（熱・換気回路網）"]),
         ("動的熱負荷・\n建物と設備", ["HASP →\nBEST・BEST-H", "SMASH・SimHeat", "EESLISM"]),
-        ("熱・空気・湿気", ["THERB for HAM", "EnergyPlus"]),
+        ("熱・空気・湿気", ["THERB for HAM", "EnergyPlus", "TRNSYS"]),
         ("潜熱・空調機", ["潜熱委員会の\nSimHeat 改修", "電中研モデル"]),
         ("省エネルギー基準", ["WEB プログラム\n（エアコン電力式）", "E7・E17\n（熱負荷計算法）"]),
     ]
