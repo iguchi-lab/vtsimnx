@@ -427,34 +427,41 @@ void testSettledFanTrialAdvancesToDehumidification() {
 int main() {
     {
         aircon::airflow::HeatingFanSpeedSearch search;
-        auto sample = [&](double speed, double request, double heat, bool minimum = false) {
+        auto sample = [&](double speed, double request, bool increased = false, bool minimum = false) {
             search.beginIteration();
-            return search.nextSpeed(speed, request, heat, minimum);
+            if (increased) search.recordPredictorIncrease();
+            return search.proposeSpeed(speed, request, minimum);
         };
         // A slow but progressing solve must keep using the ordinary update.
         for (int i = 0; i < 42; ++i) {
-            expectTrue(!sample(0.4 - i * 0.001, 0.2, 900.0 - i),
+            expectTrue(!sample(0.4 - i * 0.001, 0.2),
                        "moving fan command should not activate the speed search");
         }
-        // Three repeats of a three-point orbit, followed by a sign change.
-        for (int i = 0; i < 8; ++i) {
-            expectTrue(!sample(0.12 + 0.001 * (i % 3), 0.11, 900.0 + i % 3),
-                       "incomplete three-cycle should keep ordinary control");
+        expectTrue(!sample(0.15, 0.11, true), "isolated conflict keeps ordinary control");
+        expectTrue(!sample(0.14, 0.11), "iteration without an increase clears conflict streak");
+        for (int i = 0; i < 5; ++i) {
+            expectTrue(!sample(0.15 + 0.003 * i, 0.11 + 0.001 * i, true),
+                       "short conflict streak keeps ordinary control");
         }
-        auto proposal = sample(0.122, 0.11, 902.0);
-        expectTrue(proposal && *proposal == 0.11, "cycle should try the load command");
-        expectTrue(search.holdsSpeed(false), "hold the fan during inner coupling");
-        proposal = sample(0.11, 0.13, 950.0);
-        expectTrue(proposal && std::abs(*proposal - 0.116) < 1e-12,
+        auto proposal = sample(0.18, 0.11, true);
+        expectTrue(proposal && *proposal == 0.11, "non-repeating conflict should try the load command");
+        expectTrue(search.ownsSpeed(), "hold the fan during inner coupling");
+        proposal = sample(0.11, 0.13);
+        expectTrue(proposal && std::abs(*proposal - 0.145) < 1e-12,
                    "opposite residuals should bisect the speed bracket");
-        proposal = sample(0.116, 0.1164, 925.0);
-        expectTrue(proposal && *proposal == 0.116, "accept a small speed residual");
-        expectTrue(!sample(0.116, 0.13, 920.0, true), "minimum-process change resets search");
-        sample(0.116, 0.13, 920.0, true);
-        expectTrue(sample(0.116, 0.13, 920.0, true).has_value(), "fixed orbit detected");
+        proposal = sample(0.145, 0.1454);
+        expectTrue(proposal && *proposal == 0.145, "accept a small speed residual");
+        proposal = sample(0.145, 0.17, false, true);
+        expectTrue(proposal && *proposal == 0.17 && search.ownsSpeed(),
+                   "minimum-process change resets bracket but retains speed ownership");
         search.beginIteration(); // ordinary airflow stage skipped (e.g. capacity adjustment)
         search.beginIteration();
-        expectTrue(!search.holdsSpeed(true), "skipped airflow stage invalidates bracket");
+        expectTrue(!search.ownsSpeed(), "skipped airflow stage releases speed ownership");
+        for (int i = 0; i < 4; ++i) {
+            expectTrue(!sample(0.2, i % 2 ? 0.18 : 0.22), "short series of reversals keeps ordinary control");
+        }
+        expectTrue(sample(0.2, 0.22).has_value() && search.ownsSpeed(),
+                   "repeated changes of direction hand off even without the inner predictor");
     }
     testMixedDischargeSaturationAcceptance();
     testAirflowRestoresControlRegime();
@@ -2211,7 +2218,7 @@ int main() {
             const double targetFlow = 0.2 * (4500.0 - 9000.0 * ratio) / 7200.0;
             if (!aircon::airflow::updateDuctCentralFanAffinity(
                     vent, node, OperationMode::Heating, node.key, targetFlow,
-                    1e-3, nullptr, false, true)) {
+                    1e-3, nullptr, aircon::airflow::FanSpeedUpdate::Damped)) {
                 fanConverged = true;
                 break;
             }
@@ -2219,6 +2226,28 @@ int main() {
         expectTrue(fanConverged, "fan/load feedback converges within its iteration budget");
         expectNear(vg[edge].q_max / fan.q_max_rated, 4500.0 / 16200.0, 1e-3,
                    "damped fan solves the unchanged load/flow fixed point");
+
+        aircon::airflow::HeatingFanSpeedSearch search;
+        vg[edge] = fan;
+        for (int i = 0; i < 6; ++i) {
+            search.beginIteration();
+            node.required_heat_w = 3600.0 + i * 72.0;
+            expectTrue(aircon::airflow::increaseAirflowForCoupledSolve(vent, trial, logs, true, &search),
+                       "predictor increases the fan before ownership transfers");
+            expectTrue(aircon::airflow::updateDuctCentralFanAffinity(
+                           vent, node, OperationMode::Heating, node.key, 0.04,
+                           1e-3, nullptr, aircon::airflow::FanSpeedUpdate::Damped, &search),
+                       "outer correction reduces the fan");
+        }
+        expectTrue(search.ownsSpeed(), "opposing P-Q updates transfer speed ownership");
+        expectNear(vg[edge].q_max, 0.04, 1e-12, "search applies the next fan speed without damping");
+        search.beginIteration();
+        node.required_heat_w = 7200.0;
+        expectTrue(!aircon::airflow::increaseAirflowForCoupledSolve(vent, trial, logs, true, &search),
+                   "predictor cannot overwrite the trial during the coupled solve");
+        expectNear(vg[edge].q_max, 0.04, 1e-12, "trial P-Q curve survives the predictor");
+
+        node.required_heat_w = 3600.0;
         vg[edge].type = "fixed_flow";
         vg[edge].current_vol = 0.02;
         expectTrue(update(), "fixed-flow equipment also retries a growing load");

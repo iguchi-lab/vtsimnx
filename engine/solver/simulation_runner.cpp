@@ -223,18 +223,26 @@ void runSimulation(VentilationNetwork& ventNetwork,
 
     aircon::airflow::HeatingFanSpeedSearch heatingFanSearch;
     auto innerCtx = simulation::makeInnerCouplingContext(ctx);
-    if (ctx.aircon.getAirconKeys().size() == 1) innerCtx.fanSearch = &heatingFanSearch;
+    const auto airconCount = ctx.aircon.getAirconKeys().size();
+    if (airconCount == 1) innerCtx.fanSearch = &heatingFanSearch;
 
     const std::uint64_t airconSigBefore = airconStateSignature(ctx.thermal);
     const bool forceMinTwo = ctx.aircon.shouldForceMinTwoCouplingIters(airconSigBefore);
-    // 能力ブラケットは室温・風量・潜熱などに依存するため毎タイムステップ初期化
-    ctx.aircon.clearCapacityLimitBracket();
+    // Current-step capacity, humidity and airflow trials start from fresh search state.
+    ctx.aircon.resetTimestepControlSearches();
 
     const std::size_t maxOuter = effectiveMaxAirconControlIterations(ctx.constants);
     const std::size_t maxBoundary = effectiveMaxCouplingIterations(ctx.constants);
     std::size_t controlIterations = 0;
     std::size_t boundaryIterations = 0;
     std::size_t airflowCandidates = 0;
+    const auto startNextAirflowCandidate = [&]() {
+        // Each airflow candidate gets its own bounded control and boundary solve.
+        if (++airflowCandidates > 8 * airconCount) return false;
+        controlIterations = 0;
+        boundaryIterations = 0;
+        return true;
+    };
     SeparatedHeatSources acceptedCandidateHeatSources = heatSources;
     bool outerLoopConverged = false;
     bool stateAcceptanceRejected = false;
@@ -266,9 +274,8 @@ void runSimulation(VentilationNetwork& ventNetwork,
                 if (!unavailableTrial || !ctx.aircon.rejectHumidityAirflowCandidate(
                         ctx.thermal, ctx.ventilation, ctx.logs, error.what()))
                     throw;
-                if (++airflowCandidates > 8*ctx.aircon.getAirconKeys().size()) throw;
-                heatSources=acceptedCandidateHeatSources;
-                controlIterations=0; boundaryIterations=0;
+                if (!startNextAirflowCandidate()) throw;
+                heatSources = acceptedCandidateHeatSources;
                 continue;
             }
 
@@ -307,27 +314,21 @@ void runSimulation(VentilationNetwork& ventNetwork,
                 if (!ctx.aircon.rejectHumidityAirflowCandidate(
                         ctx.thermal, ctx.ventilation, ctx.logs, invalidOutlet))
                     throw simulation::Error(simulation::ErrorCode::CapacityConstraintUnresolved, invalidOutlet);
-                if (++airflowCandidates > 8*ctx.aircon.getAirconKeys().size())
+                if (!startNextAirflowCandidate())
                     throw simulation::Error(simulation::ErrorCode::CouplingMaxIterations,
                         "Humidity airflow candidate limit exceeded");
                 heatSources = acceptedCandidateHeatSources;
-                controlIterations = 0; boundaryIterations = 0;
                 continue;
             }
             stateAcceptanceRejected = !acceptedStateConverged(ctx, initial, heatSources, step.flowRates, false);
             if (stateAcceptanceRejected) continue;
 
-            acceptedCandidateHeatSources=heatSources;
+            acceptedCandidateHeatSources = heatSources;
             if (ctx.constants.humidityCalc && ctx.constants.temperatureCalc &&
                 ctx.aircon.advanceHumidityAirflowSearch(ctx.thermal, ctx.ventilation, step.flowRates, ctx.logs)) {
-                // Each candidate gets the existing bounded control solve;
-                // the candidate count is separately bounded, never an
-                // unbounded extension of a failed numerical iteration.
-                if (++airflowCandidates > 8*ctx.aircon.getAirconKeys().size())
+                if (!startNextAirflowCandidate())
                     throw simulation::Error(simulation::ErrorCode::CouplingMaxIterations,
                         "Humidity airflow candidate limit exceeded");
-                controlIterations = 0;
-                boundaryIterations = 0;
                 continue;
             }
             if (!acceptedStateConverged(ctx, initial, heatSources, step.flowRates)) continue;

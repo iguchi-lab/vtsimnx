@@ -318,7 +318,7 @@ bool AirconController::advanceHumidityAirflowSearch(ThermalNetwork& thermal,
         bool fan = false;
         const double target = nextOn ? next*design : node.vol_zero;
         aircon::airflow::updateDuctCentralFanAffinity(ventilation, node, OperationMode::Cooling,
-            key, target, 1e-6, &fan, false, false);
+            key, target, 1e-6, &fan);
         if (!fan) aircon::airflow::updateDuctCentralCircuitFixedFlows(
             ventilation, node.in_node, key, target, 1e-6);
         return true;

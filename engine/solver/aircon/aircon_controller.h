@@ -344,7 +344,7 @@ public:
     void applyPreset(ThermalNetwork& thermalNetwork, std::ostream& logFile) const;
 
     /** 能力超過時の二分探索 bracket をクリア（タイムステップ先頭で呼ぶ） */
-    void clearCapacityLimitBracket() const;
+    void resetTimestepControlSearches() const;
 
     /** 空調署名ウォームスタート状態をクリア（モデル再初期化時） */
     void clearCouplingWarmStart();
