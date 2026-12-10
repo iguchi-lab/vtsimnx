@@ -7,6 +7,7 @@
 #include "aircon/aircon_capacity.h"
 #include "aircon/aircon_operating_point.h"
 #include "types/aircon_control_state.h"
+#include "simulation_runtime_state.h"
 #include <cstdint>
 #include <limits>
 #include <vector>
@@ -106,10 +107,7 @@ private:
         bool initialWarmStart = false;
         std::string key;
         double ratio = 0.0;
-        // Only runtime scalar fields are copied; annual schedule arrays and
-        // material/equipment configuration are never duplicated.
-        std::vector<VertexProperties> thermalNodes, ventilationNodes;
-        std::vector<EdgeProperties> ventilationEdges;
+        simulation::detail::CoupledNetworkRuntimeState network;
         aircon::capacity::CapacityBracketMap capacity;
         std::unordered_set<std::string> flowBoost, recovery, floorBlocked, fanTrial, rebase;
         std::unordered_map<std::string, BoundaryIteration> boundary;
@@ -257,7 +255,8 @@ public:
                            double humidityAbsTol = 1e-9,
                            std::vector<AirconStateProposal>* outProposals = nullptr,
                            const FlowRateMap* flowRates = nullptr,
-                           double restartBandFloorK = aircon::onoff::kRestartBandK) const;
+                           double restartBandFloorK = aircon::onoff::kRestartBandK,
+                           std::optional<double> heatingRestartBandK = std::nullopt) const;
 
     // 湿度ソルバ実行前に空調ノードの吹出湿度境界を整える（外側再計算は要求しない）。
     // calc_x=false の空調を current_x=0 のまま解くと還気循環が室内を乾燥させるため、
@@ -347,6 +346,11 @@ public:
 
     /** 能力超過時の二分探索 bracket をクリア（タイムステップ先頭で呼ぶ） */
     void resetTimestepControlSearches() const;
+
+    const auto& humidityAirflowWarmRatios() const { return humidityAirflowWarmRatio_; }
+    void restoreHumidityAirflowWarmRatios(std::unordered_map<std::string, double> ratios) {
+        humidityAirflowWarmRatio_ = std::move(ratios);
+    }
 
     /** 空調署名ウォームスタート状態をクリア（モデル再初期化時） */
     void clearCouplingWarmStart();

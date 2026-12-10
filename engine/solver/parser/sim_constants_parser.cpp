@@ -112,6 +112,7 @@ SimulationConstants parseSimulationConstants(const nlohmann::json& config,
                 "Invalid 'simulation.tolerance.aircon_restart_band' (non-negative finite number required)");
         }
         outConstants.airconRestartBandK = band;
+        outConstants.airconRestartBandExplicit = true;
         logLine([&](std::ostringstream& oss) {
             oss << "  空調再起動ヒステリシス床[K]: " << outConstants.airconRestartBandK;
         });

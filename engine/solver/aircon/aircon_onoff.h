@@ -1,7 +1,9 @@
 #pragma once
 
+#include <array>
 #include <optional>
 #include <string>
+#include <string_view>
 
 namespace aircon::onoff {
 
@@ -9,6 +11,11 @@ namespace aircon::onoff {
 // simulation.tolerance.aircon_restart_band で上書き可。ideal_room_load も同じ既定を使う。
 // タイムステップ内の ON/OFF 往復は幅を広げず、前回状態の固定で抑える。
 constexpr double kRestartBandK = 0.01;
+constexpr std::array<double, 5> kHeatingRestartBandsK{0.1, 0.2, 0.3, 0.4, 0.5};
+
+inline bool usesOrdinaryHeatingRestartBand(std::string_view mode, std::string_view controlMode) {
+    return mode == "HEATING" && controlMode == "temperature_priority";
+}
 // Qreq 信頼判定用。再起動床を狭めても室温近傍判定は 1 K を維持する。
 constexpr double kQreqTrustBandK = 1.0;
 constexpr double kLoadDeadbandW = 1.0;

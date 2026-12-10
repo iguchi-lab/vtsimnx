@@ -13,7 +13,7 @@ namespace simulation {
 
 // Keep reports bounded even in long annual runs. The last event is saved
 // separately so an error at the end of a truncated run remains diagnosable.
-struct PressureDiagnostics {
+struct TimestepDiagnostics {
     static constexpr std::size_t eventLimit = 128;
     std::size_t count = 0;
     nlohmann::json events = nlohmann::json::array();
@@ -25,7 +25,7 @@ struct PressureDiagnostics {
         last = std::move(event);
     }
 
-    void appendTimestep(const PressureDiagnostics& step, std::size_t timestep) {
+    void appendTimestep(const TimestepDiagnostics& step, std::size_t timestep) {
         if (step.count == 0) return;
         count += step.count;
         for (const auto& event : step.events) {
@@ -44,6 +44,8 @@ struct PressureDiagnostics {
     }
 };
 
+using PressureDiagnostics = TimestepDiagnostics;
+
 // タイムステップ単位の連成・ソルバ計測。
 struct TimestepSolveMetrics {
     std::size_t outerIterations = 0;
@@ -57,6 +59,7 @@ struct TimestepSolveMetrics {
     std::size_t pressureWindContinuationAttempts = 0;
     std::size_t pressureWindContinuationAccepted = 0;
     PressureDiagnostics pressureDiagnostics;
+    TimestepDiagnostics heatingRestartDiagnostics;
     std::size_t thermalRhsOnlyBuilds = 0;
     std::size_t thermalFullBuilds = 0;
     std::size_t humidityPatternAnalyzes = 0;

@@ -8,28 +8,6 @@
 #include "utils/utils.h"
 
 namespace {
-void copyRuntime(const VertexProperties& a, VertexProperties& b) {
-    b.current_p=a.current_p; b.current_t=a.current_t; b.current_x=a.current_x;
-    b.current_w=a.current_w; b.heat_source=a.heat_source;
-    b.current_pre_temp=a.current_pre_temp; b.required_heat_w=a.required_heat_w;
-    b.on=a.on; b.aircon_control_state=a.aircon_control_state;
-    b.aircon_flow_unmet_boost=a.aircon_flow_unmet_boost;
-    b.aircon_min_process_hold=a.aircon_min_process_hold;
-    b.aircon_moisture_removal_kg_s=a.aircon_moisture_removal_kg_s;
-    b.humidity_supply_request=a.humidity_supply_request;
-    b.humidity_demand=a.humidity_demand; b.humidity_overcool_hold=a.humidity_overcool_hold;
-    b.humidity_capacity_limited=a.humidity_capacity_limited;
-    b.humidity_search_low=a.humidity_search_low; b.humidity_search_high=a.humidity_search_high;
-    b.humidity_search_error_low=a.humidity_search_error_low;
-    b.humidity_search_error_high=a.humidity_search_error_high;
-}
-void copyRuntime(const EdgeProperties& a, EdgeProperties& b) {
-    b.flow_rate=a.flow_rate; b.current_vol=a.current_vol;
-    b.p_max=a.p_max; b.p1=a.p1; b.q_max=a.q_max; b.q1=a.q1;
-    b.fan_curve_rated=a.fan_curve_rated;
-    b.p_max_rated=a.p_max_rated; b.p1_rated=a.p1_rated;
-    b.q_max_rated=a.q_max_rated; b.q1_rated=a.q1_rated;
-}
 double designFlow(const VertexProperties& node) {
     const auto& spec = node.ac_spec;
     if (!spec.contains("V_inner") || !spec["V_inner"].contains("cooling")) return 0.0;
@@ -57,16 +35,7 @@ void AirconController::captureAirflowCandidate(ThermalNetwork& thermal,
     airflowCandidateSnapshot_.emplace();
     auto& snap=*airflowCandidateSnapshot_;
     snap.key=key; snap.ratio=ratio;
-    auto capture=[](const Graph& graph, std::vector<VertexProperties>& nodes) {
-        nodes.resize(boost::num_vertices(graph));
-        for (auto v:boost::make_iterator_range(boost::vertices(graph))) copyRuntime(graph[v],nodes[v]);
-    };
-    capture(thermal.getGraph(),snap.thermalNodes);
-    capture(ventilation.getGraph(),snap.ventilationNodes);
-    for (auto e:boost::make_iterator_range(boost::edges(ventilation.getGraph()))) {
-        snap.ventilationEdges.emplace_back();
-        copyRuntime(ventilation.getGraph()[e],snap.ventilationEdges.back());
-    }
+    snap.network.capture(thermal.getGraph(), ventilation.getGraph());
     snap.capacity=capacityLimitBracket_; snap.flowBoost=capacityFlowBoost_;
     snap.recovery=capacityRecoveryAttempted_; snap.floorBlocked=humidityFloorBlocked_;
     snap.fanTrial=humidityFanTrialDone_; snap.rebase=humiditySearchRebase_;
@@ -88,14 +57,7 @@ bool AirconController::rejectHumidityAirflowCandidate(ThermalNetwork& thermal,
     } else {
         writeDomainLog(logs,"空調運転点","rejected initial humidity warm start: "+detail);
     }
-    auto restore=[](Graph& graph,const std::vector<VertexProperties>& nodes) {
-        for (auto v:boost::make_iterator_range(boost::vertices(graph))) copyRuntime(nodes[v],graph[v]);
-    };
-    restore(thermal.getGraph(),snap.thermalNodes);
-    restore(ventilation.getGraph(),snap.ventilationNodes);
-    size_t index=0;
-    for (auto e:boost::make_iterator_range(boost::edges(ventilation.getGraph())))
-        copyRuntime(snap.ventilationEdges[index++],ventilation.getGraph()[e]);
+    snap.network.restore(thermal.getGraph(), ventilation.getGraph());
     capacityLimitBracket_=snap.capacity; capacityFlowBoost_=snap.flowBoost;
     capacityRecoveryAttempted_=snap.recovery; humidityFloorBlocked_=snap.floorBlocked;
     humidityFanTrialDone_=snap.fanTrial; humiditySearchRebase_=snap.rebase;
