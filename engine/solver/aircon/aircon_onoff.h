@@ -5,9 +5,12 @@
 
 namespace aircon::onoff {
 
-// 停止後の再起動ヒステリシス床（既定）。数値 tol が極小でもこの幅未満では再起動しない。
-// simulation.tolerance.aircon_restart_band で上書き可。ideal_room_load では床 0 を使う。
-constexpr double kRestartBandK = 1.0;
+// 停止後の再起動ヒステリシス床（既定 0.01 K）。数値 tol が極小でもこの幅未満では再起動しない。
+// simulation.tolerance.aircon_restart_band で上書き可。ideal_room_load も同じ既定を使う。
+// タイムステップ内の ON/OFF 往復は幅を広げず、前回状態の固定で抑える。
+constexpr double kRestartBandK = 0.01;
+// Qreq 信頼判定用。再起動床を狭めても室温近傍判定は 1 K を維持する。
+constexpr double kQreqTrustBandK = 1.0;
 constexpr double kLoadDeadbandW = 1.0;
 // 最低能力ホールド。入るのは 1.2 倍。一度入ったら、同符号でデッドバンド超なら
 // その時間ステップの終わりまで出ない（倍率では出ない）。
@@ -34,15 +37,51 @@ struct RequiredHeatTrust {
 struct OnOffPolicy {
     bool idealRoomLoad = false;
     double restartBandFloorK = kRestartBandK;
-    double trustBandK = kRestartBandK;
+    double trustBandK = kQreqTrustBandK;
     bool trustUsesProcessFlow = true;
     bool allowMinProcess = true;
 
-    // temperatureTolK = ε_T,ac。configuredRestartFloorK = aircon_restart_band（ideal は床 0）。
+    // temperatureTolK = ε_T,ac。configuredRestartFloorK = aircon_restart_band。
     static OnOffPolicy make(bool idealRoomLoad,
                             double temperatureTolK,
                             double configuredRestartFloorK);
 };
+
+// タイムステップ内の ON/OFF 振動止め。幅は変えず、2回目の反転で前回状態を固定する。
+struct OnOffHoldState {
+    bool flippedThisTimestep = false;
+    bool frozen = false;
+    bool frozenOn = false;
+};
+
+struct HeldOnOff {
+    bool shouldBeOn = false;
+    bool held = false;
+};
+
+inline HeldOnOff holdOscillatingOnOff(bool proposedOn, bool currentlyOn, OnOffHoldState& hold) {
+    HeldOnOff out;
+    if (hold.frozen) {
+        out.shouldBeOn = hold.frozenOn;
+        out.held = true;
+        return out;
+    }
+    if (hold.flippedThisTimestep && proposedOn != currentlyOn) {
+        hold.frozen = true;
+        hold.frozenOn = currentlyOn;
+        out.shouldBeOn = currentlyOn;
+        out.held = true;
+        return out;
+    }
+    out.shouldBeOn = proposedOn;
+    return out;
+}
+
+inline void commitOnOffHold(bool wasOn, bool nowOn, OnOffHoldState& hold) {
+    if (nowOn != wasOn) {
+        hold.flippedThisTimestep = true;
+    }
+}
 
 // ΔT_restart = max(tolerance, floorK)。floorK 既定は kRestartBandK。
 double restartBandK(double tolerance, double floorK = kRestartBandK);

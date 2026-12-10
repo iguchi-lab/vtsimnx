@@ -442,7 +442,19 @@ bool AirconController::controlAllAircons(ThermalNetwork& thermalNetwork,
         if (humidityEnabled) {
             applyHumidistatOnOffOverride(thermalNetwork, airconKey, nodeProps, result,
                                          currentTemp, targetTemp, configuredFloorK, flowRates);
-        } else {
+        }
+
+        const bool wasOn = nodeProps.on;
+        if (nodeProps.current_mode != "OFF") {
+            const auto held = aircon::onoff::holdOscillatingOnOff(
+                result.on, wasOn, onOffHold_[airconKey]);
+            result.on = held.shouldBeOn;
+            result.stateChanged = result.on != wasOn;
+            if (held.held) {
+                result.logMessage += " (onoff_hold)";
+            }
+        }
+        if (!humidityEnabled) {
             finalizeOrdinaryMinProcess(nodeProps, policy, minPlan, useRequiredHeat, result.on,
                                        false);
         }
@@ -450,6 +462,7 @@ bool AirconController::controlAllAircons(ThermalNetwork& thermalNetwork,
         writeDomainLog(logFile, "空調", result.logMessage);
         applyOnOffControlResult(thermalNetwork, airconKey, nodeProps, result, humidityAbsTol,
                                 allControlled, supplyHumidityChanged, outProposals);
+        aircon::onoff::commitOnOffHold(wasOn, nodeProps.on, onOffHold_[airconKey]);
     }
 
     return allControlled;
@@ -1428,6 +1441,7 @@ AirconController::applyLatentFeedbackToThermal(ThermalNetwork& thermalNetwork,
 }
 
 void AirconController::resetTimestepControlSearches() const {
+    onOffHold_.clear();
     capacityLimitBracket_.clear();
     capacityFlowBoost_.clear();
     capacityRecoveryAttempted_.clear();

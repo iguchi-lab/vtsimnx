@@ -99,8 +99,8 @@ SimulationConstants parseSimulationConstants(const nlohmann::json& config,
             oss << "  空調温度許容誤差[K]: " << outConstants.airconTemperatureToleranceK;
         });
     }
-    // 再起動ヒステリシス床。thermal とは独立。未指定は 1.0 K（従来固定値）。
-    outConstants.airconRestartBandK = 1.0;
+    // 再起動ヒステリシス床。thermal とは独立。未指定は 0.01 K。
+    outConstants.airconRestartBandK = 0.01;
     if (tol.contains("aircon_restart_band")) {
         if (!tol["aircon_restart_band"].is_number()) {
             throw std::runtime_error(

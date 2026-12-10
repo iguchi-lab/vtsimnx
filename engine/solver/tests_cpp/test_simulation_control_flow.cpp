@@ -551,7 +551,7 @@ void testParserPositiveIntegerIterations() {
     {
         auto j = minimalSimJson();
         const auto c = parseSimulationConstants(j, logs);
-        expectNear(c.airconRestartBandK, 1.0, 0.0, "parser: aircon_restart_band default 1.0");
+        expectNear(c.airconRestartBandK, 0.01, 0.0, "parser: aircon_restart_band default 0.01");
     }
 
     {
