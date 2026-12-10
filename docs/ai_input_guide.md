@@ -1,6 +1,6 @@
 # 入力 JSON の組み立て
 
-対象版: **v1.10.0**（`GET /version` または `pyproject.toml`）。人間も AI も、入力を書くときはこのページから始めてください。GitHub の URL を渡してモデル作成を頼むときは、先に [モデル作成を AI に頼むとき](ai_authoring.md) を読ませてください。
+対象版: **v1.11.0**（`GET /version` または `pyproject.toml`）。人間も AI も、入力を書くときはこのページから始めてください。GitHub の URL を渡してモデル作成を頼むときは、先に [モデル作成を AI に頼むとき](ai_authoring.md) を読ませてください。
 
 次に読むもの: [クイックスタート](builder_input_quickstart.md)（実行コード）、[早見表](node_branch_schema.md)（キー一覧）、[単位](units.md)。項目の定義が必要なときだけ [builder 入力正本](../engine/docs/builder_json.md) に進みます。
 
