@@ -3,10 +3,11 @@
 venv/
 env/
 
-# Logs
+# Logs / local runtime
 *.log
 logs/
 log/
+.uvicorn.pid
 
 # Python artifacts
 __pycache__/
