@@ -2,6 +2,7 @@
 
 #include "simulation_error.h"
 
+#include <algorithm>
 #include <cmath>
 #include <optional>
 
@@ -21,6 +22,19 @@ public:
     void recordPredictorIncrease() { predictorIncreased_ = true; }
     bool ownsSpeed() const { return active_; }
 
+    // An overheated trial gives a speed bound but no usable heat-load residual.
+    std::optional<double> rejectOverheatedSpeed(double speed) {
+        if (!active_ || speed >= 1.0) return std::nullopt;
+        rejectedSpeed_ = std::max(rejectedSpeed_.value_or(0.0), speed);
+        if (positiveResidualSpeed_ && *positiveResidualSpeed_ <= *rejectedSpeed_)
+            positiveResidualSpeed_.reset();
+        if (negativeResidualSpeed_ && *negativeResidualSpeed_ <= *rejectedSpeed_)
+            negativeResidualSpeed_.reset();
+        const double upper = negativeResidualSpeed_.value_or(1.0);
+        return upper - *rejectedSpeed_ <= speedTolerance_
+            ? upper : (*rejectedSpeed_ + upper) / 2;
+    }
+
     // A missing proposal leaves ordinary control in charge. Returning the
     // current ratio accepts the search residual without changing the curve.
     std::optional<double> proposeSpeed(double speed, double requested, bool minimumProcess) {
@@ -34,8 +48,7 @@ public:
         minimumProcess_ = minimumProcess;
         evaluated_ = true;
         const double residual = requested - speed;
-        constexpr double speedTolerance = 0.001;
-        if (std::abs(residual) <= speedTolerance) {
+        if (std::abs(residual) <= speedTolerance_) {
             resetConflictTracking();
             return active_ ? std::optional<double>{speed} : std::nullopt;
         }
@@ -54,6 +67,15 @@ public:
         // Once both signs are available, stay inside the bracket.
         if (residual > 0) positiveResidualSpeed_ = speed;
         else negativeResidualSpeed_ = speed;
+        if (rejectedSpeed_) {
+            const double lower = std::max(*rejectedSpeed_, positiveResidualSpeed_.value_or(0.0));
+            if (negativeResidualSpeed_ && *negativeResidualSpeed_ > lower) {
+                // Within tolerance of the infeasible range, keep a solved speed.
+                return *negativeResidualSpeed_ - lower <= speedTolerance_
+                    ? *negativeResidualSpeed_ : (lower + *negativeResidualSpeed_) / 2;
+            }
+            if (requested <= *rejectedSpeed_) return (*rejectedSpeed_ + 1.0) / 2;
+        }
         if (!positiveResidualSpeed_ || !negativeResidualSpeed_) return requested;
         const double midpoint = (*positiveResidualSpeed_ + *negativeResidualSpeed_) / 2;
         if (midpoint == *positiveResidualSpeed_ || midpoint == *negativeResidualSpeed_) {
@@ -70,7 +92,8 @@ private:
         conflicts_ = 0;
     }
 
-    std::optional<double> positiveResidualSpeed_, negativeResidualSpeed_;
+    static constexpr double speedTolerance_ = 0.001;
+    std::optional<double> positiveResidualSpeed_, negativeResidualSpeed_, rejectedSpeed_;
     int conflicts_ = 0;
     int reversals_ = 0;
     int previousDirection_ = 0;

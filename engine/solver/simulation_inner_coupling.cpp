@@ -243,9 +243,16 @@ void runInnerCoupling(InnerCouplingContext& ctx,
         // 冷暖房の必要負荷が増えたとき、古い小風量のまま設定温度拘束を
         // 収束させようとしない。候補は採用せず、増やした風量で解き直す。
         // 能力探索中は対象外。減速などの最終制御は内側収束後に行う。
-        if (ctx.constants.temperatureCalc &&
+        const bool unphysicalTemperature = ctx.constants.temperatureCalc &&
+            anyUnphysicalCalcTemperature(ctx.thermal.getGraph());
+        const bool airflowChanged = ctx.constants.temperatureCalc &&
             aircon::airflow::increaseAirflowForCoupledSolve(
-                ctx.ventilation, ctx.thermal.getGraph(), ctx.logs, logEnabled, ctx.fanSearch)) {
+                ctx.ventilation, ctx.thermal.getGraph(), ctx.logs, logEnabled, ctx.fanSearch);
+        const bool heatingTrialRejected = !airflowChanged && unphysicalTemperature &&
+            ctx.constants.pressureCalc && ctx.fanSearch &&
+            aircon::airflow::retryOverheatedHeatingFan(ctx.ventilation, ctx.thermal.getGraph(),
+                detail::kCouplingTemperatureAbsMax, *ctx.fanSearch, ctx.logs);
+        if (airflowChanged || heatingTrialRejected) {
             detail::restoreTemperaturesByVertex(
                 ctx.thermal.getGraph(), ctx.ventilation, snap.temperature);
             detail::invalidateAirconRequiredHeat(ctx.thermal.getGraph());
@@ -262,7 +269,7 @@ void runInnerCoupling(InnerCouplingContext& ctx,
         if (ctx.constants.temperatureCalc) {
             rawTemperatureChange =
                 calculateTemperatureChangeByVertex(ctx.thermal.getGraph(), snap.temperature);
-            if (anyUnphysicalCalcTemperature(ctx.thermal.getGraph())) {
+            if (unphysicalTemperature) {
                 throw ThermalDomainError(invalidStateDetail(ctx.thermal.getGraph(), true));
             } else if (needsInnerCoupledIteration(ctx.constants)) {
                 // 20K 混合は Picard 再反復があるときだけ。温度だけの 1 回解に

@@ -463,6 +463,31 @@ int main() {
         expectTrue(sample(0.2, 0.22).has_value() && search.ownsSpeed(),
                    "repeated changes of direction hand off even without the inner predictor");
     }
+    {
+        aircon::airflow::HeatingFanSpeedSearch search;
+        expectTrue(!search.rejectOverheatedSpeed(0.1), "ordinary control owns the fan before handoff");
+        for (int i = 0; i < 6; ++i) {
+            search.beginIteration();
+            search.recordPredictorIncrease();
+            search.proposeSpeed(0.2, 0.1, false);
+        }
+        search.beginIteration();
+        auto trial = search.rejectOverheatedSpeed(0.1);
+        expectTrue(trial && std::abs(*trial - 0.15) < 1e-12,
+                   "overheating retries between the failed and the solved speed");
+        trial = search.proposeSpeed(0.15, 0.09, true);
+        expectTrue(trial && std::abs(*trial - 0.125) < 1e-12,
+                   "changing minimum-process regime preserves the rejected speed bound");
+        trial = search.rejectOverheatedSpeed(0.125);
+        expectTrue(trial && std::abs(*trial - 0.1375) < 1e-12,
+                   "a second rejection tightens the bound without using its load");
+        trial = search.proposeSpeed(0.1255, 0.09, true);
+        expectTrue(trial && *trial == 0.1255, "retain a solved speed at the infeasible boundary");
+        expectTrue(!search.rejectOverheatedSpeed(1.0), "maximum speed cannot be retried");
+        search.beginIteration();
+        search.beginIteration();
+        expectTrue(!search.ownsSpeed(), "control regime change releases the rejected speed bound");
+    }
     testMixedDischargeSaturationAcceptance();
     testAirflowRestoresControlRegime();
     testSettledFanTrialAdvancesToDehumidification();
@@ -2246,6 +2271,19 @@ int main() {
         expectTrue(!aircon::airflow::increaseAirflowForCoupledSolve(vent, trial, logs, true, &search),
                    "predictor cannot overwrite the trial during the coupled solve");
         expectNear(vg[edge].q_max, 0.04, 1e-12, "trial P-Q curve survives the predictor");
+        const auto retryOverheated = [&]() {
+            return aircon::airflow::retryOverheatedHeatingFan(vent, trial, 120.0, search, logs);
+        };
+        node.current_t = 100.0;
+        expectTrue(!retryOverheated(), "a valid-temperature trial stays with normal speed search");
+        node.current_t = 150.0;
+        node.aircon_control_state = AirconControlState::CapacityLimited;
+        expectTrue(!retryOverheated(), "a capacity trial retains its fixed fan");
+        node.aircon_control_state = AirconControlState::SetpointControlled;
+        expectTrue(retryOverheated(), "an overheated owned trial retries at a higher fan speed");
+        expectTrue(vg[edge].q_max > 0.04 && vg[edge].q_max < fan.q_max_rated &&
+                   search.ownsSpeed(), "retry keeps the fan under the same bounded search");
+        expectNear(node.current_t, 150.0, 1e-12, "retry cannot turn a rejected temperature into an accepted one");
 
         node.required_heat_w = 3600.0;
         vg[edge].type = "fixed_flow";
