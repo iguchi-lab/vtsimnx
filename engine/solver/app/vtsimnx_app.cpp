@@ -374,15 +374,18 @@ static bool runSimulationLoop(const InputData& inputData,
             if (simConstants.pressureCalc || simConstants.temperatureCalc || simConstants.humidityCalc || simConstants.concentrationCalc) {
                 ScopedTimer timer(timings, "runSimulation", stepMeta);
                 simulation::TimestepSolveMetrics stepMetrics;
+                const auto appendDiagnostics = [&]() {
+                    const auto timestep = static_cast<std::size_t>(timestepIndex + 1);
+                    runMetrics.pressureDiagnostics.appendTimestep(stepMetrics.pressureDiagnostics, timestep);
+                    runMetrics.heatingRestartDiagnostics.appendTimestep(stepMetrics.heatingRestartDiagnostics, timestep);
+                };
                 try {
                     runSimulation(ventNetwork, thermalNetwork, humidityNetwork, contaminantNetwork, airconController, simConstants, timestepResult, logs, timings, stepMeta, &stepMetrics);
                 } catch (...) {
-                    runMetrics.pressureDiagnostics.appendTimestep(
-                        stepMetrics.pressureDiagnostics, static_cast<std::size_t>(timestepIndex + 1));
+                    appendDiagnostics();
                     throw;
                 }
-                runMetrics.pressureDiagnostics.appendTimestep(
-                    stepMetrics.pressureDiagnostics, static_cast<std::size_t>(timestepIndex + 1));
+                appendDiagnostics();
                 // ラン全体に加算
                 runMetrics.outerIterations += stepMetrics.outerIterations;
                 if (stepMetrics.outerIterationsMax > runMetrics.outerIterationsMax) {
@@ -614,6 +617,9 @@ static bool writeOutputData(const char* outputPath,
     }
     out["metrics"] = runMetrics.toJson();
     out["pressure_diagnostics"] = runMetrics.pressureDiagnostics.toJson();
+    if (runMetrics.heatingRestartDiagnostics.count != 0) {
+        out["heating_restart_diagnostics"] = runMetrics.heatingRestartDiagnostics.toJson();
+    }
 
     if (!ArtifactIO::writeJsonToFile(outputPath, out, err)) {
         return false;
@@ -631,7 +637,7 @@ static bool writeErrorOutput(const char* outputPath,
                              const std::string& errorCode,
                              const TimingList& timings,
                              std::string& err,
-                             const simulation::PressureDiagnostics* pressureDiagnostics = nullptr) {
+                             const simulation::TimestepSolveMetrics* metrics = nullptr) {
     json out = {
         {"status", "error"},
         {"format_version", kOutputFormatVersion},
@@ -643,8 +649,11 @@ static bool writeErrorOutput(const char* outputPath,
     if (!errorCode.empty()) {
         out["error_code"] = errorCode;
     }
-    if (pressureDiagnostics && pressureDiagnostics->count != 0) {
-        out["pressure_diagnostics"] = pressureDiagnostics->toJson();
+    if (metrics && metrics->pressureDiagnostics.count != 0) {
+        out["pressure_diagnostics"] = metrics->pressureDiagnostics.toJson();
+    }
+    if (metrics && metrics->heatingRestartDiagnostics.count != 0) {
+        out["heating_restart_diagnostics"] = metrics->heatingRestartDiagnostics.toJson();
     }
     // index 情報（可能なら出す）
     try {
@@ -1107,7 +1116,7 @@ int runVtsimnxSolverApp(const char* inputPath, const char* outputPath) {
         std::string writeErr;
         if (!writeErrorOutput(outputPath, artifactDirName, logFileName, inputData.inputJson,
                               inputData.inputContent, err, errorCode, timings, writeErr,
-                              &runMetrics.pressureDiagnostics)) {
+                              &runMetrics)) {
             std::cerr << writeErr << "\n";
             return 1;
         }

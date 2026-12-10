@@ -395,14 +395,18 @@ bool AirconController::controlAllAircons(ThermalNetwork& thermalNetwork,
                                          double humidityAbsTol,
                                          std::vector<AirconStateProposal>* outProposals,
                                          const FlowRateMap* flowRates,
-                                         double restartBandFloorK) const {
+                                         double restartBandFloorK,
+                                         std::optional<double> heatingRestartBandK) const {
     bool allControlled = true;
     const double configuredFloorK = std::max(0.0, restartBandFloorK);
 
     for (const auto& airconKey : getAirconKeys()) {
         auto& nodeProps = thermalNetwork.getNode(airconKey);
+        const double floorK = aircon::onoff::usesOrdinaryHeatingRestartBand(
+            nodeProps.current_mode, nodeProps.control_mode)
+            ? heatingRestartBandK.value_or(configuredFloorK) : configuredFloorK;
         const auto policy = aircon::onoff::OnOffPolicy::make(
-            aircon::humidity_control::idealRoomLoad(nodeProps), tolerance, configuredFloorK);
+            aircon::humidity_control::idealRoomLoad(nodeProps), tolerance, floorK);
         const double currentTemp =
             aircon::network_utils::getControlledRoomTemperature(thermalNetwork, nodeProps);
         const double targetTemp = nodeProps.current_requested_pre_temp;

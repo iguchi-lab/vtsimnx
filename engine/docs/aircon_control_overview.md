@@ -189,7 +189,7 @@ flowchart TD
 - 実際の固定温度化は熱ソルバ側の fixed-row ロジックで行います（値は実効設定 `current_pre_temp`）
 - 同一 `set_node` を複数空調が制御する入力は `initializeModels()` で拒否します
 - 能力 bracket の最終検証でも上限を満たせず拡張できない場合は `CapacityConstraintUnresolved` で例外終了します（超過のまま Accept しない）
-- 温度バンド幅は `max(空調温度許容誤差, aircon_restart_band)`（`aircon_restart_band` 未指定時 0.01 K。`ideal_room_load` も同じ）。入力 tol が `1e-6` など極小でも、既定床なら 0.01 K 未満の温度浮きでは再 ON しない。タイムステップ内で ON/OFF が往復し始めた場合は幅を広げず、前回状態を固定する（`onoff_hold`）
+- 温度バンド幅は `max(空調温度許容誤差, aircon_restart_band)`。未指定時は通常暖房（`HEATING` かつ `temperature_priority`）で 0.1 K、その他は 0.01 K。通常暖房で空調制御が収束しない時間ステップは、開始時の状態に戻して 0.2 K から 0.5 K まで 0.1 K 刻みで再試行する。次の時間ステップは 0.1 K から始める。明示指定した温度幅は全ステップで使用する。各試行内の ON/OFF の往復は前回状態の固定で抑える（`onoff_hold`）
 - **能力制限中**（`CapacityLimited`、または実効設定が要求から離れている）は `required_heat_w` で OFF しません。実効設定を下げた拘束では Qreq が符号反転し、OFF↔ON 振動するためです。このときは要求設定との温度バンドで判定します。
 - **処理風量がほぼ 0**（`< 1e-4 m3/s`）のときも Qreq を使いません。固定温度行で室温だけ目標付近に見え、Qreq≈0→OFF→再ON となるのを防ぎます。
 ---

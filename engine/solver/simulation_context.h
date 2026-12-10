@@ -6,6 +6,7 @@
 #include "vtsimnx_solver_timing.h"
 
 #include <limits>
+#include <optional>
 #include <ostream>
 #include <string_view>
 
@@ -53,6 +54,7 @@ struct AirconIterationContext {
     std::string_view meta;
     TimestepSolveMetrics* metrics = nullptr;
     aircon::airflow::HeatingFanSpeedSearch* fanSearch = nullptr;
+    std::optional<double> heatingRestartBandK = std::nullopt;
 };
 
 inline int toLogIndex1Based(std::size_t zeroBased) noexcept {

@@ -70,7 +70,7 @@ class SimulationTolerance(_StrictExtraBase):
         default=None,
         ge=0,
         allow_inf_nan=False,
-        description="停止後の再起動ヒステリシス床 [K]（既定0.01。0で床なし。ideal_room_loadも同じ既定）",
+        description="再起動ヒステリシス床 [K]。明示時は固定（0で床なし）。未指定時は通常暖房0.1、その他0.01",
     )
     thermal_balance: Optional[float] = Field(
         default=None,

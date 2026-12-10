@@ -29,20 +29,129 @@ void expectTrue(bool cond, const std::string& msg) {
     if (!cond) fail(msg);
 }
 
-std::optional<simulation::AirconIterationAction> alwaysRecomputeForCapacity() {
+std::optional<simulation::AirconIterationAction> alwaysRecomputeForCapacity(simulation::AirconIterationContext&) {
     return simulation::AirconIterationAction::RecomputeForCapacity;
 }
 
-std::optional<simulation::AirconIterationAction> alwaysRecomputeHumidity() {
+std::optional<simulation::AirconIterationAction> alwaysRecomputeHumidity(simulation::AirconIterationContext&) {
     return simulation::AirconIterationAction::RecomputeForSupplyHumidity;
 }
 
 int candidateCall = 0;
-std::optional<simulation::AirconIterationAction> convergingCandidates() {
+std::optional<simulation::AirconIterationAction> convergingCandidates(simulation::AirconIterationContext&) {
     ++candidateCall;
     if (candidateCall == 5) return simulation::AirconIterationAction::RecomputeForCapacity;
     if (candidateCall == 10) return simulation::AirconIterationAction::Accept;
     return simulation::AirconIterationAction::RecomputeForSupplyHumidity;
+}
+
+std::vector<std::optional<double>> triedHeatingBands;
+std::size_t rejectedHeatingAttempts = 0;
+std::optional<simulation::AirconIterationAction> heatingRetryTrial(simulation::AirconIterationContext& ctx) {
+    triedHeatingBands.push_back(ctx.heatingRestartBandK);
+    auto& room = ctx.thermal.getNode("ROOM");
+    auto& unit = ctx.thermal.getNode("AC");
+    auto& duct = ctx.ventilation.getGraph();
+    auto& branch = duct[*boost::edges(duct).first];
+    expectTrue(room.current_t == 19.8 && room.current_x == 0.005 && room.current_w == 0.4,
+               "heating retry restores the room state");
+    expectTrue(ctx.ventilation.getNode("ROOM").current_p == 2.0 &&
+               branch.q_max == 0.3 && branch.current_vol == 0.0,
+               "heating retry restores pressure and air-path settings");
+    expectTrue(!unit.on, "heating retry restores the equipment state");
+    expectTrue(ctx.aircon.humidityAirflowWarmRatios().at("warm-start") == 0.2,
+               "heating retry restores the prior accepted humidity airflow");
+    if (triedHeatingBands.size() <= rejectedHeatingAttempts) {
+        room.current_t = 29.0;
+        room.current_x = 0.02;
+        room.current_w = 1.0;
+        ctx.ventilation.getNode("ROOM").current_p = 20.0;
+        branch.q_max = 0.8;
+        branch.current_vol = 0.05;
+        unit.on = true;
+        unit.required_heat_w = 900.0;
+        ctx.aircon.restoreHumidityAirflowWarmRatios({{"warm-start", 0.9}});
+        return simulation::AirconIterationAction::RecomputeForControl;
+    }
+    return simulation::AirconIterationAction::Accept;
+}
+
+void testHeatingRestartRetry(SimulationConstants constants) {
+    constants.temperatureCalc = true;
+    constants.maxAirconControlIterations = 1;
+    VertexProperties room{}, unit{};
+    room.key = "ROOM";
+    room.type = "normal";
+    room.current_t = 19.8;
+    room.current_x = 0.005;
+    room.current_w = 0.4;
+    room.current_p = 2.0;
+    unit.key = "AC";
+    unit.type = "aircon";
+    unit.model = "IDEAL";
+    unit.set_node = room.key;
+    unit.current_mode = "HEATING";
+    unit.current_t = 19.8;
+    unit.required_heat_w = 0.0;
+    EdgeProperties branch{};
+    branch.key = "duct";
+    branch.source = room.key;
+    branch.target = unit.key;
+    branch.type = "fixed_flow";
+    branch.q_max = 0.3;
+    std::ostringstream logs;
+    TimingList timings;
+    VentilationNetwork ventilation;
+    ThermalNetwork thermal;
+    HumidityNetwork humidity;
+    ContaminantNetwork contaminant;
+    AirconController aircon;
+    ventilation.buildFromData({room, unit}, {branch}, constants, logs);
+    thermal.buildFromData({room, unit}, {}, {branch}, constants, logs);
+    aircon.initializeModels(thermal, logs, 0);
+    aircon.restoreHumidityAirflowWarmRatios({{"warm-start", 0.2}});
+    TimestepResult result;
+    simulation::TimestepSolveMetrics metrics;
+    const auto run = [&]() {
+        runSimulation(ventilation, thermal, humidity, contaminant, aircon,
+                      constants, result, logs, timings, "retry", &metrics);
+    };
+
+    simulation::test_hooks::ScopedAirconIterationOverride hook(heatingRetryTrial);
+    triedHeatingBands.clear();
+    rejectedHeatingAttempts = 4;
+    run();
+    expectTrue(triedHeatingBands == std::vector<std::optional<double>>{0.1, 0.2, 0.3, 0.4, 0.5},
+               "ordinary heating retries in 0.1 K increments up to 0.5 K");
+    const auto& retry = metrics.heatingRestartDiagnostics;
+    expectTrue(metrics.solveTimesteps == 1 && retry.count == 4 &&
+               retry.events.at(0).at("accepted") == false &&
+               retry.last.at("accepted") == true,
+               "only the accepted retry commits the timestep");
+
+    triedHeatingBands.clear();
+    rejectedHeatingAttempts = 0;
+    run();
+    expectTrue(triedHeatingBands == std::vector<std::optional<double>>{0.1} &&
+               metrics.heatingRestartDiagnostics.count == 0, "the next step starts at 0.1 K");
+
+    constants.airconRestartBandExplicit = true;
+    triedHeatingBands.clear();
+    run();
+    expectTrue(triedHeatingBands == std::vector<std::optional<double>>{std::nullopt},
+               "explicit restart-band settings keep the caller's fixed band");
+
+    constants.airconRestartBandExplicit = false;
+    simulation::test_hooks::ScopedAirconIterationOverride failAll(alwaysRecomputeForCapacity);
+    bool threw = false;
+    try {
+        run();
+    } catch (const simulation::Error& e) {
+        threw = e.code() == simulation::ErrorCode::AirconMaxIterations;
+    }
+    expectTrue(threw && metrics.heatingRestartDiagnostics.count == 4 &&
+               metrics.heatingRestartDiagnostics.last.at("accepted") == false,
+               "a failed retry terminates at the 0.5 K limit");
 }
 
 } // namespace
@@ -115,6 +224,11 @@ int main() {
         }
     }
 
+    try {
+        testHeatingRestartRetry(constants);
+    } catch (const std::exception& e) {
+        fail(std::string("heating restart retry failed: ") + e.what());
+    }
     if (g_failures == 0) {
         std::cout << "[OK] all tests passed\n";
         return 0;

@@ -94,7 +94,7 @@ flowchart LR
 | `aircon_temperature` | K | 空調ON/OFFの温度差判定 |
 | `thermal_balance` | W | 熱収支RMSEの合否 |
 | `thermal_linear_residual` | 相対 | DirectT の `max\|Ax-b\| / max(1,\|b\|)` 判定 |
-| `aircon_restart_band` | K | 停止後の再起動ヒステリシス床。既定0.01、0で床なし、有限の非負値。`thermal` からはコピーしない。`ideal_room_load` も同じ既定 |
+| `aircon_restart_band` | K | 停止後の再起動ヒステリシス床。有限の非負値を明示すると全時間ステップで固定し、0で床なし。未指定時は通常暖房0.1、その他0.01 |
 | `coupling_pressure` | Pa | 連成反復の圧力変化の停止判定。未指定・0以下は `convergence` |
 | `coupling_temperature` | K | 連成反復の温度変化の停止判定。未指定・0以下は `convergence` |
 | `coupling_humidity` | kg/kg | 連成反復の湿度変化の停止判定。未指定・0以下は `convergence` |

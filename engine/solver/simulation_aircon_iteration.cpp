@@ -17,7 +17,7 @@ AirconIterationAction runAirconIteration(AirconIterationContext& ctx,
                                          const FlowRateMap& flowRates,
                                          int& totalIterations) {
     if (auto* overrideFn = test_hooks::airconIterationOverride()) {
-        if (auto forced = overrideFn()) {
+        if (auto forced = overrideFn(ctx)) {
             return *forced;
         }
     }
@@ -37,7 +37,7 @@ AirconIterationAction runAirconIteration(AirconIterationContext& ctx,
             ctx.aircon.controlAllAircons(
                 ctx.thermal, effectiveAirconTemperatureToleranceK(ctx.constants), ctx.logs,
                 &supplyHumidityChanged, humidityAbsTol, &proposals, &flowRates,
-                ctx.constants.airconRestartBandK);
+                ctx.constants.airconRestartBandK, ctx.heatingRestartBandK);
         if (metrics) {
             metrics->airconMs +=
                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0)

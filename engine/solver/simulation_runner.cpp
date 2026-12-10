@@ -17,6 +17,7 @@
 #include "simulation_inner_coupling.h"
 #include "simulation_metrics.h"
 #include "simulation_runner_helpers.h"
+#include "simulation_runtime_state.h"
 #include "simulation_timestep_result.h"
 #include "simulation_timestep_state.h"
 #include "transport/concentration_solver.h"
@@ -163,33 +164,10 @@ bool acceptedStateConverged(simulation::Context& ctx,
 }
 } // namespace
 
-void runSimulation(VentilationNetwork& ventNetwork,
-                   ThermalNetwork& thermalNetwork,
-                   HumidityNetwork& humidityNetwork,
-                   ContaminantNetwork& contaminantNetwork,
-                   AirconController& airconController,
-                   const SimulationConstants& constants,
-                   TimestepResult& timestepResultOut,
-                   std::ostream& logs,
-                   TimingList& timings,
-                   const std::string& meta,
-                   simulation::TimestepSolveMetrics* metricsIn) {
-    simulation::TimestepSolveMetrics localMetrics;
-    simulation::TimestepSolveMetrics* metrics = metricsIn ? metricsIn : &localMetrics;
+static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timestepResultOut,
+                               std::optional<double> heatingRestartBandK) {
+    auto* metrics = ctx.metrics;
     metrics->reset();
-
-    simulation::Context ctx{
-        ventNetwork,
-        thermalNetwork,
-        humidityNetwork,
-        contaminantNetwork,
-        airconController,
-        constants,
-        logs,
-        timings,
-        meta,
-        metrics,
-    };
 
     const bool logEnabled = (ctx.constants.logVerbosity > 0);
     int totalIterations = 0;
@@ -289,6 +267,7 @@ void runSimulation(VentilationNetwork& ventNetwork,
                 simulation::appendLoopMeta(ctx.meta, loopIndex1Based);
             auto airconCtx = simulation::makeAirconIterationContext(ctx, airconMeta);
             airconCtx.fanSearch = innerCtx.fanSearch;
+            airconCtx.heatingRestartBandK = heatingRestartBandK;
             const auto airconAction =
                 runAirconIteration(airconCtx, step.flowRates, totalIterations);
 
@@ -397,5 +376,83 @@ void runSimulation(VentilationNetwork& ventNetwork,
     logTimestepFinished(ctx.logs, logEnabled, totalIterations);
     if (metrics) {
         metrics->finalizeTimestepOuterStats();
+    }
+}
+
+void runSimulation(VentilationNetwork& ventNetwork,
+                   ThermalNetwork& thermalNetwork,
+                   HumidityNetwork& humidityNetwork,
+                   ContaminantNetwork& contaminantNetwork,
+                   AirconController& airconController,
+                   const SimulationConstants& constants,
+                   TimestepResult& timestepResultOut,
+                   std::ostream& logs,
+                   TimingList& timings,
+                   const std::string& meta,
+                   simulation::TimestepSolveMetrics* metricsIn) {
+    simulation::TimestepSolveMetrics localMetrics;
+    auto* metrics = metricsIn ? metricsIn : &localMetrics;
+    simulation::Context ctx{ventNetwork, thermalNetwork, humidityNetwork, contaminantNetwork,
+                            airconController, constants, logs, timings, meta, metrics};
+    bool ordinaryHeating = false;
+    if (constants.temperatureCalc && !constants.airconRestartBandExplicit) {
+        for (const auto& key : airconController.getAirconKeys()) {
+            const auto& node = thermalNetwork.getNode(key);
+            ordinaryHeating |= aircon::onoff::usesOrdinaryHeatingRestartBand(
+                node.current_mode, node.control_mode);
+        }
+    }
+    if (!ordinaryHeating) {
+        runTimestepAttempt(ctx, timestepResultOut, std::nullopt);
+        return;
+    }
+
+    CoupledNetworkRuntimeState start;
+    start.capture(thermalNetwork.getGraph(), ventNetwork.getGraph());
+    const auto windHistory = ventNetwork.windPressureHistory();
+    const bool pressureConverged = ventNetwork.getLastPressureConverged();
+    const auto warmRatios = airconController.humidityAirflowWarmRatios();
+    const auto& bands = aircon::onoff::kHeatingRestartBandsK;
+    simulation::TimestepDiagnostics retries;
+    std::string previousError;
+    for (std::size_t i = 0; i < bands.size(); ++i) {
+        const auto retryEvent = [&] {
+            return nlohmann::json{{"previous_band_k", bands[i - 1]},
+                                  {"retry_band_k", bands[i]},
+                                  {"previous_error", previousError}};
+        };
+        try {
+            runTimestepAttempt(ctx, timestepResultOut, bands[i]);
+        } catch (const simulation::Error& error) {
+            if (i != 0) {
+                auto event = retryEvent();
+                event["accepted"] = false;
+                event["retry_error_code"] = simulation::toErrorCodeString(error.code());
+                event["retry_error"] = error.what();
+                retries.record(std::move(event));
+            }
+            if (error.code() != simulation::ErrorCode::AirconMaxIterations || i + 1 == bands.size()) {
+                metrics->heatingRestartDiagnostics = std::move(retries);
+                throw;
+            }
+            previousError = error.what();
+            // These failures precede the commit of conduction history and carried latent heat.
+            start.restore(thermalNetwork.getGraph(), ventNetwork.getGraph());
+            ventNetwork.windPressureHistory() = windHistory;
+            ventNetwork.setLastPressureConverged(pressureConverged);
+            ventNetwork.invalidatePressureSolverContext();
+            thermalNetwork.invalidateDirectTSolveCache();
+            thermalNetwork.syncFlowRatesFromVentilationNetwork(ventNetwork);
+            humidityNetwork.invalidateCaches();
+            airconController.restoreHumidityAirflowWarmRatios(warmRatios);
+            continue;
+        }
+        if (i != 0) {
+            auto event = retryEvent();
+            event["accepted"] = true;
+            retries.record(std::move(event));
+        }
+        metrics->heatingRestartDiagnostics = std::move(retries);
+        return;
     }
 }

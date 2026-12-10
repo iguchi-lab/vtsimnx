@@ -93,7 +93,7 @@ inline void recordAirconRecomputeMetrics(TimestepSolveMetrics* metrics,
 namespace test_hooks {
 
 // 統合テスト用。設定時は本番の空調分岐をバイパスする。
-using AirconIterationOverride = std::optional<AirconIterationAction> (*)();
+using AirconIterationOverride = std::optional<AirconIterationAction> (*)(AirconIterationContext&);
 inline AirconIterationOverride& airconIterationOverride() {
     static AirconIterationOverride fn = nullptr;
     return fn;
