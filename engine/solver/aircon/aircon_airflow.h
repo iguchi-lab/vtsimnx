@@ -52,6 +52,13 @@ bool increaseAirflowForCoupledSolve(VentilationNetwork& ventNetwork,
                                        std::ostream& logs,
                                        bool logEnabled, HeatingFanSpeedSearch* search = nullptr);
 
+// A hotter-than-allowed heating candidate can bound the owned search from below.
+bool retryOverheatedHeatingFan(VentilationNetwork& ventNetwork,
+                              const Graph& thermalGraph,
+                              double maximumTemperature,
+                              HeatingFanSpeedSearch& search,
+                              std::ostream& logs);
+
 // 風量比に使う基準熱量。計測コイル熱は室温が自由なときだけ。
 struct FlowHeatBasis {
     double heatW = 0.0;

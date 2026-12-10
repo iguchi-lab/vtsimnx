@@ -236,6 +236,41 @@ bool updateDuctCentralFanAffinity(VentilationNetwork& ventNetwork,
     return updated;
 }
 
+bool retryOverheatedHeatingFan(VentilationNetwork& ventNetwork,
+                              const Graph& thermalGraph,
+                              double maximumTemperature,
+                              HeatingFanSpeedSearch& search,
+                              std::ostream& logs) {
+    if (!search.ownsSpeed()) return false;
+    auto& ventGraph = ventNetwork.getGraph();
+    for (auto v : boost::make_iterator_range(boost::vertices(thermalGraph))) {
+        const auto& node = thermalGraph[v];
+        if (node.getTypeCode() != VertexProperties::TypeCode::Aircon ||
+            !isDuctCentralModel(node) || !node.on || node.current_mode != "HEATING" ||
+            node.aircon_control_state != AirconControlState::SetpointControlled ||
+            !std::isfinite(node.current_t) || node.current_t <= maximumTemperature ||
+            !std::isfinite(node.required_heat_w) || node.required_heat_w <= 0.0) continue;
+
+        for (auto e : boost::make_iterator_range(boost::edges(ventGraph))) {
+            auto& fan = ventGraph[e];
+            if (fan.type != "fan" || fan.subtype != "aircon" ||
+                !fan.fan_curve_rated || !(fan.q_max_rated > 0.0)) continue;
+            if (ventGraph[boost::source(e, ventGraph)].key != node.key &&
+                ventGraph[boost::target(e, ventGraph)].key != node.key) continue;
+
+            const double rejected = fan.q_max / fan.q_max_rated;
+            const auto next = search.rejectOverheatedSpeed(rejected);
+            if (!next) return false;
+            applyFanAffinity(fan, *next);
+            writeDomainLog(logs, "空調", node.key + " 暖房ファン速度候補を過熱で棄却: " +
+                std::to_string(rejected) + " -> " + std::to_string(*next) +
+                ", T_C=" + std::to_string(node.current_t));
+            return true;
+        }
+    }
+    return false;
+}
+
 bool increaseAirflowForCoupledSolve(VentilationNetwork& ventNetwork,
                                        const Graph& thermalGraph,
                                        std::ostream& logs,
