@@ -445,7 +445,9 @@ bool AirconController::controlAllAircons(ThermalNetwork& thermalNetwork,
         }
 
         const bool wasOn = nodeProps.on;
-        if (nodeProps.current_mode != "OFF") {
+        // 湿度優先は過冷却床ロックアウトとファンのみ運転を持つ。温度の
+        // onoff_hold で上書きすると、停止判定やドライ還気混合が崩れる。
+        if (!humidityEnabled && nodeProps.current_mode != "OFF") {
             const auto held = aircon::onoff::holdOscillatingOnOff(
                 result.on, wasOn, onOffHold_[airconKey]);
             result.on = held.shouldBeOn;
@@ -462,7 +464,9 @@ bool AirconController::controlAllAircons(ThermalNetwork& thermalNetwork,
         writeDomainLog(logFile, "空調", result.logMessage);
         applyOnOffControlResult(thermalNetwork, airconKey, nodeProps, result, humidityAbsTol,
                                 allControlled, supplyHumidityChanged, outProposals);
-        aircon::onoff::commitOnOffHold(wasOn, nodeProps.on, onOffHold_[airconKey]);
+        if (!humidityEnabled) {
+            aircon::onoff::commitOnOffHold(wasOn, nodeProps.on, onOffHold_[airconKey]);
+        }
     }
 
     return allControlled;
