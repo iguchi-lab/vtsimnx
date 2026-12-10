@@ -1444,7 +1444,7 @@ int main() {
                                           /*useRequiredHeat=*/false, 0.0, 1.0);
         expectTrue(r.stateChanged && r.on, "cold free room should turn heating ON");
     }
-    // 極小 thermal tol でも温度バンドは最低 1.0K（Qreq≈0 OFF 直後の再 ON 振動防止）
+    // 極小 thermal tol でも温度バンドは最低 0.01 K
     {
         VertexProperties ac;
         ac.key = "C_CHATTER";
@@ -1455,9 +1455,8 @@ int main() {
         auto r = controller.controlAircon(ac, /*currentTemp=*/27.003, /*targetTemp=*/27.0,
                                           /*tolerance=*/1e-6, logs, false, 0.0, 1.0);
         expectTrue(!r.stateChanged && !r.on,
-                   "cooling OFF must stay OFF for +0.003K drift when band floor is 1.0K");
+                   "cooling OFF must stay OFF for +0.003K drift when band floor is 0.01K");
     }
-    // 遠隔 set: Qreq OFF 後に室温が設定−0.7K 程度まで落ちても、1.0K 帯内なら再 ON しない
     {
         VertexProperties ac;
         ac.key = "H_CHATTER";
@@ -1467,8 +1466,12 @@ int main() {
         std::ostringstream logs;
         auto r = controller.controlAircon(ac, /*currentTemp=*/19.29, /*targetTemp=*/20.0,
                                           /*tolerance=*/1e-6, logs, false, 0.0, 1.0);
-        expectTrue(!r.stateChanged && !r.on,
-                   "heating OFF must stay OFF at −0.71K when band floor is 1.0K");
+        expectTrue(r.stateChanged && r.on,
+                   "heating OFF restarts at −0.71K with the 0.01 K default floor");
+        auto stay = controller.controlAircon(ac, /*currentTemp=*/19.29, /*targetTemp=*/20.0,
+                                            /*tolerance=*/1e-6, logs, false, 0.0, 1.0, 1.0);
+        expectTrue(!stay.stateChanged && !stay.on,
+                   "heating OFF stays OFF at −0.71K when the floor is configured to 1 K");
     }
     {
         VertexProperties ac;
@@ -1479,7 +1482,7 @@ int main() {
         std::ostringstream logs;
         auto r = controller.controlAircon(ac, /*currentTemp=*/18.5, /*targetTemp=*/20.0,
                                           /*tolerance=*/1e-6, logs, false, 0.0, 1.0);
-        expectTrue(r.stateChanged && r.on, "heating OFF must turn ON when clearly below 1.0K band");
+        expectTrue(r.stateChanged && r.on, "heating OFF must turn ON when clearly below the band");
     }
     {
         VertexProperties ac;
@@ -1490,7 +1493,7 @@ int main() {
         std::ostringstream logs;
         auto r = controller.controlAircon(ac, /*currentTemp=*/28.5, /*targetTemp=*/27.0,
                                           /*tolerance=*/1e-6, logs, false, 0.0, 1.0);
-        expectTrue(r.stateChanged && r.on, "cooling OFF must turn ON when clearly above 1.0K band");
+        expectTrue(r.stateChanged && r.on, "cooling OFF must turn ON when clearly above the band");
     }
 
     // 同一 set_node を複数空調が制御すると fixed-row が頂点順依存になるため禁止する
@@ -1696,16 +1699,16 @@ int main() {
         ac.current_mode = "HEATING";
         ac.on = false;
         std::ostringstream logs;
-        auto r = controller.controlAircon(ac, 19.2, 20.0, 0.5, logs, false, 160.0, 1.0);
-        expectTrue(!r.stateChanged && !r.on, "OFF must not restart inside 1K band");
+        auto r = controller.controlAircon(ac, 19.2, 20.0, 0.5, logs, false, 160.0, 1.0, 1.0);
+        expectTrue(!r.stateChanged && !r.on, "OFF must not restart inside configured 1K band");
     }
 
-    // 再起動ヒステリシス床: 既定1 K、0なら ε のみ。OnOffPolicy も検証。
+    // 再起動ヒステリシス床: 既定 0.01 K、0なら ε のみ。OnOffPolicy も検証。
     {
         using aircon::onoff::restartBandK;
         using aircon::onoff::decide;
         using aircon::onoff::OnOffPolicy;
-        expectNear(restartBandK(0.001), 1.0, 0.0, "default floor is 1 K");
+        expectNear(restartBandK(0.001), 0.01, 0.0, "default floor is 0.01 K");
         expectNear(restartBandK(0.001, 0.0), 0.001, 0.0, "floor 0 uses tolerance only");
         expectNear(restartBandK(0.5, 0.2), 0.5, 0.0, "tolerance above floor wins");
         expectNear(restartBandK(0.1, 0.5), 0.5, 0.0, "floor above tolerance wins");
@@ -1715,10 +1718,12 @@ int main() {
         expectNear(ordinary.trustBandK, 1.0, 0.0, "trust band keeps 1 K floor");
         expectTrue(ordinary.trustUsesProcessFlow && ordinary.allowMinProcess,
                    "ordinary policy allows flow trust and min_process");
-        const auto ideal = OnOffPolicy::make(true, 0.001, 1.0);
-        expectNear(ideal.restartBandFloorK, 0.0, 0.0, "ideal policy forces floor 0");
+        const auto ideal = OnOffPolicy::make(true, 0.001, 0.01);
+        expectNear(ideal.restartBandFloorK, 0.01, 0.0, "ideal policy uses the same 0.01 K floor");
         expectTrue(!ideal.trustUsesProcessFlow && !ideal.allowMinProcess,
                    "ideal policy disables flow trust and min_process");
+        const auto idealWide = OnOffPolicy::make(true, 0.001, 1.0);
+        expectNear(idealWide.restartBandFloorK, 1.0, 0.0, "ideal can still take a configured floor");
 
         using aircon::onoff::planMinProcess;
         using aircon::onoff::planMinProcessForCoolingDemand;
@@ -1748,6 +1753,52 @@ int main() {
         const auto nanKeep = decide("AUTO", false, std::numeric_limits<double>::quiet_NaN(), 24.0,
                                     0.001, false, 0.0, 1.0, 0.0);
         expectTrue(!nanKeep.shouldBeOn, "NaN temperature must not force AUTO ON");
+
+        using aircon::onoff::OnOffHoldState;
+        using aircon::onoff::holdOscillatingOnOff;
+        using aircon::onoff::commitOnOffHold;
+        OnOffHoldState hold;
+        const auto first = holdOscillatingOnOff(true, false, hold);
+        expectTrue(first.shouldBeOn && !first.held, "first flip is allowed");
+        commitOnOffHold(false, true, hold);
+        const auto reverse = holdOscillatingOnOff(false, true, hold);
+        expectTrue(reverse.shouldBeOn && reverse.held, "reverse flip freezes previous ON");
+        expectTrue(hold.frozen && hold.frozenOn, "hold records frozen ON");
+        const auto stayed = holdOscillatingOnOff(false, true, hold);
+        expectTrue(stayed.shouldBeOn && stayed.held, "frozen state is kept");
+    }
+
+    // タイムステップ内の 2 回目の反転は適用せず、前回状態を保つ。
+    {
+        ThermalNetwork net;
+        auto room = makeNode("ROOM", "normal", 20.0);
+        auto ac = makeNode("AC_HOLD", "aircon", 20.0);
+        ac.model = "IDEAL";
+        ac.current_mode = "HEATING";
+        ac.on = true;
+        ac.set_node = "ROOM";
+        ac.in_node = "ROOM";
+        ac.current_pre_temp = 20.0;
+        ac.current_requested_pre_temp = 20.0;
+        ac.required_heat_w = 0.5;
+        net.addNode(room);
+        net.addNode(ac);
+        AirconController local;
+        std::ostringstream logs;
+        local.initializeModels(net, logs, 0);
+        FlowRateMap flows;
+        flows[{"ROOM", "AC_HOLD"}] = 0.1;
+        expectTrue(!local.controlAllAircons(net, 0.001, logs, nullptr, 1e-9, nullptr, &flows),
+                   "near-zero Qreq turns heating OFF");
+        expectTrue(!net.getNode("AC_HOLD").on, "first flip to OFF is applied");
+
+        net.getNode("ROOM").current_t = 19.9;
+        net.getNode("AC_HOLD").required_heat_w = std::numeric_limits<double>::quiet_NaN();
+        std::ostringstream logs2;
+        expectTrue(local.controlAllAircons(net, 0.001, logs2, nullptr, 1e-9, nullptr, &flows),
+                   "reverse restart is held");
+        expectTrue(!net.getNode("AC_HOLD").on, "chatter keeps previous OFF");
+        expectTrue(logs2.str().find("onoff_hold") != std::string::npos, "hold is logged");
     }
 
     // inMinProcessHoldBand の符号表（コントローラを通さない単体）。

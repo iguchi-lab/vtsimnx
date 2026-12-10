@@ -74,6 +74,8 @@ private:
     // applyPreset のウォームスタート用（前ステップで適用した mode）
     mutable std::unordered_map<std::string, std::string> lastAppliedMode_;
 
+    // タイムステップ内の ON/OFF 振動止め（タイムステップ先頭でクリア）
+    mutable std::unordered_map<std::string, aircon::onoff::OnOffHoldState> onOffHold_;
     // 能力超過時 nullopt 用の二分探索 bracket（タイムステップごとにクリア）
     mutable aircon::capacity::CapacityBracketMap capacityLimitBracket_;
     // A normal-flow candidate must actually exceed capacity before boosting.

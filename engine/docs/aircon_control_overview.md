@@ -172,7 +172,7 @@ flowchart TD
     Q -->|HEATING かつ Qreq が Q.on 未満| OFF1["OFF"]
     Q -->|COOLING かつ Qreq が −Q.on 以下| ON2["ON 維持"]
     Q -->|COOLING かつ Qreq が −Q.on より大きい| OFF2["OFF"]
-    M -->|OFF 中 / Qreq を信頼しない| T["室温 vs 要求設定（最低 1 K）"]
+    M -->|OFF 中 / Qreq を信頼しない| T["室温 vs 要求設定（既定 0.01 K）"]
 ```
 
 `Q.on` は、仕様に `Q.min` があればその値、無ければ約 1 W です。
@@ -180,7 +180,7 @@ flowchart TD
 - 暖房: `Qreq` が `Q.on` 以上なら ON。未満（冷房需要・ほぼゼロ含む）なら OFF
 - 冷房: `Qreq` が `-Q.on` 以下なら ON。それ以外は OFF
 - `Q.<mode>.min` がある機種（RAC・CRIEPI・DUCT_CENTRAL を含む）は、設定維持中の `|Qreq|` が `Q.min` 未満なら原則OFF。次の継続例外を除き、再開は温度バンドのみ
-- 例外: 記憶された停止側の `set` 室温が再起動幅（最低 1 K）の外なら、OFFにせず `required_heat_w` を最低能力相当へ置き換えます。全機種の実処理熱量を常に `Q.min` へ固定する式ではありません。考え方は [`aircon_control_principles.md`](aircon_control_principles.md) の §4.2
+- 例外: 記憶された停止側の `set` 室温が再起動幅の外なら、OFFにせず `required_heat_w` を最低能力相当へ置き換えます。全機種の実処理熱量を常に `Q.min` へ固定する式ではありません。考え方は [`aircon_control_principles.md`](aircon_control_principles.md) の §4.2
 - OFF 中の再起動は従来どおり温度バンド（帯内は現状維持）
 
 注意:
@@ -189,7 +189,7 @@ flowchart TD
 - 実際の固定温度化は熱ソルバ側の fixed-row ロジックで行います（値は実効設定 `current_pre_temp`）
 - 同一 `set_node` を複数空調が制御する入力は `initializeModels()` で拒否します
 - 能力 bracket の最終検証でも上限を満たせず拡張できない場合は `CapacityConstraintUnresolved` で例外終了します（超過のまま Accept しない）
-- 温度バンド幅は `max(空調温度許容誤差, aircon_restart_band)`（`aircon_restart_band` 未指定時 1.0 K。`ideal_room_load` は床 0）。入力 tol が `1e-6` など極小でも、既定床なら Qreq≈0 で OFF した直後のわずかな温度浮きで再 ON しない。遠隔 set で OFF 後に室温が設定±0.7K 程度まで動いても再 ON しない（床を狭めるとチャタリングしやすくなる）
+- 温度バンド幅は `max(空調温度許容誤差, aircon_restart_band)`（`aircon_restart_band` 未指定時 0.01 K。`ideal_room_load` も同じ）。入力 tol が `1e-6` など極小でも、既定床なら 0.01 K 未満の温度浮きでは再 ON しない。タイムステップ内で ON/OFF が往復し始めた場合は幅を広げず、前回状態を固定する（`onoff_hold`）
 - **能力制限中**（`CapacityLimited`、または実効設定が要求から離れている）は `required_heat_w` で OFF しません。実効設定を下げた拘束では Qreq が符号反転し、OFF↔ON 振動するためです。このときは要求設定との温度バンドで判定します。
 - **処理風量がほぼ 0**（`< 1e-4 m3/s`）のときも Qreq を使いません。固定温度行で室温だけ目標付近に見え、Qreq≈0→OFF→再ON となるのを防ぎます。
 ---

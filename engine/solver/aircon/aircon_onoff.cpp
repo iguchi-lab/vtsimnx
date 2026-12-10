@@ -13,9 +13,9 @@ OnOffPolicy OnOffPolicy::make(bool idealRoomLoad,
                               double configuredRestartFloorK) {
     OnOffPolicy policy;
     policy.idealRoomLoad = idealRoomLoad;
-    policy.restartBandFloorK = idealRoomLoad ? 0.0 : std::max(0.0, configuredRestartFloorK);
+    policy.restartBandFloorK = std::max(0.0, configuredRestartFloorK);
     // 信頼帯は再起動床と独立。入力で床を狭めても max(ε, 1 K) を維持する。
-    policy.trustBandK = restartBandK(temperatureTolK);
+    policy.trustBandK = restartBandK(temperatureTolK, kQreqTrustBandK);
     policy.trustUsesProcessFlow = !idealRoomLoad;
     policy.allowMinProcess = !idealRoomLoad;
     return policy;
