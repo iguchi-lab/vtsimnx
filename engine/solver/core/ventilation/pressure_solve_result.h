@@ -15,7 +15,7 @@ struct PressureSolveResult {
     FlowBalanceMap balances;
     bool accepted = false;
     ventilation::BalanceMetrics metrics{};
-    // "primary" / "fallback_warmstart" / "fixed_pressure" / ""（未収束など）
+    // "primary" / "fallback_warmstart" / "mixed_opening" / "fixed_pressure" / ""（未収束など）
     std::string method;
     // 計測用（Ceres の成功ステップ合計、フォールバック経路を使ったか）
     int ceresIterations = 0;

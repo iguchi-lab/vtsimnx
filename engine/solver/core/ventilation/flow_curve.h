@@ -42,6 +42,21 @@ inline double squareRootDerivative(const PressureHead& head, double coefficient)
     return coefficient * std::sqrt(head.linearLimit) / head.linearLimit;
 }
 
+// Invert both pieces of squareRootFlow, including its small-pressure linear region.
+struct OpeningPressureDrop {
+    double pressure;
+    double derivative;
+};
+
+inline OpeningPressureDrop invertOpeningFlow(double flow, double coefficient) {
+    const double normalizedFlow = flow / coefficient;
+    const double linearLimit = std::sqrt(PressureHead::linearLimit);
+    if (std::abs(normalizedFlow) < linearLimit) {
+        return {normalizedFlow * linearLimit, linearLimit / coefficient};
+    }
+    return {normalizedFlow * std::abs(normalizedFlow), 2.0 * std::abs(normalizedFlow) / coefficient};
+}
+
 struct GapCurve {
     double coefficient;
     double exponent;

@@ -175,6 +175,10 @@ struct PressureSolver::Impl {
         const PressureMap& seedPressures,
         double massBalanceMaxAbs);
 
+    std::optional<SolverResult> tryMixedOpeningPressure(
+        const SimulationConstants& constants, const SolverSetup& setup,
+        const PressureMap& seed, double tolerance);
+
     PressureMap extractPressures(const std::vector<double>& pressures,
                                 const std::vector<std::string>& nodeNames);
 

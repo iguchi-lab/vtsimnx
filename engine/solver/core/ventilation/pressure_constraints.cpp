@@ -22,7 +22,7 @@ public:
         const std::vector<int>& vertexToParameterIndexVec,
         const std::vector<std::vector<Edge>>& incidentEdgesByVertex,
         const std::vector<double>* densityByVertex, size_t numParameters,
-        bool scalarBlocks)
+        bool scalarBlocks, const std::vector<Edge>* openingEdges = nullptr)
         : graph_(graph), densityByVertex_(densityByVertex),
           numParameters_(numParameters), scalarBlocks_(scalarBlocks) {
         const std::unordered_set<Vertex> members(vertices.begin(), vertices.end());
@@ -44,7 +44,16 @@ public:
                     law == FlowCalculation::FlowLaw::FixedVolume) {
                     si = ti = -1;
                 }
-                terms_.push_back({edge, s, t, si, ti, out, in, law});
+                int flowIndex = -1;
+                if (openingEdges != nullptr) {
+                    auto opening = std::find(openingEdges->begin(), openingEdges->end(), edge);
+                    if (opening != openingEdges->end()) {
+                        flowIndex = static_cast<int>(numParameters_ + (opening - openingEdges->begin()));
+                        parameterIndices_.push_back(flowIndex);
+                        si = ti = -1;
+                    }
+                }
+                terms_.push_back({edge, s, t, si, ti, out, in, law, flowIndex});
                 if (si >= 0) parameterIndices_.push_back(si);
                 if (ti >= 0) parameterIndices_.push_back(ti);
             }
@@ -62,6 +71,7 @@ public:
             for (auto& term : terms_) {
                 term.sourceIndex = localIndex(term.sourceIndex);
                 term.targetIndex = localIndex(term.targetIndex);
+                term.flowIndex = localIndex(term.flowIndex);
             }
         } else {
             mutable_parameter_block_sizes()->push_back(static_cast<int>(numParameters_));
@@ -71,11 +81,17 @@ public:
     // Problem owns the cost function after this call. Pressures must not resize
     // and the graph's topology / enabled / fixed-flow state must stay unchanged
     // during this solve. A new problem is built for each pressure solve/stage.
-    void addToProblem(ceres::Problem& problem, const std::vector<double>& pressures) {
+    void addToProblem(ceres::Problem& problem, const std::vector<double>& pressures,
+                      std::vector<double>* openingFlows = nullptr) {
         std::vector<double*> blocks;
         blocks.reserve(parameterIndices_.size());
         for (int index : parameterIndices_) {
-            blocks.push_back(const_cast<double*>(&pressures.at(static_cast<size_t>(index))));
+            const auto block = static_cast<size_t>(index);
+            if (block < pressures.size()) {
+                blocks.push_back(const_cast<double*>(&pressures.at(block)));
+            } else {
+                blocks.push_back(&openingFlows->at(block - pressures.size()));
+            }
         }
         problem.AddResidualBlock(this, nullptr, blocks);
     }
@@ -106,6 +122,13 @@ public:
         double inflow = 0.0;
         double outflow = 0.0;
         for (const auto& term : terms_) {
+            if (term.flowIndex >= 0) {
+                const double q = parameters[term.flowIndex][0];
+                if (term.out) outflow += q;
+                if (term.in) inflow += q;
+                addJacobian(term.flowIndex, term.in ? 1.0 : -1.0);
+                continue;
+            }
             const auto& ep = graph_[term.edge];
             const double sTotal = pressure(term.source, term.sourceIndex)
                 - densityAt(term.source) * archenv::GRAVITY * ep.h_from;
@@ -138,6 +161,7 @@ private:
         int sourceIndex, targetIndex;
         bool out, in;
         FlowCalculation::FlowLaw law;
+        int flowIndex;
     };
     const Graph& graph_;
     const std::vector<double>* densityByVertex_;
@@ -150,6 +174,41 @@ private:
         return densityByVertex_ != nullptr ? (*densityByVertex_)[static_cast<size_t>(v)]
                                           : calculateDensity(graph_[v].current_t);
     }
+};
+
+class OpeningPressureConstraint final : public ceres::CostFunction {
+public:
+    OpeningPressureConstraint(const Graph& graph, Edge edge, bool sourceUnknown, bool targetUnknown)
+        : coefficient_(ventilation::flow_curve::openingCoefficient(graph[edge])) {
+        const auto& source = graph[boost::source(edge, graph)];
+        const auto& target = graph[boost::target(edge, graph)];
+        fixedSource_ = source.current_p;
+        fixedTarget_ = target.current_p;
+        sourceHead_ = calculateDensity(source.current_t) * archenv::GRAVITY * graph[edge].h_from;
+        targetHead_ = calculateDensity(target.current_t) * archenv::GRAVITY * graph[edge].h_to;
+        sourceIndex_ = sourceUnknown ? 1 : -1;
+        targetIndex_ = targetUnknown ? (sourceUnknown ? 2 : 1) : -1;
+        set_num_residuals(1);
+        mutable_parameter_block_sizes()->assign(1 + sourceUnknown + targetUnknown, 1);
+    }
+
+    bool Evaluate(double const* const* p, double* residual, double** jacobian) const override {
+        const auto drop = ventilation::flow_curve::invertOpeningFlow(p[0][0], coefficient_);
+        const double source = sourceIndex_ < 0 ? fixedSource_ : p[sourceIndex_][0];
+        const double target = targetIndex_ < 0 ? fixedTarget_ : p[targetIndex_][0];
+        residual[0] = (source - sourceHead_) - (target - targetHead_) - drop.pressure;
+        if (jacobian) {
+            if (jacobian[0]) jacobian[0][0] = -drop.derivative;
+            if (sourceIndex_ >= 0 && jacobian[sourceIndex_]) jacobian[sourceIndex_][0] = 1.0;
+            if (targetIndex_ >= 0 && jacobian[targetIndex_]) jacobian[targetIndex_][0] = -1.0;
+        }
+        return std::isfinite(residual[0]);
+    }
+
+private:
+    double coefficient_;
+    double fixedSource_, fixedTarget_, sourceHead_, targetHead_;
+    int sourceIndex_, targetIndex_;
 };
 
 // =============================================================================
@@ -305,6 +364,28 @@ void addGroupFlowBalanceConstraint(
     auto* cost = new FlowBalanceConstraintImpl(groupVertices, false, graph,
         vertexToParameterIndexVec, incidentEdgesByVertex, densityByVertex, pressures.size(), true);
     cost->addToProblem(problem, pressures);
+}
+
+void addMixedFlowBalanceConstraint(
+    ceres::Problem& problem, Vertex nodeVertex, const Graph& graph,
+    const std::vector<int>& vertexToParameterIndexVec,
+    const std::vector<std::vector<Edge>>& incidentEdgesByVertex,
+    const std::vector<double>* densityByVertex, const std::vector<double>& pressures,
+    const std::vector<Edge>& openingEdges, std::vector<double>& openingFlows) {
+    auto* cost = new FlowBalanceConstraintImpl({nodeVertex}, true, graph,
+        vertexToParameterIndexVec, incidentEdgesByVertex, densityByVertex, pressures.size(),
+        true, &openingEdges);
+    cost->addToProblem(problem, pressures, &openingFlows);
+}
+
+void addOpeningPressureConstraint(ceres::Problem& problem, const Graph& graph, Edge edge,
+                                  double* sourcePressure, double* targetPressure, double& flow) {
+    std::vector<double*> blocks{&flow};
+    if (sourcePressure) blocks.push_back(sourcePressure);
+    if (targetPressure) blocks.push_back(targetPressure);
+    problem.AddResidualBlock(
+        new OpeningPressureConstraint(graph, edge, sourcePressure != nullptr, targetPressure != nullptr),
+        nullptr, blocks);
 }
 
 } // namespace PressureConstraints

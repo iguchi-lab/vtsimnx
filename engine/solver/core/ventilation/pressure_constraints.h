@@ -68,4 +68,14 @@ void addGroupFlowBalanceConstraint(
     const std::vector<std::vector<Edge>>& incidentEdgesByVertex,
     const std::vector<double>* densityByVertex, const std::vector<double>& pressures);
 
+void addMixedFlowBalanceConstraint(
+    ceres::Problem& problem, Vertex nodeVertex, const Graph& graph,
+    const std::vector<int>& vertexToParameterIndexVec,
+    const std::vector<std::vector<Edge>>& incidentEdgesByVertex,
+    const std::vector<double>* densityByVertex, const std::vector<double>& pressures,
+    const std::vector<Edge>& openingEdges, std::vector<double>& openingFlows);
+
+void addOpeningPressureConstraint(ceres::Problem& problem, const Graph& graph, Edge edge,
+                                  double* sourcePressure, double* targetPressure, double& flow);
+
 } // namespace PressureConstraints

@@ -389,7 +389,8 @@ PressureSolveResult runWindPressureContinuation(
     if (first.accepted) {
         if (metrics && first.usedFallback) {
             metrics->pressureDiagnostics.record(
-                describePressureCandidate(graph, keyToVertex, first, "supernode_fallback"));
+                describePressureCandidate(graph, keyToVertex, first,
+                    first.method == "mixed_opening" ? "mixed_opening_fallback" : "supernode_fallback"));
         }
         history.commitAcceptedTarget();
         trials.accept();
