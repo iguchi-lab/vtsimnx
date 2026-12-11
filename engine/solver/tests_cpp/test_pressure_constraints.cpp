@@ -89,6 +89,77 @@ struct TwoNodeOneEdgeFixture {
     }
 };
 
+void testOpeningFlowInverse() {
+    using namespace ventilation::flow_curve;
+    const double coefficient = 1.7;
+    const double limit = PressureHead::linearLimit;
+    for (double dp : {-1e-5, -limit, -0.5 * limit, 0.0, 0.5 * limit, limit, 1e-5}) {
+        const double q = squareRootFlow(PressureHead(dp), coefficient);
+        const auto inverse = invertOpeningFlow(q, coefficient);
+        expectNear(inverse.pressure, dp, 1e-19, "opening inverse preserves both pieces of the flow law");
+        expectTrue(inverse.derivative > 0.0, "opening inverse is increasing, including at zero");
+    }
+}
+
+void testMixedOpeningWithDuct() {
+    using namespace PressureConstraints;
+    for (double openingFlow : {-4.68 / 3600.0, 0.0, 4.68 / 3600.0}) {
+        TwoNodeOneEdgeFixture fx;
+        fx.g[fx.eAB].area = 2.0;
+        fx.g[fx.eAB].alpha = 0.65;
+        fx.g[fx.eAB].current_enabled = true;
+        const Vertex outdoors = boost::add_vertex(fx.g);
+        fx.g[outdoors].current_p = -35.8;
+        fx.g[outdoors].current_t = 20.0;
+        fx.vertexToParameterIndexVec.push_back(-1);
+        fx.incidentEdgesByVertex.resize(3);
+        auto addEdge = [&](Vertex source, Vertex target, EdgeProperties properties) {
+            properties.current_enabled = true;
+            const auto [edge, added] = boost::add_edge(source, target, properties, fx.g);
+            expectTrue(added, "mixed fixture edge");
+            fx.incidentEdgesByVertex[source].push_back(edge);
+            fx.incidentEdgesByVertex[target].push_back(edge);
+        };
+        EdgeProperties duct{};
+        duct.type = "pressure_loss";
+        duct.current_enabled = true;
+        duct.area = 0.0014;
+        duct.k_total = 1.0;
+        addEdge(fx.vB, outdoors, duct);
+        const double expectedDuctFlow = FlowCalculation::calculateUnifiedFlow(37.0, duct);
+        EdgeProperties supply{};
+        supply.type = "fixed_flow";
+        supply.current_vol = openingFlow;
+        addEdge(outdoors, fx.vA, supply);
+        supply.current_vol = expectedDuctFlow - openingFlow;
+        addEdge(outdoors, fx.vB, supply);
+
+        std::vector<double> pressures{1.2, 1.2};
+        std::vector<Edge> mixed{fx.eAB};
+        std::vector<double> flows{-openingFlow}; // Seed from the opposite direction.
+        ceres::Problem problem;
+        for (Vertex node : {fx.vA, fx.vB}) {
+            addMixedFlowBalanceConstraint(problem, node, fx.g, fx.vertexToParameterIndexVec,
+                fx.incidentEdgesByVertex, nullptr, pressures, mixed, flows);
+        }
+        addOpeningPressureConstraint(problem, fx.g, fx.eAB, &pressures[0], &pressures[1], flows[0]);
+        ceres::Solver::Options options;
+        options.linear_solver_type = ceres::DENSE_QR;
+        options.function_tolerance = 1e-14;
+        options.gradient_tolerance = 1e-14;
+        options.parameter_tolerance = 1e-15;
+        ceres::Solver::Summary result;
+        ceres::Solve(options, &problem, &result);
+        expectNear(flows[0], openingFlow, 1e-10, "mixed near-zero / reversing opening flow");
+        const double recovered = FlowCalculation::calculateUnifiedFlow(
+            pressures[0] - pressures[1], fx.g[fx.eAB]);
+        expectNear(recovered, openingFlow, 5e-7, "original opening law passes final flow tolerance");
+        expectNear(FlowCalculation::calculateUnifiedFlow(pressures[1] - fx.g[outdoors].current_p, duct),
+                   expectedDuctFlow, 5e-7, "original duct law passes final flow tolerance");
+        expectTrue(fx.g[fx.eAB].type == "simple_opening", "mixed solve keeps opening type");
+    }
+}
+
 double evalResidual(ceres::CostFunction& f, const std::vector<double>& p) {
     const double* params[] = {p.data()};
     double r[1] = {0.0};
@@ -208,6 +279,9 @@ int main() {
         expectNear(J[0], 0.5, 0.0, "soft_anchor: dR/dp0 == weight");
         expectNear(J[1], 0.0, 0.0, "soft_anchor: dR/dp1 == 0");
     }
+
+    testOpeningFlowInverse();
+    testMixedOpeningWithDuct();
 
     if (g_failures == 0) {
         std::cout << "[OK] all tests passed\n";
