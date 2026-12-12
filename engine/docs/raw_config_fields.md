@@ -148,18 +148,18 @@
 
 | キー | 型 | 必須 | 既定 | 制約 | 単位 | 説明 |
 |---|---|---|---|---|---|---|
-| `surface_layer_method` | string |  |  |  |  |  |
-| `response_method` | string |  |  |  |  |  |
-| `response_terms` | integer |  |  |  |  |  |
-| `add_surface` | bool |  |  |  |  |  |
-| `add_aircon` | bool |  |  |  |  |  |
-| `add_heat_recovery_vent` | bool |  |  |  |  |  |
-| `add_capacity` | bool |  |  |  |  |  |
-| `add_moisture_capacity` | bool |  |  |  |  |  |
-| `add_surface_solar` | bool |  |  |  |  |  |
-| `add_surface_nocturnal` | bool |  |  |  |  |  |
-| `add_surface_radiation` | bool |  |  |  |  |  |
-| `add_surface_radiation_exclude_glass` | bool |  |  |  |  |  |
+| `surface_layer_method` | string |  |  |  |  | 全 surfaces の既定の壁モデル。rc（既定）/ response |
+| `response_method` | string |  |  |  |  | 応答係数の自動生成方式。arx_rc（既定）/ modal_expsum |
+| `response_terms` | integer |  |  |  |  | modal_expsum で残すモード数（正の整数）。省略時は全数 |
+| `add_surface` | bool |  |  |  |  | surfaces を展開する。既定 true |
+| `add_aircon` | bool |  |  |  |  | aircon を展開する。既定 true |
+| `add_heat_recovery_vent` | bool |  |  |  |  | heat_recovery_vent を展開する。既定 true |
+| `add_capacity` | bool |  |  |  |  | nodes[].thermal_mass から容量ノード・容量枝を作る。既定 true |
+| `add_moisture_capacity` | bool |  |  |  |  | nodes[].moisture_capacity から材料湿気容量ノード key_mx を作る。false では moisture_capacity を除き展開しない。既定 true |
+| `add_surface_solar` | bool |  |  |  |  | surfaces の日射を処理する（add_surface=true のとき）。既定 true |
+| `add_surface_nocturnal` | bool |  |  |  |  | surfaces の夜間放射を処理する（add_surface=true のとき）。既定 true |
+| `add_surface_radiation` | bool |  |  |  |  | 室内長波放射の枝を作る（add_surface=true のとき）。対象は key の左側に現れるノード。既定 true |
+| `add_surface_radiation_exclude_glass` | bool |  |  |  |  | 室内長波放射から part=glass を除く。既定 false |
 
 <a id="surfacemodel"></a>
 
@@ -168,29 +168,29 @@
 | キー | 型 | 必須 | 既定 | 制約 | 単位 | 説明 |
 |---|---|---|---|---|---|---|
 | `whole_window_u` | number |  |  | > 0 | W/(m2·K) | 窓全体の熱貫流率（両側の表面抵抗込み） |
-| `key` | string | ✓ |  |  |  |  |
-| `part` | string |  |  |  |  |  |
+| `key` | string | ✓ |  |  |  | 「室A->室B」の2端子（必須）。\|\| 以降はコメント。層は室A側から並べる |
+| `part` | string |  |  |  |  | 室A側の部位（必須）。wall / floor / ceiling / glass（window は glass）。floor の反対側は ceiling |
 | `area` | number |  |  |  | m2 | 面積 |
-| `layers` | [surfaces[].layers[]](#surfacelayermodel)[] |  |  |  |  |  |
-| `u_value` | number |  |  |  | W/(m2·K) | 熱貫流率 |
-| `alpha_i` | number |  |  |  |  |  |
-| `alpha_o` | number |  |  |  |  |  |
-| `layer_method` | string |  |  |  |  |  |
+| `layers` | [surfaces[].layers[]](#surfacelayermodel)[] |  |  |  |  | 層構成（室A側→室B側）。省略時は u_value |
+| `u_value` | number |  |  |  | W/(m2·K) | layers 省略時の表面間コンダクタンス/面積。表面抵抗を含む部位全体の熱貫流率ではない |
+| `alpha_i` | number |  |  |  |  | 室A側の対流熱伝達率 [W/(m²·K)]。既定4.4（whole_window_u では 1/0.11） |
+| `alpha_o` | number |  |  |  |  | 室B側の対流熱伝達率 [W/(m²·K)]。既定20.3（whole_window_u では 1/0.04） |
+| `layer_method` | string |  |  |  |  | 壁モデル。rc / response。未指定は builder.surface_layer_method |
 | `solar` | 時系列可 |  |  |  | W/m2 | 日射取得 |
 | `nocturnal` | 時系列可 |  |  |  | W/m2 | 夜間放射（推奨キー） |
 | `night_radiation` | 時系列可 |  |  |  | W/m2 | 夜間放射（互換キー） |
-| `eta` | number |  |  |  |  |  |
-| `epsilon` | number |  |  |  |  |  |
-| `comment` | string |  |  |  |  |  |
-| `a_capacity` | number |  |  |  |  |  |
-| `response_method` | string |  |  |  |  |  |
-| `response_terms` | integer |  |  |  |  |  |
-| `SCC` | number |  |  |  |  |  |
-| `SCR` | number |  |  |  |  |  |
-| `scc` | number |  |  |  |  |  |
-| `scr` | number |  |  |  |  |  |
+| `eta` | number |  |  |  |  | 日射吸収率（ガラスでは SCR 未指定時の値） |
+| `epsilon` | number |  |  |  |  | 長波放射率 |
+| `comment` | string |  |  |  |  | コメント |
+| `a_capacity` | number |  |  |  |  | u_value の面の面積当たり熱容量 [J/(m²·K)]。両表面へ1/2ずつ。既定0 |
+| `response_method` | string |  |  |  |  | この面だけ応答係数の生成方式を上書き |
+| `response_terms` | integer |  |  |  |  | この面だけ modal_expsum のモード数を上書き |
+| `SCC` | number |  |  |  |  | 窓透過日射のうち室空気へ入る割合。既定0 |
+| `SCR` | number |  |  |  |  | 窓透過日射のうち室内表面へ配る割合。既定は eta、無ければ0.8 |
+| `scc` | number |  |  |  |  | SCC の別名 |
+| `scr` | number |  |  |  |  | SCR の別名 |
 | `scr_distribution` | `"simheat"` |  |  |  |  | 窓透過日射の SCR 室内配分の明示（省略時も同じ）。'simheat' のみ可。床50%/その他50%を面積×吸収率で按分し ΣQi=Qrad を保存。受熱面 eta で放射をさらに減衰させる旧配分は不可。 |
-| `response` | object |  |  |  |  |  |
+| `response` | object |  |  |  |  | 応答係数の手入力（resp_a_src 等）。あれば自動生成より優先 |
 
 <a id="airconmodel"></a>
 
@@ -393,17 +393,17 @@
 | キー | 型 | 必須 | 既定 | 制約 | 単位 | 説明 |
 |---|---|---|---|---|---|---|
 | `lambda` | number |  |  |  | W/(m·K) | 熱伝導率 |
-| `t` | number |  |  |  | m | 厚さ |
+| `t` | number |  |  |  | m | 層の実厚さ（m で指定。mm で入れると容量が約1000倍） |
 | `v_capa` | number |  |  |  | J/(m3·K) | 容積比熱 |
-| `air_layer` | bool |  |  |  |  |  |
-| `ventilated_air_layer` | bool |  |  |  |  |  |
+| `air_layer` | bool |  |  |  |  | 中空層として展開（thermal_resistance と t>0 が必要） |
+| `ventilated_air_layer` | bool |  |  |  |  | 通気層として展開（中心節点を追加）。air_layer と併用不可 |
 | `thermal_resistance` | number |  |  |  | m2·K/W | 熱抵抗 |
-| `r_value` | number |  |  |  |  |  |
-| `r` | number |  |  |  |  |  |
-| `air_v_capa` | number |  |  |  |  |  |
-| `alpha_c1` | number |  |  |  |  |  |
-| `alpha_c2` | number |  |  |  |  |  |
-| `alpha_r` | number |  |  |  |  |  |
+| `r_value` | number |  |  |  |  | thermal_resistance の別名 |
+| `r` | number |  |  |  |  | thermal_resistance の別名 |
+| `air_v_capa` | number |  |  |  |  | 中空層・通気層の空気の体積熱容量 [J/(m³·K)]。既定1298 |
+| `alpha_c1` | number |  |  |  |  | 通気層の左端–中心の対流熱伝達率 [W/(m²·K)]。既定4.4 |
+| `alpha_c2` | number |  |  |  |  | 通気層の中心–右端の対流熱伝達率 [W/(m²·K)]。既定4.4 |
+| `alpha_r` | number |  |  |  |  | 通気層の両端間の放射熱伝達率 [W/(m²·K)]。既定4.7 |
 
 <a id="heatrecoveryfanmodel"></a>
 

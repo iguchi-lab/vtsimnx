@@ -337,44 +337,44 @@ class SurfaceLayerModel(_StrictExtraBase):
         json_schema_extra=field_extra("W/(m·K)"),
     )
     t: Optional[float] = Field(
-        default=None, description="厚さ", json_schema_extra=field_extra(LENGTH_M)
+        default=None, description="層の実厚さ（m で指定。mm で入れると容量が約1000倍）", json_schema_extra=field_extra(LENGTH_M)
     )
     v_capa: Optional[float] = Field(
         default=None,
         description="容積比熱",
         json_schema_extra=field_extra("J/(m3·K)"),
     )
-    air_layer: Optional[bool] = None
-    ventilated_air_layer: Optional[bool] = None
+    air_layer: Optional[bool] = Field(default=None, description="中空層として展開（thermal_resistance と t>0 が必要）")
+    ventilated_air_layer: Optional[bool] = Field(default=None, description="通気層として展開（中心節点を追加）。air_layer と併用不可")
     thermal_resistance: Optional[float] = Field(
         default=None,
         description="熱抵抗",
         json_schema_extra=field_extra("m2·K/W"),
     )
-    r_value: Optional[float] = None
-    r: Optional[float] = None
-    air_v_capa: Optional[float] = None
-    alpha_c1: Optional[float] = None
-    alpha_c2: Optional[float] = None
-    alpha_r: Optional[float] = None
+    r_value: Optional[float] = Field(default=None, description="thermal_resistance の別名")
+    r: Optional[float] = Field(default=None, description="thermal_resistance の別名")
+    air_v_capa: Optional[float] = Field(default=None, description="中空層・通気層の空気の体積熱容量 [J/(m³·K)]。既定1298")
+    alpha_c1: Optional[float] = Field(default=None, description="通気層の左端–中心の対流熱伝達率 [W/(m²·K)]。既定4.4")
+    alpha_c2: Optional[float] = Field(default=None, description="通気層の中心–右端の対流熱伝達率 [W/(m²·K)]。既定4.4")
+    alpha_r: Optional[float] = Field(default=None, description="通気層の両端間の放射熱伝達率 [W/(m²·K)]。既定4.7")
 
 
 class SurfaceModel(_StrictExtraBase):
     whole_window_u: Optional[float] = Field(default=None, gt=0, description="窓全体の熱貫流率（両側の表面抵抗込み）", json_schema_extra=field_extra(U_VALUE_W_M2K))
-    key: str
-    part: Optional[str] = None
+    key: str = Field(description="「室A->室B」の2端子（必須）。|| 以降はコメント。層は室A側から並べる")
+    part: Optional[str] = Field(default=None, description="室A側の部位（必須）。wall / floor / ceiling / glass（window は glass）。floor の反対側は ceiling")
     area: Optional[float] = Field(
         default=None, description="面積", json_schema_extra=field_extra(AREA_M2)
     )
-    layers: Optional[List[SurfaceLayerModel]] = None
+    layers: Optional[List[SurfaceLayerModel]] = Field(default=None, description="層構成（室A側→室B側）。省略時は u_value")
     u_value: Optional[float] = Field(
         default=None,
-        description="熱貫流率",
+        description="layers 省略時の表面間コンダクタンス/面積。表面抵抗を含む部位全体の熱貫流率ではない",
         json_schema_extra=field_extra(U_VALUE_W_M2K),
     )
-    alpha_i: Optional[float] = None
-    alpha_o: Optional[float] = None
-    layer_method: Optional[str] = None
+    alpha_i: Optional[float] = Field(default=None, description="室A側の対流熱伝達率 [W/(m²·K)]。既定4.4（whole_window_u では 1/0.11）")
+    alpha_o: Optional[float] = Field(default=None, description="室B側の対流熱伝達率 [W/(m²·K)]。既定20.3（whole_window_u では 1/0.04）")
+    layer_method: Optional[str] = Field(default=None, description="壁モデル。rc / response。未指定は builder.surface_layer_method")
     solar: Optional[ScalarOrSeries] = Field(
         default=None,
         description="日射取得",
@@ -390,16 +390,16 @@ class SurfaceModel(_StrictExtraBase):
         description="夜間放射（互換キー）",
         json_schema_extra=field_extra(SOLAR_IRRADIANCE_W_M2),
     )
-    eta: Optional[float] = None
-    epsilon: Optional[float] = None
-    comment: Optional[str] = None
-    a_capacity: Optional[float] = None
-    response_method: Optional[str] = None
-    response_terms: Optional[int] = None
-    SCC: Optional[float] = None
-    SCR: Optional[float] = None
-    scc: Optional[float] = None
-    scr: Optional[float] = None
+    eta: Optional[float] = Field(default=None, description="日射吸収率（ガラスでは SCR 未指定時の値）")
+    epsilon: Optional[float] = Field(default=None, description="長波放射率")
+    comment: Optional[str] = Field(default=None, description="コメント")
+    a_capacity: Optional[float] = Field(default=None, description="u_value の面の面積当たり熱容量 [J/(m²·K)]。両表面へ1/2ずつ。既定0")
+    response_method: Optional[str] = Field(default=None, description="この面だけ応答係数の生成方式を上書き")
+    response_terms: Optional[int] = Field(default=None, description="この面だけ modal_expsum のモード数を上書き")
+    SCC: Optional[float] = Field(default=None, description="窓透過日射のうち室空気へ入る割合。既定0")
+    SCR: Optional[float] = Field(default=None, description="窓透過日射のうち室内表面へ配る割合。既定は eta、無ければ0.8")
+    scc: Optional[float] = Field(default=None, description="SCC の別名")
+    scr: Optional[float] = Field(default=None, description="SCR の別名")
     scr_distribution: Optional[Literal["simheat"]] = Field(
         default=None,
         description=(
@@ -408,7 +408,7 @@ class SurfaceModel(_StrictExtraBase):
             "受熱面 eta で放射をさらに減衰させる旧配分は不可。"
         ),
     )
-    response: Optional[Dict[str, Any]] = None
+    response: Optional[Dict[str, Any]] = Field(default=None, description="応答係数の手入力（resp_a_src 等）。あれば自動生成より優先")
 
 
 POWER_KW = "kW"
@@ -627,18 +627,18 @@ class HeatRecoveryVentModel(_StrictExtraBase):
 
 
 class BuilderOptions(_StrictExtraBase):
-    surface_layer_method: Optional[str] = None
-    response_method: Optional[str] = None
-    response_terms: Optional[int] = None
-    add_surface: Optional[bool] = None
-    add_aircon: Optional[bool] = None
-    add_heat_recovery_vent: Optional[bool] = None
-    add_capacity: Optional[bool] = None
-    add_moisture_capacity: Optional[bool] = None
-    add_surface_solar: Optional[bool] = None
-    add_surface_nocturnal: Optional[bool] = None
-    add_surface_radiation: Optional[bool] = None
-    add_surface_radiation_exclude_glass: Optional[bool] = None
+    surface_layer_method: Optional[str] = Field(default=None, description="全 surfaces の既定の壁モデル。rc（既定）/ response")
+    response_method: Optional[str] = Field(default=None, description="応答係数の自動生成方式。arx_rc（既定）/ modal_expsum")
+    response_terms: Optional[int] = Field(default=None, description="modal_expsum で残すモード数（正の整数）。省略時は全数")
+    add_surface: Optional[bool] = Field(default=None, description="surfaces を展開する。既定 true")
+    add_aircon: Optional[bool] = Field(default=None, description="aircon を展開する。既定 true")
+    add_heat_recovery_vent: Optional[bool] = Field(default=None, description="heat_recovery_vent を展開する。既定 true")
+    add_capacity: Optional[bool] = Field(default=None, description="nodes[].thermal_mass から容量ノード・容量枝を作る。既定 true")
+    add_moisture_capacity: Optional[bool] = Field(default=None, description="nodes[].moisture_capacity から材料湿気容量ノード key_mx を作る。false では moisture_capacity を除き展開しない。既定 true")
+    add_surface_solar: Optional[bool] = Field(default=None, description="surfaces の日射を処理する（add_surface=true のとき）。既定 true")
+    add_surface_nocturnal: Optional[bool] = Field(default=None, description="surfaces の夜間放射を処理する（add_surface=true のとき）。既定 true")
+    add_surface_radiation: Optional[bool] = Field(default=None, description="室内長波放射の枝を作る（add_surface=true のとき）。対象は key の左側に現れるノード。既定 true")
+    add_surface_radiation_exclude_glass: Optional[bool] = Field(default=None, description="室内長波放射から part=glass を除く。既定 false")
 
 
 class RawSimConfig(_StrictExtraBase):
