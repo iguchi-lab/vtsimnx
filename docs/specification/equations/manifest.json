@@ -40,6 +40,11 @@
     "label": "7-4"
   },
   {
+    "source": "07_ventilation.md",
+    "file": "eq-7-5",
+    "label": "7-5"
+  },
+  {
     "source": "08_thermal.md",
     "file": "eq-8-1",
     "label": "8-1"
