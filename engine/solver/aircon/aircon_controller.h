@@ -169,6 +169,35 @@ private:
                                        std::ostream& logs,
                                        std::vector<AirconStateProposal>* outProposals) const;
 
+    enum class CapacityUnitOutcome { Unchanged, Adjusted, FlowBoosted };
+    enum class HumidityRecoveryOutcome { Unchanged, SettledToHumidistat, BracketMoved };
+
+    void rebaseHumiditySearchesExcept(const std::vector<std::string>& fleetKeys,
+                                      const std::string& exceptKey) const;
+
+    // 1 台の能力上限探索。区間・合格条件・風量ブーストの条件は現状維持。
+    CapacityUnitOutcome advanceCapacityLimitSearch(
+        VentilationNetwork& ventNetwork,
+        const std::string& airconKey,
+        VertexProperties& nodeProps,
+        const RuntimeContext& context,
+        const aircon::latent::LatentProcessResult& loads,
+        bool coordinateHumidityCapacity,
+        std::string& capacitySearchKey,
+        std::optional<double>& pendingRecovery,
+        std::ostream& logs,
+        std::vector<AirconStateProposal>* outProposals) const;
+
+    // 湿度機の余裕能力回復。最初の 1 台だけ。合格条件は現状維持。
+    HumidityRecoveryOutcome recoverHumiditySpareCapacity(
+        const std::string& airconKey,
+        VertexProperties& nodeProps,
+        const RuntimeContext& context,
+        const aircon::latent::LatentProcessResult& loads,
+        double maxHeatCapacity,
+        std::ostream& logs,
+        std::vector<AirconStateProposal>* outProposals) const;
+
 public:
     struct LatentFeedbackStats {
         double maxAppliedHeatW = 0.0;
