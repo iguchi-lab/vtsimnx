@@ -215,3 +215,48 @@ def test_aircon_pre_temp_nan_raises_when_mode_is_active():
     with pytest.raises(ValidationError, match="pre_temp\\[0\\].*NaN/None"):
         build_config(raw, add_surface=False, add_capacity=False)
 
+
+def _aircon_raw(**aircon_fields):
+    ac = {
+        "key": "AC1",
+        "set": "室1",
+        "outside": "外気",
+        "model": "dummy",
+        "mode": "cool",
+    }
+    ac.update(aircon_fields)
+    return {
+        "simulation": {
+            "index": {"start": "2025-01-01T00:00:00Z", "end": "2025-01-01T01:00:00Z", "timestep": 60, "length": 2},
+            "tolerance": {"ventilation": 1e-6, "thermal": 1e-6, "convergence": 1e-6},
+            "calc_flag": {"p": False, "t": False, "x": False, "c": False},
+        },
+        "nodes": [{"key": "室1"}],
+        "ventilation_branches": [],
+        "thermal_branches": [],
+        "aircon": [ac],
+    }
+
+
+def test_aircon_block_missing_pre_temp_is_error():
+    with pytest.raises(ValueError, match="pre_temp"):
+        build_config(_aircon_raw(), add_surface=False, add_capacity=False)
+
+
+def test_aircon_node_missing_pre_temp_is_error():
+    raw = {
+        "simulation": {
+            "index": {"start": "2025-01-01T00:00:00Z", "end": "2025-01-01T01:00:00Z", "timestep": 60, "length": 2},
+            "tolerance": {"ventilation": 1e-6, "thermal": 1e-6, "convergence": 1e-6},
+            "calc_flag": {"p": False, "t": False, "x": False, "c": False},
+        },
+        "nodes": [
+            {"key": "室1"},
+            {"key": "AC1", "type": "aircon", "model": "dummy", "mode": "cool"},
+        ],
+        "ventilation_branches": [],
+        "thermal_branches": [],
+    }
+    with pytest.raises(ValidationError, match="pre_temp"):
+        build_config(raw, add_surface=False, add_capacity=False)
+

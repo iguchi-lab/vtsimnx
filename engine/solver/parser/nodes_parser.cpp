@@ -261,6 +261,11 @@ std::vector<VertexProperties> parseNodes(const json& config, std::ostream& logs,
 
         // 型が aircon の場合、モデル未指定時は RAC をデフォルトにし、仕様を初期化
         if (node.type == "aircon") {
+            if (!nodeJson.contains("pre_temp")) {
+                throw std::runtime_error(
+                    nodePrefix + ".pre_temp is required for aircon nodes "
+                    "(omitting it would silently use 20 C)");
+            }
             if (node.model.empty()) {
                 node.model = "RAC";
                 if (verbosity >= 1) {

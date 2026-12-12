@@ -21,7 +21,7 @@ builder で `aircon` を与えると、solver 形式では `type="aircon"` の�
 | `set_node` | 設定温度をかける対象室（吸込空間と異なってよい） |
 | `outside_node` | 外気条件参照先 |
 | `mode` | `OFF` / `HEATING` / `COOLING` / `AUTO` の時系列 |
-| `pre_temp` | 設定温度の時系列（`vector<double>`。各 timestep で要求設定へ展開） |
+| `pre_temp` | 設定温度の時系列（必須。省略はエラー。全時刻 20°C にはしない。OFF 時刻の NaN のみ 20°C） |
 | `ac_spec` | 能力・消費電力・風量などの仕様（§10） |
 
 同一 `set_node` を複数空調が制御する入力は `initializeModels()` で拒否します。

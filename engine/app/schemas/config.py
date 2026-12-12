@@ -204,7 +204,7 @@ class NodeModel(_StrictExtraBase):
     outside_node: Optional[str] = Field(default=None, description="solver 形式の空調ノード: 外気状態の参照ノード")
     pre_temp: Optional[ScalarOrSeries] = Field(
         default=None,
-        description="空調の要求設定温度",
+        description="空調の要求設定温度。type=aircon では必須（省略はエラー。全時刻 20°C にはしない）",
         json_schema_extra=field_extra(TEMPERATURE_C),
     )
     control_mode: Literal[
@@ -547,7 +547,7 @@ class AirconModel(_StrictExtraBase):
     outside: Optional[str] = Field(default=None, description="外気状態の参照ノード（必須、nodes[].key）")
     pre_temp: Optional[ScalarOrSeries] = Field(
         default=None,
-        description="要求設定温度",
+        description="要求設定温度。必須（省略はエラー。全時刻 20°C にはしない）",
         json_schema_extra=field_extra(TEMPERATURE_C),
     )
     control_mode: Literal[
