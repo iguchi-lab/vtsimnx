@@ -1,6 +1,6 @@
 # 空調のモデルと制御
 
-> **使い方** — 先に [入力JSONの組み立て](ai_input_guide.md)。全館空調の風量は [DUCT_CENTRAL](duct_central_airflow_control.md)、機器キー（`ac_spec`）と solver の判定手順は [空調制御の実装契約](../engine/docs/aircon_control.md)。雛形は [`examples/ai_input/aircon_rac.json`](../examples/ai_input/aircon_rac.json)、畳数別の家庭用機器は [家庭用ルームエアコンの畳数別仕様](room_ac_catalog.md)。
+> **使い方** — 判定条件・閾値の規範は [仕様 第十一章](specification/11_equipment.md)。先に [入力JSONの組み立て](ai_input_guide.md)。全館空調の風量は [DUCT_CENTRAL](duct_central_airflow_control.md)、機器キー（`ac_spec`）と solver の判定手順は [空調制御の実装契約](../engine/docs/aircon_control.md)。雛形は [`examples/ai_input/aircon_rac.json`](../examples/ai_input/aircon_rac.json)、畳数別の家庭用機器は [家庭用ルームエアコンの畳数別仕様](room_ac_catalog.md)。
 
 空調では、次を分けて考えます。
 

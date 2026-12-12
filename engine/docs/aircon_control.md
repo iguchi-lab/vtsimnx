@@ -1,6 +1,6 @@
 # 空調制御の実装契約
 
-> **実装契約** — 使い方・式・入力の意味は [空調のモデルと制御](../../docs/aircon.md)。ループ全体の位置は [simulation_loops.md](simulation_loops.md)、COP と送風機式は [acmodel_overview.md](acmodel_overview.md)。
+> **実装契約** — 判定条件・閾値・既定値の規範は [仕様 第十一章](../../docs/specification/11_equipment.md)、使い方・式・入力の意味は [空調のモデルと制御](../../docs/aircon.md)。この文書はそれらを関数・状態・ログに対応付けます。値を変えるときは仕様とコードを直します。ループ全体の位置は [simulation_loops.md](simulation_loops.md)、COP と送風機式は [acmodel_overview.md](acmodel_overview.md)。
 
 solver の空調制御が、どのノード・枝を使い、1 タイムステップの中でいつ何を決め、どの量を固定してどれを解き直すかを定めます。後半（§10）はモデル別の `ac_spec` のキーです。
 
@@ -165,6 +165,8 @@ flowchart TD
 
 ### 4.1 室負荷を使うとき
 
+条件の規範は[仕様 §2.2](../../docs/specification/11_equipment.md#22-必要負荷による判定)です。
+
 ON/OFF が室負荷 `required_heat_w` を使うのは、次がすべて揃ったときだけです。
 
 - いま運転中で、熱ソルバが有限な `required_heat_w` を算出済み
@@ -176,6 +178,8 @@ ON/OFF が室負荷 `required_heat_w` を使うのは、次がすべて揃った
 大きく外れている室温や、風量 0 付近の見かけ負荷では、温度バンドへ戻して ON/OFF の振動を防ぎます。負荷の許容幅は `kLoadDeadbandW = 1 W` で、カタログの `Q.min` は使いません。
 
 ### 4.2 最低能力（min_process）ホールド
+
+規範は[仕様 §2.4](../../docs/specification/11_equipment.md#24-最低能力の扱い)です。実装は `inMinProcessHoldBand`（`kMinProcessHoldRatio=1.2`）と `shouldOverwriteRequiredHeat`（DUCT_CENTRAL・湿度制御・ideal_room_load では偽）です。
 
 ON/OFF 判定そのものではなく、要求負荷の置き換えと風量下限に使います。制御用の最低能力は `ac_spec.min_process.{heating,cooling}` [kW]、未指定時は `0.1×Q.rtd`（無ければ `0.1×Q.max`）です。
 
@@ -198,15 +202,14 @@ ON/OFF 判定そのものではなく、要求負荷の置き換えと風量下�
 
 ### 4.4 温度バンドと再起動
 
-OFF 中、または Qreq を信頼しないときは、`set_node` 室温と要求設定 `current_requested_pre_temp` の差で判定します。幅は `max(空調温度許容誤差, aircon_restart_band)` です。
+OFF 中、または Qreq を信頼しないときは、`set_node` 室温と要求設定 `current_requested_pre_temp` の差で判定します。幅・既定・通常暖房の再試行の規範は[仕様 §2.3](../../docs/specification/11_equipment.md#23-温度による判定と再起動幅)です。
 
-| 条件 | 幅の床 |
+| 仕様の項目 | 実装 |
 |---|---|
-| `aircon_restart_band` を明示 | その値を全ステップで使用 |
-| 未指定、通常暖房（`HEATING` かつ `temperature_priority`） | 0.1 K。空調制御が `AirconMaxIterations` で収束しない時間ステップは、開始時の状態に戻して 0.2〜0.5 K（0.1 K 刻み）で再試行。次の時間ステップは 0.1 K から |
-| 未指定、その他（`ideal_room_load` を含む） | 0.01 K（`kRestartBandK`） |
-
-暖房なら要求より幅を超えて低い、冷房なら幅を超えて高いときだけ ON にします。幅の内側と境界上では現状を維持します。停止直後に室負荷が少し残っていても、要求から帯の内側なら再起動しません。各試行内で ON/OFF が 2 回目の反転をしようとした場合は、幅を変えず前回状態を固定します（`OnOffHoldState`）。
+| 幅 `max(ε_T,ac, Δ_band)` | `restartBandK()`（`aircon_onoff.cpp`）、既定 `kRestartBandK` |
+| 通常暖房の判定 | `usesOrdinaryHeatingRestartBand()`（`aircon_onoff.h`） |
+| 0.1〜0.5 K の再試行 | `kHeatingRestartBandsK` と `simulation_runner.cpp` の時間段階の再試行。開始状態の復元は `CoupledNetworkRuntimeState` |
+| 往復の固定 | `OnOffHoldState`（2回目の反転で `frozen`） |
 
 ---
 
@@ -228,6 +231,8 @@ OFF 中、または Qreq を信頼しないときは、`set_node` 室温と要�
 ## 6. 能力制限
 
 ### 6.1 上限の参照
+
+上限・許容差・探索区間・停止条件の規範は[仕様 §4.1](../../docs/specification/11_equipment.md#41-能力制限)です。
 
 `aircon::capacity::resolveMaxHeatCapacity()` が次の順で「最大処理熱量」を取得します。
 
@@ -275,6 +280,8 @@ flowchart TD
 ## 7. DUCT_CENTRAL の風量
 
 ### 7.1 目標風量
+
+規範は[仕様 §4.2](../../docs/specification/11_equipment.md#42-duct_central-の風量)です。
 
 `model="DUCT_CENTRAL"` かつ運転中の機器について、ON/OFF と能力制限が安定したあとに 1 つの目標風量を決めます。単位は風量が `m³/s`、仕様の能力が `kW` です。`Q.rtd` または `V_inner.dsgn` が無い機種は補正しません。
 

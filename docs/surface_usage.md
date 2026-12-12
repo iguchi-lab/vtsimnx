@@ -1,6 +1,6 @@
 # 壁・床・窓（`surfaces`）
 
-> **使い方** — 先に [入力JSONの組み立て](ai_input_guide.md)。単位は [units.md](units.md)。フィールド正本は [builder_json.md](../engine/docs/builder_json.md) の surfaces 節。雛形は [`examples/ai_input/surfaces_wall.json`](../examples/ai_input/surfaces_wall.json)。
+> **使い方** — 先に [入力JSONの組み立て](ai_input_guide.md)。単位は [units.md](units.md)。項目の一覧は [項目一覧 surfaces[]](../engine/docs/raw_config_fields.md#surfacemodel)、展開の規範は [仕様 第八章 §3](specification/08_thermal.md#3-伝導対流及び放射)。雛形は [`examples/ai_input/surfaces_wall.json`](../examples/ai_input/surfaces_wall.json)。
 
 二つのノードのあいだにある壁・床・天井・窓を書きます。自分で層ごとの温度ノードを並べる必要はありません。builder が表面と層の節点、伝導・対流・放射・容量の枝へ展開し、ソルバが熱収支を解きます。
 
@@ -39,6 +39,8 @@ layers = {
 | `thermal_resistance` | 中空層の面積当たり熱抵抗 | m²·K/W |
 
 通常層では `G=A*lambda/t`、`C=A*v_capa*t` とし、RC 展開では容量を層両端へ半分ずつ配分する。中空層は `G=A/thermal_resistance` とし、容量には実厚さと空気の体積熱容量（既定1298 J/(m³·K)）を用いる。熱抵抗を表すために仮想厚さ1 mを入れると容量の解釈を誤るため、`air_layer` による明示指定を用いる。
+
+RC 展開は層を有限個の節点で離散化する。層を厚いまま1層で与えると短周期の変動が過度に減衰しやすく、時間刻みが壁の時定数より大きいと応答が鈍く見える。必要に応じて厚い層を分割して与え、分割数・時間刻みに対する感度を確認する。`alpha_i`・`alpha_o` の設定も応答に強く効く。
 
 `vt.materials` は読み取り専用である。独自物性は可変コピーへ追加する。
 
@@ -133,7 +135,7 @@ surfaces = [
 - [表面層の実装](../engine/app/builder/surface_layers.py)
 - [日射・夜間放射の実装](../engine/app/builder/surface_solar.py)
 - [室内放射の実装](../engine/app/builder/surface_radiation.py)
-- [RC法](../engine/docs/thermal_rc.md)、[応答係数法](../engine/docs/thermal_response_factor.md)
+- [壁体の展開の規範（仕様 第八章 表 8-1）](specification/08_thermal.md#31-壁体の展開layer_methodrc)
 - [builder入力仕様](../engine/docs/builder_json.md)
 
 ## 応答係数法を使う場合

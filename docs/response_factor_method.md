@@ -1,6 +1,6 @@
 # 応答係数法（壁の履歴）
 
-> **使い方** — 壁の書き方は [surfaces](surface_usage.md)。背景は [建築環境の基礎](building_environment_engineering_basics.md)。実装は [thermal_response_factor.md](../engine/docs/thermal_response_factor.md)。
+> **使い方** — 壁の書き方は [surfaces](surface_usage.md)。背景は [建築環境の基礎](building_environment_engineering_basics.md)。規範は [仕様 第八章 §5](specification/08_thermal.md#5-応答係数ctf)。
 
 壁には熱容量があるため、今の両面温度が同じでも、過去の加熱・冷却で今の表面熱流は変わります。応答係数法は、その履歴を係数と過去の値で表し、壁内部の全温度を建物全体の未知数にしない方法です。
 
@@ -159,4 +159,4 @@ surfaces = [{
 | 履歴項・両端熱流 | [`thermal_direct_response.h`](../engine/solver/core/thermal/thermal_direct_response.h) |
 | 全体収支・共通出力 | [`thermal_edge_physics.h`](../engine/solver/core/thermal/thermal_edge_physics.h) |
 
-詳細入力仕様は [engineの応答係数仕様](../engine/docs/thermal_response_factor.md) も参照してください。
+項目の一覧は [項目一覧 surfaces[]](../engine/docs/raw_config_fields.md#surfacemodel) を参照してください。

@@ -349,7 +349,7 @@ builder の raw_config では `key` 記法（`A->B` / `->外部` 等）から `s
   - `heat_generation`（\[W]、スカラーor配列）
 - `response_conduction`（CTF）
   - `area` が必須（係数が per m² のため）
-  - 係数の書式は `docs/thermal_response_factor.md` を参照
+  - 係数の式・書式は [応答係数法ガイド](../../docs/response_factor_method.md)、規範は [仕様 第八章 §5](../../docs/specification/08_thermal.md#5-応答係数ctf)
 
 理論背景（熱回路網、伝導/対流/放射）は `docs/theory_basics.md` の「熱回路網の基礎」を参照。
 
@@ -403,18 +403,8 @@ builder の raw_config では `key` 記法（`A->B` / `->外部` 等）から `s
 - `area`（必須）
 - `layers`（任意）: `lambda`（熱伝導率 [W/(m·K)]）, `t`（厚さ **[m]**）, `v_capa`（体積熱容量 **[J/(m³·K)]**）
   - `t` を mm で渡すと熱容量が約1000倍になるので [m] で指定すること。
-  - 追加: RC法（`layer_method="rc"`）では層ごとに特殊指定も可能
-    - `air_layer: true`
-      - 中空層として扱い、`thermal_resistance`（または `r_value` / `r`）から
-        `conductance = area / thermal_resistance` を生成
-      - `t` を指定した場合は中心ノード（空気層）を追加し、熱容量
-        `area * t * air_v_capa`（`air_v_capa` 省略時 1200 J/m3K）を設定
-      - この場合、熱抵抗は両側に 1/2 ずつ配分され、内部2本の伝導ブランチで表現
-    - `ventilated_air_layer: true`
-      - 通気層として扱い、3ノード（両端 + 中心）を構成
-      - `alpha_c1` / `alpha_c2` で両端-中心の対流ブランチ、`alpha_r` で両端の放射ブランチを生成
-      - 中心ノードの熱容量は `area * t * air_v_capa`（`air_v_capa` 省略時は 1200 J/m3K）
-- `u_value`（任意）: `layers` が無い場合の簡略伝熱
+  - RC法（`layer_method="rc"`）では層ごとに `air_layer`（中空層）・`ventilated_air_layer`（通気層）を指定できる。生成する節点・枝・容量と既定値は [仕様 第八章 表 8-1](../../docs/specification/08_thermal.md#31-壁体の展開layer_methodrc)
+- `u_value`（任意）: `layers` が無い場合の表面間コンダクタンス/面積（表面抵抗を含む熱貫流率ではない）
 - `alpha_i/alpha_o`（任意）: 内外表面の対流熱伝達率
 - `layer_method`（任意）: `"rc"` or `"response"`（未指定なら builder の `surface_layer_method` が入る）
 - `solar`（任意）: 日射取得 [W/m²]（スカラー or 時系列）
@@ -429,10 +419,7 @@ builder の raw_config では `key` 記法（`A->B` / `->外部` 等）から `s
 
 HTTP `/run` や `prepare_raw_config()` 経由でも、上記の既知フィールドは strip されません（未定義キーだけ除去）。`ac_spec` / `heat_source` / `humidity_source` の内部キーも同じ扱いです。計算せずに検査する場合は `POST /validate`、展開だけ見る場合は `POST /build` を使います。
 
-RC/CTFの詳細は以下:
-
-- RC法: `docs/thermal_rc.md`
-- 応答係数法: `docs/thermal_response_factor.md`
+RC/CTF の展開規則は [仕様 第八章 §3・§5](../../docs/specification/08_thermal.md#3-伝導対流及び放射)、使い方は [surfaces](../../docs/surface_usage.md) と [応答係数法ガイド](../../docs/response_factor_method.md) です。
 
 日射・放射の背景説明は `docs/theory_basics.md` の「日射・放射の基礎」を参照。
 
