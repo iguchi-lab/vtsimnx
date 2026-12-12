@@ -248,6 +248,8 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
                 runInnerCoupling(innerCtx, logEnabled, iteration, initial, step, totalIterations,
                                  heatSources, forceMinTwo && iteration == 0);
             } catch (const simulation::Error& error) {
+                if (dynamic_cast<const simulation::OppositeModeOutletTemperatureError*>(&error) != nullptr)
+                    throw;
                 const bool unavailableTrial =
                     dynamic_cast<const simulation::ThermalDomainError*>(&error) != nullptr ||
                     error.code() == simulation::ErrorCode::CouplingMaxIterations;

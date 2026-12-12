@@ -211,6 +211,10 @@ OFF 中、または Qreq を信頼しないときは、`set_node` 室温と要�
 | 0.1〜0.5 K の再試行 | `kHeatingRestartBandsK` と `simulation_runner.cpp` の時間段階の再試行。開始状態の復元は `CoupledNetworkRuntimeState` |
 | 往復の固定 | `OnOffHoldState`（2回目の反転で `frozen`） |
 
+### 4.5 逆モード吹出の OFF 再試行
+
+規範は[仕様 §2.5](../../docs/specification/11_equipment.md#25-逆モード吹出の時間段階再試行)です。内側連成が領域外温度を棄却したあと、暖房ファン再試行でも拾えない逆向き（暖房 T < −80 °C、冷房 T > 120 °C）だけを `aircon::airflow::oppositeModeOutletAircon` が検出します。`OppositeModeOutletTemperatureError` は湿度風量候補の除外には使わず、`simulation_runner.cpp` が時間段階開始状態を復元して対象機を `on=false` / `current_mode=OFF` にし、同じ時刻を 1 回だけ解き直します。記録は既存の `heating_restart_diagnostics` に `kind=cold_outlet_off_retry` 又は `hot_outlet_off_retry` として残します。
+
 ---
 
 ## 5. 処理熱量の定義
@@ -499,6 +503,6 @@ ac1 DUCT_CENTRAL風量補正: 基準熱量(能力上限)=3867.00W (計測=3866.2
 
 - 外側の順: `solver/simulation_aircon_iteration.cpp`。各台への適用: `solver/aircon/aircon_controller.cpp`
 - 判定: `aircon_onoff`（ON/OFF・最低能力ホールド・再起動幅）、`aircon_capacity`（能力制限）、`aircon_airflow`（基準熱量と風量）、`aircon_latent`（潜熱・吹出湿度）、`aircon_operating_point`（湿度制御の風量候補）
-- 通常暖房の再起動幅の再試行: `solver/simulation_runner.cpp`
+- 通常暖房の再起動幅の再試行と逆モード吹出の OFF 再試行: `solver/simulation_runner.cpp`（検出は `aircon_airflow::oppositeModeOutletAircon`）
 - 仕様の型と既定: `solver/types/aircon_types.h`
 - 関連: [simulation_overview.md](simulation_overview.md), [simulation_loops.md](simulation_loops.md), [acmodel_overview.md](acmodel_overview.md), [builder_json.md](builder_json.md)

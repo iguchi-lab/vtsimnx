@@ -73,34 +73,6 @@ std::string invalidStateDetail(const Graph& graph, bool temperature) {
     return "unknown node";
 }
 
-std::string oppositeModeOutletAircon(const ThermalNetwork& thermal, VentilationNetwork& ventilation) {
-    const auto& graph = thermal.getGraph();
-    const auto& ducts = ventilation.getGraph();
-    for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
-        const auto& unit = graph[v];
-        if (unit.getTypeCode() != VertexProperties::TypeCode::Aircon || !unit.on ||
-            (unit.current_mode != "HEATING" && unit.current_mode != "COOLING") ||
-            unit.control_mode != "temperature_priority" || !aircon::airflow::isDuctCentralModel(unit) ||
-            unit.aircon_control_state != AirconControlState::SetpointControlled) continue;
-        const auto oppositeExtreme = [&unit](const auto& node) {
-            return node.calc_t && std::isfinite(node.current_t) &&
-                (unit.current_mode == "HEATING"
-                    ? node.current_t < detail::kCouplingTemperatureAbsMin
-                    : node.current_t > detail::kCouplingTemperatureAbsMax);
-        };
-        if (oppositeExtreme(unit)) return unit.key;
-
-        const auto source = ventilation.getKeyToVertex().find(unit.key);
-        if (source == ventilation.getKeyToVertex().end()) continue;
-        for (auto edge : boost::make_iterator_range(boost::out_edges(source->second, ducts))) {
-            if (ducts[edge].subtype != "aircon" || !ducts[edge].current_enabled) continue;
-            const auto outlet = thermal.getKeyToVertex().find(ducts[boost::target(edge, ducts)].key);
-            if (outlet != thermal.getKeyToVertex().end() && oppositeExtreme(graph[outlet->second])) return unit.key;
-        }
-    }
-    return {};
-}
-
 double maxAbsVector(const std::vector<double>& v) {
     double m = 0.0;
     for (double x : v) m = std::max(m, std::abs(x));
@@ -299,7 +271,9 @@ void runInnerCoupling(InnerCouplingContext& ctx,
                 calculateTemperatureChangeByVertex(ctx.thermal.getGraph(), snap.temperature);
             if (unphysicalTemperature) {
                 const auto detail = invalidStateDetail(ctx.thermal.getGraph(), true);
-                auto unit = oppositeModeOutletAircon(ctx.thermal, ctx.ventilation);
+                auto unit = aircon::airflow::oppositeModeOutletAircon(
+                    ctx.thermal, ctx.ventilation,
+                    detail::kCouplingTemperatureAbsMin, detail::kCouplingTemperatureAbsMax);
                 if (!unit.empty()) throw OppositeModeOutletTemperatureError(detail, std::move(unit));
                 throw ThermalDomainError(detail);
             } else if (needsInnerCoupledIteration(ctx.constants)) {
