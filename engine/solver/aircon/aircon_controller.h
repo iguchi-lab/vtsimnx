@@ -7,6 +7,7 @@
 #include "aircon/aircon_capacity.h"
 #include "aircon/aircon_operating_point.h"
 #include "aircon/aircon_timestep_state.h"
+#include "aircon/aircon_tolerances.h"
 #include "types/aircon_control_state.h"
 #include "simulation_runtime_state.h"
 #include <cstdint>
@@ -269,7 +270,7 @@ public:
                            double tolerance,
                            std::ostream& logFile,
                            bool* supplyHumidityChanged = nullptr,
-                           double humidityAbsTol = 1e-9,
+                           double humidityAbsTol = aircon::tol::kSupplyX,
                            std::vector<AirconStateProposal>* outProposals = nullptr,
                            const FlowRateMap* flowRates = nullptr,
                            double restartBandFloorK = aircon::onoff::kRestartBandK,
@@ -312,7 +313,7 @@ public:
                                 std::ostream& logFile,
                                 int& totalIterations,
                                 bool* supplyHumidityChanged = nullptr,
-                                double humidityAbsTol = 1e-9,
+                                double humidityAbsTol = aircon::tol::kSupplyX,
                                 std::vector<AirconStateProposal>* outProposals = nullptr) const;
 
     // DUCT_CENTRAL 用: 処理熱量に応じて送風量を補正する。
@@ -331,7 +332,7 @@ public:
                                           const FlowRateMap& flowRates,
                                           std::ostream& logs,
                                           bool* supplyHumidityChanged = nullptr,
-                                          double humidityAbsTol = 1e-9,
+                                          double humidityAbsTol = aircon::tol::kSupplyX,
                                           std::vector<AirconStateProposal>* outProposals = nullptr,
                                           aircon::airflow::HeatingFanSpeedSearch* search = nullptr) const;
 

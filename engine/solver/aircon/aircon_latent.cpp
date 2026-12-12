@@ -371,7 +371,7 @@ double humidityRequestedOutletTemperature(const AirconValidationData& data,
 
 namespace {
 double supplyHumidityRecomputeTol(double humidityAbsTol) {
-    return std::min((humidityAbsTol > 0.0) ? humidityAbsTol : 1e-9, 1e-7);
+    return std::min((humidityAbsTol > 0.0) ? humidityAbsTol : aircon::tol::kSupplyX, 1e-7);
 }
 } // namespace
 

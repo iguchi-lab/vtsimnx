@@ -41,7 +41,6 @@ constexpr double kCandidateFlowTolM3s = 1e-6;      // [m3/s] 湿度候補・暖�
 constexpr double kExistingFlowSkipM3s = 1e-4;      // [m3/s] prepare で既に風量あり
 constexpr double kCapacityBoostFlowM3s = 1e-4;     // [m3/s] 能力超過時の増風
 
-
 // subtype=aircon のファン枝があるとき、負荷比 λ=targetFlow/V_dsgn で定格 PQ を相似縮小する。
 // q' = λ q_rated、p' = λ² p_rated。実風量は圧力計算の交点であり、枝へ vol は書かない。
 // fanPresent が非 null なら、対象ファン枝の有無を返す。曲線が変わったとき true。
