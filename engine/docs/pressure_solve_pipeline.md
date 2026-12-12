@@ -141,7 +141,8 @@ fallback が採用できなかったあとに一度だけ走ります。
 | 行き止まり | `core/ventilation/passive_dead_end_reduction.h` |
 | 公開 API | `core/ventilation/pressure_solver.h` |
 | 司令塔 | `core/ventilation/pressure_solver_orchestrate.cpp` |
-| セットアップ・流量評価 | `core/ventilation/pressure_solver.cpp` |
+| セットアップ | `core/ventilation/pressure_solver.cpp` |
+| 流量評価・合否 | `core/ventilation/pressure_solver_eval.cpp` |
 | 通常 Ceres 試行 | `pressure_solver_ceres.cpp`, `pressure_solver_trial_spec.h` |
 | 集約（スーパーノード代表圧） | `pressure_solver_fallback_aggregate.cpp` |
 | 全節点再解（界面流量固定後） | `pressure_solver_fallback_full.cpp` |
