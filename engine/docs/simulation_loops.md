@@ -285,6 +285,7 @@ flowchart TB
 | タイムステップ全体 | `simulation_runner.cpp` |
 | 内側連成 | `simulation_inner_coupling.cpp` |
 | 圧力+熱 1 回 | `simulation_coupled_step.cpp` |
+| 圧力の試行順 | [`pressure_solve_pipeline.md`](pressure_solve_pipeline.md) |
 | 収束判定 | `simulation_coupling_control.cpp` |
 | 空調 3 段階 | `simulation_aircon_iteration.cpp` |
 | ON/OFF・能力・風量 | `aircon/aircon_controller.cpp` ほか |
@@ -294,6 +295,7 @@ flowchart TB
 
 ## 9. 関連ドキュメント
 
+- [`pressure_solve_pipeline.md`](pressure_solve_pipeline.md) — 換気圧力の試行順
 - [`simulation_overview.md`](simulation_overview.md) — 計算順の文章版
 - [`aircon_control_overview.md`](aircon_control_overview.md) — 空調制御・メトリクス
 - [`moisture_network_phase1.md`](moisture_network_phase1.md) — 湿気・潜熱

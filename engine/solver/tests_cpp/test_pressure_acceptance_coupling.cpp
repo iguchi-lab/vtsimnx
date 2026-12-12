@@ -503,10 +503,10 @@ void testSupernodeRestoresEdgesAtEachStage() {
         bool frozen;
     };
     const Checkpoint checkpoints[] = {
-        {"[A] スーパーノード代表圧フェーズ開始", false},
-        {"[A] 固定流量化ブランチ=", true},
-        {"[B] 固定流量下でフルノード再解フェーズ開始", true},
-        {"Stage B Ceres/仮物理未達", true},
+        {"[集約] スーパーノード代表圧フェーズ開始", false},
+        {"[界面] 固定流量化ブランチ=", true},
+        {"[全節点] 界面流量固定のうえ全節点を再解", true},
+        {"全節点ソルバ Ceres/仮物理未達", true},
         {"restored mass_maxAbs=", false},
         {"通常ソルバーを再実行します", false},
     };

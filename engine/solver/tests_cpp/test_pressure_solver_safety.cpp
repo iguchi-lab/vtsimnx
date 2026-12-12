@@ -161,11 +161,11 @@ void testNonFiniteBalanceRejected() {
     expectTrue(!ventilation::acceptMassBalance(allNan, 1.0), "all-node NaN rejects");
 }
 
-void testFallbackStageBGate() {
-    expectTrue(ventilation::canProceedToFallbackStageB(true, false), "ok proceeds");
-    expectTrue(!ventilation::canProceedToFallbackStageB(false, false), "Stage A fail blocks");
-    expectTrue(!ventilation::canProceedToFallbackStageB(true, true), "freeze skip blocks");
-    expectTrue(!ventilation::canProceedToFallbackStageB(false, true), "both fail blocks");
+void testFallbackFullNodeGate() {
+    expectTrue(ventilation::canProceedToFullNodeSolve(true, false), "ok proceeds");
+    expectTrue(!ventilation::canProceedToFullNodeSolve(false, false), "aggregate fail blocks");
+    expectTrue(!ventilation::canProceedToFullNodeSolve(true, true), "freeze skip blocks");
+    expectTrue(!ventilation::canProceedToFullNodeSolve(false, true), "both fail blocks");
 }
 
 void testInterfaceFlowConsistencyAcceptance() {
@@ -280,7 +280,7 @@ int main() {
     testFixedPressureBoundaryExcludedFromAcceptance();
     testMissingCalcPBalanceRejected();
     testNonFiniteBalanceRejected();
-    testFallbackStageBGate();
+    testFallbackFullNodeGate();
     testInterfaceFlowConsistencyAcceptance();
     testFallbackAcceptanceRequiresRestoredMassAndInterface();
     testConductanceSeparationGate();

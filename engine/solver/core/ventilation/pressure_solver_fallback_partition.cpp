@@ -1,4 +1,5 @@
 #include "core/ventilation/pressure_solver_impl.h"
+#include "core/ventilation/pressure_fallback_solver.h"
 #include "core/ventilation/pressure_balance.h"
 #include "core/ventilation/flow_jacobian.h"
 #include "core/ventilation/pressure_solver_internal.h"
@@ -10,10 +11,10 @@
 #include <cmath>
 #include <vector>
 
-PressureSolver::Impl::SupernodePartition PressureSolver::Impl::detectSupernodePartition(
+PressureFallbackSolver::SupernodePartition PressureFallbackSolver::detectSupernodePartition(
         const SimulationConstants& constants,
         const PressureMap& currentPressures) {
-    Graph& g = network_.getGraph();
+    Graph& g = owner_.network_.getGraph();
     SupernodePartition partition;
 
     const size_t vCount = static_cast<size_t>(boost::num_vertices(g));
@@ -47,8 +48,8 @@ PressureSolver::Impl::SupernodePartition PressureSolver::Impl::detectSupernodePa
         // 現状の圧力差（静水圧補正込み）を推定
         double p_s = currentPressures.count(sn.key) ? currentPressures.at(sn.key) : sn.current_p;
         double p_t = currentPressures.count(tn.key) ? currentPressures.at(tn.key) : tn.current_p;
-        double p_s_total = calculateTotalPressure(p_s, sn.current_t, ep.h_from);
-        double p_t_total = calculateTotalPressure(p_t, tn.current_t, ep.h_to);
+        double p_s_total = flowEval_.calculateTotalPressure(p_s, sn.current_t, ep.h_from);
+        double p_t_total = flowEval_.calculateTotalPressure(p_t, tn.current_t, ep.h_to);
         double p_st = p_s_total - p_t_total;
 
         // 共通 Jacobian（dQ/dp）をコンダクタンス近似として使用
@@ -80,7 +81,7 @@ PressureSolver::Impl::SupernodePartition PressureSolver::Impl::detectSupernodePa
         double logMax = *std::max_element(logG.begin(), logG.end());
         // 候補が1本、または log 空間で明確な幅が無い場合はスーパーノード化しない
         if (logG.size() < 2 || (logMax - logMin) < 1.0) {
-            writeLog(logFile_, "\t\tコンダクタンス幅不足のためスーパーノード化をスキップ"
+            writeLog(owner_.logFile_, "\t\tコンダクタンス幅不足のためスーパーノード化をスキップ"
                                  " (n=" + std::to_string(logG.size()) +
                                  ", logSpan=" + std::to_string(logMax - logMin) + ")");
             return partition;
@@ -116,7 +117,7 @@ PressureSolver::Impl::SupernodePartition PressureSolver::Impl::detectSupernodePa
             cHigh = sumH / static_cast<double>(cntH);
         }
         if (!clusteringOk) {
-            writeLog(logFile_, "\t\t空クラスタ発生のためスーパーノード化をスキップ");
+            writeLog(owner_.logFile_, "\t\t空クラスタ発生のためスーパーノード化をスキップ");
             return partition;
         }
         if (cLow > cHigh) std::swap(cLow, cHigh);
@@ -126,19 +127,19 @@ PressureSolver::Impl::SupernodePartition PressureSolver::Impl::detectSupernodePa
             if (a == 0) cntLFinal++; else cntHFinal++;
         }
         if (cntLFinal == 0 || cntHFinal == 0) {
-            writeLog(logFile_, "\t\t最終割当が片側クラスタのためスーパーノード化をスキップ");
+            writeLog(owner_.logFile_, "\t\t最終割当が片側クラスタのためスーパーノード化をスキップ");
             return partition;
         }
         if (constants.logFallbackDetails && constants.logVerbosity >= 2) {
-            writeLog(logFile_, "\t\tクラスタ分離(logG): cLow=" + std::to_string(cLow) +
+            writeLog(owner_.logFile_, "\t\tクラスタ分離(logG): cLow=" + std::to_string(cLow) +
                                  ", cHigh=" + std::to_string(cHigh));
-            writeLog(logFile_, "\t\tクラスタサイズ: low=" + std::to_string(cntLFinal) +
+            writeLog(owner_.logFile_, "\t\tクラスタサイズ: low=" + std::to_string(cntLFinal) +
                                  ", high=" + std::to_string(cntHFinal));
-            writeLog(logFile_, "\t\t選抜閾値(logG中点): " + std::to_string(cMid));
+            writeLog(owner_.logFile_, "\t\t選抜閾値(logG中点): " + std::to_string(cMid));
         }
 
         if (!ventilation::hasClearConductanceSeparation(cLow, cHigh)) {
-            writeLog(logFile_, "\t\t明確な強弱分離なしのためスーパーノード化をスキップ"
+            writeLog(owner_.logFile_, "\t\t明確な強弱分離なしのためスーパーノード化をスキップ"
                                  " (logSep=" + std::to_string(cHigh - cLow) +
                                  ", ratio=" + std::to_string(std::pow(10.0, cHigh - cLow)) + ")");
             return partition;
@@ -163,7 +164,7 @@ PressureSolver::Impl::SupernodePartition PressureSolver::Impl::detectSupernodePa
             std::sort(sortedN.begin(), sortedN.end());
             size_t k = std::max<size_t>(1, sortedN.size() / 10);
             double thrP = sortedN[sortedN.size() - k];
-            writeLog(logFile_, "\t\t選抜ゼロのためlogGパーセンタイル閾値に切替: p90=" + std::to_string(thrP));
+            writeLog(owner_.logFile_, "\t\t選抜ゼロのためlogGパーセンタイル閾値に切替: p90=" + std::to_string(thrP));
             adj.assign(partition.vertices.size(), {});
             selected.assign(candidateEdges.size(), 0);
             partition.highEdgeCount = 0;
@@ -205,9 +206,9 @@ PressureSolver::Impl::SupernodePartition PressureSolver::Impl::detectSupernodePa
 
         int superCount = *std::max_element(partition.groupOfVertex.begin(), partition.groupOfVertex.end()) + 1;
         if (constants.logFallbackDetails && constants.logVerbosity >= 2) {
-            writeLog(logFile_, "\t\tスーパーノード数: " + std::to_string(superCount));
-            writeLog(logFile_, "\t\t高コンダクタンスエッジ本数: " + std::to_string(partition.highEdgeCount));
-            writeLog(logFile_, "\t\tスーパーノード化対象ノード数: " + std::to_string(partition.condensedNodeCount));
+            writeLog(owner_.logFile_, "\t\tスーパーノード数: " + std::to_string(superCount));
+            writeLog(owner_.logFile_, "\t\t高コンダクタンスエッジ本数: " + std::to_string(partition.highEdgeCount));
+            writeLog(owner_.logFile_, "\t\tスーパーノード化対象ノード数: " + std::to_string(partition.condensedNodeCount));
         }
 
         if (superCount > 0 && constants.logFallbackDetails && constants.logVerbosity >= 2) {
@@ -222,11 +223,11 @@ PressureSolver::Impl::SupernodePartition PressureSolver::Impl::detectSupernodePa
                     line += groups[gidv][k];
                     if (k + 1 < groups[gidv].size()) line += ", ";
                 }
-                writeLog(logFile_, line);
+                writeLog(owner_.logFile_, line);
             }
         }
     } else {
-        writeLog(logFile_, "\t\tスーパーノード候補エッジがありません");
+        writeLog(owner_.logFile_, "\t\tスーパーノード候補エッジがありません");
     }
 
     return partition;

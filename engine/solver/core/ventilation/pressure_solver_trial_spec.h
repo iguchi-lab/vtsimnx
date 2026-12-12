@@ -12,7 +12,7 @@
 
 namespace ventilation {
 
-// Primary / Stage A / Stage B で共有する Ceres trial 設定。
+// 通常試行 / 集約ソルバ / 全節点再解で共有する Ceres trial 設定。
 struct SolverTrialSpec {
     const char* startLog = "";
     const char* successLog = "";
@@ -135,26 +135,26 @@ inline const std::vector<SolverTrialSpec>& primaryTrustRegionTrials() {
     return trials;
 }
 
-inline const std::vector<SolverTrialSpec>& stageATrustRegionTrials() {
+inline const std::vector<SolverTrialSpec>& aggregateTrustRegionTrials() {
     static const std::vector<SolverTrialSpec> trials = {
-        {"[A-①] 標準設定でソルバーを実行します", "", configureStandardLmQr},
-        {"[A] 勾配停止を精密化して再実行します", "", configureGradientRefinement, true},
-        {"[A-②] 堅牢設定でソルバーを再実行します", "", configureRobustDoglegQr},
-        {"[A-③] DENSE_SCHUR設定でソルバーを再実行します", "", configureDoglegDenseSchur},
-        {"[A-④] SPARSE_NORMAL_CHOLESKY設定でソルバーを再実行します", "",
+        {"[集約-①] 標準設定でソルバーを実行します", "", configureStandardLmQr},
+        {"[集約] 勾配停止を精密化して再実行します", "", configureGradientRefinement, true},
+        {"[集約-②] 堅牢設定でソルバーを再実行します", "", configureRobustDoglegQr},
+        {"[集約-③] DENSE_SCHUR設定でソルバーを再実行します", "", configureDoglegDenseSchur},
+        {"[集約-④] SPARSE_NORMAL_CHOLESKY設定でソルバーを再実行します", "",
          configureDoglegSparseCholesky},
     };
     return trials;
 }
 
-inline const std::vector<SolverTrialSpec>& stageBTrustRegionTrials() {
+inline const std::vector<SolverTrialSpec>& fullNodeTrustRegionTrials() {
     static const std::vector<SolverTrialSpec> trials = {
-        {"[B-①] 標準設定でソルバーを実行します", "[B-①] 収束 | residual=", configureStandardLmQr},
-        {"[B] 勾配停止を精密化して再実行します", "", configureGradientRefinement, true},
-        {"[B-②] 堅牢設定でソルバーを再実行します", "[B-②] 収束 | residual=", configureRobustDoglegQr},
-        {"[B-③] DENSE_SCHUR設定でソルバーを再実行します", "[B-③] 収束 | residual=",
+        {"[全節点-①] 標準設定でソルバーを実行します", "[全節点-①] 収束 | residual=", configureStandardLmQr},
+        {"[全節点] 勾配停止を精密化して再実行します", "", configureGradientRefinement, true},
+        {"[全節点-②] 堅牢設定でソルバーを再実行します", "[全節点-②] 収束 | residual=", configureRobustDoglegQr},
+        {"[全節点-③] DENSE_SCHUR設定でソルバーを再実行します", "[全節点-③] 収束 | residual=",
          configureDoglegDenseSchur},
-        {"[B-④] SPARSE_NORMAL_CHOLESKY設定でソルバーを再実行します", "[B-④] 収束 | residual=",
+        {"[全節点-④] SPARSE_NORMAL_CHOLESKY設定でソルバーを再実行します", "[全節点-④] 収束 | residual=",
          configureDoglegSparseCholesky},
     };
     return trials;

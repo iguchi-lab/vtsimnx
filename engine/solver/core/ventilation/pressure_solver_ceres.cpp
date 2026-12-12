@@ -1,7 +1,5 @@
-#include "core/ventilation/pressure_solver_impl.h"
-#include "core/ventilation/pressure_constraints.h"
+#include "core/ventilation/pressure_ceres_trials.h"
 #include "core/ventilation/pressure_solver_trial_spec.h"
-#include "core/ventilation/pressure_solver_internal.h"
 #include "network/ventilation_network.h"
 #include "utils/utils.h"
 
@@ -39,7 +37,10 @@ std::string formatSeconds(double seconds) {
 
 } // namespace
 
-void PressureSolver::Impl::logCeresTiming(const std::string& label,
+PressureCeresTrials::PressureCeresTrials(VentilationNetwork& network, std::ostream& logFile)
+    : logFile_(logFile), flowEval_(network, logFile) {}
+
+void PressureCeresTrials::logCeresTiming(const std::string& label,
                                     const ceres::Solver::Summary& summary,
                                     std::function<void(const std::string&)> logger) {
     std::string sanitized = sanitizeLogLabel(label);
@@ -61,7 +62,7 @@ void PressureSolver::Impl::logCeresTiming(const std::string& label,
 // Ceresソルバー実行ユーティリティ
 // =============================================================================
 
-PressureSolver::Impl::TrialResult PressureSolver::Impl::runSolverTrial(
+PressureCeresTrials::TrialResult PressureCeresTrials::runSolverTrial(
     const std::string& startLog,
     const std::string& successLog,
     ceres::Problem& problem,
@@ -153,7 +154,7 @@ PressureSolver::Impl::TrialResult PressureSolver::Impl::runSolverTrial(
     return result;
 }
 
-PressureSolver::Impl::TrialResult PressureSolver::Impl::runTwoStageRelaxation(
+PressureCeresTrials::TrialResult PressureCeresTrials::runTwoStageRelaxation(
     const SimulationConstants& constants,
     ceres::Problem& problem,
     ceres::Solver::Summary& summary,
@@ -200,7 +201,7 @@ PressureSolver::Impl::TrialResult PressureSolver::Impl::runTwoStageRelaxation(
     return result;
 }
 
-PressureSolver::Impl::TrialResult PressureSolver::Impl::runUltraPreciseTrial(
+PressureCeresTrials::TrialResult PressureCeresTrials::runUltraPreciseTrial(
     const SimulationConstants& constants,
     ceres::Problem& problem,
     ceres::Solver::Summary& summary,
@@ -248,7 +249,7 @@ PressureSolver::Impl::TrialResult PressureSolver::Impl::runUltraPreciseTrial(
 // プライマリソルバー（初回圧力計算）
 // =============================================================================
 
-void PressureSolver::Impl::searchPrimaryPressure(const SimulationConstants& constants,
+void PressureCeresTrials::searchPrimaryPressure(const SimulationConstants& constants,
                                        ceres::Problem& problem,
                                        ceres::Solver::Summary& summary,
                                        SolverSetup& setup,
@@ -258,8 +259,8 @@ void PressureSolver::Impl::searchPrimaryPressure(const SimulationConstants& cons
     // A trial can end the search, but this flag never authorizes its output.
     auto checkSearchStop = [&]() -> bool {
         if (!std::isfinite(summary.final_cost)) return false;
-        PressureMap pressureMap = extractPressures(setup.pressures, setup.nodeNames);
-        auto eval = evaluatePressureSolution(pressureMap, massBalanceMaxAbs);
+        PressureMap pressureMap = flowEval_.extractPressures(setup.pressures, setup.nodeNames);
+        auto eval = flowEval_.evaluatePressureSolution(pressureMap, massBalanceMaxAbs);
         if (eval.flowOk && eval.accepted) {
             stopSearch = true;
             writeDomainLog(logFile_, "圧力", "物理収支合格のため試行を終了します (mass_maxAbs=" +
@@ -397,309 +398,6 @@ void PressureSolver::Impl::searchPrimaryPressure(const SimulationConstants& cons
         oss << "最終 Ceres cost=" << summary.final_cost
             << " | mass_tol(物理)=" << massBalanceMaxAbs
             << " | 次へ: フォールバック";
-        writeDomainLog(logFile_, "圧力", oss.str());
+            writeDomainLog(logFile_, "圧力", oss.str());
     }
 }
-
-// =============================================================================
-// Stage A: スーパーノード代表圧フェーズ
-// =============================================================================
-
-PressureSolver::Impl::StageAMapping PressureSolver::Impl::buildStageAMapping(
-    const Graph& graph,
-    const std::vector<Vertex>& vertices,
-    const std::vector<int>& groupOfVertex) {
-    StageAMapping mapping;
-    for (size_t i = 0; i < vertices.size(); ++i) {
-        Vertex v = vertices[i];
-        const auto& node = graph[v];
-        if (!node.calc_p) {
-            continue;
-        }
-        int gid = groupOfVertex[i];
-        if (gid >= 0) {
-            if (!mapping.groupToParamIndex.count(gid)) {
-                size_t idx = mapping.groupToParamIndex.size();
-                mapping.groupToParamIndex[gid] = idx;
-            }
-            mapping.vertexToParamIndex[v] = mapping.groupToParamIndex[gid];
-        } else {
-            size_t idx = mapping.groupToParamIndex.size() + 1000000 + i;
-            mapping.vertexToParamIndex[v] = idx;
-        }
-        mapping.nodeNames.push_back(node.key);
-    }
-
-    std::map<size_t, size_t> remap;
-    size_t next = mapping.groupToParamIndex.size();
-    for (auto& kv : mapping.vertexToParamIndex) {
-        size_t oldIdx = kv.second;
-        if (oldIdx >= 1000000) {
-            auto it = remap.find(oldIdx);
-            if (it == remap.end()) {
-                size_t newIdx = next++;
-                remap[oldIdx] = newIdx;
-                kv.second = newIdx;
-            } else {
-                kv.second = it->second;
-            }
-        }
-    }
-    mapping.parameterCount = next;
-    // Vertex -> param index (vecS前提)
-    mapping.vertexToParamIndexVec.assign(static_cast<size_t>(boost::num_vertices(graph)), -1);
-    for (const auto& kv : mapping.vertexToParamIndex) {
-        mapping.vertexToParamIndexVec[static_cast<size_t>(kv.first)] = static_cast<int>(kv.second);
-    }
-    return mapping;
-}
-
-std::vector<double> PressureSolver::Impl::initializeStageAPressures(
-    const Graph& graph,
-    const StageAMapping& mapping,
-    const PressureMap& prevPressureMapFB) {
-    std::vector<double> pressures(mapping.parameterCount, 0.0);
-    for (const auto& kv : mapping.vertexToParamIndex) {
-        Vertex v = kv.first;
-        size_t idx = kv.second;
-        const auto& node = graph[v];
-        double p0 = prevPressureMapFB.count(node.key)
-                        ? prevPressureMapFB.at(node.key)
-                        : node.current_p;
-        if (idx < pressures.size()) {
-            pressures[idx] = p0;
-        }
-    }
-    return pressures;
-}
-
-void PressureSolver::Impl::setupStageAProblem(
-    ceres::Problem& problemFB,
-    const StageAMapping& mapping,
-    Graph& graph,
-    const std::vector<Vertex>& vertices,
-    const std::vector<int>& groupOfVertex,
-    const PressureMap& prevPressureMapFB,
-    std::vector<double>& pressuresFB,
-    int superCountA,
-    const std::vector<std::vector<Edge>>& incidentEdgesByVertex) {
-    const auto* density = network_.densityCache();
-
-    auto addNodeResidual = [&](Vertex nodeVertex) {
-        PressureConstraints::addFlowBalanceConstraint(problemFB, nodeVertex, graph,
-            mapping.vertexToParamIndexVec, incidentEdgesByVertex, density, pressuresFB);
-    };
-
-    if (superCountA > 0) {
-        std::vector<std::vector<Vertex>> groupVertices(superCountA);
-        std::vector<Vertex> nonGroupVertices;
-        for (size_t i = 0; i < vertices.size(); ++i) {
-            const auto& node = graph[vertices[i]];
-            if (!node.calc_p) continue;
-            int gid = groupOfVertex[i];
-            if (gid >= 0) {
-                groupVertices[gid].push_back(vertices[i]);
-            } else {
-                nonGroupVertices.push_back(vertices[i]);
-            }
-        }
-
-        for (const auto& gv : groupVertices) {
-            if (gv.empty()) continue;
-            PressureConstraints::addGroupFlowBalanceConstraint(problemFB, gv, graph,
-                mapping.vertexToParamIndexVec, incidentEdgesByVertex, density, pressuresFB);
-        }
-
-        for (auto v : nonGroupVertices) {
-            const auto& node = graph[v];
-            if (!node.calc_p) continue;
-            addNodeResidual(v);
-        }
-
-        // 前回平均圧への弱い正則化（ゲージ固定とは別。流量収支を支配しない重み）。
-        std::vector<double> groupMean(superCountA, 0.0);
-        std::vector<int> groupCount(superCountA, 0);
-        for (int gid = 0; gid < superCountA; ++gid) {
-            for (auto v : groupVertices[gid]) {
-                const auto& node = graph[v];
-                auto it = prevPressureMapFB.find(node.key);
-                if (it != prevPressureMapFB.end()) {
-                    groupMean[gid] += it->second;
-                    groupCount[gid]++;
-                }
-            }
-        }
-        for (const auto& kv : mapping.groupToParamIndex) {
-            int gid = kv.first;
-            size_t idx = kv.second;
-            if (!(gid >= 0 && gid < superCountA && groupCount[gid] > 0)) {
-                continue;
-            }
-            const double target = groupMean[gid] / static_cast<double>(groupCount[gid]);
-            problemFB.AddResidualBlock(
-                PressureConstraints::createSoftAnchorConstraint(0, target, /*weight=*/1e-9, 1),
-                nullptr,
-                &pressuresFB[idx]);
-        }
-    } else {
-        const auto& keyToVertex = network_.getKeyToVertex();
-        for (const auto& nodeName : mapping.nodeNames) {
-            auto it = keyToVertex.find(nodeName);
-            if (it == keyToVertex.end()) {
-                continue;
-            }
-            addNodeResidual(it->second);
-        }
-    }
-
-    // 固定圧境界のない連結成分ごとにゲージを1つだけ固定（全グループへの強固定はしない）。
-    addPressureGaugeAnchors(graph,
-                            mapping.vertexToParamIndexVec,
-                            pressuresFB,
-                            &incidentEdgesByVertex,
-                            problemFB,
-                            /*anchorWeight=*/1.0);
-}
-
-// =============================================================================
-// Stage B: フルノード再解フェーズ
-// =============================================================================
-
-PressureSolver::Impl::StageBSetup PressureSolver::Impl::buildStageBSetup(
-    const Graph& graph,
-    const PressureMap& stageAPressureMap) {
-    StageBSetup setup;
-    size_t nextIndex = 0;
-    auto vr = boost::vertices(graph);
-    for (auto v : boost::make_iterator_range(vr)) {
-        const auto& node = graph[v];
-        if (!node.calc_p) {
-            continue;
-        }
-        setup.vertexToParamIndex[v] = nextIndex++;
-        setup.nodeNames.push_back(node.key);
-    }
-    setup.pressures.resize(nextIndex, 0.0);
-    for (const auto& kv : setup.vertexToParamIndex) {
-        Vertex v = kv.first;
-        size_t idx = kv.second;
-        const auto& node = graph[v];
-        double p0 = stageAPressureMap.count(node.key)
-                        ? stageAPressureMap.at(node.key)
-                        : node.current_p;
-        setup.pressures[idx] = p0;
-    }
-    setup.vertexToParamIndexVec.assign(static_cast<size_t>(boost::num_vertices(graph)), -1);
-    for (const auto& kv : setup.vertexToParamIndex) {
-        setup.vertexToParamIndexVec[static_cast<size_t>(kv.first)] = static_cast<int>(kv.second);
-    }
-    return setup;
-}
-
-bool PressureSolver::Impl::runStageBTrials(const SimulationConstants& constants,
-                                     ceres::Problem& problemFB2,
-                                     ceres::Solver::Summary& fbSummary2,
-                                     StageBSetup& setup,
-                                     double massBalanceMaxAbs,
-                                     const std::function<void(int, const std::string&)>& fallbackLog) {
-    bool physicalAccepted = false;
-    auto log2 = [&](const std::string& msg) { fallbackLog(2, msg); };
-
-    auto checkPhysical = [&]() -> bool {
-        if (!std::isfinite(fbSummary2.final_cost)) return false;
-        PressureMap pressureMap = extractPressures(setup.pressures, setup.nodeNames);
-        auto eval = evaluatePressureSolution(pressureMap, massBalanceMaxAbs);
-        if (eval.flowOk && eval.accepted) {
-            physicalAccepted = true;
-            std::ostringstream os;
-            os << std::scientific << std::setprecision(6) << eval.solvedNodeMetrics.maxAbs;
-            fallbackLog(2, "[B] 仮ネットワーク物理収支合格 | mass_maxAbs=" + os.str());
-            return true;
-        }
-        return false;
-    };
-
-    auto tryTrial = [&](const std::string& startMsg,
-                        const std::string& successPrefix,
-                        const std::function<void(ceres::Solver::Options&)>& configure,
-                        bool normalizeFlowResiduals = false) {
-        if (physicalAccepted) return;
-        TrialResult r = runSolverTrial(startMsg,
-                                       /*successLog=*/"",
-                                       problemFB2,
-                                       fbSummary2,
-                                       constants.ventilationTolerance,
-                                       configure,
-                                       log2, normalizeFlowResiduals);
-        // Ceres CONVERGENCE は診断。物理合格で打ち切る。
-        if (r.converged) {
-            std::ostringstream os;
-            os << std::scientific << std::setprecision(6) << fbSummary2.final_cost;
-            fallbackLog(2, successPrefix + os.str() + " | tol=" + std::to_string(r.usedTolerance));
-        }
-        (void)checkPhysical();
-    };
-
-    for (const auto& t : ventilation::stageBTrustRegionTrials()) {
-        if (physicalAccepted) break;
-        tryTrial(
-            t.startLog,
-            t.successLog,
-            [&](ceres::Solver::Options& o) { t.configure(o, constants); }, t.normalizeFlowResiduals);
-    }
-
-    if (!physicalAccepted) {
-        fallbackLog(2, "[B-⑤] 段階的緩和法でソルバーを再実行します");
-        TrialResult r = runTwoStageRelaxation(
-            constants,
-            problemFB2,
-            fbSummary2,
-            "[B-⑤] 段階1",
-            "[B-⑤] 段階2",
-            [&](const ceres::Solver::Summary& s1) {
-                std::ostringstream os;
-                os << std::scientific << std::setprecision(6) << s1.final_cost;
-                fallbackLog(3, "[B-⑤] 段階1完了 | residual=" + os.str());
-            },
-            log2);
-        (void)r;
-        if (checkPhysical()) {
-            std::ostringstream os;
-            os << std::scientific << std::setprecision(6) << fbSummary2.final_cost;
-            fallbackLog(2, "[B-⑤] 物理合格 | residual=" + os.str() + " | tol=" +
-                               std::to_string(r.usedTolerance));
-        }
-    }
-
-    tryTrial("[B-⑥] Line Search方式でソルバーを再実行します",
-             "[B-⑥] Ceres CONVERGENCE | residual=",
-             [&](ceres::Solver::Options& o) {
-                 ventilation::configureLineSearchLbfgs(o, constants);
-             });
-
-    if (!physicalAccepted) {
-        fallbackLog(2, "[B-⑦] 超精密設定で最終試行します");
-        const double refCost = fbSummary2.final_cost;
-        TrialResult r = runUltraPreciseTrial(
-            constants,
-            problemFB2,
-            fbSummary2,
-            "[B-⑦] 超精密設定",
-            refCost,
-            [&](double usedTol) {
-                fallbackLog(3, "[B-⑦] 調整済み許容誤差=" + std::to_string(usedTol));
-            },
-            log2);
-        (void)r;
-        if (checkPhysical()) {
-            std::ostringstream os;
-            os << std::scientific << std::setprecision(6) << fbSummary2.final_cost;
-            fallbackLog(2, "[B-⑦] 物理合格 | residual=" + os.str() + " | tol=" +
-                               std::to_string(r.usedTolerance));
-        }
-    }
-
-    // ok: 仮ネットワーク上で質量収支合格（復元後の iface は decision 側）
-    return physicalAccepted;
-}
-

@@ -94,9 +94,9 @@ inline bool acceptMassBalance(const BalanceMetrics& metrics, double massBalanceM
         && metrics.maxAbs <= massBalanceMaxAbs;
 }
 
-// Stage A / interface freeze が成功したときだけ Stage B へ進む。
-inline bool canProceedToFallbackStageB(bool stageAOk, bool interfaceFreezeSkipped) {
-    return stageAOk && !interfaceFreezeSkipped;
+// 集約ソルバと界面流量固定が成功したときだけ全節点再解へ進む。
+inline bool canProceedToFullNodeSolve(bool aggregateOk, bool interfaceFreezeSkipped) {
+    return aggregateOk && !interfaceFreezeSkipped;
 }
 
 // log10 コンダクタンスの2クラスタ中心が、明確な強弱分離を持つか。

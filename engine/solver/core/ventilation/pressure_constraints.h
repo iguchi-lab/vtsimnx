@@ -78,4 +78,14 @@ void addMixedFlowBalanceConstraint(
 void addOpeningPressureConstraint(ceres::Problem& problem, const Graph& graph, Edge edge,
                                   double* sourcePressure, double* targetPressure, double& flow);
 
+// 圧力依存有効枝の連結成分ごとに、固定圧境界が無ければ soft anchor を1つ追加する。
+void addPressureGaugeAnchors(
+    ceres::Problem& problem,
+    const Graph& graph,
+    const std::vector<int>& vertexToParameterIndexVec,
+    const std::vector<double>& pressures,
+    const std::vector<std::vector<Edge>>* incidentEdgesByVertex,
+    std::ostream& logFile,
+    double anchorWeight = 1.0);
+
 } // namespace PressureConstraints
