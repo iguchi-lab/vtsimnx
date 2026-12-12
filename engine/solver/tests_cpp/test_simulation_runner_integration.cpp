@@ -178,10 +178,18 @@ void testHeatingRestartRetry(SimulationConstants constants) {
     thermal.getNode("ROOM").current_t = 19.8;
     thermal.getNode("ROOM").current_x = 0.005;
     ventilation.getNode("ROOM").current_p = 2.0;
-    thermal.getNode("AC").model = "DUCT_CENTRAL";
-    thermal.getNode("AC").in_node = "ROOM";
-    thermal.getNode("AC").outside_node = "ROOM";
-    thermal.getNode("AC").on = false;
+    auto& ductUnit = thermal.getNode("AC");
+    ductUnit.model = "DUCT_CENTRAL";
+    ductUnit.in_node = ductUnit.outside_node = "ROOM";
+    ductUnit.on = false;
+    for (const auto* mode : {"heating", "cooling"}) {
+        ductUnit.ac_spec["Q"][mode] = {{"min", 2.7}, {"mid", 3.8}, {"rtd", 7.7}};
+        ductUnit.ac_spec["P"][mode] = {{"rtd", 2.1}};
+        ductUnit.ac_spec["P_fan"][mode] = {{"mid", 0.19}, {"rtd", 0.24}};
+        ductUnit.ac_spec["V_inner"][mode] = {{"mid", 0.35}, {"dsgn", 0.36}, {"rtd", 0.46}};
+    }
+    ductUnit.initializeAirconSpec();
+    aircon.initializeModels(thermal, logs, 0);
     constants.airconRestartBandExplicit = true;
     simulation::test_hooks::ScopedAirconIterationOverride coldHook(coldOutletTrial);
     coldOutletModes.clear();
