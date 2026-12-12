@@ -33,6 +33,7 @@ set(NETWORK_SOURCES
 
 set(VENTILATION_PRESSURE_SOURCES
     core/ventilation/pressure_solver.cpp
+    core/ventilation/pressure_solver_orchestrate.cpp
     core/ventilation/pressure_solver_ceres.cpp
     core/ventilation/pressure_solver_fallback.cpp
     core/ventilation/pressure_solver_fallback_partition.cpp

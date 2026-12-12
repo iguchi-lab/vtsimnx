@@ -9,9 +9,7 @@
 #include "../archenv/include/archenv.h"
 #include <cmath>
 #include <algorithm>
-#include <functional>
 #include <set>
-#include <unordered_map>
 #include <unordered_set>
 #include <sstream>
 #include <iomanip>
@@ -156,149 +154,14 @@ void PressureSolver::Impl::addPressureGaugeAnchors(
         const std::vector<std::vector<Edge>>* incidentEdgesByVertex,
         ceres::Problem& problem,
         double anchorWeight) {
-    const size_t vCount = static_cast<size_t>(boost::num_vertices(graph));
-    if (vCount == 0 || pressures.empty()) {
-        return;
-    }
-
-    auto isPressureCouplingEdge = [](const EdgeProperties& ep) {
-        if (!ep.current_enabled || FlowCalculation::isFixedVolumeFlowEdge(ep)) {
-            return false;
-        }
-        return ep.type == "simple_opening" || ep.type == "gap" ||
-               ep.type == "fan" || ep.type == "pressure_loss";
-    };
-
-    std::vector<int> parent(static_cast<int>(vCount));
-    for (int i = 0; i < static_cast<int>(vCount); ++i) {
-        parent[static_cast<size_t>(i)] = i;
-    }
-    std::function<int(int)> find = [&](int x) {
-        if (parent[static_cast<size_t>(x)] != x) {
-            parent[static_cast<size_t>(x)] = find(parent[static_cast<size_t>(x)]);
-        }
-        return parent[static_cast<size_t>(x)];
-    };
-    auto unite = [&](int a, int b) {
-        a = find(a);
-        b = find(b);
-        if (a != b) {
-            parent[static_cast<size_t>(b)] = a;
-        }
-    };
-
-    for (auto e : boost::make_iterator_range(boost::edges(graph))) {
-        if (!isPressureCouplingEdge(graph[e])) {
-            continue;
-        }
-        unite(static_cast<int>(boost::source(e, graph)), static_cast<int>(boost::target(e, graph)));
-    }
-
-    struct CompInfo {
-        bool hasFixedPressure = false;
-        bool hasUnknown = false;
-        int anchorParam = -1;
-        double anchorTarget = 0.0;
-        std::string anchorKey;
-        bool hasPressureCoupling = false;
-        double fixedFlowBalanceAbsMax = 0.0;
-    };
-    std::unordered_map<int, CompInfo> comps;
-
-    for (auto e : boost::make_iterator_range(boost::edges(graph))) {
-        if (!isPressureCouplingEdge(graph[e])) {
-            continue;
-        }
-        comps[find(static_cast<int>(boost::source(e, graph)))].hasPressureCoupling = true;
-    }
-
-    for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
-        const int root = find(static_cast<int>(v));
-        auto& info = comps[root];
-        const auto& node = graph[v];
-        if (!node.calc_p) {
-            info.hasFixedPressure = true;
-            continue;
-        }
-        const int param = (static_cast<size_t>(v) < vertexToParameterIndexVec.size())
-                              ? vertexToParameterIndexVec[static_cast<size_t>(v)]
-                              : -1;
-        if (param < 0) {
-            continue;
-        }
-        info.hasUnknown = true;
-        if (info.anchorParam < 0) {
-            info.anchorParam = param;
-            info.anchorTarget = (static_cast<size_t>(param) < pressures.size() &&
-                                 std::isfinite(pressures[static_cast<size_t>(param)]))
-                                    ? pressures[static_cast<size_t>(param)]
-                                    : (std::isfinite(node.current_p) ? node.current_p : 0.0);
-            info.anchorKey = node.key;
-        }
-    }
-
-    if (incidentEdgesByVertex != nullptr) {
-        for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
-            const auto& node = graph[v];
-            if (!node.calc_p) {
-                continue;
-            }
-            const int root = find(static_cast<int>(v));
-            auto it = comps.find(root);
-            if (it == comps.end() || it->second.hasPressureCoupling) {
-                continue;
-            }
-            double bal = 0.0;
-            if (static_cast<size_t>(v) < incidentEdgesByVertex->size()) {
-                for (Edge e : (*incidentEdgesByVertex)[static_cast<size_t>(v)]) {
-                    const auto& ep = graph[e];
-                    if (!ep.current_enabled || !FlowCalculation::isFixedVolumeFlowEdge(ep)) {
-                        continue;
-                    }
-                    const Vertex sv = boost::source(e, graph);
-                    const double q = ep.current_vol;
-                    bal += (sv == v) ? -q : q;
-                }
-            }
-            it->second.fixedFlowBalanceAbsMax =
-                std::max(it->second.fixedFlowBalanceAbsMax, std::abs(bal));
-        }
-    }
-
-    int anchorsAdded = 0;
-    for (const auto& kv : comps) {
-        const CompInfo& info = kv.second;
-        if (!info.hasUnknown) {
-            continue;
-        }
-        if (!info.hasPressureCoupling) {
-            if (info.fixedFlowBalanceAbsMax > 1e-12) {
-                writeDomainLog(logFile_, "圧力",
-                         "[WARN] 固定流量のみの成分で体積流量収支が不整合 | maxAbs=" +
-                             std::to_string(info.fixedFlowBalanceAbsMax));
-            }
-            continue;
-        }
-        if (info.hasFixedPressure || info.anchorParam < 0) {
-            continue;
-        }
-        problem.AddResidualBlock(
-            PressureConstraints::createSoftAnchorConstraint(
-                0,
-                info.anchorTarget,
-                anchorWeight,
-                1),
-            nullptr,
-            const_cast<double*>(&pressures[static_cast<size_t>(info.anchorParam)]));
-        ++anchorsAdded;
-        writeDomainLog(logFile_, "圧力",
-                 "[INFO] 圧力ゲージ固定: 成分に固定圧境界がないため soft anchor を追加 | node=" +
-                     info.anchorKey + " | target_p=" + std::to_string(info.anchorTarget));
-    }
-    if (anchorsAdded > 0) {
-        writeDomainLog(logFile_, "圧力",
-                 "[INFO] 圧力ゲージ固定: soft anchor 数=" + std::to_string(anchorsAdded));
-    }
+    PressureConstraints::addPressureGaugeAnchors(
+        problem,
+        graph,
+        vertexToParameterIndexVec,
+        pressures,
+        incidentEdgesByVertex,
+        logFile_,
+        anchorWeight);
 }
 
 PressureMap PressureSolver::Impl::extractPressures(const std::vector<double>& pressures,
@@ -426,26 +289,6 @@ ventilation::PressureSolutionEvaluation PressureSolver::Impl::evaluatePressureSo
     eval.accepted = ventilation::acceptMassBalance(eval.solvedNodeMetrics, massBalanceMaxAbs);
     return eval;
 }
-
-namespace {
-
-// Only the evaluation of the pressure map being returned determines acceptance.
-PressureSolveResult makeEvaluatedPressureResult(
-        PressureMap pressures,
-        ventilation::PressureSolutionEvaluation evaluation,
-        const char* method,
-        const ceres::Solver::Summary& searchSummary,
-        bool usedFallback = false) {
-    const bool accepted = evaluation.accepted;
-    return makePressureSolveResult(
-        std::move(pressures), std::move(evaluation.flows),
-        std::move(evaluation.allNodeBalances), accepted, evaluation.solvedNodeMetrics,
-        accepted ? method : "",
-        accepted ? static_cast<int>(searchSummary.num_successful_steps) : 0,
-        accepted && usedFallback, std::move(evaluation.branchFlows));
-}
-
-} // namespace
 
 std::optional<PressureSolveResult> PressureSolver::Impl::tryMixedOpeningPressure(
         const SimulationConstants& constants, const SolverSetup& setup,
@@ -622,83 +465,4 @@ bool PressureSolver::Impl::ensurePrimaryProblemCached() {
     addFlowBalanceConstraints(*primarySetup_, *primaryProblem_);
     primaryProblemReady_ = true;
     return true;
-}
-
-PressureSolver::Impl::SolverResult PressureSolver::Impl::solvePressures(
-    const SimulationConstants& constants, bool refineForCoupling) {
-    const auto tols = ventilation::makePressureSolverTolerances(constants);
-
-    if (!ensurePrimaryProblemCached()) {
-        // calc_p ノードなし = 全圧既知。流量のみ評価して自明解として受理する。
-        writeDomainLog(logFile_, "圧力", "[INFO] 圧力未知ノードがないため固定圧ネットワークとして流量評価します");
-        PressureMap pressureMap;
-        const auto& graph = network_.getGraph();
-        for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
-            pressureMap[graph[v].key] = graph[v].current_p;
-        }
-        auto eval = evaluatePressureSolution(pressureMap, tols.massBalanceMaxAbs, /*keepBranchFlows=*/true);
-        if (!eval.flowOk) {
-            network_.setLastPressureConverged(false);
-            writeDomainLog(logFile_, "圧力", "[WARN] 固定圧ネットワークの風量評価に失敗: " + eval.detail);
-            return makePressureSolveResult(pressureMap, {}, {}, /*accepted=*/false, {}, "fixed_pressure");
-        }
-        network_.setLastPressureConverged(true);
-        writeDomainLog(logFile_, "圧力", "固定圧ネットワーク: 流量評価完了（圧力求解スキップ）");
-        return makePressureSolveResult(
-            pressureMap, eval.flows, eval.allNodeBalances,
-            /*accepted=*/true, eval.solvedNodeMetrics, "fixed_pressure", 0, false,
-            std::move(eval.branchFlows));
-    }
-
-    auto& setup = *primarySetup_;
-    auto& pressures = setup.pressures;
-    auto& nodeNames = setup.nodeNames;
-    ceres::Problem& problem = *primaryProblem_;
-
-    ceres::Solver::Summary summary;
-    searchPrimaryPressure(constants, problem, summary, setup, tols.massBalanceMaxAbs,
-                          refineForCoupling);
-
-    PressureMap pressureMap = extractPressures(pressures, nodeNames);
-    auto eval = evaluatePressureSolution(pressureMap, tols.massBalanceMaxAbs, /*keepBranchFlows=*/true);
-    if (!eval.flowOk) {
-        writeDomainLog(logFile_, "圧力", "[WARN] primary 解の風量評価に失敗。fallback を試行します。");
-        network_.setLastPressureConverged(false);
-    } else {
-        const auto& metrics = eval.solvedNodeMetrics;
-        const bool ceresSaidConverged = summary.termination_type == ceres::CONVERGENCE;
-        std::ostringstream oss;
-        oss << std::scientific << std::setprecision(6);
-        oss << "圧力計算評価 | ceres_term="
-            << (ceresSaidConverged ? "CONVERGENCE" : "OTHER")
-            << " | ceres_cost=" << summary.final_cost
-            << " | mass_maxAbs=" << metrics.maxAbs
-            << " | mass_tol=" << tols.massBalanceMaxAbs
-            << " | solved_nodes=" << metrics.nodeCount
-            << " | physical_accepted=" << (eval.accepted ? 1 : 0)
-            << " | iter=" << summary.iterations.size();
-        writeDomainLog(logFile_, "圧力", oss.str());
-        if (eval.accepted) {
-            network_.setLastPressureConverged(true);
-            std::ostringstream acceptedLog;
-            acceptedLog << std::scientific << std::setprecision(6) << metrics.maxAbs;
-            writeDomainLog(logFile_, "圧力",
-                     "物理収支合格 | mass_maxAbs=" + acceptedLog.str() +
-                         " | tol=" + std::to_string(tols.massBalanceMaxAbs));
-            return makeEvaluatedPressureResult(std::move(pressureMap), std::move(eval),
-                                               "primary", summary);
-        }
-    }
-
-    auto fallbackResult = runFallbackLoop(constants, setup, summary);
-    if (fallbackResult) {
-        return *fallbackResult;
-    }
-    if (auto mixed = tryMixedOpeningPressure(constants, setup, pressureMap, tols.massBalanceMaxAbs)) {
-        return std::move(*mixed);
-    }
-
-    network_.setLastPressureConverged(false);
-    return makeEvaluatedPressureResult(std::move(pressureMap), std::move(eval),
-                                       "primary", summary);
 }

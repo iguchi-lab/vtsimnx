@@ -1,10 +1,17 @@
 #include "core/ventilation/pressure_constraints.h"
 #include "core/ventilation/flow_calculation.h"
 #include "core/ventilation/flow_jacobian.h"
+#include "utils/utils.h"
 
 #include <ceres/ceres.h>
+#include <boost/range/iterator_range.hpp>
 
 #include <algorithm>
+#include <cmath>
+#include <functional>
+#include <sstream>
+#include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -386,6 +393,159 @@ void addOpeningPressureConstraint(ceres::Problem& problem, const Graph& graph, E
     problem.AddResidualBlock(
         new OpeningPressureConstraint(graph, edge, sourcePressure != nullptr, targetPressure != nullptr),
         nullptr, blocks);
+}
+
+void addPressureGaugeAnchors(
+    ceres::Problem& problem,
+    const Graph& graph,
+    const std::vector<int>& vertexToParameterIndexVec,
+    const std::vector<double>& pressures,
+    const std::vector<std::vector<Edge>>* incidentEdgesByVertex,
+    std::ostream& logFile,
+    double anchorWeight) {
+    const size_t vCount = static_cast<size_t>(boost::num_vertices(graph));
+    if (vCount == 0 || pressures.empty()) {
+        return;
+    }
+
+    auto isPressureCouplingEdge = [](const EdgeProperties& ep) {
+        if (!ep.current_enabled || FlowCalculation::isFixedVolumeFlowEdge(ep)) {
+            return false;
+        }
+        return ep.type == "simple_opening" || ep.type == "gap" ||
+               ep.type == "fan" || ep.type == "pressure_loss";
+    };
+
+    std::vector<int> parent(static_cast<int>(vCount));
+    for (int i = 0; i < static_cast<int>(vCount); ++i) {
+        parent[static_cast<size_t>(i)] = i;
+    }
+    std::function<int(int)> find = [&](int x) {
+        if (parent[static_cast<size_t>(x)] != x) {
+            parent[static_cast<size_t>(x)] = find(parent[static_cast<size_t>(x)]);
+        }
+        return parent[static_cast<size_t>(x)];
+    };
+    auto unite = [&](int a, int b) {
+        a = find(a);
+        b = find(b);
+        if (a != b) {
+            parent[static_cast<size_t>(b)] = a;
+        }
+    };
+
+    for (auto e : boost::make_iterator_range(boost::edges(graph))) {
+        if (!isPressureCouplingEdge(graph[e])) {
+            continue;
+        }
+        unite(static_cast<int>(boost::source(e, graph)), static_cast<int>(boost::target(e, graph)));
+    }
+
+    struct CompInfo {
+        bool hasFixedPressure = false;
+        bool hasUnknown = false;
+        int anchorParam = -1;
+        double anchorTarget = 0.0;
+        std::string anchorKey;
+        bool hasPressureCoupling = false;
+        double fixedFlowBalanceAbsMax = 0.0;
+    };
+    std::unordered_map<int, CompInfo> comps;
+
+    for (auto e : boost::make_iterator_range(boost::edges(graph))) {
+        if (!isPressureCouplingEdge(graph[e])) {
+            continue;
+        }
+        comps[find(static_cast<int>(boost::source(e, graph)))].hasPressureCoupling = true;
+    }
+
+    for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
+        const int root = find(static_cast<int>(v));
+        auto& info = comps[root];
+        const auto& node = graph[v];
+        if (!node.calc_p) {
+            info.hasFixedPressure = true;
+            continue;
+        }
+        const int param = (static_cast<size_t>(v) < vertexToParameterIndexVec.size())
+                              ? vertexToParameterIndexVec[static_cast<size_t>(v)]
+                              : -1;
+        if (param < 0) {
+            continue;
+        }
+        info.hasUnknown = true;
+        if (info.anchorParam < 0) {
+            info.anchorParam = param;
+            info.anchorTarget = (static_cast<size_t>(param) < pressures.size() &&
+                                 std::isfinite(pressures[static_cast<size_t>(param)]))
+                                    ? pressures[static_cast<size_t>(param)]
+                                    : (std::isfinite(node.current_p) ? node.current_p : 0.0);
+            info.anchorKey = node.key;
+        }
+    }
+
+    if (incidentEdgesByVertex != nullptr) {
+        for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
+            const auto& node = graph[v];
+            if (!node.calc_p) {
+                continue;
+            }
+            const int root = find(static_cast<int>(v));
+            auto it = comps.find(root);
+            if (it == comps.end() || it->second.hasPressureCoupling) {
+                continue;
+            }
+            double bal = 0.0;
+            if (static_cast<size_t>(v) < incidentEdgesByVertex->size()) {
+                for (Edge e : (*incidentEdgesByVertex)[static_cast<size_t>(v)]) {
+                    const auto& ep = graph[e];
+                    if (!ep.current_enabled || !FlowCalculation::isFixedVolumeFlowEdge(ep)) {
+                        continue;
+                    }
+                    const Vertex sv = boost::source(e, graph);
+                    const double q = ep.current_vol;
+                    bal += (sv == v) ? -q : q;
+                }
+            }
+            it->second.fixedFlowBalanceAbsMax =
+                std::max(it->second.fixedFlowBalanceAbsMax, std::abs(bal));
+        }
+    }
+
+    int anchorsAdded = 0;
+    for (const auto& kv : comps) {
+        const CompInfo& info = kv.second;
+        if (!info.hasUnknown) {
+            continue;
+        }
+        if (!info.hasPressureCoupling) {
+            if (info.fixedFlowBalanceAbsMax > 1e-12) {
+                writeDomainLog(logFile, "圧力",
+                         "[WARN] 固定流量のみの成分で体積流量収支が不整合 | maxAbs=" +
+                             std::to_string(info.fixedFlowBalanceAbsMax));
+            }
+            continue;
+        }
+        if (info.hasFixedPressure || info.anchorParam < 0) {
+            continue;
+        }
+        problem.AddResidualBlock(
+            createSoftAnchorConstraint(
+                0,
+                info.anchorTarget,
+                anchorWeight,
+                1),
+            nullptr,
+            const_cast<double*>(&pressures[static_cast<size_t>(info.anchorParam)]));
+        ++anchorsAdded;
+        writeDomainLog(logFile, "圧力",
+                 "[INFO] 圧力ゲージ固定: 成分に固定圧境界がないため soft anchor を追加 | node=" +
+                     info.anchorKey + " | target_p=" + std::to_string(info.anchorTarget));
+    }
+    if (anchorsAdded > 0) {
+        writeDomainLog(logFile, "圧力",
+                 "[INFO] 圧力ゲージ固定: soft anchor 数=" + std::to_string(anchorsAdded));
+    }
 }
 
 } // namespace PressureConstraints

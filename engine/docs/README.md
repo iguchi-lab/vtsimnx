@@ -12,6 +12,7 @@
 | 2 | [`api_reference.md`](api_reference.md) | HTTP（`/validate`・`/build`・`/runs`） |
 | 3 | [`simulation_overview.md`](simulation_overview.md) | builder → solver の計算順 |
 | 4 | [`simulation_loops.md`](simulation_loops.md) | 外側／内側／空調ループの図 |
+| 5 | [`pressure_solve_pipeline.md`](pressure_solve_pipeline.md) | 換気圧力の試行順（通常 → fallback → 開口再試行 → 風圧継続） |
 
 物理の背景から入る場合は [`theory_basics.md`](theory_basics.md) です。入力の書き方ではありません。
 
@@ -25,6 +26,13 @@
 | [`api_reference.md`](api_reference.md) | エンドポイント契約 |
 | [`solver_logging.md`](solver_logging.md) | solver.log の用語 |
 | [`constants_and_spec.md`](constants_and_spec.md) | 定数・材料テーブル |
+
+## 換気・圧力
+
+| 文書 | 役割 |
+|---|---|
+| [`pressure_solve_pipeline.md`](pressure_solve_pipeline.md) | 圧力ソルバの試行地図 |
+| [`../../docs/specification/07_ventilation.md`](../../docs/specification/07_ventilation.md) | 流量式・合否の規範 |
 
 ## 熱・湿気
 

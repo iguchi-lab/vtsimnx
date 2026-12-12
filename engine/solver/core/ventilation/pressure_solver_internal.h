@@ -90,3 +90,19 @@ struct PressureSolver::Impl::FallbackOuterState {
     bool finalHaveSolution = false;
 };
 
+// Only the evaluation of the pressure map being returned determines acceptance.
+inline PressureSolveResult makeEvaluatedPressureResult(
+        PressureMap pressures,
+        ventilation::PressureSolutionEvaluation evaluation,
+        const char* method,
+        const ceres::Solver::Summary& searchSummary,
+        bool usedFallback = false) {
+    const bool accepted = evaluation.accepted;
+    return makePressureSolveResult(
+        std::move(pressures), std::move(evaluation.flows),
+        std::move(evaluation.allNodeBalances), accepted, evaluation.solvedNodeMetrics,
+        accepted ? method : "",
+        accepted ? static_cast<int>(searchSummary.num_successful_steps) : 0,
+        accepted && usedFallback, std::move(evaluation.branchFlows));
+}
+
