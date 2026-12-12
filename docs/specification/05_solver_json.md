@@ -25,7 +25,7 @@
 
 start・end は文字列、timestep・length は数値として読み込む。tolerance の ventilation・thermal・convergence は数値が必要であり、欠落又は型不正は runtime_error とする。
 
-thermal は、aircon_temperature [K]、thermal_balance [W]、thermal_linear_residual [相対値] の初期値へコピーする。個別キーがある場合は個別値で上書きする。同じ数値から始まっても、三者の次元は異なる。aircon_restart_band [K] は再起動ヒステリシス床で、未指定時は 0.01（thermal とは独立）。0 以上の有限値が必要。ideal_room_load も同じ既定を使う。
+thermal は、aircon_temperature [K]、thermal_balance [W]、thermal_linear_residual [相対値] の初期値へコピーする。個別キーがある場合は個別値で上書きする。同じ数値から始まっても、三者の次元は異なる。aircon_restart_band [K] は再起動ヒステリシス床で、thermal とは独立に扱う。0 以上の有限値が必要。未指定時の扱い（通常暖房 0.1 K と再試行、その他 0.01 K）は第十一章 §2.3 による。
 
 ## 4. 追加計算設定（v1.8.1以降はraw/APIからも引継ぎ）
 
@@ -45,7 +45,7 @@ thermal は、aircon_temperature [K]、thermal_balance [W]、thermal_linear_resi
 
 ## 5. 未知量と境界
 
-calc_p、calc_t、calc_x、calc_c を物理量ごとに解釈する。同一ノードで、温度は未知、湿度は固定という指定ができる。空調ノードの湿度は制御処理が設定するため未知湿度に含めない。
+calc_p、calc_t、calc_x、calc_c を物理量ごとに解釈する。同一ノードで、温度は未知、湿度は固定という指定ができる。空調ノードは入力上 calc_x=false だが、湿気計算では運転状態により役割が変わる。除湿中の冷房は吹出湿度の固定境界、停止・暖房・除湿量ゼロの冷房は混合未知数とする（第九章 §6、第十一章 §3）。
 
 熱容量ノードは ref_node を用いた旧状態を熱枝へ与える。湿気容量ノードは正の moisture_capacity を持つ未知湿度として方程式へ入る。response_conduction は温度・熱流の履歴を保持し、各反復を時間の進行として扱わない。
 
@@ -56,3 +56,4 @@ calc_p、calc_t、calc_x、calc_c を物理量ごとに解釈する。同一ノ�
 根拠：[simulation パーサ](../../engine/solver/parser/sim_constants_parser.cpp)、[ノードパーサ](../../engine/solver/parser/nodes_parser.cpp)、[枝パーサ](../../engine/solver/parser/branches_parser.cpp)、[builder の型](../../engine/app/builder/config_types.py)。
 SPEC-05-001：用途別許容値。SPEC-05-002：反復上限の優先順。読解確認、C++ の起動確認は今回未実施。
 2026-09-17：入力経路の差と初期化を初稿化。
+2026-12-12（0.4）：対象 commit と照合し、他章の改訂に関係する記述を修正。

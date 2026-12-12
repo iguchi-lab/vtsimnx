@@ -28,7 +28,7 @@ nodes にユーザーが key="void" を指定した場合はエラーとする�
 
 simulation.index は start、end（日時文字列）、timestep（s）、length（要素数）を持つ。直接パーサの初期値は空文字・0であり、使用可能な計算条件を補完する既定値ではない。
 
-tolerance.ventilation、thermal、convergence のパーサ既定値は各 1e-6 とする。用途別の aircon_temperature、aircon_restart_band、thermal_balance、thermal_linear_residual、coupling_pressure、coupling_temperature、coupling_humidity は保持する。aircon_restart_band の未指定時は 0.01 K（thermal からのコピーではない）。
+tolerance.ventilation、thermal、convergence のパーサ既定値は各 1e-6 とする。用途別の aircon_temperature、aircon_restart_band、thermal_balance、thermal_linear_residual、coupling_pressure、coupling_temperature、coupling_humidity は保持する。aircon_restart_band は thermal からコピーせず、未指定時の扱いは第十一章 §2.3 による（通常暖房 0.1 K と再試行、その他 0.01 K）。
 
 simulation.warmup.start は MM-DD（例 12-15）。parse の前に典型年のその日以降を前年として全時系列の先頭へ付ける。index にその月日が必要であり、評価開始より後の暦日にする。steps・eval_start・eval_length はビルダーが埋める。C++ は warmup を読まず、伸ばした index で積分する。結果系列の助走行は run_calc が落とす。
 
@@ -84,7 +84,7 @@ surfaces は層・面・日射・放射からノードと熱枝を作る。airco
 
 対象時系列は長さ N=simulation.index.length とする。長さ1は N 個へ展開し、それ以外の不一致はエラーとする。全数値項目を無条件に配列化するのではなく、フィールドごとの正規化を適用する。
 
-空調 pre_temp の欠損は OFF 時刻なら20°Cに置換し、OFF以外はエラー。pre_rh の有限値は (0,100] % とし、温度優先では未達評価用であり、欠損しても潜熱方式は変わらない。湿度優先・温湿度満足の冷房時刻では有効な pre_rh を必須とする。
+空調 pre_temp を省略した場合は全時刻20°Cとする（警告なし）。配列中の欠損（NaN・None）は OFF 時刻なら20°Cに置換し、OFF以外はエラー。pre_rh の有限値は (0,100] % とし、温度優先では未達評価用であり、欠損しても潜熱方式は変わらない。湿度優先・温湿度満足の冷房時刻では有効な pre_rh を必須とする。
 
 ## 7. 例外・検証・実装対応
 
@@ -94,3 +94,4 @@ surfaces は層・面・日射・放射からノードと熱枝を作る。airco
 SPEC-03-001：枝配列省略。SPEC-03-002：simulation の保持範囲。SPEC-03-003：時系列長。
 全材料・全設備パラメータの個別範囲一覧は追加整備対象。実行済みの範囲は第十四章に記す。
 2026-09-17：実装の受入・除去条件に合わせて初稿化。
+2026-12-12（0.4）：対象 commit と照合し、他章の改訂に関係する記述を修正。
