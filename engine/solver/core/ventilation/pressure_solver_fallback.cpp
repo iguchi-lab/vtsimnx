@@ -19,7 +19,7 @@ PressureFallbackSolver::PressureFallbackSolver(PressureSolver::Impl& owner)
 
 std::optional<PressureSolveResult> PressureFallbackSolver::run(
         const SimulationConstants& constants,
-        PressureSolver::Impl::SolverSetup& setup,
+        PressureSolverSetup& setup,
         ceres::Solver::Summary& summary) {
     auto& nodeNames = setup.nodeNames;
     auto& pressures = setup.pressures;
@@ -167,7 +167,7 @@ std::optional<PressureSolveResult> PressureFallbackSolver::run(
 
 std::optional<PressureSolver::Impl::SolverResult> PressureSolver::Impl::runFallbackLoop(
         const SimulationConstants& constants,
-        SolverSetup& setup,
+        PressureSolverSetup& setup,
         ceres::Solver::Summary& summary) {
     return PressureFallbackSolver(*this).run(constants, setup, summary);
 }

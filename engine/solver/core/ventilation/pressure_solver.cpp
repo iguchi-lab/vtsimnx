@@ -53,7 +53,7 @@ void PressureSolver::Impl::setInitialPressures(std::vector<double>& pressures,
     }
 }
 
-bool PressureSolver::Impl::initializeSolverSetup(SolverSetup& setup) {
+bool PressureSolver::Impl::initializeSolverSetup(PressureSolverSetup& setup) {
     const auto& graph = network_.getGraph();
     const size_t vCount = static_cast<size_t>(boost::num_vertices(graph));
     setup.vertexToParameterIndexVec.assign(vCount, -1);
@@ -88,7 +88,7 @@ bool PressureSolver::Impl::initializeSolverSetup(SolverSetup& setup) {
     return true;
 }
 
-void PressureSolver::Impl::addFlowBalanceConstraints(const SolverSetup& setup, ceres::Problem& problem) {
+void PressureSolver::Impl::addFlowBalanceConstraints(const PressureSolverSetup& setup, ceres::Problem& problem) {
     const auto* density = network_.densityCache();
     const auto& keyToVertex = network_.getKeyToVertex();
     for (const std::string& nodeName : setup.nodeNames) {
@@ -116,7 +116,7 @@ bool PressureSolver::Impl::ensurePrimaryProblemCached() {
         return true;
     }
 
-    primarySetup_ = std::make_unique<SolverSetup>();
+    primarySetup_ = std::make_unique<PressureSolverSetup>();
     if (!initializeSolverSetup(*primarySetup_)) {
         primaryProblemReady_ = false;
         primaryProblem_.reset();

@@ -14,7 +14,7 @@ PressureMixedOpeningSolver::PressureMixedOpeningSolver(PressureSolver::Impl& own
     : owner_(owner), flowEval_(owner.network_, owner.logFile_) {}
 
 std::optional<PressureSolveResult> PressureMixedOpeningSolver::tryMixedOpeningPressure(
-        const SimulationConstants& constants, const PressureSolver::Impl::SolverSetup& setup,
+        const SimulationConstants& constants, const PressureSolverSetup& setup,
         const PressureMap& seed, double tolerance) {
     const auto& graph = owner_.network_.getGraph();
     const auto& indices = setup.vertexToParameterIndexVec;

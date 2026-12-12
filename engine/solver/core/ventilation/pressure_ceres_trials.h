@@ -12,8 +12,12 @@
 class PressureCeresTrials {
 public:
     using Impl = PressureSolver::Impl;
-    using TrialResult = Impl::TrialResult;
-    using SolverSetup = Impl::SolverSetup;
+    using SolverSetup = PressureSolverSetup;
+
+    struct TrialResult {
+        bool converged = false;
+        double usedTolerance = 0.0;
+    };
 
     explicit PressureCeresTrials(Impl& owner);
 

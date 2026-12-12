@@ -12,12 +12,7 @@
 #include <string>
 #include <vector>
 
-struct PressureSolver::Impl::TrialResult {
-    bool converged = false;
-    double usedTolerance = 0.0;
-};
-
-struct PressureSolver::Impl::SolverSetup {
+struct PressureSolverSetup {
     std::vector<std::string> nodeNames;
     std::vector<double> pressures;
     std::map<Vertex, size_t> vertexToParameterIndex;

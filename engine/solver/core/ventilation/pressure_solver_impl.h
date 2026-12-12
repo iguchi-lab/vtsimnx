@@ -8,6 +8,7 @@
 #include <memory>
 #include <optional>
 
+struct PressureSolverSetup;
 class PressureFallbackSolver;
 class PressureCeresTrials;
 class PressureMixedOpeningSolver;
@@ -20,21 +21,18 @@ struct PressureSolver::Impl {
     VentilationNetwork& network_;
     std::ostream& logFile_;
 
-    struct TrialResult;
-    struct SolverSetup;
-
     friend class PressureFallbackSolver;
     friend class PressureCeresTrials;
     friend class PressureMixedOpeningSolver;
 
     void setInitialPressures(std::vector<double>& pressures,
                            const std::vector<std::string>& nodeNames);
-    bool initializeSolverSetup(SolverSetup& setup);
-    void addFlowBalanceConstraints(const SolverSetup& setup, ceres::Problem& problem);
+    bool initializeSolverSetup(PressureSolverSetup& setup);
+    void addFlowBalanceConstraints(const PressureSolverSetup& setup, ceres::Problem& problem);
 
     std::optional<SolverResult> runFallbackLoop(
         const SimulationConstants& constants,
-        SolverSetup& setup,
+        PressureSolverSetup& setup,
         ceres::Solver::Summary& summary);
 
     SolverResult solvePressures(const SimulationConstants& constants, bool refineForCoupling);
@@ -42,6 +40,6 @@ struct PressureSolver::Impl {
     // 同一 PressureSolver 寿命内（構造シグネチャ不変）で primary Problem を再利用
     bool ensurePrimaryProblemCached();
     bool primaryProblemReady_ = false;
-    std::unique_ptr<SolverSetup> primarySetup_;
+    std::unique_ptr<PressureSolverSetup> primarySetup_;
     std::unique_ptr<ceres::Problem> primaryProblem_;
 };
