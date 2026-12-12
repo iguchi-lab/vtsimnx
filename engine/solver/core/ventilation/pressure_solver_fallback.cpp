@@ -165,10 +165,4 @@ std::optional<PressureSolveResult> PressureFallbackSolver::run(
     return std::nullopt;
 }
 
-std::optional<PressureSolver::Impl::SolverResult> PressureSolver::Impl::runFallbackLoop(
-        const SimulationConstants& constants,
-        PressureSolverSetup& setup,
-        ceres::Solver::Summary& summary) {
-    return PressureFallbackSolver(*this).run(constants, setup, summary);
-}
 

@@ -1,6 +1,6 @@
 #pragma once
 
-// Internal definitions for PressureSolver private nested structs.
+// Internal types shared by pressure solver files.
 // This header is intentionally not included from `pressure_solver.h`
 // to keep public compile-time dependencies low.
 

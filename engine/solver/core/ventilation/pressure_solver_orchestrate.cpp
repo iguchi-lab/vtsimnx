@@ -1,5 +1,6 @@
 #include "core/ventilation/pressure_solver_impl.h"
 #include "core/ventilation/pressure_ceres_trials.h"
+#include "core/ventilation/pressure_fallback_solver.h"
 #include "core/ventilation/pressure_flow_eval.h"
 #include "core/ventilation/pressure_mixed_opening.h"
 #include "core/ventilation/pressure_solver_internal.h"
@@ -44,7 +45,7 @@ PressureSolver::Impl::SolverResult PressureSolver::Impl::solvePressures(
     ceres::Problem& problem = *primaryProblem_;
 
     ceres::Solver::Summary summary;
-    PressureCeresTrials(*this).searchPrimaryPressure(
+    PressureCeresTrials(network_, logFile_).searchPrimaryPressure(
         constants, problem, summary, setup, tols.massBalanceMaxAbs, refineForCoupling);
 
     PressureMap pressureMap = flow.extractPressures(pressures, nodeNames);
@@ -78,11 +79,11 @@ PressureSolver::Impl::SolverResult PressureSolver::Impl::solvePressures(
         }
     }
 
-    auto fallbackResult = runFallbackLoop(constants, setup, summary);
+    auto fallbackResult = PressureFallbackSolver(*this).run(constants, setup, summary);
     if (fallbackResult) {
         return *fallbackResult;
     }
-    if (auto mixed = PressureMixedOpeningSolver(*this).tryMixedOpeningPressure(
+    if (auto mixed = PressureMixedOpeningSolver(network_, logFile_).tryMixedOpeningPressure(
             constants, setup, pressureMap, tols.massBalanceMaxAbs)) {
         return std::move(*mixed);
     }

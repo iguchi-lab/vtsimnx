@@ -19,7 +19,7 @@ PressureFallbackSolver::AggregateSolveResult PressureFallbackSolver::solveAggreg
         const PressureMap& prevPressureMap,
         const FallbackLogger& fallbackLog) {
     auto log2 = [&](const std::string& msg) { fallbackLog(2, msg); };
-    PressureCeresTrials trials(owner_);
+    PressureCeresTrials trials(owner_.network_, owner_.logFile_);
 
     AggregateSolveResult result;
     result.mapping = buildAggregateMapping(g, partition.vertices, partition.groupOfVertex);
@@ -44,7 +44,7 @@ PressureFallbackSolver::AggregateSolveResult PressureFallbackSolver::solveAggreg
                          const std::function<void(ceres::Solver::Options&)>& configure,
                          bool normalizeFlowResiduals = false) {
         if (aggregateConverged) return;
-        TrialResult r = trials.runSolverTrial(label,
+        auto r = trials.runSolverTrial(label,
                                        /*successLog=*/"",
                                        aggregateProblem,
                                        result.summary,
@@ -67,7 +67,7 @@ PressureFallbackSolver::AggregateSolveResult PressureFallbackSolver::solveAggreg
 
     if (!aggregateConverged) {
         fallbackLog(2, "[集約-⑤] 段階的緩和法でソルバーを再実行します");
-        TrialResult r = trials.runTwoStageRelaxation(
+        auto r = trials.runTwoStageRelaxation(
             constants,
             aggregateProblem,
             result.summary,
@@ -94,7 +94,7 @@ PressureFallbackSolver::AggregateSolveResult PressureFallbackSolver::solveAggreg
     if (!aggregateConverged) {
         fallbackLog(2, "[集約-⑦] 超精密設定で最終試行します");
         const double refCost = result.summary.final_cost;
-        TrialResult r = trials.runUltraPreciseTrial(
+        auto r = trials.runUltraPreciseTrial(
             constants,
             aggregateProblem,
             result.summary,

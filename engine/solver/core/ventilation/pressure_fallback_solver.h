@@ -1,7 +1,6 @@
 #pragma once
 
 #include "core/ventilation/pressure_solver_impl.h"
-#include "core/ventilation/pressure_ceres_trials.h"
 #include "core/ventilation/pressure_flow_eval.h"
 #include "core/ventilation/edge_mutation_guard.h"
 
@@ -29,7 +28,6 @@ public:
 private:
     using Impl = PressureSolver::Impl;
     using SolverSetup = PressureSolverSetup;
-    using TrialResult = PressureCeresTrials::TrialResult;
     using FallbackLogger = std::function<void(int, const std::string&)>;
 
     struct AggregateMapping {

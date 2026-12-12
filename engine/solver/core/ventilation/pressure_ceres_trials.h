@@ -6,12 +6,14 @@
 #include <ceres/ceres.h>
 
 #include <functional>
+#include <iosfwd>
 #include <string>
+
+class VentilationNetwork;
 
 // Ceres 試行の実行（①〜⑦の並びと残差式は変えない）。
 class PressureCeresTrials {
 public:
-    using Impl = PressureSolver::Impl;
     using SolverSetup = PressureSolverSetup;
 
     struct TrialResult {
@@ -19,7 +21,7 @@ public:
         double usedTolerance = 0.0;
     };
 
-    explicit PressureCeresTrials(Impl& owner);
+    PressureCeresTrials(VentilationNetwork& network, std::ostream& logFile);
 
     void searchPrimaryPressure(const SimulationConstants& constants,
                                ceres::Problem& problem,
@@ -58,6 +60,6 @@ private:
                         const ceres::Solver::Summary& summary,
                         std::function<void(const std::string&)> logger = {});
 
-    Impl& owner_;
+    std::ostream& logFile_;
     PressureFlowEval flowEval_;
 };

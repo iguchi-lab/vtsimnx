@@ -35,7 +35,7 @@ std::optional<PressureSolveResult> PressureFallbackSolver::tryPrimaryWarmStart(
     }
 
     ceres::Solver::Summary summary;
-    PressureCeresTrials(owner_).searchPrimaryPressure(
+    PressureCeresTrials(owner_.network_, owner_.logFile_).searchPrimaryPressure(
         constants, *problemPtr, summary, setup, massBalanceMaxAbs);
 
     PressureMap pressureMap = flowEval_.extractPressures(setup.pressures, setup.nodeNames);

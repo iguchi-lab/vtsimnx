@@ -10,13 +10,13 @@
 #include <utility>
 #include <vector>
 
-PressureMixedOpeningSolver::PressureMixedOpeningSolver(PressureSolver::Impl& owner)
-    : owner_(owner), flowEval_(owner.network_, owner.logFile_) {}
+PressureMixedOpeningSolver::PressureMixedOpeningSolver(VentilationNetwork& network, std::ostream& logFile)
+    : network_(network), logFile_(logFile), flowEval_(network, logFile) {}
 
 std::optional<PressureSolveResult> PressureMixedOpeningSolver::tryMixedOpeningPressure(
         const SimulationConstants& constants, const PressureSolverSetup& setup,
         const PressureMap& seed, double tolerance) {
-    const auto& graph = owner_.network_.getGraph();
+    const auto& graph = network_.getGraph();
     const auto& indices = setup.vertexToParameterIndexVec;
     std::vector<Edge> openings;
     std::vector<double> flows;
@@ -41,7 +41,7 @@ std::optional<PressureSolveResult> PressureMixedOpeningSolver::tryMixedOpeningPr
         pressures[i] = std::isfinite(candidate) ? candidate : setup.pressures[i];
     }
     ceres::Problem problem;
-    const auto* density = owner_.network_.densityCache();
+    const auto* density = network_.densityCache();
     for (const auto& [vertex, index] : setup.vertexToParameterIndex) {
         (void)index;
         PressureConstraints::addMixedFlowBalanceConstraint(
@@ -59,7 +59,7 @@ std::optional<PressureSolveResult> PressureMixedOpeningSolver::tryMixedOpeningPr
             pressureAt(boost::target(edge, graph)), flows[i]);
     }
     PressureConstraints::addPressureGaugeAnchors(
-        problem, graph, indices, pressures, &setup.incidentEdgesByVertex, owner_.logFile_, 1.0);
+        problem, graph, indices, pressures, &setup.incidentEdgesByVertex, logFile_, 1.0);
 
     ceres::Solver::Options options;
     ventilation::configureStandardLmQr(options, constants);
@@ -72,11 +72,11 @@ std::optional<PressureSolveResult> PressureMixedOpeningSolver::tryMixedOpeningPr
     auto candidate = flowEval_.extractPressures(pressures, setup.nodeNames);
     // Recompute all flows from the original laws. Auxiliary flows are search variables only.
     auto evaluation = flowEval_.evaluatePressureSolution(candidate, tolerance, /*keepBranchFlows=*/true);
-    writeDomainLog(owner_.logFile_, "圧力", evaluation.accepted
+    writeDomainLog(logFile_, "圧力", evaluation.accepted
         ? "開口枝の風量を未知数とした再試行: 物理収支合格"
         : "開口枝の風量を未知数とした再試行: 解を不採用");
     if (!evaluation.accepted) return std::nullopt;
-    owner_.network_.setLastPressureConverged(true);
+    network_.setLastPressureConverged(true);
     return makeEvaluatedPressureResult(std::move(candidate), std::move(evaluation),
                                       "mixed_opening", summary, /*usedFallback=*/true);
 }

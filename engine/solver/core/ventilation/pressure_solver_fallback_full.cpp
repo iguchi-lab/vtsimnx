@@ -104,7 +104,7 @@ bool PressureFallbackSolver::runFullNodeTrials(const SimulationConstants& consta
                                      const std::function<void(int, const std::string&)>& fallbackLog) {
     bool physicalAccepted = false;
     auto log2 = [&](const std::string& msg) { fallbackLog(2, msg); };
-    PressureCeresTrials trials(owner_);
+    PressureCeresTrials trials(owner_.network_, owner_.logFile_);
 
     auto checkPhysical = [&]() -> bool {
         if (!std::isfinite(fullSummary.final_cost)) return false;
@@ -125,7 +125,7 @@ bool PressureFallbackSolver::runFullNodeTrials(const SimulationConstants& consta
                         const std::function<void(ceres::Solver::Options&)>& configure,
                         bool normalizeFlowResiduals = false) {
         if (physicalAccepted) return;
-        TrialResult r = trials.runSolverTrial(startMsg,
+        auto r = trials.runSolverTrial(startMsg,
                                        /*successLog=*/"",
                                        fullProblem,
                                        fullSummary,
@@ -151,7 +151,7 @@ bool PressureFallbackSolver::runFullNodeTrials(const SimulationConstants& consta
 
     if (!physicalAccepted) {
         fallbackLog(2, "[全節点-⑤] 段階的緩和法でソルバーを再実行します");
-        TrialResult r = trials.runTwoStageRelaxation(
+        auto r = trials.runTwoStageRelaxation(
             constants,
             fullProblem,
             fullSummary,
@@ -181,7 +181,7 @@ bool PressureFallbackSolver::runFullNodeTrials(const SimulationConstants& consta
     if (!physicalAccepted) {
         fallbackLog(2, "[全節点-⑦] 超精密設定で最終試行します");
         const double refCost = fullSummary.final_cost;
-        TrialResult r = trials.runUltraPreciseTrial(
+        auto r = trials.runUltraPreciseTrial(
             constants,
             fullProblem,
             fullSummary,

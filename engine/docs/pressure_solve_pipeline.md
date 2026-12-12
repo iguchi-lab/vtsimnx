@@ -2,7 +2,7 @@
 
 > **実装説明** — 流量式・合否の規範は [仕様 第七章](../../docs/specification/07_ventilation.md)。連成の入れ子は [計算ループ](simulation_loops.md)。この文書は「どの不合格で次の段へ進むか」の現状地図です。関数名は公開 API ではありません。
 
-対象実装: `main` / commit `cda9d8c`（開口流量を未知にした再試行を含む）。食い違う場合はコードを優先します。
+対象実装: 現状の `main`（司令塔・Ceres 試行・fallback・mixed opening・流量評価がファイルと型で分かれた状態）。食い違う場合はコードを優先します。
 
 合否は Ceres の終了理由ではなく、`calc_p` ノードの体積流量収支 `max|r_i| ≤ ventilationTolerance` です。固定圧境界の収支は判定に入れません。
 
@@ -35,12 +35,12 @@ flowchart TD
 
 ## 2. PressureSolver 内部
 
-`solvePressures()`（`pressure_solver_orchestrate.cpp`）の段です。各段の途中で物理合格ならそこで返します。
+`PressureSolver::Impl::solvePressures()`（`pressure_solver_orchestrate.cpp`）の段です。各段の途中で物理合格ならそこで返します。
 
 ```mermaid
 flowchart TD
     A["未知圧ノード?"} -->|なし| F["fixed_pressure<br/>流量だけ評価"]
-    A -->|あり| B["通常試行 searchPrimaryPressure"]
+    A -->|あり| B["通常試行 PressureCeresTrials"]
     B --> P{"物理合格?"}
     P -->|Yes| OK1["method=primary"]
     P -->|No| C["スーパーノード fallback"]
@@ -78,7 +78,7 @@ flowchart TD
 | ⑥ | Line Search | L-BFGS + Wolfe | 物理未達 |
 | ⑦ | 超精密 | DOGLEG、相対停止を残差スケールで緩和 | 物理未達 → fallback |
 
-集約ソルバと全節点再解も ①〜④（と勾配精密化）を同じ順で持ちます。⑤〜⑦は通常試行だけです。
+集約ソルバと全節点再解も ①〜⑦（と勾配精密化）を同じ順で持ちます。通常試行と全節点再解は物理合格で打ち切り、集約は Ceres CONVERGENCE で打ち切ります。
 
 ---
 
@@ -140,18 +140,18 @@ fallback が採用できなかったあとに一度だけ走ります。
 | 風圧継続 | `core/ventilation/wind_pressure_continuation.{h,cpp}` |
 | 行き止まり | `core/ventilation/passive_dead_end_reduction.h` |
 | 公開 API | `core/ventilation/pressure_solver.h` |
-| 司令塔 | `core/ventilation/pressure_solver_orchestrate.cpp` |
-| セットアップ | `core/ventilation/pressure_solver.cpp`, `PressureSolverSetup` in `pressure_solver_internal.h` |
-| 流量評価・合否 | `pressure_flow_eval.h`, `pressure_solver_eval.cpp` |
-| 通常 Ceres 試行 | `pressure_ceres_trials.h`, `pressure_solver_ceres.cpp`, `pressure_solver_trial_spec.h` |
+| 司令塔 | `pressure_solver_orchestrate.cpp`（`Impl::solvePressures`） |
+| セットアップ | `pressure_solver.cpp`、型は `PressureSolverSetup`（`pressure_solver_internal.h`） |
+| 流量評価・合否 | `PressureFlowEval`（`pressure_flow_eval.{h,cpp}`） |
+| 通常 Ceres 試行 | `PressureCeresTrials`（`pressure_ceres_trials.h`, `pressure_solver_ceres.cpp`, `pressure_solver_trial_spec.h`） |
 | 集約（スーパーノード代表圧） | `pressure_solver_fallback_aggregate.cpp` |
 | 全節点再解（界面流量固定後） | `pressure_solver_fallback_full.cpp` |
-| 開口流量を未知にした再試行 | `pressure_mixed_opening.h`, `pressure_solver_mixed_opening.cpp` |
+| 開口流量を未知にした再試行 | `PressureMixedOpeningSolver`（`pressure_mixed_opening.h`, `pressure_solver_mixed_opening.cpp`） |
 | fallback 後の通常再試行 | `pressure_solver_warmstart.cpp`（`PressureFallbackSolver`） |
 | 残差・開口拘束・ゲージ | `pressure_constraints.{h,cpp}` |
 | 流量式 | `flow_curve.h`, `flow_calculation.h`, `flow_jacobian.h` |
 | 物理合否 | `pressure_balance.h` |
-| fallback 入口 | `pressure_fallback_solver.h`, `pressure_solver_fallback.cpp` |
+| fallback 入口 | `PressureFallbackSolver`（`pressure_fallback_solver.h`, `pressure_solver_fallback.cpp`） |
 | 分割・界面固定・合否 | `pressure_solver_fallback_{partition,mutation,decision}.cpp` |
 | 戻り値 | `pressure_solve_result.h` |
 
