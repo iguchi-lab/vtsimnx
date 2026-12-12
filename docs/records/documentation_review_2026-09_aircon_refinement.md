@@ -6,7 +6,7 @@
 ## 空調章の構成
 
 技術文書v3.2第9章を次の順に再構成し、同じ本文を
-[`aircon_model_and_control.md`](aircon_model_and_control.md) に保存した。
+[`aircon_model_and_control.md`](../aircon.md)（2026-12 に `aircon.md` へ統合）に保存した。
 
 1. 空調機の接続と入力条件
 2. 温度制御と運転停止

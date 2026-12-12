@@ -6,7 +6,7 @@ ACは **LD・寝室・子供室1・子供室2に各1台** で、ケース識別�
 | ケース | 入力・識別 | 位置づけ |
 |---|---|---|
 | 標準住宅・基本ケース（AC4台） | [`engine/app/test_json/vs_simheat_8760.json`](../engine/app/test_json/vs_simheat_8760.json)、`standard_house_ac4` | 保存済み年間8760時間の基本入力。換気は固定流量で、窓・建具の圧力依存の隙間は含まない |
-| 標準住宅・隙間追加ケース（AC4台） | `sim検討2/sim8760_001.ipynb` で入力作成、`隙間比較_003.ipynb` で集計 | Issue #33の対象。[元入力の特定・再現記録](gap_house_replay_2026-11-15.md)。基本JSONだけでは元の停止条件を再現できない |
+| 標準住宅・隙間追加ケース（AC4台） | `sim検討2/sim8760_001.ipynb` で入力作成、`隙間比較_003.ipynb` で集計 | Issue #33の対象。[元入力の特定・再現記録](records/gap_house_replay_2026-11-15.md)。基本JSONだけでは元の停止条件を再現できない |
 | 全館空調・湿度方式の比較ケース | AC1台など、空調構成を変更した派生入力 | 過去の年間24条件の比較。AC4台の基本ケースの検証とは区別する |
 | 単室・ideal_room_load | [`engine/app/test_json/ideal_room_load_single_room.json`](../engine/app/test_json/ideal_room_load_single_room.json) | 顕熱要求時のみ起動し、設定T/RHを維持する理想Qs/Qlを出力（電力は0）。湿度超過だけでは起動しない |
 
@@ -247,5 +247,5 @@ input_data["surfaces"] = h.compose_surfaces(h.surface_rows[grade], catalog)
 標準住宅AC4台とは別に、理想室負荷の起動判定とQs/Qlを単室で固定確認するケースがある。
 入力は [`engine/app/test_json/ideal_room_load_single_room.json`](../engine/app/test_json/ideal_room_load_single_room.json)。
 `control_mode="ideal_room_load"` とし、外気が涼しい高湿度時間は停止、暑い時間は設定T/RHを維持する理想負荷を出力する（電力は0）。
-湿度超過だけでは起動しない。再起動ヒステリシス床は通常機種と同じ既定 0.01 K を使う。詳細は [室温・室湿度の制御モード](aircon_room_humidity_modes.md#理想室負荷モード-ideal_room_load) を参照。
+湿度超過だけでは起動しない。再起動ヒステリシス床は通常機種と同じ既定 0.01 K を使う。詳細は [室温・室湿度の制御モード](aircon.md#8-理想室負荷モード-ideal_room_load) を参照。
 

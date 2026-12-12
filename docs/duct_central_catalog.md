@@ -27,5 +27,5 @@
 
 **現時点では、全必須項目を公表資料だけで確認できた機種はない。** 代表仕様を作る際は、4.0・5.6・7.1・10.0 kW級を候補とし、まず定格時の室内側送風機電力と試験時風量の対応を調べる。
 
-- [モデル別の必須入力](../engine/docs/aircon_spec_reference.md#23-duct_central)
+- [モデル別の必須入力](../engine/docs/aircon_control.md#103-duct_central)
 - [風量・最低能力と入力例](duct_central_airflow_control.md)

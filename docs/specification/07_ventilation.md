@@ -98,4 +98,4 @@ vent_pressure [Pa]、vent_flow_rate [m³/s] を出力する。開口の非微小
 SPEC-07-001：小差圧の線形化。SPEC-07-002：固定・無効の優先順。SPEC-07-003：体積収支合否。
 [既存流量テスト](../../engine/solver/tests_cpp/test_flow_math.cpp)、[並列枝テスト](../../engine/solver/tests_cpp/test_vent_parallel_branch_flow_rates.cpp)。今回 C++ 実行は未実施。
 2026-09-17：流量式と合否条件を実装から初稿化。
-2026-12-05（0.3）：疎なパラメータ構成、流量式の区分、線形ソルバの選択、正規化再試行、圧力のみ未収束時の精密化を追記。根拠は[行列化の記録](../pressure_sparse_blocks_2026-11-15.md)、[種別判定の記録](../flow_dispatch_2026-11-15.md)、[隙間住宅の再現記録](../gap_house_replay_2026-11-15.md)、[Issue改良記録](../issue_improvements_2026-11-14.md)。
+2026-12-05（0.3）：疎なパラメータ構成、流量式の区分、線形ソルバの選択、正規化再試行、圧力のみ未収束時の精密化を追記。根拠は[行列化の記録](../records/pressure_sparse_blocks_2026-11-15.md)、[種別判定の記録](../records/flow_dispatch_2026-11-15.md)、[隙間住宅の再現記録](../records/gap_house_replay_2026-11-15.md)、[Issue改良記録](../records/issue_improvements_2026-11-14.md)。

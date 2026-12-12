@@ -58,4 +58,4 @@ rac14_spec = make_room_ac_spec(14, "RAC", profile="median")
 
 `V_inner.rtd` は定格の同定用風量であり、回路網の実風量を指定するキーではない。冷暖房で固定風量を揃えたい比較では同じ `aircon.vol` を両モデルに与える。現行solverの共通電力計算経路は、CRIEPIの同定にはカタログの `V_outer.rtd` を使う一方、運転点の室外機風量には共通値 25.5 m³/min を渡す。この追加ではsolverの挙動や標準住宅の既定機種は変更しない。
 
-元データは `room_ac_catalog()` でも参照できる。[ac_spec リファレンス](../engine/docs/aircon_spec_reference.md)も参照。
+元データは `room_ac_catalog()` でも参照できる。[ac_spec リファレンス](../engine/docs/aircon_control.md)も参照。

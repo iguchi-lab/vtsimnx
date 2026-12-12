@@ -443,7 +443,7 @@ class MinProcessModel(_StrictExtraBase):
 class AcSpecModel(_StrictExtraBase):
     """
     空調機器仕様。カタログ値（Q/P/V_*）と制御用 min_process を分離する。
-    モデル種別ごとの必須キーは OpenAPI description と aircon_spec_reference.md を参照。
+    モデル種別ごとの必須キーは OpenAPI description と aircon_control.md を参照。
     """
 
     Q: Optional[ModeCapacityModel] = Field(default=None, description="能力 [kW]")

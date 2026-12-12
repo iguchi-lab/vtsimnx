@@ -129,7 +129,7 @@ OpenAPI と雛形を読む
 | 対象 | ガイド | 正本 |
 |---|---|---|
 | 壁・窓 | [surface_usage.md](surface_usage.md) | builder_json § surfaces |
-| 空調 | [aircon_model_and_control.md](aircon_model_and_control.md) | [aircon_spec_reference.md](../engine/docs/aircon_spec_reference.md) |
+| 空調 | [aircon.md](aircon.md) | [aircon_control.md](../engine/docs/aircon_control.md) |
 | 全館空調 | [duct_central_airflow_control.md](duct_central_airflow_control.md) | 同上 |
 | 熱交換換気 | [heat_recovery_vent.md](heat_recovery_vent.md) | builder_json § HRV |
 | HTTP 全体 | — | [api_reference.md](../engine/docs/api_reference.md) |

@@ -2,7 +2,7 @@
 
 > **実装契約** — 使い方は [ドキュメント案内](../../docs/README.md)。文章の計算順は [simulation_overview.md](simulation_overview.md)。
 
-実装の正本は `engine/solver/simulation_runner.cpp` 周辺です。入れ子のループを図で見るための文書です。空調の詳細は [aircon_control_overview.md](aircon_control_overview.md) です。
+実装の正本は `engine/solver/simulation_runner.cpp` 周辺です。入れ子のループを図で見るための文書です。空調の詳細は [aircon_control.md](aircon_control.md) です。
 
 ---
 
@@ -82,7 +82,7 @@ flowchart TD
 
 ## 4. 外側ループ（空調制御ループ）
 
-空調の特徴として、`set_node`（制御対象）と吸込・吹出空間を分離した**遠隔 set**（エアコン未設置室の温度制御）をサポートします。詳細は [`aircon_control_overview.md`](aircon_control_overview.md) 冒頭。
+空調の特徴として、`set_node`（制御対象）と吸込・吹出空間を分離した**遠隔 set**（エアコン未設置室の温度制御）をサポートします。詳細は [`aircon_control.md`](aircon_control.md) 冒頭。
 
 上限は `maxAirconControlIterations > 0` ならその値、それ以外は `maxInnerIterations` です（内部定数名）。`maxCouplingIterations` にはフォールバックしません。空調状態が上限までに安定しない場合は `AirconMaxIterations`、空調状態は安定しても採用状態の共通受理検査が上限まで通らない場合は `CouplingMaxIterations` で終了します。
 
@@ -128,7 +128,7 @@ flowchart LR
 | `RecomputeForSupplyHumidity` | 吹出絶対湿度のみ変化 |
 | `Accept` | 上記なし |
 
-メトリクスの読み方は [`aircon_control_overview.md`](aircon_control_overview.md) の「今後の方針」節を参照。
+メトリクスの読み方は [`aircon_control.md`](aircon_control.md) の「今後の方針」節を参照。
 
 ---
 
@@ -297,7 +297,7 @@ flowchart TB
 
 - [`pressure_solve_pipeline.md`](pressure_solve_pipeline.md) — 換気圧力の試行順
 - [`simulation_overview.md`](simulation_overview.md) — 計算順の文章版
-- [`aircon_control_overview.md`](aircon_control_overview.md) — 空調制御・メトリクス
+- [`aircon_control.md`](aircon_control.md) — 空調制御・メトリクス
 - [`moisture_network_phase1.md`](moisture_network_phase1.md) — 湿気・潜熱
 - [`theory_basics.md`](theory_basics.md) — 物理の全体像
 

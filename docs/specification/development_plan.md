@@ -30,7 +30,7 @@
 | 八 | [RC](../../engine/docs/thermal_rc.md)、[応答係数](../../engine/docs/thermal_response_factor.md) | [熱計算](../../engine/solver/core/thermal) | 離散式、行列、係数生成、履歴、近似 |
 | 九 | [湿気回路網](../../engine/docs/moisture_network_phase1.md) | [湿気計算](../../engine/solver/core/humidity) | 水分の基準、吸放湿・結露の対応範囲、潜熱連成 |
 | 十 | [物理基礎](../../engine/docs/theory_basics.md) | [濃度ソルバ](../../engine/solver/transport/concentration_solver.cpp) | 独立した濃度仕様、発生・沈着・除去の単位、離散式 |
-| 十一 | [空調制御](../../engine/docs/aircon_control_overview.md)、[熱交換換気](../heat_recovery_vent.md) | [空調](../../engine/solver/aircon)、[熱交換換気](../../engine/solver/hrv) | 制御対象、処理熱、湿度、四ポート、反復条件 |
+| 十一 | [空調制御](../../engine/docs/aircon_control.md)、[熱交換換気](../heat_recovery_vent.md) | [空調](../../engine/solver/aircon)、[熱交換換気](../../engine/solver/hrv) | 制御対象、処理熱、湿度、四ポート、反復条件 |
 | 十二 | [電力モデル](../../engine/docs/acmodel_overview.md) | [acmodel](../../engine/acmodel) | モデル別の式、零負荷、ファン算入、集計の実装有無 |
 | 十三 | [HTTP API](../../engine/docs/api_reference.md)、[ログ](../../engine/docs/solver_logging.md) | [成果物出力](../../engine/solver/output/artifact_io.cpp)、[取得](../../vtsimnx/artifacts) | 系列別の単位、時刻、空系列、失敗時 |
 | 十四 | [検証方針](../validation_strategy.md)、[仕様対応表](../../engine/docs/specification_traceability.md) | [Python テスト](../../engine/tests_py)、[C++ テスト](../../engine/solver/tests_cpp) | 仕様単位の検証範囲、許容差、未検証条件 |

@@ -2,7 +2,7 @@
 
 このドキュメントは `acmodel::DuctCentralModel` の実装を、pyhees（主に 4_2_a / 4_2_b / 4_2）に合わせるための実装方針と、回帰テストの観点をまとめたものです。
 
-制御側の風量連動は [`aircon_control_overview.md`](aircon_control_overview.md) / [`acmodel_overview.md`](acmodel_overview.md) も参照してください。
+制御側の風量連動は [`aircon_control.md`](aircon_control.md) / [`acmodel_overview.md`](acmodel_overview.md) も参照してください。
 
 ```mermaid
 flowchart LR

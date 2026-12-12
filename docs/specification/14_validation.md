@@ -68,10 +68,10 @@ python docs/specification/examples/verify_examples.py
 
 | 対象 | 記録 | 記録された確認 |
 |---|---|---|
-| 圧力の疎なパラメータ構成 | [pressure_sparse_blocks](../pressure_sparse_blocks_2026-11-15.md) | C++29件、engine Python553件、人工回路網の既知解、標準住宅AC4台の年間一致 |
-| 流量式の区分 | [flow_dispatch](../flow_dispatch_2026-11-15.md) | 同上の回帰と区分の切替試験 |
-| 圧力のみ未収束時の精密化 | [gap_house_replay](../gap_house_replay_2026-11-15.md) | Issue #33 元入力の1月744時間・5条件 |
-| Ao/Af の復元 | [aoaf_report_restoration](../aoaf_report_restoration_2026-11-16.md) | 報告書の湿潤条件の参照値、24試験、168時間の住宅計算 |
-| 湿度要求の風量選定 | [humidity_airflow_control](../humidity_airflow_control_2026-11-15.md) | 5潜熱方式の年間計算と独立の水分収支 |
-| 複数台湿度制御 | [humidity_capacity_coupling](../humidity_capacity_coupling_2026-11-15.md) | 回帰試験、合成気象の年間、住宅の季節・年間各24条件 |
+| 圧力の疎なパラメータ構成 | [pressure_sparse_blocks](../records/pressure_sparse_blocks_2026-11-15.md) | C++29件、engine Python553件、人工回路網の既知解、標準住宅AC4台の年間一致 |
+| 流量式の区分 | [flow_dispatch](../records/flow_dispatch_2026-11-15.md) | 同上の回帰と区分の切替試験 |
+| 圧力のみ未収束時の精密化 | [gap_house_replay](../records/gap_house_replay_2026-11-15.md) | Issue #33 元入力の1月744時間・5条件 |
+| Ao/Af の復元 | [aoaf_report_restoration](../records/aoaf_report_restoration_2026-11-16.md) | 報告書の湿潤条件の参照値、24試験、168時間の住宅計算 |
+| 湿度要求の風量選定 | [humidity_airflow_control](../records/humidity_airflow_control_2026-11-15.md) | 5潜熱方式の年間計算と独立の水分収支 |
+| 複数台湿度制御 | [humidity_capacity_coupling](../records/humidity_capacity_coupling_2026-11-15.md) | 回帰試験、合成気象の年間、住宅の季節・年間各24条件 |
 | 窓透過日射の配分、零容量層、暖房ファン探索、NaT | 各 commit の単体テスト（test_scr_distribution_simheat.py、test_surfaces_response_conduction.py、test_aircon_controller.cpp、test_to_jsonable.py） | テストの存在と内容を読解。本改訂での実行はしていない |

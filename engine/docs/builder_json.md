@@ -470,7 +470,7 @@ RC/CTFの詳細は以下:
 `aircon` を書くと、builder が aircon ノードと換気ブランチ（2本）を生成して `nodes/ventilation_branches` に追加します。
 
 **特徴（遠隔 set）**: `set` と `in`/`out` は同一空間である必要はありません。  
-エアコンが設置されていない室（例: LDK）を `set` にし、実機の吸込・吹出を別空間（例: 階間）に置く構成をサポートします。階間→LDK などの別換気・熱結合があれば、遠隔空間の温度を制御できます。詳細は [`aircon_control_overview.md`](aircon_control_overview.md) 冒頭を参照。
+エアコンが設置されていない室（例: LDK）を `set` にし、実機の吸込・吹出を別空間（例: 階間）に置く構成をサポートします。階間→LDK などの別換気・熱結合があれば、遠隔空間の温度を制御できます。詳細は [`aircon_control.md`](aircon_control.md) 冒頭を参照。
 
 代表フィールド（概略）:
 
@@ -480,13 +480,13 @@ RC/CTFの詳細は以下:
 - `pre_temp`（必須）: 目標温度（スカラー/配列）
 - `model`（任意）: エアコンモデル種別。`CRIEPI` / `RAC` / `DUCT_CENTRAL` / `LATENT_EVALUATE`。**未指定時は RAC**
 - `mode`（必須）: 運転モード（時系列）
-- `ac_spec`（任意）: 能力・電力・風量などの仕様JSON。モデル別の形は `docs/aircon_spec_reference.md` を参照。制御用最低能力は `ac_spec.min_process.{heating,cooling}` [kW]（未指定時は `0.1×Q.rtd`、無ければ `0.1×Q.max`）
+- `ac_spec`（任意）: 能力・電力・風量などの仕様JSON。モデル別の形は `docs/aircon_control.md` を参照。制御用最低能力は `ac_spec.min_process.{heating,cooling}` [kW]（未指定時は `0.1×Q.rtd`、無ければ `0.1×Q.max`）
 - `vol`（任意）: 固定風量（未指定時は既定値）。`p_max` などが無いときの既定
 - `vol_zero`（任意）: 熱処理負荷が 0 のときの循環風量 [m³/s]（DUCT_CENTRAL）。未指定は 0。換気用の下限風量に使う
 - `p_max` / `p1` / `q1` / `q_max`（任意）: 揃っていれば固定風量の代わりにファン枝を作る。`vol` はファン枝に書かない
 - `area` / `k_total`（任意）: ファン時の空調→吹出つなぎ（`pressure_loss`）。省略時は `area=0.05`、`k_total=1`
 - `in`/`out`（任意）: 吸込/吹出ノード（省略時は `set`）。`set` と異なってよい（遠隔 set）
-- `control_mode`（任意）: `temperature_priority`（既定）/ `humidity_priority` / `temperature_humidity` / `ideal_room_load`。各方式は [`aircon_room_humidity_modes.md`](../../docs/aircon_room_humidity_modes.md)
+- `control_mode`（任意）: `temperature_priority`（既定）/ `humidity_priority` / `temperature_humidity` / `ideal_room_load`。各方式は [`aircon.md`](../../docs/aircon.md)
 - `pre_rh`（任意）: 室RH目標 [%]。温度優先では未達評価のみ。湿度優先・温湿度満足・`ideal_room_load` の冷房時は必須
 - `max_overcooling`（任意）: 湿度優先の許容過冷却幅 [K]、既定2.0、有限の非負値
 - `min_coil_temperature`（任意）: 冷却コイル最低温度 [℃]、既定5.0、0〜20。BF・Ao/Afでは温度優先にも適用
