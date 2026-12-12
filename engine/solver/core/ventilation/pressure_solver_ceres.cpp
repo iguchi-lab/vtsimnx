@@ -1,6 +1,5 @@
-#include "core/ventilation/pressure_solver_impl.h"
+#include "core/ventilation/pressure_ceres_trials.h"
 #include "core/ventilation/pressure_solver_trial_spec.h"
-#include "core/ventilation/pressure_solver_internal.h"
 #include "utils/utils.h"
 
 #include <algorithm>
@@ -37,7 +36,10 @@ std::string formatSeconds(double seconds) {
 
 } // namespace
 
-void PressureSolver::Impl::logCeresTiming(const std::string& label,
+PressureCeresTrials::PressureCeresTrials(PressureSolver::Impl& owner)
+    : owner_(owner) {}
+
+void PressureCeresTrials::logCeresTiming(const std::string& label,
                                     const ceres::Solver::Summary& summary,
                                     std::function<void(const std::string&)> logger) {
     std::string sanitized = sanitizeLogLabel(label);
@@ -51,7 +53,7 @@ void PressureSolver::Impl::logCeresTiming(const std::string& label,
     if (logger) {
         logger(oss.str());
     } else {
-        writeLog(logFile_, oss.str());
+        writeLog(owner_.logFile_, oss.str());
     }
 }
 
@@ -59,7 +61,7 @@ void PressureSolver::Impl::logCeresTiming(const std::string& label,
 // Ceresソルバー実行ユーティリティ
 // =============================================================================
 
-PressureSolver::Impl::TrialResult PressureSolver::Impl::runSolverTrial(
+PressureCeresTrials::TrialResult PressureCeresTrials::runSolverTrial(
     const std::string& startLog,
     const std::string& successLog,
     ceres::Problem& problem,
@@ -71,7 +73,7 @@ PressureSolver::Impl::TrialResult PressureSolver::Impl::runSolverTrial(
     auto log = [&](const std::string& msg) {
         if (msg.empty()) return;
         if (logger) logger(msg);
-        else writeLog(logFile_, msg);
+        else writeLog(owner_.logFile_, msg);
     };
 
     log(startLog);
@@ -151,7 +153,7 @@ PressureSolver::Impl::TrialResult PressureSolver::Impl::runSolverTrial(
     return result;
 }
 
-PressureSolver::Impl::TrialResult PressureSolver::Impl::runTwoStageRelaxation(
+PressureCeresTrials::TrialResult PressureCeresTrials::runTwoStageRelaxation(
     const SimulationConstants& constants,
     ceres::Problem& problem,
     ceres::Solver::Summary& summary,
@@ -198,7 +200,7 @@ PressureSolver::Impl::TrialResult PressureSolver::Impl::runTwoStageRelaxation(
     return result;
 }
 
-PressureSolver::Impl::TrialResult PressureSolver::Impl::runUltraPreciseTrial(
+PressureCeresTrials::TrialResult PressureCeresTrials::runUltraPreciseTrial(
     const SimulationConstants& constants,
     ceres::Problem& problem,
     ceres::Solver::Summary& summary,
@@ -246,7 +248,7 @@ PressureSolver::Impl::TrialResult PressureSolver::Impl::runUltraPreciseTrial(
 // プライマリソルバー（初回圧力計算）
 // =============================================================================
 
-void PressureSolver::Impl::searchPrimaryPressure(const SimulationConstants& constants,
+void PressureCeresTrials::searchPrimaryPressure(const SimulationConstants& constants,
                                        ceres::Problem& problem,
                                        ceres::Solver::Summary& summary,
                                        SolverSetup& setup,
@@ -256,11 +258,11 @@ void PressureSolver::Impl::searchPrimaryPressure(const SimulationConstants& cons
     // A trial can end the search, but this flag never authorizes its output.
     auto checkSearchStop = [&]() -> bool {
         if (!std::isfinite(summary.final_cost)) return false;
-        PressureMap pressureMap = extractPressures(setup.pressures, setup.nodeNames);
-        auto eval = evaluatePressureSolution(pressureMap, massBalanceMaxAbs);
+        PressureMap pressureMap = owner_.extractPressures(setup.pressures, setup.nodeNames);
+        auto eval = owner_.evaluatePressureSolution(pressureMap, massBalanceMaxAbs);
         if (eval.flowOk && eval.accepted) {
             stopSearch = true;
-            writeDomainLog(logFile_, "圧力", "物理収支合格のため試行を終了します (mass_maxAbs=" +
+            writeDomainLog(owner_.logFile_, "圧力", "物理収支合格のため試行を終了します (mass_maxAbs=" +
                                    std::to_string(eval.solvedNodeMetrics.maxAbs) + ")");
             return true;
         }
@@ -270,16 +272,16 @@ void PressureSolver::Impl::searchPrimaryPressure(const SimulationConstants& cons
             oss << "物理収支未達: mass_maxAbs=" << eval.solvedNodeMetrics.maxAbs
                 << " > tol=" << massBalanceMaxAbs
                 << " → 次の手法へ";
-            writeDomainLog(logFile_, "圧力", oss.str());
+            writeDomainLog(owner_.logFile_, "圧力", oss.str());
         } else {
-            writeDomainLog(logFile_, "圧力", "物理収支評価失敗: " + eval.detail + " → 次の手法へ");
+            writeDomainLog(owner_.logFile_, "圧力", "物理収支評価失敗: " + eval.detail + " → 次の手法へ");
         }
         return false;
     };
 
     const auto& trials = ventilation::primaryTrustRegionTrials();
     if (refineForCoupling) {
-        writeDomainLog(logFile_, "圧力", "連成収束のため勾配精密化から開始します（物理許容値は維持）");
+        writeDomainLog(owner_.logFile_, "圧力", "連成収束のため勾配精密化から開始します（物理許容値は維持）");
     }
     for (const auto& t : trials) {
         // The first trial can satisfy the flow tolerance with pressure drift.
@@ -297,7 +299,7 @@ void PressureSolver::Impl::searchPrimaryPressure(const SimulationConstants& cons
     }
 
     if (!stopSearch) {
-        writeDomainLog(logFile_, "圧力", "⑤段階的緩和法でソルバーを再実行します...");
+        writeDomainLog(owner_.logFile_, "圧力", "⑤段階的緩和法でソルバーを再実行します...");
         TrialResult r = runTwoStageRelaxation(
             constants,
             problem,
@@ -317,11 +319,11 @@ void PressureSolver::Impl::searchPrimaryPressure(const SimulationConstants& cons
                     default: oss << "UNKNOWN(" << static_cast<int>(s1.termination_type) << ")"; break;
                 }
                 oss << ", 反復回数=" << s1.num_successful_steps;
-                writeDomainLog(logFile_, "圧力", oss.str());
+                writeDomainLog(owner_.logFile_, "圧力", oss.str());
             });
         (void)r;
         if (checkSearchStop()) {
-            writeDomainLog(logFile_, "圧力", "段階的緩和法で物理収支が合格しました");
+            writeDomainLog(owner_.logFile_, "圧力", "段階的緩和法で物理収支が合格しました");
         } else {
             std::ostringstream oss;
             oss << std::scientific << std::setprecision(6);
@@ -336,7 +338,7 @@ void PressureSolver::Impl::searchPrimaryPressure(const SimulationConstants& cons
             oss << ", 最終残差=" << summary.final_cost
                 << ", 許容誤差=" << r.usedTolerance
                 << ", 反復回数=" << summary.num_successful_steps;
-            writeDomainLog(logFile_, "圧力", oss.str());
+            writeDomainLog(owner_.logFile_, "圧力", oss.str());
         }
     }
 
@@ -351,12 +353,12 @@ void PressureSolver::Impl::searchPrimaryPressure(const SimulationConstants& cons
                 ventilation::configureLineSearchLbfgs(options, constants);
             });
         if (checkSearchStop()) {
-            writeDomainLog(logFile_, "圧力", "Line Search方式で物理収支が合格しました");
+            writeDomainLog(owner_.logFile_, "圧力", "Line Search方式で物理収支が合格しました");
         }
     }
 
     if (!stopSearch) {
-        writeDomainLog(logFile_, "圧力", "⑦超精密設定で最終試行します...");
+        writeDomainLog(owner_.logFile_, "圧力", "⑦超精密設定で最終試行します...");
         const double refCost = summary.final_cost;
         TrialResult r = runUltraPreciseTrial(
             constants,
@@ -365,10 +367,10 @@ void PressureSolver::Impl::searchPrimaryPressure(const SimulationConstants& cons
             "[圧力] ⑦超精密設定",
             refCost,
             [&](double usedTol) {
-                writeDomainLog(logFile_, "圧力", "調整済み許容誤差: " + std::to_string(usedTol));
+                writeDomainLog(owner_.logFile_, "圧力", "調整済み許容誤差: " + std::to_string(usedTol));
             });
         if (checkSearchStop()) {
-            writeDomainLog(logFile_, "圧力", "超精密設定で物理収支が合格しました");
+            writeDomainLog(owner_.logFile_, "圧力", "超精密設定で物理収支が合格しました");
         } else {
             std::ostringstream oss;
             oss << std::scientific << std::setprecision(6);
@@ -383,18 +385,18 @@ void PressureSolver::Impl::searchPrimaryPressure(const SimulationConstants& cons
             oss << ", 最終残差=" << summary.final_cost
                 << ", 許容誤差=" << r.usedTolerance
                 << ", 反復回数=" << summary.num_successful_steps;
-            writeDomainLog(logFile_, "圧力", oss.str());
+            writeDomainLog(owner_.logFile_, "圧力", oss.str());
         }
     }
 
     if (!stopSearch) {
-        writeDomainLog(logFile_, "圧力", "全てのソルバー手法で物理収支合格に至りませんでした"
+        writeDomainLog(owner_.logFile_, "圧力", "全てのソルバー手法で物理収支合格に至りませんでした"
                            "（Ceres相対停止と物理合否は別判定）");
         std::ostringstream oss;
         oss << std::scientific << std::setprecision(6);
         oss << "最終 Ceres cost=" << summary.final_cost
             << " | mass_tol(物理)=" << massBalanceMaxAbs
             << " | 次へ: フォールバック";
-            writeDomainLog(logFile_, "圧力", oss.str());
+            writeDomainLog(owner_.logFile_, "圧力", oss.str());
     }
 }

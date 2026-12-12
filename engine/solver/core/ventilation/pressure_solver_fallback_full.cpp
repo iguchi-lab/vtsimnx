@@ -1,4 +1,5 @@
 #include "core/ventilation/pressure_solver_impl.h"
+#include "core/ventilation/pressure_ceres_trials.h"
 #include "core/ventilation/pressure_fallback_solver.h"
 #include "core/ventilation/pressure_constraints.h"
 #include "core/ventilation/pressure_solver_internal.h"
@@ -103,6 +104,7 @@ bool PressureFallbackSolver::runFullNodeTrials(const SimulationConstants& consta
                                      const std::function<void(int, const std::string&)>& fallbackLog) {
     bool physicalAccepted = false;
     auto log2 = [&](const std::string& msg) { fallbackLog(2, msg); };
+    PressureCeresTrials trials(owner_);
 
     auto checkPhysical = [&]() -> bool {
         if (!std::isfinite(fullSummary.final_cost)) return false;
@@ -123,7 +125,7 @@ bool PressureFallbackSolver::runFullNodeTrials(const SimulationConstants& consta
                         const std::function<void(ceres::Solver::Options&)>& configure,
                         bool normalizeFlowResiduals = false) {
         if (physicalAccepted) return;
-        TrialResult r = owner_.runSolverTrial(startMsg,
+        TrialResult r = trials.runSolverTrial(startMsg,
                                        /*successLog=*/"",
                                        fullProblem,
                                        fullSummary,
@@ -149,7 +151,7 @@ bool PressureFallbackSolver::runFullNodeTrials(const SimulationConstants& consta
 
     if (!physicalAccepted) {
         fallbackLog(2, "[全節点-⑤] 段階的緩和法でソルバーを再実行します");
-        TrialResult r = owner_.runTwoStageRelaxation(
+        TrialResult r = trials.runTwoStageRelaxation(
             constants,
             fullProblem,
             fullSummary,
@@ -179,7 +181,7 @@ bool PressureFallbackSolver::runFullNodeTrials(const SimulationConstants& consta
     if (!physicalAccepted) {
         fallbackLog(2, "[全節点-⑦] 超精密設定で最終試行します");
         const double refCost = fullSummary.final_cost;
-        TrialResult r = owner_.runUltraPreciseTrial(
+        TrialResult r = trials.runUltraPreciseTrial(
             constants,
             fullProblem,
             fullSummary,

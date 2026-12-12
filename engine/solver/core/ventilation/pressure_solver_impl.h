@@ -7,13 +7,13 @@
 #include "core/ventilation/pressure_balance.h"
 
 #include <ceres/ceres.h>
-#include <functional>
 #include <fstream>
 #include <memory>
 #include <optional>
 #include <unordered_map>
 
 class PressureFallbackSolver;
+class PressureCeresTrials;
 
 struct PressureSolver::Impl {
     using SolverResult = PressureSolveResult; // 内部は詳細結果を返す
@@ -27,6 +27,7 @@ struct PressureSolver::Impl {
     struct SolverSetup;
 
     friend class PressureFallbackSolver;
+    friend class PressureCeresTrials;
 
     void setInitialPressures(std::vector<double>& pressures,
                            const std::vector<std::string>& nodeNames);
@@ -39,40 +40,6 @@ struct PressureSolver::Impl {
         const EdgeProperties& edgeData,
         const PressureMap& pressureMap) const;
     void addFlowBalanceConstraints(const SolverSetup& setup, ceres::Problem& problem);
-    // Updates the numerical candidate. Final acceptance is checked by the caller.
-    void searchPrimaryPressure(const SimulationConstants& constants,
-                           ceres::Problem& problem,
-                           ceres::Solver::Summary& summary,
-                           SolverSetup& setup,
-                           double massBalanceMaxAbs,
-                           bool refineForCoupling = false);
-    TrialResult runSolverTrial(const std::string& startLog,
-                               const std::string& successLog,
-                               ceres::Problem& problem,
-                               ceres::Solver::Summary& summary,
-                               double successTolerance,
-                               const std::function<void(ceres::Solver::Options&)>& configureOptions,
-                               std::function<void(const std::string&)> logger = {},
-                               bool normalizeFlowResiduals = false);
-    TrialResult runTwoStageRelaxation(
-        const SimulationConstants& constants,
-        ceres::Problem& problem,
-        ceres::Solver::Summary& summary,
-        const std::string& labelStage1,
-        const std::string& labelStage2,
-        const std::function<void(const ceres::Solver::Summary&)>& afterStage1,
-        std::function<void(const std::string&)> logger = {});
-    TrialResult runUltraPreciseTrial(
-        const SimulationConstants& constants,
-        ceres::Problem& problem,
-        ceres::Solver::Summary& summary,
-        const std::string& labelTiming,
-        double referenceCost,
-        const std::function<void(double)>& onTolerance,
-        std::function<void(const std::string&)> logger = {});
-    void logCeresTiming(const std::string& label,
-                        const ceres::Solver::Summary& summary,
-                        std::function<void(const std::string&)> logger = {});
 
     std::optional<SolverResult> runFallbackLoop(
         const SimulationConstants& constants,

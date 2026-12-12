@@ -1,4 +1,5 @@
 #include "core/ventilation/pressure_solver_impl.h"
+#include "core/ventilation/pressure_ceres_trials.h"
 #include "core/ventilation/pressure_solver_internal.h"
 #include "network/ventilation_network.h"
 #include "utils/utils.h"
@@ -33,7 +34,8 @@ std::optional<PressureSolver::Impl::SolverResult> PressureSolver::Impl::tryPrima
     }
 
     ceres::Solver::Summary summary;
-    searchPrimaryPressure(constants, *problemPtr, summary, setup, massBalanceMaxAbs);
+    PressureCeresTrials(*this).searchPrimaryPressure(
+        constants, *problemPtr, summary, setup, massBalanceMaxAbs);
 
     PressureMap pressureMap = extractPressures(setup.pressures, setup.nodeNames);
     auto eval = evaluatePressureSolution(pressureMap, massBalanceMaxAbs, /*keepBranchFlows=*/true);
