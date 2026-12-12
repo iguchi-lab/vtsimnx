@@ -1,6 +1,7 @@
 #include "aircon/aircon_controller.h"
 
 #include "aircon/aircon_airflow.h"
+#include "aircon/aircon_tolerances.h"
 #include "aircon/aircon_humidity_control.h"
 #include "aircon/aircon_latent.h"
 #include "aircon/aircon_network_utils.h"
@@ -164,7 +165,7 @@ bool AirconController::advanceHumidityAirflowSearch(ThermalNetwork& thermal,
         if (!search.initialized) {
             if (!node.on && !node.aircon_step.humidity_demand) { search.complete = true; continue; }
             if (!node.on && !aircon::humidity_control::simultaneous(node) &&
-                room.current_t < node.current_requested_pre_temp-node.max_overcooling-1e-4) {
+                room.current_t < node.current_requested_pre_temp-node.max_overcooling-aircon::tol::kTempBandK) {
                 // An already cold, stopped room cannot start cooling to reach
                 // its lower bound. Do not manufacture heating for a fan trial.
                 search.complete = true;
@@ -230,7 +231,7 @@ bool AirconController::advanceHumidityAirflowSearch(ThermalNetwork& thermal,
                 ? node.current_requested_pre_temp
                 : std::max(room.current_t, node.current_requested_pre_temp-node.max_overcooling);
             nextHumidityHold = !aircon::humidity_control::simultaneous(node);
-            nextCapacityLimited = nextSetpoint > node.current_requested_pre_temp+1e-5;
+            nextCapacityLimited = nextSetpoint > node.current_requested_pre_temp+aircon::tol::kSetpointK;
             nextFanTrialDone = false;
         } else {
             search.restoring = true;
@@ -273,7 +274,8 @@ bool AirconController::advanceHumidityAirflowSearch(ThermalNetwork& thermal,
         if (!nextOn) timestep_.humidityFloorBlocked.insert(key);
         const double target = nextOn ? next*design : node.vol_zero;
         aircon::airflow::applyDuctCentralTargetFlow(
-            ventilation, node, OperationMode::Cooling, target, 1e-6, 1e-6);
+            ventilation, node, OperationMode::Cooling, target,
+            aircon::airflow::kCandidateFlowTolM3s, aircon::airflow::kCandidateFlowTolM3s);
         return true;
     }
     return false;
