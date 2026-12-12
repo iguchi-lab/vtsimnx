@@ -80,7 +80,7 @@ int main() {
         json cfg;
         cfg["simulation"] = {{"log", {{"verbosity", 0}}}};
         cfg["nodes"] = json::array({
-            {{"key", "AC"}, {"type", "aircon"}, {"set_node", "MISSING"}, {"t", 20.0}},
+            {{"key", "AC"}, {"type", "aircon"}, {"set_node", "MISSING"}, {"t", 20.0}, {"pre_temp", 20.0}},
         });
         std::ostringstream logs;
         expectThrows([&]() { (void)parseNodes(cfg, logs, 0); }, "missing set_node should throw");
