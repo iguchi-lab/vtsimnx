@@ -78,7 +78,7 @@ flowchart TD
 | ⑥ | Line Search | L-BFGS + Wolfe | 物理未達 |
 | ⑦ | 超精密 | DOGLEG、相対停止を残差スケールで緩和 | 物理未達 → fallback |
 
-Stage A / Stage B も ①〜④（と勾配精密化）を同じ順で持ちます。⑤〜⑦は通常試行だけです。
+集約ソルバと全節点再解も ①〜④（と勾配精密化）を同じ順で持ちます。⑤〜⑦は通常試行だけです。
 
 ---
 
@@ -89,8 +89,8 @@ Stage A / Stage B も ①〜④（と勾配精密化）を同じ順で持ちま�
 | 条件 | 動作 |
 |---|---|
 | 集約後の代表点 < 2 | 省略して `nullopt`（次は `mixed_opening`） |
-| 外部反復 | 最大 5、最低 2。各周でエッジ特性を復元してから A → 界面固定流量 → B |
-| Stage A 未収束、または界面流量が作れない | 外部反復を打ち切り、最後の種圧で通常ソルバを warm-start |
+| 外部反復 | 最大 5、最低 2。各周でエッジ特性を復元してから 集約 → 界面固定流量 → 全節点再解 |
+| 集約ソルバ未収束、または界面流量が作れない | 外部反復を打ち切り、最後の種圧で通常ソルバを warm-start |
 | 復元後に質量収支と界面流量が両方合格 | `finalHaveSolution`。warm-start へ |
 | 復元後コスト改善が 0.5% 未満（2 周目以降） | 打ち切り、warm-start |
 | warm-start の通常試行が物理合格 | `method=fallback_warmstart` で採用 |
@@ -143,13 +143,15 @@ fallback が採用できなかったあとに一度だけ走ります。
 | 司令塔 | `core/ventilation/pressure_solver_orchestrate.cpp` |
 | セットアップ・流量評価 | `core/ventilation/pressure_solver.cpp` |
 | 通常 Ceres 試行 | `pressure_solver_ceres.cpp`, `pressure_solver_trial_spec.h` |
+| 集約（スーパーノード代表圧） | `pressure_solver_fallback_aggregate.cpp` |
+| 全節点再解（界面流量固定後） | `pressure_solver_fallback_full.cpp` |
 | 開口流量を未知にした再試行 | `pressure_solver_mixed_opening.cpp` |
 | fallback 後の通常再試行 | `pressure_solver_warmstart.cpp` |
 | 残差・開口拘束・ゲージ | `pressure_constraints.{h,cpp}` |
 | 流量式 | `flow_curve.h`, `flow_calculation.h`, `flow_jacobian.h` |
 | 物理合否 | `pressure_balance.h` |
 | fallback 入口 | `pressure_fallback_solver.h`, `pressure_solver_fallback.cpp` |
-| Stage A/B・分割・変異 | `pressure_solver_fallback_*.cpp` |
+| 分割・界面固定・合否 | `pressure_solver_fallback_*.cpp` |
 | 戻り値 | `pressure_solve_result.h` |
 
 関連テスト: `test_pressure_constraints.cpp`（開口再試行）、`test_wind_pressure_continuation.cpp`、`test_pressure_solver_safety.cpp`、`test_pressure_acceptance_coupling.cpp`、`test_pressure_sparse_blocks.cpp`、`test_flow_math.cpp`。

@@ -14,8 +14,8 @@ PressureSolver::Impl::FallbackOuterAction PressureSolver::Impl::evaluateFallback
         Graph& g,
         ventilation::EdgeMutationGuard& edgeGuard,
         const SupernodePartition& partition,
-        const StageASolveResult& stageA,
-        StageBSolveResult& stageB,
+        const AggregateSolveResult& aggregate,
+        FullNodeSolveResult& fullNode,
         const InterfaceFreezeResult& freeze,
         int outer,
         int maxOuter,
@@ -26,11 +26,11 @@ PressureSolver::Impl::FallbackOuterAction PressureSolver::Impl::evaluateFallback
         const FallbackLogger& fallbackLog) {
     const double massBalanceMaxAbs = tols.massBalanceMaxAbs;
     const double interfaceFlowMaxAbs = tols.interfaceFlowMaxAbs;
-    auto& vToParamIdxB = stageB.setup.vertexToParamIndex;
-    std::vector<double>& pressuresFBB = stageB.setup.pressures;
+    auto& vToParamIdxFull = fullNode.setup.vertexToParamIndex;
+    std::vector<double>& fullNodePressures = fullNode.setup.pressures;
     const auto& vertices = partition.vertices;
     const auto& groupOfVertex = partition.groupOfVertex;
-    const PressureMap& pressureMapFB_B = stageB.pressureMap;
+    const PressureMap& fullNodePressureMap = fullNode.pressureMap;
 
     if (constants.logFallbackDetails && constants.logVerbosity >= 2) {
         writeLog(logFile_, "\t\tSupernode(B) 内部圧力:");
@@ -43,7 +43,7 @@ PressureSolver::Impl::FallbackOuterAction PressureSolver::Impl::evaluateFallback
                 int gidv = groupOfVertex[i];
                 if (gidv < 0 || printedGroup[gidv]) continue;
                 const auto& node = g[vertices[i]];
-                double p = node.calc_p ? pressuresFBB[vToParamIdxB[vertices[i]]] : node.current_p;
+                double p = node.calc_p ? fullNodePressures[vToParamIdxFull[vertices[i]]] : node.current_p;
                 std::ostringstream ospp;
                 ospp.setf(std::ios::fixed);
                 ospp << std::setprecision(6) << p;
@@ -56,11 +56,11 @@ PressureSolver::Impl::FallbackOuterAction PressureSolver::Impl::evaluateFallback
     if (constants.logVerbosity >= 2) {
         std::ostringstream osCurr;
         osCurr.setf(std::ios::scientific);
-        osCurr << std::setprecision(6) << stageB.summary.final_cost;
+        osCurr << std::setprecision(6) << fullNode.summary.final_cost;
         if (state.lastCostOuter == std::numeric_limits<double>::infinity()) {
             fallbackLog(0, outerTag + " 結果: cost=" + osCurr.str() + ", 改善率=N/A");
         } else {
-            double improve_pct = (state.lastCostOuter - stageB.summary.final_cost) /
+            double improve_pct = (state.lastCostOuter - fullNode.summary.final_cost) /
                                  std::max(1e-300, state.lastCostOuter) * 100.0;
             std::ostringstream osPct;
             osPct.setf(std::ios::fixed);
@@ -78,21 +78,21 @@ PressureSolver::Impl::FallbackOuterAction PressureSolver::Impl::evaluateFallback
     double restoredNetworkCost = std::numeric_limits<double>::infinity();
 
     {
-        std::ostringstream osfb2;
-        osfb2 << std::scientific << std::setprecision(6) << stageB.summary.final_cost;
-        if (stageB.ok) {
-            fallbackLog(0, "[圧力] [Fallback] Stage B 仮ネットワーク物理合格 | cost=" + osfb2.str() +
+        std::ostringstream osFull;
+        osFull << std::scientific << std::setprecision(6) << fullNode.summary.final_cost;
+        if (fullNode.ok) {
+            fallbackLog(0, "[圧力] [Fallback] 全節点ソルバ 仮ネットワーク物理合格 | cost=" + osFull.str() +
                                " | 外部反復 " + std::to_string(outer) + "/" +
                                std::to_string(maxOuter));
         } else {
-            fallbackLog(0, "[圧力] [Fallback] Stage B Ceres/仮物理未達 | cost=" + osfb2.str() +
+            fallbackLog(0, "[圧力] [Fallback] 全節点ソルバ Ceres/仮物理未達 | cost=" + osFull.str() +
                                " | 復元後評価へ続行");
         }
     }
 
     // 仮ネットワーク上の診断コスト（復元前）。改善率比較には使わない。
     if (!edgeGuard.empty()) {
-        auto evalTmp = evaluatePressureSolution(pressureMapFB_B, massBalanceMaxAbs);
+        auto evalTmp = evaluatePressureSolution(fullNodePressureMap, massBalanceMaxAbs);
         if (!evalTmp.flowOk) {
             fallbackLog(1, "[Network] 仮ネットワーク風量評価失敗: " + evalTmp.detail);
         } else {
@@ -119,14 +119,14 @@ PressureSolver::Impl::FallbackOuterAction PressureSolver::Impl::evaluateFallback
     for (auto v : boost::make_iterator_range(vr)) {
         const auto& node = g[v];
         if (node.calc_p) {
-            size_t idx = vToParamIdxB[v];
-            pressureMapFB[node.key] = pressuresFBB[idx];
+            size_t idx = vToParamIdxFull[v];
+            pressureMapFB[node.key] = fullNodePressures[idx];
         } else {
             pressureMapFB[node.key] = node.current_p;
         }
     }
 
-    if (stageA.hasAnchorTarget) {
+    if (aggregate.hasAnchorTarget) {
         double meanG0 = 0.0;
         int cntG0 = 0;
         for (size_t i = 0; i < vertices.size(); ++i) {
@@ -139,7 +139,7 @@ PressureSolver::Impl::FallbackOuterAction PressureSolver::Impl::evaluateFallback
         }
         if (cntG0 > 0) {
             meanG0 /= static_cast<double>(cntG0);
-            double offset = stageA.anchorTargetPressure - meanG0;
+            double offset = aggregate.anchorTargetPressure - meanG0;
             for (size_t i = 0; i < vertices.size(); ++i) {
                 if (groupOfVertex[i] != 0) continue;
                 const auto& ndG0 = g[vertices[i]];
@@ -149,7 +149,7 @@ PressureSolver::Impl::FallbackOuterAction PressureSolver::Impl::evaluateFallback
             }
             std::ostringstream osa;
             osa.setf(std::ios::fixed);
-            osa << std::setprecision(6) << stageA.anchorTargetPressure;
+            osa << std::setprecision(6) << aggregate.anchorTargetPressure;
             fallbackLog(1, "[Gauge] G0平均を " + osa.str() + " Pa に合わせました");
         }
     }
@@ -198,8 +198,8 @@ PressureSolver::Impl::FallbackOuterAction PressureSolver::Impl::evaluateFallback
     for (auto v : boost::make_iterator_range(vrB2)) {
         const auto& node = g[v];
         if (node.calc_p) {
-            size_t idx = vToParamIdxB[v];
-            state.prevPressureMapFB[node.key] = pressuresFBB[idx];
+            size_t idx = vToParamIdxFull[v];
+            state.prevPressureMapFB[node.key] = fullNodePressures[idx];
         } else {
             state.prevPressureMapFB[node.key] = node.current_p;
         }
@@ -214,10 +214,10 @@ PressureSolver::Impl::FallbackOuterAction PressureSolver::Impl::evaluateFallback
 
     const auto progress = ventilation::decideFallbackOuterProgress(
         outer, minOuter,
-        stageB.summary.final_cost, state.lastCostOuter,
+        fullNode.summary.final_cost, state.lastCostOuter,
         currNetworkCostOuter, state.lastNetworkCostOuter);
     if (progress == ventilation::FallbackOuterProgress::StopNoNetImprove) {
-        double improve_pct_ceres = (state.lastCostOuter - stageB.summary.final_cost) /
+        double improve_pct_ceres = (state.lastCostOuter - fullNode.summary.final_cost) /
                                    std::max(1e-300, state.lastCostOuter) * 100.0;
         double improve_pct_net   = (state.lastNetworkCostOuter - currNetworkCostOuter) /
                                    std::max(1e-300, state.lastNetworkCostOuter) * 100.0;
@@ -231,7 +231,7 @@ PressureSolver::Impl::FallbackOuterAction PressureSolver::Impl::evaluateFallback
         return FallbackOuterAction::StopOuter;
     }
     if (progress == ventilation::FallbackOuterProgress::StopNoCeresImprove) {
-        double improve_pct_ceres = (state.lastCostOuter - stageB.summary.final_cost) /
+        double improve_pct_ceres = (state.lastCostOuter - fullNode.summary.final_cost) /
                                    std::max(1e-300, state.lastCostOuter) * 100.0;
         double improve_pct_net   = (state.lastNetworkCostOuter - currNetworkCostOuter) /
                                    std::max(1e-300, state.lastNetworkCostOuter) * 100.0;
@@ -245,7 +245,7 @@ PressureSolver::Impl::FallbackOuterAction PressureSolver::Impl::evaluateFallback
         return FallbackOuterAction::StopOuter;
     }
 
-    state.lastCostOuter = stageB.summary.final_cost;
+    state.lastCostOuter = fullNode.summary.final_cost;
     state.lastNetworkCostOuter = currNetworkCostOuter;
     fallbackLog(0, outerTag + " 継続: 次反復へ引継ぎ");
     return FallbackOuterAction::ContinueOuter;

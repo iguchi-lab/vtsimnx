@@ -171,7 +171,7 @@ int main() {
         n.indices[3] = -1;  // fixed pressure boundary
         checkResidual(n, {1}, true);
         checkResidual(n, {1,2}, false);
-        n.indices[2] = 1;   // Stage A: two vertices share one scalar unknown
+        n.indices[2] = 1;   // aggregate: two vertices share one scalar unknown
         checkResidual(n, {1}, true);
         checkResidual(n, {1,2}, false);
         // A boundary whose endpoints alias must contribute flow but zero d/dp.

@@ -91,12 +91,12 @@ std::optional<PressureSolveResult> PressureFallbackSolver::run(
         }
         fallbackLog(0, outerTag + " 開始 | " + prevCostText);
 
-        fallbackLog(1, "[A] スーパーノード代表圧フェーズ開始" +
-                           std::string(outer >= 2 ? " | source=B(prev)" : " | source=A(current)"));
-        PressureSolver::Impl::StageASolveResult stageA = owner_.solveStageAReduced(
+        fallbackLog(1, "[集約] スーパーノード代表圧フェーズ開始" +
+                           std::string(outer >= 2 ? " | source=全節点(prev)" : " | source=集約(current)"));
+        PressureSolver::Impl::AggregateSolveResult aggregate = owner_.solveAggregatedNetwork(
             constants, g, partition, state.prevPressureMapFB, fallbackLog);
-        if (!ventilation::canProceedToFallbackStageB(stageA.ok, /*interfaceFreezeSkipped=*/false)) {
-            fallbackLog(0, "[圧力] [Fallback] Stage A 未収束のため外部反復を打ち切り");
+        if (!ventilation::canProceedToFullNodeSolve(aggregate.ok, /*interfaceFreezeSkipped=*/false)) {
+            fallbackLog(0, "[圧力] [Fallback] 集約ソルバ未収束のため外部反復を打ち切り");
             break;
         }
 
@@ -104,27 +104,27 @@ std::optional<PressureSolveResult> PressureFallbackSolver::run(
             g,
             edgeGuard,
             partition,
-            stageA.mapping,
-            stageA.pressureMap,
+            aggregate.mapping,
+            aggregate.pressureMap,
             state.prevPressureMapFB,
             outer,
             fallbackLog);
-        if (!ventilation::canProceedToFallbackStageB(stageA.ok, freeze.skipped)) {
+        if (!ventilation::canProceedToFullNodeSolve(aggregate.ok, freeze.skipped)) {
             fallbackLog(0, "[圧力] [WARN] [Fallback] 界面流量評価に失敗");
             break;
         }
 
-        fallbackLog(1, "[B] 固定流量下でフルノード再解フェーズ開始");
-        PressureSolver::Impl::StageBSolveResult stageB = owner_.solveStageBFull(
-            constants, g, partition, stageA.pressureMap, fallbackLog);
+        fallbackLog(1, "[全節点] 界面流量固定のうえ全節点を再解");
+        PressureSolver::Impl::FullNodeSolveResult fullNode = owner_.solveFullNetwork(
+            constants, g, partition, aggregate.pressureMap, fallbackLog);
 
         PressureSolver::Impl::FallbackOuterAction action = owner_.evaluateFallbackOuter(
             constants,
             g,
             edgeGuard,
             partition,
-            stageA,
-            stageB,
+            aggregate,
+            fullNode,
             freeze,
             outer,
             maxOuter,

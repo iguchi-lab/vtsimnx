@@ -28,7 +28,7 @@ struct PressureSolver::Impl::SolverSetup {
     std::vector<std::vector<Edge>> incidentEdgesByVertex;
 };
 
-struct PressureSolver::Impl::StageAMapping {
+struct PressureSolver::Impl::AggregateMapping {
     std::map<int, size_t> groupToParamIndex;
     std::map<Vertex, size_t> vertexToParamIndex;
     // 高速化用: Vertex -> param index（無ければ -1）
@@ -37,7 +37,7 @@ struct PressureSolver::Impl::StageAMapping {
     size_t parameterCount = 0;
 };
 
-struct PressureSolver::Impl::StageBSetup {
+struct PressureSolver::Impl::FullNodeSetup {
     std::map<Vertex, size_t> vertexToParamIndex;
     // 高速化用: Vertex -> param index（無ければ -1）
     std::vector<int> vertexToParamIndexVec;
@@ -54,8 +54,8 @@ struct PressureSolver::Impl::SupernodePartition {
     size_t condensedNodeCount = 0;
 };
 
-struct PressureSolver::Impl::StageASolveResult {
-    StageAMapping mapping;
+struct PressureSolver::Impl::AggregateSolveResult {
+    AggregateMapping mapping;
     std::vector<double> pressures;
     PressureMap pressureMap;
     ceres::Solver::Summary summary;
@@ -73,8 +73,8 @@ struct PressureSolver::Impl::InterfaceFreezeResult {
     std::vector<std::pair<Edge, double>> frozenFlows;
 };
 
-struct PressureSolver::Impl::StageBSolveResult {
-    StageBSetup setup;
+struct PressureSolver::Impl::FullNodeSolveResult {
+    FullNodeSetup setup;
     PressureMap pressureMap;
     ceres::Solver::Summary summary;
     bool ok = false;

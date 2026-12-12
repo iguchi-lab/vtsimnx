@@ -4,7 +4,7 @@
 
 #include <optional>
 
-// Fallback 経路（partition / StageA / mutation / StageB / decision）の入口。
+// Fallback 経路（partition / aggregate / mutation / full-node / decision）の入口。
 // Ceres 依存は実装側に閉じ、公開 PressureSolver ヘッダには出さない。
 class PressureFallbackSolver {
 public:

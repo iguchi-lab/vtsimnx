@@ -25,12 +25,12 @@ struct PressureSolver::Impl {
 
     struct TrialResult;
     struct SolverSetup;
-    struct StageAMapping;
-    struct StageBSetup;
+    struct AggregateMapping;
+    struct FullNodeSetup;
     struct SupernodePartition;
-    struct StageASolveResult;
+    struct AggregateSolveResult;
     struct InterfaceFreezeResult;
-    struct StageBSolveResult;
+    struct FullNodeSolveResult;
     struct FallbackOuterState;
 
     enum class FallbackOuterAction {
@@ -90,37 +90,37 @@ struct PressureSolver::Impl {
                         std::function<void(const std::string&)> logger = {});
 
     // fallback 系は PressureFallbackSolver へ委譲（宣言は互換のため残す）
-    StageAMapping buildStageAMapping(
+    AggregateMapping buildAggregateMapping(
         const Graph& graph,
         const std::vector<Vertex>& vertices,
         const std::vector<int>& groupOfVertex);
-    std::vector<double> initializeStageAPressures(
+    std::vector<double> initializeAggregatePressures(
         const Graph& graph,
-        const StageAMapping& mapping,
+        const AggregateMapping& mapping,
         const PressureMap& prevPressureMapFB);
-    void setupStageAProblem(
+    void setupAggregateProblem(
         ceres::Problem& problemFB,
-        const StageAMapping& mapping,
+        const AggregateMapping& mapping,
         Graph& graph,
         const std::vector<Vertex>& vertices,
         const std::vector<int>& groupOfVertex,
         const PressureMap& prevPressureMapFB,
         std::vector<double>& pressuresFB,
-        int superCountA,
+        int superCount,
         const std::vector<std::vector<Edge>>& incidentEdgesByVertex);
-    StageBSetup buildStageBSetup(
+    FullNodeSetup buildFullNodeSetup(
         const Graph& graph,
-        const PressureMap& stageAPressureMap);
-    bool runStageBTrials(const SimulationConstants& constants,
-                         ceres::Problem& problemFB2,
-                         ceres::Solver::Summary& fbSummary2,
-                         StageBSetup& setup,
+        const PressureMap& aggregatePressureMap);
+    bool runFullNodeTrials(const SimulationConstants& constants,
+                         ceres::Problem& fullProblem,
+                         ceres::Solver::Summary& fullSummary,
+                         FullNodeSetup& setup,
                          double massBalanceMaxAbs,
                          const FallbackLogger& fallbackLog);
     SupernodePartition detectSupernodePartition(
         const SimulationConstants& constants,
         const PressureMap& currentPressures);
-    StageASolveResult solveStageAReduced(
+    AggregateSolveResult solveAggregatedNetwork(
         const SimulationConstants& constants,
         Graph& g,
         const SupernodePartition& partition,
@@ -130,24 +130,24 @@ struct PressureSolver::Impl {
         Graph& g,
         ventilation::EdgeMutationGuard& edgeGuard,
         const SupernodePartition& partition,
-        const StageAMapping& stageMapping,
-        const PressureMap& pressureMapFB_A,
+        const AggregateMapping& aggregateMapping,
+        const PressureMap& aggregatePressureMap,
         const PressureMap& prevPressureMapFB,
         int outer,
         const FallbackLogger& fallbackLog);
-    StageBSolveResult solveStageBFull(
+    FullNodeSolveResult solveFullNetwork(
         const SimulationConstants& constants,
         Graph& g,
         const SupernodePartition& partition,
-        const PressureMap& pressureMapFB_A,
+        const PressureMap& aggregatePressureMap,
         const FallbackLogger& fallbackLog);
     FallbackOuterAction evaluateFallbackOuter(
         const SimulationConstants& constants,
         Graph& g,
         ventilation::EdgeMutationGuard& edgeGuard,
         const SupernodePartition& partition,
-        const StageASolveResult& stageA,
-        StageBSolveResult& stageB,
+        const AggregateSolveResult& aggregate,
+        FullNodeSolveResult& fullNode,
         const InterfaceFreezeResult& freeze,
         int outer,
         int maxOuter,

@@ -39,9 +39,9 @@ set(VENTILATION_PRESSURE_SOURCES
     core/ventilation/pressure_solver_ceres.cpp
     core/ventilation/pressure_solver_fallback.cpp
     core/ventilation/pressure_solver_fallback_partition.cpp
-    core/ventilation/pressure_solver_fallback_stage_a.cpp
+    core/ventilation/pressure_solver_fallback_aggregate.cpp
     core/ventilation/pressure_solver_fallback_mutation.cpp
-    core/ventilation/pressure_solver_fallback_stage_b.cpp
+    core/ventilation/pressure_solver_fallback_full.cpp
     core/ventilation/pressure_solver_fallback_decision.cpp
     core/ventilation/pressure_constraints.cpp
     core/ventilation/wind_pressure_continuation.cpp
