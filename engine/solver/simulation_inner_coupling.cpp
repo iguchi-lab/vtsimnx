@@ -270,7 +270,12 @@ void runInnerCoupling(InnerCouplingContext& ctx,
             rawTemperatureChange =
                 calculateTemperatureChangeByVertex(ctx.thermal.getGraph(), snap.temperature);
             if (unphysicalTemperature) {
-                throw ThermalDomainError(invalidStateDetail(ctx.thermal.getGraph(), true));
+                const auto detail = invalidStateDetail(ctx.thermal.getGraph(), true);
+                auto unit = aircon::airflow::oppositeModeOutletAircon(
+                    ctx.thermal, ctx.ventilation,
+                    detail::kCouplingTemperatureAbsMin, detail::kCouplingTemperatureAbsMax);
+                if (!unit.empty()) throw OppositeModeOutletTemperatureError(detail, std::move(unit));
+                throw ThermalDomainError(detail);
             } else if (needsInnerCoupledIteration(ctx.constants)) {
                 // 20K 混合は Picard 再反復があるときだけ。温度だけの 1 回解に
                 // 掛けると空調 ON 直後のコイル ΔT が切れ、次ステップで除熱になる。

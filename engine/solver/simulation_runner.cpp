@@ -1,5 +1,6 @@
 #include "simulation_runner.h"
 
+#include "aircon/aircon_airflow.h"
 #include "aircon/aircon_controller.h"
 #include "aircon/aircon_humidity_control.h"
 #include "core/thermal/thermal_linear_utils.h"
@@ -28,6 +29,7 @@
 #include <cstdint>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -246,6 +248,8 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
                 runInnerCoupling(innerCtx, logEnabled, iteration, initial, step, totalIterations,
                                  heatSources, forceMinTwo && iteration == 0);
             } catch (const simulation::Error& error) {
+                if (dynamic_cast<const simulation::OppositeModeOutletTemperatureError*>(&error) != nullptr)
+                    throw;
                 const bool unavailableTrial =
                     dynamic_cast<const simulation::ThermalDomainError*>(&error) != nullptr ||
                     error.code() == simulation::ErrorCode::CouplingMaxIterations;
@@ -395,14 +399,18 @@ void runSimulation(VentilationNetwork& ventNetwork,
     simulation::Context ctx{ventNetwork, thermalNetwork, humidityNetwork, contaminantNetwork,
                             airconController, constants, logs, timings, meta, metrics};
     bool ordinaryHeating = false;
-    if (constants.temperatureCalc && !constants.airconRestartBandExplicit) {
+    bool canRetryOppositeOutlet = false;
+    if (constants.temperatureCalc) {
         for (const auto& key : airconController.getAirconKeys()) {
             const auto& node = thermalNetwork.getNode(key);
-            ordinaryHeating |= aircon::onoff::usesOrdinaryHeatingRestartBand(
-                node.current_mode, node.control_mode);
+            ordinaryHeating |= !constants.airconRestartBandExplicit &&
+                aircon::onoff::usesOrdinaryHeatingRestartBand(node.current_mode, node.control_mode);
+            canRetryOppositeOutlet |= node.control_mode == "temperature_priority" &&
+                (node.current_mode == "HEATING" || node.current_mode == "COOLING") &&
+                aircon::airflow::isDuctCentralModel(node);
         }
     }
-    if (!ordinaryHeating) {
+    if (!ordinaryHeating && !canRetryOppositeOutlet) {
         runTimestepAttempt(ctx, timestepResultOut, std::nullopt);
         return;
     }
@@ -412,17 +420,58 @@ void runSimulation(VentilationNetwork& ventNetwork,
     const auto windHistory = ventNetwork.windPressureHistory();
     const bool pressureConverged = ventNetwork.getLastPressureConverged();
     const auto warmRatios = airconController.humidityAirflowWarmRatios();
+    const auto restoreAttemptStart = [&] {
+        start.restore(thermalNetwork.getGraph(), ventNetwork.getGraph());
+        ventNetwork.windPressureHistory() = windHistory;
+        ventNetwork.setLastPressureConverged(pressureConverged);
+        ventNetwork.invalidatePressureSolverContext();
+        thermalNetwork.invalidateDirectTSolveCache();
+        thermalNetwork.syncFlowRatesFromVentilationNetwork(ventNetwork);
+        humidityNetwork.invalidateCaches();
+        airconController.restoreHumidityAirflowWarmRatios(warmRatios);
+    };
     const auto& bands = aircon::onoff::kHeatingRestartBandsK;
+    const auto bandCount = ordinaryHeating ? bands.size() : 1;
     simulation::TimestepDiagnostics retries;
+    bool outletRetried = false;
+    const auto runWithOutletRetry = [&](std::optional<double> band) {
+        try {
+            runTimestepAttempt(ctx, timestepResultOut, band);
+        } catch (const simulation::OppositeModeOutletTemperatureError& error) {
+            if (!canRetryOppositeOutlet || outletRetried) throw;
+            outletRetried = true;
+            restoreAttemptStart();
+            auto& unit = thermalNetwork.getNode(error.airconKey());
+            auto scheduledMode = std::exchange(unit.current_mode, "OFF");
+            unit.on = false;
+            const bool heating = scheduledMode == "HEATING";
+            writeDomainLog(logs, "空調", unit.key + (heating
+                ? " 吹出低温候補を棄却。暖房OFFで同じ時刻を再計算"
+                : " 吹出高温候補を棄却。冷房OFFで同じ時刻を再計算"));
+            nlohmann::json event{{"kind", heating ? "cold_outlet_off_retry" : "hot_outlet_off_retry"}, {"aircon", unit.key},
+                                 {"previous_error", error.what()}};
+            try {
+                runTimestepAttempt(ctx, timestepResultOut, band);
+            } catch (...) {
+                unit.current_mode = std::move(scheduledMode);
+                event["accepted"] = false;
+                retries.record(std::move(event));
+                throw;
+            }
+            unit.current_mode = std::move(scheduledMode);
+            event["accepted"] = true;
+            retries.record(std::move(event));
+        }
+    };
     std::string previousError;
-    for (std::size_t i = 0; i < bands.size(); ++i) {
+    for (std::size_t i = 0; i < bandCount; ++i) {
         const auto retryEvent = [&] {
             return nlohmann::json{{"previous_band_k", bands[i - 1]},
                                   {"retry_band_k", bands[i]},
                                   {"previous_error", previousError}};
         };
         try {
-            runTimestepAttempt(ctx, timestepResultOut, bands[i]);
+            runWithOutletRetry(ordinaryHeating ? std::optional<double>{bands[i]} : std::nullopt);
         } catch (const simulation::Error& error) {
             if (i != 0) {
                 auto event = retryEvent();
@@ -431,20 +480,13 @@ void runSimulation(VentilationNetwork& ventNetwork,
                 event["retry_error"] = error.what();
                 retries.record(std::move(event));
             }
-            if (error.code() != simulation::ErrorCode::AirconMaxIterations || i + 1 == bands.size()) {
+            if (error.code() != simulation::ErrorCode::AirconMaxIterations || outletRetried || i + 1 == bandCount) {
                 metrics->heatingRestartDiagnostics = std::move(retries);
                 throw;
             }
             previousError = error.what();
             // These failures precede the commit of conduction history and carried latent heat.
-            start.restore(thermalNetwork.getGraph(), ventNetwork.getGraph());
-            ventNetwork.windPressureHistory() = windHistory;
-            ventNetwork.setLastPressureConverged(pressureConverged);
-            ventNetwork.invalidatePressureSolverContext();
-            thermalNetwork.invalidateDirectTSolveCache();
-            thermalNetwork.syncFlowRatesFromVentilationNetwork(ventNetwork);
-            humidityNetwork.invalidateCaches();
-            airconController.restoreHumidityAirflowWarmRatios(warmRatios);
+            restoreAttemptStart();
             continue;
         }
         if (i != 0) {
