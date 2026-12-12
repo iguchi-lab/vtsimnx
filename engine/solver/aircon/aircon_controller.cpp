@@ -350,12 +350,9 @@ void AirconController::prepareAirflowForSolve(ThermalNetwork& thermalNetwork,
                 node.aircon_step.humidity_overcool_hold = false;
                 node.aircon_control_state = node.current_pre_temp > node.current_requested_pre_temp+1e-5
                     ? AirconControlState::CapacityLimited : AirconControlState::SetpointControlled;
-                bool fan = false;
                 const double target = search.ratio * node.ac_spec["V_inner"]["cooling"]["dsgn"].get<double>();
-                aircon::airflow::updateDuctCentralFanAffinity(ventNetwork, node, OperationMode::Cooling,
-                    key, target, 1e-6, &fan);
-                if (!fan) aircon::airflow::updateDuctCentralCircuitFixedFlows(
-                    ventNetwork, node.in_node, key, target, 1e-6);
+                aircon::airflow::applyDuctCentralTargetFlow(
+                    ventNetwork, node, OperationMode::Cooling, target, 1e-6, 1e-6);
                 continue;
             }
         }
@@ -380,11 +377,7 @@ void AirconController::prepareAirflowForSolve(ThermalNetwork& thermalNetwork,
                 (trial->second.initialized || trial->second.seededFromPrevious))
                 target = trial->second.ratio * node.ac_spec["V_inner"]["cooling"]["dsgn"].get<double>();
         }
-        bool fan = false;
-        aircon::airflow::updateDuctCentralFanAffinity(ventNetwork, node, mode, key, target,
-                                                     1e-3, &fan);
-        if (!fan) aircon::airflow::updateDuctCentralCircuitFixedFlows(
-            ventNetwork, node.in_node, key, target, 1e-4);
+        aircon::airflow::applyDuctCentralTargetFlow(ventNetwork, node, mode, target, 1e-3, 1e-4);
     }
 }
 
@@ -978,12 +971,8 @@ bool AirconController::checkAndAdjustCapacity(ThermalNetwork& thermalNetwork,
                     // Using that small ceiling here could reduce airflow and
                     // turn the requested-temperature retry into an extreme trial.
                     if (flow && *flow > context.airFlowRate + 1e-4) {
-                        bool fan = false;
-                        bool changed = aircon::airflow::updateDuctCentralFanAffinity(
-                            ventNetwork, nodeProps, context.operationMode, airconKey, *flow,
-                            1e-3, &fan);
-                        if (!fan) changed = aircon::airflow::updateDuctCentralCircuitFixedFlows(
-                            ventNetwork, nodeProps.in_node, airconKey, *flow, 1e-4);
+                        bool changed = aircon::airflow::applyDuctCentralTargetFlow(
+                            ventNetwork, nodeProps, context.operationMode, *flow, 1e-3, 1e-4);
                         if (changed) {
                             timestep_.capacityLimitBracket.erase(airconKey);
                             nodeProps.current_pre_temp = nodeProps.current_requested_pre_temp;
@@ -1160,12 +1149,9 @@ bool AirconController::checkAndAdjustDuctCentralAirflow(ThermalNetwork& thermalN
         }
 
         if (!nodeProps.on) {
-            bool fan = false;
             const auto mode = aircon::network_utils::fanMode(nodeProps);
-            bool changed = aircon::airflow::updateDuctCentralFanAffinity(
-                ventNetwork, nodeProps, mode, airconKey, nodeProps.vol_zero, 1e-3, &fan);
-            if (!fan) changed = aircon::airflow::updateDuctCentralCircuitFixedFlows(
-                ventNetwork, nodeProps.in_node, airconKey, nodeProps.vol_zero, 1e-4);
+            bool changed = aircon::airflow::applyDuctCentralTargetFlow(
+                ventNetwork, nodeProps, mode, nodeProps.vol_zero, 1e-3, 1e-4);
             if (changed) {
                 adjustmentMade = true;
                 if (outProposals) {
