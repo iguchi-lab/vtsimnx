@@ -104,6 +104,13 @@
     - エアコンON/OFF切替や移流流量変更で再び `fullBuild`
   - 合格基準: 統計カウンタ遷移が期待どおり
 
+- `vtsimnx_solver_cpp_test_thermal_direct_lu_fallback`
+  - 検証内容: Cholesky 解の残差が大きいときの LU（KLU）への切り替え
+  - 具体例:
+    - Cholesky で解けた直後（LU 未分解）に、キャッシュ再利用の Cholesky 解が大残差 → LU をその場で分解して解く
+    - 最初の求解経路の同じ切り替え
+  - 合格基準: 失敗せず `LU(cached-fallback)` / `LU(fallback)`（KLU 有効時は `KLU(...)`）、解 `[1,1]`
+
 - `vtsimnx_solver_cpp_test_thermal_advection_sign`
   - 検証内容: 負流量時の移流符号整合
   - 具体例:
