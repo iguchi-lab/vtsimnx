@@ -49,8 +49,13 @@ void captureUnconstrainedTemperatureReference(ThermalNetwork& network);
 
 // Re-evaluate heat balance and setpoint constraints at the state being accepted,
 // including humidity/latent-source changes made after the temperature solve.
+// The heat balance is judged as a temperature defect |r_i|/diag_i [K] against
+// temperatureDefectTolK (the coupling temperature tolerance), like the moisture
+// acceptance. maxDefectKOut receives the largest defect when not null.
 bool validateCurrentState(ThermalNetwork& network,
                           const SimulationConstants& constants,
-                          std::ostream& logFile);
+                          double temperatureDefectTolK,
+                          std::ostream& logFile,
+                          double* maxDefectKOut = nullptr);
 
 } // namespace ThermalSolverLinearDirect

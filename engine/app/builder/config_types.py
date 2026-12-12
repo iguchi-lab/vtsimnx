@@ -65,7 +65,7 @@ class ToleranceType(TypedDict):
     convergence: float
     aircon_temperature: NotRequired[float]  # 空調ON/OFF温度差 [K]
     aircon_restart_band: NotRequired[float]  # 固定の再起動ヒステリシス床 [K]
-    thermal_balance: NotRequired[float]  # 熱収支RMSE合否 [W]
+    thermal_balance: NotRequired[float]  # 1回の熱計算の熱収支RMSE合否 [W]（受理は coupling_temperature）
     thermal_linear_residual: NotRequired[float]  # DirectT 相対残差許容
     coupling_pressure: NotRequired[float]
     coupling_temperature: NotRequired[float]

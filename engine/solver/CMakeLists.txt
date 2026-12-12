@@ -168,6 +168,7 @@ if(VTSIMNX_BUILD_CPP_TESTS)
         thermal_linear_utils
         thermal_direct_cache
         thermal_direct_lu_fallback
+        thermal_acceptance_defect
         thermal_advection_sign
         moist_enthalpy_advection
         thermal_enable_response

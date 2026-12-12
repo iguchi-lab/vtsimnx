@@ -111,6 +111,13 @@
     - 最初の求解経路の同じ切り替え
   - 合格基準: 失敗せず `LU(cached-fallback)` / `LU(fallback)`（KLU 有効時は `KLU(...)`）、解 `[1,1]`
 
+- `vtsimnx_solver_cpp_test_thermal_acceptance_defect`
+  - 検証内容: 採用状態の熱収支の受理（`validateCurrentState`）を、対角係数で正規化した温度欠損 [K] で判定すること
+  - 具体例:
+    - G=10 W/K の1節点で、熱計算後に熱源が 5e-6 W 動く → 5e-7 K ≤ 1e-6 K で受理（W の絶対値 1e-6 では不合格だった）
+    - 5e-5 W → 5e-6 K で不合格、欠損値を返す
+  - 合格基準: 合否と欠損値が一致
+
 - `vtsimnx_solver_cpp_test_thermal_advection_sign`
   - 検証内容: 負流量時の移流符号整合
   - 具体例:

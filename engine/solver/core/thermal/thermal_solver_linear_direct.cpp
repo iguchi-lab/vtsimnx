@@ -64,18 +64,26 @@ void resetDirectTCacheStats() {
 
 bool validateCurrentState(ThermalNetwork& network,
                           const SimulationConstants& constants,
-                          std::ostream& logFile) {
+                          double temperatureDefectTolK,
+                          std::ostream& logFile,
+                          double* maxDefectKOut) {
     auto& ctx = network.directTContext();
     auto& graph = network.getGraph();
     const auto& topo = ctx.topology;
     const size_t n = topo.parameterIndexToVertex.size();
+    if (maxDefectKOut) *maxDefectKOut = 0.0;
     if (n == 0) return network.getLastThermalConverged();
     if (!topo.initialized || topo.graphPtr != &graph) return false;
     ctx.postprocessReuse.valid = false;
+    // 連成の温度許容と同じ尺度で判定する。熱計算の後に湿度・潜熱が更新されても、
+    // その影響が連成で許した温度変化以内なら受理する（W の絶対値では判定しない）。
+    detail::AcceptanceDefect acceptance;
+    acceptance.toleranceK = temperatureDefectTolK;
     detail::postprocessAndReport(network, graph, topo, boost::num_vertices(graph), n,
-        constants, "accepted-state", logFile, std::chrono::high_resolution_clock::now(), ctx.stats);
-    const double balance = network.getLastThermalMaxBalance();
-    if (!std::isfinite(balance) || balance > effectiveThermalBalanceToleranceW(constants)) return false;
+        constants, "accepted-state", logFile, std::chrono::high_resolution_clock::now(), ctx.stats,
+        &acceptance);
+    if (maxDefectKOut) *maxDefectKOut = acceptance.defectK;
+    if (!network.getLastThermalConverged()) return false;
     for (size_t i = 0; i < topo.fixedRowAirconVertex.size(); ++i) {
         const Vertex ac = topo.fixedRowAirconVertex[i];
         if (ac == std::numeric_limits<Vertex>::max()) continue;

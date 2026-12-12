@@ -297,7 +297,7 @@
 | `convergence` | number |  |  |  |  | 連成反復の収束許容。coupling_* が未指定・0以下のときに使う |
 | `aircon_temperature` | number |  |  |  |  | 空調 ON/OFF の温度差判定の許容 [K] |
 | `aircon_restart_band` | number |  |  | ≥ 0 |  | 停止後の再起動ヒステリシス床 [K]。有限の非負値を明示すると全時間ステップで固定し、0で床なし。未指定時は通常暖房0.1、その他0.01 |
-| `thermal_balance` | number |  |  |  | W | 熱収支 RMSE の合否許容 [W] |
+| `thermal_balance` | number |  |  |  | W | 1回の熱計算の熱収支 RMSE の合否許容 [W]。採用状態の受理は coupling_temperature による温度欠損で判定する |
 | `thermal_linear_residual` | number |  |  |  |  | DirectT 線形残差の相対許容 max\|Ax-b\|/max(1,\|b\|) |
 | `coupling_pressure` | number |  |  |  | Pa | 連成反復の圧力変化の停止判定 [Pa]。未指定・0以下は convergence |
 | `coupling_temperature` | number |  |  |  |  | 連成反復の温度変化の停止判定 [K]。未指定・0以下は convergence |

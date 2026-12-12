@@ -74,7 +74,7 @@ class SimulationTolerance(_StrictExtraBase):
     )
     thermal_balance: Optional[float] = Field(
         default=None,
-        description="熱収支 RMSE の合否許容 [W]",
+        description="1回の熱計算の熱収支 RMSE の合否許容 [W]。採用状態の受理は coupling_temperature による温度欠損で判定する",
         json_schema_extra=field_extra(HEAT_RATE_W),
     )
     thermal_linear_residual: Optional[float] = Field(

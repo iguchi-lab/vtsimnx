@@ -55,7 +55,7 @@ struct SimulationConstants {
     // 未指定時の通常暖房は時間ステップ側で 0.1 K として求解する。
     double airconRestartBandK = 0.01;
     bool airconRestartBandExplicit = false;
-    double thermalBalanceToleranceW = 0.0;                    // 熱収支RMSE合否 [W]
+    double thermalBalanceToleranceW = 0.0;                    // 1回の熱計算の熱収支RMSE合否 [W]（採用状態は温度欠損）
     double thermalLinearResidualRelativeTolerance = 0.0;      // DirectT の max|Ax-b| / max(1,|b|) 相対許容
     double convergenceTolerance;
     // 追加: 圧力-熱の連成反復の停止判定に使う許容誤差（0以下なら convergenceTolerance を使用）

@@ -274,6 +274,13 @@ bool solveWithCachedFactorization(DirectTSolverContext& ctx,
                                  std::string& methodLabel);
 void resetOptionalDirectSolverCaches(DirectTSolverContext& ctx);
 
+// 採用状態の検査（validateCurrentState）で渡す。null なら通常の熱計算として
+// RMSE ≤ thermal_balance で収束を判定する。非 null なら温度欠損で合否を決める。
+struct AcceptanceDefect {
+    double toleranceK = 0.0; // 入力: 連成の温度許容 [K]
+    double defectK = 0.0;    // 出力: 最大の温度欠損 [K]
+};
+
 void postprocessAndReport(ThermalNetwork& network,
                           Graph& graph,
                           const TopologyCache& topo,
@@ -283,7 +290,14 @@ void postprocessAndReport(ThermalNetwork& network,
                           const std::string& method,
                           std::ostream& logFile,
                           std::chrono::high_resolution_clock::time_point startTime,
-                          DirectTStats& stats);
+                          DirectTStats& stats,
+                          AcceptanceDefect* acceptance = nullptr);
+
+// 採用状態の熱収支を対角係数で正規化した温度欠損 [K] の最大。
+// balance は固定温度行の残差を空調側へ移した後の熱収支ベクトル。
+double maxNormalizedTemperatureDefectK(const Graph& graph,
+                                       const TopologyCache& topo,
+                                       const std::vector<double>& balance);
 
 } // namespace ThermalSolverLinearDirect::detail
 
