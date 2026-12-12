@@ -307,6 +307,46 @@ def test_indoor_radiation_includes_target_side_surface_nodes():
     assert any("A-外部_wall_s" in k and "A-B_wall_s" in k for k in rad_keys)
 
 
+def test_indoor_radiation_skips_surfaces_on_outdoor_only_endpoints():
+    # key の左側が室内。右側にしか現れない外気の屋外側どうしには付けない。
+    # 室内は calc_t なし（固定温度）でも放射枝を付ける。
+    raw = {
+        "simulation": {
+            "index": {"start": "2000-01-01T00:00:00", "end": "2000-01-01T00:00:00", "timestep": 60, "length": 1},
+            "tolerance": {"ventilation": 1e-6, "thermal": 1e-6, "convergence": 1e-6},
+            "calc_flag": {"p": False, "t": False, "x": False, "c": False},
+        },
+        "nodes": [
+            {"key": "室内", "t": 22.0},
+            {"key": "床下", "t": 10.0, "calc_t": True},
+            {"key": "外部", "t": 5.0},
+        ],
+        "ventilation_branches": [],
+        "thermal_branches": [],
+        "surfaces": [
+            {"key": "室内->外部", "part": "wall", "area": 10.0, "u_value": 1.0, "comment": "south"},
+            {"key": "室内->外部", "part": "ceiling", "area": 8.0, "u_value": 1.0, "comment": "roof"},
+            {"key": "床下->外部", "part": "floor", "area": 12.0, "u_value": 1.0, "comment": "slab"},
+            {"key": "床下->外部", "part": "wall", "area": 4.0, "u_value": 1.0, "comment": "crawl"},
+        ],
+    }
+
+    out = build_config(
+        raw,
+        output_path=None,
+        add_aircon=False,
+        add_capacity=False,
+        add_surface=True,
+        add_surface_radiation=True,
+    )
+    rad = [b for b in out.get("thermal_branches", []) if b.get("subtype") == "radiation"]
+    rad_keys = [str(b.get("key", "")) for b in rad]
+    assert len(rad) == 2
+    assert any("室内-外部_wall_s" in k and "室内-外部_ceiling_s" in k for k in rad_keys)
+    assert any("床下-外部_floor_s" in k and "床下-外部_wall_s" in k for k in rad_keys)
+    assert all(not k.startswith("外部-") and "->外部-" not in k for k in rad_keys)
+
+
 def test_glass_solar_distribution_includes_target_side_surface_nodes():
     raw = {
         "simulation": {
