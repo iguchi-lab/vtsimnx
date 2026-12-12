@@ -21,6 +21,10 @@
 #include "network/humidity_network.h"
 #include "network/ventilation_network.h"
 #include "simulation_error.h"
+#include "simulation_runner_helpers.h"
+
+#include <sstream>
+#include <boost/range/iterator_range.hpp>
 
 #include <unordered_map>
 #include <utility>
@@ -173,6 +177,90 @@ void testAirconTimestepSearchInventory() {
     controller.restoreAttemptWarmState(warm);
     expectTrue(controller.humidityAirflowWarmRatios().at("warm-start") == 0.2,
                "attempt restore puts humidity airflow warm ratios back");
+}
+
+void testOppositeModeOutletAircon() {
+    using simulation::detail::kCouplingTemperatureAbsMax;
+    using simulation::detail::kCouplingTemperatureAbsMin;
+    VertexProperties unit{};
+    unit.key = "AC";
+    unit.type = "aircon";
+    unit.model = "DUCT_CENTRAL";
+    unit.on = true;
+    unit.current_mode = "HEATING";
+    unit.control_mode = "temperature_priority";
+    unit.aircon_control_state = AirconControlState::SetpointControlled;
+    unit.calc_t = true;
+    unit.current_t = 20.0;
+    VertexProperties outlet{};
+    outlet.key = "OUT";
+    outlet.type = "normal";
+    outlet.calc_t = true;
+    outlet.current_t = 20.0;
+    EdgeProperties supply{};
+    supply.key = "supply";
+    supply.source = "AC";
+    supply.target = "OUT";
+    supply.type = "fixed_flow";
+    supply.subtype = "aircon";
+    supply.current_enabled = true;
+    SimulationConstants constants{};
+    constants.temperatureCalc = true;
+    constants.logVerbosity = 0;
+    std::ostringstream logs;
+    VentilationNetwork ventilation;
+    ThermalNetwork thermal;
+    ventilation.buildFromData({unit, outlet}, {supply}, constants, logs);
+    thermal.buildFromData({unit, outlet}, {}, {supply}, constants, logs);
+    const auto detect = [&] {
+        return aircon::airflow::oppositeModeOutletAircon(
+            thermal, ventilation, kCouplingTemperatureAbsMin, kCouplingTemperatureAbsMax);
+    };
+    expectTrue(detect().empty(), "in-range duct outlet is not opposite-mode");
+
+    thermal.getNode("OUT").current_t = kCouplingTemperatureAbsMin - 12.0;
+    expectTrue(detect() == "AC", "heating names the unit for a cold outlet");
+
+    thermal.getNode("OUT").current_t = 20.0;
+    thermal.getNode("AC").current_t = kCouplingTemperatureAbsMin - 12.0;
+    expectTrue(detect() == "AC", "heating names the unit for a cold aircon node");
+
+    thermal.getNode("AC").current_t = kCouplingTemperatureAbsMax + 30.0;
+    expectTrue(detect().empty(), "heating overheat is not opposite-mode");
+
+    thermal.getNode("AC").current_t = 20.0;
+    thermal.getNode("OUT").current_t = kCouplingTemperatureAbsMax + 1.0;
+    thermal.getNode("AC").current_mode = "COOLING";
+    expectTrue(detect() == "AC", "cooling names the unit for a hot outlet");
+
+    thermal.getNode("OUT").current_t = kCouplingTemperatureAbsMin - 12.0;
+    expectTrue(detect().empty(), "cooling cold outlet is not opposite-mode");
+
+    thermal.getNode("OUT").current_t = kCouplingTemperatureAbsMax + 1.0;
+    thermal.getNode("AC").on = false;
+    expectTrue(detect().empty(), "an off unit is not retried");
+    thermal.getNode("AC").on = true;
+    thermal.getNode("AC").control_mode = "humidity_priority";
+    expectTrue(detect().empty(), "humidity-priority units are not retried");
+    thermal.getNode("AC").control_mode = "temperature_priority";
+    thermal.getNode("AC").aircon_control_state = AirconControlState::CapacityLimited;
+    expectTrue(detect().empty(), "capacity-limited trials are not retried");
+    thermal.getNode("AC").aircon_control_state = AirconControlState::SetpointControlled;
+    thermal.getNode("AC").model = "RAC";
+    expectTrue(detect().empty(), "RAC is not retried");
+    thermal.getNode("AC").model = "DUCT_CENTRAL";
+    thermal.getNode("OUT").calc_t = false;
+    expectTrue(detect().empty(), "fixed outlet temperatures are ignored");
+    thermal.getNode("OUT").calc_t = true;
+    thermal.getNode("OUT").current_t = std::numeric_limits<double>::quiet_NaN();
+    expectTrue(detect().empty(), "NaN is left to the generic thermal-domain path");
+    thermal.getNode("OUT").current_t = kCouplingTemperatureAbsMax + 1.0;
+    for (auto e : boost::make_iterator_range(boost::edges(ventilation.getGraph())))
+        ventilation.getGraph()[e].current_enabled = false;
+    expectTrue(detect().empty(), "a disabled supply branch is ignored");
+    for (auto e : boost::make_iterator_range(boost::edges(ventilation.getGraph())))
+        ventilation.getGraph()[e].current_enabled = true;
+    expectTrue(detect() == "AC", "an enabled supply branch is scanned again");
 }
 
 void testCoilDewPointContinuity() {
@@ -711,6 +799,7 @@ int main() {
     testReportAoAfReferenceValues();
     testCoilDewPointContinuity();
     testAirconTimestepSearchInventory();
+    testOppositeModeOutletAircon();
     // 正味流量: 正方向と逆方向の両方があれば direct - reverse
     {
         FlowRateMap flows;

@@ -72,6 +72,8 @@ flowchart TD
     I -->|NG・上限| K["CouplingMaxIterations"]
 ```
 
+`runSimulation()` は、通常暖房の再起動幅再試行（仕様 第十一章 §2.3）と、温度優先 DUCT_CENTRAL の逆モード吹出 OFF 再試行（§2.5）があるとき、時間段階開始状態を保存して `runTimestepAttempt()` を包みます。どちらも無いときは直接 1 回だけ実行します。
+
 要点:
 
 - **`calc_flag.x=true` かつ `coupling.moisture_enabled=true`** のとき、湿気を内側で更新し、連成反復が必要な場合は湿度変化を収束判定に含めます。

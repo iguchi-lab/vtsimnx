@@ -3,6 +3,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace simulation {
 
@@ -58,6 +59,17 @@ public:
     explicit ThermalDomainError(const std::string& detail)
         : Error(ErrorCode::ThermalNotConverged,
                 "Unphysical thermal candidate rejected; " + detail) {}
+};
+
+class OppositeModeOutletTemperatureError : public ThermalDomainError {
+public:
+    OppositeModeOutletTemperatureError(const std::string& detail, std::string airconKey)
+        : ThermalDomainError(detail), airconKey_(std::move(airconKey)) {}
+
+    const std::string& airconKey() const noexcept { return airconKey_; }
+
+private:
+    std::string airconKey_;
 };
 
 } // namespace simulation

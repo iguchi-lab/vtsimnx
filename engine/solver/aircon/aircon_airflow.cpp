@@ -2,6 +2,7 @@
 
 #include "aircon/aircon_capacity.h"
 #include "aircon/aircon_operation_mode.h"
+#include "network/thermal_network.h"
 #include "types/aircon_control_state.h"
 #include "utils/utils.h"
 
@@ -269,6 +270,38 @@ bool retryOverheatedHeatingFan(VentilationNetwork& ventNetwork,
         }
     }
     return false;
+}
+
+std::string oppositeModeOutletAircon(const ThermalNetwork& thermal,
+                                     const VentilationNetwork& ventilation,
+                                     double temperatureAbsMin,
+                                     double temperatureAbsMax) {
+    const auto& graph = thermal.getGraph();
+    const auto& ducts = ventilation.getGraph();
+    for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
+        const auto& unit = graph[v];
+        if (unit.getTypeCode() != VertexProperties::TypeCode::Aircon || !unit.on ||
+            (unit.current_mode != "HEATING" && unit.current_mode != "COOLING") ||
+            unit.control_mode != "temperature_priority" || !isDuctCentralModel(unit) ||
+            unit.aircon_control_state != AirconControlState::SetpointControlled) continue;
+        const auto oppositeExtreme = [&](const auto& node) {
+            return node.calc_t && std::isfinite(node.current_t) &&
+                (unit.current_mode == "HEATING"
+                    ? node.current_t < temperatureAbsMin
+                    : node.current_t > temperatureAbsMax);
+        };
+        if (oppositeExtreme(unit)) return unit.key;
+
+        const auto source = ventilation.getKeyToVertex().find(unit.key);
+        if (source == ventilation.getKeyToVertex().end()) continue;
+        for (auto edge : boost::make_iterator_range(boost::out_edges(source->second, ducts))) {
+            if (ducts[edge].subtype != "aircon" || !ducts[edge].current_enabled) continue;
+            const auto outlet = thermal.getKeyToVertex().find(ducts[boost::target(edge, ducts)].key);
+            if (outlet != thermal.getKeyToVertex().end() && oppositeExtreme(graph[outlet->second]))
+                return unit.key;
+        }
+    }
+    return {};
 }
 
 bool increaseAirflowForCoupledSolve(VentilationNetwork& ventNetwork,

@@ -8,6 +8,8 @@
 #include <optional>
 #include <string>
 
+class ThermalNetwork;
+
 namespace aircon::airflow {
 
 bool isDuctCentralModel(const VertexProperties& nodeProps);
@@ -58,6 +60,15 @@ bool retryOverheatedHeatingFan(VentilationNetwork& ventNetwork,
                               double maximumTemperature,
                               HeatingFanSpeedSearch& search,
                               std::ostream& logs);
+
+// 設定温度制御の DUCT_CENTRAL が、連成温度範囲を運転モードと逆向きに越えたとき
+// （暖房 T < temperatureAbsMin、冷房 T > temperatureAbsMax）その機器キーを返す。
+// 対象は本体の calc_t、または有効な subtype=aircon 吹出先。該当なしは空文字。
+// 複数台は回路網の頂点順の先頭1台。
+std::string oppositeModeOutletAircon(const ThermalNetwork& thermal,
+                                     const VentilationNetwork& ventilation,
+                                     double temperatureAbsMin,
+                                     double temperatureAbsMax);
 
 // 風量比に使う基準熱量。計測コイル熱は室温が自由なときだけ。
 struct FlowHeatBasis {
