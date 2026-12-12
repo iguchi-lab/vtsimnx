@@ -182,3 +182,35 @@ def test_http_run_keeps_hrv_and_controls_all_the_way_to_solver(
         [50 / 3600] * 3
     )
     assert "最大内部反復回数（設定値）: 7" in read_solver_log(art, out)
+
+
+def test_concentration_scheme_does_not_depend_on_topology(solver_workdir):
+    # 同じ室に、外気から直接給気する場合と、無容量の中継節点を挟む場合で結果が同じ。
+    # 以前は前者を指数の局所解析解、後者を後退 Euler で解き、つながり方で値が変わった。
+    def case(with_junction):
+        raw = config(length=3)
+        raw["nodes"] = [
+            {"key": "OA", "t": 20, "c": 100},
+            {"key": "R", "t": 20, "v": 100, "c": 0, "calc_c": True, "beta": 1e-4},
+        ]
+        if with_junction:
+            raw["nodes"].append({"key": "J", "t": 20, "v": 0, "calc_c": True})
+            raw["ventilation_branches"] = [
+                {"key": "OA->J", "vol": 0.02},
+                {"key": "J->R", "vol": 0.02},
+                {"key": "R->OA", "vol": 0.02},
+            ]
+        else:
+            raw["ventilation_branches"] = [
+                {"key": "OA->R", "vol": 0.02},
+                {"key": "R->OA", "vol": 0.02},
+            ]
+        out, art = solve(raw, solver_workdir, "topology_" + str(with_junction))
+        return read_series(art, out, "concentration_c", "R")
+
+    direct, via_junction = case(False), case(True)
+    # 出力は float32
+    assert via_junction == pytest.approx(direct, rel=1e-7)
+    # 後退 Euler: c1 = (c0 + (q·c_OA/V)·Δt) / (1 + (q/V + β)·Δt)
+    dt, k2 = 3600.0, 0.02 / 100 + 1e-4
+    assert direct[0] == pytest.approx((0.02 * 100 / 100 * dt) / (1 + k2 * dt), rel=1e-6)

@@ -89,7 +89,7 @@ flowchart LR
 ### 5. 湿度・濃度
 
 - 湿度は Eigen::SparseLU の直接法で解く（Gauss–Seidel ではない）。移流の密度は乾き空気の定数で、温湿度依存の密度は使わない。規範は [仕様 第九章](../../docs/specification/09_moisture.md)
-- 濃度は未知濃度どうしがつながる行を後退 Euler の連立陰解法で解き、つながりのない行だけ指数の局所解析解を使う。規範は [仕様 第十章](../../docs/specification/10_concentration.md)
+- 濃度は全ての未知濃度節点を後退 Euler の連立陰解法で解く（湿気・熱と同じ。つながり方で方式を変えない）。規範は [仕様 第十章](../../docs/specification/10_concentration.md)
 
 ### 6. 参考
 

@@ -169,7 +169,7 @@ int main() {
 
     // ------------------------------------------------------------------
     // 2) concentration: beta decay only (no inflow/outflow/generation)
-    //    c(t+dt) = c(t) * exp(-beta*dt)
+    //    後退 Euler: c(t+dt) = c(t) / (1 + beta*dt)
     // ------------------------------------------------------------------
     {
         auto V0 = makeNode("void");
@@ -206,7 +206,7 @@ int main() {
                                                 "test");
 
         const double dt = static_cast<double>(constants.timestep);
-        const double expected = 100.0 * std::exp(-1e-5 * dt);
+        const double expected = 100.0 / (1.0 + 1e-5 * dt);
         const auto& tG = thermal.getGraph();
         const auto& tMap = thermal.getKeyToVertex();
         const auto itB = tMap.find("B");
@@ -270,8 +270,8 @@ int main() {
         const double beta = 1e-5;
         const double k1 = m / V;
         const double k2 = beta;
-        const double k = k1 / k2;
-        const double expected = (100.0 - k) * std::exp(-k2 * dt) + k;
+        // 後退 Euler: c1 = (c0 + k1·Δt) / (1 + k2·Δt)
+        const double expected = (100.0 + k1 * dt) / (1.0 + k2 * dt);
 
         const auto& tG = thermal.getGraph();
         const auto& tMap = thermal.getKeyToVertex();
@@ -630,7 +630,7 @@ int main() {
 
     // ------------------------------------------------------------------
     // 7) concentration: deposition ON (beta>0) + generation only
-    //    c(t+dt) = (c0-k)exp(-beta*dt)+k, k=(m/V)/beta
+    //    後退 Euler: c(t+dt) = (c0 + (m/V)·Δt) / (1 + beta·Δt)
     //    deposition OFF ケースより最終濃度が低くなることも確認
     // ------------------------------------------------------------------
     {
@@ -668,8 +668,7 @@ int main() {
         const double dt = static_cast<double>(constants.timestep);
         const double k1 = 10.0 / 100.0;
         const double beta = 1e-5;
-        const double k = k1 / beta;
-        const double expected = (100.0 - k) * std::exp(-beta * dt) + k;
+        const double expected = (100.0 + k1 * dt) / (1.0 + beta * dt);
         const double expectedNoDeposition = 100.0 + k1 * dt;
         const auto& tG = thermal.getGraph();
         const auto& tMap = thermal.getKeyToVertex();
@@ -730,8 +729,8 @@ int main() {
         const double c0 = 50.0;
         const double k1 = (q * (1.0 - eta) / V) * cSrc;
         const double k2 = q / V;
-        const double k = k1 / k2;
-        const double expected = (c0 - k) * std::exp(-k2 * dt) + k;
+        // 後退 Euler: c1 = (c0 + k1·Δt) / (1 + k2·Δt)
+        const double expected = (c0 + k1 * dt) / (1.0 + k2 * dt);
 
         const auto& tG = thermal.getGraph();
         const auto& tMap = thermal.getKeyToVertex();
@@ -787,8 +786,8 @@ int main() {
         const double c0 = 50.0;
         const double k1 = (q / V) * cSrc;
         const double k2 = q / V;
-        const double k = k1 / k2;
-        const double expected = (c0 - k) * std::exp(-k2 * dt) + k;
+        // 後退 Euler: c1 = (c0 + k1·Δt) / (1 + k2·Δt)
+        const double expected = (c0 + k1 * dt) / (1.0 + k2 * dt);
 
         const auto& tG = thermal.getGraph();
         const auto& tMap = thermal.getKeyToVertex();

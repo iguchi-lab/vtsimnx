@@ -124,9 +124,9 @@
     - 湿度: implicit更新式  
       `x_{n+1} = (x_n + a*x_src)/(1+a)` と一致確認
     - 濃度: 崩壊項のみ  
-      `c(t+dt) = c(t) * exp(-beta*dt)` と一致確認
-    - 濃度: 沈着なし/あり（`beta=0` / `beta>0`）で既知解一致
-    - 濃度: `eta` 付き流入（`q*(1-eta)`）と符号付き流量（`q<0` 逆流）を既知解で検証
+      後退 Euler `c(t+dt) = c(t)/(1+beta*dt)` と一致確認
+    - 濃度: 沈着なし/あり（`beta=0` / `beta>0`）で後退 Euler の値 `(c0+k1*dt)/(1+k2*dt)` と一致
+    - 濃度: `eta` 付き流入（`q*(1-eta)`）と符号付き流量（`q<0` 逆流）を同じ式で検証
   - 合格基準: 数式ベース期待値と高精度一致
 
 - `vtsimnx_solver_cpp_test_core_physics_known_solutions`
