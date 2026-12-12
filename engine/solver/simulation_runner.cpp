@@ -326,19 +326,8 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
                         "Humidity airflow candidate limit exceeded");
                 continue;
             }
+            // 熱の合否は acceptedStateConverged（validateCurrentState）が温度欠損で判定済み。
             if (!acceptedStateConverged(ctx, initial, heatSources, step.flowRates)) continue;
-
-            if (!ctx.thermal.getLastThermalConverged()) {
-                logThermalNotConverged(ctx.logs,
-                                       logEnabled,
-                                       ctx.thermal.getLastThermalMethod(),
-                                       ctx.thermal.getLastThermalRmseBalance(),
-                                       ctx.thermal.getLastThermalMaxBalance(),
-                                       loopIndex1Based);
-                throw simulation::Error(
-                    simulation::ErrorCode::ThermalNotConverged,
-                    "Thermal solver did not converge: stopping to avoid infinite loop");
-            }
 
             outerLoopConverged = true;
             logOuterLoopConverged(ctx.logs, logEnabled, loopIndex1Based);

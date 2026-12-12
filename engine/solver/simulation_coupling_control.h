@@ -65,13 +65,6 @@ void logInnerCouplingMaxIteration(std::ostream& logs,
 
 void logAirconRecompute(std::ostream& logs, bool logEnabled);
 
-void logThermalNotConverged(std::ostream& logs,
-                            bool logEnabled,
-                            const std::string& method,
-                            double rmseBalance,
-                            double maxBalance,
-                            int loopIndex1Based);
-
 void logOuterLoopConverged(std::ostream& logs, bool logEnabled, int loopIndex1Based);
 
 void logTimestepFinished(std::ostream& logs, bool logEnabled, int totalIterations);

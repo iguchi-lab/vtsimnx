@@ -164,23 +164,6 @@ void logAirconRecompute(std::ostream& logs, bool logEnabled) {
     writeDomainLog(logs, "空調", "制御の修正が行われました。再計算を実行します。");
 }
 
-void logThermalNotConverged(std::ostream& logs,
-                            bool logEnabled,
-                            const std::string& method,
-                            double rmseBalance,
-                            double maxBalance,
-                            int loopIndex1Based) {
-    if (!logEnabled) return;
-    std::ostringstream oss;
-    oss << "[ERROR] 熱計算が未収束のため停止します (method="
-        << method
-        << ", RMSE=" << std::scientific << std::setprecision(6) << rmseBalance
-        << ", maxBalance=" << std::scientific << std::setprecision(6) << maxBalance
-        << ", loop=" << loopIndex1Based
-        << ")";
-    writeDomainLog(logs, "熱", oss.str());
-}
-
 void logOuterLoopConverged(std::ostream& logs, bool logEnabled, int loopIndex1Based) {
     if (!logEnabled) return;
     writeDomainLog(logs, "連成",
