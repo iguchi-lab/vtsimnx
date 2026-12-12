@@ -138,20 +138,7 @@ flowchart LR
 }
 ```
 
-各フラグの意味:
-
-- `add_surface`: `surfaces` の展開を行うか
-- `add_surface_solar`: `surfaces` の日射処理を行うか（`add_surface=true` のときに有効）
-- `add_surface_nocturnal`: `surfaces` の夜間放射（長波放射）処理を行うか（`add_surface=true` のときに有効）
-- `add_surface_radiation`: `surfaces` の室内放射処理を行うか（`add_surface=true` のときに有効）。対象は `key` の左側（室内側）のノード。外気など右側だけの端点の屋外側は含めない
-- `add_surface_radiation_exclude_glass`: 室内放射対象から `part="glass"` を除外するか（`add_surface_radiation=true` のときに有効、既定 `false`）
-- `add_aircon`: `aircon` の展開を行うか
-- `add_capacity`: `thermal_mass` から熱容量ノード/ブランチを生成するか
-- `add_moisture_capacity`: `moisture_capacity` から材料側湿気容量ノード（`<key>_mx`）を生成するか
-  - `true`（既定）: 展開前に当該ノードへ `calc_x=True` を立てたうえで `<key>_mx` を生成。空調ノードは `supplyX` 固定境界のため `calc_x` は付けない
-  - `false`: 湿気容量を**無効化**する（`moisture_capacity` / `moisture_capacity_unit` のどちらか一方でもあれば両方除去し、`calc_x` 強制も `_mx` 展開もしない。室ノードへ直接載せた別モデルにもしない）
-
-詳細は [`moisture_network_phase1.md`](moisture_network_phase1.md)。
+各フラグの意味と既定は [項目一覧 builder](raw_config_fields.md#builderoptions) です。`add_moisture_capacity` の展開規則は [仕様 第九章 §2.1](../../docs/specification/09_moisture.md#21-材料の湿気容量の展開)、`add_surface_radiation` の対象は [仕様 第八章 §3.2](../../docs/specification/08_thermal.md#32-室内長波放射) です。
 
 #### 3.2 応答係数の自動生成方法（CTF）
 
@@ -395,27 +382,11 @@ builder の raw_config では `key` 記法（`A->B` / `->外部` 等）から `s
 
 `surfaces` を書くと、builder が層ノード/熱ブランチ/日射/放射などを生成して `nodes/thermal_branches` に追加します。
 
-代表フィールド:
+項目の型・既定・説明は [項目一覧 surfaces[]](raw_config_fields.md#surfacemodel) と [layers[]](raw_config_fields.md#surfacelayermodel)、生成する節点・枝・容量は [仕様 第八章 表 8-1](../../docs/specification/08_thermal.md#31-壁体の展開layer_methodrc) です。注意点:
 
-- `key`（必須）: `"室->外部"` のような2端子
-- `part`（必須）: `"wall" | "floor" | "ceiling" | "glass"`  
-  （互換: `"window"` も受理し、内部では `"glass"` として扱います。前後空白・大文字小文字も正規化されます）
-- `area`（必須）
-- `layers`（任意）: `lambda`（熱伝導率 [W/(m·K)]）, `t`（厚さ **[m]**）, `v_capa`（体積熱容量 **[J/(m³·K)]**）
-  - `t` を mm で渡すと熱容量が約1000倍になるので [m] で指定すること。
-  - RC法（`layer_method="rc"`）では層ごとに `air_layer`（中空層）・`ventilated_air_layer`（通気層）を指定できる。生成する節点・枝・容量と既定値は [仕様 第八章 表 8-1](../../docs/specification/08_thermal.md#31-壁体の展開layer_methodrc)
-- `u_value`（任意）: `layers` が無い場合の表面間コンダクタンス/面積（表面抵抗を含む熱貫流率ではない）
-- `alpha_i/alpha_o`（任意）: 内外表面の対流熱伝達率
-- `layer_method`（任意）: `"rc"` or `"response"`（未指定なら builder の `surface_layer_method` が入る）
-- `solar`（任意）: 日射取得 [W/m²]（スカラー or 時系列）
-- `nocturnal` / `night_radiation`（任意）: 夜間放射 [W/m²]（スカラー or 時系列。`nocturnal` 推奨）
-- `epsilon`（任意）: 長波放射率（夜間放射・室内放射で使用）
-- `eta` / `SCR` / `SCC`（任意）: 日射吸収・配分割合（ガラス透過日射など）。小文字 `scr` / `scc` も受理
-- `scr_distribution`（任意）: `"simheat"` のみ（省略時と同じ）。`A*solar*SCR` を床50%・その他50%に分け、群内を面積×吸収率で按分して合計を保存する。受熱面 `eta` を再度掛ける旧配分は選べない（[`surface_usage.md`](../../docs/surface_usage.md)）
-- `whole_window_u`（任意、正）: 両側表面抵抗を含む窓全体の熱貫流率 [W/(m²·K)]。`part="glass"` だけで使え、`u_value`・`layers`・`response` との併用はエラー。窓本体の抵抗を `1/U − 1/alpha_i − 1/alpha_o`（`alpha_i`・`alpha_o` の既定は総合熱伝達率 1/0.11・1/0.04）とし、正でなければエラー。室内長波放射枝は生成しない（[`envelope_rating.md`](../../docs/envelope_rating.md)）
-- `a_capacity`（任意）: 表面熱容量まわりの係数（RC 展開で使用）
-- `response_method` / `response_terms`（任意）: 当該 surface だけ応答係数生成を上書き
-- `comment`（任意）
+- `layers[].t` は **m** で指定する。mm で渡すと熱容量が約1000倍になる。
+- `whole_window_u` は `part="glass"` だけで使え、`u_value`・`layers`・`response` との併用はエラー。窓本体の抵抗 `1/U − 1/alpha_i − 1/alpha_o` が正でなければエラー（[`envelope_rating.md`](../../docs/envelope_rating.md)）。
+- `scr_distribution` は `"simheat"` のみ（[`surface_usage.md`](../../docs/surface_usage.md)）。
 
 HTTP `/run` や `prepare_raw_config()` 経由でも、上記の既知フィールドは strip されません（未定義キーだけ除去）。`ac_spec` / `heat_source` / `humidity_source` の内部キーも同じ扱いです。計算せずに検査する場合は `POST /validate`、展開だけ見る場合は `POST /build` を使います。
 
