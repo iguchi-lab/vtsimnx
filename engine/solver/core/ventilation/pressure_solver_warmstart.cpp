@@ -38,8 +38,8 @@ std::optional<PressureSolveResult> PressureFallbackSolver::tryPrimaryWarmStart(
     PressureCeresTrials(owner_).searchPrimaryPressure(
         constants, *problemPtr, summary, setup, massBalanceMaxAbs);
 
-    PressureMap pressureMap = owner_.extractPressures(setup.pressures, setup.nodeNames);
-    auto eval = owner_.evaluatePressureSolution(pressureMap, massBalanceMaxAbs, /*keepBranchFlows=*/true);
+    PressureMap pressureMap = flowEval_.extractPressures(setup.pressures, setup.nodeNames);
+    auto eval = flowEval_.evaluatePressureSolution(pressureMap, massBalanceMaxAbs, /*keepBranchFlows=*/true);
     {
         std::ostringstream oss;
         oss << std::scientific << std::setprecision(6);

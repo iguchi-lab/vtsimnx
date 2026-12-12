@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/ventilation/pressure_solver_internal.h"
+#include "core/ventilation/pressure_flow_eval.h"
 
 #include <optional>
 
@@ -17,4 +18,5 @@ public:
 
 private:
     PressureSolver::Impl& owner_;
+    PressureFlowEval flowEval_;
 };

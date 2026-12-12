@@ -48,8 +48,8 @@ PressureFallbackSolver::SupernodePartition PressureFallbackSolver::detectSuperno
         // 現状の圧力差（静水圧補正込み）を推定
         double p_s = currentPressures.count(sn.key) ? currentPressures.at(sn.key) : sn.current_p;
         double p_t = currentPressures.count(tn.key) ? currentPressures.at(tn.key) : tn.current_p;
-        double p_s_total = owner_.calculateTotalPressure(p_s, sn.current_t, ep.h_from);
-        double p_t_total = owner_.calculateTotalPressure(p_t, tn.current_t, ep.h_to);
+        double p_s_total = flowEval_.calculateTotalPressure(p_s, sn.current_t, ep.h_from);
+        double p_t_total = flowEval_.calculateTotalPressure(p_t, tn.current_t, ep.h_to);
         double p_st = p_s_total - p_t_total;
 
         // 共通 Jacobian（dQ/dp）をコンダクタンス近似として使用

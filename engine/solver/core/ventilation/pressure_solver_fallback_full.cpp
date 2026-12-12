@@ -108,8 +108,8 @@ bool PressureFallbackSolver::runFullNodeTrials(const SimulationConstants& consta
 
     auto checkPhysical = [&]() -> bool {
         if (!std::isfinite(fullSummary.final_cost)) return false;
-        PressureMap pressureMap = owner_.extractPressures(setup.pressures, setup.nodeNames);
-        auto eval = owner_.evaluatePressureSolution(pressureMap, massBalanceMaxAbs);
+        PressureMap pressureMap = flowEval_.extractPressures(setup.pressures, setup.nodeNames);
+        auto eval = flowEval_.evaluatePressureSolution(pressureMap, massBalanceMaxAbs);
         if (eval.flowOk && eval.accepted) {
             physicalAccepted = true;
             std::ostringstream os;

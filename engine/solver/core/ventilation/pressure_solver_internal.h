@@ -5,6 +5,7 @@
 // to keep public compile-time dependencies low.
 
 #include "core/ventilation/pressure_solver_impl.h"
+#include "core/ventilation/pressure_balance.h"
 #include <ceres/ceres.h>
 
 #include <map>

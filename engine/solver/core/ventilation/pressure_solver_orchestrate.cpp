@@ -1,5 +1,6 @@
 #include "core/ventilation/pressure_solver_impl.h"
 #include "core/ventilation/pressure_ceres_trials.h"
+#include "core/ventilation/pressure_flow_eval.h"
 #include "core/ventilation/pressure_mixed_opening.h"
 #include "core/ventilation/pressure_solver_internal.h"
 #include "network/ventilation_network.h"
@@ -13,6 +14,7 @@
 PressureSolver::Impl::SolverResult PressureSolver::Impl::solvePressures(
     const SimulationConstants& constants, bool refineForCoupling) {
     const auto tols = ventilation::makePressureSolverTolerances(constants);
+    PressureFlowEval flow(network_, logFile_);
 
     if (!ensurePrimaryProblemCached()) {
         // calc_p ノードなし = 全圧既知。流量のみ評価して自明解として受理する。
@@ -22,7 +24,7 @@ PressureSolver::Impl::SolverResult PressureSolver::Impl::solvePressures(
         for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
             pressureMap[graph[v].key] = graph[v].current_p;
         }
-        auto eval = evaluatePressureSolution(pressureMap, tols.massBalanceMaxAbs, /*keepBranchFlows=*/true);
+        auto eval = flow.evaluatePressureSolution(pressureMap, tols.massBalanceMaxAbs, /*keepBranchFlows=*/true);
         if (!eval.flowOk) {
             network_.setLastPressureConverged(false);
             writeDomainLog(logFile_, "圧力", "[WARN] 固定圧ネットワークの風量評価に失敗: " + eval.detail);
@@ -45,8 +47,8 @@ PressureSolver::Impl::SolverResult PressureSolver::Impl::solvePressures(
     PressureCeresTrials(*this).searchPrimaryPressure(
         constants, problem, summary, setup, tols.massBalanceMaxAbs, refineForCoupling);
 
-    PressureMap pressureMap = extractPressures(pressures, nodeNames);
-    auto eval = evaluatePressureSolution(pressureMap, tols.massBalanceMaxAbs, /*keepBranchFlows=*/true);
+    PressureMap pressureMap = flow.extractPressures(pressures, nodeNames);
+    auto eval = flow.evaluatePressureSolution(pressureMap, tols.massBalanceMaxAbs, /*keepBranchFlows=*/true);
     if (!eval.flowOk) {
         writeDomainLog(logFile_, "圧力", "[WARN] primary 解の風量評価に失敗。fallback を試行します。");
         network_.setLastPressureConverged(false);

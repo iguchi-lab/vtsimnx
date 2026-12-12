@@ -11,7 +11,7 @@
 #include <vector>
 
 PressureMixedOpeningSolver::PressureMixedOpeningSolver(PressureSolver::Impl& owner)
-    : owner_(owner) {}
+    : owner_(owner), flowEval_(owner.network_, owner.logFile_) {}
 
 std::optional<PressureSolveResult> PressureMixedOpeningSolver::tryMixedOpeningPressure(
         const SimulationConstants& constants, const PressureSolver::Impl::SolverSetup& setup,
@@ -31,7 +31,7 @@ std::optional<PressureSolveResult> PressureMixedOpeningSolver::tryMixedOpeningPr
         const double coefficient = ventilation::flow_curve::openingCoefficient(properties);
         if (!std::isfinite(coefficient) || coefficient <= 0.0) continue;
         openings.push_back(edge);
-        flows.push_back(owner_.calculateFlowForEdge(seed, edge).value_or(0.0));
+        flows.push_back(flowEval_.calculateFlowForEdge(seed, edge).value_or(0.0));
     }
     if (openings.empty()) return std::nullopt;
 
@@ -69,9 +69,9 @@ std::optional<PressureSolveResult> PressureMixedOpeningSolver::tryMixedOpeningPr
     options.parameter_tolerance = 1e-15;
     ceres::Solver::Summary summary;
     ceres::Solve(options, &problem, &summary);
-    auto candidate = owner_.extractPressures(pressures, setup.nodeNames);
+    auto candidate = flowEval_.extractPressures(pressures, setup.nodeNames);
     // Recompute all flows from the original laws. Auxiliary flows are search variables only.
-    auto evaluation = owner_.evaluatePressureSolution(candidate, tolerance, /*keepBranchFlows=*/true);
+    auto evaluation = flowEval_.evaluatePressureSolution(candidate, tolerance, /*keepBranchFlows=*/true);
     writeDomainLog(owner_.logFile_, "圧力", evaluation.accepted
         ? "開口枝の風量を未知数とした再試行: 物理収支合格"
         : "開口枝の風量を未知数とした再試行: 解を不採用");

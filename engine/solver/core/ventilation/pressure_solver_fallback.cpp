@@ -15,7 +15,7 @@
 // =============================================================================
 
 PressureFallbackSolver::PressureFallbackSolver(PressureSolver::Impl& owner)
-    : owner_(owner) {}
+    : owner_(owner), flowEval_(owner.network_, owner.logFile_) {}
 
 std::optional<PressureSolveResult> PressureFallbackSolver::run(
         const SimulationConstants& constants,
@@ -61,7 +61,7 @@ std::optional<PressureSolveResult> PressureFallbackSolver::run(
     }
     fallbackLog(1, "[圧力] 最終試行の終了理由: " + terminationType);
 
-    PressureMap currentPressures = owner_.extractPressures(pressures, nodeNames);
+    PressureMap currentPressures = flowEval_.extractPressures(pressures, nodeNames);
     FallbackOuterState state;
     state.prevPressureMap = currentPressures;
 

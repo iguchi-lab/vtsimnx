@@ -3,14 +3,10 @@
 // PressureSolver 実装詳細（Ceres 依存）。ventilation 実装 .cpp からのみ include する。
 
 #include "core/ventilation/pressure_solver.h"
-#include "core/ventilation/edge_mutation_guard.h"
-#include "core/ventilation/pressure_balance.h"
 
 #include <ceres/ceres.h>
-#include <fstream>
 #include <memory>
 #include <optional>
-#include <unordered_map>
 
 class PressureFallbackSolver;
 class PressureCeresTrials;
@@ -34,45 +30,12 @@ struct PressureSolver::Impl {
     void setInitialPressures(std::vector<double>& pressures,
                            const std::vector<std::string>& nodeNames);
     bool initializeSolverSetup(SolverSetup& setup);
-
-    double calculateTotalPressure(double pressure, double temperature, double height) const;
-    std::optional<double> calculatePressureDifference(
-        const VertexProperties& sourceNode,
-        const VertexProperties& targetNode,
-        const EdgeProperties& edgeData,
-        const PressureMap& pressureMap) const;
     void addFlowBalanceConstraints(const SolverSetup& setup, ceres::Problem& problem);
 
     std::optional<SolverResult> runFallbackLoop(
         const SimulationConstants& constants,
         SolverSetup& setup,
         ceres::Solver::Summary& summary);
-
-    PressureMap extractPressures(const std::vector<double>& pressures,
-                                const std::vector<std::string>& nodeNames);
-
-    struct FlowComputationResult {
-        FlowRateMap flows;
-        ventilation::BranchFlowRateMap branchFlows;
-        bool ok = true;
-        std::string detail;
-    };
-
-    FlowComputationResult calculateFlowRates(const PressureMap& pressureMap, bool keepBranchFlows);
-    std::optional<std::map<std::string, double>> calculateIndividualFlowRates(const PressureMap& pressureMap);
-
-    ventilation::PressureSolutionEvaluation evaluatePressureSolution(
-        const PressureMap& pressureMap,
-        double massBalanceMaxAbs,
-        bool keepBranchFlows = false);
-
-    ventilation::InterfaceFlowConsistency evaluateInterfaceFlowConsistency(
-        const PressureMap& pressureMap,
-        const std::vector<std::pair<Edge, double>>& frozenFlows) const;
-
-    FlowBalanceMap verifyBalance(const FlowRateMap& flowRates);
-
-    std::optional<double> calculateFlowForEdge(const PressureMap& pressureMap, Edge edge) const;
 
     SolverResult solvePressures(const SimulationConstants& constants, bool refineForCoupling);
 

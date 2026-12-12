@@ -93,7 +93,7 @@ PressureFallbackSolver::FallbackOuterAction PressureFallbackSolver::evaluateFall
 
     // 仮ネットワーク上の診断コスト（復元前）。改善率比較には使わない。
     if (!edgeGuard.empty()) {
-        auto evalTmp = owner_.evaluatePressureSolution(fullNodePressureMap, massBalanceMaxAbs);
+        auto evalTmp = flowEval_.evaluatePressureSolution(fullNodePressureMap, massBalanceMaxAbs);
         if (!evalTmp.flowOk) {
             fallbackLog(1, "[Network] 仮ネットワーク風量評価失敗: " + evalTmp.detail);
         } else {
@@ -157,12 +157,12 @@ PressureFallbackSolver::FallbackOuterAction PressureFallbackSolver::evaluateFall
 
     // Ceres ok に関係なく、必ず元エッジ特性へ復元してから質量収支と interface を評価する。
     edgeGuard.restore();
-    auto evalFinal = owner_.evaluatePressureSolution(restoredPressures, massBalanceMaxAbs);
+    auto evalFinal = flowEval_.evaluatePressureSolution(restoredPressures, massBalanceMaxAbs);
     if (!evalFinal.flowOk) {
         fallbackLog(1, "[Fallback] 復元後質量収支評価スキップ: " + evalFinal.detail);
     } else {
         restoredNetworkCost = 0.5 * (evalFinal.solvedNodeMetrics.l2 * evalFinal.solvedNodeMetrics.l2);
-        const auto iface = owner_.evaluateInterfaceFlowConsistency(
+        const auto iface = flowEval_.evaluateInterfaceFlowConsistency(
             restoredPressures, freeze.frozenFlows);
         const bool massOk = evalFinal.accepted;
         const bool ifaceOk = ventilation::acceptInterfaceFlowConsistency(

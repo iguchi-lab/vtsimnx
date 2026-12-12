@@ -37,7 +37,7 @@ std::string formatSeconds(double seconds) {
 } // namespace
 
 PressureCeresTrials::PressureCeresTrials(PressureSolver::Impl& owner)
-    : owner_(owner) {}
+    : owner_(owner), flowEval_(owner.network_, owner.logFile_) {}
 
 void PressureCeresTrials::logCeresTiming(const std::string& label,
                                     const ceres::Solver::Summary& summary,
@@ -258,8 +258,8 @@ void PressureCeresTrials::searchPrimaryPressure(const SimulationConstants& const
     // A trial can end the search, but this flag never authorizes its output.
     auto checkSearchStop = [&]() -> bool {
         if (!std::isfinite(summary.final_cost)) return false;
-        PressureMap pressureMap = owner_.extractPressures(setup.pressures, setup.nodeNames);
-        auto eval = owner_.evaluatePressureSolution(pressureMap, massBalanceMaxAbs);
+        PressureMap pressureMap = flowEval_.extractPressures(setup.pressures, setup.nodeNames);
+        auto eval = flowEval_.evaluatePressureSolution(pressureMap, massBalanceMaxAbs);
         if (eval.flowOk && eval.accepted) {
             stopSearch = true;
             writeDomainLog(owner_.logFile_, "圧力", "物理収支合格のため試行を終了します (mass_maxAbs=" +

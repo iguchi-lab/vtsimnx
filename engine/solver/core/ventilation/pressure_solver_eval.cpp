@@ -1,6 +1,6 @@
-#include "core/ventilation/pressure_solver_impl.h"
+#include "core/ventilation/pressure_flow_eval.h"
 #include "core/ventilation/flow_calculation.h"
-#include "core/ventilation/pressure_solver_internal.h"
+#include "core/ventilation/pressure_solver.h"
 #include "network/ventilation_network.h"
 #include "utils/utils.h"
 #include "../archenv/include/archenv.h"
@@ -14,12 +14,15 @@
 #include <utility>
 #include <vector>
 
-double PressureSolver::Impl::calculateTotalPressure(double pressure, double temperature, double height) const {
+PressureFlowEval::PressureFlowEval(VentilationNetwork& network, std::ostream& logFile)
+    : network_(network), logFile_(logFile) {}
+
+double PressureFlowEval::calculateTotalPressure(double pressure, double temperature, double height) const {
     double rho = calculateDensity(temperature);
     return pressure - rho * archenv::GRAVITY * height;
 }
 
-std::optional<double> PressureSolver::Impl::calculatePressureDifference(
+std::optional<double> PressureFlowEval::calculatePressureDifference(
     const VertexProperties& sourceNode,
     const VertexProperties& targetNode,
     const EdgeProperties& edgeData,
@@ -40,8 +43,8 @@ std::optional<double> PressureSolver::Impl::calculatePressureDifference(
     return source_total - target_total;
 }
 
-PressureMap PressureSolver::Impl::extractPressures(const std::vector<double>& pressures,
-                                            const std::vector<std::string>& nodeNames) {
+PressureMap PressureFlowEval::extractPressures(const std::vector<double>& pressures,
+                                            const std::vector<std::string>& nodeNames) const {
     PressureMap pressureMap;
     for (size_t i = 0; i < nodeNames.size(); ++i) {
         pressureMap[nodeNames[i]] = pressures[i];
@@ -58,7 +61,7 @@ PressureMap PressureSolver::Impl::extractPressures(const std::vector<double>& pr
     return pressureMap;
 }
 
-FlowBalanceMap PressureSolver::Impl::verifyBalance(const FlowRateMap& flowRates) {
+FlowBalanceMap PressureFlowEval::verifyBalance(const FlowRateMap& flowRates) const {
     FlowBalanceMap balance;
 
     const auto& graph = network_.getGraph();
@@ -83,7 +86,7 @@ FlowBalanceMap PressureSolver::Impl::verifyBalance(const FlowRateMap& flowRates)
     return balance;
 }
 
-std::optional<double> PressureSolver::Impl::calculateFlowForEdge(const PressureMap& pressureMap, Edge edge) const {
+std::optional<double> PressureFlowEval::calculateFlowForEdge(const PressureMap& pressureMap, Edge edge) const {
     const auto& graph = network_.getGraph();
     auto sv = boost::source(edge, graph);
     auto tv = boost::target(edge, graph);
@@ -106,8 +109,8 @@ std::optional<double> PressureSolver::Impl::calculateFlowForEdge(const PressureM
     return flow;
 }
 
-PressureSolver::Impl::FlowComputationResult PressureSolver::Impl::calculateFlowRates(
-        const PressureMap& pressureMap, bool keepBranchFlows) {
+PressureFlowEval::FlowComputationResult PressureFlowEval::calculateFlowRates(
+        const PressureMap& pressureMap, bool keepBranchFlows) const {
     FlowComputationResult result;
 
     const auto& graph = network_.getGraph();
@@ -144,10 +147,10 @@ PressureSolver::Impl::FlowComputationResult PressureSolver::Impl::calculateFlowR
     return result;
 }
 
-ventilation::PressureSolutionEvaluation PressureSolver::Impl::evaluatePressureSolution(
+ventilation::PressureSolutionEvaluation PressureFlowEval::evaluatePressureSolution(
         const PressureMap& pressureMap,
         double massBalanceMaxAbs,
-        bool keepBranchFlows) {
+        bool keepBranchFlows) const {
     ventilation::PressureSolutionEvaluation eval;
     FlowComputationResult flowComp = calculateFlowRates(pressureMap, keepBranchFlows);
     if (!flowComp.ok) {
@@ -166,7 +169,7 @@ ventilation::PressureSolutionEvaluation PressureSolver::Impl::evaluatePressureSo
     return eval;
 }
 
-ventilation::InterfaceFlowConsistency PressureSolver::Impl::evaluateInterfaceFlowConsistency(
+ventilation::InterfaceFlowConsistency PressureFlowEval::evaluateInterfaceFlowConsistency(
         const PressureMap& pressureMap,
         const std::vector<std::pair<Edge, double>>& frozenFlows) const {
     ventilation::InterfaceFlowConsistency out;
@@ -187,8 +190,8 @@ ventilation::InterfaceFlowConsistency PressureSolver::Impl::evaluateInterfaceFlo
     return out;
 }
 
-std::optional<std::map<std::string, double>> PressureSolver::Impl::calculateIndividualFlowRates(
-    const PressureMap& pressureMap) {
+std::optional<std::map<std::string, double>> PressureFlowEval::calculateIndividualFlowRates(
+    const PressureMap& pressureMap) const {
     std::map<std::string, double> individualFlowRates;
 
     const auto& graph = network_.getGraph();

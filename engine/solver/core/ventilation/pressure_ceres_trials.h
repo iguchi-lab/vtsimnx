@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/ventilation/pressure_solver_internal.h"
+#include "core/ventilation/pressure_flow_eval.h"
 
 #include <ceres/ceres.h>
 
@@ -54,4 +55,5 @@ private:
                         std::function<void(const std::string&)> logger = {});
 
     Impl& owner_;
+    PressureFlowEval flowEval_;
 };

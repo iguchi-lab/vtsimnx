@@ -20,7 +20,7 @@ PressureFallbackSolver::InterfaceFreezeResult PressureFallbackSolver::freezeInte
     const auto& groupOfVertex = partition.groupOfVertex;
 
     PressureMap pressureMapForFixed = (outer >= 2) ? prevPressureMap : aggregatePressureMap;
-    auto indivOpt = owner_.calculateIndividualFlowRates(pressureMapForFixed);
+    auto indivOpt = flowEval_.calculateIndividualFlowRates(pressureMapForFixed);
     if (!indivOpt) {
         fallbackLog(2, "[界面] 固定流量化スキップ: 風量評価失敗");
         result.skipped = true;

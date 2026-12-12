@@ -1,6 +1,8 @@
 #pragma once
 
 #include "core/ventilation/pressure_solver_impl.h"
+#include "core/ventilation/pressure_flow_eval.h"
+#include "core/ventilation/edge_mutation_guard.h"
 
 #include <ceres/ceres.h>
 
@@ -169,4 +171,5 @@ private:
         const FallbackLogger& fallbackLog);
 
     Impl& owner_;
+    PressureFlowEval flowEval_;
 };
