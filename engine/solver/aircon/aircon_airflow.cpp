@@ -241,19 +241,36 @@ bool applyDuctCentralTargetFlow(VentilationNetwork& ventNetwork,
                                 const VertexProperties& nodeProps,
                                 OperationMode operationMode,
                                 double targetFlowM3s,
+                                const DuctCentralFlowWrite& write) {
+    bool fan = false;
+    bool changed = updateDuctCentralFanAffinity(ventNetwork, nodeProps, operationMode,
+        nodeProps.key, targetFlowM3s, write.ratioTol, &fan, write.fanUpdate, write.search);
+    if (write.fanPresent) *write.fanPresent = fan;
+    if (fan) return changed;
+    if (write.requireIntakeForFixedFlow && nodeProps.in_node.empty()) return changed;
+    if (write.increaseFixedFlowAbove &&
+        !(targetFlowM3s > *write.increaseFixedFlowAbove + write.fixedFlowTolM3s))
+        return changed;
+    return updateDuctCentralCircuitFixedFlows(
+        ventNetwork, nodeProps.in_node, nodeProps.key, targetFlowM3s, write.fixedFlowTolM3s);
+}
+
+bool applyDuctCentralTargetFlow(VentilationNetwork& ventNetwork,
+                                const VertexProperties& nodeProps,
+                                OperationMode operationMode,
+                                double targetFlowM3s,
                                 double ratioTol,
                                 double fixedFlowTolM3s,
                                 bool* fanPresent,
                                 FanSpeedUpdate update,
                                 HeatingFanSpeedSearch* search) {
-    bool fan = false;
-    bool changed = updateDuctCentralFanAffinity(ventNetwork, nodeProps, operationMode,
-        nodeProps.key, targetFlowM3s, ratioTol, &fan, update, search);
-    if (fanPresent) *fanPresent = fan;
-    if (!fan)
-        changed = updateDuctCentralCircuitFixedFlows(
-            ventNetwork, nodeProps.in_node, nodeProps.key, targetFlowM3s, fixedFlowTolM3s);
-    return changed;
+    DuctCentralFlowWrite write;
+    write.ratioTol = ratioTol;
+    write.fixedFlowTolM3s = fixedFlowTolM3s;
+    write.fanPresent = fanPresent;
+    write.fanUpdate = update;
+    write.search = search;
+    return applyDuctCentralTargetFlow(ventNetwork, nodeProps, operationMode, targetFlowM3s, write);
 }
 
 bool retryOverheatedHeatingFan(VentilationNetwork& ventNetwork,
@@ -363,12 +380,8 @@ bool increaseAirflowForCoupledSolve(VentilationNetwork& ventNetwork,
         const auto target = computeTargetFlowFromProcessedHeat(
             node, mode, basis.heatW, node.vol_zero, minProcessW);
         if (!target || !std::isfinite(*target)) continue;
-        bool fanPresent = false;
-        bool changed = updateDuctCentralFanAffinity(ventNetwork, node, mode,
-                                                   node.key, *target, 1e-3, &fanPresent,
-                                                   FanSpeedUpdate::IncreaseOnly);
-        if (!fanPresent && !node.in_node.empty()) {
-            double currentFlow = 0.0;
+        double currentFlow = 0.0;
+        if (!node.in_node.empty()) {
             const auto& vg = ventNetwork.getGraph();
             for (auto e : boost::make_iterator_range(boost::edges(vg))) {
                 const auto& source = vg[boost::source(e, vg)].key;
@@ -379,12 +392,16 @@ bool increaseAirflowForCoupledSolve(VentilationNetwork& ventNetwork,
                     currentFlow = std::max(currentFlow, std::abs(vg[e].current_vol));
                 }
             }
-            const double tol = std::max(1e-6, 1e-3 * std::max(currentFlow, *target));
-            if (*target > currentFlow + tol) {
-                changed = updateDuctCentralCircuitFixedFlows(
-                    ventNetwork, node.in_node, node.key, *target, tol);
-            }
         }
+        bool fanPresent = false;
+        DuctCentralFlowWrite write;
+        write.ratioTol = 1e-3;
+        write.fixedFlowTolM3s = std::max(1e-6, 1e-3 * std::max(currentFlow, *target));
+        write.fanUpdate = FanSpeedUpdate::IncreaseOnly;
+        write.fanPresent = &fanPresent;
+        write.requireIntakeForFixedFlow = true;
+        write.increaseFixedFlowAbove = currentFlow;
+        bool changed = applyDuctCentralTargetFlow(ventNetwork, node, mode, *target, write);
         if (!changed) continue;
         if (fanPresent && search && node.current_mode == "HEATING") search->recordPredictorIncrease();
         updated = true;
