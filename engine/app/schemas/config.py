@@ -59,22 +59,22 @@ class SimulationTolerance(_StrictExtraBase):
     )
     thermal: Optional[float] = Field(
         default=None,
-        description="互換代表値（未指定の用途別キーへコピー）。従来は熱/空調で共用",
+        description="互換の代表値。未指定の用途別キーへコピーする。従来どおり必須",
     )
-    convergence: Optional[float] = Field(default=None, description="連成収束許容")
+    convergence: Optional[float] = Field(default=None, description="連成反復の収束許容。coupling_* が未指定・0以下のときに使う")
     aircon_temperature: Optional[float] = Field(
         default=None,
-        description="空調ON/OFF温度差許容 [K]",
+        description="空調 ON/OFF の温度差判定の許容 [K]",
     )
     aircon_restart_band: Optional[float] = Field(
         default=None,
         ge=0,
         allow_inf_nan=False,
-        description="再起動ヒステリシス床 [K]。明示時は固定（0で床なし）。未指定時は通常暖房0.1、その他0.01",
+        description="停止後の再起動ヒステリシス床 [K]。有限の非負値を明示すると全時間ステップで固定し、0で床なし。未指定時は通常暖房0.1、その他0.01",
     )
     thermal_balance: Optional[float] = Field(
         default=None,
-        description="熱収支RMSE合否許容 [W]",
+        description="熱収支 RMSE の合否許容 [W]",
         json_schema_extra=field_extra(HEAT_RATE_W),
     )
     thermal_linear_residual: Optional[float] = Field(
@@ -83,50 +83,50 @@ class SimulationTolerance(_StrictExtraBase):
     )
     coupling_pressure: Optional[float] = Field(
         default=None,
-        description="連成(圧力)許容 [Pa]",
+        description="連成反復の圧力変化の停止判定 [Pa]。未指定・0以下は convergence",
         json_schema_extra=field_extra(PRESSURE_PA),
     )
     coupling_temperature: Optional[float] = Field(
         default=None,
-        description="連成(温度)許容 [K]",
+        description="連成反復の温度変化の停止判定 [K]。未指定・0以下は convergence",
     )
     coupling_humidity: Optional[float] = Field(
         default=None,
-        description="連成(湿気)許容",
+        description="連成反復の湿度変化の停止判定 [kg/kg]。未指定・0以下は convergence",
     )
 
 
 class SimulationCalcFlag(_StrictExtraBase):
-    p: Optional[bool] = None
-    t: Optional[bool] = None
-    x: Optional[bool] = None
-    c: Optional[bool] = None
+    p: Optional[bool] = Field(default=None, description="圧力（換気）計算の全体 ON/OFF。builder が自動設定する")
+    t: Optional[bool] = Field(default=None, description="温度（熱）計算の全体 ON/OFF。builder が自動設定する")
+    x: Optional[bool] = Field(default=None, description="湿度計算の全体 ON/OFF。nodes[].calc_x と組み合わせる")
+    c: Optional[bool] = Field(default=None, description="濃度計算の全体 ON/OFF。nodes[].calc_c と組み合わせる")
 
 
 class SimulationLog(_StrictExtraBase):
-    verbosity: Optional[int] = Field(default=None, strict=True, ge=0, le=3)
+    verbosity: Optional[int] = Field(description="ログの詳細度。0 silent、1 normal（既定）、2 verbose、3 debug", default=None, strict=True, ge=0, le=3)
 
 
 class SimulationIteration(_StrictExtraBase):
-    max_inner: Optional[int] = Field(default=None, strict=True, gt=0)
-    max_coupling: Optional[int] = Field(default=None, strict=True, gt=0)
-    max_aircon_control: Optional[int] = Field(default=None, strict=True, gt=0)
+    max_inner: Optional[int] = Field(description="内側連成の反復上限。既定100", default=None, strict=True, gt=0)
+    max_coupling: Optional[int] = Field(description="連成反復の上限。既定は max_inner", default=None, strict=True, gt=0)
+    max_aircon_control: Optional[int] = Field(description="空調制御の外側反復の上限。既定は max_inner", default=None, strict=True, gt=0)
 
 
 class SimulationCoupling(_StrictExtraBase):
-    moisture_enabled: Optional[bool] = None
-    humidity_relaxation: Optional[float] = Field(default=None, gt=0, le=1, allow_inf_nan=False)
-    temperature_relaxation: Optional[float] = Field(default=None, gt=0, le=1, allow_inf_nan=False)
-    latent_relaxation: Optional[float] = Field(default=None, gt=0, le=1, allow_inf_nan=False)
+    moisture_enabled: Optional[bool] = Field(default=None, description="換気・熱・湿気の3回路網連成。既定 true")
+    humidity_relaxation: Optional[float] = Field(description="湿度の緩和係数。既定1.0", default=None, gt=0, le=1, allow_inf_nan=False)
+    temperature_relaxation: Optional[float] = Field(description="温度 Picard 緩和の上限（振動時はさらに下げる）。既定1.0", default=None, gt=0, le=1, allow_inf_nan=False)
+    latent_relaxation: Optional[float] = Field(description="潜熱フィードバックの緩和。既定0.5", default=None, gt=0, le=1, allow_inf_nan=False)
     latent_coupling_mode: Optional[Union[Literal[0, 1, 2], Literal[
         "disabled", "Disabled", "DISABLED", "from_humidity_change", "FromHumidityChange",
         "feedback_to_thermal", "FeedbackToThermal", "from_phase_change", "FromPhaseChange",
-    ]]] = None
-    latent_absolute_tolerance_w: Optional[float] = Field(default=None, ge=0, allow_inf_nan=False)
-    latent_relative_tolerance: Optional[float] = Field(default=None, ge=0, allow_inf_nan=False)
-    moist_enthalpy_enabled: Optional[bool] = None
-    humidity_solver_max_iter: Optional[int] = Field(default=None, strict=True, gt=0)
-    humidity_solver_tolerance: Optional[float] = Field(default=None, gt=0, allow_inf_nan=False)
+    ]]] = Field(default=None, description="潜熱→熱の連成。disabled（既定, 0）/ from_phase_change（2）/ from_humidity_change（1, 非推奨・警告）")
+    latent_absolute_tolerance_w: Optional[float] = Field(description="潜熱源の収束の絶対許容 [W]。|ΔQ| ≤ abs + rel·max(|Q_old|,|Q_new|)。既定1.0", default=None, ge=0, allow_inf_nan=False)
+    latent_relative_tolerance: Optional[float] = Field(description="潜熱源の収束の相対許容。既定1e-3", default=None, ge=0, allow_inf_nan=False)
+    moist_enthalpy_enabled: Optional[bool] = Field(default=None, description="換気移流・空気蓄熱・空調処理を湿り空気エンタルピーで解く。既定 false")
+    humidity_solver_max_iter: Optional[int] = Field(description="廃止予定。直接法のため無視する（警告）", default=None, strict=True, gt=0)
+    humidity_solver_tolerance: Optional[float] = Field(description="湿気の直接法の残差許容。既定1e-9", default=None, gt=0, allow_inf_nan=False)
 
 
 class SimulationWarmup(_StrictExtraBase):
@@ -137,19 +137,19 @@ class SimulationWarmup(_StrictExtraBase):
 
 
 class SimulationSection(_StrictExtraBase):
-    index: SimulationIndex
-    tolerance: Optional[SimulationTolerance] = None
-    calc_flag: Optional[SimulationCalcFlag] = None
-    log: Optional[SimulationLog] = None
-    iteration: Optional[SimulationIteration] = None
-    coupling: Optional[SimulationCoupling] = None
-    warmup: Optional[SimulationWarmup] = None
-    max_inner_iteration: Optional[int] = Field(default=None, strict=True, gt=0)
-    max_coupling_iteration: Optional[int] = Field(default=None, strict=True, gt=0)
-    max_aircon_control_iteration: Optional[int] = Field(default=None, strict=True, gt=0)
+    index: SimulationIndex = Field(description="計算期間と時間刻み")
+    tolerance: Optional[SimulationTolerance] = Field(default=None, description="収束・合否の許容値")
+    calc_flag: Optional[SimulationCalcFlag] = Field(default=None, description="計算対象の全体フラグ。builder が自動設定するため入力では省略可")
+    log: Optional[SimulationLog] = Field(default=None, description="ログ設定")
+    iteration: Optional[SimulationIteration] = Field(default=None, description="反復上限")
+    coupling: Optional[SimulationCoupling] = Field(default=None, description="連成の設定")
+    warmup: Optional[SimulationWarmup] = Field(default=None, description="助走。文字列 'MM-DD' は start の短縮形")
+    max_inner_iteration: Optional[int] = Field(description="旧形式。iteration があれば max_inner は iteration を優先", default=None, strict=True, gt=0)
+    max_coupling_iteration: Optional[int] = Field(description="旧形式。iteration の同名値より後に読まれ上書きする", default=None, strict=True, gt=0)
+    max_aircon_control_iteration: Optional[int] = Field(description="旧形式。iteration の同名値より後に読まれ上書きする", default=None, strict=True, gt=0)
     wind_pressure_nodes: Optional[List[str]] = Field(
         default=None,
-        description="外壁風圧の固定圧ノードキー。未指定なら calc_p=false の全ノード。"
+        description="風圧継続の対象とする固定圧ノード。未指定なら行き止まり除去前の calc_p=false 全ノード、空配列で無効"
         "空配列で風圧継続を無効化する。",
     )
 
@@ -162,54 +162,54 @@ class SimulationSection(_StrictExtraBase):
 
 
 class NodeModel(_StrictExtraBase):
-    key: str
-    type: Optional[str] = None
-    subtype: Optional[str] = None
-    comment: Optional[str] = None
+    key: str = Field(description="ノード名（必須、void は禁止）。|| でコメント、&& で複合キー")
+    type: Optional[str] = Field(default=None, description="ノードタイプ。例: normal, layer, capacity, aircon。raw では省略可（builder が normal を補完）")
+    subtype: Optional[str] = Field(default=None, description="サブタイプ。例: surface, internal")
+    comment: Optional[str] = Field(default=None, description="コメント")
     t: Optional[ScalarOrSeries] = Field(
-        default=None, description="温度", json_schema_extra=field_extra(TEMPERATURE_C)
+        default=None, description="温度。初期値または時系列。熱・換気枝に接続し未指定なら20", json_schema_extra=field_extra(TEMPERATURE_C)
     )
     p: Optional[ScalarOrSeries] = Field(
-        default=None, description="圧力", json_schema_extra=field_extra(PRESSURE_PA)
+        default=None, description="圧力。初期値または時系列。換気枝に接続し未指定なら0", json_schema_extra=field_extra(PRESSURE_PA)
     )
     x: Optional[ScalarOrSeries] = Field(
         default=None,
-        description="絶対湿度",
+        description="絶対湿度。初期値または時系列",
         json_schema_extra=field_extra(HUMIDITY_RATIO),
     )
     c: Optional[ScalarOrSeries] = Field(
-        default=None, description="濃度", json_schema_extra=field_extra(CONCENTRATION)
+        default=None, description="濃度。初期値または時系列", json_schema_extra=field_extra(CONCENTRATION)
     )
-    calc_t: Optional[bool] = None
-    calc_p: Optional[bool] = None
-    calc_x: Optional[bool] = None
-    calc_c: Optional[bool] = None
+    calc_t: Optional[bool] = Field(default=None, description="温度を未知数として解く")
+    calc_p: Optional[bool] = Field(default=None, description="圧力を未知数として解く")
+    calc_x: Optional[bool] = Field(default=None, description="絶対湿度を未知数として解く。空調ノードは false（吹出湿度の境界）")
+    calc_c: Optional[bool] = Field(default=None, description="濃度を未知数として解く。true のノードだけが concentration_c の出力対象")
     v: Optional[float] = Field(
-        default=None, description="気積", json_schema_extra=field_extra(VOLUME_M3)
+        default=None, description="気積。湿気・濃度有効時に未指定なら0。v だけでは熱容量枝は生成されない", json_schema_extra=field_extra(VOLUME_M3)
     )
     beta: Optional[ScalarOrSeries] = Field(
-        default=None, description="沈着係数", json_schema_extra=field_extra("1/s")
+        default=None, description="沈着・一次減衰率。calc_flag.c=true かつ calc_c=true のノードで使用", json_schema_extra=field_extra("1/s")
     )
     thermal_mass: Optional[float] = Field(
         default=None,
-        description="熱容量",
+        description="builder が容量ノード・容量枝へ展開する総熱容量（空気分を含めて指定）",
         json_schema_extra=field_extra(THERMAL_MASS_J_K),
     )
-    moisture_capacity: Optional[float] = None
-    moisture_capacity_unit: Optional[str] = None
-    w: Optional[ScalarOrSeries] = None
-    ref_node: Optional[str] = None
-    in_node: Optional[str] = None
-    set_node: Optional[str] = None
-    outside_node: Optional[str] = None
+    moisture_capacity: Optional[float] = Field(default=None, description="builder が材料側の追加節点へ展開する付加湿気容量。単位は moisture_capacity_unit")
+    moisture_capacity_unit: Optional[str] = Field(default=None, description="湿気容量の入力単位。\"J/(kg/kg')\"（既定）または \"kg/(kg/kg)\"")
+    w: Optional[ScalarOrSeries] = Field(default=None, description="材料状態の時系列。湿気求解後は current_x に追従")
+    ref_node: Optional[str] = Field(default=None, description="参照ノード（nodes[].key）")
+    in_node: Optional[str] = Field(default=None, description="solver 形式の空調ノード: 吸込ノード")
+    set_node: Optional[str] = Field(default=None, description="solver 形式の空調ノード: 温度制御対象ノード")
+    outside_node: Optional[str] = Field(default=None, description="solver 形式の空調ノード: 外気状態の参照ノード")
     pre_temp: Optional[ScalarOrSeries] = Field(
         default=None,
-        description="エアコン設定温度",
+        description="空調の要求設定温度",
         json_schema_extra=field_extra(TEMPERATURE_C),
     )
     control_mode: Literal[
         "temperature_priority", "humidity_priority", "temperature_humidity", "ideal_room_load"
-    ] = "temperature_priority"
+    ] = Field(default="temperature_priority", description="室温・室湿度の制御方式。temperature_priority（既定）/ humidity_priority / temperature_humidity / ideal_room_load")
     max_overcooling: float = Field(default=2.0, ge=0.0, allow_inf_nan=False, description="湿度優先時の許容過冷却幅 [K]（有限の非負値）")
     min_coil_temperature: float = Field(default=5.0, ge=0.0, le=20.0, description="冷却コイルの最低温度 [℃]。BF・Ao/Afでは温度優先にも適用")
     reheat_cop: float = Field(default=1.0, gt=0.0, description="温湿度満足時の再熱COP（既定は電気ヒーター）")
@@ -218,9 +218,9 @@ class NodeModel(_StrictExtraBase):
         description="室RHの評価・制御目標（%）。温度優先では未達評価のみ、湿度優先・温湿度満足・ideal_room_loadでは冷房時必須",
         json_schema_extra=field_extra("%"),
     )
-    model: Optional[str] = None
-    mode: Optional[ScalarOrSeries] = None
-    ac_spec: Optional["AcSpecModel"] = None
+    model: Optional[str] = Field(default=None, description="空調の能力・COP モデル。CRIEPI / RAC / DUCT_CENTRAL / LATENT_EVALUATE。未指定時 RAC")
+    mode: Optional[ScalarOrSeries] = Field(default=None, description="空調の運転モード。OFF / HEATING / COOLING / AUTO の定数または時系列")
+    ac_spec: Optional["AcSpecModel"] = Field(default=None, description="空調の機器性能")
     vol_zero: Optional[float] = Field(
         default=None,
         description="停止・熱処理負荷0時の循環風量（DUCT_CENTRAL）。未指定は0。送風時はファン電力を計上",
@@ -229,65 +229,67 @@ class NodeModel(_StrictExtraBase):
 
 
 class VentilationBranchModel(_StrictExtraBase):
-    key: str
-    type: Optional[str] = None
-    subtype: Optional[str] = None
-    comment: Optional[str] = None
-    source: Optional[str] = None
-    target: Optional[str] = None
-    enable: Optional[Union[bool, List[bool]]] = None
+    key: str = Field(description="ブランチ名（必須）。A->B->C でチェーン展開")
+    type: Optional[str] = Field(default=None, description="ブランチタイプ。simple_opening / gap / fan / fixed_flow / pressure_loss")
+    subtype: Optional[str] = Field(default=None, description="サブタイプ")
+    comment: Optional[str] = Field(default=None, description="コメント")
+    source: Optional[str] = Field(default=None, description="ソースノード（nodes[].key）。流量は source→target を正とする")
+    target: Optional[str] = Field(default=None, description="ターゲットノード（nodes[].key）")
+    enable: Optional[Union[bool, List[bool]]] = Field(default=None, description="有効フラグ（定数または時系列）")
     h_from: Optional[float] = Field(
-        default=None, description="出発高さ", json_schema_extra=field_extra(LENGTH_M)
+        default=None, description="出発点高さ（各ノードの圧力基準面から。基準面を統一する）", json_schema_extra=field_extra(LENGTH_M)
     )
     h_to: Optional[float] = Field(
-        default=None, description="到達高さ", json_schema_extra=field_extra(LENGTH_M)
+        default=None, description="到達点高さ（各ノードの圧力基準面から。基準面を統一する）", json_schema_extra=field_extra(LENGTH_M)
     )
-    eta: Optional[float] = None
+    eta: Optional[float] = Field(default=None, description="除塵効率")
     alpha: Optional[float] = Field(
-        default=None, description="有効開口率", json_schema_extra=field_extra("-")
+        default=None, description="流量係数（simple_opening）", json_schema_extra=field_extra("-")
     )
     area: Optional[float] = Field(
-        default=None, description="開口面積", json_schema_extra=field_extra(AREA_M2)
+        default=None, description="開口面積（simple_opening、pressure_loss）", json_schema_extra=field_extra(AREA_M2)
     )
-    a: Optional[float] = None
-    n: Optional[float] = None
+    a: Optional[float] = Field(default=None, description="隙間の流量係数 [m³/(s·Pa^(1/n))]（gap）。開口率ではない")
+    n: Optional[float] = Field(default=None, description="隙間の指数（gap。式では逆数を使用）")
     p_max: Optional[float] = Field(
         default=None, description="最大静圧", json_schema_extra=field_extra(PRESSURE_PA)
     )
-    q_max: Optional[float] = None
-    p1: Optional[float] = None
-    q1: Optional[float] = None
+    q_max: Optional[float] = Field(default=None, description="最大風量 [m³/s]（fan）")
+    p1: Optional[float] = Field(default=None, description="PQ の中間点の静圧 [Pa]（fan）")
+    q1: Optional[float] = Field(default=None, description="PQ の中間点の風量 [m³/s]（fan）")
     vol: Optional[ScalarOrSeries] = Field(
         default=None,
-        description="固定風量（builder/solver 基本単位は m3/s）",
+        description="固定風量（fixed_flow）。builder も換算しない。例: 30 m³/h → 30/3600",
         json_schema_extra=field_extra(VOLUME_FLOW_M3_S),
     )
-    k_total: Optional[float] = None
-    friction_factor: Optional[float] = None
-    lambda_: Optional[float] = Field(default=None, alias="lambda")
+    k_total: Optional[float] = Field(default=None, description="合成圧損係数（pressure_loss）")
+    friction_factor: Optional[float] = Field(default=None, description="摩擦係数 λ（pressure_loss）")
+    lambda_: Optional[float] = Field(description="friction_factor の別名（pressure_loss）", default=None, alias="lambda")
     length: Optional[float] = Field(
+        description="要素長（pressure_loss）",
         default=None, json_schema_extra=field_extra(LENGTH_M)
     )
     diameter: Optional[float] = Field(
+        description="水力直径（pressure_loss）",
         default=None, json_schema_extra=field_extra(LENGTH_M)
     )
-    zeta_total: Optional[float] = None
+    zeta_total: Optional[float] = Field(default=None, description="局所損失係数の合計（pressure_loss、任意）")
     humidity_generation: Optional[ScalarOrSeries] = Field(
         default=None,
-        description="発湿",
+        description="target への発湿源",
         json_schema_extra=field_extra(MOISTURE_GEN_KG_S),
     )
-    dust_generation: Optional[ScalarOrSeries] = None
+    dust_generation: Optional[ScalarOrSeries] = Field(default=None, description="target への発塵源（濃度単位に合わせる）")
 
 
 class ThermalBranchModel(_StrictExtraBase):
-    key: str
-    type: Optional[str] = None
-    subtype: Optional[str] = None
-    comment: Optional[str] = None
-    source: Optional[str] = None
-    target: Optional[str] = None
-    enable: Optional[Union[bool, List[bool]]] = None
+    key: str = Field(description="ブランチ名（必須）")
+    type: Optional[str] = Field(default=None, description="ブランチタイプ。例: conductance, heat_generation")
+    subtype: Optional[str] = Field(default=None, description="サブタイプ。例: convection, conduction, radiation, solar_gain")
+    comment: Optional[str] = Field(default=None, description="コメント")
+    source: Optional[str] = Field(default=None, description="ソースノード（nodes[].key）")
+    target: Optional[str] = Field(default=None, description="ターゲットノード（nodes[].key）")
+    enable: Optional[Union[bool, List[bool]]] = Field(default=None, description="有効フラグ（定数または時系列）")
     conductance: Optional[float] = Field(
         default=None,
         description="熱コンダクタンス",
@@ -295,7 +297,7 @@ class ThermalBranchModel(_StrictExtraBase):
     )
     u_value: Optional[float] = Field(
         default=None,
-        description="熱貫流率",
+        description="面積当たり熱コンダクタンス。conductance = u_value * area",
         json_schema_extra=field_extra(U_VALUE_W_M2K),
     )
     area: Optional[float] = Field(
@@ -303,16 +305,16 @@ class ThermalBranchModel(_StrictExtraBase):
     )
     heat_generation: Optional[ScalarOrSeries] = Field(
         default=None,
-        description="発熱",
+        description="target への発熱源",
         json_schema_extra=field_extra(HEAT_RATE_W),
     )
-    resp_a_src: Optional[List[float]] = None
-    resp_b_src: Optional[List[float]] = None
-    resp_c_src: Optional[List[float]] = None
-    resp_a_tgt: Optional[List[float]] = None
-    resp_b_tgt: Optional[List[float]] = None
-    resp_c_tgt: Optional[List[float]] = None
-    moisture_conductance: Optional[float] = None
+    resp_a_src: Optional[List[float]] = Field(default=None, description="応答係数（source 側 a）")
+    resp_b_src: Optional[List[float]] = Field(default=None, description="応答係数（source 側 b）")
+    resp_c_src: Optional[List[float]] = Field(default=None, description="応答係数（source 側 c）")
+    resp_a_tgt: Optional[List[float]] = Field(default=None, description="応答係数（target 側 a）")
+    resp_b_tgt: Optional[List[float]] = Field(default=None, description="応答係数（target 側 b）")
+    resp_c_tgt: Optional[List[float]] = Field(default=None, description="応答係数（target 側 c）")
+    moisture_conductance: Optional[float] = Field(default=None, description="湿気コンダクタンス")
     moisture_transfer_type: Optional[Literal[
         "phase_change",
         "vapor_diffusion",
@@ -415,16 +417,16 @@ POWER_KW = "kW"
 class CapacityRatingModel(_StrictExtraBase):
     """min/mid/rtd/max/dsgn。Q/P では kW、V_inner/V_outer では m³/s。"""
 
-    min: Optional[float] = None
-    mid: Optional[float] = None
-    rtd: Optional[float] = None
-    max: Optional[float] = None
+    min: Optional[float] = Field(default=None, description="最小（カタログ。性能同定用で、ON/OFF・風量床には使わない）")
+    mid: Optional[float] = Field(default=None, description="中間")
+    rtd: Optional[float] = Field(default=None, description="定格")
+    max: Optional[float] = Field(default=None, description="最大")
     dsgn: Optional[float] = Field(default=None, description="設計値（V_inner.dsgn は m³/s）")
 
 
 class ModeCapacityModel(_StrictExtraBase):
-    cooling: Optional[CapacityRatingModel] = None
-    heating: Optional[CapacityRatingModel] = None
+    cooling: Optional[CapacityRatingModel] = Field(default=None, description="冷房")
+    heating: Optional[CapacityRatingModel] = Field(default=None, description="暖房")
 
 
 class MinProcessModel(_StrictExtraBase):
@@ -469,11 +471,11 @@ class AcSpecModel(_StrictExtraBase):
     bf_flow_correction: Optional[bool] = Field(
         default=None, description="基準風量によるBF補正。省略時true。falseで従来の固定BF",
     )
-    Af: Optional[float] = Field(default=None, json_schema_extra=field_extra(AREA_M2))
-    coil_face_area: Optional[float] = Field(default=None, json_schema_extra=field_extra(AREA_M2))
-    Ao: Optional[float] = Field(default=None, json_schema_extra=field_extra(AREA_M2))
-    coil_surface_area: Optional[float] = Field(default=None, json_schema_extra=field_extra(AREA_M2))
-    dualcompressor: Optional[bool] = None
+    Af: Optional[float] = Field(description="コイル前面面積（coil_aoaf）。既定0.133", default=None, json_schema_extra=field_extra(AREA_M2))
+    coil_face_area: Optional[float] = Field(description="Af の別名", default=None, json_schema_extra=field_extra(AREA_M2))
+    Ao: Optional[float] = Field(description="コイル有効表面積（coil_aoaf）。既定4.84", default=None, json_schema_extra=field_extra(AREA_M2))
+    coil_surface_area: Optional[float] = Field(description="Ao の別名", default=None, json_schema_extra=field_extra(AREA_M2))
+    dualcompressor: Optional[bool] = Field(default=None, description="容量可変型の切り替え（RAC）")
     max_heat_capacity: Optional[float] = Field(
         default=None,
         description="最大処理熱量（互換）",
@@ -540,17 +542,17 @@ class HumiditySourceModel(_StrictExtraBase):
 
 
 class AirconModel(_StrictExtraBase):
-    key: str
-    set: Optional[str] = None
-    outside: Optional[str] = None
+    key: str = Field(description="空調機名（必須）。展開後の空調ノード名")
+    set: Optional[str] = Field(default=None, description="温度制御対象ノード（必須、nodes[].key）")
+    outside: Optional[str] = Field(default=None, description="外気状態の参照ノード（必須、nodes[].key）")
     pre_temp: Optional[ScalarOrSeries] = Field(
         default=None,
-        description="設定温度",
+        description="要求設定温度",
         json_schema_extra=field_extra(TEMPERATURE_C),
     )
     control_mode: Literal[
         "temperature_priority", "humidity_priority", "temperature_humidity", "ideal_room_load"
-    ] = "temperature_priority"
+    ] = Field(default="temperature_priority", description="室温・室湿度の制御方式。temperature_priority（既定）/ humidity_priority / temperature_humidity / ideal_room_load")
     max_overcooling: float = Field(default=2.0, ge=0.0, allow_inf_nan=False, description="湿度優先時の許容過冷却幅 [K]（有限の非負値）")
     min_coil_temperature: float = Field(default=5.0, ge=0.0, le=20.0, description="冷却コイルの最低温度 [℃]。BF・Ao/Afでは温度優先にも適用")
     reheat_cop: float = Field(default=1.0, gt=0.0, description="温湿度満足時の再熱COP（既定は電気ヒーター）")
@@ -559,15 +561,15 @@ class AirconModel(_StrictExtraBase):
         description="室RHの評価・制御目標（%）。温度優先では未達評価のみ、湿度優先・温湿度満足・ideal_room_loadでは冷房時必須",
         json_schema_extra=field_extra("%"),
     )
-    mode: Optional[ScalarOrSeries] = None
+    mode: Optional[ScalarOrSeries] = Field(default=None, description="運転モード。OFF / HEATING / COOLING / AUTO の定数または時系列")
     model: Optional[str] = Field(
         default=None,
         description="CRIEPI / RAC / DUCT_CENTRAL / LATENT_EVALUATE。未指定時 RAC",
     )
-    ac_spec: Optional[AcSpecModel] = None
+    ac_spec: Optional[AcSpecModel] = Field(default=None, description="機器性能（Q, P, P_fan, V_inner, V_outer 等）")
     vol: Optional[ScalarOrSeries] = Field(
         default=None,
-        description="送風量",
+        description="固定風量の初期値。PQ 指定時はファン枝へ書かれない",
         json_schema_extra=field_extra(VOLUME_FLOW_M3_S),
     )
     vol_zero: Optional[float] = Field(
@@ -577,20 +579,20 @@ class AirconModel(_StrictExtraBase):
     )
     p_max: Optional[float] = Field(
         default=None,
-        description="空調ファン定格の最大静圧。指定時は固定風量ではなく PQ",
+        description="ファン PQ の最大静圧。p_max・p1・q1・q_max の4点を一組で指定すると PQ 方式",
         json_schema_extra=field_extra(PRESSURE_PA),
     )
-    p1: Optional[float] = None
-    q1: Optional[float] = None
-    q_max: Optional[float] = None
+    p1: Optional[float] = Field(default=None, description="ファン PQ の中間点の静圧 [Pa]。4点を一組で指定")
+    q1: Optional[float] = Field(default=None, description="ファン PQ の中間点の風量 [m³/s]。4点を一組で指定")
+    q_max: Optional[float] = Field(default=None, description="ファン PQ の最大風量 [m³/s]。4点を一組で指定")
     area: Optional[float] = Field(
         default=None,
-        description="PQ 時の空調→吹出つなぎの断面積",
+        description="PQ 時の空調→吹出つなぎの断面積。既定0.05",
         json_schema_extra=field_extra(AREA_M2),
     )
-    k_total: Optional[float] = None
-    in_: Optional[str] = Field(default=None, alias="in")
-    out: Optional[str] = None
+    k_total: Optional[float] = Field(default=None, description="PQ 時の空調→吹出つなぎの圧損係数。既定1")
+    in_: Optional[str] = Field(description="吸込ノード。省略時は set", default=None, alias="in")
+    out: Optional[str] = Field(default=None, description="吹出ノード。省略時は set")
 
 
 class HeatRecoveryFanModel(_StrictExtraBase):
@@ -642,8 +644,8 @@ class BuilderOptions(_StrictExtraBase):
 class RawSimConfig(_StrictExtraBase):
     """API / builder が受け取る raw_config。"""
 
-    simulation: SimulationSection
-    nodes: List[NodeModel]
+    simulation: SimulationSection = Field(description="計算期間・許容値・反復・連成（必須）")
+    nodes: List[NodeModel] = Field(description="室・外気などのノード定義（必須）")
 
     @model_validator(mode="after")
     def _validate_aircon_contract(self) -> "RawSimConfig":
@@ -654,14 +656,14 @@ class RawSimConfig(_StrictExtraBase):
         for ac in self.aircon or []:
             validate_aircon_spec(ac.model_dump(exclude_none=True))
         return self
-    ventilation_branches: List[VentilationBranchModel] = Field(default_factory=list)
-    thermal_branches: List[ThermalBranchModel] = Field(default_factory=list)
-    builder: Optional[BuilderOptions] = None
-    surfaces: Optional[List[SurfaceModel]] = None
-    aircon: Optional[List[AirconModel]] = None
-    heat_recovery_vent: Optional[List[HeatRecoveryVentModel]] = None
-    heat_source: Optional[List[HeatSourceModel]] = None
-    humidity_source: Optional[List[HumiditySourceModel]] = None
+    ventilation_branches: List[VentilationBranchModel] = Field(description="換気ブランチ定義（空可）", default_factory=list)
+    thermal_branches: List[ThermalBranchModel] = Field(description="熱ブランチ定義（空可）", default_factory=list)
+    builder: Optional[BuilderOptions] = Field(default=None, description="builder オプション")
+    surfaces: Optional[List[SurfaceModel]] = Field(default=None, description="壁・床・天井・ガラス等。builder が層ノードと熱枝へ展開")
+    aircon: Optional[List[AirconModel]] = Field(default=None, description="空調設定。builder が空調ノードと吸込・吹出枝へ展開")
+    heat_recovery_vent: Optional[List[HeatRecoveryVentModel]] = Field(default=None, description="熱交換換気。builder が4ポートの枝へ展開")
+    heat_source: Optional[List[HeatSourceModel]] = Field(default=None, description="発熱（人体・機器等の顕熱）。builder が thermal_branches の heat_generation に変換。heat_sources も可")
+    humidity_source: Optional[List[HumiditySourceModel]] = Field(default=None, description="発湿源。builder が ventilation_branches の humidity_generation に変換。humidity_sources も可")
     # 互換トップレベル builder オプション
     surface_layer_method: Optional[str] = None
     response_method: Optional[str] = None

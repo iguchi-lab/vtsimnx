@@ -1,6 +1,8 @@
 # engine 実装契約
 
-ここは FastAPI / builder / C++ solver の**契約と内部説明**です。入力の意味や使い方は先に [`../../docs/README.md`](../../docs/README.md) を読んでください。
+ここは FastAPI / builder / C++ solver の**実装の説明**です。どう実装したか（関数、呼出順、内部の状態、ログ、テスト、HTTP API）を書きます。式・規範・合否の基準は [仕様書](../../docs/specification/README.md)、入力の意味や使い方は [`../../docs/README.md`](../../docs/README.md) です（[書き分けの約束](../../docs/README.md#書き分けの約束)）。仕様書へまだ移していない規範は、移すまでここの記述が有効です。
+
+入力キーの型・範囲・単位・説明は [`raw_config_fields.md`](raw_config_fields.md)（`scripts/gen_raw_config_reference.py` がスキーマから自動生成）です。
 
 このディレクトリ内の相対パス `docs/foo.md` は **本ディレクトリ**（`engine/docs/`）を指します。利用者向け文書は `../../docs/foo.md` です。
 
@@ -8,7 +10,7 @@
 
 | 順序 | 文書 | 内容 |
 |---|---|---|
-| 1 | [`builder_json.md`](builder_json.md) | raw 入力のフィールド正本 |
+| 1 | [`raw_config_fields.md`](raw_config_fields.md) / [`builder_json.md`](builder_json.md) | raw 入力の項目一覧（自動生成）と展開規則 |
 | 2 | [`api_reference.md`](api_reference.md) | HTTP（`/validate`・`/build`・`/runs`） |
 | 3 | [`simulation_overview.md`](simulation_overview.md) | builder → solver の計算順 |
 | 4 | [`simulation_loops.md`](simulation_loops.md) | 外側／内側／空調ループの図 |
@@ -22,7 +24,8 @@
 
 | 文書 | 役割 |
 |---|---|
-| [`builder_json.md`](builder_json.md) | builder が受ける JSON の正本 |
+| [`raw_config_fields.md`](raw_config_fields.md) | raw 入力の項目一覧（自動生成。手で直さない） |
+| [`builder_json.md`](builder_json.md) | builder の展開規則と注意点 |
 | [`api_reference.md`](api_reference.md) | エンドポイント契約 |
 | [`solver_logging.md`](solver_logging.md) | solver.log の用語 |
 | [`constants_and_spec.md`](constants_and_spec.md) | 定数・材料テーブル |

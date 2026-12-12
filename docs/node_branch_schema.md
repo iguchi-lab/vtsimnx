@@ -1,6 +1,6 @@
 # ノード／枝の早見表
 
-`nodes` / `ventilation_branches` / `thermal_branches` / `aircon` の主要キー一覧です。
+`nodes` / `ventilation_branches` / `thermal_branches` / `aircon` の最小形・共通ルール・注意点です。キーの一覧は自動生成の [項目一覧](../engine/docs/raw_config_fields.md) にあります。
 
 意味と組み立て順は [入力JSONの組み立て](ai_input_guide.md)、実行コードは [クイックスタート](builder_input_quickstart.md) です。項目の定義が必要なときだけ [builder 入力正本](../engine/docs/builder_json.md) を見てください。
 
@@ -43,7 +43,7 @@
   - **定数**: `number`（例: `t: 20.0`）
   - **時系列**: `number[]`（例: `t: [20.0, 20.1, ...]`）
   - 時系列対応フィールドでは、配列長は **`simulation.index.length` または 1** です。長さ 1 は全時刻に展開され、その他の長さ（空配列を含む）はエラーになります。型や対象フィールドの詳細は [builder入力仕様 §5](../engine/docs/builder_json.md) を参照してください。
-- **単位は明示**: 下の表の単位に合わせて入力してください。
+- **単位は明示**: [項目一覧](../engine/docs/raw_config_fields.md) の単位に合わせて入力してください。単位の正本は [`units.md`](units.md)。
 
 ## Nodes（ノード）
 
@@ -51,28 +51,7 @@
 
 ### Nodes: キー一覧
 
-| key | 意味 | 型 | 単位/備考 |
-|---|---|---:|---|
-| `key` | ノード名 | string | 必須 |
-| `type` | ノードタイプ | string | 例: `normal`, `layer`, `capacity`, `aircon` |
-| `subtype` | サブタイプ | string | 例: `"surface"`, `"internal"` |
-| `ref_node` | 参照ノード | string | 参照先の `nodes[].key` |
-| `comment` | コメント | string | 任意 |
-| `calc_p` | 圧力を未知数として解く | bool | 任意 |
-| `calc_t` | 温度を未知数として解く | bool | 任意 |
-| `calc_x` | 絶対湿度を未知数として解く | bool | 空調ノードは吹出湿度の固定境界としてfalse |
-| `calc_c` | 濃度を未知数として解く | bool | 任意 |
-| `p` | 圧力 | number \| number[] | Pa |
-| `t` | 温度 | number \| number[] | ℃ |
-| `x` | 絶対湿度 | number \| number[] | kg/kg' |
-| `c` | 濃度 | number \| number[] | - |
-| `pre_temp` | エアコン設定温度 | number \| number[] | ℃ |
-| `pre_rh` | 空調の室RH評価・制御目標 | number \| number[] | %、0より大きく100以下。下記参照 |
-| `v` | 気積 | number | m3 |
-| `beta` | 沈着・一次減衰率 | number \| number[] | 1/s |
-| `thermal_mass` | builder が展開する総熱容量 | number | J/K、空気分を含めて指定 |
-| `moisture_capacity` | builder が展開する付加湿気容量 | number | 既定は J/(kg/kg')。下記参照 |
-| `moisture_capacity_unit` | 湿気容量の入力単位 | string | `"J/(kg/kg')"` または `"kg/(kg/kg)"` |
+キー・型・単位・説明の一覧は自動生成の [項目一覧 nodes[]](../engine/docs/raw_config_fields.md#nodemodel) を参照してください。
 
 `pre_rh` は `aircon[].pre_rh` でも指定できる。温度優先では室RH未達の評価だけに用いる。
 湿度優先・温湿度満足では室RHの制御目標とするが、室湿度を直接固定する指定ではない。
@@ -95,34 +74,7 @@
 
 ### Ventilation branches: キー一覧
 
-| key | 意味 | 型 | 単位/備考 |
-|---|---|---:|---|
-| `key` | ブランチ名 | string | 必須（重複時はナンバリング推奨） |
-| `source` | ソースノード | string | `nodes[].key` |
-| `target` | ターゲットノード | string | `nodes[].key` |
-| `type` | ブランチタイプ | string | 例: `simple_opening`, `gap`, `fan`, `fixed_flow`, `pressure_loss` |
-| `subtype` | サブタイプ | string | 任意（空文字など） |
-| `h_from` | 出発点高さ | number | m（各ノードの圧力基準面からの高さ。基準面を統一する） |
-| `h_to` | 到達点高さ | number | m（各ノードの圧力基準面からの高さ。基準面を統一する） |
-| `enable` | 有効フラグ | bool \| bool[] | 任意 |
-| `comment` | コメント | string | 任意 |
-| `alpha` | 流量係数 | number | - |
-| `area` | 面積 | number | m2 |
-| `a` | 隙間流量係数 | number | m3/(s·Pa^(1/n)) |
-| `n` | 隙間の指数（式では逆数を使用） | number | - |
-| `p_max` | 最大静圧 | number | Pa |
-| `q_max` | 最大風量 | number | **m3/s**（単位正本: [`units.md`](units.md)） |
-| `p1` | 点の静圧 | number | Pa |
-| `q1` | 点の風量 | number | **m3/s** |
-| `vol` | 風量 | number \| number[] | **m3/s**（builder も換算しない。例: 30 m3/h → `30/3600`） |
-| `k_total` | 圧損係数（合成） | number | `pressure_loss` 用 |
-| `friction_factor` | 摩擦係数 λ | number | `pressure_loss` 用 |
-| `length` | 要素長 | number | m, `pressure_loss` 用 |
-| `diameter` | 水力直径 | number | m, `pressure_loss` 用 |
-| `zeta_total` | 局所損失係数合計 | number | `pressure_loss` 用（任意） |
-| `eta` | 除塵効率 | number | - |
-| `humidity_generation` | 発湿源 | number \| number[] | kg/s（正本: [`units.md`](units.md)） |
-| `dust_generation` | 発塵源 | number \| number[] | モデル依存（濃度単位に合わせる） |
+キー・型・単位・説明の一覧は自動生成の [項目一覧 ventilation_branches[]](../engine/docs/raw_config_fields.md#ventilationbranchmodel) を参照してください。
 
 ### Ventilation branches: 例
 
@@ -140,19 +92,7 @@
 
 ### Thermal branches: キー一覧
 
-| key | 意味 | 型 | 単位/備考 |
-|---|---|---:|---|
-| `key` | ブランチ名 | string | 必須（重複時はナンバリング推奨） |
-| `source` | ソースノード | string | `nodes[].key` |
-| `target` | ターゲットノード | string | `nodes[].key` |
-| `type` | ブランチタイプ | string | 例: `conductance`, `heat_generation` |
-| `subtype` | サブタイプ | string | 例: `convection`, `conduction`, `radiation`, `solar_gain` |
-| `enable` | 有効フラグ | bool \| bool[] | 任意 |
-| `comment` | コメント | string | 任意 |
-| `conductance` | コンダクタンス | number | W/K |
-| `u_value` | 面積当たり熱コンダクタンス | number | W/(m2・K)、`conductance = u_value * area` |
-| `area` | 面積 | number | m2 |
-| `heat_generation` | 発熱源 | number \| number[] | W |
+キー・型・単位・説明の一覧は自動生成の [項目一覧 thermal_branches[]](../engine/docs/raw_config_fields.md#thermalbranchmodel) を参照してください。
 
 ### Thermal branches: 例
 
@@ -169,27 +109,7 @@
 `aircon` は空調機ノードと吸込・吹出の換気枝へ展開される。ここで指定するキーは、
 展開後の `type="aircon"` ノードへ直接与えるフィールドとは区別する。
 
-| key | 意味 | 型 | 単位/備考 |
-|---|---|---:|---|
-| `key` | 空調機名。展開後の空調ノード名 | string | 必須 |
-| `set` | 温度制御対象ノード | string | 必須。`nodes[].key` |
-| `in` | 吸込ノード | string | 省略時は `set` |
-| `out` | 吹出ノード | string | 省略時は `set` |
-| `outside` | 外気状態の参照ノード | string | 必須。`nodes[].key` |
-| `pre_temp` | 要求設定温度 | number \| number[] | ℃ |
-| `pre_rh` | 室RHの評価・制御用設定値 | number \| number[] | %。温度優先では任意、湿度優先・温湿度満足・`ideal_room_load` の冷房時は必須 |
-| `control_mode` | 室温・室湿度の制御方式 | string | `temperature_priority`（既定）/ `humidity_priority` / `temperature_humidity` / `ideal_room_load` |
-| `max_overcooling` | 湿度優先の許容過冷却幅 | number | K、既定2.0、有限の非負値 |
-| `min_coil_temperature` | 冷却コイルの最低温度 | number | ℃、既定5.0、0〜20 |
-| `reheat_cop` | 温湿度満足の再熱COP | number | 既定1.0（電気ヒーター）、正 |
-| `mode` | 運転モード | string \| number[] | `OFF` / `HEATING` / `COOLING` / `AUTO` 等 |
-| `model` | 能力・COPモデル | string | `RAC` / `CRIEPI` / `DUCT_CENTRAL` 等 |
-| `vol` | 固定風量の初期値 | number \| number[] | m³/s。PQ指定時はファン枝へ書かれない |
-| `vol_zero` | 停止・熱処理負荷0時の循環風量 | number | m³/s、`DUCT_CENTRAL`。未指定は0（ファン停止） |
-| `ac_spec` | 機器性能 | object | `Q`, `P`, `P_fan`, `V_inner`, `V_outer` 等 |
-| `p_max`, `p1` | ファンPQの静圧 | number | Pa。4点を一組で指定 |
-| `q_max`, `q1` | ファンPQの風量 | number | m³/s。4点を一組で指定 |
-| `area`, `k_total` | 空調機から吹出への接続圧損 | number | PQ時。既定は0.05 m²、1 |
+キー・型・単位・既定の一覧は自動生成の [項目一覧 aircon[]](../engine/docs/raw_config_fields.md#airconmodel)、機器性能 `ac_spec` は [項目一覧 ac_spec](../engine/docs/raw_config_fields.md#acspecmodel) と [空調制御の実装契約 §10](../engine/docs/aircon_control.md#10-ac_spec-リファレンス) を参照してください。
 
 `p_max`, `p1`, `q1`, `q_max` は全部を指定した場合だけPQ方式となる。一部だけの指定は入力エラーである。
 PQ方式ではbuilderが空調機ノードの `calc_p=true` と全体の圧力計算フラグを設定する。
