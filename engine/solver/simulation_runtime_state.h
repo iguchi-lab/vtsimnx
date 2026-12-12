@@ -14,23 +14,7 @@ inline void copyRuntime(const VertexProperties& from, VertexProperties& to) {
     to.current_x = from.current_x;
     to.current_w = from.current_w;
     to.heat_source = from.heat_source;
-    to.current_pre_temp = from.current_pre_temp;
-    to.required_heat_w = from.required_heat_w;
-    to.required_moisture_kg_s = from.required_moisture_kg_s;
-    to.required_latent_w = from.required_latent_w;
-    to.on = from.on;
-    to.aircon_control_state = from.aircon_control_state;
-    to.aircon_flow_unmet_boost = from.aircon_flow_unmet_boost;
-    to.aircon_min_process_hold = from.aircon_min_process_hold;
-    to.aircon_moisture_removal_kg_s = from.aircon_moisture_removal_kg_s;
-    to.humidity_supply_request = from.humidity_supply_request;
-    to.humidity_demand = from.humidity_demand;
-    to.humidity_overcool_hold = from.humidity_overcool_hold;
-    to.humidity_capacity_limited = from.humidity_capacity_limited;
-    to.humidity_search_low = from.humidity_search_low;
-    to.humidity_search_high = from.humidity_search_high;
-    to.humidity_search_error_low = from.humidity_search_error_low;
-    to.humidity_search_error_high = from.humidity_search_error_high;
+    copyAirconTimestepNodeState(from, to);
 }
 
 inline void copyRuntime(const EdgeProperties& from, EdgeProperties& to) {
