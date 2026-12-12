@@ -136,13 +136,13 @@ result = vt.run_calc("http://127.0.0.1:8000", input_data)
 
 ### 空調を使う場合
 
-**遠隔 set（特徴）**: `set`（制御対象室）と `in`/`out`（吸込・吹出）は分けられます。例: エアコンは階間、温度制御は LDK。階間→LDK の換気などがあれば未設置室も制御できます。詳細は `../engine/docs/aircon_control_overview.md` 冒頭。
+**遠隔 set（特徴）**: `set`（制御対象室）と `in`/`out`（吸込・吹出）は分けられます。例: エアコンは階間、温度制御は LDK。階間→LDK の換気などがあれば未設置室も制御できます。詳細は `../engine/docs/aircon_control.md` 冒頭。
 
 #### DUCT_CENTRAL の注意
 
 - v1.7.5ではON/OFF、能力制限、風量の順に判定し、前段が変化するたび換気・熱を解き直します。
 - 正の `ac_spec.Q.<mode>.rtd` [kW] と `V_inner.<mode>.dsgn` [m³/s] が必要です。制御用最低能力は任意の `ac_spec.min_process`（未指定時は定格の 10%）、負荷0時の風量は任意の `vol_zero` です。詳細は[全館空調の風量制御](duct_central_airflow_control.md)を参照してください。
-- 実装の正本は `../engine/docs/aircon_control_principles.md` と `../engine/docs/aircon_control_overview.md` です。
+- 実装の正本は `../engine/docs/aircon_control.md` と `../engine/docs/aircon_control.md` です。
 
 ### 熱交換換気を使う場合
 

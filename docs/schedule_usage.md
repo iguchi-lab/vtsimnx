@@ -114,8 +114,8 @@ pre_rh = vt.schedule.pre_rh["region6"]["全館空調"]
 
 選択した `pre_rh` の配列を `aircon[].pre_rh` に渡して、室RHの評価・制御目標を設定します。
 計算の時刻・時間刻み・配列長を合わせてください。生成しただけでは自動的に空調へ適用されません。
-温度優先では `pre_rh` は室RH未達の評価だけに使い、冷却とは独立した除湿を行いません。湿度優先・温湿度満足では室RHの制御目標として使います。旧「理想60％」からの移行は[制御モード](aircon_room_humidity_modes.md)を参照してください。
-温度制御がOFFのときは単独除湿しません。詳細は[空調湿度ガイド](aircon_humidity_control.md)を参照してください。
+温度優先では `pre_rh` は室RH未達の評価だけに使い、冷却とは独立した除湿を行いません。湿度優先・温湿度満足では室RHの制御目標として使います。旧「理想60％」からの移行は[制御モード](aircon.md#13-旧理想60条件の移行)を参照してください。
+温度制御がOFFのときは単独除湿しません。詳細は[空調湿度ガイド](aircon.md#6-室の湿度と空調の吹出湿度)を参照してください。
 全館空調の負荷追従風量と最低能力の扱いは[全館空調の風量制御](duct_central_airflow_control.md)を参照してください。
 
 ---
@@ -268,7 +268,7 @@ custom_pre_tmp = vt.schedule.build_pre_tmp()
 
 - 利用者向け最短導線: `builder_input_quickstart.md`
 - ノード/ブランチの早見表: `node_branch_schema.md`
-- 空調制御の詳細仕様（必要時のみ）: `engine/docs/aircon_control_overview.md`
+- 空調制御の詳細仕様（必要時のみ）: `engine/docs/aircon_control.md`
 
 
 ### 人体顕熱と発湿の根拠

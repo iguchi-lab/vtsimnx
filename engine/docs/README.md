@@ -45,14 +45,12 @@
 
 ## 空調・熱交換換気
 
-エアコンの吸込・吹出と、温度制御対象（`set`）は分けられます（遠隔 set）。詳細は [`aircon_control_overview.md`](aircon_control_overview.md) 冒頭。
+エアコンの吸込・吹出と、温度制御対象（`set`）は分けられます（遠隔 set）。詳細は [`aircon_control.md`](aircon_control.md) 冒頭。
 
 | 文書 | 役割 |
 |---|---|
-| [`aircon_control_principles.md`](aircon_control_principles.md) | 制御の考え方 |
-| [`aircon_control_overview.md`](aircon_control_overview.md) | solver 側の制御 |
+| [`aircon_control.md`](aircon_control.md) | 空調制御の考え方・手順・`ac_spec` キー |
 | [`acmodel_overview.md`](acmodel_overview.md) | COP / 電力 |
-| [`aircon_spec_reference.md`](aircon_spec_reference.md) | `ac_spec` キー |
 | [`duct_central_model_validation.md`](duct_central_model_validation.md) | DUCT_CENTRAL の検証観点 |
 | [`builder_json.md`](builder_json.md) §11.0 | `heat_recovery_vent` 入力 |
 | [`../../docs/heat_recovery_vent.md`](../../docs/heat_recovery_vent.md) | 熱交換換気の利用者ガイド |

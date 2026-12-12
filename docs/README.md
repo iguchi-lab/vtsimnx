@@ -44,9 +44,7 @@
 | [`solar_usage.md`](solar_usage.md) | 日射取得 |
 | [`surface_usage.md`](surface_usage.md) | `surfaces` の組み立て |
 | [`response_factor_method.md`](response_factor_method.md) | 応答係数法・CTF |
-| [`aircon_model_and_control.md`](aircon_model_and_control.md) | 空調の接続・制御・潜熱・電力 |
-| [`aircon_humidity_control.md`](aircon_humidity_control.md) | 潜熱処理と `pre_rh` |
-| [`aircon_room_humidity_modes.md`](aircon_room_humidity_modes.md) | 温度優先・湿度優先・温湿度満足・`ideal_room_load` |
+| [`aircon.md`](aircon.md) | 空調の接続・制御モード（温度優先・湿度優先・温湿度満足・`ideal_room_load`）・潜熱・`pre_rh`・電力 |
 | [`duct_central_airflow_control.md`](duct_central_airflow_control.md) | 全館空調の風量と最低能力 |
 | [`heat_recovery_vent.md`](heat_recovery_vent.md) | 熱交換換気 |
 | [`envelope_rating.md`](envelope_rating.md) | 外皮性能（UA・ηAC・ηAH）と窓の仕様 |
@@ -74,7 +72,7 @@
 | HTTP API | [`../engine/docs/api_reference.md`](../engine/docs/api_reference.md) |
 | builder 入力の全フィールド | [`../engine/docs/builder_json.md`](../engine/docs/builder_json.md) |
 | 計算の順序 | [`../engine/docs/simulation_overview.md`](../engine/docs/simulation_overview.md) |
-| 空調制御 | [`../engine/docs/aircon_control_overview.md`](../engine/docs/aircon_control_overview.md) |
+| 空調制御 | [`../engine/docs/aircon_control.md`](../engine/docs/aircon_control.md) |
 | 湿気回路 | [`../engine/docs/moisture_network_phase1.md`](../engine/docs/moisture_network_phase1.md) |
 | 実装仕様の索引 | [`../engine/docs/README.md`](../engine/docs/README.md) |
 

@@ -57,7 +57,7 @@ curl -sS -X POST http://127.0.0.1:8000/run \
 | [`docs/api_reference.md`](docs/api_reference.md) | HTTP API 契約 |
 | [`docs/builder_json.md`](docs/builder_json.md) | builder 入力正本 |
 | [`docs/simulation_overview.md`](docs/simulation_overview.md) | 計算フロー |
-| [`docs/aircon_control_overview.md`](docs/aircon_control_overview.md) | 空調制御 |
+| [`docs/aircon_control.md`](docs/aircon_control.md) | 空調制御 |
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) | 開発参加・テスト |
 
 ## License / Disclaimer

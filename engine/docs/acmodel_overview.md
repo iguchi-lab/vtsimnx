@@ -2,8 +2,8 @@
 
 このドキュメントは、C++ の `acmodel`（`/acmodel`）が提供する **エアコンCOP/電力推定モデル**について、入力（`ac_spec` / 運転点入力）と出力、solver との接続をまとめたものです。
 
-- 制御ループ: [`aircon_control_overview.md`](aircon_control_overview.md)
-- `ac_spec` キー一覧: [`aircon_spec_reference.md`](aircon_spec_reference.md)
+- 制御ループ: [`aircon_control.md`](aircon_control.md)
+- `ac_spec` キー一覧: [`aircon_control.md`](aircon_control.md)
 
 ---
 
@@ -31,7 +31,7 @@ flowchart LR
 - builder 入力の `aircon.model`（未指定時は **`RAC`** がデフォルト）
 - solver 入力の `nodes[].model`（未指定時は parser が **`RAC`** をデフォルト適用）
 
-能力上限の参照（solver 側）: `Q.<mode>.max` を優先し、無い場合は `Q.<mode>.rtd`、それも無い場合は `Q.<mode>.mid`。詳細は [`aircon_control_overview.md`](aircon_control_overview.md) および [`aircon_spec_reference.md`](aircon_spec_reference.md) を参照。
+能力上限の参照（solver 側）: `Q.<mode>.max` を優先し、無い場合は `Q.<mode>.rtd`、それも無い場合は `Q.<mode>.mid`。詳細は [`aircon_control.md`](aircon_control.md) の §6 と §10 を参照。
 
 ---
 
@@ -161,7 +161,7 @@ DUCT_CENTRAL では、運転点入力として `InputData.V_vent`（換気分風
 
 実装上の pyhees 整合ポイント（送風機式、デフロスト境界、内訳回帰）は `docs/duct_central_model_validation.md` を参照してください。
 
-モデル別の ac_spec の最小形・推奨キーは `docs/aircon_spec_reference.md` を参照してください。
+モデル別の ac_spec の最小形・推奨キーは `docs/aircon_control.md` を参照してください。
 
 ---
 
@@ -191,8 +191,8 @@ solver 側で `verbosity>=2` のとき、モデル内部の詳細ログを出力
 
 ### 6. 関連ドキュメント
 
-- モデル別 ac_spec 一覧: `docs/aircon_spec_reference.md`
-- エアコン制御・能力上限: `docs/aircon_control_overview.md`
+- モデル別 ac_spec 一覧: `docs/aircon_control.md`
+- エアコン制御・能力上限: `docs/aircon_control.md`
 - builder 入力: `docs/builder_json.md`
 - シミュレーション全体: `docs/simulation_overview.md`
 - 参考文献（CRIEPI冷房モデル）: [家庭用エアコンの熱源特性モデルの開発（その1）](https://doi.org/10.18948/shase.38.190_41)
