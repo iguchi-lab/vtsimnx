@@ -377,7 +377,7 @@ static bool runSimulationLoop(const InputData& inputData,
                 const auto appendDiagnostics = [&]() {
                     const auto timestep = static_cast<std::size_t>(timestepIndex + 1);
                     runMetrics.pressureDiagnostics.appendTimestep(stepMetrics.pressureDiagnostics, timestep);
-                    runMetrics.heatingRestartDiagnostics.appendTimestep(stepMetrics.heatingRestartDiagnostics, timestep);
+                    runMetrics.timestepRetryDiagnostics.appendTimestep(stepMetrics.timestepRetryDiagnostics, timestep);
                 };
                 try {
                     runSimulation(ventNetwork, thermalNetwork, humidityNetwork, contaminantNetwork, airconController, simConstants, timestepResult, logs, timings, stepMeta, &stepMetrics);
@@ -401,6 +401,8 @@ static bool runSimulationLoop(const InputData& inputData,
                     stepMetrics.pressureWindContinuationAttempts;
                 runMetrics.pressureWindContinuationAccepted +=
                     stepMetrics.pressureWindContinuationAccepted;
+                runMetrics.offOutletRetryAccepted += stepMetrics.offOutletRetryAccepted;
+                runMetrics.offOutletRetryRejected += stepMetrics.offOutletRetryRejected;
                 runMetrics.thermalRhsOnlyBuilds += stepMetrics.thermalRhsOnlyBuilds;
                 runMetrics.thermalFullBuilds += stepMetrics.thermalFullBuilds;
                 runMetrics.humidityPatternAnalyzes += stepMetrics.humidityPatternAnalyzes;
@@ -617,8 +619,8 @@ static bool writeOutputData(const char* outputPath,
     }
     out["metrics"] = runMetrics.toJson();
     out["pressure_diagnostics"] = runMetrics.pressureDiagnostics.toJson();
-    if (runMetrics.heatingRestartDiagnostics.count != 0) {
-        out["heating_restart_diagnostics"] = runMetrics.heatingRestartDiagnostics.toJson();
+    if (runMetrics.timestepRetryDiagnostics.count != 0) {
+        out["timestep_retry_diagnostics"] = runMetrics.timestepRetryDiagnostics.toJson();
     }
 
     if (!ArtifactIO::writeJsonToFile(outputPath, out, err)) {
@@ -652,8 +654,8 @@ static bool writeErrorOutput(const char* outputPath,
     if (metrics && metrics->pressureDiagnostics.count != 0) {
         out["pressure_diagnostics"] = metrics->pressureDiagnostics.toJson();
     }
-    if (metrics && metrics->heatingRestartDiagnostics.count != 0) {
-        out["heating_restart_diagnostics"] = metrics->heatingRestartDiagnostics.toJson();
+    if (metrics && metrics->timestepRetryDiagnostics.count != 0) {
+        out["timestep_retry_diagnostics"] = metrics->timestepRetryDiagnostics.toJson();
     }
     // index 情報（可能なら出す）
     try {

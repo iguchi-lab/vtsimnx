@@ -134,25 +134,25 @@ void testReportAoAfReferenceValues() {
 
 void testAirconTimestepSearchInventory() {
     VertexProperties node{};
-    node.aircon_min_process_hold = true;
-    node.humidity_search_low = 18.0;
+    node.aircon_step.aircon_min_process_hold = true;
+    node.aircon_step.humidity_search_low = 18.0;
     node.current_mode = "HEATING";
     node.on = true;
     node.resetAirconTimestepState();
-    expectTrue(!node.aircon_min_process_hold, "timestep reset clears min-process hold");
-    expectTrue(!std::isfinite(node.humidity_search_low), "timestep reset clears humidity bracket");
+    expectTrue(!node.aircon_step.aircon_min_process_hold, "timestep reset clears min-process hold");
+    expectTrue(!std::isfinite(node.aircon_step.humidity_search_low), "timestep reset clears humidity bracket");
     expectTrue(node.current_mode == "HEATING" && node.on, "reset does not clear schedule or ON");
 
     VertexProperties src{};
     src.current_mode = "COOLING";
     src.on = true;
-    src.aircon_min_process_hold = true;
-    src.humidity_overcool_hold = true;
+    src.aircon_step.aircon_min_process_hold = true;
+    src.aircon_step.humidity_overcool_hold = true;
     VertexProperties dst{};
     dst.current_mode = "HEATING";
     copyAirconTimestepNodeState(src, dst);
-    expectTrue(dst.current_mode == "COOLING" && dst.on && dst.aircon_min_process_hold &&
-               dst.humidity_overcool_hold,
+    expectTrue(dst.current_mode == "COOLING" && dst.on && dst.aircon_step.aircon_min_process_hold &&
+               dst.aircon_step.humidity_overcool_hold,
                "retry copy restores aircon timestep fields including mode");
 
     aircon::AirconTimestepSearches searches;
@@ -168,6 +168,13 @@ void testAirconTimestepSearchInventory() {
     expectTrue(searches.disableHumidityWarmStart, "trial restore puts the warm-start block back");
     expectTrue(searches.humidityAirflowSearch["AC"].ratio == 0.9,
                "humidity airflow search is not restored from the trial snapshot");
+    searches.capacityFlowBoost.insert("after-restore");
+    searches.humidityAirflowSearch["AC"].ratio = 0.3;
+    searches.disableHumidityWarmStart = true;
+    searches.clearTimestep();
+    expectTrue(searches.capacityFlowBoost.empty() && searches.humidityAirflowSearch.empty() &&
+               !searches.disableHumidityWarmStart,
+               "clearTimestep is default construction of the whole struct");
 
     AirconController controller;
     controller.restoreHumidityAirflowWarmRatios({{"warm-start", 0.2}});
@@ -481,7 +488,7 @@ void testAirflowRestoresControlRegime() {
     ac.current_requested_pre_temp = 27.0; ac.current_pre_temp = 26.0;
     ac.control_mode = "humidity_priority"; ac.current_pre_rh = 60.0;
     ac.aircon_control_state = AirconControlState::SetpointControlled;
-    ac.humidity_overcool_hold = false;
+    ac.aircon_step.humidity_overcool_hold = false;
     ac.current_x = aircon::latent::saturationHumidityUpperBound(15.0);
     ac.ac_spec = {{"latent_method", "none"}, {"Q", {{"cooling", {{"rtd", 7.2}}}}},
                   {"V_inner", {{"cooling", {{"dsgn", 0.2}}}}}};
@@ -504,7 +511,7 @@ void testAirflowRestoresControlRegime() {
     bool restored = false;
     for (int trial = 0; changed && trial < 8; ++trial) {
         auto& node = thermal.getNode("AC");
-        if (!node.humidity_overcool_hold) {
+        if (!node.aircon_step.humidity_overcool_hold) {
             restored = true;
             expectNear(node.current_pre_temp, 26.0, 0.0, "restore the selected effective temperature");
             break;
@@ -534,9 +541,9 @@ void testSettledFanTrialAdvancesToDehumidification() {
     ac.control_mode = "humidity_priority"; ac.current_pre_rh = 60.0;
     ac.current_requested_pre_temp = 27.0; ac.current_pre_temp = room.current_t;
     ac.aircon_control_state = AirconControlState::SetpointControlled;
-    ac.humidity_overcool_hold = ac.humidity_demand = true;
-    ac.humidity_supply_request = 0.006;
-    ac.humidity_search_low = 26.23919; ac.humidity_search_high = 26.239204;
+    ac.aircon_step.humidity_overcool_hold = ac.aircon_step.humidity_demand = true;
+    ac.aircon_step.humidity_supply_request = 0.006;
+    ac.aircon_step.humidity_search_low = 26.23919; ac.aircon_step.humidity_search_high = 26.239204;
     ac.ac_spec = {{"latent_method", "none"}, {"Q", {{"cooling", {{"rtd", 7.2}}}}}};
     ac.initializeAirconSpec();
     thermal.addNode(ac);
@@ -1722,7 +1729,7 @@ int main() {
             if (expectHold) {
                 expectTrue(held.on, msg + " stays ON");
                 expectNear(held.required_heat_w, expectedHoldW, 1e-6, msg + " processes min_process");
-                expectTrue(held.aircon_min_process_hold, msg + " sets min-process hold flag");
+                expectTrue(held.aircon_step.aircon_min_process_hold, msg + " sets min-process hold flag");
             } else {
                 expectTrue(held.on, msg + " stays ON without min_process stop");
                 expectNear(held.required_heat_w, qReq, 1e-6, msg + " keeps original Qreq");
@@ -1779,7 +1786,7 @@ int main() {
             (void)local.controlAllAircons(net, 0.5, logs, nullptr, 1e-9, nullptr, &flows);
             auto& held = net.getNode("RAC_NEG");
             expectTrue(!held.on, "heating negative Qreq turns OFF (no abs min_process hold)");
-            expectTrue(!held.aircon_min_process_hold,
+            expectTrue(!held.aircon_step.aircon_min_process_hold,
                        "heating negative Qreq must clear min-process hold");
             expectTrue(!std::isfinite(held.required_heat_w),
                        "heating negative Qreq clears required heat on OFF");
@@ -1810,7 +1817,7 @@ int main() {
             (void)local.controlAllAircons(net, 0.5, logs, nullptr, 1e-9, nullptr, &flows);
             auto& held = net.getNode("RAC_POS_COOL");
             expectTrue(!held.on, "cooling positive Qreq turns OFF (no abs min_process hold)");
-            expectTrue(!held.aircon_min_process_hold,
+            expectTrue(!held.aircon_step.aircon_min_process_hold,
                        "cooling positive Qreq must clear min-process hold");
         }
 
@@ -2033,7 +2040,7 @@ int main() {
             if (expectHold) {
                 expectTrue(held.on, msg + " stays ON");
                 expectNear(held.required_heat_w, signedMin, 1e-6, msg + " processes signed min_process");
-                expectTrue(held.aircon_min_process_hold, msg + " sets min-process hold flag");
+                expectTrue(held.aircon_step.aircon_min_process_hold, msg + " sets min-process hold flag");
             } else {
                 // |Qreq| がデッドバンド以下なら OFF（min_process でも負荷0は止める）
                 expectTrue(!held.on, msg + " turns OFF");
@@ -2418,10 +2425,10 @@ int main() {
         node.required_heat_w = std::numeric_limits<double>::quiet_NaN();
         expectTrue(!update(), "non-finite load does not change fan");
         node.required_heat_w = 3600.0;
-        node.aircon_min_process_hold = true;
+        node.aircon_step.aircon_min_process_hold = true;
         expectTrue(update(), "ON/OFF hold must not freeze the fan below the required load");
         expectNear(vg[edge].q_max, 0.1, 1e-12, "held unit still follows increasing load");
-        node.aircon_min_process_hold = false;
+        node.aircon_step.aircon_min_process_hold = false;
         // A load that falls as fan speed rises has a known fixed point.
         // Undamped updates have slope -1.25 and oscillate; damping must solve
         // the original equation, without accepting the smaller applied step.
@@ -2930,7 +2937,7 @@ int main() {
         // 明示 min_process が勝つ（既定 10% ではなく明示値で床）。
         // 負荷が既定 10% を超える場合は線形（明示なし）。
         // 直前の小負荷でホールドが立っているので、タイムステップ先頭相当で落とす。
-        b.aircon_min_process_hold = false;
+        b.aircon_step.aircon_min_process_hold = false;
         b.ac_spec = nlohmann::json{
             {"Q", {{"heating", {{"rtd", 7.2}}}, {"cooling", {{"rtd", 7.2}}}}},
             {"V_inner", {{"heating", {{"dsgn", 0.36}}}, {"cooling", {{"dsgn", 0.36}}}}},
@@ -2960,7 +2967,7 @@ int main() {
             const double minProcessW = 773.399;
             for (const auto mode : {OperationMode::Heating, OperationMode::Cooling}) {
                 for (const bool wasHeld : {false, true}) {
-                    specNode.aircon_min_process_hold = wasHeld;
+                    specNode.aircon_step.aircon_min_process_hold = wasHeld;
                     double previous = 0.0;
                     for (const double heat : {771.815, minProcessW, minProcessW + 1e-5,
                                                844.34, 963.4, 1254.18}) {

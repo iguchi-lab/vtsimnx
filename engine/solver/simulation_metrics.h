@@ -59,7 +59,9 @@ struct TimestepSolveMetrics {
     std::size_t pressureWindContinuationAttempts = 0;
     std::size_t pressureWindContinuationAccepted = 0;
     PressureDiagnostics pressureDiagnostics;
-    TimestepDiagnostics heatingRestartDiagnostics;
+    TimestepDiagnostics timestepRetryDiagnostics;
+    std::size_t offOutletRetryAccepted = 0;
+    std::size_t offOutletRetryRejected = 0;
     std::size_t thermalRhsOnlyBuilds = 0;
     std::size_t thermalFullBuilds = 0;
     std::size_t humidityPatternAnalyzes = 0;
@@ -124,6 +126,8 @@ struct TimestepSolveMetrics {
             {"thermal_ms", thermalMs},
             {"humidity_ms", humidityMs},
             {"aircon_ms", airconMs},
+            {"off_outlet_retry_accepted", offOutletRetryAccepted},
+            {"off_outlet_retry_rejected", offOutletRetryRejected},
         };
         if (solveTimesteps > 0) {
             j["outer_iterations_mean"] =
