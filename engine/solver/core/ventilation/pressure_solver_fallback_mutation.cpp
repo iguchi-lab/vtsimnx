@@ -1,10 +1,11 @@
 #include "core/ventilation/pressure_solver_impl.h"
+#include "core/ventilation/pressure_fallback_solver.h"
 #include "core/ventilation/edge_mutation_guard.h"
 #include "core/ventilation/pressure_solver_internal.h"
 
 #include <map>
 
-PressureSolver::Impl::InterfaceFreezeResult PressureSolver::Impl::freezeInterfaceFlows(
+PressureFallbackSolver::InterfaceFreezeResult PressureFallbackSolver::freezeInterfaceFlows(
         Graph& g,
         ventilation::EdgeMutationGuard& edgeGuard,
         const SupernodePartition& partition,
@@ -19,7 +20,7 @@ PressureSolver::Impl::InterfaceFreezeResult PressureSolver::Impl::freezeInterfac
     const auto& groupOfVertex = partition.groupOfVertex;
 
     PressureMap pressureMapForFixed = (outer >= 2) ? prevPressureMapFB : aggregatePressureMap;
-    auto indivOpt = calculateIndividualFlowRates(pressureMapForFixed);
+    auto indivOpt = owner_.calculateIndividualFlowRates(pressureMapForFixed);
     if (!indivOpt) {
         fallbackLog(2, "[界面] 固定流量化スキップ: 風量評価失敗");
         result.skipped = true;

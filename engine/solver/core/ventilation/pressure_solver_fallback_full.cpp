@@ -1,4 +1,5 @@
 #include "core/ventilation/pressure_solver_impl.h"
+#include "core/ventilation/pressure_fallback_solver.h"
 #include "core/ventilation/pressure_constraints.h"
 #include "core/ventilation/pressure_solver_internal.h"
 #include "core/ventilation/pressure_solver_trial_spec.h"
@@ -9,7 +10,7 @@
 #include <iomanip>
 #include <sstream>
 
-PressureSolver::Impl::FullNodeSolveResult PressureSolver::Impl::solveFullNetwork(
+PressureFallbackSolver::FullNodeSolveResult PressureFallbackSolver::solveFullNetwork(
         const SimulationConstants& constants,
         Graph& g,
         const SupernodePartition& partition,
@@ -23,13 +24,13 @@ PressureSolver::Impl::FullNodeSolveResult PressureSolver::Impl::solveFullNetwork
     std::vector<double>& fullNodePressures = result.setup.pressures;
 
     for (const auto& nodeName : fullNodeNames) {
-        auto it = network_.getKeyToVertex().find(nodeName);
-        if (it == network_.getKeyToVertex().end()) {
+        auto it = owner_.network_.getKeyToVertex().find(nodeName);
+        if (it == owner_.network_.getKeyToVertex().end()) {
             continue;
         }
         PressureConstraints::addFlowBalanceConstraint(fullProblem, it->second, g,
             result.setup.vertexToParamIndexVec, partition.incidentEdgesByVertex,
-            network_.densityCache(), fullNodePressures);
+            owner_.network_.densityCache(), fullNodePressures);
     }
     // Primary と同じ連結成分解析で、固定圧境界のない成分へゲージアンカーを付ける。
     PressureConstraints::addPressureGaugeAnchors(
@@ -38,7 +39,7 @@ PressureSolver::Impl::FullNodeSolveResult PressureSolver::Impl::solveFullNetwork
         result.setup.vertexToParamIndexVec,
         fullNodePressures,
         &partition.incidentEdgesByVertex,
-        logFile_,
+        owner_.logFile_,
         /*anchorWeight=*/1.0);
 
     result.ok = runFullNodeTrials(
@@ -63,7 +64,7 @@ PressureSolver::Impl::FullNodeSolveResult PressureSolver::Impl::solveFullNetwork
     return result;
 }
 
-PressureSolver::Impl::FullNodeSetup PressureSolver::Impl::buildFullNodeSetup(
+PressureFallbackSolver::FullNodeSetup PressureFallbackSolver::buildFullNodeSetup(
     const Graph& graph,
     const PressureMap& aggregatePressureMap) {
     FullNodeSetup setup;
@@ -94,7 +95,7 @@ PressureSolver::Impl::FullNodeSetup PressureSolver::Impl::buildFullNodeSetup(
     return setup;
 }
 
-bool PressureSolver::Impl::runFullNodeTrials(const SimulationConstants& constants,
+bool PressureFallbackSolver::runFullNodeTrials(const SimulationConstants& constants,
                                      ceres::Problem& fullProblem,
                                      ceres::Solver::Summary& fullSummary,
                                      FullNodeSetup& setup,
@@ -105,8 +106,8 @@ bool PressureSolver::Impl::runFullNodeTrials(const SimulationConstants& constant
 
     auto checkPhysical = [&]() -> bool {
         if (!std::isfinite(fullSummary.final_cost)) return false;
-        PressureMap pressureMap = extractPressures(setup.pressures, setup.nodeNames);
-        auto eval = evaluatePressureSolution(pressureMap, massBalanceMaxAbs);
+        PressureMap pressureMap = owner_.extractPressures(setup.pressures, setup.nodeNames);
+        auto eval = owner_.evaluatePressureSolution(pressureMap, massBalanceMaxAbs);
         if (eval.flowOk && eval.accepted) {
             physicalAccepted = true;
             std::ostringstream os;
@@ -122,7 +123,7 @@ bool PressureSolver::Impl::runFullNodeTrials(const SimulationConstants& constant
                         const std::function<void(ceres::Solver::Options&)>& configure,
                         bool normalizeFlowResiduals = false) {
         if (physicalAccepted) return;
-        TrialResult r = runSolverTrial(startMsg,
+        TrialResult r = owner_.runSolverTrial(startMsg,
                                        /*successLog=*/"",
                                        fullProblem,
                                        fullSummary,
@@ -148,7 +149,7 @@ bool PressureSolver::Impl::runFullNodeTrials(const SimulationConstants& constant
 
     if (!physicalAccepted) {
         fallbackLog(2, "[全節点-⑤] 段階的緩和法でソルバーを再実行します");
-        TrialResult r = runTwoStageRelaxation(
+        TrialResult r = owner_.runTwoStageRelaxation(
             constants,
             fullProblem,
             fullSummary,
@@ -178,7 +179,7 @@ bool PressureSolver::Impl::runFullNodeTrials(const SimulationConstants& constant
     if (!physicalAccepted) {
         fallbackLog(2, "[全節点-⑦] 超精密設定で最終試行します");
         const double refCost = fullSummary.final_cost;
-        TrialResult r = runUltraPreciseTrial(
+        TrialResult r = owner_.runUltraPreciseTrial(
             constants,
             fullProblem,
             fullSummary,

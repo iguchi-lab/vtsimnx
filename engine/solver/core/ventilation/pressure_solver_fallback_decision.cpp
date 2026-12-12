@@ -1,4 +1,5 @@
 #include "core/ventilation/pressure_solver_impl.h"
+#include "core/ventilation/pressure_fallback_solver.h"
 #include "core/ventilation/edge_mutation_guard.h"
 #include "core/ventilation/pressure_balance.h"
 #include "core/ventilation/pressure_solver_internal.h"
@@ -9,7 +10,7 @@
 #include <limits>
 #include <sstream>
 
-PressureSolver::Impl::FallbackOuterAction PressureSolver::Impl::evaluateFallbackOuter(
+PressureFallbackSolver::FallbackOuterAction PressureFallbackSolver::evaluateFallbackOuter(
         const SimulationConstants& constants,
         Graph& g,
         ventilation::EdgeMutationGuard& edgeGuard,
@@ -33,12 +34,12 @@ PressureSolver::Impl::FallbackOuterAction PressureSolver::Impl::evaluateFallback
     const PressureMap& fullNodePressureMap = fullNode.pressureMap;
 
     if (constants.logFallbackDetails && constants.logVerbosity >= 2) {
-        writeLog(logFile_, "\t\tSupernode(B) 内部圧力:");
-        int superCountB = *std::max_element(groupOfVertex.begin(), groupOfVertex.end()) + 1;
-        if (superCountB <= 0) {
-            writeLog(logFile_, "\t\t\t(スーパーノードなし)");
+        writeLog(owner_.logFile_, "\t\t全節点ソルバ 内部圧力:");
+        int superCount = *std::max_element(groupOfVertex.begin(), groupOfVertex.end()) + 1;
+        if (superCount <= 0) {
+            writeLog(owner_.logFile_, "\t\t\t(スーパーノードなし)");
         } else {
-            std::vector<bool> printedGroup(superCountB, false);
+            std::vector<bool> printedGroup(superCount, false);
             for (size_t i = 0; i < groupOfVertex.size(); ++i) {
                 int gidv = groupOfVertex[i];
                 if (gidv < 0 || printedGroup[gidv]) continue;
@@ -47,7 +48,7 @@ PressureSolver::Impl::FallbackOuterAction PressureSolver::Impl::evaluateFallback
                 std::ostringstream ospp;
                 ospp.setf(std::ios::fixed);
                 ospp << std::setprecision(6) << p;
-                writeLog(logFile_, "\t\t\tG" + std::to_string(gidv) + ": P=" + ospp.str() + " Pa");
+                writeLog(owner_.logFile_, "\t\t\tG" + std::to_string(gidv) + ": P=" + ospp.str() + " Pa");
                 printedGroup[gidv] = true;
             }
         }
@@ -92,7 +93,7 @@ PressureSolver::Impl::FallbackOuterAction PressureSolver::Impl::evaluateFallback
 
     // 仮ネットワーク上の診断コスト（復元前）。改善率比較には使わない。
     if (!edgeGuard.empty()) {
-        auto evalTmp = evaluatePressureSolution(fullNodePressureMap, massBalanceMaxAbs);
+        auto evalTmp = owner_.evaluatePressureSolution(fullNodePressureMap, massBalanceMaxAbs);
         if (!evalTmp.flowOk) {
             fallbackLog(1, "[Network] 仮ネットワーク風量評価失敗: " + evalTmp.detail);
         } else {
@@ -156,12 +157,12 @@ PressureSolver::Impl::FallbackOuterAction PressureSolver::Impl::evaluateFallback
 
     // Ceres ok に関係なく、必ず元エッジ特性へ復元してから質量収支と interface を評価する。
     edgeGuard.restore();
-    auto evalFinal = evaluatePressureSolution(pressureMapFB, massBalanceMaxAbs);
+    auto evalFinal = owner_.evaluatePressureSolution(pressureMapFB, massBalanceMaxAbs);
     if (!evalFinal.flowOk) {
         fallbackLog(1, "[Fallback] 復元後質量収支評価スキップ: " + evalFinal.detail);
     } else {
         restoredNetworkCost = 0.5 * (evalFinal.solvedNodeMetrics.l2 * evalFinal.solvedNodeMetrics.l2);
-        const auto iface = evaluateInterfaceFlowConsistency(
+        const auto iface = owner_.evaluateInterfaceFlowConsistency(
             pressureMapFB, freeze.frozenFlows);
         const bool massOk = evalFinal.accepted;
         const bool ifaceOk = ventilation::acceptInterfaceFlowConsistency(

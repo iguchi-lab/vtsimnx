@@ -1,4 +1,5 @@
 #include "core/ventilation/pressure_solver_impl.h"
+#include "core/ventilation/pressure_fallback_solver.h"
 #include "core/ventilation/pressure_constraints.h"
 #include "core/ventilation/pressure_solver_internal.h"
 #include "core/ventilation/pressure_solver_trial_spec.h"
@@ -10,7 +11,7 @@
 #include <sstream>
 #include <vector>
 
-PressureSolver::Impl::AggregateSolveResult PressureSolver::Impl::solveAggregatedNetwork(
+PressureFallbackSolver::AggregateSolveResult PressureFallbackSolver::solveAggregatedNetwork(
         const SimulationConstants& constants,
         Graph& g,
         const SupernodePartition& partition,
@@ -41,7 +42,7 @@ PressureSolver::Impl::AggregateSolveResult PressureSolver::Impl::solveAggregated
                          const std::function<void(ceres::Solver::Options&)>& configure,
                          bool normalizeFlowResiduals = false) {
         if (aggregateConverged) return;
-        TrialResult r = runSolverTrial(label,
+        TrialResult r = owner_.runSolverTrial(label,
                                        /*successLog=*/"",
                                        problemFB,
                                        result.summary,
@@ -64,7 +65,7 @@ PressureSolver::Impl::AggregateSolveResult PressureSolver::Impl::solveAggregated
 
     if (!aggregateConverged) {
         fallbackLog(2, "[集約-⑤] 段階的緩和法でソルバーを再実行します");
-        TrialResult r = runTwoStageRelaxation(
+        TrialResult r = owner_.runTwoStageRelaxation(
             constants,
             problemFB,
             result.summary,
@@ -91,7 +92,7 @@ PressureSolver::Impl::AggregateSolveResult PressureSolver::Impl::solveAggregated
     if (!aggregateConverged) {
         fallbackLog(2, "[集約-⑦] 超精密設定で最終試行します");
         const double refCost = result.summary.final_cost;
-        TrialResult r = runUltraPreciseTrial(
+        TrialResult r = owner_.runUltraPreciseTrial(
             constants,
             problemFB,
             result.summary,
@@ -152,7 +153,7 @@ PressureSolver::Impl::AggregateSolveResult PressureSolver::Impl::solveAggregated
     return result;
 }
 
-PressureSolver::Impl::AggregateMapping PressureSolver::Impl::buildAggregateMapping(
+PressureFallbackSolver::AggregateMapping PressureFallbackSolver::buildAggregateMapping(
     const Graph& graph,
     const std::vector<Vertex>& vertices,
     const std::vector<int>& groupOfVertex) {
@@ -201,7 +202,7 @@ PressureSolver::Impl::AggregateMapping PressureSolver::Impl::buildAggregateMappi
     return mapping;
 }
 
-std::vector<double> PressureSolver::Impl::initializeAggregatePressures(
+std::vector<double> PressureFallbackSolver::initializeAggregatePressures(
     const Graph& graph,
     const AggregateMapping& mapping,
     const PressureMap& prevPressureMapFB) {
@@ -220,7 +221,7 @@ std::vector<double> PressureSolver::Impl::initializeAggregatePressures(
     return pressures;
 }
 
-void PressureSolver::Impl::setupAggregateProblem(
+void PressureFallbackSolver::setupAggregateProblem(
     ceres::Problem& problemFB,
     const AggregateMapping& mapping,
     Graph& graph,
@@ -230,7 +231,7 @@ void PressureSolver::Impl::setupAggregateProblem(
     std::vector<double>& pressuresFB,
     int superCount,
     const std::vector<std::vector<Edge>>& incidentEdgesByVertex) {
-    const auto* density = network_.densityCache();
+    const auto* density = owner_.network_.densityCache();
 
     auto addNodeResidual = [&](Vertex nodeVertex) {
         PressureConstraints::addFlowBalanceConstraint(problemFB, nodeVertex, graph,
@@ -289,7 +290,7 @@ void PressureSolver::Impl::setupAggregateProblem(
                 &pressuresFB[idx]);
         }
     } else {
-        const auto& keyToVertex = network_.getKeyToVertex();
+        const auto& keyToVertex = owner_.network_.getKeyToVertex();
         for (const auto& nodeName : mapping.nodeNames) {
             auto it = keyToVertex.find(nodeName);
             if (it == keyToVertex.end()) {
@@ -306,6 +307,6 @@ void PressureSolver::Impl::setupAggregateProblem(
         mapping.vertexToParamIndexVec,
         pressuresFB,
         &incidentEdgesByVertex,
-        logFile_,
+        owner_.logFile_,
         /*anchorWeight=*/1.0);
 }

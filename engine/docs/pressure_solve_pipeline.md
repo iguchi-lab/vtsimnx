@@ -151,7 +151,7 @@ fallback が採用できなかったあとに一度だけ走ります。
 | 流量式 | `flow_curve.h`, `flow_calculation.h`, `flow_jacobian.h` |
 | 物理合否 | `pressure_balance.h` |
 | fallback 入口 | `pressure_fallback_solver.h`, `pressure_solver_fallback.cpp` |
-| 分割・界面固定・合否 | `pressure_solver_fallback_*.cpp` |
+| 分割・界面固定・合否 | `pressure_solver_fallback_{partition,mutation,decision}.cpp` |
 | 戻り値 | `pressure_solve_result.h` |
 
 関連テスト: `test_pressure_constraints.cpp`（開口再試行）、`test_wind_pressure_continuation.cpp`、`test_pressure_solver_safety.cpp`、`test_pressure_acceptance_coupling.cpp`、`test_pressure_sparse_blocks.cpp`、`test_flow_math.cpp`。

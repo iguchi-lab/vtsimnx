@@ -71,7 +71,7 @@ std::optional<PressureSolveResult> PressureFallbackSolver::run(
 
     Graph& g = owner_.network_.getGraph();
     ventilation::EdgeMutationGuard edgeGuard(g);
-    PressureSolver::Impl::SupernodePartition partition = owner_.detectSupernodePartition(constants, currentPressures);
+    PressureSolver::Impl::SupernodePartition partition = detectSupernodePartition(constants, currentPressures);
     if (partition.condensedNodeCount < 2) {
         fallbackLog(0, "[圧力] [Fallback] 集約対象なし: 同一問題の反復を省略し、非収束として報告");
         return std::nullopt;
@@ -93,14 +93,14 @@ std::optional<PressureSolveResult> PressureFallbackSolver::run(
 
         fallbackLog(1, "[集約] スーパーノード代表圧フェーズ開始" +
                            std::string(outer >= 2 ? " | source=全節点(prev)" : " | source=集約(current)"));
-        PressureSolver::Impl::AggregateSolveResult aggregate = owner_.solveAggregatedNetwork(
+        PressureSolver::Impl::AggregateSolveResult aggregate = solveAggregatedNetwork(
             constants, g, partition, state.prevPressureMapFB, fallbackLog);
         if (!ventilation::canProceedToFullNodeSolve(aggregate.ok, /*interfaceFreezeSkipped=*/false)) {
             fallbackLog(0, "[圧力] [Fallback] 集約ソルバ未収束のため外部反復を打ち切り");
             break;
         }
 
-        const auto freeze = owner_.freezeInterfaceFlows(
+        const auto freeze = freezeInterfaceFlows(
             g,
             edgeGuard,
             partition,
@@ -115,10 +115,10 @@ std::optional<PressureSolveResult> PressureFallbackSolver::run(
         }
 
         fallbackLog(1, "[全節点] 界面流量固定のうえ全節点を再解");
-        PressureSolver::Impl::FullNodeSolveResult fullNode = owner_.solveFullNetwork(
+        PressureSolver::Impl::FullNodeSolveResult fullNode = solveFullNetwork(
             constants, g, partition, aggregate.pressureMap, fallbackLog);
 
-        PressureSolver::Impl::FallbackOuterAction action = owner_.evaluateFallbackOuter(
+        PressureSolver::Impl::FallbackOuterAction action = evaluateFallbackOuter(
             constants,
             g,
             edgeGuard,
