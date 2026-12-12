@@ -4,7 +4,7 @@
 
 対象実装: 現状の `main`（司令塔・Ceres 試行・fallback・mixed opening・流量評価がファイルと型で分かれた状態）。食い違う場合はコードを優先します。
 
-合否は Ceres の終了理由ではなく、`calc_p` ノードの体積流量収支 `max|r_i| ≤ ventilationTolerance` です。固定圧境界の収支は判定に入れません。
+合否・試行の設定値・代替解法の閾値は [仕様 第七章 §6](../../docs/specification/07_ventilation.md#6-数値解法合否) が正本です。この文書はそれらを関数・ファイル・ログに対応付けます。値を変えるときは仕様とコードを直し、ここには写しません。
 
 ---
 
@@ -67,16 +67,18 @@ flowchart TD
 
 途中で物理合格なら残りを打ち切ります。Ceres が `CONVERGENCE` でも不合格なら次へ進みます。
 
-| 順 | ログ上の呼び方 | 方式 | 次へ進む条件 |
-|---|---|---|---|
-| ① | 標準設定 | LM + DENSE_QR。未知圧 64 以上なら疎 CHOLESKY があれば切替 | 物理未達、または `refineForCoupling` でスキップ |
-| 勾配精密化 | 勾配停止 1e-16、残差正規化 | 同上 | 物理未達 |
-| ② | 堅牢 | DOGLEG + DENSE_QR、停止許容 10 倍 | 物理未達 |
-| ③ | DENSE_SCHUR | DOGLEG | 物理未達 |
-| ④ | SPARSE_NORMAL_CHOLESKY | DOGLEG、停止許容 100 倍 | 物理未達 |
-| ⑤ | 段階的緩和 | 二段階 DOGLEG | 物理未達 |
-| ⑥ | Line Search | L-BFGS + Wolfe | 物理未達 |
-| ⑦ | 超精密 | DOGLEG、相対停止を残差スケールで緩和 | 物理未達 → fallback |
+| 順 | ログ上の呼び方 | 設定関数（`pressure_solver_trial_spec.h` / `pressure_solver_ceres.cpp`） |
+|---|---|---|
+| ① | `①標準設定` | `configureStandardLmQr` + `selectPressureLinearSolver`。`refineForCoupling` ではスキップ |
+| 勾配精密化 | `勾配停止を精密化` | `configureGradientRefinement`、`normalizeFlowResiduals=true` |
+| ② | `②堅牢設定` | `configureRobustDoglegQr` |
+| ③ | `③DENSE_SCHUR設定` | `configureDoglegDenseSchur` |
+| ④ | `④SPARSE_NORMAL_CHOLESKY設定` | `configureDoglegSparseCholesky` |
+| ⑤ | `⑤段階的緩和法(段階1/2)` | `PressureCeresTrials::runTwoStageRelaxation` |
+| ⑥ | `⑥Line Search方式` | `configureLineSearchLbfgs` |
+| ⑦ | `⑦超精密設定` | `PressureCeresTrials::runUltraPreciseTrial` |
+
+各段の設定値は[仕様 表 7-1](../../docs/specification/07_ventilation.md#63-通常解法の試行)です。①〜④の並びは `primaryTrustRegionTrials()` にあり、⑤〜⑦は `searchPrimaryPressure()` が続けて呼びます。
 
 集約ソルバと全節点再解も ①〜⑦（と勾配精密化）を同じ順で持ちます。通常試行と全節点再解は物理合格で打ち切り、集約は Ceres CONVERGENCE で打ち切ります。
 
@@ -86,15 +88,16 @@ flowchart TD
 
 通常試行が尽きたあとに入ります。入口は `PressureFallbackSolver::run`。
 
-| 条件 | 動作 |
-|---|---|
-| 集約後の代表点 < 2 | 省略して `nullopt`（次は `mixed_opening`） |
-| 外部反復 | 最大 5、最低 2。各周でエッジ特性を復元してから 集約 → 界面固定流量 → 全節点再解 |
-| 集約ソルバ未収束、または界面流量が作れない | 外部反復を打ち切り、最後の種圧で通常ソルバを warm-start |
-| 復元後に質量収支と界面流量が両方合格 | `finalHaveSolution`。warm-start へ |
-| 復元後コスト改善が 0.5% 未満（2 周目以降） | 打ち切り、warm-start |
-| warm-start の通常試行が物理合格 | `method=fallback_warmstart` で採用 |
-| warm-start も不合格 | `nullopt` → `mixed_opening` |
+手順と閾値は[仕様 §6.4](../../docs/specification/07_ventilation.md#64-代替解法スーパーノード)です。
+
+| 仕様の手順 | 関数・ファイル | 不成立のとき |
+|---|---|---|
+| 1〜3 候補枝・強弱分離・集約 | `detectSupernodePartition`（`pressure_solver_fallback_partition.cpp`）、`hasClearConductanceSeparation`（`pressure_balance.h`） | `condensedNodeCount < 2` で `nullopt`（次は `mixed_opening`） |
+| 4(a) 代表圧の回路網 | `solveAggregatedNetwork`（`pressure_solver_fallback_aggregate.cpp`） | 外部反復を打ち切り warm-start |
+| 4(b) 界面の固定流量化 | `freezeInterfaceFlows`（`pressure_solver_fallback_mutation.cpp`） | 同上 |
+| 4(c) 全節点再解 | `solveFullNetwork`（`pressure_solver_fallback_full.cpp`） | — |
+| 5 候補判定・打ち切り | `evaluateFallbackOuter`（`pressure_solver_fallback_decision.cpp`）、`decideFallbackOuterProgress`・`acceptInterfaceFlowConsistency`（`pressure_balance.h`） | 合格で `finalHaveSolution`、改善不足で打ち切り |
+| warm-start | `tryPrimaryWarmStart`（`pressure_solver_warmstart.cpp`） | 合格で `method=fallback_warmstart`、不合格で `nullopt` → `mixed_opening` |
 
 グラフ改変は `EdgeMutationGuard` が巻き戻します。採用判定は必ず元の枝特性へ戻したあとの流量式です。
 
@@ -102,7 +105,7 @@ flowchart TD
 
 ## 5. mixed_opening（PR #86）
 
-fallback が採用できなかったあとに一度だけ走ります。
+fallback が採用できなかったあとに一度だけ走ります。条件は[仕様 §6.5](../../docs/specification/07_ventilation.md#65-開口流量を未知数にした再試行)です。
 
 | 項目 | 内容 |
 |---|---|
@@ -118,13 +121,13 @@ fallback が採用できなかったあとに一度だけ走ります。
 
 ## 6. 風圧継続（ソルバの外側）
 
-`runWindPressureContinuation` は、上記 2〜5 をまとめた `solve()` を先に 1 回呼びます。
+`runWindPressureContinuation` は、上記 2〜5 をまとめた `solve()` を先に 1 回呼びます。補間の分割数・再試行の初期値は[仕様 §6.7](../../docs/specification/07_ventilation.md#67-風圧継続)です。
 
 | 最初の `solve()` | 次 |
 |---|---|
 | 合格 | 目標風圧を履歴へ commit。継続しない |
-| 不合格、かつ履歴あり・目標風圧が受理値から変化 | N=8, 32, 128 で全対象を同時補間。中間解は初期値のみ。各分割でまた `solve()`（通常+fallback+mixed） |
-| 不合格、目標風圧が受理値と同じ | 固定風圧のまま未知圧初期値を変えて再試行（不採用解、中間、元の初期値。最後は精密化フラグを反転） |
+| 不合格、かつ履歴あり・目標風圧が受理値から変化 | 分割補間。各分割でまた `solve()`（通常+fallback+mixed） |
+| 不合格、目標風圧が受理値と同じ | 固定風圧のまま未知圧初期値を変えて再試行 |
 | 不合格、対象なし・履歴なし | 最初の不採用解を返す |
 | 継続の全試行が失敗 | 固定圧と未知圧を呼び出し前へ戻し、最初の不採用解を返す |
 
