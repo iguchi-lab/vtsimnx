@@ -3,13 +3,24 @@
 文書は役割ごとに分かれています。上の層から読んでください。下の層は契約と根拠であり、最初の説明ではありません。
 
 ```text
-1. 使い方      docs/          入力の意味、単位、機能ガイド、実行例
-2. 実装契約    engine/docs/   フィールド正本、HTTP API、計算ループ
-3. 規範仕様    docs/specification/  章立ての仕様本文（初稿）
-4. 解説・記録  PDF / records/  モデル解説と、当時の検証・点検記録
+1. 使い方      docs/                入力の意味、単位、機能ガイド、実行例
+2. 規範仕様    docs/specification/  何を計算するか：式、規範、合否・受理の基準
+3. 実装契約    engine/docs/         どう実装したか：関数、呼出順、ログ、テスト、HTTP API
+   項目一覧    engine/docs/raw_config_fields.md  スキーマから自動生成
+4. 解説・記録  PDF / records/       モデル解説と、当時の検証・点検記録
 ```
 
-現行ソフトウェアの版は `pyproject.toml`（v1.11.0）です。解説書 PDF の版番号は別です。食い違う場合は、実装契約（`engine/docs/`）とコードを優先します。
+### 書き分けの約束
+
+| 書くこと | 置き場所 | ほかの文書では |
+|---|---|---|
+| 入力キーの型・範囲・単位・既定・一行説明 | `engine/app/schemas/config.py` の `Field(description=...)`。表は [自動生成](../engine/docs/raw_config_fields.md) | 表を写さず、生成物へリンクする |
+| 式、規範、合否・受理の基準 | [仕様書](specification/README.md) の該当章 | 要約は一文までにし、章・節へリンクする |
+| 関数名、呼出順、内部の状態、ログ、テスト | [実装契約](../engine/docs/README.md) | 書かない |
+| 使い方、入力例、読み方、注意点 | `docs/` の各ガイド | — |
+| ある時点の検証・点検 | [`records/`](records/README.md) | 現行の説明として引用しない |
+
+仕様書は初稿です。まだ仕様書に移していない規範は、移すまで `engine/docs/` の記述が有効です。記述どうしが食い違う場合はコードが正しく、その記述の置き場所の文書を直します。現行ソフトウェアの版は `pyproject.toml`（v1.11.0）です。解説書 PDF の版番号は別です。
 
 ## 何をしたいか
 
@@ -18,9 +29,9 @@
 | 入力 JSON の意味を理解し、組み立てる | [入力JSONの組み立て](ai_input_guide.md) |
 | GitHub の URL を AI に渡してモデルを作らせる | [モデル作成を AI に頼むとき](ai_authoring.md) |
 | Python から最小計算を動かす | [クイックスタート](builder_input_quickstart.md) → [examples](../examples/README.md) |
-| キーと単位を確認する | [ノード／枝の早見表](node_branch_schema.md) / [単位](units.md) |
+| キーと単位を確認する | [項目一覧（自動生成）](../engine/docs/raw_config_fields.md) / [ノード／枝の早見表](node_branch_schema.md) / [単位](units.md) |
 | 壁・空調・換気などを足す | 下の機能ガイド |
-| 項目の定義を厳密に確認する | [builder 入力正本](../engine/docs/builder_json.md) |
+| 項目の定義を厳密に確認する | [項目一覧（自動生成）](../engine/docs/raw_config_fields.md) / [builder の展開規則](../engine/docs/builder_json.md) |
 | 未収束の原因を調べ、保存した入力を再実行する | [収束診断手順](../engine/docs/convergence_diagnostics.md) |
 | HTTP の要求と応答を確認する | [API 契約](../engine/docs/api_reference.md) |
 | 式と計算手順の規範を読む | [仕様書](specification/README.md) |
@@ -70,7 +81,7 @@
 | 用途 | 正本 |
 |---|---|
 | HTTP API | [`../engine/docs/api_reference.md`](../engine/docs/api_reference.md) |
-| builder 入力の全フィールド | [`../engine/docs/builder_json.md`](../engine/docs/builder_json.md) |
+| builder 入力の全フィールド | [`../engine/docs/raw_config_fields.md`](../engine/docs/raw_config_fields.md)（自動生成）/ 展開規則は [`builder_json.md`](../engine/docs/builder_json.md) |
 | 計算の順序 | [`../engine/docs/simulation_overview.md`](../engine/docs/simulation_overview.md) |
 | 空調制御 | [`../engine/docs/aircon_control.md`](../engine/docs/aircon_control.md) |
 | 湿気回路 | [`../engine/docs/moisture_network_phase1.md`](../engine/docs/moisture_network_phase1.md) |

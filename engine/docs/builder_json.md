@@ -1,5 +1,7 @@
 ### builder入力JSON（raw_config）の正本
 
+> 項目の型・範囲・単位・説明の一覧は自動生成の [raw_config_fields.md](raw_config_fields.md) です。この文書は展開規則と注意点を扱います。
+
 この文書は `app/builder` が受け取る **生JSON（raw_config）** のフィールド定義です。初めて書く人向けの説明ではありません。意味と最小例は [`../../docs/ai_input_guide.md`](../../docs/ai_input_guide.md)、読み順は [`../../docs/README.md`](../../docs/README.md) です。
 
 builder は raw_config を **正規化/展開**して、C++ solver が読める形式（`simulation/nodes/ventilation_branches/thermal_branches`）へ変換します。
@@ -86,18 +88,7 @@ flowchart LR
 }
 ```
 
-`tolerance.thermal` は後方互換の代表値です。用途別に分けたい場合は任意キーを追加できます。
-
-| キー | 単位 | 用途 |
-|---|---|---|
-| `thermal` | （代表値） | 未指定の用途別キーへコピー。従来どおり必須 |
-| `aircon_temperature` | K | 空調ON/OFFの温度差判定 |
-| `thermal_balance` | W | 熱収支RMSEの合否 |
-| `thermal_linear_residual` | 相対 | DirectT の `max\|Ax-b\| / max(1,\|b\|)` 判定 |
-| `aircon_restart_band` | K | 停止後の再起動ヒステリシス床。有限の非負値を明示すると全時間ステップで固定し、0で床なし。未指定時は通常暖房0.1、その他0.01 |
-| `coupling_pressure` | Pa | 連成反復の圧力変化の停止判定。未指定・0以下は `convergence` |
-| `coupling_temperature` | K | 連成反復の温度変化の停止判定。未指定・0以下は `convergence` |
-| `coupling_humidity` | kg/kg | 連成反復の湿度変化の停止判定。未指定・0以下は `convergence` |
+`tolerance.thermal` は後方互換の代表値です。用途別のキー（`aircon_temperature`、`aircon_restart_band`、`coupling_*` など）と単位は [項目一覧の simulation.tolerance](raw_config_fields.md#simulationtolerance) を参照してください。
 
 ---
 
@@ -260,25 +251,7 @@ builder / validation は、時系列になり得るフィールドを **`simulat
 
 `calc_flag` は builder が自動設定します（入力で省略してOK）。
 
-反復上限・連成・ログ・風圧（任意。builder は検証して計算用 JSON へ引き継ぐ）:
-
-| キー | 型・範囲 | 既定 | 意味 |
-|---|---|---|---|
-| `iteration.max_inner` | 正の整数 | 100 | 内側連成の反復上限 |
-| `iteration.max_coupling` | 正の整数 | `max_inner` | 連成反復の上限 |
-| `iteration.max_aircon_control` | 正の整数 | `max_inner` | 空調制御の外側反復の上限 |
-| `max_inner_iteration` 等 | 正の整数 | — | 旧形式。`iteration` があれば `max_inner` は `iteration` を優先。`max_coupling_iteration`・`max_aircon_control_iteration` は `iteration` の同名値より後に読まれ上書きする |
-| `coupling.moisture_enabled` | bool | true | 換気・熱・湿気の3回路網連成 |
-| `coupling.temperature_relaxation` | (0,1] | 1.0 | 温度Picard緩和の上限（振動時はさらに下げる） |
-| `coupling.humidity_relaxation` | (0,1] | 1.0 | 湿度の緩和係数 |
-| `coupling.latent_relaxation` | (0,1] | 0.5 | 潜熱フィードバックの緩和 |
-| `coupling.latent_coupling_mode` | `disabled` / `from_phase_change` / `from_humidity_change`（0/2/1） | `disabled` | 潜熱→熱。`from_humidity_change` は非推奨（警告） |
-| `coupling.latent_absolute_tolerance_w` / `latent_relative_tolerance` | 非負 | 1.0 W / 1e-3 | 潜熱源の収束 `\|ΔQ\| ≤ abs + rel·max(\|Q_old\|,\|Q_new\|)` |
-| `coupling.moist_enthalpy_enabled` | bool | false | 換気移流・空気蓄熱・空調処理を湿り空気エンタルピーで解く |
-| `coupling.humidity_solver_tolerance` | 正 | 1e-9 | 湿気の直接法の残差許容 |
-| `coupling.humidity_solver_max_iter` | 正の整数 | — | 廃止予定。直接法のため無視（警告） |
-| `log.verbosity` | 0〜3 | 1 | 0 silent、1 normal、2 verbose、3 debug |
-| `wind_pressure_nodes` | 文字列配列 | 未指定 | 風圧継続の対象とする固定圧ノード。未指定なら行き止まり除去前の `calc_p=false` 全ノード、空配列で無効 |
+反復上限・連成・ログ・風圧（任意。builder は検証して計算用 JSON へ引き継ぐ）のキー・範囲・既定は [項目一覧](raw_config_fields.md#simulationsection) の simulation 各節を参照してください。旧形式の `max_inner_iteration` 等は、`iteration` があれば `max_inner` は `iteration` を優先し、`max_coupling_iteration`・`max_aircon_control_iteration` は `iteration` の同名値より後に読まれ上書きします。
 
 `wind_pressure_nodes` の継続処理は、外壁の固定圧が前時刻の受理値から跳躍して通常の圧力求解が不合格のときだけ働く（[仕様書 第七章](../../docs/specification/07_ventilation.md)）。
 
