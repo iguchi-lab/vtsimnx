@@ -271,12 +271,9 @@ bool AirconController::advanceHumidityAirflowSearch(ThermalNetwork& thermal,
         node.aircon_step.aircon_min_process_hold = false;
         node.aircon_step.humidity_search_low = node.aircon_step.humidity_search_high = std::numeric_limits<double>::quiet_NaN();
         if (!nextOn) timestep_.humidityFloorBlocked.insert(key);
-        bool fan = false;
         const double target = nextOn ? next*design : node.vol_zero;
-        aircon::airflow::updateDuctCentralFanAffinity(ventilation, node, OperationMode::Cooling,
-            key, target, 1e-6, &fan);
-        if (!fan) aircon::airflow::updateDuctCentralCircuitFixedFlows(
-            ventilation, node.in_node, key, target, 1e-6);
+        aircon::airflow::applyDuctCentralTargetFlow(
+            ventilation, node, OperationMode::Cooling, target, 1e-6, 1e-6);
         return true;
     }
     return false;

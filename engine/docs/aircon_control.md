@@ -503,7 +503,7 @@ ac1 DUCT_CENTRAL風量補正: 基準熱量(能力上限)=3867.00W (計測=3866.2
 ## 13. 実装
 
 - 外側の順: `solver/simulation_aircon_iteration.cpp`。各台への適用: `solver/aircon/aircon_controller.cpp`
-- 判定: `aircon_onoff`（ON/OFF・最低能力ホールド・再起動幅）、`aircon_capacity`（能力制限）、`advanceHumidityOvercoolSearch`（湿度優先の過冷却。呼び出しは `checkAndAdjustCapacity` の能力評価の前）、`aircon_airflow`（基準熱量と風量）、`aircon_latent`（潜熱・吹出湿度）、`aircon_operating_point`（湿度制御の風量候補）
+- 判定: `aircon_onoff`（ON/OFF・最低能力ホールド・再起動幅）、`aircon_capacity`（能力制限）、`advanceHumidityOvercoolSearch`（湿度優先の過冷却。呼び出しは `checkAndAdjustCapacity` の能力評価の前）、`aircon_airflow`（基準熱量と風量。決まった目標の書き込みは `applyDuctCentralTargetFlow`。内側増風と外側の暖房探索は追加ガードのため当面は直接更新）、`aircon_latent`（潜熱・吹出湿度）、`aircon_operating_point`（湿度制御の風量候補）
 - 通常暖房の再起動幅の再試行と逆モード吹出の OFF 再試行: `solver/simulation_runner.cpp` の `TimestepAttemptStart`（探索表は `aircon_timestep_state.h`、ノード探索は `AirconTimestepNodeState aircon_step`。検出は `aircon_airflow::oppositeModeOutletAircon`。記録は `timestep_retry_diagnostics`）
 - 仕様の型と既定: `solver/types/aircon_types.h`
 - 関連: [simulation_overview.md](simulation_overview.md), [simulation_loops.md](simulation_loops.md), [acmodel_overview.md](acmodel_overview.md), [builder_json.md](builder_json.md)

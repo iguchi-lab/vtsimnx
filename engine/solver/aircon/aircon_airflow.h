@@ -45,6 +45,18 @@ bool updateDuctCentralFanAffinity(VentilationNetwork& ventNetwork,
                                   FanSpeedUpdate update = FanSpeedUpdate::Direct,
                                   HeatingFanSpeedSearch* search = nullptr);
 
+// 決まった目標風量を書く。ファン枝があれば相似だけ、無ければ還気・吹出の fixed_flow。
+// 目標の式と除外条件は呼び出し側。内側増風・外側の暖房探索は追加のガードがあるので当面ここを使わない。
+bool applyDuctCentralTargetFlow(VentilationNetwork& ventNetwork,
+                                const VertexProperties& nodeProps,
+                                OperationMode operationMode,
+                                double targetFlowM3s,
+                                double ratioTol,
+                                double fixedFlowTolM3s,
+                                bool* fanPresent = nullptr,
+                                FanSpeedUpdate update = FanSpeedUpdate::Direct,
+                                HeatingFanSpeedSearch* search = nullptr);
+
 // 冷暖房の設定温度拘束を小風量で解くと、内側連成が風量補正前に発散しうる。
 // 候補の必要負荷に応じてファン速度または fixed_flow を増やす。
 // 温度候補は呼び出し側で破棄して解き直す。

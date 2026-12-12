@@ -237,6 +237,25 @@ bool updateDuctCentralFanAffinity(VentilationNetwork& ventNetwork,
     return updated;
 }
 
+bool applyDuctCentralTargetFlow(VentilationNetwork& ventNetwork,
+                                const VertexProperties& nodeProps,
+                                OperationMode operationMode,
+                                double targetFlowM3s,
+                                double ratioTol,
+                                double fixedFlowTolM3s,
+                                bool* fanPresent,
+                                FanSpeedUpdate update,
+                                HeatingFanSpeedSearch* search) {
+    bool fan = false;
+    bool changed = updateDuctCentralFanAffinity(ventNetwork, nodeProps, operationMode,
+        nodeProps.key, targetFlowM3s, ratioTol, &fan, update, search);
+    if (fanPresent) *fanPresent = fan;
+    if (!fan)
+        changed = updateDuctCentralCircuitFixedFlows(
+            ventNetwork, nodeProps.in_node, nodeProps.key, targetFlowM3s, fixedFlowTolM3s);
+    return changed;
+}
+
 bool retryOverheatedHeatingFan(VentilationNetwork& ventNetwork,
                               const Graph& thermalGraph,
                               double maximumTemperature,
