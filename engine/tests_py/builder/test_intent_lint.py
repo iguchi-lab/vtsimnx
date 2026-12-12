@@ -58,3 +58,11 @@ def test_humidity_source_without_calc_x_warns():
     raw["humidity_source"] = [{"room": "room", "generation_rate": 1e-5}]
     issues = lint_raw_config(raw)
     assert any(i["code"] == "humidity_source_without_calc_x" for i in issues)
+
+
+def test_aircon_missing_pre_temp_warns_on_inspect():
+    raw = _base()
+    raw["aircon"] = [{"key": "AC", "set": "room", "outside": "outside", "mode": "COOLING"}]
+    issues = lint_raw_config(raw)
+    missing = [i for i in issues if i["code"] == "aircon_missing_field" and i["path"][-1] == "pre_temp"]
+    assert missing

@@ -34,6 +34,11 @@ def process_aircon(aircon: dict) -> tuple[list, list]:
     out_node = aircon.get("out", aircon["set"])
     set_node = aircon["set"]
     outside_node = aircon["outside"]
+    if aircon.get("pre_temp") is None:
+        raise ValueError(
+            f"空調 {aircon.get('key', '?')}: pre_temp（設定温度）が必要です。"
+            "省略すると全時刻 20°C になるため、省略できません。"
+        )
     pre_temp = aircon["pre_temp"]
     pre_rh = aircon.get("pre_rh")
     model = aircon.get("model", "RAC")

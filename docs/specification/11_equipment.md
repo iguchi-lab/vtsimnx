@@ -12,7 +12,7 @@
 
 ## 1. 適用範囲・入力
 
-空調機と熱交換換気を扱う。空調では吸込 in_node、吹出側、外気 outside_node、制御対象 set_node を区別する。set_node が吸込・吹出の室と異なる遠隔制御を許す。pre_temp は°C、pre_rh は%、ac_spec の能力はkW、風量はm³/sとする。
+空調機と熱交換換気を扱う。空調では吸込 in_node、吹出側、外気 outside_node、制御対象 set_node を区別する。set_node が吸込・吹出の室と異なる遠隔制御を許す。pre_temp は°Cで必須（省略はエラー。全時刻 20°C にはしない）。pre_rh は%、ac_spec の能力はkW、風量はm³/sとする。
 
 ## 2. 空調の設定値と ON/OFF
 

@@ -59,6 +59,7 @@ struct VertexProperties {
     double heat_source = 0.0;
     std::vector<double> pre_temp;
     // requested: スケジュール設定温度 / effective(current_pre_temp): 能力制限などを反映した拘束温度
+    // メンバー初期値 20 は JSON 未指定の既定ではない。aircon ノードは pre_temp 必須。
     double current_requested_pre_temp = 20.0;
     double current_pre_temp = 20.0;
     // 理想除湿（A）: 設定相対湿度 [%]。未指定は NaN（従来 latent_method のみ）。

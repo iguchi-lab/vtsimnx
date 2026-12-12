@@ -408,7 +408,7 @@ RC/CTF の展開規則は [仕様 第八章 §3・§5](../../docs/specification/
 - `key`（必須）: airconノード名として使われる
 - `set`（必須）: **温度制御の対象ノード**（設定温度で拘束する室）
 - `outside`（必須）: 外気ノード
-- `pre_temp`（必須）: 目標温度（スカラー/配列）
+- `pre_temp`（必須）: 目標温度（スカラー/配列）。省略はエラー。全時刻 20°C にはしない。OFF 時刻の配列内 NaN のみ 20°C
 - `model`（任意）: エアコンモデル種別。`CRIEPI` / `RAC` / `DUCT_CENTRAL` / `LATENT_EVALUATE`。**未指定時は RAC**
 - `mode`（必須）: 運転モード（時系列）
 - `ac_spec`（任意）: 能力・電力・風量などの仕様JSON。モデル別の形は `docs/aircon_control.md` を参照。制御用最低能力は `ac_spec.min_process.{heating,cooling}` [kW]（未指定時は `0.1×Q.rtd`、無ければ `0.1×Q.max`）

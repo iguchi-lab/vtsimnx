@@ -52,6 +52,7 @@
 ### Nodes: キー一覧
 
 キー・型・単位・説明の一覧は自動生成の [項目一覧 nodes[]](../engine/docs/raw_config_fields.md#nodemodel) を参照してください。
+`type=aircon` の `pre_temp` は必須である。省略はエラー（全時刻 20°C にはしない）。OFF 時刻の配列内 NaN のみ 20°C。
 
 `pre_rh` は `aircon[].pre_rh` でも指定できる。温度優先では室RH未達の評価だけに用いる。
 湿度優先・温湿度満足では室RHの制御目標とするが、室湿度を直接固定する指定ではない。
@@ -110,6 +111,7 @@
 展開後の `type="aircon"` ノードへ直接与えるフィールドとは区別する。
 
 キー・型・単位・既定の一覧は自動生成の [項目一覧 aircon[]](../engine/docs/raw_config_fields.md#airconmodel)、機器性能 `ac_spec` は [項目一覧 ac_spec](../engine/docs/raw_config_fields.md#acspecmodel) と [空調制御の実装契約 §10](../engine/docs/aircon_control.md#10-ac_spec-リファレンス) を参照してください。
+`pre_temp` は必須である。省略はエラー（全時刻 20°C にはしない）。
 
 `p_max`, `p1`, `q1`, `q_max` は全部を指定した場合だけPQ方式となる。一部だけの指定は入力エラーである。
 PQ方式ではbuilderが空調機ノードの `calc_p=true` と全体の圧力計算フラグを設定する。

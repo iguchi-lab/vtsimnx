@@ -681,7 +681,10 @@ def validate_node_config(
             pre = node.get("pre_temp")
             mode = node.get("mode")
             if pre is None:
-                node["pre_temp"] = ensure_timeseries(20.0, sim_length)
+                errors.append(
+                    f"ノード {node['key']}: 空調には pre_temp（設定温度）が必要です。"
+                    "省略すると全時刻 20°C になるため、省略できません。"
+                )
             elif isinstance(pre, (int, float, list, np.ndarray)):
                 try:
                     pre_series = ensure_timeseries(pre, sim_length)

@@ -32,7 +32,7 @@ builderは「吸込空間 → 空調ノード → 吹出先空間」の2枝を�
 | 入力 | 意味 |
 |---|---|
 | `mode` | 運転モード（`HEATING` / `COOLING` / `AUTO` / `OFF`）の定数または時系列 |
-| `pre_temp` | 要求設定温度 $T_{\mathrm{req}}$。能力内で成立する実効設定温度 $T_{\mathrm{eff}}$ とは区別する |
+| `pre_temp` | 要求設定温度 $T_{\mathrm{req}}$（必須。省略はエラー。全時刻 20°C にはしない）。能力内で成立する実効設定温度 $T_{\mathrm{eff}}$ とは区別する |
 | `pre_rh` | 設定相対湿度[%]（任意）。使い方は `control_mode` による（§2） |
 | `control_mode` | 温湿度の制御目的（§2）。省略時は `temperature_priority` |
 | `model` | COP・電力を算定する機器モデル（§12） |
