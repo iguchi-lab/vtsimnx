@@ -35,7 +35,7 @@
 | 未収束の原因を調べ、保存した入力を再実行する | [収束診断手順](../engine/docs/convergence_diagnostics.md) |
 | HTTP の要求と応答を確認する | [API 契約](../engine/docs/api_reference.md) |
 | 式と計算手順の規範を読む | [仕様書](specification/README.md) |
-| モデルの解説を通読する | [技術解説書 v3.4（PDF）](vtsimnx_calculation_model_and_implementation_flow_ja_v3.4.pdf) |
+| モデルの解説を通読する | [技術解説書 v3.5（PDF）](vtsimnx_calculation_model_and_implementation_flow_ja_v3.5.pdf) |
 
 ## 最短の読み順
 
@@ -90,7 +90,7 @@
 ## 規範仕様・解説書・記録
 
 - 仕様本文: [`specification/README.md`](specification/README.md)。章立ての契約であり、チュートリアルではありません。
-- 技術解説書 v3.4: [PDF](vtsimnx_calculation_model_and_implementation_flow_ja_v3.4.pdf) / [DOCX](vtsimnx_calculation_model_and_implementation_flow_ja_v3.4.docx)。2026-12-06 の main（v1.10.0 以降、commit `751c392`）時点の説明です。第1章に既存の計算手法（VentSim、CONTAM、NETS、SMASH、SimHeat、EESLISM、HASP・BEST・BEST-H、THERB for HAM、WEBプログラム、基整促E7・E17、電中研モデル、TRNSYS、ESP-r、EnergyPlus）との関係を記載しています。文書版とソフトウェア版は別です。旧版は [`archive/`](archive/README.md) にあります。
+- 技術解説書 v3.5: [PDF](vtsimnx_calculation_model_and_implementation_flow_ja_v3.5.pdf) / [DOCX](vtsimnx_calculation_model_and_implementation_flow_ja_v3.5.docx)。2026-12-12 の main（v1.11.0、commit `7441546`）時点の説明です。規範の詳細は仕様書（0.4）が正です。第1章に既存の計算手法（VentSim、CONTAM、NETS、SMASH、SimHeat、EESLISM、HASP・BEST・BEST-H、THERB for HAM、WEBプログラム、基整促E7・E17、電中研モデル、TRNSYS、ESP-r、EnergyPlus）との関係を記載しています。文書版とソフトウェア版は別です。旧版は [`archive/`](archive/README.md) にあります。
 - 変更・検証と文書点検の記録: [`records/`](records/README.md)。ある時点の記録であり、現行の説明ではありません。
 
 ## 関連
