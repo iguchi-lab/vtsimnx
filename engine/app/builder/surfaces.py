@@ -132,7 +132,7 @@ def process_surfaces(
     else:
         logger.info("夜間放射の解析をスキップします。")
 
-    # 室内放射（室ごとの node_key–面積を 1 パスで集計してから放射ブランチを追加）
+    # 室内放射（key の左側＝室内側のノードごとに表面を集め、放射ブランチを追加）
     if add_radiation:
         logger.info("室内放射の解析を開始します。")
         room_to_node_area = _collect_room_to_node_area(

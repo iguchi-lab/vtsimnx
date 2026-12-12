@@ -152,7 +152,7 @@ flowchart LR
 - `add_surface`: `surfaces` の展開を行うか
 - `add_surface_solar`: `surfaces` の日射処理を行うか（`add_surface=true` のときに有効）
 - `add_surface_nocturnal`: `surfaces` の夜間放射（長波放射）処理を行うか（`add_surface=true` のときに有効）
-- `add_surface_radiation`: `surfaces` の室内放射処理を行うか（`add_surface=true` のときに有効）
+- `add_surface_radiation`: `surfaces` の室内放射処理を行うか（`add_surface=true` のときに有効）。対象は `key` の左側（室内側）のノード。外気など右側だけの端点の屋外側は含めない
 - `add_surface_radiation_exclude_glass`: 室内放射対象から `part="glass"` を除外するか（`add_surface_radiation=true` のときに有効、既定 `false`）
 - `add_aircon`: `aircon` の展開を行うか
 - `add_capacity`: `thermal_mass` から熱容量ノード/ブランチを生成するか

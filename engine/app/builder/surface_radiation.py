@@ -49,17 +49,35 @@ def collect_room_side_surfaces(
     return out
 
 
+def _indoor_space_keys(surface_data: list[dict]) -> set[str]:
+    """
+    surfaces[].key の左側（室内側）に現れるノード。
+    外気・地盤は右側にしか置かない前提なので、閉空間の対象から外れる。
+    """
+    keys: set[str] = set()
+    for s in surface_data or []:
+        if not isinstance(s, dict):
+            continue
+        try:
+            start_node, _end_node, _i_prefix, _o_prefix = get_node_prefix(s)
+        except Exception:
+            continue
+        keys.add(str(start_node))
+    return keys
+
+
 def _collect_room_to_node_area(
     surface_data: list[dict],
     *,
     exclude_glass: bool = False,
 ) -> dict[str, list[tuple[str, float]]]:
     """
-    表面リストを 1 パスで走査し、室ごとに (node_key, area) のリストを集計する。
+    室ごとに (node_key, area) のリストを集計する。
     戻り値: {room: [(node_key, area), ...], ...}（同一 node_key は未集約。process_radiation 用に集約する側で sum 可能）。
-    室内放射の room ループで collect_room_side_surfaces を部屋数回呼ぶ代わりに 1 パスで済ませる。
+    室内放射の対象は、key の左側に一度でも現れるノード（室・床下・小屋裏）だけ。
     """
     room_to_list: dict[str, list[tuple[str, str, float]]] = {}  # room -> [(node_key, part, area), ...]
+    indoor_keys = _indoor_space_keys(surface_data)
 
     for s in surface_data or []:
         if not isinstance(s, dict):
@@ -88,7 +106,7 @@ def _collect_room_to_node_area(
         if start_s not in room_to_list:
             room_to_list[start_s] = []
         room_to_list[start_s].append((f"{i_prefix}_s", part_start, area))
-        if end_s != start_s and part_end is not None:
+        if end_s != start_s and part_end is not None and end_s in indoor_keys:
             if end_s not in room_to_list:
                 room_to_list[end_s] = []
             room_to_list[end_s].append((f"{o_prefix}_s", part_end, area))
