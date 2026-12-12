@@ -65,7 +65,7 @@ type の未指定値は normal。空調機以外の pre_temp、pre_rh はノー�
 | fixed_flow | vol | m³/s |
 | pressure_loss | area と圧損を規定する値 | m²、k_total 又は摩擦・形状条件 |
 
-eta は流入側の濃度除去効率、humidity_generation は kg/s、dust_generation は選択した物質量/s とする。発生量は枝の target に加える。流向を反転しても発生先は target のままである。
+eta は流入側の濃度除去効率、humidity_generation は kg/s、dust_generation は選択した物質量/s とする。発生量は枝の target に加える。流向を反転しても発生先は target のままである。humidity_source_type は任意の診断分類（vapor_injection / room_evaporation / external_source）であり、未指定はソルバ既定 vapor_injection。計算結果には使わない。
 
 表 3-2　熱枝の型と必要項目
 

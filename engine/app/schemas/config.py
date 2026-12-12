@@ -279,6 +279,13 @@ class VentilationBranchModel(_StrictExtraBase):
         description="target への発湿源",
         json_schema_extra=field_extra(MOISTURE_GEN_KG_S),
     )
+    humidity_source_type: Optional[
+        Literal["vapor_injection", "room_evaporation", "external_source"]
+    ] = Field(
+        default=None,
+        description="発湿の分類（診断用。計算結果には使わない）。"
+        "vapor_injection / room_evaporation / external_source。未指定はソルバ既定 vapor_injection",
+    )
     dust_generation: Optional[ScalarOrSeries] = Field(default=None, description="target への発塵源（濃度単位に合わせる）")
 
 

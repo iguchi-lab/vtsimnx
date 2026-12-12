@@ -114,6 +114,7 @@
 | `diameter` | number |  |  |  | m | 水力直径（pressure_loss） |
 | `zeta_total` | number |  |  |  |  | 局所損失係数の合計（pressure_loss、任意） |
 | `humidity_generation` | 時系列可 |  |  |  | kg/s | target への発湿源 |
+| `humidity_source_type` | `"vapor_injection"` / `"room_evaporation"` / `"external_source"` |  |  |  |  | 発湿の分類（診断用。計算結果には使わない）。vapor_injection / room_evaporation / external_source。未指定はソルバ既定 vapor_injection |
 | `dust_generation` | 時系列可 |  |  |  |  | target への発塵源（濃度単位に合わせる） |
 
 <a id="thermalbranchmodel"></a>

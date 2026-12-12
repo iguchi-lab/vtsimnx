@@ -46,7 +46,7 @@ flowchart TD
 
 ## 3. 補足
 
-- `ventilation_branches[].humidity_source_type`（`vapor_injection`（既定）/ `room_evaporation` / `external_source`）は solver のパーサが受け付ける診断分類で、計算には影響しません。raw 入力のスキーマには含まれていないため、builder を通すと除かれます（`unknown_keys=error` では拒否）。
+- `ventilation_branches[].humidity_source_type`（`vapor_injection`（既定）/ `room_evaporation` / `external_source`）は solver のパーサが受け付ける診断分類で、計算には影響しません。raw 入力でも保持します。不正な値は検証エラーです。
 - `simulation.coupling.humidity_solver_max_iter` は後方互換のため受理し、直接法では使わず WARN を出します。
 - 旧 `transport` 層の湿気ソルバ入口は廃止し、`core/humidity/humidity_solver.*` に統一しています。
 

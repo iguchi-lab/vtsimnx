@@ -29,6 +29,7 @@ from .config_types import (
     VentilationBranchTypeEnum,
     ThermalBranchTypeEnum,
     MOISTURE_TRANSFER_TYPES,
+    HUMIDITY_SOURCE_TYPES,
 )
 
 logger = get_logger(__name__)
@@ -914,6 +915,12 @@ def validate_ventilation_config(
             set_default_generation(branch, sim_config, "dust_generation", "c")
         except ValueError as e:
             errors.append(f"換気ブランチ {branch['key']}: {e}")
+        src_type = branch.get("humidity_source_type")
+        if src_type is not None and str(src_type) not in HUMIDITY_SOURCE_TYPES:
+            errors.append(
+                f"換気ブランチ {branch['key']}: humidity_source_type は "
+                f"{'|'.join(HUMIDITY_SOURCE_TYPES)} のいずれかである必要があります"
+            )
         # set_default_generation(branch, sim_config, "eta", "c")  # 必要に応じて
 
     logger.info("ventilation_configのバリデーションが完了しました。")

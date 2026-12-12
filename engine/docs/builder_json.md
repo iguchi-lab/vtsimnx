@@ -306,6 +306,7 @@ builder の raw_config では `key` 記法（`A->B` / `->外部` 等）から `s
 
 - `humidity_generation`（任意）: **発湿量 \([kg/s]\)**（スカラー or 配列）
   - ブランチの `target` ノードへ水蒸気生成項として加算されます（空気移動が無くても生成項だけ入れたい場合、`void->{room}` の `fixed_flow` に `vol=0` として付与する運用が可能です）
+- `humidity_source_type`（任意）: 発湿の分類（`vapor_injection` / `room_evaporation` / `external_source`）。診断用で計算結果には使わない。未指定はソルバ既定 `vapor_injection`
 - `dust_generation`（任意）: **発塵量 \([count/s]\)**（スカラー or 配列）
   - ブランチの `target` ノードへ濃度の生成項として加算されます（同様に `vol=0` の `void->{room}` ブランチに付与可能）
 - `eta`（任意）: **除去効率 \([-]\)**（**スカラーのみ**）
