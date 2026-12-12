@@ -61,9 +61,9 @@ public:
                 "Unphysical thermal candidate rejected; " + detail) {}
 };
 
-class HeatingOutletTemperatureError : public ThermalDomainError {
+class OppositeModeOutletTemperatureError : public ThermalDomainError {
 public:
-    HeatingOutletTemperatureError(const std::string& detail, std::string airconKey)
+    OppositeModeOutletTemperatureError(const std::string& detail, std::string airconKey)
         : ThermalDomainError(detail), airconKey_(std::move(airconKey)) {}
 
     const std::string& airconKey() const noexcept { return airconKey_; }

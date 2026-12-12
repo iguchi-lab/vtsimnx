@@ -73,26 +73,29 @@ std::string invalidStateDetail(const Graph& graph, bool temperature) {
     return "unknown node";
 }
 
-std::string coldHeatingOutletAircon(const ThermalNetwork& thermal, VentilationNetwork& ventilation) {
+std::string oppositeModeOutletAircon(const ThermalNetwork& thermal, VentilationNetwork& ventilation) {
     const auto& graph = thermal.getGraph();
     const auto& ducts = ventilation.getGraph();
-    const auto isCold = [](const auto& node) {
-        return node.calc_t && std::isfinite(node.current_t) &&
-               node.current_t < detail::kCouplingTemperatureAbsMin;
-    };
     for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
         const auto& unit = graph[v];
         if (unit.getTypeCode() != VertexProperties::TypeCode::Aircon || !unit.on ||
-            unit.current_mode != "HEATING" || !aircon::airflow::isDuctCentralModel(unit) ||
+            (unit.current_mode != "HEATING" && unit.current_mode != "COOLING") ||
+            unit.control_mode != "temperature_priority" || !aircon::airflow::isDuctCentralModel(unit) ||
             unit.aircon_control_state != AirconControlState::SetpointControlled) continue;
-        if (isCold(unit)) return unit.key;
+        const auto oppositeExtreme = [&unit](const auto& node) {
+            return node.calc_t && std::isfinite(node.current_t) &&
+                (unit.current_mode == "HEATING"
+                    ? node.current_t < detail::kCouplingTemperatureAbsMin
+                    : node.current_t > detail::kCouplingTemperatureAbsMax);
+        };
+        if (oppositeExtreme(unit)) return unit.key;
 
         const auto source = ventilation.getKeyToVertex().find(unit.key);
         if (source == ventilation.getKeyToVertex().end()) continue;
         for (auto edge : boost::make_iterator_range(boost::out_edges(source->second, ducts))) {
             if (ducts[edge].subtype != "aircon" || !ducts[edge].current_enabled) continue;
             const auto outlet = thermal.getKeyToVertex().find(ducts[boost::target(edge, ducts)].key);
-            if (outlet != thermal.getKeyToVertex().end() && isCold(graph[outlet->second])) return unit.key;
+            if (outlet != thermal.getKeyToVertex().end() && oppositeExtreme(graph[outlet->second])) return unit.key;
         }
     }
     return {};
@@ -296,8 +299,8 @@ void runInnerCoupling(InnerCouplingContext& ctx,
                 calculateTemperatureChangeByVertex(ctx.thermal.getGraph(), snap.temperature);
             if (unphysicalTemperature) {
                 const auto detail = invalidStateDetail(ctx.thermal.getGraph(), true);
-                auto unit = coldHeatingOutletAircon(ctx.thermal, ctx.ventilation);
-                if (!unit.empty()) throw HeatingOutletTemperatureError(detail, std::move(unit));
+                auto unit = oppositeModeOutletAircon(ctx.thermal, ctx.ventilation);
+                if (!unit.empty()) throw OppositeModeOutletTemperatureError(detail, std::move(unit));
                 throw ThermalDomainError(detail);
             } else if (needsInnerCoupledIteration(ctx.constants)) {
                 // 20K 混合は Picard 再反復があるときだけ。温度だけの 1 回解に

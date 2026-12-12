@@ -397,16 +397,18 @@ void runSimulation(VentilationNetwork& ventNetwork,
     simulation::Context ctx{ventNetwork, thermalNetwork, humidityNetwork, contaminantNetwork,
                             airconController, constants, logs, timings, meta, metrics};
     bool ordinaryHeating = false;
-    bool canRetryColdOutlet = false;
+    bool canRetryOppositeOutlet = false;
     if (constants.temperatureCalc) {
         for (const auto& key : airconController.getAirconKeys()) {
             const auto& node = thermalNetwork.getNode(key);
-            if (!aircon::onoff::usesOrdinaryHeatingRestartBand(node.current_mode, node.control_mode)) continue;
-            ordinaryHeating |= !constants.airconRestartBandExplicit;
-            canRetryColdOutlet |= aircon::airflow::isDuctCentralModel(node);
+            ordinaryHeating |= !constants.airconRestartBandExplicit &&
+                aircon::onoff::usesOrdinaryHeatingRestartBand(node.current_mode, node.control_mode);
+            canRetryOppositeOutlet |= node.control_mode == "temperature_priority" &&
+                (node.current_mode == "HEATING" || node.current_mode == "COOLING") &&
+                aircon::airflow::isDuctCentralModel(node);
         }
     }
-    if (!ordinaryHeating && !canRetryColdOutlet) {
+    if (!ordinaryHeating && !canRetryOppositeOutlet) {
         runTimestepAttempt(ctx, timestepResultOut, std::nullopt);
         return;
     }
@@ -429,19 +431,22 @@ void runSimulation(VentilationNetwork& ventNetwork,
     const auto& bands = aircon::onoff::kHeatingRestartBandsK;
     const auto bandCount = ordinaryHeating ? bands.size() : 1;
     simulation::TimestepDiagnostics retries;
-    bool coldOutletRetried = false;
-    const auto runWithColdOutletRetry = [&](std::optional<double> band) {
+    bool outletRetried = false;
+    const auto runWithOutletRetry = [&](std::optional<double> band) {
         try {
             runTimestepAttempt(ctx, timestepResultOut, band);
-        } catch (const simulation::HeatingOutletTemperatureError& error) {
-            if (!canRetryColdOutlet || coldOutletRetried) throw;
-            coldOutletRetried = true;
+        } catch (const simulation::OppositeModeOutletTemperatureError& error) {
+            if (!canRetryOppositeOutlet || outletRetried) throw;
+            outletRetried = true;
             restoreAttemptStart();
             auto& unit = thermalNetwork.getNode(error.airconKey());
             auto scheduledMode = std::exchange(unit.current_mode, "OFF");
             unit.on = false;
-            writeDomainLog(logs, "空調", unit.key + " 吹出低温候補を棄却。暖房OFFで同じ時刻を再計算");
-            nlohmann::json event{{"kind", "cold_outlet_off_retry"}, {"aircon", unit.key},
+            const bool heating = scheduledMode == "HEATING";
+            writeDomainLog(logs, "空調", unit.key + (heating
+                ? " 吹出低温候補を棄却。暖房OFFで同じ時刻を再計算"
+                : " 吹出高温候補を棄却。冷房OFFで同じ時刻を再計算"));
+            nlohmann::json event{{"kind", heating ? "cold_outlet_off_retry" : "hot_outlet_off_retry"}, {"aircon", unit.key},
                                  {"previous_error", error.what()}};
             try {
                 runTimestepAttempt(ctx, timestepResultOut, band);
@@ -464,7 +469,7 @@ void runSimulation(VentilationNetwork& ventNetwork,
                                   {"previous_error", previousError}};
         };
         try {
-            runWithColdOutletRetry(ordinaryHeating ? std::optional<double>{bands[i]} : std::nullopt);
+            runWithOutletRetry(ordinaryHeating ? std::optional<double>{bands[i]} : std::nullopt);
         } catch (const simulation::Error& error) {
             if (i != 0) {
                 auto event = retryEvent();
@@ -473,7 +478,7 @@ void runSimulation(VentilationNetwork& ventNetwork,
                 event["retry_error"] = error.what();
                 retries.record(std::move(event));
             }
-            if (error.code() != simulation::ErrorCode::AirconMaxIterations || coldOutletRetried || i + 1 == bandCount) {
+            if (error.code() != simulation::ErrorCode::AirconMaxIterations || outletRetried || i + 1 == bandCount) {
                 metrics->heatingRestartDiagnostics = std::move(retries);
                 throw;
             }
