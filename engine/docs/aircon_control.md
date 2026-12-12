@@ -255,7 +255,7 @@ flowchart TD
 
 ### 6.2 超過時の設定温度補正
 
-ON で全熱が上限を超えた場合、`checkAndAdjustCapacity()` は処理熱量が上限と等しくなる実効設定を求めます。暖房は設定を下げ、冷房は上げます。運転モードは固定し、ON/OFF は次の outer loop で再判定します。湿度優先の過冷却はさみ打ちは同じ外側反復の前段で `advanceHumidityOvercoolSearch()` が行い、区間と合格条件は変えません。
+ON で全熱が上限を超えた場合、`checkAndAdjustCapacity()` は処理熱量が上限と等しくなる実効設定を求めます。暖房は設定を下げ、冷房は上げます。運転モードは固定し、ON/OFF は次の outer loop で再判定します。吹出湿度の固定境界は同じ関数の前段で `applySupplyHumidityBoundary()` が更新し、境界が動けば能力は見ません。湿度優先の過冷却はさみ打ちは `advanceHumidityOvercoolSearch()` が行い、区間と合格条件は変えません。
 
 ```mermaid
 flowchart TD
@@ -503,7 +503,7 @@ ac1 DUCT_CENTRAL風量補正: 基準熱量(能力上限)=3867.00W (計測=3866.2
 ## 13. 実装
 
 - 外側の順: `solver/simulation_aircon_iteration.cpp`。各台への適用: `solver/aircon/aircon_controller.cpp`
-- 判定: `aircon_onoff`（ON/OFF・最低能力ホールド・再起動幅）、`aircon_capacity`（能力制限）、`advanceHumidityOvercoolSearch`（湿度優先の過冷却。呼び出しは `checkAndAdjustCapacity` の能力評価の前）、`aircon_airflow`（基準熱量と風量。決まった目標の書き込みは `applyDuctCentralTargetFlow`。内側増風は IncreaseOnly、外側暖房探索は Damped。除外条件は各呼び出し側）、`aircon_latent`（潜熱・吹出湿度）、`aircon_operating_point`（湿度制御の風量候補）
+- 判定: `aircon_onoff`（ON/OFF・最低能力ホールド・再起動幅）、`aircon_capacity`（能力制限）、`applySupplyHumidityBoundary`（吹出湿度の割線。境界が動けば能力は見ない）、`advanceHumidityOvercoolSearch`（湿度優先の過冷却。能力評価の前）、`aircon_airflow`（基準熱量と風量。決まった目標の書き込みは `applyDuctCentralTargetFlow`。内側増風は IncreaseOnly、外側暖房探索は Damped。除外条件は各呼び出し側）、`aircon_latent`（潜熱・吹出湿度）、`aircon_operating_point`（湿度制御の風量候補）
 - 通常暖房の再起動幅の再試行と逆モード吹出の OFF 再試行: `solver/simulation_runner.cpp` の `TimestepAttemptStart`（探索表は `aircon_timestep_state.h`、ノード探索は `AirconTimestepNodeState aircon_step`。検出は `aircon_airflow::oppositeModeOutletAircon`。記録は `timestep_retry_diagnostics`）
 - 仕様の型と既定: `solver/types/aircon_types.h`
 - 関連: [simulation_overview.md](simulation_overview.md), [simulation_loops.md](simulation_loops.md), [acmodel_overview.md](acmodel_overview.md), [builder_json.md](builder_json.md)

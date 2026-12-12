@@ -26,6 +26,7 @@
 // 前方宣言
 class ThermalNetwork;
 class VentilationNetwork;
+namespace aircon::latent { struct LatentProcessResult; }
 
 /**
  * @brief エアコン制御の結果を表す構造体
@@ -142,6 +143,17 @@ private:
                                                   const FlowRateMap& flowRates,
                                                   std::ostream& logs,
                                                   bool returnPower) const;
+
+    // 吹出湿度の固定境界。割線加速と緩和は現状維持。境界が動いたら true。
+    bool applySupplyHumidityBoundary(ThermalNetwork& thermalNetwork,
+                                     const std::string& airconKey,
+                                     VertexProperties& nodeProps,
+                                     const RuntimeContext& context,
+                                     const aircon::latent::LatentProcessResult& loads,
+                                     double xTol,
+                                     std::ostream& logs,
+                                     bool* supplyHumidityChanged,
+                                     std::vector<AirconStateProposal>* outProposals) const;
 
     // 湿度優先の過冷却はさみ打ち。能力評価の前に呼ぶ。再求解が必要なら true。
     bool advanceHumidityOvercoolSearch(const std::string& airconKey,

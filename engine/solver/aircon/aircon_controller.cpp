@@ -777,6 +777,51 @@ bool AirconController::advanceHumidityOvercoolSearch(const std::string& airconKe
     return false;
 }
 
+bool AirconController::applySupplyHumidityBoundary(ThermalNetwork& thermalNetwork,
+                                                   const std::string& airconKey,
+                                                   VertexProperties& nodeProps,
+                                                   const RuntimeContext& context,
+                                                   const aircon::latent::LatentProcessResult& loads,
+                                                   double xTol,
+                                                   std::ostream& logs,
+                                                   bool* supplyHumidityChanged,
+                                                   std::vector<AirconStateProposal>* outProposals) const {
+    const double oldSupplyX = nodeProps.current_x;
+    const double residual = loads.supplyX - oldSupplyX;
+    auto& history = timestep_.boundaryIterations[airconKey];
+    double relaxation = 0.5;
+    const bool sameCandidate = history.regime == loads.regime &&
+        std::abs(history.setpoint - nodeProps.current_pre_temp) < 1e-8 &&
+        std::abs(history.flow - context.airFlowRate) < 1e-7;
+    const double df = residual - history.residual;
+    // Safeguarded scalar secant acceleration of the boundary fixed
+    // point. Restart on a changed control candidate or a growing defect.
+    if (sameCandidate && std::abs(df) > 1e-14 &&
+        std::abs(residual) <= 1.25 * std::abs(history.residual)) {
+        const double alpha = -(oldSupplyX - history.x) / df;
+        if (std::isfinite(alpha) && alpha > 0.0) relaxation = std::clamp(alpha, 0.1, 1.0);
+    }
+    if (aircon::humidity_control::enabled(nodeProps) && !aircon::humidity_control::simultaneous(nodeProps))
+        relaxation = 1.0;
+    history = {oldSupplyX, residual, nodeProps.current_pre_temp, context.airFlowRate, loads.regime};
+    const bool boundaryChanged = aircon::latent::applySupplyHumidityToAirconNode(
+        thermalNetwork, airconKey, loads, xTol, relaxation);
+    if (logVerbosity_ > 0 && (boundaryChanged || logVerbosity_ >= 2)) {
+        logLatentBoundary(logs, "capacity", airconKey, context.validData, loads,
+                          nodeProps, context.airFlowRate, oldSupplyX, boundaryChanged);
+    }
+    if (!boundaryChanged) return false;
+    if (supplyHumidityChanged) *supplyHumidityChanged = true;
+    if (outProposals) {
+        auto proposal = makeAirconStateProposalBase(airconKey, nodeProps);
+        proposal.reasons = AirconRecomputeReason::SupplyHumidityChanged;
+        outProposals->push_back(std::move(proposal));
+    }
+    // This load belongs to the old room moisture state. Do not
+    // narrow a capacity bracket until its supply boundary settles.
+    return true;
+}
+
 bool AirconController::checkAndAdjustCapacity(ThermalNetwork& thermalNetwork,
                                               VentilationNetwork& ventNetwork,
                                               const SimulationConstants& constants,
@@ -812,46 +857,11 @@ bool AirconController::checkAndAdjustCapacity(ThermalNetwork& thermalNetwork,
     }
     bool boundariesChanged = false;
     for (const auto& candidate : candidates) {
-        const auto& airconKey = candidate.key;
-        auto& nodeProps = thermalNetwork.getNode(airconKey);
-        const auto& context = candidate.context;
-        const auto& loads = candidate.loads;
-        const double oldSupplyX = nodeProps.current_x;
-        const double residual = loads.supplyX - oldSupplyX;
-        auto& history = timestep_.boundaryIterations[airconKey];
-        double relaxation = 0.5;
-        const bool sameCandidate = history.regime == loads.regime &&
-            std::abs(history.setpoint - nodeProps.current_pre_temp) < 1e-8 &&
-            std::abs(history.flow - context.airFlowRate) < 1e-7;
-        const double df = residual - history.residual;
-        // Safeguarded scalar secant acceleration of the boundary fixed
-        // point. Restart on a changed control candidate or a growing defect.
-        if (sameCandidate && std::abs(df) > 1e-14 &&
-            std::abs(residual) <= 1.25 * std::abs(history.residual)) {
-            const double alpha = -(oldSupplyX - history.x) / df;
-            if (std::isfinite(alpha) && alpha > 0.0) relaxation = std::clamp(alpha, 0.1, 1.0);
-        }
-        if (aircon::humidity_control::enabled(nodeProps) && !aircon::humidity_control::simultaneous(nodeProps))
-            relaxation = 1.0;
-        history = {oldSupplyX, residual, nodeProps.current_pre_temp, context.airFlowRate, loads.regime};
-        const bool boundaryChanged = aircon::latent::applySupplyHumidityToAirconNode(
-            thermalNetwork, airconKey, loads, xTol, relaxation);
-        if (logVerbosity_ > 0 && (boundaryChanged || logVerbosity_ >= 2)) {
-            logLatentBoundary(logs, "capacity", airconKey, context.validData, loads,
-                              nodeProps, context.airFlowRate, oldSupplyX, boundaryChanged);
-        }
-        if (boundaryChanged) {
+        if (applySupplyHumidityBoundary(thermalNetwork, candidate.key,
+                                        thermalNetwork.getNode(candidate.key),
+                                        candidate.context, candidate.loads, xTol, logs,
+                                        supplyHumidityChanged, outProposals))
             boundariesChanged = true;
-            if (supplyHumidityChanged) *supplyHumidityChanged = true;
-            if (outProposals) {
-                auto proposal = makeAirconStateProposalBase(airconKey, nodeProps);
-                proposal.reasons = AirconRecomputeReason::SupplyHumidityChanged;
-                outProposals->push_back(std::move(proposal));
-            }
-            // This load belongs to the old room moisture state. Do not
-            // narrow a capacity bracket until its supply boundary settles.
-            continue;
-        }
     }
     if (boundariesChanged) return false;
     // Keep other humidistats' thermal boundaries fixed while a capacity root
