@@ -7,6 +7,7 @@
 #include <algorithm>
 
 #include "aircon/aircon_controller.h"
+#include "aircon/aircon_timestep_state.h"
 #include "aircon/aircon_airflow.h"
 #include "aircon/aircon_capacity.h"
 #include "aircon/aircon_latent.h"
@@ -23,6 +24,7 @@
 #include "simulation_runner_helpers.h"
 
 #include <sstream>
+#include <boost/range/iterator_range.hpp>
 
 #include <unordered_map>
 #include <utility>
@@ -128,6 +130,53 @@ void testReportAoAfReferenceValues() {
         expectTrue(std::isfinite(dry.coilTemp), "regularized dry coil has finite temperature");
         expectNear(dry.latentHeatCapacity, 0.0, 1e-9, "report dry branch");
     }
+}
+
+void testAirconTimestepSearchInventory() {
+    VertexProperties node{};
+    node.aircon_min_process_hold = true;
+    node.humidity_search_low = 18.0;
+    node.current_mode = "HEATING";
+    node.on = true;
+    node.resetAirconTimestepState();
+    expectTrue(!node.aircon_min_process_hold, "timestep reset clears min-process hold");
+    expectTrue(!std::isfinite(node.humidity_search_low), "timestep reset clears humidity bracket");
+    expectTrue(node.current_mode == "HEATING" && node.on, "reset does not clear schedule or ON");
+
+    VertexProperties src{};
+    src.current_mode = "COOLING";
+    src.on = true;
+    src.aircon_min_process_hold = true;
+    src.humidity_overcool_hold = true;
+    VertexProperties dst{};
+    dst.current_mode = "HEATING";
+    copyAirconTimestepNodeState(src, dst);
+    expectTrue(dst.current_mode == "COOLING" && dst.on && dst.aircon_min_process_hold &&
+               dst.humidity_overcool_hold,
+               "retry copy restores aircon timestep fields including mode");
+
+    aircon::AirconTimestepSearches searches;
+    searches.capacityFlowBoost.insert("AC");
+    searches.humidityAirflowSearch["AC"].ratio = 0.4;
+    searches.disableHumidityWarmStart = true;
+    aircon::AirconTimestepSearches trial;
+    searches.captureTrial(trial);
+    searches.capacityFlowBoost.clear();
+    searches.humidityAirflowSearch["AC"].ratio = 0.9;
+    searches.restoreTrial(trial);
+    expectTrue(searches.capacityFlowBoost.count("AC") == 1, "trial restore puts boost back");
+    expectTrue(searches.disableHumidityWarmStart, "trial restore puts the warm-start block back");
+    expectTrue(searches.humidityAirflowSearch["AC"].ratio == 0.9,
+               "humidity airflow search is not restored from the trial snapshot");
+
+    AirconController controller;
+    controller.restoreHumidityAirflowWarmRatios({{"warm-start", 0.2}});
+    aircon::AirconAttemptWarmState warm;
+    controller.captureAttemptWarmState(warm);
+    controller.restoreHumidityAirflowWarmRatios({{"warm-start", 0.9}});
+    controller.restoreAttemptWarmState(warm);
+    expectTrue(controller.humidityAirflowWarmRatios().at("warm-start") == 0.2,
+               "attempt restore puts humidity airflow warm ratios back");
 }
 
 void testOppositeModeOutletAircon() {
@@ -749,6 +798,7 @@ int main() {
                "saturation reference matches Python report conversion");
     testReportAoAfReferenceValues();
     testCoilDewPointContinuity();
+    testAirconTimestepSearchInventory();
     testOppositeModeOutletAircon();
     // 正味流量: 正方向と逆方向の両方があれば direct - reverse
     {

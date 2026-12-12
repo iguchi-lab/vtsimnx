@@ -102,7 +102,8 @@ struct VertexProperties {
     // type（文字列）の比較をホットパスから外すためのキャッシュ
     mutable TypeCode type_code = TypeCode::Unknown;
 
-    void updateForTimestep(int timestep) {
+    // 時間段階先頭で落とす探索フラグ。項目を足すときは copyAirconTimestepNodeState にも足す。
+    void resetAirconTimestepState() {
         aircon_flow_unmet_boost = false;
         aircon_min_process_hold = false;
         humidity_supply_request = std::numeric_limits<double>::quiet_NaN();
@@ -114,6 +115,10 @@ struct VertexProperties {
         humidity_search_low = std::numeric_limits<double>::quiet_NaN();
         humidity_search_high = std::numeric_limits<double>::quiet_NaN();
         humidity_search_error_low = humidity_search_error_high = std::numeric_limits<double>::quiet_NaN();
+    }
+
+    void updateForTimestep(int timestep) {
+        resetAirconTimestepState();
         if (!p.empty() && static_cast<size_t>(timestep) < p.size()) {
             current_p = p[timestep];
         }
@@ -174,6 +179,28 @@ struct VertexProperties {
         }
     }
 };
+
+// 連成試行が動かす空調ノード状態。項目を足すときは resetAirconTimestepState も見る。
+inline void copyAirconTimestepNodeState(const VertexProperties& from, VertexProperties& to) {
+    to.current_mode = from.current_mode;
+    to.current_pre_temp = from.current_pre_temp;
+    to.required_heat_w = from.required_heat_w;
+    to.required_moisture_kg_s = from.required_moisture_kg_s;
+    to.required_latent_w = from.required_latent_w;
+    to.on = from.on;
+    to.aircon_control_state = from.aircon_control_state;
+    to.aircon_flow_unmet_boost = from.aircon_flow_unmet_boost;
+    to.aircon_min_process_hold = from.aircon_min_process_hold;
+    to.aircon_moisture_removal_kg_s = from.aircon_moisture_removal_kg_s;
+    to.humidity_supply_request = from.humidity_supply_request;
+    to.humidity_demand = from.humidity_demand;
+    to.humidity_overcool_hold = from.humidity_overcool_hold;
+    to.humidity_capacity_limited = from.humidity_capacity_limited;
+    to.humidity_search_low = from.humidity_search_low;
+    to.humidity_search_high = from.humidity_search_high;
+    to.humidity_search_error_low = from.humidity_search_error_low;
+    to.humidity_search_error_high = from.humidity_search_error_high;
+}
 
 // エッジ（ブランチ）のプロパティ
 struct EdgeProperties {

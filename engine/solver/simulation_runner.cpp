@@ -201,6 +201,7 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
         std::fill(heatSources.humidityLatent.begin(), heatSources.humidityLatent.end(), 0.0);
     }
 
+    // 1 台のときだけ区間探索する。試行のローカルなので TimestepAttemptStart には入れない。
     aircon::airflow::HeatingFanSpeedSearch heatingFanSearch;
     auto innerCtx = simulation::makeInnerCouplingContext(ctx);
     const auto airconCount = ctx.aircon.getAirconKeys().size();
@@ -415,21 +416,31 @@ void runSimulation(VentilationNetwork& ventNetwork,
         return;
     }
 
-    CoupledNetworkRuntimeState start;
-    start.capture(thermalNetwork.getGraph(), ventNetwork.getGraph());
-    const auto windHistory = ventNetwork.windPressureHistory();
-    const bool pressureConverged = ventNetwork.getLastPressureConverged();
-    const auto warmRatios = airconController.humidityAirflowWarmRatios();
-    const auto restoreAttemptStart = [&] {
-        start.restore(thermalNetwork.getGraph(), ventNetwork.getGraph());
-        ventNetwork.windPressureHistory() = windHistory;
-        ventNetwork.setLastPressureConverged(pressureConverged);
-        ventNetwork.invalidatePressureSolverContext();
-        thermalNetwork.invalidateDirectTSolveCache();
-        thermalNetwork.syncFlowRatesFromVentilationNetwork(ventNetwork);
-        humidityNetwork.invalidateCaches();
-        airconController.restoreHumidityAirflowWarmRatios(warmRatios);
+    struct TimestepAttemptStart {
+        CoupledNetworkRuntimeState network;
+        ventilation::WindPressureHistory windHistory;
+        bool pressureConverged = false;
+        aircon::AirconAttemptWarmState airconWarm;
+
+        void capture(simulation::Context& ctx) {
+            network.capture(ctx.thermal.getGraph(), ctx.ventilation.getGraph());
+            windHistory = ctx.ventilation.windPressureHistory();
+            pressureConverged = ctx.ventilation.getLastPressureConverged();
+            ctx.aircon.captureAttemptWarmState(airconWarm);
+        }
+        void restore(simulation::Context& ctx) const {
+            network.restore(ctx.thermal.getGraph(), ctx.ventilation.getGraph());
+            ctx.ventilation.windPressureHistory() = windHistory;
+            ctx.ventilation.setLastPressureConverged(pressureConverged);
+            ctx.ventilation.invalidatePressureSolverContext();
+            ctx.thermal.invalidateDirectTSolveCache();
+            ctx.thermal.syncFlowRatesFromVentilationNetwork(ctx.ventilation);
+            ctx.humidity.invalidateCaches();
+            ctx.aircon.restoreAttemptWarmState(airconWarm);
+        }
     };
+    TimestepAttemptStart start;
+    start.capture(ctx);
     const auto& bands = aircon::onoff::kHeatingRestartBandsK;
     const auto bandCount = ordinaryHeating ? bands.size() : 1;
     simulation::TimestepDiagnostics retries;
@@ -440,7 +451,7 @@ void runSimulation(VentilationNetwork& ventNetwork,
         } catch (const simulation::OppositeModeOutletTemperatureError& error) {
             if (!canRetryOppositeOutlet || outletRetried) throw;
             outletRetried = true;
-            restoreAttemptStart();
+            start.restore(ctx);
             auto& unit = thermalNetwork.getNode(error.airconKey());
             auto scheduledMode = std::exchange(unit.current_mode, "OFF");
             unit.on = false;
@@ -486,7 +497,7 @@ void runSimulation(VentilationNetwork& ventNetwork,
             }
             previousError = error.what();
             // These failures precede the commit of conduction history and carried latent heat.
-            restoreAttemptStart();
+            start.restore(ctx);
             continue;
         }
         if (i != 0) {

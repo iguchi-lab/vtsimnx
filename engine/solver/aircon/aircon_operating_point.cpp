@@ -36,10 +36,7 @@ void AirconController::captureAirflowCandidate(ThermalNetwork& thermal,
     auto& snap=*airflowCandidateSnapshot_;
     snap.key=key; snap.ratio=ratio;
     snap.network.capture(thermal.getGraph(), ventilation.getGraph());
-    snap.capacity=capacityLimitBracket_; snap.flowBoost=capacityFlowBoost_;
-    snap.recovery=capacityRecoveryAttempted_; snap.floorBlocked=humidityFloorBlocked_;
-    snap.fanTrial=humidityFanTrialDone_; snap.rebase=humiditySearchRebase_;
-    snap.boundary=boundaryIterations_;
+    timestep_.captureTrial(snap.trial);
 }
 
 bool AirconController::rejectHumidityAirflowCandidate(ThermalNetwork& thermal,
@@ -49,7 +46,7 @@ bool AirconController::rejectHumidityAirflowCandidate(ThermalNetwork& thermal,
         if (!std::isfinite(thermal.getGraph()[v].current_t)) return false;
     auto& snap=*airflowCandidateSnapshot_;
     if (!snap.initialWarmStart) {
-        auto& search=humidityAirflowSearch_.at(snap.key);
+        auto& search=timestep_.humidityAirflowSearch.at(snap.key);
         if (search.complete || search.restoring) return false;
         writeDomainLog(logs,"空調運転点",snap.key+" rejected speculative airflow ratio="+
             std::to_string(search.ratio)+": "+detail);
@@ -58,20 +55,17 @@ bool AirconController::rejectHumidityAirflowCandidate(ThermalNetwork& thermal,
         writeDomainLog(logs,"空調運転点","rejected initial humidity warm start: "+detail);
     }
     snap.network.restore(thermal.getGraph(), ventilation.getGraph());
-    capacityLimitBracket_=snap.capacity; capacityFlowBoost_=snap.flowBoost;
-    capacityRecoveryAttempted_=snap.recovery; humidityFloorBlocked_=snap.floorBlocked;
-    humidityFanTrialDone_=snap.fanTrial; humiditySearchRebase_=snap.rebase;
-    boundaryIterations_=snap.boundary;
+    timestep_.restoreTrial(snap.trial);
     if (snap.initialWarmStart) {
         // Previous airflow is only an initial guess. Retry the canonical
         // full-flow initial point once, from the unchanged timestep inventory.
-        disableHumidityWarmStart_=true;
-        humidityAirflowSearch_.clear();
+        timestep_.disableHumidityWarmStart=true;
+        timestep_.humidityAirflowSearch.clear();
         airflowCandidateSnapshot_.reset();
         thermal.syncFlowRatesFromVentilationNetwork(ventilation);
         return true;
     }
-    humidityAirflowSearch_.at(snap.key).ratio=snap.ratio;
+    timestep_.humidityAirflowSearch.at(snap.key).ratio=snap.ratio;
     thermal.syncFlowRatesFromVentilationNetwork(ventilation);
     advanceHumidityAirflowSearch(thermal,ventilation,ventilation.collectFlowRateMap(),logs);
     return true; // Always solve/validate again before exporting any restored state.
@@ -139,7 +133,7 @@ bool AirconController::advanceHumidityAirflowSearch(ThermalNetwork& thermal,
             !aircon::humidity_control::enabled(node)) continue;
         const double design = designFlow(node);
         if (!(design > 0.0) || !std::isfinite(design)) continue;
-        auto& search = humidityAirflowSearch_[key];
+        auto& search = timestep_.humidityAirflowSearch[key];
         if (search.complete) continue;
         const auto& room = thermal.getNode(node.set_node);
         const double vapor = archenv::STANDARD_ATMOSPHERIC_PRESSURE * room.current_x /
@@ -150,8 +144,8 @@ bool AirconController::advanceHumidityAirflowSearch(ThermalNetwork& thermal,
             std::max(0.0, rh-node.current_pre_rh)};
         const double actualFlow = aircon::network_utils::getAirconProcessFlowRate(flows, node.in_node, key);
         auto logSelection = [&]() {
-            if (node.on) humidityAirflowWarmRatio_[key] = search.ratio;
-            else humidityAirflowWarmRatio_.erase(key);
+            if (node.on) warm_.humidityAirflowWarmRatio[key] = search.ratio;
+            else warm_.humidityAirflowWarmRatio.erase(key);
             const auto power = estimatePowerAndCOPForAircon(key, thermal, node, flows, logs, false).first;
             std::ostringstream message;
             message << key << " selected airflow ratio=" << search.ratio
@@ -201,7 +195,7 @@ bool AirconController::advanceHumidityAirflowSearch(ThermalNetwork& thermal,
             search.bestSetpoint = node.current_pre_temp;
             search.bestHumidityHold = node.humidity_overcool_hold;
             search.bestCapacityLimited = node.aircon_control_state == AirconControlState::CapacityLimited;
-            search.bestFanTrialDone = humidityFanTrialDone_.count(key) != 0;
+            search.bestFanTrialDone = timestep_.humidityFanTrialDone.count(key) != 0;
         }
         // This is a controller, not an hourly electricity optimizer. Once an
         // alternative satisfies both requirements, stop expanding the grid.
@@ -253,20 +247,20 @@ bool AirconController::advanceHumidityAirflowSearch(ThermalNetwork& thermal,
             << ", effective_T=" << node.current_pre_temp
             << ", state=" << airconControlStateName(node.aircon_control_state)
             << ", hold=" << node.humidity_overcool_hold << ", demand=" << node.humidity_demand
-            << ", fan_trial=" << humidityFanTrialDone_.count(key)
+            << ", fan_trial=" << timestep_.humidityFanTrialDone.count(key)
             << ", next_T=" << nextSetpoint << ", next_hold=" << nextHumidityHold
             << ", restore=" << search.restoring;
         writeDomainLog(logs, "空調運転点", message.str());
         captureAirflowCandidate(thermal, ventilation, key, search.ratio);
         search.ratio = next;
-        capacityLimitBracket_.clear();
-        capacityFlowBoost_.erase(key);
-        capacityRecoveryAttempted_.erase(key);
-        humidityFloorBlocked_.erase(key);
-        humidityFanTrialDone_.erase(key);
-        if (nextFanTrialDone) humidityFanTrialDone_.insert(key);
-        boundaryIterations_.erase(key);
-        for (const auto& other : getAirconKeys()) humiditySearchRebase_.insert(other);
+        timestep_.capacityLimitBracket.clear();
+        timestep_.capacityFlowBoost.erase(key);
+        timestep_.capacityRecoveryAttempted.erase(key);
+        timestep_.humidityFloorBlocked.erase(key);
+        timestep_.humidityFanTrialDone.erase(key);
+        if (nextFanTrialDone) timestep_.humidityFanTrialDone.insert(key);
+        timestep_.boundaryIterations.erase(key);
+        for (const auto& other : getAirconKeys()) timestep_.humiditySearchRebase.insert(other);
         node.on = nextOn;
         node.aircon_control_state = nextOn ? AirconControlState::SetpointControlled : AirconControlState::Off;
         if (nextOn && nextCapacityLimited)
@@ -276,7 +270,7 @@ bool AirconController::advanceHumidityAirflowSearch(ThermalNetwork& thermal,
         node.humidity_capacity_limited = false;
         node.aircon_min_process_hold = false;
         node.humidity_search_low = node.humidity_search_high = std::numeric_limits<double>::quiet_NaN();
-        if (!nextOn) humidityFloorBlocked_.insert(key);
+        if (!nextOn) timestep_.humidityFloorBlocked.insert(key);
         bool fan = false;
         const double target = nextOn ? next*design : node.vol_zero;
         aircon::airflow::updateDuctCentralFanAffinity(ventilation, node, OperationMode::Cooling,

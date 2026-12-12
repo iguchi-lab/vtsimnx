@@ -6,6 +6,7 @@
 #include "aircon/aircon_operation_mode.h"
 #include "aircon/aircon_capacity.h"
 #include "aircon/aircon_operating_point.h"
+#include "aircon/aircon_timestep_state.h"
 #include "types/aircon_control_state.h"
 #include "simulation_runtime_state.h"
 #include <cstdint>
@@ -15,6 +16,7 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <sstream>
 #include <utility>
@@ -72,47 +74,9 @@ private:
     mutable bool airconKeysCacheInitialized_ = false;
     mutable std::vector<std::string> airconKeysOrdered_;
 
-    // applyPreset のウォームスタート用（前ステップで適用した mode）
-    mutable std::unordered_map<std::string, std::string> lastAppliedMode_;
-
-    // タイムステップ内の ON/OFF 振動止め（タイムステップ先頭でクリア）
-    mutable std::unordered_map<std::string, aircon::onoff::OnOffHoldState> onOffHold_;
-    // 能力超過時 nullopt 用の二分探索 bracket（タイムステップごとにクリア）
-    mutable aircon::capacity::CapacityBracketMap capacityLimitBracket_;
-    // A normal-flow candidate must actually exceed capacity before boosting.
-    // Keep that verified airflow constraint for this timestep, independently
-    // of whether the requested temperature can be recovered at the new flow.
-    mutable std::unordered_set<std::string> capacityFlowBoost_;
-    mutable std::unordered_set<std::string> capacityRecoveryAttempted_;
-    // At fixed humidistat airflow, the overcooling floor may require heating.
-    // Keep that infeasibility decision for this timestep; reset before the next.
-    mutable std::unordered_set<std::string> humidityFloorBlocked_;
-    // Establish the warmest non-heating fan state before searching a wet
-    // coil. Cooling dry air can increase RH, so that search is not monotone
-    // across the dry/wet transition.
-    mutable std::unordered_set<std::string> humidityFanTrialDone_;
-    mutable std::unordered_set<std::string> humiditySearchRebase_;
-    struct BoundaryIteration {
-        double x = 0.0;
-        double residual = 0.0;
-        double setpoint = std::numeric_limits<double>::quiet_NaN();
-        double flow = 0.0;
-        std::string regime;
-    };
-    mutable std::unordered_map<std::string, BoundaryIteration> boundaryIterations_;
-    mutable std::unordered_map<std::string, aircon::operating_point::AirflowSearch> humidityAirflowSearch_;
-    mutable std::unordered_map<std::string, double> humidityAirflowWarmRatio_;
-    mutable bool disableHumidityWarmStart_ = false;
-    struct AirflowCandidateSnapshot {
-        bool initialWarmStart = false;
-        std::string key;
-        double ratio = 0.0;
-        simulation::detail::CoupledNetworkRuntimeState network;
-        aircon::capacity::CapacityBracketMap capacity;
-        std::unordered_set<std::string> flowBoost, recovery, floorBlocked, fanTrial, rebase;
-        std::unordered_map<std::string, BoundaryIteration> boundary;
-    };
-    mutable std::optional<AirflowCandidateSnapshot> airflowCandidateSnapshot_;
+    mutable aircon::AirconTimestepSearches timestep_;
+    mutable aircon::AirconAttemptWarmState warm_;
+    mutable std::optional<aircon::HumidityCandidateSnapshot> airflowCandidateSnapshot_;
     void captureAirflowCandidate(ThermalNetwork& thermal, VentilationNetwork& ventilation,
                                 const std::string& key, double ratio) const;
 
@@ -121,9 +85,7 @@ private:
         bool numericalTrial, bool mayCool, bool blocked, const FlowRateMap* flows,
         double restartBandFloorK = aircon::onoff::kRestartBandK) const;
 
-    // 外側連成の forceMinTwo 判定用（ON/OFF・mode 署名）。initializeModels でクリア。
-    std::uint64_t prevAirconStateSig_ = 0;
-    bool havePrevAirconStateSig_ = false;
+    // 外側連成の forceMinTwo 判定用（ON/OFF・mode 署名）は warm_ に置く。
 
     /**
      * @brief エアコンの基本データをバリデーションして取得する
@@ -345,12 +307,17 @@ public:
     void applyPreset(ThermalNetwork& thermalNetwork, std::ostream& logFile) const;
 
     /** 能力超過時の二分探索 bracket をクリア（タイムステップ先頭で呼ぶ） */
-    void resetTimestepControlSearches() const;
-
-    const auto& humidityAirflowWarmRatios() const { return humidityAirflowWarmRatio_; }
-    void restoreHumidityAirflowWarmRatios(std::unordered_map<std::string, double> ratios) {
-        humidityAirflowWarmRatio_ = std::move(ratios);
+    void resetTimestepControlSearches() const {
+        timestep_.clearTimestep();
+        airflowCandidateSnapshot_.reset();
     }
+
+    const auto& humidityAirflowWarmRatios() const { return warm_.humidityAirflowWarmRatio; }
+    void restoreHumidityAirflowWarmRatios(std::unordered_map<std::string, double> ratios) {
+        warm_.humidityAirflowWarmRatio = std::move(ratios);
+    }
+    void captureAttemptWarmState(aircon::AirconAttemptWarmState& out) const { out = warm_; }
+    void restoreAttemptWarmState(aircon::AirconAttemptWarmState state) { warm_ = std::move(state); }
 
     /** 空調署名ウォームスタート状態をクリア（モデル再初期化時） */
     void clearCouplingWarmStart();
