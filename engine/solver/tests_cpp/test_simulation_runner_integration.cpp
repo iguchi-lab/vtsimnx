@@ -179,6 +179,8 @@ void testHeatingRestartRetry(SimulationConstants constants) {
     thermal.getNode("ROOM").current_x = 0.005;
     ventilation.getNode("ROOM").current_p = 2.0;
     thermal.getNode("AC").model = "DUCT_CENTRAL";
+    thermal.getNode("AC").in_node = "ROOM";
+    thermal.getNode("AC").outside_node = "ROOM";
     thermal.getNode("AC").on = false;
     constants.airconRestartBandExplicit = true;
     simulation::test_hooks::ScopedAirconIterationOverride coldHook(coldOutletTrial);
