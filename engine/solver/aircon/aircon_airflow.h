@@ -31,6 +31,17 @@ bool updateDuctCentralCircuitFixedFlows(VentilationNetwork& ventNetwork,
 
 enum class FanSpeedUpdate { Direct, IncreaseOnly, Damped };
 
+// DUCT_CENTRAL の目標書き込みで使う許容差。値は既存の直書きと同じ。
+constexpr double kFanRatioTol = 1e-3;              // [-] 速度比
+constexpr double kCircuitFlowTolM3s = 1e-4;        // [m3/s] 回路 fixed_flow
+constexpr double kMinCircuitFlowTolM3s = 1e-6;     // [m3/s]
+constexpr double kAbsFlowSnapM3s = 1e-4;           // [m3/s] 極小目標を 0 へ
+constexpr double kAbsFlowMatchM3s = 1e-3;          // [m3/s] 達成と目標の一致
+constexpr double kCandidateFlowTolM3s = 1e-6;      // [m3/s] 湿度候補・暖機
+constexpr double kExistingFlowSkipM3s = 1e-4;      // [m3/s] prepare で既に風量あり
+constexpr double kCapacityBoostFlowM3s = 1e-4;     // [m3/s] 能力超過時の増風
+
+
 // subtype=aircon のファン枝があるとき、負荷比 λ=targetFlow/V_dsgn で定格 PQ を相似縮小する。
 // q' = λ q_rated、p' = λ² p_rated。実風量は圧力計算の交点であり、枝へ vol は書かない。
 // fanPresent が非 null なら、対象ファン枝の有無を返す。曲線が変わったとき true。
@@ -48,8 +59,8 @@ bool updateDuctCentralFanAffinity(VentilationNetwork& ventNetwork,
 // 決まった目標風量を書く。ファン枝があれば相似だけ、無ければ還気・吹出の fixed_flow。
 // 目標の式と「書いてよいか」の除外は呼び出し側。
 struct DuctCentralFlowWrite {
-    double ratioTol = 1e-3;
-    double fixedFlowTolM3s = 1e-4;
+    double ratioTol = kFanRatioTol;
+    double fixedFlowTolM3s = kCircuitFlowTolM3s;
     FanSpeedUpdate fanUpdate = FanSpeedUpdate::Direct;
     HeatingFanSpeedSearch* search = nullptr;
     bool* fanPresent = nullptr;

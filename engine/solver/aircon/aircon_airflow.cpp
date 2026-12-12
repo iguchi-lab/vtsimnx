@@ -72,7 +72,6 @@ bool updateDuctCentralCircuitFixedFlows(VentilationNetwork& ventNetwork,
     auto& graph = ventNetwork.getGraph();
     const double q = std::max(0.0, targetFlowM3s);
     // 目標 0 への極小残差は更新しない（0.00→0.00 の再計算ループ防止）。
-    constexpr double kZeroMatch = 1e-3; // [m3/s]
 
     struct Cand {
         Graph::edge_descriptor edge;
@@ -132,7 +131,7 @@ bool updateDuctCentralCircuitFixedFlows(VentilationNetwork& ventNetwork,
         if (!apply) continue;
 
         auto& edge = graph[c.edge];
-        if (std::abs(desired) <= 0.0 && std::abs(edge.current_vol) < kZeroMatch) continue;
+        if (std::abs(desired) <= 0.0 && std::abs(edge.current_vol) < kAbsFlowMatchM3s) continue;
         if (std::abs(edge.current_vol - desired) <= flowTolM3s) continue;
         edge.current_vol = desired;
         edge.flow_rate = desired;
@@ -395,8 +394,8 @@ bool increaseAirflowForCoupledSolve(VentilationNetwork& ventNetwork,
         }
         bool fanPresent = false;
         DuctCentralFlowWrite write;
-        write.ratioTol = 1e-3;
-        write.fixedFlowTolM3s = std::max(1e-6, 1e-3 * std::max(currentFlow, *target));
+        write.ratioTol = kFanRatioTol;
+        write.fixedFlowTolM3s = std::max(kMinCircuitFlowTolM3s, kFanRatioTol * std::max(currentFlow, *target));
         write.fanUpdate = FanSpeedUpdate::IncreaseOnly;
         write.fanPresent = &fanPresent;
         write.requireIntakeForFixedFlow = true;
