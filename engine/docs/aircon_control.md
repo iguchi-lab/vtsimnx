@@ -251,7 +251,7 @@ flowchart TD
     B -->|なし| N["能力制限なし"]
 ```
 
-以前は `max` 欠落時に `mid` へ直接フォールバックしていたため、DUCT_CENTRAL で定格 `rtd` 未満の中間能力に張り付き、設定温度補正ループが増えていました。比較する量は全熱（`Q_S + Q_L`）[W] です。
+以前は `max` 欠落時に `mid` へ直接フォールバックしていたため、DUCT_CENTRAL で定格 `rtd` 未満の中間能力に張り付き、設定温度補正ループが増えていました。比較する量は全熱（`Q_S + Q_L`）[W] です。湿度制御または物理コイルの冷房では、`applyCoolingCoilCapacityCeiling()` が最低コイル温度から求めた全熱でこの上限を締めます。機器定格 `Qmax` 自体は変えません。
 
 ### 6.2 超過時の設定温度補正
 
@@ -503,7 +503,7 @@ ac1 DUCT_CENTRAL風量補正: 基準熱量(能力上限)=3867.00W (計測=3866.2
 ## 13. 実装
 
 - 外側の順: `solver/simulation_aircon_iteration.cpp`。各台への適用: `solver/aircon/aircon_controller.cpp`
-- 判定: `aircon_onoff`（ON/OFF・最低能力ホールド・再起動幅）、`aircon_capacity`（能力制限）、`applySupplyHumidityBoundary`（吹出湿度の割線。境界が動けば能力は見ない）、`advanceHumidityOvercoolSearch`（湿度優先の過冷却。能力評価の前）、`aircon_airflow`（基準熱量と風量。決まった目標の書き込みは `applyDuctCentralTargetFlow`。内側増風は IncreaseOnly、外側暖房探索は Damped。除外条件は各呼び出し側）、`aircon_latent`（潜熱・吹出湿度）、`aircon_operating_point`（湿度制御の風量候補）
+- 判定: `aircon_onoff`（ON/OFF・最低能力ホールド・再起動幅）、`aircon_capacity`（能力制限）、`applySupplyHumidityBoundary`（吹出湿度の割線。境界が動けば能力は見ない）、`advanceHumidityOvercoolSearch`（湿度優先の過冷却。能力評価の前）、`applyCoolingCoilCapacityCeiling`（冷房コイル下限で能力上限を締める。機器 Qmax は変えない）、`aircon_airflow`（基準熱量と風量。決まった目標の書き込みは `applyDuctCentralTargetFlow`。内側増風は IncreaseOnly、外側暖房探索は Damped。除外条件は各呼び出し側）、`aircon_latent`（潜熱・吹出湿度）、`aircon_operating_point`（湿度制御の風量候補）
 - 通常暖房の再起動幅の再試行と逆モード吹出の OFF 再試行: `solver/simulation_runner.cpp` の `TimestepAttemptStart`（探索表は `aircon_timestep_state.h`、ノード探索は `AirconTimestepNodeState aircon_step`。検出は `aircon_airflow::oppositeModeOutletAircon`。記録は `timestep_retry_diagnostics`）
 - 仕様の型と既定: `solver/types/aircon_types.h`
 - 関連: [simulation_overview.md](simulation_overview.md), [simulation_loops.md](simulation_loops.md), [acmodel_overview.md](acmodel_overview.md), [builder_json.md](builder_json.md)

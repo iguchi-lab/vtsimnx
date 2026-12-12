@@ -822,6 +822,51 @@ bool AirconController::applySupplyHumidityBoundary(ThermalNetwork& thermalNetwor
     return true;
 }
 
+void AirconController::applyCoolingCoilCapacityCeiling(
+    const VertexProperties& nodeProps,
+    const RuntimeContext& context,
+    const aircon::latent::LatentProcessResult& loads,
+    std::optional<double>& maxHeatCapacity,
+    std::string& sourceLabel) const {
+    if (context.operationMode != OperationMode::Cooling) return;
+    if (!aircon::humidity_control::enabled(nodeProps) && !aircon::latent::usesPhysicalCoil(nodeProps))
+        return;
+    // The coldest permitted wet coil also bounds cooling capacity.
+    // Feed that bound into the shared capacity search so a large
+    // sensible load cannot bypass the coil-temperature limit.
+    auto floorData = context.validData;
+    floorData.airconTemp = aircon::latent::minimumCoolingOutletTemperature(
+        context.validData, nodeProps, context.airFlowRate, moistEnthalpyEnabled_);
+    floorData.additionalSupplyXUpperBound = std::numeric_limits<double>::infinity();
+    auto floorNode = nodeProps;
+    floorNode.control_mode = "humidity_priority";
+    floorNode.current_pre_rh = std::numeric_limits<double>::quiet_NaN();
+    if (aircon::humidity_control::simultaneous(nodeProps))
+        floorNode.ac_spec["latent_method"] = "none";
+    const double floorSensible = archenv::DENSITY_DRY_AIR * context.airFlowRate *
+        archenv::SPECIFIC_HEAT_AIR * std::max(0.0, floorData.indoorTemp - floorData.airconTemp);
+    const double coilLimit = aircon::latent::totalHeatCapacity(
+        aircon::latent::estimateLatentProcess(floorData, context.operationMode, floorSensible,
+            context.airFlowRate, floorNode, moistEnthalpyEnabled_));
+    if (coilLimit > 1e-6 && (!maxHeatCapacity || coilLimit < *maxHeatCapacity)) {
+        // The watt acceptance band must not permit a temperature
+        // below the physical coil floor. Reserve that band inside
+        // the coil-derived limit, without changing equipment Qmax.
+        maxHeatCapacity = std::max(0.0,
+            (coilLimit-aircon::capacity::kCapacityConvergenceAbsTol) /
+            (1.0+aircon::capacity::kCapacityConvergenceRelTol));
+        // At the exact physical floor, subtracting and re-adding
+        // the watt tolerance can round one ulp below the load.
+        // Do not start a room-temperature capacity search for it.
+        const double exactFloorRoundoff = 64.0*std::numeric_limits<double>::epsilon()*
+            std::max(1.0, coilLimit);
+        if (loads.coilTemp >= nodeProps.min_coil_temperature - 1e-9 &&
+            std::abs(aircon::latent::totalHeatCapacity(loads)-coilLimit) <= exactFloorRoundoff)
+            maxHeatCapacity = coilLimit;
+        sourceLabel = "min_coil_temperature";
+    }
+}
+
 bool AirconController::checkAndAdjustCapacity(ThermalNetwork& thermalNetwork,
                                               VentilationNetwork& ventNetwork,
                                               const SimulationConstants& constants,
@@ -903,43 +948,7 @@ bool AirconController::checkAndAdjustCapacity(ThermalNetwork& thermalNetwork,
             auto maxHeatCapacity = aircon::capacity::resolveMaxHeatCapacity(
                 nodeProps, context.operationMode, sourceLabel);
             const auto equipmentMaxHeatCapacity = maxHeatCapacity;
-            if (context.operationMode == OperationMode::Cooling &&
-                (aircon::humidity_control::enabled(nodeProps) || aircon::latent::usesPhysicalCoil(nodeProps))) {
-                // The coldest permitted wet coil also bounds cooling capacity.
-                // Feed that bound into the shared capacity search so a large
-                // sensible load cannot bypass the coil-temperature limit.
-                auto floorData = context.validData;
-                floorData.airconTemp = aircon::latent::minimumCoolingOutletTemperature(
-                    context.validData, nodeProps, context.airFlowRate, moistEnthalpyEnabled_);
-                floorData.additionalSupplyXUpperBound = std::numeric_limits<double>::infinity();
-                auto floorNode = nodeProps;
-                floorNode.control_mode = "humidity_priority";
-                floorNode.current_pre_rh = std::numeric_limits<double>::quiet_NaN();
-                if (aircon::humidity_control::simultaneous(nodeProps))
-                    floorNode.ac_spec["latent_method"] = "none";
-                const double floorSensible = archenv::DENSITY_DRY_AIR * context.airFlowRate *
-                    archenv::SPECIFIC_HEAT_AIR * std::max(0.0, floorData.indoorTemp - floorData.airconTemp);
-                const double coilLimit = aircon::latent::totalHeatCapacity(
-                    aircon::latent::estimateLatentProcess(floorData, context.operationMode, floorSensible,
-                        context.airFlowRate, floorNode, moistEnthalpyEnabled_));
-                if (coilLimit > 1e-6 && (!maxHeatCapacity || coilLimit < *maxHeatCapacity)) {
-                    // The watt acceptance band must not permit a temperature
-                    // below the physical coil floor. Reserve that band inside
-                    // the coil-derived limit, without changing equipment Qmax.
-                    maxHeatCapacity = std::max(0.0,
-                        (coilLimit-aircon::capacity::kCapacityConvergenceAbsTol) /
-                        (1.0+aircon::capacity::kCapacityConvergenceRelTol));
-                    // At the exact physical floor, subtracting and re-adding
-                    // the watt tolerance can round one ulp below the load.
-                    // Do not start a room-temperature capacity search for it.
-                    const double exactFloorRoundoff = 64.0*std::numeric_limits<double>::epsilon()*
-                        std::max(1.0, coilLimit);
-                    if (loads.coilTemp >= nodeProps.min_coil_temperature - 1e-9 &&
-                        std::abs(aircon::latent::totalHeatCapacity(loads)-coilLimit) <= exactFloorRoundoff)
-                        maxHeatCapacity = coilLimit;
-                    sourceLabel = "min_coil_temperature";
-                }
-            }
+            applyCoolingCoilCapacityCeiling(nodeProps, context, loads, maxHeatCapacity, sourceLabel);
             const double sensibleQ = std::max(0.0, loads.sensibleHeatCapacity);
             const double latentQ = std::max(0.0, loads.latentHeatCapacity);
             double current = aircon::latent::totalHeatCapacity(loads);
