@@ -553,12 +553,14 @@ void PressureSolver::Impl::setupStageAProblem(
     }
 
     // 固定圧境界のない連結成分ごとにゲージを1つだけ固定（全グループへの強固定はしない）。
-    addPressureGaugeAnchors(graph,
-                            mapping.vertexToParamIndexVec,
-                            pressuresFB,
-                            &incidentEdgesByVertex,
-                            problemFB,
-                            /*anchorWeight=*/1.0);
+    PressureConstraints::addPressureGaugeAnchors(
+        problemFB,
+        graph,
+        mapping.vertexToParamIndexVec,
+        pressuresFB,
+        &incidentEdgesByVertex,
+        logFile_,
+        /*anchorWeight=*/1.0);
 }
 
 // =============================================================================

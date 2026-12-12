@@ -1,0 +1,80 @@
+#include "core/ventilation/pressure_solver_impl.h"
+#include "core/ventilation/flow_calculation.h"
+#include "core/ventilation/pressure_constraints.h"
+#include "core/ventilation/pressure_solver_internal.h"
+#include "core/ventilation/pressure_solver_trial_spec.h"
+#include "network/ventilation_network.h"
+#include "utils/utils.h"
+
+#include <boost/range/iterator_range.hpp>
+#include <cmath>
+#include <utility>
+#include <vector>
+
+std::optional<PressureSolveResult> PressureSolver::Impl::tryMixedOpeningPressure(
+        const SimulationConstants& constants, const SolverSetup& setup,
+        const PressureMap& seed, double tolerance) {
+    const auto& graph = network_.getGraph();
+    const auto& indices = setup.vertexToParameterIndexVec;
+    std::vector<Edge> openings;
+    std::vector<double> flows;
+    for (auto edge : boost::make_iterator_range(boost::edges(graph))) {
+        const Vertex source = boost::source(edge, graph);
+        const Vertex target = boost::target(edge, graph);
+        const auto& properties = graph[edge];
+        if (source == target || (indices[source] < 0 && indices[target] < 0) ||
+            FlowCalculation::resolveFlowLaw(properties) != FlowCalculation::FlowLaw::SimpleOpening) {
+            continue;
+        }
+        const double coefficient = ventilation::flow_curve::openingCoefficient(properties);
+        if (!std::isfinite(coefficient) || coefficient <= 0.0) continue;
+        openings.push_back(edge);
+        flows.push_back(calculateFlowForEdge(seed, edge).value_or(0.0));
+    }
+    if (openings.empty()) return std::nullopt;
+
+    std::vector<double> pressures(setup.nodeNames.size());
+    for (size_t i = 0; i < pressures.size(); ++i) {
+        const double candidate = seed.at(setup.nodeNames[i]);
+        pressures[i] = std::isfinite(candidate) ? candidate : setup.pressures[i];
+    }
+    ceres::Problem problem;
+    const auto* density = network_.densityCache();
+    for (const auto& [vertex, index] : setup.vertexToParameterIndex) {
+        (void)index;
+        PressureConstraints::addMixedFlowBalanceConstraint(
+            problem, vertex, graph, indices, setup.incidentEdgesByVertex, density,
+            pressures, openings, flows);
+    }
+    auto pressureAt = [&](Vertex vertex) -> double* {
+        const int index = indices[vertex];
+        return index >= 0 ? &pressures[index] : nullptr;
+    };
+    for (size_t i = 0; i < openings.size(); ++i) {
+        const Edge edge = openings[i];
+        PressureConstraints::addOpeningPressureConstraint(
+            problem, graph, edge, pressureAt(boost::source(edge, graph)),
+            pressureAt(boost::target(edge, graph)), flows[i]);
+    }
+    PressureConstraints::addPressureGaugeAnchors(
+        problem, graph, indices, pressures, &setup.incidentEdgesByVertex, logFile_, 1.0);
+
+    ceres::Solver::Options options;
+    ventilation::configureStandardLmQr(options, constants);
+    // The inverse pressure residual may have to resolve sub-nanopascal differences.
+    options.function_tolerance = 1e-14;
+    options.gradient_tolerance = 1e-14;
+    options.parameter_tolerance = 1e-15;
+    ceres::Solver::Summary summary;
+    ceres::Solve(options, &problem, &summary);
+    auto candidate = extractPressures(pressures, setup.nodeNames);
+    // Recompute all flows from the original laws. Auxiliary flows are search variables only.
+    auto evaluation = evaluatePressureSolution(candidate, tolerance, /*keepBranchFlows=*/true);
+    writeDomainLog(logFile_, "圧力", evaluation.accepted
+        ? "開口枝の風量を未知数とした再試行: 物理収支合格"
+        : "開口枝の風量を未知数とした再試行: 解を不採用");
+    if (!evaluation.accepted) return std::nullopt;
+    network_.setLastPressureConverged(true);
+    return makeEvaluatedPressureResult(std::move(candidate), std::move(evaluation),
+                                      "mixed_opening", summary, /*usedFallback=*/true);
+}

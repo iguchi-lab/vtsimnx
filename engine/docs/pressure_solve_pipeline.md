@@ -143,6 +143,8 @@ fallback が採用できなかったあとに一度だけ走ります。
 | 司令塔 | `core/ventilation/pressure_solver_orchestrate.cpp` |
 | セットアップ・流量評価 | `core/ventilation/pressure_solver.cpp` |
 | 通常 Ceres 試行 | `pressure_solver_ceres.cpp`, `pressure_solver_trial_spec.h` |
+| 開口流量を未知にした再試行 | `pressure_solver_mixed_opening.cpp` |
+| fallback 後の通常再試行 | `pressure_solver_warmstart.cpp` |
 | 残差・開口拘束・ゲージ | `pressure_constraints.{h,cpp}` |
 | 流量式 | `flow_curve.h`, `flow_calculation.h`, `flow_jacobian.h` |
 | 物理合否 | `pressure_balance.h` |

@@ -54,14 +54,6 @@ struct PressureSolver::Impl {
         const EdgeProperties& edgeData,
         const PressureMap& pressureMap) const;
     void addFlowBalanceConstraints(const SolverSetup& setup, ceres::Problem& problem);
-    // 圧力依存有効枝の連結成分ごとに、固定圧境界が無ければ soft anchor を1つ追加
-    void addPressureGaugeAnchors(const SolverSetup& setup, ceres::Problem& problem);
-    void addPressureGaugeAnchors(const Graph& graph,
-                                 const std::vector<int>& vertexToParameterIndexVec,
-                                 const std::vector<double>& pressures,
-                                 const std::vector<std::vector<Edge>>* incidentEdgesByVertex,
-                                 ceres::Problem& problem,
-                                 double anchorWeight = 1.0);
     // Updates the numerical candidate. Final acceptance is checked by the caller.
     void searchPrimaryPressure(const SimulationConstants& constants,
                            ceres::Problem& problem,

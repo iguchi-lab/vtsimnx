@@ -26,12 +26,14 @@ PressureSolver::Impl::StageBSolveResult PressureSolver::Impl::solveStageBFull(
             network_.densityCache(), pressuresFBB);
     }
     // Primary と同じ連結成分解析で、固定圧境界のない成分へゲージアンカーを付ける。
-    addPressureGaugeAnchors(g,
-                            result.setup.vertexToParamIndexVec,
-                            pressuresFBB,
-                            &partition.incidentEdgesByVertex,
-                            problemFB2,
-                            /*anchorWeight=*/1.0);
+    PressureConstraints::addPressureGaugeAnchors(
+        problemFB2,
+        g,
+        result.setup.vertexToParamIndexVec,
+        pressuresFBB,
+        &partition.incidentEdgesByVertex,
+        logFile_,
+        /*anchorWeight=*/1.0);
 
     result.ok = runStageBTrials(
         constants,
