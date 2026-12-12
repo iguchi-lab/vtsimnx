@@ -43,6 +43,14 @@ MOISTURE_TRANSFER_TYPES: tuple[str, ...] = (
     "sorption",
 )
 
+# 換気枝の発湿分類。計算には使わず診断用。未指定は C++ 側で vapor_injection。
+HumiditySourceType = Literal["vapor_injection", "room_evaporation", "external_source"]
+HUMIDITY_SOURCE_TYPES: tuple[str, ...] = (
+    "vapor_injection",
+    "room_evaporation",
+    "external_source",
+)
+
 
 class IndexType(TypedDict):
     start: str
@@ -155,6 +163,7 @@ class VentilationBranchType(TypedDict):
     diameter: Optional[float]
     zeta_total: Optional[float]
     humidity_generation: Optional[np.ndarray]
+    humidity_source_type: Optional[HumiditySourceType]
     dust_generation: Optional[np.ndarray]
 
 

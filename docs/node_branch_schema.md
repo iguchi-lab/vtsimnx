@@ -76,6 +76,7 @@
 ### Ventilation branches: キー一覧
 
 キー・型・単位・説明の一覧は自動生成の [項目一覧 ventilation_branches[]](../engine/docs/raw_config_fields.md#ventilationbranchmodel) を参照してください。
+`humidity_source_type` は任意の診断分類（`vapor_injection` / `room_evaporation` / `external_source`）で、計算結果には使わない。未指定はソルバ既定 `vapor_injection`。
 
 ### Ventilation branches: 例
 

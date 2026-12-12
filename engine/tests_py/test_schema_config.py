@@ -240,3 +240,63 @@ def test_humidity_source_legacy_dict_is_normalized_to_list():
     assert isinstance(data["humidity_source"], list)
     assert data["humidity_source"][0]["room"] == "BR"
     assert data["humidity_source"][0]["generation_rate"] == 3.0e-5
+
+
+def test_prepare_then_build_keeps_humidity_source_type():
+    from app.builder import build_config
+
+    cfg = {
+        **MIN_CFG,
+        "nodes": [{"key": "室1", "t": 20.0}, {"key": "外部", "t": 5.0}],
+        "ventilation_branches": [
+            {
+                "key": "外部->室1",
+                "type": "fixed_flow",
+                "vol": 0.01,
+                "humidity_generation": 1.0e-5,
+                "humidity_source_type": "room_evaporation",
+            }
+        ],
+    }
+    prepared, warnings, _details = prepare_raw_config(cfg, unknown_keys="strip")
+    assert prepared["ventilation_branches"][0]["humidity_source_type"] == "room_evaporation"
+    assert not any("humidity_source_type" in w for w in warnings)
+    out = build_config(prepared, add_aircon=False, add_capacity=False, add_surface=False)
+    vent = next(b for b in out["ventilation_branches"] if b["key"].startswith("外部->室1"))
+    assert vent["humidity_source_type"] == "room_evaporation"
+
+
+def test_prepare_raw_config_rejects_invalid_humidity_source_type():
+    cfg = {
+        **MIN_CFG,
+        "nodes": [{"key": "室1", "t": 20.0}, {"key": "外部", "t": 5.0}],
+        "ventilation_branches": [
+            {
+                "key": "外部->室1",
+                "type": "fixed_flow",
+                "vol": 0.01,
+                "humidity_source_type": "not_a_type",
+            }
+        ],
+    }
+    with pytest.raises(Exception):
+        prepare_raw_config(cfg, unknown_keys="error")
+
+
+def test_build_config_rejects_invalid_humidity_source_type():
+    from app.builder import build_config
+
+    cfg = {
+        **MIN_CFG,
+        "nodes": [{"key": "室1", "t": 20.0}, {"key": "外部", "t": 5.0}],
+        "ventilation_branches": [
+            {
+                "key": "外部->室1",
+                "type": "fixed_flow",
+                "vol": 0.01,
+                "humidity_source_type": "not_a_type",
+            }
+        ],
+    }
+    with pytest.raises(Exception, match="humidity_source_type"):
+        build_config(cfg, add_aircon=False, add_capacity=False, add_surface=False)
