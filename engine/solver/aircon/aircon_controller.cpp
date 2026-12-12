@@ -1230,16 +1230,17 @@ bool AirconController::checkAndAdjustDuctCentralAirflow(ThermalNetwork& thermalN
             nodeProps.aircon_control_state != AirconControlState::CapacityLimited ? search : nullptr;
         const bool searchWasActive = heatingSearch && heatingSearch->ownsSpeed();
         if (std::abs(currentFlow - targetFlow) > kAbsFlowMatch || searchWasActive) {
-            edgeUpdated = aircon::airflow::updateDuctCentralFanAffinity(
-                ventNetwork, nodeProps, context.operationMode, nodeProps.key, targetFlow,
-                kRelativeFlowTol, &fanPresent, aircon::airflow::FanSpeedUpdate::Damped,
-                heatingSearch);
+            aircon::airflow::DuctCentralFlowWrite write;
+            write.ratioTol = kRelativeFlowTol;
+            write.fixedFlowTolM3s = flowTol;
+            write.fanUpdate = aircon::airflow::FanSpeedUpdate::Damped;
+            write.search = heatingSearch;
+            write.fanPresent = &fanPresent;
+            write.requireIntakeForFixedFlow = true;
+            edgeUpdated = aircon::airflow::applyDuctCentralTargetFlow(
+                ventNetwork, nodeProps, context.operationMode, targetFlow, write);
             if (heatingSearch && !searchWasActive && heatingSearch->ownsSpeed()) {
                 writeDomainLog(logs, "空調", airconKey + " 暖房ファン速度探索に切替");
-            }
-            if (!fanPresent && !nodeProps.in_node.empty()) {
-                edgeUpdated = aircon::airflow::updateDuctCentralCircuitFixedFlows(
-                    ventNetwork, nodeProps.in_node, nodeProps.key, targetFlow, flowTol);
             }
         }
 

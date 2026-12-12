@@ -46,7 +46,24 @@ bool updateDuctCentralFanAffinity(VentilationNetwork& ventNetwork,
                                   HeatingFanSpeedSearch* search = nullptr);
 
 // 決まった目標風量を書く。ファン枝があれば相似だけ、無ければ還気・吹出の fixed_flow。
-// 目標の式と除外条件は呼び出し側。内側増風・外側の暖房探索は追加のガードがあるので当面ここを使わない。
+// 目標の式と「書いてよいか」の除外は呼び出し側。
+struct DuctCentralFlowWrite {
+    double ratioTol = 1e-3;
+    double fixedFlowTolM3s = 1e-4;
+    FanSpeedUpdate fanUpdate = FanSpeedUpdate::Direct;
+    HeatingFanSpeedSearch* search = nullptr;
+    bool* fanPresent = nullptr;
+    bool requireIntakeForFixedFlow = false;
+    // 固定風量は target がこの値+fixedFlowTol を超えるときだけ書く（内側の先行増風）。
+    std::optional<double> increaseFixedFlowAbove;
+};
+
+bool applyDuctCentralTargetFlow(VentilationNetwork& ventNetwork,
+                                const VertexProperties& nodeProps,
+                                OperationMode operationMode,
+                                double targetFlowM3s,
+                                const DuctCentralFlowWrite& write);
+
 bool applyDuctCentralTargetFlow(VentilationNetwork& ventNetwork,
                                 const VertexProperties& nodeProps,
                                 OperationMode operationMode,
