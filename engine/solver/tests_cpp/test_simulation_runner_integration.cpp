@@ -47,6 +47,27 @@ std::optional<simulation::AirconIterationAction> convergingCandidates(simulation
 
 std::vector<std::optional<double>> triedHeatingBands;
 std::size_t rejectedHeatingAttempts = 0;
+
+std::vector<std::string> coldOutletModes;
+bool failColdOutletRetry = false;
+
+std::optional<simulation::AirconIterationAction> coldOutletTrial(simulation::AirconIterationContext& ctx) {
+    auto& unit = ctx.thermal.getNode("AC");
+    auto& room = ctx.thermal.getNode("ROOM");
+    coldOutletModes.push_back(unit.current_mode);
+    expectTrue(room.current_t == 19.8 && room.current_x == 0.005 &&
+               ctx.ventilation.getNode("ROOM").current_p == 2.0,
+               "cold outlet retry restores the initial coupled state");
+    if (unit.current_mode == "HEATING") {
+        room.current_t = -92.0;
+        room.current_x = 0.02;
+        ctx.ventilation.getNode("ROOM").current_p = 20.0;
+        throw simulation::HeatingOutletTemperatureError("node=OUT, T_C=-92", unit.key);
+    }
+    expectTrue(!unit.on, "cold outlet retry disables the affected heater");
+    if (failColdOutletRetry) throw simulation::ThermalDomainError("node=OUT, T_C=-83");
+    return simulation::AirconIterationAction::Accept;
+}
 std::optional<simulation::AirconIterationAction> heatingRetryTrial(simulation::AirconIterationContext& ctx) {
     triedHeatingBands.push_back(ctx.heatingRestartBandK);
     auto& room = ctx.thermal.getNode("ROOM");
@@ -152,6 +173,36 @@ void testHeatingRestartRetry(SimulationConstants constants) {
     expectTrue(threw && metrics.heatingRestartDiagnostics.count == 4 &&
                metrics.heatingRestartDiagnostics.last.at("accepted") == false,
                "a failed retry terminates at the 0.5 K limit");
+
+    // Exercise the independent OFF retry even with the caller's explicit band.
+    thermal.getNode("ROOM").current_t = 19.8;
+    thermal.getNode("ROOM").current_x = 0.005;
+    ventilation.getNode("ROOM").current_p = 2.0;
+    thermal.getNode("AC").model = "DUCT_CENTRAL";
+    thermal.getNode("AC").on = false;
+    constants.airconRestartBandExplicit = true;
+    simulation::test_hooks::ScopedAirconIterationOverride coldHook(coldOutletTrial);
+    coldOutletModes.clear();
+    run();
+    expectTrue(coldOutletModes == std::vector<std::string>{"HEATING", "OFF"} &&
+               metrics.heatingRestartDiagnostics.last.at("kind") == "cold_outlet_off_retry" &&
+               metrics.heatingRestartDiagnostics.last.at("accepted") == true &&
+               thermal.getNode("AC").current_mode == "HEATING" && !thermal.getNode("AC").on,
+               "the accepted OFF retry is limited to the current timestep");
+
+    coldOutletModes.clear();
+    failColdOutletRetry = true;
+    threw = false;
+    try {
+        run();
+    } catch (const simulation::ThermalDomainError&) {
+        threw = true;
+    }
+    failColdOutletRetry = false;
+    expectTrue(threw && coldOutletModes == std::vector<std::string>{"HEATING", "OFF"} &&
+               metrics.heatingRestartDiagnostics.last.at("accepted") == false &&
+               thermal.getNode("AC").current_mode == "HEATING",
+               "a failed OFF retry restores the schedule and stops without looping");
 }
 
 } // namespace
