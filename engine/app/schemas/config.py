@@ -174,11 +174,11 @@ class NodeModel(_StrictExtraBase):
     )
     x: Optional[ScalarOrSeries] = Field(
         default=None,
-        description="絶対湿度。初期値または時系列",
+        description="絶対湿度。calc_x=false では時系列の境界値、calc_x=true では初期値（一定の配列は初期値に畳み、変化する配列は拒否）",
         json_schema_extra=field_extra(HUMIDITY_RATIO),
     )
     c: Optional[ScalarOrSeries] = Field(
-        default=None, description="濃度。初期値または時系列", json_schema_extra=field_extra(CONCENTRATION)
+        default=None, description="濃度。calc_c=false では時系列の境界値、calc_c=true では初期値（一定の配列は初期値に畳み、変化する配列は拒否）", json_schema_extra=field_extra(CONCENTRATION)
     )
     calc_t: Optional[bool] = Field(default=None, description="温度を未知数として解く")
     calc_p: Optional[bool] = Field(default=None, description="圧力を未知数として解く")
@@ -197,7 +197,7 @@ class NodeModel(_StrictExtraBase):
     )
     moisture_capacity: Optional[float] = Field(default=None, description="builder が材料側の追加節点へ展開する付加湿気容量。単位は moisture_capacity_unit")
     moisture_capacity_unit: Optional[str] = Field(default=None, description="湿気容量の入力単位。\"J/(kg/kg')\"（既定）または \"kg/(kg/kg)\"")
-    w: Optional[ScalarOrSeries] = Field(default=None, description="材料状態の時系列。湿気求解後は current_x に追従")
+    w: Optional[ScalarOrSeries] = Field(default=None, description="材料状態。calc_x=true では初期値（一定の配列は初期値に畳み、変化する配列は拒否）。湿気求解後は current_x に追従")
     ref_node: Optional[str] = Field(default=None, description="参照ノード（nodes[].key）")
     in_node: Optional[str] = Field(default=None, description="solver 形式の空調ノード: 吸込ノード")
     set_node: Optional[str] = Field(default=None, description="solver 形式の空調ノード: 温度制御対象ノード")
@@ -242,7 +242,7 @@ class VentilationBranchModel(_StrictExtraBase):
     h_to: Optional[float] = Field(
         default=None, description="到達点高さ（各ノードの圧力基準面から。基準面を統一する）", json_schema_extra=field_extra(LENGTH_M)
     )
-    eta: Optional[float] = Field(default=None, description="除塵効率")
+    eta: Optional[float] = Field(default=None, ge=0, le=1, allow_inf_nan=False, description="除塵効率 [-]。0 以上 1 以下")
     alpha: Optional[float] = Field(
         default=None, description="流量係数（simple_opening）", json_schema_extra=field_extra("-")
     )

@@ -174,6 +174,23 @@ std::vector<VertexProperties> parseNodes(const json& config, std::ostream& logs,
         if (nodeJson.contains("w")) {
             node.current_w = readSeries("w", node.w, 0.0);
         }
+        // 未知数の状態量は初期値だけを使う。配列を残すと updateForTimestep が各時刻に
+        // 前の解を上書きするので、一定の配列は初期値として畳み、変化する配列は拒否する。
+        auto keepStateAsInitialValue = [&](bool unknown, const char* field, const char* flag,
+                                           std::vector<double>& storage) {
+            if (!unknown || storage.empty()) return;
+            const double first = storage.front();
+            for (double v : storage) {
+                if (v != first) {
+                    throw std::runtime_error(nodePrefix + "." + field + " must be a scalar initial value when " +
+                                             flag + "=true (a time-varying series would overwrite the solved state)");
+                }
+            }
+            storage.clear();
+        };
+        keepStateAsInitialValue(node.calc_x, "x", "calc_x", node.x);
+        keepStateAsInitialValue(node.calc_x, "w", "calc_x", node.w);
+        keepStateAsInitialValue(node.calc_c, "c", "calc_c", node.c);
         if (nodeJson.contains("pre_temp")) {
             node.current_requested_pre_temp =
                 readSeries("pre_temp", node.pre_temp, node.current_requested_pre_temp);
