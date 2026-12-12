@@ -82,7 +82,8 @@ void postprocessAndReport(ThermalNetwork& network,
                           const std::string& method,
                           std::ostream& logFile,
                           std::chrono::high_resolution_clock::time_point startTime,
-                          DirectTStats& stats) {
+                          DirectTStats& stats,
+                          AcceptanceDefect* acceptance) {
     std::vector<double> heatBalance(curV, 0.0);
     for (auto e : boost::make_iterator_range(boost::edges(graph))) {
         thermal_edge_physics::accumulatePostprocess(graph, e, heatBalance, &topo.moist);
@@ -141,6 +142,21 @@ void postprocessAndReport(ThermalNetwork& network,
         std::chrono::high_resolution_clock::now() - startTime);
     const double durMs = static_cast<double>(durUs.count()) / 1000.0;
 
+    if (acceptance) {
+        // 採用状態: 熱収支を対角係数で割った温度欠損 [K] を連成の温度許容で判定する。
+        acceptance->defectK = maxNormalizedTemperatureDefectK(graph, topo, heatBalance);
+        const bool ok = std::isfinite(maxB) && std::isfinite(acceptance->defectK) &&
+            acceptance->defectK <= acceptance->toleranceK;
+        std::ostringstream oss;
+        oss << "熱計算(採用状態): " << (ok ? "合格" : "不合格")
+            << " (defect_K=" << std::scientific << std::setprecision(6) << acceptance->defectK
+            << ", tolerance_K=" << acceptance->toleranceK
+            << ", RMSE=" << rmseB << ", maxBalance=" << maxB << ")";
+        writeDomainLog(logFile, "熱", oss.str());
+        network.setLastThermalConvergence(ok, rmseB, maxB, method);
+        return;
+    }
+
     const double balanceTolW = effectiveThermalBalanceToleranceW(constants);
     std::ostringstream oss;
     oss << "熱計算(線形): "
@@ -182,6 +198,38 @@ void postprocessAndReport(ThermalNetwork& network,
            << ", luFactorize=" << stats.luFactorize;
         writeDomainLog(logFile, "熱", ss.str());
     }
+}
+
+double maxNormalizedTemperatureDefectK(const Graph& graph,
+                                       const TopologyCache& topo,
+                                       const std::vector<double>& balance) {
+    // 熱収支の行の対角（その節点温度の係数の絶対値 [W/K]）。組立と同じ係数を使う。
+    auto diagonalAt = [&](Vertex balanceV) {
+        double diag = 0.0;
+        for (auto edge : topo.incidentEdges[static_cast<size_t>(balanceV)]) {
+            if (!thermal_edge_physics::isActive(graph[edge])) continue;
+            thermal_edge_physics::assembleTemperatureCoeffsAtNode(
+                graph, edge, balanceV, 1.0,
+                [&](Vertex col, double coeff) { if (col == balanceV) diag += coeff; },
+                &topo.moist);
+        }
+        return std::abs(diag);
+    };
+    double maxDefect = 0.0;
+    for (auto v : topo.parameterIndexToVertex) {
+        const size_t i = static_cast<size_t>(v);
+        if (i >= balance.size()) continue;
+        // 運転中の空調の行は設定室の熱収支（postprocessAndReport が移した値）
+        Vertex balanceV = v;
+        if (graph[v].getTypeCode() == VertexProperties::TypeCode::Aircon && graph[v].on) {
+            const Vertex setV = topo.airconSetVertex[i];
+            if (setV != std::numeric_limits<Vertex>::max()) balanceV = setV;
+        }
+        const double defect = std::abs(balance[i]) / std::max(diagonalAt(balanceV), 1e-30);
+        if (!std::isfinite(defect)) return std::numeric_limits<double>::infinity();
+        maxDefect = std::max(maxDefect, defect);
+    }
+    return maxDefect;
 }
 
 } // namespace ThermalSolverLinearDirect::detail

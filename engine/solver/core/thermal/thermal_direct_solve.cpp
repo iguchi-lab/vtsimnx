@@ -146,6 +146,91 @@ bool solveWithKlu(KluCache& klu, const Eigen::VectorXd& b, Eigen::VectorXd& sol,
 }
 #endif
 
+// 残差が大きい Cholesky 解を LU（KLU 有効時は KLU）で解き直し、残差を検査する。
+// 最初の求解とキャッシュ再利用の両方がこれを使う。Cholesky で解けた行列は LU を
+// 分解していないので、未分解ならここで分解する（キャッシュ側で分解を前提にしない）。
+// scope はログの接頭辞（"DirectT" / "DirectT cached"）。
+bool retrySolveWithLu(DirectTSolverContext& ctx,
+                      const Eigen::VectorXd& b,
+                      double scaledTol,
+                      bool& useKluBackend,
+                      Eigen::VectorXd& outSol,
+                      std::ostream& logFile,
+                      const std::string& scope) {
+    auto& sparseLu = ctx.sparseLu;
+    auto& stats = ctx.stats;
+#if defined(VTSIMNX_USE_KLU) && (VTSIMNX_USE_KLU)
+    auto& klu = ctx.klu;
+#else
+    (void)useKluBackend;
+#endif
+    if (!sparseLu.analyzed) return false;
+
+    Eigen::VectorXd sol2;
+    if (!sparseLu.factorized) {
+        ++stats.luFactorize;
+#if defined(VTSIMNX_USE_KLU) && (VTSIMNX_USE_KLU)
+        if (useKluBackend && !factorizeWithKlu(klu, sparseLu.A, sparseLu.valueHash, logFile)) {
+            writeDomainLog(logFile, "熱", "[WARN] " + scope +
+                ": fallback to Eigen::SparseLU after KLU factorize retry failure");
+            useKluBackend = false;
+        }
+        if (!useKluBackend)
+#endif
+        {
+            ensureEigenSparseLuAnalyzed(sparseLu);
+            sparseLu.solver.factorize(sparseLu.A);
+            if (sparseLu.solver.info() != Eigen::Success) {
+                writeDomainLog(logFile, "熱", "[ERROR] " + scope + ": LU 因子分解に失敗（再試行）");
+                return false;
+            }
+        }
+        sparseLu.factorized = true;
+    }
+#if defined(VTSIMNX_USE_KLU) && (VTSIMNX_USE_KLU)
+    if (useKluBackend && !solveWithKlu(klu, b, sol2, logFile)) {
+        writeDomainLog(logFile, "熱", "[WARN] " + scope +
+            ": fallback to Eigen::SparseLU after KLU solve retry failure");
+        useKluBackend = false;
+        sparseLu.factorized = false;
+    }
+    if (!useKluBackend)
+#endif
+    {
+        if (!sparseLu.factorized) {
+            ++stats.luFactorize;
+            ensureEigenSparseLuAnalyzed(sparseLu);
+            sparseLu.solver.factorize(sparseLu.A);
+            if (sparseLu.solver.info() != Eigen::Success) {
+                writeDomainLog(logFile, "熱", "[ERROR] " + scope + ": LU 因子分解に失敗（再試行フォールバック）");
+                return false;
+            }
+            sparseLu.factorized = true;
+        }
+        sol2 = sparseLu.solver.solve(b);
+        if (sparseLu.solver.info() != Eigen::Success) {
+            writeDomainLog(logFile, "熱", "[ERROR] " + scope + ": LU solve に失敗（再試行）");
+            return false;
+        }
+    }
+    Eigen::VectorXd r2 = sparseLu.A * sol2 - b;
+    const double maxResidual2 = (r2.size() > 0) ? r2.cwiseAbs().maxCoeff() : 0.0;
+    if (!std::isfinite(maxResidual2)) {
+        writeDomainLog(logFile, "熱", "[ERROR] " + scope + ": LU 再試行残差が非有限");
+        return false;
+    }
+    if (maxResidual2 > scaledTol) {
+        std::ostringstream oss2;
+        oss2 << "--------疎直接法(" << scope << "): LU retry residual still large: max|Ax-b|="
+             << std::scientific << std::setprecision(6) << maxResidual2
+             << " > tol=" << scaledTol;
+        writeDomainLog(logFile, "熱", oss2.str());
+        return false;
+    }
+    outSol = std::move(sol2);
+    return true;
+}
+
 } // namespace
 
 bool solveSparseDirect(DirectTSolverContext& ctx,
@@ -456,78 +541,15 @@ bool solveSparseDirect(DirectTSolverContext& ctx,
         const bool usedCholesky =
             (methodLabel.rfind("LLT", 0) == 0) || (methodLabel.rfind("LDLT", 0) == 0);
 
-        auto tryLuFallback = [&](Eigen::VectorXd& ioSol, std::string& ioMethod) -> bool {
-            Eigen::VectorXd sol2;
-            if (!sparseLu.factorized) {
-                ++stats.luFactorize;
-#if defined(VTSIMNX_USE_KLU) && (VTSIMNX_USE_KLU)
-                if (useKluBackend) {
-                    if (!factorizeWithKlu(klu, sparseLu.A, sparseLu.valueHash, logFile)) {
-                        writeDomainLog(logFile, "熱", "[WARN] DirectT: fallback to Eigen::SparseLU after KLU factorize retry failure");
-                        useKluBackend = false;
-                    }
-                }
-                if (!useKluBackend)
-#endif
-                {
-                    ensureEigenSparseLuAnalyzed(sparseLu);
-                    sparseLu.solver.factorize(sparseLu.A);
-                    if (sparseLu.solver.info() != Eigen::Success) {
-                        writeDomainLog(logFile, "熱", "[ERROR] DirectT: LU 因子分解に失敗（再試行）");
-                        return false;
-                    }
-                }
-                sparseLu.factorized = true;
-            }
-#if defined(VTSIMNX_USE_KLU) && (VTSIMNX_USE_KLU)
-            if (useKluBackend) {
-                if (!solveWithKlu(klu, b, sol2, logFile)) {
-                    writeDomainLog(logFile, "熱", "[WARN] DirectT: fallback to Eigen::SparseLU after KLU solve retry failure");
-                    useKluBackend = false;
-                    sparseLu.factorized = false;
-                }
-            }
-            if (!useKluBackend)
-#endif
-            {
-                if (!sparseLu.factorized) {
-                    ++stats.luFactorize;
-                    ensureEigenSparseLuAnalyzed(sparseLu);
-                    sparseLu.solver.factorize(sparseLu.A);
-                    if (sparseLu.solver.info() != Eigen::Success) {
-                        writeDomainLog(logFile, "熱", "[ERROR] DirectT: LU 因子分解に失敗（再試行フォールバック）");
-                        return false;
-                    }
-                    sparseLu.factorized = true;
-                }
-                sol2 = sparseLu.solver.solve(b);
-                if (sparseLu.solver.info() != Eigen::Success) {
-                    writeDomainLog(logFile, "熱", "[ERROR] DirectT: LU solve に失敗（再試行）");
-                    return false;
-                }
-            }
-            Eigen::VectorXd r2 = sparseLu.A * sol2 - b;
-            const double maxResidual2 = (r2.size() > 0) ? r2.cwiseAbs().maxCoeff() : 0.0;
-            if (!std::isfinite(maxResidual2)) {
-                writeDomainLog(logFile, "熱", "[ERROR] DirectT: LU 再試行残差が非有限");
-                return false;
-            }
-            if (maxResidual2 > scaledTol) {
-                std::ostringstream oss2;
-                oss2 << "--------疎直接法(DirectT): LU retry residual still large: max|Ax-b|="
-                     << std::scientific << std::setprecision(6) << maxResidual2
-                     << " > tol=" << scaledTol;
-                writeDomainLog(logFile, "熱", oss2.str());
-                return false;
-            }
-            ioSol = std::move(sol2);
-            ioMethod = useKluBackend ? "KLU(fallback)" : "LU(fallback)";
-            return true;
-        };
-
+        bool fallbackOk = false;
         if (usedCholesky) {
             writeDomainLog(logFile, "熱", "[WARN] DirectT: retry with LU due to large residual after Cholesky");
-            (void)tryLuFallback(sol, methodLabel);
+            Eigen::VectorXd sol2;
+            fallbackOk = retrySolveWithLu(ctx, b, scaledTol, useKluBackend, sol2, logFile, "DirectT");
+            if (fallbackOk) {
+                sol = std::move(sol2);
+                methodLabel = useKluBackend ? "KLU(fallback)" : "LU(fallback)";
+            }
         }
 
         std::ostringstream oss;
@@ -538,12 +560,8 @@ bool solveSparseDirect(DirectTSolverContext& ctx,
             << ", bScale=" << bScale
             << ", method=" << methodLabel << ")";
         writeDomainLog(logFile, "熱", oss.str());
-        // LU fallback で methodLabel が置き換わっていれば成功しているので継続
-        if (methodLabel == "LU(fallback)" || methodLabel == "KLU(fallback)") {
-            // ok
-        } else {
-            return false;
-        }
+        // LU で解き直せたときだけ継続する
+        if (!fallbackOk) return false;
     }
 
     for (size_t i = 0; i < n; ++i) {
@@ -642,58 +660,15 @@ bool solveWithCachedFactorization(DirectTSolverContext& ctx,
         const double bScale = (b.size() > 0) ? b.cwiseAbs().maxCoeff() : 0.0;
         const double scaledTol = std::max(1.0, bScale) * tolerance * 10.0;
         if (maxResidual > scaledTol) {
-            auto tryLuCachedFallback = [&](Eigen::VectorXd& ioSol, std::string& ioMethod) -> bool {
-                if (!(sparseLu.analyzed && sparseLu.factorized)) return false;
-                Eigen::VectorXd sol2;
-#if defined(VTSIMNX_USE_KLU) && (VTSIMNX_USE_KLU)
-                if (useKluBackend) {
-                    if (!solveWithKlu(klu, b, sol2, logFile)) {
-                        writeDomainLog(logFile, "熱", "[WARN] DirectT cached: fallback to Eigen::SparseLU after KLU(cached) retry failure");
-                        useKluBackend = false;
-                        sparseLu.factorized = false;
-                    }
-                }
-                if (!useKluBackend)
-#endif
-                {
-                    if (!sparseLu.factorized) {
-                        ++stats.luFactorize;
-                        ensureEigenSparseLuAnalyzed(sparseLu);
-                        sparseLu.solver.factorize(sparseLu.A);
-                        if (sparseLu.solver.info() != Eigen::Success) {
-                            writeDomainLog(logFile, "熱", "[WARN] DirectT cached: LU factorize failed on retry fallback");
-                            return false;
-                        }
-                        sparseLu.factorized = true;
-                    }
-                    sol2 = sparseLu.solver.solve(b);
-                    if (sparseLu.solver.info() != Eigen::Success) {
-                        writeDomainLog(logFile, "熱", "[WARN] DirectT cached: LU(cached) solve failed on retry");
-                        return false;
-                    }
-                }
-                Eigen::VectorXd r2 = sparseLu.A * sol2 - b;
-                const double maxResidual2 = (r2.size() > 0) ? r2.cwiseAbs().maxCoeff() : 0.0;
-                if (!std::isfinite(maxResidual2)) {
-                    writeDomainLog(logFile, "熱", "[WARN] DirectT cached: LU(cached) retry residual is not finite");
-                    return false;
-                }
-                if (maxResidual2 > scaledTol) {
-                    std::ostringstream oss2;
-                    oss2 << "--------疎直接法(DirectT cached): LU(cached) retry residual still large: max|Ax-b|="
-                         << std::scientific << std::setprecision(6) << maxResidual2
-                         << " > tol=" << scaledTol;
-                    writeDomainLog(logFile, "熱", oss2.str());
-                    return false;
-                }
-                ioSol = std::move(sol2);
-                ioMethod = useKluBackend ? "KLU(cached-fallback)" : "LU(cached-fallback)";
-                return true;
-            };
-
+            bool fallbackOk = false;
             if (usedCholesky) {
                 writeDomainLog(logFile, "熱", "[WARN] DirectT cached: retry with LU(cached) due to large residual after Cholesky");
-                (void)tryLuCachedFallback(sol, methodLabel);
+                Eigen::VectorXd sol2;
+                fallbackOk = retrySolveWithLu(ctx, b, scaledTol, useKluBackend, sol2, logFile, "DirectT cached");
+                if (fallbackOk) {
+                    sol = std::move(sol2);
+                    methodLabel = useKluBackend ? "KLU(cached-fallback)" : "LU(cached-fallback)";
+                }
             }
 
             std::ostringstream oss;
@@ -704,11 +679,7 @@ bool solveWithCachedFactorization(DirectTSolverContext& ctx,
                 << ", bScale=" << bScale
                 << ", method=" << methodLabel << ")";
             writeDomainLog(logFile, "熱", oss.str());
-            if (methodLabel == "LU(cached-fallback)" || methodLabel == "KLU(cached-fallback)") {
-                // ok
-            } else {
-                return false;
-            }
+            if (!fallbackOk) return false;
         }
     }
 

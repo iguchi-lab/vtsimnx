@@ -287,7 +287,7 @@ flowchart TB
 
 `AirconIterationAction::Accept` は制御状態が安定したことを表す。出力前に `simulation_runner.cpp` の `acceptedStateConverged` が、[仕様 表 6-1](../../docs/specification/06_coupling.md#51-採用状態の受理検査) の検査を行う。湿気の未知数・固定境界の役割は `humiditySolveNode` で統一している（[moisture_network_phase1.md](moisture_network_phase1.md) §2）。
 
-`log.verbosity > 0` では受理した各時刻に `[受入検査] 最終状態整合` と、熱・湿度・潜熱の残差を記録する。回帰試験は `engine/tests_py/test_convergence_acceptance.py` が水分保存、遠隔制御の能力上限、暖冷房×ファン/固定流量の負荷急変、潜熱の偽収束を検証する。
+`log.verbosity > 0` では受理した各時刻に `[受入検査] 最終状態整合` と、熱・湿度・潜熱の残差を記録する（熱は `thermal_max_W` と温度欠損 `thermal_defect_K`）。熱の受理は `ThermalSolverLinearDirect::validateCurrentState` が `couplingTemperatureTol` で判定し、`[熱] 熱計算(採用状態)` に合否を記録する。不合格は `[受入検査] 熱の受理検査不合格`。回帰試験は `engine/tests_py/test_convergence_acceptance.py` が水分保存、遠隔制御の能力上限、暖冷房×ファン/固定流量の負荷急変、潜熱の偽収束を検証する。
 
 吹出の飽和上限は共通成功判定の対象である。温度優先の `pre_rh` は室RH未達の評価だけに使い、冷却に伴う除湿量は `latent_method` で求める。湿度優先・温湿度満足の室RH制御は別途水分収支から要求を求める。これらの制約を満たしても、実機のコイル特性や適用範囲を保証するものではない。
 

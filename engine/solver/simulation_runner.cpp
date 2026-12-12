@@ -61,9 +61,19 @@ bool acceptedStateConverged(simulation::Context& ctx,
                              const FlowRateMap& flows, bool logAccepted = true) {
     if (ctx.constants.pressureCalc && !ctx.ventilation.getLastPressureConverged()) return false;
     auto& graph = ctx.thermal.getGraph();
+    double thermalDefectK = 0.0;
     if (ctx.constants.temperatureCalc) {
         if (anyUnphysicalCalcTemperature(graph)) return false;
-        if (!ThermalSolverLinearDirect::validateCurrentState(ctx.thermal, ctx.constants, ctx.logs)) return false;
+        // 熱収支は水分と同じく対角係数で正規化した欠損を、連成の温度許容で判定する。
+        const double temperatureTol = couplingTemperatureTol(ctx.constants);
+        if (!ThermalSolverLinearDirect::validateCurrentState(
+                ctx.thermal, ctx.constants, temperatureTol, ctx.logs, &thermalDefectK)) {
+            std::ostringstream message;
+            message << "熱の受理検査不合格: defect_K=" << thermalDefectK << ", tolerance_K=" << temperatureTol
+                    << ", thermal_max_W=" << ctx.thermal.getLastThermalMaxBalance();
+            writeDomainLog(ctx.logs, "受入検査", message.str());
+            return false;
+        }
     }
     double waterDefect = 0.0;
     double waterRelativeResidual = 0.0;
@@ -158,6 +168,7 @@ bool acceptedStateConverged(simulation::Context& ctx,
     if (logAccepted && ctx.constants.logVerbosity > 0) {
         std::ostringstream message;
         message << "最終状態整合: thermal_max_W=" << ctx.thermal.getLastThermalMaxBalance()
+                << ", thermal_defect_K=" << thermalDefectK
                 << ", humidity_defect_kgkg=" << waterDefect << ", latent_defect_W=" << latentDefect
                 << ", humidity_relative_residual=" << waterRelativeResidual;
         writeDomainLog(ctx.logs, "受入検査", message.str());
@@ -315,19 +326,8 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
                         "Humidity airflow candidate limit exceeded");
                 continue;
             }
+            // 熱の合否は acceptedStateConverged（validateCurrentState）が温度欠損で判定済み。
             if (!acceptedStateConverged(ctx, initial, heatSources, step.flowRates)) continue;
-
-            if (!ctx.thermal.getLastThermalConverged()) {
-                logThermalNotConverged(ctx.logs,
-                                       logEnabled,
-                                       ctx.thermal.getLastThermalMethod(),
-                                       ctx.thermal.getLastThermalRmseBalance(),
-                                       ctx.thermal.getLastThermalMaxBalance(),
-                                       loopIndex1Based);
-                throw simulation::Error(
-                    simulation::ErrorCode::ThermalNotConverged,
-                    "Thermal solver did not converge: stopping to avoid infinite loop");
-            }
 
             outerLoopConverged = true;
             logOuterLoopConverged(ctx.logs, logEnabled, loopIndex1Based);

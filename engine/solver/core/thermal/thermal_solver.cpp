@@ -26,6 +26,6 @@ void ThermalSolver::solveTemperatures(const SimulationConstants& constants) {
         network_.setLastThermalConvergence(false,
                                            /*rmse*/std::numeric_limits<double>::quiet_NaN(),
                                            /*max*/std::numeric_limits<double>::quiet_NaN(),
-                                           "DirectT(failed)");
+                                           std::string("DirectT(failed: ") + e.what() + ")");
     }
 }
