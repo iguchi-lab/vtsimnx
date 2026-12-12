@@ -55,8 +55,8 @@
 | `comment` | string |  |  |  |  | コメント |
 | `t` | 時系列可 |  |  |  | degC | 温度。初期値または時系列。熱・換気枝に接続し未指定なら20 |
 | `p` | 時系列可 |  |  |  | Pa | 圧力。初期値または時系列。換気枝に接続し未指定なら0 |
-| `x` | 時系列可 |  |  |  | kg/kg' | 絶対湿度。初期値または時系列 |
-| `c` | 時系列可 |  |  |  | - | 濃度。初期値または時系列 |
+| `x` | 時系列可 |  |  |  | kg/kg' | 絶対湿度。calc_x=false では時系列の境界値、calc_x=true では初期値（一定の配列は初期値に畳み、変化する配列は拒否） |
+| `c` | 時系列可 |  |  |  | - | 濃度。calc_c=false では時系列の境界値、calc_c=true では初期値（一定の配列は初期値に畳み、変化する配列は拒否） |
 | `calc_t` | bool |  |  |  |  | 温度を未知数として解く |
 | `calc_p` | bool |  |  |  |  | 圧力を未知数として解く |
 | `calc_x` | bool |  |  |  |  | 絶対湿度を未知数として解く。空調ノードは false（吹出湿度の境界） |
@@ -66,7 +66,7 @@
 | `thermal_mass` | number |  |  |  | J/K | builder が容量ノード・容量枝へ展開する総熱容量（空気分を含めて指定） |
 | `moisture_capacity` | number |  |  |  |  | builder が材料側の追加節点へ展開する付加湿気容量。単位は moisture_capacity_unit |
 | `moisture_capacity_unit` | string |  |  |  |  | 湿気容量の入力単位。"J/(kg/kg')"（既定）または "kg/(kg/kg)" |
-| `w` | 時系列可 |  |  |  |  | 材料状態の時系列。湿気求解後は current_x に追従 |
+| `w` | 時系列可 |  |  |  |  | 材料状態。calc_x=true では初期値（一定の配列は初期値に畳み、変化する配列は拒否）。湿気求解後は current_x に追従 |
 | `ref_node` | string |  |  |  |  | 参照ノード（nodes[].key） |
 | `in_node` | string |  |  |  |  | solver 形式の空調ノード: 吸込ノード |
 | `set_node` | string |  |  |  |  | solver 形式の空調ノード: 温度制御対象ノード |
@@ -97,7 +97,7 @@
 | `enable` | bool \| bool[] |  |  |  |  | 有効フラグ（定数または時系列） |
 | `h_from` | number |  |  |  | m | 出発点高さ（各ノードの圧力基準面から。基準面を統一する） |
 | `h_to` | number |  |  |  | m | 到達点高さ（各ノードの圧力基準面から。基準面を統一する） |
-| `eta` | number |  |  |  |  | 除塵効率 |
+| `eta` | number |  |  | ≥ 0, ≤ 1 |  | 除塵効率 [-]。0 以上 1 以下 |
 | `alpha` | number |  |  |  | - | 流量係数（simple_opening） |
 | `area` | number |  |  |  | m2 | 開口面積（simple_opening、pressure_loss） |
 | `a` | number |  |  |  |  | 隙間の流量係数 [m³/(s·Pa^(1/n))]（gap）。開口率ではない |

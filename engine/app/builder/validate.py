@@ -450,8 +450,39 @@ def set_default_generation(branch: Dict[str, Any], sim_config: SimConfigType, fi
     )
 
 
+# 未知数（calc_*=True）の状態量。値は初期値だけで、2時刻目以降は前の時刻の解を引き継ぐ。
+# solver は配列を各時刻の値として読み、前の解を上書きするため、配列のまま渡さない。
+_STATE_FIELD_CALC_FLAG = {"x": "calc_x", "w": "calc_x", "c": "calc_c"}
+
+
+def _collapse_state_initial_value(node: Dict[str, Any], field: str, errors: List[str]) -> None:
+    """未知数ノードの状態量の配列を初期値（スカラー）にする。
+
+    全要素が同じ値（長さ1を含む）ならその値を初期値とする。時刻で変わる配列は、
+    初期値なのか固定境界なのかが決まらないため拒否する。
+    """
+    flag = _STATE_FIELD_CALC_FLAG.get(field)
+    if flag is None or not node.get(flag):
+        return
+    values = node.get(field)
+    if not isinstance(values, list) or not values:
+        return
+    first = values[0]
+    if all(v == first for v in values):
+        node[field] = first
+        return
+    errors.append(
+        f"ノード {node.get('key', '?')} の'{field}': {flag}=True のノードでは初期値だけを使うため、"
+        "時刻で変わる配列は指定できません。初期値をスカラーで与えるか、"
+        f"時系列で値を固定するなら {flag}=False にしてください"
+    )
+
+
 def _normalize_node_series_fields(node: Dict[str, Any], sim_length: int, errors: List[str]) -> None:
-    """ノードの時系列候補フィールドを正規化する（スカラーは維持、配列は length/型検査）。"""
+    """ノードの時系列候補フィールドを正規化する（スカラーは維持、配列は length/型検査）。
+
+    未知数ノードの x / w / c は初期値なので、一定の配列はスカラーにし、変化する配列は拒否する。
+    """
     for field in ("x", "c", "beta", "w"):
         if field not in node or node[field] is None:
             continue
@@ -465,6 +496,8 @@ def _normalize_node_series_fields(node: Dict[str, Any], sim_length: int, errors:
             )
         except ValueError as e:
             errors.append(f"ノード {node.get('key', '?')} の'{field}': {e}")
+            continue
+        _collapse_state_initial_value(node, field, errors)
 
 
 def _normalize_branch_enable(branch: Dict[str, Any], sim_length: int, errors: List[str], ctx: str) -> None:
@@ -502,6 +535,9 @@ def _normalize_scalar_eta(branch: Dict[str, Any], errors: List[str]) -> None:
         branch["eta"] = float(eta)
     except (TypeError, ValueError):
         errors.append(f"換気ブランチ {branch.get('key', '?')} の'eta'は数値である必要があります")
+        return
+    if not (0.0 <= branch["eta"] <= 1.0):
+        errors.append(f"換気ブランチ {branch.get('key', '?')} の'eta'は 0 以上 1 以下である必要があります")
 
 
 # ------------------------------
