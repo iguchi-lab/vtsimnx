@@ -11,11 +11,21 @@
 
 ## 2. ソルバからの呼出し
 
-停止機の電力・COP 系列値は0のままとする。運転機では顕熱・潜熱を再評価し、totalHeatCapacity が正でなければモデルを呼ばず (0 W, COP=0) を返す。
+各空調の電力 P [W] と COP は、受理された運転点から表 12-1 の順で決める。
 
-運転点の V_inner は回路網風量を用いる。現行 buildAcmodelInput の V_outer は25.5/60 m³/s、V_vent は0を設定する。モデル API が任意の外気風量等を受け付けることと、連成ソルバの受渡しが同じではない。
+表 12-1 電力・COP の算定経路
 
-X_in 又は X_ex が正でない場合は JIS 条件で補完する。モデル結果 valid=False は例外を発生させるが、系列を組み立てる calculatePowerOrCOPValues は機器ごとに捕捉して ERROR ログを出し、その要素を初期値0のまま残す。したがって「出力0」は停止・零負荷・推定失敗を値だけでは区別できない。
+| 条件 | P [W] | COP |
+|---|---|---|
+| control_mode=ideal_room_load | 0（機器電力は対象外） | 0 |
+| model=IDEAL | 運転中は Q_reheat/reheat_cop、停止中は0 | 0 |
+| 停止中（DUCT_CENTRAL 以外） | 0（評価しない） | 0 |
+| 停止中又は処理全熱 Q≤0 | DUCT_CENTRAL で運転中又は vol_zero>0 のとき送風機電力（式 12-5、停止中は送風用の仕様、§5）、それ以外0。運転中は Q_reheat/reheat_cop を加える | 0 |
+| 運転中で Q>0 | 1000·P_model+Q_reheat/reheat_cop | 再熱なしは P_model のモデル COP、再熱ありは Q/P |
+
+P_model [kW] と COP は、機器モデルに運転点（InputData）を渡して求める。運転点の V_inner は回路網の吸込風量とし、現行の入力生成では V_outer=25.5/60 m³/s、V_vent=0 とする。モデル API が任意の外気風量等を受け付けることと、連成ソルバの受渡しが同じではない。X_in 又は X_ex が正でない場合は JIS 条件で補完し、警告を記録する。
+
+モデルの結果が valid=false、P_model が非有限又は正でない、又は COP が非有限又は負の場合は、AirconPowerFailed（aircon_power_failed）として計算を停止する。推定失敗を 0 W の成功結果に置き換えない。したがって出力の 0 は、停止・零負荷・ideal_room_load のいずれかである。
 
 ## 3. RAC
 
@@ -93,3 +103,4 @@ T_ref は冷房35°C、暖房7°C。z₂=q_rtd/q_max。z₁は補正処理負荷
 SPEC-12-001：kW→W。SPEC-12-002：例外捕捉後の0出力。SPEC-12-003：電力量は後処理。
 既存 [acmodel テスト](../../engine/solver/tests_cpp/test_acmodel_core.cpp) の全モデル実行は今回未実施。
 2026-09-17：主計算式と呼出し境界・失敗時の取扱いを初稿化。
+2026-12-12：§2 を実装に合わせて修正。電力推定の失敗は要素を0のまま残すのではなく AirconPowerFailed で停止する。ideal_room_load・IDEAL・停止中の DUCT_CENTRAL 送風・再熱の扱いを表 12-1 に記載（`aircon_power.cpp`）。

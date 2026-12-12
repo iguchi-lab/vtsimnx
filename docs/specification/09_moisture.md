@@ -20,7 +20,13 @@
 | C_i | 正の moisture_capacity、なければρ₀V |
 | Δt | 時間刻み s |
 
-moisture_conductance は表記方向によらず双方向結合である。発湿源は指定された枝の target に加える。湿気移流の密度は固定定数で、温湿度依存密度へ自動置換しない。
+moisture_conductance は表記方向によらず双方向結合である。
+
+### 2.1 材料の湿気容量の展開
+
+add_moisture_capacity（既定 true）の場合、ビルダーは moisture_capacity を持つノード key ごとに、材料ノード `key_mx`（type=capacity、subtype=moisture、calc_x=true、calc_t=false、ref_node=key、初期 x は key の x、既定0）と、湿気伝達枝 `key_mx->key`（conductance=0、moisture_conductance=C_m/Δt）を加え、元ノードの moisture_capacity を除いて calc_x=true とする。C_m は内部単位 kg/(kg/kg) の容量で、moisture_capacity_unit が "J/(kg/kg')"（既定）なら moisture_capacity/2.5×10⁶、"kg/(kg/kg)" ならそのままとする。moisture_capacity は有限かつ正でなければ入力エラーとする。add_moisture_capacity=false の場合は moisture_capacity と moisture_capacity_unit を除き、材料ノードを作らず calc_x も変えない。
+
+発湿源は指定された枝の target に加える。湿気移流の密度は固定定数で、温湿度依存密度へ自動置換しない。
 
 ## 3. 支配式と離散式
 
@@ -52,9 +58,17 @@ r=A_x x−b とし、b のユークリッドノルムが正なら ||r||₂/||b||
 
 除湿中の空調ノードは吹出重量絶対湿度の固定境界とする。停止・暖房・除湿量ゼロの空調は代数混合点として湿気回路網で同時に解く。空調に接する枝も実流量に従う湿気移流へ含め、異室間の混合と水分保存を保つ。凝縮量は吹出境界に織り込まれており、同じ除去量を残差へ重ねて加えない。
 
-湿気伝達の phase_change、vapor_diffusion、liquid_transport、sorption は現時点で同じ KΔx の式を使う。phase_change のみ材料相変化の潜熱診断に用いる。sorption という分類値があることは非線形吸着式の実装を意味しない。
+湿気伝達の moisture_transfer_type（未指定は phase_change）の phase_change、vapor_diffusion、liquid_transport、sorption は現時点で同じ KΔx の式を使う。phase_change のみ材料相変化の潜熱診断に用いる。sorption という分類値があることは非線形吸着式の実装を意味しない。
 
-from_phase_change は材料側の相変化量から潜熱を計算する。from_humidity_change は湿度変化全体を熱源化する非推奨の経路。moist_enthalpy_enabled との併用禁止等は C++ パーサに従う。raw からこれらの設定を渡せない現状は第五章のとおり。
+潜熱の熱への反映は simulation.coupling.latent_coupling_mode による。
+
+| 値 | 熱源 |
+|---|---|
+| disabled（0、既定） | 反映しない |
+| from_phase_change（2） | moisture_capacity>0 の材料ノードにだけ Q=−L_v ṁ_phase。空気ノード・換気・発湿・空調は熱源にしない |
+| from_humidity_change（1、非推奨・警告） | Q=−ρV L Δx/Δt。換気による湿度変化も相変化とみなし得る |
+
+ṁ_phase は材料から空気への向き（蒸発）を正とし、材料ノードでは phase_change 枝の正味流入量の符号を反転した値である。latent_coupling_mode を使う場合は moisture_enabled=true とし、湿度計算が有効なら calc_flag.t=true も必要とする。moist_enthalpy_enabled（第八章 §4）は calc_flag.x・calc_flag.t・moisture_enabled が全て真であることを要し、from_humidity_change（二重計上）及び from_phase_change（空気側の対向項がない）とは併用できない。いずれも違反は入力エラーとする。
 
 線形湿気ソルバには、全ノードの x を飽和湿度へ一律にクリップする処理はない。空調潜熱処理の飽和判定と、一般の結露水モデルを区別する。
 
@@ -68,6 +82,18 @@ humidity_x は kg/kg(DA)、humidity_flux は kg/s。収支残差は式 (9-3) と
 
 空調除湿診断は吹出境界に織込み済みであり、残差へ再加算しない。
 
+求解後、ノードごとに次の内訳 [kg/s] を評価する。数値解には影響しない診断である。
+
+| 項目 | 内容 |
+|---|---|
+| storage | C(x^{n+1}−x^n)/Δt |
+| ventilationTransport | 換気による正味の水蒸気流入 |
+| vaporGeneration | humidity_generation |
+| materialTransport | 全ての湿気伝達枝（全 moisture_transfer_type）による正味流入。残差の検算に用いる |
+| materialPhaseChange | phase_change 枝だけの正味流入。from_phase_change に用いる |
+| airconCondensation | 空調の除湿量。残差には含めない |
+| residual | storage−(ventilationTransport+vaporGeneration+materialTransport) |
+
 ## 8. 検証・根拠
 
 体積100 m³、ρ₀=1.2、流入・流出0.1 m³/s、外気x=0.005、初期x=0.01、Δt=60、発湿なしの場合、後退差分解は (0.01+0.06×0.005)/1.06=0.00971698113207547。
@@ -75,3 +101,4 @@ humidity_x は kg/kg(DA)、humidity_flux は kg/s。収支残差は式 (9-3) と
 根拠：[humidity_coupling.cpp](../../engine/solver/core/humidity/humidity_coupling.cpp)、[humidity_solver.cpp](../../engine/solver/core/humidity/humidity_solver.cpp)、[humidity_network.cpp](../../engine/solver/network/humidity_network.cpp)。
 SPEC-09-001：SparseLU。SPEC-09-002：負値・非有限判定。SPEC-09-003：無容量分岐。
 2026-09-17：現行の行列・解法・制約を初稿化。検証実行の範囲は第十四章。
+2026-12-12：材料湿気容量の展開（§2.1）、潜熱連成モードと併用条件、収支内訳を実装から記載（`moisture_capacity.py`、`sim_constants_parser.cpp`）。raw から連成設定を渡せないとした記述は誤りのため削除（第五章のとおり引き継がれる）。

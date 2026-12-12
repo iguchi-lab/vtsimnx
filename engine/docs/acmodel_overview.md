@@ -2,8 +2,10 @@
 
 このドキュメントは、C++ の `acmodel`（`/acmodel`）が提供する **エアコンCOP/電力推定モデル**について、入力（`ac_spec` / 運転点入力）と出力、solver との接続をまとめたものです。
 
+> **実装説明** — 各モデルの式・電力と COP の算定経路・失敗時の扱いの規範は [仕様 第十二章](../../docs/specification/12_power.md)。この文書はクラス・入出力の型・ログに対応付けます。
+
 - 制御ループ: [`aircon_control.md`](aircon_control.md)
-- `ac_spec` キー一覧: [`aircon_control.md`](aircon_control.md)
+- `ac_spec` キー一覧: [`aircon_control.md`](aircon_control.md#10-ac_spec-リファレンス)
 
 ---
 
@@ -174,7 +176,7 @@ DUCT_CENTRAL では、運転点入力として `InputData.V_vent`（換気分風
 - `valid` : 計算が有効か
 - `logMessages` : 詳細ログ（verbosityに応じて solver が出力）
 
-solver 側は `power` を \([W]\) に変換して出力します。
+solver 側（`AirconController::estimatePowerAndCOPForAircon`、`aircon/aircon_power.cpp`）は `power` を \([W]\) に変換し、再熱電力を加えて出力します。`valid=false`・非有限・`power<=0`・`COP<0` は例外とし、`calculatePowerOrCOPValues` が `ErrorCode::AirconPowerFailed` に包んで計算を止めます（[仕様 §2](../../docs/specification/12_power.md#2-ソルバからの呼出し)）。
 
 単位の注意:
 
