@@ -97,6 +97,54 @@ int main() {
         expectThrows([&]() { (void)parseNodes(cfg, logs, 0); }, "negative c should throw");
     }
 
+    // 未知数の状態量 x / w / c は初期値。時刻で変わる配列は拒否し、一定の配列は初期値に畳む。
+    // 配列を残すと updateForTimestep が各時刻に前の解を上書きする。
+    {
+        json cfg;
+        cfg["simulation"] = {{"log", {{"verbosity", 0}}}};
+        cfg["nodes"] = json::array({
+            {{"key", "R"}, {"type", "normal"}, {"calc_c", true}, {"c", json::array({0.0, 1.0})}},
+        });
+        std::ostringstream logs;
+        expectThrows([&]() { (void)parseNodes(cfg, logs, 0); }, "time-varying c on calc_c node should throw");
+    }
+    {
+        json cfg;
+        cfg["simulation"] = {{"log", {{"verbosity", 0}}}};
+        cfg["nodes"] = json::array({
+            {{"key", "R"}, {"type", "normal"}, {"calc_x", true}, {"x", json::array({0.006, 0.007})}},
+        });
+        std::ostringstream logs;
+        expectThrows([&]() { (void)parseNodes(cfg, logs, 0); }, "time-varying x on calc_x node should throw");
+    }
+    {
+        json cfg;
+        cfg["simulation"] = {{"log", {{"verbosity", 0}}}};
+        cfg["nodes"] = json::array({
+            {{"key", "R"}, {"type", "normal"}, {"calc_x", true}, {"calc_c", true},
+             {"x", json::array({0.006, 0.006, 0.006})}, {"c", json::array({5.0, 5.0})}},
+            {{"key", "O"}, {"type", "normal"}, {"x", json::array({0.010, 0.012})}, {"c", json::array({1.0, 2.0})}},
+        });
+        std::ostringstream logs;
+        try {
+            auto nodes = parseNodes(cfg, logs, 0);
+            const auto& r = nodes.at(0);
+            if (!(r.x.empty() && r.c.empty() && r.current_x == 0.006 && r.current_c == 5.0))
+                fail("constant state series on unknown node should collapse to the initial value");
+            auto copy = r;
+            copy.current_x = 0.009;
+            copy.current_c = 7.0;
+            copy.updateForTimestep(1);
+            if (!(copy.current_x == 0.009 && copy.current_c == 7.0))
+                fail("updateForTimestep must keep the solved state of an unknown node");
+            const auto& o = nodes.at(1);
+            if (!(o.x.size() == 2 && o.c.size() == 2))
+                fail("boundary node keeps its time series");
+        } catch (const std::exception& e) {
+            fail(std::string("constant state series should parse: ") + e.what());
+        }
+    }
+
     if (g_failures == 0) {
         std::cout << "[OK] all tests passed\n";
         return 0;

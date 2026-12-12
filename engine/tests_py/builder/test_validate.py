@@ -279,3 +279,50 @@ def test_enable_int_array_is_rejected(minimal_simulation):
         validate.validate_dict(cfg)
 
 
+
+
+def _state_series_cfg(minimal_simulation, room):
+    return {
+        "simulation": minimal_simulation,
+        "nodes": [{"key": "O", "t": 0.0, "x": 0.01, "c": 1.0}, {"key": "R", "t": 20.0, **room}],
+        "ventilation_branches": [{"key": "O->R", "vol": 0.01}],
+        "thermal_branches": [{"key": "O->R", "conductance": 1.0}],
+    }
+
+
+def test_unknown_state_constant_series_collapses_to_initial_value(minimal_simulation):
+    # calc_x / calc_c のノードの x・w・c は初期値。配列のまま渡すと solver が各時刻に解を上書きする。
+    length = int(minimal_simulation["index"]["length"])
+    room = {"calc_x": True, "calc_c": True, "v": 10.0,
+            "x": [0.006] * length, "w": [0.006] * length, "c": [5.0] * length}
+    out = validate.validate_dict(_state_series_cfg(minimal_simulation, room))
+    r = next(n for n in out["nodes"] if n["key"] == "R")
+    assert r["x"] == 0.006 and r["w"] == 0.006 and r["c"] == 5.0
+
+
+@pytest.mark.parametrize("field,flag", [("x", "calc_x"), ("w", "calc_x"), ("c", "calc_c")])
+def test_unknown_state_varying_series_is_rejected(minimal_simulation, field, flag):
+    sim = dict(minimal_simulation)
+    sim["index"] = dict(minimal_simulation["index"], length=2)
+    room = {flag: True, "v": 10.0, field: [0.006, 0.007]}
+    with pytest.raises(validate.ValidationError, match=f"{flag}=True"):
+        validate.validate_dict(_state_series_cfg(sim, room))
+
+
+def test_boundary_state_series_is_kept(minimal_simulation):
+    sim = dict(minimal_simulation)
+    sim["index"] = dict(minimal_simulation["index"], length=2)
+    cfg = _state_series_cfg(sim, {"v": 10.0})
+    cfg["nodes"][0]["x"] = [0.010, 0.012]
+    cfg["nodes"][0]["c"] = [1.0, 2.0]
+    out = validate.validate_dict(cfg)
+    o = next(n for n in out["nodes"] if n["key"] == "O")
+    assert o["x"] == [0.010, 0.012] and o["c"] == [1.0, 2.0]
+
+
+@pytest.mark.parametrize("eta", [-0.1, 1.5, float("nan")])
+def test_eta_out_of_range_is_rejected(minimal_simulation, eta):
+    cfg = _state_series_cfg(minimal_simulation, {"v": 10.0})
+    cfg["ventilation_branches"][0]["eta"] = eta
+    with pytest.raises(validate.ValidationError, match="eta"):
+        validate.validate_dict(cfg)
