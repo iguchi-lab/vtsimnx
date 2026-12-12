@@ -3,6 +3,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <iostream>
+#include <string>
 
 using nlohmann::json;
 
@@ -16,7 +17,7 @@ int main() {
         json cfg;
         cfg["verbosity"] = 0;
         cfg["nodes"] = json::array({
-            {{"key","LD"}, {"type","aircon"}, {"mode", 1}},
+            {{"key","LD"}, {"type","aircon"}, {"mode", 1}, {"pre_temp", 20.0}},
         });
         std::ostringstream logs;
         auto nodes = parseNodes(cfg, logs, 0);
@@ -28,7 +29,7 @@ int main() {
         json cfg;
         cfg["verbosity"] = 0;
         cfg["nodes"] = json::array({
-            {{"key","LD"}, {"type","aircon"}, {"mode", json::array({0,1,2,3})}},
+            {{"key","LD"}, {"type","aircon"}, {"mode", json::array({0,1,2,3})}, {"pre_temp", 20.0}},
         });
         std::ostringstream logs;
         auto nodes = parseNodes(cfg, logs, 2);
@@ -40,7 +41,7 @@ int main() {
         json cfg;
         cfg["verbosity"] = 0;
         cfg["nodes"] = json::array({
-            {{"key","LD"}, {"type","aircon"}, {"mode", json::array({"OFF", 3})}},
+            {{"key","LD"}, {"type","aircon"}, {"mode", json::array({"OFF", 3})}, {"pre_temp", 20.0}},
         });
         std::ostringstream logs;
         auto nodes = parseNodes(cfg, logs, 1);
@@ -51,7 +52,7 @@ int main() {
         json cfg;
         cfg["verbosity"] = 0;
         cfg["nodes"] = json::array({
-            {{"key","LD"}, {"type","aircon"}, {"mode", 9}},
+            {{"key","LD"}, {"type","aircon"}, {"mode", 9}, {"pre_temp", 20.0}},
         });
         std::ostringstream logs;
         bool threw = false;
@@ -68,7 +69,7 @@ int main() {
         cfg["verbosity"] = 0;
         cfg["nodes"] = json::array({
             {{"key", "ROOM"}, {"type", "normal"}, {"calc_x", true}, {"t", 25.0}},
-            {{"key", "AC"}, {"type", "aircon"}, {"set_node", "ROOM"}, {"calc_x", true}, {"mode", 2}},
+            {{"key", "AC"}, {"type", "aircon"}, {"set_node", "ROOM"}, {"calc_x", true}, {"mode", 2}, {"pre_temp", 20.0}},
         });
         std::ostringstream logs;
         auto nodes = parseNodes(cfg, logs, 0);
@@ -80,6 +81,21 @@ int main() {
             expect(!n.calc_x, "aircon calc_x must be forced false");
         }
         expect(foundAc, "AC node missing");
+    }
+    {
+        json cfg;
+        cfg["verbosity"] = 0;
+        cfg["nodes"] = json::array({
+            {{"key", "LD"}, {"type", "aircon"}, {"mode", 1}},
+        });
+        std::ostringstream logs;
+        bool threw = false;
+        try {
+            (void)parseNodes(cfg, logs, 0);
+        } catch (const std::runtime_error& e) {
+            threw = std::string(e.what()).find("pre_temp") != std::string::npos;
+        }
+        expect(threw, "aircon without pre_temp should throw");
     }
 
     std::cout << "OK\n";
