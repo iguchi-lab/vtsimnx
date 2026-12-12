@@ -55,19 +55,13 @@ ConcentrationSolveStats updateConcentrationIfEnabled(const SimulationConstants& 
         return stats;
     }
 
-    // 有限体積の同時輸送: V dc/dt = g + Σ(q_eff c_src) - (Σq_out + Vβ)c。
-    // 上流を旧値に固定せず連立陰解法で解き、閉鎖系のΣV cを保存する。
-    // 他の未知節点と結合しない行は従来どおり局所解析解を使う。
+    // 有限体積の同時輸送（後退 Euler、湿気・熱と同じ時間積分）:
+    // (V/Δt + Σq_out + Vβ) c^{n+1} − Σ q_eff c_src^{n+1} = (V/Δt) c^n + g。
+    // 上流を旧値に固定せず連立で解き、閉鎖系の ΣV c を保存する。
+    // 他の未知節点とつながるかどうかで方式を変えない（つながり方で結果が変わらない）。
     const int n = static_cast<int>(terms.updateVertices.size());
     std::vector<int> rowByVertex(nV, -1);
     for (int r = 0; r < n; ++r) rowByVertex[idxOf(terms.updateVertices[r])] = r;
-    std::vector<bool> coupled(n, false);
-    for (int r = 0; r < n; ++r) {
-        for (const auto& in : terms.inflow[idxOf(terms.updateVertices[r])]) {
-            const int col = rowByVertex[idxOf(in.first)];
-            if (col >= 0 && in.second > 0.0) coupled[r] = coupled[col] = true;
-        }
-    }
 
     using SparseMatrix = Eigen::SparseMatrix<double>;
     std::vector<Eigen::Triplet<double>> entries;
@@ -84,23 +78,15 @@ ConcentrationSolveStats updateConcentrationIfEnabled(const SimulationConstants& 
             if (col < 0) source += in.second * cOld[idxOf(in.first)];
             else if (in.second != 0.0) entries.emplace_back(r, col, -in.second);
         }
-        if (volume > 0.0 && !coupled[r]) {
-            // expm1で微小な減衰率でも発生・流入項の桁落ちを避ける。
-            const double rate = loss / volume;
-            const double gain = rate == 0.0 ? dt : -std::expm1(-rate * dt) / rate;
-            rhs[r] = cOld[i] * std::exp(-rate * dt) + (source / volume) * gain;
-            entries.emplace_back(r, r, 1.0);
-        } else {
-            double diagonal = volume / dt + loss;
-            rhs[r] = (volume / dt) * cOld[i] + source;
-            // 出口のないゼロ容量混合節点は、除去前流入量で混合する。
-            if (volume == 0.0 && diagonal == 0.0) diagonal = terms.inSum[i];
-            if (diagonal == 0.0 && terms.inflow[i].empty() && source == 0.0) {
-                diagonal = 1.0;
-                rhs[r] = cOld[i];
-            }
-            entries.emplace_back(r, r, diagonal);
+        double diagonal = volume / dt + loss;
+        rhs[r] = (volume / dt) * cOld[i] + source;
+        // 出口のないゼロ容量混合節点は、除去前流入量で混合する。
+        if (volume == 0.0 && diagonal == 0.0) diagonal = terms.inSum[i];
+        if (diagonal == 0.0 && terms.inflow[i].empty() && source == 0.0) {
+            diagonal = 1.0;
+            rhs[r] = cOld[i];
         }
+        entries.emplace_back(r, r, diagonal);
     }
 
     SparseMatrix matrix(n, n);

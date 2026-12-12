@@ -42,7 +42,7 @@ python docs/specification/examples/verify_examples.py
 | SPEC-04-002 | 空気・残余容量への分割、容量不足の拒否 | build_config を呼出す |
 | SPEC-04-003 | 湿気容量の単位換算・枝係数・無効化 | build_config を呼出す |
 | SPEC-09-001 | 一室の後退差分式の値 | 算術例。SparseLU の実行ではない |
-| SPEC-10-001 | 一室の濃度指数更新値 | 算術例。C++の実行ではない |
+| SPEC-10-001 | 一室の濃度の後退 Euler 更新値 | 算術例。C++の実行ではない |
 | SPEC-11-002 | 排気0時の回収顕熱例 | 算術例。C++の実行ではない |
 | SPEC-12-003 | W・秒からkWhへ積算 | 算術例 |
 | SPEC-13-001/002 | f32の並び、空系列、サイズ不正 | decode_f32_series を呼出す |
