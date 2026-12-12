@@ -72,7 +72,7 @@ $$
 \max(\text{空調温度許容値},\Delta T_{\mathrm{band}})
 $$
 
-$\Delta T_{\mathrm{band}}$ は `simulation.tolerance.aircon_restart_band`（未指定時 0.01 K）である。
+$\Delta T_{\mathrm{band}}$ は `simulation.tolerance.aircon_restart_band` である。未指定時は通常暖房（`HEATING` かつ温度優先）で 0.1 K（収束しない時刻は 0.2〜0.5 K で再試行）、その他は 0.01 K（[仕様 第十一章 §2.3](specification/11_equipment.md#23-温度による判定と再起動幅)）。
 ここでの床は再起動ヒステリシスである。前節の0.5 Kは、要求未達時に風量基準を
 能力上限へ切り替える判定であり、目的が異なる。`ideal_room_load` も同じ既定を使う。
 

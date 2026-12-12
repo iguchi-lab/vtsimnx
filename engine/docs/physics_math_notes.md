@@ -2,7 +2,7 @@
 
 このドキュメントは、VTSimNX の **熱・換気の計算が何を解いているか**、および改修時に壊れやすい **符号/単位/離散化/安定性**のポイントをまとめたものです。
 
-計算ループの位置づけは [`simulation_loops.md`](simulation_loops.md)、壁モデル詳細は [`thermal_rc.md`](thermal_rc.md) / [`thermal_response_factor.md`](thermal_response_factor.md) を参照してください。
+計算ループの位置づけは [`simulation_loops.md`](simulation_loops.md)、壁モデルの規範は [仕様 第八章](../../docs/specification/08_thermal.md) を参照してください。
 
 ---
 
@@ -129,8 +129,7 @@ solverでは \(q = A\,q''\) に変換して熱収支（\[W]）に入れます。
 ### 6. 参考（詳細仕様）
 
 - builder入力JSON: `docs/builder_json.md`
-- RC法: `docs/thermal_rc.md`
-- 応答係数法（CTF）: `docs/thermal_response_factor.md`
+- 壁モデル（RC・応答係数）: [仕様 第八章](../../docs/specification/08_thermal.md)、[応答係数法ガイド](../../docs/response_factor_method.md)
 - C++テスト: `solver/tests_cpp/README.md`
 
 ---

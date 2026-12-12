@@ -81,7 +81,7 @@ flowchart TB
 
 - `thermal_branches` が基本入力
 - `surfaces` から RC または応答係数法の壁モデルを builder が展開
-- 詳細: [`thermal_rc.md`](thermal_rc.md) / [`thermal_response_factor.md`](thermal_response_factor.md)
+- 詳細: [仕様 第八章](../../docs/specification/08_thermal.md) / [応答係数法ガイド](../../docs/response_factor_method.md)
 
 ---
 
@@ -137,6 +137,6 @@ flowchart LR
 | [`builder_json.md`](builder_json.md) | 入力仕様 |
 | [`simulation_overview.md`](simulation_overview.md) | 計算順 |
 | [`simulation_loops.md`](simulation_loops.md) | ループ図解 |
-| [`thermal_rc.md`](thermal_rc.md) / [`thermal_response_factor.md`](thermal_response_factor.md) | 壁モデル |
+| [仕様 第八章](../../docs/specification/08_thermal.md) | 壁モデル |
 | [`physics_math_notes.md`](physics_math_notes.md) | 符号・単位・離散化 |
 | [`../../docs/building_environment_engineering_basics.md`](../../docs/building_environment_engineering_basics.md) | 利用者向け背景 |

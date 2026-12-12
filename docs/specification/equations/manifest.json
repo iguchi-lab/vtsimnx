@@ -70,6 +70,11 @@
     "label": "8-5"
   },
   {
+    "source": "08_thermal.md",
+    "file": "eq-8-6",
+    "label": "8-6"
+  },
+  {
     "source": "09_moisture.md",
     "file": "eq-9-1",
     "label": "9-1"
