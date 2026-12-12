@@ -273,7 +273,7 @@ flowchart TB
 - [`simulation_overview.md`](simulation_overview.md) — 計算順の文章版
 - [`aircon_control.md`](aircon_control.md) — 空調制御・メトリクス
 - [`moisture_network_phase1.md`](moisture_network_phase1.md) — 湿気・潜熱
-- [`theory_basics.md`](theory_basics.md) — 物理の全体像
+- [建築環境工学の基礎](../../docs/building_environment_engineering_basics.md) — 物理の全体像
 
 仕様と既存テストの対応、および未確認の検証範囲は [仕様・実装・テスト対応表](specification_traceability.md) を参照してください。
 

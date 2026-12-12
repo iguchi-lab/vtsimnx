@@ -8,7 +8,7 @@ builder は raw_config を **正規化/展開**して、C++ solver が読める�
 
 - 計算順: [`simulation_overview.md`](simulation_overview.md)
 - ループ図解: [`simulation_loops.md`](simulation_loops.md)
-- 物理背景: [`theory_basics.md`](theory_basics.md)
+- 物理背景: [建築環境工学の基礎](../../docs/building_environment_engineering_basics.md)
 
 ---
 
@@ -300,7 +300,7 @@ builder の raw_config では `key` 記法（`A->B` / `->外部` 等）から `s
   - `k_total` 未指定時は `k_total = friction_factor * length / diameter + zeta_total` で内部計算
   - 互換入力として `lambda`（= `friction_factor`）も受け付け
 
-理論背景（圧力差-流量の考え方）は `docs/theory_basics.md` の「換気回路網の基礎」を参照。
+流量式の規範は [仕様 第七章](../../docs/specification/07_ventilation.md)、背景は [建築環境工学の基礎](../../docs/building_environment_engineering_basics.md)。
 
 湿度/濃度計算で使う追加フィールド（任意）:
 
@@ -338,7 +338,7 @@ builder の raw_config では `key` 記法（`A->B` / `->外部` 等）から `s
   - `area` が必須（係数が per m² のため）
   - 係数の式・書式は [応答係数法ガイド](../../docs/response_factor_method.md)、規範は [仕様 第八章 §5](../../docs/specification/08_thermal.md#5-応答係数ctf)
 
-理論背景（熱回路網、伝導/対流/放射）は `docs/theory_basics.md` の「熱回路網の基礎」を参照。
+熱収支の規範は [仕様 第八章](../../docs/specification/08_thermal.md)、背景は [建築環境工学の基礎](../../docs/building_environment_engineering_basics.md)。
 
 ---
 
@@ -392,7 +392,7 @@ HTTP `/run` や `prepare_raw_config()` 経由でも、上記の既知フィー�
 
 RC/CTF の展開規則は [仕様 第八章 §3・§5](../../docs/specification/08_thermal.md#3-伝導対流及び放射)、使い方は [surfaces](../../docs/surface_usage.md) と [応答係数法ガイド](../../docs/response_factor_method.md) です。
 
-日射・放射の背景説明は `docs/theory_basics.md` の「日射・放射の基礎」を参照。
+日射・放射の背景は [建築環境工学の基礎 §2〜3](../../docs/building_environment_engineering_basics.md)、使い方は [日射ガイド](../../docs/solar_usage.md)。
 
 ---
 

@@ -16,7 +16,7 @@
 | 4 | [`simulation_loops.md`](simulation_loops.md) | 外側／内側／空調ループの図 |
 | 5 | [`pressure_solve_pipeline.md`](pressure_solve_pipeline.md) | 換気圧力の試行順（通常 → fallback → 開口再試行 → 風圧継続） |
 
-物理の背景から入る場合は [`theory_basics.md`](theory_basics.md) です。入力の書き方ではありません。
+物理の背景から入る場合は [建築環境工学の基礎](../../docs/building_environment_engineering_basics.md)、改修時の符号・単位の注意は [`physics_math_notes.md`](physics_math_notes.md) です。
 
 単位の正本は利用者向けの [`../../docs/units.md`](../../docs/units.md) です。
 

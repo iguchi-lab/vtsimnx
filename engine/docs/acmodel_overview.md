@@ -152,14 +152,7 @@ RAC は Python版互換の実装で、例えば以下のフラグを参照しま
 
 DUCT_CENTRAL では、運転点入力として `InputData.V_vent`（換気分風量, [m3/s]）を扱います。`V_outer` とは独立です。既定は `0 m3/h` です。
 
-また solver 連成では、`model="DUCT_CENTRAL"` のとき `InputData.V_inner` を固定値ではなく「処理熱量に応じた目標風量」に合わせて更新します。
-
-- `Q_processed=0` なら `V_inner=0`
-- `0 < Q_processed < Q.<mode>.min` なら `V_inner=V_inner.<mode>.dsgn * Q.min/Q.rtd`（最低風量。`Q.min` が無い機種は線形のまま）
-- `Q_processed=Q.<mode>.rtd` なら `V_inner=V_inner.<mode>.dsgn`
-- 中間は線形補間（`clamp(Q_processed / Q_rtd, 0..1)`）
-
-この補正では還気（`in_node` → 空調）と吹出（空調 → `out`）の `fixed_flow` を同じ風量に更新する。いずれかが変わった場合、同一 timestep の outer loop を再計算して吸込/吹出状態を再評価します。
+solver 連成では、`model="DUCT_CENTRAL"` の `InputData.V_inner` に、処理熱量に応じて更新した目標風量（の回路網での実風量）を渡します。目標風量の決め方（基準熱量、`min_process` による下限、`vol_zero`）は [仕様 第十一章 §4.2](../../docs/specification/11_equipment.md#42-duct_central-の風量) です。カタログの `Q.min` は風量の下限に使いません。
 
 実装上の pyhees 整合ポイント（送風機式、デフロスト境界、内訳回帰）は `docs/duct_central_model_validation.md` を参照してください。
 
