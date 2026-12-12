@@ -154,7 +154,7 @@ std::optional<PressureSolveResult> PressureFallbackSolver::run(
     fallbackLog(0, state.finalHaveSolution
                        ? "[Fallback] 復元後候補を初期値に通常ソルバーを再実行します"
                        : "[Fallback] 最終圧力を初期値に通常ソルバーを再実行します");
-    auto warm = owner_.tryPrimaryWarmStart(constants, setup, seed, tols.massBalanceMaxAbs);
+    auto warm = tryPrimaryWarmStart(constants, setup, seed, tols.massBalanceMaxAbs);
     if (warm) {
         fallbackLog(0, "[圧力] [Fallback] warm-start primary 物理収支合格 | 採用");
         return warm;

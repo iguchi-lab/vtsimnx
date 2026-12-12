@@ -1,7 +1,6 @@
-#include "core/ventilation/pressure_solver_impl.h"
+#include "core/ventilation/pressure_mixed_opening.h"
 #include "core/ventilation/flow_calculation.h"
 #include "core/ventilation/pressure_constraints.h"
-#include "core/ventilation/pressure_solver_internal.h"
 #include "core/ventilation/pressure_solver_trial_spec.h"
 #include "network/ventilation_network.h"
 #include "utils/utils.h"
@@ -11,10 +10,13 @@
 #include <utility>
 #include <vector>
 
-std::optional<PressureSolveResult> PressureSolver::Impl::tryMixedOpeningPressure(
-        const SimulationConstants& constants, const SolverSetup& setup,
+PressureMixedOpeningSolver::PressureMixedOpeningSolver(PressureSolver::Impl& owner)
+    : owner_(owner) {}
+
+std::optional<PressureSolveResult> PressureMixedOpeningSolver::tryMixedOpeningPressure(
+        const SimulationConstants& constants, const PressureSolver::Impl::SolverSetup& setup,
         const PressureMap& seed, double tolerance) {
-    const auto& graph = network_.getGraph();
+    const auto& graph = owner_.network_.getGraph();
     const auto& indices = setup.vertexToParameterIndexVec;
     std::vector<Edge> openings;
     std::vector<double> flows;
@@ -29,7 +31,7 @@ std::optional<PressureSolveResult> PressureSolver::Impl::tryMixedOpeningPressure
         const double coefficient = ventilation::flow_curve::openingCoefficient(properties);
         if (!std::isfinite(coefficient) || coefficient <= 0.0) continue;
         openings.push_back(edge);
-        flows.push_back(calculateFlowForEdge(seed, edge).value_or(0.0));
+        flows.push_back(owner_.calculateFlowForEdge(seed, edge).value_or(0.0));
     }
     if (openings.empty()) return std::nullopt;
 
@@ -39,7 +41,7 @@ std::optional<PressureSolveResult> PressureSolver::Impl::tryMixedOpeningPressure
         pressures[i] = std::isfinite(candidate) ? candidate : setup.pressures[i];
     }
     ceres::Problem problem;
-    const auto* density = network_.densityCache();
+    const auto* density = owner_.network_.densityCache();
     for (const auto& [vertex, index] : setup.vertexToParameterIndex) {
         (void)index;
         PressureConstraints::addMixedFlowBalanceConstraint(
@@ -57,7 +59,7 @@ std::optional<PressureSolveResult> PressureSolver::Impl::tryMixedOpeningPressure
             pressureAt(boost::target(edge, graph)), flows[i]);
     }
     PressureConstraints::addPressureGaugeAnchors(
-        problem, graph, indices, pressures, &setup.incidentEdgesByVertex, logFile_, 1.0);
+        problem, graph, indices, pressures, &setup.incidentEdgesByVertex, owner_.logFile_, 1.0);
 
     ceres::Solver::Options options;
     ventilation::configureStandardLmQr(options, constants);
@@ -67,14 +69,14 @@ std::optional<PressureSolveResult> PressureSolver::Impl::tryMixedOpeningPressure
     options.parameter_tolerance = 1e-15;
     ceres::Solver::Summary summary;
     ceres::Solve(options, &problem, &summary);
-    auto candidate = extractPressures(pressures, setup.nodeNames);
+    auto candidate = owner_.extractPressures(pressures, setup.nodeNames);
     // Recompute all flows from the original laws. Auxiliary flows are search variables only.
-    auto evaluation = evaluatePressureSolution(candidate, tolerance, /*keepBranchFlows=*/true);
-    writeDomainLog(logFile_, "圧力", evaluation.accepted
+    auto evaluation = owner_.evaluatePressureSolution(candidate, tolerance, /*keepBranchFlows=*/true);
+    writeDomainLog(owner_.logFile_, "圧力", evaluation.accepted
         ? "開口枝の風量を未知数とした再試行: 物理収支合格"
         : "開口枝の風量を未知数とした再試行: 解を不採用");
     if (!evaluation.accepted) return std::nullopt;
-    network_.setLastPressureConverged(true);
+    owner_.network_.setLastPressureConverged(true);
     return makeEvaluatedPressureResult(std::move(candidate), std::move(evaluation),
                                       "mixed_opening", summary, /*usedFallback=*/true);
 }

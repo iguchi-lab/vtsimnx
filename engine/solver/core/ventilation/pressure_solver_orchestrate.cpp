@@ -1,5 +1,6 @@
 #include "core/ventilation/pressure_solver_impl.h"
 #include "core/ventilation/pressure_ceres_trials.h"
+#include "core/ventilation/pressure_mixed_opening.h"
 #include "core/ventilation/pressure_solver_internal.h"
 #include "network/ventilation_network.h"
 #include "utils/utils.h"
@@ -79,7 +80,8 @@ PressureSolver::Impl::SolverResult PressureSolver::Impl::solvePressures(
     if (fallbackResult) {
         return *fallbackResult;
     }
-    if (auto mixed = tryMixedOpeningPressure(constants, setup, pressureMap, tols.massBalanceMaxAbs)) {
+    if (auto mixed = PressureMixedOpeningSolver(*this).tryMixedOpeningPressure(
+            constants, setup, pressureMap, tols.massBalanceMaxAbs)) {
         return std::move(*mixed);
     }
 

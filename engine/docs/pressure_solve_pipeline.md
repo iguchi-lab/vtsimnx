@@ -146,8 +146,8 @@ fallback が採用できなかったあとに一度だけ走ります。
 | 通常 Ceres 試行 | `pressure_ceres_trials.h`, `pressure_solver_ceres.cpp`, `pressure_solver_trial_spec.h` |
 | 集約（スーパーノード代表圧） | `pressure_solver_fallback_aggregate.cpp` |
 | 全節点再解（界面流量固定後） | `pressure_solver_fallback_full.cpp` |
-| 開口流量を未知にした再試行 | `pressure_solver_mixed_opening.cpp` |
-| fallback 後の通常再試行 | `pressure_solver_warmstart.cpp` |
+| 開口流量を未知にした再試行 | `pressure_mixed_opening.h`, `pressure_solver_mixed_opening.cpp` |
+| fallback 後の通常再試行 | `pressure_solver_warmstart.cpp`（`PressureFallbackSolver`） |
 | 残差・開口拘束・ゲージ | `pressure_constraints.{h,cpp}` |
 | 流量式 | `flow_curve.h`, `flow_calculation.h`, `flow_jacobian.h` |
 | 物理合否 | `pressure_balance.h` |

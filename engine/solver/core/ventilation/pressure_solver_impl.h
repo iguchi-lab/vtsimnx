@@ -14,6 +14,7 @@
 
 class PressureFallbackSolver;
 class PressureCeresTrials;
+class PressureMixedOpeningSolver;
 
 struct PressureSolver::Impl {
     using SolverResult = PressureSolveResult; // 内部は詳細結果を返す
@@ -28,6 +29,7 @@ struct PressureSolver::Impl {
 
     friend class PressureFallbackSolver;
     friend class PressureCeresTrials;
+    friend class PressureMixedOpeningSolver;
 
     void setInitialPressures(std::vector<double>& pressures,
                            const std::vector<std::string>& nodeNames);
@@ -45,16 +47,6 @@ struct PressureSolver::Impl {
         const SimulationConstants& constants,
         SolverSetup& setup,
         ceres::Solver::Summary& summary);
-
-    std::optional<SolverResult> tryPrimaryWarmStart(
-        const SimulationConstants& constants,
-        SolverSetup& setup,
-        const PressureMap& seedPressures,
-        double massBalanceMaxAbs);
-
-    std::optional<SolverResult> tryMixedOpeningPressure(
-        const SimulationConstants& constants, const SolverSetup& setup,
-        const PressureMap& seed, double tolerance);
 
     PressureMap extractPressures(const std::vector<double>& pressures,
                                 const std::vector<std::string>& nodeNames);

@@ -146,6 +146,12 @@ private:
         const SupernodePartition& partition,
         const PressureMap& aggregatePressureMap,
         const FallbackLogger& fallbackLog);
+    std::optional<PressureSolveResult> tryPrimaryWarmStart(
+        const SimulationConstants& constants,
+        SolverSetup& setup,
+        const PressureMap& seedPressures,
+        double massBalanceMaxAbs);
+
     FallbackOuterAction evaluateFallbackOuter(
         const SimulationConstants& constants,
         Graph& g,

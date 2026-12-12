@@ -1,4 +1,4 @@
-#include "core/ventilation/pressure_solver_impl.h"
+#include "core/ventilation/pressure_fallback_solver.h"
 #include "core/ventilation/pressure_ceres_trials.h"
 #include "core/ventilation/pressure_solver_internal.h"
 #include "network/ventilation_network.h"
@@ -10,7 +10,7 @@
 #include <sstream>
 #include <utility>
 
-std::optional<PressureSolver::Impl::SolverResult> PressureSolver::Impl::tryPrimaryWarmStart(
+std::optional<PressureSolveResult> PressureFallbackSolver::tryPrimaryWarmStart(
         const SimulationConstants& constants,
         SolverSetup& setup,
         const PressureMap& seedPressures,
@@ -25,20 +25,21 @@ std::optional<PressureSolver::Impl::SolverResult> PressureSolver::Impl::tryPrima
     // setup が primary キャッシュと同一なら Problem を再利用
     ceres::Problem* problemPtr = nullptr;
     std::unique_ptr<ceres::Problem> ephemeral;
-    if (primaryProblemReady_ && primaryProblem_ && primarySetup_ && &setup == primarySetup_.get()) {
-        problemPtr = primaryProblem_.get();
+    if (owner_.primaryProblemReady_ && owner_.primaryProblem_ && owner_.primarySetup_ &&
+        &setup == owner_.primarySetup_.get()) {
+        problemPtr = owner_.primaryProblem_.get();
     } else {
         ephemeral = std::make_unique<ceres::Problem>();
-        addFlowBalanceConstraints(setup, *ephemeral);
+        owner_.addFlowBalanceConstraints(setup, *ephemeral);
         problemPtr = ephemeral.get();
     }
 
     ceres::Solver::Summary summary;
-    PressureCeresTrials(*this).searchPrimaryPressure(
+    PressureCeresTrials(owner_).searchPrimaryPressure(
         constants, *problemPtr, summary, setup, massBalanceMaxAbs);
 
-    PressureMap pressureMap = extractPressures(setup.pressures, setup.nodeNames);
-    auto eval = evaluatePressureSolution(pressureMap, massBalanceMaxAbs, /*keepBranchFlows=*/true);
+    PressureMap pressureMap = owner_.extractPressures(setup.pressures, setup.nodeNames);
+    auto eval = owner_.evaluatePressureSolution(pressureMap, massBalanceMaxAbs, /*keepBranchFlows=*/true);
     {
         std::ostringstream oss;
         oss << std::scientific << std::setprecision(6);
@@ -47,12 +48,12 @@ std::optional<PressureSolver::Impl::SolverResult> PressureSolver::Impl::tryPrima
             << " | mass_tol=" << massBalanceMaxAbs
             << " | flow_ok=" << (eval.flowOk ? 1 : 0)
             << " | accepted=" << (eval.accepted ? 1 : 0);
-        writeDomainLog(logFile_, "圧力", oss.str());
+        writeDomainLog(owner_.logFile_, "圧力", oss.str());
     }
     if (!eval.accepted) {
         return std::nullopt;
     }
-    network_.setLastPressureConverged(true);
+    owner_.network_.setLastPressureConverged(true);
     return makeEvaluatedPressureResult(std::move(pressureMap), std::move(eval),
                                        "fallback_warmstart", summary, /*usedFallback=*/true);
 }
