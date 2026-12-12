@@ -32,6 +32,7 @@ Python モジュールは入力データの作成、環境条件の補助計算�
 | raise_on_error | False | 結果コンテナの系列・ログ取得失敗を例外にするか |
 | compress_request | True | 要求の圧縮 |
 | timeout | 600.0 s | 通信・非同期完了待ちの上限 |
+| api_key | None | 認証キー。None なら環境変数 VTSIMNX_API_KEY（空なら認証なし）。結果コンテナの系列取得にも用いる |
 | use_legacy_run | False | False：/runs、True：/run |
 | poll_interval | 1.0 s | 非同期実行の照会間隔 |
 | request_output_path | None | 指定時、送信前の正規化済み config を保存 |
@@ -80,3 +81,4 @@ CalcRunResult は系列を遅延取得する。raise_on_error=False では取得
 SPEC-02-001：入力のコピーと正規化順。SPEC-02-002：時刻変換。検証記録は第十四章。
 2026-09-17：クライアント契約とモジュールの役割を初稿化。
 2026-12-05（0.3）：外皮性能・標準住宅モジュール、NaT の null 化、助走行の除去を追記。
+2026-12-12（0.4）：対象 commit と照合し、他章の改訂に関係する記述を修正。

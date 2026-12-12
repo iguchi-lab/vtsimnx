@@ -17,6 +17,9 @@ Python run_calc の既定は POST /runs による非同期投入とポーリン�
 | メタ情報 | GET /artifacts/{artifact_dir}/manifest |
 | ファイル一覧 | GET /artifacts/{artifact_dir}/files |
 | ファイル実体 | GET /artifacts/{artifact_dir}/download/{key} |
+| 入力の検証 | POST /validate |
+| 展開結果の取得 | POST /build |
+| 稼働確認・版 | GET /ping、/health/live、/health/ready、/version |
 
 要求受付、計算成功、成果物取得成功を区別する。実行要求の返却だけで物理計算の完了を意味しない。API の詳細な状態遷移・認証・保持期間は既存契約を参照し、本文への全項目展開は追加整備対象とする。
 
@@ -51,14 +54,18 @@ run_calc は output.index を優先し、復元可能でなければ送信 confi
 | vent_pressure | Pa |
 | vent_flow_rate | m³/s |
 | thermal_temperature | °C |
+| thermal_temperature_layer、thermal_temperature_capacity | °C、壁体の層ノード・容量ノード |
 | thermal_heat_rate_* | W、種類別熱流 |
 | humidity_x、humidity_flux | kg/kg(DA)、kg/s |
 | concentration_c、concentration_flux | メタ情報と物質量の対応は第十章参照 |
 | aircon_sensible_heat、aircon_latent_heat | W |
 | aircon_power、aircon_cop | W、無次元 |
+| aircon_reheat | W、再熱量（冷却顕熱・潜熱に含めない） |
+| aircon_room_rh | %、設定対象室の相対湿度 |
+| aircon_humidity_unmet、aircon_temperature_unmet | %ポイント、K。定義は[空調のモデルと制御 §12.2](../aircon.md#122-出力と成功判定) |
 | hrv_sensible_heat、hrv_latent_heat | W |
 
-系列が存在しない、空系列である、取得に失敗した、値が0である、の四者を区別する。電力モデルの失敗が数値0に残る場合はログも確認する。
+系列が存在しない、空系列である、取得に失敗した、値が0である、の四者を区別する。電力モデルの失敗は第十二章 §2 のとおり計算を停止するため、成功した計算の aircon_power=0 は停止・零負荷・ideal_room_load のいずれかである。
 
 ## 6. 再現条件・検証
 
@@ -70,3 +77,4 @@ raw JSON、生成された計算用 JSON、クライアント・engine の版と
 SPEC-13-001：サイズ・配列順。SPEC-13-002：空系列。SPEC-13-003：時刻復元。
 検証スクリプトは実際の Python decoder を呼出す。HTTP サーバーとの通信は今回未実施。
 2026-09-17：実行・保存・復元を初稿化。
+2026-12-12（0.4）：対象 commit と照合し、他章の改訂に関係する記述を修正。
