@@ -25,21 +25,6 @@ struct PressureSolver::Impl {
 
     struct TrialResult;
     struct SolverSetup;
-    struct AggregateMapping;
-    struct FullNodeSetup;
-    struct SupernodePartition;
-    struct AggregateSolveResult;
-    struct InterfaceFreezeResult;
-    struct FullNodeSolveResult;
-    struct FallbackOuterState;
-
-    enum class FallbackOuterAction {
-        AcceptSolution,
-        ContinueOuter,
-        StopOuter
-    };
-
-    using FallbackLogger = std::function<void(int, const std::string&)>;
 
     friend class PressureFallbackSolver;
 

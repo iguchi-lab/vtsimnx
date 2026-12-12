@@ -1,12 +1,19 @@
 #pragma once
 
 #include "core/ventilation/pressure_solver_impl.h"
-#include "core/ventilation/pressure_solver_internal.h"
 
+#include <ceres/ceres.h>
+
+#include <functional>
+#include <limits>
+#include <map>
 #include <optional>
+#include <string>
+#include <utility>
+#include <vector>
 
-// Fallback 経路（partition / aggregate / mutation / full-node / decision）の入口。
-// Ceres 依存は実装側に閉じ、公開 PressureSolver ヘッダには出さない。
+// Fallback 経路（partition / aggregate / mutation / full-node / decision）。
+// 型もここへ閉じ、公開 PressureSolver ヘッダには出さない。
 class PressureFallbackSolver {
 public:
     explicit PressureFallbackSolver(PressureSolver::Impl& owner);
@@ -19,16 +26,73 @@ public:
 private:
     using Impl = PressureSolver::Impl;
     using SolverSetup = Impl::SolverSetup;
-    using AggregateMapping = Impl::AggregateMapping;
-    using FullNodeSetup = Impl::FullNodeSetup;
-    using SupernodePartition = Impl::SupernodePartition;
-    using AggregateSolveResult = Impl::AggregateSolveResult;
-    using InterfaceFreezeResult = Impl::InterfaceFreezeResult;
-    using FullNodeSolveResult = Impl::FullNodeSolveResult;
-    using FallbackOuterState = Impl::FallbackOuterState;
-    using FallbackOuterAction = Impl::FallbackOuterAction;
-    using FallbackLogger = Impl::FallbackLogger;
     using TrialResult = Impl::TrialResult;
+    using FallbackLogger = std::function<void(int, const std::string&)>;
+
+    struct AggregateMapping {
+        std::map<int, size_t> groupToParamIndex;
+        std::map<Vertex, size_t> vertexToParamIndex;
+        std::vector<int> vertexToParamIndexVec;
+        std::vector<std::string> nodeNames;
+        size_t parameterCount = 0;
+    };
+
+    struct FullNodeSetup {
+        std::map<Vertex, size_t> vertexToParamIndex;
+        std::vector<int> vertexToParamIndexVec;
+        std::vector<std::string> nodeNames;
+        std::vector<double> pressures;
+    };
+
+    struct SupernodePartition {
+        std::vector<Vertex> vertices;
+        std::map<Vertex, int> v2i;
+        std::vector<int> groupOfVertex;
+        std::vector<std::vector<Edge>> incidentEdgesByVertex;
+        size_t highEdgeCount = 0;
+        size_t condensedNodeCount = 0;
+    };
+
+    struct AggregateSolveResult {
+        AggregateMapping mapping;
+        std::vector<double> pressures;
+        PressureMap pressureMap;
+        ceres::Solver::Summary summary;
+        bool ok = false;
+        int superCount = 0;
+        double anchorTargetPressure = 0.0;
+        bool hasAnchorTarget = false;
+    };
+
+    struct InterfaceFreezeResult {
+        size_t fixedFlowCount = 0;
+        size_t alreadyFixed = 0;
+        bool skipped = false;
+        std::vector<std::pair<Edge, double>> frozenFlows;
+    };
+
+    struct FullNodeSolveResult {
+        FullNodeSetup setup;
+        PressureMap pressureMap;
+        ceres::Solver::Summary summary;
+        bool ok = false;
+    };
+
+    struct FallbackOuterState {
+        double lastCostOuter = std::numeric_limits<double>::infinity();
+        double lastNetworkCostOuter = std::numeric_limits<double>::infinity();
+        PressureMap prevPressureMap;
+        PressureMap finalPressureMap;
+        FlowRateMap finalFlowRates;
+        FlowBalanceMap finalBalances;
+        bool finalHaveSolution = false;
+    };
+
+    enum class FallbackOuterAction {
+        AcceptSolution,
+        ContinueOuter,
+        StopOuter
+    };
 
     AggregateMapping buildAggregateMapping(
         const Graph& graph,

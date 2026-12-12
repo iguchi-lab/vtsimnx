@@ -15,24 +15,24 @@ PressureFallbackSolver::AggregateSolveResult PressureFallbackSolver::solveAggreg
         const SimulationConstants& constants,
         Graph& g,
         const SupernodePartition& partition,
-        const PressureMap& prevPressureMapFB,
+        const PressureMap& prevPressureMap,
         const FallbackLogger& fallbackLog) {
     auto log2 = [&](const std::string& msg) { fallbackLog(2, msg); };
 
     AggregateSolveResult result;
     result.mapping = buildAggregateMapping(g, partition.vertices, partition.groupOfVertex);
     auto& vToParamIdx = result.mapping.vertexToParamIndex;
-    result.pressures = initializeAggregatePressures(g, result.mapping, prevPressureMapFB);
+    result.pressures = initializeAggregatePressures(g, result.mapping, prevPressureMap);
 
-    ceres::Problem problemFB;
+    ceres::Problem aggregateProblem;
     result.superCount = *std::max_element(partition.groupOfVertex.begin(), partition.groupOfVertex.end()) + 1;
     setupAggregateProblem(
-        problemFB,
+        aggregateProblem,
         result.mapping,
         g,
         partition.vertices,
         partition.groupOfVertex,
-        prevPressureMapFB,
+        prevPressureMap,
         result.pressures,
         result.superCount,
         partition.incidentEdgesByVertex);
@@ -44,7 +44,7 @@ PressureFallbackSolver::AggregateSolveResult PressureFallbackSolver::solveAggreg
         if (aggregateConverged) return;
         TrialResult r = owner_.runSolverTrial(label,
                                        /*successLog=*/"",
-                                       problemFB,
+                                       aggregateProblem,
                                        result.summary,
                                        constants.ventilationTolerance,
                                        configure,
@@ -67,7 +67,7 @@ PressureFallbackSolver::AggregateSolveResult PressureFallbackSolver::solveAggreg
         fallbackLog(2, "[集約-⑤] 段階的緩和法でソルバーを再実行します");
         TrialResult r = owner_.runTwoStageRelaxation(
             constants,
-            problemFB,
+            aggregateProblem,
             result.summary,
             "[集約-⑤] 段階1",
             "[集約-⑤] 段階2",
@@ -94,7 +94,7 @@ PressureFallbackSolver::AggregateSolveResult PressureFallbackSolver::solveAggreg
         const double refCost = result.summary.final_cost;
         TrialResult r = owner_.runUltraPreciseTrial(
             constants,
-            problemFB,
+            aggregateProblem,
             result.summary,
             "[集約-⑦] 超精密設定",
             refCost,
@@ -205,14 +205,14 @@ PressureFallbackSolver::AggregateMapping PressureFallbackSolver::buildAggregateM
 std::vector<double> PressureFallbackSolver::initializeAggregatePressures(
     const Graph& graph,
     const AggregateMapping& mapping,
-    const PressureMap& prevPressureMapFB) {
+    const PressureMap& prevPressureMap) {
     std::vector<double> pressures(mapping.parameterCount, 0.0);
     for (const auto& kv : mapping.vertexToParamIndex) {
         Vertex v = kv.first;
         size_t idx = kv.second;
         const auto& node = graph[v];
-        double p0 = prevPressureMapFB.count(node.key)
-                        ? prevPressureMapFB.at(node.key)
+        double p0 = prevPressureMap.count(node.key)
+                        ? prevPressureMap.at(node.key)
                         : node.current_p;
         if (idx < pressures.size()) {
             pressures[idx] = p0;
@@ -222,20 +222,20 @@ std::vector<double> PressureFallbackSolver::initializeAggregatePressures(
 }
 
 void PressureFallbackSolver::setupAggregateProblem(
-    ceres::Problem& problemFB,
+    ceres::Problem& aggregateProblem,
     const AggregateMapping& mapping,
     Graph& graph,
     const std::vector<Vertex>& vertices,
     const std::vector<int>& groupOfVertex,
-    const PressureMap& prevPressureMapFB,
-    std::vector<double>& pressuresFB,
+    const PressureMap& prevPressureMap,
+    std::vector<double>& aggregatePressures,
     int superCount,
     const std::vector<std::vector<Edge>>& incidentEdgesByVertex) {
     const auto* density = owner_.network_.densityCache();
 
     auto addNodeResidual = [&](Vertex nodeVertex) {
-        PressureConstraints::addFlowBalanceConstraint(problemFB, nodeVertex, graph,
-            mapping.vertexToParamIndexVec, incidentEdgesByVertex, density, pressuresFB);
+        PressureConstraints::addFlowBalanceConstraint(aggregateProblem, nodeVertex, graph,
+            mapping.vertexToParamIndexVec, incidentEdgesByVertex, density, aggregatePressures);
     };
 
     if (superCount > 0) {
@@ -254,8 +254,8 @@ void PressureFallbackSolver::setupAggregateProblem(
 
         for (const auto& gv : groupVertices) {
             if (gv.empty()) continue;
-            PressureConstraints::addGroupFlowBalanceConstraint(problemFB, gv, graph,
-                mapping.vertexToParamIndexVec, incidentEdgesByVertex, density, pressuresFB);
+            PressureConstraints::addGroupFlowBalanceConstraint(aggregateProblem, gv, graph,
+                mapping.vertexToParamIndexVec, incidentEdgesByVertex, density, aggregatePressures);
         }
 
         for (auto v : nonGroupVertices) {
@@ -270,8 +270,8 @@ void PressureFallbackSolver::setupAggregateProblem(
         for (int gid = 0; gid < superCount; ++gid) {
             for (auto v : groupVertices[gid]) {
                 const auto& node = graph[v];
-                auto it = prevPressureMapFB.find(node.key);
-                if (it != prevPressureMapFB.end()) {
+                auto it = prevPressureMap.find(node.key);
+                if (it != prevPressureMap.end()) {
                     groupMean[gid] += it->second;
                     groupCount[gid]++;
                 }
@@ -284,10 +284,10 @@ void PressureFallbackSolver::setupAggregateProblem(
                 continue;
             }
             const double target = groupMean[gid] / static_cast<double>(groupCount[gid]);
-            problemFB.AddResidualBlock(
+            aggregateProblem.AddResidualBlock(
                 PressureConstraints::createSoftAnchorConstraint(0, target, /*weight=*/1e-9, 1),
                 nullptr,
-                &pressuresFB[idx]);
+                &aggregatePressures[idx]);
         }
     } else {
         const auto& keyToVertex = owner_.network_.getKeyToVertex();
@@ -302,10 +302,10 @@ void PressureFallbackSolver::setupAggregateProblem(
 
     // 固定圧境界のない連結成分ごとにゲージを1つだけ固定（全グループへの強固定はしない）。
     PressureConstraints::addPressureGaugeAnchors(
-        problemFB,
+        aggregateProblem,
         graph,
         mapping.vertexToParamIndexVec,
-        pressuresFB,
+        aggregatePressures,
         &incidentEdgesByVertex,
         owner_.logFile_,
         /*anchorWeight=*/1.0);

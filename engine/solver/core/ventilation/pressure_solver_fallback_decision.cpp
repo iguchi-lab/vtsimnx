@@ -115,15 +115,15 @@ PressureFallbackSolver::FallbackOuterAction PressureFallbackSolver::evaluateFall
         }
     }
 
-    PressureMap pressureMapFB;
+    PressureMap restoredPressures;
     auto vr = boost::vertices(g);
     for (auto v : boost::make_iterator_range(vr)) {
         const auto& node = g[v];
         if (node.calc_p) {
             size_t idx = vToParamIdxFull[v];
-            pressureMapFB[node.key] = fullNodePressures[idx];
+            restoredPressures[node.key] = fullNodePressures[idx];
         } else {
-            pressureMapFB[node.key] = node.current_p;
+            restoredPressures[node.key] = node.current_p;
         }
     }
 
@@ -134,7 +134,7 @@ PressureFallbackSolver::FallbackOuterAction PressureFallbackSolver::evaluateFall
             if (groupOfVertex[i] != 0) continue;
             const auto& node = g[vertices[i]];
             if (!node.calc_p) continue;
-            double p = pressureMapFB[node.key];
+            double p = restoredPressures[node.key];
             meanG0 += p;
             cntG0++;
         }
@@ -145,8 +145,8 @@ PressureFallbackSolver::FallbackOuterAction PressureFallbackSolver::evaluateFall
                 if (groupOfVertex[i] != 0) continue;
                 const auto& ndG0 = g[vertices[i]];
                 if (!ndG0.calc_p) continue;
-                auto itp = pressureMapFB.find(ndG0.key);
-                if (itp != pressureMapFB.end()) itp->second += offset;
+                auto itp = restoredPressures.find(ndG0.key);
+                if (itp != restoredPressures.end()) itp->second += offset;
             }
             std::ostringstream osa;
             osa.setf(std::ios::fixed);
@@ -157,13 +157,13 @@ PressureFallbackSolver::FallbackOuterAction PressureFallbackSolver::evaluateFall
 
     // Ceres ok に関係なく、必ず元エッジ特性へ復元してから質量収支と interface を評価する。
     edgeGuard.restore();
-    auto evalFinal = owner_.evaluatePressureSolution(pressureMapFB, massBalanceMaxAbs);
+    auto evalFinal = owner_.evaluatePressureSolution(restoredPressures, massBalanceMaxAbs);
     if (!evalFinal.flowOk) {
         fallbackLog(1, "[Fallback] 復元後質量収支評価スキップ: " + evalFinal.detail);
     } else {
         restoredNetworkCost = 0.5 * (evalFinal.solvedNodeMetrics.l2 * evalFinal.solvedNodeMetrics.l2);
         const auto iface = owner_.evaluateInterfaceFlowConsistency(
-            pressureMapFB, freeze.frozenFlows);
+            restoredPressures, freeze.frozenFlows);
         const bool massOk = evalFinal.accepted;
         const bool ifaceOk = ventilation::acceptInterfaceFlowConsistency(
             iface, interfaceFlowMaxAbs);
@@ -181,9 +181,9 @@ PressureFallbackSolver::FallbackOuterAction PressureFallbackSolver::evaluateFall
                                " | restored_cost=" + oscost.str());
         }
         if (massOk && ifaceOk) {
-            state.finalPressureMapFB = pressureMapFB;
-            state.finalFlowRatesFB = std::move(evalFinal.flows);
-            state.finalBalanceFB = std::move(evalFinal.allNodeBalances);
+            state.finalPressureMap = restoredPressures;
+            state.finalFlowRates = std::move(evalFinal.flows);
+            state.finalBalances = std::move(evalFinal.allNodeBalances);
             state.finalHaveSolution = true;
             fallbackLog(0, "[圧力] [Fallback] 復元後候補物理収支合格 | warm-start へ進む | 外部反復 " +
                                std::to_string(outer) + "/" + std::to_string(maxOuter));
@@ -194,15 +194,15 @@ PressureFallbackSolver::FallbackOuterAction PressureFallbackSolver::evaluateFall
         }
     }
 
-    state.prevPressureMapFB.clear();
+    state.prevPressureMap.clear();
     auto vrB2 = boost::vertices(g);
     for (auto v : boost::make_iterator_range(vrB2)) {
         const auto& node = g[v];
         if (node.calc_p) {
             size_t idx = vToParamIdxFull[v];
-            state.prevPressureMapFB[node.key] = fullNodePressures[idx];
+            state.prevPressureMap[node.key] = fullNodePressures[idx];
         } else {
-            state.prevPressureMapFB[node.key] = node.current_p;
+            state.prevPressureMap[node.key] = node.current_p;
         }
     }
 

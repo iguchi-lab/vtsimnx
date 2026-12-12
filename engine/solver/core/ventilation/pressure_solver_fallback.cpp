@@ -25,7 +25,7 @@ std::optional<PressureSolveResult> PressureFallbackSolver::run(
     auto& pressures = setup.pressures;
 
     writeDomainLog(owner_.logFile_, "圧力", "フォールバック開始");
-    PressureSolver::Impl::FallbackLogger fallbackLog = [&](int indent, const std::string& message) {
+    FallbackLogger fallbackLog = [&](int indent, const std::string& message) {
         std::string prefix;
         for (int i = 0; i < indent; ++i) {
             prefix += "  ";
@@ -62,8 +62,8 @@ std::optional<PressureSolveResult> PressureFallbackSolver::run(
     fallbackLog(1, "[圧力] 最終試行の終了理由: " + terminationType);
 
     PressureMap currentPressures = owner_.extractPressures(pressures, nodeNames);
-    PressureSolver::Impl::FallbackOuterState state;
-    state.prevPressureMapFB = currentPressures;
+    FallbackOuterState state;
+    state.prevPressureMap = currentPressures;
 
     if (constants.logVerbosity >= 1) {
         fallbackLog(0, "[圧力] [Fallback] スーパーノード化 + スーパーノード境界枝の固定流量化を適用します");
@@ -71,7 +71,7 @@ std::optional<PressureSolveResult> PressureFallbackSolver::run(
 
     Graph& g = owner_.network_.getGraph();
     ventilation::EdgeMutationGuard edgeGuard(g);
-    PressureSolver::Impl::SupernodePartition partition = detectSupernodePartition(constants, currentPressures);
+    SupernodePartition partition = detectSupernodePartition(constants, currentPressures);
     if (partition.condensedNodeCount < 2) {
         fallbackLog(0, "[圧力] [Fallback] 集約対象なし: 同一問題の反復を省略し、非収束として報告");
         return std::nullopt;
@@ -93,8 +93,8 @@ std::optional<PressureSolveResult> PressureFallbackSolver::run(
 
         fallbackLog(1, "[集約] スーパーノード代表圧フェーズ開始" +
                            std::string(outer >= 2 ? " | source=全節点(prev)" : " | source=集約(current)"));
-        PressureSolver::Impl::AggregateSolveResult aggregate = solveAggregatedNetwork(
-            constants, g, partition, state.prevPressureMapFB, fallbackLog);
+        AggregateSolveResult aggregate = solveAggregatedNetwork(
+            constants, g, partition, state.prevPressureMap, fallbackLog);
         if (!ventilation::canProceedToFullNodeSolve(aggregate.ok, /*interfaceFreezeSkipped=*/false)) {
             fallbackLog(0, "[圧力] [Fallback] 集約ソルバ未収束のため外部反復を打ち切り");
             break;
@@ -106,7 +106,7 @@ std::optional<PressureSolveResult> PressureFallbackSolver::run(
             partition,
             aggregate.mapping,
             aggregate.pressureMap,
-            state.prevPressureMapFB,
+            state.prevPressureMap,
             outer,
             fallbackLog);
         if (!ventilation::canProceedToFullNodeSolve(aggregate.ok, freeze.skipped)) {
@@ -115,10 +115,10 @@ std::optional<PressureSolveResult> PressureFallbackSolver::run(
         }
 
         fallbackLog(1, "[全節点] 界面流量固定のうえ全節点を再解");
-        PressureSolver::Impl::FullNodeSolveResult fullNode = solveFullNetwork(
+        FullNodeSolveResult fullNode = solveFullNetwork(
             constants, g, partition, aggregate.pressureMap, fallbackLog);
 
-        PressureSolver::Impl::FallbackOuterAction action = evaluateFallbackOuter(
+        FallbackOuterAction action = evaluateFallbackOuter(
             constants,
             g,
             edgeGuard,
@@ -134,8 +134,8 @@ std::optional<PressureSolveResult> PressureFallbackSolver::run(
             state,
             fallbackLog);
 
-        if (action == PressureSolver::Impl::FallbackOuterAction::AcceptSolution ||
-            action == PressureSolver::Impl::FallbackOuterAction::StopOuter) {
+        if (action == FallbackOuterAction::AcceptSolution ||
+            action == FallbackOuterAction::StopOuter) {
             break;
         }
     }
@@ -143,8 +143,8 @@ std::optional<PressureSolveResult> PressureFallbackSolver::run(
     edgeGuard.restore();
 
     PressureMap seed = state.finalHaveSolution
-                           ? state.finalPressureMapFB
-                           : state.prevPressureMapFB;
+                           ? state.finalPressureMap
+                           : state.prevPressureMap;
     if (seed.empty()) {
         owner_.network_.setLastPressureConverged(false);
         fallbackLog(0, "[圧力] [WARN] [Fallback] warm-start 用の圧力シードがありません");

@@ -11,7 +11,7 @@ PressureFallbackSolver::InterfaceFreezeResult PressureFallbackSolver::freezeInte
         const SupernodePartition& partition,
         const AggregateMapping& aggregateMapping,
         const PressureMap& aggregatePressureMap,
-        const PressureMap& prevPressureMapFB,
+        const PressureMap& prevPressureMap,
         int outer,
         const FallbackLogger& fallbackLog) {
     InterfaceFreezeResult result;
@@ -19,7 +19,7 @@ PressureFallbackSolver::InterfaceFreezeResult PressureFallbackSolver::freezeInte
     const auto& v2i = partition.v2i;
     const auto& groupOfVertex = partition.groupOfVertex;
 
-    PressureMap pressureMapForFixed = (outer >= 2) ? prevPressureMapFB : aggregatePressureMap;
+    PressureMap pressureMapForFixed = (outer >= 2) ? prevPressureMap : aggregatePressureMap;
     auto indivOpt = owner_.calculateIndividualFlowRates(pressureMapForFixed);
     if (!indivOpt) {
         fallbackLog(2, "[界面] 固定流量化スキップ: 風量評価失敗");
