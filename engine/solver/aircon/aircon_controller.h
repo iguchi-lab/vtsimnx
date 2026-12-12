@@ -155,6 +155,13 @@ private:
                                      bool* supplyHumidityChanged,
                                      std::vector<AirconStateProposal>* outProposals) const;
 
+    // 冷房コイル下限で能力上限を締める。機器 Qmax は変えない。
+    void applyCoolingCoilCapacityCeiling(const VertexProperties& nodeProps,
+                                         const RuntimeContext& context,
+                                         const aircon::latent::LatentProcessResult& loads,
+                                         std::optional<double>& maxHeatCapacity,
+                                         std::string& sourceLabel) const;
+
     // 湿度優先の過冷却はさみ打ち。能力評価の前に呼ぶ。再求解が必要なら true。
     bool advanceHumidityOvercoolSearch(const std::string& airconKey,
                                        VertexProperties& nodeProps,
