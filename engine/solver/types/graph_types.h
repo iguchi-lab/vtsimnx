@@ -12,6 +12,23 @@
 #include "types/aircon_types.h"
 #include "types/aircon_control_state.h"
 
+// 時間段階先頭で落とす空調探索。メンバを足しても reset は代入のまま。
+// current_mode / on / current_pre_temp など運転状態は含めない。
+struct AirconTimestepNodeState {
+    bool aircon_flow_unmet_boost = false;
+    bool aircon_min_process_hold = false;
+    double humidity_supply_request = std::numeric_limits<double>::quiet_NaN();
+    bool humidity_demand = false;
+    bool humidity_overcool_hold = false;
+    bool humidity_capacity_limited = false;
+    double humidity_search_low = std::numeric_limits<double>::quiet_NaN();
+    double humidity_search_high = std::numeric_limits<double>::quiet_NaN();
+    double humidity_search_error_low = std::numeric_limits<double>::quiet_NaN();
+    double humidity_search_error_high = std::numeric_limits<double>::quiet_NaN();
+    double required_moisture_kg_s = std::numeric_limits<double>::quiet_NaN();
+    double required_latent_w = std::numeric_limits<double>::quiet_NaN();
+};
+
 // ノード（頂点）のプロパティ
 struct VertexProperties {
     enum class TypeCode : std::uint8_t {
@@ -70,31 +87,15 @@ struct VertexProperties {
     double max_overcooling = 2.0;       // [K] below the requested room temperature
     double min_coil_temperature = 5.0; // [degC], cooling-coil lower limit, including BF/AoAf temperature priority
     double reheat_cop = 1.0;           // ideal electric reheat by default
-    double humidity_supply_request = std::numeric_limits<double>::quiet_NaN();
-    bool humidity_demand = false;
-    bool humidity_overcool_hold = false;
-    bool humidity_capacity_limited = false; // latent-only limit, separate from the room-temperature constraint
-    double humidity_search_low = std::numeric_limits<double>::quiet_NaN();
-    double humidity_search_high = std::numeric_limits<double>::quiet_NaN();
-    double humidity_search_error_low = std::numeric_limits<double>::quiet_NaN();
-    double humidity_search_error_high = std::numeric_limits<double>::quiet_NaN();
+    AirconTimestepNodeState aircon_step;
     double v = 0.0;
     // 熱処理負荷が 0 のときの循環風量 [m³/s]（DUCT_CENTRAL）。未指定=0。
     double vol_zero = 0.0;
     bool on = false;
     AirconControlState aircon_control_state = AirconControlState::Off;
-    // DUCT 風量の未達ブースト（Q_max 基準）をステップ内で保持する。
-    // タイムステップ先頭で落とす。0.5 K 縁での |Qreq|↔Q_max 振動を防ぐ。
-    bool aircon_flow_unmet_boost = false;
-    // 最低能力ホールド（風量床・ON/OFF の min_process）。1.2 倍で入り、
-    // 一度入ったらその時間ステップの終わりまで出ない。タイムステップ先頭で落とす。
-    bool aircon_min_process_hold = false;
     // fixed-row 拘束時、設定温度維持に必要な符号付き空調負荷 [W]
     // （暖房正・冷房負。set_node の AC 以外熱収支の符号反転。未評価は NaN）
     double required_heat_w = std::numeric_limits<double>::quiet_NaN();
-    // ideal_room_load: 設定湿度維持に必要な除去水分 [kg/s] と潜熱 [W]（除去を正。未評価は NaN/0）
-    double required_moisture_kg_s = std::numeric_limits<double>::quiet_NaN();
-    double required_latent_w = std::numeric_limits<double>::quiet_NaN();
     // 空調除湿診断 [kg/s]（正=凝縮除去）。空気ノード湿気収支の airconCondensation に反映。
     double aircon_moisture_removal_kg_s = 0.0;
     std::optional<AirconSpec> aircon_spec;
@@ -102,20 +103,7 @@ struct VertexProperties {
     // type（文字列）の比較をホットパスから外すためのキャッシュ
     mutable TypeCode type_code = TypeCode::Unknown;
 
-    // 時間段階先頭で落とす探索フラグ。項目を足すときは copyAirconTimestepNodeState にも足す。
-    void resetAirconTimestepState() {
-        aircon_flow_unmet_boost = false;
-        aircon_min_process_hold = false;
-        humidity_supply_request = std::numeric_limits<double>::quiet_NaN();
-        required_moisture_kg_s = std::numeric_limits<double>::quiet_NaN();
-        required_latent_w = std::numeric_limits<double>::quiet_NaN();
-        humidity_demand = false;
-        humidity_overcool_hold = false;
-        humidity_capacity_limited = false;
-        humidity_search_low = std::numeric_limits<double>::quiet_NaN();
-        humidity_search_high = std::numeric_limits<double>::quiet_NaN();
-        humidity_search_error_low = humidity_search_error_high = std::numeric_limits<double>::quiet_NaN();
-    }
+    void resetAirconTimestepState() { aircon_step = {}; }
 
     void updateForTimestep(int timestep) {
         resetAirconTimestepState();
@@ -180,26 +168,15 @@ struct VertexProperties {
     }
 };
 
-// 連成試行が動かす空調ノード状態。項目を足すときは resetAirconTimestepState も見る。
+// 連成試行が動かす空調ノード状態。探索は aircon_step の代入。運転状態 6 項は reset しない。
 inline void copyAirconTimestepNodeState(const VertexProperties& from, VertexProperties& to) {
     to.current_mode = from.current_mode;
     to.current_pre_temp = from.current_pre_temp;
     to.required_heat_w = from.required_heat_w;
-    to.required_moisture_kg_s = from.required_moisture_kg_s;
-    to.required_latent_w = from.required_latent_w;
     to.on = from.on;
     to.aircon_control_state = from.aircon_control_state;
-    to.aircon_flow_unmet_boost = from.aircon_flow_unmet_boost;
-    to.aircon_min_process_hold = from.aircon_min_process_hold;
     to.aircon_moisture_removal_kg_s = from.aircon_moisture_removal_kg_s;
-    to.humidity_supply_request = from.humidity_supply_request;
-    to.humidity_demand = from.humidity_demand;
-    to.humidity_overcool_hold = from.humidity_overcool_hold;
-    to.humidity_capacity_limited = from.humidity_capacity_limited;
-    to.humidity_search_low = from.humidity_search_low;
-    to.humidity_search_high = from.humidity_search_high;
-    to.humidity_search_error_low = from.humidity_search_error_low;
-    to.humidity_search_error_high = from.humidity_search_error_high;
+    to.aircon_step = from.aircon_step;
 }
 
 // エッジ（ブランチ）のプロパティ

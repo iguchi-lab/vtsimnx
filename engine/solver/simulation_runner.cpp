@@ -84,8 +84,8 @@ bool acceptedStateConverged(simulation::Context& ctx,
         for (auto ac : boost::make_iterator_range(boost::vertices(graph))) {
             const auto& n = graph[ac];
             if (!aircon::humidity_control::idealRoomLoadHumidityActive(n)) continue;
-            if (n.set_node.empty() || !std::isfinite(n.required_moisture_kg_s)) continue;
-            idealRemovalBySetKey[n.set_node] += std::max(0.0, n.required_moisture_kg_s);
+            if (n.set_node.empty() || !std::isfinite(n.aircon_step.required_moisture_kg_s)) continue;
+            idealRemovalBySetKey[n.set_node] += std::max(0.0, n.aircon_step.required_moisture_kg_s);
         }
         auto idealRemovalAt = [&](Vertex roomV) -> double {
             auto it = idealRemovalBySetKey.find(graph[roomV].key);
@@ -397,6 +397,8 @@ void runSimulation(VentilationNetwork& ventNetwork,
                    simulation::TimestepSolveMetrics* metricsIn) {
     simulation::TimestepSolveMetrics localMetrics;
     auto* metrics = metricsIn ? metricsIn : &localMetrics;
+    metrics->offOutletRetryAccepted = 0;
+    metrics->offOutletRetryRejected = 0;
     simulation::Context ctx{ventNetwork, thermalNetwork, humidityNetwork, contaminantNetwork,
                             airconController, constants, logs, timings, meta, metrics};
     bool ordinaryHeating = false;
@@ -466,11 +468,16 @@ void runSimulation(VentilationNetwork& ventNetwork,
             } catch (...) {
                 unit.current_mode = std::move(scheduledMode);
                 event["accepted"] = false;
+                ++metrics->offOutletRetryRejected;
                 retries.record(std::move(event));
                 throw;
             }
-            unit.current_mode = std::move(scheduledMode);
             event["accepted"] = true;
+            ++metrics->offOutletRetryAccepted;
+            writeDomainLog(logs, "空調", unit.key + (heating
+                ? " 予定は暖房だが、逆モード吹出のためこの時刻はOFFで確定"
+                : " 予定は冷房だが、逆モード吹出のためこの時刻はOFFで確定"));
+            unit.current_mode = std::move(scheduledMode);
             retries.record(std::move(event));
         }
     };
@@ -492,7 +499,7 @@ void runSimulation(VentilationNetwork& ventNetwork,
                 retries.record(std::move(event));
             }
             if (error.code() != simulation::ErrorCode::AirconMaxIterations || outletRetried || i + 1 == bandCount) {
-                metrics->heatingRestartDiagnostics = std::move(retries);
+                metrics->timestepRetryDiagnostics = std::move(retries);
                 throw;
             }
             previousError = error.what();
@@ -505,7 +512,7 @@ void runSimulation(VentilationNetwork& ventNetwork,
             event["accepted"] = true;
             retries.record(std::move(event));
         }
-        metrics->heatingRestartDiagnostics = std::move(retries);
+        metrics->timestepRetryDiagnostics = std::move(retries);
         return;
     }
 }

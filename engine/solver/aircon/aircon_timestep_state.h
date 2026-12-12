@@ -15,9 +15,9 @@
 
 namespace aircon {
 
-// 1 時間ステップのあいだだけ持つ空調探索。ノード属性のホールド類は
-// resetAirconTimestepNodeState / copyAirconTimestepNodeState。
-// ここへ項目を足すときは clearTimestep と captureTrial/restoreTrial も同じメンバにする。
+// 1 時間ステップのあいだだけ持つ空調探索。メンバを足しても clear / capture / restore
+// は構造体代入のまま。humidityAirflowSearch だけは候補の tried を残すので復元後に戻す。
+// ノードの探索は VertexProperties::aircon_step。運転状態は copy が別途写す。
 struct AirconTimestepSearches {
     std::unordered_map<std::string, onoff::OnOffHoldState> onOffHold;
     capacity::CapacityBracketMap capacityLimitBracket;
@@ -37,43 +37,14 @@ struct AirconTimestepSearches {
     std::unordered_map<std::string, operating_point::AirflowSearch> humidityAirflowSearch;
     bool disableHumidityWarmStart = false;
 
-    void clearTimestep() {
-        onOffHold.clear();
-        capacityLimitBracket.clear();
-        capacityFlowBoost.clear();
-        capacityRecoveryAttempted.clear();
-        humidityFloorBlocked.clear();
-        humidityFanTrialDone.clear();
-        humiditySearchRebase.clear();
-        boundaryIterations.clear();
-        humidityAirflowSearch.clear();
-        disableHumidityWarmStart = false;
-    }
+    void clearTimestep() { *this = {}; }
 
-    // 湿度風量候補の棄却で戻す探索。humidityAirflowSearch は tried を残すので含めない。
-    void captureTrial(AirconTimestepSearches& out) const {
-        out.onOffHold = onOffHold;
-        out.capacityLimitBracket = capacityLimitBracket;
-        out.capacityFlowBoost = capacityFlowBoost;
-        out.capacityRecoveryAttempted = capacityRecoveryAttempted;
-        out.humidityFloorBlocked = humidityFloorBlocked;
-        out.humidityFanTrialDone = humidityFanTrialDone;
-        out.humiditySearchRebase = humiditySearchRebase;
-        out.boundaryIterations = boundaryIterations;
-        out.disableHumidityWarmStart = disableHumidityWarmStart;
-        out.humidityAirflowSearch.clear();
-    }
+    void captureTrial(AirconTimestepSearches& out) const { out = *this; }
 
     void restoreTrial(const AirconTimestepSearches& in) {
-        onOffHold = in.onOffHold;
-        capacityLimitBracket = in.capacityLimitBracket;
-        capacityFlowBoost = in.capacityFlowBoost;
-        capacityRecoveryAttempted = in.capacityRecoveryAttempted;
-        humidityFloorBlocked = in.humidityFloorBlocked;
-        humidityFanTrialDone = in.humidityFanTrialDone;
-        humiditySearchRebase = in.humiditySearchRebase;
-        boundaryIterations = in.boundaryIterations;
-        disableHumidityWarmStart = in.disableHumidityWarmStart;
+        auto kept = std::move(humidityAirflowSearch);
+        *this = in;
+        humidityAirflowSearch = std::move(kept);
     }
 };
 

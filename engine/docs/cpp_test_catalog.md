@@ -175,7 +175,7 @@
     - ON/OFF の `min_process` ホールドも 1.2 倍で入り、一度入ったらその時間ステップの終わりまで維持する
     - 未達風量は 19.4°C で `Q_max` に入り、19.7°C では維持、設定到達で `|Qreq|` に戻る
     - 処理熱が上限の 0.5 W 超過では能力探索しない
-    - 時間段階の探索状態: ノード reset は ON/mode を残し、copy は mode を含み、湿度風量候補の trial 復元は humidityAirflowSearch を残す
+    - 時間段階の探索状態: ノード reset は `aircon_step = {}` で ON/mode を残し、copy は `aircon_step` 代入と運転状態 6 項。湿度風量候補の trial 復元は humidityAirflowSearch を残す。clearTimestep は構造体の既定値に戻す
     - 温度優先 DUCT_CENTRAL の逆モード吹出検出: 暖房の冷吹出・冷房の熱吹出だけを機器キーで返し、過熱暖房・停止・湿度優先・能力制限・RAC・`calc_t=false`・NaN・無効枝は空文字
   - 合格基準: 呼び出し回数・値・補正方向が期待どおり
 

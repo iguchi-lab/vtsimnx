@@ -90,7 +90,7 @@ def failure_from_output(output: Dict[str, Any], *, run_id: str) -> Dict[str, Any
     art = output.get("artifact_dir")
     if isinstance(art, str) and art:
         err["artifact_dir"] = art
-    for key in ("pressure_diagnostics", "heating_restart_diagnostics"):
+    for key in ("pressure_diagnostics", "timestep_retry_diagnostics", "heating_restart_diagnostics"):
         diagnostics = output.get(key)
         if isinstance(diagnostics, dict):
             err[key] = diagnostics

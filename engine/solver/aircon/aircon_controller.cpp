@@ -347,7 +347,7 @@ void AirconController::prepareAirflowForSolve(ThermalNetwork& thermalNetwork,
                 // A previous operating point is only a numerical initial guess.
                 // Today's humidity request must establish its own on/hold state;
                 // otherwise a dry hour would keep yesterday's fan trial alive.
-                node.humidity_overcool_hold = false;
+                node.aircon_step.humidity_overcool_hold = false;
                 node.aircon_control_state = node.current_pre_temp > node.current_requested_pre_temp+1e-5
                     ? AirconControlState::CapacityLimited : AirconControlState::SetpointControlled;
                 bool fan = false;
@@ -435,7 +435,7 @@ bool AirconController::controlAllAircons(ThermalNetwork& thermalNetwork,
         const auto minPlan = useRequiredHeat
             ? aircon::onoff::planMinProcess(policy, nodeProps.current_mode,
                                             nodeProps.required_heat_w, minProcessKW,
-                                            nodeProps.aircon_min_process_hold)
+                                            nodeProps.aircon_step.aircon_min_process_hold)
             : aircon::onoff::MinProcessPlan{};
 
         auto result = controlAircon(nodeProps, currentTemp, targetTemp, tolerance, logFile,
@@ -489,7 +489,7 @@ void AirconController::applyHumidistatOnOffOverride(
     // air. Keep that trial active while solving its cooling/fan-only state;
     // turning it off merely because its own airflow removed the demand
     // would alternate between two different moisture networks forever.
-    const bool humidityTrial = nodeProps.on && nodeProps.humidity_overcool_hold;
+    const bool humidityTrial = nodeProps.on && nodeProps.aircon_step.humidity_overcool_hold;
     const bool reheat = aircon::humidity_control::simultaneous(nodeProps);
     const double floor = targetTemp - nodeProps.max_overcooling;
     // A remote return room can be colder than the controlled room.
@@ -510,7 +510,7 @@ void AirconController::applyHumidistatOnOffOverride(
         configuredRestartFloorK);
     result.on = request.on();
     result.stateChanged = result.on != nodeProps.on;
-    nodeProps.humidity_overcool_hold = result.on && !reheat &&
+    nodeProps.aircon_step.humidity_overcool_hold = result.on && !reheat &&
         (request.humidity || request.numericalTrial);
     // The minimum-process diagnostic uses the whole cooling request;
     // it must not drop a latent-only request just because Qs is small.
@@ -519,8 +519,8 @@ void AirconController::applyHumidistatOnOffOverride(
         minProcessKW = spec->getMinProcess("cooling");
     }
     const auto coolingPlan = aircon::onoff::planMinProcessForCoolingDemand(
-        request.coolingW(), minProcessKW, nodeProps.aircon_min_process_hold);
-    nodeProps.aircon_min_process_hold = result.on && coolingPlan.hold;
+        request.coolingW(), minProcessKW, nodeProps.aircon_step.aircon_min_process_hold);
+    nodeProps.aircon_step.aircon_min_process_hold = result.on && coolingPlan.hold;
     result.logMessage = nodeProps.key + (result.on ? " humidistat: ON" : " humidistat: OFF") +
         (request.blocked ? " (overcooling floor requires heating)" : "");
 }
@@ -533,11 +533,11 @@ void AirconController::finalizeOrdinaryMinProcess(
     bool decidedOn,
     bool humidityControlEnabled) const {
     if (!decidedOn) {
-        nodeProps.aircon_min_process_hold = false;
+        nodeProps.aircon_step.aircon_min_process_hold = false;
         return;
     }
     if (useRequiredHeat) {
-        nodeProps.aircon_min_process_hold = plan.hold;
+        nodeProps.aircon_step.aircon_min_process_hold = plan.hold;
     }
     // DUCT の風量は生の設定維持負荷を参照する。最低能力は風量則側で下限として適用。
     // ideal_room_load は理想 Qreq を報告するため上書きしない。
@@ -579,7 +579,7 @@ void AirconController::applyOnOffControlResult(
     if (!nodeProps.on) {
         nodeProps.aircon_control_state = AirconControlState::Off;
         timestep_.capacityLimitBracket.erase(airconKey);
-        nodeProps.humidity_search_low = nodeProps.humidity_search_high =
+        nodeProps.aircon_step.humidity_search_low = nodeProps.aircon_step.humidity_search_high =
             std::numeric_limits<double>::quiet_NaN();
         // OFF 中は実効設定を要求値へ戻す（次に ON したときの起点を明確化）
         nodeProps.current_pre_temp = nodeProps.current_requested_pre_temp;
@@ -592,7 +592,7 @@ void AirconController::applyOnOffControlResult(
     } else if (nodeProps.aircon_control_state != AirconControlState::CapacityLimited) {
         nodeProps.aircon_control_state = AirconControlState::SetpointControlled;
         // 能力制限中でなければ実効設定=要求設定
-        if (!nodeProps.humidity_overcool_hold)
+        if (!nodeProps.aircon_step.humidity_overcool_hold)
             nodeProps.current_pre_temp = nodeProps.current_requested_pre_temp;
     }
 
@@ -751,7 +751,7 @@ bool AirconController::checkAndAdjustCapacity(ThermalNetwork& thermalNetwork,
     // Capacity roots also couple to one another through room temperatures.
     // Advance one root at a time, keeping all other temperature controls fixed.
     const bool coordinateHumidityCapacity = std::any_of(candidates.begin(), candidates.end(),
-        [&](const Candidate& candidate) { return thermalNetwork.getNode(candidate.key).humidity_overcool_hold; });
+        [&](const Candidate& candidate) { return thermalNetwork.getNode(candidate.key).aircon_step.humidity_overcool_hold; });
     std::string capacitySearchKey;
     for (const auto& candidate : candidates) {
         if (coordinateHumidityCapacity && timestep_.capacityLimitBracket.count(candidate.key)) {
@@ -767,9 +767,9 @@ bool AirconController::checkAndAdjustCapacity(ThermalNetwork& thermalNetwork,
         const auto& loads = candidate.loads;
         {
             AirconRecomputeReason unitReasons = AirconRecomputeReason::None;
-            const bool searchHumidity = aircon::humidity_control::enabled(nodeProps) && nodeProps.humidity_overcool_hold &&
+            const bool searchHumidity = aircon::humidity_control::enabled(nodeProps) && nodeProps.aircon_step.humidity_overcool_hold &&
                 nodeProps.aircon_control_state != AirconControlState::CapacityLimited &&
-                context.airFlowRate > 1e-8 && std::isfinite(nodeProps.humidity_supply_request);
+                context.airFlowRate > 1e-8 && std::isfinite(nodeProps.aircon_step.humidity_supply_request);
             if (!capacitySearchKey.empty() && (searchHumidity || airconKey != capacitySearchKey)) {
                 // Revisit the deferred controller even if the other capacity
                 // bracket closes without changing its setpoint in this pass.
@@ -779,11 +779,11 @@ bool AirconController::checkAndAdjustCapacity(ThermalNetwork& thermalNetwork,
             if (searchHumidity) {
                 const double requested = nodeProps.current_requested_pre_temp;
                 const double floor = requested - nodeProps.max_overcooling;
-                if (!std::isfinite(nodeProps.humidity_search_low)) {
-                    nodeProps.humidity_search_error_low = nodeProps.humidity_search_error_high =
+                if (!std::isfinite(nodeProps.aircon_step.humidity_search_low)) {
+                    nodeProps.aircon_step.humidity_search_error_low = nodeProps.aircon_step.humidity_search_error_high =
                         std::numeric_limits<double>::quiet_NaN();
-                    nodeProps.humidity_search_low = floor;
-                    nodeProps.humidity_search_high = requested;
+                    nodeProps.aircon_step.humidity_search_low = floor;
+                    nodeProps.aircon_step.humidity_search_high = requested;
                 }
                 const double old = nodeProps.current_pre_temp;
                 const double fanOnlyError = context.validData.airconTemp - context.validData.indoorTemp;
@@ -791,12 +791,12 @@ bool AirconController::checkAndAdjustCapacity(ThermalNetwork& thermalNetwork,
                     (std::abs(fanOnlyError) <= 1e-4 ||
                      (old >= requested - 1e-4 && fanOnlyError < 0.0))) {
                     timestep_.humidityFanTrialDone.insert(airconKey);
-                    nodeProps.humidity_search_error_low = nodeProps.humidity_search_error_high =
+                    nodeProps.aircon_step.humidity_search_error_low = nodeProps.aircon_step.humidity_search_error_high =
                         std::numeric_limits<double>::quiet_NaN();
-                    nodeProps.humidity_search_low = floor;
-                    nodeProps.humidity_search_high = old;
+                    nodeProps.aircon_step.humidity_search_low = floor;
+                    nodeProps.aircon_step.humidity_search_high = old;
                 }
-                const double desiredCoil = timestep_.humidityFanTrialDone.count(airconKey) && nodeProps.humidity_demand
+                const double desiredCoil = timestep_.humidityFanTrialDone.count(airconKey) && nodeProps.aircon_step.humidity_demand
                     ? aircon::latent::humidityRequestedOutletTemperature(
                         context.validData, nodeProps, context.airFlowRate, moistEnthalpyEnabled_)
                     : context.validData.indoorTemp;
@@ -807,33 +807,33 @@ bool AirconController::checkAndAdjustCapacity(ThermalNetwork& thermalNetwork,
                 if (timestep_.humiditySearchRebase.erase(airconKey)) {
                     // Another capacity root moved the response. Its old RH
                     // bracket is no longer a bracket for the current network.
-                    const double span = nodeProps.humidity_search_high-nodeProps.humidity_search_low;
+                    const double span = nodeProps.aircon_step.humidity_search_high-nodeProps.aircon_step.humidity_search_low;
                     const double slope = span > 1e-8
-                        ? (nodeProps.humidity_search_error_high-nodeProps.humidity_search_error_low)/span
+                        ? (nodeProps.aircon_step.humidity_search_error_high-nodeProps.aircon_step.humidity_search_error_low)/span
                         : std::numeric_limits<double>::quiet_NaN();
                     const double width = std::max(1e-3, 2.0*std::abs(error) /
                         (std::isfinite(slope) && slope > 0.0 ? slope : 1.0));
-                    nodeProps.humidity_search_low = error > 0.0 ? std::max(floor, old-width) : old;
-                    nodeProps.humidity_search_high = error > 0.0 ? old : std::min(requested, old+width);
-                    nodeProps.humidity_search_error_low = nodeProps.humidity_search_error_high =
+                    nodeProps.aircon_step.humidity_search_low = error > 0.0 ? std::max(floor, old-width) : old;
+                    nodeProps.aircon_step.humidity_search_high = error > 0.0 ? old : std::min(requested, old+width);
+                    nodeProps.aircon_step.humidity_search_error_low = nodeProps.aircon_step.humidity_search_error_high =
                         std::numeric_limits<double>::quiet_NaN();
                 }
                 double next = old;
                 if (std::abs(error) > 1e-4) {
                     if (error > 0.0) {
-                        nodeProps.humidity_search_high = old;
-                        nodeProps.humidity_search_error_high = error;
-                        next = (old + nodeProps.humidity_search_low) / 2.0;
+                        nodeProps.aircon_step.humidity_search_high = old;
+                        nodeProps.aircon_step.humidity_search_error_high = error;
+                        next = (old + nodeProps.aircon_step.humidity_search_low) / 2.0;
                     } else {
-                        nodeProps.humidity_search_low = old;
-                        nodeProps.humidity_search_error_low = error;
-                        next = (old + nodeProps.humidity_search_high) / 2.0;
+                        nodeProps.aircon_step.humidity_search_low = old;
+                        nodeProps.aircon_step.humidity_search_error_low = error;
+                        next = (old + nodeProps.aircon_step.humidity_search_high) / 2.0;
                     }
-                    if (nodeProps.humidity_search_error_low < 0.0 && nodeProps.humidity_search_error_high > 0.0) {
-                        const double fraction = std::clamp(-nodeProps.humidity_search_error_low /
-                            (nodeProps.humidity_search_error_high-nodeProps.humidity_search_error_low), 0.1, 0.9);
-                        next = nodeProps.humidity_search_low + fraction *
-                            (nodeProps.humidity_search_high-nodeProps.humidity_search_low);
+                    if (nodeProps.aircon_step.humidity_search_error_low < 0.0 && nodeProps.aircon_step.humidity_search_error_high > 0.0) {
+                        const double fraction = std::clamp(-nodeProps.aircon_step.humidity_search_error_low /
+                            (nodeProps.aircon_step.humidity_search_error_high-nodeProps.aircon_step.humidity_search_error_low), 0.1, 0.9);
+                        next = nodeProps.aircon_step.humidity_search_low + fraction *
+                            (nodeProps.aircon_step.humidity_search_high-nodeProps.aircon_step.humidity_search_low);
                     }
                     if (error > 0.0 && old-floor < 1e-4) next = floor;
                 }
@@ -842,23 +842,23 @@ bool AirconController::checkAndAdjustCapacity(ThermalNetwork& thermalNetwork,
                 if (std::abs(next-old) <= 1e-5 && std::abs(error) > 1e-3 &&
                     ((error > 0.0 && old > floor+1e-4) ||
                      (error < 0.0 && old < requested-1e-4))) {
-                    nodeProps.humidity_search_error_low = nodeProps.humidity_search_error_high =
+                    nodeProps.aircon_step.humidity_search_error_low = nodeProps.aircon_step.humidity_search_error_high =
                         std::numeric_limits<double>::quiet_NaN();
                     const double width = std::max(1e-3, 2.0*std::abs(error));
-                    nodeProps.humidity_search_low = error > 0.0 ? std::max(floor, old-width) : old;
-                    nodeProps.humidity_search_high = error > 0.0 ? old : std::min(requested, old+width);
-                    next = 0.5*(nodeProps.humidity_search_low+nodeProps.humidity_search_high);
+                    nodeProps.aircon_step.humidity_search_low = error > 0.0 ? std::max(floor, old-width) : old;
+                    nodeProps.aircon_step.humidity_search_high = error > 0.0 ? old : std::min(requested, old+width);
+                    next = 0.5*(nodeProps.aircon_step.humidity_search_low+nodeProps.aircon_step.humidity_search_high);
                 }
-                if (!timestep_.humidityFanTrialDone.count(airconKey) && nodeProps.humidity_demand &&
+                if (!timestep_.humidityFanTrialDone.count(airconKey) && nodeProps.aircon_step.humidity_demand &&
                     std::abs(next-old) <= 1e-5 && std::abs(fanOnlyError) <= 1e-3) {
                     // A settled fan-only root is an intermediate phase when
                     // humidity is still demanded. The room-step stopping band
                     // can be reached before the stricter fan-error trigger
                     // above; never accept that intermediate phase as final.
                     timestep_.humidityFanTrialDone.insert(airconKey);
-                    nodeProps.humidity_search_low = floor;
-                    nodeProps.humidity_search_high = std::clamp(old, floor, requested);
-                    nodeProps.humidity_search_error_low = nodeProps.humidity_search_error_high =
+                    nodeProps.aircon_step.humidity_search_low = floor;
+                    nodeProps.aircon_step.humidity_search_high = std::clamp(old, floor, requested);
+                    nodeProps.aircon_step.humidity_search_error_low = nodeProps.aircon_step.humidity_search_error_high =
                         std::numeric_limits<double>::quiet_NaN();
                     adjustmentMade = true;
                     continue;
@@ -867,8 +867,8 @@ bool AirconController::checkAndAdjustCapacity(ThermalNetwork& thermalNetwork,
                     std::ostringstream searchLog;
                     searchLog << airconKey << " humidity search: room=" << old << "->" << next
                         << ", coil_error=" << error << ", target_coil=" << desiredCoil
-                        << ", supply_request=" << nodeProps.humidity_supply_request
-                        << ", bracket=[" << nodeProps.humidity_search_low << "," << nodeProps.humidity_search_high << "]";
+                        << ", supply_request=" << nodeProps.aircon_step.humidity_supply_request
+                        << ", bracket=[" << nodeProps.aircon_step.humidity_search_low << "," << nodeProps.aircon_step.humidity_search_high << "]";
                     writeDomainLog(logs, "空調", searchLog.str());
                 }
                 if (std::abs(next - old) > 1e-5) {
@@ -941,7 +941,7 @@ bool AirconController::checkAndAdjustCapacity(ThermalNetwork& thermalNetwork,
             // Re-bracket a settled humidistat near its current capacity root.
             // Other rooms may change the load; retain this unit's constrained
             // humidity boundary while recovering either excess or spare capacity.
-            if (maxHeatCapacity && nodeProps.humidity_overcool_hold &&
+            if (maxHeatCapacity && nodeProps.aircon_step.humidity_overcool_hold &&
                 nodeProps.aircon_control_state == AirconControlState::CapacityLimited &&
                 !timestep_.capacityLimitBracket.count(airconKey) && context.airFlowRate > 1e-8) {
                 const double old = nodeProps.current_pre_temp;
@@ -951,7 +951,7 @@ bool AirconController::checkAndAdjustCapacity(ThermalNetwork& thermalNetwork,
                     timestep_.capacityLimitBracket[airconKey] = {old, std::min(50.0, old + width), false};
                 }
             }
-            if (nodeProps.humidity_overcool_hold && timestep_.capacityLimitBracket.count(airconKey))
+            if (nodeProps.aircon_step.humidity_overcool_hold && timestep_.capacityLimitBracket.count(airconKey))
                 timestep_.capacityLimitBracket.at(airconKey).interpolate = true;
             bool unitAdjusted = false;
             if (maxHeatCapacity && aircon::capacity::capacityExceedsLimit(current, *maxHeatCapacity)) {
@@ -1027,7 +1027,7 @@ bool AirconController::checkAndAdjustCapacity(ThermalNetwork& thermalNetwork,
                     nodeProps.current_requested_pre_temp) <= 1e-5;
                 if ((nodeProps.aircon_control_state != AirconControlState::CapacityLimited || atRequested) &&
                     !timestep_.capacityLimitBracket.count(airconKey)) {
-                    if (!nodeProps.humidity_overcool_hold)
+                    if (!nodeProps.aircon_step.humidity_overcool_hold)
                         nodeProps.current_pre_temp = nodeProps.current_requested_pre_temp;
                     nodeProps.aircon_control_state = AirconControlState::SetpointControlled;
                 } else if (maxHeatCapacity && aircon::capacity::capacityWellBelowLimit(current, *maxHeatCapacity) &&
@@ -1043,7 +1043,7 @@ bool AirconController::checkAndAdjustCapacity(ThermalNetwork& thermalNetwork,
             }
             if (coordinateHumidityCapacity && timestep_.capacityLimitBracket.count(airconKey) && capacitySearchKey.empty())
                 capacitySearchKey = airconKey;
-            if (!unitAdjusted && maxHeatCapacity && nodeProps.humidity_overcool_hold &&
+            if (!unitAdjusted && maxHeatCapacity && nodeProps.aircon_step.humidity_overcool_hold &&
                 nodeProps.aircon_control_state == AirconControlState::CapacityLimited &&
                 !timestep_.capacityLimitBracket.count(airconKey) && context.airFlowRate > 1e-8 &&
                 aircon::capacity::capacityWellBelowLimit(current, *maxHeatCapacity) &&
@@ -1079,7 +1079,7 @@ bool AirconController::checkAndAdjustCapacity(ThermalNetwork& thermalNetwork,
             const auto found = pendingHumidityCapacityRecovery.find(candidate.key);
             if (found == pendingHumidityCapacityRecovery.end()) continue;
             auto& node = thermalNetwork.getNode(candidate.key);
-            const double desiredCoil = node.humidity_demand
+            const double desiredCoil = node.aircon_step.humidity_demand
                 ? aircon::latent::humidityRequestedOutletTemperature(
                     candidate.context.validData, node, candidate.context.airFlowRate, moistEnthalpyEnabled_)
                 : candidate.context.validData.indoorTemp;
@@ -1088,7 +1088,7 @@ bool AirconController::checkAndAdjustCapacity(ThermalNetwork& thermalNetwork,
                 // Demand has fallen below capacity. Return to the humidistat
                 // instead of forcing full output without a humidity need.
                 node.aircon_control_state = AirconControlState::SetpointControlled;
-                node.humidity_search_low = node.humidity_search_high = std::numeric_limits<double>::quiet_NaN();
+                node.aircon_step.humidity_search_low = node.aircon_step.humidity_search_high = std::numeric_limits<double>::quiet_NaN();
                 adjustmentMade = true;
                 if (outProposals) {
                     auto proposal = makeAirconStateProposalBase(candidate.key, node);
@@ -1184,8 +1184,8 @@ bool AirconController::checkAndAdjustDuctCentralAirflow(ThermalNetwork& thermalN
         }
         const auto heatBasis = aircon::airflow::selectFlowHeatBasis(
             nodeProps, context.operationMode, measuredHeatW, controlledRoomTemp,
-            nodeProps.aircon_flow_unmet_boost);
-        nodeProps.aircon_flow_unmet_boost = heatBasis.unmetBoost;
+            nodeProps.aircon_step.aircon_flow_unmet_boost);
+        nodeProps.aircon_step.aircon_flow_unmet_boost = heatBasis.unmetBoost;
         double heatForFlowW = heatBasis.heatW;
         if (timestep_.capacityFlowBoost.count(airconKey)) {
             std::string source;
@@ -1358,8 +1358,8 @@ std::vector<double> AirconController::collectAirconDataValues(ThermalNetwork& th
                             values[i] = std::abs(q);
                         }
                     } else {
-                        values[i] = std::isfinite(nodeProps.required_latent_w)
-                            ? std::max(0.0, nodeProps.required_latent_w) : 0.0;
+                        values[i] = std::isfinite(nodeProps.aircon_step.required_latent_w)
+                            ? std::max(0.0, nodeProps.aircon_step.required_latent_w) : 0.0;
                     }
                     continue;
                 }

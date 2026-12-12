@@ -209,7 +209,7 @@ bool updateDuctCentralFanAffinity(VentilationNetwork& ventNetwork,
         ensureFanRatedCurve(edge);
         if (search && fans.size() == 1 && vDsgn && edge.q_max_rated > 0.0) {
             const double speed = edge.q_max / edge.q_max_rated;
-            const auto next = search->proposeSpeed(speed, lambda, nodeProps.aircon_min_process_hold);
+            const auto next = search->proposeSpeed(speed, lambda, nodeProps.aircon_step.aircon_min_process_hold);
             if (next) {
                 if (*next == speed) return false;
                 applyFanAffinity(edge, *next);

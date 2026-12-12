@@ -182,8 +182,8 @@ LatentProcessResult estimateLatentProcess(const AirconValidationData& validData,
 
     if (aircon::humidity_control::simultaneous(nodeProps)) {
         const bool reheat = aircon::humidity_control::simultaneous(nodeProps);
-        const double request = std::isfinite(nodeProps.humidity_supply_request)
-            ? nodeProps.humidity_supply_request : xIn;
+        const double request = std::isfinite(nodeProps.aircon_step.humidity_supply_request)
+            ? nodeProps.aircon_step.humidity_supply_request : xIn;
         const double wetCoilFloor = saturationHumidityUpperBound(nodeProps.min_coil_temperature);
         result.regime = reheat ? "room_humidistat_reheat" : "room_humidistat_overcool";
         // Simultaneous temperature/RH control uses an ideal cooling coil and
@@ -356,14 +356,14 @@ double humidityRequestedOutletTemperature(const AirconValidationData& data,
     const std::string method = readLatentMethod(node);
     if (method == "ideal_coil" || method == "none" || method == "rh100")
         return std::min(data.indoorTemp, std::max(node.min_coil_temperature,
-            aircon::humidity_control::dewPoint(node.humidity_supply_request)));
+            aircon::humidity_control::dewPoint(node.aircon_step.humidity_supply_request)));
     double lo = minimumCoolingOutletTemperature(data, node, flow, moist);
     double hi = std::max(lo, data.indoorTemp);
-    if (coolingAtTemperature(data, node, flow, moist, lo).supplyX > node.humidity_supply_request)
+    if (coolingAtTemperature(data, node, flow, moist, lo).supplyX > node.aircon_step.humidity_supply_request)
         return std::min(data.indoorTemp, lo); // infeasible: leave the room shortfall visible
     for (int i = 0; i < 35; ++i) {
         const double mid = (lo+hi)/2.0;
-        if (coolingAtTemperature(data, node, flow, moist, mid).supplyX > node.humidity_supply_request) hi = mid;
+        if (coolingAtTemperature(data, node, flow, moist, mid).supplyX > node.aircon_step.humidity_supply_request) hi = mid;
         else lo = mid;
     }
     return std::min(data.indoorTemp, lo);
@@ -389,8 +389,8 @@ bool applySupplyHumidityToAirconNode(ThermalNetwork& thermalNetwork,
                                      double humidityAbsTol,
                                      double relaxation) {
     auto& node = thermalNetwork.getNode(airconKey);
-    const bool limitChanged = node.humidity_capacity_limited != loads.humidityCapacityLimited;
-    node.humidity_capacity_limited = loads.humidityCapacityLimited;
+    const bool limitChanged = node.aircon_step.humidity_capacity_limited != loads.humidityCapacityLimited;
+    node.aircon_step.humidity_capacity_limited = loads.humidityCapacityLimited;
     const double newRemoval = std::max(0.0, loads.condensationRateKgPerS);
     const bool wasPassthrough = airconHumidityPassthrough(node);
     // A dry coil is an exact algebraic mixing problem. Release the old wet
@@ -428,8 +428,8 @@ bool applyPassthroughHumidityToAirconNode(ThermalNetwork& thermalNetwork,
                                           double humidityAbsTol) {
     auto& node = thermalNetwork.getNode(airconKey);
     (void)humidityAbsTol;
-    const bool changed = !airconHumidityPassthrough(node) || node.humidity_capacity_limited;
-    node.humidity_capacity_limited = false;
+    const bool changed = !airconHumidityPassthrough(node) || node.aircon_step.humidity_capacity_limited;
+    node.aircon_step.humidity_capacity_limited = false;
     node.aircon_moisture_removal_kg_s = 0.0;
     return changed;
 }

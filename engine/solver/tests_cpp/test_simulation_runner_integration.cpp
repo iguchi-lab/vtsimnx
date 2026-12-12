@@ -145,7 +145,7 @@ void testHeatingRestartRetry(SimulationConstants constants) {
     run();
     expectTrue(triedHeatingBands == std::vector<std::optional<double>>{0.1, 0.2, 0.3, 0.4, 0.5},
                "ordinary heating retries in 0.1 K increments up to 0.5 K");
-    const auto& retry = metrics.heatingRestartDiagnostics;
+    const auto& retry = metrics.timestepRetryDiagnostics;
     expectTrue(metrics.solveTimesteps == 1 && retry.count == 4 &&
                retry.events.at(0).at("accepted") == false &&
                retry.last.at("accepted") == true,
@@ -155,7 +155,7 @@ void testHeatingRestartRetry(SimulationConstants constants) {
     rejectedHeatingAttempts = 0;
     run();
     expectTrue(triedHeatingBands == std::vector<std::optional<double>>{0.1} &&
-               metrics.heatingRestartDiagnostics.count == 0, "the next step starts at 0.1 K");
+               metrics.timestepRetryDiagnostics.count == 0, "the next step starts at 0.1 K");
 
     constants.airconRestartBandExplicit = true;
     triedHeatingBands.clear();
@@ -171,8 +171,8 @@ void testHeatingRestartRetry(SimulationConstants constants) {
     } catch (const simulation::Error& e) {
         threw = e.code() == simulation::ErrorCode::AirconMaxIterations;
     }
-    expectTrue(threw && metrics.heatingRestartDiagnostics.count == 4 &&
-               metrics.heatingRestartDiagnostics.last.at("accepted") == false,
+    expectTrue(threw && metrics.timestepRetryDiagnostics.count == 4 &&
+               metrics.timestepRetryDiagnostics.last.at("accepted") == false,
                "a failed retry terminates at the 0.5 K limit");
 
     // Exercise the independent OFF retry even with the caller's explicit band.
@@ -196,8 +196,9 @@ void testHeatingRestartRetry(SimulationConstants constants) {
     coldOutletModes.clear();
     run();
     expectTrue(coldOutletModes == std::vector<std::string>{"HEATING", "OFF"} &&
-               metrics.heatingRestartDiagnostics.last.at("kind") == "cold_outlet_off_retry" &&
-               metrics.heatingRestartDiagnostics.last.at("accepted") == true &&
+               metrics.timestepRetryDiagnostics.last.at("kind") == "cold_outlet_off_retry" &&
+               metrics.timestepRetryDiagnostics.last.at("accepted") == true &&
+               metrics.offOutletRetryAccepted == 1 && metrics.offOutletRetryRejected == 0 &&
                thermal.getNode("AC").current_mode == "HEATING" && !thermal.getNode("AC").on,
                "the accepted OFF retry is limited to the current timestep");
 
@@ -211,7 +212,8 @@ void testHeatingRestartRetry(SimulationConstants constants) {
     }
     failColdOutletRetry = false;
     expectTrue(threw && coldOutletModes == std::vector<std::string>{"HEATING", "OFF"} &&
-               metrics.heatingRestartDiagnostics.last.at("accepted") == false &&
+               metrics.timestepRetryDiagnostics.last.at("accepted") == false &&
+               metrics.offOutletRetryAccepted == 0 && metrics.offOutletRetryRejected == 1 &&
                thermal.getNode("AC").current_mode == "HEATING",
                "a failed OFF retry restores the schedule and stops without looping");
 
@@ -219,8 +221,9 @@ void testHeatingRestartRetry(SimulationConstants constants) {
     coldOutletModes.clear();
     run();
     expectTrue(coldOutletModes == std::vector<std::string>{"COOLING", "OFF"} &&
-               metrics.heatingRestartDiagnostics.last.at("kind") == "hot_outlet_off_retry" &&
-               metrics.heatingRestartDiagnostics.last.at("accepted") == true &&
+               metrics.timestepRetryDiagnostics.last.at("kind") == "hot_outlet_off_retry" &&
+               metrics.timestepRetryDiagnostics.last.at("accepted") == true &&
+               metrics.offOutletRetryAccepted == 1 &&
                ductUnit.current_mode == "COOLING" && !ductUnit.on,
                "an opposite high-temperature outlet in cooling gets the same bounded OFF retry");
 }

@@ -77,7 +77,7 @@ aircon::operating_point::CoolingRequest AirconController::coolingRequest(
         const FlowRateMap* flows, double restartBandFloorK) const {
     aircon::operating_point::CoolingRequest request;
     request.temperature = temperatureDemand;
-    request.humidity = node.humidity_demand;
+    request.humidity = node.aircon_step.humidity_demand;
     request.numericalTrial = numericalTrial;
     request.mayCool = mayCool;
     request.blocked = blocked;
@@ -93,9 +93,9 @@ aircon::operating_point::CoolingRequest AirconController::coolingRequest(
             moistEnthalpyEnabled_);
         request.sensibleW = loads.sensibleHeatCapacity;
         request.latentW = loads.latentHeatCapacity;
-        if (request.humidity && std::isfinite(node.humidity_supply_request)) {
+        if (request.humidity && std::isfinite(node.aircon_step.humidity_supply_request)) {
             const double water = archenv::DENSITY_DRY_AIR*std::abs(context.airFlowRate)*std::max(0.0,
-                context.validData.indoorX-node.humidity_supply_request);
+                context.validData.indoorX-node.aircon_step.humidity_supply_request);
             request.latentW = std::max(request.latentW,
                 water*archenv::vapor_latent_heat(context.validData.airconTemp));
         }
@@ -162,7 +162,7 @@ bool AirconController::advanceHumidityAirflowSearch(ThermalNetwork& thermal,
         }
         const bool solvedAlternative = search.initialized;
         if (!search.initialized) {
-            if (!node.on && !node.humidity_demand) { search.complete = true; continue; }
+            if (!node.on && !node.aircon_step.humidity_demand) { search.complete = true; continue; }
             if (!node.on && !aircon::humidity_control::simultaneous(node) &&
                 room.current_t < node.current_requested_pre_temp-node.max_overcooling-1e-4) {
                 // An already cold, stopped room cannot start cooling to reach
@@ -193,7 +193,7 @@ bool AirconController::advanceHumidityAirflowSearch(ThermalNetwork& thermal,
             search.bestRatio = search.ratio;
             search.bestOn = node.on;
             search.bestSetpoint = node.current_pre_temp;
-            search.bestHumidityHold = node.humidity_overcool_hold;
+            search.bestHumidityHold = node.aircon_step.humidity_overcool_hold;
             search.bestCapacityLimited = node.aircon_control_state == AirconControlState::CapacityLimited;
             search.bestFanTrialDone = timestep_.humidityFanTrialDone.count(key) != 0;
         }
@@ -246,7 +246,7 @@ bool AirconController::advanceHumidityAirflowSearch(ThermalNetwork& thermal,
             << ", temperature_excess=" << score.temperatureExcess
             << ", effective_T=" << node.current_pre_temp
             << ", state=" << airconControlStateName(node.aircon_control_state)
-            << ", hold=" << node.humidity_overcool_hold << ", demand=" << node.humidity_demand
+            << ", hold=" << node.aircon_step.humidity_overcool_hold << ", demand=" << node.aircon_step.humidity_demand
             << ", fan_trial=" << timestep_.humidityFanTrialDone.count(key)
             << ", next_T=" << nextSetpoint << ", next_hold=" << nextHumidityHold
             << ", restore=" << search.restoring;
@@ -266,10 +266,10 @@ bool AirconController::advanceHumidityAirflowSearch(ThermalNetwork& thermal,
         if (nextOn && nextCapacityLimited)
             node.aircon_control_state = AirconControlState::CapacityLimited;
         node.current_pre_temp = nextSetpoint;
-        node.humidity_overcool_hold = nextOn && nextHumidityHold;
-        node.humidity_capacity_limited = false;
-        node.aircon_min_process_hold = false;
-        node.humidity_search_low = node.humidity_search_high = std::numeric_limits<double>::quiet_NaN();
+        node.aircon_step.humidity_overcool_hold = nextOn && nextHumidityHold;
+        node.aircon_step.humidity_capacity_limited = false;
+        node.aircon_step.aircon_min_process_hold = false;
+        node.aircon_step.humidity_search_low = node.aircon_step.humidity_search_high = std::numeric_limits<double>::quiet_NaN();
         if (!nextOn) timestep_.humidityFloorBlocked.insert(key);
         bool fan = false;
         const double target = nextOn ? next*design : node.vol_zero;

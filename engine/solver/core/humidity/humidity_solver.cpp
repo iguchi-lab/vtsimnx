@@ -25,8 +25,8 @@ void clearIdealRoomLoadLatent(Graph& graph) {
         auto& n = graph[v];
         if (n.getTypeCode() != VertexProperties::TypeCode::Aircon) continue;
         if (!aircon::humidity_control::idealRoomLoad(n)) continue;
-        n.required_moisture_kg_s = 0.0;
-        n.required_latent_w = 0.0;
+        n.aircon_step.required_moisture_kg_s = 0.0;
+        n.aircon_step.required_latent_w = 0.0;
     }
 }
 
@@ -70,8 +70,8 @@ void assignIdealRoomLoadLatent(Graph& graph, const HumidityNetworkTerms& terms,
         if (i >= bal.residual.size()) continue;
         // residual = S_ac [kg/s] into air; removal is positive when S_ac < 0.
         const double removal = std::max(0.0, -bal.residual[i]);
-        node.required_moisture_kg_s = removal;
-        node.required_latent_w = removal * PhysicalConstants::LATENT_HEAT_VAPORIZATION;
+        node.aircon_step.required_moisture_kg_s = removal;
+        node.aircon_step.required_latent_w = removal * PhysicalConstants::LATENT_HEAT_VAPORIZATION;
         bal.residual[i] = 0.0;
     }
     bal.maxAbsResidual = 0.0;
@@ -106,8 +106,8 @@ void updateHumidistatRequests(Graph& graph, const HumidityNetworkTerms& terms,
         const double targetT = aircon::humidity_control::simultaneous(node)
             ? node.current_requested_pre_temp : graph[room].current_t;
         const double targetX = archenv::absolute_humidity(targetT, node.current_pre_rh);
-        node.humidity_demand = graph[room].current_x > targetX + 1e-8;
-        node.humidity_supply_request = targetX;
+        node.aircon_step.humidity_demand = graph[room].current_x > targetX + 1e-8;
+        node.aircon_step.humidity_supply_request = targetX;
         if (!(terms.outSum[ac] > 1e-9)) continue; // restart fan before probing
         units.push_back(ac); rooms.push_back(room); inlets.push_back(byKey.at(node.in_node));
         targets.push_back(targetX);
@@ -175,8 +175,8 @@ void updateHumidistatRequests(Graph& graph, const HumidityNetworkTerms& terms,
             const double lowerX = std::min(inletX,
                 aircon::latent::saturationHumidityUpperBound(node.min_coil_temperature));
             const bool bound = node.aircon_control_state == AirconControlState::CapacityLimited ||
-                node.humidity_capacity_limited ||
-                (node.control_mode == "humidity_priority" && node.humidity_overcool_hold &&
+                node.aircon_step.humidity_capacity_limited ||
+                (node.control_mode == "humidity_priority" && node.aircon_step.humidity_overcool_hold &&
                  node.current_pre_temp <= node.current_requested_pre_temp-node.max_overcooling+1e-4) ||
                 (node.on && temperatureHeld && request[i] > upperX+1e-8) ||
                 (node.on && simultaneous && request[i] < lowerX-1e-8);
@@ -208,8 +208,8 @@ void updateHumidistatRequests(Graph& graph, const HumidityNetworkTerms& terms,
     for (Eigen::Index i = 0; i < n; ++i) {
         if (gains.row(i).norm() <= 1e-10) continue; // disconnected target remains visibly unmet
         auto& node = graph[units[i]];
-        node.humidity_supply_request = std::max(0.0, request[i]);
-        node.humidity_demand = request[i] < intake[i] - 1e-8;
+        node.aircon_step.humidity_supply_request = std::max(0.0, request[i]);
+        node.aircon_step.humidity_demand = request[i] < intake[i] - 1e-8;
     }
 }
 } // namespace
