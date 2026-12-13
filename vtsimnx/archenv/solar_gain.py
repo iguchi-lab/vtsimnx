@@ -6,7 +6,7 @@ import pandas as pd
 
 from . import columns as C
 from .solar_position import sun_loc, astro_sun_loc
-from .solar_separation import sep_direct_diffuse
+from .solar_separation import SEPARATION_MODELS, sep_direct_diffuse
 from .solar_shade import _normalize_shade_polygons, _shade_ratio_on_window, _to_window_local_2d
 
 
@@ -200,10 +200,16 @@ def _solar_base(
     time_alignment: str,
     timestamp_ref: str,
     min_sun_alt_deg: float,
+    separation_model: str = "erbs",
+    dew_point: pd.Series | None = None,
 ) -> pd.DataFrame:
     """
     太陽位置（sin/cos/角度）と、Ib/Id（法線面直達・水平面拡散）だけを作る最小ユーティリティ。
     """
+    if str(separation_model).strip().lower() not in SEPARATION_MODELS:
+        raise ValueError(
+            f"separation_model は {SEPARATION_MODELS} のいずれかです。got {separation_model!r}"
+        )
     _validate_solar_base_args(
         time_alignment=time_alignment,
         timestamp_ref=timestamp_ref,
@@ -232,7 +238,13 @@ def _solar_base(
         )
         return pd.concat([df_min, df_sun], axis=1)
 
-    df_min = _build_df_min_from_ghi_only(ig=ig, df_sun=df_sun, min_sun_alt_deg=float(min_sun_alt_deg))
+    df_min = _build_df_min_from_ghi_only(
+        ig=ig,
+        df_sun=df_sun,
+        min_sun_alt_deg=float(min_sun_alt_deg),
+        separation_model=separation_model,
+        dew_point=dew_point,
+    )
     return pd.concat([df_min, df_sun], axis=1)
 
 
@@ -338,8 +350,21 @@ def _build_df_min_from_ghi_dni(
     return df_min
 
 
-def _build_df_min_from_ghi_only(*, ig: pd.Series, df_sun: pd.DataFrame, min_sun_alt_deg: float) -> pd.DataFrame:
-    df_sep = sep_direct_diffuse(ig, df_sun[C.SOLAR_ALTITUDE_DEG], min_sun_alt_deg=min_sun_alt_deg)
+def _build_df_min_from_ghi_only(
+    *,
+    ig: pd.Series,
+    df_sun: pd.DataFrame,
+    min_sun_alt_deg: float,
+    separation_model: str = "erbs",
+    dew_point: pd.Series | None = None,
+) -> pd.DataFrame:
+    df_sep = sep_direct_diffuse(
+        ig,
+        df_sun[C.SOLAR_ALTITUDE_DEG],
+        min_sun_alt_deg=min_sun_alt_deg,
+        model=separation_model,
+        dew_point=dew_point,
+    )
     df_min = pd.DataFrame(index=ig.index)
     df_min[C.DNI] = df_sep[C.DNI]
     df_min[C.DHI] = df_sep[C.DHI]
@@ -366,6 +391,8 @@ def solar_gain_by_angles(
     solar_mode: str = "all",
     albedo: float = 0.1,
     glass_tau_diffuse: float = 0.808,
+    separation_model: str = "erbs",
+    dew_point: pd.Series | None = None,
 ) -> pd.DataFrame | pd.Series:
     """
     任意の緯度/経度/方位角/傾斜角で、壁面またはガラス面の日射熱取得量を返す。
@@ -375,7 +402,7 @@ def solar_gain_by_angles(
       - solar_mode(旧: 日射モード)
 
     入力（日射）の指定は以下のいずれか:
-      - ghi のみ（Erbs 直散分離）
+      - ghi のみ（直散分離。separation_model で Erbs（既定）/ Udagawa / Nagata / Watanabe / Perez）
       - ghi + dni（Id を復元）
       - dni + dhi（そのまま使用）
 
@@ -390,6 +417,10 @@ def solar_gain_by_angles(
     solar_mode:
       - "all": 直達 + 拡散 + 反射
       - "diffuse_only": 日陰などを想定し、直達は 0 扱い（反射は拡散由来のみ）
+
+    separation_model / dew_point:
+      - ghi のみを与えたときの直散分離モデル（既定 "erbs"）。
+      - dew_point（露点温度 [°C]、ghi と同じ index）は "perez" だけが使う。
     """
     df_min = _solar_base(
         ghi=ghi,
@@ -401,6 +432,8 @@ def solar_gain_by_angles(
         time_alignment=time_alignment,
         timestamp_ref=timestamp_ref,
         min_sun_alt_deg=float(min_sun_alt_deg),
+        separation_model=separation_model,
+        dew_point=dew_point,
     )
     out = _solar_gain_by_angles_from_solar_df(
         df_min,
@@ -441,6 +474,8 @@ def solar_gain_by_angles_with_shade(
     solar_mode: str = "all",
     albedo: float = 0.1,
     glass_tau_diffuse: float = 0.808,
+    separation_model: str = "erbs",
+    dew_point: pd.Series | None = None,
 ) -> pd.DataFrame | pd.Series:
     """
     solar_gain_by_angles に、窓とシェード形状を考慮した直達遮蔽を加えた版。
@@ -486,6 +521,8 @@ def solar_gain_by_angles_with_shade(
         time_alignment=time_alignment,
         timestamp_ref=timestamp_ref,
         min_sun_alt_deg=float(min_sun_alt_deg),
+        separation_model=separation_model,
+        dew_point=dew_point,
     )
 
     shade_polys_center = _convert_shade_coords_to_window_center(
