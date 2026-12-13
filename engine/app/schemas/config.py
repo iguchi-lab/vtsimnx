@@ -217,7 +217,7 @@ class NodeModel(_StrictExtraBase):
     )
     model: str | None = Field(default=None, description="空調の能力・COP モデル。CRIEPI / RAC / DUCT_CENTRAL / LATENT_EVALUATE。未指定時 RAC")
     mode: ScalarOrSeries | None = Field(default=None, description="空調の運転モード。OFF / HEATING / COOLING / AUTO の定数または時系列")
-    ac_spec: "AcSpecModel" | None = Field(default=None, description="空調の機器性能")
+    ac_spec: AcSpecModel | None = Field(default=None, description="空調の機器性能")
     vol_zero: float | None = Field(
         default=None,
         description="停止・熱処理負荷0時の循環風量（DUCT_CENTRAL）。未指定は0。送風時はファン電力を計上",
