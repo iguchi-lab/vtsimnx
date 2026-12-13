@@ -143,6 +143,14 @@
     - 濃度: `eta` 付き流入（`q*(1-eta)`）と符号付き流量（`q<0` 逆流）を既知解で検証
   - 合格基準: 数式ベース期待値と高精度一致
 
+- `vtsimnx_solver_cpp_test_concentration_exponential`
+  - 検証内容: 濃度の指数積分（`transport::concentration_exp`）
+  - 具体例:
+    - 単室（給排気・沈着・外気濃度）が解析解と一致（密行列・Krylov 法の両方）
+    - 閉鎖二室（50・100 m³、相互 50 m³/h）の1時間後が `1000/3 + 2000/3 e^{-1.5}` と一致し、総量を保存
+    - 換気回路網らしい Metzler 行列（40・200 節点）で、Krylov 法と密行列の指数が相対 1e-9 で一致し、非負
+  - 合格基準: 解析解・密行列の結果と一致
+
 - `vtsimnx_solver_cpp_test_core_physics_known_solutions`
   - 検証内容: `core/ventilation`・`core/thermal`・`core/humidity` の既知解照合
   - 具体例:
