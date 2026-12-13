@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
-from typing import Dict, List, Tuple
 
 from vtsimnx.artifacts import decode_f32_series, extract_result_files
 from vtsimnx.artifacts._decode import load_json_bytes
@@ -15,18 +14,18 @@ def _load_json(path: Path) -> dict:
         raise OSError(f"ファイルの読み込みに失敗しました: {path}") from e
 
 
-def _find_first_existing(candidates: List[Path], *, kind: str) -> Path:
+def _find_first_existing(candidates: list[Path], *, kind: str) -> Path:
     found = next((p for p in candidates if p.exists()), None)
     if found is None:
         raise FileNotFoundError(f"{kind} が見つかりません: {', '.join(str(p) for p in candidates)}")
     return found
 
 
-def _iter_f32_bins(result_files: Dict[str, str]) -> List[Tuple[str, str]]:
+def _iter_f32_bins(result_files: dict[str, str]) -> list[tuple[str, str]]:
     """
     manifestの result_files から、*.f32.bin のみを（series_name, filename）で列挙する。
     """
-    out: List[Tuple[str, str]] = []
+    out: list[tuple[str, str]] = []
     for series_name, fname in result_files.items():
         if not fname.endswith(".f32.bin"):
             continue

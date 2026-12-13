@@ -2,16 +2,16 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from .errors import ArtifactDecodeError, ArtifactNotFound
 
 
-def extract_manifest_error(manifest: Dict[str, Any]) -> Optional[str]:
+def extract_manifest_error(manifest: dict[str, Any]) -> str | None:
     """
     manifest/レスポンス相当のJSONから、ユーザーに見せるべき失敗理由を抽出する。
     """
-    output: Dict[str, Any]
+    output: dict[str, Any]
     if isinstance(manifest.get("output"), dict):
         output = manifest["output"]
     elif isinstance(manifest.get("result"), dict):
@@ -21,7 +21,7 @@ def extract_manifest_error(manifest: Dict[str, Any]) -> Optional[str]:
 
     error = output.get("error")
     if isinstance(error, str) and error.strip():
-        extras: List[str] = []
+        extras: list[str] = []
         error_code = output.get("error_code")
         if isinstance(error_code, str) and error_code.strip():
             extras.append(f"code={error_code.strip()}")
@@ -46,7 +46,7 @@ def extract_manifest_error(manifest: Dict[str, Any]) -> Optional[str]:
 
     status = output.get("status")
     if isinstance(status, str) and status.lower() == "error":
-        status_extras: List[str] = []
+        status_extras: list[str] = []
         artifact_dir = output.get("artifact_dir")
         if isinstance(artifact_dir, str) and artifact_dir:
             status_extras.append(f"artifact_dir={artifact_dir}")
@@ -56,7 +56,7 @@ def extract_manifest_error(manifest: Dict[str, Any]) -> Optional[str]:
     return None
 
 
-def _pick_result_files(manifest: Dict[str, Any]) -> Dict[str, str]:
+def _pick_result_files(manifest: dict[str, Any]) -> dict[str, str]:
     candidates = []
     if isinstance(manifest.get("output"), dict) and isinstance(manifest["output"].get("result_files"), dict):
         candidates.append(manifest["output"]["result_files"])
@@ -68,7 +68,7 @@ def _pick_result_files(manifest: Dict[str, Any]) -> Dict[str, str]:
         candidates.append(manifest["files"])
 
     for result_files in candidates:
-        out: Dict[str, str] = {}
+        out: dict[str, str] = {}
         for k, v in result_files.items():
             if isinstance(k, str) and isinstance(v, str):
                 out[k] = v
@@ -77,7 +77,7 @@ def _pick_result_files(manifest: Dict[str, Any]) -> Dict[str, str]:
     return {}
 
 
-def extract_result_files(manifest: Dict[str, Any]) -> Dict[str, str]:
+def extract_result_files(manifest: dict[str, Any]) -> dict[str, str]:
     """
     manifest/manifest相当のJSONから「系列名 -> ファイル名」の辞書を取り出す。
 
@@ -97,7 +97,7 @@ def extract_result_files(manifest: Dict[str, Any]) -> Dict[str, str]:
     raise ValueError("manifest.json から result_files/files が見つかりませんでした")
 
 
-def series_columns(schema: Dict[str, Any], series_name: str) -> List[str]:
+def series_columns(schema: dict[str, Any], series_name: str) -> list[str]:
     """
     schema.json から指定 series の列名配列を取り出す。
 
@@ -118,7 +118,7 @@ def series_columns(schema: Dict[str, Any], series_name: str) -> List[str]:
     if not isinstance(keys, list):
         raise ArtifactDecodeError(f"schema.json の series.{series_name}.keys が配列ではありません")
 
-    cols: List[str] = []
+    cols: list[str] = []
     for k in keys:
         if not isinstance(k, str):
             raise ArtifactDecodeError(
@@ -128,7 +128,7 @@ def series_columns(schema: Dict[str, Any], series_name: str) -> List[str]:
     return cols
 
 
-def _output_block(manifest: Dict[str, Any]) -> Dict[str, Any]:
+def _output_block(manifest: dict[str, Any]) -> dict[str, Any]:
     if isinstance(manifest.get("output"), dict):
         return manifest["output"]
     if isinstance(manifest.get("result"), dict):
@@ -140,16 +140,16 @@ def _output_block(manifest: Dict[str, Any]) -> Dict[str, Any]:
 class NormalizedManifest:
     """manifest のゆれを吸収した読み取り専用ビュー。"""
 
-    raw: Dict[str, Any]
-    output: Dict[str, Any]
-    result_files: Dict[str, str]
-    index: Optional[Dict[str, Any]] = None
-    log_file: Optional[str] = None
-    builder_log_file: Optional[str] = None
-    files: Dict[str, str] = field(default_factory=dict)
+    raw: dict[str, Any]
+    output: dict[str, Any]
+    result_files: dict[str, str]
+    index: dict[str, Any] | None = None
+    log_file: str | None = None
+    builder_log_file: str | None = None
+    files: dict[str, str] = field(default_factory=dict)
 
     @classmethod
-    def from_dict(cls, manifest: Dict[str, Any], *, require_result_files: bool = False) -> "NormalizedManifest":
+    def from_dict(cls, manifest: dict[str, Any], *, require_result_files: bool = False) -> "NormalizedManifest":
         if not isinstance(manifest, dict):
             raise TypeError(f"manifest must be dict, got {type(manifest).__name__}")
         output = _output_block(manifest)
@@ -171,7 +171,7 @@ class NormalizedManifest:
             output.get("builder_log_file") if isinstance(output.get("builder_log_file"), str) else None
         )
 
-        files: Dict[str, str] = {}
+        files: dict[str, str] = {}
         if isinstance(manifest.get("files"), dict):
             for k, v in manifest["files"].items():
                 if isinstance(k, str) and isinstance(v, str):
@@ -187,9 +187,9 @@ class NormalizedManifest:
             files=files,
         )
 
-    def filename_to_key_map(self) -> Dict[str, str]:
+    def filename_to_key_map(self) -> dict[str, str]:
         """ファイル名 -> download key。"""
-        mapping: Dict[str, str] = {"manifest.json": "manifest"}
+        mapping: dict[str, str] = {"manifest.json": "manifest"}
         if self.log_file:
             mapping[self.log_file] = "log"
         else:

@@ -1,7 +1,7 @@
 """成果物取得の公開関数（後方互換ラッパ）。"""
 from __future__ import annotations
 
-from typing import Any, Dict, Optional, Union
+from typing import Any, Union
 
 import pandas as pd
 
@@ -13,10 +13,10 @@ def get_artifact_bytes(
     artifact_dir: str,
     filename: str,
     *,
-    output_path: Optional[str] = None,
+    output_path: str | None = None,
     timeout: float = 60.0,
-    api_key: Optional[str] = None,
-    manifest: Optional[Dict[str, Any]] = None,
+    api_key: str | None = None,
+    manifest: dict[str, Any] | None = None,
 ) -> bytes:
     """
     成果物ディレクトリからファイルを1つ取得して bytes を返す（復元はしない）。
@@ -37,11 +37,11 @@ def get_artifact_file(
     base_url: str,
     artifact_dir: str,
     filename: str,
-    output_path: Optional[str] = None,
+    output_path: str | None = None,
     *,
-    index_spec: Optional[Dict[str, Any]] = None,
+    index_spec: dict[str, Any] | None = None,
     timeout: float = 60.0,
-    api_key: Optional[str] = None,
+    api_key: str | None = None,
 ) -> Union[bytes, "pd.DataFrame"]:
     """
     成果物ディレクトリからファイルを1つ取得する。

@@ -3,7 +3,7 @@ from __future__ import annotations
 import math
 from datetime import date, datetime
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any
 
 import pandas as pd
 
@@ -73,7 +73,7 @@ def to_jsonable(obj: Any, *, _path: str = "$", _allow_nan_as_none: bool = False)
     if isinstance(obj, pd.DataFrame):
         # orient="list" で列->配列の形にしてから再帰変換
         as_dict = obj.to_dict(orient="list")
-        out_df: Dict[str, Any] = {}
+        out_df: dict[str, Any] = {}
         for k, vals in as_dict.items():
             key = str(k)
             col_path = f"{_path}.{key}"
@@ -97,7 +97,7 @@ def to_jsonable(obj: Any, *, _path: str = "$", _allow_nan_as_none: bool = False)
 
     # dict / list / tuple
     if isinstance(obj, dict):
-        out: Dict[str, Any] = {}
+        out: dict[str, Any] = {}
         for k, v in obj.items():
             key = str(k)
             # dict の葉にあるスカラー NaN は拒否する

@@ -190,6 +190,7 @@ if(VTSIMNX_BUILD_CPP_TESTS)
         artifact_io_strict
         simulation_control_flow
         simulation_runner_integration
+        archenv_parity
     )
     foreach(name IN LISTS SOLVER_CPP_TESTS)
         set(target vtsimnx_solver_cpp_test_${name})

@@ -13,7 +13,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict
+from typing import Any
 
 from .common import (
     HOURS_PER_DAY,
@@ -40,7 +40,7 @@ AC_MODE_AUTO = 3
 # 全館連続運転用のキー（DUCT_CENTRAL 等）
 WHOLE_HOUSE_KEY = "全館空調"
 
-ac_mode_profiles: Dict[str, Any] = {
+ac_mode_profiles: dict[str, Any] = {
     "LD": {
         "暖房": {"平日": [], "休日": []},
         "冷房": {"平日": [], "休日": []},
@@ -101,7 +101,7 @@ ac_mode_profiles[WHOLE_HOUSE_KEY]["冷房"]["平日"] = [AC_MODE_COOLING] * HOUR
 ac_mode_profiles[WHOLE_HOUSE_KEY]["冷房"]["休日"] = [AC_MODE_COOLING] * HOURS_PER_DAY
 
 
-pre_tmp_profiles: Dict[str, Any] = {
+pre_tmp_profiles: dict[str, Any] = {
     "LD": {"暖房": {"平日": [], "休日": []}, "冷房": {"平日": [], "休日": []}},
     "寝室": {"暖房": {"平日": [], "休日": []}, "冷房": {"平日": [], "休日": []}},
     "子供室1": {"暖房": {"平日": [], "休日": []}, "冷房": {"平日": [], "休日": []}},
@@ -169,7 +169,7 @@ _REGIONS = {
 }
 
 
-def _profile_tuple(profiles: Dict[str, Any], key: str, default):
+def _profile_tuple(profiles: dict[str, Any], key: str, default):
     p = profiles[key]
     return (
         p["暖房"]["平日"],

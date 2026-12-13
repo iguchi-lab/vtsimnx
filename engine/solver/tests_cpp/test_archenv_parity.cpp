@@ -1,0 +1,55 @@
+// Python vtsimnx.archenv と同じ代表点（test_archenv_cpp_parity.py と同一表）。
+#include "archenv/include/archenv.h"
+
+#include <cmath>
+#include <iostream>
+#include <string>
+
+namespace {
+
+int g_failures = 0;
+
+void fail(const std::string& msg) {
+    ++g_failures;
+    std::cerr << "[FAIL] " << msg << "\n";
+}
+
+void expectNear(double got, double expected, double tol, const std::string& msg) {
+    const double scale = std::max(1.0, std::abs(expected));
+    if (!(std::isfinite(got) && std::abs(got - expected) <= tol * scale)) {
+        fail(msg + " got=" + std::to_string(got) + " expected=" + std::to_string(expected));
+    }
+}
+
+}  // namespace
+
+int main() {
+    // 湿り空気・密度は Python と数値完全一致を期待
+    expectNear(archenv::saturation_vapor_pressure(-20.0), 103.07420396730933, 1e-9,
+               "Psat ice -20C");
+    expectNear(archenv::saturation_vapor_pressure(20.0), 2336.982531388033, 1e-9,
+               "Psat water 20C");
+    expectNear(archenv::saturation_vapor_pressure(100.0), 101324.6, 1e-7,
+               "Psat water 100C");
+    expectNear(archenv::absolute_humidity(27.0, 50.0), 0.011136369145277653, 1e-12,
+               "absolute humidity 27C 50%RH");
+    expectNear(archenv::air_density(20.0), 1.2040973427229398, 1e-12,
+               "air density 20C");
+    expectNear(archenv::calc_fungal_index(90.0, 25.0), 124.16232320962811, 1e-9,
+               "fungal index 90%RH 25C");
+
+    // PMV/PPD は反復のため 1e-3 以内・小数第2位一致
+    const double pmv = archenv::calc_PMV(1.2, 0.0, 0.5, 22.0, 60.0, 22.0, 0.1);
+    const double ppd = archenv::calc_PPD(1.2, 0.0, 0.5, 22.0, 60.0, 22.0, 0.1);
+    expectNear(pmv, -0.7502349703665195, 2e-3, "PMV vs Python");
+    expectNear(ppd, 16.85309969180379, 5e-3, "PPD vs Python");
+    if (std::round(pmv * 100.0) / 100.0 != -0.75) fail("PMV rounded != -0.75");
+    if (std::round(ppd) != 17.0) fail("PPD rounded != 17");
+
+    if (g_failures) {
+        std::cerr << g_failures << " failure(s)\n";
+        return 1;
+    }
+    std::cout << "archenv parity OK\n";
+    return 0;
+}

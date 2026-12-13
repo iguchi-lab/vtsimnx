@@ -3,7 +3,7 @@ from __future__ import annotations
 import argparse
 import os
 import sys
-from typing import Any, Dict
+from typing import Any
 
 import vtsimnx as vt
 
@@ -19,7 +19,7 @@ def _build_parser() -> argparse.ArgumentParser:
 def main() -> int:
     args = _build_parser().parse_args()
 
-    config_json: Dict[str, Any] = {
+    config_json: dict[str, Any] = {
         "simulation": {
             "length": args.length,
             "timestep": args.timestep,

@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any, Dict, Mapping
+from typing import Any, Mapping
 import warnings
 
 import pandas as pd
@@ -48,13 +48,13 @@ def _to_float(value: Any) -> float | None:
         return None
 
 
-def _load_materials_from_csv() -> Dict[str, Dict[str, float]]:
+def _load_materials_from_csv() -> dict[str, dict[str, float]]:
     """
     materials フォルダ直下の CSV を走査し、lambda/v_capa を持つ行のみ取り込む。
     - 旧形式: 熱伝導率 + 容積比熱[kJ/m3K]
     - 新形式: 熱伝導率 + 比熱[kJ/kgK] + 密度[kg/m3]
     """
-    csv_materials: Dict[str, Dict[str, float]] = {}
+    csv_materials: dict[str, dict[str, float]] = {}
     base_dir = Path(__file__).resolve().parent
 
     paths = sorted(base_dir.glob("*.csv"))
@@ -102,7 +102,7 @@ def _load_materials_from_csv() -> Dict[str, Dict[str, float]]:
     return csv_materials
 
 
-def _freeze_materials(raw: Dict[str, Dict[str, float]]) -> MappingProxyType:
+def _freeze_materials(raw: dict[str, dict[str, float]]) -> MappingProxyType:
     frozen_rows = {
         name: MappingProxyType({"lambda": float(props["lambda"]), "v_capa": float(props["v_capa"])})
         for name, props in raw.items()
@@ -119,7 +119,7 @@ materials: Mapping[str, Mapping[str, float]] = _freeze_materials(
 )
 
 
-def get_material(name: str) -> Dict[str, float]:
+def get_material(name: str) -> dict[str, float]:
     """
     材料名の物性を可変 dict で返す（``lambda`` [W/(m·K)], ``v_capa`` [J/(m³·K)]）。
 
@@ -132,7 +132,7 @@ def get_material(name: str) -> Dict[str, float]:
     return {"lambda": float(props["lambda"]), "v_capa": float(props["v_capa"])}
 
 
-def copy_materials() -> Dict[str, Dict[str, float]]:
+def copy_materials() -> dict[str, dict[str, float]]:
     """公開テーブル全体の可変ディープコピーを返す（カスタム材料の追加用）。"""
     return {name: get_material(name) for name in materials}
 
