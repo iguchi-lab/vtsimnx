@@ -91,6 +91,8 @@
 
 旧版（v1.11 まで）の Erbs は、Kt > 0.80 の係数が 0.365 になっていました（原式は 0.165）。また太陽定数 1365 W/m²・距離補正なし・太陽高度の下限なしで計算していました。
 
+旧 API `solar_separation.Kt(IG, alt)` は互換のため太陽定数 `Solar_I` = 1365 W/m²・**軌道離心率（距離）補正なし**のまま残しています。直散分離本体（`sep_direct_diffuse` / `solar_gain_by_angles`）は上表の共通条件（1367 W/m²・距離補正あり）を使います。
+
 ### `solar_gain_by_angles(...)`
 
 任意の面（方位角・傾斜角）のsolar_gainを計算する基本APIです。

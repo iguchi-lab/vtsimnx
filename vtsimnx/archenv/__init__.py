@@ -2,7 +2,7 @@ from . import columns
 from .columns import rename_to_japanese, with_japanese_column_aliases
 from .archenv import (
     Air_Cp, Vap_Cp, Vap_L, SIGMA_NOCTURNAL, Sigma, Solar_I, capa_air,
-    P_ATM,
+    P_ATM, GAS_CONSTANT_DRY_AIR,
     air_density, to_kelvin, T_dash, Wh_to_MJ, MJ_to_Wh,
     log10_saturation_vapor_pressure_hpa,
     saturation_vapor_pressure_pa,
@@ -33,7 +33,7 @@ __all__ = [
     "rename_to_japanese",
     # 共通
     "Air_Cp", "Vap_Cp", "Vap_L", "SIGMA_NOCTURNAL", "Sigma", "Solar_I", "capa_air",
-    "P_ATM",
+    "P_ATM", "GAS_CONSTANT_DRY_AIR",
     "air_density", "to_kelvin", "T_dash", "Wh_to_MJ", "MJ_to_Wh",
     "log10_saturation_vapor_pressure_hpa",
     "saturation_vapor_pressure_pa",

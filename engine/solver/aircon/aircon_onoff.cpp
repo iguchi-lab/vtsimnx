@@ -35,7 +35,8 @@ bool temperatureWouldRestart(const std::string& mode,
     const double diff = freeTempC - targetTempC;
     if (std::abs(diff) <= bandK) return false;
     if (mode == "COOLING" || mode == "cooling") return diff > 0.0;
-    if (mode == "AUTO") return true;
+    if (mode == "AUTO" || mode == "auto") return true;
+    // HEATING / heating / その他は暖房側（低温で再起動）
     return diff < 0.0;
 }
 
@@ -148,13 +149,13 @@ namespace {
 bool demandKeepsOn(const std::string& mode,
                    double requiredHeatW,
                    double qOn) {
-    if (mode == "HEATING") {
+    if (mode == "HEATING" || mode == "heating") {
         return requiredHeatW > qOn;
     }
-    if (mode == "COOLING") {
+    if (mode == "COOLING" || mode == "cooling") {
         return requiredHeatW < -qOn;
     }
-    if (mode == "AUTO") {
+    if (mode == "AUTO" || mode == "auto") {
         return std::abs(requiredHeatW) > qOn;
     }
     throw std::runtime_error("エアコンのモードが不正です: " + mode);
@@ -189,11 +190,11 @@ Decision decideFromTemperature(const std::string& mode,
     const double diff = currentTemp - targetTemp;
     const bool withinBand = std::abs(diff) <= bandK;
 
-    if (mode == "HEATING") {
+    if (mode == "HEATING" || mode == "heating") {
         decision.shouldBeOn = withinBand ? currentlyOn : (diff < 0.0);
-    } else if (mode == "COOLING") {
+    } else if (mode == "COOLING" || mode == "cooling") {
         decision.shouldBeOn = withinBand ? currentlyOn : (diff > 0.0);
-    } else if (mode == "AUTO") {
+    } else if (mode == "AUTO" || mode == "auto") {
         decision.shouldBeOn = withinBand ? currentlyOn : true;
     } else {
         throw std::runtime_error("エアコンのモードが不正です: " + mode);

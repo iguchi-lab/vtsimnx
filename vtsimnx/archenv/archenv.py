@@ -18,6 +18,7 @@ import numpy as np
 # 定数
 ############################################################################################################################
 P_ATM = 101325.0  # 標準大気圧 [Pa]
+GAS_CONSTANT_DRY_AIR = 287.055  # 乾燥空気の気体定数 [J/(kg·K)]（C++ archenv と同一）
 Air_Cp = 1.005  # 空気の定圧比熱 [kJ/(kg·K)]
 Vap_Cp = 1.846  # 水蒸気の定圧比熱 [kJ/(kg·K)]
 Vap_L = 2501.1  # 水蒸気の蒸発潜熱 [kJ/kg]
@@ -42,8 +43,11 @@ def capa_air(v: float | np.ndarray, t_c: float = AIR_DENSITY_REF_C) -> float | n
 # 湿り空気の状態
 ############################################################################################################################
 def air_density(t_c: float | np.ndarray) -> float | np.ndarray:
-    """空気密度 ρ [kg/m3] の近似（理想気体）。t_c [degC]。"""
-    return 353.25 / (t_c + 273.15)
+    """空気密度 ρ [kg/m3]（理想気体）。t_c [degC]。
+
+    C++ ``archenv::air_density`` と同じく ``P_ATM / (GAS_CONSTANT_DRY_AIR * T)``。
+    """
+    return P_ATM / (GAS_CONSTANT_DRY_AIR * to_kelvin(t_c))
 
 
 def to_kelvin(t_c: float | np.ndarray) -> float | np.ndarray:
@@ -144,6 +148,7 @@ def _az_deg_from_sin_cos(sin_az: Any, cos_az: Any) -> Any:
 
 __all__ = [
     "P_ATM",
+    "GAS_CONSTANT_DRY_AIR",
     "Air_Cp",
     "Vap_Cp",
     "Vap_L",

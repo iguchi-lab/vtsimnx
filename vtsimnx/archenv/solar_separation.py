@@ -45,7 +45,11 @@ _P_BISECTION_ITERATIONS = 60
 
 
 def Kt(IG: Any, alt: Any) -> Any:
-    """晴天指数 Kt。IG [MJ/m2], alt [deg]。旧 API（太陽定数 Solar_I、距離補正なし）。"""
+    """晴天指数 Kt。IG [MJ/m2], alt [deg]。
+
+    旧 API 互換: 太陽定数 ``Solar_I`` = 1365 W/m²、軌道離心率（距離）補正なし。
+    直散分離本体は ``sep_direct_diffuse``（1367 W/m²・距離補正あり）を使う。
+    """
     return IG / (Wh_to_MJ(Solar_I) * np.sin(np.radians(alt)))
 
 
