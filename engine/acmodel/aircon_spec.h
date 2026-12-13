@@ -80,12 +80,30 @@ public:
     virtual double calculateCoolingCapacity(double power_consumption, double outdoor_temp, double indoor_temp) const = 0;
 
     /**
-     * @brief 運転条件が有効かどうかチェックする純粋仮想関数
-     * @param outdoor_temp 外気温度 [°C]
-     * @param indoor_temp 室内温度 [°C]
-     * @return 有効な運転条件の場合 true
+     * @brief 電力モデルの適用温度範囲 [°C]（両端を含む）
      */
-    virtual bool isValidOperatingCondition(double outdoor_temp, double indoor_temp) const = 0;
+    struct OperatingTemperatureRange {
+        double outdoorMin;
+        double outdoorMax;
+        double indoorMin;
+        double indoorMax;
+    };
+
+    /**
+     * @brief モデルごとの適用温度範囲を返す純粋仮想関数
+     */
+    virtual OperatingTemperatureRange operatingTemperatureRange() const = 0;
+
+    /**
+     * @brief 運転条件が適用温度範囲内か
+     * @param outdoor_temp 外気温度 [°C]
+     * @param indoor_temp 室内側（吸込）温度 [°C]
+     */
+    bool isValidOperatingCondition(double outdoor_temp, double indoor_temp) const {
+        const auto r = operatingTemperatureRange();
+        return outdoor_temp >= r.outdoorMin && outdoor_temp <= r.outdoorMax &&
+               indoor_temp >= r.indoorMin && indoor_temp <= r.indoorMax;
+    }
 
     /**
      * @brief モデル名を取得する純粋仮想関数

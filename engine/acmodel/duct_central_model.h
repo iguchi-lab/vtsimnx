@@ -25,7 +25,7 @@ public:
     nlohmann::json getModelParameters() const override;
 
 protected:
-    bool isValidOperatingCondition(double outdoor_temp, double indoor_temp) const override;
+    OperatingTemperatureRange operatingTemperatureRange() const override;
 
 private:
     // 物性・幾何定数（Python値に合わせる）
