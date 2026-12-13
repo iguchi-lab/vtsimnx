@@ -1,0 +1,113 @@
+from __future__ import annotations
+
+import json
+from datetime import datetime
+from typing import Any, cast
+
+from .config_types import SimConfigType
+from .logger import get_logger
+from .utils import convert_numeric_values
+from .validate_common import (
+    ConfigFileError,
+    ValidationResult,
+    _allowed_keys,
+    strip_unknown_fields,
+    validate_required_fields,
+)
+
+logger = get_logger(__name__)
+
+
+
+
+# ------------------------------
+# 設定ファイルのバリデーション
+# ------------------------------
+def validate_config_file(config_path: str) -> dict[str, Any]:
+    try:
+        with open(config_path, "r", encoding="utf-8") as f:
+            raw_config = json.load(f)
+        raw_config = convert_numeric_values(raw_config)
+
+        # 最低限の必須セクション
+        for section in ["simulation", "nodes", "ventilation_branches", "thermal_branches"]:
+            if section not in raw_config:
+                raise ConfigFileError(f"設定ファイルに'{section}'セクションがありません")
+        return raw_config
+    except json.JSONDecodeError as e:
+        raise ConfigFileError(f"JSONファイルの解析に失敗しました: {e}") from e
+    except Exception as e:
+        raise ConfigFileError(f"設定ファイルの読み込みに失敗しました: {e}") from e
+
+
+# ------------------------------
+# 各セクションのバリデーション
+# ------------------------------
+def validate_sim_config(sim_config: dict[str, Any]) -> tuple[SimConfigType, ValidationResult]:
+    logger.info("sim_configのバリデーションを開始します。")
+    warnings: list[str] = []
+
+    def _as_sim() -> SimConfigType:
+        return cast(SimConfigType, sim_config)
+
+    result = validate_required_fields(sim_config, ["index", "tolerance", "calc_flag"], "sim_config")
+    if not result.is_valid:
+        return _as_sim(), result
+
+    # 未知キーはログに出しつつ削除
+    warnings.extend(strip_unknown_fields(sim_config, _allowed_keys(SimConfigType), "sim_config"))
+
+    result = validate_required_fields(sim_config["index"], ["start", "end", "timestep", "length"], "indexセクション")
+    if not result.is_valid:
+        return _as_sim(), result
+
+    # サブセクションの未知キー除去
+    from .config_types import IndexType, ToleranceType, CalcFlagType  # 局所 import で循環回避の保険
+    warnings.extend(strip_unknown_fields(sim_config["index"], _allowed_keys(IndexType), "indexセクション"))
+    warnings.extend(strip_unknown_fields(sim_config["tolerance"], _allowed_keys(ToleranceType), "toleranceセクション"))
+    warnings.extend(strip_unknown_fields(sim_config["calc_flag"], _allowed_keys(CalcFlagType), "calc_flagセクション"))
+
+    # APIと直接builderで同じ計算設定を検証する（未知の入れ子キーもstrictに従う）。
+    from app.schemas.config import (
+        SimulationSection, SimulationCoupling, SimulationIteration, SimulationLog,
+        SimulationWarmup,
+        dump_config_without_extras,
+    )
+    from pydantic import ValidationError as ModelValidationError
+
+    for name, nested_model in (("coupling", SimulationCoupling),
+                               ("iteration", SimulationIteration), ("log", SimulationLog),
+                               ("warmup", SimulationWarmup)):
+        if name in sim_config and isinstance(sim_config[name], dict):
+            warnings.extend(strip_unknown_fields(
+                sim_config[name], set(nested_model.model_fields), f"simulation.{name}"
+            ))
+    try:
+        normalized = dump_config_without_extras(SimulationSection.model_validate(sim_config))
+    except ModelValidationError as e:
+        return _as_sim(), ValidationResult(False, [str(e)], warnings)
+    for name in ("coupling", "iteration", "log", "warmup", "max_inner_iteration",
+                 "max_coupling_iteration", "max_aircon_control_iteration"):
+        if name in normalized:
+            sim_config[name] = normalized[name]
+
+    try:
+        datetime.fromisoformat(str(sim_config["index"]["start"]).replace("Z", "+00:00"))
+        datetime.fromisoformat(str(sim_config["index"]["end"]).replace("Z", "+00:00"))
+    except (ValueError, AttributeError):
+        return _as_sim(), ValidationResult(False, ["startまたはendの日時形式が不正です"], [])
+
+    result = validate_required_fields(
+        sim_config["tolerance"], ["ventilation", "thermal", "convergence"], "toleranceセクション"
+    )
+    if not result.is_valid:
+        return _as_sim(), result
+
+    result = validate_required_fields(sim_config["calc_flag"], ["p", "t", "x", "c"], "calc_flagセクション")
+    if not result.is_valid:
+        return _as_sim(), result
+
+    logger.info("sim_configのバリデーションが完了しました。")
+    return _as_sim(), ValidationResult(True, [], warnings)
+
+

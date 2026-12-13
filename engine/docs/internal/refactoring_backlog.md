@@ -78,11 +78,13 @@
 
 - 実施: `surface_constants` / `surface_layers` / `surface_rc` / `surface_response` / `surface_solar` / `surface_radiation` に分割。`surfaces.py` は facade。
 
-### M2. `solver_runner.py` の責務分離
+### M2. `solver_runner.py` の責務分離 — **完了**（#166）
 
-- 課題: 入力キャッシュ、subprocess起動、manifest処理が単一モジュールに集中。
-- 方針: `SolverInvocation` / `ArtifactWriter` / `InputCache` を分割。
-- 受け入れ条件: `run_solver` API互換、`test_solver_runner_*` 通過。
+- 実施: `solver_input_cache` / `solver_invocation` / `solver_artifacts` に分割。`solver_runner.py` は facade。
+
+### M2b. `validate.py` の対象別分割 — **完了**（#167）
+
+- 実施: `validate_common` / `validate_sim` / `validate_nodes` / `validate_aircon` / `validate_branches`。`validate.py` は facade。
 
 ### M3. builder オプションの dataclass 化 — **完了**
 
