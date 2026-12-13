@@ -2,11 +2,89 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <sstream>
 #include <stdexcept>
 #include <string>
 
 namespace aircon::onoff {
+
+namespace {
+
+constexpr std::uint32_t kBootstrapDurationSteps = std::numeric_limits<std::uint32_t>::max();
+
+} // namespace
+
+OnOffTimingLimits OnOffTimingLimits::fromSimulation(std::uint32_t minOn,
+                                                    std::uint32_t minOff,
+                                                    std::uint32_t controlInterval,
+                                                    long timestepIndex) {
+    OnOffTimingLimits limits;
+    limits.minOnTimesteps = minOn;
+    limits.minOffTimesteps = minOff;
+    limits.controlIntervalTimesteps = controlInterval;
+    limits.simulationTimestepIndex = timestepIndex;
+    return limits;
+}
+
+void beginTimestepDuration(OnOffDurationState& state, bool currentlyOn) {
+    (void)currentlyOn;
+    if (!state.primed) {
+        state.stepsInCurrentState = kBootstrapDurationSteps;
+        state.primed = true;
+        return;
+    }
+    if (state.stepsInCurrentState < kBootstrapDurationSteps) {
+        ++state.stepsInCurrentState;
+    }
+}
+
+void endTimestepDuration(OnOffDurationState& state, bool beganOn, bool endedOn) {
+    if (beganOn != endedOn) {
+        state.stepsInCurrentState = 1;
+        state.primed = true;
+    }
+}
+
+std::uint32_t resolveMinOnTimesteps(std::optional<std::uint32_t> perNode,
+                                    std::uint32_t simulationDefault) {
+    return perNode.has_value() ? *perNode : simulationDefault;
+}
+
+std::uint32_t resolveMinOffTimesteps(std::optional<std::uint32_t> perNode,
+                                     std::uint32_t simulationDefault) {
+    return perNode.has_value() ? *perNode : simulationDefault;
+}
+
+bool shouldThrottleOnOffControl(const OnOffTimingLimits& limits) {
+    const auto interval = limits.controlIntervalTimesteps;
+    if (interval < 2) return false;
+    if (limits.simulationTimestepIndex < 0) return false;
+    return (static_cast<unsigned long>(limits.simulationTimestepIndex) %
+            static_cast<unsigned long>(interval)) != 0;
+}
+
+DurationGuardResult applyMinOnOffDuration(bool proposedOn,
+                                          bool currentlyOn,
+                                          const OnOffDurationState& state,
+                                          std::uint32_t minOnTimesteps,
+                                          std::uint32_t minOffTimesteps) {
+    DurationGuardResult out;
+    out.shouldBeOn = proposedOn;
+    if (proposedOn == currentlyOn) return out;
+
+    const std::uint32_t steps = state.stepsInCurrentState;
+    if (currentlyOn && !proposedOn && minOnTimesteps > 0 && steps < minOnTimesteps) {
+        out.shouldBeOn = true;
+        out.held = true;
+        return out;
+    }
+    if (!currentlyOn && proposedOn && minOffTimesteps > 0 && steps < minOffTimesteps) {
+        out.shouldBeOn = false;
+        out.held = true;
+    }
+    return out;
+}
 
 OnOffPolicy OnOffPolicy::make(bool idealRoomLoad,
                               double temperatureTolK,

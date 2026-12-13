@@ -552,6 +552,30 @@ void testParserPositiveIntegerIterations() {
         auto j = minimalSimJson();
         const auto c = parseSimulationConstants(j, logs);
         expectNear(c.airconRestartBandK, 0.01, 0.0, "parser: aircon_restart_band default 0.01");
+        expectTrue(c.airconMinOnTimesteps == 0, "parser: min_on default off");
+        expectTrue(c.airconMinOffTimesteps == 0, "parser: min_off default off");
+        expectTrue(c.airconControlIntervalTimesteps == 0, "parser: control interval default off");
+    }
+
+    {
+        auto j = minimalSimJson();
+        j["simulation"]["control"] = {{"min_on_timesteps", 4},
+                                      {"min_off_timesteps", 2},
+                                      {"control_interval_timesteps", 3}};
+        const auto c = parseSimulationConstants(j, logs);
+        expectTrue(c.airconMinOnTimesteps == 4, "parser: min_on_timesteps");
+        expectTrue(c.airconMinOffTimesteps == 2, "parser: min_off_timesteps");
+        expectTrue(c.airconControlIntervalTimesteps == 3, "parser: control_interval_timesteps");
+    }
+
+    {
+        auto j = minimalSimJson();
+        j["simulation"]["index"]["timestep"] = 900;
+        j["simulation"]["control"] = {{"min_on_seconds", 1800.0}, {"control_interval_seconds", 3600.0}};
+        const auto c = parseSimulationConstants(j, logs);
+        expectTrue(c.airconMinOnTimesteps == 2, "parser: min_on_seconds ceil to steps");
+        expectTrue(c.airconControlIntervalTimesteps == 4,
+                   "parser: control_interval_seconds ceil to steps");
     }
 
     {

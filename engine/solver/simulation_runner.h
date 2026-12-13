@@ -23,4 +23,5 @@ void runSimulation(VentilationNetwork& ventNetwork,
                    std::ostream& logs,
                    TimingList& timings,
                    const std::string& meta,
-                   simulation::TimestepSolveMetrics* metrics = nullptr);
+                   simulation::TimestepSolveMetrics* metrics = nullptr,
+                   long simulationTimestepIndex = 0);

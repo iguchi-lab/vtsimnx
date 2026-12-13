@@ -369,6 +369,7 @@ static bool runSimulationLoop(const InputData& inputData,
             // 時変プロパティ反映後の mode を見て、エアコン初期状態を設定する。
             // （更新前に呼ぶと前ステップの mode を参照してしまう）
             airconController.applyPreset(thermalNetwork, logs);
+            airconController.beginOnOffDurationTimestep(thermalNetwork);
 
             TimestepResult timestepResult;
             if (simConstants.pressureCalc || simConstants.temperatureCalc || simConstants.humidityCalc || simConstants.concentrationCalc) {
@@ -380,7 +381,9 @@ static bool runSimulationLoop(const InputData& inputData,
                     runMetrics.timestepRetryDiagnostics.appendTimestep(stepMetrics.timestepRetryDiagnostics, timestep);
                 };
                 try {
-                    runSimulation(ventNetwork, thermalNetwork, humidityNetwork, contaminantNetwork, airconController, simConstants, timestepResult, logs, timings, stepMeta, &stepMetrics);
+                    runSimulation(ventNetwork, thermalNetwork, humidityNetwork, contaminantNetwork,
+                                  airconController, simConstants, timestepResult, logs, timings,
+                                  stepMeta, &stepMetrics, timestepIndex);
                 } catch (...) {
                     appendDiagnostics();
                     throw;
@@ -419,6 +422,7 @@ static bool runSimulationLoop(const InputData& inputData,
                 runMetrics.humidityMs += stepMetrics.humidityMs;
                 runMetrics.airconMs += stepMetrics.airconMs;
             }
+            airconController.endOnOffDurationTimestep(thermalNetwork);
 
             if (simConstants.temperatureCalc) {
                 auto& thermalGraph = thermalNetwork.getGraph();

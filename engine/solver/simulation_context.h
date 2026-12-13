@@ -30,6 +30,7 @@ struct Context {
     TimingList& timings;
     std::string_view meta;
     TimestepSolveMetrics* metrics = nullptr;
+    long simulationTimestepIndex = 0;
 };
 
 struct InnerCouplingContext {
@@ -55,6 +56,7 @@ struct AirconIterationContext {
     TimestepSolveMetrics* metrics = nullptr;
     aircon::airflow::HeatingFanSpeedSearch* fanSearch = nullptr;
     std::optional<double> heatingRestartBandK = std::nullopt;
+    long simulationTimestepIndex = 0;
 };
 
 inline int toLogIndex1Based(std::size_t zeroBased) noexcept {
@@ -87,6 +89,9 @@ inline AirconIterationContext makeAirconIterationContext(Context& ctx, std::stri
         ctx.timings,
         meta,
         ctx.metrics,
+        nullptr,
+        std::nullopt,
+        ctx.simulationTimestepIndex,
     };
 }
 

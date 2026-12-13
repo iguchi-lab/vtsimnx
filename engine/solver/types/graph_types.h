@@ -88,6 +88,9 @@ struct VertexProperties {
     double max_overcooling = 2.0;       // [K] below the requested room temperature
     double min_coil_temperature = 5.0; // [degC], cooling-coil lower limit, including BF/AoAf temperature priority
     double reheat_cop = 1.0;           // ideal electric reheat by default
+    // 最小 ON/OFF 継続のノード上書き（未設定なら simulation.control を用いる）
+    std::optional<std::uint32_t> min_on_timesteps;
+    std::optional<std::uint32_t> min_off_timesteps;
     AirconTimestepNodeState aircon_step;
     double v = 0.0;
     // 熱処理負荷が 0 のときの循環風量 [m³/s]（DUCT_CENTRAL）。未指定=0。

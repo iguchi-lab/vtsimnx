@@ -1915,6 +1915,34 @@ int main() {
         expectTrue(stayed.shouldBeOn && stayed.held, "frozen state is kept");
     }
 
+    {
+        using aircon::onoff::OnOffDurationState;
+        using aircon::onoff::applyMinOnOffDuration;
+        using aircon::onoff::shouldThrottleOnOffControl;
+        using aircon::onoff::OnOffTimingLimits;
+        OnOffDurationState dur;
+        const auto blockedOff = applyMinOnOffDuration(false, true, dur, 3, 0);
+        expectTrue(blockedOff.held && blockedOff.shouldBeOn,
+                   "min_on blocks OFF while steps below threshold");
+        dur.stepsInCurrentState = 3;
+        const auto allowOff = applyMinOnOffDuration(false, true, dur, 3, 0);
+        expectTrue(!allowOff.held && !allowOff.shouldBeOn, "min_on allows OFF at threshold");
+        dur.stepsInCurrentState = 1;
+        const auto blockedOn = applyMinOnOffDuration(true, false, dur, 0, 2);
+        expectTrue(blockedOn.held && !blockedOn.shouldBeOn,
+                   "min_off blocks ON while steps below threshold");
+        OnOffTimingLimits everyStep;
+        everyStep.controlIntervalTimesteps = 0;
+        everyStep.simulationTimestepIndex = 1;
+        expectTrue(!shouldThrottleOnOffControl(everyStep), "interval 0 evaluates every step");
+        OnOffTimingLimits skip2;
+        skip2.controlIntervalTimesteps = 2;
+        skip2.simulationTimestepIndex = 1;
+        expectTrue(shouldThrottleOnOffControl(skip2), "interval 2 skips odd steps");
+        skip2.simulationTimestepIndex = 2;
+        expectTrue(!shouldThrottleOnOffControl(skip2), "interval 2 evaluates even steps");
+    }
+
     // タイムステップ内の 2 回目の反転は適用せず、前回状態を保つ。
     {
         ThermalNetwork net;

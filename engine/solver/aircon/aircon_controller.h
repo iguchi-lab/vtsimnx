@@ -274,7 +274,12 @@ public:
                            std::vector<AirconStateProposal>* outProposals = nullptr,
                            const FlowRateMap* flowRates = nullptr,
                            double restartBandFloorK = aircon::onoff::kRestartBandK,
-                           std::optional<double> heatingRestartBandK = std::nullopt) const;
+                           std::optional<double> heatingRestartBandK = std::nullopt,
+                           const aircon::onoff::OnOffTimingLimits& onOffTiming =
+                               aircon::onoff::OnOffTimingLimits{}) const;
+
+    void beginOnOffDurationTimestep(const ThermalNetwork& thermalNetwork) const;
+    void endOnOffDurationTimestep(const ThermalNetwork& thermalNetwork) const;
 
     // 湿度ソルバ実行前に空調ノードの吹出湿度境界を整える（外側再計算は要求しない）。
     // calc_x=false の空調を current_x=0 のまま解くと還気循環が室内を乾燥させるため、

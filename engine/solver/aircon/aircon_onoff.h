@@ -3,6 +3,7 @@
 #include "types/aircon_mode_enums.h"
 
 #include <array>
+#include <cstdint>
 #include <optional>
 #include <string>
 
@@ -91,6 +92,50 @@ inline void commitOnOffHold(bool wasOn, bool nowOn, OnOffHoldState& hold) {
         hold.flippedThisTimestep = true;
     }
 }
+
+// シミュレーション時間ステップ単位の最小 ON/OFF 継続と制御間引き（既定 0 = 無効）。
+struct OnOffTimingLimits {
+    std::uint32_t minOnTimesteps = 0;
+    std::uint32_t minOffTimesteps = 0;
+    // 2 以上のとき、simulationTimestepIndex % interval == 0 のステップだけ ON/OFF を再評価する。
+    std::uint32_t controlIntervalTimesteps = 0;
+    long simulationTimestepIndex = 0;
+
+    static OnOffTimingLimits fromSimulation(std::uint32_t minOn,
+                                            std::uint32_t minOff,
+                                            std::uint32_t controlInterval,
+                                            long timestepIndex);
+};
+
+struct OnOffDurationState {
+    std::uint32_t stepsInCurrentState = 0;
+    bool primed = false;
+};
+
+// 時間ステップ開始時（内側反復の前）に 1 回呼ぶ。
+void beginTimestepDuration(OnOffDurationState& state, bool currentlyOn);
+
+// 時間ステップ採用後に 1 回呼ぶ（開始時の ON/OFF と比較して遷移を確定）。
+void endTimestepDuration(OnOffDurationState& state, bool beganOn, bool endedOn);
+
+std::uint32_t resolveMinOnTimesteps(std::optional<std::uint32_t> perNode,
+                                    std::uint32_t simulationDefault);
+std::uint32_t resolveMinOffTimesteps(std::optional<std::uint32_t> perNode,
+                                     std::uint32_t simulationDefault);
+
+bool shouldThrottleOnOffControl(const OnOffTimingLimits& limits);
+
+struct DurationGuardResult {
+    bool shouldBeOn = false;
+    bool held = false;
+};
+
+// decide / humidistat の後、タイムステップ内 hold の前に適用する。
+DurationGuardResult applyMinOnOffDuration(bool proposedOn,
+                                          bool currentlyOn,
+                                          const OnOffDurationState& state,
+                                          std::uint32_t minOnTimesteps,
+                                          std::uint32_t minOffTimesteps);
 
 // ΔT_restart = max(tolerance, floorK)。floorK 既定は kRestartBandK。
 double restartBandK(double tolerance, double floorK = kRestartBandK);

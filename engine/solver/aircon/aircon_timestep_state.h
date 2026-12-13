@@ -53,6 +53,8 @@ struct AirconTimestepSearches {
 struct AirconAttemptWarmState {
     std::unordered_map<std::string, AirconRequestedMode> lastAppliedMode;
     std::unordered_map<std::string, double> humidityAirflowWarmRatio;
+    std::unordered_map<std::string, onoff::OnOffDurationState> onOffDuration;
+    std::unordered_map<std::string, bool> onOffDurationBeganOn;
     std::uint64_t prevAirconStateSig = 0;
     bool havePrevAirconStateSig = false;
 };
