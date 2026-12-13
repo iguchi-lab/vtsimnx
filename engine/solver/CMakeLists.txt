@@ -101,6 +101,7 @@ set(MAIN_SOURCES
     simulation_aircon_iteration.cpp
     simulation_inner_coupling.cpp
     transport/concentration_solver.cpp
+    transport/concentration_exponential.cpp
     app/vtsimnx_app.cpp
     output/artifact_io.cpp
 )
@@ -192,6 +193,7 @@ if(VTSIMNX_BUILD_CPP_TESTS)
         flow_rate_key_collision
         network_rebuild
         transport_humidity_concentration
+        concentration_exponential
         humidity_enable_zero_cap
         core_physics_known_solutions
         acmodel_core

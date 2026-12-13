@@ -46,6 +46,7 @@ std::vector<double> ContaminantNetwork::collectOutputValues(ConstNodeStateView n
 }
 
 void ContaminantNetwork::invalidateCaches() {
+    expCache_ = ConcentrationExpCache{};
     nodeIndexInitialized = false;
     cachedGraphPtr_ = nullptr;
     cachedNumVertices_ = 0;

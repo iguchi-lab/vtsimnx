@@ -60,9 +60,12 @@ def test_hrv_transmits_current_outdoor_concentration_without_step_delay(solver_w
         {"key": "HRV", "outdoor": "OA", "room": "R", "vol": 50 / 3600}
     ]
     out, art = solve(raw, solver_workdir, "hrv_c_step")
-    # 1 ACHの陰解法、HRVは容量なしの同時混合。
+    # 1 ACH の厳密解（区間内で外気濃度一定）。HRV は容量なしの同時混合。
+    decay = math.exp(-1.0)
+    c1 = 600 + (400 - 600) * decay
+    c2 = 800 + (c1 - 800) * decay
     assert read_series(art, out, "concentration_c", "R") == pytest.approx(
-        [400, 500, 650]
+        [400, c1, c2], rel=1e-6
     )
 
 
@@ -90,7 +93,7 @@ def test_hrv_humidity_flux_uses_same_state_as_humidity_solver(solver_workdir):
 
 
 @pytest.mark.parametrize("step", [3600, 600, 60, 10])
-def test_closed_two_room_concentration_conserves_total_and_refines(
+def test_closed_two_room_concentration_conserves_total_and_is_step_independent(
     step, solver_workdir
 ):
     raw = config(length=3600 // step, step=step)
@@ -108,13 +111,9 @@ def test_closed_two_room_concentration_conserves_total_and_refines(
     for ca, cb in zip(a, b):
         assert ca >= 0 and cb >= 0
         assert 50 * ca + 100 * cb == pytest.approx(50000, rel=1e-7)
-    # 連立陰解法の独立解。刻みを小さくすると厳密解へ近づく。
-    decay = (1 + 1.5 * step / 3600) ** (-3600 // step)
-    assert a[-1] == pytest.approx(1000 / 3 + 2000 / 3 * decay, rel=1e-6)
+    # 連立系の指数積分は、刻み幅によらず厳密解と一致する（出力は float32）。
     exact = 1000 / 3 + 2000 / 3 * math.exp(-1.5)
-    assert abs(a[-1] - exact) <= abs(600 - exact) + 1e-5
-    if step == 10:
-        assert abs(a[-1] - exact) / exact < 0.001
+    assert a[-1] == pytest.approx(exact, rel=1e-6)
 
 
 def test_zero_volume_filter_junction_keeps_removal_efficiency(solver_workdir):
@@ -131,7 +130,10 @@ def test_zero_volume_filter_junction_keeps_removal_efficiency(solver_workdir):
     ]
     out, art = solve(raw, solver_workdir, "zero_c_filter")
     assert read_series(art, out, "concentration_c", "J") == pytest.approx([100])
-    assert read_series(art, out, "concentration_c", "R") == pytest.approx([50])
+    # R は 1 回/h の換気で 100 に近づく。厳密解 100(1 − e^{-1})。
+    assert read_series(art, out, "concentration_c", "R") == pytest.approx(
+        [100 * (1 - math.exp(-1.0))], rel=1e-6
+    )
 
 
 def test_iteration_settings_reach_solver_and_change_limit(solver_workdir):
@@ -182,3 +184,35 @@ def test_http_run_keeps_hrv_and_controls_all_the_way_to_solver(
         [50 / 3600] * 3
     )
     assert "最大内部反復回数（設定値）: 7" in read_solver_log(art, out)
+
+
+def test_concentration_does_not_depend_on_topology(solver_workdir):
+    # 同じ室に、外気から直接給気する場合と、無容量の中継節点を挟む場合で結果が同じ。
+    # 以前は前者を局所解析解、後者を後退 Euler で解き、1時間後に 44.0 と 34.6 になった。
+    def case(with_junction):
+        raw = config(length=3)
+        raw["nodes"] = [
+            {"key": "OA", "t": 20, "c": 100},
+            {"key": "R", "t": 20, "v": 100, "c": 0, "calc_c": True, "beta": 1e-4},
+        ]
+        if with_junction:
+            raw["nodes"].append({"key": "J", "t": 20, "v": 0, "calc_c": True})
+            raw["ventilation_branches"] = [
+                {"key": "OA->J", "vol": 0.02},
+                {"key": "J->R", "vol": 0.02},
+                {"key": "R->OA", "vol": 0.02},
+            ]
+        else:
+            raw["ventilation_branches"] = [
+                {"key": "OA->R", "vol": 0.02},
+                {"key": "R->OA", "vol": 0.02},
+            ]
+        out, art = solve(raw, solver_workdir, "topology_" + str(with_junction))
+        return read_series(art, out, "concentration_c", "R")
+
+    direct, via_junction = case(False), case(True)
+    assert via_junction == pytest.approx(direct, rel=1e-6)  # 出力は float32
+    # 厳密解: c = (k1/k2)(1 − e^{-k2 t})、k1 = q c_OA / V、k2 = q/V + β
+    k1, k2 = 0.02 * 100 / 100, 0.02 / 100 + 1e-4
+    expected = [k1 / k2 * (1 - math.exp(-k2 * 3600 * (i + 1))) for i in range(3)]
+    assert direct == pytest.approx(expected, rel=1e-6)
