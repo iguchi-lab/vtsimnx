@@ -212,6 +212,7 @@ if(VTSIMNX_BUILD_CPP_TESTS)
         simulation_control_flow
         simulation_runner_integration
         archenv_parity
+        outer_flow_rate
     )
     foreach(name IN LISTS SOLVER_CPP_TESTS)
         set(target vtsimnx_solver_cpp_test_${name})

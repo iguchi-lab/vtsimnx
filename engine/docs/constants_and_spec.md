@@ -49,9 +49,21 @@ flowchart LR
 - **capa_air(v, t_c=20)**: 容積 v [m³] の空気の熱容量 [J/K]。`v * Air_Cp * air_density(t_c) * 1000`。  
   → 中空層・通気層の**熱容量**は builder では 1298（SimHeat/材料表準拠）を採用しているため、builder と core の `capa_air` は異なる値になる。日射・夜間放射などの**計算**では core の定数のみ使用。
 
-### 2.2 空気密度（`vtsimnx/archenv/archenv.py`）
+### 2.2 空気密度（どの計算がどれを使うか）
 
-- **air_density(θ)**: 空気密度 ρ [kg/m³]。理想気体として `P_ATM / (GAS_CONSTANT_DRY_AIR * (θ + 273.15))`（C++ `archenv::air_density` と同一）。旧近似 `353.25 / T` は使わない。
+正本定数: C++ `archenv::DENSITY_DRY_AIR` / `archenv::air_density`、Python builder `physical_constants.DENSITY_DRY_AIR`、core `vtsimnx.archenv.air_density`。
+
+| 用途 | 密度の取り方 | 値・式 | 定義場所 |
+|------|--------------|--------|----------|
+| 換気体積流量・開口係数・隙間 | 固定 ρ₀ | 1.2 kg/m³ | `archenv.h` `DENSITY_DRY_AIR` |
+| 湿気・濃度の移流（ρ·Q） | 固定 ρ₀ | 1.2 kg/m³ | 同上 / `PhysicalConstants` |
+| 顕熱移流 ρ·cp·Q（標準） | 固定 ρ₀·cp | 1.2 × 1006 | 同上 / builder `DRY_AIR_RHO_CP` |
+| 煙突効果・浮力の高さ補正 | 温度依存 | `P/(R·T)` | `archenv::air_density` |
+| 快適性・CRIEPI コイル側質量流量 | 温度依存 | `P/(R·T)` | 同上 |
+| 中空層・通気層の**熱容量**（builder） | 体積熱容量 | 1298 J/(m³·K) | `DEFAULT_AIR_V_CAPA`（SimHeat 準拠。ρ₀·cp とは別） |
+
+- **air_density(θ)**: 理想気体 `P_ATM / (GAS_CONSTANT_DRY_AIR * (θ + 273.15))`（C++/Python 同一）。旧近似 `353.25 / T` は使わない。
+- 体積流量収支と質量流量厳密保存は区別する（仕様 第七章・第九章）。
 
 ### 2.3 材料テーブル（`vtsimnx/materials/table.py`）
 

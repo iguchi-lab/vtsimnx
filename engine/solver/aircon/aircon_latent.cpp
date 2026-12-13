@@ -98,10 +98,25 @@ double totalHeatCapacity(const LatentProcessResult& loads) {
     return std::max(0.0, loads.sensibleHeatCapacity) + std::max(0.0, loads.latentHeatCapacity);
 }
 
+double outerFlowRateM3s(const nlohmann::json& acSpec, const char* modeKey) {
+    // 係数同定は V_outer.<mode>.rtd を使う。電力推定の運転点も同じ機種値を優先する（#144）。
+    // 回路網の室内機実風量（V_inner / aircon.vol）とは別物。
+    if (acSpec.is_object() && acSpec.contains("V_outer") && acSpec["V_outer"].is_object() &&
+        modeKey != nullptr && acSpec["V_outer"].contains(modeKey) &&
+        acSpec["V_outer"][modeKey].is_object()) {
+        if (auto v = readFinitePositiveSpecNumber(acSpec["V_outer"][modeKey], "rtd")) {
+            return *v;
+        }
+    }
+    return kDefaultOuterFlowRate;
+}
+
 acmodel::InputData buildAcmodelInput(const AirconValidationData& validData,
                                      double sensibleHeatCapacity,
                                      double latentHeatCapacity,
-                                     double airFlowRate) {
+                                     double airFlowRate,
+                                     const char* modeKey,
+                                     const nlohmann::json* acSpec) {
     acmodel::InputData input;
     input.T_ex = validData.outdoorTemp;
     input.T_in = validData.indoorTemp;
@@ -111,7 +126,8 @@ acmodel::InputData buildAcmodelInput(const AirconValidationData& validData,
     input.Q_L = latentHeatCapacity;
     input.Q = sensibleHeatCapacity + latentHeatCapacity;
     input.V_inner = airFlowRate;
-    input.V_outer = kDefaultOuterFlowRate;
+    input.V_outer =
+        (acSpec != nullptr) ? outerFlowRateM3s(*acSpec, modeKey) : kDefaultOuterFlowRate;
     input.V_vent = 0.0; // 未入力時は各モデル側の既定値を使用
     return input;
 }
