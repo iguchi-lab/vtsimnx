@@ -105,7 +105,7 @@ def _random_inputs(n=4000, seed=0):
 @pytest.mark.parametrize("model", SEPARATION_MODELS)
 def test_all_models_keep_energy_balance_and_bounds(model):
     ghi, alt, doy, i0, s = _random_inputs()
-    out = split_global_irradiance(ghi, alt, doy, model=model, dew_point_c=np.full(len(ghi), 15.0))
+    out = split_global_irradiance(ghi, alt, doy, model=model)
     dni, dhi = out["dni"], out["dhi"]
     day = alt > 0.0
     # 式 (8.16): IG = Ib sin h + Id（計算上の太陽高度は 3° 以上）
@@ -169,19 +169,8 @@ def test_nagata_gives_no_beam_below_clear_sky_diffuse():
     assert out["dni"][0] == 0.0
 
 
-def test_perez_uses_dew_point_and_stability():
-    idx = pd.date_range("2026-08-01 09:00", periods=4, freq="1h")
-    ghi = pd.Series([450.0, 700.0, 300.0, 650.0], index=idx)
-    alt = pd.Series([45.0, 55.0, 62.0, 64.0], index=idx)
-    dry = sep_direct_diffuse(ghi, alt, model="perez", dew_point=pd.Series(-5.0, index=idx))
-    humid = sep_direct_diffuse(ghi, alt, model="perez", dew_point=pd.Series(25.0, index=idx))
-    no_dew = sep_direct_diffuse(ghi, alt, model="perez")
-    steady = sep_direct_diffuse(ghi, alt, model="perez", use_delta_kt_prime=False)
-    assert not np.allclose(dry["dni"], humid["dni"])
-    assert not np.allclose(no_dew["dni"], steady["dni"])
-    assert (no_dew["dni"] > 0.0).all()
-
-
-def test_unknown_model_is_rejected():
+@pytest.mark.parametrize("model", ["liu_jordan", "perez"])
+def test_unknown_model_is_rejected(model):
+    # Perez（DIRINT）は補正係数表を外部に頼るため採用していない。
     with pytest.raises(ValueError, match="未対応"):
-        split_global_irradiance([100.0], [30.0], [1.0], model="liu_jordan")
+        split_global_irradiance([100.0], [30.0], [1.0], model=model)
