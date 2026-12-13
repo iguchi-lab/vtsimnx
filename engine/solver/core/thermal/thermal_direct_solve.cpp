@@ -1,16 +1,12 @@
 #include "core/thermal/thermal_direct_internal.h"
-
-#include <cstdlib>
-
-#if defined(VTSIMNX_USE_KLU) && (VTSIMNX_USE_KLU)
-#include <klu.h>
-#endif
+#include "core/thermal/thermal_sparse_lu_backend.h"
 
 namespace ThermalSolverLinearDirect::detail {
 
 namespace {
 
-constexpr const char* kLuBackendEnv = "VTSIMNX_THERMAL_DIRECT_LU";
+constexpr const char* kDirectTScope = "DirectT";
+constexpr const char* kDirectTCachedScope = "DirectT cached";
 
 // A symmetric sparsity pattern does not imply A == A^T. Dirichlet/aircon
 // constraint rows and directed advection commonly have asymmetric values.
@@ -27,129 +23,9 @@ bool hasSymmetricValues(const Eigen::SparseMatrix<double>& matrix) {
     return true;
 }
 
-
-/** KLU 経路では Eigen SparseLU の analyze を飛ばすため、フォールバック前に必須。 */
-inline void ensureEigenSparseLuAnalyzed(SparseLUCache& sparseLu) {
-    if (sparseLu.eigenAnalyzed) return;
-    sparseLu.solver.analyzePattern(sparseLu.A);
-    sparseLu.eigenAnalyzed = true;
-}
-
-#if defined(VTSIMNX_USE_KLU) && (VTSIMNX_USE_KLU)
-void clearKluNumeric(KluCache& klu) {
-    if (klu.numeric != nullptr) {
-        klu_free_numeric(&klu.numeric, &klu.common);
-        klu.numeric = nullptr;
-    }
-    klu.factorized = false;
-}
-
-void clearKluAll(KluCache& klu) {
-    clearKluNumeric(klu);
-    if (klu.symbolic != nullptr) {
-        klu_free_symbolic(&klu.symbolic, &klu.common);
-        klu.symbolic = nullptr;
-    }
-    klu.analyzed = false;
-    klu.n = 0;
-    klu.nnz = 0;
-    klu.patternHash = 0;
-    klu.valueHash = 0;
-    klu_defaults(&klu.common);
-}
-#endif
-
-bool shouldUseKluBackend(DirectTSolverContext& ctx, std::ostream& logFile) {
-    if (ctx.luBackendState >= 0) return ctx.luBackendState == 1;
-
-    const char* env = std::getenv(kLuBackendEnv);
-    const std::string requested = (env != nullptr) ? std::string(env) : std::string();
-    const bool forceLu = (requested == "lu" || requested == "LU" ||
-                          requested == "eigen" || requested == "EIGEN" ||
-                          requested == "sparselu" || requested == "SPARSELU");
-    const bool forceKlu = (requested == "klu" || requested == "KLU");
-    if (forceLu) {
-        ctx.luBackendState = 0;
-        writeDomainLog(logFile, "熱", "[INFO] DirectT: LU backend=Eigen::SparseLU (forced by env)");
-        return false;
-    }
-
-#if defined(VTSIMNX_USE_KLU) && (VTSIMNX_USE_KLU)
-    if (!requested.empty() && !forceKlu) {
-        ctx.luBackendState = 1;
-        writeDomainLog(logFile, "熱", "[WARN] DirectT: 不明な LU backend env。既定 KLU を使用");
-        return true;
-    }
-    ctx.luBackendState = 1;
-    writeDomainLog(logFile, "熱", "[INFO] DirectT: LU backend=KLU");
-    return true;
-#else
-    ctx.luBackendState = 0;
-    if (forceKlu) {
-        writeDomainLog(logFile, "熱", "[WARN] DirectT: KLU 不可のため Eigen::SparseLU へフォールバック");
-    } else {
-        writeDomainLog(logFile, "熱", "[INFO] DirectT: LU backend=Eigen::SparseLU (KLU なし)");
-    }
-    return false;
-#endif
-}
-
-#if defined(VTSIMNX_USE_KLU) && (VTSIMNX_USE_KLU)
-bool ensureKluPattern(KluCache& klu, const Eigen::SparseMatrix<double>& A, int n, size_t nnz, std::uint64_t patternHash, std::ostream& logFile) {
-    const bool needAnalyze = (!klu.analyzed) ||
-                             (klu.n != n) ||
-                             (klu.nnz != nnz) ||
-                             (klu.patternHash != patternHash);
-    if (!needAnalyze) return true;
-
-    clearKluAll(klu);
-    klu.n = n;
-    klu.nnz = nnz;
-    klu.patternHash = patternHash;
-    klu.symbolic = klu_analyze(n, const_cast<int*>(A.outerIndexPtr()), const_cast<int*>(A.innerIndexPtr()), &klu.common);
-    if (klu.symbolic == nullptr) {
-        writeDomainLog(logFile, "熱", "[ERROR] DirectT: KLU analyze に失敗");
-        return false;
-    }
-    klu.analyzed = true;
-    return true;
-}
-
-bool factorizeWithKlu(KluCache& klu, const Eigen::SparseMatrix<double>& A, std::uint64_t valueHash, std::ostream& logFile) {
-    if (!klu.analyzed) return false;
-    if (klu.factorized && klu.valueHash == valueHash) return true;
-
-    clearKluNumeric(klu);
-    klu.numeric = klu_factor(const_cast<int*>(A.outerIndexPtr()),
-                             const_cast<int*>(A.innerIndexPtr()),
-                             const_cast<double*>(A.valuePtr()),
-                             klu.symbolic,
-                             &klu.common);
-    if (klu.numeric == nullptr) {
-        writeDomainLog(logFile, "熱", "[ERROR] DirectT: KLU 因子分解に失敗（特異/悪条件）");
-        return false;
-    }
-    klu.factorized = true;
-    klu.valueHash = valueHash;
-    return true;
-}
-
-bool solveWithKlu(KluCache& klu, const Eigen::VectorXd& b, Eigen::VectorXd& sol, std::ostream& logFile) {
-    if (!klu.analyzed || !klu.factorized) return false;
-    sol = b;
-    const int ok = klu_solve(klu.symbolic, klu.numeric, klu.n, 1, sol.data(), &klu.common);
-    if (ok == 0) {
-        writeDomainLog(logFile, "熱", "[ERROR] DirectT: KLU solve に失敗");
-        return false;
-    }
-    return true;
-}
-#endif
-
 // 残差が大きい Cholesky 解を LU（KLU 有効時は KLU）で解き直し、残差を検査する。
 // 最初の求解とキャッシュ再利用の両方がこれを使う。Cholesky で解けた行列は LU を
 // 分解していないので、未分解ならここで分解する（キャッシュ側で分解を前提にしない）。
-// scope はログの接頭辞（"DirectT" / "DirectT cached"）。
 bool retrySolveWithLu(DirectTSolverContext& ctx,
                       const Eigen::VectorXd& b,
                       double scaledTol,
@@ -159,59 +35,26 @@ bool retrySolveWithLu(DirectTSolverContext& ctx,
                       const std::string& scope) {
     auto& sparseLu = ctx.sparseLu;
     auto& stats = ctx.stats;
-#if defined(VTSIMNX_USE_KLU) && (VTSIMNX_USE_KLU)
-    auto& klu = ctx.klu;
-#else
-    (void)useKluBackend;
-#endif
     if (!sparseLu.analyzed) return false;
 
+    ThermalSparseLuBackend lu(ctx, logFile, useKluBackend);
     Eigen::VectorXd sol2;
     if (!sparseLu.factorized) {
         ++stats.luFactorize;
-#if defined(VTSIMNX_USE_KLU) && (VTSIMNX_USE_KLU)
-        if (useKluBackend && !factorizeWithKlu(klu, sparseLu.A, sparseLu.valueHash, logFile)) {
-            writeDomainLog(logFile, "熱", "[WARN] " + scope +
-                ": fallback to Eigen::SparseLU after KLU factorize retry failure");
-            useKluBackend = false;
-        }
-        if (!useKluBackend)
-#endif
-        {
-            ensureEigenSparseLuAnalyzed(sparseLu);
-            sparseLu.solver.factorize(sparseLu.A);
-            if (sparseLu.solver.info() != Eigen::Success) {
-                writeDomainLog(logFile, "熱", "[ERROR] " + scope + ": LU 因子分解に失敗（再試行）");
-                return false;
-            }
+        if (!lu.factorize(sparseLu.A,
+                          sparseLu.valueHash,
+                          scope,
+                          "[ERROR] " + scope + ": LU 因子分解に失敗（再試行）")) {
+            return false;
         }
         sparseLu.factorized = true;
     }
-#if defined(VTSIMNX_USE_KLU) && (VTSIMNX_USE_KLU)
-    if (useKluBackend && !solveWithKlu(klu, b, sol2, logFile)) {
-        writeDomainLog(logFile, "熱", "[WARN] " + scope +
-            ": fallback to Eigen::SparseLU after KLU solve retry failure");
-        useKluBackend = false;
-        sparseLu.factorized = false;
-    }
-    if (!useKluBackend)
-#endif
-    {
-        if (!sparseLu.factorized) {
-            ++stats.luFactorize;
-            ensureEigenSparseLuAnalyzed(sparseLu);
-            sparseLu.solver.factorize(sparseLu.A);
-            if (sparseLu.solver.info() != Eigen::Success) {
-                writeDomainLog(logFile, "熱", "[ERROR] " + scope + ": LU 因子分解に失敗（再試行フォールバック）");
-                return false;
-            }
-            sparseLu.factorized = true;
-        }
-        sol2 = sparseLu.solver.solve(b);
-        if (sparseLu.solver.info() != Eigen::Success) {
-            writeDomainLog(logFile, "熱", "[ERROR] " + scope + ": LU solve に失敗（再試行）");
-            return false;
-        }
+    if (!lu.solve(b,
+                  sol2,
+                  scope,
+                  "[ERROR] " + scope + ": LU 因子分解に失敗（再試行フォールバック）",
+                  "[ERROR] " + scope + ": LU solve に失敗（再試行）")) {
+        return false;
     }
     Eigen::VectorXd r2 = sparseLu.A * sol2 - b;
     const double maxResidual2 = (r2.size() > 0) ? r2.cwiseAbs().maxCoeff() : 0.0;
@@ -267,7 +110,8 @@ bool solveSparseDirect(DirectTSolverContext& ctx,
 
     Eigen::VectorXd b(static_cast<int>(n));
     for (size_t i = 0; i < n; ++i) b[static_cast<int>(i)] = system.b[i];
-    bool useKluBackend = shouldUseKluBackend(ctx, logFile);
+    bool useKluBackend = resolveThermalLuBackendPreference(ctx, logFile);
+    ThermalSparseLuBackend luBackend(ctx, logFile, useKluBackend);
 
     const bool needRebuildPattern = (!sparseLu.analyzed) ||
                                    (sparseLu.n != static_cast<int>(n)) ||
@@ -349,28 +193,11 @@ bool solveSparseDirect(DirectTSolverContext& ctx,
         }
 
         if (useKluBackend) {
-#if defined(VTSIMNX_USE_KLU) && (VTSIMNX_USE_KLU)
-            if (!ensureKluPattern(klu, sparseLu.A, static_cast<int>(n), nnz, patternHash, logFile)) {
-                writeDomainLog(logFile, "熱", "[WARN] DirectT: fallback to Eigen::SparseLU after KLU analyze failure");
-                useKluBackend = false;
+            if (!luBackend.analyze(sparseLu.A, static_cast<int>(n), nnz, patternHash, kDirectTScope)) {
+                return false;
             }
-            if (useKluBackend) {
-                sparseLu.analyzed = true;
-                sparseLu.eigenAnalyzed = false;
-            } else {
-                sparseLu.solver.analyzePattern(sparseLu.A);
-                sparseLu.analyzed = true;
-                sparseLu.eigenAnalyzed = true;
-            }
-#else
-            sparseLu.analyzed = false;
-            sparseLu.eigenAnalyzed = false;
-            return false;
-#endif
         } else {
-            sparseLu.solver.analyzePattern(sparseLu.A);
-            sparseLu.analyzed = true;
-            sparseLu.eigenAnalyzed = true;
+            luBackend.analyze(sparseLu.A, static_cast<int>(n), nnz, patternHash, kDirectTScope);
         }
         sparseLu.valueHash = valueHash;
 
@@ -470,55 +297,22 @@ bool solveSparseDirect(DirectTSolverContext& ctx,
     if (!solved) {
         if (!sparseLu.factorized) {
             ++stats.luFactorize;
-#if defined(VTSIMNX_USE_KLU) && (VTSIMNX_USE_KLU)
-            if (useKluBackend) {
-                if (!factorizeWithKlu(klu, sparseLu.A, sparseLu.valueHash, logFile)) {
-                    writeDomainLog(logFile, "熱", "[WARN] DirectT: fallback to Eigen::SparseLU after KLU factorize failure");
-                    useKluBackend = false;
-                }
-            }
-            if (!useKluBackend)
-#endif
-            {
-                ensureEigenSparseLuAnalyzed(sparseLu);
-                sparseLu.solver.factorize(sparseLu.A);
-                if (sparseLu.solver.info() != Eigen::Success) {
-                    writeDomainLog(logFile, "熱", "[ERROR] DirectT: LU 因子分解に失敗（特異/悪条件）");
-                    return false;
-                }
+            if (!luBackend.factorize(sparseLu.A,
+                                     sparseLu.valueHash,
+                                     kDirectTScope,
+                                     "[ERROR] DirectT: LU 因子分解に失敗（特異/悪条件）")) {
+                return false;
             }
             sparseLu.factorized = true;
         }
-#if defined(VTSIMNX_USE_KLU) && (VTSIMNX_USE_KLU)
-        if (useKluBackend) {
-            if (solveWithKlu(klu, b, sol, logFile)) {
-                methodLabel = "KLU";
-            } else {
-                writeDomainLog(logFile, "熱", "[WARN] DirectT: fallback to Eigen::SparseLU after KLU solve failure");
-                useKluBackend = false;
-                sparseLu.factorized = false;
-            }
+        if (!luBackend.solve(b,
+                             sol,
+                             kDirectTScope,
+                             "[ERROR] DirectT: LU 因子分解に失敗（フォールバック経路）",
+                             "[ERROR] DirectT: LU solve に失敗")) {
+            return false;
         }
-        if (!useKluBackend)
-#endif
-        {
-            if (!sparseLu.factorized) {
-                ++stats.luFactorize;
-                ensureEigenSparseLuAnalyzed(sparseLu);
-                sparseLu.solver.factorize(sparseLu.A);
-                if (sparseLu.solver.info() != Eigen::Success) {
-                    writeDomainLog(logFile, "熱", "[ERROR] DirectT: LU 因子分解に失敗（フォールバック経路）");
-                    return false;
-                }
-                sparseLu.factorized = true;
-            }
-            sol = sparseLu.solver.solve(b);
-            if (sparseLu.solver.info() != Eigen::Success) {
-                writeDomainLog(logFile, "熱", "[ERROR] DirectT: LU solve に失敗");
-                return false;
-            }
-            methodLabel = "LU";
-        }
+        methodLabel = luBackend.usingKlu() ? "KLU" : "LU";
     }
 
     // 残差チェック:
@@ -545,7 +339,7 @@ bool solveSparseDirect(DirectTSolverContext& ctx,
         if (usedCholesky) {
             writeDomainLog(logFile, "熱", "[WARN] DirectT: retry with LU due to large residual after Cholesky");
             Eigen::VectorXd sol2;
-            fallbackOk = retrySolveWithLu(ctx, b, scaledTol, useKluBackend, sol2, logFile, "DirectT");
+            fallbackOk = retrySolveWithLu(ctx, b, scaledTol, useKluBackend, sol2, logFile, kDirectTScope);
             if (fallbackOk) {
                 sol = std::move(sol2);
                 methodLabel = useKluBackend ? "KLU(fallback)" : "LU(fallback)";
@@ -583,14 +377,10 @@ bool solveWithCachedFactorization(DirectTSolverContext& ctx,
                                   std::string& methodLabel) {
     auto& sparseLu = ctx.sparseLu;
     auto& chol = ctx.chol;
-    auto& stats = ctx.stats;
-#if defined(VTSIMNX_USE_KLU) && (VTSIMNX_USE_KLU)
-    auto& klu = ctx.klu;
-#endif
-
     const size_t n = x.size();
     if (n == 0) return true;
-    bool useKluBackend = shouldUseKluBackend(ctx, logFile);
+    bool useKluBackend = resolveThermalLuBackendPreference(ctx, logFile);
+    ThermalSparseLuBackend luBackend(ctx, logFile, useKluBackend);
 
     Eigen::VectorXd sol;
     bool ok = false;
@@ -609,35 +399,13 @@ bool solveWithCachedFactorization(DirectTSolverContext& ctx,
         }
     }
     if (!ok && sparseLu.analyzed && sparseLu.factorized) {
-#if defined(VTSIMNX_USE_KLU) && (VTSIMNX_USE_KLU)
-        if (useKluBackend) {
-            ok = solveWithKlu(klu, b, sol, logFile);
-            if (ok) {
-                methodLabel = "KLU(cached)";
-            } else {
-                writeDomainLog(logFile, "熱", "[WARN] DirectT cached: fallback to Eigen::SparseLU after KLU(cached) solve failure");
-                useKluBackend = false;
-                sparseLu.factorized = false;
-            }
-        }
-        if (!useKluBackend)
-#endif
-        {
-            if (!sparseLu.factorized) {
-                ++stats.luFactorize;
-                ensureEigenSparseLuAnalyzed(sparseLu);
-                sparseLu.solver.factorize(sparseLu.A);
-                if (sparseLu.solver.info() != Eigen::Success) {
-                    writeDomainLog(logFile, "熱", "[WARN] DirectT cached: LU factorize failed on fallback");
-                    return false;
-                }
-                sparseLu.factorized = true;
-            }
-            sol = sparseLu.solver.solve(b);
-            if (sparseLu.solver.info() == Eigen::Success) {
-                ok = true;
-                methodLabel = "LU(cached)";
-            }
+        ok = luBackend.solve(b,
+                             sol,
+                             kDirectTCachedScope,
+                             "[WARN] DirectT cached: LU factorize failed on fallback",
+                             std::string());
+        if (ok) {
+            methodLabel = luBackend.usingKlu() ? "KLU(cached)" : "LU(cached)";
         }
     }
     if (!ok) return false;
@@ -664,7 +432,7 @@ bool solveWithCachedFactorization(DirectTSolverContext& ctx,
             if (usedCholesky) {
                 writeDomainLog(logFile, "熱", "[WARN] DirectT cached: retry with LU(cached) due to large residual after Cholesky");
                 Eigen::VectorXd sol2;
-                fallbackOk = retrySolveWithLu(ctx, b, scaledTol, useKluBackend, sol2, logFile, "DirectT cached");
+                fallbackOk = retrySolveWithLu(ctx, b, scaledTol, useKluBackend, sol2, logFile, kDirectTCachedScope);
                 if (fallbackOk) {
                     sol = std::move(sol2);
                     methodLabel = useKluBackend ? "KLU(cached-fallback)" : "LU(cached-fallback)";
@@ -697,12 +465,10 @@ bool solveWithCachedFactorization(DirectTSolverContext& ctx,
 
 void resetOptionalDirectSolverCaches(DirectTSolverContext& ctx) {
 #if defined(VTSIMNX_USE_KLU) && (VTSIMNX_USE_KLU)
-    clearKluAll(ctx.klu);
+    clearThermalKluCache(ctx.klu);
 #else
     (void)ctx;
 #endif
 }
 
 } // namespace ThermalSolverLinearDirect::detail
-
-

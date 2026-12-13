@@ -57,6 +57,7 @@ set(CORE_SOURCES
     core/thermal/thermal_direct_rhs.cpp
     core/thermal/thermal_direct_build.cpp
     core/thermal/thermal_direct_solve.cpp
+    core/thermal/thermal_sparse_lu_backend.cpp
     core/thermal/thermal_direct_postprocess.cpp
     core/humidity/humidity_coupling.cpp
     core/humidity/humidity_solver.cpp
