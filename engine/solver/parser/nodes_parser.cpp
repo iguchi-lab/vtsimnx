@@ -254,8 +254,18 @@ std::vector<VertexProperties> parseNodes(const json& config, std::ostream& logs,
         }
 
         if (node.type == "aircon") {
-            const double dtSeconds =
-                config.at("simulation").at("index").at("timestep").get<double>();
+            const bool needsTimestep =
+                nodeJson.contains("min_on_seconds") || nodeJson.contains("min_off_seconds");
+            double dtSeconds = 0.0;
+            if (needsTimestep) {
+                if (!config.contains("simulation") || !config["simulation"].is_object() ||
+                    !config["simulation"].contains("index") || !config["simulation"]["index"].is_object() ||
+                    !config["simulation"]["index"].contains("timestep")) {
+                    throw std::runtime_error(nodePrefix +
+                                             ": duration in seconds requires simulation.index.timestep");
+                }
+                dtSeconds = config["simulation"]["index"].at("timestep").get<double>();
+            }
             auto readDurationOverride = [&](const char* stepsKey,
                                             const char* secondsKey,
                                             std::optional<std::uint32_t>& out) {
