@@ -50,13 +50,13 @@
   - 既存ケースで `solver.log` の収束結果が一致（文言差は許容範囲定義）。
   - 性能退行がない（`simulation_total` が +3% 以内）。
 
-### H3. `CalcRunResult` のストア抽象化（remote/light の境界）
+### H3. `CalcRunResult` のストア抽象化（remote/light の境界） — **完了**（#169）
 
-- 対象: `vtsimnx/run_calc/run_calc.py`, `vtsimnx/artifacts/get_artifact_file.py`
-- 課題: HTTP取得、schemaキャッシュ、DataFrame復元、エラー処理が一体化。
-- 方針:
-  - `ArtifactStore` 抽象（`fetch_bytes`, `fetch_schema`, `list_keys`）を導入。
-  - `HttpArtifactStore` と `LocalArtifactStore` を分離実装する。
+- 対象: `vtsimnx/run_calc/run_calc.py`, `vtsimnx/artifacts/get_artifact_file.py`, `vtsimnx/artifacts/store.py`
+- 実施:
+  - `ArtifactStore` 抽象（`fetch_bytes`, `fetch_schema`, `list_keys`）を `vtsimnx/artifacts/store.py` に導入。
+  - `HttpArtifactStore`（HTTP 取得・キャッシュ）と `LocalArtifactStore`（ローカルディスク）を分離実装。
+  - `ArtifactClient` は `HttpArtifactStore` の別名として維持。`CalcRunResult` は内部で `ArtifactStore` を利用。
 - 受け入れ条件:
   - 既存 `run_calc` の呼び出しコード変更不要。
   - remote モードで挙動互換、light モードを将来追加可能。

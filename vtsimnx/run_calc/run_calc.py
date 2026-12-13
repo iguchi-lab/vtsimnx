@@ -9,7 +9,8 @@ from typing import Any, Union
 
 import pandas as pd
 
-from vtsimnx.artifacts import ArtifactClient, decode_f32_series
+from vtsimnx.artifacts import HttpArtifactStore, decode_f32_series
+from vtsimnx.artifacts.store import ArtifactStore
 from vtsimnx.artifacts._decode import apply_time_index
 from vtsimnx.artifacts._schema import extract_manifest_error, extract_result_files
 from vtsimnx.artifacts.errors import ArtifactError, ArtifactNotFound
@@ -91,20 +92,20 @@ class CalcRunResult:
     errors: dict[str, str] = field(default_factory=dict)
     _dataframes: dict[str, pd.DataFrame] = field(default_factory=dict, repr=False)
     _log_text: str | None = field(default=None, repr=False)
-    _artifact_client: ArtifactClient | None = field(default=None, repr=False)
+    _artifact_store: ArtifactStore | None = field(default=None, repr=False)
     client_profile: dict[str, Any] = field(default_factory=dict)
     _series_profiles: dict[str, dict[str, Any]] = field(default_factory=dict, repr=False)
     _log_profile: dict[str, Any] = field(default_factory=dict, repr=False)
 
-    def _get_artifact_client(self) -> ArtifactClient:
-        if self._artifact_client is None:
-            client = ArtifactClient(
+    def _get_artifact_store(self) -> ArtifactStore:
+        if self._artifact_store is None:
+            store: ArtifactStore = HttpArtifactStore(
                 self.base_url, self.artifact_dir, api_key=self.api_key
             )
             # /runs レスポンスを seed し、追加の manifest GET を避ける
-            client.seed_manifest(self.output)
-            self._artifact_client = client
-        return self._artifact_client
+            store.seed_manifest(self.output)
+            self._artifact_store = store
+        return self._artifact_store
 
     def _want_raise(self, raise_on_error: bool | None) -> bool:
         return self.raise_on_error if raise_on_error is None else bool(raise_on_error)
@@ -215,7 +216,7 @@ class CalcRunResult:
         solver.log などのログ本文を返す（必要なら取得）。
 
         - /runレスポンスに log.text が埋まっている場合はそれを使う（HTTP GET不要）
-        - 無い場合は log_file を見て ArtifactClient で取得する
+        - 無い場合は log_file を見て ArtifactStore で取得する
         - 失敗時は既定で errors['__log__'] に記録して None。raise_on_error=True なら例外
         """
         if self._log_text is not None:
@@ -237,8 +238,8 @@ class CalcRunResult:
 
         try:
             t0 = time.perf_counter()
-            client = self._get_artifact_client()
-            raw = client.get_bytes(log_file)
+            store = self._get_artifact_store()
+            raw = store.fetch_bytes(log_file)
             t1 = time.perf_counter()
             self._log_text = bytes(raw).decode("utf-8", errors="replace")
             self._log_profile = {
@@ -288,12 +289,12 @@ class CalcRunResult:
             return None
 
         try:
-            client = self._get_artifact_client()
+            store = self._get_artifact_store()
             t0 = time.perf_counter()
 
             t_schema0 = time.perf_counter()
-            schema_was_cached = client._schema is not None
-            schema = client.get_schema()
+            schema_was_cached = getattr(store, "_schema", None) is not None
+            schema = store.fetch_schema()
             t_schema1 = time.perf_counter()
             schema_fetch_ms = 0.0 if schema_was_cached else (t_schema1 - t_schema0) * 1000.0
 
@@ -304,7 +305,7 @@ class CalcRunResult:
             index_spec = _pick_index_spec(self.output, self.config, expected_length=T)
 
             t_bin0 = time.perf_counter()
-            data = client.get_bytes(fname)
+            data = store.fetch_bytes(fname)
             t_bin1 = time.perf_counter()
 
             df = decode_f32_series(
