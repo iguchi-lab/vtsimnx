@@ -5,7 +5,7 @@ from typing import Any, Union
 
 import pandas as pd
 
-from .client import ArtifactClient
+from .store import HttpArtifactStore
 
 
 def get_artifact_bytes(
@@ -29,8 +29,8 @@ def get_artifact_bytes(
     - output_path を指定すると保存も行う
     - manifest を渡すと再 GET を省略できる
     """
-    client = ArtifactClient(base_url, artifact_dir, api_key=api_key, timeout=timeout)
-    return client.get_bytes(filename, output_path=output_path, manifest=manifest)
+    store = HttpArtifactStore(base_url, artifact_dir, api_key=api_key, timeout=timeout)
+    return store.fetch_bytes(filename, output_path=output_path, manifest=manifest)
 
 
 def get_artifact_file(
@@ -57,8 +57,8 @@ def get_artifact_file(
       - 単位は ``DataFrame.attrs["unit"]``（``vtsimnx.units.SERIES_UNITS``）
     - それ以外は取得したバイト列を返す
     """
-    client = ArtifactClient(base_url, artifact_dir, api_key=api_key, timeout=timeout)
-    return client.get_file(filename, output_path=output_path, index_spec=index_spec)
+    store = HttpArtifactStore(base_url, artifact_dir, api_key=api_key, timeout=timeout)
+    return store.get_file(filename, output_path=output_path, index_spec=index_spec)
 
 
 __all__ = ["get_artifact_bytes", "get_artifact_file"]
