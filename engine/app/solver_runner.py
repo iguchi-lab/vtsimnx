@@ -13,7 +13,6 @@ from pathlib import Path
 from typing import Any
 from datetime import datetime, timezone
 import uuid
-import os
 import hashlib
 import tempfile
 import shutil
@@ -135,27 +134,18 @@ def _artifact_dir_for_manifest_write(artifact_dir: str) -> Path | None:
     return candidate
 
 
-def _env_int(name: str, default: int) -> int:
-    raw = os.getenv(name)
-    if raw is None or not str(raw).strip():
-        return int(default)
-    try:
-        return int(str(raw).strip())
-    except ValueError:
-        return int(default)
-
-
 def cleanup_work_ephemera(*, now: float | None = None) -> dict[str, int]:
     """
     replay / 入力キャッシュの TTL 掃除と、空になった work/runs/<id>/ の削除。
 
-    環境変数（秒。0 で無効）:
-      VTSIMNX_REPLAY_TTL_SEC        既定 604800（7日）
-      VTSIMNX_INPUT_CACHE_TTL_SEC   既定 604800（7日）
+    TTL は `app.settings`（VTSIMNX_REPLAY_TTL_SEC / INPUT_CACHE_TTL_SEC）を参照。
     """
+    from app.settings import get_settings
+
     now_ts = time_mod.time() if now is None else float(now)
-    replay_ttl = _env_int("VTSIMNX_REPLAY_TTL_SEC", 7 * 24 * 3600)
-    cache_ttl = _env_int("VTSIMNX_INPUT_CACHE_TTL_SEC", 7 * 24 * 3600)
+    cfg = get_settings()
+    replay_ttl = cfg.replay_ttl_sec
+    cache_ttl = cfg.input_cache_ttl_sec
     work = BASE_DIR / "work"
     deleted_replay = 0
     deleted_cache = 0
@@ -240,7 +230,9 @@ def cleanup_run_workdir(run_id: str, *, keep_artifacts: bool = True) -> None:
             shutil.rmtree(run_dir, ignore_errors=True)
             return
 
-        if os.getenv("VTSIMNX_KEEP_RUN_FILES") is not None:
+        from app.settings import get_settings
+
+        if get_settings().keep_run_files:
             return
         for pattern in ("input.*", "output.*", "builder.log.tmp", "input.cache.tmp.*"):
             for p in run_dir.glob(pattern):
@@ -464,17 +456,11 @@ def _invoke_solver(
     共通のソルバ実行ロジック。
     subprocess の設定やエラーハンドリングを一箇所に集約する。
     環境変数 VTSIMNX_SOLVER_TIMEOUT（秒・正の整数）を設定すると、その秒数で打ち切る。
-    未設定または 0 の場合はタイムアウトなし。
+    未設定または 0 の場合はタイムアウトなし（`app.settings`）。
     """
-    timeout_s: int | None = None
-    try:
-        raw = os.getenv("VTSIMNX_SOLVER_TIMEOUT", "").strip()
-        if raw:
-            t = int(raw)
-            if t > 0:
-                timeout_s = t
-    except ValueError:
-        pass
+    from app.settings import get_settings
+
+    timeout_s = get_settings().solver_timeout_sec
 
     proc = subprocess.Popen(
         [str(SOLVER_EXE), str(input_path), str(output_path)],
@@ -666,12 +652,12 @@ def run_solver(
     run_dir = run_workdir(run_id)
     output_path = run_dir / f"output.{run_id}.json"
 
-    keep_run_files = os.getenv("VTSIMNX_KEEP_RUN_FILES") is not None
-    pretty_input = os.getenv("VTSIMNX_PRETTY_INPUT") is not None
-    if keep_run_files and os.getenv("VTSIMNX_PRETTY_INPUT") is None:
-        pretty_input = True
+    from app.settings import get_settings
 
-    use_input_cache = os.getenv("VTSIMNX_INPUT_CACHE") is not None
+    cfg = get_settings()
+    keep_run_files = cfg.keep_run_files
+    pretty_input = cfg.pretty_input
+    use_input_cache = cfg.input_cache
 
     cached_input = False
     if use_input_cache:

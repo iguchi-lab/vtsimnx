@@ -3,17 +3,13 @@
 
 ラボ規模運用向け。uvicorn worker=1 を前提とする。
 
-環境変数:
-  VTSIMNX_MAX_WORKERS       ThreadPool 上限（既定 1）
-  VTSIMNX_JOB_TTL_SEC       完了ジョブの保持秒（既定 86400=24h、0 で TTL 無効）
-  VTSIMNX_MAX_JOB_RECORDS   ジョブレコード上限（既定 1000、0 で件数制限無効）
+環境変数は `app.settings`（VTSIMNX_MAX_WORKERS / JOB_TTL_SEC / MAX_JOB_RECORDS）を参照。
 """
 from __future__ import annotations
 
 import hashlib
 import json
 import logging
-import os
 import threading
 import time
 import uuid
@@ -23,6 +19,7 @@ from datetime import datetime, timezone
 from typing import Any
 from pathlib import Path
 
+from app.settings import get_settings
 from app.simulation import SimulationResult, execute_simulation
 from app.solver_runner import terminate_solver
 from app.cancellation import SimulationCancelled
@@ -35,13 +32,6 @@ _TERMINAL = frozenset({"succeeded", "failed", "cancelled"})
 
 def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
-
-
-def _env_int(name: str, default: int) -> int:
-    try:
-        return int(os.getenv(name, str(default)))
-    except ValueError:
-        return default
 
 
 def compute_input_hash(payload: dict[str, Any]) -> str:
@@ -152,16 +142,13 @@ class RunManager:
         max_job_records: int | None = None,
         state_dir: Path | None = None,
     ) -> None:
+        cfg = get_settings()
         if max_workers is None:
-            max_workers = _env_int("VTSIMNX_MAX_WORKERS", 1)
+            max_workers = cfg.max_workers
         max_workers = max(1, int(max_workers))
         self._max_workers = max_workers
-        self._job_ttl_sec = (
-            _env_int("VTSIMNX_JOB_TTL_SEC", 24 * 3600) if job_ttl_sec is None else int(job_ttl_sec)
-        )
-        self._max_job_records = (
-            _env_int("VTSIMNX_MAX_JOB_RECORDS", 1000) if max_job_records is None else int(max_job_records)
-        )
+        self._job_ttl_sec = cfg.job_ttl_sec if job_ttl_sec is None else int(job_ttl_sec)
+        self._max_job_records = cfg.max_job_records if max_job_records is None else int(max_job_records)
         self._lock = threading.RLock()
         self._jobs: dict[str, JobRecord] = {}
         self._hash_index: dict[str, str] = {}  # input_hash -> run_id for queued/running

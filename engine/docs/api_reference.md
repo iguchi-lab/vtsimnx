@@ -57,6 +57,8 @@ flowchart LR
 
 ### Artifact 保持ポリシー
 
+環境変数の正本一覧は [`env_vars.md`](env_vars.md)（`python -m app.settings` で再生成可）。
+
 | 環境変数 | 既定 | 意味 |
 |---|---|---|
 | `VTSIMNX_ARTIFACT_TTL_SEC` | 604800（7日） | 成果物 TTL（0 で無効） |

@@ -91,10 +91,10 @@
 
 ## 3. Low Priority（余力時）
 
-### L1. `VTSIMNX_*` 環境変数の集約
+### L1. `VTSIMNX_*` 環境変数の集約 — **完了**（#165）
 
-- 対象: `engine/app/*`, `engine/solver/app/*`
-- 方針: 起動時に設定を一元読み込みし、モジュール内の直接参照を減らす。
+- 実施: `engine/app/settings.py` に `Settings` / `ENV_CATALOG` を集約。`python -m app.settings` で表出力。
+- 文書: `engine/docs/env_vars.md`
 
 ### L1b. mypy `app.builder.*` 除外解除 — **完了**（#168）
 
