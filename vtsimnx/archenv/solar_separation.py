@@ -2,7 +2,7 @@
 
 モデルと共通条件は「拡張アメダス気象データ」解説書 8.2.1 の SplitG に合わせる。
 
-- モデル: Erbs（既定）, Udagawa, Nagata, Watanabe, Perez（DIRINT）
+- モデル: Erbs（既定）, Udagawa, Nagata, Watanabe（解説書の Perez は補正係数表を外部に頼るため採用しない）
 - 共通条件:
   - 太陽定数 1367 W/m²（WMO CIMO-VIII, 1981）
   - 法線面大気外日射量は太陽・地球間距離で補正する
@@ -23,7 +23,6 @@ import numpy as np
 import pandas as pd
 
 from . import columns as C
-from ._dirint_coeffs import DIRINT_COEFFS
 from .archenv import Solar_I, Wh_to_MJ
 
 SOLAR_CONSTANT_W = 1367.0
@@ -35,11 +34,9 @@ MIN_CALC_ALTITUDE_DEG = 3.0
 MAX_ATMOSPHERIC_TRANSMITTANCE = 0.85
 """Nagata・Watanabe で使う大気透過率 P の上限（SplitG）。"""
 
-SEPARATION_MODELS = ("erbs", "udagawa", "nagata", "watanabe", "perez")
+SEPARATION_MODELS = ("erbs", "udagawa", "nagata", "watanabe")
 
 _P_BISECTION_ITERATIONS = 60
-_PEREZ_MAX_AIRMASS = 12.0  # pvlib の disc と同じ頭打ち（GH 450）
-_DIRINT_TABLE = np.asarray(DIRINT_COEFFS, dtype="float64")  # (6, 6, 7, 5)
 
 
 # ---------------------------------------------------------------------------
@@ -125,11 +122,11 @@ def _bisect_transmittance(residual, n: int) -> np.ndarray:
 # ---------------------------------------------------------------------------
 
 
-def _erbs(ig, i0, s, kt, **_):
+def _erbs(ig, i0, s, kt):
     return None, ig * _erbs_diffuse_fraction(kt)
 
 
-def _udagawa(ig, i0, s, kt, **_):
+def _udagawa(ig, i0, s, kt):
     kc = (0.5163 + 0.333 * s + 0.00803 * s**2) * i0 * s  # 式 (8.20)
     cloudy = i0 * (2.277 - 1.258 * s + 0.2396 * s**2) * kt**3  # 式 (8.22)
     clear = i0 * (-0.43 + 1.43 * kt)  # 式 (8.23)
@@ -150,7 +147,7 @@ def _watanabe_diffuse(i0, s, p):
 def _bouguer_split(diffuse_fn):
     """Bouguer 式 (8.43) と天空日射量モデルを式 (8.44) で連立して P を求める。"""
 
-    def model(ig, i0, s, kt, **_):
+    def model(ig, i0, s, kt):
         def residual(p):
             return i0 * p ** (1.0 / s) * s + diffuse_fn(i0, s, p) - ig
 
@@ -160,74 +157,11 @@ def _bouguer_split(diffuse_fn):
     return model
 
 
-def _kasten_airmass(s: np.ndarray) -> np.ndarray:
-    """相対エアマス（Kasten 1966）。式 (8.42)。"""
-    zenith_deg = 90.0 - np.degrees(np.arcsin(np.clip(s, -1.0, 1.0)))
-    return 1.0 / (s + 0.15 * (93.885 - zenith_deg) ** -1.253)
-
-
-def _bin(values: np.ndarray, edges: tuple[float, ...], *, closed_last: bool) -> np.ndarray:
-    """edges[k] <= v < edges[k+1] を k（0 始まり）に割り当てる。範囲外は -1。"""
-    out = np.full(values.shape, -1, dtype=np.int64)
-    for k in range(len(edges) - 1):
-        lo, hi = edges[k], edges[k + 1]
-        last = k == len(edges) - 2
-        inside = (values >= lo) & ((values <= hi) if (last and closed_last) else (values < hi))
-        out[inside] = k
-    return out
-
-
-def _perez(ig, i0, s, kt, *, kt_prime_all, day, dew_point_c, use_delta_kt_prime, **_):
-    """Perez et al. (1992) の DIRINT。式 (8.30)〜(8.42)。補正係数表は pvlib と同じ。"""
-    kt = np.clip(kt, 0.0, 1.0)
-    m = np.minimum(_kasten_airmass(s), _PEREZ_MAX_AIRMASS)
-    cloudy = kt <= 0.6
-    a = np.where(cloudy, 0.512 + kt * (-1.560 + kt * (2.286 - 2.222 * kt)),
-                 -5.743 + kt * (21.77 + kt * (-27.49 + 11.56 * kt)))
-    b = np.where(cloudy, 0.370 + 0.962 * kt, 41.40 + kt * (-118.5 + kt * (66.05 + 31.90 * kt)))
-    c = np.where(cloudy, -0.280 + kt * (0.932 - 2.048 * kt),
-                 -47.01 + kt * (184.2 + kt * (-222.0 + 73.81 * kt)))
-    knc = 0.866 + m * (-0.122 + m * (0.0121 + m * (-0.000653 + 0.000014 * m)))
-    disc = np.maximum(i0 * (knc - (a + b * np.exp(m * c))), 0.0)
-
-    kt_prime = kt_prime_all[day]
-    kt_bin = _bin(kt_prime, (0.0, 0.24, 0.4, 0.56, 0.7, 0.8, 1.0), closed_last=True)
-    zenith_deg = 90.0 - np.degrees(np.arcsin(np.clip(s, -1.0, 1.0)))
-    z_bin = _bin(zenith_deg, (0.0, 25.0, 40.0, 55.0, 70.0, 80.0, np.inf), closed_last=False)
-
-    if use_delta_kt_prime:
-        nxt = np.roll(kt_prime_all, -1)
-        prv = np.roll(kt_prime_all, 1)
-        if len(kt_prime_all) > 1:
-            nxt[-1] = prv[-1]
-            prv[0] = nxt[0]
-        else:
-            nxt[:] = kt_prime_all
-            prv[:] = kt_prime_all
-        delta = 0.5 * (np.abs(kt_prime_all - nxt) + np.abs(kt_prime_all - prv))
-        d_bin = _bin(delta[day], (0.0, 0.015, 0.035, 0.07, 0.15, 0.3, 1.0), closed_last=True)
-    else:
-        d_bin = np.full(len(ig), 6, dtype=np.int64)
-
-    if dew_point_c is not None:
-        w = np.exp(0.07 * np.asarray(dew_point_c, dtype="float64")[day] - 0.075)  # 式 (8.41)
-        w_bin = _bin(w, (0.0, 1.0, 2.0, 3.0, np.inf), closed_last=False)
-        w_bin = np.where(np.isfinite(w), w_bin, 4)
-    else:
-        w_bin = np.full(len(ig), 4, dtype=np.int64)
-
-    ok = (kt_bin >= 0) & (z_bin >= 0) & (d_bin >= 0) & (w_bin >= 0)
-    x = np.zeros(len(ig))
-    x[ok] = _DIRINT_TABLE[kt_bin[ok], z_bin[ok], d_bin[ok], w_bin[ok]]
-    return disc * x, None
-
-
 _MODELS = {
     "erbs": _erbs,
     "udagawa": _udagawa,
     "nagata": _bouguer_split(_nagata_diffuse),
     "watanabe": _bouguer_split(_watanabe_diffuse),
-    "perez": _perez,
 }
 
 
@@ -237,11 +171,9 @@ def split_global_irradiance(
     day_of_year: Any,
     *,
     model: str = "erbs",
-    dew_point_c: Any = None,
     solar_constant: float = SOLAR_CONSTANT_W,
     min_calc_altitude_deg: float = MIN_CALC_ALTITUDE_DEG,
     min_sun_alt_deg: float = 0.0,
-    use_delta_kt_prime: bool = True,
 ) -> dict[str, np.ndarray]:
     """水平面全天日射量を法線面直達・水平面天空日射量に分ける（配列版）。
 
@@ -250,11 +182,9 @@ def split_global_irradiance(
     ghi : 水平面全天日射量 [W/m²]
     altitude_deg : 太陽高度 [deg]
     day_of_year : 年間通日（大気外日射量の距離補正に使う）
-    model : "erbs"（既定）, "udagawa", "nagata", "watanabe", "perez"
-    dew_point_c : 露点温度 [°C]。Perez だけが使う。None なら可降水量の区分を「なし」とする
+    model : "erbs"（既定）, "udagawa", "nagata", "watanabe"
     min_calc_altitude_deg : 計算に使う太陽高度の下限（既定 3°）
     min_sun_alt_deg : これ以下の太陽高度では全天日射量をすべて天空日射量とする（既定 0°）
-    use_delta_kt_prime : Perez で前後の時刻との Kt' の差を使う（配列は時刻順であること）
 
     Returns
     -------
@@ -280,16 +210,7 @@ def split_global_irradiance(
 
     if day.any():
         ig, i0, s, kt = ig_all[day], i0_all[day], s_all[day], kt_all[day]
-        m_all = _kasten_airmass(s_all)
-        factor = 1.031 * np.exp(-1.4 / (0.9 + 9.4 / m_all)) + 0.1  # 式 (8.39)
-        kt_prime_all = np.where(day, np.clip(np.clip(kt_all, 0.0, 1.0) / factor, 0.0, 1.0), 0.0)
-        ib, id_ = _MODELS[key](
-            ig, i0, s, kt,
-            kt_prime_all=kt_prime_all,
-            day=day,
-            dew_point_c=dew_point_c,
-            use_delta_kt_prime=use_delta_kt_prime,
-        )
+        ib, id_ = _MODELS[key](ig, i0, s, kt)
         if ib is None:
             ib = (ig - id_) / s  # 式 (8.18)
         # 式 (8.16) を満たしたまま、Ib を 0 以上・大気外日射量以下、Id を 0 以上に収める。
@@ -305,10 +226,8 @@ def sep_direct_diffuse(
     min_sun_alt_deg: float = 0.0,
     *,
     model: str = "erbs",
-    dew_point: pd.Series | None = None,
     solar_constant: float = SOLAR_CONSTANT_W,
     min_calc_altitude_deg: float = MIN_CALC_ALTITUDE_DEG,
-    use_delta_kt_prime: bool = True,
 ) -> pd.DataFrame:
     """全天日射量 [W/m²] と太陽高度 [deg] から直散分離を行い Kt/DHI/DNI を返す。
 
@@ -321,19 +240,14 @@ def sep_direct_diffuse(
         doy = s_ig.index.dayofyear.to_numpy(dtype="float64")
     else:
         doy = np.full(len(s_ig), 365.0 / 4.0)  # cos(π/2) = 0 → 補正なし
-    dew = None
-    if dew_point is not None:
-        dew = pd.Series(dew_point).reindex(s_ig.index).to_numpy(dtype="float64")
     out = split_global_irradiance(
         df[C.GHI].to_numpy(),
         df[C.SOLAR_ALTITUDE_DEG].to_numpy(),
         doy,
         model=model,
-        dew_point_c=dew,
         solar_constant=solar_constant,
         min_calc_altitude_deg=min_calc_altitude_deg,
         min_sun_alt_deg=min_sun_alt_deg,
-        use_delta_kt_prime=use_delta_kt_prime,
     )
     df[C.CLEARNESS_INDEX_KT] = out["kt"]
     df[C.DHI] = out["dhi"]

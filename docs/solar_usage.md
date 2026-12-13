@@ -56,7 +56,7 @@
   - `solar_altitude_deg`
   - `solar_azimuth_deg`（南0°・東負・西正へ変換済み）
 
-### `sep_direct_diffuse(s_ig, s_hs, min_sun_alt_deg=0.0, *, model="erbs", dew_point=None)`（下位ユーティリティ）
+### `sep_direct_diffuse(s_ig, s_hs, min_sun_alt_deg=0.0, *, model="erbs")`（下位ユーティリティ）
 
 全天日射量（GHI）と太陽高度から直散分離します。モデルと計算条件は「拡張アメダス気象データ」解説書 8.2.1 の SplitG に合わせています。
 
@@ -67,8 +67,6 @@
   - `s_ig`: GHI [W/m²]（index は `DatetimeIndex`。年間通日を大気外日射量の距離補正に使う）
   - `s_hs`: 太陽高度（deg）
   - `model`: 直散分離モデル（下表。既定 `"erbs"`）
-  - `dew_point`: 露点温度 [°C] の Series（`"perez"` だけが使う。省略時は可降水量の区分を「なし」として扱う）
-  - `use_delta_kt_prime`: Perez で前後の時刻との Kt' の差を使う（既定 True。系列は時刻順であること）
 - 出力:
   - `clearness_index_kt`
   - `dhi`
@@ -80,7 +78,6 @@
 | `"udagawa"` | 法線面直達日射量 | 8.20〜8.23 | Kc を境に 2 式を使い分ける |
 | `"nagata"` | 水平面天空日射量 | 8.19, 8.43, 8.44 | 快晴が前提。Bouguer 式と連立して大気透過率 P を求める |
 | `"watanabe"` | 水平面天空日射量 | 8.28, 8.29, 8.43, 8.44 | Bouguer 式と連立して P を求める |
-| `"perez"` | 法線面直達日射量 | 8.30〜8.42 | DIRINT。補正係数表は pvlib から転記（BSD 3-Clause、`_dirint_coeffs.py`） |
 
 共通の計算条件（すべてのモデルに適用）:
 
@@ -90,7 +87,7 @@
 - 太陽高度が `min_sun_alt_deg`（既定 0°）以下の時刻は、全天日射量をすべて天空日射量とする
 - 分離後は常に `IG = Ib sin h + Id`（式 8.16、h は 3° 以上）を満たし、Ib は 0 以上・法線面大気外日射量以下、Id は 0 以上に収める
 
-解説書 8.2.1 (3) の比較（気象庁 14 地点の法線面直達日射量）では、平均 RMSE は Perez 0.254、Erbs 0.260、Udagawa 0.305、Watanabe 0.345、Nagata 0.430 MJ/(m² h) で、解説書は Perez を推奨法としています。vtsimnx の既定は、従来との連続性から Erbs です。
+解説書 8.2.1 (3) の比較（気象庁 14 地点の法線面直達日射量）では、平均 RMSE は Perez 0.254、Erbs 0.260、Udagawa 0.305、Watanabe 0.345、Nagata 0.430 MJ/(m² h) で、解説書は Perez を推奨法としています。Perez（DIRINT）は補正係数表 X(Kt', Z, ΔKt', W) が解説書に載っておらず外部の資料に頼るため、vtsimnx では採用していません。既定は、Perez に次いで誤差が小さく、従来との連続性もある Erbs です。
 
 旧版（v1.11 まで）の Erbs は、Kt > 0.80 の係数が 0.365 になっていました（原式は 0.165）。また太陽定数 1365 W/m²・距離補正なし・太陽高度の下限なしで計算していました。
 
@@ -108,7 +105,7 @@ solar_gain_by_angles(
     glass=False, return_details=False,
     use_astro=False, time_alignment="timestamp", timestamp_ref="start",
     min_sun_alt_deg=0.0, solar_mode="all",
-    separation_model="erbs", dew_point=None,
+    separation_model="erbs",
 )
 ```
 
@@ -149,7 +146,7 @@ solar_gain_by_angles_with_shade(
     glass=False, return_details=False,
     use_astro=False, time_alignment="timestamp", timestamp_ref="start",
     min_sun_alt_deg=0.0, solar_mode="all",
-    separation_model="erbs", dew_point=None,
+    separation_model="erbs",
 )
 ```
 
