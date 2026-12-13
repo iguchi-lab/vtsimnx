@@ -29,6 +29,8 @@ dist/
 .coverage
 coverage.xml
 htmlcov/
+engine/build-coverage/
+engine/coverage-focus/
 
 # Tool caches
 .ruff_cache/

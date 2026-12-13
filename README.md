@@ -100,6 +100,7 @@ AI への指令: [`docs/ai_authoring.md`](docs/ai_authoring.md)
 | `physics-regression` | physics marker のベースライン回帰（Python 3.11） |
 | `perf-history` | 性能ベンチ（LU/空調回数で合否、壁時計は警告, Python 3.11） |
 | `cpp-solver` | CMake ビルド + CTest |
+| `cpp-focus-coverage` | 圧力フォールバック / 空調能力 / LU fallback の行カバレッジ計測 |
 | `package` | wheel ビルド → クリーン環境へ install → import 確認（Python 3.11） |
 | `example` | uvicorn 起動 + `examples/run_calc_minimal.py`（Python 3.11） |
 

@@ -1,0 +1,91 @@
+{
+  "schema_version": 1,
+  "required_files": [
+    "aircon_capacity.cpp",
+    "pressure_solver_fallback.cpp",
+    "pressure_solver_fallback_aggregate.cpp",
+    "pressure_solver_fallback_decision.cpp",
+    "pressure_solver_fallback_full.cpp",
+    "pressure_solver_fallback_mutation.cpp",
+    "pressure_solver_fallback_partition.cpp",
+    "thermal_direct_solve.cpp"
+  ],
+  "files": {
+    "aircon_capacity.cpp": {
+      "file": "aircon/aircon_capacity.cpp",
+      "line_covered": 196,
+      "line_total": 227,
+      "line_percent": 86.34,
+      "branch_covered": 147,
+      "branch_total": 220,
+      "branch_percent": 66.82
+    },
+    "pressure_solver_fallback.cpp": {
+      "file": "core/ventilation/pressure_solver_fallback.cpp",
+      "line_covered": 68,
+      "line_total": 88,
+      "line_percent": 77.27,
+      "branch_covered": 70,
+      "branch_total": 110,
+      "branch_percent": 63.64
+    },
+    "pressure_solver_fallback_aggregate.cpp": {
+      "file": "core/ventilation/pressure_solver_fallback_aggregate.cpp",
+      "line_covered": 151,
+      "line_total": 196,
+      "line_percent": 77.04,
+      "branch_covered": 130,
+      "branch_total": 256,
+      "branch_percent": 50.78
+    },
+    "pressure_solver_fallback_decision.cpp": {
+      "file": "core/ventilation/pressure_solver_fallback_decision.cpp",
+      "line_covered": 122,
+      "line_total": 181,
+      "line_percent": 67.4,
+      "branch_covered": 150,
+      "branch_total": 341,
+      "branch_percent": 43.99
+    },
+    "pressure_solver_fallback_full.cpp": {
+      "file": "core/ventilation/pressure_solver_fallback_full.cpp",
+      "line_covered": 105,
+      "line_total": 123,
+      "line_percent": 85.37,
+      "branch_covered": 102,
+      "branch_total": 168,
+      "branch_percent": 60.71
+    },
+    "pressure_solver_fallback_mutation.cpp": {
+      "file": "core/ventilation/pressure_solver_fallback_mutation.cpp",
+      "line_covered": 44,
+      "line_total": 49,
+      "line_percent": 89.8,
+      "branch_covered": 59,
+      "branch_total": 71,
+      "branch_percent": 83.1
+    },
+    "pressure_solver_fallback_partition.cpp": {
+      "file": "core/ventilation/pressure_solver_fallback_partition.cpp",
+      "line_covered": 119,
+      "line_total": 170,
+      "line_percent": 70.0,
+      "branch_covered": 142,
+      "branch_total": 306,
+      "branch_percent": 46.41
+    },
+    "thermal_direct_solve.cpp": {
+      "file": "core/thermal/thermal_direct_solve.cpp",
+      "line_covered": 321,
+      "line_total": 453,
+      "line_percent": 70.86,
+      "branch_covered": 300,
+      "branch_total": 652,
+      "branch_percent": 46.01
+    }
+  },
+  "missing": [],
+  "uncovered": [],
+  "ok": true,
+  "note": "Snapshot from focused C++ coverage run (Issue #171). CI gates on line_covered > 0 for each required file; percentages here are informational."
+}

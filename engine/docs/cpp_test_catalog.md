@@ -200,6 +200,23 @@
     - 2ステップケースで `applyPreset` ログが毎ステップ出ることを確認
   - 合格基準: 返り値0、出力JSON/成果物/ログ条件を満たす
 
-## 3. DUCT_CENTRAL詳細への導線
+## 3. 分岐の多い箇所のカバレッジ計測（Issue #171）
+
+圧力フォールバック・空調能力制限・熱 LU fallback など、分岐が多いモジュールが
+フォーカス CTest で通過しているかを gcov/gcovr で測ります。
+
+```bash
+bash engine/scripts/measure_focus_coverage.sh
+```
+
+- CMake: `-DVTSIMNX_ENABLE_COVERAGE=ON`（sanitizer と併用不可）
+- 対象ソース: `pressure_solver_fallback*.cpp`, `aircon_capacity.cpp`, `thermal_direct_solve.cpp`
+- 実行テスト: `pressure_acceptance_coupling` / `pressure_sparse_blocks` / `pressure_solver_safety` /
+  `thermal_direct_lu_fallback` / `aircon_controller` / `simulation_control_flow`
+- 合否: 各対象ファイルの実行行数が 0 より大きいこと（割合の下限は設けない）
+- 参考スナップショット: `engine/docs/internal/focus_coverage_baseline.json`
+- CI: `cpp-focus-coverage` ジョブがレポートを artifact に保存
+
+## 4. DUCT_CENTRAL詳細への導線
 
 - DUCT_CENTRAL 実装/回帰の詳細は `docs/duct_central_model_validation.md` を参照。
