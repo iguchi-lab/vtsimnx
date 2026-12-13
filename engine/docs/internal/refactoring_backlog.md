@@ -82,6 +82,10 @@
 
 - 実施: `solver_input_cache` / `solver_invocation` / `solver_artifacts` に分割。`solver_runner.py` は facade（`BASE_DIR` / `SOLVER_EXE` / `run_solver` 等の互換面を維持）。
 
+### M2b. `validate.py` の対象別分割 — **完了**（#167）
+
+- 実施: `validate_common` / `validate_sim` / `validate_nodes` / `validate_aircon` / `validate_branches`。`validate.py` は facade。
+
 ### M3. builder オプションの dataclass 化 — **完了**
 
 - 実施: `engine/app/builder/build_options.py` の `BuildOptions.resolve()`。公開 `build_config*` シグネチャは維持。
