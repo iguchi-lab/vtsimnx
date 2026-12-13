@@ -89,10 +89,3 @@ pretty = true
 exclude = [
   "(?x)(^examples/vs_simheat_sample\\.py$|^build/|^dist/|^engine/build|^engine/work/)",
 ]
-
-[[tool.mypy.overrides]]
-module = [
-  "app.builder.*",
-]
-ignore_errors = true
-# builder の TypedDict 整合は段階的に厳密化する。pytest で契約を担保する。

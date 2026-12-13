@@ -6,7 +6,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Iterator, Literal, TypedDict
+from typing import Any, Iterator, Literal, TypedDict, cast
 
 import numpy as np
 from app.aircon_validation import validate_aircon_spec
@@ -381,6 +381,8 @@ def _validate_response_conduction(branch: dict[str, Any]) -> list[str]:
     # area
     area = branch.get("area")
     try:
+        if area is None:
+            raise TypeError("area is missing")
         area_f = float(area)
     except Exception:
         errors.append(f"{ctx} の 'area' は数値である必要があります")
@@ -444,7 +446,7 @@ def set_default_generation(branch: dict[str, Any], sim_config: SimConfigType, fi
         field,
         length=length,
         default=0.0,
-        fill_if_missing=bool(sim_config["calc_flag"][calc_flag]),
+        fill_if_missing=bool(sim_config["calc_flag"][cast(Literal["p", "t", "x", "c"], calc_flag)]),
         expand_scalars=True,
         element_type="number",
     )
@@ -567,16 +569,19 @@ def validate_sim_config(sim_config: dict[str, Any]) -> tuple[SimConfigType, Vali
     logger.info("sim_configのバリデーションを開始します。")
     warnings: list[str] = []
 
+    def _as_sim() -> SimConfigType:
+        return cast(SimConfigType, sim_config)
+
     result = validate_required_fields(sim_config, ["index", "tolerance", "calc_flag"], "sim_config")
     if not result.is_valid:
-        return sim_config, result
+        return _as_sim(), result
 
     # 未知キーはログに出しつつ削除
     warnings.extend(strip_unknown_fields(sim_config, _allowed_keys(SimConfigType), "sim_config"))
 
     result = validate_required_fields(sim_config["index"], ["start", "end", "timestep", "length"], "indexセクション")
     if not result.is_valid:
-        return sim_config, result
+        return _as_sim(), result
 
     # サブセクションの未知キー除去
     from .config_types import IndexType, ToleranceType, CalcFlagType  # 局所 import で循環回避の保険
@@ -602,7 +607,7 @@ def validate_sim_config(sim_config: dict[str, Any]) -> tuple[SimConfigType, Vali
     try:
         normalized = dump_config_without_extras(SimulationSection.model_validate(sim_config))
     except ModelValidationError as e:
-        return sim_config, ValidationResult(False, [str(e)], warnings)
+        return _as_sim(), ValidationResult(False, [str(e)], warnings)
     for name in ("coupling", "iteration", "log", "warmup", "max_inner_iteration",
                  "max_coupling_iteration", "max_aircon_control_iteration"):
         if name in normalized:
@@ -612,20 +617,20 @@ def validate_sim_config(sim_config: dict[str, Any]) -> tuple[SimConfigType, Vali
         datetime.fromisoformat(str(sim_config["index"]["start"]).replace("Z", "+00:00"))
         datetime.fromisoformat(str(sim_config["index"]["end"]).replace("Z", "+00:00"))
     except (ValueError, AttributeError):
-        return sim_config, ValidationResult(False, ["startまたはendの日時形式が不正です"], [])
+        return _as_sim(), ValidationResult(False, ["startまたはendの日時形式が不正です"], [])
 
     result = validate_required_fields(
         sim_config["tolerance"], ["ventilation", "thermal", "convergence"], "toleranceセクション"
     )
     if not result.is_valid:
-        return sim_config, result
+        return _as_sim(), result
 
     result = validate_required_fields(sim_config["calc_flag"], ["p", "t", "x", "c"], "calc_flagセクション")
     if not result.is_valid:
-        return sim_config, result
+        return _as_sim(), result
 
     logger.info("sim_configのバリデーションが完了しました。")
-    return sim_config, ValidationResult(True, [], warnings)
+    return _as_sim(), ValidationResult(True, [], warnings)
 
 
 def validate_node_config(
@@ -830,7 +835,11 @@ def validate_node_config(
 
         # 参照ノード
         if "ref_node" in node:
-            result = validate_node_exists(node["ref_node"], node_config, f"ノード {node['key']} の参照先")
+            result = validate_node_exists(
+                str(node["ref_node"]),
+                cast(list[NodeType], node_config),
+                f"ノード {node['key']} の参照先",
+            )
             if not result.is_valid:
                 errors.extend(result.errors)
 
@@ -841,7 +850,7 @@ def validate_node_config(
             node["beta"] = node.get("beta", 0.0)
 
     logger.info("node_configのバリデーションが完了しました。")
-    return node_config, ValidationResult(len(errors) == 0, errors, warnings)
+    return cast(list[NodeType], node_config), ValidationResult(len(errors) == 0, errors, warnings)
 
 
 def validate_ventilation_config(
@@ -960,7 +969,9 @@ def validate_ventilation_config(
         # set_default_generation(branch, sim_config, "eta", "c")  # 必要に応じて
 
     logger.info("ventilation_configのバリデーションが完了しました。")
-    return ventilation_config, ValidationResult(len(errors) == 0, errors, warnings)
+    return cast(list[VentilationBranchType], ventilation_config), ValidationResult(
+        len(errors) == 0, errors, warnings
+    )
 
 
 def validate_thermal_config(
@@ -1095,7 +1106,9 @@ def validate_thermal_config(
                             )
 
     logger.info("thermal_configのバリデーションが完了しました。")
-    return thermal_config, ValidationResult(len(errors) == 0, errors, warnings)
+    return cast(list[ThermalBranchType], thermal_config), ValidationResult(
+        len(errors) == 0, errors, warnings
+    )
 
 
 # ------------------------------
@@ -1142,9 +1155,9 @@ def _rename_duplicate_keys_in_place(
 
 
 def _check_and_rename_duplicate_keys(
-    node_config: list[dict[str, Any]],
-    ventilation_config: list[dict[str, Any]],
-    thermal_config: list[dict[str, Any]],
+    node_config: list[Any],
+    ventilation_config: list[Any],
+    thermal_config: list[Any],
     *,
     warning_details: list[WarningDetail] | None = None,
 ) -> tuple[list[str], list[str]]:

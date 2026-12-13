@@ -201,6 +201,7 @@ def process_heat_recovery_vent(item: dict[str, Any]) -> tuple[list, list]:
     hrv_to_ea = f"{hrv_ea_node}->{ea}"
 
     if use_fan:
+        assert supply_fan is not None and exhaust_fan is not None
         if item.get("vol") is not None:
             logger.info("　熱交換換気 %s は PQ を使うため vol はファン枝に書きません。", key)
         area = float(item["area"]) if item.get("area") is not None else _DEFAULT_CONNECTOR_AREA

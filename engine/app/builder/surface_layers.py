@@ -104,6 +104,7 @@ def _apply_ventilated_layer(
     alpha_c1 = _layer_float(layer, "alpha_c1", default=DEFAULT_ALPHA_I)
     alpha_c2 = _layer_float(layer, "alpha_c2", default=DEFAULT_ALPHA_I)
     alpha_r = _layer_float(layer, "alpha_r", default=DEFAULT_ALPHA_R)
+    assert alpha_c1 is not None and alpha_c2 is not None and alpha_r is not None
     thickness = _layer_float(layer, "t")
     if thickness is None or thickness <= 0.0:
         raise ValueError(

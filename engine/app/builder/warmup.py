@@ -131,7 +131,7 @@ def apply_typical_year_warmup(raw: dict[str, Any]) -> None:
                 continue
             for field in fields:
                 series = record.get(field)
-                if hasattr(series, "tolist"):
+                if series is not None and hasattr(series, "tolist"):
                     series = series.tolist()
                 if isinstance(series, (list, tuple)) and len(series) == orig_len:
                     record[field] = [series[i] for i in head] + list(series)

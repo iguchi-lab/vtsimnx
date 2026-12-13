@@ -229,11 +229,16 @@ def _process_surface_response_method(
 
     resp = surface.get("response")
     if resp is None:
+        if time_step is None:
+            raise ValueError(
+                f"surface {surface_key}: layer_method='response' without 'response' "
+                "requires a positive simulation timestep"
+            )
         rm = surface.get("response_method", response_method)
         rt = surface.get("response_terms", response_terms)
         resp = _auto_response_coefficients_from_layers(
             surface["layers"],
-            time_step=time_step,
+            time_step=float(time_step),
             response_method=str(rm) if rm is not None else "arx_rc",
             response_terms=rt,
         )
