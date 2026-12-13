@@ -64,6 +64,12 @@ set(CORE_SOURCES
 
 set(AIRCON_SOURCES
     aircon/aircon_controller.cpp
+    aircon/aircon_controller_acceptance.cpp
+    aircon/aircon_controller_capacity.cpp
+    aircon/aircon_controller_duct_airflow.cpp
+    aircon/aircon_controller_humidity_search.cpp
+    aircon/aircon_controller_latent_feedback.cpp
+    aircon/aircon_controller_onoff_apply.cpp
     aircon/aircon_operating_point.cpp
     aircon/aircon_power.cpp
     aircon/aircon_onoff.cpp
