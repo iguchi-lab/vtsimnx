@@ -70,3 +70,4 @@ LD_aircon.csv
 
 # Previously bundled weather sample (redistribution terms unverified)
 /examples/3639999.has
+engine/.cursor/

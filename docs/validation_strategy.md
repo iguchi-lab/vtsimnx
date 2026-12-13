@@ -120,7 +120,7 @@ baseline 更新: `tests_py/perf/baselines/representative.json` を意図的な�
 - 湿気の非線形HAM（吸着等温線ヒステリシス、物性の温湿度依存、液水移動など）は将来拡張対象です。
 - 性能の厳密 SLA（絶対 ms 上限）は未設定です。
 
-- 過去の指摘は[レビュー記録](records/documentation_review_2026-09.md)、v1.8.1で修正した範囲は[修正記録](releases/v1.8.1.md)を参照する。PMV低代謝域の発汗項、ガラス日射の未吸収分などは今回の修正範囲外。
+- 過去の指摘は[レビュー記録](archive/documentation_review_2026-09.md)、v1.8.1で修正した範囲は[修正記録](releases/v1.8.1.md)を参照する。PMV低代謝域の発汗項、ガラス日射の未吸収分などは今回の修正範囲外。
 
 ## 判定指標（運用目安）
 

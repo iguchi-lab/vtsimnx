@@ -90,7 +90,7 @@
 ## 規範仕様・解説書・記録
 
 - 仕様本文: [`specification/README.md`](specification/README.md)。章立ての契約であり、チュートリアルではありません。
-- 技術解説書 v3.5: [PDF](vtsimnx_calculation_model_and_implementation_flow_ja_v3.5.pdf) / [DOCX](vtsimnx_calculation_model_and_implementation_flow_ja_v3.5.docx)。2026-12-12 の main（v1.11.0、commit `7441546`）時点の説明です。規範の詳細は仕様書（0.4）が正です。第1章に既存の計算手法（VentSim、CONTAM、NETS、SMASH、SimHeat、EESLISM、HASP・BEST・BEST-H、THERB for HAM、WEBプログラム、基整促E7・E17、電中研モデル、TRNSYS、ESP-r、EnergyPlus）との関係を記載しています。文書版とソフトウェア版は別です。旧版は [`archive/`](archive/README.md) にあります。
+- 技術解説書 v3.5: [PDF](vtsimnx_calculation_model_and_implementation_flow_ja_v3.5.pdf) / [DOCX](vtsimnx_calculation_model_and_implementation_flow_ja_v3.5.docx)。2026-12-12 の main（v1.11.0、commit `7441546`）時点の説明です。規範の詳細は仕様書（0.4）が正です。第1章に既存の計算手法（VentSim、CONTAM、NETS、SMASH、SimHeat、EESLISM、HASP・BEST・BEST-H、THERB for HAM、WEBプログラム、基整促E7・E17、電中研モデル、TRNSYS、ESP-r、EnergyPlus）との関係を記載しています。文書版とソフトウェア版は別です。旧版 PDF/DOCX は [Release `technical-guides-archive`](https://github.com/iguchi-lab/vtsimnx/releases/tag/technical-guides-archive) にあり、案内は [`archive/`](archive/README.md) です。
 - 変更・検証と文書点検の記録: [`records/`](records/README.md)。ある時点の記録であり、現行の説明ではありません。
 
 ## 関連
