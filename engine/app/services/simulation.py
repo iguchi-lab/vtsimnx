@@ -14,6 +14,7 @@ from typing import Any, Callable, Dict, List, Optional
 from app.builder import build_config_with_warning_details as _default_build
 from app.builder.logger import use_builder_log_file
 from app.builder.validate import ConfigFileError, ValidationError
+from app.cancellation import SimulationCancelled
 from app.solver_runner import (
     attach_builder_log_to_artifacts,
     attach_log_tail_to_output,
@@ -97,7 +98,12 @@ def execute_simulation(
             except Exception:
                 pass
 
+    def _ensure_not_cancelled(stage: str) -> None:
+        if cancel_event is not None and cancel_event.is_set():
+            raise SimulationCancelled(f"run cancelled during {stage}")
+
     try:
+        _ensure_not_cancelled("startup")
         _progress("builder", "building config")
         build_stats_out: list = []
         builder_t0 = time.perf_counter()
@@ -117,6 +123,7 @@ def execute_simulation(
                 unknown_keys=unknown_keys,
             )
         builder_t1 = time.perf_counter()
+        _ensure_not_cancelled("builder")
 
         if initial_warnings:
             warnings = list(initial_warnings) + list(warnings)

@@ -64,6 +64,8 @@ flowchart LR
 | `VTSIMNX_ARTIFACT_MAX_TOTAL_BYTES` | 50GiB | work 全体上限（0 で無効） |
 | `VTSIMNX_ARTIFACT_CLEANUP_MIN_INTERVAL_SEC` | 300 | 稼働中 cleanup の最短間隔（run 完了後に debounce 実行） |
 | `VTSIMNX_ARTIFACT_STORE` | `local` | 保存先（現状 local のみ。抽象化済み） |
+| `VTSIMNX_REPLAY_TTL_SEC` | 604800（7日） | 失敗再現用 `work/runs/*/replay/` の TTL（0 で無効） |
+| `VTSIMNX_INPUT_CACHE_TTL_SEC` | 604800（7日） | `work/cache_inputs/` の TTL（0 で無効） |
 
 起動/終了時に加え、**run 完了後**にも TTL・全体上限に基づき掃除します（最短間隔で debounce）。実行中 run の成果物は削除対象外です。認証有効時は成果物に `owner_key_id` が付き、他キーからの取得は 403 になります。
 

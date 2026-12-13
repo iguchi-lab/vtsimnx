@@ -135,6 +135,91 @@ def _artifact_dir_for_manifest_write(artifact_dir: str) -> Optional[Path]:
     return candidate
 
 
+def _env_int(name: str, default: int) -> int:
+    raw = os.getenv(name)
+    if raw is None or not str(raw).strip():
+        return int(default)
+    try:
+        return int(str(raw).strip())
+    except ValueError:
+        return int(default)
+
+
+def cleanup_work_ephemera(*, now: float | None = None) -> dict[str, int]:
+    """
+    replay / 入力キャッシュの TTL 掃除と、空になった work/runs/<id>/ の削除。
+
+    環境変数（秒。0 で無効）:
+      VTSIMNX_REPLAY_TTL_SEC        既定 604800（7日）
+      VTSIMNX_INPUT_CACHE_TTL_SEC   既定 604800（7日）
+    """
+    now_ts = time_mod.time() if now is None else float(now)
+    replay_ttl = _env_int("VTSIMNX_REPLAY_TTL_SEC", 7 * 24 * 3600)
+    cache_ttl = _env_int("VTSIMNX_INPUT_CACHE_TTL_SEC", 7 * 24 * 3600)
+    work = BASE_DIR / "work"
+    deleted_replay = 0
+    deleted_cache = 0
+    deleted_empty_runs = 0
+
+    runs_root = work / "runs"
+    if runs_root.is_dir():
+        for run_dir in list(runs_root.iterdir()):
+            if not run_dir.is_dir():
+                continue
+            replay = run_dir / "replay"
+            if replay.is_dir() and replay_ttl > 0:
+                try:
+                    mtime = max((p.stat().st_mtime for p in replay.rglob("*") if p.is_file()), default=replay.stat().st_mtime)
+                except OSError:
+                    mtime = replay.stat().st_mtime
+                if now_ts - mtime > replay_ttl:
+                    shutil.rmtree(replay, ignore_errors=True)
+                    deleted_replay += 1
+            # 空ディレクトリ（中身が無い / 空のサブディレクトリのみ）を落とす
+            try:
+                if run_dir.exists() and not any(run_dir.rglob("*")):
+                    run_dir.rmdir()
+                    deleted_empty_runs += 1
+                elif run_dir.exists():
+                    # 中身が空のサブディレクトリだけの場合も落とす
+                    for path in sorted(run_dir.rglob("*"), reverse=True):
+                        if path.is_dir():
+                            try:
+                                path.rmdir()
+                            except OSError:
+                                pass
+                    try:
+                        run_dir.rmdir()
+                        deleted_empty_runs += 1
+                    except OSError:
+                        pass
+            except OSError:
+                pass
+
+    cache_dir = work / "cache_inputs"
+    if cache_dir.is_dir() and cache_ttl > 0:
+        for path in list(cache_dir.glob("*.json")):
+            try:
+                if now_ts - path.stat().st_mtime > cache_ttl:
+                    path.unlink(missing_ok=True)
+                    deleted_cache += 1
+            except OSError:
+                pass
+
+    if deleted_replay or deleted_cache or deleted_empty_runs:
+        logging.getLogger(__name__).info(
+            "work ephemera cleanup: deleted_replay=%s deleted_cache=%s deleted_empty_runs=%s",
+            deleted_replay,
+            deleted_cache,
+            deleted_empty_runs,
+        )
+    return {
+        "deleted_replay": deleted_replay,
+        "deleted_cache": deleted_cache,
+        "deleted_empty_runs": deleted_empty_runs,
+    }
+
+
 def cleanup_run_workdir(run_id: str, *, keep_artifacts: bool = True) -> None:
     """
     当該 run の一時ファイルだけを削除する（他 run には触れない）。

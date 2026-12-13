@@ -61,6 +61,15 @@ def test_air_density_matches_cpp_ideal_gas():
     assert air_density(20.0) != pytest.approx(353.25 / 293.15, rel=0, abs=1e-6)
 
 
+def test_saturation_vapor_pressure_uses_ice_below_freezing():
+    # Goff–Gratch over ice at −20 °C ≈ 103 Pa（水面なら ≈ 125 Pa）
+    assert saturation_vapor_pressure_pa(-20.0) == pytest.approx(103.07, rel=1e-3)
+    assert saturation_vapor_pressure_pa(20.0) == pytest.approx(2339.0, rel=1e-2)
+    arr = saturation_vapor_pressure_pa(np.array([-20.0, 20.0]))
+    assert arr[0] == pytest.approx(103.07, rel=1e-3)
+    assert arr[1] == pytest.approx(2339.0, rel=1e-2)
+
+
 def test_fungal_index_percent_matches_fraction_compat():
     from vtsimnx.archenv import calc_fungal_index
     import warnings
