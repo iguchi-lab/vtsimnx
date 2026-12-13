@@ -34,10 +34,15 @@ double minimumCoolingOutletTemperature(const AirconValidationData& data,
 double humidityRequestedOutletTemperature(const AirconValidationData& data,
     const VertexProperties& node, double flow, bool moist);
 
+// 室外機風量 [m³/s]。ac_spec.V_outer.<mode>.rtd があればそれを使い、無ければ従来の 25.5 m³/min。
+double outerFlowRateM3s(const nlohmann::json& acSpec, const char* modeKey);
+
 acmodel::InputData buildAcmodelInput(const AirconValidationData& validData,
                                      double sensibleHeatCapacity,
                                      double latentHeatCapacity,
-                                     double airFlowRate);
+                                     double airFlowRate,
+                                     const char* modeKey = "cooling",
+                                     const nlohmann::json* acSpec = nullptr);
 
 // Cooling: sensible temperature first, then one saturation constraint for all methods.
 // Temperature priority uses latent_method; pre_rh never overrides the cooling process.

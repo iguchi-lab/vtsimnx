@@ -52,10 +52,11 @@ std::pair<double, double> AirconController::estimatePowerAndCOPForAircon(
         return {fanPowerW + (nodeProps.on ? loads.reheatCapacity / nodeProps.reheat_cop : 0.0), 0.0};
     }
     // 出力・COP 計算はグラフ状態を変更しない（supplyX 適用は外側ループ側）
+    const char* const mk = modeKey(context.operationMode);
     acmodel::InputData input =
         aircon::latent::buildAcmodelInput(context.validData,
                                           loads.sensibleHeatCapacity, loads.latentHeatCapacity,
-                                          context.airFlowRate);
+                                          context.airFlowRate, mk, &nodeProps.ac_spec);
 
     const bool heating = isHeating(context.operationMode);
     bool usedFallbackEx = false;
