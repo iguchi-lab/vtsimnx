@@ -48,6 +48,7 @@ bool retrySolveWithLu(DirectTSolverContext& ctx,
             return false;
         }
         sparseLu.factorized = true;
+        captureSparseLuValuesAtFactorize(sparseLu);
     }
     if (!lu.solve(b,
                   sol2,
@@ -218,6 +219,8 @@ bool solveSparseDirect(DirectTSolverContext& ctx,
         if (sparseLu.valueHash != valueHash) {
             sparseLu.factorized = false;
             sparseLu.valueHash = valueHash;
+            sparseLu.woodburyActive = false;
+            sparseLu.valuesAtFactorize.clear();
             chol.factorized = false;
 #if defined(VTSIMNX_USE_KLU) && (VTSIMNX_USE_KLU)
             klu.factorized = false;
@@ -304,6 +307,7 @@ bool solveSparseDirect(DirectTSolverContext& ctx,
                 return false;
             }
             sparseLu.factorized = true;
+            captureSparseLuValuesAtFactorize(sparseLu);
         }
         if (!luBackend.solve(b,
                              sol,
@@ -385,7 +389,7 @@ bool solveWithCachedFactorization(DirectTSolverContext& ctx,
     Eigen::VectorXd sol;
     bool ok = false;
 
-    if (chol.analyzed && chol.factorized && chol.patternSymmetric) {
+    if (!sparseLu.woodburyActive && chol.analyzed && chol.factorized && chol.patternSymmetric) {
         sol = chol.llt.solve(b);
         if (chol.llt.info() == Eigen::Success) {
             ok = true;
@@ -397,6 +401,16 @@ bool solveWithCachedFactorization(DirectTSolverContext& ctx,
                 methodLabel = "LDLT(cached)";
             }
         }
+    }
+    if (!ok && sparseLu.analyzed && sparseLu.factorized && sparseLu.woodburyActive) {
+        ok = solveSparseLuWoodbury(ctx,
+                                   ctx.system,
+                                   b,
+                                   sol,
+                                   tolerance,
+                                   logFile,
+                                   kDirectTCachedScope,
+                                   methodLabel);
     }
     if (!ok && sparseLu.analyzed && sparseLu.factorized) {
         ok = luBackend.solve(b,

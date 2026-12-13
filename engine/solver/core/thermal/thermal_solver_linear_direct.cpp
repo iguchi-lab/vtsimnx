@@ -41,6 +41,8 @@ DirectTCacheStats getDirectTCacheStats(detail::DirectTSolverContext& ctx) {
     s.fullBuild = stats.fullBuild;
     s.solveCached = stats.solveCached;
     s.solveFull = stats.solveFull;
+    s.solveWoodbury = stats.solveWoodbury;
+    s.luFactorize = stats.luFactorize;
     return s;
 }
 
@@ -139,6 +141,7 @@ void solveTemperaturesLinearDirect(ThermalNetwork& network,
     ctx.topology.moist.dt = static_cast<double>(constants.timestep);
     ctx.topology.moist.humidityXnByVertex = network.moistEnthalpyHumidityXn();
 
+    const detail::CoeffSignatureBreakdown prevCoeffSigBreakdown = ctx.lastCoeffSigBreakdown;
     const detail::CoeffSignatureBreakdown coeffSigBreakdown =
         detail::computeCoeffSignatureBreakdown(graph, ctx.topology);
     const std::uint64_t coeffSig = coeffSigBreakdown.combined();
@@ -165,6 +168,12 @@ void solveTemperaturesLinearDirect(ThermalNetwork& network,
     }
     if (ctx.sparseLu.n != static_cast<int>(n)) { canReuseFactorization = false; ++ctx.stats.reuseMissSizeMismatch; }
     if (ctx.sparseLu.coeffSig != coeffSig) { canReuseFactorization = false; ++ctx.stats.reuseMissCoeffSigMismatch; }
+
+    bool canWoodburyLowRankUpdate =
+        !canReuseFactorization &&
+        ctx.sparseLu.analyzed &&
+        ctx.sparseLu.n == static_cast<int>(n) &&
+        detail::isAirconSetOnlyCoeffSigChange(prevCoeffSigBreakdown, coeffSigBreakdown);
 
     // 右辺前計算は行列再利用時だけ使う。湿りエンタルピー連成では係数が毎反復変わり、
     // 先に組むと fullBuild と二重になる。固定温度行だけは検算用に常に同期する。
@@ -233,14 +242,43 @@ void solveTemperaturesLinearDirect(ThermalNetwork& network,
         }
     } else {
         ++ctx.stats.solveFull;
-        solved = detail::solveSparseDirect(
-            ctx,
-            ctx.system,
-            temperatures,
-            effectiveThermalLinearResidualRelativeTolerance(constants),
-            logFile,
-            method);
-        if (solved) ctx.sparseLu.coeffSig = coeffSig;
+        if (canWoodburyLowRankUpdate && !ctx.sparseLu.factorized) {
+            canWoodburyLowRankUpdate =
+                detail::ensureLuFactorizeBaseForWoodbury(ctx, logFile);
+        }
+        if (canWoodburyLowRankUpdate &&
+            detail::syncSparseMatrixValuesFromSystem(ctx.sparseLu, ctx.system)) {
+            if (ctx.rhsBuffer.size() != static_cast<int>(n)) ctx.rhsBuffer.resize(static_cast<int>(n));
+            for (size_t i = 0; i < n; ++i) ctx.rhsBuffer[static_cast<int>(i)] = ctx.system.b[i];
+            Eigen::VectorXd woodburySol;
+            solved = detail::solveSparseLuWoodbury(
+                ctx,
+                ctx.system,
+                ctx.rhsBuffer,
+                woodburySol,
+                effectiveThermalLinearResidualRelativeTolerance(constants),
+                logFile,
+                "DirectT",
+                method);
+            if (solved) {
+                for (size_t i = 0; i < n; ++i) temperatures[i] = woodburySol[static_cast<int>(i)];
+            }
+        }
+        if (!solved) {
+            solved = detail::solveSparseDirect(
+                ctx,
+                ctx.system,
+                temperatures,
+                effectiveThermalLinearResidualRelativeTolerance(constants),
+                logFile,
+                method);
+        }
+        if (solved) {
+            if (!ctx.topology.coeffRelevantAirconVertices.empty()) {
+                detail::ensureLuFactorizeBaseForWoodbury(ctx, logFile);
+            }
+            ctx.sparseLu.coeffSig = coeffSig;
+        }
     }
 
     if (!solved) {

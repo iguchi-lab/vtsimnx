@@ -15,6 +15,8 @@ void resetSparseLuCache(SparseLUCache& cache) {
     cache.coeffSig = 0;
     cache.valuePtrIndexByRow.clear();
     cache.A.resize(0, 0);
+    cache.valuesAtFactorize.clear();
+    cache.woodburyActive = false;
     cache.solver.~SparseLU();
     new (&cache.solver) Eigen::SparseLU<Eigen::SparseMatrix<double>>();
 }
