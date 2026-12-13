@@ -596,6 +596,15 @@ def run_solver(
         input_path = run_dir / f"input.{run_id}.json"
         _write_input_json(input_data, path=input_path, pretty=pretty_input, sort_keys=False)
 
+    # KEEP_RUN_FILES や run_id 再利用時に残った成功 JSON を誤読しないよう、起動前に削除する
+    if output_path.exists():
+        try:
+            output_path.unlink()
+        except OSError:
+            logging.getLogger(__name__).warning(
+                "Failed to remove stale solver output before invoke: %s", output_path
+            )
+
     failure_reason = "solver did not return a valid result"
     try:
         _invoke_solver(

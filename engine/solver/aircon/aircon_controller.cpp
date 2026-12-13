@@ -494,7 +494,7 @@ void AirconController::applyHumidistatOnOffOverride(
     const double heatingNeededW = flowRates
         ? calculateHeatCapacity(thermalNetwork, "HEATING", nodeProps.in_node, airconKey, *flowRates)
         : std::max(0.0, nodeProps.required_heat_w);
-    if (!reheat && nodeProps.on && heatingNeededW > 1.0 &&
+    if (!reheat && nodeProps.on && heatingNeededW > aircon::onoff::kLoadDeadbandW &&
         nodeProps.current_pre_temp <= floor + aircon::tol::kTempBandK) {
         timestep_.humidityFloorBlocked.insert(airconKey);
     }

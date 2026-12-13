@@ -55,6 +55,10 @@ def main(argv: list[str] | None = None) -> int:
 
         resp = run_simulation_core(raw_config=raw, debug=debug, debug_verbosity=debug_verbosity)
         payload = resp.model_dump()
+        for warning in payload.get("warnings") or []:
+            text_w = str(warning).strip()
+            if text_w:
+                sys.stderr.write(f"warning: {text_w}\n")
         text = json.dumps(payload, ensure_ascii=False, indent=2)
 
         if args.output:

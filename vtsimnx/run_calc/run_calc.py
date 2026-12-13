@@ -138,6 +138,11 @@ class CalcRunResult:
         return self.get_log_text()
 
     @property
+    def warnings(self) -> List[str]:
+        """APIレスポンスの warnings（未知キー削除など）を返す。"""
+        return _response_warnings(self.output)
+
+    @property
     def series_profiles(self) -> Dict[str, Dict[str, Any]]:
         return self._series_profiles
 
@@ -371,6 +376,7 @@ def run_calc(
     request_output_path: Optional[Union[str, Path]] = None,
     use_legacy_run: bool = False,
     poll_interval: float = 1.0,
+    unknown_keys: str = "strip",
 ) -> Union[Dict[str, Any], CalcRunResult]:
     """
     シミュレーションを実行する。
@@ -387,6 +393,9 @@ def run_calc(
     timeout:
         ``/runs`` ポーリング打ち切り時間（秒）。既定は 600（10分）。
         年間計算など長い実行は呼び出し側で ``timeout=3600`` などを指定する。
+    unknown_keys:
+        未知フィールドの扱い（``strip``=警告して削除 / ``error``=HTTP 422）。
+        レスポンスの warnings は ``warnings.warn`` でも通知する。
     """
     return_result = _resolve_as_result(as_result=as_result, with_dataframes=with_dataframes)
 
@@ -416,7 +425,9 @@ def run_calc(
     if not isinstance(config_json, dict):
         raise TypeError(f"config_json must be dict after normalization, got {type(config_json).__name__}")
 
-    payload = {"config": config_json}
+    if unknown_keys not in ("strip", "error"):
+        raise ValueError(f"unknown_keys must be 'strip' or 'error', got {unknown_keys!r}")
+    payload = {"config": config_json, "unknown_keys": unknown_keys}
 
     # デバッグ/監査用途: 送信するリクエストJSONを保存（必要な場合のみ）
     if request_output_path is not None:
@@ -455,6 +466,8 @@ def run_calc(
     t_total1 = time.perf_counter()
     client_profile["run_calc_total_ms"] = (t_total1 - t_total0) * 1000.0
 
+    _emit_response_warnings(resp_json, stacklevel=2)
+
     if not return_result:
         return resp_json
 
@@ -490,10 +503,30 @@ def wait_for_run(
     if output_path is not None:
         _write_json(output_path, response)
     profile["wait_for_run_total_ms"] = (time.perf_counter() - started) * 1000.0
+    _emit_response_warnings(response, stacklevel=2)
     if not as_result:
         return response
     return _make_result(response, base_url=base_url, config=None, api_key=api_key,
                         raise_on_error=raise_on_error, client_profile=profile)
+
+
+def _response_warnings(resp_json: Dict[str, Any]) -> List[str]:
+    raw = resp_json.get("warnings")
+    if not isinstance(raw, list):
+        return []
+    out: List[str] = []
+    for item in raw:
+        if item is None:
+            continue
+        text = str(item).strip()
+        if text:
+            out.append(text)
+    return out
+
+
+def _emit_response_warnings(resp_json: Dict[str, Any], *, stacklevel: int) -> None:
+    for message in _response_warnings(resp_json):
+        warnings.warn(message, UserWarning, stacklevel=stacklevel)
 
 
 def _make_result(
