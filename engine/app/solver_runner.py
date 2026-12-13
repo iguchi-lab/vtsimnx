@@ -10,7 +10,7 @@ import gzip
 import logging
 import subprocess
 from pathlib import Path
-from typing import Dict, Any, Optional, Tuple
+from typing import Any
 from datetime import datetime, timezone
 import uuid
 import os
@@ -26,7 +26,7 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 # 絶対パスで解決して、どのディレクトリから実行しても正しく動作するようにする。
 SOLVER_EXE = (BASE_DIR / "build" / "vtsimnx_solver").resolve()
 
-def force_log_verbosity(config: Dict[str, Any], *, debug: bool, debug_verbosity: int, default_verbosity: int = 1) -> None:
+def force_log_verbosity(config: dict[str, Any], *, debug: bool, debug_verbosity: int, default_verbosity: int = 1) -> None:
     """
     API/CLI 共通: ログ冗長度を統制する。
     - debug=false: 明示されたverbosityを保持し、未指定時だけdefault_verbosityを使う
@@ -50,7 +50,7 @@ def force_log_verbosity(config: Dict[str, Any], *, debug: bool, debug_verbosity:
     else:
         log.setdefault("verbosity", int(default_verbosity))
 
-def set_log_verbosity(config: Dict[str, Any], verbosity: int) -> None:
+def set_log_verbosity(config: dict[str, Any], verbosity: int) -> None:
     """API/CLI 共通: verbosity を明示的にセットする。"""
     sim = config.get("simulation")
     if not isinstance(sim, dict):
@@ -87,7 +87,7 @@ def _artifact_dir_completeness_score(path: Path) -> int:
     return score
 
 
-def resolve_artifact_path(artifact_dir: str) -> Optional[Path]:
+def resolve_artifact_path(artifact_dir: str) -> Path | None:
     """
     artifact_dir（basename）を work/ 直下または work/runs/*/ 配下から解決する。
 
@@ -116,7 +116,7 @@ def resolve_artifact_path(artifact_dir: str) -> Optional[Path]:
     return max(candidates, key=_artifact_dir_completeness_score)
 
 
-def _artifact_dir_for_manifest_write(artifact_dir: str) -> Optional[Path]:
+def _artifact_dir_for_manifest_write(artifact_dir: str) -> Path | None:
     """
     manifest 書き込み用: 既存ディレクトリを優先し、無ければ work/ 直下に新規作成可能なパスを返す。
     attach_log 等は resolve_artifact_path（既存のみ）を使い、空シェル作成を避ける。
@@ -253,7 +253,7 @@ def cleanup_run_workdir(run_id: str, *, keep_artifacts: bool = True) -> None:
         pass
 
 
-def _artifact_dir_from_output(work_dir: Path, output_data: Dict[str, Any]) -> Optional[Path]:
+def _artifact_dir_from_output(work_dir: Path, output_data: dict[str, Any]) -> Path | None:
     """
     C++ ソルバが返す output.json の `artifact_dir` から、work_dir 配下の artifact パスを解決する。
     work_dir 直下に無ければ work/runs/*/ も検索する。
@@ -276,10 +276,10 @@ def _artifact_dir_from_output(work_dir: Path, output_data: Dict[str, Any]) -> Op
 
 
 def attach_log_tail_to_output(
-    output_data: Dict[str, Any],
+    output_data: dict[str, Any],
     *,
     max_chars: int = 4000,
-) -> Optional[str]:
+) -> str | None:
     """
     失敗時に solver.log 末尾を result.log.text へ埋め込み、リモートでも即読めるようにする。
     """
@@ -320,7 +320,7 @@ def attach_log_tail_to_output(
     return text
 
 
-def write_artifact_manifest(output_data: Dict[str, Any]) -> Optional[Path]:
+def write_artifact_manifest(output_data: dict[str, Any]) -> Path | None:
     """
     artifact_dir 配下に manifest.json を保存する。
     - artifact取得APIのホワイトリスト/メタ情報として使う
@@ -368,14 +368,14 @@ def write_artifact_manifest(output_data: Dict[str, Any]) -> Optional[Path]:
     return manifest_path
 
 def attach_builder_log_to_artifacts(
-    output_data: Dict[str, Any],
+    output_data: dict[str, Any],
     *,
     builder_log_path: Path,
     artifact_filename: str = "builder.log",
     delete_source: bool = False,
-    build_stats: Optional[Tuple[int, int, int]] = None,
-    build_config: Optional[Dict[str, Any]] = None,
-) -> Optional[Path]:
+    build_stats: tuple[int, int, int] | None = None,
+    build_config: dict[str, Any] | None = None,
+) -> Path | None:
     """
     builder のログファイルを artifacts 配下にコピーし、output_data に参照キーを追加する。
     - コピー前に「ビルド結果: ノード=〇, 熱ブランチ=〇, 換気ブランチ=〇」を1行追記する。
@@ -435,7 +435,7 @@ def attach_builder_log_to_artifacts(
     return dest
 
 
-_ACTIVE_SOLVERS: Dict[str, subprocess.Popen] = {}
+_ACTIVE_SOLVERS: dict[str, subprocess.Popen] = {}
 _ACTIVE_SOLVERS_LOCK = threading.Lock()
 
 
@@ -457,8 +457,8 @@ def _invoke_solver(
     output_path: Path,
     cwd: Path,
     *,
-    run_id: Optional[str] = None,
-    cancel_event: Optional[threading.Event] = None,
+    run_id: str | None = None,
+    cancel_event: threading.Event | None = None,
 ) -> None:
     """
     共通のソルバ実行ロジック。
@@ -466,7 +466,7 @@ def _invoke_solver(
     環境変数 VTSIMNX_SOLVER_TIMEOUT（秒・正の整数）を設定すると、その秒数で打ち切る。
     未設定または 0 の場合はタイムアウトなし。
     """
-    timeout_s: Optional[int] = None
+    timeout_s: int | None = None
     try:
         raw = os.getenv("VTSIMNX_SOLVER_TIMEOUT", "").strip()
         if raw:
@@ -551,7 +551,7 @@ class _HashingWriter:
         return self._f.flush()
 
 def _write_input_json(
-    input_data: Dict[str, Any],
+    input_data: dict[str, Any],
     *,
     path: Path,
     pretty: bool,
@@ -570,7 +570,7 @@ def _write_input_json(
 
 def _get_cached_input_path(
     work_dir: Path,
-    input_data: Dict[str, Any],
+    input_data: dict[str, Any],
     *,
     pretty: bool,
 ) -> Path:
@@ -644,12 +644,12 @@ def _preserve_failed_run(input_path: Path, run_dir: Path, reason: str) -> None:
 
 
 def run_solver(
-    input_data: Dict[str, Any],
+    input_data: dict[str, Any],
     *,
-    run_id: Optional[str] = None,
+    run_id: str | None = None,
     write_manifest: bool = True,
-    cancel_event: Optional[threading.Event] = None,
-) -> Dict[str, Any]:
+    cancel_event: threading.Event | None = None,
+) -> dict[str, Any]:
     """
     入力辞書を一時 JSON ファイルに書き出して C++ ソルバを実行し、
     生成された出力 JSON を辞書として返す。

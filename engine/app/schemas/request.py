@@ -1,7 +1,6 @@
 """API リクエストモデル。"""
 from __future__ import annotations
 
-from typing import Optional
 
 from pydantic import BaseModel
 
@@ -20,11 +19,11 @@ class SimulationRequest(BaseModel):
     unknown_keys: UnknownKeysMode = "strip"
     debug: bool = False
     debug_verbosity: int = 2
-    add_surface: Optional[bool] = None
-    add_aircon: Optional[bool] = None
-    add_capacity: Optional[bool] = None
-    add_moisture_capacity: Optional[bool] = None
-    add_surface_solar: Optional[bool] = None
-    add_surface_nocturnal: Optional[bool] = None
-    add_surface_radiation: Optional[bool] = None
-    add_surface_radiation_exclude_glass: Optional[bool] = None
+    add_surface: bool | None = None
+    add_aircon: bool | None = None
+    add_capacity: bool | None = None
+    add_moisture_capacity: bool | None = None
+    add_surface_solar: bool | None = None
+    add_surface_nocturnal: bool | None = None
+    add_surface_radiation: bool | None = None
+    add_surface_radiation_exclude_glass: bool | None = None

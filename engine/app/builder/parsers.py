@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any, Dict, List
+from typing import Any
 import json
 import os
 
@@ -16,7 +16,7 @@ from .utils import (
 logger = get_logger(__name__)
 
 
-def _parse_simulation(raw: Dict[str, Any]) -> SimConfigType:
+def _parse_simulation(raw: dict[str, Any]) -> SimConfigType:
     logger.info("シミュレーション設定の解析を開始します")
     sim: SimConfigType = {
         "index": {"start": "", "end": "", "timestep": 0, "length": 0},
@@ -38,9 +38,9 @@ def _parse_simulation(raw: Dict[str, Any]) -> SimConfigType:
     return sim
 
 
-def _parse_nodes(raw: Dict[str, Any]) -> List[Dict[str, Any]]:
+def _parse_nodes(raw: dict[str, Any]) -> list[dict[str, Any]]:
     logger.info("ノードの解析を開始します")
-    node_config: List[Dict[str, Any]] = [{"key": "void"}]
+    node_config: list[dict[str, Any]] = [{"key": "void"}]
 
     nodes = raw.get("nodes")
     if nodes is None:
@@ -63,9 +63,9 @@ def _parse_nodes(raw: Dict[str, Any]) -> List[Dict[str, Any]]:
     return node_config
 
 
-def _parse_chain_branches(raw: Dict[str, Any], field: str) -> List[Dict[str, Any]]:
+def _parse_chain_branches(raw: dict[str, Any], field: str) -> list[dict[str, Any]]:
     items = raw.get(field)
-    config: List[Dict[str, Any]] = []
+    config: list[dict[str, Any]] = []
     if items is None:
         logger.info(f"{field} の設定が見つかりませんでした。")
         return config
@@ -86,9 +86,9 @@ def _parse_chain_branches(raw: Dict[str, Any], field: str) -> List[Dict[str, Any
     return config
 
 
-def _parse_surface(raw: Dict[str, Any]) -> List[Dict[str, Any]]:
+def _parse_surface(raw: dict[str, Any]) -> list[dict[str, Any]]:
     items = raw.get("surfaces")
-    surface_config: List[Dict[str, Any]] = []
+    surface_config: list[dict[str, Any]] = []
     if items is None:
         logger.info("表面の設定が見つかりませんでした。")
         return surface_config
@@ -106,7 +106,7 @@ def _parse_surface(raw: Dict[str, Any]) -> List[Dict[str, Any]]:
     return surface_config
 
 
-def _parse_aircon(raw: Dict[str, Any]) -> List[Dict[str, Any]]:
+def _parse_aircon(raw: dict[str, Any]) -> list[dict[str, Any]]:
     items = raw.get("aircon")
     if items is None:
         logger.info("エアコンの設定が見つかりませんでした。")
@@ -117,7 +117,7 @@ def _parse_aircon(raw: Dict[str, Any]) -> List[Dict[str, Any]]:
     from .utils import _normalize_timeseries_mapping
 
     logger.info("エアコンの解析を開始します")
-    out: List[Dict[str, Any]] = []
+    out: list[dict[str, Any]] = []
     for ac in items:
         if not isinstance(ac, dict):
             raise ValueError(f"不正なエアコン定義: {ac!r}")
@@ -125,7 +125,7 @@ def _parse_aircon(raw: Dict[str, Any]) -> List[Dict[str, Any]]:
     return out
 
 
-def parse_all(raw: Dict[str, Any]) -> tuple[SimConfigType, List[Dict[str, Any]], List[Dict[str, Any]], List[Dict[str, Any]], List[Dict[str, Any]], List[Dict[str, Any]]]:
+def parse_all(raw: dict[str, Any]) -> tuple[SimConfigType, list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
     """
     各セクションのパースを一括で行い、タプルで返す。
     戻り値: (sim_config, node_config, ventilation_config, thermal_config, surface_config, aircon_config)

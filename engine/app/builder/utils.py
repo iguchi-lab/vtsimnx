@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any, Dict, List, Tuple, Optional, Iterable
+from typing import Any, Iterable
 import re
 import numpy as np
 import pandas as pd
@@ -19,7 +19,7 @@ _FLOAT_RE = re.compile(r'^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?\Z')
 # ------------------------------
 # ユーティリティ
 # ------------------------------
-def _split_key_and_comment(key: str) -> Tuple[str, str]:
+def _split_key_and_comment(key: str) -> tuple[str, str]:
     k = key.strip()
     if COMMENT_DELIMITER in k:
         head, tail = k.split(COMMENT_DELIMITER, 1)
@@ -27,18 +27,18 @@ def _split_key_and_comment(key: str) -> Tuple[str, str]:
     return k, ""
 
 
-def _split_compound_key(key: str, delimiter: str = COMPOUND_DELIMITER) -> List[str]:
+def _split_compound_key(key: str, delimiter: str = COMPOUND_DELIMITER) -> list[str]:
     k = key.strip()
     if delimiter in k:
         return [part.strip() for part in k.split(delimiter)]
     return [k]
 
 
-def _expand_chain(key: str) -> List[str]:
+def _expand_chain(key: str) -> list[str]:
     nodes = [n.strip() for n in key.split(CHAIN_DELIMITER)]
     if len(nodes) < 2:
         raise ValueError(f"連鎖の定義が短すぎます: '{key}'")
-    segs: List[str] = []
+    segs: list[str] = []
     for i in range(len(nodes) - 1):
         left = nodes[i] if nodes[i] else "void"
         right = nodes[i + 1] if nodes[i + 1] else "void"
@@ -46,8 +46,8 @@ def _expand_chain(key: str) -> List[str]:
     return segs
 
 
-def _normalize_timeseries_mapping(d: Dict[str, Any]) -> Dict[str, Any]:
-    out: Dict[str, Any] = {}
+def _normalize_timeseries_mapping(d: dict[str, Any]) -> dict[str, Any]:
+    out: dict[str, Any] = {}
     for k, v in d.items():
         if isinstance(v, pd.Series):
             out[k] = v.tolist()
@@ -58,7 +58,7 @@ def _normalize_timeseries_mapping(d: Dict[str, Any]) -> Dict[str, Any]:
     return out
 
 
-def _append_with_comment(base: Dict[str, Any], **overrides: Any) -> Dict[str, Any]:
+def _append_with_comment(base: dict[str, Any], **overrides: Any) -> dict[str, Any]:
     merged = {**base, **overrides}
     return _normalize_timeseries_mapping(merged)
 
@@ -78,13 +78,13 @@ def series_summary_for_log(value: Any) -> str:
 def convert_numeric_values(
     obj: Any,
     *,
-    bool_keys: Optional[Iterable[str]] = None,
-    _parent_key: Optional[str] = None,
+    bool_keys: Iterable[str] | None = None,
+    _parent_key: str | None = None,
 ) -> Any:
     bool_keys_set = set(bool_keys or ())
 
     if isinstance(obj, dict):
-        out: Dict[str, Any] = {}
+        out: dict[str, Any] = {}
         for k, v in obj.items():
             converted = convert_numeric_values(v, bool_keys=bool_keys_set, _parent_key=str(k))
             if (

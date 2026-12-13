@@ -9,7 +9,7 @@ import logging
 import time
 import uuid
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable
 
 from app.builder import build_config_with_warning_details as _default_build
 from app.builder.logger import use_builder_log_file
@@ -47,12 +47,12 @@ build_config_with_warning_details = _default_build
 @dataclass
 class SimulationResult:
     run_id: str
-    output: Dict[str, Any]
-    warnings: List[str] = field(default_factory=list)
-    warning_details: List[Dict[str, Any]] = field(default_factory=list)
+    output: dict[str, Any]
+    warnings: list[str] = field(default_factory=list)
+    warning_details: list[dict[str, Any]] = field(default_factory=list)
 
 
-def _call_run_solver(built_config: Dict[str, Any], *, run_id: str, cancel_event: Optional[Any]) -> Dict[str, Any]:
+def _call_run_solver(built_config: dict[str, Any], *, run_id: str, cancel_event: Any | None) -> dict[str, Any]:
     """現行シグネチャで呼ぶ。TypeError フォールバックは行わない（二重実行・原因隠蔽を防ぐ）。"""
     return run_solver(
         built_config,
@@ -63,26 +63,26 @@ def _call_run_solver(built_config: Dict[str, Any], *, run_id: str, cancel_event:
 
 
 def execute_simulation(
-    raw_config: Dict[str, Any],
+    raw_config: dict[str, Any],
     *,
-    run_id: Optional[str] = None,
+    run_id: str | None = None,
     debug: bool = False,
     debug_verbosity: int = 2,
-    add_surface: Optional[bool] = None,
-    add_aircon: Optional[bool] = None,
-    add_capacity: Optional[bool] = None,
-    add_moisture_capacity: Optional[bool] = None,
-    add_surface_solar: Optional[bool] = None,
-    add_surface_nocturnal: Optional[bool] = None,
-    add_surface_radiation: Optional[bool] = None,
-    add_surface_radiation_exclude_glass: Optional[bool] = None,
-    progress_cb: Optional[ProgressCallback] = None,
-    cancel_event: Optional[Any] = None,
+    add_surface: bool | None = None,
+    add_aircon: bool | None = None,
+    add_capacity: bool | None = None,
+    add_moisture_capacity: bool | None = None,
+    add_surface_solar: bool | None = None,
+    add_surface_nocturnal: bool | None = None,
+    add_surface_radiation: bool | None = None,
+    add_surface_radiation_exclude_glass: bool | None = None,
+    progress_cb: ProgressCallback | None = None,
+    cancel_event: Any | None = None,
     keep_artifacts: bool = True,
     unknown_keys: str = "strip",
-    initial_warnings: Optional[List[str]] = None,
-    initial_warning_details: Optional[List[Dict[str, Any]]] = None,
-    owner_key_id: Optional[str] = None,
+    initial_warnings: list[str] | None = None,
+    initial_warning_details: list[dict[str, Any]] | None = None,
+    owner_key_id: str | None = None,
 ) -> SimulationResult:
     """builder → solver → artifact 後処理を実行する。"""
     rid = run_id or uuid.uuid4().hex
@@ -191,12 +191,12 @@ def execute_simulation(
             logger.exception("artifact cleanup after simulation failed: %s", rid)
 
 
-def prepare_request_config(req: SimulationRequest) -> tuple[Dict[str, Any], List[str], List[Dict[str, Any]]]:
+def prepare_request_config(req: SimulationRequest) -> tuple[dict[str, Any], list[str], list[dict[str, Any]]]:
     """型付き config を builder 向け dict にし、未知キー警告を返す。"""
     return prepare_raw_config(req.config, unknown_keys=req.unknown_keys)
 
 
-def run_from_request(req: SimulationRequest, *, owner_key_id: Optional[str] = None) -> SimulationResponse:
+def run_from_request(req: SimulationRequest, *, owner_key_id: str | None = None) -> SimulationResponse:
     """HTTP /run 相当の同期実行。"""
     raw_config, pre_warnings, pre_details = prepare_request_config(req)
     result = execute_simulation(
@@ -225,17 +225,17 @@ def run_from_request(req: SimulationRequest, *, owner_key_id: Optional[str] = No
 
 def run_simulation_core(
     *,
-    raw_config: Dict[str, Any],
+    raw_config: dict[str, Any],
     debug: bool,
     debug_verbosity: int,
-    add_surface: Optional[bool] = None,
-    add_aircon: Optional[bool] = None,
-    add_capacity: Optional[bool] = None,
-    add_moisture_capacity: Optional[bool] = None,
-    add_surface_solar: Optional[bool] = None,
-    add_surface_nocturnal: Optional[bool] = None,
-    add_surface_radiation: Optional[bool] = None,
-    add_surface_radiation_exclude_glass: Optional[bool] = None,
+    add_surface: bool | None = None,
+    add_aircon: bool | None = None,
+    add_capacity: bool | None = None,
+    add_moisture_capacity: bool | None = None,
+    add_surface_solar: bool | None = None,
+    add_surface_nocturnal: bool | None = None,
+    add_surface_radiation: bool | None = None,
+    add_surface_radiation_exclude_glass: bool | None = None,
     unknown_keys: UnknownKeysMode = "strip",
 ) -> SimulationResponse:
     """CLI / テスト用の単発実行。"""
@@ -263,7 +263,7 @@ def run_simulation_core(
     )
 
 
-def submit_run_payload(req: SimulationRequest) -> tuple[Dict[str, Any], List[str], List[Dict[str, Any]]]:
+def submit_run_payload(req: SimulationRequest) -> tuple[dict[str, Any], list[str], list[dict[str, Any]]]:
     """
     非同期ジョブ投入用に config を正規化し、request dict 用の警告を返す。
     """

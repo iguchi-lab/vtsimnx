@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, Dict, Tuple
+from typing import Any
 
 from app.errors import raise_api_error
 from app.services.artifact_policy import read_owner_key_id
@@ -61,7 +61,7 @@ def assert_artifact_access(artifact_path: Path, *, requester_key_id: str | None)
         )
 
 
-def load_manifest(artifact_path: Path) -> Dict[str, Any]:
+def load_manifest(artifact_path: Path) -> dict[str, Any]:
     manifest_path = artifact_path / "manifest.json"
     if not manifest_path.exists():
         raise_api_error(
@@ -80,7 +80,7 @@ def load_manifest(artifact_path: Path) -> Dict[str, Any]:
         )
 
 
-def artifact_file_from_key(manifest: Dict[str, Any], key: str) -> Tuple[str, str]:
+def artifact_file_from_key(manifest: dict[str, Any], key: str) -> tuple[str, str]:
     """
     manifest(output.json相当) からキーに対応するファイル名を返す。
     戻り値: (filename, media_type)
@@ -126,7 +126,7 @@ def artifact_file_from_key(manifest: Dict[str, Any], key: str) -> Tuple[str, str
     return name, "application/octet-stream"
 
 
-def list_download_keys(manifest: Dict[str, Any]) -> list[str]:
+def list_download_keys(manifest: dict[str, Any]) -> list[str]:
     out = manifest.get("output", {})
     result_files = out.get("result_files", {}) if isinstance(out, dict) else {}
     keys: list[str] = []

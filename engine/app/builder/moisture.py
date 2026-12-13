@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any, Dict, List, Tuple
+from typing import Any
 
 import numpy as np
 
@@ -20,7 +20,7 @@ def _normalize_series(value: Any, *, field: str) -> Any:
     """
     v = convert_to_json_compatible(value)
     if isinstance(v, (list, tuple, np.ndarray)):
-        out: List[float] = []
+        out: list[float] = []
         for x in list(v):
             try:
                 out.append(float(x))
@@ -35,8 +35,8 @@ def _normalize_series(value: Any, *, field: str) -> Any:
 
 def build_humidity_generation_vents(
     *,
-    raw_config: Dict[str, Any],
-) -> Tuple[List[Dict[str, Any]], List[str]]:
+    raw_config: dict[str, Any],
+) -> tuple[list[dict[str, Any]], list[str]]:
     """
     raw_config.humidity_source / humidity_sources を ventilation_branches の「発湿（湿気生成）」へ変換して返す。
 
@@ -66,8 +66,8 @@ def build_humidity_generation_vents(
     if hs is None:
         return [], []
 
-    branches: List[Dict[str, Any]] = []
-    rooms: List[str] = []
+    branches: list[dict[str, Any]] = []
+    rooms: list[str] = []
 
     # 旧vtsim互換（dict形式）
     if isinstance(hs, dict):
