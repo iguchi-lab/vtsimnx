@@ -43,13 +43,15 @@ flowchart LR
 | **Vap_L** | 2501.1 | kJ/kg | 水蒸気の蒸発潜熱 |
 | **SIGMA_NOCTURNAL** (`Sigma` 互換エイリアス) | 4.88e-8 | — | 夜間放射推算用の工学定数（SI の Stefan–Boltzmann 5.67e-8 ではない） |
 | **Solar_I** | 1365 | W/m² | 太陽定数（旧 API の `solar_separation.Kt` だけが使う。直散分離 `sep_direct_diffuse` は `SOLAR_CONSTANT_W` = 1367 W/m² と距離補正を使う） |
+| **GAS_CONSTANT_DRY_AIR** | 287.055 | J/(kg·K) | 乾燥空気の気体定数（C++ `archenv::GAS_CONSTANT_DRY_AIR` と同一） |
+| **P_ATM** | 101325 | Pa | 標準大気圧 |
 
 - **capa_air(v, t_c=20)**: 容積 v [m³] の空気の熱容量 [J/K]。`v * Air_Cp * air_density(t_c) * 1000`。  
   → 中空層・通気層の**熱容量**は builder では 1298（SimHeat/材料表準拠）を採用しているため、builder と core の `capa_air` は異なる値になる。日射・夜間放射などの**計算**では core の定数のみ使用。
 
 ### 2.2 空気密度（`vtsimnx/archenv/archenv.py`）
 
-- **get_rho(θ)**: 空気密度 ρ [kg/m³]。理想気体として `353.25 / (θ + 273.15)`（標準大気圧/気体定数に基づく）。
+- **air_density(θ)**: 空気密度 ρ [kg/m³]。理想気体として `P_ATM / (GAS_CONSTANT_DRY_AIR * (θ + 273.15))`（C++ `archenv::air_density` と同一）。旧近似 `353.25 / T` は使わない。
 
 ### 2.3 材料テーブル（`vtsimnx/materials/table.py`）
 

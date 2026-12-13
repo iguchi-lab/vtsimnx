@@ -54,6 +54,13 @@ def test_capa_air_and_f_from_x_scalar():
     assert capa_air(1.0) == pytest.approx(expected)
 
 
+def test_air_density_matches_cpp_ideal_gas():
+    # C++: STANDARD_ATMOSPHERIC_PRESSURE / (GAS_CONSTANT_DRY_AIR * T)
+    assert air_density(20.0) == pytest.approx(101325.0 / (287.055 * 293.15), rel=0, abs=1e-12)
+    # 旧近似 353.25/T とは一致しない（C++ に揃えた）
+    assert air_density(20.0) != pytest.approx(353.25 / 293.15, rel=0, abs=1e-6)
+
+
 def test_fungal_index_percent_matches_fraction_compat():
     from vtsimnx.archenv import calc_fungal_index
     import warnings

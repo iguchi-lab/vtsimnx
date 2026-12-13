@@ -74,6 +74,8 @@ flowchart LR
 | `VTSIMNX_JOB_TTL_SEC` | 86400（24h） | 完了ジョブのメモリ保持 TTL（0 で無効） |
 | `VTSIMNX_MAX_JOB_RECORDS` | 1000 | ジョブレコード上限（0 で無効）。超過時は完了済みを古い順に削除 |
 
+**ジョブ TTL と成果物 TTL は意図的に別**です。ジョブ表（`/runs/{id}` の状態・`wait_for_run` が参照する記録）は既定 24 時間、成果物ディレクトリは既定 7 日です。ジョブ TTL 経過後は成果物ファイルが残っていても `wait_for_run` では結果を再取得できません（artifact API で `artifact_dir` が分かる場合のみ直接取得できます）。揃える場合は両方の環境変数を同じ秒数に設定してください。
+
 solver が `status=error` / `error` を返した場合、ジョブ API 上は **`failed`** になります（`succeeded` にはしません）。
 
 ---
