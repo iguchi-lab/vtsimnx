@@ -27,7 +27,7 @@ def main() -> int:
     parser.add_argument(
         "--fail-on-warning",
         action="store_true",
-        help="Exit 1 when large regressions are detected (default: warn only)",
+        help="Also exit 1 on wall-clock/memory warnings (count failures always exit 1)",
     )
     args = parser.parse_args()
 
@@ -39,18 +39,26 @@ def main() -> int:
     print(json.dumps(report, indent=2, ensure_ascii=False))
 
     warnings: list[str] = []
+    failures: list[str] = []
     if BASELINES_PATH.is_file():
         baseline = json.loads(BASELINES_PATH.read_text(encoding="utf-8"))
-        warnings = compare_to_baseline(report, baseline)
+        warnings, failures = compare_to_baseline(report, baseline)
         if warnings:
             print("\n=== perf regression WARNINGS ===", file=sys.stderr)
             for w in warnings:
                 print(f"WARNING: {w}", file=sys.stderr)
-        else:
+        if failures:
+            print("\n=== perf regression FAILURES ===", file=sys.stderr)
+            for f in failures:
+                print(f"FAIL: {f}", file=sys.stderr)
+        if not warnings and not failures:
             print("\n=== perf: no large regressions vs baseline ===", file=sys.stderr)
     else:
         print(f"baseline missing: {BASELINES_PATH}", file=sys.stderr)
+        return 1
 
+    if failures:
+        return 1
     if args.fail_on_warning and warnings:
         return 1
     return 0

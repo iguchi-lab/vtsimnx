@@ -5,6 +5,7 @@ added in Issue #33. Record model identity separately from numerical variations.
 """
 import argparse
 from datetime import datetime, timedelta
+import gzip
 import hashlib
 import json
 import os
@@ -20,7 +21,14 @@ from app.builder import build_config  # noqa: E402
 from app import solver_runner as sr  # noqa: E402
 from tests_py.physics.helpers import read_series_matrix  # noqa: E402
 
-SOURCE = ROOT / "engine/app/test_json/vs_simheat_8760.json"
+SOURCE = ROOT / "engine/app/test_json/vs_simheat_8760.json.gz"
+
+
+def _load_json(path: Path) -> dict:
+    if path.suffixes[-2:] == [".json", ".gz"] or path.suffix == ".gz":
+        with gzip.open(path, "rt", encoding="utf-8") as f:
+            return json.load(f)
+    return json.loads(path.read_text(encoding="utf-8"))
 
 
 def main():
@@ -33,7 +41,7 @@ def main():
     if not 1 <= args.hours <= 8760:
         parser.error("hours must be between 1 and 8760")
     args.output.mkdir(parents=True, exist_ok=True)
-    raw = json.loads(SOURCE.read_text(encoding="utf-8"))
+    raw = _load_json(SOURCE)
     if len(raw["aircon"]) != 4:
         raise ValueError("standard_house_ac4 must contain four air conditioners")
     source_length = raw["simulation"]["index"]["length"]

@@ -14,9 +14,9 @@ from app.builder import build_config
 
 from tests_py.physics.log_metrics import parse_solver_log
 from tests_py.physics.tolerances import (
-    PERF_WARN_AIRCON_RECOMPUTE_RATIO,
+    PERF_FAIL_AIRCON_RECOMPUTE_RATIO,
+    PERF_FAIL_LU_RATIO,
     PERF_WARN_ARTIFACT_RATIO,
-    PERF_WARN_LU_RATIO,
     PERF_WARN_MEMORY_RATIO,
     PERF_WARN_TIME_RATIO,
 )
@@ -132,12 +132,33 @@ def run_all_benches(work_dir: Path) -> dict[str, Any]:
     }
 
 
+def _metric_ratio(base_val: Any, cur_val: Any) -> float | None:
+    if base_val is None or cur_val is None:
+        return None
+    try:
+        b_f = float(base_val)
+        c_f = float(cur_val)
+    except (TypeError, ValueError):
+        return None
+    if b_f < 0 or c_f < 0:
+        return None
+    if b_f == 0:
+        # baseline 0: any positive current is treated as infinite regression
+        return None if c_f == 0 else float("inf")
+    return c_f / b_f
+
+
 def compare_to_baseline(
     current: dict[str, Any],
     baseline: dict[str, Any],
-) -> list[str]:
-    """Return human-readable warning strings for large regressions (never fails)."""
+) -> tuple[list[str], list[str]]:
+    """Compare metrics to baseline.
+
+    Returns (warnings, failures). Wall-clock / memory / artifact size are
+    warnings only; LU factorize and aircon recompute counts are hard failures.
+    """
     warnings: list[str] = []
+    failures: list[str] = []
     base_by_name = {c["case"]: c for c in baseline.get("cases", [])}
     for cur in current.get("cases", []):
         name = cur["case"]
@@ -146,33 +167,28 @@ def compare_to_baseline(
             warnings.append(f"[{name}] no baseline entry (new case)")
             continue
 
-        def _ratio(key: str) -> float | None:
-            b = base.get(key)
-            c = cur.get(key)
-            if b is None or c is None:
-                return None
-            try:
-                b_f = float(b)
-                c_f = float(c)
-            except (TypeError, ValueError):
-                return None
-            if b_f <= 0:
-                return None
-            return c_f / b_f
-
-        checks = [
+        warn_checks = [
             ("solver_wall_ms", PERF_WARN_TIME_RATIO, "solver wall time"),
             ("builder_ms", PERF_WARN_TIME_RATIO, "builder time"),
             ("max_memory_kib", PERF_WARN_MEMORY_RATIO, "max memory"),
             ("artifact_size_bytes", PERF_WARN_ARTIFACT_RATIO, "artifact size"),
-            ("lu_factorize", PERF_WARN_LU_RATIO, "LU factorize count"),
-            ("aircon_recompute_count", PERF_WARN_AIRCON_RECOMPUTE_RATIO, "aircon recompute count"),
         ]
-        for key, limit, label in checks:
-            r = _ratio(key)
+        fail_checks = [
+            ("lu_factorize", PERF_FAIL_LU_RATIO, "LU factorize count"),
+            ("aircon_recompute_count", PERF_FAIL_AIRCON_RECOMPUTE_RATIO, "aircon recompute count"),
+        ]
+        for key, limit, label in warn_checks:
+            r = _metric_ratio(base.get(key), cur.get(key))
             if r is not None and r >= limit:
                 warnings.append(
                     f"[{name}] {label} regression: {base.get(key)} -> {cur.get(key)} "
                     f"(x{r:.2f} >= {limit})"
                 )
-    return warnings
+        for key, limit, label in fail_checks:
+            r = _metric_ratio(base.get(key), cur.get(key))
+            if r is not None and r >= limit:
+                failures.append(
+                    f"[{name}] {label} regression: {base.get(key)} -> {cur.get(key)} "
+                    f"(x{r:.2f} >= {limit})"
+                )
+    return warnings, failures

@@ -1,4 +1,4 @@
-"""Representative cases for performance history (not strict pass/fail)."""
+"""Representative cases for performance history (count metrics gate CI)."""
 
 from __future__ import annotations
 

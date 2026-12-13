@@ -40,7 +40,7 @@ python -m pytest tests_py -m "not physics and not perf"
   - カテゴリ: 単室熱収支、RC vs 応答、複数室換気、日射/夜間放射、湿気、汚染物質、空調 ON/OFF、硬い圧力網、極端パラメータ、時間刻み収束
 - **性能履歴（`perf/`）**: pytest marker `perf`。公開 CI の `perf-history` ジョブで実行
   - 代表ケースの builder/solver 時間、最大メモリ、LU 再構築、空調再計算、artifact サイズを記録
-  - baseline (`perf/baselines/representative.json`) 比で大幅退行を WARNING（厳密合否はしない）
+  - LU 再構築回数と空調再計算回数の大幅退行は合否、壁時計・メモリ・artifact は WARNING
 
 ### C++（solver）のテストについて
 C++ 側のテストは `pytest` とは別系統（CMake/ctest）で実行します。  

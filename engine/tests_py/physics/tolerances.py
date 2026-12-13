@@ -46,11 +46,12 @@ TIMESTEP_ENDPOINT_ABS_K = 0.5
 # Rationale: first-order time discretisation; 0.5 K on a multi-hour cool-down
 # with dt=3600 vs 1800 is an engineering consistency bound, not a machine eps.
 
-# Performance regression warning thresholds (not hard fails).
+# Performance regression thresholds.
+# Wall-clock / memory / artifact size: warn only (runner noise).
 PERF_WARN_TIME_RATIO = 2.0
 PERF_WARN_MEMORY_RATIO = 2.0
 PERF_WARN_ARTIFACT_RATIO = 2.0
-PERF_WARN_LU_RATIO = 3.0
-PERF_WARN_AIRCON_RECOMPUTE_RATIO = 3.0
-# Rationale: CI runners vary; warn on large regressions only. Strict pass/fail
-# is intentionally avoided for wall-clock metrics.
+# LU factorize / aircon recompute counts: hard fail (deterministic).
+PERF_FAIL_LU_RATIO = 3.0
+PERF_FAIL_AIRCON_RECOMPUTE_RATIO = 3.0
+# Rationale: count metrics are stable across runners; wall-clock is not.
