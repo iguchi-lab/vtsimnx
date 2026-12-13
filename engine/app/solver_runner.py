@@ -27,7 +27,6 @@ from app.solver_artifacts import (
     write_artifact_manifest,
 )
 from app.solver_artifacts import artifact_dir_completeness_score as _artifact_dir_completeness_score
-from app.solver_artifacts import artifact_dir_from_output as _artifact_dir_from_output
 from app.solver_input_cache import get_cached_input_path as _get_cached_input_path
 from app.solver_input_cache import write_input_json as _write_input_json
 from app.solver_invocation import invoke_solver as _invoke_solver
@@ -181,6 +180,7 @@ def run_solver(
 __all__ = [
     "BASE_DIR",
     "SOLVER_EXE",
+    "_artifact_dir_completeness_score",
     "attach_builder_log_to_artifacts",
     "attach_log_tail_to_output",
     "cleanup_run_workdir",
