@@ -20,8 +20,9 @@ double calculateDensity(double temperature);
 
 namespace {
 
-// The same boundary-flow evaluation serves dense compatibility callers and the
-// production scalar blocks. Only incident unknown pressures enter scalar blocks.
+// Production residual layout: one scalar Ceres block per incident unknown
+// pressure (and optional opening flow). Dense all-pressure blocks were removed
+// once sparse/scalar production callers were the only path (Issue #153).
 class FlowBalanceConstraintImpl : public ceres::CostFunction {
 public:
     FlowBalanceConstraintImpl(
@@ -29,9 +30,9 @@ public:
         const std::vector<int>& vertexToParameterIndexVec,
         const std::vector<std::vector<Edge>>& incidentEdgesByVertex,
         const std::vector<double>* densityByVertex, size_t numParameters,
-        bool scalarBlocks, const std::vector<Edge>* openingEdges = nullptr)
+        const std::vector<Edge>* openingEdges = nullptr)
         : graph_(graph), densityByVertex_(densityByVertex),
-          numParameters_(numParameters), scalarBlocks_(scalarBlocks) {
+          numParameters_(numParameters) {
         const std::unordered_set<Vertex> members(vertices.begin(), vertices.end());
         for (auto v : vertices) {
             for (auto edge : incidentEdgesByVertex[static_cast<size_t>(v)]) {
@@ -69,19 +70,15 @@ public:
         parameterIndices_.erase(std::unique(parameterIndices_.begin(), parameterIndices_.end()),
                                 parameterIndices_.end());
         set_num_residuals(1);
-        if (scalarBlocks_) {
-            mutable_parameter_block_sizes()->assign(parameterIndices_.size(), 1);
-            auto localIndex = [&](int index) {
-                return index < 0 ? -1 : static_cast<int>(std::lower_bound(
-                    parameterIndices_.begin(), parameterIndices_.end(), index) - parameterIndices_.begin());
-            };
-            for (auto& term : terms_) {
-                term.sourceIndex = localIndex(term.sourceIndex);
-                term.targetIndex = localIndex(term.targetIndex);
-                term.flowIndex = localIndex(term.flowIndex);
-            }
-        } else {
-            mutable_parameter_block_sizes()->push_back(static_cast<int>(numParameters_));
+        mutable_parameter_block_sizes()->assign(parameterIndices_.size(), 1);
+        auto localIndex = [&](int index) {
+            return index < 0 ? -1 : static_cast<int>(std::lower_bound(
+                parameterIndices_.begin(), parameterIndices_.end(), index) - parameterIndices_.begin());
+        };
+        for (auto& term : terms_) {
+            term.sourceIndex = localIndex(term.sourceIndex);
+            term.targetIndex = localIndex(term.targetIndex);
+            term.flowIndex = localIndex(term.flowIndex);
         }
     }
 
@@ -106,25 +103,17 @@ public:
     bool Evaluate(double const* const* parameters, double* residuals,
                   double** jacobians) const override {
         if (jacobians != nullptr) {
-            if (scalarBlocks_) {
-                for (size_t i = 0; i < parameterIndices_.size(); ++i) {
-                    if (jacobians[i] != nullptr) jacobians[i][0] = 0.0;
-                }
-            } else if (jacobians[0] != nullptr) {
-                std::fill(jacobians[0], jacobians[0] + numParameters_, 0.0);
+            for (size_t i = 0; i < parameterIndices_.size(); ++i) {
+                if (jacobians[i] != nullptr) jacobians[i][0] = 0.0;
             }
         }
         auto pressure = [&](Vertex v, int index) {
             if (index < 0) return graph_[v].current_p;
-            return scalarBlocks_ ? parameters[index][0] : parameters[0][index];
+            return parameters[index][0];
         };
         auto addJacobian = [&](int index, double value) {
             if (index < 0 || jacobians == nullptr) return;
-            if (scalarBlocks_) {
-                if (jacobians[index] != nullptr) jacobians[index][0] += value;
-            } else if (jacobians[0] != nullptr) {
-                jacobians[0][index] += value;
-            }
+            if (jacobians[index] != nullptr) jacobians[index][0] += value;
         };
         double inflow = 0.0;
         double outflow = 0.0;
@@ -173,7 +162,6 @@ private:
     const Graph& graph_;
     const std::vector<double>* densityByVertex_;
     size_t numParameters_;
-    bool scalarBlocks_;
     std::vector<Term> terms_;
     std::vector<int> parameterIndices_;
 
@@ -291,7 +279,7 @@ ceres::CostFunction* createFlowBalanceConstraint(
     (void)logFile;
     return new FlowBalanceConstraintImpl({nodeVertex}, true, graph,
         vertexToParameterIndexVec, incidentEdgesByVertex, densityByVertex,
-        numParameters, false);
+        numParameters);
 }
 
 ceres::CostFunction* createFlowBalanceConstraint(
@@ -326,7 +314,7 @@ ceres::CostFunction* createGroupFlowBalanceConstraint(
     (void)logFile;
     return new FlowBalanceConstraintImpl(groupVertices, false, graph,
         vertexToParameterIndexVec, incidentEdgesByVertex, densityByVertex,
-        numParameters, false);
+        numParameters);
 }
 
 ceres::CostFunction* createGroupFlowBalanceConstraint(
@@ -359,7 +347,7 @@ void addFlowBalanceConstraint(
     const std::vector<std::vector<Edge>>& incidentEdgesByVertex,
     const std::vector<double>* densityByVertex, const std::vector<double>& pressures) {
     auto* cost = new FlowBalanceConstraintImpl({nodeVertex}, true, graph,
-        vertexToParameterIndexVec, incidentEdgesByVertex, densityByVertex, pressures.size(), true);
+        vertexToParameterIndexVec, incidentEdgesByVertex, densityByVertex, pressures.size());
     cost->addToProblem(problem, pressures);
 }
 
@@ -369,7 +357,7 @@ void addGroupFlowBalanceConstraint(
     const std::vector<std::vector<Edge>>& incidentEdgesByVertex,
     const std::vector<double>* densityByVertex, const std::vector<double>& pressures) {
     auto* cost = new FlowBalanceConstraintImpl(groupVertices, false, graph,
-        vertexToParameterIndexVec, incidentEdgesByVertex, densityByVertex, pressures.size(), true);
+        vertexToParameterIndexVec, incidentEdgesByVertex, densityByVertex, pressures.size());
     cost->addToProblem(problem, pressures);
 }
 
@@ -381,7 +369,7 @@ void addMixedFlowBalanceConstraint(
     const std::vector<Edge>& openingEdges, std::vector<double>& openingFlows) {
     auto* cost = new FlowBalanceConstraintImpl({nodeVertex}, true, graph,
         vertexToParameterIndexVec, incidentEdgesByVertex, densityByVertex, pressures.size(),
-        true, &openingEdges);
+        &openingEdges);
     cost->addToProblem(problem, pressures, &openingFlows);
 }
 

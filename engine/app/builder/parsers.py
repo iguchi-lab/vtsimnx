@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, cast
 import json
 import os
 
@@ -28,13 +28,14 @@ def _parse_simulation(raw: dict[str, Any]) -> SimConfigType:
         raise TypeError("simulation セクションは dict である必要があります。")
 
     if "index" in sim_data and isinstance(sim_data["index"], dict):
-        sim["index"].update(sim_data["index"])
+        cast(dict[str, Any], sim["index"]).update(sim_data["index"])
     if "tolerance" in sim_data and isinstance(sim_data["tolerance"], dict):
-        sim["tolerance"].update(sim_data["tolerance"])
+        cast(dict[str, Any], sim["tolerance"]).update(sim_data["tolerance"])
     # 計算フラグはnodeから再構成する。それ以外は検証へ渡し、設定を黙って落とさない。
+    sim_mut = cast(dict[str, Any], sim)
     for name, value in sim_data.items():
         if name not in ("index", "tolerance", "calc_flag") and value is not None:
-            sim[name] = value
+            sim_mut[name] = value
     return sim
 
 

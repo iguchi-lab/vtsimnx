@@ -96,6 +96,10 @@
 - 対象: `engine/app/*`, `engine/solver/app/*`
 - 方針: 起動時に設定を一元読み込みし、モジュール内の直接参照を減らす。
 
+### L1b. mypy `app.builder.*` 除外解除 — **完了**（#168）
+
+- `pyproject.toml` の `ignore_errors` を外し、TypedDict / Optional 周りの型を修正。
+
 ### L2. テストのモック契約の明確化
 
 - 対象: `engine/tests_py/test_main.py` など

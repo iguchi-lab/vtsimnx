@@ -179,7 +179,7 @@ def _build_core(
     with_warning_details: bool,
     build_stats_out: list | None = None,
     unknown_keys: str = "strip",
-) -> tuple[dict[str, Any], list[str], list[dict] | None]:
+) -> tuple[dict[str, Any], list[str], list[Any] | None]:
     from app.builder.validate import use_unknown_keys_mode
 
     start = time.perf_counter()

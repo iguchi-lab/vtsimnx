@@ -104,8 +104,10 @@ def process_aircon(aircon: dict) -> tuple[list, list]:
                 **fan,
             }
         )
-        area = float(aircon.get("area") if aircon.get("area") is not None else _DEFAULT_CONNECTOR_AREA)
-        k_total = float(aircon.get("k_total") if aircon.get("k_total") is not None else _DEFAULT_CONNECTOR_K)
+        area_raw = aircon.get("area")
+        k_raw = aircon.get("k_total")
+        area = float(area_raw) if isinstance(area_raw, (int, float)) else _DEFAULT_CONNECTOR_AREA
+        k_total = float(k_raw) if isinstance(k_raw, (int, float)) else _DEFAULT_CONNECTOR_K
         logger.info(f"　換気ブランチ【{supply_key}】を圧損として追加します。")
         ventilation_branches.append(
             {

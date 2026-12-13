@@ -133,7 +133,7 @@ def lint_raw_config(raw: dict[str, Any]) -> list[dict[str, Any]]:
         src, dst = _endpoints(branch)
         if not src or not dst or src == "void" or dst == "void":
             continue
-        signed = float(branch.get("vol") if isinstance(branch.get("vol"), (int, float)) else vol)
+        signed = float(vol)
         net_flow[src] = net_flow.get(src, 0.0) - signed
         net_flow[dst] = net_flow.get(dst, 0.0) + signed
 

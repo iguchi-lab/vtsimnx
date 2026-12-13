@@ -160,20 +160,50 @@ void testMixedOpeningWithDuct() {
     }
 }
 
+bool isDenseParameterLayout(const ceres::CostFunction& f, size_t n) {
+    const auto& sizes = f.parameter_block_sizes();
+    return sizes.size() == 1 && static_cast<size_t>(sizes[0]) == n;
+}
+
+std::vector<const double*> evalParams(ceres::CostFunction& f, const std::vector<double>& p) {
+    const auto& sizes = f.parameter_block_sizes();
+    if (isDenseParameterLayout(f, p.size())) {
+        return {p.data()};
+    }
+    std::vector<const double*> params(sizes.size());
+    for (size_t i = 0; i < sizes.size(); ++i) {
+        expectTrue(sizes[i] == 1, "scalar residual uses 1-sized blocks");
+        expectTrue(i < p.size(), "scalar block index in range");
+        params[i] = &p[i];
+    }
+    return params;
+}
+
 double evalResidual(ceres::CostFunction& f, const std::vector<double>& p) {
-    const double* params[] = {p.data()};
+    const auto params = evalParams(f, p);
     double r[1] = {0.0};
-    const bool ok = f.Evaluate(params, r, nullptr);
+    const bool ok = f.Evaluate(params.data(), r, nullptr);
     expectTrue(ok, "Evaluate returns true");
     return r[0];
 }
 
 std::vector<double> evalJacobian(ceres::CostFunction& f, const std::vector<double>& p) {
-    const double* params[] = {p.data()};
+    const auto params = evalParams(f, p);
     double r[1] = {0.0};
+    if (isDenseParameterLayout(f, p.size())) {
+        std::vector<double> J(p.size(), 0.0);
+        double* jacobians[] = {J.data()};
+        const bool ok = f.Evaluate(params.data(), r, jacobians);
+        expectTrue(ok, "Evaluate returns true (with jacobians)");
+        return J;
+    }
+    const auto& sizes = f.parameter_block_sizes();
     std::vector<double> J(p.size(), 0.0);
-    double* jacobians[] = {J.data()};
-    const bool ok = f.Evaluate(params, r, jacobians);
+    std::vector<double*> jp(sizes.size(), nullptr);
+    for (size_t i = 0; i < sizes.size(); ++i) {
+        jp[i] = &J[i];
+    }
+    const bool ok = f.Evaluate(params.data(), r, jp.data());
     expectTrue(ok, "Evaluate returns true (with jacobians)");
     return J;
 }

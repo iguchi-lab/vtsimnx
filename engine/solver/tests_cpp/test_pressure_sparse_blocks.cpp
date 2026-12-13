@@ -52,12 +52,6 @@ struct Network {
 };
 
 void checkResidual(Network& n, const std::vector<Vertex>& group, bool node) {
-    std::ostringstream log;
-    std::unique_ptr<ceres::CostFunction> dense(node
-        ? PressureConstraints::createFlowBalanceConstraint(group[0], n.graph, n.indices,
-            n.incident, &n.density, n.pressures.size(), log)
-        : PressureConstraints::createGroupFlowBalanceConstraint(group, n.graph, n.indices,
-            n.incident, &n.density, n.pressures.size(), log));
     ceres::Problem sparse;
     if (node) PressureConstraints::addFlowBalanceConstraint(sparse, group[0], n.graph,
         n.indices, n.incident, &n.density, n.pressures);
@@ -70,19 +64,13 @@ void checkResidual(Network& n, const std::vector<Vertex>& group, bool node) {
     std::vector<double*> blocks;
     sparse.GetParameterBlocksForResidualBlock(ids[0], &blocks);
     std::vector<const double*> params(blocks.begin(), blocks.end());
-    std::vector<double> jac(blocks.size()), denseJac(n.pressures.size());
+    std::vector<double> jac(blocks.size());
     std::vector<double*> jp;
     for (auto& x : jac) jp.push_back(&x);
-    double r = 0, reference = 0;
-    const double* dp[] = {n.pressures.data()};
-    double* dj[] = {denseJac.data()};
-    dense->Evaluate(dp, &reference, dj);
+    double r = 0;
     cost->Evaluate(params.data(), &r, jp.data());
-    near(r, reference, 1e-14, "scalar and dense residuals agree");
     for (size_t i = 0; i < blocks.size(); ++i) {
         check(cost->parameter_block_sizes()[i] == 1, "scalar block size");
-        const auto index = blocks[i] - n.pressures.data();
-        near(jac[i], denseJac[index], 1e-14, "scalar and dense derivatives agree");
         const double old = *blocks[i], h = 1e-5;
         double plus, minus;
         *blocks[i] = old+h; cost->Evaluate(params.data(), &plus, nullptr);
@@ -90,8 +78,9 @@ void checkResidual(Network& n, const std::vector<Vertex>& group, bool node) {
         *blocks[i] = old;
         near(jac[i], (plus-minus)/(2*h), 1e-8, "independent finite difference");
         jp[i] = nullptr;
-        cost->Evaluate(params.data(), &r, jp.data());
-        near(r, reference, 1e-14, "partial null Jacobian block supported");
+        double r_partial = 0;
+        cost->Evaluate(params.data(), &r_partial, jp.data());
+        near(r_partial, r, 1e-14, "partial null Jacobian block supported");
         jp[i] = &jac[i];
     }
 }
