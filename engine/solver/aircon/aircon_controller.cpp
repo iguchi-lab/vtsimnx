@@ -36,6 +36,14 @@ namespace {
 constexpr double kAirDensity = archenv::DENSITY_DRY_AIR;         // [kg/m^3]
 constexpr double kAirSpecificHeat = archenv::SPECIFIC_HEAT_AIR;   // [J/(kg·K)]
 
+// 能力上限のはさみ打ち初期幅 [K]。ρcpV の床と幅の上下限を共通化する。
+double capacitySearchWidthK(double heatDeltaW, double airFlowM3s) {
+    const double denom = std::max(
+        aircon::tol::kHeatDenom,
+        archenv::DENSITY_DRY_AIR * archenv::SPECIFIC_HEAT_AIR * airFlowM3s);
+    return std::clamp(2.0 * std::abs(heatDeltaW) / denom, 0.005, 0.25);
+}
+
 void logLatentBoundary(std::ostream& logs, const char* stage, const std::string& key,
                        const AirconValidationData& data, const aircon::latent::LatentProcessResult& loads,
                        const VertexProperties& node, double flow, double oldX, bool changed) {
@@ -916,8 +924,7 @@ AirconController::CapacityUnitOutcome AirconController::advanceCapacityLimitSear
         nodeProps.aircon_control_state == AirconControlState::CapacityLimited &&
         !timestep_.capacityLimitBracket.count(airconKey) && context.airFlowRate > aircon::tol::kHasFlowM3s) {
         const double old = nodeProps.current_pre_temp;
-        const double width = std::max(0.01, 2.0 * std::abs(current - *maxHeatCapacity) /
-            (archenv::DENSITY_DRY_AIR * archenv::SPECIFIC_HEAT_AIR * context.airFlowRate));
+        const double width = capacitySearchWidthK(current - *maxHeatCapacity, context.airFlowRate);
         if (aircon::capacity::capacityExceedsLimit(current, *maxHeatCapacity)) {
             timestep_.capacityLimitBracket[airconKey] = {old, std::min(50.0, old + width), false};
         }
@@ -954,9 +961,7 @@ AirconController::CapacityUnitOutcome AirconController::advanceCapacityLimitSear
         if (aircon::humidity_control::enabled(nodeProps) &&
             !timestep_.capacityLimitBracket.count(airconKey)) {
             const double old = nodeProps.current_pre_temp;
-            const double width = std::clamp(2.0*std::abs(current-*maxHeatCapacity) /
-                std::max(aircon::tol::kHeatDenom, archenv::DENSITY_DRY_AIR*archenv::SPECIFIC_HEAT_AIR*
-                    context.airFlowRate), 0.005, 0.25);
+            const double width = capacitySearchWidthK(current - *maxHeatCapacity, context.airFlowRate);
             timestep_.capacityLimitBracket[airconKey] = {old, std::min(50.0, old+width), false};
             timestep_.capacityLimitBracket.at(airconKey).interpolate = true;
         }
@@ -1063,8 +1068,7 @@ AirconController::HumidityRecoveryOutcome AirconController::recoverHumiditySpare
     }
     const double floor = nodeProps.current_requested_pre_temp - nodeProps.max_overcooling;
     const double current = aircon::latent::totalHeatCapacity(loads);
-    const double width = std::max(0.01, 2.0 * (maxHeatCapacity - current) /
-        (archenv::DENSITY_DRY_AIR * archenv::SPECIFIC_HEAT_AIR * context.airFlowRate));
+    const double width = capacitySearchWidthK(maxHeatCapacity - current, context.airFlowRate);
     timestep_.capacityLimitBracket[airconKey] = {std::max(floor, nodeProps.current_pre_temp - width),
                                                nodeProps.current_pre_temp, false};
     timestep_.capacityLimitBracket.at(airconKey).interpolate = true;

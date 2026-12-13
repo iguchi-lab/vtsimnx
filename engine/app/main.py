@@ -23,6 +23,7 @@ from app.middleware import GZipRequestMiddleware
 from app.routers import artifacts, health, inspect, runs
 from app.routers.health import API_VERSION
 from app.services.artifact_policy import cleanup_artifacts, get_artifact_store
+from app.solver_runner import cleanup_work_ephemera
 
 logger = logging.getLogger(__name__)
 
@@ -35,13 +36,15 @@ async def _lifespan(app: FastAPI):
         # 起動時に TTL / 容量ポリシーで掃除
         try:
             stats = cleanup_artifacts(get_artifact_store(WORK_DIR))
-            logger.info("artifact cleanup on startup: %s", stats)
+            eph = cleanup_work_ephemera()
+            logger.info("artifact cleanup on startup: %s ephemera=%s", stats, eph)
         except Exception:
             logger.exception("artifact cleanup on startup failed")
         yield
     finally:
         try:
             cleanup_artifacts(get_artifact_store(WORK_DIR))
+            cleanup_work_ephemera()
         except Exception:
             logger.exception("artifact cleanup on shutdown failed")
         manager.shutdown(wait=False)

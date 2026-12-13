@@ -803,6 +803,8 @@ int main() {
     }
     expectNear(archenv::saturation_vapor_pressure(100.0), 101324.6, 1e-7,
                "saturation reference matches Python report conversion");
+    expectNear(archenv::saturation_vapor_pressure(-20.0), 103.07, 0.1,
+               "saturation over ice at -20 C (Goff-Gratch)");
     testReportAoAfReferenceValues();
     testCoilDewPointContinuity();
     testAirconTimestepSearchInventory();

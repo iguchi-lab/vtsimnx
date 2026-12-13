@@ -376,6 +376,13 @@ def maybe_cleanup_artifacts(
         _last_cleanup_ts = now
 
     stats = cleanup_artifacts(store, policy=pol, now=now)
+    try:
+        from app.solver_runner import cleanup_work_ephemera
+
+        eph = cleanup_work_ephemera(now=now)
+        stats = {**stats, **eph}
+    except Exception:
+        logger.exception("work ephemera cleanup failed")
     return {"skipped": False, **stats}
 
 

@@ -71,15 +71,34 @@ def MJ_to_Wh(v: float | np.ndarray) -> float | np.ndarray:
 
 
 def log10_saturation_vapor_pressure_hpa(t_c: float | np.ndarray) -> float | np.ndarray:
-    """飽和水蒸気圧 ps の対数近似核（log10(ps[hPa])）。t_c [degC]。"""
-    t_dash = T_dash(t_c)
-    return (
-        -7.90298 * (t_dash - 1)
-        + 5.02808 * np.log10(t_dash)
-        - 1.3816e-7 * (np.power(10, 11.344 * (1 - 1 / t_dash)) - 1)
-        + 8.1328e-3 * (np.power(10, -3.4919 * (t_dash - 1)) - 1)
-        + np.log10(1013.246)
-    )
+    """飽和水蒸気圧 ps の対数近似核（log10(ps[hPa])）。t_c [degC]。
+
+    0 °C 超は水面上（Goff–Gratch）、0 °C 以下は氷面上（Goff–Gratch over ice）。
+    """
+    t = np.asarray(t_c, dtype="float64")
+    out = np.empty(t.shape, dtype="float64")
+    ice = t <= 0.0
+    if np.any(~ice):
+        t_w = t[~ice]
+        t_dash = T_dash(t_w)
+        out[~ice] = (
+            -7.90298 * (t_dash - 1)
+            + 5.02808 * np.log10(t_dash)
+            - 1.3816e-7 * (np.power(10, 11.344 * (1 - 1 / t_dash)) - 1)
+            + 8.1328e-3 * (np.power(10, -3.4919 * (t_dash - 1)) - 1)
+            + np.log10(1013.246)
+        )
+    if np.any(ice):
+        T = to_kelvin(t[ice])
+        out[ice] = (
+            -9.09718 * (273.16 / T - 1.0)
+            - 3.56654 * np.log10(273.16 / T)
+            + 0.876793 * (1.0 - T / 273.16)
+            + np.log10(6.1071)
+        )
+    if np.ndim(t_c) == 0:
+        return float(out)
+    return out
 
 
 def vapor_pressure_from_humidity_ratio_pa(x_kgkg: float | np.ndarray) -> float | np.ndarray:

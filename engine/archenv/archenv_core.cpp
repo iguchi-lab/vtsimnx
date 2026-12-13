@@ -68,17 +68,25 @@ namespace internal {
 
 double saturation_vapor_pressure(double temp_c) {
     // Same saturation formula and reference vapor pressure as Python archenv.
-    // The 100 C reference (1013.246 hPa) is distinct from ambient pressure.
+    // T > 0 C: Goff–Gratch over liquid water (100 C / 1013.246 hPa reference).
+    // T <= 0 C: Goff–Gratch over ice (triple point 273.16 K / 6.1071 hPa).
+    if (temp_c <= 0.0) {
+        const double T = absolute_temperature(temp_c);
+        const double log_ps =
+            -9.09718 * (273.16 / T - 1.0) -
+            3.56654 * std::log10(273.16 / T) +
+            0.876793 * (1.0 - T / 273.16) +
+            std::log10(6.1071);
+        return std::pow(10.0, log_ps) * 100.0; // hPa → Pa
+    }
     double t_dash = internal::t_dash(temp_c);
-    
-    double log_ps = 
+    double log_ps =
         -7.90298 * (t_dash - 1) +
         5.02808 * std::log10(t_dash) -
         1.3816e-7 * (std::pow(10, 11.344 * (1 - 1/t_dash)) - 1) +
         8.1328e-3 * (std::pow(10, -3.4919 * (t_dash - 1)) - 1) +
         std::log10(1013.246);
-    
-    return std::pow(10, log_ps) * 100; // hPa → Pa 変換
+    return std::pow(10, log_ps) * 100; // hPa → Pa
 }
 
 double vapor_pressure(double temp_c, double humidity) {
