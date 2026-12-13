@@ -22,7 +22,7 @@ public:
     // 参考ユーティリティ（任意）
     double calculatePowerConsumption(double cooling_load, double outdoor_temp, double indoor_temp) const override;
     double calculateCoolingCapacity(double power_consumption, double outdoor_temp, double indoor_temp) const override;
-    bool isValidOperatingCondition(double outdoor_temp, double indoor_temp) const override;
+    OperatingTemperatureRange operatingTemperatureRange() const override;
 
 private:
     // 冷房・暖房の実体

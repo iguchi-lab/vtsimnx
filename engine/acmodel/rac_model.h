@@ -145,7 +145,7 @@ private:
     // AirconSpecから継承した純粋仮想関数の実装
     virtual double calculatePowerConsumption(double cooling_load, double outdoor_temp, double indoor_temp) const override;
     virtual double calculateCoolingCapacity(double power_consumption, double outdoor_temp, double indoor_temp) const override;
-    virtual bool isValidOperatingCondition(double outdoor_temp, double indoor_temp) const override;
+    OperatingTemperatureRange operatingTemperatureRange() const override;
 
 private:
     bool dualcompressor_ = false;

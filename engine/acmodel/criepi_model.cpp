@@ -680,10 +680,9 @@ double CRIEPIModel::calculateCoolingCapacity(double power_consumption, double ou
     return 0.0;
 }
 
-bool CRIEPIModel::isValidOperatingCondition(double outdoor_temp, double indoor_temp) const {
-    // 運転条件の妥当性をチェック
-    return (outdoor_temp >= -20.0 && outdoor_temp <= 50.0 &&
-            indoor_temp >= 10.0 && indoor_temp <= 35.0);
+AirconSpec::OperatingTemperatureRange CRIEPIModel::operatingTemperatureRange() const {
+    // 適用範囲（外気 -20〜50 °C、室内側 10〜35 °C）。外れたら COP を推定しない。
+    return {-20.0, 50.0, 10.0, 35.0};
 }
 
 std::string CRIEPIModel::getModelName() const {

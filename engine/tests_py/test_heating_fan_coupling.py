@@ -117,7 +117,7 @@ def test_minimum_fan_does_not_freeze_a_growing_distribution_load(heating_solver,
         # limit. Its thermal solution is valid, but electricity cannot be 0 W.
         assert out["status"] == "error", out
         assert out["error_code"] == "aircon_power_failed", out
-        assert "T_in=" in out["error"]
+        assert "適用温度範囲外" in out["error"] and "室内側温度=" in out["error"], out
         assert "最終状態整合" in (art / "solver.log").read_text()
         return
     assert out["status"] == "ok", out
@@ -130,3 +130,19 @@ def test_minimum_fan_does_not_freeze_a_growing_distribution_load(heating_solver,
     # Accepted coil heat must balance the two external conduction losses.
     assert heat == pytest.approx(150.0 * (room - 18.0) + return_conductance * (return_temp - 18.0), abs=0.1)
     assert heat > 2.0 * 773.3992  # It must not be replaced by the stale minimum.
+
+
+def test_outdoor_below_power_model_range_stops_with_clear_error(heating_solver):
+    # 電力モデルの適用温度範囲（外気 -20〜50 °C）外は、COP を外挿せずに止める（#125）。
+    raw = heating_fan_case()
+    raw["simulation"]["index"].update(end="2026-01-01T00:00:00", length=1)
+    raw["nodes"][0]["t"] = [-25.0]
+    raw["thermal_branches"][0]["conductance"] = 100.0
+    raw["aircon"][0]["mode"] = "HEATING"
+    built = build_config(raw, output_path=None, add_surface=False, add_aircon=True,
+                         add_capacity=False, add_moisture_capacity=False)
+    out = sr.run_solver(built)
+    assert out["status"] == "error", out
+    assert out["error_code"] == "aircon_power_failed", out
+    assert "適用温度範囲外" in out["error"], out
+    assert "外気温度=-25.00°C（適用範囲 -20.00〜50.00°C）" in out["error"], out

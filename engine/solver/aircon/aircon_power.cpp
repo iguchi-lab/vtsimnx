@@ -85,6 +85,17 @@ std::pair<double, double> AirconController::estimatePowerAndCOPForAircon(
              << ", T_coil=" << loads.coilTemp << "°C, X_coil=" << loads.coilX << ")";
         writeDomainLog(logs, "空調", warn.str());
     }
+    // 電力モデルの適用温度範囲外なら、COP を外挿せずに計算を止める（#125）。
+    if (!model->isValidOperatingCondition(input.T_ex, input.T_in)) {
+        const auto range = model->operatingTemperatureRange();
+        std::ostringstream msg;
+        msg << std::fixed << std::setprecision(2)
+            << "運転条件が電力モデルの適用温度範囲外です: model=" << nodeProps.model
+            << ", 室内側温度=" << input.T_in << "°C（適用範囲 " << range.indoorMin << "〜" << range.indoorMax << "°C）"
+            << ", 外気温度=" << input.T_ex << "°C（適用範囲 " << range.outdoorMin << "〜" << range.outdoorMax << "°C）"
+            << ", 処理熱量=" << totalHeatW << "W";
+        throw std::runtime_error(msg.str());
+    }
     auto result = model->estimateCOP(modeKey(context.operationMode), input);
     if (logVerbosity_ >= 2) {
         for (const auto& msg : result.logMessages) {

@@ -71,7 +71,7 @@ public:
 
     double calculatePowerConsumption(double, double, double) const override { return 0.0; }
     double calculateCoolingCapacity(double, double, double) const override { return 0.0; }
-    bool isValidOperatingCondition(double, double) const override { return true; }
+    OperatingTemperatureRange operatingTemperatureRange() const override { return {-1e9, 1e9, -1e9, 1e9}; }
     std::string getModelName() const override { return "FAKE"; }
     nlohmann::json getModelParameters() const override { return nlohmann::json::object(); }
 

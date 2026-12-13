@@ -35,7 +35,7 @@ public:
     // 基底クラスの純粋仮想関数を実装
     double calculatePowerConsumption(double cooling_load, double outdoor_temp, double indoor_temp) const override;
     double calculateCoolingCapacity(double power_consumption, double outdoor_temp, double indoor_temp) const override;
-    bool isValidOperatingCondition(double outdoor_temp, double indoor_temp) const override;
+    OperatingTemperatureRange operatingTemperatureRange() const override;
     std::string getModelName() const override;
     nlohmann::json getModelParameters() const override;
     std::string getInitializationSummary() const override;
