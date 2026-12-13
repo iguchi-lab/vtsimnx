@@ -2,17 +2,17 @@ from __future__ import annotations
 
 import argparse
 import os
-from typing import Any, Dict, List
+from typing import Any
 
 import vtsimnx as vt
 
 
-def build_outdoor_x_series(length: int) -> List[float]:
+def build_outdoor_x_series(length: int) -> list[float]:
     half = max(1, length // 2)
     return [0.010] * half + [0.004] * (length - half)
 
 
-def build_input_data() -> Dict[str, Any]:
+def build_input_data() -> dict[str, Any]:
     length = 24
     outdoor_x = build_outdoor_x_series(length)
 

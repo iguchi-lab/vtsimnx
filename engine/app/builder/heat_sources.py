@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any, Dict, List, Tuple
+from typing import Any
 
 import numpy as np
 
@@ -22,7 +22,7 @@ def _as_float(value: Any, *, field: str, default: float | None = None) -> float 
         raise ConfigFileError(f"heat_source.{field} must be number, got {value!r}") from cause
 
 
-def _normalize_fractions(item: Dict[str, Any]) -> Tuple[float, float]:
+def _normalize_fractions(item: dict[str, Any]) -> tuple[float, float]:
     """
     戻り値: (convection_frac, radiation_frac)
     - 両方未指定: (1.0, 0.0)
@@ -56,7 +56,7 @@ def _normalize_heat_series(value: Any) -> Any:
     """
     v = convert_to_json_compatible(value)
     if isinstance(v, (list, tuple, np.ndarray)):
-        out: List[float] = []
+        out: list[float] = []
         for x in list(v):
             try:
                 out.append(float(x))
@@ -71,12 +71,12 @@ def _normalize_heat_series(value: Any) -> Any:
         raise ConfigFileError(f"heat_source.generation_rate must be number or array<number>, got {value!r}") from cause
 
 
-def _room_surfaces(surface_config: List[Dict[str, Any]], room: str) -> List[Tuple[str, float, float]]:
+def _room_surfaces(surface_config: list[dict[str, Any]], room: str) -> list[tuple[str, float, float]]:
     """
     対象 room の「室内側表面ノード」一覧を返す。
     戻り値: [(surface_node_key, area, eta_lw), ...]
     """
-    out: List[Tuple[str, float, float]] = []
+    out: list[tuple[str, float, float]] = []
     for s, room_node_key, _part, a in collect_room_side_surfaces(room, surface_config):
         # 長波放射の吸収率は epsilon を優先（互換で eta も許容）
         eta_lw = _as_float(s.get("epsilon", s.get("eta")), field="epsilon", default=DEFAULT_ETA_LW)
@@ -87,9 +87,9 @@ def _room_surfaces(surface_config: List[Dict[str, Any]], room: str) -> List[Tupl
 
 def build_heat_generation_branches(
     *,
-    raw_config: Dict[str, Any],
-    surface_config: List[Dict[str, Any]],
-) -> List[Dict[str, Any]]:
+    raw_config: dict[str, Any],
+    surface_config: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
     """
     raw_config.heat_source を thermal_branches（heat_generation）へ変換して返す。
 
@@ -104,7 +104,7 @@ def build_heat_generation_branches(
     if not isinstance(hs, list):
         raise ConfigFileError("heat_source must be list[dict]")
 
-    branches: List[Dict[str, Any]] = []
+    branches: list[dict[str, Any]] = []
     for i, item in enumerate(hs):
         if not isinstance(item, dict):
             raise ConfigFileError(f"heat_source[{i}] must be dict, got {item!r}")

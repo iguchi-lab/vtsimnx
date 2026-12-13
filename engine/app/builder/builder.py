@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any, Dict, Optional
+from typing import Any
 from copy import deepcopy
 import gzip
 import json
@@ -26,7 +26,7 @@ from .warmup import apply_typical_year_warmup
 logger = get_logger(__name__)
 
 
-def _build_output_json(raw: Dict[str, Any], *, options: BuildOptions) -> Dict[str, Any]:
+def _build_output_json(raw: dict[str, Any], *, options: BuildOptions) -> dict[str, Any]:
     logger.info("設定データのパース開始: keys=%d", len(raw) if isinstance(raw, dict) else -1)
     apply_typical_year_warmup(raw)
     sim_config, node_config, ventilation_config, thermal_config, surface_config, aircon_config = parse_all(raw)
@@ -148,7 +148,7 @@ def _build_output_json(raw: Dict[str, Any], *, options: BuildOptions) -> Dict[st
     }
 
 
-def _write_output_json_if_needed(validated: Dict[str, Any], output_path: Optional[str]) -> None:
+def _write_output_json_if_needed(validated: dict[str, Any], output_path: str | None) -> None:
     if not output_path:
         return
     if str(output_path).lower().endswith(".gz"):
@@ -161,9 +161,9 @@ def _write_output_json_if_needed(validated: Dict[str, Any], output_path: Optiona
 
 
 def _build_core(
-    raw_config: Dict[str, Any],
+    raw_config: dict[str, Any],
     *,
-    output_path: Optional[str],
+    output_path: str | None,
     add_surface: bool | None,
     add_aircon: bool | None,
     add_heat_recovery_vent: bool | None,
@@ -177,9 +177,9 @@ def _build_core(
     response_method: str | None,
     response_terms: int | None,
     with_warning_details: bool,
-    build_stats_out: Optional[list] = None,
+    build_stats_out: list | None = None,
     unknown_keys: str = "strip",
-) -> tuple[Dict[str, Any], list[str], list[dict] | None]:
+) -> tuple[dict[str, Any], list[str], list[dict] | None]:
     from app.builder.validate import use_unknown_keys_mode
 
     start = time.perf_counter()
@@ -230,9 +230,9 @@ def _build_core(
 # エントリポイント
 # ------------------------------
 def build_config_with_warnings(
-    raw_config: Dict[str, Any],
+    raw_config: dict[str, Any],
     # output_path を指定しない場合はファイルを出力しない（容量節約）
-    output_path: Optional[str] = None,
+    output_path: str | None = None,
     add_surface: bool | None = None,
     add_aircon: bool | None = None,
     add_heat_recovery_vent: bool | None = None,
@@ -245,9 +245,9 @@ def build_config_with_warnings(
     surface_layer_method: str | None = None,
     response_method: str | None = None,
     response_terms: int | None = None,
-    build_stats_out: Optional[list] = None,
+    build_stats_out: list | None = None,
     unknown_keys: str = "strip",
-) -> tuple[Dict[str, Any], list[str]]:
+) -> tuple[dict[str, Any], list[str]]:
     """
     設定 raw_config を正規化・展開・検証して dict と warnings を返す。
     output_path を None にするとファイル出力しない。
@@ -284,9 +284,9 @@ def build_config_with_warnings(
 
 
 def build_config_with_warning_details(
-    raw_config: Dict[str, Any],
+    raw_config: dict[str, Any],
     # output_path を指定しない場合はファイルを出力しない（容量節約）
-    output_path: Optional[str] = None,
+    output_path: str | None = None,
     add_surface: bool | None = None,
     add_aircon: bool | None = None,
     add_heat_recovery_vent: bool | None = None,
@@ -299,9 +299,9 @@ def build_config_with_warning_details(
     surface_layer_method: str | None = None,
     response_method: str | None = None,
     response_terms: int | None = None,
-    build_stats_out: Optional[list] = None,
+    build_stats_out: list | None = None,
     unknown_keys: str = "strip",
-) -> tuple[Dict[str, Any], list[str], list[dict]]:
+) -> tuple[dict[str, Any], list[str], list[dict]]:
     """
     設定 raw_config を正規化・展開・検証して dict と warnings（文字列/構造化）を返す。
     surface_layer_method / response_method は None（未指定）のとき JSON / 既定値で解決する。
@@ -331,9 +331,9 @@ def build_config_with_warning_details(
 
 
 def build_config(
-    raw_config: Dict[str, Any],
+    raw_config: dict[str, Any],
     # output_path を指定しない場合はファイルを出力しない（容量節約）
-    output_path: Optional[str] = None,
+    output_path: str | None = None,
     add_surface: bool | None = None,
     add_aircon: bool | None = None,
     add_heat_recovery_vent: bool | None = None,
@@ -346,7 +346,7 @@ def build_config(
     surface_layer_method: str | None = None,
     response_method: str | None = None,
     response_terms: int | None = None,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """
     設定 raw_config を正規化・展開・検証して dict を返す。
     output_path を None にするとファイル出力しない。

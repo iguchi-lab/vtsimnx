@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import json
-from typing import Any, Dict, Optional
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -13,7 +13,7 @@ from .errors import ArtifactDecodeError
 from ._schema import series_columns
 
 
-def load_json_bytes(raw: bytes) -> Dict[str, Any]:
+def load_json_bytes(raw: bytes) -> dict[str, Any]:
     try:
         obj = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as e:
@@ -23,7 +23,7 @@ def load_json_bytes(raw: bytes) -> Dict[str, Any]:
     return obj
 
 
-def validate_f32_schema(schema: Dict[str, Any]) -> int:
+def validate_f32_schema(schema: dict[str, Any]) -> int:
     """dtype/layout/length を検証し length(T) を返す。"""
     dtype = schema.get("dtype")
     layout = schema.get("layout")
@@ -38,10 +38,10 @@ def validate_f32_schema(schema: Dict[str, Any]) -> int:
 
 
 def build_time_index(
-    index_spec: Dict[str, Any],
+    index_spec: dict[str, Any],
     *,
     expected_length: int,
-) -> Optional[pd.DatetimeIndex]:
+) -> pd.DatetimeIndex | None:
     """
     index_spec（start/timestep/length）から DatetimeIndex を復元する。
 
@@ -73,7 +73,7 @@ def build_time_index(
 
 def apply_time_index(
     df: pd.DataFrame,
-    index_spec: Dict[str, Any],
+    index_spec: dict[str, Any],
     *,
     expected_length: int,
 ) -> None:
@@ -95,12 +95,12 @@ def attach_series_units(df: pd.DataFrame, series_name: str) -> None:
 
 def decode_f32_series(
     raw: bytes,
-    schema: Dict[str, Any],
+    schema: dict[str, Any],
     series_name: str,
     *,
-    index_spec: Optional[Dict[str, Any]] = None,
+    index_spec: dict[str, Any] | None = None,
     attach_units: bool = True,
-    source_name: Optional[str] = None,
+    source_name: str | None = None,
 ) -> pd.DataFrame:
     """
     f32le timestep-major バイナリを DataFrame に復元する（HTTP 非依存）。

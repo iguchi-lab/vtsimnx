@@ -1,4 +1,4 @@
-from typing import TypedDict, List, Optional, Literal, Any
+from typing import TypedDict, Literal, Any
 from typing_extensions import NotRequired
 from enum import Enum
 import numpy as np
@@ -90,106 +90,106 @@ class SimConfigType(TypedDict):
     max_inner_iteration: NotRequired[int]
     max_coupling_iteration: NotRequired[int]
     max_aircon_control_iteration: NotRequired[int]
-    wind_pressure_nodes: NotRequired[List[str]]  # 外壁風圧ノード。未指定は calc_p=false 全ノード、[] で継続無効
+    wind_pressure_nodes: NotRequired[list[str]]  # 外壁風圧ノード。未指定は calc_p=false 全ノード、[] で継続無効
 
 
 class NodeType(TypedDict):
     key: str
     type: NodeTypeEnum
-    subtype: Optional[NodeSubtypeEnum]
-    ref_node: Optional[str]
-    in_node: Optional[str]
-    set_node: Optional[str]
-    outside_node: Optional[str]
-    comment: Optional[str]
-    v: Optional[float]
-    beta: Optional[float]
-    calc_p: Optional[bool]
-    calc_t: Optional[bool]
-    calc_x: Optional[bool]
-    calc_c: Optional[bool]
-    p: Optional[np.ndarray]
-    t: Optional[np.ndarray]
-    x: Optional[np.ndarray]
-    c: Optional[np.ndarray]
-    pre_temp: Optional[float]
+    subtype: NodeSubtypeEnum | None
+    ref_node: str | None
+    in_node: str | None
+    set_node: str | None
+    outside_node: str | None
+    comment: str | None
+    v: float | None
+    beta: float | None
+    calc_p: bool | None
+    calc_t: bool | None
+    calc_x: bool | None
+    calc_c: bool | None
+    p: np.ndarray | None
+    t: np.ndarray | None
+    x: np.ndarray | None
+    c: np.ndarray | None
+    pre_temp: float | None
     control_mode: str
     max_overcooling: float
     min_coil_temperature: float
     reheat_cop: float
-    pre_rh: Optional[float]  # 室RHの評価・制御用設定値 [%]
-    model: Optional[str]
-    mode: Optional[str]
-    ac_spec: Optional[dict]
+    pre_rh: float | None  # 室RHの評価・制御用設定値 [%]
+    model: str | None
+    mode: str | None
+    ac_spec: dict | None
     # DUCT_CENTRAL: 熱処理負荷0のときの循環風量 [m³/s]（未指定は0）
-    vol_zero: Optional[float]
+    vol_zero: float | None
     # 湿気回路網（Phase1）
     # - moisture_capacity: 材料側ノードなどに与える湿気容量 [kg/(kg/kg)]
     # - moisture_capacity_unit:
     #     * 既定/省略: "J/(kg/kg')"（builder が内部単位へ変換）
     #     * "kg/(kg/kg)" を指定した場合、内部単位としてそのまま使用
     # - w: 材料側含湿状態（時系列）を保持する拡張フィールド
-    moisture_capacity: Optional[float]
-    moisture_capacity_unit: Optional[str]
-    w: Optional[np.ndarray]
+    moisture_capacity: float | None
+    moisture_capacity_unit: str | None
+    w: np.ndarray | None
 
 
 class VentilationBranchType(TypedDict):
     key: str
     type: VentilationBranchTypeEnum
-    subtype: Optional[str]
-    comment: Optional[str]
+    subtype: str | None
+    comment: str | None
     source: str
     target: str
-    enable: List[bool]
+    enable: list[bool]
     h_from: float
     h_to: float
-    eta: Optional[float]
-    alpha: Optional[float]
-    area: Optional[float]
-    a: Optional[float]
-    n: Optional[float]
-    p_max: Optional[float]
-    q_max: Optional[float]
-    p1: Optional[float]
-    q1: Optional[float]
-    vol: Optional[float]
+    eta: float | None
+    alpha: float | None
+    area: float | None
+    a: float | None
+    n: float | None
+    p_max: float | None
+    q_max: float | None
+    p1: float | None
+    q1: float | None
+    vol: float | None
     # pressure_loss 用:
     # - k_total を直接与えるか、
     # - friction_factor*length/diameter (+ zeta_total) で与える
-    k_total: Optional[float]
-    friction_factor: Optional[float]
-    length: Optional[float]
-    diameter: Optional[float]
-    zeta_total: Optional[float]
-    humidity_generation: Optional[np.ndarray]
-    humidity_source_type: Optional[HumiditySourceType]
-    dust_generation: Optional[np.ndarray]
+    k_total: float | None
+    friction_factor: float | None
+    length: float | None
+    diameter: float | None
+    zeta_total: float | None
+    humidity_generation: np.ndarray | None
+    humidity_source_type: HumiditySourceType | None
+    dust_generation: np.ndarray | None
 
 
 class ThermalBranchType(TypedDict):
     key: str
     type: ThermalBranchTypeEnum
-    subtype: Optional[str]
-    comment: Optional[str]
+    subtype: str | None
+    comment: str | None
     source: str
     target: str
-    enable: List[bool]
-    conductance: Optional[float]
-    u_value: Optional[float]
-    area: Optional[float]
-    heat_generation: Optional[np.ndarray]
+    enable: list[bool]
+    conductance: float | None
+    u_value: float | None
+    area: float | None
+    heat_generation: np.ndarray | None
     # response_conduction 用（係数は配列）
-    resp_a_src: Optional[np.ndarray]
-    resp_b_src: Optional[np.ndarray]
-    resp_c_src: Optional[np.ndarray]
-    resp_a_tgt: Optional[np.ndarray]
-    resp_b_tgt: Optional[np.ndarray]
-    resp_c_tgt: Optional[np.ndarray]
+    resp_a_src: np.ndarray | None
+    resp_b_src: np.ndarray | None
+    resp_c_src: np.ndarray | None
+    resp_a_tgt: np.ndarray | None
+    resp_b_tgt: np.ndarray | None
+    resp_c_tgt: np.ndarray | None
     # 湿気回路網（Phase1）
     # source/target 間の湿気伝達コンダクタンス [kg/s]
-    moisture_conductance: Optional[float]
+    moisture_conductance: float | None
     # phase_change | vapor_diffusion | liquid_transport | sorption（未指定は C++ 側で phase_change）
-    moisture_transfer_type: Optional[MoistureTransferType]
+    moisture_transfer_type: MoistureTransferType | None
 
 

@@ -79,7 +79,7 @@ extend-exclude = [
 
 [tool.ruff.lint]
 # CI 基盤ではまず構文・未使用 import 等を担保し、isort は段階導入する
-select = ["E4", "E7", "E9", "F", "B904"]
+select = ["E4", "E7", "E9", "F", "B904", "UP006", "UP045"]
 
 [tool.mypy]
 python_version = "3.11"

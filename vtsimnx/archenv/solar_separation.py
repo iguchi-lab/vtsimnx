@@ -104,8 +104,8 @@ def _bisect_transmittance(residual, n: int) -> np.ndarray:
     residual(0) > 0（全天日射量が晴天の天空日射量より小さい）なら P = 0、
     residual(0.85) < 0（上限でも足りない）なら P = 0.85 とする。
     """
-    lo = np.zeros(n)
-    hi = np.full(n, MAX_ATMOSPHERIC_TRANSMITTANCE)
+    lo: np.ndarray = np.zeros(n)
+    hi: np.ndarray = np.full(n, MAX_ATMOSPHERIC_TRANSMITTANCE)
     r_lo = residual(lo)
     r_hi = residual(hi)
     for _ in range(_P_BISECTION_ITERATIONS):

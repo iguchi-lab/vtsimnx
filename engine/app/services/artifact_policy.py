@@ -18,7 +18,7 @@ import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Iterator, Optional, Protocol
+from typing import Iterator, Protocol
 
 logger = logging.getLogger(__name__)
 
@@ -78,7 +78,7 @@ class ArtifactPolicy:
 
 
 class ArtifactStore(Protocol):
-    def resolve(self, artifact_dir: str) -> Optional[Path]: ...
+    def resolve(self, artifact_dir: str) -> Path | None: ...
 
     def iter_artifacts(self) -> Iterator[tuple[str, Path, float]]:
         """Yield (artifact_dir_name, path, mtime_epoch)."""
@@ -191,7 +191,7 @@ class LocalArtifactStore:
         self.work_root = work_root
         self.work_root.mkdir(parents=True, exist_ok=True)
 
-    def resolve(self, artifact_dir: str) -> Optional[Path]:
+    def resolve(self, artifact_dir: str) -> Path | None:
         if "/" in artifact_dir or "\\" in artifact_dir or ".." in artifact_dir:
             return None
         # この store の work_root を優先（テストの tmp_path やカスタム root 用）

@@ -1,7 +1,7 @@
 """計算は通るが、モデル意図として疑わしい入力の警告。"""
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 _FLOW_IMBALANCE_M3S = 1e-9
 _SKIP_NODE_KEYS = frozenset({"void"})
@@ -11,10 +11,10 @@ def _issue(
     *,
     code: str,
     message: str,
-    path: List[Any],
-    hint: Optional[str] = None,
-) -> Dict[str, Any]:
-    out: Dict[str, Any] = {
+    path: list[Any],
+    hint: str | None = None,
+) -> dict[str, Any]:
+    out: dict[str, Any] = {
         "code": code,
         "message": message,
         "path": path,
@@ -25,7 +25,7 @@ def _issue(
     return out
 
 
-def _split_arrow(key: str) -> Tuple[Optional[str], Optional[str]]:
+def _split_arrow(key: str) -> tuple[str | None, str | None]:
     if not isinstance(key, str) or "->" not in key:
         return None, None
     left, right = key.split("->", 1)
@@ -35,7 +35,7 @@ def _split_arrow(key: str) -> Tuple[Optional[str], Optional[str]]:
     return left, right
 
 
-def _endpoints(item: Dict[str, Any]) -> Tuple[Optional[str], Optional[str]]:
+def _endpoints(item: dict[str, Any]) -> tuple[str | None, str | None]:
     src = item.get("source")
     dst = item.get("target")
     if isinstance(src, str) and src and isinstance(dst, str) and dst:
@@ -46,7 +46,7 @@ def _endpoints(item: Dict[str, Any]) -> Tuple[Optional[str], Optional[str]]:
     return None, None
 
 
-def _as_float(value: Any) -> Optional[float]:
+def _as_float(value: Any) -> float | None:
     if isinstance(value, bool) or value is None:
         return None
     if isinstance(value, (int, float)):
@@ -59,7 +59,7 @@ def _as_float(value: Any) -> Optional[float]:
     return None
 
 
-def _mentioned_nodes(raw: Dict[str, Any]) -> set[str]:
+def _mentioned_nodes(raw: dict[str, Any]) -> set[str]:
     keys: set[str] = set()
     for section in ("ventilation_branches", "thermal_branches"):
         for item in raw.get(section) or []:
@@ -105,9 +105,9 @@ def _mentioned_nodes(raw: Dict[str, Any]) -> set[str]:
     return keys
 
 
-def lint_raw_config(raw: Dict[str, Any]) -> List[Dict[str, Any]]:
+def lint_raw_config(raw: dict[str, Any]) -> list[dict[str, Any]]:
     """raw_config（prepare 後）を見て、意図のずれを警告する。エラーにはしない。"""
-    issues: List[Dict[str, Any]] = []
+    issues: list[dict[str, Any]] = []
     nodes = raw.get("nodes") or []
     node_index = {
         str(n.get("key")): i
@@ -120,7 +120,7 @@ def lint_raw_config(raw: Dict[str, Any]) -> List[Dict[str, Any]]:
         if isinstance(n, dict) and n.get("key") is not None
     }
 
-    net_flow: Dict[str, float] = {}
+    net_flow: dict[str, float] = {}
     for i, branch in enumerate(raw.get("ventilation_branches") or []):
         if not isinstance(branch, dict):
             continue
@@ -141,7 +141,7 @@ def lint_raw_config(raw: Dict[str, Any]) -> List[Dict[str, Any]]:
         if key in _SKIP_NODE_KEYS or abs(net) <= _FLOW_IMBALANCE_M3S:
             continue
         idx = node_index.get(key)
-        path: List[Any] = ["nodes", idx] if idx is not None else ["ventilation_branches"]
+        path: list[Any] = ["nodes", idx] if idx is not None else ["ventilation_branches"]
         issues.append(
             _issue(
                 code="fixed_flow_imbalance",
@@ -224,9 +224,9 @@ def lint_raw_config(raw: Dict[str, Any]) -> List[Dict[str, Any]]:
     return issues
 
 
-def lint_built_config(built: Dict[str, Any]) -> List[Dict[str, Any]]:
+def lint_built_config(built: dict[str, Any]) -> list[dict[str, Any]]:
     """展開後 JSON の補助警告。"""
-    issues: List[Dict[str, Any]] = []
+    issues: list[dict[str, Any]] = []
     flags = (built.get("simulation") or {}).get("calc_flag") or {}
     if not any(bool(flags.get(k)) for k in ("p", "t", "x", "c")):
         issues.append(

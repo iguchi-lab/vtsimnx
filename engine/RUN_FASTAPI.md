@@ -1,7 +1,8 @@
 # FastAPI 起動と運用
 
 このページは「どう起動するか」「運用時に何を見るか」の実務メモです。  
-API 仕様（エンドポイント、入力、レスポンス、エラー）は `docs/api_reference.md` を参照してください。
+API 仕様（エンドポイント、入力、レスポンス、エラー）は `docs/api_reference.md` を参照してください。  
+OS / apt / コンテナの依存固定は [`docs/server_dependencies.md`](docs/server_dependencies.md) を参照してください。
 
 作業ディレクトリは **`engine/`** です（`app.main:app` を解決するため）。
 

@@ -3,7 +3,7 @@ from __future__ import annotations
 import gzip
 import json
 import time
-from typing import Any, Dict, Optional
+from typing import Any
 
 import requests
 
@@ -19,9 +19,9 @@ class RunCalcAPIError(RuntimeError):
         self,
         message: str,
         *,
-        status_code: Optional[int] = None,
+        status_code: int | None = None,
         detail: Any = None,
-        response: Optional[requests.Response] = None,
+        response: requests.Response | None = None,
     ) -> None:
         super().__init__(message)
         self.status_code = status_code
@@ -88,11 +88,11 @@ def _format_http_error(resp: requests.Response, *, endpoint: str = "/runs") -> R
 def _post_json(
     url: str,
     *,
-    payload: Dict[str, Any],
+    payload: dict[str, Any],
     compress_request: bool,
     timeout: float,
-    api_key: Optional[str] = None,
-) -> tuple[requests.Response, Dict[str, Any]]:
+    api_key: str | None = None,
+) -> tuple[requests.Response, dict[str, Any]]:
     """POST JSON（任意 gzip）し、(response, timing_profile) を返す。"""
     auth_headers = _api_key_headers(api_key)
     req_raw: bytes | None = None
@@ -150,12 +150,12 @@ def _post_json(
 def _post_run(
     base_url: str,
     *,
-    payload: Dict[str, Any],
+    payload: dict[str, Any],
     compress_request: bool,
     timeout: float,
-    api_key: Optional[str] = None,
-    profile_out: Optional[Dict[str, Any]] = None,
-) -> Dict[str, Any]:
+    api_key: str | None = None,
+    profile_out: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     """
     同期 POST /run を叩いて JSON(dict) を返す。HTTPエラーは例外。
     """
@@ -188,13 +188,13 @@ def _post_run(
 def _submit_and_wait(
     base_url: str,
     *,
-    payload: Dict[str, Any],
+    payload: dict[str, Any],
     compress_request: bool,
     timeout: float,
-    api_key: Optional[str] = None,
+    api_key: str | None = None,
     poll_interval: float = 1.0,
-    profile_out: Optional[Dict[str, Any]] = None,
-) -> Dict[str, Any]:
+    profile_out: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     """
     POST /runs → GET /runs/{id} ポーリング → GET /runs/{id}/result。
     timeout はポーリング打ち切り時間（秒）。
@@ -258,8 +258,8 @@ def _get_with_retry(session, url, *, headers, deadline, run_id):
 
 
 def wait_for_run(base_url: str, run_id: str, *, timeout: float = 3600.0,
-                 api_key: Optional[str] = None, poll_interval: float = 1.0,
-                 profile_out: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+                 api_key: str | None = None, poll_interval: float = 1.0,
+                 profile_out: dict[str, Any] | None = None) -> dict[str, Any]:
     """Wait for an existing run and return its result envelope, without submitting it again.
 
     Temporary connection errors and HTTP 408/429/500/502/503/504 are retried up

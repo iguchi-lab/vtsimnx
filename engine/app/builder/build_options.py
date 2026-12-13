@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Dict
+from typing import Any
 
 
 _BOOL_FLAGS_DEFAULT_TRUE = (
@@ -73,7 +73,7 @@ class BuildOptions:
     @classmethod
     def resolve(
         cls,
-        raw: Dict[str, Any],
+        raw: dict[str, Any],
         *,
         add_surface: bool | None = None,
         add_aircon: bool | None = None,

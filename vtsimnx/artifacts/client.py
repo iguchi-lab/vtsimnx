@@ -1,7 +1,7 @@
 """成果物取得クライアント（manifest / schema キャッシュ付き）。"""
 from __future__ import annotations
 
-from typing import Any, Dict, Optional, Union
+from typing import Any, Union
 
 import pandas as pd
 
@@ -24,21 +24,21 @@ class ArtifactClient:
         base_url: str,
         artifact_dir: str,
         *,
-        api_key: Optional[str] = None,
+        api_key: str | None = None,
         timeout: float = 60.0,
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self.artifact_dir = artifact_dir
         self.api_key = api_key
         self.timeout = float(timeout)
-        self._manifest: Optional[NormalizedManifest] = None
-        self._schema: Optional[Dict[str, Any]] = None
+        self._manifest: NormalizedManifest | None = None
+        self._schema: dict[str, Any] | None = None
 
     def clear_cache(self) -> None:
         self._manifest = None
         self._schema = None
 
-    def seed_manifest(self, manifest: Union[Dict[str, Any], NormalizedManifest]) -> NormalizedManifest:
+    def seed_manifest(self, manifest: Union[dict[str, Any], NormalizedManifest]) -> NormalizedManifest:
         """
         既知の manifest / run レスポンスでキャッシュを埋める（追加の manifest GET を避ける）。
         """
@@ -58,7 +58,7 @@ class ArtifactClient:
             )
         return self._manifest
 
-    def get_schema(self, *, refresh: bool = False) -> Dict[str, Any]:
+    def get_schema(self, *, refresh: bool = False) -> dict[str, Any]:
         if self._schema is None or refresh:
             raw = self.get_bytes("schema", use_cached_manifest=True)
             self._schema = load_json_bytes(raw)
@@ -68,9 +68,9 @@ class ArtifactClient:
         self,
         name_or_filename: str,
         *,
-        output_path: Optional[str] = None,
+        output_path: str | None = None,
         use_cached_manifest: bool = True,
-        manifest: Optional[Dict[str, Any]] = None,
+        manifest: dict[str, Any] | None = None,
     ) -> bytes:
         if manifest is not None:
             nm = NormalizedManifest.from_dict(manifest)
@@ -94,9 +94,9 @@ class ArtifactClient:
     def get_file(
         self,
         name_or_filename: str,
-        output_path: Optional[str] = None,
+        output_path: str | None = None,
         *,
-        index_spec: Optional[Dict[str, Any]] = None,
+        index_spec: dict[str, Any] | None = None,
     ) -> Union[bytes, pd.DataFrame]:
         nm = self.get_manifest()
         key = nm.resolve_download_key(name_or_filename)
@@ -119,7 +119,7 @@ class ArtifactClient:
         if not bin_basename.endswith(".f32.bin"):
             return data
 
-        series_name: Optional[str] = None
+        series_name: str | None = None
         for k, v in result_files.items():
             if v == bin_basename:
                 series_name = k
@@ -144,7 +144,7 @@ class ArtifactClient:
         self,
         series_name: str,
         *,
-        index_spec: Optional[Dict[str, Any]] = None,
+        index_spec: dict[str, Any] | None = None,
     ) -> pd.DataFrame:
         nm = self.get_manifest()
         fname = nm.result_files.get(series_name)

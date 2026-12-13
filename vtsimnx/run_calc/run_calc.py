@@ -5,7 +5,7 @@ import time
 import warnings
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Union
 
 import pandas as pd
 
@@ -30,8 +30,8 @@ __all__ = ["CalcRunResult", "RunCalcAPIError", "run_calc", "wait_for_run"]
 
 def _resolve_as_result(
     *,
-    as_result: Optional[bool],
-    with_dataframes: Optional[bool],
+    as_result: bool | None,
+    with_dataframes: bool | None,
 ) -> bool:
     """
     戻り値モードを解決する。
@@ -80,21 +80,21 @@ class CalcRunResult:
     - raise_on_error: True なら系列/ログ取得失敗時に例外を再送出（既定は errors に記録して None）
     """
 
-    output: Dict[str, Any]
+    output: dict[str, Any]
     artifact_dir: str
     base_url: str
-    result_files: Dict[str, str]
+    result_files: dict[str, str]
     # 送信した設定（クライアント側）。indexの復元などに使う
-    config: Optional[Dict[str, Any]] = field(default=None, repr=False)
-    api_key: Optional[str] = field(default=None, repr=False)
+    config: dict[str, Any] | None = field(default=None, repr=False)
+    api_key: str | None = field(default=None, repr=False)
     raise_on_error: bool = False
-    errors: Dict[str, str] = field(default_factory=dict)
-    _dataframes: Dict[str, pd.DataFrame] = field(default_factory=dict, repr=False)
-    _log_text: Optional[str] = field(default=None, repr=False)
-    _artifact_client: Optional[ArtifactClient] = field(default=None, repr=False)
-    client_profile: Dict[str, Any] = field(default_factory=dict)
-    _series_profiles: Dict[str, Dict[str, Any]] = field(default_factory=dict, repr=False)
-    _log_profile: Dict[str, Any] = field(default_factory=dict, repr=False)
+    errors: dict[str, str] = field(default_factory=dict)
+    _dataframes: dict[str, pd.DataFrame] = field(default_factory=dict, repr=False)
+    _log_text: str | None = field(default=None, repr=False)
+    _artifact_client: ArtifactClient | None = field(default=None, repr=False)
+    client_profile: dict[str, Any] = field(default_factory=dict)
+    _series_profiles: dict[str, dict[str, Any]] = field(default_factory=dict, repr=False)
+    _log_profile: dict[str, Any] = field(default_factory=dict, repr=False)
 
     def _get_artifact_client(self) -> ArtifactClient:
         if self._artifact_client is None:
@@ -106,7 +106,7 @@ class CalcRunResult:
             self._artifact_client = client
         return self._artifact_client
 
-    def _want_raise(self, raise_on_error: Optional[bool]) -> bool:
+    def _want_raise(self, raise_on_error: bool | None) -> bool:
         return self.raise_on_error if raise_on_error is None else bool(raise_on_error)
 
     def _handle_fetch_error(
@@ -114,43 +114,43 @@ class CalcRunResult:
         key: str,
         exc: BaseException,
         *,
-        raise_on_error: Optional[bool],
+        raise_on_error: bool | None,
     ) -> None:
         self.errors[key] = f"{type(exc).__name__}: {exc}"
         if self._want_raise(raise_on_error):
             raise exc
 
     @property
-    def dataframes(self) -> Dict[str, pd.DataFrame]:
+    def dataframes(self) -> dict[str, pd.DataFrame]:
         # 後方互換: すでにロード済みのDataFrameだけ返す（ロードはしない）
         return self._dataframes
 
     @property
-    def df_vent_flow(self) -> Optional[pd.DataFrame]:
+    def df_vent_flow(self) -> pd.DataFrame | None:
         return self.get_series_df("vent_flow_rate")
 
     @property
-    def df_vent_pressure(self) -> Optional[pd.DataFrame]:
+    def df_vent_pressure(self) -> pd.DataFrame | None:
         return self.get_series_df("vent_pressure")
 
     @property
-    def log(self) -> Optional[str]:
+    def log(self) -> str | None:
         return self.get_log_text()
 
     @property
-    def warnings(self) -> List[str]:
+    def warnings(self) -> list[str]:
         """APIレスポンスの warnings（未知キー削除など）を返す。"""
         return _response_warnings(self.output)
 
     @property
-    def series_profiles(self) -> Dict[str, Dict[str, Any]]:
+    def series_profiles(self) -> dict[str, dict[str, Any]]:
         return self._series_profiles
 
     @property
-    def log_profile(self) -> Dict[str, Any]:
+    def log_profile(self) -> dict[str, Any]:
         return self._log_profile
 
-    def get_server_timings(self) -> List[Dict[str, Any]]:
+    def get_server_timings(self) -> list[dict[str, Any]]:
         """
         APIレスポンス内 output.timings（C++ソルバ計測）を返す。
         """
@@ -158,7 +158,7 @@ class CalcRunResult:
         timings = output.get("timings")
         if not isinstance(timings, list):
             return []
-        rows: List[Dict[str, Any]] = []
+        rows: list[dict[str, Any]] = []
         for entry in timings:
             if not isinstance(entry, dict):
                 continue
@@ -166,14 +166,14 @@ class CalcRunResult:
             duration = entry.get("duration_ms")
             if not isinstance(name, str) or not isinstance(duration, (int, float)):
                 continue
-            row: Dict[str, Any] = {"name": name, "duration_ms": float(duration)}
+            row: dict[str, Any] = {"name": name, "duration_ms": float(duration)}
             meta = entry.get("meta")
             if isinstance(meta, str) and meta:
                 row["meta"] = meta
             rows.append(row)
         return rows
 
-    def get_timing_report(self) -> Dict[str, Any]:
+    def get_timing_report(self) -> dict[str, Any]:
         """
         クライアント側 + サーバー側の時間情報をまとめて返す。
         """
@@ -210,7 +210,7 @@ class CalcRunResult:
             },
         }
 
-    def get_log_text(self, *, raise_on_error: Optional[bool] = None) -> Optional[str]:
+    def get_log_text(self, *, raise_on_error: bool | None = None) -> str | None:
         """
         solver.log などのログ本文を返す（必要なら取得）。
 
@@ -262,8 +262,8 @@ class CalcRunResult:
         self,
         series_name: str,
         *,
-        raise_on_error: Optional[bool] = None,
-    ) -> Optional[pd.DataFrame]:
+        raise_on_error: bool | None = None,
+    ) -> pd.DataFrame | None:
         """
         指定系列の DataFrame を取得する（必要なら取得して復元）。
 
@@ -353,7 +353,7 @@ class CalcRunResult:
 
         return None
 
-    def load_all_dataframes(self, *, raise_on_error: Optional[bool] = None) -> Dict[str, pd.DataFrame]:
+    def load_all_dataframes(self, *, raise_on_error: bool | None = None) -> dict[str, pd.DataFrame]:
         """
         全系列をロードする（旧挙動に近い動き）。
         """
@@ -364,20 +364,20 @@ class CalcRunResult:
 
 def run_calc(
     base_url: str,
-    config_json: Union[Dict[str, Any], str, Path],
-    output_path: Optional[str] = None,
+    config_json: Union[dict[str, Any], str, Path],
+    output_path: str | None = None,
     *,
-    as_result: Optional[bool] = None,
-    with_dataframes: Optional[bool] = None,
+    as_result: bool | None = None,
+    with_dataframes: bool | None = None,
     raise_on_error: bool = False,
     compress_request: bool = True,
     timeout: float = 600.0,
-    api_key: Optional[str] = None,
-    request_output_path: Optional[Union[str, Path]] = None,
+    api_key: str | None = None,
+    request_output_path: Union[str, Path] | None = None,
     use_legacy_run: bool = False,
     poll_interval: float = 1.0,
     unknown_keys: str = "strip",
-) -> Union[Dict[str, Any], CalcRunResult]:
+) -> Union[dict[str, Any], CalcRunResult]:
     """
     シミュレーションを実行する。
 
@@ -399,7 +399,7 @@ def run_calc(
     """
     return_result = _resolve_as_result(as_result=as_result, with_dataframes=with_dataframes)
 
-    client_profile: Dict[str, Any] = {}
+    client_profile: dict[str, Any] = {}
     t_total0 = time.perf_counter()
 
     if api_key is None:
@@ -435,7 +435,7 @@ def run_calc(
     t_prepare1 = time.perf_counter()
     client_profile["prepare_input_ms"] = (t_prepare1 - t_prepare0) * 1000.0
 
-    http_profile: Dict[str, Any] = {}
+    http_profile: dict[str, Any] = {}
     t_post0 = time.perf_counter()
     if use_legacy_run:
         resp_json = _post_run(
@@ -480,12 +480,12 @@ def wait_for_run(
     run_id: str,
     *,
     timeout: float = 3600.0,
-    api_key: Optional[str] = None,
+    api_key: str | None = None,
     poll_interval: float = 1.0,
     as_result: bool = False,
     raise_on_error: bool = False,
-    output_path: Optional[Union[str, Path]] = None,
-) -> Union[Dict[str, Any], CalcRunResult]:
+    output_path: Union[str, Path] | None = None,
+) -> Union[dict[str, Any], CalcRunResult]:
     """既存ジョブの結果取得を再開する。新しい計算は投入しない。
 
     ``as_result=True`` なら ``run_calc`` と同じ遅延ロード結果を返す。
@@ -496,7 +496,7 @@ def wait_for_run(
     """
     if api_key is None:
         api_key = os.getenv("VTSIMNX_API_KEY", "").strip() or None
-    profile: Dict[str, Any] = {}
+    profile: dict[str, Any] = {}
     started = time.perf_counter()
     response = _wait_for_response(base_url, run_id, timeout=timeout, api_key=api_key,
                                   poll_interval=poll_interval, profile_out=profile)
@@ -510,11 +510,11 @@ def wait_for_run(
                         raise_on_error=raise_on_error, client_profile=profile)
 
 
-def _response_warnings(resp_json: Dict[str, Any]) -> List[str]:
+def _response_warnings(resp_json: dict[str, Any]) -> list[str]:
     raw = resp_json.get("warnings")
     if not isinstance(raw, list):
         return []
-    out: List[str] = []
+    out: list[str] = []
     for item in raw:
         if item is None:
             continue
@@ -524,14 +524,14 @@ def _response_warnings(resp_json: Dict[str, Any]) -> List[str]:
     return out
 
 
-def _emit_response_warnings(resp_json: Dict[str, Any], *, stacklevel: int) -> None:
+def _emit_response_warnings(resp_json: dict[str, Any], *, stacklevel: int) -> None:
     for message in _response_warnings(resp_json):
         warnings.warn(message, UserWarning, stacklevel=stacklevel)
 
 
 def _make_result(
-    resp_json: Dict[str, Any], *, base_url: str, config: Optional[Dict[str, Any]],
-    api_key: Optional[str], raise_on_error: bool, client_profile: Dict[str, Any],
+    resp_json: dict[str, Any], *, base_url: str, config: dict[str, Any] | None,
+    api_key: str | None, raise_on_error: bool, client_profile: dict[str, Any],
 ) -> CalcRunResult:
     output = _output_block(resp_json)
     error_message = extract_manifest_error(output)

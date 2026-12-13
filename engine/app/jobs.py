@@ -20,7 +20,7 @@ import uuid
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any
 from pathlib import Path
 
 from app.simulation import SimulationResult, execute_simulation
@@ -44,7 +44,7 @@ def _env_int(name: str, default: int) -> int:
         return default
 
 
-def compute_input_hash(payload: Dict[str, Any]) -> str:
+def compute_input_hash(payload: dict[str, Any]) -> str:
     raw = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(raw).hexdigest()
 
@@ -64,14 +64,14 @@ def output_indicates_failure(output: Any) -> bool:
     return False
 
 
-def failure_from_output(output: Dict[str, Any], *, run_id: str) -> Dict[str, Any]:
+def failure_from_output(output: dict[str, Any], *, run_id: str) -> dict[str, Any]:
     """ジョブ API 用の error オブジェクトを組み立てる。"""
     raw_err = output.get("error")
     top_code = output.get("error_code")
     if isinstance(raw_err, dict):
         code = str(raw_err.get("code") or top_code or "solver_error")
         message = str(raw_err.get("message") or raw_err)
-        err: Dict[str, Any] = {"code": code, "message": message, "run_id": run_id}
+        err: dict[str, Any] = {"code": code, "message": message, "run_id": run_id}
         for k, v in raw_err.items():
             if k not in err:
                 err[k] = v
@@ -97,7 +97,7 @@ def failure_from_output(output: Dict[str, Any], *, run_id: str) -> Dict[str, Any
     return err
 
 
-def _parse_iso_to_epoch(value: Optional[str]) -> Optional[float]:
+def _parse_iso_to_epoch(value: str | None) -> float | None:
     if not value:
         return None
     try:
@@ -114,19 +114,19 @@ class JobRecord:
     status: str  # queued|running|succeeded|failed|cancelled
     input_hash: str
     created_at: str
-    request: Dict[str, Any]
-    owner_key_id: Optional[str] = None
-    started_at: Optional[str] = None
-    finished_at: Optional[str] = None
+    request: dict[str, Any]
+    owner_key_id: str | None = None
+    started_at: str | None = None
+    finished_at: str | None = None
     progress_stage: str = "queued"
     progress_message: str = ""
-    artifact_dir: Optional[str] = None
-    result: Optional[Dict[str, Any]] = None  # SimulationResponse-compatible dict
-    error: Optional[Dict[str, Any]] = None
+    artifact_dir: str | None = None
+    result: dict[str, Any] | None = None  # SimulationResponse-compatible dict
+    error: dict[str, Any] | None = None
     cancel_event: threading.Event = field(default_factory=threading.Event)
-    future: Optional[Future] = field(default=None, repr=False)
+    future: Future | None = field(default=None, repr=False)
 
-    def to_status_dict(self) -> Dict[str, Any]:
+    def to_status_dict(self) -> dict[str, Any]:
         return {
             "run_id": self.run_id,
             "status": self.status,
@@ -147,10 +147,10 @@ class RunManager:
     def __init__(
         self,
         *,
-        max_workers: Optional[int] = None,
-        job_ttl_sec: Optional[int] = None,
-        max_job_records: Optional[int] = None,
-        state_dir: Optional[Path] = None,
+        max_workers: int | None = None,
+        job_ttl_sec: int | None = None,
+        max_job_records: int | None = None,
+        state_dir: Path | None = None,
     ) -> None:
         if max_workers is None:
             max_workers = _env_int("VTSIMNX_MAX_WORKERS", 1)
@@ -163,8 +163,8 @@ class RunManager:
             _env_int("VTSIMNX_MAX_JOB_RECORDS", 1000) if max_job_records is None else int(max_job_records)
         )
         self._lock = threading.RLock()
-        self._jobs: Dict[str, JobRecord] = {}
-        self._hash_index: Dict[str, str] = {}  # input_hash -> run_id for queued/running
+        self._jobs: dict[str, JobRecord] = {}
+        self._hash_index: dict[str, str] = {}  # input_hash -> run_id for queued/running
         self._executor = ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="vtsimnx-run")
         self._store = JobStore(state_dir) if state_dir is not None else None
         self._restore_jobs()
@@ -214,19 +214,19 @@ class RunManager:
     def shutdown(self, *, wait: bool = True) -> None:
         self._executor.shutdown(wait=wait, cancel_futures=True)
 
-    def prune_jobs(self, *, now: Optional[float] = None) -> int:
+    def prune_jobs(self, *, now: float | None = None) -> int:
         """完了ジョブを TTL / 最大件数で削除する。戻り値は削除件数。"""
         with self._lock:
             return self._prune_jobs_unlocked(now=now)
 
-    def _prune_jobs_unlocked(self, *, now: Optional[float] = None) -> int:
+    def _prune_jobs_unlocked(self, *, now: float | None = None) -> int:
         now_ts = time.time() if now is None else now
         removed = 0
         ttl = self._job_ttl_sec
         max_records = self._max_job_records
 
         if ttl > 0:
-            expired: List[str] = []
+            expired: list[str] = []
             for rid, job in self._jobs.items():
                 if job.status not in _TERMINAL:
                     continue
@@ -241,7 +241,7 @@ class RunManager:
 
         if max_records > 0 and len(self._jobs) > max_records:
             # 完了済みを古い順に削除（queued/running は残す）
-            finished_jobs: List[tuple[float, str]] = []
+            finished_jobs: list[tuple[float, str]] = []
             for rid, job in self._jobs.items():
                 if job.status not in _TERMINAL:
                     continue
@@ -282,7 +282,7 @@ class RunManager:
         job.result = None
         job.future = None
 
-    def submit(self, request: Dict[str, Any]) -> tuple[JobRecord, bool]:
+    def submit(self, request: dict[str, Any]) -> tuple[JobRecord, bool]:
         """
         request: SimulationRequest 相当の dict（config/debug/...）
         Returns: (job, is_duplicate)
@@ -315,11 +315,11 @@ class RunManager:
                 raise
             return job, False
 
-    def get(self, run_id: str) -> Optional[JobRecord]:
+    def get(self, run_id: str) -> JobRecord | None:
         with self._lock:
             return self._jobs.get(run_id)
 
-    def cancel(self, run_id: str) -> Optional[JobRecord]:
+    def cancel(self, run_id: str) -> JobRecord | None:
         with self._lock:
             job = self._jobs.get(run_id)
             if job is None:
@@ -462,7 +462,7 @@ class RunManager:
                 logger.exception("artifact cleanup after job failed: %s", run_id)
 
 
-_MANAGER: Optional[RunManager] = None
+_MANAGER: RunManager | None = None
 _MANAGER_LOCK = threading.Lock()
 
 
@@ -476,7 +476,7 @@ def get_run_manager() -> RunManager:
         return _MANAGER
 
 
-def set_run_manager(manager: Optional[RunManager]) -> None:
+def set_run_manager(manager: RunManager | None) -> None:
     global _MANAGER
     with _MANAGER_LOCK:
         _MANAGER = manager

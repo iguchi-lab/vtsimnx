@@ -14,7 +14,7 @@
 """
 from __future__ import annotations
 
-from typing import Any, Mapping, NoReturn, Optional, Sequence
+from typing import Any, Mapping, NoReturn, Sequence
 
 from fastapi import HTTPException, Request
 from fastapi.encoders import jsonable_encoder
@@ -167,7 +167,7 @@ def build_bad_request_detail(e: Exception) -> dict[str, Any]:
     return out
 
 
-def build_internal_error_detail(e: Exception, *, run_id: Optional[str] = None) -> dict[str, Any]:
+def build_internal_error_detail(e: Exception, *, run_id: str | None = None) -> dict[str, Any]:
     """内部エラー(500)の error オブジェクトを返す。"""
     detail: dict[str, Any] = {
         "code": "internal_error",

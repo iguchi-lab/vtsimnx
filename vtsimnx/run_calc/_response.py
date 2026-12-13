@@ -1,9 +1,9 @@
 from __future__ import annotations
 
-from typing import Any, Dict
+from typing import Any
 
 
-def _output_block(resp_json: Dict[str, Any]) -> Dict[str, Any]:
+def _output_block(resp_json: dict[str, Any]) -> dict[str, Any]:
     """
     APIレスポンスの形の揺れを吸収: {"output": {...}} / {"result": {...}} / 直下
     """

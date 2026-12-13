@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict
+from typing import Any
 
 import numpy as np
 
@@ -32,7 +32,7 @@ def occupant_sensible_latent_w(t_c: float, *, occupant_model: str = "simheat") -
     return sensible, OCCUPANT_TOTAL_W - sensible
 
 # 顕熱プロファイル（1日24要素 × 平日/休日）
-sensible_heat_profiles: Dict[str, Any] = {
+sensible_heat_profiles: dict[str, Any] = {
     "LD": {
         "人体": {"平日": [], "休日": []},
         "照明": {"平日": [], "休日": []},

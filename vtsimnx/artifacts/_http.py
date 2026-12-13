@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import os
-from typing import Any, Dict, Optional
+from typing import Any
 
 import requests
 
@@ -12,7 +12,7 @@ from .errors import ArtifactHTTPError
 from ._schema import NormalizedManifest
 
 
-def resolve_api_key(api_key: Optional[str]) -> Optional[str]:
+def resolve_api_key(api_key: str | None) -> str | None:
     if api_key is not None:
         key = api_key.strip()
         return key or None
@@ -20,7 +20,7 @@ def resolve_api_key(api_key: Optional[str]) -> Optional[str]:
     return env_key or None
 
 
-def headers(api_key: Optional[str]) -> Dict[str, str]:
+def headers(api_key: str | None) -> dict[str, str]:
     return api_key_headers(resolve_api_key(api_key))
 
 
@@ -29,8 +29,8 @@ def fetch_manifest(
     artifact_dir: str,
     *,
     timeout: float,
-    api_key: Optional[str] = None,
-) -> Dict[str, Any]:
+    api_key: str | None = None,
+) -> dict[str, Any]:
     url = base_url.rstrip("/") + f"/artifacts/{artifact_dir}/manifest"
     try:
         resp = requests.get(url, headers=headers(api_key), timeout=timeout)
@@ -52,7 +52,7 @@ def download_by_key(
     key: str,
     *,
     timeout: float,
-    api_key: Optional[str] = None,
+    api_key: str | None = None,
 ) -> bytes:
     url = base_url.rstrip("/") + f"/artifacts/{artifact_dir}/download/{key}"
     try:
@@ -71,7 +71,7 @@ def fetch_normalized_manifest(
     artifact_dir: str,
     *,
     timeout: float,
-    api_key: Optional[str] = None,
+    api_key: str | None = None,
 ) -> NormalizedManifest:
     raw = fetch_manifest(base_url, artifact_dir, timeout=timeout, api_key=api_key)
     return NormalizedManifest.from_dict(raw)

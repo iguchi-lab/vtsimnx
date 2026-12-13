@@ -2,12 +2,12 @@ from __future__ import annotations
 
 import argparse
 import os
-from typing import Any, Dict
+from typing import Any
 
 import vtsimnx as vt
 
 
-def build_input_data() -> Dict[str, Any]:
+def build_input_data() -> dict[str, Any]:
     return {
         "builder": {},
         "simulation": {

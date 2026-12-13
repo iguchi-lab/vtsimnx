@@ -6,7 +6,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Literal, Optional, Set, Tuple, TypedDict
+from typing import Any, Iterator, Literal, TypedDict
 
 import numpy as np
 from app.aircon_validation import validate_aircon_spec
@@ -53,7 +53,7 @@ def use_unknown_keys_mode(mode: UnknownKeysMode) -> Iterator[None]:
 # ------------------------------
 # 定数定義（再生成を避ける）
 # ------------------------------
-VENTILATION_BRANCH_TYPES: Dict[str, Dict[str, List[str]]] = {
+VENTILATION_BRANCH_TYPES: dict[str, dict[str, list[str]]] = {
     VentilationBranchTypeEnum.SIMPLE_OPENING: {"required": ["alpha", "area"]},
     VentilationBranchTypeEnum.GAP: {"required": ["a", "n"]},
     VentilationBranchTypeEnum.FAN: {"required": ["p_max", "q_max", "p1", "q1"]},
@@ -63,7 +63,7 @@ VENTILATION_BRANCH_TYPES: Dict[str, Dict[str, List[str]]] = {
     VentilationBranchTypeEnum.PRESSURE_LOSS: {"required": ["area"]},
 }
 
-THERMAL_BRANCH_TYPES: Dict[str, Dict[str, List[str]]] = {
+THERMAL_BRANCH_TYPES: dict[str, dict[str, list[str]]] = {
     ThermalBranchTypeEnum.CONDUCTANCE: {"required": ["conductance"], "optional": ["u_value", "area"]},
     ThermalBranchTypeEnum.HEAT_GENERATION: {"required": ["heat_generation"]},
     ThermalBranchTypeEnum.RESPONSE_CONDUCTION: {
@@ -114,8 +114,8 @@ class BranchError(ValidationError):
 @dataclass
 class ValidationResult:
     is_valid: bool
-    errors: List[str]
-    warnings: List[str]
+    errors: list[str]
+    warnings: list[str]
 
 
 class WarningDetail(TypedDict, total=False):
@@ -140,19 +140,19 @@ class WarningDetail(TypedDict, total=False):
 # ------------------------------
 # 共通バリデーション
 # ------------------------------
-def _allowed_keys(typed_dict_cls) -> Set[str]:
+def _allowed_keys(typed_dict_cls) -> set[str]:
     """TypedDict から許可キー集合を取得する。"""
     return set(getattr(typed_dict_cls, "__annotations__", {}).keys())
 
 
 def strip_unknown_fields(
-    data: Dict[str, Any],
-    allowed: Set[str],
+    data: dict[str, Any],
+    allowed: set[str],
     context: str,
     *,
-    warning_details: Optional[List[WarningDetail]] = None,
-    mode: Optional[UnknownKeysMode] = None,
-) -> List[str]:
+    warning_details: list[WarningDetail] | None = None,
+    mode: UnknownKeysMode | None = None,
+) -> list[str]:
     """
     config_types.py に無いキーがあればログに警告を出し、取り除く。
     mode="error"（または ContextVar）のときは ValidationError / UnknownFieldError 相当で中断。
@@ -160,7 +160,7 @@ def strip_unknown_fields(
     from app.schemas.config import UnknownFieldError
 
     effective: UnknownKeysMode = mode if mode is not None else _unknown_keys_mode.get()
-    warnings: List[str] = []
+    warnings: list[str] = []
     unknown = [k for k in list(data.keys()) if k not in allowed]
     if not unknown:
         return warnings
@@ -197,15 +197,15 @@ def strip_unknown_fields(
     return warnings
 
 
-def log_and_strip_unknown_fields(data: Dict[str, Any], allowed: Set[str], context: str) -> None:
+def log_and_strip_unknown_fields(data: dict[str, Any], allowed: set[str], context: str) -> None:
     """
     互換用: 旧API（warning文字列は返さない）。
     """
     strip_unknown_fields(data, allowed, context)
 
 
-def validate_required_fields(data: Dict[str, Any], required_fields: List[str], context: str) -> ValidationResult:
-    errors: List[str] = []
+def validate_required_fields(data: dict[str, Any], required_fields: list[str], context: str) -> ValidationResult:
+    errors: list[str] = []
     for field in required_fields:
         if field not in data:
             errors.append(f"{context}に'{field}'フィールドがありません")
@@ -218,7 +218,7 @@ def validate_node_chain(key: str, source: str, target: str, context: str) -> Val
     return ValidationResult(True, [], [])
 
 
-def parse_chain(chain: str) -> Tuple[str, str]:
+def parse_chain(chain: str) -> tuple[str, str]:
     """'A->B' のような CHAIN を (A, B) に分解する。形式不正時は ("", "")."""
     parts = str(chain).split(CHAIN_DELIMITER)
     if len(parts) != 2:
@@ -226,14 +226,14 @@ def parse_chain(chain: str) -> Tuple[str, str]:
     return parts[0], parts[1]
 
 
-def validate_node_exists(node_key: str, node_config: List[NodeType], context: str) -> ValidationResult:
+def validate_node_exists(node_key: str, node_config: list[NodeType], context: str) -> ValidationResult:
     if not any(n.get("key") == node_key for n in node_config):
         return ValidationResult(False, [f"{context}のノード '{node_key}' が存在しません"], [])
     return ValidationResult(True, [], [])
 
 
-def validate_branch_type(branch: Dict[str, Any], branch_types: Dict[str, Dict[str, List[str]]], context: str) -> ValidationResult:
-    errors: List[str] = []
+def validate_branch_type(branch: dict[str, Any], branch_types: dict[str, dict[str, list[str]]], context: str) -> ValidationResult:
+    errors: list[str] = []
     if "type" not in branch:
         for type_name, requirements in branch_types.items():
             if all(param in branch for param in requirements.get("required", [])):
@@ -248,8 +248,8 @@ def validate_branch_type(branch: Dict[str, Any], branch_types: Dict[str, Dict[st
     return ValidationResult(len(errors) == 0, errors, [])
 
 
-def validate_branch_parameters(branch: Dict[str, Any], branch_types: Dict[str, Dict[str, List[str]]], context: str) -> ValidationResult:
-    errors: List[str] = []
+def validate_branch_parameters(branch: dict[str, Any], branch_types: dict[str, dict[str, list[str]]], context: str) -> ValidationResult:
+    errors: list[str] = []
     required = branch_types[branch["type"]].get("required", [])
     for param in required:
         if param not in branch:
@@ -257,14 +257,14 @@ def validate_branch_parameters(branch: Dict[str, Any], branch_types: Dict[str, D
     return ValidationResult(len(errors) == 0, errors, [])
 
 
-def _normalize_pressure_loss_fields(branch: Dict[str, Any], context: str) -> List[str]:
+def _normalize_pressure_loss_fields(branch: dict[str, Any], context: str) -> list[str]:
     """
     pressure_loss の入力を正規化する。
     許可形式:
       1) k_total 直接指定
       2) friction_factor * length / diameter (+ zeta_total)
     """
-    errors: List[str] = []
+    errors: list[str] = []
     key = branch.get("key", "?")
     prefix = f"{context} {key}"
 
@@ -272,7 +272,7 @@ def _normalize_pressure_loss_fields(branch: Dict[str, Any], context: str) -> Lis
     if "lambda" in branch and "friction_factor" not in branch:
         branch["friction_factor"] = branch.get("lambda")
 
-    def _as_float(name: str) -> Optional[float]:
+    def _as_float(name: str) -> float | None:
         if name not in branch:
             return None
         try:
@@ -304,7 +304,7 @@ def _normalize_pressure_loss_fields(branch: Dict[str, Any], context: str) -> Lis
         return errors
 
     if k_total is None:
-        missing_formula_fields: List[str] = []
+        missing_formula_fields: list[str] = []
         if ff is None:
             missing_formula_fields.append("friction_factor")
         if length is None:
@@ -346,7 +346,7 @@ def _normalize_pressure_loss_fields(branch: Dict[str, Any], context: str) -> Lis
     return errors
 
 
-def _as_float_list(value: Any, *, allow_empty: bool) -> List[float]:
+def _as_float_list(value: Any, *, allow_empty: bool) -> list[float]:
     if value is None:
         return [] if allow_empty else None  # type: ignore[return-value]
     if isinstance(value, (list, tuple, np.ndarray)):
@@ -356,7 +356,7 @@ def _as_float_list(value: Any, *, allow_empty: bool) -> List[float]:
         return None  # type: ignore[return-value]
     if (not allow_empty) and len(seq) == 0:
         return None  # type: ignore[return-value]
-    out: List[float] = []
+    out: list[float] = []
     for x in seq:
         try:
             out.append(float(x))
@@ -365,7 +365,7 @@ def _as_float_list(value: Any, *, allow_empty: bool) -> List[float]:
     return out
 
 
-def _validate_response_conduction(branch: Dict[str, Any]) -> List[str]:
+def _validate_response_conduction(branch: dict[str, Any]) -> list[str]:
     """
     response_conduction の係数整合チェック。
     想定している ARX 形式（src/tgtそれぞれ）:
@@ -375,7 +375,7 @@ def _validate_response_conduction(branch: Dict[str, Any]) -> List[str]:
     - c は (m) と同じ次数が一般的だが、ここでは「aの長さ-1」と一致する場合のみ厳密チェックする。
       （手入力の簡略系として c=[] も許容）
     """
-    errors: List[str] = []
+    errors: list[str] = []
     ctx = f"熱ブランチ {branch.get('key', '?')} (response_conduction)"
 
     # area
@@ -436,7 +436,7 @@ def _validate_response_conduction(branch: Dict[str, Any]) -> List[str]:
     return errors
 
 
-def set_default_generation(branch: Dict[str, Any], sim_config: SimConfigType, field: str, calc_flag: str) -> None:
+def set_default_generation(branch: dict[str, Any], sim_config: SimConfigType, field: str, calc_flag: str) -> None:
     """発湿/発塵を length 正規化する。calc_flag が真で欠落していれば 0 系列を埋める。"""
     length = int(sim_config["index"]["length"])
     normalize_optional_series(
@@ -455,7 +455,7 @@ def set_default_generation(branch: Dict[str, Any], sim_config: SimConfigType, fi
 _STATE_FIELD_CALC_FLAG = {"x": "calc_x", "w": "calc_x", "c": "calc_c"}
 
 
-def _collapse_state_initial_value(node: Dict[str, Any], field: str, errors: List[str]) -> None:
+def _collapse_state_initial_value(node: dict[str, Any], field: str, errors: list[str]) -> None:
     """未知数ノードの状態量の配列を初期値（スカラー）にする。
 
     全要素が同じ値（長さ1を含む）ならその値を初期値とする。時刻で変わる配列は、
@@ -478,7 +478,7 @@ def _collapse_state_initial_value(node: Dict[str, Any], field: str, errors: List
     )
 
 
-def _normalize_node_series_fields(node: Dict[str, Any], sim_length: int, errors: List[str]) -> None:
+def _normalize_node_series_fields(node: dict[str, Any], sim_length: int, errors: list[str]) -> None:
     """ノードの時系列候補フィールドを正規化する（スカラーは維持、配列は length/型検査）。
 
     未知数ノードの x / w / c は初期値なので、一定の配列はスカラーにし、変化する配列は拒否する。
@@ -500,7 +500,7 @@ def _normalize_node_series_fields(node: Dict[str, Any], sim_length: int, errors:
         _collapse_state_initial_value(node, field, errors)
 
 
-def _normalize_branch_enable(branch: Dict[str, Any], sim_length: int, errors: List[str], ctx: str) -> None:
+def _normalize_branch_enable(branch: dict[str, Any], sim_length: int, errors: list[str], ctx: str) -> None:
     """enable はスカラー True のまま巨大化を避け、配列なら length 正規化する。"""
     if "enable" not in branch or branch["enable"] is None:
         branch["enable"] = True
@@ -517,7 +517,7 @@ def _normalize_branch_enable(branch: Dict[str, Any], sim_length: int, errors: Li
         errors.append(f"{ctx} {branch.get('key', '?')} の'enable': {e}")
 
 
-def _normalize_scalar_eta(branch: Dict[str, Any], errors: List[str]) -> None:
+def _normalize_scalar_eta(branch: dict[str, Any], errors: list[str]) -> None:
     """solver は eta を double スカラーのみ受理するため、配列は拒否する。"""
     if "eta" not in branch or branch["eta"] is None:
         return
@@ -543,7 +543,7 @@ def _normalize_scalar_eta(branch: Dict[str, Any], errors: List[str]) -> None:
 # ------------------------------
 # 設定ファイルのバリデーション
 # ------------------------------
-def validate_config_file(config_path: str) -> Dict[str, Any]:
+def validate_config_file(config_path: str) -> dict[str, Any]:
     try:
         with open(config_path, "r", encoding="utf-8") as f:
             raw_config = json.load(f)
@@ -563,9 +563,9 @@ def validate_config_file(config_path: str) -> Dict[str, Any]:
 # ------------------------------
 # 各セクションのバリデーション
 # ------------------------------
-def validate_sim_config(sim_config: Dict[str, Any]) -> Tuple[SimConfigType, ValidationResult]:
+def validate_sim_config(sim_config: dict[str, Any]) -> tuple[SimConfigType, ValidationResult]:
     logger.info("sim_configのバリデーションを開始します。")
-    warnings: List[str] = []
+    warnings: list[str] = []
 
     result = validate_required_fields(sim_config, ["index", "tolerance", "calc_flag"], "sim_config")
     if not result.is_valid:
@@ -630,19 +630,19 @@ def validate_sim_config(sim_config: Dict[str, Any]) -> Tuple[SimConfigType, Vali
 
 def validate_node_config(
     sim_config: SimConfigType,
-    node_config: List[Dict[str, Any]],
-    ventilation_config: List[Dict[str, Any]],
-    thermal_config: List[Dict[str, Any]],
+    node_config: list[dict[str, Any]],
+    ventilation_config: list[dict[str, Any]],
+    thermal_config: list[dict[str, Any]],
     *,
-    warning_details: Optional[List[WarningDetail]] = None,
-) -> Tuple[List[NodeType], ValidationResult]:
+    warning_details: list[WarningDetail] | None = None,
+) -> tuple[list[NodeType], ValidationResult]:
     logger.info("node_configのバリデーションを開始します。")
 
     if not isinstance(node_config, list):
         return node_config, ValidationResult(False, ["node_configはリストである必要があります"], [])
 
-    errors: List[str] = []
-    warnings: List[str] = []
+    errors: list[str] = []
+    warnings: list[str] = []
 
     # 換気・熱で使われるノード集合を抽出
     ventilation_nodes = set()
@@ -846,11 +846,11 @@ def validate_node_config(
 
 def validate_ventilation_config(
     sim_config: SimConfigType,
-    node_config: List[NodeType],
-    ventilation_config: List[Dict[str, Any]],
+    node_config: list[NodeType],
+    ventilation_config: list[dict[str, Any]],
     *,
-    warning_details: Optional[List[WarningDetail]] = None,
-) -> Tuple[List[VentilationBranchType], ValidationResult]:
+    warning_details: list[WarningDetail] | None = None,
+) -> tuple[list[VentilationBranchType], ValidationResult]:
     logger.info("ventilation_configのバリデーションを開始します。")
 
     if not isinstance(ventilation_config, (list, np.ndarray)):
@@ -858,8 +858,8 @@ def validate_ventilation_config(
     if isinstance(ventilation_config, np.ndarray):
         ventilation_config = ventilation_config.tolist()
 
-    errors: List[str] = []
-    warnings: List[str] = []
+    errors: list[str] = []
+    warnings: list[str] = []
 
     for branch in ventilation_config:
         result = validate_required_fields(branch, ["key"], "換気ブランチ")
@@ -965,11 +965,11 @@ def validate_ventilation_config(
 
 def validate_thermal_config(
     sim_config: SimConfigType,
-    node_config: List[NodeType],
-    thermal_config: List[Dict[str, Any]],
+    node_config: list[NodeType],
+    thermal_config: list[dict[str, Any]],
     *,
-    warning_details: Optional[List[WarningDetail]] = None,
-) -> Tuple[List[ThermalBranchType], ValidationResult]:
+    warning_details: list[WarningDetail] | None = None,
+) -> tuple[list[ThermalBranchType], ValidationResult]:
     logger.info("thermal_configのバリデーションを開始します。")
 
     if not isinstance(thermal_config, (list, np.ndarray)):
@@ -977,8 +977,8 @@ def validate_thermal_config(
     if isinstance(thermal_config, np.ndarray):
         thermal_config = thermal_config.tolist()
 
-    errors: List[str] = []
-    warnings: List[str] = []
+    errors: list[str] = []
+    warnings: list[str] = []
 
     for branch in thermal_config:
         result = validate_required_fields(branch, ["key"], "熱ブランチ")
@@ -1102,20 +1102,20 @@ def validate_thermal_config(
 # 重複チェックとリネーム処理
 # ------------------------------
 def _rename_duplicate_keys_in_place(
-    branches: List[Dict[str, Any]],
+    branches: list[dict[str, Any]],
     warning_prefix: str,
     *,
-    warning_details: Optional[List[WarningDetail]] = None,
-) -> List[str]:
+    warning_details: list[WarningDetail] | None = None,
+) -> list[str]:
     """ブランチ配列内の 'key' 重複を (01), (02) ... でリネームする（source/target は保持）。"""
-    warnings: List[str] = []
-    key_count: Dict[str, int] = {}
+    warnings: list[str] = []
+    key_count: dict[str, int] = {}
     for branch in branches:
         if "key" in branch:
             original_key = str(branch["key"])
             key_count[original_key] = key_count.get(original_key, 0) + 1
 
-    key_index: Dict[str, int] = {}
+    key_index: dict[str, int] = {}
     for branch in branches:
         if "key" in branch:
             original_key = str(branch["key"])
@@ -1142,22 +1142,22 @@ def _rename_duplicate_keys_in_place(
 
 
 def _check_and_rename_duplicate_keys(
-    node_config: List[Dict[str, Any]],
-    ventilation_config: List[Dict[str, Any]],
-    thermal_config: List[Dict[str, Any]],
+    node_config: list[dict[str, Any]],
+    ventilation_config: list[dict[str, Any]],
+    thermal_config: list[dict[str, Any]],
     *,
-    warning_details: Optional[List[WarningDetail]] = None,
-) -> Tuple[List[str], List[str]]:
+    warning_details: list[WarningDetail] | None = None,
+) -> tuple[list[str], list[str]]:
     """
     ノードのkey重複をチェック（エラーを返す）し、
     ブランチのkey重複をリネームする。
     戻り値: (errors, warnings)
     """
-    errors: List[str] = []
-    warnings: List[str] = []
+    errors: list[str] = []
+    warnings: list[str] = []
 
     # ノードのkey重複チェック
-    seen_keys: Set[str] = set()
+    seen_keys: set[str] = set()
     for node in node_config:
         if "key" in node:
             node_key = str(node["key"])
@@ -1178,13 +1178,13 @@ def _check_and_rename_duplicate_keys(
 # ------------------------------
 # エントリポイント
 # ------------------------------
-def _validate_sections(config: Dict[str, Any], *, continue_on_error: bool = True) -> Dict[str, Any]:
+def _validate_sections(config: dict[str, Any], *, continue_on_error: bool = True) -> dict[str, Any]:
     """ファイル I/O を伴わない共通バリデーション処理。正規化済み JSON 互換 dict を返す。"""
     output_json, _warnings = _validate_sections_with_warnings(config, continue_on_error=continue_on_error)
     return output_json
 
 
-def _validate_sections_with_warnings(config: Dict[str, Any], *, continue_on_error: bool = True) -> Tuple[Dict[str, Any], List[str]]:
+def _validate_sections_with_warnings(config: dict[str, Any], *, continue_on_error: bool = True) -> tuple[dict[str, Any], list[str]]:
     """ファイル I/O を伴わない共通バリデーション処理。正規化済み JSON 互換 dict と warnings を返す。"""
     sim_config = config["simulation"]
     node_config = config["nodes"]
@@ -1192,8 +1192,8 @@ def _validate_sections_with_warnings(config: Dict[str, Any], *, continue_on_erro
     thermal_config = config["thermal_branches"]
 
     # セクション別バリデーション（集約モード対応）
-    all_errors: List[str] = []
-    all_warnings: List[str] = []
+    all_errors: list[str] = []
+    all_warnings: list[str] = []
 
     sim_config, sim_result = validate_sim_config(sim_config)
     if not sim_result.is_valid:
@@ -1235,7 +1235,7 @@ def _validate_sections_with_warnings(config: Dict[str, Any], *, continue_on_erro
     if all_errors:
         raise ValidationError("\n".join(all_errors))
 
-    output_json: Dict[str, Any] = {
+    output_json: dict[str, Any] = {
         "simulation": sim_config,
         "nodes": node_config,
         "ventilation_branches": ventilation_config,
@@ -1245,8 +1245,8 @@ def _validate_sections_with_warnings(config: Dict[str, Any], *, continue_on_erro
 
 
 def _validate_sections_with_warning_details(
-    config: Dict[str, Any], *, continue_on_error: bool = True
-) -> Tuple[Dict[str, Any], List[str], List[WarningDetail]]:
+    config: dict[str, Any], *, continue_on_error: bool = True
+) -> tuple[dict[str, Any], list[str], list[WarningDetail]]:
     """
     ファイル I/O を伴わない共通バリデーション処理。
     正規化済み JSON 互換 dict と warnings（文字列/構造化）を返す。
@@ -1256,9 +1256,9 @@ def _validate_sections_with_warning_details(
     ventilation_config = config["ventilation_branches"]
     thermal_config = config["thermal_branches"]
 
-    all_errors: List[str] = []
-    all_warnings: List[str] = []
-    all_warning_details: List[WarningDetail] = []
+    all_errors: list[str] = []
+    all_warnings: list[str] = []
+    all_warning_details: list[WarningDetail] = []
 
     sim_config, sim_result = validate_sim_config(sim_config)
     if not sim_result.is_valid:
@@ -1305,7 +1305,7 @@ def _validate_sections_with_warning_details(
     if all_errors:
         raise ValidationError("\n".join(all_errors))
 
-    output_json: Dict[str, Any] = {
+    output_json: dict[str, Any] = {
         "simulation": sim_config,
         "nodes": node_config,
         "ventilation_branches": ventilation_config,
@@ -1314,7 +1314,7 @@ def _validate_sections_with_warning_details(
     return convert_to_json_compatible(output_json), all_warnings, all_warning_details
 
 
-def validate(config_path: str, *, continue_on_error: bool = True) -> Dict[str, Any]:
+def validate(config_path: str, *, continue_on_error: bool = True) -> dict[str, Any]:
     """
     指定した JSON 設定のバリデーションを行い、正規化後の JSON を返す。
     成功時は temp ディレクトリに JSON を保存する。
@@ -1338,7 +1338,7 @@ def validate(config_path: str, *, continue_on_error: bool = True) -> Dict[str, A
     return output_json
 
 
-def validate_with_warnings(config_path: str, *, continue_on_error: bool = True) -> Tuple[Dict[str, Any], List[str]]:
+def validate_with_warnings(config_path: str, *, continue_on_error: bool = True) -> tuple[dict[str, Any], list[str]]:
     """
     指定した JSON 設定のバリデーションを行い、正規化後の JSON と warnings を返す。
     成功時は temp ディレクトリに JSON を保存する。
@@ -1360,7 +1360,7 @@ def validate_with_warnings(config_path: str, *, continue_on_error: bool = True) 
     return output_json, warnings
 
 
-def validate_dict(config: Dict[str, Any], *, continue_on_error: bool = True) -> Dict[str, Any]:
+def validate_dict(config: dict[str, Any], *, continue_on_error: bool = True) -> dict[str, Any]:
     """
     既にロード済みの設定 dict を検証・正規化し、JSON 互換化した dict を返す。
     ファイル I/O は行わない。
@@ -1372,7 +1372,7 @@ def validate_dict(config: Dict[str, Any], *, continue_on_error: bool = True) -> 
     return _validate_sections(config, continue_on_error=continue_on_error)
 
 
-def validate_dict_with_warnings(config: Dict[str, Any], *, continue_on_error: bool = True) -> Tuple[Dict[str, Any], List[str]]:
+def validate_dict_with_warnings(config: dict[str, Any], *, continue_on_error: bool = True) -> tuple[dict[str, Any], list[str]]:
     """
     既にロード済みの設定 dict を検証・正規化し、JSON 互換化した dict と warnings を返す。
     ファイル I/O は行わない。
@@ -1384,8 +1384,8 @@ def validate_dict_with_warnings(config: Dict[str, Any], *, continue_on_error: bo
 
 
 def validate_dict_with_warning_details(
-    config: Dict[str, Any], *, continue_on_error: bool = True
-) -> Tuple[Dict[str, Any], List[str], List[WarningDetail]]:
+    config: dict[str, Any], *, continue_on_error: bool = True
+) -> tuple[dict[str, Any], list[str], list[WarningDetail]]:
     """
     既にロード済みの設定 dict を検証・正規化し、JSON 互換化した dict と warnings（文字列/構造化）を返す。
     ファイル I/O は行わない。

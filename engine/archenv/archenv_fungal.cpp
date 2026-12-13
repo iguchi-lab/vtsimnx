@@ -20,11 +20,11 @@ double calc_fungal_index(double relative_humidity_percent, double t) {
     double x = (h - c1) / c2;
     double y = (t - c3) / c4;
     
-    // 真菌指数計算
-    // FI = 187.25 * exp((((x² - 2*a*x*y + y²)^b) / (2*(a² - 2)))
+    // 真菌指数計算（Python comfort.calc_fungal_index と同じ括弧）
+    // FI = 187.25 * exp((x² - 2axy + y²)^b / (2*a² - 2)) - 8.25
     double numerator = std::pow(x*x - 2*a*x*y + y*y, b);
-    double denominator = 2 * (a*a - 2);
-    
+    double denominator = 2 * a * a - 2;
+
     double FI = 187.25 * std::exp(numerator / denominator) - 8.25;
     
     return FI;

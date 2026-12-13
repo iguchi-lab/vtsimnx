@@ -1,7 +1,7 @@
 """計算せずに入力を検査・展開する。"""
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from app.builder.intent_lint import lint_built_config, lint_raw_config
 from app.builder.validate import ConfigFileError, ValidationError
@@ -14,11 +14,11 @@ def _issue(
     *,
     code: str,
     message: str,
-    path: List[Any] | None = None,
+    path: list[Any] | None = None,
     severity: str = "warning",
-    hint: Optional[str] = None,
-) -> Dict[str, Any]:
-    out: Dict[str, Any] = {
+    hint: str | None = None,
+) -> dict[str, Any]:
+    out: dict[str, Any] = {
         "code": str(code),
         "message": str(message),
         "path": list(path or []),
@@ -29,13 +29,13 @@ def _issue(
     return out
 
 
-def _path_from_loc(loc: Any) -> List[Any]:
+def _path_from_loc(loc: Any) -> list[Any]:
     path = [p for p in list(loc or []) if p not in ("body", "config")]
     return path
 
 
-def issues_from_unknown_details(details: List[Dict[str, Any]], *, as_error: bool) -> List[Dict[str, Any]]:
-    issues: List[Dict[str, Any]] = []
+def issues_from_unknown_details(details: list[dict[str, Any]], *, as_error: bool) -> list[dict[str, Any]]:
+    issues: list[dict[str, Any]] = []
     for item in details:
         path = item.get("path")
         if not isinstance(path, list):
@@ -68,7 +68,7 @@ def issues_from_unknown_details(details: List[Dict[str, Any]], *, as_error: bool
     return issues
 
 
-def issues_from_unknown_field_error(exc: UnknownFieldError) -> List[Dict[str, Any]]:
+def issues_from_unknown_field_error(exc: UnknownFieldError) -> list[dict[str, Any]]:
     return issues_from_unknown_details(exc.details or [], as_error=True) or [
         _issue(
             code="unknown_field",
@@ -80,7 +80,7 @@ def issues_from_unknown_field_error(exc: UnknownFieldError) -> List[Dict[str, An
     ]
 
 
-def _path_from_builder_message(message: str) -> List[Any]:
+def _path_from_builder_message(message: str) -> list[Any]:
     text = message or ""
     if "heat_source" in text:
         return ["heat_source"]
@@ -101,7 +101,7 @@ def _path_from_builder_message(message: str) -> List[Any]:
     return []
 
 
-def issues_from_exception(exc: Exception) -> List[Dict[str, Any]]:
+def issues_from_exception(exc: Exception) -> list[dict[str, Any]]:
     raw = str(exc).strip() or type(exc).__name__
     parts = [p.strip() for p in raw.split("\n") if p.strip()] or [raw]
     hint = None
@@ -122,8 +122,8 @@ def issues_from_exception(exc: Exception) -> List[Dict[str, Any]]:
     ]
 
 
-def issues_from_builder_warning_details(details: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    issues: List[Dict[str, Any]] = []
+def issues_from_builder_warning_details(details: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    issues: list[dict[str, Any]] = []
     for item in details:
         path = item.get("path")
         if not isinstance(path, list):
@@ -146,7 +146,7 @@ def issues_from_builder_warning_details(details: List[Dict[str, Any]]) -> List[D
     return issues
 
 
-def _builder_kwargs(req: SimulationRequest) -> Dict[str, Any]:
+def _builder_kwargs(req: SimulationRequest) -> dict[str, Any]:
     return {
         "output_path": None,
         "add_surface": req.add_surface,
@@ -161,15 +161,15 @@ def _builder_kwargs(req: SimulationRequest) -> Dict[str, Any]:
     }
 
 
-def _has_error(issues: List[Dict[str, Any]]) -> bool:
+def _has_error(issues: list[dict[str, Any]]) -> bool:
     return any(i.get("severity") == "error" for i in issues)
 
 
-def inspect_config(req: SimulationRequest) -> Dict[str, Any]:
+def inspect_config(req: SimulationRequest) -> dict[str, Any]:
     """スキーマ・未知キー・builder 検証・意図警告。ソルバは呼ばない。"""
-    issues: List[Dict[str, Any]] = []
-    built: Optional[Dict[str, Any]] = None
-    stats: Optional[Dict[str, int]] = None
+    issues: list[dict[str, Any]] = []
+    built: dict[str, Any] | None = None
+    stats: dict[str, int] | None = None
     try:
         prepared, _warnings, details = prepare_raw_config(req.config, unknown_keys="strip")
     except UnknownFieldError as exc:
@@ -210,7 +210,7 @@ def inspect_config(req: SimulationRequest) -> Dict[str, Any]:
     }
 
 
-def build_config_only(req: SimulationRequest) -> Dict[str, Any]:
+def build_config_only(req: SimulationRequest) -> dict[str, Any]:
     """展開後 JSON と生成件数を返す。ソルバは呼ばない。"""
     result = inspect_config(req)
     return {

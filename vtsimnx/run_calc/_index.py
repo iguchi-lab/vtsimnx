@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any, Dict, Optional
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -10,7 +10,7 @@ from vtsimnx.artifacts._decode import build_time_index
 from ._response import _output_block
 
 
-def _index_spec_from_config(config: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+def _index_spec_from_config(config: dict[str, Any] | None) -> dict[str, Any] | None:
     if not isinstance(config, dict):
         return None
     sim = config.get("simulation")
@@ -20,18 +20,18 @@ def _index_spec_from_config(config: Optional[Dict[str, Any]]) -> Optional[Dict[s
     return spec if isinstance(spec, dict) else None
 
 
-def _index_spec_from_output(resp_json: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+def _index_spec_from_output(resp_json: dict[str, Any]) -> dict[str, Any] | None:
     output = _output_block(resp_json)
     spec = output.get("index")
     return spec if isinstance(spec, dict) else None
 
 
-def _time_index_from_spec(spec: Dict[str, Any], *, expected_length: int) -> Optional[pd.DatetimeIndex]:
+def _time_index_from_spec(spec: dict[str, Any], *, expected_length: int) -> pd.DatetimeIndex | None:
     """index spec dict から DatetimeIndex を復元（正本は artifacts.build_time_index）。"""
     return build_time_index(spec, expected_length=expected_length)
 
 
-def _time_index_from_config(config: Optional[Dict[str, Any]], *, expected_length: int) -> Optional[pd.DatetimeIndex]:
+def _time_index_from_config(config: dict[str, Any] | None, *, expected_length: int) -> pd.DatetimeIndex | None:
     """
     config["simulation"]["index"] が dict（start/end/timestep/length）なら DatetimeIndex を復元する。
     expected_length と length が一致しない場合は None。
@@ -42,7 +42,7 @@ def _time_index_from_config(config: Optional[Dict[str, Any]], *, expected_length
     return build_time_index(spec, expected_length=expected_length)
 
 
-def _time_index_from_output(resp_json: Dict[str, Any], *, expected_length: int) -> Optional[pd.DatetimeIndex]:
+def _time_index_from_output(resp_json: dict[str, Any], *, expected_length: int) -> pd.DatetimeIndex | None:
     """
     APIレスポンス（/runのJSON）に含まれる output.index から DatetimeIndex を復元する。
     expected_length と length が一致しない場合は None。
@@ -54,11 +54,11 @@ def _time_index_from_output(resp_json: Dict[str, Any], *, expected_length: int) 
 
 
 def _pick_index_spec(
-    resp_json: Dict[str, Any],
-    config: Optional[Dict[str, Any]],
+    resp_json: dict[str, Any],
+    config: dict[str, Any] | None,
     *,
     expected_length: int,
-) -> Optional[Dict[str, Any]]:
+) -> dict[str, Any] | None:
     """output.index を優先し、長さ不一致なら config の index へフォールバック。"""
     for spec in (_index_spec_from_output(resp_json), _index_spec_from_config(config)):
         if spec is None:
@@ -68,7 +68,7 @@ def _pick_index_spec(
     return None
 
 
-def _warmup_eval_length(sim: Dict[str, Any], warmup: Dict[str, Any]) -> Optional[int]:
+def _warmup_eval_length(sim: dict[str, Any], warmup: dict[str, Any]) -> int | None:
     if isinstance(warmup.get("eval_length"), int):
         return int(warmup["eval_length"])
     idx = sim.get("index")
@@ -82,7 +82,7 @@ def _warmup_eval_length(sim: Dict[str, Any], warmup: Dict[str, Any]) -> Optional
     return None
 
 
-def _warmup_steps_from_start(sim: Dict[str, Any], start_spec: str) -> Optional[int]:
+def _warmup_steps_from_start(sim: dict[str, Any], start_spec: str) -> int | None:
     """典型年の MM-DD 以降が先頭に付くステップ数。index にその日が無いときは None。"""
     spec = sim.get("index")
     if not isinstance(spec, dict):
@@ -116,7 +116,7 @@ def _warmup_steps_from_start(sim: Dict[str, Any], start_spec: str) -> Optional[i
     return steps if steps > 0 else None
 
 
-def _warmup_skip_rows(config: Optional[Dict[str, Any]], schema_length: int) -> int:
+def _warmup_skip_rows(config: dict[str, Any] | None, schema_length: int) -> int:
     """助走つき結果なら、評価期間より長い先頭を落とす行数。"""
     if not isinstance(config, dict):
         return 0
@@ -151,7 +151,7 @@ def _warmup_skip_rows(config: Optional[Dict[str, Any]], schema_length: int) -> i
     return 0
 
 
-def _normalize_simulation_index_inplace(cfg: Dict[str, Any]) -> None:
+def _normalize_simulation_index_inplace(cfg: dict[str, Any]) -> None:
     """
     cfg["simulation"]["index"] が DatetimeIndex（または datetime 配列）なら
     API互換の dict 形式へ正規化する:
