@@ -47,6 +47,12 @@ struct SimulationConstants {
     int timestep;
     int length;
     double ventilationTolerance; // 圧力ソルバ: calc_p ノード体積流量収支の最大絶対値許容 [m³/s]
+    // 0 以下なら archenv::TOLERANCE_SMALL。小差圧線形化の切替圧力差 [Pa]（#148）。
+    double pressureFlowLinearLimitPa = 0.0;
+    // 0 以下なら archenv::TOLERANCE_MEDIUM。ファン tanh 平滑化幅 [Pa]（#149）。
+    double fanCurveSmoothingWidthPa = 0.0;
+    // 受理: max_i(|balance_i| - rtol·Σ_j|Q_ij|) ≤ ventilationTolerance（#150）。0 で従来の絶対のみ。
+    double ventilationBalanceRelativeTolerance = 0.0;
     // thermalTolerance は後方互換の代表値（空調温度差 [K]）。
     // 用途別の正本は以下3つ（パーサ未指定時は thermal と同じ値で埋める）。
     double thermalTolerance;
@@ -115,6 +121,10 @@ inline double effectiveThermalLinearResidualRelativeTolerance(const SimulationCo
     return (c.thermalLinearResidualRelativeTolerance > 0.0)
                ? c.thermalLinearResidualRelativeTolerance
                : c.thermalTolerance;
+}
+
+inline double effectiveVentilationBalanceRelativeTolerance(const SimulationConstants& c) noexcept {
+    return (c.ventilationBalanceRelativeTolerance > 0.0) ? c.ventilationBalanceRelativeTolerance : 0.0;
 }
 
 

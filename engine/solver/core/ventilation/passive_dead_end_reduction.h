@@ -79,7 +79,7 @@ public:
         restored_ = true;
     }
 
-    void expand(PressureSolveResult& result, double tolerance) {
+    void expand(PressureSolveResult& result, double tolerance, double relativeTolerance = 0.0) {
         restore();
         if (!result.accepted || leaves_.empty()) return;
         for (auto it = leaves_.rbegin(); it != leaves_.rend(); ++it) {
@@ -101,8 +101,9 @@ public:
         }
         // Reduced flows already include exact zeros for the eliminated edges.
         // Recheck ALL original pressure unknowns, including the restored leaves.
-        result.metrics = computePressureUnknownBalanceMetrics(result.balances, graph_);
-        result.accepted = result.accepted && acceptMassBalance(result.metrics, tolerance);
+        result.metrics = computePressureUnknownBalanceMetrics(
+            result.balances, graph_, &result.flows, relativeTolerance);
+        result.accepted = result.accepted && acceptMassBalance(result.metrics, tolerance, relativeTolerance);
     }
 
 };

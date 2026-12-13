@@ -54,16 +54,16 @@ bool failColdOutletRetry = false;
 std::optional<simulation::AirconIterationAction> coldOutletTrial(simulation::AirconIterationContext& ctx) {
     auto& unit = ctx.thermal.getNode("AC");
     auto& room = ctx.thermal.getNode("ROOM");
-    coldOutletModes.push_back(unit.current_mode);
+    coldOutletModes.push_back(toWireString(unit.current_mode));
     expectTrue(room.current_t == 19.8 && room.current_x == 0.005 &&
                ctx.ventilation.getNode("ROOM").current_p == 2.0,
                "cold outlet retry restores the initial coupled state");
-    if (unit.current_mode != "OFF") {
+    if (unit.current_mode != AirconRequestedMode::Off) {
         room.current_t = -92.0;
         room.current_x = 0.02;
         ctx.ventilation.getNode("ROOM").current_p = 20.0;
         throw simulation::OppositeModeOutletTemperatureError(
-            unit.current_mode == "HEATING" ? "node=OUT, T_C=-92" : "node=OUT, T_C=121", unit.key);
+            unit.current_mode == AirconRequestedMode::Heating ? "node=OUT, T_C=-92" : "node=OUT, T_C=121", unit.key);
     }
     expectTrue(!unit.on, "cold outlet retry disables the affected heater");
     if (failColdOutletRetry) throw simulation::ThermalDomainError("node=OUT, T_C=-83");
@@ -112,7 +112,7 @@ void testHeatingRestartRetry(SimulationConstants constants) {
     unit.type = "aircon";
     unit.model = "IDEAL";
     unit.set_node = room.key;
-    unit.current_mode = "HEATING";
+    unit.current_mode = AirconRequestedMode::Heating;
     unit.current_t = 19.8;
     unit.required_heat_w = 0.0;
     EdgeProperties branch{};
@@ -199,7 +199,7 @@ void testHeatingRestartRetry(SimulationConstants constants) {
                metrics.timestepRetryDiagnostics.last.at("kind") == "cold_outlet_off_retry" &&
                metrics.timestepRetryDiagnostics.last.at("accepted") == true &&
                metrics.offOutletRetryAccepted == 1 && metrics.offOutletRetryRejected == 0 &&
-               thermal.getNode("AC").current_mode == "HEATING" && !thermal.getNode("AC").on,
+               thermal.getNode("AC").current_mode == AirconRequestedMode::Heating && !thermal.getNode("AC").on,
                "the accepted OFF retry is limited to the current timestep");
 
     coldOutletModes.clear();
@@ -214,17 +214,17 @@ void testHeatingRestartRetry(SimulationConstants constants) {
     expectTrue(threw && coldOutletModes == std::vector<std::string>{"HEATING", "OFF"} &&
                metrics.timestepRetryDiagnostics.last.at("accepted") == false &&
                metrics.offOutletRetryAccepted == 0 && metrics.offOutletRetryRejected == 1 &&
-               thermal.getNode("AC").current_mode == "HEATING",
+               thermal.getNode("AC").current_mode == AirconRequestedMode::Heating,
                "a failed OFF retry restores the schedule and stops without looping");
 
-    ductUnit.current_mode = "COOLING";
+    ductUnit.current_mode = AirconRequestedMode::Cooling;
     coldOutletModes.clear();
     run();
     expectTrue(coldOutletModes == std::vector<std::string>{"COOLING", "OFF"} &&
                metrics.timestepRetryDiagnostics.last.at("kind") == "hot_outlet_off_retry" &&
                metrics.timestepRetryDiagnostics.last.at("accepted") == true &&
                metrics.offOutletRetryAccepted == 1 &&
-               ductUnit.current_mode == "COOLING" && !ductUnit.on,
+               ductUnit.current_mode == AirconRequestedMode::Cooling && !ductUnit.on,
                "an opposite high-temperature outlet in cooling gets the same bounded OFF retry");
 }
 

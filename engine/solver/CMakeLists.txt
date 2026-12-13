@@ -187,6 +187,7 @@ if(VTSIMNX_BUILD_CPP_TESTS)
         pressure_constraints
         pressure_sparse_blocks
         pressure_solver_safety
+        ventilation_tolerance_knobs
         pressure_acceptance_coupling
         wind_pressure_continuation
         vent_parallel_branch_flow_rates

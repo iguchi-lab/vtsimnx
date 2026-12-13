@@ -10,15 +10,17 @@
 
 namespace aircon {
 inline void validateSpec(const nlohmann::json& spec, const std::string& model,
-                         const std::string& control, const std::vector<std::string>& modes, double offFlow = 0.0) {
+                         AirconControlMode control, const std::vector<AirconRequestedMode>& modes,
+                         double offFlow = 0.0) {
     if (!spec.is_object()) throw std::runtime_error("ac_spec must be an object");
-    const bool humidityControl = control == "humidity_priority" || control == "temperature_humidity";
-    const bool idealRoomLoad = control == "ideal_room_load";
+    const bool humidityControl = humidityControlMode(control);
+    const bool idealRoomLoad = idealRoomLoadControlMode(control);
     const std::string method = toLowerCopy(spec.value("latent_method",
         humidityControl ? std::string("ideal_coil") : std::string("rh95")));
     const std::set<std::string> methods{"rh95", "rh100", "none", "bf", "coil_aoaf", "aoaf", "literature", "ideal_coil"};
     if (!methods.count(method)) throw std::runtime_error("invalid ac_spec.latent_method: " + method);
-    if (control == "temperature_humidity" && method != "none" && method != "rh100" && method != "ideal_coil")
+    if (control == AirconControlMode::TemperatureHumidity && method != "none" && method != "rh100" &&
+        method != "ideal_coil")
         throw std::runtime_error("temperature_humidity latent_method requires ideal_coil (none/rh100 aliases)");
     // ideal_room_load ignores latent_method; do not require a coil humidity model.
     if (!humidityControl && !idealRoomLoad && method == "ideal_coil")
@@ -35,9 +37,13 @@ inline void validateSpec(const nlohmann::json& spec, const std::string& model,
     }
     if (model != "DUCT_CENTRAL") return;
     std::set<std::string> active;
-    for (const auto& mode : modes) {
-        if (mode == "HEATING" || mode == "AUTO") active.insert("heating");
-        if (mode == "COOLING" || mode == "AUTO") active.insert("cooling");
+    for (const auto mode : modes) {
+        if (mode == AirconRequestedMode::Heating || mode == AirconRequestedMode::Auto) {
+            active.insert("heating");
+        }
+        if (mode == AirconRequestedMode::Cooling || mode == AirconRequestedMode::Auto) {
+            active.insert("cooling");
+        }
     }
     for (const auto& mode : active) {
         auto positive = [&](const char* group, const char* key) {
@@ -56,7 +62,8 @@ inline void validateSpec(const nlohmann::json& spec, const std::string& model,
             throw std::runtime_error("DUCT_CENTRAL requires P.rtd > P_fan.rtd");
         for (const char* key : {"mid", "rtd", "dsgn"}) positive("V_inner", key);
     }
-    if (offFlow > 0.0 && std::find(modes.begin(), modes.end(), "OFF") != modes.end()) {
+    if (offFlow > 0.0 &&
+        std::find(modes.begin(), modes.end(), AirconRequestedMode::Off) != modes.end()) {
         const std::string mode = spec.contains("V_inner") && spec["V_inner"].contains("cooling") ? "cooling" : "heating";
         const double power = spec.at("P_fan").at(mode).at("rtd").get<double>();
         const double volume = spec.at("V_inner").at(mode).at("dsgn").get<double>();

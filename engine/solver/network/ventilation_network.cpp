@@ -1,6 +1,7 @@
 #include "network/ventilation_network.h"
 #include "core/ventilation/pressure_solver.h"
 #include "core/ventilation/flow_calculation.h"
+#include "core/ventilation/flow_curve_runtime.h"
 #include "utils/utils.h"
 #include "network/thermal_network.h"
 
@@ -236,6 +237,7 @@ void VentilationNetwork::syncTemperaturesFromThermalNetwork(const ThermalNetwork
 PressureSolveResult VentilationNetwork::solvePressureDetailed(const SimulationConstants& constants,
                                                               std::ostream& logs,
                                                               bool refineForCoupling) {
+    ventilation::flow_curve::applySimulationTuning(constants);
     refreshDensityCache();
     const auto sig = pressureStructureSignature();
     if (!pressureSolver_ || sig != pressureStructureSig_) {

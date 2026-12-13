@@ -1,9 +1,10 @@
 #pragma once
 
+#include "types/aircon_mode_enums.h"
+
 #include <array>
 #include <optional>
 #include <string>
-#include <string_view>
 
 namespace aircon::onoff {
 
@@ -13,8 +14,9 @@ namespace aircon::onoff {
 constexpr double kRestartBandK = 0.01;
 constexpr std::array<double, 5> kHeatingRestartBandsK{0.1, 0.2, 0.3, 0.4, 0.5};
 
-inline bool usesOrdinaryHeatingRestartBand(std::string_view mode, std::string_view controlMode) {
-    return mode == "HEATING" && controlMode == "temperature_priority";
+inline bool usesOrdinaryHeatingRestartBand(AirconRequestedMode mode, AirconControlMode controlMode) {
+    return mode == AirconRequestedMode::Heating &&
+           controlMode == AirconControlMode::TemperaturePriority;
 }
 // Qreq 信頼判定用。再起動床を狭めても室温近傍判定は 1 K を維持する。
 constexpr double kQreqTrustBandK = 1.0;
@@ -94,13 +96,13 @@ inline void commitOnOffHold(bool wasOn, bool nowOn, OnOffHoldState& hold) {
 double restartBandK(double tolerance, double floorK = kRestartBandK);
 
 // 暖房は要求より十分低い、冷房は十分高いときに再起動する。AUTO は幅の外なら再起動。
-bool temperatureWouldRestart(const std::string& mode,
+bool temperatureWouldRestart(AirconRequestedMode mode,
                              double freeTempC,
                              double targetTempC,
                              double bandK);
 
 // Q.min / min_process を引くモードキー。AUTO は符号付き負荷が負なら冷却。
-const char* minCapacityModeKey(const std::string& currentMode, double requiredHeatW);
+const char* minCapacityModeKey(AirconRequestedMode currentMode, double requiredHeatW);
 
 // 制御室温・設定・能力状態・任意の処理風量から信頼条件を組み立てる。
 // processFlowM3s が nullopt のときは風量不足判定をしない（現状どおり false）。
@@ -146,7 +148,7 @@ struct MinProcessPlan {
 
 // policy.allowMinProcess が false、または minProcessKW 無効なら hold=false。
 MinProcessPlan planMinProcess(const OnOffPolicy& policy,
-                              const std::string& currentMode,
+                              AirconRequestedMode currentMode,
                               double requiredHeatW,
                               std::optional<double> minProcessKW,
                               bool previouslyHeld,
@@ -167,7 +169,7 @@ bool shouldOverwriteRequiredHeat(const OnOffPolicy& policy,
 
 // 設定維持中の室負荷、または停止中の温度バンドで ON/OFF を決める。
 // 負荷経路の継続条件はデッドバンドのみ（最低能力ホールドはここでは見ない）。
-Decision decide(const std::string& mode,
+Decision decide(AirconRequestedMode mode,
                 bool currentlyOn,
                 double currentTemp,
                 double targetTemp,

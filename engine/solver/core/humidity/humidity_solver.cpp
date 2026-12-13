@@ -176,7 +176,8 @@ void updateHumidistatRequests(Graph& graph, const HumidityNetworkTerms& terms,
                 aircon::latent::saturationHumidityUpperBound(node.min_coil_temperature));
             const bool bound = node.aircon_control_state == AirconControlState::CapacityLimited ||
                 node.aircon_step.humidity_capacity_limited ||
-                (node.control_mode == "humidity_priority" && node.aircon_step.humidity_overcool_hold &&
+                (node.control_mode == AirconControlMode::HumidityPriority &&
+                 node.aircon_step.humidity_overcool_hold &&
                  node.current_pre_temp <= node.current_requested_pre_temp-node.max_overcooling+1e-4) ||
                 (node.on && temperatureHeld && request[i] > upperX+1e-8) ||
                 (node.on && simultaneous && request[i] < lowerX-1e-8);

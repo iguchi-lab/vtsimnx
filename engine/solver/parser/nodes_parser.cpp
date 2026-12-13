@@ -12,26 +12,6 @@ using nlohmann::json;
 
 namespace {
 
-static inline std::string modeNumberToString(int code, const std::string& nodePrefix) {
-    // user-specified mapping:
-    // 0: 停止 / 1: 暖房 / 2: 冷房 / 3: 自動
-    switch (code) {
-        case 0: return "OFF";
-        case 1: return "HEATING";
-        case 2: return "COOLING";
-        case 3: return "AUTO";
-        default:
-            throw std::runtime_error(nodePrefix + ".mode numeric code must be 0(OFF)/1(HEATING)/2(COOLING)/3(AUTO), got " + std::to_string(code));
-    }
-}
-
-static inline std::string parseModeValueToString(const json& v, const std::string& nodePrefix) {
-    if (v.is_string()) return v.get<std::string>();
-    if (v.is_number_integer()) return modeNumberToString(v.get<int>(), nodePrefix);
-    if (v.is_number()) return modeNumberToString(static_cast<int>(v.get<double>()), nodePrefix);
-    throw std::runtime_error(nodePrefix + ".mode must be string/number or array<string|number>");
-}
-
 static inline void ensureUniqueNodeKeyOrThrow(const std::string& where,
                                              const std::string& key,
                                              std::set<std::string>& seen) {
@@ -207,25 +187,22 @@ std::vector<VertexProperties> parseNodes(const json& config, std::ostream& logs,
                 node.mode.clear();
                 node.mode.reserve(mj.size());
                 for (const auto& v : mj) {
-                    node.mode.push_back(parseModeValueToString(v, nodePrefix));
+                    node.mode.push_back(parseAirconRequestedModeJson(v, nodePrefix + ".mode"));
                 }
                 if (!node.mode.empty()) {
                     const size_t ts = (timestep < 0) ? 0u : static_cast<size_t>(timestep);
                     node.current_mode = (ts < node.mode.size()) ? node.mode[ts] : node.mode.back();
                 }
-            } else if (mj.is_string()) {
-                node.current_mode = mj.get<std::string>();
-            } else if (mj.is_number()) {
-                node.current_mode = parseModeValueToString(mj, nodePrefix);
             } else {
-                throw std::runtime_error("nodes[" + std::to_string(index-1) + "].mode must be string/number or array<string|number>");
+                node.current_mode = parseAirconRequestedModeJson(mj, nodePrefix + ".mode");
             }
         }
 
-        node.control_mode = nodeJson.value("control_mode", std::string("temperature_priority"));
-        if (node.control_mode != "temperature_priority" && node.control_mode != "humidity_priority" &&
-            node.control_mode != "temperature_humidity" && node.control_mode != "ideal_room_load")
-            throw std::runtime_error(nodePrefix + ".control_mode is invalid");
+        if (nodeJson.contains("control_mode")) {
+            node.control_mode =
+                parseAirconControlMode(nodeJson.at("control_mode").get<std::string>(),
+                                       nodePrefix + ".control_mode");
+        }
         node.max_overcooling = parser_utils::getNumberIfPresent(nodeJson, "max_overcooling", nodePrefix, 2.0);
         node.min_coil_temperature = parser_utils::getNumberIfPresent(nodeJson, "min_coil_temperature", nodePrefix, 5.0);
         node.reheat_cop = parser_utils::getNumberIfPresent(nodeJson, "reheat_cop", nodePrefix, 1.0);
@@ -233,10 +210,9 @@ std::vector<VertexProperties> parseNodes(const json& config, std::ostream& logs,
             !(node.min_coil_temperature >= 0.0 && node.min_coil_temperature <= 20.0) ||
             !(node.reheat_cop > 0.0) || !std::isfinite(node.reheat_cop))
             throw std::runtime_error(nodePrefix + ": invalid humidity control limits");
-        const bool humidityControl =
-            (node.control_mode == "humidity_priority" || node.control_mode == "temperature_humidity");
-        const bool idealRoomLoad = (node.control_mode == "ideal_room_load");
-        if ((humidityControl || idealRoomLoad) && node.current_mode == "AUTO")
+        const bool humidityControl = humidityControlMode(node.control_mode);
+        const bool idealRoomLoad = idealRoomLoadControlMode(node.control_mode);
+        if ((humidityControl || idealRoomLoad) && node.current_mode == AirconRequestedMode::Auto)
             throw std::runtime_error(
                 nodePrefix + (idealRoomLoad
                                   ? ": ideal_room_load requires explicit COOLING/HEATING/OFF"
@@ -244,15 +220,16 @@ std::vector<VertexProperties> parseNodes(const json& config, std::ostream& logs,
         if (humidityControl || idealRoomLoad) {
             if (!config.at("simulation").at("calc_flag").value("x", false))
                 throw std::runtime_error(nodePrefix + ": humidity setpoint modes require calc_flag.x=true");
-            const auto& modes = node.mode.empty() ? std::vector<std::string>{node.current_mode} : node.mode;
+            const auto modes =
+                node.mode.empty() ? std::vector<AirconRequestedMode>{node.current_mode} : node.mode;
             for (size_t i = 0; i < modes.size(); ++i) {
-                if (humidityControl && modes[i] == "AUTO")
+                if (humidityControl && modes[i] == AirconRequestedMode::Auto)
                     throw std::runtime_error(nodePrefix + ": humidistat does not support AUTO");
-                if (idealRoomLoad && modes[i] == "AUTO")
+                if (idealRoomLoad && modes[i] == AirconRequestedMode::Auto)
                     throw std::runtime_error(nodePrefix + ": ideal_room_load does not support AUTO");
                 const double rh = node.pre_rh.empty() ? node.current_pre_rh
                     : node.pre_rh[std::min(i, node.pre_rh.size() - 1)];
-                if (modes[i] == "COOLING" && !(rh > 0.0 && rh <= 100.0))
+                if (modes[i] == AirconRequestedMode::Cooling && !(rh > 0.0 && rh <= 100.0))
                     throw std::runtime_error(nodePrefix + ": cooling with humidity setpoint requires valid pre_rh");
             }
         }
@@ -292,7 +269,9 @@ std::vector<VertexProperties> parseNodes(const json& config, std::ostream& logs,
             if (node.ac_spec.is_null()) node.ac_spec = nlohmann::json::object();
             node.initializeAirconSpec();
             aircon::validateSpec(node.ac_spec, node.model, node.control_mode,
-                node.mode.empty() ? std::vector<std::string>{node.current_mode} : node.mode, node.vol_zero);
+                                 node.mode.empty() ? std::vector<AirconRequestedMode>{node.current_mode}
+                                                   : node.mode,
+                                 node.vol_zero);
         }
 
         // 重要: エアコンノード（吹出側）は A案で「未知温度」として解く必要がある。

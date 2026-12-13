@@ -37,7 +37,7 @@ inline double calcPressureLossJacobian(double dp, const EdgeProperties& edgeData
 namespace FanJacobian {
 inline double calcFanJacobian(double dp, const EdgeProperties& edgeData) {
     using ventilation::flow_curve::FanCurve;
-    if (!(FanCurve::width > 0.0)) return 0.0;
+    if (!(ventilation::flow_curve::fanSmoothingWidthPa() > 0.0)) return 0.0;
     const auto curve = FanCurve::at<true>(dp, edgeData);
     // Fan pressure is -dp. Convert the derivative back to the branch sign.
     const double derivative = -(

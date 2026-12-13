@@ -2,6 +2,7 @@
 
 #include "../../vtsim_solver.h"
 #include "../../archenv/include/archenv.h"
+#include "flow_curve_runtime.h"
 
 #include <cmath>
 #include <optional>
@@ -9,12 +10,12 @@
 namespace ventilation::flow_curve {
 
 struct PressureHead {
-    static constexpr double linearLimit = archenv::TOLERANCE_SMALL;
+    static constexpr double linearLimit = kDefaultPressureLinearLimitPa;
     double delta;
     double magnitude;
 
     explicit PressureHead(double dp) : delta(dp), magnitude(std::abs(dp)) {}
-    bool usePowerLaw() const { return magnitude >= linearLimit; }
+    bool usePowerLaw() const { return magnitude >= pressureLinearLimitPa(); }
     double sign() const { return delta >= 0.0 ? 1.0 : -1.0; }
 };
 
@@ -34,12 +35,14 @@ inline std::optional<double> pressureLossCoefficient(const EdgeProperties& edge)
 
 inline double squareRootFlow(const PressureHead& head, double coefficient) {
     if (head.usePowerLaw()) return head.sign() * coefficient * std::sqrt(head.magnitude);
-    return coefficient * std::sqrt(head.linearLimit) * (head.delta / head.linearLimit);
+    const double limit = pressureLinearLimitPa();
+    return coefficient * std::sqrt(limit) * (head.delta / limit);
 }
 
 inline double squareRootDerivative(const PressureHead& head, double coefficient) {
     if (head.usePowerLaw()) return 0.5 * coefficient / std::sqrt(head.magnitude);
-    return coefficient * std::sqrt(head.linearLimit) / head.linearLimit;
+    const double limit = pressureLinearLimitPa();
+    return coefficient * std::sqrt(limit) / limit;
 }
 
 // Invert both pieces of squareRootFlow, including its small-pressure linear region.
@@ -50,7 +53,7 @@ struct OpeningPressureDrop {
 
 inline OpeningPressureDrop invertOpeningFlow(double flow, double coefficient) {
     const double normalizedFlow = flow / coefficient;
-    const double linearLimit = std::sqrt(PressureHead::linearLimit);
+    const double linearLimit = std::sqrt(pressureLinearLimitPa());
     if (std::abs(normalizedFlow) < linearLimit) {
         return {normalizedFlow * linearLimit, linearLimit / coefficient};
     }
@@ -65,12 +68,12 @@ struct GapCurve {
         : coefficient(edge.a), exponent(1.0 / (edge.n == 0.0 ? 1.0 : edge.n)) {}
 
     double linearSlope() const {
-        return coefficient * std::pow(PressureHead::linearLimit, exponent - 1.0);
+        return coefficient * std::pow(pressureLinearLimitPa(), exponent - 1.0);
     }
 };
 
 struct FanCurve {
-    static constexpr double width = archenv::TOLERANCE_MEDIUM;
+    static constexpr double width = kDefaultFanSmoothingWidthPa;
 
     double shutoffWeight;
     double middleWeight;
@@ -85,7 +88,8 @@ struct FanCurve {
     template<bool ForDerivative>
     static FanCurve at(double dp, const EdgeProperties& edge) {
         const double pressure = -dp;
-        auto weight = [pressure](double threshold) {
+        const double width = fanSmoothingWidthPa();
+        auto weight = [pressure, width](double threshold) {
             const double delta = pressure - threshold;
             const double x = ForDerivative ? delta / width : (1.0 / width) * delta;
             return std::tanh(x);
@@ -109,7 +113,7 @@ struct FanCurve {
             s0 * (1.0 - s2), 0.0, 0.0, 0.0,
         };
         if constexpr (ForDerivative) {
-            auto slope = [](double t) { return 0.5 * (1.0 - t * t) * (1.0 / width); };
+            auto slope = [width](double t) { return 0.5 * (1.0 - t * t) * (1.0 / width); };
             const double ds1 = slope(high);
             const double ds2 = slope(mid);
             const double ds0 = slope(low);

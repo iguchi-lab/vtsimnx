@@ -39,7 +39,9 @@ std::optional<PressureSolveResult> PressureFallbackSolver::tryPrimaryWarmStart(
         constants, *problemPtr, summary, setup, massBalanceMaxAbs);
 
     PressureMap pressureMap = flowEval_.extractPressures(setup.pressures, setup.nodeNames);
-    auto eval = flowEval_.evaluatePressureSolution(pressureMap, massBalanceMaxAbs, /*keepBranchFlows=*/true);
+    const double massBalanceRelative = effectiveVentilationBalanceRelativeTolerance(constants);
+    auto eval = flowEval_.evaluatePressureSolution(
+        pressureMap, massBalanceMaxAbs, /*keepBranchFlows=*/true, massBalanceRelative);
     {
         std::ostringstream oss;
         oss << std::scientific << std::setprecision(6);

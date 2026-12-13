@@ -29,7 +29,8 @@ public:
     ventilation::PressureSolutionEvaluation evaluatePressureSolution(
         const PressureMap& pressureMap,
         double massBalanceMaxAbs,
-        bool keepBranchFlows = false) const;
+        bool keepBranchFlows = false,
+        double massBalanceRelativeTolerance = 0.0) const;
 
     ventilation::InterfaceFlowConsistency evaluateInterfaceFlowConsistency(
         const PressureMap& pressureMap,

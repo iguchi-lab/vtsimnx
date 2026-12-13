@@ -244,7 +244,7 @@ public:
                                       double restartBandFloorK = aircon::onoff::kRestartBandK) const {
         AirconControlResult result{false, nodeProps.on, ""};
         const std::string targetName = nodeProps.set_node.empty() ? nodeProps.key : nodeProps.set_node;
-        if (nodeProps.current_mode == "OFF") {
+        if (nodeProps.current_mode == AirconRequestedMode::Off) {
             if (nodeProps.on) {
                 result.stateChanged = true;
                 result.on = false;

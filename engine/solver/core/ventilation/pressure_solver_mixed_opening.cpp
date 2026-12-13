@@ -71,7 +71,9 @@ std::optional<PressureSolveResult> PressureMixedOpeningSolver::tryMixedOpeningPr
     ceres::Solve(options, &problem, &summary);
     auto candidate = flowEval_.extractPressures(pressures, setup.nodeNames);
     // Recompute all flows from the original laws. Auxiliary flows are search variables only.
-    auto evaluation = flowEval_.evaluatePressureSolution(candidate, tolerance, /*keepBranchFlows=*/true);
+    const double massBalanceRelative = effectiveVentilationBalanceRelativeTolerance(constants);
+    auto evaluation = flowEval_.evaluatePressureSolution(
+        candidate, tolerance, /*keepBranchFlows=*/true, massBalanceRelative);
     writeDomainLog(logFile_, "圧力", evaluation.accepted
         ? "開口枝の風量を未知数とした再試行: 物理収支合格"
         : "開口枝の風量を未知数とした再試行: 解を不採用");
