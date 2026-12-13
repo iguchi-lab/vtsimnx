@@ -49,7 +49,10 @@ CoupledStepData performCoupledStepCalculation(VentilationNetwork& ventNetwork,
                     std::chrono::duration<double, std::milli>(t1 - t0).count();
             }
         }
-        reduction.expand(pressureResult, constants.ventilationTolerance);
+        reduction.expand(
+            pressureResult,
+            constants.ventilationTolerance,
+            effectiveVentilationBalanceRelativeTolerance(constants));
         if (!pressureResult.accepted && metrics) {
             auto event = ventilation::describePressureCandidate(
                 ventNetwork.getGraph(), ventNetwork.getKeyToVertex(), pressureResult,

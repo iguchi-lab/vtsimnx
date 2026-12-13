@@ -108,8 +108,7 @@ void AirconController::initializeModels(ThermalNetwork& thermalNetwork,
         // 制御対象キーはモデル有無に関わらず全 aircon を登録する
         airconKeysOrdered_.push_back(node.key);
 
-        if (node.control_mode == "humidity_priority" || node.control_mode == "temperature_humidity" ||
-            aircon::humidity_control::idealRoomLoad(node)) {
+        if (humidityControlMode(node.control_mode) || aircon::humidity_control::idealRoomLoad(node)) {
             const char* kind =
                 aircon::humidity_control::idealRoomLoad(node) ? "ideal_room_load" : "Humidistat";
             if (node.set_node.empty()) {
@@ -455,7 +454,7 @@ bool AirconController::controlAllAircons(ThermalNetwork& thermalNetwork,
         const bool wasOn = nodeProps.on;
         // 湿度優先は過冷却床ロックアウトとファンのみ運転を持つ。温度の
         // onoff_hold で上書きすると、停止判定やドライ還気混合が崩れる。
-        if (!humidityEnabled && nodeProps.current_mode != "OFF") {
+        if (!humidityEnabled && nodeProps.current_mode != AirconRequestedMode::Off) {
             const auto held = aircon::onoff::holdOscillatingOnOff(
                 result.on, wasOn, timestep_.onOffHold[airconKey]);
             result.on = held.shouldBeOn;
@@ -850,7 +849,7 @@ void AirconController::applyCoolingCoilCapacityCeiling(
         context.validData, nodeProps, context.airFlowRate, moistEnthalpyEnabled_);
     floorData.additionalSupplyXUpperBound = std::numeric_limits<double>::infinity();
     auto floorNode = nodeProps;
-    floorNode.control_mode = "humidity_priority";
+    floorNode.control_mode = AirconControlMode::HumidityPriority;
     floorNode.current_pre_rh = std::numeric_limits<double>::quiet_NaN();
     if (aircon::humidity_control::simultaneous(nodeProps))
         floorNode.ac_spec["latent_method"] = "none";
@@ -1290,7 +1289,7 @@ bool AirconController::checkAndAdjustDuctCentralAirflow(ThermalNetwork& thermalN
         // 達成風量が目標と kAbsFlowMatchM3s 以内なら速度比も触らない（0.05→0.05 の再計算防止）。
         bool fanPresent = false;
         bool edgeUpdated = false;
-        auto* heatingSearch = nodeProps.current_mode == "HEATING" &&
+        auto* heatingSearch = nodeProps.current_mode == AirconRequestedMode::Heating &&
             nodeProps.aircon_control_state != AirconControlState::CapacityLimited ? search : nullptr;
         const bool searchWasActive = heatingSearch && heatingSearch->ownsSpeed();
         if (std::abs(currentFlow - targetFlow) > aircon::airflow::kAbsFlowMatchM3s || searchWasActive) {
@@ -1392,14 +1391,18 @@ std::vector<double> AirconController::collectAirconDataValues(ThermalNetwork& th
                     (0.622 + room.current_x) / archenv::saturation_vapor_pressure(room.current_t);
                 if (dataType == "roomRelativeHumidity") values[i] = rh;
                 else if (dataType == "humidityUnmet") values[i] =
-                    nodeProps.current_mode == "COOLING" && std::isfinite(nodeProps.current_pre_rh)
-                    ? std::max(0.0, rh - nodeProps.current_pre_rh) : 0.0;
-                else values[i] = nodeProps.current_mode == "COOLING"
-                    ? std::max(0.0, room.current_t - nodeProps.current_requested_pre_temp)
-                    : nodeProps.current_mode == "HEATING"
-                        ? std::max(0.0, nodeProps.current_requested_pre_temp - room.current_t)
-                        : nodeProps.current_mode == "AUTO"
-                            ? std::abs(room.current_t - nodeProps.current_requested_pre_temp) : 0.0;
+                    nodeProps.current_mode == AirconRequestedMode::Cooling &&
+                            std::isfinite(nodeProps.current_pre_rh)
+                        ? std::max(0.0, rh - nodeProps.current_pre_rh)
+                        : 0.0;
+                else
+                    values[i] = nodeProps.current_mode == AirconRequestedMode::Cooling
+                                      ? std::max(0.0, room.current_t - nodeProps.current_requested_pre_temp)
+                                      : nodeProps.current_mode == AirconRequestedMode::Heating
+                                            ? std::max(0.0, nodeProps.current_requested_pre_temp - room.current_t)
+                                            : nodeProps.current_mode == AirconRequestedMode::Auto
+                                                  ? std::abs(room.current_t - nodeProps.current_requested_pre_temp)
+                                                  : 0.0;
             } else if (dataType == "sensibleHeatCapacity" || dataType == "latentHeatCapacity" || dataType == "reheatCapacity") {
                 // 処理熱量は「実機出力」として扱うため、OFF時は 0 を返す。
                 // 出力収集は副作用なし（supplyX のグラフ適用は外側ループ側の正本）。
@@ -1415,9 +1418,9 @@ std::vector<double> AirconController::collectAirconDataValues(ThermalNetwork& th
                         const double q = nodeProps.required_heat_w;
                         if (!std::isfinite(q)) {
                             values[i] = 0.0;
-                        } else if (nodeProps.current_mode == "COOLING") {
+                        } else if (nodeProps.current_mode == AirconRequestedMode::Cooling) {
                             values[i] = std::max(0.0, -q);
-                        } else if (nodeProps.current_mode == "HEATING") {
+                        } else if (nodeProps.current_mode == AirconRequestedMode::Heating) {
                             values[i] = std::max(0.0, q);
                         } else {
                             values[i] = std::abs(q);
@@ -1537,15 +1540,15 @@ void AirconController::applyPreset(ThermalNetwork& thermalNetwork,
     // 順序を決定的にしてログ/挙動の再現性を上げる
     for (const auto& airconKey : getAirconKeys()) {
         auto& nodeProps = thermalNetwork.getNode(airconKey);
-        const std::string& mode = nodeProps.current_mode;
-        if (mode == "OFF") {
+        const AirconRequestedMode mode = nodeProps.current_mode;
+        if (mode == AirconRequestedMode::Off) {
             nodeProps.on = false;
         } else {
             const auto it = warm_.lastAppliedMode.find(airconKey);
             const bool firstOrWasOff =
-                (it == warm_.lastAppliedMode.end() || it->second == "OFF");
-            const bool modeSwitched =
-                (it != warm_.lastAppliedMode.end() && it->second != "OFF" && it->second != mode);
+                (it == warm_.lastAppliedMode.end() || it->second == AirconRequestedMode::Off);
+            const bool modeSwitched = (it != warm_.lastAppliedMode.end() &&
+                                       it->second != AirconRequestedMode::Off && it->second != mode);
             // 初回・OFF→運転・暖房↔冷房切替は ON で開始。モード継続時は前ステップの ON/OFF を維持。
             if (firstOrWasOff || modeSwitched) {
                 nodeProps.on = true;

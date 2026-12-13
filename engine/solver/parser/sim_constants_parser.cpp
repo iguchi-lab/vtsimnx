@@ -78,6 +78,51 @@ SimulationConstants parseSimulationConstants(const nlohmann::json& config,
     logLine([&](std::ostringstream& oss) {
         oss << "  圧力許容誤差: " << outConstants.ventilationTolerance;
     });
+    if (tol.contains("ventilation_relative")) {
+        if (!tol["ventilation_relative"].is_number()) {
+            throw std::runtime_error(
+                "Missing or invalid 'simulation.tolerance.ventilation_relative' (number required)");
+        }
+        const double rtol = tol["ventilation_relative"].get<double>();
+        if (!(rtol >= 0.0) || !std::isfinite(rtol)) {
+            throw std::runtime_error(
+                "Invalid 'simulation.tolerance.ventilation_relative' (non-negative finite number required)");
+        }
+        outConstants.ventilationBalanceRelativeTolerance = rtol;
+        logLine([&](std::ostringstream& oss) {
+            oss << "  換気収支相対許容: " << outConstants.ventilationBalanceRelativeTolerance;
+        });
+    }
+    if (tol.contains("pressure_flow_linear_limit")) {
+        if (!tol["pressure_flow_linear_limit"].is_number()) {
+            throw std::runtime_error(
+                "Missing or invalid 'simulation.tolerance.pressure_flow_linear_limit' (number required)");
+        }
+        const double limitPa = tol["pressure_flow_linear_limit"].get<double>();
+        if (!(limitPa > 0.0) || !std::isfinite(limitPa)) {
+            throw std::runtime_error(
+                "Invalid 'simulation.tolerance.pressure_flow_linear_limit' (positive finite number required)");
+        }
+        outConstants.pressureFlowLinearLimitPa = limitPa;
+        logLine([&](std::ostringstream& oss) {
+            oss << "  小差圧線形化しきい値[Pa]: " << outConstants.pressureFlowLinearLimitPa;
+        });
+    }
+    if (tol.contains("fan_smoothing_width")) {
+        if (!tol["fan_smoothing_width"].is_number()) {
+            throw std::runtime_error(
+                "Missing or invalid 'simulation.tolerance.fan_smoothing_width' (number required)");
+        }
+        const double widthPa = tol["fan_smoothing_width"].get<double>();
+        if (!(widthPa > 0.0) || !std::isfinite(widthPa)) {
+            throw std::runtime_error(
+                "Invalid 'simulation.tolerance.fan_smoothing_width' (positive finite number required)");
+        }
+        outConstants.fanCurveSmoothingWidthPa = widthPa;
+        logLine([&](std::ostringstream& oss) {
+            oss << "  ファン平滑化幅[Pa]: " << outConstants.fanCurveSmoothingWidthPa;
+        });
+    }
     if (!tol.contains("thermal") || !tol["thermal"].is_number()) {
         throw std::runtime_error("Missing or invalid 'simulation.tolerance.thermal' (number required)");
     }

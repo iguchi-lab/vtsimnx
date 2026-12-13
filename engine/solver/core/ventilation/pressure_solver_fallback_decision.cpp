@@ -26,6 +26,7 @@ PressureFallbackSolver::FallbackOuterAction PressureFallbackSolver::evaluateFall
         FallbackOuterState& state,
         const FallbackLogger& fallbackLog) {
     const double massBalanceMaxAbs = tols.massBalanceMaxAbs;
+    const double massBalanceRelative = tols.massBalanceRelative;
     const double interfaceFlowMaxAbs = tols.interfaceFlowMaxAbs;
     auto& vToParamIdxFull = fullNode.setup.vertexToParamIndex;
     std::vector<double>& fullNodePressures = fullNode.setup.pressures;
@@ -93,7 +94,8 @@ PressureFallbackSolver::FallbackOuterAction PressureFallbackSolver::evaluateFall
 
     // 仮ネットワーク上の診断コスト（復元前）。改善率比較には使わない。
     if (!edgeGuard.empty()) {
-        auto evalTmp = flowEval_.evaluatePressureSolution(fullNodePressureMap, massBalanceMaxAbs);
+        auto evalTmp = flowEval_.evaluatePressureSolution(
+            fullNodePressureMap, massBalanceMaxAbs, /*keepBranchFlows=*/false, massBalanceRelative);
         if (!evalTmp.flowOk) {
             fallbackLog(1, "[Network] 仮ネットワーク風量評価失敗: " + evalTmp.detail);
         } else {
@@ -157,7 +159,8 @@ PressureFallbackSolver::FallbackOuterAction PressureFallbackSolver::evaluateFall
 
     // Ceres ok に関係なく、必ず元エッジ特性へ復元してから質量収支と interface を評価する。
     edgeGuard.restore();
-    auto evalFinal = flowEval_.evaluatePressureSolution(restoredPressures, massBalanceMaxAbs);
+    auto evalFinal = flowEval_.evaluatePressureSolution(
+        restoredPressures, massBalanceMaxAbs, /*keepBranchFlows=*/false, massBalanceRelative);
     if (!evalFinal.flowOk) {
         fallbackLog(1, "[Fallback] 復元後質量収支評価スキップ: " + evalFinal.detail);
     } else {

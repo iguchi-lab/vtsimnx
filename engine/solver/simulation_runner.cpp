@@ -46,9 +46,7 @@ std::uint64_t airconStateSignature(const ThermalNetwork& thermal) {
         h = fnv1a64_update(h, static_cast<std::uint64_t>(static_cast<std::uint32_t>(v)));
         h = fnv1a64_update(h, n.on ? 1u : 0u);
         // mode 文字列の簡易ハッシュ
-        for (unsigned char c : n.current_mode) {
-            h = fnv1a64_update(h, static_cast<std::uint64_t>(c));
-        }
+        h = fnv1a64_update(h, static_cast<std::uint64_t>(static_cast<std::uint8_t>(n.current_mode)));
     }
     return h;
 }
@@ -408,8 +406,9 @@ void runSimulation(VentilationNetwork& ventNetwork,
             const auto& node = thermalNetwork.getNode(key);
             ordinaryHeating |= !constants.airconRestartBandExplicit &&
                 aircon::onoff::usesOrdinaryHeatingRestartBand(node.current_mode, node.control_mode);
-            canRetryOppositeOutlet |= node.control_mode == "temperature_priority" &&
-                (node.current_mode == "HEATING" || node.current_mode == "COOLING") &&
+            canRetryOppositeOutlet |= node.control_mode == AirconControlMode::TemperaturePriority &&
+                (node.current_mode == AirconRequestedMode::Heating ||
+                 node.current_mode == AirconRequestedMode::Cooling) &&
                 aircon::airflow::isDuctCentralModel(node);
         }
     }
@@ -455,9 +454,9 @@ void runSimulation(VentilationNetwork& ventNetwork,
             outletRetried = true;
             start.restore(ctx);
             auto& unit = thermalNetwork.getNode(error.airconKey());
-            auto scheduledMode = std::exchange(unit.current_mode, "OFF");
+            auto scheduledMode = std::exchange(unit.current_mode, AirconRequestedMode::Off);
             unit.on = false;
-            const bool heating = scheduledMode == "HEATING";
+            const bool heating = scheduledMode == AirconRequestedMode::Heating;
             writeDomainLog(logs, "空調", unit.key + (heating
                 ? " 吹出低温候補を棄却。暖房OFFで同じ時刻を再計算"
                 : " 吹出高温候補を棄却。冷房OFFで同じ時刻を再計算"));

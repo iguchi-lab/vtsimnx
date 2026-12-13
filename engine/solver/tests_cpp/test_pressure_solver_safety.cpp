@@ -230,6 +230,9 @@ void testMakeTolerancesUsesVentilationTolerance() {
     c.ventilationTolerance = 3.5e-4;
     const auto t = ventilation::makePressureSolverTolerances(c);
     expectNear(t.massBalanceMaxAbs, 3.5e-4, 0.0, "massBalanceMaxAbs from ventilationTolerance");
+    c.ventilationBalanceRelativeTolerance = 0.01;
+    expectNear(ventilation::makePressureSolverTolerances(c).massBalanceRelative, 0.01, 0.0,
+               "massBalanceRelative from ventilationBalanceRelativeTolerance");
     expectNear(t.interfaceFlowMaxAbs, 3.5e-4, 0.0, "interfaceFlowMaxAbs from ventilationTolerance");
     expectNear(t.ceresFunctionRelative, 1e-12, 0.0, "ceres function relative default");
     expectNear(t.ceresParameter, 1e-12, 0.0, "ceres parameter default");

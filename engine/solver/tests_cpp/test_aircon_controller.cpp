@@ -85,7 +85,7 @@ static VertexProperties makeNode(const std::string& key, const std::string& type
     v.key = key;
     v.type = type;
     v.current_t = t;
-    v.current_mode = "COOLING";
+    v.current_mode = AirconRequestedMode::Cooling;
     v.current_requested_pre_temp = 24.0;
     v.current_pre_temp = 24.0;
     v.on = false;
@@ -113,7 +113,7 @@ void testReportAoAfReferenceValues() {
     // Current coupled inlet is deliberately used, per the requested scope.
     for (const std::string method : {"coil_aoaf", "aoaf", "literature"}) {
         VertexProperties node{};
-        node.control_mode = "temperature_priority";
+        node.control_mode = AirconControlMode::TemperaturePriority;
         node.ac_spec = {{"latent_method", method}, {"Af", 0.133}, {"Ao", 4.84}};
         AirconValidationData data{};
         data.indoorTemp = 28.0;
@@ -136,22 +136,22 @@ void testAirconTimestepSearchInventory() {
     VertexProperties node{};
     node.aircon_step.aircon_min_process_hold = true;
     node.aircon_step.humidity_search_low = 18.0;
-    node.current_mode = "HEATING";
+    node.current_mode = AirconRequestedMode::Heating;
     node.on = true;
     node.resetAirconTimestepState();
     expectTrue(!node.aircon_step.aircon_min_process_hold, "timestep reset clears min-process hold");
     expectTrue(!std::isfinite(node.aircon_step.humidity_search_low), "timestep reset clears humidity bracket");
-    expectTrue(node.current_mode == "HEATING" && node.on, "reset does not clear schedule or ON");
+    expectTrue(node.current_mode == AirconRequestedMode::Heating && node.on, "reset does not clear schedule or ON");
 
     VertexProperties src{};
-    src.current_mode = "COOLING";
+    src.current_mode = AirconRequestedMode::Cooling;
     src.on = true;
     src.aircon_step.aircon_min_process_hold = true;
     src.aircon_step.humidity_overcool_hold = true;
     VertexProperties dst{};
-    dst.current_mode = "HEATING";
+    dst.current_mode = AirconRequestedMode::Heating;
     copyAirconTimestepNodeState(src, dst);
-    expectTrue(dst.current_mode == "COOLING" && dst.on && dst.aircon_step.aircon_min_process_hold &&
+    expectTrue(dst.current_mode == AirconRequestedMode::Cooling && dst.on && dst.aircon_step.aircon_min_process_hold &&
                dst.aircon_step.humidity_overcool_hold,
                "retry copy restores aircon timestep fields including mode");
 
@@ -194,8 +194,8 @@ void testOppositeModeOutletAircon() {
     unit.type = "aircon";
     unit.model = "DUCT_CENTRAL";
     unit.on = true;
-    unit.current_mode = "HEATING";
-    unit.control_mode = "temperature_priority";
+    unit.current_mode = AirconRequestedMode::Heating;
+    unit.control_mode = AirconControlMode::TemperaturePriority;
     unit.aircon_control_state = AirconControlState::SetpointControlled;
     unit.calc_t = true;
     unit.current_t = 20.0;
@@ -237,7 +237,7 @@ void testOppositeModeOutletAircon() {
 
     thermal.getNode("AC").current_t = 20.0;
     thermal.getNode("OUT").current_t = kCouplingTemperatureAbsMax + 1.0;
-    thermal.getNode("AC").current_mode = "COOLING";
+    thermal.getNode("AC").current_mode = AirconRequestedMode::Cooling;
     expectTrue(detect() == "AC", "cooling names the unit for a hot outlet");
 
     thermal.getNode("OUT").current_t = kCouplingTemperatureAbsMin - 12.0;
@@ -247,9 +247,9 @@ void testOppositeModeOutletAircon() {
     thermal.getNode("AC").on = false;
     expectTrue(detect().empty(), "an off unit is not retried");
     thermal.getNode("AC").on = true;
-    thermal.getNode("AC").control_mode = "humidity_priority";
+    thermal.getNode("AC").control_mode = AirconControlMode::HumidityPriority;
     expectTrue(detect().empty(), "humidity-priority units are not retried");
-    thermal.getNode("AC").control_mode = "temperature_priority";
+    thermal.getNode("AC").control_mode = AirconControlMode::TemperaturePriority;
     thermal.getNode("AC").aircon_control_state = AirconControlState::CapacityLimited;
     expectTrue(detect().empty(), "capacity-limited trials are not retried");
     thermal.getNode("AC").aircon_control_state = AirconControlState::SetpointControlled;
@@ -486,7 +486,7 @@ void testAirflowRestoresControlRegime() {
     ac.model = "DUCT_CENTRAL"; ac.on = true;
     ac.in_node = ac.set_node = ac.outside_node = "ROOM";
     ac.current_requested_pre_temp = 27.0; ac.current_pre_temp = 26.0;
-    ac.control_mode = "humidity_priority"; ac.current_pre_rh = 60.0;
+    ac.control_mode = AirconControlMode::HumidityPriority; ac.current_pre_rh = 60.0;
     ac.aircon_control_state = AirconControlState::SetpointControlled;
     ac.aircon_step.humidity_overcool_hold = false;
     ac.current_x = aircon::latent::saturationHumidityUpperBound(15.0);
@@ -538,7 +538,7 @@ void testSettledFanTrialAdvancesToDehumidification() {
     auto ac = makeNode("AC", "aircon", 26.9993);
     ac.on = true; ac.in_node = ac.outside_node = "RETURN"; ac.set_node = "ROOM";
     ac.current_x = inlet.current_x;
-    ac.control_mode = "humidity_priority"; ac.current_pre_rh = 60.0;
+    ac.control_mode = AirconControlMode::HumidityPriority; ac.current_pre_rh = 60.0;
     ac.current_requested_pre_temp = 27.0; ac.current_pre_temp = room.current_t;
     ac.aircon_control_state = AirconControlState::SetpointControlled;
     ac.aircon_step.humidity_overcool_hold = ac.aircon_step.humidity_demand = true;
@@ -645,7 +645,7 @@ int main() {
         node.on = true;
         node.in_node = "ROOM";
         node.set_node = "ROOM";
-        node.control_mode = "humidity_priority";
+        node.control_mode = AirconControlMode::HumidityPriority;
         node.current_pre_rh = 60;
         node.ac_spec = {{"Q", {{"cooling", {{"rtd", 7.2}}}}},
                         {"V_inner", {{"cooling", {{"dsgn", 0.2}}}}}};
@@ -669,7 +669,7 @@ int main() {
         expectNear(graph[edge].q_max, 0.2, 1e-12, "new humidity point starts at full fan speed");
         expectNear(graph[edge].p_max, 80, 1e-12, "startup pressure uses rated affinity");
         graph[edge] = fan;
-        thermal.getNode("AC").control_mode = "temperature_priority";
+        thermal.getNode("AC").control_mode = AirconControlMode::TemperaturePriority;
         controller.prepareAirflowForSolve(thermal, ventilation);
         expectNear(graph[edge].q_max, 0.02, 1e-12, "temperature-priority warm start is preserved");
     }
@@ -721,7 +721,7 @@ int main() {
         for (const double flow : {0.003, 0.015, 0.05, 0.2510001063, 0.8}) {
             for (const double xin : {0.004, 0.01082139648, 0.020}) {
                 VertexProperties node{};
-                node.control_mode = "temperature_priority";
+                node.control_mode = AirconControlMode::TemperaturePriority;
                 node.ac_spec = {{"latent_method", method}, {"Af", 0.133}, {"Ao", 4.84},
                                {"bf_reference_flow_rate", 0.4575541667}};
                 AirconValidationData data{};
@@ -760,7 +760,7 @@ int main() {
             archenv::SPECIFIC_HEAT_AIR * (data.indoorTemp - data.airconTemp);
         auto evaluate = [&](const nlohmann::json& spec) {
             VertexProperties node{};
-            node.control_mode = "temperature_priority";
+            node.control_mode = AirconControlMode::TemperaturePriority;
             node.ac_spec = spec;
             return aircon::latent::estimateLatentProcess(
                 data, OperationMode::Cooling, sensible, flow, node, false);
@@ -906,7 +906,7 @@ int main() {
     {
         auto& b = thermal.getNode("B");
         b.on = true;
-        b.current_mode = "COOLING";
+        b.current_mode = AirconRequestedMode::Cooling;
         b.current_t = 20.0;
         thermal.getNode("IN").current_x = 0.014;
         b.ac_spec = nlohmann::json{
@@ -992,7 +992,7 @@ int main() {
     {
         auto& b = thermal.getNode("B");
         b.on = true;
-        b.current_mode = "COOLING";
+        b.current_mode = AirconRequestedMode::Cooling;
         b.current_t = 14.0;
         b.current_x = 0.011111;
         b.ac_spec = nlohmann::json{{"latent_method", "rh95"}};
@@ -1010,7 +1010,7 @@ int main() {
         auto& b = thermal.getNode("B");
         auto& in = thermal.getNode("IN");
         b.on = false;
-        b.current_mode = "OFF";
+        b.current_mode = AirconRequestedMode::Off;
         b.in_node = "IN";
         b.current_x = 0.008;
         b.aircon_moisture_removal_kg_s = 0.001;
@@ -1022,11 +1022,11 @@ int main() {
         expectNear(b.current_x, 0.008, 0.0, "control preserves the current solved humidity");
         expectNear(b.aircon_moisture_removal_kg_s, 0.0, 0.0, "OFF clears condensation");
         b.on = true;
-        b.current_mode = "HEATING";
+        b.current_mode = AirconRequestedMode::Heating;
         controller.syncHumidityBoundariesBeforeSolve(thermal);
         expectTrue(humiditySolveNode(b), "heating is an algebraic humidity unknown");
         expectNear(b.current_x, 0.008, 0.0, "pre-solve sync does not copy stale inlet humidity");
-        b.current_mode = "COOLING";
+        b.current_mode = AirconRequestedMode::Cooling;
         b.ac_spec = nlohmann::json{{"latent_method", "coil_aoaf"}};
         expectTrue(humiditySolveNode(b), "inactive cooling is a mixing unknown");
         aircon::latent::LatentProcessResult loads{};
@@ -1108,7 +1108,7 @@ int main() {
             }
             auto& b = thermal.getNode("B");
             b.on = true;
-            b.current_mode = "COOLING";
+            b.current_mode = AirconRequestedMode::Cooling;
             b.current_x = loads.supplyXUpperBound + 5e-5;
             expectTrue(aircon::latent::applySupplyHumidityToAirconNode(thermal, "B", loads, 1e-3),
                        "coarse tolerance cannot accept supersaturation");
@@ -1126,7 +1126,7 @@ int main() {
         in.current_t = 27.0;
         in.current_x = 0.020;
         b.current_t = 20.0;
-        b.current_mode = "COOLING";
+        b.current_mode = AirconRequestedMode::Cooling;
         b.on = true;
         in.heat_source = 0.0;
         const auto stats = controller.applyLatentFeedbackToThermal(thermal, flowRates, 1.0, std::cout);
@@ -1139,7 +1139,7 @@ int main() {
         auto& b = thermal.getNode("B");
         in.current_t = 18.0;
         b.current_t = 24.0;
-        b.current_mode = "HEATING";
+        b.current_mode = AirconRequestedMode::Heating;
         setRequestedAndEffective(b, 26.0);
         b.on = true;
         b.ac_spec = makeAcSpecWithMax(3.3, 0.5);
@@ -1166,7 +1166,7 @@ int main() {
         auto& b = thermal.getNode("B");
         in.current_t = 30.0;
         b.current_t = 22.0;
-        b.current_mode = "COOLING";
+        b.current_mode = AirconRequestedMode::Cooling;
         setRequestedAndEffective(b, 24.0);
         b.on = true;
         b.ac_spec = makeAcSpecWithMax(0.5, 5.4);
@@ -1199,7 +1199,7 @@ int main() {
         auto& b = thermal.getNode("B");
         in.current_t = 18.0;
         b.current_t = 24.0;
-        b.current_mode = "HEATING";
+        b.current_mode = AirconRequestedMode::Heating;
         setRequestedAndEffective(b, 26.0);
         b.on = true;
         b.ac_spec = nlohmann::json{
@@ -1224,7 +1224,7 @@ int main() {
         auto& b = thermal.getNode("B");
         in.current_t = 18.0;
         b.current_t = 24.0;
-        b.current_mode = "HEATING";
+        b.current_mode = AirconRequestedMode::Heating;
         setRequestedAndEffective(b, 26.0);
         b.on = true;
         b.ac_spec = nlohmann::json{
@@ -1251,7 +1251,7 @@ int main() {
         auto& b = thermal.getNode("B");
         in.current_t = 18.0;
         b.current_t = 24.0;
-        b.current_mode = "HEATING";
+        b.current_mode = AirconRequestedMode::Heating;
         setRequestedAndEffective(b, 26.0);
         b.on = true;
         // ΔT=6K, V=0.1 → Q≈ρ·cp·V·ΔT ≈ 724 W。mid=0.5kW なら超過、rtd=7.2kW なら余裕。
@@ -1295,7 +1295,7 @@ int main() {
         auto& b = thermal.getNode("B");
         in.current_t = 25.0;
         b.current_t = 30.0;
-        b.current_mode = "HEATING";
+        b.current_mode = AirconRequestedMode::Heating;
         setRequestedAndEffective(b, 20.0);
         b.on = true;
         b.ac_spec = makeAcSpecWithMax(3.3, 0.5);  // 500W
@@ -1329,7 +1329,7 @@ int main() {
         VertexProperties node;
         node.key = "AC1";
         node.on = true;
-        node.current_mode = "COOLING";
+        node.current_mode = AirconRequestedMode::Cooling;
         node.current_requested_pre_temp = 24.0;
         node.current_pre_temp = 24.0;
         node.aircon_control_state = AirconControlState::CapacityLimited;
@@ -1369,7 +1369,7 @@ int main() {
         VertexProperties node;
         node.key = "AC2";
         node.on = true;
-        node.current_mode = "COOLING";
+        node.current_mode = AirconRequestedMode::Cooling;
         node.current_requested_pre_temp = 24.0;
         node.current_pre_temp = 24.0;
         node.aircon_control_state = AirconControlState::SetpointControlled;
@@ -1406,7 +1406,7 @@ int main() {
         VertexProperties node;
         node.key = "AC3";
         node.on = true;
-        node.current_mode = "COOLING";
+        node.current_mode = AirconRequestedMode::Cooling;
         node.current_requested_pre_temp = 24.0;
         node.current_pre_temp = 24.0;
         node.aircon_control_state = AirconControlState::CapacityLimited;
@@ -1501,7 +1501,7 @@ int main() {
         VertexProperties node;
         node.key = "AC_UNPHYS";
         node.on = true;
-        node.current_mode = "HEATING";
+        node.current_mode = AirconRequestedMode::Heating;
         node.current_requested_pre_temp = 20.0;
         node.current_pre_temp = 20.0;
         node.aircon_control_state = AirconControlState::SetpointControlled;
@@ -1529,7 +1529,7 @@ int main() {
         VertexProperties node;
         node.key = "AC_REAL";
         node.on = true;
-        node.current_mode = "HEATING";
+        node.current_mode = AirconRequestedMode::Heating;
         node.current_requested_pre_temp = 20.0;
         node.current_pre_temp = 20.0;
         node.aircon_control_state = AirconControlState::SetpointControlled;
@@ -1557,7 +1557,7 @@ int main() {
         VertexProperties ac;
         ac.key = "H1";
         ac.set_node = "ROOM";
-        ac.current_mode = "HEATING";
+        ac.current_mode = AirconRequestedMode::Heating;
         ac.on = true;
         ac.current_requested_pre_temp = 20.0;
         ac.current_pre_temp = 20.0;
@@ -1572,7 +1572,7 @@ int main() {
         VertexProperties ac;
         ac.key = "C1";
         ac.set_node = "ROOM";
-        ac.current_mode = "COOLING";
+        ac.current_mode = AirconRequestedMode::Cooling;
         ac.on = true;
         ac.required_heat_w = 80.0;
         std::ostringstream logs;
@@ -1584,7 +1584,7 @@ int main() {
         VertexProperties ac;
         ac.key = "H2";
         ac.set_node = "ROOM";
-        ac.current_mode = "HEATING";
+        ac.current_mode = AirconRequestedMode::Heating;
         ac.on = false;
         std::ostringstream logs;
         auto r = controller.controlAircon(ac, /*currentTemp=*/18.0, /*targetTemp=*/20.0, 0.5, logs,
@@ -1596,7 +1596,7 @@ int main() {
         VertexProperties ac;
         ac.key = "C_CHATTER";
         ac.set_node = "ROOM";
-        ac.current_mode = "COOLING";
+        ac.current_mode = AirconRequestedMode::Cooling;
         ac.on = false;
         std::ostringstream logs;
         auto r = controller.controlAircon(ac, /*currentTemp=*/27.003, /*targetTemp=*/27.0,
@@ -1608,7 +1608,7 @@ int main() {
         VertexProperties ac;
         ac.key = "H_CHATTER";
         ac.set_node = "ROOM";
-        ac.current_mode = "HEATING";
+        ac.current_mode = AirconRequestedMode::Heating;
         ac.on = false;
         std::ostringstream logs;
         auto r = controller.controlAircon(ac, /*currentTemp=*/19.29, /*targetTemp=*/20.0,
@@ -1624,7 +1624,7 @@ int main() {
         VertexProperties ac;
         ac.key = "H_NEED";
         ac.set_node = "ROOM";
-        ac.current_mode = "HEATING";
+        ac.current_mode = AirconRequestedMode::Heating;
         ac.on = false;
         std::ostringstream logs;
         auto r = controller.controlAircon(ac, /*currentTemp=*/18.5, /*targetTemp=*/20.0,
@@ -1635,7 +1635,7 @@ int main() {
         VertexProperties ac;
         ac.key = "C_NEED";
         ac.set_node = "ROOM";
-        ac.current_mode = "COOLING";
+        ac.current_mode = AirconRequestedMode::Cooling;
         ac.on = false;
         std::ostringstream logs;
         auto r = controller.controlAircon(ac, /*currentTemp=*/28.5, /*targetTemp=*/27.0,
@@ -1671,7 +1671,7 @@ int main() {
         VertexProperties ac;
         ac.key = "H0";
         ac.set_node = "ROOM";
-        ac.current_mode = "HEATING";
+        ac.current_mode = AirconRequestedMode::Heating;
         ac.on = true;
         ac.required_heat_w = 0.0;
         std::ostringstream logs;
@@ -1685,7 +1685,7 @@ int main() {
         VertexProperties ac;
         ac.key = "HMIN";
         ac.set_node = "ROOM";
-        ac.current_mode = "HEATING";
+        ac.current_mode = AirconRequestedMode::Heating;
         ac.on = true;
         ac.required_heat_w = 160.0;
         std::ostringstream logs;
@@ -1710,7 +1710,7 @@ int main() {
             auto room = makeNode("ROOM", "normal", 20.0);
             auto ac = makeNode(key, "aircon", 22.0);
             ac.model = model;
-            ac.current_mode = "HEATING";
+            ac.current_mode = AirconRequestedMode::Heating;
             ac.on = true;
             ac.set_node = "ROOM";
             ac.in_node = "ROOM";
@@ -1769,7 +1769,7 @@ int main() {
             auto room = makeNode("ROOM", "normal", 20.0);
             auto ac = makeNode("RAC_NEG", "aircon", 22.0);
             ac.model = "RAC";
-            ac.current_mode = "HEATING";
+            ac.current_mode = AirconRequestedMode::Heating;
             ac.on = true;
             ac.set_node = "ROOM";
             ac.in_node = "ROOM";
@@ -1800,7 +1800,7 @@ int main() {
             auto room = makeNode("ROOM", "normal", 26.0);
             auto ac = makeNode("RAC_POS_COOL", "aircon", 22.0);
             ac.model = "RAC";
-            ac.current_mode = "COOLING";
+            ac.current_mode = AirconRequestedMode::Cooling;
             ac.on = true;
             ac.set_node = "ROOM";
             ac.in_node = "ROOM";
@@ -1843,7 +1843,7 @@ int main() {
         VertexProperties ac;
         ac.key = "HMIN_OFF";
         ac.set_node = "ROOM";
-        ac.current_mode = "HEATING";
+        ac.current_mode = AirconRequestedMode::Heating;
         ac.on = false;
         std::ostringstream logs;
         auto r = controller.controlAircon(ac, 19.2, 20.0, 0.5, logs, false, 160.0, 1.0, 1.0);
@@ -1875,7 +1875,7 @@ int main() {
         using aircon::onoff::planMinProcess;
         using aircon::onoff::planMinProcessForCoolingDemand;
         using aircon::onoff::shouldOverwriteRequiredHeat;
-        const auto holdPlan = planMinProcess(ordinary, "HEATING", 160.0, 0.7, false);
+        const auto holdPlan = planMinProcess(ordinary, AirconRequestedMode::Heating, 160.0, 0.7, false);
         expectTrue(holdPlan.hold, "planMinProcess holds small heating load");
         expectNear(holdPlan.heatW, 700.0, 0.0, "planMinProcess converts kW to W");
         expectTrue(shouldOverwriteRequiredHeat(ordinary, holdPlan, false, false, true),
@@ -1887,17 +1887,17 @@ int main() {
         const auto coolPlan = planMinProcessForCoolingDemand(160.0, 0.7, false);
         expectTrue(coolPlan.hold && std::string(coolPlan.modeKey) == "cooling",
                    "cooling demand plan uses cooling mode key");
-        const auto idealSkip = planMinProcess(ideal, "HEATING", 160.0, 0.7, false);
+        const auto idealSkip = planMinProcess(ideal, AirconRequestedMode::Heating, 160.0, 0.7, false);
         expectTrue(!idealSkip.hold && idealSkip.heatW == 0.0,
                    "ideal planMinProcess leaves hold off");
 
         // 冷房・停止中: 設定+0.5 K は既定床では再起動しないが、床0では起動する。
-        const auto stayOff = decide("COOLING", false, 27.5, 27.0, 0.001, false, 0.0, 1.0, 1.0);
+        const auto stayOff = decide(AirconRequestedMode::Cooling, false, 27.5, 27.0, 0.001, false, 0.0, 1.0, 1.0);
         expectTrue(!stayOff.shouldBeOn, "0.5 K overshoot stays OFF with 1 K floor");
-        const auto turnOn = decide("COOLING", false, 27.5, 27.0, 0.001, false, 0.0, 1.0, 0.0);
+        const auto turnOn = decide(AirconRequestedMode::Cooling, false, 27.5, 27.0, 0.001, false, 0.0, 1.0, 0.0);
         expectTrue(turnOn.shouldBeOn, "0.5 K overshoot turns ON with floor 0");
 
-        const auto nanKeep = decide("AUTO", false, std::numeric_limits<double>::quiet_NaN(), 24.0,
+        const auto nanKeep = decide(AirconRequestedMode::Auto, false, std::numeric_limits<double>::quiet_NaN(), 24.0,
                                     0.001, false, 0.0, 1.0, 0.0);
         expectTrue(!nanKeep.shouldBeOn, "NaN temperature must not force AUTO ON");
 
@@ -1921,7 +1921,7 @@ int main() {
         auto room = makeNode("ROOM", "normal", 20.0);
         auto ac = makeNode("AC_HOLD", "aircon", 20.0);
         ac.model = "IDEAL";
-        ac.current_mode = "HEATING";
+        ac.current_mode = AirconRequestedMode::Heating;
         ac.on = true;
         ac.set_node = "ROOM";
         ac.in_node = "ROOM";
@@ -2003,7 +2003,7 @@ int main() {
                    "buildRequiredHeatTrust skips flow check when nullopt");
     }
     {
-        auto runHoldMin = [&](const std::string& mode, double freeTemp, double qReq,
+        auto runHoldMin = [&](AirconRequestedMode mode, double freeTemp, double qReq,
                               bool expectHold, const std::string& msg) {
             ThermalNetwork net;
             auto room = makeNode("ROOM", "normal", freeTemp);
@@ -2038,7 +2038,8 @@ int main() {
             std::ostringstream logs2;
             (void)local.controlAllAircons(net, 0.5, logs2, nullptr, 1e-9, nullptr, &flows);
 
-            const double signedMin = (mode == "COOLING") ? -2706.9 : 2706.9;
+            const double signedMin =
+                (mode == AirconRequestedMode::Cooling) ? -2706.9 : 2706.9;
             if (expectHold) {
                 expectTrue(held.on, msg + " stays ON");
                 expectNear(held.required_heat_w, signedMin, 1e-6, msg + " processes signed min_process");
@@ -2049,15 +2050,15 @@ int main() {
                 expectTrue(!std::isfinite(held.required_heat_w), msg + " clears required heat");
             }
         };
-        runHoldMin("HEATING", 18.9, 160.0, true,
+        runHoldMin(AirconRequestedMode::Heating, 18.9, 160.0, true,
                    "heating below min_process processes minimum");
-        runHoldMin("HEATING", 19.5, 0.0, false,
+        runHoldMin(AirconRequestedMode::Heating, 19.5, 0.0, false,
                    "heating with near-zero load turns OFF");
-        runHoldMin("HEATING", 20.0, -65.9, false,
+        runHoldMin(AirconRequestedMode::Heating, 20.0, -65.9, false,
                    "heating with negative Qreq turns OFF (not abs hold)");
-        runHoldMin("COOLING", 21.2, -160.0, true,
+        runHoldMin(AirconRequestedMode::Cooling, 21.2, -160.0, true,
                    "cooling below min_process processes minimum");
-        runHoldMin("COOLING", 20.0, 65.9, false,
+        runHoldMin(AirconRequestedMode::Cooling, 20.0, 65.9, false,
                    "cooling with positive Qreq turns OFF (not abs hold)");
     }
 
@@ -2067,7 +2068,7 @@ int main() {
         auto& room = thermal.getNode("ROOM2");
         auto& ac = thermal.getNode("B");
         ac.set_node = "ROOM2";
-        ac.current_mode = "HEATING";
+        ac.current_mode = AirconRequestedMode::Heating;
         ac.on = false;
         setRequestedAndEffective(ac, 26.0);
         room.current_t = 18.0;
@@ -2092,7 +2093,7 @@ int main() {
         auto& room = thermal.getNode("ROOM");
         auto& ac = thermal.getNode("B");
         ac.set_node = "ROOM";
-        ac.current_mode = "HEATING";
+        ac.current_mode = AirconRequestedMode::Heating;
         ac.on = true;
         ac.current_requested_pre_temp = 26.0;
         ac.current_pre_temp = 22.0;  // 能力制限後の実効値を模擬
@@ -2112,7 +2113,7 @@ int main() {
         auto& room = thermal.getNode("ROOM_CAP");
         auto& ac = thermal.getNode("B");
         ac.set_node = "ROOM_CAP";
-        ac.current_mode = "HEATING";
+        ac.current_mode = AirconRequestedMode::Heating;
         ac.on = true;
         ac.current_requested_pre_temp = 23.0;
         ac.current_pre_temp = 18.0;
@@ -2133,7 +2134,7 @@ int main() {
         in.current_t = 20.0;
         b.current_t = 30.0;
         out.current_t = 7.0;
-        b.current_mode = "HEATING";
+        b.current_mode = AirconRequestedMode::Heating;
         b.on = true;
         b.model = "DUCT_CENTRAL";
         b.in_node = "IN";
@@ -2195,7 +2196,7 @@ int main() {
         auto& b = thermal.getNode("B");
         in.current_t = 20.0;
         b.current_t = 30.0;
-        b.current_mode = "HEATING";
+        b.current_mode = AirconRequestedMode::Heating;
         b.on = true;
         b.model = "DUCT_CENTRAL";
         b.in_node = "IN";
@@ -2280,7 +2281,7 @@ int main() {
         auto& b = thermal.getNode("B");
         in.current_t = 20.0;
         b.current_t = 30.0;
-        b.current_mode = "HEATING";
+        b.current_mode = AirconRequestedMode::Heating;
         b.on = true;
         b.model = "DUCT_CENTRAL";
         b.in_node = "IN";
@@ -2365,7 +2366,7 @@ int main() {
         auto& node = trial[ac];
         node.on = true;
         node.model = "DUCT_CENTRAL";
-        node.current_mode = "HEATING";
+        node.current_mode = AirconRequestedMode::Heating;
         node.set_node = "ROOM";
         node.in_node = "ROOM";
         node.current_requested_pre_temp = 20.0;
@@ -2419,9 +2420,9 @@ int main() {
         node.on = false;
         expectTrue(!update(), "OFF unit does not increase fan");
         node.on = true;
-        node.current_mode = "COOLING";
+        node.current_mode = AirconRequestedMode::Cooling;
         expectTrue(!update(), "cooling with a heating load is left to ON/OFF control");
-        node.current_mode = "HEATING";
+        node.current_mode = AirconRequestedMode::Heating;
         node.required_heat_w = -3600.0;
         expectTrue(!update(), "opposite load sign is left to ON/OFF control");
         node.required_heat_w = std::numeric_limits<double>::quiet_NaN();
@@ -2489,7 +2490,7 @@ int main() {
         expectTrue(update(), "fixed-flow equipment also retries a growing load");
         expectNear(vg[edge].current_vol, 0.1, 1e-12, "fixed-flow path follows the same target");
         expectTrue(!update(), "unchanged fixed flow needs no retry");
-        node.current_mode = "COOLING";
+        node.current_mode = AirconRequestedMode::Cooling;
         node.required_heat_w = -3600.0;
         node.ac_spec["Q"]["cooling"] = node.ac_spec["Q"]["heating"];
         node.ac_spec["V_inner"]["cooling"] = node.ac_spec["V_inner"]["heating"];
@@ -2505,7 +2506,7 @@ int main() {
         auto& b = thermal.getNode("B");
         in.current_t = 20.0;
         b.current_t = 30.0;
-        b.current_mode = "HEATING";
+        b.current_mode = AirconRequestedMode::Heating;
         b.on = true;
         b.model = "DUCT_CENTRAL";
         b.in_node = "IN";
@@ -2568,7 +2569,7 @@ int main() {
         // 風量を下げたあとに計測熱が小さく見える状況を模擬（ΔT はそのまま）
         b.current_t = 25.0;
         out.current_t = 7.0;
-        b.current_mode = "HEATING";
+        b.current_mode = AirconRequestedMode::Heating;
         b.on = true;
         b.model = "DUCT_CENTRAL";
         b.in_node = "IN";
@@ -2645,7 +2646,7 @@ int main() {
         b.current_t = 18.0;  // 小さいΔT → 計測熱は小さい
         out.current_t = 5.0;
         room.current_t = 16.0;
-        b.current_mode = "HEATING";
+        b.current_mode = AirconRequestedMode::Heating;
         b.on = true;
         b.model = "DUCT_CENTRAL";
         b.in_node = "IN";
@@ -2703,7 +2704,7 @@ int main() {
         b.current_t = 21.0;  // 小さいΔT → 計測熱は小さい
         out.current_t = 5.0;
         room.current_t = 20.0;  // fixed-row で設定どおり
-        b.current_mode = "HEATING";
+        b.current_mode = AirconRequestedMode::Heating;
         b.on = true;
         b.model = "DUCT_CENTRAL";
         b.in_node = "IN";
@@ -2763,7 +2764,7 @@ int main() {
         auto& b = thermal.getNode("B");
         in.current_t = 20.0;
         b.current_t = 21.0;
-        b.current_mode = "HEATING";
+        b.current_mode = AirconRequestedMode::Heating;
         b.on = true;
         b.model = "DUCT_CENTRAL";
         b.in_node = "IN";
@@ -2818,7 +2819,7 @@ int main() {
         in.current_t = 22.0;
         b.current_t = 24.0;
         room.current_t = 22.0;
-        b.current_mode = "COOLING";
+        b.current_mode = AirconRequestedMode::Cooling;
         b.on = true;
         b.model = "DUCT_CENTRAL";
         b.in_node = "IN";
@@ -2902,7 +2903,7 @@ int main() {
         expectNear(supply, expectedClamp, 2e-4, "clamped flow matches on supply");
 
         // カタログ Q.min だけでは風量床をかけない。明示 min_process が無ければ既定 10% of Q.rtd。
-        b.current_mode = "HEATING";
+        b.current_mode = AirconRequestedMode::Heating;
         b.vol_zero = 0.0;
         b.ac_spec = nlohmann::json{
             {"Q", {{"heating", {{"min", 2.7}, {"rtd", 7.2}}}, {"cooling", {{"min", 2.7}, {"rtd", 7.2}}}}},
@@ -3063,7 +3064,7 @@ int main() {
         in.current_t = 20.0;
         b.current_t = 20.0;
         out.current_t = 7.0;
-        b.current_mode = "HEATING";
+        b.current_mode = AirconRequestedMode::Heating;
         b.on = true;
         b.model = "DUCT_CENTRAL";
         b.in_node = "IN";
@@ -3106,7 +3107,7 @@ int main() {
         auto& in = thermal.getNode("IN");
         auto& b = thermal.getNode("B");
         b.on = true;
-        b.current_mode = "AUTO";
+        b.current_mode = AirconRequestedMode::Auto;
         b.in_node = "IN";
 
         // indoor > airconTemp -> cooling
@@ -3140,8 +3141,8 @@ int main() {
         in.heat_source = 0.0;
         a.current_t = 20.0;
         b.current_t = 20.0;
-        a.current_mode = "COOLING";
-        b.current_mode = "COOLING";
+        a.current_mode = AirconRequestedMode::Cooling;
+        b.current_mode = AirconRequestedMode::Cooling;
         a.in_node = "IN";
         b.in_node = "IN";
         a.set_node = "IN";
@@ -3160,7 +3161,7 @@ int main() {
     {
         auto& b = thermal.getNode("B");
         b.on = true;
-        b.current_mode = "COOLING";
+        b.current_mode = AirconRequestedMode::Cooling;
         b.in_node = "IN";
         b.set_node = "NO_SUCH_SET";
         bool threw = false;
@@ -3177,7 +3178,7 @@ int main() {
     {
         auto& b = thermal.getNode("B");
         b.on = true;
-        b.current_mode = "COOLING";
+        b.current_mode = AirconRequestedMode::Cooling;
         b.in_node = "NO_SUCH_NODE";
 
         calls = 0;
@@ -3215,7 +3216,7 @@ int main() {
         auto ac = makeNode("AC_P", "aircon", 20.0);
         ac.set_node = "R";
         ac.model = "IDEAL";
-        ac.current_mode = "HEATING";
+        ac.current_mode = AirconRequestedMode::Heating;
         tP.addNode(ac);
         AirconController cP;
         std::ostringstream logs;
@@ -3225,7 +3226,7 @@ int main() {
         tP.getNode("AC_P").on = false;
         cP.applyPreset(tP, logs);
         expectTrue(!tP.getNode("AC_P").on, "continued HEATING keeps previous OFF");
-        tP.getNode("AC_P").current_mode = "COOLING";
+        tP.getNode("AC_P").current_mode = AirconRequestedMode::Cooling;
         cP.applyPreset(tP, logs);
         expectTrue(tP.getNode("AC_P").on, "mode switch HEATING→COOLING restarts ON");
     }
@@ -3280,7 +3281,7 @@ int main() {
             ac.current_pre_temp = 20.0;
             ac.current_requested_pre_temp = 20.0;
             ac.current_t = 20.0;
-            ac.current_mode = "HEATING";
+            ac.current_mode = AirconRequestedMode::Heating;
             if (acBeforeRoom) {
                 net.addNode(ac);
                 net.addNode(room);
@@ -3349,7 +3350,7 @@ int main() {
             net.getNode("OUTC").current_t = 35.0;
             net.getNode("ACC").current_pre_temp = 24.0;
             net.getNode("ACC").current_requested_pre_temp = 24.0;
-            net.getNode("ACC").current_mode = "COOLING";
+            net.getNode("ACC").current_mode = AirconRequestedMode::Cooling;
             net.getNode("ROOMC").current_t = 24.0;
             std::ostringstream logs;
             ThermalSolverLinearDirect::resetDirectTSolverContext();
@@ -3396,7 +3397,7 @@ int main() {
             ac.current_pre_temp = 20.0;
             ac.current_requested_pre_temp = 20.0;
             ac.current_t = 20.0;
-            ac.current_mode = "HEATING";
+            ac.current_mode = AirconRequestedMode::Heating;
             net.addNode(ldk);
             net.addNode(zone);
             net.addNode(ac);

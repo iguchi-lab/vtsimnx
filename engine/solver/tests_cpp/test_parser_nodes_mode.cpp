@@ -22,7 +22,7 @@ int main() {
         std::ostringstream logs;
         auto nodes = parseNodes(cfg, logs, 0);
         expect(nodes.size() == 1, "nodes size should be 1");
-        expect(nodes[0].current_mode == "HEATING", "mode 1 should map to HEATING");
+        expect(nodes[0].current_mode == AirconRequestedMode::Heating, "mode 1 should map to HEATING");
     }
     {
         // numeric array
@@ -34,7 +34,7 @@ int main() {
         std::ostringstream logs;
         auto nodes = parseNodes(cfg, logs, 2);
         expect(nodes.size() == 1, "nodes size should be 1");
-        expect(nodes[0].current_mode == "COOLING", "mode[2] should map to COOLING");
+        expect(nodes[0].current_mode == AirconRequestedMode::Cooling, "mode[2] should map to COOLING");
     }
     {
         // mixed array
@@ -45,7 +45,7 @@ int main() {
         });
         std::ostringstream logs;
         auto nodes = parseNodes(cfg, logs, 1);
-        expect(nodes[0].current_mode == "AUTO", "mixed mode should parse");
+        expect(nodes[0].current_mode == AirconRequestedMode::Auto, "mixed mode should parse");
     }
     {
         // invalid code
@@ -96,6 +96,57 @@ int main() {
             threw = std::string(e.what()).find("pre_temp") != std::string::npos;
         }
         expect(threw, "aircon without pre_temp should throw");
+    }
+    {
+        json cfg;
+        cfg["verbosity"] = 0;
+        cfg["nodes"] = json::array({
+            {{"key", "LD"}, {"type", "aircon"}, {"mode", "HEATNG"}, {"pre_temp", 20.0}},
+        });
+        std::ostringstream logs;
+        bool threw = false;
+        try {
+            (void)parseNodes(cfg, logs, 0);
+        } catch (...) {
+            threw = true;
+        }
+        expect(threw, "invalid mode string should throw");
+    }
+    {
+        json cfg;
+        cfg["verbosity"] = 0;
+        cfg["nodes"] = json::array({
+            {{"key", "LD"}, {"type", "aircon"}, {"mode", 1}, {"pre_temp", 20.0},
+             {"control_mode", "bogus_mode"}},
+        });
+        std::ostringstream logs;
+        bool threw = false;
+        try {
+            (void)parseNodes(cfg, logs, 0);
+        } catch (...) {
+            threw = true;
+        }
+        expect(threw, "invalid control_mode should throw");
+    }
+    {
+        json cfg;
+        cfg["verbosity"] = 0;
+        cfg["simulation"] = {{"calc_flag", {{"p", true}, {"t", true}, {"x", true}, {"c", false}}}};
+        cfg["nodes"] = json::array({
+            {{"key", "LD"},
+             {"type", "aircon"},
+             {"mode", "HEATING"},
+             {"pre_temp", 20.0},
+             {"pre_rh", 50.0},
+             {"control_mode", "humidity_priority"}},
+        });
+        std::ostringstream logs;
+        auto nodes = parseNodes(cfg, logs, 0);
+        expect(nodes[0].control_mode == AirconControlMode::HumidityPriority, "control_mode round-trip");
+        expect(std::string(toWireString(nodes[0].control_mode)) == "humidity_priority",
+               "control_mode wire string");
+        expect(nodes[0].current_mode == AirconRequestedMode::Heating, "mode wire string");
+        expect(std::string(toWireString(nodes[0].current_mode)) == "HEATING", "requested mode wire");
     }
 
     std::cout << "OK\n";

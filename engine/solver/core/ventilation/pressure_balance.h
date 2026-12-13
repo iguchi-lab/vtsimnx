@@ -21,11 +21,28 @@ struct BalanceMetrics {
     double l2 = 0.0;
     double rmse = 0.0;
     std::size_t nodeCount = 0;
+    // rtol>0 かつ流量あり: max_i(|balance_i| - rtol·Σ_j|Q_ij|)
+    double massBalanceMaxAdjustedResidual = 0.0;
+    bool relativeToleranceEvaluated = false;
     // calc_p ノードがすべて balance に存在する（欠落なし）
     bool complete = true;
     // 集計に使った収支値がすべて有限
     bool finite = true;
 };
+
+inline double incidentAbsoluteFlowSum(const std::string& nodeKey, const FlowRateMap& flows) {
+    double sum = 0.0;
+    for (const auto& kv : flows) {
+        const double q = kv.second;
+        if (!std::isfinite(q)) {
+            continue;
+        }
+        if (kv.first.first == nodeKey || kv.first.second == nodeKey) {
+            sum += std::abs(q);
+        }
+    }
+    return sum;
+}
 
 inline BalanceMetrics computeBalanceMetrics(const FlowBalanceMap& balance) {
     BalanceMetrics m;
@@ -53,9 +70,13 @@ inline BalanceMetrics computeBalanceMetrics(const FlowBalanceMap& balance) {
 // calc_p ノードの balance 欠落は complete=false（スキップして合格にしない）。
 inline BalanceMetrics computePressureUnknownBalanceMetrics(
         const FlowBalanceMap& balance,
-        const Graph& graph) {
+        const Graph& graph,
+        const FlowRateMap* flows = nullptr,
+        double massBalanceRelativeTolerance = 0.0) {
     BalanceMetrics m;
     double sumsq = 0.0;
+    const bool useRelative =
+        (massBalanceRelativeTolerance > 0.0) && (flows != nullptr);
     for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
         if (!graph[v].calc_p) {
             continue;
@@ -72,6 +93,13 @@ inline BalanceMetrics computePressureUnknownBalanceMetrics(
         }
         const double a = std::abs(it->second);
         m.maxAbs = std::max(m.maxAbs, a);
+        if (useRelative) {
+            const double incident = incidentAbsoluteFlowSum(graph[v].key, *flows);
+            const double adjusted = a - massBalanceRelativeTolerance * incident;
+            m.massBalanceMaxAdjustedResidual =
+                std::max(m.massBalanceMaxAdjustedResidual, adjusted);
+            m.relativeToleranceEvaluated = true;
+        }
         m.l1 += a;
         sumsq += it->second * it->second;
         ++m.nodeCount;
@@ -83,15 +111,22 @@ inline BalanceMetrics computePressureUnknownBalanceMetrics(
     return m;
 }
 
-inline bool acceptMassBalance(const BalanceMetrics& metrics, double massBalanceMaxAbs) {
+inline bool acceptMassBalance(const BalanceMetrics& metrics,
+                            double massBalanceMaxAbs,
+                            double massBalanceRelativeTolerance = 0.0) {
     if (!(massBalanceMaxAbs > 0.0)) {
         return false;
     }
-    return metrics.nodeCount > 0
-        && metrics.complete
-        && metrics.finite
-        && std::isfinite(metrics.maxAbs)
-        && metrics.maxAbs <= massBalanceMaxAbs;
+    if (!(metrics.nodeCount > 0 && metrics.complete && metrics.finite && std::isfinite(metrics.maxAbs))) {
+        return false;
+    }
+    if (massBalanceRelativeTolerance <= 0.0) {
+        return metrics.maxAbs <= massBalanceMaxAbs;
+    }
+    if (!metrics.relativeToleranceEvaluated) {
+        return metrics.maxAbs <= massBalanceMaxAbs;
+    }
+    return metrics.massBalanceMaxAdjustedResidual <= massBalanceMaxAbs;
 }
 
 // 集約ソルバと界面流量固定が成功したときだけ全節点再解へ進む。
@@ -154,6 +189,7 @@ struct PressureSolutionEvaluation {
 // Ceres 停止条件と物理合否を分離する内部設定。
 struct PressureSolverTolerances {
     double massBalanceMaxAbs = 1e-6;      // [m³/s] max |calc_p node volume-flow balance|
+    double massBalanceRelative = 0.0;     // rtol in |balance| <= atol + rtol·Σ|Q|
     double interfaceFlowMaxAbs = 1e-6;    // [m³/s] max |Q_original - Q_fixed|
     double ceresFunctionRelative = 1e-12; // Ceres function_tolerance（相対）
     double ceresParameter = 1e-12;        // Ceres parameter_tolerance
@@ -163,6 +199,7 @@ struct PressureSolverTolerances {
 inline PressureSolverTolerances makePressureSolverTolerances(const SimulationConstants& constants) {
     PressureSolverTolerances t;
     t.massBalanceMaxAbs = constants.ventilationTolerance;
+    t.massBalanceRelative = effectiveVentilationBalanceRelativeTolerance(constants);
     t.interfaceFlowMaxAbs = constants.ventilationTolerance;
     return t;
 }

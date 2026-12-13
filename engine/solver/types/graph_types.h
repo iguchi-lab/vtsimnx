@@ -11,6 +11,7 @@
 
 #include "types/aircon_types.h"
 #include "types/aircon_control_state.h"
+#include "types/aircon_mode_enums.h"
 
 // 時間段階先頭で落とす空調探索。メンバを足しても reset は代入のまま。
 // current_mode / on / current_pre_temp など運転状態は含めない。
@@ -50,8 +51,8 @@ struct VertexProperties {
     std::string set_node;
     std::string outside_node;
     std::string model;
-    std::vector<std::string> mode;
-    std::string current_mode;
+    std::vector<AirconRequestedMode> mode;
+    AirconRequestedMode current_mode = AirconRequestedMode::Off;
     nlohmann::json ac_spec;
     bool calc_p = false;
     bool calc_t = false;
@@ -83,7 +84,7 @@ struct VertexProperties {
     std::vector<double> pre_rh;
     double current_pre_rh = std::numeric_limits<double>::quiet_NaN();
     // Control objective is independent of the legacy latent_method.
-    std::string control_mode = "temperature_priority";
+    AirconControlMode control_mode = AirconControlMode::TemperaturePriority;
     double max_overcooling = 2.0;       // [K] below the requested room temperature
     double min_coil_temperature = 5.0; // [degC], cooling-coil lower limit, including BF/AoAf temperature priority
     double reheat_cop = 1.0;           // ideal electric reheat by default

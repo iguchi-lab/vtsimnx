@@ -560,7 +560,7 @@ int main() {
 
             // Active cooling owns a fixed boundary; OFF/heating are unknowns.
             tG[vAc].on = true;
-            tG[vAc].current_mode = "COOLING";
+            tG[vAc].current_mode = AirconRequestedMode::Cooling;
             tG[vAc].aircon_moisture_removal_kg_s = 0.001;
             tG[vRoom].current_x = 0.011;
             tG[vAc].current_x = 0.006;
@@ -574,7 +574,7 @@ int main() {
                        "aircon supplyX boundary must NOT be restored");
             expectNear(ventNet.getGraph()[ventNet.getKeyToVertex().at("AC")].current_x, 0.006, 0.0,
                        "vent-side aircon supplyX must NOT be restored");
-            tG[vAc].current_mode = "HEATING";
+            tG[vAc].current_mode = AirconRequestedMode::Heating;
             simulation::detail::restoreUnknownHumidityStateToGraph(tG, ventNet, xPrev);
             expectNear(tG[vAc].current_x, 0.010, 0.0,
                        "heating mixing unknown is restored with the room");
@@ -588,7 +588,7 @@ int main() {
             auto ac = makeNode("AC", false, 0.0, 0.0);
             ac.type = "aircon";
             ac.on = false;
-            ac.current_mode = "OFF";
+            ac.current_mode = AirconRequestedMode::Off;
             ac.in_node = "ROOM";
             std::vector<VertexProperties> nodes = {room, out, ac};
             std::vector<EdgeProperties> vent = {
@@ -627,7 +627,7 @@ int main() {
             auto ac = makeNode("AC", false, 0.0, 0.004);
             ac.type = "aircon";
             ac.on = true;
-            ac.current_mode = "COOLING";
+            ac.current_mode = AirconRequestedMode::Cooling;
             ac.aircon_moisture_removal_kg_s = 0.001; // Explicit active dehumidification boundary.
             ac.in_node = "ROOM";
             std::vector<VertexProperties> nodes = {room, ac};
@@ -665,7 +665,7 @@ int main() {
             auto ac = makeNode("AC", false, 0.0, 0.00005); // 残留した極小 supplyX
             ac.type = "aircon";
             ac.on = true;
-            ac.current_mode = "HEATING";
+            ac.current_mode = AirconRequestedMode::Heating;
             ac.in_node = "ROOM";
             std::vector<VertexProperties> nodes = {room, out, ac};
             std::vector<EdgeProperties> vent = {
@@ -708,7 +708,7 @@ int main() {
             auto ac = makeNode("AC", false, 0.0, 0.0);
             ac.type = "aircon";
             ac.on = true;
-            ac.current_mode = "HEATING";
+            ac.current_mode = AirconRequestedMode::Heating;
             ac.in_node = "HALL";
             std::vector<VertexProperties> nodes = {hall, room, outlet, ac};
             std::vector<EdgeProperties> vent = {
@@ -748,7 +748,7 @@ int main() {
             auto ac = makeNode("AC", false, 0.0, 0.004);
             ac.type = "aircon";
             ac.on = true;
-            ac.current_mode = "COOLING";
+            ac.current_mode = AirconRequestedMode::Cooling;
             ac.aircon_moisture_removal_kg_s = 0.001; // Explicit active dehumidification boundary.
             ac.in_node = "ROOM";
             std::vector<VertexProperties> nodes = {room, ac};

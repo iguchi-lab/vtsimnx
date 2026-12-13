@@ -18,8 +18,9 @@ class VentilationNetwork;
 // Share this role across assembly, relaxation, rollback and physical checks.
 inline bool airconHumidityPassthrough(const VertexProperties& node) {
     return node.type == "aircon" &&
-           (!node.on || node.current_mode == "OFF" || node.current_mode == "HEATING" ||
-            (node.current_mode == "AUTO" && std::isfinite(node.required_heat_w) &&
+           (!node.on || node.current_mode == AirconRequestedMode::Off ||
+            node.current_mode == AirconRequestedMode::Heating ||
+            (node.current_mode == AirconRequestedMode::Auto && std::isfinite(node.required_heat_w) &&
              node.required_heat_w >= 0.0) ||
             !(node.aircon_moisture_removal_kg_s > 0.0));
 }

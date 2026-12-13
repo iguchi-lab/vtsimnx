@@ -4,6 +4,7 @@
 #include "aircon/aircon_onoff.h"
 #include "aircon/aircon_operating_point.h"
 #include "simulation_runtime_state.h"
+#include "types/aircon_mode_enums.h"
 
 #include <cstdint>
 #include <limits>
@@ -50,7 +51,7 @@ struct AirconTimestepSearches {
 
 // 時間段階をまたいで残し、やり直しでは開始時点へ戻す。
 struct AirconAttemptWarmState {
-    std::unordered_map<std::string, std::string> lastAppliedMode;
+    std::unordered_map<std::string, AirconRequestedMode> lastAppliedMode;
     std::unordered_map<std::string, double> humidityAirflowWarmRatio;
     std::uint64_t prevAirconStateSig = 0;
     bool havePrevAirconStateSig = false;

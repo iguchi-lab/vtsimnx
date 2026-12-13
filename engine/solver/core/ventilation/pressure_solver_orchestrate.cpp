@@ -1,4 +1,5 @@
 #include "core/ventilation/pressure_solver_impl.h"
+#include "core/ventilation/flow_curve_runtime.h"
 #include "core/ventilation/pressure_ceres_trials.h"
 #include "core/ventilation/pressure_fallback_solver.h"
 #include "core/ventilation/pressure_flow_eval.h"
@@ -14,6 +15,7 @@
 
 PressureSolver::Impl::SolverResult PressureSolver::Impl::solvePressures(
     const SimulationConstants& constants, bool refineForCoupling) {
+    ventilation::flow_curve::applySimulationTuning(constants);
     const auto tols = ventilation::makePressureSolverTolerances(constants);
     PressureFlowEval flow(network_, logFile_);
 
@@ -25,7 +27,11 @@ PressureSolver::Impl::SolverResult PressureSolver::Impl::solvePressures(
         for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
             pressureMap[graph[v].key] = graph[v].current_p;
         }
-        auto eval = flow.evaluatePressureSolution(pressureMap, tols.massBalanceMaxAbs, /*keepBranchFlows=*/true);
+        auto eval = flow.evaluatePressureSolution(
+            pressureMap,
+            tols.massBalanceMaxAbs,
+            /*keepBranchFlows=*/true,
+            tols.massBalanceRelative);
         if (!eval.flowOk) {
             network_.setLastPressureConverged(false);
             writeDomainLog(logFile_, "圧力", "[WARN] 固定圧ネットワークの風量評価に失敗: " + eval.detail);
@@ -49,7 +55,11 @@ PressureSolver::Impl::SolverResult PressureSolver::Impl::solvePressures(
         constants, problem, summary, setup, tols.massBalanceMaxAbs, refineForCoupling);
 
     PressureMap pressureMap = flow.extractPressures(pressures, nodeNames);
-    auto eval = flow.evaluatePressureSolution(pressureMap, tols.massBalanceMaxAbs, /*keepBranchFlows=*/true);
+    auto eval = flow.evaluatePressureSolution(
+        pressureMap,
+        tols.massBalanceMaxAbs,
+        /*keepBranchFlows=*/true,
+        tols.massBalanceRelative);
     if (!eval.flowOk) {
         writeDomainLog(logFile_, "圧力", "[WARN] primary 解の風量評価に失敗。fallback を試行します。");
         network_.setLastPressureConverged(false);

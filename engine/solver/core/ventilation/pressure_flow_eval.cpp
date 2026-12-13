@@ -150,7 +150,8 @@ PressureFlowEval::FlowComputationResult PressureFlowEval::calculateFlowRates(
 ventilation::PressureSolutionEvaluation PressureFlowEval::evaluatePressureSolution(
         const PressureMap& pressureMap,
         double massBalanceMaxAbs,
-        bool keepBranchFlows) const {
+        bool keepBranchFlows,
+        double massBalanceRelativeTolerance) const {
     ventilation::PressureSolutionEvaluation eval;
     FlowComputationResult flowComp = calculateFlowRates(pressureMap, keepBranchFlows);
     if (!flowComp.ok) {
@@ -164,8 +165,12 @@ ventilation::PressureSolutionEvaluation PressureFlowEval::evaluatePressureSoluti
     eval.branchFlows = std::move(flowComp.branchFlows);
     eval.allNodeBalances = verifyBalance(eval.flows);
     eval.solvedNodeMetrics = ventilation::computePressureUnknownBalanceMetrics(
-        eval.allNodeBalances, network_.getGraph());
-    eval.accepted = ventilation::acceptMassBalance(eval.solvedNodeMetrics, massBalanceMaxAbs);
+        eval.allNodeBalances,
+        network_.getGraph(),
+        &eval.flows,
+        massBalanceRelativeTolerance);
+    eval.accepted = ventilation::acceptMassBalance(
+        eval.solvedNodeMetrics, massBalanceMaxAbs, massBalanceRelativeTolerance);
     return eval;
 }
 

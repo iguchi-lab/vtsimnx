@@ -585,8 +585,8 @@ void testIdealSetNodeExcludedFromMaxAbsResidual() {
     AC.type = "aircon";
     AC.calc_x = false;
     AC.on = true;
-    AC.current_mode = "COOLING";
-    AC.control_mode = "ideal_room_load";
+    AC.current_mode = AirconRequestedMode::Cooling;
+    AC.control_mode = AirconControlMode::IdealRoomLoad;
     AC.set_node = "ROOM";
     AC.current_pre_temp = 24.0;
     AC.current_pre_rh = 50.0;
@@ -728,7 +728,7 @@ void testCoolingSupplyHumiditySameTimestepPropagation() {
     AC.calc_x = false;
     AC.type = "aircon";
     AC.on = true;
-    AC.current_mode = "COOLING";
+    AC.current_mode = AirconRequestedMode::Cooling;
 
     ThermalNetwork thermal;
     thermal.addNode(ROOM);
@@ -807,7 +807,7 @@ void testApplySupplyHumidityChangeDetectionIgnoresRemovalOnly() {
     auto ac = makeAir("AC", false, 14.0, 0.0, 0.008);
     ac.type = "aircon";
     ac.on = true;
-    ac.current_mode = "COOLING";
+    ac.current_mode = AirconRequestedMode::Cooling;
     ac.aircon_moisture_removal_kg_s = 0.001;
     thermal.addNode(ac);
 

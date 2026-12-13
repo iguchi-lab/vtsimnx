@@ -27,22 +27,22 @@ double restartBandK(double tolerance, double floorK) {
     return std::max(tol, floor);
 }
 
-bool temperatureWouldRestart(const std::string& mode,
+bool temperatureWouldRestart(AirconRequestedMode mode,
                              double freeTempC,
                              double targetTempC,
                              double bandK) {
     if (!std::isfinite(freeTempC) || !std::isfinite(targetTempC)) return false;
     const double diff = freeTempC - targetTempC;
     if (std::abs(diff) <= bandK) return false;
-    if (mode == "COOLING" || mode == "cooling") return diff > 0.0;
-    if (mode == "AUTO" || mode == "auto") return true;
-    // HEATING / heating / その他は暖房側（低温で再起動）
+    if (mode == AirconRequestedMode::Cooling) return diff > 0.0;
+    if (mode == AirconRequestedMode::Auto) return true;
+  // HEATING / その他は暖房側（低温で再起動）
     return diff < 0.0;
 }
 
-const char* minCapacityModeKey(const std::string& currentMode, double requiredHeatW) {
-    if (currentMode == "COOLING") return "cooling";
-    if (currentMode == "AUTO" && requiredHeatW < 0.0) return "cooling";
+const char* minCapacityModeKey(AirconRequestedMode currentMode, double requiredHeatW) {
+    if (currentMode == AirconRequestedMode::Cooling) return "cooling";
+    if (currentMode == AirconRequestedMode::Auto && requiredHeatW < 0.0) return "cooling";
     return "heating";
 }
 
@@ -108,7 +108,7 @@ double signedMinProcessHeatW(const char* minModeKey, double minProcessHeatW) {
 }
 
 MinProcessPlan planMinProcess(const OnOffPolicy& policy,
-                              const std::string& currentMode,
+                              AirconRequestedMode currentMode,
                               double requiredHeatW,
                               std::optional<double> minProcessKW,
                               bool previouslyHeld,
@@ -146,22 +146,23 @@ bool shouldOverwriteRequiredHeat(const OnOffPolicy& policy,
 
 namespace {
 
-bool demandKeepsOn(const std::string& mode,
+bool demandKeepsOn(AirconRequestedMode mode,
                    double requiredHeatW,
                    double qOn) {
-    if (mode == "HEATING" || mode == "heating") {
-        return requiredHeatW > qOn;
+    switch (mode) {
+        case AirconRequestedMode::Heating:
+            return requiredHeatW > qOn;
+        case AirconRequestedMode::Cooling:
+            return requiredHeatW < -qOn;
+        case AirconRequestedMode::Auto:
+            return std::abs(requiredHeatW) > qOn;
+        case AirconRequestedMode::Off:
+        default:
+            throw std::runtime_error(std::string("エアコンのモードが不正です: ") + toWireString(mode));
     }
-    if (mode == "COOLING" || mode == "cooling") {
-        return requiredHeatW < -qOn;
-    }
-    if (mode == "AUTO" || mode == "auto") {
-        return std::abs(requiredHeatW) > qOn;
-    }
-    throw std::runtime_error("エアコンのモードが不正です: " + mode);
 }
 
-Decision decideFromRequiredHeat(const std::string& mode,
+Decision decideFromRequiredHeat(AirconRequestedMode mode,
                                 double requiredHeatW,
                                 double loadDeadbandW) {
     const double qTol = std::max(0.0, loadDeadbandW);
@@ -173,7 +174,7 @@ Decision decideFromRequiredHeat(const std::string& mode,
     return decision;
 }
 
-Decision decideFromTemperature(const std::string& mode,
+Decision decideFromTemperature(AirconRequestedMode mode,
                                bool currentlyOn,
                                double currentTemp,
                                double targetTemp,
@@ -190,14 +191,19 @@ Decision decideFromTemperature(const std::string& mode,
     const double diff = currentTemp - targetTemp;
     const bool withinBand = std::abs(diff) <= bandK;
 
-    if (mode == "HEATING" || mode == "heating") {
-        decision.shouldBeOn = withinBand ? currentlyOn : (diff < 0.0);
-    } else if (mode == "COOLING" || mode == "cooling") {
-        decision.shouldBeOn = withinBand ? currentlyOn : (diff > 0.0);
-    } else if (mode == "AUTO" || mode == "auto") {
-        decision.shouldBeOn = withinBand ? currentlyOn : true;
-    } else {
-        throw std::runtime_error("エアコンのモードが不正です: " + mode);
+    switch (mode) {
+        case AirconRequestedMode::Heating:
+            decision.shouldBeOn = withinBand ? currentlyOn : (diff < 0.0);
+            break;
+        case AirconRequestedMode::Cooling:
+            decision.shouldBeOn = withinBand ? currentlyOn : (diff > 0.0);
+            break;
+        case AirconRequestedMode::Auto:
+            decision.shouldBeOn = withinBand ? currentlyOn : true;
+            break;
+        case AirconRequestedMode::Off:
+        default:
+            throw std::runtime_error(std::string("エアコンのモードが不正です: ") + toWireString(mode));
     }
 
     std::ostringstream detail;
@@ -208,7 +214,7 @@ Decision decideFromTemperature(const std::string& mode,
 
 } // namespace
 
-Decision decide(const std::string& mode,
+Decision decide(AirconRequestedMode mode,
                 bool currentlyOn,
                 double currentTemp,
                 double targetTemp,

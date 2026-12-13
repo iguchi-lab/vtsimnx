@@ -106,10 +106,12 @@ bool PressureFallbackSolver::runFullNodeTrials(const SimulationConstants& consta
     auto log2 = [&](const std::string& msg) { fallbackLog(2, msg); };
     PressureCeresTrials trials(owner_.network_, owner_.logFile_);
 
+    const double massBalanceRelative = effectiveVentilationBalanceRelativeTolerance(constants);
     auto checkPhysical = [&]() -> bool {
         if (!std::isfinite(fullSummary.final_cost)) return false;
         PressureMap pressureMap = flowEval_.extractPressures(setup.pressures, setup.nodeNames);
-        auto eval = flowEval_.evaluatePressureSolution(pressureMap, massBalanceMaxAbs);
+        auto eval = flowEval_.evaluatePressureSolution(
+            pressureMap, massBalanceMaxAbs, /*keepBranchFlows=*/false, massBalanceRelative);
         if (eval.flowOk && eval.accepted) {
             physicalAccepted = true;
             std::ostringstream os;

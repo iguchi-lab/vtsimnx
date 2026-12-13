@@ -47,7 +47,7 @@ inline double readBypassFactor(const VertexProperties& nodeProps) {
 inline std::string readLatentMethod(const VertexProperties& nodeProps) {
     const auto& spec = nodeProps.ac_spec;
     if (!spec.is_object() || !spec.contains("latent_method") || !spec["latent_method"].is_string()) {
-        return nodeProps.control_mode == "temperature_priority" ? "rh95" : "ideal_coil";
+        return nodeProps.control_mode == AirconControlMode::TemperaturePriority ? "rh95" : "ideal_coil";
     }
     return toLowerCopy(spec["latent_method"].get<std::string>());
 }
@@ -321,7 +321,7 @@ LatentProcessResult coolingAtTemperature(const AirconValidationData& data,
     probe.airconTemp = temperature;
     probe.additionalSupplyXUpperBound = std::numeric_limits<double>::infinity();
     auto probeNode = node;
-    probeNode.control_mode = "humidity_priority"; // evaluate the selected coil, without reheat
+    probeNode.control_mode = AirconControlMode::HumidityPriority; // evaluate the selected coil, without reheat
     const double sensible = kAirDensity * flow * kAirSpecificHeat * std::max(0.0, data.indoorTemp-temperature);
     return estimateLatentProcess(probe, OperationMode::Cooling, sensible, flow, probeNode, moist);
 }
