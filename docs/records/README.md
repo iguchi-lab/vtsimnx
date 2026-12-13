@@ -21,7 +21,9 @@
 
 ## 文書点検の記録（2026年9月）
 
-[初回](documentation_review_2026-09.md) / [v1.7.4](documentation_review_2026-09_v174.md) / [v1.7.5](documentation_review_2026-09_v175.md) / [v1.8.0](documentation_review_2026-09_v180.md) / [空調章](documentation_review_2026-09_aircon_refinement.md)
+当時の点検メモは [`docs/archive/`](../archive/README.md) へ移しました。
+
+[初回](../archive/documentation_review_2026-09.md) / [v1.7.4](../archive/documentation_review_2026-09_v174.md) / [v1.7.5](../archive/documentation_review_2026-09_v175.md) / [v1.8.0](../archive/documentation_review_2026-09_v180.md) / [空調章](../archive/documentation_review_2026-09_aircon_refinement.md)
 
 ## 記録を足すとき
 

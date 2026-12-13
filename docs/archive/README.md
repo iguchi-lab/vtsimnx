@@ -1,13 +1,27 @@
-# 旧版の技術解説書
+# アーカイブ（旧版・点検記録）
 
-技術解説書（計算モデルと実装の流れ）の旧版です。履歴資料として残しています。現行版は [`../README.md`](../README.md) から辿れる最新の PDF / DOCX を読んでください。
+現行の使い方・仕様は [`../README.md`](../README.md) から辿ってください。ここは履歴資料です。
 
-| 版 | 対象 | ファイル |
+## 技術解説書の旧版
+
+リポジトリには最新版（`docs/` 直下の v3.5）だけを残しています。v3.4 以前の PDF / DOCX は GitHub Release [`technical-guides-archive`](https://github.com/iguchi-lab/vtsimnx/releases/tag/technical-guides-archive) に添付しています。
+
+| 版 | 対象 | Release 上のファイル |
 |---|---|---|
-| v3.4 | v1.10.0 以降（`751c392`、2026-12-06） | [PDF](vtsimnx_calculation_model_and_implementation_flow_ja_v3.4.pdf) / [DOCX](vtsimnx_calculation_model_and_implementation_flow_ja_v3.4.docx) |
-| v3.3 | v1.8.0 時点 | [PDF](vtsimnx_calculation_model_and_implementation_flow_ja_v3.3.pdf) / [DOCX](vtsimnx_calculation_model_and_implementation_flow_ja_v3.3.docx) |
-| v3.2 | — | [PDF](vtsimnx_calculation_model_and_implementation_flow_ja_v3.2.pdf) / [DOCX](vtsimnx_calculation_model_and_implementation_flow_ja_v3.2.docx) |
-| v3.1 | — | [PDF](vtsimnx_calculation_model_and_implementation_flow_ja_v3.1.pdf) / [DOCX](vtsimnx_calculation_model_and_implementation_flow_ja_v3.1.docx) |
-| v2.8 | — | [PDF](vtsimnx_calculation_model_and_implementation_flow_ja_v2.8.pdf) |
+| v3.4 | v1.10.0 以降（`751c392`、2026-12-06） | `vtsimnx_calculation_model_and_implementation_flow_ja_v3.4.pdf` / `.docx` |
+| v3.3 | v1.8.0 時点 | `…_v3.3.pdf` / `.docx` |
+| v3.2 | — | `…_v3.2.pdf` / `.docx` |
+| v3.1 | — | `…_v3.1.pdf` / `.docx` |
+| v2.8 | — | `…_v2.8.pdf` |
 
-新しい版を出したときは、前の版をこの階層へ移し、この表に1行足します。
+新しい版を出したときは、前の版を上記 Release に追加し、この表に1行足します。
+
+## 文書点検の記録（2026年9月）
+
+当時の点検メモです。現行ガイドと食い違う場合は現行文書を優先します。
+
+- [初回](documentation_review_2026-09.md)
+- [v1.7.4](documentation_review_2026-09_v174.md)
+- [v1.7.5](documentation_review_2026-09_v175.md)
+- [v1.8.0](documentation_review_2026-09_v180.md)
+- [空調章](documentation_review_2026-09_aircon_refinement.md)
