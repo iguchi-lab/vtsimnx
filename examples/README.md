@@ -9,7 +9,7 @@
 | `run_calc_minimal.py` | 一室・給排気バランスの最小実行（`vt.run_calc`） |
 | `run_calc_humidity_moisture_minimal.py` | 湿気（`calc_x`）と壁材の吸放出 |
 | `vs_simheat_sample.py` | 標準住宅の基本ケース（AC4台）。`vt.standard_house` の部品を選んで組み立てる |
-| `../engine/app/test_json/vs_simheat_8760.json` | 標準住宅・AC4台の保存済み年間入力（8760時間、固定流量換気） |
+| `../engine/app/test_json/vs_simheat_8760.json.gz` | 標準住宅・AC4台の保存済み年間入力（8760時間、固定流量換気、gzip） |
 | `ai_input/` | 一室・発熱・壁1面などの JSON 雛形（実行コードではない） |
 
 ## 置き方の目安

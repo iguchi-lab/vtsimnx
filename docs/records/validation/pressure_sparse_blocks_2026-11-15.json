@@ -953,7 +953,7 @@
   "standard_house_ac4": {
     "case_id": "standard_house_ac4",
     "case_name": "標準住宅・基本ケース（AC4台）",
-    "source_path": "engine/app/test_json/vs_simheat_8760.json",
+    "source_path": "engine/app/test_json/vs_simheat_8760.json.gz",
     "source_sha256": "c95a9f761e72bb6cf39776b2d735b6b66e783f30ef0305278eeae01cd393dfad",
     "input_sha256": "70001ca94d43f2c81155273192be2101dda4584849d10b778e07e50b0ebb709c",
     "aircon_rooms": [

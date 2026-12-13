@@ -137,9 +137,9 @@ jobs:
 
   perf-history:
     needs: cpp-solver
-    name: Performance history (py3.11, warn-only)
+    name: Performance history (py3.11)
     runs-on: ubuntu-24.04
-    # 厳密合否は不安定なため、ジョブ自体は計測成功で緑。大幅退行はログ WARNING。
+    # 壁時計は WARNING のみ。LU 再構築回数と空調再計算回数の退行は合否にする。
     steps:
       - name: Checkout
         uses: actions/checkout@v4
