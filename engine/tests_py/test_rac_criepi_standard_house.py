@@ -78,15 +78,12 @@ from physics.conftest import requires_solver
 
 @requires_solver
 @pytest.mark.physics
-def test_quick_compare_smoke(solver_workdir, tmp_path):
+def test_quick_compare_smoke(monkeypatch, tmp_path):
     pytest.importorskip("numpy")
-    from pathlib import Path
     import app.solver_runner as sr
     from app.builder import build_config
 
-    sr.SOLVER_EXE = Path(sr.SOLVER_EXE)
-    if not sr.SOLVER_EXE.is_file():
-        pytest.skip("solver binary not found")
+    monkeypatch.setattr(sr, "BASE_DIR", tmp_path)
 
     raw = truncate_raw(load_standard_house_source(), 2)
     for model in ("RAC", "CRIEPI"):
