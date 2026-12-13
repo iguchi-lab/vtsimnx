@@ -64,11 +64,15 @@ def _handlers_usable(parent: logging.Logger) -> bool:
 def _ensure_parent_logger_initialized() -> logging.Logger:
     parent = logging.getLogger(APP_LOGGER_NAME)
 
-    # 要求された出力先（env）:
+    # 要求された出力先（env / app.settings）:
     # - VTSIMNX_BUILDER_LOG_FILE: 単一ファイルへ固定で出力（APIの1リクエスト=1ログにしたい用途）
     # - VTSIMNX_BUILDER_LOG_DIR : 指定ディレクトリ配下へ出力（ファイル名は自動）
-    requested_file = os.getenv("VTSIMNX_BUILDER_LOG_FILE")
-    requested_dir = os.getenv("VTSIMNX_BUILDER_LOG_DIR")
+    # リクエスト単位で environ を一時上書きするため、都度 from_environ する。
+    from app.settings import Settings
+
+    _log_cfg = Settings.from_environ()
+    requested_file = _log_cfg.builder_log_file
+    requested_dir = _log_cfg.builder_log_dir
 
     def _current_filehandler_path() -> Path | None:
         for h in parent.handlers:
@@ -127,7 +131,7 @@ def _ensure_parent_logger_initialized() -> logging.Logger:
         # デフォルトはリポジトリ直下の work/logs に出す（ルート汚染を避ける）
         repo_root = Path(__file__).resolve().parents[2]
         default_log_dir = repo_root / "work" / "logs"
-        log_dir = Path(os.getenv("VTSIMNX_BUILDER_LOG_DIR", str(default_log_dir)))
+        log_dir = Path(requested_dir or str(default_log_dir))
         log_dir.mkdir(parents=True, exist_ok=True)
 
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")

@@ -1,7 +1,6 @@
 """圧縮・非圧縮リクエストのサイズ制限と gzip 展開。"""
 from __future__ import annotations
 
-import os
 import zlib
 
 from app.errors import error_response
@@ -61,8 +60,11 @@ class GZipRequestMiddleware:
         enc_tokens = [t.strip() for t in enc_raw.split(",") if t.strip()]
         is_gzip = "gzip" in enc_tokens or "x-gzip" in enc_tokens
 
-        max_compressed = int(os.getenv("VTSIMNX_MAX_GZIP_BODY_BYTES", str(64 * 1024 * 1024)))
-        max_decompressed = int(os.getenv("VTSIMNX_MAX_JSON_BODY_BYTES", str(256 * 1024 * 1024)))
+        from app.settings import get_settings
+
+        cfg = get_settings()
+        max_compressed = int(cfg.max_gzip_body_bytes)
+        max_decompressed = int(cfg.max_json_body_bytes)
         wire_limit = max_compressed if is_gzip else max_decompressed
         wire_size = 0
         decoder = _GzipBody(max_decompressed) if is_gzip else None

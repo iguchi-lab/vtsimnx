@@ -1,17 +1,11 @@
 """Artifact ストレージ抽象とローカル実装・保持ポリシー。
 
-環境変数:
-  VTSIMNX_ARTIFACT_TTL_SEC                  成果物 TTL（秒）。0 で無効（既定 604800=7日）
-  VTSIMNX_ARTIFACT_MAX_BYTES_PER_RUN        run あたり最大バイト（0 で無効、既定 2GiB）
-  VTSIMNX_ARTIFACT_MAX_TOTAL_BYTES          work 全体上限（0 で無効、既定 50GiB）
-  VTSIMNX_ARTIFACT_CLEANUP_MIN_INTERVAL_SEC 稼働中 cleanup の最短間隔（既定 300）
-  VTSIMNX_ARTIFACT_STORE                    local（既定）。将来 s3 等を追加予定
+環境変数は `app.settings`（VTSIMNX_ARTIFACT_*）を参照。
 """
 from __future__ import annotations
 
 import json
 import logging
-import os
 import shutil
 import threading
 import time
@@ -19,6 +13,8 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterator, Protocol
+
+from app.settings import get_settings
 
 logger = logging.getLogger(__name__)
 
@@ -63,17 +59,12 @@ class ArtifactPolicy:
 
     @classmethod
     def from_env(cls) -> "ArtifactPolicy":
-        def _int(name: str, default: int) -> int:
-            try:
-                return int(os.getenv(name, str(default)))
-            except ValueError:
-                return default
-
+        cfg = get_settings()
         return cls(
-            ttl_sec=_int("VTSIMNX_ARTIFACT_TTL_SEC", 7 * 24 * 3600),
-            max_bytes_per_run=_int("VTSIMNX_ARTIFACT_MAX_BYTES_PER_RUN", 2 * 1024**3),
-            max_total_bytes=_int("VTSIMNX_ARTIFACT_MAX_TOTAL_BYTES", 50 * 1024**3),
-            cleanup_min_interval_sec=_int("VTSIMNX_ARTIFACT_CLEANUP_MIN_INTERVAL_SEC", 300),
+            ttl_sec=cfg.artifact_ttl_sec,
+            max_bytes_per_run=cfg.artifact_max_bytes_per_run,
+            max_total_bytes=cfg.artifact_max_total_bytes,
+            cleanup_min_interval_sec=cfg.artifact_cleanup_min_interval_sec,
         )
 
 
@@ -260,7 +251,7 @@ class LocalArtifactStore:
 
 
 def get_artifact_store(work_root: Path | None = None) -> LocalArtifactStore:
-    backend = (os.getenv("VTSIMNX_ARTIFACT_STORE") or "local").strip().lower()
+    backend = get_settings().artifact_store
     if work_root is None:
         from app.solver_runner import BASE_DIR
 

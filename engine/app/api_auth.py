@@ -1,10 +1,6 @@
 """API キー認証・レート制限・監査ログ。
 
-環境変数:
-  VTSIMNX_API_KEY          単一キー（後方互換）
-  VTSIMNX_API_KEYS         カンマ/改行区切りの複数キー
-  VTSIMNX_API_KEYS_JSON    JSON 配列: [{"id":"ops","key":"...","revoked":false}, ...]
-  VTSIMNX_RATE_LIMIT_PER_MIN  キーあたりの分間リクエスト上限（0 で無効、既定 120）
+環境変数は `app.settings`（VTSIMNX_API_KEY / API_KEYS / API_KEYS_JSON / RATE_LIMIT_PER_MIN）を参照。
 
 公開運用では TLS 終端（リバースプロキシ等）を前提とします。平文 HTTP での
 API キー送信は推奨しません。
@@ -14,13 +10,13 @@ from __future__ import annotations
 import hmac
 import json
 import logging
-import os
 import threading
 import time
 from dataclasses import dataclass
 from typing import Any
 
 from app.errors import error_response
+from app.settings import get_settings
 
 API_KEY_HEADER = "X-API-Key"
 logger = logging.getLogger("vtsimnx.audit")
@@ -56,8 +52,9 @@ def load_api_key_records() -> list[ApiKeyRecord]:
     """設定から API キー一覧を読み込む（秘密はログに出さない）。"""
     records: list[ApiKeyRecord] = []
     seen_secrets: set[str] = set()
+    cfg = get_settings()
 
-    raw_json = os.getenv("VTSIMNX_API_KEYS_JSON", "").strip()
+    raw_json = cfg.api_keys_json
     if raw_json:
         try:
             data = json.loads(raw_json)
@@ -76,13 +73,13 @@ def load_api_key_records() -> list[ApiKeyRecord]:
                 records.append(ApiKeyRecord(key_id=key_id, secret=secret, revoked=revoked))
                 seen_secrets.add(secret)
 
-    for idx, secret in enumerate(_split_api_keys(os.getenv("VTSIMNX_API_KEY", ""))):
+    for idx, secret in enumerate(_split_api_keys(cfg.api_key)):
         if secret in seen_secrets:
             continue
         records.append(ApiKeyRecord(key_id=f"legacy-{idx}", secret=secret, revoked=False))
         seen_secrets.add(secret)
 
-    for idx, secret in enumerate(_split_api_keys(os.getenv("VTSIMNX_API_KEYS", ""))):
+    for idx, secret in enumerate(_split_api_keys(cfg.api_keys)):
         if secret in seen_secrets:
             continue
         # id:secret 形式を許可
@@ -201,10 +198,7 @@ class ApiKeyMiddleware:
         client_ip = _client_ip(scope)
 
         records = load_api_key_records()
-        configured = any(
-            os.getenv(name, "").strip()
-            for name in ("VTSIMNX_API_KEY", "VTSIMNX_API_KEYS", "VTSIMNX_API_KEYS_JSON")
-        )
+        configured = get_settings().api_auth_configured
         # 全失効・設定不正を「認証未設定」として扱わない。
         if not configured:
             scope["vtsimnx_key_id"] = None
@@ -232,10 +226,7 @@ class ApiKeyMiddleware:
             )
             return await resp(scope, receive, send)
 
-        try:
-            limit = int(os.getenv("VTSIMNX_RATE_LIMIT_PER_MIN", "120"))
-        except ValueError:
-            limit = 120
+        limit = get_settings().rate_limit_per_min
         if not _rate_limiter.allow(matched.key_id, limit_per_min=limit):
             audit_log(
                 "rate_limited",
