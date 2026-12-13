@@ -1,9 +1,9 @@
-import math
 from datetime import datetime
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import pytest
 
 from vtsimnx.utils.jsonable import to_jsonable
 
@@ -32,8 +32,22 @@ def test_to_jsonable_handles_pandas_numpy_and_specials():
     assert out["scalar_i"] == 7
     assert out["scalar_f"] == 8.5
 
-    # 変換後はJSON互換（NaN/Inf を含まない）になっていること
-    assert all(not (isinstance(v, float) and (math.isnan(v) or math.isinf(v))) for v in out["series"] if v is not None)
+
+def test_to_jsonable_rejects_scalar_nan_and_inf_with_path():
+    with pytest.raises(ValueError, match=r"NaN.*\$\.x"):
+        to_jsonable({"x": float("nan")})
+
+    with pytest.raises(ValueError, match=r"Inf.*\$\.nested\.y"):
+        to_jsonable({"nested": {"y": float("inf")}})
+
+    with pytest.raises(ValueError, match=r"NaN.*\$"):
+        to_jsonable(np.float64(np.nan))
+
+    # 配列・Series 内は欠損として None に落とす（従来どおり）
+    assert to_jsonable({"y": [1.0, float("inf"), 2.0]}) == {"y": [1.0, None, 2.0]}
+    assert to_jsonable({"series": pd.Series([1.0, np.nan, 2.0])}) == {
+        "series": [1.0, None, 2.0]
+    }
 
 
 def test_missing_datetime_in_payload():

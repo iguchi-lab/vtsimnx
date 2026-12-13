@@ -209,6 +209,53 @@ def test_run_solver_keep_run_files_env_keeps_input_output(tmp_path, monkeypatch)
     assert seen["out"].exists()
 
 
+def test_run_solver_removes_stale_output_before_invoke(tmp_path, monkeypatch):
+    monkeypatch.setattr(sr, "BASE_DIR", tmp_path)
+    monkeypatch.setenv("VTSIMNX_KEEP_RUN_FILES", "1")
+
+    work = tmp_path / "work"
+    work.mkdir(exist_ok=True)
+    run_id = "reuse1"
+    run_dir = work / "runs" / run_id
+    run_dir.mkdir(parents=True)
+    stale = run_dir / f"output.{run_id}.json"
+    stale.write_text(
+        '{"status":"ok","artifact_dir":"stale","log_file":"solver.log","result_files":{}}',
+        encoding="utf-8",
+    )
+
+    seen = {}
+
+    def fake_invoke(input_path: Path, output_path: Path, cwd: Path, **kwargs) -> None:
+        seen["existed_at_invoke"] = output_path.exists()
+        seen["out"] = output_path
+        # 失敗相当: 出力を書かない
+        raise RuntimeError("solver crashed")
+
+    monkeypatch.setattr(sr, "_invoke_solver", fake_invoke)
+
+    with pytest.raises(RuntimeError, match="solver crashed"):
+        sr.run_solver(
+            {
+                "simulation": {
+                    "index": {
+                        "start": "2000-01-01T00:00:00",
+                        "end": "2000-01-01T00:00:00",
+                        "timestep": 60,
+                        "length": 1,
+                    },
+                    "tolerance": {"ventilation": 1e-3, "thermal": 1e-3, "convergence": 1e-6},
+                    "calc_flag": {"p": False, "t": False, "x": False, "c": False},
+                    "log": {"verbosity": 0},
+                }
+            },
+            run_id=run_id,
+        )
+
+    assert seen["existed_at_invoke"] is False
+    assert not seen["out"].exists()
+
+
 def test_run_solver_input_cache_reuses_same_input_file_and_does_not_delete(tmp_path, monkeypatch):
     monkeypatch.setattr(sr, "BASE_DIR", tmp_path)
     monkeypatch.delenv("VTSIMNX_KEEP_RUN_FILES", raising=False)

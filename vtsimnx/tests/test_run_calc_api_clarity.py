@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import threading
+import warnings
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import numpy as np
@@ -14,6 +15,7 @@ from vtsimnx.run_calc.run_calc import CalcRunResult, _resolve_as_result
 
 
 ARTIFACT_DIR = "output.artifacts.api_clarity"
+CAPTURED_REQUESTS: list[dict] = []
 
 
 def _send(handler: BaseHTTPRequestHandler, status: int, body: bytes, content_type: str) -> None:
@@ -31,8 +33,11 @@ class _Handler(BaseHTTPRequestHandler):
             self.end_headers()
             return
         n = int(self.headers.get("Content-Length", "0") or 0)
-        if n > 0:
-            self.rfile.read(n)
+        raw_req = self.rfile.read(n) if n > 0 else b"{}"
+        try:
+            CAPTURED_REQUESTS.append(json.loads(raw_req.decode("utf-8")))
+        except Exception:
+            CAPTURED_REQUESTS.append({})
         body = {
             "result": {
                 "artifact_dir": ARTIFACT_DIR,
@@ -41,7 +46,8 @@ class _Handler(BaseHTTPRequestHandler):
                     "schema": "schema.json",
                     "vent_flow_rate": "vent.flow_rate.f32.bin",
                 },
-            }
+            },
+            "warnings": ["unknown field dropped: $.extra"],
         }
         raw = json.dumps(body).encode("utf-8")
         self.send_response(200)
@@ -90,6 +96,7 @@ class _Handler(BaseHTTPRequestHandler):
 
 @pytest.fixture
 def server_url():
+    CAPTURED_REQUESTS.clear()
     server = HTTPServer(("127.0.0.1", 0), _Handler)
     port = server.server_address[1]
     t = threading.Thread(target=server.serve_forever, daemon=True)
@@ -111,18 +118,37 @@ def test_resolve_as_result_defaults_and_conflicts():
 
 
 def test_as_result_true_returns_calc_run_result(server_url):
-    res = vt.run_calc(
-        server_url,
-        {"simulation": {"index": {"length": 2, "timestep": 1}}},
-        as_result=True,
-        compress_request=False,
-        use_legacy_run=True,
-    )
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        res = vt.run_calc(
+            server_url,
+            {"simulation": {"index": {"length": 2, "timestep": 1}}},
+            as_result=True,
+            compress_request=False,
+            use_legacy_run=True,
+        )
     assert isinstance(res, CalcRunResult)
     assert res.raise_on_error is False
+    assert res.warnings == ["unknown field dropped: $.extra"]
+    assert any("unknown field dropped" in str(w.message) for w in caught)
+    assert CAPTURED_REQUESTS and CAPTURED_REQUESTS[-1].get("unknown_keys") == "strip"
     df = res.get_series_df("vent_flow_rate")
     assert df is not None
     assert df.shape == (2, 1)
+
+
+def test_run_calc_unknown_keys_error_is_forwarded(server_url):
+    with warnings.catch_warnings(record=True):
+        warnings.simplefilter("ignore")
+        _ = vt.run_calc(
+            server_url,
+            {"simulation": {"index": {"length": 2, "timestep": 1}}},
+            as_result=False,
+            compress_request=False,
+            use_legacy_run=True,
+            unknown_keys="error",
+        )
+    assert CAPTURED_REQUESTS[-1].get("unknown_keys") == "error"
 
 
 def test_as_result_false_returns_dict(server_url):
