@@ -60,6 +60,11 @@ inline OpeningPressureDrop invertOpeningFlow(double flow, double coefficient) {
     return {normalizedFlow * std::abs(normalizedFlow), 2.0 * std::abs(normalizedFlow) / coefficient};
 }
 
+struct GapFlow {
+    double flow;
+    double derivative;
+};
+
 struct GapCurve {
     double coefficient;
     double exponent;
@@ -69,6 +74,28 @@ struct GapCurve {
 
     double linearSlope() const {
         return coefficient * std::pow(pressureLinearLimitPa(), exponent - 1.0);
+    }
+
+    // |Q| = a|dp|^(1/n) gives d|Q|/d|dp| = (1/n)|Q|/|dp|, so one pow serves both.
+    // Only valid where head.usePowerLaw(), i.e. |dp| >= limit > 0.
+    GapFlow powerLaw(const PressureHead& head) const {
+        const double magnitudeFlow = coefficient * std::pow(head.magnitude, exponent);
+        return {head.sign() * magnitudeFlow, exponent * magnitudeFlow / head.magnitude};
+    }
+};
+
+// The linear slope depends on the runtime linear limit as well as a and n, so
+// build this per pressure problem rather than once per network.
+struct GapLaw {
+    GapCurve curve;
+    double linearSlope;
+
+    explicit GapLaw(const EdgeProperties& edge) : curve(edge), linearSlope(curve.linearSlope()) {}
+
+    GapFlow evaluate(double dp) const {
+        const PressureHead head(dp);
+        if (head.usePowerLaw()) return curve.powerLaw(head);
+        return {linearSlope * dp, linearSlope};
     }
 };
 
