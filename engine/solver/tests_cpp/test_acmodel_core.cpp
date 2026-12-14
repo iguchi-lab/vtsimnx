@@ -1310,6 +1310,126 @@ int main() {
         }
     }
 
+    // -----------------------------
+    // CRIEPI: 冷凍サイクル温度差の下限（issue #126）
+    // 外気が室内より低い冷房/外気が室内より高い暖房で COP が発散・負にならないこと、
+    // かつ JIS 点（min/rtd/max）の COP が仕様値の ±1% 以内に収まることを確認する。
+    // -----------------------------
+    {
+        setLogger(nullptr);
+
+        const nlohmann::json highspec = {
+            {"Q", {{"cooling", {{"min", 0.700}, {"rtd", 2.200}, {"max", 3.300}}},
+                   {"heating", {{"min", 0.700}, {"rtd", 2.500}, {"max", 5.400}}}}},
+            {"P", {{"cooling", {{"min", 0.095}, {"rtd", 0.395}, {"max", 0.780}}},
+                   {"heating", {{"min", 0.095}, {"rtd", 0.390}, {"max", 1.360}}}}},
+            {"V_inner", {{"cooling", {{"rtd", 12.1 / 60.0}}}, {"heating", {{"rtd", 13.1 / 60.0}}}}},
+            {"V_outer", {{"cooling", {{"rtd", 28.2 / 60.0}}}, {"heating", {{"rtd", 25.5 / 60.0}}}}}
+        };
+
+        // 能力・電力を 3 割に縮めた機器（issue の年間計算ケース）
+        nlohmann::json small = highspec;
+        for (const char* top : {"Q", "P"}) {
+            for (const char* mode : {"cooling", "heating"}) {
+                for (const char* rating : {"min", "rtd", "max"}) {
+                    small[top][mode][rating] = highspec[top][mode][rating].get<double>() * 0.3;
+                }
+            }
+        }
+
+        const auto makeInput = [&](const nlohmann::json& spec, const char* mode,
+                                   double tIn, double rhIn, double tEx, double rhEx, double qW) {
+            InputData in{};
+            in.T_in = tIn;
+            in.T_ex = tEx;
+            in.X_in = archenv::absolute_humidity(tIn, rhIn);
+            in.X_ex = archenv::absolute_humidity(tEx, rhEx);
+            in.Q = qW;
+            in.V_inner = spec.at("V_inner").at(mode).at("rtd").get<double>();
+            in.V_outer = spec.at("V_outer").at(mode).at("rtd").get<double>();
+            return in;
+        };
+
+        // 温度差下限 5 K での COP 上限は機器により 18〜27 程度。発散（数十〜数万）を検出できればよい。
+        const double kCopCap = 30.0;
+
+        for (const auto& entry : {std::make_pair(std::string("highspec"), highspec),
+                                  std::make_pair(std::string("small"), small)}) {
+            const std::string& name = entry.first;
+            const nlohmann::json& spec = entry.second;
+            std::unique_ptr<AirconSpec> model;
+            try {
+                model = AirconModelFactory::createModel("CRIEPI", spec);
+            } catch (const std::exception& e) {
+                fail("CRIEPI delta-T floor createModel failed (" + name + "): " + e.what());
+                continue;
+            }
+
+            // (1) JIS 点の COP は仕様値 Q/P の ±1% 以内
+            for (const char* mode : {"cooling", "heating"}) {
+                const bool cooling = std::string(mode) == "cooling";
+                for (const char* rating : {"min", "rtd", "max"}) {
+                    const double q = spec.at("Q").at(mode).at(rating).get<double>();
+                    const double p = spec.at("P").at(mode).at(rating).get<double>();
+                    InputData in{};
+                    in.T_in = cooling ? archenv::jis::T_C_IN : archenv::jis::T_H_IN;
+                    in.T_ex = cooling ? archenv::jis::T_C_EX : archenv::jis::T_H_EX;
+                    in.X_in = cooling ? archenv::jis::X_C_IN : archenv::jis::X_H_IN;
+                    in.X_ex = cooling ? archenv::jis::X_C_EX : archenv::jis::X_H_EX;
+                    in.Q = q * 1000.0;
+                    in.V_inner = spec.at("V_inner").at(mode).at("rtd").get<double>();
+                    in.V_outer = spec.at("V_outer").at(mode).at("rtd").get<double>();
+                    const COPResult out = model->estimateCOP(mode, in);
+                    const std::string tag = "CRIEPI delta-T floor JIS (" + name + ", " + mode + ", " + rating + ")";
+                    expectTrue(out.valid, tag + " valid");
+                    expectNear(out.COP, q / p, (q / p) * 0.01, tag + " COP within 1%");
+                }
+            }
+
+            // (2) 冷房: 室内 27°C/50%、外気を下げても COP は有限・正・上限内で、
+            //     外気が下がるほど（同負荷で）単調非減少。
+            for (const double qKw : {0.15, 0.7, 1.5, 2.2}) {
+                const double qW = qKw * 1000.0 * (name == "small" ? 0.3 : 1.0);
+                double prev = 0.0;
+                for (const double tEx : {35.0, 30.0, 25.0, 22.0, 21.5, 20.0, 18.0, 15.0, 10.0, 0.0, -10.0}) {
+                    const InputData in = makeInput(spec, "cooling", 27.0, 50.0, tEx, 60.0, qW);
+                    const COPResult out = model->estimateCOP("cooling", in);
+                    const std::string tag = "CRIEPI delta-T floor cooling (" + name + ", Q=" + std::to_string(qW) +
+                                            "W, Tex=" + std::to_string(tEx) + ")";
+                    expectTrue(out.valid, tag + " valid");
+                    expectTrue(std::isfinite(out.COP) && out.COP > 0.0, tag + " COP finite>0");
+                    expectTrue(std::isfinite(out.power) && out.power > 0.0, tag + " power finite>0");
+                    expectTrue(out.COP < kCopCap, tag + " COP < cap (actual=" + std::to_string(out.COP) + ")");
+                    expectTrue(out.COP + 1e-9 >= prev, tag + " COP monotone non-decreasing as Tex falls");
+                    prev = out.COP;
+                }
+            }
+
+            // (3) 暖房: 外気が室内より高い条件でも COP は有限・正・上限内
+            for (const double qKw : {0.7, 2.5, 5.4}) {
+                const double qW = qKw * 1000.0 * (name == "small" ? 0.3 : 1.0);
+                for (const double tEx : {7.0, 15.0, 20.0, 22.0, 25.0, 30.0, 35.0}) {
+                    const InputData in = makeInput(spec, "heating", 20.0, 50.0, tEx, 60.0, qW);
+                    const COPResult out = model->estimateCOP("heating", in);
+                    const std::string tag = "CRIEPI delta-T floor heating (" + name + ", Q=" + std::to_string(qW) +
+                                            "W, Tex=" + std::to_string(tEx) + ")";
+                    expectTrue(out.valid, tag + " valid");
+                    expectTrue(std::isfinite(out.COP) && out.COP > 0.0, tag + " COP finite>0");
+                    expectTrue(out.COP < kCopCap, tag + " COP < cap (actual=" + std::to_string(out.COP) + ")");
+                }
+            }
+        }
+
+        // (4) issue の年間計算ケース: 外気 21.5°C・室内 27°C・処理熱量 182 W（能力 3 割品）で valid
+        {
+            std::unique_ptr<AirconSpec> model = AirconModelFactory::createModel("CRIEPI", small);
+            const InputData in = makeInput(small, "cooling", 27.0, 50.0, 21.5, 60.0, 182.0);
+            const COPResult out = model->estimateCOP("cooling", in);
+            expectTrue(out.valid && std::isfinite(out.COP) && out.COP > 0.0,
+                       "CRIEPI delta-T floor: issue #126 annual case (21.5C/27C/182W) valid");
+        }
+    }
+
     if (g_failures == 0) {
         std::cout << "[OK] all tests passed\n";
         return 0;
