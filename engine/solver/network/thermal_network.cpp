@@ -108,27 +108,8 @@ void ThermalNetwork::invalidateCaches() {
     advectionEdgeByVentUniqueId.clear();
 }
 
-void ThermalNetwork::invalidateDirectTSolveCache() {
-    auto& ctx = directTContext();
-    ctx.sparseLu.factorized = false;
-    ctx.sparseLu.analyzed = false;
-    ctx.sparseLu.eigenAnalyzed = false;
-    ctx.chol.factorized = false;
-    ctx.chol.analyzed = false;
-    ctx.solutionReuse = {};
-    ctx.postprocessReuse = {};
-    ctx.topology.rhsCoeffSig = 0;
-    ctx.lastCoeffSig = 0;
-    ThermalSolverLinearDirect::detail::resetOptionalDirectSolverCaches(ctx);
-}
-
-void ThermalNetwork::invalidateDirectTSolutionReuse() {
-    // 行列の値は変えずに右辺だけが変わる場合に使う。記号解析・LU 因子は残す
-    // （因子は値ハッシュで照合して再利用する）。解と後処理の再利用だけ捨てる。
-    auto& ctx = directTContext();
-    ctx.solutionReuse = {};
-    ctx.postprocessReuse = {};
-    ctx.topology.rhsCoeffSig = 0;
+void ThermalNetwork::notifyChanged(ThermalChange change) {
+    directTContext().invalidateFor(change);
 }
 
 // データからネットワークを構築（熱ブランチのみ）

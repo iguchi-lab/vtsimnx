@@ -62,6 +62,30 @@ void DirectTSolverContext::reset() {
     luBackendState = -1;
 }
 
+void DirectTSolverContext::invalidateFor(ThermalChange change) {
+    // 前回の解・後処理・RHS 前計算は右辺が変わった時点で使えない。
+    // 記号解析と LU 因子は残す（因子は行列値のハッシュで照合してから再利用する）。
+    solutionReuse = CachedSolutionReuse{};
+    postprocessReuse = CachedPostprocessReuse{};
+    topology.rhsCoeffSig = 0;
+    if (change == ThermalChange::RhsOnly) return;
+
+    sparseLu.factorized = false;
+    sparseLu.woodburyActive = false;
+    sparseLu.valuesAtFactorize.clear();
+    chol.factorized = false;
+#if defined(VTSIMNX_USE_KLU) && (VTSIMNX_USE_KLU)
+    klu.factorized = false;
+#endif
+    lastCoeffSig = 0;
+    if (change == ThermalChange::Values) return;
+
+    sparseLu.analyzed = false;
+    sparseLu.eigenAnalyzed = false;
+    chol.analyzed = false;
+    resetOptionalDirectSolverCaches(*this);
+}
+
 DirectTSolverContext& defaultDirectTContext() {
     static DirectTSolverContext ctx;
     return ctx;

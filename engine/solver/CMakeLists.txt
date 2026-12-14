@@ -187,6 +187,7 @@ if(VTSIMNX_BUILD_CPP_TESTS)
         parser_nodes_required
         thermal_linear_utils
         thermal_direct_cache
+        thermal_change_notify
         thermal_direct_woodbury
         thermal_direct_lu_fallback
         thermal_acceptance_defect
