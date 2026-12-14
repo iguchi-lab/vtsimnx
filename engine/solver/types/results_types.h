@@ -10,6 +10,8 @@ struct TimestepResult {
     // 出力はバイナリ(float32)前提のため、出力用配列は float を内部表現として保持する
     std::vector<float> pressure; // ノード圧力（キー順は VentilationNetwork が提供）
     std::vector<float> flowRate; // 個別ブランチの風量データ（キー順は VentilationNetwork が提供）
+    // 移流の質量流量 [kg/s]。ventilation_balance="mass" のときだけ。キー順は flowRate と同一
+    std::vector<float> massFlowRate;
     FlowBalanceMap flowBalanceMap;
 
     // 温度関連（temperatureCalcがtrueの場合のみ有効）

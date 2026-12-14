@@ -93,7 +93,7 @@ void HumidityNetwork::buildTerms(ConstNodeStateView nodeState,
 
         Vertex src = itTS->second;
         Vertex dst = itTT->second;
-        double mDot = f * PhysicalConstants::DENSITY_DRY_AIR; // [kg/s]
+        double mDot = f * PhysicalConstants::DENSITY_DRY_AIR * ep.advection_density_ratio; // [kg/s]
         if (mDot < 0.0) {
             mDot = -mDot;
             std::swap(src, dst);

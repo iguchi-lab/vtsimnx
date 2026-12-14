@@ -204,6 +204,7 @@ if(VTSIMNX_BUILD_CPP_TESTS)
         wind_pressure_continuation
         vent_parallel_branch_flow_rates
         vent_mass_balance_diagnostics
+        vent_mass_balance_mode
         flow_rate_key_collision
         network_rebuild
         transport_humidity_concentration

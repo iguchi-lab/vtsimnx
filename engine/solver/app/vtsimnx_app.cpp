@@ -92,6 +92,8 @@ struct OutputFiles {
     std::ofstream& airconCOPFile;
     std::ofstream& hrvSensibleHeatFile;
     std::ofstream& hrvLatentHeatFile;
+    // simulation.ventilation_balance="mass" のときだけ開く（既定では系列を増やさない）
+    std::ofstream* ventMassFlowRateFile = nullptr;
 };
 
 static void initializeSchemaIfNeeded(ArtifactIO::OutputSchema& schema,
@@ -108,6 +110,9 @@ static void initializeSchemaIfNeeded(ArtifactIO::OutputSchema& schema,
     if (simConstants.pressureCalc || simConstants.temperatureCalc ||
         simConstants.humidityCalc || simConstants.concentrationCalc) {
         schema.flowRateKeys = ventNetwork.getFlowRateKeys();
+        if (simConstants.ventilationMassBalance) {
+            schema.massFlowRateKeys = schema.flowRateKeys;
+        }
     }
     if (simConstants.temperatureCalc) {
         schema.temperatureKeys = thermalNetwork.getTemperatureKeys();
@@ -371,7 +376,9 @@ static bool runSimulationLoop(const InputData& inputData,
                     !writeSeries(outFiles.airconPowerFile, timestepResult.airconPower, schema.airconPowerKeys.size()) ||
                     !writeSeries(outFiles.airconCOPFile, timestepResult.airconCOP, schema.airconCOPKeys.size()) ||
                     !writeSeries(outFiles.hrvSensibleHeatFile, timestepResult.hrvSensibleHeat, schema.hrvSensibleHeatKeys.size()) ||
-                    !writeSeries(outFiles.hrvLatentHeatFile, timestepResult.hrvLatentHeat, schema.hrvLatentHeatKeys.size())) {
+                    !writeSeries(outFiles.hrvLatentHeatFile, timestepResult.hrvLatentHeat, schema.hrvLatentHeatKeys.size()) ||
+                    (outFiles.ventMassFlowRateFile != nullptr &&
+                     !writeSeries(*outFiles.ventMassFlowRateFile, timestepResult.massFlowRate, schema.massFlowRateKeys.size()))) {
                     return false;
                 }
                 resultsLinesWritten += 8;
@@ -403,6 +410,7 @@ static bool runSimulationLoop(const InputData& inputData,
                     outFiles.airconCOPFile.flush();
                     outFiles.hrvSensibleHeatFile.flush();
                     outFiles.hrvLatentHeatFile.flush();
+                    if (outFiles.ventMassFlowRateFile != nullptr) outFiles.ventMassFlowRateFile->flush();
                 }
             }
         }
@@ -434,6 +442,7 @@ static bool runSimulationLoop(const InputData& inputData,
         outFiles.airconCOPFile.flush();
         outFiles.hrvSensibleHeatFile.flush();
         outFiles.hrvLatentHeatFile.flush();
+        if (outFiles.ventMassFlowRateFile != nullptr) outFiles.ventMassFlowRateFile->flush();
 
         clearLogTimestepMeta(logs);
         writeLog(logs, "タイムステップループ終了");
@@ -921,6 +930,30 @@ int runVtsimnxSolverApp(const char* inputPath, const char* outputPath) {
         hrvLatentHeatFile,
     };
 
+    // パーサの検証より前に開くため、値の判定は "mass" との一致だけに留める。
+    const std::string ventMassFlowRateBinName = "vent.mass_flow_rate.f32.bin";
+    bool ventMassFlowRateRequested = false;
+    if (inputData.inputJson.contains("simulation") && inputData.inputJson["simulation"].is_object()) {
+        const auto& sim = inputData.inputJson["simulation"];
+        ventMassFlowRateRequested = sim.contains("ventilation_balance") &&
+                                    sim["ventilation_balance"].is_string() &&
+                                    sim["ventilation_balance"].get<std::string>() == "mass";
+    }
+    std::ofstream ventMassFlowRateFile;
+    std::vector<char> ventMassFlowRateBuf;
+    if (ventMassFlowRateRequested) {
+        const std::filesystem::path ventMassFlowRateBinPath = artifactDirPath / ventMassFlowRateBinName;
+        ventMassFlowRateFile.open(ventMassFlowRateBinPath, std::ios::out | std::ios::binary | std::ios::trunc);
+        if (!ventMassFlowRateFile.is_open()) {
+            std::cerr << "エラー: 結果ファイルを開けません: " << ventMassFlowRateBinPath << "\n";
+            return 1;
+        }
+        ventMassFlowRateBuf.resize(kFileBufferBytes);
+        ventMassFlowRateFile.rdbuf()->pubsetbuf(ventMassFlowRateBuf.data(),
+                                                static_cast<std::streamsize>(ventMassFlowRateBuf.size()));
+        outFiles.ventMassFlowRateFile = &ventMassFlowRateFile;
+    }
+
     auto simStart = std::chrono::steady_clock::now();
     std::string errorCode;
     simulation::TimestepSolveMetrics runMetrics;
@@ -963,6 +996,7 @@ int runVtsimnxSolverApp(const char* inputPath, const char* outputPath) {
     concentrationCFile.close();
     concentrationFluxFile.close();
     ventFlowRateFile.close();
+    if (ventMassFlowRateFile.is_open()) ventMassFlowRateFile.close();
     ventPressureFile.close();
     logFile.close();
 
@@ -997,6 +1031,9 @@ int runVtsimnxSolverApp(const char* inputPath, const char* outputPath) {
             {"hrv_sensible_heat", hrvSensibleHeatBinName},
             {"hrv_latent_heat", hrvLatentHeatBinName},
         };
+        if (ventMassFlowRateRequested) {
+            resultFiles["vent_mass_flow_rate"] = ventMassFlowRateBinName;
+        }
         if (!writeOutputData(outputPath, artifactDirName, logFileName, resultFiles, inputData.inputJson, inputData.inputContent, timings, runMetrics, err)) {
             std::cerr << err << "\n";
             return 1;

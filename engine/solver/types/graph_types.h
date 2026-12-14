@@ -230,6 +230,9 @@ struct EdgeProperties {
     double zeta_total = 0.0;
     double eta = 0.0;
     double flow_rate = 0.0;
+    // 移流の質量流量 ṁ = ρ0·flow_rate·advection_density_ratio [kg/s]。
+    // 質量収支（#155）の受理解で圧力駆動の枝に ρ(T_風上)/ρ0 を入れる。体積収支・指定風量では 1。
+    double advection_density_ratio = 1.0;
     double heat_rate = 0.0; // 熱流量
     bool is_aircon_inflow = false; // エアコンノードへの流入（還気）ブランチか？
     double conductance = 0.0;

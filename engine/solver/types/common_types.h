@@ -32,7 +32,7 @@ namespace ToleranceConstants {
 // 型エイリアス（外部I/F向け: 可読性優先）
 using PressureMap    = std::map<std::string, double>;                         // {node} -> [Pa]
 using FlowRateMap    = std::map<std::pair<std::string, std::string>, double>; // {source, target} -> [m³/s]
-using FlowBalanceMap = std::map<std::string, double>;                         // {node} -> [m³/s] 体積流量収支
+using FlowBalanceMap = std::map<std::string, double>;                         // {node} -> [m³/s] 体積流量収支（mass では Σṁ/ρ0）
 
 // 内部計算用: 頂点番号で引く圧力 [Pa]。値のない頂点は NaN。
 using VertexPressures = std::vector<double>;
@@ -56,6 +56,11 @@ struct SimulationConstants {
     double fanCurveSmoothingWidthPa = 0.0;
     // 受理: max_i(|balance_i| - rtol·Σ_j|Q_ij|) ≤ ventilationTolerance（#150）。0 で従来の絶対のみ。
     double ventilationBalanceRelativeTolerance = 0.0;
+    // simulation.ventilation_balance="mass"（#155）。圧力の収支・受理と熱・湿気の移流を
+    // 質量流量にする。false（既定 "volume"）は体積収支・移流 ρ0·Q。
+    bool ventilationMassBalance = false;
+    // simulation.ventilation_opening_density="rho0"。mass のときだけ有効で、開口・圧損の係数を ρ0 に戻す。
+    bool ventilationOpeningDensityRho0 = false;
     // thermalTolerance は後方互換の代表値（空調温度差 [K]）。
     // 用途別の正本は以下3つ（パーサ未指定時は thermal と同じ値で埋める）。
     double thermalTolerance;

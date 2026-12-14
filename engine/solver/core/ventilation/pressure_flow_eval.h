@@ -48,6 +48,7 @@ public:
 private:
     struct FlowComputationResult {
         FlowRateMap flows;
+        FlowRateMap balanceFlows; // mass のときだけ: ノード対ごとの Σṁ/ρ0
         ventilation::BranchFlowRateMap branchFlows;
         bool ok = true;
         std::string detail;

@@ -80,6 +80,7 @@
 |---|---|
 | `vent_pressure` | Pa |
 | `vent_flow_rate` | m3/s |
+| `vent_mass_flow_rate` | kg/s（`ventilation_balance="mass"` のときだけ） |
 | `thermal_temperature` | degC |
 | `thermal_heat_rate_*` | W |
 | `humidity_x` | kg/kg' |

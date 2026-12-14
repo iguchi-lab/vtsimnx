@@ -16,6 +16,8 @@ namespace ArtifactIO {
 struct OutputSchema {
     std::vector<std::string> pressureKeys;
     std::vector<std::string> flowRateKeys;
+    // ventilation_balance="mass" のときだけ（空なら series に出さない）
+    std::vector<std::string> massFlowRateKeys;
     // 温度は 3 系列に分けて出力する
     std::vector<std::string> temperatureKeys;         // main: normal + aircon + unknown
     std::vector<std::string> temperatureKeysCapacity; // capacity

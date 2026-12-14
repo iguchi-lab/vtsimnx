@@ -2,6 +2,7 @@
 #include "core/ventilation/pressure_solver.h"
 #include "core/ventilation/flow_calculation.h"
 #include "core/ventilation/flow_curve_runtime.h"
+#include "core/ventilation/mass_flow.h"
 #include "utils/utils.h"
 #include "network/thermal_network.h"
 
@@ -122,6 +123,10 @@ std::uint64_t VentilationNetwork::pressureStructureSignature() const {
         hashCombine(h, static_cast<std::uint64_t>(boost::source(e, graph)));
         hashCombine(h, static_cast<std::uint64_t>(boost::target(e, graph)));
     }
+    // 残差の構成（キャッシュした primary Problem）が収支の設定に依存する。
+    if (massBalance_) {
+        hashCombine(h, openingDensityUpwind_ ? 0x6d61737375ULL : 0x6d61737372ULL);
+    }
     return h;
 }
 
@@ -238,6 +243,8 @@ PressureSolveResult VentilationNetwork::solvePressureDetailed(const SimulationCo
                                                               std::ostream& logs,
                                                               bool refineForCoupling) {
     ventilation::flow_curve::applySimulationTuning(constants);
+    massBalance_ = constants.ventilationMassBalance;
+    openingDensityUpwind_ = !constants.ventilationOpeningDensityRho0;
     refreshDensityCache();
     const auto sig = pressureStructureSignature();
     if (!pressureSolver_ || sig != pressureStructureSig_) {
@@ -271,6 +278,19 @@ void VentilationNetwork::applySolveResults(const PressureSolveResult& result) {
     }
     updateNodePressures(result.pressures);
     for (const auto& [edge, flow] : flows) graph[edge].flow_rate = flow;
+    if (!massBalance_) return;
+    // 受理解の ṁ を一度だけ確定する。ρ は圧力求解の開始時の値（熱の反復中に評価し直さない）。
+    for (const auto& [edge, flow] : flows) {
+        const auto sv = boost::source(edge, graph);
+        const auto tv = boost::target(edge, graph);
+        auto densityOf = [&](Vertex v) {
+            return static_cast<size_t>(v) < densityByVertex_.size()
+                       ? densityByVertex_[static_cast<size_t>(v)]
+                       : calculateDensity(graph[v].current_t);
+        };
+        graph[edge].advection_density_ratio = ventilation::massFlowRatio(
+            FlowCalculation::resolveFlowLaw(graph[edge]), flow, densityOf(sv), densityOf(tv));
+    }
 }
 
 // タイムステップに応じてノードとエッジの時変プロパティを更新

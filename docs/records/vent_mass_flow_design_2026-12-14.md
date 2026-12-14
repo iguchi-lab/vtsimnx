@@ -1,6 +1,6 @@
 # 換気の質量流量化をオプトインで比較できるようにする設計案（#155 第2段）
 
-本記録は設計案であり、`6a2e394` 時点で実装していない。現行の仕様は[第七章](../specification/07_ventilation.md)に従う。計測の根拠は[第1段の記録](vent_mass_balance_2026-12-14.md)と[第2段の記録](vent_advection_density_2026-12-14.md)である。
+本記録は設計案であり、`6a2e394` 時点で実装していない。§2〜§6 は第3段で実装した（[第3段の記録](vent_mass_balance_opt_in_2026-12-14.md)。設計案との差も同記録にある）。現行の仕様は[第七章](../specification/07_ventilation.md)に従う。計測の根拠は[第1段の記録](vent_mass_balance_2026-12-14.md)と[第2段の記録](vent_advection_density_2026-12-14.md)である。
 
 ## 1. 方針
 

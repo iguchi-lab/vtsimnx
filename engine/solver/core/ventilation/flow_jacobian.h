@@ -63,6 +63,20 @@ inline double calculateJacobian(double dp, const EdgeProperties& edgeData,
     return 0.0;
 }
 
+inline double calculateJacobian(double dp, const EdgeProperties& edgeData,
+                                FlowCalculation::FlowLaw law, double coefficientDensity) {
+    using FlowCalculation::FlowLaw;
+    using namespace ventilation::flow_curve;
+    if (law == FlowLaw::SimpleOpening) {
+        return squareRootDerivative(PressureHead(dp), openingCoefficient(edgeData, coefficientDensity));
+    }
+    if (law == FlowLaw::PressureLoss) {
+        const auto coefficient = pressureLossCoefficient(edgeData, coefficientDensity);
+        return coefficient ? squareRootDerivative(PressureHead(dp), *coefficient) : 0.0;
+    }
+    return calculateJacobian(dp, edgeData, law);
+}
+
 inline double calculateJacobian(double dp, const EdgeProperties& edgeData) {
     return calculateJacobian(dp, edgeData, FlowCalculation::resolveFlowLaw(edgeData));
 }

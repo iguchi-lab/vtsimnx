@@ -15,7 +15,8 @@ inline double calcAdvectionHeat(double sourceTemp, double targetTemp, const Edge
     double flowRate = edgeData.flow_rate; // m3/s
     if (std::abs(flowRate) < archenv::FLOW_RATE_MIN) return 0.0;
     
-    double mDotCp = archenv::DENSITY_DRY_AIR * archenv::SPECIFIC_HEAT_AIR * flowRate;
+    double mDotCp = archenv::DENSITY_DRY_AIR * archenv::SPECIFIC_HEAT_AIR * flowRate *
+                    edgeData.advection_density_ratio;
     // 符号付き風量に基づいた熱移動量（source -> target 向きを正とする）
     // flowRate > 0 のとき: mDotCpAbs * (sourceTemp - targetTemp)
     // flowRate < 0 のとき: mDotCpAbs * (targetTemp - sourceTemp)
@@ -30,7 +31,7 @@ inline double calcAdvectionHeatMoist(double sourceTemp,
                                     const EdgeProperties& edgeData) {
     double flowRate = edgeData.flow_rate;
     if (std::abs(flowRate) < archenv::FLOW_RATE_MIN) return 0.0;
-    const double mDot = archenv::DENSITY_DRY_AIR * flowRate;
+    const double mDot = archenv::DENSITY_DRY_AIR * flowRate * edgeData.advection_density_ratio;
     const double hSrc = archenv::total_enthalpy_from_x(sourceTemp, sourceX);
     const double hTgt = archenv::total_enthalpy_from_x(targetTemp, targetX);
     return mDot * (hSrc - hTgt);

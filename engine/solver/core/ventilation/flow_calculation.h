@@ -55,6 +55,21 @@ inline double calculateUnifiedFlow(double dp, const EdgeProperties& edgeData, Fl
     return 0.0;
 }
 
+// 開口・圧損の係数を密度 coefficientDensity [kg/m³] で評価する版（質量収支、#155）。
+// 他の区分は上と同じ値を返す。
+inline double calculateUnifiedFlow(double dp, const EdgeProperties& edgeData, FlowLaw law,
+                                   double coefficientDensity) {
+    using namespace ventilation::flow_curve;
+    if (law == FlowLaw::SimpleOpening) {
+        return squareRootFlow(PressureHead(dp), openingCoefficient(edgeData, coefficientDensity));
+    }
+    if (law == FlowLaw::PressureLoss) {
+        const auto coefficient = pressureLossCoefficient(edgeData, coefficientDensity);
+        return coefficient ? squareRootFlow(PressureHead(dp), *coefficient) : 0.0;
+    }
+    return calculateUnifiedFlow(dp, edgeData, law);
+}
+
 // Public/mutable-edge callers classify the current state on every call. This
 // preserves fixed-flow overrides and enable/disable changes between timesteps.
 inline double calculateUnifiedFlow(double dp, const EdgeProperties& edgeData) {

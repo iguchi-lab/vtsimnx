@@ -64,6 +64,9 @@ nlohmann::json schemaToJson(long length, long timestepSec, const OutputSchema& s
         {"hrv_sensible_heat", {{"keys", s.hrvSensibleHeatKeys}}},
         {"hrv_latent_heat", {{"keys", s.hrvLatentHeatKeys}}},
     };
+    if (!s.massFlowRateKeys.empty()) {
+        j["series"]["vent_mass_flow_rate"] = {{"keys", s.massFlowRateKeys}};
+    }
     return j;
 }
 

@@ -1,6 +1,7 @@
 #include "core/ventilation/pressure_constraints.h"
 #include "core/ventilation/flow_calculation.h"
 #include "core/ventilation/flow_jacobian.h"
+#include "core/ventilation/mass_flow.h"
 #include "utils/utils.h"
 
 #include <ceres/ceres.h>
@@ -33,7 +34,7 @@ public:
         const std::vector<double>* densityByVertex, size_t numParameters,
         const std::vector<Edge>* openingEdges = nullptr)
         : graph_(graph), densityByVertex_(densityByVertex),
-          numParameters_(numParameters) {
+          numParameters_(numParameters), mass_(ventilation::flow_curve::massBalance()) {
         const std::unordered_set<Vertex> members(vertices.begin(), vertices.end());
         for (auto v : vertices) {
             for (auto edge : incidentEdgesByVertex[static_cast<size_t>(v)]) {
@@ -119,21 +120,30 @@ public:
             if (index < 0 || jacobians == nullptr) return;
             if (jacobians[index] != nullptr) jacobians[index][0] += value;
         };
+        // mass: r̃ = Σṁ/ρ0。各枝の Q と ∂Q/∂p に ṁ/(ρ0·Q) を掛ける（体積収支では掛けない）。
         double inflow = 0.0;
         double outflow = 0.0;
         for (const auto& term : terms_) {
             if (term.flowIndex >= 0) {
-                const double q = parameters[term.flowIndex][0];
+                double q = parameters[term.flowIndex][0];
+                double ratio = 1.0;
+                if (mass_) {
+                    ratio = ventilation::massFlowRatio(
+                        term.law, q, densityAt(term.source), densityAt(term.target));
+                    q *= ratio;
+                }
                 if (term.out) outflow += q;
                 if (term.in) inflow += q;
-                addJacobian(term.flowIndex, term.in ? 1.0 : -1.0);
+                addJacobian(term.flowIndex, term.in ? ratio : -ratio);
                 continue;
             }
             const auto& ep = graph_[term.edge];
+            const double sourceDensity = densityAt(term.source);
+            const double targetDensity = densityAt(term.target);
             const double sTotal = pressure(term.source, term.sourceIndex)
-                - densityAt(term.source) * archenv::GRAVITY * ep.h_from;
+                - sourceDensity * archenv::GRAVITY * ep.h_from;
             const double tTotal = pressure(term.target, term.targetIndex)
-                - densityAt(term.target) * archenv::GRAVITY * ep.h_to;
+                - targetDensity * archenv::GRAVITY * ep.h_to;
             const double dp = sTotal - tTotal;
             double q = 0.0;
             double derivative = 0.0;
@@ -141,11 +151,23 @@ public:
                 const auto gap = term.gap->evaluate(dp);
                 q = gap.flow;
                 derivative = gap.derivative;
+            } else if (mass_) {
+                const double rhoK = ventilation::coefficientDensity(dp, sourceDensity, targetDensity);
+                q = FlowCalculation::calculateUnifiedFlow(dp, ep, term.law, rhoK);
+                if (jacobians != nullptr) {
+                    derivative = FlowJacobianCommon::calculateJacobian(dp, ep, term.law, rhoK);
+                }
             } else {
                 q = FlowCalculation::calculateUnifiedFlow(dp, ep, term.law);
                 if (jacobians != nullptr) {
                     derivative = FlowJacobianCommon::calculateJacobian(dp, ep, term.law);
                 }
+            }
+            if (mass_) {
+                const double ratio =
+                    ventilation::massFlowRatio(term.law, q, sourceDensity, targetDensity);
+                q *= ratio;
+                derivative *= ratio;
             }
             if (term.out) outflow += q;
             if (term.in) inflow += q;
@@ -177,6 +199,7 @@ private:
     const Graph& graph_;
     const std::vector<double>* densityByVertex_;
     size_t numParameters_;
+    bool mass_;
     std::vector<Term> terms_;
     std::vector<int> parameterIndices_;
 
@@ -189,13 +212,23 @@ private:
 class OpeningPressureConstraint final : public ceres::CostFunction {
 public:
     OpeningPressureConstraint(const Graph& graph, Edge edge, bool sourceUnknown, bool targetUnknown)
-        : coefficient_(ventilation::flow_curve::openingCoefficient(graph[edge])) {
+        : coefficient_(ventilation::flow_curve::openingCoefficient(graph[edge])),
+          reverseCoefficient_(coefficient_) {
         const auto& source = graph[boost::source(edge, graph)];
         const auto& target = graph[boost::target(edge, graph)];
         fixedSource_ = source.current_p;
         fixedTarget_ = target.current_p;
-        sourceHead_ = calculateDensity(source.current_t) * archenv::GRAVITY * graph[edge].h_from;
-        targetHead_ = calculateDensity(target.current_t) * archenv::GRAVITY * graph[edge].h_to;
+        const double sourceDensity = calculateDensity(source.current_t);
+        const double targetDensity = calculateDensity(target.current_t);
+        sourceHead_ = sourceDensity * archenv::GRAVITY * graph[edge].h_from;
+        targetHead_ = targetDensity * archenv::GRAVITY * graph[edge].h_to;
+        if (ventilation::flow_curve::massBalance()) {
+            // 風上は補助流量の符号で決める（正: source 側）。
+            coefficient_ = ventilation::flow_curve::openingCoefficient(
+                graph[edge], ventilation::coefficientDensity(1.0, sourceDensity, targetDensity));
+            reverseCoefficient_ = ventilation::flow_curve::openingCoefficient(
+                graph[edge], ventilation::coefficientDensity(-1.0, sourceDensity, targetDensity));
+        }
         sourceIndex_ = sourceUnknown ? 1 : -1;
         targetIndex_ = targetUnknown ? (sourceUnknown ? 2 : 1) : -1;
         set_num_residuals(1);
@@ -203,7 +236,8 @@ public:
     }
 
     bool Evaluate(double const* const* p, double* residual, double** jacobian) const override {
-        const auto drop = ventilation::flow_curve::invertOpeningFlow(p[0][0], coefficient_);
+        const auto drop = ventilation::flow_curve::invertOpeningFlow(
+            p[0][0], p[0][0] >= 0.0 ? coefficient_ : reverseCoefficient_);
         const double source = sourceIndex_ < 0 ? fixedSource_ : p[sourceIndex_][0];
         const double target = targetIndex_ < 0 ? fixedTarget_ : p[targetIndex_][0];
         residual[0] = (source - sourceHead_) - (target - targetHead_) - drop.pressure;
@@ -217,6 +251,7 @@ public:
 
 private:
     double coefficient_;
+    double reverseCoefficient_;
     double fixedSource_, fixedTarget_, sourceHead_, targetHead_;
     int sourceIndex_, targetIndex_;
 };

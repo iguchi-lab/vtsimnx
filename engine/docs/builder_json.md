@@ -242,6 +242,8 @@ builder / validation は、時系列になり得るフィールドを **`simulat
 
 `wind_pressure_nodes` の継続処理は、外壁の固定圧が前時刻の受理値から跳躍して通常の圧力求解が不合格のときだけ働く（[仕様書 第七章](../../docs/specification/07_ventilation.md)）。
 
+`ventilation_balance: "mass"` は換気の圧力収支と熱・湿気の移流を質量流量にする比較用のオプトインで、既定は `"volume"`。`ventilation_opening_density`（`"upwind"` / `"rho0"`）は `"mass"` のときだけ指定でき、それ以外はエラーになる（[仕様書 第七章 §2.2](../../docs/specification/07_ventilation.md#22-質量流量収支オプトイン)）。
+
 補足（濃度/湿度）:
 
 - **`simulation.calc_flag.c`**: 濃度計算（c）の全体ON/OFF
@@ -508,6 +510,7 @@ solver は `artifact_dir` に **schema（キー配列）** と **時系列バイ
 - 換気ネットワーク:
   - `vent_pressure`: ノード圧力
   - `vent_flow_rate`: ブランチ風量
+  - `vent_mass_flow_rate`: 移流の質量流量（kg/s）。`simulation.ventilation_balance="mass"` のときだけ
 - 熱ネットワーク:
   - `thermal_temperature` / `thermal_temperature_capacity` / `thermal_temperature_layer`
   - `thermal_heat_rate_*`: 各種熱流量カテゴリ

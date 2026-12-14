@@ -11,6 +11,9 @@ inline constexpr double kDefaultFanSmoothingWidthPa = archenv::TOLERANCE_MEDIUM;
 struct RuntimeTuning {
     double pressureLinearLimitPa = kDefaultPressureLinearLimitPa;
     double fanSmoothingWidthPa = kDefaultFanSmoothingWidthPa;
+    // simulation.ventilation_balance="mass" / ventilation_opening_density（#155）
+    bool massBalance = false;
+    bool openingDensityUpwind = true;
 };
 
 inline RuntimeTuning& runtimeTuning() {
@@ -37,6 +40,8 @@ inline void applySimulationTuning(const SimulationConstants& constants) {
     auto& tuning = runtimeTuning();
     tuning.pressureLinearLimitPa = effectivePressureLinearLimitPa(constants);
     tuning.fanSmoothingWidthPa = effectiveFanSmoothingWidthPa(constants);
+    tuning.massBalance = constants.ventilationMassBalance;
+    tuning.openingDensityUpwind = !constants.ventilationOpeningDensityRho0;
 }
 
 inline double pressureLinearLimitPa() noexcept {
@@ -45,6 +50,10 @@ inline double pressureLinearLimitPa() noexcept {
 
 inline double fanSmoothingWidthPa() noexcept {
     return runtimeTuning().fanSmoothingWidthPa;
+}
+
+inline bool massBalance() noexcept {
+    return runtimeTuning().massBalance;
 }
 
 } // namespace ventilation::flow_curve

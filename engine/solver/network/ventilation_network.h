@@ -56,6 +56,9 @@ private:
     mutable std::vector<double> densityByVertex_;
     mutable std::uint64_t pressureStructureSig_ = 0;
     mutable bool pressureStructureValid_ = false;
+    // 直近の圧力求解の simulation.ventilation_balance（"mass" なら true、#155）
+    bool massBalance_ = false;
+    bool openingDensityUpwind_ = true;
     std::unique_ptr<PressureSolver> pressureSolver_;
 
 public:
@@ -114,6 +117,8 @@ public:
     std::vector<double> collectPressureValues() const;
     const std::vector<std::string>& getFlowRateKeys() const;
     std::vector<double> collectFlowRateValues() const;
+    // 移流の質量流量 [kg/s]（ρ0·flow_rate·advection_density_ratio）。キー順は getFlowRateKeys と同一。
+    std::vector<double> collectMassFlowRateValues() const;
     // 湿気移動量（kg/s, 水分基準）。キー順は getFlowRateKeys と同一。
     std::vector<double> collectHumidityFluxValues() const;
     // 汚染物質移動量（濃度×流量, count/s 相当）。キー順は getFlowRateKeys と同一。

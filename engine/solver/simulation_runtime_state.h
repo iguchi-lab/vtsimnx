@@ -19,6 +19,7 @@ inline void copyRuntime(const VertexProperties& from, VertexProperties& to) {
 
 inline void copyRuntime(const EdgeProperties& from, EdgeProperties& to) {
     to.flow_rate = from.flow_rate;
+    to.advection_density_ratio = from.advection_density_ratio;
     to.current_vol = from.current_vol;
     to.p_max = from.p_max;
     to.p1 = from.p1;
