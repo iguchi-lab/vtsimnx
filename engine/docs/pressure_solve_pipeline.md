@@ -40,7 +40,10 @@ flowchart TD
 ```mermaid
 flowchart TD
     A["未知圧ノード?"} -->|なし| F["fixed_pressure<br/>流量だけ評価"]
-    A -->|あり| B["通常試行 PressureCeresTrials"]
+    A -->|あり| N["自前 Newton（pressure_newton.cpp）"]
+    N --> NP{"物理合格?"}
+    NP -->|Yes| OK1
+    NP -->|No| B["通常試行 PressureCeresTrials"]
     B --> P{"物理合格?"}
     P -->|Yes| OK1["method=primary"]
     P -->|No| C["スーパーノード fallback"]
@@ -61,7 +64,13 @@ flowchart TD
 
 ---
 
-## 3. 通常試行（同一の Ceres 問題）
+## 3. 自前 Newton（#235）
+
+`ventilation::solvePressureNewton()`（`pressure_newton.cpp`）が、Ceres の `Problem` に登録した残差ブロックの `CostFunction::Evaluate` を直接呼んで、疎ヤコビアンを組み、Gauss–Newton（`Eigen::SparseQR`、Armijo の後退直線探索）で解きます。残差の最大値が 0.1·ε_v 以下になったら `checkSearchStop()` で物理合否を判定し、合格ならそこで返します（`method=primary`、ログ `Newton: 収束`）。未収束・特異・直線探索失敗・物理不合格のときは出発点に戻し、次の Ceres 試行に進みます（ログ `→ Ceres`）。損失関数や多次元パラメータブロックがある問題は扱わず、そのまま Ceres に進みます。`refineForCoupling` のときは使いません。
+
+計測値: `pressure_newton_accepted`（Newton で受理）、`pressure_newton_to_ceres`（Newton を試して Ceres に回った）、`pressure_newton_iterations`。
+
+## 3b. 通常試行（同一の Ceres 問題）
 
 未知変数はノード圧力だけです。枝流量は残差の中で評価します。問題構成は `pressure_constraints.cpp`、試行設定は `pressure_solver_trial_spec.h`。
 

@@ -1,0 +1,202 @@
+#include "core/ventilation/pressure_newton.h"
+
+#include <Eigen/OrderingMethods>
+#include <Eigen/SparseCore>
+#include <Eigen/SparseQR>
+
+#include <algorithm>
+#include <cmath>
+#include <unordered_map>
+#include <vector>
+
+namespace ventilation {
+namespace {
+
+struct BlockInfo {
+    const ceres::CostFunction* cost = nullptr;
+    std::vector<double*> parameters;
+    std::vector<int> columns;  // -1: 定数ブロック
+    int residualOffset = 0;
+};
+
+struct Layout {
+    std::vector<BlockInfo> blocks;
+    std::vector<double*> unknowns;
+    int numResiduals = 0;
+    bool usable = true;
+    const char* reason = "";
+};
+
+Layout buildLayout(ceres::Problem& problem) {
+    Layout layout;
+    std::vector<double*> parameterBlocks;
+    problem.GetParameterBlocks(&parameterBlocks);
+    std::unordered_map<const double*, int> column;
+    for (double* block : parameterBlocks) {
+        if (problem.ParameterBlockSize(block) != 1) {
+            layout.usable = false;
+            layout.reason = "multi-dimensional parameter block";
+            return layout;
+        }
+        if (problem.IsParameterBlockConstant(block)) continue;
+        column.emplace(block, static_cast<int>(layout.unknowns.size()));
+        layout.unknowns.push_back(block);
+    }
+    std::vector<ceres::ResidualBlockId> ids;
+    problem.GetResidualBlocks(&ids);
+    layout.blocks.reserve(ids.size());
+    for (auto id : ids) {
+        if (problem.GetLossFunctionForResidualBlock(id) != nullptr) {
+            layout.usable = false;
+            layout.reason = "loss function";
+            return layout;
+        }
+        BlockInfo info;
+        info.cost = problem.GetCostFunctionForResidualBlock(id);
+        problem.GetParameterBlocksForResidualBlock(id, &info.parameters);
+        info.columns.reserve(info.parameters.size());
+        for (double* p : info.parameters) {
+            const auto it = column.find(p);
+            info.columns.push_back(it == column.end() ? -1 : it->second);
+        }
+        info.residualOffset = layout.numResiduals;
+        layout.numResiduals += info.cost->num_residuals();
+        layout.blocks.push_back(std::move(info));
+    }
+    if (layout.unknowns.empty() || layout.numResiduals < static_cast<int>(layout.unknowns.size())) {
+        layout.usable = false;
+        layout.reason = "underdetermined";
+    }
+    return layout;
+}
+
+// 残差（と必要ならヤコビアン）を評価する。失敗・非有限なら false。
+bool evaluate(const Layout& layout, Eigen::VectorXd& r,
+              std::vector<Eigen::Triplet<double>>* triplets) {
+    r.resize(layout.numResiduals);
+    std::vector<double> local;
+    std::vector<double*> jac;
+    std::vector<std::vector<double>> jacStorage;
+    for (const auto& block : layout.blocks) {
+        const int m = block.cost->num_residuals();
+        local.assign(static_cast<size_t>(m), 0.0);
+        jac.assign(block.parameters.size(), nullptr);
+        if (triplets != nullptr) {
+            jacStorage.assign(block.parameters.size(), std::vector<double>(static_cast<size_t>(m), 0.0));
+            for (size_t j = 0; j < block.parameters.size(); ++j) {
+                if (block.columns[j] >= 0) jac[j] = jacStorage[j].data();
+            }
+        }
+        if (!block.cost->Evaluate(block.parameters.data(), local.data(),
+                                  triplets != nullptr ? jac.data() : nullptr)) {
+            return false;
+        }
+        for (int i = 0; i < m; ++i) {
+            if (!std::isfinite(local[static_cast<size_t>(i)])) return false;
+            r[block.residualOffset + i] = local[static_cast<size_t>(i)];
+        }
+        if (triplets != nullptr) {
+            for (size_t j = 0; j < block.parameters.size(); ++j) {
+                if (block.columns[j] < 0) continue;
+                for (int i = 0; i < m; ++i) {
+                    const double v = jacStorage[j][static_cast<size_t>(i)];
+                    if (!std::isfinite(v)) return false;
+                    if (v != 0.0) triplets->emplace_back(block.residualOffset + i, block.columns[j], v);
+                }
+            }
+        }
+    }
+    return true;
+}
+
+} // namespace
+
+PressureNewtonResult solvePressureNewton(ceres::Problem& problem, const PressureNewtonOptions& options) {
+    PressureNewtonResult result;
+    const Layout layout = buildLayout(problem);
+    if (!layout.usable) {
+        result.reason = layout.reason;
+        return result;
+    }
+    result.usable = true;
+    const int n = static_cast<int>(layout.unknowns.size());
+    std::vector<double> x0(static_cast<size_t>(n));
+    for (int j = 0; j < n; ++j) x0[static_cast<size_t>(j)] = *layout.unknowns[static_cast<size_t>(j)];
+    auto restore = [&]() {
+        for (int j = 0; j < n; ++j) *layout.unknowns[static_cast<size_t>(j)] = x0[static_cast<size_t>(j)];
+    };
+
+    Eigen::VectorXd r;
+    std::vector<Eigen::Triplet<double>> triplets;
+    if (!evaluate(layout, r, &triplets)) {
+        result.reason = "evaluation failed";
+        restore();
+        return result;
+    }
+    double cost = 0.5 * r.squaredNorm();
+    result.initialCost = result.finalCost = cost;
+    Eigen::SparseMatrix<double> J(layout.numResiduals, n);
+    Eigen::SparseQR<Eigen::SparseMatrix<double>, Eigen::COLAMDOrdering<int>> qr;
+    Eigen::VectorXd trial;
+    std::vector<double> xBase(static_cast<size_t>(n));
+
+    for (int it = 0; it < options.maxIterations; ++it) {
+        if (r.cwiseAbs().maxCoeff() <= options.residualTol) {
+            result.finished = true;
+            break;
+        }
+        J.setFromTriplets(triplets.begin(), triplets.end());
+        J.makeCompressed();
+        qr.compute(J);
+        if (qr.info() != Eigen::Success || qr.rank() < n) {
+            result.reason = "singular jacobian";
+            break;
+        }
+        const Eigen::VectorXd dx = qr.solve(-r);
+        if (qr.info() != Eigen::Success || !dx.allFinite()) {
+            result.reason = "linear solve failed";
+            break;
+        }
+        for (int j = 0; j < n; ++j) xBase[static_cast<size_t>(j)] = *layout.unknowns[static_cast<size_t>(j)];
+        // Gauss–Newton 方向は ½‖r‖² の降下方向。Armijo 条件で歩幅を選ぶ。
+        const double slope = -2.0 * cost;  // d/dα ½‖r + αJdx‖² at α=0（J dx = -r のとき）
+        double alpha = 1.0;
+        bool accepted = false;
+        for (int k = 0; k < options.maxBacktracks; ++k) {
+            for (int j = 0; j < n; ++j) {
+                *layout.unknowns[static_cast<size_t>(j)] = xBase[static_cast<size_t>(j)] + alpha * dx[j];
+            }
+            if (evaluate(layout, trial, nullptr)) {
+                const double trialCost = 0.5 * trial.squaredNorm();
+                if (trialCost <= cost + 1e-4 * alpha * slope) {
+                    accepted = true;
+                    break;
+                }
+            }
+            alpha *= 0.5;
+        }
+        if (!accepted) {
+            for (int j = 0; j < n; ++j) *layout.unknowns[static_cast<size_t>(j)] = xBase[static_cast<size_t>(j)];
+            result.reason = "line search failed";
+            break;
+        }
+        ++result.iterations;
+        triplets.clear();
+        if (!evaluate(layout, r, &triplets)) {
+            result.reason = "evaluation failed";
+            break;
+        }
+        cost = 0.5 * r.squaredNorm();
+        result.finalCost = cost;
+    }
+    if (!result.finished && r.size() > 0 && r.cwiseAbs().maxCoeff() <= options.residualTol) {
+        result.finished = true;
+    }
+    if (!result.finished) {
+        if (result.reason[0] == '\0') result.reason = "max iterations";
+        restore();
+    }
+    return result;
+}
+
+} // namespace ventilation

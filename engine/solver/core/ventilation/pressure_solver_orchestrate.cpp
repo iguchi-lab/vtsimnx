@@ -54,6 +54,13 @@ PressureSolver::Impl::SolverResult PressureSolver::Impl::solvePressures(
     ceres::Solver::Summary summary;
     PressureCeresTrials(network_, logFile_).searchPrimaryPressure(
         constants, problem, summary, setup, tols.massBalanceMaxAbs, refineForCoupling);
+    auto withNewton = [&](PressureSolveResult r) {
+        r.newtonAttempted = setup.newtonAttempted;
+        r.newtonAccepted = setup.newtonAccepted && r.accepted && r.method == "primary";
+        r.newtonIterations = setup.newtonIterations;
+        if (r.newtonAccepted) r.ceresIterations = 0;
+        return r;
+    };
 
     // 外部出力用。fallback が setup.pressures を書き換える前に確定する。
     PressureMap pressureMap = flow.extractPressures(pressures, nodeNames);
@@ -88,21 +95,21 @@ PressureSolver::Impl::SolverResult PressureSolver::Impl::solvePressures(
             writeDomainLog(logFile_, "圧力",
                      "物理収支合格 | mass_maxAbs=" + acceptedLog.str() +
                          " | tol=" + std::to_string(tols.massBalanceMaxAbs));
-            return makeEvaluatedPressureResult(std::move(pressureMap), std::move(eval),
-                                               "primary", summary);
+            return withNewton(makeEvaluatedPressureResult(std::move(pressureMap), std::move(eval),
+                                                          "primary", summary));
         }
     }
 
     auto fallbackResult = PressureFallbackSolver(*this).run(constants, setup, summary);
     if (fallbackResult) {
-        return *fallbackResult;
+        return withNewton(std::move(*fallbackResult));
     }
     if (auto mixed = PressureMixedOpeningSolver(network_, logFile_).tryMixedOpeningPressure(
             constants, setup, vertexPressures, tols.massBalanceMaxAbs)) {
-        return std::move(*mixed);
+        return withNewton(std::move(*mixed));
     }
 
     network_.setLastPressureConverged(false);
-    return makeEvaluatedPressureResult(std::move(pressureMap), std::move(eval),
-                                       "primary", summary);
+    return withNewton(makeEvaluatedPressureResult(std::move(pressureMap), std::move(eval),
+                                                  "primary", summary));
 }

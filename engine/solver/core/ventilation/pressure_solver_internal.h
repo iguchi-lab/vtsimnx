@@ -20,6 +20,10 @@ struct PressureSolverSetup {
     std::vector<int> vertexToParameterIndexVec;
     // 高速化用: incident edges（全エッジ走査を避ける）
     std::vector<std::vector<Edge>> incidentEdgesByVertex;
+    // 直近の searchPrimaryPressure で自前 Newton を試したか・物理合格したか（計測用）
+    bool newtonAttempted = false;
+    bool newtonAccepted = false;
+    int newtonIterations = 0;
 };
 
 // Only the evaluation of the pressure map being returned determines acceptance.
