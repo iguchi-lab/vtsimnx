@@ -1,5 +1,6 @@
 #include "network/humidity_network.h"
 #include "aircon/aircon_latent.h"
+#include "aircon/aircon_tolerances.h"
 
 #include "aircon/aircon_network_utils.h"
 #include "aircon/aircon_humidity_control.h"
@@ -181,6 +182,10 @@ LatentProcessResult estimateLatentProcess(const AirconValidationData& validData,
         result.unboundedSupplyRhPercent = rhPercent(std::max(0.0, result.supplyX));
         result.saturationLimited = result.supplyX > result.supplyXUpperBound;
         result.supplyX = std::clamp(result.supplyX, 0.0, std::min(xIn, result.supplyXUpperBound));
+        // 丸めで吸込よりわずかに乾いた吹出（除湿量 ~1e-13 kg/s）を乾きコイルとして扱う。
+        // 微小な正の除湿量が残ると吹出湿度が固定境界のままになり、
+        // 吹出=吸込の関係を外側反復で1回ずつ追うことになって収束が極端に遅くなる。
+        if (xIn - result.supplyX <= aircon::tol::kDryCoilX) result.supplyX = xIn;
         result.supplyRhPercent = rhPercent(result.supplyX);
         result.condensationRateKgPerS = kAirDensity * std::abs(airFlowRate) * (xIn - result.supplyX);
         result.latentHeatCapacity = result.condensationRateKgPerS * archenv::vapor_latent_heat(tOut);

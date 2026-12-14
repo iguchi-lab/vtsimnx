@@ -13,6 +13,7 @@ constexpr double kHistorySetpointK = 1e-8;   // 吹出湿度割線の設定一�
 constexpr double kBracketSpanK = 1e-8;       // 過冷却区間の幅
 constexpr double kHumidityDf = 1e-14;        // 割線の残差差
 constexpr double kSupplyX = 1e-9;            // 吹出湿度の既定許容
+constexpr double kDryCoilX = 1e-10;          // 吸込との差がこれ以下なら乾きコイル（除湿 0）
 constexpr double kCoilLimitW = 1e-6;         // コイル由来上限が意味を持つ全熱
 constexpr double kHeatDenom = 1e-9;          // ρcpV の床（W/K）
 constexpr double kHasFlowM3s = 1e-8;         // 探索が風量ありとみなす
