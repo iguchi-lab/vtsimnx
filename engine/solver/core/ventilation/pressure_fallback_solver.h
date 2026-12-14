@@ -74,7 +74,7 @@ private:
 
     struct FullNodeSolveResult {
         FullNodeSetup setup;
-        PressureMap pressureMap;
+        VertexPressures pressures;
         ceres::Solver::Summary summary;
         bool ok = false;
     };

@@ -16,7 +16,7 @@ public:
     std::optional<PressureSolveResult> tryMixedOpeningPressure(
         const SimulationConstants& constants,
         const PressureSolverSetup& setup,
-        const PressureMap& seed,
+        const VertexPressures& seed,
         double tolerance);
 
 private:

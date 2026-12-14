@@ -22,13 +22,14 @@ PressureSolver::Impl::SolverResult PressureSolver::Impl::solvePressures(
     if (!ensurePrimaryProblemCached()) {
         // calc_p ノードなし = 全圧既知。流量のみ評価して自明解として受理する。
         writeDomainLog(logFile_, "圧力", "[INFO] 圧力未知ノードがないため固定圧ネットワークとして流量評価します");
-        PressureMap pressureMap;
         const auto& graph = network_.getGraph();
+        VertexPressures vertexPressures(boost::num_vertices(graph));
         for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
-            pressureMap[graph[v].key] = graph[v].current_p;
+            vertexPressures[v] = graph[v].current_p;
         }
+        const PressureMap pressureMap = flow.toPressureMap(vertexPressures);
         auto eval = flow.evaluatePressureSolution(
-            pressureMap,
+            vertexPressures,
             tols.massBalanceMaxAbs,
             /*keepBranchFlows=*/true,
             tols.massBalanceRelative);
@@ -54,9 +55,12 @@ PressureSolver::Impl::SolverResult PressureSolver::Impl::solvePressures(
     PressureCeresTrials(network_, logFile_).searchPrimaryPressure(
         constants, problem, summary, setup, tols.massBalanceMaxAbs, refineForCoupling);
 
+    // 外部出力用。fallback が setup.pressures を書き換える前に確定する。
     PressureMap pressureMap = flow.extractPressures(pressures, nodeNames);
+    const VertexPressures vertexPressures =
+        flow.extractVertexPressures(pressures, setup.vertexToParameterIndexVec);
     auto eval = flow.evaluatePressureSolution(
-        pressureMap,
+        vertexPressures,
         tols.massBalanceMaxAbs,
         /*keepBranchFlows=*/true,
         tols.massBalanceRelative);
@@ -94,7 +98,7 @@ PressureSolver::Impl::SolverResult PressureSolver::Impl::solvePressures(
         return *fallbackResult;
     }
     if (auto mixed = PressureMixedOpeningSolver(network_, logFile_).tryMixedOpeningPressure(
-            constants, setup, pressureMap, tols.massBalanceMaxAbs)) {
+            constants, setup, vertexPressures, tols.massBalanceMaxAbs)) {
         return std::move(*mixed);
     }
 

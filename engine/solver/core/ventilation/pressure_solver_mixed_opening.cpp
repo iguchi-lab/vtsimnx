@@ -15,7 +15,7 @@ PressureMixedOpeningSolver::PressureMixedOpeningSolver(VentilationNetwork& netwo
 
 std::optional<PressureSolveResult> PressureMixedOpeningSolver::tryMixedOpeningPressure(
         const SimulationConstants& constants, const PressureSolverSetup& setup,
-        const PressureMap& seed, double tolerance) {
+        const VertexPressures& seed, double tolerance) {
     const auto& graph = network_.getGraph();
     const auto& indices = setup.vertexToParameterIndexVec;
     std::vector<Edge> openings;
@@ -36,9 +36,9 @@ std::optional<PressureSolveResult> PressureMixedOpeningSolver::tryMixedOpeningPr
     if (openings.empty()) return std::nullopt;
 
     std::vector<double> pressures(setup.nodeNames.size());
-    for (size_t i = 0; i < pressures.size(); ++i) {
-        const double candidate = seed.at(setup.nodeNames[i]);
-        pressures[i] = std::isfinite(candidate) ? candidate : setup.pressures[i];
+    for (const auto& [vertex, index] : setup.vertexToParameterIndex) {
+        const double candidate = seed.at(vertex);
+        pressures[index] = std::isfinite(candidate) ? candidate : setup.pressures[index];
     }
     ceres::Problem problem;
     const auto* density = network_.densityCache();
@@ -69,16 +69,17 @@ std::optional<PressureSolveResult> PressureMixedOpeningSolver::tryMixedOpeningPr
     options.parameter_tolerance = 1e-15;
     ceres::Solver::Summary summary;
     ceres::Solve(options, &problem, &summary);
-    auto candidate = flowEval_.extractPressures(pressures, setup.nodeNames);
     // Recompute all flows from the original laws. Auxiliary flows are search variables only.
     const double massBalanceRelative = effectiveVentilationBalanceRelativeTolerance(constants);
     auto evaluation = flowEval_.evaluatePressureSolution(
-        candidate, tolerance, /*keepBranchFlows=*/true, massBalanceRelative);
+        flowEval_.extractVertexPressures(pressures, indices),
+        tolerance, /*keepBranchFlows=*/true, massBalanceRelative);
     writeDomainLog(logFile_, "圧力", evaluation.accepted
         ? "開口枝の風量を未知数とした再試行: 物理収支合格"
         : "開口枝の風量を未知数とした再試行: 解を不採用");
     if (!evaluation.accepted) return std::nullopt;
     network_.setLastPressureConverged(true);
-    return makeEvaluatedPressureResult(std::move(candidate), std::move(evaluation),
+    return makeEvaluatedPressureResult(flowEval_.extractPressures(pressures, setup.nodeNames),
+                                      std::move(evaluation),
                                       "mixed_opening", summary, /*usedFallback=*/true);
 }

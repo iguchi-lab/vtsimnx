@@ -34,6 +34,9 @@ using PressureMap    = std::map<std::string, double>;                         //
 using FlowRateMap    = std::map<std::pair<std::string, std::string>, double>; // {source, target} -> [m³/s]
 using FlowBalanceMap = std::map<std::string, double>;                         // {node} -> [m³/s] 体積流量収支
 
+// 内部計算用: 頂点番号で引く圧力 [Pa]。値のない頂点は NaN。
+using VertexPressures = std::vector<double>;
+
 using TemperatureMap = std::map<std::string, double>;                         // {node} -> [K]
 using HeatRateMap    = std::map<std::pair<std::string, std::string>, double>; // {source, target} -> [W]
 using HeatBalanceMap = std::map<std::string, double>;                         // {node} -> [W]

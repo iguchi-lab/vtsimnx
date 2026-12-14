@@ -259,11 +259,12 @@ void PressureCeresTrials::searchPrimaryPressure(const SimulationConstants& const
     // A trial can end the search, but this flag never authorizes its output.
     auto checkSearchStop = [&]() -> bool {
         if (!std::isfinite(summary.final_cost)) return false;
-        PressureMap pressureMap = flowEval_.extractPressures(setup.pressures, setup.nodeNames);
+        const VertexPressures vertexPressures =
+            flowEval_.extractVertexPressures(setup.pressures, setup.vertexToParameterIndexVec);
         const double massBalanceRelative =
             effectiveVentilationBalanceRelativeTolerance(constants);
         auto eval = flowEval_.evaluatePressureSolution(
-            pressureMap, massBalanceMaxAbs, /*keepBranchFlows=*/false, massBalanceRelative);
+            vertexPressures, massBalanceMaxAbs, /*keepBranchFlows=*/false, massBalanceRelative);
         if (eval.flowOk && eval.accepted) {
             stopSearch = true;
             writeDomainLog(logFile_, "圧力", "物理収支合格のため試行を終了します (mass_maxAbs=" +

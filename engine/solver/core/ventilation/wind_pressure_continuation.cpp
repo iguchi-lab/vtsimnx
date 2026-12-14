@@ -16,21 +16,27 @@
 namespace ventilation {
 namespace {
 
-std::map<std::string, double> snapshotPressures(const Graph& graph) {
-    std::map<std::string, double> out;
+VertexPressures snapshotPressures(const Graph& graph) {
+    VertexPressures out(boost::num_vertices(graph));
     for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
-        out.emplace(graph[v].key, graph[v].current_p);
+        out[v] = graph[v].current_p;
     }
     return out;
 }
 
-void restorePressures(Graph& graph,
-                      const std::unordered_map<std::string, Vertex>& keyToVertex,
-                      const std::map<std::string, double>& snapshot) {
-    for (const auto& entry : snapshot) {
-        const auto it = keyToVertex.find(entry.first);
-        if (it != keyToVertex.end()) {
-            graph[it->second].current_p = entry.second;
+void restorePressures(Graph& graph, const VertexPressures& snapshot) {
+    for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
+        if (v < snapshot.size()) graph[v].current_p = snapshot[v];
+    }
+}
+
+using PressureSeed = std::vector<std::pair<Vertex, double>>;
+
+void applyUnknownPressures(Graph& graph, const PressureSeed& pressures) {
+    for (const auto& [vertex, pressure] : pressures) {
+        auto& node = graph[vertex];
+        if (node.calc_p) {
+            node.current_p = pressure;
         }
     }
 }
@@ -49,36 +55,39 @@ void applyUnknownPressures(Graph& graph,
 }
 
 void setInterpolatedWind(Graph& graph,
-                         const std::unordered_map<std::string, Vertex>& keyToVertex,
-                         const std::map<std::string, double>& start,
-                         const std::map<std::string, double>& target,
+                         const WindPressures& start,
+                         const WindPressures& target,
                          int step,
                          int divisions) {
     const bool atTarget = (step == divisions);
     const double fraction = static_cast<double>(step) / static_cast<double>(divisions);
-    for (const auto& entry : target) {
-        const auto it = keyToVertex.find(entry.first);
-        if (it == keyToVertex.end()) continue;
+    for (std::size_t i = 0; i < target.size(); ++i) {
+        const auto& [vertex, goal] = target[i];
         if (atTarget) {
-            graph[it->second].current_p = entry.second;
+            graph[vertex].current_p = goal;
             continue;
         }
-        const auto startIt = start.find(entry.first);
-        const double origin = (startIt == start.end()) ? entry.second : startIt->second;
-        graph[it->second].current_p = origin + fraction * (entry.second - origin);
+        const bool hasStart = i < start.size() && start[i].first == vertex;
+        const double origin = hasStart ? start[i].second : goal;
+        graph[vertex].current_p = origin + fraction * (goal - origin);
     }
 }
 
-std::string formatWindMap(const std::map<std::string, double>& wind) {
+std::string formatWindMap(const Graph& graph, const WindPressures& wind) {
     std::ostringstream oss;
     oss << std::scientific << std::setprecision(6);
     bool first = true;
-    for (const auto& entry : wind) {
+    for (const auto& [vertex, pressure] : wind) {
         if (!first) oss << ',';
         first = false;
-        oss << entry.first << '=' << entry.second;
+        oss << graph[vertex].key << '=' << pressure;
     }
     return oss.str();
+}
+
+bool sameVertices(const WindPressures& a, const WindPressures& b) {
+    return std::equal(a.begin(), a.end(), b.begin(), b.end(),
+                      [](const auto& x, const auto& y) { return x.first == y.first; });
 }
 
 void recordSolveMetrics(simulation::TimestepSolveMetrics* metrics,
@@ -172,23 +181,28 @@ bool WindPressureHistory::prepare(const Graph& graph,
     eligible_ = false;
     start_.clear();
     target_.clear();
+    std::vector<std::pair<const std::string*, Vertex>> found;
+    found.reserve(windKeys.size());
     for (const auto& key : windKeys) {
         const auto it = keyToVertex.find(key);
         if (it == keyToVertex.end()) continue;
-        target_.emplace(key, graph[it->second].current_p);
+        found.emplace_back(&it->first, it->second);
+    }
+    std::sort(found.begin(), found.end(),
+              [](const auto& a, const auto& b) { return *a.first < *b.first; });
+    found.erase(std::unique(found.begin(), found.end(),
+                            [](const auto& a, const auto& b) { return *a.first == *b.first; }),
+                found.end());
+    target_.reserve(found.size());
+    for (const auto& entry : found) {
+        target_.emplace_back(entry.second, graph[entry.second].current_p);
     }
     if (target_.empty() || accepted_.empty()) {
         return false;
     }
-    if (accepted_.size() != target_.size()) {
+    if (!sameVertices(accepted_, target_)) {
         accepted_.clear();
         return false;
-    }
-    for (const auto& entry : target_) {
-        if (accepted_.find(entry.first) == accepted_.end()) {
-            accepted_.clear();
-            return false;
-        }
     }
     if (accepted_ == target_) {
         return false;
@@ -244,8 +258,8 @@ namespace {
 // Trial pressures must not survive a rejected solve or an exception.
 class PressureTrials {
 public:
-    PressureTrials(Graph& graph, const std::unordered_map<std::string, Vertex>& keys)
-        : graph_(graph), keys_(keys), snapshot_(snapshotPressures(graph)) {}
+    explicit PressureTrials(Graph& graph)
+        : graph_(graph), snapshot_(snapshotPressures(graph)) {}
 
     PressureTrials(const PressureTrials&) = delete;
     PressureTrials& operator=(const PressureTrials&) = delete;
@@ -254,14 +268,13 @@ public:
         if (!accepted_) reset();
     }
 
-    void reset() { restorePressures(graph_, keys_, snapshot_); }
+    void reset() { restorePressures(graph_, snapshot_); }
     void accept() noexcept { accepted_ = true; }
-    const PressureMap& snapshot() const { return snapshot_; }
+    const VertexPressures& snapshot() const { return snapshot_; }
 
 private:
     Graph& graph_;
-    const std::unordered_map<std::string, Vertex>& keys_;
-    PressureMap snapshot_;
+    VertexPressures snapshot_;
     bool accepted_ = false;
 };
 
@@ -274,17 +287,17 @@ std::optional<PressureSolveResult> retryAtFixedWind(
         bool refinePressure,
         const PressureSolveFn& solve,
         simulation::TimestepSolveMetrics* metrics) {
-    PressureMap candidate;
-    PressureMap midpoint;
+    PressureSeed candidate;
+    PressureSeed midpoint;
+    const auto& previous = trials.snapshot();
     for (const auto& [key, pressure] : first.pressures) {
         const auto vertex = keyToVertex.find(key);
-        const auto previous = trials.snapshot().find(key);
         if (vertex == keyToVertex.end() || !graph[vertex->second].calc_p ||
-            previous == trials.snapshot().end() || !std::isfinite(pressure)) continue;
-        candidate.emplace(key, pressure);
-        midpoint.emplace(key, 0.5 * (previous->second + pressure));
+            vertex->second >= previous.size() || !std::isfinite(pressure)) continue;
+        candidate.emplace_back(vertex->second, pressure);
+        midpoint.emplace_back(vertex->second, 0.5 * (previous[vertex->second] + pressure));
     }
-    struct Attempt { const char* name; const PressureMap* seed; bool refine; };
+    struct Attempt { const char* name; const PressureSeed* seed; bool refine; };
     const Attempt attempts[] = {
         {"candidate", &candidate, true},
         {"midpoint", &midpoint, true},
@@ -293,7 +306,7 @@ std::optional<PressureSolveResult> retryAtFixedWind(
     for (const auto& attempt : attempts) {
         if (attempt.seed && attempt.seed->empty()) continue;
         trials.reset();
-        if (attempt.seed) applyUnknownPressures(graph, keyToVertex, *attempt.seed);
+        if (attempt.seed) applyUnknownPressures(graph, *attempt.seed);
         auto retry = solve(attempt.refine);
         recordSolveMetrics(metrics, retry);
         if (metrics) {
@@ -326,16 +339,15 @@ std::optional<PressureSolveResult> retryAcrossWindChange(
     }
     {
         std::ostringstream oss;
-        oss << "[INFO] 風圧継続: 開始 start={" << formatWindMap(history.start())
-            << "} target={" << formatWindMap(history.target()) << "}";
+        oss << "[INFO] 風圧継続: 開始 start={" << formatWindMap(graph, history.start())
+            << "} target={" << formatWindMap(graph, history.target()) << "}";
         writeDomainLog(logs, "圧力", oss.str());
     }
 
     for (int divisions : kWindContinuationDivisions) {
         trials.reset();
         for (int i = 0; i <= divisions; ++i) {
-            setInterpolatedWind(graph, keyToVertex, history.start(), history.target(),
-                                i, divisions);
+            setInterpolatedWind(graph, history.start(), history.target(), i, divisions);
             const bool refine = refinePressure && (i == divisions);
             auto next = solve(refine);
             recordSolveMetrics(metrics, next);
@@ -383,7 +395,7 @@ PressureSolveResult runWindPressureContinuation(
         bool refinePressure,
         const PressureSolveFn& solve,
         simulation::TimestepSolveMetrics* metrics) {
-    PressureTrials trials(graph, keyToVertex);
+    PressureTrials trials(graph);
     auto first = solve(refinePressure);
     recordSolveMetrics(metrics, first);
     if (first.accepted) {
