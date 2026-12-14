@@ -33,11 +33,13 @@ AirconIterationAction runAirconIteration(AirconIterationContext& ctx,
     {
         ScopedTimer timer(ctx.timings, "aircon_control", meta);
         const auto t0 = std::chrono::steady_clock::now();
-        allAirconControlled =
-            ctx.aircon.controlAllAircons(
-                ctx.thermal, effectiveAirconTemperatureToleranceK(ctx.constants), ctx.logs,
-                &supplyHumidityChanged, humidityAbsTol, &proposals, &flowRates,
-                ctx.constants.airconRestartBandK, ctx.heatingRestartBandK);
+        const auto onOffTiming = aircon::onoff::OnOffTimingLimits::fromSimulation(
+            ctx.constants.airconMinOnTimesteps, ctx.constants.airconMinOffTimesteps,
+            ctx.constants.airconControlIntervalTimesteps, ctx.simulationTimestepIndex);
+        allAirconControlled = ctx.aircon.controlAllAircons(
+            ctx.thermal, effectiveAirconTemperatureToleranceK(ctx.constants), ctx.logs,
+            &supplyHumidityChanged, humidityAbsTol, &proposals, &flowRates,
+            ctx.constants.airconRestartBandK, ctx.heatingRestartBandK, onOffTiming);
         if (metrics) {
             metrics->airconMs +=
                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0)

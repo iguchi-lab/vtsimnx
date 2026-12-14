@@ -37,6 +37,7 @@
 | `log` | [simulation.log](#simulationlog) |  |  |  |  | ログ設定 |
 | `iteration` | [simulation.iteration](#simulationiteration) |  |  |  |  | 反復上限 |
 | `coupling` | [simulation.coupling](#simulationcoupling) |  |  |  |  | 連成の設定 |
+| `control` | [SimulationControl](#simulationcontrol) |  |  |  |  | 空調 ON/OFF の最小継続時間と制御間引き（既定はすべて無効） |
 | `warmup` | [simulation.warmup](#simulationwarmup) |  |  |  |  | 助走。文字列 'MM-DD' は start の短縮形 |
 | `max_inner_iteration` | integer |  |  | > 0 |  | 旧形式。iteration があれば max_inner は iteration を優先 |
 | `max_coupling_iteration` | integer |  |  | > 0 |  | 旧形式。iteration の同名値より後に読まれ上書きする |
@@ -80,6 +81,10 @@
 | `model` | string |  |  |  |  | 空調の能力・COP モデル。CRIEPI / RAC / DUCT_CENTRAL / LATENT_EVALUATE。未指定時 RAC |
 | `mode` | 時系列可 |  |  |  |  | 空調の運転モード。OFF / HEATING / COOLING / AUTO の定数または時系列 |
 | `ac_spec` | [ac_spec](#acspecmodel) |  |  |  |  | 空調の機器性能 |
+| `min_on_timesteps` | integer |  |  | ≥ 0 |  | この機器の最小 ON 継続 [timesteps]。未指定なら simulation.control を継承 |
+| `min_off_timesteps` | integer |  |  | ≥ 0 |  | この機器の最小 OFF 継続 [timesteps] |
+| `min_on_seconds` | number |  |  | ≥ 0 | s | 最小 ON 継続 [s]。min_on_timesteps と併用不可 |
+| `min_off_seconds` | number |  |  | ≥ 0 | s | 最小 OFF 継続 [s] |
 | `vol_zero` | number |  |  |  | m3/s | 停止・熱処理負荷0時の循環風量（DUCT_CENTRAL）。未指定は0。送風時はファン電力を計上 |
 
 <a id="ventilationbranchmodel"></a>
@@ -348,6 +353,19 @@
 | `moist_enthalpy_enabled` | bool |  |  |  |  | 換気移流・空気蓄熱・空調処理を湿り空気エンタルピーで解く。既定 false |
 | `humidity_solver_max_iter` | integer |  |  | > 0 |  | 廃止予定。直接法のため無視する（警告） |
 | `humidity_solver_tolerance` | number |  |  | > 0 |  | 湿気の直接法の残差許容。既定1e-9 |
+
+<a id="simulationcontrol"></a>
+
+## SimulationControl
+
+| キー | 型 | 必須 | 既定 | 制約 | 単位 | 説明 |
+|---|---|---|---|---|---|---|
+| `min_on_timesteps` | integer |  |  | ≥ 0 |  | 空調の最小 ON 継続 [timesteps]。0 または未指定で無効 |
+| `min_off_timesteps` | integer |  |  | ≥ 0 |  | 空調の最小 OFF 継続 [timesteps]。0 または未指定で無効 |
+| `min_on_seconds` | number |  |  | ≥ 0 | s | 最小 ON 継続 [s]。timestep から step 数へ切り上げ。min_on_timesteps と併用不可 |
+| `min_off_seconds` | number |  |  | ≥ 0 | s | 最小 OFF 継続 [s]。min_off_timesteps と併用不可 |
+| `control_interval_timesteps` | integer |  |  | ≥ 0 |  | ON/OFF 制御の間引き [timesteps]。2 以上で index%%interval==0 のステップのみ再評価 |
+| `control_interval_seconds` | number |  |  | ≥ 0 | s | 制御間引き [s]。control_interval_timesteps と併用不可 |
 
 <a id="simulationwarmup"></a>
 

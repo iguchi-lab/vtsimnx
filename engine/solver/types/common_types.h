@@ -61,6 +61,10 @@ struct SimulationConstants {
     // 未指定時の通常暖房は時間ステップ側で 0.1 K として求解する。
     double airconRestartBandK = 0.01;
     bool airconRestartBandExplicit = false;
+    // 最小 ON/OFF 継続 [timesteps] と ON/OFF 制御の間引き（0 = 無効・従来どおり）
+    std::uint32_t airconMinOnTimesteps = 0;
+    std::uint32_t airconMinOffTimesteps = 0;
+    std::uint32_t airconControlIntervalTimesteps = 0;
     double thermalBalanceToleranceW = 0.0;                    // 1回の熱計算の熱収支RMSE合否 [W]（採用状態は温度欠損）
     double thermalLinearResidualRelativeTolerance = 0.0;      // DirectT の max|Ax-b| / max(1,|b|) 相対許容
     double convergenceTolerance;

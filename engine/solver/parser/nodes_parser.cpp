@@ -253,6 +253,56 @@ std::vector<VertexProperties> parseNodes(const json& config, std::ostream& logs,
             }
         }
 
+        if (node.type == "aircon") {
+            const bool needsTimestep =
+                nodeJson.contains("min_on_seconds") || nodeJson.contains("min_off_seconds");
+            double dtSeconds = 0.0;
+            if (needsTimestep) {
+                if (!config.contains("simulation") || !config["simulation"].is_object() ||
+                    !config["simulation"].contains("index") || !config["simulation"]["index"].is_object() ||
+                    !config["simulation"]["index"].contains("timestep")) {
+                    throw std::runtime_error(nodePrefix +
+                                             ": duration in seconds requires simulation.index.timestep");
+                }
+                dtSeconds = config["simulation"]["index"].at("timestep").get<double>();
+            }
+            auto readDurationOverride = [&](const char* stepsKey,
+                                            const char* secondsKey,
+                                            std::optional<std::uint32_t>& out) {
+                if (nodeJson.contains(stepsKey) && nodeJson.contains(secondsKey)) {
+                    throw std::runtime_error(nodePrefix + ": specify only one of " + std::string(stepsKey) +
+                                             " and " + secondsKey);
+                }
+                if (nodeJson.contains(stepsKey)) {
+                    const auto& value = nodeJson[stepsKey];
+                    if (!value.is_number_integer() || value.get<int>() < 0) {
+                        throw std::runtime_error(nodePrefix + "." + stepsKey +
+                                                 " must be a non-negative integer");
+                    }
+                    out = static_cast<std::uint32_t>(value.get<int>());
+                    return;
+                }
+                if (nodeJson.contains(secondsKey)) {
+                    const double seconds = parser_utils::getNumberIfPresent(nodeJson, secondsKey, nodePrefix, 0.0);
+                    if (!(seconds >= 0.0) || !std::isfinite(seconds)) {
+                        throw std::runtime_error(nodePrefix + "." + secondsKey +
+                                                 " must be a finite non-negative number");
+                    }
+                    if (seconds == 0.0) {
+                        out = 0;
+                    } else {
+                        if (!(dtSeconds > 0.0)) {
+                            throw std::runtime_error(nodePrefix + ": duration in seconds requires positive "
+                                                                   "simulation.index.timestep");
+                        }
+                        out = static_cast<std::uint32_t>(std::ceil(seconds / dtSeconds));
+                    }
+                }
+            };
+            readDurationOverride("min_on_timesteps", "min_on_seconds", node.min_on_timesteps);
+            readDurationOverride("min_off_timesteps", "min_off_seconds", node.min_off_timesteps);
+        }
+
         // 型が aircon の場合、モデル未指定時は RAC をデフォルトにし、仕様を初期化
         if (node.type == "aircon") {
             if (!nodeJson.contains("pre_temp")) {

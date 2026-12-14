@@ -368,9 +368,11 @@ bool AirconController::controlAllAircons(ThermalNetwork& thermalNetwork,
                                          std::vector<AirconStateProposal>* outProposals,
                                          const FlowRateMap* flowRates,
                                          double restartBandFloorK,
-                                         std::optional<double> heatingRestartBandK) const {
+                                         std::optional<double> heatingRestartBandK,
+                                         const aircon::onoff::OnOffTimingLimits& onOffTiming) const {
     bool allControlled = true;
     const double configuredFloorK = std::max(0.0, restartBandFloorK);
+    const bool throttleOnOff = aircon::onoff::shouldThrottleOnOffControl(onOffTiming);
 
     for (const auto& airconKey : getAirconKeys()) {
         auto& nodeProps = thermalNetwork.getNode(airconKey);
@@ -410,14 +412,29 @@ bool AirconController::controlAllAircons(ThermalNetwork& thermalNetwork,
                                             nodeProps.aircon_step.aircon_min_process_hold)
             : aircon::onoff::MinProcessPlan{};
 
-        auto result = controlAircon(nodeProps, currentTemp, targetTemp, tolerance, logFile,
-                                    useRequiredHeat, nodeProps.required_heat_w,
-                                    aircon::onoff::kLoadDeadbandW, policy.restartBandFloorK);
-
+        AirconControlResult result{false, nodeProps.on, ""};
         const bool humidityEnabled = aircon::humidity_control::enabled(nodeProps);
-        if (humidityEnabled) {
-            applyHumidistatOnOffOverride(thermalNetwork, airconKey, nodeProps, result,
-                                         currentTemp, targetTemp, configuredFloorK, flowRates);
+        if (throttleOnOff) {
+            result.logMessage = nodeProps.key + " エアコン: 制御間引き (状態維持)";
+        } else {
+            result = controlAircon(nodeProps, currentTemp, targetTemp, tolerance, logFile,
+                                   useRequiredHeat, nodeProps.required_heat_w,
+                                   aircon::onoff::kLoadDeadbandW, policy.restartBandFloorK);
+            if (humidityEnabled) {
+                applyHumidistatOnOffOverride(thermalNetwork, airconKey, nodeProps, result,
+                                             currentTemp, targetTemp, configuredFloorK, flowRates);
+            }
+            const std::uint32_t minOn = aircon::onoff::resolveMinOnTimesteps(
+                nodeProps.min_on_timesteps, onOffTiming.minOnTimesteps);
+            const std::uint32_t minOff = aircon::onoff::resolveMinOffTimesteps(
+                nodeProps.min_off_timesteps, onOffTiming.minOffTimesteps);
+            const auto durationGuard = aircon::onoff::applyMinOnOffDuration(
+                result.on, nodeProps.on, warm_.onOffDuration[airconKey], minOn, minOff);
+            if (durationGuard.held) {
+                result.on = durationGuard.shouldBeOn;
+                result.stateChanged = result.on != nodeProps.on;
+                result.logMessage += " (min_onoff_duration)";
+            }
         }
 
         const bool wasOn = nodeProps.on;
@@ -557,6 +574,22 @@ bool AirconController::shouldForceMinTwoCouplingIters(std::uint64_t currentSig) 
         return true;
     }
     return currentSig != warm_.prevAirconStateSig;
+}
+
+void AirconController::beginOnOffDurationTimestep(const ThermalNetwork& thermalNetwork) const {
+    for (const auto& airconKey : getAirconKeys()) {
+        const auto& nodeProps = thermalNetwork.getNode(airconKey);
+        warm_.onOffDurationBeganOn[airconKey] = nodeProps.on;
+        aircon::onoff::beginTimestepDuration(warm_.onOffDuration[airconKey], nodeProps.on);
+    }
+}
+
+void AirconController::endOnOffDurationTimestep(const ThermalNetwork& thermalNetwork) const {
+    for (const auto& airconKey : getAirconKeys()) {
+        const auto& nodeProps = thermalNetwork.getNode(airconKey);
+        const bool beganOn = warm_.onOffDurationBeganOn[airconKey];
+        aircon::onoff::endTimestepDuration(warm_.onOffDuration[airconKey], beganOn, nodeProps.on);
+    }
 }
 
 void AirconController::applyPreset(ThermalNetwork& thermalNetwork,
