@@ -51,12 +51,35 @@ std::uint64_t airconStateSignature(const ThermalNetwork& thermal) {
     return h;
 }
 
+// 受理検査で得た欠損量。検査に合格した状態のログを、同じ状態に対して検査を
+// 再実行せずに後から出すために保持する。
+struct AcceptedStateSummary {
+    double thermalMaxW = 0.0;
+    double thermalDefectK = 0.0;
+    double humidityDefectKgKg = 0.0;
+    double latentDefectW = 0.0;
+    double humidityRelativeResidual = 0.0;
+};
+
+void logAcceptedStateSummary(simulation::Context& ctx, const AcceptedStateSummary& summary) {
+    if (ctx.constants.logVerbosity <= 0) return;
+    std::ostringstream message;
+    message << "最終状態整合: thermal_max_W=" << summary.thermalMaxW
+            << ", thermal_defect_K=" << summary.thermalDefectK
+            << ", humidity_defect_kgkg=" << summary.humidityDefectKgKg
+            << ", latent_defect_W=" << summary.latentDefectW
+            << ", humidity_relative_residual=" << summary.humidityRelativeResidual;
+    writeDomainLog(ctx.logs, "受入検査", message.str());
+}
+
 // One acceptance gate for the state that will be exported. A small update or
 // an earlier successful sub-solve is not a substitute for these residuals.
+// 合格時のみ summaryOut に欠損量を書く（ログ出力は logAcceptedStateSummary で行う）。
 bool acceptedStateConverged(simulation::Context& ctx,
                              const TimestepInitialState& initial,
                              const SeparatedHeatSources& heatSources,
-                             const FlowRateMap& flows, bool logAccepted = true) {
+                             const FlowRateMap& flows,
+                             AcceptedStateSummary* summaryOut = nullptr) {
     if (ctx.constants.pressureCalc && !ctx.ventilation.getLastPressureConverged()) return false;
     auto& graph = ctx.thermal.getGraph();
     double thermalDefectK = 0.0;
@@ -163,13 +186,12 @@ bool acceptedStateConverged(simulation::Context& ctx,
     if (ctx.constants.temperatureCalc && ctx.constants.humidityCalc &&
         !ctx.aircon.acceptedHumidityConverged(ctx.thermal, flows, couplingHumidityTol(ctx.constants), ctx.logs)) return false;
     if (ctx.constants.temperatureCalc) ctx.aircon.validateAcceptedCapacity(ctx.thermal, flows);
-    if (logAccepted && ctx.constants.logVerbosity > 0) {
-        std::ostringstream message;
-        message << "最終状態整合: thermal_max_W=" << ctx.thermal.getLastThermalMaxBalance()
-                << ", thermal_defect_K=" << thermalDefectK
-                << ", humidity_defect_kgkg=" << waterDefect << ", latent_defect_W=" << latentDefect
-                << ", humidity_relative_residual=" << waterRelativeResidual;
-        writeDomainLog(ctx.logs, "受入検査", message.str());
+    if (summaryOut) {
+        summaryOut->thermalMaxW = ctx.thermal.getLastThermalMaxBalance();
+        summaryOut->thermalDefectK = thermalDefectK;
+        summaryOut->humidityDefectKgKg = waterDefect;
+        summaryOut->latentDefectW = latentDefect;
+        summaryOut->humidityRelativeResidual = waterRelativeResidual;
     }
     return true;
 }
@@ -313,7 +335,11 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
                 heatSources = acceptedCandidateHeatSources;
                 continue;
             }
-            stateAcceptanceRejected = !acceptedStateConverged(ctx, initial, heatSources, step.flowRates, false);
+            // 同一状態の受理検査は 1 回だけ行う。advanceHumidityAirflowSearch が false の
+            // ときは熱・湿気・換気の状態を変えないため、この結果をそのまま最終判定に使う。
+            AcceptedStateSummary acceptedSummary;
+            stateAcceptanceRejected = !acceptedStateConverged(
+                ctx, initial, heatSources, step.flowRates, &acceptedSummary);
             if (stateAcceptanceRejected) continue;
 
             acceptedCandidateHeatSources = heatSources;
@@ -325,7 +351,8 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
                 continue;
             }
             // 熱の合否は acceptedStateConverged（validateCurrentState）が温度欠損で判定済み。
-            if (!acceptedStateConverged(ctx, initial, heatSources, step.flowRates)) continue;
+            // 状態は変わっていないので再検査せず、ログだけ出す。
+            logAcceptedStateSummary(ctx, acceptedSummary);
 
             outerLoopConverged = true;
             logOuterLoopConverged(ctx.logs, logEnabled, loopIndex1Based);
