@@ -29,6 +29,7 @@ from app.solver_artifacts import (
 from app.solver_artifacts import artifact_dir_completeness_score as _artifact_dir_completeness_score
 from app.solver_input_cache import get_cached_input_path as _get_cached_input_path
 from app.solver_input_cache import write_input_json as _write_input_json
+from app.solver_input_series import series_path_for
 from app.solver_invocation import invoke_solver as _invoke_solver
 from app.solver_invocation import preserve_failed_run as _preserve_failed_run
 from app.solver_invocation import terminate_solver
@@ -109,14 +110,24 @@ def run_solver(
     keep_run_files = cfg.keep_run_files
     pretty_input = cfg.pretty_input
     use_input_cache = cfg.input_cache
+    binary_series = cfg.input_series == "binary"
 
     cached_input = False
     if use_input_cache:
-        input_path = _get_cached_input_path(shared_work, input_data, pretty=pretty_input)
+        input_path = _get_cached_input_path(
+            shared_work, input_data, pretty=pretty_input, binary_series=binary_series
+        )
         cached_input = True
     else:
         input_path = run_dir / f"input.{run_id}.json"
-        _write_input_json(input_data, path=input_path, pretty=pretty_input, sort_keys=False)
+        _write_input_json(
+            input_data,
+            path=input_path,
+            pretty=pretty_input,
+            sort_keys=False,
+            binary_series=binary_series,
+        )
+    series_path = series_path_for(input_path) if binary_series else None
 
     # KEEP_RUN_FILES や run_id 再利用時に残った成功 JSON を誤読しないよう、起動前に削除する
     if output_path.exists():
@@ -157,11 +168,12 @@ def run_solver(
                     "Failed to preserve solver replay: %s", run_id
                 )
         if not keep_run_files:
-            try:
-                if (not cached_input) and input_path.exists():
-                    input_path.unlink()
-            except Exception:
-                pass
+            for path in (input_path, series_path):
+                try:
+                    if (not cached_input) and path is not None and path.exists():
+                        path.unlink()
+                except Exception:
+                    pass
             try:
                 if output_path.exists():
                     output_path.unlink()

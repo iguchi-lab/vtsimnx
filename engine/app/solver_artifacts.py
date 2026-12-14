@@ -144,7 +144,7 @@ def cleanup_work_ephemera(*, now: float | None = None) -> dict[str, int]:
 
     cache_dir = work / "cache_inputs"
     if cache_dir.is_dir() and cache_ttl > 0:
-        for path in list(cache_dir.glob("*.json")):
+        for path in [*cache_dir.glob("*.json"), *cache_dir.glob("*.series.f64.bin")]:
             try:
                 if now_ts - path.stat().st_mtime > cache_ttl:
                     path.unlink(missing_ok=True)

@@ -28,6 +28,14 @@ def replay(bundle, solver, destination, allow_different_solver=False):
         shutil.copyfileobj(source, target)
     if digest(inp) != metadata["input_sha256"]:
         raise ValueError("Input hash mismatch; solver was not executed")
+    packed_series = bundle / "input.series.f64.bin.gz"
+    if packed_series.is_file():
+        meta = json.loads(inp.read_text(encoding="utf-8")).get("input_series") or {}
+        series = destination / (meta.get("file") or "input.series.f64.bin")
+        with gzip.open(packed_series, "rb") as source, series.open("wb") as target:
+            shutil.copyfileobj(source, target)
+        if digest(series) != metadata.get("input_series_sha256"):
+            raise ValueError("Input series hash mismatch; solver was not executed")
     (destination / "replay_source.json").write_text(json.dumps({
         "source_run_id": metadata["run_id"], "input_sha256": metadata["input_sha256"],
         "original_solver_sha256": metadata.get("solver_sha256"),

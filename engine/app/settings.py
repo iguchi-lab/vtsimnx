@@ -32,6 +32,15 @@ def _env_str(name: str, default: str = "", environ: Mapping[str, str] | None = N
     return str(env.get(name, default))
 
 
+INPUT_SERIES_MODES = ("json", "binary")
+
+
+def _input_series_mode(raw: str) -> str:
+    # 不正値は他の数値設定と同じく既定へ戻す（json は常に動く互換経路）
+    mode = raw.strip().lower()
+    return mode if mode in INPUT_SERIES_MODES else "json"
+
+
 # 文書化用カタログ（コードが参照する既定値の正本）
 ENV_CATALOG: list[dict[str, str]] = [
     {"name": "VTSIMNX_MAX_WORKERS", "default": "1", "kind": "int", "summary": "ジョブ ThreadPool 上限"},
@@ -67,6 +76,12 @@ ENV_CATALOG: list[dict[str, str]] = [
     {"name": "VTSIMNX_KEEP_RUN_FILES", "default": "(unset)", "kind": "flag", "summary": "run 入出力を残す"},
     {"name": "VTSIMNX_PRETTY_INPUT", "default": "(unset)", "kind": "flag", "summary": "入力 JSON を pretty 書き出し"},
     {"name": "VTSIMNX_INPUT_CACHE", "default": "(unset)", "kind": "flag", "summary": "入力 JSON キャッシュを使う"},
+    {
+        "name": "VTSIMNX_INPUT_SERIES",
+        "default": "json",
+        "kind": "str",
+        "summary": "入力時系列の渡し方（json / binary: float64 別ファイル、Issue #203）",
+    },
     {
         "name": "VTSIMNX_SOLVER_TIMEOUT",
         "default": "(unset)",
@@ -109,6 +124,7 @@ class Settings:
     keep_run_files: bool = False
     pretty_input: bool = False
     input_cache: bool = False
+    input_series: str = "json"
     solver_timeout_sec: int | None = None
     api_key: str = ""
     api_keys: str = ""
@@ -159,6 +175,7 @@ class Settings:
             keep_run_files=keep,
             pretty_input=pretty,
             input_cache=_env_flag("VTSIMNX_INPUT_CACHE", env),
+            input_series=_input_series_mode(_env_str("VTSIMNX_INPUT_SERIES", "json", env)),
             solver_timeout_sec=timeout,
             api_key=_env_str("VTSIMNX_API_KEY", "", env).strip(),
             api_keys=_env_str("VTSIMNX_API_KEYS", "", env).strip(),

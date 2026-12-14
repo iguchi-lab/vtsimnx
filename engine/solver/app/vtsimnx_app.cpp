@@ -24,6 +24,7 @@ using json = nlohmann::json;
 #include "parser/sim_constants_parser.h"
 #include "parser/nodes_parser.h"
 #include "parser/branches_parser.h"
+#include "parser/input_series.h"
 #include "network/humidity_network.h"
 #include "network/ventilation_network.h"
 #include "network/thermal_network.h"
@@ -198,6 +199,8 @@ struct InputData {
     std::vector<EdgeProperties> allVentilationBranches;
     std::vector<EdgeProperties> allThermalBranches;
     std::string inputContent;
+    input_series::LoadStats seriesStats;
+    double seriesLoadMs = 0.0;
 };
 
 // ファイル入力処理: 入力ファイルを読み込み、JSONをパースしてデータを準備
@@ -212,6 +215,17 @@ static bool loadInputData(const char* inputPath, InputData& inputData, std::stri
         inputData.inputJson = json::parse(inputData.inputContent);
     } catch (const json::parse_error& e) {
         err = std::string("JSONの解析に失敗しました: ") + e.what();
+        return false;
+    }
+
+    try {
+        const auto seriesStart = std::chrono::steady_clock::now();
+        inputData.seriesStats = input_series::resolve(inputData.inputJson, inputPath);
+        inputData.seriesLoadMs = std::chrono::duration_cast<std::chrono::duration<double, std::milli>>(
+                                     std::chrono::steady_clock::now() - seriesStart)
+                                     .count();
+    } catch (const std::exception& e) {
+        err = std::string("入力時系列の読み込みに失敗しました: ") + e.what();
         return false;
     }
 
@@ -474,6 +488,9 @@ static bool writeOutputData(const char* outputPath,
     out["status"] = "ok";
     out["format_version"] = kOutputFormatVersion;
     out["input_length"] = inputContent.size();
+    if (auto series = input_series::summary(inputJson); !series.is_null()) {
+        out["input_series"] = std::move(series);
+    }
     out["artifact_dir"] = artifactDirName;
     out["log_file"] = logFileName;
     out["result_files"] = resultFiles;
@@ -888,6 +905,9 @@ int runVtsimnxSolverApp(const char* inputPath, const char* outputPath) {
     auto loadEnd = std::chrono::steady_clock::now();
     double loadMs = std::chrono::duration_cast<std::chrono::duration<double, std::milli>>(loadEnd - loadStart).count();
     timings.push_back({"load_input", loadMs, ""});
+    if (inputData.seriesStats.present) {
+        timings.push_back({"load_input_series", inputData.seriesLoadMs, ""});
+    }
     if (!loadOk) {
         std::cerr << err << "\n";
         std::string writeErr;
