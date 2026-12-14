@@ -31,7 +31,7 @@ using json = nlohmann::json;
 #include "aircon/aircon_controller.h"
 #include "hrv/hrv_controller.h"
 #include "simulation_metrics.h"
-#include "simulation_runner.h"
+#include "simulation_timestep_state.h"
 #include "simulation_error.h"
 #include "utils/utils.h"
 #include "output/artifact_io.h"
@@ -287,30 +287,9 @@ static bool runSimulationLoop(const InputData& inputData,
             writeLog(logs, oss.str());
         }
 
-        // 前のタイムステップの温度を保存（熱容量ノード用）
-        // string map を避け、vertex index ベースで保持する
-        std::vector<Vertex> capacityVertices;
-        std::vector<Vertex> capacityRefVertices;
-        std::vector<double> prevTempByVertex;
-        bool havePrevTemps = false;
-        if (simConstants.temperatureCalc) {
-            auto& thermalGraph = thermalNetwork.getGraph();
-            const size_t vCount = static_cast<size_t>(boost::num_vertices(thermalGraph));
-            prevTempByVertex.assign(vCount, 0.0);
-            capacityVertices.reserve(vCount / 8 + 1);
-            capacityRefVertices.reserve(vCount / 8 + 1);
-            const auto& keyToVertex = thermalNetwork.getKeyToVertex();
-            for (auto v : boost::make_iterator_range(boost::vertices(thermalGraph))) {
-                auto& nd = thermalGraph[v];
-                if (nd.getTypeCode() == VertexProperties::TypeCode::Capacity && !nd.ref_node.empty()) {
-                    auto it = keyToVertex.find(nd.ref_node);
-                    if (it != keyToVertex.end()) {
-                        capacityVertices.push_back(v);
-                        capacityRefVertices.push_back(it->second);
-                    }
-                }
-            }
-        }
+        const simulation::TimeSeriesInputs timeSeriesInputs{
+            allNodes, allVentilationBranches, allThermalBranches};
+        simulation::TimestepStateUpdater timestepState(timeSeriesInputs, thermalNetwork, simConstants);
 
         constexpr size_t kResultsFlushIntervalLines = 2000;
         size_t resultsLinesWritten = 0;
@@ -333,105 +312,10 @@ static bool runSimulationLoop(const InputData& inputData,
                     true);
             }
 
-            {
-                // 各ステップの先頭で、当該インデックスの時変プロパティを反映する
-                if (verboseStepLog) writeLog(logs, " 時変プロパティ更新中...");
-                ScopedTimer timer(timings, "parse_timestep_data", stepMeta);
-                const auto topoStart =
-                    verboseStepLog ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
-
-                ventNetwork.updatePropertiesForTimestep(allNodes, allVentilationBranches, timestepIndex);
-                thermalNetwork.updatePropertiesForTimestep(allNodes, allThermalBranches, allVentilationBranches, timestepIndex);
-
-                if (simConstants.temperatureCalc && havePrevTemps && !capacityVertices.empty()) {
-                    auto& thermalGraph = thermalNetwork.getGraph();
-                    for (size_t i = 0; i < capacityVertices.size(); ++i) {
-                        thermalGraph[capacityVertices[i]].current_t =
-                            prevTempByVertex[static_cast<size_t>(capacityRefVertices[i])];
-                    }
-                    // 容量ノードは固定ノードなので、温度更新は右辺だけを変える。
-                    thermalNetwork.notifyChanged(ThermalChange::RhsOnly);
-                    if (verboseStepLog) {
-                        writeLog(logs, "熱容量ノード温度を更新しました: " + std::to_string(capacityVertices.size()) + "個");
-                    }
-                }
-
-                if (verboseStepLog) {
-                    auto topoEnd = std::chrono::steady_clock::now();
-                    double topoSec = std::chrono::duration_cast<std::chrono::duration<double>>(topoEnd - topoStart).count();
-                    std::ostringstream oss;
-                    oss << " トポロジ更新完了 (所要時間: " << std::fixed << std::setprecision(3) << topoSec << "秒)";
-                    writeLog(logs, oss.str());
-                }
-            }
-
-            // 時変プロパティ反映後の mode を見て、エアコン初期状態を設定する。
-            // （更新前に呼ぶと前ステップの mode を参照してしまう）
-            airconController.applyPreset(thermalNetwork, logs);
-            airconController.beginOnOffDurationTimestep(thermalNetwork);
-
             TimestepResult timestepResult;
-            if (simConstants.pressureCalc || simConstants.temperatureCalc || simConstants.humidityCalc || simConstants.concentrationCalc) {
-                ScopedTimer timer(timings, "runSimulation", stepMeta);
-                simulation::TimestepSolveMetrics stepMetrics;
-                const auto appendDiagnostics = [&]() {
-                    const auto timestep = static_cast<std::size_t>(timestepIndex + 1);
-                    runMetrics.pressureDiagnostics.appendTimestep(stepMetrics.pressureDiagnostics, timestep);
-                    runMetrics.timestepRetryDiagnostics.appendTimestep(stepMetrics.timestepRetryDiagnostics, timestep);
-                };
-                try {
-                    runSimulation(ventNetwork, thermalNetwork, humidityNetwork, contaminantNetwork,
-                                  airconController, simConstants, timestepResult, logs, timings,
-                                  stepMeta, &stepMetrics, timestepIndex);
-                } catch (...) {
-                    appendDiagnostics();
-                    throw;
-                }
-                appendDiagnostics();
-                // ラン全体に加算
-                runMetrics.outerIterations += stepMetrics.outerIterations;
-                if (stepMetrics.outerIterationsMax > runMetrics.outerIterationsMax) {
-                    runMetrics.outerIterationsMax = stepMetrics.outerIterationsMax;
-                }
-                runMetrics.solveTimesteps += stepMetrics.solveTimesteps;
-                runMetrics.outerIterationsGe3 += stepMetrics.outerIterationsGe3;
-                runMetrics.coupledIterations += stepMetrics.coupledIterations;
-                runMetrics.pressureSolveCalls += stepMetrics.pressureSolveCalls;
-                runMetrics.pressureCeresIterations += stepMetrics.pressureCeresIterations;
-                runMetrics.pressureFallbackCount += stepMetrics.pressureFallbackCount;
-                runMetrics.pressureWindContinuationAttempts +=
-                    stepMetrics.pressureWindContinuationAttempts;
-                runMetrics.pressureWindContinuationAccepted +=
-                    stepMetrics.pressureWindContinuationAccepted;
-                runMetrics.offOutletRetryAccepted += stepMetrics.offOutletRetryAccepted;
-                runMetrics.offOutletRetryRejected += stepMetrics.offOutletRetryRejected;
-                runMetrics.thermalRhsOnlyBuilds += stepMetrics.thermalRhsOnlyBuilds;
-                runMetrics.thermalFullBuilds += stepMetrics.thermalFullBuilds;
-                runMetrics.humidityPatternAnalyzes += stepMetrics.humidityPatternAnalyzes;
-                runMetrics.humidityFactorizes += stepMetrics.humidityFactorizes;
-                runMetrics.humidityRhsOnlySolves += stepMetrics.humidityRhsOnlySolves;
-                runMetrics.humiditySolutionReuse += stepMetrics.humiditySolutionReuse;
-                runMetrics.airconFlowAdjustRecalc += stepMetrics.airconFlowAdjustRecalc;
-                runMetrics.airconOnOffRecalc += stepMetrics.airconOnOffRecalc;
-                runMetrics.airconCapacityRecalc += stepMetrics.airconCapacityRecalc;
-                runMetrics.airconSupplyHumidityRecalc += stepMetrics.airconSupplyHumidityRecalc;
-                runMetrics.airconRecomputeReasonsMask |= stepMetrics.airconRecomputeReasonsMask;
-                runMetrics.pressureMs += stepMetrics.pressureMs;
-                runMetrics.thermalMs += stepMetrics.thermalMs;
-                runMetrics.humidityMs += stepMetrics.humidityMs;
-                runMetrics.airconMs += stepMetrics.airconMs;
-            }
-            airconController.endOnOffDurationTimestep(thermalNetwork);
-
-            if (simConstants.temperatureCalc) {
-                auto& thermalGraph = thermalNetwork.getGraph();
-                const size_t vCount = static_cast<size_t>(boost::num_vertices(thermalGraph));
-                if (prevTempByVertex.size() != vCount) prevTempByVertex.assign(vCount, 0.0);
-                for (auto v : boost::make_iterator_range(boost::vertices(thermalGraph))) {
-                    prevTempByVertex[static_cast<size_t>(v)] = thermalGraph[v].current_t;
-                }
-                havePrevTemps = true;
-            }
+            simulation::advanceTimestep(timestepState, ventNetwork, thermalNetwork, humidityNetwork,
+                                        contaminantNetwork, airconController, simConstants, timestepIndex,
+                                        timestepResult, logs, timings, stepMeta, runMetrics);
 
             {
                 ScopedTimer timer(timings, "write_timestep_results", stepMeta);

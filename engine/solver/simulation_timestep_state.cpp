@@ -1,0 +1,168 @@
+#include "simulation_timestep_state.h"
+
+#include "aircon/aircon_controller.h"
+#include "simulation_runner.h"
+#include "utils/utils.h"
+
+#include <boost/range/iterator_range.hpp>
+
+#include <chrono>
+#include <iomanip>
+#include <sstream>
+
+namespace simulation {
+namespace {
+
+void appendTimestepDiagnostics(TimestepSolveMetrics& runMetrics,
+                               const TimestepSolveMetrics& stepMetrics,
+                               long timestepIndex) {
+    const auto timestep = static_cast<std::size_t>(timestepIndex + 1);
+    runMetrics.pressureDiagnostics.appendTimestep(stepMetrics.pressureDiagnostics, timestep);
+    runMetrics.timestepRetryDiagnostics.appendTimestep(stepMetrics.timestepRetryDiagnostics, timestep);
+}
+
+void accumulateTimestepMetrics(TimestepSolveMetrics& runMetrics, const TimestepSolveMetrics& stepMetrics) {
+    runMetrics.outerIterations += stepMetrics.outerIterations;
+    if (stepMetrics.outerIterationsMax > runMetrics.outerIterationsMax) {
+        runMetrics.outerIterationsMax = stepMetrics.outerIterationsMax;
+    }
+    runMetrics.solveTimesteps += stepMetrics.solveTimesteps;
+    runMetrics.outerIterationsGe3 += stepMetrics.outerIterationsGe3;
+    runMetrics.coupledIterations += stepMetrics.coupledIterations;
+    runMetrics.pressureSolveCalls += stepMetrics.pressureSolveCalls;
+    runMetrics.pressureCeresIterations += stepMetrics.pressureCeresIterations;
+    runMetrics.pressureFallbackCount += stepMetrics.pressureFallbackCount;
+    runMetrics.pressureWindContinuationAttempts += stepMetrics.pressureWindContinuationAttempts;
+    runMetrics.pressureWindContinuationAccepted += stepMetrics.pressureWindContinuationAccepted;
+    runMetrics.offOutletRetryAccepted += stepMetrics.offOutletRetryAccepted;
+    runMetrics.offOutletRetryRejected += stepMetrics.offOutletRetryRejected;
+    runMetrics.thermalRhsOnlyBuilds += stepMetrics.thermalRhsOnlyBuilds;
+    runMetrics.thermalFullBuilds += stepMetrics.thermalFullBuilds;
+    runMetrics.humidityPatternAnalyzes += stepMetrics.humidityPatternAnalyzes;
+    runMetrics.humidityFactorizes += stepMetrics.humidityFactorizes;
+    runMetrics.humidityRhsOnlySolves += stepMetrics.humidityRhsOnlySolves;
+    runMetrics.humiditySolutionReuse += stepMetrics.humiditySolutionReuse;
+    runMetrics.airconFlowAdjustRecalc += stepMetrics.airconFlowAdjustRecalc;
+    runMetrics.airconOnOffRecalc += stepMetrics.airconOnOffRecalc;
+    runMetrics.airconCapacityRecalc += stepMetrics.airconCapacityRecalc;
+    runMetrics.airconSupplyHumidityRecalc += stepMetrics.airconSupplyHumidityRecalc;
+    runMetrics.airconRecomputeReasonsMask |= stepMetrics.airconRecomputeReasonsMask;
+    runMetrics.pressureMs += stepMetrics.pressureMs;
+    runMetrics.thermalMs += stepMetrics.thermalMs;
+    runMetrics.humidityMs += stepMetrics.humidityMs;
+    runMetrics.airconMs += stepMetrics.airconMs;
+}
+
+} // namespace
+
+TimestepStateUpdater::TimestepStateUpdater(const TimeSeriesInputs& inputs,
+                                           const ThermalNetwork& thermalNetwork,
+                                           const SimulationConstants& constants)
+    : inputs_(inputs), temperatureCalc_(constants.temperatureCalc) {
+    if (!temperatureCalc_) return;
+    // string map を避け、vertex index ベースで保持する
+    const auto& thermalGraph = thermalNetwork.getGraph();
+    const size_t vCount = static_cast<size_t>(boost::num_vertices(thermalGraph));
+    prevTempByVertex_.assign(vCount, 0.0);
+    capacityVertices_.reserve(vCount / 8 + 1);
+    capacityRefVertices_.reserve(vCount / 8 + 1);
+    const auto& keyToVertex = thermalNetwork.getKeyToVertex();
+    for (auto v : boost::make_iterator_range(boost::vertices(thermalGraph))) {
+        const auto& nd = thermalGraph[v];
+        if (nd.getTypeCode() == VertexProperties::TypeCode::Capacity && !nd.ref_node.empty()) {
+            auto it = keyToVertex.find(nd.ref_node);
+            if (it != keyToVertex.end()) {
+                capacityVertices_.push_back(v);
+                capacityRefVertices_.push_back(it->second);
+            }
+        }
+    }
+}
+
+void TimestepStateUpdater::applyTimestepInputs(VentilationNetwork& ventNetwork,
+                                               ThermalNetwork& thermalNetwork,
+                                               long timestepIndex,
+                                               std::ostream& logs,
+                                               bool verbose) {
+    ventNetwork.updatePropertiesForTimestep(inputs_.nodes, inputs_.ventilationBranches, timestepIndex);
+    thermalNetwork.updatePropertiesForTimestep(inputs_.nodes, inputs_.thermalBranches,
+                                               inputs_.ventilationBranches, timestepIndex);
+
+    if (temperatureCalc_ && havePrevTemps_ && !capacityVertices_.empty()) {
+        auto& thermalGraph = thermalNetwork.getGraph();
+        for (size_t i = 0; i < capacityVertices_.size(); ++i) {
+            thermalGraph[capacityVertices_[i]].current_t =
+                prevTempByVertex_[static_cast<size_t>(capacityRefVertices_[i])];
+        }
+        // 容量ノードは固定ノードなので、温度更新は右辺だけを変える。
+        thermalNetwork.notifyChanged(ThermalChange::RhsOnly);
+        if (verbose) {
+            writeLog(logs, "熱容量ノード温度を更新しました: " + std::to_string(capacityVertices_.size()) + "個");
+        }
+    }
+}
+
+void TimestepStateUpdater::retainTemperatures(const ThermalNetwork& thermalNetwork) {
+    if (!temperatureCalc_) return;
+    detail::capturePrevTempsByVertex(thermalNetwork.getGraph(), prevTempByVertex_);
+    havePrevTemps_ = true;
+}
+
+void advanceTimestep(TimestepStateUpdater& state,
+                     VentilationNetwork& ventNetwork,
+                     ThermalNetwork& thermalNetwork,
+                     HumidityNetwork& humidityNetwork,
+                     ContaminantNetwork& contaminantNetwork,
+                     AirconController& airconController,
+                     const SimulationConstants& constants,
+                     long timestepIndex,
+                     TimestepResult& timestepResult,
+                     std::ostream& logs,
+                     TimingList& timings,
+                     const std::string& stepMeta,
+                     TimestepSolveMetrics& runMetrics) {
+    const bool verboseStepLog = (constants.logVerbosity >= 2);
+    {
+        // 各ステップの先頭で、当該インデックスの時変プロパティを反映する
+        if (verboseStepLog) writeLog(logs, " 時変プロパティ更新中...");
+        ScopedTimer timer(timings, "parse_timestep_data", stepMeta);
+        const auto topoStart =
+            verboseStepLog ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+
+        state.applyTimestepInputs(ventNetwork, thermalNetwork, timestepIndex, logs, verboseStepLog);
+
+        if (verboseStepLog) {
+            auto topoEnd = std::chrono::steady_clock::now();
+            double topoSec = std::chrono::duration_cast<std::chrono::duration<double>>(topoEnd - topoStart).count();
+            std::ostringstream oss;
+            oss << " トポロジ更新完了 (所要時間: " << std::fixed << std::setprecision(3) << topoSec << "秒)";
+            writeLog(logs, oss.str());
+        }
+    }
+
+    // 時変プロパティ反映後の mode を見て、エアコン初期状態を設定する。
+    // （更新前に呼ぶと前ステップの mode を参照してしまう）
+    airconController.applyPreset(thermalNetwork, logs);
+    airconController.beginOnOffDurationTimestep(thermalNetwork);
+
+    if (constants.pressureCalc || constants.temperatureCalc || constants.humidityCalc ||
+        constants.concentrationCalc) {
+        ScopedTimer timer(timings, "runSimulation", stepMeta);
+        TimestepSolveMetrics stepMetrics;
+        try {
+            runSimulation(ventNetwork, thermalNetwork, humidityNetwork, contaminantNetwork,
+                          airconController, constants, timestepResult, logs, timings,
+                          stepMeta, &stepMetrics, timestepIndex);
+        } catch (...) {
+            appendTimestepDiagnostics(runMetrics, stepMetrics, timestepIndex);
+            throw;
+        }
+        appendTimestepDiagnostics(runMetrics, stepMetrics, timestepIndex);
+        accumulateTimestepMetrics(runMetrics, stepMetrics);
+    }
+    airconController.endOnOffDurationTimestep(thermalNetwork);
+
+    state.retainTemperatures(thermalNetwork);
+}
+
+} // namespace simulation
