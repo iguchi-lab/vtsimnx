@@ -349,9 +349,10 @@ static bool runSimulationLoop(const InputData& inputData,
                         thermalGraph[capacityVertices[i]].current_t =
                             prevTempByVertex[static_cast<size_t>(capacityRefVertices[i])];
                     }
-                    // 容量ノード温度は RHS のみ変化だが、解/因子キャッシュが残ると
-                    // fixed-row 解と不整合な温度が再利用されることがあるため無効化する。
-                    thermalNetwork.invalidateDirectTSolveCache();
+                    // 容量ノード温度は固定ノードなので右辺だけが変わる。前ステップの解を
+                    // 再利用しないよう解・後処理の再利用だけ捨て、記号解析と LU 因子は残す
+                    // （因子は行列値のハッシュで照合してから再利用する）。
+                    thermalNetwork.invalidateDirectTSolutionReuse();
                     if (verboseStepLog) {
                         writeLog(logs, "熱容量ノード温度を更新しました: " + std::to_string(capacityVertices.size()) + "個");
                     }

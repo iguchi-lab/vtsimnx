@@ -122,6 +122,15 @@ void ThermalNetwork::invalidateDirectTSolveCache() {
     ThermalSolverLinearDirect::detail::resetOptionalDirectSolverCaches(ctx);
 }
 
+void ThermalNetwork::invalidateDirectTSolutionReuse() {
+    // 行列の値は変えずに右辺だけが変わる場合に使う。記号解析・LU 因子は残す
+    // （因子は値ハッシュで照合して再利用する）。解と後処理の再利用だけ捨てる。
+    auto& ctx = directTContext();
+    ctx.solutionReuse = {};
+    ctx.postprocessReuse = {};
+    ctx.topology.rhsCoeffSig = 0;
+}
+
 // データからネットワークを構築（熱ブランチのみ）
 void ThermalNetwork::buildFromData(const std::vector<VertexProperties>& allNodes,
                                    const std::vector<EdgeProperties>& thermalBranches,
