@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/thermal/thermal_change.h"
 #include "network/node_state_view.h"
 #include "vtsim_solver.h"
 #include <cstdint>
@@ -170,9 +171,8 @@ public:
 
     // 5) Diagnostics / cache controls
     void invalidateCaches();
-    // 熱容量ノード温度の更新後など、RHS が大きく変わるタイミングで因子化・解キャッシュを捨てる
-    void invalidateDirectTSolveCache();
-    void invalidateDirectTSolutionReuse();
+    // グラフの状態を外から書き換えたときに呼ぶ。捨てる範囲は DirectT 側が change から決める。
+    void notifyChanged(ThermalChange change);
     void setLastThermalConvergence(bool ok, double rmseBalance, double maxBalance, const std::string& method);
     bool getLastThermalConverged() const { return lastThermalConverged; }
     double getLastThermalRmseBalance() const { return lastThermalRmseBalance; }

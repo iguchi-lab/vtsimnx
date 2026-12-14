@@ -249,6 +249,8 @@ struct DirectTSolverContext {
     DirectTSolverContext& operator=(const DirectTSolverContext&) = delete;
 
     void reset();
+    // change に応じて、もう使えないキャッシュだけを捨てる（トポロジは残す）。
+    void invalidateFor(ThermalChange change);
 };
 
 DirectTSolverContext& defaultDirectTContext();

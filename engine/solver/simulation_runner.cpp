@@ -436,7 +436,7 @@ void runSimulation(VentilationNetwork& ventNetwork,
             ctx.ventilation.windPressureHistory() = windHistory;
             ctx.ventilation.setLastPressureConverged(pressureConverged);
             ctx.ventilation.invalidatePressureSolverContext();
-            ctx.thermal.invalidateDirectTSolveCache();
+            ctx.thermal.notifyChanged(ThermalChange::Pattern);
             ctx.thermal.syncFlowRatesFromVentilationNetwork(ctx.ventilation);
             ctx.humidity.invalidateCaches();
             ctx.aircon.restoreAttemptWarmState(airconWarm);
