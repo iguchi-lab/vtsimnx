@@ -132,8 +132,8 @@ void updateHumidistatRequests(Graph& graph, const HumidityNetworkTerms& terms,
     }
     const Eigen::Index n = static_cast<Eigen::Index>(units.size());
     if (n == 0) return;
-    HumidityNetworkTerms probeTerms = terms;
-    auto& vertices = probeTerms.updateVertices;
+    // 項は共有し、未知数の並びだけ空調ノードを除いたものを使う（#233）。
+    std::vector<Vertex> vertices = terms.updateVertices;
     vertices.erase(std::remove_if(vertices.begin(), vertices.end(), [&](Vertex v) {
         return std::find(units.begin(), units.end(), v) != units.end();
     }), vertices.end());
@@ -148,7 +148,7 @@ void updateHumidistatRequests(Graph& graph, const HumidityNetworkTerms& terms,
         target[i] = targets[i];
     }
     auto solveProbe = [&]() {
-        const auto stats = solveHumidityImplicitStep(graph, probeTerms, dt, tolerance, probe);
+        const auto stats = solveHumidityImplicitStep(graph, terms, dt, tolerance, probe, nullptr, &vertices);
         if (metrics) {
             metrics->humidityPatternAnalyzes += stats.patternAnalyzes;
             metrics->humidityFactorizes += stats.factorizes;

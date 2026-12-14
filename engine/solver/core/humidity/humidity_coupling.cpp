@@ -72,11 +72,16 @@ SolveStats solveHumidityImplicitStep(const Graph& tGraph,
                                      double dt,
                                      double tolerance,
                                      HumiditySolverContext& ctx,
-                                     const std::unordered_map<Vertex, double>* fixedHumidity) {
+                                     const std::unordered_map<Vertex, double>* fixedHumidity,
+                                     const std::vector<Vertex>* updateVerticesOverride) {
+    // 応答計算（updateHumidistatRequests）は空調ノードを未知数から外して解く。
+    // 項全体を複製せず、未知数の並びだけ差し替える（#233）。
+    const std::vector<Vertex>& updateVertices =
+        updateVerticesOverride ? *updateVerticesOverride : terms.updateVertices;
     constexpr double rho = PhysicalConstants::DENSITY_DRY_AIR; // [kg/m3]
     const double tol = (tolerance > 0.0) ? tolerance : 1e-9;
     SolveStats stats{};
-    const int n = static_cast<int>(terms.updateVertices.size());
+    const int n = static_cast<int>(updateVertices.size());
     if (n <= 0) return stats;
 
     if (ctx.xN.size() < static_cast<size_t>(boost::num_vertices(tGraph)) ||
@@ -89,7 +94,7 @@ SolveStats solveHumidityImplicitStep(const Graph& tGraph,
     std::unordered_map<Vertex, int> rowByVertex;
     rowByVertex.reserve(static_cast<size_t>(n) * 2);
     for (int r = 0; r < n; ++r) {
-        rowByVertex[terms.updateVertices[static_cast<size_t>(r)]] = r;
+        rowByVertex[updateVertices[static_cast<size_t>(r)]] = r;
     }
 
     std::uint64_t patternSig = 0;
@@ -113,7 +118,7 @@ SolveStats solveHumidityImplicitStep(const Graph& tGraph,
     };
 
     for (int r = 0; r < n; ++r) {
-        const Vertex v = terms.updateVertices[static_cast<size_t>(r)];
+        const Vertex v = updateVertices[static_cast<size_t>(r)];
         const size_t i = idxOf(v);
         patternSig = fnv1a64_update(patternSig, static_cast<std::uint64_t>(v));
         // 対角は常に存在
@@ -217,7 +222,7 @@ SolveStats solveHumidityImplicitStep(const Graph& tGraph,
         };
 
         for (int r = 0; r < n; ++r) {
-            const Vertex v = terms.updateVertices[static_cast<size_t>(r)];
+            const Vertex v = updateVertices[static_cast<size_t>(r)];
             const size_t i = idxOf(v);
             double fixedX = 0.0;
             if (fixedXOf(v, &fixedX)) {
@@ -294,7 +299,7 @@ SolveStats solveHumidityImplicitStep(const Graph& tGraph,
             if (!std::isfinite(xi) || xi < -kHumidityNegEpsilon) {
                 return false;
             }
-            const Vertex v = terms.updateVertices[static_cast<size_t>(r)];
+            const Vertex v = updateVertices[static_cast<size_t>(r)];
             ctx.xSolved[idxOf(v)] = (xi < 0.0) ? 0.0 : xi;
         }
         return true;
@@ -358,7 +363,7 @@ SolveStats solveHumidityImplicitStep(const Graph& tGraph,
     ctx.matrix.setFromTriplets(trips.begin(), trips.end());
     ctx.matrix.makeCompressed();
 
-    ctx.updateVertices = terms.updateVertices;
+    ctx.updateVertices = updateVertices;
     ctx.rowByVertex = std::move(rowByVertex);
     ctx.patternSignature = patternSig;
     ctx.coefficientSignature = coeffSig;
