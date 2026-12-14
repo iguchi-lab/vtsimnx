@@ -118,6 +118,14 @@
     - 5e-5 W → 5e-6 K で不合格、欠損値を返す
   - 合格基準: 合否と欠損値が一致
 
+- `vtsimnx_solver_cpp_test_thermal_deferred_breakdown`
+  - 検証内容: 熱流の内訳（`heat_rate` / `current_q_*`）を採用状態の検査（`validateCurrentState`）でだけ確定すること（#201）
+  - 具体例:
+    - 空調・伝導・対流・放射・移流・応答係数壁を持つ網で、内訳を遅らせた熱計算（`setDeferHeatBreakdown(true)`）と通常の熱計算を比べる
+    - 反復中: 収支（RMSE / max）、`required_heat_w`、温度は通常と bit 一致し、各 edge の `heat_rate` は更新されない
+    - 採用状態の検査後: 全 edge の `heat_rate` / `current_q_src` / `current_q_tgt` が通常の熱計算と bit 一致する
+  - 合格基準: 上記がすべて bit 一致
+
 - `vtsimnx_solver_cpp_test_thermal_advection_sign`
   - 検証内容: 負流量時の移流符号整合
   - 具体例:

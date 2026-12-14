@@ -274,23 +274,29 @@ inline void assembleEdgeAtNode(const Graph& graph,
     }
 }
 
-// 後処理: heat_rate / current_q_* を更新し、熱収支ベクトルへ流入寄与を加算する。
-inline void accumulatePostprocess(Graph& graph,
-                                  Edge e,
-                                  std::vector<double>& heatBalance,
-                                  const MoistAssembleContext* moist = nullptr) {
-    auto& ep = graph[e];
+// 1 本の edge の後処理評価結果。熱収支への寄与（src/tgt）と、出力用の熱流内訳を持つ。
+// 内訳（heatRate / qSrc / qTgt）を edge へ書き込むかどうかは呼び出し側が決める。
+struct EdgePostprocessEval {
+    bool active = false;
+    bool isResponse = false;
+    double heatRate = 0.0;
+    double qSrc = 0.0;
+    double qTgt = 0.0;
+    double addSrc = 0.0; // heatBalance[source] へ加算する値
+    double addTgt = 0.0; // heatBalance[target] へ加算する値
+};
+
+// 後処理の物理評価（graph は変更しない）。accumulatePostprocess と同一の式。
+inline EdgePostprocessEval evaluatePostprocess(const Graph& graph,
+                                               Edge e,
+                                               const MoistAssembleContext* moist = nullptr) {
+    EdgePostprocessEval r;
+    const auto& ep = graph[e];
     const Vertex sv = boost::source(e, graph);
     const Vertex tv = boost::target(e, graph);
 
-    if (!isActive(ep)) {
-        ep.heat_rate = 0.0;
-        if (ep.getTypeCode() == EdgeProperties::TypeCode::ResponseConduction) {
-            ep.current_q_src = 0.0;
-            ep.current_q_tgt = 0.0;
-        }
-        return;
-    }
+    if (!isActive(ep)) return r;
+    r.active = true;
 
     const double Ts = graph[sv].current_t;
     const double Tt = graph[tv].current_t;
@@ -302,12 +308,13 @@ inline void accumulatePostprocess(Graph& graph,
         using thermal_direct_response::evalResponseQTgt;
         const double qs = evalResponseQSrc(ep, Ts, Tt);
         const double qt = evalResponseQTgt(ep, Ts, Tt);
-        heatBalance[static_cast<size_t>(sv)] -= qs;
-        heatBalance[static_cast<size_t>(tv)] -= qt;
-        ep.heat_rate = (qs + qt) / 2.0;
-        ep.current_q_src = qs;
-        ep.current_q_tgt = qt;
-        return;
+        r.isResponse = true;
+        r.addSrc = -qs;
+        r.addTgt = -qt;
+        r.heatRate = (qs + qt) / 2.0;
+        r.qSrc = qs;
+        r.qTgt = qt;
+        return r;
     }
 
     if (tc == EdgeProperties::TypeCode::Advection) {
@@ -316,13 +323,13 @@ inline void accumulatePostprocess(Graph& graph,
                            : HeatCalculation::calcAdvectionHeat(Ts, Tt, ep);
         if (ep.flow_rate > 0) {
             if (ep.is_aircon_inflow && graph[tv].on) Q = 0.0;
-            heatBalance[static_cast<size_t>(tv)] += Q;
+            r.addTgt = Q;
         } else {
             if (graph[sv].getTypeCode() == VertexProperties::TypeCode::Aircon && graph[sv].on) Q = 0.0;
-            heatBalance[static_cast<size_t>(sv)] += Q;
+            r.addSrc = Q;
         }
-        ep.heat_rate = Q;
-        return;
+        r.heatRate = Q;
+        return r;
     }
 
     if (moistOn && isAirCapacityEdge(graph, e)) {
@@ -345,16 +352,58 @@ inline void accumulatePostprocess(Graph& graph,
             Q = ep.conductance * (Tn - Tnp1) +
                 rhoV_dt * (xN * cpv * Tn - xNp1 * cpv * Tnp1 + Lv * (xN - xNp1));
         }
-        ep.heat_rate = Q;
-        heatBalance[static_cast<size_t>(sv)] -= Q;
-        heatBalance[static_cast<size_t>(tv)] += Q;
-        return;
+        r.heatRate = Q;
+        r.addSrc = -Q;
+        r.addTgt = Q;
+        return r;
     }
 
     const double Q = HeatCalculation::calculateUnifiedHeat(Ts, Tt, ep);
-    ep.heat_rate = Q;
-    heatBalance[static_cast<size_t>(sv)] -= Q;
-    heatBalance[static_cast<size_t>(tv)] += Q;
+    r.heatRate = Q;
+    r.addSrc = -Q;
+    r.addTgt = Q;
+    return r;
+}
+
+// 熱流の内訳（heat_rate / current_q_*）を edge へ書き込む。非活性 edge は 0 にする。
+inline void storePostprocessBreakdown(Edge, EdgeProperties& ep, const EdgePostprocessEval& r) {
+    if (!r.active) {
+        ep.heat_rate = 0.0;
+        if (ep.getTypeCode() == EdgeProperties::TypeCode::ResponseConduction) {
+            ep.current_q_src = 0.0;
+            ep.current_q_tgt = 0.0;
+        }
+        return;
+    }
+    ep.heat_rate = r.heatRate;
+    if (r.isResponse) {
+        ep.current_q_src = r.qSrc;
+        ep.current_q_tgt = r.qTgt;
+    }
+}
+
+// 熱収支だけを加算する（受理判定・連成反復用）。edge の出力用内訳は書き換えない。
+// 内訳は採用状態で accumulatePostprocess を一度走らせて確定する。
+inline void accumulateBalanceOnly(const Graph& graph,
+                                  Edge e,
+                                  std::vector<double>& heatBalance,
+                                  const MoistAssembleContext* moist = nullptr) {
+    const EdgePostprocessEval r = evaluatePostprocess(graph, e, moist);
+    if (!r.active) return;
+    heatBalance[static_cast<size_t>(boost::source(e, graph))] += r.addSrc;
+    heatBalance[static_cast<size_t>(boost::target(e, graph))] += r.addTgt;
+}
+
+// 後処理: heat_rate / current_q_* を更新し、熱収支ベクトルへ流入寄与を加算する。
+inline void accumulatePostprocess(Graph& graph,
+                                  Edge e,
+                                  std::vector<double>& heatBalance,
+                                  const MoistAssembleContext* moist = nullptr) {
+    const EdgePostprocessEval r = evaluatePostprocess(graph, e, moist);
+    storePostprocessBreakdown(e, graph[e], r);
+    if (!r.active) return;
+    heatBalance[static_cast<size_t>(boost::source(e, graph))] += r.addSrc;
+    heatBalance[static_cast<size_t>(boost::target(e, graph))] += r.addTgt;
 }
 
 } // namespace thermal_edge_physics

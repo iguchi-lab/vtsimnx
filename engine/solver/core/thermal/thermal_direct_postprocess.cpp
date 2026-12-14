@@ -5,23 +5,24 @@
 namespace ThermalSolverLinearDirect::detail {
 namespace {
 
-// 既に accumulatePostprocess 済みの heat_rate から、edge が vertex へ与える流入 [W] を返す
-double edgeHeatIntoVertex(const Graph& graph, Edge e, Vertex v) {
+// edge の熱流 heatRate [W]（accumulatePostprocess / evaluatePostprocess の値）から、
+// edge が vertex へ与える流入 [W] を返す
+double edgeHeatIntoVertex(const Graph& graph, Edge e, Vertex v, double heatRate) {
     const auto& ep = graph[e];
     const Vertex sv = boost::source(e, graph);
     const Vertex tv = boost::target(e, graph);
     if (ep.getTypeCode() == EdgeProperties::TypeCode::Advection) {
         if (ep.flow_rate > 0.0) {
-            return (tv == v) ? ep.heat_rate : 0.0;
+            return (tv == v) ? heatRate : 0.0;
         }
         if (ep.flow_rate < 0.0) {
-            return (sv == v) ? ep.heat_rate : 0.0;
+            return (sv == v) ? heatRate : 0.0;
         }
         return 0.0;
     }
-    // conductance / capacity / response など: sv -= Q, tv += Q（Q=heat_rate）
-    if (tv == v) return ep.heat_rate;
-    if (sv == v) return -ep.heat_rate;
+    // conductance / capacity / response など: sv -= Q, tv += Q（Q=heatRate）
+    if (tv == v) return heatRate;
+    if (sv == v) return -heatRate;
     return 0.0;
 }
 
@@ -83,10 +84,21 @@ void postprocessAndReport(ThermalNetwork& network,
                           std::ostream& logFile,
                           std::chrono::high_resolution_clock::time_point startTime,
                           DirectTStats& stats,
-                          AcceptanceDefect* acceptance) {
+                          AcceptanceDefect* acceptance,
+                          bool storeBreakdown) {
+    // 採用状態の検査では必ず内訳（出力する heat_rate / current_q_*）を確定する。
+    // 反復中は受理判定・空調制御に使う熱収支と required_heat_w だけを求める。
+    if (acceptance) storeBreakdown = true;
     std::vector<double> heatBalance(curV, 0.0);
-    for (auto e : boost::make_iterator_range(boost::edges(graph))) {
-        thermal_edge_physics::accumulatePostprocess(graph, e, heatBalance, &topo.moist);
+    if (storeBreakdown) {
+        for (auto e : boost::make_iterator_range(boost::edges(graph))) {
+            thermal_edge_physics::accumulatePostprocess(graph, e, heatBalance, &topo.moist);
+        }
+    } else {
+        const Graph& constGraph = graph;
+        for (auto e : boost::make_iterator_range(boost::edges(constGraph))) {
+            thermal_edge_physics::accumulateBalanceOnly(constGraph, e, heatBalance, &topo.moist);
+        }
     }
 
     // 1パス目: heat_source 加算と required_heat_w の初期化
@@ -114,7 +126,10 @@ void postprocessAndReport(ThermalNetwork& network,
         for (auto e : topo.incidentEdges[setIdx]) {
             if (!edgeTouchesVertex(graph, e, acV)) continue;
             hasDirectAcSetEdge = true;
-            qAcIntoSet += edgeHeatIntoVertex(graph, e, setV);
+            const double heatRate = storeBreakdown
+                ? graph[e].heat_rate
+                : thermal_edge_physics::evaluatePostprocess(graph, e, &topo.moist).heatRate;
+            qAcIntoSet += edgeHeatIntoVertex(graph, e, setV, heatRate);
         }
 
         if (hasDirectAcSetEdge) {

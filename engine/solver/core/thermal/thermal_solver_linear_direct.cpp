@@ -363,7 +363,8 @@ void solveTemperaturesLinearDirect(ThermalNetwork& network,
             << ", post=cached)";
         writeLog(logFile, oss.str());
     } else {
-        detail::postprocessAndReport(network, graph, ctx.topology, curV, n, constants, method, logFile, startTime, ctx.stats);
+        detail::postprocessAndReport(network, graph, ctx.topology, curV, n, constants, method, logFile, startTime, ctx.stats,
+            nullptr, /*storeBreakdown=*/!network.deferHeatBreakdown());
     }
 
     ctx.postprocessReuse.valid = true;
