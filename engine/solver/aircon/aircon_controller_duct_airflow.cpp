@@ -116,7 +116,7 @@ bool AirconController::checkAndAdjustDuctCentralAirflow(ThermalNetwork& thermalN
         if (targetFlow < aircon::airflow::kAbsFlowSnapM3s) {
             targetFlow = 0.0;
         }
-        const double currentFlow = std::isfinite(context.airFlowRate) ? std::abs(context.airFlowRate) : 0.0;
+        const double currentFlow = std::isfinite(context.fanFlowRate) ? std::abs(context.fanFlowRate) : 0.0;
         const double flowTol = std::max({aircon::airflow::kMinCircuitFlowTolM3s, aircon::airflow::kAbsFlowMatchM3s * 0.1,
                                          std::max({targetFlow, currentFlow, aircon::airflow::kAbsFlowSnapM3s}) *
                                          aircon::airflow::kFanRatioTol});
@@ -151,7 +151,7 @@ bool AirconController::checkAndAdjustDuctCentralAirflow(ThermalNetwork& thermalN
                     proposal.maxCapacityW = heatForFlowW;
                     proposal.hasMaxCapacity = true;
                 }
-                proposal.currentFlowRate = context.airFlowRate;
+                proposal.currentFlowRate = context.fanFlowRate;
                 proposal.proposedFlowRate = targetFlow;
                 proposal.reasons = unitReasons;
                 outProposals->push_back(std::move(proposal));
@@ -167,7 +167,7 @@ bool AirconController::checkAndAdjustDuctCentralAirflow(ThermalNetwork& thermalN
             << std::fixed << std::setprecision(2) << heatForFlowW << "W"
             << " (計測=" << measuredHeatW << "W)"
             << (fanPresent ? ", ファン速度比を更新" : "")
-            << ", 風量 " << context.airFlowRate << "→" << targetFlow << " m3/s"
+            << ", 風量 " << context.fanFlowRate << "→" << targetFlow << " m3/s"
             << (heldAtMinimumFlow ? ", 最低風量維持" : "")
             << ", 再計算要求";
         writeDomainLog(logs, "空調", oss.str());
@@ -179,7 +179,7 @@ bool AirconController::checkAndAdjustDuctCentralAirflow(ThermalNetwork& thermalN
                 proposal.maxCapacityW = heatForFlowW;
                 proposal.hasMaxCapacity = true;
             }
-            proposal.currentFlowRate = context.airFlowRate;
+            proposal.currentFlowRate = context.fanFlowRate;
             proposal.proposedFlowRate = targetFlow;
             proposal.reasons = unitReasons;
             outProposals->push_back(std::move(proposal));

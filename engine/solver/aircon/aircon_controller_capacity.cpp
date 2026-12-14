@@ -147,7 +147,7 @@ AirconController::CapacityUnitOutcome AirconController::advanceCapacityLimitSear
             // A coil-temperature ceiling is NOT the equipment rating.
             // Using that small ceiling here could reduce airflow and
             // turn the requested-temperature retry into an extreme trial.
-            if (flow && *flow > context.airFlowRate + aircon::airflow::kCapacityBoostFlowM3s) {
+            if (flow && *flow > context.fanFlowRate + aircon::airflow::kCapacityBoostFlowM3s) {
                 bool changed = aircon::airflow::applyDuctCentralTargetFlow(
                     ventNetwork, nodeProps, context.operationMode, *flow,
                     aircon::airflow::kFanRatioTol, aircon::airflow::kCircuitFlowTolM3s);
@@ -238,8 +238,8 @@ AirconController::CapacityUnitOutcome AirconController::advanceCapacityLimitSear
             proposal.maxCapacityW = *maxHeatCapacity;
             proposal.hasMaxCapacity = true;
         }
-        proposal.currentFlowRate = context.airFlowRate;
-        proposal.proposedFlowRate = context.airFlowRate;
+        proposal.currentFlowRate = context.fanFlowRate;
+        proposal.proposedFlowRate = context.fanFlowRate;
         proposal.reasons = unitReasons;
         outProposals->push_back(std::move(proposal));
     }

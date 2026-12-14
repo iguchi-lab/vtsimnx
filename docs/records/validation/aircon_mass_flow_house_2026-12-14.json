@@ -1,0 +1,130 @@
+{
+ "commit": "e0a6726c1cc3a7029be2dfc42e2b2fb3d80f0ff7",
+ "solver_sha256": "8bf43822133f9ddb5a942c407ee7931df7b0c62fd8b5b884995bff541817b3e6",
+ "baseline_solver_sha256": "045e030f3f0dcdab284900ee0e6cd984514adbd1e693a980682d07d4771b2639",
+ "house_input_sha256": "f983ca142ad7acb1e13008ad8dd2e96be6429651250d38d03fb2598cd6a1b179",
+ "house_preparation": "tutorial 18 make_house: rh95, temperature_priority, bf=0.2, Af=0.133, Ao=4.84",
+ "hours": 8760,
+ "cp": 1006.0,
+ "runs": {
+  "baseline_volume": {
+   "status": "ok",
+   "seconds": 241.24030409699844,
+   "heating": {
+    "hours": 2223,
+    "aircon_sensible_heat_kwh": 5059.035145994187,
+    "advected_heat_kwh": 5059.035153598221,
+    "reported_vs_advected": -1.5030602318333308e-09,
+    "hourly_max_abs_rel_diff_dt_gt_0p5k": 2.23602606075346e-06,
+    "aircon_latent_heat_kwh": 0.0,
+    "aircon_power_kwh": 1893.2516622619628,
+    "airflow_mean_m3h": 536.6353336676412,
+    "mass_ratio_mean": 1.0,
+    "inlet_temperature_mean_c": 18.381416531012395
+   },
+   "cooling": {
+    "hours": 1634,
+    "aircon_sensible_heat_kwh": 3325.6464550362825,
+    "advected_heat_kwh": 3325.6464649917493,
+    "reported_vs_advected": -2.9935433021321955e-09,
+    "hourly_max_abs_rel_diff_dt_gt_0p5k": 2.651060579061948e-06,
+    "aircon_latent_heat_kwh": 1229.1395765764714,
+    "aircon_power_kwh": 1296.9793552703857,
+    "airflow_mean_m3h": 500.5774913777482,
+    "mass_ratio_mean": 1.0,
+    "inlet_temperature_mean_c": 27.46294041917257
+   },
+   "aircon_power_kwh_year": 3190.2310175323487
+  },
+  "baseline_mass": {
+   "status": "ok",
+   "seconds": 258.644709608001,
+   "heating": {
+    "hours": 2225,
+    "aircon_sensible_heat_kwh": 5034.502061953306,
+    "advected_heat_kwh": 5080.501995529711,
+    "reported_vs_advected": -0.00905421031561049,
+    "hourly_max_abs_rel_diff_dt_gt_0p5k": 0.013377857457156028,
+    "aircon_latent_heat_kwh": 0.0,
+    "aircon_power_kwh": 1892.1878872528075,
+    "airflow_mean_m3h": 533.0017634965061,
+    "mass_ratio_mean": 1.0089813552141749,
+    "inlet_temperature_mean_c": 18.38351053987996
+   },
+   "cooling": {
+    "hours": 1635,
+    "aircon_sensible_heat_kwh": 3403.0102205890416,
+    "advected_heat_kwh": 3326.982037730567,
+    "reported_vs_advected": 0.02285199679356742,
+    "hourly_max_abs_rel_diff_dt_gt_0p5k": 0.026732649359717753,
+    "aircon_latent_heat_kwh": 1241.3057647094727,
+    "aircon_power_kwh": 1316.9528285179138,
+    "airflow_mean_m3h": 512.3523372767169,
+    "mass_ratio_mean": 0.9785104507817846,
+    "inlet_temperature_mean_c": 27.46253056774081
+   },
+   "aircon_power_kwh_year": 3209.1407157707213
+  },
+  "changed_volume": {
+   "status": "ok",
+   "seconds": 237.6953380949999,
+   "heating": {
+    "hours": 2223,
+    "aircon_sensible_heat_kwh": 5059.035145994187,
+    "advected_heat_kwh": 5059.035153598221,
+    "reported_vs_advected": -1.5030602318333308e-09,
+    "hourly_max_abs_rel_diff_dt_gt_0p5k": 2.23602606075346e-06,
+    "aircon_latent_heat_kwh": 0.0,
+    "aircon_power_kwh": 1893.2516622619628,
+    "airflow_mean_m3h": 536.6353336676412,
+    "mass_ratio_mean": 1.0,
+    "inlet_temperature_mean_c": 18.381416531012395
+   },
+   "cooling": {
+    "hours": 1634,
+    "aircon_sensible_heat_kwh": 3325.6464550362825,
+    "advected_heat_kwh": 3325.6464649917493,
+    "reported_vs_advected": -2.9935433021321955e-09,
+    "hourly_max_abs_rel_diff_dt_gt_0p5k": 2.651060579061948e-06,
+    "aircon_latent_heat_kwh": 1229.1395765764714,
+    "aircon_power_kwh": 1296.9793552703857,
+    "airflow_mean_m3h": 500.5774913777482,
+    "mass_ratio_mean": 1.0,
+    "inlet_temperature_mean_c": 27.46294041917257
+   },
+   "aircon_power_kwh_year": 3190.2310175323487
+  },
+  "changed_mass": {
+   "status": "ok",
+   "seconds": 242.4726321950002,
+   "heating": {
+    "hours": 2225,
+    "aircon_sensible_heat_kwh": 5080.502010309696,
+    "advected_heat_kwh": 5080.502003231228,
+    "reported_vs_advected": 1.3932617282108595e-09,
+    "hourly_max_abs_rel_diff_dt_gt_0p5k": 1.8608365290884166e-06,
+    "aircon_latent_heat_kwh": 0.0,
+    "aircon_power_kwh": 1897.6751987304688,
+    "airflow_mean_m3h": 533.001763592945,
+    "mass_ratio_mean": 1.0089813554593967,
+    "inlet_temperature_mean_c": 18.383510555310195
+   },
+   "cooling": {
+    "hours": 1635,
+    "aircon_sensible_heat_kwh": 3327.0126174737215,
+    "advected_heat_kwh": 3327.0126225741337,
+    "reported_vs_advected": -1.5330305913607845e-09,
+    "hourly_max_abs_rel_diff_dt_gt_0p5k": 2.3099842776375112e-06,
+    "aircon_latent_heat_kwh": 1215.064220592022,
+    "aircon_power_kwh": 1294.1463962879182,
+    "airflow_mean_m3h": 511.68719599006374,
+    "mass_ratio_mean": 0.9785101110953336,
+    "inlet_temperature_mean_c": 27.46263465181403
+   },
+   "aircon_power_kwh_year": 3191.8215950183867
+  }
+ },
+ "volume_bit_identical": true,
+ "volume_artifact_count": 27,
+ "mass_room_temperature_max_abs_diff_k": 4.222039222717285
+}

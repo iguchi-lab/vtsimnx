@@ -112,6 +112,34 @@ double getAirconProcessFlowRate(const FlowRateMap& flowRates,
     return 0.0;
 }
 
+double getAirconProcessMassFlowRatio(const ThermalNetwork& thermalNetwork,
+                                     const std::string& inNode,
+                                     const std::string& airconNode) {
+    if (inNode.empty() || airconNode.empty()) return 1.0;
+    const auto& keyToV = thermalNetwork.getKeyToVertex();
+    const auto in = keyToV.find(inNode);
+    const auto ac = keyToV.find(airconNode);
+    if (in == keyToV.end() || ac == keyToV.end()) return 1.0;
+    const auto& graph = thermalNetwork.getGraph();
+    auto ratioOf = [&](Vertex source, Vertex target, double& out) {
+        bool found = false;
+        double flow = 0.0, mass = 0.0;
+        for (auto e : boost::make_iterator_range(boost::out_edges(source, graph))) {
+            const auto& edge = graph[e];
+            if (boost::target(e, graph) != target ||
+                edge.getTypeCode() != EdgeProperties::TypeCode::Advection) continue;
+            found = true;
+            flow += edge.flow_rate;
+            mass += edge.flow_rate * edge.advection_density_ratio;
+        }
+        if (found) out = (flow != 0.0) ? mass / flow : 1.0;
+        return found;
+    };
+    double ratio = 1.0;
+    if (!ratioOf(in->second, ac->second, ratio)) (void)ratioOf(ac->second, in->second, ratio);
+    return (std::isfinite(ratio) && ratio > 0.0) ? ratio : 1.0;
+}
+
 bool tryGetTempFromThermalNetwork(const ThermalNetwork& thermalNetwork,
                                   const std::string& nodeKey,
                                   double& outTemp) {
