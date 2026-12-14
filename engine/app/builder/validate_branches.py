@@ -33,6 +33,7 @@ from .validate_common import (
     validate_branch_parameters,
     validate_branch_type,
     validate_node_chain,
+    build_node_key_set,
     validate_node_exists,
     validate_required_fields,
 )
@@ -59,6 +60,7 @@ def validate_ventilation_config(
     errors: list[str] = []
     warnings: list[str] = []
 
+    node_keys = build_node_key_set(node_config)
     for branch in ventilation_config:
         result = validate_required_fields(branch, ["key"], "換気ブランチ")
         if not result.is_valid:
@@ -89,12 +91,12 @@ def validate_ventilation_config(
             errors.extend(result.errors)
             continue
 
-        result = validate_node_exists(source, node_config, f"換気ブランチ {branch['key']} の'source'")
+        result = validate_node_exists(source, node_keys, f"換気ブランチ {branch['key']} の'source'")
         if not result.is_valid:
             errors.extend(result.errors)
             continue
 
-        result = validate_node_exists(target, node_config, f"換気ブランチ {branch['key']} の'target'")
+        result = validate_node_exists(target, node_keys, f"換気ブランチ {branch['key']} の'target'")
         if not result.is_valid:
             errors.extend(result.errors)
             continue
@@ -180,6 +182,8 @@ def validate_thermal_config(
     errors: list[str] = []
     warnings: list[str] = []
 
+    node_keys = build_node_key_set(node_config)
+    node_by_key: dict[str, Any] | None = None  # air_capacity 検証時に遅延構築
     for branch in thermal_config:
         result = validate_required_fields(branch, ["key"], "熱ブランチ")
         if not result.is_valid:
@@ -207,12 +211,12 @@ def validate_thermal_config(
             continue
 
         if source != "void":
-            result = validate_node_exists(source, node_config, f"熱ブランチ {branch['key']} の'source'")
+            result = validate_node_exists(source, node_keys, f"熱ブランチ {branch['key']} の'source'")
             if not result.is_valid:
                 errors.extend(result.errors)
                 continue
 
-        result = validate_node_exists(target, node_config, f"熱ブランチ {branch['key']} の'target'")
+        result = validate_node_exists(target, node_keys, f"熱ブランチ {branch['key']} の'target'")
         if not result.is_valid:
             errors.extend(result.errors)
             continue
@@ -271,7 +275,8 @@ def validate_thermal_config(
 
         # air_capacity: conductance は ρ·cp·V/Δt と一致させる（moist_enthalpy ON 時は体積から再計算するため）
         if str(branch.get("subtype") or "") == "air_capacity":
-            node_by_key = {str(n.get("key")): n for n in node_config if isinstance(n, dict)}
+            if node_by_key is None:
+                node_by_key = {str(n.get("key")): n for n in node_config if isinstance(n, dict)}
             air_key = str(branch.get("target") or "")
             air_node = node_by_key.get(air_key)
             if air_node is None:

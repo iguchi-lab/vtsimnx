@@ -13,6 +13,7 @@ from .validate_common import (
     WarningDetail,
     _allowed_keys,
     _normalize_node_series_fields,
+    build_node_key_set,
     strip_unknown_fields,
     validate_node_exists,
     validate_required_fields,
@@ -51,6 +52,8 @@ def validate_node_config(
         if len(parts) == 2:
             thermal_nodes.add(parts[0])
             thermal_nodes.add(parts[1])
+
+    node_keys = build_node_key_set(node_config)
 
     for node in node_config:
         result = validate_required_fields(node, ["key"], "ノード")
@@ -129,7 +132,7 @@ def validate_node_config(
         if "ref_node" in node:
             result = validate_node_exists(
                 str(node["ref_node"]),
-                cast(list[NodeType], node_config),
+                node_keys,
                 f"ノード {node['key']} の参照先",
             )
             if not result.is_valid:

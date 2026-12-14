@@ -3,7 +3,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import Any, Iterator, Literal, TypedDict, cast
+from typing import AbstractSet, Any, Iterable, Iterator, Literal, TypedDict, cast
 
 import numpy as np
 
@@ -197,8 +197,31 @@ def parse_chain(chain: str) -> tuple[str, str]:
     return parts[0], parts[1]
 
 
-def validate_node_exists(node_key: str, node_config: list[NodeType], context: str) -> ValidationResult:
-    if not any(n.get("key") == node_key for n in node_config):
+def build_node_key_set(node_config: Iterable[Any]) -> frozenset[str]:
+    """ノード一覧から str の key 集合を一度だけ作る（存在確認を O(1) にするため）。"""
+    keys: set[str] = set()
+    for n in node_config:
+        if isinstance(n, dict):
+            k = n.get("key")
+            if isinstance(k, str):
+                keys.add(k)
+    return frozenset(keys)
+
+
+def validate_node_exists(
+    node_key: str,
+    node_config: list[NodeType] | AbstractSet[str],
+    context: str,
+) -> ValidationResult:
+    """
+    ノード存在確認。node_config はノード dict のリスト、または `build_node_key_set` の結果。
+    大量参照時は集合を渡すと線形探索を避けられる。
+    """
+    if isinstance(node_config, (set, frozenset)):
+        exists = node_key in node_config
+    else:
+        exists = any(n.get("key") == node_key for n in node_config)
+    if not exists:
         return ValidationResult(False, [f"{context}のノード '{node_key}' が存在しません"], [])
     return ValidationResult(True, [], [])
 

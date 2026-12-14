@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from typing import Any
-from copy import deepcopy
 import gzip
 import json
 import time
@@ -9,6 +8,7 @@ import time
 from .build_options import BuildOptions
 from .logger import get_logger
 from .parsers import parse_all
+from .utils import fast_deepcopy
 from .surfaces import process_surfaces
 from .heat_sources import build_heat_generation_branches
 from .moisture import build_humidity_generation_vents
@@ -185,7 +185,7 @@ def _build_core(
     start = time.perf_counter()
     build_counts: tuple[int, int, int] | None = None  # (nodes, thermal_branches, ventilation_branches)
     try:
-        raw = deepcopy(raw_config)
+        raw = fast_deepcopy(raw_config)
         options = BuildOptions.resolve(
             raw,
             add_surface=add_surface,
