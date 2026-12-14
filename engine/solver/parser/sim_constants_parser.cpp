@@ -558,7 +558,7 @@ SimulationConstants parseSimulationConstants(const nlohmann::json& config,
         });
     }
 
-    // 換気の収支（#155）。既定 "volume"。開口密度は "mass" のときだけ指定できる。
+    // 換気の収支（#155）。キー省略時は mass。明示 "volume" で体積収支（互換）。開口密度は volume 以外のみ。
     if (sim.contains("ventilation_balance") && !sim["ventilation_balance"].is_null()) {
         const auto& value = sim["ventilation_balance"];
         if (!value.is_string() ||

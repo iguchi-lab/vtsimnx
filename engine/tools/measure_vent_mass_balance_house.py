@@ -3,8 +3,8 @@
 
 Input: tutorials/house_annual_input.json.gz (25 nodes, 384 gaps, 7 outdoor supply vents with duct
 pressure loss, 2 exhaust fans, ducted central air conditioner), prepared as tutorial 18 does
-(rh95, temperature priority). For each exterior-gap multiplier, the default ("volume"),
-"mass" (opening density "upwind") and "mass" + "rho0" are solved for 8760 h.
+(rh95, temperature priority). For each exterior-gap multiplier, `"volume"`, default mass
+(opening density `"upwind"`), and mass + `"rho0"` are solved for 8760 h.
 
 Also re-checks multinode_236_year (eps_v=1e-12) in "mass" with the operating settings that avoid
 the near-zero pressure difference rejection (#155 stage 3, timestep 7394).
@@ -42,9 +42,9 @@ YEAR = ENGINE / "app" / "test_json" / "multinode_236_year.json"
 OUTSIDE = ("東", "西", "南", "北")
 P_STD, R_DRY, RHO0, CP = 101325.0, 287.055, 1.2, 1005.0
 VARIANTS = {
-    "volume": {},
-    "mass": {"ventilation_balance": "mass"},
-    "mass_rho0": {"ventilation_balance": "mass", "ventilation_opening_density": "rho0"},
+    "volume": {"ventilation_balance": "volume"},
+    "mass": {},
+    "mass_rho0": {"ventilation_opening_density": "rho0"},
 }
 YEAR_VARIANTS = {
     "volume": ({}, {}),

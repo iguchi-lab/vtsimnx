@@ -10,6 +10,8 @@ from vtsimnx.archenv.archenv import saturation_vapor_pressure_pa, vapor_pressure
 def fan_case(method="rh95", control="humidity_priority"):
     wet_dry = [0.018] * 3 + [0.006] * 3 + [0.018] * 4
     raw = _raw_coil_case(wet_dry, duct=True)
+    # 室の湿気台帳を ρ0·q で閉じる検証のため、体積収支を明示する
+    raw["simulation"]["ventilation_balance"] = "volume"
     raw["simulation"]["calc_flag"]["p"] = True
     raw["nodes"][0]["t"] = 27.0
     raw["nodes"][1].update(t=27.0, x=0.018, calc_p=True, p=0.0)

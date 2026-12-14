@@ -93,7 +93,7 @@ struct OutputFiles {
     std::ofstream& airconCOPFile;
     std::ofstream& hrvSensibleHeatFile;
     std::ofstream& hrvLatentHeatFile;
-    // simulation.ventilation_balance="mass" のときだけ開く（既定では系列を増やさない）
+    // 明示 ventilation_balance="volume" のとき以外は開く（既定 mass）
     std::ofstream* ventMassFlowRateFile = nullptr;
 };
 
@@ -950,14 +950,16 @@ int runVtsimnxSolverApp(const char* inputPath, const char* outputPath) {
         hrvLatentHeatFile,
     };
 
-    // パーサの検証より前に開くため、値の判定は "mass" との一致だけに留める。
+    // パーサの検証より前に開くため、明示 "volume" だけ除外する（キーなしは mass）。
     const std::string ventMassFlowRateBinName = "vent.mass_flow_rate.f32.bin";
-    bool ventMassFlowRateRequested = false;
+    bool ventMassFlowRateRequested = true;
     if (inputData.inputJson.contains("simulation") && inputData.inputJson["simulation"].is_object()) {
         const auto& sim = inputData.inputJson["simulation"];
-        ventMassFlowRateRequested = sim.contains("ventilation_balance") &&
-                                    sim["ventilation_balance"].is_string() &&
-                                    sim["ventilation_balance"].get<std::string>() == "mass";
+        if (sim.contains("ventilation_balance") && !sim["ventilation_balance"].is_null() &&
+            sim["ventilation_balance"].is_string() &&
+            sim["ventilation_balance"].get<std::string>() == "volume") {
+            ventMassFlowRateRequested = false;
+        }
     }
     std::ofstream ventMassFlowRateFile;
     std::vector<char> ventMassFlowRateBuf;

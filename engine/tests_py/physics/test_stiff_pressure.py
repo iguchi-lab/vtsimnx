@@ -53,6 +53,7 @@ def _raw_stiff_pressure_network() -> dict:
             },
             "tolerance": {"ventilation": 1e-5, "thermal": 1e-5, "convergence": 1e-5},
             "calc_flag": {"p": True, "t": False, "x": False, "c": False},
+            "ventilation_balance": "volume",
         },
         "nodes": [
             {"key": "out_h", "p": [30.0] * length, "t": 10.0, "calc_p": False},

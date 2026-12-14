@@ -197,8 +197,8 @@ class SimulationSection(_StrictExtraBase):
     )
     ventilation_balance: Literal["volume", "mass"] | None = Field(
         default=None,
-        description="換気の圧力収支と熱・湿気の移流。volume（既定）は体積流量収支・移流 ρ0·Q、"
-        "mass は質量流量収支・移流 ρ(T_風上)·Q（指定風量は ρ0·vol）。比較用のオプトイン（#155）",
+        description="換気の圧力収支と熱・湿気の移流。キー省略は mass（質量流量収支・移流 ρ(T_風上)·Q）。"
+        "volume は互換用の体積流量収支・移流 ρ0·Q（指定風量は ρ0·vol）（#155）",
     )
     ventilation_opening_density: Literal["upwind", "rho0"] | None = Field(
         default=None,
@@ -214,9 +214,9 @@ class SimulationSection(_StrictExtraBase):
 
     @model_validator(mode="after")
     def _opening_density_requires_mass(self) -> "SimulationSection":
-        if self.ventilation_opening_density is not None and self.ventilation_balance != "mass":
+        if self.ventilation_opening_density is not None and self.ventilation_balance == "volume":
             raise ValueError(
-                "simulation.ventilation_opening_density は ventilation_balance='mass' のときだけ指定できます"
+                "simulation.ventilation_opening_density は ventilation_balance='volume' では指定できません"
             )
         return self
 

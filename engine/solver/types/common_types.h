@@ -56,9 +56,9 @@ struct SimulationConstants {
     double fanCurveSmoothingWidthPa = 0.0;
     // 受理: max_i(|balance_i| - rtol·Σ_j|Q_ij|) ≤ ventilationTolerance（#150）。0 で従来の絶対のみ。
     double ventilationBalanceRelativeTolerance = 0.0;
-    // simulation.ventilation_balance="mass"（#155）。圧力の収支・受理と熱・湿気の移流を
-    // 質量流量にする。false（既定 "volume"）は体積収支・移流 ρ0·Q。
-    bool ventilationMassBalance = false;
+    // simulation.ventilation_balance（#155）。true（既定 "mass"／キーなし）は質量収支・移流 ρ(T)·Q。
+    // false（明示 "volume"）は互換用の体積収支・移流 ρ0·Q。
+    bool ventilationMassBalance = true;
     // simulation.ventilation_opening_density="rho0"。mass のときだけ有効で、開口・圧損の係数を ρ0 に戻す。
     bool ventilationOpeningDensityRho0 = false;
     // thermalTolerance は後方互換の代表値（空調温度差 [K]）。

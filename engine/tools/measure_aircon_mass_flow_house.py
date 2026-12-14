@@ -30,7 +30,10 @@ from measure_vent_mass_balance_house import (  # noqa: E402
 
 RHO0, CP = 1.2, 1006.0
 AC, INLET, FAN = "全館空調", "2階ホール", "2階ホール->全館空調"
-BALANCES = {"volume": {}, "mass": {"ventilation_balance": "mass"}}
+BALANCES = {
+    "volume": {"ventilation_balance": "volume"},
+    "mass": {},
+}
 
 
 def metrics(r: dict, mode: np.ndarray, mass: bool) -> dict:
