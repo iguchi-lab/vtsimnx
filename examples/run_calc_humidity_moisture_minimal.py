@@ -72,12 +72,19 @@ def build_input_data() -> dict[str, Any]:
                 "source": "外部",
                 "target": "室1",
                 "type": "fixed_flow",
-                "vol": 30.0,
-            }
+                "vol": 30.0 / 3600.0,  # m3/s (= 30 m3/h)
+            },
+            {
+                "key": "室1->外部",
+                "source": "室1",
+                "target": "外部",
+                "type": "fixed_flow",
+                "vol": 30.0 / 3600.0,
+            },
         ],
         "thermal_branches": [
             {
-                "key": "外部->室1_熱",
+                "key": "外部->室1",
                 "source": "外部",
                 "target": "室1",
                 "type": "conductance",
@@ -85,7 +92,7 @@ def build_input_data() -> dict[str, Any]:
             },
             {
                 # 記述規約は source->target に統一（物理モデル上は moisture_conductance として双方向に扱われる）
-                "key": "室1->壁材_湿気",
+                "key": "室1->壁材",
                 "source": "室1",
                 "target": "壁材",
                 "type": "conductance",

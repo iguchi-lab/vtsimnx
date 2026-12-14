@@ -1,0 +1,111 @@
+{
+  "builder": {
+    "add_moisture_capacity": true
+  },
+  "simulation": {
+    "index": {
+      "start": "2026-01-01 01:00:00",
+      "end": "2026-01-02 00:00:00",
+      "timestep": 3600,
+      "length": 24
+    },
+    "tolerance": {
+      "ventilation": 1e-06,
+      "thermal": 1e-06,
+      "convergence": 1e-06,
+      "coupling_humidity": 1e-08
+    },
+    "calc_flag": {
+      "p": false,
+      "t": true,
+      "x": true,
+      "c": false
+    },
+    "coupling": {
+      "moisture_enabled": true,
+      "humidity_relaxation": 1.0,
+      "humidity_solver_tolerance": 1e-09
+    }
+  },
+  "nodes": [
+    {
+      "key": "外部",
+      "t": 5.0,
+      "x": [
+        0.01,
+        0.01,
+        0.01,
+        0.01,
+        0.01,
+        0.01,
+        0.01,
+        0.01,
+        0.01,
+        0.01,
+        0.01,
+        0.01,
+        0.004,
+        0.004,
+        0.004,
+        0.004,
+        0.004,
+        0.004,
+        0.004,
+        0.004,
+        0.004,
+        0.004,
+        0.004,
+        0.004
+      ]
+    },
+    {
+      "key": "室1",
+      "calc_t": true,
+      "calc_x": true,
+      "v": 30.0,
+      "t": 20.0,
+      "x": 0.006
+    },
+    {
+      "key": "壁材",
+      "calc_x": true,
+      "calc_t": false,
+      "x": 0.006,
+      "moisture_capacity": 500000.0,
+      "moisture_capacity_unit": "J/(kg/kg')"
+    }
+  ],
+  "ventilation_branches": [
+    {
+      "key": "外部->室1",
+      "source": "外部",
+      "target": "室1",
+      "type": "fixed_flow",
+      "vol": 0.008333333333333333
+    },
+    {
+      "key": "室1->外部",
+      "source": "室1",
+      "target": "外部",
+      "type": "fixed_flow",
+      "vol": 0.008333333333333333
+    }
+  ],
+  "thermal_branches": [
+    {
+      "key": "外部->室1",
+      "source": "外部",
+      "target": "室1",
+      "type": "conductance",
+      "conductance": 50.0
+    },
+    {
+      "key": "室1->壁材",
+      "source": "室1",
+      "target": "壁材",
+      "type": "conductance",
+      "conductance": 0.0,
+      "moisture_conductance": 0.002
+    }
+  ]
+}
