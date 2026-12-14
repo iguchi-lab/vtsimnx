@@ -7,7 +7,7 @@
       "length": 8760
     },
     "tolerance": {
-      "ventilation": 1e-12,
+      "ventilation": 1e-11,
       "thermal": 1e-06,
       "convergence": 1e-06
     }

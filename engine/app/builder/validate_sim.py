@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from datetime import datetime
+from collections.abc import Mapping
 from typing import Any, cast
 
 from .config_types import SimConfigType
@@ -107,7 +108,33 @@ def validate_sim_config(sim_config: dict[str, Any]) -> tuple[SimConfigType, Vali
     if not result.is_valid:
         return _as_sim(), result
 
+    tolerance_warning = mass_balance_tolerance_warning(sim_config)
+    if tolerance_warning is not None:
+        warnings.append(tolerance_warning)
+
     logger.info("sim_configのバリデーションが完了しました。")
     return _as_sim(), ValidationResult(True, [], warnings)
 
 
+
+
+# 質量流量収支（既定）で換気の許容値をこれより小さくすると、差圧がほぼ 0 の時刻に
+# Ceres が許容値に届く前に止まり、計算が止まることがある（#155、第七章 §2.2）。
+MASS_BALANCE_MIN_VENTILATION_TOLERANCE = 1e-11
+
+
+def mass_balance_tolerance_warning(sim_config: Mapping[str, Any]) -> str | None:
+    """質量流量収支で ε_v が小さすぎるときの警告文。該当しなければ None。"""
+    if sim_config.get("ventilation_balance") == "volume":
+        return None
+    if not sim_config.get("calc_flag", {}).get("p"):
+        return None
+    tol = sim_config.get("tolerance", {}).get("ventilation")
+    if not isinstance(tol, (int, float)) or isinstance(tol, bool) or tol >= MASS_BALANCE_MIN_VENTILATION_TOLERANCE:
+        return None
+    return (
+        f"simulation.tolerance.ventilation={tol:g} は質量流量収支（ventilation_balance 省略時の既定）には小さすぎます。"
+        f"差圧がほぼ 0 の時刻に圧力計算が受理されず止まることがあります。"
+        f"{MASS_BALANCE_MIN_VENTILATION_TOLERANCE:g} 以上にするか、"
+        "体積流量収支が必要なら ventilation_balance: \"volume\" を指定してください（#155）"
+    )

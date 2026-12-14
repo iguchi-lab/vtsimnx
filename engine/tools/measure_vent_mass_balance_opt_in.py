@@ -43,6 +43,12 @@ def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+# 記録の計測は同梱サンプルの ε_v=1e-12 で行った。サンプルは既定 mass で通るよう 1e-11 に
+# 変えたので（#229 の追補）、記録を再現するときは 1e-12 に戻す。
+RECORDED_YEAR_VENT_TOLERANCE = 1e-12
+YEAR_SAMPLES = ("multinode_236_year", "onenode_239_year", "onenode_fan_236_year")
+
+
 def load_raw(path: Path):
     if path.name.endswith(".gz"):
         with gzip.open(path, "rt", encoding="utf-8") as stream:
@@ -130,7 +136,11 @@ def main():
 
     cases = {}
     for path in sorted(TEST_JSON.iterdir()):
-        cfg = build_config(load_raw(path), output_path=None)
+        raw = load_raw(path)
+        name = path.name.replace(".json.gz", "").replace(".json", "")
+        if name in YEAR_SAMPLES:
+            raw["simulation"]["tolerance"]["ventilation"] = RECORDED_YEAR_VENT_TOLERANCE
+        cfg = build_config(raw, output_path=None)
         cfg["simulation"].setdefault("log", {})["verbosity"] = 0
         cases[path.name.replace(".json.gz", "").replace(".json", "")] = cfg
 

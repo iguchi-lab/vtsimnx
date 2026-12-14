@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 import app.solver_runner as sr
-from app.builder import build_config
+from app.builder import build_config, build_config_with_warnings
 
 from .conftest import requires_solver
 from .helpers import read_series, run_from_raw
@@ -93,6 +93,7 @@ def test_mass_flow_series_and_humidity_conservation(solver_workdir):
 # 直前の時刻の解から始めたときだけ起きるので、7393〜7394時の2時刻を切り出す。
 YEAR_INPUT = Path(__file__).resolve().parents[2] / "app" / "test_json" / "multinode_236_year.json"
 NEAR_ZERO_DP_OFFSET = 7393
+RECORDED_VENT_TOLERANCE = 1e-12
 
 
 def solve_near_zero_dp(balance, run_id, **tolerance):
@@ -106,6 +107,8 @@ def solve_near_zero_dp(balance, run_id, **tolerance):
     cfg["simulation"]["ventilation_balance"] = balance
     built = build_config(cfg, output_path=None)
     # ventilation_relative と pressure_flow_linear_limit は計算用 JSON のキーで、builder は保持しない（第三章）。
+    # サンプルは既定 mass で通るよう 1e-11 にしたので、記録時の 1e-12 をここで指定する。
+    built["simulation"]["tolerance"]["ventilation"] = RECORDED_VENT_TOLERANCE
     built["simulation"]["tolerance"].update(tolerance)
     built["simulation"]["log"] = {"verbosity": 0}
     return sr.run_solver(built, run_id=run_id, write_manifest=False)
@@ -130,3 +133,31 @@ def test_near_zero_dp_mass_tol1e_12_is_known_limit(solver_workdir):
     rejection = [e for e in out["pressure_diagnostics"]["events"] if e["kind"] == "final_rejection"][-1]
     assert rejection["timestep"] == 2
     assert 1e-12 < abs(rejection["worst_residual"]["signed_m3_s"]) < 1e-11
+
+
+def test_sample_year_input_solves_with_default_mass(solver_workdir):
+    """同梱サンプルは ventilation_balance 省略（mass）のまま、7394時を含めて解ける（ε_v=1e-11）。"""
+    cfg = json.loads(YEAR_INPUT.read_text(encoding="utf-8"))
+    assert "ventilation_balance" not in cfg["simulation"]
+    assert cfg["simulation"]["tolerance"]["ventilation"] == 1e-11
+    for node in cfg["nodes"]:
+        for key, value in node.items():
+            if isinstance(value, list):
+                node[key] = value[NEAR_ZERO_DP_OFFSET:NEAR_ZERO_DP_OFFSET + 2]
+    cfg["simulation"]["index"] = {"start": "2025-11-05 02:00:00", "end": "2025-11-05 03:00:00",
+                                  "length": 2, "timestep": 3600}
+    built, warnings = build_config_with_warnings(cfg, output_path=None)
+    assert not [w for w in warnings if "tolerance.ventilation" in w]
+    built["simulation"]["log"] = {"verbosity": 0}
+    out = sr.run_solver(built, run_id="sample_year_default_mass", write_manifest=False)
+    assert out["status"] == "ok", out.get("error")
+
+
+def test_builder_warns_small_ventilation_tolerance_with_mass():
+    cfg = json.loads(YEAR_INPUT.read_text(encoding="utf-8"))
+    cfg["simulation"]["tolerance"]["ventilation"] = 1e-12
+    _, warnings = build_config_with_warnings(cfg, output_path=None)
+    assert [w for w in warnings if "tolerance.ventilation=1e-12" in w]
+    cfg["simulation"]["ventilation_balance"] = "volume"
+    _, warnings = build_config_with_warnings(cfg, output_path=None)
+    assert not [w for w in warnings if "tolerance.ventilation" in w]

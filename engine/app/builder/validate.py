@@ -42,7 +42,7 @@ from .validate_common import (
     validate_required_fields,
 )
 from .validate_nodes import validate_node_config
-from .validate_sim import validate_config_file, validate_sim_config
+from .validate_sim import mass_balance_tolerance_warning, validate_config_file, validate_sim_config
 
 logger = get_logger(__name__)
 
@@ -138,6 +138,10 @@ def _validate_sections_with_warning_details(
         if not continue_on_error:
             raise ValidationError("\n".join(all_errors))
     all_warnings.extend(sim_result.warnings)
+    tolerance_warning = mass_balance_tolerance_warning(sim_config)
+    if tolerance_warning is not None:
+        all_warning_details.append({"code": "ventilation_tolerance_too_small", "message": tolerance_warning,
+                                    "field": "tolerance.ventilation", "section": "simulation"})
 
     node_config, node_result = validate_node_config(
         sim_config, node_config, ventilation_config, thermal_config, warning_details=all_warning_details

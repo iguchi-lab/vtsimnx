@@ -21,6 +21,8 @@
 
 Ceres の停止条件（勾配許容・パラメータ許容）は**変更しない**。ε_v=1e-12 m³/s のような極端な許容は通常不要であり、既定 mass でも代表入力の ε_v でよい。`multinode_236_year` を ε_v=1e-12 で mass 解きしたときの1時刻不合格は既知の端ケースとして文書・pytest に残す（[第4段の記録](vent_mass_balance_house_2026-12-14.md) §運用）。
 
+追補（同日）: キーを付けずに同梱サンプルを実行すると止まるため、年間サンプル3件（`multinode_236_year`・`onenode_239_year`・`onenode_fan_236_year`）の ε_v を 1e-12 → 1e-11 にした。1e-11 では mass で3件とも全時刻合格し、`multinode_236_year` の圧力計算時間は volume・1e-12 と同程度（約 6 s）。mass で ε_v<1e-11 を指定すると builder が警告する。1e-12 の端ケースを確かめる pytest と、記録を再現する計測ツールは、1e-12 を明示して使う。
+
 ## 実装の要点
 
 - C++: `SimulationConstants.ventilationMassBalance` の既定 `true`。パーサはキーなしで mass、明示 `"volume"` で false。
