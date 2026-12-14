@@ -1,0 +1,860 @@
+{
+  "conditions": "JIS rating conditions (cooling 27C/35C, X_in 0.0105, X_ex 0.0205; heating 20C/7C, X_in 0.0076, X_ex 0.0052); Q_S=Q, Q_L=0; CRIEPI V_inner/V_outer = catalog rtd airflow; mid = (Q.min + Q.rtd) / 2; RAC uses Q.rtd/Q.max/P.rtd/P.max with dualcompressor=false",
+  "generator": "engine/solver/tests_cpp/test_room_ac_catalog_cop.cpp",
+  "issue": 147,
+  "source": "vtsimnx/models/room_ac/catalog_2026.csv",
+  "units": [
+    {
+      "Q_kw": {
+        "max": 2.8,
+        "mid": 1.4,
+        "min": 0.6,
+        "rtd": 2.2
+      },
+      "catalog_cop": {
+        "max": 3.3333,
+        "min": 4.8,
+        "rtd": 3.7931
+      },
+      "criepi_cop": null,
+      "mode": "cooling",
+      "model_id": "A-6",
+      "rac_cop": {
+        "max": 3.0031,
+        "mid": 4.4334,
+        "min": 3.5831,
+        "rtd": 3.6416
+      }
+    },
+    {
+      "Q_kw": {
+        "max": 3.9,
+        "mid": 1.45,
+        "min": 0.7,
+        "rtd": 2.2
+      },
+      "catalog_cop": {
+        "max": 3.0469,
+        "min": 5.3846,
+        "rtd": 4.6809
+      },
+      "criepi_cop": null,
+      "mode": "heating",
+      "model_id": "A-6",
+      "rac_cop": {
+        "max": 3.5996,
+        "mid": 3.8086,
+        "min": 3.2971,
+        "rtd": 3.5527
+      }
+    },
+    {
+      "Q_kw": {
+        "max": 3.1,
+        "mid": 1.55,
+        "min": 0.6,
+        "rtd": 2.5
+      },
+      "catalog_cop": {
+        "max": 2.9524,
+        "min": 4.8,
+        "rtd": 3.4722
+      },
+      "criepi_cop": null,
+      "mode": "cooling",
+      "model_id": "A-8",
+      "rac_cop": {
+        "max": 2.8106,
+        "mid": 4.1756,
+        "min": 3.2446,
+        "rtd": 3.3287
+      }
+    },
+    {
+      "Q_kw": {
+        "max": 4.1,
+        "mid": 1.75,
+        "min": 0.7,
+        "rtd": 2.8
+      },
+      "catalog_cop": {
+        "max": 3.1783,
+        "min": 5.3846,
+        "rtd": 4.4094
+      },
+      "criepi_cop": null,
+      "mode": "heating",
+      "model_id": "A-8",
+      "rac_cop": {
+        "max": 3.5198,
+        "mid": 3.723,
+        "min": 3.2205,
+        "rtd": 3.1853
+      }
+    },
+    {
+      "Q_kw": {
+        "max": 3.2,
+        "mid": 1.7,
+        "min": 0.6,
+        "rtd": 2.8
+      },
+      "catalog_cop": {
+        "max": 3.4409,
+        "min": 4.8,
+        "rtd": 3.5897
+      },
+      "criepi_cop": null,
+      "mode": "cooling",
+      "model_id": "A-10",
+      "rac_cop": {
+        "max": 3.1362,
+        "mid": 4.6474,
+        "min": 3.6353,
+        "rtd": 3.4287
+      }
+    },
+    {
+      "Q_kw": {
+        "max": 4.7,
+        "mid": 2.15,
+        "min": 0.7,
+        "rtd": 3.6
+      },
+      "catalog_cop": {
+        "max": 3.3099,
+        "min": 5.1852,
+        "rtd": 4.0449
+      },
+      "criepi_cop": null,
+      "mode": "heating",
+      "model_id": "A-10",
+      "rac_cop": {
+        "max": 3.364,
+        "mid": 3.5521,
+        "min": 2.9503,
+        "rtd": 2.7996
+      }
+    },
+    {
+      "Q_kw": {
+        "max": 3.7,
+        "mid": 2.1,
+        "min": 0.6,
+        "rtd": 3.6
+      },
+      "catalog_cop": {
+        "max": 2.6812,
+        "min": 4.8,
+        "rtd": 3.0508
+      },
+      "criepi_cop": null,
+      "mode": "cooling",
+      "model_id": "A-12",
+      "rac_cop": {
+        "max": 3.0239,
+        "mid": 4.5028,
+        "min": 3.5127,
+        "rtd": 2.9422
+      }
+    },
+    {
+      "Q_kw": {
+        "max": 5.2,
+        "mid": 2.45,
+        "min": 0.7,
+        "rtd": 4.2
+      },
+      "catalog_cop": {
+        "max": 2.8729,
+        "min": 5.1852,
+        "rtd": 3.5294
+      },
+      "criepi_cop": null,
+      "mode": "heating",
+      "model_id": "A-12",
+      "rac_cop": {
+        "max": 2.9948,
+        "mid": 3.2239,
+        "min": 2.7085,
+        "rtd": 2.4189
+      }
+    },
+    {
+      "Q_kw": {
+        "max": 4.5,
+        "mid": 2.3,
+        "min": 0.6,
+        "rtd": 4.0
+      },
+      "catalog_cop": {
+        "max": 2.6012,
+        "min": 4.0,
+        "rtd": 2.9197
+      },
+      "criepi_cop": null,
+      "mode": "cooling",
+      "model_id": "A-14",
+      "rac_cop": {
+        "max": 2.6162,
+        "mid": 4.0899,
+        "min": 2.9019,
+        "rtd": 2.7808
+      }
+    },
+    {
+      "Q_kw": {
+        "max": 7.3,
+        "mid": 2.8,
+        "min": 0.6,
+        "rtd": 5.0
+      },
+      "catalog_cop": {
+        "max": 2.3779,
+        "min": 4.8,
+        "rtd": 3.5461
+      },
+      "criepi_cop": null,
+      "mode": "heating",
+      "model_id": "A-14",
+      "rac_cop": {
+        "max": 2.7464,
+        "mid": 3.1466,
+        "min": 1.9401,
+        "rtd": 2.5004
+      }
+    },
+    {
+      "Q_kw": {
+        "max": 5.7,
+        "mid": 3.15,
+        "min": 0.7,
+        "rtd": 5.6
+      },
+      "catalog_cop": {
+        "max": 2.7143,
+        "min": 5.8333,
+        "rtd": 2.7053
+      },
+      "criepi_cop": null,
+      "mode": "cooling",
+      "model_id": "A-18",
+      "rac_cop": {
+        "max": 2.8048,
+        "mid": 4.8823,
+        "min": 5.149,
+        "rtd": 2.7556
+      }
+    },
+    {
+      "Q_kw": {
+        "max": 9.0,
+        "mid": 3.65,
+        "min": 0.6,
+        "rtd": 6.7
+      },
+      "catalog_cop": {
+        "max": 2.795,
+        "min": 5.2174,
+        "rtd": 3.5638
+      },
+      "criepi_cop": null,
+      "mode": "heating",
+      "model_id": "A-18",
+      "rac_cop": {
+        "max": 2.7738,
+        "mid": 3.5155,
+        "min": 2.9194,
+        "rtd": 2.3765
+      }
+    },
+    {
+      "Q_kw": {
+        "max": 2.8,
+        "mid": 1.5,
+        "min": 0.8,
+        "rtd": 2.2
+      },
+      "catalog_cop": {
+        "max": 2.9787,
+        "min": 4.8485,
+        "rtd": 3.3588
+      },
+      "criepi_cop": {
+        "max": 2.9787,
+        "mid": 4.1316,
+        "min": 4.8485,
+        "rtd": 3.3588
+      },
+      "mode": "cooling",
+      "model_id": "B-6",
+      "rac_cop": {
+        "max": 2.6593,
+        "mid": 3.8867,
+        "min": 3.5798,
+        "rtd": 3.2246
+      }
+    },
+    {
+      "Q_kw": {
+        "max": 3.9,
+        "mid": 1.5,
+        "min": 0.8,
+        "rtd": 2.2
+      },
+      "catalog_cop": {
+        "max": 2.9658,
+        "min": 5.9259,
+        "rtd": 4.6809
+      },
+      "criepi_cop": {
+        "max": 2.9655,
+        "mid": 5.3938,
+        "min": 5.9259,
+        "rtd": 4.6807
+      },
+      "mode": "heating",
+      "model_id": "B-6",
+      "rac_cop": {
+        "max": 3.5996,
+        "mid": 3.8036,
+        "min": 3.4742,
+        "rtd": 3.5527
+      }
+    },
+    {
+      "Q_kw": {
+        "max": 3.1,
+        "mid": 1.65,
+        "min": 0.8,
+        "rtd": 2.5
+      },
+      "catalog_cop": {
+        "max": 3.1313,
+        "min": 4.8485,
+        "rtd": 3.3557
+      },
+      "criepi_cop": {
+        "max": 3.1313,
+        "mid": 3.9575,
+        "min": 4.8485,
+        "rtd": 3.3557
+      },
+      "mode": "cooling",
+      "model_id": "B-8",
+      "rac_cop": {
+        "max": 2.7163,
+        "mid": 3.9962,
+        "min": 3.5671,
+        "rtd": 3.217
+      }
+    },
+    {
+      "Q_kw": {
+        "max": 4.4,
+        "mid": 1.8,
+        "min": 0.8,
+        "rtd": 2.8
+      },
+      "catalog_cop": {
+        "max": 3.3208,
+        "min": 5.9259,
+        "rtd": 4.48
+      },
+      "criepi_cop": {
+        "max": 3.3205,
+        "mid": 5.3241,
+        "min": 5.9259,
+        "rtd": 4.48
+      },
+      "mode": "heating",
+      "model_id": "B-8",
+      "rac_cop": {
+        "max": 3.5039,
+        "mid": 3.7242,
+        "min": 3.2947,
+        "rtd": 3.2992
+      }
+    },
+    {
+      "Q_kw": {
+        "max": 3.4,
+        "mid": 1.8,
+        "min": 0.8,
+        "rtd": 2.8
+      },
+      "catalog_cop": {
+        "max": 3.1481,
+        "min": 4.8485,
+        "rtd": 3.5
+      },
+      "criepi_cop": {
+        "max": 3.1481,
+        "mid": 4.2371,
+        "min": 4.8485,
+        "rtd": 3.5
+      },
+      "mode": "cooling",
+      "model_id": "B-10",
+      "rac_cop": {
+        "max": 2.8884,
+        "mid": 4.2823,
+        "min": 3.7152,
+        "rtd": 3.351
+      }
+    },
+    {
+      "Q_kw": {
+        "max": 4.5,
+        "mid": 2.2,
+        "min": 0.8,
+        "rtd": 3.6
+      },
+      "catalog_cop": {
+        "max": 3.3333,
+        "min": 5.9259,
+        "rtd": 3.956
+      },
+      "criepi_cop": {
+        "max": 3.3331,
+        "mid": 5.0373,
+        "min": 5.9259,
+        "rtd": 3.9559
+      },
+      "mode": "heating",
+      "model_id": "B-10",
+      "rac_cop": {
+        "max": 3.3627,
+        "mid": 3.4997,
+        "min": 3.2044,
+        "rtd": 2.6902
+      }
+    },
+    {
+      "Q_kw": {
+        "max": 3.8,
+        "mid": 2.2,
+        "min": 0.8,
+        "rtd": 3.6
+      },
+      "catalog_cop": {
+        "max": 2.6761,
+        "min": 4.8485,
+        "rtd": 2.5442
+      },
+      "criepi_cop": {
+        "max": 2.6761,
+        "mid": 2.3332,
+        "min": 4.8485,
+        "rtd": 2.5442
+      },
+      "mode": "cooling",
+      "model_id": "B-12",
+      "rac_cop": {
+        "max": 2.4424,
+        "mid": 3.6079,
+        "min": 3.2005,
+        "rtd": 2.4194
+      }
+    },
+    {
+      "Q_kw": {
+        "max": 4.9,
+        "mid": 2.5,
+        "min": 0.8,
+        "rtd": 4.2
+      },
+      "catalog_cop": {
+        "max": 3.2997,
+        "min": 5.9259,
+        "rtd": 3.4568
+      },
+      "criepi_cop": {
+        "max": 3.2995,
+        "mid": 4.2553,
+        "min": 5.9259,
+        "rtd": 3.4567
+      },
+      "mode": "heating",
+      "model_id": "B-12",
+      "rac_cop": {
+        "max": 3.047,
+        "mid": 3.2014,
+        "min": 3.0187,
+        "rtd": 2.6118
+      }
+    },
+    {
+      "Q_kw": {
+        "max": 4.3,
+        "mid": 2.4,
+        "min": 0.8,
+        "rtd": 4.0
+      },
+      "catalog_cop": {
+        "max": 2.1939,
+        "min": 4.8485,
+        "rtd": 2.4096
+      },
+      "criepi_cop": {
+        "max": 2.1939,
+        "mid": 3.4161,
+        "min": 4.8485,
+        "rtd": 2.4096
+      },
+      "mode": "cooling",
+      "model_id": "B-14",
+      "rac_cop": {
+        "max": 2.2745,
+        "mid": 3.4591,
+        "min": 2.9634,
+        "rtd": 2.2911
+      }
+    },
+    {
+      "Q_kw": {
+        "max": 7.3,
+        "mid": 2.9,
+        "min": 0.8,
+        "rtd": 5.0
+      },
+      "catalog_cop": {
+        "max": 2.8295,
+        "min": 5.9259,
+        "rtd": 3.3784
+      },
+      "criepi_cop": {
+        "max": 2.8293,
+        "mid": 4.3664,
+        "min": 5.9259,
+        "rtd": 3.3783
+      },
+      "mode": "heating",
+      "model_id": "B-14",
+      "rac_cop": {
+        "max": 2.6165,
+        "mid": 2.9799,
+        "min": 2.2318,
+        "rtd": 2.3822
+      }
+    },
+    {
+      "Q_kw": {
+        "max": 5.8,
+        "mid": 3.2,
+        "min": 0.8,
+        "rtd": 5.6
+      },
+      "catalog_cop": {
+        "max": 2.3108,
+        "min": 6.4,
+        "rtd": 2.3529
+      },
+      "criepi_cop": {
+        "max": 2.3108,
+        "mid": 3.1623,
+        "min": 6.4,
+        "rtd": 2.3529
+      },
+      "mode": "cooling",
+      "model_id": "B-18",
+      "rac_cop": {
+        "max": 2.3783,
+        "mid": 4.1417,
+        "min": 4.4855,
+        "rtd": 2.2963
+      }
+    },
+    {
+      "Q_kw": {
+        "max": 8.9,
+        "mid": 3.75,
+        "min": 0.8,
+        "rtd": 6.7
+      },
+      "catalog_cop": {
+        "max": 2.9966,
+        "min": 6.4,
+        "rtd": 3.3838
+      },
+      "criepi_cop": {
+        "max": 2.9964,
+        "mid": 4.4923,
+        "min": 6.4,
+        "rtd": 3.3837
+      },
+      "mode": "heating",
+      "model_id": "B-18",
+      "rac_cop": {
+        "max": 2.6549,
+        "mid": 3.3137,
+        "min": 3.1588,
+        "rtd": 2.2513
+      }
+    },
+    {
+      "Q_kw": {
+        "max": 2.8,
+        "mid": 1.35,
+        "min": 0.5,
+        "rtd": 2.2
+      },
+      "catalog_cop": {
+        "max": 3.8889,
+        "min": 3.7037,
+        "rtd": 3.4646
+      },
+      "criepi_cop": null,
+      "mode": "cooling",
+      "model_id": "C-6",
+      "rac_cop": {
+        "max": 2.743,
+        "mid": 4.061,
+        "min": 2.9877,
+        "rtd": 3.3262
+      }
+    },
+    {
+      "Q_kw": {
+        "max": 3.9,
+        "mid": 1.3,
+        "min": 0.4,
+        "rtd": 2.2
+      },
+      "catalog_cop": {
+        "max": 3.0469,
+        "min": 3.2,
+        "rtd": 4.6809
+      },
+      "criepi_cop": null,
+      "mode": "heating",
+      "model_id": "C-6",
+      "rac_cop": {
+        "max": 3.5996,
+        "mid": 3.807,
+        "min": 2.356,
+        "rtd": 3.5527
+      }
+    },
+    {
+      "Q_kw": {
+        "max": 2.9,
+        "mid": 1.5,
+        "min": 0.5,
+        "rtd": 2.5
+      },
+      "catalog_cop": {
+        "max": 3.9189,
+        "min": 3.7037,
+        "rtd": 3.6765
+      },
+      "criepi_cop": null,
+      "mode": "cooling",
+      "model_id": "C-8",
+      "rac_cop": {
+        "max": 3.1583,
+        "mid": 4.6708,
+        "min": 3.4371,
+        "rtd": 3.5152
+      }
+    },
+    {
+      "Q_kw": {
+        "max": 4.1,
+        "mid": 1.6,
+        "min": 0.4,
+        "rtd": 2.8
+      },
+      "catalog_cop": {
+        "max": 3.2031,
+        "min": 3.2,
+        "rtd": 4.4444
+      },
+      "criepi_cop": null,
+      "mode": "heating",
+      "model_id": "C-8",
+      "rac_cop": {
+        "max": 3.5478,
+        "mid": 3.7863,
+        "min": 2.3028,
+        "rtd": 3.2105
+      }
+    },
+    {
+      "Q_kw": {
+        "max": 3.2,
+        "mid": 1.65,
+        "min": 0.5,
+        "rtd": 2.8
+      },
+      "catalog_cop": {
+        "max": 3.8554,
+        "min": 3.7037,
+        "rtd": 3.6364
+      },
+      "criepi_cop": null,
+      "mode": "cooling",
+      "model_id": "C-10",
+      "rac_cop": {
+        "max": 3.1769,
+        "mid": 4.7349,
+        "min": 3.3503,
+        "rtd": 3.4733
+      }
+    },
+    {
+      "Q_kw": {
+        "max": 4.7,
+        "mid": 2.0,
+        "min": 0.4,
+        "rtd": 3.6
+      },
+      "catalog_cop": {
+        "max": 3.3813,
+        "min": 3.2,
+        "rtd": 4.1379
+      },
+      "criepi_cop": null,
+      "mode": "heating",
+      "model_id": "C-10",
+      "rac_cop": {
+        "max": 3.4413,
+        "mid": 3.6782,
+        "min": 2.0792,
+        "rtd": 2.864
+      }
+    },
+    {
+      "Q_kw": {
+        "max": 3.8,
+        "mid": 2.1,
+        "min": 0.6,
+        "rtd": 3.6
+      },
+      "catalog_cop": {
+        "max": 2.6761,
+        "min": 3.871,
+        "rtd": 2.6277
+      },
+      "criepi_cop": null,
+      "mode": "cooling",
+      "model_id": "C-12",
+      "rac_cop": {
+        "max": 2.5226,
+        "mid": 3.7902,
+        "min": 2.8904,
+        "rtd": 2.4989
+      }
+    },
+    {
+      "Q_kw": {
+        "max": 4.8,
+        "mid": 2.35,
+        "min": 0.5,
+        "rtd": 4.2
+      },
+      "catalog_cop": {
+        "max": 3.3333,
+        "min": 3.4483,
+        "rtd": 3.5
+      },
+      "criepi_cop": null,
+      "mode": "heating",
+      "model_id": "C-12",
+      "rac_cop": {
+        "max": 3.1301,
+        "mid": 3.3325,
+        "min": 2.432,
+        "rtd": 2.7388
+      }
+    },
+    {
+      "Q_kw": {
+        "max": 4.3,
+        "mid": 2.3,
+        "min": 0.6,
+        "rtd": 4.0
+      },
+      "catalog_cop": {
+        "max": 2.6875,
+        "min": 3.871,
+        "rtd": 2.8986
+      },
+      "criepi_cop": null,
+      "mode": "cooling",
+      "model_id": "C-14",
+      "rac_cop": {
+        "max": 2.736,
+        "mid": 4.2241,
+        "min": 3.1092,
+        "rtd": 2.756
+      }
+    },
+    {
+      "Q_kw": {
+        "max": 7.2,
+        "mid": 2.75,
+        "min": 0.5,
+        "rtd": 5.0
+      },
+      "catalog_cop": {
+        "max": 2.6966,
+        "min": 3.4483,
+        "rtd": 3.5714
+      },
+      "criepi_cop": null,
+      "mode": "heating",
+      "model_id": "C-14",
+      "rac_cop": {
+        "max": 2.7831,
+        "mid": 3.1908,
+        "min": 1.7358,
+        "rtd": 2.5089
+      }
+    },
+    {
+      "Q_kw": {
+        "max": 5.7,
+        "mid": 3.15,
+        "min": 0.7,
+        "rtd": 5.6
+      },
+      "catalog_cop": {
+        "max": 2.4783,
+        "min": 4.375,
+        "rtd": 2.4561
+      },
+      "criepi_cop": null,
+      "mode": "cooling",
+      "model_id": "C-18",
+      "rac_cop": {
+        "max": 2.5464,
+        "mid": 4.4326,
+        "min": 4.6747,
+        "rtd": 2.5018
+      }
+    },
+    {
+      "Q_kw": {
+        "max": 9.4,
+        "mid": 3.65,
+        "min": 0.6,
+        "rtd": 6.7
+      },
+      "catalog_cop": {
+        "max": 2.7326,
+        "min": 4.0,
+        "rtd": 3.3005
+      },
+      "criepi_cop": null,
+      "mode": "heating",
+      "model_id": "C-18",
+      "rac_cop": {
+        "max": 2.4925,
+        "mid": 3.2103,
+        "min": 2.5709,
+        "rtd": 2.2207
+      }
+    }
+  ]
+}

@@ -108,6 +108,8 @@ CRIEPI 系では、仕様として以下を使います（代表）:
 
 **冷凍サイクル温度差の下限（モデル仕様）**: 凝縮温度と蒸発温度の差 ΔT が小さい/負（外気が室内より低い冷房、外気が室内より高い暖房）になると閉形式の COP が発散・負になるため、ΔT に下限 5 K を設けます（`criepi_model.cpp` の `MIN_CYCLE_DELTA_T`、`getModelParameters()["min_cycle_delta_t"]`）。下限に当たる運転点では理論 COP が頭打ちになり、COP は有限・正のままです（`AirconPowerFailed` を避ける）。JIS の min/rtd/max 点の COP は仕様値の ±1% 以内を保ちます。
 
+**同定点の一致は検証ではない**: JIS の min/rtd/max 点での一致は、その3点で係数を同定しているための構成上の性質です。中間負荷や JIS 以外の条件の COP は、実測・メーカー性能表と照合していない推定です。畳数別カタログ（`vtsimnx.models.room_ac`）での比較は [照合の記録（issue #147）](../../docs/records/room_ac_catalog_cop_2026-12-14.md) を参照してください。
+
 #### 3.3 RAC: 追加仕様（例）
 
 RAC は Python版互換の実装で、例えば以下のフラグを参照します:

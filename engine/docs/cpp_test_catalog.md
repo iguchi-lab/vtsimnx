@@ -177,6 +177,14 @@
     - 代表固定値（`p_sat(-20C)` など）の数値回帰
   - 合格基準: 単調性成立、固定値が許容差内
 
+- `vtsimnx_solver_cpp_test_room_ac_catalog_cop`
+  - 検証内容: 畳数別カタログ `catalog_2026.csv` 18機種の JIS 条件 COP を、カタログ値・RAC・CRIEPI で固定（issue #147）
+  - 具体例:
+    - CRIEPI（風量のある B社）: 同定点 min/rtd/max でカタログ COP の ±1% 以内
+    - RAC: `Q.max` を超える入力で電力が増えない（内部の最大出力で頭打ち）
+    - 全値を `docs/records/validation/room_ac_catalog_cop_2026-12-14.json` と照合
+  - 合格基準: RAC は絶対差 2e-3、CRIEPI は相対 1% 以内。`VTSIMNX_WRITE_ROOM_AC_COP_RECORD=<path>` で JSON を作り直す
+
 - `vtsimnx_solver_cpp_test_acmodel_core`
   - 検証内容: `CRIEPI/RAC/DUCT_CENTRAL` の回帰
   - 具体例:
