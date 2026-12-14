@@ -308,6 +308,10 @@ def validate_thermal_config(
 # ------------------------------
 # 重複チェックとリネーム処理
 # ------------------------------
+def _comment_of(branch: dict[str, Any]) -> str:
+    return str(branch.get("comment") or "").strip()
+
+
 def _rename_duplicate_keys_in_place(
     branches: list[dict[str, Any]],
     warning_prefix: str,
@@ -322,6 +326,13 @@ def _rename_duplicate_keys_in_place(
             original_key = str(branch["key"])
             key_count[original_key] = key_count.get(original_key, 0) + 1
 
+    # 同じ key の中で、コメント（"key || コメント"）が他と重ならない枝は書き分けられている。
+    comment_count: dict[tuple[str, str], int] = {}
+    for branch in branches:
+        if "key" in branch:
+            pair = (str(branch["key"]), _comment_of(branch))
+            comment_count[pair] = comment_count.get(pair, 0) + 1
+
     key_index: dict[str, int] = {}
     for branch in branches:
         if "key" in branch:
@@ -334,7 +345,12 @@ def _rename_duplicate_keys_in_place(
                 new_key = f"{original_key}({key_index[original_key]:02d})"
                 branch["key"] = new_key
                 msg = f"{warning_prefix}の'key' '{original_key}' が重複していたため、'{new_key}' に変更しました。"
-                warnings.append(msg)
+                # 利用者が "key || コメント" で書き分けた枝（コメントなしが1本だけの場合を含む）と、builder が表面から生成した
+                # void-> の枝（日射・夜間放射など）は、重複が意図どおりなので警告しない。
+                # 番号付けと warning_details の記録は同じように行う。
+                distinguished = comment_count.get((original_key, _comment_of(branch)), 0) == 1
+                if not (distinguished or original_key.startswith("void->")):
+                    warnings.append(msg)
                 if warning_details is not None:
                     warning_details.append(
                         {

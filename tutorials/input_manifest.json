@@ -4,120 +4,120 @@
       "number": "01",
       "file": "01_三節点の換気計算.ipynb",
       "external_files": [],
-      "engine_commit": "5eeffb2f8012a2fe41bca705450b0dd0a952326d",
-      "notebook_sha256": "6a70409f9090c778fa81e05a050014964c42e782e0829cd33b6ff4dd25597f66"
+      "engine_commit": "v2.0.0",
+      "notebook_sha256": "5e2fa3ede9c2b9f09d842f687713bb8ab93f8b19ab46543ab32f5292e5c44602"
     },
     {
       "number": "02",
       "file": "02_風圧と隙間.ipynb",
       "external_files": [],
-      "engine_commit": "5eeffb2f8012a2fe41bca705450b0dd0a952326d",
-      "notebook_sha256": "ab2fcead677f6e9897d459d0e3ae11e3264177a90754d14e49bf3c0fddc81471"
+      "engine_commit": "v2.0.0",
+      "notebook_sha256": "23ec372f7c3eb35dce8b43b59bdc19eb4a25c8d8965962c8fb26194844696dbe"
     },
     {
       "number": "03",
       "file": "03_ファンのPQ特性.ipynb",
       "external_files": [],
-      "engine_commit": "5eeffb2f8012a2fe41bca705450b0dd0a952326d",
-      "notebook_sha256": "bb9545239e9a678e75643f013af35103c66168663c9cd68393ec7627dec0812c"
+      "engine_commit": "v2.0.0",
+      "notebook_sha256": "34ba6cefa99cdb8c31f12222c3bbf9e05d9277bcfc2d3dd5098e1286039815f5"
     },
     {
       "number": "04",
       "file": "04_一室の発熱と蓄熱.ipynb",
       "external_files": [],
-      "engine_commit": "5eeffb2f8012a2fe41bca705450b0dd0a952326d",
-      "notebook_sha256": "ffb3c58872de513eed132a46e398a8e61966c76b5c131957034fd240b481ee3a"
+      "engine_commit": "v2.0.0",
+      "notebook_sha256": "7d8ade602cc56b2952a6fde70fd5faa148f2e394f09dc9080b68891fb6d800b2"
     },
     {
       "number": "05",
       "file": "05_授業の9節点熱回路.ipynb",
       "external_files": [],
-      "engine_commit": "5eeffb2f8012a2fe41bca705450b0dd0a952326d",
-      "notebook_sha256": "d4982aee7d00a58b02c87a026bbde482bb8e55638b081f73ad84a1b0bc5e05dd"
+      "engine_commit": "v2.0.0",
+      "notebook_sha256": "f7e4cae2e35975943658edd2672d6ff12e521d87eda5af239bc46734526e90ab"
     },
     {
       "number": "06",
       "file": "06_壁層・日射・夜間放射.ipynb",
       "external_files": [],
-      "engine_commit": "5eeffb2f8012a2fe41bca705450b0dd0a952326d",
-      "notebook_sha256": "253f5071a3ff55e4c97587ed9985eca599987ff68649241e7e598dfc48f77a27"
+      "engine_commit": "v2.0.0",
+      "notebook_sha256": "c3a771351c8e7a1fcb81a8809d65afa830eba46ec8fb034852e66753675751a6"
     },
     {
       "number": "07",
       "file": "07_湿気容量と吸放湿.ipynb",
       "external_files": [],
-      "engine_commit": "5eeffb2f8012a2fe41bca705450b0dd0a952326d",
-      "notebook_sha256": "9ca9808f8c500e28e61b8bb377b18db8d1fa6933cc82bb09c56c8ecbc001b941"
+      "engine_commit": "v2.0.0",
+      "notebook_sha256": "ff1c84a518ac4e37586a26bd43fb7723a7a322d0f535daacdea5f81451397cde"
     },
     {
       "number": "08",
       "file": "08_CO2減衰と多室保存.ipynb",
       "external_files": [],
-      "engine_commit": "5eeffb2f8012a2fe41bca705450b0dd0a952326d",
-      "notebook_sha256": "6bf83afc2c0a27a293699afb1401de33c3222586f7dd0e4a93e8b4aef2c7cb19"
+      "engine_commit": "v2.0.0",
+      "notebook_sha256": "344151faedf0fc6ba9dd6bb812e3f08464a91a5b87f34e2196ddb53787d6002e"
     },
     {
       "number": "09",
       "file": "09_粉塵沈着とフィルター.ipynb",
       "external_files": [],
-      "engine_commit": "5eeffb2f8012a2fe41bca705450b0dd0a952326d",
-      "notebook_sha256": "2c927e48b6bf8b25ab8bc8ed507ac50708f9f33ab87616be8ab975e5903ad468"
+      "engine_commit": "v2.0.0",
+      "notebook_sha256": "414e9f938550010ce1d5835e37cf93ddce396ac7a20be2e8145562e0e5064599"
     },
     {
       "number": "10",
       "file": "10_床下を介した多室暖房.ipynb",
       "external_files": [],
-      "engine_commit": "5eeffb2f8012a2fe41bca705450b0dd0a952326d",
-      "notebook_sha256": "39190ed39b8a2a8e0c6aad32999bb7dca13f361e32586e4862616c124cab3e09"
+      "engine_commit": "v2.0.0",
+      "notebook_sha256": "8d90542255468726e1c0888713a73033ba017080060a0805f3aad32ac2918305"
     },
     {
       "number": "11",
       "file": "11_顕熱交換と全熱交換.ipynb",
       "external_files": [],
-      "engine_commit": "5eeffb2f8012a2fe41bca705450b0dd0a952326d",
-      "notebook_sha256": "92a0ba1fd1b3fa0cc7e38f5cc68c6025bd4908c5813b4db4a373653c29b23b11"
+      "engine_commit": "v2.0.0",
+      "notebook_sha256": "5340c4d4ca49e4ecc247fb29a4db02bcfcb81d080bfc6ea8c7343af4af1846bc"
     },
     {
       "number": "12",
       "file": "12_別室設置の空調制御.ipynb",
       "external_files": [],
-      "engine_commit": "5eeffb2f8012a2fe41bca705450b0dd0a952326d",
-      "notebook_sha256": "92583817e9c34e643f95845b6eb2b9b0b4b33353dad1942aab731fe01f02c646"
+      "engine_commit": "v2.0.0",
+      "notebook_sha256": "a94de6c546ac14f783e3ac349a6b25af8d44c53f20c483494285ce373f0e17db"
     },
     {
       "number": "13",
       "file": "13_温度優先・湿度優先・再熱.ipynb",
       "external_files": [],
-      "engine_commit": "5eeffb2f8012a2fe41bca705450b0dd0a952326d",
-      "notebook_sha256": "bf21120e8cdf776e8df147a764bf9ecc572f9fb5257ad909f8635ff19762e745"
+      "engine_commit": "v2.0.0",
+      "notebook_sha256": "1e02c5f06da50c4181878363b2aa4b15dec03d520510f4dfed479f490a4b286b"
     },
     {
       "number": "14",
       "file": "14_潜熱モデル比較.ipynb",
       "external_files": [],
-      "engine_commit": "5eeffb2f8012a2fe41bca705450b0dd0a952326d",
-      "notebook_sha256": "5c1398f7122a0bd07376087a5bff3ac271d4630e08057bdda8ee830e53ca59de"
+      "engine_commit": "v2.0.0",
+      "notebook_sha256": "72eccb05366cc6e145619247a81d3b98bd6e7980f45f8c7384c0e3252db810ce"
     },
     {
       "number": "15",
       "file": "15_隙間倍率6条件の比較.ipynb",
       "external_files": [],
-      "engine_commit": "5eeffb2f8012a2fe41bca705450b0dd0a952326d",
-      "notebook_sha256": "a274dbfcca18e071bce36cebb74b306ab348b911808eb334bd48911c52ff836b"
+      "engine_commit": "v2.0.0",
+      "notebook_sha256": "d748a46c5ac83fb8f383dd2f03048dee82035399c323024d49ad18d7155eb0f5"
     },
     {
       "number": "16",
       "file": "16_枚方のαA推定モデル.ipynb",
       "external_files": [],
-      "engine_commit": "5eeffb2f8012a2fe41bca705450b0dd0a952326d",
-      "notebook_sha256": "b2383d8adb5877f6ef802d6c5da96fa849e0975f500056cda601d55baeb68ab9"
+      "engine_commit": "v2.0.0",
+      "notebook_sha256": "a43d3a431ef1f76cef53d897d1c651dac1c489d954396266f7a9040a58032ad7"
     },
     {
       "number": "17",
       "file": "17_実測と気象の前処理.ipynb",
       "external_files": [],
-      "engine_commit": "5eeffb2f8012a2fe41bca705450b0dd0a952326d",
-      "notebook_sha256": "bdaa40ca4982c40af9d8680443c31e5ca33cc66348356e58aff85f7230fff281"
+      "engine_commit": "v2.0.0",
+      "notebook_sha256": "03ed195bcdc17b118909d68c59d93adb28fdcbe6facbc635b45c4832144cf47e"
     },
     {
       "number": "18",
@@ -125,8 +125,8 @@
       "external_files": [
         "house_annual_input.json.gz"
       ],
-      "engine_commit": "5eeffb2f8012a2fe41bca705450b0dd0a952326d",
-      "notebook_sha256": "449effbaa1bdc9c54857c6df9208c4e226a6245c0ef5940343c47e0e5f134c7f"
+      "engine_commit": "v2.0.0",
+      "notebook_sha256": "b5e71898c654b3732ee9cd2bb48de3d876c274c14d77ccbd8ff9ba6d8be25333"
     }
   ],
   "assets_sha256": {
@@ -136,8 +136,8 @@
   "validation": {
     "passed": 18,
     "total": 18,
-    "result_file": "notebook_validation.json",
-    "engine_commit": "5eeffb2f8012a2fe41bca705450b0dd0a952326d",
-    "scope": "Original calculation-cell execution plus separate GitHub packaging checks."
+    "result_file": "notebook_validation_v2.0.0.json",
+    "engine_version": "2.0.0",
+    "scope": "v2.0.0 の engine・クライアントで全教材の既定セルを実行。旧記録は notebook_validation.json（commit 5eeffb2）と github_package_validation.json。"
   }
 }

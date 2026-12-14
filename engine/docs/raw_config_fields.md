@@ -76,7 +76,7 @@
 | `outside_node` | string |  |  |  |  | solver 形式の空調ノード: 外気状態の参照ノード |
 | `pre_temp` | 時系列可 |  |  |  | degC | 空調の要求設定温度。type=aircon では必須（省略はエラー。全時刻 20°C にはしない） |
 | `control_mode` | `"temperature_priority"` / `"humidity_priority"` / `"temperature_humidity"` / `"ideal_room_load"` |  | `"temperature_priority"` |  |  | 室温・室湿度の制御方式。temperature_priority（既定）/ humidity_priority / temperature_humidity / ideal_room_load |
-| `max_overcooling` | number |  | `2.0` | ≥ 0.0 |  | 湿度優先時の許容過冷却幅 [K]（有限の非負値） |
+| `max_overcooling` | number |  |  | ≥ 0.0 |  | 湿度優先時の許容過冷却幅 [K]（有限の非負値）。省略時 2.0。temperature_humidity では使わない |
 | `min_coil_temperature` | number |  | `5.0` | ≥ 0.0, ≤ 20.0 |  | 冷却コイルの最低温度 [℃]。BF・Ao/Afでは温度優先にも適用 |
 | `reheat_cop` | number |  | `1.0` | > 0.0 |  | 温湿度満足時の再熱COP（既定は電気ヒーター） |
 | `pre_rh` | 時系列可 |  |  |  | % | 室RHの評価・制御目標（%）。温度優先では未達評価のみ、湿度優先・温湿度満足・ideal_room_loadでは冷房時必須 |
@@ -211,7 +211,7 @@
 | `outside` | string |  |  |  |  | 外気状態の参照ノード（必須、nodes[].key） |
 | `pre_temp` | 時系列可 |  |  |  | degC | 要求設定温度。必須（省略はエラー。全時刻 20°C にはしない） |
 | `control_mode` | `"temperature_priority"` / `"humidity_priority"` / `"temperature_humidity"` / `"ideal_room_load"` |  | `"temperature_priority"` |  |  | 室温・室湿度の制御方式。temperature_priority（既定）/ humidity_priority / temperature_humidity / ideal_room_load |
-| `max_overcooling` | number |  | `2.0` | ≥ 0.0 |  | 湿度優先時の許容過冷却幅 [K]（有限の非負値） |
+| `max_overcooling` | number |  |  | ≥ 0.0 |  | 湿度優先時の許容過冷却幅 [K]（有限の非負値）。省略時 2.0。temperature_humidity では使わない |
 | `min_coil_temperature` | number |  | `5.0` | ≥ 0.0, ≤ 20.0 |  | 冷却コイルの最低温度 [℃]。BF・Ao/Afでは温度優先にも適用 |
 | `reheat_cop` | number |  | `1.0` | > 0.0 |  | 温湿度満足時の再熱COP（既定は電気ヒーター） |
 | `pre_rh` | 時系列可 |  |  |  | % | 室RHの評価・制御目標（%）。温度優先では未達評価のみ、湿度優先・温湿度満足・ideal_room_loadでは冷房時必須 |

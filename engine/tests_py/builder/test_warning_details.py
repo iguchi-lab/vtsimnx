@@ -21,3 +21,32 @@ def test_validate_dict_with_warning_details_collects_unknown_field_and_duplicate
     assert any(d.get("code") == "duplicate_key_renamed" and d.get("original_key") == "A->B" for d in details)
 
 
+
+
+def test_intentional_duplicates_are_renamed_without_warning():
+    """'key || コメント' で書き分けた枝と builder 生成の void-> 枝は、番号付けだけ行い警告しない。"""
+    from app.builder import build_config_with_warning_details
+
+    raw = {
+        "simulation": {"index": {"start": "2026-01-01 00:00:00", "end": "2026-01-01 01:00:00",
+                                 "timestep": 3600, "length": 2}},
+        "nodes": [{"key": "A", "p": 0, "t": 20}, {"key": "B", "calc_p": True, "t": 20}],
+        "ventilation_branches": [
+            {"key": "A->B || 下端", "type": "gap", "a": 0.01, "n": 1.5},
+            {"key": "A->B || 上端", "type": "gap", "a": 0.01, "n": 1.5},
+            {"key": "B->A", "type": "gap", "a": 0.01, "n": 1.5},
+            {"key": "B->A", "type": "gap", "a": 0.01, "n": 1.5},
+        ],
+        "surfaces": [{"key": "B->A", "part": "wall", "area": 10, "alpha_i": 4.4, "alpha_o": 17.9,
+                      "layer_method": "rc", "layers": [{"lambda": 0.16, "t": 0.012, "v_capa": 715806}],
+                      "solar": [100.0, 100.0], "nocturnal": 40}],
+    }
+    built, warnings, details = build_config_with_warning_details(raw, output_path=None)
+    keys = [b["key"] for b in built["ventilation_branches"]]
+    assert {"A->B(01)", "A->B(02)", "B->A(01)", "B->A(02)"} <= set(keys)
+    duplicate_warnings = [w for w in warnings if "重複" in w]
+    # 書き分けのない B->A だけが警告の対象
+    assert duplicate_warnings and all("'B->A'" in w for w in duplicate_warnings)
+    renamed = {d["original_key"] for d in details if d.get("code") == "duplicate_key_renamed"}
+    assert {"A->B", "B->A"} <= renamed
+    assert any(k.startswith("void->") for k in renamed)

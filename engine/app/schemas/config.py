@@ -270,7 +270,7 @@ class NodeModel(_StrictExtraBase):
     control_mode: Literal[
         "temperature_priority", "humidity_priority", "temperature_humidity", "ideal_room_load"
     ] = Field(default="temperature_priority", description="室温・室湿度の制御方式。temperature_priority（既定）/ humidity_priority / temperature_humidity / ideal_room_load")
-    max_overcooling: float = Field(default=2.0, ge=0.0, allow_inf_nan=False, description="湿度優先時の許容過冷却幅 [K]（有限の非負値）")
+    max_overcooling: float | None = Field(default=None, ge=0.0, allow_inf_nan=False, description="湿度優先時の許容過冷却幅 [K]（有限の非負値）。省略時 2.0。temperature_humidity では使わない")
     min_coil_temperature: float = Field(default=5.0, ge=0.0, le=20.0, description="冷却コイルの最低温度 [℃]。BF・Ao/Afでは温度優先にも適用")
     reheat_cop: float = Field(default=1.0, gt=0.0, description="温湿度満足時の再熱COP（既定は電気ヒーター）")
     pre_rh: ScalarOrSeries | None = Field(
@@ -639,7 +639,7 @@ class AirconModel(_StrictExtraBase):
     control_mode: Literal[
         "temperature_priority", "humidity_priority", "temperature_humidity", "ideal_room_load"
     ] = Field(default="temperature_priority", description="室温・室湿度の制御方式。temperature_priority（既定）/ humidity_priority / temperature_humidity / ideal_room_load")
-    max_overcooling: float = Field(default=2.0, ge=0.0, allow_inf_nan=False, description="湿度優先時の許容過冷却幅 [K]（有限の非負値）")
+    max_overcooling: float | None = Field(default=None, ge=0.0, allow_inf_nan=False, description="湿度優先時の許容過冷却幅 [K]（有限の非負値）。省略時 2.0。temperature_humidity では使わない")
     min_coil_temperature: float = Field(default=5.0, ge=0.0, le=20.0, description="冷却コイルの最低温度 [℃]。BF・Ao/Afでは温度優先にも適用")
     reheat_cop: float = Field(default=1.0, gt=0.0, description="温湿度満足時の再熱COP（既定は電気ヒーター）")
     pre_rh: ScalarOrSeries | None = Field(
