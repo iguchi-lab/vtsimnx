@@ -1,0 +1,141 @@
+{
+  "date": "2026-12-14",
+  "package_version": "2.0.0",
+  "engine_base_commit": "a8762960f459b92e057e2f595e0f26cc1e0a1e72",
+  "note": "release/v2.0.0 ブランチ（main に v2.0.0 の準備を加えた作業ツリー）の engine とクライアントで実行。",
+  "solver_sha256": "b9cb8a218be4082e672e8e7716ba0939e8f5cffc34fbabeb9c62b6fb73ec934d",
+  "method": "Jupyter nbclient; real HTTP /runs and artifact reads; isolated loopback API",
+  "dependency_cell": "VTSIMNX_TUTORIAL_SKIP_INSTALL=1（依存は導入済み、セル内の再インストールのみ省略）",
+  "passed": 18,
+  "total": 18,
+  "client_warnings": 0,
+  "notebooks": [
+    {
+      "file": "01_三節点の換気計算.ipynb",
+      "status": "passed",
+      "code_cells": 6,
+      "plots": 1,
+      "seconds": 2.6
+    },
+    {
+      "file": "02_風圧と隙間.ipynb",
+      "status": "passed",
+      "code_cells": 5,
+      "plots": 1,
+      "seconds": 2.49
+    },
+    {
+      "file": "03_ファンのPQ特性.ipynb",
+      "status": "passed",
+      "code_cells": 5,
+      "plots": 1,
+      "seconds": 2.54
+    },
+    {
+      "file": "04_一室の発熱と蓄熱.ipynb",
+      "status": "passed",
+      "code_cells": 5,
+      "plots": 1,
+      "seconds": 2.61
+    },
+    {
+      "file": "05_授業の9節点熱回路.ipynb",
+      "status": "passed",
+      "code_cells": 5,
+      "plots": 1,
+      "seconds": 2.58
+    },
+    {
+      "file": "06_壁層・日射・夜間放射.ipynb",
+      "status": "passed",
+      "code_cells": 5,
+      "plots": 2,
+      "seconds": 3.48
+    },
+    {
+      "file": "07_湿気容量と吸放湿.ipynb",
+      "status": "passed",
+      "code_cells": 5,
+      "plots": 2,
+      "seconds": 3.99
+    },
+    {
+      "file": "08_CO2減衰と多室保存.ipynb",
+      "status": "passed",
+      "code_cells": 6,
+      "plots": 2,
+      "seconds": 3.8
+    },
+    {
+      "file": "09_粉塵沈着とフィルター.ipynb",
+      "status": "passed",
+      "code_cells": 5,
+      "plots": 1,
+      "seconds": 2.76
+    },
+    {
+      "file": "10_床下を介した多室暖房.ipynb",
+      "status": "passed",
+      "code_cells": 5,
+      "plots": 1,
+      "seconds": 2.58
+    },
+    {
+      "file": "11_顕熱交換と全熱交換.ipynb",
+      "status": "passed",
+      "code_cells": 5,
+      "plots": 2,
+      "seconds": 3.67
+    },
+    {
+      "file": "12_別室設置の空調制御.ipynb",
+      "status": "passed",
+      "code_cells": 5,
+      "plots": 1,
+      "seconds": 2.85
+    },
+    {
+      "file": "13_温度優先・湿度優先・再熱.ipynb",
+      "status": "passed",
+      "code_cells": 6,
+      "plots": 3,
+      "seconds": 5.04
+    },
+    {
+      "file": "14_潜熱モデル比較.ipynb",
+      "status": "passed",
+      "code_cells": 5,
+      "plots": 3,
+      "seconds": 4.89
+    },
+    {
+      "file": "15_隙間倍率6条件の比較.ipynb",
+      "status": "passed",
+      "code_cells": 5,
+      "plots": 5,
+      "seconds": 8.11
+    },
+    {
+      "file": "16_枚方のαA推定モデル.ipynb",
+      "status": "passed",
+      "code_cells": 5,
+      "plots": 1,
+      "seconds": 2.52
+    },
+    {
+      "file": "17_実測と気象の前処理.ipynb",
+      "status": "passed",
+      "code_cells": 4,
+      "plots": 1,
+      "seconds": 1.44
+    },
+    {
+      "file": "18_全館空調の保存入力を再計算.ipynb",
+      "status": "passed",
+      "code_cells": 5,
+      "plots": 2,
+      "seconds": 5.92
+    }
+  ],
+  "previous_record": "notebook_validation.json（2026-11-15、commit 5eeffb2）"
+}
