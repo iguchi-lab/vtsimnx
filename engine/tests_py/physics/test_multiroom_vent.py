@@ -28,6 +28,7 @@ def _raw_two_room_opening_case() -> dict:
             },
             "tolerance": {"ventilation": 1e-6, "thermal": 1e-6, "convergence": 1e-6},
             "calc_flag": {"p": True, "t": True, "x": False, "c": False},
+            "ventilation_balance": "volume",
         },
         "nodes": [
             {"key": "out_h", "t": [10.0] * length, "p": [20.0] * length, "calc_t": False, "calc_p": False},

@@ -58,8 +58,13 @@ def solve(cfg, workdir, run_id):
                         add_surface=False, add_capacity=False, add_moisture_capacity=False)
 
 
-def test_default_volume_has_no_mass_flow_series(solver_workdir):
-    out, _ = solve(raw(), solver_workdir, "vent_volume")
+def test_default_mass_has_mass_flow_series(solver_workdir):
+    out, _ = solve(raw(), solver_workdir, "vent_mass_default")
+    assert "vent_mass_flow_rate" in out["result_files"]
+
+
+def test_explicit_volume_has_no_mass_flow_series(solver_workdir):
+    out, _ = solve(raw("volume"), solver_workdir, "vent_volume")
     assert "vent_mass_flow_rate" not in out["result_files"]
 
 

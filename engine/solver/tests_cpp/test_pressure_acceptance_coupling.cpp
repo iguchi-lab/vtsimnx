@@ -95,6 +95,7 @@ SimulationConstants baseConstants() {
     c.pressureCalc = true;
     c.temperatureCalc = false;
     c.humidityCalc = false;
+    c.ventilationMassBalance = false; // 受理・ファン再起動の体積流量ケース
     c.ventilationTolerance = 1e-8;
     c.timestep = 3600;
     return c;

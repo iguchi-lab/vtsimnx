@@ -92,6 +92,7 @@ void testSolvedStackEffectSingleZone(double tOut, double tIn) {
     std::ostringstream logs;
     SimulationConstants constants{};
     constants.pressureCalc = true;
+    constants.ventilationMassBalance = false; // 体積解での質量不釣合いを測る（既定は mass）
     constants.ventilationTolerance = 1e-10;
     std::vector<VertexProperties> nodes{makeNode("OUT", false, tOut), makeNode("ROOM", true, tIn)};
     std::vector<EdgeProperties> edges{makeGap("low", "OUT", "ROOM", 0.5),

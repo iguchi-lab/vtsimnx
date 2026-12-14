@@ -11,6 +11,7 @@ from tools.benchmark_pressure import pressure_case
 @requires_solver
 def test_sparse_chain_weak_conductance(solver_workdir):
     raw, expected = pressure_case(64, 3, conductance=1e-8)
+    raw["simulation"]["ventilation_balance"] = "volume"
     raw["simulation"]["tolerance"]["ventilation"] = 1e-12
     output, art = run_from_raw(raw_config=raw, run_id="sparse_weak_chain",
                                tmp_base_dir=solver_workdir, add_capacity=False, add_surface=False)

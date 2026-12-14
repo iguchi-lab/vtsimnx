@@ -242,14 +242,14 @@ builder / validation は、時系列になり得るフィールドを **`simulat
 
 `wind_pressure_nodes` の継続処理は、外壁の固定圧が前時刻の受理値から跳躍して通常の圧力求解が不合格のときだけ働く（[仕様書 第七章](../../docs/specification/07_ventilation.md)）。
 
-`ventilation_balance: "mass"` は換気の圧力収支と熱・湿気の移流を質量流量にする比較用のオプトインで、既定は `"volume"`。`ventilation_opening_density`（`"upwind"` / `"rho0"`）は `"mass"` のときだけ指定でき、それ以外はエラーになる（[仕様書 第七章 §2.2](../../docs/specification/07_ventilation.md#22-質量流量収支オプトイン)）。
+`ventilation_balance` を省略すると換気の圧力収支と熱・湿気の移流は質量流量（既定 `"mass"`）になる。明示 `"volume"` は互換用の体積収支。`ventilation_opening_density`（`"upwind"` / `"rho0"`）は `"volume"` では指定できない（[仕様書 第七章 §2.2](../../docs/specification/07_ventilation.md#22-質量流量収支)）。
 
-`"mass"` にしたときの変化の目安（[実住宅の年間比較](../../docs/records/vent_mass_balance_house_2026-12-14.md)）:
+既定の質量収支と互換 `"volume"` の差の目安（[実住宅の年間比較](../../docs/records/vent_mass_balance_house_2026-12-14.md)）:
 
 - 暖房期の外気の体積流入（`vent_flow_rate`）は 2〜3% 減る。外気が運ぶ質量と暖房側の換気熱損失は、排気ファンで換気量を決める住宅で +0.3〜0.4%、隙間・開口の自然換気が主の住宅で +2〜3% 増える。室温の差は期間平均で 0.03 K 以内。
-- `aircon_sensible_heat`・`aircon_latent_heat`・`aircon_power` は `"mass"` でも ρ₀×風量で数えるので、空気に与えた熱とは冷房で約 +2%、暖房で約 −1% ずれる。空調の電力・負荷を比べるときはこの点に注意する。
-- `ventilation_opening_density` は既定の `"upwind"` のままでよい。`"rho0"` との差は実住宅で 0.5% 以下。`"rho0"` は `"volume"` と収支の違いだけを比べたいときに使う。
-- `tolerance.ventilation` を 1e-12 m³/s のように極端に小さくすると、`"mass"` で圧力が不合格になる時刻がありうる。1e-11 以上にする。
+- `aircon_sensible_heat`・`aircon_latent_heat` は移流と同じ ṁ で数える（#228）。旧版と比較するときは `ventilation_balance: "volume"` を付ける。
+- `ventilation_opening_density` は既定の `"upwind"` のままでよい。`"rho0"` との差は実住宅で 0.5% 以下。`"rho0"` は体積収支との比較用である。
+- `tolerance.ventilation` を 1e-12 m³/s のように極端に小さくする必要は通常ない（既知の端ケースは [記録](../../docs/records/vent_mass_balance_house_2026-12-14.md)）。
 
 補足（濃度/湿度）:
 
@@ -517,7 +517,7 @@ solver は `artifact_dir` に **schema（キー配列）** と **時系列バイ
 - 換気ネットワーク:
   - `vent_pressure`: ノード圧力
   - `vent_flow_rate`: ブランチ風量
-  - `vent_mass_flow_rate`: 移流の質量流量（kg/s）。`simulation.ventilation_balance="mass"` のときだけ
+  - `vent_mass_flow_rate`: 移流の質量流量（kg/s）。キー省略・`"mass"` のとき（明示 `"volume"` では出さない）
 - 熱ネットワーク:
   - `thermal_temperature` / `thermal_temperature_capacity` / `thermal_temperature_layer`
   - `thermal_heat_rate_*`: 各種熱流量カテゴリ

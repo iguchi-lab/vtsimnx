@@ -413,7 +413,7 @@ void testParserKeys() {
     std::ostringstream logs;
     {
         const auto c = parseSimulationConstants(simulationJson(), logs);
-        expectTrue(!c.ventilationMassBalance && !c.ventilationOpeningDensityRho0, "default is volume");
+        expectTrue(c.ventilationMassBalance && !c.ventilationOpeningDensityRho0, "default is mass");
     }
     auto withKeys = [](std::function<void(nlohmann::json&)> edit) {
         auto j = simulationJson();
@@ -437,10 +437,16 @@ void testParserKeys() {
             withKeys([](auto& s) { s["ventilation_balance"] = "mass"; }), logs);
         expectTrue(c.ventilationMassBalance && !c.ventilationOpeningDensityRho0, "mass defaults to upwind");
     }
+    {
+        // キー省略＝mass なので opening_density 単独も有効
+        const auto c = parseSimulationConstants(
+            withKeys([](auto& s) { s["ventilation_opening_density"] = "rho0"; }), logs);
+        expectTrue(c.ventilationMassBalance && c.ventilationOpeningDensityRho0,
+                   "opening density alone implies mass");
+    }
     const std::vector<std::pair<std::string, std::function<void(nlohmann::json&)>>> invalid{
         {"unknown balance", [](auto& s) { s["ventilation_balance"] = "Mass"; }},
         {"non-string balance", [](auto& s) { s["ventilation_balance"] = true; }},
-        {"opening density without mass", [](auto& s) { s["ventilation_opening_density"] = "upwind"; }},
         {"opening density with volume",
          [](auto& s) {
              s["ventilation_balance"] = "volume";

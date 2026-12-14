@@ -30,6 +30,7 @@ def heating_fan_case(restart=False):
                       "length": len(outside), "timestep": 3600},
             "calc_flag": {"p": True, "t": True, "x": False, "c": False},
             "tolerance": {"ventilation": 1e-5, "thermal": 1e-3, "convergence": 1e-3},
+            "ventilation_balance": "volume",
             "log": {"verbosity": 1},
         },
         "nodes": [{"key": "outside", "t": outside},

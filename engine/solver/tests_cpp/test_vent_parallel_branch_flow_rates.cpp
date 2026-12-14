@@ -66,6 +66,7 @@ void testAcceptedBranchesReachHeatAndHumidity() {
     SimulationConstants constants{};
     constants.pressureCalc = true;
     constants.temperatureCalc = true;
+    constants.ventilationMassBalance = false; // 体積流量の枝集計を検証
     constants.ventilationTolerance = 1e-8;
     auto low = makeNode("LOW");
     auto high = makeNode("HIGH");
@@ -148,6 +149,7 @@ void testRestoredDeadEndKeepsEvaluatedZero() {
     std::ostringstream logs;
     SimulationConstants constants{};
     constants.pressureCalc = true;
+    constants.ventilationMassBalance = false;
     constants.ventilationTolerance = 1e-8;
     auto boundary = makeNode("EXT");
     boundary.calc_p = false;

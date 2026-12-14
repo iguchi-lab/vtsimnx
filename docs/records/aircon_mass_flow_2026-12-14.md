@@ -1,6 +1,8 @@
 # 空調の処理熱量を移流と同じ質量流量で数える（#155）
 
-第4段（[記録](vent_mass_balance_house_2026-12-14.md)）で、`simulation.ventilation_balance: "mass"` のとき、空調の処理熱量（`aircon_sensible_heat`・`aircon_latent_heat`）とそれから求める能力・電力が ρ₀·q のままで、空気へ実際に与えた熱 ṁ c_p ΔT と冷房で +2.4%、暖房で −0.8% ずれることを示した。本変更でこれを移流と同じ ṁ で数えるように改めた。既定（`"volume"`）は変えていない。
+第4段（[記録](vent_mass_balance_house_2026-12-14.md)）で、`simulation.ventilation_balance: "mass"` のとき、空調の処理熱量（`aircon_sensible_heat`・`aircon_latent_heat`）とそれから求める能力・電力が ρ₀·q のままで、空気へ実際に与えた熱 ṁ c_p ΔT と冷房で +2.4%、暖房で −0.8% ずれることを示した。本変更でこれを移流と同じ ṁ で数えるように改めた。当時の既定（`"volume"`）は変えていなかった。
+
+**2026-12-14 追記**: #228 で mass 経路の処理熱量を ṁ に揃えたうえで、#155 最終段で換気の既定も mass にした（[記録](vent_mass_balance_default_2026-12-14.md)）。旧挙動は `ventilation_balance: "volume"`。
 
 ## 結論
 
