@@ -123,6 +123,27 @@ void testInnerCouplingAllowFirstWhenMinOne() {
     expectEqAction(eval.action, InnerCouplingAction::BreakConverged, "inner: min=1 allows first-iter converge");
 }
 
+void testInnerCouplingFirstPassExact() {
+    auto c = baseConstants();
+    c.pressureCalc = false;
+    c.temperatureCalc = true;
+    c.humidityCalc = true;
+    c.moistureCouplingEnabled = true;
+    auto d = largeDelta();
+    d.firstPassExact = true;
+    auto eval = evaluateInnerCoupling(c, true, false, 1, 1, d, true);
+    expectEqAction(eval.action, InnerCouplingAction::BreakConverged,
+                   "inner: exact first pass skips the confirming pass");
+    // 空調状態の変化直後（最小2回）は打ち切らない
+    eval = evaluateInnerCoupling(c, true, false, 1, 2, d, true);
+    expectEqAction(eval.action, InnerCouplingAction::Continue,
+                   "inner: exact first pass still honours min two iterations");
+    d.firstPassExact = false;
+    eval = evaluateInnerCoupling(c, true, false, 1, 1, d, true);
+    expectEqAction(eval.action, InnerCouplingAction::Continue,
+                   "inner: large first-pass delta continues without exact flag");
+}
+
 void testInnerCouplingPressureFirstFail() {
     auto c = baseConstants();
     const auto eval = evaluateInnerCoupling(c, false, false, 1, 2, largeDelta(), false);
@@ -708,6 +729,7 @@ int main() {
     testInnerCouplingConvergedOnSecond();
     testInnerCouplingContinueOnFirst();
     testInnerCouplingAllowFirstWhenMinOne();
+    testInnerCouplingFirstPassExact();
     testInnerCouplingPressureFirstFail();
     testPressureRefinementOnlyForRemainingPressureError();
     testInnerCouplingMaxIterations();

@@ -199,6 +199,7 @@ void runInnerCoupling(InnerCouplingContext& ctx,
     detail::ensureHeatSourceVectors(heatSources, nV);
     double prevRawTemperatureChange = 0.0;
     bool refinePressure = false;
+    double passTemperatureAlpha = 1.0;
 
     while (true) {
         ++coupledIter;
@@ -285,6 +286,7 @@ void runInnerCoupling(InnerCouplingContext& ctx,
                     rawTemperatureChange,
                     prevRawTemperatureChange,
                     couplingTemperatureTol(ctx.constants));
+                passTemperatureAlpha = temperatureAlpha;
                 relaxTemperatureByVertex(ctx.thermal.getGraph(), ctx.ventilation, snap.temperature,
                                          temperatureAlpha);
                 if (ctx.constants.pressureCalc) {
@@ -380,6 +382,27 @@ void runInnerCoupling(InnerCouplingContext& ctx,
                                               maxAbsLatentHeatChange(latentPrev, latentRaw));
             delta.latentHeatScale =
                 std::max({maxAbsVector(latentPrev), maxAbsVector(heatSources.humidityLatent), maxAbsVector(latentRaw)});
+        }
+
+        // 熱→湿気の順に1回解いた結果が確定しているか（仕様書 第6章 §4）。
+        // - 圧力を解かない（圧力は温度に依存するため）
+        // - 温度・湿度とも緩和なし（1回目の解がそのまま採用されている）
+        // - 熱計算に効く潜熱が変わらない（latentOk と同じ許容）
+        // - 湿り空気比熱を使う場合は湿度も変わらない
+        if (coupledIter == 1 && humidityActive && ctx.constants.temperatureCalc &&
+            !ctx.constants.pressureCalc && passTemperatureAlpha >= 1.0 &&
+            ctx.constants.humidityRelaxation >= 1.0 &&
+            (!ctx.constants.moistEnthalpyEnabled ||
+             delta.humidityChange < detail::couplingHumidityTol(ctx.constants))) {
+            bool latentSettled = true;
+            if (latentActive) {
+                const double tol = std::max(0.0, ctx.constants.couplingLatentAbsoluteToleranceW) +
+                    std::max(0.0, ctx.constants.couplingLatentRelativeTolerance) *
+                        std::max(0.0, delta.latentHeatScale);
+                latentSettled = delta.latentHeatChange <= tol &&
+                    (latentRaw.empty() || maxAbsLatentHeatChange(latentRaw, heatSources.humidityLatent) <= tol);
+            }
+            delta.firstPassExact = latentSettled;
         }
 
         const InnerCouplingEval eval = evaluateInnerCoupling(
