@@ -45,6 +45,14 @@
     - 差圧100Pa時に2枝の `flow_rate` が別値になることを確認
   - 合格基準: 各枝の `flow_rate` が `calculateUnifiedFlow` 再計算値に一致
 
+- `vtsimnx_solver_cpp_test_vent_mass_balance_diagnostics`
+  - 検証内容: 診断用の風上 ρ(T) 質量収支（`computeUpwindMassBalanceDiagnostics`）
+  - 具体例:
+    - 同じノード対の逆向き並列枝で、枝ごとに風上密度を選ぶ
+    - 固定圧境界を除外し、枝流量の欠落を `complete=false` で返す
+    - 外0℃/室40℃などの単室煙突効果を解き、体積収支は許容値内のまま相対質量不釣合いが 2ΔT/(T_in+T_out) になる
+  - 合格基準: 解析値と一致し、診断で圧力を書き換えない
+
 - `vtsimnx_solver_cpp_test_wind_pressure_continuation`
   - 検証内容: 外壁風圧継続の履歴・補間・復元・インスタンス分離
   - 具体例:

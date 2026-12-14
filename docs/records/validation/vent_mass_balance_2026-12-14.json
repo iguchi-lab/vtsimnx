@@ -1,0 +1,778 @@
+{
+  "issue": 155,
+  "date": "2026-12-14",
+  "commit": "197be5fbb1c3917344dbef70aa162f82c21df780",
+  "solver_sha256": "4149f71d40abd78b5211b7376475b37ce74edb125dc99a55d17544f1d6a56eda",
+  "constants": {
+    "P": 101325.0,
+    "R": 287.055,
+    "g": 9.80665,
+    "rho0": 1.2,
+    "linear_limit_pa": 1e-10
+  },
+  "cases": [
+    {
+      "case": "single_zone_dT0",
+      "input": "multinode_030_0-40.json",
+      "t_in": 20.0,
+      "t_out": [
+        20.0
+      ],
+      "calc_p_nodes": 1,
+      "branches": {
+        "gap": 228,
+        "simple_opening": 0
+      },
+      "input_sha256": "651715947366b0ca6c9829131922be641f9582de2650fc9d14d0764d54291a9b",
+      "reproduction": {
+        "float64_volume_newton_residual_m3s": 0.0,
+        "max_abs_pressure_vs_solver_float32_pa": 0.0,
+        "max_abs_flow_vs_solver_float32_m3s": 0.0
+      },
+      "volume_solution": {
+        "max_abs_volume_residual_m3s": 0.0,
+        "max_abs_mass_residual_kgs": 0.0,
+        "max_abs_mass_residual_volume_equivalent_m3s": 0.0,
+        "max_relative_mass_residual": 0.0,
+        "max_relative_mass_residual_node": "室内",
+        "infiltration_m3h": 0.0,
+        "exfiltration_m3h": 0.0,
+        "infiltration_kgh": 0.0,
+        "exfiltration_kgh": 0.0,
+        "building_mass_imbalance_relative": 0.0
+      },
+      "mass_solution_M1": {
+        "newton_residual_kgs": 0.0,
+        "max_abs_volume_residual_m3s": 0.0,
+        "max_abs_mass_residual_kgs": 0.0,
+        "max_abs_mass_residual_volume_equivalent_m3s": 0.0,
+        "max_relative_mass_residual": 0.0,
+        "max_relative_mass_residual_node": "室内",
+        "infiltration_m3h": 0.0,
+        "exfiltration_m3h": 0.0,
+        "infiltration_kgh": 0.0,
+        "exfiltration_kgh": 0.0,
+        "building_mass_imbalance_relative": 0.0,
+        "max_abs_pressure_change_pa": 0.0,
+        "max_abs_branch_flow_change_m3s": 0.0,
+        "max_branch_flow_change_relative_to_max_flow": 0.0
+      }
+    },
+    {
+      "case": "single_zone_dT40",
+      "input": "multinode_030_0-40.json",
+      "t_in": 40.0,
+      "t_out": [
+        0.0
+      ],
+      "calc_p_nodes": 1,
+      "branches": {
+        "gap": 228,
+        "simple_opening": 0
+      },
+      "input_sha256": "a8d66233463989b637beefdcf58d33ee44ac93b42b7b0db639312210d92ad892",
+      "reproduction": {
+        "float64_volume_newton_residual_m3s": 5.6008935553700234e-15,
+        "max_abs_pressure_vs_solver_float32_pa": 1.3809401222530937e-06,
+        "max_abs_flow_vs_solver_float32_m3s": 2.310296389688559e-10
+      },
+      "volume_solution": {
+        "max_abs_volume_residual_m3s": 5.6008935553700234e-15,
+        "max_abs_mass_residual_kgs": 0.0005128988919535767,
+        "max_abs_mass_residual_volume_equivalent_m3s": 0.00045502229900045587,
+        "max_relative_mass_residual": 0.13644891693851577,
+        "max_relative_mass_residual_node": "室内",
+        "infiltration_m3h": 11.186040687340034,
+        "exfiltration_m3h": 11.18604068731987,
+        "infiltration_kgh": 14.455285921195724,
+        "exfiltration_kgh": 12.60884991016284,
+        "building_mass_imbalance_relative": 0.13644891693851624
+      },
+      "mass_solution_M1": {
+        "newton_residual_kgs": 2.439454888092385e-18,
+        "max_abs_volume_residual_m3s": 0.00041730985919380425,
+        "max_abs_mass_residual_kgs": 2.439454888092385e-18,
+        "max_abs_mass_residual_volume_equivalent_m3s": 2.164181652371683e-18,
+        "max_relative_mass_residual": 6.624340395542557e-16,
+        "max_relative_mass_residual_node": "室内",
+        "infiltration_m3h": 10.258936923490937,
+        "exfiltration_m3h": 11.761252416588638,
+        "infiltration_kgh": 13.257225735322908,
+        "exfiltration_kgh": 13.257225735322908,
+        "building_mass_imbalance_relative": 0.0,
+        "max_abs_pressure_change_pa": 0.20669485736589888,
+        "max_abs_branch_flow_change_m3s": 1.9869606605243906e-05,
+        "max_branch_flow_change_relative_to_max_flow": 0.10426667105865964
+      }
+    },
+    {
+      "case": "multinode_dT0",
+      "input": "multinode_236_0-40.json",
+      "t_in": 20.0,
+      "t_out": [
+        20.0
+      ],
+      "calc_p_nodes": 11,
+      "branches": {
+        "gap": 384,
+        "simple_opening": 0
+      },
+      "input_sha256": "052b4848028668d48d1753687aeb0aac6d07b1296a410d256ec1db60d92c7625",
+      "reproduction": {
+        "float64_volume_newton_residual_m3s": 0.0,
+        "max_abs_pressure_vs_solver_float32_pa": 0.0,
+        "max_abs_flow_vs_solver_float32_m3s": 0.0
+      },
+      "volume_solution": {
+        "max_abs_volume_residual_m3s": 0.0,
+        "max_abs_mass_residual_kgs": 0.0,
+        "max_abs_mass_residual_volume_equivalent_m3s": 0.0,
+        "max_relative_mass_residual": 0.0,
+        "max_relative_mass_residual_node": "和室",
+        "infiltration_m3h": 0.0,
+        "exfiltration_m3h": 0.0,
+        "infiltration_kgh": 0.0,
+        "exfiltration_kgh": 0.0,
+        "building_mass_imbalance_relative": 0.0
+      },
+      "mass_solution_M1": {
+        "newton_residual_kgs": 0.0,
+        "max_abs_volume_residual_m3s": 0.0,
+        "max_abs_mass_residual_kgs": 0.0,
+        "max_abs_mass_residual_volume_equivalent_m3s": 0.0,
+        "max_relative_mass_residual": 0.0,
+        "max_relative_mass_residual_node": "和室",
+        "infiltration_m3h": 0.0,
+        "exfiltration_m3h": 0.0,
+        "infiltration_kgh": 0.0,
+        "exfiltration_kgh": 0.0,
+        "building_mass_imbalance_relative": 0.0,
+        "max_abs_pressure_change_pa": 0.0,
+        "max_abs_branch_flow_change_m3s": 0.0,
+        "max_branch_flow_change_relative_to_max_flow": 0.0
+      }
+    },
+    {
+      "case": "multinode_dT14.9",
+      "input": "multinode_236_0-40.json",
+      "t_in": 20.0,
+      "t_out": [
+        5.1
+      ],
+      "calc_p_nodes": 11,
+      "branches": {
+        "gap": 384,
+        "simple_opening": 0
+      },
+      "input_sha256": "9000350d08cfb0601e20fe46eebe1ad8c5ba3616bf7c43185babdfb090df468b",
+      "reproduction": {
+        "float64_volume_newton_residual_m3s": 5.782971757711808e-15,
+        "max_abs_pressure_vs_solver_float32_pa": 5.847930206748231e-08,
+        "max_abs_flow_vs_solver_float32_m3s": 3.4649470928094575e-12
+      },
+      "volume_solution": {
+        "max_abs_volume_residual_m3s": 5.782971757711808e-15,
+        "max_abs_mass_residual_kgs": 6.335721235890278e-05,
+        "max_abs_mass_residual_volume_equivalent_m3s": 5.261801526413728e-05,
+        "max_relative_mass_residual": 0.05215260763626101,
+        "max_relative_mass_residual_node": "LDK",
+        "infiltration_m3h": 6.570861109857614,
+        "exfiltration_m3h": 6.570861109857613,
+        "infiltration_kgh": 8.335633492119019,
+        "exfiltration_kgh": 7.911956401781058,
+        "building_mass_imbalance_relative": 0.05215260763038149
+      },
+      "mass_solution_M1": {
+        "newton_residual_kgs": 3.68930282374294e-15,
+        "max_abs_volume_residual_m3s": 5.0844138707680924e-05,
+        "max_abs_mass_residual_kgs": 3.68930282374294e-15,
+        "max_abs_mass_residual_volume_equivalent_m3s": 3.0639572838853453e-15,
+        "max_relative_mass_residual": 1.5920387075129867e-11,
+        "max_relative_mass_residual_node": "クローゼット",
+        "infiltration_m3h": 6.368584490120316,
+        "exfiltration_m3h": 6.709615609267817,
+        "infiltration_kgh": 8.079030325811738,
+        "exfiltration_kgh": 8.079030325811738,
+        "building_mass_imbalance_relative": 0.0,
+        "max_abs_pressure_change_pa": 0.027570641399960794,
+        "max_abs_branch_flow_change_m3s": 1.091295833629673e-05,
+        "max_branch_flow_change_relative_to_max_flow": 0.09571141423858463
+      }
+    },
+    {
+      "case": "multinode_dT20",
+      "input": "multinode_236_0-40.json",
+      "t_in": 20.0,
+      "t_out": [
+        0.0
+      ],
+      "calc_p_nodes": 11,
+      "branches": {
+        "gap": 384,
+        "simple_opening": 0
+      },
+      "input_sha256": "b662adbf56e2ae0d1732dbf50c1077ba027b9c0602121a2a993a8de1073281d9",
+      "reproduction": {
+        "float64_volume_newton_residual_m3s": 5.091047483758715e-15,
+        "max_abs_pressure_vs_solver_float32_pa": 1.0799885563628209e-07,
+        "max_abs_flow_vs_solver_float32_m3s": 3.522793967885955e-12
+      },
+      "volume_solution": {
+        "max_abs_volume_residual_m3s": 5.091047483758715e-15,
+        "max_abs_mass_residual_kgs": 0.00010297968959572821,
+        "max_abs_mass_residual_volume_equivalent_m3s": 8.552438905217617e-05,
+        "max_relative_mass_residual": 0.07063393961389333,
+        "max_relative_mass_residual_node": "浴室",
+        "infiltration_m3h": 7.810832768037567,
+        "exfiltration_m3h": 7.810832768037576,
+        "infiltration_kgh": 10.093635818115049,
+        "exfiltration_kgh": 9.405002980447312,
+        "building_mass_imbalance_relative": 0.07063393960798013
+      },
+      "mass_solution_M1": {
+        "newton_residual_kgs": 2.9723131508146983e-15,
+        "max_abs_volume_residual_m3s": 8.166160478174534e-05,
+        "max_abs_mass_residual_kgs": 2.9723131508146983e-15,
+        "max_abs_mass_residual_volume_equivalent_m3s": 2.4684990534844333e-15,
+        "max_relative_mass_residual": 1.113562746182982e-11,
+        "max_relative_mass_residual_node": "2Fトイレ",
+        "infiltration_m3h": 7.482003479289329,
+        "exfiltration_m3h": 8.029834596205989,
+        "infiltration_kgh": 9.668702499796364,
+        "exfiltration_kgh": 9.66870249979636,
+        "building_mass_imbalance_relative": 3.229494605738482e-16,
+        "max_abs_pressure_change_pa": 0.052661380264235724,
+        "max_abs_branch_flow_change_m3s": 1.5187605424641707e-05,
+        "max_branch_flow_change_relative_to_max_flow": 0.1120568309376443
+      }
+    },
+    {
+      "case": "multinode_dT40",
+      "input": "multinode_236_0-40.json",
+      "t_in": 20.0,
+      "t_out": [
+        -20.0
+      ],
+      "calc_p_nodes": 11,
+      "branches": {
+        "gap": 384,
+        "simple_opening": 0
+      },
+      "input_sha256": "49b7fce6041a99f3e988fe61b9620360e9d837ea42ee020206c3f751841ba3de",
+      "reproduction": {
+        "float64_volume_newton_residual_m3s": 3.7535350261991285e-15,
+        "max_abs_pressure_vs_solver_float32_pa": 2.1984874987168723e-07,
+        "max_abs_flow_vs_solver_float32_m3s": 7.2536490973874185e-12
+      },
+      "volume_solution": {
+        "max_abs_volume_residual_m3s": 3.7535350261991285e-15,
+        "max_abs_mass_residual_kgs": 0.0003399242653889698,
+        "max_abs_mass_residual_volume_equivalent_m3s": 0.00028230629977163375,
+        "max_relative_mass_residual": 0.14643968515472258,
+        "max_relative_mass_residual_node": "浴室",
+        "infiltration_m3h": 11.947251187287653,
+        "exfiltration_m3h": 11.947251187287646,
+        "infiltration_kgh": 16.658717347011212,
+        "exfiltration_kgh": 14.385653407456543,
+        "building_mass_imbalance_relative": 0.1464396851546776
+      },
+      "mass_solution_M1": {
+        "newton_residual_kgs": 3.2662268072483625e-15,
+        "max_abs_volume_residual_m3s": 0.0002559083477733033,
+        "max_abs_mass_residual_kgs": 3.2662268072483625e-15,
+        "max_abs_mass_residual_volume_equivalent_m3s": 2.712593651159576e-15,
+        "max_relative_mass_residual": 5.0387784146170524e-12,
+        "max_relative_mass_residual_node": "2Fトイレ",
+        "infiltration_m3h": 10.883851136370478,
+        "exfiltration_m3h": 12.603598501390504,
+        "infiltration_kgh": 15.17595946427113,
+        "exfiltration_kgh": 15.175959464271134,
+        "building_mass_imbalance_relative": -2.0575320223473064e-16,
+        "max_abs_pressure_change_pa": 0.2390815239982249,
+        "max_abs_branch_flow_change_m3s": 3.318918604206118e-05,
+        "max_branch_flow_change_relative_to_max_flow": 0.16009649582922325
+      }
+    },
+    {
+      "case": "multinode_summer_dT-9",
+      "input": "multinode_236_0-40.json",
+      "t_in": 26.0,
+      "t_out": [
+        35.0
+      ],
+      "calc_p_nodes": 11,
+      "branches": {
+        "gap": 384,
+        "simple_opening": 0
+      },
+      "input_sha256": "75dd84e0b98e64b6570cadee1819084084669a8dab2529cda22934d14700f568",
+      "reproduction": {
+        "float64_volume_newton_residual_m3s": 5.451749688083381e-15,
+        "max_abs_pressure_vs_solver_float32_pa": 2.6637279493257893e-08,
+        "max_abs_flow_vs_solver_float32_m3s": 2.9446614688722478e-12
+      },
+      "volume_solution": {
+        "max_abs_volume_residual_m3s": 5.451749688083381e-15,
+        "max_abs_mass_residual_kgs": 1.2647747034266358e-05,
+        "max_abs_mass_residual_volume_equivalent_m3s": 1.0718911406910591e-05,
+        "max_relative_mass_residual": 0.029639387474153078,
+        "max_relative_mass_residual_node": "クローゼット",
+        "infiltration_m3h": 4.648344025930424,
+        "exfiltration_m3h": 4.648344025930395,
+        "infiltration_kgh": 5.324607349930622,
+        "exfiltration_kgh": 5.484799448039817,
+        "building_mass_imbalance_relative": -0.029639387452653314
+      },
+      "mass_solution_M1": {
+        "newton_residual_kgs": 6.1179427951647825e-15,
+        "max_abs_volume_residual_m3s": 1.079613980837104e-05,
+        "max_abs_mass_residual_kgs": 6.1179427951647825e-15,
+        "max_abs_mass_residual_volume_equivalent_m3s": 5.184930299147317e-15,
+        "max_relative_mass_residual": 3.47539354074132e-11,
+        "max_relative_mass_residual_node": "浴室",
+        "infiltration_m3h": 4.704592922206171,
+        "exfiltration_m3h": 4.5671879690993915,
+        "infiltration_kgh": 5.389039604700186,
+        "exfiltration_kgh": 5.389039604700191,
+        "building_mass_imbalance_relative": -8.691258050975027e-16,
+        "max_abs_pressure_change_pa": 0.007773172607422163,
+        "max_abs_branch_flow_change_m3s": 5.67359234173189e-06,
+        "max_branch_flow_change_relative_to_max_flow": 0.07033922554737967
+      }
+    },
+    {
+      "case": "open_dT20",
+      "input": "neutral_open.json",
+      "t_in": 20.0,
+      "t_out": [
+        0.0
+      ],
+      "calc_p_nodes": 11,
+      "branches": {
+        "gap": 228,
+        "simple_opening": 130
+      },
+      "input_sha256": "031068f3ba30a8ef048be7dc704b8c006ce3846b9b189473f28737a0fcc881ef",
+      "reproduction": {
+        "float64_volume_newton_residual_m3s": 6.641025324604331e-11,
+        "max_abs_pressure_vs_solver_float32_pa": 1.1552160383843102e-07,
+        "max_abs_flow_vs_solver_float32_m3s": 2.0576266773465962e-10
+      },
+      "volume_solution": {
+        "max_abs_volume_residual_m3s": 6.641025324604331e-11,
+        "max_abs_mass_residual_kgs": 0.00021938377457644256,
+        "max_abs_mass_residual_volume_equivalent_m3s": 0.00018219770677371414,
+        "max_relative_mass_residual": 0.07063396626300936,
+        "max_relative_mass_residual_node": "LDK",
+        "infiltration_m3h": 17.636437031468063,
+        "exfiltration_m3h": 17.63643703146807,
+        "infiltration_kgh": 22.79088258722024,
+        "exfiltration_kgh": 21.235986964691158,
+        "building_mass_imbalance_relative": 0.07063393960798094
+      },
+      "mass_solution_M1": {
+        "newton_residual_kgs": 1.9272727025941051e-10,
+        "max_abs_volume_residual_m3s": 0.00017353909097164618,
+        "max_abs_mass_residual_kgs": 1.9272727025941051e-10,
+        "max_abs_mass_residual_volume_equivalent_m3s": 1.6005954288012797e-10,
+        "max_relative_mass_residual": 1.9340675892128775e-07,
+        "max_relative_mass_residual_node": "和室",
+        "infiltration_m3h": 16.87148452797306,
+        "exfiltration_m3h": 18.106811969157246,
+        "infiltration_kgh": 21.802364177246165,
+        "exfiltration_kgh": 21.802364177246165,
+        "building_mass_imbalance_relative": 0.0,
+        "max_abs_pressure_change_pa": 0.054190232188897625,
+        "max_abs_branch_flow_change_m3s": 3.2510137681870013e-05,
+        "max_branch_flow_change_relative_to_max_flow": 0.11974677722936027
+      },
+      "mass_solution_M2": {
+        "newton_residual_kgs": 5.871724260237896e-11,
+        "max_abs_volume_residual_m3s": 0.0001735389746591973,
+        "max_abs_mass_residual_kgs": 5.871724260237896e-11,
+        "max_abs_mass_residual_volume_equivalent_m3s": 4.8764531337305396e-11,
+        "max_relative_mass_residual": 5.905115292332912e-08,
+        "max_relative_mass_residual_node": "和室",
+        "infiltration_m3h": 16.871484510899016,
+        "exfiltration_m3h": 18.106811950833006,
+        "infiltration_kgh": 21.802364155182037,
+        "exfiltration_kgh": 21.80236415518199,
+        "building_mass_imbalance_relative": 2.148277751807085e-15,
+        "max_abs_pressure_change_pa": 0.0541902339528475,
+        "max_abs_branch_flow_change_m3s": 3.2510138180408114e-05,
+        "max_branch_flow_change_relative_to_max_flow": 0.1197467790656592,
+        "vs_M1": {
+          "max_abs_pressure_change_pa": 7.254334022377407e-09,
+          "max_abs_branch_flow_change_m3s": 1.180266720555973e-10,
+          "max_branch_flow_change_relative_to_max_flow": 4.4203125224862575e-07
+        }
+      }
+    },
+    {
+      "case": "open_dT40",
+      "input": "neutral_open.json",
+      "t_in": 20.0,
+      "t_out": [
+        -20.0
+      ],
+      "calc_p_nodes": 11,
+      "branches": {
+        "gap": 228,
+        "simple_opening": 130
+      },
+      "input_sha256": "915dfa4e080ac9f098d7d85e462e8c38088dfd65537f04f3f98c47970a10f35e",
+      "reproduction": {
+        "float64_volume_newton_residual_m3s": 1.0430696237295756e-11,
+        "max_abs_pressure_vs_solver_float32_pa": 2.1540658678986802e-07,
+        "max_abs_flow_vs_solver_float32_m3s": 5.11090865538532e-11
+      },
+      "volume_solution": {
+        "max_abs_volume_residual_m3s": 1.0430696237295756e-11,
+        "max_abs_mass_residual_kgs": 0.0007241314402686118,
+        "max_abs_mass_residual_volume_equivalent_m3s": 0.0006013894513138485,
+        "max_relative_mass_residual": 0.14643970280999566,
+        "max_relative_mass_residual_node": "1Fトイレ",
+        "infiltration_m3h": 26.975571602143294,
+        "exfiltration_m3h": 26.975571602143305,
+        "infiltration_kgh": 37.61354101873441,
+        "exfiltration_kgh": 32.481214084573146,
+        "building_mass_imbalance_relative": 0.14643968515467662
+      },
+      "mass_solution_M1": {
+        "newton_residual_kgs": 4.059703083685723e-11,
+        "max_abs_volume_residual_m3s": 0.0005435249924548456,
+        "max_abs_mass_residual_kgs": 4.059703083685723e-11,
+        "max_abs_mass_residual_volume_equivalent_m3s": 3.371573825173578e-11,
+        "max_relative_mass_residual": 2.6301434357905164e-08,
+        "max_relative_mass_residual_node": "和室",
+        "infiltration_m3h": 24.53027601350599,
+        "exfiltration_m3h": 28.406282494012576,
+        "infiltration_kgh": 34.203929267677694,
+        "exfiltration_kgh": 34.203929267677694,
+        "building_mass_imbalance_relative": 0.0,
+        "max_abs_pressure_change_pa": 0.2459519461760138,
+        "max_abs_branch_flow_change_m3s": 7.05788002791237e-05,
+        "max_branch_flow_change_relative_to_max_flow": 0.16996499487473726
+      },
+      "mass_solution_M2": {
+        "newton_residual_kgs": 6.966496731699787e-11,
+        "max_abs_volume_residual_m3s": 0.000543524967088194,
+        "max_abs_mass_residual_kgs": 6.966496731699787e-11,
+        "max_abs_mass_residual_volume_equivalent_m3s": 5.7856590862876465e-11,
+        "max_relative_mass_residual": 4.4370823838908115e-08,
+        "max_relative_mass_residual_node": "和室",
+        "infiltration_m3h": 24.530275987215553,
+        "exfiltration_m3h": 28.406282463568004,
+        "infiltration_kgh": 34.20392923101948,
+        "exfiltration_kgh": 34.203929231019465,
+        "building_mass_imbalance_relative": 3.6516298880965544e-16,
+        "max_abs_pressure_change_pa": 0.24595195015596882,
+        "max_abs_branch_flow_change_m3s": 7.05788008209801e-05,
+        "max_branch_flow_change_relative_to_max_flow": 0.16996499617961378,
+        "vs_M1": {
+          "max_abs_pressure_change_pa": 1.7825584563979646e-08,
+          "max_abs_branch_flow_change_m3s": 4.957078541768521e-11,
+          "max_branch_flow_change_relative_to_max_flow": 1.2370103840232917e-07
+        }
+      }
+    },
+    {
+      "case": "open_summer_dT-9",
+      "input": "neutral_open.json",
+      "t_in": 26.0,
+      "t_out": [
+        35.0
+      ],
+      "calc_p_nodes": 11,
+      "branches": {
+        "gap": 228,
+        "simple_opening": 130
+      },
+      "input_sha256": "58ac48aa54d45eff703b425d8cb2bd876a34b61effb7566822852756b9c2d677",
+      "reproduction": {
+        "float64_volume_newton_residual_m3s": 2.7247238468838635e-11,
+        "max_abs_pressure_vs_solver_float32_pa": 2.8357566961290104e-08,
+        "max_abs_flow_vs_solver_float32_m3s": 9.648523753817633e-11
+      },
+      "volume_solution": {
+        "max_abs_volume_residual_m3s": 2.7247238468838635e-11,
+        "max_abs_mass_residual_kgs": 2.7759934886463223e-05,
+        "max_abs_mass_residual_volume_equivalent_m3s": 2.352642584512807e-05,
+        "max_relative_mass_residual": 0.02963945239171453,
+        "max_relative_mass_residual_node": "クローゼット",
+        "infiltration_m3h": 10.496039909495044,
+        "exfiltration_m3h": 10.496039909495027,
+        "infiltration_kgh": 12.02305400278025,
+        "exfiltration_kgh": 12.384770486233423,
+        "building_mass_imbalance_relative": -0.029639387452657682
+      },
+      "mass_solution_M1": {
+        "newton_residual_kgs": 1.289712016653774e-11,
+        "max_abs_volume_residual_m3s": 2.3699256308326767e-05,
+        "max_abs_mass_residual_kgs": 1.289712016653774e-11,
+        "max_abs_mass_residual_volume_equivalent_m3s": 1.0930254067768592e-11,
+        "max_relative_mass_residual": 4.6337866702392593e-08,
+        "max_relative_mass_residual_node": "1Fトイレ",
+        "infiltration_m3h": 10.608894119783647,
+        "exfiltration_m3h": 10.299044867542682,
+        "infiltration_kgh": 12.15232678341379,
+        "exfiltration_kgh": 12.152326783413788,
+        "building_mass_imbalance_relative": 2.569468639553067e-16,
+        "max_abs_pressure_change_pa": 0.00804835586462338,
+        "max_abs_branch_flow_change_m3s": 1.1962218272943104e-05,
+        "max_branch_flow_change_relative_to_max_flow": 0.07403586164938367
+      },
+      "mass_solution_M2": {
+        "newton_residual_kgs": 8.794271802209548e-12,
+        "max_abs_volume_residual_m3s": 2.3699249687355282e-05,
+        "max_abs_mass_residual_kgs": 8.794271802209548e-12,
+        "max_abs_mass_residual_volume_equivalent_m3s": 7.453107662636297e-12,
+        "max_relative_mass_residual": 2.0344404260014395e-08,
+        "max_relative_mass_residual_node": "浴室",
+        "infiltration_m3h": 10.60889415845188,
+        "exfiltration_m3h": 10.299044905081574,
+        "infiltration_kgh": 12.152326827707661,
+        "exfiltration_kgh": 12.15232682770769,
+        "building_mass_imbalance_relative": -2.3125217671688745e-15,
+        "max_abs_pressure_change_pa": 0.008048367605991591,
+        "max_abs_branch_flow_change_m3s": 1.1962216018583328e-05,
+        "max_branch_flow_change_relative_to_max_flow": 0.074035847696832,
+        "vs_M1": {
+          "max_abs_pressure_change_pa": 1.1741368211026781e-08,
+          "max_abs_branch_flow_change_m3s": 6.83602895211619e-11,
+          "max_branch_flow_change_relative_to_max_flow": 4.257502891009478e-07
+        }
+      }
+    },
+    {
+      "case": "close_dT20",
+      "input": "neutral_close.json",
+      "t_in": 20.0,
+      "t_out": [
+        0.0
+      ],
+      "calc_p_nodes": 11,
+      "branches": {
+        "gap": 384,
+        "simple_opening": 0
+      },
+      "input_sha256": "686973dde6648fa0ad4d370c382fb4a7342e6287c0cbeb505d64de6338612ccc",
+      "reproduction": {
+        "float64_volume_newton_residual_m3s": 1.139659113608138e-15,
+        "max_abs_pressure_vs_solver_float32_pa": 1.357268888391161e-07,
+        "max_abs_flow_vs_solver_float32_m3s": 2.606868635006746e-11
+      },
+      "volume_solution": {
+        "max_abs_volume_residual_m3s": 1.139659113608138e-15,
+        "max_abs_mass_residual_kgs": 0.00021827805904187718,
+        "max_abs_mass_residual_volume_equivalent_m3s": 0.0001812794126330885,
+        "max_relative_mass_residual": 0.07063393961036352,
+        "max_relative_mass_residual_node": "浴室",
+        "infiltration_m3h": 17.5810223425687,
+        "exfiltration_m3h": 17.58102234256877,
+        "infiltration_kgh": 22.719272337028595,
+        "exfiltration_kgh": 21.169262285039693,
+        "building_mass_imbalance_relative": 0.07063393960797765
+      },
+      "mass_solution_M1": {
+        "newton_residual_kgs": 6.15338942994148e-16,
+        "max_abs_volume_residual_m3s": 0.0001729125623451918,
+        "max_abs_mass_residual_kgs": 6.15338942994148e-16,
+        "max_abs_mass_residual_volume_equivalent_m3s": 5.110375392097649e-16,
+        "max_relative_mass_residual": 1.5270005050488745e-12,
+        "max_relative_mass_residual_node": "浴室",
+        "infiltration_m3h": 16.828406779424874,
+        "exfiltration_m3h": 18.060580074641784,
+        "infiltration_kgh": 21.746696475911037,
+        "exfiltration_kgh": 21.746696475911047,
+        "building_mass_imbalance_relative": -5.743405229786637e-16,
+        "max_abs_pressure_change_pa": 0.054464238172541535,
+        "max_abs_branch_flow_change_m3s": 3.1220932529493033e-05,
+        "max_branch_flow_change_relative_to_max_flow": 0.11514569940304271
+      }
+    },
+    {
+      "case": "close_dT40",
+      "input": "neutral_close.json",
+      "t_in": 20.0,
+      "t_out": [
+        -20.0
+      ],
+      "calc_p_nodes": 11,
+      "branches": {
+        "gap": 384,
+        "simple_opening": 0
+      },
+      "input_sha256": "46e4661884e7fdd6098dd0e6b6f3253b85b11972dbeed20dc8ad6ec7fe5226f0",
+      "reproduction": {
+        "float64_volume_newton_residual_m3s": 4.685786264210789e-16,
+        "max_abs_pressure_vs_solver_float32_pa": 1.8377314869866268e-07,
+        "max_abs_flow_vs_solver_float32_m3s": 1.3814173465071314e-11
+      },
+      "volume_solution": {
+        "max_abs_volume_residual_m3s": 4.685786264210789e-16,
+        "max_abs_mass_residual_kgs": 0.0007205916079039061,
+        "max_abs_mass_residual_volume_equivalent_m3s": 0.0005984496288932618,
+        "max_relative_mass_residual": 0.1464396851552768,
+        "max_relative_mass_residual_node": "浴室",
+        "infiltration_m3h": 26.893311767259352,
+        "exfiltration_m3h": 26.89331176725936,
+        "infiltration_kgh": 37.49884155214903,
+        "exfiltration_kgh": 32.382165235976565,
+        "building_mass_imbalance_relative": 0.14643968515467676
+      },
+      "mass_solution_M1": {
+        "newton_residual_kgs": 7.464460907019577e-16,
+        "max_abs_volume_residual_m3s": 0.0005416900742757905,
+        "max_abs_mass_residual_kgs": 7.464460907019577e-16,
+        "max_abs_mass_residual_volume_equivalent_m3s": 6.199217158090791e-16,
+        "max_relative_mass_residual": 1.2062181617978354e-12,
+        "max_relative_mass_residual_node": "1Fトイレ",
+        "infiltration_m3h": 24.471076501426385,
+        "exfiltration_m3h": 28.337728921165915,
+        "infiltration_kgh": 34.121384092778854,
+        "exfiltration_kgh": 34.12138409277888,
+        "building_mass_imbalance_relative": -9.151159426205895e-16,
+        "max_abs_pressure_change_pa": 0.24619077247375643,
+        "max_abs_branch_flow_change_m3s": 6.805145782210205e-05,
+        "max_branch_flow_change_relative_to_max_flow": 0.16408310972231516
+      }
+    },
+    {
+      "case": "exterior_openings_dT20",
+      "input": "synthetic:exterior_openings",
+      "t_in": 20.0,
+      "t_out": [
+        0.0
+      ],
+      "calc_p_nodes": 1,
+      "branches": {
+        "gap": 0,
+        "simple_opening": 2
+      },
+      "input_sha256": "d69c4c551b9c046390b50677322c83b55b2d3f3f86b1db6872f474d9e2dc7eb0",
+      "reproduction": {
+        "float64_volume_newton_residual_m3s": 0.0,
+        "max_abs_pressure_vs_solver_float32_pa": 7.994570561109526e-08,
+        "max_abs_flow_vs_solver_float32_m3s": 1.1097427074502342e-09
+      },
+      "volume_solution": {
+        "max_abs_volume_residual_m3s": 0.0,
+        "max_abs_mass_residual_kgs": 0.005438431479391007,
+        "max_abs_mass_residual_volume_equivalent_m3s": 0.004516604502334143,
+        "max_relative_mass_residual": 0.07063393960798137,
+        "max_relative_mass_residual_node": "室",
+        "infiltration_m3h": 222.06789356626362,
+        "exfiltration_m3h": 222.06789356626362,
+        "infiltration_kgh": 286.9697138730263,
+        "exfiltration_kgh": 267.39136054721865,
+        "building_mass_imbalance_relative": 0.07063393960798137
+      },
+      "mass_solution_M1": {
+        "newton_residual_kgs": 1.3877787807814457e-17,
+        "max_abs_volume_residual_m3s": 0.0043543769819054876,
+        "max_abs_mass_residual_kgs": 1.3877787807814457e-17,
+        "max_abs_mass_residual_volume_equivalent_m3s": 1.1525470005964215e-17,
+        "max_relative_mass_residual": 1.8058127558035778e-16,
+        "max_relative_mass_residual_node": "室",
+        "infiltration_m3h": 214.0916530693481,
+        "exfiltration_m3h": 229.76741020420786,
+        "infiltration_kgh": 276.6623280712184,
+        "exfiltration_kgh": 276.6623280712184,
+        "building_mass_imbalance_relative": 1.8058127558035778e-16,
+        "max_abs_pressure_change_pa": 0.15248360460185317,
+        "max_abs_branch_flow_change_m3s": 0.002215622360254313,
+        "max_branch_flow_change_relative_to_max_flow": 0.03591802654954922
+      },
+      "mass_solution_M2": {
+        "newton_residual_kgs": 0.0,
+        "max_abs_volume_residual_m3s": 0.004274839953745849,
+        "max_abs_mass_residual_kgs": 0.0,
+        "max_abs_mass_residual_volume_equivalent_m3s": 0.0,
+        "max_relative_mass_residual": 0.0,
+        "max_relative_mass_residual_node": "室",
+        "infiltration_m3h": 210.18105600582248,
+        "exfiltration_m3h": 225.57047983930752,
+        "infiltration_kgh": 271.6088153712486,
+        "exfiltration_kgh": 271.6088153712486,
+        "building_mass_imbalance_relative": 0.0,
+        "max_abs_pressure_change_pa": 0.07633689781318553,
+        "max_abs_branch_flow_change_m3s": 0.003301899322344766,
+        "max_branch_flow_change_relative_to_max_flow": 0.05352794305176854,
+        "vs_M1": {
+          "max_abs_pressure_change_pa": 0.07614670678866764,
+          "max_abs_branch_flow_change_m3s": 0.001165813990250092,
+          "max_branch_flow_change_relative_to_max_flow": 0.018265994995418502
+        }
+      }
+    },
+    {
+      "case": "exterior_openings_dT40",
+      "input": "synthetic:exterior_openings",
+      "t_in": 20.0,
+      "t_out": [
+        -20.0
+      ],
+      "calc_p_nodes": 1,
+      "branches": {
+        "gap": 0,
+        "simple_opening": 2
+      },
+      "input_sha256": "da92e6a2df7b310cf5b7d5fc768856cf8b842efabb20058a56b1a14d5704b0c5",
+      "reproduction": {
+        "float64_volume_newton_residual_m3s": 1.3877787807814457e-17,
+        "max_abs_pressure_vs_solver_float32_pa": 8.672490992012172e-08,
+        "max_abs_flow_vs_solver_float32_m3s": 1.5062667640952654e-09
+      },
+      "volume_solution": {
+        "max_abs_volume_residual_m3s": 1.3877787807814457e-17,
+        "max_abs_mass_residual_kgs": 0.017240647176598428,
+        "max_abs_mass_residual_volume_equivalent_m3s": 0.014318316771308966,
+        "max_relative_mass_residual": 0.14643968515467715,
+        "max_relative_mass_residual_node": "室",
+        "infiltration_m3h": 326.2213701591174,
+        "exfiltration_m3h": 326.2213701591173,
+        "infiltration_kgh": 454.868614783784,
+        "exfiltration_kgh": 392.80228494802964,
+        "building_mass_imbalance_relative": 0.14643968515467715
+      },
+      "mass_solution_M1": {
+        "newton_residual_kgs": 8.326672684688674e-17,
+        "max_abs_volume_residual_m3s": 0.01323450324462759,
+        "max_abs_mass_residual_kgs": 8.326672684688674e-17,
+        "max_abs_mass_residual_volume_equivalent_m3s": 6.915282003578529e-17,
+        "max_relative_mass_residual": 7.129717846291938e-16,
+        "max_relative_mass_residual_node": "室",
+        "infiltration_m3h": 301.528304673971,
+        "exfiltration_m3h": 349.1725163546303,
+        "infiltration_kgh": 420.4376990944923,
+        "exfiltration_kgh": 420.43769909449264,
+        "building_mass_imbalance_relative": -7.129717846291938e-16,
+        "max_abs_pressure_change_pa": 0.6794242309416081,
+        "max_abs_branch_flow_change_m3s": 0.006859184856985098,
+        "max_branch_flow_change_relative_to_max_flow": 0.07569419953420616
+      },
+      "mass_solution_M2": {
+        "newton_residual_kgs": 1.3877787807814457e-17,
+        "max_abs_volume_residual_m3s": 0.012787456530269012,
+        "max_abs_mass_residual_kgs": 1.3877787807814457e-17,
+        "max_abs_mass_residual_volume_equivalent_m3s": 1.1525470005964215e-17,
+        "max_relative_mass_residual": 1.2298285400055293e-16,
+        "max_relative_mass_residual_node": "室",
+        "infiltration_m3h": 291.34301585738376,
+        "exfiltration_m3h": 337.3778593663522,
+        "infiltration_kgh": 406.23578395657836,
+        "exfiltration_kgh": 406.2357839565784,
+        "building_mass_imbalance_relative": -1.2298285400055293e-16,
+        "max_abs_pressure_change_pa": 0.34153336149799696,
+        "max_abs_branch_flow_change_m3s": 0.00968843175048155,
+        "max_branch_flow_change_relative_to_max_flow": 0.1069162154665752,
+        "vs_M1": {
+          "max_abs_pressure_change_pa": 0.33789086944361113,
+          "max_abs_branch_flow_change_m3s": 0.0032762936078550298,
+          "max_branch_flow_change_relative_to_max_flow": 0.03377888131464245
+        }
+      }
+    }
+  ]
+}

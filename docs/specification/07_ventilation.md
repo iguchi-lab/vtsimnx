@@ -17,6 +17,24 @@ source、target の高さ補正を含む圧力差は式 (7-1) とする。
 
 未知圧力ノード i で、流入を正に集計した体積収支 r_i をゼロにする。温度による密度の影響は高さ補正の評価に入り、流量式の密度定数とは区別する。風圧を使用する場合は境界圧力へ反映した入力を用いる。
 
+### 2.1 密度の扱い
+
+換気計算の密度は、表 7-0 のとおり用途によって ρ(T) と ρ₀ を使い分ける。ρ(T)=P/(R(T+273.15)) は P=101325 Pa、R=287.055 J/(kg K) の乾き空気の理想気体密度で、T は各ノードの現在温度 [°C] とする。ρ₀=1.2 kg/m³ は一定の乾き空気密度である。
+
+表 7-0 換気計算で用いる密度
+
+| 用途 | 密度 | 備考 |
+|---|---|---|
+| 式 (7-1) の高さ補正（煙突効果） | 枝両端ノードの ρ(T) | 圧力求解の開始時に頂点ごとに評価。行き止まり縮約・風圧継続の圧力復元も同じ |
+| 開口・圧損の流量係数 K（式 (7-2)） | ρ₀ | 風上の温度によらない |
+| 隙間（式 (7-3)）・ファン（§4）・固定流量 | なし | 係数・特性を体積流量で与える |
+| 節点収支 r_i・物理合否（§6.1） | なし | 体積流量 [m³/s] の和。ε_v も m³/s |
+| 熱・湿気の移流 | ρ₀ | ρ₀ c_p q、ρ₀ q x として質量流量へ換算（第八章・第九章） |
+
+節点収支は体積流量で閉じるため、移流側の質量流量 ρ₀q も各節点で閉じる。一方、風上ノードの ρ(T) で数えた質量流量は閉じない。内外温度差が大きい条件では、受理した解での相対質量不釣合いは建物全体で約 2ΔT/(T_in+T_out)（絶対温度）となり、ΔT=20 K で約7%、40 K で約15%である。質量流量収支で解き直すと外気流入は冬に3〜9%減る（[計測記録](../records/vent_mass_balance_2026-12-14.md)）。この差は現行仕様の近似として扱い、残差・受理判定・移流の密度は変更していない（#155）。
+
+診断用に、受理済みの枝別流量から風上 ρ(T) の質量収支を求める `ventilation::computeUpwindMassBalanceDiagnostics` がある。求解・受理・出力には用いない。
+
 ## 3. 流路式
 
 s=sign(Δp)、ε=archenv::TOLERANCE_SMALL とする。
@@ -138,7 +156,8 @@ vent_pressure [Pa]、vent_flow_rate [m³/s] を出力する。開口の非微小
 
 根拠：[flow_calculation.h](../../engine/solver/core/ventilation/flow_calculation.h)、[pressure_balance.h](../../engine/solver/core/ventilation/pressure_balance.h)、[ventilation_network.cpp](../../engine/solver/network/ventilation_network.cpp)。§6 の各段の関数・ファイル・ログとの対応は [換気圧力求解の試行地図](../../engine/docs/pressure_solve_pipeline.md) にある。
 SPEC-07-001：小差圧の線形化。SPEC-07-002：固定・無効の優先順。SPEC-07-003：体積収支合否。
-[既存流量テスト](../../engine/solver/tests_cpp/test_flow_math.cpp)、[並列枝テスト](../../engine/solver/tests_cpp/test_vent_parallel_branch_flow_rates.cpp)。今回 C++ 実行は未実施。
+[既存流量テスト](../../engine/solver/tests_cpp/test_flow_math.cpp)、[並列枝テスト](../../engine/solver/tests_cpp/test_vent_parallel_branch_flow_rates.cpp)、[質量収支診断テスト](../../engine/solver/tests_cpp/test_vent_mass_balance_diagnostics.cpp)。今回 C++ 実行は未実施。
 2026-09-17：流量式と合否条件を実装から初稿化。
 2026-12-05（0.3）：疎なパラメータ構成、流量式の区分、線形ソルバの選択、正規化再試行、圧力のみ未収束時の精密化を追記。根拠は[行列化の記録](../records/pressure_sparse_blocks_2026-11-15.md)、[種別判定の記録](../records/flow_dispatch_2026-11-15.md)、[隙間住宅の再現記録](../records/gap_house_replay_2026-11-15.md)、[Issue改良記録](../records/issue_improvements_2026-11-14.md)。
 2026-12-12：§6 を節に分け、表 7-1 に⑤〜⑦を追加、ゲージ（6.2）・スーパーノード代替解法の選定・打ち切り条件（6.4）・開口流量再試行（6.5）を実装から記載。実装ファイル名の記述は試行地図へ移した。
+2026-12-14：§2.1 に ρ(T) と ρ₀ の使い分け（表 7-0）と、体積収支と質量収支の差の計測結果を追記（#155）。計算は変更していない。
