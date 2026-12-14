@@ -1,0 +1,181 @@
+diff --git a/engine/solver/core/thermal/thermal_direct_rhs.cpp b/engine/solver/core/thermal/thermal_direct_rhs.cpp
+index e9a085c..b4fd3a3 100644
+--- a/engine/solver/core/thermal/thermal_direct_rhs.cpp
++++ b/engine/solver/core/thermal/thermal_direct_rhs.cpp
+@@ -25,6 +25,9 @@ CoeffSignatureBreakdown computeCoeffSignatureBreakdown(const Graph& graph, const
+         double flowRate = ep.flow_rate;
+         if (std::abs(flowRate) < archenv::FLOW_RATE_MIN) flowRate = 0.0;
+         s.flowSig = hashDoubleBits(s.flowSig, flowRate);
++        if (thermal_moist_air::experimentAdvectionRhoMode() != 0) {
++            s.flowSig = hashDoubleBits(s.flowSig, thermal_edge_physics::experimentAdvectionScale(graph, e, false));
++        }
+         s.flowSig = fnv1a64_update(s.flowSig, ep.is_aircon_inflow ? 1u : 0u);
+         // 風量不変でも enable 切替で係数が消えるため、署名に含める。
+         s.flowSig = fnv1a64_update(s.flowSig, ep.current_enabled ? 1u : 0u);
+diff --git a/engine/solver/core/thermal/thermal_edge_physics.h b/engine/solver/core/thermal/thermal_edge_physics.h
+index faf4a56..12dd102 100644
+--- a/engine/solver/core/thermal/thermal_edge_physics.h
++++ b/engine/solver/core/thermal/thermal_edge_physics.h
+@@ -27,6 +27,19 @@ inline bool isActive(const EdgeProperties& ep) {
+     return ep.current_enabled;
+ }
+ 
++// #155 計測専用。空調機に接する枝は空調側の処理熱（ρ0）と揃えるため対象外。
++inline double experimentAdvectionScale(const Graph& graph, Edge edge, bool humidity) {
++    const Vertex sv = boost::source(edge, graph);
++    const Vertex tv = boost::target(edge, graph);
++    if (graph[sv].getTypeCode() == VertexProperties::TypeCode::Aircon ||
++        graph[tv].getTypeCode() == VertexProperties::TypeCode::Aircon) {
++        return 1.0;
++    }
++    const auto& up = graph[graph[edge].flow_rate > 0.0 ? sv : tv];
++    return thermal_moist_air::experimentAdvectionRhoScale(
++        thermal_moist_air::experimentStepTemperatureOf(up.key, up.current_t), humidity);
++}
++
+ // 熱収支定義: Σ流入 + heat_source = 0 ⇔ A*T = -heat_source + (枝の温度非依存項)
+ inline double heatSourceToRhs(double heatSource) {
+     return -heatSource;
+@@ -133,7 +146,8 @@ inline void assembleTemperatureCoeffsAtNode(const Graph& graph,
+         if (std::abs(flowRate) < archenv::FLOW_RATE_MIN) return;
+ 
+         if (moistOn) {
+-            const double mDot = thermal_moist_air::massFlowKgPerS(flowRate);
++            const double mDot = thermal_moist_air::massFlowKgPerS(flowRate) *
++                                experimentAdvectionScale(graph, edge, false);
+             const double cpS = thermal_moist_air::moistAirCp(graph[sv].current_x);
+             const double cpT = thermal_moist_air::moistAirCp(graph[tv].current_x);
+             if (flowRate > 0) {
+@@ -151,7 +165,8 @@ inline void assembleTemperatureCoeffsAtNode(const Graph& graph,
+             return;
+         }
+ 
+-        const double mDotCp = archenv::DENSITY_DRY_AIR * archenv::SPECIFIC_HEAT_AIR * flowRate;
++        const double mDotCp = archenv::DENSITY_DRY_AIR * archenv::SPECIFIC_HEAT_AIR * flowRate *
++                              experimentAdvectionScale(graph, edge, false);
+         if (flowRate > 0) {
+             if (tv == v && !(ep.is_aircon_inflow && graph[tv].on)) {
+                 addCoeffOrKnown(sv, f * (+mDotCp));
+@@ -202,7 +217,8 @@ inline void assembleMoistConstRhsAtNode(const Graph& graph,
+     if (tc == EdgeProperties::TypeCode::Advection) {
+         double flowRate = ep.flow_rate;
+         if (std::abs(flowRate) < archenv::FLOW_RATE_MIN) return;
+-        const double mDot = thermal_moist_air::massFlowKgPerS(flowRate);
++        const double mDot = thermal_moist_air::massFlowKgPerS(flowRate) *
++                            experimentAdvectionScale(graph, edge, false);
+         const double xs = graph[sv].current_x;
+         const double xt = graph[tv].current_x;
+         // 流入 = mDot*(h_s-h_t) → A*T = -hs - mDot*Lv*(xs-xt) のため b へ -潜熱項
+@@ -321,6 +337,7 @@ inline EdgePostprocessEval evaluatePostprocess(const Graph& graph,
+         double Q = moistOn ? HeatCalculation::calcAdvectionHeatMoist(
+                                  Ts, graph[sv].current_x, Tt, graph[tv].current_x, ep)
+                            : HeatCalculation::calcAdvectionHeat(Ts, Tt, ep);
++        Q *= experimentAdvectionScale(graph, e, false);
+         if (ep.flow_rate > 0) {
+             if (ep.is_aircon_inflow && graph[tv].on) Q = 0.0;
+             r.addTgt = Q;
+diff --git a/engine/solver/core/thermal/thermal_moist_air.h b/engine/solver/core/thermal/thermal_moist_air.h
+index 60a1fef..86c5853 100644
+--- a/engine/solver/core/thermal/thermal_moist_air.h
++++ b/engine/solver/core/thermal/thermal_moist_air.h
+@@ -4,6 +4,10 @@
+ 
+ #include <cmath>
+ #include <cstddef>
++#include <cstdlib>
++#include <cstring>
++#include <string>
++#include <unordered_map>
+ #include <vector>
+ 
+ // 湿り空気エンタルピー（換気移流・空気蓄熱）の薄いラッパ。
+@@ -11,6 +15,39 @@
+ 
+ namespace thermal_moist_air {
+ 
++// #155 計測専用（本体へは入れない）。VTSIMNX_EXPERIMENT_ADVECTION_RHO=heat で熱の移流、
++// =all で熱と湿気の移流の質量流量を ρ(T_風上)·Q にする。未設定は ρ0·Q（現行）。
++inline int experimentAdvectionRhoMode() {
++    static const int mode = [] {
++        const char* s = std::getenv("VTSIMNX_EXPERIMENT_ADVECTION_RHO");
++        if (s == nullptr) return 0;
++        if (std::strcmp(s, "heat") == 0) return 1;
++        if (std::strcmp(s, "all") == 0) return 2;
++        return 0;
++    }();
++    return mode;
++}
++
++// 時間ステップ開始時の温度（ノード key 別）。反復中に係数を動かさないため ρ はこれで評価する。
++inline std::unordered_map<std::string, double>& experimentStepTemperature() {
++    static std::unordered_map<std::string, double> byKey;
++    return byKey;
++}
++
++inline double experimentStepTemperatureOf(const std::string& key, double fallback) {
++    const auto& m = experimentStepTemperature();
++    const auto it = m.find(key);
++    return it == m.end() ? fallback : it->second;
++}
++
++inline double experimentAdvectionRhoScale(double tUpwindC, bool humidity) {
++    const int mode = experimentAdvectionRhoMode();
++    if (mode == 0 || (humidity && mode < 2)) return 1.0;
++    const double rho = archenv::STANDARD_ATMOSPHERIC_PRESSURE /
++                       (archenv::GAS_CONSTANT_DRY_AIR * (tUpwindC + 273.15));
++    return rho / archenv::DENSITY_DRY_AIR;
++}
++
+ inline double moistAirCp(double x) {
+     return archenv::air_specific_heat(x);
+ }
+diff --git a/engine/solver/network/humidity_network.cpp b/engine/solver/network/humidity_network.cpp
+index 73d547c..2526318 100644
+--- a/engine/solver/network/humidity_network.cpp
++++ b/engine/solver/network/humidity_network.cpp
+@@ -1,6 +1,7 @@
+ #include "network/humidity_network.h"
+ #include "network/ventilation_network.h"
+ #include "core/humidity/humidity_coupling.h"
++#include "core/thermal/thermal_moist_air.h"
+ #include "types/common_types.h"
+ 
+ #include <algorithm>
+@@ -94,6 +95,12 @@ void HumidityNetwork::buildTerms(ConstNodeStateView nodeState,
+         Vertex src = itTS->second;
+         Vertex dst = itTT->second;
+         double mDot = f * PhysicalConstants::DENSITY_DRY_AIR; // [kg/s]
++        if (tGraph[src].getTypeCode() != VertexProperties::TypeCode::Aircon &&
++            tGraph[dst].getTypeCode() != VertexProperties::TypeCode::Aircon) {
++            const auto& up = tGraph[f > 0.0 ? src : dst];
++            mDot *= thermal_moist_air::experimentAdvectionRhoScale(
++                thermal_moist_air::experimentStepTemperatureOf(up.key, up.current_t), true);
++        }
+         if (mDot < 0.0) {
+             mDot = -mDot;
+             std::swap(src, dst);
+diff --git a/engine/solver/network/thermal_network.cpp b/engine/solver/network/thermal_network.cpp
+index 2ac29c0..576f3ad 100644
+--- a/engine/solver/network/thermal_network.cpp
++++ b/engine/solver/network/thermal_network.cpp
+@@ -4,6 +4,7 @@
+ #include "core/thermal/thermal_solver_linear_direct.h"
+ #include "core/thermal/thermal_direct_internal.h"
+ #include "core/thermal/thermal_direct_response.h"
++#include "core/thermal/thermal_moist_air.h"
+ #include "utils/utils.h"
+ 
+ #include <iostream>
+@@ -303,6 +304,12 @@ void ThermalNetwork::updatePropertiesForTimestep(const std::vector<VertexPropert
+     for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
+         graph[v].updateForTimestep(static_cast<int>(timestep));
+     }
++    if (thermal_moist_air::experimentAdvectionRhoMode() != 0) {
++        auto& stepT = thermal_moist_air::experimentStepTemperature();
++        for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
++            stepT[graph[v].key] = graph[v].current_t;
++        }
++    }
+     for (auto e : boost::make_iterator_range(boost::edges(graph))) {
+         auto& ep = graph[e];
+         if (ep.getTypeCode() == EdgeProperties::TypeCode::Advection) {

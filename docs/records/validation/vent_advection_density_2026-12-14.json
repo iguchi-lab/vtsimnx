@@ -1,0 +1,338 @@
+{
+  "issue": 155,
+  "date": "2026-12-14",
+  "commit": "6a2e3946235a839b55aeaafed9e0f04d6a01776f",
+  "solver_sha256": "4149f71d40abd78b5211b7376475b37ce74edb125dc99a55d17544f1d6a56eda",
+  "constants": {
+    "P": 101325.0,
+    "R": 287.055,
+    "g": 9.80665,
+    "rho0": 1.2,
+    "cp": 1005.0,
+    "linear_limit_pa": 1e-10
+  },
+  "ventilation": [
+    {
+      "input": "multinode_236_year.json",
+      "input_sha256": "8da56731849a489a28f324c18b7400ae989455bca16521fae3c2a06d69c8496d",
+      "hours": 8760,
+      "calc_p_nodes": 11,
+      "branches": 384,
+      "reproduction_worst": {
+        "pressure_pa": 4.743089174752413e-07,
+        "flow_m3s": 1.5700145523933617e-10,
+        "volume_residual_m3s": 8.523892085028724e-14,
+        "mass_residual_kgs": 1.4529033850055883e-13
+      },
+      "outdoor_temperature_c": {
+        "min": -1.9,
+        "max": 35.5
+      },
+      "annual": {
+        "hours": 8760,
+        "mean_delta_t_k": 3.2217694063926943,
+        "advected_heat_kwh": {
+          "S0_rho0": -540.9998548624615,
+          "S1_upwind_volume_balance": -602.0247882446018,
+          "S2_upwind_mass_balance": -572.367099882385
+        },
+        "advected_heat_change": {
+          "S1_vs_S0": 0.11280027680904792,
+          "S2_vs_S0": 0.057980135739404304
+        },
+        "infiltration_m3": {
+          "S0_S1": 582171.4507257941,
+          "S2": 579611.2595312964
+        },
+        "S1_building_mass_imbalance": 0.010439401188307036,
+        "S2_volume_outflow_over_inflow": 1.0100212706436706
+      },
+      "heating_side_dT_gt_0": {
+        "hours": 5205,
+        "mean_delta_t_k": 8.950317002881842,
+        "advected_heat_kwh": {
+          "S0_rho0": -1028.1279978494288,
+          "S1_upwind_volume_balance": -1077.4122129956093,
+          "S2_upwind_mass_balance": -1054.8715704801139
+        },
+        "advected_heat_change": {
+          "S1_vs_S0": 0.047935874958439095,
+          "S2_vs_S0": 0.02601190969084155
+        },
+        "infiltration_m3": {
+          "S0_S1": 331682.6949190465,
+          "S2": 326529.697705272
+        },
+        "S1_building_mass_imbalance": 0.0324297995308353,
+        "S2_volume_outflow_over_inflow": 1.0327839926891125
+      },
+      "cooling_side_dT_lt_0": {
+        "hours": 3523,
+        "mean_delta_t_k": -5.2125177405620216,
+        "advected_heat_kwh": {
+          "S0_rho0": 487.12814298696725,
+          "S1_upwind_volume_balance": 475.3874247510076,
+          "S2_upwind_mass_balance": 482.50447059772864
+        },
+        "advected_heat_change": {
+          "S1_vs_S0": -0.024101909127992593,
+          "S2_vs_S0": -0.00949169629347879
+        },
+        "infiltration_m3": {
+          "S0_S1": 248759.5063129348,
+          "S2": 251352.3123322119
+        },
+        "S1_building_mass_imbalance": -0.019583247352658557,
+        "S2_volume_outflow_over_inflow": 0.9805193519922979
+      },
+      "hourly_S2_vs_S0_heat_change": {
+        "p5": -0.012067189274138534,
+        "p50": 0.007949301286872879,
+        "p95": 0.03370115482535297
+      },
+      "hourly_S1_building_mass_imbalance": {
+        "min": -0.05151213027583955,
+        "max": 0.07760453579022035,
+        "p95_abs": 0.05719298245614168
+      }
+    },
+    {
+      "input": "onenode_239_year.json",
+      "input_sha256": "226d4da29ba4904a4cb6069a910dbebf8f8c0beeb6a0b4b35ad99b40876518ba",
+      "hours": 8760,
+      "calc_p_nodes": 1,
+      "branches": 228,
+      "reproduction_worst": {
+        "pressure_pa": 4.5985422048033797e-07,
+        "flow_m3s": 2.1202308398554637e-10,
+        "volume_residual_m3s": 9.817125411204497e-15,
+        "mass_residual_kgs": 9.986152529894987e-15
+      },
+      "outdoor_temperature_c": {
+        "min": -1.9,
+        "max": 35.5
+      },
+      "annual": {
+        "hours": 8760,
+        "mean_delta_t_k": 3.2217694063926943,
+        "advected_heat_kwh": {
+          "S0_rho0": -549.1626344818242,
+          "S1_upwind_volume_balance": -610.8518099574588,
+          "S2_upwind_mass_balance": -581.100800588819
+        },
+        "advected_heat_change": {
+          "S1_vs_S0": 0.1123331625317936,
+          "S2_vs_S0": 0.05815793737884367
+        },
+        "infiltration_m3": {
+          "S0_S1": 586997.3592008391,
+          "S2": 584427.4896301668
+        },
+        "S1_building_mass_imbalance": 0.010505035123433953,
+        "S2_volume_outflow_over_inflow": 1.0100903395448853
+      },
+      "heating_side_dT_gt_0": {
+        "hours": 5205,
+        "mean_delta_t_k": 8.950317002881842,
+        "advected_heat_kwh": {
+          "S0_rho0": -1039.6860389065698,
+          "S1_upwind_volume_balance": -1089.551277040639,
+          "S2_upwind_mass_balance": -1066.9139072090782
+        },
+        "advected_heat_change": {
+          "S1_vs_S0": 0.04796182334670185,
+          "S2_vs_S0": 0.02618854854600494
+        },
+        "infiltration_m3": {
+          "S0_S1": 334913.7698554658,
+          "S2": 329749.57262205
+        },
+        "S1_building_mass_imbalance": 0.03247799535316906,
+        "S2_volume_outflow_over_inflow": 1.0328344750567133
+      },
+      "cooling_side_dT_lt_0": {
+        "hours": 3523,
+        "mean_delta_t_k": -5.2125177405620216,
+        "advected_heat_kwh": {
+          "S0_rho0": 490.52340442474565,
+          "S1_upwind_volume_balance": 478.69946708317974,
+          "S2_upwind_mass_balance": 485.81310662025913
+        },
+        "advected_heat_change": {
+          "S1_vs_S0": -0.024104736358976142,
+          "S2_vs_S0": -0.00960259543580888
+        },
+        "infiltration_m3": {
+          "S0_S1": 250350.01231589977,
+          "S2": 252944.3399786433
+        },
+        "S1_building_mass_imbalance": -0.019594512171658203,
+        "S2_volume_outflow_over_inflow": 0.9805092206929649
+      },
+      "hourly_S2_vs_S0_heat_change": {
+        "p5": -0.012380157014561322,
+        "p50": 0.008037356720840716,
+        "p95": 0.033796174741119206
+      },
+      "hourly_S1_building_mass_imbalance": {
+        "min": -0.05151213027583958,
+        "max": 0.07760453579021578,
+        "p95_abs": 0.05719298245614094
+      }
+    }
+  ],
+  "experiment_solver_sha256": "a5f2e6d8d93313ec422dcba7c82ecaa8768648d8ae04ddea4f113e1e4fd54872",
+  "house": [
+    {
+      "case": "ac4",
+      "label": "base",
+      "env": null,
+      "input_sha256": "f08adec87f5f42b88e6d1813704cf165df5d95e2451193a41b1377ec2baa9f83",
+      "solver_sha256": "4149f71d40abd78b5211b7376475b37ce74edb125dc99a55d17544f1d6a56eda",
+      "rooms": 18,
+      "room_temperature_mean_c": 21.274506847516268,
+      "room_temperature_winter_mean_c": 13.880504188580158,
+      "outdoor_advection_heat_kwh": -3002.0069585631004,
+      "outdoor_advection_heat_winter_kwh": -1447.0871756544113,
+      "exhaust_advection_heat_kwh": 2856.2353204681854,
+      "aircon_sensible_heating_kwh": 3340.020607093811,
+      "aircon_power_heating_kwh": 480.83782288360595,
+      "aircon_sensible_cooling_kwh": 1664.6136593028307,
+      "aircon_power_cooling_kwh": 218.10494835281372,
+      "aircon_power_kwh": 698.9427712364197
+    },
+    {
+      "case": "ac4",
+      "label": "experiment_unset",
+      "env": null,
+      "input_sha256": "f08adec87f5f42b88e6d1813704cf165df5d95e2451193a41b1377ec2baa9f83",
+      "solver_sha256": "a5f2e6d8d93313ec422dcba7c82ecaa8768648d8ae04ddea4f113e1e4fd54872",
+      "rooms": 18,
+      "room_temperature_mean_c": 21.274506847516268,
+      "room_temperature_winter_mean_c": 13.880504188580158,
+      "outdoor_advection_heat_kwh": -3002.0069585631004,
+      "outdoor_advection_heat_winter_kwh": -1447.0871756544113,
+      "exhaust_advection_heat_kwh": 2856.2353204681854,
+      "aircon_sensible_heating_kwh": 3340.020607093811,
+      "aircon_power_heating_kwh": 480.83782288360595,
+      "aircon_sensible_cooling_kwh": 1664.6136593028307,
+      "aircon_power_cooling_kwh": 218.10494835281372,
+      "aircon_power_kwh": 698.9427712364197,
+      "max_abs_room_temperature_change_vs_base_k": 0.0
+    },
+    {
+      "case": "ac4",
+      "label": "heat",
+      "env": "heat",
+      "input_sha256": "f08adec87f5f42b88e6d1813704cf165df5d95e2451193a41b1377ec2baa9f83",
+      "solver_sha256": "a5f2e6d8d93313ec422dcba7c82ecaa8768648d8ae04ddea4f113e1e4fd54872",
+      "rooms": 18,
+      "room_temperature_mean_c": 21.26010451860911,
+      "room_temperature_winter_mean_c": 13.842485782595862,
+      "outdoor_advection_heat_kwh": -3087.1947905618727,
+      "outdoor_advection_heat_winter_kwh": -1515.0996628527641,
+      "exhaust_advection_heat_kwh": 2857.9809812757785,
+      "aircon_sensible_heating_kwh": 3396.670061977148,
+      "aircon_power_heating_kwh": 489.30524933815,
+      "aircon_sensible_cooling_kwh": 1665.314841156602,
+      "aircon_power_cooling_kwh": 218.10414877700805,
+      "aircon_power_kwh": 707.4093981151581,
+      "max_abs_room_temperature_change_vs_base_k": 0.4295063018798828
+    },
+    {
+      "case": "free_running",
+      "label": "base",
+      "env": null,
+      "input_sha256": "361849c943f31c9ea67f0756f67cb92d31df33391984ce124563b7c2be2b1a30",
+      "solver_sha256": "4149f71d40abd78b5211b7376475b37ce74edb125dc99a55d17544f1d6a56eda",
+      "rooms": 18,
+      "room_temperature_mean_c": 20.73924235916634,
+      "room_temperature_winter_mean_c": 10.92575399663625,
+      "outdoor_advection_heat_kwh": -2566.864352282209,
+      "outdoor_advection_heat_winter_kwh": -791.7331365857515,
+      "exhaust_advection_heat_kwh": 2513.256690761287
+    },
+    {
+      "case": "free_running",
+      "label": "heat",
+      "env": "heat",
+      "input_sha256": "361849c943f31c9ea67f0756f67cb92d31df33391984ce124563b7c2be2b1a30",
+      "solver_sha256": "a5f2e6d8d93313ec422dcba7c82ecaa8768648d8ae04ddea4f113e1e4fd54872",
+      "rooms": 18,
+      "room_temperature_mean_c": 20.72363669065617,
+      "room_temperature_winter_mean_c": 10.875228667269523,
+      "outdoor_advection_heat_kwh": -2599.0419205261314,
+      "outdoor_advection_heat_winter_kwh": -821.8357090657572,
+      "exhaust_advection_heat_kwh": 2493.8109406720923,
+      "max_abs_room_temperature_change_vs_base_k": 0.2122173309326172
+    },
+    {
+      "case": "ac4_humid",
+      "label": "base",
+      "env": null,
+      "input_sha256": "cf76c7f0e0c5e6269126d65384eadb3c13be6c6f57fce61f15cf51985715fa95",
+      "solver_sha256": "4149f71d40abd78b5211b7376475b37ce74edb125dc99a55d17544f1d6a56eda",
+      "rooms": 18,
+      "room_temperature_mean_c": 21.277984840053264,
+      "room_temperature_winter_mean_c": 13.880518535512447,
+      "outdoor_advection_heat_kwh": -3004.8862306730753,
+      "outdoor_advection_heat_winter_kwh": -1447.0881300461292,
+      "exhaust_advection_heat_kwh": 2858.641700035265,
+      "aircon_sensible_heating_kwh": 3340.0070520620347,
+      "aircon_power_heating_kwh": 498.5635942115784,
+      "aircon_sensible_cooling_kwh": 1653.699180270791,
+      "aircon_power_cooling_kwh": 215.90160216903686,
+      "aircon_power_kwh": 714.4651963806152,
+      "humidity_rooms": 13,
+      "room_x_over_outdoor_x_winter_mean": 0.9998563475693244,
+      "room_x_over_outdoor_x_annual_mean": 0.9947131935806379,
+      "room_x_mean": 0.007807408352044725
+    },
+    {
+      "case": "ac4_humid",
+      "label": "heat",
+      "env": "heat",
+      "input_sha256": "cf76c7f0e0c5e6269126d65384eadb3c13be6c6f57fce61f15cf51985715fa95",
+      "solver_sha256": "a5f2e6d8d93313ec422dcba7c82ecaa8768648d8ae04ddea4f113e1e4fd54872",
+      "rooms": 18,
+      "room_temperature_mean_c": 21.263591768353013,
+      "room_temperature_winter_mean_c": 13.842500117434819,
+      "outdoor_advection_heat_kwh": -3089.9915543816196,
+      "outdoor_advection_heat_winter_kwh": -1515.1006577669382,
+      "exhaust_advection_heat_kwh": 2860.287330330504,
+      "aircon_sensible_heating_kwh": 3396.6564946511985,
+      "aircon_power_heating_kwh": 507.46359441566466,
+      "aircon_sensible_cooling_kwh": 1654.468254314959,
+      "aircon_power_cooling_kwh": 216.01024607086183,
+      "aircon_power_kwh": 723.4738404865265,
+      "humidity_rooms": 13,
+      "room_x_over_outdoor_x_winter_mean": 0.9998563475693244,
+      "room_x_over_outdoor_x_annual_mean": 0.9947147409221734,
+      "room_x_mean": 0.007807433235556022,
+      "max_abs_room_temperature_change_vs_base_k": 0.4295063018798828
+    },
+    {
+      "case": "ac4_humid",
+      "label": "all",
+      "env": "all",
+      "input_sha256": "cf76c7f0e0c5e6269126d65384eadb3c13be6c6f57fce61f15cf51985715fa95",
+      "solver_sha256": "a5f2e6d8d93313ec422dcba7c82ecaa8768648d8ae04ddea4f113e1e4fd54872",
+      "rooms": 18,
+      "room_temperature_mean_c": 21.26351823617803,
+      "room_temperature_winter_mean_c": 13.842499847517782,
+      "outdoor_advection_heat_kwh": -3089.937548429979,
+      "outdoor_advection_heat_winter_kwh": -1515.1006390439272,
+      "exhaust_advection_heat_kwh": 2860.2434872033027,
+      "aircon_sensible_heating_kwh": 3396.6567442349196,
+      "aircon_power_heating_kwh": 507.43803861045836,
+      "aircon_sensible_cooling_kwh": 1654.6919713568686,
+      "aircon_power_cooling_kwh": 215.803822845459,
+      "aircon_power_kwh": 723.2418614559174,
+      "humidity_rooms": 13,
+      "room_x_over_outdoor_x_winter_mean": 1.0323145497412212,
+      "room_x_over_outdoor_x_annual_mean": 1.013469566977727,
+      "room_x_mean": 0.00791824145171136,
+      "max_abs_room_temperature_change_vs_base_k": 0.4295063018798828
+    }
+  ]
+}
