@@ -11,29 +11,38 @@
 
 class VentilationNetwork;
 
-// 圧力マップからの流量評価と物理合否。流量式・許容値は変えない。
+// 頂点番号で引く圧力からの流量評価と物理合否。流量式・許容値は変えない。
+// ノード名は外部出力・ログ・エラー表示にだけ使う。
 class PressureFlowEval {
 public:
     PressureFlowEval(VentilationNetwork& network, std::ostream& logFile);
 
     double calculateTotalPressure(double pressure, double temperature, double height) const;
 
+    // 外部出力用。未知圧はノード名順の配列、固定圧ノードは current_p。
     PressureMap extractPressures(const std::vector<double>& pressures,
                                  const std::vector<std::string>& nodeNames) const;
 
-    std::optional<double> calculateFlowForEdge(const PressureMap& pressureMap, Edge edge) const;
+    // 評価用。vertexToParameterIndex は頂点番号 -> 未知圧の添字（無ければ -1）。
+    VertexPressures extractVertexPressures(const std::vector<double>& pressures,
+                                           const std::vector<int>& vertexToParameterIndex) const;
+    VertexPressures vertexPressuresFromMap(const PressureMap& pressureMap) const;
+    // 全頂点を出す。NaN もそのまま残す。
+    PressureMap toPressureMap(const VertexPressures& pressures) const;
+
+    std::optional<double> calculateFlowForEdge(const VertexPressures& pressures, Edge edge) const;
 
     std::optional<std::map<std::string, double>> calculateIndividualFlowRates(
-        const PressureMap& pressureMap) const;
+        const VertexPressures& pressures) const;
 
     ventilation::PressureSolutionEvaluation evaluatePressureSolution(
-        const PressureMap& pressureMap,
+        const VertexPressures& pressures,
         double massBalanceMaxAbs,
         bool keepBranchFlows = false,
         double massBalanceRelativeTolerance = 0.0) const;
 
     ventilation::InterfaceFlowConsistency evaluateInterfaceFlowConsistency(
-        const PressureMap& pressureMap,
+        const VertexPressures& pressures,
         const std::vector<std::pair<Edge, double>>& frozenFlows) const;
 
 private:
@@ -44,12 +53,7 @@ private:
         std::string detail;
     };
 
-    std::optional<double> calculatePressureDifference(
-        const VertexProperties& sourceNode,
-        const VertexProperties& targetNode,
-        const EdgeProperties& edgeData,
-        const PressureMap& pressureMap) const;
-    FlowComputationResult calculateFlowRates(const PressureMap& pressureMap, bool keepBranchFlows) const;
+    FlowComputationResult calculateFlowRates(const VertexPressures& pressures, bool keepBranchFlows) const;
     FlowBalanceMap verifyBalance(const FlowRateMap& flowRates) const;
 
     VentilationNetwork& network_;

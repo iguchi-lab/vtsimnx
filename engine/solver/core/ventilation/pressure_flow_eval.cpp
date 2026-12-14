@@ -8,6 +8,7 @@
 #include <boost/range/iterator_range.hpp>
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <map>
 #include <optional>
 #include <string>
@@ -20,27 +21,6 @@ PressureFlowEval::PressureFlowEval(VentilationNetwork& network, std::ostream& lo
 double PressureFlowEval::calculateTotalPressure(double pressure, double temperature, double height) const {
     double rho = calculateDensity(temperature);
     return pressure - rho * archenv::GRAVITY * height;
-}
-
-std::optional<double> PressureFlowEval::calculatePressureDifference(
-    const VertexProperties& sourceNode,
-    const VertexProperties& targetNode,
-    const EdgeProperties& edgeData,
-    const PressureMap& pressureMap) const {
-
-    auto sourcePressureIt = pressureMap.find(sourceNode.key);
-    auto targetPressureIt = pressureMap.find(targetNode.key);
-
-    if (sourcePressureIt == pressureMap.end() || targetPressureIt == pressureMap.end()) {
-        return std::nullopt;
-    }
-
-    double source_total = calculateTotalPressure(
-        sourcePressureIt->second, sourceNode.current_t, edgeData.h_from);
-    double target_total = calculateTotalPressure(
-        targetPressureIt->second, targetNode.current_t, edgeData.h_to);
-
-    return source_total - target_total;
 }
 
 PressureMap PressureFlowEval::extractPressures(const std::vector<double>& pressures,
@@ -59,6 +39,44 @@ PressureMap PressureFlowEval::extractPressures(const std::vector<double>& pressu
         }
     }
     return pressureMap;
+}
+
+VertexPressures PressureFlowEval::extractVertexPressures(
+        const std::vector<double>& pressures,
+        const std::vector<int>& vertexToParameterIndex) const {
+    const auto& graph = network_.getGraph();
+    VertexPressures out(boost::num_vertices(graph), std::numeric_limits<double>::quiet_NaN());
+    for (auto vertex : boost::make_iterator_range(boost::vertices(graph))) {
+        const auto& properties = graph[vertex];
+        if (!properties.calc_p) {
+            out[vertex] = properties.current_p;
+            continue;
+        }
+        const int index = (vertex < vertexToParameterIndex.size()) ? vertexToParameterIndex[vertex] : -1;
+        if (index >= 0 && static_cast<size_t>(index) < pressures.size()) {
+            out[vertex] = pressures[static_cast<size_t>(index)];
+        }
+    }
+    return out;
+}
+
+VertexPressures PressureFlowEval::vertexPressuresFromMap(const PressureMap& pressureMap) const {
+    const auto& graph = network_.getGraph();
+    VertexPressures out(boost::num_vertices(graph), std::numeric_limits<double>::quiet_NaN());
+    for (auto vertex : boost::make_iterator_range(boost::vertices(graph))) {
+        const auto it = pressureMap.find(graph[vertex].key);
+        if (it != pressureMap.end()) out[vertex] = it->second;
+    }
+    return out;
+}
+
+PressureMap PressureFlowEval::toPressureMap(const VertexPressures& pressures) const {
+    const auto& graph = network_.getGraph();
+    PressureMap out;
+    for (auto vertex : boost::make_iterator_range(boost::vertices(graph))) {
+        if (vertex < pressures.size()) out[graph[vertex].key] = pressures[vertex];
+    }
+    return out;
 }
 
 FlowBalanceMap PressureFlowEval::verifyBalance(const FlowRateMap& flowRates) const {
@@ -86,19 +104,18 @@ FlowBalanceMap PressureFlowEval::verifyBalance(const FlowRateMap& flowRates) con
     return balance;
 }
 
-std::optional<double> PressureFlowEval::calculateFlowForEdge(const PressureMap& pressureMap, Edge edge) const {
+std::optional<double> PressureFlowEval::calculateFlowForEdge(const VertexPressures& pressures, Edge edge) const {
     const auto& graph = network_.getGraph();
     auto sv = boost::source(edge, graph);
     auto tv = boost::target(edge, graph);
-    const auto& sourceNode = graph[sv];
-    const auto& targetNode = graph[tv];
-    const auto& edgeData = graph[edge];
-
-    auto dpOpt = calculatePressureDifference(sourceNode, targetNode, edgeData, pressureMap);
-    if (!dpOpt) {
+    if (sv >= pressures.size() || tv >= pressures.size()) {
         return std::nullopt;
     }
-    const double dp = *dpOpt;
+    const auto& edgeData = graph[edge];
+
+    const double source_total = calculateTotalPressure(pressures[sv], graph[sv].current_t, edgeData.h_from);
+    const double target_total = calculateTotalPressure(pressures[tv], graph[tv].current_t, edgeData.h_to);
+    const double dp = source_total - target_total;
     if (!std::isfinite(dp)) {
         return std::nullopt;
     }
@@ -110,7 +127,7 @@ std::optional<double> PressureFlowEval::calculateFlowForEdge(const PressureMap& 
 }
 
 PressureFlowEval::FlowComputationResult PressureFlowEval::calculateFlowRates(
-        const PressureMap& pressureMap, bool keepBranchFlows) const {
+        const VertexPressures& pressures, bool keepBranchFlows) const {
     FlowComputationResult result;
 
     const auto& graph = network_.getGraph();
@@ -124,7 +141,7 @@ PressureFlowEval::FlowComputationResult PressureFlowEval::calculateFlowRates(
         const auto& sourceNode = graph[sourceVertex];
         const auto& targetNode = graph[targetVertex];
 
-        auto flowOpt = calculateFlowForEdge(pressureMap, edge);
+        auto flowOpt = calculateFlowForEdge(pressures, edge);
         if (!flowOpt) {
             result.ok = false;
             result.detail = "missing_or_nonfinite_flow:" + sourceNode.key + "->" + targetNode.key;
@@ -148,12 +165,12 @@ PressureFlowEval::FlowComputationResult PressureFlowEval::calculateFlowRates(
 }
 
 ventilation::PressureSolutionEvaluation PressureFlowEval::evaluatePressureSolution(
-        const PressureMap& pressureMap,
+        const VertexPressures& pressures,
         double massBalanceMaxAbs,
         bool keepBranchFlows,
         double massBalanceRelativeTolerance) const {
     ventilation::PressureSolutionEvaluation eval;
-    FlowComputationResult flowComp = calculateFlowRates(pressureMap, keepBranchFlows);
+    FlowComputationResult flowComp = calculateFlowRates(pressures, keepBranchFlows);
     if (!flowComp.ok) {
         eval.flowOk = false;
         eval.accepted = false;
@@ -175,7 +192,7 @@ ventilation::PressureSolutionEvaluation PressureFlowEval::evaluatePressureSoluti
 }
 
 ventilation::InterfaceFlowConsistency PressureFlowEval::evaluateInterfaceFlowConsistency(
-        const PressureMap& pressureMap,
+        const VertexPressures& pressures,
         const std::vector<std::pair<Edge, double>>& frozenFlows) const {
     ventilation::InterfaceFlowConsistency out;
     out.ok = true;
@@ -183,7 +200,7 @@ ventilation::InterfaceFlowConsistency PressureFlowEval::evaluateInterfaceFlowCon
     for (const auto& item : frozenFlows) {
         const Edge e = item.first;
         const double qFixed = item.second;
-        auto qOpt = calculateFlowForEdge(pressureMap, e);
+        auto qOpt = calculateFlowForEdge(pressures, e);
         if (!qOpt || !std::isfinite(*qOpt) || !std::isfinite(qFixed)) {
             out.ok = false;
             out.finite = false;
@@ -196,7 +213,7 @@ ventilation::InterfaceFlowConsistency PressureFlowEval::evaluateInterfaceFlowCon
 }
 
 std::optional<std::map<std::string, double>> PressureFlowEval::calculateIndividualFlowRates(
-    const PressureMap& pressureMap) const {
+    const VertexPressures& pressures) const {
     std::map<std::string, double> individualFlowRates;
 
     const auto& graph = network_.getGraph();
@@ -204,7 +221,7 @@ std::optional<std::map<std::string, double>> PressureFlowEval::calculateIndividu
 
     for (auto edge : boost::make_iterator_range(edge_range)) {
         const auto& edgeData = graph[edge];
-        auto flowOpt = calculateFlowForEdge(pressureMap, edge);
+        auto flowOpt = calculateFlowForEdge(pressures, edge);
         if (!flowOpt) {
             auto sourceVertex = boost::source(edge, graph);
             auto targetVertex = boost::target(edge, graph);

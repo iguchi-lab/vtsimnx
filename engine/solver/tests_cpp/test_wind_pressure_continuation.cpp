@@ -31,6 +31,15 @@ void expectNear(double actual, double expected, double tol, const std::string& m
     }
 }
 
+double windAt(const VentilationNetwork& net, const ventilation::WindPressures& wind,
+              const std::string& key) {
+    const Vertex vertex = net.getKeyToVertex().at(key);
+    for (const auto& [v, p] : wind) {
+        if (v == vertex) return p;
+    }
+    throw std::out_of_range("wind pressure missing: " + key);
+}
+
 VertexProperties makeVentNode(const std::string& key, bool calcP, double p0) {
     VertexProperties v{};
     v.key = key;
@@ -123,14 +132,14 @@ void testHistoryCommitOnlyAfterAcceptedTarget() {
     expectTrue(!history.prepare(net.getGraph(), net.getKeyToVertex(), keys),
                "no history: not eligible");
     history.commitAcceptedTarget();
-    expectNear(history.accepted().at("EXT"), 1.0, 0.0, "first accept stores target");
+    expectNear(windAt(net, history.accepted(), "EXT"), 1.0, 0.0, "first accept stores target");
 
     net.getNode("EXT").current_p = 9.0;
     expectTrue(history.prepare(net.getGraph(), net.getKeyToVertex(), keys),
                "wind jump eligible");
-    expectNear(history.start().at("EXT"), 1.0, 0.0, "start frozen at last accepted");
-    expectNear(history.target().at("EXT"), 9.0, 0.0, "target is current wind");
-    expectNear(history.accepted().at("EXT"), 1.0, 0.0, "accepted unchanged before commit");
+    expectNear(windAt(net, history.start(), "EXT"), 1.0, 0.0, "start frozen at last accepted");
+    expectNear(windAt(net, history.target(), "EXT"), 9.0, 0.0, "target is current wind");
+    expectNear(windAt(net, history.accepted(), "EXT"), 1.0, 0.0, "accepted unchanged before commit");
 }
 
 void testContinuationWalksN8AndCommits() {
@@ -164,7 +173,7 @@ void testContinuationWalksN8AndCommits() {
         &metrics);
 
     expectTrue(result.accepted, "N=8 homotopy accepted");
-    expectNear(history.accepted().at("EXT"), 8.0, 0.0, "commit after target accept");
+    expectNear(windAt(net, history.accepted(), "EXT"), 8.0, 0.0, "commit after target accept");
     expectTrue(metrics.pressureWindContinuationAttempts == 1, "one attempt");
     expectTrue(metrics.pressureWindContinuationAccepted == 1, "one success");
     expectTrue(metrics.pressureSolveCalls == 1 + 9, "ordinary + N=8 inclusive");
@@ -200,7 +209,7 @@ void testRestoreOnFailureDoesNotCommit() {
         &metrics);
 
     expectTrue(!result.accepted, "all stages rejected");
-    expectNear(history.accepted().at("EXT"), 2.0, 0.0, "history stays at last accept");
+    expectNear(windAt(net, history.accepted(), "EXT"), 2.0, 0.0, "history stays at last accept");
     expectNear(net.getNode("EXT").current_p, 10.0, 0.0, "wind restored to target");
     expectNear(net.getNode("ROOM").current_p, 1.5, 0.0, "room IC restored");
     expectTrue(metrics.pressureWindContinuationAttempts == 1, "attempted");
@@ -327,8 +336,36 @@ void testRetryExceptionRestoresGraph() {
         expectTrue(threw && calls == 2, "retry exception propagated");
         expectNear(net.getNode("EXT").current_p, target, 0.0, "restored boundary");
         expectNear(net.getNode("ROOM").current_p, 1.0, 0.0, "restored unknown pressure");
-        expectNear(history.accepted().at("EXT"), 3.0, 0.0, "history unchanged");
+        expectNear(windAt(net, history.accepted(), "EXT"), 3.0, 0.0, "history unchanged");
     }
+}
+
+void testHistoryTargetSortedByKeyWithoutDuplicates() {
+    std::ostringstream logs;
+    VentilationNetwork net;
+    net.buildFromData({makeVentNode("OUT_L", false, 1.0), makeVentNode("ROOM", true, 0.0),
+                       makeVentNode("OUT_H", false, 2.0)},
+                      {makeOpening("OUT_H->ROOM", "OUT_H", "ROOM"),
+                       makeOpening("ROOM->OUT_L", "ROOM", "OUT_L")},
+                      baseConstants(), logs);
+    auto& history = net.windPressureHistory();
+    const std::vector<std::string> keys{"OUT_L", "OUT_H", "OUT_L", "missing"};
+    history.prepare(net.getGraph(), net.getKeyToVertex(), keys);
+    const auto& target = history.target();
+    expectTrue(target.size() == 2, "target: unique known keys");
+    expectTrue(target[0].first == net.getKeyToVertex().at("OUT_H") &&
+                   target[1].first == net.getKeyToVertex().at("OUT_L"),
+               "target: key order");
+    expectNear(windAt(net, target, "OUT_H"), 2.0, 0.0, "target OUT_H");
+    expectNear(windAt(net, target, "OUT_L"), 1.0, 0.0, "target OUT_L");
+
+    history.commitAcceptedTarget();
+    net.getNode("OUT_H").current_p = 3.0;
+    expectTrue(history.prepare(net.getGraph(), net.getKeyToVertex(), {"OUT_H", "OUT_L"}),
+               "same key set in other order stays eligible");
+    expectTrue(!history.prepare(net.getGraph(), net.getKeyToVertex(), {"OUT_H"}),
+               "changed key set drops history");
+    expectTrue(history.accepted().empty(), "changed key set clears accepted");
 }
 
 void testSeparateInstancesDoNotShareHistory() {
@@ -463,6 +500,7 @@ int main() {
         testFixedWindRetryUsesMidpointWithoutChangingBoundary();
         testPressureDiagnosticsKeepLastEventWhenTruncated();
         testRetryExceptionRestoresGraph();
+        testHistoryTargetSortedByKeyWithoutDuplicates();
         testSeparateInstancesDoNotShareHistory();
         testRebuildClearsHistory();
         testCoupledOrdinaryIdentityAndJumpRestore();

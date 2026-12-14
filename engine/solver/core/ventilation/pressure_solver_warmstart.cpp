@@ -38,10 +38,10 @@ std::optional<PressureSolveResult> PressureFallbackSolver::tryPrimaryWarmStart(
     PressureCeresTrials(owner_.network_, owner_.logFile_).searchPrimaryPressure(
         constants, *problemPtr, summary, setup, massBalanceMaxAbs);
 
-    PressureMap pressureMap = flowEval_.extractPressures(setup.pressures, setup.nodeNames);
     const double massBalanceRelative = effectiveVentilationBalanceRelativeTolerance(constants);
     auto eval = flowEval_.evaluatePressureSolution(
-        pressureMap, massBalanceMaxAbs, /*keepBranchFlows=*/true, massBalanceRelative);
+        flowEval_.extractVertexPressures(setup.pressures, setup.vertexToParameterIndexVec),
+        massBalanceMaxAbs, /*keepBranchFlows=*/true, massBalanceRelative);
     {
         std::ostringstream oss;
         oss << std::scientific << std::setprecision(6);
@@ -56,6 +56,7 @@ std::optional<PressureSolveResult> PressureFallbackSolver::tryPrimaryWarmStart(
         return std::nullopt;
     }
     owner_.network_.setLastPressureConverged(true);
-    return makeEvaluatedPressureResult(std::move(pressureMap), std::move(eval),
+    return makeEvaluatedPressureResult(flowEval_.extractPressures(setup.pressures, setup.nodeNames),
+                                       std::move(eval),
                                        "fallback_warmstart", summary, /*usedFallback=*/true);
 }

@@ -32,7 +32,7 @@ PressureFallbackSolver::FallbackOuterAction PressureFallbackSolver::evaluateFall
     std::vector<double>& fullNodePressures = fullNode.setup.pressures;
     const auto& vertices = partition.vertices;
     const auto& groupOfVertex = partition.groupOfVertex;
-    const PressureMap& fullNodePressureMap = fullNode.pressureMap;
+    const VertexPressures& fullNodeVertexPressures = fullNode.pressures;
 
     if (constants.logFallbackDetails && constants.logVerbosity >= 2) {
         writeLog(owner_.logFile_, "\t\t全節点ソルバ 内部圧力:");
@@ -95,7 +95,7 @@ PressureFallbackSolver::FallbackOuterAction PressureFallbackSolver::evaluateFall
     // 仮ネットワーク上の診断コスト（復元前）。改善率比較には使わない。
     if (!edgeGuard.empty()) {
         auto evalTmp = flowEval_.evaluatePressureSolution(
-            fullNodePressureMap, massBalanceMaxAbs, /*keepBranchFlows=*/false, massBalanceRelative);
+            fullNodeVertexPressures, massBalanceMaxAbs, /*keepBranchFlows=*/false, massBalanceRelative);
         if (!evalTmp.flowOk) {
             fallbackLog(1, "[Network] 仮ネットワーク風量評価失敗: " + evalTmp.detail);
         } else {
@@ -117,15 +117,15 @@ PressureFallbackSolver::FallbackOuterAction PressureFallbackSolver::evaluateFall
         }
     }
 
-    PressureMap restoredPressures;
+    VertexPressures restoredPressures(boost::num_vertices(g));
     auto vr = boost::vertices(g);
     for (auto v : boost::make_iterator_range(vr)) {
         const auto& node = g[v];
         if (node.calc_p) {
             size_t idx = vToParamIdxFull[v];
-            restoredPressures[node.key] = fullNodePressures[idx];
+            restoredPressures[v] = fullNodePressures[idx];
         } else {
-            restoredPressures[node.key] = node.current_p;
+            restoredPressures[v] = node.current_p;
         }
     }
 
@@ -136,7 +136,7 @@ PressureFallbackSolver::FallbackOuterAction PressureFallbackSolver::evaluateFall
             if (groupOfVertex[i] != 0) continue;
             const auto& node = g[vertices[i]];
             if (!node.calc_p) continue;
-            double p = restoredPressures[node.key];
+            double p = restoredPressures[vertices[i]];
             meanG0 += p;
             cntG0++;
         }
@@ -147,8 +147,7 @@ PressureFallbackSolver::FallbackOuterAction PressureFallbackSolver::evaluateFall
                 if (groupOfVertex[i] != 0) continue;
                 const auto& ndG0 = g[vertices[i]];
                 if (!ndG0.calc_p) continue;
-                auto itp = restoredPressures.find(ndG0.key);
-                if (itp != restoredPressures.end()) itp->second += offset;
+                restoredPressures[vertices[i]] += offset;
             }
             std::ostringstream osa;
             osa.setf(std::ios::fixed);
@@ -184,7 +183,7 @@ PressureFallbackSolver::FallbackOuterAction PressureFallbackSolver::evaluateFall
                                " | restored_cost=" + oscost.str());
         }
         if (massOk && ifaceOk) {
-            state.finalPressureMap = restoredPressures;
+            state.finalPressureMap = flowEval_.toPressureMap(restoredPressures);
             state.finalFlowRates = std::move(evalFinal.flows);
             state.finalBalances = std::move(evalFinal.allNodeBalances);
             state.finalHaveSolution = true;

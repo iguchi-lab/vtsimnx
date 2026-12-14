@@ -51,14 +51,15 @@ PressureFallbackSolver::FullNodeSolveResult PressureFallbackSolver::solveFullNet
         ventilation::makePressureSolverTolerances(constants).massBalanceMaxAbs,
         fallbackLog);
 
+    result.pressures.resize(boost::num_vertices(g));
     auto vrB = boost::vertices(g);
     for (auto v : boost::make_iterator_range(vrB)) {
         const auto& node = g[v];
         if (node.calc_p) {
             size_t idx = vToParamIdxFull[v];
-            result.pressureMap[node.key] = fullNodePressures[idx];
+            result.pressures[v] = fullNodePressures[idx];
         } else {
-            result.pressureMap[node.key] = node.current_p;
+            result.pressures[v] = node.current_p;
         }
     }
 
@@ -109,9 +110,9 @@ bool PressureFallbackSolver::runFullNodeTrials(const SimulationConstants& consta
     const double massBalanceRelative = effectiveVentilationBalanceRelativeTolerance(constants);
     auto checkPhysical = [&]() -> bool {
         if (!std::isfinite(fullSummary.final_cost)) return false;
-        PressureMap pressureMap = flowEval_.extractPressures(setup.pressures, setup.nodeNames);
         auto eval = flowEval_.evaluatePressureSolution(
-            pressureMap, massBalanceMaxAbs, /*keepBranchFlows=*/false, massBalanceRelative);
+            flowEval_.extractVertexPressures(setup.pressures, setup.vertexToParamIndexVec),
+            massBalanceMaxAbs, /*keepBranchFlows=*/false, massBalanceRelative);
         if (eval.flowOk && eval.accepted) {
             physicalAccepted = true;
             std::ostringstream os;

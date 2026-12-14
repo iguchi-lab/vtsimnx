@@ -20,6 +20,9 @@ namespace ventilation {
 // 現ステップ目標へ線形補間して解き直す。分割数は 8 → 32 → 128。
 inline constexpr int kWindContinuationDivisions[] = {8, 32, 128};
 
+// 風圧ノードの（頂点番号, 圧力 [Pa]）。ノード名の昇順・重複なしで並べる。
+using WindPressures = std::vector<std::pair<Vertex, double>>;
+
 // シミュレーションインスタンス単位の受理風圧履歴。thread_local には置かない。
 class WindPressureHistory {
 public:
@@ -34,14 +37,14 @@ public:
     void commitAcceptedTarget();
 
     bool eligible() const { return eligible_; }
-    const std::map<std::string, double>& start() const { return start_; }
-    const std::map<std::string, double>& target() const { return target_; }
-    const std::map<std::string, double>& accepted() const { return accepted_; }
+    const WindPressures& start() const { return start_; }
+    const WindPressures& target() const { return target_; }
+    const WindPressures& accepted() const { return accepted_; }
 
 private:
-    std::map<std::string, double> accepted_;
-    std::map<std::string, double> start_;
-    std::map<std::string, double> target_;
+    WindPressures accepted_;
+    WindPressures start_;
+    WindPressures target_;
     bool eligible_ = false;
 };
 
