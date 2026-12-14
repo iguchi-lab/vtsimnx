@@ -184,6 +184,8 @@
     - RAC: 参照データ（抜粋/全件）との統計誤差監視
     - DUCT_CENTRAL: 暖房/冷房代表点で  
       送風機・圧縮機・合計を個別回帰、`V_outer` 分離、デフロスト境界、`V_vent=0`同値
+    - RAC / DUCT_CENTRAL: JIS 定格点の COP がカタログ COP と異なる理由を恒等関係で固定（issue #127）。
+      RAC は `Q=補正比×Q.rtd` で `P.rtd`、DUCT_CENTRAL は `V_dsgn=V_rtd` の仕様でカタログ COP を返すこと
   - 合格基準: 各回帰値・統計閾値・境界条件を満たす
 
 - `vtsimnx_solver_cpp_test_aircon_controller`

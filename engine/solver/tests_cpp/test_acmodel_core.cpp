@@ -1430,6 +1430,141 @@ int main() {
         }
     }
 
+    // -----------------------------
+    // RAC / DUCT_CENTRAL: JIS 定格点の COP がカタログ COP（Q.rtd/P.rtd）と一致しない理由（issue #127）
+    // 差は pyhees（BECC 4-3 / 4-2 付録A）の式の定義による。次の恒等関係で内訳を固定する。
+    // - RAC: 処理負荷を補正比（冷房 C_af_C·C_hm_C=0.9775、暖房 C_af_H·C_df_H=0.8）で割ってから
+    //   部分負荷特性を評価するため、Q=補正比×Q.rtd のときに P.rtd を返す。
+    // - DUCT_CENTRAL: 圧縮機は定格理論効率の条件（暖房は同一、冷房は顕熱比≈0.81）で P.rtd−P_fan.rtd、
+    //   送風機は P_fan.rtd×V/V_dsgn。V=V_rtd≠V_dsgn では送風機分だけカタログからずれる。
+    // -----------------------------
+    {
+        setLogger(nullptr);
+
+        const auto jisInput = [](bool cooling, double qS, double qL, double vInner, double xIn) {
+            InputData in{};
+            in.T_in = cooling ? archenv::jis::T_C_IN : archenv::jis::T_H_IN;
+            in.T_ex = cooling ? archenv::jis::T_C_EX : archenv::jis::T_H_EX;
+            in.X_in = xIn;
+            in.X_ex = cooling ? archenv::jis::X_C_EX : archenv::jis::X_H_EX;
+            in.Q_S = qS;
+            in.Q_L = qL;
+            in.Q = qS + qL;
+            in.V_inner = vInner;
+            return in;
+        };
+
+        // RAC（standard）
+        {
+            const nlohmann::json racStandard = {
+                {"Q", {{"cooling", {{"rtd", 5.60000}, {"max", 5.94462}}},
+                       {"heating", {{"rtd", 6.68530}, {"max", 10.04705}}}}},
+                {"P", {{"cooling", {{"rtd", 5.60000 / 3.2432}}},
+                       {"heating", {{"rtd", 6.68530 / 4.1573}}}}},
+                {"dualcompressor", false}
+            };
+            const double qC = 5600.0, pC = 5.60000 / 3.2432;
+            const double qH = 6685.30, pH = 6.68530 / 4.1573;
+            const double ratioC = 0.85 * 1.15;
+            const double ratioH = 0.8;
+
+            std::unique_ptr<AirconSpec> model = AirconModelFactory::createModel("RAC", racStandard);
+
+            const COPResult cIdentity = model->estimateCOP(
+                "cooling", jisInput(true, ratioC * qC, 0.0, 0.0, archenv::jis::X_C_IN));
+            expectNear(cIdentity.power, pC, 1.0e-9, "RAC rated #127: cooling Q=0.9775*Q.rtd returns P.rtd");
+
+            const COPResult cRated = model->estimateCOP(
+                "cooling", jisInput(true, qC, 0.0, 0.0, archenv::jis::X_C_IN));
+            expectNear(cRated.COP, 3.0658, 1.0e-3, "RAC rated #127: cooling COP at Q.rtd");
+
+            const COPResult cSplit = model->estimateCOP(
+                "cooling", jisInput(true, 0.7 * qC, 0.3 * qC, 0.0, archenv::jis::X_C_IN));
+            expectNear(cSplit.power, cRated.power, 1.0e-12,
+                       "RAC rated #127: cooling power depends on Q_S+Q_L only");
+
+            const COPResult hIdentity = model->estimateCOP(
+                "heating", jisInput(false, ratioH * qH, 0.0, 0.0, archenv::jis::X_H_IN));
+            expectNear(hIdentity.power, pH, 1.0e-9, "RAC rated #127: heating Q=0.8*Q.rtd returns P.rtd");
+
+            const COPResult hRated = model->estimateCOP(
+                "heating", jisInput(false, qH, 0.0, 0.0, archenv::jis::X_H_IN));
+            expectNear(hRated.COP, 2.8367, 1.0e-3, "RAC rated #127: heating COP at Q.rtd");
+        }
+
+        // DUCT_CENTRAL（pyhees 整合ケースと同じ仕様。V_dsgn は V_rtd の 79%）
+        {
+            const nlohmann::json ductcentral = {
+                {"Q", {{"cooling", {{"min", 2.682626}, {"mid", 3.832323}, {"rtd", 7.664646}}},
+                       {"heating", {{"min", 2.706897}, {"mid", 3.866996}, {"rtd", 7.733992}}}}},
+                {"P", {{"cooling", {{"rtd", 2.417870}}},
+                       {"heating", {{"rtd", 2.056912}}}}},
+                {"P_fan", {{"cooling", {{"mid", 0.188513}, {"rtd", 0.240326}}},
+                           {"heating", {{"mid", 0.188981}, {"rtd", 0.241263}}}}},
+                {"V_inner", {{"cooling", {{"mid", 1258.598 / 3600.0}, {"dsgn", 1301.284 / 3600.0}, {"rtd", 1647.195 / 3600.0}}},
+                             {"heating", {{"mid", 1262.113 / 3600.0}, {"dsgn", 1306.839 / 3600.0}, {"rtd", 1654.227 / 3600.0}}}}}
+            };
+            nlohmann::json dsgnEqRtd = ductcentral;
+            for (const char* mode : {"cooling", "heating"}) {
+                dsgnEqRtd["V_inner"][mode]["dsgn"] = ductcentral["V_inner"][mode]["rtd"];
+            }
+
+            const double qC = 7664.646, pC = 2.417870, pFanC = 0.240326;
+            const double vRtdC = 1647.195 / 3600.0, vDsgnC = 1301.284 / 3600.0;
+            const double qH = 7733.992, pH = 2.056912, pFanH = 0.241263;
+            const double vRtdH = 1654.227 / 3600.0, vDsgnH = 1306.839 / 3600.0;
+            const double xInRtdC = 0.010376;  // pyhees 表5 の定格冷房時吸込絶対湿度
+
+            std::unique_ptr<AirconSpec> model = AirconModelFactory::createModel("DUCT_CENTRAL", ductcentral);
+            std::unique_ptr<AirconSpec> modelEq = AirconModelFactory::createModel("DUCT_CENTRAL", dsgnEqRtd);
+
+            // 暖房: JIS 定格点では評価点と定格点の理論効率が一致し、圧縮機は P.rtd−P_fan.rtd。
+            const COPResult hRated = model->estimateCOP(
+                "heating", jisInput(false, qH, 0.0, vRtdH, archenv::jis::X_H_IN));
+            double fanKw = 0.0, compKw = 0.0;
+            expectTrue(tryParsePowerFromLogs(hRated.logMessages, "暖房送風機電力", &fanKw) &&
+                       tryParsePowerFromLogs(hRated.logMessages, "暖房圧縮機電力", &compKw),
+                       "DUCT_CENTRAL rated #127: heating breakdown logs exist");
+            expectNear(compKw, pH - pFanH, 2.0e-6, "DUCT_CENTRAL rated #127: heating comp = P.rtd - P_fan.rtd");
+            expectNear(fanKw, pFanH * vRtdH / vDsgnH, 2.0e-6,
+                       "DUCT_CENTRAL rated #127: heating fan = P_fan.rtd * V_rtd/V_dsgn");
+            expectNear(hRated.COP, 3.6463, 1.0e-3, "DUCT_CENTRAL rated #127: heating COP at Q.rtd, V_rtd");
+
+            const COPResult hEq = modelEq->estimateCOP(
+                "heating", jisInput(false, qH, 0.0, vRtdH, archenv::jis::X_H_IN));
+            expectNear(hEq.COP, (qH * 1.0e-3) / pH, 1.0e-6,
+                       "DUCT_CENTRAL rated #127: heating COP = catalog when V_dsgn = V_rtd");
+
+            // 冷房: 顕熱のみ（Q_S=Q）では評価点のコイル表面温度が定格点より低く、圧縮機が過大になる。
+            const COPResult cSensible = model->estimateCOP(
+                "cooling", jisInput(true, qC, 0.0, vRtdC, archenv::jis::X_C_IN));
+            expectNear(cSensible.COP, 2.4761, 1.0e-3, "DUCT_CENTRAL rated #127: cooling COP at Q_S=Q.rtd, V_rtd");
+            expectTrue(tryParsePowerFromLogs(cSensible.logMessages, "圧縮機電力", &compKw) &&
+                       compKw > (pC - pFanC) * 1.2,
+                       "DUCT_CENTRAL rated #127: sensible-only cooling overstates compressor power");
+            expectTrue(tryParsePowerFromLogs(cSensible.logMessages, "送風機電力", &fanKw),
+                       "DUCT_CENTRAL rated #127: cooling fan log exists");
+            expectNear(fanKw, pFanC * vRtdC / vDsgnC, 2.0e-6,
+                       "DUCT_CENTRAL rated #127: cooling fan = P_fan.rtd * V_rtd/V_dsgn");
+
+            // V_dsgn=V_rtd の仕様で総電力が P.rtd になる顕熱分を二分法で求めると、顕熱比は約 0.81。
+            double lo = 0.5 * qC, hi = qC;
+            for (int k = 0; k < 60; ++k) {
+                const double mid = 0.5 * (lo + hi);
+                const COPResult o = modelEq->estimateCOP("cooling", jisInput(true, mid, qC - mid, vRtdC, xInRtdC));
+                (o.power > pC ? hi : lo) = mid;
+            }
+            const double shfRtd = 0.5 * (lo + hi) / qC;
+            expectTrue(shfRtd > 0.80 && shfRtd < 0.82,
+                       "DUCT_CENTRAL rated #127: implied rated SHF in (0.80, 0.82) (actual=" +
+                       std::to_string(shfRtd) + ")");
+            const COPResult cEq = modelEq->estimateCOP(
+                "cooling", jisInput(true, shfRtd * qC, (1.0 - shfRtd) * qC, vRtdC, xInRtdC));
+            expectNear(cEq.COP, (qC * 1.0e-3) / pC, 1.0e-6,
+                       "DUCT_CENTRAL rated #127: cooling COP = catalog at rated SHF when V_dsgn = V_rtd");
+        }
+    }
+
     if (g_failures == 0) {
         std::cout << "[OK] all tests passed\n";
         return 0;
