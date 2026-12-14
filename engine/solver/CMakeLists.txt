@@ -39,6 +39,7 @@ set(VENTILATION_PRESSURE_SOURCES
     core/ventilation/pressure_solver_mixed_opening.cpp
     core/ventilation/pressure_solver_warmstart.cpp
     core/ventilation/pressure_solver_ceres.cpp
+    core/ventilation/pressure_newton.cpp
     core/ventilation/pressure_solver_fallback.cpp
     core/ventilation/pressure_solver_fallback_partition.cpp
     core/ventilation/pressure_solver_fallback_aggregate.cpp

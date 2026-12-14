@@ -463,8 +463,10 @@ void testNumericalStopDoesNotDecideFinalAcceptance() {
     }
     net.buildFromData({ext, room, makeVentNode("LOW", false, 0.0)}, {inlet, outlet}, c, logs);
     const auto accepted = net.solvePressureDetailed(c, logs);
-    expectTrue(logs.str().find("ceres_term=OTHER") != std::string::npos,
-               "zero numerical iterations need not report convergence");
+    // 反復 0 回でも物理収支で受理される。数値側の終了状態（自前 Newton は初期点が
+    // 残差目標内なら CONVERGENCE、Ceres は NO_CONVERGENCE）は合否に使わない。
+    expectTrue(logs.str().find("| iter=0") != std::string::npos,
+               "zero numerical iterations reach the physical check");
     expectTrue(accepted.accepted && accepted.method == "primary" && net.getLastPressureConverged(),
                "physically balanced final candidate is independently accepted");
     expectTrue(std::abs(accepted.balances.at("ROOM")) <= c.ventilationTolerance,

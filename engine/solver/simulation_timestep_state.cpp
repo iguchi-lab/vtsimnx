@@ -32,6 +32,9 @@ void accumulateTimestepMetrics(TimestepSolveMetrics& runMetrics, const TimestepS
     runMetrics.pressureSolveCalls += stepMetrics.pressureSolveCalls;
     runMetrics.pressureCeresIterations += stepMetrics.pressureCeresIterations;
     runMetrics.pressureFallbackCount += stepMetrics.pressureFallbackCount;
+    runMetrics.pressureNewtonAccepted += stepMetrics.pressureNewtonAccepted;
+    runMetrics.pressureNewtonToCeres += stepMetrics.pressureNewtonToCeres;
+    runMetrics.pressureNewtonIterations += stepMetrics.pressureNewtonIterations;
     runMetrics.pressureWindContinuationAttempts += stepMetrics.pressureWindContinuationAttempts;
     runMetrics.pressureWindContinuationAccepted += stepMetrics.pressureWindContinuationAccepted;
     runMetrics.offOutletRetryAccepted += stepMetrics.offOutletRetryAccepted;

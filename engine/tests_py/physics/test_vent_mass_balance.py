@@ -125,14 +125,11 @@ def test_near_zero_dp_operating_settings(solver_workdir, balance, tolerance):
     assert out["status"] == "ok", out.get("error")
 
 
-def test_near_zero_dp_mass_tol1e_12_is_known_limit(solver_workdir):
-    """既知の制約。合格するようになったら第七章 §2.2 と第4段の記録を更新する。"""
+def test_near_zero_dp_mass_tol1e_12_solves_with_newton(solver_workdir):
+    """以前の既知の制約（mass・ε_v=1e-12 の 7394時で不合格）。自前 Newton（#235）で解ける。"""
     out = solve_near_zero_dp("mass", "near_zero_dp_mass_1e-12")
-    assert out["status"] == "error"
-    assert out["error_code"] == "pressure_not_converged"
-    rejection = [e for e in out["pressure_diagnostics"]["events"] if e["kind"] == "final_rejection"][-1]
-    assert rejection["timestep"] == 2
-    assert 1e-12 < abs(rejection["worst_residual"]["signed_m3_s"]) < 1e-11
+    assert out["status"] == "ok", out.get("error")
+    assert out["metrics"]["pressure_newton_accepted"] >= 1
 
 
 def test_sample_year_input_solves_with_default_mass(solver_workdir):

@@ -34,5 +34,6 @@ def test_weak_gap_gradient_does_not_accept_stagnant_pressure(solver_workdir, a, 
         q = dict(zip(keys, row))
         assert abs(q["out->room"] - q["room->out"]) <= tolerance
     log = read_solver_log(art, output)
-    assert "勾配停止を精密化" in log
+    # 自前 Newton（#235）は勾配の大きさに依らず残差で止まる。Ceres に回った場合は勾配停止を精密化する。
+    assert "Newton: 収束" in log or "勾配停止を精密化" in log
     assert "フォールバック開始" not in log

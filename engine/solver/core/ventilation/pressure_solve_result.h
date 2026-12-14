@@ -20,6 +20,10 @@ struct PressureSolveResult {
     // 計測用（Ceres の成功ステップ合計、フォールバック経路を使ったか）
     int ceresIterations = 0;
     bool usedFallback = false;
+    // 自前 Newton を試したか・それで受理したか・その反復回数
+    bool newtonAttempted = false;
+    bool newtonAccepted = false;
+    int newtonIterations = 0;
 
     using TupleType = std::tuple<PressureMap, FlowRateMap, FlowBalanceMap>;
 

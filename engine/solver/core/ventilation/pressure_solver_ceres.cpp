@@ -1,4 +1,5 @@
 #include "core/ventilation/pressure_ceres_trials.h"
+#include "core/ventilation/pressure_newton.h"
 #include "core/ventilation/pressure_solver_trial_spec.h"
 #include "network/ventilation_network.h"
 #include "utils/utils.h"
@@ -283,6 +284,39 @@ void PressureCeresTrials::searchPrimaryPressure(const SimulationConstants& const
         }
         return false;
     };
+
+    // まず自前の Gauss–Newton（疎 QR・直線探索）で解く。物理収支に合格すればそれを採り、
+    // 合格しなければ（未収束・特異・直線探索失敗を含む）従来の Ceres 試行に進む。
+    // 連成の精密化要求のときは従来どおり Ceres の正規化再試行から始める。
+    setup.newtonAttempted = false;
+    setup.newtonAccepted = false;
+    setup.newtonIterations = 0;
+    if (!refineForCoupling) {
+        ventilation::PressureNewtonOptions newtonOptions;
+        newtonOptions.residualTol = 0.1 * massBalanceMaxAbs;
+        // 反復上限は Ceres 試行と同じ maxInnerIterations を超えない
+        newtonOptions.maxIterations = static_cast<int>(std::min<std::size_t>(30, constants.maxInnerIterations));
+        const auto newton = ventilation::solvePressureNewton(problem, newtonOptions);
+        if (newton.usable) {
+            setup.newtonAttempted = true;
+            setup.newtonIterations = newton.iterations;
+            summary = ceres::Solver::Summary{};
+            summary.initial_cost = newton.initialCost;
+            summary.final_cost = newton.finalCost;
+            summary.termination_type = newton.finished ? ceres::CONVERGENCE : ceres::NO_CONVERGENCE;
+            summary.num_successful_steps = newton.iterations;
+            std::ostringstream oss;
+            oss << std::scientific << std::setprecision(6)
+                << "Newton: " << (newton.finished ? "収束" : "未収束") << " | iter=" << newton.iterations
+                << " | cost=" << newton.finalCost;
+            if (!newton.finished) oss << " | 理由=" << newton.reason << " → Ceres";
+            writeDomainLog(logFile_, "圧力", oss.str());
+            if (newton.finished && checkSearchStop()) {
+                setup.newtonAccepted = true;
+                return;
+            }
+        }
+    }
 
     const auto& trials = ventilation::primaryTrustRegionTrials();
     if (refineForCoupling) {

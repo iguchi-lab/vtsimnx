@@ -56,6 +56,9 @@ struct TimestepSolveMetrics {
     std::size_t pressureSolveCalls = 0;
     std::size_t pressureCeresIterations = 0;
     std::size_t pressureFallbackCount = 0;
+    std::size_t pressureNewtonAccepted = 0;    // 自前 Newton で受理した圧力計算の回数
+    std::size_t pressureNewtonToCeres = 0;     // Newton を試して Ceres に回った回数
+    std::size_t pressureNewtonIterations = 0;
     std::size_t pressureWindContinuationAttempts = 0;
     std::size_t pressureWindContinuationAccepted = 0;
     PressureDiagnostics pressureDiagnostics;
@@ -108,6 +111,9 @@ struct TimestepSolveMetrics {
             {"pressure_solve_calls", pressureSolveCalls},
             {"pressure_ceres_iterations", pressureCeresIterations},
             {"pressure_fallback_count", pressureFallbackCount},
+            {"pressure_newton_accepted", pressureNewtonAccepted},
+            {"pressure_newton_to_ceres", pressureNewtonToCeres},
+            {"pressure_newton_iterations", pressureNewtonIterations},
             {"pressure_wind_continuation_attempts", pressureWindContinuationAttempts},
             {"pressure_wind_continuation_accepted", pressureWindContinuationAccepted},
             {"thermal_rhs_only_builds", thermalRhsOnlyBuilds},
