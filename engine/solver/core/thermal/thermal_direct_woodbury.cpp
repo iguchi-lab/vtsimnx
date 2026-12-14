@@ -145,11 +145,9 @@ bool solveSparseLuWoodbury(DirectTSolverContext& ctx,
     if (!collectChangedRows(sparseLu, system, changedRows, deltasByRow)) return false;
     const int k = static_cast<int>(changedRows.size());
     if (k == 0) {
-        bool useKluBackend = resolveThermalLuBackendPreference(ctx, logFile);
-        ThermalSparseLuBackend lu(ctx, logFile, useKluBackend);
-        if (!lu.solve(b, sol, scope, std::string(), "[ERROR] " + scope + ": LU solve に失敗")) return false;
-        methodLabel = lu.usingKlu() ? "KLU(cached)" : "LU(cached)";
-        return true;
+        // 係数シグネチャは変わったが行列値が同じ扱いになった場合、A0 因子のまま返すと
+        // 現行 A との残差検査を飛ばして誤採用しうる。呼び出し側のフル再因子化へ委ねる。
+        return false;
     }
     if (k > kMaxWoodburyRank) {
         ++stats.woodburyFallback;

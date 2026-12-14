@@ -402,25 +402,16 @@ bool solveWithCachedFactorization(DirectTSolverContext& ctx,
             }
         }
     }
-    if (!ok && sparseLu.analyzed && sparseLu.factorized && sparseLu.woodburyActive) {
-        ok = solveSparseLuWoodbury(ctx,
-                                   ctx.system,
-                                   b,
-                                   sol,
-                                   tolerance,
-                                   logFile,
-                                   kDirectTCachedScope,
-                                   methodLabel);
-        if (!ok) {
-            // Woodbury 基準 LU は現行 A と一致しない。通常の cached LU solve は使えない。
-            sparseLu.factorized = false;
-            sparseLu.woodburyActive = false;
-            sparseLu.valuesAtFactorize.clear();
-            chol.factorized = false;
+    // woodburyActive の cached 経路も本番では使わない（上記 disable と揃え、古い A0 因子での
+    // 誤 solve を防ぐ）。残っていれば破棄して通常の再因子化へ。
+    if (!ok && sparseLu.woodburyActive) {
+        sparseLu.factorized = false;
+        sparseLu.woodburyActive = false;
+        sparseLu.valuesAtFactorize.clear();
+        chol.factorized = false;
 #if defined(VTSIMNX_USE_KLU) && (VTSIMNX_USE_KLU)
-            ctx.klu.factorized = false;
+        ctx.klu.factorized = false;
 #endif
-        }
     }
     if (!ok && sparseLu.analyzed && sparseLu.factorized) {
         ok = luBackend.solve(b,

@@ -1,6 +1,9 @@
 #include "core/thermal/thermal_solver_linear_direct.h"
 #include "core/thermal/thermal_direct_internal.h"
 
+#include <cstdlib>
+#include <string>
+
 namespace ThermalSolverLinearDirect {
 
 namespace {
@@ -169,7 +172,16 @@ void solveTemperaturesLinearDirect(ThermalNetwork& network,
     if (ctx.sparseLu.n != static_cast<int>(n)) { canReuseFactorization = false; ++ctx.stats.reuseMissSizeMismatch; }
     if (ctx.sparseLu.coeffSig != coeffSig) { canReuseFactorization = false; ++ctx.stats.reuseMissCoeffSigMismatch; }
 
+    // Woodbury 低ランク更新は単純な ON/OFF 単体テストでは一致するが、実機ネットワーク
+    // （湿度制御・能力連成）では残差が b スケールまで膨らみ、ERROR ログと設定温度拘束違反を
+    // 起こす。実装は残し、既定は無効（フル再因子化）。明示オプトイン時のみ有効。
+    static const bool enableWoodburyAirconUpdate = [] {
+        const char* env = std::getenv("VTSIMNX_THERMAL_WOODBURY");
+        return env != nullptr && (std::string(env) == "1" || std::string(env) == "true" ||
+                                  std::string(env) == "TRUE" || std::string(env) == "on");
+    }();
     bool canWoodburyLowRankUpdate =
+        enableWoodburyAirconUpdate &&
         !canReuseFactorization &&
         ctx.sparseLu.analyzed &&
         ctx.sparseLu.n == static_cast<int>(n) &&

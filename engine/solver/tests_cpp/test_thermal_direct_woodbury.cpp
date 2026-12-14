@@ -1,5 +1,6 @@
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <iostream>
 #include <sstream>
 #include <string>
@@ -107,6 +108,8 @@ double solveTemperatureAtN(ThermalNetwork& net, const SimulationConstants& const
 } // namespace
 
 int main() {
+    // 本番既定は無効。単体で経路を検証するときだけオプトインする。
+    setenv("VTSIMNX_THERMAL_WOODBURY", "1", 1);
     const SimulationConstants constants = makeConstants();
     const double kTol = 1e-9;
 
