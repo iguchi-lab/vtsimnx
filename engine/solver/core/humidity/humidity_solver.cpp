@@ -11,6 +11,8 @@
 #include "types/common_types.h"
 
 #include <boost/range/iterator_range.hpp>
+#include <optional>
+#include <stdexcept>
 #include <unordered_map>
 #include <cmath>
 #include <vector>
@@ -30,18 +32,42 @@ void clearIdealRoomLoadLatent(Graph& graph) {
     }
 }
 
-std::unordered_map<Vertex, double> idealRoomLoadHumidityFixes(const Graph& graph) {
-    std::unordered_map<std::string, Vertex> byKey;
-    for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
-        byKey.emplace(graph[v].key, v);
+// key から頂点を引く。湿度の解法は1ステップに何度も呼ばれるので、全頂点の
+// 対応表は毎回作らずにキャッシュする。別のグラフや作り直したグラフに当たっても
+// 古い表を使わないよう、引いた頂点の key を照合し、合わなければ作り直す。
+std::optional<Vertex> findVertexByKey(const Graph& graph, const std::string& key) {
+    thread_local const Graph* cachedGraph = nullptr;
+    thread_local std::unordered_map<std::string, Vertex> byKey;
+    const size_t n = static_cast<size_t>(boost::num_vertices(graph));
+    auto lookup = [&]() -> std::optional<Vertex> {
+        const auto it = byKey.find(key);
+        if (it == byKey.end()) return std::nullopt;
+        const Vertex v = it->second;
+        if (static_cast<size_t>(v) >= n || graph[v].key != key) return std::nullopt;
+        return v;
+    };
+    if (cachedGraph == &graph) {
+        if (auto v = lookup()) return v;
     }
+    byKey.clear();
+    for (auto v : boost::make_iterator_range(boost::vertices(graph))) byKey.emplace(graph[v].key, v);
+    cachedGraph = &graph;
+    return lookup();
+}
+
+Vertex vertexByKeyOrThrow(const Graph& graph, const std::string& key) {
+    if (auto v = findVertexByKey(graph, key)) return *v;
+    throw std::out_of_range("humidity: node not found: " + key);
+}
+
+std::unordered_map<Vertex, double> idealRoomLoadHumidityFixes(const Graph& graph) {
     std::unordered_map<Vertex, double> fixes;
     for (auto ac : boost::make_iterator_range(boost::vertices(graph))) {
         const auto& node = graph[ac];
         if (!aircon::humidity_control::idealRoomLoadHumidityActive(node)) continue;
-        auto it = byKey.find(node.set_node);
-        if (it == byKey.end()) continue;
-        const Vertex room = it->second;
+        const auto found = findVertexByKey(graph, node.set_node);
+        if (!found) continue;
+        const Vertex room = *found;
         const double targetX = archenv::absolute_humidity(
             node.current_pre_temp, node.current_pre_rh);
         if (!(targetX >= 0.0) || !std::isfinite(targetX)) continue;
@@ -57,16 +83,12 @@ void assignIdealRoomLoadLatent(Graph& graph, const HumidityNetworkTerms& terms,
                                const std::vector<double>& xN, double dt,
                                MoistureBalanceTerms& bal) {
     clearIdealRoomLoadLatent(graph);
-    std::unordered_map<std::string, Vertex> byKey;
-    for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
-        byKey.emplace(graph[v].key, v);
-    }
     for (auto ac : boost::make_iterator_range(boost::vertices(graph))) {
         auto& node = graph[ac];
         if (!aircon::humidity_control::idealRoomLoadHumidityActive(node)) continue;
-        auto it = byKey.find(node.set_node);
-        if (it == byKey.end()) continue;
-        const size_t i = static_cast<size_t>(it->second);
+        const auto found = findVertexByKey(graph, node.set_node);
+        if (!found) continue;
+        const size_t i = static_cast<size_t>(*found);
         if (i >= bal.residual.size()) continue;
         // residual = S_ac [kg/s] into air; removal is positive when S_ac < 0.
         const double removal = std::max(0.0, -bal.residual[i]);
@@ -95,21 +117,19 @@ void updateHumidistatRequests(Graph& graph, const HumidityNetworkTerms& terms,
     for (auto v : boost::make_iterator_range(boost::vertices(graph)))
         active = active || (graph[v].type == "aircon" && aircon::humidity_control::enabled(graph[v]));
     if (!active) return;
-    std::unordered_map<std::string, Vertex> byKey;
-    for (auto v : boost::make_iterator_range(boost::vertices(graph))) byKey.emplace(graph[v].key, v);
     std::vector<Vertex> units, rooms, inlets;
     std::vector<double> targets;
     for (auto ac : boost::make_iterator_range(boost::vertices(graph))) {
         auto& node = graph[ac];
         if (node.type != "aircon" || !aircon::humidity_control::enabled(node)) continue;
-        const auto room = byKey.at(node.set_node);
+        const auto room = vertexByKeyOrThrow(graph, node.set_node);
         const double targetT = aircon::humidity_control::simultaneous(node)
             ? node.current_requested_pre_temp : graph[room].current_t;
         const double targetX = archenv::absolute_humidity(targetT, node.current_pre_rh);
         node.aircon_step.humidity_demand = graph[room].current_x > targetX + 1e-8;
         node.aircon_step.humidity_supply_request = targetX;
         if (!(terms.outSum[ac] > 1e-9)) continue; // restart fan before probing
-        units.push_back(ac); rooms.push_back(room); inlets.push_back(byKey.at(node.in_node));
+        units.push_back(ac); rooms.push_back(room); inlets.push_back(vertexByKeyOrThrow(graph, node.in_node));
         targets.push_back(targetX);
     }
     const Eigen::Index n = static_cast<Eigen::Index>(units.size());
