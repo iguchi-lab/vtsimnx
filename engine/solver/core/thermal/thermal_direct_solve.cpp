@@ -411,6 +411,16 @@ bool solveWithCachedFactorization(DirectTSolverContext& ctx,
                                    logFile,
                                    kDirectTCachedScope,
                                    methodLabel);
+        if (!ok) {
+            // Woodbury 基準 LU は現行 A と一致しない。通常の cached LU solve は使えない。
+            sparseLu.factorized = false;
+            sparseLu.woodburyActive = false;
+            sparseLu.valuesAtFactorize.clear();
+            chol.factorized = false;
+#if defined(VTSIMNX_USE_KLU) && (VTSIMNX_USE_KLU)
+            ctx.klu.factorized = false;
+#endif
+        }
     }
     if (!ok && sparseLu.analyzed && sparseLu.factorized) {
         ok = luBackend.solve(b,
@@ -420,6 +430,14 @@ bool solveWithCachedFactorization(DirectTSolverContext& ctx,
                              std::string());
         if (ok) {
             methodLabel = luBackend.usingKlu() ? "KLU(cached)" : "LU(cached)";
+        }
+    }
+    if (!ok && sparseLu.analyzed && !sparseLu.factorized) {
+        const double bScale = (b.size() > 0) ? b.cwiseAbs().maxCoeff() : 0.0;
+        const double scaledTol = std::max(1.0, bScale) * tolerance * 10.0;
+        ok = retrySolveWithLu(ctx, b, scaledTol, useKluBackend, sol, logFile, kDirectTCachedScope);
+        if (ok) {
+            methodLabel = useKluBackend ? "KLU(cached-refactor)" : "LU(cached-refactor)";
         }
     }
     if (!ok) return false;

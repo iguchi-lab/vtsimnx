@@ -262,6 +262,15 @@ void solveTemperaturesLinearDirect(ThermalNetwork& network,
                 method);
             if (solved) {
                 for (size_t i = 0; i < n; ++i) temperatures[i] = woodburySol[static_cast<int>(i)];
+            } else {
+                // sync 済みの現行 A に対し、基準 LU は A0 のままなので再因子化させる。
+                ctx.sparseLu.factorized = false;
+                ctx.sparseLu.woodburyActive = false;
+                ctx.sparseLu.valuesAtFactorize.clear();
+                ctx.chol.factorized = false;
+#if defined(VTSIMNX_USE_KLU) && (VTSIMNX_USE_KLU)
+                ctx.klu.factorized = false;
+#endif
             }
         }
         if (!solved) {

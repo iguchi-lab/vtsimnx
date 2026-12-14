@@ -86,22 +86,20 @@ bool isAirconSetOnlyCoeffSigChange(const CoeffSignatureBreakdown& prev,
 }
 
 bool syncSparseMatrixValuesFromSystem(SparseLUCache& sparseLu, const LinearSystem& system) {
-    using thermal_linear_utils::hashDoubleBits;
+    // Woodbury 用: A だけ現行係数へ更新する。valueHash は LU 基準（A0）のまま残す。
+    // 成功時に valueHash を現行へ進め、失敗時は hash 不一致でフル再因子化へ落とす。
     const size_t n = system.colIndices.size();
     if (!sparseLu.analyzed || sparseLu.n != static_cast<int>(n)) return false;
     if (sparseLu.valuePtrIndexByRow.size() != n) return false;
 
-    std::uint64_t valueHash = 0;
     for (size_t i = 0; i < n; ++i) {
         const auto& vals = system.A[i];
         for (size_t k = 0; k < vals.size(); ++k) {
             const int p = sparseLu.valuePtrIndexByRow[i][k];
             if (p < 0) return false;
             sparseLu.A.valuePtr()[p] = vals[k];
-            valueHash = hashDoubleBits(valueHash, vals[k]);
         }
     }
-    sparseLu.valueHash = valueHash;
     return true;
 }
 
@@ -205,6 +203,14 @@ bool solveSparseLuWoodbury(DirectTSolverContext& ctx,
         ++stats.woodburyFallback;
         return false;
     }
+    using thermal_linear_utils::hashDoubleBits;
+    std::uint64_t valueHash = 0;
+    const size_t nRows = static_cast<size_t>(sparseLu.n);
+    for (size_t i = 0; i < nRows; ++i) {
+        const auto& vals = system.A[i];
+        for (double v : vals) valueHash = hashDoubleBits(valueHash, v);
+    }
+    sparseLu.valueHash = valueHash;
     sparseLu.woodburyActive = true;
     ++stats.solveWoodbury;
     return true;
