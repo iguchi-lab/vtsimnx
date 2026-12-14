@@ -1,5 +1,7 @@
 // 空調の潜熱・湿度: コイル除湿、飽和制約、潜熱フィードバック
 #include "aircon_test_support.h"
+#include "aircon/aircon_humidity_control.h"
+#include "archenv/include/archenv.h"
 
 using namespace aircon_test;
 
@@ -302,8 +304,23 @@ void testNearlyDryCoilIsExactPassthrough() {
     expectTrue(wet.condensationRateKgPerS > 0.0, "a real request still dehumidifies");
 }
 
+// 温湿度同時制御でも、目標絶対湿度は要求設定温度ではなく実室温で換算する（#156）。
+void testHumidityTargetUsesRoomTemperature() {
+    VertexProperties ac{};
+    ac.control_mode = AirconControlMode::TemperatureHumidity;
+    ac.current_requested_pre_temp = 26.0;
+    ac.current_pre_temp = 26.0;
+    ac.current_pre_rh = 60.0;
+    const double hot = aircon::humidity_control::targetHumidityRatio(ac, 30.3);
+    expectNear(hot, archenv::absolute_humidity(30.3, 60.0), 1e-15, "target at the actual room temperature");
+    expectTrue(hot > archenv::absolute_humidity(26.0, 60.0), "a hotter room tolerates more moisture at the same RH");
+    // 30.3 °C・x=0.015 は RH 約 55 % なので、能力不足の時刻でも除湿要求にならない。
+    expectTrue(0.015 < hot, "no dehumidification demand below the RH setpoint");
+}
+
 int main() {
     testNearlyDryCoilIsExactPassthrough();
+    testHumidityTargetUsesRoomTemperature();
     testMixedDischargeSaturationAcceptance();
     testSettledFanTrialAdvancesToDehumidification();
     // Reference BF varies with actual network airflow, without changing that flow.

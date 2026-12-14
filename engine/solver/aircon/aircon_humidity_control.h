@@ -2,6 +2,7 @@
 
 #include "types/graph_types.h"
 #include "aircon/aircon_saturation.h"
+#include "archenv/include/archenv.h"
 #include <cmath>
 
 namespace aircon::humidity_control {
@@ -21,6 +22,14 @@ inline bool enabled(const VertexProperties& n) {
 
 inline bool simultaneous(const VertexProperties& n) {
     return ::simultaneousHumidityControlMode(n.control_mode);
+}
+
+// 湿度制御の目標絶対湿度。設定 RH を設定室の現在の室温で換算する（#156）。
+// 温湿度同時制御も要求設定温度ではなく実室温を使う。能力不足で室温が設定より
+// 高い時刻に実際の RH が設定以下でも除湿を続けたり、過冷却で室温が下がった
+// 時刻に実際の RH が設定を超えたりしないようにするため。
+inline double targetHumidityRatio(const VertexProperties& ac, double roomTemperature) {
+    return archenv::absolute_humidity(roomTemperature, ac.current_pre_rh);
 }
 
 // ON cooling with a finite RH setpoint: hold set-node x at the ideal target.

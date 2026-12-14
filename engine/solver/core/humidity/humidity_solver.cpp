@@ -123,9 +123,7 @@ void updateHumidistatRequests(Graph& graph, const HumidityNetworkTerms& terms,
         auto& node = graph[ac];
         if (node.type != "aircon" || !aircon::humidity_control::enabled(node)) continue;
         const auto room = vertexByKeyOrThrow(graph, node.set_node);
-        const double targetT = aircon::humidity_control::simultaneous(node)
-            ? node.current_requested_pre_temp : graph[room].current_t;
-        const double targetX = archenv::absolute_humidity(targetT, node.current_pre_rh);
+        const double targetX = aircon::humidity_control::targetHumidityRatio(node, graph[room].current_t);
         node.aircon_step.humidity_demand = graph[room].current_x > targetX + 1e-8;
         node.aircon_step.humidity_supply_request = targetX;
         if (!(terms.outSum[ac] > 1e-9)) continue; // restart fan before probing
