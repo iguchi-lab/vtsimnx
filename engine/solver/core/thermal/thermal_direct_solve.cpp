@@ -48,6 +48,7 @@ bool retrySolveWithLu(DirectTSolverContext& ctx,
             return false;
         }
         sparseLu.factorized = true;
+        captureSparseLuValuesAtFactorize(sparseLu);
     }
     if (!lu.solve(b,
                   sol2,
@@ -218,6 +219,8 @@ bool solveSparseDirect(DirectTSolverContext& ctx,
         if (sparseLu.valueHash != valueHash) {
             sparseLu.factorized = false;
             sparseLu.valueHash = valueHash;
+            sparseLu.woodburyActive = false;
+            sparseLu.valuesAtFactorize.clear();
             chol.factorized = false;
 #if defined(VTSIMNX_USE_KLU) && (VTSIMNX_USE_KLU)
             klu.factorized = false;
@@ -304,6 +307,7 @@ bool solveSparseDirect(DirectTSolverContext& ctx,
                 return false;
             }
             sparseLu.factorized = true;
+            captureSparseLuValuesAtFactorize(sparseLu);
         }
         if (!luBackend.solve(b,
                              sol,
@@ -385,7 +389,7 @@ bool solveWithCachedFactorization(DirectTSolverContext& ctx,
     Eigen::VectorXd sol;
     bool ok = false;
 
-    if (chol.analyzed && chol.factorized && chol.patternSymmetric) {
+    if (!sparseLu.woodburyActive && chol.analyzed && chol.factorized && chol.patternSymmetric) {
         sol = chol.llt.solve(b);
         if (chol.llt.info() == Eigen::Success) {
             ok = true;
@@ -398,6 +402,17 @@ bool solveWithCachedFactorization(DirectTSolverContext& ctx,
             }
         }
     }
+    // woodburyActive の cached 経路も本番では使わない（上記 disable と揃え、古い A0 因子での
+    // 誤 solve を防ぐ）。残っていれば破棄して通常の再因子化へ。
+    if (!ok && sparseLu.woodburyActive) {
+        sparseLu.factorized = false;
+        sparseLu.woodburyActive = false;
+        sparseLu.valuesAtFactorize.clear();
+        chol.factorized = false;
+#if defined(VTSIMNX_USE_KLU) && (VTSIMNX_USE_KLU)
+        ctx.klu.factorized = false;
+#endif
+    }
     if (!ok && sparseLu.analyzed && sparseLu.factorized) {
         ok = luBackend.solve(b,
                              sol,
@@ -406,6 +421,14 @@ bool solveWithCachedFactorization(DirectTSolverContext& ctx,
                              std::string());
         if (ok) {
             methodLabel = luBackend.usingKlu() ? "KLU(cached)" : "LU(cached)";
+        }
+    }
+    if (!ok && sparseLu.analyzed && !sparseLu.factorized) {
+        const double bScale = (b.size() > 0) ? b.cwiseAbs().maxCoeff() : 0.0;
+        const double scaledTol = std::max(1.0, bScale) * tolerance * 10.0;
+        ok = retrySolveWithLu(ctx, b, scaledTol, useKluBackend, sol, logFile, kDirectTCachedScope);
+        if (ok) {
+            methodLabel = useKluBackend ? "KLU(cached-refactor)" : "LU(cached-refactor)";
         }
     }
     if (!ok) return false;

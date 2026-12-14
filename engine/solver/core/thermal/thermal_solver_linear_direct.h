@@ -21,6 +21,8 @@ struct DirectTCacheStats {
     std::uint64_t fullBuild = 0;
     std::uint64_t solveCached = 0;
     std::uint64_t solveFull = 0;
+    std::uint64_t solveWoodbury = 0;
+    std::uint64_t luFactorize = 0;
 };
 
 // 熱計算（温度に関して線形を前提）を「絶対温度」AT=b の形で疎直接法で解く（LLT/LDLT/SparseLU）

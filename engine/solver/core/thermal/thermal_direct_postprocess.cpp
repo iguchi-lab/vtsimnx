@@ -192,6 +192,8 @@ void postprocessAndReport(ThermalNetwork& network,
            << ", patternRebuild=" << stats.patternRebuild
            << ", solveCached=" << stats.solveCached
            << ", solveFull=" << stats.solveFull
+           << ", solveWoodbury=" << stats.solveWoodbury
+           << ", woodburyFallback=" << stats.woodburyFallback
            << ", rhsSolutionReuse=" << stats.rhsSolutionReuse
            << ", postprocessReuse=" << stats.postprocessReuse
            << ", cholFactorize=" << stats.cholFactorize

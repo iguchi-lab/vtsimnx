@@ -57,6 +57,7 @@ set(CORE_SOURCES
     core/thermal/thermal_direct_rhs.cpp
     core/thermal/thermal_direct_build.cpp
     core/thermal/thermal_direct_solve.cpp
+    core/thermal/thermal_direct_woodbury.cpp
     core/thermal/thermal_sparse_lu_backend.cpp
     core/thermal/thermal_direct_postprocess.cpp
     core/humidity/humidity_coupling.cpp
@@ -186,6 +187,7 @@ if(VTSIMNX_BUILD_CPP_TESTS)
         parser_nodes_required
         thermal_linear_utils
         thermal_direct_cache
+        thermal_direct_woodbury
         thermal_direct_lu_fallback
         thermal_acceptance_defect
         thermal_advection_sign
