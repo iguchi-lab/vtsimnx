@@ -75,6 +75,13 @@ private:
     mutable std::unordered_map<std::uint64_t, std::vector<Edge>> advectionEdgesByVertexPair;
     // 換気枝 unique_id → 熱側移流エッジ（"advection_" + vent.unique_id で一意対応、順序に依存しない）
     mutable std::unordered_map<std::string, Edge> advectionEdgeByVentUniqueId;
+    // 頂点に出入りする移流エッジ（向きは問わない）。空調の吹出先探索で全エッジを走査しないために使う。
+    // 毎ステップ更新が要る頂点・枝（時系列を持つもの、空調）。それ以外は値が変わらない。
+    mutable bool timestepUpdateCacheInitialized = false;
+    mutable std::vector<Vertex> timestepUpdateVertices;
+    mutable std::vector<Edge> timestepUpdateEdges;
+    mutable bool advectionIncidentCacheInitialized = false;
+    mutable std::unordered_map<Vertex, std::vector<Edge>> advectionEdgesIncident;
 
     // buildFromData のたびに増加。DirectT のトポロジキャッシュ無効化に使う。
     std::uint64_t topologyRevision_ = 0;
@@ -102,6 +109,8 @@ public:
     const Graph& getGraph() const { return graph; }
     Graph& getGraph() { return graph; }
     const std::unordered_map<std::string, Vertex>& getKeyToVertex() const { return keyToVertex; }
+    // 頂点 v に出入りする移流エッジ（グラフ構築後に一度だけ集める）
+    const std::vector<Edge>& advectionEdgesIncidentTo(Vertex v) const;
     ConstNodeStateView nodeStateView() const {
         return ConstNodeStateView{graph, keyToVertex, topologyRevision_};
     }

@@ -243,15 +243,33 @@ LatentProcessResult estimateLatentProcess(const AirconValidationData& validData,
             const auto limit = aircon::capacity::resolveMaxHeatCapacity(nodeProps, operationMode, source);
             if (limit && totalHeatCapacity(result) > *limit) {
                 double lo = result.supplyX, hi = std::min(xIn, result.supplyXUpperBound);
+                double fLo = totalHeatCapacity(result) - *limit;
                 evaluate(hi);
-                if (totalHeatCapacity(result) <= *limit) {
+                double fHi = totalHeatCapacity(result) - *limit;
+                if (fHi <= 0.0) {
                     // Meet the temperature load first when the combined
                     // request is infeasible; keep the RH shortfall visible.
-                    for (int i = 0; i < 50; ++i) {
-                        const double mid = 0.5 * (lo + hi);
+                    // 全熱は吹出湿度について単調なので、挟み込みを保つ Illinois 法で
+                    // 能力上限の吹出湿度を求める（二分法 50 回の代わり。数回で収束する）。
+                    // 解は常に能力以内の側（hi）を採る。
+                    const double xTol = aircon::tol::kDryCoilX * 1e-2;  // 1e-12 kg/kg(DA)
+                    const double fTol = 1e-9 * std::max(1.0, std::abs(*limit));
+                    int side = 0;
+                    double fHiTrue = fHi;  // Illinois の重み付け前の f(hi)
+                    for (int i = 0; i < 60 && hi - lo > xTol && -fHiTrue > fTol; ++i) {
+                        double mid = (lo * fHi - hi * fLo) / (fHi - fLo);
+                        if (!(mid > lo && mid < hi)) mid = 0.5 * (lo + hi);
                         evaluate(mid);
-                        if (totalHeatCapacity(result) > *limit) lo = mid;
-                        else hi = mid;
+                        const double fMid = totalHeatCapacity(result) - *limit;
+                        if (fMid > 0.0) {
+                            lo = mid; fLo = fMid;
+                            if (side == -1) fHi *= 0.5;
+                            side = -1;
+                        } else {
+                            hi = mid; fHi = fMid; fHiTrue = fMid;
+                            if (side == +1) fLo *= 0.5;
+                            side = +1;
+                        }
                     }
                     evaluate(hi);
                     result.humidityCapacityLimited = true;

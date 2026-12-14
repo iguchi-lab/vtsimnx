@@ -64,6 +64,7 @@ void VentilationNetwork::addEdge(const EdgeProperties& edge) {
         throw std::runtime_error(message);
     }
     boost::add_edge(sourceIt->second, targetIt->second, edge, graph);
+    timestepUpdateCacheInitialized = false;
 }
 
 // ノード数を取得
@@ -82,6 +83,9 @@ VertexProperties& VentilationNetwork::getNode(const std::string& key) {
 }
 
 void VentilationNetwork::invalidateCaches() {
+    timestepUpdateCacheInitialized = false;
+    timestepUpdateVertices.clear();
+    timestepUpdateEdges.clear();
     pressureCacheInitialized = false;
     pressureVerticesOrdered.clear();
     pressureKeysOrdered.clear();
@@ -301,10 +305,22 @@ void VentilationNetwork::updatePropertiesForTimestep(const std::vector<VertexPro
     (void)allNodes;
     (void)ventilationBranches;
 
-    for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
-        graph[v].updateForTimestep(static_cast<int>(timestep));
+    // 時系列を持たない頂点・枝では updateForTimestep は何もしないので、対象を一度だけ集める。
+    // 固定風量の枝は、ステップ内で flow_rate が書き換わりうるので毎ステップ戻す。
+    if (!timestepUpdateCacheInitialized) {
+        timestepUpdateVertices.clear();
+        timestepUpdateEdges.clear();
+        for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
+            if (graph[v].needsTimestepUpdate()) timestepUpdateVertices.push_back(v);
+        }
+        for (auto e : boost::make_iterator_range(boost::edges(graph))) {
+            const auto& ep = graph[e];
+            if (ep.hasTimeSeries() || FlowCalculation::isFixedVolumeFlowEdge(ep)) timestepUpdateEdges.push_back(e);
+        }
+        timestepUpdateCacheInitialized = true;
     }
-    for (auto e : boost::make_iterator_range(boost::edges(graph))) {
+    for (const auto v : timestepUpdateVertices) graph[v].updateForTimestep(static_cast<int>(timestep));
+    for (const auto e : timestepUpdateEdges) {
         auto& ep = graph[e];
         ep.updateForTimestep(static_cast<int>(timestep));
         // pressure を解かない場合でも、fixed_flow および vol 指定枝は確定値なので flow_rate を追従させる

@@ -26,7 +26,9 @@ std::vector<std::string> supplyOutletKeys(
     if (found == network.getKeyToVertex().end()) return {};
     const Vertex av = found->second;
     std::vector<std::string> candidates;
-    for (auto e : boost::make_iterator_range(boost::edges(graph))) {
+    // 接続関係は計算中に変わらないので、空調ノードに出入りする移流エッジだけを見る
+    // （向きと風量は毎回の値で判定する）。
+    for (const auto e : network.advectionEdgesIncidentTo(av)) {
         const auto& edge = graph[e];
         if (!edge.current_enabled || edge.getTypeCode() != EdgeProperties::TypeCode::Advection ||
             edge.flow_rate == 0.0) continue;
