@@ -37,7 +37,7 @@
 | `log` | [simulation.log](#simulationlog) |  |  |  |  | ログ設定 |
 | `iteration` | [simulation.iteration](#simulationiteration) |  |  |  |  | 反復上限 |
 | `coupling` | [simulation.coupling](#simulationcoupling) |  |  |  |  | 連成の設定 |
-| `control` | [simulation.control](#simulationcontrol) |  |  |  |  | 空調 ON/OFF の最小継続と制御間引き（既定はすべて無効） |
+| `control` | [SimulationControl](#simulationcontrol) |  |  |  |  | 空調 ON/OFF の最小継続時間と制御間引き（既定はすべて無効） |
 | `warmup` | [simulation.warmup](#simulationwarmup) |  |  |  |  | 助走。文字列 'MM-DD' は start の短縮形 |
 | `max_inner_iteration` | integer |  |  | > 0 |  | 旧形式。iteration があれば max_inner は iteration を優先 |
 | `max_coupling_iteration` | integer |  |  | > 0 |  | 旧形式。iteration の同名値より後に読まれ上書きする |
@@ -81,10 +81,10 @@
 | `model` | string |  |  |  |  | 空調の能力・COP モデル。CRIEPI / RAC / DUCT_CENTRAL / LATENT_EVALUATE。未指定時 RAC |
 | `mode` | 時系列可 |  |  |  |  | 空調の運転モード。OFF / HEATING / COOLING / AUTO の定数または時系列 |
 | `ac_spec` | [ac_spec](#acspecmodel) |  |  |  |  | 空調の機器性能 |
-| `min_on_timesteps` | integer |  |  | ≥ 0 | timestep | 最小 ON 継続（未指定なら simulation.control） |
-| `min_off_timesteps` | integer |  |  | ≥ 0 | timestep | 最小 OFF 継続 |
-| `min_on_seconds` | number |  |  | ≥ 0 | s | 秒指定の最小 ON（`min_on_timesteps` と併用不可） |
-| `min_off_seconds` | number |  |  | ≥ 0 | s | 秒指定の最小 OFF |
+| `min_on_timesteps` | integer |  |  | ≥ 0 |  | この機器の最小 ON 継続 [timesteps]。未指定なら simulation.control を継承 |
+| `min_off_timesteps` | integer |  |  | ≥ 0 |  | この機器の最小 OFF 継続 [timesteps] |
+| `min_on_seconds` | number |  |  | ≥ 0 | s | 最小 ON 継続 [s]。min_on_timesteps と併用不可 |
+| `min_off_seconds` | number |  |  | ≥ 0 | s | 最小 OFF 継続 [s] |
 | `vol_zero` | number |  |  |  | m3/s | 停止・熱処理負荷0時の循環風量（DUCT_CENTRAL）。未指定は0。送風時はファン電力を計上 |
 
 <a id="ventilationbranchmodel"></a>
@@ -217,10 +217,6 @@
 | `model` | string |  |  |  |  | CRIEPI / RAC / DUCT_CENTRAL / LATENT_EVALUATE。未指定時 RAC |
 | `ac_spec` | [ac_spec](#acspecmodel) |  |  |  |  | 機器性能（Q, P, P_fan, V_inner, V_outer 等） |
 | `vol` | 時系列可 |  |  |  | m3/s | 固定風量の初期値。PQ 指定時はファン枝へ書かれない |
-| `min_on_timesteps` | integer |  |  | ≥ 0 | timestep | 最小 ON 継続（未指定なら simulation.control） |
-| `min_off_timesteps` | integer |  |  | ≥ 0 | timestep | 最小 OFF 継続 |
-| `min_on_seconds` | number |  |  | ≥ 0 | s | 秒指定の最小 ON（`min_on_timesteps` と併用不可） |
-| `min_off_seconds` | number |  |  | ≥ 0 | s | 秒指定の最小 OFF |
 | `vol_zero` | number |  |  |  | m3/s | 停止・熱処理負荷0時の循環風量（DUCT_CENTRAL）。未指定は0。送風時はファン電力を計上 |
 | `p_max` | number |  |  |  | Pa | ファン PQ の最大静圧。p_max・p1・q1・q_max の4点を一組で指定すると PQ 方式 |
 | `p1` | number |  |  |  |  | ファン PQ の中間点の静圧 [Pa]。4点を一組で指定 |
@@ -360,16 +356,16 @@
 
 <a id="simulationcontrol"></a>
 
-## simulation.control
+## SimulationControl
 
 | キー | 型 | 必須 | 既定 | 制約 | 単位 | 説明 |
 |---|---|---|---|---|---|---|
-| `min_on_timesteps` | integer |  | 0 | ≥ 0 | timestep | 空調の最小 ON 継続。0 で無効 |
-| `min_off_timesteps` | integer |  | 0 | ≥ 0 | timestep | 空調の最小 OFF 継続。0 で無効 |
-| `min_on_seconds` | number |  |  | ≥ 0 | s | `min_on_timesteps` の代わりに秒指定（`index.timestep` で切り上げ）。併用不可 |
-| `min_off_seconds` | number |  |  | ≥ 0 | s | 同上 |
-| `control_interval_timesteps` | integer |  | 0 | ≥ 0 | timestep | ON/OFF 再評価の間引き。2 以上で `timestepIndex % N == 0` のみ再評価 |
-| `control_interval_seconds` | number |  |  | ≥ 0 | s | 秒指定の間引き。併用不可 |
+| `min_on_timesteps` | integer |  |  | ≥ 0 |  | 空調の最小 ON 継続 [timesteps]。0 または未指定で無効 |
+| `min_off_timesteps` | integer |  |  | ≥ 0 |  | 空調の最小 OFF 継続 [timesteps]。0 または未指定で無効 |
+| `min_on_seconds` | number |  |  | ≥ 0 | s | 最小 ON 継続 [s]。timestep から step 数へ切り上げ。min_on_timesteps と併用不可 |
+| `min_off_seconds` | number |  |  | ≥ 0 | s | 最小 OFF 継続 [s]。min_off_timesteps と併用不可 |
+| `control_interval_timesteps` | integer |  |  | ≥ 0 |  | ON/OFF 制御の間引き [timesteps]。2 以上で index%%interval==0 のステップのみ再評価 |
+| `control_interval_seconds` | number |  |  | ≥ 0 | s | 制御間引き [s]。control_interval_timesteps と併用不可 |
 
 <a id="simulationwarmup"></a>
 
