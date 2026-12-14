@@ -188,7 +188,8 @@ double AirconController::calculateHeatCapacity(ThermalNetwork& thermalNetwork,
         return 0.0;
     }
 
-    double flowRate = aircon::network_utils::getAirconProcessFlowRate(flowRates, inNode, airconNode);
+    double flowRate = aircon::network_utils::getAirconProcessFlowRate(flowRates, inNode, airconNode) *
+        aircon::network_utils::getAirconProcessMassFlowRatio(thermalNetwork, inNode, airconNode);
     if (std::abs(flowRate) <= std::numeric_limits<double>::epsilon()) {
         return 0.0;
     }
@@ -224,7 +225,8 @@ double AirconController::calculateSignedProcessedHeat(ThermalNetwork& thermalNet
         return 0.0;
     }
     const double flowRate =
-        aircon::network_utils::getAirconProcessFlowRate(flowRates, inNode, airconNode);
+        aircon::network_utils::getAirconProcessFlowRate(flowRates, inNode, airconNode) *
+        aircon::network_utils::getAirconProcessMassFlowRatio(thermalNetwork, inNode, airconNode);
     const double xIn = aircon::network_utils::getAbsoluteHumidityFromNode(thermalNetwork, inNode);
     const double xOut = aircon::network_utils::getAbsoluteHumidityFromNode(thermalNetwork, airconNode);
     return thermal_moist_air::signedProcessedHeatW(
@@ -272,8 +274,10 @@ AirconController::RuntimeContext AirconController::prepareRuntimeContext(
     const FlowRateMap& flowRates) const {
     RuntimeContext context{};
     context.validData = validateAirconData(airconKey, thermalNetwork, nodeProps);
-    context.airFlowRate = aircon::network_utils::getAirconProcessFlowRate(
+    context.fanFlowRate = aircon::network_utils::getAirconProcessFlowRate(
         flowRates, nodeProps.in_node, nodeProps.key);
+    context.airFlowRate = context.fanFlowRate * aircon::network_utils::getAirconProcessMassFlowRatio(
+        thermalNetwork, nodeProps.in_node, nodeProps.key);
 
     context.operationMode = resolveOperationModeForRuntime(
         nodeProps.current_mode, context.validData.indoorTemp, context.validData.airconTemp);

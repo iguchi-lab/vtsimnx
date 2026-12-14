@@ -37,6 +37,13 @@ double getAirconProcessFlowRate(const FlowRateMap& flowRates,
                                 const std::string& inNode,
                                 const std::string& airconNode);
 
+// 空調処理枝の ṁ/(ρ0·q)。熱回路網の移流枝が運ぶ advection_density_ratio を、
+// getAirconProcessFlowRate と同じ向きの枝（還気優先）で流量重み付けして返す。
+// 体積収支・指定風量の枝・枝が無いときは 1。
+double getAirconProcessMassFlowRatio(const ThermalNetwork& thermalNetwork,
+                                     const std::string& inNode,
+                                     const std::string& airconNode);
+
 bool tryGetTempFromThermalNetwork(const ThermalNetwork& thermalNetwork,
                                   const std::string& nodeKey,
                                   double& outTemp);

@@ -68,7 +68,11 @@ private:
     struct RuntimeContext {
         AirconValidationData validData;
         double heatCapacity = 0.0;
+        // 処理風量の標準空気換算 ṁ/ρ0 [m3/s]。処理熱量・潜熱・能力・電力の推定はこれで行う。
+        // 体積収支では fanFlowRate と同じ値。
         double airFlowRate = 0.0;
+        // 処理枝の実風量 q [m3/s]。送風量の制御（目標風量との比較・提案）に使う。
+        double fanFlowRate = 0.0;
         OperationMode operationMode = OperationMode::Cooling;
     };
 
@@ -219,6 +223,7 @@ public:
     // エアコンの処理熱量（顕熱）を計算する。
     // - 暖房/冷房どちらでも「処理熱量は +W（大きさ）」として扱う（COP推定/能力チェック用）
     // - mode は "heating" / "cooling"（prepareRuntimeContext が決める）
+    // - 質量流量は移流と同じ ṁ = ρ0·q·(処理枝の advection_density_ratio)
     double calculateHeatCapacity(ThermalNetwork& thermalNetwork,
                                  const std::string& mode,
                                  const std::string& inNode,

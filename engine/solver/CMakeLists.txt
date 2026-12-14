@@ -220,6 +220,7 @@ if(VTSIMNX_BUILD_CPP_TESTS)
         aircon_airflow
         aircon_latent
         aircon_power
+        aircon_mass_flow
         hrv_controller
         app_smoke
         artifact_io_strict
