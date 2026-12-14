@@ -89,6 +89,32 @@ int main() {
     }
 
     // -----------------------------
+    // gap: precomputed GapLaw matches the per-call flow / Jacobian on both pieces
+    // -----------------------------
+    {
+        EdgeProperties e{};
+        e.type = "gap";
+        e.a = 0.013;
+        e.n = 1.6;
+        const ventilation::flow_curve::GapLaw law(e);
+        const double eps = ventilation::flow_curve::pressureLinearLimitPa();
+        for (double dp : {-37.5, -2.0, -eps, -0.5 * eps, 0.0, 0.25 * eps, eps, 0.8, 12.3}) {
+            const auto value = law.evaluate(dp);
+            const std::string at = " at dp=" + std::to_string(dp);
+            expectTrue(value.flow == FlowCalculation::calculateUnifiedFlow(dp, e),
+                       "gap: GapLaw flow is bit-identical" + at);
+            const double d = FlowJacobianCommon::calculateJacobian(dp, e);
+            expectTrue(value.derivative == d, "gap: GapLaw derivative matches Jacobian" + at);
+            if (std::abs(dp) >= eps) {
+                const double legacy =
+                    e.a * (1.0 / e.n) * std::pow(std::abs(dp), 1.0 / e.n - 1.0);
+                expectNear(d, legacy, 1e-14 * std::abs(legacy),
+                           "gap: (1/n)Q/|dp| equals a(1/n)|dp|^(1/n-1)" + at);
+            }
+        }
+    }
+
+    // -----------------------------
     // fixed_flow: Jacobian is 0
     // -----------------------------
     {

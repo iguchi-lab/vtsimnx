@@ -21,10 +21,7 @@ inline double calcGapJacobian(double dp, const EdgeProperties& edgeData) {
     using namespace ventilation::flow_curve;
     const PressureHead head(dp);
     const GapCurve gap(edgeData);
-    if (head.usePowerLaw()) {
-        return gap.coefficient * gap.exponent * std::pow(head.magnitude, gap.exponent - 1.0);
-    }
-    return gap.linearSlope();
+    return head.usePowerLaw() ? gap.powerLaw(head).derivative : gap.linearSlope();
 }
 
 inline double calcPressureLossJacobian(double dp, const EdgeProperties& edgeData) {

@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <unordered_map>
@@ -61,7 +62,9 @@ public:
                         si = ti = -1;
                     }
                 }
-                terms_.push_back({edge, s, t, si, ti, out, in, law, flowIndex});
+                std::optional<ventilation::flow_curve::GapLaw> gap;
+                if (law == FlowCalculation::FlowLaw::Gap) gap.emplace(ep);
+                terms_.push_back({edge, s, t, si, ti, out, in, law, flowIndex, gap});
                 if (si >= 0) parameterIndices_.push_back(si);
                 if (ti >= 0) parameterIndices_.push_back(ti);
             }
@@ -83,8 +86,9 @@ public:
     }
 
     // Problem owns the cost function after this call. Pressures must not resize
-    // and the graph's topology / enabled / fixed-flow state must stay unchanged
-    // during this solve. A new problem is built for each pressure solve/stage.
+    // and the graph's topology / enabled / fixed-flow state, gap a/n and the
+    // flow-curve runtime tuning must stay unchanged during this solve. A new
+    // problem is built for each pressure solve/stage.
     void addToProblem(ceres::Problem& problem, const std::vector<double>& pressures,
                       std::vector<double>* openingFlows = nullptr) {
         std::vector<double*> blocks;
@@ -131,11 +135,21 @@ public:
             const double tTotal = pressure(term.target, term.targetIndex)
                 - densityAt(term.target) * archenv::GRAVITY * ep.h_to;
             const double dp = sTotal - tTotal;
-            const double q = FlowCalculation::calculateUnifiedFlow(dp, ep, term.law);
+            double q = 0.0;
+            double derivative = 0.0;
+            if (term.gap) {
+                const auto gap = term.gap->evaluate(dp);
+                q = gap.flow;
+                derivative = gap.derivative;
+            } else {
+                q = FlowCalculation::calculateUnifiedFlow(dp, ep, term.law);
+                if (jacobians != nullptr) {
+                    derivative = FlowJacobianCommon::calculateJacobian(dp, ep, term.law);
+                }
+            }
             if (term.out) outflow += q;
             if (term.in) inflow += q;
             if (jacobians != nullptr) {
-                const double derivative = FlowJacobianCommon::calculateJacobian(dp, ep, term.law);
                 if (term.out) {
                     addJacobian(term.sourceIndex, -derivative);
                     addJacobian(term.targetIndex, derivative);
@@ -158,6 +172,7 @@ private:
         bool out, in;
         FlowCalculation::FlowLaw law;
         int flowIndex;
+        std::optional<ventilation::flow_curve::GapLaw> gap;
     };
     const Graph& graph_;
     const std::vector<double>* densityByVertex_;
