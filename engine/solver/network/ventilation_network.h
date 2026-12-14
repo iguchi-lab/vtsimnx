@@ -38,6 +38,10 @@ private:
     mutable std::vector<std::string> pressureKeysOrdered;
 
     // 出力用（flow_rate）キャッシュ：キー順を固定して値配列で回す
+    // 毎ステップ更新が要る頂点・枝（時系列を持つもの、空調、固定風量の枝）
+    bool timestepUpdateCacheInitialized = false;
+    std::vector<Vertex> timestepUpdateVertices;
+    std::vector<Edge> timestepUpdateEdges;
     mutable bool flowRateCacheInitialized = false;
     mutable std::vector<Edge> flowRateEdgesOrdered;
     mutable std::vector<std::string> flowRateKeysOrdered;

@@ -109,6 +109,14 @@ struct VertexProperties {
 
     void resetAirconTimestepState() { aircon_step = {}; }
 
+    // updateForTimestep が値を書き換えうる頂点か（時系列を持つ、または空調で毎ステップ
+    // aircon_step を初期化する）。これ以外の頂点では updateForTimestep は何もしない。
+    bool needsTimestepUpdate() const {
+        return !p.empty() || !t.empty() || !x.empty() || !w.empty() || !c.empty() || !beta.empty() ||
+               !pre_temp.empty() || !pre_rh.empty() || !mode.empty() ||
+               getTypeCode() == TypeCode::Aircon;
+    }
+
     void updateForTimestep(int timestep) {
         resetAirconTimestepState();
         if (!p.empty() && static_cast<size_t>(timestep) < p.size()) {
@@ -289,6 +297,12 @@ struct EdgeProperties {
 
     // type（文字列）の比較をホットパスから外すためのキャッシュ
     mutable TypeCode type_code = TypeCode::Unknown;
+
+    // updateForTimestep が値を書き換えうる枝か（時系列を持つ）。
+    bool hasTimeSeries() const {
+        return !enabled.empty() || !vol.empty() || !heat_generation.empty() ||
+               !humidity_generation.empty() || !dust_generation.empty();
+    }
 
     void updateForTimestep(int timestep) {
         if (!enabled.empty() && static_cast<size_t>(timestep) < enabled.size()) {

@@ -55,6 +55,9 @@ void ThermalNetwork::addEdge(const EdgeProperties& edge) {
         throw std::runtime_error(message);
     }
     boost::add_edge(sourceIt->second, targetIt->second, edge, graph);
+    advectionIncidentCacheInitialized = false;
+    advectionEdgesIncident.clear();
+    timestepUpdateCacheInitialized = false;
 }
 
 // ノード数を取得
@@ -106,6 +109,28 @@ void ThermalNetwork::invalidateCaches() {
     advectionEdgeCacheInitialized = false;
     advectionEdgesByVertexPair.clear();
     advectionEdgeByVentUniqueId.clear();
+    advectionIncidentCacheInitialized = false;
+    advectionEdgesIncident.clear();
+    timestepUpdateCacheInitialized = false;
+    timestepUpdateVertices.clear();
+    timestepUpdateEdges.clear();
+}
+
+const std::vector<Edge>& ThermalNetwork::advectionEdgesIncidentTo(Vertex v) const {
+    if (!advectionIncidentCacheInitialized) {
+        advectionEdgesIncident.clear();
+        for (auto e : boost::make_iterator_range(boost::edges(graph))) {
+            if (graph[e].getTypeCode() != EdgeProperties::TypeCode::Advection) continue;
+            const Vertex sv = boost::source(e, graph);
+            const Vertex tv = boost::target(e, graph);
+            advectionEdgesIncident[sv].push_back(e);
+            if (tv != sv) advectionEdgesIncident[tv].push_back(e);
+        }
+        advectionIncidentCacheInitialized = true;
+    }
+    static const std::vector<Edge> kNone;
+    const auto it = advectionEdgesIncident.find(v);
+    return it == advectionEdgesIncident.end() ? kNone : it->second;
 }
 
 void ThermalNetwork::notifyChanged(ThermalChange change) {
@@ -301,16 +326,24 @@ void ThermalNetwork::updatePropertiesForTimestep(const std::vector<VertexPropert
     (void)thermalBranches;
     (void)ventilationBranches;
 
-    for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
-        graph[v].updateForTimestep(static_cast<int>(timestep));
-    }
-    for (auto e : boost::make_iterator_range(boost::edges(graph))) {
-        auto& ep = graph[e];
-        if (ep.getTypeCode() == EdgeProperties::TypeCode::Advection) {
-            continue; // 換気同期でflow_rateが入るため時系列更新は不要
+    // 時系列を持たない頂点・枝では updateForTimestep は何もしないので、対象を一度だけ集めて
+    // それだけを更新する（全頂点・全枝を毎ステップなめるとメモリアクセスが重い）。
+    if (!timestepUpdateCacheInitialized) {
+        timestepUpdateVertices.clear();
+        timestepUpdateEdges.clear();
+        for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
+            if (graph[v].needsTimestepUpdate()) timestepUpdateVertices.push_back(v);
         }
-        ep.updateForTimestep(static_cast<int>(timestep));
+        for (auto e : boost::make_iterator_range(boost::edges(graph))) {
+            const auto& ep = graph[e];
+            // 移流エッジは換気同期で flow_rate が入るため時系列更新は不要
+            if (ep.getTypeCode() == EdgeProperties::TypeCode::Advection) continue;
+            if (ep.hasTimeSeries()) timestepUpdateEdges.push_back(e);
+        }
+        timestepUpdateCacheInitialized = true;
     }
+    for (const auto v : timestepUpdateVertices) graph[v].updateForTimestep(static_cast<int>(timestep));
+    for (const auto e : timestepUpdateEdges) graph[e].updateForTimestep(static_cast<int>(timestep));
 }
 
 void ThermalNetwork::commitResponseConductionHistory() {
