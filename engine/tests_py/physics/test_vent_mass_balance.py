@@ -1,6 +1,12 @@
 """simulation.ventilation_balance="mass"（#155 第3段）の出力と湿気の質量保存。"""
 
+import json
+from pathlib import Path
+
 import pytest
+
+import app.solver_runner as sr
+from app.builder import build_config
 
 from .conftest import requires_solver
 from .helpers import read_series, run_from_raw
@@ -74,3 +80,48 @@ def test_mass_flow_series_and_humidity_conservation(solver_workdir):
         assert q[HIGH][t] / q[LOW][t] == pytest.approx(density(T_OUT) / density(T_ROOM), rel=1e-6)
     # 発湿がないので、室の絶対湿度は外気のまま（見かけの加湿がない）
     assert read_series(art, out, "humidity_x", "室") == pytest.approx([X_OUT] * 4, rel=1e-6)
+
+
+# multinode_236_year（ε_v=1e-12）を "mass" で解くと、0始まり7394時だけ不合格になる（#155 第4段の記録）。
+# LDK と 1・2Fホールの差圧が約 6.5e-9 Pa になり、同温の隙間36本の勾配が大きいため、
+# 残りの補正（約 2e-14 Pa）が Ceres の停止条件より小さくなって r̃≈2.1e-12 で止まる。
+# 直前の時刻の解から始めたときだけ起きるので、7393〜7394時の2時刻を切り出す。
+YEAR_INPUT = Path(__file__).resolve().parents[2] / "app" / "test_json" / "multinode_236_year.json"
+NEAR_ZERO_DP_OFFSET = 7393
+
+
+def solve_near_zero_dp(balance, run_id, **tolerance):
+    cfg = json.loads(YEAR_INPUT.read_text(encoding="utf-8"))
+    for node in cfg["nodes"]:
+        for key, value in node.items():
+            if isinstance(value, list):
+                node[key] = value[NEAR_ZERO_DP_OFFSET:NEAR_ZERO_DP_OFFSET + 2]
+    cfg["simulation"]["index"] = {"start": "2025-11-05 02:00:00", "end": "2025-11-05 03:00:00",
+                                  "length": 2, "timestep": 3600}
+    cfg["simulation"]["ventilation_balance"] = balance
+    built = build_config(cfg, output_path=None)
+    # ventilation_relative と pressure_flow_linear_limit は計算用 JSON のキーで、builder は保持しない（第三章）。
+    built["simulation"]["tolerance"].update(tolerance)
+    built["simulation"]["log"] = {"verbosity": 0}
+    return sr.run_solver(built, run_id=run_id, write_manifest=False)
+
+
+@pytest.mark.parametrize("balance, tolerance", [
+    ("volume", {}),
+    ("mass", {"ventilation": 1e-11}),
+    ("mass", {"ventilation_relative": 1e-10}),
+    ("mass", {"pressure_flow_linear_limit": 1e-8}),
+], ids=["volume", "mass_tol1e-11", "mass_rtol1e-10", "mass_linear1e-8"])
+def test_near_zero_dp_operating_settings(solver_workdir, balance, tolerance):
+    out = solve_near_zero_dp(balance, f"near_zero_dp_{balance}", **tolerance)
+    assert out["status"] == "ok", out.get("error")
+
+
+def test_near_zero_dp_mass_tol1e_12_is_known_limit(solver_workdir):
+    """既知の制約。合格するようになったら第七章 §2.2 と第4段の記録を更新する。"""
+    out = solve_near_zero_dp("mass", "near_zero_dp_mass_1e-12")
+    assert out["status"] == "error"
+    assert out["error_code"] == "pressure_not_converged"
+    rejection = [e for e in out["pressure_diagnostics"]["events"] if e["kind"] == "final_rejection"][-1]
+    assert rejection["timestep"] == 2
+    assert 1e-12 < abs(rejection["worst_residual"]["signed_m3_s"]) < 1e-11

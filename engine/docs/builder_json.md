@@ -244,6 +244,13 @@ builder / validation は、時系列になり得るフィールドを **`simulat
 
 `ventilation_balance: "mass"` は換気の圧力収支と熱・湿気の移流を質量流量にする比較用のオプトインで、既定は `"volume"`。`ventilation_opening_density`（`"upwind"` / `"rho0"`）は `"mass"` のときだけ指定でき、それ以外はエラーになる（[仕様書 第七章 §2.2](../../docs/specification/07_ventilation.md#22-質量流量収支オプトイン)）。
 
+`"mass"` にしたときの変化の目安（[実住宅の年間比較](../../docs/records/vent_mass_balance_house_2026-12-14.md)）:
+
+- 暖房期の外気の体積流入（`vent_flow_rate`）は 2〜3% 減る。外気が運ぶ質量と暖房側の換気熱損失は、排気ファンで換気量を決める住宅で +0.3〜0.4%、隙間・開口の自然換気が主の住宅で +2〜3% 増える。室温の差は期間平均で 0.03 K 以内。
+- `aircon_sensible_heat`・`aircon_latent_heat`・`aircon_power` は `"mass"` でも ρ₀×風量で数えるので、空気に与えた熱とは冷房で約 +2%、暖房で約 −1% ずれる。空調の電力・負荷を比べるときはこの点に注意する。
+- `ventilation_opening_density` は既定の `"upwind"` のままでよい。`"rho0"` との差は実住宅で 0.5% 以下。`"rho0"` は `"volume"` と収支の違いだけを比べたいときに使う。
+- `tolerance.ventilation` を 1e-12 m³/s のように極端に小さくすると、`"mass"` で圧力が不合格になる時刻がありうる。1e-11 以上にする。
+
 補足（濃度/湿度）:
 
 - **`simulation.calc_flag.c`**: 濃度計算（c）の全体ON/OFF
