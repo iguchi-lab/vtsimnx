@@ -87,7 +87,7 @@ def test_aircon_sensible_heat_matches_advected_heat(solver_workdir, season, bala
     ratio = m[on] / (RHO0 * q[on])
     if balance:
         # 吸込の空気は暖房で ρ0 より重く、冷房で軽い。差が試験の分解能より十分大きいことも確かめる。
-        # 1/10〜の吸込は 1.005〜1.012、8/1〜は 0.975〜0.987（許容 1e-4 の40倍以上）。
+        # 1/10〜の吸込は 1.0047〜1.012、8/1〜は 0.975〜0.987（許容 1e-4 の40倍以上）。
         assert np.all(ratio > 1.004) if season == "heating" else np.all(ratio < 0.988)
     else:
         assert "vent_mass_flow_rate" not in out["result_files"]
