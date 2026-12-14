@@ -172,3 +172,117 @@ def test_normalize_optional_series_rejects_non_numeric_and_non_bool_elements():
         utils.normalize_optional_series(bad_enable, "enable", length=1, element_type="bool")
 
 
+
+
+# Issue #202: builder 高速化（挙動不変の回帰テスト） ---------------------------
+def _slow_coerce(seq, element_type):
+    return [utils._coerce_series_element(x, element_type) for x in seq]
+
+
+@pytest.mark.parametrize(
+    "seq",
+    [
+        [1, 2, 3],
+        [1.5, 2, np.float32(0.25), np.int64(4)],
+        [np.float64(1.0), np.float64(2.0)],
+        [10**30, 1.0],
+        [],
+    ],
+)
+def test_coerce_series_values_number_bulk_matches_elementwise(seq):
+    fast = utils._coerce_series_values(seq, "number")
+    slow = _slow_coerce(seq, "number")
+    assert fast == slow
+    assert all(type(x) is float for x in fast)
+
+
+@pytest.mark.parametrize(
+    "seq, msg",
+    [
+        ([1.0, True], "bool"),
+        ([1.0, np.bool_(False)], "bool"),
+        ([1.0, "2"], "str"),
+        ([1.0, None], "NoneType"),
+        ([1.0, float("nan")], "finite"),
+        ([1.0, float("inf")], "finite"),
+        ([1.0, np.float64("-inf")], "finite"),
+        ([1.0, 10**400], "number"),
+    ],
+)
+def test_coerce_series_values_number_error_cases_same_as_elementwise(seq, msg):
+    # 一括変換でも不正値は要素ごと検査と同じ ValueError になる
+    with pytest.raises((ValueError, OverflowError)) as slow_exc:
+        _slow_coerce(seq, "number")
+    with pytest.raises(type(slow_exc.value)) as fast_exc:
+        utils._coerce_series_values(seq, "number")
+    assert str(fast_exc.value) == str(slow_exc.value)
+
+
+def test_coerce_series_values_bool_bulk_and_rejections():
+    assert utils._coerce_series_values([True, np.bool_(False)], "bool") == [True, False]
+    for bad in ([True, 1], [0, 1], ["True"]):
+        with pytest.raises(ValueError):
+            utils._coerce_series_values(bad, "bool")
+    # element_type=None は素通し
+    seq = [1, "a"]
+    assert utils._coerce_series_values(seq, None) is seq
+
+
+def test_convert_to_json_compatible_fast_path_returns_copy_and_equal():
+    src = [1.0, 2, 3.5]
+    out = utils.convert_to_json_compatible(src)
+    assert out == src and out is not src
+    # numpy スカラー混在は従来どおり Python 型へ変換される
+    mixed = utils.convert_to_json_compatible([1.0, np.float64(2.0), np.int64(3), np.bool_(True)])
+    assert mixed == [1.0, 2.0, 3, True]
+    assert [type(x) for x in mixed] == [float, float, int, bool]
+    nested = utils.convert_to_json_compatible({"a": (1, 2), "b": [np.array([1, 2]), {"c": [0.5]}]})
+    assert nested == {"a": [1, 2], "b": [[1, 2], {"c": [0.5]}]}
+
+
+def test_fast_deepcopy_matches_deepcopy_and_isolates():
+    import copy
+
+    shared = [1.0, 2.0, 3.0]
+    src = {
+        "a": shared,
+        "b": shared,  # 共有参照は保持される
+        "c": [{"x": [1, 2, {"y": "z"}]}, (1, [2])],
+        "d": np.arange(3),
+        "e": None,
+    }
+    out = utils.fast_deepcopy(src)
+    ref = copy.deepcopy(src)
+    assert out["c"] == ref["c"] and out["a"] == ref["a"]
+    assert np.array_equal(out["d"], src["d"]) and out["d"] is not src["d"]
+    assert out["a"] is out["b"] and out["a"] is not shared
+    out["c"][0]["x"][2]["y"] = "changed"
+    out["a"].append(9.9)
+    assert src["c"][0]["x"][2]["y"] == "z" and shared == [1.0, 2.0, 3.0]
+
+
+def test_validate_node_exists_accepts_list_or_key_set():
+    from app.builder.validate_common import build_node_key_set, validate_node_exists
+
+    nodes = [{"key": "A"}, {"key": "B"}, {"x": 1}, {"key": 3}]
+    keys = build_node_key_set(nodes)
+    assert keys == {"A", "B"}
+    for cfg in (nodes[:2], keys):
+        assert validate_node_exists("A", cfg, "ctx").is_valid
+        res = validate_node_exists("Z", cfg, "ctx")
+        assert not res.is_valid and res.errors == ["ctxのノード 'Z' が存在しません"]
+
+
+def test_build_config_does_not_mutate_input():
+    import copy
+
+    from app.builder.builder import build_config_with_warnings
+
+    raw = {
+        "simulation": {"index": {"start": "2024-01-01", "end": "2024-01-01 02:00", "timestep": 3600, "length": 3}},
+        "nodes": [{"key": "R", "t": [20, 21, 22]}, {"key": "O", "t": 5}],
+        "thermal_branches": [{"key": "R->O", "conductance": 1.0}],
+    }
+    before = copy.deepcopy(raw)
+    build_config_with_warnings(raw)
+    assert raw == before

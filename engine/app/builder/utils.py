@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from typing import Any, Iterable
+import copy
 import re
 import numpy as np
 import pandas as pd
@@ -123,10 +124,22 @@ def convert_numeric_values(
     return obj
 
 
+# 厳密な型一致で「すでに JSON 互換」とみなせるスカラー型（np.float64 などの派生型は含めない）。
+_JSON_PRIMITIVE_TYPES = frozenset({float, int, str, bool, type(None)})
+
+
+def _is_flat_json_primitives(seq: list | tuple) -> bool:
+    """seq の全要素が厳密に JSON プリミティブ型なら True（C 速度の型走査）。"""
+    return set(map(type, seq)) <= _JSON_PRIMITIVE_TYPES
+
+
 def convert_to_json_compatible(obj: Any) -> Any:
     if isinstance(obj, dict):
         return {k: convert_to_json_compatible(v) for k, v in obj.items()}
     elif isinstance(obj, (list, tuple)):
+        # 時系列のようにすでに JSON 互換な float/int の平坦リストは要素ごとの再帰を省く。
+        if _is_flat_json_primitives(obj):
+            return list(obj)
         return [convert_to_json_compatible(x) for x in obj]
     elif isinstance(obj, np.ndarray):
         return obj.tolist()
@@ -134,6 +147,38 @@ def convert_to_json_compatible(obj: Any) -> Any:
         return obj.item()
     else:
         return obj
+
+
+def fast_deepcopy(obj: Any, _memo: dict[int, Any] | None = None) -> Any:
+    """
+    `copy.deepcopy` 互換のディープコピー（共有参照も memo で保持）。
+    素の dict / list は直接複製し、JSON プリミティブだけの平坦リスト（時系列）は
+    要素ごとの再帰なしでスライスコピーする。その他の型は `copy.deepcopy` に委譲する。
+    """
+    memo: dict[int, Any] = {} if _memo is None else _memo
+    t = type(obj)
+    if t in _JSON_PRIMITIVE_TYPES:
+        return obj
+    key = id(obj)
+    hit = memo.get(key)
+    if hit is not None:
+        return hit
+    if t is dict:
+        out_d: dict[Any, Any] = {}
+        memo[key] = out_d
+        for k, v in obj.items():
+            out_d[fast_deepcopy(k, memo)] = fast_deepcopy(v, memo)
+        return out_d
+    if t is list:
+        if _is_flat_json_primitives(obj):
+            out_l = obj[:]
+            memo[key] = out_l
+            return out_l
+        out_l = []
+        memo[key] = out_l
+        out_l.extend(fast_deepcopy(x, memo) for x in obj)
+        return out_l
+    return copy.deepcopy(obj, memo)
 
 
 def ensure_timeseries(value, length: int):
@@ -191,9 +236,36 @@ def _coerce_series_element(value, element_type: str):
     raise ValueError(f"unsupported element_type={element_type!r}")
 
 
+_NUMBER_SCALAR_TYPES = (int, float, np.integer, np.floating)
+_BOOL_SCALAR_TYPES = (bool, np.bool_)
+
+
 def _coerce_series_values(seq: list, element_type: str | None) -> list:
+    """
+    時系列要素を number(float) / bool に強制する。
+
+    型が揃っている通常ケースは numpy でまとめて変換・有限性検査し、
+    それ以外（不正な型・非有限値）は要素ごとの検査にフォールバックして同じエラーを出す。
+    """
     if element_type is None:
         return seq
+
+    if len(seq) > 0 and element_type in ("number", "bool"):
+        types = set(map(type, seq))
+        if element_type == "number":
+            if not any(issubclass(t, _BOOL_SCALAR_TYPES) for t in types) and all(
+                issubclass(t, _NUMBER_SCALAR_TYPES) for t in types
+            ):
+                try:
+                    arr = np.asarray(seq, dtype=np.float64)
+                except (OverflowError, TypeError, ValueError):
+                    arr = None
+                if arr is not None and bool(np.isfinite(arr).all()):
+                    return arr.tolist()
+        else:
+            if all(issubclass(t, _BOOL_SCALAR_TYPES) for t in types):
+                return [bool(x) for x in seq]
+
     return [_coerce_series_element(x, element_type) for x in seq]
 
 
