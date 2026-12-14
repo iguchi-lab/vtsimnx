@@ -19,6 +19,13 @@ namespace PythonConstants {
     constexpr double BYPASS_FACTOR = 0.2;
     constexpr double ERROR_THRESHOLD = 1e-3;
     constexpr double MAX_TEMP = 50.0;
+    // 冷凍サイクルの温度差（凝縮温度 − 蒸発温度）の下限 [K]（モデル仕様, issue #126）。
+    // 閉形式 COP は温度差が小さい/負で発散・負値になる（外気が室内より低い冷房など）。
+    // 温度差 < 下限のときは温度差 = 下限として理論 COP を頭打ちにする（COP は有限・正で、
+    // 温度差下限での値に飽和する。外気がさらに下がっても COP は増えない）。
+    // 5 K: JIS の min/rtd/max 点（温度差は最小負荷でも約 9 K 以上）の COP を ±1% 以内に保つ
+    // 上限として探索した値（8 K で境界、10 K で逸脱）に余裕を見たもの。
+    constexpr double MIN_CYCLE_DELTA_T = 5.0;
     const std::vector<std::string> MODES = {"cooling", "heating"};
     const std::vector<std::string> KEYS_CRIEPI = {"min", "rtd", "max"};
 }
@@ -428,13 +435,9 @@ COPResult CRIEPIModel::estimateCoolingCOP(const InputData& inputdata) {
     calculationLogs_.push_back("　　　係数R=" + std::to_string(coeff_R) + 
                                " (Q=" + std::to_string(Q) + "kW)");
     
-    // 反復計算でCOPを求める
-    // ここで使っている式系は、飽和回避でT_evpを確定した後は
-    // 「1/COP に対して有理式」になり、閉形式でCOPが解ける（反復不要）。
-    // ただし数値的に不安定/不正（分母<=0など）の場合は従来の反復にフォールバックする。
+    // 飽和回避でT_evpを確定した後は「1/COP に対して有理式」になり、閉形式でCOPが解ける（反復不要）。
+    // 閉形式が不成立、または冷凍サイクル温度差が下限未満の場合は、温度差=下限で COP を決める（issue #126）。
     double COP = 0.0;
-    const int max_iterations = 100;
-    const double tolerance = 1e-3;
     
     double M_evp = (1 - PythonConstants::BYPASS_FACTOR) * ae::air_density(inputdata.T_in) * V_inner;
     acmodel::log("　　　M_evp: " + std::to_string(M_evp));
@@ -463,37 +466,30 @@ COPResult CRIEPIModel::estimateCoolingCOP(const InputData& inputdata) {
     const double denom = (Q * D) + (A * Pc);
     const double numer = Q * (A - C);
 
+    // 温度差の下限（MIN_CYCLE_DELTA_T）を適用する。
+    // 閉形式解の温度差 D + C/COP が下限未満（または閉形式が成立しない）の場合は、
+    // 理論 COP を A/下限 に固定する。このとき COP は T_cnd に依存しないので直接求まる。
     bool solved = false;
     if (std::isfinite(denom) && std::abs(denom) > 1e-12 && std::isfinite(numer)) {
         double COP_closed = numer / denom;
         if (std::isfinite(COP_closed) && COP_closed > 0.0) {
-            COP = COP_closed;
-            solved = true;
-            calculationLogs_.push_back("　　　閉形式で計算: COP=" + std::to_string(COP));
+            const double deltaT_closed = D + C / COP_closed;
+            if (deltaT_closed >= PythonConstants::MIN_CYCLE_DELTA_T) {
+                COP = COP_closed;
+                solved = true;
+                calculationLogs_.push_back("　　　閉形式で計算: COP=" + std::to_string(COP));
+            }
         }
     }
 
-    // フォールバック（従来の固定点反復）
     if (!solved) {
-        COP = 5.0; // 初期値
-        for (int i = 0; i < max_iterations; i++) {
-            double T_cnd = T_ex_adjusted + (Q_w + Q_w / COP) / (M_cnd * cp_ex);
-            double Refrigeration_COP = coeff_R * (T_evp + 273.15) / (T_cnd - T_evp);
-            double calc_COP = Refrigeration_COP * Q / (Q + Pc * Refrigeration_COP);
-
-            if (std::abs(calc_COP - COP) < tolerance) {
-                break;
-            }
-            COP = calc_COP;
-
-            if (i == max_iterations - 1) {
-                calculationLogs_.push_back("　　　警告: 反復計算が収束しませんでした");
-            }
-        }
-        calculationLogs_.push_back("　　　反復計算完了(フォールバック): COP=" + std::to_string(COP));
+        const double Refrigeration_COP = A / PythonConstants::MIN_CYCLE_DELTA_T;
+        COP = Refrigeration_COP * Q / (Q + Pc * Refrigeration_COP);
+        calculationLogs_.push_back("　　　温度差下限(" + std::to_string(PythonConstants::MIN_CYCLE_DELTA_T) +
+                                   "K)を適用: COP=" + std::to_string(COP));
     }
-    
-    if (COP > 0) {
+
+    if (std::isfinite(COP) && COP > 0) {
         result.COP = COP;
         result.power = (inputdata.Q / 1000.0) / COP; // kW単位
         result.valid = true;
@@ -584,7 +580,8 @@ COPResult CRIEPIModel::estimateHeatingCOP(const InputData& inputdata) {
             // 閉形式解で得たCOPからT_evpを計算し、飽和回避が不要ならそのまま採用
             double T_evp_raw = T_ex_adjusted - E + (E / COP_closed);
             double T_evp_adj = avoidOverSaturation(T_evp_raw, inputdata.X_ex);
-            if (std::abs(T_evp_adj - T_evp_raw) < 1e-9) {
+            const bool deltaT_ok = (T_cnd - T_evp_raw) >= PythonConstants::MIN_CYCLE_DELTA_T;
+            if (deltaT_ok && std::abs(T_evp_adj - T_evp_raw) < 1e-9) {
                 COP = COP_closed;
                 solved = true;
                 calculationLogs_.push_back("　　　閉形式で計算: COP=" + std::to_string(COP));
@@ -604,7 +601,9 @@ COPResult CRIEPIModel::estimateHeatingCOP(const InputData& inputdata) {
             double T_evp = T_ex_adjusted - (Q_w - Q_w / COP) / (M_evp * cp_ex);
             T_evp = avoidOverSaturation(T_evp, inputdata.X_ex);
 
-            double Refrigeration_COP = coeff_R * (T_cnd + 273.15) / (T_cnd - T_evp);
+            // 温度差の下限（MIN_CYCLE_DELTA_T）を適用（issue #126）
+            const double deltaT = std::max(T_cnd - T_evp, PythonConstants::MIN_CYCLE_DELTA_T);
+            double Refrigeration_COP = coeff_R * (T_cnd + 273.15) / deltaT;
             double calc_COP = Refrigeration_COP * Q / (Q + Pc * Refrigeration_COP);
 
             if (std::abs(calc_COP - COP) < tolerance) {
@@ -620,7 +619,7 @@ COPResult CRIEPIModel::estimateHeatingCOP(const InputData& inputdata) {
         calculationLogs_.push_back("　　　反復計算完了(フォールバック): COP=" + std::to_string(COP));
     }
     
-    if (COP > 0) {
+    if (std::isfinite(COP) && COP > 0) {
         result.COP = COP;
         result.power = (inputdata.Q / 1000.0) / COP; // kW単位
         result.valid = true;
@@ -695,6 +694,7 @@ nlohmann::json CRIEPIModel::getModelParameters() const {
     params["bypass_factor"] = PythonConstants::BYPASS_FACTOR;
     params["error_threshold"] = PythonConstants::ERROR_THRESHOLD;
     params["max_temp"] = PythonConstants::MAX_TEMP;
+    params["min_cycle_delta_t"] = PythonConstants::MIN_CYCLE_DELTA_T;
     
     // 係数情報
     if (!coeffs_.empty()) {

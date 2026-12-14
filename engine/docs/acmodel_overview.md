@@ -106,6 +106,8 @@ CRIEPI 系では、仕様として以下を使います（代表）:
 
 参考（CRIEPI論文）: [家庭用エアコンの熱源特性モデルの開発（その1：冷房運転時モデル）](https://doi.org/10.18948/shase.38.190_41)
 
+**冷凍サイクル温度差の下限（モデル仕様）**: 凝縮温度と蒸発温度の差 ΔT が小さい/負（外気が室内より低い冷房、外気が室内より高い暖房）になると閉形式の COP が発散・負になるため、ΔT に下限 5 K を設けます（`criepi_model.cpp` の `MIN_CYCLE_DELTA_T`、`getModelParameters()["min_cycle_delta_t"]`）。下限に当たる運転点では理論 COP が頭打ちになり、COP は有限・正のままです（`AirconPowerFailed` を避ける）。JIS の min/rtd/max 点の COP は仕様値の ±1% 以内を保ちます。
+
 #### 3.3 RAC: 追加仕様（例）
 
 RAC は Python版互換の実装で、例えば以下のフラグを参照します:
