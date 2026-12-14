@@ -1,0 +1,24 @@
+Measurement-only patch (#155 stage 4). Not merged. Without the environment variables the solver
+is unchanged. VTSIMNX_EXP_MSG logs the Ceres stop message of each primary/aggregate/full-node
+trial; VTSIMNX_EXP_PTOL / _GTOL / _FTOL override the Ceres stop tolerances of every trial.
+
+--- a/engine/solver/core/ventilation/pressure_solver_ceres.cpp
++++ b/engine/solver/core/ventilation/pressure_solver_ceres.cpp
+@@ -80,6 +80,9 @@
+     log(startLog);
+     ceres::Solver::Options options;
+     configureOptions(options);
++    if (const char* s = std::getenv("VTSIMNX_EXP_PTOL")) options.parameter_tolerance = std::atof(s);
++    if (const char* s = std::getenv("VTSIMNX_EXP_GTOL")) options.gradient_tolerance = std::atof(s);
++    if (const char* s = std::getenv("VTSIMNX_EXP_FTOL")) options.function_tolerance = std::atof(s);
+     ventilation::selectPressureLinearSolver(options, problem.NumParameters());
+     // function_tolerance は Ceres の相対停止条件。最終物理合否とは分離する。
+     double usedTolerance = (options.function_tolerance > 0.0) ? options.function_tolerance : successTolerance;
+@@ -115,6 +118,7 @@
+     } else {
+         ceres::Solve(options, &problem, &summary);
+     }
++    if (std::getenv("VTSIMNX_EXP_MSG")) log("[EXP ceres] " + summary.message + " | iters=" + std::to_string(summary.iterations.size()));
+     logCeresTiming(startLog.empty() ? successLog : startLog, summary, logger);
+     // trial「成功」= Ceres が CONVERGENCE を返し cost が有限。final_cost と ventTol は比較しない。
+     bool converged = (summary.termination_type == ceres::CONVERGENCE) &&
