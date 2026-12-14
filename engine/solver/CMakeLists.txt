@@ -210,6 +210,7 @@ if(VTSIMNX_BUILD_CPP_TESTS)
         humidity_enable_zero_cap
         core_physics_known_solutions
         acmodel_core
+        room_ac_catalog_cop
         aircon_controller
         aircon_capacity
         aircon_airflow
@@ -232,4 +233,7 @@ if(VTSIMNX_BUILD_CPP_TESTS)
     endforeach()
     target_compile_definitions(vtsimnx_solver_cpp_test_acmodel_core PRIVATE
         RAC_REFERENCE_FULL_TSV_PATH="${CMAKE_CURRENT_SOURCE_DIR}/tests_cpp/data/rac_reference_full.tsv")
+    target_compile_definitions(vtsimnx_solver_cpp_test_room_ac_catalog_cop PRIVATE
+        ROOM_AC_CATALOG_CSV_PATH="${CMAKE_CURRENT_SOURCE_DIR}/../../vtsimnx/models/room_ac/catalog_2026.csv"
+        ROOM_AC_COP_RECORD_JSON_PATH="${CMAKE_CURRENT_SOURCE_DIR}/../../docs/records/validation/room_ac_catalog_cop_2026-12-14.json")
 endif()
