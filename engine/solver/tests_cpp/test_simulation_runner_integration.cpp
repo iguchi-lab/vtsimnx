@@ -228,6 +228,46 @@ void testHeatingRestartRetry(SimulationConstants constants) {
                "an opposite high-temperature outlet in cooling gets the same bounded OFF retry");
 }
 
+std::optional<simulation::AirconIterationAction> acceptImmediately(simulation::AirconIterationContext&) {
+    return simulation::AirconIterationAction::Accept;
+}
+
+std::size_t countOccurrences(const std::string& text, const std::string& needle) {
+    std::size_t count = 0;
+    for (auto pos = text.find(needle); pos != std::string::npos; pos = text.find(needle, pos + needle.size())) ++count;
+    return count;
+}
+
+// 受理検査は同一状態に対して 1 回だけ行い、合格ログ「最終状態整合」はタイムステップあたり
+// ちょうど 1 回出る（検査の再実行を避けても出力は変わらない）。
+void testAcceptedStateLoggedOncePerTimestep(SimulationConstants constants) {
+    constants.temperatureCalc = true;
+    constants.logVerbosity = 1;
+    VertexProperties room{};
+    room.key = "ROOM";
+    room.type = "normal";
+    room.current_t = 20.0;
+    room.current_x = 0.005;
+    std::ostringstream logs;
+    TimingList timings;
+    VentilationNetwork ventilation;
+    ThermalNetwork thermal;
+    HumidityNetwork humidity;
+    ContaminantNetwork contaminant;
+    AirconController aircon;
+    ventilation.buildFromData({room}, {}, constants, logs);
+    thermal.buildFromData({room}, {}, {}, constants, logs);
+    aircon.initializeModels(thermal, logs, 0);
+    TimestepResult result;
+    simulation::test_hooks::ScopedAirconIterationOverride hook(acceptImmediately);
+    runSimulation(ventilation, thermal, humidity, contaminant, aircon,
+                  constants, result, logs, timings, "once");
+    const std::string text = logs.str();
+    expectTrue(countOccurrences(text, "最終状態整合") == 1,
+               "accepted-state summary is logged exactly once per accepted timestep");
+    expectTrue(countOccurrences(text, "熱の受理検査不合格") == 0, "accepted state has no thermal rejection log");
+}
+
 } // namespace
 
 int main() {
@@ -302,6 +342,11 @@ int main() {
         testHeatingRestartRetry(constants);
     } catch (const std::exception& e) {
         fail(std::string("heating restart retry failed: ") + e.what());
+    }
+    try {
+        testAcceptedStateLoggedOncePerTimestep(constants);
+    } catch (const std::exception& e) {
+        fail(std::string("accepted-state log test failed: ") + e.what());
     }
     if (g_failures == 0) {
         std::cout << "[OK] all tests passed\n";
