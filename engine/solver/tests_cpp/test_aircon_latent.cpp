@@ -278,7 +278,32 @@ void testSettledFanTrialAdvancesToDehumidification() {
 
 } // namespace
 
+// 吸込とほぼ同じ吹出（丸め差）は乾きコイル: 除湿 0 で通過扱いにする。
+// 微小な正の除湿が残ると吹出湿度が固定境界のままになり、能力上限で
+// 吹出=吸込を外側反復で追い続けて収束しなかった（標準住宅＋湿度制御の年間計算）。
+void testNearlyDryCoilIsExactPassthrough() {
+    VertexProperties node{};
+    node.control_mode = AirconControlMode::TemperatureHumidity;
+    node.min_coil_temperature = 5.0;
+    AirconValidationData data{};
+    data.indoorTemp = 30.3;
+    data.airconTemp = 20.6;
+    data.indoorX = 0.0149883;
+    for (const double gap : {1e-12, 5e-11}) {
+        node.aircon_step.humidity_supply_request = data.indoorX - gap;
+        const auto r = aircon::latent::estimateLatentProcess(
+            data, OperationMode::Cooling, 3000.0, 0.2777777778, node, false);
+        expectTrue(r.supplyX == data.indoorX, "sub-tolerance dehumidification snaps to the inlet");
+        expectTrue(r.condensationRateKgPerS == 0.0, "dry coil removes no water");
+    }
+    node.aircon_step.humidity_supply_request = data.indoorX - 1e-6;
+    const auto wet = aircon::latent::estimateLatentProcess(
+        data, OperationMode::Cooling, 3000.0, 0.2777777778, node, false);
+    expectTrue(wet.condensationRateKgPerS > 0.0, "a real request still dehumidifies");
+}
+
 int main() {
+    testNearlyDryCoilIsExactPassthrough();
     testMixedDischargeSaturationAcceptance();
     testSettledFanTrialAdvancesToDehumidification();
     // Reference BF varies with actual network airflow, without changing that flow.
