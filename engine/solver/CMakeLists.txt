@@ -190,6 +190,7 @@ if(VTSIMNX_BUILD_CPP_TESTS)
         thermal_direct_woodbury
         thermal_direct_lu_fallback
         thermal_acceptance_defect
+        thermal_deferred_breakdown
         thermal_advection_sign
         moist_enthalpy_advection
         thermal_enable_response

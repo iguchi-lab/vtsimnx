@@ -312,6 +312,9 @@ struct AcceptanceDefect {
     double defectK = 0.0;    // 出力: 最大の温度欠損 [K]
 };
 
+// storeBreakdown=false: 熱収支（rmse/max）と required_heat_w だけを求め、edge の出力用内訳
+// （heat_rate / current_q_*）は更新しない。内訳は採用状態の validateCurrentState
+// （acceptance 非 null。常に storeBreakdown=true として扱う）で一度だけ確定する。
 void postprocessAndReport(ThermalNetwork& network,
                           Graph& graph,
                           const TopologyCache& topo,
@@ -322,7 +325,8 @@ void postprocessAndReport(ThermalNetwork& network,
                           std::ostream& logFile,
                           std::chrono::high_resolution_clock::time_point startTime,
                           DirectTStats& stats,
-                          AcceptanceDefect* acceptance = nullptr);
+                          AcceptanceDefect* acceptance = nullptr,
+                          bool storeBreakdown = true);
 
 // 採用状態の熱収支を対角係数で正規化した温度欠損 [K] の最大。
 // balance は固定温度行の残差を空調側へ移した後の熱収支ベクトル。

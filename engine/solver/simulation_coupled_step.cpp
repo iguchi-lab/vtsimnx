@@ -79,6 +79,8 @@ CoupledStepData performCoupledStepCalculation(VentilationNetwork& ventNetwork,
         // pressureCalc=false の場合でも fixed_flow 等で flow_rate が入るため、移流用に同期する
         // pressureCalc=true の場合も換気計算結果を熱回路網に同期する
         thermalNetwork.syncFlowRatesFromVentilationNetwork(ventNetwork);
+        // 熱流の内訳は採用状態の validateCurrentState で一度だけ確定する（反復中は収支のみ）
+        thermalNetwork.setDeferHeatBreakdown(true);
         std::unique_ptr<ScopedLogSection> thermalScope;
         if (logEnabled) thermalScope = std::make_unique<ScopedLogSection>(logs, "熱計算");
         {

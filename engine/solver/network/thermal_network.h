@@ -78,6 +78,9 @@ private:
     // buildFromData のたびに増加。DirectT のトポロジキャッシュ無効化に使う。
     std::uint64_t topologyRevision_ = 0;
 
+    // 熱計算で熱流内訳の更新を採用状態の検査まで遅らせる（setDeferHeatBreakdown）
+    bool deferHeatBreakdown_ = false;
+
     // DirectT キャッシュ・作業バッファ（ネットワーク単位で所有し並列実行時の競合を避ける）
     std::unique_ptr<ThermalSolverLinearDirect::detail::DirectTSolverContext> directTContext_;
 
@@ -105,6 +108,12 @@ public:
         return NodeStateView{graph, keyToVertex, topologyRevision_};
     }
     ThermalSolverLinearDirect::detail::DirectTSolverContext& directTContext();
+
+    // true の間、熱計算は edge の出力用熱流内訳（heat_rate / current_q_*）を更新しない。
+    // 内訳は採用状態の ThermalSolverLinearDirect::validateCurrentState が確定する。
+    // 既定 false（solveTemperature 単体で内訳を読む呼び出し側の互換のため）。
+    void setDeferHeatBreakdown(bool defer) { deferHeatBreakdown_ = defer; }
+    bool deferHeatBreakdown() const { return deferHeatBreakdown_; }
 
     // ノード・エッジ操作
     Vertex addNode(const VertexProperties& node);
