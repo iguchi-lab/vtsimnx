@@ -13,7 +13,8 @@
 
 namespace ventilation {
 
-// 診断専用。圧力の残差・受理判定には使わない（受理は体積流量収支、§7-6.1）。
+// 診断専用。圧力の残差・受理判定には使わない（既定の受理は体積流量収支、§7-6.1。
+// ventilation_balance="mass" の受理は PressureFlowEval の Σṁ/ρ0）。
 // 各枝の質量流量を風上ノードの ρ(T)·Q とし、calc_p ノードで流入を正に集計する。
 struct MassBalanceDiagnostics {
     FlowBalanceMap volumeBalances; // [m³/s]

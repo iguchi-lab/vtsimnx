@@ -23,14 +23,23 @@ inline double openingCoefficient(const EdgeProperties& edge) {
     return edge.alpha * edge.area * std::sqrt(2.0 / archenv::DENSITY_DRY_AIR);
 }
 
-inline std::optional<double> pressureLossCoefficient(const EdgeProperties& edge) {
+// 質量収支（#155）で係数の密度を風上 ρ(T) にする版。
+inline double openingCoefficient(const EdgeProperties& edge, double density) {
+    return edge.alpha * edge.area * std::sqrt(2.0 / density);
+}
+
+inline std::optional<double> pressureLossCoefficient(const EdgeProperties& edge, double density) {
     double loss = edge.k_total;
     if (!(loss > 0.0) && edge.friction_factor > 0.0 &&
         edge.length >= 0.0 && edge.diameter > 0.0) {
         loss = edge.friction_factor * edge.length / edge.diameter + edge.zeta_total;
     }
     if (!(edge.area > 0.0) || !(loss > 0.0)) return std::nullopt;
-    return edge.area * std::sqrt(2.0 / (archenv::DENSITY_DRY_AIR * loss));
+    return edge.area * std::sqrt(2.0 / (density * loss));
+}
+
+inline std::optional<double> pressureLossCoefficient(const EdgeProperties& edge) {
+    return pressureLossCoefficient(edge, archenv::DENSITY_DRY_AIR);
 }
 
 inline double squareRootFlow(const PressureHead& head, double coefficient) {

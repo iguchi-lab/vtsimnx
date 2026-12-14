@@ -133,7 +133,7 @@ inline void assembleTemperatureCoeffsAtNode(const Graph& graph,
         if (std::abs(flowRate) < archenv::FLOW_RATE_MIN) return;
 
         if (moistOn) {
-            const double mDot = thermal_moist_air::massFlowKgPerS(flowRate);
+            const double mDot = thermal_moist_air::massFlowKgPerS(flowRate) * ep.advection_density_ratio;
             const double cpS = thermal_moist_air::moistAirCp(graph[sv].current_x);
             const double cpT = thermal_moist_air::moistAirCp(graph[tv].current_x);
             if (flowRate > 0) {
@@ -151,7 +151,8 @@ inline void assembleTemperatureCoeffsAtNode(const Graph& graph,
             return;
         }
 
-        const double mDotCp = archenv::DENSITY_DRY_AIR * archenv::SPECIFIC_HEAT_AIR * flowRate;
+        const double mDotCp = archenv::DENSITY_DRY_AIR * archenv::SPECIFIC_HEAT_AIR * flowRate *
+                              ep.advection_density_ratio;
         if (flowRate > 0) {
             if (tv == v && !(ep.is_aircon_inflow && graph[tv].on)) {
                 addCoeffOrKnown(sv, f * (+mDotCp));
@@ -202,7 +203,7 @@ inline void assembleMoistConstRhsAtNode(const Graph& graph,
     if (tc == EdgeProperties::TypeCode::Advection) {
         double flowRate = ep.flow_rate;
         if (std::abs(flowRate) < archenv::FLOW_RATE_MIN) return;
-        const double mDot = thermal_moist_air::massFlowKgPerS(flowRate);
+        const double mDot = thermal_moist_air::massFlowKgPerS(flowRate) * ep.advection_density_ratio;
         const double xs = graph[sv].current_x;
         const double xt = graph[tv].current_x;
         // 流入 = mDot*(h_s-h_t) → A*T = -hs - mDot*Lv*(xs-xt) のため b へ -潜熱項

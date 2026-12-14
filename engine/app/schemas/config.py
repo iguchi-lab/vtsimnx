@@ -195,6 +195,15 @@ class SimulationSection(_StrictExtraBase):
         description="風圧継続の対象とする固定圧ノード。未指定なら行き止まり除去前の calc_p=false 全ノード、空配列で無効"
         "空配列で風圧継続を無効化する。",
     )
+    ventilation_balance: Literal["volume", "mass"] | None = Field(
+        default=None,
+        description="換気の圧力収支と熱・湿気の移流。volume（既定）は体積流量収支・移流 ρ0·Q、"
+        "mass は質量流量収支・移流 ρ(T_風上)·Q（指定風量は ρ0·vol）。比較用のオプトイン（#155）",
+    )
+    ventilation_opening_density: Literal["upwind", "rho0"] | None = Field(
+        default=None,
+        description="ventilation_balance=mass のときだけ指定可。開口・圧損の係数の密度。upwind（既定）は風上 ρ(T)、rho0 は 1.2 kg/m³",
+    )
 
     @field_validator("warmup", mode="before")
     @classmethod
@@ -202,6 +211,14 @@ class SimulationSection(_StrictExtraBase):
         if isinstance(value, str):
             return {"start": value}
         return value
+
+    @model_validator(mode="after")
+    def _opening_density_requires_mass(self) -> "SimulationSection":
+        if self.ventilation_opening_density is not None and self.ventilation_balance != "mass":
+            raise ValueError(
+                "simulation.ventilation_opening_density は ventilation_balance='mass' のときだけ指定できます"
+            )
+        return self
 
 
 class NodeModel(_StrictExtraBase):

@@ -54,6 +54,7 @@ FIELD_UNITS: Mapping[str, str] = {
 SERIES_UNITS: Mapping[str, str] = {
     "vent_pressure": PRESSURE_PA,
     "vent_flow_rate": VOLUME_FLOW_M3_S,
+    "vent_mass_flow_rate": MASS_FLOW_KG_S,  # simulation.ventilation_balance="mass" のときだけ
     "thermal_temperature": TEMPERATURE_C,
     "thermal_heat_rate_advection": HEAT_RATE_W,
     "thermal_heat_rate_heat_generation": HEAT_RATE_W,

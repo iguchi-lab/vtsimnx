@@ -91,6 +91,8 @@ class SimConfigType(TypedDict):
     max_coupling_iteration: NotRequired[int]
     max_aircon_control_iteration: NotRequired[int]
     wind_pressure_nodes: NotRequired[list[str]]  # 外壁風圧ノード。未指定は calc_p=false 全ノード、[] で継続無効
+    ventilation_balance: NotRequired[str]  # "volume"（既定）/ "mass"（#155）
+    ventilation_opening_density: NotRequired[str]  # "upwind"（既定）/ "rho0"。mass のときだけ
 
 
 class NodeType(TypedDict):

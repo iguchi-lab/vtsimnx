@@ -85,6 +85,45 @@ def test_nested_unknown_controls_warn_or_reject():
         build_config_with_warnings(cfg, unknown_keys="error")
 
 
+@pytest.mark.parametrize(
+    "keys",
+    [
+        {"ventilation_balance": "volume"},
+        {"ventilation_balance": "mass"},
+        {"ventilation_balance": "mass", "ventilation_opening_density": "upwind"},
+        {"ventilation_balance": "mass", "ventilation_opening_density": "rho0"},
+    ],
+)
+def test_ventilation_balance_keys_survive_api_and_direct_builder(keys):
+    cfg = raw()
+    cfg["simulation"].update(keys)
+    for route in (
+        lambda c: c,
+        lambda c: prepare_raw_config(c, unknown_keys="error")[0],
+    ):
+        built, warnings = build_config_with_warnings(route(deepcopy(cfg)))
+        assert warnings == []
+        for name, value in keys.items():
+            assert built["simulation"][name] == value
+
+
+@pytest.mark.parametrize(
+    "keys",
+    [
+        {"ventilation_balance": "Mass"},
+        {"ventilation_balance": True},
+        {"ventilation_opening_density": "upwind"},
+        {"ventilation_balance": "volume", "ventilation_opening_density": "rho0"},
+        {"ventilation_balance": "mass", "ventilation_opening_density": "node"},
+    ],
+)
+def test_ventilation_balance_rejects_invalid_values_and_combinations(keys):
+    cfg = raw()
+    cfg["simulation"].update(keys)
+    with pytest.raises(ValidationError):
+        build_config_with_warnings(cfg)
+
+
 def test_debug_can_raise_explicit_log_level():
     cfg = raw()
     cfg["simulation"]["log"] = {"verbosity": 0}

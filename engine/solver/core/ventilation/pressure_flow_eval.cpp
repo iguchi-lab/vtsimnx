@@ -1,5 +1,6 @@
 #include "core/ventilation/pressure_flow_eval.h"
 #include "core/ventilation/flow_calculation.h"
+#include "core/ventilation/mass_flow.h"
 #include "core/ventilation/pressure_solver.h"
 #include "network/ventilation_network.h"
 #include "utils/utils.h"
@@ -119,7 +120,15 @@ std::optional<double> PressureFlowEval::calculateFlowForEdge(const VertexPressur
     if (!std::isfinite(dp)) {
         return std::nullopt;
     }
-    double flow = FlowCalculation::calculateUnifiedFlow(dp, edgeData);
+    double flow = 0.0;
+    if (ventilation::flow_curve::massBalance()) {
+        const double rhoK = ventilation::coefficientDensity(
+            dp, calculateDensity(graph[sv].current_t), calculateDensity(graph[tv].current_t));
+        flow = FlowCalculation::calculateUnifiedFlow(
+            dp, edgeData, FlowCalculation::resolveFlowLaw(edgeData), rhoK);
+    } else {
+        flow = FlowCalculation::calculateUnifiedFlow(dp, edgeData);
+    }
     if (!std::isfinite(flow)) {
         return std::nullopt;
     }
@@ -131,6 +140,7 @@ PressureFlowEval::FlowComputationResult PressureFlowEval::calculateFlowRates(
     FlowComputationResult result;
 
     const auto& graph = network_.getGraph();
+    const bool mass = ventilation::flow_curve::massBalance();
     if (keepBranchFlows) result.branchFlows.reserve(boost::num_edges(graph));
     auto edge_range = boost::edges(graph);
 
@@ -153,6 +163,11 @@ PressureFlowEval::FlowComputationResult PressureFlowEval::calculateFlowRates(
 
         std::pair<std::string, std::string> edgeKey = {sourceNode.key, targetNode.key};
         result.flows[edgeKey] += *flowOpt;
+        if (mass) {
+            result.balanceFlows[edgeKey] += *flowOpt * ventilation::massFlowRatio(
+                FlowCalculation::resolveFlowLaw(graph[edge]), *flowOpt,
+                calculateDensity(sourceNode.current_t), calculateDensity(targetNode.current_t));
+        }
         if (keepBranchFlows && !result.branchFlows.emplace(graph[edge].unique_id, *flowOpt).second) {
             result.ok = false;
             result.detail = "duplicate_branch_id:" + graph[edge].unique_id;
@@ -180,7 +195,9 @@ ventilation::PressureSolutionEvaluation PressureFlowEval::evaluatePressureSoluti
     eval.flowOk = true;
     eval.flows = std::move(flowComp.flows);
     eval.branchFlows = std::move(flowComp.branchFlows);
-    eval.allNodeBalances = verifyBalance(eval.flows);
+    // mass: Σṁ/ρ0 [m³/s 相当] で判定する。相対許容の Σ|Q| は体積流量のまま。
+    eval.allNodeBalances = verifyBalance(
+        ventilation::flow_curve::massBalance() ? flowComp.balanceFlows : eval.flows);
     eval.solvedNodeMetrics = ventilation::computePressureUnknownBalanceMetrics(
         eval.allNodeBalances,
         network_.getGraph(),

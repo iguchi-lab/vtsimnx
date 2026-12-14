@@ -25,6 +25,10 @@ CoeffSignatureBreakdown computeCoeffSignatureBreakdown(const Graph& graph, const
         double flowRate = ep.flow_rate;
         if (std::abs(flowRate) < archenv::FLOW_RATE_MIN) flowRate = 0.0;
         s.flowSig = hashDoubleBits(s.flowSig, flowRate);
+        // 質量収支では同じ Q でも ṁ が変わり得る（体積収支では常に 1）。
+        if (ep.advection_density_ratio != 1.0) {
+            s.flowSig = hashDoubleBits(s.flowSig, ep.advection_density_ratio);
+        }
         s.flowSig = fnv1a64_update(s.flowSig, ep.is_aircon_inflow ? 1u : 0u);
         // 風量不変でも enable 切替で係数が消えるため、署名に含める。
         s.flowSig = fnv1a64_update(s.flowSig, ep.current_enabled ? 1u : 0u);

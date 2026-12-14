@@ -65,7 +65,8 @@ std::vector<PassiveSupplyOutletConstraint> passiveSupplyOutletConstraints(
                 break;
             }
             if (edge.flow_rate == 0.0) continue;
-            const double flow = std::abs(edge.flow_rate);
+            // 湿気は質量流量で運ぶ（体積収支では比は 1）。
+            const double flow = std::abs(edge.flow_rate) * edge.advection_density_ratio;
             if (edge.flow_rate < 0.0) std::swap(source, target);
             if (target == outlet) {
                 if (source != av) { passive = false; break; }
@@ -76,7 +77,7 @@ std::vector<PassiveSupplyOutletConstraint> passiveSupplyOutletConstraints(
         if (!passive || !(inflow > std::numeric_limits<double>::epsilon()) ||
             !(outflow > std::numeric_limits<double>::epsilon())) continue;
         const double outletLimit = aircon::latent::saturationHumidityUpperBound(graph[outlet].current_t);
-        // The humidity equation is q_out*x_out = q_in*x_AC. Pressure may be
+        // The humidity equation is m_out*x_out = m_in*x_AC. Pressure may be
         // accepted with a small mass residual, so x_out need not equal x_AC.
         // Enforce the outlet constraint upstream, then solve water again.
         const double upstreamLimit = outletLimit * outflow / inflow *

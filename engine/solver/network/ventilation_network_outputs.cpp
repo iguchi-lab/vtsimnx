@@ -144,11 +144,22 @@ std::vector<double> VentilationNetwork::collectHumidityFluxValues() const {
         const Vertex tv = boost::target(e, graph);
         const auto& ep = graph[e];
         const double q = ep.flow_rate; // [m3/s], edge direction signed
+        const double mDot = PhysicalConstants::DENSITY_DRY_AIR * q * ep.advection_density_ratio;
         if (q >= 0.0) {
-            values[i] = PhysicalConstants::DENSITY_DRY_AIR * q * graph[sv].current_x;
+            values[i] = mDot * graph[sv].current_x;
         } else {
-            values[i] = PhysicalConstants::DENSITY_DRY_AIR * q * graph[tv].current_x;
+            values[i] = mDot * graph[tv].current_x;
         }
+    }
+    return values;
+}
+
+std::vector<double> VentilationNetwork::collectMassFlowRateValues() const {
+    (void)getFlowRateKeys();
+    std::vector<double> values(flowRateEdgesOrdered.size(), 0.0);
+    for (size_t i = 0; i < flowRateEdgesOrdered.size(); ++i) {
+        const auto& ep = graph[flowRateEdgesOrdered[i]];
+        values[i] = PhysicalConstants::DENSITY_DRY_AIR * ep.flow_rate * ep.advection_density_ratio;
     }
     return values;
 }

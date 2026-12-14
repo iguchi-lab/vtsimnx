@@ -558,6 +558,36 @@ SimulationConstants parseSimulationConstants(const nlohmann::json& config,
         });
     }
 
+    // 換気の収支（#155）。既定 "volume"。開口密度は "mass" のときだけ指定できる。
+    if (sim.contains("ventilation_balance") && !sim["ventilation_balance"].is_null()) {
+        const auto& value = sim["ventilation_balance"];
+        if (!value.is_string() ||
+            (value.get<std::string>() != "volume" && value.get<std::string>() != "mass")) {
+            throw std::runtime_error("Invalid 'simulation.ventilation_balance' (\"volume\"|\"mass\")");
+        }
+        outConstants.ventilationMassBalance = value.get<std::string>() == "mass";
+    }
+    if (sim.contains("ventilation_opening_density") && !sim["ventilation_opening_density"].is_null()) {
+        const auto& value = sim["ventilation_opening_density"];
+        if (!value.is_string() ||
+            (value.get<std::string>() != "upwind" && value.get<std::string>() != "rho0")) {
+            throw std::runtime_error(
+                "Invalid 'simulation.ventilation_opening_density' (\"upwind\"|\"rho0\")");
+        }
+        if (!outConstants.ventilationMassBalance) {
+            throw std::runtime_error(
+                "Invalid combination: simulation.ventilation_opening_density requires "
+                "ventilation_balance=\"mass\"");
+        }
+        outConstants.ventilationOpeningDensityRho0 = value.get<std::string>() == "rho0";
+    }
+    if (outConstants.ventilationMassBalance) {
+        logLine([&](std::ostringstream& oss) {
+            oss << "  換気の収支: mass（開口・圧損の係数密度: "
+                << (outConstants.ventilationOpeningDensityRho0 ? "rho0" : "upwind") << "）";
+        });
+    }
+
     // 潜熱フィードバックは moisture 連成＋温度計算が必須（非連成だと熱へ未反映になる）
     if (outConstants.latentCouplingMode != 0) {
         if (!outConstants.moistureCouplingEnabled) {

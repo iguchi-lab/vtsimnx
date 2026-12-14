@@ -53,6 +53,7 @@ run_calc は output.index を優先し、復元可能でなければ送信 confi
 |---|---|
 | vent_pressure | Pa |
 | vent_flow_rate | m³/s |
+| vent_mass_flow_rate | kg/s、`simulation.ventilation_balance="mass"` のときだけ（[第七章 §2.2](07_ventilation.md#22-質量流量収支オプトイン)） |
 | thermal_temperature | °C |
 | thermal_temperature_layer、thermal_temperature_capacity | °C、壁体の層ノード・容量ノード |
 | thermal_heat_rate_* | W、種類別熱流 |

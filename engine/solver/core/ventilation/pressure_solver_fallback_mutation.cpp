@@ -1,6 +1,8 @@
 #include "core/ventilation/pressure_solver_impl.h"
 #include "core/ventilation/pressure_fallback_solver.h"
 #include "core/ventilation/edge_mutation_guard.h"
+#include "core/ventilation/flow_law.h"
+#include "core/ventilation/mass_flow.h"
 #include "core/ventilation/pressure_solver_internal.h"
 
 #include <map>
@@ -61,7 +63,15 @@ PressureFallbackSolver::InterfaceFreezeResult PressureFallbackSolver::freezeInte
 
         auto itf = indivFlows.find(ep.unique_id);
         if (itf != indivFlows.end()) {
-            edgeGuard.convertToFixedFlow(e, itf->second);
+            // mass: 固定流量は ρ0 の体積として数えるので、元の枝の ṁ/ρ0 で固定する。
+            // 界面流量の一致判定（frozenFlows）は体積流量のまま。
+            double fixedFlow = itf->second;
+            if (ventilation::flow_curve::massBalance()) {
+                fixedFlow *= ventilation::massFlowRatio(
+                    FlowCalculation::resolveFlowLaw(ep), itf->second,
+                    calculateDensity(g[sv].current_t), calculateDensity(g[tv].current_t));
+            }
+            edgeGuard.convertToFixedFlow(e, fixedFlow);
             result.frozenFlows.emplace_back(e, itf->second);
             result.fixedFlowCount++;
         }

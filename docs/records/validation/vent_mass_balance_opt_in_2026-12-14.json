@@ -1,0 +1,325 @@
+{
+ "commit": "1630cfc07b7c6c5024aa0b673699b08eacb8c0e9",
+ "base_solver_sha256": "4a74a44151af024cd0ab6f32fc889f71ad0aa55e33b3cd5e40819c9a6985cc86",
+ "solver_sha256": "7e7f10d84cd1c5150a21837f61fc80152d83ed39520892f76e83f8d8fc2b5468",
+ "default_identity": [
+  {
+   "case": "config_01",
+   "input_sha256": "d09405f97196028acd9a6766b187def40af3c7437829089c00dac0fbb591b88f",
+   "series_files": 27,
+   "default_identical": true,
+   "volume_identical": true
+  },
+  {
+   "case": "ideal_room_load_single_room",
+   "input_sha256": "a7ae0a1edecb664d3fd93fbc22aabae050b3b45afb72b84c6b475f2bfa03efcf",
+   "series_files": 27,
+   "default_identical": true,
+   "volume_identical": true
+  },
+  {
+   "case": "multinode_030_0-40",
+   "input_sha256": "cf19b2b0825d33bff4f68b6cc1a3905ec618a2a5317195080b7ca845f38c2678",
+   "series_files": 27,
+   "default_identical": true,
+   "volume_identical": true
+  },
+  {
+   "case": "multinode_236_0-40",
+   "input_sha256": "523e03e3ec95c70d994a5a31266d51b1dd0da96e3c0993964654794a6cc16984",
+   "series_files": 27,
+   "default_identical": true,
+   "volume_identical": true
+  },
+  {
+   "case": "multinode_236_fan500",
+   "input_sha256": "4bd96c635d26c7eed747c7bb20679fe74fd77f80bb032955b11c2c758adede67",
+   "series_files": 27,
+   "default_identical": true,
+   "volume_identical": true
+  },
+  {
+   "case": "multinode_236_year",
+   "input_sha256": "4a8d0a8768512ab48e814af2229dfe4e192c40201f8f9df27abd12ec994c9686",
+   "series_files": 27,
+   "default_identical": true,
+   "volume_identical": true
+  },
+  {
+   "case": "neutral_close",
+   "input_sha256": "fc2742c71e4919f21672c2c367ac580dc9ae000de560a0cedad48d808a3cf64a",
+   "series_files": 27,
+   "default_identical": true,
+   "volume_identical": true
+  },
+  {
+   "case": "neutral_open",
+   "input_sha256": "6650bb9eb0bf10541151c1206d77178e731b1d9d91d890c545c70b031138fdfe",
+   "series_files": 27,
+   "default_identical": true,
+   "volume_identical": true
+  },
+  {
+   "case": "onenode_236_fan500",
+   "input_sha256": "8c341fe6e9ba5265522b5ec7260957ff76eb4674a53f9775c2ee42136dbf4bcc",
+   "series_files": 27,
+   "default_identical": true,
+   "volume_identical": true
+  },
+  {
+   "case": "onenode_239_year",
+   "input_sha256": "ee6fb6a3caaea927561c6e0f7e20757ad3fa431c09030b4adcaf1c8923d93758",
+   "series_files": 27,
+   "default_identical": true,
+   "volume_identical": true
+  },
+  {
+   "case": "onenode_4_0-40",
+   "input_sha256": "b9206214557c6294946d89105b730b1c1aa67d7e7ec6133c2cc7af81068a39ef",
+   "series_files": 27,
+   "default_identical": true,
+   "volume_identical": true
+  },
+  {
+   "case": "onenode_fan_236_year",
+   "input_sha256": "4e25de89235a69611da3f9970d179b9bd824ad8b1f701fc0015b0a71da9f72cc",
+   "series_files": 27,
+   "default_identical": true,
+   "volume_identical": true
+  },
+  {
+   "case": "vs_simheat_8760",
+   "input_sha256": "f08adec87f5f42b88e6d1813704cf165df5d95e2451193a41b1377ec2baa9f83",
+   "series_files": 27,
+   "default_identical": true,
+   "volume_identical": true
+  },
+  {
+   "case": "vs_simheat_8760_free_running",
+   "input_sha256": "361849c943f31c9ea67f0756f67cb92d31df33391984ce124563b7c2be2b1a30",
+   "series_files": 27,
+   "default_identical": true,
+   "volume_identical": true
+  }
+ ],
+ "mass_runs": [
+  {
+   "case": "config_01",
+   "variant": "mass",
+   "status": "ok",
+   "ventilation_tolerance": 1e-06,
+   "length": 24,
+   "mass_flow_series": true
+  },
+  {
+   "case": "ideal_room_load_single_room",
+   "variant": "mass",
+   "status": "ok",
+   "ventilation_tolerance": 1e-06,
+   "length": 6,
+   "mass_flow_series": true
+  },
+  {
+   "case": "multinode_030_0-40",
+   "variant": "mass",
+   "status": "ok",
+   "ventilation_tolerance": 1e-06,
+   "length": 1,
+   "mass_flow_series": true
+  },
+  {
+   "case": "multinode_236_0-40",
+   "variant": "mass",
+   "status": "ok",
+   "ventilation_tolerance": 1e-06,
+   "length": 1,
+   "mass_flow_series": true
+  },
+  {
+   "case": "multinode_236_fan500",
+   "variant": "mass",
+   "status": "ok",
+   "ventilation_tolerance": 1e-06,
+   "length": 1,
+   "mass_flow_series": true
+  },
+  {
+   "case": "multinode_236_fan500",
+   "variant": "mass_rho0",
+   "status": "ok",
+   "ventilation_tolerance": 1e-06,
+   "length": 1,
+   "mass_flow_series": true
+  },
+  {
+   "case": "multinode_236_year",
+   "variant": "mass",
+   "status": "error",
+   "ventilation_tolerance": 1e-12,
+   "length": 8760,
+   "mass_flow_series": false,
+   "error": "シミュレーション実行中にエラーが発生しました: Pressure solver did not accept solution during coupled step (method=none)",
+   "first_rejected_timestep_index": 7394
+  },
+  {
+   "case": "multinode_236_year",
+   "variant": "mass_rho0",
+   "status": "error",
+   "ventilation_tolerance": 1e-12,
+   "length": 8760,
+   "mass_flow_series": false,
+   "error": "シミュレーション実行中にエラーが発生しました: Pressure solver did not accept solution during coupled step (method=none)",
+   "first_rejected_timestep_index": 7394
+  },
+  {
+   "case": "multinode_236_year",
+   "variant": "mass_rho0_tol1e-11",
+   "status": "ok",
+   "ventilation_tolerance": 1e-11,
+   "length": 8760,
+   "mass_flow_series": true
+  },
+  {
+   "case": "multinode_236_year",
+   "variant": "mass_tol1e-11",
+   "status": "ok",
+   "ventilation_tolerance": 1e-11,
+   "length": 8760,
+   "mass_flow_series": true
+  },
+  {
+   "case": "neutral_close",
+   "variant": "mass",
+   "status": "ok",
+   "ventilation_tolerance": 1e-06,
+   "length": 1,
+   "mass_flow_series": true
+  },
+  {
+   "case": "neutral_open",
+   "variant": "mass",
+   "status": "ok",
+   "ventilation_tolerance": 1e-06,
+   "length": 1,
+   "mass_flow_series": true
+  },
+  {
+   "case": "neutral_open",
+   "variant": "mass_rho0",
+   "status": "ok",
+   "ventilation_tolerance": 1e-06,
+   "length": 1,
+   "mass_flow_series": true
+  },
+  {
+   "case": "onenode_236_fan500",
+   "variant": "mass",
+   "status": "ok",
+   "ventilation_tolerance": 1e-06,
+   "length": 1,
+   "mass_flow_series": true
+  },
+  {
+   "case": "onenode_236_fan500",
+   "variant": "mass_rho0",
+   "status": "ok",
+   "ventilation_tolerance": 1e-06,
+   "length": 1,
+   "mass_flow_series": true
+  },
+  {
+   "case": "onenode_239_year",
+   "variant": "mass",
+   "status": "ok",
+   "ventilation_tolerance": 1e-12,
+   "length": 8760,
+   "mass_flow_series": true
+  },
+  {
+   "case": "onenode_239_year",
+   "variant": "mass_rho0",
+   "status": "ok",
+   "ventilation_tolerance": 1e-12,
+   "length": 8760,
+   "mass_flow_series": true
+  },
+  {
+   "case": "onenode_4_0-40",
+   "variant": "mass",
+   "status": "ok",
+   "ventilation_tolerance": 1e-06,
+   "length": 1,
+   "mass_flow_series": true
+  },
+  {
+   "case": "onenode_fan_236_year",
+   "variant": "mass",
+   "status": "ok",
+   "ventilation_tolerance": 1e-12,
+   "length": 8760,
+   "mass_flow_series": true
+  },
+  {
+   "case": "onenode_fan_236_year",
+   "variant": "mass_rho0",
+   "status": "ok",
+   "ventilation_tolerance": 1e-12,
+   "length": 8760,
+   "mass_flow_series": true
+  },
+  {
+   "case": "vs_simheat_8760",
+   "variant": "mass",
+   "status": "ok",
+   "ventilation_tolerance": 1e-06,
+   "length": 8760,
+   "mass_flow_series": true
+  },
+  {
+   "case": "vs_simheat_8760_free_running",
+   "variant": "mass",
+   "status": "ok",
+   "ventilation_tolerance": 1e-06,
+   "length": 8760,
+   "mass_flow_series": true
+  }
+ ],
+ "multinode_236_year_advection": {
+  "S0_volume_rho0": {
+   "room_warmer_than_outdoor": {
+    "hours": 5205,
+    "advection_heat_kwh": -1028.1279978800212,
+    "outdoor_inflow_m3": 331682.694915629
+   },
+   "room_cooler_than_outdoor": {
+    "hours": 3555,
+    "advection_heat_kwh": 487.1281429616559,
+    "outdoor_inflow_m3": 250488.75580151472
+   }
+  },
+  "S2_mass_tol1e-11": {
+   "room_warmer_than_outdoor": {
+    "hours": 5205,
+    "advection_heat_kwh": -1054.8715705071152,
+    "outdoor_inflow_m3": 326529.69772735087
+   },
+   "room_cooler_than_outdoor": {
+    "hours": 3555,
+    "advection_heat_kwh": 482.50447063627496,
+    "outdoor_inflow_m3": 253081.56183735526
+   }
+  },
+  "S2_mass_rho0_tol1e-11": {
+   "room_warmer_than_outdoor": {
+    "hours": 5205,
+    "advection_heat_kwh": -1054.8715705071152,
+    "outdoor_inflow_m3": 326529.69772735087
+   },
+   "room_cooler_than_outdoor": {
+    "hours": 3555,
+    "advection_heat_kwh": 482.50447063627496,
+    "outdoor_inflow_m3": 253081.56183735526
+   }
+  }
+ }
+}

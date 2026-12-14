@@ -14,7 +14,7 @@ using BranchFlowRateMap = std::unordered_map<std::string, double>;
 
 // 換気体積流量収支の物理指標。
 // ventilationTolerance は「計算圧力ノード（calc_p）体積流量収支の最大絶対値 [m³/s]」として解釈する。
-// （質量流量ではなく体積流量。湿度移流のみ後段で ρ を掛けて [kg/s] に変換する。）
+// （既定は体積流量。ventilation_balance="mass" では balance に Σṁ/ρ0 [m³/s 相当] が入る。）
 struct BalanceMetrics {
     double maxAbs = 0.0;
     double l1 = 0.0;
