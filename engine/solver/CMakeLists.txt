@@ -211,6 +211,10 @@ if(VTSIMNX_BUILD_CPP_TESTS)
         core_physics_known_solutions
         acmodel_core
         aircon_controller
+        aircon_capacity
+        aircon_airflow
+        aircon_latent
+        aircon_power
         hrv_controller
         app_smoke
         artifact_io_strict

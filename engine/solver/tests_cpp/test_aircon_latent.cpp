@@ -1,0 +1,558 @@
+// 空調の潜熱・湿度: コイル除湿、飽和制約、潜熱フィードバック
+#include "aircon_test_support.h"
+
+using namespace aircon_test;
+
+namespace {
+
+// Issue #24: locate the actual dry/wet transition without duplicating its formula.
+void testReportAoAfReferenceValues() {
+    // Committee report pp.44-45, steps 4-8, evaluated independently in SI.
+    // Current coupled inlet is deliberately used, per the requested scope.
+    for (const std::string method : {"coil_aoaf", "aoaf", "literature"}) {
+        VertexProperties node{};
+        node.control_mode = AirconControlMode::TemperaturePriority;
+        node.ac_spec = {{"latent_method", method}, {"Af", 0.133}, {"Ao", 4.84}};
+        AirconValidationData data{};
+        data.indoorTemp = 28.0;
+        data.airconTemp = 16.0;
+        data.indoorX = 0.014;
+        const auto wet = aircon::latent::estimateLatentProcess(
+            data, OperationMode::Cooling, 3621.6, 0.25, node, false);
+        expectNear(wet.coilTemp, 13.649849793599046, 1e-8, "report step 7 coil temperature");
+        expectNear(wet.latentHeatCapacity, 3132.649770323904, 1e-5,
+            "report step 8 latent watts (unconstrained outlet)");
+        data.indoorX = 0.004;
+        const auto dry = aircon::latent::estimateLatentProcess(
+            data, OperationMode::Cooling, 3621.6, 0.25, node, false);
+        expectTrue(std::isfinite(dry.coilTemp), "regularized dry coil has finite temperature");
+        expectNear(dry.latentHeatCapacity, 0.0, 1e-9, "report dry branch");
+    }
+}
+
+void testCoilDewPointContinuity() {
+    struct CoilCase { double t, sensible, flow, faceArea, surfaceArea; };
+    const std::vector<CoilCase> cases = {
+        {27.5, 4725.0, 0.3, 0.133, 4.84},
+        {30.0, 3000.0, 0.2, 0.133, 4.84},
+        {24.0, 1500.0, 0.15, 0.133, 4.84},
+        {27.5, 4725.0, 0.3, 0.2, 6.0},
+    };
+    for (const auto& c : cases) {
+        for (const std::string method : {"coil_aoaf", "aoaf", "literature"}) {
+            for (const bool moist : {false, true}) {
+                VertexProperties node{};
+                node.current_pre_rh = std::numeric_limits<double>::quiet_NaN();
+                node.ac_spec = {{"latent_method", method}, {"Af", c.faceArea}, {"Ao", c.surfaceArea}};
+                AirconValidationData data{};
+                data.indoorTemp = c.t;
+                data.airconTemp = c.t - c.sensible /
+                    (archenv::SPECIFIC_HEAT_AIR * archenv::DENSITY_DRY_AIR * c.flow);
+                auto evaluate = [&](double x) {
+                    data.indoorX = x;
+                    return aircon::latent::estimateLatentProcess(
+                        data, OperationMode::Cooling, c.sensible, c.flow, node, moist);
+                };
+                const double wetX = archenv::absolute_humidity(c.t, 100.0);
+                expectNear(evaluate(0.0).latentHeatCapacity, 0.0, 1e-10, "dry air has no latent load");
+                expectTrue(evaluate(wetX).latentHeatCapacity > 1.0, "wet side of coil onset exists");
+                double low = 0.0, high = wetX;
+                for (int i = 0; i < 60; ++i) {
+                    const double mid = 0.5 * (low + high);
+                    if (evaluate(mid).latentHeatCapacity > 1e-9) high = mid;
+                    else low = mid;
+                }
+                constexpr double epsilonX = 1e-8;
+                const auto below = evaluate(low - epsilonX);
+                const auto above = evaluate(high + epsilonX);
+                expectNear(below.latentHeatCapacity, 0.0, 1e-7, "below dew boundary stays dry");
+                expectTrue(above.latentHeatCapacity > 0.0 && above.latentHeatCapacity < 0.1,
+                           "latent load must start continuously at zero: " + method +
+                           " above_W=" + std::to_string(above.latentHeatCapacity));
+                expectTrue(std::abs(above.supplyX - below.supplyX) < 1e-7,
+                           "supply humidity must be continuous across dew boundary");
+                const double saturationX = archenv::absolute_humidity(data.airconTemp, 100.0);
+                expectTrue(std::abs(evaluate(saturationX + epsilonX).latentHeatCapacity -
+                                    evaluate(saturationX - epsilonX).latentHeatCapacity) < 0.1,
+                           "latent load stays continuous across outlet saturation limit");
+                double previousLoad = 0.0;
+                for (int i = 0; i <= 64; ++i) {
+                    const double x = wetX * i / 64.0;
+                    const auto result = evaluate(x);
+                    expectTrue(std::isfinite(result.latentHeatCapacity) && result.latentHeatCapacity >= 0.0,
+                               "coil latent load is finite and nonnegative");
+                    expectTrue(result.latentHeatCapacity + 1e-7 >= previousLoad,
+                               "coil latent load increases with inlet humidity");
+                    expectTrue(result.supplyX >= 0.0 && result.supplyX <= x,
+                               "cooling coil cannot create water or return negative humidity");
+                    expectNear(result.condensationRateKgPerS,
+                               archenv::DENSITY_DRY_AIR * c.flow * (x - result.supplyX), 1e-12,
+                               "condensate matches air-side water removal");
+                    previousLoad = result.latentHeatCapacity;
+                }
+                if (method == "coil_aoaf" && !moist) {
+                    std::cout << "coil onset: T=" << c.t << " sensible_W=" << c.sensible
+                              << " x=" << high << " latent_just_above_W=" << above.latentHeatCapacity << "\n";
+                }
+            }
+        }
+    }
+}
+
+void testPassiveDischargeWaterBalance() {
+    for (const std::string variant : {"parallel_reverse", "disabled", "storage", "source",
+                                     "mixing", "conduction", "controlled_room"}) {
+        ThermalNetwork net;
+        auto ac = makeNode("AC", "aircon", 15.0);
+        ac.in_node = "return";
+        ac.set_node = variant == "controlled_room" ? "outlet" : "room";
+        net.addNode(ac);
+        auto outlet = makeNode("outlet", "normal", 15.0);
+        outlet.calc_x = true;
+        outlet.v = variant == "storage" ? 1.0 : 0.0;
+        net.addNode(outlet);
+        net.addNode(makeNode("room", "normal", 27.0));
+        auto edge = [&](const std::string& key, const std::string& source,
+                        const std::string& target, double flow, bool enabled = true,
+                        double generation = 0.0, const std::string& type = "advection") {
+            EdgeProperties e{};
+            e.key = e.unique_id = key;
+            e.source = source;
+            e.target = target;
+            e.type = type;
+            e.flow_rate = flow;
+            e.current_enabled = enabled;
+            e.current_humidity_generation = generation;
+            net.addEdge(e);
+        };
+        edge("in1", "AC", "outlet", 0.1);
+        edge("in2", "outlet", "AC", -0.2);
+        edge("out1", "outlet", "room", 0.1);
+        edge("out2", "room", "outlet", -0.2 + 3e-6);
+        if (variant == "source") edge("gen", "room", "outlet", 0.0, true, 1e-6);
+        if (variant == "mixing") edge("mix", "room", "outlet", 1e-6);
+        if (variant == "conduction") edge("heat", "room", "outlet", 0.0, true, 0.0, "conductance");
+        if (variant == "disabled") edge("ignored", "room", "outlet", 1.0, false, 1.0);
+        const auto constraints = aircon::network_utils::passiveSupplyOutletConstraints(net, ac);
+        if (variant != "parallel_reverse" && variant != "disabled") {
+            expectTrue(constraints.empty(), variant + ": general rooms/sources must not use plenum constraint");
+            continue;
+        }
+        expectTrue(constraints.size() == 1, variant + ": one discharge constraint");
+        if (constraints.empty()) continue;
+        const auto& c = constraints.front();
+        const double sat = archenv::absolute_humidity(15.0, 100.0);
+        expectNear(c.supplyXUpperBound / c.outletXUpperBound, 1.0 - 1e-5, 1e-12,
+                   "parallel and reversed flows preserve the plenum water balance");
+        expectTrue(c.supplyXUpperBound * 0.3 / (0.3 - 3e-6) < sat,
+                   "water-conserving outlet stays below saturation");
+
+        // Annual ideal_rh60_1 stopped at August 11 02:00 with an outlet
+        // 4.9e-17 kg/kg above the guarded target, still below saturation.
+        // A linear solve need not reproduce an upstream bound bit for bit.
+        auto inlet = makeNode("return", "normal", 30.0);
+        inlet.current_x = 0.020;
+        net.addNode(inlet);
+        auto& supply = net.getNode("AC");
+        supply.on = true;
+        supply.outside_node = "return";
+        supply.ac_spec = {{"latent_method", "none"}};
+        supply.current_x = c.supplyXUpperBound;
+        auto& discharge = net.getNode("outlet");
+        discharge.current_x = c.outletXUpperBound + 5e-17;
+        AirconController controller;
+        int calls = 0;
+        std::vector<CallRecord> history;
+        controller.registerModelForTesting("AC", std::make_unique<FakeAirconModel>(&calls, &history));
+        FlowRateMap flows;
+        flows[{"return", "AC"}] = 0.3;
+        std::ostringstream logs;
+        expectTrue(controller.acceptedHumidityConverged(net, flows, 1e-9, logs),
+                   "sub-saturated discharge must not stall on a roundoff-sized target overshoot");
+        aircon::latent::LatentProcessResult boundary;
+        boundary.supplyXUpperBound = c.supplyXUpperBound;
+        boundary.supplyX = c.supplyXUpperBound;
+        boundary.condensationRateKgPerS = 1e-4;
+        supply.aircon_moisture_removal_kg_s = boundary.condensationRateKgPerS;
+        supply.current_x = c.supplyXUpperBound + 5e-17;
+        const double acceptedX = supply.current_x;
+        expectTrue(!aircon::latent::supplyHumidityNeedsUpdate(supply, boundary, 1e-9),
+                   "sub-saturated AC also distinguishes guarded target from physical acceptance");
+        expectTrue(!aircon::latent::applySupplyHumidityToAirconNode(net, "AC", boundary, 1e-9),
+                   "tiny safe target drift cannot consume the boundary iteration budget");
+        expectNear(supply.current_x, acceptedX, 0,
+                   "within-tolerance acceptance never silently changes the solved water state");
+        discharge.current_x = sat * (1.0 + 1e-7);
+        expectTrue(aircon::latent::applySupplyHumidityToAirconNode(net, "AC", boundary, 1e-9),
+                   "supersaturated plenum still forces the upstream boundary to be reapplied");
+        expectTrue(!controller.acceptedHumidityConverged(net, flows, 1e-9, logs),
+                   "true discharge supersaturation is rejected");
+        discharge.current_x = std::numeric_limits<double>::quiet_NaN();
+        expectTrue(!controller.acceptedHumidityConverged(net, flows, 1e-9, logs),
+                   "non-finite discharge humidity is rejected");
+    }
+}
+
+void testMixedDischargeSaturationAcceptance() {
+    ThermalNetwork net;
+    auto ac = makeNode("AC", "aircon", 5.03);
+    ac.on = true; ac.in_node = "return"; ac.set_node = "room"; ac.outside_node = "return";
+    ac.ac_spec = {{"latent_method", "none"}};
+    ac.current_x = aircon::latent::saturationHumidityUpperBound(ac.current_t);
+    net.addNode(ac);
+    auto inlet = makeNode("return", "normal", 28.0);
+    inlet.current_x = 0.018; net.addNode(inlet);
+    net.addNode(makeNode("room", "normal", 26.0));
+    auto outlet = makeNode("outlet", "normal", 7.38104);
+    outlet.calc_x = true; outlet.v = 0.0;
+    outlet.current_x = 0.00641686; // Annual reverse-flow mixture: RH about 100.68%.
+    net.addNode(outlet);
+    auto edge = [&](const std::string& key, const std::string& from,
+                    const std::string& to, double q) {
+        EdgeProperties e{};
+        e.key = e.unique_id = key; e.source = from; e.target = to;
+        e.type = "advection"; e.flow_rate = q; e.current_enabled = true;
+        net.addEdge(e);
+    };
+    edge("supply", "AC", "outlet", 0.045);
+    edge("reverse", "outlet", "return", -0.005);
+    edge("discharge", "outlet", "room", 0.050);
+    expectTrue(aircon::network_utils::passiveSupplyOutletConstraints(net, ac).empty(),
+               "a mixed outlet must not invent an upstream pure-supply humidity cap");
+    expectTrue(aircon::network_utils::supplyOutletKeys(net, ac).size() == 1,
+               "reverse inflow must not remove the outlet from saturation checks");
+    AirconController controller;
+    controller.registerModelForTesting("AC", std::make_unique<FakeAirconModel>(nullptr, nullptr));
+    FlowRateMap flows;
+    flows[{"return", "AC"}] = 0.045;
+    std::ostringstream logs;
+    expectTrue(!controller.invalidMixedSupplyOutlet(net, flows).empty(),
+               "a mixed supersaturated operating point is unavailable without plenum condensation");
+    expectTrue(!controller.acceptedHumidityConverged(net, flows, 1e-7, logs),
+               "common acceptance includes the actual mixed outlet");
+    expectNear(net.getNode("outlet").current_x, outlet.current_x, 0.0,
+               "checking a mixed outlet must not silently delete water");
+    net.getNode("outlet").current_x = aircon::latent::saturationHumidityUpperBound(outlet.current_t);
+    expectTrue(controller.invalidMixedSupplyOutlet(net, flows).empty(),
+               "unsaturated reverse-flow mixing remains admissible");
+}
+
+void testSettledFanTrialAdvancesToDehumidification() {
+    ThermalNetwork thermal;
+    VentilationNetwork ventilation;
+    auto room = makeNode("ROOM", "normal", 26.2392);
+    room.current_x = archenv::absolute_humidity(room.current_t, 63.33);
+    thermal.addNode(room);
+    auto inlet = makeNode("RETURN", "normal", 27.0);
+    inlet.current_x = 0.014;
+    thermal.addNode(inlet);
+    auto ac = makeNode("AC", "aircon", 26.9993);
+    ac.on = true; ac.in_node = ac.outside_node = "RETURN"; ac.set_node = "ROOM";
+    ac.current_x = inlet.current_x;
+    ac.control_mode = AirconControlMode::HumidityPriority; ac.current_pre_rh = 60.0;
+    ac.current_requested_pre_temp = 27.0; ac.current_pre_temp = room.current_t;
+    ac.aircon_control_state = AirconControlState::SetpointControlled;
+    ac.aircon_step.humidity_overcool_hold = ac.aircon_step.humidity_demand = true;
+    ac.aircon_step.humidity_supply_request = 0.006;
+    ac.aircon_step.humidity_search_low = 26.23919; ac.aircon_step.humidity_search_high = 26.239204;
+    ac.ac_spec = {{"latent_method", "none"}, {"Q", {{"cooling", {{"rtd", 7.2}}}}}};
+    ac.initializeAirconSpec();
+    thermal.addNode(ac);
+    AirconController controller;
+    controller.registerModelForTesting("AC", std::make_unique<FakeAirconModel>(nullptr, nullptr));
+    FlowRateMap flows;
+    flows[{"RETURN", "AC"}] = 0.045;
+    SimulationConstants constants{};
+    constants.humidityCalc = true;
+    std::ostringstream logs;
+    int iterations = 0;
+    expectTrue(controller.checkAndAdjustCapacity(thermal, ventilation, constants, flows, logs, iterations),
+               "settled fan-only root cannot be accepted while humidity is still demanded");
+    expectNear(thermal.getNode("AC").current_pre_temp, room.current_t, 0.0,
+               "phase transition first requests re-evaluation at the same temperature");
+    expectTrue(controller.checkAndAdjustCapacity(thermal, ventilation, constants, flows, logs, iterations),
+               "the next evaluation starts the dehumidification root");
+    expectTrue(thermal.getNode("AC").current_pre_temp < room.current_t-0.1,
+               "humidity request lowers the effective temperature after fan-only evaluation");
+}
+
+} // namespace
+
+int main() {
+    testMixedDischargeSaturationAcceptance();
+    testSettledFanTrialAdvancesToDehumidification();
+    // Reference BF varies with actual network airflow, without changing that flow.
+    {
+        VertexProperties node{};
+        node.ac_spec = {{"latent_method", "bf"}, {"bf_reference_flow_rate", 0.4}};
+        expectNear(aircon::latent::effectiveBypassFactor(node, 0.4), 0.1, 1e-12,
+                   "reference airflow uses default reference BF 0.1");
+        expectNear(aircon::latent::effectiveBypassFactor(node, 0.2), 0.01, 1e-12,
+                   "half reference airflow improves contact");
+        expectNear(aircon::latent::effectiveBypassFactor(node, 0.8), std::sqrt(0.1), 1e-12,
+                   "double reference airflow increases bypass");
+        node.ac_spec["V_inner"] = {{"cooling", {{"rtd", 0.8}}}};
+        expectNear(aircon::latent::effectiveBypassFactor(node, 0.4), 0.1, 1e-12,
+                   "explicit reference overrides catalog rating");
+        node.ac_spec.erase("bf_reference_flow_rate");
+        expectNear(aircon::latent::effectiveBypassFactor(node, 0.4), 0.01, 1e-12,
+                   "catalog rated cooling airflow supplies the reference");
+        node.ac_spec["bf_flow_correction"] = false;
+        expectNear(aircon::latent::effectiveBypassFactor(node, 0.4), 0.1, 1e-12,
+                   "fixed-BF compatibility is explicit");
+    }
+    // BF is a single-surface contact model. The restored report Ao/Af model
+    // uses arithmetic-mean driving states, so these BF identities do not apply.
+    for (const std::string method : {"bf"}) {
+        for (const double flow : {0.003, 0.015, 0.05, 0.2510001063, 0.8}) {
+            for (const double xin : {0.004, 0.01082139648, 0.020}) {
+                VertexProperties node{};
+                node.control_mode = AirconControlMode::TemperaturePriority;
+                node.ac_spec = {{"latent_method", method}, {"Af", 0.133}, {"Ao", 4.84},
+                               {"bf_reference_flow_rate", 0.4575541667}};
+                AirconValidationData data{};
+                data.indoorTemp = 28.38200378;
+                data.airconTemp = 15.71959877;
+                data.indoorX = xin;
+                const double sensible = archenv::DENSITY_DRY_AIR * flow *
+                    archenv::SPECIFIC_HEAT_AIR * (data.indoorTemp-data.airconTemp);
+                for (bool moist : {false, true}) {
+                    const auto result = aircon::latent::estimateLatentProcess(
+                        data, OperationMode::Cooling, sensible, flow, node, moist);
+                    expectTrue(std::isfinite(result.coilTemp) && result.coilTemp <= data.airconTemp,
+                               "cooling surface cannot be warmer than outlet: " + method);
+                    expectTrue(result.supplyX >= std::min(xin, result.coilX) - 1e-7,
+                               "outlet cannot cross the wet-surface humidity: " + method);
+                    expectTrue(result.supplyX <= xin && result.supplyX >= 0.0,
+                               "no humidification or negative water: " + method);
+                    expectNear(result.condensationRateKgPerS,
+                        archenv::DENSITY_DRY_AIR * flow * (xin-result.supplyX), 1e-12,
+                        "condensate uses actual network airflow, including below 400 m3/h");
+                    const double bf = result.effectiveBypassFactor;
+                    expectNear(bf*data.indoorTemp+(1-bf)*result.coilTemp,
+                               data.airconTemp, 1e-9, "single surface reproduces sensible outlet");
+                }
+            }
+        }
+    }
+    // A default migration must preserve explicit values, including zero and aliases.
+    {
+        AirconValidationData data{};
+        data.indoorTemp = 28.0;
+        data.airconTemp = 16.0;
+        data.indoorX = 0.012;
+        constexpr double flow = 0.25;
+        const double sensible = archenv::DENSITY_DRY_AIR * flow *
+            archenv::SPECIFIC_HEAT_AIR * (data.indoorTemp - data.airconTemp);
+        auto evaluate = [&](const nlohmann::json& spec) {
+            VertexProperties node{};
+            node.control_mode = AirconControlMode::TemperaturePriority;
+            node.ac_spec = spec;
+            return aircon::latent::estimateLatentProcess(
+                data, OperationMode::Cooling, sensible, flow, node, false);
+        };
+        const auto implicit = evaluate({{"latent_method", "bf"}});
+        const auto explicitDefault = evaluate({{"latent_method", "bf"}, {"bf", 0.1}});
+        const auto previousDefault = evaluate({{"latent_method", "bf"}, {"bf", 0.2}});
+        expectNear(implicit.supplyX, explicitDefault.supplyX, 1e-12,
+                   "omitted BF uses 0.1");
+        expectNear(implicit.coilTemp, explicitDefault.coilTemp, 1e-12,
+                   "default BF uses the same coil state as explicit 0.1");
+        expectTrue(previousDefault.latentHeatCapacity > implicit.latentHeatCapacity + 1.0,
+                   "explicit old BF=0.2 remains distinct from the new default");
+        for (const char* alias : {"bf", "BF", "bypass_factor"}) {
+            for (const double value : {0.0, 0.1, 0.2}) {
+                const auto actual = evaluate({{"latent_method", "bf"}, {alias, value}});
+                const auto canonical = evaluate({{"latent_method", "bf"}, {"bf", value}});
+                expectNear(actual.supplyX, canonical.supplyX, 1e-12,
+                           std::string("explicit BF alias is preserved: ") + alias);
+            }
+        }
+        const auto zero = evaluate({{"latent_method", "bf"}, {"bf", 0.0}});
+        expectNear(zero.coilTemp, data.airconTemp, 1e-12,
+                   "BF=0 is an explicit value, not a missing default");
+    }
+    testPassiveDischargeWaterBalance();
+    {
+        const double t = 25.0000001;
+        const double x = std::nextafter(archenv::absolute_humidity(t, 100.0), 0.0);
+        expectTrue(x < archenv::absolute_humidity(t, 100.0),
+                   "serialization fixture is unsaturated in double precision");
+        expectTrue(static_cast<double>(static_cast<float>(x)) >
+                       archenv::absolute_humidity(static_cast<float>(t), 100.0),
+                   "serialization fixture becomes supersaturated in f32 artifacts");
+        expectTrue(!aircon::latent::unsaturatedBeforeAndAfterSerialization(t, x),
+                   "artifact-only supersaturation is rejected without an RH tolerance");
+        expectTrue(aircon::latent::unsaturatedBeforeAndAfterSerialization(
+                       t, aircon::latent::saturationHumidityUpperBound(t)),
+                   "guarded boundary survives artifact rounding");
+    }
+    expectNear(archenv::saturation_vapor_pressure(100.0), 101324.6, 1e-7,
+               "saturation reference matches Python report conversion");
+    expectNear(archenv::saturation_vapor_pressure(-20.0), 103.07, 0.1,
+               "saturation over ice at -20 C (Goff-Gratch)");
+    testReportAoAfReferenceValues();
+    testCoilDewPointContinuity();
+    TwoAirconFixture fixture;
+    auto& thermal = fixture.thermal;
+    auto& flowRates = fixture.flowRates;
+    auto& controller = fixture.controller;
+
+    // OFF/heating humidity belongs to the implicit mixing equation. Controller
+    // updates must not overwrite a solved value with a stale inlet snapshot.
+    {
+        auto& b = thermal.getNode("B");
+        auto& in = thermal.getNode("IN");
+        b.on = false;
+        b.current_mode = AirconRequestedMode::Off;
+        b.in_node = "IN";
+        b.current_x = 0.008;
+        b.aircon_moisture_removal_kg_s = 0.001;
+        in.current_x = 0.020;
+        bool supplyChanged = false;
+        (void)controller.controlAllAircons(thermal, 0.5, std::cout, &supplyChanged, 1e-9);
+        expectTrue(humiditySolveNode(b), "OFF is an algebraic humidity unknown");
+        expectTrue(!supplyChanged, "OFF does not write a fixed humidity boundary");
+        expectNear(b.current_x, 0.008, 0.0, "control preserves the current solved humidity");
+        expectNear(b.aircon_moisture_removal_kg_s, 0.0, 0.0, "OFF clears condensation");
+        b.on = true;
+        b.current_mode = AirconRequestedMode::Heating;
+        controller.syncHumidityBoundariesBeforeSolve(thermal);
+        expectTrue(humiditySolveNode(b), "heating is an algebraic humidity unknown");
+        expectNear(b.current_x, 0.008, 0.0, "pre-solve sync does not copy stale inlet humidity");
+        b.current_mode = AirconRequestedMode::Cooling;
+        b.ac_spec = nlohmann::json{{"latent_method", "coil_aoaf"}};
+        expectTrue(humiditySolveNode(b), "inactive cooling is a mixing unknown");
+        aircon::latent::LatentProcessResult loads{};
+        loads.supplyX = b.current_x - 5e-5;
+        loads.condensationRateKgPerS = 1e-6;
+        expectTrue(aircon::latent::applySupplyHumidityToAirconNode(thermal, "B", loads, 1e-9),
+                   "a 5e-5 humidity defect cannot be hidden by a tolerance floor");
+        const double acceptedX = b.current_x;
+        loads.supplyX = acceptedX + 5e-10;
+        expectTrue(!aircon::latent::applySupplyHumidityToAirconNode(thermal, "B", loads, 1e-9),
+                   "an in-tolerance boundary needs no re-solve");
+        expectNear(b.current_x, acceptedX, 0.0, "no re-solve means no boundary mutation");
+    }
+
+    // A temperature-only cooler cannot independently remove moisture to meet
+    // pre_rh. Check dry/wet operation, zero cooling, and every latent method.
+    for (const std::string method : {"rh95", "bf", "coil_aoaf", "none"}) {
+        for (bool moist : {false, true}) {
+            AirconValidationData vd{};
+            vd.indoorTemp = 30.0;
+            vd.indoorX = 0.018;
+            vd.setTemp = 28.0;
+            VertexProperties ac{};
+            ac.current_requested_pre_temp = 24.0;
+            ac.ac_spec = {{"latent_method", method}};
+            for (double outlet : {30.0, 29.999, 29.0, 12.0}) {
+                vd.airconTemp = outlet;
+                const double sensible = 1.2 * 0.2 * 1005.0 * (vd.indoorTemp - outlet);
+                ac.current_pre_rh = std::numeric_limits<double>::quiet_NaN();
+                const auto reference = aircon::latent::estimateLatentProcess(
+                    vd, OperationMode::Cooling, sensible, 0.2, ac, moist);
+                for (double rh : {40.0, 60.0, 80.0}) {
+                    ac.current_pre_rh = rh;
+                    const auto loads = aircon::latent::estimateLatentProcess(
+                        vd, OperationMode::Cooling, sensible, 0.2, ac, moist);
+                    expectNear(loads.supplyX, reference.supplyX, 0.0, "RH does not override " + method);
+                    expectNear(loads.latentHeatCapacity, reference.latentHeatCapacity, 0.0,
+                               "RH does not add independent latent load");
+                    expectNear(loads.reheatCapacity, 0.0, 0.0, "temperature priority has no reheat");
+                    if (outlet >= 29.0) {
+                        expectNear(loads.supplyX, vd.indoorX, 0.0, "dry cooling keeps inlet moisture");
+                        expectNear(loads.latentHeatCapacity, 0.0, 1e-8, "dry coil has no latent load");
+                    } else {
+                        expectTrue(loads.latentHeatCapacity > 0.0 && loads.supplyRhPercent <= 100.0,
+                                   "wet cooling removes moisture without supersaturation");
+                    }
+                }
+            }
+        }
+    }
+
+    // Every model must honor the sensible outlet temperature and derive water
+    // and latent energy from the same final (non-supersaturated) state.
+    for (const std::string method : {"rh95", "bf", "coil_aoaf", "none", "ideal"}) {
+        for (bool moist : {false, true}) {
+            AirconValidationData vd{};
+            vd.indoorTemp = 30.0;
+            vd.indoorX = 0.024;
+            vd.airconTemp = 12.0;
+            VertexProperties ac{};
+            ac.current_requested_pre_temp = 27.0;
+            if (method == "ideal") ac.current_pre_rh = 60.0;
+            ac.ac_spec = {{"latent_method", method == "ideal" ? "none" : method}};
+            const auto loads = aircon::latent::estimateLatentProcess(
+                vd, OperationMode::Cooling, 4300.0, 0.2, ac, moist);
+            const double mass = archenv::DENSITY_DRY_AIR * 0.2 * (vd.indoorX - loads.supplyX);
+            expectTrue(loads.supplyRhPercent <= 100.0 && loads.supplyX >= 0.0,
+                       "all cooling methods remain unsaturated: " + method);
+            expectNear(loads.condensationRateKgPerS, mass, 1e-12, "condensate balances water");
+            if (moist) {
+                expectNear(aircon::latent::totalHeatCapacity(loads),
+                    thermal_moist_air::processedEnthalpyHeatW(
+                        vd.indoorTemp, vd.indoorX, vd.airconTemp, loads.supplyX, 0.2, false),
+                    1e-8, "enthalpy uses final outlet humidity");
+            } else {
+                expectNear(loads.sensibleHeatCapacity, 4300.0, 0.0, "sensible has priority");
+                expectNear(loads.latentHeatCapacity, mass * archenv::vapor_latent_heat(12.0),
+                           1e-8, "latent energy uses final condensate");
+            }
+            auto& b = thermal.getNode("B");
+            b.on = true;
+            b.current_mode = AirconRequestedMode::Cooling;
+            b.current_x = loads.supplyXUpperBound + 5e-5;
+            expectTrue(aircon::latent::applySupplyHumidityToAirconNode(thermal, "B", loads, 1e-3),
+                       "coarse tolerance cannot accept supersaturation");
+            expectTrue(b.current_x <= loads.supplyXUpperBound, "boundary applies hard saturation cap");
+            b.current_x = loads.supplyX - 1e-5;
+            expectTrue(aircon::latent::supplyHumidityNeedsUpdate(b, loads, 1e-3),
+                       "coarse tolerance cannot retain a stale supply boundary");
+        }
+    }
+
+    // 潜熱フィードバック: 冷房時に in_node へ負の heat_source が入ること
+    {
+        auto& in = thermal.getNode("IN");
+        auto& b = thermal.getNode("B");
+        in.current_t = 27.0;
+        in.current_x = 0.020;
+        b.current_t = 20.0;
+        b.current_mode = AirconRequestedMode::Cooling;
+        b.on = true;
+        in.heat_source = 0.0;
+        const auto stats = controller.applyLatentFeedbackToThermal(thermal, flowRates, 1.0, std::cout);
+        expectTrue(stats.maxAppliedHeatW > 0.0, "latent feedback should apply non-zero heat");
+        expectTrue(in.heat_source < 0.0, "latent feedback should be negative heat source at in_node");
+    }
+
+    // 複数エアコンが同じ set_node を持つ場合、潜熱フィードバック注入をスキップすること
+    {
+        auto& in = thermal.getNode("IN");
+        auto& a = thermal.getNode("A");
+        auto& b = thermal.getNode("B");
+        in.current_t = 27.0;
+        in.current_x = 0.020;
+        in.heat_source = 0.0;
+        a.current_t = 20.0;
+        b.current_t = 20.0;
+        a.current_mode = AirconRequestedMode::Cooling;
+        b.current_mode = AirconRequestedMode::Cooling;
+        a.in_node = "IN";
+        b.in_node = "IN";
+        a.set_node = "IN";
+        b.set_node = "IN";
+        a.on = true;
+        b.on = true;
+
+        const auto stats = controller.applyLatentFeedbackToThermal(thermal, flowRates, 1.0, std::cout);
+        expectNear(in.heat_source, 0.0, 1e-12,
+                   "latent feedback should be skipped when in_node is active setpoint node");
+        expectNear(stats.maxAppliedHeatW, 0.0, 1e-12,
+                   "latent feedback stats should remain zero when skipped");
+    }
+
+    return finish();
+}

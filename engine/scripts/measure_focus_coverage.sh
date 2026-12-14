@@ -45,10 +45,11 @@ FOCUS_TEST_TARGETS=(
   vtsimnx_solver_cpp_test_pressure_solver_safety
   vtsimnx_solver_cpp_test_pressure_acceptance_coupling
   vtsimnx_solver_cpp_test_aircon_controller
+  vtsimnx_solver_cpp_test_aircon_capacity
   vtsimnx_solver_cpp_test_simulation_control_flow
 )
 
-CTEST_REGEX='pressure_acceptance_coupling|pressure_sparse_blocks|pressure_solver_safety|thermal_direct_lu_fallback|aircon_controller|simulation_control_flow'
+CTEST_REGEX='pressure_acceptance_coupling|pressure_sparse_blocks|pressure_solver_safety|thermal_direct_lu_fallback|aircon_controller|aircon_capacity|simulation_control_flow'
 
 echo "== configure coverage build =="
 cmake -S engine/solver -B "$BUILD_DIR" \
