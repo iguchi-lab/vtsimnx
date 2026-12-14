@@ -221,4 +221,4 @@ $E[\mathrm{Wh}]=\sum P\Delta t/3600$ とする。瞬時値の一致だけでな�
 - `engine/solver/aircon/aircon_airflow.cpp`: 基準熱量、目標風量、固定風量・PQ更新
 - `engine/solver/aircon/aircon_capacity.cpp`: 能力上限と実効設定
 - `engine/app/builder/aircon.py`: `aircon` からノード・換気枝への展開
-- `engine/solver/tests_cpp/test_aircon_controller.cpp`: 風量、最低能力、循環方向の受入試験
+- `engine/solver/tests_cpp/test_aircon_airflow.cpp`: 風量、最低能力、循環方向の受入試験

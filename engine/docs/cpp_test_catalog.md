@@ -186,28 +186,56 @@
       送風機・圧縮機・合計を個別回帰、`V_outer` 分離、デフロスト境界、`V_vent=0`同値
   - 合格基準: 各回帰値・統計閾値・境界条件を満たす
 
+空調のテストは本体の分割（#158）に合わせて 5 本に分けている。共通の判定関数・偽 COP モデル・2 台の空調フィクスチャは `tests_cpp/aircon_test_support.h` にある。
+
 - `vtsimnx_solver_cpp_test_aircon_controller`
-  - 検証内容: 制御順序、ON/OFFゲート、潜熱手法、能力超過補正
+  - 検証内容: 制御キー、ON/OFF ゲート、プリセット、時間段階の状態、必要熱量
   - 具体例:
-    - OFF機器は `power=0`、ONのみ `estimateCOP` 呼び出し
-    - `AUTO` モードで `indoorTemp` と `airconTemp` の関係から `cooling/heating` が分岐
-    - `coil_aoaf` で `Ao` 変更時に `Q_L` 変化
-    - 過負荷時に `current_pre_temp` が補正されること
+    - 逆順に登録しても `getAirconKeys()` は昇順。IDEAL（モデルなし）も制御キーに入る
+    - 同じ `set_node` を複数機器が制御する入力は `initializeModels` で拒否
+    - ON/OFF の `min_process` ホールドも 1.2 倍で入り、一度入ったらその時間ステップの終わりまで維持する
+    - 時間段階の探索状態: ノード reset は `aircon_step = {}` で ON/mode を残し、copy は `aircon_step` 代入と運転状態 6 項。湿度風量候補の trial 復元は humidityAirflowSearch を残す。clearTimestep は構造体の既定値に戻す
+    - `set_node` が存在しなければ例外。`applyPreset` はモード継続時に前ステップの ON/OFF を維持
+    - 熱ソルバが `required_heat_w` を符号付き処理熱量として書く
+  - 合格基準: ON/OFF 判定・状態遷移が期待どおり
+
+- `vtsimnx_solver_cpp_test_aircon_capacity`
+  - 検証内容: 能力超過時の設定温度補正と bracket 探索
+  - 具体例:
+    - 過負荷時に `current_pre_temp` が補正されること（`Q.max` が無ければ `Q.rtd`、最後に `Q.mid`）
+    - 処理熱量が上限の数倍でも、入口・設定・風量からの見積が上限以内なら設定温度を下げない
+    - bracket の収束・中点移動・最終検証・未解決時の例外
+  - 合格基準: 補正方向と bracket の状態が期待どおり
+
+- `vtsimnx_solver_cpp_test_aircon_airflow`
+  - 検証内容: 暖房ファン速度探索、DUCT_CENTRAL 風量補正、処理風量
+  - 具体例:
     - DUCT_CENTRAL で処理熱量に応じて `fixed_flow` が `Q/Q.rtd * V_inner.dsgn` に補正されること
     - 還気と吹出が同じ風量・同じ循環向きになること（`in == out` でも吹出を逆符号にしない）
     - 設定維持中は `|required_heat_w|` 基準。負荷 0 なら風量 0、定格以上なら `V_dsgn`、`Q_max` で頭打ち
     - 室負荷が無い設定固定と、能力制限中・未達は `Q_max` 基準で、再呼び出しで 0 へ縮小しないこと
-    - 複数機器が同じ `set_node` を持つ場合、潜熱フィードバック注入を抑止
-    - `in_node` 不正時に例外で停止せず `power=0` で継続
-    - 処理熱量が上限の数倍でも、入口・設定・風量からの見積が上限以内なら設定温度を下げない
     - `min_process` のすぐ上の負荷（771 W と 844 W）は同じ最低風量にする
     - ホールド中の 963 W および 1254 W は最低風量のまま。ホールドしていない 1254 W は線形
-    - ON/OFF の `min_process` ホールドも 1.2 倍で入り、一度入ったらその時間ステップの終わりまで維持する
     - 未達風量は 19.4°C で `Q_max` に入り、19.7°C では維持、設定到達で `|Qreq|` に戻る
     - 処理熱が上限の 0.5 W 超過では能力探索しない
-    - 時間段階の探索状態: ノード reset は `aircon_step = {}` で ON/mode を残し、copy は `aircon_step` 代入と運転状態 6 項。湿度風量候補の trial 復元は humidityAirflowSearch を残す。clearTimestep は構造体の既定値に戻す
     - 温度優先 DUCT_CENTRAL の逆モード吹出検出: 暖房の冷吹出・冷房の熱吹出だけを機器キーで返し、過熱暖房・停止・湿度優先・能力制限・RAC・`calc_t=false`・NaN・無効枝は空文字
-  - 合格基準: 呼び出し回数・値・補正方向が期待どおり
+  - 合格基準: 風量・ファン特性・補正方向が期待どおり
+
+- `vtsimnx_solver_cpp_test_aircon_latent`
+  - 検証内容: 潜熱手法、コイル除湿、飽和制約、潜熱フィードバック
+  - 具体例:
+    - 露点境界で潜熱が 0 から連続に立ち上がる。吹出は過飽和にならない
+    - 複数機器が同じ `set_node` を持つ場合、潜熱フィードバック注入を抑止
+  - 合格基準: 水収支・飽和・連続性が期待どおり
+
+- `vtsimnx_solver_cpp_test_aircon_power`
+  - 検証内容: 電力・COP と処理熱量
+  - 具体例:
+    - OFF機器は `power=0`、ONのみ `estimateCOP` 呼び出し
+    - `AUTO` モードで `indoorTemp` と `airconTemp` の関係から `cooling/heating` が分岐
+    - `coil_aoaf` で `Ao` 変更時に `Q_L` 変化
+    - `in_node` 不正時は `AirconPowerFailed` で止め、正しい機器だけ `estimateCOP` を呼ぶ
+  - 合格基準: 呼び出し回数・値が期待どおり
 
 - `vtsimnx_solver_cpp_test_app_smoke`
   - 検証内容: `runVtsimnxSolverApp` の最小E2E
@@ -228,7 +256,7 @@ bash engine/scripts/measure_focus_coverage.sh
 - CMake: `-DVTSIMNX_ENABLE_COVERAGE=ON`（sanitizer と併用不可）
 - 対象ソース: `pressure_solver_fallback*.cpp`, `aircon_capacity.cpp`, `thermal_direct_solve.cpp`
 - 実行テスト: `pressure_acceptance_coupling` / `pressure_sparse_blocks` / `pressure_solver_safety` /
-  `thermal_direct_lu_fallback` / `aircon_controller` / `simulation_control_flow`
+  `thermal_direct_lu_fallback` / `aircon_controller` / `aircon_capacity` / `simulation_control_flow`
 - 合否: 各対象ファイルの実行行数が 0 より大きいこと（割合の下限は設けない）
 - 参考スナップショット: `engine/docs/internal/focus_coverage_baseline.json`
 - CI: `cpp-focus-coverage` ジョブがレポートを artifact に保存

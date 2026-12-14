@@ -106,6 +106,7 @@ set(MAIN_SOURCES
     simulation_coupled_step.cpp
     simulation_coupling_control.cpp
     simulation_timestep_result.cpp
+    simulation_timestep_state.cpp
     simulation_aircon_iteration.cpp
     simulation_inner_coupling.cpp
     transport/concentration_solver.cpp
@@ -210,6 +211,10 @@ if(VTSIMNX_BUILD_CPP_TESTS)
         core_physics_known_solutions
         acmodel_core
         aircon_controller
+        aircon_capacity
+        aircon_airflow
+        aircon_latent
+        aircon_power
         hrv_controller
         app_smoke
         artifact_io_strict
