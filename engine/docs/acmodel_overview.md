@@ -160,6 +160,20 @@ solver 連成では、`model="DUCT_CENTRAL"` の `InputData.V_inner` に、処�
 
 モデル別の ac_spec の最小形・推奨キーは `docs/aircon_control.md` を参照してください。
 
+#### 3.5 JIS 定格点の COP とカタログ COP（RAC / DUCT_CENTRAL）
+
+CRIEPI は JIS の min/rtd/max 点で仕様値 COP を ±1% 以内で再現します。一方、RAC と DUCT_CENTRAL は、JIS 定格点に `Q.rtd` を与えてもカタログ COP（`Q.rtd/P.rtd`）になりません。どちらも pyhees の式の定義どおりで、実装の不具合ではありません。規範は [仕様 §3.1](../../docs/specification/12_power.md#31-jis-定格点の-cop)・[§5.1](../../docs/specification/12_power.md#51-jis-定格点の-cop) です。
+
+| モデル | ずれの原因 | 該当箇所 | カタログ COP に一致する条件 |
+|---|---|---|---|
+| RAC | 処理負荷を補正比（冷房 `C_AF_C*C_HM_C=0.9775`、暖房 `C_AF_H*C_df_H=0.8`）で割ってから部分負荷特性 f を評価する | `RACModel::estimateCoolingCOP` の `Q_dash_T_C`、`estimateHeatingCOP` の `Q_dash_T_H` | 処理負荷を補正比×`Q.rtd` にする |
+| DUCT_CENTRAL（共通） | 送風機電力は `P_fan.rtd*V/V_dsgn`（`calculateFanPower`）、定格理論効率は `V_rtd` で評価する | `calculateFanPower`、`e_th_rtd_*` | `V_inner.dsgn = V_inner.rtd`、かつ V=V_rtd |
+| DUCT_CENTRAL（冷房） | 定格理論効率は潜熱込み（吸込27°C・X=0.010376）。運転点の表面温度は `Q_S` だけから求める | `solveCoolingSurfaceTempByBisect`、`coolingSurfaceTempEval` | 上記に加え、顕熱比約0.81 |
+
+- RAC の `P.rtd` は送風機を含む機器全体の電力で、f の比でまとめて増減します。湿度は暖房のデフロスト判定（`X_ex`）にしか使わず、冷房の電力は `Q_S+Q_L` の合計だけで決まります。
+- DUCT_CENTRAL の `P` は圧縮機と送風機の和です。`e_hs_rtd = Q.rtd/(P.rtd - P_fan.rtd)` のように送風機分を除いて効率を定めます。
+- 恒等関係と表の数値は `test_acmodel_core.cpp` の「issue #127」ブロックで回帰しています。
+
 ---
 
 ### 4. 出力
