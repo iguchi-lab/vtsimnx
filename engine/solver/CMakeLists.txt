@@ -18,6 +18,7 @@ set(PARSER_SOURCES
     parser/sim_constants_parser.cpp
     parser/nodes_parser.cpp
     parser/branches_parser.cpp
+    parser/input_series.cpp
 )
 
 set(NETWORK_SOURCES
@@ -186,6 +187,7 @@ if(VTSIMNX_BUILD_CPP_TESTS)
         parser_branches_validation
         parser_nodes_mode
         parser_nodes_required
+        input_series
         thermal_linear_utils
         thermal_direct_cache
         thermal_change_notify

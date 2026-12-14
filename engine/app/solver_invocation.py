@@ -114,6 +114,7 @@ def preserve_failed_run(input_path: Path, run_dir: Path, reason: str) -> None:
     from datetime import datetime, timezone
 
     from app.solver_input_cache import sha256_file
+    from app.solver_input_series import series_path_for
 
     solver_exe = _solver_exe()
     replay = run_dir / "replay"
@@ -129,6 +130,11 @@ def preserve_failed_run(input_path: Path, run_dir: Path, reason: str) -> None:
         "solver_path": str(solver_exe),
         "solver_sha256": sha256_file(solver_exe) if solver_exe.is_file() else None,
     }
+    series_path = series_path_for(input_path)
+    if series_path.is_file():
+        with series_path.open("rb") as source, gzip.open(replay / "input.series.f64.bin.gz", "wb") as target:
+            shutil.copyfileobj(source, target)
+        metadata["input_series_sha256"] = sha256_file(series_path)
     (replay / "replay.json").write_text(
         json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8"
     )

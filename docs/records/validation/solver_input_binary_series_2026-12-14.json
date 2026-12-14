@@ -1,0 +1,46 @@
+{
+  "commit": "4ad8d41a561a4edec4eeea34e0126f8942a0f258",
+  "input": "standard house (rac_criepi_standard_house.load_standard_house_source)",
+  "length": 8760,
+  "split": {
+    "arrays": 345,
+    "values": 3022200,
+    "replaced": 402
+  },
+  "modes": {
+    "json": {
+      "python_write_s": 2.074,
+      "json_bytes": 46789635,
+      "series_bytes": 0,
+      "json_sha256": "55917b2f97425ef16a2a20c14f2a3ee1944c8b2054c1638d5b2d45cdaf67c06b",
+      "status": "ok",
+      "solver_wall_s": 11.37,
+      "timings_ms": {
+        "load_input": 509.5,
+        "parse_simulation_constants": 0.0,
+        "runSimulationLoop": 10782.5,
+        "simulation_total": 10782.5
+      }
+    },
+    "binary": {
+      "python_write_s": 0.2,
+      "json_bytes": 1503595,
+      "series_bytes": 24177600,
+      "json_sha256": "e43d39764bf118fa8535177308b51a94958efff5a98b03bd2f94dde5fac97e54",
+      "status": "ok",
+      "solver_wall_s": 10.68,
+      "timings_ms": {
+        "load_input": 73.0,
+        "load_input_series": 51.1,
+        "parse_simulation_constants": 0.0,
+        "runSimulationLoop": 10515.8,
+        "simulation_total": 10515.9
+      }
+    }
+  },
+  "solver_sha256": "9e151b91bbf25fd54ed2703718766912c091d08ee620ae759e451540ec7c39c8",
+  "artifacts": {
+    "files": 28,
+    "identical": true
+  }
+}
