@@ -40,6 +40,11 @@ from tests_py.physics.helpers import read_series_matrix  # noqa: E402
 CP_AIR = 1005.0
 TEST_JSON = ROOT / "engine" / "app" / "test_json"
 VENT_INPUTS = ["multinode_236_year.json", "onenode_239_year.json"]
+# 記録の計測は同梱サンプルの ε_v=1e-12 で行った。サンプルは既定 mass で通るよう 1e-11 に
+# 変えたので（#229 の追補）、記録を再現するときは 1e-12 に戻す。
+RECORDED_YEAR_VENT_TOLERANCE = 1e-12
+YEAR_SAMPLES = ("multinode_236_year", "onenode_239_year", "onenode_fan_236_year")
+
 HOUSE_INPUTS = {
     "ac4": TEST_JSON / "vs_simheat_8760.json.gz",
     "free_running": TEST_JSON / "vs_simheat_8760_free_running.json.gz",
@@ -150,6 +155,8 @@ def advection_terms(net, q, up):
 
 def measure_ventilation_input(file_name, solver, work):
     raw = json.loads((TEST_JSON / file_name).read_text(encoding="utf-8"))
+    if Path(file_name).stem in YEAR_SAMPLES:
+        raw["simulation"]["tolerance"]["ventilation"] = RECORDED_YEAR_VENT_TOLERANCE
     cfg = build_config(raw, output_path=None, add_surface=False, add_capacity=False, add_moisture_capacity=False)
     cfg["simulation"].setdefault("log", {})["verbosity"] = 0
     out, art = run_solver(cfg, f"adv155_{Path(file_name).stem}", solver)

@@ -292,7 +292,10 @@ def main():
             variant = copy.deepcopy(cfg)
             variant["simulation"].update(keys)
             plans.append((f"house_x{mult:g}", label, variant))
-    year_cfg = build_config(json.loads(YEAR.read_text(encoding="utf-8")), output_path=None)
+    year_raw = json.loads(YEAR.read_text(encoding="utf-8"))
+    # 記録は同梱サンプルの ε_v=1e-12 で計測した（サンプルは #229 の追補で 1e-11 に変更）。
+    year_raw["simulation"]["tolerance"]["ventilation"] = 1e-12
+    year_cfg = build_config(year_raw, output_path=None)
     year_cfg["simulation"].setdefault("log", {})["verbosity"] = 0
     for label, (keys, tol) in YEAR_VARIANTS.items():
         variant = copy.deepcopy(year_cfg)
