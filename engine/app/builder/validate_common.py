@@ -220,7 +220,9 @@ def validate_node_exists(
     if isinstance(node_config, (set, frozenset)):
         exists = node_key in node_config
     else:
-        exists = any(n.get("key") == node_key for n in node_config)
+        # AbstractSet は上で弾く。list[NodeType] として key を線形探索する。
+        nodes = cast(list[NodeType], node_config)
+        exists = any(n.get("key") == node_key for n in nodes)
     if not exists:
         return ValidationResult(False, [f"{context}のノード '{node_key}' が存在しません"], [])
     return ValidationResult(True, [], [])
