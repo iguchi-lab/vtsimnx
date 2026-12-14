@@ -114,6 +114,10 @@ struct CoupledDelta {
     double humidityChange = 0.0;     // [kg/kg(DA)]
     double latentHeatChange = 0.0;   // |ΔQ| [W]
     double latentHeatScale = 0.0;    // max(|Qold|,|Qnew|) [W]
+    // 1回目の反復で、熱計算に効く湿気側の量（潜熱・湿り空気比熱の x）が変わらず、
+    // 圧力も温度・湿度の緩和もない。このとき熱→湿気の順に解いた1回目の解が確定解で、
+    // 2回目は同じ温度を再現するだけなので省いてよい。
+    bool firstPassExact = false;
 };
 
 } // namespace detail

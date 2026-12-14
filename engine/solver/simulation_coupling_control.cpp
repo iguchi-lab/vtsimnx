@@ -47,6 +47,12 @@ InnerCouplingEval evaluateInnerCoupling(const SimulationConstants& constants,
         return delta.latentHeatChange <= tol;
     };
 
+    // 1回目の解が確定している場合（内側ループ側で判定）。2回目は同じ解を再現するだけ。
+    if (coupledIter >= minIters && delta.firstPassExact) {
+        eval.action = InnerCouplingAction::BreakConverged;
+        return eval;
+    }
+
     // 収束判定（minIters 回目以降）
     if (coupledIter >= minIters) {
         const bool pOk = !constants.pressureCalc || (delta.pressureChange < eval.pressureTol);
