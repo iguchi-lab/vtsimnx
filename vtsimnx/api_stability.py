@@ -56,57 +56,7 @@ EXPERIMENTAL: Final[tuple[ApiSymbol, ...]] = (
     ApiSymbol("read_hasp", "experimental", "vtsimnx.utils"),
 )
 
-DEPRECATED: Final[tuple[ApiSymbol, ...]] = (
-    ApiSymbol(
-        "make_8760_data",
-        "deprecated",
-        "vtsimnx.schedule",
-        deprecated_in="1.2.0",
-        remove_in="2.0.0",
-        replacement="vtsimnx.schedule.make_8760_data",
-    ),
-    ApiSymbol(
-        "ac_mode",
-        "deprecated",
-        "vtsimnx.schedule",
-        deprecated_in="1.2.0",
-        remove_in="2.0.0",
-        replacement="vtsimnx.schedule.ac_mode",
-    ),
-    ApiSymbol(
-        "pre_tmp",
-        "deprecated",
-        "vtsimnx.schedule",
-        deprecated_in="1.2.0",
-        remove_in="2.0.0",
-        replacement="vtsimnx.schedule.pre_tmp",
-    ),
-    ApiSymbol(
-        "pre_rh",
-        "deprecated",
-        "vtsimnx.schedule",
-        deprecated_in="1.2.0",
-        remove_in="2.0.0",
-        replacement="vtsimnx.schedule.pre_rh",
-    ),
-    ApiSymbol(
-        "vol",
-        "deprecated",
-        "vtsimnx.schedule",
-        deprecated_in="1.2.0",
-        remove_in="2.0.0",
-        replacement="vtsimnx.schedule.vol",
-        units_note="m3/s or schedule-specific",
-    ),
-    ApiSymbol(
-        "sensible_heat",
-        "deprecated",
-        "vtsimnx.schedule",
-        deprecated_in="1.2.0",
-        remove_in="2.0.0",
-        replacement="vtsimnx.schedule.sensible_heat",
-        units_note="W",
-    ),
-)
+# 廃止予定の記号は今はない。加えるときは deprecated_in・remove_in・replacement を書く。
+DEPRECATED: Final[tuple[ApiSymbol, ...]] = ()
 
 __all__ = ["ApiSymbol", "STABLE", "EXPERIMENTAL", "DEPRECATED"]

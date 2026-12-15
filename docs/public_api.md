@@ -90,22 +90,17 @@ archenv の DataFrame 列名は英語キーが正本です（`vtsimnx.archenv.co
 
 ## deprecated（廃止予定）
 
-トップレベル名は `2.0.0` で削除予定です。代替は `vtsimnx.schedule` です。
+廃止予定のトップレベル名は今はありません。
 
-| 旧（トップレベル） | 代替 | 削除予定 |
-|---|---|---|
-| `make_8760_data` | `vtsimnx.schedule.make_8760_data` | 2.0.0 |
-| `ac_mode` | `vtsimnx.schedule.ac_mode` | 2.0.0 |
-| `pre_tmp` | `vtsimnx.schedule.pre_tmp` | 2.0.0 |
-| `pre_rh` | `vtsimnx.schedule.pre_rh` | 2.0.0 |
-| `vol` | `vtsimnx.schedule.vol` | 2.0.0 |
-| `sensible_heat` | `vtsimnx.schedule.sensible_heat` | 2.0.0 |
+v1.2.0 から廃止予定だった次のトップレベル名は、v2.0.2 の後の版で削除しました。同じ名前を `vtsimnx.schedule` から使ってください。内容は変わりません。
+
+`make_8760_data`、`ac_mode`、`pre_tmp`、`pre_rh`、`vol`、`sensible_heat`
 
 ```python
-# NG（警告）
+# 削除済み（ImportError）
 from vtsimnx import make_8760_data
 
-# OK
+# 代わりの書き方
 from vtsimnx.schedule import make_8760_data
 ```
 
