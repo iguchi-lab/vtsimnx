@@ -134,6 +134,7 @@ bool AirconController::checkAndAdjustDuctCentralAirflow(ThermalNetwork& thermalN
             write.fixedFlowTolM3s = flowTol;
             write.fanUpdate = aircon::airflow::FanSpeedUpdate::Damped;
             write.search = heatingSearch;
+            write.fixedPoint = &timestep_.fanSpeedFixedPoint[airconKey];
             write.fanPresent = &fanPresent;
             write.requireIntakeForFixedFlow = true;
             edgeUpdated = aircon::airflow::applyDuctCentralTargetFlow(

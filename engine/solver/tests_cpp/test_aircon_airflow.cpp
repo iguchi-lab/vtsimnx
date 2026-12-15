@@ -142,6 +142,26 @@ void testAirflowRestoresControlRegime() {
 
 int main() {
     {
+        aircon::airflow::FanSpeedFixedPoint solver;
+        // g(s) = 0.2 + 0.6 s の解は 0.5。傾きが分かる 2 回目の更新で着く。
+        auto request = [](double s) { return 0.2 + 0.6 * s; };
+        double speed = solver.next(1.0, request(1.0), false);
+        expectNear(speed, 0.9, 1e-12, "first update goes to the midpoint");
+        speed = solver.next(speed, request(speed), false);
+        expectNear(speed, 0.5, 1e-12, "second update solves a linear load/flow relation");
+    }
+    {
+        aircon::airflow::FanSpeedFixedPoint solver;
+        solver.next(0.4, 0.5, false);
+        expectNear(solver.next(0.45, 0.65, false), 0.55, 1e-12, "a growing residual falls back to the midpoint");
+        expectNear(solver.next(0.55, 0.65, true), 0.60, 1e-12, "a minimum-process change falls back to the midpoint");
+    }
+    {
+        aircon::airflow::FanSpeedFixedPoint solver;
+        solver.next(0.5, 0.2, false);
+        expectNear(solver.next(0.35, 0.06, false), 0.0, 1e-12, "a steep slope is capped and clamped to zero");
+    }
+    {
         aircon::airflow::HeatingFanSpeedSearch search;
         auto sample = [&](double speed, double request, bool increased = false, bool minimum = false) {
             search.beginIteration();
@@ -617,6 +637,20 @@ int main() {
         expectTrue(fanConverged, "fan/load feedback converges within its iteration budget");
         expectNear(vg[edge].q_max / fan.q_max_rated, 4500.0 / 16200.0, 1e-3,
                    "damped fan solves the unchanged load/flow fixed point");
+
+        vg[edge] = fan;
+        aircon::airflow::FanSpeedFixedPoint fixedPoint;
+        int secantUpdates = 0;
+        for (; secantUpdates < 100; ++secantUpdates) {
+            const double ratio = vg[edge].q_max / fan.q_max_rated;
+            const double targetFlow = 0.2 * (4500.0 - 9000.0 * ratio) / 7200.0;
+            if (!aircon::airflow::updateDuctCentralFanAffinity(
+                    vent, node, OperationMode::Heating, node.key, targetFlow,
+                    1e-3, nullptr, aircon::airflow::FanSpeedUpdate::Damped, nullptr, &fixedPoint)) break;
+        }
+        expectTrue(secantUpdates <= 4, "secant updates settle within a few iterations");
+        expectNear(vg[edge].q_max / fan.q_max_rated, 4500.0 / 16200.0, 1e-3,
+                   "secant fan solves the same load/flow fixed point");
 
         aircon::airflow::HeatingFanSpeedSearch search;
         vg[edge] = fan;
