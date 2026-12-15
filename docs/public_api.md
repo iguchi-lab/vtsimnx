@@ -92,7 +92,7 @@ archenv の DataFrame 列名は英語キーが正本です（`vtsimnx.archenv.co
 
 廃止予定のトップレベル名は今はありません。
 
-v1.2.0 から廃止予定だった次のトップレベル名は、v2.0.2 の後の版で削除しました。同じ名前を `vtsimnx.schedule` から使ってください。内容は変わりません。
+v1.2.0 から廃止予定だった次のトップレベル名は、v2.1.0 で削除しました。同じ名前を `vtsimnx.schedule` から使ってください。内容は変わりません。
 
 `make_8760_data`、`ac_mode`、`pre_tmp`、`pre_rh`、`vol`、`sensible_heat`
 
