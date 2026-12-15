@@ -21,6 +21,7 @@ void clearKluNumeric(KluCache& klu) {
         klu.numeric = nullptr;
     }
     klu.factorized = false;
+    klu.refactored = false;
 }
 
 bool ensureKluPattern(KluCache& klu,
@@ -56,7 +57,26 @@ bool factorizeWithKlu(KluCache& klu,
     if (!klu.analyzed) return false;
     if (klu.factorized && klu.valueHash == valueHash) return true;
 
-    clearKluNumeric(klu);
+    // 同じパターンで値だけ変わったときは、前回のピボット順のまま値を入れ直す（klu_refactor）。
+    // 前回の順序では条件が悪いときは、ピボット選択からやり直す。
+    if (klu.numeric != nullptr) {
+        constexpr double kMinRefactorRcond = 1e-12;
+        if (klu_refactor(const_cast<int*>(A.outerIndexPtr()),
+                         const_cast<int*>(A.innerIndexPtr()),
+                         const_cast<double*>(A.valuePtr()),
+                         klu.symbolic,
+                         klu.numeric,
+                         &klu.common) &&
+            klu.common.status == KLU_OK &&
+            klu_rcond(klu.symbolic, klu.numeric, &klu.common) &&
+            klu.common.rcond >= kMinRefactorRcond) {
+            klu.factorized = true;
+            klu.refactored = true;
+            klu.valueHash = valueHash;
+            return true;
+        }
+        clearKluNumeric(klu);
+    }
     klu.numeric = klu_factor(const_cast<int*>(A.outerIndexPtr()),
                              const_cast<int*>(A.innerIndexPtr()),
                              const_cast<double*>(A.valuePtr()),
@@ -123,6 +143,10 @@ bool resolveThermalLuBackendPreference(DirectTSolverContext& ctx, std::ostream& 
 }
 
 #if defined(VTSIMNX_USE_KLU) && (VTSIMNX_USE_KLU)
+void clearThermalKluNumeric(KluCache& klu) {
+    clearKluNumeric(klu);
+}
+
 void clearThermalKluCache(KluCache& klu) {
     clearKluNumeric(klu);
     if (klu.symbolic != nullptr) {

@@ -204,7 +204,7 @@ void solveTemperaturesLinearDirect(ThermalNetwork& network,
         detail::fillFixedRowAirconVertex(graph, ctx.topology);
         ctx.topology.rhsCoeffSig = 0;
         ++ctx.stats.fullBuild;
-        detail::buildLinearSystemAbsoluteFast(graph, ctx.topology, ctx.system);
+        detail::buildLinearSystemAbsoluteFast(graph, ctx.topology, coeffSigBreakdown.enableSig, ctx.system);
     }
 
     for (size_t i = 0; i < ctx.system.unconstrainedRows.size(); ++i) {
@@ -364,7 +364,9 @@ void solveTemperaturesLinearDirect(ThermalNetwork& network,
         writeLog(logFile, oss.str());
     } else {
         detail::postprocessAndReport(network, graph, ctx.topology, curV, n, constants, method, logFile, startTime, ctx.stats,
-            nullptr, /*storeBreakdown=*/!network.deferHeatBreakdown());
+            nullptr, /*storeBreakdown=*/!network.deferHeatBreakdown(),
+            ctx.system.constantRows.matches(n, coeffSigBreakdown.enableSig, ctx.topology.moist.enabled)
+                ? &ctx.system.constantRows : nullptr);
     }
 
     ctx.postprocessReuse.valid = true;

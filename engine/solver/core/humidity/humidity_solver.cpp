@@ -258,7 +258,7 @@ HumiditySolveStats updateHumidityIfEnabled(const SimulationConstants& constants,
     if (!(dt > 0.0)) return stats;
 
     (void)flowRates; // エッジ直接走査方式に統一したため FlowRateMap は不使用
-    HumidityNetworkTerms terms;
+    HumidityNetworkTerms& terms = humidityNetwork.termsBuffer();
     humidityNetwork.buildTerms(nodeState, ventNetwork, terms);
     stats.activeVertices = static_cast<int>(terms.updateVertices.size());
     if (stats.activeVertices == 0) return stats;

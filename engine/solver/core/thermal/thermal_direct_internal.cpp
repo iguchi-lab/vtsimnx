@@ -78,6 +78,7 @@ void DirectTSolverContext::invalidateFor(ThermalChange change) {
     klu.factorized = false;
 #endif
     lastCoeffSig = 0;
+    system.constantRows.valid = false;
     if (change == ThermalChange::Values) return;
 
     sparseLu.analyzed = false;

@@ -109,11 +109,44 @@ void testFullCholeskyFallbackStillWorks() {
     expectNear(x2[1], 1.0, 1e-12, "full fallback solution x1");
 }
 
+#if defined(VTSIMNX_USE_KLU) && (VTSIMNX_USE_KLU)
+// 値だけ変わった行列は前回のピボット順で分解し直す。その順序で条件が悪いときは、
+// ピボット選択からやり直して正しい解を返す。
+void testKluRefactorKeepsAccuracy() {
+    using namespace ThermalSolverLinearDirect::detail;
+    DirectTSolverContext ctx;
+    ctx.luBackendState = 1;
+    std::ostringstream log;
+    LinearSystem system;
+    system.initWithPattern({{0, 1}, {0, 1}});
+    system.unconstrainedRows.assign(2, false);
+    const auto solve = [&](double a, double b, double c, double d, const std::string& label) {
+        system.A[0] = {a, b};
+        system.A[1] = {c, d};
+        system.b = {a + 2.0 * b, c + 2.0 * d};  // 解は [1, 2]
+        std::vector<double> x(2, 0.0);
+        std::string method;
+        expectTrue(solveSparseDirect(ctx, system, x, 1e-9, log, method), label + " (log=" + log.str() + ")");
+        expectNear(x[0], 1.0, 1e-12, label + " x0");
+        expectNear(x[1], 2.0, 1e-12, label + " x1");
+    };
+    solve(4.0, 1.0, 2.0, 3.0, "first factorization");
+    expectTrue(!ctx.klu.refactored, "first factorization selects pivots");
+    solve(5.0, 1.0, 2.0, 4.0, "well-conditioned update");
+    expectTrue(ctx.klu.refactored, "value-only update reuses the pivot order");
+    solve(1e-17, 1.0, 2.0, 1.0, "update that makes the old pivot unusable");
+    expectTrue(!ctx.klu.refactored, "unusable pivot order falls back to a fresh factorization");
+}
+#endif
+
 } // namespace
 
 int main() {
     testCachedCholeskyFallsBackToLu();
     testFullCholeskyFallbackStillWorks();
+#if defined(VTSIMNX_USE_KLU) && (VTSIMNX_USE_KLU)
+    testKluRefactorKeepsAccuracy();
+#endif
     if (g_failures == 0) {
         std::cout << "[OK] test_thermal_direct_lu_fallback\n";
         return 0;

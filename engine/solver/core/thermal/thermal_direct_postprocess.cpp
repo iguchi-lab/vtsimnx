@@ -85,7 +85,8 @@ void postprocessAndReport(ThermalNetwork& network,
                           std::chrono::high_resolution_clock::time_point startTime,
                           DirectTStats& stats,
                           AcceptanceDefect* acceptance,
-                          bool storeBreakdown) {
+                          bool storeBreakdown,
+                          const ConstantRowPlan* balancePlan) {
     // 採用状態の検査では必ず内訳（出力する heat_rate / current_q_*）を確定する。
     // 反復中は受理判定・空調制御に使う熱収支と required_heat_w だけを求める。
     if (acceptance) storeBreakdown = true;
@@ -93,6 +94,20 @@ void postprocessAndReport(ThermalNetwork& network,
     if (storeBreakdown) {
         for (auto e : boost::make_iterator_range(boost::edges(graph))) {
             thermal_edge_physics::accumulatePostprocess(graph, e, heatBalance, &topo.moist);
+        }
+    } else if (balancePlan) {
+        // 下の全枝の加算と同じ順序・同じ式。熱伝導枝だけグラフを読まずに済ませる。
+        const Graph& constGraph = graph;
+        std::vector<double> temperature(curV);
+        for (size_t i = 0; i < curV; ++i) temperature[i] = graph[i].current_t;
+        for (const auto& item : balancePlan->balanceEdges) {
+            if (item.plainConduction) {
+                const double q = item.conductance * (temperature[item.source] - temperature[item.target]);
+                heatBalance[item.source] += -q;
+                heatBalance[item.target] += q;
+            } else {
+                thermal_edge_physics::accumulateBalanceOnly(constGraph, item.edge, heatBalance, &topo.moist);
+            }
         }
     } else {
         const Graph& constGraph = graph;

@@ -83,7 +83,6 @@ bool solveSparseDirect(DirectTSolverContext& ctx,
                        double tolerance,
                        std::ostream& logFile,
                        std::string& methodLabel) {
-    using thermal_linear_utils::fnv1a64_update;
     using thermal_linear_utils::hashDoubleBits;
     using thermal_linear_utils::isSymmetricPatternByCols;
 
@@ -97,17 +96,8 @@ bool solveSparseDirect(DirectTSolverContext& ctx,
     const size_t n = x.size();
     if (n == 0) return true;
 
-    size_t nnz = 0;
-    for (size_t i = 0; i < n; ++i) nnz += system.colIndices[i].size();
-
-    std::uint64_t patternHash = 0;
-    for (size_t i = 0; i < n; ++i) {
-        const auto& cols = system.colIndices[i];
-        for (size_t k = 0; k < cols.size(); ++k) {
-            patternHash = fnv1a64_update(patternHash,
-                                         (static_cast<std::uint64_t>(i) << 32) ^ static_cast<std::uint64_t>(cols[k]));
-        }
-    }
+    const size_t nnz = system.nnz;
+    const std::uint64_t patternHash = system.patternHash;
 
     Eigen::VectorXd b(static_cast<int>(n));
     for (size_t i = 0; i < n; ++i) b[static_cast<int>(i)] = system.b[i];
@@ -349,6 +339,21 @@ bool solveSparseDirect(DirectTSolverContext& ctx,
                 methodLabel = useKluBackend ? "KLU(fallback)" : "LU(fallback)";
             }
         }
+
+#if defined(VTSIMNX_USE_KLU) && (VTSIMNX_USE_KLU)
+        // 前回のピボット順で分解した結果なら、ピボット選択からやり直して解き直す。
+        if (!usedCholesky && useKluBackend && klu.refactored) {
+            writeDomainLog(logFile, "熱", "[WARN] DirectT: retry with fresh pivoting due to large residual after refactorization");
+            clearThermalKluNumeric(klu);
+            sparseLu.factorized = false;
+            Eigen::VectorXd sol2;
+            if (retrySolveWithLu(ctx, b, scaledTol, useKluBackend, sol2, logFile, kDirectTScope)) {
+                sol = std::move(sol2);
+                methodLabel = "KLU(refactor-fallback)";
+                fallbackOk = true;
+            }
+        }
+#endif
 
         std::ostringstream oss;
         oss << "[ERROR] DirectT: residual too large: max|Ax-b|="
