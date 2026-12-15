@@ -201,6 +201,19 @@ int main() {
     }
     {
         aircon::airflow::HeatingFanSpeedSearch search;
+        for (int i = 0; i < 11; ++i) {
+            search.beginIteration();
+            if (i % 2 == 0) search.recordPredictorIncrease();
+            auto next = search.proposeSpeed(i % 2 == 0 ? 0.11467 : 0.107335, 0.1, true);
+            if (i < 10) expectTrue(!next, "wait for repeated interleaved predictor conflicts");
+            else expectTrue(next && *next == 0.1, "try minimum demand under outer control");
+        }
+        search.beginIteration();
+        auto next = search.proposeSpeed(0.1, 0.1, true);
+        expectTrue(next && *next == 0.1, "confirm command against recomputed load");
+    }
+    {
+        aircon::airflow::HeatingFanSpeedSearch search;
         expectTrue(!search.rejectOverheatedSpeed(0.1), "ordinary control owns the fan before handoff");
         for (int i = 0; i < 6; ++i) {
             search.beginIteration();

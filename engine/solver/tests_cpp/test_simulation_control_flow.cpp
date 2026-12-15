@@ -260,6 +260,19 @@ void testNearToleranceOscillation() {
     for (double value : sequence) triggered |= state.update(2, value * tol, tol);
     expectTrue(triggered, "measured alternating near-tolerance changes");
     expectTrue(!state.update(2, 0.4 * tol, tol), "sub-tolerance change clears history");
+    // 洗面所での4周期。2回ずつ同じ符号なので連続反転にはならない。
+    const double cycle[] = {-1.4787, -1.5312, 1.4428, 1.5679};
+    for (int i = 0; i < 12; ++i) {
+        expectTrue(!state.persistentCycle(), "wait for sustained small changes");
+        expectTrue(!state.update(5, cycle[i % 4] * tol, tol), "not a two-cycle");
+    }
+    expectTrue(state.persistentCycle(), "persistent four-cycle requests pressure refinement");
+    state.update(6, 2 * tol, tol);
+    expectTrue(!state.persistentCycle(), "a different vertex clears cycle history");
+    for (int i = 0; i < 20; ++i) state.update(6, 2 * tol, tol);
+    expectTrue(!state.persistentCycle(), "persistent one-way changes are not a cycle");
+    state.update(6, 0.5 * tol, tol);
+    expectTrue(!state.persistentCycle(), "below tolerance clears cycle history");
 }
 
 void testTemperatureRelaxationAlpha() {
