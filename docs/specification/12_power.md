@@ -32,7 +32,9 @@ P_model [kW] と COP は、機器モデルに運転点（InputData）を渡し�
 | model | 室内側（吸込）温度 [°C] | 外気温度 [°C] |
 |---|---|---|
 | CRIEPI・RAC・LATENT_EVALUATE | 10〜35 | −20〜50 |
-| DUCT_CENTRAL | 15〜35 | −20〜50 |
+| DUCT_CENTRAL | 有限値（上下限なし） | −20〜50 |
+
+DUCT_CENTRAL は吸込温度を旧範囲（15〜35 °C）の端点に丸めず、そのまま電力計算に用いる。旧範囲外の運転点で計算が成立しても、実機に対する推定精度は保証されない。
 
 範囲内でも、モデルの結果が valid=false、P_model が非有限又は正でない、又は COP が非有限又は負の場合は、同じく AirconPowerFailed として計算を停止する。推定失敗を 0 W の成功結果に置き換えない。したがって出力の 0 は、停止・零負荷・ideal_room_load のいずれかである。
 

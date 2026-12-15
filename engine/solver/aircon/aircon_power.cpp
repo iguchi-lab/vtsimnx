@@ -92,8 +92,13 @@ std::pair<double, double> AirconController::estimatePowerAndCOPForAircon(
         std::ostringstream msg;
         msg << std::fixed << std::setprecision(2)
             << "運転条件が電力モデルの適用温度範囲外です: model=" << nodeProps.model
-            << ", 室内側温度=" << input.T_in << "°C（適用範囲 " << range.indoorMin << "〜" << range.indoorMax << "°C）"
-            << ", 外気温度=" << input.T_ex << "°C（適用範囲 " << range.outdoorMin << "〜" << range.outdoorMax << "°C）"
+            << ", 室内側温度=" << input.T_in << "°C";
+        if (range.restrictIndoor) {
+            msg << "（適用範囲 " << range.indoorMin << "〜" << range.indoorMax << "°C）";
+        } else {
+            msg << "（有限値のみ）";
+        }
+        msg << ", 外気温度=" << input.T_ex << "°C（適用範囲 " << range.outdoorMin << "〜" << range.outdoorMax << "°C）"
             << ", 処理熱量=" << totalHeatW << "W";
         throw std::runtime_error(msg.str());
     }
