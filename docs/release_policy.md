@@ -56,7 +56,7 @@
 ## 研究で利用した版の記録
 
 `CITATION.cff` の `version` はソースの版を示す。未公開版には公開日を推測して書かない。
-2026-12-15時点の最新公開版は[v2.1.0](https://github.com/iguchi-lab/vtsimnx/releases/tag/v2.1.0)。
+2026-12-16時点の最新公開版は[v2.1.0](https://github.com/iguchi-lab/vtsimnx/releases/tag/v2.1.0)。
 v1.8.1 はタグを切らず、1.9.0 に同梱した。
 v2.1.0 は deprecated API（トップレベルの別名6つ）の削除を含むが、v2.0.0 での削除を案内済みだったものの実施漏れなので、例外として MINOR とした。
 
