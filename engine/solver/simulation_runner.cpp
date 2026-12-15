@@ -446,11 +446,12 @@ void runSimulation(VentilationNetwork& ventNetwork,
     }
 
     struct TimestepAttemptStart {
-        CoupledNetworkRuntimeState network;
+        CoupledNetworkRuntimeState& network;  // 毎ステップ確保し直さず使い回す
         ventilation::WindPressureHistory windHistory;
         bool pressureConverged = false;
         aircon::AirconAttemptWarmState airconWarm;
 
+        explicit TimestepAttemptStart(CoupledNetworkRuntimeState& buffer) : network(buffer) {}
         void capture(simulation::Context& ctx) {
             network.capture(ctx.thermal.getGraph(), ctx.ventilation.getGraph());
             windHistory = ctx.ventilation.windPressureHistory();
@@ -468,7 +469,7 @@ void runSimulation(VentilationNetwork& ventNetwork,
             ctx.aircon.restoreAttemptWarmState(airconWarm);
         }
     };
-    TimestepAttemptStart start;
+    TimestepAttemptStart start(ctx.aircon.attemptStateBuffer());
     start.capture(ctx);
     const auto& bands = aircon::onoff::kHeatingRestartBandsK;
     const auto bandCount = ordinaryHeating ? bands.size() : 1;

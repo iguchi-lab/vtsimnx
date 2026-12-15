@@ -9,6 +9,7 @@
 #include <ceres/ceres.h>
 
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -24,6 +25,12 @@ struct PressureSolverSetup {
     bool newtonAttempted = false;
     bool newtonAccepted = false;
     int newtonIterations = 0;
+    // 探索の終了判定で合格した圧力と、その評価。同じ圧力の最終評価に使い回す。
+    struct AcceptedEvaluation {
+        VertexPressures pressures;
+        ventilation::PressureSolutionEvaluation evaluation;
+    };
+    std::optional<AcceptedEvaluation> acceptedEvaluation;
 };
 
 // Only the evaluation of the pressure map being returned determines acceptance.

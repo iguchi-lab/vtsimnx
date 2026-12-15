@@ -257,19 +257,22 @@ void PressureCeresTrials::searchPrimaryPressure(const SimulationConstants& const
                                        double massBalanceMaxAbs,
                                        bool refineForCoupling) {
     bool stopSearch = false;
+    setup.acceptedEvaluation.reset();
     // A trial can end the search, but this flag never authorizes its output.
     auto checkSearchStop = [&]() -> bool {
         if (!std::isfinite(summary.final_cost)) return false;
-        const VertexPressures vertexPressures =
+        VertexPressures vertexPressures =
             flowEval_.extractVertexPressures(setup.pressures, setup.vertexToParameterIndexVec);
         const double massBalanceRelative =
             effectiveVentilationBalanceRelativeTolerance(constants);
         auto eval = flowEval_.evaluatePressureSolution(
-            vertexPressures, massBalanceMaxAbs, /*keepBranchFlows=*/false, massBalanceRelative);
+            vertexPressures, massBalanceMaxAbs, /*keepBranchFlows=*/true, massBalanceRelative);
         if (eval.flowOk && eval.accepted) {
             stopSearch = true;
             writeDomainLog(logFile_, "圧力", "物理収支合格のため試行を終了します (mass_maxAbs=" +
                                    std::to_string(eval.solvedNodeMetrics.maxAbs) + ")");
+            setup.acceptedEvaluation.emplace(SolverSetup::AcceptedEvaluation{
+                std::move(vertexPressures), std::move(eval)});
             return true;
         }
         if (eval.flowOk) {

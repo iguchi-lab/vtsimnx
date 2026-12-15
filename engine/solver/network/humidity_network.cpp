@@ -37,10 +37,14 @@ void HumidityNetwork::buildTerms(ConstNodeStateView nodeState,
     terms.genByVertex.clear();
     terms.genByVertex.reserve(boost::num_vertices(tGraph) / 4 + 1);
     terms.outSum.assign(nV, 0.0);
-    terms.inflow.assign(nV, {});
-    terms.moistureLinks.assign(nV, {});
-    terms.phaseChangeLinks.assign(nV, {});
-    terms.ventNeighbors.assign(nV, {});
+    const auto clearLists = [nV](auto& lists) {
+        lists.resize(nV);
+        for (auto& list : lists) list.clear();  // 確保済みの領域は残す
+    };
+    clearLists(terms.inflow);
+    clearLists(terms.moistureLinks);
+    clearLists(terms.phaseChangeLinks);
+    clearLists(terms.ventNeighbors);
     terms.updateVertices.clear();
     terms.updateVertices.reserve(nV / 4 + 1);
 
@@ -116,20 +120,16 @@ void HumidityNetwork::buildTerms(ConstNodeStateView nodeState,
     }
 
     // 湿気回路網（双方向）
-    for (auto e : boost::make_iterator_range(boost::edges(tGraph))) {
+    for (auto e : moistureEdges_) {
         const auto& ep = tGraph[e];
         if (!ep.current_enabled) continue;
         const double k = ep.moisture_conductance;
-        if (!(k > 0.0)) continue;
         const Vertex sv = boost::source(e, tGraph);
         const Vertex tv = boost::target(e, tGraph);
         terms.moistureLinks[idxOf(sv)].push_back({tv, k});
         terms.moistureLinks[idxOf(tv)].push_back({sv, k});
         // 潜熱・相変化診断は phase_change のみ（未指定は既定 phase_change）
-        const std::string& xfer = ep.moisture_transfer_type.empty()
-                                      ? std::string("phase_change")
-                                      : ep.moisture_transfer_type;
-        if (xfer == "phase_change") {
+        if (ep.moisture_transfer_type.empty() || ep.moisture_transfer_type == "phase_change") {
             terms.phaseChangeLinks[idxOf(sv)].push_back({tv, k});
             terms.phaseChangeLinks[idxOf(tv)].push_back({sv, k});
         }
@@ -163,6 +163,10 @@ void HumidityNetwork::ensureNodeIndex(ConstNodeStateView nodeState) const {
     nodeKeyToVertex.reserve(nV);
     for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
         nodeKeyToVertex.emplace(graph[v].key, v);
+    }
+    moistureEdges_.clear();
+    for (auto e : boost::make_iterator_range(boost::edges(graph))) {
+        if (graph[e].moisture_conductance > 0.0) moistureEdges_.push_back(e);
     }
     cachedGraphPtr_ = ptr;
     cachedNumVertices_ = nV;

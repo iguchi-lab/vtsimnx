@@ -90,11 +90,48 @@ struct TopologyCache {
     bool initialized = false;
 };
 
+// 移流・空調・湿り容量に触れない行（壁体内部など）の組立を省くための控え。
+// これらの行の係数は枝の enable だけで決まるので、enable が同じ間は A をそのまま残し、
+// 右辺だけを通常の組立と同じ順序で計算し直す（結果はビット単位で一致する）。
+struct ConstantRowPlan {
+    struct RhsTerm {
+        enum class Kind : std::uint8_t { KnownTemperature, HeatGeneration, ResponseSrc, ResponseTgt };
+        Kind kind = Kind::KnownTemperature;
+        double coeff = 0.0;  // KnownTemperature: A の係数、HeatGeneration: 符号
+        Vertex vertex = 0;
+        Edge edge{};
+    };
+    bool valid = false;
+    std::uint64_t enableSig = 0;
+    bool moistEnabled = false;
+    std::vector<std::uint8_t> isConstant;  // [row]
+    std::vector<std::size_t> termBegin;    // [row] -> rhsTerms の開始位置（長さ n+1）
+    std::vector<RhsTerm> rhsTerms;
+
+    // 熱収支の確認用。グラフの枝の順に、単純な熱伝導枝は係数と両端だけを持ち、
+    // それ以外（移流・発熱・応答・湿り容量）は edge を毎回評価する。無効な枝は含めない。
+    struct BalanceEdge {
+        double conductance = 0.0;
+        std::uint32_t source = 0;
+        std::uint32_t target = 0;
+        bool plainConduction = false;
+        Edge edge{};
+    };
+    std::vector<BalanceEdge> balanceEdges;
+
+    bool matches(std::size_t rows, std::uint64_t sig, bool moist) const {
+        return valid && isConstant.size() == rows && enableSig == sig && moistEnabled == moist;
+    }
+};
+
 struct LinearSystem {
     std::vector<std::vector<double>> A;
     std::vector<double> b;
     std::vector<std::vector<int>> colIndices;
     std::vector<bool> unconstrainedRows;
+    ConstantRowPlan constantRows;
+    size_t nnz = 0;
+    std::uint64_t patternHash = 0;  // colIndices のハッシュ（initWithPattern で確定）
 
     void initWithPattern(const std::vector<std::vector<int>>& rowColsPattern) {
         const size_t n = rowColsPattern.size();
@@ -102,12 +139,20 @@ struct LinearSystem {
         b.assign(n, 0.0);
         colIndices = rowColsPattern;
         for (size_t i = 0; i < n; ++i) A[i].assign(colIndices[i].size(), 0.0);
+        constantRows = ConstantRowPlan{};
+        updatePatternHash();
     }
 
-    void resetValuesKeepPattern() {
-        unconstrainedRows.assign(b.size(), false);
-        std::fill(b.begin(), b.end(), 0.0);
-        for (auto& rowA : A) std::fill(rowA.begin(), rowA.end(), 0.0);
+    void updatePatternHash() {
+        nnz = 0;
+        patternHash = 0;
+        for (size_t i = 0; i < colIndices.size(); ++i) {
+            nnz += colIndices[i].size();
+            for (int col : colIndices[i]) {
+                patternHash = thermal_linear_utils::fnv1a64_update(
+                    patternHash, (static_cast<std::uint64_t>(i) << 32) ^ static_cast<std::uint64_t>(col));
+            }
+        }
     }
 
     inline void addCoefficientLocal(size_t row, int localIdx, double value) {
@@ -215,6 +260,7 @@ struct CachedPostprocessReuse {
 struct KluCache {
     bool analyzed = false;
     bool factorized = false;
+    bool refactored = false;  // numeric が klu_refactor（前回のピボット順）によるもの
     int n = 0;
     size_t nnz = 0;
     std::uint64_t patternHash = 0;
@@ -269,7 +315,9 @@ void fillFixedRowAirconVertex(const Graph& graph, TopologyCache& topo);
 void rebuildRhsPrecomputeForCoeffSig(const Graph& graph, TopologyCache& topo, std::uint64_t coeffSig);
 void buildRhsOnlyAbsoluteFast(const Graph& graph, const TopologyCache& topo, std::vector<double>& bOut);
 
-void buildLinearSystemAbsoluteFast(const Graph& graph, const TopologyCache& topo, LinearSystem& system);
+// enableSig は computeCoeffSignatureBreakdown の enableSig（移流以外の枝の有効・無効）。
+void buildLinearSystemAbsoluteFast(const Graph& graph, const TopologyCache& topo, std::uint64_t enableSig,
+                                   LinearSystem& system);
 
 bool solveSparseDirect(DirectTSolverContext& ctx,
                       const LinearSystem& system,
@@ -322,6 +370,7 @@ struct AcceptanceDefect {
 // storeBreakdown=false: 熱収支（rmse/max）と required_heat_w だけを求め、edge の出力用内訳
 // （heat_rate / current_q_*）は更新しない。内訳は採用状態の validateCurrentState
 // （acceptance 非 null。常に storeBreakdown=true として扱う）で一度だけ確定する。
+// balancePlan は、現在の枝の有効・無効に対応する控えがあるときだけ渡す（内訳を更新しない場合に使う）。
 void postprocessAndReport(ThermalNetwork& network,
                           Graph& graph,
                           const TopologyCache& topo,
@@ -333,7 +382,8 @@ void postprocessAndReport(ThermalNetwork& network,
                           std::chrono::high_resolution_clock::time_point startTime,
                           DirectTStats& stats,
                           AcceptanceDefect* acceptance = nullptr,
-                          bool storeBreakdown = true);
+                          bool storeBreakdown = true,
+                          const ConstantRowPlan* balancePlan = nullptr);
 
 // 採用状態の熱収支を対角係数で正規化した温度欠損 [K] の最大。
 // balance は固定温度行の残差を空調側へ移した後の熱収支ベクトル。

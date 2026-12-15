@@ -13,6 +13,8 @@ bool resolveThermalLuBackendPreference(DirectTSolverContext& ctx, std::ostream& 
 
 #if defined(VTSIMNX_USE_KLU) && (VTSIMNX_USE_KLU)
 void clearThermalKluCache(KluCache& klu);
+/** 数値分解だけを捨てる（次の分解はピボット選択からやり直す）。記号解析は残す。 */
+void clearThermalKluNumeric(KluCache& klu);
 #endif
 
 /** KLU / Eigen::SparseLU を analyze・factorize・solve の共通 API で扱い、失敗時は一箇所で Eigen へ落とす。 */

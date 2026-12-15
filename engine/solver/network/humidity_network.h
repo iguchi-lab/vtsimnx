@@ -86,6 +86,8 @@ public:
     void invalidateCaches();
 
     core::humidity::HumiditySolverContext& humiditySolverContext();
+    // 湿度更新で毎回作り直す項の置き場。配列の確保を使い回す。
+    HumidityNetworkTerms& termsBuffer() { return termsBuffer_; }
     core::humidity::HumiditySolverContext& humidistatSolverContext();
 
     const MoistureBalanceTerms& lastMoistureBalance() const { return lastMoistureBalance_; }
@@ -102,6 +104,8 @@ private:
     mutable size_t cachedNumEdges_ = 0;
     mutable std::uint64_t cachedTopologyRevision_ = 0;
     mutable std::unordered_map<std::string, Vertex> nodeKeyToVertex;
+    // moisture_conductance を持つ熱側の枝（登録順）。計算中に変わらないので一度だけ集める。
+    mutable std::vector<Edge> moistureEdges_;
     mutable bool outputCacheInitialized = false;
     mutable std::vector<Vertex> outputVerticesOrdered;
     mutable std::vector<std::string> outputKeysOrdered;
@@ -109,4 +113,5 @@ private:
     std::unique_ptr<core::humidity::HumiditySolverContext> humiditySolverContext_;
     std::unique_ptr<core::humidity::HumiditySolverContext> humidistatSolverContext_;
     MoistureBalanceTerms lastMoistureBalance_;
+    HumidityNetworkTerms termsBuffer_;
 };

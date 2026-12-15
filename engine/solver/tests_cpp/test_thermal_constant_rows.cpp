@@ -1,0 +1,191 @@
+// 係数が一定の行の組立を省いても、毎回すべての行を組み立てた場合と同じ行列・右辺・解になること。
+#include <functional>
+#include <iostream>
+#include <sstream>
+#include <string>
+#include <vector>
+
+#include "core/thermal/thermal_direct_internal.h"
+#include "core/thermal/thermal_solver_linear_direct.h"
+#include "network/thermal_network.h"
+
+namespace {
+
+using ThermalSolverLinearDirect::detail::DirectTSolverContext;
+
+int g_failures = 0;
+
+void expectTrue(bool cond, const std::string& msg) {
+    if (!cond) {
+        ++g_failures;
+        std::cerr << "[FAIL] " << msg << "\n";
+    }
+}
+
+void addNode(ThermalNetwork& net, const std::string& key, bool calcT, double t, double volume = 0.0) {
+    VertexProperties v{};
+    v.key = key;
+    v.type = "normal";
+    v.calc_t = calcT;
+    v.current_t = t;
+    v.current_x = 0.008;
+    v.v = volume;
+    net.addNode(v);
+}
+
+EdgeProperties edge(const std::string& id, const std::string& type, const std::string& s, const std::string& t) {
+    EdgeProperties e{};
+    e.key = e.unique_id = id;
+    e.type = type;
+    e.source = s;
+    e.target = t;
+    e.current_enabled = true;
+    return e;
+}
+
+void addConductance(ThermalNetwork& net, const std::string& id, const std::string& s, const std::string& t,
+                    double k, const std::string& subtype = "conduction") {
+    auto e = edge(id, "conductance", s, t);
+    e.conductance = k;
+    e.subtype = subtype;
+    net.addEdge(e);
+}
+
+void build(ThermalNetwork& net) {
+    addNode(net, "R1", true, 20.0, 30.0);
+    addNode(net, "R2", true, 18.0, 25.0);
+    addNode(net, "W1", true, 15.0);
+    addNode(net, "W2", true, 12.0);
+    addNode(net, "W3", true, 10.0);
+    addNode(net, "W1_c", false, 14.0);
+    addNode(net, "R1_c", false, 19.0);
+    addNode(net, "OUT", false, 3.0);
+    VertexProperties ac{};
+    ac.key = "AC";
+    ac.type = "aircon";
+    ac.calc_t = true;
+    ac.set_node = "R1";
+    ac.in_node = "R1";
+    ac.on = true;
+    ac.current_pre_temp = 22.0;
+    ac.current_t = 25.0;
+    ac.current_x = 0.008;
+    net.addNode(ac);
+
+    addConductance(net, "R1-W1", "R1", "W1", 12.0, "convection");
+    addConductance(net, "W1-W2", "W1", "W2", 7.0);
+    addConductance(net, "W2-OUT", "W2", "OUT", 3.3);
+    addConductance(net, "W2-W3", "W2", "W3", 1.7);
+    addConductance(net, "R2-W3", "R2", "W3", 9.0, "convection");
+    addConductance(net, "W1_c-W1", "W1_c", "W1", 40.0, "capacity");
+    addConductance(net, "R1_c-R1", "R1_c", "R1", 10.0, "capacity");
+    auto gain = edge("solar", "heat_generation", "OUT", "W2");
+    gain.current_heat_generation = 35.0;
+    net.addEdge(gain);
+    auto response = edge("resp", "response_conduction", "W3", "W1");
+    response.area = 2.0;
+    response.resp_a_src = {1.5, -0.4};
+    response.resp_b_src = {-0.6, -0.5};
+    response.resp_a_tgt = {1.4, -0.3};
+    response.resp_b_tgt = {-0.6, -0.5};
+    response.resp_c_src = {0.2};
+    response.resp_c_tgt = {0.1};
+    response.hist_t_src = {11.0};
+    response.hist_t_tgt = {14.0};
+    response.hist_q_src = {3.0};
+    response.hist_q_tgt = {-2.0};
+    net.addEdge(response);
+    for (const auto& [id, s, t, q] : std::vector<std::tuple<std::string, std::string, std::string, double>>{
+             {"a1", "OUT", "R1", 0.01}, {"a2", "R1", "R2", 0.02}, {"a3", "R2", "OUT", 0.01},
+             {"a4", "R1", "AC", 0.1}, {"a5", "AC", "R1", 0.1}}) {
+        auto e = edge(id, "advection", s, t);
+        e.flow_rate = q;
+        net.addEdge(e);
+    }
+}
+
+EdgeProperties& edgeById(ThermalNetwork& net, const std::string& id) {
+    auto& g = net.getGraph();
+    for (auto e : boost::make_iterator_range(boost::edges(g)))
+        if (g[e].unique_id == id) return g[e];
+    throw std::runtime_error("edge not found: " + id);
+}
+
+void run(bool moist) {
+    const std::string mode = moist ? "moist: " : "dry: ";
+    ThermalNetwork net;
+    build(net);
+    net.setDeferHeatBreakdown(true);
+    SimulationConstants constants{};
+    constants.timestep = 3600;
+    constants.temperatureCalc = true;
+    constants.moistEnthalpyEnabled = moist;
+    constants.thermalTolerance = 1e-6;
+    auto& g = net.getGraph();
+    auto node = [&](const std::string& key) -> VertexProperties& { return g[net.getKeyToVertex().at(key)]; };
+
+    DirectTSolverContext reused;
+    std::ostringstream log;
+    const std::vector<std::pair<std::string, std::function<void()>>> steps = {
+        {"first", [] {}},
+        {"flow", [&] { edgeById(net, "a1").flow_rate = 0.013; edgeById(net, "a3").flow_rate = 0.013; }},
+        {"reverse flow", [&] { edgeById(net, "a2").flow_rate = -0.004; }},
+        {"known temperatures and gains", [&] {
+            node("OUT").current_t = -1.5;
+            node("W1_c").current_t = 16.2;
+            node("W2").heat_source = 12.0;
+            edgeById(net, "solar").current_heat_generation = 80.0;
+            edgeById(net, "resp").hist_t_src = {9.0};
+            edgeById(net, "a1").flow_rate = 0.02; }},
+        {"conduction edge disabled", [&] { edgeById(net, "W2-W3").current_enabled = false; }},
+        {"flow after disabling", [&] { edgeById(net, "a1").flow_rate = 0.017; }},
+        {"advection edge disabled", [&] { edgeById(net, "a2").current_enabled = false; }},
+        {"conduction edge enabled again", [&] { edgeById(net, "W2-W3").current_enabled = true; }},
+        {"aircon off", [&] { node("AC").on = false; }},
+        {"advection edge enabled, humidity", [&] {
+            edgeById(net, "a2").current_enabled = true;
+            node("R1").current_x = 0.011; }},
+        {"aircon on", [&] { node("AC").on = true; }},
+        {"conductance changed with notice", [&] {
+            edgeById(net, "W1-W2").conductance = 4.0;
+            reused.invalidateFor(ThermalChange::Values); }},
+    };
+    for (const auto& [label, change] : steps) {
+        change();
+        std::vector<double> before;
+        for (auto v : boost::make_iterator_range(boost::vertices(g))) before.push_back(g[v].current_t);
+        ThermalSolverLinearDirect::solveTemperaturesLinearDirect(net, constants, log, reused);
+        std::vector<double> t;
+        for (auto v : boost::make_iterator_range(boost::vertices(g))) t.push_back(g[v].current_t);
+        const double required = node("AC").required_heat_w;
+        const double maxBalance = net.getLastThermalMaxBalance();
+
+        for (std::size_t i = 0; i < before.size(); ++i) g[i].current_t = before[i];
+        DirectTSolverContext fresh;
+        ThermalSolverLinearDirect::solveTemperaturesLinearDirect(net, constants, log, fresh);
+        expectTrue(reused.system.A == fresh.system.A, mode + label + ": matrix is identical");
+        expectTrue(reused.system.b == fresh.system.b, mode + label + ": right-hand side is identical");
+        for (std::size_t i = 0; i < t.size(); ++i)
+            expectTrue(std::abs(t[i] - g[i].current_t) < 1e-10, mode + label + ": temperature of " + g[i].key);
+        expectTrue(std::isnan(required) == std::isnan(node("AC").required_heat_w) &&
+                       (std::isnan(required) || std::abs(required - node("AC").required_heat_w) < 1e-7),
+                   mode + label + ": required heat");
+        expectTrue(maxBalance < 1e-7 && net.getLastThermalMaxBalance() < 1e-7, mode + label + ": heat balance");
+    }
+    // 壁体の行（W1〜W3）だけが一定として控えられる。
+    std::size_t count = 0;
+    for (auto flag : reused.system.constantRows.isConstant) count += flag;
+    expectTrue(count == 3, mode + "only the wall rows are constant (count=" + std::to_string(count) + ")");
+}
+
+} // namespace
+
+int main() {
+    run(false);
+    run(true);
+    if (g_failures == 0) {
+        std::cout << "[OK] test_thermal_constant_rows\n";
+        return 0;
+    }
+    return 1;
+}

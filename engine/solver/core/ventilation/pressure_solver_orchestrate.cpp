@@ -66,11 +66,15 @@ PressureSolver::Impl::SolverResult PressureSolver::Impl::solvePressures(
     PressureMap pressureMap = flow.extractPressures(pressures, nodeNames);
     const VertexPressures vertexPressures =
         flow.extractVertexPressures(pressures, setup.vertexToParameterIndexVec);
-    auto eval = flow.evaluatePressureSolution(
-        vertexPressures,
-        tols.massBalanceMaxAbs,
-        /*keepBranchFlows=*/true,
-        tols.massBalanceRelative);
+    // 探索の終了判定で評価した圧力と同じなら、その評価をそのまま使う。
+    auto reusable = std::exchange(setup.acceptedEvaluation, std::nullopt);
+    auto eval = reusable && reusable->pressures == vertexPressures
+        ? std::move(reusable->evaluation)
+        : flow.evaluatePressureSolution(
+              vertexPressures,
+              tols.massBalanceMaxAbs,
+              /*keepBranchFlows=*/true,
+              tols.massBalanceRelative);
     if (!eval.flowOk) {
         writeDomainLog(logFile_, "圧力", "[WARN] primary 解の風量評価に失敗。fallback を試行します。");
         network_.setLastPressureConverged(false);

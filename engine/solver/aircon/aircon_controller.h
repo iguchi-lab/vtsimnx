@@ -82,6 +82,7 @@ private:
 
     mutable aircon::AirconTimestepSearches timestep_;
     mutable aircon::AirconAttemptWarmState warm_;
+    simulation::detail::CoupledNetworkRuntimeState attemptStateBuffer_;
     mutable std::optional<aircon::HumidityCandidateSnapshot> airflowCandidateSnapshot_;
     void captureAirflowCandidate(ThermalNetwork& thermal, VentilationNetwork& ventilation,
                                 const std::string& key, double ratio) const;
@@ -208,6 +209,8 @@ public:
     void initializeModels(ThermalNetwork& thermalNetwork, std::ostream& logs, int logVerbosity);
     void setMoistEnthalpyEnabled(bool enabled) { moistEnthalpyEnabled_ = enabled; }
     bool moistEnthalpyEnabled() const { return moistEnthalpyEnabled_; }
+    // 時間段階の再試行で巻き戻す状態の置き場（中身は呼び出し側が毎回書き換える）。
+    simulation::detail::CoupledNetworkRuntimeState& attemptStateBuffer() { return attemptStateBuffer_; }
     acmodel::AirconSpec* getModel(const std::string& airconKey) const;
     ~AirconController();
 
