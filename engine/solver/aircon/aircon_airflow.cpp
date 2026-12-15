@@ -37,32 +37,6 @@ bool isDuctCentralModel(const VertexProperties& nodeProps) {
     return toLowerCopy(nodeProps.model) == "duct_central";
 }
 
-bool updateFixedFlowEdgeByNodePair(VentilationNetwork& ventNetwork,
-                                   const std::string& fromNode,
-                                   const std::string& toNode,
-                                   double targetFlowM3s,
-                                   double flowTolM3s) {
-    auto& graph = ventNetwork.getGraph();
-    bool updated = false;
-    const double q = std::max(0.0, targetFlowM3s);
-    for (auto e : boost::make_iterator_range(boost::edges(graph))) {
-        auto& edge = graph[e];
-        if (edge.type != "fixed_flow") continue;
-        const std::string source = graph[boost::source(e, graph)].key;
-        const std::string target = graph[boost::target(e, graph)].key;
-        const bool sameDirection = (source == fromNode && target == toNode);
-        const bool reverseDirection = (source == toNode && target == fromNode);
-        if (!sameDirection && !reverseDirection) continue;
-
-        const double desired = sameDirection ? q : -q;
-        if (std::abs(edge.current_vol - desired) <= flowTolM3s) continue;
-        edge.current_vol = desired;
-        edge.flow_rate = desired;
-        updated = true;
-    }
-    return updated;
-}
-
 bool updateDuctCentralCircuitFixedFlows(VentilationNetwork& ventNetwork,
                                         const std::string& inNode,
                                         const std::string& airconNode,

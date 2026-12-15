@@ -52,10 +52,6 @@ struct SolveStats {
     std::size_t solutionReuse = 0;
 };
 
-void initializeHumidityState(const Graph& tGraph,
-                             std::vector<double>& xOld,
-                             std::vector<double>& xNew);
-
 SolveStats solveHumidityImplicitStep(const Graph& tGraph,
                                      const HumidityNetworkTerms& terms,
                                      double dt,

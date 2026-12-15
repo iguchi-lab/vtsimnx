@@ -6,7 +6,6 @@
 #include "vtsimnx_solver_timing.h"
 
 #include <cstddef>
-#include <stdexcept>
 
 namespace simulation {
 
@@ -35,19 +34,6 @@ inline bool latentCouplingActive(const SimulationConstants& c) {
     const auto mode = latentCouplingModeFromConstants(c);
     return mode == LatentCouplingMode::FromHumidityChange ||
            mode == LatentCouplingMode::FromPhaseChange;
-}
-
-// Disabled は 0。有効モードは適用量の集計用。
-inline double resolveLatentAppliedThisIter(LatentCouplingMode mode,
-                                          double appliedW = 0.0) {
-    switch (mode) {
-    case LatentCouplingMode::Disabled:
-        return 0.0;
-    case LatentCouplingMode::FromHumidityChange:
-    case LatentCouplingMode::FromPhaseChange:
-        return appliedW;
-    }
-    throw std::logic_error("unknown LatentCouplingMode");
 }
 
 void runInnerCoupling(InnerCouplingContext& ctx,

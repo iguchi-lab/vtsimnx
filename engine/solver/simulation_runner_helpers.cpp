@@ -4,53 +4,15 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstdint>
-#include <cstring>
 #include <limits>
 #include <stdexcept>
 #include <string>
 
 #include <boost/range/iterator_range.hpp>
-#if defined(__AVX2__)
-#include <immintrin.h>
-#endif
 
 namespace simulation {
 namespace detail {
 namespace {
-
-// float の指数部が 0xFF（Inf/NaN）なら 0 にする（SIMD 向け）
-inline void sanitizeFiniteInplace(std::vector<float>& v) {
-    if (v.empty()) return;
-#if defined(__AVX2__)
-    const __m256i expMask = _mm256_set1_epi32(0x7f800000);
-    const __m256i expAll1 = _mm256_set1_epi32(0x7f800000);
-    const __m256 zeros = _mm256_setzero_ps();
-    size_t i = 0;
-    const size_t n = v.size();
-    for (; i + 8 <= n; i += 8) {
-        __m256 x = _mm256_loadu_ps(v.data() + i);
-        __m256i xi = _mm256_castps_si256(x);
-        __m256i exp = _mm256_and_si256(xi, expMask);
-        __m256i isInfNaN = _mm256_cmpeq_epi32(exp, expAll1);
-        // isInfNaN の lane が 0xFFFFFFFF のところを 0 にする
-        __m256 mask = _mm256_castsi256_ps(isInfNaN);
-        __m256 cleaned = _mm256_blendv_ps(x, zeros, mask);
-        _mm256_storeu_ps(v.data() + i, cleaned);
-    }
-    for (; i < n; ++i) {
-        uint32_t bits = 0;
-        std::memcpy(&bits, &v[i], sizeof(bits));
-        if ((bits & 0x7f800000u) == 0x7f800000u) v[i] = 0.0f;
-    }
-#else
-    for (float& f : v) {
-        uint32_t bits = 0;
-        std::memcpy(&bits, &f, sizeof(bits));
-        if ((bits & 0x7f800000u) == 0x7f800000u) f = 0.0f;
-    }
-#endif
-}
 
 inline int activeCouplingStateCount(const SimulationConstants& constants) {
     int n = 0;
@@ -286,23 +248,6 @@ void capturePrevHumidityByVertex(const Graph& graph, std::vector<double>& prevHu
     }
 }
 
-void captureHeatSourceByVertex(const Graph& graph, std::vector<double>& heatSourceByVertex) {
-    const size_t vCount = static_cast<size_t>(boost::num_vertices(graph));
-    heatSourceByVertex.resize(vCount);
-    for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
-        heatSourceByVertex[static_cast<size_t>(v)] = graph[v].heat_source;
-    }
-}
-
-void restoreHeatSourceByVertex(Graph& graph, const std::vector<double>& heatSourceByVertex) {
-    for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
-        const size_t i = static_cast<size_t>(v);
-        if (i < heatSourceByVertex.size()) {
-            graph[v].heat_source = heatSourceByVertex[i];
-        }
-    }
-}
-
 double calculateHumidityChangeByVertex(const Graph& graph, const std::vector<double>& prevHumidityByVertex) {
     double maxChange = 0.0;
     for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
@@ -433,10 +378,6 @@ void restoreUnknownHumidityStateToGraph(Graph& graph,
             vGraph[itV->second].current_x = xPrev[i];
         }
     }
-}
-
-void restoreXPrevToGraph(Graph& graph, VentilationNetwork& ventNetwork, const std::vector<double>& xPrev) {
-    restoreUnknownHumidityStateToGraph(graph, ventNetwork, xPrev);
 }
 
 void restoreWPrevToGraph(Graph& graph, const std::vector<double>& wPrev) {

@@ -92,7 +92,6 @@ void VentilationNetwork::invalidateCaches() {
     flowRateCacheInitialized = false;
     flowRateEdgesOrdered.clear();
     flowRateKeysOrdered.clear();
-    invalidateSupernodeCache();
     invalidatePressureSolverContext();
 }
 
@@ -220,16 +219,6 @@ void VentilationNetwork::updateNodePressures(const PressureMap& pressureMap) {
     }
 }
 
-// ノード温度更新
-void VentilationNetwork::updateNodeTemperatures(const TemperatureMap& tempMap) {
-    for (auto const& [name, temp] : tempMap) {
-        auto it = keyToVertex.find(name);
-        if (it != keyToVertex.end()) {
-            graph[it->second].current_t = temp;
-        }
-    }
-}
-
 void VentilationNetwork::syncTemperaturesFromThermalNetwork(const ThermalNetwork& thermalNetwork) {
     const auto& tKeyToV = thermalNetwork.getKeyToVertex();
     const auto& tGraph = thermalNetwork.getGraph();
@@ -257,11 +246,6 @@ PressureSolveResult VentilationNetwork::solvePressureDetailed(const SimulationCo
         pressureStructureValid_ = true;
     }
     return pressureSolver_->solveDetailed(constants, refineForCoupling);
-}
-
-std::tuple<PressureMap, std::map<std::pair<std::string, std::string>, double>, FlowBalanceMap>
-VentilationNetwork::solvePressure(const SimulationConstants& constants, std::ostream& logs) {
-    return solvePressureDetailed(constants, logs).asTuple();
 }
 
 // Commit only a complete, evaluated solution. The node-pair totals remain

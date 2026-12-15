@@ -133,10 +133,6 @@ struct AirconSpec {
     std::optional<double> getPower(const std::string& mode, const std::string& rating = "rtd") const {
         return P.getValue(mode, rating);
     }
-    std::optional<double> getInnerFlow(const std::string& mode, const std::string& rating = "rtd") const {
-        if (V_inner.has_value()) return V_inner->getValue(mode, rating);
-        return std::nullopt;
-    }
 };
 
 

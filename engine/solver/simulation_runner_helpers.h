@@ -87,8 +87,6 @@ void capturePrevTempsByVertex(const Graph& graph, std::vector<double>& prevTemps
 void captureXPrevByVertex(const Graph& graph, std::vector<double>& xPrev);
 void captureWPrevByVertex(const Graph& graph, std::vector<double>& wPrev);
 void capturePrevHumidityByVertex(const Graph& graph, std::vector<double>& prevHumidityByVertex);
-void captureHeatSourceByVertex(const Graph& graph, std::vector<double>& heatSourceByVertex);
-void restoreHeatSourceByVertex(Graph& graph, const std::vector<double>& heatSourceByVertex);
 double calculateHumidityChangeByVertex(const Graph& graph, const std::vector<double>& prevHumidityByVertex);
 void relaxHumidityByVertex(Graph& graph,
                            VentilationNetwork& ventNetwork,
@@ -132,8 +130,6 @@ bool anyUnphysicalCalcHumidity(const Graph& graph);
 void restoreUnknownHumidityStateToGraph(Graph& graph,
                                         VentilationNetwork& ventNetwork,
                                         const std::vector<double>& xPrev);
-// 互換エイリアス（挙動は restoreUnknownHumidityStateToGraph と同じ）
-void restoreXPrevToGraph(Graph& graph, VentilationNetwork& ventNetwork, const std::vector<double>& xPrev);
 void restoreWPrevToGraph(Graph& graph, const std::vector<double>& wPrev);
 
 struct CoupledDelta {

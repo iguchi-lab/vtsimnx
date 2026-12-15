@@ -264,7 +264,6 @@ DirectTSolverContext& defaultDirectTContext();
 // --- split implementation functions ---
 void rebuildTopologyCache(ThermalNetwork& network, const Graph& graph, size_t curV, size_t curE, TopologyCache& topo);
 
-std::uint64_t computeCoeffSignature(const Graph& graph, const TopologyCache& topo);
 CoeffSignatureBreakdown computeCoeffSignatureBreakdown(const Graph& graph, const TopologyCache& topo);
 void fillFixedRowAirconVertex(const Graph& graph, TopologyCache& topo);
 void rebuildRhsPrecomputeForCoeffSig(const Graph& graph, TopologyCache& topo, std::uint64_t coeffSig);

@@ -46,10 +46,6 @@ private:
     mutable std::vector<Edge> flowRateEdgesOrdered;
     mutable std::vector<std::string> flowRateKeysOrdered;
 
-    // スーパーノード検出のキャッシュ（1タイムステップ内で固定）
-    bool supernodeCacheValid = false;
-    std::map<Vertex, int> supernodeGroupCache; // vertex -> groupId (-1: 非属)
-
     // 直近の圧力計算が収束したかどうか
     bool lastPressureConverged = false;
 
@@ -94,7 +90,6 @@ public:
 
     void updateNodePressures(const PressureMap& pressureMap);
     void applySolveResults(const PressureSolveResult& result);
-    void updateNodeTemperatures(const TemperatureMap& tempMap);
     // 温度マップを作らずに ThermalNetwork の graph から反映する
     void syncTemperaturesFromThermalNetwork(const ThermalNetwork& thermalNetwork);
     // 固定吹出・HRV境界も含め、輸送出力を共通節点状態に揃える。
@@ -107,9 +102,6 @@ public:
     // accepted / metrics / method を含む詳細結果。連成側はこちらを使う。
     PressureSolveResult solvePressureDetailed(const SimulationConstants& constants, std::ostream& logs,
                                              bool refineForCoupling = false);
-    // 互換: pressures/flows/balances の 3 要素タプルのみ（accepted は捨てる）
-    std::tuple<PressureMap, std::map<std::pair<std::string, std::string>, double>, FlowBalanceMap> solvePressure(
-        const SimulationConstants& constants, std::ostream& logs);
 
     // 4) Output APIs
     // 汎用出力（主系列: pressure）
@@ -136,10 +128,6 @@ public:
     void invalidateCaches();
     void setLastPressureConverged(bool v) { lastPressureConverged = v; }
     bool getLastPressureConverged() const { return lastPressureConverged; }
-    void invalidateSupernodeCache() { supernodeCacheValid = false; supernodeGroupCache.clear(); }
-    bool hasSupernodeCache() const { return supernodeCacheValid; }
-    const std::map<Vertex, int>& getSupernodeGroupCache() const { return supernodeGroupCache; }
-    void setSupernodeGroupCache(const std::map<Vertex, int>& cache) { supernodeGroupCache = cache; supernodeCacheValid = true; }
 
     // 圧力ソルバ密度キャッシュ / 構造シグネチャ
     const std::vector<double>* densityCache() const;

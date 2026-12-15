@@ -87,10 +87,6 @@ CoeffSignatureBreakdown computeCoeffSignatureBreakdown(const Graph& graph, const
     return s;
 }
 
-std::uint64_t computeCoeffSignature(const Graph& graph, const TopologyCache& topo) {
-    return computeCoeffSignatureBreakdown(graph, topo).combined();
-}
-
 void fillFixedRowAirconVertex(const Graph& graph, TopologyCache& topo) {
     const size_t n = topo.parameterIndexToVertex.size();
     topo.fixedRowAirconVertex.assign(n, std::numeric_limits<Vertex>::max());
