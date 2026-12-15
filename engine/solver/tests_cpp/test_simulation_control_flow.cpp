@@ -187,6 +187,28 @@ void testPressureRefinementOnlyForRemainingPressureError() {
                "disabled pressure: no refinement");
 }
 
+void testNearToleranceOscillation() {
+    simulation::detail::TemperatureOscillation state;
+    constexpr double tol = 1e-6;
+    for (int i = 0; i < 6; ++i)
+        expectTrue(!state.update(3, (i % 2 ? -4 : 4) * tol, tol), "wait for repeated reversals");
+    expectTrue(state.update(3, 4 * tol, tol), "near-tolerance oscillation detected");
+    expectTrue(!state.update(4, -4 * tol, tol), "switching vertex resets history");
+    for (int i = 0; i < 10; ++i)
+        expectTrue(!state.update(4, 4 * tol, tol), "monotone updates unchanged");
+    for (int i = 0; i < 10; ++i)
+        expectTrue(!state.update(4, (i % 2 ? -2 : 8) * tol, tol), "rapid decay resets history");
+    for (int i = 0; i < 10; ++i)
+        expectTrue(!state.update(4, (i % 2 ? -20 : 20) * tol, tol), "large changes excluded");
+    // 実際の停滞区間の符号付き変化量（単位は許容値の倍数）。
+    const double sequence[] = {-2.2642, 2.6921, -3.0116, 3.4566, -3.8740,
+                               4.4281, -4.5150, 4.7051, -4.8197, 5.0049};
+    bool triggered = false;
+    for (double value : sequence) triggered |= state.update(2, value * tol, tol);
+    expectTrue(triggered, "measured alternating near-tolerance changes");
+    expectTrue(!state.update(2, 0.4 * tol, tol), "sub-tolerance change clears history");
+}
+
 void testTemperatureRelaxationAlpha() {
     using simulation::detail::couplingTemperatureRelaxation;
     using simulation::detail::kCouplingTemperatureMaxMixedStepK;
@@ -734,6 +756,7 @@ int main() {
     testPressureRefinementOnlyForRemainingPressureError();
     testInnerCouplingMaxIterations();
     testTemperatureRelaxationAlpha();
+    testNearToleranceOscillation();
     testUnphysicalTemperatureDetection();
     testUnphysicalHumidityDetection();
     testHumidityCouplingFlags();

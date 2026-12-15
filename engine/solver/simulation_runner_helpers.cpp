@@ -87,13 +87,18 @@ double calculateMaxAbsDiff(const std::vector<double>& oldValues, const std::vect
     return maxChange;
 }
 
-double calculateTemperatureChangeByVertex(const Graph& graph, const std::vector<double>& prevTemps) {
+double calculateTemperatureChangeByVertex(const Graph& graph, const std::vector<double>& prevTemps,
+                                          std::size_t* dominant, double* signedDelta) {
     double maxChange = 0.0;
     for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
         const size_t idx = static_cast<size_t>(v);
         if (idx >= prevTemps.size()) continue;
-        const double change = std::abs(graph[v].current_t - prevTemps[idx]);
-        maxChange = std::max(maxChange, change);
+        const double delta = graph[v].current_t - prevTemps[idx];
+        if (std::abs(delta) > maxChange) {
+            maxChange = std::abs(delta);
+            if (dominant) *dominant = idx;
+            if (signedDelta) *signedDelta = delta;
+        }
     }
     return maxChange;
 }

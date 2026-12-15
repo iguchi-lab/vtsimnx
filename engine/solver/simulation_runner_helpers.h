@@ -14,7 +14,33 @@ namespace detail {
 
 void convertDoublesToF32(std::vector<float>& dst, const std::vector<double>& src);
 double calculateMaxAbsDiff(const std::vector<double>& oldValues, const std::vector<double>& newValues);
-double calculateTemperatureChangeByVertex(const Graph& graph, const std::vector<double>& prevTemps);
+double calculateTemperatureChangeByVertex(const Graph& graph, const std::vector<double>& prevTemps,
+                                          std::size_t* dominant = nullptr, double* signedDelta = nullptr);
+
+// 同じ節点で温度変化が許容値付近を往復する場合だけ、次の更新を緩和する。
+// 履歴は内側連成ループごとに破棄し、緩和前の収束判定には使わない。
+struct TemperatureOscillation {
+    std::size_t vertex = 0;
+    double previous = 0.0;
+    unsigned reversals = 0;
+
+    bool update(std::size_t index, double change, double tolerance) {
+        const double magnitude = std::abs(change);
+        constexpr unsigned minReversals = 6;
+        constexpr double minAmplitudeRatio = 0.75;
+        const bool nearTolerance = magnitude >= tolerance && magnitude <= 10.0 * tolerance;
+        // 単発の反転や振幅の速い減衰には介入しない。
+        if (nearTolerance && vertex == index && previous * change < 0.0 &&
+            magnitude >= minAmplitudeRatio * std::abs(previous)) {
+            ++reversals;
+        } else {
+            reversals = 0;
+        }
+        vertex = index;
+        previous = nearTolerance ? change : 0.0;
+        return reversals >= minReversals;
+    }
+};
 
 bool humidityCouplingActive(const SimulationConstants& constants);
 bool needsInnerCoupledIteration(const SimulationConstants& constants);
