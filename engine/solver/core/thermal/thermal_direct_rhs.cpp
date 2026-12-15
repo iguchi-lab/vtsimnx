@@ -52,19 +52,21 @@ CoeffSignatureBreakdown computeCoeffSignatureBreakdown(const Graph& graph, const
             s.setNodeActiveSig = fnv1a64_update(s.setNodeActiveSig, 1u);
         }
     }
-    // enable 切替は係数パターンを変える（特に conductance / heat_generation / response）
-    for (size_t vi = 0; vi < topo.incidentEdges.size(); ++vi) {
-        for (auto e : topo.incidentEdges[vi]) {
-            if (boost::source(e, graph) != static_cast<Vertex>(vi)) continue;
-            const auto& ep = graph[e];
-            if (ep.getTypeCode() == EdgeProperties::TypeCode::Advection) continue;
-            s.enableSig = fnv1a64_update(
-                s.enableSig,
-                (static_cast<std::uint64_t>(static_cast<std::uint32_t>(vi)) << 32) ^
-                    static_cast<std::uint64_t>(static_cast<std::uint32_t>(boost::target(e, graph))));
-            s.enableSig = fnv1a64_update(s.enableSig, ep.current_enabled ? 1u : 0u);
-            s.enableSig = fnv1a64_update(s.enableSig, static_cast<std::uint64_t>(ep.getTypeCode()));
+    // enable 切替は係数パターンを変える（特に conductance / heat_generation / response）。
+    // 枝の両端と種別は構築時の固定ハッシュ、毎回は enable を 64 枝ずつのビット列で畳む（#234）。
+    s.enableSig = fnv1a64_update(topo.enableSigStatic, static_cast<std::uint64_t>(topo.enableSigEdges.size()));
+    {
+        std::uint64_t word = 0;
+        std::size_t bit = 0;
+        for (auto e : topo.enableSigEdges) {
+            if (graph[e].current_enabled) word |= (std::uint64_t{1} << bit);
+            if (++bit == 64) {
+                s.enableSig = fnv1a64_update(s.enableSig, word);
+                word = 0;
+                bit = 0;
+            }
         }
+        if (bit != 0) s.enableSig = fnv1a64_update(s.enableSig, word);
     }
 
     // 湿りエンタルピー: 移流端点・空気 capacity の current_x / x_n を署名に含める
@@ -76,15 +78,10 @@ CoeffSignatureBreakdown computeCoeffSignatureBreakdown(const Graph& graph, const
             s.humidityXSig = hashDoubleBits(s.humidityXSig, graph[sv].current_x);
             s.humidityXSig = hashDoubleBits(s.humidityXSig, graph[tv].current_x);
         }
-        for (size_t vi = 0; vi < topo.incidentEdges.size(); ++vi) {
-            for (auto e : topo.incidentEdges[vi]) {
-                if (boost::source(e, graph) != static_cast<Vertex>(vi)) continue;
-                if (!thermal_edge_physics::isAirCapacityEdge(graph, e)) continue;
-                const Vertex airV = thermal_edge_physics::airVertexOfCapacityEdge(graph, e);
-                s.humidityXSig = hashDoubleBits(s.humidityXSig, graph[airV].current_x);
-                s.humidityXSig = hashDoubleBits(
-                    s.humidityXSig, thermal_edge_physics::humidityXnAt(topo.moist, graph, airV));
-            }
+        for (Vertex airV : topo.moistCapacityAirVertices) {
+            s.humidityXSig = hashDoubleBits(s.humidityXSig, graph[airV].current_x);
+            s.humidityXSig = hashDoubleBits(
+                s.humidityXSig, thermal_edge_physics::humidityXnAt(topo.moist, graph, airV));
         }
     }
     return s;

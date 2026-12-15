@@ -61,7 +61,8 @@ SolveStats solveHumidityImplicitStep(const Graph& tGraph,
                                      double dt,
                                      double tolerance,
                                      HumiditySolverContext& ctx,
-                                     const std::unordered_map<Vertex, double>* fixedHumidity = nullptr);
+                                     const std::unordered_map<Vertex, double>* fixedHumidity = nullptr,
+                                     const std::vector<Vertex>* updateVerticesOverride = nullptr);
 
 void applyHumidityStateToGraphs(Graph& tGraph,
                                 Graph& vGraph,

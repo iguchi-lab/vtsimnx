@@ -1,4 +1,5 @@
 #include "core/thermal/thermal_direct_internal.h"
+#include "core/thermal/thermal_edge_physics.h"
 
 namespace ThermalSolverLinearDirect::detail {
 
@@ -111,6 +112,30 @@ void rebuildTopologyCache(ThermalNetwork& network,
     for (Vertex setV : topo.parameterIndexToVertex) {
         if (!topo.airconBySetVertex[static_cast<size_t>(setV)].empty()) {
             topo.coeffRelevantSetVertices.push_back(setV);
+        }
+    }
+
+    // 係数署名の固定部分（#234）。順序は computeCoeffSignatureBreakdown と同じく
+    // 始点の頂点順・接続枝の登録順。
+    topo.enableSigEdges.clear();
+    topo.moistCapacityAirVertices.clear();
+    topo.enableSigStatic = 0;
+    for (size_t vi = 0; vi < topo.incidentEdges.size(); ++vi) {
+        for (auto e : topo.incidentEdges[vi]) {
+            if (boost::source(e, graph) != static_cast<Vertex>(vi)) continue;
+            const auto& ep = graph[e];
+            if (thermal_edge_physics::isAirCapacityEdge(graph, e)) {
+                topo.moistCapacityAirVertices.push_back(
+                    thermal_edge_physics::airVertexOfCapacityEdge(graph, e));
+            }
+            if (ep.getTypeCode() == EdgeProperties::TypeCode::Advection) continue;
+            topo.enableSigEdges.push_back(e);
+            topo.enableSigStatic = thermal_linear_utils::fnv1a64_update(
+                topo.enableSigStatic,
+                (static_cast<std::uint64_t>(static_cast<std::uint32_t>(vi)) << 32) ^
+                    static_cast<std::uint64_t>(static_cast<std::uint32_t>(boost::target(e, graph))));
+            topo.enableSigStatic = thermal_linear_utils::fnv1a64_update(
+                topo.enableSigStatic, static_cast<std::uint64_t>(ep.getTypeCode()));
         }
     }
 

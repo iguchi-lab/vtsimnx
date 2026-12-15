@@ -44,6 +44,12 @@ struct TopologyCache {
     std::vector<Vertex> airconVertices;
     std::vector<Vertex> coeffRelevantAirconVertices;
     std::vector<Vertex> coeffRelevantSetVertices;
+    // 係数署名の enable 部分（#234）。移流以外の枝を署名と同じ順に並べ、
+    // 枝の両端と種別は構築時に一度だけハッシュする。毎回は enable のビットだけ読む。
+    std::vector<Edge> enableSigEdges;
+    std::uint64_t enableSigStatic = 0;
+    // 湿りエンタルピー署名で x を読む空気節点（空気 capacity 枝の空気側、枝の順）。
+    std::vector<Vertex> moistCapacityAirVertices;
 
     std::vector<std::string> nodeNames;
     std::vector<int> vertexToParameterIndex;
