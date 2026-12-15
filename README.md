@@ -11,7 +11,7 @@ APIサーバー実装の正本は `engine/` です。
 
 最新リリース: [GitHub Releases](https://github.com/iguchi-lab/vtsimnx/releases/latest)
 
-最新安定版は [v2.0.1（高速化と収束・適用範囲の修正）](docs/releases/v2.0.1.md) です。v2.0.0 で、v1.11.0 から入力の互換性が変わっています（[移行の注意](docs/releases/v2.0.0.md#移行の注意)）。
+最新安定版は [v2.0.2（連成計算の高速化）](docs/releases/v2.0.2.md) です。v2.0.0 で、v1.11.0 から入力の互換性が変わっています（[移行の注意](docs/releases/v2.0.0.md#移行の注意)）。
 
 バージョン正本は `pyproject.toml`（API / `get_version()` / tag が参照）。運用: `docs/release_policy.md`  
 公開 API の安定性: `docs/public_api.md`　単位系: `docs/units.md`
