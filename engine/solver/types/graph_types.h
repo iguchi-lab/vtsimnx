@@ -109,49 +109,40 @@ struct VertexProperties {
 
     void resetAirconTimestepState() { aircon_step = {}; }
 
+    // 時系列と、その現在値の対応。更新（updateForTimestep）と対象判定（needsTimestepUpdate）の
+    // 両方がこの一覧を使う。時系列を増やすときはここに足す（pre_temp だけは更新時に
+    // 制御状態も戻すので、下の2関数で個別に扱う）。
+    template <class Self, class F>
+    static void forEachSeries(Self& self, F&& f) {
+        f(self.p, self.current_p);
+        f(self.t, self.current_t);
+        f(self.x, self.current_x);
+        f(self.w, self.current_w);
+        f(self.c, self.current_c);
+        f(self.beta, self.current_beta);
+        f(self.pre_rh, self.current_pre_rh);
+        f(self.mode, self.current_mode);
+    }
+
     // updateForTimestep が値を書き換えうる頂点か（時系列を持つ、または空調で毎ステップ
     // aircon_step を初期化する）。これ以外の頂点では updateForTimestep は何もしない。
     bool needsTimestepUpdate() const {
-        return !p.empty() || !t.empty() || !x.empty() || !w.empty() || !c.empty() || !beta.empty() ||
-               !pre_temp.empty() || !pre_rh.empty() || !mode.empty() ||
-               getTypeCode() == TypeCode::Aircon;
+        bool any = !pre_temp.empty() || getTypeCode() == TypeCode::Aircon;
+        forEachSeries(*this, [&](const auto& series, const auto&) { any = any || !series.empty(); });
+        return any;
     }
 
     void updateForTimestep(int timestep) {
         resetAirconTimestepState();
-        if (!p.empty() && static_cast<size_t>(timestep) < p.size()) {
-            current_p = p[timestep];
-        }
-        if (!t.empty() && static_cast<size_t>(timestep) < t.size()) {
-            current_t = t[timestep];
-        }
-        if (!x.empty() && static_cast<size_t>(timestep) < x.size()) {
-            current_x = x[timestep];
-        }
-        if (!w.empty() && static_cast<size_t>(timestep) < w.size()) {
-            current_w = w[timestep];
-        }
-        if (!c.empty() && static_cast<size_t>(timestep) < c.size()) {
-            current_c = c[timestep];
-        }
-        if (!beta.empty() && static_cast<size_t>(timestep) < beta.size()) {
-            current_beta = beta[timestep];
-        }
-        if (!pre_temp.empty() && static_cast<size_t>(timestep) < pre_temp.size()) {
-            current_requested_pre_temp = pre_temp[timestep];
+        const auto step = static_cast<size_t>(timestep);
+        forEachSeries(*this, [step](const auto& series, auto& current) {
+            if (step < series.size()) current = series[step];
+        });
+        if (step < pre_temp.size()) {
+            current_requested_pre_temp = pre_temp[step];
             // タイムステップ先頭で実効設定を要求値へ戻す（能力制限は当該 step 内で再適用）
             current_pre_temp = current_requested_pre_temp;
-            if (on) {
-                aircon_control_state = AirconControlState::SetpointControlled;
-            } else {
-                aircon_control_state = AirconControlState::Off;
-            }
-        }
-        if (!pre_rh.empty() && static_cast<size_t>(timestep) < pre_rh.size()) {
-            current_pre_rh = pre_rh[timestep];
-        }
-        if (!mode.empty() && static_cast<size_t>(timestep) < mode.size()) {
-            current_mode = mode[timestep];
+            aircon_control_state = on ? AirconControlState::SetpointControlled : AirconControlState::Off;
         }
     }
 
@@ -298,28 +289,28 @@ struct EdgeProperties {
     // type（文字列）の比較をホットパスから外すためのキャッシュ
     mutable TypeCode type_code = TypeCode::Unknown;
 
+    // 時系列と、その現在値の対応。時系列を増やすときはここに足す。
+    template <class Self, class F>
+    static void forEachSeries(Self& self, F&& f) {
+        f(self.enabled, self.current_enabled);
+        f(self.vol, self.current_vol);
+        f(self.heat_generation, self.current_heat_generation);
+        f(self.humidity_generation, self.current_humidity_generation);
+        f(self.dust_generation, self.current_dust_generation);
+    }
+
     // updateForTimestep が値を書き換えうる枝か（時系列を持つ）。
     bool hasTimeSeries() const {
-        return !enabled.empty() || !vol.empty() || !heat_generation.empty() ||
-               !humidity_generation.empty() || !dust_generation.empty();
+        bool any = false;
+        forEachSeries(*this, [&](const auto& series, const auto&) { any = any || !series.empty(); });
+        return any;
     }
 
     void updateForTimestep(int timestep) {
-        if (!enabled.empty() && static_cast<size_t>(timestep) < enabled.size()) {
-            current_enabled = enabled[timestep];
-        }
-        if (!vol.empty() && static_cast<size_t>(timestep) < vol.size()) {
-            current_vol = vol[timestep];
-        }
-        if (!heat_generation.empty() && static_cast<size_t>(timestep) < heat_generation.size()) {
-            current_heat_generation = heat_generation[timestep];
-        }
-        if (!humidity_generation.empty() && static_cast<size_t>(timestep) < humidity_generation.size()) {
-            current_humidity_generation = humidity_generation[timestep];
-        }
-        if (!dust_generation.empty() && static_cast<size_t>(timestep) < dust_generation.size()) {
-            current_dust_generation = dust_generation[timestep];
-        }
+        const auto step = static_cast<size_t>(timestep);
+        forEachSeries(*this, [step](const auto& series, auto& current) {
+            if (step < series.size()) current = series[step];
+        });
     }
 
     TypeCode getTypeCode() const {

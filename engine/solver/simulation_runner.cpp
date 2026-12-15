@@ -176,9 +176,8 @@ bool acceptedStateConverged(simulation::Context& ctx,
         }
         for (size_t i = 0; i < raw.size(); ++i) {
             const double defect = std::abs(raw[i] - heatSources.humidityLatent[i]);
-            const double tolerance = ctx.constants.couplingLatentAbsoluteToleranceW +
-                ctx.constants.couplingLatentRelativeTolerance *
-                std::max(std::abs(raw[i]), std::abs(heatSources.humidityLatent[i]));
+            const double tolerance = simulation::detail::couplingLatentTolW(
+                ctx.constants, std::max(std::abs(raw[i]), std::abs(heatSources.humidityLatent[i])));
             if (!std::isfinite(defect) || defect > tolerance) return false;
             latentDefect = std::max(latentDefect, defect);
         }

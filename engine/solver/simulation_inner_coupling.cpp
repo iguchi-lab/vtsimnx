@@ -259,6 +259,7 @@ void runInnerCoupling(InnerCouplingContext& ctx,
                 ctx.thermal.getGraph(), ctx.ventilation, snap.temperature);
             detail::invalidateAirconRequiredHeat(ctx.thermal.getGraph());
             prevRawTemperatureChange = 0.0;
+            oscillation = {};
             if (coupledIter >= detail::effectiveMaxCouplingIterations(ctx.constants)) {
                 throw Error(ErrorCode::CouplingMaxIterations,
                             "Maximum iteration count reached while updating aircon airflow");
@@ -403,9 +404,7 @@ void runInnerCoupling(InnerCouplingContext& ctx,
              delta.humidityChange < detail::couplingHumidityTol(ctx.constants))) {
             bool latentSettled = true;
             if (latentActive) {
-                const double tol = std::max(0.0, ctx.constants.couplingLatentAbsoluteToleranceW) +
-                    std::max(0.0, ctx.constants.couplingLatentRelativeTolerance) *
-                        std::max(0.0, delta.latentHeatScale);
+                const double tol = detail::couplingLatentTolW(ctx.constants, delta.latentHeatScale);
                 latentSettled = delta.latentHeatChange <= tol &&
                     (latentRaw.empty() || maxAbsLatentHeatChange(latentRaw, heatSources.humidityLatent) <= tol);
             }

@@ -47,6 +47,8 @@ bool needsInnerCoupledIteration(const SimulationConstants& constants);
 double couplingPressureTol(const SimulationConstants& constants);
 double couplingTemperatureTol(const SimulationConstants& constants);
 double couplingHumidityTol(const SimulationConstants& constants);
+// 潜熱の許容差 [W]（仕様書 第6章 式 (6-2)）。scaleW は比較する潜熱の大きさ。
+double couplingLatentTolW(const SimulationConstants& constants, double scaleW);
 
 // 0 なら maxInnerIterations へフォールバック（テストで片方だけ上書きする用途）
 std::size_t effectiveMaxCouplingIterations(const SimulationConstants& constants);
@@ -102,7 +104,7 @@ void restoreTemperaturesByVertex(Graph& graph,
 void invalidateAirconRequiredHeat(Graph& graph);
 // 圧力–温度 Picard の温度緩和係数。configured を上限にし、
 // 許容誤差の10倍を超え前反復から減らないとき 0.5、1回の混合変化は 20K まで。
-// 許容付近の単調減少には緩和しない。内側連成が 1 回で終わる
+// 許容付近の単調減少には緩和しない（許容付近で往復が続く場合は TemperatureOscillation）。内側連成が 1 回で終わる
 // （状態量が温度だけのときなど）には掛けない。
 // 熱解が非物理なら停止する。緩和後の小さい変化を収束の根拠にしない。
 constexpr double kCouplingTemperatureMaxMixedStepK = 20.0;

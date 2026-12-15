@@ -202,27 +202,26 @@ LatentProcessResult estimateLatentProcess(const AirconValidationData& validData,
     };
 
     if (aircon::humidity_control::simultaneous(nodeProps)) {
-        const bool reheat = aircon::humidity_control::simultaneous(nodeProps);
         const double request = std::isfinite(nodeProps.aircon_step.humidity_supply_request)
             ? nodeProps.aircon_step.humidity_supply_request : xIn;
         const double wetCoilFloor = saturationHumidityUpperBound(nodeProps.min_coil_temperature);
-        result.regime = reheat ? "room_humidistat_reheat" : "room_humidistat_overcool";
+        result.regime = "room_humidistat_reheat";
         // Simultaneous temperature/RH control uses an ideal cooling coil and
         // explicit reheat. Humidity priority uses its selected coil below.
-        const double desiredX = reheat ? std::max(wetCoilFloor, request) : xIn;
+        const double desiredX = std::max(wetCoilFloor, request);
         auto evaluate = [&](double x) {
             result.supplyX = std::clamp(x, 0.0, std::min(xIn, result.supplyXUpperBound));
             finishCooling();
             result.coilTemp = tOut;
-            if (reheat && result.supplyX < xIn - 1e-12)
+            if (result.supplyX < xIn - 1e-12)
                 result.coilTemp = std::min(tOut, aircon::humidity_control::dewPoint(result.supplyX));
             result.coilX = result.supplyX;
             const double cp = moistEnthalpyEnabled
                 ? thermal_moist_air::moistAirCp(result.supplyX) : kAirSpecificHeat;
-            result.reheatCapacity = reheat
-                ? kAirDensity * std::abs(airFlowRate) * cp * std::max(0.0, tOut - result.coilTemp) : 0.0;
+            result.reheatCapacity =
+                kAirDensity * std::abs(airFlowRate) * cp * std::max(0.0, tOut - result.coilTemp);
             // Also account for sensible heating after a dry/pass-through coil.
-            if (reheat && result.coilTemp > tIn) {
+            if (result.coilTemp > tIn) {
                 result.reheatCapacity += kAirDensity * std::abs(airFlowRate) * cp * (result.coilTemp - tIn);
                 result.coilTemp = tIn;
             }
@@ -238,45 +237,43 @@ LatentProcessResult estimateLatentProcess(const AirconValidationData& validData,
             }
         };
         evaluate(desiredX);
-        if (reheat) {
-            std::string source;
-            const auto limit = aircon::capacity::resolveMaxHeatCapacity(nodeProps, operationMode, source);
-            if (limit && totalHeatCapacity(result) > *limit) {
-                double lo = result.supplyX, hi = std::min(xIn, result.supplyXUpperBound);
-                double fLo = totalHeatCapacity(result) - *limit;
-                evaluate(hi);
-                double fHi = totalHeatCapacity(result) - *limit;
-                if (fHi <= 0.0) {
-                    // Meet the temperature load first when the combined
-                    // request is infeasible; keep the RH shortfall visible.
-                    // 全熱は吹出湿度について単調なので、挟み込みを保つ Illinois 法で
-                    // 能力上限の吹出湿度を求める（二分法 50 回の代わり。数回で収束する）。
-                    // 解は常に能力以内の側（hi）を採る。
-                    const double xTol = aircon::tol::kDryCoilX * 1e-2;  // 1e-12 kg/kg(DA)
-                    const double fTol = 1e-9 * std::max(1.0, std::abs(*limit));
-                    int side = 0;
-                    double fHiTrue = fHi;  // Illinois の重み付け前の f(hi)
-                    for (int i = 0; i < 60 && hi - lo > xTol && -fHiTrue > fTol; ++i) {
-                        double mid = (lo * fHi - hi * fLo) / (fHi - fLo);
-                        if (!(mid > lo && mid < hi)) mid = 0.5 * (lo + hi);
-                        evaluate(mid);
-                        const double fMid = totalHeatCapacity(result) - *limit;
-                        if (fMid > 0.0) {
-                            lo = mid; fLo = fMid;
-                            if (side == -1) fHi *= 0.5;
-                            side = -1;
-                        } else {
-                            hi = mid; fHi = fMid; fHiTrue = fMid;
-                            if (side == +1) fLo *= 0.5;
-                            side = +1;
-                        }
+        std::string source;
+        const auto limit = aircon::capacity::resolveMaxHeatCapacity(nodeProps, operationMode, source);
+        if (limit && totalHeatCapacity(result) > *limit) {
+            double lo = result.supplyX, hi = std::min(xIn, result.supplyXUpperBound);
+            double fLo = totalHeatCapacity(result) - *limit;
+            evaluate(hi);
+            double fHi = totalHeatCapacity(result) - *limit;
+            if (fHi <= 0.0) {
+                // Meet the temperature load first when the combined
+                // request is infeasible; keep the RH shortfall visible.
+                // 全熱は吹出湿度について単調なので、挟み込みを保つ Illinois 法で
+                // 能力上限の吹出湿度を求める（二分法 50 回の代わり。数回で収束する）。
+                // 解は常に能力以内の側（hi）を採る。
+                const double xTol = aircon::tol::kDryCoilX * 1e-2;  // 1e-12 kg/kg(DA)
+                const double fTol = 1e-9 * std::max(1.0, std::abs(*limit));
+                int side = 0;
+                double fHiTrue = fHi;  // Illinois の重み付け前の f(hi)
+                for (int i = 0; i < 60 && hi - lo > xTol && -fHiTrue > fTol; ++i) {
+                    double mid = (lo * fHi - hi * fLo) / (fHi - fLo);
+                    if (!(mid > lo && mid < hi)) mid = 0.5 * (lo + hi);
+                    evaluate(mid);
+                    const double fMid = totalHeatCapacity(result) - *limit;
+                    if (fMid > 0.0) {
+                        lo = mid; fLo = fMid;
+                        if (side == -1) fHi *= 0.5;
+                        side = -1;
+                    } else {
+                        hi = mid; fHi = fMid; fHiTrue = fMid;
+                        if (side == +1) fLo *= 0.5;
+                        side = +1;
                     }
-                    evaluate(hi);
-                    result.humidityCapacityLimited = true;
                 }
-                // If even the warmest/driest-feasible state exceeds capacity,
-                // the common temperature/capacity search handles it.
+                evaluate(hi);
+                result.humidityCapacityLimited = true;
             }
+            // If even the warmest/driest-feasible state exceeds capacity,
+            // the common temperature/capacity search handles it.
         }
         return result;
     }
