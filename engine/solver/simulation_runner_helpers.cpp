@@ -127,6 +127,11 @@ double couplingHumidityTol(const SimulationConstants& constants) {
                                                        : constants.convergenceTolerance;
 }
 
+double couplingLatentTolW(const SimulationConstants& constants, double scaleW) {
+    return std::max(0.0, constants.couplingLatentAbsoluteToleranceW) +
+           std::max(0.0, constants.couplingLatentRelativeTolerance) * std::max(0.0, scaleW);
+}
+
 std::size_t effectiveMaxCouplingIterations(const SimulationConstants& constants) {
     return constants.maxCouplingIterations > 0 ? constants.maxCouplingIterations
                                                : constants.maxInnerIterations;

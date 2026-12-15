@@ -118,8 +118,9 @@ def validate_sim_config(sim_config: dict[str, Any]) -> tuple[SimConfigType, Vali
 
 
 
-# 質量流量収支（既定）で換気の許容値をこれより小さくすると、差圧がほぼ 0 の時刻に
-# Ceres が許容値に届く前に止まり、計算が止まることがある（#155、第七章 §2.2）。
+# 質量流量収支（既定）で換気の許容値をこれより小さくすると、差圧がほぼ 0 の時刻に計算が
+# 止まることがある。多くは先に試す Newton 法（#235）で解けるが、Ceres に回った時刻では
+# 許容値に届く前に止まりうる（#155、第七章 §2.2）。
 MASS_BALANCE_MIN_VENTILATION_TOLERANCE = 1e-11
 
 
@@ -134,7 +135,7 @@ def mass_balance_tolerance_warning(sim_config: Mapping[str, Any]) -> str | None:
         return None
     return (
         f"simulation.tolerance.ventilation={tol:g} は質量流量収支（ventilation_balance 省略時の既定）には小さすぎます。"
-        f"差圧がほぼ 0 の時刻に圧力計算が受理されず止まることがあります。"
+        f"差圧がほぼ 0 の時刻に、まれに圧力計算が受理されず止まることがあります。"
         f"{MASS_BALANCE_MIN_VENTILATION_TOLERANCE:g} 以上にするか、"
         "体積流量収支が必要なら ventilation_balance: \"volume\" を指定してください（#155）"
     )

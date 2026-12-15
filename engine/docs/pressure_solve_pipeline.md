@@ -70,7 +70,9 @@ flowchart TD
 
 計測値: `pressure_newton_accepted`（Newton で受理）、`pressure_newton_to_ceres`（Newton を試して Ceres に回った）、`pressure_newton_iterations`。
 
-## 3b. 通常試行（同一の Ceres 問題）
+---
+
+## 4. 通常試行（同一の Ceres 問題）
 
 未知変数はノード圧力だけです。枝流量は残差の中で評価します。問題構成は `pressure_constraints.cpp`、試行設定は `pressure_solver_trial_spec.h`。
 
@@ -93,7 +95,7 @@ flowchart TD
 
 ---
 
-## 4. スーパーノード fallback
+## 5. スーパーノード fallback
 
 通常試行が尽きたあとに入ります。入口は `PressureFallbackSolver::run`。
 
@@ -112,7 +114,7 @@ flowchart TD
 
 ---
 
-## 5. mixed_opening（PR #86）
+## 6. mixed_opening（PR #86）
 
 fallback が採用できなかったあとに一度だけ走ります。条件は[仕様 §6.5](../../docs/specification/07_ventilation.md#65-開口流量を未知数にした再試行)です。
 
@@ -128,9 +130,9 @@ fallback が採用できなかったあとに一度だけ走ります。条件�
 
 ---
 
-## 6. 風圧継続（ソルバの外側）
+## 7. 風圧継続（ソルバの外側）
 
-`runWindPressureContinuation` は、上記 2〜5 をまとめた `solve()` を先に 1 回呼びます。補間の分割数・再試行の初期値は[仕様 §6.7](../../docs/specification/07_ventilation.md#67-風圧継続)です。
+`runWindPressureContinuation` は、上記 2〜6 をまとめた `solve()` を先に 1 回呼びます。補間の分割数・再試行の初期値は[仕様 §6.7](../../docs/specification/07_ventilation.md#67-風圧継続)です。
 
 | 最初の `solve()` | 次 |
 |---|---|
@@ -144,7 +146,7 @@ fallback が採用できなかったあとに一度だけ走ります。条件�
 
 ---
 
-## 7. ファイル対応
+## 8. ファイル対応
 
 | 役割 | ファイル |
 |---|---|
@@ -155,6 +157,7 @@ fallback が採用できなかったあとに一度だけ走ります。条件�
 | 司令塔 | `pressure_solver_orchestrate.cpp`（`Impl::solvePressures`） |
 | セットアップ | `pressure_solver.cpp`、型は `PressureSolverSetup`（`pressure_solver_internal.h`） |
 | 流量評価・合否 | `PressureFlowEval`（`pressure_flow_eval.{h,cpp}`） |
+| 自前 Newton | `pressure_newton.{h,cpp}`（`solvePressureNewton`） |
 | 通常 Ceres 試行 | `PressureCeresTrials`（`pressure_ceres_trials.h`, `pressure_solver_ceres.cpp`, `pressure_solver_trial_spec.h`） |
 | 集約（スーパーノード代表圧） | `pressure_solver_fallback_aggregate.cpp` |
 | 全節点再解（界面流量固定後） | `pressure_solver_fallback_full.cpp` |
@@ -171,7 +174,7 @@ fallback が採用できなかったあとに一度だけ走ります。条件�
 
 ---
 
-## 8. 整理するときの境界
+## 9. 整理するときの境界
 
 この地図は処理順の説明です。次を同じ変更に混ぜないでください。
 

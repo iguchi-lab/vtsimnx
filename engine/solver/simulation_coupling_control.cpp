@@ -25,7 +25,6 @@ InnerCouplingEval evaluateInnerCoupling(const SimulationConstants& constants,
     eval.temperatureTol = couplingTemperatureTol(constants);
     eval.humidityTol = couplingHumidityTol(constants);
     const double absLat = std::max(0.0, constants.couplingLatentAbsoluteToleranceW);
-    const double relLat = std::max(0.0, constants.couplingLatentRelativeTolerance);
     eval.latentTol = absLat; // ログ用の絶対項
 
     // 1回目で pressure が未収束なら停止（従来と同じ）
@@ -43,8 +42,7 @@ InnerCouplingEval evaluateInnerCoupling(const SimulationConstants& constants,
     const std::size_t minIters = std::max<std::size_t>(1, minCouplingIterations);
     const auto latentOk = [&]() -> bool {
         if (!latentActive) return true;
-        const double tol = absLat + relLat * std::max(0.0, delta.latentHeatScale);
-        return delta.latentHeatChange <= tol;
+        return delta.latentHeatChange <= couplingLatentTolW(constants, delta.latentHeatScale);
     };
 
     // 1回目の解が確定している場合（内側ループ側で判定）。2回目は同じ解を再現するだけ。

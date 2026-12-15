@@ -76,17 +76,21 @@ PressureSolver::Impl::SolverResult PressureSolver::Impl::solvePressures(
         network_.setLastPressureConverged(false);
     } else {
         const auto& metrics = eval.solvedNodeMetrics;
-        const bool ceresSaidConverged = summary.termination_type == ceres::CONVERGENCE;
+        // Newton で受理したときは summary に Newton の値が入っている。ログでは解法名を分ける。
+        const char* method = setup.newtonAccepted ? "newton" : "ceres";
+        const bool solverSaidConverged = summary.termination_type == ceres::CONVERGENCE;
+        const std::size_t iterations = setup.newtonAccepted
+            ? static_cast<std::size_t>(setup.newtonIterations) : summary.iterations.size();
         std::ostringstream oss;
         oss << std::scientific << std::setprecision(6);
-        oss << "圧力計算評価 | ceres_term="
-            << (ceresSaidConverged ? "CONVERGENCE" : "OTHER")
-            << " | ceres_cost=" << summary.final_cost
+        oss << "圧力計算評価 | " << method << "_term="
+            << (solverSaidConverged ? "CONVERGENCE" : "OTHER")
+            << " | " << method << "_cost=" << summary.final_cost
             << " | mass_maxAbs=" << metrics.maxAbs
             << " | mass_tol=" << tols.massBalanceMaxAbs
             << " | solved_nodes=" << metrics.nodeCount
             << " | physical_accepted=" << (eval.accepted ? 1 : 0)
-            << " | iter=" << summary.iterations.size();
+            << " | iter=" << iterations;
         writeDomainLog(logFile_, "圧力", oss.str());
         if (eval.accepted) {
             network_.setLastPressureConverged(true);
