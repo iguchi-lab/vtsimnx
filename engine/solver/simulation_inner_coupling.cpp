@@ -198,6 +198,7 @@ void runInnerCoupling(InnerCouplingContext& ctx,
     const size_t nV = static_cast<size_t>(boost::num_vertices(ctx.thermal.getGraph()));
     detail::ensureHeatSourceVectors(heatSources, nV);
     double prevRawTemperatureChange = 0.0;
+    detail::TemperatureOscillation oscillation;
     bool refinePressure = false;
     double passTemperatureAlpha = 1.0;
 
@@ -268,8 +269,10 @@ void runInnerCoupling(InnerCouplingContext& ctx,
         double rawTemperatureChange = 0.0;
         double rawHumidityChange = 0.0;
         if (ctx.constants.temperatureCalc) {
-            rawTemperatureChange =
-                calculateTemperatureChangeByVertex(ctx.thermal.getGraph(), snap.temperature);
+            std::size_t dominant = 0;
+            double signedChange = 0.0;
+            rawTemperatureChange = calculateTemperatureChangeByVertex(
+                ctx.thermal.getGraph(), snap.temperature, &dominant, &signedChange);
             if (unphysicalTemperature) {
                 const auto detail = invalidStateDetail(ctx.thermal.getGraph(), true);
                 auto unit = aircon::airflow::oppositeModeOutletAircon(
@@ -280,12 +283,16 @@ void runInnerCoupling(InnerCouplingContext& ctx,
             } else if (needsInnerCoupledIteration(ctx.constants)) {
                 // 20K 混合は Picard 再反復があるときだけ。温度だけの 1 回解に
                 // 掛けると空調 ON 直後のコイル ΔT が切れ、次ステップで除熱になる。
-                const double temperatureAlpha = couplingTemperatureRelaxation(
+                const double tol = couplingTemperatureTol(ctx.constants);
+                double temperatureAlpha = couplingTemperatureRelaxation(
                     ctx.constants.temperatureRelaxation,
                     coupledIter,
                     rawTemperatureChange,
                     prevRawTemperatureChange,
-                    couplingTemperatureTol(ctx.constants));
+                    tol);
+                if (oscillation.update(dominant, signedChange, tol)) {
+                    temperatureAlpha = std::min(temperatureAlpha, detail::kCouplingTemperatureStallRelaxation);
+                }
                 passTemperatureAlpha = temperatureAlpha;
                 relaxTemperatureByVertex(ctx.thermal.getGraph(), ctx.ventilation, snap.temperature,
                                          temperatureAlpha);
