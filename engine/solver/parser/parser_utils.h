@@ -58,36 +58,6 @@ namespace parser_utils {
         }
     }
 
-    inline void requireNumber(const nlohmann::json& obj, std::string_view key, const std::string& prefix) {
-        const std::string path = makePath(prefix, key);
-        if (!obj.contains(std::string(key))) {
-            throw std::runtime_error(path + " is required");
-        }
-        if (!obj[std::string(key)].is_number()) {
-            throw std::runtime_error(path + " must be number");
-        }
-    }
-
-    inline void requireBoolean(const nlohmann::json& obj, std::string_view key, const std::string& prefix) {
-        const std::string path = makePath(prefix, key);
-        if (!obj.contains(std::string(key))) {
-            throw std::runtime_error(path + " is required");
-        }
-        if (!obj[std::string(key)].is_boolean()) {
-            throw std::runtime_error(path + " must be boolean");
-        }
-    }
-
-    inline void requireArray(const nlohmann::json& obj, std::string_view key, const std::string& prefix) {
-        const std::string path = makePath(prefix, key);
-        if (!obj.contains(std::string(key))) {
-            throw std::runtime_error(path + " is required");
-        }
-        if (!obj[std::string(key)].is_array()) {
-            throw std::runtime_error(path + " must be array");
-        }
-    }
-
     inline void checkStringIfPresent(const nlohmann::json& obj, std::string_view key, const std::string& prefix) {
         const std::string k(key);
         if (!obj.contains(k)) return;

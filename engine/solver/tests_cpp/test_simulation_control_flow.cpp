@@ -23,7 +23,6 @@ namespace {
 
 using simulation::AirconIterationAction;
 using simulation::decideAirconIterationAction;
-using simulation::resolveLatentAppliedThisIter;
 using simulation::LatentCouplingMode;
 using simulation::detail::CoupledDelta;
 using simulation::detail::InnerCouplingAction;
@@ -472,15 +471,6 @@ void testOuterAcceptDoesNotThrow() {
     expectTrue(!threw, "outer: Accept path must not throw");
 }
 
-void testLatentModeResolve() {
-    expectTrue(resolveLatentAppliedThisIter(LatentCouplingMode::Disabled) == 0.0,
-               "latent: Disabled returns 0");
-    expectNear(resolveLatentAppliedThisIter(LatentCouplingMode::FromHumidityChange, 12.5), 12.5, 0.0,
-               "latent: FromHumidityChange returns applied W");
-    expectNear(resolveLatentAppliedThisIter(LatentCouplingMode::FromPhaseChange, 3.0), 3.0, 0.0,
-               "latent: FromPhaseChange returns applied W");
-}
-
 void testLatentFromHumidityChangeKnownDx() {
     using simulation::detail::updateLatentFromHumidityChange;
 
@@ -763,7 +753,6 @@ int main() {
     testAirconDecideActions();
     testOuterMaxIterationsThrow();
     testOuterAcceptDoesNotThrow();
-    testLatentModeResolve();
     testLatentFromHumidityChangeKnownDx();
     testLatentCouplingActiveRequiresHumidity();
     testEffectiveIterationFallback();

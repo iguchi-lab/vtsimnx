@@ -8,6 +8,6 @@
 | `heat_source.json` | 発熱 [W] |
 | `humidity_source.json` | 発湿 [kg/s] |
 | `surfaces_wall.json` | 壁面 |
-| `aircon_rac.json` | RAC 空調 |
+| `aircon_rac.json` | RAC 空調（`ac_spec` の `Q`・`P` に、冷暖房それぞれの `rtd` と `max` を書く） |
 
 風量 `vol` は m³/s です（30 m³/h = 0.008333...）。

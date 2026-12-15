@@ -54,19 +54,6 @@ void HumiditySolverContext::invalidate() {
     // 累積メトリクスは診断用に保持する
 }
 
-void initializeHumidityState(const Graph& tGraph,
-                             std::vector<double>& xOld,
-                             std::vector<double>& xNew) {
-    const size_t nV = static_cast<size_t>(boost::num_vertices(tGraph));
-    xOld.assign(nV, 0.0);
-    xNew.assign(nV, 0.0);
-    for (auto v : boost::make_iterator_range(boost::vertices(tGraph))) {
-        const size_t i = idxOf(v);
-        xOld[i] = tGraph[v].current_x;
-        xNew[i] = tGraph[v].current_x;
-    }
-}
-
 SolveStats solveHumidityImplicitStep(const Graph& tGraph,
                                      const HumidityNetworkTerms& terms,
                                      double dt,

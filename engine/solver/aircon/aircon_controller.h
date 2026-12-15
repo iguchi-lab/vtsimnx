@@ -204,9 +204,6 @@ private:
         std::vector<AirconStateProposal>* outProposals) const;
 
 public:
-    struct LatentFeedbackStats {
-        double maxAppliedHeatW = 0.0;
-    };
     // === モデル管理 ===
     void initializeModels(ThermalNetwork& thermalNetwork, std::ostream& logs, int logVerbosity);
     void setMoistEnthalpyEnabled(bool enabled) { moistEnthalpyEnabled_ = enabled; }
@@ -217,7 +214,6 @@ public:
     // === テスト用（本番コードの挙動は変えない）===
     // モデルを外部から登録できる注入口。単体テストでモックモデルを差し込むために使用する。
     void registerModelForTesting(const std::string& airconKey, std::unique_ptr<acmodel::AirconSpec> model);
-    void clearModelsForTesting();
 
     // === 計算関数 ===
     // エアコンの処理熱量（顕熱）を計算する。
@@ -345,14 +341,6 @@ public:
                                           double humidityAbsTol = aircon::tol::kSupplyX,
                                           std::vector<AirconStateProposal>* outProposals = nullptr,
                                           aircon::airflow::HeatingFanSpeedSearch* search = nullptr) const;
-
-    // 潜熱処理量を熱方程式の heat_source へ反映する（冷房時のみ有効）。
-    // relaxation=1.0 で全量反映。<1.0 で緩和反映。
-    LatentFeedbackStats applyLatentFeedbackToThermal(
-        ThermalNetwork& thermalNetwork,
-        const FlowRateMap& flowRates,
-        double relaxation,
-        std::ostream& logs) const;
 
     // === データ収集・ログ ===
     const std::vector<std::string>& getAirconKeys() const;

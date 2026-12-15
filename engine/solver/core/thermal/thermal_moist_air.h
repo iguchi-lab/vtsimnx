@@ -44,11 +44,6 @@ inline double advectionSensibleFluxW(double tSrc, double tDst, double flowRateM3
     return mDotCp * (tSrc - tDst);
 }
 
-// capacity 枝の conductance = thermal_mass/dt から、x=0 で顕熱と一致する ρV/Δt を復元
-inline double rhoVOverDtFromCapacityConductance(double conductance) {
-    return conductance / archenv::SPECIFIC_HEAT_AIR;
-}
-
 // 空調処理熱 [W]（大きさ・正）: モード向きの mDot*|Δh|
 // heating: mDot*(h_out-h_in)、cooling: mDot*(h_in-h_out)。逆向きは 0。
 inline double processedEnthalpyHeatW(double tIn,

@@ -87,12 +87,6 @@ inline AirconControlMode parseAirconControlMode(const std::string& wire, const s
     throw std::runtime_error(fieldContext + " is invalid: \"" + wire + "\"");
 }
 
-inline AirconControlMode parseAirconControlModeOrDefault(const std::string& wire,
-                                                         const std::string& fieldContext) {
-    if (wire.empty()) return AirconControlMode::TemperaturePriority;
-    return parseAirconControlMode(wire, fieldContext);
-}
-
 inline bool humidityControlMode(AirconControlMode mode) {
     return mode == AirconControlMode::HumidityPriority ||
            mode == AirconControlMode::TemperatureHumidity;

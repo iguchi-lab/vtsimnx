@@ -27,8 +27,8 @@
       "model": "RAC",
       "mode": "HEATING",
       "ac_spec": {
-        "Q": {"heating": {"rtd": 2.8}, "cooling": {"rtd": 2.5}},
-        "P": {"heating": {"rtd": 0.7}, "cooling": {"rtd": 0.6}}
+        "Q": {"heating": {"rtd": 2.8, "max": 4.4}, "cooling": {"rtd": 2.5, "max": 3.1}},
+        "P": {"heating": {"rtd": 0.625, "max": 1.325}, "cooling": {"rtd": 0.745, "max": 0.99}}
       }
     }
   ]

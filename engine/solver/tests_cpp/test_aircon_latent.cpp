@@ -1,4 +1,4 @@
-// 空調の潜熱・湿度: コイル除湿、飽和制約、潜熱フィードバック
+// 空調の潜熱・湿度: コイル除湿、飽和制約
 #include "aircon_test_support.h"
 #include "aircon/aircon_humidity_control.h"
 #include "archenv/include/archenv.h"
@@ -553,47 +553,6 @@ int main() {
             expectTrue(aircon::latent::supplyHumidityNeedsUpdate(b, loads, 1e-3),
                        "coarse tolerance cannot retain a stale supply boundary");
         }
-    }
-
-    // 潜熱フィードバック: 冷房時に in_node へ負の heat_source が入ること
-    {
-        auto& in = thermal.getNode("IN");
-        auto& b = thermal.getNode("B");
-        in.current_t = 27.0;
-        in.current_x = 0.020;
-        b.current_t = 20.0;
-        b.current_mode = AirconRequestedMode::Cooling;
-        b.on = true;
-        in.heat_source = 0.0;
-        const auto stats = controller.applyLatentFeedbackToThermal(thermal, flowRates, 1.0, std::cout);
-        expectTrue(stats.maxAppliedHeatW > 0.0, "latent feedback should apply non-zero heat");
-        expectTrue(in.heat_source < 0.0, "latent feedback should be negative heat source at in_node");
-    }
-
-    // 複数エアコンが同じ set_node を持つ場合、潜熱フィードバック注入をスキップすること
-    {
-        auto& in = thermal.getNode("IN");
-        auto& a = thermal.getNode("A");
-        auto& b = thermal.getNode("B");
-        in.current_t = 27.0;
-        in.current_x = 0.020;
-        in.heat_source = 0.0;
-        a.current_t = 20.0;
-        b.current_t = 20.0;
-        a.current_mode = AirconRequestedMode::Cooling;
-        b.current_mode = AirconRequestedMode::Cooling;
-        a.in_node = "IN";
-        b.in_node = "IN";
-        a.set_node = "IN";
-        b.set_node = "IN";
-        a.on = true;
-        b.on = true;
-
-        const auto stats = controller.applyLatentFeedbackToThermal(thermal, flowRates, 1.0, std::cout);
-        expectNear(in.heat_source, 0.0, 1e-12,
-                   "latent feedback should be skipped when in_node is active setpoint node");
-        expectNear(stats.maxAppliedHeatW, 0.0, 1e-12,
-                   "latent feedback stats should remain zero when skipped");
     }
 
     return finish();

@@ -155,15 +155,6 @@ void AirconController::registerModelForTesting(const std::string& airconKey,
     airconKeysCacheInitialized_ = true;
 }
 
-void AirconController::clearModelsForTesting() {
-    airconModels.clear();
-    airconKeysCacheInitialized_ = true;
-    airconKeysOrdered_.clear();
-    warm_.lastAppliedMode.clear();
-    clearCouplingWarmStart();
-    resetTimestepControlSearches();
-}
-
 acmodel::AirconSpec* AirconController::getModel(const std::string& airconKey) const {
     auto it = airconModels.find(airconKey);
     if (it == airconModels.end()) {
