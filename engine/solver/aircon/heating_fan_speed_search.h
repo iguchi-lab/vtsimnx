@@ -54,12 +54,26 @@ public:
         }
         if (!active_) {
             const int direction = residual > 0 ? 1 : -1;
-            conflicts_ = predictorIncreased_ && direction < 0 ? conflicts_ + 1 : 0;
+            const bool conflict = predictorIncreased_ && direction < 0;
+            conflicts_ = conflict ? conflicts_ + 1 : 0;
+            // A midpoint followed by the load command can produce a predictor
+            // conflict every other pass, always with a negative residual.
+            if (direction > 0 || !minimumProcess || (lastRequest_ &&
+                std::abs(*lastRequest_ - requested) > speedTolerance_)) {
+                alternatingConflicts_ = 0;
+            } else if (conflict) {
+                alternatingConflicts_ = previousConflict_ ? 1 : alternatingConflicts_ + 1;
+            } else if (!previousConflict_) {
+                alternatingConflicts_ = 0;
+            }
+            previousConflict_ = conflict;
+            lastRequest_ = requested;
             if (previousDirection_ && previousDirection_ != direction) ++reversals_;
             previousDirection_ = direction;
             constexpr int repeatedConflicts = 6;
             constexpr int repeatedReversals = 4;
-            if (conflicts_ < repeatedConflicts && reversals_ < repeatedReversals) return std::nullopt;
+            if (conflicts_ < repeatedConflicts && alternatingConflicts_ < repeatedConflicts &&
+                reversals_ < repeatedReversals) return std::nullopt;
             active_ = true;
         }
 
@@ -90,11 +104,17 @@ private:
         previousDirection_ = 0;
         reversals_ = 0;
         conflicts_ = 0;
+        alternatingConflicts_ = 0;
+        previousConflict_ = false;
+        lastRequest_.reset();
     }
 
     static constexpr double speedTolerance_ = 0.001;
     std::optional<double> positiveResidualSpeed_, negativeResidualSpeed_, rejectedSpeed_;
     int conflicts_ = 0;
+    int alternatingConflicts_ = 0;
+    bool previousConflict_ = false;
+    std::optional<double> lastRequest_;
     int reversals_ = 0;
     int previousDirection_ = 0;
     bool predictorIncreased_ = false;

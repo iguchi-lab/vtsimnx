@@ -24,12 +24,24 @@ struct TemperatureOscillation {
     std::size_t vertex = 0;
     double previous = 0.0;
     unsigned reversals = 0;
+    unsigned nearSteps = 0;
+    unsigned signChanges = 0;
+
+    // 圧力更新を挟んで同符号の温度差が数回続く周期も拾う。
+    bool persistentCycle() const { return nearSteps >= 12 && signChanges >= 4; }
 
     bool update(std::size_t index, double change, double tolerance) {
         const double magnitude = std::abs(change);
         constexpr unsigned minReversals = 6;
         constexpr double minAmplitudeRatio = 0.75;
         const bool nearTolerance = magnitude >= tolerance && magnitude <= 10.0 * tolerance;
+        if (!nearTolerance || vertex != index) {
+            nearSteps = signChanges = 0;
+        }
+        if (nearTolerance) {
+            ++nearSteps;
+            if (vertex == index && previous * change < 0.0) ++signChanges;
+        }
         // 単発の反転や振幅の速い減衰には介入しない。
         if (nearTolerance && vertex == index && previous * change < 0.0 &&
             magnitude >= minAmplitudeRatio * std::abs(previous)) {

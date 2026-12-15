@@ -295,7 +295,15 @@ void runInnerCoupling(InnerCouplingContext& ctx,
                     rawTemperatureChange,
                     prevRawTemperatureChange,
                     tol);
-                if (oscillation.update(dominant, signedChange, tol)) {
+                // 大きい側だけが既に緩和される往復も、実際の更新幅で検出する。
+                // 収束判定には従来どおり緩和前の変化量も使う。
+                const double observedChange = rawTemperatureChange > 10.0 * tol
+                    ? temperatureAlpha * signedChange : signedChange;
+                const bool alternating = oscillation.update(dominant, observedChange, tol);
+                if (ctx.constants.pressureCalc && oscillation.persistentCycle()) {
+                    refinePressure = true;
+                }
+                if (alternating || oscillation.persistentCycle()) {
                     temperatureAlpha = std::min(temperatureAlpha, detail::kCouplingTemperatureStallRelaxation);
                 }
                 passTemperatureAlpha = temperatureAlpha;
