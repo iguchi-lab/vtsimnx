@@ -1,4 +1,5 @@
 #include <iostream>
+#include <limits>
 #include <fstream>
 #include <sstream>
 #include <stdexcept>
@@ -1016,6 +1017,24 @@ int main() {
                 outA = model->estimateCOP("heating", in);
             } catch (const std::exception& e) {
                 fail(std::string("DUCT_CENTRAL estimateCOP failed (case A): ") + e.what());
+            }
+            for (double tin : {10.0, 14.5, 14.99, 15.0, 35.0}) {
+                expectTrue(model->isValidOperatingCondition(-20.0, tin) &&
+                           model->isValidOperatingCondition(50.0, tin), "DUCT_CENTRAL inlet within bounds");
+            }
+            expectTrue(!model->isValidOperatingCondition(5.0, 9.99) &&
+                       !model->isValidOperatingCondition(5.0, 35.01), "DUCT_CENTRAL inlet bounds");
+            expectTrue(!model->isValidOperatingCondition(-20.1, 20.0) &&
+                       !model->isValidOperatingCondition(50.1, 20.0), "DUCT_CENTRAL outdoor bounds");
+            expectTrue(!model->isValidOperatingCondition(5.0, std::numeric_limits<double>::quiet_NaN()) &&
+                       !model->isValidOperatingCondition(5.0, std::numeric_limits<double>::infinity()),
+                       "DUCT_CENTRAL non-finite inlet");
+            for (double tin : {14.5, 14.99}) {
+                auto cold = in;
+                cold.T_in = tin;
+                const auto result = model->estimateCOP("heating", cold);
+                expectTrue(result.valid && std::isfinite(result.power) && result.power > 0.0 &&
+                           std::isfinite(result.COP) && result.COP > 0.0, "DUCT_CENTRAL cold inlet heating");
             }
             expectTrue(outA.valid, "DUCT_CENTRAL pyhees alignment: case A valid");
             expectNear(outA.power, 6.2831481025202525, 2.0e-3,

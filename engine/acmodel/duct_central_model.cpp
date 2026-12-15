@@ -427,8 +427,8 @@ COPResult DuctCentralModel::estimateHeatingCOP(const InputData& in) {
 
 // =============== ユーティリティ実装 ===============
 AirconSpec::OperatingTemperatureRange DuctCentralModel::operatingTemperatureRange() const {
-    // 適用範囲（外気 -20〜50 °C、室内側 15〜35 °C）。外れたら COP を推定しない。
-    return {-20.0, 50.0, 15.0, 35.0};
+    // 適用範囲（外気 -20〜50 °C、室内側 10〜35 °C）。外れたら COP を推定しない。
+    return {-20.0, 50.0, 10.0, 35.0};
 }
 
 nlohmann::json DuctCentralModel::getModelParameters() const {
