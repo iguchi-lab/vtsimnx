@@ -1,8 +1,9 @@
 """バージョン正本と公開 API 安定性のテスト。"""
 from __future__ import annotations
 
-import warnings
 from pathlib import Path
+
+import pytest
 
 
 def _pyproject_version() -> str:
@@ -45,15 +46,16 @@ def test_api_stability_catalog():
     stable_names = {s.name for s in STABLE}
     assert "run_calc" in stable_names
     assert "get_version" in stable_names
-    assert any(s.name == "make_8760_data" for s in DEPRECATED)
+    assert DEPRECATED == ()
     assert any(s.name == "solar_gain_by_angles" for s in EXPERIMENTAL)
 
 
-def test_deprecated_top_level_warns():
+@pytest.mark.parametrize(
+    "name", ["make_8760_data", "ac_mode", "pre_tmp", "pre_rh", "vol", "sensible_heat"]
+)
+def test_removed_top_level_names_remain_in_schedule(name):
     import vtsimnx
 
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        fn = vtsimnx.make_8760_data
-    assert fn is not None
-    assert any(issubclass(w.category, DeprecationWarning) for w in caught)
+    assert not hasattr(vtsimnx, name)
+    assert name not in vtsimnx.__all__
+    assert hasattr(vtsimnx.schedule, name)
