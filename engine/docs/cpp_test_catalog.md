@@ -284,7 +284,7 @@ bash engine/scripts/measure_focus_coverage.sh
   `thermal_direct_lu_fallback` / `aircon_controller` / `aircon_capacity` / `simulation_control_flow`
 - 合否: 各対象ファイルの実行行数が 0 より大きいこと（割合の下限は設けない）
 - 参考スナップショット: `engine/docs/internal/focus_coverage_baseline.json`
-- CI: `cpp-focus-coverage` ジョブがレポートを artifact に保存
+- CI: `cpp-focus-coverage` ジョブが `main` への push 時にレポートを artifact に保存（PR では `engine/scripts/` か `ci.yml` を変えたときだけ走る）
 
 ## 4. DUCT_CENTRAL詳細への導線
 
