@@ -1018,10 +1018,12 @@ int main() {
             } catch (const std::exception& e) {
                 fail(std::string("DUCT_CENTRAL estimateCOP failed (case A): ") + e.what());
             }
-            for (double tin : {14.5, 14.99, 15.0, 35.0, 35.1}) {
+            for (double tin : {10.0, 14.5, 14.99, 15.0, 35.0}) {
                 expectTrue(model->isValidOperatingCondition(-20.0, tin) &&
-                           model->isValidOperatingCondition(50.0, tin), "DUCT_CENTRAL finite inlet");
+                           model->isValidOperatingCondition(50.0, tin), "DUCT_CENTRAL inlet within bounds");
             }
+            expectTrue(!model->isValidOperatingCondition(5.0, 9.99) &&
+                       !model->isValidOperatingCondition(5.0, 35.01), "DUCT_CENTRAL inlet bounds");
             expectTrue(!model->isValidOperatingCondition(-20.1, 20.0) &&
                        !model->isValidOperatingCondition(50.1, 20.0), "DUCT_CENTRAL outdoor bounds");
             expectTrue(!model->isValidOperatingCondition(5.0, std::numeric_limits<double>::quiet_NaN()) &&

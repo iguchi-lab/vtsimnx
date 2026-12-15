@@ -1,6 +1,5 @@
 #pragma once
 
-#include <cmath>
 #include <map>
 #include <string>
 #include <vector>
@@ -86,9 +85,8 @@ public:
     struct OperatingTemperatureRange {
         double outdoorMin;
         double outdoorMax;
-        double indoorMin = 0.0;
-        double indoorMax = 0.0;
-        bool restrictIndoor = true;
+        double indoorMin;
+        double indoorMax;
     };
 
     /**
@@ -104,8 +102,7 @@ public:
     bool isValidOperatingCondition(double outdoor_temp, double indoor_temp) const {
         const auto r = operatingTemperatureRange();
         return outdoor_temp >= r.outdoorMin && outdoor_temp <= r.outdoorMax &&
-               std::isfinite(indoor_temp) &&
-               (!r.restrictIndoor || (indoor_temp >= r.indoorMin && indoor_temp <= r.indoorMax));
+               indoor_temp >= r.indoorMin && indoor_temp <= r.indoorMax;
     }
 
     /**
