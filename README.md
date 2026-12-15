@@ -95,14 +95,17 @@ AI への指令: [`docs/ai_authoring.md`](docs/ai_authoring.md)
 | ジョブ | 内容 |
 |---|---|
 | `lint` | `ruff` + `mypy`（Python 3.11） |
-| `python-client` | `pytest vtsimnx/tests`（Python **3.10 / 3.11 / 3.13**） |
+| `python-client` | `pytest vtsimnx/tests`（Python **3.10〜3.13**） |
 | `engine-python` | C++ solver ビルド + `pytest engine/tests_py`（physics/perf 除外） |
 | `physics-regression` | physics marker のベースライン回帰（Python 3.11） |
 | `perf-history` | 性能ベンチ（LU/空調回数で合否、壁時計は警告, Python 3.11） |
 | `cpp-solver` | CMake ビルド + CTest |
-| `cpp-focus-coverage` | 圧力フォールバック / 空調能力 / LU fallback の行カバレッジ計測 |
+| `cpp-sanitizers` | メモリ異常・未定義動作の検査つき CTest。PR では C++ か CI の設定を変えたときだけ |
+| `cpp-focus-coverage` | 圧力フォールバック / 空調能力 / LU fallback の行カバレッジ計測。`main` への push 時（PR では計測の手順を変えたときだけ） |
 | `package` | wheel ビルド → クリーン環境へ install → import 確認（Python 3.11） |
 | `example` | uvicorn 起動 + `examples/run_calc_minimal.py`（Python 3.11） |
+
+C++ のコンパイル結果は ccache で次回の実行に引き継ぎます。
 
 対応 Python: **3.10 以上**（`pyproject.toml` の `requires-python`）。lint / package / example は主要版 3.11 固定。
 
