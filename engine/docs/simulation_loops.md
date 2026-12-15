@@ -177,6 +177,7 @@ flowchart LR
 | 仕様の項目 | 実装 |
 |---|---|
 | 収束判定（式 6-1、6-2） | `evaluateInnerCoupling`（`simulation_coupling_control.cpp`） |
+| 次の反復で見込まれる変化（§4.0） | `CouplingChangePredictor`（`simulation_runner_helpers.h`） |
 | 温度緩和（§4.1） | `couplingTemperatureRelaxation`、`relaxTemperatureByVertex`。定数 `kCouplingTemperatureStallRelaxation`・`kCouplingTemperatureMaxMixedStepK`（`simulation_runner_helpers.h`） |
 | 物理範囲（§4.2） | `couplingTemperatureUnphysical`・`couplingHumidityUnphysical`（`kCouplingTemperatureAbs*`・`kCouplingHumidityAbs*`） |
 | 先行増風量 | `simulation_inner_coupling.cpp` の内側反復 |

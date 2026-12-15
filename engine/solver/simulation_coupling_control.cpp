@@ -53,9 +53,11 @@ InnerCouplingEval evaluateInnerCoupling(const SimulationConstants& constants,
 
     // 収束判定（minIters 回目以降）
     if (coupledIter >= minIters) {
-        const bool pOk = !constants.pressureCalc || (delta.pressureChange < eval.pressureTol);
-        const bool tOk = !constants.temperatureCalc || (delta.temperatureChange < eval.temperatureTol);
-        const bool xOk = !humidityActive || (delta.humidityChange < eval.humidityTol);
+        // 今回の変化か、次の反復で見込まれる変化が許容値未満なら収束とする。
+        const auto within = [](double change, double next, double tol) { return change < tol || next < tol; };
+        const bool pOk = !constants.pressureCalc || within(delta.pressureChange, delta.nextPressureChange, eval.pressureTol);
+        const bool tOk = !constants.temperatureCalc || within(delta.temperatureChange, delta.nextTemperatureChange, eval.temperatureTol);
+        const bool xOk = !humidityActive || within(delta.humidityChange, delta.nextHumidityChange, eval.humidityTol);
         const bool qOk = latentOk();
         if (pOk && tOk && xOk && qOk) {
             eval.action = InnerCouplingAction::BreakConverged;
@@ -63,7 +65,10 @@ InnerCouplingEval evaluateInnerCoupling(const SimulationConstants& constants,
         }
         // Keep the same acceptance tolerances. Ask the next pressure solve for
         // numerical refinement only when pressure is the remaining blocker.
-        eval.refinePressure = !pOk && tOk && xOk && qOk &&
+        // 温湿度がまだ動いているあいだの圧力の変化は、その追従であって解の粗さではない。
+        const bool temperatureStill = !constants.temperatureCalc || delta.temperatureChange < eval.temperatureTol;
+        const bool humidityStill = !humidityActive || delta.humidityChange < eval.humidityTol;
+        eval.refinePressure = !pOk && temperatureStill && humidityStill && qOk &&
                               std::isfinite(delta.pressureChange);
     }
 

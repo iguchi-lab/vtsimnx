@@ -3,6 +3,7 @@
 #include "network/humidity_network.h"
 #include "vtsim_solver.h"
 
+#include <limits>
 #include <cmath>
 #include <cstddef>
 #include <vector>
@@ -142,6 +143,45 @@ struct CoupledDelta {
     // 圧力も温度・湿度の緩和もない。このとき熱→湿気の順に解いた1回目の解が確定解で、
     // 2回目は同じ温度を再現するだけなので省いてよい。
     bool firstPassExact = false;
+    // 次の反復で見込まれる変化（CouplingChangePredictor）。見積もれないときは無限大。
+    double nextPressureChange = std::numeric_limits<double>::infinity();     // [Pa]
+    double nextTemperatureChange = std::numeric_limits<double>::infinity();  // [K]
+    double nextHumidityChange = std::numeric_limits<double>::infinity();     // [kg/kg(DA)]
+};
+
+// 圧力→熱→湿気の順に解く反復では、次の圧力の変化は今回の温度・湿度の変化が決める。
+// 温度・湿度の変化が前回から縮んだ割合で、次の変化を安全側に見積もる（仕様書 第6章 §4）。
+// 履歴は内側反復の開始時と、風量を変えて解き直すときに捨てる。
+class CouplingChangePredictor {
+public:
+    // temperatureAlpha: 今回の温度の混合係数。緩和した反復の直後は見積もらない。
+    void update(CoupledDelta& delta, double temperatureAlpha) {
+        if (havePrevious_ && temperatureAlpha >= 1.0) {
+            const double ratio = std::max(shrinkRatio(delta.temperatureChange, temperature_),
+                                          shrinkRatio(delta.humidityChange, humidity_));
+            delta.nextPressureChange = kSafety * ratio * delta.pressureChange;
+            // 温度・湿度自身は、速く縮んでいるときだけ見積りを使う（以後の変化の合計も許容内に収まる）。
+            if (ratio <= kMaxShrinkRatio) {
+                delta.nextTemperatureChange = kSafety * ratio * delta.temperatureChange;
+                delta.nextHumidityChange = kSafety * ratio * delta.humidityChange;
+            }
+        }
+        temperature_ = temperatureAlpha * delta.temperatureChange;
+        humidity_ = delta.humidityChange;
+        havePrevious_ = true;
+    }
+    void reset() { havePrevious_ = false; }
+
+private:
+    static double shrinkRatio(double current, double previous) {
+        if (current == 0.0) return 0.0;
+        return previous > 0.0 ? current / previous : std::numeric_limits<double>::infinity();
+    }
+    static constexpr double kSafety = 3.0;
+    static constexpr double kMaxShrinkRatio = 0.1;
+    bool havePrevious_ = false;
+    double temperature_ = 0.0;
+    double humidity_ = 0.0;
 };
 
 } // namespace detail

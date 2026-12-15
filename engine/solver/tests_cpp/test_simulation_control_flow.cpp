@@ -143,6 +143,60 @@ void testInnerCouplingFirstPassExact() {
                    "inner: large first-pass delta continues without exact flag");
 }
 
+void testInnerCouplingPredictedChange() {
+    using simulation::detail::CouplingChangePredictor;
+    auto c = baseConstants();
+    c.humidityCalc = true;
+    c.couplingPressureTolerance = c.couplingTemperatureTolerance = c.couplingHumidityTolerance = 1e-3;
+    const auto pass = [](double p, double t, double x) {
+        CoupledDelta d{};
+        d.pressureChange = p;
+        d.temperatureChange = t;
+        d.humidityChange = x;
+        return d;
+    };
+    const auto action = [&](const CoupledDelta& d, std::size_t minIters = 1) {
+        return evaluateInnerCoupling(c, true, false, 3, minIters, d, true).action;
+    };
+    CouplingChangePredictor predictor;
+    auto previous = pass(0.04, 0.25, 1e-4);
+    predictor.update(previous, 1.0);
+    expectEqAction(action(previous), InnerCouplingAction::Continue, "no history: ordinary criterion");
+    // 1/100 に縮んだ。次の変化は 3 倍の余裕をみても許容値未満。
+    auto settled = pass(0.02, 0.0025, 1e-6);
+    predictor.update(settled, 1.0);
+    expectNear(settled.nextTemperatureChange, 7.5e-5, 1e-12, "predicted temperature change");
+    expectNear(settled.nextPressureChange, 6e-4, 1e-12, "predicted pressure change");
+    expectEqAction(action(settled), InnerCouplingAction::BreakConverged, "small predicted change converges");
+    expectEqAction(action(settled, 4), InnerCouplingAction::Continue, "minimum iterations still apply");
+
+    const auto after = [&](CoupledDelta next, double previousAlpha, double alpha) {
+        CouplingChangePredictor p;
+        auto first = pass(0.04, 0.25, 1e-4);
+        p.update(first, previousAlpha);
+        p.update(next, alpha);
+        return next;
+    };
+    const auto slow = after(pass(1e-4, 0.05, 1e-6), 1.0, 1.0);
+    expectTrue(std::isinf(slow.nextTemperatureChange), "slow contraction keeps the ordinary temperature criterion");
+    expectEqAction(action(slow), InnerCouplingAction::Continue, "slow contraction continues");
+    expectTrue(std::isinf(after(pass(0.02, 0.0025, 1e-3), 1.0, 1.0).nextTemperatureChange),
+               "growing humidity change blocks the prediction");
+    expectTrue(std::isinf(after(pass(0.02, 0.0025, 1e-6), 1.0, 0.5).nextPressureChange),
+               "relaxed pass is not predicted");
+    expectNear(after(pass(0.02, 0.0025, 1e-6), 0.5, 1.0).nextTemperatureChange, 1.5e-4, 1e-12,
+               "ratio uses the change applied by a relaxed pass");
+    predictor.reset();
+    auto restarted = pass(0.02, 0.0025, 1e-6);
+    predictor.update(restarted, 1.0);
+    expectTrue(std::isinf(restarted.nextPressureChange), "airflow restart discards the history");
+
+    auto moving = pass(0.5, 0.0025, 1e-6);
+    moving.nextTemperatureChange = 1e-5;
+    expectTrue(!evaluateInnerCoupling(c, true, false, 3, 1, moving, true).refinePressure,
+               "pressure still following temperature does not request refinement");
+}
+
 void testInnerCouplingPressureFirstFail() {
     auto c = baseConstants();
     const auto eval = evaluateInnerCoupling(c, false, false, 1, 2, largeDelta(), false);
@@ -215,6 +269,8 @@ void testTemperatureRelaxationAlpha() {
     const double tol = 1e-3;
     expectNear(couplingTemperatureRelaxation(1.0, 1, 12.0, 0.0, tol), 1.0,
                1e-12, "T-relax: first iter below cap stays 1");
+    expectNear(couplingTemperatureRelaxation(1.0, 2, 5.0, std::numeric_limits<double>::infinity(), tol), 1.0, 1e-12,
+               "alpha without history after an airflow restart is full step");
     expectNear(couplingTemperatureRelaxation(1.0, 2, 0.01, 12.0, tol), 1.0,
                1e-12, "T-relax: decreasing delta stays 1");
     expectNear(couplingTemperatureRelaxation(1.0, 2, 0.005, 0.0052, tol), 1.0,
@@ -742,6 +798,7 @@ int main() {
     testInnerCouplingContinueOnFirst();
     testInnerCouplingAllowFirstWhenMinOne();
     testInnerCouplingFirstPassExact();
+    testInnerCouplingPredictedChange();
     testInnerCouplingPressureFirstFail();
     testPressureRefinementOnlyForRemainingPressureError();
     testInnerCouplingMaxIterations();

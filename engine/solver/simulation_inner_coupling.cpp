@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <limits>
 #include <memory>
 #include <sstream>
 #include <string>
@@ -197,7 +198,9 @@ void runInnerCoupling(InnerCouplingContext& ctx,
 
     const size_t nV = static_cast<size_t>(boost::num_vertices(ctx.thermal.getGraph()));
     detail::ensureHeatSourceVectors(heatSources, nV);
-    double prevRawTemperatureChange = 0.0;
+    // 履歴がないあいだは無限大（「前反復から減っていない」と判定しない）。
+    double prevRawTemperatureChange = std::numeric_limits<double>::infinity();
+    detail::CouplingChangePredictor changePredictor;
     detail::TemperatureOscillation oscillation;
     bool refinePressure = false;
     double passTemperatureAlpha = 1.0;
@@ -258,7 +261,8 @@ void runInnerCoupling(InnerCouplingContext& ctx,
             detail::restoreTemperaturesByVertex(
                 ctx.thermal.getGraph(), ctx.ventilation, snap.temperature);
             detail::invalidateAirconRequiredHeat(ctx.thermal.getGraph());
-            prevRawTemperatureChange = 0.0;
+            prevRawTemperatureChange = std::numeric_limits<double>::infinity();
+            changePredictor.reset();
             oscillation = {};
             if (coupledIter >= detail::effectiveMaxCouplingIterations(ctx.constants)) {
                 throw Error(ErrorCode::CouplingMaxIterations,
@@ -409,6 +413,11 @@ void runInnerCoupling(InnerCouplingContext& ctx,
                     (latentRaw.empty() || maxAbsLatentHeatChange(latentRaw, heatSources.humidityLatent) <= tol);
             }
             delta.firstPassExact = latentSettled;
+        }
+
+        if (ctx.constants.pressureCalc && ctx.constants.temperatureCalc &&
+            (!humidityActive || ctx.constants.humidityRelaxation >= 1.0)) {
+            changePredictor.update(delta, passTemperatureAlpha);
         }
 
         const InnerCouplingEval eval = evaluateInnerCoupling(
