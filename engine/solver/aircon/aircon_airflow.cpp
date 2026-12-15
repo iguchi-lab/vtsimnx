@@ -153,7 +153,8 @@ bool updateDuctCentralFanAffinity(VentilationNetwork& ventNetwork,
                                   double ratioTol,
                                   bool* fanPresent,
                                   FanSpeedUpdate update,
-                                  HeatingFanSpeedSearch* search) {
+                                  HeatingFanSpeedSearch* search,
+                                  FanSpeedFixedPoint* fixedPoint) {
     if (fanPresent) *fanPresent = false;
     if (airconNode.empty()) return false;
 
@@ -203,8 +204,14 @@ bool updateDuctCentralFanAffinity(VentilationNetwork& ventNetwork,
         const double currentLambda = edge.q_max_rated > 0.0
             ? std::clamp(edge.q_max / edge.q_max_rated, 0.0, 1.0) : lambda;
         // 風量依存の負荷へ一度で追従すると二周期になりうる。
-        // 目標そのものへの残差で判定してから反復更新だけを緩和する。
-        applyFanAffinity(edge, update == FanSpeedUpdate::Damped ? 0.5 * (currentLambda + lambda) : lambda);
+        // 目標そのものへの残差で判定し、次の速度だけを割線法（無ければ中点）で決める。
+        double next = lambda;
+        if (update == FanSpeedUpdate::Damped) {
+            next = fixedPoint && fans.size() == 1
+                ? fixedPoint->next(currentLambda, lambda, nodeProps.aircon_step.aircon_min_process_hold)
+                : 0.5 * (currentLambda + lambda);
+        }
+        applyFanAffinity(edge, next);
         updated = true;
     }
     return updated;
@@ -217,7 +224,7 @@ bool applyDuctCentralTargetFlow(VentilationNetwork& ventNetwork,
                                 const DuctCentralFlowWrite& write) {
     bool fan = false;
     bool changed = updateDuctCentralFanAffinity(ventNetwork, nodeProps, operationMode,
-        nodeProps.key, targetFlowM3s, write.ratioTol, &fan, write.fanUpdate, write.search);
+        nodeProps.key, targetFlowM3s, write.ratioTol, &fan, write.fanUpdate, write.search, write.fixedPoint);
     if (write.fanPresent) *write.fanPresent = fan;
     if (fan) return changed;
     if (write.requireIntakeForFixedFlow && nodeProps.in_node.empty()) return changed;

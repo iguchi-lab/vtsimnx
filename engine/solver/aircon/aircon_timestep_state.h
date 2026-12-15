@@ -3,6 +3,7 @@
 #include "aircon/aircon_capacity.h"
 #include "aircon/aircon_onoff.h"
 #include "aircon/aircon_operating_point.h"
+#include "aircon/fan_speed_fixed_point.h"
 #include "simulation_runtime_state.h"
 #include "types/aircon_mode_enums.h"
 
@@ -36,6 +37,7 @@ struct AirconTimestepSearches {
     };
     std::unordered_map<std::string, BoundaryIteration> boundaryIterations;
     std::unordered_map<std::string, operating_point::AirflowSearch> humidityAirflowSearch;
+    std::unordered_map<std::string, airflow::FanSpeedFixedPoint> fanSpeedFixedPoint;
     bool disableHumidityWarmStart = false;
 
     void clearTimestep() { *this = {}; }

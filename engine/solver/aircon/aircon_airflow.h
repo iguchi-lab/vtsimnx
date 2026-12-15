@@ -1,5 +1,6 @@
 #pragma once
 
+#include "aircon/fan_speed_fixed_point.h"
 #include "aircon/heating_fan_speed_search.h"
 #include "aircon/aircon_onoff.h"
 #include "aircon/aircon_operation_mode.h"
@@ -47,7 +48,8 @@ bool updateDuctCentralFanAffinity(VentilationNetwork& ventNetwork,
                                   double ratioTol,
                                   bool* fanPresent = nullptr,
                                   FanSpeedUpdate update = FanSpeedUpdate::Direct,
-                                  HeatingFanSpeedSearch* search = nullptr);
+                                  HeatingFanSpeedSearch* search = nullptr,
+                                  FanSpeedFixedPoint* fixedPoint = nullptr);
 
 // 決まった目標風量を書く。ファン枝があれば相似だけ、無ければ還気・吹出の fixed_flow。
 // 目標の式と「書いてよいか」の除外は呼び出し側。
@@ -56,6 +58,7 @@ struct DuctCentralFlowWrite {
     double fixedFlowTolM3s = kCircuitFlowTolM3s;
     FanSpeedUpdate fanUpdate = FanSpeedUpdate::Direct;
     HeatingFanSpeedSearch* search = nullptr;
+    FanSpeedFixedPoint* fixedPoint = nullptr;  // Damped の歩幅を決める。無ければ中点へ進む
     bool* fanPresent = nullptr;
     bool requireIntakeForFixedFlow = false;
     // 固定風量は target がこの値+fixedFlowTol を超えるときだけ書く（内側の先行増風）。
