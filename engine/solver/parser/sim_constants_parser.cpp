@@ -26,6 +26,8 @@ SimulationConstants parseSimulationConstants(const nlohmann::json& config,
         if (mode != "direct" && mode != "condensed")
             throw std::runtime_error("simulation.thermal_solver must be direct or condensed");
         outConstants.useCondensedThermal = (mode == "condensed");
+    } else {
+        outConstants.autoCondensedThermal = true;
     }
     // インデックス情報
     if (!sim.contains("index") || !sim["index"].is_object()) {

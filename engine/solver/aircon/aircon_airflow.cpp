@@ -324,11 +324,13 @@ std::string oppositeModeOutletAircon(const ThermalNetwork& thermal,
     return {};
 }
 
+bool HeatSpeedTrial::enabledFor(const char* flag) {
+    // Preserve the old opt-out behavior for explicit non-"1" values.
+    return !flag || std::string_view(flag) == "1";
+}
+
 bool HeatSpeedTrial::enabled() {
-    static const bool on = [] {
-        const char* flag = std::getenv("VTSIMNX_HEAT_SPEED");
-        return flag && std::string_view(flag) == "1";
-    }();
+    static const bool on = enabledFor(std::getenv("VTSIMNX_HEAT_SPEED"));
     return on;
 }
 

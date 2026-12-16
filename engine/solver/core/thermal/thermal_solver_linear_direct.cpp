@@ -130,6 +130,12 @@ void solveTemperaturesLinearDirect(ThermalNetwork& network,
     if (needRebuildTopo) {
         ++ctx.stats.topoRebuild;
         detail::rebuildTopologyCache(network, graph, curV, curE, ctx.topology);
+        std::size_t layers = 0;
+        for (const auto v : ctx.topology.parameterIndexToVertex) {
+            if (graph[v].getTypeCode() == VertexProperties::TypeCode::Layer) ++layers;
+        }
+        ctx.topology.preferCondensation = preferThermalCondensation(
+            ctx.topology.nodeNames.size(), layers, !ctx.topology.airconVertices.empty());
     }
 
     const size_t n = ctx.topology.nodeNames.size();
@@ -168,9 +174,11 @@ void solveTemperaturesLinearDirect(ThermalNetwork& network,
     ctx.lastCoeffSig = coeffSig;
     ctx.lastCoeffSigBreakdown = coeffSigBreakdown;
 
-    if (ctx.condensedMode != constants.useCondensedThermal) {
+    const bool condensed = constants.useCondensedThermal ||
+        (constants.autoCondensedThermal && ctx.topology.preferCondensation);
+    if (ctx.condensedMode != condensed) {
         ctx.invalidateFor(ThermalChange::Values);
-        ctx.condensedMode = constants.useCondensedThermal;
+        ctx.condensedMode = condensed;
     }
     if (!ctx.system.constantRows.matches(n, coeffSigBreakdown.enableSig, ctx.topology.moist.enabled))
         ctx.schur.reset();

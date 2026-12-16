@@ -30,6 +30,7 @@
 namespace ThermalSolverLinearDirect::detail {
 
 struct TopologyCache {
+    bool preferCondensation = false;
     const Graph* graphPtr = nullptr;
     size_t numVertices = 0;
     size_t numEdges = 0;
