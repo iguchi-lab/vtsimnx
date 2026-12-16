@@ -2,7 +2,7 @@ cff-version: 1.2.0
 message: "If you use VTSimNX in research, please cite the software and the exact release or commit used."
 type: software
 title: VTSimNX
-version: "2.1.1"
+version: "2.2.0"
 date-released: 2026-12-16
 authors:
   - family-names: Iguchi
