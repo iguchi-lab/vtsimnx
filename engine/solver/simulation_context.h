@@ -44,6 +44,7 @@ struct InnerCouplingContext {
     TimestepSolveMetrics* metrics = nullptr;
     aircon::airflow::HeatingFanSpeedSearch* fanSearch = nullptr;
     bool startedOff = false;
+    bool capacityFlowBoost = false;
 };
 
 struct AirconIterationContext {

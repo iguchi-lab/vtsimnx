@@ -277,6 +277,8 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
                            trace->stageMs[0], trace->stageMs[1], trace->stageMs[2], std::move(trace->units)});
         };
         heatingFanSearch.beginIteration();
+        innerCtx.capacityFlowBoost = airconCount == 1 &&
+            ctx.aircon.hasCapacityFlowBoost(ctx.aircon.getAirconKeys().front());
         stateAcceptanceRejected = false;
         if (metrics) metrics->outerIterations = iteration + 1;
         // 外側反復開始時: 空調顕熱をクリア（scheduled / latent は維持）

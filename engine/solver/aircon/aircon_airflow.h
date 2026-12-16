@@ -88,6 +88,10 @@ struct HeatSpeedTrial {
     static bool enabled();
     static bool enabledFor(const char* flag);
     static bool startupEnabled();
+    // 能力上限に合わせた増風を、顕熱だけから求めた風量で打ち消さない。
+    static bool shouldTry(bool enabled, bool capacityFlowBoost) {
+        return enabled && !capacityFlowBoost;
+    }
     static bool allowOppositeFloor(bool startup, unsigned pass, bool floor, double speed) {
         return startup && pass == 0 && floor && speed >= 1.0 - kFanRatioTol && speed <= 1.0;
     }

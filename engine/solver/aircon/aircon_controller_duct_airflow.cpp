@@ -89,7 +89,7 @@ bool AirconController::checkAndAdjustDuctCentralAirflow(ThermalNetwork& thermalN
             nodeProps.aircon_step.aircon_flow_unmet_boost);
         nodeProps.aircon_step.aircon_flow_unmet_boost = heatBasis.unmetBoost;
         double heatForFlowW = heatBasis.heatW;
-        if (timestep_.capacityFlowBoost.count(airconKey)) {
+        if (hasCapacityFlowBoost(airconKey)) {
             std::string source;
             if (auto maximum = aircon::capacity::resolveMaxHeatCapacity(nodeProps, context.operationMode, source))
                 heatForFlowW = *maximum;
@@ -173,7 +173,7 @@ bool AirconController::checkAndAdjustDuctCentralAirflow(ThermalNetwork& thermalN
         if (refresh && fanPresent && context.operationMode == OperationMode::Cooling &&
             nodeProps.aircon_control_state == AirconControlState::SetpointControlled &&
             nodeProps.required_heat_w < 0 && !heatBasis.unmetBoost &&
-            !timestep_.capacityFlowBoost.count(airconKey)) {
+            !hasCapacityFlowBoost(airconKey)) {
             auto it = timestep_.boundaryIterations.find(airconKey);
             if (it != timestep_.boundaryIterations.end()) it->second.afterFanUpdate();
         }
