@@ -1,5 +1,7 @@
 #include "core/ventilation/pressure_newton.h"
 
+#include "core/ventilation/pressure_direct.h"
+#include <chrono>
 #include <Eigen/OrderingMethods>
 #include <Eigen/SparseCore>
 #include <Eigen/SparseQR>
@@ -113,6 +115,8 @@ bool evaluate(const Layout& layout, Eigen::VectorXd& r,
 
 struct PressureNewtonCache::Impl {
     explicit Impl(ceres::Problem& problem) : layout(buildLayout(problem)) {}
+    PressureMethod method = pressureMethodFromEnvironment();
+    PressureDirect direct;
     Layout layout;
     bool used = false;
     using Matrix = Eigen::SparseMatrix<double>;
@@ -179,24 +183,39 @@ PressureNewtonResult PressureNewtonCache::solve(const PressureNewtonOptions& opt
             result.reason = "singular jacobian";
             break;
         }
-        if (!impl_->matches(J)) {
-            qr.analyzePattern(J);
-            impl_->outer.assign(J.outerIndexPtr(), J.outerIndexPtr() + J.outerSize() + 1);
-            impl_->inner.assign(J.innerIndexPtr(), J.innerIndexPtr() + J.nonZeros());
-            ++result.patternAnalyses;
+        const auto linearStart = std::chrono::steady_clock::now();
+        auto recordTime = [&]() {
+            result.linear.ms += std::chrono::duration<double, std::milli>(
+                std::chrono::steady_clock::now() - linearStart).count();
+        };
+        ++result.linear.calls;
+        Eigen::VectorXd dx;
+        if (impl_->method != PressureMethod::SparseQR &&
+            impl_->direct.solve(impl_->method, J, r, dx, result.linear)) {
+            ++result.linear.alternate;
+        } else {
+            if (!impl_->matches(J)) {
+                qr.analyzePattern(J);
+                impl_->outer.assign(J.outerIndexPtr(), J.outerIndexPtr() + J.outerSize() + 1);
+                impl_->inner.assign(J.innerIndexPtr(), J.innerIndexPtr() + J.nonZeros());
+                ++result.patternAnalyses;
+            }
+            qr.factorize(J);
+            ++result.factorizations;
+            if (qr.info() != Eigen::Success || qr.rank() < n) {
+                impl_->outer.clear(); // Reanalyse after a failed or rank-deficient factorization.
+                recordTime();
+                result.reason = "singular jacobian";
+                break;
+            }
+            dx = qr.solve(-r);
+            if (qr.info() != Eigen::Success || !dx.allFinite()) {
+                recordTime();
+                result.reason = "linear solve failed";
+                break;
+            }
         }
-        qr.factorize(J);
-        ++result.factorizations;
-        if (qr.info() != Eigen::Success || qr.rank() < n) {
-            impl_->outer.clear(); // Reanalyse after a failed or rank-deficient factorization.
-            result.reason = "singular jacobian";
-            break;
-        }
-        const Eigen::VectorXd dx = qr.solve(-r);
-        if (qr.info() != Eigen::Success || !dx.allFinite()) {
-            result.reason = "linear solve failed";
-            break;
-        }
+        recordTime();
         for (int j = 0; j < n; ++j) xBase[static_cast<size_t>(j)] = *layout.unknowns[static_cast<size_t>(j)];
         // Gauss–Newton 方向は ½‖r‖² の降下方向。Armijo 条件で歩幅を選ぶ。
         const double slope = -2.0 * cost;  // d/dα ½‖r + αJdx‖² at α=0（J dx = -r のとき）

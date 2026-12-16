@@ -40,6 +40,7 @@ set(VENTILATION_PRESSURE_SOURCES
     core/ventilation/pressure_solver_warmstart.cpp
     core/ventilation/pressure_solver_ceres.cpp
     core/ventilation/pressure_newton.cpp
+    core/ventilation/pressure_direct.cpp
     core/ventilation/pressure_solver_fallback.cpp
     core/ventilation/pressure_solver_fallback_partition.cpp
     core/ventilation/pressure_solver_fallback_aggregate.cpp
@@ -201,6 +202,7 @@ if(VTSIMNX_BUILD_CPP_TESTS)
         thermal_enable_response
         pressure_constraints
         pressure_sparse_blocks
+        pressure_direct
         pressure_solver_safety
         ventilation_tolerance_knobs
         pressure_acceptance_coupling

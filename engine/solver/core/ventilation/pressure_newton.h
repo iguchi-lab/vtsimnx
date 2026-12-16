@@ -1,4 +1,5 @@
 #pragma once
+#include "core/ventilation/pressure_linear_stats.h"
 
 #include <ceres/ceres.h>
 #include <memory>
@@ -18,6 +19,7 @@ struct PressureNewtonResult {
     bool reusedLayout = false;
     int patternAnalyses = 0;
     int factorizations = 0;
+    PressureLinearStats linear;
 };
 
 struct PressureNewtonOptions {

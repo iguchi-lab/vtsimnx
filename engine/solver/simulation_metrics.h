@@ -1,4 +1,5 @@
 #pragma once
+#include "core/ventilation/pressure_linear_stats.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -77,6 +78,7 @@ struct TimestepSolveMetrics {
     std::size_t airconSupplyHumidityRecalc = 0;
     // AirconRecomputeReason の OR（タイムステップ内の外側反復をまたぐ）
     std::uint32_t airconRecomputeReasonsMask = 0;
+    ventilation::PressureLinearStats pressureLinear;
     double pressureMs = 0.0;
     double thermalMs = 0.0;
     double humidityMs = 0.0;
@@ -129,6 +131,11 @@ struct TimestepSolveMetrics {
             {"aircon_recalc_total", recalcTotal},
             {"aircon_recompute_reasons_mask", airconRecomputeReasonsMask},
             {"pressure_ms", pressureMs},
+            {"pressure_linear_ms", pressureLinear.ms},
+            {"pressure_linear_calls", pressureLinear.calls},
+            {"pressure_linear_alternate", pressureLinear.alternate},
+            {"pressure_linear_rectangular", pressureLinear.rectangular},
+            {"pressure_linear_asymmetric", pressureLinear.asymmetric},
             {"thermal_ms", thermalMs},
             {"humidity_ms", humidityMs},
             {"aircon_ms", airconMs},

@@ -295,6 +295,7 @@ void PressureCeresTrials::searchPrimaryPressure(const SimulationConstants& const
     setup.newtonAttempted = false;
     setup.newtonAccepted = false;
     setup.newtonIterations = 0;
+    setup.pressureLinear = {};
     if (!refineForCoupling) {
         ventilation::PressureNewtonOptions newtonOptions;
         newtonOptions.residualTol = 0.1 * massBalanceMaxAbs;
@@ -302,6 +303,7 @@ void PressureCeresTrials::searchPrimaryPressure(const SimulationConstants& const
         newtonOptions.maxIterations = static_cast<int>(std::min<std::size_t>(30, constants.maxInnerIterations));
         const auto newton = cache ? cache->solve(newtonOptions)
                                   : ventilation::solvePressureNewton(problem, newtonOptions);
+        setup.pressureLinear = newton.linear;
         if (newton.usable) {
             setup.newtonAttempted = true;
             setup.newtonIterations = newton.iterations;

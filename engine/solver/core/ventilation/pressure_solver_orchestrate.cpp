@@ -58,6 +58,7 @@ PressureSolver::Impl::SolverResult PressureSolver::Impl::solvePressures(
         r.newtonAttempted = setup.newtonAttempted;
         r.newtonAccepted = setup.newtonAccepted && r.accepted && r.method == "primary";
         r.newtonIterations = setup.newtonIterations;
+        r.pressureLinear = setup.pressureLinear;
         if (r.newtonAccepted) r.ceresIterations = 0;
         return r;
     };

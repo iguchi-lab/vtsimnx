@@ -1,4 +1,5 @@
 #pragma once
+#include "core/ventilation/pressure_linear_stats.h"
 
 // Internal types shared by pressure solver files.
 // This header is intentionally not included from `pressure_solver.h`
@@ -25,6 +26,7 @@ struct PressureSolverSetup {
     bool newtonAttempted = false;
     bool newtonAccepted = false;
     int newtonIterations = 0;
+    ventilation::PressureLinearStats pressureLinear;
     // 探索の終了判定で合格した圧力と、その評価。同じ圧力の最終評価に使い回す。
     struct AcceptedEvaluation {
         VertexPressures pressures;
@@ -48,4 +50,3 @@ inline PressureSolveResult makeEvaluatedPressureResult(
         accepted ? static_cast<int>(searchSummary.num_successful_steps) : 0,
         accepted && usedFallback, std::move(evaluation.branchFlows));
 }
-

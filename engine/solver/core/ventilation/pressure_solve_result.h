@@ -1,4 +1,5 @@
 #pragma once
+#include "core/ventilation/pressure_linear_stats.h"
 
 #include "../../vtsim_solver.h"
 #include "core/ventilation/pressure_balance.h"
@@ -24,6 +25,7 @@ struct PressureSolveResult {
     bool newtonAttempted = false;
     bool newtonAccepted = false;
     int newtonIterations = 0;
+    ventilation::PressureLinearStats pressureLinear;
 
     using TupleType = std::tuple<PressureMap, FlowRateMap, FlowBalanceMap>;
 

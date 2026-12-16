@@ -50,6 +50,7 @@ void accumulateTimestepMetrics(TimestepSolveMetrics& runMetrics, const TimestepS
     runMetrics.airconCapacityRecalc += stepMetrics.airconCapacityRecalc;
     runMetrics.airconSupplyHumidityRecalc += stepMetrics.airconSupplyHumidityRecalc;
     runMetrics.airconRecomputeReasonsMask |= stepMetrics.airconRecomputeReasonsMask;
+    runMetrics.pressureLinear.add(stepMetrics.pressureLinear);
     runMetrics.pressureMs += stepMetrics.pressureMs;
     runMetrics.thermalMs += stepMetrics.thermalMs;
     runMetrics.humidityMs += stepMetrics.humidityMs;
