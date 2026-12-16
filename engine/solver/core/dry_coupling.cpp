@@ -399,8 +399,8 @@ Result predict(VentilationNetwork& vent, ThermalNetwork& thermal,
                     for (const auto& f : model.stagedFlows) {
                         const auto& a = graph[boost::source(f.edge,graph)].key;
                         const auto& b = graph[boost::target(f.edge,graph)].key;
-                        if (a==ac.in_node && b==ac.key) flow += f.volume*f.ratio;
-                        if (b==ac.in_node && a==ac.key) flow -= f.volume*f.ratio;
+                        if (a==ac.in_node && b==ac.key && f.volume>0.) flow += f.volume*f.ratio;
+                        if (b==ac.in_node && a==ac.key && f.volume<0.) flow -= f.volume*f.ratio;
                     }
                     if (!feasibleRacTrial(ac,model.x[room],model.tg[model.retained[room]].current_x,
                                           model.x[i],flow,constants.humidityCalc)) return result;
