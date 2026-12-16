@@ -60,6 +60,17 @@ void testAirconTimestepSearchInventory() {
 }
 
 void testSupplyHumidityStep() {
+    expectTrue(aircon::wetRh95FirstEnabled(nullptr) && aircon::wetRh95FirstEnabled("1") &&
+               !aircon::wetRh95FirstEnabled("0") && !aircon::wetRh95FirstEnabled("invalid"),
+               "wet RH95 first step defaults on and allows opting out");
+    aircon::SupplyHumidityStep rh95, normal, otherRegime;
+    expectTrue(rh95.relaxation(.012, -.001, 26., .1, "rh95", false, true) == 1.,
+               "try wet RH95 target on first observation");
+    expectTrue(rh95.relaxation(.011, -.0001, 26., .2, "rh95", false, true) == .5,
+               "flow changes retain damping on later observations");
+    expectTrue(normal.relaxation(.012, -.001, 26., .1, "rh95", false) == .5 &&
+               otherRegime.relaxation(.012, -.001, 26., .1, "coil_wet", false, true) == .5,
+               "disabled or different coil retains old first step");
     // コイルの応答 g(x) = 0.002 + 0.75 x（解 0.008）。残差は毎回 0.75 倍にしか縮まない。
     auto settle = [](bool direct) {
         aircon::SupplyHumidityStep step;
