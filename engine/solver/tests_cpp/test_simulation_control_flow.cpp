@@ -211,8 +211,11 @@ void testPressureRefinementOnlyForRemainingPressureError() {
     d.pressureChange = 0.01;
     auto eval = evaluateInnerCoupling(c, true, false, 2, 2, d, true);
     expectEqAction(eval.action, InnerCouplingAction::Continue, "pressure refinement does not accept the step");
+    expectTrue(eval.blockers == 1u, "only pressure blocks convergence");
     expectTrue(eval.refinePressure, "stable temperature/humidity with drifting pressure requests precision");
     d.temperatureChange = 1.0;
+    expectTrue(evaluateInnerCoupling(c, true, false, 2, 2, d, true).blockers == 3u,
+               "pressure and temperature block convergence");
     expectTrue(!evaluateInnerCoupling(c, true, false, 2, 2, d, true).refinePressure,
                "temperature still changing: ordinary solve");
     d.temperatureChange = 1e-9;

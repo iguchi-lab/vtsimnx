@@ -27,6 +27,81 @@
 namespace simulation {
 namespace {
 
+// Compare adjacent calls within one timestep, including outer aircon restarts.
+// The graph topology and branch laws are fixed within this timestep. Capture
+// active endpoints before dead-end reduction, and committed outputs afterwards.
+struct PressureObservation {
+    CouplingProfile& profile;
+    double pressureStart, thermalStart;
+    std::string input, temperatureBand;
+    bool sameSeed = true;
+
+    PressureObservation(CouplingProfile& p, const TimestepSolveMetrics& m, const Graph& g)
+        : profile(p), pressureStart(m.pressureMs), thermalStart(m.thermalMs) {
+        std::vector<double> temp, fixed, controls, seed;
+        for (auto v : boost::make_iterator_range(boost::vertices(g))) {
+            seed.push_back(g[v].current_p);
+            if (!g[v].calc_p) fixed.push_back(g[v].current_p);
+        }
+        for (auto e : boost::make_iterator_range(boost::edges(g))) {
+            const auto& b = g[e];
+            controls.push_back(b.current_enabled ? 1.0 : 0.0);
+            if (!b.current_enabled) continue;
+            temp.push_back(g[boost::source(e,g)].current_t);
+            temp.push_back(g[boost::target(e,g)].current_t);
+            controls.insert(controls.end(), {b.current_vol, b.p_max, b.p1, b.q_max, b.q1,
+                b.alpha, b.area, b.a, b.n, b.h_from, b.h_to, b.k_total, b.friction_factor,
+                b.length, b.diameter, b.zeta_total});
+        }
+        if (p.seen) {
+            sameSeed = seed == p.pressure;
+            if (temp != p.temperature) input += "T";
+            if (fixed != p.boundary) input += "P";
+            if (controls != p.branch) input += "B";
+            if (input.empty()) input = "same";
+            if (temp.size() == p.temperature.size() && controls == p.branch) {
+                double d = 0;
+                for (size_t i = 0; i < temp.size(); ++i)
+                    d = std::max(d, std::abs(temp[i] - p.temperature[i]));
+                temperatureBand = d == 0 ? "equal" : d < 1e-6 ? "lt1e-6" :
+                    d < 1e-4 ? "lt1e-4" : d < 1e-2 ? "lt1e-2" : "ge1e-2";
+            }
+        } else input = "first";
+        p.temperature.swap(temp);
+        p.boundary.swap(fixed);
+        p.branch.swap(controls);
+    }
+
+    void finish(const TimestepSolveMetrics& m, const Graph& g, const std::string& cause,
+                bool refine, size_t iteration) {
+        const CouplingProfile::Totals cost{1, m.pressureMs-pressureStart, m.thermalMs-thermalStart};
+        auto add = [&](const std::string& key) { profile.groups[key].add(cost); };
+        add("cause/" + cause);
+        add("inputs/" + input);
+        add("inner/" + std::to_string(std::min<size_t>(iteration, 10)));
+        if (refine) add("refined");
+        if (!temperatureBand.empty()) add("deltaT/" + temperatureBand);
+        std::vector<double> pressures, flows;
+        for (auto v : boost::make_iterator_range(boost::vertices(g))) pressures.push_back(g[v].current_p);
+        for (auto e : boost::make_iterator_range(boost::edges(g))) {
+            flows.push_back(g[e].flow_rate);
+            flows.push_back(g[e].advection_density_ratio);
+        }
+        if (profile.seen) {
+            const bool sameP = pressures == profile.pressure;
+            const bool sameFlow = flows == profile.transport;
+            if (sameP) add("same_pressure");
+            if (sameFlow) add("same_transport");
+            if (sameP && sameFlow) add("same_outputs");
+            if (input == "same" && sameSeed && !refine && sameP && sameFlow)
+                add("repeat_candidate");
+        }
+        profile.pressure.swap(pressures);
+        profile.transport.swap(flows);
+        profile.seen = true;
+    }
+};
+
 using detail::CouplingSnapshot;
 using detail::InnerCouplingAction;
 using detail::InnerCouplingEval;
@@ -204,6 +279,12 @@ void runInnerCoupling(InnerCouplingContext& ctx,
     detail::TemperatureOscillation oscillation;
     bool refinePressure = false;
     double passTemperatureAlpha = 1.0;
+    const bool profile = metrics && ctx.constants.pressureCalc && CouplingProfile::enabled();
+    std::string cause;
+    if (profile) {
+        if (!metrics->couplingProfile) metrics->couplingProfile.emplace();
+        cause = metrics->couplingProfile->seen ? "outer_restart" : "first";
+    }
 
     while (true) {
         ++coupledIter;
@@ -234,6 +315,8 @@ void runInnerCoupling(InnerCouplingContext& ctx,
                 "空気-熱-湿気 連成反復 " + std::to_string(coupledIter) + ":");
         }
 
+        std::optional<PressureObservation> observation;
+        if (profile) observation.emplace(*metrics->couplingProfile, *metrics, ctx.ventilation.getGraph());
         const std::string loopMeta =
             appendLoopMeta(meta, outerLogIndex, static_cast<int>(coupledIter));
         {
@@ -241,6 +324,7 @@ void runInnerCoupling(InnerCouplingContext& ctx,
             step = performCoupledStepCalculation(ctx.ventilation, ctx.thermal, ctx.constants,
                                                  ctx.logs, ctx.timings, loopMeta, metrics, refinePressure);
         }
+        if (observation) observation->finish(*metrics, ctx.ventilation.getGraph(), cause, refinePressure, coupledIter);
         if (!ctx.constants.pressureCalc) {
             step.flowRates = ctx.ventilation.collectFlowRateMap();
         }
@@ -258,6 +342,7 @@ void runInnerCoupling(InnerCouplingContext& ctx,
             aircon::airflow::retryOverheatedHeatingFan(ctx.ventilation, ctx.thermal.getGraph(),
                 detail::kCouplingTemperatureAbsMax, *ctx.fanSearch, ctx.logs);
         if (airflowChanged || heatingTrialRejected) {
+            if (profile) cause = airflowChanged ? "airflow" : "heating_retry";
             detail::restoreTemperaturesByVertex(
                 ctx.thermal.getGraph(), ctx.ventilation, snap.temperature);
             detail::invalidateAirconRequiredHeat(ctx.thermal.getGraph());
@@ -461,6 +546,13 @@ void runInnerCoupling(InnerCouplingContext& ctx,
         }
         // Local to this inner loop: retain precision until convergence, then
         // reset for the next timestep / air-conditioner control iteration.
+        if (profile) {
+            cause = coupledIter < minCouplingIters ? "minimum" : "";
+            if (eval.blockers & 1u) cause += "P";
+            if (eval.blockers & 2u) cause += "T";
+            if (eval.blockers & 4u) cause += "X";
+            if (eval.blockers & 8u) cause += "Q";
+        }
         refinePressure = refinePressure || eval.refinePressure;
     }
 }
