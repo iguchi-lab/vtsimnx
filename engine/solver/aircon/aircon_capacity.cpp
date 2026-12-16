@@ -212,6 +212,7 @@ CapacityLimitBracketResult stepCapacityLimitBracket(bool heating, double maxQ, d
         // 幅だけ収束したら「能力を超えない側」の端点を最終候補にする
         return {feasibleEndpoint(heating, tLow, tHigh), true, false};
     }
+    const bool afterResponse = std::exchange(bracket.responsePending, false);
     double newSetpoint = 0.5 * (tLow + tHigh);
     if (bracket.interpolate && std::isfinite(bracket.residualLow) && std::isfinite(bracket.residualHigh) &&
         bracket.residualLow*bracket.residualHigh < 0.0) {
@@ -222,8 +223,13 @@ CapacityLimitBracketResult stepCapacityLimitBracket(bool heating, double maxQ, d
         const double fraction = -bracket.residualLow/(bracket.residualHigh-bracket.residualLow);
         // Near-endpoint interpolation can stagnate after a coupled load moves.
         // Use bisection there, instead of repeatedly clipping to the same side.
-        if (fraction >= 0.1 && fraction <= 0.9)
-            newSetpoint = tLow + fraction*(tHigh-tLow);
+        const double candidate = tLow + fraction*(tHigh-tLow);
+        // A matrix trial is often very near the root. Allow one local
+        // secant inside the bracket before restoring the usual 10% guard.
+        if ((fraction >= 0.1 && fraction <= 0.9) ||
+            (afterResponse && candidate > tLow + kSetpointSearchTolerance &&
+             candidate < tHigh - kSetpointSearchTolerance))
+            newSetpoint = candidate;
     }
     return {newSetpoint, false, false};
 }
@@ -421,6 +427,7 @@ void applyExceededCapacityAdjustment(
         *responseTrial < bracket.tHigh - kSetpointSearchTolerance) {
         result.newSetpoint = *responseTrial;
         bracket.interpolate = true;
+        bracket.responsePending = true;
         oss << " 熱行列で上限温度を推定";
     }
     applyBracketStepResult(airconKey, nodeProps, heating, maxHeatCapacity, currentTotal,
@@ -440,7 +447,7 @@ void applyUnderCapacityBracketAdjustment(
     std::ostringstream& oss,
     bool& adjustmentMade) {
     const double previousSetpoint = nodeProps.current_pre_temp;
-    oss << " → 不足（能力=" << maxHeatCapacity << "Wに合わせて二分探索継続）";
+    oss << " → 不足（能力=" << maxHeatCapacity << "Wに合わせて探索継続）";
     const bool heating = isHeating(operationMode);
     // under 経路では既存 bracket 前提。無い場合は何もしない（呼び出し側で count チェック済み）
     auto it = capacityLimitBracket.find(airconKey);

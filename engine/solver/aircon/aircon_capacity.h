@@ -40,6 +40,7 @@ struct CapacityBracket {
     bool interpolate = false;
     double residualLow = std::numeric_limits<double>::quiet_NaN();
     double residualHigh = std::numeric_limits<double>::quiet_NaN();
+    bool responsePending = false; // at most one local secant after a matrix trial
 };
 
 using CapacityBracketMap = std::unordered_map<std::string, CapacityBracket>;
