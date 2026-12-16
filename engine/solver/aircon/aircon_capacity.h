@@ -58,7 +58,8 @@ void applyExceededCapacityAdjustment(
     double currentTotal,
     CapacityBracketMap& capacityLimitBracket,
     std::ostringstream& oss,
-    bool& adjustmentMade);
+    bool& adjustmentMade,
+    std::optional<double> responseTrial = std::nullopt);
 
 void applyUnderCapacityBracketAdjustment(
     const std::string& airconKey,

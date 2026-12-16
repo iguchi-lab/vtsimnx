@@ -208,6 +208,33 @@ int main() {
         expectTrue(std::abs(net.getGraph()[net.getKeyToVertex().at("room")].current_t - 5.) < 1e-10,
                    "fallback temperature");
     }
+    {
+        ThermalNetwork net;
+        build(net);
+        SimulationConstants c{};
+        c.timestep = 3600;
+        c.temperatureCalc = true;
+        c.thermalTolerance = 1e-6;
+        c.useCondensedThermal = true;
+        std::ostringstream log;
+        auto solve = [&] {
+            ThermalSolverLinearDirect::solveTemperaturesLinearDirect(net, c, log, net.directTContext());
+            return net.getNode("AC").current_t - net.getNode("R1").current_t;
+        };
+        const double base = solve();
+        const auto rhs = net.directTContext().system.b;
+        auto response = ThermalSolverLinearDirect::heatingLiftResponse(net, "AC", c);
+        expectTrue(response && *response > 0, "positive heating response");
+        expectTrue(rhs == net.directTContext().system.b, "response leaves live RHS intact");
+        net.getNode("AC").current_pre_temp -= 0.5;
+        const double adjusted = solve();
+        expectTrue(response && std::abs(adjusted - base + 0.5 * *response) < 1e-8,
+                   "response agrees with independent constrained solve");
+        c.useCondensedThermal = false;
+        solve();
+        expectTrue(!ThermalSolverLinearDirect::heatingLiftResponse(net, "AC", c),
+                   "direct solver uses unchanged capacity search");
+    }
     run(false);
     run(true);
     run(false, true);

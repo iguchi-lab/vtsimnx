@@ -3,6 +3,8 @@
 #include "../../vtsim_solver.h"
 #include <cstdint>
 #include <ostream>
+#include <optional>
+#include <string>
 
 // 前方宣言
 class ThermalNetwork;
@@ -12,6 +14,10 @@ namespace ThermalSolverLinearDirect {
 namespace detail {
 struct DirectTSolverContext;
 }
+
+// Change in coil temperature lift per kelvin of setpoint at fixed flows.
+std::optional<double> heatingLiftResponse(ThermalNetwork& network, const std::string& key,
+                                          const SimulationConstants& constants);
 
 struct DirectTCacheStats {
     std::uint64_t calls = 0;
