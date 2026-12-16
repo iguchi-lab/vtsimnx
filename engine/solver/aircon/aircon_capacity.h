@@ -4,6 +4,8 @@
 #include "vtsim_solver.h"
 
 #include <cmath>
+#include <cstddef>
+#include <string_view>
 #include <limits>
 #include <optional>
 #include <sstream>
@@ -12,6 +14,12 @@
 #include <utility>
 
 namespace aircon::capacity {
+
+// The scalar response holds the other boundaries fixed. Never use it to
+// coordinate several running units, even if only one first hits its limit.
+inline bool heatingResponseEnabled(const char* flag, std::size_t runningUnits) {
+    return runningUnits == 1 && (!flag || std::string_view(flag) == "1");
+}
 
 constexpr double kCapacityConvergenceRelTol = 0.001;
 constexpr double kCapacityConvergenceAbsTol = 1.0;  // [W]
