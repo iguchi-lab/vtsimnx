@@ -18,6 +18,7 @@
 #include <cstdint>
 #include <iomanip>
 #include <limits>
+#include <memory>
 #include <new>
 #include <ostream>
 #include <sstream>
@@ -273,7 +274,11 @@ struct KluCache {
 
 // DirectT の LU/トポロジ/統計/再利用キャッシュをまとめた実行コンテキスト。
 // プロセス既定インスタンスは defaultDirectTContext()。並列化時は呼び出し側で個別に保持する。
+class ThermalSchur;
+
 struct DirectTSolverContext {
+    std::shared_ptr<ThermalSchur> schur;
+    bool condensedMode = false;
     TopologyCache topology;
     SparseLUCache sparseLu;
     SparseCholeskyCache chol;

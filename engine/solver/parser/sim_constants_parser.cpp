@@ -21,6 +21,12 @@ SimulationConstants parseSimulationConstants(const nlohmann::json& config,
         throw std::runtime_error("Missing or invalid 'simulation' object");
     }
     const auto& sim = config["simulation"];
+    if (sim.contains("thermal_solver")) {
+        const auto& mode = sim.at("thermal_solver");
+        if (mode != "direct" && mode != "condensed")
+            throw std::runtime_error("simulation.thermal_solver must be direct or condensed");
+        outConstants.useCondensedThermal = (mode == "condensed");
+    }
     // インデックス情報
     if (!sim.contains("index") || !sim["index"].is_object()) {
         throw std::runtime_error("Missing or invalid 'simulation.index' object");

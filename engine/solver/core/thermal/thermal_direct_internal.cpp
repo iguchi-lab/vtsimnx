@@ -52,6 +52,8 @@ void DirectTSolverContext::reset() {
     solutionReuse = CachedSolutionReuse{};
     postprocessReuse = CachedPostprocessReuse{};
     system = LinearSystem{};
+    schur.reset();
+    condensedMode = false;
     systemN = 0;
     systemGraphPtr = nullptr;
     temperaturesBuffer.clear();

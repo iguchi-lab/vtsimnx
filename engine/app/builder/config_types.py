@@ -86,6 +86,7 @@ class SimConfigType(TypedDict):
     log: NotRequired[dict[str, Any]]
     iteration: NotRequired[dict[str, Any]]
     coupling: NotRequired[dict[str, Any]]
+    thermal_solver: NotRequired[Literal["direct", "condensed"]]
     warmup: NotRequired[dict[str, Any]]
     max_inner_iteration: NotRequired[int]
     max_coupling_iteration: NotRequired[int]
