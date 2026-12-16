@@ -17,12 +17,15 @@ class SupplyHumidityStep {
 public:
     // residual: コイル計算の吹出湿度 − x。direct: 履歴がないときに残差の幅だけ進む（湿度優先）。
     double relaxation(double x, double residual, double setpoint, double flow,
-                      const std::string& regime, bool direct) {
+                      const std::string& regime, bool direct, bool firstWetRh95 = false) {
         const bool sameCandidate = regime_ == regime &&
             std::abs(setpoint_ - setpoint) < tol::kHistorySetpointK &&
             std::abs(flow_ - flow) < tol::kHistoryFlowM3s;
         if (overRelaxed_ && (regime_ != regime || std::abs(residual) > std::abs(residual_))) capped_ = true;
-        double step = direct ? 1.0 : 0.5;
+        // At a fixed outlet temperature the wet RH95 target is independent
+        // of the old supply humidity. Try it once, then resume regular steps.
+        const bool first = firstWetRh95 && regime_.empty() && regime == "rh95";
+        double step = (direct || first) ? 1.0 : 0.5;
         const double change = residual - residual_;
         if (sameCandidate && std::abs(change) > tol::kHumidityDf &&
             std::abs(residual) <= 1.25 * std::abs(residual_)) {

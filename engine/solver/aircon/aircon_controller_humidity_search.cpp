@@ -20,6 +20,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
+#include <string_view>
 #include <functional>
 #include <iomanip>
 #include <limits>
@@ -188,8 +190,16 @@ bool AirconController::applySupplyHumidityBoundary(ThermalNetwork& thermalNetwor
     const double residual = loads.supplyX - oldSupplyX;
     const bool humidityPriority = aircon::humidity_control::enabled(nodeProps) &&
         !aircon::humidity_control::simultaneous(nodeProps);
+    static const bool tryWetRh95 = [] {
+        const auto* value = std::getenv("VTSIMNX_RH95_FIRST");
+        return value && std::string_view(value) == "1";
+    }();
+    const bool wet = tryWetRh95 && nodeProps.control_mode == AirconControlMode::TemperaturePriority &&
+        context.operationMode == OperationMode::Cooling && loads.condensationRateKgPerS > 0.0 &&
+        !loads.humidityCapacityLimited && !loads.saturationLimited &&
+        nodeProps.aircon_control_state != AirconControlState::CapacityLimited;
     const double relaxation = timestep_.boundaryIterations[airconKey].relaxation(
-        oldSupplyX, residual, nodeProps.current_pre_temp, context.airFlowRate, loads.regime, humidityPriority);
+        oldSupplyX, residual, nodeProps.current_pre_temp, context.airFlowRate, loads.regime, humidityPriority, wet);
     const bool boundaryChanged = aircon::latent::applySupplyHumidityToAirconNode(
         thermalNetwork, airconKey, loads, xTol, relaxation);
     if (logVerbosity_ > 0 && (boundaryChanged || logVerbosity_ >= 2)) {
