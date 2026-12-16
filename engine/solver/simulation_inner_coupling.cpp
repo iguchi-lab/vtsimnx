@@ -337,6 +337,18 @@ void runInnerCoupling(InnerCouplingContext& ctx,
         cause = metrics->couplingProfile->seen ? "outer_restart" : "first";
     }
 
+    const char* mode = outerIteration == 0 ? std::getenv("VTSIMNX_BETA_COUPLING") : nullptr;
+    const bool hvacMode = mode && std::string_view(mode) == "newton_hvac";
+    bool pendingNewton = hvacMode, waitingForAirflow = false;
+    if (hvacMode) {
+        // Ducted units select flow from a provisional load. Preserve those
+        // sequential trials before solving for a fixed fan setting.
+        const auto& g = ctx.thermal.getGraph();
+        for (auto v : boost::make_iterator_range(boost::vertices(g)))
+            if (g[v].type == "aircon" && g[v].on && aircon::airflow::isDuctCentralModel(g[v]))
+                waitingForAirflow = true;
+    }
+
     while (true) {
         ++coupledIter;
         ++totalIterations;
@@ -347,10 +359,9 @@ void runInnerCoupling(InnerCouplingContext& ctx,
         composeHeatSourcesIntoGraph(ctx.thermal.getGraph(), heatSources);
         // Only the first outer pass can take the shortcut. A failed final state
         // check therefore always restarts with the ordinary coupled solver.
-        const char* mode = coupledIter == 1 && outerIteration == 0
-            ? std::getenv("VTSIMNX_BETA_COUPLING") : nullptr;
-        const bool hvacTrial = mode && std::string_view(mode) == "newton_hvac";
-        if (mode && !hvacTrial &&
+        const bool hvacTrial = pendingNewton && !waitingForAirflow;
+        if (hvacTrial) pendingNewton = false;
+        if (coupledIter == 1 && mode && !hvacMode &&
             beta_coupling::tryPrediction(ctx.ventilation, ctx.thermal, ctx.constants, ctx.logs)) {
             step = CoupledStepData{};
             step.flowRates = ctx.ventilation.collectFlowRateMap();
@@ -435,6 +446,7 @@ void runInnerCoupling(InnerCouplingContext& ctx,
             continue;
         }
 
+        waitingForAirflow = false;
         if (hvacSolved && !unphysicalTemperature && !humidityActive && !latentActive) return;
 
         std::size_t dominant = 0;
