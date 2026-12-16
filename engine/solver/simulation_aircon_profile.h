@@ -25,6 +25,7 @@ struct AirconProfile {
 
     std::vector<Json> rows;
     std::size_t omitted = 0;
+    std::size_t heatSpeedTrials = 0;
     std::array<double, 3> stageMs{};
     std::size_t boosts = 0, heatingRetries = 0;
     unsigned reasons = 0;
@@ -41,6 +42,7 @@ struct AirconProfile {
     }
     void merge(const AirconProfile& step, std::size_t timestep) {
         omitted += step.omitted;
+        heatSpeedTrials += step.heatSpeedTrials;
         for (const auto& row : step.rows) {
             if (rows.size() >= limit) { ++omitted; continue; }
             rows.push_back(row);
@@ -55,7 +57,7 @@ struct AirconProfile {
                     "requested_C", "effective_before_C", "required_W", "outlet_C", "x_before",
                     "on_after", "state_after", "effective_after_C", "x_after", "proposal_mask",
                     "processed_W", "max_W", "fan_m3_s", "target_m3_s"}},
-                {"rows", rows}, {"omitted", omitted}};
+                {"rows", rows}, {"omitted", omitted}, {"heat_speed_trials", heatSpeedTrials}};
     }
 };
 

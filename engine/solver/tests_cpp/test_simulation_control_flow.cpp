@@ -1,3 +1,4 @@
+#include "aircon/fan_speed_fixed_point.h"
 #include <cmath>
 #include <cstdint>
 #include <iostream>
@@ -100,11 +101,13 @@ void testAirconProfile() {
     simulation::AirconProfile run, step;
     step.begin();
     step.boosts = 1;
+    step.heatSpeedTrials = 2;
     step.record({1, "flow", 12});
     step.begin();
     expectTrue(!step.boosts && step.stageMs[2] < 0 && step.units.empty(), "clear only per-pass data");
     run.merge(step, 41);
     const auto j = run.json();
+    expectTrue(j.at("heat_speed_trials") == 2, "merge inner corrections across passes");
     expectTrue(j.at("rows").at(0).at(3) == 41 && j.at("rows").at(0).at(2) == 12,
                "keep simultaneous reasons and timestep");
 }
@@ -850,6 +853,14 @@ void testParserPositiveIntegerIterations() {
 } // namespace
 
 int main() {
+    {
+        aircon::airflow::FanSpeedFixedPoint legacy, reduced;
+        expectNear(legacy.next(1, .1, false), .55, 1e-12, "default damping unchanged");
+        // g(s) = .2 - .1 s, exact root 2/11
+        expectNear(reduced.next(1, .1, false, true), .1, 1e-12, "frozen-load first trial");
+        expectNear(reduced.next(.1, .19, false, true), 2.0/11, 1e-12, "linear reduced root");
+        expectNear(reduced.next(.2, .15, true, true), .175, 1e-12, "floor change damps");
+    }
     testAirconProfile();
     testCouplingTrace();
     testInnerCouplingBreakNoNeed();

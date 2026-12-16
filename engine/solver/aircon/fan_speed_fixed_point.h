@@ -11,8 +11,12 @@ namespace aircon::airflow {
 // 1 時間段階・1 機器の探索で、時間段階の先頭で作り直す。
 class FanSpeedFixedPoint {
 public:
-    double next(double speed, double requested, bool minimumProcess) {
+    double next(double speed, double requested, bool minimumProcess, bool frozenFirst = false) {
         const double residual = requested - speed;
+        if (!previous_ && frozenFirst) {
+            previous_ = Point{speed, requested, minimumProcess};
+            return std::clamp(requested, 0.0, 1.0);
+        }
         double step = kDamping;
         if (previous_ && previous_->minimumProcess == minimumProcess &&
             std::abs(residual) < std::abs(previous_->requested - previous_->speed) &&

@@ -81,6 +81,14 @@ bool applyDuctCentralTargetFlow(VentilationNetwork& ventNetwork,
                                 FanSpeedUpdate update = FanSpeedUpdate::Direct,
                                 HeatingFanSpeedSearch* search = nullptr);
 
+// Experimental reduced heat/speed solve. Local to a single inner solve.
+struct HeatSpeedTrial {
+    FanSpeedFixedPoint root;
+    unsigned passes = 0;
+    static bool enabled();
+    bool correct(VentilationNetwork&, const Graph&, HeatingFanSpeedSearch*);
+};
+
 // 冷暖房の設定温度拘束を小風量で解くと、内側連成が風量補正前に発散しうる。
 // 候補の必要負荷に応じてファン速度または fixed_flow を増やす。
 // 温度候補は呼び出し側で破棄して解き直す。
