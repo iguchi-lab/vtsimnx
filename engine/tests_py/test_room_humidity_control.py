@@ -516,3 +516,39 @@ def test_coupled_capacity_roots_tolerate_small_input_changes(field, delta, moist
     free = supply > 5.05
     assert free.any()
     assert max(abs(s("aircon_room_rh", "AC2")[free]-58.0)) < .05
+
+
+@pytest.mark.parametrize("method", ["rh95", "coil_aoaf"])
+def test_newton_capacity_after_humidity_change(method, tmp_path, monkeypatch):
+    """At one minute, a 5 K capacity trial used to reverse the coil load."""
+    from tests_py.physics.helpers import read_series, run_from_raw
+    from vtsimnx.models.room_ac import make_room_ac_spec
+
+    raw = case("temperature_priority", count=10)
+    raw["simulation"]["index"].update(length=600, timestep=60, end="2000-01-01T09:59:00")
+    raw["simulation"]["calc_flag"]["p"] = True
+    raw["nodes"][0].update(t=np.repeat([32, 35, 33, 29, 29, 31, 36, 36, 32, 30], 60).tolist(),
+                           x=[0.018] * 180 + [0.006] * 180 + [0.018] * 240)
+    raw["nodes"][1].update(calc_p=True, p=0.0, thermal_mass=240000.0)
+    raw["ventilation_branches"].append({"key": "room->outside || gap", "a": 1.0, "n": 1.5})
+    raw["thermal_branches"][0]["conductance"] = 150.0
+    spec = make_room_ac_spec(6, "RAC")
+    spec["latent_method"] = method
+    raw["aircon"][0].update(ac_spec=spec, mode=["COOLING"] * 540 + ["OFF"] * 60)
+
+    def solve(mode):
+        monkeypatch.setenv("VTSIMNX_BETA_COUPLING", mode)
+        out, art = run_from_raw(raw_config=deepcopy(raw), run_id=mode, tmp_base_dir=tmp_path,
+                                add_aircon=True, add_capacity=True, add_surface=False,
+                                add_moisture_capacity=False)
+        if mode == "auto_hvac":
+            assert out["metrics"]["auto_hvac"]["by_state"]["single"]["accepted"] > 0
+        return [read_series(art, out, field, key) for field, key in (
+            ("thermal_temperature", "room"), ("thermal_temperature", "AC"),
+            ("humidity_x", "room"), ("aircon_power", "AC"))]
+
+    reference = solve("sequential_hvac")
+    actual = solve("auto_hvac")
+    for a, b, tol in zip(actual, reference, (1e-4, 1e-4, 1e-7, 0.01)):
+        assert len(a) == 600 and np.isfinite(a).all()
+        np.testing.assert_allclose(a, b, rtol=0, atol=tol)
