@@ -9,6 +9,19 @@
 #include <cstdlib>
 #include <string_view>
 
+#include "core/thermal/thermal_direct_internal.h"
+#include "core/thermal/thermal_schur.h"
+
+namespace ThermalSolverLinearDirect::detail {
+struct DryWallCache {
+    ThermalSchur schur;
+    int rooms = 0;
+    std::uint64_t revision = 0;
+    std::vector<std::vector<double>> values;
+    std::vector<std::vector<int>> columns;
+};
+}
+
 namespace beta_coupling {
 
 Flow branchFlow(const EdgeProperties& e, double ps, double pt, double ts, double tt) {
@@ -53,110 +66,187 @@ struct Evaluation {
     double norm() const { return std::max(mass / massTol, heat / heatTol); }
 };
 
-// Only rooms with both pressure and temperature unknowns are admitted.
-// A capacity edge to a previous-temperature node is an ordinary conductance.
 struct Model {
     const Graph& vg;
-    std::vector<Vertex> rooms;
-    std::vector<int> index;
+    const Graph& tg;
+    std::vector<int> pi, ti;  // ventilation vertex -> independent pressure and temperature slots
+    std::vector<Vertex> retained;
+    int np = 0, nt = 0;
     Mat conductance;
     Vec load;
+    ThermalSolverLinearDirect::detail::LinearSystem full;
+    std::shared_ptr<ThermalSolverLinearDirect::detail::DryWallCache> cache;
 
-    explicit Model(const Graph& graph) : vg(graph), index(boost::num_vertices(graph), -1) {}
+    Model(const Graph& vent, const Graph& thermal)
+        : vg(vent), tg(thermal), pi(boost::num_vertices(vg), -1), ti(pi) {}
 
-    bool build(const ThermalNetwork& net) {
-        const auto& tg = net.getGraph();
+    bool build(ThermalNetwork& net, Result& result) {
         const auto& keys = net.getKeyToVertex();
-        std::vector<int> ti(boost::num_vertices(tg), -1);
+        std::vector<int> row(boost::num_vertices(tg), -1);
+        std::vector<bool> touchesVent(row.size(), false);
         for (auto v : boost::make_iterator_range(boost::vertices(vg))) {
             auto it = keys.find(vg[v].key);
-            if (it == keys.end() || vg[v].calc_p != tg[it->second].calc_t) return false;
-            if (!vg[v].calc_p) continue;
-            index[v] = ti[it->second] = static_cast<int>(rooms.size());
-            rooms.push_back(v);
+            if (it == keys.end()) return false;
+            touchesVent[it->second] = boost::in_degree(v,vg) || boost::out_degree(v,vg);
+            if (vg[v].calc_p) pi[v] = np++;
         }
-        const int n = static_cast<int>(rooms.size());
-        if (n == 0 || n > 32) return false;
-        conductance = Mat::Zero(n,n);
-        load = Vec::Zero(n);
+        std::vector<Vertex> walls;
         for (auto v : boost::make_iterator_range(boost::vertices(tg))) {
             if (tg[v].type == "aircon" || tg[v].type == "hrv") return false;
-            if (tg[v].calc_t && ti[v] < 0) return false;
-            if (ti[v] >= 0) load[ti[v]] = tg[v].heat_source;
+            if (!tg[v].calc_t) continue;
+            if (!touchesVent[v] && tg[v].getTypeCode() == VertexProperties::TypeCode::Layer)
+                walls.push_back(v);
+            else retained.push_back(v);
         }
+        nt = static_cast<int>(retained.size());
+        result.pressures = np;
+        result.temperatures = nt;
+        result.walls = static_cast<int>(walls.size());
+        if (!nt || nt > 256 || np > 256 || walls.size() > 8000000u / nt) return false;
+        const int total = nt + result.walls;
+        full.A.resize(total);
+        full.colIndices.resize(total);
+        full.b.resize(total);
+        for (int i = 0; i < total; ++i) {
+            const auto v = i < nt ? retained[i] : walls[i-nt];
+            row[v] = i;
+            full.b[i] = tg[v].heat_source;
+        }
+        for (auto v : boost::make_iterator_range(boost::vertices(vg)))
+            if (touchesVent[keys.at(vg[v].key)]) ti[v] = row[keys.at(vg[v].key)];
+        for (auto e : boost::make_iterator_range(boost::edges(vg)))
+            if (FlowCalculation::resolveFlowLaw(vg[e]) == FlowCalculation::FlowLaw::Unknown)
+                return false;
+
+        // Each parallel edge contributes separately; prepare() sums duplicate entries.
         for (auto e : boost::make_iterator_range(boost::edges(tg))) {
             const auto& ep = tg[e];
             if (ep.type == "advection" || !ep.current_enabled) continue;
             const auto a = boost::source(e,tg), b = boost::target(e,tg);
             if (ep.type == "heat_generation") {
-                if (ti[a] >= 0) load[ti[a]] -= ep.current_heat_generation;
-                if (ti[b] >= 0) load[ti[b]] += ep.current_heat_generation;
+                if (row[a] >= 0) full.b[row[a]] -= ep.current_heat_generation;
+                if (row[b] >= 0) full.b[row[b]] += ep.current_heat_generation;
             } else if (ep.type == "conductance") {
                 for (Vertex v : {a,b}) {
-                    const int i = ti[v];
+                    const int i = row[v];
                     if (i < 0) continue;
                     const Vertex w = v == a ? b : a;
-                    conductance(i,i) += ep.conductance;
-                    if (ti[w] >= 0) conductance(i,ti[w]) -= ep.conductance;
-                    else load[i] += ep.conductance * tg[w].current_t;
+                    full.A[i].push_back(ep.conductance);
+                    full.colIndices[i].push_back(i);
+                    if (row[w] >= 0) {
+                        full.A[i].push_back(-ep.conductance);
+                        full.colIndices[i].push_back(row[w]);
+                    } else full.b[i] += ep.conductance * tg[w].current_t;
                 }
             } else return false;
         }
-        for (auto e : boost::make_iterator_range(boost::edges(vg)))
-            if (FlowCalculation::resolveFlowLaw(vg[e]) == FlowCalculation::FlowLaw::Unknown)
-                return false;
-        return true;
+
+        if (walls.empty()) {
+            conductance = Mat::Zero(nt,nt);
+            load = Eigen::Map<const Vec>(full.b.data(),nt);
+            for (int i=0; i<nt; ++i)
+                for (std::size_t k=0; k<full.A[i].size(); ++k)
+                    conductance(i,full.colIndices[i][k]) += full.A[i][k];
+            return true;
+        }
+        auto& saved = net.directTContext().dryWallCache;
+        // Check both W and B exactly. Changes to sources and fixed temperatures
+        // affect only the RHS, which reduce() reads on every prediction.
+        if (saved && saved->rooms == nt && saved->revision == net.getTopologyRevision() &&
+            std::equal(full.A.begin()+nt, full.A.end(), saved->values.begin(), saved->values.end()) &&
+            std::equal(full.colIndices.begin()+nt, full.colIndices.end(),
+                       saved->columns.begin(), saved->columns.end())) {
+            result.reusedWallFactor = true;
+        } else {
+            auto fresh = std::make_shared<ThermalSolverLinearDirect::detail::DryWallCache>();
+            if (!fresh->schur.prepare(full, [&](int i) { return i >= nt; })) return false;
+            fresh->rooms = nt;
+            fresh->revision = net.getTopologyRevision();
+            fresh->values.assign(full.A.begin()+nt,full.A.end());
+            fresh->columns.assign(full.colIndices.begin()+nt,full.colIndices.end());
+            saved = std::move(fresh);
+        }
+        cache = saved;
+        return cache->schur.reduce(full,conductance,load);
     }
 
     Evaluation evaluate(const Vec& y, Result& result) const {
         ++result.evaluations;
-        const int n = static_cast<int>(rooms.size());
-        Evaluation out{Vec::Zero(2*n), Mat::Zero(2*n,2*n), conductance, {}, 0, 0};
-        out.residual.tail(n) = conductance * y.tail(n) - load;
+        const int size = np+nt;
+        Evaluation out{Vec::Zero(size), Mat::Zero(size,size), conductance, {}, 0, 0};
+        out.residual.tail(nt) = conductance * y.tail(nt) - load;
         for (auto e : boost::make_iterator_range(boost::edges(vg))) {
             const auto a = boost::source(e,vg), b = boost::target(e,vg);
-            const int i = index[a], j = index[b];
-            const double ta = i >= 0 ? y[n+i] : vg[a].current_t;
-            const double tb = j >= 0 ? y[n+j] : vg[b].current_t;
+            const int i = pi[a], j = pi[b];
+            const double ta = ti[a] >= 0 ? y[np+ti[a]] : vg[a].current_t;
+            const double tb = ti[b] >= 0 ? y[np+ti[b]] : vg[b].current_t;
             const auto f = branchFlow(vg[e], i >= 0 ? y[i] : vg[a].current_p,
                                       j >= 0 ? y[j] : vg[b].current_p, ta, tb);
             out.signs.push_back((f.volume > 0) - (f.volume < 0));
-            const int to = f.volume > 0 ? j : i;
+            const int to = f.volume > 0 ? ti[b] : ti[a];
             const double heatFactor = archenv::SPECIFIC_HEAT_AIR * (tb - ta);
             const bool transport = to >= 0 && std::abs(f.volume) >= archenv::FLOW_RATE_MIN;
-            if (transport) out.residual[n+to] += f.mass * heatFactor;
+            if (transport) out.residual[np+to] += f.mass * heatFactor;
             if (i >= 0) out.residual[i] += f.mass;
             if (j >= 0) out.residual[j] -= f.mass;
-            auto add = [&](int k, double sign, double dT) {
-                if (k < 0) return;
-                if (i >= 0) {
-                    out.jac(i,k) += sign*f.dp;
-                    out.jac(i,n+k) += dT;
+            auto add = [&](int p, int t, double sign, double dT) {
+                if (p >= 0) {
+                    if (i >= 0) out.jac(i,p) += sign*f.dp;
+                    if (j >= 0) out.jac(j,p) -= sign*f.dp;
+                    if (transport) out.jac(np+to,p) += heatFactor * sign*f.dp;
                 }
-                if (j >= 0) {
-                    out.jac(j,k) -= sign*f.dp;
-                    out.jac(j,n+k) -= dT;
-                }
-                if (transport) {
-                    out.jac(n+to,k) += heatFactor * sign*f.dp;
-                    out.jac(n+to,n+k) += heatFactor * dT;
-                    out.frozen(to,k) -= sign * archenv::SPECIFIC_HEAT_AIR * f.mass;
+                if (t >= 0) {
+                    if (i >= 0) out.jac(i,np+t) += dT;
+                    if (j >= 0) out.jac(j,np+t) -= dT;
+                    if (transport) {
+                        out.jac(np+to,np+t) += heatFactor * dT;
+                        out.frozen(to,t) -= sign * archenv::SPECIFIC_HEAT_AIR * f.mass;
+                    }
                 }
             };
-            add(i, 1, f.ts);
-            add(j, -1, f.tt);
+            add(i, ti[a], 1, f.ts);
+            add(j, ti[b], -1, f.tt);
         }
-        out.jac.bottomRightCorner(n,n) += out.frozen;
-        out.mass = out.residual.head(n).lpNorm<Eigen::Infinity>();
-        out.heat = out.residual.tail(n).lpNorm<Eigen::Infinity>();
+        out.jac.bottomRightCorner(nt,nt) += out.frozen;
+        out.mass = np ? out.residual.head(np).lpNorm<Eigen::Infinity>() : 0.;
+        out.heat = out.residual.tail(nt).lpNorm<Eigen::Infinity>();
         if (!out.residual.allFinite() || !out.jac.allFinite())
             out.mass = out.heat = INFINITY;
         return out;
     }
+
+    bool checkFull(const Vec& y, Result& result) const {
+        std::vector<double> x;
+        if (cache) {
+            if (!cache->schur.expand(y.tail(nt),x)) return false;
+        } else x.assign(y.data()+np, y.data()+y.size());
+        std::vector<double> residual = full.b;
+        for (std::size_t i=0; i<x.size(); ++i) {
+            if (!std::isfinite(x[i]) || x[i] <= -80 || x[i] >= 120) return false;
+            residual[i] *= -1;
+            for (std::size_t k=0; k<full.A[i].size(); ++k)
+                residual[i] += full.A[i][k] * x[full.colIndices[i][k]];
+        }
+        for (auto e : boost::make_iterator_range(boost::edges(vg))) {
+            const auto a = boost::source(e,vg), b = boost::target(e,vg);
+            const double ta = ti[a] >= 0 ? x[ti[a]] : vg[a].current_t;
+            const double tb = ti[b] >= 0 ? x[ti[b]] : vg[b].current_t;
+            const auto f = branchFlow(vg[e], pi[a]>=0 ? y[pi[a]] : vg[a].current_p,
+                                      pi[b]>=0 ? y[pi[b]] : vg[b].current_p,ta,tb);
+            const int to = f.volume > 0 ? ti[b] : ti[a];
+            if (to >= 0 && std::abs(f.volume) >= archenv::FLOW_RATE_MIN)
+                residual[to] += f.mass * archenv::SPECIFIC_HEAT_AIR * (tb-ta);
+        }
+        for (double r : residual) {
+            if (!std::isfinite(r)) return false;
+            result.fullHeatResidual = std::max(result.fullHeatResidual,std::abs(r));
+        }
+        return result.fullHeatResidual <= heatTol;
+    }
 };
 
-bool valid(const Vec& y) {
-    const auto t = y.tail(y.size()/2);
+bool valid(const Vec& y, int nt) {
+    const auto t = y.tail(nt);
     return y.allFinite() && t.minCoeff() > -80 && t.maxCoeff() < 120;
 }
 
@@ -168,7 +258,7 @@ bool improve(const Model& model, Vec& y, Evaluation& ev, int size, Result& resul
     for (double scale = 1.; scale >= 1./65536; scale *= 0.5) {
         Vec candidate = y;
         candidate.head(size) += scale*d;
-        if (!valid(candidate)) continue;
+        if (!valid(candidate, model.nt)) continue;
         auto trial = model.evaluate(candidate,result);
         if (coupled ? trial.norm() < ev.norm() : trial.mass < ev.mass) {
             y.swap(candidate);
@@ -180,21 +270,20 @@ bool improve(const Model& model, Vec& y, Evaluation& ev, int size, Result& resul
 }
 } // namespace
 
-Result predict(VentilationNetwork& vent, const ThermalNetwork& thermal,
+Result predict(VentilationNetwork& vent, ThermalNetwork& thermal,
                const SimulationConstants& constants, Method method) {
     Result result;
     if (!constants.pressureCalc || !constants.temperatureCalc || constants.humidityCalc ||
         constants.moistEnthalpyEnabled) return result;
     auto& graph = vent.getGraph();
-    Model model(graph);
-    if (!model.build(thermal)) return result;
-    const int n = static_cast<int>(model.rooms.size());
-    Vec y(2*n);
-    for (int i=0; i<n; ++i) {
-        y[i] = graph[model.rooms[i]].current_p;
-        y[n+i] = graph[model.rooms[i]].current_t;
-    }
-    if (!valid(y)) return result;
+    Model model(graph,thermal.getGraph());
+    if (!model.build(thermal,result)) return result;
+    const int n = model.nt, np = model.np;
+    Vec y(np+n);
+    for (auto v : boost::make_iterator_range(boost::vertices(graph)))
+        if (model.pi[v] >= 0) y[model.pi[v]] = graph[v].current_p;
+    for (int i=0;i<n;++i) y[np+i] = thermal.getGraph()[model.retained[i]].current_t;
+    if (!valid(y,n)) return result;
     auto ev = model.evaluate(y,result);
     struct Point { Vec g, r; };
     std::vector<Point> history;
@@ -205,26 +294,27 @@ Result predict(VentilationNetwork& vent, const ThermalNetwork& thermal,
         result.heatResidual = ev.heat;
         if (!std::isfinite(ev.norm())) return result;
         if (ev.norm() <= 1.) {
-            for (int i=0; i<n; ++i) {
-                graph[model.rooms[i]].current_p = y[i];
-                graph[model.rooms[i]].current_t = y[n+i];
+            if (!model.checkFull(y,result)) return result;
+            for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
+                if (model.pi[v]>=0) graph[v].current_p=y[model.pi[v]];
+                if (model.ti[v]>=0) graph[v].current_t=y[np+model.ti[v]];
             }
             result.accepted = true;
             return result;
         }
         if (it == 100) break;
         if (method == Method::Newton) {
-            if (!improve(model,y,ev,2*n,result)) return result;
+            if (!improve(model,y,ev,np+n,result)) return result;
             continue;
         }
         for (int k=0; ev.mass > massTol; ++k)
-            if (k >= 50 || !improve(model,y,ev,n,result)) return result;
+            if (k >= 50 || !improve(model,y,ev,np,result)) return result;
         Eigen::FullPivLU<Mat> lu(ev.frozen);
         if (!lu.isInvertible()) return result;
         Vec r = lu.solve(-ev.residual.tail(n));
         Vec plain = y;
         plain.tail(n) += r;
-        if (!valid(plain)) return result;
+        if (!valid(plain,n)) return result;
         auto next = model.evaluate(plain,result);
         if (method == Method::Anderson) {
             if (previous != ev.signs) history.clear();
@@ -242,7 +332,7 @@ Result predict(VentilationNetwork& vent, const ThermalNetwork& thermal,
                 qr.setThreshold(1e-10);
                 Vec trial = plain;
                 trial.tail(n) -= dg * qr.solve(r);
-                if (valid(trial)) {
+                if (valid(trial,n)) {
                     auto test = model.evaluate(trial,result);
                     if (test.signs == previous && test.norm() < next.norm()) {
                         ++result.accelerated;
@@ -260,7 +350,7 @@ Result predict(VentilationNetwork& vent, const ThermalNetwork& thermal,
     return result;
 }
 
-void tryPrediction(VentilationNetwork& vent, const ThermalNetwork& thermal,
+void tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
                    const SimulationConstants& constants, std::ostream& logs) {
     const char* raw = std::getenv("VTSIMNX_BETA_COUPLING");
     if (!raw) return;
@@ -271,6 +361,9 @@ void tryPrediction(VentilationNetwork& vent, const ThermalNetwork& thermal,
     if (constants.logVerbosity > 0)
         logs << "[beta-coupling] " << mode << " accepted=" << result.accepted
              << " iterations=" << result.iterations << " evaluations=" << result.evaluations
-             << " accelerated=" << result.accelerated << '\n';
+             << " accelerated=" << result.accelerated
+             << " p=" << result.pressures << " t=" << result.temperatures
+             << " walls=" << result.walls << " reused=" << result.reusedWallFactor
+             << " fullHeat=" << result.fullHeatResidual << '\n';
 }
 } // namespace beta_coupling
