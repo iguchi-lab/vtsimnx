@@ -1,4 +1,5 @@
 #include "simulation_error.h"
+#include "core/auto_hvac.h"
 #include "network/humidity_network.h"
 #include "aircon/aircon_controller.h"
 #include "aircon/aircon_onoff.h"
@@ -124,13 +125,18 @@ bool AirconController::checkAndAdjustDuctCentralAirflow(ThermalNetwork& thermalN
                                          aircon::airflow::kFanRatioTol});
 
         // ファン枝があれば速度比だけを載せ、固定風量は触らない。無いときだけ vol を書く。
-        // 達成風量が目標と kAbsFlowMatchM3s 以内なら速度比も触らない（0.05→0.05 の再計算防止）。
+        // 既定では実風量が目標に近ければ更新を省く。βの設定温度制御では曲線も照合する。
         bool fanPresent = false;
         bool edgeUpdated = false;
         auto* heatingSearch = nodeProps.current_mode == AirconRequestedMode::Heating &&
             nodeProps.aircon_control_state != AirconControlState::CapacityLimited ? search : nullptr;
         const bool searchWasActive = heatingSearch && heatingSearch->ownsSpeed();
-        if (std::abs(currentFlow - targetFlow) > aircon::airflow::kAbsFlowMatchM3s || searchWasActive) {
+        const char* beta = std::getenv("VTSIMNX_BETA_COUPLING");
+        const bool checkCurve = beta && beta_coupling::usesHvacLoads(beta) &&
+            targetFlow > 0.0 && nodeProps.aircon_control_state == AirconControlState::SetpointControlled &&
+            !heatBasis.unmetBoost && !timestep_.capacityFlowBoost.count(airconKey);
+        const bool flowMatched = std::abs(currentFlow - targetFlow) <= aircon::airflow::kAbsFlowMatchM3s;
+        if (!flowMatched || searchWasActive || checkCurve) {
             aircon::airflow::DuctCentralFlowWrite write;
             write.ratioTol = aircon::airflow::kFanRatioTol;
             write.fixedFlowTolM3s = flowTol;
@@ -139,8 +145,16 @@ bool AirconController::checkAndAdjustDuctCentralAirflow(ThermalNetwork& thermalN
             write.fixedPoint = &timestep_.fanSpeedFixedPoint[airconKey];
             write.fanPresent = &fanPresent;
             write.requireIntakeForFixedFlow = true;
-            edgeUpdated = aircon::airflow::applyDuctCentralTargetFlow(
-                ventNetwork, nodeProps, context.operationMode, targetFlow, write);
+            // A fan delivers the pressure-network operating point, not the design command.
+            // Even if those flows happen to coincide, check the load-derived P-Q curve.
+            if (flowMatched && !searchWasActive) {
+                edgeUpdated = aircon::airflow::updateDuctCentralFanAffinity(
+                    ventNetwork, nodeProps, context.operationMode, airconKey, targetFlow,
+                    write.ratioTol, &fanPresent, write.fanUpdate, heatingSearch, write.fixedPoint);
+            } else {
+                edgeUpdated = aircon::airflow::applyDuctCentralTargetFlow(
+                    ventNetwork, nodeProps, context.operationMode, targetFlow, write);
+            }
             if (heatingSearch && !searchWasActive && heatingSearch->ownsSpeed()) {
                 writeDomainLog(logs, "空調", airconKey + " 暖房ファン速度探索に切替");
             }
