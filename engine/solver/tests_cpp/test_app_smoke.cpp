@@ -249,30 +249,25 @@ int main() {
         using Selector = beta_coupling::AutoHvac;
         using State = Selector::State;
         Selector selector;
-        for (int i = 0; i < 16; ++i) {
-            for (auto s : {State::Single, State::Multiple, State::Duct}) {
-                const bool nx = selector.choose(s);
-                expectTrue(nx == (i % 2 == 1), "independent initial samples");
-                const double time = s == State::Duct ? 1.5 : s == State::Single ? 0.7 : 0.98;
-                selector.observe(s,nx,nx,nx ? time : 1.);
+        expectTrue(!selector.choose(State::Duct), "active duct uses ordinary flow trials");
+        selector.observe(State::Single, true, false);
+        expectTrue(selector.choose(State::Single), "isolated miss permits the next trial");
+        selector.observe(State::Single, true, false);
+        for (int delay : {4, 8, 16, 32, 32}) {
+            for (int i = 0; i < delay; ++i) {
+                expectTrue(!selector.choose(State::Single), "state-local cooldown");
+                expectTrue(selector.choose(State::Idle) && selector.choose(State::Multiple),
+                           "other states retain Newton");
+                selector.observe(State::Idle, true, true);
+                selector.observe(State::Single, false, false);
             }
+            expectTrue(selector.choose(State::Single), "bounded retry");
+            selector.observe(State::Single, true, false);
         }
-        expectTrue(selector.choose(State::Single), "prefer faster Newton");
-        expectTrue(!selector.choose(State::Multiple), "small difference preserves current path");
-        expectTrue(!selector.choose(State::Idle), "idle starts independently");
-        for (int i=0; i<15; ++i) {
-            expectTrue(!selector.choose(State::Duct), "prefer faster sequential solve");
-            selector.observe(State::Duct,false,false,1.);
-        }
-        expectTrue(selector.choose(State::Duct), "probe the alternative periodically");
-        selector.observe(State::Single,true,false,0.8);
-        expectTrue(selector.choose(State::Single), "one failed trial is not a lockout");
-        selector.observe(State::Single,true,false,0.8);
-        for (int i=0; i<32; ++i) {
-            expectTrue(!selector.choose(State::Single), "temporary cooldown");
-            selector.observe(State::Single,false,false,1.);
-        }
-        expectTrue(selector.choose(State::Single), "resume after cooldown");
+        for (int i = 0; i < 32; ++i) selector.observe(State::Single, false, false);
+        selector.observe(State::Single, true, true);
+        selector.observe(State::Single, true, false);
+        expectTrue(selector.choose(State::Single), "success clears failure history");
         expectTrue(beta_coupling::usesHvacLoads("auto_hvac") &&
                    beta_coupling::usesHvacLoads("sequential_hvac") &&
                    beta_coupling::usesHvacLoads("newton_hvac") &&
@@ -332,15 +327,30 @@ int main() {
             const auto& metrics = result.at("metrics");
             if (mode == "auto_hvac") {
                 const auto& a = metrics.at("auto_hvac");
-                expectTrue(a.at("steps")==16 && a.at("sequential")==8 &&
-                           a.at("newton_selected")==8 && a.at("newton_attempted")==8 &&
-                           a.at("newton_accepted")==8 && a.at("fallback")==0 &&
-                           countOccurrences(log,"[beta-coupling] auto_hvac accepted=1")==8,
+                expectTrue(a.at("steps")==16 && a.at("sequential")==0 &&
+                           a.at("newton_selected")==16 && a.at("newton_attempted")==16 &&
+                           a.at("by_state").at("idle").at("accepted")==16 &&
+                           a.at("newton_accepted")==16 && a.at("fallback")==0 &&
+                           countOccurrences(log,"[beta-coupling] auto_hvac accepted=1")==16,
                            "exactly one trial on selected steps only");
             } else {
                 expectTrue(!metrics.contains("auto_hvac") && log.find("[beta-coupling]")==std::string::npos,
                            "fixed sequential mode must not predict");
             }
+        }
+
+        model["simulation"]["calc_flag"]["t"] = false;
+        std::ofstream(input) << model.dump();
+        const auto excluded = base / "excluded.json";
+        setenv("VTSIMNX_BETA_COUPLING", "auto_hvac", 1);
+        const auto status = runVtsimnxSolverApp(input.c_str(), excluded.c_str());
+        unsetenv("VTSIMNX_BETA_COUPLING");
+        expectTrue(status == 0, "pressure-only auto mode");
+        if (status == 0) {
+            const auto a = json::parse(readAll(excluded)).at("metrics").at("auto_hvac");
+            expectTrue(a.at("by_state").at("excluded").at("ineligible") == 16 &&
+                       a.at("sequential") == 16 && a.at("fallback") == 0,
+                       "excluded timesteps are not failed Newton attempts");
         }
     }
 

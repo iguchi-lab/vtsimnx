@@ -2,6 +2,7 @@
 
 #include "aircon/aircon_controller.h"
 #include "aircon/aircon_airflow.h"
+#include "aircon/aircon_network_utils.h"
 #include <cstdlib>
 #include "simulation_runner.h"
 #include "utils/utils.h"
@@ -168,23 +169,35 @@ void advanceTimestep(TimestepStateUpdater& state,
         ScopedTimer timer(timings, "runSimulation", stepMeta);
         TimestepSolveMetrics stepMetrics;
         using State = beta_coupling::AutoHvac::State;
-        using Clock = std::chrono::steady_clock;
         const char* mode = std::getenv("VTSIMNX_BETA_COUPLING");
         const bool automatic = mode && std::string_view(mode) == "auto_hvac";
         const bool eligible = automatic && constants.pressureCalc && constants.temperatureCalc &&
                               !constants.moistEnthalpyEnabled;
         State bucket = State::Idle;
+        bool oppositeStart = false;
         if (eligible) {
             for (const auto& key : airconController.getAirconKeys()) {
                 const auto& unit = thermalNetwork.getNode(key);
                 if (!unit.on) continue;
                 if (aircon::airflow::isDuctCentralModel(unit)) { bucket = State::Duct; break; }
                 bucket = bucket == State::Idle ? State::Single : State::Multiple;
+                // A scheduled start presets ON even when the room is already
+                // on the opposite side of the setpoint. Route the whole step
+                // to ordinary control, without changing the ON/OFF decision.
+                double room = 0.;
+                if (unit.model == "RAC" && unit.in_node == unit.set_node &&
+                    unit.control_mode == AirconControlMode::TemperaturePriority &&
+                    aircon::network_utils::tryGetTempFromThermalNetwork(thermalNetwork, unit.set_node, room)) {
+                    const double delta = room - unit.current_pre_temp;
+                    const double tol = effectiveAirconTemperatureToleranceK(constants);
+                    if ((unit.current_mode == AirconRequestedMode::Heating && delta > tol) ||
+                        (unit.current_mode == AirconRequestedMode::Cooling && delta < -tol))
+                        oppositeStart = true;
+                }
             }
         }
-        const bool selected = eligible && state.selector.choose(bucket);
+        const bool selected = eligible && !oppositeStart && state.selector.choose(bucket);
         stepMetrics.autoNewton = selected;
-        const auto start = eligible ? Clock::now() : Clock::time_point{};
         try {
             runSimulation(ventNetwork, thermalNetwork, humidityNetwork, contaminantNetwork,
                           airconController, constants, timestepResult, logs, timings,
@@ -195,10 +208,18 @@ void advanceTimestep(TimestepStateUpdater& state,
         }
         appendTimestepDiagnostics(runMetrics, stepMetrics, timestepIndex);
         if (automatic) {
+            if (eligible) state.selector.observe(bucket, stepMetrics.autoAttempted, stepMetrics.autoSolved);
+            // Exactly one outcome per completed timestep. No unbounded per-step log.
+            const char* outcome = "ineligible";
             if (eligible) {
-                const double ms = std::chrono::duration<double,std::milli>(Clock::now()-start).count();
-                state.selector.observe(bucket,selected,stepMetrics.autoSolved,ms);
+                if (bucket == State::Duct) outcome = "duct_sequential";
+                else if (oppositeStart) outcome = "rac_opposite_start";
+                else if (!selected) outcome = "cooldown";
+                else if (!stepMetrics.autoAttempted) outcome = "not_attempted";
+                else if (stepMetrics.autoSolved) outcome = "accepted";
+                else outcome = stepMetrics.autoRejection ? stepMetrics.autoRejection : "unknown_rejection";
             }
+            runMetrics.recordAutoStep(eligible ? beta_coupling::AutoHvac::name(bucket) : "excluded", outcome);
             ++runMetrics.autoSteps;
             runMetrics.autoSelected += selected;
             runMetrics.autoTrials += stepMetrics.autoAttempted;

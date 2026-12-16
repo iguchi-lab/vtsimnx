@@ -91,6 +91,15 @@ struct TimestepSolveMetrics {
     double humidityMs = 0.0;
     double airconMs = 0.0;
 
+    const char* autoRejection = nullptr;
+    nlohmann::json autoBreakdown;
+
+    void recordAutoStep(const char* state, const char* outcome) {
+        auto& counter = autoBreakdown[state][outcome];
+        if (counter.is_null()) counter = std::size_t{0};
+        ++counter.get_ref<nlohmann::json::number_unsigned_t&>();
+    }
+
     void reset() { *this = TimestepSolveMetrics{}; }
 
     /** タイムステップ終了時に outer 分布用フィールドを確定する。 */
@@ -147,7 +156,8 @@ struct TimestepSolveMetrics {
         if (autoSteps) {
             j["auto_hvac"] = {{"steps", autoSteps}, {"sequential", autoSteps-autoSelected},
                               {"newton_selected", autoSelected}, {"newton_attempted", autoTrials},
-                              {"newton_accepted", autoAccepted}, {"fallback", autoTrials-autoAccepted}};
+                              {"newton_accepted", autoAccepted}, {"fallback", autoTrials-autoAccepted},
+                              {"by_state", autoBreakdown}};
         }
         if (predictorAttempts > 0) {
             j["predictor_attempts"] = predictorAttempts;

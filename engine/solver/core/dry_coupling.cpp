@@ -463,23 +463,27 @@ bool improve(const Model& model, Vec& y, Evaluation& ev, int size, Result& resul
 static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
                const SimulationConstants& constants, Method method, NewtonProfile* profile) {
     Result result;
+    const auto reject = [&](const char* reason) {
+        result.rejection = reason;
+        return result;
+    };
     const bool hvac = method == Method::HvacNewton;
     if (!constants.pressureCalc || !constants.temperatureCalc || (constants.humidityCalc && !hvac) ||
-        constants.moistEnthalpyEnabled) return result;
+        constants.moistEnthalpyEnabled) return reject("unsupported_mode");
     auto& graph = vent.getGraph();
     const bool direct = hvac || method == Method::DirectNewton;
     if (direct && (!(constants.ventilationTolerance > 0) ||
-                   !(effectiveThermalBalanceToleranceW(constants) > 0))) return result;
+                   !(effectiveThermalBalanceToleranceW(constants) > 0))) return reject("invalid_tolerance");
     ventilation::flow_curve::applySimulationTuning(constants);
     Model model(graph,thermal,method);
-    if (!model.build(thermal,result,hvac,profile)) return result;
+    if (!model.build(thermal,result,hvac,profile)) return reject("model_build");
     if (profile) profile->enter(NewtonProfile::Iteration);
     const int n = model.nt, np = model.np;
     Vec y(np+n);
     for (auto v : boost::make_iterator_range(boost::vertices(graph)))
         if (model.pi[v] >= 0) y[model.pi[v]] = graph[v].current_p;
     for (int i=0;i<n;++i) y[np+i] = thermal.getGraph()[model.retained[i]].current_t;
-    if (!valid(y,n)) return result;
+    if (!valid(y,n)) return reject("initial_state");
     auto ev = model.evaluate(y,result);
     struct Point { Vec g, r; };
     std::vector<Point> history;
@@ -488,17 +492,17 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
         result.iterations = it;
         result.massResidual = ev.mass;
         result.heatResidual = ev.heat;
-        if (!std::isfinite(ev.norm())) return result;
+        if (!std::isfinite(ev.norm())) return reject("nonfinite_residual");
         const bool withinPressure = !direct ||
             ev.mass <= constants.ventilationTolerance * archenv::DENSITY_DRY_AIR;
         const bool withinHeat = !direct || ev.heat <= effectiveThermalBalanceToleranceW(constants);
         if (ev.norm() <= 1. && withinPressure && withinHeat) {
             if (profile) profile->enter(NewtonProfile::Verify);
-            if (!model.checkFull(y,ev,result,direct)) return result;
+            if (!model.checkFull(y,ev,result,direct)) return reject("full_balance");
             if (direct) {
                 // A zero residual alone does not identify an unanchored network.
                 if (result.fullHeatResidual > effectiveThermalBalanceToleranceW(constants) ||
-                    !ev.jac.fullPivLu().isInvertible()) return result;
+                    !ev.jac.fullPivLu().isInvertible()) return reject("full_jacobian");
                 for (int i : model.outlets) {
                     const auto& ac = model.tg[model.retained[i]];
                     if (ac.model!="RAC" || ac.in_node!=ac.set_node ||
@@ -513,12 +517,12 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
                         if (b==ac.in_node && a==ac.key && f.volume<0.) flow -= f.volume*f.ratio;
                     }
                     if (!feasibleRacTrial(ac,model.x[room],model.tg[model.retained[room]].current_x,
-                                          model.x[i],flow,constants.humidityCalc)) return result;
+                                          model.x[i],flow,constants.humidityCalc,&result.rejection)) return result;
                 }
                 if (profile) profile->enter(NewtonProfile::Commit);
                 auto& ctx = thermal.directTContext();
                 ThermalSolverLinearDirect::detail::ensureThermalTopology(thermal,ctx);
-                if (ctx.topology.parameterIndexToVertex.size()+model.recovery.size() != model.x.size()) return result;
+                if (ctx.topology.parameterIndexToVertex.size()+model.recovery.size() != model.x.size()) return reject("topology");
                 // No writes to either physical state until the full candidate is checked.
                 // A Newton commit changes flow and room temperatures, not the
                 // constant rows (no advection or controlled rooms). Preserve the
@@ -563,7 +567,7 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
         }
         if (it == 100) break;
         if (method == Method::Newton || direct) {
-            if (!improve(model,y,ev,np+n,result)) return result;
+            if (!improve(model,y,ev,np+n,result)) return reject("newton_step");
             continue;
         }
         for (int k=0; ev.mass > massTol; ++k)
@@ -606,7 +610,7 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
         y.swap(plain);
         ev = std::move(next);
     }
-    return result;
+    return reject("iteration_limit");
 }
 
 Result predict(VentilationNetwork& vent, ThermalNetwork& thermal,
@@ -615,7 +619,8 @@ Result predict(VentilationNetwork& vent, ThermalNetwork& thermal,
 }
 
 bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
-                   const SimulationConstants& constants, std::ostream& logs) {
+                   const SimulationConstants& constants, std::ostream& logs,
+                   const char** rejection) {
     const char* raw = std::getenv("VTSIMNX_BETA_COUPLING");
     if (!raw) return false;
     const std::string_view mode(raw);
@@ -627,6 +632,7 @@ bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
     if (flag && std::string_view(flag)=="1") profile.emplace();
     const auto result = solveTrial(vent, thermal, constants, hvac ? Method::HvacNewton : direct ? Method::DirectNewton : mode == "newton" ? Method::Newton :
         (mode == "anderson" ? Method::Anderson : Method::Picard),profile ? &*profile : nullptr);
+    if (rejection) *rejection = result.rejection;
     if (profile) profile->enter(NewtonProfile::Control);
     if (hvac && result.accepted) {
         // Update latent boundaries with the same eta_x and recovery mode as
@@ -643,6 +649,7 @@ bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
             ctx.topology.parameterIndexToVertex.size(),constants,"HVAC-Newton",logs,
             std::chrono::high_resolution_clock::now(),ctx.stats,nullptr,false,&plan.full.constantRows);
         if (!thermal.getLastThermalConverged()) {
+            if (rejection) *rejection = "thermal_postprocess";
             if (profile) profile->report(result,false);
             return false;
         }

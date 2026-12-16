@@ -203,9 +203,11 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
     // A retried attempt always takes the sequential path.
     const bool selected = metrics->autoNewton && !metrics->autoAttempted;
     const bool attempted = metrics->autoAttempted;
+    const char* rejection = metrics->autoRejection;
     metrics->reset();
     metrics->autoNewton = selected;
     metrics->autoAttempted = attempted;
+    metrics->autoRejection = attempted && !rejection ? "timestep_retry" : rejection;
 
     const bool logEnabled = (ctx.constants.logVerbosity > 0);
     int totalIterations = 0;
