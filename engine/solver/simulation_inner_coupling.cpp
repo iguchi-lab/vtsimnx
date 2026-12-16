@@ -399,7 +399,8 @@ void runInnerCoupling(InnerCouplingContext& ctx,
         // Unlike a dry shortcut this trial must pass through the fan search,
         // humidity/latent iteration and outer controls. Snapshot before solving.
         const bool hvacSolved = hvacTrial &&
-            beta_coupling::tryPrediction(ctx.ventilation, ctx.thermal, ctx.constants, ctx.logs);
+            beta_coupling::tryPrediction(ctx.ventilation, ctx.thermal, ctx.constants, ctx.logs,
+                                         automatic && metrics ? &metrics->autoRejection : nullptr);
         if (automatic && hvacTrial && metrics) {
             metrics->autoAttempted = true;
             metrics->autoSolved = hvacSolved;

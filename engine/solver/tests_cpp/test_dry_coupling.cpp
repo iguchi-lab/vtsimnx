@@ -270,6 +270,13 @@ void hvac(SimulationConstants c) {
     check(warmer.accepted && warmer.reusedAssembly && ac.current_t < active &&
           std::abs(thermal.getNode("SA").current_t-16.8)<1e-7,"refresh boundary and HRV");
     const double prev = ac.current_t;
+    const char* reason = nullptr;
+    check(!feasibleRacTrial(ac,20,.008,19,.1,true,&reason) &&
+          reason && std::string(reason)=="rac_opposite_load","reject opposite heating load");
+    check(!feasibleRacTrial(ac,20,.008,30,.2,true,&reason) &&
+          reason && std::string(reason)=="rac_capacity","reject excessive enthalpy lift");
+    check(!feasibleRacTrial(ac,20,.008,61,.01,true,&reason) &&
+          reason && std::string(reason)=="rac_temperature_guard","separate numerical guard");
     check(feasibleRacTrial(ac,20,.008,30,.1,true) &&
           !feasibleRacTrial(ac,20,.008,30,.2,true) &&
           !feasibleRacTrial(ac,20,.008,30,0.,true) &&
