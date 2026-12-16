@@ -440,7 +440,17 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
                 ThermalSolverLinearDirect::detail::ensureThermalTopology(thermal,ctx);
                 if (ctx.topology.parameterIndexToVertex.size()+model.recovery.size() != model.x.size()) return result;
                 // No writes to either physical state until the full candidate is checked.
-                ctx.system.constantRows.valid = false;
+                // A Newton commit changes flow and room temperatures, not the
+                // constant rows (no advection or controlled rooms). Preserve the
+                // sequential Schur factor only for the same verified wall block.
+                auto& plan = ctx.system.constantRows;
+                if (plan.valid && (!result.reusedWallFactor ||
+                    !plan.matches(ctx.topology.parameterIndexToVertex.size(),
+                        ThermalSolverLinearDirect::detail::computeCoeffSignatureBreakdown(
+                            thermal.getGraph(),ctx.topology).enableSig,false))) {
+                    plan.valid = false;
+                    ctx.schur.reset();
+                }
                 ctx.solutionReuse.valid = false;
                 ctx.postprocessReuse.valid = false;
                 ctx.topology.moist.enabled = false;
