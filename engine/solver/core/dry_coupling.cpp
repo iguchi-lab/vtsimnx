@@ -1,5 +1,6 @@
 #include "core/dry_coupling.h"
 #include "hrv/hrv_controller.h"
+#include "core/newton_rac_trial.h"
 #include "core/ventilation/flow_jacobian.h"
 #include "core/ventilation/mass_flow.h"
 #include "core/ventilation/pressure_solver.h"
@@ -388,9 +389,22 @@ Result predict(VentilationNetwork& vent, ThermalNetwork& thermal,
                 // A zero residual alone does not identify an unanchored network.
                 if (result.fullHeatResidual > effectiveThermalBalanceToleranceW(constants) ||
                     !ev.jac.fullPivLu().isInvertible()) return result;
-                // Let the ordinary solver handle capacity/outlet constraints.
-                for (int i : model.outlets)
-                    if (model.x[i]<5. || model.x[i]>60.) return result;
+                for (int i : model.outlets) {
+                    const auto& ac = model.tg[model.retained[i]];
+                    if (ac.model!="RAC" || ac.in_node!=ac.set_node ||
+                        ac.control_mode!=AirconControlMode::TemperaturePriority) continue;
+                    // The constraint column names the solved inlet, not the previous state.
+                    const int room = model.full.colIndices[i].front();
+                    double flow = 0.;
+                    for (const auto& f : model.stagedFlows) {
+                        const auto& a = graph[boost::source(f.edge,graph)].key;
+                        const auto& b = graph[boost::target(f.edge,graph)].key;
+                        if (a==ac.in_node && b==ac.key) flow += f.volume*f.ratio;
+                        if (b==ac.in_node && a==ac.key) flow -= f.volume*f.ratio;
+                    }
+                    if (!feasibleRacTrial(ac,model.x[room],model.tg[model.retained[room]].current_x,
+                                          model.x[i],flow,constants.humidityCalc)) return result;
+                }
                 auto& ctx = thermal.directTContext();
                 ThermalSolverLinearDirect::detail::ensureThermalTopology(thermal,ctx);
                 if (ctx.topology.parameterIndexToVertex.size()+model.recovery.size() != model.x.size()) return result;
