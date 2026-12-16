@@ -15,6 +15,10 @@ namespace detail {
 struct DirectTSolverContext;
 }
 
+// Fixed-flow room temperature with zero sensible lift at a direct RAC.
+std::optional<double> racNeutralTemperature(ThermalNetwork& network, const std::string& key,
+                                            const SimulationConstants& constants, std::ostream& log);
+
 // Change in coil temperature lift per kelvin of setpoint at fixed flows.
 std::optional<double> heatingLiftResponse(ThermalNetwork& network, const std::string& key,
                                           const SimulationConstants& constants);

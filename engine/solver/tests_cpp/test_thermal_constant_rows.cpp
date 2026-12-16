@@ -191,7 +191,61 @@ void run(bool moist, bool condensed = false) {
 
 } // namespace
 
+void checkRacOutlet(bool heating, bool condensed) {
+    ThermalNetwork net;
+    const double initial = heating ? 15. : 32.;
+    const double target = heating ? 20. : 27.;
+    const double bound = heating ? 60. : 5.;
+    addNode(net, "room", true, initial);
+    addNode(net, "mass", false, initial);
+    const double k = 811377. / 60.;
+    addConductance(net, "storage", "room", "mass", k);
+    VertexProperties ac{};
+    ac.key = "AC";
+    ac.type = "aircon";
+    ac.model = "RAC";
+    ac.calc_t = ac.on = true;
+    ac.set_node = ac.in_node = "room";
+    ac.current_mode = heating ? AirconRequestedMode::Heating : AirconRequestedMode::Cooling;
+    ac.current_pre_temp = ac.current_requested_pre_temp = target;
+    net.addNode(ac);
+    for (auto e : {edge("in", "advection", "room", "AC"), edge("out", "advection", "AC", "room")}) {
+        e.flow_rate = 0.1;
+        net.addEdge(e);
+    }
+    SimulationConstants c{};
+    c.timestep = 60;
+    c.temperatureCalc = true;
+    c.thermalTolerance = 1e-6;
+    c.useCondensedThermal = condensed;
+    std::ostringstream log;
+    auto solve = [&] {
+        ThermalSolverLinearDirect::solveTemperaturesLinearDirect(net, c, log, net.directTContext());
+    };
+    auto& unit = net.getNode("AC");
+    auto& room = net.getNode("room");
+    for (int pass = 0; pass < 2; ++pass) {
+        solve();
+        expectTrue(net.getLastThermalConverged(), "bounded solve converged");
+        expectTrue(std::abs(unit.current_t-bound) < 1e-7, "outlet bound");
+        expectTrue(unit.current_requested_pre_temp == target &&
+                   unit.aircon_control_state == AirconControlState::CapacityLimited, "preserve request");
+        expectTrue((room.current_t-initial)*(target-room.current_t) > 0, "partial recovery");
+        expectTrue(std::abs(k*(room.current_t-initial)-unit.required_heat_w) < 1e-5, "room balance");
+    }
+    net.getNode("mass").current_t = target + (heating ? -0.01 : 0.01);
+    unit.current_pre_temp = target;
+    unit.aircon_control_state = AirconControlState::SetpointControlled;
+    solve();
+    expectTrue(std::abs(room.current_t-target) < 1e-7 && unit.current_t > 5. && unit.current_t < 60.,
+               "release when request becomes feasible");
+}
+
 int main() {
+    for (bool condensed : {false, true}) {
+        checkRacOutlet(true, condensed);
+        checkRacOutlet(false, condensed);
+    }
     {
         ThermalNetwork net;
         addNode(net, "room", true, 17.);

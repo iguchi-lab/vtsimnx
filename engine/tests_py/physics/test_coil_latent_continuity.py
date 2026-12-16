@@ -95,3 +95,36 @@ def test_coil_humidity_feedback_converges(coil_workdir, outside_x, moist):
 def test_duct_coil_tracks_changing_humidity(coil_workdir, moist):
     _verify_case(_raw_coil_case([0.009, 0.012, 0.016, 0.010, 0.009, 0.012],
                                moist=moist, duct=True), coil_workdir)
+
+
+@pytest.mark.parametrize("heating", [True, False])
+@pytest.mark.parametrize("flow", [0.1, 0.3])
+def test_rac_minute_startup(coil_workdir, heating, flow):
+    """At low flow the outlet binds first, at high flow Q.max binds first."""
+    raw = _raw_coil_case(0.005)
+    raw["simulation"]["index"].update(timestep=60, length=6, end="2000-01-01T00:05:00")
+    raw["nodes"][0]["t"] = 5.0 if heating else 35.0
+    initial, target = (15.0, 20.0) if heating else (32.0, 27.0)
+    raw["nodes"][1].update(t=initial, thermal_mass=811377.0)
+    raw["thermal_branches"][0]["conductance"] = 40.0
+    raw["aircon"][0].update(
+        model="RAC", mode="HEATING" if heating else "COOLING", vol=flow, pre_temp=target,
+        ac_spec={
+            "Q": {"cooling": {"rtd": 4.0, "max": 5.4}, "heating": {"rtd": 5.0, "max": 11.6}},
+            "P": {"cooling": {"rtd": 0.86}, "heating": {"rtd": 0.98}},
+            "dualcompressor": False,
+        },
+    )
+    out, art = run_from_raw(raw_config=raw, run_id="rac-minute", tmp_base_dir=coil_workdir,
+                            add_surface=False, add_aircon=True, add_capacity=True,
+                            add_moisture_capacity=False)
+    room = read_series(art, out, "thermal_temperature", "room")
+    supply = read_series(art, out, "thermal_temperature", "AC")
+    assert len(room) == len(supply) == 6
+    assert all(5.0 - 1e-6 <= t <= 60.0 + 1e-6 for t in supply)
+    assert (room[0] - initial) * (target - room[0]) > 0
+    assert abs(room[-1] - target) < abs(room[0] - target)
+    if flow == 0.1:
+        assert supply[0] == pytest.approx(60.0 if heating else 5.0)
+    else:
+        assert 5.0 < supply[0] < 60.0
