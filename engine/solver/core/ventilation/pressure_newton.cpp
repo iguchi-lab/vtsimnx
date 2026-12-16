@@ -20,6 +20,9 @@ struct BlockInfo {
     int residualOffset = 0;
     const NewtonBalance* balance = nullptr;
     std::vector<int> slots;
+    // One scalar per pressure parameter. Only valid between a successful
+    // trial and its immediate acceptance in this solve.
+    std::vector<double> trialJacobian;
 };
 
 struct Layout {
@@ -60,7 +63,10 @@ Layout buildLayout(ceres::Problem& problem) {
         info.cost = problem.GetCostFunctionForResidualBlock(id);
         problem.GetParameterBlocksForResidualBlock(id, &info.parameters);
         info.balance = dynamic_cast<const NewtonBalance*>(info.cost);
-        if (info.balance) info.slots = info.balance->bindBranches(registry, info.parameters);
+        if (info.balance) {
+            info.slots = info.balance->bindBranches(registry, info.parameters);
+            info.trialJacobian.resize(info.parameters.size() * info.cost->num_residuals());
+        }
         info.columns.reserve(info.parameters.size());
         for (double* p : info.parameters) {
             const auto it = column.find(p);
@@ -78,42 +84,49 @@ Layout buildLayout(ceres::Problem& problem) {
     return layout;
 }
 
-// 残差（と必要ならヤコビアン）を評価する。失敗・非有限なら false。
-bool evaluate(Layout& layout, Eigen::VectorXd& r,
-              std::vector<Eigen::Triplet<double>>* triplets) {
+enum class Pass { Initial, Trial, Accepted };
+using Entries = std::vector<Eigen::Triplet<double>>;
+
+// On Trial, only the residual decides Armijo acceptance. Defer all checks of
+// the saved derivatives until a further Newton step actually needs them.
+bool evaluate(Layout& layout, Eigen::VectorXd& r, Pass pass, Entries& triplets) {
     r.resize(layout.numResiduals);
     std::vector<double> local;
     std::vector<double*> jac;
-    std::vector<double> jacStorage;  // [パラメータ][残差]
-    for (const auto& block : layout.blocks) {
+    std::vector<double> scratch;
+    for (auto& block : layout.blocks) {
         const int m = block.cost->num_residuals();
-        local.assign(static_cast<size_t>(m), 0.0);
-        jac.assign(block.parameters.size(), nullptr);
-        if (triplets != nullptr) {
-            jacStorage.assign(block.parameters.size() * static_cast<size_t>(m), 0.0);
-            for (size_t j = 0; j < block.parameters.size(); ++j) {
-                if (block.columns[j] >= 0) jac[j] = jacStorage.data() + j * static_cast<size_t>(m);
+        auto& jacStorage = block.balance ? block.trialJacobian : scratch;
+        if (pass != Pass::Accepted || !block.balance) {
+            const bool needJac = block.balance || pass != Pass::Trial;
+            local.assign(static_cast<size_t>(m), 0.0);
+            if (needJac) {
+                jac.assign(block.parameters.size(), nullptr);
+                jacStorage.assign(block.parameters.size() * static_cast<size_t>(m), 0.0);
+                for (size_t j = 0; j < block.parameters.size(); ++j) {
+                    if (block.columns[j] >= 0) jac[j] = jacStorage.data() + j * static_cast<size_t>(m);
+                }
+            }
+            // A retry overwrites every balance row, including both endpoints
+            // of each shared branch. Generic Ceres costs keep the original path.
+            auto** derivatives = needJac ? jac.data() : nullptr;
+            const bool ok = block.balance
+                ? block.balance->evaluateNewton(block.parameters.data(), local.data(), derivatives,
+                                                 block.slots.data(), layout.branchValues.data())
+                : block.cost->Evaluate(block.parameters.data(), local.data(), derivatives);
+            if (!ok) return false;
+            for (int i = 0; i < m; ++i) {
+                if (!std::isfinite(local[static_cast<size_t>(i)])) return false;
+                r[block.residualOffset + i] = local[static_cast<size_t>(i)];
             }
         }
-        // Always traverse from the first block. Each evaluation overwrites
-        // a branch before its second endpoint can read it, even after failure.
-        auto** derivatives = triplets ? jac.data() : nullptr;
-        const bool ok = block.balance
-            ? block.balance->evaluateNewton(block.parameters.data(), local.data(), derivatives,
-                                             block.slots.data(), layout.branchValues.data())
-            : block.cost->Evaluate(block.parameters.data(), local.data(), derivatives);
-        if (!ok) return false;
-        for (int i = 0; i < m; ++i) {
-            if (!std::isfinite(local[static_cast<size_t>(i)])) return false;
-            r[block.residualOffset + i] = local[static_cast<size_t>(i)];
-        }
-        if (triplets != nullptr) {
+        if (pass != Pass::Trial) {
             for (size_t j = 0; j < block.parameters.size(); ++j) {
                 if (block.columns[j] < 0) continue;
                 for (int i = 0; i < m; ++i) {
                     const double v = jacStorage[j * static_cast<size_t>(m) + static_cast<size_t>(i)];
                     if (!std::isfinite(v)) return false;
-                    if (v != 0.0) triplets->emplace_back(block.residualOffset + i, block.columns[j], v);
+                    if (v != 0.0) triplets.emplace_back(block.residualOffset + i, block.columns[j], v);
                 }
             }
         }
@@ -168,7 +181,7 @@ PressureNewtonResult PressureNewtonCache::solve(const PressureNewtonOptions& opt
 
     Eigen::VectorXd r;
     std::vector<Eigen::Triplet<double>> triplets;
-    if (!evaluate(layout, r, &triplets)) {
+    if (!evaluate(layout, r, Pass::Initial, triplets)) {
         result.reason = "evaluation failed";
         restore();
         return result;
@@ -218,7 +231,7 @@ PressureNewtonResult PressureNewtonCache::solve(const PressureNewtonOptions& opt
             for (int j = 0; j < n; ++j) {
                 *layout.unknowns[static_cast<size_t>(j)] = xBase[static_cast<size_t>(j)] + alpha * dx[j];
             }
-            if (evaluate(layout, trial, nullptr)) {
+            if (evaluate(layout, trial, Pass::Trial, triplets)) {
                 const double trialCost = 0.5 * trial.squaredNorm();
                 if (trialCost <= cost + 1e-4 * alpha * slope) {
                     accepted = true;
@@ -240,8 +253,10 @@ PressureNewtonResult PressureNewtonCache::solve(const PressureNewtonOptions& opt
             result.finished = true;
             break;
         }
+        // No pressure, temperature or control update intervenes here.
+        r.swap(trial);
         triplets.clear();
-        if (!evaluate(layout, r, &triplets)) {
+        if (!evaluate(layout, r, Pass::Accepted, triplets)) {
             result.reason = "evaluation failed";
             break;
         }

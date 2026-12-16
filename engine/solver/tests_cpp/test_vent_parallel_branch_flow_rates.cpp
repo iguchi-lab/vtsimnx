@@ -1,5 +1,7 @@
 #include "core/ventilation/flow_aggregation.h"
 #include "core/ventilation/pressure_newton.h"
+#include "core/ventilation/newton_branches.h"
+#include <limits>
 #include <cmath>
 #include <iostream>
 #include <sstream>
@@ -194,6 +196,62 @@ struct SwitchLaw final : ceres::SizedCostFunction<2, 1, 1> {
     }
 };
 
+class TrialBalance final : public ventilation::NewtonBalance {
+public:
+    TrialBalance() {
+        set_num_residuals(1);
+        mutable_parameter_block_sizes()->push_back(1);
+    }
+    double target = 1.0;
+    mutable std::vector<double> points;
+    bool badDerivative = false;
+
+    std::vector<int> bindBranches(ventilation::BranchRegistry&,
+                                  const std::vector<double*>&) const override { return {}; }
+    bool Evaluate(double const* const* p, double* r, double** j) const override {
+        const double x = p[0][0];
+        r[0] = x * x - target;
+        if (j && j[0]) j[0][0] = badDerivative && x == 1.25
+            ? std::numeric_limits<double>::quiet_NaN() : 2.0 * x;
+        return true;
+    }
+    bool evaluateNewton(double const* const* p, double* r, double** j,
+                        const int*, ventilation::BranchValue*) const override {
+        points.push_back(p[0][0]);
+        return Evaluate(p, r, j);
+    }
+};
+
+void testAcceptedTrial() {
+    double x = 0.1;
+    ceres::Problem problem;
+    auto* law = new TrialBalance;
+    problem.AddResidualBlock(law, nullptr, &x);
+    ventilation::PressureNewtonCache cache(problem);
+    ventilation::PressureNewtonOptions opt;
+    opt.residualTol = 1e-12;
+    const auto first = cache.solve(opt);
+    expectTrue(first.finished && std::abs(x - 1.0) < 1e-11, "backtracked solve");
+    expectTrue(law->points.size() > static_cast<size_t>(first.iterations + 1), "backtracking exercised");
+    for (size_t i = 1; i < law->points.size(); ++i)
+        expectTrue(law->points[i] != law->points[i-1], "accepted point evaluated just once");
+    law->target = 4;
+    expectTrue(cache.solve(opt).finished && std::abs(x - 2.0) < 1e-11, "new solve refreshes trial data");
+
+    // x = 2 gives an exact first trial at 1.25. An unused derivative
+    // must not change acceptance, but a required invalid one must fail.
+    law->badDerivative = true;
+    law->target = 1;
+    x = 2;
+    opt.residualTol = 0.6;
+    expectTrue(cache.solve(opt).finished && x == 1.25, "terminal residual alone determines convergence");
+    x = 2;
+    opt.residualTol = 1e-12;
+    expectTrue(!cache.solve(opt).finished && x == 2, "invalid required derivative restores input");
+    law->badDerivative = false;
+    expectTrue(cache.solve(opt).finished, "retry after invalid derivative");
+}
+
 void testNewtonCache() {
     double x = 0, y = 0;
     ceres::Problem problem;
@@ -259,6 +317,7 @@ void testArrayAggregationOrderAndReset() {
 } // namespace
 
 int main() {
+    testAcceptedTrial();
     testNewtonCache();
     testArrayAggregationOrderAndReset();
     testAcceptedBranchesReachHeatAndHumidity();
