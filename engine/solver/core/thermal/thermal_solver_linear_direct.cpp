@@ -510,12 +510,26 @@ std::optional<double> racNeutralTemperature(ThermalNetwork& network, const std::
     if (room == std::numeric_limits<Vertex>::max()) return {};
     const int i = topo.vertexToParameterIndex[room], j = topo.vertexToParameterIndex[ac];
     if (i < 0 || j < 0 || i == j || topo.fixedRowAirconVertex[i] != ac) return {};
-    // HVAC Newton commits its own matrix. The cached sequential matrix may
-    // still belong to an earlier fan state, so use the scalar bracket instead.
-    if (network.getLastThermalMethod()=="HVAC-Newton") return {};
-    // Replace the setpoint by T_supply = T_room. The zero-load endpoint
-    // prevents a short timestep's large C/dt from reversing the trial load.
-    auto trial = ctx.system;
+    // Rebuild a private system at the current flows after HVAC Newton.
+    // Never reuse a previous sequential matrix or change its factorization.
+    detail::LinearSystem trial;
+    if (network.getLastThermalMethod() == "HVAC-Newton") {
+        const auto& graph = network.getGraph();
+        const auto signature = detail::computeCoeffSignatureBreakdown(graph, topo);
+        trial.initWithPattern(topo.rowColsPattern);
+        detail::buildLinearSystemAbsoluteFast(graph, topo, signature.enableSig, trial);
+        for (size_t row = 0; row < trial.unconstrainedRows.size(); ++row) {
+            if (!trial.unconstrainedRows[row]) continue;
+            if (std::abs(trial.b[row]) > 1e-12) return {};
+            const auto v = topo.parameterIndexToVertex[row];
+            trial.b[row] = ctx.temperatureReferenceGraph == &graph &&
+                v < ctx.unconstrainedTemperatureReference.size()
+                ? ctx.unconstrainedTemperatureReference[v] : graph[v].current_t;
+        }
+    } else {
+        trial = ctx.system;
+    }
+    // Solve T_supply = T_room to bracket the zero-load endpoint.
     trial.colIndices[i] = {std::min(i,j), std::max(i,j)};
     trial.A[i] = {1., -1.};
     trial.b[i] = 0.;

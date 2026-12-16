@@ -277,6 +277,14 @@ void hvac(SimulationConstants c) {
           "ventilation received updated HRV temperature");
     const double load = ac.required_heat_w;
     const double balance = thermal.getLastThermalMaxBalance();
+    // No sequential solve has run. The neutral endpoint must use the
+    // accepted flows, with the HRV supply fixed at its current boundary.
+    const double outlet = ac.current_t, roomBefore = thermal.getNode("R").current_t;
+    const auto neutral = ThermalSolverLinearDirect::racNeutralTemperature(thermal, "AC", c, logs);
+    check(neutral && *neutral > 10. && *neutral < 16., "Newton zero-load endpoint");
+    check(ac.current_t == outlet && thermal.getNode("R").current_t == roomBefore &&
+          ac.required_heat_w == load && thermal.getLastThermalMaxBalance() == balance,
+          "neutral trial preserves the accepted Newton state");
     check(ThermalSolverLinearDirect::validateCurrentState(thermal,c,1e-6,logs) &&
           ac.required_heat_w == load && thermal.getLastThermalMaxBalance() == balance,
           "Newton handoff agrees with independent thermal postprocessing");
