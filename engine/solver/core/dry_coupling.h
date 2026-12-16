@@ -5,7 +5,7 @@
 
 namespace beta_coupling {
 
-enum class Method { Picard, Anderson, Newton };
+enum class Method { Picard, Anderson, Newton, DirectNewton };
 
 struct Flow {
     double volume; // m3/s
@@ -35,7 +35,8 @@ struct Result {
 // Fixed temperature boundaries and the thermal time history remain untouched.
 Result predict(VentilationNetwork& vent, ThermalNetwork& thermal,
                const SimulationConstants& constants, Method method);
-void tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
+// Returns true only for a complete direct solution. Other methods just seed the solver.
+bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
                    const SimulationConstants& constants, std::ostream& logs);
 
 } // namespace beta_coupling
