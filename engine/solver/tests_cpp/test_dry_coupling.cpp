@@ -3,6 +3,7 @@
 #include "core/ventilation/pressure_solver.h"
 #include "core/thermal/thermal_solver_linear_direct.h"
 #include <array>
+#include <cstdlib>
 #include <cmath>
 #include <iostream>
 #include <sstream>
@@ -177,6 +178,63 @@ std::array<double,4> mixed(SimulationConstants c, Method method, bool condense) 
     }
     return {start, changed, finalT, vent.getNode("P").current_p};
 }
+
+void hvac(SimulationConstants c) {
+    std::vector<VertexProperties> nodes;
+    for (std::string key : {"OA","R","AC","SA","EA"}) {
+        VertexProperties v{};
+        v.key = key;
+        v.type = key=="SA" ? "hrv" : key=="AC" ? "aircon" : "normal";
+        v.current_t = key=="OA" ? 10 : 19;
+        v.current_x = key=="OA" ? .002 : .008;
+        v.calc_t = key=="R" || key=="AC";
+        v.calc_p = key=="R";
+        v.current_p = 0;
+        if (key=="SA" || key=="AC") {
+            v.outside_node="OA";
+            v.in_node=v.set_node="R";
+        }
+        if (key=="SA")
+            v.ac_spec={{"eta_t",.6},{"eta_x",.5},{"recovery","total"},{"exhaust_node","EA"}};
+        if (key=="AC") {
+            v.on=true;
+            v.current_pre_temp=20.;
+        }
+        nodes.push_back(v);
+    }
+    std::vector<EdgeProperties> flows;
+    for (auto pair : {"OA-SA","SA-R","R-EA","EA-OA","R-AC","AC-R"}) {
+        std::string key(pair);
+        auto e=edge("fixed_flow",key.substr(0,key.find('-')),key.substr(key.find('-')+1),0);
+        e.current_vol = key.find("AC")==std::string::npos ? .02 : .2;
+        e.has_prescribed_vol=true;
+        flows.push_back(e);
+    }
+    flows.push_back(edge("gap","R","OA",0));
+    auto wall=edge("conductance","R","OA",0);
+    wall.conductance=100;
+    VentilationNetwork vent;
+    ThermalNetwork thermal;
+    std::ostringstream logs;
+    vent.buildFromData(nodes,flows,c,logs);
+    thermal.buildFromData(nodes,{wall},flows,c,logs);
+    auto& ac=thermal.getNode("AC");
+    ac.on=true;
+    ac.current_pre_temp=20.;
+    c.humidityCalc=true;
+    setenv("VTSIMNX_BETA_COUPLING","newton_hvac",1);
+    bool ok=tryPrediction(vent,thermal,c,logs);
+    unsetenv("VTSIMNX_BETA_COUPLING");
+    check(ok && std::abs(thermal.getNode("R").current_t-20)<1e-7 &&
+          ac.current_t>20 && ac.required_heat_w>1000,"controlled room load");
+    check(std::abs(thermal.getNode("SA").current_t-16)<1e-7 &&
+          std::abs(thermal.getNode("EA").current_t-20)<1e-7 &&
+          std::abs(thermal.getNode("SA").current_x-.005)<1e-10,"recovery boundaries");
+    const double prev = ac.current_t;
+    ac.current_pre_temp=59.;
+    check(!predict(vent,thermal,c,Method::HvacNewton).accepted &&
+          ac.current_t==prev,"outlet limit must fall back");
+}
 } // namespace
 
 int main() {
@@ -192,6 +250,7 @@ int main() {
         c.logVerbosity = 0;
         ventilation::flow_curve::applySimulationTuning(c);
         derivatives();
+        hvac(c);
         const auto reference = mixed(c,Method::Picard,false);
         for (auto m : {Method::Picard,Method::Anderson,Method::Newton,Method::DirectNewton}) {
             const auto reduced = mixed(c,m,true);
