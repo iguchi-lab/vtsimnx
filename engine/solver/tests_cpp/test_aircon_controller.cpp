@@ -59,10 +59,46 @@ void testAirconTimestepSearchInventory() {
                "attempt restore puts humidity airflow warm ratios back");
 }
 
-} // namespace
+void testSupplyHumidityStep() {
+    // コイルの応答 g(x) = 0.002 + 0.75 x（解 0.008）。残差は毎回 0.75 倍にしか縮まない。
+    auto settle = [](bool direct) {
+        aircon::SupplyHumidityStep step;
+        double x = 0.016;
+        for (int n = 0; n < 60; ++n) {
+            const double residual = 0.002 + 0.75 * x - x;
+            if (std::abs(residual) <= 1e-9) {
+                expectTrue(std::abs(x - 0.008) < 1e-7, "supply humidity reaches the same fixed point");
+                return n;
+            }
+            x += step.relaxation(x, residual, 26.0, 0.1, "wet", direct) * residual;
+        }
+        return 60;
+    };
+    expectTrue(settle(true) <= 3, "humidity priority accelerates a slow geometric boundary");
+    expectTrue(settle(false) <= 3, "simultaneous control accelerates a slow geometric boundary");
+
+    const auto near = [](double a, double b) { return std::abs(a - b) < 1e-9; };
+    aircon::SupplyHumidityStep step;
+    expectTrue(near(step.relaxation(0.016, -0.002, 26.0, 0.1, "wet", false), 0.5), "first step is damped");
+    // 傾き 0.75 → 残差の 4 倍まで進む
+    expectTrue(near(step.relaxation(0.015, -0.00175, 26.0, 0.1, "wet", false), 4.0), "secant may exceed the residual");
+    // 進めた直後に処理領域が変わった。同じ領域へ戻っても、以後は残差の幅まで。
+    expectTrue(near(step.relaxation(0.008, 0.001, 26.0, 0.1, "dry", false), 0.5), "regime change restarts");
+    step.relaxation(0.016, -0.002, 26.0, 0.1, "wet", false);
+    expectTrue(near(step.relaxation(0.015, -0.00175, 26.0, 0.1, "wet", false), 1.0),
+               "over-relaxation stays off after it crossed a regime boundary");
+
+    aircon::SupplyHumidityStep other;
+    other.relaxation(0.016, -0.002, 26.0, 0.1, "wet", true);
+    expectTrue(near(other.relaxation(0.015, -0.00175, 25.0, 0.1, "wet", true), 1.0),
+               "a new setpoint candidate does not reuse the slope");
+}
+
+}  // namespace
 
 int main() {
     testAirconTimestepSearchInventory();
+    testSupplyHumidityStep();
     TwoAirconFixture fixture;
     auto& thermal = fixture.thermal;
     auto& controller = fixture.controller;

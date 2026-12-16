@@ -220,6 +220,7 @@
     - 同じ `set_node` を複数機器が制御する入力は `initializeModels` で拒否
     - ON/OFF の `min_process` ホールドも 1.2 倍で入り、一度入ったらその時間ステップの終わりまで維持する
     - 時間段階の探索状態: ノード reset は `aircon_step = {}` で ON/mode を残し、copy は `aircon_step` 代入と運転状態 6 項。湿度風量候補の trial 復元は humidityAirflowSearch を残す。clearTimestep は構造体の既定値に戻す
+    - 吹出湿度の歩幅（`SupplyHumidityStep`）: 残差が毎回 0.75 倍にしか縮まない境界でも 3 回以内で同じ解に着くこと。処理領域の境を越えたら、その時間段階では残差の幅までに抑えること。設定候補が変われば傾きを使わないこと
     - `set_node` が存在しなければ例外。`applyPreset` はモード継続時に前ステップの ON/OFF を維持
     - 熱ソルバが `required_heat_w` を符号付き処理熱量として書く
   - 合格基準: ON/OFF 判定・状態遷移が期待どおり

@@ -4,6 +4,7 @@
 #include "aircon/aircon_onoff.h"
 #include "aircon/aircon_operating_point.h"
 #include "aircon/fan_speed_fixed_point.h"
+#include "aircon/supply_humidity_step.h"
 #include "simulation_runtime_state.h"
 #include "types/aircon_mode_enums.h"
 
@@ -28,14 +29,7 @@ struct AirconTimestepSearches {
     std::unordered_set<std::string> humidityFloorBlocked;
     std::unordered_set<std::string> humidityFanTrialDone;
     std::unordered_set<std::string> humiditySearchRebase;
-    struct BoundaryIteration {
-        double x = 0.0;
-        double residual = 0.0;
-        double setpoint = std::numeric_limits<double>::quiet_NaN();
-        double flow = 0.0;
-        std::string regime;
-    };
-    std::unordered_map<std::string, BoundaryIteration> boundaryIterations;
+    std::unordered_map<std::string, SupplyHumidityStep> boundaryIterations;
     std::unordered_map<std::string, operating_point::AirflowSearch> humidityAirflowSearch;
     std::unordered_map<std::string, airflow::FanSpeedFixedPoint> fanSpeedFixedPoint;
     bool disableHumidityWarmStart = false;
