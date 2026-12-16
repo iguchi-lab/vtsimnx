@@ -23,6 +23,7 @@ void captureConstantRows(const Graph& graph, const TopologyCache& topo, std::uin
     const size_t n = topo.parameterIndexToVertex.size();
     auto& plan = system.constantRows;
     plan.isConstant.assign(n, 0);
+    plan.diagonal.assign(n, 0.0);
     plan.termBegin.assign(n + 1, 0);
     plan.rhsTerms.clear();
     for (size_t i = 0; i < n; ++i) {
@@ -37,6 +38,7 @@ void captureConstantRows(const Graph& graph, const TopologyCache& topo, std::uin
                 thermal_edge_physics::assembleTemperatureCoeffsAtNode(
                     graph, edge, v, 1.0,
                     [&](Vertex col, double coeff) {
+                        if (col == v) plan.diagonal[i] += coeff;
                         if (topo.vertexToParameterIndex[static_cast<size_t>(col)] < 0)
                             plan.rhsTerms.push_back({RhsTerm::Kind::KnownTemperature, coeff, col, edge});
                     },

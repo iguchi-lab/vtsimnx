@@ -1,6 +1,8 @@
 #include "include/archenv.h"
 #include <cmath>
 #include <algorithm>
+#include <cstdint>
+#include <cstring>
 #include <sstream>
 
 // バージョン情報マクロ定義
@@ -66,7 +68,8 @@ namespace internal {
     }
 }
 
-double saturation_vapor_pressure(double temp_c) {
+namespace {
+double compute_saturation_vapor_pressure(double temp_c) {
     // Same saturation formula and reference vapor pressure as Python archenv.
     // T > 0 C: Goff–Gratch over liquid water (100 C / 1013.246 hPa reference).
     // T <= 0 C: Goff–Gratch over ice (triple point 273.16 K / 6.1071 hPa).
@@ -87,6 +90,20 @@ double saturation_vapor_pressure(double temp_c) {
         8.1328e-3 * (std::pow(10, -3.4919 * (t_dash - 1)) - 1) +
         std::log10(1013.246);
     return std::pow(10, log_ps) * 100; // hPa → Pa
+}
+} // namespace
+
+double saturation_vapor_pressure(double temp_c) {
+    // 空調の反復では同じ温度を何度も評価する。直前までの値を温度のビット列で引き、
+    // 完全に同じ温度のときだけ控えを返す（補間や丸めはしない）。
+    struct Entry { std::uint64_t key; double value; bool used; };
+    constexpr unsigned kIndexBits = 8;
+    static thread_local Entry cache[1u << kIndexBits] = {};
+    std::uint64_t key = 0;
+    std::memcpy(&key, &temp_c, sizeof key);
+    Entry& entry = cache[(key * 0x9E3779B97F4A7C15ull) >> (64 - kIndexBits)];
+    if (!entry.used || entry.key != key) entry = {key, compute_saturation_vapor_pressure(temp_c), true};
+    return entry.value;
 }
 
 double vapor_pressure(double temp_c, double humidity) {

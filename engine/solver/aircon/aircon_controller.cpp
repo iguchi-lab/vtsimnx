@@ -295,13 +295,14 @@ void AirconController::syncHumidityBoundariesBeforeSolve(ThermalNetwork& thermal
 
 void AirconController::prepareAirflowForSolve(ThermalNetwork& thermalNetwork,
                                               VentilationNetwork& ventNetwork) const {
-    const auto flows = ventNetwork.collectFlowRateMap();
+    std::optional<FlowRateMap> flows;  // DUCT_CENTRAL があるときだけ、風量を変える前の値を 1 回集める
     for (const auto& key : getAirconKeys()) {
         auto& node = thermalNetwork.getNode(key);
         if (!aircon::airflow::isDuctCentralModel(node)) continue;
+        if (!flows) flows = ventNetwork.collectFlowRateMap();
         const bool humidistat = aircon::humidity_control::enabled(node);
         if (!humidistat) warm_.humidityAirflowWarmRatio.erase(key);
-        const double current = aircon::network_utils::getAirconProcessFlowRate(flows, node.in_node, key);
+        const double current = aircon::network_utils::getAirconProcessFlowRate(*flows, node.in_node, key);
         if (humidistat && node.on && !timestep_.disableHumidityWarmStart &&
             warm_.humidityAirflowWarmRatio.count(key)) {
             auto& search = timestep_.humidityAirflowSearch[key];

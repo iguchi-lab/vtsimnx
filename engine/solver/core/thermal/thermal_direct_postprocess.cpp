@@ -174,7 +174,7 @@ void postprocessAndReport(ThermalNetwork& network,
 
     if (acceptance) {
         // 採用状態: 熱収支を対角係数で割った温度欠損 [K] を連成の温度許容で判定する。
-        acceptance->defectK = maxNormalizedTemperatureDefectK(graph, topo, heatBalance);
+        acceptance->defectK = maxNormalizedTemperatureDefectK(graph, topo, heatBalance, acceptance->constantRows);
         const bool ok = std::isfinite(maxB) && std::isfinite(acceptance->defectK) &&
             acceptance->defectK <= acceptance->toleranceK;
         std::ostringstream oss;
@@ -234,7 +234,8 @@ void postprocessAndReport(ThermalNetwork& network,
 
 double maxNormalizedTemperatureDefectK(const Graph& graph,
                                        const TopologyCache& topo,
-                                       const std::vector<double>& balance) {
+                                       const std::vector<double>& balance,
+                                       const ConstantRowPlan* constantRows) {
     // 熱収支の行の対角（その節点温度の係数の絶対値 [W/K]）。組立と同じ係数を使う。
     auto diagonalAt = [&](Vertex balanceV) {
         double diag = 0.0;
@@ -248,7 +249,8 @@ double maxNormalizedTemperatureDefectK(const Graph& graph,
         return std::abs(diag);
     };
     double maxDefect = 0.0;
-    for (auto v : topo.parameterIndexToVertex) {
+    for (size_t row = 0; row < topo.parameterIndexToVertex.size(); ++row) {
+        const Vertex v = topo.parameterIndexToVertex[row];
         const size_t i = static_cast<size_t>(v);
         if (i >= balance.size()) continue;
         // 運転中の空調の行は設定室の熱収支（postprocessAndReport が移した値）
@@ -257,7 +259,10 @@ double maxNormalizedTemperatureDefectK(const Graph& graph,
             const Vertex setV = topo.airconSetVertex[i];
             if (setV != std::numeric_limits<Vertex>::max()) balanceV = setV;
         }
-        const double defect = std::abs(balance[i]) / std::max(diagonalAt(balanceV), 1e-30);
+        // 係数が一定の行（空調の行は含まれない）は、組立時に控えた対角を使う。
+        const double diagonal = constantRows && constantRows->isConstant[row]
+            ? std::abs(constantRows->diagonal[row]) : diagonalAt(balanceV);
+        const double defect = std::abs(balance[i]) / std::max(diagonal, 1e-30);
         if (!std::isfinite(defect)) return std::numeric_limits<double>::infinity();
         maxDefect = std::max(maxDefect, defect);
     }

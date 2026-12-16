@@ -76,15 +76,15 @@ bool evaluate(const Layout& layout, Eigen::VectorXd& r,
     r.resize(layout.numResiduals);
     std::vector<double> local;
     std::vector<double*> jac;
-    std::vector<std::vector<double>> jacStorage;
+    std::vector<double> jacStorage;  // [パラメータ][残差]
     for (const auto& block : layout.blocks) {
         const int m = block.cost->num_residuals();
         local.assign(static_cast<size_t>(m), 0.0);
         jac.assign(block.parameters.size(), nullptr);
         if (triplets != nullptr) {
-            jacStorage.assign(block.parameters.size(), std::vector<double>(static_cast<size_t>(m), 0.0));
+            jacStorage.assign(block.parameters.size() * static_cast<size_t>(m), 0.0);
             for (size_t j = 0; j < block.parameters.size(); ++j) {
-                if (block.columns[j] >= 0) jac[j] = jacStorage[j].data();
+                if (block.columns[j] >= 0) jac[j] = jacStorage.data() + j * static_cast<size_t>(m);
             }
         }
         if (!block.cost->Evaluate(block.parameters.data(), local.data(),
@@ -99,7 +99,7 @@ bool evaluate(const Layout& layout, Eigen::VectorXd& r,
             for (size_t j = 0; j < block.parameters.size(); ++j) {
                 if (block.columns[j] < 0) continue;
                 for (int i = 0; i < m; ++i) {
-                    const double v = jacStorage[j][static_cast<size_t>(i)];
+                    const double v = jacStorage[j * static_cast<size_t>(m) + static_cast<size_t>(i)];
                     if (!std::isfinite(v)) return false;
                     if (v != 0.0) triplets->emplace_back(block.residualOffset + i, block.columns[j], v);
                 }
@@ -181,6 +181,13 @@ PressureNewtonResult solvePressureNewton(ceres::Problem& problem, const Pressure
             break;
         }
         ++result.iterations;
+        if (trial.cwiseAbs().maxCoeff() <= options.residualTol) {
+            // 収束した点ではヤコビアンを使わない。残差は歩幅の判定で求めた値と同じ。
+            r = trial;
+            result.finalCost = 0.5 * r.squaredNorm();
+            result.finished = true;
+            break;
+        }
         triplets.clear();
         if (!evaluate(layout, r, &triplets)) {
             result.reason = "evaluation failed";

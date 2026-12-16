@@ -57,9 +57,11 @@ std::vector<PassiveSupplyOutletConstraint> passiveSupplyOutletConstraints(
         double inflow = 0.0, outflow = 0.0;
         bool passive = true;
         for (auto e : boost::make_iterator_range(boost::edges(graph))) {
-            const auto& edge = graph[e];
+            // 大半の枝は無関係なので、枝の属性を読む前に両端だけで除く。
             Vertex source = boost::source(e, graph), target = boost::target(e, graph);
-            if (!edge.current_enabled || (source != outlet && target != outlet)) continue;
+            if (source != outlet && target != outlet) continue;
+            const auto& edge = graph[e];
+            if (!edge.current_enabled) continue;
             if (edge.getTypeCode() != EdgeProperties::TypeCode::Advection ||
                 edge.moisture_conductance > 0.0 ||
                 (target == outlet && edge.current_humidity_generation != 0.0)) {

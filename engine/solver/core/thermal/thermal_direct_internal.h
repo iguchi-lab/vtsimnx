@@ -106,6 +106,7 @@ struct ConstantRowPlan {
     std::uint64_t enableSig = 0;
     bool moistEnabled = false;
     std::vector<std::uint8_t> isConstant;  // [row]
+    std::vector<double> diagonal;          // [row] 一定の行の、その節点自身の温度の係数
     std::vector<std::size_t> termBegin;    // [row] -> rhsTerms の開始位置（長さ n+1）
     std::vector<RhsTerm> rhsTerms;
 
@@ -370,6 +371,7 @@ void resetOptionalDirectSolverCaches(DirectTSolverContext& ctx);
 struct AcceptanceDefect {
     double toleranceK = 0.0; // 入力: 連成の温度許容 [K]
     double defectK = 0.0;    // 出力: 最大の温度欠損 [K]
+    const ConstantRowPlan* constantRows = nullptr; // 現在の枝の有効・無効に合う控え（あれば）
 };
 
 // storeBreakdown=false: 熱収支（rmse/max）と required_heat_w だけを求め、edge の出力用内訳
@@ -394,7 +396,8 @@ void postprocessAndReport(ThermalNetwork& network,
 // balance は固定温度行の残差を空調側へ移した後の熱収支ベクトル。
 double maxNormalizedTemperatureDefectK(const Graph& graph,
                                        const TopologyCache& topo,
-                                       const std::vector<double>& balance);
+                                       const std::vector<double>& balance,
+                                       const ConstantRowPlan* constantRows = nullptr);
 
 } // namespace ThermalSolverLinearDirect::detail
 
