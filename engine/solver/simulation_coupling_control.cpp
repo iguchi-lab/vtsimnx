@@ -59,6 +59,7 @@ InnerCouplingEval evaluateInnerCoupling(const SimulationConstants& constants,
         const bool tOk = !constants.temperatureCalc || within(delta.temperatureChange, delta.nextTemperatureChange, eval.temperatureTol);
         const bool xOk = !humidityActive || within(delta.humidityChange, delta.nextHumidityChange, eval.humidityTol);
         const bool qOk = latentOk();
+        eval.blockers = (pOk ? 0u : 1u) | (tOk ? 0u : 2u) | (xOk ? 0u : 4u) | (qOk ? 0u : 8u);
         if (pOk && tOk && xOk && qOk) {
             eval.action = InnerCouplingAction::BreakConverged;
             return eval;

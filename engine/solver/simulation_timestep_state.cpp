@@ -22,6 +22,10 @@ void appendTimestepDiagnostics(TimestepSolveMetrics& runMetrics,
 }
 
 void accumulateTimestepMetrics(TimestepSolveMetrics& runMetrics, const TimestepSolveMetrics& stepMetrics) {
+    if (stepMetrics.couplingProfile) {
+        if (!runMetrics.couplingProfile) runMetrics.couplingProfile.emplace();
+        runMetrics.couplingProfile->merge(*stepMetrics.couplingProfile);
+    }
     runMetrics.outerIterations += stepMetrics.outerIterations;
     if (stepMetrics.outerIterationsMax > runMetrics.outerIterationsMax) {
         runMetrics.outerIterationsMax = stepMetrics.outerIterationsMax;
