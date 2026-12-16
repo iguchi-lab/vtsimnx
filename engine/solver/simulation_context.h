@@ -43,6 +43,7 @@ struct InnerCouplingContext {
     std::string_view meta;
     TimestepSolveMetrics* metrics = nullptr;
     aircon::airflow::HeatingFanSpeedSearch* fanSearch = nullptr;
+    bool startedOff = false;
 };
 
 struct AirconIterationContext {

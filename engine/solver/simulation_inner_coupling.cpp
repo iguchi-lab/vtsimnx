@@ -322,6 +322,7 @@ void runInnerCoupling(InnerCouplingContext& ctx,
     detail::CouplingChangePredictor changePredictor;
     detail::TemperatureOscillation oscillation;
     aircon::airflow::HeatSpeedTrial heatSpeed;
+    heatSpeed.startup = ctx.startedOff && outerIteration == 1;
     const bool tryHeatSpeed = ctx.constants.pressureCalc && ctx.constants.temperatureCalc &&
         aircon::airflow::HeatSpeedTrial::enabled();
     bool refinePressure = false;

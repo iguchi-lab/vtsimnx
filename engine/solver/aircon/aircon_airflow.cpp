@@ -334,6 +334,11 @@ bool HeatSpeedTrial::enabled() {
     return on;
 }
 
+bool HeatSpeedTrial::startupEnabled() {
+    static const bool enabled = enabledFor(std::getenv("VTSIMNX_STARTUP_FLOOR"));
+    return enabled;
+}
+
 bool HeatSpeedTrial::correct(VentilationNetwork& ventilation, const Graph& thermal,
                              HeatingFanSpeedSearch* search) {
     // Eliminate pressure and temperature at the current speed, then solve
@@ -352,8 +357,13 @@ bool HeatSpeedTrial::correct(VentilationNetwork& ventilation, const Graph& therm
         unit->current_pre_temp != unit->current_requested_pre_temp ||
         !std::isfinite(unit->required_heat_w)) return false;
     const auto& n = *unit;
-    if (!((n.current_mode == AirconRequestedMode::Heating && n.required_heat_w > 0) ||
-          (n.current_mode == AirconRequestedMode::Cooling && n.required_heat_w < 0))) return false;
+    const bool aligned = (n.current_mode == AirconRequestedMode::Heating && n.required_heat_w > 0) ||
+                         (n.current_mode == AirconRequestedMode::Cooling && n.required_heat_w < 0);
+    // A remote return can reverse the initial load at full speed. Only
+    // trial a reduction if both signs give the same minimum flow target.
+    if (!aligned && (!startup || passes || n.required_heat_w == 0 ||
+        (n.current_mode != AirconRequestedMode::Heating &&
+         n.current_mode != AirconRequestedMode::Cooling))) return false;
     const auto mode = operationModeFromRequested(n.current_mode);
     const auto design = readSpecPositive(n.ac_spec, "V_inner", modeKey(mode), "dsgn");
     if (!design) return false;
@@ -376,6 +386,7 @@ bool HeatSpeedTrial::correct(VentilationNetwork& ventilation, const Graph& therm
     }
     if (!fan || !fan->fan_curve_rated || !(fan->q_max_rated > 0)) return false;
     const double speed = fan->q_max / fan->q_max_rated;
+    if (!aligned && !allowOppositeFloor(startup, passes, floor, speed)) return false;
     const double request = *target / *design;
     if (!(speed <= 1 && request > 0 && speed - request > kFanRatioTol)) return false;
     const double trial = root.next(speed, request, floor, true);

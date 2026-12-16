@@ -1,3 +1,4 @@
+#include "aircon/aircon_airflow.h"
 // 空調コントローラ: 制御キー、ON/OFF 判定、プリセット、タイムステップ状態、必要熱量
 #include "aircon_test_support.h"
 
@@ -6,6 +7,14 @@ using namespace aircon_test;
 namespace {
 
 void testAirconTimestepSearchInventory() {
+    using aircon::airflow::HeatSpeedTrial;
+    expectTrue(HeatSpeedTrial::allowOppositeFloor(true, 0, true, 1.0),
+               "startup floor trial allowed at full speed");
+    expectTrue(!HeatSpeedTrial::allowOppositeFloor(false, 0, true, 1.0) &&
+               !HeatSpeedTrial::allowOppositeFloor(true, 1, true, 1.0) &&
+               !HeatSpeedTrial::allowOppositeFloor(true, 0, false, 1.0) &&
+               !HeatSpeedTrial::allowOppositeFloor(true, 0, true, 0.7),
+               "no startup trial on steady operation, retry, variable target or partial speed");
     VertexProperties node{};
     node.aircon_step.aircon_min_process_hold = true;
     node.aircon_step.humidity_search_low = 18.0;
