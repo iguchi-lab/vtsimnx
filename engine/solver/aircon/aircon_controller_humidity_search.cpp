@@ -21,7 +21,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
-#include <string_view>
 #include <functional>
 #include <iomanip>
 #include <limits>
@@ -190,10 +189,7 @@ bool AirconController::applySupplyHumidityBoundary(ThermalNetwork& thermalNetwor
     const double residual = loads.supplyX - oldSupplyX;
     const bool humidityPriority = aircon::humidity_control::enabled(nodeProps) &&
         !aircon::humidity_control::simultaneous(nodeProps);
-    static const bool tryWetRh95 = [] {
-        const auto* value = std::getenv("VTSIMNX_RH95_FIRST");
-        return value && std::string_view(value) == "1";
-    }();
+    static const bool tryWetRh95 = aircon::wetRh95FirstEnabled(std::getenv("VTSIMNX_RH95_FIRST"));
     const bool wet = tryWetRh95 && nodeProps.control_mode == AirconControlMode::TemperaturePriority &&
         context.operationMode == OperationMode::Cooling && loads.condensationRateKgPerS > 0.0 &&
         !loads.humidityCapacityLimited && !loads.saturationLimited &&
