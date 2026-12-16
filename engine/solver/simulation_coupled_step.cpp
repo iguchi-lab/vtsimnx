@@ -11,6 +11,8 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdlib>
+#include <string_view>
 #include <memory>
 
 CoupledStepData performCoupledStepCalculation(VentilationNetwork& ventNetwork,
@@ -26,7 +28,13 @@ CoupledStepData performCoupledStepCalculation(VentilationNetwork& ventNetwork,
 
     // 圧力・熱の前に HRV 給気境界を更新（還気/外気の現在値から η で合成）
     if (constants.temperatureCalc || constants.humidityCalc) {
-        hrv::updateSupplyBoundaries(thermalNetwork, logs, constants.logVerbosity);
+        // Experimental: expose only the current HRV temperatures to the density calculation.
+        static const bool earlyHrv = [] {
+            const auto* v = std::getenv("VTSIMNX_EARLY_HRV");
+            return v && std::string_view(v) == "1";
+        }();
+        hrv::updateSupplyBoundaries(thermalNetwork, logs, constants.logVerbosity,
+                                    earlyHrv && constants.pressureCalc ? &ventNetwork : nullptr);
     }
 
     // 換気計算

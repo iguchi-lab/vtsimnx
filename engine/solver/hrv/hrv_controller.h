@@ -13,7 +13,8 @@ namespace hrv {
 // 給気ノード (type=hrv) の T/x 境界を、室外・還気と交換効率から更新する。
 void updateSupplyBoundaries(ThermalNetwork& thermalNetwork,
                             std::ostream& logs,
-                            int logVerbosity);
+                            int logVerbosity,
+                            VentilationNetwork* pressureBoundary = nullptr);
 
 // キー順（昇順）で回収顕熱 [W] を返す。潜熱は全熱のみ非ゼロ。
 const std::vector<std::string>& orderedKeys(const ThermalNetwork& thermalNetwork);

@@ -64,7 +64,14 @@ double absFlow(const FlowRateMap& flowRates, const std::string& a, const std::st
 
 void updateSupplyBoundaries(ThermalNetwork& thermalNetwork,
                             std::ostream& logs,
-                            int logVerbosity) {
+                            int logVerbosity,
+                            VentilationNetwork* pressureBoundary) {
+    auto syncTemperature = [&](const std::string& key, double t) {
+        if (!pressureBoundary) return;
+        const auto& lookup = pressureBoundary->getKeyToVertex();
+        const auto it = lookup.find(key);
+        if (it != lookup.end()) pressureBoundary->getGraph()[it->second].current_t = t;
+    };
     auto& g = thermalNetwork.getGraph();
     const auto& keyToV = thermalNetwork.getKeyToVertex();
 
@@ -83,12 +90,14 @@ void updateSupplyBoundaries(ThermalNetwork& thermalNetwork,
         const double xSa = oa.current_x + params.eta_x * (ra.current_x - oa.current_x);
 
         node.current_t = tSa;
+        syncTemperature(node.key, tSa);
         node.current_x = xSa;
         // 排気ジャンクションは室空気状態をそのまま持たせる（診断・移流上流用）
         if (!params.exhaust_node.empty()) {
             auto itEa = keyToV.find(params.exhaust_node);
             if (itEa != keyToV.end()) {
                 g[itEa->second].current_t = ra.current_t;
+                syncTemperature(params.exhaust_node, ra.current_t);
                 g[itEa->second].current_x = ra.current_x;
             }
         }
