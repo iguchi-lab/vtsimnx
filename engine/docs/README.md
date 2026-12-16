@@ -53,7 +53,7 @@
 | 文書 | 役割 |
 |---|---|
 | [`aircon_control.md`](aircon_control.md) | 空調制御の考え方・手順・`ac_spec` キー |
-| [`hvac_constraints.md`](hvac_constraints.md) | β版の空調制約と暖房能力の同時求解 |
+| [`hvac_constraints.md`](hvac_constraints.md) | β版の空調制約と暖冷房能力の同時求解 |
 | [`acmodel_overview.md`](acmodel_overview.md) | COP / 電力 |
 | [`duct_central_model_validation.md`](duct_central_model_validation.md) | DUCT_CENTRAL の検証観点 |
 | [`builder_json.md`](builder_json.md) §11.0 | `heat_recovery_vent` 入力 |

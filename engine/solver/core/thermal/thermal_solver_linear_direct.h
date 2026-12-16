@@ -15,6 +15,10 @@ namespace detail {
 struct DirectTSolverContext;
 }
 
+// Share the exact equipment and flow eligibility with the capacity controller.
+bool usesCoolingConstraint(ThermalNetwork& network, const std::string& key,
+                           const SimulationConstants& constants);
+
 // Fixed-flow room temperature with zero sensible lift at a direct RAC.
 std::optional<double> racNeutralTemperature(ThermalNetwork& network, const std::string& key,
                                             const SimulationConstants& constants, std::ostream& log);

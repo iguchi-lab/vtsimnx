@@ -150,6 +150,11 @@ AirconController::CapacityUnitOutcome AirconController::advanceCapacityLimitSear
         timestep_.capacityLimitBracket.at(airconKey).interpolate = true;
     bool unitAdjusted = false;
     if (maxHeatCapacity && aircon::capacity::capacityExceedsLimit(current, *maxHeatCapacity)) {
+        // Moisture can push a previously feasible Newton trial over capacity.
+        // Let the direct constraint solve run before changing the setpoint.
+        if (thermalNetwork.getLastThermalMethod() == "HVAC-Newton" &&
+            ThermalSolverLinearDirect::usesCoolingConstraint(thermalNetwork, airconKey, constants))
+            return CapacityUnitOutcome::Adjusted;
         if (!aircon::humidity_control::enabled(nodeProps) &&
             aircon::airflow::isDuctCentralModel(nodeProps) && equipmentMaxHeatCapacity &&
             timestep_.capacityFlowBoost.insert(airconKey).second) {
@@ -378,6 +383,8 @@ bool AirconController::checkAndAdjustCapacity(ThermalNetwork& thermalNetwork,
             nodeProps.in_node==nodeProps.set_node &&
             nodeProps.control_mode==AirconControlMode::TemperaturePriority &&
             context.airFlowRate>aircon::tol::kHasFlowM3s;
+        if (ThermalSolverLinearDirect::usesCoolingConstraint(thermalNetwork, airconKey, constants))
+            nodeProps.aircon_step.rac_enthalpy_load = true;
         auto loads = aircon::latent::estimateLatentProcess(
             context.validData, context.operationMode, context.heatCapacity, context.airFlowRate,
             nodeProps, moistEnthalpyEnabled_);

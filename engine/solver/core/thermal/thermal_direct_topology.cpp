@@ -125,8 +125,10 @@ void rebuildTopologyCache(ThermalNetwork& network,
             if (boost::source(e, graph) != static_cast<Vertex>(vi)) continue;
             const auto& ep = graph[e];
             if (thermal_edge_physics::isAirCapacityEdge(graph, e)) {
-                topo.moistCapacityAirVertices.push_back(
-                    thermal_edge_physics::airVertexOfCapacityEdge(graph, e));
+                const auto air = thermal_edge_physics::airVertexOfCapacityEdge(graph, e);
+                topo.moistCapacityAirVertices.push_back(air);
+                if (thermal_edge_physics::isDedicatedAirCapacityEdge(ep))
+                    topo.dedicatedAirEdges.emplace_back(air, e);
             }
             if (ep.getTypeCode() == EdgeProperties::TypeCode::Advection) continue;
             topo.enableSigEdges.push_back(e);

@@ -52,6 +52,7 @@ struct TopologyCache {
     std::uint64_t enableSigStatic = 0;
     // 湿りエンタルピー署名で x を読む空気節点（空気 capacity 枝の空気側、枝の順）。
     std::vector<Vertex> moistCapacityAirVertices;
+    std::vector<std::pair<Vertex, Edge>> dedicatedAirEdges;
 
     std::vector<std::string> nodeNames;
     std::vector<int> vertexToParameterIndex;

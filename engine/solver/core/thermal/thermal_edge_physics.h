@@ -67,6 +67,8 @@ inline Vertex capacityRefVertexOfEdge(const Graph& graph, Edge edge) {
 
 inline double airRhoVOverDt(const Graph& graph, Edge edge, const MoistAssembleContext& moist) {
     const Vertex airV = airVertexOfCapacityEdge(graph, edge);
+    if (!isDedicatedAirCapacityEdge(graph[edge]) && airV < moist.dedicatedStorage.size() &&
+        moist.dedicatedStorage[airV]) return 0.;
     return thermal_moist_air::rhoVOverDtFromVolume(graph[airV].v, moist.dt);
 }
 
