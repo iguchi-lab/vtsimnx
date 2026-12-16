@@ -112,6 +112,12 @@ AirconController::CapacityUnitOutcome AirconController::advanceCapacityLimitSear
         nodeProps, context.operationMode, sourceLabel);
     const auto equipmentMaxHeatCapacity = maxHeatCapacity;
     applyCoolingCoilCapacityCeiling(nodeProps, context, loads, maxHeatCapacity, sourceLabel);
+    if (nodeProps.aircon_step.rac_enthalpy_load && equipmentMaxHeatCapacity && maxHeatCapacity) {
+        // Never add the bracket tolerance on top of the equipment rating.
+        *maxHeatCapacity = std::min(*maxHeatCapacity,
+            aircon::capacity::boundedSearchTargetW(*equipmentMaxHeatCapacity));
+        sourceLabel += " (enthalpy search target)";
+    }
     const double sensibleQ = std::max(0.0, loads.sensibleHeatCapacity);
     const double latentQ = std::max(0.0, loads.latentHeatCapacity);
     double current = aircon::latent::totalHeatCapacity(loads);
