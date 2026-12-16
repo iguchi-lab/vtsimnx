@@ -367,13 +367,13 @@ bool AirconController::checkAndAdjustCapacity(ThermalNetwork& thermalNetwork,
         // Re-evaluate #291 with the settled intake humidity and flow, even
         // after an ordinary fallback or a fan correction. The existing bracket
         // re-solves the network at a relaxed setpoint instead of clipping T.
-        const bool directRac = checkEnthalpy && nodeProps.model=="RAC" &&
+        nodeProps.aircon_step.rac_enthalpy_load = checkEnthalpy && nodeProps.model=="RAC" &&
             nodeProps.in_node==nodeProps.set_node &&
             nodeProps.control_mode==AirconControlMode::TemperaturePriority &&
             context.airFlowRate>aircon::tol::kHasFlowM3s;
         auto loads = aircon::latent::estimateLatentProcess(
             context.validData, context.operationMode, context.heatCapacity, context.airFlowRate,
-            nodeProps, moistEnthalpyEnabled_ || directRac);
+            nodeProps, moistEnthalpyEnabled_);
         candidates.push_back({airconKey, context, loads});
     }
     bool boundariesChanged = false;
