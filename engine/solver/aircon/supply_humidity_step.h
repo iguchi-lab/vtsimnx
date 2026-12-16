@@ -20,6 +20,7 @@ inline bool wetRh95FirstEnabled(const char* value) {
 // その時間段階では残差の幅までに抑える（濡れと乾きの境を越える往復を断つ）。
 class SupplyHumidityStep {
 public:
+    void afterFanUpdate() { fanChanged_ = true; }
     // residual: コイル計算の吹出湿度 − x。direct: 履歴がないときに残差の幅だけ進む（湿度優先）。
     double relaxation(double x, double residual, double setpoint, double flow,
                       const std::string& regime, bool direct, bool firstWetRh95 = false) {
@@ -30,7 +31,15 @@ public:
         // At a fixed outlet temperature the wet RH95 target is independent
         // of the old supply humidity. Try it once, then resume regular steps.
         const bool first = firstWetRh95 && regime_.empty() && regime == "rh95";
-        double step = (direct || first) ? 1.0 : 0.5;
+        // At most one extra full step per timestep, between wet points
+        // at the same setpoint, with a confirmed change in actual flow.
+        const bool refresh = fanChanged_ && !refreshed_ && !capped_ && firstWetRh95 &&
+            regime_ == "rh95" && regime == "rh95" &&
+            std::abs(setpoint_ - setpoint) < tol::kHistorySetpointK &&
+            std::abs(flow_ - flow) >= tol::kHistoryFlowM3s;
+        fanChanged_ = false;
+        if (refresh) refreshed_ = true;
+        double step = (direct || first || refresh) ? 1.0 : 0.5;
         const double change = residual - residual_;
         if (sameCandidate && std::abs(change) > tol::kHumidityDf &&
             std::abs(residual) <= 1.25 * std::abs(residual_)) {
@@ -48,6 +57,8 @@ public:
     }
 
 private:
+    bool fanChanged_ = false;
+    bool refreshed_ = false;
     static constexpr double kMaxStep = 5.0;
     double x_ = 0.0;
     double residual_ = 0.0;

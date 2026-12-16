@@ -335,8 +335,7 @@ bool HeatSpeedTrial::enabled() {
 }
 
 bool HeatSpeedTrial::startupEnabled() {
-    static const char* const flag = std::getenv("VTSIMNX_STARTUP_FLOOR");
-    static const bool enabled = flag && std::string_view(flag) == "1";
+    static const bool enabled = enabledFor(std::getenv("VTSIMNX_STARTUP_FLOOR"));
     return enabled;
 }
 

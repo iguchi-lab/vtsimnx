@@ -100,6 +100,7 @@ AI への指令: [`docs/ai_authoring.md`](docs/ai_authoring.md)
 | `physics-regression` | physics marker のベースライン回帰（Python 3.11） |
 | `perf-history` | 性能ベンチ（LU/空調回数で合否、壁時計は警告, Python 3.11） |
 | `cpp-solver` | CMake ビルド + CTest |
+| `compare-results` | PR の前後のソルバで計算結果を比べ、違いを PR のコメントに出す（C++ を変えた PR だけ）。計算できなくなったものがあれば失敗。結果の違いは合否にしない |
 | `cpp-sanitizers` | メモリ異常・未定義動作の検査つき CTest。PR では C++ か CI の設定を変えたときだけ |
 | `cpp-focus-coverage` | 圧力フォールバック / 空調能力 / LU fallback の行カバレッジ計測。`main` への push 時（PR では計測の手順を変えたときだけ） |
 | `package` | wheel ビルド → クリーン環境へ install → import 確認（Python 3.11） |

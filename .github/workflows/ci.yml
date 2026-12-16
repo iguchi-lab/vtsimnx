@@ -28,6 +28,7 @@ jobs:
     outputs:
       cpp: ${{ steps.diff.outputs.cpp }}
       coverage: ${{ steps.diff.outputs.coverage }}
+      compare: ${{ steps.diff.outputs.compare }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -40,6 +41,7 @@ jobs:
           set -euo pipefail
           cpp=true
           coverage=true
+          compare=false
           if [[ "${{ github.event_name }}" == "pull_request" ]]; then
             # PR の checkout はマージコミットなので、第1親との差が PR の変更になる。
             files="$(git diff --name-only HEAD^1 HEAD)"
@@ -47,9 +49,12 @@ jobs:
             grep -qE '^(engine/(solver|acmodel|archenv)/|engine/scripts/|\.github/workflows/ci\.yml$)' <<<"$files" || cpp=false
             # 網羅計測は main で行う。PR では計測の手順そのものを変えたときだけ確かめる。
             grep -qE '^(engine/scripts/|\.github/workflows/ci\.yml$)' <<<"$files" || coverage=false
+            # 変更前後の計算結果の比較は PR だけで行う。
+            if [[ "$cpp" == true ]] || grep -qx 'engine/tools/compare_solvers.py' <<<"$files"; then compare=true; fi
           fi
           echo "cpp=$cpp" >>"$GITHUB_OUTPUT"
           echo "coverage=$coverage" >>"$GITHUB_OUTPUT"
+          echo "compare=$compare" >>"$GITHUB_OUTPUT"
 
   lint:
     name: lint / typecheck
@@ -264,6 +269,112 @@ jobs:
           name: solver-release
           path: engine/build/vtsimnx_solver
           if-no-files-found: error
+
+  # PR の前後のソルバに同じ入力を渡し、計算結果の違いを PR のコメントと実行結果の要約に出す。
+  # 計算できていたものが計算できなくなった場合だけ失敗にする。結果の違いは合否にしない。
+  compare-results:
+    needs: [changes, cpp-solver]
+    if: needs.changes.outputs.compare == 'true'
+    name: Compare results with base
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install engine Python deps
+        run: |
+          python -m pip install --upgrade pip setuptools wheel
+          python -m pip install ".[dev,engine]"
+
+      - name: Install build deps
+        run: |
+          VTSIMNX_APT_CLEAN=0 bash engine/scripts/install_solver_apt_deps.sh
+          sudo apt-get install -y --no-install-recommends ccache
+
+      - name: Restore compiler cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .ccache
+          key: ccache-release-base-${{ github.event.pull_request.base.sha }}
+          restore-keys: ccache-release-
+
+      # ccache が効くよう、cpp-solver と同じ場所・同じ設定でビルドする。
+      - name: Build base solver
+        env:
+          CMAKE_C_COMPILER_LAUNCHER: ccache
+          CMAKE_CXX_COMPILER_LAUNCHER: ccache
+        run: |
+          set -euo pipefail
+          merged="$(git rev-parse HEAD)"
+          git checkout --quiet --detach HEAD^1
+          (
+            cd engine
+            cmake -S solver -B build-solver -DCMAKE_BUILD_TYPE=Release -DVTSIMNX_BUILD_CPP_TESTS=ON
+            cmake --build build-solver -j"$(nproc)" --target vtsimnx_solver
+          )
+          mv engine/build/vtsimnx_solver "$RUNNER_TEMP/solver-base"
+          git checkout --quiet --detach "$merged"
+          ccache --show-stats
+
+      - name: Download tested solver
+        uses: actions/download-artifact@v4
+        with:
+          name: solver-release
+          path: engine/build
+
+      # テストの合否は engine-python と physics-regression で見る。ここでは入力を控えるだけ。
+      - name: Collect inputs
+        run: |
+          chmod +x engine/build/vtsimnx_solver
+          cp engine/build/vtsimnx_solver "$RUNNER_TEMP/solver-head"
+          python engine/tools/compare_solvers.py record --solver engine/build/vtsimnx_solver --cases "$RUNNER_TEMP/cases"
+          (cd engine && python -m pytest tests_py -q -m "not perf") || echo "::notice::一部のテストが失敗したため、入力がそろっていない可能性があります。"
+          python engine/tools/compare_solvers.py restore --solver engine/build/vtsimnx_solver
+          python engine/tools/compare_solvers.py houses --cases "$RUNNER_TEMP/cases"
+
+      - name: Compare
+        run: |
+          python engine/tools/compare_solvers.py compare --cases "$RUNNER_TEMP/cases" \
+            --base "$RUNNER_TEMP/solver-base" --head "$RUNNER_TEMP/solver-head" \
+            --report "$RUNNER_TEMP/report.md"
+
+      - name: Report
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          [[ -f "$RUNNER_TEMP/report.md" ]] || exit 0
+          mark='<!-- compare-results -->'
+          {
+            echo "$mark"
+            cat "$RUNNER_TEMP/report.md"
+            echo "<sub>${BASE_SHA:0:7} → ${HEAD_SHA:0:7}。PR を更新するとこのコメントも書き換わります。</sub>"
+          } >"$RUNNER_TEMP/comment.md"
+          cat "$RUNNER_TEMP/comment.md" >>"$GITHUB_STEP_SUMMARY"
+          # フォークからの PR は書き込み権限がないので、要約だけにする。
+          id="$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --paginate \
+            --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$mark\"))) | .id" | head -n 1)"
+          if [[ -n "$id" ]]; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -F body=@"$RUNNER_TEMP/comment.md" --silent \
+              || echo "::notice::PR のコメントを更新できませんでした。実行結果の要約を見てください。"
+          else
+            gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" -F body=@"$RUNNER_TEMP/comment.md" --silent \
+              || echo "::notice::PR にコメントできませんでした。実行結果の要約を見てください。"
+          fi
 
   package:
     name: Package wheel
