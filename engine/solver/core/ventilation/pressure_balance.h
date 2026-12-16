@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstddef>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 
 namespace ventilation {
@@ -30,18 +31,17 @@ struct BalanceMetrics {
     bool finite = true;
 };
 
-inline double incidentAbsoluteFlowSum(const std::string& nodeKey, const FlowRateMap& flows) {
-    double sum = 0.0;
+// 節点ごとの Σ|Q|（出入りの両方）。flows を 1 回だけ走査する。キーは flows の文字列を参照する。
+inline std::unordered_map<std::string_view, double> incidentAbsoluteFlowSums(const FlowRateMap& flows) {
+    std::unordered_map<std::string_view, double> sums;
+    sums.reserve(flows.size());
     for (const auto& kv : flows) {
         const double q = kv.second;
-        if (!std::isfinite(q)) {
-            continue;
-        }
-        if (kv.first.first == nodeKey || kv.first.second == nodeKey) {
-            sum += std::abs(q);
-        }
+        if (!std::isfinite(q)) continue;
+        sums[kv.first.first] += std::abs(q);
+        if (kv.first.second != kv.first.first) sums[kv.first.second] += std::abs(q);
     }
-    return sum;
+    return sums;
 }
 
 inline BalanceMetrics computeBalanceMetrics(const FlowBalanceMap& balance) {
@@ -77,6 +77,8 @@ inline BalanceMetrics computePressureUnknownBalanceMetrics(
     double sumsq = 0.0;
     const bool useRelative =
         (massBalanceRelativeTolerance > 0.0) && (flows != nullptr);
+    const auto incidentSums = useRelative ? incidentAbsoluteFlowSums(*flows)
+                                          : std::unordered_map<std::string_view, double>{};
     for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
         if (!graph[v].calc_p) {
             continue;
@@ -94,7 +96,8 @@ inline BalanceMetrics computePressureUnknownBalanceMetrics(
         const double a = std::abs(it->second);
         m.maxAbs = std::max(m.maxAbs, a);
         if (useRelative) {
-            const double incident = incidentAbsoluteFlowSum(graph[v].key, *flows);
+            const auto found = incidentSums.find(graph[v].key);
+            const double incident = found == incidentSums.end() ? 0.0 : found->second;
             const double adjusted = a - massBalanceRelativeTolerance * incident;
             m.massBalanceMaxAdjustedResidual =
                 std::max(m.massBalanceMaxAdjustedResidual, adjusted);

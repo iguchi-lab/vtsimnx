@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <limits>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -148,7 +149,12 @@ public:
             double q = 0.0;
             double derivative = 0.0;
             if (term.gap) {
-                const auto gap = term.gap->evaluate(dp);
+                // 歩幅の判定で求めた値を、同じ圧力でのヤコビアンの評価に使い回す。
+                if (!(dp == term.gapPressure)) {
+                    term.gapFlow = term.gap->evaluate(dp);
+                    term.gapPressure = dp;
+                }
+                const auto& gap = term.gapFlow;
                 q = gap.flow;
                 derivative = gap.derivative;
             } else if (mass_) {
@@ -195,6 +201,9 @@ private:
         FlowCalculation::FlowLaw law;
         int flowIndex;
         std::optional<ventilation::flow_curve::GapLaw> gap;
+        // 直前の圧力差とその流量。残差ブロックは 1 つの枝集合を専有し、同時には評価されない。
+        mutable double gapPressure = std::numeric_limits<double>::quiet_NaN();
+        mutable ventilation::flow_curve::GapFlow gapFlow{};
     };
     const Graph& graph_;
     const std::vector<double>* densityByVertex_;

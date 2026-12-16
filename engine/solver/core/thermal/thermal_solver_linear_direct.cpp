@@ -84,6 +84,9 @@ bool validateCurrentState(ThermalNetwork& network,
     // その影響が連成で許した温度変化以内なら受理する（W の絶対値では判定しない）。
     detail::AcceptanceDefect acceptance;
     acceptance.toleranceK = temperatureDefectTolK;
+    // 枝の有効・無効は直前の熱計算から変わらないので、そのときの署名で控えの有無を決める。
+    if (ctx.system.constantRows.matches(n, ctx.lastCoeffSigBreakdown.enableSig, topo.moist.enabled))
+        acceptance.constantRows = &ctx.system.constantRows;
     detail::postprocessAndReport(network, graph, topo, boost::num_vertices(graph), n,
         constants, "accepted-state", logFile, std::chrono::high_resolution_clock::now(), ctx.stats,
         &acceptance);
