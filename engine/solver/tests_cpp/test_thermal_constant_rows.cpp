@@ -8,6 +8,7 @@
 #include "core/thermal/thermal_direct_internal.h"
 #include "core/thermal/thermal_solver_linear_direct.h"
 #include "network/thermal_network.h"
+#include "aircon/aircon_capacity.h"
 
 namespace {
 
@@ -207,6 +208,55 @@ int main() {
         expectTrue(net.getLastThermalMethod().find("Schur-fallback/") == 0, "no wall fallback");
         expectTrue(std::abs(net.getGraph()[net.getKeyToVertex().at("room")].current_t - 5.) < 1e-10,
                    "fallback temperature");
+    }
+    {
+        ThermalNetwork net;
+        build(net);
+        SimulationConstants c{};
+        c.timestep = 3600;
+        c.temperatureCalc = true;
+        c.thermalTolerance = 1e-6;
+        c.useCondensedThermal = true;
+        std::ostringstream log;
+        auto solve = [&] {
+            ThermalSolverLinearDirect::solveTemperaturesLinearDirect(net, c, log, net.directTContext());
+            return net.getNode("AC").current_t - net.getNode("R1").current_t;
+        };
+        const double base = solve();
+        const auto rhs = net.directTContext().system.b;
+        auto response = ThermalSolverLinearDirect::heatingLiftResponse(net, "AC", c);
+        expectTrue(response && *response > 0, "positive heating response");
+        expectTrue(rhs == net.directTContext().system.b, "response leaves live RHS intact");
+        net.getNode("AC").current_pre_temp -= 0.5;
+        const double adjusted = solve();
+        expectTrue(response && std::abs(adjusted - base + 0.5 * *response) < 1e-8,
+                   "response agrees with independent constrained solve");
+        c.useCondensedThermal = false;
+        solve();
+        expectTrue(!ThermalSolverLinearDirect::heatingLiftResponse(net, "AC", c),
+                   "direct solver uses unchanged capacity search");
+    }
+    {
+        using namespace aircon::capacity;
+        expectTrue(heatingResponseEnabled(nullptr, 1) && heatingResponseEnabled("1", 1),
+                   "single running unit uses heating response by default");
+        expectTrue(!heatingResponseEnabled("0", 1) && !heatingResponseEnabled(nullptr, 2) &&
+                   !heatingResponseEnabled("1", 3) && !heatingResponseEnabled(nullptr, 0),
+                   "opt out or multiple running units retain original search");
+        VertexProperties ac{};
+        ac.current_pre_temp = 20.;
+        ac.set_node = ac.in_node = "R1";
+        CapacityBracketMap brackets;
+        bool changed = false;
+        std::ostringstream log;
+        applyExceededCapacityAdjustment("AC", ac, OperationMode::Heating, 20., 0.28,
+            2400., 3025., brackets, log, changed, 18.5);
+        expectTrue(changed && ac.current_pre_temp == 18.5, "keep interior matrix trial");
+        changed = false;
+        applyUnderCapacityBracketAdjustment("AC", ac, OperationMode::Heating, 18.5, 0.28,
+            2400., 2388., brackets, log, changed);
+        expectTrue(changed && std::abs(ac.current_pre_temp - (18.5 + 1.5 * 12. / 637.)) < 1e-10 &&
+                   !brackets.at("AC").responsePending, "one guarded local secant");
     }
     run(false);
     run(true);

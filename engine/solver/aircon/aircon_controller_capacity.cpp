@@ -1,4 +1,6 @@
 #include "simulation_error.h"
+#include "core/thermal/thermal_solver_linear_direct.h"
+#include <cstdlib>
 #include "network/humidity_network.h"
 #include "aircon/aircon_controller.h"
 #include "aircon/aircon_onoff.h"
@@ -91,12 +93,13 @@ void AirconController::rebaseHumiditySearchesExcept(const std::vector<std::strin
 }
 
 AirconController::CapacityUnitOutcome AirconController::advanceCapacityLimitSearch(
+    ThermalNetwork& thermalNetwork, const SimulationConstants& constants,
     VentilationNetwork& ventNetwork,
     const std::string& airconKey,
     VertexProperties& nodeProps,
     const RuntimeContext& context,
     const aircon::latent::LatentProcessResult& loads,
-    bool coordinateHumidityCapacity,
+    bool coordinateHumidityCapacity, std::size_t runningUnits,
     std::string& capacitySearchKey,
     std::optional<double>& pendingRecovery,
     std::ostream& logs,
@@ -171,6 +174,27 @@ AirconController::CapacityUnitOutcome AirconController::advanceCapacityLimitSear
             timestep_.capacityLimitBracket[airconKey] = {old, std::min(50.0, old+width), false};
             timestep_.capacityLimitBracket.at(airconKey).interpolate = true;
         }
+        // Eliminate the heat balance rows from the active constraint
+        // Q + (Q / lift) * d(lift)/dTset * deltaTset = Qmax.
+        const bool useResponse = aircon::capacity::heatingResponseEnabled(
+            std::getenv("VTSIMNX_HEATING_CAPACITY_RESPONSE"), runningUnits);
+        std::optional<double> trial;
+        const double lift = context.validData.airconTemp - context.validData.indoorTemp;
+        if (useResponse && !coordinateHumidityCapacity &&
+            context.operationMode == OperationMode::Heating &&
+            nodeProps.current_mode == AirconRequestedMode::Heating &&
+            nodeProps.control_mode == AirconControlMode::TemperaturePriority &&
+            !aircon::airflow::isDuctCentralModel(nodeProps) &&
+            nodeProps.in_node == nodeProps.set_node && !nodeProps.set_node.empty() &&
+            !timestep_.capacityLimitBracket.count(airconKey) &&
+            context.airFlowRate > aircon::tol::kHasFlowM3s && lift > 1e-6 &&
+            sensibleQ > 0.0 && latentQ == 0.0 && std::isfinite(lift)) {
+            if (const auto gain = ThermalSolverLinearDirect::heatingLiftResponse(
+                    thermalNetwork, airconKey, constants)) {
+                trial = nodeProps.current_pre_temp + (*maxHeatCapacity - current) *
+                        lift / (sensibleQ * *gain);
+            }
+        }
         aircon::capacity::applyExceededCapacityAdjustment(
             airconKey,
             nodeProps,
@@ -181,7 +205,7 @@ AirconController::CapacityUnitOutcome AirconController::advanceCapacityLimitSear
             current,
             timestep_.capacityLimitBracket,
             oss,
-            unitAdjusted);
+            unitAdjusted, trial);
     } else if (maxHeatCapacity &&
                aircon::capacity::capacityWellBelowLimit(current, *maxHeatCapacity) &&
                timestep_.capacityLimitBracket.count(airconKey)) {
@@ -313,11 +337,13 @@ bool AirconController::checkAndAdjustCapacity(ThermalNetwork& thermalNetwork,
         aircon::latent::LatentProcessResult loads;
     };
     std::vector<Candidate> candidates;
+    std::size_t runningUnits = 0;
     // Evaluate the whole fleet from one state, then apply boundaries together.
     // Updating one unit must not alter another unit's capacity observation.
     for (const auto& airconKey : getAirconKeys()) {
         auto& nodeProps = thermalNetwork.getNode(airconKey);
         if (!nodeProps.on) continue;
+        ++runningUnits;
         if (aircon::humidity_control::idealRoomLoad(nodeProps)) continue;
         auto context = prepareRuntimeContext(airconKey, thermalNetwork, nodeProps, flowRates);
         auto loads = aircon::latent::estimateLatentProcess(
@@ -371,8 +397,8 @@ bool AirconController::checkAndAdjustCapacity(ThermalNetwork& thermalNetwork,
         }
         std::optional<double> pendingRecovery;
         const auto outcome = advanceCapacityLimitSearch(
-            ventNetwork, airconKey, nodeProps, context, candidate.loads,
-            coordinateHumidityCapacity, capacitySearchKey, pendingRecovery, logs, outProposals);
+            thermalNetwork, constants, ventNetwork, airconKey, nodeProps, context, candidate.loads,
+            coordinateHumidityCapacity, runningUnits, capacitySearchKey, pendingRecovery, logs, outProposals);
         if (pendingRecovery) pendingHumidityCapacityRecovery[airconKey] = *pendingRecovery;
         if (outcome == CapacityUnitOutcome::FlowBoosted || outcome == CapacityUnitOutcome::Adjusted)
             adjustmentMade = true;

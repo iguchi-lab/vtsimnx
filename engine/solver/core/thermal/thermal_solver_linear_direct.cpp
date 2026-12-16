@@ -418,4 +418,42 @@ void solveTemperaturesLinearDirect(ThermalNetwork& network,
     ctx.postprocessReuse.method = stripRhsCachedSuffixes(network.getLastThermalMethod());
 }
 
+std::optional<double> heatingLiftResponse(ThermalNetwork& network, const std::string& key,
+                                          const SimulationConstants& constants) {
+    auto& ctx = network.directTContext();
+    const auto& topo = ctx.topology;
+    const auto& graph = network.getGraph();
+    const auto& keys = network.getKeyToVertex();
+    const auto it = keys.find(key);
+    if (it == keys.end() || !ctx.condensedMode || !ctx.schur ||
+        topo.graphPtr != &graph || topo.topologyRevision != network.getTopologyRevision() ||
+        ctx.solutionReuse.method != "Schur" || !ctx.solutionReuse.valid) return {};
+    const auto ac = it->second;
+    const auto& unit = graph[ac];
+    const auto room = keys.find(unit.set_node);
+    if (!unit.on || unit.in_node != unit.set_node || room == keys.end() ||
+        ac >= topo.vertexToParameterIndex.size() || room->second >= topo.vertexToParameterIndex.size())
+        return {};
+    const int i = topo.vertexToParameterIndex[room->second];
+    const int j = topo.vertexToParameterIndex[ac];
+    const auto n = ctx.system.b.size();
+    if (i < 0 || j < 0 || static_cast<size_t>(j) >= n || static_cast<size_t>(i) >= n ||
+        static_cast<size_t>(i) >= topo.fixedRowAirconVertex.size() ||
+        topo.fixedRowAirconVertex[i] != ac || ctx.system.b[i] != unit.current_pre_temp) return {};
+    // A y = e_room. Only the fixed-temperature RHS changes. Do not overwrite
+    // the live system, the accepted temperatures or the reuse signature.
+    struct ResponseSystem {
+        const std::vector<std::vector<double>>& A;
+        const std::vector<std::vector<int>>& colIndices;
+        std::vector<double> b;
+    } response{ctx.system.A, ctx.system.colIndices, std::vector<double>(n, 0.0)};
+    response.b[i] = 1.;
+    std::vector<double> y;
+    if (!ctx.schur->solve(response, y, effectiveThermalLinearResidualRelativeTolerance(constants)))
+        return {};
+    const double lift = y[j] - y[i];
+    if (!std::isfinite(lift) || lift <= 1e-8 || std::abs(y[i] - 1.) > 1e-8) return {};
+    return lift;
+}
+
 } // namespace ThermalSolverLinearDirect

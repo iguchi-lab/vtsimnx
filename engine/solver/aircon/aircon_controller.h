@@ -183,12 +183,13 @@ private:
 
     // 1 台の能力上限探索。区間・合格条件・風量ブーストの条件は現状維持。
     CapacityUnitOutcome advanceCapacityLimitSearch(
+        ThermalNetwork& thermalNetwork, const SimulationConstants& constants,
         VentilationNetwork& ventNetwork,
         const std::string& airconKey,
         VertexProperties& nodeProps,
         const RuntimeContext& context,
         const aircon::latent::LatentProcessResult& loads,
-        bool coordinateHumidityCapacity,
+        bool coordinateHumidityCapacity, std::size_t runningUnits,
         std::string& capacitySearchKey,
         std::optional<double>& pendingRecovery,
         std::ostream& logs,
