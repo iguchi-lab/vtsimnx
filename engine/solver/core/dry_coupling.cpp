@@ -1,3 +1,4 @@
+#include "aircon/heating_constraint.h"
 #include "core/dry_coupling.h"
 #include "core/dry_assembly.h"
 #include "hrv/hrv_controller.h"
@@ -512,8 +513,10 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
                     !ev.jac.fullPivLu().isInvertible()) return reject("full_jacobian");
                 for (int i : model.outlets) {
                     const auto& ac = model.tg[model.retained[i]];
-                    if (ac.model!="RAC" || ac.in_node!=ac.set_node ||
-                        ac.control_mode!=AirconControlMode::TemperaturePriority) continue;
+                    const bool constrained = model.outlets.size() == 1 &&
+                        aircon::capacity::heatingConstraintEnabled(ac);
+                    if (!constrained && (ac.model!="RAC" || ac.in_node!=ac.set_node ||
+                        ac.control_mode!=AirconControlMode::TemperaturePriority)) continue;
                     // The constraint column names the solved inlet, not the previous state.
                     const int room = model.full.colIndices[i].front();
                     double flow = 0.;
@@ -522,6 +525,17 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
                         const auto& b = graph[boost::target(f.edge,graph)].key;
                         if (a==ac.in_node && b==ac.key && f.volume>0.) flow += f.volume*f.ratio;
                         if (b==ac.in_node && a==ac.key && f.volume<0.) flow -= f.volume*f.ratio;
+                    }
+                    if (constrained) {
+                        // The fixed-temperature Newton trial cannot enforce a
+                        // binding heat rate. Defer before committing any state.
+                        std::string source;
+                        const auto rating = aircon::capacity::resolveMaxHeatCapacity(
+                            ac, OperationMode::Heating, source);
+                        const double load = thermal_moist_air::massFlowKgPerS(flow) *
+                            archenv::SPECIFIC_HEAT_AIR * (model.x[i] - model.x[room]);
+                        if (rating && load > *rating) return reject("heating_capacity");
+                        continue;
                     }
                     if (!feasibleRacTrial(ac,model.x[room],model.tg[model.retained[room]].current_x,
                                           model.x[i],flow,constants.humidityCalc,&result.rejection)) return result;

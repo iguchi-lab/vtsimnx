@@ -3,6 +3,7 @@
 
 #include "core/thermal/thermal_schur.h"
 
+#include "aircon/heating_constraint.h"
 #include <algorithm>
 #include <optional>
 #include <cstdlib>
@@ -11,6 +12,66 @@
 namespace ThermalSolverLinearDirect {
 
 namespace {
+
+// Pilot: one direct-return dry heating coil. Keep the room balance in
+// the outlet row and replace only the room setpoint equation.
+bool solveHeatingConstraint(Graph& graph, detail::DirectTSolverContext& ctx,
+                            std::vector<double>& t, const SimulationConstants& constants,
+                            std::ostream& log) {
+    const auto& topo = ctx.topology;
+    if (topo.moist.enabled) return false;
+    Vertex ac = std::numeric_limits<Vertex>::max();
+    for (Vertex v : topo.airconVertices) {
+        if (!graph[v].on) continue;
+        if (ac != std::numeric_limits<Vertex>::max()) return false;
+        ac = v;
+    }
+    if (ac == std::numeric_limits<Vertex>::max()) return false;
+    auto& unit = graph[ac];
+    if (!aircon::capacity::heatingConstraintEnabled(unit)) return false;
+    const Vertex room = topo.airconSetVertex[ac];
+    if (room == std::numeric_limits<Vertex>::max()) return false;
+    const int i = topo.vertexToParameterIndex[room], j = topo.vertexToParameterIndex[ac];
+    if (i < 0 || j < 0 || i == j || topo.fixedRowAirconVertex[i] != ac) return false;
+
+    // Reject bypasses, extra discharge rooms and reverse flow.
+    double inlet = 0., outlet = 0.;
+    for (auto e : topo.incidentEdges[ac]) {
+        const auto& edge = graph[e];
+        if (edge.getTypeCode() != EdgeProperties::TypeCode::Advection) return false;
+        const double flow = edge.flow_rate * edge.advection_density_ratio;
+        if (!(flow > 0.) || !std::isfinite(flow)) return false;
+        if (boost::source(e, graph) == room) inlet += flow;
+        else if (boost::target(e, graph) == room) outlet += flow;
+        else return false;
+    }
+    if (inlet <= archenv::FLOW_RATE_MIN || std::abs(inlet - outlet) > 1e-9) return false;
+    std::string source;
+    const auto rating = aircon::capacity::resolveMaxHeatCapacity(unit, OperationMode::Heating, source);
+    if (!rating || !std::isfinite(*rating)) return false;
+    const double conductance = inlet * archenv::DENSITY_DRY_AIR * archenv::SPECIFIC_HEAT_AIR;
+    const double lift = *rating / conductance;
+    if (!(t[j] - t[i] > lift)) return false;
+
+    auto trial = ctx.system;
+    trial.colIndices[i] = {std::min(i, j), std::max(i, j)};
+    const double sign = i < j ? -1. : 1.;
+    trial.A[i] = {sign, -sign};
+    trial.b[i] = lift;
+    trial.updatePatternHash();
+    detail::DirectTSolverContext scratch;
+    std::string method;
+    std::vector<double> candidate(t.size());
+    if (!detail::solveSparseDirect(scratch, trial, candidate,
+            effectiveThermalLinearResidualRelativeTolerance(constants), log, method) ||
+        !std::isfinite(candidate[i]) || !std::isfinite(candidate[j]) ||
+        candidate[i] > t[i] || std::abs(candidate[j] - candidate[i] - lift) > 1e-8)
+        return false;
+    t.swap(candidate);
+    unit.current_pre_temp = t[i];
+    unit.aircon_control_state = AirconControlState::CapacityLimited;
+    return true;
+}
 
 // A running direct-return RAC uses the room row for the setpoint and
 // the outlet row for the room's heat balance. Keep that balance intact
@@ -420,8 +481,9 @@ void solveTemperaturesLinearDirect(ThermalNetwork& network,
 
     if (ctx.condensedMode && method != "Schur") method = "Schur-fallback/" + method;
 
-    const bool outletLimited = limitRacOutlets(graph, ctx, temperatures, constants, logFile);
-    if (outletLimited) method += "/RAC-outlet";
+    const bool heatLimited = solveHeatingConstraint(graph, ctx, temperatures, constants, logFile);
+    const bool outletLimited = heatLimited || limitRacOutlets(graph, ctx, temperatures, constants, logFile);
+    if (outletLimited) method += heatLimited ? "/heating-capacity" : "/RAC-outlet";
 
     // A global RHS scale mixes heat-balance rows [W] with temperature
     // constraints [K]. Validate the latter independently before accepting or
