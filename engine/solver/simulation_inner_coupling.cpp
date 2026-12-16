@@ -1,4 +1,5 @@
 #include "simulation_inner_coupling.h"
+#include "core/dry_coupling.h"
 
 #include "aircon/aircon_airflow.h"
 #include "core/humidity/humidity_coupling.h"
@@ -342,6 +343,9 @@ void runInnerCoupling(InnerCouplingContext& ctx,
 
         // 熱計算前に分離熱源を合成（潜熱は前反復値 = latent(k)）
         composeHeatSourcesIntoGraph(ctx.thermal.getGraph(), heatSources);
+        if (coupledIter == 1 && outerIteration == 1) {
+            beta_coupling::tryPrediction(ctx.ventilation, ctx.thermal, ctx.constants, ctx.logs);
+        }
         if (coupledIter == 1) {
             // restore 用に scheduled+sensible をキャプチャ（潜熱は別管理）
             snap.heatSource = heatSources.scheduled;
