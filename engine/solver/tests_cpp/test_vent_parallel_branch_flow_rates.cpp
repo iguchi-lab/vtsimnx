@@ -1,3 +1,4 @@
+#include "core/ventilation/flow_aggregation.h"
 #include <cmath>
 #include <iostream>
 #include <sstream>
@@ -174,9 +175,44 @@ void testRestoredDeadEndKeepsEvaluatedZero() {
     expectNear(graph[edge].flow_rate, result.branchFlows.at("leaf"), 0.0, "restored leaf uses the same zero");
 }
 
+void testArrayAggregationOrderAndReset() {
+    ventilation::FlowAggregation sums;
+    const std::vector<std::string> keys{"Z", "B", "A", "unused"};
+    for (int pass = 0; pass < 3; ++pass) {
+        // Same counts, changed endpoints on the last pass.
+        const std::vector<std::pair<int, int>> edges{
+            {0, 1}, {2, 0}, {0, 1}, {1, 0}, {pass == 2 ? 2 : 1, 2}};
+        const double q[] = {1e16, 1e16, -1e16, 1.0, -0.25};
+        const bool mass = pass == 1;
+        sums.begin(keys.size(), edges.size());
+        for (std::size_t i = 0; i < keys.size(); ++i) sums.node(i, keys[i]);
+        for (std::size_t i = 0; i < edges.size(); ++i)
+            sums.edge(i, edges[i].first, edges[i].second);
+        sums.reset();
+        FlowRateMap volume, weighted, actual;
+        for (std::size_t i = 0; i < edges.size(); ++i) {
+            const auto key = std::make_pair(keys[edges[i].first], keys[edges[i].second]);
+            const double m = q[i] * (i == 0 ? 1.25 : 0.75);
+            volume[key] += q[i];
+            weighted[key] += m;
+            sums.add(i, q[i], m);
+        }
+        FlowBalanceMap reference, balance;
+        for (const auto& key : keys) reference[key] = 0;
+        for (const auto& [pair, value] : (mass ? weighted : volume)) {
+            if (value == 0.0) continue;
+            reference[pair.first] -= value;
+            reference[pair.second] += value;
+        }
+        sums.finish(mass, actual, balance);
+        expectTrue(actual == volume && balance == reference, "exact pair totals and balances");
+    }
+}
+
 } // namespace
 
 int main() {
+    testArrayAggregationOrderAndReset();
     testAcceptedBranchesReachHeatAndHumidity();
     testRestoredDeadEndKeepsEvaluatedZero();
     if (g_failures == 0) {
