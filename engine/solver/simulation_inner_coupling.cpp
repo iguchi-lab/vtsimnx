@@ -345,7 +345,7 @@ void runInnerCoupling(InnerCouplingContext& ctx,
         composeHeatSourcesIntoGraph(ctx.thermal.getGraph(), heatSources);
         // Only the first outer pass can take the shortcut. A failed final state
         // check therefore always restarts with the ordinary coupled solver.
-        if (coupledIter == 1 && outerIteration == 0 && !forceMinTwoCouplingIters &&
+        if (coupledIter == 1 && outerIteration == 0 &&
             beta_coupling::tryPrediction(ctx.ventilation, ctx.thermal, ctx.constants, ctx.logs)) {
             step = CoupledStepData{};
             step.flowRates = ctx.ventilation.collectFlowRateMap();
