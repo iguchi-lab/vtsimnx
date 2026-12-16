@@ -29,6 +29,17 @@ python -m pytest tests_py -m perf
 python -m pytest tests_py -m "not physics and not perf"
 ```
 
+### 変更の前後で計算結果を比べる
+
+`../tools/compare_solvers.py` は、2 つのソルバに同じ入力を渡して、計算の成否・結果・時間の違いを表にします。公開 CI の `compare-results` ジョブが C++ を変えた PR で実行し、PR のコメントに結果を出します。
+
+- 比べる入力は、このフォルダのテストが実行中にソルバへ渡したもの全部と、住宅1棟などの 10 ケース（同ツールの `house_inputs`）。**ソルバを呼ぶテストを足せば、比べる対象も増えます**
+- 気象は、リポジトリにある入力のものと合成気象だけを使います
+- 失敗にするのは、計算できていたものが計算できなくなった場合だけ。結果の違いは、意図した変更かどうかを人が判断します
+- 比べるのはソルバだけです。入力の組み立て（`engine/app/builder`）の変更による違いは出ません
+
+手元での使い方は、ツールの先頭の説明を参照してください。
+
 ### どこまでカバーしているか（現状）
 
 - **builder**: parse（`||`, `&&`, `A->B->C`展開）/ surfaces展開 / aircon展開 / thermal_mass→capacity変換 / validation（未知キー削除、type推定、重複key処理、response_conductionの係数チェック）
