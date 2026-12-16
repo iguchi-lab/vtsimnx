@@ -273,6 +273,19 @@ void testNearToleranceOscillation() {
     expectTrue(!state.persistentCycle(), "persistent one-way changes are not a cycle");
     state.update(6, 0.5 * tol, tol);
     expectTrue(!state.persistentCycle(), "below tolerance clears cycle history");
+    // 寝室と吹出口のように最大変化節点が入れ替わる場合。
+    state = {};
+    for (int i = 0; i < 24; ++i) {
+        const int vertex = i % 6 == 5 ? 2 : 1;
+        state.update(vertex, (i % 2 ? -3.4 : 3.5) * tol, tol);
+    }
+    expectTrue(state.switchingCycle(), "detect reversals within alternating dominant vertices");
+    state.update(1, 0.5 * tol, tol);
+    expectTrue(!state.switchingCycle(), "leaving the band clears switching history");
+    for (int i = 0; i < 40; ++i)
+        state.update(i % 2, (i % 2 ? -3 : 3) * tol, tol);
+    expectTrue(!state.persistentCycle(), "never compare signs across different vertices");
+
 }
 
 void testTemperatureRelaxationAlpha() {
