@@ -24,6 +24,8 @@ struct PressureSolveResult {
     bool newtonAttempted = false;
     bool newtonAccepted = false;
     int newtonIterations = 0;
+    bool predictionTried = false, predictionUsed = false, predictionRetry = false;
+    int predictionDiscarded = 0;
 
     using TupleType = std::tuple<PressureMap, FlowRateMap, FlowBalanceMap>;
 
