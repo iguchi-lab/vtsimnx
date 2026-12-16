@@ -240,6 +240,13 @@ void hvac(SimulationConstants c) {
           !feasibleRacTrial(ac,20,.008,30,.2,true) &&
           !feasibleRacTrial(ac,20,.008,30,0.,true) &&
           !feasibleRacTrial(ac,20,.008,61,.01,true),"heating flow and safety limits");
+    AirconValidationData data{};
+    data.indoorTemp=20.; data.indoorX=.008; data.airconTemp=30.;
+    ac.aircon_step.rac_enthalpy_load=true;
+    const auto q=aircon::latent::estimateLatentProcess(data,OperationMode::Heating,1200.,.1,ac,false);
+    check(std::abs(q.sensibleHeatCapacity-thermal_moist_air::processedEnthalpyHeatW(
+          20.,.008,30.,.008,.1,true))<1e-8,"RAC reporting basis");
+    ac.aircon_step.rac_enthalpy_load=false;
     ac.current_mode=AirconRequestedMode::Cooling;
     check(feasibleRacTrial(ac,27,.018,15,.1,false) &&
           !feasibleRacTrial(ac,27,.018,15,.1,true) &&
