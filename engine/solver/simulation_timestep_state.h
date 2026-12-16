@@ -1,6 +1,7 @@
 #pragma once
 
 #include "simulation_metrics.h"
+#include "core/auto_hvac.h"
 #include "simulation_runner_helpers.h"
 #include "network/thermal_network.h"
 #include "network/ventilation_network.h"
@@ -29,6 +30,8 @@ public:
     TimestepStateUpdater(const TimeSeriesInputs& inputs,
                          const ThermalNetwork& thermalNetwork,
                          const SimulationConstants& constants);
+
+    beta_coupling::AutoHvac selector;
 
     // ステップ先頭: 当該インデックスの時変プロパティを反映し、熱容量ノードへ前ステップ温度を渡す。
     void applyTimestepInputs(VentilationNetwork& ventNetwork,

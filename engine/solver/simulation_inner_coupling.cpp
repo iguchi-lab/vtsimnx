@@ -339,10 +339,12 @@ void runInnerCoupling(InnerCouplingContext& ctx,
     }
 
     const char* mode = outerIteration == 0 ? std::getenv("VTSIMNX_BETA_COUPLING") : nullptr;
-    const bool hvacMode = mode && std::string_view(mode) == "newton_hvac";
+    const bool automatic = mode && std::string_view(mode) == "auto_hvac";
+    const bool hvacMode = mode && (automatic || std::string_view(mode) == "newton_hvac");
     bool reuseDryState = false;
-    bool pendingNewton = hvacMode, waitingForAirflow = false;
-    if (hvacMode) {
+    bool pendingNewton = hvacMode && (!automatic || (metrics && metrics->autoNewton));
+    bool waitingForAirflow = false;
+    if (pendingNewton) {
         // Ducted units select flow from a provisional load. Preserve those
         // sequential trials before solving for a fixed fan setting.
         const auto& g = ctx.thermal.getGraph();
@@ -398,6 +400,10 @@ void runInnerCoupling(InnerCouplingContext& ctx,
         // humidity/latent iteration and outer controls. Snapshot before solving.
         const bool hvacSolved = hvacTrial &&
             beta_coupling::tryPrediction(ctx.ventilation, ctx.thermal, ctx.constants, ctx.logs);
+        if (automatic && hvacTrial && metrics) {
+            metrics->autoAttempted = true;
+            metrics->autoSolved = hvacSolved;
+        }
         if (reuseDryState) {
             // Humidity still evolves. Refresh HRV return/supply humidity before
             // rebuilding the moisture terms; pressure and dry heat are unchanged.

@@ -1,4 +1,5 @@
 #include "simulation_error.h"
+#include "core/auto_hvac.h"
 #include "core/thermal/thermal_solver_linear_direct.h"
 #include <cstdlib>
 #include <string_view>
@@ -358,7 +359,7 @@ bool AirconController::checkAndAdjustCapacity(ThermalNetwork& thermalNetwork,
         aircon::latent::LatentProcessResult loads;
     };
     const char* beta = std::getenv("VTSIMNX_BETA_COUPLING");
-    const bool checkEnthalpy = beta && std::string_view(beta)=="newton_hvac" &&
+    const bool checkEnthalpy = beta && beta_coupling::usesHvacLoads(beta) &&
         constants.humidityCalc && constants.temperatureCalc && constants.pressureCalc;
     std::vector<Candidate> candidates;
     std::size_t runningUnits = 0;

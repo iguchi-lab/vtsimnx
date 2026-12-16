@@ -619,7 +619,7 @@ bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
     const char* raw = std::getenv("VTSIMNX_BETA_COUPLING");
     if (!raw) return false;
     const std::string_view mode(raw);
-    const bool hvac = mode == "newton_hvac";
+    const bool hvac = mode == "newton_hvac" || mode == "auto_hvac";
     const bool direct = hvac || mode == "newton_direct";
     if (!direct && mode != "newton" && mode != "anderson" && mode != "picard") return false;
     std::optional<NewtonProfile> profile;
