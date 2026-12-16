@@ -322,6 +322,7 @@ void runInnerCoupling(InnerCouplingContext& ctx,
     detail::CouplingChangePredictor changePredictor;
     detail::TemperatureOscillation oscillation;
     aircon::airflow::HeatSpeedTrial heatSpeed;
+    heatSpeed.schedule = outerIteration == 0 && aircon::airflow::HeatSpeedTrial::scheduleEnabled();
     heatSpeed.startup = ctx.startedOff && outerIteration == 1;
     const bool tryHeatSpeed = ctx.constants.pressureCalc && ctx.constants.temperatureCalc &&
         aircon::airflow::HeatSpeedTrial::enabled();
@@ -608,6 +609,19 @@ void runInnerCoupling(InnerCouplingContext& ctx,
                                          lastLatentAppliedW, lastHumiditySolveStats);
             throw Error(ErrorCode::CouplingMaxIterations,
                         "Maximum iteration count reached: stopping after maximum iteration count");
+        }
+        // Stop only the discarded free-temperature trial. The controller must
+        // confirm the transition and solve again with the setpoint constraint.
+        if (ctx.restartUnit && outerIteration == 0 && coupledIter >= 2 &&
+            !latentActive && passTemperatureAlpha >= 1.0 && delta.temperatureChange < 0.02 &&
+            ctx.ventilation.getLastPressureConverged()) {
+            const auto& n = ctx.thermal.getNode(*ctx.restartUnit);
+            const double room = ctx.thermal.getNode(n.set_node).current_t;
+            if (!n.on && aircon::onoff::temperatureWouldRestart(n.current_mode, room,
+                    n.current_requested_pre_temp, ctx.restartBand + 0.05)) {
+                ctx.proposedRestart = true;
+                break;
+            }
         }
         // Local to this inner loop: retain precision until convergence, then
         // reset for the next timestep / air-conditioner control iteration.

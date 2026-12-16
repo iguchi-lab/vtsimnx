@@ -8,6 +8,10 @@ namespace {
 
 void testAirconTimestepSearchInventory() {
     using aircon::airflow::HeatSpeedTrial;
+    expectTrue(HeatSpeedTrial::canTrialScheduled(true, AirconControlState::Off) &&
+               !HeatSpeedTrial::canTrialScheduled(false, AirconControlState::Off) &&
+               !HeatSpeedTrial::canTrialScheduled(true, AirconControlState::CapacityLimited),
+               "scheduled speed trial requires previous off state");
     expectTrue(HeatSpeedTrial::allowOppositeFloor(true, 0, true, 1.0),
                "startup floor trial allowed at full speed");
     expectTrue(!HeatSpeedTrial::allowOppositeFloor(false, 0, true, 1.0) &&

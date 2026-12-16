@@ -26,6 +26,8 @@
 
 #include <boost/range/iterator_range.hpp>
 #include <cstddef>
+#include <cstdlib>
+#include <stdexcept>
 #include <cstdint>
 #include <string>
 #include <unordered_map>
@@ -243,6 +245,27 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
             innerCtx.startedOff = !ctx.thermal.getNode(ctx.aircon.getAirconKeys().front()).on;
     }
 
+    static const bool predictRestart = [] {
+        const char* value = std::getenv("VTSIMNX_EARLY_RESTART");
+        return value && std::string_view(value) == "1";
+    }();
+    if (predictRestart && airconCount == 1 && ctx.constants.temperatureCalc &&
+        ctx.constants.pressureCalc && ctx.constants.airconControlIntervalTimesteps <= 1 &&
+        ctx.constants.airconMinOffTimesteps == 0) {
+        const auto& key = ctx.aircon.getAirconKeys().front();
+        const auto& n = ctx.thermal.getNode(key);
+        if (!n.on && !n.set_node.empty() && aircon::airflow::isDuctCentralModel(n) &&
+            n.control_mode == AirconControlMode::TemperaturePriority &&
+            n.min_off_timesteps.value_or(0) == 0 &&
+            (n.current_mode == AirconRequestedMode::Heating || n.current_mode == AirconRequestedMode::Cooling)) {
+            innerCtx.restartUnit = n.key;
+            innerCtx.restartBand = aircon::onoff::restartBandK(
+                effectiveAirconTemperatureToleranceK(ctx.constants),
+                n.current_mode == AirconRequestedMode::Heating
+                    ? heatingRestartBandK.value_or(ctx.constants.airconRestartBandK)
+                    : ctx.constants.airconRestartBandK);
+        }
+    }
     const std::uint64_t airconSigBefore = airconStateSignature(ctx.thermal);
     const bool forceMinTwo = ctx.aircon.shouldForceMinTwoCouplingIters(airconSigBefore);
     // Current-step capacity, humidity and airflow trials start from fresh search state.
@@ -325,6 +348,12 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
             const auto airconAction =
                 runAirconIteration(airconCtx, step.flowRates, totalIterations);
 
+            if (innerCtx.proposedRestart) {
+                if (airconAction != simulation::AirconIterationAction::RecomputeForControl ||
+                    !ctx.thermal.getNode(*innerCtx.restartUnit).on)
+                    throw std::runtime_error("Experimental restart not confirmed by controller");
+                innerCtx.proposedRestart = false;
+            }
             // Converging humidity at a fixed control candidate is a separate
             // bounded solve. It must not exhaust the temperature/airflow search budget.
             if (airconAction == simulation::AirconIterationAction::RecomputeForSupplyHumidity) {

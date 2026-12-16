@@ -9,6 +9,7 @@
 #include <optional>
 #include <ostream>
 #include <string_view>
+#include <string>
 
 class VentilationNetwork;
 class ThermalNetwork;
@@ -44,6 +45,9 @@ struct InnerCouplingContext {
     TimestepSolveMetrics* metrics = nullptr;
     aircon::airflow::HeatingFanSpeedSearch* fanSearch = nullptr;
     bool startedOff = false;
+    std::optional<std::string> restartUnit = std::nullopt;
+    double restartBand = 0;
+    bool proposedRestart = false;
 };
 
 struct AirconIterationContext {

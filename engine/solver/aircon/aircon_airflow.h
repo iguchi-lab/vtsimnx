@@ -1,6 +1,7 @@
 #pragma once
 
 #include "aircon/fan_speed_fixed_point.h"
+#include "types/aircon_control_state.h"
 #include "aircon/heating_fan_speed_search.h"
 #include "aircon/aircon_onoff.h"
 #include "aircon/aircon_operation_mode.h"
@@ -92,6 +93,11 @@ struct HeatSpeedTrial {
         return startup && pass == 0 && floor && speed >= 1.0 - kFanRatioTol && speed <= 1.0;
     }
     bool startup = false;
+    bool schedule = false;
+    static bool scheduleEnabled();
+    static bool canTrialScheduled(bool enabled, AirconControlState state) {
+        return enabled && state == AirconControlState::Off;
+    }
     bool correct(VentilationNetwork&, const Graph&, HeatingFanSpeedSearch*);
 };
 

@@ -339,6 +339,14 @@ bool HeatSpeedTrial::startupEnabled() {
     return enabled;
 }
 
+bool HeatSpeedTrial::scheduleEnabled() {
+    static const bool active = [] {
+        const char* value = std::getenv("VTSIMNX_SCHEDULE_SPEED");
+        return value && std::string_view(value) == "1";
+    }();
+    return active;
+}
+
 bool HeatSpeedTrial::correct(VentilationNetwork& ventilation, const Graph& thermal,
                              HeatingFanSpeedSearch* search) {
     // Eliminate pressure and temperature at the current speed, then solve
@@ -351,7 +359,8 @@ bool HeatSpeedTrial::correct(VentilationNetwork& ventilation, const Graph& therm
         unit = &thermal[v];
     }
     if (!unit || !unit->on || !isDuctCentralModel(*unit) || unit->set_node.empty() ||
-        unit->aircon_control_state != AirconControlState::SetpointControlled ||
+        (unit->aircon_control_state != AirconControlState::SetpointControlled &&
+         !canTrialScheduled(schedule, unit->aircon_control_state)) ||
         unit->control_mode != AirconControlMode::TemperaturePriority ||
         unit->aircon_step.aircon_flow_unmet_boost ||
         unit->current_pre_temp != unit->current_requested_pre_temp ||
