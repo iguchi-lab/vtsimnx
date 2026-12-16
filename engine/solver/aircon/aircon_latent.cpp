@@ -139,6 +139,7 @@ LatentProcessResult estimateLatentProcess(const AirconValidationData& validData,
                                           double airFlowRate,
                                           const VertexProperties& nodeProps,
                                           bool moistEnthalpyEnabled) {
+    moistEnthalpyEnabled = moistEnthalpyEnabled || nodeProps.aircon_step.rac_enthalpy_load;
     LatentProcessResult result;
     result.sensibleHeatCapacity = std::max(0.0, sensibleHeatCapacity);
     result.supplyX = std::max(0.0, validData.indoorX);
