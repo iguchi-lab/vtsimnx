@@ -1,5 +1,6 @@
 // 空調の風量: 暖房ファン速度探索、ダクト風量補正、処理風量
 #include "aircon_test_support.h"
+#include <cstdlib>
 
 using namespace aircon_test;
 
@@ -557,6 +558,18 @@ int main() {
         expectNear(qMax, 0.2 * appliedLambda, 1e-6, "fan q_max scales with damped speed ratio");
         expectNear(pMax, 80.0 * appliedLambda * appliedLambda, 1e-6, "fan pressure follows damped affinity square");
         expectTrue(lossUnchanged, "pressure_loss connector is not overwritten");
+
+        // The pressure-network flow can match the target with a stale P-Q curve.
+        b.set_node = "IN";
+        b.required_heat_w = 7200.0;
+        expectTrue(!controller.checkAndAdjustDuctCentralAirflow(thermal, vent, flows, logs),
+                   "default preserves matched-flow shortcut");
+        setenv("VTSIMNX_BETA_COUPLING", "newton_hvac", 1);
+        expectTrue(controller.checkAndAdjustDuctCentralAirflow(thermal, vent, flows, logs),
+                   "matched flow must still check the settled heating command");
+        unsetenv("VTSIMNX_BETA_COUPLING");
+        b.set_node.clear();
+        b.required_heat_w = 0.0;
     }
 
     // A provisional heating solve may need more fan speed before inner convergence.
@@ -598,6 +611,32 @@ int main() {
         const auto update = [&]() {
             return aircon::airflow::increaseAirflowForCoupledSolve(vent, trial, logs, true);
         };
+        const auto correctFan = [&](double requested) {
+            return aircon::airflow::updateDuctCentralFanAffinity(
+                vent, node, OperationMode::Heating, node.key, 0.2 * requested,
+                1e-3, nullptr, aircon::airflow::FanSpeedUpdate::Damped);
+        };
+        expectTrue(!correctFan(0.1009), "default keeps the rated-curve tolerance");
+        for (const char* mode : {"sequential_hvac", "newton_hvac", "auto_hvac"}) {
+            setenv("VTSIMNX_BETA_COUPLING", mode, 1);
+            expectTrue(!correctFan(0.10009), "small low-load residual is accepted");
+            expectTrue(correctFan(0.1009), "large relative residual needs another solve");
+            expectNear(vg[edge].q_max, 0.2 * 0.10045, 1e-12, "low-speed damping");
+            expectNear(vg[edge].p_max, 80 * 0.10045 * 0.10045, 1e-12, "low-speed pressure affinity");
+            vg[edge] = fan;
+            node.current_pre_temp = node.current_requested_pre_temp;
+            node.control_mode = AirconControlMode::TemperaturePriority;
+            node.required_heat_w = 7200.0 * 0.1009;
+            aircon::airflow::HeatSpeedTrial smallIncrease;
+            expectTrue(smallIncrease.correct(vent, trial, nullptr), "small upward trial before outer solve");
+            expectNear(vg[edge].q_max, 0.2 * 0.1009, 1e-12, "trial follows the load command");
+            expectTrue(!smallIncrease.correct(vent, trial, nullptr), "same request needs no further trial");
+            vg[edge] = fan;
+            node.required_heat_w = 3600.0;
+            aircon::airflow::HeatSpeedTrial largeIncrease;
+            expectTrue(!largeIncrease.correct(vent, trial, nullptr), "large increase stays with predictor");
+        }
+        unsetenv("VTSIMNX_BETA_COUPLING");
         expectTrue(update(), "heating candidate increases stale minimum fan speed");
         expectNear(vg[edge].q_max, 0.1, 1e-12, "half rated load requests half fan speed");
         expectNear(vg[edge].p_max, 20.0, 1e-12, "fan pressure follows affinity square");

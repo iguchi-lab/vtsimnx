@@ -1,6 +1,7 @@
 #include "aircon/aircon_airflow.h"
 
 #include "aircon/aircon_capacity.h"
+#include "core/auto_hvac.h"
 #include "aircon/aircon_operation_mode.h"
 #include "network/thermal_network.h"
 #include "types/aircon_control_state.h"
@@ -14,6 +15,15 @@
 #include <string_view>
 
 namespace {
+
+bool refineDuctFan() {
+    const char* mode = std::getenv("VTSIMNX_BETA_COUPLING");
+    return mode && beta_coupling::usesHvacLoads(mode);
+}
+
+double fanTolerance(double request) {
+    return std::max(1e-5, aircon::airflow::kFanRatioTol * request);
+}
 
 inline std::optional<double> readSpecPositive(const nlohmann::json& spec,
                                               const std::string& key1,
@@ -177,6 +187,14 @@ bool updateDuctCentralFanAffinity(VentilationNetwork& ventNetwork,
     double lambda = 0.0;
     if (vDsgn && *vDsgn > 0.0) {
         lambda = std::clamp(std::max(0.0, targetFlowM3s) / *vDsgn, 0.0, 1.0);
+    }
+
+    // The outer correction compares the solved fan curve with the load command.
+    // Scale the rated-curve tolerance by requested speed at low load.
+    const bool refine = update == FanSpeedUpdate::Damped && refineDuctFan() &&
+        vDsgn && fans.size() == 1 && lambda > 0.0;
+    if (refine) {
+        ratioTol = std::min(ratioTol, fanTolerance(lambda));
     }
 
     bool updated = false;
@@ -388,9 +406,18 @@ bool HeatSpeedTrial::correct(VentilationNetwork& ventilation, const Graph& therm
     const double speed = fan->q_max / fan->q_max_rated;
     if (!aligned && !allowOppositeFloor(startup, passes, floor, speed)) return false;
     const double request = *target / *design;
-    if (!(speed <= 1 && request > 0 && speed - request > kFanRatioTol)) return false;
+    if (!(speed <= 1 && request > 0)) return false;
+    const bool refine = refineDuctFan();
+    if (refine && aligned && speed < request) {
+        // Only small upward corrections left by the ordinary safety predictor.
+        if (request - speed <= fanTolerance(request) || request - speed > kFanRatioTol) return false;
+    } else if (speed - request <= (refine ? fanTolerance(request) : kFanRatioTol)) {
+        return false;
+    }
     const double trial = root.next(speed, request, floor, true);
-    if (!(trial < speed && trial >= (floor ? request : 0.9 * request))) return false;
+    if (speed < request) {
+        if (!(trial > speed && trial <= request)) return false;
+    } else if (!(trial < speed && trial >= (floor ? request : 0.9 * request))) return false;
     applyFanAffinity(*fan, trial);
     ++passes;
     return true;
