@@ -101,6 +101,9 @@ jobs:
           python -m pip install --upgrade pip setuptools wheel
           python -m pip install ".[dev,astro]"
 
+      - name: Check two-zone coupling residuals and Jacobian
+        run: python engine/experiments/two_zone.py
+
       - name: Pytest (vtsimnx/tests)
         run: python -m pytest vtsimnx/tests
 
