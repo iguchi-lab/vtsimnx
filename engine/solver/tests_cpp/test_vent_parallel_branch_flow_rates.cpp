@@ -252,6 +252,35 @@ void testAcceptedTrial() {
     expectTrue(cache.solve(opt).finished, "retry after invalid derivative");
 }
 
+void testQRPrediction() {
+    double x = 0, y = 0;
+    ceres::Problem problem;
+    auto* law = new SwitchLaw;
+    problem.AddResidualBlock(law, nullptr, &x, &y);
+    ventilation::PressureNewtonCache cache(problem);
+    ventilation::PressureNewtonOptions opt;
+    opt.residualTol = 1e-12;
+    opt.predictFromQR = true;
+    auto first = cache.solve(opt);
+    expectTrue(first.finished && !first.predictionTried, "cold start");
+    law->scale = 1.25;
+    auto better = cache.solve(opt);
+    expectTrue(better.finished && better.predictionUsed && std::abs(x - 1.6) < 1e-11,
+               "improving prediction refined by current Jacobian");
+    law->scale = -1;
+    auto worse = cache.solve(opt);
+    expectTrue(worse.finished && worse.predictionTried && !worse.predictionUsed &&
+               std::abs(x + 2) < 1e-11 && std::abs(y + 4) < 1e-11, "reject uphill prediction");
+    x = 0;
+    expectTrue(!cache.solve(opt).predictionTried, "modified seed skips predictor");
+    cache.invalidatePrediction();
+    law->scale = 1;
+    expectTrue(!cache.solve(opt).predictionTried, "explicit reset skips predictor");
+    opt.predictFromQR = false;
+    law->scale = 2;
+    expectTrue(!cache.solve(opt).predictionTried, "baseline skips predictor");
+}
+
 void testNewtonCache() {
     double x = 0, y = 0;
     ceres::Problem problem;
@@ -318,6 +347,7 @@ void testArrayAggregationOrderAndReset() {
 
 int main() {
     testAcceptedTrial();
+    testQRPrediction();
     testNewtonCache();
     testArrayAggregationOrderAndReset();
     testAcceptedBranchesReachHeatAndHumidity();
