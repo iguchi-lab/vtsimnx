@@ -283,6 +283,7 @@ struct DirectTSolverContext {
     std::shared_ptr<ThermalSchur> schur;
     // Separate from the full thermal solver: no advection in the predictor's wall block.
     std::shared_ptr<DryWallCache> dryWallCache;
+    LinearSystem dryWorkspace; // retain row allocations across Newton solves
     bool condensedMode = false;
     TopologyCache topology;
     SparseLUCache sparseLu;
@@ -316,6 +317,7 @@ struct DirectTSolverContext {
 };
 
 DirectTSolverContext& defaultDirectTContext();
+void ensureThermalTopology(ThermalNetwork& network, DirectTSolverContext& ctx);
 
 // --- split implementation functions ---
 void rebuildTopologyCache(ThermalNetwork& network, const Graph& graph, size_t curV, size_t curE, TopologyCache& topo);
