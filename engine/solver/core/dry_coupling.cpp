@@ -104,6 +104,7 @@ struct Model {
     std::vector<Recovery> recovery;
     std::vector<bool> boundary;
     std::vector<int> outlets;
+    std::vector<int> idleAircon;
     std::vector<double> x;
     struct Transport { Edge edge; double volume, ratio; };
     std::vector<Transport> stagedFlows;
@@ -208,7 +209,11 @@ struct Model {
         std::vector<bool> controlled(nt,false);
         for (int i=0; i<nt; ++i) {
             const auto& ac = tg[retained[i]];
-            if (ac.type != "aircon" || !ac.on) continue;
+            if (ac.type != "aircon") continue;
+            if (!ac.on) {
+                if (hvac && full.A[i].empty() && full.b[i]==0.) idleAircon.push_back(i);
+                continue;
+            }
             if (ac.heat_source != 0.) return false;
             auto room = keys.find(ac.set_node);
             if (room == keys.end() || tg[room->second].type != "normal") return false;
@@ -308,6 +313,16 @@ struct Model {
             };
             add(i, ti[a], 1, f.ts);
             add(j, ti[b], -1, f.tt);
+        }
+        // A stopped coil with no incident heat or advective transport has no
+        // temperature equation. Only pin an entirely unused unknown, never an
+        // active room or a row with an unmatched source. Recheck every trial.
+        for (int i : idleAircon) {
+            if (out.frozen.row(i).isZero(0.) && out.frozen.col(i).isZero(0.) &&
+                out.jac.row(np+i).isZero(0.) && out.residual[np+i]==0.) {
+                out.frozen(i,i) = 1.;
+                out.residual[np+i] = y[np+i]-tg[retained[i]].current_t;
+            }
         }
         out.jac.bottomRightCorner(nt,nt) += out.frozen;
         out.mass = np ? out.residual.head(np).lpNorm<Eigen::Infinity>() : 0.;
