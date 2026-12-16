@@ -26,6 +26,7 @@ struct Result {
     int temperatures = 0; // retained after elimination
     int walls = 0;
     bool reusedWallFactor = false;
+    bool reusedAssembly = false;
     double fullHeatResidual = 0.0;
     int accelerated = 0;
     double massResidual = 0.0;

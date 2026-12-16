@@ -140,12 +140,13 @@ std::array<double,4> mixed(SimulationConstants c, Method method, bool condense) 
     std::ostringstream logs;
     vent.buildFromData(nodes,flows,c,logs);
     thermal.buildFromData(nodes,heat,flows,c,logs);
-    auto solve = [&](bool reuse) {
+    auto solve = [&](bool reuse, bool hit=false) {
         auto r = predict(vent,thermal,c,method);
         check(r.pressures==2 && r.temperatures==(condense?3:4) && r.walls==int(condense),
               "independent unknown counts");
         check(r.accepted && r.fullHeatResidual<=1e-5 && r.massResidual<=1e-9,
               "mixed balance");
+        check(r.reusedAssembly==hit,"assembly invalidation");
         check(r.reusedWallFactor==reuse,"wall factor invalidation");
         check(vent.getNode("P").current_t==21 && vent.getNode("B").current_p==2,
               "fixed values");
@@ -161,7 +162,7 @@ std::array<double,4> mixed(SimulationConstants c, Method method, bool condense) 
     };
     const double start = solve(false);
     thermal.getNode("W").heat_source += 500;
-    const double changed = solve(condense);
+    const double changed = solve(condense,true);
     check(changed > start,"wall load not refreshed");
     auto& g = thermal.getGraph();
     auto edges = boost::edges(g);
@@ -235,6 +236,21 @@ void hvac(SimulationConstants c) {
     check(std::abs(thermal.getNode("SA").current_t-16)<1e-7 &&
           std::abs(thermal.getNode("EA").current_t-20)<1e-7 &&
           std::abs(thermal.getNode("SA").current_x-.005)<1e-10,"recovery boundaries");
+    auto& g = thermal.getGraph();
+    auto e = *boost::edges(g).first;
+    for (auto branch : boost::make_iterator_range(boost::edges(g)))
+        if (g[branch].type=="conductance") e=branch;
+    const double active = ac.current_t;
+    g[e].current_enabled = false;
+    auto disabled = predict(vent,thermal,c,Method::HvacNewton);
+    check(disabled.accepted && !disabled.reusedAssembly && ac.current_t < active,
+          "disable conductance");
+    g[e].current_enabled = true;
+    check(!predict(vent,thermal,c,Method::HvacNewton).reusedAssembly,"reenable conductance");
+    thermal.getNode("OA").current_t = vent.getNode("OA").current_t = 12.;
+    auto warmer = predict(vent,thermal,c,Method::HvacNewton);
+    check(warmer.accepted && warmer.reusedAssembly && ac.current_t < active &&
+          std::abs(thermal.getNode("SA").current_t-16.8)<1e-7,"refresh boundary and HRV");
     const double prev = ac.current_t;
     check(feasibleRacTrial(ac,20,.008,30,.1,true) &&
           !feasibleRacTrial(ac,20,.008,30,.2,true) &&
@@ -277,7 +293,7 @@ void hvac(SimulationConstants c) {
         if (e.source=="AC" || e.target=="AC") e.current_enabled=false;
     }
     const auto idle=predict(vent,thermal,c,Method::HvacNewton);
-    check(idle.accepted && ac.current_t==prev,"disconnected stopped coil");
+    check(idle.reusedAssembly && idle.accepted && ac.current_t==prev,"disconnected stopped coil");
     ac.heat_source=100.;
     check(!predict(vent,thermal,c,Method::HvacNewton).accepted,"unbalanced idle source");
 }

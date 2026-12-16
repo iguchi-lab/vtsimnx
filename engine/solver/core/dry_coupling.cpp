@@ -1,4 +1,5 @@
 #include "core/dry_coupling.h"
+#include "core/dry_assembly.h"
 #include "hrv/hrv_controller.h"
 #include "core/newton_rac_trial.h"
 #include "core/ventilation/flow_jacobian.h"
@@ -89,17 +90,26 @@ struct NewtonProfile {
         enter(Control);
         double total = 0;
         for (double value : ms) total += value;
-        std::fprintf(stderr,"nxprof nx=%.6f assemble=%.6f schur=%.6f iterate=%.6f verify=%.6f commit=%.6f control=%.6f ok=%d evals=%d reuse=%d active=%d\n",
+        std::fprintf(stderr,"nxprof nx=%.6f assemble=%.6f schur=%.6f iterate=%.6f verify=%.6f commit=%.6f control=%.6f ok=%d evals=%d reuse=%d active=%d assembly_hit=%d\n",
             total,ms[Assembly],ms[Schur],ms[Iteration],ms[Verify],ms[Commit],ms[Control],
-            int(ok),result.evaluations,int(result.reusedWallFactor),result.setpoints);
+            int(ok),result.evaluations,int(result.reusedWallFactor),result.setpoints,int(result.reusedAssembly));
     }
 };
 
 struct Model {
     const Graph& vg;
     const Graph& tg;
-    std::vector<int> pi, ti;  // ventilation vertex -> independent pressure and temperature slots
-    std::vector<Vertex> retained, walls;
+    using Assembly = ThermalSolverLinearDirect::detail::DryAssembly;
+    static Assembly& workspace(ThermalNetwork& net) {
+        auto& saved = net.directTContext().dryAssembly;
+        if (!saved) saved = std::make_shared<Assembly>();
+        return *saved;
+    }
+    Assembly& plan;
+    std::vector<int>& pi;
+    std::vector<int>& ti;  // ventilation vertex -> independent pressure and temperature slots
+    std::vector<Vertex>& retained;
+    std::vector<Vertex>& walls;
     struct Recovery { Vertex target, oa, ra; double eta; };
     std::vector<Recovery> recovery;
     std::vector<bool> boundary;
@@ -115,47 +125,36 @@ struct Model {
     std::shared_ptr<ThermalSolverLinearDirect::detail::DryWallCache> cache;
 
     Model(const Graph& vent, ThermalNetwork& thermal)
-        : vg(vent), tg(thermal.getGraph()), pi(boost::num_vertices(vg), -1), ti(pi),
-          full(thermal.directTContext().dryWorkspace) {}
+        : vg(vent), tg(thermal.getGraph()), plan(workspace(thermal)),
+          pi(plan.pi), ti(plan.ti), retained(plan.retained), walls(plan.walls), full(plan.full) {}
 
-    bool build(ThermalNetwork& net, Result& result, bool hvac, NewtonProfile* profile) {
+    bool rebuild(ThermalNetwork& net, Result& result, const std::vector<bool>& extra) {
+        plan = Assembly{};
+        plan.extra = extra;
+        plan.row.assign(extra.size(),-1);
+        auto& row = plan.row;
+        pi.assign(boost::num_vertices(vg),-1);
+        ti = pi;
+        np = 0;
         const auto& keys = net.getKeyToVertex();
-        std::vector<int> row(boost::num_vertices(tg), -1);
-        std::vector<bool> touchesVent(row.size(), false);
+        std::vector<bool> touchesVent(row.size(),false);
         for (auto v : boost::make_iterator_range(boost::vertices(vg))) {
             auto it = keys.find(vg[v].key);
             if (it == keys.end()) return false;
+            plan.thermalIndex.push_back(it->second);
             if (vg[v].calc_p) pi[v] = np++;
         }
         for (auto e : boost::make_iterator_range(boost::edges(vg))) {
-            touchesVent[keys.at(vg[boost::source(e,vg)].key)] = true;
-            touchesVent[keys.at(vg[boost::target(e,vg)].key)] = true;
-            if (FlowCalculation::resolveFlowLaw(vg[e]) == FlowCalculation::FlowLaw::Unknown)
-                return false;
+            touchesVent[plan.thermalIndex[boost::source(e,vg)]] = true;
+            touchesVent[plan.thermalIndex[boost::target(e,vg)]] = true;
+            plan.ventilationLinks.emplace_back(boost::source(e,vg),boost::target(e,vg));
         }
-        std::vector<bool> extra(row.size(),false);
         for (auto v : boost::make_iterator_range(boost::vertices(tg))) {
-            const auto& unit = tg[v];
-            if (unit.type == "aircon" && (!hvac || !unit.calc_t)) return false;
-            if (unit.type != "hrv") continue;
-            if (!hvac || unit.calc_t || extra[v]) return false;
-            auto oa = keys.find(unit.outside_node), ra = keys.find(unit.in_node);
-            if (oa == keys.end() || ra == keys.end()) return false;
-            const auto params = hrv::readParams(unit);
-            extra[v] = true;
-            recovery.push_back({v,oa->second,ra->second,params.eta_t});
-            if (!params.exhaust_node.empty()) {
-                auto ea = keys.find(params.exhaust_node);
-                if (ea == keys.end() || extra[ea->second] || tg[ea->second].calc_t) return false;
-                extra[ea->second] = true;
-                recovery.push_back({ea->second,oa->second,ra->second,1.});
-            }
-        }
-        for (const auto& r : recovery)
-            if (extra[r.oa] || extra[r.ra]) return false;
-        for (auto v : boost::make_iterator_range(boost::vertices(tg))) {
+            plan.calculated.push_back(tg[v].calc_t);
+            plan.layer.push_back(tg[v].type == "layer");
+            plan.coil.push_back(tg[v].type == "aircon");
             if (!tg[v].calc_t && !extra[v]) continue;
-            if (!touchesVent[v] && tg[v].getTypeCode() == VertexProperties::TypeCode::Layer)
+            if (!touchesVent[v] && plan.layer[v])
                 walls.push_back(v);
             else retained.push_back(v);
         }
@@ -176,13 +175,15 @@ struct Model {
             full.b[i] = tg[v].heat_source;
         }
         for (auto v : boost::make_iterator_range(boost::vertices(vg))) {
-            const auto thermal = keys.at(vg[v].key);
+            const auto thermal = plan.thermalIndex[v];
             if (touchesVent[thermal]) ti[v] = row[thermal];
         }
 
         // Each parallel edge contributes separately; prepare() sums duplicate entries.
         for (auto e : boost::make_iterator_range(boost::edges(tg))) {
             const auto& ep = tg[e];
+            plan.links.push_back({boost::source(e,tg),boost::target(e,tg),ep.type,
+                                  ep.conductance,ep.current_enabled});
             if (ep.type == "advection" || !ep.current_enabled) continue;
             const auto a = boost::source(e,tg), b = boost::target(e,tg);
             if (ep.type == "heat_generation") {
@@ -202,6 +203,48 @@ struct Model {
                 }
             } else return false;
         }
+
+        for (int i=0; i<nt; ++i) {
+            const auto v = retained[i];
+            if (plan.coil[v] || extra[v])
+                plan.controlRows.push_back({i,full.A[i],full.colIndices[i]});
+        }
+        plan.np = np;
+        plan.valid = true;
+        return true;
+    }
+
+    bool build(ThermalNetwork& net, Result& result, bool hvac, NewtonProfile* profile) {
+        for (auto e : boost::make_iterator_range(boost::edges(vg)))
+            if (FlowCalculation::resolveFlowLaw(vg[e]) == FlowCalculation::FlowLaw::Unknown) return false;
+        const auto& keys = net.getKeyToVertex();
+        std::vector<bool> extra(boost::num_vertices(tg),false);
+        for (auto v : boost::make_iterator_range(boost::vertices(tg))) {
+            const auto& unit = tg[v];
+            if (unit.type == "aircon" && (!hvac || !unit.calc_t)) return false;
+            if (unit.type != "hrv") continue;
+            if (!hvac || unit.calc_t || extra[v]) return false;
+            auto oa = keys.find(unit.outside_node), ra = keys.find(unit.in_node);
+            if (oa == keys.end() || ra == keys.end()) return false;
+            const auto params = hrv::readParams(unit);
+            extra[v] = true;
+            recovery.push_back({v,oa->second,ra->second,params.eta_t});
+            if (!params.exhaust_node.empty()) {
+                auto ea = keys.find(params.exhaust_node);
+                if (ea == keys.end() || extra[ea->second] || tg[ea->second].calc_t) return false;
+                extra[ea->second] = true;
+                recovery.push_back({ea->second,oa->second,ra->second,1.});
+            }
+        }
+        for (const auto& r : recovery)
+            if (extra[r.oa] || extra[r.ra]) return false;
+        if (plan.matches(vg,tg,extra) && plan.refresh(tg)) {
+            result.reusedAssembly = true;
+            result.pressures = np = plan.np;
+            result.temperatures = nt = static_cast<int>(retained.size());
+            result.walls = static_cast<int>(walls.size());
+        } else if (!rebuild(net,result,extra)) return false;
+        const auto& row = plan.row;
 
         // Keep room balances in place. Replace the coil's own balance with
         // T_room = T_set (a row permutation of the sequential thermal solve).

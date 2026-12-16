@@ -278,12 +278,13 @@ struct KluCache {
 // プロセス既定インスタンスは defaultDirectTContext()。並列化時は呼び出し側で個別に保持する。
 class ThermalSchur;
 struct DryWallCache;
+struct DryAssembly;
 
 struct DirectTSolverContext {
     std::shared_ptr<ThermalSchur> schur;
     // Separate from the full thermal solver: no advection in the predictor's wall block.
     std::shared_ptr<DryWallCache> dryWallCache;
-    LinearSystem dryWorkspace; // retain row allocations across Newton solves
+    std::shared_ptr<DryAssembly> dryAssembly;
     bool condensedMode = false;
     TopologyCache topology;
     SparseLUCache sparseLu;
