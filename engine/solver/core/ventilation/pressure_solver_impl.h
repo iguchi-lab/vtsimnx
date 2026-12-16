@@ -3,6 +3,7 @@
 // PressureSolver 実装詳細（Ceres 依存）。ventilation 実装 .cpp からのみ include する。
 
 #include "core/ventilation/pressure_solver.h"
+#include "core/ventilation/pressure_newton.h"
 
 #include <ceres/ceres.h>
 #include <memory>
@@ -32,4 +33,5 @@ struct PressureSolver::Impl {
     bool primaryProblemReady_ = false;
     std::unique_ptr<PressureSolverSetup> primarySetup_;
     std::unique_ptr<ceres::Problem> primaryProblem_;
+    std::unique_ptr<ventilation::PressureNewtonCache> primaryNewton_;
 };

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <ceres/ceres.h>
+#include <memory>
 
 namespace ventilation {
 
@@ -14,12 +15,33 @@ struct PressureNewtonResult {
     double initialCost = 0.0;   // ½‖r‖²
     double finalCost = 0.0;
     const char* reason = "";
+    bool reusedLayout = false;
+    int patternAnalyses = 0;
+    int factorizations = 0;
+    int valueUpdates = 0;  // Refilled the compressed matrix without rebuilding its structure.
+    bool predictionTried = false;
+    bool predictionUsed = false;
 };
 
 struct PressureNewtonOptions {
     double residualTol = 0.0;   // max|r| の目標（物理許容値より小さくする）
     int maxIterations = 30;
     int maxBacktracks = 30;
+    bool predictFromQR = false;  // experimental, opt in only
+};
+
+// One cache per immutable problem structure. Parameter values and numerical
+// derivatives may change. Recreate before modifying blocks or their ownership.
+class PressureNewtonCache {
+public:
+    explicit PressureNewtonCache(ceres::Problem& problem);
+    ~PressureNewtonCache();
+    void invalidatePrediction();
+    PressureNewtonResult solve(const PressureNewtonOptions& options);
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
 };
 
 // 失敗時（finished=false）は、パラメータを呼び出し前の値に戻す。

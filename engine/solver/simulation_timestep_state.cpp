@@ -21,7 +21,12 @@ void appendTimestepDiagnostics(TimestepSolveMetrics& runMetrics,
     runMetrics.timestepRetryDiagnostics.appendTimestep(stepMetrics.timestepRetryDiagnostics, timestep);
 }
 
-void accumulateTimestepMetrics(TimestepSolveMetrics& runMetrics, const TimestepSolveMetrics& stepMetrics) {
+void accumulateTimestepMetrics(TimestepSolveMetrics& runMetrics, const TimestepSolveMetrics& stepMetrics,
+                               std::size_t timestep) {
+    if (stepMetrics.couplingProfile) {
+        if (!runMetrics.couplingProfile) runMetrics.couplingProfile.emplace();
+        runMetrics.couplingProfile->merge(*stepMetrics.couplingProfile, timestep);
+    }
     runMetrics.outerIterations += stepMetrics.outerIterations;
     if (stepMetrics.outerIterationsMax > runMetrics.outerIterationsMax) {
         runMetrics.outerIterationsMax = stepMetrics.outerIterationsMax;
@@ -35,6 +40,10 @@ void accumulateTimestepMetrics(TimestepSolveMetrics& runMetrics, const TimestepS
     runMetrics.pressureNewtonAccepted += stepMetrics.pressureNewtonAccepted;
     runMetrics.pressureNewtonToCeres += stepMetrics.pressureNewtonToCeres;
     runMetrics.pressureNewtonIterations += stepMetrics.pressureNewtonIterations;
+    runMetrics.predictorAttempts += stepMetrics.predictorAttempts;
+    runMetrics.predictorUsed += stepMetrics.predictorUsed;
+    runMetrics.predictorRetries += stepMetrics.predictorRetries;
+    runMetrics.predictorDiscarded += stepMetrics.predictorDiscarded;
     runMetrics.pressureWindContinuationAttempts += stepMetrics.pressureWindContinuationAttempts;
     runMetrics.pressureWindContinuationAccepted += stepMetrics.pressureWindContinuationAccepted;
     runMetrics.offOutletRetryAccepted += stepMetrics.offOutletRetryAccepted;
@@ -161,7 +170,7 @@ void advanceTimestep(TimestepStateUpdater& state,
             throw;
         }
         appendTimestepDiagnostics(runMetrics, stepMetrics, timestepIndex);
-        accumulateTimestepMetrics(runMetrics, stepMetrics);
+        accumulateTimestepMetrics(runMetrics, stepMetrics, static_cast<std::size_t>(timestepIndex + 1));
     }
     airconController.endOnOffDurationTimestep(thermalNetwork);
 

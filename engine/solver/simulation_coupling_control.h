@@ -28,6 +28,7 @@ struct InnerCouplingEval {
     double latentTol = 0.0;
     // Flow balance can pass while weak-path pressures still drift between solves.
     bool refinePressure = false;
+    unsigned blockers = 0; // P=1, T=2, humidity=4, latent=8
 };
 
 // minCouplingIterations: 通常1、モード切替等では2。

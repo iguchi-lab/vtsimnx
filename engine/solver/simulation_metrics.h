@@ -1,4 +1,5 @@
 #pragma once
+#include "simulation_coupling_profile.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -48,6 +49,7 @@ using PressureDiagnostics = TimestepDiagnostics;
 
 // タイムステップ単位の連成・ソルバ計測。
 struct TimestepSolveMetrics {
+    std::optional<CouplingProfile> couplingProfile;
     std::size_t outerIterations = 0;
     std::size_t outerIterationsMax = 0;      // 1タイムステップあたりの最大外側反復
     std::size_t solveTimesteps = 0;          // 連成を回したタイムステップ数（run 集約用）
@@ -59,6 +61,8 @@ struct TimestepSolveMetrics {
     std::size_t pressureNewtonAccepted = 0;    // 自前 Newton で受理した圧力計算の回数
     std::size_t pressureNewtonToCeres = 0;     // Newton を試して Ceres に回った回数
     std::size_t pressureNewtonIterations = 0;
+    std::size_t predictorAttempts = 0, predictorUsed = 0;
+    std::size_t predictorRetries = 0, predictorDiscarded = 0;
     std::size_t pressureWindContinuationAttempts = 0;
     std::size_t pressureWindContinuationAccepted = 0;
     PressureDiagnostics pressureDiagnostics;
@@ -135,6 +139,12 @@ struct TimestepSolveMetrics {
             {"off_outlet_retry_accepted", offOutletRetryAccepted},
             {"off_outlet_retry_rejected", offOutletRetryRejected},
         };
+        if (predictorAttempts > 0) {
+            j["predictor_attempts"] = predictorAttempts;
+            j["predictor_used"] = predictorUsed;
+            j["predictor_retries"] = predictorRetries;
+            j["predictor_discarded_steps"] = predictorDiscarded;
+        }
         if (solveTimesteps > 0) {
             j["outer_iterations_mean"] =
                 static_cast<double>(outerIterations) / static_cast<double>(solveTimesteps);
@@ -145,6 +155,7 @@ struct TimestepSolveMetrics {
             j["aircon_capacity_recalc_share"] =
                 static_cast<double>(airconCapacityRecalc) / static_cast<double>(recalcTotal);
         }
+        if (couplingProfile) j["coupling_profile"] = couplingProfile->json();
         return j;
     }
 };

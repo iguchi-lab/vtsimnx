@@ -1,3 +1,7 @@
+#include "core/ventilation/flow_aggregation.h"
+#include "core/ventilation/pressure_newton.h"
+#include "core/ventilation/newton_branches.h"
+#include <limits>
 #include <cmath>
 #include <iostream>
 #include <sstream>
@@ -174,9 +178,180 @@ void testRestoredDeadEndKeepsEvaluatedZero() {
     expectNear(graph[edge].flow_rate, result.branchFlows.at("leaf"), 0.0, "restored leaf uses the same zero");
 }
 
+// Switch nonzeros without changing matrix size or nnz.
+struct SwitchLaw final : ceres::SizedCostFunction<2, 1, 1> {
+    bool swap = false;
+    double scale = 1.0;
+    bool Evaluate(double const* const* p, double* r, double** j) const override {
+        r[0] = scale * p[swap ? 1 : 0][0] - 2.0;
+        r[1] = scale * p[swap ? 0 : 1][0] - 4.0;
+        if (j) {
+            for (int col = 0; col < 2; ++col) {
+                if (!j[col]) continue;
+                j[col][0] = (col == 0) != swap ? scale : 0.0;
+                j[col][1] = (col == 1) != swap ? scale : 0.0;
+            }
+        }
+        return true;
+    }
+};
+
+class TrialBalance final : public ventilation::NewtonBalance {
+public:
+    TrialBalance() {
+        set_num_residuals(1);
+        mutable_parameter_block_sizes()->push_back(1);
+    }
+    double target = 1.0;
+    mutable std::vector<double> points;
+    bool badDerivative = false;
+
+    std::vector<int> bindBranches(ventilation::BranchRegistry&,
+                                  const std::vector<double*>&) const override { return {}; }
+    bool Evaluate(double const* const* p, double* r, double** j) const override {
+        const double x = p[0][0];
+        r[0] = x * x - target;
+        if (j && j[0]) j[0][0] = badDerivative && x == 1.25
+            ? std::numeric_limits<double>::quiet_NaN() : 2.0 * x;
+        return true;
+    }
+    bool evaluateNewton(double const* const* p, double* r, double** j,
+                        const int*, ventilation::BranchValue*) const override {
+        points.push_back(p[0][0]);
+        return Evaluate(p, r, j);
+    }
+};
+
+void testAcceptedTrial() {
+    double x = 0.1;
+    ceres::Problem problem;
+    auto* law = new TrialBalance;
+    problem.AddResidualBlock(law, nullptr, &x);
+    ventilation::PressureNewtonCache cache(problem);
+    ventilation::PressureNewtonOptions opt;
+    opt.residualTol = 1e-12;
+    const auto first = cache.solve(opt);
+    expectTrue(first.finished && std::abs(x - 1.0) < 1e-11, "backtracked solve");
+    expectTrue(law->points.size() > static_cast<size_t>(first.iterations + 1), "backtracking exercised");
+    for (size_t i = 1; i < law->points.size(); ++i)
+        expectTrue(law->points[i] != law->points[i-1], "accepted point evaluated just once");
+    law->target = 4;
+    expectTrue(cache.solve(opt).finished && std::abs(x - 2.0) < 1e-11, "new solve refreshes trial data");
+
+    // x = 2 gives an exact first trial at 1.25. An unused derivative
+    // must not change acceptance, but a required invalid one must fail.
+    law->badDerivative = true;
+    law->target = 1;
+    x = 2;
+    opt.residualTol = 0.6;
+    expectTrue(cache.solve(opt).finished && x == 1.25, "terminal residual alone determines convergence");
+    x = 2;
+    opt.residualTol = 1e-12;
+    expectTrue(!cache.solve(opt).finished && x == 2, "invalid required derivative restores input");
+    law->badDerivative = false;
+    expectTrue(cache.solve(opt).finished, "retry after invalid derivative");
+}
+
+void testQRPrediction() {
+    double x = 0, y = 0;
+    ceres::Problem problem;
+    auto* law = new SwitchLaw;
+    problem.AddResidualBlock(law, nullptr, &x, &y);
+    ventilation::PressureNewtonCache cache(problem);
+    ventilation::PressureNewtonOptions opt;
+    opt.residualTol = 1e-12;
+    opt.predictFromQR = true;
+    auto first = cache.solve(opt);
+    expectTrue(first.finished && !first.predictionTried, "cold start");
+    law->scale = 1.25;
+    auto better = cache.solve(opt);
+    expectTrue(better.finished && better.predictionUsed && std::abs(x - 1.6) < 1e-11,
+               "improving prediction refined by current Jacobian");
+    law->scale = -1;
+    auto worse = cache.solve(opt);
+    expectTrue(worse.finished && worse.predictionTried && !worse.predictionUsed &&
+               std::abs(x + 2) < 1e-11 && std::abs(y + 4) < 1e-11, "reject uphill prediction");
+    x = 0;
+    expectTrue(!cache.solve(opt).predictionTried, "modified seed skips predictor");
+    cache.invalidatePrediction();
+    law->scale = 1;
+    expectTrue(!cache.solve(opt).predictionTried, "explicit reset skips predictor");
+    opt.predictFromQR = false;
+    law->scale = 2;
+    expectTrue(!cache.solve(opt).predictionTried, "baseline skips predictor");
+}
+
+void testNewtonCache() {
+    double x = 0, y = 0;
+    ceres::Problem problem;
+    auto* law = new SwitchLaw;
+    problem.AddResidualBlock(law, nullptr, &x, &y);
+    ventilation::PressureNewtonCache cache(problem);
+    ventilation::PressureNewtonOptions options;
+    options.residualTol = 1e-12;
+    for (int pass = 0; pass < 4; ++pass) {
+        law->scale = pass == 0 ? 1.0 : 2.0;
+        law->swap = pass >= 2;
+        x = y = 0;
+        auto result = cache.solve(options);
+        expectTrue(result.finished && result.reusedLayout == (pass > 0), "layout reuse");
+        expectTrue(result.patternAnalyses == (pass % 2 == 0) && result.factorizations == 1,
+                   "reuse only identical patterns, always factorize");
+        expectTrue(result.valueUpdates == pass % 2, "refill only for unchanged coordinates");
+        const double savedX = x, savedY = y;
+        x = y = 0;
+        auto fresh = ventilation::solvePressureNewton(problem, options);
+        expectTrue(fresh.finished && x == savedX && y == savedY, "same as fresh QR");
+    }
+    law->scale = 0;
+    x = 1; y = 3;
+    expectTrue(!cache.solve(options).finished && x == 1 && y == 3, "singular step restores inputs");
+    law->scale = 1;
+    const auto recovered = cache.solve(options);
+    expectTrue(recovered.finished && recovered.valueUpdates == 0, "empty matrix clears cached slots");
+}
+
+void testArrayAggregationOrderAndReset() {
+    ventilation::FlowAggregation sums;
+    const std::vector<std::string> keys{"Z", "B", "A", "unused"};
+    for (int pass = 0; pass < 3; ++pass) {
+        // Same counts, changed endpoints on the last pass.
+        const std::vector<std::pair<int, int>> edges{
+            {0, 1}, {2, 0}, {0, 1}, {1, 0}, {pass == 2 ? 2 : 1, 2}};
+        const double q[] = {1e16, 1e16, -1e16, 1.0, -0.25};
+        const bool mass = pass == 1;
+        sums.begin(keys.size(), edges.size());
+        for (std::size_t i = 0; i < keys.size(); ++i) sums.node(i, keys[i]);
+        for (std::size_t i = 0; i < edges.size(); ++i)
+            sums.edge(i, edges[i].first, edges[i].second);
+        sums.reset();
+        FlowRateMap volume, weighted, actual;
+        for (std::size_t i = 0; i < edges.size(); ++i) {
+            const auto key = std::make_pair(keys[edges[i].first], keys[edges[i].second]);
+            const double m = q[i] * (i == 0 ? 1.25 : 0.75);
+            volume[key] += q[i];
+            weighted[key] += m;
+            sums.add(i, q[i], m);
+        }
+        FlowBalanceMap reference, balance;
+        for (const auto& key : keys) reference[key] = 0;
+        for (const auto& [pair, value] : (mass ? weighted : volume)) {
+            if (value == 0.0) continue;
+            reference[pair.first] -= value;
+            reference[pair.second] += value;
+        }
+        sums.finish(mass, actual, balance);
+        expectTrue(actual == volume && balance == reference, "exact pair totals and balances");
+    }
+}
+
 } // namespace
 
 int main() {
+    testAcceptedTrial();
+    testQRPrediction();
+    testNewtonCache();
+    testArrayAggregationOrderAndReset();
     testAcceptedBranchesReachHeatAndHumidity();
     testRestoredDeadEndKeepsEvaluatedZero();
     if (g_failures == 0) {

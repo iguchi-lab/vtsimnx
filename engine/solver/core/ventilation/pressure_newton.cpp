@@ -1,4 +1,5 @@
 #include "core/ventilation/pressure_newton.h"
+#include "core/ventilation/newton_branches.h"
 
 #include <Eigen/OrderingMethods>
 #include <Eigen/SparseCore>
@@ -17,10 +18,16 @@ struct BlockInfo {
     std::vector<double*> parameters;
     std::vector<int> columns;  // -1: 定数ブロック
     int residualOffset = 0;
+    const NewtonBalance* balance = nullptr;
+    std::vector<int> slots;
+    // One scalar per pressure parameter. Only valid between a successful
+    // trial and its immediate acceptance in this solve.
+    std::vector<double> trialJacobian;
 };
 
 struct Layout {
     std::vector<BlockInfo> blocks;
+    std::vector<BranchValue> branchValues;
     std::vector<double*> unknowns;
     int numResiduals = 0;
     bool usable = true;
@@ -44,6 +51,7 @@ Layout buildLayout(ceres::Problem& problem) {
     }
     std::vector<ceres::ResidualBlockId> ids;
     problem.GetResidualBlocks(&ids);
+    BranchRegistry registry;
     layout.blocks.reserve(ids.size());
     for (auto id : ids) {
         if (problem.GetLossFunctionForResidualBlock(id) != nullptr) {
@@ -54,6 +62,11 @@ Layout buildLayout(ceres::Problem& problem) {
         BlockInfo info;
         info.cost = problem.GetCostFunctionForResidualBlock(id);
         problem.GetParameterBlocksForResidualBlock(id, &info.parameters);
+        info.balance = dynamic_cast<const NewtonBalance*>(info.cost);
+        if (info.balance) {
+            info.slots = info.balance->bindBranches(registry, info.parameters);
+            info.trialJacobian.resize(info.parameters.size() * info.cost->num_residuals());
+        }
         info.columns.reserve(info.parameters.size());
         for (double* p : info.parameters) {
             const auto it = column.find(p);
@@ -63,6 +76,7 @@ Layout buildLayout(ceres::Problem& problem) {
         layout.numResiduals += info.cost->num_residuals();
         layout.blocks.push_back(std::move(info));
     }
+    layout.branchValues.resize(registry.size());
     if (layout.unknowns.empty() || layout.numResiduals < static_cast<int>(layout.unknowns.size())) {
         layout.usable = false;
         layout.reason = "underdetermined";
@@ -70,38 +84,49 @@ Layout buildLayout(ceres::Problem& problem) {
     return layout;
 }
 
-// 残差（と必要ならヤコビアン）を評価する。失敗・非有限なら false。
-bool evaluate(const Layout& layout, Eigen::VectorXd& r,
-              std::vector<Eigen::Triplet<double>>* triplets) {
+enum class Pass { Initial, Trial, Accepted };
+using Entries = std::vector<Eigen::Triplet<double>>;
+
+// On Trial, only the residual decides Armijo acceptance. Defer all checks of
+// the saved derivatives until a further Newton step actually needs them.
+bool evaluate(Layout& layout, Eigen::VectorXd& r, Pass pass, Entries& triplets) {
     r.resize(layout.numResiduals);
     std::vector<double> local;
     std::vector<double*> jac;
-    std::vector<double> jacStorage;  // [パラメータ][残差]
-    for (const auto& block : layout.blocks) {
+    std::vector<double> scratch;
+    for (auto& block : layout.blocks) {
         const int m = block.cost->num_residuals();
-        local.assign(static_cast<size_t>(m), 0.0);
-        jac.assign(block.parameters.size(), nullptr);
-        if (triplets != nullptr) {
-            jacStorage.assign(block.parameters.size() * static_cast<size_t>(m), 0.0);
-            for (size_t j = 0; j < block.parameters.size(); ++j) {
-                if (block.columns[j] >= 0) jac[j] = jacStorage.data() + j * static_cast<size_t>(m);
+        auto& jacStorage = block.balance ? block.trialJacobian : scratch;
+        if (pass != Pass::Accepted || !block.balance) {
+            const bool needJac = block.balance || pass != Pass::Trial;
+            local.assign(static_cast<size_t>(m), 0.0);
+            if (needJac) {
+                jac.assign(block.parameters.size(), nullptr);
+                jacStorage.assign(block.parameters.size() * static_cast<size_t>(m), 0.0);
+                for (size_t j = 0; j < block.parameters.size(); ++j) {
+                    if (block.columns[j] >= 0) jac[j] = jacStorage.data() + j * static_cast<size_t>(m);
+                }
+            }
+            // A retry overwrites every balance row, including both endpoints
+            // of each shared branch. Generic Ceres costs keep the original path.
+            auto** derivatives = needJac ? jac.data() : nullptr;
+            const bool ok = block.balance
+                ? block.balance->evaluateNewton(block.parameters.data(), local.data(), derivatives,
+                                                 block.slots.data(), layout.branchValues.data())
+                : block.cost->Evaluate(block.parameters.data(), local.data(), derivatives);
+            if (!ok) return false;
+            for (int i = 0; i < m; ++i) {
+                if (!std::isfinite(local[static_cast<size_t>(i)])) return false;
+                r[block.residualOffset + i] = local[static_cast<size_t>(i)];
             }
         }
-        if (!block.cost->Evaluate(block.parameters.data(), local.data(),
-                                  triplets != nullptr ? jac.data() : nullptr)) {
-            return false;
-        }
-        for (int i = 0; i < m; ++i) {
-            if (!std::isfinite(local[static_cast<size_t>(i)])) return false;
-            r[block.residualOffset + i] = local[static_cast<size_t>(i)];
-        }
-        if (triplets != nullptr) {
+        if (pass != Pass::Trial) {
             for (size_t j = 0; j < block.parameters.size(); ++j) {
                 if (block.columns[j] < 0) continue;
                 for (int i = 0; i < m; ++i) {
                     const double v = jacStorage[j * static_cast<size_t>(m) + static_cast<size_t>(i)];
                     if (!std::isfinite(v)) return false;
-                    if (v != 0.0) triplets->emplace_back(block.residualOffset + i, block.columns[j], v);
+                    if (v != 0.0) triplets.emplace_back(block.residualOffset + i, block.columns[j], v);
                 }
             }
         }
@@ -111,9 +136,77 @@ bool evaluate(const Layout& layout, Eigen::VectorXd& r,
 
 } // namespace
 
+struct PressureNewtonCache::Impl {
+    explicit Impl(ceres::Problem& problem) : layout(buildLayout(problem)) {}
+    Layout layout;
+    bool used = false;
+    // Nonempty only after successful Newton with a fresh numeric QR.
+    std::vector<double> previousSolution;
+    using Matrix = Eigen::SparseMatrix<double>;
+    Eigen::SparseQR<Matrix, Eigen::COLAMDOrdering<int>> qr;
+    std::vector<int> outer, inner;
+    struct Slot { int row, col, offset; };
+    Matrix matrix;
+    std::vector<Slot> slots;
+
+    // Only reuse storage when every coordinate appears in the same order.
+    // Always rebuild from all entries on a miss, including after a partial fill.
+    bool assemble(const Entries& entries, int rows, int cols) {
+        if (!slots.empty() && entries.size() == slots.size()) {
+            size_t i = 0;
+            for (; i < entries.size(); ++i) {
+                const auto& e = entries[i];
+                const auto& slot = slots[i];
+                if (e.row() != slot.row || e.col() != slot.col) break;
+                matrix.valuePtr()[slot.offset] = e.value();
+            }
+            if (i == entries.size()) return true;
+        }
+        slots.clear();
+        matrix.resize(rows, cols);
+        matrix.setFromTriplets(entries.begin(), entries.end());
+        matrix.makeCompressed();
+        // Preserve Eigen's summation of duplicate entries on every evaluation.
+        if (entries.size() != static_cast<size_t>(matrix.nonZeros())) return false;
+        slots.reserve(entries.size());
+        const auto* outerIndex = matrix.outerIndexPtr();
+        const auto* innerIndex = matrix.innerIndexPtr();
+        for (const auto& e : entries) {
+            const auto* begin = innerIndex + outerIndex[e.col()];
+            const auto* end = innerIndex + outerIndex[e.col() + 1];
+            const auto* pos = std::lower_bound(begin, end, e.row());
+            slots.push_back({e.row(), e.col(), static_cast<int>(pos - innerIndex)});
+        }
+        return false;
+    }
+
+    // Matrix dimensions are fixed by layout. Zero derivatives can change
+    // the compressed column pattern even when the graph is unchanged.
+    bool matches(const Matrix& j) const {
+        return outer.size() == static_cast<size_t>(j.outerSize() + 1) &&
+               inner.size() == static_cast<size_t>(j.nonZeros()) &&
+               std::equal(outer.begin(), outer.end(), j.outerIndexPtr()) &&
+               std::equal(inner.begin(), inner.end(), j.innerIndexPtr());
+    }
+};
+
+PressureNewtonCache::PressureNewtonCache(ceres::Problem& problem)
+    : impl_(std::make_unique<Impl>(problem)) {}
+PressureNewtonCache::~PressureNewtonCache() = default;
+
+void PressureNewtonCache::invalidatePrediction() {
+    impl_->previousSolution.clear();
+}
+
 PressureNewtonResult solvePressureNewton(ceres::Problem& problem, const PressureNewtonOptions& options) {
+    return PressureNewtonCache(problem).solve(options);
+}
+
+PressureNewtonResult PressureNewtonCache::solve(const PressureNewtonOptions& options) {
     PressureNewtonResult result;
-    const Layout layout = buildLayout(problem);
+    Layout& layout = impl_->layout;
+    result.reusedLayout = impl_->used;
+    impl_->used = true;
     if (!layout.usable) {
         result.reason = layout.reason;
         return result;
@@ -122,22 +215,49 @@ PressureNewtonResult solvePressureNewton(ceres::Problem& problem, const Pressure
     const int n = static_cast<int>(layout.unknowns.size());
     std::vector<double> x0(static_cast<size_t>(n));
     for (int j = 0; j < n; ++j) x0[static_cast<size_t>(j)] = *layout.unknowns[static_cast<size_t>(j)];
+    const bool predictionReady = options.predictFromQR && impl_->previousSolution == x0;
+    invalidatePrediction();
     auto restore = [&]() {
         for (int j = 0; j < n; ++j) *layout.unknowns[static_cast<size_t>(j)] = x0[static_cast<size_t>(j)];
     };
 
     Eigen::VectorXd r;
     std::vector<Eigen::Triplet<double>> triplets;
-    if (!evaluate(layout, r, &triplets)) {
+    if (!evaluate(layout, r, Pass::Initial, triplets)) {
         result.reason = "evaluation failed";
         restore();
         return result;
     }
     double cost = 0.5 * r.squaredNorm();
     result.initialCost = result.finalCost = cost;
-    Eigen::SparseMatrix<double> J(layout.numResiduals, n);
-    Eigen::SparseQR<Eigen::SparseMatrix<double>, Eigen::COLAMDOrdering<int>> qr;
+    auto& J = impl_->matrix;
+    auto& qr = impl_->qr;
     Eigen::VectorXd trial;
+    // One modified-Newton predictor from the last successful factorization.
+    // The residual and trial derivatives always use the current flow laws.
+    if (predictionReady && options.maxIterations > 0 &&
+        r.lpNorm<Eigen::Infinity>() > options.residualTol) {
+        result.predictionTried = true;
+        const Eigen::VectorXd correction = qr.solve(-r);
+        if (qr.info() == Eigen::Success && correction.allFinite()) {
+            bool finite = true;
+            for (int j = 0; j < n; ++j) {
+                const double p = x0[j] + correction[j];
+                finite = finite && std::isfinite(p);
+                *layout.unknowns[j] = p;
+            }
+            Entries predicted;
+            if (finite && evaluate(layout, trial, Pass::Initial, predicted) &&
+                trial.lpNorm<Eigen::Infinity>() < r.lpNorm<Eigen::Infinity>() &&
+                trial.squaredNorm() < r.squaredNorm()) {
+                result.predictionUsed = true;
+                r.swap(trial);
+                triplets.swap(predicted);
+                cost = result.finalCost = 0.5 * r.squaredNorm();
+            }
+        }
+        if (!result.predictionUsed) restore();
+    }
     std::vector<double> xBase(static_cast<size_t>(n));
 
     for (int it = 0; it < options.maxIterations; ++it) {
@@ -145,10 +265,21 @@ PressureNewtonResult solvePressureNewton(ceres::Problem& problem, const Pressure
             result.finished = true;
             break;
         }
-        J.setFromTriplets(triplets.begin(), triplets.end());
-        J.makeCompressed();
-        qr.compute(J);
+        if (impl_->assemble(triplets, layout.numResiduals, n)) ++result.valueUpdates;
+        if (J.nonZeros() == 0) {
+            result.reason = "singular jacobian";
+            break;
+        }
+        if (!impl_->matches(J)) {
+            qr.analyzePattern(J);
+            impl_->outer.assign(J.outerIndexPtr(), J.outerIndexPtr() + J.outerSize() + 1);
+            impl_->inner.assign(J.innerIndexPtr(), J.innerIndexPtr() + J.nonZeros());
+            ++result.patternAnalyses;
+        }
+        qr.factorize(J);
+        ++result.factorizations;
         if (qr.info() != Eigen::Success || qr.rank() < n) {
+            impl_->outer.clear(); // Reanalyse after a failed or rank-deficient factorization.
             result.reason = "singular jacobian";
             break;
         }
@@ -166,7 +297,7 @@ PressureNewtonResult solvePressureNewton(ceres::Problem& problem, const Pressure
             for (int j = 0; j < n; ++j) {
                 *layout.unknowns[static_cast<size_t>(j)] = xBase[static_cast<size_t>(j)] + alpha * dx[j];
             }
-            if (evaluate(layout, trial, nullptr)) {
+            if (evaluate(layout, trial, Pass::Trial, triplets)) {
                 const double trialCost = 0.5 * trial.squaredNorm();
                 if (trialCost <= cost + 1e-4 * alpha * slope) {
                     accepted = true;
@@ -188,8 +319,10 @@ PressureNewtonResult solvePressureNewton(ceres::Problem& problem, const Pressure
             result.finished = true;
             break;
         }
+        // No pressure, temperature or control update intervenes here.
+        r.swap(trial);
         triplets.clear();
-        if (!evaluate(layout, r, &triplets)) {
+        if (!evaluate(layout, r, Pass::Accepted, triplets)) {
             result.reason = "evaluation failed";
             break;
         }
@@ -202,6 +335,9 @@ PressureNewtonResult solvePressureNewton(ceres::Problem& problem, const Pressure
     if (!result.finished) {
         if (result.reason[0] == '\0') result.reason = "max iterations";
         restore();
+    } else if (options.predictFromQR && result.factorizations > 0) {
+        impl_->previousSolution.resize(x0.size());
+        for (int j = 0; j < n; ++j) impl_->previousSolution[j] = *layout.unknowns[j];
     }
     return result;
 }

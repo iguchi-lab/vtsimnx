@@ -53,11 +53,15 @@ PressureSolver::Impl::SolverResult PressureSolver::Impl::solvePressures(
 
     ceres::Solver::Summary summary;
     PressureCeresTrials(network_, logFile_).searchPrimaryPressure(
-        constants, problem, summary, setup, tols.massBalanceMaxAbs, refineForCoupling);
+        constants, problem, summary, setup, tols.massBalanceMaxAbs, refineForCoupling, primaryNewton_.get());
     auto withNewton = [&](PressureSolveResult r) {
         r.newtonAttempted = setup.newtonAttempted;
         r.newtonAccepted = setup.newtonAccepted && r.accepted && r.method == "primary";
         r.newtonIterations = setup.newtonIterations;
+        r.predictionTried = setup.predictionTried;
+        r.predictionUsed = setup.predictionUsed;
+        r.predictionRetry = setup.predictionRetry;
+        r.predictionDiscarded = setup.predictionDiscarded;
         if (r.newtonAccepted) r.ceresIterations = 0;
         return r;
     };
