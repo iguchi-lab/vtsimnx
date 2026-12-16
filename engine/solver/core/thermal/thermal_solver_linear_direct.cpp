@@ -510,6 +510,9 @@ std::optional<double> racNeutralTemperature(ThermalNetwork& network, const std::
     if (room == std::numeric_limits<Vertex>::max()) return {};
     const int i = topo.vertexToParameterIndex[room], j = topo.vertexToParameterIndex[ac];
     if (i < 0 || j < 0 || i == j || topo.fixedRowAirconVertex[i] != ac) return {};
+    // HVAC Newton commits its own matrix. The cached sequential matrix may
+    // still belong to an earlier fan state, so use the scalar bracket instead.
+    if (network.getLastThermalMethod()=="HVAC-Newton") return {};
     // Replace the setpoint by T_supply = T_room. The zero-load endpoint
     // prevents a short timestep's large C/dt from reversing the trial load.
     auto trial = ctx.system;
