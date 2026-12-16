@@ -251,6 +251,24 @@ void hvac(SimulationConstants c) {
     ac.current_pre_temp=59.;
     check(!predict(vent,thermal,c,Method::HvacNewton).accepted &&
           ac.current_t==prev,"outlet limit must fall back");
+
+    const auto bound = racOutletLimit(27,.018,.012,.15,4500.,false,true);
+    check(bound && std::abs(thermal_moist_air::processedEnthalpyHeatW(
+        27,.018,*bound,.012,.15,false)-4500.)<1e-6,"inverse moist enthalpy");
+    check(!racOutletLimit(20,.008,.008,0.,1000.,true,true),"no flow limit");
+
+    ac.on=false;
+    ac.current_mode=AirconRequestedMode::Off;
+    auto& graph=vent.getGraph();
+    auto edges=boost::edges(graph);
+    for (auto it=edges.first;it!=edges.second;++it) {
+        auto& e=graph[*it];
+        if (e.source=="AC" || e.target=="AC") e.current_enabled=false;
+    }
+    const auto idle=predict(vent,thermal,c,Method::HvacNewton);
+    check(idle.accepted && ac.current_t==prev,"disconnected stopped coil");
+    ac.heat_source=100.;
+    check(!predict(vent,thermal,c,Method::HvacNewton).accepted,"unbalanced idle source");
 }
 } // namespace
 
