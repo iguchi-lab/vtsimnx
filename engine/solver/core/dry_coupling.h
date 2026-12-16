@@ -31,8 +31,8 @@ struct Result {
     double heatResidual = 0.0;
 };
 
-// Only the ventilation starting values are changed, and only after convergence.
-// Fixed temperature boundaries and the thermal time history remain untouched.
+// Warm starts only seed ventilation. DirectNewton also commits thermal unknowns
+// and transport on success. Fixed boundaries and previous-step nodes stay fixed.
 Result predict(VentilationNetwork& vent, ThermalNetwork& thermal,
                const SimulationConstants& constants, Method method);
 // Returns true only for a complete direct solution. Other methods just seed the solver.
