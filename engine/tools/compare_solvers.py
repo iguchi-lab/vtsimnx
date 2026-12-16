@@ -347,7 +347,10 @@ def summarize(results: list[Result]) -> tuple[str, bool]:
     elif changed:
         verdict = f"⚠️ 結果が変わります（{len(results)} 件中 {len(changed)} 件）"
     else:
-        verdict = f"✅ 結果は変わりません（{len(results)} 件が完全一致）"
+        same = sum(1 for r in results if r.base.ok and r.head.ok)
+        rest = len(results) - same - len(repaired)
+        verdict = f"✅ 結果は変わりません（{same} 件が完全一致" + (
+            f"、{rest} 件は前後とも計算エラー）" if rest else "）")
     lines = ["## 計算結果の比較（変更前 → 変更後）", "", f"**{verdict}**", ""]
 
     if broken:

@@ -77,6 +77,9 @@ def test_new_failure_is_an_error_and_repair_is_not(tmp_path):
     text, failed = report(tmp_path, strict, good)
     assert not failed
     assert "計算できるようになったもの：1 件" in text
+    text, failed = report(tmp_path, strict, strict)
+    assert not failed
+    assert "（1 件が完全一致、1 件は前後とも計算エラー）" in text
 
 
 def test_difference_handles_missing_and_nonfinite_values():
