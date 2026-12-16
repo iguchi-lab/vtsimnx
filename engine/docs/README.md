@@ -35,6 +35,7 @@
 | 文書 | 役割 |
 |---|---|
 | [`pressure_solve_pipeline.md`](pressure_solve_pipeline.md) | 圧力ソルバの試行地図 |
+| [高速化の検証記録](solver_performance.md) | 年間比較、採用判断と残課題 |
 | [`../../docs/specification/07_ventilation.md`](../../docs/specification/07_ventilation.md) | 流量式・合否の規範 |
 
 ## 熱・湿気

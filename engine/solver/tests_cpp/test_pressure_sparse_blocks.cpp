@@ -1,4 +1,5 @@
 #include <ceres/ceres.h>
+#include "core/ventilation/newton_branches.h"
 #include <cmath>
 #include <iostream>
 #include <memory>
@@ -87,6 +88,55 @@ void checkResidual(Network& n, const std::vector<Vertex>& group, bool node) {
 }
 
 int main() {
+    {
+        Network n(3);
+        n.indices[2] = -1;
+        n.add(0, 1);
+        auto other = n.add(0, 1);
+        n.graph[other].a = .007;
+        n.add(1, 0);
+        n.add(1, 2);
+        n.add(0, 1, true);
+        ceres::Problem p;
+        for (int i : {1, 0}) PressureConstraints::addFlowBalanceConstraint(
+            p, i, n.graph, n.indices, n.incident, &n.density, n.pressures);
+        std::vector<ceres::ResidualBlockId> ids;
+        p.GetResidualBlocks(&ids);
+        ventilation::BranchRegistry registry;
+        std::vector<std::vector<int>> slots;
+        std::vector<std::vector<double*>> params(ids.size());
+        std::vector<const ventilation::NewtonBalance*> balances;
+        int reads = 0;
+        for (size_t i = 0; i < ids.size(); ++i) {
+            auto* cost = dynamic_cast<const ventilation::NewtonBalance*>(p.GetCostFunctionForResidualBlock(ids[i]));
+            if (!cost) return 1;
+            balances.push_back(cost);
+            p.GetParameterBlocksForResidualBlock(ids[i], &params[i]);
+            slots.push_back(cost->bindBranches(registry, params[i]));
+            for (int slot : slots.back()) reads += slot < 0;
+        }
+        check(registry.size() == 3 && reads == 3, "share only the three independent internal branches");
+        std::vector<ventilation::BranchValue> values(registry.size());
+        for (double pressure : {19.0, 21.0, 19.9}) {
+            n.pressures[0] = pressure;
+            n.density[0] += 0.01;
+            for (bool withJac : {false, true}) {
+                for (size_t i = 0; i < ids.size(); ++i) {
+                    double r = 0, ref = 0, a[2]{}, b[2]{};
+                    double* ja[] = {a, a+1};
+                    double* jb[] = {b, b+1};
+                    check(params[i].size() == 2, "two pressure parameters");
+                    if (params[i].size() != 2) return 1;
+                    check(balances[i]->evaluateNewton(params[i].data(), &r, withJac ? ja : nullptr,
+                            slots[i].data(), values.data()), "shared evaluation");
+                    check(balances[i]->Evaluate(params[i].data(), &ref, withJac ? jb : nullptr),
+                            "independent evaluation");
+                    check(r == ref && a[0] == b[0] && a[1] == b[1],
+                          "same residuals and derivatives with reversal and parallel branches");
+                }
+            }
+        }
+    }
     {
         // Rebuilds must classify the effective branch after timestep changes and
         // temporary fallback overrides. Caching the type on the edge is unsafe.

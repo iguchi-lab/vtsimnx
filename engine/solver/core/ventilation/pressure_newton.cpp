@@ -1,4 +1,5 @@
 #include "core/ventilation/pressure_newton.h"
+#include "core/ventilation/newton_branches.h"
 
 #include <Eigen/OrderingMethods>
 #include <Eigen/SparseCore>
@@ -17,10 +18,13 @@ struct BlockInfo {
     std::vector<double*> parameters;
     std::vector<int> columns;  // -1: 定数ブロック
     int residualOffset = 0;
+    const NewtonBalance* balance = nullptr;
+    std::vector<int> slots;
 };
 
 struct Layout {
     std::vector<BlockInfo> blocks;
+    std::vector<BranchValue> branchValues;
     std::vector<double*> unknowns;
     int numResiduals = 0;
     bool usable = true;
@@ -44,6 +48,7 @@ Layout buildLayout(ceres::Problem& problem) {
     }
     std::vector<ceres::ResidualBlockId> ids;
     problem.GetResidualBlocks(&ids);
+    BranchRegistry registry;
     layout.blocks.reserve(ids.size());
     for (auto id : ids) {
         if (problem.GetLossFunctionForResidualBlock(id) != nullptr) {
@@ -54,6 +59,8 @@ Layout buildLayout(ceres::Problem& problem) {
         BlockInfo info;
         info.cost = problem.GetCostFunctionForResidualBlock(id);
         problem.GetParameterBlocksForResidualBlock(id, &info.parameters);
+        info.balance = dynamic_cast<const NewtonBalance*>(info.cost);
+        if (info.balance) info.slots = info.balance->bindBranches(registry, info.parameters);
         info.columns.reserve(info.parameters.size());
         for (double* p : info.parameters) {
             const auto it = column.find(p);
@@ -63,6 +70,7 @@ Layout buildLayout(ceres::Problem& problem) {
         layout.numResiduals += info.cost->num_residuals();
         layout.blocks.push_back(std::move(info));
     }
+    layout.branchValues.resize(registry.size());
     if (layout.unknowns.empty() || layout.numResiduals < static_cast<int>(layout.unknowns.size())) {
         layout.usable = false;
         layout.reason = "underdetermined";
@@ -71,7 +79,7 @@ Layout buildLayout(ceres::Problem& problem) {
 }
 
 // 残差（と必要ならヤコビアン）を評価する。失敗・非有限なら false。
-bool evaluate(const Layout& layout, Eigen::VectorXd& r,
+bool evaluate(Layout& layout, Eigen::VectorXd& r,
               std::vector<Eigen::Triplet<double>>* triplets) {
     r.resize(layout.numResiduals);
     std::vector<double> local;
@@ -87,10 +95,14 @@ bool evaluate(const Layout& layout, Eigen::VectorXd& r,
                 if (block.columns[j] >= 0) jac[j] = jacStorage.data() + j * static_cast<size_t>(m);
             }
         }
-        if (!block.cost->Evaluate(block.parameters.data(), local.data(),
-                                  triplets != nullptr ? jac.data() : nullptr)) {
-            return false;
-        }
+        // Always traverse from the first block. Each evaluation overwrites
+        // a branch before its second endpoint can read it, even after failure.
+        auto** derivatives = triplets ? jac.data() : nullptr;
+        const bool ok = block.balance
+            ? block.balance->evaluateNewton(block.parameters.data(), local.data(), derivatives,
+                                             block.slots.data(), layout.branchValues.data())
+            : block.cost->Evaluate(block.parameters.data(), local.data(), derivatives);
+        if (!ok) return false;
         for (int i = 0; i < m; ++i) {
             if (!std::isfinite(local[static_cast<size_t>(i)])) return false;
             r[block.residualOffset + i] = local[static_cast<size_t>(i)];
@@ -139,7 +151,7 @@ PressureNewtonResult solvePressureNewton(ceres::Problem& problem, const Pressure
 
 PressureNewtonResult PressureNewtonCache::solve(const PressureNewtonOptions& options) {
     PressureNewtonResult result;
-    const Layout& layout = impl_->layout;
+    Layout& layout = impl_->layout;
     result.reusedLayout = impl_->used;
     impl_->used = true;
     if (!layout.usable) {
