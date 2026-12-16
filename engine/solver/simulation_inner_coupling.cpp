@@ -430,7 +430,7 @@ void runInnerCoupling(InnerCouplingContext& ctx,
         const bool airflowChanged = ctx.constants.temperatureCalc &&
             aircon::airflow::increaseAirflowForCoupledSolve(
                 ctx.ventilation, ctx.thermal.getGraph(), ctx.logs, logEnabled, ctx.fanSearch);
-        // Only the first two contiguous trial points may share a secant.
+        // Share secant history only across consecutive fan corrections.
         const bool corrected = tryHeatSpeed && !unphysicalTemperature && !airflowChanged &&
             coupledIter == heatSpeed.passes + 1 &&
             coupledIter + 3 < detail::effectiveMaxCouplingIterations(ctx.constants) &&

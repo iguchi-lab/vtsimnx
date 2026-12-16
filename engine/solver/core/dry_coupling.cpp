@@ -442,7 +442,14 @@ bool valid(const Vec& y, int nt) {
 
 bool improve(const Model& model, Vec& y, Evaluation& ev, int size, Result& result) {
     Eigen::FullPivLU<Mat> lu(ev.jac.topLeftCorner(size,size));
-    if (!lu.isInvertible()) return false;
+    if (!lu.isInvertible()) {
+        // A stopped coil may temporarily have outflow but no inflow while
+        // pressures are unbalanced. Restore flow directions at fixed T before
+        // retrying the full system. Never accept this pressure-only iterate.
+        if (size != y.size() || model.np == 0 || ev.mass <= massTol ||
+            model.idleAircon.empty()) return false;
+        return improve(model, y, ev, model.np, result);
+    }
     const Vec d = lu.solve(-ev.residual.head(size));
     const bool coupled = size == y.size();
     for (double scale = 1.; scale >= 1./65536; scale *= 0.5) {

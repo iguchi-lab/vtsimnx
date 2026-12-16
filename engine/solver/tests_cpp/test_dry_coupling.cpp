@@ -192,6 +192,32 @@ std::array<double,4> mixed(SimulationConstants c, Method method, bool condense) 
     return {start, changed, finalT, vent.getNode("P").current_p};
 }
 
+void stoppedCoil(SimulationConstants c) {
+    // The initial pressure drives both branches out of the stopped coil.
+    // At balance the outdoor stream crosses the coil and sets its temperature.
+    std::vector<VertexProperties> nodes;
+    for (std::string key : {"OA","AC","R"}) {
+        VertexProperties v{};
+        v.key = key;
+        v.type = key == "AC" ? "aircon" : "normal";
+        v.calc_p = v.calc_t = key == "AC";
+        v.current_p = key == "AC" ? 3. : key == "OA" ? 2. : 0.;
+        v.current_t = key == "OA" ? 12. : 20.;
+        v.on = false;
+        nodes.push_back(v);
+    }
+    std::vector<EdgeProperties> flows{edge("gap","OA","AC",0), edge("gap","AC","R",0)};
+    VentilationNetwork vent;
+    ThermalNetwork thermal;
+    std::ostringstream logs;
+    vent.buildFromData(nodes,flows,c,logs);
+    thermal.buildFromData(nodes,{},flows,c,logs);
+    const auto r = predict(vent,thermal,c,Method::HvacNewton);
+    check(r.accepted && r.massResidual <= 1e-9 && r.fullHeatResidual <= 1e-5 &&
+          std::abs(thermal.getNode("AC").current_t - 12.) < 1e-5,
+          "restore inflow before solving the stopped coil temperature");
+}
+
 void hvac(SimulationConstants c) {
     std::vector<VertexProperties> nodes;
     for (std::string key : {"OA","R","AC","SA","EA"}) {
@@ -338,6 +364,7 @@ int main() {
         ventilation::flow_curve::applySimulationTuning(c);
         derivatives();
         hvac(c);
+        stoppedCoil(c);
         const auto reference = mixed(c,Method::Picard,false);
         for (auto m : {Method::Picard,Method::Anderson,Method::Newton,Method::DirectNewton}) {
             const auto reduced = mixed(c,m,true);

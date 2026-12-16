@@ -361,7 +361,7 @@ bool HeatSpeedTrial::correct(VentilationNetwork& ventilation, const Graph& therm
                              HeatingFanSpeedSearch* search) {
     // Eliminate pressure and temperature at the current speed, then solve
     // s - clamp(Qreq(s)/Qrtd, floor, 1) = 0. Never accept a trial here.
-    if (passes >= 2 || (search && search->ownsSpeed())) return false;
+    if (passes >= (refineDuctFan() ? 3 : 2) || (search && search->ownsSpeed())) return false;
     const VertexProperties* unit = nullptr;
     for (auto v : boost::make_iterator_range(boost::vertices(thermal))) {
         if (thermal[v].getTypeCode() != VertexProperties::TypeCode::Aircon) continue;
