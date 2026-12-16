@@ -94,6 +94,19 @@ CoupledDelta tinyDelta() {
     return d;
 }
 
+void testCouplingTrace() {
+    simulation::CouplingProfile::Peak peak;
+    peak.consider("first", -2);
+    peak.consider("tie", 2);
+    expectTrue(peak.key == "first" && peak.delta == -2, "trace keeps first signed maximum");
+    simulation::CouplingProfile step, run;
+    expectTrue(!run.json().contains("trace"), "no trace by default");
+    step.record({1, 2});
+    run.merge(step, 17);
+    const auto out = run.json();
+    expectTrue(out.at("trace").at("rows").at(0).at(2) == 17, "trace carries timestep");
+}
+
 void testInnerCouplingBreakNoNeed() {
     auto c = baseConstants();
     c.pressureCalc = true;
@@ -809,6 +822,7 @@ void testParserPositiveIntegerIterations() {
 } // namespace
 
 int main() {
+    testCouplingTrace();
     testInnerCouplingBreakNoNeed();
     testInnerCouplingConvergedOnSecond();
     testInnerCouplingContinueOnFirst();

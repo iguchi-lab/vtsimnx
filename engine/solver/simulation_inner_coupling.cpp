@@ -35,6 +35,8 @@ struct PressureObservation {
     double pressureStart, thermalStart;
     std::string input, temperatureBand;
     bool sameSeed = true;
+    std::vector<double> previousFlows;
+    bool wasRefined = false;
 
     PressureObservation(CouplingProfile& p, const TimestepSolveMetrics& m, const Graph& g)
         : profile(p), pressureStart(m.pressureMs), thermalStart(m.thermalMs) {
@@ -98,6 +100,8 @@ struct PressureObservation {
         }
         profile.pressure.swap(pressures);
         profile.transport.swap(flows);
+        if (CouplingProfile::tracing()) previousFlows.swap(flows);
+        wasRefined = refine;
         profile.seen = true;
     }
 };
@@ -106,6 +110,46 @@ using detail::CouplingSnapshot;
 using detail::InnerCouplingAction;
 using detail::InnerCouplingEval;
 using detail::SeparatedHeatSources;
+
+// Only compare branch flows from consecutive solves in the same inner loop.
+// The signed difference follows the stored edge direction. A flow change is
+// an observation, not a stopping criterion.
+void traceCoupling(PressureObservation& observation, const VentilationNetwork& vent,
+                   const CouplingSnapshot& snap, const InnerCouplingEval& eval,
+                   int outer, size_t inner, const std::string& cause,
+                   const std::string& temperatureKey, double signedTemperature,
+                   double alpha, bool refined) {
+    auto& profile = observation.profile;
+    simulation::CouplingProfile::Peak pressure, flow, atPressure, atTemperature;
+    const auto& keys = vent.getPressureKeys();
+    const auto values = vent.collectPressureValues();
+    for (size_t i = 0; i < std::min({keys.size(), values.size(), snap.pressure.size()}); ++i)
+        pressure.consider(keys[i], values[i] - snap.pressure[i]);
+
+    const auto& g = vent.getGraph();
+    const auto& prev = observation.previousFlows;
+    const bool comparable = inner > 1 && prev.size() == 2 * boost::num_edges(g);
+    if (comparable) {
+        size_t i = 0;
+        for (auto e : boost::make_iterator_range(boost::edges(g))) {
+            const auto& a = g[boost::source(e, g)].key;
+            const auto& b = g[boost::target(e, g)].key;
+            const auto& edge = g[e];
+            const double change = edge.flow_rate - prev[i];
+            i += 2;
+            flow.consider(edge.unique_id, change);
+            if (a == pressure.key || b == pressure.key) atPressure.consider(edge.unique_id, change);
+            if (a == temperatureKey || b == temperatureKey) atTemperature.consider(edge.unique_id, change);
+        }
+    }
+    profile.record({outer, inner, cause, eval.blockers, refined, alpha,
+                    pressure.key, pressure.delta, temperatureKey, signedTemperature,
+                    comparable, flow.key, flow.delta, atPressure.key, atPressure.delta,
+                    atTemperature.key, atTemperature.delta, eval.delta.pressureChange,
+                    eval.delta.temperatureChange, eval.pressureTol, eval.temperatureTol});
+}
+
+
 using detail::calculateHumidityChangeByVertex;
 using detail::calculateMaxAbsDiff;
 using detail::calculateTemperatureChangeByVertex;
@@ -356,11 +400,11 @@ void runInnerCoupling(InnerCouplingContext& ctx,
             continue;
         }
 
+        std::size_t dominant = 0;
+        double signedChange = 0.0;
         double rawTemperatureChange = 0.0;
         double rawHumidityChange = 0.0;
         if (ctx.constants.temperatureCalc) {
-            std::size_t dominant = 0;
-            double signedChange = 0.0;
             rawTemperatureChange = calculateTemperatureChangeByVertex(
                 ctx.thermal.getGraph(), snap.temperature, &dominant, &signedChange);
             if (unphysicalTemperature) {
@@ -476,6 +520,8 @@ void runInnerCoupling(InnerCouplingContext& ctx,
             delta.temperatureChange =
                 std::max(rawTemperatureChange,
                          calculateTemperatureChangeByVertex(ctx.thermal.getGraph(), snap.temperature));
+            if (observation && CouplingProfile::tracing() && delta.temperatureChange > rawTemperatureChange)
+                calculateTemperatureChangeByVertex(ctx.thermal.getGraph(), snap.temperature, &dominant, &signedChange);
         }
         if (humidityActive) {
             delta.humidityChange =
@@ -522,6 +568,11 @@ void runInnerCoupling(InnerCouplingContext& ctx,
             delta,
             ctx.ventilation.getLastPressureConverged());
 
+        if (observation && CouplingProfile::tracing()) {
+            const std::string key = signedChange == 0 ? std::string{} : ctx.thermal.getGraph()[dominant].key;
+            traceCoupling(*observation, ctx.ventilation, snap, eval, outerLogIndex, coupledIter,
+                          cause, key, signedChange, passTemperatureAlpha, observation->wasRefined);
+        }
         if (eval.action == InnerCouplingAction::ThrowPressureNonConvergence) {
             logPressureFallbackStop(ctx.logs, logEnabled);
             throw Error(ErrorCode::PressureNotConverged,

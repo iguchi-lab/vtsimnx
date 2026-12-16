@@ -21,10 +21,11 @@ void appendTimestepDiagnostics(TimestepSolveMetrics& runMetrics,
     runMetrics.timestepRetryDiagnostics.appendTimestep(stepMetrics.timestepRetryDiagnostics, timestep);
 }
 
-void accumulateTimestepMetrics(TimestepSolveMetrics& runMetrics, const TimestepSolveMetrics& stepMetrics) {
+void accumulateTimestepMetrics(TimestepSolveMetrics& runMetrics, const TimestepSolveMetrics& stepMetrics,
+                               std::size_t timestep) {
     if (stepMetrics.couplingProfile) {
         if (!runMetrics.couplingProfile) runMetrics.couplingProfile.emplace();
-        runMetrics.couplingProfile->merge(*stepMetrics.couplingProfile);
+        runMetrics.couplingProfile->merge(*stepMetrics.couplingProfile, timestep);
     }
     runMetrics.outerIterations += stepMetrics.outerIterations;
     if (stepMetrics.outerIterationsMax > runMetrics.outerIterationsMax) {
@@ -169,7 +170,7 @@ void advanceTimestep(TimestepStateUpdater& state,
             throw;
         }
         appendTimestepDiagnostics(runMetrics, stepMetrics, timestepIndex);
-        accumulateTimestepMetrics(runMetrics, stepMetrics);
+        accumulateTimestepMetrics(runMetrics, stepMetrics, static_cast<std::size_t>(timestepIndex + 1));
     }
     airconController.endOnOffDurationTimestep(thermalNetwork);
 
