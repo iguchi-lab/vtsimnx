@@ -4,6 +4,7 @@
 #include "core/thermal/thermal_solver_linear_direct.h"
 #include <array>
 #include <cstdlib>
+#include "core/newton_rac_trial.h"
 #include <cmath>
 #include <iostream>
 #include <sstream>
@@ -220,6 +221,10 @@ void hvac(SimulationConstants c) {
     thermal.buildFromData(nodes,{wall},flows,c,logs);
     auto& ac=thermal.getNode("AC");
     ac.on=true;
+    ac.model="RAC";
+    ac.current_mode=AirconRequestedMode::Heating;
+    ac.ac_spec = nlohmann::json::parse(R"({"Q":{"heating":{"max":2.0},"cooling":{"max":2.0}}})");
+    ac.initializeAirconSpec();
     ac.current_pre_temp=20.;
     c.humidityCalc=true;
     setenv("VTSIMNX_BETA_COUPLING","newton_hvac",1);
@@ -231,6 +236,18 @@ void hvac(SimulationConstants c) {
           std::abs(thermal.getNode("EA").current_t-20)<1e-7 &&
           std::abs(thermal.getNode("SA").current_x-.005)<1e-10,"recovery boundaries");
     const double prev = ac.current_t;
+    check(feasibleRacTrial(ac,20,.008,30,.1,true) &&
+          !feasibleRacTrial(ac,20,.008,30,.2,true) &&
+          !feasibleRacTrial(ac,20,.008,30,0.,true) &&
+          !feasibleRacTrial(ac,20,.008,61,.01,true),"heating flow and safety limits");
+    ac.current_mode=AirconRequestedMode::Cooling;
+    check(feasibleRacTrial(ac,27,.018,15,.1,false) &&
+          !feasibleRacTrial(ac,27,.018,15,.1,true) &&
+          !feasibleRacTrial(ac,27,.008,4,.01,false),"latent cooling and safety limits");
+    ac.current_mode=AirconRequestedMode::Heating;
+    ac.current_pre_temp=35.;
+    check(!predict(vent,thermal,c,Method::HvacNewton).accepted &&
+          ac.current_t==prev,"capacity fallback even below 60 C");
     ac.current_pre_temp=59.;
     check(!predict(vent,thermal,c,Method::HvacNewton).accepted &&
           ac.current_t==prev,"outlet limit must fall back");
