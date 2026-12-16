@@ -5,8 +5,8 @@
 
 namespace ThermalSolverLinearDirect::detail {
 
-// Owned by one thermal network. Store indices, never edge descriptors or
-// references into a graph that could be rebuilt between predictions.
+// Owned by one thermal network. Persistent matching uses indices only.
+// Rebind dynamic balance edges on every pass before using them.
 struct DryAssembly {
     struct Link {
         Vertex a, b;
@@ -68,6 +68,8 @@ struct DryAssembly {
             const auto& ep = tg[e];
             if (s.a != boost::source(e,tg) || s.b != boost::target(e,tg) ||
                 s.type != ep.type) return false;
+            auto& balance = full.constantRows.balanceEdges[k-1];
+            if (!balance.plainConduction) balance.edge = e;
             if (s.type == "advection") continue;
             if (s.enabled != ep.current_enabled) return false;
             if (!s.enabled) continue;
