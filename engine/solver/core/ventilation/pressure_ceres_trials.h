@@ -28,7 +28,8 @@ public:
                                ceres::Solver::Summary& summary,
                                SolverSetup& setup,
                                double massBalanceMaxAbs,
-                               bool refineForCoupling = false);
+                               bool refineForCoupling = false,
+                               ventilation::PressureNewtonCache* cache = nullptr);
 
     TrialResult runSolverTrial(const std::string& startLog,
                                const std::string& successLog,

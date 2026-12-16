@@ -1,4 +1,5 @@
 #include "core/ventilation/flow_aggregation.h"
+#include "core/ventilation/pressure_newton.h"
 #include <cmath>
 #include <iostream>
 #include <sstream>
@@ -175,6 +176,52 @@ void testRestoredDeadEndKeepsEvaluatedZero() {
     expectNear(graph[edge].flow_rate, result.branchFlows.at("leaf"), 0.0, "restored leaf uses the same zero");
 }
 
+// Switch nonzeros without changing matrix size or nnz.
+struct SwitchLaw final : ceres::SizedCostFunction<2, 1, 1> {
+    bool swap = false;
+    double scale = 1.0;
+    bool Evaluate(double const* const* p, double* r, double** j) const override {
+        r[0] = scale * p[swap ? 1 : 0][0] - 2.0;
+        r[1] = scale * p[swap ? 0 : 1][0] - 4.0;
+        if (j) {
+            for (int col = 0; col < 2; ++col) {
+                if (!j[col]) continue;
+                j[col][0] = (col == 0) != swap ? scale : 0.0;
+                j[col][1] = (col == 1) != swap ? scale : 0.0;
+            }
+        }
+        return true;
+    }
+};
+
+void testNewtonCache() {
+    double x = 0, y = 0;
+    ceres::Problem problem;
+    auto* law = new SwitchLaw;
+    problem.AddResidualBlock(law, nullptr, &x, &y);
+    ventilation::PressureNewtonCache cache(problem);
+    ventilation::PressureNewtonOptions options;
+    options.residualTol = 1e-12;
+    for (int pass = 0; pass < 4; ++pass) {
+        law->scale = pass == 0 ? 1.0 : 2.0;
+        law->swap = pass >= 2;
+        x = y = 0;
+        auto result = cache.solve(options);
+        expectTrue(result.finished && result.reusedLayout == (pass > 0), "layout reuse");
+        expectTrue(result.patternAnalyses == (pass % 2 == 0) && result.factorizations == 1,
+                   "reuse only identical patterns, always factorize");
+        const double savedX = x, savedY = y;
+        x = y = 0;
+        auto fresh = ventilation::solvePressureNewton(problem, options);
+        expectTrue(fresh.finished && x == savedX && y == savedY, "same as fresh QR");
+    }
+    law->scale = 0;
+    x = 1; y = 3;
+    expectTrue(!cache.solve(options).finished && x == 1 && y == 3, "singular step restores inputs");
+    law->scale = 1;
+    expectTrue(cache.solve(options).finished, "recover after singular step");
+}
+
 void testArrayAggregationOrderAndReset() {
     ventilation::FlowAggregation sums;
     const std::vector<std::string> keys{"Z", "B", "A", "unused"};
@@ -212,6 +259,7 @@ void testArrayAggregationOrderAndReset() {
 } // namespace
 
 int main() {
+    testNewtonCache();
     testArrayAggregationOrderAndReset();
     testAcceptedBranchesReachHeatAndHumidity();
     testRestoredDeadEndKeepsEvaluatedZero();

@@ -111,9 +111,37 @@ bool evaluate(const Layout& layout, Eigen::VectorXd& r,
 
 } // namespace
 
+struct PressureNewtonCache::Impl {
+    explicit Impl(ceres::Problem& problem) : layout(buildLayout(problem)) {}
+    Layout layout;
+    bool used = false;
+    using Matrix = Eigen::SparseMatrix<double>;
+    Eigen::SparseQR<Matrix, Eigen::COLAMDOrdering<int>> qr;
+    std::vector<int> outer, inner;
+
+    // Matrix dimensions are fixed by layout. Zero derivatives can change
+    // the compressed column pattern even when the graph is unchanged.
+    bool matches(const Matrix& j) const {
+        return outer.size() == static_cast<size_t>(j.outerSize() + 1) &&
+               inner.size() == static_cast<size_t>(j.nonZeros()) &&
+               std::equal(outer.begin(), outer.end(), j.outerIndexPtr()) &&
+               std::equal(inner.begin(), inner.end(), j.innerIndexPtr());
+    }
+};
+
+PressureNewtonCache::PressureNewtonCache(ceres::Problem& problem)
+    : impl_(std::make_unique<Impl>(problem)) {}
+PressureNewtonCache::~PressureNewtonCache() = default;
+
 PressureNewtonResult solvePressureNewton(ceres::Problem& problem, const PressureNewtonOptions& options) {
+    return PressureNewtonCache(problem).solve(options);
+}
+
+PressureNewtonResult PressureNewtonCache::solve(const PressureNewtonOptions& options) {
     PressureNewtonResult result;
-    const Layout layout = buildLayout(problem);
+    const Layout& layout = impl_->layout;
+    result.reusedLayout = impl_->used;
+    impl_->used = true;
     if (!layout.usable) {
         result.reason = layout.reason;
         return result;
@@ -136,7 +164,7 @@ PressureNewtonResult solvePressureNewton(ceres::Problem& problem, const Pressure
     double cost = 0.5 * r.squaredNorm();
     result.initialCost = result.finalCost = cost;
     Eigen::SparseMatrix<double> J(layout.numResiduals, n);
-    Eigen::SparseQR<Eigen::SparseMatrix<double>, Eigen::COLAMDOrdering<int>> qr;
+    auto& qr = impl_->qr;
     Eigen::VectorXd trial;
     std::vector<double> xBase(static_cast<size_t>(n));
 
@@ -147,8 +175,20 @@ PressureNewtonResult solvePressureNewton(ceres::Problem& problem, const Pressure
         }
         J.setFromTriplets(triplets.begin(), triplets.end());
         J.makeCompressed();
-        qr.compute(J);
+        if (J.nonZeros() == 0) {
+            result.reason = "singular jacobian";
+            break;
+        }
+        if (!impl_->matches(J)) {
+            qr.analyzePattern(J);
+            impl_->outer.assign(J.outerIndexPtr(), J.outerIndexPtr() + J.outerSize() + 1);
+            impl_->inner.assign(J.innerIndexPtr(), J.innerIndexPtr() + J.nonZeros());
+            ++result.patternAnalyses;
+        }
+        qr.factorize(J);
+        ++result.factorizations;
         if (qr.info() != Eigen::Success || qr.rank() < n) {
+            impl_->outer.clear(); // Reanalyse after a failed or rank-deficient factorization.
             result.reason = "singular jacobian";
             break;
         }
