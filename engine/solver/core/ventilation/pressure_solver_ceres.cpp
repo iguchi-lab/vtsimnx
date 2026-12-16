@@ -255,7 +255,8 @@ void PressureCeresTrials::searchPrimaryPressure(const SimulationConstants& const
                                        ceres::Solver::Summary& summary,
                                        SolverSetup& setup,
                                        double massBalanceMaxAbs,
-                                       bool refineForCoupling) {
+                                       bool refineForCoupling,
+                                       ventilation::PressureNewtonCache* cache) {
     bool stopSearch = false;
     setup.acceptedEvaluation.reset();
     // A trial can end the search, but this flag never authorizes its output.
@@ -299,7 +300,8 @@ void PressureCeresTrials::searchPrimaryPressure(const SimulationConstants& const
         newtonOptions.residualTol = 0.1 * massBalanceMaxAbs;
         // 反復上限は Ceres 試行と同じ maxInnerIterations を超えない
         newtonOptions.maxIterations = static_cast<int>(std::min<std::size_t>(30, constants.maxInnerIterations));
-        const auto newton = ventilation::solvePressureNewton(problem, newtonOptions);
+        const auto newton = cache ? cache->solve(newtonOptions)
+                                  : ventilation::solvePressureNewton(problem, newtonOptions);
         if (newton.usable) {
             setup.newtonAttempted = true;
             setup.newtonIterations = newton.iterations;
@@ -311,7 +313,10 @@ void PressureCeresTrials::searchPrimaryPressure(const SimulationConstants& const
             std::ostringstream oss;
             oss << std::scientific << std::setprecision(6)
                 << "Newton: " << (newton.finished ? "収束" : "未収束") << " | iter=" << newton.iterations
-                << " | cost=" << newton.finalCost;
+                << " | cost=" << newton.finalCost
+                << " | layout_reused=" << newton.reusedLayout
+                << " | analyses=" << newton.patternAnalyses
+                << " | factorizations=" << newton.factorizations;
             if (!newton.finished) oss << " | 理由=" << newton.reason << " → Ceres";
             writeDomainLog(logFile_, "圧力", oss.str());
             if (newton.finished && checkSearchStop()) {
