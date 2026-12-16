@@ -1,4 +1,5 @@
 #include "core/ventilation/pressure_constraints.h"
+#include "core/ventilation/newton_branches.h"
 #include "core/ventilation/flow_calculation.h"
 #include "core/ventilation/flow_jacobian.h"
 #include "core/ventilation/mass_flow.h"
@@ -26,7 +27,7 @@ namespace {
 // Production residual layout: one scalar Ceres block per incident unknown
 // pressure (and optional opening flow). Dense all-pressure blocks were removed
 // once sparse/scalar production callers were the only path (Issue #153).
-class FlowBalanceConstraintImpl : public ceres::CostFunction {
+class FlowBalanceConstraintImpl final : public ventilation::NewtonBalance {
 public:
     FlowBalanceConstraintImpl(
         const std::vector<Vertex>& vertices, bool singleNode, const Graph& graph,
@@ -106,8 +107,42 @@ public:
         problem.AddResidualBlock(this, nullptr, blocks);
     }
 
+    std::vector<int> bindBranches(ventilation::BranchRegistry& registry,
+                                  const std::vector<double*>& parameters) const override {
+        std::vector<int> slots;
+        slots.reserve(terms_.size());
+        for (const auto& term : terms_) {
+            int slot = 0;
+            if (term.sourceIndex >= 0 && term.targetIndex >= 0 && term.flowIndex < 0) {
+                // Distinguish parallel branches, even when both endpoints coincide.
+                const ventilation::BranchBinding binding{static_cast<int>(registry.size()) + 1,
+                    parameters[term.sourceIndex], parameters[term.targetIndex], densityByVertex_, mass_};
+                const auto [it, inserted] = registry.emplace(&graph_[term.edge], binding);
+                const auto& first = it->second;
+                if (inserted) slot = first.slot;
+                else if (first.source == binding.source && first.target == binding.target &&
+                         first.densities == binding.densities && first.mass == binding.mass)
+                    slot = -first.slot;
+            }
+            slots.push_back(slot);
+        }
+        return slots;
+    }
+
     bool Evaluate(double const* const* parameters, double* residuals,
                   double** jacobians) const override {
+        return evaluateTerms<false>(parameters, residuals, jacobians, nullptr, nullptr);
+    }
+
+    bool evaluateNewton(double const* const* parameters, double* residuals, double** jacobians,
+                        const int* slots, ventilation::BranchValue* values) const override {
+        return evaluateTerms<true>(parameters, residuals, jacobians, slots, values);
+    }
+
+private:
+    template<bool Shared>
+    bool evaluateTerms(double const* const* parameters, double* residuals, double** jacobians,
+                       const int* slots, ventilation::BranchValue* values) const {
         if (jacobians != nullptr) {
             for (size_t i = 0; i < parameterIndices_.size(); ++i) {
                 if (jacobians[i] != nullptr) jacobians[i][0] = 0.0;
@@ -125,6 +160,7 @@ public:
         double inflow = 0.0;
         double outflow = 0.0;
         for (const auto& term : terms_) {
+            const int slot = Shared ? *slots++ : 0;
             if (term.flowIndex >= 0) {
                 double q = parameters[term.flowIndex][0];
                 double ratio = 1.0;
@@ -138,42 +174,49 @@ public:
                 addJacobian(term.flowIndex, term.in ? ratio : -ratio);
                 continue;
             }
-            const auto& ep = graph_[term.edge];
-            const double sourceDensity = densityAt(term.source);
-            const double targetDensity = densityAt(term.target);
-            const double sTotal = pressure(term.source, term.sourceIndex)
-                - sourceDensity * archenv::GRAVITY * ep.h_from;
-            const double tTotal = pressure(term.target, term.targetIndex)
-                - targetDensity * archenv::GRAVITY * ep.h_to;
-            const double dp = sTotal - tTotal;
             double q = 0.0;
             double derivative = 0.0;
-            if (term.gap) {
-                // 歩幅の判定で求めた値を、同じ圧力でのヤコビアンの評価に使い回す。
-                if (!(dp == term.gapPressure)) {
-                    term.gapFlow = term.gap->evaluate(dp);
-                    term.gapPressure = dp;
-                }
-                const auto& gap = term.gapFlow;
-                q = gap.flow;
-                derivative = gap.derivative;
-            } else if (mass_) {
-                const double rhoK = ventilation::coefficientDensity(dp, sourceDensity, targetDensity);
-                q = FlowCalculation::calculateUnifiedFlow(dp, ep, term.law, rhoK);
-                if (jacobians != nullptr) {
-                    derivative = FlowJacobianCommon::calculateJacobian(dp, ep, term.law, rhoK);
-                }
+            if (slot < 0) {
+                const auto& value = values[-slot - 1];
+                q = value.flow;
+                derivative = value.derivative;
             } else {
-                q = FlowCalculation::calculateUnifiedFlow(dp, ep, term.law);
-                if (jacobians != nullptr) {
-                    derivative = FlowJacobianCommon::calculateJacobian(dp, ep, term.law);
+                const auto& ep = graph_[term.edge];
+                const double sourceDensity = densityAt(term.source);
+                const double targetDensity = densityAt(term.target);
+                const double sTotal = pressure(term.source, term.sourceIndex)
+                    - sourceDensity * archenv::GRAVITY * ep.h_from;
+                const double tTotal = pressure(term.target, term.targetIndex)
+                    - targetDensity * archenv::GRAVITY * ep.h_to;
+                const double dp = sTotal - tTotal;
+                if (term.gap) {
+                    // 歩幅の判定で求めた値を、同じ圧力でのヤコビアンの評価に使い回す。
+                    if (!(dp == term.gapPressure)) {
+                        term.gapFlow = term.gap->evaluate(dp);
+                        term.gapPressure = dp;
+                    }
+                    const auto& gap = term.gapFlow;
+                    q = gap.flow;
+                    derivative = gap.derivative;
+                } else if (mass_) {
+                    const double rhoK = ventilation::coefficientDensity(dp, sourceDensity, targetDensity);
+                    q = FlowCalculation::calculateUnifiedFlow(dp, ep, term.law, rhoK);
+                    if (jacobians != nullptr) {
+                        derivative = FlowJacobianCommon::calculateJacobian(dp, ep, term.law, rhoK);
+                    }
+                } else {
+                    q = FlowCalculation::calculateUnifiedFlow(dp, ep, term.law);
+                    if (jacobians != nullptr) {
+                        derivative = FlowJacobianCommon::calculateJacobian(dp, ep, term.law);
+                    }
                 }
-            }
-            if (mass_) {
-                const double ratio =
-                    ventilation::massFlowRatio(term.law, q, sourceDensity, targetDensity);
-                q *= ratio;
-                derivative *= ratio;
+                if (mass_) {
+                    const double ratio =
+                        ventilation::massFlowRatio(term.law, q, sourceDensity, targetDensity);
+                    q *= ratio;
+                    derivative *= ratio;
+                }
+                if (slot > 0) values[slot - 1] = {q, derivative};
             }
             if (term.out) outflow += q;
             if (term.in) inflow += q;
