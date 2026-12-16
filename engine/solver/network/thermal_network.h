@@ -5,6 +5,7 @@
 #include "vtsim_solver.h"
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <vector>
 #include <fstream>
 #include <ostream>
@@ -68,14 +69,17 @@ private:
     mutable std::vector<Edge> heatRateEdgesOrderedCapacity;
     mutable std::vector<std::string> heatRateKeysOrderedCapacity;
 
-    // 換気→熱の移流エッジ同期用キャッシュ（graph が不変な前提で構築は1回）
-    // key: (sourceVertex<<32 | targetVertex)
-    // value: 同一 source/target を持つ移流エッジ群（重複ペア対応）
-    mutable bool advectionEdgeCacheInitialized = false;
-    mutable std::unordered_map<std::uint64_t, std::vector<Edge>> advectionEdgesByVertexPair;
-    // 換気枝 unique_id → 熱側移流エッジ（"advection_" + vent.unique_id で一意対応、順序に依存しない）
-    mutable std::unordered_map<std::string, Edge> advectionEdgeByVentUniqueId;
-    // 頂点に出入りする移流エッジ（向きは問わない）。空調の吹出先探索で全エッジを走査しないために使う。
+    // 熱側の枝はグラフの再構築・追加時に再索引する。
+    struct TransferSlot {
+        std::string ventId;
+        std::optional<Edge> target;
+    };
+    const Graph* indexedGraph_ = nullptr;
+    std::unordered_map<std::string, Edge> advectionById_;
+    std::vector<TransferSlot> transferSlots_;
+    std::vector<Edge> responseEdges_;
+    void ensureTransferIndex();
+
     // 毎ステップ更新が要る頂点・枝（時系列を持つもの、空調）。それ以外は値が変わらない。
     mutable bool timestepUpdateCacheInitialized = false;
     mutable std::vector<Vertex> timestepUpdateVertices;

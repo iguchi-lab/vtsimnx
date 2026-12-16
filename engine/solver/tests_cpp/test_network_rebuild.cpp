@@ -143,6 +143,39 @@ int main() {
                    "thermal: first duplicate A->B advection edge should keep its own flow_rate");
         expectTrue(std::abs(duplicatedPairFlows[1] - 2.0) < 1e-12,
                    "thermal: second duplicate A->B advection edge should keep its own flow_rate");
+
+        const auto checkTransfer = [&](double scale) {
+            for (auto e : boost::make_iterator_range(boost::edges(ventNet.getGraph()))) {
+                auto& ep = ventNet.getGraph()[e];
+                const bool first = ep.unique_id == ventEdgesDup[0].unique_id;
+                ep.flow_rate = first ? -scale : scale;
+                ep.advection_density_ratio = first ? 0.9 : 1.1;
+                ep.current_enabled = !first;
+                ep.current_humidity_generation = first ? 0.001 : 0.002;
+            }
+            thermalNet.syncFlowRatesFromVentilationNetwork(ventNet);
+            int checked = 0;
+            for (auto e : boost::make_iterator_range(boost::edges(thermalNet.getGraph()))) {
+                const auto& ep = thermalNet.getGraph()[e];
+                if (ep.getTypeCode() != EdgeProperties::TypeCode::Advection) continue;
+                const bool first = ep.unique_id == "advection_" + ventEdgesDup[0].unique_id;
+                expectTrue(ep.flow_rate == (first ? -scale : scale) &&
+                           ep.advection_density_ratio == (first ? 0.9 : 1.1) &&
+                           ep.current_enabled == !first &&
+                           ep.current_humidity_generation == (first ? 0.001 : 0.002),
+                           "each parallel branch must receive its current values");
+                ++checked;
+            }
+            expectTrue(checked == 2, "missing advection edges");
+        };
+        checkTransfer(3.0);
+        auto reversed = ventEdgesDup;
+        std::reverse(reversed.begin(), reversed.end());
+        ventNet.buildFromData(nodes, reversed, constants, logs);
+        checkTransfer(4.0);
+        thermalNet.buildFromData(nodes, thEdgesEmpty, reversed, constants, logs);
+        thermalNet.commitResponseConductionHistory();
+        checkTransfer(5.0);
     }
 
     // 潜熱持ち越しは ThermalNetwork 所有: 別インスタンスへ混入しない / buildFromData でクリア
