@@ -168,7 +168,7 @@ bool AirconController::checkAndAdjustDuctCentralAirflow(ThermalNetwork& thermalN
         // the new fan curve. Keep the heat basis and fan law unchanged.
         static const bool refresh = [] {
             const auto* v = std::getenv("VTSIMNX_RH95_AFTER_FAN");
-            return v && std::string_view(v) == "1";
+            return !v || std::string_view(v) == "1";
         }();
         if (refresh && fanPresent && context.operationMode == OperationMode::Cooling &&
             nodeProps.aircon_control_state == AirconControlState::SetpointControlled &&
