@@ -87,8 +87,13 @@ struct Model {
         for (auto v : boost::make_iterator_range(boost::vertices(vg))) {
             auto it = keys.find(vg[v].key);
             if (it == keys.end()) return false;
-            touchesVent[it->second] = boost::in_degree(v,vg) || boost::out_degree(v,vg);
             if (vg[v].calc_p) pi[v] = np++;
+        }
+        for (auto e : boost::make_iterator_range(boost::edges(vg))) {
+            touchesVent[keys.at(vg[boost::source(e,vg)].key)] = true;
+            touchesVent[keys.at(vg[boost::target(e,vg)].key)] = true;
+            if (FlowCalculation::resolveFlowLaw(vg[e]) == FlowCalculation::FlowLaw::Unknown)
+                return false;
         }
         std::vector<Vertex> walls;
         for (auto v : boost::make_iterator_range(boost::vertices(tg))) {
@@ -112,11 +117,10 @@ struct Model {
             row[v] = i;
             full.b[i] = tg[v].heat_source;
         }
-        for (auto v : boost::make_iterator_range(boost::vertices(vg)))
-            if (touchesVent[keys.at(vg[v].key)]) ti[v] = row[keys.at(vg[v].key)];
-        for (auto e : boost::make_iterator_range(boost::edges(vg)))
-            if (FlowCalculation::resolveFlowLaw(vg[e]) == FlowCalculation::FlowLaw::Unknown)
-                return false;
+        for (auto v : boost::make_iterator_range(boost::vertices(vg))) {
+            const auto thermal = keys.at(vg[v].key);
+            if (touchesVent[thermal]) ti[v] = row[thermal];
+        }
 
         // Each parallel edge contributes separately; prepare() sums duplicate entries.
         for (auto e : boost::make_iterator_range(boost::edges(tg))) {
