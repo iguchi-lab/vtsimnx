@@ -25,7 +25,7 @@ void expectTrue(bool cond, const std::string& msg) {
 void addNode(ThermalNetwork& net, const std::string& key, bool calcT, double t, double volume = 0.0) {
     VertexProperties v{};
     v.key = key;
-    v.type = "normal";
+    v.type = (key == "W1" || key == "W2" || key == "W3") ? "layer" : "normal";
     v.calc_t = calcT;
     v.current_t = t;
     v.current_x = 0.008;
@@ -111,7 +111,7 @@ EdgeProperties& edgeById(ThermalNetwork& net, const std::string& id) {
     throw std::runtime_error("edge not found: " + id);
 }
 
-void run(bool moist) {
+void run(bool moist, bool condensed = false) {
     const std::string mode = moist ? "moist: " : "dry: ";
     ThermalNetwork net;
     build(net);
@@ -152,9 +152,12 @@ void run(bool moist) {
     };
     for (const auto& [label, change] : steps) {
         change();
+        constants.useCondensedThermal = condensed;
         std::vector<double> before;
         for (auto v : boost::make_iterator_range(boost::vertices(g))) before.push_back(g[v].current_t);
         ThermalSolverLinearDirect::solveTemperaturesLinearDirect(net, constants, log, reused);
+        expectTrue((net.getLastThermalMethod() == "Schur") == condensed, mode + label + ": method");
+        constants.useCondensedThermal = false;
         std::vector<double> t;
         for (auto v : boost::make_iterator_range(boost::vertices(g))) t.push_back(g[v].current_t);
         const double required = node("AC").required_heat_w;
@@ -172,6 +175,13 @@ void run(bool moist) {
                    mode + label + ": required heat");
         expectTrue(maxBalance < 1e-7 && net.getLastThermalMaxBalance() < 1e-7, mode + label + ": heat balance");
     }
+    if (condensed) {
+        ThermalSolverLinearDirect::solveTemperaturesLinearDirect(net, constants, log, reused);
+        expectTrue(net.getLastThermalMethod().find("Schur") == std::string::npos, "back to direct");
+        constants.useCondensedThermal = true;
+        ThermalSolverLinearDirect::solveTemperaturesLinearDirect(net, constants, log, reused);
+        expectTrue(net.getLastThermalMethod() == "Schur", "back to condensed");
+    }
     // 壁体の行（W1〜W3）だけが一定として控えられる。
     std::size_t count = 0;
     for (auto flag : reused.system.constantRows.isConstant) count += flag;
@@ -181,8 +191,27 @@ void run(bool moist) {
 } // namespace
 
 int main() {
+    {
+        ThermalNetwork net;
+        addNode(net, "room", true, 17.);
+        addNode(net, "outside", false, 5.);
+        addConductance(net, "loss", "room", "outside", 10.);
+        SimulationConstants c{};
+        c.timestep = 3600;
+        c.temperatureCalc = true;
+        c.thermalTolerance = 1e-6;
+        c.useCondensedThermal = true;
+        DirectTSolverContext ctx;
+        std::ostringstream log;
+        ThermalSolverLinearDirect::solveTemperaturesLinearDirect(net, c, log, ctx);
+        expectTrue(net.getLastThermalMethod().find("Schur-fallback/") == 0, "no wall fallback");
+        expectTrue(std::abs(net.getGraph()[net.getKeyToVertex().at("room")].current_t - 5.) < 1e-10,
+                   "fallback temperature");
+    }
     run(false);
     run(true);
+    run(false, true);
+    run(true, true);
     if (g_failures == 0) {
         std::cout << "[OK] test_thermal_constant_rows\n";
         return 0;

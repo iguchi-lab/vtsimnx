@@ -120,6 +120,7 @@ struct SimulationConstants {
     // 外壁風圧の固定圧ノード。未指定なら calc_p=false の全ノード。
     // 空配列は風圧継続を無効化する。
     std::optional<std::vector<std::string>> windPressureNodes;
+    bool useCondensedThermal = false;
 };
 
 // thermalTolerance のみ設定したテスト/旧コード向けの実効値。

@@ -139,8 +139,12 @@ def main():
     parser.add_argument("weather", type=Path, help="東京 36301120_SE.has")
     parser.add_argument("--output", type=Path, help="入力configをJSONで保存")
     parser.add_argument("--run", action="store_true", help="APIへ1回送信")
+    parser.add_argument("--thermal-solver", choices=("direct", "condensed"),
+                        help="熱の解法。省略時は従来の直接法")
     args = parser.parse_args()
     config = build_input_data(args.weather)
+    if args.thermal_solver:
+        config["simulation"]["thermal_solver"] = args.thermal_solver
     print({k: len(config[k]) for k in ("nodes", "surfaces", "ventilation_branches")})
     if args.output:
         with args.output.open("x", encoding="utf-8") as f:

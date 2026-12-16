@@ -1,6 +1,8 @@
 #include "core/thermal/thermal_solver_linear_direct.h"
 #include "core/thermal/thermal_direct_internal.h"
 
+#include "core/thermal/thermal_schur.h"
+
 #include <cstdlib>
 #include <string>
 
@@ -163,7 +165,14 @@ void solveTemperaturesLinearDirect(ThermalNetwork& network,
     ctx.lastCoeffSig = coeffSig;
     ctx.lastCoeffSigBreakdown = coeffSigBreakdown;
 
-    bool canReuseFactorization = true;
+    if (ctx.condensedMode != constants.useCondensedThermal) {
+        ctx.invalidateFor(ThermalChange::Values);
+        ctx.condensedMode = constants.useCondensedThermal;
+    }
+    if (!ctx.system.constantRows.matches(n, coeffSigBreakdown.enableSig, ctx.topology.moist.enabled))
+        ctx.schur.reset();
+
+    bool canReuseFactorization = !ctx.condensedMode;
     if (!ctx.sparseLu.analyzed) { canReuseFactorization = false; ++ctx.stats.reuseMissNotAnalyzed; }
     if (!(ctx.sparseLu.factorized || (ctx.chol.analyzed && ctx.chol.factorized))) {
         canReuseFactorization = false;
@@ -181,7 +190,7 @@ void solveTemperaturesLinearDirect(ThermalNetwork& network,
                                   std::string(env) == "TRUE" || std::string(env) == "on");
     }();
     bool canWoodburyLowRankUpdate =
-        enableWoodburyAirconUpdate &&
+        !ctx.condensedMode && enableWoodburyAirconUpdate &&
         !canReuseFactorization &&
         ctx.sparseLu.analyzed &&
         ctx.sparseLu.n == static_cast<int>(n) &&
@@ -234,6 +243,22 @@ void solveTemperaturesLinearDirect(ThermalNetwork& network,
         ctx.solutionReuse.coeffSig == coeffSig &&
         ctx.solutionReuse.rhsHash == rhsHash &&
         ctx.solutionReuse.temperatures.size() == n;
+    if (ctx.condensedMode) {
+        if (!ctx.schur) {
+            ctx.schur = std::make_shared<detail::ThermalSchur>();
+            ctx.schur->prepare(ctx.system, [&](int i) {
+                const Vertex v = ctx.topology.parameterIndexToVertex[i];
+                return ctx.system.constantRows.isConstant[i] &&
+                       graph[v].getTypeCode() == VertexProperties::TypeCode::Layer;
+            });
+        }
+        solved = ctx.schur->solve(ctx.system, temperatures,
+                                  effectiveThermalLinearResidualRelativeTolerance(constants));
+        if (solved) {
+            ++ctx.stats.solveFull;
+            method = "Schur";
+        }
+    }
     if (canReuseFactorization) {
         ++ctx.stats.solveCached;
         if (canReusePreviousSolution) {
@@ -252,7 +277,7 @@ void solveTemperaturesLinearDirect(ThermalNetwork& network,
                 logFile,
                 method);
         }
-    } else {
+    } else if (!solved) {
         ++ctx.stats.solveFull;
         if (canWoodburyLowRankUpdate && !ctx.sparseLu.factorized) {
             canWoodburyLowRankUpdate =
@@ -305,6 +330,8 @@ void solveTemperaturesLinearDirect(ThermalNetwork& network,
     if (!solved) {
         throw std::runtime_error("thermal solve failed (direct absolute T solver)");
     }
+
+    if (ctx.condensedMode && method != "Schur") method = "Schur-fallback/" + method;
 
     // A global RHS scale mixes heat-balance rows [W] with temperature
     // constraints [K]. Validate the latter independently before accepting or
