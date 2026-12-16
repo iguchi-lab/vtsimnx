@@ -112,6 +112,54 @@ std::array<double,4> run(SimulationConstants c, Method method, double wind, bool
     return {vent.getNode("A").current_p,vent.getNode("B").current_p,
             vent.getNode("A").current_t,vent.getNode("B").current_t};
 }
+
+std::array<double,4> mixed(SimulationConstants c, Method method, bool condense) {
+    std::vector<VertexProperties> nodes;
+    for (std::string key : {"U","O","W","P","B","A"}) {
+        VertexProperties v{};
+        v.key = key;
+        v.type = condense && key=="W" ? "layer" : "normal";
+        v.calc_p = key=="A" || key=="P";
+        v.calc_t = key!="P" && key!="O";
+        v.current_t = key=="O" ? 8 : 21;
+        v.current_p = key=="O" ? -2 : key=="B" ? 2 : 0;
+        v.heat_source = key=="A" ? 950 : key=="B" ? 700 : 0;
+        nodes.push_back(v);
+    }
+    std::vector<EdgeProperties> flows = {edge("gap","A","O",0),edge("gap","P","A",0),
+        edge("gap","B","P",0),edge("gap","B","A",0)};
+    std::vector<EdgeProperties> heat = {edge("conductance","A","W",0),
+        edge("conductance","W","O",0),edge("conductance","W","U",0),
+        edge("conductance","B","O",0)};
+    for (auto& e : heat) e.conductance = 150;
+    VentilationNetwork vent;
+    ThermalNetwork thermal;
+    std::ostringstream logs;
+    vent.buildFromData(nodes,flows,c,logs);
+    thermal.buildFromData(nodes,heat,flows,c,logs);
+    auto solve = [&](bool reuse) {
+        auto r = predict(vent,thermal,c,method);
+        check(r.pressures==2 && r.temperatures==(condense?3:4) && r.walls==int(condense),
+              "independent unknown counts");
+        check(r.accepted && r.fullHeatResidual<=1e-5 && r.massResidual<=1e-9,
+              "mixed balance");
+        check(r.reusedWallFactor==reuse,"wall factor invalidation");
+        check(vent.getNode("P").current_t==21 && vent.getNode("B").current_p==2 &&
+              thermal.getNode("W").current_t==21,"fixed values and history");
+        return vent.getNode("A").current_t;
+    };
+    const double start = solve(false);
+    thermal.getNode("W").heat_source += 500;
+    const double changed = solve(condense);
+    check(changed > start,"wall load not refreshed");
+    auto& g = thermal.getGraph();
+    auto edges = boost::edges(g);
+    for (auto it=edges.first; it!=edges.second; ++it)
+        if (g[*it].type=="conductance") g[*it].conductance *= 1.5;
+    const double finalT = solve(false);
+    check(finalT < changed,"conductance not refreshed");
+    return {start, changed, finalT, vent.getNode("P").current_p};
+}
 } // namespace
 
 int main() {
@@ -124,6 +172,12 @@ int main() {
         c.logVerbosity = 0;
         ventilation::flow_curve::applySimulationTuning(c);
         derivatives();
+        const auto reference = mixed(c,Method::Picard,false);
+        for (auto m : {Method::Picard,Method::Anderson,Method::Newton}) {
+            const auto reduced = mixed(c,m,true);
+            for (size_t i=0;i<reference.size();++i)
+                check(std::abs(reduced[i]-reference[i])<1e-5,"Schur comparison");
+        }
         for (double wind : {-2.,2.}) {
             for (bool fan : {false,true}) {
                 auto ref = run(c,Method::Picard,wind,fan);

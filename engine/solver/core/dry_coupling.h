@@ -21,6 +21,11 @@ struct Result {
     bool accepted = false;
     int iterations = 0;
     int evaluations = 0;
+    int pressures = 0;
+    int temperatures = 0; // retained after elimination
+    int walls = 0;
+    bool reusedWallFactor = false;
+    double fullHeatResidual = 0.0;
     int accelerated = 0;
     double massResidual = 0.0;
     double heatResidual = 0.0;
@@ -28,9 +33,9 @@ struct Result {
 
 // Only the ventilation starting values are changed, and only after convergence.
 // Fixed temperature boundaries and the thermal time history remain untouched.
-Result predict(VentilationNetwork& vent, const ThermalNetwork& thermal,
+Result predict(VentilationNetwork& vent, ThermalNetwork& thermal,
                const SimulationConstants& constants, Method method);
-void tryPrediction(VentilationNetwork& vent, const ThermalNetwork& thermal,
+void tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
                    const SimulationConstants& constants, std::ostream& logs);
 
 } // namespace beta_coupling
