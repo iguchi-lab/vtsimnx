@@ -109,23 +109,7 @@ void buildLinearSystemAbsoluteFast(const Graph& graph, const TopologyCache& topo
     const bool reuseConstantRows = plan.matches(n, enableSig, topo.moist.enabled);
     system.unconstrainedRows.assign(n, false);
     std::fill(system.b.begin(), system.b.end(), 0.0);
-    for (size_t i = 0; i < n; ++i) {
-        if (!(reuseConstantRows && plan.isConstant[i])) std::fill(system.A[i].begin(), system.A[i].end(), 0.0);
-    }
-
-    std::vector<uint8_t> isFixedRow(n, 0);
-    std::vector<double> fixedTemp(n, 0.0);
-    for (size_t i = 0; i < n; ++i) {
-        Vertex v = topo.parameterIndexToVertex[i];
-        for (auto v_ac : topo.airconBySetVertex[static_cast<size_t>(v)]) {
-            if (graph[v_ac].on) {
-                isFixedRow[i] = 1;
-                fixedTemp[i] = graph[v_ac].current_pre_temp;
-                break;
-            }
-        }
-    }
-
+    std::vector<size_t> zeroRows;
     auto addCoeffOrKnownToB = [&](size_t row, const TopologyCache::RowIndexMap& rowMap, Vertex colVertex, double aCoeff) {
         int colIdx = topo.vertexToParameterIndex[static_cast<size_t>(colVertex)];
         if (colIdx >= 0) {
@@ -150,20 +134,28 @@ void buildLinearSystemAbsoluteFast(const Graph& graph, const TopologyCache& topo
     };
 
     for (size_t i = 0; i < n; ++i) {
-        if (isFixedRow[i]) {
-            system.b[i] = fixedTemp[i];
-            int local = topo.rowIndexMaps[i].get(static_cast<int>(i));
-            if (local >= 0) system.A[i][static_cast<size_t>(local)] = 1.0;
-            continue;
-        }
-
-        Vertex v = topo.parameterIndexToVertex[i];
-        system.b[i] += thermal_edge_physics::heatSourceToRhs(graph[v].heat_source);
+        const Vertex v = topo.parameterIndexToVertex[i];
         if (reuseConstantRows && plan.isConstant[i]) {
-            system.b[i] = constantRowRhs(graph, plan, i, system.b[i]);
+            // 設定温度の候補行とゼロ行は一定行に含めない。右辺だけ更新する。
+            system.b[i] = constantRowRhs(graph, plan, i,
+                system.b[i] + thermal_edge_physics::heatSourceToRhs(graph[v].heat_source));
             continue;
         }
 
+        auto& row = system.A[i];
+        std::fill(row.begin(), row.end(), 0.0);
+        const auto& units = topo.airconBySetVertex[static_cast<size_t>(v)];
+        const auto active = std::find_if(units.begin(), units.end(),
+                                         [&](Vertex ac) { return graph[ac].on; });
+        if (active != units.end()) {
+            system.b[i] = graph[*active].current_pre_temp;
+            const int local = topo.rowIndexMaps[i].get(static_cast<int>(i));
+            if (local >= 0) row[static_cast<size_t>(local)] = 1.0;
+            else zeroRows.push_back(i);
+            continue;
+        }
+
+        system.b[i] += thermal_edge_physics::heatSourceToRhs(graph[v].heat_source);
         if (graph[v].getTypeCode() == VertexProperties::TypeCode::Aircon && graph[v].on) {
             Vertex setV = topo.airconSetVertex[static_cast<size_t>(v)];
             if (setV != std::numeric_limits<Vertex>::max())
@@ -173,17 +165,13 @@ void buildLinearSystemAbsoluteFast(const Graph& graph, const TopologyCache& topo
         } else {
             processNodeNet(i, topo.rowIndexMaps[i], v, 1.0);
         }
+        if (std::none_of(row.begin(), row.end(), [](double a) { return a != 0.0; }))
+            zeroRows.push_back(i);
     }
     // A zero-volume plenum disconnected by a stopped fan has no temperature
     // equation. Retaining its last temperature is a gauge, not added heat.
     // Require both a zero row and a zero column; never hide an unbalanced
     // through-flow or an active setpoint constraint.
-    std::vector<size_t> zeroRows;
-    for (size_t i = 0; i < n; ++i) {
-        if (reuseConstantRows && plan.isConstant[i]) continue;  // 0 でない係数を持つ行だけを控えている
-        if (std::none_of(system.A[i].begin(), system.A[i].end(), [](double v) { return v != 0.0; }))
-            zeroRows.push_back(i);
-    }
     if (!zeroRows.empty()) {
         std::vector<bool> nonzeroColumn(n, false);
         for (size_t i = 0; i < n; ++i)
