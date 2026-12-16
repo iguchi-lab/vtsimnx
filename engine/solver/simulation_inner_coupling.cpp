@@ -15,6 +15,8 @@
 #include "utils/utils.h"
 
 #include <algorithm>
+#include <cstdlib>
+#include <string_view>
 #include <chrono>
 #include <cmath>
 #include <limits>
@@ -345,7 +347,10 @@ void runInnerCoupling(InnerCouplingContext& ctx,
         composeHeatSourcesIntoGraph(ctx.thermal.getGraph(), heatSources);
         // Only the first outer pass can take the shortcut. A failed final state
         // check therefore always restarts with the ordinary coupled solver.
-        if (coupledIter == 1 && outerIteration == 0 &&
+        const char* mode = coupledIter == 1 && outerIteration == 0
+            ? std::getenv("VTSIMNX_BETA_COUPLING") : nullptr;
+        const bool hvacTrial = mode && std::string_view(mode) == "newton_hvac";
+        if (mode && !hvacTrial &&
             beta_coupling::tryPrediction(ctx.ventilation, ctx.thermal, ctx.constants, ctx.logs)) {
             step = CoupledStepData{};
             step.flowRates = ctx.ventilation.collectFlowRateMap();
@@ -376,7 +381,14 @@ void runInnerCoupling(InnerCouplingContext& ctx,
         if (profile) observation.emplace(*metrics->couplingProfile, *metrics, ctx.ventilation.getGraph());
         const std::string loopMeta =
             appendLoopMeta(meta, outerLogIndex, static_cast<int>(coupledIter));
-        {
+        // Unlike a dry shortcut this trial must pass through the fan search,
+        // humidity/latent iteration and outer controls. Snapshot before solving.
+        const bool hvacSolved = hvacTrial &&
+            beta_coupling::tryPrediction(ctx.ventilation, ctx.thermal, ctx.constants, ctx.logs);
+        if (hvacSolved) {
+            step = CoupledStepData{};
+            step.flowRates = ctx.ventilation.collectFlowRateMap();
+        } else {
             ScopedTimer timer(ctx.timings, "performCoupledCalculation", loopMeta);
             step = performCoupledStepCalculation(ctx.ventilation, ctx.thermal, ctx.constants,
                                                  ctx.logs, ctx.timings, loopMeta, metrics, refinePressure);
@@ -422,6 +434,8 @@ void runInnerCoupling(InnerCouplingContext& ctx,
             }
             continue;
         }
+
+        if (hvacSolved && !unphysicalTemperature && !humidityActive && !latentActive) return;
 
         std::size_t dominant = 0;
         double signedChange = 0.0;
