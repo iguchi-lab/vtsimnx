@@ -5,7 +5,7 @@
 
 namespace beta_coupling {
 
-enum class Method { Picard, Anderson, Newton, DirectNewton };
+enum class Method { Picard, Anderson, Newton, DirectNewton, HvacNewton };
 
 struct Flow {
     double volume; // m3/s
@@ -21,6 +21,7 @@ struct Result {
     bool accepted = false;
     int iterations = 0;
     int evaluations = 0;
+    int setpoints = 0, recoveryRows = 0;
     int pressures = 0;
     int temperatures = 0; // retained after elimination
     int walls = 0;
@@ -31,7 +32,7 @@ struct Result {
     double heatResidual = 0.0;
 };
 
-// Warm starts only seed ventilation. DirectNewton also commits thermal unknowns
+// Warm starts only seed ventilation. DirectNewton and HvacNewton also commits thermal unknowns
 // and transport on success. Fixed boundaries and previous-step nodes stay fixed.
 Result predict(VentilationNetwork& vent, ThermalNetwork& thermal,
                const SimulationConstants& constants, Method method);
