@@ -71,7 +71,7 @@ CoeffSignatureBreakdown computeCoeffSignatureBreakdown(const Graph& graph, const
 
     // 湿りエンタルピー: 移流端点・空気 capacity の current_x / x_n を署名に含める
     if (topo.moist.enabled) {
-        s.humidityXSig = fnv1a64_update(s.humidityXSig, 1u);
+        s.humidityXSig = fnv1a64_update(s.humidityXSig, topo.moist.dedicatedStorage.empty() ? 1u : 2u);
         for (auto e : topo.advectionEdges) {
             const Vertex sv = boost::source(e, graph);
             const Vertex tv = boost::target(e, graph);
