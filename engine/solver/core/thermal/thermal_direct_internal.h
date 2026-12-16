@@ -277,9 +277,12 @@ struct KluCache {
 // DirectT の LU/トポロジ/統計/再利用キャッシュをまとめた実行コンテキスト。
 // プロセス既定インスタンスは defaultDirectTContext()。並列化時は呼び出し側で個別に保持する。
 class ThermalSchur;
+struct DryWallCache;
 
 struct DirectTSolverContext {
     std::shared_ptr<ThermalSchur> schur;
+    // Separate from the full thermal solver: no advection in the predictor's wall block.
+    std::shared_ptr<DryWallCache> dryWallCache;
     bool condensedMode = false;
     TopologyCache topology;
     SparseLUCache sparseLu;
