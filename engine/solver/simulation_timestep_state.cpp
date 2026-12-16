@@ -23,6 +23,10 @@ void appendTimestepDiagnostics(TimestepSolveMetrics& runMetrics,
 
 void accumulateTimestepMetrics(TimestepSolveMetrics& runMetrics, const TimestepSolveMetrics& stepMetrics,
                                std::size_t timestep) {
+    if (stepMetrics.airconProfile) {
+        if (!runMetrics.airconProfile) runMetrics.airconProfile.emplace();
+        runMetrics.airconProfile->merge(*stepMetrics.airconProfile, timestep);
+    }
     if (stepMetrics.couplingProfile) {
         if (!runMetrics.couplingProfile) runMetrics.couplingProfile.emplace();
         runMetrics.couplingProfile->merge(*stepMetrics.couplingProfile, timestep);

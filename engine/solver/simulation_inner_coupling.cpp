@@ -386,6 +386,10 @@ void runInnerCoupling(InnerCouplingContext& ctx,
             aircon::airflow::retryOverheatedHeatingFan(ctx.ventilation, ctx.thermal.getGraph(),
                 detail::kCouplingTemperatureAbsMax, *ctx.fanSearch, ctx.logs);
         if (airflowChanged || heatingTrialRejected) {
+            if (metrics && metrics->airconProfile) {
+                if (airflowChanged) ++metrics->airconProfile->boosts;
+                else ++metrics->airconProfile->heatingRetries;
+            }
             if (profile) cause = airflowChanged ? "airflow" : "heating_retry";
             detail::restoreTemperaturesByVertex(
                 ctx.thermal.getGraph(), ctx.ventilation, snap.temperature);

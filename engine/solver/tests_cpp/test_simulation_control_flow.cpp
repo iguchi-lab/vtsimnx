@@ -94,6 +94,21 @@ CoupledDelta tinyDelta() {
     return d;
 }
 
+void testAirconProfile() {
+    simulation::TimestepSolveMetrics m;
+    expectTrue(!m.toJson().contains("aircon_profile"), "aircon profile absent by default");
+    simulation::AirconProfile run, step;
+    step.begin();
+    step.boosts = 1;
+    step.record({1, "flow", 12});
+    step.begin();
+    expectTrue(!step.boosts && step.stageMs[2] < 0 && step.units.empty(), "clear only per-pass data");
+    run.merge(step, 41);
+    const auto j = run.json();
+    expectTrue(j.at("rows").at(0).at(3) == 41 && j.at("rows").at(0).at(2) == 12,
+               "keep simultaneous reasons and timestep");
+}
+
 void testCouplingTrace() {
     simulation::CouplingProfile::Peak peak;
     peak.consider("first", -2);
@@ -835,6 +850,7 @@ void testParserPositiveIntegerIterations() {
 } // namespace
 
 int main() {
+    testAirconProfile();
     testCouplingTrace();
     testInnerCouplingBreakNoNeed();
     testInnerCouplingConvergedOnSecond();

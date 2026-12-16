@@ -27,6 +27,43 @@ AirconIterationAction runAirconIteration(AirconIterationContext& ctx,
     bool supplyHumidityChanged = false;
     const double humidityAbsTol = detail::couplingHumidityTol(ctx.constants);
     std::vector<AirconStateProposal> proposals;
+    auto* trace = metrics && metrics->airconProfile ? &*metrics->airconProfile : nullptr;
+    if (trace) {
+        for (const auto& key : ctx.aircon.getAirconKeys()) {
+            const auto& n = ctx.thermal.getNode(key);
+            trace->units.push_back({key, toWireString(n.current_mode), toWireString(n.control_mode),
+                n.on, airconControlStateName(n.aircon_control_state), n.current_requested_pre_temp,
+                n.current_pre_temp, n.required_heat_w, n.current_t, n.current_x});
+        }
+    }
+    const auto finish = [&](AirconRecomputeReason reasons) {
+        if (trace) {
+            trace->reasons = static_cast<unsigned>(reasons);
+            for (auto& unit : trace->units) {
+                const auto& key = unit.at(0).get_ref<const std::string&>();
+                const auto& n = ctx.thermal.getNode(key);
+                unsigned mask = 0;
+                nlohmann::json heat, maximum, flow, target;
+                for (const auto& p : proposals) {
+                    if (p.airconKey != key) continue;
+                    mask |= static_cast<unsigned>(p.reasons);
+                    if (p.hasMaxCapacity) {
+                        maximum = p.maxCapacityW;
+                        heat = p.processedHeatW;
+                    }
+                    if (p.currentFlowRate != 0 || p.proposedFlowRate != 0) {
+                        flow = p.currentFlowRate;
+                        target = p.proposedFlowRate;
+                        heat = p.processedHeatW;
+                    }
+                }
+                for (const auto& value : nlohmann::json::array({n.on, airconControlStateName(n.aircon_control_state),
+                        n.current_pre_temp, n.current_x, mask, heat, maximum, flow, target}))
+                    unit.push_back(value);
+            }
+        }
+        return decideAirconIterationAction(reasons);
+    };
 
     // 1) ON/OFF（符号付き必要負荷）。OFF 変更があれば能力・風量より先に再計算へ戻る。
     bool allAirconControlled = false;
@@ -41,9 +78,10 @@ AirconIterationAction runAirconIteration(AirconIterationContext& ctx,
             &supplyHumidityChanged, humidityAbsTol, &proposals, &flowRates,
             ctx.constants.airconRestartBandK, ctx.heatingRestartBandK, onOffTiming);
         if (metrics) {
-            metrics->airconMs +=
-                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0)
-                    .count();
+            const auto elapsed = std::chrono::duration<double, std::milli>(
+                std::chrono::steady_clock::now() - t0).count();
+            metrics->airconMs += elapsed;
+            if (trace) trace->stageMs[0] = elapsed;
         }
     }
 
@@ -51,7 +89,7 @@ AirconIterationAction runAirconIteration(AirconIterationContext& ctx,
         const auto reasons = aggregateProposalReasons(proposals) |
                              reasonsFromAirconFlags(false, false, false, supplyHumidityChanged);
         recordAirconRecomputeMetrics(metrics, reasons);
-        return decideAirconIterationAction(reasons);
+        return finish(reasons);
     }
 
     // 2) 処理熱（能力制限）を先に確定する。探索中は風量を動かさない。
@@ -63,16 +101,17 @@ AirconIterationAction runAirconIteration(AirconIterationContext& ctx,
             ctx.thermal, ctx.ventilation, ctx.constants, flowRates, ctx.logs, totalIterations,
             &supplyHumidityChanged, humidityAbsTol, &proposals);
         if (metrics) {
-            metrics->airconMs +=
-                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0)
-                    .count();
+            const auto elapsed = std::chrono::duration<double, std::milli>(
+                std::chrono::steady_clock::now() - t0).count();
+            metrics->airconMs += elapsed;
+            if (trace) trace->stageMs[1] = elapsed;
         }
     }
     if (adjustmentMade) {
         const auto reasons = aggregateProposalReasons(proposals) |
                              reasonsFromAirconFlags(false, true, adjustmentMade, supplyHumidityChanged);
         recordAirconRecomputeMetrics(metrics, reasons);
-        return decideAirconIterationAction(reasons);
+        return finish(reasons);
     }
 
     // 3) 処理熱が安定したあと、最後に DUCT_CENTRAL 風量を処理熱へ合わせる。
@@ -84,16 +123,17 @@ AirconIterationAction runAirconIteration(AirconIterationContext& ctx,
             ctx.thermal, ctx.ventilation, flowRates, ctx.logs, &supplyHumidityChanged,
             humidityAbsTol, &proposals, ctx.fanSearch);
         if (metrics) {
-            metrics->airconMs +=
-                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0)
-                    .count();
+            const auto elapsed = std::chrono::duration<double, std::milli>(
+                std::chrono::steady_clock::now() - t0).count();
+            metrics->airconMs += elapsed;
+            if (trace) trace->stageMs[2] = elapsed;
         }
     }
 
     const auto reasons = aggregateProposalReasons(proposals) |
                          reasonsFromAirconFlags(ductFlowAdjusted, true, false, supplyHumidityChanged);
     recordAirconRecomputeMetrics(metrics, reasons);
-    return decideAirconIterationAction(reasons);
+    return finish(reasons);
 }
 
 } // namespace simulation

@@ -235,6 +235,8 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
     aircon::airflow::HeatingFanSpeedSearch heatingFanSearch;
     auto innerCtx = simulation::makeInnerCouplingContext(ctx);
     const auto airconCount = ctx.aircon.getAirconKeys().size();
+    if (metrics && airconCount && simulation::AirconProfile::enabled()) metrics->airconProfile.emplace();
+    auto* trace = metrics && metrics->airconProfile ? &*metrics->airconProfile : nullptr;
     if (airconCount == 1) innerCtx.fanSearch = &heatingFanSearch;
 
     const std::uint64_t airconSigBefore = airconStateSignature(ctx.thermal);
@@ -258,6 +260,18 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
     bool outerLoopConverged = false;
     bool stateAcceptanceRejected = false;
     for (std::size_t iteration = 0; controlIterations < maxOuter; ++iteration) {
+        if (trace) trace->begin();
+        const auto innerStart = trace ? metrics->coupledIterations : 0;
+        const double p0 = trace ? metrics->pressureMs : 0;
+        const double t0 = trace ? metrics->thermalMs : 0;
+        const double x0 = trace ? metrics->humidityMs : 0;
+        const auto recordPass = [&](const char* exitName) {
+            if (!trace) return;
+            trace->record({iteration + 1, exitName, trace->reasons, metrics->coupledIterations - innerStart,
+                           trace->boosts, trace->heatingRetries, metrics->pressureMs - p0,
+                           metrics->thermalMs - t0, metrics->humidityMs - x0,
+                           trace->stageMs[0], trace->stageMs[1], trace->stageMs[2], std::move(trace->units)});
+        };
         heatingFanSearch.beginIteration();
         stateAcceptanceRejected = false;
         if (metrics) metrics->outerIterations = iteration + 1;
@@ -288,6 +302,7 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
                         ctx.thermal, ctx.ventilation, ctx.logs, error.what()))
                     throw;
                 if (!startNextAirflowCandidate()) throw;
+                recordPass("trial_rejected");
                 heatSources = acceptedCandidateHeatSources;
                 continue;
             }
@@ -318,6 +333,10 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
             }
 
             if (airconAction != simulation::AirconIterationAction::Accept) {
+                using Action = simulation::AirconIterationAction;
+                recordPass(airconAction == Action::RecomputeForControl ? "onoff" :
+                           airconAction == Action::RecomputeForCapacity ? "capacity" :
+                           airconAction == Action::RecomputeForFlow ? "flow" : "humidity");
                 logAirconRecompute(ctx.logs, logEnabled);
                 continue;
             }
@@ -331,6 +350,7 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
                 if (!startNextAirflowCandidate())
                     throw simulation::Error(simulation::ErrorCode::CouplingMaxIterations,
                         "Humidity airflow candidate limit exceeded");
+                recordPass("invalid_outlet");
                 heatSources = acceptedCandidateHeatSources;
                 continue;
             }
@@ -339,7 +359,10 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
             AcceptedStateSummary acceptedSummary;
             stateAcceptanceRejected = !acceptedStateConverged(
                 ctx, initial, heatSources, step.flowRates, &acceptedSummary);
-            if (stateAcceptanceRejected) continue;
+            if (stateAcceptanceRejected) {
+                recordPass("acceptance_rejected");
+                continue;
+            }
 
             acceptedCandidateHeatSources = heatSources;
             if (ctx.constants.humidityCalc && ctx.constants.temperatureCalc &&
@@ -347,12 +370,14 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
                 if (!startNextAirflowCandidate())
                     throw simulation::Error(simulation::ErrorCode::CouplingMaxIterations,
                         "Humidity airflow candidate limit exceeded");
+                recordPass("humidity_search");
                 continue;
             }
             // 熱の合否は acceptedStateConverged（validateCurrentState）が温度欠損で判定済み。
             // 状態は変わっていないので再検査せず、ログだけ出す。
             logAcceptedStateSummary(ctx, acceptedSummary);
 
+            recordPass("accepted");
             outerLoopConverged = true;
             logOuterLoopConverged(ctx.logs, logEnabled, loopIndex1Based);
             break;

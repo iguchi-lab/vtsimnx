@@ -1,4 +1,5 @@
 #pragma once
+#include "simulation_aircon_profile.h"
 #include "simulation_coupling_profile.h"
 
 #include <cstddef>
@@ -49,6 +50,7 @@ using PressureDiagnostics = TimestepDiagnostics;
 
 // タイムステップ単位の連成・ソルバ計測。
 struct TimestepSolveMetrics {
+    std::optional<AirconProfile> airconProfile;
     std::optional<CouplingProfile> couplingProfile;
     std::size_t outerIterations = 0;
     std::size_t outerIterationsMax = 0;      // 1タイムステップあたりの最大外側反復
@@ -156,6 +158,7 @@ struct TimestepSolveMetrics {
                 static_cast<double>(airconCapacityRecalc) / static_cast<double>(recalcTotal);
         }
         if (couplingProfile) j["coupling_profile"] = couplingProfile->json();
+        if (airconProfile) j["aircon_profile"] = airconProfile->json();
         return j;
     }
 };
