@@ -1,6 +1,8 @@
 #include "simulation_timestep_state.h"
 
 #include "aircon/aircon_controller.h"
+#include "aircon/aircon_airflow.h"
+#include <cstdlib>
 #include "simulation_runner.h"
 #include "utils/utils.h"
 
@@ -165,6 +167,24 @@ void advanceTimestep(TimestepStateUpdater& state,
         constants.concentrationCalc) {
         ScopedTimer timer(timings, "runSimulation", stepMeta);
         TimestepSolveMetrics stepMetrics;
+        using State = beta_coupling::AutoHvac::State;
+        using Clock = std::chrono::steady_clock;
+        const char* mode = std::getenv("VTSIMNX_BETA_COUPLING");
+        const bool automatic = mode && std::string_view(mode) == "auto_hvac";
+        const bool eligible = automatic && constants.pressureCalc && constants.temperatureCalc &&
+                              !constants.moistEnthalpyEnabled;
+        State bucket = State::Idle;
+        if (eligible) {
+            for (const auto& key : airconController.getAirconKeys()) {
+                const auto& unit = thermalNetwork.getNode(key);
+                if (!unit.on) continue;
+                if (aircon::airflow::isDuctCentralModel(unit)) { bucket = State::Duct; break; }
+                bucket = bucket == State::Idle ? State::Single : State::Multiple;
+            }
+        }
+        const bool selected = eligible && state.selector.choose(bucket);
+        stepMetrics.autoNewton = selected;
+        const auto start = eligible ? Clock::now() : Clock::time_point{};
         try {
             runSimulation(ventNetwork, thermalNetwork, humidityNetwork, contaminantNetwork,
                           airconController, constants, timestepResult, logs, timings,
@@ -174,6 +194,16 @@ void advanceTimestep(TimestepStateUpdater& state,
             throw;
         }
         appendTimestepDiagnostics(runMetrics, stepMetrics, timestepIndex);
+        if (automatic) {
+            if (eligible) {
+                const double ms = std::chrono::duration<double,std::milli>(Clock::now()-start).count();
+                state.selector.observe(bucket,selected,stepMetrics.autoSolved,ms);
+            }
+            ++runMetrics.autoSteps;
+            runMetrics.autoSelected += selected;
+            runMetrics.autoTrials += stepMetrics.autoAttempted;
+            runMetrics.autoAccepted += stepMetrics.autoSolved;
+        }
         accumulateTimestepMetrics(runMetrics, stepMetrics, static_cast<std::size_t>(timestepIndex + 1));
     }
     airconController.endOnOffDurationTimestep(thermalNetwork);

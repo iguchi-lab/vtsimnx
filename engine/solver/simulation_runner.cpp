@@ -199,7 +199,13 @@ bool acceptedStateConverged(simulation::Context& ctx,
 static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timestepResultOut,
                                std::optional<double> heatingRestartBandK) {
     auto* metrics = ctx.metrics;
+    // Retain the first-pass decision and outcome across a timestep retry.
+    // A retried attempt always takes the sequential path.
+    const bool selected = metrics->autoNewton && !metrics->autoAttempted;
+    const bool attempted = metrics->autoAttempted;
     metrics->reset();
+    metrics->autoNewton = selected;
+    metrics->autoAttempted = attempted;
 
     const bool logEnabled = (ctx.constants.logVerbosity > 0);
     int totalIterations = 0;
