@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/ventilation/pressure_solve_result.h"
+#include "core/ventilation/flow_aggregation.h"
 #include "core/ventilation/wind_pressure_continuation.h"
 #include "network/node_state_view.h"
 #include "vtsim_solver.h"
@@ -29,6 +30,8 @@ struct PressureSolverContext {
 // 換気回路網クラス
 class VentilationNetwork {
 private:
+    friend class PressureFlowEval;
+    ventilation::FlowAggregation flowAggregation_;
     Graph graph;
     std::unordered_map<std::string, Vertex> keyToVertex;  // キーから頂点への高速マッピング
 
@@ -141,5 +144,3 @@ public:
     }
 
 };
-
-

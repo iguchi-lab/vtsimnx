@@ -48,14 +48,13 @@ public:
 private:
     struct FlowComputationResult {
         FlowRateMap flows;
-        FlowRateMap balanceFlows; // mass のときだけ: ノード対ごとの Σṁ/ρ0
+        FlowBalanceMap balances;
         ventilation::BranchFlowRateMap branchFlows;
         bool ok = true;
         std::string detail;
     };
 
     FlowComputationResult calculateFlowRates(const VertexPressures& pressures, bool keepBranchFlows) const;
-    FlowBalanceMap verifyBalance(const FlowRateMap& flowRates) const;
 
     VentilationNetwork& network_;
     std::ostream& logFile_;

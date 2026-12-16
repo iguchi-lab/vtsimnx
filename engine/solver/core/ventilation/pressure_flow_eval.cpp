@@ -80,31 +80,6 @@ PressureMap PressureFlowEval::toPressureMap(const VertexPressures& pressures) co
     return out;
 }
 
-FlowBalanceMap PressureFlowEval::verifyBalance(const FlowRateMap& flowRates) const {
-    FlowBalanceMap balance;
-
-    const auto& graph = network_.getGraph();
-
-    auto vertex_range = boost::vertices(graph);
-    for (auto vertex : boost::make_iterator_range(vertex_range)) {
-        balance[graph[vertex].key] = 0.0;
-    }
-
-    for (const auto& kv : flowRates) {
-        const auto& edgeKey = kv.first;
-        const std::string& srcName = edgeKey.first;
-        const std::string& dstName = edgeKey.second;
-        double q = kv.second;
-
-        if (q == 0.0) continue;
-
-        balance[srcName] -= q;
-        balance[dstName] += q;
-    }
-
-    return balance;
-}
-
 std::optional<double> PressureFlowEval::calculateFlowForEdge(const VertexPressures& pressures, Edge edge) const {
     const auto& graph = network_.getGraph();
     auto sv = boost::source(edge, graph);
@@ -142,15 +117,18 @@ PressureFlowEval::FlowComputationResult PressureFlowEval::calculateFlowRates(
     const auto& graph = network_.getGraph();
     const bool mass = ventilation::flow_curve::massBalance();
     if (keepBranchFlows) result.branchFlows.reserve(boost::num_edges(graph));
-    auto edge_range = boost::edges(graph);
-
-    for (auto edge : boost::make_iterator_range(edge_range)) {
-        auto sourceVertex = boost::source(edge, graph);
-        auto targetVertex = boost::target(edge, graph);
-
-        const auto& sourceNode = graph[sourceVertex];
-        const auto& targetNode = graph[targetVertex];
-
+    auto& sums = network_.flowAggregation_;
+    sums.begin(boost::num_vertices(graph), boost::num_edges(graph));
+    for (auto v : boost::make_iterator_range(boost::vertices(graph))) sums.node(v, graph[v].key);
+    std::size_t index = 0;
+    for (auto e : boost::make_iterator_range(boost::edges(graph))) {
+        sums.edge(index++, boost::source(e, graph), boost::target(e, graph));
+    }
+    sums.reset();
+    index = 0;
+    for (auto edge : boost::make_iterator_range(boost::edges(graph))) {
+        const auto& sourceNode = graph[boost::source(edge, graph)];
+        const auto& targetNode = graph[boost::target(edge, graph)];
         auto flowOpt = calculateFlowForEdge(pressures, edge);
         if (!flowOpt) {
             result.ok = false;
@@ -161,13 +139,10 @@ PressureFlowEval::FlowComputationResult PressureFlowEval::calculateFlowRates(
             return result;
         }
 
-        std::pair<std::string, std::string> edgeKey = {sourceNode.key, targetNode.key};
-        result.flows[edgeKey] += *flowOpt;
-        if (mass) {
-            result.balanceFlows[edgeKey] += *flowOpt * ventilation::massFlowRatio(
-                FlowCalculation::resolveFlowLaw(graph[edge]), *flowOpt,
-                calculateDensity(sourceNode.current_t), calculateDensity(targetNode.current_t));
-        }
+        const double massFlow = mass ? *flowOpt * ventilation::massFlowRatio(
+            FlowCalculation::resolveFlowLaw(graph[edge]), *flowOpt,
+            calculateDensity(sourceNode.current_t), calculateDensity(targetNode.current_t)) : 0.0;
+        sums.add(index++, *flowOpt, massFlow);
         if (keepBranchFlows && !result.branchFlows.emplace(graph[edge].unique_id, *flowOpt).second) {
             result.ok = false;
             result.detail = "duplicate_branch_id:" + graph[edge].unique_id;
@@ -176,6 +151,7 @@ PressureFlowEval::FlowComputationResult PressureFlowEval::calculateFlowRates(
         }
     }
 
+    sums.finish(mass, result.flows, result.balances);
     return result;
 }
 
@@ -196,8 +172,7 @@ ventilation::PressureSolutionEvaluation PressureFlowEval::evaluatePressureSoluti
     eval.flows = std::move(flowComp.flows);
     eval.branchFlows = std::move(flowComp.branchFlows);
     // mass: Σṁ/ρ0 [m³/s 相当] で判定する。相対許容の Σ|Q| は体積流量のまま。
-    eval.allNodeBalances = verifyBalance(
-        ventilation::flow_curve::massBalance() ? flowComp.balanceFlows : eval.flows);
+    eval.allNodeBalances = std::move(flowComp.balances);
     eval.solvedNodeMetrics = ventilation::computePressureUnknownBalanceMetrics(
         eval.allNodeBalances,
         network_.getGraph(),
