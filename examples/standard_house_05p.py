@@ -140,7 +140,7 @@ def main():
     parser.add_argument("--output", type=Path, help="入力configをJSONで保存")
     parser.add_argument("--run", action="store_true", help="APIへ1回送信")
     parser.add_argument("--thermal-solver", choices=("direct", "condensed"),
-                        help="熱の解法。省略時は従来の直接法")
+                        help="熱の解法。省略時は規模と壁体層の割合から自動選択")
     args = parser.parse_args()
     config = build_input_data(args.weather)
     if args.thermal_solver:

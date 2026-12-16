@@ -187,7 +187,7 @@ class SimulationSection(_StrictExtraBase):
         description="空調 ON/OFF の最小継続時間と制御間引き（既定はすべて無効）",
     )
     thermal_solver: Literal["direct", "condensed"] | None = Field(
-        default=None, description="熱の解法。direct（既定）または壁体行を消去する condensed"
+        default=None, description="熱の解法。省略時は空調機を含み温度未知数が1000以上で壁体層が90%以上なら condensed、それ以外は direct。明示指定を優先"
     )
     warmup: SimulationWarmup | None = Field(default=None, description="助走。文字列 'MM-DD' は start の短縮形")
     max_inner_iteration: int | None = Field(description="旧形式。iteration があれば max_inner は iteration を優先", default=None, strict=True, gt=0)

@@ -81,11 +81,12 @@ bool applyDuctCentralTargetFlow(VentilationNetwork& ventNetwork,
                                 FanSpeedUpdate update = FanSpeedUpdate::Direct,
                                 HeatingFanSpeedSearch* search = nullptr);
 
-// Experimental reduced heat/speed solve. Local to a single inner solve.
+// Reduced heat/speed solve. Local to a single inner solve.
 struct HeatSpeedTrial {
     FanSpeedFixedPoint root;
     unsigned passes = 0;
     static bool enabled();
+    static bool enabledFor(const char* flag);
     bool correct(VentilationNetwork&, const Graph&, HeatingFanSpeedSearch*);
 };
 

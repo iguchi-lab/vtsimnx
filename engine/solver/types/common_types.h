@@ -120,8 +120,15 @@ struct SimulationConstants {
     // 外壁風圧の固定圧ノード。未指定なら calc_p=false の全ノード。
     // 空配列は風圧継続を無効化する。
     std::optional<std::vector<std::string>> windPressureNodes;
-    bool useCondensedThermal = false;
+    bool useCondensedThermal = false; // explicit condensed
+    bool autoCondensedThermal = false; // enabled when omitted in simulation JSON
 };
+
+// Limit automatic selection to large, layer-dominated air-conditioned networks.
+// Smaller systems benefit from direct factorization reuse. Explicit mode wins.
+inline bool preferThermalCondensation(std::size_t rows, std::size_t layers, bool hasAircon) {
+    return hasAircon && rows >= 1000 && layers >= rows - rows / 10;
+}
 
 // thermalTolerance のみ設定したテスト/旧コード向けの実効値。
 inline double effectiveAirconTemperatureToleranceK(const SimulationConstants& c) noexcept {

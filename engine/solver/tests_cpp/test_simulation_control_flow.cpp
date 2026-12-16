@@ -1,4 +1,4 @@
-#include "aircon/fan_speed_fixed_point.h"
+#include "aircon/aircon_airflow.h"
 #include <cmath>
 #include <cstdint>
 #include <iostream>
@@ -665,6 +665,27 @@ nlohmann::json minimalSimJson() {
     };
 }
 
+void testSolverDefaults() {
+    using aircon::airflow::HeatSpeedTrial;
+    expectTrue(HeatSpeedTrial::enabledFor(nullptr), "heat speed defaults on");
+    expectTrue(HeatSpeedTrial::enabledFor("1") && !HeatSpeedTrial::enabledFor("0"), "heat speed override");
+    std::ostringstream logs;
+    auto j = minimalSimJson();
+    auto c = parseSimulationConstants(j, logs);
+    expectTrue(c.autoCondensedThermal && !c.useCondensedThermal, "select by topology when omitted");
+    expectTrue(preferThermalCondensation(1000, 900, true), "large wall model");
+    expectTrue(!preferThermalCondensation(999, 950, true) &&
+               !preferThermalCondensation(1000, 899, true) &&
+               !preferThermalCondensation(1000, 950, false), "retain direct reuse");
+    for (const auto* mode : {"direct", "condensed"}) {
+        j["simulation"]["thermal_solver"] = mode;
+        const auto explicitMode = parseSimulationConstants(j, logs);
+        expectTrue(!explicitMode.autoCondensedThermal &&
+                   explicitMode.useCondensedThermal == (std::string(mode) == "condensed"),
+                   "honor explicit thermal solver");
+    }
+}
+
 void testParserPositiveIntegerIterations() {
     std::ostringstream logs;
 
@@ -883,6 +904,7 @@ int main() {
     testLatentFromHumidityChangeKnownDx();
     testLatentCouplingActiveRequiresHumidity();
     testEffectiveIterationFallback();
+    testSolverDefaults();
     testParserPositiveIntegerIterations();
 
     if (g_failures == 0) {
