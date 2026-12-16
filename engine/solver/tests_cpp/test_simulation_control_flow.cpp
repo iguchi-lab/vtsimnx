@@ -1,3 +1,4 @@
+#include "aircon/fan_speed_fixed_point.h"
 #include <cmath>
 #include <cstdint>
 #include <iostream>
@@ -850,6 +851,14 @@ void testParserPositiveIntegerIterations() {
 } // namespace
 
 int main() {
+    {
+        aircon::airflow::FanSpeedFixedPoint legacy, reduced;
+        expectNear(legacy.next(1, .1, false), .55, 1e-12, "default damping unchanged");
+        // g(s) = .2 - .1 s, exact root 2/11
+        expectNear(reduced.next(1, .1, false, true), .1, 1e-12, "frozen-load first trial");
+        expectNear(reduced.next(.1, .19, false, true), 2.0/11, 1e-12, "linear reduced root");
+        expectNear(reduced.next(.2, .15, true, true), .175, 1e-12, "floor change damps");
+    }
     testAirconProfile();
     testCouplingTrace();
     testInnerCouplingBreakNoNeed();

@@ -10,6 +10,8 @@
 #include <cmath>
 #include <optional>
 #include <vector>
+#include <cstdlib>
+#include <string_view>
 
 namespace {
 
@@ -320,6 +322,65 @@ std::string oppositeModeOutletAircon(const ThermalNetwork& thermal,
         }
     }
     return {};
+}
+
+bool HeatSpeedTrial::enabled() {
+    static const bool on = [] {
+        const char* flag = std::getenv("VTSIMNX_HEAT_SPEED");
+        return flag && std::string_view(flag) == "1";
+    }();
+    return on;
+}
+
+bool HeatSpeedTrial::correct(VentilationNetwork& ventilation, const Graph& thermal,
+                             HeatingFanSpeedSearch* search) {
+    // Eliminate pressure and temperature at the current speed, then solve
+    // s - clamp(Qreq(s)/Qrtd, floor, 1) = 0. Never accept a trial here.
+    if (passes >= 2 || (search && search->ownsSpeed())) return false;
+    const VertexProperties* unit = nullptr;
+    for (auto v : boost::make_iterator_range(boost::vertices(thermal))) {
+        if (thermal[v].getTypeCode() != VertexProperties::TypeCode::Aircon) continue;
+        if (unit) return false;
+        unit = &thermal[v];
+    }
+    if (!unit || !unit->on || !isDuctCentralModel(*unit) || unit->set_node.empty() ||
+        unit->aircon_control_state != AirconControlState::SetpointControlled ||
+        unit->control_mode != AirconControlMode::TemperaturePriority ||
+        unit->aircon_step.aircon_flow_unmet_boost ||
+        unit->current_pre_temp != unit->current_requested_pre_temp ||
+        !std::isfinite(unit->required_heat_w)) return false;
+    const auto& n = *unit;
+    if (!((n.current_mode == AirconRequestedMode::Heating && n.required_heat_w > 0) ||
+          (n.current_mode == AirconRequestedMode::Cooling && n.required_heat_w < 0))) return false;
+    const auto mode = operationModeFromRequested(n.current_mode);
+    const auto design = readSpecPositive(n.ac_spec, "V_inner", modeKey(mode), "dsgn");
+    if (!design) return false;
+    const auto basis = selectFlowHeatBasis(n, mode, std::abs(n.required_heat_w), n.current_requested_pre_temp);
+    if (basis.heatW != std::abs(n.required_heat_w)) return false;
+    double minimum = 0;
+    if (const auto* spec = n.getAirconSpec()) {
+        if (auto q = spec->getMinProcess(modeKey(mode))) minimum = *q * 1000;
+    }
+    bool floor = false;
+    const auto target = computeTargetFlowFromProcessedHeat(n, mode, basis.heatW, n.vol_zero, minimum, &floor);
+    if (!target || !std::isfinite(*target) || *target < kAbsFlowSnapM3s) return false;
+    auto& g = ventilation.getGraph();
+    EdgeProperties* fan = nullptr;
+    for (auto e : boost::make_iterator_range(boost::edges(g))) {
+        if (g[e].type != "fan" || g[e].subtype != "aircon") continue;
+        if (g[boost::source(e,g)].key != n.key && g[boost::target(e,g)].key != n.key) continue;
+        if (fan) return false;
+        fan = &g[e];
+    }
+    if (!fan || !fan->fan_curve_rated || !(fan->q_max_rated > 0)) return false;
+    const double speed = fan->q_max / fan->q_max_rated;
+    const double request = *target / *design;
+    if (!(speed <= 1 && request > 0 && speed - request > kFanRatioTol)) return false;
+    const double trial = root.next(speed, request, floor, true);
+    if (!(trial < speed && trial >= (floor ? request : 0.9 * request))) return false;
+    applyFanAffinity(*fan, trial);
+    ++passes;
+    return true;
 }
 
 bool increaseAirflowForCoupledSolve(VentilationNetwork& ventNetwork,

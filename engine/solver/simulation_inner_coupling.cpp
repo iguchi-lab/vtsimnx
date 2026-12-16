@@ -321,6 +321,9 @@ void runInnerCoupling(InnerCouplingContext& ctx,
     double prevRawTemperatureChange = std::numeric_limits<double>::infinity();
     detail::CouplingChangePredictor changePredictor;
     detail::TemperatureOscillation oscillation;
+    aircon::airflow::HeatSpeedTrial heatSpeed;
+    const bool tryHeatSpeed = ctx.constants.pressureCalc && ctx.constants.temperatureCalc &&
+        aircon::airflow::HeatSpeedTrial::enabled();
     bool refinePressure = false;
     double passTemperatureAlpha = 1.0;
     const bool profile = metrics && ctx.constants.pressureCalc && CouplingProfile::enabled();
@@ -381,16 +384,22 @@ void runInnerCoupling(InnerCouplingContext& ctx,
         const bool airflowChanged = ctx.constants.temperatureCalc &&
             aircon::airflow::increaseAirflowForCoupledSolve(
                 ctx.ventilation, ctx.thermal.getGraph(), ctx.logs, logEnabled, ctx.fanSearch);
+        // Only the first two contiguous trial points may share a secant.
+        const bool corrected = tryHeatSpeed && !unphysicalTemperature && !airflowChanged &&
+            coupledIter == heatSpeed.passes + 1 &&
+            coupledIter + 3 < detail::effectiveMaxCouplingIterations(ctx.constants) &&
+            heatSpeed.correct(ctx.ventilation, ctx.thermal.getGraph(), ctx.fanSearch);
         const bool heatingTrialRejected = !airflowChanged && unphysicalTemperature &&
             ctx.constants.pressureCalc && ctx.fanSearch &&
             aircon::airflow::retryOverheatedHeatingFan(ctx.ventilation, ctx.thermal.getGraph(),
                 detail::kCouplingTemperatureAbsMax, *ctx.fanSearch, ctx.logs);
-        if (airflowChanged || heatingTrialRejected) {
+        if (airflowChanged || corrected || heatingTrialRejected) {
             if (metrics && metrics->airconProfile) {
-                if (airflowChanged) ++metrics->airconProfile->boosts;
+                if (corrected) ++metrics->airconProfile->heatSpeedTrials;
+                else if (airflowChanged) ++metrics->airconProfile->boosts;
                 else ++metrics->airconProfile->heatingRetries;
             }
-            if (profile) cause = airflowChanged ? "airflow" : "heating_retry";
+            if (profile) cause = (airflowChanged || corrected) ? "airflow" : "heating_retry";
             detail::restoreTemperaturesByVertex(
                 ctx.thermal.getGraph(), ctx.ventilation, snap.temperature);
             detail::invalidateAirconRequiredHeat(ctx.thermal.getGraph());
