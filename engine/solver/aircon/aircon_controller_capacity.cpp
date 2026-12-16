@@ -1,6 +1,7 @@
 #include "simulation_error.h"
 #include "core/thermal/thermal_solver_linear_direct.h"
 #include <cstdlib>
+#include <string_view>
 #include "network/humidity_network.h"
 #include "aircon/aircon_controller.h"
 #include "aircon/aircon_onoff.h"
@@ -111,6 +112,12 @@ AirconController::CapacityUnitOutcome AirconController::advanceCapacityLimitSear
         nodeProps, context.operationMode, sourceLabel);
     const auto equipmentMaxHeatCapacity = maxHeatCapacity;
     applyCoolingCoilCapacityCeiling(nodeProps, context, loads, maxHeatCapacity, sourceLabel);
+    if (nodeProps.aircon_step.rac_enthalpy_load && equipmentMaxHeatCapacity && maxHeatCapacity) {
+        // Never add the bracket tolerance on top of the equipment rating.
+        *maxHeatCapacity = std::min(*maxHeatCapacity,
+            aircon::capacity::boundedSearchTargetW(*equipmentMaxHeatCapacity));
+        sourceLabel += " (enthalpy search target)";
+    }
     const double sensibleQ = std::max(0.0, loads.sensibleHeatCapacity);
     const double latentQ = std::max(0.0, loads.latentHeatCapacity);
     double current = aircon::latent::totalHeatCapacity(loads);
@@ -350,6 +357,9 @@ bool AirconController::checkAndAdjustCapacity(ThermalNetwork& thermalNetwork,
         RuntimeContext context;
         aircon::latent::LatentProcessResult loads;
     };
+    const char* beta = std::getenv("VTSIMNX_BETA_COUPLING");
+    const bool checkEnthalpy = beta && std::string_view(beta)=="newton_hvac" &&
+        constants.humidityCalc && constants.temperatureCalc && constants.pressureCalc;
     std::vector<Candidate> candidates;
     std::size_t runningUnits = 0;
     // Evaluate the whole fleet from one state, then apply boundaries together.
@@ -360,6 +370,13 @@ bool AirconController::checkAndAdjustCapacity(ThermalNetwork& thermalNetwork,
         ++runningUnits;
         if (aircon::humidity_control::idealRoomLoad(nodeProps)) continue;
         auto context = prepareRuntimeContext(airconKey, thermalNetwork, nodeProps, flowRates);
+        // Re-evaluate #291 with the settled intake humidity and flow, even
+        // after an ordinary fallback or a fan correction. The existing bracket
+        // re-solves the network at a relaxed setpoint instead of clipping T.
+        nodeProps.aircon_step.rac_enthalpy_load = checkEnthalpy && nodeProps.model=="RAC" &&
+            nodeProps.in_node==nodeProps.set_node &&
+            nodeProps.control_mode==AirconControlMode::TemperaturePriority &&
+            context.airFlowRate>aircon::tol::kHasFlowM3s;
         auto loads = aircon::latent::estimateLatentProcess(
             context.validData, context.operationMode, context.heatCapacity, context.airFlowRate,
             nodeProps, moistEnthalpyEnabled_);

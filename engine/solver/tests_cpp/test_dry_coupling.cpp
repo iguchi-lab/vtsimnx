@@ -240,6 +240,13 @@ void hvac(SimulationConstants c) {
           !feasibleRacTrial(ac,20,.008,30,.2,true) &&
           !feasibleRacTrial(ac,20,.008,30,0.,true) &&
           !feasibleRacTrial(ac,20,.008,61,.01,true),"heating flow and safety limits");
+    AirconValidationData data{};
+    data.indoorTemp=20.; data.indoorX=.008; data.airconTemp=30.;
+    ac.aircon_step.rac_enthalpy_load=true;
+    const auto q=aircon::latent::estimateLatentProcess(data,OperationMode::Heating,1200.,.1,ac,false);
+    check(std::abs(q.sensibleHeatCapacity-thermal_moist_air::processedEnthalpyHeatW(
+          20.,.008,30.,.008,.1,true))<1e-8,"RAC reporting basis");
+    ac.aircon_step.rac_enthalpy_load=false;
     ac.current_mode=AirconRequestedMode::Cooling;
     check(feasibleRacTrial(ac,27,.018,15,.1,false) &&
           !feasibleRacTrial(ac,27,.018,15,.1,true) &&
@@ -251,6 +258,28 @@ void hvac(SimulationConstants c) {
     ac.current_pre_temp=59.;
     check(!predict(vent,thermal,c,Method::HvacNewton).accepted &&
           ac.current_t==prev,"outlet limit must fall back");
+
+    const double rating=5944.62;
+    const double target=aircon::capacity::boundedSearchTargetW(rating);
+    check(std::abs(target+aircon::capacity::capacityToleranceW(target)-rating)<1e-8 &&
+          aircon::capacity::capacityExceedsLimit(5946.12,target),"rated upper bound");
+    const auto bound = racOutletLimit(27,.018,.012,.15,4500.,false,true);
+    check(bound && std::abs(thermal_moist_air::processedEnthalpyHeatW(
+        27,.018,*bound,.012,.15,false)-4500.)<1e-6,"inverse moist enthalpy");
+    check(!racOutletLimit(20,.008,.008,0.,1000.,true,true),"no flow limit");
+
+    ac.on=false;
+    ac.current_mode=AirconRequestedMode::Off;
+    auto& graph=vent.getGraph();
+    auto edges=boost::edges(graph);
+    for (auto it=edges.first;it!=edges.second;++it) {
+        auto& e=graph[*it];
+        if (e.source=="AC" || e.target=="AC") e.current_enabled=false;
+    }
+    const auto idle=predict(vent,thermal,c,Method::HvacNewton);
+    check(idle.accepted && ac.current_t==prev,"disconnected stopped coil");
+    ac.heat_source=100.;
+    check(!predict(vent,thermal,c,Method::HvacNewton).accepted,"unbalanced idle source");
 }
 } // namespace
 

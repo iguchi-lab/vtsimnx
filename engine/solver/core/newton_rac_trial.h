@@ -7,6 +7,23 @@
 
 namespace beta_coupling {
 
+// Invert the same h(T,x) used by the capacity controller at the current
+// supply humidity. xOut is recomputed for each cooling/dehumidification trial.
+inline std::optional<double> racOutletLimit(double inlet, double xIn, double xOut,
+                                            double flow, double watts,
+                                            bool heating, bool humidity) {
+    if (!std::isfinite(inlet) || !std::isfinite(flow) || flow<=aircon::tol::kHasFlowM3s ||
+        !std::isfinite(watts) || watts<=0.) return {};
+    const double lift = (heating ? watts : -watts)/thermal_moist_air::massFlowKgPerS(flow);
+    if (!humidity) return inlet + lift/archenv::SPECIFIC_HEAT_AIR;
+    if (!std::isfinite(xIn) || !std::isfinite(xOut) || xIn<0. || xOut<0.) return {};
+    const double h = thermal_moist_air::moistAirEnthalpy(inlet,xIn)+lift;
+    const double h0 = thermal_moist_air::moistAirEnthalpy(0.,xOut);
+    const double slope = thermal_moist_air::moistAirEnthalpy(1.,xOut)-h0;
+    if (!(slope>0.) || !std::isfinite(h)) return {};
+    return (h-h0)/slope;
+}
+
 // #291: screen a frozen direct-return RAC trial, never clip either temperature.
 // The existing controller remains responsible for re-solving a limited state.
 inline bool feasibleRacTrial(const VertexProperties& ac, double inlet, double xIn,
@@ -25,7 +42,7 @@ inline bool feasibleRacTrial(const VertexProperties& ac, double inlet, double xI
     if (!limit || !std::isfinite(*limit) || *limit<=0.) return false;
     const double sensible = thermal_moist_air::massFlowKgPerS(flow) *
                             archenv::SPECIFIC_HEAT_AIR * lift;
-    double demand = sensible;
+    double xOut = xIn;
     if (humidity) {
         if (!std::isfinite(xIn) || xIn<0.) return false;
         AirconValidationData data{};
@@ -35,10 +52,10 @@ inline bool feasibleRacTrial(const VertexProperties& ac, double inlet, double xI
         data.setTemp = ac.current_pre_temp;
         const auto loads = aircon::latent::estimateLatentProcess(data,mode,sensible,flow,ac,true);
         if (!std::isfinite(loads.supplyX) || loads.reheatCapacity>0.) return false;
-        demand = thermal_moist_air::processedEnthalpyHeatW(
-            inlet,xIn,outlet,loads.supplyX,flow,heating);
+        xOut = loads.supplyX;
     }
-    return std::isfinite(demand) && demand <= *limit;
+    const auto bound = racOutletLimit(inlet,xIn,xOut,flow,*limit,heating,humidity);
+    return bound && std::isfinite(*bound) && (heating ? outlet<=*bound : outlet>=*bound);
 }
 
 } // namespace beta_coupling
