@@ -70,15 +70,19 @@ struct Model {
     const Graph& vg;
     const Graph& tg;
     std::vector<int> pi, ti;  // ventilation vertex -> independent pressure and temperature slots
-    std::vector<Vertex> retained;
+    std::vector<Vertex> retained, walls;
+    std::vector<double> x;
+    struct Transport { Edge edge; double volume, ratio; };
+    std::vector<Transport> stagedFlows;
     int np = 0, nt = 0;
     Mat conductance;
     Vec load;
-    ThermalSolverLinearDirect::detail::LinearSystem full;
+    ThermalSolverLinearDirect::detail::LinearSystem& full;
     std::shared_ptr<ThermalSolverLinearDirect::detail::DryWallCache> cache;
 
-    Model(const Graph& vent, const Graph& thermal)
-        : vg(vent), tg(thermal), pi(boost::num_vertices(vg), -1), ti(pi) {}
+    Model(const Graph& vent, ThermalNetwork& thermal)
+        : vg(vent), tg(thermal.getGraph()), pi(boost::num_vertices(vg), -1), ti(pi),
+          full(thermal.directTContext().dryWorkspace) {}
 
     bool build(ThermalNetwork& net, Result& result) {
         const auto& keys = net.getKeyToVertex();
@@ -95,7 +99,6 @@ struct Model {
             if (FlowCalculation::resolveFlowLaw(vg[e]) == FlowCalculation::FlowLaw::Unknown)
                 return false;
         }
-        std::vector<Vertex> walls;
         for (auto v : boost::make_iterator_range(boost::vertices(tg))) {
             if (tg[v].type == "aircon" || tg[v].type == "hrv") return false;
             if (!tg[v].calc_t) continue;
@@ -114,6 +117,8 @@ struct Model {
         full.b.resize(total);
         for (int i = 0; i < total; ++i) {
             const auto v = i < nt ? retained[i] : walls[i-nt];
+            full.A[i].clear();
+            full.colIndices[i].clear();
             row[v] = i;
             full.b[i] = tg[v].heat_source;
         }
@@ -219,8 +224,8 @@ struct Model {
         return out;
     }
 
-    bool checkFull(const Vec& y, Result& result) const {
-        std::vector<double> x;
+    bool checkFull(const Vec& y, Result& result, bool direct) {
+        if (direct) stagedFlows.reserve(boost::num_edges(vg));
         if (cache) {
             if (!cache->schur.expand(y.tail(nt),x)) return false;
         } else x.assign(y.data()+np, y.data()+y.size());
@@ -237,6 +242,14 @@ struct Model {
             const double tb = ti[b] >= 0 ? x[ti[b]] : vg[b].current_t;
             const auto f = branchFlow(vg[e], pi[a]>=0 ? y[pi[a]] : vg[a].current_p,
                                       pi[b]>=0 ? y[pi[b]] : vg[b].current_p,ta,tb);
+            if (!std::isfinite(f.volume) || !std::isfinite(f.mass)) return false;
+            if (direct) {
+                const double ratio = ventilation::flow_curve::runtimeTuning().massBalance
+                    ? ventilation::massFlowRatio(FlowCalculation::resolveFlowLaw(vg[e]),f.volume,
+                                                 calculateDensity(ta),calculateDensity(tb)) : 1.;
+                if (!std::isfinite(ratio)) return false;
+                stagedFlows.push_back({e,f.volume,ratio});
+            }
             const int to = f.volume > 0 ? ti[b] : ti[a];
             if (to >= 0 && std::abs(f.volume) >= archenv::FLOW_RATE_MIN)
                 residual[to] += f.mass * archenv::SPECIFIC_HEAT_AIR * (tb-ta);
@@ -280,7 +293,11 @@ Result predict(VentilationNetwork& vent, ThermalNetwork& thermal,
     if (!constants.pressureCalc || !constants.temperatureCalc || constants.humidityCalc ||
         constants.moistEnthalpyEnabled) return result;
     auto& graph = vent.getGraph();
-    Model model(graph,thermal.getGraph());
+    const bool direct = method == Method::DirectNewton;
+    if (direct && (!(constants.ventilationTolerance > 0) ||
+                   !(effectiveThermalBalanceToleranceW(constants) > 0))) return result;
+    ventilation::flow_curve::applySimulationTuning(constants);
+    Model model(graph,thermal);
     if (!model.build(thermal,result)) return result;
     const int n = model.nt, np = model.np;
     Vec y(np+n);
@@ -297,17 +314,47 @@ Result predict(VentilationNetwork& vent, ThermalNetwork& thermal,
         result.massResidual = ev.mass;
         result.heatResidual = ev.heat;
         if (!std::isfinite(ev.norm())) return result;
-        if (ev.norm() <= 1.) {
-            if (!model.checkFull(y,result)) return result;
+        const bool withinPressure = !direct ||
+            ev.mass <= constants.ventilationTolerance * archenv::DENSITY_DRY_AIR;
+        const bool withinHeat = !direct || ev.heat <= effectiveThermalBalanceToleranceW(constants);
+        if (ev.norm() <= 1. && withinPressure && withinHeat) {
+            if (!model.checkFull(y,result,direct)) return result;
+            if (direct) {
+                // A zero residual alone does not identify an unanchored network.
+                if (result.fullHeatResidual > effectiveThermalBalanceToleranceW(constants) ||
+                    !ev.jac.fullPivLu().isInvertible()) return result;
+                auto& ctx = thermal.directTContext();
+                ThermalSolverLinearDirect::detail::ensureThermalTopology(thermal,ctx);
+                if (ctx.topology.parameterIndexToVertex.size() != model.x.size()) return result;
+                // No writes to either physical state until the full candidate is checked.
+                ctx.system.constantRows.valid = false;
+                ctx.solutionReuse.valid = false;
+                ctx.postprocessReuse.valid = false;
+                ctx.topology.moist.enabled = false;
+                auto& tg = thermal.getGraph();
+                for (int i=0; i<n; ++i) tg[model.retained[i]].current_t = model.x[i];
+                for (std::size_t i=0; i<model.walls.size(); ++i)
+                    tg[model.walls[i]].current_t = model.x[n+i];
+                for (const auto& f : model.stagedFlows) {
+                    graph[f.edge].flow_rate = f.volume;
+                    graph[f.edge].advection_density_ratio = f.ratio;
+                }
+            }
             for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
                 if (model.pi[v]>=0) graph[v].current_p=y[model.pi[v]];
                 if (model.ti[v]>=0) graph[v].current_t=y[np+model.ti[v]];
+            }
+            if (direct) {
+                vent.refreshDensityCache();
+                vent.setLastPressureConverged(true);
+                thermal.syncFlowRatesFromVentilationNetwork(vent);
+                // The outer accepted-state check computes heat rates and thermal diagnostics.
             }
             result.accepted = true;
             return result;
         }
         if (it == 100) break;
-        if (method == Method::Newton) {
+        if (method == Method::Newton || direct) {
             if (!improve(model,y,ev,np+n,result)) return result;
             continue;
         }
@@ -354,13 +401,14 @@ Result predict(VentilationNetwork& vent, ThermalNetwork& thermal,
     return result;
 }
 
-void tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
+bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
                    const SimulationConstants& constants, std::ostream& logs) {
     const char* raw = std::getenv("VTSIMNX_BETA_COUPLING");
-    if (!raw) return;
+    if (!raw) return false;
     const std::string_view mode(raw);
-    if (mode != "newton" && mode != "anderson" && mode != "picard") return;
-    const auto result = predict(vent, thermal, constants, mode == "newton" ? Method::Newton :
+    const bool direct = mode == "newton_direct";
+    if (!direct && mode != "newton" && mode != "anderson" && mode != "picard") return false;
+    const auto result = predict(vent, thermal, constants, direct ? Method::DirectNewton : mode == "newton" ? Method::Newton :
         (mode == "anderson" ? Method::Anderson : Method::Picard));
     if (constants.logVerbosity > 0)
         logs << "[beta-coupling] " << mode << " accepted=" << result.accepted
@@ -368,6 +416,7 @@ void tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
              << " accelerated=" << result.accelerated
              << " p=" << result.pressures << " t=" << result.temperatures
              << " walls=" << result.walls << " reused=" << result.reusedWallFactor
-             << " fullHeat=" << result.fullHeatResidual << '\n';
+             << " fullHeat=" << result.fullHeatResidual << " direct=" << (direct && result.accepted) << '\n';
+    return direct && result.accepted;
 }
 } // namespace beta_coupling

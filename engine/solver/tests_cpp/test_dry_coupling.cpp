@@ -1,6 +1,7 @@
 #include "core/dry_coupling.h"
 #include "core/ventilation/flow_curve_runtime.h"
 #include "core/ventilation/pressure_solver.h"
+#include "core/thermal/thermal_solver_linear_direct.h"
 #include <array>
 #include <cmath>
 #include <iostream>
@@ -144,8 +145,16 @@ std::array<double,4> mixed(SimulationConstants c, Method method, bool condense) 
         check(r.accepted && r.fullHeatResidual<=1e-5 && r.massResidual<=1e-9,
               "mixed balance");
         check(r.reusedWallFactor==reuse,"wall factor invalidation");
-        check(vent.getNode("P").current_t==21 && vent.getNode("B").current_p==2 &&
-              thermal.getNode("W").current_t==21,"fixed values and history");
+        check(vent.getNode("P").current_t==21 && vent.getNode("B").current_p==2,
+              "fixed values");
+        if (method==Method::DirectNewton) {
+            check(vent.getLastPressureConverged() &&
+                  thermal.getNode("A").current_t==vent.getNode("A").current_t &&
+                  std::abs(thermal.getNode("W").current_t-thermal.getNode("U").current_t)<1e-6,
+                  "direct state and wall recovery");
+            check(ThermalSolverLinearDirect::validateCurrentState(thermal,c,1e-6,logs),
+                  "independent final heat check");
+        } else check(thermal.getNode("W").current_t==21,"warm start modified history");
         return vent.getNode("A").current_t;
     };
     const double start = solve(false);
@@ -158,6 +167,14 @@ std::array<double,4> mixed(SimulationConstants c, Method method, bool condense) 
         if (g[*it].type=="conductance") g[*it].conductance *= 1.5;
     const double finalT = solve(false);
     check(finalT < changed,"conductance not refreshed");
+    if (method==Method::DirectNewton) {
+        const auto oldFlows = vent.collectFlowRateValues();
+        const auto oldT = thermal.getNode("W").current_t;
+        thermal.getNode("W").heat_source = 1e10;
+        check(!predict(vent,thermal,c,method).accepted &&
+              thermal.getNode("W").current_t==oldT && vent.collectFlowRateValues()==oldFlows &&
+              vent.getNode("A").current_t==finalT,"rejected candidate leaked");
+    }
     return {start, changed, finalT, vent.getNode("P").current_p};
 }
 } // namespace
@@ -169,11 +186,14 @@ int main() {
         c.humidityCalc = c.concentrationCalc = false;
         c.ventilationMassBalance = mode != 0;
         c.ventilationOpeningDensityRho0 = mode == 2;
+        c.ventilationTolerance = 1e-9;
+        c.thermalTolerance = c.convergenceTolerance = 1e-6;
+        c.timestep = 3600;
         c.logVerbosity = 0;
         ventilation::flow_curve::applySimulationTuning(c);
         derivatives();
         const auto reference = mixed(c,Method::Picard,false);
-        for (auto m : {Method::Picard,Method::Anderson,Method::Newton}) {
+        for (auto m : {Method::Picard,Method::Anderson,Method::Newton,Method::DirectNewton}) {
             const auto reduced = mixed(c,m,true);
             for (size_t i=0;i<reference.size();++i)
                 check(std::abs(reduced[i]-reference[i])<1e-5,"Schur comparison");

@@ -5,7 +5,7 @@
 
 namespace beta_coupling {
 
-enum class Method { Picard, Anderson, Newton };
+enum class Method { Picard, Anderson, Newton, DirectNewton };
 
 struct Flow {
     double volume; // m3/s
@@ -31,11 +31,12 @@ struct Result {
     double heatResidual = 0.0;
 };
 
-// Only the ventilation starting values are changed, and only after convergence.
-// Fixed temperature boundaries and the thermal time history remain untouched.
+// Warm starts only seed ventilation. DirectNewton also commits thermal unknowns
+// and transport on success. Fixed boundaries and previous-step nodes stay fixed.
 Result predict(VentilationNetwork& vent, ThermalNetwork& thermal,
                const SimulationConstants& constants, Method method);
-void tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
+// Returns true only for a complete direct solution. Other methods just seed the solver.
+bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
                    const SimulationConstants& constants, std::ostream& logs);
 
 } // namespace beta_coupling

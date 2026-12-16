@@ -343,8 +343,13 @@ void runInnerCoupling(InnerCouplingContext& ctx,
 
         // 熱計算前に分離熱源を合成（潜熱は前反復値 = latent(k)）
         composeHeatSourcesIntoGraph(ctx.thermal.getGraph(), heatSources);
-        if (coupledIter == 1 && outerIteration == 0) {
-            beta_coupling::tryPrediction(ctx.ventilation, ctx.thermal, ctx.constants, ctx.logs);
+        // Only the first outer pass can take the shortcut. A failed final state
+        // check therefore always restarts with the ordinary coupled solver.
+        if (coupledIter == 1 && outerIteration == 0 &&
+            beta_coupling::tryPrediction(ctx.ventilation, ctx.thermal, ctx.constants, ctx.logs)) {
+            step = CoupledStepData{};
+            step.flowRates = ctx.ventilation.collectFlowRateMap();
+            return;
         }
         if (coupledIter == 1) {
             // restore 用に scheduled+sensible をキャプチャ（潜熱は別管理）

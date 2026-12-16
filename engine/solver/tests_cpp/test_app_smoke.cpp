@@ -265,7 +265,7 @@ int main() {
         })");
         const auto input = base / "predict.json";
         std::ofstream(input) << model.dump();
-        for (std::string mode : {"newton", "anderson", "picard"}) {
+        for (std::string mode : {"newton", "anderson", "picard", "newton_direct"}) {
             const auto output = base / (mode + ".json");
             setenv("VTSIMNX_BETA_COUPLING", mode.c_str(), 1);
             const auto status = runVtsimnxSolverApp(input.c_str(), output.c_str());
@@ -276,6 +276,11 @@ int main() {
             const auto log = readAll(base / result.at("artifact_dir").get<std::string>() / "solver.log");
             expectTrue(countOccurrences(log, "[beta-coupling] " + mode + " accepted=1") == 1,
                        mode + " must predict exactly once on the first outer pass");
+            if (mode == "newton_direct") {
+                expectTrue(countOccurrences(log, " direct=1") == 1 &&
+                           result.at("metrics").at("coupled_iterations") == 1,
+                           "direct Newton bypasses sequential solves");
+            }
         }
     }
 

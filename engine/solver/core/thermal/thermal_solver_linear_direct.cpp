@@ -137,6 +137,39 @@ void resetDirectTCacheStats() {
     resetDirectTSolverContext();
 }
 
+void detail::ensureThermalTopology(ThermalNetwork& network, detail::DirectTSolverContext& ctx) {
+    auto& graph = network.getGraph();
+    const size_t curV = boost::num_vertices(graph);
+    const size_t curE = boost::num_edges(graph);
+
+    const bool needRebuildTopo =
+        (!ctx.topology.initialized) ||
+        (ctx.topology.graphPtr != &graph) ||
+        (ctx.topology.numVertices != curV) ||
+        (ctx.topology.numEdges != curE) ||
+        (ctx.topology.topologyRevision != network.getTopologyRevision());
+
+    if (needRebuildTopo) {
+        ++ctx.stats.topoRebuild;
+        detail::rebuildTopologyCache(network, graph, curV, curE, ctx.topology);
+        std::size_t layers = 0;
+        for (const auto v : ctx.topology.parameterIndexToVertex) {
+            if (graph[v].getTypeCode() == VertexProperties::TypeCode::Layer) ++layers;
+        }
+        ctx.topology.preferCondensation = preferThermalCondensation(
+            ctx.topology.nodeNames.size(), layers, !ctx.topology.airconVertices.empty());
+    }
+
+    const size_t n = ctx.topology.nodeNames.size();
+    if (n == 0) return;
+
+    if (needRebuildTopo || ctx.systemGraphPtr != &graph || ctx.systemN != n || ctx.system.colIndices.size() != n) {
+        ctx.system.initWithPattern(ctx.topology.rowColsPattern);
+        ctx.systemN = n;
+        ctx.systemGraphPtr = &graph;
+    }
+}
+
 bool validateCurrentState(ThermalNetwork& network,
                           const SimulationConstants& constants,
                           double temperatureDefectTolK,
@@ -186,36 +219,11 @@ void solveTemperaturesLinearDirect(ThermalNetwork& network,
     auto startTime = std::chrono::high_resolution_clock::now();
     auto& graph = network.getGraph();
     const size_t curV = boost::num_vertices(graph);
-    const size_t curE = boost::num_edges(graph);
-
-    const bool needRebuildTopo =
-        (!ctx.topology.initialized) ||
-        (ctx.topology.graphPtr != &graph) ||
-        (ctx.topology.numVertices != curV) ||
-        (ctx.topology.numEdges != curE) ||
-        (ctx.topology.topologyRevision != network.getTopologyRevision());
-
-    if (needRebuildTopo) {
-        ++ctx.stats.topoRebuild;
-        detail::rebuildTopologyCache(network, graph, curV, curE, ctx.topology);
-        std::size_t layers = 0;
-        for (const auto v : ctx.topology.parameterIndexToVertex) {
-            if (graph[v].getTypeCode() == VertexProperties::TypeCode::Layer) ++layers;
-        }
-        ctx.topology.preferCondensation = preferThermalCondensation(
-            ctx.topology.nodeNames.size(), layers, !ctx.topology.airconVertices.empty());
-    }
-
+    detail::ensureThermalTopology(network, ctx);
     const size_t n = ctx.topology.nodeNames.size();
     if (n == 0) {
         network.setLastThermalConvergence(true, 0.0, 0.0, "DirectT(no-active-node)");
         return;
-    }
-
-    if (needRebuildTopo || ctx.systemGraphPtr != &graph || ctx.systemN != n || ctx.system.colIndices.size() != n) {
-        ctx.system.initWithPattern(ctx.topology.rowColsPattern);
-        ctx.systemN = n;
-        ctx.systemGraphPtr = &graph;
     }
 
     // 湿りエンタルピー組立コンテキスト（係数署名より前に同期）
