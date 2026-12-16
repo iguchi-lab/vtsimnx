@@ -145,6 +145,40 @@ struct PressureNewtonCache::Impl {
     using Matrix = Eigen::SparseMatrix<double>;
     Eigen::SparseQR<Matrix, Eigen::COLAMDOrdering<int>> qr;
     std::vector<int> outer, inner;
+    struct Slot { int row, col, offset; };
+    Matrix matrix;
+    std::vector<Slot> slots;
+
+    // Only reuse storage when every coordinate appears in the same order.
+    // Always rebuild from all entries on a miss, including after a partial fill.
+    bool assemble(const Entries& entries, int rows, int cols) {
+        if (!slots.empty() && entries.size() == slots.size()) {
+            size_t i = 0;
+            for (; i < entries.size(); ++i) {
+                const auto& e = entries[i];
+                const auto& slot = slots[i];
+                if (e.row() != slot.row || e.col() != slot.col) break;
+                matrix.valuePtr()[slot.offset] = e.value();
+            }
+            if (i == entries.size()) return true;
+        }
+        slots.clear();
+        matrix.resize(rows, cols);
+        matrix.setFromTriplets(entries.begin(), entries.end());
+        matrix.makeCompressed();
+        // Preserve Eigen's summation of duplicate entries on every evaluation.
+        if (entries.size() != static_cast<size_t>(matrix.nonZeros())) return false;
+        slots.reserve(entries.size());
+        const auto* outerIndex = matrix.outerIndexPtr();
+        const auto* innerIndex = matrix.innerIndexPtr();
+        for (const auto& e : entries) {
+            const auto* begin = innerIndex + outerIndex[e.col()];
+            const auto* end = innerIndex + outerIndex[e.col() + 1];
+            const auto* pos = std::lower_bound(begin, end, e.row());
+            slots.push_back({e.row(), e.col(), static_cast<int>(pos - innerIndex)});
+        }
+        return false;
+    }
 
     // Matrix dimensions are fixed by layout. Zero derivatives can change
     // the compressed column pattern even when the graph is unchanged.
@@ -196,7 +230,7 @@ PressureNewtonResult PressureNewtonCache::solve(const PressureNewtonOptions& opt
     }
     double cost = 0.5 * r.squaredNorm();
     result.initialCost = result.finalCost = cost;
-    Eigen::SparseMatrix<double> J(layout.numResiduals, n);
+    auto& J = impl_->matrix;
     auto& qr = impl_->qr;
     Eigen::VectorXd trial;
     // One modified-Newton predictor from the last successful factorization.
@@ -231,8 +265,7 @@ PressureNewtonResult PressureNewtonCache::solve(const PressureNewtonOptions& opt
             result.finished = true;
             break;
         }
-        J.setFromTriplets(triplets.begin(), triplets.end());
-        J.makeCompressed();
+        if (impl_->assemble(triplets, layout.numResiduals, n)) ++result.valueUpdates;
         if (J.nonZeros() == 0) {
             result.reason = "singular jacobian";
             break;

@@ -297,6 +297,7 @@ void testNewtonCache() {
         expectTrue(result.finished && result.reusedLayout == (pass > 0), "layout reuse");
         expectTrue(result.patternAnalyses == (pass % 2 == 0) && result.factorizations == 1,
                    "reuse only identical patterns, always factorize");
+        expectTrue(result.valueUpdates == pass % 2, "refill only for unchanged coordinates");
         const double savedX = x, savedY = y;
         x = y = 0;
         auto fresh = ventilation::solvePressureNewton(problem, options);
@@ -306,7 +307,8 @@ void testNewtonCache() {
     x = 1; y = 3;
     expectTrue(!cache.solve(options).finished && x == 1 && y == 3, "singular step restores inputs");
     law->scale = 1;
-    expectTrue(cache.solve(options).finished, "recover after singular step");
+    const auto recovered = cache.solve(options);
+    expectTrue(recovered.finished && recovered.valueUpdates == 0, "empty matrix clears cached slots");
 }
 
 void testArrayAggregationOrderAndReset() {

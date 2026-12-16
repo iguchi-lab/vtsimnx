@@ -340,7 +340,8 @@ void PressureCeresTrials::searchPrimaryPressure(const SimulationConstants& const
                 << " | cost=" << newton.finalCost
                 << " | layout_reused=" << newton.reusedLayout
                 << " | analyses=" << newton.patternAnalyses
-                << " | factorizations=" << newton.factorizations;
+                << " | factorizations=" << newton.factorizations
+                << " | value_updates=" << newton.valueUpdates;
             if (!newton.finished) oss << " | 理由=" << newton.reason << " → Ceres";
             writeDomainLog(logFile_, "圧力", oss.str());
             if (newton.finished && checkSearchStop()) {
