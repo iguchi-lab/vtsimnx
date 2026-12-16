@@ -10,6 +10,7 @@ constexpr double kTempBandK = 1e-4;          // 室温・コイル・過冷却�
 constexpr double kTempSearchK = 1e-3;        // はさみ打ち幅・コイル下限の検査
 constexpr double kCoilHitK = 1e-9;           // コイル床に乗っている判定
 constexpr double kHistorySetpointK = 1e-8;   // 吹出湿度割線の設定一致
+constexpr double kFloorProbeK = 1.0 + kTempBandK;  // 過冷却の下限を直接試す距離
 constexpr double kBracketSpanK = 1e-8;       // 過冷却区間の幅
 constexpr double kHumidityDf = 1e-14;        // 割線の残差差
 constexpr double kSupplyX = 1e-9;            // 吹出湿度の既定許容

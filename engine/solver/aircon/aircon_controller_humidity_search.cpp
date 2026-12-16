@@ -111,7 +111,12 @@ bool AirconController::advanceHumidityOvercoolSearch(const std::string& airconKe
         if (error > 0.0) {
             nodeProps.aircon_step.humidity_search_high = old;
             nodeProps.aircon_step.humidity_search_error_high = error;
-            next = (old + nodeProps.aircon_step.humidity_search_low) / 2.0;
+            // 下限側の符号が未確認で下限が近ければ、半分ずつ寄せず下限そのものを試す。
+            // 遠いうちは飛ばない（極端な吹出温度の候補を作らないため）。
+            const bool probeFloor = !std::isfinite(nodeProps.aircon_step.humidity_search_error_low) &&
+                nodeProps.aircon_step.humidity_search_low - floor <= aircon::tol::kSetpointK &&
+                old - floor <= aircon::tol::kFloorProbeK;
+            next = probeFloor ? floor : (old + nodeProps.aircon_step.humidity_search_low) / 2.0;
         } else {
             nodeProps.aircon_step.humidity_search_low = old;
             nodeProps.aircon_step.humidity_search_error_low = error;
@@ -181,22 +186,10 @@ bool AirconController::applySupplyHumidityBoundary(ThermalNetwork& thermalNetwor
                                                    std::vector<AirconStateProposal>* outProposals) const {
     const double oldSupplyX = nodeProps.current_x;
     const double residual = loads.supplyX - oldSupplyX;
-    auto& history = timestep_.boundaryIterations[airconKey];
-    double relaxation = 0.5;
-    const bool sameCandidate = history.regime == loads.regime &&
-        std::abs(history.setpoint - nodeProps.current_pre_temp) < aircon::tol::kHistorySetpointK &&
-        std::abs(history.flow - context.airFlowRate) < aircon::tol::kHistoryFlowM3s;
-    const double df = residual - history.residual;
-    // Safeguarded scalar secant acceleration of the boundary fixed
-    // point. Restart on a changed control candidate or a growing defect.
-    if (sameCandidate && std::abs(df) > aircon::tol::kHumidityDf &&
-        std::abs(residual) <= 1.25 * std::abs(history.residual)) {
-        const double alpha = -(oldSupplyX - history.x) / df;
-        if (std::isfinite(alpha) && alpha > 0.0) relaxation = std::clamp(alpha, 0.1, 1.0);
-    }
-    if (aircon::humidity_control::enabled(nodeProps) && !aircon::humidity_control::simultaneous(nodeProps))
-        relaxation = 1.0;
-    history = {oldSupplyX, residual, nodeProps.current_pre_temp, context.airFlowRate, loads.regime};
+    const bool humidityPriority = aircon::humidity_control::enabled(nodeProps) &&
+        !aircon::humidity_control::simultaneous(nodeProps);
+    const double relaxation = timestep_.boundaryIterations[airconKey].relaxation(
+        oldSupplyX, residual, nodeProps.current_pre_temp, context.airFlowRate, loads.regime, humidityPriority);
     const bool boundaryChanged = aircon::latent::applySupplyHumidityToAirconNode(
         thermalNetwork, airconKey, loads, xTol, relaxation);
     if (logVerbosity_ > 0 && (boundaryChanged || logVerbosity_ >= 2)) {
