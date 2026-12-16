@@ -27,14 +27,33 @@ struct TemperatureOscillation {
     unsigned nearSteps = 0;
     unsigned signChanges = 0;
 
+    unsigned bandSteps = 0;
+    unsigned localReversals = 0;
+    unsigned switches = 0;
+
+    // 最大変化節点が入れ替わっても、同一節点で連続して観測した
+    // 反転だけを集計する。異なる節点の符号は比較しない。
+    bool switchingCycle() const {
+        return bandSteps >= 24 && switches >= 2 && localReversals >= 8;
+    }
+
     // 圧力更新を挟んで同符号の温度差が数回続く周期も拾う。
-    bool persistentCycle() const { return nearSteps >= 12 && signChanges >= 4; }
+    bool persistentCycle() const {
+        return (nearSteps >= 12 && signChanges >= 4) || switchingCycle();
+    }
 
     bool update(std::size_t index, double change, double tolerance) {
         const double magnitude = std::abs(change);
         constexpr unsigned minReversals = 6;
         constexpr double minAmplitudeRatio = 0.75;
         const bool nearTolerance = magnitude >= tolerance && magnitude <= 10.0 * tolerance;
+        if (!nearTolerance) {
+            bandSteps = localReversals = switches = 0;
+        } else {
+            if (bandSteps > 0 && vertex != index) ++switches;
+            if (vertex == index && previous * change < 0.0) ++localReversals;
+            ++bandSteps;
+        }
         if (!nearTolerance || vertex != index) {
             nearSteps = signChanges = 0;
         }
@@ -198,4 +217,3 @@ private:
 
 } // namespace detail
 } // namespace simulation
-
