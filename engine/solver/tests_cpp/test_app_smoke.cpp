@@ -1,3 +1,4 @@
+#include <cstdlib>
 #include <fstream>
 #include <iostream>
 #include <string>
@@ -240,6 +241,41 @@ int main() {
                 expectTrue(hasRecomputeLog || hasLoopConvergedLog,
                            "simulation runner should either recompute or converge in first loop");
             }
+        }
+    }
+
+    // Exercise the real zero-based outer loop; a direct call to predict() cannot
+    // detect a prediction accidentally scheduled for the second outer pass.
+    {
+        json model = json::parse(R"({
+          "simulation":{"log":{"verbosity":2},
+            "index":{"start":"2026-01-01 00:00:00","end":"2026-01-01 01:00:00","timestep":3600,"length":1},
+            "tolerance":{"ventilation":1e-9,"thermal":1e-6,"convergence":1e-6},
+            "calc_flag":{"p":true,"t":true,"x":false,"c":false}},
+          "nodes":[
+            {"key":"A","type":"normal","calc_p":true,"calc_t":true,"p":0,"t":21},
+            {"key":"L","type":"normal","p":2,"t":8},
+            {"key":"R","type":"normal","p":-2,"t":8}],
+          "ventilation_branches":[
+            {"key":"A->L","source":"A","target":"L","type":"gap","a":0.009,"n":1.5,"h_from":0.2,"h_to":0.2},
+            {"key":"A->R","source":"A","target":"R","type":"simple_opening","area":0.014,"alpha":0.65,"h_from":2.6,"h_to":2.6}],
+          "thermal_branches":[
+            {"key":"A->L","source":"A","target":"L","type":"conductance","conductance":140},
+            {"key":"L->A","source":"L","target":"A","type":"heat_generation","heat_generation":1850}]
+        })");
+        const auto input = base / "predict.json";
+        std::ofstream(input) << model.dump();
+        for (std::string mode : {"newton", "anderson", "picard"}) {
+            const auto output = base / (mode + ".json");
+            setenv("VTSIMNX_BETA_COUPLING", mode.c_str(), 1);
+            const auto status = runVtsimnxSolverApp(input.c_str(), output.c_str());
+            unsetenv("VTSIMNX_BETA_COUPLING");
+            expectTrue(status == 0, mode + " CLI");
+            if (status != 0) continue;
+            const auto result = json::parse(readAll(output));
+            const auto log = readAll(base / result.at("artifact_dir").get<std::string>() / "solver.log");
+            expectTrue(countOccurrences(log, "[beta-coupling] " + mode + " accepted=1") == 1,
+                       mode + " must predict exactly once on the first outer pass");
         }
     }
 
