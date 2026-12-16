@@ -59,7 +59,7 @@ public:
     }
 
     template<class System>
-    bool solve(const System& s, std::vector<double>& x, double tolerance) {
+    bool reduce(const System& s, Eigen::MatrixXd& small, Eigen::VectorXd& rhs) {
         if (!ready_) return false;
         const int r = static_cast<int>(rooms_.size()), w = static_cast<int>(walls_.size());
         Eigen::VectorXd d(w);
@@ -72,8 +72,8 @@ public:
             }
             previous_ = d;
         }
-        Eigen::MatrixXd small = Eigen::MatrixXd::Zero(r, r);
-        Eigen::VectorXd rhs(r);
+        small.setZero(r, r);
+        rhs.resize(r);
         for (int i = 0; i < r; ++i) {
             const int row = rooms_[i];
             rhs[i] = s.b[row];
@@ -88,14 +88,30 @@ public:
                 }
             }
         }
+        return true;
+    }
+
+    // Expand only with the history belonging to the most recent reduction.
+    bool expand(const Eigen::VectorXd& air, std::vector<double>& x) const {
+        if (!ready_ || air.size() != static_cast<int>(rooms_.size()) ||
+            previous_.size() != static_cast<int>(walls_.size())) return false;
+        const Eigen::VectorXd wall = history_ - gain_ * air;
+        if (!air.allFinite() || !wall.allFinite()) return false;
+        x.resize(local_.size());
+        for (std::size_t i = 0; i < rooms_.size(); ++i) x[rooms_[i]] = air[i];
+        for (std::size_t i = 0; i < walls_.size(); ++i) x[walls_[i]] = wall[i];
+        return true;
+    }
+
+    template<class System>
+    bool solve(const System& s, std::vector<double>& x, double tolerance) {
+        Eigen::MatrixXd small;
+        Eigen::VectorXd rhs;
+        if (!reduce(s, small, rhs)) return false;
         Eigen::FullPivLU<Eigen::MatrixXd> factor(small);
         if (!factor.isInvertible()) return false;
         const Eigen::VectorXd air = factor.solve(rhs);
-        const Eigen::VectorXd wall = history_ - gain_ * air;
-        if (!air.allFinite() || !wall.allFinite()) return false;
-        x.resize(s.b.size());
-        for (int i = 0; i < r; ++i) x[rooms_[i]] = air[i];
-        for (int i = 0; i < w; ++i) x[walls_[i]] = wall[i];
+        if (!expand(air, x)) return false;
         double scale = 1., error = 0.;
         for (std::size_t i = 0; i < x.size(); ++i) {
             double residual = -s.b[i];
