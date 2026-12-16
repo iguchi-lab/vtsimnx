@@ -68,6 +68,17 @@ void testSupplyHumidityStep() {
                "try wet RH95 target on first observation");
     expectTrue(rh95.relaxation(.011, -.0001, 26., .2, "rh95", false, true) == .5,
                "flow changes retain damping on later observations");
+    rh95.afterFanUpdate();
+    expectTrue(rh95.relaxation(.011, -.0001, 26., .15, "rh95", false, true) == 1.,
+               "refresh wet target after confirmed fan change");
+    rh95.afterFanUpdate();
+    expectTrue(rh95.relaxation(.011, -.0001, 26., .12, "rh95", false, true) == .5,
+               "only one extra full step per timestep");
+    aircon::SupplyHumidityStep limited;
+    limited.relaxation(.012, -.001, 26., .1, "rh95", false, true);
+    limited.afterFanUpdate();
+    expectTrue(limited.relaxation(.011, -.0001, 26., .2, "rh95", false, false) == .5,
+               "ineligible wet state retains damping");
     expectTrue(normal.relaxation(.012, -.001, 26., .1, "rh95", false) == .5 &&
                otherRegime.relaxation(.012, -.001, 26., .1, "coil_wet", false, true) == .5,
                "disabled or different coil retains old first step");
