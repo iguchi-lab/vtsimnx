@@ -18,6 +18,7 @@ struct PressureNewtonResult {
     bool reusedLayout = false;
     int patternAnalyses = 0;
     int factorizations = 0;
+    int valueUpdates = 0;  // Refilled the compressed matrix without rebuilding its structure.
     bool predictionTried = false;
     bool predictionUsed = false;
 };
