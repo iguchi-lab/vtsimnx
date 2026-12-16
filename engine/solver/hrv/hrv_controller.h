@@ -10,6 +10,15 @@
 
 namespace hrv {
 
+// Shared by the sequential boundary update and the coupled temperature equations.
+struct HrvParams {
+    double eta_t = 0.0;
+    double eta_x = 0.0;
+    std::string recovery = "sensible";
+    std::string exhaust_node;
+};
+HrvParams readParams(const VertexProperties& node);
+
 // 給気ノード (type=hrv) の T/x 境界を、室外・還気と交換効率から更新する。
 void updateSupplyBoundaries(ThermalNetwork& thermalNetwork,
                             std::ostream& logs,
