@@ -631,12 +631,24 @@ int main() {
             expectTrue(smallIncrease.correct(vent, trial, nullptr), "small upward trial before outer solve");
             expectNear(vg[edge].q_max, 0.2 * 0.1009, 1e-12, "trial follows the load command");
             expectTrue(!smallIncrease.correct(vent, trial, nullptr), "same request needs no further trial");
+            aircon::airflow::HeatSpeedTrial extra;
+            extra.passes = 2;
+            node.required_heat_w = 7200.0 * 0.1015;
+            expectTrue(extra.correct(vent, trial, nullptr), "beta permits a third load correction");
+            node.required_heat_w = 7200.0 * 0.1021;
+            expectTrue(!extra.correct(vent, trial, nullptr), "no fourth correction");
+            expectNear(vg[edge].q_max, 0.2 * 0.1015, 1e-12, "third curve retained");
             vg[edge] = fan;
             node.required_heat_w = 3600.0;
             aircon::airflow::HeatSpeedTrial largeIncrease;
             expectTrue(!largeIncrease.correct(vent, trial, nullptr), "large increase stays with predictor");
         }
         unsetenv("VTSIMNX_BETA_COUPLING");
+        aircon::airflow::HeatSpeedTrial ordinary;
+        ordinary.passes = 2;
+        node.required_heat_w = 7200.0 * 0.09;
+        expectTrue(!ordinary.correct(vent, trial, nullptr), "default retains two corrections");
+        node.required_heat_w = 3600.0;
         expectTrue(update(), "heating candidate increases stale minimum fan speed");
         expectNear(vg[edge].q_max, 0.1, 1e-12, "half rated load requests half fan speed");
         expectNear(vg[edge].p_max, 20.0, 1e-12, "fan pressure follows affinity square");
