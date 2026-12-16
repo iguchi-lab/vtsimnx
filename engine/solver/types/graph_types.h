@@ -28,6 +28,8 @@ struct AirconTimestepNodeState {
     double humidity_search_error_high = std::numeric_limits<double>::quiet_NaN();
     double required_moisture_kg_s = std::numeric_limits<double>::quiet_NaN();
     double required_latent_w = std::numeric_limits<double>::quiet_NaN();
+    // Use one coil-load definition through capacity search, validation and output.
+    bool rac_enthalpy_load = false;
 };
 
 // ノード（頂点）のプロパティ
