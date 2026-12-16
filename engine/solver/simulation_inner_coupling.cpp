@@ -14,6 +14,7 @@
 #include "utils/utils.h"
 
 #include <algorithm>
+#include <cassert>
 #include <chrono>
 #include <cmath>
 #include <limits>
@@ -350,7 +351,6 @@ void runInnerCoupling(InnerCouplingContext& ctx,
                     snap.heatSource[i] += heatSources.airconSensible[i];
                 }
             }
-            snap.latentHeatSource = heatSources.humidityLatent;
         }
 
         captureCouplingPrevState(snap, ctx.ventilation, ctx.thermal, ctx.constants, humidityActive);
@@ -506,7 +506,9 @@ void runInnerCoupling(InnerCouplingContext& ctx,
         }
 
         // 湿気更新＋緩和の直後に latent を更新。湿度未更新の内側パスでは持ち越し値を維持。
-        const std::vector<double> latentPrev = heatSources.humidityLatent;
+        // 反復開始からここまでは分離した潜熱を変更しない。更新前の控えを共用。
+        const auto& latentPrev = snap.latentHeatSource;
+        assert(latentPrev == heatSources.humidityLatent);
         std::vector<double> latentRaw;
         if (!latentActive) {
             std::fill(heatSources.humidityLatent.begin(), heatSources.humidityLatent.end(), 0.0);
@@ -531,16 +533,25 @@ void runInnerCoupling(InnerCouplingContext& ctx,
                 calculateMaxAbsDiff(snap.pressure, ctx.ventilation.collectPressureValues());
         }
         if (ctx.constants.temperatureCalc) {
-            delta.temperatureChange =
-                std::max(rawTemperatureChange,
-                         calculateTemperatureChangeByVertex(ctx.thermal.getGraph(), snap.temperature));
+            // 緩和なしでは湿気・潜熱計算後も温度は不変。緩和時は従来通り両方を見る。
+            delta.temperatureChange = rawTemperatureChange;
+            if (passTemperatureAlpha < 1.0) {
+                delta.temperatureChange = std::max(rawTemperatureChange,
+                    calculateTemperatureChangeByVertex(ctx.thermal.getGraph(), snap.temperature));
+            }
+            assert(delta.temperatureChange == std::max(rawTemperatureChange,
+                calculateTemperatureChangeByVertex(ctx.thermal.getGraph(), snap.temperature)));
             if (observation && CouplingProfile::tracing() && delta.temperatureChange > rawTemperatureChange)
                 calculateTemperatureChangeByVertex(ctx.thermal.getGraph(), snap.temperature, &dominant, &signedChange);
         }
         if (humidityActive) {
-            delta.humidityChange =
-                std::max(rawHumidityChange,
-                         calculateHumidityChangeByVertex(ctx.thermal.getGraph(), snap.humidity));
+            delta.humidityChange = rawHumidityChange;
+            if (ctx.constants.humidityRelaxation < 1.0) {
+                delta.humidityChange = std::max(rawHumidityChange,
+                    calculateHumidityChangeByVertex(ctx.thermal.getGraph(), snap.humidity));
+            }
+            assert(delta.humidityChange == std::max(rawHumidityChange,
+                calculateHumidityChangeByVertex(ctx.thermal.getGraph(), snap.humidity)));
         }
         if (latentActive) {
             delta.latentHeatChange = std::max(maxAbsLatentHeatChange(latentPrev, heatSources.humidityLatent),
