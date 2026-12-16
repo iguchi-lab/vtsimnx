@@ -87,6 +87,11 @@ struct HeatSpeedTrial {
     unsigned passes = 0;
     static bool enabled();
     static bool enabledFor(const char* flag);
+    static bool startupEnabled();
+    static bool allowOppositeFloor(bool startup, unsigned pass, bool floor, double speed) {
+        return startup && pass == 0 && floor && speed >= 1.0 - kFanRatioTol && speed <= 1.0;
+    }
+    bool startup = false;
     bool correct(VentilationNetwork&, const Graph&, HeatingFanSpeedSearch*);
 };
 

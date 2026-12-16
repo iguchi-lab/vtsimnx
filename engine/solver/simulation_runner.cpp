@@ -237,7 +237,11 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
     const auto airconCount = ctx.aircon.getAirconKeys().size();
     if (metrics && airconCount && simulation::AirconProfile::enabled()) metrics->airconProfile.emplace();
     auto* trace = metrics && metrics->airconProfile ? &*metrics->airconProfile : nullptr;
-    if (airconCount == 1) innerCtx.fanSearch = &heatingFanSearch;
+    if (airconCount == 1) {
+        innerCtx.fanSearch = &heatingFanSearch;
+        if (aircon::airflow::HeatSpeedTrial::startupEnabled())
+            innerCtx.startedOff = !ctx.thermal.getNode(ctx.aircon.getAirconKeys().front()).on;
+    }
 
     const std::uint64_t airconSigBefore = airconStateSignature(ctx.thermal);
     const bool forceMinTwo = ctx.aircon.shouldForceMinTwoCouplingIters(airconSigBefore);
