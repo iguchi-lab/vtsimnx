@@ -669,6 +669,10 @@ void testSolverDefaults() {
     using aircon::airflow::HeatSpeedTrial;
     expectTrue(HeatSpeedTrial::enabledFor(nullptr), "heat speed defaults on");
     expectTrue(HeatSpeedTrial::enabledFor("1") && !HeatSpeedTrial::enabledFor("0"), "heat speed override");
+    expectTrue(!HeatSpeedTrial::shouldTry(true, true),
+               "capacity boost takes precedence over sensible heat speed trials");
+    expectTrue(HeatSpeedTrial::shouldTry(true, false) && !HeatSpeedTrial::shouldTry(false, false),
+               "heat speed respects the override after boost ends");
     std::ostringstream logs;
     auto j = minimalSimJson();
     auto c = parseSimulationConstants(j, logs);

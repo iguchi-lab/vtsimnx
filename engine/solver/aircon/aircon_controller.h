@@ -364,6 +364,10 @@ public:
     // === 設定 ===
     void applyPreset(ThermalNetwork& thermalNetwork, std::ostream& logFile) const;
 
+    bool hasCapacityFlowBoost(const std::string& key) const {
+        return timestep_.capacityFlowBoost.count(key) != 0;
+    }
+
     /** 能力超過時の二分探索 bracket をクリア（タイムステップ先頭で呼ぶ） */
     void resetTimestepControlSearches() const {
         timestep_.clearTimestep();
