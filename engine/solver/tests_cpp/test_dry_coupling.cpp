@@ -1,0 +1,139 @@
+#include "core/dry_coupling.h"
+#include "core/ventilation/flow_curve_runtime.h"
+#include "core/ventilation/pressure_solver.h"
+#include <array>
+#include <cmath>
+#include <iostream>
+#include <sstream>
+#include <stdexcept>
+
+namespace {
+using namespace beta_coupling;
+void check(bool ok, const std::string& what) {
+    if (!ok) throw std::runtime_error(what);
+}
+
+EdgeProperties edge(std::string kind, std::string from, std::string to, double height) {
+    EdgeProperties e{};
+    e.type = kind;
+    e.source = from;
+    e.target = to;
+    e.key = e.unique_id = from + "-" + to + kind + std::to_string(height);
+    e.h_from = e.h_to = height;
+    e.current_enabled = true;
+    e.alpha = 0.65;
+    e.area = 0.014;
+    e.a = 0.009;
+    e.n = 1.5;
+    e.p_max = 45;
+    e.p1 = 15;
+    e.q_max = 0.018;
+    e.q1 = 0.012;
+    e.k_total = 2.;
+    return e;
+}
+
+void derivatives() {
+    for (std::string kind : {"simple_opening","gap","fan","pressure_loss"}) {
+        auto e = edge(kind,"A","B",1.7);
+        for (double dp : {-55.,-30.,-9.,1.}) {
+            const double ps = dp + 1.7 * archenv::GRAVITY * (calculateDensity(26)-calculateDensity(9));
+            const auto f = branchFlow(e,ps,0,26,9);
+            auto mass = [&](double p,double s,double t) { return branchFlow(e,p,0,s,t).mass; };
+            constexpr double h = 1e-5;
+            const auto close = [&](double x,double y) {
+                check(std::abs(x-y) < 1e-8 + 1e-5*std::abs(y),kind+" derivative at "+std::to_string(dp));
+            };
+            close(f.dp,(mass(ps+h,26,9)-mass(ps-h,26,9))/(2*h));
+            close(f.ts,(mass(ps,26+h,9)-mass(ps,26-h,9))/(2*h));
+            close(f.tt,(mass(ps,26,9+h)-mass(ps,26,9-h))/(2*h));
+        }
+        e.current_enabled = false;
+        check(branchFlow(e,5,0,20,10).mass == 0., "disabled");
+        e.current_enabled = true;
+        e.current_vol = 0.031;
+        e.vol = {e.current_vol};
+        const auto fixed = branchFlow(e,-8,0,26,9);
+        check(fixed.dp == 0 && fixed.ts == 0 && fixed.tt == 0 &&
+              fixed.volume == e.current_vol, "fixed volume override");
+    }
+    auto fan = edge("fan","A","B",0);
+    check(branchFlow(fan,-55,0,20,20).volume < 1e-8, "fan shutoff");
+    check(branchFlow(fan,-9,0,20,20).volume > 0, "fan opposite pressure");
+    for (std::string kind : {"gap","simple_opening"}) {
+        auto e = edge(kind,"A","B",0);
+        double h = ventilation::flow_curve::pressureLinearLimitPa()*0.1;
+        for (double z : {-h,h}) {
+            auto f = branchFlow(e,z,0,20,20);
+            check(std::abs(f.mass/z-f.dp) < 1e-8*std::abs(f.dp),"linear region");
+        }
+    }
+}
+
+std::array<double,4> run(SimulationConstants c, Method method, double wind, bool fan) {
+    std::vector<VertexProperties> nodes;
+    for (std::string key : {"A","B","L","R"}) {
+        VertexProperties v{};
+        v.key = key;
+        v.type = "normal";
+        v.calc_p = v.calc_t = key=="A" || key=="B";
+        v.current_t = v.calc_t ? 21 : 8;
+        v.current_p = key=="L" ? wind : key=="R" ? -wind : 0.;
+        nodes.push_back(v);
+    }
+    std::vector<EdgeProperties> flows = {
+        edge("gap","A","L",0.2),edge("simple_opening","A","L",2.6),
+        edge("gap","B","R",0.2),edge("simple_opening","B","R",2.6),
+        edge("simple_opening","A","B",0.3),edge("simple_opening","A","B",2.4)};
+    if (fan) flows.push_back(edge("fan","B","R",0.));
+    auto a = edge("conductance","A","L",0);
+    auto b = edge("conductance","B","R",0);
+    a.conductance = 140;
+    b.conductance = 190;
+    nodes[0].heat_source = 1850.;
+    nodes[1].heat_source = 2100.;
+    VentilationNetwork vent;
+    ThermalNetwork thermal;
+    std::ostringstream logs;
+    vent.buildFromData(nodes,flows,c,logs);
+    thermal.buildFromData(nodes,{a,b},flows,c,logs);
+    auto off = c;
+    off.humidityCalc = true;
+    check(!predict(vent,thermal,off,method).accepted && vent.getNode("A").current_t == 21,
+          "unsupported case must leave state unchanged");
+    auto r = predict(vent,thermal,c,method);
+    std::cout << "mass=" << c.ventilationMassBalance << " wind=" << wind
+              << " fan=" << fan << " method=" << static_cast<int>(method)
+              << " it=" << r.iterations << " eval=" << r.evaluations
+              << " accel=" << r.accelerated << " massErr=" << r.massResidual
+              << " heatErr=" << r.heatResidual << std::endl;
+    check(r.accepted && r.massResidual <= 1e-9 && r.heatResidual <= 1e-5, "joint balance");
+    check(thermal.getNode("A").current_t == 21, "do not advance thermal history");
+    return {vent.getNode("A").current_p,vent.getNode("B").current_p,
+            vent.getNode("A").current_t,vent.getNode("B").current_t};
+}
+} // namespace
+
+int main() {
+    for (int mode : {0,1,2}) {
+        SimulationConstants c{};
+        c.temperatureCalc = c.pressureCalc = true;
+        c.humidityCalc = c.concentrationCalc = false;
+        c.ventilationMassBalance = mode != 0;
+        c.ventilationOpeningDensityRho0 = mode == 2;
+        c.logVerbosity = 0;
+        ventilation::flow_curve::applySimulationTuning(c);
+        derivatives();
+        for (double wind : {-2.,2.}) {
+            for (bool fan : {false,true}) {
+                auto ref = run(c,Method::Picard,wind,fan);
+                for (auto method : {Method::Anderson,Method::Newton}) {
+                    auto y = run(c,method,wind,fan);
+                    for (size_t k=0;k<y.size();++k)
+                        check(std::abs(ref[k]-y[k]) < 1e-5, "coupled methods disagree");
+                }
+            }
+        }
+    }
+    ventilation::flow_curve::resetRuntimeTuningToDefaults();
+}
