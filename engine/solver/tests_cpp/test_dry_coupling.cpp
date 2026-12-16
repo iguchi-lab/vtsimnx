@@ -259,6 +259,10 @@ void hvac(SimulationConstants c) {
     check(!predict(vent,thermal,c,Method::HvacNewton).accepted &&
           ac.current_t==prev,"outlet limit must fall back");
 
+    const double rating=5944.62;
+    const double target=aircon::capacity::boundedSearchTargetW(rating);
+    check(std::abs(target+aircon::capacity::capacityToleranceW(target)-rating)<1e-8 &&
+          aircon::capacity::capacityExceedsLimit(5946.12,target),"rated upper bound");
     const auto bound = racOutletLimit(27,.018,.012,.15,4500.,false,true);
     check(bound && std::abs(thermal_moist_air::processedEnthalpyHeatW(
         27,.018,*bound,.012,.15,false)-4500.)<1e-6,"inverse moist enthalpy");
