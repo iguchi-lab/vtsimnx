@@ -30,7 +30,7 @@ struct DryWallCache {
 
 namespace beta_coupling {
 
-Flow branchFlow(const EdgeProperties& e, double ps, double pt, double ts, double tt) {
+static Flow evaluateFlow(const EdgeProperties& e, double ps, double pt, double ts, double tt, double& ratio) {
     using FlowCalculation::FlowLaw;
     const auto law = FlowCalculation::resolveFlowLaw(e);
     const double rs = calculateDensity(ts), rt = calculateDensity(tt);
@@ -41,8 +41,8 @@ Flow branchFlow(const EdgeProperties& e, double ps, double pt, double ts, double
     const double rk = ventilation::coefficientDensity(z, rs, rt);
     const double q = FlowCalculation::calculateUnifiedFlow(z, e, law, rk);
     const double slope = FlowJacobianCommon::calculateJacobian(z, e, law, rk);
-    const double rho = archenv::DENSITY_DRY_AIR * (tuning.massBalance
-        ? ventilation::massFlowRatio(law, q, rs, rt) : 1.0);
+    ratio = tuning.massBalance ? ventilation::massFlowRatio(law,q,rs,rt) : 1.;
+    const double rho = archenv::DENSITY_DRY_AIR * ratio;
     const double m = rho * q, dp = rho * slope;
     Flow f{q, m, dp, -dp * archenv::GRAVITY * e.h_from * ds,
                       dp * archenv::GRAVITY * e.h_to * dt};
@@ -59,6 +59,11 @@ Flow branchFlow(const EdgeProperties& e, double ps, double pt, double ts, double
     return f;
 }
 
+Flow branchFlow(const EdgeProperties& e, double ps, double pt, double ts, double tt) {
+    double ratio;
+    return evaluateFlow(e,ps,pt,ts,tt,ratio);
+}
+
 namespace {
 using Vec = Eigen::VectorXd;
 using Mat = Eigen::MatrixXd;
@@ -67,6 +72,10 @@ constexpr double massTol = 1e-9, heatTol = 1e-5;
 struct Evaluation {
     Vec residual;
     Mat jac, frozen;
+    // Only the evaluation paired with the accepted iterate reaches checkFull.
+    // Keep branch order, including parallel and reverse-flow branches.
+    struct Transport { double volume, mass, ratio; };
+    std::vector<Transport> flows;
     std::vector<int> signs;
     double mass, heat;
     double norm() const { return std::max(mass / massTol, heat / heatTol); }
@@ -98,6 +107,7 @@ struct NewtonProfile {
 
 struct Model {
     const Graph& vg;
+    const bool anderson;
     const Graph& tg;
     using Assembly = ThermalSolverLinearDirect::detail::DryAssembly;
     static Assembly& workspace(ThermalNetwork& net) {
@@ -124,8 +134,8 @@ struct Model {
     ThermalSolverLinearDirect::detail::LinearSystem& full;
     std::shared_ptr<ThermalSolverLinearDirect::detail::DryWallCache> cache;
 
-    Model(const Graph& vent, ThermalNetwork& thermal)
-        : vg(vent), tg(thermal.getGraph()), plan(workspace(thermal)),
+    Model(const Graph& vent, ThermalNetwork& thermal, Method method)
+        : vg(vent), anderson(method == Method::Anderson), tg(thermal.getGraph()), plan(workspace(thermal)),
           pi(plan.pi), ti(plan.ti), retained(plan.retained), walls(plan.walls), full(plan.full) {}
 
     bool rebuild(ThermalNetwork& net, Result& result, const std::vector<bool>& extra) {
@@ -184,8 +194,16 @@ struct Model {
             const auto& ep = tg[e];
             plan.links.push_back({boost::source(e,tg),boost::target(e,tg),ep.type,
                                   ep.conductance,ep.current_enabled});
-            if (ep.type == "advection" || !ep.current_enabled) continue;
             const auto a = boost::source(e,tg), b = boost::target(e,tg);
+            // Use the same dry balance path as the sequential thermal solver.
+            // Dynamic links must be read after the flow and HRV updates.
+            auto& item = full.constantRows.balanceEdges.emplace_back();
+            item.source = a;
+            item.target = b;
+            item.plainConduction = ep.type == "conductance" && ep.current_enabled;
+            if (item.plainConduction) item.conductance = ep.conductance;
+            else item.edge = e;
+            if (ep.type == "advection" || !ep.current_enabled) continue;
             if (ep.type == "heat_generation") {
                 if (row[a] >= 0) full.b[row[a]] -= ep.current_heat_generation;
                 if (row[b] >= 0) full.b[row[b]] += ep.current_heat_generation;
@@ -323,16 +341,20 @@ struct Model {
     Evaluation evaluate(const Vec& y, Result& result) const {
         ++result.evaluations;
         const int size = np+nt;
-        Evaluation out{Vec::Zero(size), Mat::Zero(size,size), conductance, {}, 0, 0};
+        Evaluation out{Vec::Zero(size), Mat::Zero(size,size), conductance, {}, {}, 0, 0};
+        out.flows.reserve(boost::num_edges(vg));
+        if (anderson) out.signs.reserve(boost::num_edges(vg));
         out.residual.tail(nt) = conductance * y.tail(nt) - load;
         for (auto e : boost::make_iterator_range(boost::edges(vg))) {
             const auto a = boost::source(e,vg), b = boost::target(e,vg);
             const int i = pi[a], j = pi[b];
             const double ta = ti[a] >= 0 ? y[np+ti[a]] : vg[a].current_t;
             const double tb = ti[b] >= 0 ? y[np+ti[b]] : vg[b].current_t;
-            const auto f = branchFlow(vg[e], i >= 0 ? y[i] : vg[a].current_p,
-                                      j >= 0 ? y[j] : vg[b].current_p, ta, tb);
-            out.signs.push_back((f.volume > 0) - (f.volume < 0));
+            double ratio;
+            const auto f = evaluateFlow(vg[e], i >= 0 ? y[i] : vg[a].current_p,
+                                      j >= 0 ? y[j] : vg[b].current_p, ta, tb, ratio);
+            out.flows.push_back({f.volume,f.mass,ratio});
+            if (anderson) out.signs.push_back((f.volume > 0) - (f.volume < 0));
             const int to = f.volume > 0 ? ti[b] : ti[a];
             const double heatFactor = archenv::SPECIFIC_HEAT_AIR * (tb - ta);
             const bool transport = to >= 0 && !boundary[to] && std::abs(f.volume) >= archenv::FLOW_RATE_MIN;
@@ -375,7 +397,7 @@ struct Model {
         return out;
     }
 
-    bool checkFull(const Vec& y, Result& result, bool direct) {
+    bool checkFull(const Vec& y, const Evaluation& ev, Result& result, bool direct) {
         if (direct) stagedFlows.reserve(boost::num_edges(vg));
         if (cache) {
             if (!cache->schur.expand(y.tail(nt),x)) return false;
@@ -387,19 +409,19 @@ struct Model {
             for (std::size_t k=0; k<full.A[i].size(); ++k)
                 residual[i] += full.A[i][k] * x[full.colIndices[i][k]];
         }
+        // Wall recovery only fills eliminated temperatures. No ventilation
+        // endpoint is eliminated, so its mass flow is exactly the evaluated one.
+        if (ev.flows.size() != boost::num_edges(vg)) return false;
+        std::size_t k = 0;
         for (auto e : boost::make_iterator_range(boost::edges(vg))) {
             const auto a = boost::source(e,vg), b = boost::target(e,vg);
             const double ta = ti[a] >= 0 ? x[ti[a]] : vg[a].current_t;
             const double tb = ti[b] >= 0 ? x[ti[b]] : vg[b].current_t;
-            const auto f = branchFlow(vg[e], pi[a]>=0 ? y[pi[a]] : vg[a].current_p,
-                                      pi[b]>=0 ? y[pi[b]] : vg[b].current_p,ta,tb);
+            const auto& f = ev.flows[k++];
             if (!std::isfinite(f.volume) || !std::isfinite(f.mass)) return false;
             if (direct) {
-                const double ratio = ventilation::flow_curve::runtimeTuning().massBalance
-                    ? ventilation::massFlowRatio(FlowCalculation::resolveFlowLaw(vg[e]),f.volume,
-                                                 calculateDensity(ta),calculateDensity(tb)) : 1.;
-                if (!std::isfinite(ratio)) return false;
-                stagedFlows.push_back({e,f.volume,ratio});
+                if (!std::isfinite(f.ratio)) return false;
+                stagedFlows.push_back({e,f.volume,f.ratio});
             }
             const int to = f.volume > 0 ? ti[b] : ti[a];
             if (to >= 0 && !boundary[to] && std::abs(f.volume) >= archenv::FLOW_RATE_MIN)
@@ -449,7 +471,7 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
     if (direct && (!(constants.ventilationTolerance > 0) ||
                    !(effectiveThermalBalanceToleranceW(constants) > 0))) return result;
     ventilation::flow_curve::applySimulationTuning(constants);
-    Model model(graph,thermal);
+    Model model(graph,thermal,method);
     if (!model.build(thermal,result,hvac,profile)) return result;
     if (profile) profile->enter(NewtonProfile::Iteration);
     const int n = model.nt, np = model.np;
@@ -472,7 +494,7 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
         const bool withinHeat = !direct || ev.heat <= effectiveThermalBalanceToleranceW(constants);
         if (ev.norm() <= 1. && withinPressure && withinHeat) {
             if (profile) profile->enter(NewtonProfile::Verify);
-            if (!model.checkFull(y,result,direct)) return result;
+            if (!model.checkFull(y,ev,result,direct)) return result;
             if (direct) {
                 // A zero residual alone does not identify an unanchored network.
                 if (result.fullHeatResidual > effectiveThermalBalanceToleranceW(constants) ||
@@ -610,12 +632,16 @@ bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
         // Update latent boundaries with the same eta_x and recovery mode as
         // the sequential path, then compute load before any fan/control trial.
         hrv::updateSupplyBoundaries(thermal,logs,constants.logVerbosity);
-        vent.syncTemperaturesFromThermalNetwork(thermal);
         auto& ctx = thermal.directTContext();
+        const auto& plan = *ctx.dryAssembly;
+        auto& vg = vent.getGraph();
+        const auto& tg = thermal.getGraph();
+        for (auto v : boost::make_iterator_range(boost::vertices(vg)))
+            vg[v].current_t = tg[plan.thermalIndex[v]].current_t;
         ThermalSolverLinearDirect::detail::postprocessAndReport(
             thermal,thermal.getGraph(),ctx.topology,boost::num_vertices(thermal.getGraph()),
             ctx.topology.parameterIndexToVertex.size(),constants,"HVAC-Newton",logs,
-            std::chrono::high_resolution_clock::now(),ctx.stats,nullptr,false);
+            std::chrono::high_resolution_clock::now(),ctx.stats,nullptr,false,&plan.full.constantRows);
         if (!thermal.getLastThermalConverged()) {
             if (profile) profile->report(result,false);
             return false;

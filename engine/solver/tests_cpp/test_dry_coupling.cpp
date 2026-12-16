@@ -111,7 +111,18 @@ std::array<double,4> run(SimulationConstants c, Method method, double wind, bool
               << " accel=" << r.accelerated << " massErr=" << r.massResidual
               << " heatErr=" << r.heatResidual << std::endl;
     check(r.accepted && r.massResidual <= 1e-9 && r.heatResidual <= 1e-5, "joint balance");
-    check(thermal.getNode("A").current_t == 21, "do not advance thermal history");
+    if (method == Method::DirectNewton) {
+        const auto& graph = vent.getGraph();
+        for (auto e : boost::make_iterator_range(boost::edges(graph))) {
+            const auto& a = graph[boost::source(e,graph)];
+            const auto& b = graph[boost::target(e,graph)];
+            const auto f = branchFlow(graph[e],a.current_p,b.current_p,a.current_t,b.current_t);
+            check(graph[e].flow_rate == f.volume &&
+                  std::abs(archenv::DENSITY_DRY_AIR * graph[e].advection_density_ratio *
+                           graph[e].flow_rate - f.mass) < 1e-13,
+                  "accepted flow and density must match final iterate");
+        }
+    } else check(thermal.getNode("A").current_t == 21, "do not advance thermal history");
     return {vent.getNode("A").current_p,vent.getNode("B").current_p,
             vent.getNode("A").current_t,vent.getNode("B").current_t};
 }
@@ -236,6 +247,13 @@ void hvac(SimulationConstants c) {
     check(std::abs(thermal.getNode("SA").current_t-16)<1e-7 &&
           std::abs(thermal.getNode("EA").current_t-20)<1e-7 &&
           std::abs(thermal.getNode("SA").current_x-.005)<1e-10,"recovery boundaries");
+    check(vent.getNode("SA").current_t == thermal.getNode("SA").current_t,
+          "ventilation received updated HRV temperature");
+    const double load = ac.required_heat_w;
+    const double balance = thermal.getLastThermalMaxBalance();
+    check(ThermalSolverLinearDirect::validateCurrentState(thermal,c,1e-6,logs) &&
+          ac.required_heat_w == load && thermal.getLastThermalMaxBalance() == balance,
+          "Newton handoff agrees with independent thermal postprocessing");
     auto& g = thermal.getGraph();
     auto e = *boost::edges(g).first;
     for (auto branch : boost::make_iterator_range(boost::edges(g)))
@@ -322,7 +340,7 @@ int main() {
         for (double wind : {-2.,2.}) {
             for (bool fan : {false,true}) {
                 auto ref = run(c,Method::Picard,wind,fan);
-                for (auto method : {Method::Anderson,Method::Newton}) {
+                for (auto method : {Method::Anderson,Method::Newton,Method::DirectNewton}) {
                     auto y = run(c,method,wind,fan);
                     for (size_t k=0;k<y.size();++k)
                         check(std::abs(ref[k]-y[k]) < 1e-5, "coupled methods disagree");
