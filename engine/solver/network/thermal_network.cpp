@@ -55,6 +55,7 @@ void ThermalNetwork::addEdge(const EdgeProperties& edge) {
         throw std::runtime_error(message);
     }
     boost::add_edge(sourceIt->second, targetIt->second, edge, graph);
+    indexedGraph_ = nullptr;
     advectionIncidentCacheInitialized = false;
     advectionEdgesIncident.clear();
     timestepUpdateCacheInitialized = false;
@@ -106,9 +107,10 @@ void ThermalNetwork::invalidateCaches() {
     heatRateEdgesOrderedCapacity.clear();
     heatRateKeysOrderedCapacity.clear();
 
-    advectionEdgeCacheInitialized = false;
-    advectionEdgesByVertexPair.clear();
-    advectionEdgeByVentUniqueId.clear();
+    indexedGraph_ = nullptr;
+    advectionById_.clear();
+    transferSlots_.clear();
+    responseEdges_.clear();
     advectionIncidentCacheInitialized = false;
     advectionEdgesIncident.clear();
     timestepUpdateCacheInitialized = false;
@@ -266,40 +268,45 @@ void ThermalNetwork::buildFromData(const std::vector<VertexProperties>& allNodes
     }
 }
 
-// 換気回路網から風量を同期
-void ThermalNetwork::syncFlowRatesFromVentilationNetwork(const VentilationNetwork& ventNetwork) {
-    const auto& ventGraph = ventNetwork.getGraph();
-
-    // 熱回路網側の移流エッジキャッシュを構築（初回のみ）
-    // - 移流エッジの unique_id は "advection_" + 換気枝 unique_id で一意対応するため、順序に依存せず同期可能
-    if (!advectionEdgeCacheInitialized) {
-        advectionEdgesByVertexPair.clear();
-        advectionEdgeByVentUniqueId.clear();
-        advectionEdgesByVertexPair.reserve(boost::num_edges(graph));
-        for (auto e : boost::make_iterator_range(boost::edges(graph))) {
-            const auto& ep = graph[e];
-            if (ep.getTypeCode() != EdgeProperties::TypeCode::Advection) continue;
-            const Vertex sv = boost::source(e, graph);
-            const Vertex tv = boost::target(e, graph);
-            const std::uint64_t key =
-                (static_cast<std::uint64_t>(static_cast<std::uint32_t>(sv)) << 32) |
-                static_cast<std::uint64_t>(static_cast<std::uint32_t>(tv));
-            advectionEdgesByVertexPair[key].push_back(e);
-            advectionEdgeByVentUniqueId[ep.unique_id] = e;
+void ThermalNetwork::ensureTransferIndex() {
+    if (indexedGraph_ == &graph) return;
+    advectionById_.clear();
+    transferSlots_.clear();
+    responseEdges_.clear();
+    for (auto e : boost::make_iterator_range(boost::edges(graph))) {
+        const auto& ep = graph[e];
+        if (ep.getTypeCode() == EdgeProperties::TypeCode::Advection) {
+            advectionById_[ep.unique_id] = e;
+        } else if (ep.getTypeCode() == EdgeProperties::TypeCode::ResponseConduction) {
+            responseEdges_.push_back(e);
         }
-        advectionEdgeCacheInitialized = true;
     }
+    indexedGraph_ = &graph;
+}
 
-    // 換気エッジを走査し、unique_id で対応する移流エッジに風量をコピー（boost::edges の順序に依存しない）
-    for (auto vent_edge : boost::make_iterator_range(boost::edges(ventGraph))) {
-        const auto& ventEp = ventGraph[vent_edge];
-        const std::string thermalUniqueId = "advection_" + ventEp.unique_id;
-        auto itAd = advectionEdgeByVentUniqueId.find(thermalUniqueId);
-        if (itAd == advectionEdgeByVentUniqueId.end()) continue;
-        graph[itAd->second].flow_rate = ventEp.flow_rate;
-        graph[itAd->second].advection_density_ratio = ventEp.advection_density_ratio;
-        graph[itAd->second].current_enabled = ventEp.current_enabled;
-        graph[itAd->second].current_humidity_generation = ventEp.current_humidity_generation;
+void ThermalNetwork::syncFlowRatesFromVentilationNetwork(const VentilationNetwork& ventNetwork) {
+    ensureTransferIndex();
+    const auto& ventGraph = ventNetwork.getGraph();
+    const auto count = boost::num_edges(ventGraph);
+    const bool rebuild = transferSlots_.size() != count;
+    if (rebuild) transferSlots_.resize(count);
+    std::size_t i = 0;
+    for (auto edge : boost::make_iterator_range(boost::edges(ventGraph))) {
+        const auto& src = ventGraph[edge];
+        auto& slot = transferSlots_[i++];
+        // 換気側だけ同じ枝数で再構築されても、並列枝を取り違えない。
+        if (rebuild || slot.ventId != src.unique_id) {
+            const auto it = advectionById_.find("advection_" + src.unique_id);
+            slot.ventId = src.unique_id;
+            slot.target.reset();
+            if (it != advectionById_.end()) slot.target = it->second;
+        }
+        if (!slot.target) continue;
+        auto& dst = graph[*slot.target];
+        dst.flow_rate = src.flow_rate;
+        dst.advection_density_ratio = src.advection_density_ratio;
+        dst.current_enabled = src.current_enabled;
+        dst.current_humidity_generation = src.current_humidity_generation;
     }
 }
 
@@ -347,9 +354,9 @@ void ThermalNetwork::updatePropertiesForTimestep(const std::vector<VertexPropert
 }
 
 void ThermalNetwork::commitResponseConductionHistory() {
-    for (auto e : boost::make_iterator_range(boost::edges(graph))) {
+    ensureTransferIndex();
+    for (auto e : responseEdges_) {
         auto& ep = graph[e];
-        if (ep.getTypeCode() != EdgeProperties::TypeCode::ResponseConduction) continue;
         const Vertex sv = boost::source(e, graph);
         const Vertex tv = boost::target(e, graph);
         thermal_direct_response::commitResponseHistory(ep, graph[sv].current_t, graph[tv].current_t);
