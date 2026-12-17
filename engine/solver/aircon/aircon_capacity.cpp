@@ -210,15 +210,21 @@ CapacityLimitBracketResult stepCapacityLimitBracket(bool heating, double maxQ, d
         std::swap(bracket.residualLow, bracket.residualHigh);
     }
 
-    const bool bracketConverged = (tHigh - tLow) <= kSetpointSearchTolerance;
+    // At short timesteps C/dt and dehumidification can make 0.001 K
+    // span several watts. With a measured sign change let the watt test
+    // above decide. Keep a finite stop for discontinuities and stale bounds.
+    const bool straddles = std::isfinite(bracket.residualLow) &&
+                           std::isfinite(bracket.residualHigh) &&
+                           bracket.residualLow * bracket.residualHigh < 0.0;
+    const double widthLimit = straddles ? 1e-6 : kSetpointSearchTolerance;
+    const bool bracketConverged = (tHigh - tLow) <= widthLimit;
     if (bracketConverged) {
         // 幅だけ収束したら「能力を超えない側」の端点を最終候補にする
         return {feasibleEndpoint(heating, tLow, tHigh), true, false};
     }
     const bool afterResponse = std::exchange(bracket.responsePending, false);
     double newSetpoint = 0.5 * (tLow + tHigh);
-    if (bracket.interpolate && std::isfinite(bracket.residualLow) && std::isfinite(bracket.residualHigh) &&
-        bracket.residualLow*bracket.residualHigh < 0.0) {
+    if (bracket.interpolate && straddles) {
         // The coil-derived limit also moves with the inlet state. Store
         // Q-Qmax at each measured point, not loads relative to today's limit.
         // Safeguarded interpolation uses only opposite-sign residuals,
