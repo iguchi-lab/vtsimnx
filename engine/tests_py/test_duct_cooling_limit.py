@@ -111,3 +111,60 @@ def test_duct_cooling_retries_at_higher_speed_before_relaxing_room(tmp_path, mon
     assert flow[1] > flow[0]
     assert room[1] == pytest.approx(27., abs=1e-5)
     assert latent[1] > 0. and sensible[1] + latent[1] <= 7664.646
+
+
+def test_default_capacity_boost_retains_airflow_and_room_balance(tmp_path, monkeypatch):
+    """#295: actual capacity retry, not just the predicate selecting fan ownership."""
+    import os
+
+    for name in tuple(os.environ):
+        if name.startswith("VTSIMNX_BETA_"):
+            monkeypatch.delenv(name)
+    monkeypatch.delenv("VTSIMNX_HEAT_SPEED", raising=False)
+    raw = fan_case(control="temperature_priority")
+    outdoor = np.array([37.] * 2 + [30.] * 8)
+    raw["nodes"][0].update(t=outdoor.tolist(), x=[.022] * 10)
+    for node in raw["nodes"][1:]:
+        node["x"] = .010
+    raw["nodes"][1].update(calc_p=False, thermal_mass=240000.)
+    raw["nodes"][2]["v"] = 0.
+    for branch in raw["ventilation_branches"][-2:]:
+        branch["area"] = .06
+    spec = raw["aircon"][0]["ac_spec"]
+    for field in ("Q", "P"):
+        for values in spec[field].values():
+            for key in values:
+                values[key] *= .3
+    out, art = run_from_raw(raw_config=raw, run_id="capacity_boost_default",
+                            tmp_base_dir=tmp_path, add_aircon=True, add_capacity=True,
+                            add_surface=False, add_moisture_capacity=False, log_verbosity=1)
+
+    def series(name, key="AC"):
+        return np.asarray(read_series(art, out, name, key), dtype=float)
+
+    assert "能力判定: 最大側風量で要求設定を再評価" in (art / "solver.log").read_text()
+    room = series("thermal_temperature", "room")
+    flow = series("vent_flow_rate", "return->AC")
+    sensible = series("aircon_sensible_heat")
+    latent = series("aircon_latent_heat")
+    total = sensible + latent
+    rating = 1000 * spec["Q"]["cooling"]["rtd"]
+    assert np.all(flow[:9] > 0.)
+    assert np.all(room[:2] > 27. + 1.)
+    np.testing.assert_allclose(room[3:9], 27., atol=.001, rtol=0)
+    assert np.all(total <= rating * 1.001 + 1.01)
+    assert total[-1] == 0. and series("aircon_power")[-1] == 0.
+    assert abs(flow[-1]) < 1e-4
+    # Independent sensible room balance using actual flow and temperatures.
+    storage = 240000. / 3600 * np.diff(room, prepend=27.)
+    supply = series("thermal_temperature", "supply")
+    delivered = 1.2 * 1006. * (
+        series("vent_flow_rate", "supply->room") * supply
+        - series("vent_flow_rate", "room->return") * room)
+    loss = (500. + 1.2 * 1006. * .02) * (outdoor - room)
+    np.testing.assert_allclose(storage - loss - delivered, 0., atol=.02, rtol=0)
+    x = series("humidity_x", "room")
+    water = 1.2 * 40 / 3600 * np.diff(x, prepend=.010) - 1.2 * (
+        .02 * (.022 - x) + series("vent_flow_rate", "supply->room") * series("humidity_x", "supply")
+        - series("vent_flow_rate", "room->return") * x)
+    np.testing.assert_allclose(water, 0., atol=5e-9, rtol=0)
