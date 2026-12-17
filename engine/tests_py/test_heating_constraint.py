@@ -1,4 +1,6 @@
 """One-room active heating constraint against an independent backward Euler solution."""
+from datetime import datetime, timedelta
+
 import numpy as np
 import pytest
 
@@ -44,3 +46,72 @@ def test_heating_constraint(size, flow, rating, solver, tmp_path, monkeypatch):
     np.testing.assert_allclose(read_series(art, out, "aircon_sensible_heat", "AC"),
                                heat, rtol=0, atol=0.01)
     assert out["metrics"]["aircon_recalc_total"] == 0
+
+
+@pytest.mark.parametrize("dt", [60, 300, 600, 3600])
+@pytest.mark.parametrize("flow", [0.05, 0.1])
+@pytest.mark.parametrize("pressure", [False, True])
+@pytest.mark.parametrize("solver", ["sequential_hvac", "auto_hvac"])
+def test_moist_heating_capacity_preserves_balances(dt, flow, pressure, solver,
+                                                   tmp_path, monkeypatch):
+    """Capacity-limited CRIEPI startup: independent moist enthalpy and BE balance."""
+    monkeypatch.setenv("VTSIMNX_BETA_HVAC_CONSTRAINTS", "1")
+    monkeypatch.setenv("VTSIMNX_BETA_COUPLING", solver)
+    modes = ["HEATING", "HEATING", "OFF", "HEATING", "HEATING", "OFF"]
+    length = len(modes)
+    rating, initial, ambient, x = 3900., 15., 12., 0.007
+    raw = case("temperature_priority", count=length, x=x, outside_t=ambient, moist=True)
+    start = datetime(2000, 1, 1)
+    raw["simulation"]["index"].update(
+        timestep=dt, length=length,
+        end=(start + timedelta(seconds=dt * (length - 1))).isoformat())
+    raw["simulation"]["calc_flag"]["p"] = pressure
+    raw["nodes"][1].update(t=initial, x=x, thermal_mass=240000.)
+    if pressure:
+        raw["nodes"][1].update(calc_p=True, p=0.)
+        raw["ventilation_branches"].append({"key": "room->outside || gap", "a": 1., "n": 1.5})
+    raw["thermal_branches"][0]["conductance"] = 500.
+    spec = make_room_ac_spec(6, "CRIEPI")
+    spec["latent_method"] = "rh95"
+    raw["aircon"][0].update(model="CRIEPI", ac_spec=spec, vol=flow, pre_temp=21., mode=modes)
+    out, art = run_from_raw(raw_config=raw, run_id="moist-heating", tmp_base_dir=tmp_path,
+                            add_aircon=True, add_capacity=True, add_surface=False,
+                            add_moisture_capacity=False)
+
+    def series(field, key="AC"):
+        return np.asarray(read_series(art, out, field, key))
+
+    def h(t, humidity):
+        return 1006*t + (2500800 + 1846*t)*humidity
+
+    room, supply = (series("thermal_temperature", key) for key in ("room", "AC"))
+    xr, xs = (series("humidity_x", key) for key in ("room", "AC"))
+    mass_flow = series("vent_mass_flow_rate", "AC->room")
+    heat, latent = series("aircon_sensible_heat"), series("aircon_latent_heat")
+    active = np.asarray(modes) == "HEATING"
+    independent_heat = mass_flow * (h(supply, xs) - h(room, xr))
+    assert len(room) == length
+    np.testing.assert_allclose(xr, x, atol=1e-8, rtol=0)
+    np.testing.assert_allclose(xs[active], xr[active], atol=1e-8, rtol=0)
+    np.testing.assert_allclose(latent, 0., atol=1e-8, rtol=0)
+    assert np.all(heat <= rating + 0.02)
+    np.testing.assert_allclose(heat[active], rating, atol=0.03, rtol=0)
+    np.testing.assert_allclose(heat[~active], 0., atol=1e-8, rtol=0)
+    np.testing.assert_allclose(heat, independent_heat, atol=0.02, rtol=0)
+    assert np.all(room[active] < 21.)
+
+    # Moist air storage: the configured dry heat capacity plus vapour heat
+    # capacity. The same x at both ends makes the latent reference cancel.
+    storage = 240000. + 48. * 1846. * x
+    loss = 500. + 0.06 * (1006. + 1846. * x)
+    temperature = initial
+    expected = []
+    for on in active:
+        q = rating if on else 0.
+        temperature = (storage/dt*temperature + loss*ambient + q) / (storage/dt + loss)
+        expected.append(temperature)
+    np.testing.assert_allclose(room, expected, atol=1e-4, rtol=0)
+    residual = storage/dt*np.diff(room, prepend=initial) + loss*(room-ambient) - independent_heat
+    np.testing.assert_allclose(residual, 0., atol=0.03, rtol=0)
+    water = 48./dt*np.diff(xr, prepend=x) - 0.06*(x-xr) - mass_flow*(xs-xr)
+    np.testing.assert_allclose(water, 0., atol=5e-9, rtol=0)
