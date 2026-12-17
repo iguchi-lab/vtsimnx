@@ -1,8 +1,11 @@
 #include "simulation_error.h"
+#include "core/auto_hvac.h"
 #include "core/thermal/thermal_solver_linear_direct.h"
 #include <cstdlib>
+#include <string_view>
 #include "network/humidity_network.h"
 #include "aircon/aircon_controller.h"
+#include "aircon/duct_operating_point.h"
 #include "aircon/aircon_onoff.h"
 #include "aircon/aircon_capacity.h"
 #include "aircon/aircon_airflow.h"
@@ -110,12 +113,23 @@ AirconController::CapacityUnitOutcome AirconController::advanceCapacityLimitSear
     const auto equipmentMaxHeatCapacity = maxHeatCapacity;
     applyCoolingCoilCapacityCeiling(nodeProps, context, loads, maxHeatCapacity, sourceLabel);
     if (equipmentMaxHeatCapacity && maxHeatCapacity) {
-        const double target = aircon::capacity::boundedSearchTargetW(*equipmentMaxHeatCapacity);
-        *maxHeatCapacity = std::min(*maxHeatCapacity, target);
+        // Never add the bracket tolerance on top of the equipment rating.
+        *maxHeatCapacity = std::min(*maxHeatCapacity,
+            aircon::capacity::boundedSearchTargetW(*equipmentMaxHeatCapacity));
+        sourceLabel += " (physical search target)";
     }
     const double sensibleQ = std::max(0.0, loads.sensibleHeatCapacity);
     const double latentQ = std::max(0.0, loads.latentHeatCapacity);
     double current = aircon::latent::totalHeatCapacity(loads);
+    // After releasing the active limit, a slower fan and new return
+    // humidity can put a setpoint solution just above the rating. Keep
+    // the sequential fallback's entire acceptance band below the cap.
+    const bool ductCoolingFallback = maxHeatCapacity && equipmentMaxHeatCapacity &&
+        (current > *equipmentMaxHeatCapacity + 0.001 || timestep_.capacityLimitBracket.count(airconKey)) &&
+        context.operationMode == OperationMode::Cooling && runningUnits == 1 &&
+        nodeProps.control_mode == AirconControlMode::TemperaturePriority &&
+        nodeProps.in_node != nodeProps.set_node && aircon::airflow::isDuctCentralModel(nodeProps) &&
+        constants.humidityCalc && !constants.moistEnthalpyEnabled && aircon::airflow::ductCoolingLimitEnabled();
 
     std::ostringstream oss;
     oss << "　" << airconKey << " 最大処理熱量=";
@@ -144,6 +158,11 @@ AirconController::CapacityUnitOutcome AirconController::advanceCapacityLimitSear
         timestep_.capacityLimitBracket.at(airconKey).interpolate = true;
     bool unitAdjusted = false;
     if (maxHeatCapacity && aircon::capacity::capacityExceedsLimit(current, *maxHeatCapacity)) {
+        // Moisture can push a previously feasible Newton trial over capacity.
+        // Let the direct constraint solve run before changing the setpoint.
+        if (thermalNetwork.getLastThermalMethod() == "HVAC-Newton" &&
+            ThermalSolverLinearDirect::usesCoolingConstraint(thermalNetwork, airconKey, constants))
+            return CapacityUnitOutcome::Adjusted;
         if (!aircon::humidity_control::enabled(nodeProps) &&
             aircon::airflow::isDuctCentralModel(nodeProps) && equipmentMaxHeatCapacity &&
             timestep_.capacityFlowBoost.insert(airconKey).second) {
@@ -152,10 +171,19 @@ AirconController::CapacityUnitOutcome AirconController::advanceCapacityLimitSear
             // A coil-temperature ceiling is NOT the equipment rating.
             // Using that small ceiling here could reduce airflow and
             // turn the requested-temperature retry into an extreme trial.
-            if (flow && *flow > context.fanFlowRate + aircon::airflow::kCapacityBoostFlowM3s) {
+            // A design-flow command is not the measured PQ operating point.
+            // For the duct trial compare speed ratios before relaxing Troom.
+            const double threshold = context.fanFlowRate + aircon::airflow::kCapacityBoostFlowM3s;
+            if (flow && (ductCoolingFallback || *flow > threshold)) {
+                aircon::airflow::DuctCentralFlowWrite write;
+                write.ratioTol = aircon::airflow::kFanTrialRatioTol;
+                write.fixedFlowTolM3s = aircon::airflow::kCircuitFlowTolM3s;
+                if (ductCoolingFallback) {
+                    write.fanUpdate = aircon::airflow::FanSpeedUpdate::IncreaseOnly;
+                    write.increaseFixedFlowAbove = context.fanFlowRate;
+                }
                 bool changed = aircon::airflow::applyDuctCentralTargetFlow(
-                    ventNetwork, nodeProps, context.operationMode, *flow,
-                    aircon::airflow::kFanRatioTol, aircon::airflow::kCircuitFlowTolM3s);
+                    ventNetwork, nodeProps, context.operationMode, *flow, write);
                 if (changed) {
                     timestep_.capacityLimitBracket.erase(airconKey);
                     nodeProps.current_pre_temp = nodeProps.current_requested_pre_temp;
@@ -340,7 +368,9 @@ bool AirconController::checkAndAdjustCapacity(ThermalNetwork& thermalNetwork,
                                               int& /*totalIterations*/,
                                               bool* supplyHumidityChanged,
                                               double humidityAbsTol,
-                                              std::vector<AirconStateProposal>* outProposals) const {
+                                              std::vector<AirconStateProposal>* outProposals,
+                                              bool ductCoolingLimited,
+                                              aircon::airflow::DuctOperatingPoint* point) const {
     moistEnthalpyEnabled_ = constants.moistEnthalpyEnabled;
     const double xTol = (humidityAbsTol > 0.0) ? humidityAbsTol : aircon::tol::kSupplyX;
     // 分岐: (1) 超過 → 公式で補正可能なら limitedSetpoint 適用、でなければ bracket 二分探索
@@ -352,6 +382,9 @@ bool AirconController::checkAndAdjustCapacity(ThermalNetwork& thermalNetwork,
         RuntimeContext context;
         aircon::latent::LatentProcessResult loads;
     };
+    const char* beta = std::getenv("VTSIMNX_BETA_COUPLING");
+    const bool checkEnthalpy = beta && beta_coupling::usesHvacLoads(beta) &&
+        constants.humidityCalc && constants.temperatureCalc && constants.pressureCalc;
     std::vector<Candidate> candidates;
     std::size_t runningUnits = 0;
     // Evaluate the whole fleet from one state, then apply boundaries together.
@@ -362,20 +395,57 @@ bool AirconController::checkAndAdjustCapacity(ThermalNetwork& thermalNetwork,
         ++runningUnits;
         if (aircon::humidity_control::idealRoomLoad(nodeProps)) continue;
         auto context = prepareRuntimeContext(airconKey, thermalNetwork, nodeProps, flowRates);
+        // Re-evaluate #291 with the settled intake humidity and flow, even
+        // after an ordinary fallback or a fan correction. The existing bracket
+        // re-solves the network at a relaxed setpoint instead of clipping T.
+        nodeProps.aircon_step.rac_enthalpy_load = checkEnthalpy && nodeProps.model=="RAC" &&
+            nodeProps.in_node==nodeProps.set_node &&
+            nodeProps.control_mode==AirconControlMode::TemperaturePriority &&
+            context.airFlowRate>aircon::tol::kHasFlowM3s;
+        if (ThermalSolverLinearDirect::usesCoolingConstraint(thermalNetwork, airconKey, constants))
+            nodeProps.aircon_step.rac_enthalpy_load = true;
         auto loads = aircon::latent::estimateLatentProcess(
             context.validData, context.operationMode, context.heatCapacity, context.airFlowRate,
             nodeProps, moistEnthalpyEnabled_);
         candidates.push_back({airconKey, context, loads});
     }
     bool boundariesChanged = false;
+    const bool preciseBoundary = ductCoolingLimited || (point && point->ownsSpeed());
+    const double boundaryTol = preciseBoundary ? std::min(xTol, aircon::tol::kSupplyX) : xTol;
     for (const auto& candidate : candidates) {
         if (applySupplyHumidityBoundary(thermalNetwork, candidate.key,
                                         thermalNetwork.getNode(candidate.key),
-                                        candidate.context, candidate.loads, xTol, logs,
-                                        supplyHumidityChanged, outProposals))
+                                        candidate.context, candidate.loads, boundaryTol, logs,
+                                        supplyHumidityChanged, outProposals, ductCoolingLimited))
             boundariesChanged = true;
     }
     if (boundariesChanged) return false;
+    if (point && !ductCoolingLimited && candidates.size() == 1 && outProposals &&
+        timestep_.capacityLimitBracket.empty() && timestep_.capacityFlowBoost.empty()) {
+        const auto& c = candidates.front();
+        const auto& unit = thermalNetwork.getNode(c.key);
+        const double watts = aircon::latent::totalHeatCapacity(c.loads);
+        if (point->advance(ventNetwork, unit, watts, logs)) {
+            auto change = makeAirconStateProposalBase(c.key, unit);
+            change.processedHeatW = watts;
+            change.reasons = AirconRecomputeReason::AirflowChanged;
+            outProposals->push_back(std::move(change));
+            return false;
+        }
+    } else if (point && point->ownsSpeed()) point->cancel();
+    // In decoupled humidity mode the return can change after Newton,
+    // even when the supply boundary is already exact (e.g. RH95).
+    // Refresh the same power constraint before starting a capacity bracket.
+    if (ductCoolingLimited && candidates.size() == 1 && supplyHumidityChanged) {
+        const auto& c = candidates.front();
+        std::string source;
+        const auto maximum = aircon::capacity::resolveMaxHeatCapacity(
+            thermalNetwork.getNode(c.key), c.context.operationMode, source);
+        if (maximum && std::abs(aircon::latent::totalHeatCapacity(c.loads) - *maximum) > 0.001) {
+            *supplyHumidityChanged = true;
+            return false;
+        }
+    }
     // Keep other humidistats' thermal boundaries fixed while a capacity root
     // is being bracketed. Moving them simultaneously invalidates the bracket
     // observations and can repeatedly reopen the RH search.

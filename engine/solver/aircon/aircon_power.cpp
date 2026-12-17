@@ -9,6 +9,8 @@
 #include "simulation_error.h"
 #include "utils/utils.h"
 #include <cmath>
+#include <cstdlib>
+#include <string_view>
 #include <iomanip>
 #include <sstream>
 #include <stdexcept>
@@ -97,7 +99,11 @@ std::pair<double, double> AirconController::estimatePowerAndCOPForAircon(
             << ", 処理熱量=" << totalHeatW << "W";
         throw std::runtime_error(msg.str());
     }
-    auto result = model->estimateCOP(modeKey(context.operationMode), input);
+    const char* flag = std::getenv("VTSIMNX_BETA_DUCT_CYCLING");
+    auto* duct = dynamic_cast<acmodel::DuctCentralModel*>(model);
+    const bool cycle = duct && flag && std::string_view(flag) == "1" &&
+        nodeProps.control_mode == AirconControlMode::TemperaturePriority && loads.reheatCapacity == 0.;
+    auto result = cycle ? duct->estimateCyclingCOP(mk, input) : model->estimateCOP(mk, input);
     if (logVerbosity_ >= 2) {
         for (const auto& msg : result.logMessages) {
             writeDomainLog(logs, "空調", msg);

@@ -1,0 +1,84 @@
+"""Water removal, gross cooling and downstream reheat across wet and dry hours."""
+import numpy as np
+import pytest
+
+from tests_py.physics.helpers import read_series, run_from_raw
+from tests_py.test_aircon_saturation import isolated_solver  # noqa: F401
+from tests_py.test_room_humidity_control import case
+from tests_py.test_humidistat_fan_network import fan_case
+from vtsimnx.archenv.archenv import humidity_ratio_from_rh
+
+
+@pytest.mark.parametrize("moist", [False, True])
+@pytest.mark.parametrize("limit_kw", [20., 0.4])
+def test_reheat_constraint(moist, limit_kw, tmp_path, monkeypatch):
+    monkeypatch.setenv("VTSIMNX_BETA_HVAC_CONSTRAINTS", "1")
+    monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "auto_hvac")
+    raw = case("temperature_humidity", moist=moist, count=10)
+    raw["nodes"][0]["x"] = [0.016, 0.017, 0.018, 0.016, 0.006, 0.006, 0.017, 0.018, 0.016, 0.017]
+    raw["aircon"][0]["ac_spec"]["Q"]["cooling"]["max"] = limit_kw
+    out, art = run_from_raw(raw_config=raw, run_id="reheat", tmp_base_dir=tmp_path,
+                            add_aircon=True, add_capacity=False, add_surface=False,
+                            add_moisture_capacity=False)
+
+    def series(field, key="AC"):
+        return np.array(read_series(art, out, field, key))
+
+    room, supply = (series("thermal_temperature", k) for k in ("room", "AC"))
+    x, xs, xo = (series("humidity_x", k) for k in ("room", "AC", "outside"))
+    flow = series("vent_mass_flow_rate", "AC->room")
+    qs, ql, reheat = (series("aircon_" + name) for name in ("sensible_heat", "latent_heat", "reheat"))
+    removal = flow * (x - xs)
+    assert min(removal) >= -1e-9 and min(reheat) >= 0
+    np.testing.assert_allclose(48 / 3600 * np.diff(x, prepend=0.018),
+                               0.06 * (xo - x) - removal, atol=5e-9, rtol=0)
+    # Reheat takes place at fixed x downstream of the cooling coil.
+    if moist:
+        def h(t, w):
+            return 1006 * t + (2500800 + 1846 * t) * w
+        np.testing.assert_allclose(qs + ql - reheat, flow * (h(room, x) - h(supply, xs)),
+                                   atol=0.01, rtol=0)
+    else:
+        np.testing.assert_allclose(qs - reheat, flow * 1006 * (room - supply), atol=0.01, rtol=0)
+        coil = supply - reheat / (flow * 1006)
+        np.testing.assert_allclose(ql, removal * (2500800 - 2366.8 * coil), atol=0.01, rtol=0)
+    assert ql[5] == 0 and ql[2] > 0 and reheat[2] > 0
+    assert max(qs + ql) <= limit_kw * 1000 + 0.01
+    if limit_kw == 0.4:
+        assert series("aircon_humidity_unmet")[2] > 1.
+        assert qs[2] + ql[2] > 399.99
+        if moist:
+            # After the dry spell, even 400 W of sensible cooling cannot
+            # reach the return air dew point at this flow.
+            coldest = room[7] - 400. / (flow[7] * (1006 + 1846 * x[7]))
+            assert x[7] < humidity_ratio_from_rh(coldest, 100.)
+            assert ql[7] < 1e-8 and series("aircon_humidity_unmet")[7] > 1.
+
+    else:
+        assert ql[7] > 0
+        np.testing.assert_allclose(series("aircon_room_rh")[[2, 7]], 60., atol=0.001)
+        assert out["metrics"]["aircon_recalc_total"] <= 4
+
+
+@pytest.mark.parametrize("method", ["rh95", "bf", "coil_aoaf"])
+def test_fan_only_approach(method, tmp_path, monkeypatch):
+    monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "auto_hvac")
+    raw = fan_case(method)
+    raw["simulation"]["index"].update(length=600, timestep=60, end="2000-01-01T09:59:00")
+    for item in (raw["nodes"][0], raw["aircon"][0]):
+        for key, value in item.items():
+            if isinstance(value, list):
+                item[key] = np.repeat(value, 60).tolist()
+    results = []
+    counts = []
+    for flag in ("0", "1"):
+        monkeypatch.setenv("VTSIMNX_BETA_HVAC_CONSTRAINTS", flag)
+        out, art = run_from_raw(raw_config=raw, run_id="fan" + flag, tmp_base_dir=tmp_path,
+                                add_aircon=True, add_capacity=False, add_surface=False,
+                                add_moisture_capacity=False, log_verbosity=0)
+        counts.append(out["metrics"]["aircon_recalc_total"])
+        results.append([read_series(art, out, name, key) for name, key in (
+            ("thermal_temperature", "room"), ("humidity_x", "room"),
+            ("aircon_power", "AC"), ("aircon_latent_heat", "AC"), ("vent_flow_rate", "return->AC"))])
+    np.testing.assert_array_equal(results[0], results[1])
+    assert counts[1] < counts[0]

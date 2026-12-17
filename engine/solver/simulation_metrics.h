@@ -69,6 +69,8 @@ struct TimestepSolveMetrics {
     std::size_t pressureWindContinuationAccepted = 0;
     PressureDiagnostics pressureDiagnostics;
     TimestepDiagnostics timestepRetryDiagnostics;
+    nlohmann::json roomCondensation; // sparse accepted drain events, one-based steps
+    std::size_t roomCondensationCorrections = 0;
     std::size_t offOutletRetryAccepted = 0;
     std::size_t offOutletRetryRejected = 0;
     std::size_t thermalRhsOnlyBuilds = 0;
@@ -83,10 +85,22 @@ struct TimestepSolveMetrics {
     std::size_t airconSupplyHumidityRecalc = 0;
     // AirconRecomputeReason の OR（タイムステップ内の外側反復をまたぐ）
     std::uint32_t airconRecomputeReasonsMask = 0;
+    // These flags describe the first outer pass only. Count only completed steps.
+    bool autoNewton = false, autoAttempted = false, autoSolved = false;
+    std::size_t autoSteps = 0, autoSelected = 0, autoTrials = 0, autoAccepted = 0;
     double pressureMs = 0.0;
     double thermalMs = 0.0;
     double humidityMs = 0.0;
     double airconMs = 0.0;
+
+    const char* autoRejection = nullptr;
+    nlohmann::json autoBreakdown;
+
+    void recordAutoStep(const char* state, const char* outcome) {
+        auto& counter = autoBreakdown[state][outcome];
+        if (counter.is_null()) counter = std::size_t{0};
+        ++counter.get_ref<nlohmann::json::number_unsigned_t&>();
+    }
 
     void reset() { *this = TimestepSolveMetrics{}; }
 
@@ -141,6 +155,12 @@ struct TimestepSolveMetrics {
             {"off_outlet_retry_accepted", offOutletRetryAccepted},
             {"off_outlet_retry_rejected", offOutletRetryRejected},
         };
+        if (autoSteps) {
+            j["auto_hvac"] = {{"steps", autoSteps}, {"sequential", autoSteps-autoSelected},
+                              {"newton_selected", autoSelected}, {"newton_attempted", autoTrials},
+                              {"newton_accepted", autoAccepted}, {"fallback", autoTrials-autoAccepted},
+                              {"by_state", autoBreakdown}};
+        }
         if (predictorAttempts > 0) {
             j["predictor_attempts"] = predictorAttempts;
             j["predictor_used"] = predictorUsed;
@@ -158,6 +178,10 @@ struct TimestepSolveMetrics {
                 static_cast<double>(airconCapacityRecalc) / static_cast<double>(recalcTotal);
         }
         if (couplingProfile) j["coupling_profile"] = couplingProfile->json();
+        if (!roomCondensation.is_null()) {
+            j["room_condensation"] = roomCondensation;
+            j["room_condensation_corrections"] = roomCondensationCorrections;
+        }
         if (airconProfile) j["aircon_profile"] = airconProfile->json();
         return j;
     }

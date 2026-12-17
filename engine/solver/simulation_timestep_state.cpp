@@ -1,6 +1,9 @@
 #include "simulation_timestep_state.h"
 
 #include "aircon/aircon_controller.h"
+#include "aircon/aircon_airflow.h"
+#include "aircon/aircon_network_utils.h"
+#include <cstdlib>
 #include "simulation_runner.h"
 #include "utils/utils.h"
 
@@ -23,6 +26,14 @@ void appendTimestepDiagnostics(TimestepSolveMetrics& runMetrics,
 
 void accumulateTimestepMetrics(TimestepSolveMetrics& runMetrics, const TimestepSolveMetrics& stepMetrics,
                                std::size_t timestep) {
+    if (!stepMetrics.roomCondensation.is_null()) {
+        if (runMetrics.roomCondensation.is_null()) runMetrics.roomCondensation = nlohmann::json::array();
+        runMetrics.roomCondensationCorrections += stepMetrics.roomCondensationCorrections;
+        for (auto event : stepMetrics.roomCondensation) {
+            event["step"] = timestep;
+            runMetrics.roomCondensation.push_back(std::move(event));
+        }
+    }
     if (stepMetrics.airconProfile) {
         if (!runMetrics.airconProfile) runMetrics.airconProfile.emplace();
         runMetrics.airconProfile->merge(*stepMetrics.airconProfile, timestep);
@@ -165,6 +176,37 @@ void advanceTimestep(TimestepStateUpdater& state,
         constants.concentrationCalc) {
         ScopedTimer timer(timings, "runSimulation", stepMeta);
         TimestepSolveMetrics stepMetrics;
+        using State = beta_coupling::AutoHvac::State;
+        const char* mode = std::getenv("VTSIMNX_BETA_COUPLING");
+        const bool automatic = mode && std::string_view(mode) == "auto_hvac";
+        const bool eligible = automatic && constants.pressureCalc && constants.temperatureCalc &&
+                              !constants.moistEnthalpyEnabled;
+        State bucket = State::Idle;
+        bool oppositeStart = false;
+        if (eligible) {
+            for (const auto& key : airconController.getAirconKeys()) {
+                const auto& unit = thermalNetwork.getNode(key);
+                if (!unit.on) continue;
+                if (aircon::airflow::isDuctCentralModel(unit)) { bucket = State::Duct; break; }
+                bucket = bucket == State::Idle ? State::Single : State::Multiple;
+                // A scheduled start presets ON even when the room is already
+                // on the opposite side of the setpoint. Route the whole step
+                // to ordinary control, without changing the ON/OFF decision.
+                double room = 0.;
+                if (unit.model == "RAC" && unit.in_node == unit.set_node &&
+                    unit.control_mode == AirconControlMode::TemperaturePriority &&
+                    aircon::network_utils::tryGetTempFromThermalNetwork(thermalNetwork, unit.set_node, room)) {
+                    const double delta = room - unit.current_pre_temp;
+                    const double tol = effectiveAirconTemperatureToleranceK(constants);
+                    if ((unit.current_mode == AirconRequestedMode::Heating && delta > tol) ||
+                        (unit.current_mode == AirconRequestedMode::Cooling && delta < -tol))
+                        oppositeStart = true;
+                }
+            }
+        }
+        const bool ductNewton = bucket == State::Duct && aircon::airflow::ductNewtonEnabled();
+        const bool selected = eligible && !oppositeStart && state.selector.choose(bucket, ductNewton);
+        stepMetrics.autoNewton = selected;
         try {
             runSimulation(ventNetwork, thermalNetwork, humidityNetwork, contaminantNetwork,
                           airconController, constants, timestepResult, logs, timings,
@@ -174,6 +216,24 @@ void advanceTimestep(TimestepStateUpdater& state,
             throw;
         }
         appendTimestepDiagnostics(runMetrics, stepMetrics, timestepIndex);
+        if (automatic) {
+            if (eligible) state.selector.observe(bucket, stepMetrics.autoAttempted, stepMetrics.autoSolved);
+            // Exactly one outcome per completed timestep. No unbounded per-step log.
+            const char* outcome = "ineligible";
+            if (eligible) {
+                if (bucket == State::Duct && !ductNewton) outcome = "duct_sequential";
+                else if (oppositeStart) outcome = "rac_opposite_start";
+                else if (!selected) outcome = "cooldown";
+                else if (!stepMetrics.autoAttempted) outcome = "not_attempted";
+                else if (stepMetrics.autoSolved) outcome = "accepted";
+                else outcome = stepMetrics.autoRejection ? stepMetrics.autoRejection : "unknown_rejection";
+            }
+            runMetrics.recordAutoStep(eligible ? beta_coupling::AutoHvac::name(bucket) : "excluded", outcome);
+            ++runMetrics.autoSteps;
+            runMetrics.autoSelected += selected;
+            runMetrics.autoTrials += stepMetrics.autoAttempted;
+            runMetrics.autoAccepted += stepMetrics.autoSolved;
+        }
         accumulateTimestepMetrics(runMetrics, stepMetrics, static_cast<std::size_t>(timestepIndex + 1));
     }
     airconController.endOnOffDurationTimestep(thermalNetwork);

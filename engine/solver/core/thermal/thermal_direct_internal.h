@@ -52,6 +52,7 @@ struct TopologyCache {
     std::uint64_t enableSigStatic = 0;
     // 湿りエンタルピー署名で x を読む空気節点（空気 capacity 枝の空気側、枝の順）。
     std::vector<Vertex> moistCapacityAirVertices;
+    std::vector<std::pair<Vertex, Edge>> dedicatedAirEdges;
 
     std::vector<std::string> nodeNames;
     std::vector<int> vertexToParameterIndex;
@@ -277,9 +278,14 @@ struct KluCache {
 // DirectT の LU/トポロジ/統計/再利用キャッシュをまとめた実行コンテキスト。
 // プロセス既定インスタンスは defaultDirectTContext()。並列化時は呼び出し側で個別に保持する。
 class ThermalSchur;
+struct DryWallCache;
+struct DryAssembly;
 
 struct DirectTSolverContext {
     std::shared_ptr<ThermalSchur> schur;
+    // Separate from the full thermal solver: no advection in the predictor's wall block.
+    std::shared_ptr<DryWallCache> dryWallCache;
+    std::shared_ptr<DryAssembly> dryAssembly;
     bool condensedMode = false;
     TopologyCache topology;
     SparseLUCache sparseLu;
@@ -313,6 +319,7 @@ struct DirectTSolverContext {
 };
 
 DirectTSolverContext& defaultDirectTContext();
+void ensureThermalTopology(ThermalNetwork& network, DirectTSolverContext& ctx);
 
 // --- split implementation functions ---
 void rebuildTopologyCache(ThermalNetwork& network, const Graph& graph, size_t curV, size_t curE, TopologyCache& topo);

@@ -83,7 +83,8 @@ def process_aircon(aircon: dict) -> tuple[list, list]:
     }
     if pre_rh is not None:
         ac_node["pre_rh"] = pre_rh
-    for field in ("control_mode", "max_overcooling", "min_coil_temperature", "reheat_cop"):
+    for field in ("control_mode", "max_overcooling", "min_coil_temperature", "reheat_cop",
+                  "min_on_timesteps", "min_off_timesteps", "min_on_seconds", "min_off_seconds"):
         if aircon.get(field) is not None:
             ac_node[field] = aircon[field]
     if vol_zero is not None:

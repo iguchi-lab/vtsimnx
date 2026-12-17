@@ -85,6 +85,7 @@ class SimConfigType(TypedDict):
     calc_flag: CalcFlagType
     log: NotRequired[dict[str, Any]]
     iteration: NotRequired[dict[str, Any]]
+    control: NotRequired[dict[str, Any]]
     coupling: NotRequired[dict[str, Any]]
     thermal_solver: NotRequired[Literal["direct", "condensed"]]
     warmup: NotRequired[dict[str, Any]]
@@ -117,6 +118,10 @@ class NodeType(TypedDict):
     c: np.ndarray | None
     pre_temp: float | None
     control_mode: str
+    min_on_timesteps: NotRequired[int]
+    min_off_timesteps: NotRequired[int]
+    min_on_seconds: NotRequired[float]
+    min_off_seconds: NotRequired[float]
     max_overcooling: float
     min_coil_temperature: float
     reheat_cop: float

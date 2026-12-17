@@ -80,8 +80,22 @@ COPResult DuctCentralModel::estimateCOP(const std::string& mode, const InputData
     return r;
 }
 
+// Experimental average-state calculation. Preserve the solved mean flow,
+// temperatures and sensible/latent split. Only the compressor efficiency
+// ratio is held at its minimum-capacity value below Q.min.
+COPResult DuctCentralModel::estimateCyclingCOP(const std::string& mode, const InputData& input) {
+    if (!isValidOperatingCondition(input.T_ex, input.T_in)) return estimateCOP(mode, input);
+    if (mode == "cooling") return coolingAtLoad(input, true);
+    if (mode == "heating") return heatingAtLoad(input, true);
+    return estimateCOP(mode, input);
+}
+
 // =============== 冷房 ===============
 COPResult DuctCentralModel::estimateCoolingCOP(const InputData& in) {
+    return coolingAtLoad(in, false);
+}
+
+COPResult DuctCentralModel::coolingAtLoad(const InputData& in, bool cycling) {
     COPResult result; calculationLogs_.clear();
     result.logMessages = preparationLogs_;
 
@@ -206,7 +220,10 @@ COPResult DuctCentralModel::estimateCoolingCOP(const InputData& in) {
                                std::to_string(e_r_rtd_C) + ", e_r_min=" + std::to_string(e_r_min_C) + 
                                ", e_r_mid=" + std::to_string(e_r_mid_C));
 
-    const double e_r_C = efficiencyRatioPiecewise(q_hs_C, q_hs_min_C, q_hs_mid_C, q_hs_rtd_C,
+    const bool intermittent = cycling && q_hs_C < q_hs_min_C && q_hs_min_C <= q_hs_rtd_C;
+    if (intermittent)
+        calculationLogs_.push_back("平均状態での圧縮機運転率=" + std::to_string(q_hs_C / q_hs_min_C));
+    const double e_r_C = intermittent ? e_r_min_C : efficiencyRatioPiecewise(q_hs_C, q_hs_min_C, q_hs_mid_C, q_hs_rtd_C,
                                                   e_r_min_C, e_r_mid_C, e_r_rtd_C);
     calculationLogs_.push_back("　　　区分線形効率比: e_r_C=" + std::to_string(e_r_C));
 
@@ -250,6 +267,10 @@ COPResult DuctCentralModel::estimateCoolingCOP(const InputData& in) {
 
 // =============== 暖房 ===============
 COPResult DuctCentralModel::estimateHeatingCOP(const InputData& in) {
+    return heatingAtLoad(in, false);
+}
+
+COPResult DuctCentralModel::heatingAtLoad(const InputData& in, bool cycling) {
     COPResult result; calculationLogs_.clear();
     result.logMessages = preparationLogs_;
 
@@ -385,7 +406,10 @@ COPResult DuctCentralModel::estimateHeatingCOP(const InputData& in) {
                                std::to_string(e_r_rtd_H) + ", e_r_min=" + std::to_string(e_r_min_H) + 
                                ", e_r_mid=" + std::to_string(e_r_mid_H));
 
-    const double e_r_H = efficiencyRatioPiecewise(q_hs_H, q_hs_min_H, q_hs_mid_H, q_hs_rtd_H,
+    const bool intermittent = cycling && q_hs_H < q_hs_min_H && q_hs_min_H <= q_hs_rtd_H;
+    if (intermittent)
+        calculationLogs_.push_back("平均状態での圧縮機運転率=" + std::to_string(q_hs_H / q_hs_min_H));
+    const double e_r_H = intermittent ? e_r_min_H : efficiencyRatioPiecewise(q_hs_H, q_hs_min_H, q_hs_mid_H, q_hs_rtd_H,
                                                   e_r_min_H, e_r_mid_H, e_r_rtd_H);
     calculationLogs_.push_back("　　　暖房区分線形効率比: e_r_H=" + std::to_string(e_r_H));
 

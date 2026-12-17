@@ -1,0 +1,394 @@
+#include "core/dry_coupling.h"
+#include "core/ventilation/flow_curve_runtime.h"
+#include "core/ventilation/pressure_solver.h"
+#include "core/thermal/thermal_solver_linear_direct.h"
+#include <array>
+#include <cstdlib>
+#include "core/newton_rac_trial.h"
+#include <cmath>
+#include <iostream>
+#include <sstream>
+#include <stdexcept>
+
+namespace {
+using namespace beta_coupling;
+void check(bool ok, const std::string& what) {
+    if (!ok) throw std::runtime_error(what);
+}
+
+EdgeProperties edge(std::string kind, std::string from, std::string to, double height) {
+    EdgeProperties e{};
+    e.type = kind;
+    e.source = from;
+    e.target = to;
+    e.key = e.unique_id = from + "-" + to + kind + std::to_string(height);
+    e.h_from = e.h_to = height;
+    e.current_enabled = true;
+    e.alpha = 0.65;
+    e.area = 0.014;
+    e.a = 0.009;
+    e.n = 1.5;
+    e.p_max = 45;
+    e.p1 = 15;
+    e.q_max = 0.018;
+    e.q1 = 0.012;
+    e.k_total = 2.;
+    return e;
+}
+
+void derivatives() {
+    for (std::string kind : {"simple_opening","gap","fan","pressure_loss"}) {
+        auto e = edge(kind,"A","B",1.7);
+        for (double dp : {-55.,-30.,-9.,1.}) {
+            const double ps = dp + 1.7 * archenv::GRAVITY * (calculateDensity(26)-calculateDensity(9));
+            const auto f = branchFlow(e,ps,0,26,9);
+            auto mass = [&](double p,double s,double t) { return branchFlow(e,p,0,s,t).mass; };
+            constexpr double h = 1e-5;
+            const auto close = [&](double x,double y) {
+                check(std::abs(x-y) < 1e-8 + 1e-5*std::abs(y),kind+" derivative at "+std::to_string(dp));
+            };
+            close(f.dp,(mass(ps+h,26,9)-mass(ps-h,26,9))/(2*h));
+            close(f.ts,(mass(ps,26+h,9)-mass(ps,26-h,9))/(2*h));
+            close(f.tt,(mass(ps,26,9+h)-mass(ps,26,9-h))/(2*h));
+        }
+        e.current_enabled = false;
+        check(branchFlow(e,5,0,20,10).mass == 0., "disabled");
+        e.current_enabled = true;
+        e.current_vol = 0.031;
+        e.vol = {e.current_vol};
+        const auto fixed = branchFlow(e,-8,0,26,9);
+        check(fixed.dp == 0 && fixed.ts == 0 && fixed.tt == 0 &&
+              fixed.volume == e.current_vol, "fixed volume override");
+    }
+    auto fan = edge("fan","A","B",0);
+    check(branchFlow(fan,-55,0,20,20).volume < 1e-8, "fan shutoff");
+    check(branchFlow(fan,-9,0,20,20).volume > 0, "fan opposite pressure");
+    for (std::string kind : {"gap","simple_opening"}) {
+        auto e = edge(kind,"A","B",0);
+        double h = ventilation::flow_curve::pressureLinearLimitPa()*0.1;
+        for (double z : {-h,h}) {
+            auto f = branchFlow(e,z,0,20,20);
+            check(std::abs(f.mass/z-f.dp) < 1e-8*std::abs(f.dp),"linear region");
+        }
+    }
+}
+
+std::array<double,4> run(SimulationConstants c, Method method, double wind, bool fan) {
+    std::vector<VertexProperties> nodes;
+    for (std::string key : {"A","B","L","R"}) {
+        VertexProperties v{};
+        v.key = key;
+        v.type = "normal";
+        v.calc_p = v.calc_t = key=="A" || key=="B";
+        v.current_t = v.calc_t ? 21 : 8;
+        v.current_p = key=="L" ? wind : key=="R" ? -wind : 0.;
+        nodes.push_back(v);
+    }
+    std::vector<EdgeProperties> flows = {
+        edge("gap","A","L",0.2),edge("simple_opening","A","L",2.6),
+        edge("gap","B","R",0.2),edge("simple_opening","B","R",2.6),
+        edge("simple_opening","A","B",0.3),edge("simple_opening","A","B",2.4)};
+    if (fan) flows.push_back(edge("fan","B","R",0.));
+    auto a = edge("conductance","A","L",0);
+    auto b = edge("conductance","B","R",0);
+    a.conductance = 140;
+    b.conductance = 190;
+    nodes[0].heat_source = 1850.;
+    nodes[1].heat_source = 2100.;
+    VentilationNetwork vent;
+    ThermalNetwork thermal;
+    std::ostringstream logs;
+    vent.buildFromData(nodes,flows,c,logs);
+    thermal.buildFromData(nodes,{a,b},flows,c,logs);
+    auto off = c;
+    off.humidityCalc = true;
+    check(!predict(vent,thermal,off,method).accepted && vent.getNode("A").current_t == 21,
+          "unsupported case must leave state unchanged");
+    auto r = predict(vent,thermal,c,method);
+    std::cout << "mass=" << c.ventilationMassBalance << " wind=" << wind
+              << " fan=" << fan << " method=" << static_cast<int>(method)
+              << " it=" << r.iterations << " eval=" << r.evaluations
+              << " accel=" << r.accelerated << " massErr=" << r.massResidual
+              << " heatErr=" << r.heatResidual << std::endl;
+    check(r.accepted && r.massResidual <= 1e-9 && r.heatResidual <= 1e-5, "joint balance");
+    if (method == Method::DirectNewton) {
+        const auto& graph = vent.getGraph();
+        for (auto e : boost::make_iterator_range(boost::edges(graph))) {
+            const auto& a = graph[boost::source(e,graph)];
+            const auto& b = graph[boost::target(e,graph)];
+            const auto f = branchFlow(graph[e],a.current_p,b.current_p,a.current_t,b.current_t);
+            check(graph[e].flow_rate == f.volume &&
+                  std::abs(archenv::DENSITY_DRY_AIR * graph[e].advection_density_ratio *
+                           graph[e].flow_rate - f.mass) < 1e-13,
+                  "accepted flow and density must match final iterate");
+        }
+    } else check(thermal.getNode("A").current_t == 21, "do not advance thermal history");
+    return {vent.getNode("A").current_p,vent.getNode("B").current_p,
+            vent.getNode("A").current_t,vent.getNode("B").current_t};
+}
+
+std::array<double,4> mixed(SimulationConstants c, Method method, bool condense) {
+    std::vector<VertexProperties> nodes;
+    for (std::string key : {"U","O","W","P","B","A"}) {
+        VertexProperties v{};
+        v.key = key;
+        v.type = condense && key=="W" ? "layer" : "normal";
+        v.calc_p = key=="A" || key=="P";
+        v.calc_t = key!="P" && key!="O";
+        v.current_t = key=="O" ? 8 : 21;
+        v.current_p = key=="O" ? -2 : key=="B" ? 2 : 0;
+        v.heat_source = key=="A" ? 950 : key=="B" ? 700 : 0;
+        nodes.push_back(v);
+    }
+    std::vector<EdgeProperties> flows = {edge("gap","A","O",0),edge("gap","P","A",0),
+        edge("gap","B","P",0),edge("gap","B","A",0)};
+    std::vector<EdgeProperties> heat = {edge("conductance","A","W",0),
+        edge("conductance","W","O",0),edge("conductance","W","U",0),
+        edge("conductance","B","O",0)};
+    for (auto& e : heat) e.conductance = 150;
+    VentilationNetwork vent;
+    ThermalNetwork thermal;
+    std::ostringstream logs;
+    vent.buildFromData(nodes,flows,c,logs);
+    thermal.buildFromData(nodes,heat,flows,c,logs);
+    auto solve = [&](bool reuse, bool hit=false) {
+        auto r = predict(vent,thermal,c,method);
+        check(r.pressures==2 && r.temperatures==(condense?3:4) && r.walls==int(condense),
+              "independent unknown counts");
+        check(r.accepted && r.fullHeatResidual<=1e-5 && r.massResidual<=1e-9,
+              "mixed balance");
+        check(r.reusedAssembly==hit,"assembly invalidation");
+        check(r.reusedWallFactor==reuse,"wall factor invalidation");
+        check(vent.getNode("P").current_t==21 && vent.getNode("B").current_p==2,
+              "fixed values");
+        if (method==Method::DirectNewton) {
+            check(vent.getLastPressureConverged() &&
+                  thermal.getNode("A").current_t==vent.getNode("A").current_t &&
+                  std::abs(thermal.getNode("W").current_t-thermal.getNode("U").current_t)<1e-6,
+                  "direct state and wall recovery");
+            check(ThermalSolverLinearDirect::validateCurrentState(thermal,c,1e-6,logs),
+                  "independent final heat check");
+        } else check(thermal.getNode("W").current_t==21,"warm start modified history");
+        return vent.getNode("A").current_t;
+    };
+    const double start = solve(false);
+    thermal.getNode("W").heat_source += 500;
+    const double changed = solve(condense,true);
+    check(changed > start,"wall load not refreshed");
+    auto& g = thermal.getGraph();
+    auto edges = boost::edges(g);
+    for (auto it=edges.first; it!=edges.second; ++it)
+        if (g[*it].type=="conductance") g[*it].conductance *= 1.5;
+    const double finalT = solve(false);
+    check(finalT < changed,"conductance not refreshed");
+    if (method==Method::DirectNewton) {
+        const auto oldFlows = vent.collectFlowRateValues();
+        const auto oldT = thermal.getNode("W").current_t;
+        thermal.getNode("W").heat_source = 1e10;
+        check(!predict(vent,thermal,c,method).accepted &&
+              thermal.getNode("W").current_t==oldT && vent.collectFlowRateValues()==oldFlows &&
+              vent.getNode("A").current_t==finalT,"rejected candidate leaked");
+    }
+    return {start, changed, finalT, vent.getNode("P").current_p};
+}
+
+void stoppedCoil(SimulationConstants c) {
+    // The initial pressure drives both branches out of the stopped coil.
+    // At balance the outdoor stream crosses the coil and sets its temperature.
+    std::vector<VertexProperties> nodes;
+    for (std::string key : {"OA","AC","R"}) {
+        VertexProperties v{};
+        v.key = key;
+        v.type = key == "AC" ? "aircon" : "normal";
+        v.calc_p = v.calc_t = key == "AC";
+        v.current_p = key == "AC" ? 3. : key == "OA" ? 2. : 0.;
+        v.current_t = key == "OA" ? 12. : 20.;
+        v.on = false;
+        nodes.push_back(v);
+    }
+    std::vector<EdgeProperties> flows{edge("gap","OA","AC",0), edge("gap","AC","R",0)};
+    VentilationNetwork vent;
+    ThermalNetwork thermal;
+    std::ostringstream logs;
+    vent.buildFromData(nodes,flows,c,logs);
+    thermal.buildFromData(nodes,{},flows,c,logs);
+    const auto r = predict(vent,thermal,c,Method::HvacNewton);
+    check(r.accepted && r.massResidual <= 1e-9 && r.fullHeatResidual <= 1e-5 &&
+          std::abs(thermal.getNode("AC").current_t - 12.) < 1e-5,
+          "restore inflow before solving the stopped coil temperature");
+}
+
+void hvac(SimulationConstants c) {
+    std::vector<VertexProperties> nodes;
+    for (std::string key : {"OA","R","AC","SA","EA"}) {
+        VertexProperties v{};
+        v.key = key;
+        v.type = key=="SA" ? "hrv" : key=="AC" ? "aircon" : "normal";
+        v.current_t = key=="OA" ? 10 : 19;
+        v.current_x = key=="OA" ? .002 : .008;
+        v.calc_t = key=="R" || key=="AC";
+        v.calc_p = key=="R";
+        v.current_p = 0;
+        if (key=="SA" || key=="AC") {
+            v.outside_node="OA";
+            v.in_node=v.set_node="R";
+        }
+        if (key=="SA")
+            v.ac_spec={{"eta_t",.6},{"eta_x",.5},{"recovery","total"},{"exhaust_node","EA"}};
+        if (key=="AC") {
+            v.on=true;
+            v.current_pre_temp=20.;
+        }
+        nodes.push_back(v);
+    }
+    std::vector<EdgeProperties> flows;
+    for (auto pair : {"OA-SA","SA-R","R-EA","EA-OA","R-AC","AC-R"}) {
+        std::string key(pair);
+        auto e=edge("fixed_flow",key.substr(0,key.find('-')),key.substr(key.find('-')+1),0);
+        e.current_vol = key.find("AC")==std::string::npos ? .02 : .2;
+        e.has_prescribed_vol=true;
+        flows.push_back(e);
+    }
+    flows.push_back(edge("gap","R","OA",0));
+    auto wall=edge("conductance","R","OA",0);
+    wall.conductance=100;
+    VentilationNetwork vent;
+    ThermalNetwork thermal;
+    std::ostringstream logs;
+    vent.buildFromData(nodes,flows,c,logs);
+    thermal.buildFromData(nodes,{wall},flows,c,logs);
+    auto& ac=thermal.getNode("AC");
+    ac.on=true;
+    ac.model="RAC";
+    ac.current_mode=AirconRequestedMode::Heating;
+    ac.ac_spec = nlohmann::json::parse(R"({"Q":{"heating":{"max":2.0},"cooling":{"max":2.0}}})");
+    ac.initializeAirconSpec();
+    ac.current_pre_temp=20.;
+    c.humidityCalc=true;
+    setenv("VTSIMNX_BETA_COUPLING","newton_hvac",1);
+    bool ok=tryPrediction(vent,thermal,c,logs);
+    unsetenv("VTSIMNX_BETA_COUPLING");
+    check(ok && std::abs(thermal.getNode("R").current_t-20)<1e-7 &&
+          ac.current_t>20 && ac.required_heat_w>1000,"controlled room load");
+    check(std::abs(thermal.getNode("SA").current_t-16)<1e-7 &&
+          std::abs(thermal.getNode("EA").current_t-20)<1e-7 &&
+          std::abs(thermal.getNode("SA").current_x-.005)<1e-10,"recovery boundaries");
+    check(vent.getNode("SA").current_t == thermal.getNode("SA").current_t,
+          "ventilation received updated HRV temperature");
+    const double load = ac.required_heat_w;
+    const double balance = thermal.getLastThermalMaxBalance();
+    // No sequential solve has run. The neutral endpoint must use the
+    // accepted flows, with the HRV supply fixed at its current boundary.
+    const double outlet = ac.current_t, roomBefore = thermal.getNode("R").current_t;
+    const auto neutral = ThermalSolverLinearDirect::racNeutralTemperature(thermal, "AC", c, logs);
+    check(neutral && *neutral > 10. && *neutral < 16., "Newton zero-load endpoint");
+    check(ac.current_t == outlet && thermal.getNode("R").current_t == roomBefore &&
+          ac.required_heat_w == load && thermal.getLastThermalMaxBalance() == balance,
+          "neutral trial preserves the accepted Newton state");
+    check(ThermalSolverLinearDirect::validateCurrentState(thermal,c,1e-6,logs) &&
+          ac.required_heat_w == load && thermal.getLastThermalMaxBalance() == balance,
+          "Newton handoff agrees with independent thermal postprocessing");
+    auto& g = thermal.getGraph();
+    auto e = *boost::edges(g).first;
+    for (auto branch : boost::make_iterator_range(boost::edges(g)))
+        if (g[branch].type=="conductance") e=branch;
+    const double active = ac.current_t;
+    g[e].current_enabled = false;
+    auto disabled = predict(vent,thermal,c,Method::HvacNewton);
+    check(disabled.accepted && !disabled.reusedAssembly && ac.current_t < active,
+          "disable conductance");
+    g[e].current_enabled = true;
+    check(!predict(vent,thermal,c,Method::HvacNewton).reusedAssembly,"reenable conductance");
+    thermal.getNode("OA").current_t = vent.getNode("OA").current_t = 12.;
+    auto warmer = predict(vent,thermal,c,Method::HvacNewton);
+    check(warmer.accepted && warmer.reusedAssembly && ac.current_t < active &&
+          std::abs(thermal.getNode("SA").current_t-16.8)<1e-7,"refresh boundary and HRV");
+    const double prev = ac.current_t;
+    const char* reason = nullptr;
+    check(!feasibleRacTrial(ac,20,.008,19,.1,true,&reason) &&
+          reason && std::string(reason)=="rac_opposite_load","reject opposite heating load");
+    check(!feasibleRacTrial(ac,20,.008,30,.2,true,&reason) &&
+          reason && std::string(reason)=="rac_capacity","reject excessive enthalpy lift");
+    check(!feasibleRacTrial(ac,20,.008,61,.01,true,&reason) &&
+          reason && std::string(reason)=="rac_temperature_guard","separate numerical guard");
+    check(feasibleRacTrial(ac,20,.008,30,.1,true) &&
+          !feasibleRacTrial(ac,20,.008,30,.2,true) &&
+          !feasibleRacTrial(ac,20,.008,30,0.,true) &&
+          !feasibleRacTrial(ac,20,.008,61,.01,true),"heating flow and safety limits");
+    AirconValidationData data{};
+    data.indoorTemp=20.; data.indoorX=.008; data.airconTemp=30.;
+    ac.aircon_step.rac_enthalpy_load=true;
+    const auto q=aircon::latent::estimateLatentProcess(data,OperationMode::Heating,1200.,.1,ac,false);
+    check(std::abs(q.sensibleHeatCapacity-thermal_moist_air::processedEnthalpyHeatW(
+          20.,.008,30.,.008,.1,true))<1e-8,"RAC reporting basis");
+    ac.aircon_step.rac_enthalpy_load=false;
+    ac.current_mode=AirconRequestedMode::Cooling;
+    check(feasibleRacTrial(ac,27,.018,15,.1,false) &&
+          !feasibleRacTrial(ac,27,.018,15,.1,true) &&
+          !feasibleRacTrial(ac,27,.008,4,.01,false),"latent cooling and safety limits");
+    ac.current_mode=AirconRequestedMode::Heating;
+    ac.current_pre_temp=35.;
+    check(!predict(vent,thermal,c,Method::HvacNewton).accepted &&
+          ac.current_t==prev,"capacity fallback even below 60 C");
+    ac.current_pre_temp=59.;
+    check(!predict(vent,thermal,c,Method::HvacNewton).accepted &&
+          ac.current_t==prev,"outlet limit must fall back");
+
+    const double rating=5944.62;
+    const double target=aircon::capacity::boundedSearchTargetW(rating);
+    check(std::abs(target+aircon::capacity::capacityToleranceW(target)-rating)<1e-8 &&
+          aircon::capacity::capacityExceedsLimit(5946.12,target),"rated upper bound");
+    const auto bound = racOutletLimit(27,.018,.012,.15,4500.,false,true);
+    check(bound && std::abs(thermal_moist_air::processedEnthalpyHeatW(
+        27,.018,*bound,.012,.15,false)-4500.)<1e-6,"inverse moist enthalpy");
+    check(!racOutletLimit(20,.008,.008,0.,1000.,true,true),"no flow limit");
+
+    ac.on=false;
+    ac.current_mode=AirconRequestedMode::Off;
+    auto& graph=vent.getGraph();
+    auto edges=boost::edges(graph);
+    for (auto it=edges.first;it!=edges.second;++it) {
+        auto& e=graph[*it];
+        if (e.source=="AC" || e.target=="AC") e.current_enabled=false;
+    }
+    const auto idle=predict(vent,thermal,c,Method::HvacNewton);
+    check(idle.reusedAssembly && idle.accepted && ac.current_t==prev,"disconnected stopped coil");
+    ac.heat_source=100.;
+    check(!predict(vent,thermal,c,Method::HvacNewton).accepted,"unbalanced idle source");
+}
+} // namespace
+
+int main() {
+    for (int mode : {0,1,2}) {
+        SimulationConstants c{};
+        c.temperatureCalc = c.pressureCalc = true;
+        c.humidityCalc = c.concentrationCalc = false;
+        c.ventilationMassBalance = mode != 0;
+        c.ventilationOpeningDensityRho0 = mode == 2;
+        c.ventilationTolerance = 1e-9;
+        c.thermalTolerance = c.convergenceTolerance = 1e-6;
+        c.timestep = 3600;
+        c.logVerbosity = 0;
+        ventilation::flow_curve::applySimulationTuning(c);
+        derivatives();
+        hvac(c);
+        stoppedCoil(c);
+        const auto reference = mixed(c,Method::Picard,false);
+        for (auto m : {Method::Picard,Method::Anderson,Method::Newton,Method::DirectNewton}) {
+            const auto reduced = mixed(c,m,true);
+            for (size_t i=0;i<reference.size();++i)
+                check(std::abs(reduced[i]-reference[i])<1e-5,"Schur comparison");
+        }
+        for (double wind : {-2.,2.}) {
+            for (bool fan : {false,true}) {
+                auto ref = run(c,Method::Picard,wind,fan);
+                for (auto method : {Method::Anderson,Method::Newton,Method::DirectNewton}) {
+                    auto y = run(c,method,wind,fan);
+                    for (size_t k=0;k<y.size();++k)
+                        check(std::abs(ref[k]-y[k]) < 1e-5, "coupled methods disagree");
+                }
+            }
+        }
+    }
+    ventilation::flow_curve::resetRuntimeTuningToDefaults();
+}

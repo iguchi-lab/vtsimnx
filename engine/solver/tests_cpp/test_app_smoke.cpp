@@ -1,3 +1,4 @@
+#include <cstdlib>
 #include <fstream>
 #include <iostream>
 #include <string>
@@ -7,6 +8,7 @@
 #include <nlohmann/json.hpp>
 
 #include "app/vtsimnx_app.h"
+#include "core/auto_hvac.h"
 
 namespace {
 
@@ -240,6 +242,115 @@ int main() {
                 expectTrue(hasRecomputeLog || hasLoopConvergedLog,
                            "simulation runner should either recompute or converge in first loop");
             }
+        }
+    }
+
+    {
+        using Selector = beta_coupling::AutoHvac;
+        using State = Selector::State;
+        Selector selector;
+        expectTrue(!selector.choose(State::Duct), "active duct uses ordinary flow trials");
+        selector.observe(State::Single, true, false);
+        expectTrue(selector.choose(State::Single), "isolated miss permits the next trial");
+        selector.observe(State::Single, true, false);
+        for (int delay : {4, 8, 16, 32, 32}) {
+            for (int i = 0; i < delay; ++i) {
+                expectTrue(!selector.choose(State::Single), "state-local cooldown");
+                expectTrue(selector.choose(State::Idle) && selector.choose(State::Multiple),
+                           "other states retain Newton");
+                selector.observe(State::Idle, true, true);
+                selector.observe(State::Single, false, false);
+            }
+            expectTrue(selector.choose(State::Single), "bounded retry");
+            selector.observe(State::Single, true, false);
+        }
+        for (int i = 0; i < 32; ++i) selector.observe(State::Single, false, false);
+        selector.observe(State::Single, true, true);
+        selector.observe(State::Single, true, false);
+        expectTrue(selector.choose(State::Single), "success clears failure history");
+        expectTrue(beta_coupling::usesHvacLoads("auto_hvac") &&
+                   beta_coupling::usesHvacLoads("sequential_hvac") &&
+                   beta_coupling::usesHvacLoads("newton_hvac") &&
+                   !beta_coupling::usesHvacLoads(""), "consistent load basis for solver comparison");
+    }
+
+    // Exercise the real zero-based outer loop; a direct call to predict() cannot
+    // detect a prediction accidentally scheduled for the second outer pass.
+    {
+        json model = json::parse(R"({
+          "simulation":{"log":{"verbosity":2},
+            "index":{"start":"2026-01-01 00:00:00","end":"2026-01-01 01:00:00","timestep":3600,"length":1},
+            "tolerance":{"ventilation":1e-9,"thermal":1e-6,"convergence":1e-6},
+            "calc_flag":{"p":true,"t":true,"x":false,"c":false}},
+          "nodes":[
+            {"key":"A","type":"normal","calc_p":true,"calc_t":true,"p":0,"t":21},
+            {"key":"L","type":"normal","p":2,"t":8},
+            {"key":"R","type":"normal","p":-2,"t":8}],
+          "ventilation_branches":[
+            {"key":"A->L","source":"A","target":"L","type":"gap","a":0.009,"n":1.5,"h_from":0.2,"h_to":0.2},
+            {"key":"A->R","source":"A","target":"R","type":"simple_opening","area":0.014,"alpha":0.65,"h_from":2.6,"h_to":2.6}],
+          "thermal_branches":[
+            {"key":"A->L","source":"A","target":"L","type":"conductance","conductance":140},
+            {"key":"L->A","source":"L","target":"A","type":"heat_generation","heat_generation":1850}]
+        })");
+        const auto input = base / "predict.json";
+        std::ofstream(input) << model.dump();
+        for (std::string mode : {"newton", "anderson", "picard", "newton_direct"}) {
+            const auto output = base / (mode + ".json");
+            setenv("VTSIMNX_BETA_COUPLING", mode.c_str(), 1);
+            const auto status = runVtsimnxSolverApp(input.c_str(), output.c_str());
+            unsetenv("VTSIMNX_BETA_COUPLING");
+            expectTrue(status == 0, mode + " CLI");
+            if (status != 0) continue;
+            const auto result = json::parse(readAll(output));
+            const auto log = readAll(base / result.at("artifact_dir").get<std::string>() / "solver.log");
+            expectTrue(countOccurrences(log, "[beta-coupling] " + mode + " accepted=1") == 1,
+                       mode + " must predict exactly once on the first outer pass");
+            if (mode == "newton_direct") {
+                expectTrue(countOccurrences(log, " direct=1") == 1 &&
+                           result.at("metrics").at("coupled_iterations") == 1,
+                           "direct Newton bypasses sequential solves");
+            }
+        }
+        model["simulation"]["index"]["length"] = 16;
+        model["simulation"]["index"]["end"] = "2026-01-01 15:00:00";
+        std::ofstream(input) << model.dump();
+        for (std::string mode : {"auto_hvac", "sequential_hvac"}) {
+            const auto output = base / (mode + ".json");
+            setenv("VTSIMNX_BETA_COUPLING",mode.c_str(),1);
+            const auto status = runVtsimnxSolverApp(input.c_str(),output.c_str());
+            unsetenv("VTSIMNX_BETA_COUPLING");
+            expectTrue(status == 0, mode + " CLI");
+            if (status != 0) continue;
+            const auto result = json::parse(readAll(output));
+            const auto log = readAll(base / result.at("artifact_dir").get<std::string>() / "solver.log");
+            const auto& metrics = result.at("metrics");
+            if (mode == "auto_hvac") {
+                const auto& a = metrics.at("auto_hvac");
+                expectTrue(a.at("steps")==16 && a.at("sequential")==0 &&
+                           a.at("newton_selected")==16 && a.at("newton_attempted")==16 &&
+                           a.at("by_state").at("idle").at("accepted")==16 &&
+                           a.at("newton_accepted")==16 && a.at("fallback")==0 &&
+                           countOccurrences(log,"[beta-coupling] auto_hvac accepted=1")==16,
+                           "exactly one trial on selected steps only");
+            } else {
+                expectTrue(!metrics.contains("auto_hvac") && log.find("[beta-coupling]")==std::string::npos,
+                           "fixed sequential mode must not predict");
+            }
+        }
+
+        model["simulation"]["calc_flag"]["t"] = false;
+        std::ofstream(input) << model.dump();
+        const auto excluded = base / "excluded.json";
+        setenv("VTSIMNX_BETA_COUPLING", "auto_hvac", 1);
+        const auto status = runVtsimnxSolverApp(input.c_str(), excluded.c_str());
+        unsetenv("VTSIMNX_BETA_COUPLING");
+        expectTrue(status == 0, "pressure-only auto mode");
+        if (status == 0) {
+            const auto a = json::parse(readAll(excluded)).at("metrics").at("auto_hvac");
+            expectTrue(a.at("by_state").at("excluded").at("ineligible") == 16 &&
+                       a.at("sequential") == 16 && a.at("fallback") == 0,
+                       "excluded timesteps are not failed Newton attempts");
         }
     }
 

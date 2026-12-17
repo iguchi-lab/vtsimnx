@@ -216,6 +216,8 @@ def render_env_catalog_markdown() -> str:
         "",
         "`engine/app/settings.py` の `ENV_CATALOG` から生成。",
         "",
+        "C++ソルバの計算・診断用環境変数は [ソルバ環境変数一覧](solver_env_vars.md) を参照。",
+        "",
         "| 変数 | 既定 | 種別 | 説明 |",
         "|---|---|---|---|",
     ]

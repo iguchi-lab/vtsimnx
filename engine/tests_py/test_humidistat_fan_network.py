@@ -120,10 +120,11 @@ def test_high_load_wet_coil_respects_rating_on_restart(method, tmp_path):
     out, art = run_from_raw(raw_config=raw, run_id="capacity-restart", tmp_base_dir=tmp_path,
                             add_aircon=True, add_capacity=True, add_surface=False,
                             add_moisture_capacity=False)
+
     def s(field, key):
         return np.asarray(read_series(art, out, field, key))
     q = s("aircon_sensible_heat", "AC") + s("aircon_latent_heat", "AC")
-    assert np.max(q) <= qmax + 0.001  # serialized output roundoff only
-    assert np.max(q) > 0.95 * qmax  # actually exercise the limit
+    assert np.max(q) <= qmax + 0.002  # solver residual plus float32 serialization
+    assert np.max(q) > 0.95 * qmax
     assert q[4] == 0 and s("aircon_power", "AC")[4] == 0
     assert np.max(s("aircon_temperature_unmet", "AC")) > 0

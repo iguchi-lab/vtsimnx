@@ -224,7 +224,7 @@ int main() {
                    "log should indicate capacity convergence");
     }
 
-    // A small excess over the physical rating remains outside the shifted search band.
+    // A sub-watt excess must trigger an actual network re-solve.
     {
         VertexProperties node;
         node.key = "AC_SMALL_EXCESS";

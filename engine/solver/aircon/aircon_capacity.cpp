@@ -26,12 +26,15 @@ inline double clampHeatCapacity(double value) {
 }
 
 inline bool capacityNearMax(double currentQ, double maxQ) {
-    return std::abs(currentQ - maxQ) <= aircon::capacity::capacityToleranceW(maxQ);
+    return std::isfinite(currentQ) && std::isfinite(maxQ) &&
+           !aircon::capacity::capacityExceedsLimit(currentQ, maxQ) &&
+           !aircon::capacity::capacityWellBelowLimit(currentQ, maxQ);
 }
 
-/** 最終検証用: わずかな超過も許容し、不足は成功扱い。 */
+/** 最終検証用: 探索帯上限を確認し、不足は成功扱い。 */
 inline bool capacityNotExceeded(double currentQ, double maxQ) {
-    return currentQ <= maxQ + aircon::capacity::capacityToleranceW(maxQ);
+    return std::isfinite(currentQ) && std::isfinite(maxQ) &&
+           !aircon::capacity::capacityExceedsLimit(currentQ, maxQ);
 }
 
 inline double estimateHeatCapacityForSetpoint(OperationMode operationMode,

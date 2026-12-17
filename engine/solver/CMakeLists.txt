@@ -110,6 +110,7 @@ set(MAIN_SOURCES
     simulation_timestep_state.cpp
     simulation_aircon_iteration.cpp
     simulation_inner_coupling.cpp
+    core/dry_coupling.cpp
     transport/concentration_solver.cpp
     transport/concentration_exponential.cpp
     app/vtsimnx_app.cpp
@@ -138,6 +139,17 @@ option(VTSIMNX_ENABLE_COVERAGE "Enable GCC/Clang --coverage instrumentation" OFF
 option(VTSIMNX_BUILD_CPP_TESTS "Build C++ unit tests for solver" ON)
 
 add_library(vtsimnx_core STATIC ${ALL_SOURCES})
+# Generate only one small header; unchanged metadata does not trigger rebuilds.
+add_custom_target(vtsimnx_build_info
+    COMMAND ${CMAKE_COMMAND}
+        "-DROOT=${CMAKE_CURRENT_SOURCE_DIR}/../.."
+        "-DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/solver_build_info.h"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/write_build_info.cmake"
+    BYPRODUCTS "${CMAKE_CURRENT_BINARY_DIR}/solver_build_info.h"
+    VERBATIM)
+add_dependencies(vtsimnx_core vtsimnx_build_info)
+target_include_directories(vtsimnx_core PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+
 target_link_libraries(vtsimnx_core PUBLIC Boost::boost ceres Eigen3::Eigen)
 target_compile_options(vtsimnx_core PRIVATE -Wall -Wextra)
 if(VTSIMNX_ENABLE_KLU)
@@ -181,6 +193,7 @@ if(VTSIMNX_BUILD_CPP_TESTS)
     enable_testing()
     set(SOLVER_CPP_TESTS
         flow_math
+        dry_coupling
         refrigerant_calculator
         fan_jacobian_sweep
         parser_thermal_branches

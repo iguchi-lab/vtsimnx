@@ -1,0 +1,946 @@
+{
+  "base": "4924dd104553c16b69421287ce13915d5f90b9bb",
+  "solver_sha256": {
+    "baseline": "6f5c76bfea054c3426f12038f7585f539784e9a8ccfed4e2d80f4c0f555cf92e",
+    "diagnostic_trace_only": "126bedae28104096b9a5e6b6f4891fbab02f594bf8826084c18884c66db8cded",
+    "candidate": "2d9384946b6e4167f7fe04504f18a91ee8f56c10d89e53373ad479ea4f162bc6"
+  },
+  "cases": {
+    "whole4x0.5": {
+      "input_sha256": "9bb018a823e614f1ba142245ac2de02dadcd296496ba540805c717afaa9ac540",
+      "onoff": {
+        "recalc": 544,
+        "starts": 271,
+        "stops": 273,
+        "repeat_steps": 0,
+        "max_per_step": 1,
+        "extra": 0,
+        "warmup": 36
+      },
+      "balance": [
+        7.500138599425554e-05,
+        3.7297747634833594e-10,
+        5.955553206149489e-08
+      ],
+      "recalc": 727,
+      "coupled": 22297,
+      "old_kWh": 3115.975511920929,
+      "new_kWh": 2535.4545338459016,
+      "delta_pct": -18.63047305263158,
+      "heating": {
+        "active_h": 2284,
+        "low_h": 1512,
+        "under10_h": 0,
+        "volume_fan_proxy_delta_W": 0.39361896253265627,
+        "old_kWh": 1921.3803313598632,
+        "new_kWh": 1507.1570471687317
+      },
+      "cooling": {
+        "active_h": 1646,
+        "low_h": 952,
+        "under10_h": 4,
+        "volume_fan_proxy_delta_W": 0.6971803450494676,
+        "old_kWh": 1194.5951805610657,
+        "new_kWh": 1028.29748667717
+      },
+      "fan_only_h": 4
+    },
+    "whole4x0": {
+      "input_sha256": "416acf0b8216a4bffbf9bed19eec21926d5cac959354e1d643d3f4969557daa7",
+      "onoff": {
+        "recalc": 544,
+        "starts": 271,
+        "stops": 273,
+        "repeat_steps": 0,
+        "max_per_step": 1,
+        "extra": 0,
+        "warmup": 36
+      },
+      "balance": [
+        7.698270201217383e-05,
+        3.2328718578746995e-10,
+        6.05359673500061e-08
+      ],
+      "recalc": 725,
+      "coupled": 22264,
+      "old_kWh": 3090.2783176422117,
+      "new_kWh": 2500.7904374961854,
+      "delta_pct": -19.075559530695863,
+      "heating": {
+        "active_h": 2264,
+        "low_h": 1522,
+        "under10_h": 1,
+        "volume_fan_proxy_delta_W": 0.39970839069997766,
+        "old_kWh": 1897.908797302246,
+        "new_kWh": 1477.0807328224182
+      },
+      "cooling": {
+        "active_h": 1648,
+        "low_h": 960,
+        "under10_h": 4,
+        "volume_fan_proxy_delta_W": 0.6965503167378557,
+        "old_kWh": 1192.369520339966,
+        "new_kWh": 1023.7097046737671
+      },
+      "fan_only_h": 4
+    },
+    "whole4x1": {
+      "input_sha256": "597e2bfcdb801f39a443d55c4aca04086d9d3e9edda72a85014e5aad2f4bb0ee",
+      "onoff": {
+        "recalc": 542,
+        "starts": 270,
+        "stops": 272,
+        "repeat_steps": 0,
+        "max_per_step": 1,
+        "extra": 0,
+        "warmup": 36
+      },
+      "balance": [
+        8.170679211616516e-05,
+        2.8919159576241163e-10,
+        6.017899067956023e-08
+      ],
+      "recalc": 723,
+      "coupled": 22325,
+      "old_kWh": 3147.654151567459,
+      "new_kWh": 2574.036479265213,
+      "delta_pct": -18.2236562430659,
+      "heating": {
+        "active_h": 2313,
+        "low_h": 1510,
+        "under10_h": 1,
+        "volume_fan_proxy_delta_W": 0.4047903506444044,
+        "old_kWh": 1952.0673697509765,
+        "new_kWh": 1541.7469330101014
+      },
+      "cooling": {
+        "active_h": 1639,
+        "low_h": 935,
+        "under10_h": 4,
+        "volume_fan_proxy_delta_W": 0.6978875293070601,
+        "old_kWh": 1195.5867818164825,
+        "new_kWh": 1032.2895462551116
+      },
+      "fan_only_h": 6
+    },
+    "whole4x2": {
+      "input_sha256": "57b4d2bbaab69524f8dfdd94e2b7fa6ab54ed7cc3c530a0f43b5974de726e71c",
+      "onoff": {
+        "recalc": 538,
+        "starts": 268,
+        "stops": 270,
+        "repeat_steps": 0,
+        "max_per_step": 1,
+        "extra": 0,
+        "warmup": 34
+      },
+      "balance": [
+        7.856450974941254e-05,
+        3.3438668892729156e-10,
+        5.986703399685211e-08
+      ],
+      "recalc": 721,
+      "coupled": 22367,
+      "old_kWh": 3210.5899977703093,
+      "new_kWh": 2652.0500874462127,
+      "delta_pct": -17.39679967582256,
+      "heating": {
+        "active_h": 2364,
+        "low_h": 1498,
+        "under10_h": 2,
+        "volume_fan_proxy_delta_W": 0.38799220072306184,
+        "old_kWh": 2012.7890186309814,
+        "new_kWh": 1612.4331861763
+      },
+      "cooling": {
+        "active_h": 1628,
+        "low_h": 914,
+        "under10_h": 3,
+        "volume_fan_proxy_delta_W": 0.6992421869131888,
+        "old_kWh": 1197.800979139328,
+        "new_kWh": 1039.6169012699127
+      },
+      "fan_only_h": 5
+    },
+    "whole4x4": {
+      "input_sha256": "20561f50fad04ccff53a464e208d510ae6c3b6f3f4f352a3407efc3ad13fa67b",
+      "onoff": {
+        "recalc": 538,
+        "starts": 268,
+        "stops": 270,
+        "repeat_steps": 0,
+        "max_per_step": 1,
+        "extra": 0,
+        "warmup": 32
+      },
+      "balance": [
+        7.853470742702484e-05,
+        3.2722621771467784e-10,
+        6.038317224010825e-08
+      ],
+      "recalc": 734,
+      "coupled": 22713,
+      "old_kWh": 3329.7844403362274,
+      "new_kWh": 2809.4003702545165,
+      "delta_pct": -15.628160903687949,
+      "heating": {
+        "active_h": 2440,
+        "low_h": 1445,
+        "under10_h": 0,
+        "volume_fan_proxy_delta_W": 0.40379664034421126,
+        "old_kWh": 2128.6325005187987,
+        "new_kWh": 1756.6845712738036
+      },
+      "cooling": {
+        "active_h": 1603,
+        "low_h": 870,
+        "under10_h": 3,
+        "volume_fan_proxy_delta_W": 0.7017003856797785,
+        "old_kWh": 1201.1519398174287,
+        "new_kWh": 1052.7157989807129
+      },
+      "fan_only_h": 6
+    },
+    "whole4x8": {
+      "input_sha256": "25445050ea89f45b91185e7a0a70f036562dd6cf988223043c28704684ed939b",
+      "onoff": {
+        "recalc": 526,
+        "starts": 262,
+        "stops": 264,
+        "repeat_steps": 0,
+        "max_per_step": 1,
+        "extra": 0,
+        "warmup": 32
+      },
+      "balance": [
+        8.401088416576385e-05,
+        3.349682891300634e-10,
+        5.966285243630409e-08
+      ],
+      "recalc": 769,
+      "coupled": 23342,
+      "old_kWh": 3577.394101169586,
+      "new_kWh": 3114.542514789581,
+      "delta_pct": -12.93823306268328,
+      "heating": {
+        "active_h": 2602,
+        "low_h": 1338,
+        "under10_h": 0,
+        "volume_fan_proxy_delta_W": 0.5370245208538194,
+        "old_kWh": 2367.569692504883,
+        "new_kWh": 2038.9005151748656
+      },
+      "cooling": {
+        "active_h": 1567,
+        "low_h": 805,
+        "under10_h": 7,
+        "volume_fan_proxy_delta_W": 0.7053112257427827,
+        "old_kWh": 1209.8244086647035,
+        "new_kWh": 1075.6419996147156
+      },
+      "fan_only_h": 1
+    },
+    "whole5x0.5": {
+      "input_sha256": "df5433235329914503ad340a202c71be433d77849521ec4c603cf98c357a5a37",
+      "onoff": {
+        "recalc": 534,
+        "starts": 266,
+        "stops": 268,
+        "repeat_steps": 0,
+        "max_per_step": 1,
+        "extra": 0,
+        "warmup": 34
+      },
+      "balance": [
+        7.803365588188171e-05,
+        2.8683499825025976e-10,
+        5.920765033806674e-08
+      ],
+      "recalc": 715,
+      "coupled": 22067,
+      "old_kWh": 2646.2219023551943,
+      "new_kWh": 1963.8028929405211,
+      "delta_pct": -25.78842722174226,
+      "heating": {
+        "active_h": 1756,
+        "low_h": 1596,
+        "under10_h": 1,
+        "volume_fan_proxy_delta_W": 0.32271978034883375,
+        "old_kWh": 1431.2813993225097,
+        "new_kWh": 948.4019431495667
+      },
+      "cooling": {
+        "active_h": 1784,
+        "low_h": 1125,
+        "under10_h": 7,
+        "volume_fan_proxy_delta_W": 0.6984320401527029,
+        "old_kWh": 1214.9405030326843,
+        "new_kWh": 1015.4009497909545
+      },
+      "fan_only_h": 2
+    },
+    "whole5x0": {
+      "input_sha256": "05f1adedecebe073969eb3f2664f1227a9e99ee680037adf35a864779b53faf3",
+      "onoff": {
+        "recalc": 538,
+        "starts": 268,
+        "stops": 270,
+        "repeat_steps": 0,
+        "max_per_step": 1,
+        "extra": 0,
+        "warmup": 34
+      },
+      "balance": [
+        7.486296817660332e-05,
+        2.6986368034688976e-10,
+        5.7567376643419266e-08
+      ],
+      "recalc": 711,
+      "coupled": 21982,
+      "old_kWh": 2613.0791861953735,
+      "new_kWh": 1924.9160888404847,
+      "delta_pct": -26.335332698311753,
+      "heating": {
+        "active_h": 1716,
+        "low_h": 1586,
+        "under10_h": 0,
+        "volume_fan_proxy_delta_W": 0.315902407084522,
+        "old_kWh": 1397.2032588500977,
+        "new_kWh": 912.638096786499
+      },
+      "cooling": {
+        "active_h": 1792,
+        "low_h": 1138,
+        "under10_h": 10,
+        "volume_fan_proxy_delta_W": 0.6984087409752462,
+        "old_kWh": 1215.8759273452758,
+        "new_kWh": 1012.2779920539856
+      },
+      "fan_only_h": 8
+    },
+    "whole5x1": {
+      "input_sha256": "a90f5fdaa60bb1766bfcbf7be333e99dc4580c6fe10cbb44276dcf29cbeb8721",
+      "onoff": {
+        "recalc": 532,
+        "starts": 265,
+        "stops": 267,
+        "repeat_steps": 0,
+        "max_per_step": 1,
+        "extra": 0,
+        "warmup": 34
+      },
+      "balance": [
+        7.169833406805992e-05,
+        2.2936242617288593e-10,
+        5.890069587621838e-08
+      ],
+      "recalc": 708,
+      "coupled": 22085,
+      "old_kWh": 2679.174006778717,
+      "new_kWh": 2007.733991760254,
+      "delta_pct": -25.061456005456083,
+      "heating": {
+        "active_h": 1788,
+        "low_h": 1591,
+        "under10_h": 2,
+        "volume_fan_proxy_delta_W": 0.3229358704271732,
+        "old_kWh": 1464.9457528381347,
+        "new_kWh": 989.5446319007874
+      },
+      "cooling": {
+        "active_h": 1777,
+        "low_h": 1111,
+        "under10_h": 5,
+        "volume_fan_proxy_delta_W": 0.6986702798866418,
+        "old_kWh": 1214.2282539405824,
+        "new_kWh": 1018.1893598594665
+      },
+      "fan_only_h": 2
+    },
+    "whole5x2": {
+      "input_sha256": "2e31961b37844e99a4cc4316de7bb2c29f42e73cc576020357960ba776b81c4b",
+      "onoff": {
+        "recalc": 530,
+        "starts": 264,
+        "stops": 266,
+        "repeat_steps": 0,
+        "max_per_step": 1,
+        "extra": 0,
+        "warmup": 34
+      },
+      "balance": [
+        7.002754136919975e-05,
+        2.6075720477071473e-10,
+        5.800438884762116e-08
+      ],
+      "recalc": 711,
+      "coupled": 22284,
+      "old_kWh": 2746.3992882995603,
+      "new_kWh": 2095.3909995594026,
+      "delta_pct": -23.704065592852352,
+      "heating": {
+        "active_h": 1855,
+        "low_h": 1558,
+        "under10_h": 1,
+        "volume_fan_proxy_delta_W": 0.32052560126763296,
+        "old_kWh": 1533.1796979370117,
+        "new_kWh": 1071.7789971961975
+      },
+      "cooling": {
+        "active_h": 1763,
+        "low_h": 1087,
+        "under10_h": 9,
+        "volume_fan_proxy_delta_W": 0.6990317201905469,
+        "old_kWh": 1213.2195903625488,
+        "new_kWh": 1023.612002363205
+      },
+      "fan_only_h": 2
+    },
+    "whole5x4": {
+      "input_sha256": "4c3ad9c5b0de7fc2d15da8da78d51e17982f973e3e347968e2f1ce4ba4117056",
+      "onoff": {
+        "recalc": 536,
+        "starts": 267,
+        "stops": 269,
+        "repeat_steps": 0,
+        "max_per_step": 1,
+        "extra": 0,
+        "warmup": 34
+      },
+      "balance": [
+        6.752461194992065e-05,
+        3.564345046742665e-10,
+        5.813490133732557e-08
+      ],
+      "recalc": 737,
+      "coupled": 22668,
+      "old_kWh": 2878.642712211609,
+      "new_kWh": 2259.9927750816346,
+      "delta_pct": -21.491028897249876,
+      "heating": {
+        "active_h": 1988,
+        "low_h": 1520,
+        "under10_h": 0,
+        "volume_fan_proxy_delta_W": 0.31928804009660183,
+        "old_kWh": 1667.2024731140136,
+        "new_kWh": 1226.4435358047485
+      },
+      "cooling": {
+        "active_h": 1736,
+        "low_h": 1040,
+        "under10_h": 7,
+        "volume_fan_proxy_delta_W": 0.6994483054459835,
+        "old_kWh": 1211.4402390975952,
+        "new_kWh": 1033.549239276886
+      },
+      "fan_only_h": 5
+    },
+    "whole5x8": {
+      "input_sha256": "2620130329f38453e6780344f91b5e57f21fbcbd1f2260e173e8046bf32e94b0",
+      "onoff": {
+        "recalc": 528,
+        "starts": 263,
+        "stops": 265,
+        "repeat_steps": 0,
+        "max_per_step": 1,
+        "extra": 0,
+        "warmup": 36
+      },
+      "balance": [
+        7.324106991291046e-05,
+        3.506589213439727e-10,
+        5.8673322200775146e-08
+      ],
+      "recalc": 794,
+      "coupled": 23503,
+      "old_kWh": 3134.637660694122,
+      "new_kWh": 2567.7435138282776,
+      "delta_pct": -18.084838128956626,
+      "heating": {
+        "active_h": 2250,
+        "low_h": 1505,
+        "under10_h": 1,
+        "volume_fan_proxy_delta_W": 0.43897961576498545,
+        "old_kWh": 1926.397140899658,
+        "new_kWh": 1517.9497111244202
+      },
+      "cooling": {
+        "active_h": 1675,
+        "low_h": 950,
+        "under10_h": 8,
+        "volume_fan_proxy_delta_W": 0.7048638156448064,
+        "old_kWh": 1208.240519794464,
+        "new_kWh": 1049.7938027038574
+      },
+      "fan_only_h": 2
+    },
+    "whole6x0.5": {
+      "input_sha256": "eebccf7a43234d642d1b29df0852a1748a8cb7e6ab78fdaebe017ec814690f9a",
+      "onoff": {
+        "recalc": 550,
+        "starts": 274,
+        "stops": 276,
+        "repeat_steps": 0,
+        "max_per_step": 1,
+        "extra": 0,
+        "warmup": 36
+      },
+      "balance": [
+        8.117035031318665e-05,
+        2.515649701837833e-10,
+        5.922083801124245e-08
+      ],
+      "recalc": 711,
+      "coupled": 21875,
+      "old_kWh": 2315.9368211631777,
+      "new_kWh": 1544.347829164505,
+      "delta_pct": -33.316495724228886,
+      "heating": {
+        "active_h": 1421,
+        "low_h": 1414,
+        "under10_h": 1,
+        "volume_fan_proxy_delta_W": 0.32505890484677025,
+        "old_kWh": 1126.1009735107423,
+        "new_kWh": 599.1183055381775
+      },
+      "cooling": {
+        "active_h": 1887,
+        "low_h": 1395,
+        "under10_h": 6,
+        "volume_fan_proxy_delta_W": 0.7020513511859221,
+        "old_kWh": 1189.8358476524354,
+        "new_kWh": 945.2295236263275
+      },
+      "fan_only_h": 4
+    },
+    "whole6x0": {
+      "input_sha256": "e7daa32d09c12a3acfd87b918f9e6b6336f5179d0ea2b1f5e8879a443f805567",
+      "onoff": {
+        "recalc": 552,
+        "starts": 275,
+        "stops": 277,
+        "repeat_steps": 0,
+        "max_per_step": 1,
+        "extra": 0,
+        "warmup": 36
+      },
+      "balance": [
+        6.371736526489258e-05,
+        2.484816615272404e-10,
+        5.986657924950123e-08
+      ],
+      "recalc": 728,
+      "coupled": 21848,
+      "old_kWh": 2284.560255235672,
+      "new_kWh": 1505.687557630539,
+      "delta_pct": -34.0928936245013,
+      "heating": {
+        "active_h": 1385,
+        "low_h": 1380,
+        "under10_h": 1,
+        "volume_fan_proxy_delta_W": 0.3269674430713607,
+        "old_kWh": 1091.4216058044433,
+        "new_kWh": 563.3890773582458
+      },
+      "cooling": {
+        "active_h": 1899,
+        "low_h": 1419,
+        "under10_h": 6,
+        "volume_fan_proxy_delta_W": 0.7015052035910117,
+        "old_kWh": 1193.1386494312287,
+        "new_kWh": 942.2984802722931
+      },
+      "fan_only_h": 7
+    },
+    "whole6x1": {
+      "input_sha256": "3e9f25143948a97a561cd83c64a7d82157a0612a4335a62722b79bfdb29188d3",
+      "onoff": {
+        "recalc": 540,
+        "starts": 269,
+        "stops": 271,
+        "repeat_steps": 0,
+        "max_per_step": 1,
+        "extra": 0,
+        "warmup": 34
+      },
+      "balance": [
+        7.050111889839172e-05,
+        2.328867504462927e-10,
+        5.9144440456293523e-08
+      ],
+      "recalc": 705,
+      "coupled": 21907,
+      "old_kWh": 2359.1812060604097,
+      "new_kWh": 1590.8000918979644,
+      "delta_pct": -32.569821774969235,
+      "heating": {
+        "active_h": 1472,
+        "low_h": 1460,
+        "under10_h": 6,
+        "volume_fan_proxy_delta_W": 0.322425918299281,
+        "old_kWh": 1171.6264459228516,
+        "new_kWh": 643.2929362068177
+      },
+      "cooling": {
+        "active_h": 1879,
+        "low_h": 1371,
+        "under10_h": 9,
+        "volume_fan_proxy_delta_W": 0.7027554927938056,
+        "old_kWh": 1187.5547601375579,
+        "new_kWh": 947.5071556911469
+      },
+      "fan_only_h": 3
+    },
+    "whole6x2": {
+      "input_sha256": "e69493f3324fe3a7810ce1936491bef7bbcc4c409861a1aedc57779572909eda",
+      "onoff": {
+        "recalc": 544,
+        "starts": 271,
+        "stops": 273,
+        "repeat_steps": 0,
+        "max_per_step": 1,
+        "extra": 0,
+        "warmup": 36
+      },
+      "balance": [
+        7.447227835655212e-05,
+        2.9239443131289584e-10,
+        6.067421054467559e-08
+      ],
+      "recalc": 713,
+      "coupled": 22103,
+      "old_kWh": 2443.683998960495,
+      "new_kWh": 1685.3720350227356,
+      "delta_pct": -31.031506703007985,
+      "heating": {
+        "active_h": 1575,
+        "low_h": 1550,
+        "under10_h": 1,
+        "volume_fan_proxy_delta_W": 0.31627261933491013,
+        "old_kWh": 1263.8450223083496,
+        "new_kWh": 734.5437999076843
+      },
+      "cooling": {
+        "active_h": 1850,
+        "low_h": 1315,
+        "under10_h": 8,
+        "volume_fan_proxy_delta_W": 0.7040982989754383,
+        "old_kWh": 1179.8389766521454,
+        "new_kWh": 950.8282351150513
+      },
+      "fan_only_h": 1
+    },
+    "whole6x4": {
+      "input_sha256": "ceef62eed5c8b9efd20be666fb60da0d85d3c1b4a16a8eee75aa642aa542ccc7",
+      "onoff": {
+        "recalc": 538,
+        "starts": 268,
+        "stops": 270,
+        "repeat_steps": 0,
+        "max_per_step": 1,
+        "extra": 0,
+        "warmup": 34
+      },
+      "balance": [
+        6.817083340138197e-05,
+        2.5889819729398766e-10,
+        5.915171641390771e-08
+      ],
+      "recalc": 736,
+      "coupled": 22350,
+      "old_kWh": 2603.385835254669,
+      "new_kWh": 1876.5568152065277,
+      "delta_pct": -27.918605463912783,
+      "heating": {
+        "active_h": 1756,
+        "low_h": 1643,
+        "under10_h": 2,
+        "volume_fan_proxy_delta_W": 0.3152165417873505,
+        "old_kWh": 1436.0969900970458,
+        "new_kWh": 920.7381792259216
+      },
+      "cooling": {
+        "active_h": 1803,
+        "low_h": 1232,
+        "under10_h": 6,
+        "volume_fan_proxy_delta_W": 0.7062946343767891,
+        "old_kWh": 1167.2888451576232,
+        "new_kWh": 955.8186359806061
+      },
+      "fan_only_h": 4
+    },
+    "whole6x8": {
+      "input_sha256": "413d86ca5fdd4562750e3f20a7b7d7f88d98b0734da7b3c8eef22ffc44f5214f",
+      "onoff": {
+        "recalc": 546,
+        "starts": 272,
+        "stops": 274,
+        "repeat_steps": 0,
+        "max_per_step": 1,
+        "extra": 0,
+        "warmup": 34
+      },
+      "balance": [
+        5.981326103210449e-05,
+        3.159530240688408e-10,
+        5.925903678871691e-08
+      ],
+      "recalc": 859,
+      "coupled": 23965,
+      "old_kWh": 2894.7075594997405,
+      "new_kWh": 2222.6692534160616,
+      "delta_pct": -23.216103605291995,
+      "heating": {
+        "active_h": 2087,
+        "low_h": 1661,
+        "under10_h": 1,
+        "volume_fan_proxy_delta_W": 0.4356933369117968,
+        "old_kWh": 1746.5439501342773,
+        "new_kWh": 1258.90483795166
+      },
+      "cooling": {
+        "active_h": 1717,
+        "low_h": 1095,
+        "under10_h": 5,
+        "volume_fan_proxy_delta_W": 0.7084240230627046,
+        "old_kWh": 1148.1636093654633,
+        "new_kWh": 963.7644154644013
+      },
+      "fan_only_h": 3
+    },
+    "whole7x0.5": {
+      "input_sha256": "ed51a96c310634c5d11339cc4cafe4beee027501f0fb9017a55bb15e5b67a0b9",
+      "onoff": {
+        "recalc": 564,
+        "starts": 281,
+        "stops": 283,
+        "repeat_steps": 0,
+        "max_per_step": 1,
+        "extra": 0,
+        "warmup": 40
+      },
+      "balance": [
+        4.675355739891529e-05,
+        2.597298686455752e-10,
+        5.947276804363355e-08
+      ],
+      "recalc": 729,
+      "coupled": 21823,
+      "old_kWh": 2095.790751276016,
+      "new_kWh": 1212.4687062454223,
+      "delta_pct": -42.147435019110844,
+      "heating": {
+        "active_h": 1307,
+        "low_h": 1307,
+        "under10_h": 4,
+        "volume_fan_proxy_delta_W": 0.28984735066477185,
+        "old_kWh": 1010.3933560180664,
+        "new_kWh": 447.835697227478
+      },
+      "cooling": {
+        "active_h": 1893,
+        "low_h": 1668,
+        "under10_h": 13,
+        "volume_fan_proxy_delta_W": 0.7051525077848595,
+        "old_kWh": 1085.39739525795,
+        "new_kWh": 764.6330090179443
+      },
+      "fan_only_h": 3
+    },
+    "whole7x0": {
+      "input_sha256": "9f661cb0faac5bcdd9eb876827416497d1a8cab8a24f89627798c835c597a25e",
+      "onoff": {
+        "recalc": 562,
+        "starts": 280,
+        "stops": 282,
+        "repeat_steps": 0,
+        "max_per_step": 1,
+        "extra": 0,
+        "warmup": 38
+      },
+      "balance": [
+        4.29302453994751e-05,
+        2.755388221957842e-10,
+        5.9113517636433244e-08
+      ],
+      "recalc": 732,
+      "coupled": 21724,
+      "old_kWh": 2059.9413094005586,
+      "new_kWh": 1173.9553556976318,
+      "delta_pct": -43.01025226591276,
+      "heating": {
+        "active_h": 1262,
+        "low_h": 1262,
+        "under10_h": 5,
+        "volume_fan_proxy_delta_W": 0.2947129636067416,
+        "old_kWh": 970.9751716918945,
+        "new_kWh": 413.6075220794678
+      },
+      "cooling": {
+        "active_h": 1904,
+        "low_h": 1685,
+        "under10_h": 15,
+        "volume_fan_proxy_delta_W": 0.7045071573464838,
+        "old_kWh": 1088.9661377086638,
+        "new_kWh": 760.347833618164
+      },
+      "fan_only_h": 3
+    },
+    "whole7x1": {
+      "input_sha256": "a218101cd0cc14c24584dcedc9bd6b29d134bedfc6afacbeefa06b2f84722a88",
+      "onoff": {
+        "recalc": 576,
+        "starts": 287,
+        "stops": 289,
+        "repeat_steps": 0,
+        "max_per_step": 1,
+        "extra": 0,
+        "warmup": 40
+      },
+      "balance": [
+        3.8855127058923244e-05,
+        2.1693377672108943e-10,
+        5.973015504423529e-08
+      ],
+      "recalc": 736,
+      "coupled": 21925,
+      "old_kWh": 2143.8136669616697,
+      "new_kWh": 1258.0675433864594,
+      "delta_pct": -41.316376382213214,
+      "heating": {
+        "active_h": 1370,
+        "low_h": 1370,
+        "under10_h": 1,
+        "volume_fan_proxy_delta_W": 0.28128786946176376,
+        "old_kWh": 1063.9853395690918,
+        "new_kWh": 490.58689318847655
+      },
+      "cooling": {
+        "active_h": 1875,
+        "low_h": 1639,
+        "under10_h": 13,
+        "volume_fan_proxy_delta_W": 0.7059799640376596,
+        "old_kWh": 1079.828327392578,
+        "new_kWh": 767.4806501979828
+      },
+      "fan_only_h": 5
+    },
+    "whole7x2": {
+      "input_sha256": "02c4360cc5bb7a0b1f370cbdc90c65da0a586516a5c63f781d0793781d9a5137",
+      "onoff": {
+        "recalc": 578,
+        "starts": 288,
+        "stops": 290,
+        "repeat_steps": 0,
+        "max_per_step": 1,
+        "extra": 0,
+        "warmup": 40
+      },
+      "balance": [
+        4.116818308830261e-05,
+        2.607680503999529e-10,
+        5.821493687108159e-08
+      ],
+      "recalc": 741,
+      "coupled": 21985,
+      "old_kWh": 2251.52098645401,
+      "new_kWh": 1353.4811300449371,
+      "delta_pct": -39.8859198653717,
+      "heating": {
+        "active_h": 1518,
+        "low_h": 1518,
+        "under10_h": 1,
+        "volume_fan_proxy_delta_W": 0.28624606808298125,
+        "old_kWh": 1181.877622619629,
+        "new_kWh": 581.3438609848023
+      },
+      "cooling": {
+        "active_h": 1845,
+        "low_h": 1593,
+        "under10_h": 19,
+        "volume_fan_proxy_delta_W": 0.707529712206604,
+        "old_kWh": 1069.643363834381,
+        "new_kWh": 772.1372690601349
+      },
+      "fan_only_h": 4
+    },
+    "whole7x4": {
+      "input_sha256": "ccb15bab45e875e6d5b2a706b3f0a5678ac88cd09abf162c2be5c7433eca163d",
+      "onoff": {
+        "recalc": 572,
+        "starts": 285,
+        "stops": 287,
+        "repeat_steps": 0,
+        "max_per_step": 1,
+        "extra": 0,
+        "warmup": 34
+      },
+      "balance": [
+        4.0300190448760986e-05,
+        2.3604601744348983e-10,
+        6.01867213845253e-08
+      ],
+      "recalc": 764,
+      "coupled": 22464,
+      "old_kWh": 2447.2063167552947,
+      "new_kWh": 1551.6288219795226,
+      "delta_pct": -36.595913006762814,
+      "heating": {
+        "active_h": 1767,
+        "low_h": 1756,
+        "under10_h": 4,
+        "volume_fan_proxy_delta_W": 0.29450688482007337,
+        "old_kWh": 1399.4558880767822,
+        "new_kWh": 772.7518714332581
+      },
+      "cooling": {
+        "active_h": 1777,
+        "low_h": 1491,
+        "under10_h": 10,
+        "volume_fan_proxy_delta_W": 0.7051586673917924,
+        "old_kWh": 1047.7504286785127,
+        "new_kWh": 778.8769505462647
+      },
+      "fan_only_h": 4
+    },
+    "whole7x8": {
+      "input_sha256": "b20d7cd1631bb07f8d69a8d0254764efe05bf1d68e5dd4160f74d124554cffed",
+      "onoff": {
+        "recalc": 552,
+        "starts": 275,
+        "stops": 277,
+        "repeat_steps": 0,
+        "max_per_step": 1,
+        "extra": 0,
+        "warmup": 34
+      },
+      "balance": [
+        4.194676876068115e-05,
+        2.480182970831767e-10,
+        6.05159584665671e-08
+      ],
+      "recalc": 805,
+      "coupled": 23380,
+      "old_kWh": 2811.459542432785,
+      "new_kWh": 1947.361323234558,
+      "delta_pct": -30.734862307515687,
+      "heating": {
+        "active_h": 2219,
+        "low_h": 2007,
+        "under10_h": 4,
+        "volume_fan_proxy_delta_W": 0.47501299098337313,
+        "old_kWh": 1798.800056854248,
+        "new_kWh": 1159.9650270080567
+      },
+      "cooling": {
+        "active_h": 1664,
+        "low_h": 1322,
+        "under10_h": 3,
+        "volume_fan_proxy_delta_W": 0.7106737032499808,
+        "old_kWh": 1012.659485578537,
+        "new_kWh": 787.3962962265015
+      },
+      "fan_only_h": 6
+    }
+  }
+}

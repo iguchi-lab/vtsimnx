@@ -22,30 +22,31 @@ inline bool heatingResponseEnabled(const char* flag, std::size_t runningUnits) {
     return runningUnits == 1 && (!flag || std::string_view(flag) == "1");
 }
 
-constexpr double kCapacityConvergenceRelTol = 0.001;
-constexpr double kCapacityConvergenceAbsTol = 1.0;  // [W]
+// The full physical acceptance interval has the former one-sided width
+// (1 W + 0.1% of rating). A symmetric search around an interior target
+// therefore uses half that width on each side.
+constexpr double kCapacityConvergenceRelTol = 0.0005;
+constexpr double kCapacityConvergenceAbsTol = 0.5;  // [W]
 
-inline double capacityToleranceW(double target) {
-    return std::min(std::abs(target),
-                    std::abs(target) * kCapacityConvergenceRelTol + kCapacityConvergenceAbsTol);
+inline double capacityToleranceW(double maxQ) {
+    return std::min(std::abs(maxQ), std::abs(maxQ) * kCapacityConvergenceRelTol + kCapacityConvergenceAbsTol);
 }
 
-// Place the existing numerical search band entirely below the physical rating.
-// The half-rating case also covers equipment rated below the absolute tolerance.
+// Keep the complete numerical acceptance band inside a physical rating.
 inline double boundedSearchTargetW(double rating) {
-    return std::max(0.0, std::max(rating / 2.0,
-        (rating - kCapacityConvergenceAbsTol) / (1.0 + kCapacityConvergenceRelTol)));
+    return std::max(0., std::max(rating/2.,
+        (rating-kCapacityConvergenceAbsTol)/(1.+kCapacityConvergenceRelTol)));
 }
 
+// Allow only a solver-residual-sized error (at most 1 mW), not the
+// watt-scale search band above the equipment rating.
 inline bool physicalCapacityExceedsLimit(double currentQ, double rating) {
     return std::isfinite(currentQ) && std::isfinite(rating) &&
-           currentQ > rating + 64.0 * std::numeric_limits<double>::epsilon() *
-               std::max(1.0, std::abs(rating));
+        currentQ > rating + std::max(1e-8, std::min(1e-3, 1e-6*std::abs(rating)));
 }
 
 inline bool capacityExceedsLimit(double currentQ, double maxQ) {
-    return std::isfinite(currentQ) && std::isfinite(maxQ) &&
-           currentQ > maxQ + capacityToleranceW(maxQ);
+    return physicalCapacityExceedsLimit(currentQ, maxQ + capacityToleranceW(maxQ));
 }
 
 inline bool capacityWellBelowLimit(double currentQ, double maxQ) {

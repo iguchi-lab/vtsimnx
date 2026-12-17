@@ -1,0 +1,129 @@
+"""Control transitions of a remote-return ducted unit."""
+import numpy as np
+import pytest
+
+from tests_py.physics.helpers import read_series, run_from_raw
+from tests_py.test_aircon_saturation import isolated_solver  # noqa: F401
+from tests_py.test_humidistat_fan_network import fan_case
+
+
+def circuit(monkeypatch, pressure_reference=True):
+    monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "auto_hvac")
+    for switch in ("HVAC_CONSTRAINTS", "DUCT_NEWTON", "DUCT_COOLING_LIMIT",
+                   "DUCT_HEATING_LIMIT", "DUCT_MIN_SPEED"):
+        monkeypatch.setenv("VTSIMNX_BETA_" + switch, "1")
+    raw = fan_case(control="temperature_priority")
+    for node in raw["nodes"][1:]:
+        node["x"] = .005
+    raw["nodes"][1].update(calc_p=not pressure_reference, thermal_mass=240000.)
+    raw["nodes"][2]["v"] = 0.
+    for branch in raw["ventilation_branches"][-2:]:
+        branch["area"] = .06
+    return raw
+
+
+def solve(raw, tmp_path):
+    out, art = run_from_raw(raw_config=raw, run_id="duct_point", tmp_base_dir=tmp_path,
+                            add_aircon=True, add_capacity=True, add_surface=False,
+                            add_moisture_capacity=False)
+
+    def series(name, key="AC"):
+        return np.asarray(read_series(art, out, name, key), dtype=float)
+
+    return series, (art / "solver.log").read_text()
+
+
+@pytest.mark.parametrize("balance", ["volume", "mass"])
+@pytest.mark.parametrize("enabled", [True, False])
+def test_wet_capacity_speed(balance, enabled, tmp_path, monkeypatch):
+    raw = circuit(monkeypatch)
+    if not enabled:
+        monkeypatch.delenv("VTSIMNX_BETA_DUCT_MIN_SPEED")
+    raw["simulation"]["ventilation_balance"] = balance
+    raw["nodes"][0].update(t=[40.6] * 2 + [34.] * 8, x=[.018] * 10)
+    s, log = solve(raw, tmp_path)
+    heat = s("aircon_sensible_heat") + s("aircon_latent_heat")
+    assert np.all(heat <= 7664.646 + .001)
+    assert s("thermal_temperature", "room")[1] == pytest.approx(27., abs=1e-5)
+    assert s("aircon_latent_heat")[1] > 0.
+    # Recover the speed ratio from the low-pressure segment of the fan curve.
+    q = s("vent_flow_rate", "return->AC")[1]
+    dp = s("vent_pressure")[1] - s("vent_pressure", "return")[1]
+    q0, q1 = .5222222222, .3777777778
+    speed = (q + np.sqrt(q*q + 4*q0*(q0-q1)*dp/200.))/(2*q0)
+    assert 0 < dp < 200.*speed**2
+    if enabled:
+        assert "[duct-min-speed] speed=" in log
+        assert .95 < speed < .999
+        assert 7664.636 <= heat[1]
+    else:
+        assert "[duct-min-speed]" not in log
+        assert speed == pytest.approx(1., abs=1e-5)
+
+
+@pytest.mark.parametrize("heating", [True, False])
+@pytest.mark.parametrize("reference", [True, False])
+@pytest.mark.parametrize("predict", [False, True])
+def test_off_candidate_then_minimum_speed(heating, reference, predict, tmp_path, monkeypatch):
+    monkeypatch.setenv("VTSIMNX_BETA_DUCT_EARLY_STOP", str(int(predict)))
+    # Without a pressure reference the sequential path must reach the
+    # same low-load operating point as the joint Newton solution.
+    raw = circuit(monkeypatch, reference)
+    mode = "HEATING" if heating else "COOLING"
+    sign = 1 if heating else -1
+    raw["nodes"].append(dict(key="buffer", t=27. + sign*8., x=.005))
+    raw["thermal_branches"].append({"key": "buffer->return", "conductance": 300.})
+    outside = 27. - sign*np.array([14, 2, 2, 14, 2, 0, -2, 2, 4, 3])
+    raw["nodes"][0].update(t=outside.tolist(), x=[.005] * 10)
+    raw["aircon"][0]["mode"] = [mode] * 8 + ["OFF", mode]
+    s, log = solve(raw, tmp_path)
+    if not reference:
+        assert "restart at floor=" in log
+    room = s("thermal_temperature", "room")
+    heat = s("aircon_sensible_heat")
+    flow = s("vent_flow_rate", "return->AC")
+    for i in (1, 4):
+        assert room[i] == pytest.approx(27., abs=1e-5)
+        assert 0. < heat[i] < 760.  # no artificial minimum sensible output
+        assert flow[i] == pytest.approx(.040208, abs=2e-6)
+        lift = s("thermal_temperature")[i] - s("thermal_temperature", "return")[i]
+        assert sign*1.2*1006.*flow[i]*lift == pytest.approx(heat[i], abs=.01)
+    for i in (6, 8):
+        assert heat[i] == 0. and abs(flow[i]) < 1e-5
+    assert heat[9] > 0.
+
+
+@pytest.mark.parametrize("mode, sign", [("HEATING", 1), ("COOLING", -1)])
+@pytest.mark.parametrize("dt, end", [(60, "00:09:00"), (600, "01:30:00"), (3600, "09:00:00")])
+def test_early_stop_is_provisional(mode, sign, dt, end, tmp_path, monkeypatch):
+    monkeypatch.setenv("VTSIMNX_AIRCON_PROFILE", "1")
+
+    def trial(enabled, guarded=False):
+        raw = circuit(monkeypatch)
+        monkeypatch.setenv("VTSIMNX_BETA_DUCT_EARLY_STOP", str(int(enabled)))
+        raw["simulation"]["index"].update(timestep=dt, end=f"2000-01-01T{end}")
+        outside = 27. - sign * np.array([2, 2, -3, -3, 6, 6, -3, -2, 6, 6])
+        raw["nodes"][0].update(t=outside.tolist(), x=[.005] * 10)
+        raw["aircon"][0]["mode"] = [mode] * 10
+        if guarded:
+            if sign == 1:
+                raw["simulation"]["control"] = {"min_on_timesteps": 2}
+            else:
+                raw["aircon"][0]["min_off_seconds"] = dt
+        out, art = run_from_raw(raw_config=raw, run_id=f"stop_{enabled}_{guarded}", tmp_base_dir=tmp_path,
+                                add_aircon=True, add_capacity=True, add_surface=False, add_moisture_capacity=False)
+        rows = out["metrics"]["aircon_profile"]["rows"]
+        early = [r for r in rows if r[1] == "early_stop"]
+        data = np.stack([read_series(art, out, field, key) for field, key in (
+            ("thermal_temperature", "room"), ("humidity_x", "room"),
+            ("aircon_sensible_heat", "AC"), ("vent_flow_rate", "return->AC"))])
+        return early, data, sum(r[3] for r in rows)
+
+    off, ref, before = trial(False)
+    early, state, after = trial(True)
+    assert not off and early and after < before
+    assert all(r[-2][0][3] and not r[-2][0][10] for r in early)
+    assert state[2, 2] == 0 and np.any(state[2, 4:] > 0)
+    np.testing.assert_array_equal(state[2] > 0, ref[2] > 0)
+    np.testing.assert_allclose(state, ref, atol=1e-5, rtol=1e-6)
+    assert not trial(True, guarded=True)[0]
