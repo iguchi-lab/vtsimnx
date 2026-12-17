@@ -454,7 +454,14 @@ bool AirconController::checkAndAdjustCapacity(ThermalNetwork& thermalNetwork,
     // observations and can repeatedly reopen the RH search.
     // Capacity roots also couple to one another through room temperatures.
     // Advance one root at a time, keeping all other temperature controls fixed.
-    const bool coordinateHumidityCapacity = std::any_of(candidates.begin(), candidates.end(),
+    const bool coupledRac = candidates.size() > 1 &&
+        std::all_of(candidates.begin(), candidates.end(), [&](const Candidate& c) {
+            return thermalNetwork.getNode(c.key).aircon_step.rac_enthalpy_load;
+        });
+    if (coupledRac)
+        std::sort(candidates.begin(), candidates.end(),
+                  [](const Candidate& a, const Candidate& b) { return a.key < b.key; });
+    const bool coordinateHumidityCapacity = coupledRac || std::any_of(candidates.begin(), candidates.end(),
         [&](const Candidate& candidate) { return thermalNetwork.getNode(candidate.key).aircon_step.humidity_overcool_hold; });
     std::string capacitySearchKey;
     for (const auto& candidate : candidates) {
