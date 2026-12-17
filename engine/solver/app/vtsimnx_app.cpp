@@ -1,4 +1,5 @@
 #include "app/vtsimnx_app.h"
+#include "app/solver_provenance.h"
 
 #include <iostream>
 #include <fstream>
@@ -487,6 +488,7 @@ static bool writeOutputData(const char* outputPath,
     json out;
     out["status"] = "ok";
     out["format_version"] = kOutputFormatVersion;
+    out["solver_provenance"] = solver_provenance::collect();
     out["input_length"] = inputContent.size();
     if (auto series = input_series::summary(inputJson); !series.is_null()) {
         out["input_series"] = std::move(series);
@@ -556,6 +558,7 @@ static bool writeErrorOutput(const char* outputPath,
     json out = {
         {"status", "error"},
         {"format_version", kOutputFormatVersion},
+        {"solver_provenance", solver_provenance::collect()},
         {"error", errorMessage},
         {"input_length", inputContent.size()},
         {"artifact_dir", artifactDirName},
