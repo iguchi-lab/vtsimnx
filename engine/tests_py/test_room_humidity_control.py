@@ -145,10 +145,16 @@ def test_off_and_dry_wet_schedule(mode):
     assert np.all(np.isfinite(s("aircon_room_rh", "AC")))
 
 
-def test_cold_room_does_not_heat_for_humidity_priority():
-    s = run(case("humidity_priority", outside_t=22.0))
+@pytest.mark.parametrize("condensation", ["0", "1"])
+def test_cold_room_does_not_heat_for_humidity_priority(condensation, monkeypatch):
+    # 22 C / 18 g/kg was supersaturated outdoor air. Use a valid boundary.
+    monkeypatch.setenv("VTSIMNX_BETA_ROOM_CONDENSATION", condensation)
+    s = run(case("humidity_priority", outside_t=22.0, x=0.014))
     assert max(s("thermal_temperature", "room")) <= 22.01
-    assert max(s("aircon_latent_heat", "AC")) == 0
+    assert max(abs(s("aircon_latent_heat", "AC"))) == 0
+    assert max(abs(s("aircon_sensible_heat", "AC"))) == 0
+    assert max(abs(s("aircon_power", "AC"))) == 0
+    assert max(abs(s("aircon_reheat", "AC"))) == 0
     assert min(s("aircon_humidity_unmet", "AC")) > 0
 
 
@@ -298,7 +304,7 @@ def test_selected_coil_temperature_limit_reports_unmet(method):
 
 
 def test_naturally_cool_room_is_not_cooling_temperature_unmet():
-    s = run(case("temperature_priority", outside_t=22.0))
+    s = run(case("temperature_priority", outside_t=22.0, x=0.014))
     assert max(s("aircon_temperature_unmet", "AC")) == 0
 
 
