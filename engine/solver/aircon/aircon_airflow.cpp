@@ -357,6 +357,11 @@ bool HeatSpeedTrial::startupEnabled() {
     return enabled;
 }
 
+bool HeatSpeedTrial::coupledFanEnabled() {
+    const char* flag = std::getenv("VTSIMNX_BETA_HVAC_CONSTRAINTS");
+    return flag && std::string_view(flag) == "1" && refineDuctFan();
+}
+
 bool HeatSpeedTrial::correct(VentilationNetwork& ventilation, const Graph& thermal,
                              HeatingFanSpeedSearch* search) {
     // Eliminate pressure and temperature at the current speed, then solve
@@ -379,7 +384,7 @@ bool HeatSpeedTrial::correct(VentilationNetwork& ventilation, const Graph& therm
                          (n.current_mode == AirconRequestedMode::Cooling && n.required_heat_w < 0);
     // A remote return can reverse the initial load at full speed. Only
     // trial a reduction if both signs give the same minimum flow target.
-    if (!aligned && (!startup || passes || n.required_heat_w == 0 ||
+    if (!aligned && (lateCorrection || !startup || passes || n.required_heat_w == 0 ||
         (n.current_mode != AirconRequestedMode::Heating &&
          n.current_mode != AirconRequestedMode::Cooling))) return false;
     const auto mode = operationModeFromRequested(n.current_mode);
@@ -408,7 +413,15 @@ bool HeatSpeedTrial::correct(VentilationNetwork& ventilation, const Graph& therm
     const double request = *target / *design;
     if (!(speed <= 1 && request > 0)) return false;
     const bool refine = refineDuctFan();
-    if (refine && aligned && speed < request) {
+    if (aligned && coupledFanEnabled()) {
+        const double tol = fanTolerance(request);
+        // Large late reductions can undo a safety increase and start a
+        // two-cycle near minimum output. Leave them to the outer search.
+        if (lateCorrection && speed - request > 10 * tol) return false;
+        if (std::abs(speed - request) <= tol &&
+            std::abs(speed * speed - request * request) <= tol) return false;
+        if (request - speed > kFanRatioTol) return false;
+    } else if (refine && aligned && speed < request) {
         // Only small upward corrections left by the ordinary safety predictor.
         if (request - speed <= fanTolerance(request) || request - speed > kFanRatioTol) return false;
     } else if (speed - request <= (refine ? fanTolerance(request) : kFanRatioTol)) {

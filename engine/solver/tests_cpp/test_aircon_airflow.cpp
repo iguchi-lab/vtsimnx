@@ -642,6 +642,32 @@ int main() {
             node.required_heat_w = 3600.0;
             aircon::airflow::HeatSpeedTrial largeIncrease;
             expectTrue(!largeIncrease.correct(vent, trial, nullptr), "large increase stays with predictor");
+
+            // The flow residual alone passes at 0.8, but the pressure
+            // residual is 0.00096036 of rated, above 0.0008006.
+            expectTrue(update(), "predictor can raise the operating speed");
+            node.required_heat_w = 7200.0 * 0.8;
+            expectTrue(update(), "predictor raises the fan to 80 percent");
+            node.required_heat_w = 7200.0 * 0.8006;
+            expectTrue(!update(), "small increase stays below the predictor threshold");
+            aircon::airflow::HeatSpeedTrial pressure;
+            expectTrue(!pressure.correct(vent, trial, nullptr), "legacy speed tolerance unchanged");
+            setenv("VTSIMNX_BETA_HVAC_CONSTRAINTS", "1", 1);
+            expectTrue(pressure.correct(vent, trial, nullptr), "pressure residual requires a trial");
+            expectNear(vg[edge].q_max, 0.2 * 0.8006, 1e-12, "fan free delivery");
+            expectNear(vg[edge].q1, 0.1 * 0.8006, 1e-12, "fan knee flow");
+            expectNear(vg[edge].p_max, 80 * 0.8006 * 0.8006, 1e-12, "fan shutoff pressure");
+            expectNear(vg[edge].p1, 40 * 0.8006 * 0.8006, 1e-12, "fan knee pressure");
+            expectTrue(!correctFan(0.8006), "outer control accepts the same fan curve");
+            aircon::airflow::HeatSpeedTrial late;
+            late.lateCorrection = true;
+            node.required_heat_w = 7200.0 * 0.7;
+            expectTrue(!late.correct(vent, trial, nullptr), "large late reduction stays with outer search");
+            node.required_heat_w = 7200.0 * 0.798;
+            expectTrue(late.correct(vent, trial, nullptr), "small late reduction follows heat balance");
+            expectTrue(!correctFan(0.798), "reduced curve also satisfies outer control");
+            unsetenv("VTSIMNX_BETA_HVAC_CONSTRAINTS");
+            vg[edge] = fan;
         }
         unsetenv("VTSIMNX_BETA_COUPLING");
         aircon::airflow::HeatSpeedTrial ordinary;
