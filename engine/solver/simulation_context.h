@@ -12,6 +12,7 @@
 
 class VentilationNetwork;
 class ThermalNetwork;
+namespace aircon::airflow { class DuctOperatingPoint; }
 class HumidityNetwork;
 class ContaminantNetwork;
 class AirconController;
@@ -61,6 +62,7 @@ struct AirconIterationContext {
     std::optional<double> heatingRestartBandK = std::nullopt;
     long simulationTimestepIndex = 0;
     bool ductCoolingLimited = false;
+    aircon::airflow::DuctOperatingPoint* ductPoint = nullptr;
 };
 
 inline int toLogIndex1Based(std::size_t zeroBased) noexcept {

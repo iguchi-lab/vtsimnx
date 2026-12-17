@@ -2,6 +2,7 @@
 
 #include "aircon/aircon_airflow.h"
 #include "aircon/aircon_controller.h"
+#include "aircon/duct_operating_point.h"
 #include "aircon/aircon_humidity_control.h"
 #include "core/thermal/thermal_linear_utils.h"
 #include "core/thermal/thermal_solver_linear_direct.h"
@@ -243,6 +244,10 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
     aircon::airflow::HeatingFanSpeedSearch heatingFanSearch;
     auto innerCtx = simulation::makeInnerCouplingContext(ctx);
     const auto airconCount = ctx.aircon.getAirconKeys().size();
+    aircon::airflow::DuctOperatingPoint ductPoint;
+    const bool findSpeed = airconCount == 1 && ctx.constants.temperatureCalc &&
+        ctx.constants.pressureCalc && ctx.constants.humidityCalc && !ctx.constants.moistEnthalpyEnabled &&
+        aircon::airflow::DuctOperatingPoint::enabled();
     if (metrics && airconCount && simulation::AirconProfile::enabled()) metrics->airconProfile.emplace();
     auto* trace = metrics && metrics->airconProfile ? &*metrics->airconProfile : nullptr;
     if (airconCount == 1) {
@@ -300,13 +305,15 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
             // 湿度連成の前に空調吹出境界を整える（current_x=0 固定境界による室内乾燥を防ぐ）
             ctx.aircon.syncHumidityBoundariesBeforeSolve(ctx.thermal);
             ctx.aircon.prepareAirflowForSolve(ctx.thermal, ctx.ventilation);
+            if (findSpeed) ductPoint.seedRestart(ctx.ventilation,
+                ctx.thermal.getNode(ctx.aircon.getAirconKeys().front()), ctx.logs);
 
             // The outer controller owns the maximum-speed retry. An inner
             // sensible-only correction would undo it before measuring latent heat.
-            innerCtx.holdCoolingSpeed = airconCount == 1 && ctx.aircon.hasCapacityFlowBoost() &&
+            innerCtx.holdCoolingSpeed = ductPoint.ownsSpeed() || (airconCount == 1 && ctx.aircon.hasCapacityFlowBoost() &&
                 aircon::airflow::ductCoolingLimitEnabled() && ctx.constants.humidityCalc &&
                 !ctx.constants.moistEnthalpyEnabled &&
-                ctx.thermal.getNode(ctx.aircon.getAirconKeys().front()).current_mode == AirconRequestedMode::Cooling;
+                ctx.thermal.getNode(ctx.aircon.getAirconKeys().front()).current_mode == AirconRequestedMode::Cooling);
             try {
                 runInnerCoupling(innerCtx, logEnabled, iteration, initial, step, totalIterations,
                                  heatSources, forceMinTwo && iteration == 0);
@@ -336,6 +343,7 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
             auto airconCtx = simulation::makeAirconIterationContext(ctx, airconMeta);
             airconCtx.fanSearch = innerCtx.fanSearch;
             airconCtx.ductCoolingLimited = innerCtx.refreshDuctCooling;
+            if (findSpeed) airconCtx.ductPoint = &ductPoint;
             airconCtx.heatingRestartBandK = heatingRestartBandK;
             const auto airconAction =
                 runAirconIteration(airconCtx, step.flowRates, totalIterations);

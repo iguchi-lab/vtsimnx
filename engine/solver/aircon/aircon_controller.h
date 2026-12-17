@@ -27,6 +27,7 @@
 // 前方宣言
 class ThermalNetwork;
 class VentilationNetwork;
+namespace aircon::airflow { class DuctOperatingPoint; }
 namespace aircon::latent { struct LatentProcessResult; }
 
 /**
@@ -284,7 +285,8 @@ public:
                            double restartBandFloorK = aircon::onoff::kRestartBandK,
                            std::optional<double> heatingRestartBandK = std::nullopt,
                            const aircon::onoff::OnOffTimingLimits& onOffTiming =
-                               aircon::onoff::OnOffTimingLimits{}) const;
+                               aircon::onoff::OnOffTimingLimits{},
+                           bool provisionalSwitch = false) const;
 
     void beginOnOffDurationTimestep(const ThermalNetwork& thermalNetwork) const;
     void endOnOffDurationTimestep(const ThermalNetwork& thermalNetwork) const;
@@ -328,7 +330,8 @@ public:
                                 bool* supplyHumidityChanged = nullptr,
                                 double humidityAbsTol = aircon::tol::kSupplyX,
                                 std::vector<AirconStateProposal>* outProposals = nullptr,
-                                bool ductCoolingLimited = false) const;
+                                bool ductCoolingLimited = false,
+                                aircon::airflow::DuctOperatingPoint* point = nullptr) const;
 
     // DUCT_CENTRAL 用: 処理熱量に応じて送風量を補正する。
     // - 基準熱量=0 -> vol_zero（既定 0）

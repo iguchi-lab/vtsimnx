@@ -203,12 +203,22 @@ $$
 
 [単室・年間の検証結果](../../docs/records/duct_cooling_2026-12-17.md)
 
+## ㉛ 発停とダクト機の必要増速量
+
+㉚の設定に `VTSIMNX_BETA_DUCT_MIN_SPEED=1` を加える。既定OFF。温度優先で還気と制御室が異なる単一ダクト機を対象とする。検証では暖房用の㉙も有効とした。
+
+- **停止候補**　最低速度より速い運転で必要熱量の符号やデッドバンドから停止が提案された場合、いったん停止状態で室温を解く。通常の再起動条件に入ったときだけ、最低処理能力と定格の比を初期速度として一度再試行する。この試算中は時刻内の発停反転を確定しない。運転スケジュール、最小運転・停止期間、制御間隔の判定を残す。
+- **冷房上限**　設定室温を保ったまま全熱量が上限を超えたとき、上限熱量に対応するファン速度を試す。能力不足が続けば従来の能力制限へ戻る。余力があれば、超過側と成立側の間で速度比を割線法と二分法で探す。各候補で圧力・熱・湿気を解き、必要顕熱と最低処理能力に対応する速度下限も確認する。実風量は圧力網で決まる。
+- **採用**　上限以下で全熱残差0.01 W以内、速度区間幅または速度下限との差が0.000001以内のいずれかを目安とし、試行上限では成立側を再評価する。能力・収支の最終検査は維持する。速度の探索履歴は次時刻に持ち越さない。
+
+[制御の切替試験と年間8条件](../../docs/records/duct_operating_point_2026-12-17.md)
+
 ## 再現と判定
 
 リポジトリの engine ディレクトリでビルド済みソルバを指定する。
 
 ```sh
-VTSIMNX_TEST_SOLVER="$PWD/build/vtsimnx_solver" python -m pytest tests_py/test_heating_constraint.py tests_py/test_cooling_constraint.py tests_py/test_duct_heat_fan.py tests_py/test_duct_heating_limit.py tests_py/test_duct_cooling_limit.py tests_py/test_reheat_constraint.py tests_py/test_fleet_control.py
+VTSIMNX_TEST_SOLVER="$PWD/build/vtsimnx_solver" python -m pytest tests_py/test_heating_constraint.py tests_py/test_cooling_constraint.py tests_py/test_duct_heat_fan.py tests_py/test_duct_heating_limit.py tests_py/test_duct_cooling_limit.py tests_py/test_duct_operating_point.py tests_py/test_reheat_constraint.py tests_py/test_fleet_control.py
 ```
 
 単室の外気導入量は 0.05 m³/s、室の熱容量は 240 kJ/K、外皮熱コンダクタンスは 150 W/K。外気温 $T_o$、前時刻の室温 $T_n$、$S=C/\Delta t$、$H=150+0.05\rho c_p$ とすると、運転時の独立な後退オイラー解は
