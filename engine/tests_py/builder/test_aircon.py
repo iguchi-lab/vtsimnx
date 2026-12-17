@@ -260,3 +260,23 @@ def test_aircon_node_missing_pre_temp_is_error():
     with pytest.raises(ValidationError, match="pre_temp"):
         build_config(raw, add_surface=False, add_capacity=False)
 
+
+
+def test_control_timing_reaches_solver_with_explicit_zero_override():
+    control = {"min_on_timesteps": 2, "min_off_seconds": 90, "control_interval_timesteps": 3}
+    raw = {
+        "simulation": {
+            "index": {"start": "2025-01-01T00:00:00", "end": "2025-01-01T00:01:00", "timestep": 60, "length": 2},
+            "control": control.copy(),
+        },
+        "nodes": [{"key": "room"}, {"key": "outside", "t": 10.0}],
+        "aircon": [{"key": "ac", "set": "room", "outside": "outside", "pre_temp": 20.0,
+                    "model": "dummy", "mode": "HEATING", "min_on_timesteps": 0, "min_off_seconds": 45}],
+        "ventilation_branches": [],
+        "thermal_branches": [],
+    }
+    cfg = build_config(raw, add_surface=False, add_capacity=False)
+    assert cfg["simulation"]["control"] == control
+    unit = next(n for n in cfg["nodes"] if n["key"] == "ac")
+    assert unit["min_on_timesteps"] == 0
+    assert unit["min_off_seconds"] == 45

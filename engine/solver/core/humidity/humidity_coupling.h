@@ -37,6 +37,7 @@ struct HumiditySolverContext {
     std::size_t rhsOnlySolves = 0;
     std::size_t solutionReuse = 0;
     double lastRelativeResidual = 0.0;
+    std::unordered_map<Vertex, double> roomCondensation; // kg/s, current attempt only
 
     void invalidate();
 };

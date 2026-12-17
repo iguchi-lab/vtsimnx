@@ -1,0 +1,2488 @@
+{
+  "baseline": "2cce38307c04b865a8ddb43455a7fab574481acd",
+  "candidate": "5e5be73d420f0bba1e97bacfaa9cbb77f5dee00d",
+  "solver_sha256": {
+    "baseline": "f5736fd91f47b998eab05d5c82f9376efaed4e5d0dcb548616f4925fb0db049e",
+    "candidate": "48f35effbf65a177e303d2ec91717a5a79efcc671d43b9ba959c09714481cef5"
+  },
+  "weather_sha256": "de98ac5d090e2f42ef004e8effbe70cc13ba9f29985a356bd4927252abfa4af6",
+  "step_seconds": 3600,
+  "warmup": 408,
+  "evaluation_steps": 8760,
+  "baseline48": [
+    {
+      "case": "rooms4x0",
+      "input_sha256": "86e5d017c820973c0e57422686f2e537fa770b20bde12a806dff5f8a54e12b04",
+      "sequential": {
+        "seconds": 22.4936,
+        "coupled": 30179,
+        "recalc": 1544,
+        "flow_recalc": 0,
+        "power_kWh": 873.5186857,
+        "max_abs_balance": [
+          0.0002855062484741211,
+          5.366529526857044e-10,
+          6.00994098931551e-08
+        ],
+        "newton_step": 0
+      },
+      "newton": {
+        "seconds": 19.5902,
+        "coupled": 22821,
+        "recalc": 1544,
+        "flow_recalc": 0,
+        "power_kWh": 873.51892043,
+        "max_abs_balance": [
+          0.00023508071899414062,
+          6.503286363894798e-10,
+          5.832407623529434e-08
+        ],
+        "newton_step": 0
+      },
+      "auto": {
+        "seconds": 18.9265,
+        "coupled": 22946,
+        "recalc": 1544,
+        "flow_recalc": 0,
+        "power_kWh": 873.51891818,
+        "max_abs_balance": [
+          0.0002503395080566406,
+          6.503286363894798e-10,
+          6.00120984017849e-08
+        ],
+        "newton_step": 0
+      },
+      "auto_vs_sequential_max_K": 0.0003643035888671875
+    },
+    {
+      "case": "rooms4x0.5",
+      "input_sha256": "71dde715a024dda542f3fea75ae2b850e80900dc27a7d136b1eb47734ba8d92a",
+      "sequential": {
+        "seconds": 22.2069,
+        "coupled": 29385,
+        "recalc": 1545,
+        "flow_recalc": 0,
+        "power_kWh": 875.14059288,
+        "max_abs_balance": [
+          0.00029903650283813477,
+          4.990783630616957e-10,
+          6.029222276993096e-08
+        ],
+        "newton_step": 0
+      },
+      "newton": {
+        "seconds": 18.983,
+        "coupled": 22824,
+        "recalc": 1545,
+        "flow_recalc": 0,
+        "power_kWh": 875.14101549,
+        "max_abs_balance": [
+          0.00024312734603881836,
+          4.975225558259271e-10,
+          5.9284502640366554e-08
+        ],
+        "newton_step": 0
+      },
+      "auto": {
+        "seconds": 18.5566,
+        "coupled": 22936,
+        "recalc": 1545,
+        "flow_recalc": 0,
+        "power_kWh": 875.14101479,
+        "max_abs_balance": [
+          0.00024312734603881836,
+          4.975225558259271e-10,
+          5.930814950261265e-08
+        ],
+        "newton_step": 0
+      },
+      "auto_vs_sequential_max_K": 0.0003452301025390625
+    },
+    {
+      "case": "rooms4x1",
+      "input_sha256": "053b84fd793a2369af214d369cb8780e33c93b87300fda308ce12b3d32f4ea08",
+      "sequential": {
+        "seconds": 22.4573,
+        "coupled": 29691,
+        "recalc": 1550,
+        "flow_recalc": 0,
+        "power_kWh": 876.54206729,
+        "max_abs_balance": [
+          0.0002180337905883789,
+          6.211229153326104e-10,
+          5.999890184682499e-08
+        ],
+        "newton_step": 0
+      },
+      "newton": {
+        "seconds": 19.5755,
+        "coupled": 22832,
+        "recalc": 1550,
+        "flow_recalc": 0,
+        "power_kWh": 876.54258277,
+        "max_abs_balance": [
+          0.00024318695068359375,
+          6.361879737174414e-10,
+          5.977744876872748e-08
+        ],
+        "newton_step": 0
+      },
+      "auto": {
+        "seconds": 18.4116,
+        "coupled": 22938,
+        "recalc": 1550,
+        "flow_recalc": 0,
+        "power_kWh": 876.54256575,
+        "max_abs_balance": [
+          0.00024318695068359375,
+          6.361879737174414e-10,
+          5.977744876872748e-08
+        ],
+        "newton_step": 0
+      },
+      "auto_vs_sequential_max_K": 0.000293731689453125
+    },
+    {
+      "case": "rooms4x2",
+      "input_sha256": "630fac8b780782087b4689cb47767d8c50f2a093e91468224ee414027b90d90b",
+      "sequential": {
+        "seconds": 20.2748,
+        "coupled": 30289,
+        "recalc": 1542,
+        "flow_recalc": 0,
+        "power_kWh": 881.72351571,
+        "max_abs_balance": [
+          0.0002624988555908203,
+          5.331729788760449e-10,
+          6.020127329975367e-08
+        ],
+        "newton_step": 0
+      },
+      "newton": {
+        "seconds": 17.3399,
+        "coupled": 22813,
+        "recalc": 1542,
+        "flow_recalc": 0,
+        "power_kWh": 881.7238382,
+        "max_abs_balance": [
+          0.00027382373809814453,
+          5.586671198387855e-10,
+          5.903530109208077e-08
+        ],
+        "newton_step": 0
+      },
+      "auto": {
+        "seconds": 15.898,
+        "coupled": 22906,
+        "recalc": 1542,
+        "flow_recalc": 0,
+        "power_kWh": 881.72382788,
+        "max_abs_balance": [
+          0.00022792816162109375,
+          5.586671198387855e-10,
+          5.903530109208077e-08
+        ],
+        "newton_step": 0
+      },
+      "auto_vs_sequential_max_K": 0.000240325927734375
+    },
+    {
+      "case": "rooms4x4",
+      "input_sha256": "71772d682f85463bf950fb1189984fe0ebc3194f630474afa6be9c6ccec92a78",
+      "sequential": {
+        "seconds": 25.6634,
+        "coupled": 30917,
+        "recalc": 1579,
+        "flow_recalc": 0,
+        "power_kWh": 904.31844732,
+        "max_abs_balance": [
+          0.0003262162208557129,
+          5.616786631642747e-10,
+          5.99247869104147e-08
+        ],
+        "newton_step": 0
+      },
+      "newton": {
+        "seconds": 21.0266,
+        "coupled": 22850,
+        "recalc": 1579,
+        "flow_recalc": 0,
+        "power_kWh": 904.31864465,
+        "max_abs_balance": [
+          0.00021910667419433594,
+          5.524609873562022e-10,
+          5.942274583503604e-08
+        ],
+        "newton_step": 0
+      },
+      "auto": {
+        "seconds": 18.3991,
+        "coupled": 22938,
+        "recalc": 1579,
+        "flow_recalc": 0,
+        "power_kWh": 904.31864532,
+        "max_abs_balance": [
+          0.00021529197692871094,
+          5.524609873562022e-10,
+          5.942274583503604e-08
+        ],
+        "newton_step": 0
+      },
+      "auto_vs_sequential_max_K": 0.0002231597900390625
+    },
+    {
+      "case": "rooms4x8",
+      "input_sha256": "b32d61f4737664bf0b0dad08e94f4d51815111b5116642b556d1443481d03e4e",
+      "sequential": {
+        "seconds": 29.1912,
+        "coupled": 30980,
+        "recalc": 1591,
+        "flow_recalc": 0,
+        "power_kWh": 963.23693335,
+        "max_abs_balance": [
+          0.0002799034118652344,
+          6.182277272984764e-10,
+          6.017535270075314e-08
+        ],
+        "newton_step": 0
+      },
+      "newton": {
+        "seconds": 25.4682,
+        "coupled": 22796,
+        "recalc": 1591,
+        "flow_recalc": 0,
+        "power_kWh": 963.23721312,
+        "max_abs_balance": [
+          0.0003374814987182617,
+          4.98822730950893e-10,
+          5.993842933094129e-08
+        ],
+        "newton_step": 0
+      },
+      "auto": {
+        "seconds": 25.9109,
+        "coupled": 22893,
+        "recalc": 1591,
+        "flow_recalc": 0,
+        "power_kWh": 963.23721888,
+        "max_abs_balance": [
+          0.0003371238708496094,
+          4.98822730950893e-10,
+          5.993842933094129e-08
+        ],
+        "newton_step": 0
+      },
+      "auto_vs_sequential_max_K": 0.00029754638671875
+    },
+    {
+      "case": "rooms5x0",
+      "input_sha256": "e6be5e3f4ed14f32d7b9aaf3488222a5638b33d82366c665f112621e63260f56",
+      "sequential": {
+        "seconds": 26.2988,
+        "coupled": 30239,
+        "recalc": 1650,
+        "flow_recalc": 0,
+        "power_kWh": 724.77611258,
+        "max_abs_balance": [
+          0.00018167495727539062,
+          5.431987519395598e-10,
+          6.023765308782458e-08
+        ],
+        "newton_step": 0
+      },
+      "newton": {
+        "seconds": 22.8125,
+        "coupled": 23168,
+        "recalc": 1650,
+        "flow_recalc": 0,
+        "power_kWh": 724.77623945,
+        "max_abs_balance": [
+          0.00014841556549072266,
+          6.272572170366571e-10,
+          5.9033482102677226e-08
+        ],
+        "newton_step": 0
+      },
+      "auto": {
+        "seconds": 22.4749,
+        "coupled": 23292,
+        "recalc": 1650,
+        "flow_recalc": 0,
+        "power_kWh": 724.77623908,
+        "max_abs_balance": [
+          0.00014841556549072266,
+          6.272572170366571e-10,
+          5.9033482102677226e-08
+        ],
+        "newton_step": 0
+      },
+      "auto_vs_sequential_max_K": 0.000362396240234375
+    },
+    {
+      "case": "rooms5x0.5",
+      "input_sha256": "7761816fe4fa05228d6d32a8afd0cc70a5b93e37e383b8c933ca77918fe364ba",
+      "sequential": {
+        "seconds": 30.759,
+        "coupled": 29400,
+        "recalc": 1653,
+        "flow_recalc": 0,
+        "power_kWh": 727.14823799,
+        "max_abs_balance": [
+          0.00019252300262451172,
+          5.855019605292932e-10,
+          6.030495569575578e-08
+        ],
+        "newton_step": 0
+      },
+      "newton": {
+        "seconds": 28.2636,
+        "coupled": 23142,
+        "recalc": 1653,
+        "flow_recalc": 0,
+        "power_kWh": 727.14858598,
+        "max_abs_balance": [
+          0.0001735687255859375,
+          6.065846797649041e-10,
+          6.01667125010863e-08
+        ],
+        "newton_step": 0
+      },
+      "auto": {
+        "seconds": 29.2488,
+        "coupled": 23255,
+        "recalc": 1653,
+        "flow_recalc": 0,
+        "power_kWh": 727.14858589,
+        "max_abs_balance": [
+          0.0001735687255859375,
+          6.065846797649041e-10,
+          6.01667125010863e-08
+        ],
+        "newton_step": 0
+      },
+      "auto_vs_sequential_max_K": 0.0003833770751953125
+    },
+    {
+      "case": "rooms5x1",
+      "input_sha256": "f4a3daaf1060a0dc23226a3dd3206e9ecd4951547e870bdade6977211ea4a267",
+      "sequential": {
+        "seconds": 28.8012,
+        "coupled": 29771,
+        "recalc": 1644,
+        "flow_recalc": 0,
+        "power_kWh": 729.37059946,
+        "max_abs_balance": [
+          0.0002084970474243164,
+          5.597048955357327e-10,
+          6.030586519045755e-08
+        ],
+        "newton_step": 0
+      },
+      "newton": {
+        "seconds": 25.1915,
+        "coupled": 23137,
+        "recalc": 1644,
+        "flow_recalc": 0,
+        "power_kWh": 729.37102971,
+        "max_abs_balance": [
+          0.00016799569129943848,
+          5.92865759667743e-10,
+          6.00521161686629e-08
+        ],
+        "newton_step": 0
+      },
+      "auto": {
+        "seconds": 23.7457,
+        "coupled": 23302,
+        "recalc": 1644,
+        "flow_recalc": 0,
+        "power_kWh": 729.37102859,
+        "max_abs_balance": [
+          0.00018388032913208008,
+          5.92865759667743e-10,
+          6.005234354233835e-08
+        ],
+        "newton_step": 0
+      },
+      "auto_vs_sequential_max_K": 0.0003681182861328125
+    },
+    {
+      "case": "rooms5x2",
+      "input_sha256": "b15b6c5f1e15fa620fce37b5e24aa132eeafa0df5c9dcd97f0333c194f17c33e",
+      "sequential": {
+        "seconds": 32.9589,
+        "coupled": 30453,
+        "recalc": 1650,
+        "flow_recalc": 0,
+        "power_kWh": 735.82908955,
+        "max_abs_balance": [
+          0.00014343857765197754,
+          5.894227728307452e-10,
+          5.992842488922179e-08
+        ],
+        "newton_step": 0
+      },
+      "newton": {
+        "seconds": 30.148,
+        "coupled": 23167,
+        "recalc": 1650,
+        "flow_recalc": 0,
+        "power_kWh": 735.82935156,
+        "max_abs_balance": [
+          0.0001500844955444336,
+          6.037546171646209e-10,
+          5.8840669225901365e-08
+        ],
+        "newton_step": 0
+      },
+      "auto": {
+        "seconds": 26.4836,
+        "coupled": 23321,
+        "recalc": 1650,
+        "flow_recalc": 0,
+        "power_kWh": 735.82935104,
+        "max_abs_balance": [
+          0.00016927719116210938,
+          6.037546171646209e-10,
+          5.8840669225901365e-08
+        ],
+        "newton_step": 0
+      },
+      "auto_vs_sequential_max_K": 0.000293731689453125
+    },
+    {
+      "case": "rooms5x4",
+      "input_sha256": "568ba9d617e9340f9faed2137264395387017cf02e4066335c9254ccafb31aca",
+      "sequential": {
+        "seconds": 28.3841,
+        "coupled": 31068,
+        "recalc": 1669,
+        "flow_recalc": 0,
+        "power_kWh": 760.39254725,
+        "max_abs_balance": [
+          0.0002448558807373047,
+          5.436968862424635e-10,
+          5.992399110255064e-08
+        ],
+        "newton_step": 0
+      },
+      "newton": {
+        "seconds": 28.8665,
+        "coupled": 23189,
+        "recalc": 1669,
+        "flow_recalc": 0,
+        "power_kWh": 760.39273791,
+        "max_abs_balance": [
+          0.0001842975616455078,
+          6.284773973743971e-10,
+          5.940455594100058e-08
+        ],
+        "newton_step": 0
+      },
+      "auto": {
+        "seconds": 25.3642,
+        "coupled": 23303,
+        "recalc": 1669,
+        "flow_recalc": 0,
+        "power_kWh": 760.39273633,
+        "max_abs_balance": [
+          0.0001844167709350586,
+          6.284773973743971e-10,
+          5.943547876086086e-08
+        ],
+        "newton_step": 0
+      },
+      "auto_vs_sequential_max_K": 0.00041103363037109375
+    },
+    {
+      "case": "rooms5x8",
+      "input_sha256": "1d15aeb9af2830364a498b43d11794cb355b6f1c71d27ba1a079f904f515e469",
+      "sequential": {
+        "seconds": 35.0253,
+        "coupled": 31064,
+        "recalc": 1673,
+        "flow_recalc": 0,
+        "power_kWh": 825.34733041,
+        "max_abs_balance": [
+          0.000247955322265625,
+          5.589105945703996e-10,
+          6.046957423677668e-08
+        ],
+        "newton_step": 0
+      },
+      "newton": {
+        "seconds": 28.2482,
+        "coupled": 23032,
+        "recalc": 1673,
+        "flow_recalc": 0,
+        "power_kWh": 825.34764267,
+        "max_abs_balance": [
+          0.0002683699131011963,
+          5.302093071113124e-10,
+          5.966649041511118e-08
+        ],
+        "newton_step": 0
+      },
+      "auto": {
+        "seconds": 26.0533,
+        "coupled": 23131,
+        "recalc": 1673,
+        "flow_recalc": 0,
+        "power_kWh": 825.34764183,
+        "max_abs_balance": [
+          0.0002836287021636963,
+          5.703189380853362e-10,
+          5.9679223340936e-08
+        ],
+        "newton_step": 0
+      },
+      "auto_vs_sequential_max_K": 0.00027561187744140625
+    },
+    {
+      "case": "rooms6x0",
+      "input_sha256": "4e6a196ed5803b8fc5fdb5088cc2c8e29d60bd94bf3bc23c38a94ef558ebdfd1",
+      "sequential": {
+        "seconds": 25.958,
+        "coupled": 29833,
+        "recalc": 1592,
+        "flow_recalc": 0,
+        "power_kWh": 638.69055165,
+        "max_abs_balance": [
+          0.00018391013145446777,
+          5.661239851963851e-10,
+          6.010441211401485e-08
+        ],
+        "newton_step": 0
+      },
+      "newton": {
+        "seconds": 22.9062,
+        "coupled": 23051,
+        "recalc": 1592,
+        "flow_recalc": 0,
+        "power_kWh": 638.69065801,
+        "max_abs_balance": [
+          0.00017273426055908203,
+          5.96978557187896e-10,
+          5.986657924950123e-08
+        ],
+        "newton_step": 0
+      },
+      "auto": {
+        "seconds": 23.4477,
+        "coupled": 23202,
+        "recalc": 1592,
+        "flow_recalc": 0,
+        "power_kWh": 638.69065661,
+        "max_abs_balance": [
+          0.00016540288925170898,
+          5.96978557187896e-10,
+          5.986657924950123e-08
+        ],
+        "newton_step": 0
+      },
+      "auto_vs_sequential_max_K": 0.0004749298095703125
+    },
+    {
+      "case": "rooms6x0.5",
+      "input_sha256": "91172b683ede1657027eecf67850cd4fbf659026cc7c324e5dbf0a5c0c6dcb80",
+      "sequential": {
+        "seconds": 30.654,
+        "coupled": 29068,
+        "recalc": 1596,
+        "flow_recalc": 0,
+        "power_kWh": 641.29305383,
+        "max_abs_balance": [
+          0.0001761913299560547,
+          6.252619335782089e-10,
+          6.015903863954009e-08
+        ],
+        "newton_step": 0
+      },
+      "newton": {
+        "seconds": 27.4973,
+        "coupled": 23042,
+        "recalc": 1596,
+        "flow_recalc": 0,
+        "power_kWh": 641.29337811,
+        "max_abs_balance": [
+          0.00018043816089630127,
+          5.945100602674884e-10,
+          5.941137715126388e-08
+        ],
+        "newton_step": 0
+      },
+      "auto": {
+        "seconds": 28.5567,
+        "coupled": 23157,
+        "recalc": 1596,
+        "flow_recalc": 0,
+        "power_kWh": 641.29337704,
+        "max_abs_balance": [
+          0.00017853081226348877,
+          5.93145818214829e-10,
+          5.941137715126388e-08
+        ],
+        "newton_step": 0
+      },
+      "auto_vs_sequential_max_K": 0.0004119873046875
+    },
+    {
+      "case": "rooms6x1",
+      "input_sha256": "59f5bbd057fcb604096581b17be04ca67d5ecb0d2154e83b78de3c0684ff4d44",
+      "sequential": {
+        "seconds": 31.8609,
+        "coupled": 29399,
+        "recalc": 1609,
+        "flow_recalc": 0,
+        "power_kWh": 643.57086175,
+        "max_abs_balance": [
+          0.00017976760864257812,
+          5.356575566373351e-10,
+          6.003756425343454e-08
+        ],
+        "newton_step": 0
+      },
+      "newton": {
+        "seconds": 26.6979,
+        "coupled": 23080,
+        "recalc": 1609,
+        "flow_recalc": 0,
+        "power_kWh": 643.57127251,
+        "max_abs_balance": [
+          0.00016760826110839844,
+          5.719339269185124e-10,
+          5.974106898065656e-08
+        ],
+        "newton_step": 0
+      },
+      "auto": {
+        "seconds": 26.9721,
+        "coupled": 23188,
+        "recalc": 1609,
+        "flow_recalc": 0,
+        "power_kWh": 643.57127106,
+        "max_abs_balance": [
+          0.0001677870750427246,
+          5.827547317995745e-10,
+          5.974106898065656e-08
+        ],
+        "newton_step": 0
+      },
+      "auto_vs_sequential_max_K": 0.0003604888916015625
+    },
+    {
+      "case": "rooms6x2",
+      "input_sha256": "cc87cf7ff8eb71d03f63a342f0895af7d4c9d0623f9d7e30fbe1c744c2fc1ed4",
+      "sequential": {
+        "seconds": 31.3601,
+        "coupled": 30105,
+        "recalc": 1622,
+        "flow_recalc": 0,
+        "power_kWh": 650.97861477,
+        "max_abs_balance": [
+          0.00017017126083374023,
+          5.381772950462799e-10,
+          6.004120223224163e-08
+        ],
+        "newton_step": 0
+      },
+      "newton": {
+        "seconds": 30.8454,
+        "coupled": 23107,
+        "recalc": 1622,
+        "flow_recalc": 0,
+        "power_kWh": 650.97878634,
+        "max_abs_balance": [
+          0.00015534833073616028,
+          5.324694224290703e-10,
+          5.8902514865621924e-08
+        ],
+        "newton_step": 0
+      },
+      "auto": {
+        "seconds": 27.921,
+        "coupled": 23204,
+        "recalc": 1622,
+        "flow_recalc": 0,
+        "power_kWh": 650.97878416,
+        "max_abs_balance": [
+          0.00015534833073616028,
+          5.324694224290703e-10,
+          5.8902514865621924e-08
+        ],
+        "newton_step": 0
+      },
+      "auto_vs_sequential_max_K": 0.0003643035888671875
+    },
+    {
+      "case": "rooms6x4",
+      "input_sha256": "f71b3de3cd6e909189d2710eca1b6eac6d4a37d59588afd8bebe28c8afcc5757",
+      "sequential": {
+        "seconds": 31.1335,
+        "coupled": 30682,
+        "recalc": 1608,
+        "flow_recalc": 0,
+        "power_kWh": 679.64468629,
+        "max_abs_balance": [
+          0.00018912553787231445,
+          5.276024341562682e-10,
+          6.007030606269836e-08
+        ],
+        "newton_step": 0
+      },
+      "newton": {
+        "seconds": 28.6154,
+        "coupled": 23006,
+        "recalc": 1608,
+        "flow_recalc": 0,
+        "power_kWh": 679.64480672,
+        "max_abs_balance": [
+          0.00018614530563354492,
+          5.110937359824184e-10,
+          6.012669473420829e-08
+        ],
+        "newton_step": 0
+      },
+      "auto": {
+        "seconds": 30.9019,
+        "coupled": 23100,
+        "recalc": 1608,
+        "flow_recalc": 0,
+        "power_kWh": 679.64480345,
+        "max_abs_balance": [
+          0.00017154216766357422,
+          5.110937359824184e-10,
+          6.012669473420829e-08
+        ],
+        "newton_step": 0
+      },
+      "auto_vs_sequential_max_K": 0.000301361083984375
+    },
+    {
+      "case": "rooms6x8",
+      "input_sha256": "35ba8e5cee5ac6e16567bfd8baba034ce6f7550be3f6689c4412560360905a72",
+      "sequential": {
+        "seconds": 31.5373,
+        "coupled": 30729,
+        "recalc": 1605,
+        "flow_recalc": 0,
+        "power_kWh": 749.77643276,
+        "max_abs_balance": [
+          0.00017642974853515625,
+          5.722422695440333e-10,
+          6.088521331548691e-08
+        ],
+        "newton_step": 0
+      },
+      "newton": {
+        "seconds": 28.8106,
+        "coupled": 22863,
+        "recalc": 1605,
+        "flow_recalc": 0,
+        "power_kWh": 749.77670778,
+        "max_abs_balance": [
+          0.0001786947250366211,
+          5.827411794630008e-10,
+          5.955871529295109e-08
+        ],
+        "newton_step": 0
+      },
+      "auto": {
+        "seconds": 28.6743,
+        "coupled": 22943,
+        "recalc": 1605,
+        "flow_recalc": 0,
+        "power_kWh": 749.77670619,
+        "max_abs_balance": [
+          0.0001786947250366211,
+          5.160776476627964e-10,
+          6.007212505210191e-08
+        ],
+        "newton_step": 0
+      },
+      "auto_vs_sequential_max_K": 0.000244140625
+    },
+    {
+      "case": "rooms7x0",
+      "input_sha256": "0a021f93ef954ccfc16b9938a58cbf9dcb4e3fe044c10b13bd5ca11f03b978fd",
+      "sequential": {
+        "seconds": 29.721,
+        "coupled": 29038,
+        "recalc": 1405,
+        "flow_recalc": 0,
+        "power_kWh": 615.23776191,
+        "max_abs_balance": [
+          0.0001596212387084961,
+          4.992907698411438e-10,
+          6.028858479112387e-08
+        ],
+        "newton_step": 0
+      },
+      "newton": {
+        "seconds": 25.3512,
+        "coupled": 22489,
+        "recalc": 1404,
+        "flow_recalc": 0,
+        "power_kWh": 615.23783326,
+        "max_abs_balance": [
+          0.00014704465866088867,
+          5.451329135229805e-10,
+          5.970650818198919e-08
+        ],
+        "newton_step": 0
+      },
+      "auto": {
+        "seconds": 28.9783,
+        "coupled": 22612,
+        "recalc": 1404,
+        "flow_recalc": 0,
+        "power_kWh": 615.23783303,
+        "max_abs_balance": [
+          0.00014704465866088867,
+          5.450192266852589e-10,
+          5.972106009721756e-08
+        ],
+        "newton_step": 0
+      },
+      "auto_vs_sequential_max_K": 0.000457763671875
+    },
+    {
+      "case": "rooms7x0.5",
+      "input_sha256": "5b41f9d6c9df970f74aff4834b91f151fe4e0121828b2489fccae82f1ba78058",
+      "sequential": {
+        "seconds": 30.3282,
+        "coupled": 28350,
+        "recalc": 1405,
+        "flow_recalc": 0,
+        "power_kWh": 616.73352855,
+        "max_abs_balance": [
+          0.00018286705017089844,
+          6.293234139903231e-10,
+          6.016580300638452e-08
+        ],
+        "newton_step": 0
+      },
+      "newton": {
+        "seconds": 28.4031,
+        "coupled": 22495,
+        "recalc": 1405,
+        "flow_recalc": 0,
+        "power_kWh": 616.73377486,
+        "max_abs_balance": [
+          0.0001703500747680664,
+          6.207192053732255e-10,
+          5.971378413960338e-08
+        ],
+        "newton_step": 0
+      },
+      "auto": {
+        "seconds": 25.1258,
+        "coupled": 22587,
+        "recalc": 1405,
+        "flow_recalc": 0,
+        "power_kWh": 616.73377455,
+        "max_abs_balance": [
+          0.0001703500747680664,
+          6.207192053732255e-10,
+          5.971378413960338e-08
+        ],
+        "newton_step": 0
+      },
+      "auto_vs_sequential_max_K": 0.0004558563232421875
+    },
+    {
+      "case": "rooms7x1",
+      "input_sha256": "95f7b929389d77f88f07cc33cf963ce6d23997ed1e0ac1704fca448c4c5cb705",
+      "sequential": {
+        "seconds": 31.956,
+        "coupled": 28495,
+        "recalc": 1397,
+        "flow_recalc": 0,
+        "power_kWh": 618.99517225,
+        "max_abs_balance": [
+          0.00015029311180114746,
+          6.227170871492851e-10,
+          5.994138518872205e-08
+        ],
+        "newton_step": 0
+      },
+      "newton": {
+        "seconds": 26.7435,
+        "coupled": 22476,
+        "recalc": 1397,
+        "flow_recalc": 0,
+        "power_kWh": 618.9954731,
+        "max_abs_balance": [
+          0.0001494884490966797,
+          5.497083774592039e-10,
+          5.965661387108412e-08
+        ],
+        "newton_step": 0
+      },
+      "auto": {
+        "seconds": 28.6745,
+        "coupled": 22549,
+        "recalc": 1397,
+        "flow_recalc": 0,
+        "power_kWh": 618.99547338,
+        "max_abs_balance": [
+          0.0001774430274963379,
+          5.497083774592039e-10,
+          5.965661387108412e-08
+        ],
+        "newton_step": 0
+      },
+      "auto_vs_sequential_max_K": 0.0003833770751953125
+    },
+    {
+      "case": "rooms7x2",
+      "input_sha256": "48fb87c23b55402e3a1c2647536d1a4426a2f23e177333e2f8ec4b005fae2d58",
+      "sequential": {
+        "seconds": 57.4238,
+        "coupled": 28998,
+        "recalc": 1390,
+        "flow_recalc": 0,
+        "power_kWh": 627.95239543,
+        "max_abs_balance": [
+          0.0001575946807861328,
+          5.700300237931166e-10,
+          6.02203726884909e-08
+        ],
+        "newton_step": 0
+      },
+      "newton": {
+        "seconds": 55.2165,
+        "coupled": 22456,
+        "recalc": 1390,
+        "flow_recalc": 0,
+        "power_kWh": 627.95252892,
+        "max_abs_balance": [
+          0.00015592575073242188,
+          4.858121241377886e-10,
+          5.996116669848561e-08
+        ],
+        "newton_step": 0
+      },
+      "auto": {
+        "seconds": 55.2789,
+        "coupled": 22563,
+        "recalc": 1390,
+        "flow_recalc": 0,
+        "power_kWh": 627.95252889,
+        "max_abs_balance": [
+          0.00015163421630859375,
+          4.858121241377886e-10,
+          5.996116669848561e-08
+        ],
+        "newton_step": 0
+      },
+      "auto_vs_sequential_max_K": 0.000270843505859375
+    },
+    {
+      "case": "rooms7x4",
+      "input_sha256": "09ea999b04db39d4e9f3f6eaae6b9cacb5f36052db832f4d9e82b2445af24f10",
+      "sequential": {
+        "seconds": 33.5215,
+        "coupled": 29631,
+        "recalc": 1375,
+        "flow_recalc": 0,
+        "power_kWh": 659.42818074,
+        "max_abs_balance": [
+          0.00016248226165771484,
+          5.801122028164328e-10,
+          6.03820069500216e-08
+        ],
+        "newton_step": 0
+      },
+      "newton": {
+        "seconds": 33.3175,
+        "coupled": 22392,
+        "recalc": 1375,
+        "flow_recalc": 0,
+        "power_kWh": 659.42822128,
+        "max_abs_balance": [
+          0.00017404556274414062,
+          5.784069002506085e-10,
+          5.870151653653011e-08
+        ],
+        "newton_step": 0
+      },
+      "auto": {
+        "seconds": 33.2547,
+        "coupled": 22460,
+        "recalc": 1375,
+        "flow_recalc": 0,
+        "power_kWh": 659.42822046,
+        "max_abs_balance": [
+          0.00017404556274414062,
+          5.784069002506085e-10,
+          5.870151653653011e-08
+        ],
+        "newton_step": 0
+      },
+      "auto_vs_sequential_max_K": 0.0003509521484375
+    },
+    {
+      "case": "rooms7x8",
+      "input_sha256": "39c6b27b4f2c4a033e93c9f02cafc5ba7b98995b34d06d69e59c73690111bdf6",
+      "sequential": {
+        "seconds": 30.1809,
+        "coupled": 29715,
+        "recalc": 1357,
+        "flow_recalc": 0,
+        "power_kWh": 734.844098,
+        "max_abs_balance": [
+          0.00018528103828430176,
+          6.59649608496933e-10,
+          6.043319444870576e-08
+        ],
+        "newton_step": 0
+      },
+      "newton": {
+        "seconds": 29.1625,
+        "coupled": 22199,
+        "recalc": 1357,
+        "flow_recalc": 0,
+        "power_kWh": 734.84430696,
+        "max_abs_balance": [
+          0.0001551508903503418,
+          5.541338191223635e-10,
+          5.982474249321967e-08
+        ],
+        "newton_step": 0
+      },
+      "auto": {
+        "seconds": 29.3652,
+        "coupled": 22265,
+        "recalc": 1357,
+        "flow_recalc": 0,
+        "power_kWh": 734.84430829,
+        "max_abs_balance": [
+          0.00014964863657951355,
+          5.541338191223635e-10,
+          6.006303010508418e-08
+        ],
+        "newton_step": 0
+      },
+      "auto_vs_sequential_max_K": 0.00042819976806640625
+    },
+    {
+      "case": "whole4x0",
+      "input_sha256": "416acf0b8216a4bffbf9bed19eec21926d5cac959354e1d643d3f4969557daa7",
+      "sequential": {
+        "seconds": 43.6558,
+        "coupled": 52685,
+        "recalc": 3928,
+        "flow_recalc": 1918,
+        "power_kWh": 3090.28046507,
+        "max_abs_balance": [
+          8.368864723706793e-05,
+          3.535774884920321e-10,
+          6.711343303322792e-08
+        ],
+        "newton_step": 0
+      },
+      "newton": {
+        "seconds": 38.9538,
+        "coupled": 41355,
+        "recalc": 3928,
+        "flow_recalc": 1919,
+        "power_kWh": 3090.26039313,
+        "max_abs_balance": [
+          8.773803574513295e-05,
+          2.898659055936996e-10,
+          6.2515027821064e-08
+        ],
+        "newton_step": 0
+      },
+      "auto": {
+        "seconds": 39.6665,
+        "coupled": 43384,
+        "recalc": 3928,
+        "flow_recalc": 1918,
+        "power_kWh": 3090.27336163,
+        "max_abs_balance": [
+          8.297711610794067e-05,
+          2.8233316098686267e-10,
+          6.647314876317978e-08
+        ],
+        "newton_step": 120
+      },
+      "auto_vs_sequential_max_K": 8.392333984375e-05
+    },
+    {
+      "case": "whole4x0.5",
+      "input_sha256": "9bb018a823e614f1ba142245ac2de02dadcd296496ba540805c717afaa9ac540",
+      "sequential": {
+        "seconds": 41.281,
+        "coupled": 52977,
+        "recalc": 3887,
+        "flow_recalc": 1882,
+        "power_kWh": 3115.97782764,
+        "max_abs_balance": [
+          8.096918395494868e-05,
+          3.0718739759551257e-10,
+          6.3784682424739e-08
+        ],
+        "newton_step": 0
+      },
+      "newton": {
+        "seconds": 35.3367,
+        "coupled": 41169,
+        "recalc": 3906,
+        "flow_recalc": 1903,
+        "power_kWh": 3115.95532149,
+        "max_abs_balance": [
+          7.029809125924658e-05,
+          3.4155665768158544e-10,
+          6.317418410617393e-08
+        ],
+        "newton_step": 0
+      },
+      "auto": {
+        "seconds": 36.7531,
+        "coupled": 43250,
+        "recalc": 3887,
+        "flow_recalc": 1882,
+        "power_kWh": 3115.97063481,
+        "max_abs_balance": [
+          8.096918327282765e-05,
+          2.7046834292895705e-10,
+          6.390177986759227e-08
+        ],
+        "newton_step": 0
+      },
+      "auto_vs_sequential_max_K": 9.34600830078125e-05
+    },
+    {
+      "case": "whole4x1",
+      "input_sha256": "597e2bfcdb801f39a443d55c4aca04086d9d3e9edda72a85014e5aad2f4bb0ee",
+      "sequential": {
+        "seconds": 37.3605,
+        "coupled": 52981,
+        "recalc": 3860,
+        "flow_recalc": 1857,
+        "power_kWh": 3147.64197585,
+        "max_abs_balance": [
+          7.475167444681574e-05,
+          3.8251341642259035e-10,
+          6.24713720753789e-08
+        ],
+        "newton_step": 0
+      },
+      "newton": {
+        "seconds": 34.2924,
+        "coupled": 41079,
+        "recalc": 3875,
+        "flow_recalc": 1875,
+        "power_kWh": 3147.62115071,
+        "max_abs_balance": [
+          7.229670814012934e-05,
+          3.1294662950215465e-10,
+          6.344998837448657e-08
+        ],
+        "newton_step": 0
+      },
+      "auto": {
+        "seconds": 33.9835,
+        "coupled": 43276,
+        "recalc": 3860,
+        "flow_recalc": 1857,
+        "power_kWh": 3147.63508512,
+        "max_abs_balance": [
+          7.475167444681574e-05,
+          3.354402958102598e-10,
+          6.24713720753789e-08
+        ],
+        "newton_step": 0
+      },
+      "auto_vs_sequential_max_K": 3.4332275390625e-05
+    },
+    {
+      "case": "whole4x2",
+      "input_sha256": "57b4d2bbaab69524f8dfdd94e2b7fa6ab54ed7cc3c530a0f43b5974de726e71c",
+      "sequential": {
+        "seconds": 39.6658,
+        "coupled": 52871,
+        "recalc": 3817,
+        "flow_recalc": 1814,
+        "power_kWh": 3210.56902835,
+        "max_abs_balance": [
+          8.126767284011294e-05,
+          3.3787097107622833e-10,
+          6.345362635329366e-08
+        ],
+        "newton_step": 0
+      },
+      "newton": {
+        "seconds": 32.1994,
+        "coupled": 41032,
+        "recalc": 3850,
+        "flow_recalc": 1853,
+        "power_kWh": 3210.55524713,
+        "max_abs_balance": [
+          7.780268788337708e-05,
+          3.052898120969058e-10,
+          6.793925422243774e-08
+        ],
+        "newton_step": 0
+      },
+      "auto": {
+        "seconds": 32.7641,
+        "coupled": 43271,
+        "recalc": 3817,
+        "flow_recalc": 1814,
+        "power_kWh": 3210.56244381,
+        "max_abs_balance": [
+          7.600337198709894e-05,
+          2.838899693268483e-10,
+          6.345362635329366e-08
+        ],
+        "newton_step": 0
+      },
+      "auto_vs_sequential_max_K": 2.86102294921875e-05
+    },
+    {
+      "case": "whole4x4",
+      "input_sha256": "20561f50fad04ccff53a464e208d510ae6c3b6f3f4f352a3407efc3ad13fa67b",
+      "sequential": {
+        "seconds": 38.472,
+        "coupled": 53614,
+        "recalc": 3954,
+        "flow_recalc": 1937,
+        "power_kWh": 3329.7570605,
+        "max_abs_balance": [
+          8.340179795141012e-05,
+          3.307496924774601e-10,
+          6.792834028601646e-08
+        ],
+        "newton_step": 0
+      },
+      "newton": {
+        "seconds": 34.404,
+        "coupled": 41619,
+        "recalc": 3981,
+        "flow_recalc": 1978,
+        "power_kWh": 3329.75536683,
+        "max_abs_balance": [
+          8.05854790542071e-05,
+          3.29496403288561e-10,
+          6.908157956786454e-08
+        ],
+        "newton_step": 0
+      },
+      "auto": {
+        "seconds": 33.5802,
+        "coupled": 44136,
+        "recalc": 3954,
+        "flow_recalc": 1937,
+        "power_kWh": 3329.75118074,
+        "max_abs_balance": [
+          8.26641924049909e-05,
+          3.2399378407634784e-10,
+          6.670993002444447e-08
+        ],
+        "newton_step": 0
+      },
+      "auto_vs_sequential_max_K": 7.43865966796875e-05
+    },
+    {
+      "case": "whole4x8",
+      "input_sha256": "25445050ea89f45b91185e7a0a70f036562dd6cf988223043c28704684ed939b",
+      "sequential": {
+        "seconds": 42.2324,
+        "coupled": 57149,
+        "recalc": 4584,
+        "flow_recalc": 2558,
+        "power_kWh": 3577.39182907,
+        "max_abs_balance": [
+          8.504372226525447e-05,
+          3.681828993546146e-10,
+          6.152913556434214e-08
+        ],
+        "newton_step": 0
+      },
+      "newton": {
+        "seconds": 36.9363,
+        "coupled": 44806,
+        "recalc": 4629,
+        "flow_recalc": 2609,
+        "power_kWh": 3577.40563014,
+        "max_abs_balance": [
+          8.367002078557562e-05,
+          3.5200820376055637e-10,
+          6.313712219707668e-08
+        ],
+        "newton_step": 0
+      },
+      "auto": {
+        "seconds": 35.0083,
+        "coupled": 47899,
+        "recalc": 4584,
+        "flow_recalc": 2558,
+        "power_kWh": 3577.38731048,
+        "max_abs_balance": [
+          8.50437202188914e-05,
+          3.27830841106013e-10,
+          6.061600288376212e-08
+        ],
+        "newton_step": 0
+      },
+      "auto_vs_sequential_max_K": 4.9591064453125e-05
+    },
+    {
+      "case": "whole5x0",
+      "input_sha256": "05f1adedecebe073969eb3f2664f1227a9e99ee680037adf35a864779b53faf3",
+      "sequential": {
+        "seconds": 44.0163,
+        "coupled": 50596,
+        "recalc": 3762,
+        "flow_recalc": 1677,
+        "power_kWh": 2613.13704321,
+        "max_abs_balance": [
+          7.085181937327434e-05,
+          3.324044713802299e-10,
+          6.026311893947423e-08
+        ],
+        "newton_step": 0
+      },
+      "newton": {
+        "seconds": 43.2125,
+        "coupled": 38488,
+        "recalc": 3762,
+        "flow_recalc": 1680,
+        "power_kWh": 2613.11665727,
+        "max_abs_balance": [
+          6.703904227833846e-05,
+          3.036794820823706e-10,
+          6.332993507385254e-08
+        ],
+        "newton_step": 0
+      },
+      "auto": {
+        "seconds": 41.6481,
+        "coupled": 40512,
+        "recalc": 3762,
+        "flow_recalc": 1677,
+        "power_kWh": 2613.13252514,
+        "max_abs_balance": [
+          7.03074038028717e-05,
+          3.324044713802299e-10,
+          6.01867213845253e-08
+        ],
+        "newton_step": 140
+      },
+      "auto_vs_sequential_max_K": 0.000110626220703125
+    },
+    {
+      "case": "whole5x0.5",
+      "input_sha256": "df5433235329914503ad340a202c71be433d77849521ec4c603cf98c357a5a37",
+      "sequential": {
+        "seconds": 58.7069,
+        "coupled": 50972,
+        "recalc": 3770,
+        "flow_recalc": 1687,
+        "power_kWh": 2646.25930072,
+        "max_abs_balance": [
+          7.952749592732289e-05,
+          2.764279518149023e-10,
+          6.114532880019397e-08
+        ],
+        "newton_step": 0
+      },
+      "newton": {
+        "seconds": 51.3572,
+        "coupled": 38361,
+        "recalc": 3786,
+        "flow_recalc": 1705,
+        "power_kWh": 2646.23765776,
+        "max_abs_balance": [
+          7.979944280123163e-05,
+          2.588859561835689e-10,
+          6.310688149824273e-08
+        ],
+        "newton_step": 0
+      },
+      "auto": {
+        "seconds": 53.1829,
+        "coupled": 40393,
+        "recalc": 3770,
+        "flow_recalc": 1687,
+        "power_kWh": 2646.25472015,
+        "max_abs_balance": [
+          7.952749797368597e-05,
+          3.418216916297214e-10,
+          6.114532880019397e-08
+        ],
+        "newton_step": 0
+      },
+      "auto_vs_sequential_max_K": 4.57763671875e-05
+    },
+    {
+      "case": "whole5x1",
+      "input_sha256": "a90f5fdaa60bb1766bfcbf7be333e99dc4580c6fe10cbb44276dcf29cbeb8721",
+      "sequential": {
+        "seconds": 54.5361,
+        "coupled": 50997,
+        "recalc": 3750,
+        "flow_recalc": 1675,
+        "power_kWh": 2679.2058955,
+        "max_abs_balance": [
+          8.555687759326247e-05,
+          2.80062733351292e-10,
+          6.113987183198333e-08
+        ],
+        "newton_step": 0
+      },
+      "newton": {
+        "seconds": 46.8476,
+        "coupled": 38348,
+        "recalc": 3787,
+        "flow_recalc": 1713,
+        "power_kWh": 2679.18763,
+        "max_abs_balance": [
+          7.091369343470433e-05,
+          2.963003468999558e-10,
+          6.045411282684654e-08
+        ],
+        "newton_step": 0
+      },
+      "auto": {
+        "seconds": 43.5842,
+        "coupled": 40459,
+        "recalc": 3750,
+        "flow_recalc": 1675,
+        "power_kWh": 2679.20126287,
+        "max_abs_balance": [
+          8.02185379598086e-05,
+          2.9090602784161786e-10,
+          6.13727024756372e-08
+        ],
+        "newton_step": 0
+      },
+      "auto_vs_sequential_max_K": 4.00543212890625e-05
+    },
+    {
+      "case": "whole5x2",
+      "input_sha256": "2e31961b37844e99a4cc4316de7bb2c29f42e73cc576020357960ba776b81c4b",
+      "sequential": {
+        "seconds": 53.9877,
+        "coupled": 51230,
+        "recalc": 3790,
+        "flow_recalc": 1709,
+        "power_kWh": 2746.42728345,
+        "max_abs_balance": [
+          7.670186460018158e-05,
+          2.870989561574916e-10,
+          6.674599717371166e-08
+        ],
+        "newton_step": 0
+      },
+      "newton": {
+        "seconds": 46.0,
+        "coupled": 38574,
+        "recalc": 3807,
+        "flow_recalc": 1735,
+        "power_kWh": 2746.41157835,
+        "max_abs_balance": [
+          7.374770939350128e-05,
+          2.6314179595160865e-10,
+          6.359550752677023e-08
+        ],
+        "newton_step": 0
+      },
+      "auto": {
+        "seconds": 51.1953,
+        "coupled": 40812,
+        "recalc": 3790,
+        "flow_recalc": 1709,
+        "power_kWh": 2746.42304653,
+        "max_abs_balance": [
+          7.67018652823026e-05,
+          2.948882045761462e-10,
+          6.651316653005779e-08
+        ],
+        "newton_step": 0
+      },
+      "auto_vs_sequential_max_K": 3.0517578125e-05
+    },
+    {
+      "case": "whole5x4",
+      "input_sha256": "4c3ad9c5b0de7fc2d15da8da78d51e17982f973e3e347968e2f1ce4ba4117056",
+      "sequential": {
+        "seconds": 53.715,
+        "coupled": 52901,
+        "recalc": 4052,
+        "flow_recalc": 1957,
+        "power_kWh": 2878.65964288,
+        "max_abs_balance": [
+          8.058548041844915e-05,
+          2.7697125215199113e-10,
+          6.372283678501844e-08
+        ],
+        "newton_step": 0
+      },
+      "newton": {
+        "seconds": 46.4975,
+        "coupled": 40123,
+        "recalc": 4091,
+        "flow_recalc": 2004,
+        "power_kWh": 2878.66092243,
+        "max_abs_balance": [
+          7.148576105464599e-05,
+          2.5734305068811956e-10,
+          5.962374416412786e-08
+        ],
+        "newton_step": 0
+      },
+      "auto": {
+        "seconds": 50.0323,
+        "coupled": 42694,
+        "recalc": 4052,
+        "flow_recalc": 1957,
+        "power_kWh": 2878.65567503,
+        "max_abs_balance": [
+          7.279901183210313e-05,
+          3.3637066018026105e-10,
+          6.372283678501844e-08
+        ],
+        "newton_step": 0
+      },
+      "auto_vs_sequential_max_K": 4.38690185546875e-05
+    },
+    {
+      "case": "whole5x8",
+      "input_sha256": "2620130329f38453e6780344f91b5e57f21fbcbd1f2260e173e8046bf32e94b0",
+      "sequential": {
+        "seconds": 57.7785,
+        "coupled": 58260,
+        "recalc": 4958,
+        "flow_recalc": 2823,
+        "power_kWh": 3134.65072382,
+        "max_abs_balance": [
+          6.717257133459498e-05,
+          3.150938164036334e-10,
+          6.602203939110041e-08
+        ],
+        "newton_step": 0
+      },
+      "newton": {
+        "seconds": 55.1891,
+        "coupled": 45057,
+        "recalc": 4994,
+        "flow_recalc": 2873,
+        "power_kWh": 3134.67144059,
+        "max_abs_balance": [
+          7.582548937534739e-05,
+          3.18313773753229e-10,
+          6.160189514048398e-08
+        ],
+        "newton_step": 0
+      },
+      "auto": {
+        "seconds": 48.7808,
+        "coupled": 48421,
+        "recalc": 4958,
+        "flow_recalc": 2823,
+        "power_kWh": 3134.64733953,
+        "max_abs_balance": [
+          7.271766787653178e-05,
+          2.5841472141620856e-10,
+          6.006666808389127e-08
+        ],
+        "newton_step": 0
+      },
+      "auto_vs_sequential_max_K": 7.62939453125e-05
+    },
+    {
+      "case": "whole6x0",
+      "input_sha256": "e7daa32d09c12a3acfd87b918f9e6b6336f5179d0ea2b1f5e8879a443f805567",
+      "sequential": {
+        "seconds": 45.125,
+        "coupled": 48844,
+        "recalc": 3698,
+        "flow_recalc": 1553,
+        "power_kWh": 2284.64872813,
+        "max_abs_balance": [
+          6.717070937156677e-05,
+          2.7239262502691867e-10,
+          6.245682016015053e-08
+        ],
+        "newton_step": 0
+      },
+      "newton": {
+        "seconds": 41.2879,
+        "coupled": 36548,
+        "recalc": 3697,
+        "flow_recalc": 1557,
+        "power_kWh": 2284.63254568,
+        "max_abs_balance": [
+          7.035210660433222e-05,
+          2.774791286881939e-10,
+          6.53672032058239e-08
+        ],
+        "newton_step": 0
+      },
+      "auto": {
+        "seconds": 38.577,
+        "coupled": 38471,
+        "recalc": 3698,
+        "flow_recalc": 1553,
+        "power_kWh": 2284.64658195,
+        "max_abs_balance": [
+          6.274133852457453e-05,
+          2.597759068174936e-10,
+          6.245682016015053e-08
+        ],
+        "newton_step": 160
+      },
+      "auto_vs_sequential_max_K": 0.0001964569091796875
+    },
+    {
+      "case": "whole6x0.5",
+      "input_sha256": "eebccf7a43234d642d1b29df0852a1748a8cb7e6ab78fdaebe017ec814690f9a",
+      "sequential": {
+        "seconds": 55.6962,
+        "coupled": 49274,
+        "recalc": 3699,
+        "flow_recalc": 1549,
+        "power_kWh": 2316.01954114,
+        "max_abs_balance": [
+          7.388554513454437e-05,
+          2.4684546636300897e-10,
+          6.46114131086506e-08
+        ],
+        "newton_step": 0
+      },
+      "newton": {
+        "seconds": 48.7892,
+        "coupled": 36437,
+        "recalc": 3729,
+        "flow_recalc": 1585,
+        "power_kWh": 2316.00348561,
+        "max_abs_balance": [
+          6.570294499397278e-05,
+          2.3784644837909003e-10,
+          6.695336196571589e-08
+        ],
+        "newton_step": 0
+      },
+      "auto": {
+        "seconds": 46.75,
+        "coupled": 38397,
+        "recalc": 3699,
+        "flow_recalc": 1549,
+        "power_kWh": 2316.01736317,
+        "max_abs_balance": [
+          7.388554513454437e-05,
+          2.9186175573765726e-10,
+          6.484424375230446e-08
+        ],
+        "newton_step": 0
+      },
+      "auto_vs_sequential_max_K": 3.0517578125e-05
+    },
+    {
+      "case": "whole6x1",
+      "input_sha256": "3e9f25143948a97a561cd83c64a7d82157a0612a4335a62722b79bfdb29188d3",
+      "sequential": {
+        "seconds": 49.4242,
+        "coupled": 49501,
+        "recalc": 3684,
+        "flow_recalc": 1551,
+        "power_kWh": 2359.25697933,
+        "max_abs_balance": [
+          7.07358115050738e-05,
+          2.576087800383409e-10,
+          6.054506229702383e-08
+        ],
+        "newton_step": 0
+      },
+      "newton": {
+        "seconds": 45.6233,
+        "coupled": 36564,
+        "recalc": 3694,
+        "flow_recalc": 1569,
+        "power_kWh": 2359.24680965,
+        "max_abs_balance": [
+          6.489455699920654e-05,
+          2.4506449091783043e-10,
+          6.267509888857603e-08
+        ],
+        "newton_step": 0
+      },
+      "auto": {
+        "seconds": 45.3975,
+        "coupled": 38685,
+        "recalc": 3684,
+        "flow_recalc": 1551,
+        "power_kWh": 2359.25479382,
+        "max_abs_balance": [
+          7.07358096860844e-05,
+          2.5311606520791784e-10,
+          6.18865669821389e-08
+        ],
+        "newton_step": 0
+      },
+      "auto_vs_sequential_max_K": 4.1961669921875e-05
+    },
+    {
+      "case": "whole6x2",
+      "input_sha256": "e69493f3324fe3a7810ce1936491bef7bbcc4c409861a1aedc57779572909eda",
+      "sequential": {
+        "seconds": 52.6092,
+        "coupled": 50041,
+        "recalc": 3765,
+        "flow_recalc": 1615,
+        "power_kWh": 2443.75035206,
+        "max_abs_balance": [
+          6.673531675005506e-05,
+          2.890600750559495e-10,
+          6.272603059187531e-08
+        ],
+        "newton_step": 0
+      },
+      "newton": {
+        "seconds": 42.8989,
+        "coupled": 37154,
+        "recalc": 3794,
+        "flow_recalc": 1666,
+        "power_kWh": 2443.74490567,
+        "max_abs_balance": [
+          7.144361666178156e-05,
+          2.625014432676377e-10,
+          6.709888111799955e-08
+        ],
+        "newton_step": 0
+      },
+      "auto": {
+        "seconds": 46.763,
+        "coupled": 39369,
+        "recalc": 3765,
+        "flow_recalc": 1615,
+        "power_kWh": 2443.74821213,
+        "max_abs_balance": [
+          6.673531538581301e-05,
+          2.6663638044009837e-10,
+          6.274785846471786e-08
+        ],
+        "newton_step": 0
+      },
+      "auto_vs_sequential_max_K": 2.47955322265625e-05
+    },
+    {
+      "case": "whole6x4",
+      "input_sha256": "ceef62eed5c8b9efd20be666fb60da0d85d3c1b4a16a8eee75aa642aa542ccc7",
+      "sequential": {
+        "seconds": 53.9697,
+        "coupled": 52104,
+        "recalc": 4073,
+        "flow_recalc": 1929,
+        "power_kWh": 2603.4246398,
+        "max_abs_balance": [
+          7.573887569378712e-05,
+          2.47018897321824e-10,
+          6.120171747170389e-08
+        ],
+        "newton_step": 0
+      },
+      "newton": {
+        "seconds": 53.2868,
+        "coupled": 39242,
+        "recalc": 4156,
+        "flow_recalc": 2031,
+        "power_kWh": 2603.44143457,
+        "max_abs_balance": [
+          6.977096199989319e-05,
+          2.852088720876978e-10,
+          6.078062142478302e-08
+        ],
+        "newton_step": 0
+      },
+      "auto": {
+        "seconds": 50.4587,
+        "coupled": 41675,
+        "recalc": 4073,
+        "flow_recalc": 1929,
+        "power_kWh": 2603.42252826,
+        "max_abs_balance": [
+          7.573887569378712e-05,
+          2.735568074384157e-10,
+          6.119080353528261e-08
+        ],
+        "newton_step": 0
+      },
+      "auto_vs_sequential_max_K": 4.00543212890625e-05
+    },
+    {
+      "case": "whole6x8",
+      "input_sha256": "413d86ca5fdd4562750e3f20a7b7d7f88d98b0734da7b3c8eef22ffc44f5214f",
+      "sequential": {
+        "seconds": 59.3334,
+        "coupled": 59082,
+        "recalc": 5219,
+        "flow_recalc": 3044,
+        "power_kWh": 2894.7598751,
+        "max_abs_balance": [
+          6.163492798805237e-05,
+          2.594261692352896e-10,
+          5.982292350381613e-08
+        ],
+        "newton_step": 0
+      },
+      "newton": {
+        "seconds": 52.6701,
+        "coupled": 45823,
+        "recalc": 5294,
+        "flow_recalc": 3129,
+        "power_kWh": 2894.78822506,
+        "max_abs_balance": [
+          6.854906541775563e-05,
+          2.7120054636436235e-10,
+          6.039016042791445e-08
+        ],
+        "newton_step": 0
+      },
+      "auto": {
+        "seconds": 55.4484,
+        "coupled": 49138,
+        "recalc": 5219,
+        "flow_recalc": 3044,
+        "power_kWh": 2894.75804244,
+        "max_abs_balance": [
+          6.717443466186523e-05,
+          2.7120054636436235e-10,
+          6.084337655920535e-08
+        ],
+        "newton_step": 0
+      },
+      "auto_vs_sequential_max_K": 8.20159912109375e-05
+    },
+    {
+      "case": "whole7x0",
+      "input_sha256": "9f661cb0faac5bcdd9eb876827416497d1a8cab8a24f89627798c835c597a25e",
+      "sequential": {
+        "seconds": 51.3637,
+        "coupled": 46933,
+        "recalc": 3588,
+        "flow_recalc": 1458,
+        "power_kWh": 2059.96226036,
+        "max_abs_balance": [
+          4.412606358528137e-05,
+          2.774913187355375e-10,
+          6.033224053680897e-08
+        ],
+        "newton_step": 0
+      },
+      "newton": {
+        "seconds": 43.9584,
+        "coupled": 35003,
+        "recalc": 3563,
+        "flow_recalc": 1447,
+        "power_kWh": 2059.96116539,
+        "max_abs_balance": [
+          4.004268168955605e-05,
+          2.5824629845562616e-10,
+          5.941137715126388e-08
+        ],
+        "newton_step": 0
+      },
+      "auto": {
+        "seconds": 45.5539,
+        "coupled": 36736,
+        "recalc": 3588,
+        "flow_recalc": 1458,
+        "power_kWh": 2059.96212123,
+        "max_abs_balance": [
+          3.8867815646881354e-05,
+          2.825335961518236e-10,
+          5.989568307995796e-08
+        ],
+        "newton_step": 169
+      },
+      "auto_vs_sequential_max_K": 0.0001316070556640625
+    },
+    {
+      "case": "whole7x0.5",
+      "input_sha256": "ed51a96c310634c5d11339cc4cafe4beee027501f0fb9017a55bb15e5b67a0b9",
+      "sequential": {
+        "seconds": 50.8784,
+        "coupled": 47542,
+        "recalc": 3572,
+        "flow_recalc": 1449,
+        "power_kWh": 2095.81348341,
+        "max_abs_balance": [
+          3.802566914146155e-05,
+          2.753795144966721e-10,
+          6.021309673087671e-08
+        ],
+        "newton_step": 0
+      },
+      "newton": {
+        "seconds": 46.4281,
+        "coupled": 35021,
+        "recalc": 3578,
+        "flow_recalc": 1464,
+        "power_kWh": 2095.80783369,
+        "max_abs_balance": [
+          4.53628592822497e-05,
+          2.4398789557282333e-10,
+          5.985475581837818e-08
+        ],
+        "newton_step": 0
+      },
+      "auto": {
+        "seconds": 45.2907,
+        "coupled": 36831,
+        "recalc": 3572,
+        "flow_recalc": 1449,
+        "power_kWh": 2095.8132113,
+        "max_abs_balance": [
+          3.598071566557337e-05,
+          2.146678222484608e-10,
+          6.021309673087671e-08
+        ],
+        "newton_step": 2
+      },
+      "auto_vs_sequential_max_K": 0.000408172607421875
+    },
+    {
+      "case": "whole7x1",
+      "input_sha256": "a218101cd0cc14c24584dcedc9bd6b29d134bedfc6afacbeefa06b2f84722a88",
+      "sequential": {
+        "seconds": 53.7494,
+        "coupled": 47926,
+        "recalc": 3584,
+        "flow_recalc": 1448,
+        "power_kWh": 2143.83229922,
+        "max_abs_balance": [
+          4.30252409842069e-05,
+          2.558591692379146e-10,
+          6.46214175503701e-08
+        ],
+        "newton_step": 0
+      },
+      "newton": {
+        "seconds": 47.7721,
+        "coupled": 35365,
+        "recalc": 3593,
+        "flow_recalc": 1469,
+        "power_kWh": 2143.8232681,
+        "max_abs_balance": [
+          3.9430102333426476e-05,
+          2.840077978467267e-10,
+          5.976392003503861e-08
+        ],
+        "newton_step": 0
+      },
+      "auto": {
+        "seconds": 45.1533,
+        "coupled": 37263,
+        "recalc": 3584,
+        "flow_recalc": 1448,
+        "power_kWh": 2143.83201403,
+        "max_abs_balance": [
+          4.3025240302085876e-05,
+          2.7316489554154926e-10,
+          5.983929440844804e-08
+        ],
+        "newton_step": 0
+      },
+      "auto_vs_sequential_max_K": 5.53131103515625e-05
+    },
+    {
+      "case": "whole7x2",
+      "input_sha256": "02c4360cc5bb7a0b1f370cbdc90c65da0a586516a5c63f781d0793781d9a5137",
+      "sequential": {
+        "seconds": 54.8872,
+        "coupled": 48651,
+        "recalc": 3592,
+        "flow_recalc": 1463,
+        "power_kWh": 2251.53653014,
+        "max_abs_balance": [
+          4.711002043222834e-05,
+          2.010769785520713e-10,
+          6.030313670635223e-08
+        ],
+        "newton_step": 0
+      },
+      "newton": {
+        "seconds": 48.2557,
+        "coupled": 36270,
+        "recalc": 3684,
+        "flow_recalc": 1582,
+        "power_kWh": 2251.53150936,
+        "max_abs_balance": [
+          5.2992077939961746e-05,
+          2.2106404000725175e-10,
+          6.643494998570532e-08
+        ],
+        "newton_step": 0
+      },
+      "auto": {
+        "seconds": 45.2531,
+        "coupled": 38193,
+        "recalc": 3592,
+        "flow_recalc": 1463,
+        "power_kWh": 2251.53625063,
+        "max_abs_balance": [
+          4.711001986379415e-05,
+          2.632865831129779e-10,
+          6.030313670635223e-08
+        ],
+        "newton_step": 0
+      },
+      "auto_vs_sequential_max_K": 0.000415802001953125
+    },
+    {
+      "case": "whole7x4",
+      "input_sha256": "ccb15bab45e875e6d5b2a706b3f0a5678ac88cd09abf162c2be5c7433eca163d",
+      "sequential": {
+        "seconds": 57.6954,
+        "coupled": 51365,
+        "recalc": 4059,
+        "flow_recalc": 1926,
+        "power_kWh": 2447.21252556,
+        "max_abs_balance": [
+          4.115700789952825e-05,
+          2.383684998941393e-10,
+          6.021582521498203e-08
+        ],
+        "newton_step": 0
+      },
+      "newton": {
+        "seconds": 50.1711,
+        "coupled": 38977,
+        "recalc": 4159,
+        "flow_recalc": 2074,
+        "power_kWh": 2447.24547603,
+        "max_abs_balance": [
+          4.034029620925139e-05,
+          2.380639588130485e-10,
+          6.008849595673382e-08
+        ],
+        "newton_step": 0
+      },
+      "auto": {
+        "seconds": 54.3228,
+        "coupled": 41284,
+        "recalc": 4059,
+        "flow_recalc": 1926,
+        "power_kWh": 2447.21201822,
+        "max_abs_balance": [
+          3.7230551868105977e-05,
+          2.4030927385805043e-10,
+          6.025766197126359e-08
+        ],
+        "newton_step": 0
+      },
+      "auto_vs_sequential_max_K": 4.76837158203125e-05
+    },
+    {
+      "case": "whole7x8",
+      "input_sha256": "b20d7cd1631bb07f8d69a8d0254764efe05bf1d68e5dd4160f74d124554cffed",
+      "sequential": {
+        "seconds": 61.1764,
+        "coupled": 60321,
+        "recalc": 5555,
+        "flow_recalc": 3430,
+        "power_kWh": 2811.50584179,
+        "max_abs_balance": [
+          4.05311577651446e-05,
+          2.711223221781752e-10,
+          6.200161806191318e-08
+        ],
+        "newton_step": 0
+      },
+      "newton": {
+        "seconds": 53.4551,
+        "coupled": 47541,
+        "recalc": 5648,
+        "flow_recalc": 3537,
+        "power_kWh": 2811.53953367,
+        "max_abs_balance": [
+          4.576146409362991e-05,
+          2.43192636134018e-10,
+          6.057808832338196e-08
+        ],
+        "newton_step": 0
+      },
+      "auto": {
+        "seconds": 52.1436,
+        "coupled": 50956,
+        "recalc": 5555,
+        "flow_recalc": 3430,
+        "power_kWh": 2811.5052856,
+        "max_abs_balance": [
+          4.252232611179352e-05,
+          2.43192636134018e-10,
+          5.9380909078754485e-08
+        ],
+        "newton_step": 0
+      },
+      "auto_vs_sequential_max_K": 0.0001049041748046875
+    }
+  ],
+  "paired8": [
+    {
+      "case": "whole4x0",
+      "input_sha256": "416acf0b8216a4bffbf9bed19eec21926d5cac959354e1d643d3f4969557daa7",
+      "before": {
+        "seconds": 27.3669,
+        "coupled": 43384,
+        "recalc": 3928,
+        "flow_recalc": 1918,
+        "power_kWh": 3090.27336163,
+        "max_abs_balance": [
+          8.297711610794067e-05,
+          2.8233316098686267e-10,
+          6.647314876317978e-08
+        ],
+        "newton_step": 120
+      },
+      "after": {
+        "seconds": 24.5928,
+        "coupled": 42970,
+        "recalc": 3836,
+        "flow_recalc": 1834,
+        "power_kWh": 3090.27795745,
+        "max_abs_balance": [
+          8.744746241973189e-05,
+          3.8547277137602203e-10,
+          6.670597940683365e-08
+        ],
+        "newton_step": 0
+      },
+      "max_diff": {
+        "T": 0.001224517822265625,
+        "x": 2.6999041438102722e-06,
+        "rh": 0.011905670166015625,
+        "power": 0.810882568359375,
+        "sens": 0.60546875,
+        "lat": 2.271270751953125,
+        "flow": 0.00017039477825164795,
+        "mass": 0.00020399689674377441,
+        "rms": 2.0332496830256712e-05,
+        "hour": 812,
+        "room": "寝室",
+        "switch": 0,
+        "over": 0
+      }
+    },
+    {
+      "case": "whole4x1",
+      "input_sha256": "597e2bfcdb801f39a443d55c4aca04086d9d3e9edda72a85014e5aad2f4bb0ee",
+      "before": {
+        "seconds": 32.1397,
+        "coupled": 43276,
+        "recalc": 3860,
+        "flow_recalc": 1857,
+        "power_kWh": 3147.63508512,
+        "max_abs_balance": [
+          7.475167444681574e-05,
+          3.354402958102598e-10,
+          6.24713720753789e-08
+        ],
+        "newton_step": 0
+      },
+      "after": {
+        "seconds": 32.229,
+        "coupled": 43272,
+        "recalc": 3785,
+        "flow_recalc": 1789,
+        "power_kWh": 3147.64199965,
+        "max_abs_balance": [
+          7.701607160015556e-05,
+          2.7475433848127614e-10,
+          6.134359864518046e-08
+        ],
+        "newton_step": 0
+      },
+      "max_diff": {
+        "T": 0.0006313323974609375,
+        "x": 2.0796433091163635e-06,
+        "rh": 0.009166717529296875,
+        "power": 0.9346923828125,
+        "sens": 0.3843994140625,
+        "lat": 2.130126953125,
+        "flow": 0.0002452731132507324,
+        "mass": 0.0002947598695755005,
+        "rms": 1.5863710592420186e-05,
+        "hour": 4364,
+        "room": "寝室",
+        "switch": 0,
+        "over": 0
+      }
+    },
+    {
+      "case": "whole5x0",
+      "input_sha256": "05f1adedecebe073969eb3f2664f1227a9e99ee680037adf35a864779b53faf3",
+      "before": {
+        "seconds": 37.8936,
+        "coupled": 40512,
+        "recalc": 3762,
+        "flow_recalc": 1677,
+        "power_kWh": 2613.13252514,
+        "max_abs_balance": [
+          7.03074038028717e-05,
+          3.324044713802299e-10,
+          6.01867213845253e-08
+        ],
+        "newton_step": 140
+      },
+      "after": {
+        "seconds": 35.435,
+        "coupled": 40113,
+        "recalc": 3703,
+        "flow_recalc": 1621,
+        "power_kWh": 2613.13106397,
+        "max_abs_balance": [
+          8.096639066934586e-05,
+          2.572037658267294e-10,
+          6.944173946976662e-08
+        ],
+        "newton_step": 0
+      },
+      "max_diff": {
+        "T": 0.0008754730224609375,
+        "x": 2.4475157260894775e-06,
+        "rh": 0.0107879638671875,
+        "power": 1.0302734375,
+        "sens": 0.2957763671875,
+        "lat": 2.313446044921875,
+        "flow": 0.0001358240842819214,
+        "mass": 0.00015906989574432373,
+        "rms": 1.5483174202284082e-05,
+        "hour": 694,
+        "room": "寝室",
+        "switch": 0,
+        "over": 0
+      }
+    },
+    {
+      "case": "whole7x8",
+      "input_sha256": "b20d7cd1631bb07f8d69a8d0254764efe05bf1d68e5dd4160f74d124554cffed",
+      "before": {
+        "seconds": 52.1319,
+        "coupled": 50956,
+        "recalc": 5555,
+        "flow_recalc": 3430,
+        "power_kWh": 2811.5052856,
+        "max_abs_balance": [
+          4.252232611179352e-05,
+          2.43192636134018e-10,
+          5.9380909078754485e-08
+        ],
+        "newton_step": 0
+      },
+      "after": {
+        "seconds": 54.9543,
+        "coupled": 51017,
+        "recalc": 5513,
+        "flow_recalc": 3392,
+        "power_kWh": 2811.50787303,
+        "max_abs_balance": [
+          3.957748344873835e-05,
+          2.43192636134018e-10,
+          5.949186743237078e-08
+        ],
+        "newton_step": 0
+      },
+      "max_diff": {
+        "T": 0.001766204833984375,
+        "x": 2.08243727684021e-06,
+        "rh": 0.009151458740234375,
+        "power": 2.01171875,
+        "sens": 0.8153076171875,
+        "lat": 2.05487060546875,
+        "flow": 0.00020974129438400269,
+        "mass": 0.00024609267711639404,
+        "rms": 2.5395936299869335e-05,
+        "hour": 5178,
+        "room": "寝室",
+        "switch": 0,
+        "over": 0
+      }
+    },
+    {
+      "case": "rooms6x0",
+      "input_sha256": "4e6a196ed5803b8fc5fdb5088cc2c8e29d60bd94bf3bc23c38a94ef558ebdfd1",
+      "before": {
+        "seconds": 22.8838,
+        "coupled": 23202,
+        "recalc": 1592,
+        "flow_recalc": 0,
+        "power_kWh": 638.69065661,
+        "max_abs_balance": [
+          0.00016540288925170898,
+          5.96978557187896e-10,
+          5.986657924950123e-08
+        ],
+        "newton_step": 0
+      },
+      "after": {
+        "seconds": 22.5191,
+        "coupled": 23202,
+        "recalc": 1592,
+        "flow_recalc": 0,
+        "power_kWh": 638.69065661,
+        "max_abs_balance": [
+          0.00016540288925170898,
+          5.96978557187896e-10,
+          5.986657924950123e-08
+        ],
+        "newton_step": 0
+      },
+      "max_diff": {
+        "T": 0.0,
+        "x": 0.0,
+        "rh": 0.0,
+        "power": 0.0,
+        "sens": 0.0,
+        "lat": 0.0,
+        "flow": 0.0,
+        "mass": 0.0,
+        "rms": 0.0,
+        "hour": 0,
+        "room": "LD",
+        "switch": 0,
+        "over": 0
+      }
+    },
+    {
+      "case": "whole6x0",
+      "input_sha256": "e7daa32d09c12a3acfd87b918f9e6b6336f5179d0ea2b1f5e8879a443f805567",
+      "before": {
+        "seconds": 36.5001,
+        "coupled": 38471,
+        "recalc": 3698,
+        "flow_recalc": 1553,
+        "power_kWh": 2284.64658195,
+        "max_abs_balance": [
+          6.274133852457453e-05,
+          2.597759068174936e-10,
+          6.245682016015053e-08
+        ],
+        "newton_step": 160
+      },
+      "after": {
+        "seconds": 35.8865,
+        "coupled": 38119,
+        "recalc": 3655,
+        "flow_recalc": 1513,
+        "power_kWh": 2284.64784026,
+        "max_abs_balance": [
+          7.798150181770325e-05,
+          2.657242349275412e-10,
+          5.995389074087143e-08
+        ],
+        "newton_step": 0
+      },
+      "max_diff": {
+        "T": 0.00079345703125,
+        "x": 2.3851171135902405e-06,
+        "rh": 0.010528564453125,
+        "power": 0.526641845703125,
+        "sens": 0.207763671875,
+        "lat": 2.179168701171875,
+        "flow": 0.00012871623039245605,
+        "mass": 0.00015088170766830444,
+        "rms": 1.386533466539259e-05,
+        "hour": 8135,
+        "room": "寝室",
+        "switch": 0,
+        "over": 0
+      }
+    },
+    {
+      "case": "whole7x0.5",
+      "input_sha256": "ed51a96c310634c5d11339cc4cafe4beee027501f0fb9017a55bb15e5b67a0b9",
+      "before": {
+        "seconds": 42.5998,
+        "coupled": 36831,
+        "recalc": 3572,
+        "flow_recalc": 1449,
+        "power_kWh": 2095.8132113,
+        "max_abs_balance": [
+          3.598071566557337e-05,
+          2.146678222484608e-10,
+          6.021309673087671e-08
+        ],
+        "newton_step": 2
+      },
+      "after": {
+        "seconds": 45.9795,
+        "coupled": 36919,
+        "recalc": 3531,
+        "flow_recalc": 1410,
+        "power_kWh": 2095.8157456,
+        "max_abs_balance": [
+          4.260195419192314e-05,
+          2.4706970102731155e-10,
+          6.114169082138687e-08
+        ],
+        "newton_step": 0
+      },
+      "max_diff": {
+        "T": 0.0006465911865234375,
+        "x": 3.5548582673072815e-06,
+        "rh": 0.01386260986328125,
+        "power": 0.87042236328125,
+        "sens": 0.328857421875,
+        "lat": 1.690277099609375,
+        "flow": 0.0001227855682373047,
+        "mass": 0.00014388561248779297,
+        "rms": 1.2350362337825327e-05,
+        "hour": 5031,
+        "room": "寝室",
+        "switch": 0,
+        "over": 0
+      }
+    },
+    {
+      "case": "whole7x0",
+      "input_sha256": "9f661cb0faac5bcdd9eb876827416497d1a8cab8a24f89627798c835c597a25e",
+      "before": {
+        "seconds": 38.2193,
+        "coupled": 36736,
+        "recalc": 3588,
+        "flow_recalc": 1458,
+        "power_kWh": 2059.96212123,
+        "max_abs_balance": [
+          3.8867815646881354e-05,
+          2.825335961518236e-10,
+          5.989568307995796e-08
+        ],
+        "newton_step": 169
+      },
+      "after": {
+        "seconds": 36.8622,
+        "coupled": 36473,
+        "recalc": 3555,
+        "flow_recalc": 1428,
+        "power_kWh": 2059.96472119,
+        "max_abs_balance": [
+          4.414748275394231e-05,
+          2.580673144900517e-10,
+          6.170012056827545e-08
+        ],
+        "newton_step": 0
+      },
+      "max_diff": {
+        "T": 0.000591278076171875,
+        "x": 1.9781291484832764e-06,
+        "rh": 0.00872039794921875,
+        "power": 0.80218505859375,
+        "sens": 0.2862548828125,
+        "lat": 1.56103515625,
+        "flow": 0.00011259317398071289,
+        "mass": 0.00013193488121032715,
+        "rms": 1.34093661203264e-05,
+        "hour": 5031,
+        "room": "寝室",
+        "switch": 0,
+        "over": 0
+      }
+    }
+  ]
+}

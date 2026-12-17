@@ -53,6 +53,10 @@
 
 | キー | 型 | 必須 | 既定 | 制約 | 単位 | 説明 |
 |---|---|---|---|---|---|---|
+| `min_on_timesteps` | integer |  |  | ≥ 0 |  | この機器の最小 ON 継続 [timesteps]。未指定なら simulation.control を継承 |
+| `min_off_timesteps` | integer |  |  | ≥ 0 |  | この機器の最小 OFF 継続 [timesteps] |
+| `min_on_seconds` | number |  |  | ≥ 0 | s | 最小 ON 継続 [s]。min_on_timesteps と併用不可 |
+| `min_off_seconds` | number |  |  | ≥ 0 | s | 最小 OFF 継続 [s] |
 | `key` | string | ✓ |  |  |  | ノード名（必須、void は禁止）。\|\| でコメント、&& で複合キー |
 | `type` | string |  |  |  |  | ノードタイプ。例: normal, layer, capacity, aircon。raw では省略可（builder が normal を補完） |
 | `subtype` | string |  |  |  |  | サブタイプ。例: surface, internal |
@@ -84,10 +88,6 @@
 | `model` | string |  |  |  |  | 空調の能力・COP モデル。CRIEPI / RAC / DUCT_CENTRAL / LATENT_EVALUATE。未指定時 RAC |
 | `mode` | 時系列可 |  |  |  |  | 空調の運転モード。OFF / HEATING / COOLING / AUTO の定数または時系列 |
 | `ac_spec` | [ac_spec](#acspecmodel) |  |  |  |  | 空調の機器性能 |
-| `min_on_timesteps` | integer |  |  | ≥ 0 |  | この機器の最小 ON 継続 [timesteps]。未指定なら simulation.control を継承 |
-| `min_off_timesteps` | integer |  |  | ≥ 0 |  | この機器の最小 OFF 継続 [timesteps] |
-| `min_on_seconds` | number |  |  | ≥ 0 | s | 最小 ON 継続 [s]。min_on_timesteps と併用不可 |
-| `min_off_seconds` | number |  |  | ≥ 0 | s | 最小 OFF 継続 [s] |
 | `vol_zero` | number |  |  |  | m3/s | 停止・熱処理負荷0時の循環風量（DUCT_CENTRAL）。未指定は0。送風時はファン電力を計上 |
 
 <a id="ventilationbranchmodel"></a>
@@ -207,6 +207,10 @@
 
 | キー | 型 | 必須 | 既定 | 制約 | 単位 | 説明 |
 |---|---|---|---|---|---|---|
+| `min_on_timesteps` | integer |  |  | ≥ 0 |  | この機器の最小 ON 継続 [timesteps]。未指定なら simulation.control を継承 |
+| `min_off_timesteps` | integer |  |  | ≥ 0 |  | この機器の最小 OFF 継続 [timesteps] |
+| `min_on_seconds` | number |  |  | ≥ 0 | s | 最小 ON 継続 [s]。min_on_timesteps と併用不可 |
+| `min_off_seconds` | number |  |  | ≥ 0 | s | 最小 OFF 継続 [s] |
 | `key` | string | ✓ |  |  |  | 空調機名（必須）。展開後の空調ノード名 |
 | `set` | string |  |  |  |  | 温度制御対象ノード（必須、nodes[].key） |
 | `outside` | string |  |  |  |  | 外気状態の参照ノード（必須、nodes[].key） |

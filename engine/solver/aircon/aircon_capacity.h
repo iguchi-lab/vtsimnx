@@ -3,6 +3,7 @@
 #include "aircon/aircon_operation_mode.h"
 #include "vtsim_solver.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <string_view>
@@ -26,6 +27,11 @@ constexpr double kCapacityConvergenceAbsTol = 1.0;  // [W]
 
 inline double capacityToleranceW(double maxQ) {
     return std::abs(maxQ) * kCapacityConvergenceRelTol + kCapacityConvergenceAbsTol;
+}
+
+// Keep the complete numerical acceptance band inside a physical rating.
+inline double boundedSearchTargetW(double rating) {
+    return std::max(0., (rating-kCapacityConvergenceAbsTol)/(1.+kCapacityConvergenceRelTol));
 }
 
 inline bool capacityExceedsLimit(double currentQ, double maxQ) {

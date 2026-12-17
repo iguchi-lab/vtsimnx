@@ -110,6 +110,7 @@ set(MAIN_SOURCES
     simulation_timestep_state.cpp
     simulation_aircon_iteration.cpp
     simulation_inner_coupling.cpp
+    core/dry_coupling.cpp
     transport/concentration_solver.cpp
     transport/concentration_exponential.cpp
     app/vtsimnx_app.cpp
@@ -181,6 +182,7 @@ if(VTSIMNX_BUILD_CPP_TESTS)
     enable_testing()
     set(SOLVER_CPP_TESTS
         flow_math
+        dry_coupling
         refrigerant_calculator
         fan_jacobian_sweep
         parser_thermal_branches

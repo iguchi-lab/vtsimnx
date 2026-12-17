@@ -82,6 +82,8 @@ struct MoistAssembleContext {
     double dt = 0.0; // [s] SimulationConstants.timestep
     // タイムステップ初期湿度 x_n（頂点インデックス）。未設定時は current_x を x_n とする。
     const std::vector<double>* humidityXnByVertex = nullptr;
+    // An active dedicated air branch already carries the full vapour storage.
+    std::vector<bool> dedicatedStorage;
 };
 
 // 空気体積からの ρV/Δt（付加熱容量を含まない）

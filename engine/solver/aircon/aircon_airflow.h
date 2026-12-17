@@ -13,6 +13,9 @@ class ThermalNetwork;
 
 namespace aircon::airflow {
 
+bool ductNewtonEnabled();
+bool ductCoolingLimitEnabled();
+void applyFanAffinity(EdgeProperties& edge, double speedRatio);
 bool isDuctCentralModel(const VertexProperties& nodeProps);
 
 // 還気（in_node -> 空調）と吹出（空調 -> out）の fixed_flow を同じ風量に揃える。
@@ -88,14 +91,16 @@ struct HeatSpeedTrial {
     static bool enabled();
     static bool enabledFor(const char* flag);
     static bool startupEnabled();
-    // 能力上限に合わせた増風を、顕熱だけから求めた風量で打ち消さない。
-    static bool shouldTry(bool enabled, bool capacityFlowBoost) {
-        return enabled && !capacityFlowBoost;
+    static bool coupledFanEnabled();
+    // The outer capacity retry or an active operating-point search owns speed.
+    static bool shouldTry(bool enabled, bool holdFanSpeed) {
+        return enabled && !holdFanSpeed;
     }
     static bool allowOppositeFloor(bool startup, unsigned pass, bool floor, double speed) {
         return startup && pass == 0 && floor && speed >= 1.0 - kFanRatioTol && speed <= 1.0;
     }
     bool startup = false;
+    bool lateCorrection = false;
     bool correct(VentilationNetwork&, const Graph&, HeatingFanSpeedSearch*);
 };
 

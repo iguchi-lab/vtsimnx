@@ -3,6 +3,8 @@
 
 #include "core/thermal/thermal_schur.h"
 
+#include "aircon/heating_constraint.h"
+#include "aircon/aircon_latent.h"
 #include <algorithm>
 #include <optional>
 #include <cstdlib>
@@ -11,6 +13,271 @@
 namespace ThermalSolverLinearDirect {
 
 namespace {
+
+struct HeatingCircuit {
+    Vertex ac;
+    int room, outlet;
+    double lift;
+    bool limited = false;
+};
+
+std::optional<HeatingCircuit> heatingCircuit(const Graph& graph, const detail::TopologyCache& topo,
+                                              Vertex ac) {
+    const auto& unit = graph[ac];
+    if (!aircon::capacity::heatingConstraintEnabled(unit)) return {};
+    const Vertex room = topo.airconSetVertex[ac];
+    if (room == std::numeric_limits<Vertex>::max()) return {};
+    const int i = topo.vertexToParameterIndex[room], j = topo.vertexToParameterIndex[ac];
+    if (i < 0 || j < 0 || i == j || topo.fixedRowAirconVertex[i] != ac) return {};
+
+    // Reject bypasses, extra discharge rooms and reverse flow.
+    double inlet = 0., outlet = 0.;
+    for (auto e : topo.incidentEdges[ac]) {
+        const auto& edge = graph[e];
+        if (edge.getTypeCode() != EdgeProperties::TypeCode::Advection) return {};
+        const double flow = edge.flow_rate * edge.advection_density_ratio;
+        if (!(flow > 0.) || !std::isfinite(flow)) return {};
+        if (boost::source(e, graph) == room) inlet += flow;
+        else if (boost::target(e, graph) == room) outlet += flow;
+        else return {};
+    }
+    if (inlet <= archenv::FLOW_RATE_MIN || std::abs(inlet - outlet) > 1e-9) return {};
+    std::string source;
+    const auto rating = aircon::capacity::resolveMaxHeatCapacity(unit, OperationMode::Heating, source);
+    if (!rating || !std::isfinite(*rating)) return {};
+    const double conductance = inlet * archenv::DENSITY_DRY_AIR * archenv::SPECIFIC_HEAT_AIR;
+    const double lift = *rating / conductance;
+    if (!(lift > 0.) || !std::isfinite(lift)) return {};
+    return HeatingCircuit{ac, i, j, lift};
+}
+
+// Keep each room balance in its outlet row. At each pass replace all
+// overloaded setpoint rows together, then re-evaluate the other rooms.
+bool solveHeatingConstraint(Graph& graph, detail::DirectTSolverContext& ctx,
+                            std::vector<double>& t, const SimulationConstants& constants,
+                            std::ostream& log) {
+    const auto& topo = ctx.topology;
+    if (topo.moist.enabled) return false;
+    std::vector<HeatingCircuit> units;
+    bool needsSolve = false;
+    for (Vertex ac : topo.airconVertices) {
+        const auto& unit = graph[ac];
+        if (!unit.on) continue;
+        auto circuit = heatingCircuit(graph, topo, ac);
+        if (!circuit) return false;
+        units.push_back(*circuit);
+        needsSolve |= t[circuit->outlet] - t[circuit->room] > circuit->lift;
+    }
+    if (units.empty()) return false;
+    // Another unit may have switched since a limit was imposed. Rebuild
+    // the multi-unit active set from the original requests, allowing release.
+    const bool restart = units.size() > 1 && std::any_of(units.begin(), units.end(),
+        [&](const auto& u) { return graph[u.ac].aircon_control_state == AirconControlState::CapacityLimited; });
+    if (!needsSolve && !restart) return false;
+    auto trial = ctx.system;
+    detail::DirectTSolverContext scratch;
+    std::vector<double> candidate = t;
+    auto solve = [&]() {
+        trial.updatePatternHash();
+        std::string method;
+        return detail::solveSparseDirect(scratch, trial, candidate,
+            effectiveThermalLinearResidualRelativeTolerance(constants), log, method);
+    };
+    if (restart) {
+        for (const auto& u : units) {
+            const auto target = graph[u.ac].current_requested_pre_temp;
+            if (!std::isfinite(target)) return false;
+            trial.b[u.room] = target;
+        }
+        if (!solve()) return false;
+    }
+    for (;;) {
+        bool added = false;
+        for (auto& u : units) {
+            const int i = u.room, j = u.outlet;
+            if (!std::isfinite(candidate[i]) || !std::isfinite(candidate[j])) return false;
+            if (u.limited || candidate[j] - candidate[i] <= u.lift) continue;
+            trial.colIndices[i] = {std::min(i, j), std::max(i, j)};
+            const double sign = i < j ? -1. : 1.;
+            trial.A[i] = {sign, -sign};
+            trial.b[i] = u.lift;
+            u.limited = added = true;
+        }
+        if (!added) break;
+        if (!solve()) return false;
+    }
+    for (const auto& u : units) {
+        const double target = restart ? graph[u.ac].current_requested_pre_temp : t[u.room];
+        if (u.limited && (candidate[u.room] > target ||
+            std::abs(candidate[u.outlet] - candidate[u.room] - u.lift) > 1e-8)) return false;
+        if (!u.limited && std::abs(candidate[u.room] - target) > 1e-8) return false;
+    }
+    t.swap(candidate);
+    for (const auto& u : units) {
+        auto& unit = graph[u.ac];
+        unit.current_pre_temp = u.limited ? t[u.room] : unit.current_requested_pre_temp;
+        unit.aircon_control_state = u.limited ? AirconControlState::CapacityLimited
+                                            : AirconControlState::SetpointControlled;
+    }
+    return true;
+}
+
+struct CoolingCircuit {
+    Vertex ac;
+    Vertex room;
+    int i, j;
+    double flow;
+};
+
+std::optional<CoolingCircuit> coolingCircuit(const Graph& graph, const detail::TopologyCache& topo,
+                                              const SimulationConstants& constants) {
+    const char* enabled = std::getenv("VTSIMNX_BETA_HVAC_CONSTRAINTS");
+    if (!enabled || std::string_view(enabled) != "1" || !constants.humidityCalc ||
+        !constants.moistureCouplingEnabled) return {};
+    if (topo.graphPtr != &graph) return {};
+    Vertex ac = std::numeric_limits<Vertex>::max();
+    for (Vertex v : topo.airconVertices) {
+        if (!graph[v].on) continue;
+        if (ac != std::numeric_limits<Vertex>::max()) return {};
+        ac = v;
+    }
+    if (ac == std::numeric_limits<Vertex>::max()) return {};
+    const auto& unit = graph[ac];
+    if ((unit.model != "RAC" && unit.model != "CRIEPI") ||
+        unit.current_mode != AirconRequestedMode::Cooling || unit.in_node != unit.set_node ||
+        (unit.control_mode != AirconControlMode::TemperaturePriority &&
+         unit.control_mode != AirconControlMode::HumidityPriority)) return {};
+    const Vertex room = topo.airconSetVertex[ac];
+    if (room == std::numeric_limits<Vertex>::max()) return {};
+    const int i = topo.vertexToParameterIndex[room], j = topo.vertexToParameterIndex[ac];
+    if (i < 0 || j < 0 || i == j || topo.fixedRowAirconVertex[i] != ac) return {};
+    double flow = 0., outlet = 0.;
+    for (auto e : topo.incidentEdges[ac]) {
+        const auto& edge = graph[e];
+        if (edge.getTypeCode() != EdgeProperties::TypeCode::Advection) return {};
+        const double q = edge.flow_rate * edge.advection_density_ratio;
+        if (!(q > 0.) || !std::isfinite(q)) return {};
+        if (boost::source(e, graph) == room) flow += q;
+        else if (boost::target(e, graph) == room) outlet += q;
+        else return {};
+    }
+    if (!(flow > archenv::FLOW_RATE_MIN) || !std::isfinite(flow) || std::abs(flow - outlet) > 1e-9) return {};
+    return CoolingCircuit{ac, room, i, j, flow};
+}
+
+// A direct-return coil contributes to just one room balance. With flows
+// frozen, all temperatures are affine in that room's setpoint. Eliminate
+// the network once, then evaluate only the nonlinear coil on that line.
+bool solveCoolingConstraint(Graph& graph, detail::DirectTSolverContext& ctx,
+                            std::vector<double>& t, const SimulationConstants& constants,
+                            std::ostream& log) {
+    const auto& topo = ctx.topology;
+    const auto circuit = coolingCircuit(graph, topo, constants);
+    if (!circuit) return false;
+    const auto ac = circuit->ac, room = circuit->room;
+    const int i = circuit->i, j = circuit->j;
+    const double flow = circuit->flow;
+    auto& unit = graph[ac];
+    std::string source;
+    const auto rating = aircon::capacity::resolveMaxHeatCapacity(unit, OperationMode::Cooling, source);
+    if (!rating || !std::isfinite(*rating)) return false;
+    const bool moist = topo.moist.enabled;
+    const double x = graph[room].current_x;
+    if (!(x >= 0.) || !std::isfinite(x)) return false;
+    const double mass = thermal_moist_air::massFlowKgPerS(flow);
+    const double g = mass * archenv::SPECIFIC_HEAT_AIR;
+    auto coil = [&](double tr, double ts) {
+        AirconValidationData d{};
+        d.indoorTemp = tr;
+        d.airconTemp = ts;
+        d.indoorX = x;
+        return aircon::latent::estimateLatentProcess(d, OperationMode::Cooling,
+            g * std::max(0., tr - ts), flow, unit, /*moistEnthalpyEnabled=*/true);
+    };
+    // For moist advection the outlet column represents enthalpy at
+    // the old supply humidity. Express it in watts before changing x.
+    auto demand = [&](double tr, double ts) {
+        return moist ? mass * (thermal_moist_air::moistAirEnthalpy(tr, x) -
+            thermal_moist_air::moistAirEnthalpy(ts, unit.current_x)) : g * (tr - ts);
+    };
+    const double q0 = demand(t[i], t[j]);
+    if (!(q0 > 0.) || !std::isfinite(q0)) return false;
+    // Keep sub-centiwatt drift from moisture iteration and serialized
+    // float outputs inside the rating. The final capacity check still runs.
+    const double maxQ = *rating - 0.01;
+    if (!(maxQ > 0.)) return false;
+    const bool floorActive = unit.control_mode == AirconControlMode::HumidityPriority ||
+        aircon::latent::usesPhysicalCoil(unit);
+    auto feasible = [&](double tr, double ts, const auto& loads) {
+        return ts <= tr && (unit.model != "RAC" || ts >= 5.) &&
+            (!floorActive || loads.coilTemp >= unit.min_coil_temperature) &&
+            aircon::latent::totalHeatCapacity(loads) <= maxQ;
+    };
+    // Invert the monotone forward coil at a prescribed total enthalpy drop.
+    auto discharge = [&](double tr, double q) {
+        double lo = std::max(-80., tr - q/g), hi = tr;
+        for (int n = 0; n < 40; ++n) {
+            const double mid = (lo + hi) * .5;
+            if (aircon::latent::totalHeatCapacity(coil(tr, mid)) > q) lo = mid;
+            else hi = mid;
+        }
+        return hi;
+    };
+    const double target = unit.aircon_control_state == AirconControlState::CapacityLimited &&
+        unit.control_mode == AirconControlMode::TemperaturePriority ?
+        unit.current_requested_pre_temp : t[i];
+    if (!moist && t[i] == target && t[j] >= 5. && feasible(t[i], t[j], coil(t[i], t[j])))
+        return false;
+
+    auto trial = ctx.system;
+    std::fill(trial.b.begin(), trial.b.end(), 0.);
+    trial.b[i] = 1.;
+    detail::DirectTSolverContext scratch;
+    std::string method;
+    std::vector<double> slope(t.size());
+    if (!detail::solveSparseDirect(scratch, trial, slope,
+            effectiveThermalLinearResidualRelativeTolerance(constants), log, method) ||
+        std::abs(slope[i] - 1.) > 1e-8) return false;
+    const double k = q0 - demand(t[i] + 1., t[j] + slope[j]);
+    if (!(k > 0.) || !std::isfinite(k)) return false;
+    const double requested = q0 + k * (t[i] - target);
+    if (!(requested > 0.)) return false;
+    // q is the cooling contribution to the room heat equation (sensible
+    // for dry advection, total for moist). Keep an attainable lower end.
+    auto roomAt = [&](double q) { return t[i] + (q0 - q)/k; };
+    auto supplyAt = [&](double q) {
+        return moist ? discharge(roomAt(q), q) : roomAt(q) - q/g;
+    };
+    auto allowed = [&](double q) {
+        const double tr = roomAt(q), ts = supplyAt(q);
+        return ts > -80. && feasible(tr, ts, coil(tr, ts));
+    };
+    double q = std::min(requested, maxQ);
+    if (!allowed(q)) {
+        double lo = 0., hi = q;
+        for (int n = 0; n < 35; ++n) {
+            const double mid = (lo + hi) * .5;
+            if (allowed(mid)) lo = mid;
+            else hi = mid;
+        }
+        q = lo;
+    }
+    if (!(q > 0.)) return false;
+    const double tr = roomAt(q), ts = supplyAt(q);
+    const auto loads = coil(tr, ts);
+    if (!feasible(tr, ts, loads) || !std::isfinite(loads.supplyX) ||
+        (moist && std::abs(aircon::latent::totalHeatCapacity(loads) - q) > 1e-5)) return false;
+    const double delta = tr - t[i];
+    for (size_t row = 0; row < t.size(); ++row) t[row] += delta * slope[row];
+    t[j] = ts;
+    unit.current_pre_temp = tr;
+    if (q < requested) unit.aircon_control_state = AirconControlState::CapacityLimited;
+    // Feed the same wet/dry state to the moisture solve in this inner pass.
+    // Its unrelaxed residual and the controller's acceptance tests still apply.
+    unit.current_x = loads.supplyX;
+    unit.aircon_moisture_removal_kg_s = loads.condensationRateKgPerS;
+    return true;
+}
 
 // A running direct-return RAC uses the room row for the setpoint and
 // the outlet row for the room's heat balance. Keep that balance intact
@@ -100,6 +367,15 @@ std::string makeRhsCachedLabel(const std::string& method) {
 
 } // namespace
 
+bool usesCoolingConstraint(ThermalNetwork& network, const std::string& key,
+                           const SimulationConstants& constants) {
+    const auto& graph = network.getGraph();
+    const auto& topo = network.directTContext().topology;
+    if (topo.topologyRevision != network.getTopologyRevision()) return false;
+    const auto circuit = coolingCircuit(graph, topo, constants);
+    return circuit && graph[circuit->ac].key == key;
+}
+
 DirectTCacheStats getDirectTCacheStats() {
     return getDirectTCacheStats(detail::defaultDirectTContext());
 }
@@ -135,6 +411,39 @@ void captureUnconstrainedTemperatureReference(ThermalNetwork& network) {
 void resetDirectTCacheStats() {
     // テストの再現性のため、統計とキャッシュをまとめて無効化
     resetDirectTSolverContext();
+}
+
+void detail::ensureThermalTopology(ThermalNetwork& network, detail::DirectTSolverContext& ctx) {
+    auto& graph = network.getGraph();
+    const size_t curV = boost::num_vertices(graph);
+    const size_t curE = boost::num_edges(graph);
+
+    const bool needRebuildTopo =
+        (!ctx.topology.initialized) ||
+        (ctx.topology.graphPtr != &graph) ||
+        (ctx.topology.numVertices != curV) ||
+        (ctx.topology.numEdges != curE) ||
+        (ctx.topology.topologyRevision != network.getTopologyRevision());
+
+    if (needRebuildTopo) {
+        ++ctx.stats.topoRebuild;
+        detail::rebuildTopologyCache(network, graph, curV, curE, ctx.topology);
+        std::size_t layers = 0;
+        for (const auto v : ctx.topology.parameterIndexToVertex) {
+            if (graph[v].getTypeCode() == VertexProperties::TypeCode::Layer) ++layers;
+        }
+        ctx.topology.preferCondensation = preferThermalCondensation(
+            ctx.topology.nodeNames.size(), layers, !ctx.topology.airconVertices.empty());
+    }
+
+    const size_t n = ctx.topology.nodeNames.size();
+    if (n == 0) return;
+
+    if (needRebuildTopo || ctx.systemGraphPtr != &graph || ctx.systemN != n || ctx.system.colIndices.size() != n) {
+        ctx.system.initWithPattern(ctx.topology.rowColsPattern);
+        ctx.systemN = n;
+        ctx.systemGraphPtr = &graph;
+    }
 }
 
 bool validateCurrentState(ThermalNetwork& network,
@@ -186,42 +495,27 @@ void solveTemperaturesLinearDirect(ThermalNetwork& network,
     auto startTime = std::chrono::high_resolution_clock::now();
     auto& graph = network.getGraph();
     const size_t curV = boost::num_vertices(graph);
-    const size_t curE = boost::num_edges(graph);
-
-    const bool needRebuildTopo =
-        (!ctx.topology.initialized) ||
-        (ctx.topology.graphPtr != &graph) ||
-        (ctx.topology.numVertices != curV) ||
-        (ctx.topology.numEdges != curE) ||
-        (ctx.topology.topologyRevision != network.getTopologyRevision());
-
-    if (needRebuildTopo) {
-        ++ctx.stats.topoRebuild;
-        detail::rebuildTopologyCache(network, graph, curV, curE, ctx.topology);
-        std::size_t layers = 0;
-        for (const auto v : ctx.topology.parameterIndexToVertex) {
-            if (graph[v].getTypeCode() == VertexProperties::TypeCode::Layer) ++layers;
-        }
-        ctx.topology.preferCondensation = preferThermalCondensation(
-            ctx.topology.nodeNames.size(), layers, !ctx.topology.airconVertices.empty());
-    }
-
+    detail::ensureThermalTopology(network, ctx);
     const size_t n = ctx.topology.nodeNames.size();
     if (n == 0) {
         network.setLastThermalConvergence(true, 0.0, 0.0, "DirectT(no-active-node)");
         return;
     }
 
-    if (needRebuildTopo || ctx.systemGraphPtr != &graph || ctx.systemN != n || ctx.system.colIndices.size() != n) {
-        ctx.system.initWithPattern(ctx.topology.rowColsPattern);
-        ctx.systemN = n;
-        ctx.systemGraphPtr = &graph;
-    }
-
     // 湿りエンタルピー組立コンテキスト（係数署名より前に同期）
     ctx.topology.moist.enabled = constants.moistEnthalpyEnabled;
     ctx.topology.moist.dt = static_cast<double>(constants.timestep);
     ctx.topology.moist.humidityXnByVertex = network.moistEnthalpyHumidityXn();
+    auto& storage = ctx.topology.moist.dedicatedStorage;
+    storage.clear();
+    if (constants.moistEnthalpyEnabled && !ctx.topology.dedicatedAirEdges.empty()) {
+        const char* flag = std::getenv("VTSIMNX_BETA_HVAC_CONSTRAINTS");
+        if (flag && std::string_view(flag) == "1") {
+            storage.assign(boost::num_vertices(graph), false);
+            for (const auto& [air, edge] : ctx.topology.dedicatedAirEdges)
+                if (graph[edge].current_enabled) storage[air] = true;
+        }
+    }
 
     const detail::CoeffSignatureBreakdown prevCoeffSigBreakdown = ctx.lastCoeffSigBreakdown;
     const detail::CoeffSignatureBreakdown coeffSigBreakdown =
@@ -412,8 +706,11 @@ void solveTemperaturesLinearDirect(ThermalNetwork& network,
 
     if (ctx.condensedMode && method != "Schur") method = "Schur-fallback/" + method;
 
-    const bool outletLimited = limitRacOutlets(graph, ctx, temperatures, constants, logFile);
-    if (outletLimited) method += "/RAC-outlet";
+    const bool heatLimited = solveHeatingConstraint(graph, ctx, temperatures, constants, logFile);
+    const bool coolLimited = !heatLimited && solveCoolingConstraint(graph, ctx, temperatures, constants, logFile);
+    const bool outletLimited = heatLimited || coolLimited || limitRacOutlets(graph, ctx, temperatures, constants, logFile);
+    if (coolLimited) method += "/cooling-coil";
+    else if (outletLimited) method += heatLimited ? "/heating-capacity" : "/RAC-outlet";
 
     // A global RHS scale mixes heat-balance rows [W] with temperature
     // constraints [K]. Validate the latter independently before accepting or
@@ -502,9 +799,26 @@ std::optional<double> racNeutralTemperature(ThermalNetwork& network, const std::
     if (room == std::numeric_limits<Vertex>::max()) return {};
     const int i = topo.vertexToParameterIndex[room], j = topo.vertexToParameterIndex[ac];
     if (i < 0 || j < 0 || i == j || topo.fixedRowAirconVertex[i] != ac) return {};
-    // Replace the setpoint by T_supply = T_room. The zero-load endpoint
-    // prevents a short timestep's large C/dt from reversing the trial load.
-    auto trial = ctx.system;
+    // Rebuild a private system at the current flows after HVAC Newton.
+    // Never reuse a previous sequential matrix or change its factorization.
+    detail::LinearSystem trial;
+    if (network.getLastThermalMethod() == "HVAC-Newton") {
+        const auto& graph = network.getGraph();
+        const auto signature = detail::computeCoeffSignatureBreakdown(graph, topo);
+        trial.initWithPattern(topo.rowColsPattern);
+        detail::buildLinearSystemAbsoluteFast(graph, topo, signature.enableSig, trial);
+        for (size_t row = 0; row < trial.unconstrainedRows.size(); ++row) {
+            if (!trial.unconstrainedRows[row]) continue;
+            if (std::abs(trial.b[row]) > 1e-12) return {};
+            const auto v = topo.parameterIndexToVertex[row];
+            trial.b[row] = ctx.temperatureReferenceGraph == &graph &&
+                v < ctx.unconstrainedTemperatureReference.size()
+                ? ctx.unconstrainedTemperatureReference[v] : graph[v].current_t;
+        }
+    } else {
+        trial = ctx.system;
+    }
+    // Solve T_supply = T_room to bracket the zero-load endpoint.
     trial.colIndices[i] = {std::min(i,j), std::max(i,j)};
     trial.A[i] = {1., -1.};
     trial.b[i] = 0.;

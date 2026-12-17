@@ -9,6 +9,7 @@
 #include <algorithm>
 
 #include "acmodel/acmodel.h"
+#include "acmodel/duct_central_model.h"
 #include "../archenv/include/archenv.h"
 
 namespace {
@@ -982,6 +983,48 @@ int main() {
             {"V_inner", {{"cooling", {{"mid", 1258.598 / 3600.0}, {"dsgn", 1301.284 / 3600.0}, {"rtd", 1647.195 / 3600.0}}},
                          {"heating", {{"mid", 1262.113 / 3600.0}, {"dsgn", 1306.839 / 3600.0}, {"rtd", 1654.227 / 3600.0}}}}}
         };
+
+        // Under Q.min the legacy efficiency ratio falls linearly with load.
+        // The fan runs for the entire interval, including the off fraction.
+        DuctCentralModel cycling(ductcentral);
+        for (const std::string mode : {"heating", "cooling"}) {
+            const bool cool = mode == "cooling";
+            const double minimum = cool ? 2682.626 : 2706.897;
+            for (double outdoor : {2., 7., 35.}) {
+                InputData running{};
+                running.T_ex = outdoor;
+                running.T_in = cool ? 27. : 20.;
+                running.X_ex = outdoor == 2. ? .004 : .005;
+                running.X_in = .012;
+                running.V_inner = .20;
+                running.V_vent = 0.;
+                running.Q = minimum;
+                running.Q_S = cool ? .8 * minimum : minimum;
+                running.Q_L = minimum - running.Q_S;
+                const auto full = cycling.estimateCOP(mode, running);
+                const double fan = cycling.estimateFanPower(mode, running.V_inner);
+                expectTrue(full.valid && full.power > fan, "positive compressor power");
+                for (double ratio : {0., 1. / minimum, .25, .999999, 1., 1.1}) {
+                    auto load = running;
+                    load.Q *= ratio;
+                    load.Q_S *= ratio;
+                    load.Q_L *= ratio;
+                    const auto result = cycling.estimateCyclingCOP(mode, load);
+                    expectTrue(result.valid, "cycling point valid");
+                    const auto reference = cycling.estimateCOP(mode, load);
+                    // At 2 C the humid outdoor state triggers the 0.77 frost correction.
+                    const double duty = std::min(1., ratio / (!cool && outdoor == 2. ? .77 : 1.));
+                    if (ratio == 0. || duty >= 1.) {
+                        expectNear(result.power, reference.power, 1e-10, "zero or above minimum");
+                        expectNear(result.COP, reference.COP, 1e-10, "continuous COP");
+                    } else {
+                        expectNear(result.power, fan + duty * (reference.power - fan), 1e-10, "cycling power");
+                        expectNear(result.power * result.COP, reference.power * reference.COP,
+                                   1e-10, "cycling COP");
+                    }
+                }
+            }
+        }
 
         std::unique_ptr<AirconSpec> model;
         try {

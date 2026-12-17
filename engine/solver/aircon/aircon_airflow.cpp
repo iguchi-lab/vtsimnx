@@ -1,6 +1,7 @@
 #include "aircon/aircon_airflow.h"
 
 #include "aircon/aircon_capacity.h"
+#include "core/auto_hvac.h"
 #include "aircon/aircon_operation_mode.h"
 #include "network/thermal_network.h"
 #include "types/aircon_control_state.h"
@@ -14,6 +15,15 @@
 #include <string_view>
 
 namespace {
+
+bool refineDuctFan() {
+    const char* mode = std::getenv("VTSIMNX_BETA_COUPLING");
+    return mode && beta_coupling::usesHvacLoads(mode);
+}
+
+double fanTolerance(double request) {
+    return std::max(1e-5, aircon::airflow::kFanRatioTol * request);
+}
 
 inline std::optional<double> readSpecPositive(const nlohmann::json& spec,
                                               const std::string& key1,
@@ -127,6 +137,22 @@ void ensureFanRatedCurve(EdgeProperties& edge) {
     edge.fan_curve_rated = true;
 }
 
+} // namespace
+
+bool ductNewtonEnabled() {
+    const char* flag = std::getenv("VTSIMNX_BETA_DUCT_NEWTON");
+    return flag && std::string_view(flag) == "1" &&
+        HeatSpeedTrial::enabled() && HeatSpeedTrial::coupledFanEnabled();
+}
+
+bool ductCoolingLimitEnabled() {
+    const char* flag = std::getenv("VTSIMNX_BETA_DUCT_COOLING_LIMIT");
+    const char* mode = std::getenv("VTSIMNX_BETA_COUPLING");
+    return flag && std::string_view(flag) == "1" && mode &&
+        (std::string_view(mode) == "auto_hvac" || std::string_view(mode) == "newton_hvac") &&
+        ductNewtonEnabled();
+}
+
 void applyFanAffinity(EdgeProperties& edge, double speedRatio) {
     const double lambda = std::clamp(speedRatio, 0.0, 1.0);
     // λ=0 でも piecewise の p_max>0 を保つ。流量側は 0 なので風は出ない。
@@ -144,8 +170,6 @@ void applyFanAffinity(EdgeProperties& edge, double speedRatio) {
     edge.p_max = std::max(kShutoffP, lambda2 * edge.p_max_rated);
     edge.p1 = std::min(lambda2 * edge.p1_rated, edge.p_max);
 }
-
-} // namespace
 
 bool updateDuctCentralFanAffinity(VentilationNetwork& ventNetwork,
                                   const VertexProperties& nodeProps,
@@ -177,6 +201,14 @@ bool updateDuctCentralFanAffinity(VentilationNetwork& ventNetwork,
     double lambda = 0.0;
     if (vDsgn && *vDsgn > 0.0) {
         lambda = std::clamp(std::max(0.0, targetFlowM3s) / *vDsgn, 0.0, 1.0);
+    }
+
+    // The outer correction compares the solved fan curve with the load command.
+    // Scale the rated-curve tolerance by requested speed at low load.
+    const bool refine = update == FanSpeedUpdate::Damped && refineDuctFan() &&
+        vDsgn && fans.size() == 1 && lambda > 0.0;
+    if (refine) {
+        ratioTol = std::min(ratioTol, fanTolerance(lambda));
     }
 
     bool updated = false;
@@ -339,11 +371,16 @@ bool HeatSpeedTrial::startupEnabled() {
     return enabled;
 }
 
+bool HeatSpeedTrial::coupledFanEnabled() {
+    const char* flag = std::getenv("VTSIMNX_BETA_HVAC_CONSTRAINTS");
+    return flag && std::string_view(flag) == "1" && refineDuctFan();
+}
+
 bool HeatSpeedTrial::correct(VentilationNetwork& ventilation, const Graph& thermal,
                              HeatingFanSpeedSearch* search) {
     // Eliminate pressure and temperature at the current speed, then solve
     // s - clamp(Qreq(s)/Qrtd, floor, 1) = 0. Never accept a trial here.
-    if (passes >= 2 || (search && search->ownsSpeed())) return false;
+    if (passes >= (refineDuctFan() ? 3 : 2) || (search && search->ownsSpeed())) return false;
     const VertexProperties* unit = nullptr;
     for (auto v : boost::make_iterator_range(boost::vertices(thermal))) {
         if (thermal[v].getTypeCode() != VertexProperties::TypeCode::Aircon) continue;
@@ -361,7 +398,7 @@ bool HeatSpeedTrial::correct(VentilationNetwork& ventilation, const Graph& therm
                          (n.current_mode == AirconRequestedMode::Cooling && n.required_heat_w < 0);
     // A remote return can reverse the initial load at full speed. Only
     // trial a reduction if both signs give the same minimum flow target.
-    if (!aligned && (!startup || passes || n.required_heat_w == 0 ||
+    if (!aligned && (lateCorrection || !startup || passes || n.required_heat_w == 0 ||
         (n.current_mode != AirconRequestedMode::Heating &&
          n.current_mode != AirconRequestedMode::Cooling))) return false;
     const auto mode = operationModeFromRequested(n.current_mode);
@@ -388,9 +425,26 @@ bool HeatSpeedTrial::correct(VentilationNetwork& ventilation, const Graph& therm
     const double speed = fan->q_max / fan->q_max_rated;
     if (!aligned && !allowOppositeFloor(startup, passes, floor, speed)) return false;
     const double request = *target / *design;
-    if (!(speed <= 1 && request > 0 && speed - request > kFanRatioTol)) return false;
+    if (!(speed <= 1 && request > 0)) return false;
+    const bool refine = refineDuctFan();
+    if (aligned && coupledFanEnabled()) {
+        const double tol = fanTolerance(request);
+        // Large late reductions can undo a safety increase and start a
+        // two-cycle near minimum output. Leave them to the outer search.
+        if (lateCorrection && speed - request > 10 * tol) return false;
+        if (std::abs(speed - request) <= tol &&
+            std::abs(speed * speed - request * request) <= tol) return false;
+        if (request - speed > kFanRatioTol) return false;
+    } else if (refine && aligned && speed < request) {
+        // Only small upward corrections left by the ordinary safety predictor.
+        if (request - speed <= fanTolerance(request) || request - speed > kFanRatioTol) return false;
+    } else if (speed - request <= (refine ? fanTolerance(request) : kFanRatioTol)) {
+        return false;
+    }
     const double trial = root.next(speed, request, floor, true);
-    if (!(trial < speed && trial >= (floor ? request : 0.9 * request))) return false;
+    if (speed < request) {
+        if (!(trial > speed && trial <= request)) return false;
+    } else if (!(trial < speed && trial >= (floor ? request : 0.9 * request))) return false;
     applyFanAffinity(*fan, trial);
     ++passes;
     return true;

@@ -5,6 +5,7 @@
 #include "vtsim_solver.h"
 #include "vtsimnx_solver_timing.h"
 
+#include <functional>
 #include <limits>
 #include <optional>
 #include <ostream>
@@ -12,6 +13,7 @@
 
 class VentilationNetwork;
 class ThermalNetwork;
+namespace aircon::airflow { class DuctOperatingPoint; }
 class HumidityNetwork;
 class ContaminantNetwork;
 class AirconController;
@@ -44,7 +46,10 @@ struct InnerCouplingContext {
     TimestepSolveMetrics* metrics = nullptr;
     aircon::airflow::HeatingFanSpeedSearch* fanSearch = nullptr;
     bool startedOff = false;
-    bool capacityFlowBoost = false;
+    bool refreshDuctCooling = false;
+    bool holdFanSpeed = false;
+    // Only an actual provisional switch may discard the initial thermal trial.
+    std::function<bool()> tryEarlyStop{};
 };
 
 struct AirconIterationContext {
@@ -59,6 +64,8 @@ struct AirconIterationContext {
     aircon::airflow::HeatingFanSpeedSearch* fanSearch = nullptr;
     std::optional<double> heatingRestartBandK = std::nullopt;
     long simulationTimestepIndex = 0;
+    bool ductCoolingLimited = false;
+    aircon::airflow::DuctOperatingPoint* ductPoint = nullptr;
 };
 
 inline int toLogIndex1Based(std::size_t zeroBased) noexcept {

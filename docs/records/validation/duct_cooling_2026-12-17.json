@@ -1,0 +1,268 @@
+{
+  "base": "6e0bba62e286cbaa59970325871a2ebf0dfad083",
+  "solver_sha256": "0da28940cd98526912b73aeb57b050b7340b91a3e7e5128a012c97e5e4bb81c1",
+  "baseline_solver_sha256": "897a97d8169c27c44160338d0ae927fdd2f72bb6e846c3e479f15d1d51f2bb1e",
+  "timestep_s": 3600,
+  "warmup": 408,
+  "hours": 8760,
+  "cases": [
+    {
+      "case": "whole4x0",
+      "stress": false,
+      "sha256": "416acf0b8216a4bffbf9bed19eec21926d5cac959354e1d643d3f4969557daa7",
+      "old": {
+        "recalc": 2075,
+        "capacity": 0,
+        "humidity": 1457,
+        "flow": 74,
+        "coupled": 23683,
+        "kWh": 3090.162733200073,
+        "unmet_Kh": 1.4416678014701532,
+        "peak_cooling_W": 6308.780517578125,
+        "exceeded_0p01W_h": 0,
+        "at_limit_h": 0,
+        "balance": [
+          7.225945591926575e-05,
+          3.1619766090615333e-10,
+          6.03613443672657e-08
+        ]
+      },
+      "new": {
+        "recalc": 2075,
+        "capacity": 0,
+        "humidity": 1457,
+        "flow": 74,
+        "coupled": 23683,
+        "kWh": 3090.162733200073,
+        "unmet_Kh": 1.4416678014701532,
+        "peak_cooling_W": 6308.780517578125,
+        "exceeded_0p01W_h": 0,
+        "at_limit_h": 0,
+        "balance": [
+          7.225945591926575e-05,
+          3.1619766090615333e-10,
+          6.03613443672657e-08
+        ]
+      },
+      "max_K": 0.0,
+      "max_x_kgkg": 0.0,
+      "switch": 0,
+      "rel_pct": 0.0
+    },
+    {
+      "case": "whole4x8",
+      "stress": false,
+      "sha256": "25445050ea89f45b91185e7a0a70f036562dd6cf988223043c28704684ed939b",
+      "old": {
+        "recalc": 2092,
+        "capacity": 0,
+        "humidity": 1419,
+        "flow": 147,
+        "coupled": 24770,
+        "kWh": 3577.291900775909,
+        "unmet_Kh": 1.1819402748104828,
+        "peak_cooling_W": 7248.4580078125,
+        "exceeded_0p01W_h": 0,
+        "at_limit_h": 0,
+        "balance": [
+          8.401088416576385e-05,
+          3.400451122506255e-10,
+          5.948822945356369e-08
+        ]
+      },
+      "new": {
+        "recalc": 2092,
+        "capacity": 0,
+        "humidity": 1419,
+        "flow": 147,
+        "coupled": 24770,
+        "kWh": 3577.291900775909,
+        "unmet_Kh": 1.1819402748104828,
+        "peak_cooling_W": 7248.4580078125,
+        "exceeded_0p01W_h": 0,
+        "at_limit_h": 0,
+        "balance": [
+          8.401088416576385e-05,
+          3.400451122506255e-10,
+          5.948822945356369e-08
+        ]
+      },
+      "max_K": 0.0,
+      "max_x_kgkg": 0.0,
+      "switch": 0,
+      "rel_pct": 0.0
+    },
+    {
+      "case": "whole7x0.5",
+      "stress": false,
+      "sha256": "ed51a96c310634c5d11339cc4cafe4beee027501f0fb9017a55bb15e5b67a0b9",
+      "old": {
+        "recalc": 2144,
+        "capacity": 0,
+        "humidity": 1543,
+        "flow": 37,
+        "coupled": 23371,
+        "kWh": 2095.7903319034576,
+        "unmet_Kh": 2.1480777828287003,
+        "peak_cooling_W": 4404.434814453125,
+        "exceeded_0p01W_h": 0,
+        "at_limit_h": 0,
+        "balance": [
+          4.032044796531409e-05,
+          2.454371699048105e-10,
+          5.9527337725739926e-08
+        ]
+      },
+      "new": {
+        "recalc": 2144,
+        "capacity": 0,
+        "humidity": 1543,
+        "flow": 37,
+        "coupled": 23371,
+        "kWh": 2095.7903319034576,
+        "unmet_Kh": 2.1480777828287003,
+        "peak_cooling_W": 4404.434814453125,
+        "exceeded_0p01W_h": 0,
+        "at_limit_h": 0,
+        "balance": [
+          4.032044796531409e-05,
+          2.454371699048105e-10,
+          5.9527337725739926e-08
+        ]
+      },
+      "max_K": 0.0,
+      "max_x_kgkg": 0.0,
+      "switch": 0,
+      "rel_pct": 0.0
+    },
+    {
+      "case": "whole7x8",
+      "stress": false,
+      "sha256": "b20d7cd1631bb07f8d69a8d0254764efe05bf1d68e5dd4160f74d124554cffed",
+      "old": {
+        "recalc": 2143,
+        "capacity": 0,
+        "humidity": 1438,
+        "flow": 153,
+        "coupled": 24843,
+        "kWh": 2811.4563763275146,
+        "unmet_Kh": 2.934163595552487,
+        "peak_cooling_W": 5211.880615234375,
+        "exceeded_0p01W_h": 0,
+        "at_limit_h": 0,
+        "balance": [
+          4.172325134277344e-05,
+          2.480182970831767e-10,
+          6.051777745597064e-08
+        ]
+      },
+      "new": {
+        "recalc": 2143,
+        "capacity": 0,
+        "humidity": 1438,
+        "flow": 153,
+        "coupled": 24843,
+        "kWh": 2811.4563763275146,
+        "unmet_Kh": 2.934163595552487,
+        "peak_cooling_W": 5211.880615234375,
+        "exceeded_0p01W_h": 0,
+        "at_limit_h": 0,
+        "balance": [
+          4.172325134277344e-05,
+          2.480182970831767e-10,
+          6.051777745597064e-08
+        ]
+      },
+      "max_K": 0.0,
+      "max_x_kgkg": 0.0,
+      "switch": 0,
+      "rel_pct": 0.0
+    },
+    {
+      "case": "whole4x8",
+      "stress": true,
+      "sha256": "7e46e5877b024933229b04218e9f9392b33024118b54fd8015af2fea31733d7d",
+      "old": {
+        "recalc": 5106,
+        "capacity": 1032,
+        "humidity": 3380,
+        "flow": 170,
+        "coupled": 31088,
+        "kWh": 3628.3560755138396,
+        "unmet_Kh": 533.0327526438365,
+        "peak_cooling_W": 7673.306304931641,
+        "exceeded_0p01W_h": 31,
+        "at_limit_h": 0,
+        "balance": [
+          0.00033593177795410156,
+          6.521409511602723e-10,
+          5.999027052894235e-08
+        ]
+      },
+      "new": {
+        "recalc": 2455,
+        "capacity": 1,
+        "humidity": 1780,
+        "flow": 150,
+        "coupled": 26854,
+        "kWh": 3627.770892173767,
+        "unmet_Kh": 533.049745684492,
+        "peak_cooling_W": 7664.646240234375,
+        "exceeded_0p01W_h": 0,
+        "at_limit_h": 57,
+        "balance": [
+          0.0003573894500732422,
+          6.32155006819153e-10,
+          5.948822945356369e-08
+        ]
+      },
+      "max_K": 0.24859619140625,
+      "max_x_kgkg": 0.001391952857375145,
+      "switch": 0,
+      "rel_pct": -0.01612805711164178
+    },
+    {
+      "case": "whole7x8",
+      "stress": true,
+      "sha256": "99ba79699991d137658bb771586742c42ad30adac468fdd8e589de038a8d3fe9",
+      "old": {
+        "recalc": 4060,
+        "capacity": 644,
+        "humidity": 2683,
+        "flow": 179,
+        "coupled": 29365,
+        "kWh": 2871.7669443626405,
+        "unmet_Kh": 454.5408493343011,
+        "peak_cooling_W": 7672.153991699219,
+        "exceeded_0p01W_h": 28,
+        "at_limit_h": 0,
+        "balance": [
+          0.00036269426345825195,
+          6.479409318020865e-10,
+          6.051777745597064e-08
+        ]
+      },
+      "new": {
+        "recalc": 2464,
+        "capacity": 0,
+        "humidity": 1754,
+        "flow": 156,
+        "coupled": 26733,
+        "kWh": 2871.7517337932586,
+        "unmet_Kh": 454.5257222555402,
+        "peak_cooling_W": 7664.646240234375,
+        "exceeded_0p01W_h": 0,
+        "at_limit_h": 56,
+        "balance": [
+          0.0003484487533569336,
+          4.160342575454096e-10,
+          6.051777745597064e-08
+        ]
+      },
+      "max_K": 0.0039997100830078125,
+      "max_x_kgkg": 4.4284388422966e-06,
+      "switch": 0,
+      "rel_pct": -0.000529658906056607
+    }
+  ]
+}

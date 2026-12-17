@@ -53,6 +53,8 @@ void DirectTSolverContext::reset() {
     postprocessReuse = CachedPostprocessReuse{};
     system = LinearSystem{};
     schur.reset();
+    dryAssembly.reset();
+    dryWallCache.reset();
     condensedMode = false;
     systemN = 0;
     systemGraphPtr = nullptr;

@@ -78,7 +78,9 @@ void AirconController::validateAcceptedCapacity(ThermalNetwork& thermalNetwork,
         std::string source;
         const auto maximum = aircon::capacity::resolveMaxHeatCapacity(node, context.operationMode, source);
         if (!std::isfinite(total) ||
-            (maximum && aircon::capacity::capacityExceedsLimit(total, *maximum))) {
+            (maximum && (node.aircon_step.rac_enthalpy_load
+                ? total > *maximum + 1e-8
+                : aircon::capacity::capacityExceedsLimit(total, *maximum)))) {
             throw simulation::Error(simulation::ErrorCode::CapacityConstraintUnresolved,
                 "Accepted-state capacity constraint failed: aircon=" + key +
                 ", Q=" + std::to_string(total) + ", Qmax=" +

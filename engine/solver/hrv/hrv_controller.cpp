@@ -14,12 +14,7 @@ namespace {
 
 constexpr double kLatentHeatJPerKg = 2.501e6; // 水蒸気潜熱の代表値 [J/kg]
 
-struct HrvParams {
-    double eta_t = 0.0;
-    double eta_x = 0.0;
-    std::string recovery = "sensible";
-    std::string exhaust_node;
-};
+ } // namespace
 
 HrvParams readParams(const VertexProperties& node) {
     HrvParams p;
@@ -46,6 +41,7 @@ HrvParams readParams(const VertexProperties& node) {
     return p;
 }
 
+namespace {
 std::vector<std::string> listHrvKeys(const ThermalNetwork& thermalNetwork) {
     std::vector<std::string> keys;
     const auto& g = thermalNetwork.getGraph();
