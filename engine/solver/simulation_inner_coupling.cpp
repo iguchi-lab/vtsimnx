@@ -345,6 +345,7 @@ void runInnerCoupling(InnerCouplingContext& ctx,
     bool reuseDryState = false;
     bool pendingNewton = hvacMode && (!automatic || (metrics && metrics->autoNewton));
     bool waitingForAirflow = false;
+    bool solveDuct = false;
     if (pendingNewton) {
         // Ducted units select flow from a provisional load. Preserve those
         // sequential trials before solving for a fixed fan setting.
@@ -352,6 +353,11 @@ void runInnerCoupling(InnerCouplingContext& ctx,
         for (auto v : boost::make_iterator_range(boost::vertices(g)))
             if (g[v].type == "aircon" && g[v].on && aircon::airflow::isDuctCentralModel(g[v]))
                 waitingForAirflow = true;
+        if (waitingForAirflow && aircon::airflow::ductNewtonEnabled()) {
+            solveDuct = !ctx.fanSearch || !ctx.fanSearch->ownsSpeed();
+            waitingForAirflow = false;
+            if (!solveDuct) pendingNewton = false;
+        }
     }
 
     while (true) {
@@ -401,7 +407,7 @@ void runInnerCoupling(InnerCouplingContext& ctx,
         // humidity/latent iteration and outer controls. Snapshot before solving.
         const bool hvacSolved = hvacTrial &&
             beta_coupling::tryPrediction(ctx.ventilation, ctx.thermal, ctx.constants, ctx.logs,
-                                         automatic && metrics ? &metrics->autoRejection : nullptr);
+                                         automatic && metrics ? &metrics->autoRejection : nullptr, solveDuct);
         if (automatic && hvacTrial && metrics) {
             metrics->autoAttempted = true;
             metrics->autoSolved = hvacSolved;

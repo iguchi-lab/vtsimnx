@@ -196,7 +196,8 @@ void advanceTimestep(TimestepStateUpdater& state,
                 }
             }
         }
-        const bool selected = eligible && !oppositeStart && state.selector.choose(bucket);
+        const bool ductNewton = bucket == State::Duct && aircon::airflow::ductNewtonEnabled();
+        const bool selected = eligible && !oppositeStart && state.selector.choose(bucket, ductNewton);
         stepMetrics.autoNewton = selected;
         try {
             runSimulation(ventNetwork, thermalNetwork, humidityNetwork, contaminantNetwork,
@@ -212,7 +213,7 @@ void advanceTimestep(TimestepStateUpdater& state,
             // Exactly one outcome per completed timestep. No unbounded per-step log.
             const char* outcome = "ineligible";
             if (eligible) {
-                if (bucket == State::Duct) outcome = "duct_sequential";
+                if (bucket == State::Duct && !ductNewton) outcome = "duct_sequential";
                 else if (oppositeStart) outcome = "rac_opposite_start";
                 else if (!selected) outcome = "cooldown";
                 else if (!stepMetrics.autoAttempted) outcome = "not_attempted";
