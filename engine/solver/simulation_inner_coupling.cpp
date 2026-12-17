@@ -247,6 +247,23 @@ double hrvHumidityTolerance(const SimulationConstants& constants) {
     return std::min(detail::couplingHumidityTol(constants), 1e-8);
 }
 
+// Revisit the same state only on failure, without updating either graph.
+std::string hrvFailure(InnerCouplingContext& ctx, const std::string& meta,
+                       bool checkTemperature, bool checkHumidity, bool pressureBoundarySettled,
+                       std::size_t humidityPass = 0) {
+    std::ostringstream message;
+    message.precision(12);
+    message << (humidityPass ? "HRV humidity" : "HRV recovery")
+            << " boundaries did not converge " << meta
+            << " pressure_boundary_settled=" << pressureBoundarySettled;
+    if (humidityPass) message << " pass=" << humidityPass;
+    if (checkTemperature) message << " tol_T_K=" << detail::couplingTemperatureTol(ctx.constants);
+    if (checkHumidity) message << " tol_x_kg_kg=" << hrvHumidityTolerance(ctx.constants);
+    hrv::boundaryError(ctx.thermal, ctx.ventilation,
+                       !humidityPass && ctx.constants.moistEnthalpyEnabled, &message);
+    return message.str();
+}
+
 } // namespace
 
 void runDecoupledHumidityStep(InnerCouplingContext& ctx,
@@ -301,7 +318,8 @@ void runDecoupledHumidityStep(InnerCouplingContext& ctx,
         if (!hasRecovery || hrv::boundaryError(ctx.thermal, ctx.ventilation, false).humidity <
             hrvHumidityTolerance(ctx.constants)) break;
         if (pass + 1 >= detail::effectiveMaxCouplingIterations(ctx.constants))
-            throw Error(ErrorCode::HumidityNotConverged, "HRV humidity boundaries did not converge");
+            throw Error(ErrorCode::HumidityNotConverged,
+                        hrvFailure(ctx, humMeta, false, true, true, pass + 1));
     }
     if (heatSources != nullptr && latentCouplingActive(ctx.constants)) {
         const size_t nV = static_cast<size_t>(boost::num_vertices(ctx.thermal.getGraph()));
@@ -668,12 +686,16 @@ void runInnerCoupling(InnerCouplingContext& ctx,
             ctx.constants.temperatureCalc || !ctx.constants.humidityCalc ||
             calculateTemperatureChangeByVertex(ctx.thermal.getGraph(),snap.temperature) <
                 detail::couplingTemperatureTol(ctx.constants);
+        const bool checkHrvTemperature = ctx.constants.temperatureCalc ||
+            (ctx.constants.pressureCalc && ctx.constants.humidityCalc);
         const bool hrvSettled = pressureBoundarySettled &&
-            (!(ctx.constants.temperatureCalc || (ctx.constants.pressureCalc && ctx.constants.humidityCalc)) ||
+            (!checkHrvTemperature ||
              hrvError.temperature < detail::couplingTemperatureTol(ctx.constants)) &&
             (!humidityActive || hrvError.humidity < hrvHumidityTolerance(ctx.constants));
         if (!hrvSettled && coupledIter >= detail::effectiveMaxCouplingIterations(ctx.constants))
-            throw Error(ErrorCode::CouplingMaxIterations, "HRV recovery boundaries did not converge");
+            throw Error(ErrorCode::CouplingMaxIterations,
+                        hrvFailure(ctx, loopMeta, checkHrvTemperature, humidityActive,
+                                   pressureBoundarySettled));
 
         // 熱→湿気の順に1回解いた結果が確定しているか（仕様書 第6章 §4）。
         // - 圧力を解かない（圧力は温度に依存するため）

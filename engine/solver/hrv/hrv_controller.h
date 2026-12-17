@@ -46,7 +46,7 @@ void updateSupplyBoundaries(ThermalNetwork& thermalNetwork,
                                      bool updateHumidity = true);
 BoundaryError boundaryError(const ThermalNetwork& thermalNetwork,
                             const VentilationNetwork& ventilation,
-                            bool moistEnthalpy);
+                            bool moistEnthalpy, std::ostream* diagnostics = nullptr);
 bool hasRecovery(const ThermalNetwork& thermalNetwork);
 
 const std::vector<std::string>& orderedKeys(const ThermalNetwork& thermalNetwork);
