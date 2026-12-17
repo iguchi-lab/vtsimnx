@@ -1,4 +1,4 @@
-"""Stage 1 of #320: a numerical method change, with independent balances."""
+"""Stages 1 and 2 of #320: a numerical method change, with independent balances."""
 from copy import deepcopy
 from datetime import datetime, timedelta
 
@@ -14,6 +14,16 @@ pytestmark = [pytest.mark.physics, requires_solver]
 @pytest.mark.parametrize("dt", [60, 300, 600, 3600])
 @pytest.mark.parametrize("balance", ["volume", "mass"])
 def test_dry_default_newton_vs_sequential(solver_workdir, monkeypatch, dt, balance):
+    _check_non_hvac(solver_workdir, monkeypatch, dt, balance, humidity=False)
+
+
+@pytest.mark.parametrize("dt", [60, 300, 600, 3600])
+@pytest.mark.parametrize("balance", ["volume", "mass"])
+def test_moist_newton_vs_sequential(solver_workdir, monkeypatch, dt, balance):
+    _check_non_hvac(solver_workdir, monkeypatch, dt, balance, humidity=True)
+
+
+def _check_non_hvac(solver_workdir, monkeypatch, dt, balance, humidity):
     raw = _raw_two_room_opening_case()
     raw["simulation"]["index"].update(
         timestep=dt, end=(datetime(2000, 1, 1) + timedelta(seconds=5 * dt)).isoformat())
@@ -22,12 +32,19 @@ def test_dry_default_newton_vs_sequential(solver_workdir, monkeypatch, dt, balan
     raw["nodes"][1]["t"] = [5.] * 6
     edges = ("out_h->room_a", "room_a->room_b", "room_b->out_l")
 
+    if humidity:
+        raw["simulation"]["calc_flag"]["x"] = True
+        raw["simulation"]["coupling"] = {"moisture_enabled": True}
+        for node, x in zip(raw["nodes"], (.006, .003, .004, .005)):
+            node["x"] = x
+            node["calc_x"] = node["key"].startswith("room_")
+
     def solve(mode):
         if mode is None:
             monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
         else:
             monkeypatch.setenv("VTSIMNX_BETA_COUPLING", mode)
-        out, art = run_from_raw(raw_config=deepcopy(raw), run_id=f"dry_{mode}",
+        out, art = run_from_raw(raw_config=deepcopy(raw), run_id=f"non_hvac_{humidity}_{mode}",
                                 tmp_base_dir=solver_workdir, add_surface=False,
                                 add_capacity=True, add_moisture_capacity=False)
         def series(name, key):
@@ -37,13 +54,16 @@ def test_dry_default_newton_vs_sequential(solver_workdir, monkeypatch, dt, balan
         pressure = [series("vent_pressure", room) for room in ("room_a", "room_b")]
         mass = ([series("vent_mass_flow_rate", edge) for edge in edges] if balance == "mass"
                 else [[1.2 * q for q in branch] for branch in flow])
-        return temps, flow, pressure, mass, read_solver_log(art, out)
+        x = [series("humidity_x", room) for room in ("room_a", "room_b")] if humidity else []
+        return temps, flow, pressure, mass, x, read_solver_log(art, out)
 
     ref = solve("0")
-    new = solve(None)
+    # Exercise the existing Newton path that continues into the moisture solve.
+    mode = "newton_hvac" if humidity else None
+    new = solve(mode)
     assert "[beta-coupling]" not in ref[-1]
-    assert "[beta-coupling] newton_direct accepted=1" in new[-1]
-    for derived, atol in ((0, 5e-5), (1, 2e-6), (2, 2e-4), (3, 2e-6)):
+    assert new[-1].count(f"[beta-coupling] {mode or 'newton_direct'} accepted=1") == 6, new[-1]
+    for derived, atol in ((0, 5e-5), (1, 2e-6), (2, 2e-4), (3, 2e-6), (4, 2e-8)):
         for candidate, reference in zip(new[derived], ref[derived]):
             assert candidate == pytest.approx(reference, rel=0, abs=atol)
     ta, tb = new[0]
@@ -51,6 +71,10 @@ def test_dry_default_newton_vs_sequential(solver_workdir, monkeypatch, dt, balan
     # Independent backward-Euler balance using total thermal_mass, signed
     # mass flow and upstream temperature, not the solver's heat-rate output.
     prev_a, prev_b = 25., 15.
+    if humidity:
+        xa, xb = new[4]
+        prev_xa, prev_xb = .004, .005
+        assert len(xa) == len(xb) == 6
     for k in range(6):
         assert (m2[k] > 0) == (k not in (2, 3))
         assert abs(m1[k] - m2[k]) < 2e-6
@@ -63,6 +87,13 @@ def test_dry_default_newton_vs_sequential(solver_workdir, monkeypatch, dt, balan
         assert abs(1e6 * (ta[k] - prev_a) / dt - qa) < 0.1
         assert abs(1e6 * (tb[k] - prev_b) / dt - qb) < 0.1
         prev_a, prev_b = ta[k], tb[k]
+        if humidity:
+            # 50 m³ per room, reference dry air density 1.2 kg/m³.
+            wa = max(m1[k], 0.) * (.006 - xa[k]) + max(-m2[k], 0.) * (xb[k] - xa[k])
+            wb = max(m2[k], 0.) * (xa[k] - xb[k]) + max(-m3[k], 0.) * (.003 - xb[k])
+            assert abs(60. * (xa[k] - prev_xa) / dt - wa) < 2e-8
+            assert abs(60. * (xb[k] - prev_xb) / dt - wb) < 2e-8
+            prev_xa, prev_xb = xa[k], xb[k]
 
 
 @pytest.mark.parametrize("excluded", ["humidity", "relaxation"])
