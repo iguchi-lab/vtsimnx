@@ -70,6 +70,8 @@ struct TimestepSolveMetrics {
     PressureDiagnostics pressureDiagnostics;
     TimestepDiagnostics timestepRetryDiagnostics;
     nlohmann::json roomCondensation; // sparse accepted drain events, one-based steps
+    nlohmann::json surfaceCondensation;
+    nlohmann::json surfaceFrostUnmodeled;
     std::size_t roomCondensationCorrections = 0;
     std::size_t offOutletRetryAccepted = 0;
     std::size_t offOutletRetryRejected = 0;
@@ -180,6 +182,8 @@ struct TimestepSolveMetrics {
         if (couplingProfile) j["coupling_profile"] = couplingProfile->json();
         if (!roomCondensation.is_null()) {
             j["room_condensation"] = roomCondensation;
+            j["surface_condensation"] = surfaceCondensation;
+            j["surface_frost_unmodeled"] = surfaceFrostUnmodeled;
             j["room_condensation_corrections"] = roomCondensationCorrections;
         }
         if (airconProfile) j["aircon_profile"] = airconProfile->json();

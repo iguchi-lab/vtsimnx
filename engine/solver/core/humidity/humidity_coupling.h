@@ -8,6 +8,7 @@
 #include <memory>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -37,7 +38,8 @@ struct HumiditySolverContext {
     std::size_t rhsOnlySolves = 0;
     std::size_t solutionReuse = 0;
     double lastRelativeResidual = 0.0;
-    std::unordered_map<Vertex, double> roomCondensation; // kg/s, current attempt only
+    std::unordered_map<Vertex, double> roomCondensation; // total drains by air vertex [kg/s], current attempt only
+    std::unordered_set<Vertex> fixedHumidityVertices; // rows with prescribed humidity, zero drain sensitivity
 
     void invalidate();
 };

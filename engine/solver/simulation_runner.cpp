@@ -235,7 +235,7 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
         if (ctx.constants.moistEnthalpyEnabled || (simulation::latentCouplingActive(ctx.constants) &&
             simulation::latentCouplingModeFromConstants(ctx.constants) == simulation::LatentCouplingMode::FromHumidityChange))
             throw std::invalid_argument("Room condensation requires separate sensible and phase-change heat");
-        condensation.emplace(ctx.humidity.humiditySolverContext());
+        condensation.emplace(ctx.humidity.humiditySolverContext(), ctx.thermal.getGraph());
     }
     SeparatedHeatSources heatSources;
     ensureHeatSourceVectors(heatSources,

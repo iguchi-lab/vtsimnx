@@ -41,6 +41,7 @@ std::uint64_t hashRhsVector(const Eigen::VectorXd& b) {
 void HumiditySolverContext::invalidate() {
     updateVertices.clear();
     rowByVertex.clear();
+    fixedHumidityVertices.clear();
     matrix.resize(0, 0);
     solver.reset();
     rhs.resize(0);
@@ -69,6 +70,9 @@ SolveStats solveHumidityImplicitStep(const Graph& tGraph,
     const double tol = (tolerance > 0.0) ? tolerance : 1e-9;
     SolveStats stats{};
     const int n = static_cast<int>(updateVertices.size());
+    ctx.fixedHumidityVertices.clear();
+    if (fixedHumidity)
+        for (const auto& kv : *fixedHumidity) ctx.fixedHumidityVertices.insert(kv.first);
     if (n <= 0) return stats;
 
     if (ctx.xN.size() < static_cast<size_t>(boost::num_vertices(tGraph)) ||
