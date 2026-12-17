@@ -156,6 +156,17 @@ AirconController::CapacityUnitOutcome AirconController::advanceCapacityLimitSear
     }
     if (nodeProps.aircon_step.humidity_overcool_hold && timestep_.capacityLimitBracket.count(airconKey))
         timestep_.capacityLimitBracket.at(airconKey).interpolate = true;
+    // A neighbouring unit can move the capacity root while both rooms
+    // are being solved. A narrow interval then proves neither optimality
+    // nor that its old high-load endpoint still exceeds the cap. Discard
+    // the stale interval and use the existing one-shot setpoint recovery.
+    if (runningUnits > 1 && nodeProps.aircon_step.rac_enthalpy_load && maxHeatCapacity &&
+        aircon::capacity::capacityWellBelowLimit(current, *maxHeatCapacity)) {
+        auto it = timestep_.capacityLimitBracket.find(airconKey);
+        if (it != timestep_.capacityLimitBracket.end() && it->second.finalVerificationPending &&
+            !timestep_.capacityRecoveryAttempted.count(airconKey))
+            timestep_.capacityLimitBracket.erase(it);
+    }
     bool unitAdjusted = false;
     if (maxHeatCapacity && aircon::capacity::capacityExceedsLimit(current, *maxHeatCapacity)) {
         // Moisture can push a previously feasible Newton trial over capacity.

@@ -260,11 +260,7 @@ def test_two_rac_room_balances(dt, pressure, mode, target, ambient, x, cap, tmp_
         sign = 1. if mode == "HEATING" else -1.
         assert np.all(power[on] > 0.) and np.all(power[~on] == 0.)
         assert np.all(q[~on] == 0.) and np.all(q <= cap + .03)
-        if np.any(q[0, on[0]] < cap - (.03 + 1. + .001*cap)):
-            lines = (art / "solver.log").read_text().splitlines()
-            print("\n".join(l for l in lines[-2500:] if "処理熱量" in l or "bracket" in l)[-3600:])
-            print("state", t, ts, xr, xs, q)
-            pytest.fail("Capacity undershoot")
+        assert np.all(q[0, on[0]] >= cap - (.03 + 1. + .001*cap))
         assert np.all(sign*(target-t[0, on[0]]) > 0.)
         np.testing.assert_allclose(q, sign*m*(_h(ts, xs)-_h(t, xr)), atol=.03, rtol=0)
         if x > .01:
