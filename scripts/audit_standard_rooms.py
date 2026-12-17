@@ -69,6 +69,11 @@ def audit(model, result, rooms=ROOMS):
                         water += np.asarray(b.get("humidity_generation", 0)) * b.get("enable", True)
                     # Advection heat is already signed for the receiving end.
                     energy += np.where(m > 0, heat["advection_" + key], 0)
+        for event in meta.get("metrics", {}).get("room_condensation", []):
+            if event["room"] == room:
+                i = event["step"] - 1
+                water[i] -= event["kg_s"]
+                energy[i] += event["latent_W"]
         water[1:] -= np.diff(x[room].astype(float)) * (1.2 * node["v"] / dt)
         balances = np.stack([energy, water, air])[:, start:]
         if not np.isfinite(balances).all():

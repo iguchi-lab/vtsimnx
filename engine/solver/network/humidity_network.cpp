@@ -73,6 +73,10 @@ void HumidityNetwork::buildTerms(ConstNodeStateView nodeState,
         terms.genByVertex[itT->second] += g;
     }
 
+    // Apply the same drain to the implicit solve and the independent acceptance check.
+    for (const auto& [v, rate] : humiditySolverContext_->roomCondensation)
+        terms.genByVertex[v] -= rate;
+
     // 換気枝から inflow/outflow を構築し、有効枝は流量ゼロでも無向隣接を登録
     for (auto e : boost::make_iterator_range(boost::edges(vGraph))) {
         const auto& ep = vGraph[e];
