@@ -7,6 +7,7 @@
 #include "core/thermal/thermal_linear_utils.h"
 #include "core/thermal/thermal_solver_linear_direct.h"
 #include "core/humidity/humidity_coupling.h"
+#include "core/humidity/room_condensation.h"
 #include "network/contaminant_network.h"
 #include "network/humidity_network.h"
 #include "network/thermal_network.h"
@@ -225,6 +226,13 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
     }
     ctx.aircon.setMoistEnthalpyEnabled(ctx.constants.moistEnthalpyEnabled);
 
+    std::optional<core::humidity::RoomCondensation> condensation;
+    if (ctx.constants.temperatureCalc && ctx.constants.humidityCalc && core::humidity::RoomCondensation::enabled()) {
+        if (ctx.constants.moistEnthalpyEnabled || (simulation::latentCouplingActive(ctx.constants) &&
+            simulation::latentCouplingModeFromConstants(ctx.constants) == simulation::LatentCouplingMode::FromHumidityChange))
+            throw std::invalid_argument("Room condensation requires separate sensible and phase-change heat");
+        condensation.emplace(ctx.humidity.humiditySolverContext());
+    }
     SeparatedHeatSources heatSources;
     ensureHeatSourceVectors(heatSources,
                             static_cast<size_t>(boost::num_vertices(ctx.thermal.getGraph())));
@@ -405,6 +413,11 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
             }
             // 熱の合否は acceptedStateConverged（validateCurrentState）が温度欠損で判定済み。
             // 状態は変わっていないので再検査せず、ログだけ出す。
+            if (condensation && condensation->advance(ctx.thermal.getGraph(), ctx.constants.timestep, heatSources.scheduled)) {
+                acceptedCandidateHeatSources = heatSources;
+                recordPass("room_condensation");
+                continue;
+            }
             logAcceptedStateSummary(ctx, acceptedSummary);
 
             recordPass("accepted");
@@ -457,6 +470,7 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
                         ctx.logs,
                         timestepResultOut);
 
+    if (condensation) condensation->finish(ctx.thermal.getGraph(), metrics);
     logTimestepFinished(ctx.logs, logEnabled, totalIterations);
     if (metrics) {
         metrics->finalizeTimestepOuterStats();

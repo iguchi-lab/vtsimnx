@@ -26,6 +26,14 @@ void appendTimestepDiagnostics(TimestepSolveMetrics& runMetrics,
 
 void accumulateTimestepMetrics(TimestepSolveMetrics& runMetrics, const TimestepSolveMetrics& stepMetrics,
                                std::size_t timestep) {
+    if (!stepMetrics.roomCondensation.is_null()) {
+        if (runMetrics.roomCondensation.is_null()) runMetrics.roomCondensation = nlohmann::json::array();
+        runMetrics.roomCondensationCorrections += stepMetrics.roomCondensationCorrections;
+        for (auto event : stepMetrics.roomCondensation) {
+            event["step"] = timestep;
+            runMetrics.roomCondensation.push_back(std::move(event));
+        }
+    }
     if (stepMetrics.airconProfile) {
         if (!runMetrics.airconProfile) runMetrics.airconProfile.emplace();
         runMetrics.airconProfile->merge(*stepMetrics.airconProfile, timestep);
