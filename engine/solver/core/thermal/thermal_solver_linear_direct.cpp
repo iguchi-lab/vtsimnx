@@ -14,6 +14,36 @@ namespace ThermalSolverLinearDirect {
 
 namespace {
 
+struct DirectReturnCircuit {
+    Vertex ac;
+    Vertex room;
+    int i, j;
+    double flow;
+};
+
+// Both constraints require a single, balanced return/supply circuit.
+// The eligibility of the model, mode and solver remains separate.
+std::optional<DirectReturnCircuit> directReturnCircuit(const Graph& graph,
+                                                        const detail::TopologyCache& topo,
+                                                        Vertex ac) {
+    const Vertex room = topo.airconSetVertex[ac];
+    if (room == std::numeric_limits<Vertex>::max()) return {};
+    const int i = topo.vertexToParameterIndex[room], j = topo.vertexToParameterIndex[ac];
+    if (i < 0 || j < 0 || i == j || topo.fixedRowAirconVertex[i] != ac) return {};
+    double flow = 0., outlet = 0.;
+    for (auto e : topo.incidentEdges[ac]) {
+        const auto& edge = graph[e];
+        if (edge.getTypeCode() != EdgeProperties::TypeCode::Advection) return {};
+        const double q = edge.flow_rate * edge.advection_density_ratio;
+        if (!(q > 0.) || !std::isfinite(q)) return {};
+        if (boost::source(e, graph) == room) flow += q;
+        else if (boost::target(e, graph) == room) outlet += q;
+        else return {};
+    }
+    if (!(flow > archenv::FLOW_RATE_MIN) || !std::isfinite(flow) || std::abs(flow - outlet) > 1e-9) return {};
+    return DirectReturnCircuit{ac, room, i, j, flow};
+}
+
 struct HeatingCircuit {
     Vertex ac;
     int room, outlet;
@@ -25,30 +55,28 @@ std::optional<HeatingCircuit> heatingCircuit(const Graph& graph, const detail::T
                                               Vertex ac) {
     const auto& unit = graph[ac];
     if (!aircon::capacity::heatingConstraintEnabled(unit)) return {};
-    const Vertex room = topo.airconSetVertex[ac];
-    if (room == std::numeric_limits<Vertex>::max()) return {};
-    const int i = topo.vertexToParameterIndex[room], j = topo.vertexToParameterIndex[ac];
-    if (i < 0 || j < 0 || i == j || topo.fixedRowAirconVertex[i] != ac) return {};
-
-    // Reject bypasses, extra discharge rooms and reverse flow.
-    double inlet = 0., outlet = 0.;
-    for (auto e : topo.incidentEdges[ac]) {
-        const auto& edge = graph[e];
-        if (edge.getTypeCode() != EdgeProperties::TypeCode::Advection) return {};
-        const double flow = edge.flow_rate * edge.advection_density_ratio;
-        if (!(flow > 0.) || !std::isfinite(flow)) return {};
-        if (boost::source(e, graph) == room) inlet += flow;
-        else if (boost::target(e, graph) == room) outlet += flow;
-        else return {};
-    }
-    if (inlet <= archenv::FLOW_RATE_MIN || std::abs(inlet - outlet) > 1e-9) return {};
+    const auto circuit = directReturnCircuit(graph, topo, ac);
+    if (!circuit) return {};
     std::string source;
     const auto rating = aircon::capacity::resolveMaxHeatCapacity(unit, OperationMode::Heating, source);
     if (!rating || !std::isfinite(*rating)) return {};
-    const double conductance = inlet * archenv::DENSITY_DRY_AIR * archenv::SPECIFIC_HEAT_AIR;
-    const double lift = *rating / conductance;
+    // Heating is a humidity passthrough: x_supply = x_return. In the
+    // moist enthalpy network, h_out - h_in = cp(x_return) * (T_out - T_in).
+    // Use the same dry-air mass flow and state equation as the load evaluator.
+    // The dry heat network retains its existing sensible-only approximation.
+    double cp = archenv::SPECIFIC_HEAT_AIR;
+    double maxQ = *rating;
+    if (topo.moist.enabled) {
+        const double x = graph[circuit->room].current_x;
+        if (!(x >= 0.) || !std::isfinite(x)) return {};
+        cp = thermal_moist_air::moistAirCp(x);
+        // As for the cooling constraint, keep artifact rounding inside Qmax.
+        maxQ -= 0.01;
+    }
+    const double conductance = thermal_moist_air::massFlowKgPerS(circuit->flow) * cp;
+    const double lift = maxQ / conductance;
     if (!(lift > 0.) || !std::isfinite(lift)) return {};
-    return HeatingCircuit{ac, i, j, lift};
+    return HeatingCircuit{ac, circuit->i, circuit->j, lift};
 }
 
 // Keep each room balance in its outlet row. At each pass replace all
@@ -57,7 +85,6 @@ bool solveHeatingConstraint(Graph& graph, detail::DirectTSolverContext& ctx,
                             std::vector<double>& t, const SimulationConstants& constants,
                             std::ostream& log) {
     const auto& topo = ctx.topology;
-    if (topo.moist.enabled) return false;
     std::vector<HeatingCircuit> units;
     bool needsSolve = false;
     for (Vertex ac : topo.airconVertices) {
@@ -122,14 +149,7 @@ bool solveHeatingConstraint(Graph& graph, detail::DirectTSolverContext& ctx,
     return true;
 }
 
-struct CoolingCircuit {
-    Vertex ac;
-    Vertex room;
-    int i, j;
-    double flow;
-};
-
-std::optional<CoolingCircuit> coolingCircuit(const Graph& graph, const detail::TopologyCache& topo,
+std::optional<DirectReturnCircuit> coolingCircuit(const Graph& graph, const detail::TopologyCache& topo,
                                               const SimulationConstants& constants) {
     const char* enabled = std::getenv("VTSIMNX_BETA_HVAC_CONSTRAINTS");
     if (!enabled || std::string_view(enabled) != "1" || !constants.humidityCalc ||
@@ -147,22 +167,7 @@ std::optional<CoolingCircuit> coolingCircuit(const Graph& graph, const detail::T
         unit.current_mode != AirconRequestedMode::Cooling || unit.in_node != unit.set_node ||
         (unit.control_mode != AirconControlMode::TemperaturePriority &&
          unit.control_mode != AirconControlMode::HumidityPriority)) return {};
-    const Vertex room = topo.airconSetVertex[ac];
-    if (room == std::numeric_limits<Vertex>::max()) return {};
-    const int i = topo.vertexToParameterIndex[room], j = topo.vertexToParameterIndex[ac];
-    if (i < 0 || j < 0 || i == j || topo.fixedRowAirconVertex[i] != ac) return {};
-    double flow = 0., outlet = 0.;
-    for (auto e : topo.incidentEdges[ac]) {
-        const auto& edge = graph[e];
-        if (edge.getTypeCode() != EdgeProperties::TypeCode::Advection) return {};
-        const double q = edge.flow_rate * edge.advection_density_ratio;
-        if (!(q > 0.) || !std::isfinite(q)) return {};
-        if (boost::source(e, graph) == room) flow += q;
-        else if (boost::target(e, graph) == room) outlet += q;
-        else return {};
-    }
-    if (!(flow > archenv::FLOW_RATE_MIN) || !std::isfinite(flow) || std::abs(flow - outlet) > 1e-9) return {};
-    return CoolingCircuit{ac, room, i, j, flow};
+    return directReturnCircuit(graph, topo, ac);
 }
 
 // A direct-return coil contributes to just one room balance. With flows
