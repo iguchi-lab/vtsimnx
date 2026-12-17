@@ -70,13 +70,13 @@ def validate_sim_config(sim_config: dict[str, Any]) -> tuple[SimConfigType, Vali
 
     # APIと直接builderで同じ計算設定を検証する（未知の入れ子キーもstrictに従う）。
     from app.schemas.config import (
-        SimulationSection, SimulationCoupling, SimulationIteration, SimulationLog,
+        SimulationSection, SimulationControl, SimulationCoupling, SimulationIteration, SimulationLog,
         SimulationWarmup,
         dump_config_without_extras,
     )
     from pydantic import ValidationError as ModelValidationError
 
-    for name, nested_model in (("coupling", SimulationCoupling),
+    for name, nested_model in (("control", SimulationControl), ("coupling", SimulationCoupling),
                                ("iteration", SimulationIteration), ("log", SimulationLog),
                                ("warmup", SimulationWarmup)):
         if name in sim_config and isinstance(sim_config[name], dict):
@@ -87,7 +87,7 @@ def validate_sim_config(sim_config: dict[str, Any]) -> tuple[SimConfigType, Vali
         normalized = dump_config_without_extras(SimulationSection.model_validate(sim_config))
     except ModelValidationError as e:
         return _as_sim(), ValidationResult(False, [str(e)], warnings)
-    for name in ("coupling", "iteration", "log", "warmup", "max_inner_iteration",
+    for name in ("control", "coupling", "iteration", "log", "warmup", "max_inner_iteration",
                  "max_coupling_iteration", "max_aircon_control_iteration"):
         if name in normalized:
             sim_config[name] = normalized[name]

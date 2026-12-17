@@ -63,7 +63,9 @@ def test_wet_capacity_speed(balance, enabled, tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("heating", [True, False])
 @pytest.mark.parametrize("reference", [True, False])
-def test_off_candidate_then_minimum_speed(heating, reference, tmp_path, monkeypatch):
+@pytest.mark.parametrize("predict", [False, True])
+def test_off_candidate_then_minimum_speed(heating, reference, predict, tmp_path, monkeypatch):
+    monkeypatch.setenv("VTSIMNX_BETA_DUCT_EARLY_STOP", str(int(predict)))
     # Without a pressure reference the sequential path must reach the
     # same low-load operating point as the joint Newton solution.
     raw = circuit(monkeypatch, reference)
@@ -89,3 +91,39 @@ def test_off_candidate_then_minimum_speed(heating, reference, tmp_path, monkeypa
     for i in (6, 8):
         assert heat[i] == 0. and abs(flow[i]) < 1e-5
     assert heat[9] > 0.
+
+
+@pytest.mark.parametrize("mode, sign", [("HEATING", 1), ("COOLING", -1)])
+@pytest.mark.parametrize("dt, end", [(60, "00:09:00"), (600, "01:30:00"), (3600, "09:00:00")])
+def test_early_stop_is_provisional(mode, sign, dt, end, tmp_path, monkeypatch):
+    monkeypatch.setenv("VTSIMNX_AIRCON_PROFILE", "1")
+
+    def trial(enabled, guarded=False):
+        raw = circuit(monkeypatch)
+        monkeypatch.setenv("VTSIMNX_BETA_DUCT_EARLY_STOP", str(int(enabled)))
+        raw["simulation"]["index"].update(timestep=dt, end=f"2000-01-01T{end}")
+        outside = 27. - sign * np.array([2, 2, -3, -3, 6, 6, -3, -2, 6, 6])
+        raw["nodes"][0].update(t=outside.tolist(), x=[.005] * 10)
+        raw["aircon"][0]["mode"] = [mode] * 10
+        if guarded:
+            if sign == 1:
+                raw["simulation"]["control"] = {"min_on_timesteps": 2}
+            else:
+                raw["aircon"][0]["min_off_seconds"] = dt
+        out, art = run_from_raw(raw_config=raw, run_id=f"stop_{enabled}_{guarded}", tmp_base_dir=tmp_path,
+                                add_aircon=True, add_capacity=True, add_surface=False, add_moisture_capacity=False)
+        rows = out["metrics"]["aircon_profile"]["rows"]
+        early = [r for r in rows if r[1] == "early_stop"]
+        data = np.stack([read_series(art, out, field, key) for field, key in (
+            ("thermal_temperature", "room"), ("humidity_x", "room"),
+            ("aircon_sensible_heat", "AC"), ("vent_flow_rate", "return->AC"))])
+        return early, data, sum(r[3] for r in rows)
+
+    off, ref, before = trial(False)
+    early, state, after = trial(True)
+    assert not off and early and after < before
+    assert all(r[-2][0][3] and not r[-2][0][10] for r in early)
+    assert state[2, 2] == 0 and np.any(state[2, 4:] > 0)
+    np.testing.assert_array_equal(state[2] > 0, ref[2] > 0)
+    np.testing.assert_allclose(state, ref, atol=1e-5, rtol=1e-6)
+    assert not trial(True, guarded=True)[0]

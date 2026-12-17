@@ -224,7 +224,36 @@ class SimulationSection(_StrictExtraBase):
         return self
 
 
-class NodeModel(_StrictExtraBase):
+class _UnitTiming(_StrictExtraBase):
+    min_on_timesteps: int | None = Field(
+        default=None,
+        ge=0,
+        strict=True,
+        description="この機器の最小 ON 継続 [timesteps]。未指定なら simulation.control を継承",
+    )
+    min_off_timesteps: int | None = Field(
+        default=None,
+        ge=0,
+        strict=True,
+        description="この機器の最小 OFF 継続 [timesteps]",
+    )
+    min_on_seconds: float | None = Field(
+        default=None,
+        ge=0,
+        allow_inf_nan=False,
+        description="最小 ON 継続 [s]。min_on_timesteps と併用不可",
+        json_schema_extra=field_extra(TIME_S),
+    )
+    min_off_seconds: float | None = Field(
+        default=None,
+        ge=0,
+        allow_inf_nan=False,
+        description="最小 OFF 継続 [s]",
+        json_schema_extra=field_extra(TIME_S),
+    )
+
+
+class NodeModel(_UnitTiming):
     key: str = Field(description="ノード名（必須、void は禁止）。|| でコメント、&& で複合キー")
     type: str | None = Field(default=None, description="ノードタイプ。例: normal, layer, capacity, aircon。raw では省略可（builder が normal を補完）")
     subtype: str | None = Field(default=None, description="サブタイプ。例: surface, internal")
@@ -284,32 +313,6 @@ class NodeModel(_StrictExtraBase):
     model: str | None = Field(default=None, description="空調の能力・COP モデル。CRIEPI / RAC / DUCT_CENTRAL / LATENT_EVALUATE。未指定時 RAC")
     mode: ScalarOrSeries | None = Field(default=None, description="空調の運転モード。OFF / HEATING / COOLING / AUTO の定数または時系列")
     ac_spec: AcSpecModel | None = Field(default=None, description="空調の機器性能")
-    min_on_timesteps: int | None = Field(
-        default=None,
-        ge=0,
-        strict=True,
-        description="この機器の最小 ON 継続 [timesteps]。未指定なら simulation.control を継承",
-    )
-    min_off_timesteps: int | None = Field(
-        default=None,
-        ge=0,
-        strict=True,
-        description="この機器の最小 OFF 継続 [timesteps]",
-    )
-    min_on_seconds: float | None = Field(
-        default=None,
-        ge=0,
-        allow_inf_nan=False,
-        description="最小 ON 継続 [s]。min_on_timesteps と併用不可",
-        json_schema_extra=field_extra(TIME_S),
-    )
-    min_off_seconds: float | None = Field(
-        default=None,
-        ge=0,
-        allow_inf_nan=False,
-        description="最小 OFF 継続 [s]",
-        json_schema_extra=field_extra(TIME_S),
-    )
     vol_zero: float | None = Field(
         default=None,
         description="停止・熱処理負荷0時の循環風量（DUCT_CENTRAL）。未指定は0。送風時はファン電力を計上",
@@ -630,7 +633,7 @@ class HumiditySourceModel(_StrictExtraBase):
         )
 
 
-class AirconModel(_StrictExtraBase):
+class AirconModel(_UnitTiming):
     key: str = Field(description="空調機名（必須）。展開後の空調ノード名")
     set: str | None = Field(default=None, description="温度制御対象ノード（必須、nodes[].key）")
     outside: str | None = Field(default=None, description="外気状態の参照ノード（必須、nodes[].key）")

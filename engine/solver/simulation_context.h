@@ -5,6 +5,7 @@
 #include "vtsim_solver.h"
 #include "vtsimnx_solver_timing.h"
 
+#include <functional>
 #include <limits>
 #include <optional>
 #include <ostream>
@@ -47,6 +48,8 @@ struct InnerCouplingContext {
     bool startedOff = false;
     bool refreshDuctCooling = false;
     bool holdCoolingSpeed = false;
+    // Only an actual provisional switch may discard the initial thermal trial.
+    std::function<bool()> tryEarlyStop{};
 };
 
 struct AirconIterationContext {
