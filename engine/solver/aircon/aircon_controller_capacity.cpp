@@ -156,20 +156,6 @@ AirconController::CapacityUnitOutcome AirconController::advanceCapacityLimitSear
     }
     if (nodeProps.aircon_step.humidity_overcool_hold && timestep_.capacityLimitBracket.count(airconKey))
         timestep_.capacityLimitBracket.at(airconKey).interpolate = true;
-    // A neighbouring room can move the root after the two endpoints
-    // were sampled. Recheck a narrow interval toward the requested
-    // temperature once; releasing the entire load would disturb the fleet.
-    if (runningUnits > 1 && nodeProps.aircon_step.rac_enthalpy_load && maxHeatCapacity &&
-        aircon::capacity::capacityWellBelowLimit(current, *maxHeatCapacity)) {
-        auto it = timestep_.capacityLimitBracket.find(airconKey);
-        if (it != timestep_.capacityLimitBracket.end() && it->second.finalVerificationPending &&
-            timestep_.capacityRecoveryAttempted.insert(airconKey).second) {
-            const double t = nodeProps.current_pre_temp;
-            const double width = capacitySearchWidthK(*maxHeatCapacity-current, context.airFlowRate);
-            const double trial = std::clamp(nodeProps.current_requested_pre_temp, t-width, t+width);
-            it->second = {std::min(t, trial), std::max(t, trial), false, true};
-        }
-    }
     bool unitAdjusted = false;
     if (maxHeatCapacity && aircon::capacity::capacityExceedsLimit(current, *maxHeatCapacity)) {
         // Moisture can push a previously feasible Newton trial over capacity.
@@ -468,7 +454,14 @@ bool AirconController::checkAndAdjustCapacity(ThermalNetwork& thermalNetwork,
     // observations and can repeatedly reopen the RH search.
     // Capacity roots also couple to one another through room temperatures.
     // Advance one root at a time, keeping all other temperature controls fixed.
-    const bool coordinateHumidityCapacity = std::any_of(candidates.begin(), candidates.end(),
+    const bool coupledRac = candidates.size() > 1 &&
+        std::all_of(candidates.begin(), candidates.end(), [&](const Candidate& c) {
+            return thermalNetwork.getNode(c.key).aircon_step.rac_enthalpy_load;
+        });
+    if (coupledRac)
+        std::sort(candidates.begin(), candidates.end(),
+                  [](const Candidate& a, const Candidate& b) { return a.key < b.key; });
+    const bool coordinateHumidityCapacity = coupledRac || std::any_of(candidates.begin(), candidates.end(),
         [&](const Candidate& candidate) { return thermalNetwork.getNode(candidate.key).aircon_step.humidity_overcool_hold; });
     std::string capacitySearchKey;
     for (const auto& candidate : candidates) {
