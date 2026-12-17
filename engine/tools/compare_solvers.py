@@ -339,8 +339,6 @@ def compare_case(case: Path, base: Path, head: Path) -> Result:
             env["VTSIMNX_BETA_" + key] = value
         case = case.with_name(case_id + ".json")
         name = f"{(name or case.stem).removesuffix(' (call)')} [{', '.join(flags)}]"
-    if name and not case.stem.startswith("house-"):
-        name = f"{name.removesuffix(' (call)')} ({case_id[:12]})"
     result = Result(name or case.stem, case.stem.startswith("house-"),
                     run_solver(base, case, env), run_solver(head, case, env), input_id=case_id)
     if result.base.ok and result.head.ok:
