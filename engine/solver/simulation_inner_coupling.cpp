@@ -327,8 +327,9 @@ void runInnerCoupling(InnerCouplingContext& ctx,
     detail::TemperatureOscillation oscillation;
     aircon::airflow::HeatSpeedTrial heatSpeed;
     heatSpeed.startup = ctx.startedOff && outerIteration == 1;
-    const bool tryHeatSpeed = !ctx.holdCoolingSpeed && ctx.constants.pressureCalc && ctx.constants.temperatureCalc &&
-        aircon::airflow::HeatSpeedTrial::enabled();
+    const bool tryHeatSpeed = ctx.constants.pressureCalc && ctx.constants.temperatureCalc &&
+        aircon::airflow::HeatSpeedTrial::shouldTry(
+            aircon::airflow::HeatSpeedTrial::enabled(), ctx.holdFanSpeed);
     const bool coupledFan = tryHeatSpeed && aircon::airflow::HeatSpeedTrial::coupledFanEnabled();
     bool refinePressure = false;
     double passTemperatureAlpha = 1.0;

@@ -366,12 +366,11 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
             if (findSpeed) ductPoint.seedRestart(ctx.ventilation,
                 ctx.thermal.getNode(ctx.aircon.getAirconKeys().front()), ctx.logs);
 
-            // The outer controller owns the maximum-speed retry. An inner
-            // sensible-only correction would undo it before measuring latent heat.
-            innerCtx.holdCoolingSpeed = ductPoint.ownsSpeed() || (airconCount == 1 && ctx.aircon.hasCapacityFlowBoost() &&
-                aircon::airflow::ductCoolingLimitEnabled() && ctx.constants.humidityCalc &&
-                !ctx.constants.moistEnthalpyEnabled &&
-                ctx.thermal.getNode(ctx.aircon.getAirconKeys().front()).current_mode == AirconRequestedMode::Cooling);
+            // Capacity-driven airflow and the operating-point search take
+            // precedence over the inner sensible-load speed correction.
+            // This must also hold with all beta options disabled (#295).
+            innerCtx.holdFanSpeed = ductPoint.ownsSpeed() ||
+                (airconCount == 1 && ctx.aircon.hasCapacityFlowBoost());
             try {
                 runInnerCoupling(innerCtx, logEnabled, iteration, initial, step, totalIterations,
                                  heatSources, forceMinTwo && iteration == 0);

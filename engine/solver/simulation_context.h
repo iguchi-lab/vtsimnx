@@ -47,7 +47,7 @@ struct InnerCouplingContext {
     aircon::airflow::HeatingFanSpeedSearch* fanSearch = nullptr;
     bool startedOff = false;
     bool refreshDuctCooling = false;
-    bool holdCoolingSpeed = false;
+    bool holdFanSpeed = false;
     // Only an actual provisional switch may discard the initial thermal trial.
     std::function<bool()> tryEarlyStop{};
 };
