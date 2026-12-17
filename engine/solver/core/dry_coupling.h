@@ -40,6 +40,11 @@ struct Result {
 // and transport on success. Fixed boundaries and previous-step nodes stay fixed.
 Result predict(VentilationNetwork& vent, ThermalNetwork& thermal,
                const SimulationConstants& constants, Method method);
+// Unset: direct Newton only for the small dry, non-HVAC stage. Explicit
+// environment settings (including 0) retain their former meaning.
+const char* selectedMode(const VentilationNetwork& vent, const ThermalNetwork& thermal,
+                         const SimulationConstants& constants);
+
 // Returns true only for a complete direct solution. Other methods just seed the solver.
 bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
                    const SimulationConstants& constants, std::ostream& logs,

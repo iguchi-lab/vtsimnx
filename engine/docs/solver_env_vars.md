@@ -1,6 +1,6 @@
 # ソルバの環境変数と計算条件の記録
 
-数値計算の切替はソルバ起動前に設定する。通常の研究計算では変更せず、公開済みの版・入力・実行ファイルを固定することを推奨する。β機能は既定OFFであり、複数を同時に有効にしても全条件に対応するわけではない。
+数値計算の切替はソルバ起動前に設定する。通常の研究計算では変更せず、公開済みの版・入力・実行ファイルを固定することを推奨する。β機能のうち第1段階の乾き熱換気連成のみ既定で直接Newtonを試行する。ほかのβ機能は既定OFF。複数を同時に有効にしても全条件に対応するわけではない。
 
 ## 計算結果・解法に関わる変数
 
@@ -15,11 +15,11 @@
 | `VTSIMNX_PRESSURE_PREDICTOR` | OFF | qr: 圧力NewtonのQR予測を試行 |
 | `VTSIMNX_THERMAL_DIRECT_LU` | KLU利用可能ならKLU、それ以外はEigen | klu / eigen（lu、sparseluも可）: 直接熱ソルバの分解器選択 |
 
-## β機能（すべて未設定時OFF）
+## β機能（熱換気連成の第1段階を除き未設定時OFF）
 
 | 変数 | 値・適用範囲 |
 |---|---|
-| `VTSIMNX_BETA_COUPLING` | newton / anderson / picard / newton_direct / newton_hvac / auto_hvac / sequential_hvac。連成試行を選択。詳しくは [auto_hvac](auto_hvac.md) |
+| `VTSIMNX_BETA_COUPLING` | 0 / newton / anderson / picard / newton_direct / newton_hvac / auto_hvac / sequential_hvac。未設定なら下記の乾き小規模回路だけ直接Newtonを試行。0は従来法。詳しくは [auto_hvac](auto_hvac.md) |
 | `VTSIMNX_BETA_HVAC_CONSTRAINTS` | 1: 空調制約モデルを試用 |
 | `VTSIMNX_BETA_DUCT_NEWTON` | 1: ダクト空調の熱・風量連成試行（前提条件あり） |
 | `VTSIMNX_BETA_DUCT_COOLING_LIMIT` | 1: ダクト冷房の能力制約 |
@@ -30,7 +30,7 @@
 | `VTSIMNX_BETA_ROOM_CONDENSATION` | 1: 室内空気の過飽和凝縮。対応外の湿り空気連成と併用しない |
 | `VTSIMNX_BETA_DUCT_EARLY_STOP` | 1: 最低速度探索におけるON試行の早期棄却 |
 
-各機能の対象・併用条件・収支・注意事項は [hvac_constraints](hvac_constraints.md) を参照。既定ではいずれも無効であり、上の値を指定しただけで全ケースに適用されるわけではない。
+各機能の対象・併用条件・収支・注意事項は [hvac_constraints](hvac_constraints.md) を参照。`VTSIMNX_BETA_COUPLING` 未設定時は、圧力と温度を計算し、湿気・濃度・湿りエンタルピー・湿り空気密度・温度緩和を使用せず、空調機・全熱交換器がない、未知圧力・温度の合計64以下かつ各1以上の回路でのみ直接Newtonを最初に試行する。不採用時は従来法。未設定時のほかのβ機能と対象外の解法は変更しない。64は密行列を使う初期標準化範囲であって物理的上限ではない。上の値を指定しただけで全ケースに適用されるわけではない。
 
 ## 診断用（未設定時OFF）
 
@@ -50,6 +50,7 @@
 - `git_revision`: ビルド時のコミット。Git情報がなければ null。
 - `git_tracked_dirty`: ビルド時に追跡済みファイルに差分があったか。未追跡ファイルは対象外。Git情報がなければ null。
 - `klu_available`: ビルド時のKLU対応有無。
+- `coupling_default_policy`: 環境変数未設定時の連成試行方針（`newton_direct_dry_small`）。実際の試行・採用はログで確認する。
 - `fan_ratio_tolerance`: 最終ファン曲線の速度比に対する基本許容幅（実風量の一致判定や温度・湿度等の許容値は別）。
 - `fan_trial_ratio_tolerance`: 増風予測・速度候補切替の判定幅。最終収束許容幅とは別。
 - `environment`: 上記の許可リストだけを記録。未設定は null、空文字は空文字のまま記録。入力条件によって機能が適用されたかどうかはログ・診断を参照。

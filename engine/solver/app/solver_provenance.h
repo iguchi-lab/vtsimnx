@@ -59,6 +59,7 @@ inline nlohmann::json collect() {
 #else
         {"klu_available", false},
 #endif
+        {"coupling_default_policy", "newton_direct_dry_small"},
         {"fan_ratio_tolerance", aircon::airflow::kFanRatioTol},
         {"fan_trial_ratio_tolerance", aircon::airflow::kFanTrialRatioTol},
         {"environment", std::move(env)},

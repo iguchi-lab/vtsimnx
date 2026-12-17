@@ -360,7 +360,8 @@ void runInnerCoupling(InnerCouplingContext& ctx,
 
     // Only a supply humidity update can reopen our own active cooling
     // constraint. Never override a controller bracket or a rejected state.
-    const char* mode = (outerIteration == 0 || ctx.refreshDuctCooling) ? std::getenv("VTSIMNX_BETA_COUPLING") : nullptr;
+    const char* mode = (outerIteration == 0 || ctx.refreshDuctCooling)
+        ? beta_coupling::selectedMode(ctx.ventilation, ctx.thermal, ctx.constants) : nullptr;
     const bool automatic = mode && std::string_view(mode) == "auto_hvac";
     const bool hvacMode = mode && (automatic || std::string_view(mode) == "newton_hvac");
     bool reuseDryState = false;

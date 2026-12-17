@@ -1004,10 +1004,35 @@ Result predict(VentilationNetwork& vent, ThermalNetwork& thermal,
     return solveTrial(vent,thermal,constants,method,nullptr);
 }
 
+const char* selectedMode(const VentilationNetwork& vent, const ThermalNetwork& thermal,
+                         const SimulationConstants& constants) {
+    if (const char* mode = std::getenv("VTSIMNX_BETA_COUPLING")) return mode;
+    // Stage 1: the numerical method alone, without changing HVAC loads,
+    // moisture transport, or the requested relaxation. The Newton model
+    // uses dense matrices, so start with a bounded number of unknowns.
+    if (!constants.pressureCalc || !constants.temperatureCalc || constants.humidityCalc ||
+        constants.concentrationCalc || constants.moistEnthalpyEnabled ||
+        constants.ventilationMoistDensity || constants.temperatureRelaxation != 1.0)
+        return nullptr;
+    constexpr std::size_t maxUnknowns = 64;
+    std::size_t temperatures = 0, pressures = 0;
+    const auto& tg = thermal.getGraph();
+    for (auto v : boost::make_iterator_range(boost::vertices(tg))) {
+        if (tg[v].type == "aircon" || tg[v].type == "hrv") return nullptr;
+        if (tg[v].calc_t && ++temperatures > maxUnknowns) return nullptr;
+    }
+    if (!temperatures) return nullptr;
+    const auto& vg = vent.getGraph();
+    for (auto v : boost::make_iterator_range(boost::vertices(vg))) {
+        if (vg[v].calc_p && temperatures + ++pressures > maxUnknowns) return nullptr;
+    }
+    return pressures ? "newton_direct" : nullptr;
+}
+
 bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
                    const SimulationConstants& constants, std::ostream& logs,
                    const char** rejection, bool solveDuct, bool* refreshCooling) {
-    const char* raw = std::getenv("VTSIMNX_BETA_COUPLING");
+    const char* raw = selectedMode(vent, thermal, constants);
     if (!raw) return false;
     const std::string_view mode(raw);
     const bool hvac = mode == "newton_hvac" || mode == "auto_hvac";
