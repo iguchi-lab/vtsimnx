@@ -25,16 +25,27 @@ inline bool heatingResponseEnabled(const char* flag, std::size_t runningUnits) {
 constexpr double kCapacityConvergenceRelTol = 0.001;
 constexpr double kCapacityConvergenceAbsTol = 1.0;  // [W]
 
-inline double capacityToleranceW(double maxQ) {
-    return std::abs(maxQ) * kCapacityConvergenceRelTol + kCapacityConvergenceAbsTol;
+inline double capacityToleranceW(double target) {
+    return std::min(std::abs(target),
+                    std::abs(target) * kCapacityConvergenceRelTol + kCapacityConvergenceAbsTol);
 }
 
-// The rating is a physical upper bound. Only floating-point roundoff
-// is allowed above it; the search tolerance is on the feasible side.
+// Place the existing numerical search band entirely below the physical rating.
+// The half-rating case also covers equipment rated below the absolute tolerance.
+inline double boundedSearchTargetW(double rating) {
+    return std::max(0.0, std::max(rating / 2.0,
+        (rating - kCapacityConvergenceAbsTol) / (1.0 + kCapacityConvergenceRelTol)));
+}
+
+inline bool physicalCapacityExceedsLimit(double currentQ, double rating) {
+    return std::isfinite(currentQ) && std::isfinite(rating) &&
+           currentQ > rating + 64.0 * std::numeric_limits<double>::epsilon() *
+               std::max(1.0, std::abs(rating));
+}
+
 inline bool capacityExceedsLimit(double currentQ, double maxQ) {
     return std::isfinite(currentQ) && std::isfinite(maxQ) &&
-           currentQ > maxQ + 64.0 * std::numeric_limits<double>::epsilon() *
-               std::max(1.0, std::abs(maxQ));
+           currentQ > maxQ + capacityToleranceW(maxQ);
 }
 
 inline bool capacityWellBelowLimit(double currentQ, double maxQ) {
