@@ -182,7 +182,7 @@ AirconController::CapacityUnitOutcome AirconController::advanceCapacityLimitSear
             const double threshold = context.fanFlowRate + aircon::airflow::kCapacityBoostFlowM3s;
             if (flow && (ductCoolingFallback || *flow > threshold)) {
                 aircon::airflow::DuctCentralFlowWrite write;
-                write.ratioTol = aircon::airflow::kFanRatioTol;
+                write.ratioTol = aircon::airflow::kFanTrialRatioTol;
                 write.fixedFlowTolM3s = aircon::airflow::kCircuitFlowTolM3s;
                 if (ductCoolingFallback) {
                     write.fanUpdate = aircon::airflow::FanSpeedUpdate::IncreaseOnly;

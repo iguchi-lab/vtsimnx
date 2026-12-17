@@ -21,8 +21,8 @@ bool refineDuctFan() {
     return mode && beta_coupling::usesHvacLoads(mode);
 }
 
-double fanTolerance(double request) {
-    return std::max(1e-5, aircon::airflow::kFanRatioTol * request);
+double fanTrialTolerance(double request) {
+    return std::max(1e-5, aircon::airflow::kFanTrialRatioTol * request);
 }
 
 inline std::optional<double> readSpecPositive(const nlohmann::json& spec,
@@ -204,11 +204,12 @@ bool updateDuctCentralFanAffinity(VentilationNetwork& ventNetwork,
     }
 
     // The outer correction compares the solved fan curve with the load command.
-    // Scale the rated-curve tolerance by requested speed at low load.
+    // The beta trial uses a relative tolerance at low load; the caller
+    // may require a stricter final curve match.
     const bool refine = update == FanSpeedUpdate::Damped && refineDuctFan() &&
         vDsgn && fans.size() == 1 && lambda > 0.0;
     if (refine) {
-        ratioTol = std::min(ratioTol, fanTolerance(lambda));
+        ratioTol = std::min(ratioTol, fanTrialTolerance(lambda));
     }
 
     bool updated = false;
@@ -428,17 +429,17 @@ bool HeatSpeedTrial::correct(VentilationNetwork& ventilation, const Graph& therm
     if (!(speed <= 1 && request > 0)) return false;
     const bool refine = refineDuctFan();
     if (aligned && coupledFanEnabled()) {
-        const double tol = fanTolerance(request);
+        const double tol = fanTrialTolerance(request);
         // Large late reductions can undo a safety increase and start a
         // two-cycle near minimum output. Leave them to the outer search.
         if (lateCorrection && speed - request > 10 * tol) return false;
         if (std::abs(speed - request) <= tol &&
             std::abs(speed * speed - request * request) <= tol) return false;
-        if (request - speed > kFanRatioTol) return false;
+        if (request - speed > kFanTrialRatioTol) return false;
     } else if (refine && aligned && speed < request) {
         // Only small upward corrections left by the ordinary safety predictor.
-        if (request - speed <= fanTolerance(request) || request - speed > kFanRatioTol) return false;
-    } else if (speed - request <= (refine ? fanTolerance(request) : kFanRatioTol)) {
+        if (request - speed <= fanTrialTolerance(request) || request - speed > kFanTrialRatioTol) return false;
+    } else if (speed - request <= (refine ? fanTrialTolerance(request) : kFanTrialRatioTol)) {
         return false;
     }
     const double trial = root.next(speed, request, floor, true);
@@ -505,8 +506,8 @@ bool increaseAirflowForCoupledSolve(VentilationNetwork& ventNetwork,
         }
         bool fanPresent = false;
         DuctCentralFlowWrite write;
-        write.ratioTol = kFanRatioTol;
-        write.fixedFlowTolM3s = std::max(kMinCircuitFlowTolM3s, kFanRatioTol * std::max(currentFlow, *target));
+        write.ratioTol = kFanTrialRatioTol;
+        write.fixedFlowTolM3s = std::max(kMinCircuitFlowTolM3s, kFanTrialRatioTol * std::max(currentFlow, *target));
         write.fanUpdate = FanSpeedUpdate::IncreaseOnly;
         write.fanPresent = &fanPresent;
         write.requireIntakeForFixedFlow = true;

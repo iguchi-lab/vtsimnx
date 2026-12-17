@@ -21,7 +21,7 @@ def test_solver_provenance(isolated_solver, monkeypatch, source_temp, expected):
     assert meta["environment"]["VTSIMNX_BETA_COUPLING"] is None
     assert meta["environment"]["VTSIMNX_HEAT_SPEED"] == "0"
     assert meta["environment"]["VTSIMNX_RH95_FIRST"] == ""
-    assert meta["fan_ratio_tolerance"] > 0
+    assert 0 < meta["fan_ratio_tolerance"] <= meta["fan_trial_ratio_tolerance"]
     assert isinstance(meta["klu_available"], bool)
     assert meta["git_revision"] is None or re.fullmatch(r"[0-9a-f]{40,64}", meta["git_revision"])
     assert meta["git_tracked_dirty"] in (True, False, None)

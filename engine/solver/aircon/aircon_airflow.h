@@ -29,8 +29,9 @@ bool updateDuctCentralCircuitFixedFlows(VentilationNetwork& ventNetwork,
 
 enum class FanSpeedUpdate { Direct, IncreaseOnly, Damped };
 
-// DUCT_CENTRAL の目標書き込みで使う許容差。値は既存の直書きと同じ。
-constexpr double kFanRatioTol = 1e-3;              // [-] 速度比
+// DUCT_CENTRAL の最終目標書き込みと、候補を作る試行の判定は別の尺度。
+constexpr double kFanRatioTol = 1e-5;              // [-] 最終速度比
+constexpr double kFanTrialRatioTol = 1e-3;         // [-] 速度候補・増風予測の切替幅
 constexpr double kCircuitFlowTolM3s = 1e-4;        // [m3/s] 回路 fixed_flow
 constexpr double kMinCircuitFlowTolM3s = 1e-6;     // [m3/s]
 constexpr double kAbsFlowSnapM3s = 1e-4;           // [m3/s] 極小目標を 0 へ
@@ -97,7 +98,7 @@ struct HeatSpeedTrial {
         return enabled && !holdFanSpeed;
     }
     static bool allowOppositeFloor(bool startup, unsigned pass, bool floor, double speed) {
-        return startup && pass == 0 && floor && speed >= 1.0 - kFanRatioTol && speed <= 1.0;
+        return startup && pass == 0 && floor && speed >= 1.0 - kFanTrialRatioTol && speed <= 1.0;
     }
     bool startup = false;
     bool lateCorrection = false;

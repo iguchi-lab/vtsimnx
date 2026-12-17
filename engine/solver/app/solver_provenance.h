@@ -60,6 +60,7 @@ inline nlohmann::json collect() {
         {"klu_available", false},
 #endif
         {"fan_ratio_tolerance", aircon::airflow::kFanRatioTol},
+        {"fan_trial_ratio_tolerance", aircon::airflow::kFanTrialRatioTol},
         {"environment", std::move(env)},
     };
 }

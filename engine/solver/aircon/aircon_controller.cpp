@@ -352,7 +352,7 @@ void AirconController::prepareAirflowForSolve(ThermalNetwork& thermalNetwork,
                 target = trial->second.ratio * node.ac_spec["V_inner"]["cooling"]["dsgn"].get<double>();
         }
         aircon::airflow::applyDuctCentralTargetFlow(ventNetwork, node, mode, target,
-            aircon::airflow::kFanRatioTol, aircon::airflow::kCircuitFlowTolM3s);
+            aircon::airflow::kFanTrialRatioTol, aircon::airflow::kCircuitFlowTolM3s);
     }
 }
 
