@@ -1,4 +1,6 @@
 """Duct heating, actual room temperature at capacity, and recovery of setpoint."""
+from datetime import datetime, timedelta
+
 import numpy as np
 import pytest
 
@@ -8,7 +10,7 @@ from tests_py.test_humidistat_fan_network import fan_case
 
 
 @pytest.mark.parametrize("balance", ["volume", "mass"])
-@pytest.mark.parametrize("dt,maximum", [(60, None), (3600, None), (3600, 9.)])
+@pytest.mark.parametrize("dt,maximum", [(60, None), (300, None), (600, None), (3600, None), (3600, 9.)])
 def test_duct_heating_limit(balance, dt, maximum, tmp_path, monkeypatch):
     monkeypatch.setenv("VTSIMNX_BETA_HVAC_CONSTRAINTS", "1")
     monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "auto_hvac")
@@ -19,8 +21,8 @@ def test_duct_heating_limit(balance, dt, maximum, tmp_path, monkeypatch):
     count = 3600 // dt
     outside = np.repeat([5, 2, 0, 20, 17, 3, 15, 19, 18, 20], count)
     modes = np.repeat(["HEATING"] * 6 + ["OFF", "HEATING", "HEATING", "HEATING"], count)
-    raw["simulation"]["index"].update(timestep=dt, length=len(outside),
-                                      end="2000-01-01T09:59:00" if dt == 60 else "2000-01-01T09:00:00")
+    end = datetime(2000, 1, 1) + timedelta(seconds=(len(outside)-1)*dt)
+    raw["simulation"]["index"].update(timestep=dt, length=len(outside), end=end.isoformat())
     raw["nodes"][0].update(t=outside.tolist(), x=[0.005] * len(outside))
     for node in raw["nodes"][1:]:
         node["x"] = 0.005
@@ -58,6 +60,14 @@ def test_duct_heating_limit(balance, dt, maximum, tmp_path, monkeypatch):
             else 1.2 * series("vent_flow_rate", "return->AC"))
     lift = series("thermal_temperature", "AC") - series("thermal_temperature", "return")
     np.testing.assert_allclose((mdot * 1006. * lift)[limited], rating, rtol=0, atol=0.01)
+    # The existing direct duct limit is defined on dry heat. Quantify
+    # its difference from the air-side enthalpy at the measured state.
+    xi, xs = series("humidity_x", "return"), series("humidity_x", "AC")
+    np.testing.assert_allclose(xi[limited], .005, rtol=0, atol=1e-8)
+    np.testing.assert_allclose(xs[limited], xi[limited], rtol=0, atol=1e-8)
+    air_side = mdot*(1006. + 1846.*xi)*lift
+    np.testing.assert_allclose(air_side[limited]-heat[limited],
+                               rating*1846.*.005/1006., rtol=0, atol=.02)
     assert out["metrics"]["aircon_capacity_recalc"] == 0
     assert out["metrics"]["auto_hvac"]["by_state"]["duct"]["accepted"] > 0
     assert "ductHeatingLimited=1" in (art / "solver.log").read_text()

@@ -1,4 +1,6 @@
 """Duct cooling at finite total capacity with a separate return and supply."""
+from datetime import datetime, timedelta
+
 import numpy as np
 import pytest
 
@@ -16,6 +18,8 @@ from vtsimnx.archenv.archenv import saturation_vapor_pressure_pa, vapor_pressure
     ("bf", .018, 3600, 8.),
     ("coil_aoaf", .018, 3600, None),
     ("rh95", .018, 60, None),
+    ("rh95", .018, 300, None),
+    ("rh95", .018, 600, None),
 ])
 def test_duct_cooling_limit(coupled, balance, method, x, dt, maximum, tmp_path, monkeypatch):
     monkeypatch.setenv("VTSIMNX_BETA_HVAC_CONSTRAINTS", "1")
@@ -29,8 +33,8 @@ def test_duct_cooling_limit(coupled, balance, method, x, dt, maximum, tmp_path, 
     if dt == 3600 and method == "rh95":
         outside[0] = 41  # sensible demand only 7338 W, dehumidification can bind
     modes = ["COOLING"] * 4 + ["OFF"] + ["COOLING"] * 5
-    raw["simulation"]["index"].update(timestep=dt, end="2000-01-01T00:09:00" if dt == 60
-                                      else "2000-01-01T09:00:00")
+    end = datetime(2000, 1, 1) + timedelta(seconds=(len(outside)-1)*dt)
+    raw["simulation"]["index"].update(timestep=dt, end=end.isoformat())
     raw["nodes"][0].update(t=outside, x=[x] * len(outside))
     for node in raw["nodes"][1:]:
         node["x"] = x
@@ -83,6 +87,16 @@ def test_duct_cooling_limit(coupled, balance, method, x, dt, maximum, tmp_path, 
     removal = mass * np.maximum(0., xi - xs)
     np.testing.assert_allclose(latent, removal * (2500800. - 2366.8 * supply), rtol=0, atol=.03)
     assert np.all(vapor_pressure_from_humidity_ratio_pa(xs[on]) <= saturation_vapor_pressure_pa(supply[on]))
+    # h_in - h_out also contains vapour sensible heat and the enthalpy
+    # carried by the drained liquid relative to the chosen reference.
+    def h(t, humidity):
+        return 1006.*t + (2500800. + 1846.*t)*humidity
+
+    air_side = mass*(h(inlet, xi)-h(supply, xs))
+    vapour = mass*1846.*xi*(inlet-supply)
+    liquid = removal*(1846. + 2366.8)*supply
+    np.testing.assert_allclose((air_side-total)[on], (vapour+liquid)[on], atol=.05, rtol=0)
+    assert np.all(air_side[limited] > rating)
     assert "ductCoolingLimited=1" in (art / "solver.log").read_text()
     assert out["metrics"]["aircon_capacity_recalc"] == 0
 
