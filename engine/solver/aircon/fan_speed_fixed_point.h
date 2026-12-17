@@ -18,6 +18,17 @@ public:
             return std::clamp(requested, 0.0, 1.0);
         }
         double step = kDamping;
+        // The minimum-flow law is continuous at its floor. A sign change
+        // brackets the root even if the floor diagnostic toggles. Interpolate
+        // inside that bracket rather than repeatedly crossing it by damping.
+        if (previous_ && residual * (previous_->requested - previous_->speed) < 0.0 &&
+            std::abs(speed - previous_->speed) > kMinSpeedChange) {
+            const double oldResidual = previous_->requested - previous_->speed;
+            const double root = speed - residual * (speed - previous_->speed) /
+                (residual - oldResidual);
+            previous_ = Point{speed, requested, minimumProcess};
+            return std::clamp(root, 0.0, 1.0);
+        }
         if (previous_ && previous_->minimumProcess == minimumProcess &&
             std::abs(residual) < std::abs(previous_->requested - previous_->speed) &&
             std::abs(speed - previous_->speed) > kMinSpeedChange) {

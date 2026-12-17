@@ -1,3 +1,4 @@
+#include "core/ventilation/air_density.h"
 #include "core/ventilation/pressure_solver_impl.h"
 #include "core/ventilation/pressure_fallback_solver.h"
 #include "core/ventilation/edge_mutation_guard.h"
@@ -69,7 +70,7 @@ PressureFallbackSolver::InterfaceFreezeResult PressureFallbackSolver::freezeInte
             if (ventilation::flow_curve::massBalance()) {
                 fixedFlow *= ventilation::massFlowRatio(
                     FlowCalculation::resolveFlowLaw(ep), itf->second,
-                    calculateDensity(g[sv].current_t), calculateDensity(g[tv].current_t));
+                    ventilation::dryDensity(g[sv].current_t, g[sv].current_x), ventilation::dryDensity(g[tv].current_t, g[tv].current_x));
             }
             edgeGuard.convertToFixedFlow(e, fixedFlow);
             result.frozenFlows.emplace_back(e, itf->second);

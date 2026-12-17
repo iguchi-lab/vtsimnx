@@ -251,6 +251,8 @@ builder / validation は、時系列になり得るフィールドを **`simulat
 - `ventilation_opening_density` は既定の `"upwind"` のままでよい。`"rho0"` との差は実住宅で 0.5% 以下。`"rho0"` は体積収支との比較用である。
 - `tolerance.ventilation` を 1e-12 m³/s のように極端に小さくする必要は通常ない（既知の端ケースは [記録](../../docs/records/vent_mass_balance_house_2026-12-14.md)）。
 
+- `ventilation_density: "moist"` は湿度差による浮力を含む選択式の計算（#333）。圧力と開口には湿り空気密度、質量収支には乾き空気密度を用いる。省略・`"dry"` は従来方式。質量収支・風上密度・湿気連成を使用すること。
+
 補足（濃度/湿度）:
 
 - **`simulation.calc_flag.c`**: 濃度計算（c）の全体ON/OFF

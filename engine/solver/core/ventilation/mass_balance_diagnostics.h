@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/ventilation/air_density.h"
 #include "../../vtsim_solver.h"
 #include "core/ventilation/pressure_balance.h"
 #include "core/ventilation/pressure_solver.h"
@@ -65,7 +66,10 @@ inline MassBalanceDiagnostics computeUpwindMassBalanceDiagnostics(
             continue;
         }
         if (q == 0.0 || sv == tv) continue;
-        const double rhoUp = calculateDensity(graph[q > 0.0 ? sv : tv].current_t);
+        const bool moist = flow_curve::runtimeTuning().moistDensity;
+        const auto& upstream = graph[q > 0.0 ? sv : tv];
+        const double rhoUp = moist && FlowCalculation::isFixedVolumeFlowEdge(graph[e])
+            ? PhysicalConstants::DENSITY_DRY_AIR : dryDensity(upstream.current_t, upstream.current_x);
         const double m = rhoUp * q;
         accumulate(graph[sv].key, -1.0, q, m);
         accumulate(graph[tv].key, 1.0, q, m);
@@ -84,7 +88,7 @@ inline MassBalanceDiagnostics computeUpwindMassBalanceDiagnostics(
         out.maxAbsVolume = std::max(out.maxAbsVolume, std::abs(rv));
         out.maxAbsMass = std::max(out.maxAbsMass, std::abs(rm));
         out.maxAbsVolumeEquivalent = std::max(
-            out.maxAbsVolumeEquivalent, std::abs(rm) / calculateDensity(graph[v].current_t));
+            out.maxAbsVolumeEquivalent, std::abs(rm) / dryDensity(graph[v].current_t, graph[v].current_x));
         const double through = throughput[key];
         if (through > 0.0 && std::abs(rm) / through > out.maxRelative) {
             out.maxRelative = std::abs(rm) / through;

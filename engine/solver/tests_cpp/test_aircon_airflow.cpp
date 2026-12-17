@@ -159,6 +159,14 @@ int main() {
     }
     {
         aircon::airflow::FanSpeedFixedPoint solver;
+        // A sign-changing residual brackets the continuous minimum-flow law,
+        // including when its diagnostic changes or the residual grows.
+        solver.next(0.10, 0.101, true);
+        expectNear(solver.next(0.102, 0.098, false), 0.1004, 1e-12,
+                   "a sign-changing residual stays inside the bracket");
+    }
+    {
+        aircon::airflow::FanSpeedFixedPoint solver;
         solver.next(0.5, 0.2, false);
         expectNear(solver.next(0.35, 0.06, false), 0.03, 1e-12,
                    "a steep secant must retain flow for a positive load");

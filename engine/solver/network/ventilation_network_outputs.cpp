@@ -180,7 +180,7 @@ std::vector<double> VentilationNetwork::collectConcentrationFluxValues(
         const auto it = nodeState.keyToVertex.find(up.key);
         if (it == nodeState.keyToVertex.end()) continue;
         const auto& state = nodeState.graph[it->second];
-        const double qEff = transport::concentrationFlow(ep, state.current_t, constants) * (1.0 - ep.eta);
+        const double qEff = transport::concentrationFlow(ep, state.current_t, state.current_x, constants) * (1.0 - ep.eta);
         values[i] = qEff * state.current_c;
     }
     return values;

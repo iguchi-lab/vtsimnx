@@ -596,6 +596,23 @@ SimulationConstants parseSimulationConstants(const nlohmann::json& config,
         });
     }
 
+    if (sim.contains("ventilation_density") && !sim["ventilation_density"].is_null()) {
+        const auto& value = sim["ventilation_density"];
+        if (!value.is_string() ||
+            (value.get<std::string>() != "dry" && value.get<std::string>() != "moist"))
+            throw std::runtime_error("Invalid simulation.ventilation_density (dry|moist)");
+        outConstants.ventilationMoistDensity = value.get<std::string>() == "moist";
+        if (outConstants.ventilationMoistDensity &&
+            (!outConstants.ventilationMassBalance || outConstants.ventilationOpeningDensityRho0))
+            throw std::runtime_error("moist ventilation_density requires mass balance and upwind density");
+        if (outConstants.ventilationMoistDensity && outConstants.pressureCalc &&
+            outConstants.humidityCalc && !outConstants.moistureCouplingEnabled)
+            throw std::runtime_error("moist ventilation_density requires coupled humidity");
+    }
+    logLine([&](std::ostringstream& oss) {
+        oss << "  ventilation_density: " << (outConstants.ventilationMoistDensity ? "moist" : "dry");
+    });
+
     // Concentration units are semantic input, independent of the pressure solver.
     if (sim.contains("concentration_basis") && !sim["concentration_basis"].is_null()) {
         const auto& value = sim["concentration_basis"];

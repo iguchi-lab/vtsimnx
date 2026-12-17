@@ -1,3 +1,4 @@
+#include "core/ventilation/air_density.h"
 #include "core/ventilation/pressure_constraints.h"
 #include "core/ventilation/newton_branches.h"
 #include "core/ventilation/flow_calculation.h"
@@ -166,7 +167,7 @@ private:
                 double ratio = 1.0;
                 if (mass_) {
                     ratio = ventilation::massFlowRatio(
-                        term.law, q, densityAt(term.source), densityAt(term.target));
+                        term.law, q, dryDensityAt(term.source), dryDensityAt(term.target));
                     q *= ratio;
                 }
                 if (term.out) outflow += q;
@@ -212,7 +213,7 @@ private:
                 }
                 if (mass_) {
                     const double ratio =
-                        ventilation::massFlowRatio(term.law, q, sourceDensity, targetDensity);
+                        ventilation::massFlowRatio(term.law, q, dryDensityAt(term.source), dryDensityAt(term.target));
                     q *= ratio;
                     derivative *= ratio;
                 }
@@ -255,9 +256,13 @@ private:
     std::vector<Term> terms_;
     std::vector<int> parameterIndices_;
 
+    double dryDensityAt(Vertex v) const {
+        return ventilation::dryFromPressureDensity(densityAt(v), graph_[v].current_x);
+    }
+
     double densityAt(Vertex v) const {
         return densityByVertex_ != nullptr ? (*densityByVertex_)[static_cast<size_t>(v)]
-                                          : calculateDensity(graph_[v].current_t);
+                                          : ventilation::pressureDensity(graph_[v].current_t, graph_[v].current_x);
     }
 };
 
@@ -270,8 +275,8 @@ public:
         const auto& target = graph[boost::target(edge, graph)];
         fixedSource_ = source.current_p;
         fixedTarget_ = target.current_p;
-        const double sourceDensity = calculateDensity(source.current_t);
-        const double targetDensity = calculateDensity(target.current_t);
+        const double sourceDensity = ventilation::pressureDensity(source.current_t, source.current_x);
+        const double targetDensity = ventilation::pressureDensity(target.current_t, target.current_x);
         sourceHead_ = sourceDensity * archenv::GRAVITY * graph[edge].h_from;
         targetHead_ = targetDensity * archenv::GRAVITY * graph[edge].h_to;
         if (ventilation::flow_curve::massBalance()) {

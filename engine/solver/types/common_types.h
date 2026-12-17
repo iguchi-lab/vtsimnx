@@ -59,6 +59,7 @@ struct SimulationConstants {
     // simulation.ventilation_balance（#155）。true（既定 "mass"／キーなし）は質量収支・移流 ρ(T)·Q。
     // false（明示 "volume"）は互換用の体積収支・移流 ρ0·Q。
     bool ventilationMassBalance = true;
+    bool ventilationMoistDensity = false; // #333: total density for pressure, dry mass for transport
     // simulation.ventilation_opening_density="rho0"。mass のときだけ有効で、開口・圧損の係数を ρ0 に戻す。
     bool ventilationOpeningDensityRho0 = false;
     // thermalTolerance は後方互換の代表値（空調温度差 [K]）。

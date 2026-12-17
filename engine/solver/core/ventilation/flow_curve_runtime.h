@@ -13,6 +13,7 @@ struct RuntimeTuning {
     double fanSmoothingWidthPa = kDefaultFanSmoothingWidthPa;
     // simulation.ventilation_balance="mass" / ventilation_opening_density（#155）
     bool massBalance = false;
+    bool moistDensity = false;
     bool openingDensityUpwind = true;
 };
 
@@ -41,6 +42,7 @@ inline void applySimulationTuning(const SimulationConstants& constants) {
     tuning.pressureLinearLimitPa = effectivePressureLinearLimitPa(constants);
     tuning.fanSmoothingWidthPa = effectiveFanSmoothingWidthPa(constants);
     tuning.massBalance = constants.ventilationMassBalance;
+    tuning.moistDensity = constants.ventilationMoistDensity;
     tuning.openingDensityUpwind = !constants.ventilationOpeningDensityRho0;
 }
 
