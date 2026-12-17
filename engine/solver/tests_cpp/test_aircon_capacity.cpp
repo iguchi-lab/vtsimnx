@@ -194,20 +194,20 @@ int main() {
         node.current_pre_temp = 24.0;
         node.aircon_control_state = AirconControlState::CapacityLimited;
 
-        // 冷房: bracket 幅は大きいが、現在能力は max±tol 内（tol = 500*0.001+1 = 1.5W）
+        // 冷房: bracket 幅は大きいが、現在能力は上限以下の tol 内（tol = 500*0.001+1 = 1.5W）
         aircon::capacity::CapacityBracketMap brackets;
         brackets["AC1"] = aircon::capacity::CapacityBracket{24.0, 34.0, false};
         bool adjustmentMade = false;
         std::ostringstream oss;
         // inlet≈setpoint にして公式補正を nullopt にし、bracket 経路へ
-        aircon::capacity::applyExceededCapacityAdjustment(
+        aircon::capacity::applyUnderCapacityBracketAdjustment(
             "AC1",
             node,
             OperationMode::Cooling,
             /*indoorTemp=*/24.0,
             /*airFlowRate=*/0.1,
             /*maxHeatCapacity=*/500.0,
-            /*currentTotal=*/500.4,
+            /*currentTotal=*/499.6,
             brackets,
             oss,
             adjustmentMade);
@@ -222,6 +222,23 @@ int main() {
                    "state stays CapacityLimited");
         expectTrue(oss.str().find("二分探索収束") != std::string::npos,
                    "log should indicate capacity convergence");
+    }
+
+    // An excess smaller than the search tolerance must still be re-solved.
+    {
+        VertexProperties node;
+        node.key = "AC_SMALL_EXCESS";
+        node.on = true;
+        node.current_pre_temp = 24.0;
+        aircon::capacity::CapacityBracketMap brackets;
+        brackets[node.key] = {24.0, 34.0, false};
+        bool adjusted = false;
+        std::ostringstream oss;
+        aircon::capacity::applyExceededCapacityAdjustment(
+            node.key, node, OperationMode::Cooling, 24.0, 0.1, 500.0,
+            500.4, brackets, oss, adjusted);
+        expectTrue(adjusted, "sub-watt excess must trigger another thermal solve");
+        expectTrue(node.current_pre_temp > 24.0, "cooling excess relaxes setpoint");
     }
 
     // 未収束なら中点へ動かし、bracket は残す（次回も探索継続）
