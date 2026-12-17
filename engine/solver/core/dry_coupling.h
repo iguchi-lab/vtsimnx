@@ -40,7 +40,7 @@ struct Result {
 // and transport on success. Fixed boundaries and previous-step nodes stay fixed.
 Result predict(VentilationNetwork& vent, ThermalNetwork& thermal,
                const SimulationConstants& constants, Method method);
-// Unset: direct Newton only for the small dry, non-HVAC stage. Explicit
+// Unset: direct Newton for small dry or passive-moist non-HVAC networks. Explicit
 // environment settings (including 0) retain their former meaning.
 const char* selectedMode(const VentilationNetwork& vent, const ThermalNetwork& thermal,
                          const SimulationConstants& constants);
