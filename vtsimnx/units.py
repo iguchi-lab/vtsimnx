@@ -23,6 +23,7 @@ HUMIDITY_RATIO: Final = "kg/kg'"  # 絶対湿度（乾き空気基準）
 MOISTURE_GEN_KG_S: Final = "kg/s"
 TIME_S: Final = "s"
 CONCENTRATION: Final = "-"  # モデル依存（無次元または kg/m3 等）
+CONCENTRATION_FLUX: Final = "c*m3/s"  # 実体積または乾き空気の基準体積
 THERMAL_MASS_J_K: Final = "J/K"
 SOLAR_IRRADIANCE_W_M2: Final = "W/m2"
 
@@ -35,6 +36,7 @@ FIELD_UNITS: Mapping[str, str] = {
     "vol": VOLUME_FLOW_M3_S,  # solver/builder 内部は m3/s を基本とする
     "x": HUMIDITY_RATIO,
     "c": CONCENTRATION,
+    "dust_generation": CONCENTRATION_FLUX,
     "conductance": CONDUCTANCE_W_K,
     "u_value": U_VALUE_W_M2K,
     "area": AREA_M2,
@@ -67,7 +69,7 @@ SERIES_UNITS: Mapping[str, str] = {
     "humidity_x": HUMIDITY_RATIO,
     "humidity_flux": MASS_FLOW_KG_S,
     "concentration_c": CONCENTRATION,
-    "concentration_flux": MASS_FLOW_KG_S,
+    "concentration_flux": CONCENTRATION_FLUX,
     "aircon_sensible_heat": HEAT_RATE_W,
     "aircon_latent_heat": HEAT_RATE_W,
     "aircon_reheat": HEAT_RATE_W,
@@ -112,6 +114,7 @@ __all__ = [
     "MOISTURE_GEN_KG_S",
     "TIME_S",
     "CONCENTRATION",
+    "CONCENTRATION_FLUX",
     "THERMAL_MASS_J_K",
     "SOLAR_IRRADIANCE_W_M2",
     "FIELD_UNITS",

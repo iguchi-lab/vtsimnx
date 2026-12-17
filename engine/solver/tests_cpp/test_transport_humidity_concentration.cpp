@@ -66,6 +66,7 @@ SimulationConstants makeConstants() {
     c.temperatureCalc = false;
     c.humidityCalc = true;
     c.concentrationCalc = true;
+    c.concentrationMixingRatio = true;
     c.timestep = 3600; // 1h
     return c;
 }

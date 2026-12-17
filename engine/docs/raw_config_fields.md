@@ -44,6 +44,7 @@
 | `max_coupling_iteration` | integer |  |  | > 0 |  | 旧形式。iteration の同名値より後に読まれ上書きする |
 | `max_aircon_control_iteration` | integer |  |  | > 0 |  | 旧形式。iteration の同名値より後に読まれ上書きする |
 | `wind_pressure_nodes` | string[] |  |  |  |  | 風圧継続の対象とする固定圧ノード。未指定なら行き止まり除去前の calc_p=false 全ノード、空配列で無効空配列で風圧継続を無効化する。 |
+| `concentration_basis` | `"per_volume"` / `"mixing_ratio"` |  |  |  |  | 濃度の基準。per_volume（既定）は実体積あたり、mixing_ratio は ppm 等の乾き空気基準混合比 |
 | `ventilation_balance` | `"volume"` / `"mass"` |  |  |  |  | 換気の圧力収支と熱・湿気の移流。キー省略は mass（質量流量収支・移流 ρ(T_風上)·Q）。volume は互換用の体積流量収支・移流 ρ0·Q（指定風量は ρ0·vol）（#155） |
 | `ventilation_opening_density` | `"upwind"` / `"rho0"` |  |  |  |  | ventilation_balance=mass のときだけ指定可。開口・圧損の係数の密度。upwind（既定）は風上 ρ(T)、rho0 は 1.2 kg/m³ |
 

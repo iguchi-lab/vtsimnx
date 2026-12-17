@@ -345,9 +345,16 @@ static bool runSimulationLoop(const InputData& inputData,
                 if (!schemasWritten) {
                     std::string schemaErr;
                     const std::string schemaPathStr = schemaPath.string();
-                    if (!ArtifactIO::writeJsonToFile(schemaPathStr.c_str(),
-                                                     ArtifactIO::schemaToJson(simConstants.length, simConstants.timestep, schema),
-                                                     schemaErr)) {
+                    auto schemaJson = ArtifactIO::schemaToJson(
+                        simConstants.length, simConstants.timestep, schema);
+                    if (simConstants.concentrationCalc) {
+                        schemaJson["concentration_basis"] =
+                            simConstants.concentrationMixingRatio ? "mixing_ratio" : "per_volume";
+                        schemaJson["concentration_flux_basis"] = !simConstants.ventilationMassBalance
+                            ? "volume_compat" : (simConstants.concentrationMixingRatio
+                                ? "reference_dry_air_volume" : "actual_volume");
+                    }
+                    if (!ArtifactIO::writeJsonToFile(schemaPathStr.c_str(), schemaJson, schemaErr)) {
                         err = schemaErr;
                         return false;
                     }

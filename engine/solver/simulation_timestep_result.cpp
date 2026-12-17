@@ -84,7 +84,8 @@ void buildTimestepResult(const SimulationConstants& constants,
             contaminantNetwork.collectOutputValues(static_cast<const ThermalNetwork&>(thermalNetwork).nodeStateView()));
         convertDoublesToF32(
             timestepResult.concentrationFlux,
-            ventNetwork.collectConcentrationFluxValues());
+            ventNetwork.collectConcentrationFluxValues(constants,
+                static_cast<const ThermalNetwork&>(thermalNetwork).nodeStateView()));
     }
 
     timestepResultOut = std::move(timestepResult);

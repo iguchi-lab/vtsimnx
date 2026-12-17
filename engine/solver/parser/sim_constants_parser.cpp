@@ -596,6 +596,28 @@ SimulationConstants parseSimulationConstants(const nlohmann::json& config,
         });
     }
 
+    // Concentration units are semantic input, independent of the pressure solver.
+    if (sim.contains("concentration_basis") && !sim["concentration_basis"].is_null()) {
+        const auto& value = sim["concentration_basis"];
+        if (!value.is_string() ||
+            (value.get<std::string>() != "per_volume" && value.get<std::string>() != "mixing_ratio")) {
+            throw std::runtime_error("Invalid 'simulation.concentration_basis' (\"per_volume\"|\"mixing_ratio\")");
+        }
+        outConstants.concentrationMixingRatio = value.get<std::string>() == "mixing_ratio";
+    }
+    if (outConstants.concentrationCalc) {
+        logLine([&](std::ostringstream& oss) {
+            oss << "  濃度の基準: "
+                << (outConstants.concentrationMixingRatio ? "mixing_ratio" : "per_volume");
+        });
+        if (outConstants.ventilationMassBalance &&
+            (!sim.contains("concentration_basis") || sim["concentration_basis"].is_null())) {
+            logLine([&](std::ostringstream& oss) {
+                oss << "  [WARNING] concentration_basis omitted (per_volume). Specify mixing_ratio for ppm.";
+            });
+        }
+    }
+
     // 潜熱フィードバックは moisture 連成＋温度計算が必須（非連成だと熱へ未反映になる）
     if (outConstants.latentCouplingMode != 0) {
         if (!outConstants.moistureCouplingEnabled) {

@@ -110,6 +110,7 @@ struct SimulationConstants {
     bool temperatureCalc;
     bool humidityCalc = false;
     bool concentrationCalc = false;
+    bool concentrationMixingRatio = false; // per_volume (default) / mixing_ratio (#332)
     // 追加: ログ・出力制御
     // 0: silent, 1: normal, 2: verbose, 3: debug
     int logVerbosity = 1;

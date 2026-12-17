@@ -93,6 +93,7 @@ class SimConfigType(TypedDict):
     max_coupling_iteration: NotRequired[int]
     max_aircon_control_iteration: NotRequired[int]
     wind_pressure_nodes: NotRequired[list[str]]  # 外壁風圧ノード。未指定は calc_p=false 全ノード、[] で継続無効
+    concentration_basis: NotRequired[Literal["per_volume", "mixing_ratio"]]
     ventilation_balance: NotRequired[str]  # 省略は mass / 明示 "volume" は互換（#155）
     ventilation_opening_density: NotRequired[str]  # "upwind"（既定）/ "rho0"。mass のときだけ
 
