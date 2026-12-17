@@ -1,18 +1,18 @@
 #include "hrv/hrv_controller.h"
 
-#include "aircon/aircon_network_utils.h"
+#include "core/thermal/thermal_moist_air.h"
 #include "archenv/include/archenv.h"
 
 #include <algorithm>
 #include <cmath>
-#include <sstream>
+#include <tuple>
 
 #include <boost/range/iterator_range.hpp>
 
 namespace hrv {
 namespace {
 
-constexpr double kLatentHeatJPerKg = 2.501e6; // 水蒸気潜熱の代表値 [J/kg]
+constexpr double kLatentHeatJPerKg = archenv::LATENT_HEAT_VAPORIZATION; // 水蒸気潜熱の代表値 [J/kg]
 
  } // namespace
 
@@ -33,6 +33,9 @@ HrvParams readParams(const VertexProperties& node) {
     if (node.ac_spec.contains("exhaust_node") && node.ac_spec["exhaust_node"].is_string()) {
         p.exhaust_node = node.ac_spec["exhaust_node"].get<std::string>();
     }
+    if (node.ac_spec.contains("ea_node") && node.ac_spec["ea_node"].is_string()) {
+        p.exhaust_out = node.ac_spec["ea_node"].get<std::string>();
+    } else p.exhaust_out = node.outside_node;
     if (p.recovery != "total") {
         p.eta_x = 0.0;
     }
@@ -52,110 +55,151 @@ std::vector<std::string> listHrvKeys(const ThermalNetwork& thermalNetwork) {
     return keys;
 }
 
-double absFlow(const FlowRateMap& flowRates, const std::string& a, const std::string& b) {
-    return std::abs(aircon::network_utils::getFlowRate(flowRates, a, b));
+// Sum parallel connections in their physical direction, including branches
+// declared in the opposite orientation. Use exactly the advection mass basis.
+double directedMass(const VentilationNetwork& vent, const std::string& from, const std::string& to) {
+    const auto& g = vent.getGraph();
+    const auto& keys = vent.getKeyToVertex();
+    const auto a = keys.find(from), b = keys.find(to);
+    if (a == keys.end() || b == keys.end()) return 0.;
+    double mass = 0.;
+    for (const auto& [src, dst, sign] : {std::tuple<Vertex, Vertex, double>{a->second, b->second, 1.},
+                                        {b->second, a->second, -1.}}) {
+        for (auto e : boost::make_iterator_range(boost::out_edges(src, g))) {
+            const auto& ep = g[e];
+            if (boost::target(e,g) == dst && ep.current_enabled)
+                mass += sign * archenv::DENSITY_DRY_AIR * ep.flow_rate * ep.advection_density_ratio;
+        }
+    }
+    return mass;
+}
+
+struct State { double t, x; };
+struct Boundaries {
+    State supply, exhaust;
+    double ms, me;
+};
+State state(const VertexProperties& node) { return {node.current_t, node.current_x}; }
+
+Boundaries calculate(const VertexProperties& node, const HrvParams& p,
+                     const ThermalNetwork& thermal, const VentilationNetwork& vent,
+                     bool moistEnthalpy) {
+    const auto& g = thermal.getGraph();
+    const auto& keys = thermal.getKeyToVertex();
+    auto get = [&](const std::string& key, State fallback) {
+        const auto it = keys.find(key);
+        return it == keys.end() ? fallback : state(g[it->second]);
+    };
+    const State oa = get(node.outside_node, state(node));
+    const State ra = get(node.in_node, state(node));
+    const double ms = directedMass(vent,node.outside_node,node.key);
+    const double me = directedMass(vent,node.in_node,p.exhaust_node);
+    const double ts = recoveryFraction(ms,me,p.eta_t).value;
+    const double xs = recoveryFraction(ms,me,p.eta_x).value;
+    const double te = recoveryFraction(me,ms,p.eta_t).value;
+    const double xe = recoveryFraction(me,ms,p.eta_x).value;
+    Boundaries b{{oa.t+ts*(ra.t-oa.t),oa.x+xs*(ra.x-oa.x)},
+                 {ra.t+te*(oa.t-ra.t),ra.x+xe*(oa.x-ra.x)},ms,me};
+    if (ms < 0.) b.supply = get(node.set_node,ra);
+    if (me < 0.) b.exhaust = get(p.exhaust_out,oa);
+    // In enthalpy mode use the same h(T,x) as air transport. Derive exhaust
+    // temperature from the opposing enthalpy transfer and water transfer.
+    if (moistEnthalpy && ms > 0. && me > 0.) {
+        using namespace thermal_moist_air;
+        const double dhPerExhaust = moistAirCp(oa.x)*te*(ra.t-oa.t) +
+            xe*(ra.x-oa.x)*(archenv::LATENT_HEAT_VAPORIZATION +
+                           archenv::SPECIFIC_HEAT_WATER_VAPOR*b.supply.t);
+        const double he = moistAirEnthalpy(ra.t,ra.x) - dhPerExhaust;
+        b.exhaust.t = (he - archenv::LATENT_HEAT_VAPORIZATION*b.exhaust.x)/moistAirCp(b.exhaust.x);
+    }
+    return b;
+}
+
+// A visitor lets both the residual check and boundary update use the same law.
+template<class Visit>
+void forEachBoundary(const ThermalNetwork& thermal, const VentilationNetwork& vent,
+                     bool moistEnthalpy, Visit visit) {
+    const auto& g = thermal.getGraph();
+    const auto& keys = thermal.getKeyToVertex();
+    for (auto v : boost::make_iterator_range(boost::vertices(g))) {
+        const auto& node = g[v];
+        if (node.type != "hrv" || !keys.count(node.outside_node) || !keys.count(node.in_node)) continue;
+        const auto p = readParams(node);
+        const auto b = calculate(node,p,thermal,vent,moistEnthalpy);
+        visit(v,b.supply);
+        const auto ea = keys.find(p.exhaust_node);
+        if (ea != keys.end()) visit(ea->second,b.exhaust);
+    }
 }
 
 } // namespace
 
-void updateSupplyBoundaries(ThermalNetwork& thermalNetwork,
-                            std::ostream& logs,
-                            int logVerbosity) {
-    auto& g = thermalNetwork.getGraph();
-    const auto& keyToV = thermalNetwork.getKeyToVertex();
-
-    for (auto v : boost::make_iterator_range(boost::vertices(g))) {
+void updateSupplyBoundaries(ThermalNetwork& thermal,
+                                     const VentilationNetwork& vent,
+                                     bool moistEnthalpy,
+                                     std::ostream& logs, int logVerbosity,
+                                     bool updateTemperature, bool updateHumidity) {
+    auto& g = thermal.getGraph();
+    forEachBoundary(thermal,vent,moistEnthalpy,[&](Vertex v, State next) {
         auto& node = g[v];
-        if (node.type != "hrv") continue;
+        if (updateTemperature) node.current_t = next.t;
+        if (updateHumidity) node.current_x = next.x;
+        if (logVerbosity >= 2)
+            logs << "　　[HRV] " << node.key << " T=" << node.current_t << " x=" << node.current_x << "\n";
+    });
+}
 
-        const HrvParams params = readParams(node);
-        auto itOa = keyToV.find(node.outside_node);
-        auto itRa = keyToV.find(node.in_node);
-        if (itOa == keyToV.end() || itRa == keyToV.end()) continue;
+BoundaryError boundaryError(const ThermalNetwork& thermal, const VentilationNetwork& vent,
+                            bool moistEnthalpy) {
+    BoundaryError error;
+    const auto& g = thermal.getGraph();
+    forEachBoundary(thermal,vent,moistEnthalpy,[&](Vertex v, State next) {
+        error.temperature = std::max(error.temperature,std::abs(next.t-g[v].current_t));
+        error.humidity = std::max(error.humidity,std::abs(next.x-g[v].current_x));
+    });
+    return error;
+}
 
-        const auto& oa = g[itOa->second];
-        const auto& ra = g[itRa->second];
-        const double tSa = oa.current_t + params.eta_t * (ra.current_t - oa.current_t);
-        const double xSa = oa.current_x + params.eta_x * (ra.current_x - oa.current_x);
-
-        node.current_t = tSa;
-        node.current_x = xSa;
-        // 排気ジャンクションは室空気状態をそのまま持たせる（診断・移流上流用）
-        if (!params.exhaust_node.empty()) {
-            auto itEa = keyToV.find(params.exhaust_node);
-            if (itEa != keyToV.end()) {
-                g[itEa->second].current_t = ra.current_t;
-                g[itEa->second].current_x = ra.current_x;
-            }
-        }
-
-        if (logVerbosity >= 2) {
-            std::ostringstream oss;
-            oss << "　　[HRV] " << node.key
-                << " recovery=" << params.recovery
-                << " eta_t=" << params.eta_t
-                << " eta_x=" << params.eta_x
-                << " T_oa=" << oa.current_t << " T_ra=" << ra.current_t
-                << " T_sa=" << tSa
-                << " x_oa=" << oa.current_x << " x_ra=" << ra.current_x
-                << " x_sa=" << xSa;
-            logs << oss.str() << "\n";
-        }
-    }
+bool hasRecovery(const ThermalNetwork& thermal) {
+    const auto& g = thermal.getGraph();
+    for (auto v : boost::make_iterator_range(boost::vertices(g)))
+        if (g[v].type == "hrv") return true;
+    return false;
 }
 
 const std::vector<std::string>& orderedKeys(const ThermalNetwork& thermalNetwork) {
-    // 呼び出しごとに再構築（台数は少ない）。静的キャッシュはネットワーク再構築で不整合になる。
     static thread_local std::vector<std::string> cache;
     cache = listHrvKeys(thermalNetwork);
     return cache;
 }
 
 namespace {
-
 std::pair<std::vector<double>, std::vector<double>>
-collectRecovered(ThermalNetwork& thermalNetwork, const FlowRateMap& flowRates) {
-    const auto& keys = orderedKeys(thermalNetwork);
-    std::vector<double> sens(keys.size(), 0.0);
-    std::vector<double> lat(keys.size(), 0.0);
-    auto& g = thermalNetwork.getGraph();
-    const auto& keyToV = thermalNetwork.getKeyToVertex();
-    const double rho = archenv::DENSITY_DRY_AIR;
-    const double cp = archenv::SPECIFIC_HEAT_AIR;
-
-    for (size_t i = 0; i < keys.size(); ++i) {
-        auto it = keyToV.find(keys[i]);
-        if (it == keyToV.end()) continue;
-        const auto& node = g[it->second];
-        const HrvParams params = readParams(node);
-        auto itOa = keyToV.find(node.outside_node);
-        if (itOa == keyToV.end()) continue;
-        const auto& oa = g[itOa->second];
-
-        const double qSa = absFlow(flowRates, node.outside_node, node.key);
-        double qEa = 0.0;
-        if (!params.exhaust_node.empty()) {
-            qEa = absFlow(flowRates, node.in_node, params.exhaust_node);
-        }
-        const double qEff = std::min(qSa, qEa > 0.0 ? qEa : qSa);
-        const double dT = node.current_t - oa.current_t;
-        const double dX = node.current_x - oa.current_x;
-        sens[i] = rho * cp * qEff * dT;
-        lat[i] = rho * kLatentHeatJPerKg * qEff * dX;
+collectRecovered(ThermalNetwork& thermal, const VentilationNetwork& vent) {
+    const auto& keys = orderedKeys(thermal);
+    std::vector<double> sens(keys.size(),0.), lat(keys.size(),0.);
+    const auto& g = thermal.getGraph();
+    const auto& keyToV = thermal.getKeyToVertex();
+    for (size_t i=0; i<keys.size(); ++i) {
+        const auto& node = g[keyToV.at(keys[i])];
+        const auto p = readParams(node);
+        const auto oa = keyToV.find(node.outside_node);
+        if (oa == keyToV.end()) continue;
+        const double ms = directedMass(vent,node.outside_node,node.key);
+        const double me = directedMass(vent,node.in_node,p.exhaust_node);
+        if (!(ms > 0. && me > 0.)) continue;
+        sens[i] = ms * archenv::SPECIFIC_HEAT_AIR * (node.current_t-g[oa->second].current_t);
+        lat[i] = ms * kLatentHeatJPerKg * (node.current_x-g[oa->second].current_x);
     }
-    return {sens, lat};
+    return {sens,lat};
 }
-
 } // namespace
 
-std::vector<double> collectSensibleRecoveredW(ThermalNetwork& thermalNetwork,
-                                              const FlowRateMap& flowRates) {
-    return collectRecovered(thermalNetwork, flowRates).first;
+std::vector<double> collectSensibleRecoveredW(ThermalNetwork& thermal, const VentilationNetwork& vent) {
+    return collectRecovered(thermal,vent).first;
 }
-
-std::vector<double> collectLatentRecoveredW(ThermalNetwork& thermalNetwork,
-                                            const FlowRateMap& flowRates) {
-    return collectRecovered(thermalNetwork, flowRates).second;
+std::vector<double> collectLatentRecoveredW(ThermalNetwork& thermal, const VentilationNetwork& vent) {
+    return collectRecovered(thermal,vent).second;
 }
 
 } // namespace hrv

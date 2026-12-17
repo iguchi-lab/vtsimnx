@@ -77,7 +77,7 @@ struct Evaluation {
     Mat jac, frozen;
     // Only the evaluation paired with the accepted iterate reaches checkFull.
     // Keep branch order, including parallel and reverse-flow branches.
-    struct Transport { double volume, mass, ratio; };
+    struct Transport { double volume, mass, ratio, dp, ts, tt; };
     std::vector<Transport> flows;
     std::vector<int> signs;
     double mass, heat;
@@ -126,7 +126,30 @@ struct Model {
     std::vector<int>& ti;  // ventilation vertex -> independent pressure and temperature slots
     std::vector<Vertex>& retained;
     std::vector<Vertex>& walls;
-    struct Recovery { Vertex target, oa, ra; double eta; };
+    struct Recovery {
+        Vertex target, inlet, other, reverseInlet;
+        double eta;
+        using Terms = std::vector<std::pair<std::size_t,double>>;
+        Terms own, opposite;
+    };
+    Recovery::Terms recoveryTerms(const std::string& from, const std::string& to) const {
+        Recovery::Terms terms;
+        std::size_t k = 0;
+        for (auto e : boost::make_iterator_range(boost::edges(vg))) {
+            const auto& a = vg[boost::source(e,vg)].key;
+            const auto& b = vg[boost::target(e,vg)].key;
+            if (a == from && b == to) terms.emplace_back(k,1.);
+            else if (a == to && b == from) terms.emplace_back(k,-1.);
+            ++k;
+        }
+        return terms;
+    }
+
+    static double mass(const Recovery::Terms& terms, const Evaluation& ev) {
+        double m = 0.;
+        for (const auto& [k,sign] : terms) m += sign * ev.flows[k].mass;
+        return m;
+    }
     std::vector<Recovery> recovery;
     std::vector<bool> boundary;
     std::vector<int> outlets;
@@ -325,16 +348,22 @@ struct Model {
             if (oa == keys.end() || ra == keys.end()) return false;
             const auto params = hrv::readParams(unit);
             extra[v] = true;
-            recovery.push_back({v,oa->second,ra->second,params.eta_t});
+            auto sa = keys.find(unit.set_node);
+            auto exhaustOut = keys.find(params.exhaust_out);
+            if (sa == keys.end()) sa = ra;
+            if (exhaustOut == keys.end()) exhaustOut = oa;
+            auto supplyTerms = recoveryTerms(unit.outside_node,unit.key);
+            auto exhaustTerms = recoveryTerms(unit.in_node,params.exhaust_node);
+            recovery.push_back({v,oa->second,ra->second,sa->second,params.eta_t,supplyTerms,exhaustTerms});
             if (!params.exhaust_node.empty()) {
                 auto ea = keys.find(params.exhaust_node);
                 if (ea == keys.end() || extra[ea->second] || tg[ea->second].calc_t) return false;
                 extra[ea->second] = true;
-                recovery.push_back({ea->second,oa->second,ra->second,1.});
+                recovery.push_back({ea->second,ra->second,oa->second,exhaustOut->second,params.eta_t,exhaustTerms,supplyTerms});
             }
         }
         for (const auto& r : recovery)
-            if (extra[r.oa] || extra[r.ra]) return false;
+            if (extra[r.inlet] || extra[r.other] || extra[r.reverseInlet]) return false;
         if (plan.matches(vg,tg,extra) && plan.refresh(tg)) {
             result.reusedAssembly = true;
             result.pressures = np = plan.np;
@@ -369,20 +398,14 @@ struct Model {
         // the return temperature and therefore its Jacobian column.
         for (const auto& r : recovery) {
             const int i = row[r.target];
-            if (i<0 || i>=nt || boundary[i]) return false;
+            if (i<0 || i>=nt || boundary[i] || row[r.inlet]>=nt ||
+                row[r.other]>=nt || row[r.reverseInlet]>=nt) return false;
             boundary[i] = true;
             full.A[i] = {1.};
             full.colIndices[i] = {i};
             full.b[i] = 0.;
-            auto inlet = [&](Vertex v, double fraction) {
-                if (row[v]<0) full.b[i] += fraction*tg[v].current_t;
-                else {
-                    full.A[i].push_back(-fraction);
-                    full.colIndices[i].push_back(row[v]);
-                }
-            };
-            inlet(r.oa,1.-r.eta);
-            inlet(r.ra,r.eta);
+            // The inlet terms and mass-flow-dependent effectiveness are
+            // added at each candidate evaluation (including their Jacobian).
         }
         result.setpoints = static_cast<int>(outlets.size());
         result.recoveryRows = static_cast<int>(recovery.size());
@@ -524,7 +547,7 @@ struct Model {
             } else {
                 f = evaluateFlow(vg[e],pa,pb,ta,tb,ratio);
             }
-            out.flows.push_back({f.volume,f.mass,ratio});
+            out.flows.push_back({f.volume,f.mass,ratio,f.dp,f.ts,f.tt});
             if (anderson) out.signs.push_back((f.volume > 0) - (f.volume < 0));
             const int to = f.volume > 0 ? ti[b] : ti[a];
             const double heatFactor = archenv::SPECIFIC_HEAT_AIR * (tb - ta);
@@ -549,6 +572,40 @@ struct Model {
             };
             add(i, ti[a], 1, f.ts);
             add(j, ti[b], -1, f.tt);
+        }
+        // Recovery rows: Tout - Tin - eta_eff*(Tother-Tin) = 0.
+        // Differentiate the signed mass flows of the two inlet branches.
+        for (const auto& r : recovery) {
+            const int i = plan.row[r.target];
+            const double own = mass(r.own,out), other = mass(r.opposite,out);
+            const auto fraction = hrv::recoveryFraction(own,other,r.eta);
+            const Vertex inlet = own < 0. ? r.reverseInlet : r.inlet;
+            auto temperature = [&](Vertex v) {
+                const int t = plan.row[v];
+                return t >= 0 ? y[np+t] : tg[v].current_t;
+            };
+            const double tin = temperature(inlet), dt = temperature(r.other)-tin;
+            out.residual[np+i] -= tin + fraction.value*dt;
+            auto tempColumn = [&](Vertex v,double value) {
+                const int t = plan.row[v];
+                if (t >= 0) out.frozen(i,t) -= value;
+            };
+            tempColumn(inlet,1.-fraction.value);
+            tempColumn(r.other,fraction.value);
+            auto massColumns = [&](const Recovery::Terms& terms,double factor) {
+                if (factor == 0.) return;
+                for (const auto& [k,sign] : terms) {
+                    const auto [a,b] = plan.ventilationLinks[k];
+                    const auto& f = out.flows[k];
+                    const double d = -dt*factor*sign;
+                    if (pi[a] >= 0) out.jac(np+i,pi[a]) += d*f.dp;
+                    if (pi[b] >= 0) out.jac(np+i,pi[b]) -= d*f.dp;
+                    if (ti[a] >= 0) out.jac(np+i,np+ti[a]) += d*f.ts;
+                    if (ti[b] >= 0) out.jac(np+i,np+ti[b]) += d*f.tt;
+                }
+            };
+            massColumns(r.own,fraction.dOwn);
+            massColumns(r.opposite,fraction.dOther);
         }
         // A stopped coil with no incident heat or advective transport has no
         // temperature equation. Only pin an entirely unused unknown, never an
@@ -610,6 +667,16 @@ struct Model {
             const int to = f.volume > 0 ? ti[b] : ti[a];
             if (to >= 0 && !boundary[to] && std::abs(f.volume) >= archenv::FLOW_RATE_MIN)
                 residual[to] += f.mass * archenv::SPECIFIC_HEAT_AIR * (tb-ta);
+        }
+        for (const auto& r : recovery) {
+            const double own = mass(r.own,ev), other = mass(r.opposite,ev);
+            const auto f = hrv::recoveryFraction(own,other,r.eta);
+            auto temperature = [&](Vertex v) {
+                const int t = plan.row[v];
+                return t >= 0 ? x[t] : tg[v].current_t;
+            };
+            const double tin = temperature(own < 0. ? r.reverseInlet : r.inlet);
+            residual[plan.row[r.target]] -= tin + f.value*(temperature(r.other)-tin);
         }
         for (double r : residual) {
             if (!std::isfinite(r)) return false;
@@ -956,7 +1023,7 @@ bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
     if (hvac && result.accepted) {
         // Update latent boundaries with the same eta_x and recovery mode as
         // the sequential path, then compute load before any fan/control trial.
-        hrv::updateSupplyBoundaries(thermal,logs,constants.logVerbosity);
+        hrv::updateSupplyBoundaries(thermal,vent,false,logs,constants.logVerbosity,false,true);
         auto& ctx = thermal.directTContext();
         const auto& plan = *ctx.dryAssembly;
         auto& vg = vent.getGraph();

@@ -65,9 +65,9 @@ void buildTimestepResult(const SimulationConstants& constants,
         convertDoublesToF32(timestepResult.airconCOP,
                             airconController.calculateCOPValues(thermalNetwork, flowRates, logs));
         convertDoublesToF32(timestepResult.hrvSensibleHeat,
-                            hrv::collectSensibleRecoveredW(thermalNetwork, flowRates));
+                            hrv::collectSensibleRecoveredW(thermalNetwork, ventNetwork));
         convertDoublesToF32(timestepResult.hrvLatentHeat,
-                            hrv::collectLatentRecoveredW(thermalNetwork, flowRates));
+                            hrv::collectLatentRecoveredW(thermalNetwork, ventNetwork));
     }
 
     if (constants.humidityCalc) {

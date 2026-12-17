@@ -239,6 +239,12 @@ double applyLatentHeatSources(LatentCouplingMode mode,
     return sumAbs(heatSources.humidityLatent);
 }
 
+// A room-level tolerance may leave unequal moisture transfer at the two
+// fixed HRV boundaries. Cap their absolute x residual independently.
+double hrvHumidityTolerance(const SimulationConstants& constants) {
+    return std::min(detail::couplingHumidityTol(constants), 1e-8);
+}
+
 } // namespace
 
 void runDecoupledHumidityStep(InnerCouplingContext& ctx,
@@ -250,42 +256,51 @@ void runDecoupledHumidityStep(InnerCouplingContext& ctx,
         return;
     }
     const auto sharedNodeState = makeSharedNodeStateArgs(ctx.thermal);
-    // 非連成: 未知ノードだけを x_n に戻してから解く（xN=nullptr → ソルバが現グラフを x_n に採用）。
-    // calc_x=false の固定境界（空調吹出 supplyX など）は外側反復の更新を保持する。
-    detail::restoreUnknownHumidityStateToGraph(
-        sharedNodeState.nodeGraph, ctx.ventilation, initial.humidityX);
-    restoreWPrevToGraph(sharedNodeState.nodeGraph, initial.moistureW);
-    const int outerLog = toLogIndex1Based(outerIteration);
-    const std::string humMeta = appendLoopMeta(ctx.meta, outerLog);
-    const auto t0 = std::chrono::steady_clock::now();
-    const auto humStats = core::humidity::updateHumidityIfEnabled(
-        ctx.constants,
-        ctx.ventilation,
-        sharedNodeState.nodeGraph,
-        sharedNodeState.nodeState,
-        ctx.humidity,
-        step.flowRates,
-        ctx.logs,
-        ctx.timings,
-        humMeta,
-        /*xN=*/nullptr,
-        ctx.metrics);
-    if (ctx.metrics) {
-        ctx.metrics->humidityMs +=
-            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-    }
-    if (!humStats.converged) {
-        throw Error(
-            ErrorCode::HumidityNotConverged,
-            "Humidity solver did not converge during decoupled humidity step");
-    }
+    const bool hasRecovery = hrv::hasRecovery(ctx.thermal);
+    for (std::size_t pass = 0;; ++pass) {
+        if (hasRecovery) hrv::updateSupplyBoundaries(ctx.thermal, ctx.ventilation, false,
+            ctx.logs, ctx.constants.logVerbosity, false, true);
+        // 非連成: 未知ノードだけを x_n に戻してから解く（xN=nullptr → ソルバが現グラフを x_n に採用）。
+        // calc_x=false の固定境界（空調吹出 supplyX など）は外側反復の更新を保持する。
+        detail::restoreUnknownHumidityStateToGraph(
+            sharedNodeState.nodeGraph, ctx.ventilation, initial.humidityX);
+        restoreWPrevToGraph(sharedNodeState.nodeGraph, initial.moistureW);
+        const int outerLog = toLogIndex1Based(outerIteration);
+        const std::string humMeta = appendLoopMeta(ctx.meta, outerLog);
+        const auto t0 = std::chrono::steady_clock::now();
+        const auto humStats = core::humidity::updateHumidityIfEnabled(
+            ctx.constants,
+            ctx.ventilation,
+            sharedNodeState.nodeGraph,
+            sharedNodeState.nodeState,
+            ctx.humidity,
+            step.flowRates,
+            ctx.logs,
+            ctx.timings,
+            humMeta,
+            /*xN=*/nullptr,
+            ctx.metrics);
+        if (ctx.metrics) {
+            ctx.metrics->humidityMs +=
+                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        }
+        if (!humStats.converged) {
+            throw Error(
+                ErrorCode::HumidityNotConverged,
+                "Humidity solver did not converge during decoupled humidity step");
+        }
 
-    if (anyUnphysicalCalcHumidity(ctx.thermal.getGraph())) {
-        throw Error(ErrorCode::HumidityNotConverged,
-                    "Unphysical humidity candidate rejected; " +
-                    invalidStateDetail(ctx.thermal.getGraph(), false));
-    }
+        if (anyUnphysicalCalcHumidity(ctx.thermal.getGraph())) {
+            throw Error(ErrorCode::HumidityNotConverged,
+                        "Unphysical humidity candidate rejected; " +
+                        invalidStateDetail(ctx.thermal.getGraph(), false));
+        }
 
+        if (!hasRecovery || hrv::boundaryError(ctx.thermal, ctx.ventilation, false).humidity <
+            hrvHumidityTolerance(ctx.constants)) break;
+        if (pass + 1 >= detail::effectiveMaxCouplingIterations(ctx.constants))
+            throw Error(ErrorCode::HumidityNotConverged, "HRV humidity boundaries did not converge");
+    }
     if (heatSources != nullptr && latentCouplingActive(ctx.constants)) {
         const size_t nV = static_cast<size_t>(boost::num_vertices(ctx.thermal.getGraph()));
         detail::ensureHeatSourceVectors(*heatSources, nV);
@@ -315,6 +330,7 @@ void runInnerCoupling(InnerCouplingContext& ctx,
     const int outerLogIndex = toLogIndex1Based(outerIteration);
     auto* metrics = ctx.metrics;
     const bool latentActive = latentCouplingActive(ctx.constants);
+    const bool hasRecovery = hrv::hasRecovery(ctx.thermal);
     const LatentCouplingMode latentMode = latentCouplingModeFromConstants(ctx.constants);
     const std::size_t minCouplingIters = forceMinTwoCouplingIters ? 2 : 1;
     const double dt = static_cast<double>(ctx.constants.timestep);
@@ -395,6 +411,8 @@ void runInnerCoupling(InnerCouplingContext& ctx,
         }
 
         captureCouplingPrevState(snap, ctx.ventilation, ctx.thermal, ctx.constants, humidityActive);
+        if (hasRecovery && ctx.constants.pressureCalc && !ctx.constants.temperatureCalc && ctx.constants.humidityCalc)
+            detail::capturePrevTempsByVertex(ctx.thermal.getGraph(), snap.temperature);
         snap.latentHeatSource = heatSources.humidityLatent;
 
         std::unique_ptr<ScopedLogSection> iterScope;
@@ -421,7 +439,8 @@ void runInnerCoupling(InnerCouplingContext& ctx,
         if (reuseDryState) {
             // Humidity still evolves. Refresh HRV return/supply humidity before
             // rebuilding the moisture terms; pressure and dry heat are unchanged.
-            hrv::updateSupplyBoundaries(ctx.thermal,ctx.logs,ctx.constants.logVerbosity);
+            hrv::updateSupplyBoundaries(ctx.thermal,ctx.ventilation,false,ctx.logs,
+                                        ctx.constants.logVerbosity,false,true);
         } else if (hvacSolved) {
             step = CoupledStepData{};
             step.flowRates = ctx.ventilation.collectFlowRateMap();
@@ -628,6 +647,22 @@ void runInnerCoupling(InnerCouplingContext& ctx,
                 std::max({maxAbsVector(latentPrev), maxAbsVector(heatSources.humidityLatent), maxAbsVector(latentRaw)});
         }
 
+        // HRV is an internal boundary, including in a temperature- or
+        // humidity-only solve. Do not accept a state with lagged recovery.
+        const auto hrvError = hasRecovery
+            ? hrv::boundaryError(ctx.thermal,ctx.ventilation,ctx.constants.moistEnthalpyEnabled)
+            : hrv::BoundaryError{};
+        const bool pressureBoundarySettled = !hasRecovery || !ctx.constants.pressureCalc ||
+            ctx.constants.temperatureCalc || !ctx.constants.humidityCalc ||
+            calculateTemperatureChangeByVertex(ctx.thermal.getGraph(),snap.temperature) <
+                detail::couplingTemperatureTol(ctx.constants);
+        const bool hrvSettled = pressureBoundarySettled &&
+            (!(ctx.constants.temperatureCalc || (ctx.constants.pressureCalc && ctx.constants.humidityCalc)) ||
+             hrvError.temperature < detail::couplingTemperatureTol(ctx.constants)) &&
+            (!humidityActive || hrvError.humidity < hrvHumidityTolerance(ctx.constants));
+        if (!hrvSettled && coupledIter >= detail::effectiveMaxCouplingIterations(ctx.constants))
+            throw Error(ErrorCode::CouplingMaxIterations, "HRV recovery boundaries did not converge");
+
         // 熱→湿気の順に1回解いた結果が確定しているか（仕様書 第6章 §4）。
         // - 圧力を解かない（圧力は温度に依存するため）
         // - 温度・湿度とも緩和なし（1回目の解がそのまま採用されている）
@@ -671,6 +706,7 @@ void runInnerCoupling(InnerCouplingContext& ctx,
             throw Error(ErrorCode::PressureNotConverged,
                         "Disabled final normal solve: stopping after fallback non-convergence");
         }
+        if (eval.action == InnerCouplingAction::BreakNoNeed && !hrvSettled) continue;
         if (eval.action == InnerCouplingAction::BreakNoNeed) {
             logInnerCouplingNotNeeded(ctx.logs, logEnabled);
             break;
@@ -679,6 +715,7 @@ void runInnerCoupling(InnerCouplingContext& ctx,
         logInnerCouplingDelta(ctx.logs, logEnabled, delta, lastLatentAppliedW, lastHumiditySolveStats);
 
         if (eval.action == InnerCouplingAction::BreakConverged) {
+            if (!hrvSettled) continue;
             // A room-level humidity tolerance can still leave a large
             // capacity error at the inlet. Refresh before testing the coil.
             if (ctx.refreshDuctCooling && pendingNewton && humidityActive &&
