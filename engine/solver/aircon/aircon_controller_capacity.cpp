@@ -5,6 +5,7 @@
 #include <string_view>
 #include "network/humidity_network.h"
 #include "aircon/aircon_controller.h"
+#include "aircon/duct_operating_point.h"
 #include "aircon/aircon_onoff.h"
 #include "aircon/aircon_capacity.h"
 #include "aircon/aircon_airflow.h"
@@ -374,7 +375,8 @@ bool AirconController::checkAndAdjustCapacity(ThermalNetwork& thermalNetwork,
                                               bool* supplyHumidityChanged,
                                               double humidityAbsTol,
                                               std::vector<AirconStateProposal>* outProposals,
-                                              bool ductCoolingLimited) const {
+                                              bool ductCoolingLimited,
+                                              aircon::airflow::DuctOperatingPoint* point) const {
     moistEnthalpyEnabled_ = constants.moistEnthalpyEnabled;
     const double xTol = (humidityAbsTol > 0.0) ? humidityAbsTol : aircon::tol::kSupplyX;
     // 分岐: (1) 超過 → 公式で補正可能なら limitedSetpoint 適用、でなければ bracket 二分探索
@@ -414,15 +416,29 @@ bool AirconController::checkAndAdjustCapacity(ThermalNetwork& thermalNetwork,
         candidates.push_back({airconKey, context, loads});
     }
     bool boundariesChanged = false;
+    const bool preciseBoundary = ductCoolingLimited || (point && point->ownsSpeed());
+    const double boundaryTol = preciseBoundary ? std::min(xTol, aircon::tol::kSupplyX) : xTol;
     for (const auto& candidate : candidates) {
         if (applySupplyHumidityBoundary(thermalNetwork, candidate.key,
                                         thermalNetwork.getNode(candidate.key),
-                                        candidate.context, candidate.loads,
-                                        ductCoolingLimited ? std::min(xTol, aircon::tol::kSupplyX) : xTol, logs,
+                                        candidate.context, candidate.loads, boundaryTol, logs,
                                         supplyHumidityChanged, outProposals, ductCoolingLimited))
             boundariesChanged = true;
     }
     if (boundariesChanged) return false;
+    if (point && !ductCoolingLimited && candidates.size() == 1 && outProposals &&
+        timestep_.capacityLimitBracket.empty() && timestep_.capacityFlowBoost.empty()) {
+        const auto& c = candidates.front();
+        const auto& unit = thermalNetwork.getNode(c.key);
+        const double watts = aircon::latent::totalHeatCapacity(c.loads);
+        if (point->advance(ventNetwork, unit, watts, logs)) {
+            auto change = makeAirconStateProposalBase(c.key, unit);
+            change.processedHeatW = watts;
+            change.reasons = AirconRecomputeReason::AirflowChanged;
+            outProposals->push_back(std::move(change));
+            return false;
+        }
+    } else if (point && point->ownsSpeed()) point->cancel();
     // In decoupled humidity mode the return can change after Newton,
     // even when the supply boundary is already exact (e.g. RH95).
     // Refresh the same power constraint before starting a capacity bracket.

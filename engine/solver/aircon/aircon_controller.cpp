@@ -365,7 +365,8 @@ bool AirconController::controlAllAircons(ThermalNetwork& thermalNetwork,
                                          const FlowRateMap* flowRates,
                                          double restartBandFloorK,
                                          std::optional<double> heatingRestartBandK,
-                                         const aircon::onoff::OnOffTimingLimits& onOffTiming) const {
+                                         const aircon::onoff::OnOffTimingLimits& onOffTiming,
+                                         bool provisionalSwitch) const {
     bool allControlled = true;
     const double configuredFloorK = std::max(0.0, restartBandFloorK);
     const bool throttleOnOff = aircon::onoff::shouldThrottleOnOffControl(onOffTiming);
@@ -393,7 +394,9 @@ bool AirconController::controlAllAircons(ThermalNetwork& thermalNetwork,
         writeDomainLog(logFile, "空調", d.result.logMessage);
         applyOnOffControlResult(thermalNetwork, d.key, unit, d.result, humidityAbsTol,
                                 allControlled, supplyHumidityChanged, outProposals);
-        if (!d.humidistat)
+        // A provisional stop and its minimum-speed retry are candidates
+        // within one timestep. Existing timing guards still apply to both.
+        if (!d.humidistat && !provisionalSwitch)
             aircon::onoff::commitOnOffHold(wasOn, unit.on, timestep_.onOffHold[d.key]);
     };
 

@@ -1,6 +1,7 @@
 #include "simulation_aircon_iteration.h"
 
 #include "aircon/aircon_controller.h"
+#include "aircon/duct_operating_point.h"
 #include "network/thermal_network.h"
 #include "network/ventilation_network.h"
 #include "simulation_runner_helpers.h"
@@ -65,6 +66,9 @@ AirconIterationAction runAirconIteration(AirconIterationContext& ctx,
         return decideAirconIterationAction(reasons);
     };
 
+    const bool provisional = ctx.ductPoint && !ctx.aircon.hasCapacityFlowBoost() &&
+        (!ctx.fanSearch || !ctx.fanSearch->ownsSpeed()) &&
+        ctx.ductPoint->provisionalSwitch(ctx.ventilation, ctx.thermal.getNode(ctx.aircon.getAirconKeys().front()));
     // 1) ON/OFF（符号付き必要負荷）。OFF 変更があれば能力・風量より先に再計算へ戻る。
     bool allAirconControlled = false;
     {
@@ -76,7 +80,7 @@ AirconIterationAction runAirconIteration(AirconIterationContext& ctx,
         allAirconControlled = ctx.aircon.controlAllAircons(
             ctx.thermal, effectiveAirconTemperatureToleranceK(ctx.constants), ctx.logs,
             &supplyHumidityChanged, humidityAbsTol, &proposals, &flowRates,
-            ctx.constants.airconRestartBandK, ctx.heatingRestartBandK, onOffTiming);
+            ctx.constants.airconRestartBandK, ctx.heatingRestartBandK, onOffTiming, provisional);
         if (metrics) {
             const auto elapsed = std::chrono::duration<double, std::milli>(
                 std::chrono::steady_clock::now() - t0).count();
@@ -86,6 +90,8 @@ AirconIterationAction runAirconIteration(AirconIterationContext& ctx,
     }
 
     if (!allAirconControlled) {
+        if (provisional) ctx.ductPoint->switched(ctx.thermal.getNode(ctx.aircon.getAirconKeys().front()).on);
+        if (ctx.ductPoint && ctx.ductPoint->ownsSpeed()) ctx.ductPoint->cancel();
         const auto reasons = aggregateProposalReasons(proposals) |
                              reasonsFromAirconFlags(false, false, false, supplyHumidityChanged);
         recordAirconRecomputeMetrics(metrics, reasons);
@@ -99,7 +105,7 @@ AirconIterationAction runAirconIteration(AirconIterationContext& ctx,
         const auto t0 = std::chrono::steady_clock::now();
         adjustmentMade = ctx.aircon.checkAndAdjustCapacity(
             ctx.thermal, ctx.ventilation, ctx.constants, flowRates, ctx.logs, totalIterations,
-            &supplyHumidityChanged, humidityAbsTol, &proposals, ctx.ductCoolingLimited);
+            &supplyHumidityChanged, humidityAbsTol, &proposals, ctx.ductCoolingLimited, ctx.ductPoint);
         if (metrics) {
             const auto elapsed = std::chrono::duration<double, std::milli>(
                 std::chrono::steady_clock::now() - t0).count();
@@ -107,7 +113,15 @@ AirconIterationAction runAirconIteration(AirconIterationContext& ctx,
             if (trace) trace->stageMs[1] = elapsed;
         }
     }
+    if (ctx.ductPoint && ctx.ductPoint->ownsSpeed() && !adjustmentMade) {
+        // Hold each candidate until its moisture boundary is settled.
+        const auto reasons = aggregateProposalReasons(proposals) |
+            reasonsFromAirconFlags(false, true, false, supplyHumidityChanged);
+        recordAirconRecomputeMetrics(metrics, reasons);
+        return finish(reasons);
+    }
     if (adjustmentMade) {
+        if (ctx.ductPoint && ctx.ductPoint->ownsSpeed()) ctx.ductPoint->cancel();
         const auto reasons = aggregateProposalReasons(proposals) |
                              reasonsFromAirconFlags(false, true, adjustmentMade, supplyHumidityChanged);
         recordAirconRecomputeMetrics(metrics, reasons);
