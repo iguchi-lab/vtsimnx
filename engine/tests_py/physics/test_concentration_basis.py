@@ -56,10 +56,15 @@ def test_uniform_concentration_stack(outdoor, balance, basis, solver_workdir):
 
 @pytest.mark.parametrize("basis", [None, "per_volume", "mixing_ratio"])
 @pytest.mark.parametrize("reverse", [False, True])
-def test_fixed_flow_source_filter_and_flux(basis, reverse, solver_workdir):
+@pytest.mark.parametrize("moist", [False, True])
+def test_fixed_flow_source_filter_and_flux(basis, reverse, moist, solver_workdir):
     raw = config(length=1, basis=basis)
     raw["nodes"] = [{"key": "OA", "t": 0., "c": 400.},
                     {"key": "R", "t": 20., "c": 1000., "calc_c": True, "v": 30.}]
+    if moist:
+        raw["simulation"]["ventilation_density"] = "moist"
+        raw["nodes"][0]["x"] = .003
+        raw["nodes"][1]["x"] = .012
     e1, e2 = ("R->OA", "OA->R") if reverse else ("OA->R", "R->OA")
     q0, eta, gen = .02, .25, 5.
     sign = -1. if reverse else 1.
@@ -68,8 +73,10 @@ def test_fixed_flow_source_filter_and_flux(basis, reverse, solver_workdir):
                                    {"key": "void->R", "vol": 0., "dust_generation": gen},
                                    {"key": "void->R", "vol": 0., "dust_generation": 999., "enable": False}]
     o, a, s = solve(raw, solver_workdir)
-    qin = q0 if basis == "mixing_ratio" else q0*RHO0/(P/(R*273.15))
-    qout = q0 if basis == "mixing_ratio" else q0*RHO0/(P/(R*293.15))
+    rho_in = P/(R*273.15) / (1.+.003/.622 if moist else 1.)
+    rho_out = P/(R*293.15) / (1.+.012/.622 if moist else 1.)
+    qin = q0 if basis == "mixing_ratio" else q0*RHO0/rho_in
+    qout = q0 if basis == "mixing_ratio" else q0*RHO0/rho_out
     ceq = (gen + qin*(1-eta)*400.)/qout
     expected = ceq + (1000.-ceq)*math.exp(-qout*3600/30.)
     c = s("concentration_c", "R")[-1]
