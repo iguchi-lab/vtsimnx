@@ -1,4 +1,5 @@
 #include "aircon/heating_constraint.h"
+#include "aircon/aircon_latent.h"
 #include "aircon/aircon_airflow.h"
 #include "core/dry_coupling.h"
 #include "core/dry_assembly.h"
@@ -81,6 +82,8 @@ struct Evaluation {
     std::vector<int> signs;
     double mass, heat;
     double coilHeat = 0.;
+    bool coolingFeasible = true;
+    aircon::latent::LatentProcessResult coolingLoads{};
     double norm() const { return std::max(mass / massTol, heat / heatTol); }
 };
 
@@ -137,8 +140,12 @@ struct Model {
     struct Duct {
         Edge fan;
         double sign, rated, minimum, maximum;
-        bool heatingLimit = false;
+        bool capacityEnabled = false;
         bool limited = false;
+
+        bool useLimitStartup() const {
+            return capacityEnabled && (sign > 0. || limited);
+        }
 
         double limitSpeed() const {
             return std::clamp(maximum, minimum, rated) / rated;
@@ -146,19 +153,22 @@ struct Model {
     };
     std::optional<Duct> duct;
 
-    bool bindDuct() {
+    bool bindDuct(bool refresh, bool humidity) {
         if (outlets.size() != 1 || !idleAircon.empty()) return false;
         const auto& ac = tg[retained[outlets.front()]];
         const bool heating = ac.current_mode == AirconRequestedMode::Heating;
         const char* flag = std::getenv("VTSIMNX_BETA_DUCT_HEATING_LIMIT");
-        const bool heatingLimit = heating && flag && std::string_view(flag) == "1";
+        const bool capacityEnabled = heating ? flag && std::string_view(flag) == "1"
+                                             : humidity && aircon::airflow::ductCoolingLimitEnabled();
+        if (refresh && (heating || !capacityEnabled ||
+            ac.aircon_control_state != AirconControlState::CapacityLimited)) return false;
         // applyPreset can start the unit after updateForTimestep has set Off.
-        const bool starting = heatingLimit && ac.on && ac.aircon_control_state == AirconControlState::Off;
+        const bool starting = capacityEnabled && ac.on && ac.aircon_control_state == AirconControlState::Off;
         if (!aircon::airflow::isDuctCentralModel(ac) || ac.in_node == ac.set_node ||
             ac.control_mode != AirconControlMode::TemperaturePriority ||
-            (!starting && ac.aircon_control_state != AirconControlState::SetpointControlled) ||
-            ac.aircon_step.aircon_flow_unmet_boost ||
-            ac.current_pre_temp != ac.current_requested_pre_temp) return false;
+            (!refresh && !starting && ac.aircon_control_state != AirconControlState::SetpointControlled) ||
+            (!refresh && ac.aircon_step.aircon_flow_unmet_boost) ||
+            (!refresh && ac.current_pre_temp != ac.current_requested_pre_temp)) return false;
         if (!heating && ac.current_mode != AirconRequestedMode::Cooling) return false;
         const auto* spec = ac.getAirconSpec();
         if (!spec || !spec->V_inner) return false;
@@ -190,7 +200,12 @@ struct Model {
             duct = Duct{e, heating ? 1. : -1., rated, minimum, maximum};
         }
         if (!duct || supply != 1) return false;
-        duct->heatingLimit = heatingLimit && maximum > aircon::onoff::kLoadDeadbandW;
+        duct->capacityEnabled = capacityEnabled && maximum > aircon::onoff::kLoadDeadbandW;
+        if (refresh) {
+            // The control row has no wall columns, so reduction leaves it unchanged.
+            const int coil = outlets.front();
+            load[coil] = full.b[coil] = ac.current_requested_pre_temp;
+        }
         return true;
     }
     Mat conductance;
@@ -456,16 +471,51 @@ struct Model {
                 out.jac(q,np+ti[b]) = -cp*f.volume + k*buoyancy(tb,fan.h_to);
                 // The equipment limit is on actual processed heat, including
                 // the same density correction used by calculateHeatCapacity.
-                const double cpAir = archenv::SPECIFIC_HEAT_AIR;
-                const double lift = cpAir*(tb-ta);
-                out.coilHeat = f.mass*lift;
+                const double cpAir = duct->sign * archenv::SPECIFIC_HEAT_AIR;
+                double dMass = cpAir*(tb-ta);
+                double dIn = -cpAir*f.mass, dOut = cpAir*f.mass;
+                out.coilHeat = f.mass*dMass;
+                if (duct->capacityEnabled && duct->sign < 0.) {
+                    // Eliminate supply humidity and condensate at the current
+                    // return humidity. The outer moisture solve updates it.
+                    const auto& ac = tg[retained[ti[b]]];
+                    AirconValidationData data{};
+                    data.indoorX = tg[retained[ti[a]]].current_x;
+                    if (!(data.indoorX >= 0.) || !std::isfinite(data.indoorX)) {
+                        out.mass = out.heat = INFINITY;
+                        return out;
+                    }
+                    auto coil = [&](double in, double supply, double mass) {
+                        data.indoorTemp = in;
+                        data.airconTemp = supply;
+                        return aircon::latent::estimateLatentProcess(data, OperationMode::Cooling,
+                            mass*archenv::SPECIFIC_HEAT_AIR*(in-supply),
+                            mass/archenv::DENSITY_DRY_AIR, ac, false);
+                    };
+                    out.coolingLoads = coil(ta,tb,f.mass);
+                    const auto& loads = out.coolingLoads;
+                    out.coilHeat = aircon::latent::totalHeatCapacity(loads);
+                    out.coolingFeasible = ta > tb && std::isfinite(out.coilHeat) &&
+                        (!aircon::latent::usesPhysicalCoil(ac) || loads.coilTemp >= ac.min_coil_temperature);
+                    if (duct->limited) {
+                        // Differentiate the same wet/dry coil law as the controller.
+                        auto total = [&](double in, double supply, double mass) {
+                            return aircon::latent::totalHeatCapacity(coil(in,supply,mass));
+                        };
+                        constexpr double h = 1e-5;
+                        const double dm = h*f.mass;
+                        dIn = (total(ta+h,tb,f.mass)-total(ta-h,tb,f.mass))/(2*h);
+                        dOut = (total(ta,tb+h,f.mass)-total(ta,tb-h,f.mass))/(2*h);
+                        dMass = (total(ta,tb,f.mass+dm)-total(ta,tb,f.mass-dm))/(2*dm);
+                    }
+                }
                 if (duct->limited) {
                     out.residual[q] = y[q] - out.coilHeat;
-                    out.jac(q,s) = -lift*rho*dv;
-                    if (i >= 0) out.jac(q,i) = -lift*f.dp;
-                    if (j >= 0) out.jac(q,j) =  lift*f.dp;
-                    out.jac(q,np+ti[a]) = cpAir*f.mass - lift*f.ts;
-                    out.jac(q,np+ti[b]) = -cpAir*f.mass - lift*f.tt;
+                    out.jac(q,s) = -dMass*rho*dv;
+                    if (i >= 0) out.jac(q,i) = -dMass*f.dp;
+                    if (j >= 0) out.jac(q,j) =  dMass*f.dp;
+                    out.jac(q,np+ti[a]) = -dIn - dMass*f.ts;
+                    out.jac(q,np+ti[b]) = -dOut - dMass*f.tt;
                 }
                 // Scale both additional residuals in watts.
                 out.residual[s] = duct->rated*y[s] - std::clamp(y[q],duct->minimum,duct->rated);
@@ -539,7 +589,7 @@ struct Model {
         }
         if (duct && duct->limited) {
             const int coil = outlets.front(), room = full.colIndices[coil].front();
-            if (x[room] >= full.b[coil] || !std::isfinite(ev.coilHeat) ||
+            if (duct->sign*(x[room]-full.b[coil]) >= 0. || !std::isfinite(ev.coilHeat) ||
                 std::abs(y[np+nt+1]-duct->limitSpeed()) > 1e-8) return false;
             residual[coil] = ev.coilHeat - duct->maximum;
         }
@@ -584,8 +634,8 @@ bool improve(const Model& model, Vec& y, Evaluation& ev, int size, Result& resul
         // pressures are unbalanced. Restore flow directions at fixed T before
         // retrying the full system. Never accept this pressure-only iterate.
         if (size != y.size() || model.np == 0 || ev.mass <= massTol ||
-            (model.idleAircon.empty() && !(model.duct && model.duct->heatingLimit))) return false;
-        if (model.duct && model.duct->heatingLimit) {
+            (model.idleAircon.empty() && !(model.duct && model.duct->useLimitStartup()))) return false;
+        if (model.duct && model.duct->useLimitStartup()) {
             // One damped pressure step at zero flow can still leave branches
             // reversed. Restore mass balance before updating the temperatures.
             for (int k = 0; k < 32 && ev.mass > massTol; ++k)
@@ -601,7 +651,7 @@ bool improve(const Model& model, Vec& y, Evaluation& ev, int size, Result& resul
         candidate.head(size) += scale*d;
         // The unconstrained setpoint trial can request more than rated
         // airflow. Stay on the fan curve while evaluating the required load.
-        if (model.duct && model.duct->heatingLimit)
+        if (model.duct && model.duct->useLimitStartup())
             candidate[model.np+model.nt+1] = std::min(candidate[model.np+model.nt+1],1.);
         if (!valid(candidate, model.nt, model.duct.has_value())) continue;
         auto trial = model.evaluate(candidate,result);
@@ -616,7 +666,8 @@ bool improve(const Model& model, Vec& y, Evaluation& ev, int size, Result& resul
 } // namespace
 
 static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
-               const SimulationConstants& constants, Method method, NewtonProfile* profile, bool solveDuct = false) {
+               const SimulationConstants& constants, Method method, NewtonProfile* profile, bool solveDuct = false,
+               bool refresh = false) {
     Result result;
     const auto reject = [&](const char* reason) {
         result.rejection = reason;
@@ -634,7 +685,7 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
     if (!model.build(thermal,result,hvac,profile)) return reject("model_build");
     if (profile) profile->enter(NewtonProfile::Iteration);
     const int n = model.nt, np = model.np;
-    if (solveDuct && (!hvac || !model.bindDuct())) return reject("duct_ineligible");
+    if (solveDuct && (!hvac || !model.bindDuct(refresh,constants.humidityCalc))) return reject("duct_ineligible");
     Vec y(np+n+(solveDuct ? 2 : 0));
     if (solveDuct) {
         const auto& d = *model.duct;
@@ -643,13 +694,18 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
         y[np+n] = speed*d.rated;
         y[np+n+1] = speed;
     }
-    for (auto v : boost::make_iterator_range(boost::vertices(graph)))
-        if (model.pi[v] >= 0) y[model.pi[v]] = graph[v].current_p;
-    for (int i=0;i<n;++i) y[np+i] = thermal.getGraph()[model.retained[i]].current_t;
+    auto restoreNetwork = [&]() {
+        for (auto v : boost::make_iterator_range(boost::vertices(graph)))
+            if (model.pi[v] >= 0) y[model.pi[v]] = graph[v].current_p;
+        for (int i=0; i<n; ++i) y[np+i] = model.tg[model.retained[i]].current_t;
+    };
+    restoreNetwork();
     if (!valid(y,n,solveDuct)) return reject("initial_state");
     // Warm-start a cold restart or an unmet previous step on the bounded
-    // branch. A room warmer than the request releases that branch below.
+    // branch. Release this branch if the room crosses the request.
     bool testedLimit = false;
+    bool failedSetpoint = false;
+    const double initialSpeed = solveDuct ? y[np+n+1] : 0.;
     auto startLimit = [&]() {
         testedLimit = true;
         auto& d = *model.duct;
@@ -657,14 +713,17 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
         y[np+n] = d.maximum;
         y[np+n+1] = d.limitSpeed();
     };
-    if (model.duct && model.duct->heatingLimit) {
+    if (model.duct && model.duct->capacityEnabled) {
         const int coil = model.outlets.front();
         const int room = model.full.colIndices[coil].front();
-        if (y[np+room] < model.full.b[coil] - 1e-5) startLimit();
+        if (refresh || model.duct->sign*(y[np+room]-model.full.b[coil]) < -1e-5) startLimit();
     }
     auto ev = model.evaluate(y,result);
-    auto tryHeatingLimit = [&]() {
-        if (!model.duct || !model.duct->heatingLimit || testedLimit) return false;
+    auto tryCapacityLimit = [&]() {
+        if (!model.duct || !model.duct->capacityEnabled || testedLimit) return false;
+        // An infeasible cold outlet can leave the trial far from the
+        // physical branch. Restart cooling from the last network state.
+        if (model.duct->sign < 0.) restoreNetwork();
         startLimit();
         ev = model.evaluate(y,result);
         return true;
@@ -687,8 +746,18 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
                 if (d.limited) {
                     const int coil = model.outlets.front();
                     const int room = model.full.colIndices[coil].front();
-                    if (y[np+room] >= model.full.b[coil]) {
+                    if (d.sign*(y[np+room]-model.full.b[coil]) >= 0.) {
+                        if (failedSetpoint && d.sign < 0.) return reject("newton_step");
                         model.duct->limited = false;
+                        if (d.sign < 0. && !refresh) {
+                            // A wet start does not prove capacity is binding.
+                            // Restore the original setpoint trial, including fan speed.
+                            restoreNetwork();
+                            y[np+n] = initialSpeed*d.rated;
+                            y[np+n+1] = initialSpeed;
+                            ev = model.evaluate(y,result);
+                            continue;
+                        }
                         // Seed the restored Dirichlet row exactly. Otherwise
                         // the merit function sees only a temperature error in
                         // kelvins beside heat residuals measured in watts.
@@ -696,11 +765,14 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
                         ev = model.evaluate(y,result);
                         continue;
                     }
-                } else if (d.heatingLimit && ev.coilHeat > d.maximum) {
-                    if (!tryHeatingLimit()) return reject("duct_load");
+                } else if (d.capacityEnabled && ev.coilHeat > d.maximum) {
+                    if (!tryCapacityLimit()) return reject("duct_load");
                     continue;
                 }
-                if (!(y[np+n] > aircon::onoff::kLoadDeadbandW) ||
+                if (!d.limited && d.sign < 0. && !refresh &&
+                    model.tg[model.retained[model.outlets.front()]].aircon_control_state ==
+                        AirconControlState::Off) return reject("duct_ineligible");
+                if (!ev.coolingFeasible || !(y[np+n] > aircon::onoff::kLoadDeadbandW) ||
                     (!d.limited && y[np+n] > d.maximum)) return reject("duct_load");
             }
             if (!model.checkFull(y,ev,result,direct)) return reject("full_balance");
@@ -770,7 +842,12 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
                     auto& ac = tg[model.retained[coil]];
                     ac.current_pre_temp = model.x[model.full.colIndices[coil].front()];
                     ac.aircon_control_state = AirconControlState::CapacityLimited;
-                    result.ductHeatingLimited = true;
+                    result.ductHeatingLimited = model.duct->sign > 0.;
+                    result.ductCoolingLimited = model.duct->sign < 0.;
+                } else if (refresh) {
+                    auto& ac = tg[model.retained[model.outlets.front()]];
+                    ac.current_pre_temp = ac.current_requested_pre_temp;
+                    ac.aircon_control_state = AirconControlState::SetpointControlled;
                 }
                 if (solveDuct)
                     aircon::airflow::applyFanAffinity(graph[model.duct->fan],y[np+n+1]);
@@ -787,6 +864,13 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
                 vent.refreshDensityCache();
                 vent.setLastPressureConverged(true);
                 thermal.syncFlowRatesFromVentilationNetwork(vent);
+                if (result.ductCoolingLimited && !constants.moistureCouplingEnabled) {
+                    // Feed the solved boundary into the upcoming moisture
+                    // solve. The controller checks it again at the new return x.
+                    const auto& ac = model.tg[model.retained[model.outlets.front()]];
+                    aircon::latent::applySupplyHumidityToAirconNode(
+                        thermal, ac.key, ev.coolingLoads, aircon::tol::kSupplyX, 1.);
+                }
                 // The outer accepted-state check computes heat rates and thermal diagnostics.
             }
             result.accepted = true;
@@ -797,7 +881,8 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
             if (!improve(model,y,ev,y.size(),result)) {
                 // An infeasible setpoint may require an invalid outlet
                 // temperature. A bounded trial must still prove unmet demand.
-                if (tryHeatingLimit()) continue;
+                failedSetpoint = true;
+                if (tryCapacityLimit()) continue;
                 return reject("newton_step");
             }
             continue;
@@ -852,7 +937,7 @@ Result predict(VentilationNetwork& vent, ThermalNetwork& thermal,
 
 bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
                    const SimulationConstants& constants, std::ostream& logs,
-                   const char** rejection, bool solveDuct) {
+                   const char** rejection, bool solveDuct, bool* refreshCooling) {
     const char* raw = std::getenv("VTSIMNX_BETA_COUPLING");
     if (!raw) return false;
     const std::string_view mode(raw);
@@ -863,7 +948,9 @@ bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
     const char* flag = std::getenv("VTSIMNX_NEWTON_PROFILE");
     if (flag && std::string_view(flag)=="1") profile.emplace();
     const auto result = solveTrial(vent, thermal, constants, hvac ? Method::HvacNewton : direct ? Method::DirectNewton : mode == "newton" ? Method::Newton :
-        (mode == "anderson" ? Method::Anderson : Method::Picard),profile ? &*profile : nullptr,solveDuct);
+        (mode == "anderson" ? Method::Anderson : Method::Picard),profile ? &*profile : nullptr,solveDuct,
+        refreshCooling && *refreshCooling);
+    if (refreshCooling) *refreshCooling = false;
     if (rejection) *rejection = result.rejection;
     if (profile) profile->enter(NewtonProfile::Control);
     if (hvac && result.accepted) {
@@ -886,10 +973,12 @@ bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
             return false;
         }
     }
+    if (refreshCooling) *refreshCooling = result.accepted && result.ductCoolingLimited;
     if (profile) profile->report(result,result.accepted);
     if (constants.logVerbosity > 0)
         logs << "[beta-coupling] " << mode << " accepted=" << result.accepted
              << " duct=" << solveDuct << " ductHeatingLimited=" << result.ductHeatingLimited
+             << " ductCoolingLimited=" << result.ductCoolingLimited
              << " rejection=" << (result.rejection ? result.rejection : "none")
              << " iterations=" << result.iterations << " evaluations=" << result.evaluations
              << " accelerated=" << result.accelerated

@@ -301,6 +301,12 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
             ctx.aircon.syncHumidityBoundariesBeforeSolve(ctx.thermal);
             ctx.aircon.prepareAirflowForSolve(ctx.thermal, ctx.ventilation);
 
+            // The outer controller owns the maximum-speed retry. An inner
+            // sensible-only correction would undo it before measuring latent heat.
+            innerCtx.holdCoolingSpeed = airconCount == 1 && ctx.aircon.hasCapacityFlowBoost() &&
+                aircon::airflow::ductCoolingLimitEnabled() && ctx.constants.humidityCalc &&
+                !ctx.constants.moistEnthalpyEnabled &&
+                ctx.thermal.getNode(ctx.aircon.getAirconKeys().front()).current_mode == AirconRequestedMode::Cooling;
             try {
                 runInnerCoupling(innerCtx, logEnabled, iteration, initial, step, totalIterations,
                                  heatSources, forceMinTwo && iteration == 0);
@@ -329,6 +335,7 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
                 simulation::appendLoopMeta(ctx.meta, loopIndex1Based);
             auto airconCtx = simulation::makeAirconIterationContext(ctx, airconMeta);
             airconCtx.fanSearch = innerCtx.fanSearch;
+            airconCtx.ductCoolingLimited = innerCtx.refreshDuctCooling;
             airconCtx.heatingRestartBandK = heatingRestartBandK;
             const auto airconAction =
                 runAirconIteration(airconCtx, step.flowRates, totalIterations);
@@ -336,10 +343,13 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
             // Converging humidity at a fixed control candidate is a separate
             // bounded solve. It must not exhaust the temperature/airflow search budget.
             if (airconAction == simulation::AirconIterationAction::RecomputeForSupplyHumidity) {
+                // Reserve half of the boundary budget for ordinary fallback.
+                if (boundaryIterations >= maxBoundary / 2) innerCtx.refreshDuctCooling = false;
                 if (++boundaryIterations >= maxBoundary)
                     throw simulation::Error(simulation::ErrorCode::HumidityNotConverged,
                         "Aircon supply humidity boundary did not converge within the coupling iteration limit");
             } else {
+                innerCtx.refreshDuctCooling = false;
                 boundaryIterations = 0;
                 ++controlIterations;
             }

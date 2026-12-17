@@ -99,7 +99,7 @@ AirconIterationAction runAirconIteration(AirconIterationContext& ctx,
         const auto t0 = std::chrono::steady_clock::now();
         adjustmentMade = ctx.aircon.checkAndAdjustCapacity(
             ctx.thermal, ctx.ventilation, ctx.constants, flowRates, ctx.logs, totalIterations,
-            &supplyHumidityChanged, humidityAbsTol, &proposals);
+            &supplyHumidityChanged, humidityAbsTol, &proposals, ctx.ductCoolingLimited);
         if (metrics) {
             const auto elapsed = std::chrono::duration<double, std::milli>(
                 std::chrono::steady_clock::now() - t0).count();
