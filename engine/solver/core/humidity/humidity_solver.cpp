@@ -7,6 +7,9 @@
 #include "simulation_error.h"
 #include <Eigen/QR>
 #include "aircon/aircon_humidity_control.h"
+#include "aircon/aircon_capacity.h"
+#include "aircon/aircon_latent.h"
+#include "aircon/aircon_tolerances.h"
 #include "archenv/include/archenv.h"
 #include "types/common_types.h"
 
@@ -105,23 +108,60 @@ void assignIdealRoomLoadLatent(Graph& graph, const HumidityNetworkTerms& terms,
     }
 }
 
+// For a single wet recirculating coil the moisture response fixes both
+// inlet and outlet x at the RH target. Test gross cooling and reheat at that
+// same state before re-solving the water balance with the new boundary.
+bool wetReheatTrial(const Graph& graph, const HumidityNetworkTerms& terms,
+                    Vertex ac, Vertex room, bool moist) {
+    const auto& node = graph[ac];
+    if (!node.on || !aircon::humidity_control::enabled(node) ||
+        !aircon::humidity_control::simultaneous(node) || node.in_node != node.set_node ||
+        node.aircon_control_state != AirconControlState::SetpointControlled ||
+        node.aircon_step.humidity_capacity_limited || !node.aircon_step.humidity_demand ||
+        airconHumidityPassthrough(node))
+        return false;
+    const double request = node.aircon_step.humidity_supply_request;
+    if (!std::isfinite(request) || std::abs(request - node.current_x) <= aircon::tol::kSupplyX) return false;
+    const auto& inlet = terms.inflow[ac];
+    if (inlet.size() != 1 || inlet.front().first != room || !(terms.outSum[ac] > 1e-9) ||
+        std::abs(inlet.front().second - terms.outSum[ac]) > 1e-9) return false;
+    AirconValidationData data{};
+    data.indoorTemp = graph[room].current_t;
+    data.indoorX = aircon::humidity_control::targetHumidityRatio(node, data.indoorTemp);
+    data.airconTemp = node.current_t;
+    const double flow = terms.outSum[ac] / PhysicalConstants::DENSITY_DRY_AIR;
+    const auto loads = aircon::latent::estimateLatentProcess(
+        data, OperationMode::Cooling, 0., flow, node, moist);
+    if (!(loads.reheatCapacity > 0.) || !(loads.condensationRateKgPerS > 0.) ||
+        loads.humidityCapacityLimited || loads.saturationLimited || loads.supplyX != request ||
+        loads.coilTemp < node.min_coil_temperature) return false;
+    std::string source;
+    const auto limit = aircon::capacity::resolveMaxHeatCapacity(node, OperationMode::Cooling, source);
+    if (limit && aircon::latent::totalHeatCapacity(loads) > *limit) return false;
+    return true;
+}
+
 // Probe all controlled supply boundaries together. One factorization serves the
 // baseline and every response column; the small AC response system accounts for
 // cross-room interference before the outer physical constraint iteration.
-void updateHumidistatRequests(Graph& graph, const HumidityNetworkTerms& terms,
+std::optional<Vertex> updateHumidistatRequests(
+                              Graph& graph, const HumidityNetworkTerms& terms,
                               double dt, double tolerance,
                               const HumiditySolverContext& current,
                               HumiditySolverContext& probe,
-                              simulation::TimestepSolveMetrics* metrics) {
+                              simulation::TimestepSolveMetrics* metrics, bool moist) {
     bool active = false;
     for (auto v : boost::make_iterator_range(boost::vertices(graph)))
         active = active || (graph[v].type == "aircon" && aircon::humidity_control::enabled(graph[v]));
-    if (!active) return;
+    if (!active) return {};
+    std::size_t equipment = 0;
     std::vector<Vertex> units, rooms, inlets;
     std::vector<double> targets;
     for (auto ac : boost::make_iterator_range(boost::vertices(graph))) {
         auto& node = graph[ac];
-        if (node.type != "aircon" || !aircon::humidity_control::enabled(node)) continue;
+        if (node.type != "aircon") continue;
+        ++equipment;
+        if (!aircon::humidity_control::enabled(node)) continue;
         const auto room = vertexByKeyOrThrow(graph, node.set_node);
         const double targetX = aircon::humidity_control::targetHumidityRatio(node, graph[room].current_t);
         node.aircon_step.humidity_demand = graph[room].current_x > targetX + 1e-8;
@@ -131,7 +171,7 @@ void updateHumidistatRequests(Graph& graph, const HumidityNetworkTerms& terms,
         targets.push_back(targetX);
     }
     const Eigen::Index n = static_cast<Eigen::Index>(units.size());
-    if (n == 0) return;
+    if (n == 0) return {};
     // 項は共有し、未知数の並びだけ空調ノードを除いたものを使う（#233）。
     std::vector<Vertex> vertices = terms.updateVertices;
     vertices.erase(std::remove_if(vertices.begin(), vertices.end(), [&](Vertex v) {
@@ -229,7 +269,11 @@ void updateHumidistatRequests(Graph& graph, const HumidityNetworkTerms& terms,
         auto& node = graph[units[i]];
         node.aircon_step.humidity_supply_request = std::max(0.0, request[i]);
         node.aircon_step.humidity_demand = request[i] < intake[i] - 1e-8;
+        if (equipment == 1 && aircon::humidity_control::coupledEnabled() &&
+            !limited[i] && wetReheatTrial(graph, terms, units[i], rooms[i], moist))
+            return units[i];
     }
+    return {};
 }
 } // namespace
 
@@ -323,8 +367,20 @@ HumiditySolveStats updateHumidityIfEnabled(const SimulationConstants& constants,
         applyHumidityStateToGraphs(tGraph, vGraph, vKeyToV, terms.updateVertices, ctx.xSolved);
     }
 
-    updateHumidistatRequests(tGraph, terms, dt, constants.humiditySolverTolerance, ctx,
-        humidityNetwork.humidistatSolverContext(), metrics);
+    const auto ac = updateHumidistatRequests(tGraph, terms, dt, constants.humiditySolverTolerance, ctx,
+        humidityNetwork.humidistatSolverContext(), metrics, constants.moistEnthalpyEnabled);
+    if (ac && idealFixes.empty()) {
+        // Same previous-step storage, new wet boundary. The outer coil check
+        // still owns final acceptance, including passive outlet saturation.
+        const double x = tGraph[*ac].aircon_step.humidity_supply_request;
+        ctx.xIterate[*ac] = x;
+        solve = solveHumidityImplicitStep(tGraph, terms, dt, constants.humiditySolverTolerance, ctx, nullptr);
+        accumulateSolve(solve);
+        if (!solve.converged) return stats;
+        ctx.xSolved[*ac] = x;
+        applyHumidityStateToGraphs(tGraph, vGraph, vKeyToV, terms.updateVertices, ctx.xSolved);
+        applyHumidityStateToGraphs(tGraph, vGraph, vKeyToV, {*ac}, ctx.xSolved);
+    }
 
     MoistureBalanceTerms bal;
     evaluateMoistureBalanceTerms(tGraph, terms, ctx.xN, dt, bal);
