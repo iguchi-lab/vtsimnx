@@ -329,6 +329,7 @@ void runInnerCoupling(InnerCouplingContext& ctx,
     heatSpeed.startup = ctx.startedOff && outerIteration == 1;
     const bool tryHeatSpeed = ctx.constants.pressureCalc && ctx.constants.temperatureCalc &&
         aircon::airflow::HeatSpeedTrial::enabled();
+    const bool coupledFan = tryHeatSpeed && aircon::airflow::HeatSpeedTrial::coupledFanEnabled();
     bool refinePressure = false;
     double passTemperatureAlpha = 1.0;
     const bool profile = metrics && ctx.constants.pressureCalc && CouplingProfile::enabled();
@@ -430,9 +431,20 @@ void runInnerCoupling(InnerCouplingContext& ctx,
         const bool airflowChanged = ctx.constants.temperatureCalc &&
             aircon::airflow::increaseAirflowForCoupledSolve(
                 ctx.ventilation, ctx.thermal.getGraph(), ctx.logs, logEnabled, ctx.fanSearch);
-        // Share secant history only across consecutive fan corrections.
+        std::size_t dominant = 0;
+        double signedChange = 0.0;
+        const double rawTemperatureChange = ctx.constants.temperatureCalc && !airflowChanged
+            ? calculateTemperatureChangeByVertex(ctx.thermal.getGraph(), snap.temperature,
+                                                 &dominant, &signedChange)
+            : 0.0;
+        // Reopen the fan solve after pressure/thermal iteration. This threshold
+        // only schedules a trial. All final convergence checks still apply.
+        constexpr double kFanTrialChangeK = 0.1;
+        heatSpeed.lateCorrection = coupledIter != heatSpeed.passes + 1;
+        const bool retryFan = coupledFan && !reuseDryState && rawTemperatureChange < kFanTrialChangeK;
+        if (retryFan && heatSpeed.lateCorrection) heatSpeed.root = {};
         const bool corrected = tryHeatSpeed && !unphysicalTemperature && !airflowChanged &&
-            coupledIter == heatSpeed.passes + 1 &&
+            (!heatSpeed.lateCorrection || retryFan) &&
             coupledIter + 3 < detail::effectiveMaxCouplingIterations(ctx.constants) &&
             heatSpeed.correct(ctx.ventilation, ctx.thermal.getGraph(), ctx.fanSearch);
         const bool heatingTrialRejected = !airflowChanged && unphysicalTemperature &&
@@ -462,14 +474,9 @@ void runInnerCoupling(InnerCouplingContext& ctx,
 
         waitingForAirflow = false;
         if (hvacSolved && !unphysicalTemperature && !humidityActive && !latentActive) return;
-
-        std::size_t dominant = 0;
-        double signedChange = 0.0;
-        double rawTemperatureChange = 0.0;
         double rawHumidityChange = 0.0;
+
         if (ctx.constants.temperatureCalc) {
-            rawTemperatureChange = calculateTemperatureChangeByVertex(
-                ctx.thermal.getGraph(), snap.temperature, &dominant, &signedChange);
             if (unphysicalTemperature) {
                 const auto detail = invalidStateDetail(ctx.thermal.getGraph(), true);
                 auto unit = aircon::airflow::oppositeModeOutletAircon(
