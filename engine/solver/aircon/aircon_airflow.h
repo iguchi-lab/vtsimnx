@@ -13,6 +13,8 @@ class ThermalNetwork;
 
 namespace aircon::airflow {
 
+bool ductNewtonEnabled();
+void applyFanAffinity(EdgeProperties& edge, double speedRatio);
 bool isDuctCentralModel(const VertexProperties& nodeProps);
 
 // 還気（in_node -> 空調）と吹出（空調 -> out）の fixed_flow を同じ風量に揃える。

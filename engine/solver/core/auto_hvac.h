@@ -11,9 +11,9 @@ inline bool usesHvacLoads(std::string_view mode) {
     return mode == "newton_hvac" || mode == "auto_hvac" || mode == "sequential_hvac";
 }
 
-// Base decisions on the simulated state, never elapsed wall time. An active
-// duct unit already needs ordinary airflow trials before a fixed-fan solve.
-// For other states, back off only after repeated unsuccessful trials.
+// Base decisions on the simulated state, never elapsed wall time. Active ducts
+// need ordinary airflow trials unless the joint fan solve is enabled.
+// Back off independently for each state after repeated unsuccessful trials.
 class AutoHvac {
 public:
     enum class State { Idle, Single, Multiple, Duct };
@@ -27,8 +27,8 @@ public:
         return "unknown";
     }
 
-    bool choose(State s) const {
-        return s != State::Duct && histories[static_cast<std::size_t>(s)].remaining == 0;
+    bool choose(State s, bool ductNewton = false) const {
+        return (s != State::Duct || ductNewton) && histories[static_cast<std::size_t>(s)].remaining == 0;
     }
 
     // Count only completed steps of this state. After two misses probe again

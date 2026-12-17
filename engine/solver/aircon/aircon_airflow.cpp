@@ -137,6 +137,14 @@ void ensureFanRatedCurve(EdgeProperties& edge) {
     edge.fan_curve_rated = true;
 }
 
+} // namespace
+
+bool ductNewtonEnabled() {
+    const char* flag = std::getenv("VTSIMNX_BETA_DUCT_NEWTON");
+    return flag && std::string_view(flag) == "1" &&
+        HeatSpeedTrial::enabled() && HeatSpeedTrial::coupledFanEnabled();
+}
+
 void applyFanAffinity(EdgeProperties& edge, double speedRatio) {
     const double lambda = std::clamp(speedRatio, 0.0, 1.0);
     // λ=0 でも piecewise の p_max>0 を保つ。流量側は 0 なので風は出ない。
@@ -154,8 +162,6 @@ void applyFanAffinity(EdgeProperties& edge, double speedRatio) {
     edge.p_max = std::max(kShutoffP, lambda2 * edge.p_max_rated);
     edge.p1 = std::min(lambda2 * edge.p1_rated, edge.p_max);
 }
-
-} // namespace
 
 bool updateDuctCentralFanAffinity(VentilationNetwork& ventNetwork,
                                   const VertexProperties& nodeProps,

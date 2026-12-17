@@ -41,6 +41,6 @@ Result predict(VentilationNetwork& vent, ThermalNetwork& thermal,
 // Returns true only for a complete direct solution. Other methods just seed the solver.
 bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
                    const SimulationConstants& constants, std::ostream& logs,
-                   const char** rejection = nullptr);
+                   const char** rejection = nullptr, bool solveDuct = false);
 
 } // namespace beta_coupling

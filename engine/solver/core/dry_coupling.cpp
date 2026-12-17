@@ -1,4 +1,5 @@
 #include "aircon/heating_constraint.h"
+#include "aircon/aircon_airflow.h"
 #include "core/dry_coupling.h"
 #include "core/dry_assembly.h"
 #include "hrv/hrv_controller.h"
@@ -130,6 +131,55 @@ struct Model {
     struct Transport { Edge edge; double volume, ratio; };
     std::vector<Transport> stagedFlows;
     int np = 0, nt = 0;
+    // Two additional unknowns, after p and T: load magnitude [W] and speed.
+    // Neither replaces the controlled room's heat balance or its setpoint row.
+    struct Duct {
+        Edge fan;
+        double sign, rated, minimum, maximum;
+    };
+    std::optional<Duct> duct;
+
+    bool bindDuct() {
+        if (outlets.size() != 1 || !idleAircon.empty()) return false;
+        const auto& ac = tg[retained[outlets.front()]];
+        if (!aircon::airflow::isDuctCentralModel(ac) || ac.in_node == ac.set_node ||
+            ac.control_mode != AirconControlMode::TemperaturePriority ||
+            ac.aircon_control_state != AirconControlState::SetpointControlled ||
+            ac.aircon_step.aircon_flow_unmet_boost ||
+            ac.current_pre_temp != ac.current_requested_pre_temp) return false;
+        const bool heating = ac.current_mode == AirconRequestedMode::Heating;
+        if (!heating && ac.current_mode != AirconRequestedMode::Cooling) return false;
+        const auto* spec = ac.getAirconSpec();
+        if (!spec || !spec->V_inner) return false;
+        const auto mode = heating ? "heating" : "cooling";
+        const double rated = 1000 * spec->getCapacity(mode).value_or(0.);
+        const double minimum = 1000 * spec->getMinProcess(mode).value_or(0.);
+        const double maximum = 1000 * spec->getCapacity(mode,"max").value_or(rated/1000.);
+        const double design = spec->V_inner->getValue(mode,"dsgn").value_or(0.);
+        if (!(rated > minimum && minimum > 0 && maximum > 0 && design > 0) ||
+            !std::isfinite(rated + maximum + design)) return false;
+        // Remote setpoint only. Direct connections use a different load definition.
+        for (auto e : boost::make_iterator_range(boost::edges(tg))) {
+            const auto& a = tg[boost::source(e,tg)].key;
+            const auto& b = tg[boost::target(e,tg)].key;
+            if ((a == ac.key && b == ac.set_node) || (b == ac.key && a == ac.set_node)) return false;
+        }
+        int supply = 0;
+        for (auto e : boost::make_iterator_range(boost::edges(vg))) {
+            auto a = boost::source(e,vg), b = boost::target(e,vg);
+            if (vg[a].key == ac.key) {
+                if (vg[e].type == "fan" || vg[b].key == ac.in_node) return false;
+                ++supply;
+            }
+            if (vg[b].key != ac.key) continue;
+            const auto& fan = vg[e];
+            if (duct || vg[a].key != ac.in_node || ti[a] < 0 || ti[b] != outlets.front() ||
+                fan.type != "fan" || fan.subtype != "aircon" || !fan.fan_curve_rated ||
+                !(fan.q_max_rated > 0 && fan.p_max_rated > 0)) return false;
+            duct = Duct{e, heating ? 1. : -1., rated, minimum, maximum};
+        }
+        return duct && supply == 1;
+    }
     Mat conductance;
     Vec load;
     ThermalSolverLinearDirect::detail::LinearSystem& full;
@@ -341,19 +391,63 @@ struct Model {
 
     Evaluation evaluate(const Vec& y, Result& result) const {
         ++result.evaluations;
-        const int size = np+nt;
+        const int size = np+nt + (duct ? 2 : 0);
         Evaluation out{Vec::Zero(size), Mat::Zero(size,size), conductance, {}, {}, 0, 0};
         out.flows.reserve(boost::num_edges(vg));
         if (anderson) out.signs.reserve(boost::num_edges(vg));
-        out.residual.tail(nt) = conductance * y.tail(nt) - load;
+        out.residual.segment(np,nt) = conductance * y.segment(np,nt) - load;
         for (auto e : boost::make_iterator_range(boost::edges(vg))) {
             const auto a = boost::source(e,vg), b = boost::target(e,vg);
             const int i = pi[a], j = pi[b];
             const double ta = ti[a] >= 0 ? y[np+ti[a]] : vg[a].current_t;
             const double tb = ti[b] >= 0 ? y[np+ti[b]] : vg[b].current_t;
             double ratio;
-            const auto f = evaluateFlow(vg[e], i >= 0 ? y[i] : vg[a].current_p,
-                                      j >= 0 ? y[j] : vg[b].current_p, ta, tb, ratio);
+            const double pa = i >= 0 ? y[i] : vg[a].current_p;
+            const double pb = j >= 0 ? y[j] : vg[b].current_p;
+            Flow f;
+            if (duct && e == duct->fan) {
+                const int q = np+nt, s = q+1;
+                // Never mutate the graph in a line search. Differentiate the
+                // actual piecewise fan law at fixed pressures and temperatures.
+                auto fan = vg[e];
+                auto sample = [&](double speed, double& densityRatio) {
+                    aircon::airflow::applyFanAffinity(fan,speed);
+                    return evaluateFlow(fan,pa,pb,ta,tb,densityRatio);
+                };
+                f = sample(y[s],ratio);
+                if (!(f.volume > archenv::FLOW_RATE_MIN)) {
+                    out.mass = out.heat = INFINITY;
+                    return out;
+                }
+                const double lo = std::max(0.,y[s]-1e-6), hi = std::min(1.,y[s]+1e-6);
+                double unused;
+                const double upper = sample(hi,unused).volume;
+                const double dv = (upper - sample(lo,unused).volume)/(hi-lo);
+                const double rho = archenv::DENSITY_DRY_AIR * ratio;
+                if (i >= 0) out.jac(i,s) += rho*dv;
+                if (j >= 0) out.jac(j,s) -= rho*dv;
+
+                // Match coilSignedProcessedHeatW (reference density times
+                // volumetric flow). Network mass transport still uses rho.
+                const double cp = duct->sign * archenv::DENSITY_DRY_AIR * archenv::SPECIFIC_HEAT_AIR;
+                const double k = cp*(tb-ta);
+                out.residual[q] = y[q] - k*f.volume;
+                out.jac(q,q) = 1.;
+                out.jac(q,s) = -k*dv;
+                if (i >= 0) out.jac(q,i) = -k*f.dp/rho;
+                if (j >= 0) out.jac(q,j) =  k*f.dp/rho;
+                const auto buoyancy = [&](double t, double h) {
+                    return f.dp/rho * archenv::GRAVITY * h * calculateDensity(t)/(t+273.15);
+                };
+                out.jac(q,np+ti[a]) = cp*f.volume - k*buoyancy(ta,fan.h_from);
+                out.jac(q,np+ti[b]) = -cp*f.volume + k*buoyancy(tb,fan.h_to);
+                // Scale both additional residuals in watts.
+                out.residual[s] = duct->rated*y[s] - std::clamp(y[q],duct->minimum,duct->rated);
+                out.jac(s,s) = duct->rated;
+                if (y[q] > duct->minimum && y[q] < duct->rated) out.jac(s,q) = -1.;
+            } else {
+                f = evaluateFlow(vg[e],pa,pb,ta,tb,ratio);
+            }
             out.flows.push_back({f.volume,f.mass,ratio});
             if (anderson) out.signs.push_back((f.volume > 0) - (f.volume < 0));
             const int to = f.volume > 0 ? ti[b] : ti[a];
@@ -390,9 +484,9 @@ struct Model {
                 out.residual[np+i] = y[np+i]-tg[retained[i]].current_t;
             }
         }
-        out.jac.bottomRightCorner(nt,nt) += out.frozen;
+        out.jac.block(np,np,nt,nt) += out.frozen;
         out.mass = np ? out.residual.head(np).lpNorm<Eigen::Infinity>() : 0.;
-        out.heat = out.residual.tail(nt).lpNorm<Eigen::Infinity>();
+        out.heat = out.residual.tail(size-np).lpNorm<Eigen::Infinity>();
         if (!out.residual.allFinite() || !out.jac.allFinite())
             out.mass = out.heat = INFINITY;
         return out;
@@ -401,8 +495,8 @@ struct Model {
     bool checkFull(const Vec& y, const Evaluation& ev, Result& result, bool direct) {
         if (direct) stagedFlows.reserve(boost::num_edges(vg));
         if (cache) {
-            if (!cache->schur.expand(y.tail(nt),x)) return false;
-        } else x.assign(y.data()+np, y.data()+y.size());
+            if (!cache->schur.expand(y.segment(np,nt),x)) return false;
+        } else x.assign(y.data()+np, y.data()+np+nt);
         std::vector<double> residual = full.b;
         for (std::size_t i=0; i<x.size(); ++i) {
             if (!std::isfinite(x[i]) || x[i] <= -80 || x[i] >= 120) return false;
@@ -436,8 +530,9 @@ struct Model {
     }
 };
 
-bool valid(const Vec& y, int nt) {
-    const auto t = y.tail(nt);
+bool valid(const Vec& y, int nt, bool duct = false) {
+    if (duct && !(y[y.size()-1] > 0 && y[y.size()-1] <= 1)) return false;
+    const auto t = y.segment(y.size()-nt-(duct ? 2 : 0),nt);
     return y.allFinite() && t.minCoeff() > -80 && t.maxCoeff() < 120;
 }
 
@@ -456,7 +551,7 @@ bool improve(const Model& model, Vec& y, Evaluation& ev, int size, Result& resul
     for (double scale = 1.; scale >= 1./65536; scale *= 0.5) {
         Vec candidate = y;
         candidate.head(size) += scale*d;
-        if (!valid(candidate, model.nt)) continue;
+        if (!valid(candidate, model.nt, model.duct.has_value())) continue;
         auto trial = model.evaluate(candidate,result);
         if (coupled ? trial.norm() < ev.norm() : trial.mass < ev.mass) {
             y.swap(candidate);
@@ -469,7 +564,7 @@ bool improve(const Model& model, Vec& y, Evaluation& ev, int size, Result& resul
 } // namespace
 
 static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
-               const SimulationConstants& constants, Method method, NewtonProfile* profile) {
+               const SimulationConstants& constants, Method method, NewtonProfile* profile, bool solveDuct = false) {
     Result result;
     const auto reject = [&](const char* reason) {
         result.rejection = reason;
@@ -487,11 +582,19 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
     if (!model.build(thermal,result,hvac,profile)) return reject("model_build");
     if (profile) profile->enter(NewtonProfile::Iteration);
     const int n = model.nt, np = model.np;
-    Vec y(np+n);
+    if (solveDuct && (!hvac || !model.bindDuct())) return reject("duct_ineligible");
+    Vec y(np+n+(solveDuct ? 2 : 0));
+    if (solveDuct) {
+        const auto& d = *model.duct;
+        const auto& fan = graph[d.fan];
+        const double speed = std::clamp(fan.q_max/fan.q_max_rated, d.minimum/d.rated, 1.);
+        y[np+n] = speed*d.rated;
+        y[np+n+1] = speed;
+    }
     for (auto v : boost::make_iterator_range(boost::vertices(graph)))
         if (model.pi[v] >= 0) y[model.pi[v]] = graph[v].current_p;
     for (int i=0;i<n;++i) y[np+i] = thermal.getGraph()[model.retained[i]].current_t;
-    if (!valid(y,n)) return reject("initial_state");
+    if (!valid(y,n,solveDuct)) return reject("initial_state");
     auto ev = model.evaluate(y,result);
     struct Point { Vec g, r; };
     std::vector<Point> history;
@@ -506,6 +609,8 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
         const bool withinHeat = !direct || ev.heat <= effectiveThermalBalanceToleranceW(constants);
         if (ev.norm() <= 1. && withinPressure && withinHeat) {
             if (profile) profile->enter(NewtonProfile::Verify);
+            if (solveDuct && (!(y[np+n] > aircon::onoff::kLoadDeadbandW) ||
+                              y[np+n] > model.duct->maximum)) return reject("duct_load");
             if (!model.checkFull(y,ev,result,direct)) return reject("full_balance");
             if (direct) {
                 // A zero residual alone does not identify an unanchored network.
@@ -568,6 +673,8 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
                 for (int i=0; i<n; ++i) tg[model.retained[i]].current_t = model.x[i];
                 for (std::size_t i=0; i<model.walls.size(); ++i)
                     tg[model.walls[i]].current_t = model.x[n+i];
+                if (solveDuct)
+                    aircon::airflow::applyFanAffinity(graph[model.duct->fan],y[np+n+1]);
                 for (const auto& f : model.stagedFlows) {
                     graph[f.edge].flow_rate = f.volume;
                     graph[f.edge].advection_density_ratio = f.ratio;
@@ -588,7 +695,7 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
         }
         if (it == 100) break;
         if (method == Method::Newton || direct) {
-            if (!improve(model,y,ev,np+n,result)) return reject("newton_step");
+            if (!improve(model,y,ev,y.size(),result)) return reject("newton_step");
             continue;
         }
         for (int k=0; ev.mass > massTol; ++k)
@@ -641,7 +748,7 @@ Result predict(VentilationNetwork& vent, ThermalNetwork& thermal,
 
 bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
                    const SimulationConstants& constants, std::ostream& logs,
-                   const char** rejection) {
+                   const char** rejection, bool solveDuct) {
     const char* raw = std::getenv("VTSIMNX_BETA_COUPLING");
     if (!raw) return false;
     const std::string_view mode(raw);
@@ -652,7 +759,7 @@ bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
     const char* flag = std::getenv("VTSIMNX_NEWTON_PROFILE");
     if (flag && std::string_view(flag)=="1") profile.emplace();
     const auto result = solveTrial(vent, thermal, constants, hvac ? Method::HvacNewton : direct ? Method::DirectNewton : mode == "newton" ? Method::Newton :
-        (mode == "anderson" ? Method::Anderson : Method::Picard),profile ? &*profile : nullptr);
+        (mode == "anderson" ? Method::Anderson : Method::Picard),profile ? &*profile : nullptr,solveDuct);
     if (rejection) *rejection = result.rejection;
     if (profile) profile->enter(NewtonProfile::Control);
     if (hvac && result.accepted) {
@@ -678,7 +785,7 @@ bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
     if (profile) profile->report(result,result.accepted);
     if (constants.logVerbosity > 0)
         logs << "[beta-coupling] " << mode << " accepted=" << result.accepted
-             << " iterations=" << result.iterations << " evaluations=" << result.evaluations
+             << " duct=" << solveDuct << " iterations=" << result.iterations << " evaluations=" << result.evaluations
              << " accelerated=" << result.accelerated
              << " p=" << result.pressures << " t=" << result.temperatures
              << " walls=" << result.walls << " reused=" << result.reusedWallFactor
