@@ -121,12 +121,13 @@ private:
     // humidistat 有効時: 温度 ON/OFF 結果を冷却要求で上書きし、min_process フラグも更新する。
     void applyHumidistatOnOffOverride(ThermalNetwork& thermalNetwork,
                                       const std::string& airconKey,
-                                      VertexProperties& nodeProps,
+                                      const VertexProperties& nodeProps,
                                       AirconControlResult& result,
                                       double currentTemp,
                                       double targetTemp,
                                       double configuredRestartFloorK,
-                                      const FlowRateMap* flowRates) const;
+                                      const FlowRateMap* flowRates,
+                                      bool& overcool, bool& minimum) const;
 
     // 通常機種: min_process フラグ更新と（非 DUCT の）required_heat_w 上書き。
     void finalizeOrdinaryMinProcess(VertexProperties& nodeProps,
