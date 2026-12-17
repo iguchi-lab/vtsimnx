@@ -48,6 +48,7 @@ def test_rac_enthalpy_capacity_independent_of_pressure(
     spec["latent_method"] = "rh95"
     raw["aircon"][0].update(model="RAC", ac_spec=spec, vol=flow,
                             pre_temp=target, mode=modes)
+
     def solve(solver):
         monkeypatch.setenv("VTSIMNX_BETA_COUPLING", solver)
         out, art = run_from_raw(raw_config=deepcopy(raw), run_id=solver,
@@ -65,18 +66,32 @@ def test_rac_enthalpy_capacity_independent_of_pressure(
             elif partial:
                 assert stats["by_state"]["single"]["accepted"] > 0, stats
         return _check_room(out, art, modes, mode, x, flow, rating, target, ambient,
-                           initial, guard, dt, conductance, partial)
+                           initial, guard, dt, conductance, partial, solver != "0")
 
     # Both paths use the same equipment enthalpy definition. Mode 0 does not.
+    legacy = solve("0")
     reference = solve("sequential_hvac")
     actual = solve("auto_hvac")
+    # With a dry coil the only missing term is vapour sensible heat.
+    ratio = 1. + 1846.*x/1006.
+    if partial or flow == 0.05:
+        np.testing.assert_allclose(reference["room"][0], legacy["room"][0], atol=1e-4, rtol=0)
+        np.testing.assert_allclose(reference["sensible"][0], legacy["sensible"][0]*ratio,
+                                   atol=0.03, rtol=0)
+    else:
+        # The legacy equipment state can exceed the rated enthalpy lift
+        # despite a reported dry load at or just below the cap.
+        on = np.asarray(modes) == mode
+        assert np.all(legacy["sensible"][0][on]*ratio > rating)
+        sign = 1. if mode == "HEATING" else -1.
+        assert np.all(sign*(legacy["room"][0][on]-reference["room"][0][on]) > 0.)
     for key, (values, tolerance) in actual.items():
         np.testing.assert_allclose(values, reference[key][0], rtol=0, atol=tolerance,
                                    equal_nan=False, err_msg=key)
 
 
 def _check_room(out, art, modes, mode, x, flow, rating, target, ambient,
-                initial, guard, dt, conductance, partial):
+                initial, guard, dt, conductance, partial, enthalpy):
     def series(field, key="AC"):
         return np.asarray(read_series(art, out, field, key))
 
@@ -95,8 +110,8 @@ def _check_room(out, art, modes, mode, x, flow, rating, target, ambient,
     np.testing.assert_allclose(xs[active], xr[active], atol=1e-8, rtol=0)
     np.testing.assert_allclose(latent, 0., atol=1e-8, rtol=0)
     np.testing.assert_allclose(mass[active], 1.2*flow, atol=1e-8, rtol=0)
-    np.testing.assert_allclose(q, sign*mass*(h(supply, xs)-h(room, xr)),
-                               atol=0.02, rtol=0)
+    lift = h(supply, xs)-h(room, xr) if enthalpy else 1006.*(supply-room)
+    np.testing.assert_allclose(q, sign*mass*lift, atol=0.02, rtol=0)
     np.testing.assert_allclose(q[~active], 0., atol=1e-8, rtol=0)
     assert np.all(q[active] <= rating + 0.02)
     assert np.all(sign*(guard-supply[active]) >= -1e-5)
@@ -107,7 +122,7 @@ def _check_room(out, art, modes, mode, x, flow, rating, target, ambient,
     storage = 240000./dt
     loss = conductance + 0.06*1006.
     g = 1.2*flow*1006.
-    ratio = (1006. + 1846.*x)/1006.
+    ratio = (1006. + 1846.*x)/1006. if enthalpy else 1.
     prev = np.r_[initial, room[:-1]]
     t_at_guard = (storage*prev + loss*ambient + g*guard)/(storage+loss+g)
     q_guard = sign*g*(guard-t_at_guard)*ratio
