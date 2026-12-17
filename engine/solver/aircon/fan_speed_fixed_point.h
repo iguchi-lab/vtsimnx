@@ -25,7 +25,11 @@ public:
             step = 1.0 / (1.0 - std::min(slope, kMaxSlope));
         }
         previous_ = Point{speed, requested, minimumProcess};
-        return std::clamp(speed + step * residual, 0.0, 1.0);
+        // A secant extrapolation can otherwise erase the flow while both
+        // samples still demand positive ventilation. Keep the trial inside
+        // a positive neighborhood; an actual zero request remains allowed.
+        const double lower = std::clamp(0.5 * std::min(speed, requested), 0.0, 1.0);
+        return std::clamp(speed + step * residual, lower, 1.0);
     }
 
 private:
