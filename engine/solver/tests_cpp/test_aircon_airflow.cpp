@@ -160,7 +160,13 @@ int main() {
     {
         aircon::airflow::FanSpeedFixedPoint solver;
         solver.next(0.5, 0.2, false);
-        expectNear(solver.next(0.35, 0.06, false), 0.0, 1e-12, "a steep slope is capped and clamped to zero");
+        expectNear(solver.next(0.35, 0.06, false), 0.03, 1e-12,
+                   "a steep secant must retain flow for a positive load");
+    }
+    {
+        aircon::airflow::FanSpeedFixedPoint solver;
+        expectNear(solver.next(0.5, 0.0, false, true), 0.0, 1e-12,
+                   "a genuine stop request is not subject to the positive trial floor");
     }
     {
         aircon::airflow::HeatingFanSpeedSearch search;
