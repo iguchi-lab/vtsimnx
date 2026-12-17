@@ -122,6 +122,17 @@ bool AirconController::advanceHumidityOvercoolSearch(const std::string& airconKe
             nodeProps.aircon_step.humidity_search_low = old;
             nodeProps.aircon_step.humidity_search_error_low = error;
             next = (old + nodeProps.aircon_step.humidity_search_high) / 2.0;
+            // In a dry fan-only approach, skip intermediate halvings near the
+            // requested temperature. Keep the same one-sided endpoint trial.
+            if (aircon::humidity_control::coupledEnabled() && getAirconKeys().size() == 1 &&
+                airconHumidityPassthrough(nodeProps) && !timestep_.humidityFanTrialDone.count(airconKey) &&
+                !std::isfinite(nodeProps.aircon_step.humidity_search_error_high) &&
+                nodeProps.aircon_step.humidity_search_high == requested &&
+                old < requested && requested - old <= 100 * aircon::tol::kTempBandK &&
+                std::abs(error) <= 100 * aircon::tol::kTempSearchK) {
+                for (int i = 0; i < 6 && requested - next > aircon::tol::kTempBandK; ++i)
+                    next = (next + requested) / 2.0;
+            }
         }
         if (nodeProps.aircon_step.humidity_search_error_low < 0.0 && nodeProps.aircon_step.humidity_search_error_high > 0.0) {
             const double fraction = std::clamp(-nodeProps.aircon_step.humidity_search_error_low /
@@ -194,8 +205,13 @@ bool AirconController::applySupplyHumidityBoundary(ThermalNetwork& thermalNetwor
         context.operationMode == OperationMode::Cooling && loads.condensationRateKgPerS > 0.0 &&
         !loads.humidityCapacityLimited && !loads.saturationLimited &&
         nodeProps.aircon_control_state != AirconControlState::CapacityLimited;
+    // For a feasible wet reheat point try the water-balance request in full.
+    const bool reheat = aircon::humidity_control::coupledEnabled() && getAirconKeys().size() == 1 &&
+        aircon::humidity_control::enabled(nodeProps) && aircon::humidity_control::simultaneous(nodeProps) &&
+        loads.condensationRateKgPerS > 0.0 && !loads.humidityCapacityLimited &&
+        !loads.saturationLimited && nodeProps.aircon_control_state != AirconControlState::CapacityLimited;
     const double relaxation = timestep_.boundaryIterations[airconKey].relaxation(
-        oldSupplyX, residual, nodeProps.current_pre_temp, context.airFlowRate, loads.regime, humidityPriority, wet);
+        oldSupplyX, residual, nodeProps.current_pre_temp, context.airFlowRate, loads.regime, humidityPriority || reheat, wet);
     const bool boundaryChanged = aircon::latent::applySupplyHumidityToAirconNode(
         thermalNetwork, airconKey, loads, xTol, relaxation);
     if (logVerbosity_ > 0 && (boundaryChanged || logVerbosity_ >= 2)) {

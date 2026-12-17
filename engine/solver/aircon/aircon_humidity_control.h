@@ -4,8 +4,15 @@
 #include "aircon/aircon_saturation.h"
 #include "archenv/include/archenv.h"
 #include <cmath>
+#include <cstdlib>
+#include <string_view>
 
 namespace aircon::humidity_control {
+
+inline bool coupledEnabled() {
+    const char* flag = std::getenv("VTSIMNX_BETA_HVAC_CONSTRAINTS");
+    return flag && std::string_view(flag) == "1";
+}
 
 inline bool humidityControlMode(const VertexProperties& n) {
     return ::humidityControlMode(n.control_mode);
