@@ -288,11 +288,12 @@ bool applyDuctCentralTargetFlow(VentilationNetwork& ventNetwork,
     return applyDuctCentralTargetFlow(ventNetwork, nodeProps, operationMode, targetFlowM3s, write);
 }
 
-bool retryOverheatedHeatingFan(VentilationNetwork& ventNetwork,
-                              const Graph& thermalGraph,
-                              double maximumTemperature,
-                              HeatingFanSpeedSearch& search,
-                              std::ostream& logs) {
+bool retryHeatingFan(VentilationNetwork& ventNetwork,
+                     const Graph& thermalGraph,
+                     double maximumTemperature,
+                     HeatingFanSpeedSearch& search,
+                     std::ostream& logs,
+                     const std::string* driftingOutlet) {
     if (!search.ownsSpeed()) return false;
     auto& ventGraph = ventNetwork.getGraph();
     for (auto v : boost::make_iterator_range(boost::vertices(thermalGraph))) {
@@ -301,7 +302,7 @@ bool retryOverheatedHeatingFan(VentilationNetwork& ventNetwork,
             !isDuctCentralModel(node) || !node.on ||
             node.current_mode != AirconRequestedMode::Heating ||
             node.aircon_control_state != AirconControlState::SetpointControlled ||
-            !std::isfinite(node.current_t) || node.current_t <= maximumTemperature ||
+            !std::isfinite(node.current_t) || (!driftingOutlet && node.current_t <= maximumTemperature) ||
             !std::isfinite(node.required_heat_w) || node.required_heat_w <= 0.0) continue;
 
         for (auto e : boost::make_iterator_range(boost::edges(ventGraph))) {
@@ -311,11 +312,25 @@ bool retryOverheatedHeatingFan(VentilationNetwork& ventNetwork,
             if (ventGraph[boost::source(e, ventGraph)].key != node.key &&
                 ventGraph[boost::target(e, ventGraph)].key != node.key) continue;
 
+            // The fan can be on the return side, with a separate pressure
+            // loss branch from the unit to its supply outlet.
+            if (driftingOutlet) {
+                if (!fan.current_enabled) continue;
+                const auto edges = boost::make_iterator_range(boost::edges(ventGraph));
+                const bool outletMatches = std::any_of(edges.begin(), edges.end(), [&](auto duct) {
+                    return ventGraph[duct].subtype == "aircon" && ventGraph[duct].current_enabled &&
+                        ventGraph[boost::source(duct, ventGraph)].key == node.key &&
+                        ventGraph[boost::target(duct, ventGraph)].key == *driftingOutlet;
+                });
+                if (!outletMatches) continue;
+            }
+
             const double rejected = fan.q_max / fan.q_max_rated;
-            const auto next = search.rejectOverheatedSpeed(rejected);
+            const auto next = search.rejectTrialSpeed(rejected);
             if (!next) return false;
             applyFanAffinity(fan, *next);
-            writeDomainLog(logs, "空調", node.key + " 暖房ファン速度候補を過熱で棄却: " +
+            const char* reason = driftingOutlet ? "吹出温度の変化拡大" : "過熱";
+            writeDomainLog(logs, "空調", node.key + " 暖房ファン速度候補を" + reason + "で棄却: " +
                 std::to_string(rejected) + " -> " + std::to_string(*next) +
                 ", T_C=" + std::to_string(node.current_t));
             return true;
