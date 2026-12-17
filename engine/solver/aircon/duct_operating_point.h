@@ -74,7 +74,7 @@ public:
         const double minimum = spec->getMinProcess(mode).value_or(0.);
         if (!(rated > minimum && minimum > 0.)) return false;
         auto* fan = findFan(ventilation, ac);
-        if (!fan || !(fan->q_max / fan->q_max_rated > minimum/rated + kFanRatioTol)) return false;
+        if (!fan || !(fan->q_max / fan->q_max_rated > minimum/rated + kFanTrialRatioTol)) return false;
         restartSpeed_ = minimum/rated;
         return true;
     }

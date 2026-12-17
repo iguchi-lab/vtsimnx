@@ -617,15 +617,25 @@ int main() {
         const auto update = [&]() {
             return aircon::airflow::increaseAirflowForCoupledSolve(vent, trial, logs, true);
         };
-        const auto correctFan = [&](double requested) {
+        const auto correctFan = [&](double requested, double ratioTol = aircon::airflow::kFanTrialRatioTol) {
             return aircon::airflow::updateDuctCentralFanAffinity(
                 vent, node, OperationMode::Heating, node.key, 0.2 * requested,
-                1e-3, nullptr, aircon::airflow::FanSpeedUpdate::Damped);
+                ratioTol, nullptr, aircon::airflow::FanSpeedUpdate::Damped);
         };
-        expectTrue(!correctFan(0.1009), "default keeps the rated-curve tolerance");
+        expectTrue(!correctFan(0.1009), "trial keeps the rated-curve tolerance");
+        expectTrue(!correctFan(0.100005, aircon::airflow::kFanRatioTol),
+                   "settled curve accepts a residual within final tolerance");
+        expectTrue(correctFan(0.10009, aircon::airflow::kFanRatioTol),
+                   "settled curve rejects a residual only within trial tolerance");
+        vg[edge] = fan;
         for (const char* mode : {"sequential_hvac", "newton_hvac", "auto_hvac"}) {
             setenv("VTSIMNX_BETA_COUPLING", mode, 1);
-            expectTrue(!correctFan(0.10009), "small low-load residual is accepted");
+            expectTrue(!correctFan(0.100005, aircon::airflow::kFanRatioTol),
+                       "beta also accepts a residual within final tolerance");
+            expectTrue(correctFan(0.10009, aircon::airflow::kFanRatioTol),
+                       "beta also requires the stricter final curve match");
+            vg[edge] = fan;
+            expectTrue(!correctFan(0.10009), "small low-load trial residual is accepted");
             expectTrue(correctFan(0.1009), "large relative residual needs another solve");
             expectNear(vg[edge].q_max, 0.2 * 0.10045, 1e-12, "low-speed damping");
             expectNear(vg[edge].p_max, 80 * 0.10045 * 0.10045, 1e-12, "low-speed pressure affinity");
