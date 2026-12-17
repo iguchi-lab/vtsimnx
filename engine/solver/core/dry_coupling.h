@@ -19,6 +19,7 @@ Flow branchFlow(const EdgeProperties& edge, double ps, double pt, double ts, dou
 
 struct Result {
     bool accepted = false;
+    bool ductHeatingLimited = false;
     const char* rejection = nullptr;
     int iterations = 0;
     int evaluations = 0;

@@ -1,4 +1,4 @@
-# ㉒〜㉘ 暖冷房能力、ファン特性、除湿・再熱、複数台の発停制御
+# ㉒〜㉙ 暖冷房能力、ファン特性、除湿・再熱、複数台の発停制御
 
 [親Issue #280](https://github.com/iguchi-lab/vtsimnx/issues/280) ／ [現行の制御順](aircon_constraint_profile.md) ／ [解法の自動選択](auto_hvac.md)
 
@@ -169,12 +169,26 @@ $Q_{min}$ は既存の最低処理熱量設定。下限は速度指令だけに�
 
 [全館24条件の検証記録](../../docs/records/duct_newton_2026-12-17.md)
 
+### ㉙ ダクト暖房の能力上限と未達室温
+
+㉘の3変数に `VTSIMNX_BETA_DUCT_HEATING_LIMIT=1` を追加して試す。既定OFF。温度優先のダクト暖房を対象に、設定温度維持と能力上限のどちらを拘束するかを切り替える。要求設定温度 $T_{set}$ は変更しない。
+
+- **設定維持**　対象室の熱収支を残し、空調機行で $T_{room}=T_{set}$ とする。従来どおり室の熱収支残差が吹出温度の求解に使われる。
+- **能力上限**　空調機行を $Q=Q_{max}$ に置き換え、室温を自由にする。室の熱収支行は同じ。熱量の行には実際の処理顕熱 $Q=\dot m_f c_p(T_b-T_a)$ を使い、質量流量の圧力・温度・速度比による変化をヤコビ行列に含める。体積収支時は $\dot m_f=\rho_0 V_f$。質量収支時は機器出力と同じ密度補正を使う。
+- **速度指令**　最大能力は暖房Qのmax、未指定時はrtd。㉘の速度式に上限熱量を入れるので最大能力が定格を超えても速度比は1を超えない。実風量はファンとダクトの動作点から求める。
+
+初期室温が設定未満のときは上限側から試す。上限で室温が設定以上になる場合は設定温度拘束へ戻る。設定維持時の実処理熱量が上限を超えた場合や、設定維持のNewton更新が成立しない場合は上限側を一度だけ試せる。上限側の採用には室温が要求未満、能力残差と速度比残差が許容範囲内、縮約前の収支検査合格が必要。採用後、実効設定温度に求めた室温を入れ、未達は元の要求設定との差として残す。次の時刻に要求を再評価する。
+
+初回や停止後に送風がなく行列が特異になる場合は、温度を固定して圧力収支を先に回復する（最大32回）。圧力だけの解は採用しない。候補が成立しなければ既存の逐次計算と能力探索に戻る。湿度・発停・最終能力の検査は残す。冷房の潜熱を含む上限制約は対象外。
+
+[単室の独立解と年間検証](../../docs/records/duct_heating_2026-12-17.md)
+
 ## 再現と判定
 
 リポジトリの engine ディレクトリでビルド済みソルバを指定する。
 
 ```sh
-VTSIMNX_TEST_SOLVER="$PWD/build/vtsimnx_solver" python -m pytest tests_py/test_heating_constraint.py tests_py/test_cooling_constraint.py tests_py/test_duct_heat_fan.py tests_py/test_reheat_constraint.py tests_py/test_fleet_control.py
+VTSIMNX_TEST_SOLVER="$PWD/build/vtsimnx_solver" python -m pytest tests_py/test_heating_constraint.py tests_py/test_cooling_constraint.py tests_py/test_duct_heat_fan.py tests_py/test_duct_heating_limit.py tests_py/test_reheat_constraint.py tests_py/test_fleet_control.py
 ```
 
 単室の外気導入量は 0.05 m³/s、室の熱容量は 240 kJ/K、外皮熱コンダクタンスは 150 W/K。外気温 $T_o$、前時刻の室温 $T_n$、$S=C/\Delta t$、$H=150+0.05\rho c_p$ とすると、運転時の独立な後退オイラー解は
