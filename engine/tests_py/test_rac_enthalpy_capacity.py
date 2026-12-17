@@ -7,7 +7,7 @@ import pytest
 
 from tests_py.physics.helpers import read_series, run_from_raw
 from tests_py.test_aircon_saturation import isolated_solver  # noqa: F401
-from tests_py.test_room_humidity_control import case
+from tests_py.test_room_humidity_control import case, connected_two_ac_case
 from vtsimnx.models.room_ac import make_room_ac_spec
 
 
@@ -211,3 +211,72 @@ def test_wet_rac_enthalpy(dt, pressure, method, ua, tmp_path, monkeypatch):
     actual = solve("auto_hvac")
     for a, b, tol in zip(actual, reference, (1e-4, 1e-4, 1e-7, 1e-7, .03, .01)):
         np.testing.assert_allclose(a, b, atol=tol, rtol=0)
+
+
+@pytest.mark.parametrize("dt", [60, 300, 600, 3600])
+@pytest.mark.parametrize("pressure", [False, True])
+@pytest.mark.parametrize("mode, target, ambient, x, cap", [
+    ("HEATING", 21., 12., .006, 3900.),
+    ("COOLING", 26., 34., .003, 2800.),
+    ("COOLING", 26., 34., .016, 2800.),
+])
+def test_two_rac_room_balances(dt, pressure, mode, target, ambient, x, cap, tmp_path, monkeypatch):
+    """Two rooms, staggered stops and a 0.03 m3/s exchange in both directions."""
+    monkeypatch.setenv("VTSIMNX_BETA_HVAC_CONSTRAINTS", "0")
+    raw = connected_two_ac_case("temperature_priority")
+    raw["nodes"][0].update(t=ambient, x=[x]*6)
+    ua = (450., 100.)
+    schedules = [[mode]*6 for _ in ua]
+    schedules[0][2] = schedules[1][4] = "OFF"
+    _configure_room(raw, dt, pressure, target, x, ua[0], .15, target, schedules[0], "rh95")
+    raw["nodes"][2].update(t=target, x=x, thermal_mass=240000.)
+    raw["thermal_branches"][1]["conductance"] = ua[1]
+    raw["aircon"][1].update(model="RAC", ac_spec=deepcopy(raw["aircon"][0]["ac_spec"]),
+                            vol=.15, pre_temp=target, mode=schedules[1])
+    for branch in raw["ventilation_branches"]:
+        branch.pop("humidity_generation", None)
+    if pressure:
+        raw["nodes"][2].update(calc_p=True, p=0.)
+        raw["ventilation_branches"].append({"key": "room2->outside || gap", "a": 1., "n": 1.5})
+
+    def solve(solver, reverse=False):
+        config = deepcopy(raw)
+        if reverse:
+            config["aircon"].reverse()
+        out, art = _run(config, solver, tmp_path, monkeypatch)
+
+        def pair(field, keys=("AC", "AC2")):
+            values = np.array([read_series(art, out, field, key) for key in keys])
+            assert values.shape == (2, 6) and np.isfinite(values).all()
+            return values
+
+        rooms = ("room", "room2")
+        t, ts = pair("thermal_temperature", rooms), pair("thermal_temperature")
+        xr, xs = pair("humidity_x", rooms), pair("humidity_x")
+        m = pair("vent_mass_flow_rate", ("AC->room", "AC2->room2"))
+        q = pair("aircon_sensible_heat") + pair("aircon_latent_heat")
+        power = pair("aircon_power")
+        on = np.array(schedules) == mode
+        sign = 1. if mode == "HEATING" else -1.
+        assert np.all(power[on] > 0.) and np.all(power[~on] == 0.)
+        assert np.all(q[~on] == 0.) and np.all(q <= cap + .03)
+        assert np.all(q[0, on[0]] >= cap - (.03 + 1. + .001*cap))
+        assert np.all(sign*(target-t[0, on[0]]) > 0.)
+        np.testing.assert_allclose(q, sign*m*(_h(ts, xs)-_h(t, xr)), atol=.03, rtol=0)
+        if x > .01:
+            assert np.max(xr-xs) > 1e-5
+        # Room ledgers use signed inter-room transfer, not the reported AC load.
+        heat = 240000./dt*np.diff(t, axis=1, prepend=target)
+        heat -= (np.array(ua)[:, None]+.06*1006.)*(ambient-t)
+        heat -= 1006.*(.036*(t[::-1]-t)+m*(ts-t))
+        water = 48./dt*np.diff(xr, axis=1, prepend=x)
+        water -= .06*(x-xr)+.036*(xr[::-1]-xr)+m*(xs-xr)
+        np.testing.assert_allclose(heat, 0., atol=.03, rtol=0)
+        np.testing.assert_allclose(water, 0., atol=1e-8, rtol=0)
+        return t, ts, xr, xs, q, power
+
+    reference = solve("sequential_hvac")
+    for reverse in (False, True):
+        actual = solve("auto_hvac", reverse)
+        for a, b, tol in zip(actual, reference, (1e-4, 1e-4, 1e-7, 1e-7, .03, .01)):
+            np.testing.assert_allclose(a, b, atol=tol, rtol=0)
