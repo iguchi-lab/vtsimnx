@@ -1,0 +1,144 @@
+"""Independent water, latent heat and film-transfer balances for surface condensation."""
+import numpy as np
+import pytest
+
+from tests_py.physics.helpers import read_series, run_from_raw
+from tests_py.physics.test_humidity_balance import _raw_humidity_advection_case
+from tests_py.test_aircon_saturation import isolated_solver  # noqa: F401
+from vtsimnx.archenv.archenv import humidity_ratio_from_rh
+
+DT = 3600.
+M = 1.2 * 20 / 3600
+G = 10 / 1006
+X_IN = .012
+
+
+def surface_case(surface_t=10., floating=False, reverse=False):
+    raw = _raw_humidity_advection_case()
+    raw["nodes"][0].update(t=25., x=X_IN)
+    raw["nodes"][1].update(t=20., x=X_IN, calc_t=False)
+    raw["nodes"][1].pop("thermal_mass")
+    raw["nodes"].append(dict(key="surface", type="layer", t=surface_t, calc_t=floating))
+    raw["ventilation_branches"] = [dict(key=a+"->"+b, source=a, target=b,
+                                          type="fixed_flow", vol=20/3600)
+                                   for a, b in (("outside", "room"), ("room", "outside"))]
+    a, b = ("surface", "room") if reverse else ("room", "surface")
+    raw["thermal_branches"] = [dict(key=a+"->"+b, source=a, target=b, type="conductance",
+                                      subtype="convection", conductance=10.)]
+    if floating:
+        raw["nodes"].append(dict(key="cold", t=0.))
+        raw["thermal_branches"].append(dict(key="surface->cold", source="surface", target="cold",
+                                            type="conductance", subtype="conduction", conductance=10.))
+    if not floating:
+        # The builder disables thermal solving if every node is prescribed.
+        # Keep an independent thermal unknown so this is a coupled t/x test.
+        raw["nodes"].append(dict(key="dummy", t=25., calc_t=True))
+        raw["thermal_branches"].append(dict(key="outside->dummy", type="conductance",
+                                            source="outside", target="dummy", conductance=1.))
+    raw.pop("humidity_source")
+    return raw
+
+
+def solve(raw, tmp_path):
+    out, art = run_from_raw(raw_config=raw, run_id="surface", tmp_base_dir=tmp_path,
+                            add_surface=False, add_capacity=False, add_moisture_capacity=False)
+    def read(name, key):
+        return np.asarray(read_series(art, out, name, key))
+
+    return out["metrics"], read
+
+
+def event_rates(events, n, field):
+    rates = np.zeros(n)
+    for e in events:
+        rates[e["step"] - 1] += e[field]
+    return rates
+
+
+@pytest.mark.parametrize("enabled,surface_t,reverse", [
+    (False, 10., False), (True, 20., False), (True, 10., False),
+    (True, 10., True), (True, -2., False),
+])
+def test_fixed_surface(enabled, surface_t, reverse, monkeypatch, tmp_path):
+    monkeypatch.setenv("VTSIMNX_BETA_ROOM_CONDENSATION", str(int(enabled)))
+    metrics, read = solve(surface_case(surface_t, reverse=reverse), tmp_path)
+    x = read("humidity_x", "room")
+    if not enabled:
+        assert "surface_condensation" not in metrics
+        np.testing.assert_allclose(x, X_IN)
+        return
+    events = metrics["surface_condensation"]
+    if surface_t >= 20 or surface_t <= 0:
+        assert not events
+        np.testing.assert_allclose(x, X_IN)
+        assert len(metrics["surface_frost_unmodeled"]) == (len(x) if surface_t <= 0 else 0)
+        return
+    assert len(events) == len(x)
+    assert all(e["room"] == "room" and e["surface"] == "surface" for e in events)
+    assert not metrics["room_condensation"]
+    assert not metrics["surface_frost_unmodeled"]
+    rate = event_rates(events, len(x), "kg_s")
+    xs = humidity_ratio_from_rh(surface_t, 100.)
+    # Closed-form backward-Euler solution, not a solver-to-solver comparison.
+    expected = []
+    prev = X_IN
+    for _ in x:
+        prev = (36 / DT * prev + M * X_IN + G * xs) / (36 / DT + M + G)
+        expected.append(prev)
+    np.testing.assert_allclose(x, expected, atol=2e-8, rtol=0)
+    np.testing.assert_allclose(rate, G * (x-xs), atol=1e-10, rtol=0)
+    np.testing.assert_allclose(36 * np.diff(x, prepend=X_IN) / DT, M*(X_IN-x)-rate, atol=1e-10)
+    np.testing.assert_allclose(event_rates(events, len(x), "latent_W"), rate*(2500800-2366.8*surface_t))
+
+
+def test_floating_surface(monkeypatch, tmp_path):
+    monkeypatch.setenv("VTSIMNX_BETA_ROOM_CONDENSATION", "1")
+    metrics, read = solve(surface_case(floating=True), tmp_path)
+    t, x = read("thermal_temperature_layer", "surface"), read("humidity_x", "room")
+    events = metrics["surface_condensation"]
+    rate, heat = (event_rates(events, len(x), k) for k in ("kg_s", "latent_W"))
+    assert len(events) == len(x)
+    assert np.all(t > 10.)
+    assert not metrics["room_condensation"]
+    np.testing.assert_allclose(36*np.diff(x, prepend=X_IN)/DT, M*(X_IN-x)-rate, atol=1e-10)
+    np.testing.assert_allclose(rate, G*np.maximum(0, x-humidity_ratio_from_rh(t, 100.)), atol=1e-10)
+    np.testing.assert_allclose(heat, rate*(2500800-2366.8*t), atol=1e-5)
+    # Equal 10 W/K convection and conduction; latent heat is deposited at the surface.
+    np.testing.assert_allclose(10*(20-t)+heat, 10*t, atol=1e-4)
+
+
+def test_two_surfaces_and_bulk_air(monkeypatch, tmp_path):
+    monkeypatch.setenv("VTSIMNX_BETA_ROOM_CONDENSATION", "1")
+    raw = surface_case(5.)
+    raw["nodes"][1].update(t=10., calc_t=True, thermal_mass=1e9)
+    raw["nodes"].append(dict(key="surface2", type="layer", t=7., calc_t=False))
+    raw["thermal_branches"].append(dict(key="surface2->room", type="conductance",
+                                        source="surface2", target="room", subtype="convection", conductance=10.))
+    metrics, read = solve(raw, tmp_path)
+    t, x = read("thermal_temperature", "room"), read("humidity_x", "room")
+    surface = metrics["surface_condensation"]
+    bulk = metrics["room_condensation"]
+    assert {e["surface"] for e in surface} == {"surface", "surface2"}
+    assert bulk
+    total = event_rates(surface+bulk, len(x), "kg_s")
+    np.testing.assert_allclose(36*np.diff(x, prepend=X_IN)/DT, M*(X_IN-x)-total, atol=1e-10)
+    for key, temp in (("surface", 5.), ("surface2", 7.)):
+        rate = event_rates([e for e in surface if e["surface"] == key], len(x), "kg_s")
+        np.testing.assert_allclose(rate, G*np.maximum(0, x-humidity_ratio_from_rh(temp, 100.)), atol=1e-10)
+    assert np.all(x <= humidity_ratio_from_rh(t, 100.))
+    for e in bulk:
+        assert x[e["step"]-1] == pytest.approx(humidity_ratio_from_rh(t[e["step"]-1], 100.), abs=2e-8)
+
+
+@pytest.mark.parametrize("explicit_transfer", [False, True])
+def test_no_automatic_drain_for_disabled_or_explicit_transfer(monkeypatch, tmp_path, explicit_transfer):
+    monkeypatch.setenv("VTSIMNX_BETA_ROOM_CONDENSATION", "1")
+    raw = surface_case()
+    if explicit_transfer:
+        raw["nodes"][2].update(x=.007, calc_x=False)
+        raw["thermal_branches"].append(dict(key="surface->room", source="surface", target="room",
+                                            type="conductance", conductance=0., moisture_conductance=G))
+    else:
+        raw["thermal_branches"][0]["enable"] = False
+    metrics, _ = solve(raw, tmp_path)
+    assert metrics["surface_condensation"] == []
