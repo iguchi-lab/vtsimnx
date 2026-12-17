@@ -1238,10 +1238,18 @@ int main() {
         }
 
         {
-            expectTrue(aircon::capacity::capacityExceedsLimit(7734.5, 7734.0),
-                       "0.5W over capacity must be rejected");
-            expectTrue(!aircon::capacity::capacityExceedsLimit(7734.0, 7734.0),
-                       "exact rating is feasible");
+            for (double rating : {0.1, 1.0, 500.0, 7734.0}) {
+                const auto target = aircon::capacity::boundedSearchTargetW(rating);
+                expectTrue(!aircon::capacity::physicalCapacityExceedsLimit(
+                    target + aircon::capacity::capacityToleranceW(target), rating),
+                    "numeric search band must stay inside rating");
+                expectTrue(aircon::capacity::physicalCapacityExceedsLimit(rating + 0.01, rating),
+                    "physical capacity rejects even sub-watt excess");
+                expectTrue(aircon::capacity::capacityExceedsLimit(rating + 0.01, target),
+                    "excess must trigger a search");
+            }
+            expectTrue(!aircon::capacity::capacityExceedsLimit(7734.5, 7734.0),
+                       "0.5W over capacity is within abs tol");
             expectTrue(aircon::capacity::capacityExceedsLimit(7800.0, 7734.0),
                        "66W over capacity exceeds limit");
             expectTrue(!aircon::capacity::capacityWellBelowLimit(7733.5, 7734.0),
