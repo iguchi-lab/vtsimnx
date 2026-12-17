@@ -94,6 +94,8 @@ def test_nested_unknown_controls_warn_or_reject():
         {"ventilation_balance": "mass", "ventilation_opening_density": "rho0"},
         {"ventilation_opening_density": "upwind"},
         {"ventilation_opening_density": "rho0"},
+        {"ventilation_density": "dry"},
+        {"ventilation_density": "moist"},
     ],
 )
 def test_ventilation_balance_keys_survive_api_and_direct_builder(keys):
@@ -116,6 +118,9 @@ def test_ventilation_balance_keys_survive_api_and_direct_builder(keys):
         {"ventilation_balance": True},
         {"ventilation_balance": "volume", "ventilation_opening_density": "rho0"},
         {"ventilation_balance": "mass", "ventilation_opening_density": "node"},
+        {"ventilation_density": "unknown"},
+        {"ventilation_density": "moist", "ventilation_balance": "volume"},
+        {"ventilation_density": "moist", "ventilation_opening_density": "rho0"},
     ],
 )
 def test_ventilation_balance_rejects_invalid_values_and_combinations(keys):

@@ -1,3 +1,4 @@
+#include "core/ventilation/air_density.h"
 #include "network/ventilation_network.h"
 #include "core/ventilation/pressure_solver.h"
 #include "core/ventilation/flow_calculation.h"
@@ -106,7 +107,7 @@ void VentilationNetwork::refreshDensityCache() {
     const size_t n = static_cast<size_t>(boost::num_vertices(graph));
     densityByVertex_.resize(n);
     for (size_t i = 0; i < n; ++i) {
-        densityByVertex_[i] = calculateDensity(graph[static_cast<Vertex>(i)].current_t);
+        densityByVertex_[i] = ventilation::pressureDensity(graph[static_cast<Vertex>(i)].current_t, graph[static_cast<Vertex>(i)].current_x);
     }
 }
 
@@ -129,6 +130,7 @@ std::uint64_t VentilationNetwork::pressureStructureSignature() const {
     // 残差の構成（キャッシュした primary Problem）が収支の設定に依存する。
     if (massBalance_) {
         hashCombine(h, openingDensityUpwind_ ? 0x6d61737375ULL : 0x6d61737372ULL);
+        hashCombine(h, ventilation::flow_curve::runtimeTuning().moistDensity);
     }
     return h;
 }
@@ -273,8 +275,8 @@ void VentilationNetwork::applySolveResults(const PressureSolveResult& result) {
         const auto tv = boost::target(edge, graph);
         auto densityOf = [&](Vertex v) {
             return static_cast<size_t>(v) < densityByVertex_.size()
-                       ? densityByVertex_[static_cast<size_t>(v)]
-                       : calculateDensity(graph[v].current_t);
+                       ? ventilation::dryFromPressureDensity(densityByVertex_[static_cast<size_t>(v)], graph[v].current_x)
+                       : ventilation::dryDensity(graph[v].current_t, graph[v].current_x);
         };
         graph[edge].advection_density_ratio = ventilation::massFlowRatio(
             FlowCalculation::resolveFlowLaw(graph[edge]), flow, densityOf(sv), densityOf(tv));

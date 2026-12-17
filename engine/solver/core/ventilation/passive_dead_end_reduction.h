@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/ventilation/air_density.h"
 #include "core/ventilation/flow_calculation.h"
 #include "core/ventilation/pressure_solver.h"
 
@@ -85,9 +86,9 @@ public:
         for (auto it = leaves_.rbegin(); it != leaves_.rend(); ++it) {
             const auto& edge = graph_[it->edge];
             const bool isSource = boost::source(it->edge, graph_) == it->vertex;
-            const double leafHead = calculateDensity(graph_[it->vertex].current_t) *
+            const double leafHead = ventilation::pressureDensity(graph_[it->vertex].current_t, graph_[it->vertex].current_x) *
                 archenv::GRAVITY * (isSource ? edge.h_from : edge.h_to);
-            const double parentHead = calculateDensity(graph_[it->parent].current_t) *
+            const double parentHead = ventilation::pressureDensity(graph_[it->parent].current_t, graph_[it->parent].current_x) *
                 archenv::GRAVITY * (isSource ? edge.h_to : edge.h_from);
             const double parentTotal = result.pressures.at(graph_[it->parent].key) - parentHead;
             const double p = parentTotal + leafHead;

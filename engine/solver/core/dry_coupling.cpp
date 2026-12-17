@@ -1,3 +1,4 @@
+#include "core/ventilation/air_density.h"
 #include "aircon/heating_constraint.h"
 #include "aircon/aircon_latent.h"
 #include "aircon/aircon_airflow.h"
@@ -33,10 +34,11 @@ struct DryWallCache {
 
 namespace beta_coupling {
 
-static Flow evaluateFlow(const EdgeProperties& e, double ps, double pt, double ts, double tt, double& ratio) {
+static Flow evaluateFlow(const EdgeProperties& e, double ps, double pt, double ts, double tt, double& ratio, double xs = 0., double xt = 0.) {
     using FlowCalculation::FlowLaw;
     const auto law = FlowCalculation::resolveFlowLaw(e);
-    const double rs = calculateDensity(ts), rt = calculateDensity(tt);
+    const double rs = ventilation::pressureDensity(ts,xs), rt = ventilation::pressureDensity(tt,xt);
+    const double rds = ventilation::dryFromPressureDensity(rs,xs), rdt = ventilation::dryFromPressureDensity(rt,xt);
     const double ds = -rs / (ts + 273.15), dt = -rt / (tt + 273.15);
     const double z = (ps - rs * archenv::GRAVITY * e.h_from)
                    - (pt - rt * archenv::GRAVITY * e.h_to);
@@ -44,15 +46,15 @@ static Flow evaluateFlow(const EdgeProperties& e, double ps, double pt, double t
     const double rk = ventilation::coefficientDensity(z, rs, rt);
     const double q = FlowCalculation::calculateUnifiedFlow(z, e, law, rk);
     const double slope = FlowJacobianCommon::calculateJacobian(z, e, law, rk);
-    ratio = tuning.massBalance ? ventilation::massFlowRatio(law,q,rs,rt) : 1.;
+    ratio = tuning.massBalance ? ventilation::massFlowRatio(law,q,rds,rdt) : 1.;
     const double rho = archenv::DENSITY_DRY_AIR * ratio;
     const double m = rho * q, dp = rho * slope;
     Flow f{q, m, dp, -dp * archenv::GRAVITY * e.h_from * ds,
                       dp * archenv::GRAVITY * e.h_to * dt};
     if (tuning.massBalance && law != FlowLaw::FixedVolume) {
         // Fan flow can be positive at negative pressure. Advected mass uses sign(q).
-        if (q >= 0) f.ts += ds * q;
-        else f.tt += dt * q;
+        if (q >= 0) f.ts += (-rds / (ts + 273.15)) * q;
+        else f.tt += (-rdt / (tt + 273.15)) * q;
         if (tuning.openingDensityUpwind &&
             (law == FlowLaw::SimpleOpening || law == FlowLaw::PressureLoss)) {
             if (z >= 0) f.ts -= 0.5 * m * ds / rk;
@@ -463,7 +465,7 @@ struct Model {
                 auto fan = vg[e];
                 auto sample = [&](double speed, double& densityRatio) {
                     aircon::airflow::applyFanAffinity(fan,speed);
-                    return evaluateFlow(fan,pa,pb,ta,tb,densityRatio);
+                    return evaluateFlow(fan,pa,pb,ta,tb,densityRatio,vg[a].current_x,vg[b].current_x);
                 };
                 f = sample(y[s],ratio);
                 if (!(f.volume > archenv::FLOW_RATE_MIN)) {
@@ -487,11 +489,11 @@ struct Model {
                 out.jac(q,s) = -k*dv;
                 if (i >= 0) out.jac(q,i) = -k*f.dp/rho;
                 if (j >= 0) out.jac(q,j) =  k*f.dp/rho;
-                const auto buoyancy = [&](double t, double h) {
-                    return f.dp/rho * archenv::GRAVITY * h * calculateDensity(t)/(t+273.15);
+                const auto buoyancy = [&](double t, double h, double x) {
+                    return f.dp/rho * archenv::GRAVITY * h * ventilation::pressureDensity(t,x)/(t+273.15);
                 };
-                out.jac(q,np+ti[a]) = cp*f.volume - k*buoyancy(ta,fan.h_from);
-                out.jac(q,np+ti[b]) = -cp*f.volume + k*buoyancy(tb,fan.h_to);
+                out.jac(q,np+ti[a]) = cp*f.volume - k*buoyancy(ta,fan.h_from,vg[a].current_x);
+                out.jac(q,np+ti[b]) = -cp*f.volume + k*buoyancy(tb,fan.h_to,vg[b].current_x);
                 // The equipment limit is on actual processed heat, including
                 // the same density correction used by calculateHeatCapacity.
                 const double cpAir = duct->sign * archenv::SPECIFIC_HEAT_AIR;
@@ -545,7 +547,7 @@ struct Model {
                 out.jac(s,s) = duct->rated;
                 if (y[q] > duct->minimum && y[q] < duct->rated) out.jac(s,q) = -1.;
             } else {
-                f = evaluateFlow(vg[e],pa,pb,ta,tb,ratio);
+                f = evaluateFlow(vg[e],pa,pb,ta,tb,ratio,vg[a].current_x,vg[b].current_x);
             }
             out.flows.push_back({f.volume,f.mass,ratio,f.dp,f.ts,f.tt});
             if (anderson) out.signs.push_back((f.volume > 0) - (f.volume < 0));

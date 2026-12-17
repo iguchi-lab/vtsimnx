@@ -1,3 +1,4 @@
+#include "core/ventilation/air_density.h"
 #include "core/ventilation/wind_pressure_continuation.h"
 
 #include "core/ventilation/flow_calculation.h"
@@ -139,7 +140,7 @@ void logWorstUnknownResidual(const Graph& graph,
         const auto& node = graph[v];
         const auto pIt = result.pressures.find(node.key);
         const double p = (pIt == result.pressures.end()) ? node.current_p : pIt->second;
-        return p - calculateDensity(node.current_t) * archenv::GRAVITY * height;
+        return p - ventilation::pressureDensity(node.current_t, node.current_x) * archenv::GRAVITY * height;
     };
     for (auto e : boost::make_iterator_range(boost::edges(graph))) {
         const Vertex a = boost::source(e, graph);

@@ -1,5 +1,7 @@
 #include "simulation_inner_coupling.h"
 #include "core/dry_coupling.h"
+#include "core/ventilation/pressure_flow_eval.h"
+#include "core/ventilation/flow_curve_runtime.h"
 #include "hrv/hrv_controller.h"
 
 #include "aircon/aircon_airflow.h"
@@ -410,6 +412,8 @@ void runInnerCoupling(InnerCouplingContext& ctx,
             snap.latentHeatSource = heatSources.humidityLatent;
         }
 
+        if (ctx.constants.ventilationMoistDensity && ctx.constants.pressureCalc)
+            ctx.ventilation.syncTransportState(static_cast<const ThermalNetwork&>(ctx.thermal).nodeStateView());
         captureCouplingPrevState(snap, ctx.ventilation, ctx.thermal, ctx.constants, humidityActive);
         if (hasRecovery && ctx.constants.pressureCalc && !ctx.constants.temperatureCalc && ctx.constants.humidityCalc)
             detail::capturePrevTempsByVertex(ctx.thermal.getGraph(), snap.temperature);
@@ -616,7 +620,7 @@ void runInnerCoupling(InnerCouplingContext& ctx,
 
         // Valid only within this fixed-control inner loop. Newton excludes
         // moist enthalpy. Even a tiny change to latent forcing requires a solve.
-        reuseDryState = (hvacSolved || reuseDryState) && humidityActive &&
+        reuseDryState = !ctx.constants.ventilationMoistDensity && (hvacSolved || reuseDryState) && humidityActive &&
             !ctx.constants.moistEnthalpyEnabled && latentPrev == heatSources.humidityLatent;
         // The active wet-coil heat row also depends on return humidity.
         if (ctx.refreshDuctCooling && (rawHumidityChange > 1e-10 || !reuseDryState)) {
@@ -639,6 +643,13 @@ void runInnerCoupling(InnerCouplingContext& ctx,
             delta.humidityChange =
                 std::max(rawHumidityChange,
                          calculateHumidityChangeByVertex(ctx.thermal.getGraph(), snap.humidity));
+            if (ctx.constants.ventilationMoistDensity && ctx.constants.pressureCalc) {
+                // HRV and supply nodes may have prescribed x, not calc_x.
+                const auto& g = ctx.thermal.getGraph();
+                for (auto v : boost::make_iterator_range(boost::vertices(g)))
+                    delta.humidityChange = std::max(delta.humidityChange,
+                        std::abs(g[v].current_x - snap.humidity[v]));
+            }
         }
         if (latentActive) {
             delta.latentHeatChange = std::max(maxAbsLatentHeatChange(latentPrev, heatSources.humidityLatent),
@@ -682,7 +693,7 @@ void runInnerCoupling(InnerCouplingContext& ctx,
             delta.firstPassExact = latentSettled;
         }
 
-        if (ctx.constants.pressureCalc && ctx.constants.temperatureCalc &&
+        if (!ctx.constants.ventilationMoistDensity && ctx.constants.pressureCalc && ctx.constants.temperatureCalc &&
             (!humidityActive || ctx.constants.humidityRelaxation >= 1.0)) {
             changePredictor.update(delta, passTemperatureAlpha);
         }
@@ -716,6 +727,25 @@ void runInnerCoupling(InnerCouplingContext& ctx,
 
         if (eval.action == InnerCouplingAction::BreakConverged) {
             if (!hrvSettled) continue;
+            if (ctx.constants.ventilationMoistDensity && ctx.constants.pressureCalc && humidityActive) {
+                // The humidity update changes buoyancy and dry-air density.
+                // Recheck pressure at the final state, including after Newton.
+                ctx.ventilation.syncTransportState(static_cast<const ThermalNetwork&>(ctx.thermal).nodeStateView());
+                ventilation::flow_curve::applySimulationTuning(ctx.constants);
+                const auto& g = ctx.ventilation.getGraph();
+                VertexPressures pressures(boost::num_vertices(g));
+                for (auto v : boost::make_iterator_range(boost::vertices(g))) pressures[v] = g[v].current_p;
+                PressureFlowEval check(ctx.ventilation, ctx.logs);
+                const auto accepted = check.evaluatePressureSolution(
+                    pressures, ctx.constants.ventilationTolerance, false,
+                    effectiveVentilationBalanceRelativeTolerance(ctx.constants));
+                if (!accepted.accepted) {
+                    if (coupledIter >= detail::effectiveMaxCouplingIterations(ctx.constants))
+                        throw Error(ErrorCode::CouplingMaxIterations, "Moist density pressure residual did not converge");
+                    refinePressure = true;
+                    continue;
+                }
+            }
             // A room-level humidity tolerance can still leave a large
             // capacity error at the inlet. Refresh before testing the coil.
             if (ctx.refreshDuctCooling && pendingNewton && humidityActive &&

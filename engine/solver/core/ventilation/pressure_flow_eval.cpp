@@ -1,3 +1,4 @@
+#include "core/ventilation/air_density.h"
 #include "core/ventilation/pressure_flow_eval.h"
 #include "core/ventilation/flow_calculation.h"
 #include "core/ventilation/mass_flow.h"
@@ -19,8 +20,8 @@
 PressureFlowEval::PressureFlowEval(VentilationNetwork& network, std::ostream& logFile)
     : network_(network), logFile_(logFile) {}
 
-double PressureFlowEval::calculateTotalPressure(double pressure, double temperature, double height) const {
-    double rho = calculateDensity(temperature);
+double PressureFlowEval::calculateTotalPressure(double pressure, double temperature, double height, double humidity) const {
+    double rho = ventilation::pressureDensity(temperature, humidity);
     return pressure - rho * archenv::GRAVITY * height;
 }
 
@@ -89,8 +90,8 @@ std::optional<double> PressureFlowEval::calculateFlowForEdge(const VertexPressur
     }
     const auto& edgeData = graph[edge];
 
-    const double source_total = calculateTotalPressure(pressures[sv], graph[sv].current_t, edgeData.h_from);
-    const double target_total = calculateTotalPressure(pressures[tv], graph[tv].current_t, edgeData.h_to);
+    const double source_total = calculateTotalPressure(pressures[sv], graph[sv].current_t, edgeData.h_from, graph[sv].current_x);
+    const double target_total = calculateTotalPressure(pressures[tv], graph[tv].current_t, edgeData.h_to, graph[tv].current_x);
     const double dp = source_total - target_total;
     if (!std::isfinite(dp)) {
         return std::nullopt;
@@ -98,7 +99,7 @@ std::optional<double> PressureFlowEval::calculateFlowForEdge(const VertexPressur
     double flow = 0.0;
     if (ventilation::flow_curve::massBalance()) {
         const double rhoK = ventilation::coefficientDensity(
-            dp, calculateDensity(graph[sv].current_t), calculateDensity(graph[tv].current_t));
+            dp, ventilation::pressureDensity(graph[sv].current_t, graph[sv].current_x), ventilation::pressureDensity(graph[tv].current_t, graph[tv].current_x));
         flow = FlowCalculation::calculateUnifiedFlow(
             dp, edgeData, FlowCalculation::resolveFlowLaw(edgeData), rhoK);
     } else {
@@ -141,7 +142,7 @@ PressureFlowEval::FlowComputationResult PressureFlowEval::calculateFlowRates(
 
         const double massFlow = mass ? *flowOpt * ventilation::massFlowRatio(
             FlowCalculation::resolveFlowLaw(graph[edge]), *flowOpt,
-            calculateDensity(sourceNode.current_t), calculateDensity(targetNode.current_t)) : 0.0;
+            ventilation::dryDensity(sourceNode.current_t, sourceNode.current_x), ventilation::dryDensity(targetNode.current_t, targetNode.current_x)) : 0.0;
         sums.add(index++, *flowOpt, massFlow);
         if (keepBranchFlows && !result.branchFlows.emplace(graph[edge].unique_id, *flowOpt).second) {
             result.ok = false;

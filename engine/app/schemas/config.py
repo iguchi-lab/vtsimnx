@@ -207,6 +207,9 @@ class SimulationSection(_StrictExtraBase):
         description="換気の圧力収支と熱・湿気の移流。キー省略は mass（質量流量収支・移流 ρ(T_風上)·Q）。"
         "volume は互換用の体積流量収支・移流 ρ0·Q（指定風量は ρ0·vol）（#155）",
     )
+    ventilation_density: Literal["dry", "moist"] | None = Field(
+        default=None, description="dry（既定）または moist（湿り空気の浮力・乾き空気質量収支）。moist は質量収支・風上密度のみ"
+    )
     ventilation_opening_density: Literal["upwind", "rho0"] | None = Field(
         default=None,
         description="ventilation_balance=mass のときだけ指定可。開口・圧損の係数の密度。upwind（既定）は風上 ρ(T)、rho0 は 1.2 kg/m³",
@@ -225,6 +228,8 @@ class SimulationSection(_StrictExtraBase):
             raise ValueError(
                 "simulation.ventilation_opening_density は ventilation_balance='volume' では指定できません"
             )
+        if self.ventilation_density == "moist" and (self.ventilation_balance == "volume" or self.ventilation_opening_density == "rho0"):
+            raise ValueError("moist ventilation_density requires mass balance and upwind density")
         return self
 
 

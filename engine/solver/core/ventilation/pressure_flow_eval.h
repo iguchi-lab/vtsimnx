@@ -17,7 +17,7 @@ class PressureFlowEval {
 public:
     PressureFlowEval(VentilationNetwork& network, std::ostream& logFile);
 
-    double calculateTotalPressure(double pressure, double temperature, double height) const;
+    double calculateTotalPressure(double pressure, double temperature, double height, double humidity = 0.0) const;
 
     // 外部出力用。未知圧はノード名順の配列、固定圧ノードは current_p。
     PressureMap extractPressures(const std::vector<double>& pressures,

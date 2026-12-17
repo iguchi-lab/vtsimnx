@@ -61,7 +61,7 @@ void ContaminantNetwork::buildTerms(ConstNodeStateView nodeState,
         Vertex src = tS;
         Vertex dst = tT;
         const auto upstream = ep.flow_rate >= 0.0 ? tS : tT;
-        double q = transport::concentrationFlow(ep, tGraph[upstream].current_t, constants);
+        double q = transport::concentrationFlow(ep, tGraph[upstream].current_t, tGraph[upstream].current_x, constants);
         if (q < 0.0) {
             q = -q;
             src = tT;
