@@ -24,11 +24,6 @@ CoupledStepData performCoupledStepCalculation(VentilationNetwork& ventNetwork,
     const bool logEnabled = (constants.logVerbosity > 0);
     CoupledStepData step;
 
-    // 圧力・熱の前に HRV 給気境界を更新（還気/外気の現在値から η で合成）
-    if (constants.temperatureCalc || constants.humidityCalc) {
-        hrv::updateSupplyBoundaries(thermalNetwork, logs, constants.logVerbosity);
-    }
-
     // 換気計算
     if (constants.pressureCalc) {
         // 行き止まり除去の前に固定圧境界を識別する（葉の calc_p=false 化を風圧と混同しない）。
@@ -72,6 +67,15 @@ CoupledStepData performCoupledStepCalculation(VentilationNetwork& ventNetwork,
         step.pressureMap = std::move(pressureResult.pressures);
         step.flowRates = std::move(pressureResult.flows);
         step.flowBalance = std::move(pressureResult.balances);
+    }
+
+    // 熱交換は受理された圧力・質量流量から更新する。熱・湿気の
+    // 回路はこの同じ境界を使う。次の圧力反復が更新温度を受け取る。
+    if (constants.temperatureCalc || constants.humidityCalc) {
+        hrv::updateSupplyBoundaries(thermalNetwork, ventNetwork, constants.moistEnthalpyEnabled,
+                                    logs, constants.logVerbosity);
+        if (constants.pressureCalc && !constants.temperatureCalc)
+            ventNetwork.syncTemperaturesFromThermalNetwork(thermalNetwork);
     }
 
     // 熱計算

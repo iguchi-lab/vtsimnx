@@ -7,6 +7,7 @@
 #include "network/thermal_network.h"
 #include "network/ventilation_network.h"
 #include "types/graph_types.h"
+#include "archenv/include/archenv.h"
 
 #include <boost/graph/adjacency_list.hpp>
 
@@ -60,37 +61,66 @@ int main() {
         thermal.addNode(makeNode("HRV1_exhaust", "normal", 0.0, 0.0));
     }
 
+    VentilationNetwork vent;
+    for (const auto& key : {"OA","ROOM","HRV1","HRV1_exhaust"})
+        vent.addNode(thermal.getNode(key));
+    auto branch = [&](const char* a, const char* b, double q, double ratio) {
+        EdgeProperties e{};
+        e.source = a; e.target = b; e.flow_rate = q; e.advection_density_ratio = ratio;
+        vent.addEdge(e);
+    };
+    // Equal volumetric flow but unequal mass flow (as with fan PQ).
+    branch("OA","HRV1",.1,1.2);
+    branch("ROOM","HRV1_exhaust",.1,.6);
+    const auto e = boost::edge(vent.getKeyToVertex().at("ROOM"),
+                               vent.getKeyToVertex().at("HRV1_exhaust"),vent.getGraph()).first;
+    auto& exhaustFlow = vent.getGraph()[e];
     std::ostringstream logs;
-    hrv::updateSupplyBoundaries(thermal, logs, 0);
-    const auto& g = thermal.getGraph();
-    const auto& keyToV = thermal.getKeyToVertex();
-    const auto& sa = g[keyToV.at("HRV1")];
-    expectNear(sa.current_t, 10.0, 1e-9, "T_sa = 0 + 0.5*(20-0)");
-    expectNear(sa.current_x, 0.0044, 1e-12, "x_sa = 0.002 + 0.4*(0.008-0.002)");
-    const auto& ea = g[keyToV.at("HRV1_exhaust")];
-    expectNear(ea.current_t, 20.0, 1e-9, "exhaust mirrors room T");
-    expectNear(ea.current_x, 0.008, 1e-12, "exhaust mirrors room x");
+    const auto& sa = thermal.getNode("HRV1");
+    const auto& ea = thermal.getNode("HRV1_exhaust");
+    const double ms = .1*1.2*archenv::DENSITY_DRY_AIR;
+    const double me = .1*.6*archenv::DENSITY_DRY_AIR;
+    hrv::updateSupplyBoundaries(thermal,vent,false,logs,0);
+    expectNear(sa.current_t,5.,1e-9,"unequal mass supply temperature");
+    expectNear(sa.current_x,.0032,1e-12,"unequal mass supply humidity");
+    expectNear(ea.current_t,10.,1e-9,"exhaust temperature after exchange");
+    expectNear(ea.current_x,.0056,1e-12,"exhaust humidity after exchange");
+    auto sens = hrv::collectSensibleRecoveredW(thermal,vent);
+    auto lat = hrv::collectLatentRecoveredW(thermal,vent);
+    expectTrue(sens.size()==1 && lat.size()==1,"one HRV key");
+    expectNear(sens[0],ms*archenv::SPECIFIC_HEAT_AIR*5.,1e-8,"actual supply gain");
+    expectNear(sens[0],me*archenv::SPECIFIC_HEAT_AIR*10.,1e-8,"equal exhaust loss");
+    expectNear(lat[0],ms*archenv::LATENT_HEAT_VAPORIZATION*.0012,1e-8,"actual vapour transfer");
 
-    FlowRateMap flows;
-    flows[{"OA", "HRV1"}] = 0.1;
-    flows[{"ROOM", "HRV1_exhaust"}] = 0.1;
-    auto sens = hrv::collectSensibleRecoveredW(thermal, flows);
-    auto lat = hrv::collectLatentRecoveredW(thermal, flows);
-    expectTrue(sens.size() == 1 && lat.size() == 1, "one HRV key");
-    expectTrue(sens[0] > 0.0, "sensible recovered > 0");
-    expectTrue(lat[0] > 0.0, "latent recovered > 0 for total");
-
-    // 顕熱のみは潜熱回収 0
-    {
-        auto& node = thermal.getNode("HRV1");
-        node.model = "sensible";
-        node.ac_spec["recovery"] = "sensible";
-        node.ac_spec["eta_x"] = 0.4;
-        hrv::updateSupplyBoundaries(thermal, logs, 0);
-        expectNear(thermal.getNode("HRV1").current_x, 0.002, 1e-12, "sensible: x_sa = x_oa");
-        lat = hrv::collectLatentRecoveredW(thermal, flows);
-        expectNear(lat[0], 0.0, 1e-9, "sensible: latent recovered = 0");
+    for (double q : {0.,-.1}) {
+        exhaustFlow.flow_rate=q;
+        hrv::updateSupplyBoundaries(thermal,vent,false,logs,0);
+        expectNear(sa.current_t,0.,1e-9,"no recovery with stopped/reversed exhaust");
+        expectNear(sa.current_x,.002,1e-12,"no moisture recovery");
+        expectNear(ea.current_t,q<0.?0.:20.,1e-9,"exhaust bypass");
+        expectNear(hrv::collectSensibleRecoveredW(thermal,vent)[0],0.,1e-9,"zero sensible output");
+        expectNear(hrv::collectLatentRecoveredW(thermal,vent)[0],0.,1e-9,"zero latent output");
     }
+    exhaustFlow.flow_rate=.1;
+    exhaustFlow.current_enabled=false;
+    hrv::updateSupplyBoundaries(thermal,vent,false,logs,0);
+    expectNear(sa.current_t,0.,1e-9,"disabled branch");
+    exhaustFlow.current_enabled=true;
+    // Piecewise effectiveness derivative used by the Newton Jacobian.
+    const auto f=hrv::recoveryFraction(ms,me,.5);
+    const double eps=1e-7;
+    expectNear(f.dOwn,(hrv::recoveryFraction(ms+eps,me,.5).value-
+                       hrv::recoveryFraction(ms-eps,me,.5).value)/(2*eps),1e-7,"own derivative");
+    expectNear(f.dOther,(hrv::recoveryFraction(ms,me+eps,.5).value-
+                         hrv::recoveryFraction(ms,me-eps,.5).value)/(2*eps),1e-7,"other derivative");
+
+    auto& node=thermal.getNode("HRV1");
+    node.model="sensible";
+    node.ac_spec["recovery"]="sensible";
+    hrv::updateSupplyBoundaries(thermal,vent,false,logs,0);
+    expectNear(sa.current_x,.002,1e-12,"sensible supply humidity");
+    expectNear(ea.current_x,.008,1e-12,"sensible exhaust humidity");
+    expectNear(hrv::collectLatentRecoveredW(thermal,vent)[0],0.,1e-9,"sensible latent output");
 
     if (g_failures == 0) {
         std::cout << "OK\n";

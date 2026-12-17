@@ -271,7 +271,7 @@ void hvac(SimulationConstants c) {
     check(ok && std::abs(thermal.getNode("R").current_t-20)<1e-7 &&
           ac.current_t>20 && ac.required_heat_w>1000,"controlled room load");
     check(std::abs(thermal.getNode("SA").current_t-16)<1e-7 &&
-          std::abs(thermal.getNode("EA").current_t-20)<1e-7 &&
+          std::abs(thermal.getNode("EA").current_t-14)<1e-7 &&
           std::abs(thermal.getNode("SA").current_x-.005)<1e-10,"recovery boundaries");
     check(vent.getNode("SA").current_t == thermal.getNode("SA").current_t,
           "ventilation received updated HRV temperature");

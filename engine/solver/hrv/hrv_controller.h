@@ -16,19 +16,43 @@ struct HrvParams {
     double eta_x = 0.0;
     std::string recovery = "sensible";
     std::string exhaust_node;
+    std::string exhaust_out;
 };
 HrvParams readParams(const VertexProperties& node);
 
-// 給気ノード (type=hrv) の T/x 境界を、室外・還気と交換効率から更新する。
-void updateSupplyBoundaries(ThermalNetwork& thermalNetwork,
-                            std::ostream& logs,
-                            int logVerbosity);
+// Flow-weighted effectiveness. The derivative is with respect to signed
+// incoming mass flows; no exchange takes place if either stream is stopped
+// or reversed. Both branches use this same piecewise relation.
+struct Fraction {
+    double value = 0., dOwn = 0., dOther = 0.;
+};
+inline Fraction recoveryFraction(double own, double other, double eta) {
+    if (!(own > 0. && other > 0.)) return {};
+    if (other >= own) return {eta, 0., 0.};
+    return {eta * other / own, -(eta * other / own) / own, eta / own};
+}
 
-// キー順（昇順）で回収顕熱 [W] を返す。潜熱は全熱のみ非ゼロ。
+struct BoundaryError {
+    double temperature = 0., humidity = 0.;
+};
+// Compare/update the boundaries using accepted signed branch mass flow.
+// A comparison does not mutate either graph.
+void updateSupplyBoundaries(ThermalNetwork& thermalNetwork,
+                                     const VentilationNetwork& ventilation,
+                                     bool moistEnthalpy,
+                                     std::ostream& logs,
+                                     int logVerbosity,
+                                     bool updateTemperature = true,
+                                     bool updateHumidity = true);
+BoundaryError boundaryError(const ThermalNetwork& thermalNetwork,
+                            const VentilationNetwork& ventilation,
+                            bool moistEnthalpy);
+bool hasRecovery(const ThermalNetwork& thermalNetwork);
+
 const std::vector<std::string>& orderedKeys(const ThermalNetwork& thermalNetwork);
 std::vector<double> collectSensibleRecoveredW(ThermalNetwork& thermalNetwork,
-                                              const FlowRateMap& flowRates);
+                                              const VentilationNetwork& ventilation);
 std::vector<double> collectLatentRecoveredW(ThermalNetwork& thermalNetwork,
-                                            const FlowRateMap& flowRates);
+                                            const VentilationNetwork& ventilation);
 
 } // namespace hrv
