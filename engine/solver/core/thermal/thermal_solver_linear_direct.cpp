@@ -14,63 +14,111 @@ namespace ThermalSolverLinearDirect {
 
 namespace {
 
-// Pilot: one direct-return dry heating coil. Keep the room balance in
-// the outlet row and replace only the room setpoint equation.
-bool solveHeatingConstraint(Graph& graph, detail::DirectTSolverContext& ctx,
-                            std::vector<double>& t, const SimulationConstants& constants,
-                            std::ostream& log) {
-    const auto& topo = ctx.topology;
-    if (topo.moist.enabled) return false;
-    Vertex ac = std::numeric_limits<Vertex>::max();
-    for (Vertex v : topo.airconVertices) {
-        if (!graph[v].on) continue;
-        if (ac != std::numeric_limits<Vertex>::max()) return false;
-        ac = v;
-    }
-    if (ac == std::numeric_limits<Vertex>::max()) return false;
-    auto& unit = graph[ac];
-    if (!aircon::capacity::heatingConstraintEnabled(unit)) return false;
+struct HeatingCircuit {
+    Vertex ac;
+    int room, outlet;
+    double lift;
+    bool limited = false;
+};
+
+std::optional<HeatingCircuit> heatingCircuit(const Graph& graph, const detail::TopologyCache& topo,
+                                              Vertex ac) {
+    const auto& unit = graph[ac];
+    if (!aircon::capacity::heatingConstraintEnabled(unit)) return {};
     const Vertex room = topo.airconSetVertex[ac];
-    if (room == std::numeric_limits<Vertex>::max()) return false;
+    if (room == std::numeric_limits<Vertex>::max()) return {};
     const int i = topo.vertexToParameterIndex[room], j = topo.vertexToParameterIndex[ac];
-    if (i < 0 || j < 0 || i == j || topo.fixedRowAirconVertex[i] != ac) return false;
+    if (i < 0 || j < 0 || i == j || topo.fixedRowAirconVertex[i] != ac) return {};
 
     // Reject bypasses, extra discharge rooms and reverse flow.
     double inlet = 0., outlet = 0.;
     for (auto e : topo.incidentEdges[ac]) {
         const auto& edge = graph[e];
-        if (edge.getTypeCode() != EdgeProperties::TypeCode::Advection) return false;
+        if (edge.getTypeCode() != EdgeProperties::TypeCode::Advection) return {};
         const double flow = edge.flow_rate * edge.advection_density_ratio;
-        if (!(flow > 0.) || !std::isfinite(flow)) return false;
+        if (!(flow > 0.) || !std::isfinite(flow)) return {};
         if (boost::source(e, graph) == room) inlet += flow;
         else if (boost::target(e, graph) == room) outlet += flow;
-        else return false;
+        else return {};
     }
-    if (inlet <= archenv::FLOW_RATE_MIN || std::abs(inlet - outlet) > 1e-9) return false;
+    if (inlet <= archenv::FLOW_RATE_MIN || std::abs(inlet - outlet) > 1e-9) return {};
     std::string source;
     const auto rating = aircon::capacity::resolveMaxHeatCapacity(unit, OperationMode::Heating, source);
-    if (!rating || !std::isfinite(*rating)) return false;
+    if (!rating || !std::isfinite(*rating)) return {};
     const double conductance = inlet * archenv::DENSITY_DRY_AIR * archenv::SPECIFIC_HEAT_AIR;
     const double lift = *rating / conductance;
-    if (!(t[j] - t[i] > lift)) return false;
+    if (!(lift > 0.) || !std::isfinite(lift)) return {};
+    return HeatingCircuit{ac, i, j, lift};
+}
 
+// Keep each room balance in its outlet row. At each pass replace all
+// overloaded setpoint rows together, then re-evaluate the other rooms.
+bool solveHeatingConstraint(Graph& graph, detail::DirectTSolverContext& ctx,
+                            std::vector<double>& t, const SimulationConstants& constants,
+                            std::ostream& log) {
+    const auto& topo = ctx.topology;
+    if (topo.moist.enabled) return false;
+    std::vector<HeatingCircuit> units;
+    bool needsSolve = false;
+    for (Vertex ac : topo.airconVertices) {
+        const auto& unit = graph[ac];
+        if (!unit.on) continue;
+        auto circuit = heatingCircuit(graph, topo, ac);
+        if (!circuit) return false;
+        units.push_back(*circuit);
+        needsSolve |= t[circuit->outlet] - t[circuit->room] > circuit->lift;
+    }
+    if (units.empty()) return false;
+    // Another unit may have switched since a limit was imposed. Rebuild
+    // the multi-unit active set from the original requests, allowing release.
+    const bool restart = units.size() > 1 && std::any_of(units.begin(), units.end(),
+        [&](const auto& u) { return graph[u.ac].aircon_control_state == AirconControlState::CapacityLimited; });
+    if (!needsSolve && !restart) return false;
     auto trial = ctx.system;
-    trial.colIndices[i] = {std::min(i, j), std::max(i, j)};
-    const double sign = i < j ? -1. : 1.;
-    trial.A[i] = {sign, -sign};
-    trial.b[i] = lift;
-    trial.updatePatternHash();
     detail::DirectTSolverContext scratch;
-    std::string method;
-    std::vector<double> candidate(t.size());
-    if (!detail::solveSparseDirect(scratch, trial, candidate,
-            effectiveThermalLinearResidualRelativeTolerance(constants), log, method) ||
-        !std::isfinite(candidate[i]) || !std::isfinite(candidate[j]) ||
-        candidate[i] > t[i] || std::abs(candidate[j] - candidate[i] - lift) > 1e-8)
-        return false;
+    std::vector<double> candidate = t;
+    auto solve = [&]() {
+        trial.updatePatternHash();
+        std::string method;
+        return detail::solveSparseDirect(scratch, trial, candidate,
+            effectiveThermalLinearResidualRelativeTolerance(constants), log, method);
+    };
+    if (restart) {
+        for (const auto& u : units) {
+            const auto target = graph[u.ac].current_requested_pre_temp;
+            if (!std::isfinite(target)) return false;
+            trial.b[u.room] = target;
+        }
+        if (!solve()) return false;
+    }
+    for (;;) {
+        bool added = false;
+        for (auto& u : units) {
+            const int i = u.room, j = u.outlet;
+            if (!std::isfinite(candidate[i]) || !std::isfinite(candidate[j])) return false;
+            if (u.limited || candidate[j] - candidate[i] <= u.lift) continue;
+            trial.colIndices[i] = {std::min(i, j), std::max(i, j)};
+            const double sign = i < j ? -1. : 1.;
+            trial.A[i] = {sign, -sign};
+            trial.b[i] = u.lift;
+            u.limited = added = true;
+        }
+        if (!added) break;
+        if (!solve()) return false;
+    }
+    for (const auto& u : units) {
+        const double target = restart ? graph[u.ac].current_requested_pre_temp : t[u.room];
+        if (u.limited && (candidate[u.room] > target ||
+            std::abs(candidate[u.outlet] - candidate[u.room] - u.lift) > 1e-8)) return false;
+        if (!u.limited && std::abs(candidate[u.room] - target) > 1e-8) return false;
+    }
     t.swap(candidate);
-    unit.current_pre_temp = t[i];
-    unit.aircon_control_state = AirconControlState::CapacityLimited;
+    for (const auto& u : units) {
+        auto& unit = graph[u.ac];
+        unit.current_pre_temp = u.limited ? t[u.room] : unit.current_requested_pre_temp;
+        unit.aircon_control_state = u.limited ? AirconControlState::CapacityLimited
+                                            : AirconControlState::SetpointControlled;
+    }
     return true;
 }
 

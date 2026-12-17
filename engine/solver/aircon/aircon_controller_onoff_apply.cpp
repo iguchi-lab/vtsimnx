@@ -32,12 +32,13 @@
 void AirconController::applyHumidistatOnOffOverride(
     ThermalNetwork& thermalNetwork,
     const std::string& airconKey,
-    VertexProperties& nodeProps,
+    const VertexProperties& nodeProps,
     AirconControlResult& result,
     double currentTemp,
     double targetTemp,
     double configuredRestartFloorK,
-    const FlowRateMap* flowRates) const {
+    const FlowRateMap* flowRates,
+    bool& overcool, bool& minimum) const {
     // A humidity-triggered fan can itself satisfy RH by mixing dry return
     // air. Keep that trial active while solving its cooling/fan-only state;
     // turning it off merely because its own airflow removed the demand
@@ -63,7 +64,7 @@ void AirconController::applyHumidistatOnOffOverride(
         configuredRestartFloorK);
     result.on = request.on();
     result.stateChanged = result.on != nodeProps.on;
-    nodeProps.aircon_step.humidity_overcool_hold = result.on && !reheat &&
+    overcool = result.on && !reheat &&
         (request.humidity || request.numericalTrial);
     // The minimum-process diagnostic uses the whole cooling request;
     // it must not drop a latent-only request just because Qs is small.
@@ -73,7 +74,7 @@ void AirconController::applyHumidistatOnOffOverride(
     }
     const auto coolingPlan = aircon::onoff::planMinProcessForCoolingDemand(
         request.coolingW(), minProcessKW, nodeProps.aircon_step.aircon_min_process_hold);
-    nodeProps.aircon_step.aircon_min_process_hold = result.on && coolingPlan.hold;
+    minimum = result.on && coolingPlan.hold;
     result.logMessage = nodeProps.key + (result.on ? " humidistat: ON" : " humidistat: OFF") +
         (request.blocked ? " (overcooling floor requires heating)" : "");
 }

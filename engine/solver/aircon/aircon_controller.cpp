@@ -370,7 +370,34 @@ bool AirconController::controlAllAircons(ThermalNetwork& thermalNetwork,
     const double configuredFloorK = std::max(0.0, restartBandFloorK);
     const bool throttleOnOff = aircon::onoff::shouldThrottleOnOffControl(onOffTiming);
 
-    for (const auto& airconKey : getAirconKeys()) {
+    const auto& keys = getAirconKeys();
+    const bool batch = keys.size() > 1 && aircon::humidity_control::coupledEnabled();
+    struct Decision {
+        const std::string& key;
+        AirconControlResult result;
+        aircon::onoff::OnOffPolicy policy;
+        aircon::onoff::MinProcessPlan minimumPlan;
+        bool useRequiredHeat, humidistat, overcool, minimum;
+    };
+    std::vector<Decision> pending;
+    if (batch) pending.reserve(keys.size());
+    auto apply = [&](const Decision& d) {
+        auto& unit = thermalNetwork.getNode(d.key);
+        const bool wasOn = unit.on;
+        if (d.humidistat) {
+            unit.aircon_step.humidity_overcool_hold = d.overcool;
+            unit.aircon_step.aircon_min_process_hold = d.minimum;
+        } else {
+            finalizeOrdinaryMinProcess(unit, d.policy, d.minimumPlan, d.useRequiredHeat, d.result.on, false);
+        }
+        writeDomainLog(logFile, "空調", d.result.logMessage);
+        applyOnOffControlResult(thermalNetwork, d.key, unit, d.result, humidityAbsTol,
+                                allControlled, supplyHumidityChanged, outProposals);
+        if (!d.humidistat)
+            aircon::onoff::commitOnOffHold(wasOn, unit.on, timestep_.onOffHold[d.key]);
+    };
+
+    for (const auto& airconKey : keys) {
         auto& nodeProps = thermalNetwork.getNode(airconKey);
         const double floorK = aircon::onoff::usesOrdinaryHeatingRestartBand(
             nodeProps.current_mode, nodeProps.control_mode)
@@ -410,6 +437,8 @@ bool AirconController::controlAllAircons(ThermalNetwork& thermalNetwork,
 
         AirconControlResult result{false, nodeProps.on, ""};
         const bool humidityEnabled = aircon::humidity_control::enabled(nodeProps);
+        bool overcool = nodeProps.aircon_step.humidity_overcool_hold;
+        bool minimum = nodeProps.aircon_step.aircon_min_process_hold;
         if (throttleOnOff) {
             result.logMessage = nodeProps.key + " エアコン: 制御間引き (状態維持)";
         } else {
@@ -418,7 +447,7 @@ bool AirconController::controlAllAircons(ThermalNetwork& thermalNetwork,
                                    aircon::onoff::kLoadDeadbandW, policy.restartBandFloorK);
             if (humidityEnabled) {
                 applyHumidistatOnOffOverride(thermalNetwork, airconKey, nodeProps, result,
-                                             currentTemp, targetTemp, configuredFloorK, flowRates);
+                                             currentTemp, targetTemp, configuredFloorK, flowRates, overcool, minimum);
             }
             const std::uint32_t minOn = aircon::onoff::resolveMinOnTimesteps(
                 nodeProps.min_on_timesteps, onOffTiming.minOnTimesteps);
@@ -445,19 +474,29 @@ bool AirconController::controlAllAircons(ThermalNetwork& thermalNetwork,
                 result.logMessage += " (onoff_hold)";
             }
         }
-        if (!humidityEnabled) {
-            finalizeOrdinaryMinProcess(nodeProps, policy, minPlan, useRequiredHeat, result.on,
-                                       false);
-        }
-
-        writeDomainLog(logFile, "空調", result.logMessage);
-        applyOnOffControlResult(thermalNetwork, airconKey, nodeProps, result, humidityAbsTol,
-                                allControlled, supplyHumidityChanged, outProposals);
-        if (!humidityEnabled) {
-            aircon::onoff::commitOnOffHold(wasOn, nodeProps.on, timestep_.onOffHold[airconKey]);
-        }
+        Decision decision{airconKey, std::move(result), policy, minPlan, useRequiredHeat,
+                          humidityEnabled, overcool, minimum};
+        if (batch) pending.push_back(std::move(decision));
+        else apply(decision);
     }
 
+    // All proposals see the same solved network. A topology change invalidates
+    // old response slopes, but not minimum-duration or oscillation guards.
+    for (const auto& d : pending) apply(d);
+    if (batch && !allControlled) {
+        timestep_.capacityLimitBracket.clear();
+        timestep_.boundaryIterations.clear();
+        timestep_.fanSpeedFixedPoint.clear();
+        for (const auto& d : pending) {
+            auto& unit = thermalNetwork.getNode(d.key);
+            if (d.humidistat && d.result.stateChanged) timestep_.humidityFanTrialDone.erase(d.key);
+            if (unit.aircon_step.humidity_overcool_hold) {
+                unit.aircon_step.humidity_search_low = unit.aircon_step.humidity_search_high =
+                    std::numeric_limits<double>::quiet_NaN();
+                timestep_.humiditySearchRebase.erase(d.key);
+            }
+        }
+    }
     return allControlled;
 }
 
