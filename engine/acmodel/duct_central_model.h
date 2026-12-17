@@ -13,6 +13,7 @@ public:
     ~DuctCentralModel() override;
 
     COPResult estimateCOP(const std::string& mode, const InputData& inputdata) override;
+    COPResult estimateCyclingCOP(const std::string& mode, const InputData& input);
     COPResult estimateCoolingCOP(const InputData& inputdata);
     COPResult estimateHeatingCOP(const InputData& inputdata);
 
@@ -28,6 +29,8 @@ protected:
     OperatingTemperatureRange operatingTemperatureRange() const override;
 
 private:
+    COPResult coolingAtLoad(const InputData& input, bool cycling);
+    COPResult heatingAtLoad(const InputData& input, bool cycling);
     // 物性・幾何定数（Python値に合わせる）
     static constexpr double C_P_AIR = 1006.0;     // [J/kg/K]
     static constexpr double RHO_AIR = 1.2;        // [kg/m3]
