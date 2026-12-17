@@ -4,9 +4,33 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <optional>
 
 namespace aircon::airflow {
+
+// A small positive drift can turn upwards without triggering the alternating
+// temperature detector. Track consecutive increases at the same vertex only.
+// This schedules another fan trial, never acceptance of the current state.
+struct HeatingOutletDrift {
+    bool update(std::size_t iteration, std::size_t vertex, double change, double tolerance) {
+        if (!std::isfinite(change) || change <= 10 * tolerance) {
+            *this = {};
+            return false;
+        }
+        increases = iteration == lastIteration + 1 && vertex == lastVertex && previous > 0 && change > previous
+            ? increases + 1 : 0;
+        previous = change;
+        lastIteration = iteration;
+        lastVertex = vertex;
+        return iteration >= 20 && increases >= 4;
+    }
+
+private:
+    std::size_t lastIteration = 0, lastVertex = 0;
+    double previous = 0.0;
+    unsigned increases = 0;
+};
 
 // One timestep, one heating fan. Transfer control to the outer solve when
 // the predictor and corrector repeatedly undo each other's updates.
@@ -22,8 +46,8 @@ public:
     void recordPredictorIncrease() { predictorIncreased_ = true; }
     bool ownsSpeed() const { return active_; }
 
-    // An overheated trial gives a speed bound but no usable heat-load residual.
-    std::optional<double> rejectOverheatedSpeed(double speed) {
+    // A rejected heating trial gives a speed bound but no usable heat-load residual.
+    std::optional<double> rejectTrialSpeed(double speed) {
         if (!active_ || speed >= 1.0) return std::nullopt;
         rejectedSpeed_ = std::max(rejectedSpeed_.value_or(0.0), speed);
         if (positiveResidualSpeed_ && *positiveResidualSpeed_ <= *rejectedSpeed_)

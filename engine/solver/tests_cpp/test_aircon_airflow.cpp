@@ -229,25 +229,41 @@ int main() {
     }
     {
         aircon::airflow::HeatingFanSpeedSearch search;
-        expectTrue(!search.rejectOverheatedSpeed(0.1), "ordinary control owns the fan before handoff");
+        // Tokyo 05P G4: the outlet stopped contracting, then grew without changing sign.
+        aircon::airflow::HeatingOutletDrift drift;
+        std::size_t pass = 68;
+        for (double change : {0.0116254, 0.0116165, 0.0116228, 0.0116347, 0.0116479})
+            expectTrue(!drift.update(pass++, 1, change, 0.001), "wait for sustained drift");
+        expectTrue(drift.update(pass, 1, 0.011665, 0.001), "retry at iteration 73");
+        expectTrue(!drift.update(pass + 2, 1, 0.012, 0.001), "skipped iteration interrupts drift");
+        pass += 2;
+        expectTrue(!drift.update(++pass, 2, 0.012, 0.001), "new dominant vertex starts fresh");
+        for (int i = 1; i <= 8; ++i) {
+            expectTrue(!drift.update(i, 2, 0.02 + i * 0.001, 0.001), "allow initial transients");
+        }
+        for (int i = 1; i <= 8; ++i)
+            expectTrue(!drift.update(20 + i, 2, -0.03, 0.001), "exclude negative changes");
+        for (int i = 1; i <= 8; ++i)
+            expectTrue(!drift.update(30 + i, 2, i * 0.001, 0.001), "ignore near-tolerance drift");
+        expectTrue(!search.rejectTrialSpeed(0.1), "ordinary control owns the fan before handoff");
         for (int i = 0; i < 6; ++i) {
             search.beginIteration();
             search.recordPredictorIncrease();
             search.proposeSpeed(0.2, 0.1, false);
         }
         search.beginIteration();
-        auto trial = search.rejectOverheatedSpeed(0.1);
+        auto trial = search.rejectTrialSpeed(0.1);
         expectTrue(trial && std::abs(*trial - 0.15) < 1e-12,
                    "overheating retries between the failed and the solved speed");
         trial = search.proposeSpeed(0.15, 0.09, true);
         expectTrue(trial && std::abs(*trial - 0.125) < 1e-12,
                    "changing minimum-process regime preserves the rejected speed bound");
-        trial = search.rejectOverheatedSpeed(0.125);
+        trial = search.rejectTrialSpeed(0.125);
         expectTrue(trial && std::abs(*trial - 0.1375) < 1e-12,
                    "a second rejection tightens the bound without using its load");
         trial = search.proposeSpeed(0.1255, 0.09, true);
         expectTrue(trial && *trial == 0.1255, "retain a solved speed at the infeasible boundary");
-        expectTrue(!search.rejectOverheatedSpeed(1.0), "maximum speed cannot be retried");
+        expectTrue(!search.rejectTrialSpeed(1.0), "maximum speed cannot be retried");
         search.beginIteration();
         search.beginIteration();
         expectTrue(!search.ownsSpeed(), "control regime change releases the rejected speed bound");
@@ -786,8 +802,42 @@ int main() {
                    "predictor cannot overwrite the trial during the coupled solve");
         expectNear(vg[edge].q_max, 0.04, 1e-12, "trial P-Q curve survives the predictor");
         const auto retryOverheated = [&]() {
-            return aircon::airflow::retryOverheatedHeatingFan(vent, trial, 120.0, search, logs);
+            return aircon::airflow::retryHeatingFan(vent, trial, 120.0, search, logs);
         };
+        {
+            VentilationNetwork ducts;
+            auto& g = ducts.getGraph();
+            auto unit = boost::add_vertex(makeNode("AC", "aircon", 48.32), g);
+            auto out = boost::add_vertex(makeNode("OUT", "normal", 48.32), g);
+            auto inlet = boost::add_vertex(makeNode("IN", "normal", 20.0), g);
+            auto e = boost::add_edge(inlet, unit, vg[edge], g).first;
+            EdgeProperties duct{};
+            duct.type = "pressure_loss";
+            duct.subtype = "aircon";
+            auto link = boost::add_edge(unit, out, duct, g).first;
+            auto owned = search;
+            node.current_t = 48.32;
+            const auto retryDrift = [&](const std::string& key) {
+                return aircon::airflow::retryHeatingFan(ducts, trial, 120.0, owned, logs, &key);
+            };
+            g[e].current_enabled = false;
+            expectTrue(!retryDrift("OUT"), "ignore disabled fan");
+            g[e].current_enabled = true;
+            g[link].current_enabled = false;
+            expectTrue(!retryDrift("OUT"), "ignore inactive outlet");
+            g[link].current_enabled = true;
+            expectTrue(!retryDrift("ROOM"), "an unrelated room cannot reject the trial");
+            node.current_mode = AirconRequestedMode::Cooling;
+            expectTrue(!retryDrift("OUT"), "no heating retry during cooling");
+            node.current_mode = AirconRequestedMode::Heating;
+            node.aircon_control_state = AirconControlState::CapacityLimited;
+            expectTrue(!retryDrift("OUT"), "leave capacity search unchanged");
+            node.aircon_control_state = AirconControlState::SetpointControlled;
+            expectNear(g[e].q_max, 0.04, 1e-12, "ignored trials preserve the curve");
+            expectTrue(retryDrift("OUT"), "retry a drifting heating outlet below the thermal limit");
+            expectTrue(g[e].q_max > 0.04 && g[e].q_max < fan.q_max_rated, "bounded higher speed");
+            expectNear(node.current_t, 48.32, 1e-12, "do not clamp outlet temperature");
+        }
         node.current_t = 100.0;
         expectTrue(!retryOverheated(), "a valid-temperature trial stays with normal speed search");
         node.current_t = 150.0;

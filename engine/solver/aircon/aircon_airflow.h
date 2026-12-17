@@ -114,12 +114,13 @@ bool increaseAirflowForCoupledSolve(VentilationNetwork& ventNetwork,
                                        std::ostream& logs,
                                        bool logEnabled, HeatingFanSpeedSearch* search = nullptr);
 
-// A hotter-than-allowed heating candidate can bound the owned search from below.
-bool retryOverheatedHeatingFan(VentilationNetwork& ventNetwork,
-                              const Graph& thermalGraph,
-                              double maximumTemperature,
-                              HeatingFanSpeedSearch& search,
-                              std::ostream& logs);
+// Reject an overheated trial or, when supplied, a drift at this fan's outlet.
+bool retryHeatingFan(VentilationNetwork& ventNetwork,
+                     const Graph& thermalGraph,
+                     double maximumTemperature,
+                     HeatingFanSpeedSearch& search,
+                     std::ostream& logs,
+                     const std::string* driftingOutlet = nullptr);
 
 // 設定温度制御の DUCT_CENTRAL が、連成温度範囲を運転モードと逆向きに越えたとき
 // （暖房 T < temperatureAbsMin、冷房 T > temperatureAbsMax）その機器キーを返す。

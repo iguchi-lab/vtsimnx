@@ -361,6 +361,7 @@ void runInnerCoupling(InnerCouplingContext& ctx,
     double prevRawTemperatureChange = std::numeric_limits<double>::infinity();
     detail::CouplingChangePredictor changePredictor;
     detail::TemperatureOscillation oscillation;
+    aircon::airflow::HeatingOutletDrift outletDrift;
     aircon::airflow::HeatSpeedTrial heatSpeed;
     heatSpeed.startup = ctx.startedOff && outerIteration == 1;
     const bool tryHeatSpeed = ctx.constants.pressureCalc && ctx.constants.temperatureCalc &&
@@ -501,10 +502,18 @@ void runInnerCoupling(InnerCouplingContext& ctx,
             (!heatSpeed.lateCorrection || retryFan) &&
             coupledIter + 3 < detail::effectiveMaxCouplingIterations(ctx.constants) &&
             heatSpeed.correct(ctx.ventilation, ctx.thermal.getGraph(), ctx.fanSearch);
-        const bool heatingTrialRejected = !airflowChanged && unphysicalTemperature &&
-            ctx.constants.pressureCalc && ctx.fanSearch &&
-            aircon::airflow::retryOverheatedHeatingFan(ctx.ventilation, ctx.thermal.getGraph(),
-                detail::kCouplingTemperatureAbsMax, *ctx.fanSearch, ctx.logs);
+        bool heatingTrialRejected = false;
+        if (!airflowChanged && !corrected && ctx.constants.pressureCalc &&
+            ctx.fanSearch && ctx.fanSearch->ownsSpeed()) {
+            const bool drifting = !unphysicalTemperature && !hvacSolved && !reuseDryState &&
+                !ctx.holdFanSpeed && outletDrift.update(coupledIter, dominant, signedChange,
+                                                       couplingTemperatureTol(ctx.constants));
+            if (unphysicalTemperature || drifting) {
+                heatingTrialRejected = aircon::airflow::retryHeatingFan(
+                    ctx.ventilation, ctx.thermal.getGraph(), detail::kCouplingTemperatureAbsMax,
+                    *ctx.fanSearch, ctx.logs, drifting ? &ctx.thermal.getGraph()[dominant].key : nullptr);
+            }
+        }
         if (airflowChanged || corrected || heatingTrialRejected) {
             reuseDryState = false;
             if (metrics && metrics->airconProfile) {
@@ -519,6 +528,7 @@ void runInnerCoupling(InnerCouplingContext& ctx,
             prevRawTemperatureChange = std::numeric_limits<double>::infinity();
             changePredictor.reset();
             oscillation = {};
+            outletDrift = {};
             if (coupledIter >= detail::effectiveMaxCouplingIterations(ctx.constants)) {
                 throw Error(ErrorCode::CouplingMaxIterations,
                             "Maximum iteration count reached while updating aircon airflow");
