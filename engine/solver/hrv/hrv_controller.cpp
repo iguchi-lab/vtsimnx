@@ -126,9 +126,9 @@ void forEachBoundary(const ThermalNetwork& thermal, const VentilationNetwork& ve
         if (node.type != "hrv" || !keys.count(node.outside_node) || !keys.count(node.in_node)) continue;
         const auto p = readParams(node);
         const auto b = calculate(node,p,thermal,vent,moistEnthalpy);
-        visit(v,b.supply);
+        visit(v,b.supply,b);
         const auto ea = keys.find(p.exhaust_node);
-        if (ea != keys.end()) visit(ea->second,b.exhaust);
+        if (ea != keys.end()) visit(ea->second,b.exhaust,b);
     }
 }
 
@@ -140,7 +140,7 @@ void updateSupplyBoundaries(ThermalNetwork& thermal,
                                      std::ostream& logs, int logVerbosity,
                                      bool updateTemperature, bool updateHumidity) {
     auto& g = thermal.getGraph();
-    forEachBoundary(thermal,vent,moistEnthalpy,[&](Vertex v, State next) {
+    forEachBoundary(thermal,vent,moistEnthalpy,[&](Vertex v, State next, const Boundaries&) {
         auto& node = g[v];
         if (updateTemperature) node.current_t = next.t;
         if (updateHumidity) node.current_x = next.x;
@@ -150,12 +150,17 @@ void updateSupplyBoundaries(ThermalNetwork& thermal,
 }
 
 BoundaryError boundaryError(const ThermalNetwork& thermal, const VentilationNetwork& vent,
-                            bool moistEnthalpy) {
+                            bool moistEnthalpy, std::ostream* diagnostics) {
     BoundaryError error;
     const auto& g = thermal.getGraph();
-    forEachBoundary(thermal,vent,moistEnthalpy,[&](Vertex v, State next) {
-        error.temperature = std::max(error.temperature,std::abs(next.t-g[v].current_t));
-        error.humidity = std::max(error.humidity,std::abs(next.x-g[v].current_x));
+    forEachBoundary(thermal,vent,moistEnthalpy,[&](Vertex v, State next, const Boundaries& b) {
+        const double dt = next.t-g[v].current_t;
+        const double dx = next.x-g[v].current_x;
+        error.temperature = std::max(error.temperature,std::abs(dt));
+        error.humidity = std::max(error.humidity,std::abs(dx));
+        if (diagnostics)
+            *diagnostics << " [node=" << g[v].key << " dT_K=" << dt << " dx_kg_kg=" << dx
+                         << " supply_kg_s=" << b.ms << " exhaust_kg_s=" << b.me << "]";
     });
     return error;
 }
