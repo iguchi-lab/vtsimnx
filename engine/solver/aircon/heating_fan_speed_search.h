@@ -18,15 +18,16 @@ struct HeatingOutletDrift {
             *this = {};
             return false;
         }
-        increases = vertex == lastVertex && previous > 0 && change > previous
+        increases = iteration == lastIteration + 1 && vertex == lastVertex && previous > 0 && change > previous
             ? increases + 1 : 0;
         previous = change;
+        lastIteration = iteration;
         lastVertex = vertex;
         return iteration >= 20 && increases >= 4;
     }
 
 private:
-    std::size_t lastVertex = 0;
+    std::size_t lastIteration = 0, lastVertex = 0;
     double previous = 0.0;
     unsigned increases = 0;
 };

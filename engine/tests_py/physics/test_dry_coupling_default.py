@@ -60,7 +60,7 @@ def _check_non_hvac(solver_workdir, monkeypatch, dt, balance, humidity):
     ref = solve("0")
     # Exercise the existing Newton path that continues into the moisture solve.
     mode = "newton_hvac" if humidity else None
-    new = solve(mode)
+    new = solve(None)
     assert "[beta-coupling]" not in ref[-1]
     assert new[-1].count(f"[beta-coupling] {mode or 'newton_direct'} accepted=1") == 6, new[-1]
     for derived, atol in ((0, 5e-5), (1, 2e-6), (2, 2e-4), (3, 2e-6), (4, 2e-8)):
@@ -96,11 +96,21 @@ def _check_non_hvac(solver_workdir, monkeypatch, dt, balance, humidity):
             prev_xa, prev_xb = xa[k], xb[k]
 
 
-@pytest.mark.parametrize("excluded", ["humidity", "relaxation"])
+@pytest.mark.parametrize("excluded", ["uncoupled", "relaxation", "source", "condensation", "enthalpy", "humidity_relaxation"])
 def test_dry_default_only_applies_to_supported_inputs(solver_workdir, monkeypatch, excluded):
     monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
     raw = _raw_two_room_opening_case()
-    if excluded == "humidity":
+    if excluded != "relaxation":
+        coupling = {"moisture_enabled": excluded != "uncoupled"}
+        raw["simulation"]["coupling"] = coupling
+        if excluded == "source":
+            raw["ventilation_branches"][0]["humidity_generation"] = [1e-6] * 6
+        elif excluded == "condensation":
+            monkeypatch.setenv("VTSIMNX_BETA_ROOM_CONDENSATION", "1")
+        elif excluded == "enthalpy":
+            coupling["moist_enthalpy_enabled"] = True
+        elif excluded == "humidity_relaxation":
+            coupling["humidity_relaxation"] = 0.5
         raw["simulation"]["calc_flag"]["x"] = True
         for node in raw["nodes"]:
             node["x"] = .005

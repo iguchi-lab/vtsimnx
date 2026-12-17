@@ -235,6 +235,8 @@ int main() {
         for (double change : {0.0116254, 0.0116165, 0.0116228, 0.0116347, 0.0116479})
             expectTrue(!drift.update(pass++, 1, change, 0.001), "wait for sustained drift");
         expectTrue(drift.update(pass, 1, 0.011665, 0.001), "retry at iteration 73");
+        expectTrue(!drift.update(pass + 2, 1, 0.012, 0.001), "skipped iteration interrupts drift");
+        pass += 2;
         expectTrue(!drift.update(++pass, 2, 0.012, 0.001), "new dominant vertex starts fresh");
         for (int i = 1; i <= 8; ++i) {
             expectTrue(!drift.update(i, 2, 0.02 + i * 0.001, 0.001), "allow initial transients");

@@ -113,3 +113,25 @@ def test_hrv_moist_enthalpy_four_port_balance(summer, solver_workdir):
     hs = ms*(enthalpy("H")-enthalpy("OA"))
     he = me*(enthalpy("R")-enthalpy("H_exhaust"))
     assert hs == pytest.approx(he, abs=.003)
+
+
+@pytest.mark.parametrize("coupled, heat", [(True, True), (True, False), (False, False)])
+def test_hrv_iteration_limit_diagnostics(coupled, heat, solver_workdir, monkeypatch):
+    """Force a one-pass feedback failure, not the Tokyo house input."""
+    from app.builder import build_config
+    from app import solver_runner
+
+    monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "0")
+    raw = case(.02, heat=heat, coupled=coupled, fixed=True)
+    raw["simulation"]["iteration"] = {"max_coupling": 1}
+    cfg = build_config(raw, output_path=None, add_surface=False,
+                       add_capacity=False, add_moisture_capacity=False)
+    result = solver_runner.run_solver(cfg, run_id="hrv-limit")
+    assert result["status"] == "error", result
+    message = str(result["error"])
+    label = "recovery" if coupled else "humidity"
+    assert f"HRV {label} boundaries did not converge" in message, message
+    for field in ("tol_x_kg_kg=", "node=H ", "node=H_exhaust ", "dx_kg_kg=",
+                  "dT_K=", "supply_kg_s=", "exhaust_kg_s="):
+        assert field in message, message
+    assert ("tol_T_K=" in message) == heat

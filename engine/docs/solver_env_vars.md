@@ -19,7 +19,7 @@
 
 | 変数 | 値・適用範囲 |
 |---|---|
-| `VTSIMNX_BETA_COUPLING` | 0 / newton / anderson / picard / newton_direct / newton_hvac / auto_hvac / sequential_hvac。未設定なら下記の乾き小規模回路だけ直接Newtonを試行。0は従来法。詳しくは [auto_hvac](auto_hvac.md) |
+| `VTSIMNX_BETA_COUPLING` | 0 / newton / anderson / picard / newton_direct / newton_hvac / auto_hvac / sequential_hvac。未設定なら下記の小規模非空調回路だけ直接Newtonを試行。0は従来法。詳しくは [auto_hvac](auto_hvac.md) |
 | `VTSIMNX_BETA_HVAC_CONSTRAINTS` | 1: 空調制約モデルを試用 |
 | `VTSIMNX_BETA_DUCT_NEWTON` | 1: ダクト空調の熱・風量連成試行（前提条件あり） |
 | `VTSIMNX_BETA_DUCT_COOLING_LIMIT` | 1: ダクト冷房の能力制約 |
@@ -30,7 +30,7 @@
 | `VTSIMNX_BETA_ROOM_CONDENSATION` | 1: 室内空気の過飽和凝縮。対応外の湿り空気連成と併用しない |
 | `VTSIMNX_BETA_DUCT_EARLY_STOP` | 1: 最低速度探索におけるON試行の早期棄却 |
 
-各機能の対象・併用条件・収支・注意事項は [hvac_constraints](hvac_constraints.md) を参照。`VTSIMNX_BETA_COUPLING` 未設定時は、圧力と温度を計算し、湿気・濃度・湿りエンタルピー・湿り空気密度・温度緩和を使用せず、空調機・全熱交換器がない、未知圧力・温度の合計64以下かつ各1以上の回路でのみ直接Newtonを最初に試行する。不採用時は従来法。未設定時のほかのβ機能と対象外の解法は変更しない。64は密行列を使う初期標準化範囲であって物理的上限ではない。上の値を指定しただけで全ケースに適用されるわけではない。
+各機能の対象・併用条件・収支・注意事項は [hvac_constraints](hvac_constraints.md) を参照。`VTSIMNX_BETA_COUPLING` 未設定時は、圧力と温度を計算し、湿気・濃度・湿りエンタルピー・湿り空気密度・温度緩和を使用せず、空調機・全熱交換器がない、未知圧力・温度の合計64以下かつ各1以上の回路でのみ直接Newtonを最初に試行する。不採用時は従来法。未設定時のほかのβ機能と対象外の解法は変更しない。第2段階では、上記の湿気なし条件を、室の絶対湿度を解く水分連成ありの回路にも拡張する。湿度緩和1、潜熱連成なし、追加の吸放湿容量・水分コンダクタンスなし、当該時刻の発湿なし、室内・表面凝縮モデル無効の場合に限る。圧力・温度の合計64以下の制限は同じ。水分計算と収束判定を継続する既存の `newton_hvac` 経路を非空調回路で使う。湿気計算の有無や空調機の物理式は変更しない。64は密行列を使う初期標準化範囲であって物理的上限ではない。上の値を指定しただけで全ケースに適用されるわけではない。
 
 ## 診断用（未設定時OFF）
 
