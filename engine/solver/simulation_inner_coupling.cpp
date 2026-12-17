@@ -484,6 +484,8 @@ void runInnerCoupling(InnerCouplingContext& ctx,
         }
 
         waitingForAirflow = false;
+        if (outerIteration == 0 && coupledIter == 1 && !unphysicalTemperature &&
+            ctx.tryEarlyStop && ctx.tryEarlyStop()) return;
         if (hvacSolved && !unphysicalTemperature && !humidityActive && !latentActive) return;
         double rawHumidityChange = 0.0;
 
