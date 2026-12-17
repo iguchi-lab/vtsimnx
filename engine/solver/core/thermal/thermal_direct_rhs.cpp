@@ -77,6 +77,7 @@ CoeffSignatureBreakdown computeCoeffSignatureBreakdown(const Graph& graph, const
             const Vertex tv = boost::target(e, graph);
             s.humidityXSig = hashDoubleBits(s.humidityXSig, graph[sv].current_x);
             s.humidityXSig = hashDoubleBits(s.humidityXSig, graph[tv].current_x);
+            s.humidityXSig = hashDoubleBits(s.humidityXSig, thermal_edge_physics::vapourInjectionRate(graph[e]));
         }
         for (Vertex airV : topo.moistCapacityAirVertices) {
             s.humidityXSig = hashDoubleBits(s.humidityXSig, graph[airV].current_x);
