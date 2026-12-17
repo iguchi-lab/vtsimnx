@@ -11,6 +11,35 @@ from tests_py.test_room_humidity_control import case
 from vtsimnx.models.room_ac import make_room_ac_spec
 
 
+def _h(t, humidity):
+    return 1006*t + (2500800 + 1846*t)*humidity
+
+
+def _configure_room(raw, dt, pressure, initial, x, conductance, flow, target, modes, method):
+    start = datetime(2000, 1, 1)
+    raw["simulation"]["index"].update(
+        length=len(modes), timestep=dt,
+        end=(start + timedelta(seconds=dt * (len(modes) - 1))).isoformat())
+    raw["simulation"]["calc_flag"]["p"] = pressure
+    raw["nodes"][1].update(t=initial, x=x, thermal_mass=240000.)
+    if pressure:
+        raw["nodes"][1].update(calc_p=True, p=0.)
+        raw["ventilation_branches"].append(
+            {"key": "room->outside || gap", "a": 1., "n": 1.5})
+    raw["thermal_branches"][0]["conductance"] = conductance
+    spec = make_room_ac_spec(6, "RAC")
+    spec["latent_method"] = method
+    raw["aircon"][0].update(model="RAC", ac_spec=spec, vol=flow,
+                            pre_temp=target, mode=modes)
+
+
+def _run(raw, solver, tmp_path, monkeypatch):
+    monkeypatch.setenv("VTSIMNX_BETA_COUPLING", solver)
+    return run_from_raw(raw_config=deepcopy(raw), run_id=solver,
+                        tmp_base_dir=tmp_path, add_aircon=True,
+                        add_capacity=True, add_surface=False, add_moisture_capacity=False)
+
+
 @pytest.mark.parametrize("dt", [60, 300, 600, 3600])
 @pytest.mark.parametrize("pressure", [False, True])
 @pytest.mark.parametrize("mode, flow, rating, target, ambient, initial, x, guard", [
@@ -32,30 +61,11 @@ def test_rac_enthalpy_capacity_independent_of_pressure(
     modes = [mode] * 5 + ["OFF"] if partial else [mode, mode, "OFF", mode, mode, "OFF"]
     raw = case("temperature_priority", count=len(modes), x=x,
                outside_t=ambient, moist=False)
-    start = datetime(2000, 1, 1)
-    raw["simulation"]["index"].update(
-        length=len(modes), timestep=dt,
-        end=(start + timedelta(seconds=dt * (len(modes) - 1))).isoformat())
-    raw["simulation"]["calc_flag"]["p"] = pressure
-    raw["nodes"][1].update(t=initial, x=x, thermal_mass=240000.)
-    if pressure:
-        raw["nodes"][1].update(calc_p=True, p=0.)
-        raw["ventilation_branches"].append(
-            {"key": "room->outside || gap", "a": 1., "n": 1.5})
     conductance = 50. if partial else 500.
-    raw["thermal_branches"][0]["conductance"] = conductance
-    spec = make_room_ac_spec(6, "RAC")
-    spec["latent_method"] = "rh95"
-    raw["aircon"][0].update(model="RAC", ac_spec=spec, vol=flow,
-                            pre_temp=target, mode=modes)
+    _configure_room(raw, dt, pressure, initial, x, conductance, flow, target, modes, "rh95")
 
     def solve(solver):
-        monkeypatch.setenv("VTSIMNX_BETA_COUPLING", solver)
-        out, art = run_from_raw(raw_config=deepcopy(raw), run_id=solver,
-                            tmp_base_dir=tmp_path, add_aircon=True,
-                            add_capacity=True, add_surface=False,
-                            add_moisture_capacity=False)
-
+        out, art = _run(raw, solver, tmp_path, monkeypatch)
         if solver == "auto_hvac":
             stats = out["metrics"]["auto_hvac"]
             assert stats["steps"] == len(modes)
@@ -95,9 +105,6 @@ def _check_room(out, art, modes, mode, x, flow, rating, target, ambient,
     def series(field, key="AC"):
         return np.asarray(read_series(art, out, field, key))
 
-    def h(t, humidity):
-        return 1006*t + (2500800 + 1846*t)*humidity
-
     room, supply = (series("thermal_temperature", key) for key in ("room", "AC"))
     xr, xs = (series("humidity_x", key) for key in ("room", "AC"))
     mass = series("vent_mass_flow_rate", "AC->room")
@@ -110,7 +117,7 @@ def _check_room(out, art, modes, mode, x, flow, rating, target, ambient,
     np.testing.assert_allclose(xs[active], xr[active], atol=1e-8, rtol=0)
     np.testing.assert_allclose(latent, 0., atol=1e-8, rtol=0)
     np.testing.assert_allclose(mass[active], 1.2*flow, atol=1e-8, rtol=0)
-    lift = h(supply, xs)-h(room, xr) if enthalpy else 1006.*(supply-room)
+    lift = _h(supply, xs)-_h(room, xr) if enthalpy else 1006.*(supply-room)
     np.testing.assert_allclose(q, sign*mass*lift, atol=0.02, rtol=0)
     np.testing.assert_allclose(q[~active], 0., atol=1e-8, rtol=0)
     assert np.all(q[active] <= rating + 0.02)
@@ -154,3 +161,53 @@ def _check_room(out, art, modes, mode, x, flow, rating, target, ambient,
     return {"room": (room, 1e-4), "supply": (supply, 1e-4),
             "room_x": (xr, 1e-8), "supply_x": (xs, 1e-8), "mass": (mass, 1e-8),
             "sensible": (sensible, 0.03), "latent": (latent, 1e-8), "power": (power, 0.01)}
+
+
+@pytest.mark.parametrize("dt", [60, 300, 600, 3600])
+@pytest.mark.parametrize("pressure", [False, True])
+@pytest.mark.parametrize("method", ["rh95", "coil_aoaf"])
+@pytest.mark.parametrize("ua", [125., 450.])
+def test_wet_rac_enthalpy(dt, pressure, method, ua, tmp_path, monkeypatch):
+    """Independent equipment, dry room and water ledgers across humidity changes."""
+    monkeypatch.setenv("VTSIMNX_BETA_HVAC_CONSTRAINTS", "0")
+    outside = np.array([.018, .018, .010, .008, .018, .018])
+    raw = case("temperature_priority", count=len(outside), x=.016, outside_t=34., moist=False)
+    _configure_room(raw, dt, pressure, 26., .016, ua, .15, 26.,
+                    ["COOLING"] * 5 + ["OFF"], method)
+    raw["nodes"][0]["x"] = outside.tolist()
+    active = np.arange(len(outside)) < 5
+
+    def solve(mode):
+        out, art = _run(raw, mode, tmp_path, monkeypatch)
+
+        def series(field, key="AC"):
+            a = np.asarray(read_series(art, out, field, key))
+            assert a.shape == outside.shape and np.isfinite(a).all()
+            return a
+
+        t = series("thermal_temperature", "room")
+        x = series("humidity_x", "room")
+        ts, xs = series("thermal_temperature"), series("humidity_x")
+        m = series("vent_mass_flow_rate", "AC->room")
+        sens, lat = series("aircon_sensible_heat"), series("aircon_latent_heat")
+        power = series("aircon_power")
+        q = sens + lat
+        assert np.all(power[active] > 0.) and power[-1] == 0.
+        assert np.max(lat) > 1. and np.all(lat >= 0.)
+        assert np.all(xs[active] <= x[active] + 1e-8)
+        assert np.all(q <= 2800.03) and q[-1] == 0.
+        np.testing.assert_allclose(m[active], .18, atol=1e-8, rtol=0)
+        np.testing.assert_allclose(q, m*(_h(t, x)-_h(ts, xs)), atol=.03, rtol=0)
+        water = 48./dt*np.diff(x, prepend=.016) - .06*(outside-x) - m*(xs-x)
+        heat = 240000./dt*np.diff(t, prepend=26.) - (ua+.06*1006.)*(34.-t) - m*1006.*(ts-t)
+        np.testing.assert_allclose(water, 0., atol=1e-8, rtol=0)
+        np.testing.assert_allclose(heat, 0., atol=.03, rtol=0)
+        if ua == 450.:
+            assert np.all(t[active] > 26.)
+            assert np.all(q[active] >= 2800. - 3.83)
+        return t, ts, x, xs, q, power
+
+    reference = solve("sequential_hvac")
+    actual = solve("auto_hvac")
+    for a, b, tol in zip(actual, reference, (1e-4, 1e-4, 1e-7, 1e-7, .03, .01)):
+        np.testing.assert_allclose(a, b, atol=tol, rtol=0)
