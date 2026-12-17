@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/ventilation/air_density.h"
+#include "core/ventilation/flow_law.h"
 #include "../../vtsim_solver.h"
 #include "core/ventilation/pressure_balance.h"
 #include "core/ventilation/pressure_solver.h"
