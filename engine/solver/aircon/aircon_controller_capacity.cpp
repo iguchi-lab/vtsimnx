@@ -74,9 +74,7 @@ void AirconController::applyCoolingCoilCapacityCeiling(
         // The watt acceptance band must not permit a temperature
         // below the physical coil floor. Reserve that band inside
         // the coil-derived limit, without changing equipment Qmax.
-        maxHeatCapacity = std::max(0.0,
-            (coilLimit-aircon::capacity::kCapacityConvergenceAbsTol) /
-            (1.0+aircon::capacity::kCapacityConvergenceRelTol));
+        maxHeatCapacity = aircon::capacity::boundedSearchTargetW(coilLimit);
         // At the exact physical floor, subtracting and re-adding
         // the watt tolerance can round one ulp below the load.
         // Do not start a room-temperature capacity search for it.
@@ -114,11 +112,11 @@ AirconController::CapacityUnitOutcome AirconController::advanceCapacityLimitSear
         nodeProps, context.operationMode, sourceLabel);
     const auto equipmentMaxHeatCapacity = maxHeatCapacity;
     applyCoolingCoilCapacityCeiling(nodeProps, context, loads, maxHeatCapacity, sourceLabel);
-    if (nodeProps.aircon_step.rac_enthalpy_load && equipmentMaxHeatCapacity && maxHeatCapacity) {
+    if (equipmentMaxHeatCapacity && maxHeatCapacity) {
         // Never add the bracket tolerance on top of the equipment rating.
         *maxHeatCapacity = std::min(*maxHeatCapacity,
             aircon::capacity::boundedSearchTargetW(*equipmentMaxHeatCapacity));
-        sourceLabel += " (enthalpy search target)";
+        sourceLabel += " (physical search target)";
     }
     const double sensibleQ = std::max(0.0, loads.sensibleHeatCapacity);
     const double latentQ = std::max(0.0, loads.latentHeatCapacity);
@@ -132,10 +130,6 @@ AirconController::CapacityUnitOutcome AirconController::advanceCapacityLimitSear
         nodeProps.control_mode == AirconControlMode::TemperaturePriority &&
         nodeProps.in_node != nodeProps.set_node && aircon::airflow::isDuctCentralModel(nodeProps) &&
         constants.humidityCalc && !constants.moistEnthalpyEnabled && aircon::airflow::ductCoolingLimitEnabled();
-    if (ductCoolingFallback) {
-        *maxHeatCapacity = std::min(*maxHeatCapacity,
-            aircon::capacity::boundedSearchTargetW(*equipmentMaxHeatCapacity));
-    }
 
     std::ostringstream oss;
     oss << "　" << airconKey << " 最大処理熱量=";

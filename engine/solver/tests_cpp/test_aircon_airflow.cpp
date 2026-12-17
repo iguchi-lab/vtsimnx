@@ -1331,6 +1331,20 @@ int main() {
         }
 
         {
+            for (double rating : {0.1, 1.0, 400.0, 500.0, 7734.0}) {
+                const double target = aircon::capacity::boundedSearchTargetW(rating);
+                const double tol = aircon::capacity::capacityToleranceW(target);
+                expectTrue(!aircon::capacity::physicalCapacityExceedsLimit(target + tol, rating),
+                           "search band stays inside equipment rating");
+                expectTrue(target - tol >= std::max(0., rating - (1. + .001*rating)) - 1e-10,
+                           "search band cannot settle more than former tolerance below rating");
+                expectTrue(aircon::capacity::physicalCapacityExceedsLimit(rating + .01, rating),
+                           "physical rating rejects 0.01W excess");
+                expectTrue(aircon::capacity::capacityExceedsLimit(rating + .01, target),
+                           "physical excess triggers another trial");
+                expectTrue(!aircon::capacity::capacityExceedsLimit(rating, target),
+                           "a direct solution exactly at rating must not be rejected");
+            }
             expectTrue(!aircon::capacity::capacityExceedsLimit(7734.5, 7734.0),
                        "0.5W over capacity is within abs tol");
             expectTrue(aircon::capacity::capacityExceedsLimit(7800.0, 7734.0),

@@ -224,6 +224,24 @@ int main() {
                    "log should indicate capacity convergence");
     }
 
+    // A sub-watt excess must trigger an actual network re-solve.
+    {
+        VertexProperties node;
+        node.key = "AC_SMALL_EXCESS";
+        node.on = true;
+        node.current_pre_temp = 24.0;
+        aircon::capacity::CapacityBracketMap brackets;
+        brackets[node.key] = {24.0, 34.0, false};
+        bool adjusted = false;
+        std::ostringstream oss;
+        aircon::capacity::applyExceededCapacityAdjustment(
+            node.key, node, OperationMode::Cooling, 24.0, 0.1,
+            aircon::capacity::boundedSearchTargetW(500.0),
+            500.4, brackets, oss, adjusted);
+        expectTrue(adjusted, "sub-watt excess must trigger another thermal solve");
+        expectTrue(node.current_pre_temp > 24.0, "cooling excess relaxes setpoint");
+    }
+
     // 未収束なら中点へ動かし、bracket は残す（次回も探索継続）
     {
         VertexProperties node;
