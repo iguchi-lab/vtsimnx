@@ -19,6 +19,7 @@ def test_solver_provenance(isolated_solver, monkeypatch, source_temp, expected):
     assert output["status"] == expected
     meta = output["solver_provenance"]
     assert meta["environment"]["VTSIMNX_BETA_COUPLING"] is None
+    assert meta["coupling_default_policy"] == "newton_direct_dry_small"
     assert meta["environment"]["VTSIMNX_HEAT_SPEED"] == "0"
     assert meta["environment"]["VTSIMNX_RH95_FIRST"] == ""
     assert 0 < meta["fan_ratio_tolerance"] <= meta["fan_trial_ratio_tolerance"]
