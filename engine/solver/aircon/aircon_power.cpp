@@ -92,11 +92,13 @@ std::pair<double, double> AirconController::estimatePowerAndCOPForAircon(
     if (!model->isValidOperatingCondition(input.T_ex, input.T_in)) {
         const auto range = model->operatingTemperatureRange();
         std::ostringstream msg;
-        msg << std::fixed << std::setprecision(2)
-            << "運転条件が電力モデルの適用温度範囲外です: model=" << nodeProps.model
+        msg << "運転条件が電力モデルの適用温度範囲外です: model=" << nodeProps.model
+            << ", mode=" << mk << ", in_node=" << nodeProps.in_node
+            << ", outside_node=" << nodeProps.outside_node
+            << std::fixed << std::setprecision(6)
             << ", 室内側温度=" << input.T_in << "°C（適用範囲 " << range.indoorMin << "〜" << range.indoorMax << "°C）"
             << ", 外気温度=" << input.T_ex << "°C（適用範囲 " << range.outdoorMin << "〜" << range.outdoorMax << "°C）"
-            << ", 処理熱量=" << totalHeatW << "W";
+            << std::setprecision(2) << ", 処理熱量=" << totalHeatW << "W";
         throw std::runtime_error(msg.str());
     }
     const char* flag = std::getenv("VTSIMNX_BETA_DUCT_CYCLING");

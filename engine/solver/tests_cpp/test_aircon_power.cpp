@@ -1,5 +1,6 @@
 // 空調の電力・COP と処理熱量
 #include "aircon_test_support.h"
+#include "acmodel/duct_central_model.h"
 
 using namespace aircon_test;
 
@@ -177,7 +178,7 @@ int main() {
                    "AUTO mode (heating path): mode should be heating");
     }
 
-    // 異常系: in_node が不正なら例外を握りつぶして電力0で継続すること
+    // 異常系: in_node が不正なら電力評価エラーとして停止すること
     {
         // A は正しい入力で冷房運転している比較対象
         auto& a = thermal.getNode("A");
@@ -216,6 +217,96 @@ int main() {
         thermal.getNode("B").current_t = 30.0;
         const double qCtrl = controller.calculateSignedProcessedHeat(thermal, "IN", "B", fr);
         expectNear(qCtrl, qHeat, 1e-6, "controller signed heat matches helper");
+    }
+
+
+    // #342: actual DUCT_CENTRAL power model, with a separate return and controlled room.
+    // Test the power boundary independently of the thermal iteration or fan control.
+    {
+        TwoAirconFixture duct;
+        auto& network = duct.thermal;
+        network.addNode(makeNode("ROOM", "normal", 27.0));
+        auto& unit = network.getNode("B");
+        auto& inlet = network.getNode("IN");
+        auto& outside = network.getNode("OUT");
+        unit.model = "DUCT_CENTRAL";
+        unit.set_node = "ROOM";
+        unit.current_mode = AirconRequestedMode::Cooling;
+        unit.current_requested_pre_temp = 27.0;
+        unit.current_pre_temp = 27.0;
+        unit.current_t = 23.0;
+        unit.vol_zero = 0.0;
+        inlet.current_x = outside.current_x = unit.current_x = 0.005;
+        duct.flowRates[{"IN", "B"}] = 0.3;
+        unit.ac_spec = nlohmann::json{
+            {"Q", {{"cooling", {{"min", 2.682626}, {"mid", 3.832323}, {"rtd", 7.664646}}},
+                   {"heating", {{"min", 2.706897}, {"mid", 3.866996}, {"rtd", 7.733992}}}}},
+            {"P", {{"cooling", {{"rtd", 2.417870}}}, {"heating", {{"rtd", 2.056912}}}}},
+            {"P_fan", {{"cooling", {{"mid", 0.188513}, {"rtd", 0.240326}}},
+                       {"heating", {{"mid", 0.188981}, {"rtd", 0.241263}}}}},
+            {"V_inner", {{"cooling", {{"mid", 0.349611}, {"dsgn", 0.361468}, {"rtd", 0.457554}}},
+                         {"heating", {{"mid", 0.350587}, {"dsgn", 0.363011}, {"rtd", 0.459508}}}}},
+            {"latent_method", "none"},
+        };
+        duct.controller.registerModelForTesting("B",
+            std::make_unique<acmodel::DuctCentralModel>(unit.ac_spec));
+
+        const auto expectValid = [&] {
+            auto power = duct.controller.calculatePowerValues(network, duct.flowRates, std::cout);
+            auto cop = duct.controller.calculateCOPValues(network, duct.flowRates, std::cout);
+            expectTrue(power.size() == 2 && std::isfinite(power.at(1)) && power.at(1) > 0.0,
+                       "DUCT_CENTRAL valid boundary has positive power");
+            expectTrue(cop.size() == 2 && std::isfinite(cop.at(1)) && cop.at(1) > 0.0,
+                       "DUCT_CENTRAL valid boundary has positive COP");
+        };
+        const auto expectDomainError = [&](const std::string& temperature) {
+            for (bool power : {true, false}) {
+                bool rejected = false;
+                try {
+                    if (power) (void)duct.controller.calculatePowerValues(network, duct.flowRates, std::cout);
+                    else (void)duct.controller.calculateCOPValues(network, duct.flowRates, std::cout);
+                } catch (const simulation::Error& e) {
+                    const std::string msg = e.what();
+                    rejected = e.code() == simulation::ErrorCode::AirconPowerFailed;
+                    for (const std::string field : {"Aircon power evaluation failed: B", "model=DUCT_CENTRAL",
+                            "mode=cooling", "in_node=IN", "outside_node=OUT", "適用温度範囲外"}) {
+                        expectTrue(msg.find(field) != std::string::npos, "power domain diagnostic: " + field);
+                    }
+                    expectTrue(msg.find(temperature) != std::string::npos, "actual temperature: " + temperature);
+                }
+                expectTrue(rejected, "positive load outside domain must fail instead of reporting zero");
+            }
+        };
+
+        outside.current_t = 32.0;
+        inlet.current_t = 35.0;
+        expectValid();
+        inlet.current_t = 35.001;
+        expectDomainError("室内側温度=35.001000");
+        inlet.current_t = 40.3;
+        expectDomainError("室内側温度=40.300000");
+        inlet.current_t = 30.0;
+        outside.current_t = 50.0;
+        expectValid();
+        outside.current_t = 50.001;
+        expectDomainError("外気温度=50.001000");
+
+        // High temperature is not itself an invalid thermal state. No
+        // compressor operation: passive flow is free; intentional flow
+        // consumes only fan power even outside the compressor model domain.
+        inlet.current_t = 40.3;
+        unit.current_t = inlet.current_t;
+        unit.on = false;
+        auto power = duct.controller.calculatePowerValues(network, duct.flowRates, std::cout);
+        auto cop = duct.controller.calculateCOPValues(network, duct.flowRates, std::cout);
+        expectNear(power.at(1), 0.0, 0.0, "stopped duct, passive flow");
+        expectNear(cop.at(1), 0.0, 0.0, "stopped duct COP");
+        unit.on = true;
+        power = duct.controller.calculatePowerValues(network, duct.flowRates, std::cout);
+        cop = duct.controller.calculateCOPValues(network, duct.flowRates, std::cout);
+        const double expectedFanW = 1000.0 * 0.240326 * 0.3 / 0.361468;
+        expectNear(power.at(1), expectedFanW, 1e-8, "duct fan-only power outside compressor domain");
+        expectNear(cop.at(1), 0.0, 0.0, "duct fan-only COP");
     }
 
     return finish();
