@@ -91,3 +91,34 @@ def test_moist_thermal_buoyancy_with_fixed_humidity(newton, monkeypatch, solver_
     m = read_series(a, o, "vent_mass_flow_rate", "OA->R")
     for j in range(len(t)):
         assert m[j] == pytest.approx(expected(t[j], xi, to, xo, True), abs=1e-8)
+
+
+@pytest.mark.parametrize("xi,xo", [(.012, .020), (.020, .012)])
+@pytest.mark.parametrize("basis", ["per_volume", "mixing_ratio"])
+def test_humidity_buoyancy_preserves_concentration_basis(xi, xo, basis, solver_workdir):
+    # With no temperature difference, moist buoyancy alone induces either flow direction.
+    ti = to = 27.
+    raw = stack(ti, xi, to, xo, "moist")
+    raw["simulation"]["concentration_basis"] = basis
+    raw["nodes"][0]["c"] = 1000.
+    raw["nodes"][1].update(c=1000., calc_c=True)
+    o, a = run_from_raw(raw_config=raw, run_id="density_concentration", tmp_base_dir=solver_workdir,
+                        add_surface=False, add_capacity=False)
+    m = expected(ti, xi, to, xo, True)
+    assert abs(m) > .001
+    di, _ = rho(ti, xi, True)
+    do, _ = rho(to, xo, True)
+    if basis == "mixing_ratio":
+        qin = qout = abs(m)/1.2
+    else:
+        qin, qout = abs(m)/do, abs(m)/di
+    ceq = 1000.*qin/qout
+    c = read_series(a, o, "concentration_c", "R")
+    reference = [ceq+(1000.-ceq)*math.exp(-qout*3600.*(j+1)/30.) for j in range(4)]
+    assert c == pytest.approx(reference, abs=.002)
+    for edge in ("OA->R", "R->OA"):
+        assert read_series(a, o, "vent_mass_flow_rate", edge) == pytest.approx([m]*4, abs=1e-8)
+    inflow, outflow = ("OA->R", "R->OA") if m > 0. else ("R->OA", "OA->R")
+    sign = math.copysign(1., m)
+    assert read_series(a, o, "concentration_flux", inflow)[-1] == pytest.approx(sign*qin*1000., abs=1e-5)
+    assert read_series(a, o, "concentration_flux", outflow)[-1] == pytest.approx(sign*qout*c[-1], abs=1e-5)
