@@ -143,6 +143,23 @@ void HumidityNetwork::buildTerms(ConstNodeStateView nodeState,
     // 混合湿度を解き、還気循環による水分の消失を防ぐ。
     for (auto v : boost::make_iterator_range(boost::vertices(tGraph))) {
         if (!humiditySolveNode(tGraph[v])) continue;
+        // A passive aircon with no storage, sink or outflow has no mixing
+        // equation. A pressure solve can leave roundoff on its inlet only.
+        // Remove that transfer at BOTH ends so the existing isolated-node
+        // equation retains x_n. Never drop a balanced through-flow.
+        const auto& node = tGraph[v];
+        if (node.type == "aircon" && node.v == 0 && node.moisture_capacity == 0 &&
+            terms.outSum[v] == 0 && !terms.inflow[v].empty() &&
+            terms.moistureLinks[v].empty() && !terms.genByVertex.count(v)) {
+            constexpr double roundoffKgS = 1e-14;
+            double incoming = 0;
+            for (const auto& link : terms.inflow[v]) incoming += link.second;
+            if (incoming <= roundoffKgS) {
+                for (const auto& [src, rate] : terms.inflow[v])
+                    terms.outSum[src] = std::max(0.0, terms.outSum[src] - rate);
+                terms.inflow[v].clear();
+            }
+        }
         terms.updateVertices.push_back(v);
     }
     std::sort(terms.updateVertices.begin(), terms.updateVertices.end(), [&](Vertex a, Vertex b) {
