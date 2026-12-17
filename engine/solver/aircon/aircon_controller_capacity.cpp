@@ -44,6 +44,7 @@ double capacitySearchWidthK(double heatDeltaW, double airFlowM3s) {
 void AirconController::applyCoolingCoilCapacityCeiling(
     const VertexProperties& nodeProps,
     const RuntimeContext& context,
+    const aircon::latent::LatentProcessResult& loads,
     std::optional<double>& maxHeatCapacity,
     std::string& sourceLabel) const {
     if (context.operationMode != OperationMode::Cooling) return;
@@ -67,9 +68,18 @@ void AirconController::applyCoolingCoilCapacityCeiling(
         aircon::latent::estimateLatentProcess(floorData, context.operationMode, floorSensible,
             context.airFlowRate, floorNode, moistEnthalpyEnabled_));
     if (coilLimit > aircon::tol::kCoilLimitW && (!maxHeatCapacity || coilLimit < *maxHeatCapacity)) {
-        // The search now accepts the physical ceiling itself, not a
-        // tolerance above it. No shifted coil capacity is needed.
-        maxHeatCapacity = coilLimit;
+        // The watt acceptance band must not permit a temperature
+        // below the physical coil floor. Reserve that band inside
+        // the coil-derived limit, without changing equipment Qmax.
+        maxHeatCapacity = aircon::capacity::boundedSearchTargetW(coilLimit);
+        // At the exact physical floor, subtracting and re-adding
+        // the watt tolerance can round one ulp below the load.
+        // Do not start a room-temperature capacity search for it.
+        const double exactFloorRoundoff = 64.0*std::numeric_limits<double>::epsilon()*
+            std::max(1.0, coilLimit);
+        if (loads.coilTemp >= nodeProps.min_coil_temperature - aircon::tol::kCoilHitK &&
+            std::abs(aircon::latent::totalHeatCapacity(loads)-coilLimit) <= exactFloorRoundoff)
+            maxHeatCapacity = coilLimit;
         sourceLabel = "min_coil_temperature";
     }
 }
@@ -98,7 +108,11 @@ AirconController::CapacityUnitOutcome AirconController::advanceCapacityLimitSear
     auto maxHeatCapacity = aircon::capacity::resolveMaxHeatCapacity(
         nodeProps, context.operationMode, sourceLabel);
     const auto equipmentMaxHeatCapacity = maxHeatCapacity;
-    applyCoolingCoilCapacityCeiling(nodeProps, context, maxHeatCapacity, sourceLabel);
+    applyCoolingCoilCapacityCeiling(nodeProps, context, loads, maxHeatCapacity, sourceLabel);
+    if (equipmentMaxHeatCapacity && maxHeatCapacity) {
+        const double target = aircon::capacity::boundedSearchTargetW(*equipmentMaxHeatCapacity);
+        *maxHeatCapacity = std::min(*maxHeatCapacity, target);
+    }
     const double sensibleQ = std::max(0.0, loads.sensibleHeatCapacity);
     const double latentQ = std::max(0.0, loads.latentHeatCapacity);
     double current = aircon::latent::totalHeatCapacity(loads);
