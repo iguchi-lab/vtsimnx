@@ -156,16 +156,19 @@ AirconController::CapacityUnitOutcome AirconController::advanceCapacityLimitSear
     }
     if (nodeProps.aircon_step.humidity_overcool_hold && timestep_.capacityLimitBracket.count(airconKey))
         timestep_.capacityLimitBracket.at(airconKey).interpolate = true;
-    // A neighbouring unit can move the capacity root while both rooms
-    // are being solved. A narrow interval then proves neither optimality
-    // nor that its old high-load endpoint still exceeds the cap. Discard
-    // the stale interval and use the existing one-shot setpoint recovery.
+    // A neighbouring room can move the root after the two endpoints
+    // were sampled. Recheck a narrow interval toward the requested
+    // temperature once; releasing the entire load would disturb the fleet.
     if (runningUnits > 1 && nodeProps.aircon_step.rac_enthalpy_load && maxHeatCapacity &&
         aircon::capacity::capacityWellBelowLimit(current, *maxHeatCapacity)) {
         auto it = timestep_.capacityLimitBracket.find(airconKey);
         if (it != timestep_.capacityLimitBracket.end() && it->second.finalVerificationPending &&
-            !timestep_.capacityRecoveryAttempted.count(airconKey))
-            timestep_.capacityLimitBracket.erase(it);
+            timestep_.capacityRecoveryAttempted.insert(airconKey).second) {
+            const double t = nodeProps.current_pre_temp;
+            const double width = capacitySearchWidthK(*maxHeatCapacity-current, context.airFlowRate);
+            const double trial = std::clamp(nodeProps.current_requested_pre_temp, t-width, t+width);
+            it->second = {std::min(t, trial), std::max(t, trial), false, true};
+        }
     }
     bool unitAdjusted = false;
     if (maxHeatCapacity && aircon::capacity::capacityExceedsLimit(current, *maxHeatCapacity)) {
