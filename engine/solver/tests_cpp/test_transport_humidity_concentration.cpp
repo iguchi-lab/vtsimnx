@@ -76,6 +76,48 @@ int main() {
     std::ostringstream logs;
     TimingList timings;
     const auto constants = makeConstants();
+    // A passive, zero-volume mixing node must not acquire a zero diagonal
+    // from an inlet pressure roundoff. Keep real through-flow and reject a
+    // finite unbalanced inlet. Flow units below are m3/s.
+    for (double flow : {3.5e-15, 1e-7}) {
+        for (bool balanced : {false, true}) {
+            auto source = makeNode("source");
+            source.current_x = .010;
+            auto ac = makeNode("ac");
+            ac.v = 0;
+            ac.current_x = .005;
+            auto sink = makeNode("sink");
+            std::vector<VertexProperties> nodes{source, ac, sink};
+            std::vector<EdgeProperties> branches{
+                makeFixedFlowEdge("source->ac", "source", "ac", flow),
+                makeFixedFlowEdge("ac->sink", "ac", "sink", balanced ? flow : 0.)};
+            VentilationNetwork vent;
+            ThermalNetwork thermal;
+            HumidityNetwork humidity;
+            vent.buildFromData(nodes, branches, constants, logs);
+            thermal.buildFromData(nodes, {}, branches, constants, logs);
+            vent.updatePropertiesForTimestep(nodes, branches, 0);
+            auto& graph = thermal.getGraph();
+            const auto v = thermal.getKeyToVertex().at("ac");
+            graph[v].type = "aircon";
+            graph[v].on = false;
+            HumidityNetworkTerms terms;
+            humidity.buildTerms(static_cast<const ThermalNetwork&>(thermal).nodeStateView(), vent, terms);
+            auto& ctx = humidity.humiditySolverContext();
+            ctx.xN.assign(3, .005);
+            ctx.xIterate.assign(3, .010);
+            const bool isolated = !balanced && flow < 1e-14;
+            const auto src = thermal.getKeyToVertex().at("source");
+            expectNear(terms.outSum[src], isolated ? 0. : flow * 1.2, 1e-20, "paired inlet");
+            const auto result = core::humidity::solveHumidityImplicitStep(
+                graph, terms, constants.timestep, 1e-9, ctx);
+            if (result.converged != (balanced || isolated))
+                throw std::runtime_error("Unexpected passive AC humidity solve status");
+            if (result.converged)
+                expectNear(ctx.xSolved[v], isolated ? .005 : .010, 1e-12, "passive AC mixing");
+        }
+    }
+
 
     // ------------------------------------------------------------------
     // 1) humidity: 1-step implicit update (m3/s -> kg/s conversion included)
