@@ -383,8 +383,11 @@ bool AirconController::checkAndAdjustCapacity(ThermalNetwork& thermalNetwork,
         aircon::latent::LatentProcessResult loads;
     };
     const char* beta = std::getenv("VTSIMNX_BETA_COUPLING");
+    // The equipment's enthalpy rise/drop is independent of how the air
+    // flow is found. Fixed-volume circuits also provide a dry-air mass flow
+    // through prepareRuntimeContext; pressure solving is not a prerequisite.
     const bool checkEnthalpy = beta && beta_coupling::usesHvacLoads(beta) &&
-        constants.humidityCalc && constants.temperatureCalc && constants.pressureCalc;
+        constants.humidityCalc && constants.temperatureCalc;
     std::vector<Candidate> candidates;
     std::size_t runningUnits = 0;
     // Evaluate the whole fleet from one state, then apply boundaries together.
