@@ -11,6 +11,8 @@ CI（compare-results ジョブ）では、PR の前後のソルバを比べる�
     # 3. 比べる
     python engine/tools/compare_solvers.py compare --cases /tmp/cases --base OLD --head NEW --report report.md
 
+JSONと外部時系列が同じ場合も、明示されたβ設定は既定の比較に加えて個別に再生する。
+Markdownは差の上位15件まで。標準出力の solver-diff 行に全変更ケースを記録する。
 終了コードは、計算できていたものが計算できなくなった場合だけ 1。結果の違いは合否にせず、報告する。
 """
 from __future__ import annotations
@@ -19,6 +21,7 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 import gzip
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -48,15 +51,41 @@ GROUPS = (
 
 # ---------------------------------------------------------------- 入力の記録
 
+# Never record or restore arbitrary environment variables.
+BETA_KEYS = (
+    "COUPLING", "HVAC_CONSTRAINTS", "DUCT_NEWTON", "DUCT_COOLING_LIMIT",
+    "DUCT_HEATING_LIMIT", "DUCT_MIN_SPEED", "DUCT_CYCLING", "COIL_MOISTURE",
+    "ROOM_CONDENSATION", "DUCT_EARLY_STOP",
+)
+MODES = ("0", "newton", "picard", "anderson", "newton_direct", "sequential_hvac",
+         "newton_hvac", "auto_hvac")
+
+
+def recorder_flags() -> str:
+    statements = []
+    for key in BETA_KEYS:
+        allowed = "|".join(MODES) if key == "COUPLING" else "0|1"
+        var = f'"$VTSIMNX_BETA_{key}"'
+        statements.append(f"case {var} in {allowed}) echo {key}={var} ;; esac")
+    return "\n".join(statements)
+
+
 RECORDER = """#!/bin/sh
 # compare_solvers.py record が置いた記録用の入口。入力を控えてから本物のソルバを呼ぶ。
 cases={cases}
-id=$(sha256sum "$1" 2>/dev/null | cut -c1-16)
+series="${{1%.json}}.series.f64.bin"
+id=$( (sha256sum < "$1"; if [ -e "$series" ]; then sha256sum < "$series"; fi) | sha256sum | cut -d" " -f1)
 if [ -n "$id" ] && [ ! -e "$cases/$id.json" ]; then
     cp "$1" "$cases/$id.json.$$" && mv "$cases/$id.json.$$" "$cases/$id.json"
-    series="${{1%.json}}.series.f64.bin"
     if [ -e "$series" ]; then cp "$series" "$cases/$id.series.f64.bin"; fi
     printf '%s\\n' "$PYTEST_CURRENT_TEST" > "$cases/$id.name"
+fi
+# One default replay per input, plus one per explicit beta configuration.
+flags=$({flags})
+if [ -n "$flags" ]; then
+    variant=$(printf '%s' "$flags" | sha256sum | cut -c1-16)
+    printf '%s\\n' "$flags" > "$cases/$id.$variant.mode"
+    printf '%s\\n' "$PYTEST_CURRENT_TEST" > "$cases/$id.$variant.name"
 fi
 exec {real} "$@"
 """
@@ -73,7 +102,7 @@ def record(solver: Path, cases: Path) -> None:
     if real.exists():
         raise SystemExit(f"{real} があります。先に restore してください。")
     solver.rename(real)
-    solver.write_text(RECORDER.format(cases=shlex.quote(str(cases)), real=shlex.quote(str(real))),
+    solver.write_text(RECORDER.format(flags=recorder_flags(), cases=shlex.quote(str(cases)), real=shlex.quote(str(real))),
                       encoding="utf-8")
     solver.chmod(0o755)
 
@@ -248,9 +277,10 @@ class Result:
     differences: dict[str, float] = field(default_factory=dict)
     changed: list[str] = field(default_factory=list)
     energy_percent: float | None = None
+    input_id: str = ""
 
 
-def run_solver(solver: Path, case: Path) -> Run:
+def run_solver(solver: Path, case: Path, env: dict[str, str] | None = None) -> Run:
     with tempfile.TemporaryDirectory(prefix="compare-") as tmp:
         work = Path(tmp)
         source = work / "input.json"
@@ -260,7 +290,7 @@ def run_solver(solver: Path, case: Path) -> Run:
             shutil.copy(sidecar, work / "input.series.f64.bin")
         started = time.perf_counter()
         try:
-            done = subprocess.run([str(solver), "input.json", "output.json"], cwd=work,
+            done = subprocess.run([str(solver), "input.json", "output.json"], cwd=work, env=env,
                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=TIMEOUT_S)
         except subprocess.TimeoutExpired:
             return Run(False, f"{TIMEOUT_S} 秒で打ち切り")
@@ -295,8 +325,22 @@ def largest_difference(a: np.ndarray | None, b: np.ndarray | None) -> float:
 def compare_case(case: Path, base: Path, head: Path) -> Result:
     label = case.with_suffix(".name")
     name = label.read_text(encoding="utf-8").strip() if label.exists() else ""
+    case_id = case.stem.split(".")[0] if case.suffix == ".mode" else case.stem
+    env = None
+    if case.suffix == ".mode":
+        flags = case.read_text(encoding="utf-8").splitlines()
+        env = os.environ.copy()
+        for key in BETA_KEYS:
+            env.pop("VTSIMNX_BETA_" + key, None)
+        for option in flags:
+            key, value = option.split("=", 1)
+            if key not in BETA_KEYS or value not in (MODES if key == "COUPLING" else ("0", "1")):
+                raise ValueError(f"Invalid beta option in {case.name}")
+            env["VTSIMNX_BETA_" + key] = value
+        case = case.with_name(case_id + ".json")
+        name = f"{(name or case.stem).removesuffix(' (call)')} [{', '.join(flags)}]"
     result = Result(name or case.stem, case.stem.startswith("house-"),
-                    run_solver(base, case), run_solver(head, case))
+                    run_solver(base, case, env), run_solver(head, case, env), input_id=case_id)
     if result.base.ok and result.head.ok:
         for key in sorted(result.base.series.keys() | result.head.series.keys()):
             gap = largest_difference(result.base.series.get(key), result.head.series.get(key))
@@ -314,7 +358,7 @@ def compare_case(case: Path, base: Path, head: Path) -> Result:
 
 
 def compare(cases: Path, base: Path, head: Path, jobs: int) -> list[Result]:
-    files = sorted(cases.glob("*.json"))
+    files = sorted(cases.glob("*.json")) + sorted(cases.glob("*.mode"))
     if not files:
         raise SystemExit(f"{cases} に入力がありません。")
     with ThreadPoolExecutor(jobs) as pool:
@@ -432,7 +476,17 @@ def main() -> int:
     else:
         results = compare(args.cases, args.base.resolve(), args.head.resolve(), args.jobs)
         report, failed = summarize(results)
+        for role, path in (("base", args.base), ("head", args.head)):
+            digest = hashlib.sha256()
+            with path.open("rb") as stream:
+                for block in iter(lambda: stream.read(1024 * 1024), b""):
+                    digest.update(block)
+            print(f"solver-sha256 {role} {digest.hexdigest()}")
         print(report)
+        for r in results:
+            if r.changed:
+                gaps = {k: v if np.isfinite(v) else None for k, v in r.differences.items()}
+                print("solver-diff", json.dumps([r.input_id, r.name, r.changed, gaps], ensure_ascii=False, allow_nan=False))
         if args.report:
             args.report.write_text(report + "\n", encoding="utf-8")
         return int(failed)
