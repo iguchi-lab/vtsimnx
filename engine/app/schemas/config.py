@@ -198,6 +198,10 @@ class SimulationSection(_StrictExtraBase):
         description="風圧継続の対象とする固定圧ノード。未指定なら行き止まり除去前の calc_p=false 全ノード、空配列で無効"
         "空配列で風圧継続を無効化する。",
     )
+    concentration_basis: Literal["per_volume", "mixing_ratio"] | None = Field(
+        default=None,
+        description="濃度の基準。per_volume（既定）は実体積あたり、mixing_ratio は ppm 等の乾き空気基準混合比",
+    )
     ventilation_balance: Literal["volume", "mass"] | None = Field(
         default=None,
         description="換気の圧力収支と熱・湿気の移流。キー省略は mass（質量流量収支・移流 ρ(T_風上)·Q）。"

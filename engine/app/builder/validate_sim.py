@@ -112,6 +112,13 @@ def validate_sim_config(sim_config: dict[str, Any]) -> tuple[SimConfigType, Vali
     if tolerance_warning is not None:
         warnings.append(tolerance_warning)
 
+    if (sim_config["calc_flag"]["c"] and sim_config.get("ventilation_balance") != "volume"
+            and sim_config.get("concentration_basis") is None):
+        warnings.append(
+            "simulation.concentration_basis が未指定のため per_volume を使用します。"
+            "CO₂ 等の ppm（混合比）には mixing_ratio を指定してください（#332）"
+        )
+
     logger.info("sim_configのバリデーションが完了しました。")
     return _as_sim(), ValidationResult(True, [], warnings)
 

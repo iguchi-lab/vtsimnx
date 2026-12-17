@@ -13,6 +13,7 @@ pytestmark = [pytest.mark.physics, requires_solver]
 def config(length=3, step=3600):
     return {
         "simulation": {
+            "concentration_basis": "mixing_ratio",
             "index": {
                 "start": "2025-01-01T00:00:00",
                 "end": "2025-01-01T02:00:00",

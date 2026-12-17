@@ -49,7 +49,7 @@ ConcentrationSolveStats updateConcentrationIfEnabled(const SimulationConstants& 
     }
 
     ContaminantNetworkTerms terms;
-    contaminantNetwork.buildTerms(nodeState, ventNetwork, terms);
+    contaminantNetwork.buildTerms(nodeState, ventNetwork, terms, constants);
     stats.activeVertices = static_cast<int>(terms.updateVertices.size());
     if (terms.updateVertices.empty()) {
         stats.converged = true;
@@ -65,7 +65,8 @@ ConcentrationSolveStats updateConcentrationIfEnabled(const SimulationConstants& 
     std::vector<int> rowByVertex(nV, -1);
     for (int r = 0; r < n; ++r) rowByVertex[idxOf(terms.updateVertices[r])] = r;
 
-    // 行ごとの体積・除去量・既知の流入（発生と境界）
+    // 行ごとの容量・除去量・既知の流入（発生と境界）。混合比の容量は
+    // 湿気と同じ基準乾き空気質量 ρ0 V を ρ0 で割った V とする。
     std::vector<double> volume(n), loss(n), known(n);
     for (int r = 0; r < n; ++r) {
         const Vertex v = terms.updateVertices[r];

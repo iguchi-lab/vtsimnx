@@ -1,5 +1,6 @@
 #include "network/ventilation_network.h"
 #include "types/common_types.h"
+#include "transport/concentration_flow.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -164,7 +165,8 @@ std::vector<double> VentilationNetwork::collectMassFlowRateValues() const {
     return values;
 }
 
-std::vector<double> VentilationNetwork::collectConcentrationFluxValues() const {
+std::vector<double> VentilationNetwork::collectConcentrationFluxValues(
+    const SimulationConstants& constants, ConstNodeStateView nodeState) const {
     (void)getFlowRateKeys();
     std::vector<double> values;
     values.resize(flowRateEdgesOrdered.size(), 0.0);
@@ -173,12 +175,13 @@ std::vector<double> VentilationNetwork::collectConcentrationFluxValues() const {
         const Vertex sv = boost::source(e, graph);
         const Vertex tv = boost::target(e, graph);
         const auto& ep = graph[e];
-        const double qEff = ep.flow_rate * (1.0 - ep.eta); // [m3/s], edge direction signed
-        if (qEff >= 0.0) {
-            values[i] = qEff * graph[sv].current_c;
-        } else {
-            values[i] = qEff * graph[tv].current_c;
-        }
+        if (!ep.current_enabled || ep.flow_rate == 0.0) continue;
+        const auto& up = graph[ep.flow_rate >= 0.0 ? sv : tv];
+        const auto it = nodeState.keyToVertex.find(up.key);
+        if (it == nodeState.keyToVertex.end()) continue;
+        const auto& state = nodeState.graph[it->second];
+        const double qEff = transport::concentrationFlow(ep, state.current_t, constants) * (1.0 - ep.eta);
+        values[i] = qEff * state.current_c;
     }
     return values;
 }

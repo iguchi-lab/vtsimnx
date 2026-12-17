@@ -12,13 +12,14 @@
 #include <vector>
 
 class VentilationNetwork;
+struct SimulationConstants;
 
 using WeightedContaminantLinks = std::vector<std::vector<std::pair<Vertex, double>>>;
 
 struct ContaminantNetworkTerms {
     std::unordered_map<Vertex, double> genByVertex;
     std::vector<double> outSum;
-    std::vector<double> inSum; // 除去前の体積流量（ゼロ容量節点の混合分母）
+    std::vector<double> inSum; // 除去前の輸送流量（ゼロ容量節点の混合分母）
     WeightedContaminantLinks inflow;
     std::vector<Vertex> updateVertices;
 };
@@ -38,7 +39,8 @@ public:
     // 2) Build / Update / Sync
     void buildTerms(ConstNodeStateView nodeState,
                     const VentilationNetwork& ventNetwork,
-                    ContaminantNetworkTerms& terms) const;
+                    ContaminantNetworkTerms& terms,
+                    const SimulationConstants& constants) const;
 
     // 4) Output APIs
     const std::vector<std::string>& getOutputKeys(ConstNodeStateView nodeState) const;

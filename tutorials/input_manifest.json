@@ -54,7 +54,8 @@
       "file": "08_CO2減衰と多室保存.ipynb",
       "external_files": [],
       "engine_commit": "v2.0.0",
-      "notebook_sha256": "344151faedf0fc6ba9dd6bb812e3f08464a91a5b87f34e2196ddb53787d6002e"
+      "notebook_sha256": "931b5c214cbdbb633db99db6d24b973fdb61781c818254ef0af24d0846d6fc29",
+      "note": "v2.0.0 は旧版の実行記録。現在の入力は #332 対応後の engine が必要。"
     },
     {
       "number": "09",

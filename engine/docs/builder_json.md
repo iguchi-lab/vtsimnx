@@ -316,7 +316,7 @@ builder の raw_config では `key` 記法（`A->B` / `->外部` 等）から `s
 - `humidity_generation`（任意）: **発湿量 \([kg/s]\)**（スカラー or 配列）
   - ブランチの `target` ノードへ水蒸気生成項として加算されます（空気移動が無くても生成項だけ入れたい場合、`void->{room}` の `fixed_flow` に `vol=0` として付与する運用が可能です）
 - `humidity_source_type`（任意）: 発湿の分類（`vapor_injection` / `room_evaporation` / `external_source`）。湿りエンタルピー方式で発湿エンタルピーに反映する。未指定はソルバ既定 `vapor_injection`
-- `dust_generation`（任意）: **発塵量 \([count/s]\)**（スカラー or 配列）
+- `dust_generation`（任意）: **濃度の発生量（濃度×流量）**（スカラー or 配列、`simulation.concentration_basis` に従う）
   - ブランチの `target` ノードへ濃度の生成項として加算されます（同様に `vol=0` の `void->{room}` ブランチに付与可能）
 - `eta`（任意）: **除去効率 \([-]\)**（**スカラーのみ**）
   - 濃度計算で、流入側の寄与に \((1-\eta)\) として適用されます（フィルタ等）
@@ -526,7 +526,7 @@ solver は `artifact_dir` に **schema（キー配列）** と **時系列バイ
   - `humidity_flux`: 各換気ブランチの湿気移動量（kg/s, 水分基準）
 - 濃度・物質移動:
   - `concentration_c`: 濃度 \(c\)（`calc_c=true` のノード、キー順は昇順）
-  - `concentration_flux`: 各換気ブランチの汚染物質移動量（流量×濃度）
+  - `concentration_flux`: 各換気ブランチの汚染物質移動量（選択した流量基準×上流濃度×(1−eta)）
 - エアコン:
   - `aircon_sensible_heat`: 顕熱処理量 [W]
   - `aircon_latent_heat`: 潜熱処理量 [W]

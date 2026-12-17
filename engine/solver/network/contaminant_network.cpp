@@ -1,6 +1,7 @@
 #include "network/contaminant_network.h"
 
 #include "network/ventilation_network.h"
+#include "transport/concentration_flow.h"
 
 #include <algorithm>
 #include <unordered_set>
@@ -9,7 +10,8 @@
 
 void ContaminantNetwork::buildTerms(ConstNodeStateView nodeState,
                                     const VentilationNetwork& ventNetwork,
-                                    ContaminantNetworkTerms& terms) const {
+                                    ContaminantNetworkTerms& terms,
+                                    const SimulationConstants& constants) const {
     ensureNodeIndex(nodeState);
     const auto& tGraph = nodeState.graph;
     const auto& vGraph = ventNetwork.getGraph();
@@ -18,7 +20,7 @@ void ContaminantNetwork::buildTerms(ConstNodeStateView nodeState,
     const auto idxOf = [](Vertex v) -> size_t { return static_cast<size_t>(v); };
     const size_t nV = static_cast<size_t>(boost::num_vertices(tGraph));
 
-    // 生成項（発塵）: 換気ブランチの dust_generation を target 側へ集計（単位: [個/s] を想定）
+    // 生成項: dust_generation を target 側へ集計（濃度の基準と流量の単位に従う）
     terms.genByVertex.clear();
     terms.genByVertex.reserve(boost::num_vertices(tGraph) / 4 + 1);
     for (auto e : boost::make_iterator_range(boost::edges(vGraph))) {
@@ -31,7 +33,7 @@ void ContaminantNetwork::buildTerms(ConstNodeStateView nodeState,
         terms.genByVertex[itT->second] += g;
     }
 
-    // 流量（m3/s）から inflow/outflow を構築（eta は inflow のみに適用）
+    // 運搬量を決める流量（実体積または基準密度換算）。eta は inflow のみに適用。
     terms.outSum.assign(nV, 0.0); // Σ(outflow) [m3/s]
     terms.inSum.assign(nV, 0.0);
     terms.inflow.assign(nV, {});
@@ -44,8 +46,7 @@ void ContaminantNetwork::buildTerms(ConstNodeStateView nodeState,
         const Vertex vSv = boost::source(e, vGraph);
         const Vertex vTv = boost::target(e, vGraph);
 
-        const double qSigned = ep.flow_rate; // edge direction に沿って正
-        if (qSigned == 0.0) continue;
+        if (ep.flow_rate == 0.0) continue;
         const double eta = ep.eta; // 未設定は0
 
         // nodeGraph 側の頂点へマッピング
@@ -59,7 +60,8 @@ void ContaminantNetwork::buildTerms(ConstNodeStateView nodeState,
 
         Vertex src = tS;
         Vertex dst = tT;
-        double q = qSigned;
+        const auto upstream = ep.flow_rate >= 0.0 ? tS : tT;
+        double q = transport::concentrationFlow(ep, tGraph[upstream].current_t, constants);
         if (q < 0.0) {
             q = -q;
             src = tT;

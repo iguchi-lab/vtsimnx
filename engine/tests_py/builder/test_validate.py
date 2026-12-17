@@ -326,3 +326,25 @@ def test_eta_out_of_range_is_rejected(minimal_simulation, eta):
     cfg["ventilation_branches"][0]["eta"] = eta
     with pytest.raises(validate.ValidationError, match="eta"):
         validate.validate_dict(cfg)
+
+
+@pytest.mark.parametrize("basis", ["mixing_ratio", "per_volume"])
+def test_concentration_basis_preserved(minimal_simulation, basis):
+    from app.builder import build_config_with_warnings
+    sim = {**minimal_simulation, "concentration_basis": basis}
+    raw = {"simulation": sim, "nodes": [{"key": "R", "v": 30, "c": 1000, "calc_c": True}],
+           "ventilation_branches": [], "thermal_branches": []}
+    built, warnings = build_config_with_warnings(raw, output_path=None, add_surface=False, add_capacity=False)
+    assert built["simulation"]["concentration_basis"] == basis
+    assert not any("concentration_basis" in w for w in warnings)
+
+
+def test_concentration_basis_missing_warns_and_invalid_fails(minimal_simulation):
+    from app.builder import build_config_with_warnings
+    raw = {"simulation": {**minimal_simulation}, "nodes": [{"key": "R", "v": 30, "c": 1000, "calc_c": True}],
+           "ventilation_branches": [], "thermal_branches": []}
+    _, warnings = build_config_with_warnings(raw, output_path=None, add_surface=False, add_capacity=False)
+    assert any("concentration_basis" in w and "mixing_ratio" in w for w in warnings)
+    raw["simulation"]["concentration_basis"] = "ppm"
+    with pytest.raises((validate.ValidationError, ValueError), match="concentration_basis"):
+        build_config_with_warnings(raw, output_path=None, add_surface=False, add_capacity=False)
