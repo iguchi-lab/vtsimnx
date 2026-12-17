@@ -46,7 +46,7 @@ flowchart TD
 
 ## 3. 補足
 
-- `ventilation_branches[].humidity_source_type`（`vapor_injection`（既定）/ `room_evaporation` / `external_source`）は solver のパーサが受け付ける診断分類で、計算には影響しません。raw 入力でも保持します。不正な値は検証エラーです。
+- `ventilation_branches[].humidity_source_type`（`vapor_injection`（既定）/ `room_evaporation` / `external_source`）は湿りエンタルピー方式で発湿エンタルピーを区別します。vapor_injection と external_source は target 温度の水蒸気注入、room_evaporation は外部熱供給のない室内蒸発と仮定します。顕熱方式は変更しません。raw 入力でも保持し、不正な値は検証エラーです。
 - `simulation.coupling.humidity_solver_max_iter` は後方互換のため受理し、直接法では使わず WARN を出します。
 - 旧 `transport` 層の湿気ソルバ入口は廃止し、`core/humidity/humidity_solver.*` に統一しています。
 
@@ -55,5 +55,5 @@ flowchart TD
 - 非線形 HAM（吸着等温線・ヒステリシス、温湿度依存物性、液水移動、結露・再蒸発）と多層壁の高忠実度湿気移動
 - `vapor_diffusion` / `liquid_transport` / `sorption` 固有の移動式（現状は全て `kΔx`）
 - 相変化潜熱の材料↔空気の対向項。これにより `from_phase_change` と `moist_enthalpy_enabled` の併用を解禁
-- `room_evaporation` 発湿の室内潜熱
+- 顕熱方式での `room_evaporation` 発湿の室内潜熱
 - `from_humidity_change` の削除

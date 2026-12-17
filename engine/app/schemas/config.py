@@ -373,7 +373,7 @@ class VentilationBranchModel(_StrictExtraBase):
     )
     humidity_source_type: Literal["vapor_injection", "room_evaporation", "external_source"] | None = Field(
         default=None,
-        description="発湿の分類（診断用。計算結果には使わない）。"
+        description="発湿の分類（湿りエンタルピー方式で発湿熱に反映）。"
         "vapor_injection / room_evaporation / external_source。未指定はソルバ既定 vapor_injection",
     )
     dust_generation: ScalarOrSeries | None = Field(default=None, description="target への発塵源（濃度単位に合わせる）")

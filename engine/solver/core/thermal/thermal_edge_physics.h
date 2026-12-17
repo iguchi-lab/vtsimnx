@@ -72,6 +72,14 @@ inline double airRhoVOverDt(const Graph& graph, Edge edge, const MoistAssembleCo
     return thermal_moist_air::rhoVOverDtFromVolume(graph[airV].v, moist.dt);
 }
 
+// Generation enters the declared target independently of airflow direction.
+// Vapour entering or leaving from outside the room carries its own enthalpy;
+// room evaporation carries no external heat (liquid enthalpy reference neglected).
+inline double vapourInjectionRate(const EdgeProperties& ep) {
+    return ep.current_enabled && ep.humidity_source_type != "room_evaporation"
+        ? ep.current_humidity_generation : 0.0;
+}
+
 // 温度に比例する係数だけを組み立てる（conductance / advection / response の a0,b0）。
 // 湿りエンタルピーの温度非依存項は assembleMoistConstRhsAtNode 側。
 template <typename AddCoeffOrKnown>
@@ -131,6 +139,8 @@ inline void assembleTemperatureCoeffsAtNode(const Graph& graph,
     }
 
     if (tc == EdgeProperties::TypeCode::Advection) {
+        if (moistOn && v == tv)
+            addCoeffOrKnown(tv, f * vapourInjectionRate(ep) * archenv::SPECIFIC_HEAT_WATER_VAPOR);
         double flowRate = ep.flow_rate;
         if (std::abs(flowRate) < archenv::FLOW_RATE_MIN) return;
 
@@ -203,6 +213,7 @@ inline void assembleMoistConstRhsAtNode(const Graph& graph,
     const double Lv = archenv::LATENT_HEAT_VAPORIZATION;
 
     if (tc == EdgeProperties::TypeCode::Advection) {
+        if (v == tv) addRhs(-f * vapourInjectionRate(ep) * Lv);
         double flowRate = ep.flow_rate;
         if (std::abs(flowRate) < archenv::FLOW_RATE_MIN) return;
         const double mDot = thermal_moist_air::massFlowKgPerS(flowRate) * ep.advection_density_ratio;
@@ -331,7 +342,10 @@ inline EdgePostprocessEval evaluatePostprocess(const Graph& graph,
             if (graph[sv].getTypeCode() == VertexProperties::TypeCode::Aircon && graph[sv].on) Q = 0.0;
             r.addSrc = Q;
         }
-        r.heatRate = Q;
+        r.heatRate = Q;  // Advection only; injection is a separate target-node source.
+        if (moistOn)
+            r.addTgt += vapourInjectionRate(ep) *
+                (archenv::LATENT_HEAT_VAPORIZATION + archenv::SPECIFIC_HEAT_WATER_VAPOR * Tt);
         return r;
     }
 

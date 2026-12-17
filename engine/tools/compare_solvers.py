@@ -195,6 +195,9 @@ def house_inputs() -> dict[str, dict]:
         if unit["key"] == "LDエアコン":
             unit["ac_spec"]["Q"]["heating"] = {"rtd": 1.4, "max": 1.5}
 
+    moist_summer = window(duct, 4800, 400)
+    moist_summer["simulation"].setdefault("coupling", {}).update(
+        moisture_enabled=True, moist_enthalpy_enabled=True)
     return {
         "標準住宅 エアコン4台・年間": ac4,
         "標準住宅 空調なし・年間": load(TEST_JSON / "vs_simheat_8760_free_running.json.gz"),
@@ -202,6 +205,7 @@ def house_inputs() -> dict[str, dict]:
         "標準住宅 温湿度同時・夏480h": with_humidity_control(json.loads(json.dumps(summer)), "temperature_humidity"),
         "全館空調 冬400h（合成気象）": window(duct, 24, 400),
         "全館空調 夏400h（合成気象）": window(duct, 4800, 400),
+        "全館空調 夏400h・湿りエンタルピー（合成気象）": moist_summer,
         "個別暖房 能力不足・冬480h（合成気象）": window(weak, 24, 480),
         "換気回路網 多数室・年間": load(TEST_JSON / "multinode_236_year.json"),
         "換気回路網 1節点・年間": load(TEST_JSON / "onenode_239_year.json"),

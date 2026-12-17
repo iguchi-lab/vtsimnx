@@ -307,6 +307,7 @@ void ThermalNetwork::syncFlowRatesFromVentilationNetwork(const VentilationNetwor
         dst.advection_density_ratio = src.advection_density_ratio;
         dst.current_enabled = src.current_enabled;
         dst.current_humidity_generation = src.current_humidity_generation;
+        dst.humidity_source_type = src.humidity_source_type;
     }
 }
 

@@ -128,6 +128,15 @@ AirconIterationAction runAirconIteration(AirconIterationContext& ctx,
         return finish(reasons);
     }
 
+    // In moist enthalpy mode a changed supply humidity also changes the
+    // thermal operating point. Settle it before choosing a new fan speed.
+    if (ctx.constants.moistEnthalpyEnabled && supplyHumidityChanged) {
+        const auto reasons = aggregateProposalReasons(proposals) |
+                             reasonsFromAirconFlags(false, true, false, true);
+        recordAirconRecomputeMetrics(metrics, reasons);
+        return finish(reasons);
+    }
+
     // 3) 処理熱が安定したあと、最後に DUCT_CENTRAL 風量を処理熱へ合わせる。
     bool ductFlowAdjusted = false;
     {
