@@ -102,3 +102,28 @@ def test_previous_airflow_does_not_override_weather_setpoint_or_off(method):
     assert np.min(s("aircon_power", "AC")[active]) > 0
     assert s("aircon_power", "AC")[8] == 0
     assert abs(s("vent_flow_rate", "return->AC")[8]) < 1e-4
+
+
+@pytest.mark.parametrize("method", ["rh95", "bf_fixed", "bf", "coil_aoaf"])
+def test_high_load_wet_coil_respects_rating_on_restart(method, tmp_path):
+    from tests_py.physics.helpers import read_series, run_from_raw
+    raw = fan_case(method, control="temperature_priority")
+    raw["simulation"]["index"].update(timestep=60, end="2000-01-01T00:09:00")
+    raw["nodes"][0].update(t=[36., 35., 34., 37., 35., 36., 37., 32., 35., 35.],
+                           x=[0.018] * 10)
+    raw["nodes"][1].update(calc_p=False, thermal_mass=240000.)
+    raw["nodes"][2]["v"] = 0.
+    for branch in raw["ventilation_branches"][-2:]:
+        branch["area"] = 0.06
+    raw["aircon"][0]["mode"] = ["COOLING"] * 4 + ["OFF"] + ["COOLING"] * 5
+    qmax = raw["aircon"][0]["ac_spec"]["Q"]["cooling"]["rtd"] * 1000.
+    out, art = run_from_raw(raw_config=raw, run_id="capacity-restart", tmp_base_dir=tmp_path,
+                            add_aircon=True, add_capacity=True, add_surface=False,
+                            add_moisture_capacity=False)
+    def s(field, key):
+        return np.asarray(read_series(art, out, field, key))
+    q = s("aircon_sensible_heat", "AC") + s("aircon_latent_heat", "AC")
+    assert np.max(q) <= qmax + 0.001  # serialized output roundoff only
+    assert np.max(q) > 0.95 * qmax  # actually exercise the limit
+    assert q[4] == 0 and s("aircon_power", "AC")[4] == 0
+    assert np.max(s("aircon_temperature_unmet", "AC")) > 0
