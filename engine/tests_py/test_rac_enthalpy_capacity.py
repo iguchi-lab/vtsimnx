@@ -1,4 +1,5 @@
 """RAC equipment enthalpy limits must not depend on pressure solving."""
+from copy import deepcopy
 from datetime import datetime, timedelta
 
 import numpy as np
@@ -12,22 +13,23 @@ from vtsimnx.models.room_ac import make_room_ac_spec
 
 @pytest.mark.parametrize("dt", [60, 300, 600, 3600])
 @pytest.mark.parametrize("pressure", [False, True])
-@pytest.mark.parametrize("solver", ["sequential_hvac", "auto_hvac"])
 @pytest.mark.parametrize("mode, flow, rating, target, ambient, initial, x, guard", [
+    ("HEATING", 0.20, 3900., 21., 12., 21., 0.007, 60.),
+    ("COOLING", 0.20, 2800., 26., 34., 26., 0.003, 5.),
     ("HEATING", 0.05, 3900., 21., 12., 15., 0.007, 60.),
     ("HEATING", 0.10, 3900., 21., 12., 15., 0.007, 60.),
     ("COOLING", 0.05, 2800., 26., 34., 32., 0.003, 5.),
     ("COOLING", 0.15, 2800., 26., 34., 32., 0.003, 5.),
 ])
 def test_rac_enthalpy_capacity_independent_of_pressure(
-        dt, pressure, solver, mode, flow, rating, target, ambient, initial,
+        dt, pressure, mode, flow, rating, target, ambient, initial,
         x, guard, tmp_path, monkeypatch):
     # Deliberately isolate the beta coupling load definition from the
     # direct cooling/heating active constraint. Use the dry heat network and
     # dry cooling coil; the equipment enthalpy still includes vapour cp.
-    monkeypatch.setenv("VTSIMNX_BETA_COUPLING", solver)
     monkeypatch.setenv("VTSIMNX_BETA_HVAC_CONSTRAINTS", "0")
-    modes = [mode, mode, "OFF", mode, mode, "OFF"]
+    partial = initial == target
+    modes = [mode] * 5 + ["OFF"] if partial else [mode, mode, "OFF", mode, mode, "OFF"]
     raw = case("temperature_priority", count=len(modes), x=x,
                outside_t=ambient, moist=False)
     start = datetime(2000, 1, 1)
@@ -40,16 +42,41 @@ def test_rac_enthalpy_capacity_independent_of_pressure(
         raw["nodes"][1].update(calc_p=True, p=0.)
         raw["ventilation_branches"].append(
             {"key": "room->outside || gap", "a": 1., "n": 1.5})
-    raw["thermal_branches"][0]["conductance"] = 500.
+    conductance = 50. if partial else 500.
+    raw["thermal_branches"][0]["conductance"] = conductance
     spec = make_room_ac_spec(6, "RAC")
     spec["latent_method"] = "rh95"
     raw["aircon"][0].update(model="RAC", ac_spec=spec, vol=flow,
                             pre_temp=target, mode=modes)
-    out, art = run_from_raw(raw_config=raw, run_id="rac-pressure",
+    def solve(solver):
+        monkeypatch.setenv("VTSIMNX_BETA_COUPLING", solver)
+        out, art = run_from_raw(raw_config=deepcopy(raw), run_id=solver,
                             tmp_base_dir=tmp_path, add_aircon=True,
                             add_capacity=True, add_surface=False,
                             add_moisture_capacity=False)
 
+        if solver == "auto_hvac":
+            stats = out["metrics"]["auto_hvac"]
+            assert stats["steps"] == len(modes)
+            assert stats["sequential"] + stats["newton_selected"] == len(modes)
+            assert stats["newton_attempted"] == stats["newton_accepted"] + stats["fallback"]
+            if not pressure:
+                assert stats["sequential"] == len(modes)
+            elif partial:
+                assert stats["by_state"]["single"]["accepted"] > 0, stats
+        return _check_room(out, art, modes, mode, x, flow, rating, target, ambient,
+                           initial, guard, dt, conductance, partial)
+
+    # Both paths use the same equipment enthalpy definition. Mode 0 does not.
+    reference = solve("sequential_hvac")
+    actual = solve("auto_hvac")
+    for key, (values, tolerance) in actual.items():
+        np.testing.assert_allclose(values, reference[key][0], rtol=0, atol=tolerance,
+                                   equal_nan=False, err_msg=key)
+
+
+def _check_room(out, art, modes, mode, x, flow, rating, target, ambient,
+                initial, guard, dt, conductance, partial):
     def series(field, key="AC"):
         return np.asarray(read_series(art, out, field, key))
 
@@ -78,7 +105,7 @@ def test_rac_enthalpy_capacity_independent_of_pressure(
     # from the dry room equation, setpoint, rated cap and numerical T guard.
     # The room transports dry cp; the machine transports moist enthalpy.
     storage = 240000./dt
-    loss = 500. + 0.06*1006.
+    loss = conductance + 0.06*1006.
     g = 1.2*flow*1006.
     ratio = (1006. + 1846.*x)/1006.
     prev = np.r_[initial, room[:-1]]
@@ -91,7 +118,10 @@ def test_rac_enthalpy_capacity_independent_of_pressure(
     # The existing capacity search full acceptance width is 1 W + 0.1% Qmax;
     # do not demand a new, tighter root solver as part of this correction.
     assert np.all(q_expected - q <= 1. + 0.001*rating + 0.03)
-    if flow == 0.05:
+    if partial:
+        assert np.all((q_expected[active] > 0.) & (q_expected[active] < rating))
+        np.testing.assert_allclose(room[active], target, atol=1e-4, rtol=0)
+    elif flow == 0.05:
         np.testing.assert_allclose(supply[active], guard, atol=1e-4, rtol=0)
     else:
         assert np.all(q_expected[active] == rating)
@@ -102,3 +132,10 @@ def test_rac_enthalpy_capacity_independent_of_pressure(
         0., atol=0.03, rtol=0)
     water = 48./dt*np.diff(xr, prepend=x)-0.06*(x-xr)-mass*(xs-xr)
     np.testing.assert_allclose(water, 0., atol=5e-9, rtol=0)
+    power = series("aircon_power")
+    assert power.shape == room.shape and np.isfinite(power).all()
+    assert np.all(power[active] > 0.)
+    np.testing.assert_allclose(power[~active], 0., atol=1e-8, rtol=0)
+    return {"room": (room, 1e-4), "supply": (supply, 1e-4),
+            "room_x": (xr, 1e-8), "supply_x": (xs, 1e-8), "mass": (mass, 1e-8),
+            "sensible": (sensible, 0.03), "latent": (latent, 1e-8), "power": (power, 0.01)}
