@@ -3,6 +3,7 @@
 #include "aircon/aircon_operation_mode.h"
 #include "vtsim_solver.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <string_view>
@@ -28,9 +29,12 @@ inline double capacityToleranceW(double maxQ) {
     return std::abs(maxQ) * kCapacityConvergenceRelTol + kCapacityConvergenceAbsTol;
 }
 
+// The rating is a physical upper bound. Only floating-point roundoff
+// is allowed above it; the search tolerance is on the feasible side.
 inline bool capacityExceedsLimit(double currentQ, double maxQ) {
     return std::isfinite(currentQ) && std::isfinite(maxQ) &&
-           currentQ > maxQ + capacityToleranceW(maxQ);
+           currentQ > maxQ + 64.0 * std::numeric_limits<double>::epsilon() *
+               std::max(1.0, std::abs(maxQ));
 }
 
 inline bool capacityWellBelowLimit(double currentQ, double maxQ) {
