@@ -3,6 +3,7 @@
 #include "aircon/aircon_latent.h"
 #include "aircon/aircon_airflow.h"
 #include "core/dry_coupling.h"
+#include "core/humidity/room_condensation.h"
 #include "core/dry_assembly.h"
 #include "hrv/hrv_controller.h"
 #include "core/newton_rac_trial.h"
@@ -1007,18 +1008,25 @@ Result predict(VentilationNetwork& vent, ThermalNetwork& thermal,
 const char* selectedMode(const VentilationNetwork& vent, const ThermalNetwork& thermal,
                          const SimulationConstants& constants) {
     if (const char* mode = std::getenv("VTSIMNX_BETA_COUPLING")) return mode;
-    // Stage 1: the numerical method alone, without changing HVAC loads,
-    // moisture transport, or the requested relaxation. The Newton model
-    // uses dense matrices, so start with a bounded number of unknowns.
-    if (!constants.pressureCalc || !constants.temperatureCalc || constants.humidityCalc ||
+    // Only passive moisture transport may follow the pressure/heat solve.
+    if (!constants.pressureCalc || !constants.temperatureCalc ||
         constants.concentrationCalc || constants.moistEnthalpyEnabled ||
         constants.ventilationMoistDensity || constants.temperatureRelaxation != 1.0)
         return nullptr;
+    const bool moist = constants.humidityCalc;
+    if (moist && (!constants.moistureCouplingEnabled || constants.humidityRelaxation != 1.0 ||
+                  constants.latentCouplingMode != 0 || core::humidity::RoomCondensation::enabled()))
+        return nullptr;
     constexpr std::size_t maxUnknowns = 64;
     std::size_t temperatures = 0, pressures = 0;
+    bool hasHumidity = false;
     const auto& tg = thermal.getGraph();
     for (auto v : boost::make_iterator_range(boost::vertices(tg))) {
         if (tg[v].type == "aircon" || tg[v].type == "hrv") return nullptr;
+        if (moist && tg[v].calc_x) {
+            if (tg[v].moisture_capacity != 0.0) return nullptr;
+            hasHumidity = true;
+        }
         if (tg[v].calc_t && ++temperatures > maxUnknowns) return nullptr;
     }
     if (!temperatures) return nullptr;
@@ -1026,7 +1034,15 @@ const char* selectedMode(const VentilationNetwork& vent, const ThermalNetwork& t
     for (auto v : boost::make_iterator_range(boost::vertices(vg))) {
         if (vg[v].calc_p && temperatures + ++pressures > maxUnknowns) return nullptr;
     }
-    return pressures ? "newton_direct" : nullptr;
+    if (!pressures) return nullptr;
+    if (!moist) return "newton_direct";
+    if (!hasHumidity) return nullptr;
+    for (auto e : boost::make_iterator_range(boost::edges(tg)))
+        if (tg[e].moisture_conductance != 0.0) return nullptr;
+    for (auto e : boost::make_iterator_range(boost::edges(vg)))
+        if (vg[e].current_humidity_generation != 0.0) return nullptr;
+    // This path continues through humidity and the outer convergence checks.
+    return "newton_hvac";
 }
 
 bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
