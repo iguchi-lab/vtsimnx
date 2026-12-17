@@ -1,0 +1,2255 @@
+{
+  "solver_sha256": "ddfac9ee5c4c5c131e3ec24577cd7bf4252a423aebfb53b67cc1483c65d9f956",
+  "ref": "PR #318",
+  "warmup_h": 408,
+  "evaluation_h": 8760,
+  "timestep_s": 3600,
+  "cases": {
+    "rooms4x0": {
+      "sha256": "86e5d017c820973c0e57422686f2e537fa770b20bde12a806dff5f8a54e12b04",
+      "baseline27": {
+        "coupled": 30179,
+        "recalc": 1544,
+        "power": 864.3039822072983
+      },
+      "beta": {
+        "coupled": 22981,
+        "pressure_solve_calls": 6205,
+        "recalc": 1530,
+        "power": 873.5269778280258,
+        "above100": 0,
+        "peak_RH": 99.99991541130218,
+        "above_rating": 0,
+        "balance": [
+          0.00026047229766845703,
+          4.943481388334343e-10,
+          5.960464477539063e-08
+        ]
+      },
+      "diff": {
+        "peak_K": 0.002178192138671875,
+        "room": "寝室",
+        "at": "2026-02-16 07:00:00",
+        "rms_K": 5.6152180018094067e-05,
+        "over_001": 0,
+        "switch_h": 0,
+        "power_pct": 1.0671009055371217,
+        "max_dx_gkg": 0.0026579946279525757,
+        "sensible_kWh_delta": 56.540165338784455,
+        "latent_kWh_delta": 3.3704809572114955
+      }
+    },
+    "rooms4x0.5": {
+      "sha256": "71dde715a024dda542f3fea75ae2b850e80900dc27a7d136b1eb47734ba8d92a",
+      "baseline27": {
+        "coupled": 29385,
+        "recalc": 1545,
+        "power": 865.9182528085709
+      },
+      "beta": {
+        "coupled": 22965,
+        "pressure_solve_calls": 6179,
+        "recalc": 1526,
+        "power": 875.1494731578827,
+        "above100": 0,
+        "peak_RH": 99.99991690817636,
+        "above_rating": 0,
+        "balance": [
+          0.00024312734603881836,
+          6.050132175484667e-10,
+          5.930814950261265e-08
+        ]
+      },
+      "diff": {
+        "peak_K": 0.0021867752075195312,
+        "room": "寝室",
+        "at": "2026-02-16 08:00:00",
+        "rms_K": 5.6599111652718393e-05,
+        "over_001": 0,
+        "switch_h": 0,
+        "power_pct": 1.0660614116137168,
+        "max_dx_gkg": 0.000346451997756958,
+        "sensible_kWh_delta": 56.58276415836811,
+        "latent_kWh_delta": 3.3730492127255207
+      }
+    },
+    "rooms4x1": {
+      "sha256": "053b84fd793a2369af214d369cb8780e33c93b87300fda308ce12b3d32f4ea08",
+      "baseline27": {
+        "coupled": 29691,
+        "recalc": 1550,
+        "power": 867.3102221813202
+      },
+      "beta": {
+        "coupled": 22968,
+        "pressure_solve_calls": 6172,
+        "recalc": 1531,
+        "power": 876.5512014102936,
+        "above100": 0,
+        "peak_RH": 99.99991147368021,
+        "above_rating": 0,
+        "balance": [
+          0.0002835988998413086,
+          5.576919495497567e-10,
+          5.979745765216649e-08
+        ]
+      },
+      "diff": {
+        "peak_K": 0.0021953582763671875,
+        "room": "寝室",
+        "at": "2026-02-16 08:00:00",
+        "rms_K": 5.6418202033949894e-05,
+        "over_001": 0,
+        "switch_h": 0,
+        "power_pct": 1.0654756501926155,
+        "max_dx_gkg": 0.0003948807716369629,
+        "sensible_kWh_delta": 56.63505972862244,
+        "latent_kWh_delta": 3.3734898917391183
+      }
+    },
+    "rooms4x2": {
+      "sha256": "630fac8b780782087b4689cb47767d8c50f2a093e91468224ee414027b90d90b",
+      "baseline27": {
+        "coupled": 30289,
+        "recalc": 1542,
+        "power": 872.4389099578857
+      },
+      "beta": {
+        "coupled": 22940,
+        "pressure_solve_calls": 6102,
+        "recalc": 1527,
+        "power": 881.7325692558288,
+        "above100": 0,
+        "peak_RH": 99.99991526141929,
+        "above_rating": 0,
+        "balance": [
+          0.00017726421356201172,
+          4.5426493683065885e-10,
+          5.887704901397228e-08
+        ]
+      },
+      "diff": {
+        "peak_K": 0.0022096633911132812,
+        "room": "寝室",
+        "at": "2026-02-16 08:00:00",
+        "rms_K": 5.568731348209372e-05,
+        "over_001": 0,
+        "switch_h": 0,
+        "power_pct": 1.0652504366628568,
+        "max_dx_gkg": 0.0002798624336719513,
+        "sensible_kWh_delta": 56.75628529202938,
+        "latent_kWh_delta": 3.4104234211757243
+      }
+    },
+    "rooms4x4": {
+      "sha256": "71772d682f85463bf950fb1189984fe0ebc3194f630474afa6be9c6ccec92a78",
+      "baseline27": {
+        "coupled": 30917,
+        "recalc": 1579,
+        "power": 894.8713489398956
+      },
+      "beta": {
+        "coupled": 23004,
+        "pressure_solve_calls": 6138,
+        "recalc": 1557,
+        "power": 904.3257965621948,
+        "above100": 0,
+        "peak_RH": 99.99992763665524,
+        "above_rating": 0,
+        "balance": [
+          0.00029855966567993164,
+          5.8958976731939e-10,
+          5.951005732640624e-08
+        ]
+      },
+      "diff": {
+        "peak_K": 0.15212059020996094,
+        "room": "子供室1",
+        "at": "2026-12-03 07:00:00",
+        "rms_K": 0.0012232754729351297,
+        "over_001": 45,
+        "switch_h": 0,
+        "power_pct": 1.0565147306927702,
+        "max_dx_gkg": 0.3102365881204605,
+        "sensible_kWh_delta": 56.9120776270628,
+        "latent_kWh_delta": 3.5518147467389314
+      }
+    },
+    "rooms4x8": {
+      "sha256": "b32d61f4737664bf0b0dad08e94f4d51815111b5116642b556d1443481d03e4e",
+      "baseline27": {
+        "coupled": 30980,
+        "recalc": 1591,
+        "power": 953.3406954059601
+      },
+      "beta": {
+        "coupled": 22916,
+        "pressure_solve_calls": 6046,
+        "recalc": 1571,
+        "power": 963.2455337238312,
+        "above100": 0,
+        "peak_RH": 99.99991702008191,
+        "above_rating": 0,
+        "balance": [
+          0.0003371238708496094,
+          5.764380603162818e-10,
+          5.996571417199448e-08
+        ]
+      },
+      "diff": {
+        "peak_K": 0.0023145675659179688,
+        "room": "寝室",
+        "at": "2026-02-16 08:00:00",
+        "rms_K": 5.4739631053094334e-05,
+        "over_001": 0,
+        "switch_h": 0,
+        "power_pct": 1.0389610309935682,
+        "max_dx_gkg": 0.00014062970876693726,
+        "sensible_kWh_delta": 57.29555130910873,
+        "latent_kWh_delta": 3.923777386666754
+      }
+    },
+    "rooms5x0": {
+      "sha256": "e6be5e3f4ed14f32d7b9aaf3488222a5638b33d82366c665f112621e63260f56",
+      "baseline27": {
+        "coupled": 30239,
+        "recalc": 1650,
+        "power": 716.9681202449799
+      },
+      "beta": {
+        "coupled": 23324,
+        "pressure_solve_calls": 6680,
+        "recalc": 1639,
+        "power": 724.784516415596,
+        "above100": 0,
+        "peak_RH": 99.99991542383476,
+        "above_rating": 0,
+        "balance": [
+          0.00015741586685180664,
+          5.99732266317243e-10,
+          5.806214176118374e-08
+        ]
+      },
+      "diff": {
+        "peak_K": 0.0019502639770507812,
+        "room": "寝室",
+        "at": "2026-02-16 08:00:00",
+        "rms_K": 5.178705238936305e-05,
+        "over_001": 0,
+        "switch_h": 0,
+        "power_pct": 1.0902013562256174,
+        "max_dx_gkg": 0.00033783726394176483,
+        "sensible_kWh_delta": 52.81696388936043,
+        "latent_kWh_delta": 3.1665329633967922
+      }
+    },
+    "rooms5x0.5": {
+      "sha256": "7761816fe4fa05228d6d32a8afd0cc70a5b93e37e383b8c933ca77918fe364ba",
+      "baseline27": {
+        "coupled": 29400,
+        "recalc": 1653,
+        "power": 719.3364916830063
+      },
+      "beta": {
+        "coupled": 23280,
+        "pressure_solve_calls": 6612,
+        "recalc": 1636,
+        "power": 727.1573657236099,
+        "above100": 0,
+        "peak_RH": 99.9999258908771,
+        "above_rating": 0,
+        "balance": [
+          0.0001735687255859375,
+          5.500253245372059e-10,
+          6.01667125010863e-08
+        ]
+      },
+      "diff": {
+        "peak_K": 0.0019598007202148438,
+        "room": "寝室",
+        "at": "2026-02-16 08:00:00",
+        "rms_K": 5.252634443713501e-05,
+        "over_001": 0,
+        "switch_h": 0,
+        "power_pct": 1.0872344349311946,
+        "max_dx_gkg": 0.00048428773880004883,
+        "sensible_kWh_delta": 52.83021025264263,
+        "latent_kWh_delta": 3.1682938851431746
+      }
+    },
+    "rooms5x1": {
+      "sha256": "f4a3daaf1060a0dc23226a3dd3206e9ecd4951547e870bdade6977211ea4a267",
+      "baseline27": {
+        "coupled": 29771,
+        "recalc": 1644,
+        "power": 721.5535088624954
+      },
+      "beta": {
+        "coupled": 23334,
+        "pressure_solve_calls": 6768,
+        "recalc": 1634,
+        "power": 729.3800382709503,
+        "above100": 0,
+        "peak_RH": 99.99992919183309,
+        "above_rating": 0,
+        "balance": [
+          0.00016799569129943848,
+          5.936615675317943e-10,
+          6.005245722917607e-08
+        ]
+      },
+      "diff": {
+        "peak_K": 0.0019655227661132812,
+        "room": "寝室",
+        "at": "2026-02-16 08:00:00",
+        "rms_K": 5.2102624910089635e-05,
+        "over_001": 0,
+        "switch_h": 0,
+        "power_pct": 1.084677617435914,
+        "max_dx_gkg": 0.0003175809979438782,
+        "sensible_kWh_delta": 52.85405297636986,
+        "latent_kWh_delta": 3.1686547984794817
+      }
+    },
+    "rooms5x2": {
+      "sha256": "b15b6c5f1e15fa620fce37b5e24aa132eeafa0df5c9dcd97f0333c194f17c33e",
+      "baseline27": {
+        "coupled": 30453,
+        "recalc": 1650,
+        "power": 727.9656435756683
+      },
+      "beta": {
+        "coupled": 23359,
+        "pressure_solve_calls": 6777,
+        "recalc": 1647,
+        "power": 735.8386765441894,
+        "above100": 0,
+        "peak_RH": 99.99992654007733,
+        "above_rating": 0,
+        "balance": [
+          0.00016927719116210938,
+          5.65123002254221e-10,
+          5.8840669225901365e-08
+        ]
+      },
+      "diff": {
+        "peak_K": 0.0019817352294921875,
+        "room": "寝室",
+        "at": "2026-02-16 08:00:00",
+        "rms_K": 5.134045086703851e-05,
+        "over_001": 0,
+        "switch_h": 0,
+        "power_pct": 1.0815116122582236,
+        "max_dx_gkg": 0.00020908191800117493,
+        "sensible_kWh_delta": 52.95250708079338,
+        "latent_kWh_delta": 3.204157449247159
+      }
+    },
+    "rooms5x4": {
+      "sha256": "568ba9d617e9340f9faed2137264395387017cf02e4066335c9254ccafb31aca",
+      "baseline27": {
+        "coupled": 31068,
+        "recalc": 1669,
+        "power": 752.3717547454834
+      },
+      "beta": {
+        "coupled": 23327,
+        "pressure_solve_calls": 6633,
+        "recalc": 1652,
+        "power": 760.4024230747223,
+        "above100": 0,
+        "peak_RH": 99.99993378076661,
+        "above_rating": 0,
+        "balance": [
+          0.00021761655807495117,
+          6.2938689207617e-10,
+          5.943547876086086e-08
+        ]
+      },
+      "diff": {
+        "peak_K": 0.002017974853515625,
+        "room": "寝室",
+        "at": "2026-02-16 08:00:00",
+        "rms_K": 5.05026922265036e-05,
+        "over_001": 0,
+        "switch_h": 0,
+        "power_pct": 1.0673803579927865,
+        "max_dx_gkg": 0.00045192427933216095,
+        "sensible_kWh_delta": 53.198803392529484,
+        "latent_kWh_delta": 3.332293149234587
+      }
+    },
+    "rooms5x8": {
+      "sha256": "1d15aeb9af2830364a498b43d11794cb355b6f1c71d27ba1a079f904f515e469",
+      "baseline27": {
+        "coupled": 31064,
+        "recalc": 1673,
+        "power": 816.8914565267563
+      },
+      "beta": {
+        "coupled": 23159,
+        "pressure_solve_calls": 6353,
+        "recalc": 1658,
+        "power": 825.3585353717804,
+        "above100": 0,
+        "peak_RH": 99.9999210398279,
+        "above_rating": 0,
+        "balance": [
+          0.00021338462829589844,
+          5.822530669888078e-10,
+          5.964284355286509e-08
+        ]
+      },
+      "diff": {
+        "peak_K": 0.0020971298217773438,
+        "room": "寝室",
+        "at": "2026-02-16 08:00:00",
+        "rms_K": 5.068123125861481e-05,
+        "over_001": 0,
+        "switch_h": 0,
+        "power_pct": 1.0364998651135604,
+        "max_dx_gkg": 0.0002414453774690628,
+        "sensible_kWh_delta": 53.74137644815445,
+        "latent_kWh_delta": 3.6643739162103643
+      }
+    },
+    "rooms6x0": {
+      "sha256": "4e6a196ed5803b8fc5fdb5088cc2c8e29d60bd94bf3bc23c38a94ef558ebdfd1",
+      "baseline27": {
+        "coupled": 29833,
+        "recalc": 1592,
+        "power": 632.4857239999772
+      },
+      "beta": {
+        "coupled": 23250,
+        "pressure_solve_calls": 6648,
+        "recalc": 1591,
+        "power": 638.7013558387756,
+        "above100": 0,
+        "peak_RH": 99.99992861416688,
+        "above_rating": 0,
+        "balance": [
+          0.00015121698379516602,
+          6.001465970565233e-10,
+          5.986657924950123e-08
+        ]
+      },
+      "diff": {
+        "peak_K": 0.0015382766723632812,
+        "room": "寝室",
+        "at": "2026-02-16 08:00:00",
+        "rms_K": 4.5305603967105536e-05,
+        "over_001": 0,
+        "switch_h": 0,
+        "power_pct": 0.9827307720859713,
+        "max_dx_gkg": 0.0002868473529815674,
+        "sensible_kWh_delta": 47.83460142606497,
+        "latent_kWh_delta": 2.449642897130835
+      }
+    },
+    "rooms6x0.5": {
+      "sha256": "91172b683ede1657027eecf67850cd4fbf659026cc7c324e5dbf0a5c0c6dcb80",
+      "baseline27": {
+        "coupled": 29068,
+        "recalc": 1596,
+        "power": 635.0827401371002
+      },
+      "beta": {
+        "coupled": 23202,
+        "pressure_solve_calls": 6538,
+        "recalc": 1592,
+        "power": 641.3048502120972,
+        "above100": 0,
+        "peak_RH": 99.9999272009658,
+        "above_rating": 0,
+        "balance": [
+          0.00016376376152038574,
+          6.362418380943217e-10,
+          5.9580088418442756e-08
+        ]
+      },
+      "diff": {
+        "peak_K": 0.0015478134155273438,
+        "room": "寝室",
+        "at": "2026-02-16 08:00:00",
+        "rms_K": 4.6122751557886e-05,
+        "over_001": 0,
+        "switch_h": 0,
+        "power_pct": 0.9797321957850214,
+        "max_dx_gkg": 0.00033620744943618774,
+        "sensible_kWh_delta": 47.84128266704082,
+        "latent_kWh_delta": 2.4520257984418374
+      }
+    },
+    "rooms6x1": {
+      "sha256": "59f5bbd057fcb604096581b17be04ca67d5ecb0d2154e83b78de3c0684ff4d44",
+      "baseline27": {
+        "coupled": 29399,
+        "recalc": 1609,
+        "power": 637.354186630249
+      },
+      "beta": {
+        "coupled": 23234,
+        "pressure_solve_calls": 6570,
+        "recalc": 1606,
+        "power": 643.5832542247772,
+        "above100": 0,
+        "peak_RH": 99.9999253963574,
+        "above_rating": 0,
+        "balance": [
+          0.0001677870750427246,
+          6.298657211764109e-10,
+          5.955371307209134e-08
+        ]
+      },
+      "diff": {
+        "peak_K": 0.0015544891357421875,
+        "room": "寝室",
+        "at": "2026-02-16 08:00:00",
+        "rms_K": 4.590633777196281e-05,
+        "over_001": 0,
+        "switch_h": 0,
+        "power_pct": 0.9773321843952854,
+        "max_dx_gkg": 0.0006221234798431396,
+        "sensible_kWh_delta": 47.85883560883999,
+        "latent_kWh_delta": 2.453375745039329
+      }
+    },
+    "rooms6x2": {
+      "sha256": "cc87cf7ff8eb71d03f63a342f0895af7d4c9d0623f9d7e30fbe1c744c2fc1ed4",
+      "baseline27": {
+        "coupled": 30105,
+        "recalc": 1622,
+        "power": 644.7197681045532
+      },
+      "beta": {
+        "coupled": 23248,
+        "pressure_solve_calls": 6556,
+        "recalc": 1619,
+        "power": 650.9915159368516,
+        "above100": 0,
+        "peak_RH": 99.99992889758474,
+        "above_rating": 0,
+        "balance": [
+          0.00015628337860107422,
+          5.329426767959448e-10,
+          5.897891242057085e-08
+        ]
+      },
+      "diff": {
+        "peak_K": 0.0015697479248046875,
+        "room": "寝室",
+        "at": "2026-02-16 08:00:00",
+        "rms_K": 4.501205618043412e-05,
+        "over_001": 0,
+        "switch_h": 0,
+        "power_pct": 0.9727866497310833,
+        "max_dx_gkg": 0.000455416738986969,
+        "sensible_kWh_delta": 47.96823529088497,
+        "latent_kWh_delta": 2.4793522306699147
+      }
+    },
+    "rooms6x4": {
+      "sha256": "f71b3de3cd6e909189d2710eca1b6eac6d4a37d59588afd8bebe28c8afcc5757",
+      "baseline27": {
+        "coupled": 30682,
+        "recalc": 1608,
+        "power": 673.2413827466964
+      },
+      "beta": {
+        "coupled": 23145,
+        "pressure_solve_calls": 6407,
+        "recalc": 1606,
+        "power": 679.6574780950547,
+        "above100": 0,
+        "peak_RH": 99.99992223960709,
+        "above_rating": 0,
+        "balance": [
+          0.00017154216766357422,
+          6.009677195776292e-10,
+          5.874244379810989e-08
+        ]
+      },
+      "diff": {
+        "peak_K": 0.0016021728515625,
+        "room": "寝室",
+        "at": "2026-02-16 08:00:00",
+        "rms_K": 4.393314607740859e-05,
+        "over_001": 0,
+        "switch_h": 0,
+        "power_pct": 0.9530155918493488,
+        "max_dx_gkg": 0.00025937333703041077,
+        "sensible_kWh_delta": 48.26424954164028,
+        "latent_kWh_delta": 2.573004193605756
+      }
+    },
+    "rooms6x8": {
+      "sha256": "35ba8e5cee5ac6e16567bfd8baba034ce6f7550be3f6689c4412560360905a72",
+      "baseline27": {
+        "coupled": 30729,
+        "recalc": 1605,
+        "power": 742.9818513202667
+      },
+      "beta": {
+        "coupled": 22988,
+        "pressure_solve_calls": 6144,
+        "recalc": 1600,
+        "power": 749.7891170539856,
+        "above100": 0,
+        "peak_RH": 99.99992783741571,
+        "above_rating": 0,
+        "balance": [
+          0.00021582841873168945,
+          5.088869551769042e-10,
+          6.007212505210191e-08
+        ]
+      },
+      "diff": {
+        "peak_K": 0.0016584396362304688,
+        "room": "寝室",
+        "at": "2026-02-16 08:00:00",
+        "rms_K": 4.372491303550128e-05,
+        "over_001": 0,
+        "switch_h": 0,
+        "power_pct": 0.9162088847288086,
+        "max_dx_gkg": 0.0001862645149230957,
+        "sensible_kWh_delta": 48.921135560631754,
+        "latent_kWh_delta": 2.8234475360828974
+      }
+    },
+    "rooms7x0": {
+      "sha256": "0a021f93ef954ccfc16b9938a58cbf9dcb4e3fe044c10b13bd5ca11f03b978fd",
+      "baseline27": {
+        "coupled": 29038,
+        "recalc": 1405,
+        "power": 610.6366061906815
+      },
+      "beta": {
+        "coupled": 22663,
+        "pressure_solve_calls": 5845,
+        "recalc": 1404,
+        "power": 615.2471333312989,
+        "above100": 0,
+        "peak_RH": 99.99992718238883,
+        "above_rating": 0,
+        "balance": [
+          0.00014060735702514648,
+          6.336080804626094e-10,
+          5.972106009721756e-08
+        ]
+      },
+      "diff": {
+        "peak_K": 0.0012874603271484375,
+        "room": "2階ホール",
+        "at": "2026-02-16 08:00:00",
+        "rms_K": 4.265872442705773e-05,
+        "over_001": 0,
+        "switch_h": 0,
+        "power_pct": 0.7550361530696881,
+        "max_dx_gkg": 0.00026263296604156494,
+        "sensible_kWh_delta": 40.02143245851993,
+        "latent_kWh_delta": 1.3046059785503228
+      }
+    },
+    "rooms7x0.5": {
+      "sha256": "5b41f9d6c9df970f74aff4834b91f151fe4e0121828b2489fccae82f1ba78058",
+      "baseline27": {
+        "coupled": 28350,
+        "recalc": 1405,
+        "power": 612.122171710968
+      },
+      "beta": {
+        "coupled": 22638,
+        "pressure_solve_calls": 5762,
+        "recalc": 1405,
+        "power": 616.743634724617,
+        "above100": 0,
+        "peak_RH": 99.99992265757821,
+        "above_rating": 0,
+        "balance": [
+          0.00013893842697143555,
+          4.957374910355135e-10,
+          5.971378413960338e-08
+        ]
+      },
+      "diff": {
+        "peak_K": 0.0012845993041992188,
+        "room": "寝室",
+        "at": "2026-02-16 08:00:00",
+        "rms_K": 4.334472430652966e-05,
+        "over_001": 0,
+        "switch_h": 0,
+        "power_pct": 0.7549902988698065,
+        "max_dx_gkg": 0.0003045424818992615,
+        "sensible_kWh_delta": 40.049504155159,
+        "latent_kWh_delta": 1.312207240948369
+      }
+    },
+    "rooms7x1": {
+      "sha256": "95f7b929389d77f88f07cc33cf963ce6d23997ed1e0ac1704fca448c4c5cb705",
+      "baseline27": {
+        "coupled": 28495,
+        "recalc": 1397,
+        "power": 614.3736696844101
+      },
+      "beta": {
+        "coupled": 22600,
+        "pressure_solve_calls": 5682,
+        "recalc": 1397,
+        "power": 619.0057646837234,
+        "above100": 0,
+        "peak_RH": 99.99992626333275,
+        "above_rating": 0,
+        "balance": [
+          0.0001774430274963379,
+          5.077930859831984e-10,
+          5.965661387108412e-08
+        ]
+      },
+      "diff": {
+        "peak_K": 0.0012912750244140625,
+        "room": "寝室",
+        "at": "2026-02-16 08:00:00",
+        "rms_K": 4.323754421140086e-05,
+        "over_001": 0,
+        "switch_h": 0,
+        "power_pct": 0.753954023077319,
+        "max_dx_gkg": 0.00035832636058330536,
+        "sensible_kWh_delta": 40.090808643221855,
+        "latent_kWh_delta": 1.3185525203216544
+      }
+    },
+    "rooms7x2": {
+      "sha256": "48fb87c23b55402e3a1c2647536d1a4426a2f23e177333e2f8ec4b005fae2d58",
+      "baseline27": {
+        "coupled": 28998,
+        "recalc": 1390,
+        "power": 623.2868197574616
+      },
+      "beta": {
+        "coupled": 22614,
+        "pressure_solve_calls": 5764,
+        "recalc": 1390,
+        "power": 627.963501748085,
+        "above100": 0,
+        "peak_RH": 99.99992664049442,
+        "above_rating": 0,
+        "balance": [
+          0.00016251206398010254,
+          6.191078358415292e-10,
+          5.996116669848561e-08
+        ]
+      },
+      "diff": {
+        "peak_K": 0.0013055801391601562,
+        "room": "寝室",
+        "at": "2026-02-16 08:00:00",
+        "rms_K": 4.226988659813894e-05,
+        "over_001": 0,
+        "switch_h": 0,
+        "power_pct": 0.7503258279139224,
+        "max_dx_gkg": 0.00028079375624656677,
+        "sensible_kWh_delta": 40.26502958059311,
+        "latent_kWh_delta": 1.3417368520515733
+      }
+    },
+    "rooms7x4": {
+      "sha256": "09ea999b04db39d4e9f3f6eaae6b9cacb5f36052db832f4d9e82b2445af24f10",
+      "baseline27": {
+        "coupled": 29631,
+        "recalc": 1375,
+        "power": 654.6214887533188
+      },
+      "beta": {
+        "coupled": 22511,
+        "pressure_solve_calls": 5533,
+        "recalc": 1375,
+        "power": 659.4395019655228,
+        "above100": 0,
+        "peak_RH": 99.99992622577852,
+        "above_rating": 0,
+        "balance": [
+          0.00017955899238586426,
+          5.177060698191232e-10,
+          5.870151653653011e-08
+        ]
+      },
+      "diff": {
+        "peak_K": 0.0013303756713867188,
+        "room": "寝室",
+        "at": "2026-02-16 08:00:00",
+        "rms_K": 4.114391005181991e-05,
+        "over_001": 0,
+        "switch_h": 0,
+        "power_pct": 0.735999855638636,
+        "max_dx_gkg": 0.0005401670932769775,
+        "sensible_kWh_delta": 40.73361306619644,
+        "latent_kWh_delta": 1.401516251446684
+      }
+    },
+    "rooms7x8": {
+      "sha256": "39c6b27b4f2c4a033e93c9f02cafc5ba7b98995b34d06d69e59c73690111bdf6",
+      "baseline27": {
+        "coupled": 29715,
+        "recalc": 1357,
+        "power": 729.6719717063904
+      },
+      "beta": {
+        "coupled": 22319,
+        "pressure_solve_calls": 5245,
+        "recalc": 1357,
+        "power": 734.8549615888595,
+        "above100": 0,
+        "peak_RH": 99.99992556278315,
+        "above_rating": 0,
+        "balance": [
+          0.00018894672393798828,
+          5.154872486992442e-10,
+          6.008917807776015e-08
+        ]
+      },
+      "diff": {
+        "peak_K": 0.0013580322265625,
+        "room": "寝室",
+        "at": "2026-02-16 08:00:00",
+        "rms_K": 4.0153009735877326e-05,
+        "over_001": 0,
+        "switch_h": 0,
+        "power_pct": 0.7103177980577247,
+        "max_dx_gkg": 0.0003394670784473419,
+        "sensible_kWh_delta": 41.72189819717407,
+        "latent_kWh_delta": 1.553430380226959
+      }
+    },
+    "whole4x0": {
+      "sha256": "416acf0b8216a4bffbf9bed19eec21926d5cac959354e1d643d3f4969557daa7",
+      "baseline27": {
+        "coupled": 49041,
+        "recalc": 2762,
+        "power": 3090.013720075607
+      },
+      "beta": {
+        "coupled": 21509,
+        "pressure_solve_calls": 3863,
+        "recalc": 725,
+        "power": 2500.7904167251586,
+        "above100": 0,
+        "peak_RH": 99.99991610302457,
+        "above_rating": 0,
+        "balance": [
+          7.698270201217383e-05,
+          3.2268270541118933e-10,
+          5.6799763115122914e-08
+        ]
+      },
+      "diff": {
+        "peak_K": 0.09214210510253906,
+        "room": "子供室2",
+        "at": "2026-05-03 06:00:00",
+        "rms_K": 0.000646654919190075,
+        "over_001": 12,
+        "switch_h": 0,
+        "power_pct": -19.06863065112965,
+        "max_dx_gkg": 0.15281327068805695,
+        "sensible_kWh_delta": -0.04110869026184082,
+        "latent_kWh_delta": 1.3090913017690182
+      },
+      "startup": {
+        "starts": 271,
+        "warmup": 18,
+        "heat": 171,
+        "cool": 100,
+        "passes": 542,
+        "after_first": 271,
+        "one_pass": 0,
+        "two_pass": 271,
+        "three_or_more": 0,
+        "coupled": 21509,
+        "pressure_ms": 0.0,
+        "thermal_ms": 0.0,
+        "humidity_ms": 78.963844,
+        "seconds": 21.070979198
+      },
+      "power_pct_A_to_34": 0.008562990024452155
+    },
+    "whole4x0.5": {
+      "sha256": "9bb018a823e614f1ba142245ac2de02dadcd296496ba540805c717afaa9ac540",
+      "baseline27": {
+        "coupled": 49503,
+        "recalc": 2789,
+        "power": 3115.7106538848875
+      },
+      "beta": {
+        "coupled": 21517,
+        "pressure_solve_calls": 3847,
+        "recalc": 727,
+        "power": 2535.454509880066,
+        "above100": 0,
+        "peak_RH": 99.99992083609719,
+        "above_rating": 0,
+        "balance": [
+          7.500138599425554e-05,
+          3.83347904126355e-10,
+          5.940819391980767e-08
+        ]
+      },
+      "diff": {
+        "peak_K": 0.008512496948242188,
+        "room": "寝室",
+        "at": "2026-12-05 20:00:00",
+        "rms_K": 0.0003188011319152621,
+        "over_001": 0,
+        "switch_h": 0,
+        "power_pct": -18.62355682101987,
+        "max_dx_gkg": 0.016697682440280914,
+        "sensible_kWh_delta": -0.02138688659667969,
+        "latent_kWh_delta": 1.274188455015421
+      },
+      "startup": {
+        "starts": 271,
+        "warmup": 18,
+        "heat": 171,
+        "cool": 100,
+        "passes": 542,
+        "after_first": 271,
+        "one_pass": 0,
+        "two_pass": 271,
+        "three_or_more": 0,
+        "coupled": 21517,
+        "pressure_ms": 0.0,
+        "thermal_ms": 0.0,
+        "humidity_ms": 56.30611,
+        "seconds": 24.439733108000002
+      },
+      "power_pct_A_to_34": 0.008500726333848796
+    },
+    "whole4x1": {
+      "sha256": "597e2bfcdb801f39a443d55c4aca04086d9d3e9edda72a85014e5aad2f4bb0ee",
+      "baseline27": {
+        "coupled": 49603,
+        "recalc": 2783,
+        "power": 3147.3621304836274
+      },
+      "beta": {
+        "coupled": 21516,
+        "pressure_solve_calls": 3868,
+        "recalc": 723,
+        "power": 2574.0364537200926,
+        "above100": 0,
+        "peak_RH": 99.99991384873002,
+        "above_rating": 0,
+        "balance": [
+          8.170679211616516e-05,
+          2.8919159576241163e-10,
+          6.017899067956023e-08
+        ]
+      },
+      "diff": {
+        "peak_K": 0.0079803466796875,
+        "room": "寝室",
+        "at": "2026-12-05 21:00:00",
+        "rms_K": 0.0002972465133243277,
+        "over_001": 0,
+        "switch_h": 0,
+        "power_pct": -18.21606961622293,
+        "max_dx_gkg": 0.018212012946605682,
+        "sensible_kWh_delta": -0.02562629699707031,
+        "latent_kWh_delta": 1.2644393672943115
+      },
+      "startup": {
+        "starts": 270,
+        "warmup": 18,
+        "heat": 170,
+        "cool": 100,
+        "passes": 542,
+        "after_first": 272,
+        "one_pass": 0,
+        "two_pass": 269,
+        "three_or_more": 1,
+        "coupled": 21516,
+        "pressure_ms": 1.1941680000000001,
+        "thermal_ms": 0.976441,
+        "humidity_ms": 51.955906999999996,
+        "seconds": 22.086450541999998
+      },
+      "power_pct_A_to_34": 0.009278280405156103
+    },
+    "whole4x2": {
+      "sha256": "57b4d2bbaab69524f8dfdd94e2b7fa6ab54ed7cc3c530a0f43b5974de726e71c",
+      "baseline27": {
+        "coupled": 49723,
+        "recalc": 2823,
+        "power": 3210.2991050262453
+      },
+      "beta": {
+        "coupled": 21553,
+        "pressure_solve_calls": 3897,
+        "recalc": 721,
+        "power": 2652.0500668582918,
+        "above100": 0,
+        "peak_RH": 99.99991297722995,
+        "above_rating": 0,
+        "balance": [
+          7.856450974941254e-05,
+          3.2354074363867517e-10,
+          5.978901640446566e-08
+        ]
+      },
+      "diff": {
+        "peak_K": 0.00750732421875,
+        "room": "寝室",
+        "at": "2026-03-31 01:00:00",
+        "rms_K": 0.00029384020291305996,
+        "over_001": 0,
+        "switch_h": 0,
+        "power_pct": -17.389315447084787,
+        "max_dx_gkg": 0.01811329275369644,
+        "sensible_kWh_delta": -0.012681174516677857,
+        "latent_kWh_delta": 1.1981261615753174
+      },
+      "startup": {
+        "starts": 268,
+        "warmup": 17,
+        "heat": 168,
+        "cool": 100,
+        "passes": 536,
+        "after_first": 268,
+        "one_pass": 0,
+        "two_pass": 268,
+        "three_or_more": 0,
+        "coupled": 21553,
+        "pressure_ms": 0.0,
+        "thermal_ms": 0.0,
+        "humidity_ms": 54.137101,
+        "seconds": 23.155588268
+      },
+      "power_pct_A_to_34": 0.00906123493629174
+    },
+    "whole4x4": {
+      "sha256": "20561f50fad04ccff53a464e208d510ae6c3b6f3f4f352a3407efc3ad13fa67b",
+      "baseline27": {
+        "coupled": 50660,
+        "recalc": 3047,
+        "power": 3329.5468837280273
+      },
+      "beta": {
+        "coupled": 21848,
+        "pressure_solve_calls": 4210,
+        "recalc": 734,
+        "power": 2809.400334095001,
+        "above100": 0,
+        "peak_RH": 99.99991222402973,
+        "above_rating": 0,
+        "balance": [
+          7.853470742702484e-05,
+          3.267714703637914e-10,
+          5.820766091346741e-08
+        ]
+      },
+      "diff": {
+        "peak_K": 0.008428573608398438,
+        "room": "寝室",
+        "at": "2026-12-08 20:00:00",
+        "rms_K": 0.0003440790111603899,
+        "over_001": 0,
+        "switch_h": 0,
+        "power_pct": -15.622142225269652,
+        "max_dx_gkg": 0.014589168131351471,
+        "sensible_kWh_delta": 0.014938093662261964,
+        "latent_kWh_delta": 1.0111873787641525
+      },
+      "startup": {
+        "starts": 268,
+        "warmup": 16,
+        "heat": 169,
+        "cool": 99,
+        "passes": 536,
+        "after_first": 268,
+        "one_pass": 0,
+        "two_pass": 268,
+        "three_or_more": 0,
+        "coupled": 21848,
+        "pressure_ms": 0.0,
+        "thermal_ms": 0.0,
+        "humidity_ms": 100.736907,
+        "seconds": 28.148517357000003
+      },
+      "power_pct_A_to_34": 0.00713480291751889
+    },
+    "whole4x8": {
+      "sha256": "25445050ea89f45b91185e7a0a70f036562dd6cf988223043c28704684ed939b",
+      "baseline27": {
+        "coupled": 53746,
+        "recalc": 3563,
+        "power": 3577.158951286316
+      },
+      "beta": {
+        "coupled": 22374,
+        "pressure_solve_calls": 4799,
+        "recalc": 769,
+        "power": 3114.5424896335603,
+        "above100": 0,
+        "peak_RH": 99.99991636617024,
+        "above_rating": 0,
+        "balance": [
+          8.401088416576385e-05,
+          3.349682891300634e-10,
+          5.966285243630409e-08
+        ]
+      },
+      "diff": {
+        "peak_K": 0.013566970825195312,
+        "room": "子供室1",
+        "at": "2026-03-29 19:00:00",
+        "rms_K": 0.000526263219699331,
+        "over_001": 3,
+        "switch_h": 0,
+        "power_pct": -12.932510630717232,
+        "max_dx_gkg": 0.014892779290676117,
+        "sensible_kWh_delta": 0.048045145511627196,
+        "latent_kWh_delta": 0.8038228789567947
+      },
+      "startup": {
+        "starts": 262,
+        "warmup": 16,
+        "heat": 165,
+        "cool": 97,
+        "passes": 524,
+        "after_first": 262,
+        "one_pass": 0,
+        "two_pass": 262,
+        "three_or_more": 0,
+        "coupled": 22374,
+        "pressure_ms": 0.0,
+        "thermal_ms": 0.0,
+        "humidity_ms": 56.124071,
+        "seconds": 26.406674184
+      },
+      "power_pct_A_to_34": 0.006573649269503434
+    },
+    "whole5x0": {
+      "sha256": "05f1adedecebe073969eb3f2664f1227a9e99ee680037adf35a864779b53faf3",
+      "baseline27": {
+        "coupled": 47283,
+        "recalc": 2800,
+        "power": 2612.7348322257994
+      },
+      "beta": {
+        "coupled": 21309,
+        "pressure_solve_calls": 3635,
+        "recalc": 711,
+        "power": 1924.916072467804,
+        "above100": 0,
+        "peak_RH": 99.99991629976492,
+        "above_rating": 0,
+        "balance": [
+          7.486296817660332e-05,
+          3.3248684822485033e-10,
+          5.8265868574380875e-08
+        ]
+      },
+      "diff": {
+        "peak_K": 0.013498306274414062,
+        "room": "寝室",
+        "at": "2026-02-15 20:00:00",
+        "rms_K": 0.0003764544197946277,
+        "over_001": 3,
+        "switch_h": 0,
+        "power_pct": -26.32562444815879,
+        "max_dx_gkg": 0.017290934920310974,
+        "sensible_kWh_delta": -0.05566138815879822,
+        "latent_kWh_delta": 1.1643182444423437
+      },
+      "startup": {
+        "starts": 268,
+        "warmup": 17,
+        "heat": 163,
+        "cool": 105,
+        "passes": 536,
+        "after_first": 268,
+        "one_pass": 0,
+        "two_pass": 268,
+        "three_or_more": 0,
+        "coupled": 21309,
+        "pressure_ms": 0.0,
+        "thermal_ms": 0.0,
+        "humidity_ms": 73.391724,
+        "seconds": 30.845269225
+      },
+      "power_pct_A_to_34": 0.013179828481879596
+    },
+    "whole5x0.5": {
+      "sha256": "df5433235329914503ad340a202c71be433d77849521ec4c603cf98c357a5a37",
+      "baseline27": {
+        "coupled": 47645,
+        "recalc": 2795,
+        "power": 2645.9003101844787
+      },
+      "beta": {
+        "coupled": 21374,
+        "pressure_solve_calls": 3692,
+        "recalc": 715,
+        "power": 1963.802876461029,
+        "above100": 0,
+        "peak_RH": 99.99991570000846,
+        "above_rating": 0,
+        "balance": [
+          7.803365588188171e-05,
+          2.548372240234747e-10,
+          6.001300789648667e-08
+        ]
+      },
+      "diff": {
+        "peak_K": 0.010860443115234375,
+        "room": "寝室",
+        "at": "2026-12-05 21:00:00",
+        "rms_K": 0.00035021326392539157,
+        "over_001": 1,
+        "switch_h": 0,
+        "power_pct": -25.779407905050366,
+        "max_dx_gkg": 0.015437602996826172,
+        "sensible_kWh_delta": -0.04248869442939758,
+        "latent_kWh_delta": 1.1181974740028382
+      },
+      "startup": {
+        "starts": 266,
+        "warmup": 17,
+        "heat": 164,
+        "cool": 102,
+        "passes": 532,
+        "after_first": 266,
+        "one_pass": 0,
+        "two_pass": 266,
+        "three_or_more": 0,
+        "coupled": 21374,
+        "pressure_ms": 0.0,
+        "thermal_ms": 0.0,
+        "humidity_ms": 75.789914,
+        "seconds": 32.078817863
+      },
+      "power_pct_A_to_34": 0.01215435704351453
+    },
+    "whole5x1": {
+      "sha256": "a90f5fdaa60bb1766bfcbf7be333e99dc4580c6fe10cbb44276dcf29cbeb8721",
+      "baseline27": {
+        "coupled": 47758,
+        "recalc": 2783,
+        "power": 2678.844708950043
+      },
+      "beta": {
+        "coupled": 21361,
+        "pressure_solve_calls": 3685,
+        "recalc": 708,
+        "power": 2007.7339631385803,
+        "above100": 0,
+        "peak_RH": 99.99991381602607,
+        "above_rating": 0,
+        "balance": [
+          7.169833406805992e-05,
+          2.4939396533204424e-10,
+          5.890069587621838e-08
+        ]
+      },
+      "diff": {
+        "peak_K": 0.009988784790039062,
+        "room": "寝室",
+        "at": "2026-12-07 21:00:00",
+        "rms_K": 0.0003144072462606318,
+        "over_001": 0,
+        "switch_h": 0,
+        "power_pct": -25.052245229791627,
+        "max_dx_gkg": 0.016903504729270935,
+        "sensible_kWh_delta": -0.031088599681854248,
+        "latent_kWh_delta": 1.0784947833418845
+      },
+      "startup": {
+        "starts": 265,
+        "warmup": 17,
+        "heat": 163,
+        "cool": 102,
+        "passes": 530,
+        "after_first": 265,
+        "one_pass": 0,
+        "two_pass": 265,
+        "three_or_more": 0,
+        "coupled": 21361,
+        "pressure_ms": 0.0,
+        "thermal_ms": 0.0,
+        "humidity_ms": 79.711588,
+        "seconds": 33.713575847
+      },
+      "power_pct_A_to_34": 0.01229253146231013
+    },
+    "whole5x2": {
+      "sha256": "2e31961b37844e99a4cc4316de7bb2c29f42e73cc576020357960ba776b81c4b",
+      "baseline27": {
+        "coupled": 48060,
+        "recalc": 2841,
+        "power": 2746.0884338474275
+      },
+      "beta": {
+        "coupled": 21498,
+        "pressure_solve_calls": 3850,
+        "recalc": 711,
+        "power": 2095.3909669818877,
+        "above100": 0,
+        "peak_RH": 99.99991369768306,
+        "above_rating": 0,
+        "balance": [
+          7.002754136919975e-05,
+          2.709154118903895e-10,
+          5.7800207287073135e-08
+        ]
+      },
+      "diff": {
+        "peak_K": 0.0062770843505859375,
+        "room": "寝室",
+        "at": "2026-03-01 21:00:00",
+        "rms_K": 0.0003270899465970447,
+        "over_001": 0,
+        "switch_h": 0,
+        "power_pct": -23.69543015604473,
+        "max_dx_gkg": 0.01636892557144165,
+        "sensible_kWh_delta": -0.023070903182029725,
+        "latent_kWh_delta": 1.0143732812702655
+      },
+      "startup": {
+        "starts": 264,
+        "warmup": 17,
+        "heat": 164,
+        "cool": 100,
+        "passes": 528,
+        "after_first": 264,
+        "one_pass": 0,
+        "two_pass": 264,
+        "three_or_more": 0,
+        "coupled": 21498,
+        "pressure_ms": 0.0,
+        "thermal_ms": 0.0,
+        "humidity_ms": 80.04915,
+        "seconds": 37.114627019000004
+      },
+      "power_pct_A_to_34": 0.011319899545170209
+    },
+    "whole5x4": {
+      "sha256": "4c3ad9c5b0de7fc2d15da8da78d51e17982f973e3e347968e2f1ce4ba4117056",
+      "baseline27": {
+        "coupled": 49813,
+        "recalc": 3171,
+        "power": 2878.1510029087067
+      },
+      "beta": {
+        "coupled": 21756,
+        "pressure_solve_calls": 4144,
+        "recalc": 737,
+        "power": 2259.9927637844085,
+        "above100": 0,
+        "peak_RH": 99.99991802290104,
+        "above_rating": 0,
+        "balance": [
+          6.752461194992065e-05,
+          3.585479606468608e-10,
+          5.963465810054913e-08
+        ]
+      },
+      "diff": {
+        "peak_K": 0.03651237487792969,
+        "room": "ホール",
+        "at": "2026-06-22 22:00:00",
+        "rms_K": 0.000454188606024475,
+        "over_001": 5,
+        "switch_h": 1,
+        "power_pct": -21.477616653871777,
+        "max_dx_gkg": 0.08679646998643875,
+        "sensible_kWh_delta": -0.0013861765861511231,
+        "latent_kWh_delta": 0.8092783750593662
+      },
+      "startup": {
+        "starts": 267,
+        "warmup": 17,
+        "heat": 167,
+        "cool": 100,
+        "passes": 534,
+        "after_first": 267,
+        "one_pass": 0,
+        "two_pass": 267,
+        "three_or_more": 0,
+        "coupled": 21756,
+        "pressure_ms": 0.0,
+        "thermal_ms": 0.0,
+        "humidity_ms": 80.708578,
+        "seconds": 34.954152773000004
+      },
+      "power_pct_A_to_34": 0.01708420796564525
+    },
+    "whole5x8": {
+      "sha256": "2620130329f38453e6780344f91b5e57f21fbcbd1f2260e173e8046bf32e94b0",
+      "baseline27": {
+        "coupled": 54429,
+        "recalc": 3849,
+        "power": 3134.2982032375335
+      },
+      "beta": {
+        "coupled": 22363,
+        "pressure_solve_calls": 4729,
+        "recalc": 794,
+        "power": 2567.743503234863,
+        "above100": 0,
+        "peak_RH": 99.99991205643715,
+        "above_rating": 0,
+        "balance": [
+          7.399916648864746e-05,
+          3.3781434112724616e-10,
+          5.8673322200775146e-08
+        ]
+      },
+      "diff": {
+        "peak_K": 0.011440277099609375,
+        "room": "子供室2",
+        "at": "2026-01-01 11:00:00",
+        "rms_K": 0.0006580046090811158,
+        "over_001": 5,
+        "switch_h": 0,
+        "power_pct": -18.075966716168068,
+        "max_dx_gkg": 0.01489836722612381,
+        "sensible_kWh_delta": 0.09665696573257446,
+        "latent_kWh_delta": 0.6452008726894856
+      },
+      "startup": {
+        "starts": 263,
+        "warmup": 18,
+        "heat": 167,
+        "cool": 96,
+        "passes": 526,
+        "after_first": 263,
+        "one_pass": 0,
+        "two_pass": 263,
+        "three_or_more": 0,
+        "coupled": 22363,
+        "pressure_ms": 0.0,
+        "thermal_ms": 0.0,
+        "humidity_ms": 72.892814,
+        "seconds": 33.110710638
+      },
+      "power_pct_A_to_34": 0.010830413527274096
+    },
+    "whole6x0": {
+      "sha256": "e7daa32d09c12a3acfd87b918f9e6b6336f5179d0ea2b1f5e8879a443f805567",
+      "baseline27": {
+        "coupled": 45549,
+        "recalc": 2749,
+        "power": 2284.2525909175874
+      },
+      "beta": {
+        "coupled": 21171,
+        "pressure_solve_calls": 3481,
+        "recalc": 728,
+        "power": 1505.6875350513458,
+        "above100": 0,
+        "peak_RH": 99.9999207820641,
+        "above_rating": 0,
+        "balance": [
+          6.371736526489258e-05,
+          2.361220700355118e-10,
+          5.98374754190445e-08
+        ]
+      },
+      "diff": {
+        "peak_K": 0.012140274047851562,
+        "room": "寝室",
+        "at": "2026-01-12 20:00:00",
+        "rms_K": 0.00034140399359322587,
+        "over_001": 2,
+        "switch_h": 0,
+        "power_pct": -34.08401763280876,
+        "max_dx_gkg": 0.019146129488945007,
+        "sensible_kWh_delta": -0.035903218507766725,
+        "latent_kWh_delta": 0.7505848045349122
+      },
+      "startup": {
+        "starts": 275,
+        "warmup": 18,
+        "heat": 172,
+        "cool": 103,
+        "passes": 550,
+        "after_first": 275,
+        "one_pass": 0,
+        "two_pass": 275,
+        "three_or_more": 0,
+        "coupled": 21171,
+        "pressure_ms": 0.0,
+        "thermal_ms": 0.0,
+        "humidity_ms": 73.20458,
+        "seconds": 30.081724713
+      },
+      "power_pct_A_to_34": 0.013468927180304568
+    },
+    "whole6x0.5": {
+      "sha256": "eebccf7a43234d642d1b29df0852a1748a8cb7e6ab78fdaebe017ec814690f9a",
+      "baseline27": {
+        "coupled": 45979,
+        "recalc": 2751,
+        "power": 2315.6175121479037
+      },
+      "beta": {
+        "coupled": 21170,
+        "pressure_solve_calls": 3488,
+        "recalc": 711,
+        "power": 1544.3478092536927,
+        "above100": 0,
+        "peak_RH": 99.99991947578398,
+        "above_rating": 0,
+        "balance": [
+          8.117035031318665e-05,
+          2.515649701837833e-10,
+          5.922083801124245e-08
+        ]
+      },
+      "diff": {
+        "peak_K": 0.014118194580078125,
+        "room": "寝室",
+        "at": "2026-03-08 21:00:00",
+        "rms_K": 0.0003727361795877305,
+        "over_001": 6,
+        "switch_h": 0,
+        "power_pct": -33.30730135042044,
+        "max_dx_gkg": 0.019745901226997375,
+        "sensible_kWh_delta": -0.05868280982971191,
+        "latent_kWh_delta": 0.7326819612383842
+      },
+      "startup": {
+        "starts": 274,
+        "warmup": 18,
+        "heat": 173,
+        "cool": 101,
+        "passes": 548,
+        "after_first": 274,
+        "one_pass": 0,
+        "two_pass": 274,
+        "three_or_more": 0,
+        "coupled": 21170,
+        "pressure_ms": 0.0,
+        "thermal_ms": 0.0,
+        "humidity_ms": 74.372165,
+        "seconds": 29.425759175
+      },
+      "power_pct_A_to_34": 0.013789367786309903
+    },
+    "whole6x1": {
+      "sha256": "3e9f25143948a97a561cd83c64a7d82157a0612a4335a62722b79bfdb29188d3",
+      "baseline27": {
+        "coupled": 46294,
+        "recalc": 2761,
+        "power": 2358.9227100067137
+      },
+      "beta": {
+        "coupled": 21166,
+        "pressure_solve_calls": 3462,
+        "recalc": 705,
+        "power": 1590.8000689239502,
+        "above100": 0,
+        "peak_RH": 99.99991922727524,
+        "above_rating": 0,
+        "balance": [
+          7.050484418869019e-05,
+          2.413066461875986e-10,
+          5.897527444176376e-08
+        ]
+      },
+      "diff": {
+        "peak_K": 0.01055908203125,
+        "room": "寝室",
+        "at": "2026-12-05 23:00:00",
+        "rms_K": 0.0003416601598795661,
+        "over_001": 1,
+        "switch_h": 0,
+        "power_pct": -32.56243359836819,
+        "max_dx_gkg": 0.018889084458351135,
+        "sensible_kWh_delta": -0.04328512179851532,
+        "latent_kWh_delta": 0.6789094591140747
+      },
+      "startup": {
+        "starts": 269,
+        "warmup": 17,
+        "heat": 169,
+        "cool": 100,
+        "passes": 538,
+        "after_first": 269,
+        "one_pass": 0,
+        "two_pass": 269,
+        "three_or_more": 0,
+        "coupled": 21166,
+        "pressure_ms": 0.0,
+        "thermal_ms": 0.0,
+        "humidity_ms": 78.435191,
+        "seconds": 35.903613539
+      },
+      "power_pct_A_to_34": 0.010958224811652428
+    },
+    "whole6x2": {
+      "sha256": "e69493f3324fe3a7810ce1936491bef7bbcc4c409861a1aedc57779572909eda",
+      "baseline27": {
+        "coupled": 46947,
+        "recalc": 2870,
+        "power": 2443.351296264648
+      },
+      "beta": {
+        "coupled": 21312,
+        "pressure_solve_calls": 3634,
+        "recalc": 713,
+        "power": 1685.3720109348296,
+        "above100": 0,
+        "peak_RH": 99.9999188152874,
+        "above_rating": 0,
+        "balance": [
+          7.447227835655212e-05,
+          2.9239443131289584e-10,
+          6.06705725658685e-08
+        ]
+      },
+      "diff": {
+        "peak_K": 0.0121307373046875,
+        "room": "寝室",
+        "at": "2026-01-21 19:00:00",
+        "rms_K": 0.0003699943743962544,
+        "over_001": 1,
+        "switch_h": 0,
+        "power_pct": -31.02211648765382,
+        "max_dx_gkg": 0.01768302172422409,
+        "sensible_kWh_delta": -0.027035230159759522,
+        "latent_kWh_delta": 0.6860011665821075
+      },
+      "startup": {
+        "starts": 271,
+        "warmup": 18,
+        "heat": 172,
+        "cool": 99,
+        "passes": 542,
+        "after_first": 271,
+        "one_pass": 0,
+        "two_pass": 271,
+        "three_or_more": 0,
+        "coupled": 21312,
+        "pressure_ms": 0.0,
+        "thermal_ms": 0.0,
+        "humidity_ms": 79.860036,
+        "seconds": 34.963376787
+      },
+      "power_pct_A_to_34": 0.013616654156733965
+    },
+    "whole6x4": {
+      "sha256": "ceef62eed5c8b9efd20be666fb60da0d85d3c1b4a16a8eee75aa642aa542ccc7",
+      "baseline27": {
+        "coupled": 48913,
+        "recalc": 3189,
+        "power": 2603.0048678836824
+      },
+      "beta": {
+        "coupled": 21530,
+        "pressure_solve_calls": 3871,
+        "recalc": 736,
+        "power": 1876.556783821106,
+        "above100": 0,
+        "peak_RH": 99.99992047444711,
+        "above_rating": 0,
+        "balance": [
+          6.817071698606014e-05,
+          2.5889819729398766e-10,
+          5.914625944569707e-08
+        ]
+      },
+      "diff": {
+        "peak_K": 0.013088226318359375,
+        "room": "寝室",
+        "at": "2026-12-07 22:00:00",
+        "rms_K": 0.00047864126995672107,
+        "over_001": 1,
+        "switch_h": 0,
+        "power_pct": -27.908057069950832,
+        "max_dx_gkg": 0.01723412424325943,
+        "sensible_kWh_delta": 0.019992387294769286,
+        "latent_kWh_delta": 0.5925269169807434
+      },
+      "startup": {
+        "starts": 268,
+        "warmup": 17,
+        "heat": 168,
+        "cool": 100,
+        "passes": 536,
+        "after_first": 268,
+        "one_pass": 0,
+        "two_pass": 268,
+        "three_or_more": 0,
+        "coupled": 21530,
+        "pressure_ms": 0.0,
+        "thermal_ms": 0.0,
+        "humidity_ms": 76.098868,
+        "seconds": 32.356718512
+      },
+      "power_pct_A_to_34": 0.014635676470975412
+    },
+    "whole6x8": {
+      "sha256": "413d86ca5fdd4562750e3f20a7b7d7f88d98b0734da7b3c8eef22ffc44f5214f",
+      "baseline27": {
+        "coupled": 55035,
+        "recalc": 4057,
+        "power": 2894.3379816913603
+      },
+      "beta": {
+        "coupled": 22874,
+        "pressure_solve_calls": 5342,
+        "recalc": 859,
+        "power": 2222.669241985321,
+        "above100": 0,
+        "peak_RH": 99.99991603853117,
+        "above_rating": 0,
+        "balance": [
+          5.981326103210449e-05,
+          3.159530240688408e-10,
+          5.943002179265022e-08
+        ]
+      },
+      "diff": {
+        "peak_K": 0.014776229858398438,
+        "room": "子供室2",
+        "at": "2026-02-14 08:00:00",
+        "rms_K": 0.0007755999688685313,
+        "over_001": 3,
+        "switch_h": 0,
+        "power_pct": -23.206299470027247,
+        "max_dx_gkg": 0.018610619008541107,
+        "sensible_kWh_delta": 0.0928802719116211,
+        "latent_kWh_delta": 0.4897967057228088
+      },
+      "startup": {
+        "starts": 272,
+        "warmup": 17,
+        "heat": 170,
+        "cool": 102,
+        "passes": 544,
+        "after_first": 272,
+        "one_pass": 0,
+        "two_pass": 272,
+        "three_or_more": 0,
+        "coupled": 22874,
+        "pressure_ms": 0.0,
+        "thermal_ms": 0.0,
+        "humidity_ms": 97.012827,
+        "seconds": 43.052556544
+      },
+      "power_pct_A_to_34": 0.012768992796208245
+    },
+    "whole7x0": {
+      "sha256": "9f661cb0faac5bcdd9eb876827416497d1a8cab8a24f89627798c835c597a25e",
+      "baseline27": {
+        "coupled": 43691,
+        "recalc": 2668,
+        "power": 2059.4503253707885
+      },
+      "beta": {
+        "coupled": 21112,
+        "pressure_solve_calls": 3470,
+        "recalc": 732,
+        "power": 1173.955329919815,
+        "above100": 0,
+        "peak_RH": 99.99992163740055,
+        "above_rating": 0,
+        "balance": [
+          4.29302453994751e-05,
+          2.65123433428644e-10,
+          5.911306288908236e-08
+        ]
+      },
+      "diff": {
+        "peak_K": 0.009738922119140625,
+        "room": "寝室",
+        "at": "2026-12-09 07:00:00",
+        "rms_K": 0.0003832633982191456,
+        "over_001": 0,
+        "switch_h": 0,
+        "power_pct": -42.99666685534388,
+        "max_dx_gkg": 0.021443702280521393,
+        "sensible_kWh_delta": -0.038969293594360355,
+        "latent_kWh_delta": 0.6543016302585601
+      },
+      "startup": {
+        "starts": 280,
+        "warmup": 19,
+        "heat": 171,
+        "cool": 109,
+        "passes": 560,
+        "after_first": 280,
+        "one_pass": 0,
+        "two_pass": 280,
+        "three_or_more": 0,
+        "coupled": 21112,
+        "pressure_ms": 0.0,
+        "thermal_ms": 0.0,
+        "humidity_ms": 88.095685,
+        "seconds": 34.099332795
+      },
+      "power_pct_A_to_34": 0.023840537628960767
+    },
+    "whole7x0.5": {
+      "sha256": "ed51a96c310634c5d11339cc4cafe4beee027501f0fb9017a55bb15e5b67a0b9",
+      "baseline27": {
+        "coupled": 44321,
+        "recalc": 2649,
+        "power": 2095.7732861995696
+      },
+      "beta": {
+        "coupled": 21192,
+        "pressure_solve_calls": 3572,
+        "recalc": 729,
+        "power": 1212.4686824111939,
+        "above100": 0,
+        "peak_RH": 99.99992432479179,
+        "above_rating": 0,
+        "balance": [
+          4.675355739891529e-05,
+          2.597298686455752e-10,
+          5.980814421491232e-08
+        ]
+      },
+      "diff": {
+        "peak_K": 0.1960601806640625,
+        "room": "2階ホール",
+        "at": "2026-12-05 23:00:00",
+        "rms_K": 0.0014740047664774142,
+        "over_001": 38,
+        "switch_h": 1,
+        "power_pct": -42.14695404339949,
+        "max_dx_gkg": 0.07671117782592773,
+        "sensible_kWh_delta": -0.07237072384357453,
+        "latent_kWh_delta": 0.6240492923259735
+      },
+      "startup": {
+        "starts": 281,
+        "warmup": 20,
+        "heat": 173,
+        "cool": 108,
+        "passes": 562,
+        "after_first": 281,
+        "one_pass": 0,
+        "two_pass": 281,
+        "three_or_more": 0,
+        "coupled": 21192,
+        "pressure_ms": 0.0,
+        "thermal_ms": 0.0,
+        "humidity_ms": 91.857233,
+        "seconds": 35.75622827
+      },
+      "power_pct_A_to_34": 0.0008333476030797371
+    },
+    "whole7x1": {
+      "sha256": "a218101cd0cc14c24584dcedc9bd6b29d134bedfc6afacbeefa06b2f84722a88",
+      "baseline27": {
+        "coupled": 44834,
+        "recalc": 2705,
+        "power": 2143.402205680847
+      },
+      "beta": {
+        "coupled": 21267,
+        "pressure_solve_calls": 3655,
+        "recalc": 736,
+        "power": 1258.067519739151,
+        "above100": 0,
+        "peak_RH": 99.99991728059031,
+        "above_rating": 0,
+        "balance": [
+          3.8855127058923244e-05,
+          2.1693377672108943e-10,
+          5.973015504423529e-08
+        ]
+      },
+      "diff": {
+        "peak_K": 0.014665603637695312,
+        "room": "寝室",
+        "at": "2026-01-21 21:00:00",
+        "rms_K": 0.00035969419340840065,
+        "over_001": 2,
+        "switch_h": 0,
+        "power_pct": -41.30511219943769,
+        "max_dx_gkg": 0.02092123031616211,
+        "sensible_kWh_delta": -0.04149622535705567,
+        "latent_kWh_delta": 0.6268162208795548
+      },
+      "startup": {
+        "starts": 287,
+        "warmup": 20,
+        "heat": 179,
+        "cool": 108,
+        "passes": 574,
+        "after_first": 287,
+        "one_pass": 0,
+        "two_pass": 287,
+        "three_or_more": 0,
+        "coupled": 21267,
+        "pressure_ms": 0.0,
+        "thermal_ms": 0.0,
+        "humidity_ms": 87.657156,
+        "seconds": 33.81096590200001
+      },
+      "power_pct_A_to_34": 0.01919664352925121
+    },
+    "whole7x2": {
+      "sha256": "02c4360cc5bb7a0b1f370cbdc90c65da0a586516a5c63f781d0793781d9a5137",
+      "baseline27": {
+        "coupled": 45721,
+        "recalc": 2791,
+        "power": 2251.048455640793
+      },
+      "beta": {
+        "coupled": 21263,
+        "pressure_solve_calls": 3607,
+        "recalc": 741,
+        "power": 1353.4811031799316,
+        "above100": 0,
+        "peak_RH": 99.999919369429,
+        "above_rating": 0,
+        "balance": [
+          4.2315106838941574e-05,
+          2.605406767245097e-10,
+          5.853507900610566e-08
+        ]
+      },
+      "diff": {
+        "peak_K": 0.008365631103515625,
+        "room": "寝室",
+        "at": "2026-02-01 22:00:00",
+        "rms_K": 0.0003654601583120133,
+        "over_001": 0,
+        "switch_h": 0,
+        "power_pct": -39.87330215889804,
+        "max_dx_gkg": 0.018466264009475708,
+        "sensible_kWh_delta": -0.022952886521816252,
+        "latent_kWh_delta": 0.5898019354343415
+      },
+      "startup": {
+        "starts": 288,
+        "warmup": 20,
+        "heat": 183,
+        "cool": 105,
+        "passes": 576,
+        "after_first": 288,
+        "one_pass": 0,
+        "two_pass": 288,
+        "three_or_more": 0,
+        "coupled": 21263,
+        "pressure_ms": 0.0,
+        "thermal_ms": 0.0,
+        "humidity_ms": 87.576814,
+        "seconds": 33.345197410000004
+      },
+      "power_pct_A_to_34": 0.02099158781025956
+    },
+    "whole7x4": {
+      "sha256": "ccb15bab45e875e6d5b2a706b3f0a5678ac88cd09abf162c2be5c7433eca163d",
+      "baseline27": {
+        "coupled": 47906,
+        "recalc": 3106,
+        "power": 2447.0384724903106
+      },
+      "beta": {
+        "coupled": 21673,
+        "pressure_solve_calls": 4079,
+        "recalc": 764,
+        "power": 1551.6287974643708,
+        "above100": 0,
+        "peak_RH": 99.99992159386673,
+        "above_rating": 0,
+        "balance": [
+          4.0300190448760986e-05,
+          2.3604601744348983e-10,
+          5.93972799833864e-08
+        ]
+      },
+      "diff": {
+        "peak_K": 0.05221366882324219,
+        "room": "2階ホール",
+        "at": "2026-07-17 04:00:00",
+        "rms_K": 0.0006820603987220486,
+        "over_001": 19,
+        "switch_h": 1,
+        "power_pct": -36.591565073134966,
+        "max_dx_gkg": 0.09870249778032303,
+        "sensible_kWh_delta": 0.009320012807846069,
+        "latent_kWh_delta": 0.4883011894226074
+      },
+      "startup": {
+        "starts": 285,
+        "warmup": 17,
+        "heat": 178,
+        "cool": 107,
+        "passes": 570,
+        "after_first": 285,
+        "one_pass": 0,
+        "two_pass": 285,
+        "three_or_more": 0,
+        "coupled": 21673,
+        "pressure_ms": 0.0,
+        "thermal_ms": 0.0,
+        "humidity_ms": 92.143797,
+        "seconds": 34.839428631000004
+      },
+      "power_pct_A_to_34": 0.006859077487786358
+    },
+    "whole7x8": {
+      "sha256": "b20d7cd1631bb07f8d69a8d0254764efe05bf1d68e5dd4160f74d124554cffed",
+      "baseline27": {
+        "coupled": 55619,
+        "recalc": 4218,
+        "power": 2810.9646889476776
+      },
+      "beta": {
+        "coupled": 22369,
+        "pressure_solve_calls": 4827,
+        "recalc": 805,
+        "power": 1947.3612922992706,
+        "above100": 0,
+        "peak_RH": 99.9999228999598,
+        "above_rating": 0,
+        "balance": [
+          4.1484832763671875e-05,
+          2.5269115230609253e-10,
+          5.93972799833864e-08
+        ]
+      },
+      "diff": {
+        "peak_K": 0.016948699951171875,
+        "room": "寝室",
+        "at": "2026-02-22 20:00:00",
+        "rms_K": 0.0009768333592964046,
+        "over_001": 22,
+        "switch_h": 0,
+        "power_pct": -30.722669695708927,
+        "max_dx_gkg": 0.015137717127799988,
+        "sensible_kWh_delta": 0.14655950284004213,
+        "latent_kWh_delta": 0.4247077921330929
+      },
+      "startup": {
+        "starts": 275,
+        "warmup": 17,
+        "heat": 170,
+        "cool": 105,
+        "passes": 550,
+        "after_first": 275,
+        "one_pass": 0,
+        "two_pass": 275,
+        "three_or_more": 0,
+        "coupled": 22369,
+        "pressure_ms": 0.0,
+        "thermal_ms": 0.0,
+        "humidity_ms": 201.751871,
+        "seconds": 40.112188334
+      },
+      "power_pct_A_to_34": 0.017604400619219973
+    }
+  },
+  "timing_same_binary": {
+    "rooms4x4": {
+      "case": "rooms4x4",
+      "order": [
+        "combined",
+        "default"
+      ],
+      "cpu": 1,
+      "stats": {
+        "combined": {
+          "seconds": 17.994259768,
+          "recalc": 1557,
+          "coupled": 23004,
+          "power": 904.3257965621948,
+          "balance": [
+            0.00029855966567993164,
+            5.8958976731939e-10,
+            5.951005732640624e-08
+          ]
+        },
+        "default": {
+          "seconds": 22.28661013,
+          "recalc": 1579,
+          "coupled": 30917,
+          "power": 894.8713489398956,
+          "balance": [
+            0.0003262162208557129,
+            5.616786631642747e-10,
+            5.99247869104147e-08
+          ]
+        }
+      },
+      "diff": {
+        "T": 0.15212059020996094,
+        "x": 0.0003102365881204605,
+        "rh": 4.5622406005859375,
+        "power": 63.2086181640625,
+        "sens": 76.56103515625,
+        "lat": 42.96923828125,
+        "flow": 9.49999230215326e-05,
+        "mass": 0.00011815736070275307,
+        "P": 0.02482461929321289,
+        "unmet": 3.0750175938010216e-05,
+        "humunmet": 0.0,
+        "reheat": 0.0,
+        "rms": 0.0012232754729351297,
+        "hour": 8071,
+        "room": "子供室1",
+        "switch": 0,
+        "over": 45
+      }
+    },
+    "rooms7x4": {
+      "case": "rooms7x4",
+      "order": [
+        "default",
+        "combined"
+      ],
+      "cpu": 3,
+      "stats": {
+        "default": {
+          "seconds": 31.384386095000004,
+          "recalc": 1375,
+          "coupled": 29631,
+          "power": 654.6214887533188,
+          "balance": [
+            0.00016248226165771484,
+            5.801122028164328e-10,
+            6.03820069500216e-08
+          ]
+        },
+        "combined": {
+          "seconds": 31.704749606000004,
+          "recalc": 1375,
+          "coupled": 22511,
+          "power": 659.4395019655228,
+          "balance": [
+            0.00017955899238586426,
+            5.177060698191232e-10,
+            5.870151653653011e-08
+          ]
+        }
+      },
+      "diff": {
+        "T": 0.0013303756713867188,
+        "x": 5.401670932769775e-07,
+        "rh": 0.00696563720703125,
+        "power": 19.37890625,
+        "sens": 57.928466796875,
+        "lat": 28.44195556640625,
+        "flow": 1.438731123926118e-05,
+        "mass": 1.692627847660333e-05,
+        "P": 0.001699686050415039,
+        "unmet": 8.37357947602868e-06,
+        "humunmet": 0.0,
+        "reheat": 0.0,
+        "rms": 4.114391005181991e-05,
+        "hour": 1112,
+        "room": "寝室",
+        "switch": 0,
+        "over": 0
+      }
+    },
+    "whole4x4": {
+      "case": "whole4x4",
+      "order": [
+        "default",
+        "combined"
+      ],
+      "cpu": 0,
+      "stats": {
+        "default": {
+          "seconds": 36.872026572,
+          "recalc": 3047,
+          "coupled": 50660,
+          "power": 3329.5468837280273,
+          "balance": [
+            8.004903986602585e-05,
+            3.393523495292511e-10,
+            6.116897566244006e-08
+          ]
+        },
+        "combined": {
+          "seconds": 26.372579025,
+          "recalc": 734,
+          "coupled": 21848,
+          "power": 3329.784413755417,
+          "balance": [
+            7.853470742702484e-05,
+            3.267714703637914e-10,
+            5.820766091346741e-08
+          ]
+        }
+      },
+      "diff": {
+        "T": 0.008428573608398438,
+        "x": 1.4589168131351471e-05,
+        "rh": 0.06364822387695312,
+        "power": 6.0911865234375,
+        "sens": 2.66607666015625,
+        "lat": 11.45513916015625,
+        "flow": 0.0006411820650100708,
+        "mass": 0.0007531195878982544,
+        "P": 0.016111373901367188,
+        "unmet": 9.227916598320007e-05,
+        "humunmet": 0.0,
+        "reheat": 0.0,
+        "rms": 0.0003440790111603899,
+        "hour": 8204,
+        "room": "寝室",
+        "switch": 0,
+        "over": 0
+      }
+    },
+    "whole7x4": {
+      "case": "whole7x4",
+      "order": [
+        "combined",
+        "default"
+      ],
+      "cpu": 2,
+      "stats": {
+        "combined": {
+          "seconds": 37.629847027000004,
+          "recalc": 764,
+          "coupled": 21673,
+          "power": 2447.2063117046355,
+          "balance": [
+            4.0300190448760986e-05,
+            2.3604601744348983e-10,
+            5.93972799833864e-08
+          ]
+        },
+        "default": {
+          "seconds": 62.537704164000004,
+          "recalc": 3106,
+          "coupled": 47906,
+          "power": 2447.0384724903106,
+          "balance": [
+            4.261545711869985e-05,
+            2.451624753463587e-10,
+            6.698246579617262e-08
+          ]
+        }
+      },
+      "diff": {
+        "T": 0.05221366882324219,
+        "x": 9.870249778032303e-05,
+        "rh": 0.07967758178710938,
+        "power": 280.0762939453125,
+        "sens": 20.748313903808594,
+        "lat": 10.292465209960938,
+        "flow": 0.0477423220872879,
+        "mass": 0.0559975691139698,
+        "P": 0.3208644688129425,
+        "unmet": 0.0003423541784286499,
+        "humunmet": 0.0,
+        "reheat": 0.0,
+        "rms": 0.0006820603987220486,
+        "hour": 4732,
+        "room": "2階ホール",
+        "switch": 1,
+        "over": 19
+      }
+    }
+  }
+}
