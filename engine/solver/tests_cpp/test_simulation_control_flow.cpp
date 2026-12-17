@@ -886,7 +886,14 @@ int main() {
         // g(s) = .2 - .1 s, exact root 2/11
         expectNear(reduced.next(1, .1, false, true), .1, 1e-12, "frozen-load first trial");
         expectNear(reduced.next(.1, .19, false, true), 2.0/11, 1e-12, "linear reduced root");
-        expectNear(reduced.next(.2, .15, true, true), .175, 1e-12, "floor change damps");
+        // Across the floor the residuals are +0.09 and -0.05. Interpolate
+        // inside that bracket; without a sign change still use damping.
+        expectNear(reduced.next(.2, .15, true, true), .1 + (.2 - .1)*.09/(.09 + .05), 1e-12,
+                   "floor change with a sign bracket interpolates");
+        aircon::airflow::FanSpeedFixedPoint noBracket;
+        noBracket.next(.1, .19, false, true);
+        expectNear(noBracket.next(.2, .25, true, true), .225, 1e-12,
+                   "floor change without a sign bracket damps");
     }
     testAirconProfile();
     testCouplingTrace();
