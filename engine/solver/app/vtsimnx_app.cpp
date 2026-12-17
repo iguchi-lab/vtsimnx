@@ -27,6 +27,7 @@ using json = nlohmann::json;
 #include "parser/branches_parser.h"
 #include "parser/input_series.h"
 #include "network/humidity_network.h"
+#include "core/humidity/supersaturation_diagnostics.h"
 #include "network/ventilation_network.h"
 #include "network/thermal_network.h"
 #include "network/contaminant_network.h"
@@ -241,7 +242,8 @@ static bool runSimulationLoop(const InputData& inputData,
                               std::string& err,
                               std::string& errorCode,
                               TimingList& timings,
-                              simulation::TimestepSolveMetrics& runMetricsOut) {
+                              simulation::TimestepSolveMetrics& runMetricsOut,
+                              json& supersaturation) {
     try {
         ScopedTimer loopTimer(timings, "runSimulationLoop");
         // 設定ファイルを解析（ログも蓄積）
@@ -336,6 +338,10 @@ static bool runSimulationLoop(const InputData& inputData,
             simulation::advanceTimestep(timestepState, ventNetwork, thermalNetwork, humidityNetwork,
                                         contaminantNetwork, airconController, simConstants, timestepIndex,
                                         timestepResult, logs, timings, stepMeta, runMetrics);
+            if (simConstants.humidityCalc) {
+                core::humidity::recordSupersaturation(supersaturation,
+                    thermalNetwork.getGraph(), static_cast<std::size_t>(timestepIndex + 1));
+            }
 
             {
                 ScopedTimer timer(timings, "write_timestep_results", stepMeta);
@@ -438,6 +444,13 @@ static bool runSimulationLoop(const InputData& inputData,
             }
         }
 
+        if (!supersaturation.is_null()) {
+            for (auto it = supersaturation.begin(); it != supersaturation.end(); ++it) {
+                writeDomainLog(logs, "湿気", "[WARNING] Supersaturation: " + it.key() +
+                    " steps=" + std::to_string(it.value()["steps"].get<std::size_t>()) +
+                    " max_RH_percent=" + std::to_string(it.value()["max_rh_percent"].get<double>()));
+            }
+        }
         outFiles.ventPressureFile.flush();
         outFiles.ventFlowRateFile.flush();
         outFiles.thermalTemperatureFile.flush();
@@ -492,7 +505,7 @@ static bool writeOutputData(const char* outputPath,
                             const std::string& inputContent,
                             const TimingList& timings,
                             const simulation::TimestepSolveMetrics& runMetrics,
-                            std::string& err) {
+                            const json& supersaturation, std::string& err) {
     json out;
     out["status"] = "ok";
     out["format_version"] = kOutputFormatVersion;
@@ -541,6 +554,7 @@ static bool writeOutputData(const char* outputPath,
         out["timings"] = timingArray;
     }
     out["metrics"] = runMetrics.toJson();
+    if (!supersaturation.is_null()) out["supersaturation"] = supersaturation;
     out["pressure_diagnostics"] = runMetrics.pressureDiagnostics.toJson();
     if (runMetrics.timestepRetryDiagnostics.count != 0) {
         out["timestep_retry_diagnostics"] = runMetrics.timestepRetryDiagnostics.toJson();
@@ -562,7 +576,8 @@ static bool writeErrorOutput(const char* outputPath,
                              const std::string& errorCode,
                              const TimingList& timings,
                              std::string& err,
-                             const simulation::TimestepSolveMetrics* metrics = nullptr) {
+                             const simulation::TimestepSolveMetrics* metrics = nullptr,
+                             const json* supersaturation = nullptr) {
     json out = {
         {"status", "error"},
         {"format_version", kOutputFormatVersion},
@@ -575,6 +590,7 @@ static bool writeErrorOutput(const char* outputPath,
     if (!errorCode.empty()) {
         out["error_code"] = errorCode;
     }
+    if (supersaturation && !supersaturation->is_null()) out["supersaturation"] = *supersaturation;
     if (metrics && metrics->pressureDiagnostics.count != 0) {
         out["pressure_diagnostics"] = metrics->pressureDiagnostics.toJson();
     }
@@ -990,6 +1006,7 @@ int runVtsimnxSolverApp(const char* inputPath, const char* outputPath) {
     auto simStart = std::chrono::steady_clock::now();
     std::string errorCode;
     simulation::TimestepSolveMetrics runMetrics;
+    json supersaturation;
     bool simulationSuccess = runSimulationLoop(
         inputData,
         logs,
@@ -998,7 +1015,7 @@ int runVtsimnxSolverApp(const char* inputPath, const char* outputPath) {
         err,
         errorCode,
         timings,
-        runMetrics);
+        runMetrics, supersaturation);
     auto simEnd = std::chrono::steady_clock::now();
     double simMs = std::chrono::duration_cast<std::chrono::duration<double, std::milli>>(simEnd - simStart).count();
     timings.push_back({"simulation_total", simMs, ""});
@@ -1067,7 +1084,7 @@ int runVtsimnxSolverApp(const char* inputPath, const char* outputPath) {
         if (ventMassFlowRateRequested) {
             resultFiles["vent_mass_flow_rate"] = ventMassFlowRateBinName;
         }
-        if (!writeOutputData(outputPath, artifactDirName, logFileName, resultFiles, inputData.inputJson, inputData.inputContent, timings, runMetrics, err)) {
+        if (!writeOutputData(outputPath, artifactDirName, logFileName, resultFiles, inputData.inputJson, inputData.inputContent, timings, runMetrics, supersaturation, err)) {
             std::cerr << err << "\n";
             return 1;
         }
@@ -1075,7 +1092,7 @@ int runVtsimnxSolverApp(const char* inputPath, const char* outputPath) {
         std::string writeErr;
         if (!writeErrorOutput(outputPath, artifactDirName, logFileName, inputData.inputJson,
                               inputData.inputContent, err, errorCode, timings, writeErr,
-                              &runMetrics)) {
+                              &runMetrics, &supersaturation)) {
             std::cerr << writeErr << "\n";
             return 1;
         }

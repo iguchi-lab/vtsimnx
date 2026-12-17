@@ -41,7 +41,8 @@ def test_closed_room(enabled, initial, monkeypatch, tmp_path):
 
 
 @pytest.mark.parametrize("dt", [60, 600, 3600])
-def test_two_rooms_with_air_exchange(dt, monkeypatch, tmp_path):
+@pytest.mark.parametrize("flow", [.005, .5])
+def test_two_rooms_with_air_exchange(dt, flow, monkeypatch, tmp_path):
     monkeypatch.setenv("VTSIMNX_BETA_ROOM_CONDENSATION", "1")
     raw = _raw_humidity_advection_case()
     raw["simulation"]["index"].update(timestep=dt, end={60: "2000-01-01T00:05:00",
@@ -50,7 +51,7 @@ def test_two_rooms_with_air_exchange(dt, monkeypatch, tmp_path):
     raw["nodes"] = [dict(raw["nodes"][1], key=key, t=10., x=x, thermal_mass=100000.)
                     for key, x in (("A", .0095), ("B", .0085))]
     raw["ventilation_branches"] = [
-        dict(key=a + "->" + b, source=a, target=b, type="fixed_flow", vol=.005)
+        dict(key=a + "->" + b, source=a, target=b, type="fixed_flow", vol=flow)
         for a, b in (("A", "B"), ("B", "A"))]
     raw["thermal_branches"] = []
     raw.pop("humidity_source")
