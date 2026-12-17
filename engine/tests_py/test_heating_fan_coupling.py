@@ -146,4 +146,7 @@ def test_outdoor_below_power_model_range_stops_with_clear_error(heating_solver):
     assert out["status"] == "error", out
     assert out["error_code"] == "aircon_power_failed", out
     assert "適用温度範囲外" in out["error"], out
-    assert "外気温度=-25.00°C（適用範囲 -20.00〜50.00°C）" in out["error"], out
+    assert "mode=heating" in out["error"], out
+    assert "in_node=room" in out["error"], out
+    assert "outside_node=outside" in out["error"], out
+    assert "外気温度=-25.000000°C（適用範囲 -20.000000〜50.000000°C）" in out["error"], out
