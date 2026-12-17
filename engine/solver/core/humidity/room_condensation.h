@@ -5,6 +5,7 @@
 #include "simulation_error.h"
 #include "simulation_metrics.h"
 #include <cstdlib>
+#include <Eigen/LU>
 #include <string_view>
 
 namespace core::humidity {
@@ -31,6 +32,71 @@ public:
     }
 
     bool advance(const Graph& graph, double dt, std::vector<double>& scheduled) {
+        // Strongly connected rooms respond to one another's drains. A
+        // diagonal-only correction is slow when the ventilation mixes their
+        // humidity (e.g. LD and kitchen). Solve the small response system
+        // for the active air nodes together, keeping T fixed for this trial.
+        std::vector<Vertex> active;
+        for (Vertex v : linear.updateVertices) {
+            const auto& n = graph[v];
+            if (!n.calc_t || !n.calc_x || n.type != "normal" || !(n.v > 0)) continue;
+            if (trials.count(v) || !aircon::latent::unsaturatedBeforeAndAfterSerialization(n.current_t, n.current_x))
+                active.push_back(v);
+        }
+        std::unordered_map<Vertex, double> jointDelta;
+        const bool jointNeeded = active.size() > 1 && std::any_of(active.begin(), active.end(), [&](Vertex v) {
+            const auto& n = graph[v];
+            const double rate = linear.roomCondensation[v];
+            const double tol = 2 * std::numeric_limits<float>::epsilon() * n.current_x;
+            return !aircon::latent::unsaturatedBeforeAndAfterSerialization(n.current_t, n.current_x) ||
+                (rate > 0 && std::abs(n.current_x - aircon::latent::saturationHumidityUpperBound(n.current_t)) > tol);
+        });
+        if (jointNeeded) {
+            const auto size = static_cast<Eigen::Index>(active.size());
+            Eigen::MatrixXd response(size, size);
+            Eigen::VectorXd errors(size), rates(size);
+            for (Eigen::Index j = 0; j < size; ++j) {
+                const Vertex v = active[j];
+                const auto& n = graph[v];
+                const double capacity = n.moisture_capacity > 0 ? n.moisture_capacity
+                    : PhysicalConstants::DENSITY_DRY_AIR * n.v;
+                Eigen::VectorXd rhs = Eigen::VectorXd::Zero(linear.rhs.size());
+                rhs[linear.rowByVertex.at(v)] = dt / capacity;
+                const Eigen::VectorXd column = linear.solver->solve(rhs);
+                for (Eigen::Index i = 0; i < size; ++i)
+                    response(i,j) = column[linear.rowByVertex.at(active[i])];
+                errors[j] = n.current_x - aircon::latent::saturationHumidityUpperBound(n.current_t);
+                rates[j] = linear.roomCondensation[v];
+            }
+            if (!response.allFinite() || !errors.allFinite())
+                throw simulation::Error(simulation::ErrorCode::HumidityNotConverged, "Invalid joint room moisture response");
+            // Active set: if a trial drain would be negative, constrain it
+            // to zero and resolve remaining saturation conditions.
+            Eigen::MatrixXd jac = response;
+            Eigen::VectorXd rhs = errors;
+            Eigen::VectorXd delta(size);
+            std::vector<bool> fixed(active.size(), false);
+            for (Eigen::Index iteration = 0; iteration <= size; ++iteration) {
+                Eigen::FullPivLU<Eigen::MatrixXd> lu(jac);
+                if (!lu.isInvertible())
+                    throw simulation::Error(simulation::ErrorCode::HumidityNotConverged, "Singular joint room moisture response");
+                delta = lu.solve(rhs);
+                if (!delta.allFinite())
+                    throw simulation::Error(simulation::ErrorCode::HumidityNotConverged, "Invalid joint room condensation trial");
+                bool constrained = false;
+                for (Eigen::Index j = 0; j < size; ++j) {
+                    if (rates[j] + delta[j] < -1e-15 && !fixed[j]) {
+                        fixed[j] = true;
+                        jac.row(j).setZero();
+                        jac(j,j) = 1.0;
+                        rhs[j] = -rates[j];
+                        constrained = true;
+                    }
+                }
+                if (!constrained) break;
+            }
+            for (Eigen::Index j = 0; j < size; ++j) jointDelta.emplace(active[j], 0.5 * delta[j]);
+        }
         bool changed = false;
         for (Vertex v : linear.updateVertices) {
             const auto& n = graph[v];
@@ -46,7 +112,9 @@ public:
             const double tolerance = 2 * std::numeric_limits<float>::epsilon() * n.current_x;
             const bool balanced = dry && (rate == 0 || std::abs(error) <= tolerance);
             double next = rate;
-            if (!balanced) {
+            if (jointNeeded) {
+                next = std::max(0.0, rate + jointDelta.at(v));
+            } else if (!balanced) {
                 // Isothermal response to a unit drain, including recirculation.
                 // Reuse the humidity LU. Later secants include thermal feedback.
                 const int row = linear.rowByVertex.at(v);
@@ -69,7 +137,7 @@ public:
                 next = std::max(0.0, rate + delta);
             }
             const double heat = next * latent;
-            if (balanced && std::abs(heat - trial.heat) < 1e-6) continue;
+            if (!jointNeeded && balanced && std::abs(heat - trial.heat) < 1e-6) continue;
             scheduled[v] += heat - trial.heat;
             trial = {rate, error, heat};
             rate = next;
