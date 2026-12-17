@@ -1238,8 +1238,10 @@ int main() {
         }
 
         {
-            expectTrue(!aircon::capacity::capacityExceedsLimit(7734.5, 7734.0),
-                       "0.5W over capacity is within abs tol");
+            expectTrue(aircon::capacity::capacityExceedsLimit(7734.5, 7734.0),
+                       "0.5W over capacity must be rejected");
+            expectTrue(!aircon::capacity::capacityExceedsLimit(7734.0, 7734.0),
+                       "exact rating is feasible");
             expectTrue(aircon::capacity::capacityExceedsLimit(7800.0, 7734.0),
                        "66W over capacity exceeds limit");
             expectTrue(!aircon::capacity::capacityWellBelowLimit(7733.5, 7734.0),
