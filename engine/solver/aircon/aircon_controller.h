@@ -164,6 +164,7 @@ private:
     // 冷房コイル下限で能力上限を締める。機器 Qmax は変えない。
     void applyCoolingCoilCapacityCeiling(const VertexProperties& nodeProps,
                                          const RuntimeContext& context,
+                                         const aircon::latent::LatentProcessResult& loads,
                                          std::optional<double>& maxHeatCapacity,
                                          std::string& sourceLabel) const;
 
