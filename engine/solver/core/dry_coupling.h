@@ -20,6 +20,7 @@ Flow branchFlow(const EdgeProperties& edge, double ps, double pt, double ts, dou
 struct Result {
     bool accepted = false;
     bool ductHeatingLimited = false;
+    bool ductCoolingLimited = false;
     const char* rejection = nullptr;
     int iterations = 0;
     int evaluations = 0;
@@ -42,6 +43,7 @@ Result predict(VentilationNetwork& vent, ThermalNetwork& thermal,
 // Returns true only for a complete direct solution. Other methods just seed the solver.
 bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
                    const SimulationConstants& constants, std::ostream& logs,
-                   const char** rejection = nullptr, bool solveDuct = false);
+                   const char** rejection = nullptr, bool solveDuct = false,
+                   bool* refreshCooling = nullptr);
 
 } // namespace beta_coupling

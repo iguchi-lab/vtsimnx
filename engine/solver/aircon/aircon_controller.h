@@ -160,7 +160,8 @@ private:
                                      double xTol,
                                      std::ostream& logs,
                                      bool* supplyHumidityChanged,
-                                     std::vector<AirconStateProposal>* outProposals) const;
+                                     std::vector<AirconStateProposal>* outProposals,
+                                     bool ductCoolingLimited = false) const;
 
     // 冷房コイル下限で能力上限を締める。機器 Qmax は変えない。
     void applyCoolingCoilCapacityCeiling(const VertexProperties& nodeProps,
@@ -210,6 +211,7 @@ public:
     // === モデル管理 ===
     void initializeModels(ThermalNetwork& thermalNetwork, std::ostream& logs, int logVerbosity);
     void setMoistEnthalpyEnabled(bool enabled) { moistEnthalpyEnabled_ = enabled; }
+    bool hasCapacityFlowBoost() const { return !timestep_.capacityFlowBoost.empty(); }
     bool moistEnthalpyEnabled() const { return moistEnthalpyEnabled_; }
     // 時間段階の再試行で巻き戻す状態の置き場（中身は呼び出し側が毎回書き換える）。
     simulation::detail::CoupledNetworkRuntimeState& attemptStateBuffer() { return attemptStateBuffer_; }
@@ -325,7 +327,8 @@ public:
                                 int& totalIterations,
                                 bool* supplyHumidityChanged = nullptr,
                                 double humidityAbsTol = aircon::tol::kSupplyX,
-                                std::vector<AirconStateProposal>* outProposals = nullptr) const;
+                                std::vector<AirconStateProposal>* outProposals = nullptr,
+                                bool ductCoolingLimited = false) const;
 
     // DUCT_CENTRAL 用: 処理熱量に応じて送風量を補正する。
     // - 基準熱量=0 -> vol_zero（既定 0）

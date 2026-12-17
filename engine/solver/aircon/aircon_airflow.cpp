@@ -145,6 +145,14 @@ bool ductNewtonEnabled() {
         HeatSpeedTrial::enabled() && HeatSpeedTrial::coupledFanEnabled();
 }
 
+bool ductCoolingLimitEnabled() {
+    const char* flag = std::getenv("VTSIMNX_BETA_DUCT_COOLING_LIMIT");
+    const char* mode = std::getenv("VTSIMNX_BETA_COUPLING");
+    return flag && std::string_view(flag) == "1" && mode &&
+        (std::string_view(mode) == "auto_hvac" || std::string_view(mode) == "newton_hvac") &&
+        ductNewtonEnabled();
+}
+
 void applyFanAffinity(EdgeProperties& edge, double speedRatio) {
     const double lambda = std::clamp(speedRatio, 0.0, 1.0);
     // λ=0 でも piecewise の p_max>0 を保つ。流量側は 0 なので風は出ない。

@@ -183,12 +183,32 @@ $Q_{min}$ は既存の最低処理熱量設定。下限は速度指令だけに�
 
 [単室の独立解と年間検証](../../docs/records/duct_heating_2026-12-17.md)
 
+## ㉚ ダクト冷房の顕熱・潜熱と最大能力
+
+㉘の3変数に `VTSIMNX_BETA_DUCT_COOLING_LIMIT=1` を追加する。既定OFF。㉙の暖房スイッチとは独立。湿度計算あり、温度優先、単一ダクト機、吸込と制御室が異なる構成が対象。湿り空気エンタルピー移流、湿度優先・再熱制御、複数台の同時制御にはこのNewton式を適用しない。
+
+設定維持時は㉘の風量指令と室温拘束を保持する。冷房の能力判定には、吸込を $a$、吹出を $b$、ファンの実質量流量を $\dot m_f$ として、次の正の処理熱量を使う。
+
+$$
+Q_S = \dot m_f c_p (T_a-T_b),\qquad
+Q_L = \dot m_f (x_a-x_b) L(T_b),\qquad
+Q=Q_S+Q_L.
+$$
+
+吹出絶対湿度 $x_b$ は既存のコイル式で消去する。乾きコイルでは $Q_L=0$。濡れコイルでは飽和制約を含めた除湿量を使う。質量収支時は密度補正を含む。上限時は室の熱収支を残し、空調機行を $Q=Q_{max}$ に切り替える。上限は冷房Qのmax、なければrtd。上限時の速度指令は㉙と同じく上限熱量に対応する。全熱量の吸込温度・吹出温度・質量流量に対する偏微分はコイル式の中心差分で評価し、圧力・温度・ファン速度に対する流量の微分と組み合わせる。設定室温を超えた解だけを上限解として採用する。
+
+各Newton計算では吸込絶対湿度を固定し、湿気回路網の更新に合わせて能力式を再評価する。吹出湿度の割線反復は同じ要求設定・風量・コイル状態について履歴を利用する。吹出湿度が一致しても全熱量の差が0.001 Wを超える場合は再評価する。湿度境界反復の予算の約半分を従来処理に残す。湿度・圧力・縮約前の熱収支・発停・最終能力の検査は維持する。
+
+設定維持に戻った後、風量と除湿量の変化で全熱量が上限を超える場合がある。逐次処理では上限熱量に対応する速度比への増速を先に試し、必要なら従来の能力探索の許容幅が上限内に収まるよう探索目標を下げる。上限付近での最小の増速量は探索しない。
+
+[単室・年間の検証結果](../../docs/records/duct_cooling_2026-12-17.md)
+
 ## 再現と判定
 
 リポジトリの engine ディレクトリでビルド済みソルバを指定する。
 
 ```sh
-VTSIMNX_TEST_SOLVER="$PWD/build/vtsimnx_solver" python -m pytest tests_py/test_heating_constraint.py tests_py/test_cooling_constraint.py tests_py/test_duct_heat_fan.py tests_py/test_duct_heating_limit.py tests_py/test_reheat_constraint.py tests_py/test_fleet_control.py
+VTSIMNX_TEST_SOLVER="$PWD/build/vtsimnx_solver" python -m pytest tests_py/test_heating_constraint.py tests_py/test_cooling_constraint.py tests_py/test_duct_heat_fan.py tests_py/test_duct_heating_limit.py tests_py/test_duct_cooling_limit.py tests_py/test_reheat_constraint.py tests_py/test_fleet_control.py
 ```
 
 単室の外気導入量は 0.05 m³/s、室の熱容量は 240 kJ/K、外皮熱コンダクタンスは 150 W/K。外気温 $T_o$、前時刻の室温 $T_n$、$S=C/\Delta t$、$H=150+0.05\rho c_p$ とすると、運転時の独立な後退オイラー解は

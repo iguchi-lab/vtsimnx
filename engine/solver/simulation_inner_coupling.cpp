@@ -327,7 +327,7 @@ void runInnerCoupling(InnerCouplingContext& ctx,
     detail::TemperatureOscillation oscillation;
     aircon::airflow::HeatSpeedTrial heatSpeed;
     heatSpeed.startup = ctx.startedOff && outerIteration == 1;
-    const bool tryHeatSpeed = ctx.constants.pressureCalc && ctx.constants.temperatureCalc &&
+    const bool tryHeatSpeed = !ctx.holdCoolingSpeed && ctx.constants.pressureCalc && ctx.constants.temperatureCalc &&
         aircon::airflow::HeatSpeedTrial::enabled();
     const bool coupledFan = tryHeatSpeed && aircon::airflow::HeatSpeedTrial::coupledFanEnabled();
     bool refinePressure = false;
@@ -339,7 +339,9 @@ void runInnerCoupling(InnerCouplingContext& ctx,
         cause = metrics->couplingProfile->seen ? "outer_restart" : "first";
     }
 
-    const char* mode = outerIteration == 0 ? std::getenv("VTSIMNX_BETA_COUPLING") : nullptr;
+    // Only a supply humidity update can reopen our own active cooling
+    // constraint. Never override a controller bracket or a rejected state.
+    const char* mode = (outerIteration == 0 || ctx.refreshDuctCooling) ? std::getenv("VTSIMNX_BETA_COUPLING") : nullptr;
     const bool automatic = mode && std::string_view(mode) == "auto_hvac";
     const bool hvacMode = mode && (automatic || std::string_view(mode) == "newton_hvac");
     bool reuseDryState = false;
@@ -359,6 +361,8 @@ void runInnerCoupling(InnerCouplingContext& ctx,
             if (!solveDuct) pendingNewton = false;
         }
     }
+
+    if (!solveDuct) ctx.refreshDuctCooling = false;
 
     while (true) {
         ++coupledIter;
@@ -407,7 +411,8 @@ void runInnerCoupling(InnerCouplingContext& ctx,
         // humidity/latent iteration and outer controls. Snapshot before solving.
         const bool hvacSolved = hvacTrial &&
             beta_coupling::tryPrediction(ctx.ventilation, ctx.thermal, ctx.constants, ctx.logs,
-                                         automatic && metrics ? &metrics->autoRejection : nullptr, solveDuct);
+                                         automatic && metrics ? &metrics->autoRejection : nullptr, solveDuct,
+                                         &ctx.refreshDuctCooling);
         if (automatic && hvacTrial && metrics) {
             metrics->autoAttempted = true;
             metrics->autoSolved = hvacSolved;
@@ -591,6 +596,11 @@ void runInnerCoupling(InnerCouplingContext& ctx,
         // moist enthalpy. Even a tiny change to latent forcing requires a solve.
         reuseDryState = (hvacSolved || reuseDryState) && humidityActive &&
             !ctx.constants.moistEnthalpyEnabled && latentPrev == heatSources.humidityLatent;
+        // The active wet-coil heat row also depends on return humidity.
+        if (ctx.refreshDuctCooling && (rawHumidityChange > 1e-10 || !reuseDryState)) {
+            reuseDryState = false;
+            pendingNewton = true;
+        }
         CoupledDelta delta{};
         if (ctx.constants.pressureCalc) {
             delta.pressureChange =
@@ -666,6 +676,11 @@ void runInnerCoupling(InnerCouplingContext& ctx,
         logInnerCouplingDelta(ctx.logs, logEnabled, delta, lastLatentAppliedW, lastHumiditySolveStats);
 
         if (eval.action == InnerCouplingAction::BreakConverged) {
+            // A room-level humidity tolerance can still leave a large
+            // capacity error at the inlet. Refresh before testing the coil.
+            if (ctx.refreshDuctCooling && pendingNewton && humidityActive &&
+                rawHumidityChange > 1e-10 && coupledIter < detail::effectiveMaxCouplingIterations(ctx.constants))
+                continue;
             logInnerCouplingConverged(ctx.logs, logEnabled, coupledIter);
             break;
         }

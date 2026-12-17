@@ -14,6 +14,7 @@ class ThermalNetwork;
 namespace aircon::airflow {
 
 bool ductNewtonEnabled();
+bool ductCoolingLimitEnabled();
 void applyFanAffinity(EdgeProperties& edge, double speedRatio);
 bool isDuctCentralModel(const VertexProperties& nodeProps);
 

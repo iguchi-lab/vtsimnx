@@ -195,7 +195,8 @@ bool AirconController::applySupplyHumidityBoundary(ThermalNetwork& thermalNetwor
                                                    double xTol,
                                                    std::ostream& logs,
                                                    bool* supplyHumidityChanged,
-                                                   std::vector<AirconStateProposal>* outProposals) const {
+                                                   std::vector<AirconStateProposal>* outProposals,
+                                                   bool ductCoolingLimited) const {
     const double oldSupplyX = nodeProps.current_x;
     const double residual = loads.supplyX - oldSupplyX;
     const bool humidityPriority = aircon::humidity_control::enabled(nodeProps) &&
@@ -210,8 +211,12 @@ bool AirconController::applySupplyHumidityBoundary(ThermalNetwork& thermalNetwor
         aircon::humidity_control::enabled(nodeProps) && aircon::humidity_control::simultaneous(nodeProps) &&
         loads.condensationRateKgPerS > 0.0 && !loads.humidityCapacityLimited &&
         !loads.saturationLimited && nodeProps.aircon_control_state != AirconControlState::CapacityLimited;
+    // At fixed total power the unmet temperature is an output, not a
+    // new control request. Keep secant history across moisture updates.
+    const double request = ductCoolingLimited ? nodeProps.current_requested_pre_temp : nodeProps.current_pre_temp;
     const double relaxation = timestep_.boundaryIterations[airconKey].relaxation(
-        oldSupplyX, residual, nodeProps.current_pre_temp, context.airFlowRate, loads.regime, humidityPriority || reheat, wet);
+        oldSupplyX, residual, request, context.airFlowRate, loads.regime,
+        humidityPriority || reheat || ductCoolingLimited, wet);
     const bool boundaryChanged = aircon::latent::applySupplyHumidityToAirconNode(
         thermalNetwork, airconKey, loads, xTol, relaxation);
     if (logVerbosity_ > 0 && (boundaryChanged || logVerbosity_ >= 2)) {
