@@ -2,6 +2,8 @@
 
 `engine/app/settings.py` の `ENV_CATALOG` から生成。
 
+C++ソルバの計算・診断用環境変数は [ソルバ環境変数一覧](solver_env_vars.md) を参照。
+
 | 変数 | 既定 | 種別 | 説明 |
 |---|---|---|---|
 | `VTSIMNX_MAX_WORKERS` | 1 | int | ジョブ ThreadPool 上限 |
