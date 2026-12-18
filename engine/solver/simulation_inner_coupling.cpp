@@ -736,6 +736,12 @@ void runInnerCoupling(InnerCouplingContext& ctx,
         const auto hrvError = hasRecovery
             ? hrv::boundaryError(ctx.thermal,ctx.ventilation,ctx.constants.moistEnthalpyEnabled)
             : hrv::BoundaryError{};
+        // A recovery outlet can still oscillate below the general room
+        // tolerance. Retain its reversal history until its own check passes.
+        if (ctx.constants.moistEnthalpyEnabled && hasRecovery && humidityActive &&
+            hrvError.humidity >= hrvHumidityTolerance(ctx.constants)) {
+            humidityPending = true;
+        }
         const bool pressureBoundarySettled = !hasRecovery || !ctx.constants.pressureCalc ||
             ctx.constants.temperatureCalc || !ctx.constants.humidityCalc ||
             calculateTemperatureChangeByVertex(ctx.thermal.getGraph(),snap.temperature) <
