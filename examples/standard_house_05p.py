@@ -70,11 +70,11 @@ def envelope(weather):
     return house.compose_surfaces(rows, bound), solar["日射熱取得量（水平上向き）"]
 
 
-def ventilation(nodes):
+def ventilation(nodes, *, gap_scale=1):
     # 第3種換気用の給気口と排気ファンを除く。実開口・隙間・空調ダクトは残す。
     remove = {"南->和室", "北->台所", "南->LD", "北->クローゼット", "南->寝室",
               "南->子供室1", "南->子供室2", "1階トイレ->北", "2階トイレ->北"}
-    branches = [b for b in house.gap_network(1, central_air=True) if b["key"] not in remove]
+    branches = [b for b in house.gap_network(gap_scale, central_air=True) if b["key"] not in remove]
     units = []
     floors = [
         ({"和室": 1, "台所": 1, "LD": 2}, ["ホール", "洗面所", "1階トイレ"]),
@@ -100,7 +100,7 @@ def ventilation(nodes):
     return branches, units
 
 
-def build_input_data(weather_file: Path) -> dict:
+def build_input_data(weather_file: Path, *, gap_scale=1) -> dict:
     weather = vt.read_hasp(weather_file)
     if len(weather) != 8760:
         raise ValueError("1時間ごとの平年8760時間のHASP気象データを指定してください。")
@@ -117,7 +117,7 @@ def build_input_data(weather_file: Path) -> dict:
         nocturnal_to_surface_temp_coeff=0.003, spinup=True,
     )
     nodes.append({"key": "地下1m", "t": ground})
-    branches, units = ventilation(nodes)
+    branches, units = ventilation(nodes, gap_scale=gap_scale)
     return to_jsonable({
         "simulation": {
             "index": {"start": "2026-01-01 00:00:00", "end": "2026-12-31 23:00:00",
