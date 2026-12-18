@@ -1,4 +1,4 @@
-"""Annual HVAC rollout checks on the stored fixed-ventilation AC4 house (#320)."""
+"""Annual HVAC rollout checks on AC4, with and without a pressure loop (#320)."""
 import hashlib
 import json
 import os
@@ -17,8 +17,18 @@ from .helpers import read_series_matrix
 
 @pytest.mark.physics
 @requires_solver
-def test_annual_ac4_modes(monkeypatch, solver_workdir, capsys):
+@pytest.mark.parametrize("pressure", [False, True])
+def test_annual_ac4_modes(monkeypatch, solver_workdir, capsys, pressure):
     raw = load_standard_house_source()
+    if pressure:
+        # Controlled sensitivity case, not the Tokyo research gap network.
+        nodes = {node["key"]: node for node in raw["nodes"]}
+        nodes["LD"].update(calc_p=True, p=0.)
+        wind = np.where(np.arange(8760) % 24 < 12, 2., -2.)
+        for label, sign in (("windA", 1), ("windB", -1)):
+            raw["nodes"].append(dict(key=label, t=nodes["外部"]["t"], p=(sign*wind).tolist()))
+            raw["ventilation_branches"].append(dict(key=label+"->LD", a=25., n=1.5))
+        raw["simulation"].setdefault("calc_flag", {})["p"] = True
     config = build_config(deepcopy(raw), output_path=None)
     config["simulation"].setdefault("log", {})["verbosity"] = 0
     assert raw["simulation"]["index"]["timestep"] == 3600
@@ -35,7 +45,7 @@ def test_annual_ac4_modes(monkeypatch, solver_workdir, capsys):
     report(source=hashlib.sha256(SOURCE.read_bytes()).hexdigest(),
            solver=hashlib.sha256(Path(sr.SOLVER_EXE).read_bytes()).hexdigest(),
            models=[u.get("model") for u in units.values()],
-           pressure=raw["simulation"].get("calc_flag", {}).get("p"))
+           pressure_case=pressure)
 
     def run(name, mode=None, constraints=False):
         with monkeypatch.context() as env:
@@ -46,6 +56,9 @@ def test_annual_ac4_modes(monkeypatch, solver_workdir, capsys):
             out = sr.run_solver(deepcopy(config), run_id=name, write_manifest=False)
         assert out.get("status") == "ok", out.get("error") or out.get("error_code")
         art = sr.resolve_artifact_path(str(out["artifact_dir"]))
+
+        if art is None:
+            art = solver_workdir / "work" / out["artifact_dir"]
 
         def read(field):
             keys, rows = read_series_matrix(art, out, "aircon_" + field)
@@ -62,16 +75,28 @@ def test_annual_ac4_modes(monkeypatch, solver_workdir, capsys):
         assert heat.any() and cool.any()
         assert np.all((q + latent)[~(heat | cool)] == 0.)
         stats = out.get("metrics", {}).get("auto_hvac", {})
-        report(case=name, heating_kWh=abs(q[heat]).sum()/1000,
+        report(case=name, pressure_case=pressure, heating_kWh=abs(q[heat]).sum()/1000,
                cooling_kWh=(abs(q[cool])+abs(latent[cool])).sum()/1000,
                power_kWh=power.sum()/1000, max_unmet_K=abs(unmet).max(),
                unmet_unit_hours=int((abs(unmet) > .1).sum()),
                newton=stats.get("newton_accepted"), fallback=stats.get("fallback"))
+        if pressure:
+            if mode == "auto_hvac":
+                assert stats["newton_accepted"] > 0
+            keys, rows = read_series_matrix(art, out, "vent_flow_rate")
+            wind_flow = np.asarray(rows)[:, keys.index("windA->LD")]
+            assert wind_flow.min() < 0. < wind_flow.max()
         return np.stack([q, latent, power, unmet])
 
     run("default")
     sequential = run("sequential", "sequential_hvac")
     automatic = run("auto", "auto_hvac")
     run("limited", "auto_hvac", True)
-    # Fixed ventilation has no pressure system for Newton to solve.
-    np.testing.assert_array_equal(automatic, sequential)
+    if pressure:
+        gap = abs(automatic - sequential)
+        report(max_gap=gap.max(axis=(1, 2)).tolist(), power_delta_kWh=float(
+            (automatic[2] - sequential[2]).sum()/1000))
+        np.testing.assert_allclose(automatic[:3], sequential[:3], rtol=0, atol=.1)
+        np.testing.assert_allclose(automatic[3], sequential[3], rtol=0, atol=.001)
+    else:
+        np.testing.assert_array_equal(automatic, sequential)
