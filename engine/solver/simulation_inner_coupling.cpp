@@ -277,13 +277,6 @@ void runDecoupledHumidityStep(InnerCouplingContext& ctx,
     }
     const auto sharedNodeState = makeSharedNodeStateArgs(ctx.thermal);
     const bool hasRecovery = hrv::hasRecovery(ctx.thermal);
-    const bool humidityDependentHeating = ctx.constants.humidityCalc && [&] {
-        const auto& g = ctx.thermal.getGraph();
-        for (auto v : boost::make_iterator_range(boost::vertices(g)))
-            if (g[v].type == "aircon" && g[v].on && aircon::capacity::heatingConstraintEnabled(g[v]))
-                return true;
-        return false;
-    }();
     for (std::size_t pass = 0;; ++pass) {
         if (hasRecovery) hrv::updateSupplyBoundaries(ctx.thermal, ctx.ventilation, false,
             ctx.logs, ctx.constants.logVerbosity, false, true);
@@ -360,6 +353,14 @@ void runInnerCoupling(InnerCouplingContext& ctx,
     const bool latentActive = latentCouplingActive(ctx.constants);
     const bool hasRecovery = hrv::hasRecovery(ctx.thermal);
     const LatentCouplingMode latentMode = latentCouplingModeFromConstants(ctx.constants);
+    const bool humidityDependentHeating = ctx.constants.humidityCalc &&
+        aircon::capacity::heatingConstraintRequested() && [&] {
+        const auto& g = ctx.thermal.getGraph();
+        for (auto v : boost::make_iterator_range(boost::vertices(g)))
+            if (g[v].type == "aircon" && g[v].on && aircon::capacity::heatingConstraintEligible(g[v]))
+                return true;
+        return false;
+    }();
     const std::size_t minCouplingIters = forceMinTwoCouplingIters ? 2 : 1;
     const double dt = static_cast<double>(ctx.constants.timestep);
 
