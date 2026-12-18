@@ -387,8 +387,8 @@ bool AirconController::checkAndAdjustCapacity(ThermalNetwork& thermalNetwork,
     // The equipment's enthalpy rise/drop is independent of how the air
     // flow is found. Fixed-volume circuits also provide a dry-air mass flow
     // through prepareRuntimeContext; pressure solving is not a prerequisite.
-    const bool checkEnthalpy = beta && beta_coupling::usesHvacLoads(beta) &&
-        constants.humidityCalc && constants.temperatureCalc;
+    const bool checkEnthalpy = constants.humidityCalc && constants.temperatureCalc;
+    const bool standardLoads = aircon::capacity::directCapacityEnabled();
     std::vector<Candidate> candidates;
     std::size_t runningUnits = 0;
     // Evaluate the whole fleet from one state, then apply boundaries together.
@@ -402,8 +402,13 @@ bool AirconController::checkAndAdjustCapacity(ThermalNetwork& thermalNetwork,
         // Re-evaluate #291 with the settled intake humidity and flow, even
         // after an ordinary fallback or a fan correction. The existing bracket
         // re-solves the network at a relaxed setpoint instead of clipping T.
-        nodeProps.aircon_step.rac_enthalpy_load = checkEnthalpy && nodeProps.model=="RAC" &&
-            nodeProps.in_node==nodeProps.set_node &&
+        const bool rac = nodeProps.model == "RAC";
+        // Explicit HVAC comparison modes historically included RAC enthalpy
+        // even when the active constraints were disabled.
+        const bool equipment = (standardLoads && (rac || nodeProps.model == "CRIEPI")) ||
+            (rac && beta && beta_coupling::usesHvacLoads(beta));
+        nodeProps.aircon_step.rac_enthalpy_load = checkEnthalpy && equipment &&
+            nodeProps.in_node == nodeProps.set_node &&
             nodeProps.control_mode==AirconControlMode::TemperaturePriority &&
             context.airFlowRate>aircon::tol::kHasFlowM3s;
         const bool ductEnthalpy =

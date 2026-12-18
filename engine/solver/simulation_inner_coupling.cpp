@@ -353,12 +353,19 @@ void runInnerCoupling(InnerCouplingContext& ctx,
     const bool latentActive = latentCouplingActive(ctx.constants);
     const bool hasRecovery = hrv::hasRecovery(ctx.thermal);
     const LatentCouplingMode latentMode = latentCouplingModeFromConstants(ctx.constants);
-    const bool humidityDependentHeating = ctx.constants.humidityCalc &&
-        aircon::capacity::heatingConstraintRequested() && [&] {
+    const bool humidityDependentCapacity = ctx.constants.humidityCalc &&
+        aircon::capacity::directCapacityEnabled() && [&] {
         const auto& g = ctx.thermal.getGraph();
         for (auto v : boost::make_iterator_range(boost::vertices(g)))
-            if (g[v].type == "aircon" && g[v].on && aircon::capacity::heatingConstraintEligible(g[v]))
-                return true;
+            if (g[v].type == "aircon" && g[v].on) {
+                const auto& unit = g[v];
+                if (aircon::capacity::heatingConstraintEligible(unit)) return true;
+                // Even with prescribed airflow the attainable cooling load
+                // depends on the return humidity after the moisture solve.
+                if (!ctx.constants.pressureCalc && unit.current_mode == AirconRequestedMode::Cooling &&
+                    unit.in_node == unit.set_node && (unit.model == "RAC" || unit.model == "CRIEPI") &&
+                    unit.control_mode == AirconControlMode::TemperaturePriority) return true;
+            }
         return false;
     }();
     const std::size_t minCouplingIters = forceMinTwoCouplingIters ? 2 : 1;
@@ -664,7 +671,7 @@ void runInnerCoupling(InnerCouplingContext& ctx,
         // moist enthalpy. Even a tiny change to latent forcing requires a solve.
         reuseDryState = !ctx.constants.ventilationMoistDensity && (hvacSolved || reuseDryState) && humidityActive &&
             !ctx.constants.moistEnthalpyEnabled && latentPrev == heatSources.humidityLatent;
-        if (humidityDependentHeating && rawHumidityChange > 1e-10) reuseDryState = false;
+        if (humidityDependentCapacity && rawHumidityChange > 1e-10) reuseDryState = false;
         // An active duct limit depends on return humidity in both modes.
         if (ctx.refreshDuctLimit && (rawHumidityChange > 1e-10 || !reuseDryState)) {
             reuseDryState = false;
@@ -729,7 +736,7 @@ void runInnerCoupling(InnerCouplingContext& ctx,
         if (coupledIter == 1 && humidityActive && ctx.constants.temperatureCalc &&
             !ctx.constants.pressureCalc && passTemperatureAlpha >= 1.0 &&
             ctx.constants.humidityRelaxation >= 1.0 &&
-            (!humidityDependentHeating || rawHumidityChange <= 1e-10) &&
+            (!humidityDependentCapacity || rawHumidityChange <= 1e-10) &&
             (!ctx.constants.moistEnthalpyEnabled ||
              delta.humidityChange < detail::couplingHumidityTol(ctx.constants))) {
             bool latentSettled = true;

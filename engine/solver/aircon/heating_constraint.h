@@ -6,9 +6,9 @@
 
 namespace aircon::capacity {
 
-inline bool heatingConstraintRequested() {
+inline bool directCapacityEnabled() {
     const char* flag = std::getenv("VTSIMNX_BETA_HVAC_CONSTRAINTS");
-    return flag && std::string_view(flag) == "1";
+    return !flag || std::string_view(flag) == "1";
 }
 
 inline bool heatingConstraintEligible(const VertexProperties& unit) {
@@ -18,7 +18,7 @@ inline bool heatingConstraintEligible(const VertexProperties& unit) {
 }
 
 inline bool heatingConstraintEnabled(const VertexProperties& unit) {
-    return heatingConstraintEligible(unit) && heatingConstraintRequested();
+    return heatingConstraintEligible(unit) && directCapacityEnabled();
 }
 
 } // namespace aircon::capacity

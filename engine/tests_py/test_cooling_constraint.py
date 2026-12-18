@@ -12,14 +12,20 @@ from vtsimnx.models.room_ac import make_room_ac_spec
     *(("CRIEPI", "temperature_priority", "rh95", moist, True, dt, solver)
       for moist in (False, True) for dt in (60, 300, 600, 3600)
       for solver in ("sequential_hvac", "auto_hvac")),
+    *(("CRIEPI", "temperature_priority", "rh95", False, True, dt, None)
+      for dt in (60, 300, 600, 3600)),
     *(("RAC", "humidity_priority", method, False, True, 60, "auto_hvac")
       for method in ("bf", "rh95", "coil_aoaf")),
     *(("RAC", "temperature_priority", "rh95", True, mass, dt, "auto_hvac")
       for mass, dt in [(True, 60), (True, 300), (False, 60), (False, 300)]),
 ])
 def test_cooling_constraint(model, control, method, moist, mass, dt, solver, tmp_path, monkeypatch):
-    monkeypatch.setenv("VTSIMNX_BETA_HVAC_CONSTRAINTS", "1")
-    monkeypatch.setenv("VTSIMNX_BETA_COUPLING", solver)
+    if solver is None:
+        monkeypatch.delenv("VTSIMNX_BETA_HVAC_CONSTRAINTS", raising=False)
+        monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
+    else:
+        monkeypatch.setenv("VTSIMNX_BETA_HVAC_CONSTRAINTS", "1")
+        monkeypatch.setenv("VTSIMNX_BETA_COUPLING", solver)
     raw = case(control, count=10)
     n = 3600 // dt
     raw["simulation"]["index"].update(length=10*n, timestep=dt, end=f"2000-01-01T09:{60-dt//60:02d}:00")

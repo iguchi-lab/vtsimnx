@@ -149,8 +149,7 @@ bool solveHeatingConstraint(Graph& graph, detail::DirectTSolverContext& ctx,
 
 std::optional<DirectReturnCircuit> coolingCircuit(const Graph& graph, const detail::TopologyCache& topo,
                                               const SimulationConstants& constants) {
-    const char* enabled = std::getenv("VTSIMNX_BETA_HVAC_CONSTRAINTS");
-    if (!enabled || std::string_view(enabled) != "1" || !constants.humidityCalc ||
+    if (!aircon::capacity::directCapacityEnabled() || !constants.humidityCalc ||
         !constants.moistureCouplingEnabled) return {};
     if (topo.graphPtr != &graph) return {};
     Vertex ac = std::numeric_limits<Vertex>::max();
@@ -164,7 +163,8 @@ std::optional<DirectReturnCircuit> coolingCircuit(const Graph& graph, const deta
     if ((unit.model != "RAC" && unit.model != "CRIEPI") ||
         unit.current_mode != AirconRequestedMode::Cooling || unit.in_node != unit.set_node ||
         (unit.control_mode != AirconControlMode::TemperaturePriority &&
-         unit.control_mode != AirconControlMode::HumidityPriority)) return {};
+         (unit.control_mode != AirconControlMode::HumidityPriority ||
+          !std::getenv("VTSIMNX_BETA_HVAC_CONSTRAINTS")))) return {};
     return directReturnCircuit(graph, topo, ac);
 }
 
@@ -512,8 +512,9 @@ void solveTemperaturesLinearDirect(ThermalNetwork& network,
     auto& storage = ctx.topology.moist.dedicatedStorage;
     storage.clear();
     if (constants.moistEnthalpyEnabled && !ctx.topology.dedicatedAirEdges.empty()) {
-        const char* flag = std::getenv("VTSIMNX_BETA_HVAC_CONSTRAINTS");
-        if (flag && std::string_view(flag) == "1") {
+        // A dedicated air-storage edge already carries the full vapour term.
+        // Do not add it again to the parallel lumped dry heat capacity.
+        if (aircon::capacity::directCapacityEnabled()) {
             storage.assign(boost::num_vertices(graph), false);
             for (const auto& [air, edge] : ctx.topology.dedicatedAirEdges)
                 if (graph[edge].current_enabled) storage[air] = true;
