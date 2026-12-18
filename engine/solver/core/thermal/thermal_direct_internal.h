@@ -93,6 +93,16 @@ struct TopologyCache {
     bool initialized = false;
 };
 
+// An operating unit holds the setpoint row. Its outlet row carries the
+// entire room equation, including scheduled and phase-change sources.
+inline Vertex balanceVertex(const Graph& graph, const TopologyCache& topo, Vertex v) {
+    if (graph[v].getTypeCode() == VertexProperties::TypeCode::Aircon && graph[v].on) {
+        const Vertex room = topo.airconSetVertex[static_cast<size_t>(v)];
+        if (room != std::numeric_limits<Vertex>::max()) return room;
+    }
+    return v;
+}
+
 // 移流・空調・湿り容量に触れない行（壁体内部など）の組立を省くための控え。
 // これらの行の係数は枝の enable だけで決まるので、enable が同じ間は A をそのまま残し、
 // 右辺だけを通常の組立と同じ順序で計算し直す（結果はビット単位で一致する）。

@@ -158,21 +158,14 @@ void buildLinearSystemAbsoluteFast(const Graph& graph, const TopologyCache& topo
         }
 
         Vertex v = topo.parameterIndexToVertex[i];
-        system.b[i] += thermal_edge_physics::heatSourceToRhs(graph[v].heat_source);
+        const Vertex balance = balanceVertex(graph, topo, v);
+        system.b[i] += thermal_edge_physics::heatSourceToRhs(graph[balance].heat_source);
         if (reuseConstantRows && plan.isConstant[i]) {
             system.b[i] = constantRowRhs(graph, plan, i, system.b[i]);
             continue;
         }
 
-        if (graph[v].getTypeCode() == VertexProperties::TypeCode::Aircon && graph[v].on) {
-            Vertex setV = topo.airconSetVertex[static_cast<size_t>(v)];
-            if (setV != std::numeric_limits<Vertex>::max())
-                processNodeNet(i, topo.rowIndexMaps[i], setV, 1.0);
-            else
-                processNodeNet(i, topo.rowIndexMaps[i], v, 1.0);
-        } else {
-            processNodeNet(i, topo.rowIndexMaps[i], v, 1.0);
-        }
+        processNodeNet(i, topo.rowIndexMaps[i], balance, 1.0);
     }
     // A zero-volume plenum disconnected by a stopped fan has no temperature
     // equation. Retaining its last temperature is a gauge, not added heat.

@@ -213,6 +213,36 @@ int main() {
         ThermalSolverLinearDirect::solveTemperaturesLinearDirect(isolated, constants, log, isolated.directTContext());
         expectTrue(!isolated.getLastThermalConverged(), "isolated heat source cannot be accepted");
     }
+    // The setpoint moves the room balance to the AC row, including the
+    // node source. A change of source alone must also work with cached A.
+    {
+        ThermalNetwork controlled;
+        n.heat_source = 1.0;
+        controlled.addNode(n);
+        controlled.addNode(k);
+        ac.calc_t = true;
+        ac.on = true;
+        controlled.addNode(ac);
+        controlled.addEdge(cond);
+        adv.source = "AC";
+        adv.target = "N";
+        adv.flow_rate = 0.1;
+        controlled.addEdge(adv);
+        const auto before = ThermalSolverLinearDirect::getDirectTCacheStats(controlled.directTContext());
+        for (double source : {1., -3., 0.}) {
+            controlled.getNode("N").heat_source = source;
+            ThermalSolverLinearDirect::solveTemperaturesLinearDirect(
+                controlled, constants, log, controlled.directTContext());
+            const double room = controlled.getNode("N").current_t;
+            const double supply = controlled.getNode("AC").current_t;
+            expectTrue(controlled.getLastThermalConverged(), "controlled room heat balance");
+            expectTrue(std::abs(room - 22.) < 1e-9, "room remains at setpoint");
+            expectTrue(std::abs(1.2 * 0.1 * 1006. * (supply - room) + source - 2.) < 1e-8,
+                       "supply heat plus node source equals 2 W wall loss");
+        }
+        const auto after = ThermalSolverLinearDirect::getDirectTCacheStats(controlled.directTContext());
+        expectTrue(after.rhsOnlyBuild >= before.rhsOnlyBuild + 2, "node source uses cached RHS");
+    }
     if (g_failures == 0) {
         std::cout << "[OK] all tests passed\n";
         return 0;
