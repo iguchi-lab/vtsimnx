@@ -102,6 +102,26 @@ int main() {
         const auto constants = makeConstants();
         std::ostringstream logs;
         TimingList timings;
+        {
+            VentilationNetwork vent;
+            ThermalNetwork thermal;
+            HumidityNetwork humidity;
+            auto input = constants;
+            input.ventilationTolerance = 5e-7;
+            input.pressureCalc = true;
+            input.moistEnthalpyEnabled = true;
+            simulation::InnerCouplingContext wet{vent, thermal, humidity, input, logs, timings, "wet"};
+            wet.refineCondensationFlow();
+            expectNear(wet.constants.ventilationTolerance, 5e-9, 0., "wet correction refines flow");
+            expectNear(input.ventilationTolerance, 5e-7, 0., "next attempt retains input tolerance");
+            wet.constants.ventilationTolerance = 1e-10;
+            wet.refineCondensationFlow();
+            expectNear(wet.constants.ventilationTolerance, 1e-10, 0., "preserve stricter input");
+            input.moistEnthalpyEnabled = false;
+            simulation::InnerCouplingContext dry{vent, thermal, humidity, input, logs, timings, "dry"};
+            dry.refineCondensationFlow();
+            expectNear(dry.constants.ventilationTolerance, 5e-7, 0., "sensible solver unchanged");
+        }
 
         // ------------------------------------------------------------------
         // disabled humidity_generation は 0

@@ -483,6 +483,7 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
             // 状態は変わっていないので再検査せず、ログだけ出す。
             if (condensation && condensation->advance(ctx.thermal.getGraph(), ctx.constants.timestep, heatSources.scheduled)) {
                 acceptedCandidateHeatSources = heatSources;
+                innerCtx.refineCondensationFlow();
                 recordPass("room_condensation");
                 continue;
             }
