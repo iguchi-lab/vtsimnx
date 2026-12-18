@@ -44,6 +44,7 @@ VTSIMNX_BETA_COUPLING=auto_hvac ./vtsimnx_solver input.json output.json
 |ineligible / duct_sequential / rac_opposite_start / cooldown|対象外・ダクト機運転・初期室温による予測・一時休止のため従来法を選択|
 |duct_ineligible / duct_load|㉘の機器・回路条件外、または必要顕熱が停止域・逆方向・能力超過|
 |not_attempted / accepted|Newton選択後に未試行・内側採用|
+|heating_capacity|電中研暖房の設定温度を維持する候補が機器上限を超過。逐次法で能力制約を再評価する|
 |rac_opposite_load / rac_capacity|候補の吹出温度差が運転方向と逆・エンタルピー差に基づく上限超過|
 |rac_temperature_guard|数値保護の吹出温度範囲を逸脱|
 |rac_invalid_state / rac_missing_limit / rac_invalid_humidity / rac_latent_or_reheat / rac_invalid_bound|RACの状態、能力、湿度、潜熱処理、限界温度の検査で不採用|
@@ -55,3 +56,5 @@ VTSIMNX_BETA_COUPLING=auto_hvac ./vtsimnx_solver input.json output.json
 `rac_opposite_start` は試行前の予測、`rac_opposite_load` は求解した候補の判定である。両者を合算してNewton不採用率を求めない。自動選択は最短時間を保証しない。
 
 [空調能力・全熱交換換気・表面結露の検証と再実行手順（2026年12月18日）](../../docs/records/hvac_validation_2026-12-18.md)
+
+[個別空調4台の年間比較と適用範囲（2026年12月18日）](../../docs/records/ac4_annual_modes_2026-12-18.md)

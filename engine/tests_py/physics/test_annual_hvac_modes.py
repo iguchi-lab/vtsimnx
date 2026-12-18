@@ -88,10 +88,15 @@ def test_annual_ac4_modes(monkeypatch, solver_workdir, capsys, pressure):
                newton=stats.get("newton_accepted"), fallback=stats.get("fallback"))
         if pressure:
             if mode == "auto_hvac":
-                assert stats["newton_accepted"] > 0
+                # Idle acceptances alone do not exercise HVAC selection.
+                for state in ("single", "multiple"):
+                    assert stats["by_state"][state]["accepted"] > 0
+                if constraints:
+                    assert stats["by_state"]["single"].get("heating_capacity", 0) > 0
             keys, rows = read_series_matrix(art, out, "vent_flow_rate")
             wind_flow = np.asarray(rows)[:, keys.index("windA->LD")]
             assert -.03 < wind_flow.min() < 0. < wind_flow.max() < .03
+            assert np.all(wind_flow * wind > 0.)
             report(case=name, flow_range_m3s=[wind_flow.min(), wind_flow.max()])
         return np.stack([q, latent, power, unmet])
 
@@ -101,9 +106,9 @@ def test_annual_ac4_modes(monkeypatch, solver_workdir, capsys, pressure):
     limited = run("limited", "auto_hvac", True)
     sequential_limited = run("sequential_limited", "sequential_hvac", True)
 
-    def compare(ref, candidate, constraints):
+    def compare(ref, candidate, comparison):
         gap = abs(candidate - ref)
-        report(constraints=constraints, max_gap=gap.max(axis=(1, 2)).tolist(),
+        report(comparison=comparison, max_gap=gap.max(axis=(1, 2)).tolist(),
                power_delta_kWh=float((candidate[2] - ref[2]).sum()/1000))
         if pressure:
             np.testing.assert_allclose(candidate[:3], ref[:3], rtol=0, atol=.1)
@@ -111,8 +116,11 @@ def test_annual_ac4_modes(monkeypatch, solver_workdir, capsys, pressure):
         else:
             np.testing.assert_array_equal(candidate, ref)
 
-    compare(sequential, automatic, False)
-    compare(sequential_limited, limited, True)
+    # CRIEPI with no new constraints has the same load definition here.
+    compare(baseline, sequential, "default-vs-sequential")
+    compare(sequential, automatic, "solver")
+    compare(sequential_limited, limited, "solver-with-limits")
+    np.testing.assert_array_equal(abs(limited[3]) > .1, abs(sequential_limited[3]) > .1)
     changed = np.argwhere((abs(baseline[3]) > .1) != (abs(limited[3]) > .1))
     for hour, unit in changed[:10]:
         report(hour=int(hour)+1, unit=list(units)[unit], pressure_case=pressure,
