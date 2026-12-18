@@ -52,7 +52,7 @@ struct HeatingCircuit {
 };
 
 std::optional<HeatingCircuit> heatingCircuit(const Graph& graph, const detail::TopologyCache& topo,
-                                              Vertex ac) {
+                                              Vertex ac, bool humidityCalc) {
     const auto& unit = graph[ac];
     if (!aircon::capacity::heatingConstraintEnabled(unit)) return {};
     const auto circuit = directReturnCircuit(graph, topo, ac);
@@ -60,13 +60,11 @@ std::optional<HeatingCircuit> heatingCircuit(const Graph& graph, const detail::T
     std::string source;
     const auto rating = aircon::capacity::resolveMaxHeatCapacity(unit, OperationMode::Heating, source);
     if (!rating || !std::isfinite(*rating)) return {};
-    // Heating is a humidity passthrough: x_supply = x_return. In the
-    // moist enthalpy network, h_out - h_in = cp(x_return) * (T_out - T_in).
-    // Use the same dry-air mass flow and state equation as the load evaluator.
-    // The dry heat network retains its existing sensible-only approximation.
+    // The coil conserves humidity. Its enthalpy lift includes vapour cp
+    // even when the room equation transports only dry sensible heat.
     double cp = archenv::SPECIFIC_HEAT_AIR;
     double maxQ = *rating;
-    if (topo.moist.enabled) {
+    if (topo.moist.enabled || humidityCalc) {
         const double x = graph[circuit->room].current_x;
         if (!(x >= 0.) || !std::isfinite(x)) return {};
         cp = thermal_moist_air::moistAirCp(x);
@@ -90,7 +88,7 @@ bool solveHeatingConstraint(Graph& graph, detail::DirectTSolverContext& ctx,
     for (Vertex ac : topo.airconVertices) {
         const auto& unit = graph[ac];
         if (!unit.on) continue;
-        auto circuit = heatingCircuit(graph, topo, ac);
+        auto circuit = heatingCircuit(graph, topo, ac, constants.humidityCalc);
         if (!circuit) return false;
         units.push_back(*circuit);
         needsSolve |= t[circuit->outlet] - t[circuit->room] > circuit->lift;

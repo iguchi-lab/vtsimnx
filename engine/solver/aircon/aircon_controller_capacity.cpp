@@ -8,6 +8,7 @@
 #include "aircon/duct_operating_point.h"
 #include "aircon/aircon_onoff.h"
 #include "aircon/aircon_capacity.h"
+#include "aircon/heating_constraint.h"
 #include "aircon/aircon_airflow.h"
 #include "aircon/aircon_tolerances.h"
 #include "aircon/aircon_latent.h"
@@ -405,7 +406,8 @@ bool AirconController::checkAndAdjustCapacity(ThermalNetwork& thermalNetwork,
             nodeProps.in_node==nodeProps.set_node &&
             nodeProps.control_mode==AirconControlMode::TemperaturePriority &&
             context.airFlowRate>aircon::tol::kHasFlowM3s;
-        if (ThermalSolverLinearDirect::usesCoolingConstraint(thermalNetwork, airconKey, constants))
+        if ((constants.humidityCalc && aircon::capacity::heatingConstraintEnabled(nodeProps)) ||
+            ThermalSolverLinearDirect::usesCoolingConstraint(thermalNetwork, airconKey, constants))
             nodeProps.aircon_step.rac_enthalpy_load = true;
         auto loads = aircon::latent::estimateLatentProcess(
             context.validData, context.operationMode, context.heatCapacity, context.airFlowRate,

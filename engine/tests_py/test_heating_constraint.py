@@ -34,17 +34,29 @@ def test_heating_constraint(size, flow, rating, solver, tmp_path, monkeypatch):
     storage = 240000. / 60
     loss = 150. + 1.2 * 0.05 * 1006.
     room = 18.
+    humidity = .005
     expected = []
     for ambient, mode in zip(outside, modes):
         demand = storage * (21. - room) + loss * (21. - ambient)
-        q = min(rating, max(0., demand)) if mode == "HEATING" else 0.
+        # Indoor humidity changes by outdoor exchange only. Keep dry cp
+        # for the room and limit the unit by the actual enthalpy lift.
+        humidity = (48./60 * humidity + .06 * .003) / (48./60 + .06)
+        ratio = 1. + 1846. * humidity / 1006.
+        q = min((rating - .01) / ratio, max(0., demand)) if mode == "HEATING" else 0.
         room = (storage * room + loss * ambient + q) / (storage + loss)
-        expected.append((room, q))
-    temperature, heat = np.array(expected).T
+        expected.append((room, q * ratio, humidity))
+    temperature, heat, humidity = np.array(expected).T
+    np.testing.assert_allclose(read_series(art, out, "humidity_x", "room"),
+                               humidity, rtol=0, atol=1e-8)
     np.testing.assert_allclose(read_series(art, out, "thermal_temperature", "room"),
                                temperature, rtol=0, atol=1e-4)
     np.testing.assert_allclose(read_series(art, out, "aircon_sensible_heat", "AC"),
                                heat, rtol=0, atol=0.01)
+    supply = np.asarray(read_series(art, out, "thermal_temperature", "AC"))
+    mass = np.asarray(read_series(art, out, "vent_mass_flow_rate", "AC->room"))
+    delivered = mass * (1006. + 1846. * humidity) * (supply - temperature)
+    np.testing.assert_allclose(delivered, heat, atol=.03, rtol=0)
+    assert np.max(delivered) <= rating + .03
     power, cop = (np.asarray(read_series(art, out, name, "AC"))
                   for name in ("aircon_power", "aircon_cop"))
     np.testing.assert_allclose(power * cop, heat, atol=.02, rtol=0)

@@ -22,6 +22,7 @@
 
 #include "core/thermal/thermal_direct_internal.h"
 #include "core/thermal/thermal_schur.h"
+#include "core/thermal/thermal_moist_air.h"
 
 namespace ThermalSolverLinearDirect::detail {
 struct DryWallCache {
@@ -871,8 +872,11 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
                         std::string source;
                         const auto rating = aircon::capacity::resolveMaxHeatCapacity(
                             ac, OperationMode::Heating, source);
+                        const double cp = constants.humidityCalc
+                            ? thermal_moist_air::moistAirCp(model.tg[model.retained[room]].current_x)
+                            : archenv::SPECIFIC_HEAT_AIR;
                         const double load = thermal_moist_air::massFlowKgPerS(flow) *
-                            archenv::SPECIFIC_HEAT_AIR * (model.x[i] - model.x[room]);
+                            cp * (model.x[i] - model.x[room]);
                         if (rating && load > *rating) return reject("heating_capacity");
                         continue;
                     }
