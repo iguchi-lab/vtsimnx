@@ -5,6 +5,7 @@
 #include "vtsim_solver.h"
 #include "vtsimnx_solver_timing.h"
 
+#include <algorithm>
 #include <functional>
 #include <limits>
 #include <optional>
@@ -39,7 +40,8 @@ struct InnerCouplingContext {
     VentilationNetwork& ventilation;
     ThermalNetwork& thermal;
     HumidityNetwork& humidity;
-    const SimulationConstants& constants;
+    // Local to this timestep attempt. Never carry a tighter solve into the next step.
+    SimulationConstants constants;
     std::ostream& logs;
     TimingList& timings;
     std::string_view meta;
@@ -50,6 +52,13 @@ struct InnerCouplingContext {
     bool holdFanSpeed = false;
     // Only an actual provisional switch may discard the initial thermal trial.
     std::function<bool()> tryEarlyStop{};
+
+    void refineCondensationFlow() {
+        if (!constants.pressureCalc || !constants.moistEnthalpyEnabled) return;
+        // At x=0.01, 1.2 kg/m3 * 5e-9 m3/s * x is 0.216 mg/h.
+        // This sets the flow scale only. Each film still has to pass its own residual check.
+        constants.ventilationTolerance = std::min(constants.ventilationTolerance, 5e-9);
+    }
 };
 
 struct AirconIterationContext {
