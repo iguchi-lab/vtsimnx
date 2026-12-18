@@ -100,7 +100,7 @@ AirconController::CapacityUnitOutcome AirconController::advanceCapacityLimitSear
     VertexProperties& nodeProps,
     const RuntimeContext& context,
     const aircon::latent::LatentProcessResult& loads,
-    bool coordinateHumidityCapacity, std::size_t runningUnits,
+    bool serializeCapacitySearch, std::size_t runningUnits,
     std::string& capacitySearchKey,
     std::optional<double>& pendingRecovery,
     std::ostream& logs,
@@ -224,7 +224,7 @@ AirconController::CapacityUnitOutcome AirconController::advanceCapacityLimitSear
             std::getenv("VTSIMNX_HEATING_CAPACITY_RESPONSE"), runningUnits);
         std::optional<double> trial;
         const double lift = context.validData.airconTemp - context.validData.indoorTemp;
-        if (useResponse && !coordinateHumidityCapacity &&
+        if (useResponse && !serializeCapacitySearch &&
             context.operationMode == OperationMode::Heating &&
             nodeProps.current_mode == AirconRequestedMode::Heating &&
             nodeProps.control_mode == AirconControlMode::TemperaturePriority &&
@@ -287,7 +287,7 @@ AirconController::CapacityUnitOutcome AirconController::advanceCapacityLimitSear
             oss << ", 要求設定への復帰を試算";
         }
     }
-    if (coordinateHumidityCapacity && timestep_.capacityLimitBracket.count(airconKey) && capacitySearchKey.empty())
+    if (serializeCapacitySearch && timestep_.capacityLimitBracket.count(airconKey) && capacitySearchKey.empty())
         capacitySearchKey = airconKey;
     if (!unitAdjusted && maxHeatCapacity && nodeProps.aircon_step.humidity_overcool_hold &&
         nodeProps.aircon_control_state == AirconControlState::CapacityLimited &&
@@ -449,30 +449,23 @@ bool AirconController::checkAndAdjustCapacity(ThermalNetwork& thermalNetwork,
             return false;
         }
     }
-    // Keep other humidistats' thermal boundaries fixed while a capacity root
-    // is being bracketed. Moving them simultaneously invalidates the bracket
-    // observations and can repeatedly reopen the RH search.
-    // Capacity roots also couple to one another through room temperatures.
-    // Advance one root at a time, keeping all other temperature controls fixed.
-    const bool coupledRac = candidates.size() > 1 &&
-        std::all_of(candidates.begin(), candidates.end(), [&](const Candidate& c) {
-            return thermalNetwork.getNode(c.key).aircon_step.rac_enthalpy_load;
-        });
-    if (coupledRac)
-        std::sort(candidates.begin(), candidates.end(),
-                  [](const Candidate& a, const Candidate& b) { return a.key < b.key; });
-    const bool coordinateHumidityCapacity = coupledRac || std::any_of(candidates.begin(), candidates.end(),
-        [&](const Candidate& candidate) { return thermalNetwork.getNode(candidate.key).aircon_step.humidity_overcool_hold; });
-    std::string capacitySearchKey;
-    for (const auto& candidate : candidates) {
-        if (coordinateHumidityCapacity && timestep_.capacityLimitBracket.count(candidate.key)) {
-            capacitySearchKey = candidate.key;
-            break;
-        }
-    }
+    // getAirconKeys() already gives stable key order. Keep the first
+    // active bracket and freeze the other controls for coupled searches.
+    bool anyHumidityHold = false;
+    bool multipleRac = candidates.size() > 1;
+    std::string firstBracket;
     std::vector<std::string> fleetKeys;
     fleetKeys.reserve(candidates.size());
-    for (const auto& candidate : candidates) fleetKeys.push_back(candidate.key);
+    for (const auto& candidate : candidates) {
+        const auto& state = thermalNetwork.getNode(candidate.key).aircon_step;
+        anyHumidityHold = anyHumidityHold || state.humidity_overcool_hold;
+        multipleRac = multipleRac && state.rac_enthalpy_load;
+        if (firstBracket.empty() && timestep_.capacityLimitBracket.count(candidate.key))
+            firstBracket = candidate.key;
+        fleetKeys.push_back(candidate.key);
+    }
+    const bool serializeCapacitySearch = anyHumidityHold || multipleRac;
+    std::string capacitySearchKey = serializeCapacitySearch ? firstBracket : std::string{};
     std::unordered_map<std::string, double> pendingHumidityCapacityRecovery;
     for (const auto& candidate : candidates) {
         const auto& airconKey = candidate.key;
@@ -494,7 +487,7 @@ bool AirconController::checkAndAdjustCapacity(ThermalNetwork& thermalNetwork,
         std::optional<double> pendingRecovery;
         const auto outcome = advanceCapacityLimitSearch(
             thermalNetwork, constants, ventNetwork, airconKey, nodeProps, context, candidate.loads,
-            coordinateHumidityCapacity, runningUnits, capacitySearchKey, pendingRecovery, logs, outProposals);
+            serializeCapacitySearch, runningUnits, capacitySearchKey, pendingRecovery, logs, outProposals);
         if (pendingRecovery) pendingHumidityCapacityRecovery[airconKey] = *pendingRecovery;
         if (outcome == CapacityUnitOutcome::FlowBoosted || outcome == CapacityUnitOutcome::Adjusted)
             adjustmentMade = true;
