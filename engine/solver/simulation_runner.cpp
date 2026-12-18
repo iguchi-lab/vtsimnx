@@ -231,11 +231,18 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
     ctx.aircon.setMoistEnthalpyEnabled(ctx.constants.moistEnthalpyEnabled);
 
     std::optional<core::humidity::RoomCondensation> condensation;
-    if (ctx.constants.temperatureCalc && ctx.constants.humidityCalc && core::humidity::RoomCondensation::enabled()) {
+    // Explicit beta runs retain their sequential solver and compatibility checks.
+    // By default only add phase-change heat to a separate sensible balance.
+    const bool forced = core::humidity::RoomCondensation::explicitlyEnabled();
+    if (ctx.constants.temperatureCalc && ctx.constants.humidityCalc &&
+        (forced || !std::getenv("VTSIMNX_BETA_ROOM_CONDENSATION"))) {
         if (ctx.constants.moistEnthalpyEnabled || (simulation::latentCouplingActive(ctx.constants) &&
-            simulation::latentCouplingModeFromConstants(ctx.constants) == simulation::LatentCouplingMode::FromHumidityChange))
-            throw std::invalid_argument("Room condensation requires separate sensible and phase-change heat");
-        condensation.emplace(ctx.humidity.humiditySolverContext(), ctx.thermal.getGraph());
+            simulation::latentCouplingModeFromConstants(ctx.constants) == simulation::LatentCouplingMode::FromHumidityChange)) {
+            if (forced)
+                throw std::invalid_argument("Room condensation requires separate sensible and phase-change heat");
+        } else {
+            condensation.emplace(ctx.humidity.humiditySolverContext(), ctx.thermal.getGraph());
+        }
     }
     SeparatedHeatSources heatSources;
     ensureHeatSourceVectors(heatSources,

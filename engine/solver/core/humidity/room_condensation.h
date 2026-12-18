@@ -84,7 +84,7 @@ public:
     }
     ~RoomCondensation() { linear.roomCondensation.clear(); }
 
-    static bool enabled() {
+    static bool explicitlyEnabled() {
         const char* flag = std::getenv("VTSIMNX_BETA_ROOM_CONDENSATION");
         return flag && std::string_view(flag) == "1";
     }
