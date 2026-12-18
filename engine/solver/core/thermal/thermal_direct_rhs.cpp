@@ -77,7 +77,7 @@ CoeffSignatureBreakdown computeCoeffSignatureBreakdown(const Graph& graph, const
             const Vertex tv = boost::target(e, graph);
             s.humidityXSig = hashDoubleBits(s.humidityXSig, graph[sv].current_x);
             s.humidityXSig = hashDoubleBits(s.humidityXSig, graph[tv].current_x);
-            s.humidityXSig = hashDoubleBits(s.humidityXSig, thermal_edge_physics::vapourInjectionRate(graph[e]));
+            s.humidityXSig = hashDoubleBits(s.humidityXSig, thermal_edge_physics::signedEvaporationRate(graph[e]));
         }
         for (Vertex airV : topo.moistCapacityAirVertices) {
             s.humidityXSig = hashDoubleBits(s.humidityXSig, graph[airV].current_x);
@@ -135,11 +135,7 @@ void rebuildRhsPrecomputeForCoeffSig(const Graph& graph, TopologyCache& topo, st
         }
 
         // 行のネットワーク参照頂点（aircon on の場合は set_node 側を見る）
-        Vertex procV = rowV;
-        if (graph[rowV].getTypeCode() == VertexProperties::TypeCode::Aircon && graph[rowV].on) {
-            Vertex setV = topo.airconSetVertex[static_cast<size_t>(rowV)];
-            if (setV != std::numeric_limits<Vertex>::max()) procV = setV;
-        }
+        const Vertex procV = balanceVertex(graph, topo, rowV);
 
         for (auto edge : topo.incidentEdges[static_cast<size_t>(procV)]) {
             const auto& ep = graph[edge];
@@ -201,7 +197,7 @@ void buildRhsOnlyAbsoluteFast(const Graph& graph, const TopologyCache& topo, std
         }
 
         const Vertex rowV = topo.parameterIndexToVertex[i];
-        bOut[i] += thermal_edge_physics::heatSourceToRhs(graph[rowV].heat_source);
+        bOut[i] += thermal_edge_physics::heatSourceToRhs(graph[balanceVertex(graph, topo, rowV)].heat_source);
 
         if (i < topo.knownTermsByRow.size()) {
             for (const auto& t : topo.knownTermsByRow[i]) {

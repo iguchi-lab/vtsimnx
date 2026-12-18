@@ -73,11 +73,11 @@ inline double airRhoVOverDt(const Graph& graph, Edge edge, const MoistAssembleCo
 }
 
 // Generation enters the declared target independently of airflow direction.
-// Vapour entering or leaving from outside the room carries its own enthalpy;
-// room evaporation carries no external heat (liquid enthalpy reference neglected).
-inline double vapourInjectionRate(const EdgeProperties& ep) {
-    return ep.current_enabled && ep.humidity_source_type != "room_evaporation"
-        ? ep.current_humidity_generation : 0.0;
+// Subtracting h_v(T_room) times the water equation cancels injection.
+// Room evaporation alone leaves a negative sensible source.
+inline double signedEvaporationRate(const EdgeProperties& ep) {
+    return ep.current_enabled && ep.humidity_source_type == "room_evaporation"
+        ? -ep.current_humidity_generation : 0.0;
 }
 
 // 温度に比例する係数だけを組み立てる（conductance / advection / response の a0,b0）。
@@ -101,17 +101,15 @@ inline void assembleTemperatureCoeffsAtNode(const Graph& graph,
         if (moistOn && isAirCapacityEdge(graph, edge)) {
             const Vertex airV = airVertexOfCapacityEdge(graph, edge);
             const Vertex capV = capacityRefVertexOfEdge(graph, edge);
-            const double xNp1 = graph[airV].current_x;
             const double xN = humidityXnAt(*moist, graph, airV);
             const double cpv = archenv::SPECIFIC_HEAT_WATER_VAPOR;
             const double rhoV_dt = airRhoVOverDt(graph, edge, *moist);
 
             if (isDedicatedAirCapacityEdge(ep)) {
-                // 専用 air_capacity: 全湿り蓄積 ρV/Δt * Δh（conductance は使わない）
-                const double cpNp1 = thermal_moist_air::moistAirCp(xNp1);
+                // After subtracting h_v(T_new) times water storage, use x_old for both terms.
                 const double cpN = thermal_moist_air::moistAirCp(xN);
                 if (v == airV) {
-                    addCoeffOrKnown(airV, f * (-rhoV_dt * cpNp1));
+                    addCoeffOrKnown(airV, f * (-rhoV_dt * cpN));
                     addCoeffOrKnown(capV, f * (+rhoV_dt * cpN));
                 }
                 return;
@@ -122,7 +120,7 @@ inline void assembleTemperatureCoeffsAtNode(const Graph& graph,
             if (v == airV) {
                 addCoeffOrKnown(airV, f * (-k));
                 addCoeffOrKnown(capV, f * (+k));
-                addCoeffOrKnown(airV, f * (-rhoV_dt * xNp1 * cpv));
+                addCoeffOrKnown(airV, f * (-rhoV_dt * xN * cpv));
                 addCoeffOrKnown(capV, f * (+rhoV_dt * xN * cpv));
             }
             return;
@@ -140,23 +138,22 @@ inline void assembleTemperatureCoeffsAtNode(const Graph& graph,
 
     if (tc == EdgeProperties::TypeCode::Advection) {
         if (moistOn && v == tv)
-            addCoeffOrKnown(tv, f * vapourInjectionRate(ep) * archenv::SPECIFIC_HEAT_WATER_VAPOR);
+            addCoeffOrKnown(tv, f * signedEvaporationRate(ep) * archenv::SPECIFIC_HEAT_WATER_VAPOR);
         double flowRate = ep.flow_rate;
         if (std::abs(flowRate) < archenv::FLOW_RATE_MIN) return;
 
         if (moistOn) {
             const double mDot = thermal_moist_air::massFlowKgPerS(flowRate) * ep.advection_density_ratio;
-            const double cpS = thermal_moist_air::moistAirCp(graph[sv].current_x);
-            const double cpT = thermal_moist_air::moistAirCp(graph[tv].current_x);
+            const double cpS = thermal_moist_air::moistAirCp(graph[flowRate > 0 ? sv : tv].current_x);
             if (flowRate > 0) {
                 if (tv == v && !(ep.is_aircon_inflow && graph[tv].on)) {
                     addCoeffOrKnown(sv, f * (+mDot * cpS));
-                    addCoeffOrKnown(tv, f * (-mDot * cpT));
+                    addCoeffOrKnown(tv, f * (-mDot * cpS));
                 }
             } else {
                 if (sv == v && !(graph[sv].getTypeCode() == VertexProperties::TypeCode::Aircon &&
                                  graph[sv].on)) {
-                    addCoeffOrKnown(tv, f * (-mDot * cpT));
+                    addCoeffOrKnown(tv, f * (-mDot * cpS));
                     addCoeffOrKnown(sv, f * (+mDot * cpS));
                 }
             }
@@ -207,41 +204,12 @@ inline void assembleMoistConstRhsAtNode(const Graph& graph,
     if (!moist.enabled || !isActive(graph[edge])) return;
 
     const auto& ep = graph[edge];
-    const Vertex sv = boost::source(edge, graph);
     const Vertex tv = boost::target(edge, graph);
     const auto tc = ep.getTypeCode();
     const double Lv = archenv::LATENT_HEAT_VAPORIZATION;
 
     if (tc == EdgeProperties::TypeCode::Advection) {
-        if (v == tv) addRhs(-f * vapourInjectionRate(ep) * Lv);
-        double flowRate = ep.flow_rate;
-        if (std::abs(flowRate) < archenv::FLOW_RATE_MIN) return;
-        const double mDot = thermal_moist_air::massFlowKgPerS(flowRate) * ep.advection_density_ratio;
-        const double xs = graph[sv].current_x;
-        const double xt = graph[tv].current_x;
-        // 流入 = mDot*(h_s-h_t) → A*T = -hs - mDot*Lv*(xs-xt) のため b へ -潜熱項
-        const double latentW = mDot * Lv * (xs - xt);
-        if (flowRate > 0) {
-            if (tv == v && !(ep.is_aircon_inflow && graph[tv].on)) {
-                addRhs(f * (-latentW));
-            }
-        } else {
-            if (sv == v && !(graph[sv].getTypeCode() == VertexProperties::TypeCode::Aircon &&
-                             graph[sv].on)) {
-                addRhs(f * (-latentW));
-            }
-        }
-        return;
-    }
-
-    if (tc == EdgeProperties::TypeCode::Conductance && isAirCapacityEdge(graph, edge)) {
-        const Vertex airV = airVertexOfCapacityEdge(graph, edge);
-        if (v != airV) return;
-        const double rhoV_dt = airRhoVOverDt(graph, edge, moist);
-        const double xNp1 = graph[airV].current_x;
-        const double xN = humidityXnAt(moist, graph, airV);
-        // 水蒸気潜熱差分（専用・レガシー共通）: b += (ρV/Δt)*Lv*(x_np1 - x_n)
-        addRhs(f * (rhoV_dt * Lv * (xNp1 - xN)));
+        if (v == tv) addRhs(-f * signedEvaporationRate(ep) * Lv);
     }
 }
 
@@ -332,9 +300,9 @@ inline EdgePostprocessEval evaluatePostprocess(const Graph& graph,
     }
 
     if (tc == EdgeProperties::TypeCode::Advection) {
-        double Q = moistOn ? HeatCalculation::calcAdvectionHeatMoist(
-                                 Ts, graph[sv].current_x, Tt, graph[tv].current_x, ep)
-                           : HeatCalculation::calcAdvectionHeat(Ts, Tt, ep);
+        double Q = HeatCalculation::calcAdvectionHeat(Ts, Tt, ep);
+        if (moistOn) Q *= thermal_moist_air::moistAirCp(graph[ep.flow_rate > 0 ? sv : tv].current_x) /
+                          archenv::SPECIFIC_HEAT_AIR;
         if (ep.flow_rate > 0) {
             if (ep.is_aircon_inflow && graph[tv].on) Q = 0.0;
             r.addTgt = Q;
@@ -344,7 +312,7 @@ inline EdgePostprocessEval evaluatePostprocess(const Graph& graph,
         }
         r.heatRate = Q;  // Advection only; injection is a separate target-node source.
         if (moistOn)
-            r.addTgt += vapourInjectionRate(ep) *
+            r.addTgt += signedEvaporationRate(ep) *
                 (archenv::LATENT_HEAT_VAPORIZATION + archenv::SPECIFIC_HEAT_WATER_VAPOR * Tt);
         return r;
     }
@@ -354,20 +322,18 @@ inline EdgePostprocessEval evaluatePostprocess(const Graph& graph,
         const Vertex capV = capacityRefVertexOfEdge(graph, e);
         const double Tn = graph[capV].current_t;
         const double Tnp1 = graph[airV].current_t;
-        const double xNp1 = graph[airV].current_x;
         const double xN = humidityXnAt(*moist, graph, airV);
         const double rhoV_dt = airRhoVOverDt(graph, e, *moist);
         const double cpv = archenv::SPECIFIC_HEAT_WATER_VAPOR;
-        const double Lv = archenv::LATENT_HEAT_VAPORIZATION;
         double Q = 0.0;
         if (isDedicatedAirCapacityEdge(ep)) {
             const double hN = thermal_moist_air::moistAirEnthalpy(Tn, xN);
-            const double hNp1 = thermal_moist_air::moistAirEnthalpy(Tnp1, xNp1);
+            const double hNp1 = thermal_moist_air::moistAirEnthalpy(Tnp1, xN);
             Q = rhoV_dt * (hN - hNp1);
         } else {
             // 乾き conductance + 水蒸気分
             Q = ep.conductance * (Tn - Tnp1) +
-                rhoV_dt * (xN * cpv * Tn - xNp1 * cpv * Tnp1 + Lv * (xN - xNp1));
+                rhoV_dt * xN * cpv * (Tn - Tnp1);
         }
         r.heatRate = Q;
         r.addSrc = -Q;

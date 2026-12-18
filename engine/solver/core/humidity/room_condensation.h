@@ -192,11 +192,10 @@ public:
             }
             const double next = frozen(graph, d) ? 0. : std::max(0., d.rate + step);
             const double heat = next * archenv::vapor_latent_heat(graph[d.site].current_t);
-            // The room loses vapour at the condensation site temperature.
-            // Releasing L(T) there leaves only the drained liquid enthalpy
-            // in the combined room + surface balance.
-            const double vapour = enthalpy ? next * (archenv::LATENT_HEAT_VAPORIZATION +
-                archenv::SPECIFIC_HEAT_WATER_VAPOR * graph[d.site].current_t) : 0.;
+            // Subtract h_v(T_room) times the moisture balance. Only the
+            // sensible difference to the wet surface remains at the air node.
+            const double vapour = enthalpy ? next * (
+                archenv::SPECIFIC_HEAT_WATER_VAPOR * (graph[d.site].current_t - graph[d.air].current_t)) : 0.;
             if (!moistureChanged && std::abs(heat - d.heat) < 1e-6 &&
                 std::abs(vapour - d.vapour) < 1e-6) continue;
             scheduled[d.air] -= vapour - d.vapour;

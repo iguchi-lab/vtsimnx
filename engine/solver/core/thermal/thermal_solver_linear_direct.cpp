@@ -184,11 +184,10 @@ bool solveCoolingConstraint(Graph& graph, detail::DirectTSolverContext& ctx,
     std::string source;
     const auto rating = aircon::capacity::resolveMaxHeatCapacity(unit, OperationMode::Cooling, source);
     if (!rating || !std::isfinite(*rating)) return false;
-    const bool moist = topo.moist.enabled;
     const double x = graph[room].current_x;
     if (!(x >= 0.) || !std::isfinite(x)) return false;
     const double mass = thermal_moist_air::massFlowKgPerS(flow);
-    const double g = mass * archenv::SPECIFIC_HEAT_AIR;
+    const double g = mass * (topo.moist.enabled ? thermal_moist_air::moistAirCp(unit.current_x) : archenv::SPECIFIC_HEAT_AIR);
     auto coil = [&](double tr, double ts) {
         AirconValidationData d{};
         d.indoorTemp = tr;
@@ -197,12 +196,8 @@ bool solveCoolingConstraint(Graph& graph, detail::DirectTSolverContext& ctx,
         return aircon::latent::estimateLatentProcess(d, OperationMode::Cooling,
             g * std::max(0., tr - ts), flow, unit, /*moistEnthalpyEnabled=*/true);
     };
-    // For moist advection the outlet column represents enthalpy at
-    // the old supply humidity. Express it in watts before changing x.
-    auto demand = [&](double tr, double ts) {
-        return moist ? mass * (thermal_moist_air::moistAirEnthalpy(tr, x) -
-            thermal_moist_air::moistAirEnthalpy(ts, unit.current_x)) : g * (tr - ts);
-    };
+    // Room contribution is sensible. The coil's total capacity is checked separately.
+    auto demand = [&](double tr, double ts) { return g * (tr - ts); };
     const double q0 = demand(t[i], t[j]);
     if (!(q0 > 0.) || !std::isfinite(q0)) return false;
     // Keep sub-centiwatt drift from moisture iteration and serialized
@@ -216,20 +211,10 @@ bool solveCoolingConstraint(Graph& graph, detail::DirectTSolverContext& ctx,
             (!floorActive || loads.coilTemp >= unit.min_coil_temperature) &&
             aircon::latent::totalHeatCapacity(loads) <= maxQ;
     };
-    // Invert the monotone forward coil at a prescribed total enthalpy drop.
-    auto discharge = [&](double tr, double q) {
-        double lo = std::max(-80., tr - q/g), hi = tr;
-        for (int n = 0; n < 40; ++n) {
-            const double mid = (lo + hi) * .5;
-            if (aircon::latent::totalHeatCapacity(coil(tr, mid)) > q) lo = mid;
-            else hi = mid;
-        }
-        return hi;
-    };
     const double target = unit.aircon_control_state == AirconControlState::CapacityLimited &&
         unit.control_mode == AirconControlMode::TemperaturePriority ?
         unit.current_requested_pre_temp : t[i];
-    if (!moist && t[i] == target && t[j] >= 5. && feasible(t[i], t[j], coil(t[i], t[j])))
+    if (t[i] == target && t[j] >= 5. && feasible(t[i], t[j], coil(t[i], t[j])))
         return false;
 
     auto trial = ctx.system;
@@ -245,11 +230,10 @@ bool solveCoolingConstraint(Graph& graph, detail::DirectTSolverContext& ctx,
     if (!(k > 0.) || !std::isfinite(k)) return false;
     const double requested = q0 + k * (t[i] - target);
     if (!(requested > 0.)) return false;
-    // q is the cooling contribution to the room heat equation (sensible
-    // for dry advection, total for moist). Keep an attainable lower end.
+    // Keep an attainable lower end in the sensible room equation.
     auto roomAt = [&](double q) { return t[i] + (q0 - q)/k; };
     auto supplyAt = [&](double q) {
-        return moist ? discharge(roomAt(q), q) : roomAt(q) - q/g;
+        return roomAt(q) - q/g;
     };
     auto allowed = [&](double q) {
         const double tr = roomAt(q), ts = supplyAt(q);
@@ -268,16 +252,14 @@ bool solveCoolingConstraint(Graph& graph, detail::DirectTSolverContext& ctx,
     if (!(q > 0.)) return false;
     const double tr = roomAt(q), ts = supplyAt(q);
     const auto loads = coil(tr, ts);
-    if (!feasible(tr, ts, loads) || !std::isfinite(loads.supplyX) ||
-        (moist && std::abs(aircon::latent::totalHeatCapacity(loads) - q) > 1e-5)) return false;
+    if (!feasible(tr, ts, loads) || !std::isfinite(loads.supplyX)) return false;
     const double delta = tr - t[i];
     for (size_t row = 0; row < t.size(); ++row) t[row] += delta * slope[row];
     t[j] = ts;
     unit.current_pre_temp = tr;
     if (q < requested) unit.aircon_control_state = AirconControlState::CapacityLimited;
-    // Feed the same wet/dry state to the moisture solve in this inner pass.
-    // Its unrelaxed residual and the controller's acceptance tests still apply.
-    unit.current_x = loads.supplyX;
+    // Keep the supply humidity used to assemble g until the next moisture solve.
+    if (!topo.moist.enabled) unit.current_x = loads.supplyX;
     unit.aircon_moisture_removal_kg_s = loads.condensationRateKgPerS;
     return true;
 }

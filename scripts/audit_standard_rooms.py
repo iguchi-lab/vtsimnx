@@ -33,6 +33,8 @@ def audit(model, result, rooms=ROOMS):
     x = series("humidity.x")
     moist = sim.get("coupling", {}).get("moist_enthalpy_enabled", False)
     temperature = series("thermal.temperature") if moist else None
+    if moist and meta.get("metrics", {}).get("surface_condensation"):
+        temperature.update(series("thermal.temperature.layer"))
     heat = {}
     for kind in ("advection", "capacity", "conduction", "convection", "radiation",
                  "heat_generation", "solar_gain", "nocturnal_loss"):
@@ -70,10 +72,10 @@ def audit(model, result, rooms=ROOMS):
                     if sign > 0:
                         generation = np.asarray(b.get("humidity_generation", 0)) * b.get("enable", True)
                         water += generation
-                        # Injection is a separate target source even at zero/reverse flow.
+                        # Injection cancels against its contribution to the water equation.
                         # Room evaporation draws its energy from the room itself.
-                        if moist and b.get("humidity_source_type") != "room_evaporation":
-                            energy += generation * (2500800. + 1846. * temperature[room].astype(float))
+                        if moist and b.get("humidity_source_type") == "room_evaporation":
+                            energy -= generation * (2500800. + 1846. * temperature[room].astype(float))
                     # Advection heat is already signed for the receiving end.
                     energy += np.where(m > 0, heat["advection_" + key], 0)
         for event in meta.get("metrics", {}).get("room_condensation", []):
@@ -81,14 +83,13 @@ def audit(model, result, rooms=ROOMS):
                 i = event["step"] - 1
                 water[i] -= event["kg_s"]
                 energy[i] += event["latent_W"]
-                if moist:
-                    energy[i] -= event["kg_s"] * (2500800. + 1846. * float(temperature[room][i]))
+
         for event in meta.get("metrics", {}).get("surface_condensation", []):
             if event["room"] == room:
                 i = event["step"] - 1
                 water[i] -= event["kg_s"]
                 if moist:
-                    energy[i] -= event["kg_s"] * (2500800. + 1846. * float(temperature[event["surface"]][i]))
+                    energy[i] -= event["kg_s"] * 1846. * (float(temperature[event["surface"]][i]) - float(temperature[room][i]))
                 # Surface (not room-air) receives the latent heat.
         water[1:] -= np.diff(x[room].astype(float)) * (1.2 * node["v"] / dt)
         balances = np.stack([energy, water, air])[:, start:]
