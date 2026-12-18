@@ -81,9 +81,14 @@ def audit(model, result, rooms=ROOMS):
                 i = event["step"] - 1
                 water[i] -= event["kg_s"]
                 energy[i] += event["latent_W"]
+                if moist:
+                    energy[i] -= event["kg_s"] * (2500800. + 1846. * float(temperature[room][i]))
         for event in meta.get("metrics", {}).get("surface_condensation", []):
             if event["room"] == room:
-                water[event["step"] - 1] -= event["kg_s"]
+                i = event["step"] - 1
+                water[i] -= event["kg_s"]
+                if moist:
+                    energy[i] -= event["kg_s"] * (2500800. + 1846. * float(temperature[event["surface"]][i]))
                 # Surface (not room-air) receives the latent heat.
         water[1:] -= np.diff(x[room].astype(float)) * (1.2 * node["v"] / dt)
         balances = np.stack([energy, water, air])[:, start:]
