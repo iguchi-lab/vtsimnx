@@ -95,6 +95,8 @@ def test_opening_sensitivity(monkeypatch, solver_workdir, capsys):
             rh = 100 * vapor_pressure_from_humidity_ratio_pa(x) / saturation_vapor_pressure_pa(temp)
             data.extend([temp, rh])
         flow = series("vent_flow_rate", target)
+        with capsys.disabled():
+            print("opening controls", config["simulation"].get("ventilation_balance"), config["simulation"].get("ventilation_density"), flush=True)
         branches = indexed(config)
         ids, rows = read_series_matrix(art, out, "vent_mass_flow_rate")
         mass = np.asarray(rows, dtype=float)
@@ -116,8 +118,10 @@ def test_opening_sensitivity(monkeypatch, solver_workdir, capsys):
             print("balance", name, residuals, float(abs(p_ld-p_k).mean()),
                   float(abs(implied).mean()), float(abs(p_ld-p_k-implied).max()), flush=True)
         assert max(residuals) < 2e-6
-        np.testing.assert_allclose(mass[:, ids.index(target)], rho * flow, atol=2e-8, rtol=2e-6)
-        assert np.all(abs(p_ld-p_k-implied) <= rounding + 2e-9)
+        delta = abs(mass[:, ids.index(target)] - rho * flow)
+        assert float((delta - 2e-6 * abs(rho * flow)).max()) <= 2e-8, (name, float(delta.max()))
+        excess = float((abs(p_ld-p_k-implied) - rounding).max())
+        assert excess <= 2e-9, (name, excess)
         keys, power = read_series_matrix(art, out, "aircon_power")
         assert len(keys) == 4 and np.min(power) >= 0.
         watts = np.sum(power, axis=1)
