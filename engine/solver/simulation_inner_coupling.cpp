@@ -361,6 +361,7 @@ void runInnerCoupling(InnerCouplingContext& ctx,
     double prevRawTemperatureChange = std::numeric_limits<double>::infinity();
     detail::CouplingChangePredictor changePredictor;
     detail::TemperatureOscillation oscillation;
+    detail::LargeTemperatureOscillation largeOscillation;
     aircon::airflow::HeatingOutletDrift outletDrift;
     aircon::airflow::HeatSpeedTrial heatSpeed;
     heatSpeed.startup = ctx.startedOff && outerIteration == 1;
@@ -528,6 +529,7 @@ void runInnerCoupling(InnerCouplingContext& ctx,
             prevRawTemperatureChange = std::numeric_limits<double>::infinity();
             changePredictor.reset();
             oscillation = {};
+            largeOscillation = {};
             outletDrift = {};
             if (coupledIter >= detail::effectiveMaxCouplingIterations(ctx.constants)) {
                 throw Error(ErrorCode::CouplingMaxIterations,
@@ -568,7 +570,9 @@ void runInnerCoupling(InnerCouplingContext& ctx,
                 if (ctx.constants.pressureCalc && oscillation.persistentCycle()) {
                     refinePressure = true;
                 }
-                if (alternating || oscillation.persistentCycle()) {
+                const bool slowReversal = ctx.fanSearch && ctx.constants.pressureCalc &&
+                    largeOscillation.update(dominant, signedChange, tol);
+                if (alternating || oscillation.persistentCycle() || slowReversal) {
                     temperatureAlpha = std::min(temperatureAlpha, detail::kCouplingTemperatureStallRelaxation);
                 }
                 passTemperatureAlpha = temperatureAlpha;

@@ -228,6 +228,30 @@ int main() {
         expectTrue(next && *next == 0.1, "confirm command against recomputed load");
     }
     {
+        // Tokyo 05P step 878: the intermediate speed is within 1e-3 of
+        // the command but outside the final curve tolerance of 1e-5.
+        aircon::airflow::HeatingFanSpeedSearch floorSearch;
+        const auto sample = [&](double speed, bool boost) {
+            floorSearch.beginIteration();
+            if (boost) floorSearch.recordPredictorIncrease();
+            return floorSearch.proposeSpeed(speed, 0.1, true);
+        };
+        for (int i = 0; i < 5; ++i) {
+            expectTrue(!sample(0.1010170248, true), "wait for repeated floor conflicts");
+            expectTrue(!sample(0.1005085124, false), "midpoint leaves ordinary control in charge");
+        }
+        auto next = sample(0.1010170248, true);
+        expectTrue(next && *next == 0.1 && floorSearch.ownsSpeed(), "try the minimum command");
+        next = sample(0.1, false);
+        expectTrue(next && *next == 0.1, "confirm the recomputed minimum");
+        floorSearch = {};
+        for (int i = 0; i < 8; ++i) {
+            expectTrue(!sample(0.1010170248, true), "isolated predictor conflict");
+            expectTrue(!sample(0.1005085124, false), "first midpoint");
+            expectTrue(!sample(0.1002542562, false), "two ordinary steps clear the streak");
+        }
+    }
+    {
         aircon::airflow::HeatingFanSpeedSearch search;
         // Tokyo 05P G4: the outlet stopped contracting, then grew without changing sign.
         aircon::airflow::HeatingOutletDrift drift;
