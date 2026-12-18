@@ -8,16 +8,18 @@ from tests_py.test_room_humidity_control import case
 from vtsimnx.models.room_ac import make_room_ac_spec
 
 
-@pytest.mark.parametrize("model, control, method, moist, mass, dt", [
-    ("CRIEPI", "temperature_priority", "rh95", False, True, 60),
-    *(("RAC", "humidity_priority", method, False, True, 60)
+@pytest.mark.parametrize("model, control, method, moist, mass, dt, solver", [
+    *(("CRIEPI", "temperature_priority", "rh95", moist, True, dt, solver)
+      for moist in (False, True) for dt in (60, 300, 600, 3600)
+      for solver in ("sequential_hvac", "auto_hvac")),
+    *(("RAC", "humidity_priority", method, False, True, 60, "auto_hvac")
       for method in ("bf", "rh95", "coil_aoaf")),
-    *(("RAC", "temperature_priority", "rh95", True, mass, dt)
+    *(("RAC", "temperature_priority", "rh95", True, mass, dt, "auto_hvac")
       for mass, dt in [(True, 60), (True, 300), (False, 60), (False, 300)]),
 ])
-def test_cooling_constraint(model, control, method, moist, mass, dt, tmp_path, monkeypatch):
+def test_cooling_constraint(model, control, method, moist, mass, dt, solver, tmp_path, monkeypatch):
     monkeypatch.setenv("VTSIMNX_BETA_HVAC_CONSTRAINTS", "1")
-    monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "auto_hvac")
+    monkeypatch.setenv("VTSIMNX_BETA_COUPLING", solver)
     raw = case(control, count=10)
     n = 3600 // dt
     raw["simulation"]["index"].update(length=10*n, timestep=dt, end=f"2000-01-01T09:{60-dt//60:02d}:00")
@@ -51,6 +53,11 @@ def test_cooling_constraint(model, control, method, moist, mass, dt, tmp_path, m
     assert len(q) == 10*n and 2790 < max(q) <= 2800.
     assert np.all(q[-n:] == 0.)
     np.testing.assert_allclose(q, flow * (h(room, x) - h(supply, xs)), atol=0.01, rtol=0)
+    if model == "CRIEPI":
+        power = series("aircon_power")
+        assert np.all(power[q > 0.] > 0.) and np.all(power[-n:] == 0.)
+        np.testing.assert_allclose(power * series("aircon_cop"), q, atol=.02, rtol=0)
+        assert np.ptp(x) > .001
     # Independent storage and inflow balances, including the first step.
     water = 48/dt * np.diff(x, prepend=0.018) - 0.06*(xo-x) - flow*(xs-x)
     np.testing.assert_allclose(water, 0., atol=5e-9)
