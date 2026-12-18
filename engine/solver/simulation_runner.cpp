@@ -431,7 +431,7 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
                 if (boundaryIterations >= maxBoundary / 2) innerCtx.refreshDuctLimit = false;
                 if (++boundaryIterations >= maxBoundary)
                     throw simulation::Error(simulation::ErrorCode::HumidityNotConverged,
-                        "Aircon supply humidity boundary did not converge within the coupling iteration limit");
+                        "Aircon supply humidity boundary did not converge at step " + std::to_string(ctx.simulationTimestepIndex));
             } else {
                 innerCtx.refreshDuctLimit = false;
                 boundaryIterations = 0;

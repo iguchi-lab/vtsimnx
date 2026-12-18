@@ -424,7 +424,8 @@ bool applySupplyHumidityToAirconNode(ThermalNetwork& thermalNetwork,
                                      const std::string& airconKey,
                                      const LatentProcessResult& loads,
                                      double humidityAbsTol,
-                                     double relaxation) {
+                                     double relaxation,
+                                     bool coupledEnthalpy) {
     auto& node = thermalNetwork.getNode(airconKey);
     const bool limitChanged = node.aircon_step.humidity_capacity_limited != loads.humidityCapacityLimited;
     node.aircon_step.humidity_capacity_limited = loads.humidityCapacityLimited;
@@ -453,9 +454,15 @@ bool applySupplyHumidityToAirconNode(ThermalNetwork& thermalNetwork,
     // target and a re-solve. Do not chase a sub-tolerance drift of that target
     // when the solved double AND serialized float states are unsaturated.
     if (changed) {
+        // With coupled enthalpy, T_out moves when x changes. Projecting an
+        // intermediate iterate onto saturation at the OLD temperature can
+        // jump straight across the wet/dry transition. Dampen the trial only.
+        // The coil target and the unrelaxed acceptance checks above still
+        // enforce saturation at the recomputed state.
+        if (coupledEnthalpy) relaxation = std::min(relaxation, 0.25);
         const double mixed = std::isfinite(node.current_x)
             ? node.current_x + relaxation * (loads.supplyX - node.current_x) : loads.supplyX;
-        node.current_x = std::clamp(mixed, 0.0, loads.supplyXUpperBound);
+        node.current_x = coupledEnthalpy ? mixed : std::clamp(mixed, 0.0, loads.supplyXUpperBound);
     }
     return changed || limitChanged;
 }

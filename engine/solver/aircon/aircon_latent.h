@@ -67,7 +67,8 @@ bool applySupplyHumidityToAirconNode(ThermalNetwork& thermalNetwork,
                                      const std::string& airconKey,
                                      const LatentProcessResult& loads,
                                      double humidityAbsTol = aircon::tol::kSupplyX,
-                                     double relaxation = 0.5);
+                                     double relaxation = 0.5,
+                                     bool coupledEnthalpy = false);
 
 // OFF（または送風のみ）: 除湿量を 0 にする。湿度は室と同時に求解する。
 // 固定境界から未知数へ変わる場合 true（外側ループ再計算要求用）。
