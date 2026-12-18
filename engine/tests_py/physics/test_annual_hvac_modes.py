@@ -42,7 +42,8 @@ def test_annual_ac4_modes(monkeypatch, solver_workdir, capsys, pressure):
         with capsys.disabled():
             print("annual-ac4", json.dumps(values, sort_keys=True), flush=True)
 
-    report(source=hashlib.sha256(SOURCE.read_bytes()).hexdigest(),
+    case_hash = hashlib.sha256(json.dumps(raw, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    report(input_sha256=case_hash, source=hashlib.sha256(SOURCE.read_bytes()).hexdigest(),
            solver=hashlib.sha256(Path(sr.SOLVER_EXE).read_bytes()).hexdigest(),
            models=[u.get("model") for u in units.values()],
            pressure_case=pressure)
@@ -75,6 +76,11 @@ def test_annual_ac4_modes(monkeypatch, solver_workdir, capsys, pressure):
         assert heat.any() and cool.any()
         assert np.all((q + latent)[~(heat | cool)] == 0.)
         stats = out.get("metrics", {}).get("auto_hvac", {})
+        if mode == "auto_hvac":
+            assert stats["steps"] == 8760
+            assert stats["newton_attempted"] == stats["newton_accepted"] + stats["fallback"]
+            assert sum(sum(row.values()) for row in stats["by_state"].values()) == 8760
+            report(case=name, decisions=stats["by_state"])
         report(case=name, pressure_case=pressure, heating_kWh=abs(q[heat]).sum()/1000,
                cooling_kWh=(abs(q[cool])+abs(latent[cool])).sum()/1000,
                power_kWh=power.sum()/1000, max_unmet_K=abs(unmet).max(),
@@ -89,15 +95,26 @@ def test_annual_ac4_modes(monkeypatch, solver_workdir, capsys, pressure):
             report(case=name, flow_range_m3s=[wind_flow.min(), wind_flow.max()])
         return np.stack([q, latent, power, unmet])
 
-    run("default")
+    baseline = run("default")
     sequential = run("sequential", "sequential_hvac")
     automatic = run("auto", "auto_hvac")
-    run("limited", "auto_hvac", True)
-    if pressure:
-        gap = abs(automatic - sequential)
-        report(max_gap=gap.max(axis=(1, 2)).tolist(), power_delta_kWh=float(
-            (automatic[2] - sequential[2]).sum()/1000))
-        np.testing.assert_allclose(automatic[:3], sequential[:3], rtol=0, atol=.1)
-        np.testing.assert_allclose(automatic[3], sequential[3], rtol=0, atol=.001)
-    else:
-        np.testing.assert_array_equal(automatic, sequential)
+    limited = run("limited", "auto_hvac", True)
+    sequential_limited = run("sequential_limited", "sequential_hvac", True)
+
+    def compare(ref, candidate, constraints):
+        gap = abs(candidate - ref)
+        report(constraints=constraints, max_gap=gap.max(axis=(1, 2)).tolist(),
+               power_delta_kWh=float((candidate[2] - ref[2]).sum()/1000))
+        if pressure:
+            np.testing.assert_allclose(candidate[:3], ref[:3], rtol=0, atol=.1)
+            np.testing.assert_allclose(candidate[3], ref[3], rtol=0, atol=.001)
+        else:
+            np.testing.assert_array_equal(candidate, ref)
+
+    compare(sequential, automatic, False)
+    compare(sequential_limited, limited, True)
+    changed = np.argwhere((abs(baseline[3]) > .1) != (abs(limited[3]) > .1))
+    for hour, unit in changed[:10]:
+        report(hour=int(hour)+1, unit=list(units)[unit], pressure_case=pressure,
+               default_values=baseline[:, hour, unit].tolist(),
+               constrained_values=limited[:, hour, unit].tolist())
