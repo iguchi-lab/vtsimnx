@@ -264,9 +264,10 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
     auto innerCtx = simulation::makeInnerCouplingContext(ctx);
     const auto airconCount = ctx.aircon.getAirconKeys().size();
     aircon::airflow::DuctOperatingPoint ductPoint;
-    const bool findSpeed = airconCount == 1 && ctx.constants.temperatureCalc &&
-        ctx.constants.pressureCalc && ctx.constants.humidityCalc && !ctx.constants.moistEnthalpyEnabled &&
+    const bool tryRestart = airconCount == 1 && ctx.constants.temperatureCalc &&
+        ctx.constants.pressureCalc && ctx.constants.humidityCalc &&
         aircon::airflow::DuctOperatingPoint::enabled();
+    const bool findSpeed = tryRestart && !ctx.constants.moistEnthalpyEnabled;
     if (metrics && airconCount && simulation::AirconProfile::enabled()) metrics->airconProfile.emplace();
     auto* trace = metrics && metrics->airconProfile ? &*metrics->airconProfile : nullptr;
     if (airconCount == 1) {
@@ -370,7 +371,7 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
             // 湿度連成の前に空調吹出境界を整える（current_x=0 固定境界による室内乾燥を防ぐ）
             ctx.aircon.syncHumidityBoundariesBeforeSolve(ctx.thermal);
             ctx.aircon.prepareAirflowForSolve(ctx.thermal, ctx.ventilation);
-            if (findSpeed) ductPoint.seedRestart(ctx.ventilation,
+            if (tryRestart) ductPoint.seedRestart(ctx.ventilation,
                 ctx.thermal.getNode(ctx.aircon.getAirconKeys().front()), ctx.logs);
 
             // Capacity-driven airflow and the operating-point search take
@@ -430,7 +431,9 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
             auto airconCtx = simulation::makeAirconIterationContext(ctx, airconMeta);
             airconCtx.fanSearch = innerCtx.fanSearch;
             airconCtx.ductCapacityLimited = innerCtx.refreshDuctLimit;
-            if (findSpeed) airconCtx.ductPoint = &ductPoint;
+            // Moist cooling can retry at the minimum speed once, but does
+            // not use the dry capacity search or the early-stop predictor.
+            if (findSpeed || (tryRestart && wetDuct)) airconCtx.ductPoint = &ductPoint;
             airconCtx.heatingRestartBandK = heatingRestartBandK;
             const auto airconAction =
                 runAirconIteration(airconCtx, step.flowRates, totalIterations);

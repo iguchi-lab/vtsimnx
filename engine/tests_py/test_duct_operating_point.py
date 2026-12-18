@@ -81,14 +81,17 @@ def test_wet_capacity_speed(balance, enabled, ambient, tmp_path, monkeypatch):
         assert speed == pytest.approx(1., abs=1e-5)
 
 
-@pytest.mark.parametrize("heating", [True, False])
+@pytest.mark.parametrize("heating, moist", [(True, False), (False, False), (False, True)])
 @pytest.mark.parametrize("reference", [True, False])
 @pytest.mark.parametrize("predict", [False, True])
-def test_off_candidate_then_minimum_speed(heating, reference, predict, tmp_path, monkeypatch):
+def test_off_candidate_then_minimum_speed(heating, moist, reference, predict, tmp_path, monkeypatch):
     monkeypatch.setenv("VTSIMNX_BETA_DUCT_EARLY_STOP", str(int(predict)))
     # Without a pressure reference the sequential path must reach the
     # same low-load operating point as the joint Newton solution.
     raw = circuit(monkeypatch, reference)
+    if moist:
+        raw["simulation"].setdefault("coupling", {}).update(
+            moisture_enabled=True, moist_enthalpy_enabled=True)
     mode = "HEATING" if heating else "COOLING"
     sign = 1 if heating else -1
     raw["nodes"].append(dict(key="buffer", t=27. + sign*8., x=.005))
