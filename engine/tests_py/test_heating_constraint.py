@@ -11,11 +11,15 @@ from vtsimnx.models.room_ac import make_room_ac_spec
 
 
 @pytest.mark.parametrize("size, flow, rating", [(6, 0.1, 3900.), (14, 0.2, 7300.)])
-@pytest.mark.parametrize("solver", ["sequential_hvac", "auto_hvac"])
+@pytest.mark.parametrize("solver", ["sequential_hvac", "auto_hvac", None])
 @pytest.mark.parametrize("pressure", [False, True])
 def test_heating_constraint(size, flow, rating, solver, pressure, tmp_path, monkeypatch):
-    monkeypatch.setenv("VTSIMNX_BETA_HVAC_CONSTRAINTS", "1")
-    monkeypatch.setenv("VTSIMNX_BETA_COUPLING", solver)
+    if solver is None:
+        monkeypatch.delenv("VTSIMNX_BETA_HVAC_CONSTRAINTS", raising=False)
+        monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
+    else:
+        monkeypatch.setenv("VTSIMNX_BETA_HVAC_CONSTRAINTS", "1")
+        monkeypatch.setenv("VTSIMNX_BETA_COUPLING", solver)
     raw = case("temperature_priority", count=10)
     raw["simulation"]["index"].update(length=600, timestep=60, end="2000-01-01T09:59:00")
     raw["simulation"]["calc_flag"]["p"] = pressure
@@ -29,7 +33,7 @@ def test_heating_constraint(size, flow, rating, solver, pressure, tmp_path, monk
     spec = make_room_ac_spec(size, "CRIEPI")
     spec["latent_method"] = "rh95"
     raw["aircon"][0].update(model="CRIEPI", ac_spec=spec, vol=flow, pre_temp=21., mode=modes)
-    out, art = run_from_raw(raw_config=raw, run_id=solver, tmp_base_dir=tmp_path,
+    out, art = run_from_raw(raw_config=raw, run_id=solver or "default", tmp_base_dir=tmp_path,
                             add_aircon=True, add_capacity=True, add_surface=False,
                             add_moisture_capacity=False)
     # Balance with fixed outdoor ventilation, including the two off periods.
@@ -68,12 +72,16 @@ def test_heating_constraint(size, flow, rating, solver, pressure, tmp_path, monk
 @pytest.mark.parametrize("dt", [60, 300, 600, 3600])
 @pytest.mark.parametrize("flow", [0.05, 0.1])
 @pytest.mark.parametrize("pressure", [False, True])
-@pytest.mark.parametrize("solver", ["sequential_hvac", "auto_hvac"])
+@pytest.mark.parametrize("solver", ["sequential_hvac", "auto_hvac", None])
 def test_moist_heating_capacity_preserves_balances(dt, flow, pressure, solver,
                                                    tmp_path, monkeypatch):
     """Capacity-limited CRIEPI startup: independent moist enthalpy and BE balance."""
-    monkeypatch.setenv("VTSIMNX_BETA_HVAC_CONSTRAINTS", "1")
-    monkeypatch.setenv("VTSIMNX_BETA_COUPLING", solver)
+    if solver is None:
+        monkeypatch.delenv("VTSIMNX_BETA_HVAC_CONSTRAINTS", raising=False)
+        monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
+    else:
+        monkeypatch.setenv("VTSIMNX_BETA_HVAC_CONSTRAINTS", "1")
+        monkeypatch.setenv("VTSIMNX_BETA_COUPLING", solver)
     modes = ["HEATING", "HEATING", "OFF", "HEATING", "HEATING", "OFF"]
     length = len(modes)
     rating, initial, ambient, x = 3900., 15., 12., 0.007

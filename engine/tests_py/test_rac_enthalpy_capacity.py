@@ -79,14 +79,13 @@ def test_rac_enthalpy_capacity_independent_of_pressure(
             elif partial:
                 assert stats["by_state"]["single"]["accepted"] > 0, stats
         return _check_room(out, art, modes, mode, x, flow, rating, target, ambient,
-                           initial, guard, dt, conductance, partial, solver not in (None, "0"))
+                           initial, guard, dt, conductance, partial, solver != "0")
 
     # Both paths use the same equipment enthalpy definition. Mode 0 does not.
     legacy = solve("0")
-    default = solve(None)
-    for key, (values, tolerance) in default.items():
-        np.testing.assert_allclose(values, legacy[key][0], rtol=0, atol=tolerance,
-                                   equal_nan=False, err_msg=key)
+    with monkeypatch.context() as env:
+        env.delenv("VTSIMNX_BETA_HVAC_CONSTRAINTS")
+        solve(None)  # Independent equipment and room checks, including rating and guard.
     reference = solve("sequential_hvac")
     actual = solve("auto_hvac")
     # With a dry coil the only missing term is vapour sensible heat.
@@ -214,6 +213,9 @@ def test_wet_rac_enthalpy(dt, pressure, method, ua, tmp_path, monkeypatch):
             assert np.all(q[active] >= 2800. - 3.83)
         return t, ts, x, xs, q, power
 
+    with monkeypatch.context() as env:
+        env.delenv("VTSIMNX_BETA_HVAC_CONSTRAINTS")
+        solve(None)
     reference = solve("sequential_hvac")
     actual = solve("auto_hvac")
     for a, b, tol in zip(actual, reference, (1e-4, 1e-4, 1e-7, 1e-7, .03, .01)):
@@ -282,6 +284,9 @@ def test_two_rac_room_balances(dt, pressure, mode, target, ambient, x, cap, tmp_
         np.testing.assert_allclose(water, 0., atol=1e-8, rtol=0)
         return t, ts, xr, xs, q, power
 
+    with monkeypatch.context() as env:
+        env.delenv("VTSIMNX_BETA_HVAC_CONSTRAINTS")
+        solve(None)
     reference = solve("sequential_hvac")
     for reverse in (False, True):
         actual = solve("auto_hvac", reverse)
