@@ -60,6 +60,8 @@ def test_duct_cooling_limit(coupled, balance, method, x, dt, maximum, tmp_path, 
     sensible = series("aircon_sensible_heat")
     latent = series("aircon_latent_heat")
     total = sensible + latent
+    np.testing.assert_allclose(series("aircon_power") * series("aircon_cop"),
+                               total, atol=.02, rtol=0)
     rating = maximum * 1000 if maximum else 7664.646
     on = np.asarray(modes) == "COOLING"
     limited = on & (room > 27.0001)

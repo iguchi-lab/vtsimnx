@@ -45,6 +45,9 @@ def test_heating_constraint(size, flow, rating, solver, tmp_path, monkeypatch):
                                temperature, rtol=0, atol=1e-4)
     np.testing.assert_allclose(read_series(art, out, "aircon_sensible_heat", "AC"),
                                heat, rtol=0, atol=0.01)
+    power, cop = (np.asarray(read_series(art, out, name, "AC"))
+                  for name in ("aircon_power", "aircon_cop"))
+    np.testing.assert_allclose(power * cop, heat, atol=.02, rtol=0)
     assert out["metrics"]["aircon_recalc_total"] == 0
 
 
@@ -90,6 +93,8 @@ def test_moist_heating_capacity_preserves_balances(dt, flow, pressure, solver,
     heat, latent = series("aircon_sensible_heat"), series("aircon_latent_heat")
     active = np.asarray(modes) == "HEATING"
     independent_heat = mass_flow * (h(supply, xs) - h(room, xr))
+    np.testing.assert_allclose(series("aircon_power") * series("aircon_cop"),
+                               independent_heat, atol=.03, rtol=0)
     assert len(room) == length
     np.testing.assert_allclose(xr, x, atol=1e-8, rtol=0)
     np.testing.assert_allclose(xs[active], xr[active], atol=1e-8, rtol=0)

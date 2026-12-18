@@ -1012,6 +1012,10 @@ int main() {
                     const auto result = cycling.estimateCyclingCOP(mode, load);
                     expectTrue(result.valid, "cycling point valid");
                     const auto reference = cycling.estimateCOP(mode, load);
+                    if (!cool) {
+                        expectNear(result.power * result.COP, load.Q_S * 1e-3, 1e-10,
+                                   "cycling heating COP uses delivered heat");
+                    }
                     // At 2 C the humid outdoor state triggers the 0.77 frost correction.
                     const double duty = std::min(1., ratio / (!cool && outdoor == 2. ? .77 : 1.));
                     if (ratio == 0. || duty >= 1.) {
@@ -1151,6 +1155,8 @@ int main() {
                 }
                 expectTrue(outAt80.valid && outOver80.valid,
                            "DUCT_CENTRAL defrost threshold boundary: both valid");
+                expectNear(outAt80.power * outAt80.COP, 6., 1e-10, "heating load at threshold");
+                expectNear(outOver80.power * outOver80.COP, 6., 1e-10, "heating load during defrost");
                 // pyhees準拠: h_ex > 80 のみ補正（必要出力増）で電力増になる
                 expectTrue(outOver80.power > outAt80.power,
                            "DUCT_CENTRAL defrost threshold boundary: power increases only when h_ex > 80%");
