@@ -522,7 +522,7 @@ struct Model {
                         data.airconTemp = supply;
                         return aircon::latent::estimateLatentProcess(data, OperationMode::Cooling,
                             mass*archenv::SPECIFIC_HEAT_AIR*(in-supply),
-                            mass/archenv::DENSITY_DRY_AIR, ac, false);
+                            mass/archenv::DENSITY_DRY_AIR, ac, /*moistEnthalpyEnabled=*/true);
                     };
                     out.coolingLoads = coil(ta,tb,f.mass);
                     const auto& loads = out.coolingLoads;

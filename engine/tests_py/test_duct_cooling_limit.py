@@ -73,7 +73,7 @@ def test_duct_cooling_limit(coupled, variable, balance, method, x, dt, maximum, 
     if outside[0] == 41:
         assert limited[0] == (x > .01)
         if x < .01:
-            assert sensible[0] == pytest.approx(7338.016, abs=.01)
+            assert sensible[0] == pytest.approx(7338.016 * (1. + 1846.*x/1006.), abs=.01)
     assert np.all(total <= rating + .01)
     np.testing.assert_allclose(total[limited], rating, rtol=0, atol=.01)
     np.testing.assert_allclose(series("aircon_temperature_unmet")[on], room[on] - 27., rtol=0, atol=1e-4)
@@ -84,34 +84,34 @@ def test_duct_cooling_limit(coupled, variable, balance, method, x, dt, maximum, 
     elif x > .01:
         assert latent[limited].max() > 100.
     else:
-        assert latent.max() == 0.
+        np.testing.assert_allclose(latent, 0., atol=1e-8, rtol=0)
     # Independent room storage, equipment sensible heat and condensate balances.
     loss = 500. + 1.2 * 1006. * .02
     demand = loss * (outside - room) - 240000. / dt * np.diff(np.r_[27., room])
-    np.testing.assert_allclose(sensible, demand, rtol=0, atol=.02)
     mass = (series("vent_mass_flow_rate", "return->AC") if balance == "mass"
             else 1.2 * series("vent_flow_rate", "return->AC"))
-    np.testing.assert_allclose(sensible, mass * 1006. * (inlet - supply), rtol=0, atol=.01)
+    dry = mass * 1006. * (inlet - supply)
+    np.testing.assert_allclose(dry, demand, rtol=0, atol=.02)
+    cp = 1006. + 1846. * (xi + xs) / 2.
+    np.testing.assert_allclose(sensible, mass * cp * (inlet - supply), rtol=0, atol=.02)
     removal = mass * np.maximum(0., xi - xs)
-    np.testing.assert_allclose(latent, removal * (2500800. - 2366.8 * supply), rtol=0, atol=.03)
+    np.testing.assert_allclose(latent, removal * (2500800. + 923. * (inlet + supply)), rtol=0, atol=.03)
     if coupled:
         xr = series("humidity_x", "room")
         storage = 48. / dt * np.diff(xr, prepend=x)
         residual = storage - .024 * (np.asarray(outdoor_x) - xr) + removal
         np.testing.assert_allclose(residual, 0., atol=3e-8, rtol=0)
     assert np.all(vapor_pressure_from_humidity_ratio_pa(xs[on]) <= saturation_vapor_pressure_pa(supply[on]))
-    # h_in - h_out also contains vapour sensible heat and the enthalpy
-    # carried by the drained liquid relative to the chosen reference.
+    # The coil limit is the air-side enthalpy drop before liquid drain correction.
     def h(t, humidity):
         return 1006.*t + (2500800. + 1846.*t)*humidity
 
     air_side = mass*(h(inlet, xi)-h(supply, xs))
-    vapour = mass*1846.*xi*(inlet-supply)
-    liquid = removal*(1846. + 2366.8)*supply
-    np.testing.assert_allclose((air_side-total)[on], (vapour+liquid)[on], atol=.05, rtol=0)
-    assert np.all(air_side[limited] > rating)
+    np.testing.assert_allclose(air_side, total, atol=.05, rtol=0)
+    np.testing.assert_allclose(air_side[limited], rating, atol=.05, rtol=0)
     assert "ductCoolingLimited=1" in (art / "solver.log").read_text()
-    assert out["metrics"]["aircon_capacity_recalc"] == 0
+    # One additional capacity pass is possible as return humidity settles.
+    assert out["metrics"]["aircon_capacity_recalc"] <= 1
 
 
 def test_duct_cooling_retries_at_higher_speed_before_relaxing_room(tmp_path, monkeypatch):
@@ -121,7 +121,7 @@ def test_duct_cooling_retries_at_higher_speed_before_relaxing_room(tmp_path, mon
     monkeypatch.setenv("VTSIMNX_BETA_DUCT_NEWTON", "1")
     monkeypatch.setenv("VTSIMNX_BETA_DUCT_COOLING_LIMIT", "1")
     raw = fan_case(control="temperature_priority")
-    raw["nodes"][0].update(t=[40.6] * 2 + [34.] * 8, x=[.018] * 10)
+    raw["nodes"][0].update(t=[40.35] * 2 + [34.] * 8, x=[.018] * 10)
     for node in raw["nodes"][1:]:
         node["x"] = .005
     raw["nodes"][1].update(calc_p=False, thermal_mass=240000.)

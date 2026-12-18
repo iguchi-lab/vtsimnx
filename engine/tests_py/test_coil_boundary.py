@@ -28,9 +28,29 @@ def solve(method, dt, enabled, tmp_path, monkeypatch):
     def series(name, key="AC"):
         return np.asarray(read_series(art, out, name, key), dtype=float)
 
+    # A capacity transition can change the operating airflow substantially.
+    # Verify both ledgers before comparing the two boundary solvers.
+    room = series("thermal_temperature", "room")
+    xr = series("humidity_x", "room")
+    supply = series("thermal_temperature")
+    xs = series("humidity_x")
+    mass = 1.2 * series("vent_flow_rate", "return->AC")
+    outdoor = np.asarray(raw["nodes"][0]["t"])
+    demand = (500. + .024*1006.)*(outdoor-room) - 240000./dt*np.diff(room, prepend=27.)
+    np.testing.assert_allclose(mass*1006.*(room-supply), demand, atol=.03, rtol=0)
+    water = 48./dt*np.diff(xr, prepend=.018) - .024*(.018-xr) + mass*(xr-xs)
+    np.testing.assert_allclose(water, 0., atol=3e-8, rtol=0)
+
+    def h(t, x):
+        return 1006.*t + (2500800. + 1846.*t)*x
+
+    total = series("aircon_sensible_heat") + series("aircon_latent_heat")
+    np.testing.assert_allclose(total, mass*(h(room, xr)-h(supply, xs)), atol=.05, rtol=0)
+    np.testing.assert_allclose(total, series("aircon_power")*series("aircon_cop"), atol=.02, rtol=0)
+    assert total.max() <= 7664.646 + .01
     return out["metrics"]["aircon_supply_humidity_recalc"], np.stack([
-        series("thermal_temperature"), series("thermal_temperature", "return"),
-        series("humidity_x"), series("humidity_x", "return"),
+        supply, series("thermal_temperature", "return"),
+        xs, series("humidity_x", "return"),
         series("aircon_latent_heat"), series("vent_flow_rate", "return->AC")])
 
 
@@ -48,7 +68,10 @@ def test_wet_coil(method, dt, tmp_path, monkeypatch):
     assert np.all(latent > 0)
     mass = 1.2 * flow
     lv = 2500800 - 2366.8 * t
-    np.testing.assert_allclose(latent, mass * (xi - x) * lv, atol=.01, rtol=0)
+    # The coil law uses lv for evaporation. The reported latent part
+    # complements the mean-cp sensible term in the enthalpy difference.
+    np.testing.assert_allclose(latent, mass * (xi - x) * (2500800 + 923*(ti + t)),
+                               atol=.01, rtol=0)
     saturation = humidity_ratio_from_rh(t, 100.)
     if method == "rh95":
         expected = humidity_ratio_from_rh(t, 95.)

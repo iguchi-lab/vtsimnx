@@ -35,16 +35,30 @@ def solve(raw, tmp_path):
 
 @pytest.mark.parametrize("balance", ["volume", "mass"])
 @pytest.mark.parametrize("enabled", [True, False])
-def test_wet_capacity_speed(balance, enabled, tmp_path, monkeypatch):
+@pytest.mark.parametrize("ambient", [40.3, 40.35, 40.6])
+def test_wet_capacity_speed(balance, enabled, ambient, tmp_path, monkeypatch):
     raw = circuit(monkeypatch)
     if not enabled:
         monkeypatch.delenv("VTSIMNX_BETA_DUCT_MIN_SPEED")
     raw["simulation"]["ventilation_balance"] = balance
-    raw["nodes"][0].update(t=[40.6] * 2 + [34.] * 8, x=[.018] * 10)
+    raw["nodes"][0].update(t=[ambient] * 2 + [34.] * 8, x=[.018] * 10)
     s, log = solve(raw, tmp_path)
     heat = s("aircon_sensible_heat") + s("aircon_latent_heat")
     assert np.all(heat <= 7664.646 + .001)
-    assert s("thermal_temperature", "room")[1] == pytest.approx(27., abs=1e-5)
+    room = s("thermal_temperature", "room")
+    if ambient == 40.6:
+        assert room[1] > 27.
+        assert heat[1] == pytest.approx(7664.646, abs=.01)
+    else:
+        assert room[1] == pytest.approx(27., abs=1e-5)
+    # Independently check both the fan operating point and actual air-side load.
+    def h(key):
+        t = s("thermal_temperature", key)[1]
+        return 1006*t + (2500800 + 1846*t)*s("humidity_x", key)[1]
+
+    mdot = (s("vent_mass_flow_rate", "return->AC")[1] if balance == "mass"
+            else 1.2*s("vent_flow_rate", "return->AC")[1])
+    assert mdot * (h("return") - h("AC")) == pytest.approx(heat[1], abs=.03)
     assert s("aircon_latent_heat")[1] > 0.
     # Recover the speed ratio from the low-pressure segment of the fan curve.
     q = s("vent_flow_rate", "return->AC")[1]
@@ -52,9 +66,15 @@ def test_wet_capacity_speed(balance, enabled, tmp_path, monkeypatch):
     q0, q1 = .5222222222, .3777777778
     speed = (q + np.sqrt(q*q + 4*q0*(q0-q1)*dp/200.))/(2*q0)
     assert 0 < dp < 200.*speed**2
-    if enabled:
+    if ambient == 40.6:
+        assert speed == pytest.approx(1., abs=1e-5)
+    elif ambient == 40.3:
+        # Dry sensible demand alone sets the fan when the capacity is slack.
+        assert speed < .94
+        assert heat[1] < 7664.646
+    elif enabled:
         assert "[duct-min-speed] speed=" in log
-        assert .95 < speed < .999
+        assert .94 < speed < .999
         assert 7664.636 <= heat[1]
     else:
         assert "[duct-min-speed]" not in log
@@ -87,7 +107,7 @@ def test_off_candidate_then_minimum_speed(heating, reference, predict, tmp_path,
         assert 0. < heat[i] < 760.  # no artificial minimum sensible output
         assert flow[i] == pytest.approx(.040208, abs=2e-6)
         lift = s("thermal_temperature")[i] - s("thermal_temperature", "return")[i]
-        cp = 1006. + 1846.*.005 if heating else 1006.
+        cp = 1006. + 1846.*.005
         assert sign*1.2*cp*flow[i]*lift == pytest.approx(heat[i], abs=.01)
         assert s("aircon_power")[i]*s("aircon_cop")[i] == pytest.approx(heat[i], abs=.02)
     for i in (6, 8):
