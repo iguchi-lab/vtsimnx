@@ -34,6 +34,11 @@ def winter_house(monkeypatch):
     raw["ventilation_branches"] = to_jsonable(house.gap_network(1, central_air=False))
     raw["heat_recovery_vent"] = []
     raw["aircon"] = to_jsonable(house.aircon["ac4"])
+    # Material layer labels are metadata outside the strict API schema.
+    for surface in raw["surfaces"]:
+        for layer in surface.get("layers", []):
+            layer.pop("key", None)
+    raw["simulation"].setdefault("calc_flag", {})["p"] = True
     return window(raw, 24, 72)
 
 
@@ -57,7 +62,7 @@ def test_opening_sensitivity(monkeypatch, solver_workdir, capsys):
                 response = client.post(endpoint, json=request)
                 assert response.status_code == 200, response.text[:600]
                 body = response.json()
-                assert body["ok"], body["issues"][:5]
+                assert body["ok"], sorted({i["message"] for i in body["issues"]})[:15]
             configs.append(body["config"])
 
     def indexed(cfg):
