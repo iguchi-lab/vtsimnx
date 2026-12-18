@@ -1,4 +1,6 @@
 """Independent four-port mass, water and thermal balance for HRV (#331)."""
+from datetime import datetime, timedelta
+
 import numpy as np
 import pytest
 
@@ -135,3 +137,52 @@ def test_hrv_iteration_limit_diagnostics(coupled, heat, solver_workdir, monkeypa
                   "dT_K=", "supply_kg_s=", "exhaust_kg_s="):
         assert field in message, message
     assert ("tol_T_K=" in message) == heat
+
+
+@pytest.mark.parametrize("dt", [60, 300, 600, 3600])
+@pytest.mark.parametrize("coupled", [True, False])
+@pytest.mark.parametrize("fixed, qex", [(True, .02), (False, .01), (False, .04)])
+def test_recovery_transient_ledger(dt, coupled, fixed, qex, solver_workdir, monkeypatch):
+    """Supply-limited, exhaust-limited and balanced HRV with changing boundaries."""
+    monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "0")
+    raw = case(qex, fixed=fixed, coupled=coupled)
+    to = np.array([5., 5., 18., 28., 28., 10., 2., 12.])
+    xo = np.array([.003, .003, .008, .012, .012, .006, .002, .006])
+    end = datetime(2026, 1, 1) + timedelta(seconds=(len(to)-1)*dt)
+    raw["simulation"]["index"].update(length=len(to), timestep=dt, end=end.isoformat())
+    raw["nodes"][0].update(t=to.tolist(), x=xo.tolist())
+    raw["nodes"][1]["thermal_mass"] = 240000.
+    out, art = run_from_raw(raw_config=raw, run_id="hrv_transient", tmp_base_dir=solver_workdir,
+                            add_surface=False, add_capacity=True, add_moisture_capacity=False)
+
+    def series(name, key):
+        a = np.array(read_series(art, out, name, key))
+        assert a.shape == to.shape and np.isfinite(a).all()
+        return a
+
+    ms = series("vent_mass_flow_rate", "OA->H")
+    me = series("vent_mass_flow_rate", "R->H_exhaust")
+    assert np.all(np.minimum(ms, me) > 0.)
+    if fixed:
+        np.testing.assert_allclose(ms, me, atol=1e-8, rtol=0)
+    else:
+        assert np.all((ms-me)*(.02-qex) > 0.)
+        gap = series("vent_mass_flow_rate", "R->OA")
+        np.testing.assert_allclose(ms-me, gap, atol=2e-8, rtol=0)
+
+    # Eliminate the two recovery outlets. Makeup air and excess exhaust
+    # are represented by max(ms, me); only the smaller stream participates.
+    small, large = np.minimum(ms, me), np.maximum(ms, me)
+    for field, start, capacity, source, boundary, eff, unit, loss, tol in (
+            ("thermal_temperature", 20., 240000., 300., to, .8, CP, 20., 1e-4),
+            ("humidity_x", .008, 36., .1/3600., xo, .6, 1., 0., 2e-8)):
+        room, supply, exhaust = [series(field, key) for key in ("R", "H", "H_exhaust")]
+        previous = start
+        expected = []
+        for outside, conductance in zip(boundary, loss+unit*(large-eff*small)):
+            previous = (capacity/dt*previous+source+conductance*outside)/(capacity/dt+conductance)
+            expected.append(previous)
+        np.testing.assert_allclose(room, expected, atol=tol, rtol=0)
+        transfer = eff*small*(room-boundary)
+        np.testing.assert_allclose(ms*(supply-boundary), transfer, atol=tol*.05, rtol=0)
+        np.testing.assert_allclose(me*(room-exhaust), transfer, atol=tol*.05, rtol=0)
