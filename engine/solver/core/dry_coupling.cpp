@@ -1017,7 +1017,6 @@ Result predict(VentilationNetwork& vent, ThermalNetwork& thermal,
 const char* selectedMode(const VentilationNetwork& vent, const ThermalNetwork& thermal,
                          const SimulationConstants& constants) {
     if (const char* mode = std::getenv("VTSIMNX_BETA_COUPLING")) return mode;
-    // Only passive moisture transport may follow the pressure/heat solve.
     if (!constants.pressureCalc || !constants.temperatureCalc ||
         constants.concentrationCalc || constants.moistEnthalpyEnabled ||
         constants.ventilationMoistDensity || constants.temperatureRelaxation != 1.0)
@@ -1026,12 +1025,32 @@ const char* selectedMode(const VentilationNetwork& vent, const ThermalNetwork& t
     if (moist && (!constants.moistureCouplingEnabled || constants.humidityRelaxation != 1.0 ||
                   constants.latentCouplingMode != 0 || core::humidity::RoomCondensation::enabled()))
         return nullptr;
+    // This is a numerical choice only. Equipment load and fan models
+    // continue to read the explicit environment setting, never this default.
+    const auto& tg = thermal.getGraph();
+    unsigned units = 0;
+    for (auto v : boost::make_iterator_range(boost::vertices(tg))) {
+        const auto& ac = tg[v];
+        if (ac.type != "aircon") continue;
+        if (++units > 4 || ac.control_mode != AirconControlMode::TemperaturePriority)
+            return nullptr;
+        if (!aircon::airflow::isDuctCentralModel(ac) &&
+            ((ac.model != "RAC" && ac.model != "CRIEPI") || ac.in_node != ac.set_node))
+            return nullptr;
+    }
+    if (units) {
+        if (constants.timestep < 60 || constants.timestep > 3600 ||
+            (!moist && core::humidity::RoomCondensation::enabled()))
+            return nullptr;
+        return "auto_hvac";
+    }
+
+    // Only passive moisture transport may follow the non-HVAC shortcut.
     constexpr std::size_t maxUnknowns = 64;
     std::size_t temperatures = 0, pressures = 0;
     bool hasHumidity = false;
-    const auto& tg = thermal.getGraph();
     for (auto v : boost::make_iterator_range(boost::vertices(tg))) {
-        if (tg[v].type == "aircon" || tg[v].type == "hrv") return nullptr;
+        if (tg[v].type == "hrv") return nullptr;
         if (moist && tg[v].calc_x) {
             if (tg[v].moisture_capacity != 0.0) return nullptr;
             hasHumidity = true;

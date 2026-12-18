@@ -34,8 +34,11 @@ def _configure_room(raw, dt, pressure, initial, x, conductance, flow, target, mo
 
 
 def _run(raw, solver, tmp_path, monkeypatch):
-    monkeypatch.setenv("VTSIMNX_BETA_COUPLING", solver)
-    return run_from_raw(raw_config=deepcopy(raw), run_id=solver,
+    if solver is None:
+        monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
+    else:
+        monkeypatch.setenv("VTSIMNX_BETA_COUPLING", solver)
+    return run_from_raw(raw_config=deepcopy(raw), run_id=solver or "default",
                         tmp_base_dir=tmp_path, add_aircon=True,
                         add_capacity=True, add_surface=False, add_moisture_capacity=False)
 
@@ -66,7 +69,7 @@ def test_rac_enthalpy_capacity_independent_of_pressure(
 
     def solve(solver):
         out, art = _run(raw, solver, tmp_path, monkeypatch)
-        if solver == "auto_hvac":
+        if solver == "auto_hvac" or (solver is None and pressure):
             stats = out["metrics"]["auto_hvac"]
             assert stats["steps"] == len(modes)
             assert stats["sequential"] + stats["newton_selected"] == len(modes)
@@ -76,10 +79,14 @@ def test_rac_enthalpy_capacity_independent_of_pressure(
             elif partial:
                 assert stats["by_state"]["single"]["accepted"] > 0, stats
         return _check_room(out, art, modes, mode, x, flow, rating, target, ambient,
-                           initial, guard, dt, conductance, partial, solver != "0")
+                           initial, guard, dt, conductance, partial, solver not in (None, "0"))
 
     # Both paths use the same equipment enthalpy definition. Mode 0 does not.
     legacy = solve("0")
+    default = solve(None)
+    for key, (values, tolerance) in default.items():
+        np.testing.assert_allclose(values, legacy[key][0], rtol=0, atol=tolerance,
+                                   equal_nan=False, err_msg=key)
     reference = solve("sequential_hvac")
     actual = solve("auto_hvac")
     # With a dry coil the only missing term is vapour sensible heat.
