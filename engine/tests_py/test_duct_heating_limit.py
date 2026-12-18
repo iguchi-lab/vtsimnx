@@ -12,11 +12,13 @@ from tests_py.test_humidistat_fan_network import fan_case
 @pytest.mark.parametrize("balance", ["volume", "mass"])
 @pytest.mark.parametrize("dt,maximum", [(60, None), (300, None), (600, None), (3600, None), (3600, 9.)])
 @pytest.mark.parametrize("variable", [False, True])
-def test_duct_heating_limit(balance, dt, maximum, variable, tmp_path, monkeypatch):
-    monkeypatch.setenv("VTSIMNX_BETA_HVAC_CONSTRAINTS", "1")
-    monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "auto_hvac")
-    monkeypatch.setenv("VTSIMNX_BETA_DUCT_NEWTON", "1")
-    monkeypatch.setenv("VTSIMNX_BETA_DUCT_HEATING_LIMIT", "1")
+@pytest.mark.parametrize("standard", [False, True])
+def test_duct_heating_limit(balance, dt, maximum, variable, standard, tmp_path, monkeypatch):
+    if not standard:
+        monkeypatch.setenv("VTSIMNX_BETA_HVAC_CONSTRAINTS", "1")
+        monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "auto_hvac")
+        monkeypatch.setenv("VTSIMNX_BETA_DUCT_NEWTON", "1")
+        monkeypatch.setenv("VTSIMNX_BETA_DUCT_HEATING_LIMIT", "1")
     raw = fan_case(control="temperature_priority")
     raw["simulation"]["ventilation_balance"] = balance
     count = 3600 // dt

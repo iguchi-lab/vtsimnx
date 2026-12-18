@@ -131,8 +131,7 @@ bool AirconController::checkAndAdjustDuctCentralAirflow(ThermalNetwork& thermalN
         auto* heatingSearch = nodeProps.current_mode == AirconRequestedMode::Heating &&
             nodeProps.aircon_control_state != AirconControlState::CapacityLimited ? search : nullptr;
         const bool searchWasActive = heatingSearch && heatingSearch->ownsSpeed();
-        const char* beta = std::getenv("VTSIMNX_BETA_COUPLING");
-        const bool checkCurve = beta && beta_coupling::usesHvacLoads(beta) &&
+        const bool checkCurve = aircon::airflow::refineDuctFan() &&
             targetFlow > 0.0 && nodeProps.aircon_control_state == AirconControlState::SetpointControlled &&
             !heatBasis.unmetBoost && !timestep_.capacityFlowBoost.count(airconKey);
         const bool flowMatched = std::abs(currentFlow - targetFlow) <= aircon::airflow::kAbsFlowMatchM3s;

@@ -84,7 +84,18 @@ def test_aircon_sensible_heat_matches_advected_heat(solver_workdir, season, bala
     assert on.sum() >= HOURS // 2
 
     # 出力は float32。ΔT の丸め（温度 ~1e-6 K）を見込んでも 1e-4 で十分に厳しい。
-    np.testing.assert_allclose(sensible[on], m[on] * CP * dt[on], rtol=1e-4)
+    xi = column(art, out, "humidity_x", INLET)
+    xs = column(art, out, "humidity_x", AC)
+    cp = CP + 1846 * (xi + xs) / 2
+    np.testing.assert_allclose(sensible[on], (m * cp * dt)[on], rtol=1e-4)
+
+    def enthalpy(key, x):
+        t = column(art, out, "thermal_temperature", key)
+        return CP * t + (2500800 + 1846 * t) * x
+
+    total = sensible + column(art, out, "aircon_latent_heat", AC)
+    expected = m * np.abs(enthalpy(AC, xs) - enthalpy(INLET, xi))
+    np.testing.assert_allclose(total[on], expected[on], atol=0.02, rtol=0)
     ratio = m[on] / (RHO0 * q[on])
     if use_mass_balance:
         # 吸込の空気は暖房で ρ0 より重く、冷房で軽い。差が試験の分解能より十分大きいことも確かめる。

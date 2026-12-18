@@ -16,10 +16,24 @@
 
 namespace {
 
-bool refineDuctFan() {
-    const char* mode = std::getenv("VTSIMNX_BETA_COUPLING");
-    return mode && beta_coupling::usesHvacLoads(mode);
+// The unconfigured solver uses the validated joint duct operating point.
+// Explicit experiments retain their original switch combinations.
+bool standardDuct() {
+    return !std::getenv("VTSIMNX_BETA_COUPLING") &&
+           !std::getenv("VTSIMNX_BETA_HVAC_CONSTRAINTS") &&
+           !std::getenv("VTSIMNX_BETA_DUCT_NEWTON") &&
+           !std::getenv("VTSIMNX_BETA_DUCT_HEATING_LIMIT") &&
+           !std::getenv("VTSIMNX_BETA_DUCT_COOLING_LIMIT");
 }
+
+} // namespace
+
+bool aircon::airflow::refineDuctFan() {
+    const char* mode = std::getenv("VTSIMNX_BETA_COUPLING");
+    return standardDuct() || (mode && beta_coupling::usesHvacLoads(mode));
+}
+
+namespace {
 
 double fanTrialTolerance(double request) {
     return std::max(1e-5, aircon::airflow::kFanTrialRatioTol * request);
@@ -140,12 +154,14 @@ void ensureFanRatedCurve(EdgeProperties& edge) {
 } // namespace
 
 bool ductNewtonEnabled() {
+    if (standardDuct()) return HeatSpeedTrial::enabled();
     const char* flag = std::getenv("VTSIMNX_BETA_DUCT_NEWTON");
     return flag && std::string_view(flag) == "1" &&
         HeatSpeedTrial::enabled() && HeatSpeedTrial::coupledFanEnabled();
 }
 
 static bool ductLimitEnabled(const char* key) {
+    if (standardDuct()) return HeatSpeedTrial::enabled();
     const char* flag = std::getenv(key);
     const char* mode = std::getenv("VTSIMNX_BETA_COUPLING");
     return flag && std::string_view(flag) == "1" && mode &&
@@ -396,6 +412,7 @@ bool HeatSpeedTrial::startupEnabled() {
 }
 
 bool HeatSpeedTrial::coupledFanEnabled() {
+    if (standardDuct()) return true;
     const char* flag = std::getenv("VTSIMNX_BETA_HVAC_CONSTRAINTS");
     return flag && std::string_view(flag) == "1" && refineDuctFan();
 }
