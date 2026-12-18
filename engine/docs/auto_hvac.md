@@ -53,3 +53,5 @@ VTSIMNX_BETA_COUPLING=auto_hvac ./vtsimnx_solver input.json output.json
 |timestep_retry / unknown_rejection|時刻の再試行で初回採用を取り消した場合・理由未分類|
 
 `rac_opposite_start` は試行前の予測、`rac_opposite_load` は求解した候補の判定である。両者を合算してNewton不採用率を求めない。自動選択は最短時間を保証しない。
+
+[空調能力・全熱交換換気・表面結露の検証と再実行手順（2026年12月18日）](../../docs/records/hvac_validation_2026-12-18.md)
