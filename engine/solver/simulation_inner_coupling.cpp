@@ -377,6 +377,7 @@ void runInnerCoupling(InnerCouplingContext& ctx,
     double prevRawTemperatureChange = std::numeric_limits<double>::infinity();
     detail::CouplingChangePredictor changePredictor;
     detail::TemperatureOscillation oscillation;
+    bool humidityPending = false;
     detail::LargeTemperatureOscillation largeOscillation;
     aircon::airflow::HeatingOutletDrift outletDrift;
     aircon::airflow::HeatSpeedTrial heatSpeed;
@@ -545,6 +546,7 @@ void runInnerCoupling(InnerCouplingContext& ctx,
             prevRawTemperatureChange = std::numeric_limits<double>::infinity();
             changePredictor.reset();
             oscillation = {};
+            humidityPending = false;
             largeOscillation = {};
             outletDrift = {};
             if (coupledIter >= detail::effectiveMaxCouplingIterations(ctx.constants)) {
@@ -582,7 +584,9 @@ void runInnerCoupling(InnerCouplingContext& ctx,
                 // 収束判定には従来どおり緩和前の変化量も使う。
                 const double observedChange = rawTemperatureChange > 10.0 * tol
                     ? temperatureAlpha * signedChange : signedChange;
-                const bool alternating = oscillation.update(dominant, observedChange, tol);
+                // Counterflow can reverse near equal room temperatures while the
+                // moisture balance still oscillates. Keep the original acceptance tests.
+                const bool alternating = oscillation.update(dominant, observedChange, tol, humidityPending);
                 if (ctx.constants.pressureCalc && oscillation.persistentCycle()) {
                     refinePressure = true;
                 }
@@ -701,6 +705,8 @@ void runInnerCoupling(InnerCouplingContext& ctx,
                         std::abs(g[v].current_x - snap.humidity[v]));
             }
         }
+        humidityPending = ctx.constants.moistEnthalpyEnabled && humidityActive &&
+            delta.humidityChange >= detail::couplingHumidityTol(ctx.constants);
         if (latentActive) {
             delta.latentHeatChange = std::max(maxAbsLatentHeatChange(latentPrev, heatSources.humidityLatent),
                                               maxAbsLatentHeatChange(latentPrev, latentRaw));

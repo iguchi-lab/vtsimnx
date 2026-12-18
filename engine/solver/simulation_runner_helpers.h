@@ -66,11 +66,12 @@ struct TemperatureOscillation {
         return (nearSteps >= 12 && signChanges >= 4) || switchingCycle();
     }
 
-    bool update(std::size_t index, double change, double tolerance) {
+    bool update(std::size_t index, double change, double tolerance, bool trackSmall = false) {
         const double magnitude = std::abs(change);
         constexpr unsigned minReversals = 6;
         constexpr double minAmplitudeRatio = 0.75;
-        const bool nearTolerance = magnitude >= tolerance && magnitude <= 10.0 * tolerance;
+        const bool nearTolerance = (magnitude >= tolerance || (trackSmall && magnitude > 0.0)) &&
+                                   magnitude <= 10.0 * tolerance;
         if (!nearTolerance) {
             bandSteps = localReversals = switches = 0;
         } else {
