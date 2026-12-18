@@ -226,8 +226,12 @@ def test_two_warm_wet_surfaces(dt, tmp_path):
 
 
 @pytest.mark.parametrize("dt", [60, 300, 600, 3600])
-def test_moist_air_and_surface_drain_energy(dt, monkeypatch, tmp_path):
-    monkeypatch.setenv("VTSIMNX_BETA_ROOM_CONDENSATION", "1")
+@pytest.mark.parametrize("explicit", [False, True])
+def test_moist_air_and_surface_drain_energy(dt, explicit, monkeypatch, tmp_path):
+    if explicit:
+        monkeypatch.setenv("VTSIMNX_BETA_ROOM_CONDENSATION", "1")
+    else:
+        monkeypatch.delenv("VTSIMNX_BETA_ROOM_CONDENSATION", raising=False)
     raw = surface_case(5.)
     raw["simulation"]["index"].update(timestep=dt, end=(datetime(2000, 1, 1) + timedelta(seconds=5*dt)).isoformat())
     raw["simulation"]["coupling"]["moist_enthalpy_enabled"] = True

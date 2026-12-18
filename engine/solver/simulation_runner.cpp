@@ -232,12 +232,12 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
 
     std::optional<core::humidity::RoomCondensation> condensation;
     // Explicit beta runs retain their sequential solver and compatibility checks.
-    // By default only add phase-change heat to a separate sensible balance.
+    // Moist balances subtract the drained vapour enthalpy as well as releasing latent heat.
     const bool forced = core::humidity::RoomCondensation::explicitlyEnabled();
     if (ctx.constants.temperatureCalc && ctx.constants.humidityCalc &&
         (forced || !std::getenv("VTSIMNX_BETA_ROOM_CONDENSATION"))) {
-        if ((ctx.constants.moistEnthalpyEnabled && !forced) || (simulation::latentCouplingActive(ctx.constants) &&
-            simulation::latentCouplingModeFromConstants(ctx.constants) == simulation::LatentCouplingMode::FromHumidityChange)) {
+        if (simulation::latentCouplingActive(ctx.constants) &&
+            simulation::latentCouplingModeFromConstants(ctx.constants) == simulation::LatentCouplingMode::FromHumidityChange) {
             if (forced)
                 throw std::invalid_argument("Room condensation requires separate sensible and phase-change heat");
         } else {
