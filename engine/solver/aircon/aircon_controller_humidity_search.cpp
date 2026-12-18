@@ -218,7 +218,7 @@ bool AirconController::applySupplyHumidityBoundary(ThermalNetwork& thermalNetwor
         oldSupplyX, residual, request, context.airFlowRate, loads.regime,
         humidityPriority || reheat || ductCapacityLimited, wet);
     const bool boundaryChanged = aircon::latent::applySupplyHumidityToAirconNode(
-        thermalNetwork, airconKey, loads, xTol, relaxation);
+        thermalNetwork, airconKey, loads, xTol, relaxation, moistEnthalpyEnabled_);
     if (logVerbosity_ > 0 && (boundaryChanged || logVerbosity_ >= 2)) {
         logLatentBoundary(logs, "capacity", airconKey, context.validData, loads,
                           nodeProps, context.airFlowRate, oldSupplyX, boundaryChanged);

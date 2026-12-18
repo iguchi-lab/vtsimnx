@@ -21,10 +21,11 @@ class RoomCondensation {
         Vertex air, site;
         double transfer = 0; // surface mass transfer [kg dry air/s]; zero = bulk-air saturation
         std::string branch;
-        double rate = 0, previousRate = 0, previousError = 0, heat = 0;
+        double rate = 0, previousRate = 0, previousError = 0, heat = 0, vapour = 0;
         bool surface() const { return transfer > 0; }
     };
     HumiditySolverContext& linear;
+    bool enthalpy;
     std::vector<Drain> drains;
     static constexpr unsigned maxCorrections = 32;
     unsigned corrections = 0;
@@ -66,7 +67,7 @@ class RoomCondensation {
     }
 
 public:
-    explicit RoomCondensation(HumiditySolverContext& ctx, const Graph& graph) : linear(ctx) {
+    explicit RoomCondensation(HumiditySolverContext& ctx, const Graph& graph, bool moist = false) : linear(ctx), enthalpy(moist) {
         linear.roomCondensation.clear();
         for (Vertex v : boost::make_iterator_range(vertices(graph))) {
             if (room(graph[v]) && graph[v].calc_t) drains.push_back({v, v, 0., {}});
@@ -191,7 +192,15 @@ public:
             }
             const double next = frozen(graph, d) ? 0. : std::max(0., d.rate + step);
             const double heat = next * archenv::vapor_latent_heat(graph[d.site].current_t);
-            if (!moistureChanged && std::abs(heat - d.heat) < 1e-6) continue;
+            // The room loses vapour at the condensation site temperature.
+            // Releasing L(T) there leaves only the drained liquid enthalpy
+            // in the combined room + surface balance.
+            const double vapour = enthalpy ? next * (archenv::LATENT_HEAT_VAPORIZATION +
+                archenv::SPECIFIC_HEAT_WATER_VAPOR * graph[d.site].current_t) : 0.;
+            if (!moistureChanged && std::abs(heat - d.heat) < 1e-6 &&
+                std::abs(vapour - d.vapour) < 1e-6) continue;
+            scheduled[d.air] -= vapour - d.vapour;
+            d.vapour = vapour;
             scheduled[d.site] += heat - d.heat;
             d.previousRate = d.rate;
             d.previousError = e;
@@ -218,6 +227,7 @@ public:
         }
         for (const auto& d : drains) {
             graph[d.site].heat_source -= d.heat;
+            graph[d.air].heat_source += d.vapour;
             if (!metrics) continue;
             if (d.rate > 0) {
                 nlohmann::json event = {{"room", graph[d.air].key}, {"kg_s", d.rate}, {"latent_W", d.heat}};

@@ -223,3 +223,27 @@ def test_two_warm_wet_surfaces(dt, tmp_path):
         np.testing.assert_allclose(r, ua/1006*(x-humidity_ratio_from_rh(t, 100)), atol=1e-10)
         np.testing.assert_allclose(ua*(34-t) + .5*ua*(5-t) + r*(2500800-2366.8*t),
                                    0., atol=1e-4)
+
+
+@pytest.mark.parametrize("dt", [60, 300, 600, 3600])
+def test_moist_air_and_surface_drain_energy(dt, monkeypatch, tmp_path):
+    monkeypatch.setenv("VTSIMNX_BETA_ROOM_CONDENSATION", "1")
+    raw = surface_case(5.)
+    raw["simulation"]["index"].update(timestep=dt, end=(datetime(2000, 1, 1) + timedelta(seconds=5*dt)).isoformat())
+    raw["simulation"]["coupling"]["moist_enthalpy_enabled"] = True
+    raw["nodes"][1].update(t=10., calc_t=True, thermal_mass=1e7)
+    out, art = run_from_raw(raw_config=raw, run_id="moist_drain", tmp_base_dir=tmp_path,
+                            add_surface=False, add_capacity=True, add_moisture_capacity=False)
+    t = np.asarray(read_series(art, out, "thermal_temperature", "room"), dtype=float)
+    x = np.asarray(read_series(art, out, "humidity_x", "room"), dtype=float)
+    bulk, surface = (out["metrics"][k] for k in ("room_condensation", "surface_condensation"))
+    assert bulk and surface
+    b, s = (event_rates(events, len(t), "kg_s") for events in (bulk, surface))
+    np.testing.assert_allclose(36*np.diff(x, prepend=X_IN)/dt, M*(X_IN-x)-s-b, atol=1e-9)
+    h = 1006*t + x*(2500800 + 1846*t)
+    storage = (1e7-36*1006)*np.diff(t, prepend=10.)/dt + 36*np.diff(
+        h, prepend=10060 + X_IN*(2500800 + 18460))/dt
+    q = M*(1006*25 + X_IN*(2500800 + 1846*25) - h) + 10*(5.-t)
+    # Room + surface: heat exported at fixed surface and liquid drains at both sites.
+    loss = event_rates(surface, len(t), "latent_W") + 4212.8*(s*5. + b*t)
+    np.testing.assert_allclose(storage, q-loss, atol=1e7*1e-6/dt+.003, rtol=0)

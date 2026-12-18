@@ -236,12 +236,12 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
     const bool forced = core::humidity::RoomCondensation::explicitlyEnabled();
     if (ctx.constants.temperatureCalc && ctx.constants.humidityCalc &&
         (forced || !std::getenv("VTSIMNX_BETA_ROOM_CONDENSATION"))) {
-        if (ctx.constants.moistEnthalpyEnabled || (simulation::latentCouplingActive(ctx.constants) &&
+        if ((ctx.constants.moistEnthalpyEnabled && !forced) || (simulation::latentCouplingActive(ctx.constants) &&
             simulation::latentCouplingModeFromConstants(ctx.constants) == simulation::LatentCouplingMode::FromHumidityChange)) {
             if (forced)
                 throw std::invalid_argument("Room condensation requires separate sensible and phase-change heat");
         } else {
-            condensation.emplace(ctx.humidity.humiditySolverContext(), ctx.thermal.getGraph());
+            condensation.emplace(ctx.humidity.humiditySolverContext(), ctx.thermal.getGraph(), ctx.constants.moistEnthalpyEnabled);
         }
     }
     SeparatedHeatSources heatSources;
@@ -431,7 +431,7 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
                 if (boundaryIterations >= maxBoundary / 2) innerCtx.refreshDuctLimit = false;
                 if (++boundaryIterations >= maxBoundary)
                     throw simulation::Error(simulation::ErrorCode::HumidityNotConverged,
-                        "Aircon supply humidity boundary did not converge within the coupling iteration limit");
+                        "Aircon supply humidity boundary did not converge at step " + std::to_string(ctx.simulationTimestepIndex));
             } else {
                 innerCtx.refreshDuctLimit = false;
                 boundaryIterations = 0;
