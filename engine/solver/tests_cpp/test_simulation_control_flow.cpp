@@ -336,6 +336,16 @@ void testNearToleranceOscillation() {
     for (int i = 0; i < 40; ++i)
         state.update(i % 2, (i % 2 ? -3 : 3) * tol, tol);
     expectTrue(!state.persistentCycle(), "never compare signs across different vertices");
+    // 湿り方式で浴室・洗面所間の微小な風向反転が湿度に残る場合。
+    state = {};
+    for (int i = 0; i < 12; ++i)
+        state.update(5, (i % 2 ? -0.09 : 0.12) * tol, tol, true);
+    expectTrue(state.persistentCycle(), "track small reversals while humidity is unsettled");
+    state.update(5, 0.09 * tol, tol, false);
+    expectTrue(!state.persistentCycle(), "settled humidity restores the temperature band");
+    for (int i = 0; i < 30; ++i)
+        state.update(i % 2, (i % 2 ? -0.09 : 0.12) * tol, tol, true);
+    expectTrue(!state.persistentCycle(), "small changes on different vertices are not reversals");
 
 }
 
