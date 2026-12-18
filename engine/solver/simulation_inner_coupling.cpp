@@ -5,6 +5,7 @@
 #include "hrv/hrv_controller.h"
 
 #include "aircon/aircon_airflow.h"
+#include "aircon/heating_constraint.h"
 #include "core/humidity/humidity_coupling.h"
 #include "core/humidity/humidity_solver.h"
 #include "network/humidity_network.h"
@@ -276,6 +277,13 @@ void runDecoupledHumidityStep(InnerCouplingContext& ctx,
     }
     const auto sharedNodeState = makeSharedNodeStateArgs(ctx.thermal);
     const bool hasRecovery = hrv::hasRecovery(ctx.thermal);
+    const bool humidityDependentHeating = ctx.constants.humidityCalc && [&] {
+        const auto& g = ctx.thermal.getGraph();
+        for (auto v : boost::make_iterator_range(boost::vertices(g)))
+            if (g[v].type == "aircon" && g[v].on && aircon::capacity::heatingConstraintEnabled(g[v]))
+                return true;
+        return false;
+    }();
     for (std::size_t pass = 0;; ++pass) {
         if (hasRecovery) hrv::updateSupplyBoundaries(ctx.thermal, ctx.ventilation, false,
             ctx.logs, ctx.constants.logVerbosity, false, true);
@@ -655,6 +663,7 @@ void runInnerCoupling(InnerCouplingContext& ctx,
         // moist enthalpy. Even a tiny change to latent forcing requires a solve.
         reuseDryState = !ctx.constants.ventilationMoistDensity && (hvacSolved || reuseDryState) && humidityActive &&
             !ctx.constants.moistEnthalpyEnabled && latentPrev == heatSources.humidityLatent;
+        if (humidityDependentHeating && rawHumidityChange > 1e-10) reuseDryState = false;
         // The active wet-coil heat row also depends on return humidity.
         if (ctx.refreshDuctCooling && (rawHumidityChange > 1e-10 || !reuseDryState)) {
             reuseDryState = false;
@@ -719,6 +728,7 @@ void runInnerCoupling(InnerCouplingContext& ctx,
         if (coupledIter == 1 && humidityActive && ctx.constants.temperatureCalc &&
             !ctx.constants.pressureCalc && passTemperatureAlpha >= 1.0 &&
             ctx.constants.humidityRelaxation >= 1.0 &&
+            (!humidityDependentHeating || rawHumidityChange <= 1e-10) &&
             (!ctx.constants.moistEnthalpyEnabled ||
              delta.humidityChange < detail::couplingHumidityTol(ctx.constants))) {
             bool latentSettled = true;

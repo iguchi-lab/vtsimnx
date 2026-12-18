@@ -12,16 +12,18 @@ from vtsimnx.models.room_ac import make_room_ac_spec
 
 @pytest.mark.parametrize("size, flow, rating", [(6, 0.1, 3900.), (14, 0.2, 7300.)])
 @pytest.mark.parametrize("solver", ["sequential_hvac", "auto_hvac"])
-def test_heating_constraint(size, flow, rating, solver, tmp_path, monkeypatch):
+@pytest.mark.parametrize("pressure", [False, True])
+def test_heating_constraint(size, flow, rating, solver, pressure, tmp_path, monkeypatch):
     monkeypatch.setenv("VTSIMNX_BETA_HVAC_CONSTRAINTS", "1")
     monkeypatch.setenv("VTSIMNX_BETA_COUPLING", solver)
     raw = case("temperature_priority", count=10)
     raw["simulation"]["index"].update(length=600, timestep=60, end="2000-01-01T09:59:00")
-    raw["simulation"]["calc_flag"]["p"] = True
+    raw["simulation"]["calc_flag"]["p"] = pressure
     outside = np.repeat([5, 0, -2, 2, 8, 11, 5, 0, -3, 2], 60)
     raw["nodes"][0].update(t=outside.tolist(), x=[0.003] * 600)
-    raw["nodes"][1].update(calc_p=True, p=0., t=18., x=0.005, thermal_mass=240000.)
-    raw["ventilation_branches"].append({"key": "room->outside || gap", "a": 1., "n": 1.5})
+    raw["nodes"][1].update(calc_p=pressure, p=0., t=18., x=0.005, thermal_mass=240000.)
+    if pressure:
+        raw["ventilation_branches"].append({"key": "room->outside || gap", "a": 1., "n": 1.5})
     raw["thermal_branches"][0]["conductance"] = 150.
     modes = ["HEATING"] * 240 + ["OFF"] * 120 + ["HEATING"] * 180 + ["OFF"] * 60
     spec = make_room_ac_spec(size, "CRIEPI")

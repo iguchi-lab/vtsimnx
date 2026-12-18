@@ -39,13 +39,16 @@ def test_two_room_heating_limits(mode, tmp_path, monkeypatch):
     raw["aircon"].reverse()
     np.testing.assert_array_equal(solve("reversed"), results)
     temperature, heat = results[:2], results[2:4]
+    humidity = results[4:6]
+    ratio = 1. + 1846. * humidity / 1006.
     # With both rooms held at 21 C only the first unit would overload.
     # Its shortfall cools the neighbouring room, activating the second limit.
     storage = 240000. / 3600
     loss = np.array(ua) + 1.2 * 1006 * 0.05
     initial = storage * (21. - 20.) + loss * (21. - ambient[0])
+    initial *= ratio[:, 0]
     assert initial[0] > 3900. > initial[1]
-    np.testing.assert_allclose(heat[:, 0], 3900., atol=0.001, rtol=0)
+    np.testing.assert_allclose(heat[:, 0], 3899.99, atol=0.001, rtol=0)
     assert heat[0, 3] == heat[1, 7] == 0.
     assert np.all(heat[:, 5] == 0.) and np.all(heat[:, 6] > 0.)
     assert np.all((heat >= 0.) & (heat <= 3900.001))
@@ -53,8 +56,8 @@ def test_two_room_heating_limits(mode, tmp_path, monkeypatch):
         t = temperature[i]
         balance = storage * np.diff(t, prepend=20.) + loss[i] * (t - ambient)
         balance += 1.2 * 1006 * 0.03 * (t - temperature[1 - i])
-        np.testing.assert_allclose(heat[i], balance, atol=0.001, rtol=0)
-        np.testing.assert_allclose(t[(heat[i] > 0.) & (heat[i] < 3899.999)], 21., atol=1e-5)
+        np.testing.assert_allclose(heat[i], balance * ratio[i], atol=0.001, rtol=0)
+        np.testing.assert_allclose(t[(heat[i] > 0.) & (heat[i] < 3899.989)], 21., atol=1e-5)
 
 
 @pytest.mark.parametrize("control", ["humidity_priority", "temperature_humidity"])

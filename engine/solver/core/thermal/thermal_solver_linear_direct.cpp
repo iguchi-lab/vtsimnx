@@ -94,9 +94,9 @@ bool solveHeatingConstraint(Graph& graph, detail::DirectTSolverContext& ctx,
         needsSolve |= t[circuit->outlet] - t[circuit->room] > circuit->lift;
     }
     if (units.empty()) return false;
-    // Another unit may have switched since a limit was imposed. Rebuild
-    // the multi-unit active set from the original requests, allowing release.
-    const bool restart = units.size() > 1 && std::any_of(units.begin(), units.end(),
+    // Even a single unit can leave the limit when return humidity drops.
+    // Rebuild from the requested target instead of the previous limited one.
+    const bool restart = (units.size() > 1 || constants.humidityCalc) && std::any_of(units.begin(), units.end(),
         [&](const auto& u) { return graph[u.ac].aircon_control_state == AirconControlState::CapacityLimited; });
     if (!needsSolve && !restart) return false;
     auto trial = ctx.system;
