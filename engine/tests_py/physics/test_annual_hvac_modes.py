@@ -118,7 +118,11 @@ def test_annual_ac4_modes(monkeypatch, solver_workdir, capsys, rooms):
                 report(case=name, max_residual_kg_s=residuals)
                 assert max(residuals) < 2e-6
                 for left, right in zip(rooms, rooms[1:]):
-                    transfer = mass[:, ids.index(left+"->"+right+" || transfer")]
+                    # The builder normalizes branch labels. Use physical endpoints.
+                    cols = [i for i, k in enumerate(ids) if branches[k]["source"] == left
+                            and branches[k]["target"] == right and branches[k].get("type") == "gap"]
+                    assert len(cols) == 1, (left, right, cols)
+                    transfer = mass[:, cols[0]]
                     assert np.all(transfer * wind > 0.)
             report(case=name, flow_range_m3s=[wind_flow.min(), wind_flow.max()])
         return np.stack([q, latent, power, unmet])
