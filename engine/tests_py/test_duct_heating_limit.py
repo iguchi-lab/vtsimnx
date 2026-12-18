@@ -55,6 +55,8 @@ def test_duct_heating_limit(balance, dt, maximum, tmp_path, monkeypatch):
     np.testing.assert_allclose(series("thermal_temperature", "room"), temp, rtol=0, atol=1e-4)
     np.testing.assert_allclose(series("aircon_sensible_heat", "AC"), heat, rtol=0, atol=0.01)
     np.testing.assert_allclose(series("aircon_temperature_unmet", "AC"), unmet, rtol=0, atol=1e-4)
+    np.testing.assert_allclose(series("aircon_power", "AC") * series("aircon_cop", "AC"),
+                               heat, atol=.02, rtol=0)
     limited = heat == rating
     mdot = (series("vent_mass_flow_rate", "return->AC") if balance == "mass"
             else 1.2 * series("vent_flow_rate", "return->AC"))

@@ -426,15 +426,15 @@ COPResult DuctCentralModel::heatingAtLoad(const InputData& in, bool cycling) {
     calculationLogs_.push_back("　　　暖房総消費電力: " + std::to_string(E_E_H_d_t_kW) + "kW (圧縮機:" + 
                                std::to_string(E_E_comp_H_kW) + "kW + 送風機:" + std::to_string(E_E_fan_H_kW) + "kW)");
 
-    // COP
-    const double COP = (E_E_H_d_t_kW > 0.0) ? (q_hs_H * 1e-3) / E_E_H_d_t_kW : 0.0;
+    // Defrost increases compressor demand, not heat delivered to the room.
+    const double COP = (E_E_H_d_t_kW > 0.0) ? (in.Q_S * 1e-3) / E_E_H_d_t_kW : 0.0;
 
     if (E_E_H_d_t_kW > 0.0) {
         result.COP   = COP;
         result.power = E_E_H_d_t_kW;
         result.valid = true;
         
-        calculationLogs_.push_back("　　　暖房最終結果: 補正後負荷=" + std::to_string(q_hs_H/1000.0) + "kW, COP=" + 
+        calculationLogs_.push_back("　　　暖房最終結果: 供給熱量=" + std::to_string(in.Q_S/1000.0) + "kW, 補正後負荷=" + std::to_string(q_hs_H/1000.0) + "kW, COP=" + 
                                    std::to_string(COP) + ", 電力=" + std::to_string(E_E_H_d_t_kW) + "kW");
     } else {
         result.COP = 0.0;
