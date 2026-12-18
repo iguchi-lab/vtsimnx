@@ -435,7 +435,8 @@ bool AirconController::checkAndAdjustCapacity(ThermalNetwork& thermalNetwork,
             boundariesChanged = true;
     }
     if (boundariesChanged) return false;
-    if (point && !ductCapacityLimited && candidates.size() == 1 && outProposals &&
+    if (point && !moistEnthalpyEnabled_ && !ductCapacityLimited &&
+        candidates.size() == 1 && outProposals &&
         timestep_.capacityLimitBracket.empty() && timestep_.capacityFlowBoost.empty()) {
         const auto& c = candidates.front();
         const auto& unit = thermalNetwork.getNode(c.key);
