@@ -650,6 +650,10 @@ void AirconController::applyPreset(ThermalNetwork& thermalNetwork,
                 nodeProps.on = true;
             }
         }
+        // The schedule can change on after node initialization. The first
+        // trial must expose the same state to the thermal and retry solvers.
+        nodeProps.aircon_control_state = nodeProps.on
+            ? AirconControlState::SetpointControlled : AirconControlState::Off;
         warm_.lastAppliedMode[airconKey] = mode;
         std::string target = nodeProps.set_node.empty() ? nodeProps.key : nodeProps.set_node;
         writeDomainLog(logs, "空調",
