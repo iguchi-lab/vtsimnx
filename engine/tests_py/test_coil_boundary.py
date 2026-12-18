@@ -48,7 +48,10 @@ def test_wet_coil(method, dt, tmp_path, monkeypatch):
     assert np.all(latent > 0)
     mass = 1.2 * flow
     lv = 2500800 - 2366.8 * t
-    np.testing.assert_allclose(latent, mass * (xi - x) * lv, atol=.01, rtol=0)
+    # The coil law uses lv for evaporation. The reported latent part
+    # complements the mean-cp sensible term in the enthalpy difference.
+    np.testing.assert_allclose(latent, mass * (xi - x) * (2500800 + 923*(ti + t)),
+                               atol=.01, rtol=0)
     saturation = humidity_ratio_from_rh(t, 100.)
     if method == "rh95":
         expected = humidity_ratio_from_rh(t, 95.)
