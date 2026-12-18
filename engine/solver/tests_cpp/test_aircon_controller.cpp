@@ -790,12 +790,18 @@ int main() {
         cP.initializeModels(tP, logs, 0);
         cP.applyPreset(tP, logs);
         expectTrue(tP.getNode("AC_P").on, "first preset starts ON");
+        expectTrue(tP.getNode("AC_P").aircon_control_state == AirconControlState::SetpointControlled,
+                   "preset state: first preset starts ON");
         tP.getNode("AC_P").on = false;
         cP.applyPreset(tP, logs);
         expectTrue(!tP.getNode("AC_P").on, "continued HEATING keeps previous OFF");
+        expectTrue(tP.getNode("AC_P").aircon_control_state == AirconControlState::Off,
+                   "preset state: continued HEATING keeps previous OFF");
         tP.getNode("AC_P").current_mode = AirconRequestedMode::Cooling;
         cP.applyPreset(tP, logs);
         expectTrue(tP.getNode("AC_P").on, "mode switch HEATING→COOLING restarts ON");
+        expectTrue(tP.getNode("AC_P").aircon_control_state == AirconControlState::SetpointControlled,
+                   "preset state: mode switch HEATING→COOLING restarts ON");
     }
 
     // 熱ソルバが required_heat_w を符号付き処理熱量として書く
