@@ -74,6 +74,10 @@ def audit(model, output):
         t = read("thermal.temperature", key)
         return 1006*t + (2500800 + 1846*t)*read("humidity.x", key)
 
+    # The experimental enthalpy path can run without automatic solver selection.
+    # Keep mandatory metrics for the default matrix, and never report missing counts as zero.
+    moist = model["simulation"].get("coupling", {}).get("moist_enthalpy_enabled", False)
+    auto = metrics.get("auto_hvac") if moist else metrics["auto_hvac"]
     balances = audit_standard_rooms.audit(model, output, rooms)
     bulk = audit_room_condensation.audit(model, output)
     result = {
@@ -83,8 +87,8 @@ def audit(model, output):
         "rh": max(n["peak_RH_pct"] for n in bulk["nodes"].values()),
         "supersat": sum(n["above_100_h"] for n in bulk["nodes"].values()),
         "bulk_error": bulk["max_heat_error_W"],
-        "auto": metrics["auto_hvac"]["newton_accepted"],
-        "fallback": metrics["auto_hvac"]["fallback"],
+        "auto": auto["newton_accepted"] if auto is not None else None,
+        "fallback": auto["fallback"] if auto is not None else None,
         "room_spread_K": float(np.ptp([read("thermal.temperature", k) for k in rooms], axis=0).max()),
         "humidity_spread": float(np.ptp([read("humidity.x", k) for k in rooms], axis=0).max()),
         "peak_unmet": 0., "peak_flow": 0., "coil_W": 0., "air_excess": 0, "unmet": 0,

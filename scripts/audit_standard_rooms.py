@@ -33,6 +33,9 @@ def audit(model, result, rooms=ROOMS):
     x = series("humidity.x")
     moist = sim.get("coupling", {}).get("moist_enthalpy_enabled", False)
     temperature = series("thermal.temperature") if moist else None
+    # Surface nodes have a separate output series from zone air.
+    surface_t = (series("thermal.temperature.layer")
+                 if moist and meta.get("metrics", {}).get("surface_condensation") else {})
     heat = {}
     for kind in ("advection", "capacity", "conduction", "convection", "radiation",
                  "heat_generation", "solar_gain", "nocturnal_loss"):
@@ -88,7 +91,7 @@ def audit(model, result, rooms=ROOMS):
                 i = event["step"] - 1
                 water[i] -= event["kg_s"]
                 if moist:
-                    energy[i] -= event["kg_s"] * (2500800. + 1846. * float(temperature[event["surface"]][i]))
+                    energy[i] -= event["kg_s"] * (2500800. + 1846. * float(surface_t[event["surface"]][i]))
                 # Surface (not room-air) receives the latent heat.
         water[1:] -= np.diff(x[room].astype(float)) * (1.2 * node["v"] / dt)
         balances = np.stack([energy, water, air])[:, start:]
