@@ -18,6 +18,30 @@ double calculateMaxAbsDiff(const std::vector<double>& oldValues, const std::vect
 double calculateTemperatureChangeByVertex(const Graph& graph, const std::vector<double>& prevTemps,
                                           std::size_t* dominant = nullptr, double* signedDelta = nullptr);
 
+// 単一空調の連成反復で大きな温度差がゆっくり減衰する二周期を検出する。
+// 許容値付近の振動検出や圧力の精密化とは独立に、次の温度更新だけを緩和する。
+struct LargeTemperatureOscillation {
+    std::size_t vertex = 0;
+    double previous = 0.0;
+    unsigned reversals = 0;
+
+    bool update(std::size_t index, double change, double tolerance) {
+        constexpr unsigned minReversals = 6;
+        constexpr double minAmplitudeRatio = 0.90;
+        const double magnitude = std::abs(change);
+        const bool large = magnitude > 10.0 * tolerance;
+        if (large && index == vertex && previous * change < 0.0 &&
+            magnitude >= minAmplitudeRatio * std::abs(previous)) {
+            ++reversals;
+        } else {
+            reversals = 0;
+        }
+        vertex = index;
+        previous = large ? change : 0.0;
+        return reversals >= minReversals;
+    }
+};
+
 // 同じ節点で温度変化が許容値付近を往復する場合だけ、次の更新を緩和する。
 // 履歴は内側連成ループごとに破棄し、緩和前の収束判定には使わない。
 struct TemperatureOscillation {
