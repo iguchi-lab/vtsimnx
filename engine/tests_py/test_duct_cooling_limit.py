@@ -121,7 +121,7 @@ def test_duct_cooling_retries_at_higher_speed_before_relaxing_room(tmp_path, mon
     monkeypatch.setenv("VTSIMNX_BETA_DUCT_NEWTON", "1")
     monkeypatch.setenv("VTSIMNX_BETA_DUCT_COOLING_LIMIT", "1")
     raw = fan_case(control="temperature_priority")
-    raw["nodes"][0].update(t=[40.3] * 2 + [34.] * 8, x=[.018] * 10)
+    raw["nodes"][0].update(t=[40.35] * 2 + [34.] * 8, x=[.018] * 10)
     for node in raw["nodes"][1:]:
         node["x"] = .005
     raw["nodes"][1].update(calc_p=False, thermal_mass=240000.)

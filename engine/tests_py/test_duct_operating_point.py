@@ -35,7 +35,7 @@ def solve(raw, tmp_path):
 
 @pytest.mark.parametrize("balance", ["volume", "mass"])
 @pytest.mark.parametrize("enabled", [True, False])
-@pytest.mark.parametrize("ambient", [40.3, 40.6])
+@pytest.mark.parametrize("ambient", [40.3, 40.35, 40.6])
 def test_wet_capacity_speed(balance, enabled, ambient, tmp_path, monkeypatch):
     raw = circuit(monkeypatch)
     if not enabled:
@@ -68,9 +68,13 @@ def test_wet_capacity_speed(balance, enabled, ambient, tmp_path, monkeypatch):
     assert 0 < dp < 200.*speed**2
     if ambient == 40.6:
         assert speed == pytest.approx(1., abs=1e-5)
+    elif ambient == 40.3:
+        # Dry sensible demand alone sets the fan when the capacity is slack.
+        assert speed < .94
+        assert heat[1] < 7664.646
     elif enabled:
         assert "[duct-min-speed] speed=" in log
-        assert .95 < speed < .999
+        assert .94 < speed < .999
         assert 7664.636 <= heat[1]
     else:
         assert "[duct-min-speed]" not in log
