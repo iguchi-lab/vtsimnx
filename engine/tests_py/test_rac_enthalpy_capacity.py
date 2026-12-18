@@ -316,3 +316,68 @@ def test_room_equipment_energy(dt, mode, target, outside, x, vent, tmp_path, mon
     expected = (50. + 1.2*vent*(1006. + 1846.*x))*abs(target-outside)
     np.testing.assert_allclose(series("aircon_latent_heat"), 0., atol=1e-6, rtol=0)
     np.testing.assert_allclose(series("aircon_sensible_heat"), expected, atol=.02, rtol=0)
+
+
+@pytest.mark.parametrize("dt", [60, 300, 600, 3600])
+@pytest.mark.parametrize("ua", [125., 450.])
+@pytest.mark.parametrize("mode, method, target, ambient, initial, limit", [
+    ("COOLING", "rh95", 26., 34., .016, 2800.),
+    ("COOLING", "coil_aoaf", 26., 34., .016, 2800.),
+    ("HEATING", "rh95", 21., 12., .007, 3900.),
+])
+@pytest.mark.parametrize("buffer", [False, True])
+def test_transient_room_equipment_energy(
+        dt, ua, mode, method, target, ambient, initial, limit, buffer, tmp_path):
+    """#386: check total duty from room storage and envelope independently of the coil."""
+    cooling = mode == "COOLING"
+    sign = 1. if cooling else -1.
+    outside = np.array([.018, .018, .010, .008, .018, .018]) if cooling else np.full(6, .005)
+    raw = case("temperature_priority", count=len(outside), x=initial, outside_t=ambient, moist=True)
+    _configure_room(raw, dt, False, target, initial, ua, .15, target,
+                    [mode] * 5 + ["OFF"], method)
+    raw["nodes"][0]["x"] = outside.tolist()
+    if buffer:
+        raw["nodes"][1].update(moisture_capacity=24., moisture_capacity_unit="kg/(kg/kg)")
+    out, art = run_from_raw(raw_config=raw, run_id="wet_room", tmp_base_dir=tmp_path,
+                            add_aircon=True, add_capacity=True, add_surface=False,
+                            add_moisture_capacity=buffer)
+
+    def series(field, key="AC"):
+        return np.asarray(read_series(art, out, field, key), dtype=float)
+
+    t, x = series("thermal_temperature", "room"), series("humidity_x", "room")
+    ts, xs = series("thermal_temperature"), series("humidity_x")
+    m = series("vent_mass_flow_rate", "AC->room")
+    latent = series("aircon_latent_heat")
+    q = series("aircon_sensible_heat") + latent
+    if cooling:
+        assert np.max(latent) > 1. and np.all(latent >= 0.)
+    else:
+        np.testing.assert_allclose(latent, 0., atol=1e-6, rtol=0)
+    assert np.all(q <= limit + .03) and q[-1] == 0.
+    assert np.all(q[:-1] > 0.)
+    if ua == 450.:
+        assert np.all(sign*(t[:-1]-target) > 0.) and np.all(q[:-1] >= limit - (1.03 + .001*limit))
+    else:
+        # At 60 s the initial latent load alone can push this smaller
+        # envelope load to the total capacity limit for one or two steps.
+        saturated = 0
+        if cooling and dt == 60 and not buffer:
+            saturated = 2 if method == "rh95" else 1
+        assert np.all(q[:saturated] >= limit - .03)
+        assert np.all(t[:saturated] > target)
+        np.testing.assert_allclose(t[saturated:-1], target, atol=1e-5, rtol=0)
+
+    # 40 m³ of air and a separate sensible mass. The moisture buffer stores
+    # water but has no independent thermal state in this formulation.
+    h = _h(t, x)
+    stored = 48.*np.diff(h, prepend=_h(target, initial))
+    stored += (240000. - 48.*1006.)*np.diff(t, prepend=target)
+    incoming = ua*(ambient-t) + .06*(_h(ambient, outside)-h)
+    water = 48.*np.diff(x, prepend=initial)
+    if buffer:
+        y = series("humidity_x", "room_mx")
+        water += 24.*np.diff(y, prepend=initial)
+    np.testing.assert_allclose(water/dt, .06*(outside-x) + m*(xs-x), atol=1e-8, rtol=0)
+    np.testing.assert_allclose(sign*q, m*(h-_h(ts, xs)), atol=.03, rtol=0)
+    np.testing.assert_allclose(sign*q, incoming-stored/dt, atol=.03, rtol=0)
