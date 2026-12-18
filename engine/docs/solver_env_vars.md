@@ -17,7 +17,7 @@
 
 ## 標準機能の解除と試験機能の指定
 
-ダクトの標準制御は `VTSIMNX_BETA_` に続く `COUPLING`、`HVAC_CONSTRAINTS`、`DUCT_NEWTON`、`DUCT_COOLING_LIMIT`、`DUCT_HEATING_LIMIT` がすべて未設定で、熱・風量の連成試行が有効な場合に適用する。どれかを明示すると実験用の組合せに移る。標準のダクト制御だけを解除する指定は `VTSIMNX_BETA_DUCT_NEWTON=0`。最低速度探索・低負荷電力・湿りコイル連成の試験・早期棄却は未設定時OFF。
+ダクトの標準制御は 接頭辞 VTSIMNX_BETA_ に続く `COUPLING`、`HVAC_CONSTRAINTS`、`DUCT_NEWTON`、`DUCT_COOLING_LIMIT`、`DUCT_HEATING_LIMIT` がすべて未設定で、熱・風量の連成試行が有効な場合に適用する。どれかを明示すると実験用の組合せに移る。標準のダクト制御だけを解除する指定は `VTSIMNX_BETA_DUCT_NEWTON=0`。最低速度探索・低負荷電力・湿りコイル連成の試験・早期棄却は未設定時OFF。
 
 | 変数 | 値・適用範囲 |
 |---|---|
