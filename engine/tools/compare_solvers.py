@@ -22,6 +22,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 import gzip
 import hashlib
+import copy
 import json
 import os
 from pathlib import Path
@@ -248,14 +249,30 @@ def house_inputs() -> dict[str, dict]:
     }
 
 
-def houses(cases: Path) -> None:
+def comparison_inputs():
+    """Keep cold starts and add a matched summer pair with initialized storage."""
     sys.path[:0] = [str(ROOT), str(ROOT / "engine")]
     from app.builder import build_config
 
-    cases.mkdir(parents=True, exist_ok=True)
-    for number, (name, raw) in enumerate(house_inputs().items()):
+    for name, raw in house_inputs().items():
         built = build_config(raw, output_path=None)
         built["simulation"].setdefault("log", {})["verbosity"] = 0
+        yield name, built
+        if name.startswith("全館空調 夏400h"):
+            # Initialize only material storage, never room air or boundary data.
+            # This is a sensitivity case, not a periodic steady-state solution.
+            initialized = copy.deepcopy(built)
+            materials = [n for n in initialized["nodes"] if n.get("subtype") == "moisture"]
+            if not materials:
+                raise ValueError(f"{name} has no moisture storage nodes")
+            for node in materials:
+                node["x"] = 0.012
+            yield name + "・材料初期12 g/kg(DA)", initialized
+
+
+def houses(cases: Path) -> None:
+    cases.mkdir(parents=True, exist_ok=True)
+    for number, (name, built) in enumerate(comparison_inputs()):
         stem = f"house-{number:02d}"
         (cases / f"{stem}.json").write_text(json.dumps(built, ensure_ascii=False), encoding="utf-8")
         (cases / f"{stem}.name").write_text(name + "\n", encoding="utf-8")
