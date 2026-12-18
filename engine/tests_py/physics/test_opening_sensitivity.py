@@ -39,12 +39,16 @@ def winter_house(monkeypatch):
         for layer in surface.get("layers", []):
             layer.pop("key", None)
     raw["simulation"].setdefault("calc_flag", {})["p"] = True
+    # Resolve the upwind temperature at the precision needed for the
+    # independent density check. This affects the test input only.
+    raw["simulation"]["tolerance"].update(convergence=1e-5, thermal=1e-5)
     return window(raw, 24, 72)
 
 
 @pytest.mark.physics
 @requires_solver
-def test_opening_sensitivity(monkeypatch, solver_workdir, capsys):
+def test_opening_sensitivity(monkeypatch, solver_workdir, capsys, caplog):
+    caplog.set_level("WARNING")
     for key in list(os.environ):
         if key.startswith("VTSIMNX_BETA_"):
             monkeypatch.delenv(key)
@@ -95,6 +99,30 @@ def test_opening_sensitivity(monkeypatch, solver_workdir, capsys):
             rh = 100 * vapor_pressure_from_humidity_ratio_pa(x) / saturation_vapor_pressure_pa(temp)
             data.extend([temp, rh])
         flow = series("vent_flow_rate", target)
+        branches = indexed(config)
+        ids, rows = read_series_matrix(art, out, "vent_mass_flow_rate")
+        mass = np.asarray(rows, dtype=float)
+        residuals = []
+        for room in ("LD", "台所"):
+            signs = [(branches[k]["target"] == room) - (branches[k]["source"] == room)
+                     for k in ids]
+            assert any(signs)
+            residuals.append(float(abs(mass @ signs).max()))
+        # Invert the opening equation before comparing small differences
+        # of two independently rounded float32 nodal pressures.
+        p_ld, p_k = (series("vent_pressure", k) for k in ("LD", "台所"))
+        rho = 101325. / (287.055 * (273.15 + np.where(flow >= 0, data[0], data[2])))
+        opening = branches[target]
+        effective = opening["alpha"] * opening["area"]
+        implied = .5 * rho * flow * abs(flow) / effective**2
+        rounding = np.finfo(np.float32).eps * (abs(p_ld) + abs(p_k))
+        with capsys.disabled():
+            print("balance", name, residuals, float(abs(p_ld-p_k).mean()),
+                  float(abs(implied).mean()), float(abs(p_ld-p_k-implied).max()),
+                  float(abs(mass[:, ids.index(target)] - rho * flow).max()), flush=True)
+        assert max(residuals) < 2e-6
+        np.testing.assert_allclose(mass[:, ids.index(target)], rho * flow, atol=2e-8, rtol=2e-6)
+        assert np.all(abs(p_ld-p_k-implied) <= rounding + 2e-9)
         keys, power = read_series_matrix(art, out, "aircon_power")
         assert len(keys) == 4 and np.min(power) >= 0.
         watts = np.sum(power, axis=1)
