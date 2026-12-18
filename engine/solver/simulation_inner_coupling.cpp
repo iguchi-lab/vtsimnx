@@ -378,6 +378,7 @@ void runInnerCoupling(InnerCouplingContext& ctx,
     detail::CouplingChangePredictor changePredictor;
     detail::TemperatureOscillation oscillation;
     bool humidityPending = false;
+    bool dampMoistureCycle = false;
     detail::LargeTemperatureOscillation largeOscillation;
     aircon::airflow::HeatingOutletDrift outletDrift;
     aircon::airflow::HeatSpeedTrial heatSpeed;
@@ -548,6 +549,7 @@ void runInnerCoupling(InnerCouplingContext& ctx,
             changePredictor.reset();
             oscillation = {};
             humidityPending = false;
+            dampMoistureCycle = false;
             largeOscillation = {};
             outletDrift = {};
             if (coupledIter >= detail::effectiveMaxCouplingIterations(ctx.constants)) {
@@ -595,6 +597,20 @@ void runInnerCoupling(InnerCouplingContext& ctx,
                     largeOscillation.update(dominant, signedChange, tol);
                 if (alternating || oscillation.persistentCycle() || slowReversal) {
                     temperatureAlpha = std::min(temperatureAlpha, detail::kCouplingTemperatureStallRelaxation);
+                }
+                // A near two-cycle can survive the first damping stage: with
+                // gain near -1 at alpha=0.5, halving alpha gives gain near 0.
+                // Require repeated same-node reversals and unresolved moisture.
+                // Acceptance still tests the unrelaxed temperature and humidity.
+                if (humidityPending && oscillation.persistentCycle() &&
+                    coupledIter > detail::effectiveMaxCouplingIterations(ctx.constants) / 2) {
+                    // Keep the step while the dominant node switches between
+                    // the room and the recovery outlet. Reset on a fan change.
+                    dampMoistureCycle = true;
+                }
+                if (dampMoistureCycle) {
+                    temperatureAlpha = std::min(temperatureAlpha,
+                        0.5 * detail::kCouplingTemperatureStallRelaxation);
                 }
                 passTemperatureAlpha = temperatureAlpha;
                 relaxTemperatureByVertex(ctx.thermal.getGraph(), ctx.ventilation, snap.temperature,
