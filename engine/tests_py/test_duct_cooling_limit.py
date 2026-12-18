@@ -10,7 +10,7 @@ from tests_py.test_humidistat_fan_network import fan_case
 from vtsimnx.archenv.archenv import saturation_vapor_pressure_pa, vapor_pressure_from_humidity_ratio_pa
 
 
-@pytest.mark.parametrize("coupled", [True, False])
+@pytest.mark.parametrize("coupled, variable", [(True, False), (False, False), (True, True)])
 @pytest.mark.parametrize("balance", ["volume", "mass"])
 @pytest.mark.parametrize("method,x,dt,maximum", [
     ("rh95", .005, 3600, None),
@@ -21,7 +21,7 @@ from vtsimnx.archenv.archenv import saturation_vapor_pressure_pa, vapor_pressure
     ("rh95", .018, 300, None),
     ("rh95", .018, 600, None),
 ])
-def test_duct_cooling_limit(coupled, balance, method, x, dt, maximum, tmp_path, monkeypatch):
+def test_duct_cooling_limit(coupled, variable, balance, method, x, dt, maximum, tmp_path, monkeypatch):
     monkeypatch.setenv("VTSIMNX_BETA_HVAC_CONSTRAINTS", "1")
     monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "auto_hvac")
     monkeypatch.setenv("VTSIMNX_BETA_DUCT_NEWTON", "1")
@@ -35,7 +35,11 @@ def test_duct_cooling_limit(coupled, balance, method, x, dt, maximum, tmp_path, 
     modes = ["COOLING"] * 4 + ["OFF"] + ["COOLING"] * 5
     end = datetime(2000, 1, 1) + timedelta(seconds=(len(outside)-1)*dt)
     raw["simulation"]["index"].update(timestep=dt, end=end.isoformat())
-    raw["nodes"][0].update(t=outside, x=[x] * len(outside))
+    outdoor_x = [x] * len(outside)
+    if variable:
+        outdoor_x[2:6] = [.006, .004, .008, .019]
+        outdoor_x[7:] = [.012, .007, .016]
+    raw["nodes"][0].update(t=outside, x=outdoor_x)
     for node in raw["nodes"][1:]:
         node["x"] = x
     raw["nodes"][1].update(calc_p=False, thermal_mass=240000.)
@@ -75,7 +79,9 @@ def test_duct_cooling_limit(coupled, balance, method, x, dt, maximum, tmp_path, 
     np.testing.assert_allclose(series("aircon_temperature_unmet")[on], room[on] - 27., rtol=0, atol=1e-4)
     if dt == 3600:
         assert room[-1] == pytest.approx(27.) and total[-1] < rating
-    if x > .01:
+    if variable:
+        assert np.ptp(xi[on]) > 1e-5
+    elif x > .01:
         assert latent[limited].max() > 100.
     else:
         assert latent.max() == 0.
@@ -88,6 +94,11 @@ def test_duct_cooling_limit(coupled, balance, method, x, dt, maximum, tmp_path, 
     np.testing.assert_allclose(sensible, mass * 1006. * (inlet - supply), rtol=0, atol=.01)
     removal = mass * np.maximum(0., xi - xs)
     np.testing.assert_allclose(latent, removal * (2500800. - 2366.8 * supply), rtol=0, atol=.03)
+    if coupled:
+        xr = series("humidity_x", "room")
+        storage = 48. / dt * np.diff(xr, prepend=x)
+        residual = storage - .024 * (np.asarray(outdoor_x) - xr) + removal
+        np.testing.assert_allclose(residual, 0., atol=3e-8, rtol=0)
     assert np.all(vapor_pressure_from_humidity_ratio_pa(xs[on]) <= saturation_vapor_pressure_pa(supply[on]))
     # h_in - h_out also contains vapour sensible heat and the enthalpy
     # carried by the drained liquid relative to the chosen reference.
