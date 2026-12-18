@@ -406,11 +406,12 @@ bool AirconController::checkAndAdjustCapacity(ThermalNetwork& thermalNetwork,
             nodeProps.in_node==nodeProps.set_node &&
             nodeProps.control_mode==AirconControlMode::TemperaturePriority &&
             context.airFlowRate>aircon::tol::kHasFlowM3s;
-        const bool ductHeating = nodeProps.current_mode == AirconRequestedMode::Heating &&
+        const bool ductEnthalpy =
             nodeProps.control_mode == AirconControlMode::TemperaturePriority &&
             nodeProps.in_node != nodeProps.set_node && aircon::airflow::isDuctCentralModel(nodeProps) &&
-            aircon::airflow::ductHeatingLimitEnabled();
-        if ((constants.humidityCalc && (aircon::capacity::heatingConstraintEnabled(nodeProps) || ductHeating)) ||
+            ((nodeProps.current_mode == AirconRequestedMode::Heating && aircon::airflow::ductHeatingLimitEnabled()) ||
+             (nodeProps.current_mode == AirconRequestedMode::Cooling && aircon::airflow::ductCoolingLimitEnabled()));
+        if ((constants.humidityCalc && (aircon::capacity::heatingConstraintEnabled(nodeProps) || ductEnthalpy)) ||
             ThermalSolverLinearDirect::usesCoolingConstraint(thermalNetwork, airconKey, constants))
             nodeProps.aircon_step.rac_enthalpy_load = true;
         auto loads = aircon::latent::estimateLatentProcess(
