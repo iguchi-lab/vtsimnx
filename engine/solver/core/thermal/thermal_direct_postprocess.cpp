@@ -1,4 +1,5 @@
 #include "core/thermal/thermal_direct_internal.h"
+#include "aircon/aircon_airflow.h"
 #include "core/thermal/thermal_edge_physics.h"
 #include "core/thermal/thermal_moist_air.h"
 
@@ -30,7 +31,7 @@ bool edgeTouchesVertex(const Graph& graph, Edge e, Vertex v) {
     return boost::source(e, graph) == v || boost::target(e, graph) == v;
 }
 
-// set と AC が直接移流結合していないとき用: 還気→吹出の符号付き顕熱 [W]
+// 還気→吹出の符号付き顕熱 [W]
 double coilSignedSensibleHeatW(const Graph& graph,
                                 const ThermalNetwork& network,
                                 Vertex acV,
@@ -144,7 +145,11 @@ void postprocessAndReport(ThermalNetwork& network,
             qAcIntoSet += edgeHeatIntoVertex(graph, e, setV, heatRate);
         }
 
-        if (hasDirectAcSetEdge) {
+        // In moist mode the direct room residual also contains vapour
+        // transport. A variable-flow duct needs the coil sensible duty even
+        // when its outlet connects directly to the controlled room.
+        const bool moistDuct = topo.moist.enabled && aircon::airflow::isDuctCentralModel(graph[i]);
+        if (hasDirectAcSetEdge && !moistDuct) {
             const double qOther = heatBalance[setIdx] - qAcIntoSet;
             // qOther>0 = AC以外が室を加熱 → 設定維持には除熱が必要 → Qrequired<0
             graph[i].required_heat_w = -qOther;
