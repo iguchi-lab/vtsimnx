@@ -1,0 +1,150 @@
+"""Run and audit the standard-house Tokyo 2025 matrix (no beta switches).
+
+Run from the weather directory with the repository and engine on PYTHONPATH:
+python -m scripts.verify_tokyo_matrix /path/to/vtsimnx_solver results
+"""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import time
+from unittest.mock import patch
+
+import numpy as np
+
+from app.builder import build_config
+from examples import standard_house_05p as house
+import vtsimnx as vt
+from vtsimnx.utils.jsonable import to_jsonable
+
+from . import audit_room_condensation, audit_standard_hvac, audit_standard_rooms
+from . import audit_surface_condensation, tokyo_annual
+
+
+def prepare(weather, system, grade, scale):
+    """Keep the 05p ventilation layout, using catalog envelopes and windows."""
+    h = vt.standard_house
+    key = f"foundation{grade}"
+
+    def envelope(w):
+        solar = h.compute_solar(w["直達日射量"], w["水平面拡散日射量"])
+        types = h.bind_surface_types(h.surface_types[key], h.layers[key], solar=solar,
+                                     nocturnal=h.compute_nocturnal(w["夜間放射量"]))
+        return h.compose_surfaces(h.surface_rows[key], types), solar["日射熱取得量（水平上向き）"]
+
+    with patch.object(vt, "read_hasp", return_value=weather.copy()), patch.object(house, "envelope", envelope):
+        raw = house.build_input_data(Path("Tokyo"), gap_scale=scale)
+    raw["simulation"]["index"].update(start="2025-01-01 00:00:00", end="2025-12-31 23:00:00")
+    if system == "ac4":
+        ground = [n for n in raw["nodes"] if n["key"] == "地下1m"]
+        raw["nodes"] = to_jsonable(h.gap_nodes(
+            weather["外気温"], weather["外気絶対湿度"]/1000,
+            house.facade_pressures(weather), central_air=False)) + ground
+        raw["ventilation_branches"] = to_jsonable(h.gap_network(scale, central_air=False))
+        raw["heat_recovery_vent"] = []
+        raw["aircon"] = to_jsonable(h.aircon["ac4"])
+    elif system != "05p":
+        raise ValueError(system)
+    return build_config(raw, output_path=None)
+
+
+def audit(model, output):
+    meta = json.loads(output.read_bytes())
+    metrics = meta["metrics"]
+    start = model["simulation"]["warmup"]["steps"]
+    rooms = [n["key"] for n in model["nodes"] if n.get("v", 0) > 0
+             and all(n.get(k) for k in ("calc_p", "calc_t", "calc_x"))]
+    if len(rooms) != 13 or start != 408 or metrics["solve_timesteps"] != 9168:
+        raise ValueError("Expected 13 rooms and 408 + 8760 complete steps")
+    root = output.parent / meta["artifact_dir"]
+    schema = json.loads((root / "schema.json").read_bytes())["series"]
+
+    def read(name, key):
+        cols = schema[name.replace(".", "_")]["keys"]
+        data = np.memmap(root / (name+".f32.bin"), "<f4", "r").reshape(-1, len(cols))
+        series = data[start:, cols.index(key)].astype(float)
+        if len(series) != 8760 or not np.isfinite(series).all():
+            raise ValueError((name, key))
+        return series
+
+    def enthalpy(key):
+        t = read("thermal.temperature", key)
+        return 1006*t + (2500800 + 1846*t)*read("humidity.x", key)
+
+    balances = audit_standard_rooms.audit(model, output, rooms)
+    bulk = audit_room_condensation.audit(model, output)
+    result = {
+        "balances": np.max([abs(v).max(axis=1) for _, v in balances], axis=0).tolist(),
+        "hvac": audit_standard_hvac.audit(model, output),
+        "surfaces": audit_surface_condensation.audit(model, output),
+        "rh": max(n["peak_RH_pct"] for n in bulk["nodes"].values()),
+        "supersat": sum(n["above_100_h"] for n in bulk["nodes"].values()),
+        "bulk_error": bulk["max_heat_error_W"],
+        "auto": metrics["auto_hvac"]["newton_accepted"],
+        "fallback": metrics["auto_hvac"]["fallback"],
+        "room_spread_K": float(np.ptp([read("thermal.temperature", k) for k in rooms], axis=0).max()),
+        "humidity_spread": float(np.ptp([read("humidity.x", k) for k in rooms], axis=0).max()),
+        "peak_unmet": 0., "peak_flow": 0., "coil_W": 0., "air_excess": 0, "unmet": 0,
+    }
+    for name in ("surface_condensation", "room_condensation", "surface_frost_unmodeled"):
+        events = [e for e in metrics[name] if e["step"] > start]
+        result[name] = [len(events), sum(e.get("kg_s", 0)*3600 for e in events),
+                        sorted({e["room"] for e in events})]
+    for unit in (n for n in model["nodes"] if n["type"] == "aircon"):
+        key = unit["key"]
+        edge, = [e for e in schema["vent_mass_flow_rate"]["keys"] if e.endswith("->"+key)]
+        q = read("aircon.sensible_heat", key) + read("aircon.latent_heat", key)
+        air = read("vent.mass_flow_rate", edge)*abs(enthalpy(key) - enthalpy(edge.split("->")[0]))
+        unmet = abs(read("aircon.temperature_unmet", key))
+        result["coil_W"] = max(result["coil_W"], float(abs(air-q)[q > 0].max(initial=0)))
+        result["peak_unmet"] = max(result["peak_unmet"], float(unmet.max()))
+        result["peak_flow"] = max(result["peak_flow"], float(abs(read("vent.flow_rate", edge)).max()))
+        result["unmet"] += int((unmet > .1).sum())
+        for code, mode in enumerate(("heating", "cooling"), 1):
+            limit = result["hvac"]["equipment"][key][mode]["rating_W"]
+            active = np.array(unit["mode"][start:]) == code
+            result["air_excess"] += int((active & (air > limit + .03)).sum())
+    return result
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("solver", type=Path)
+    parser.add_argument("output", type=Path)
+    args = parser.parse_args()
+    solver = args.solver.resolve(strict=True)
+    weather = tokyo_annual.weather()
+    args.output.mkdir(parents=True, exist_ok=False)
+    env = {k: v for k, v in os.environ.items() if not k.startswith("VTSIMNX_")}
+    failed = []
+    for grade in range(4, 8):
+        for scale in (0, 0.5, 1, 2, 4, 8):
+            for system in ("ac4", "05p"):
+                name = f"{system}-{grade}-{scale}"
+                print(name, flush=True)
+                model = prepare(weather, system, grade, scale)
+                with tempfile.TemporaryDirectory(dir=args.output) as tmp:
+                    path = Path(tmp) / "input.json"
+                    path.write_text(json.dumps(model, ensure_ascii=False, allow_nan=False), encoding="utf8")
+                    row = {"input": hashlib.sha256(path.read_bytes()).hexdigest()}
+                    start = time.monotonic()
+                    proc = subprocess.run([solver, "input.json", "out.json"], cwd=tmp, env=env)
+                    out = Path(tmp) / "out.json"
+                    meta = json.loads(out.read_bytes()) if out.exists() else {}
+                    row["seconds"] = time.monotonic() - start
+                    if proc.returncode or meta.get("status") != "ok":
+                        row.update(status="error", error=meta.get("error", str(proc.returncode)))
+                        failed.append(name)
+                    else:
+                        row.update(status="ok", **audit(model, out))
+                    (args.output / (name+".json")).write_text(
+                        json.dumps(row, ensure_ascii=False, allow_nan=False, indent=1), encoding="utf8")
+    if failed:
+        raise SystemExit(f"Solver failures: {failed}")
+
+
+if __name__ == "__main__":
+    main()
