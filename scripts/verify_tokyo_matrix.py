@@ -1,4 +1,4 @@
-"""Run and audit the standard-house Tokyo 2025 matrix (no beta switches).
+"""Run and audit the standard-house Tokyo 2025 matrix (standard settings unless --moist).
 
 Run from the weather directory with the repository and engine on PYTHONPATH:
 python -m scripts.verify_tokyo_matrix /path/to/vtsimnx_solver results
@@ -78,9 +78,12 @@ def audit(model, output):
     # Keep mandatory metrics for the default matrix, and never report missing counts as zero.
     moist = model["simulation"].get("coupling", {}).get("moist_enthalpy_enabled", False)
     auto = metrics.get("auto_hvac") if moist else metrics["auto_hvac"]
-    balances = audit_standard_rooms.audit(model, output, rooms)
+    balances = list(audit_standard_rooms.audit(model, output, rooms))
+    heat = np.stack([v[0] for _, v in balances])
     bulk = audit_room_condensation.audit(model, output)
     result = {
+        "room_net_kWh": float(heat.sum() / 1000),
+        "room_absolute_kWh": float(np.abs(heat).sum() / 1000),
         "balances": np.max([abs(v).max(axis=1) for _, v in balances], axis=0).tolist(),
         "hvac": audit_standard_hvac.audit(model, output),
         "surfaces": audit_surface_condensation.audit(model, output),
@@ -118,11 +121,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("solver", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--moist", action="store_true",
+                        help="Use the experimental moist enthalpy and condensation settings")
     args = parser.parse_args()
     solver = args.solver.resolve(strict=True)
     weather = tokyo_annual.weather()
     args.output.mkdir(parents=True, exist_ok=False)
     env = {k: v for k, v in os.environ.items() if not k.startswith("VTSIMNX_")}
+    if args.moist:
+        env["VTSIMNX_BETA_ROOM_CONDENSATION"] = "1"
     failed = []
     for grade in range(4, 8):
         for scale in (0, 0.5, 1, 2, 4, 8):
@@ -132,8 +139,17 @@ def main():
                 model = prepare(weather, system, grade, scale)
                 with tempfile.TemporaryDirectory(dir=args.output) as tmp:
                     path = Path(tmp) / "input.json"
-                    path.write_text(json.dumps(model, ensure_ascii=False, allow_nan=False), encoding="utf8")
-                    row = {"input": hashlib.sha256(path.read_bytes()).hexdigest()}
+                    data = json.dumps(model, ensure_ascii=False, allow_nan=False).encode("utf8")
+                    row = {"base": hashlib.sha256(data).hexdigest()}
+                    if args.moist:
+                        sim = model["simulation"]
+                        sim.setdefault("coupling", {}).update(
+                            moist_enthalpy_enabled=True, temperature_relaxation=0.7)
+                        sim["tolerance"]["coupling_humidity"] = 1e-8
+                        data = json.dumps(model, ensure_ascii=False, allow_nan=False).encode("utf8")
+                    path.write_bytes(data)
+                    row["input"] = hashlib.sha256(data).hexdigest()
+                    del data
                     start = time.monotonic()
                     proc = subprocess.run([solver, "input.json", "out.json"], cwd=tmp, env=env)
                     out = Path(tmp) / "out.json"
