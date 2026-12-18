@@ -60,6 +60,15 @@ inline double processedEnthalpyHeatW(double tIn,
     return (dh > 0.0) ? (mDot * dh) : 0.0;
 }
 
+// Symmetric split of Δh: cp(mean x) ΔT + (Lv + cp_v mean T) Δx.
+// Only the first term drives airflow. The dry network retains its fixed cp.
+inline double signedSensibleHeatW(double tIn, double xIn, double tOut, double xOut,
+                                  double equivalentFlow, bool moist) {
+    if (!(equivalentFlow > archenv::FLOW_RATE_MIN)) return 0.0;
+    const double cp = moist ? moistAirCp(0.5 * (xIn + xOut)) : archenv::SPECIFIC_HEAT_AIR;
+    return massFlowKgPerS(equivalentFlow) * cp * (tOut - tIn);
+}
+
 // 空調の符号付き処理熱量 [W]（暖房正・冷房負）: mDot*(h_out - h_in)
 // 能力チェック用の processedEnthalpyHeatW と異なり、逆向きも符号付きで返す。
 inline double signedProcessedHeatW(double tIn,

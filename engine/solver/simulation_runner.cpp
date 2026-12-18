@@ -376,7 +376,23 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
             // Capacity-driven airflow and the operating-point search take
             // precedence over the inner sensible-load speed correction.
             // This must also hold with all beta options disabled (#295).
-            innerCtx.holdFanSpeed = ductPoint.ownsSpeed() ||
+            // In a slow wet-coil solve, provisional fan corrections move the
+            // humidity root. Finish the boundary at fixed speed, then still
+            // require the outer fan curve and all acceptance checks to pass.
+            const bool wetDuct = ctx.constants.moistEnthalpyEnabled && airconCount == 1 &&
+                ctx.thermal.getNode(ctx.aircon.getAirconKeys().front()).current_mode == AirconRequestedMode::Cooling &&
+                aircon::airflow::isDuctCentralModel(ctx.thermal.getNode(ctx.aircon.getAirconKeys().front()));
+            const bool refineFan = wetDuct && controlIterations > maxOuter / 2;
+            if (refineFan) {
+                innerCtx.constants.ventilationTolerance = std::min(ctx.constants.ventilationTolerance, 5e-9);
+                innerCtx.constants.couplingHumidityTolerance = std::min(couplingHumidityTol(ctx.constants), 1e-10);
+                // Resolve temperature noise below the relative fan-speed tolerance
+                // for a 1 K coil lift. Never loosen a stricter user tolerance.
+                innerCtx.constants.couplingTemperatureTolerance = std::min(
+                    couplingTemperatureTol(ctx.constants), aircon::airflow::kFanRatioTol);
+            }
+            innerCtx.holdFanSpeed = (wetDuct && iteration > 0) ||
+                ductPoint.ownsSpeed() ||
                 (airconCount == 1 && ctx.aircon.hasCapacityFlowBoost());
             try {
                 runInnerCoupling(innerCtx, logEnabled, iteration, initial, step, totalIterations,

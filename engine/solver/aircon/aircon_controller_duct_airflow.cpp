@@ -86,7 +86,7 @@ bool AirconController::checkAndAdjustDuctCentralAirflow(ThermalNetwork& thermalN
                 thermalNetwork, nodeProps.set_node, controlledRoomTemp);
         }
         const auto heatBasis = aircon::airflow::selectFlowHeatBasis(
-            nodeProps, context.operationMode, measuredHeatW, controlledRoomTemp,
+            nodeProps, context.operationMode, loads.sensibleHeatCapacity, controlledRoomTemp,
             nodeProps.aircon_step.aircon_flow_unmet_boost);
         nodeProps.aircon_step.aircon_flow_unmet_boost = heatBasis.unmetBoost;
         double heatForFlowW = heatBasis.heatW;
@@ -194,7 +194,7 @@ bool AirconController::checkAndAdjustDuctCentralAirflow(ThermalNetwork& thermalN
         oss << "　" << airconKey
             << " DUCT_CENTRAL風量補正: 基準熱量(" << heatBasis.label << ")="
             << std::fixed << std::setprecision(2) << heatForFlowW << "W"
-            << " (計測=" << measuredHeatW << "W)"
+            << " (計測全熱=" << measuredHeatW << "W)"
             << (fanPresent ? ", ファン速度比を更新" : "")
             << ", 風量 " << context.fanFlowRate << "→" << targetFlow << " m3/s"
             << (heldAtMinimumFlow ? ", 最低風量維持" : "")

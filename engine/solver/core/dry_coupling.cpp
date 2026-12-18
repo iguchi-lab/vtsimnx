@@ -483,7 +483,7 @@ struct Model {
                 if (i >= 0) out.jac(i,s) += rho*dv;
                 if (j >= 0) out.jac(j,s) -= rho*dv;
 
-                // Match coilSignedProcessedHeatW (reference density times
+                // Match coilSignedSensibleHeatW (reference density times
                 // volumetric flow). Network mass transport still uses rho.
                 const double cp = duct->sign * archenv::DENSITY_DRY_AIR * archenv::SPECIFIC_HEAT_AIR;
                 const double k = cp*(tb-ta);

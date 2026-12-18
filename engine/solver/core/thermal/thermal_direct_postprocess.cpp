@@ -1,4 +1,5 @@
 #include "core/thermal/thermal_direct_internal.h"
+#include "aircon/aircon_airflow.h"
 #include "core/thermal/thermal_edge_physics.h"
 #include "core/thermal/thermal_moist_air.h"
 
@@ -30,8 +31,8 @@ bool edgeTouchesVertex(const Graph& graph, Edge e, Vertex v) {
     return boost::source(e, graph) == v || boost::target(e, graph) == v;
 }
 
-// set と AC が直接移流結合していないとき用: 還気→吹出の符号付きコイル処理熱量 [W]
-double coilSignedProcessedHeatW(const Graph& graph,
+// 還気→吹出の符号付き顕熱 [W]
+double coilSignedSensibleHeatW(const Graph& graph,
                                 const ThermalNetwork& network,
                                 Vertex acV,
                                 bool moistEnthalpy) {
@@ -46,24 +47,21 @@ double coilSignedProcessedHeatW(const Graph& graph,
     }
     const Vertex inV = it->second;
 
-    // Graph は directedS のため in_edges は使えない。AC↔in の双方の out_edges を見る。
-    double flowAbs = 0.0;
-    for (auto e : boost::make_iterator_range(boost::out_edges(acV, graph))) {
-        const auto& ep = graph[e];
-        if (ep.getTypeCode() != EdgeProperties::TypeCode::Advection) continue;
-        if (boost::target(e, graph) == inV) {
-            flowAbs = std::max(flowAbs, std::abs(ep.flow_rate));
+    // Match the equipment mass flow in moist mode. The dry Newton fan
+    // equation uses reference density and the uncorrected fan volume.
+    const auto processFlow = [&](Vertex from, Vertex to) {
+        double flow = 0.0;
+        for (auto e : boost::make_iterator_range(boost::out_edges(from, graph))) {
+            const auto& ep = graph[e];
+            if (ep.getTypeCode() == EdgeProperties::TypeCode::Advection &&
+                boost::target(e, graph) == to) {
+                flow += ep.flow_rate * (moistEnthalpy ? ep.advection_density_ratio : 1.0);
+            }
         }
-    }
-    for (auto e : boost::make_iterator_range(boost::out_edges(inV, graph))) {
-        const auto& ep = graph[e];
-        if (ep.getTypeCode() != EdgeProperties::TypeCode::Advection) continue;
-        if (boost::target(e, graph) == acV) {
-            flowAbs = std::max(flowAbs, std::abs(ep.flow_rate));
-        }
-    }
-
-    return thermal_moist_air::signedProcessedHeatW(
+        return std::abs(flow);
+    };
+    const double flowAbs = std::max(processFlow(inV, acV), processFlow(acV, inV));
+    return thermal_moist_air::signedSensibleHeatW(
         graph[inV].current_t,
         graph[inV].current_x,
         graph[acV].current_t,
@@ -147,12 +145,16 @@ void postprocessAndReport(ThermalNetwork& network,
             qAcIntoSet += edgeHeatIntoVertex(graph, e, setV, heatRate);
         }
 
-        if (hasDirectAcSetEdge) {
+        // In moist mode the direct room residual also contains vapour
+        // transport. A variable-flow duct needs the coil sensible duty even
+        // when its outlet connects directly to the controlled room.
+        const bool moistDuct = topo.moist.enabled && aircon::airflow::isDuctCentralModel(graph[i]);
+        if (hasDirectAcSetEdge && !moistDuct) {
             const double qOther = heatBalance[setIdx] - qAcIntoSet;
             // qOther>0 = AC以外が室を加熱 → 設定維持には除熱が必要 → Qrequired<0
             graph[i].required_heat_w = -qOther;
         } else {
-            graph[i].required_heat_w = coilSignedProcessedHeatW(
+            graph[i].required_heat_w = coilSignedSensibleHeatW(
                 graph, network, acV, topo.moist.enabled);
         }
 
