@@ -123,13 +123,19 @@ def load(path: Path) -> dict:
 
 
 def window(config: dict, start: int, count: int) -> dict:
-    """年間の時系列から start 時間目以降の count 時間を取り出す。助走は付けない。"""
+    """年間の時系列から start 時間目以降の count 時間を取り出す。負の start は前年の同じ年次系列を参照する。助走は付けない。"""
+    if not (-HOURS <= start < HOURS and 0 < count <= HOURS and start + count <= HOURS):
+        raise ValueError("window must fit within one year of hourly samples")
+    offset = start % HOURS
+    overflow = max(0, offset + count - HOURS)
+
     def cut(value):
         if isinstance(value, dict):
             return {k: cut(v) for k, v in value.items()}
         if isinstance(value, list):
             if len(value) == HOURS and not isinstance(value[0], (dict, list)):
-                return value[start:start + count]
+                part = value[offset:offset + count]
+                return part + value[:overflow] if overflow else part
             return [cut(v) for v in value]
         return value
 
