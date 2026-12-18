@@ -27,7 +27,7 @@ def test_annual_ac4_modes(monkeypatch, solver_workdir, capsys, pressure):
         wind = np.where(np.arange(8760) % 24 < 12, 2., -2.)
         for label, sign in (("windA", 1), ("windB", -1)):
             raw["nodes"].append(dict(key=label, t=nodes["外部"]["t"], p=(sign*wind).tolist()))
-            raw["ventilation_branches"].append(dict(key=label+"->LD", a=25., n=1.5))
+            raw["ventilation_branches"].append(dict(key=label+"->LD", a=25./3600, n=1.5))
         raw["simulation"].setdefault("calc_flag", {})["p"] = True
     config = build_config(deepcopy(raw), output_path=None)
     config["simulation"].setdefault("log", {})["verbosity"] = 0
@@ -85,7 +85,8 @@ def test_annual_ac4_modes(monkeypatch, solver_workdir, capsys, pressure):
                 assert stats["newton_accepted"] > 0
             keys, rows = read_series_matrix(art, out, "vent_flow_rate")
             wind_flow = np.asarray(rows)[:, keys.index("windA->LD")]
-            assert wind_flow.min() < 0. < wind_flow.max()
+            assert -.03 < wind_flow.min() < 0. < wind_flow.max() < .03
+            report(case=name, flow_range_m3s=[wind_flow.min(), wind_flow.max()])
         return np.stack([q, latent, power, unmet])
 
     run("default")
