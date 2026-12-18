@@ -11,9 +11,12 @@ from vtsimnx.archenv.archenv import (
 )
 
 
-@pytest.mark.parametrize("enabled,initial", [(False, .0095), (True, .0095), (True, .005)])
+@pytest.mark.parametrize("enabled,initial", [(False, .0095), (True, .0095), (True, .005), (None, .0095)])
 def test_closed_room(enabled, initial, monkeypatch, tmp_path):
-    monkeypatch.setenv("VTSIMNX_BETA_ROOM_CONDENSATION", str(int(enabled)))
+    if enabled is None:
+        monkeypatch.delenv("VTSIMNX_BETA_ROOM_CONDENSATION", raising=False)
+    else:
+        monkeypatch.setenv("VTSIMNX_BETA_ROOM_CONDENSATION", str(int(enabled)))
     raw = _raw_humidity_advection_case()
     raw["nodes"][1].update(t=10., x=initial, thermal_mass=100000.)
     raw["ventilation_branches"] = []
@@ -24,7 +27,7 @@ def test_closed_room(enabled, initial, monkeypatch, tmp_path):
     t = np.array(read_series(art, out, "thermal_temperature", "room"))
     x = np.array(read_series(art, out, "humidity_x", "room"))
     events = out["metrics"].get("room_condensation")
-    if not enabled or initial < .006:
+    if enabled is False or initial < .006:
         assert events == ([] if enabled else None)
         np.testing.assert_allclose(t, 10.)
         np.testing.assert_allclose(x, initial)
@@ -43,7 +46,7 @@ def test_closed_room(enabled, initial, monkeypatch, tmp_path):
 @pytest.mark.parametrize("dt", [60, 600, 3600])
 @pytest.mark.parametrize("flow", [.005, .5])
 def test_two_rooms_with_air_exchange(dt, flow, monkeypatch, tmp_path):
-    monkeypatch.setenv("VTSIMNX_BETA_ROOM_CONDENSATION", "1")
+    monkeypatch.delenv("VTSIMNX_BETA_ROOM_CONDENSATION", raising=False)
     raw = _raw_humidity_advection_case()
     raw["simulation"]["index"].update(timestep=dt, end={60: "2000-01-01T00:05:00",
                                                        600: "2000-01-01T00:50:00",
@@ -80,7 +83,7 @@ def test_condensation_from_unsaturated_initial_and_boundary_state(dt, origin, mo
     """Condensation must originate from cooling or generation, not imposed supersaturation."""
     from datetime import datetime, timedelta
 
-    monkeypatch.setenv("VTSIMNX_BETA_ROOM_CONDENSATION", "1")
+    monkeypatch.delenv("VTSIMNX_BETA_ROOM_CONDENSATION", raising=False)
     raw = _raw_humidity_advection_case()
     n = 12
     raw["simulation"]["index"].update(
@@ -118,3 +121,12 @@ def test_condensation_from_unsaturated_initial_and_boundary_state(dt, origin, mo
                                0., atol=5e-9)
     np.testing.assert_allclose(100000 * np.diff(t, prepend=initial_t) / dt
                                + 1000 * (t - outdoor_t) - heat, 0., atol=.02)
+
+def test_moist_enthalpy_does_not_add_a_second_latent_source(monkeypatch, tmp_path):
+    monkeypatch.delenv("VTSIMNX_BETA_ROOM_CONDENSATION", raising=False)
+    raw = _raw_humidity_advection_case()
+    raw["simulation"]["coupling"]["moist_enthalpy_enabled"] = True
+    out, _ = run_from_raw(raw_config=raw, run_id="enthalpy", tmp_base_dir=tmp_path,
+                          add_surface=False, add_capacity=True, add_moisture_capacity=False)
+    assert "room_condensation" not in out["metrics"]
+    assert "surface_condensation" not in out["metrics"]

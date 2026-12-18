@@ -109,8 +109,12 @@ def test_floating_surface(monkeypatch, tmp_path):
     np.testing.assert_allclose(10*(20-t)+heat, 10*t, atol=1e-4)
 
 
-def test_two_surfaces_and_bulk_air(monkeypatch, tmp_path):
-    monkeypatch.setenv("VTSIMNX_BETA_ROOM_CONDENSATION", "1")
+@pytest.mark.parametrize("standard", [False, True])
+def test_two_surfaces_and_bulk_air(standard, monkeypatch, tmp_path):
+    if standard:
+        monkeypatch.delenv("VTSIMNX_BETA_ROOM_CONDENSATION", raising=False)
+    else:
+        monkeypatch.setenv("VTSIMNX_BETA_ROOM_CONDENSATION", "1")
     raw = surface_case(5.)
     raw["nodes"][1].update(t=10., calc_t=True, thermal_mass=1e9)
     raw["nodes"].append(dict(key="surface2", type="layer", t=7., calc_t=False))
@@ -122,6 +126,13 @@ def test_two_surfaces_and_bulk_air(monkeypatch, tmp_path):
     bulk = metrics["room_condensation"]
     assert {e["surface"] for e in surface} == {"surface", "surface2"}
     assert bulk
+    # Fixed surfaces absorb their own latent heat. Only bulk condensation
+    # warms the air directly (no thermal storage branch in this fixture).
+    bulk_heat = event_rates(bulk, len(x), "latent_W")
+    np.testing.assert_allclose(bulk_heat, event_rates(bulk, len(x), "kg_s") *
+                               (2500800 - 2366.8*t), atol=1e-5)
+    np.testing.assert_allclose(M*1006*(25.-t) + 10*(5.-t) + 10*(7.-t) + bulk_heat,
+                               0., atol=.001)
     total = event_rates(surface+bulk, len(x), "kg_s")
     np.testing.assert_allclose(36*np.diff(x, prepend=X_IN)/DT, M*(X_IN-x)-total, atol=1e-10)
     for key, temp in (("surface", 5.), ("surface2", 7.)):
@@ -150,7 +161,7 @@ def test_no_automatic_drain_for_disabled_or_explicit_transfer(monkeypatch, tmp_p
 @pytest.mark.parametrize("reverse", [False, True])
 def test_intermittent_surface_drain(dt, reverse, monkeypatch, tmp_path):
     """Cooling and reheating a surface must start and stop liquid removal."""
-    monkeypatch.setenv("VTSIMNX_BETA_ROOM_CONDENSATION", "1")
+    monkeypatch.delenv("VTSIMNX_BETA_ROOM_CONDENSATION", raising=False)
     wall = np.array([20., 10., 7., 20., 20., 9.])
     raw = surface_case(wall.tolist(), reverse=reverse)
     end = datetime(2000, 1, 1) + timedelta(seconds=dt*(len(wall)-1))
