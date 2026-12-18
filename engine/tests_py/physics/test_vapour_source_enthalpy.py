@@ -78,3 +78,41 @@ def test_vapour_source_energy(solver_workdir, source_type, flow, dt):
             assert min(t) < 24.
     else:
         assert np.max(abs(t - 25.)) < 1e-4
+
+
+@pytest.mark.physics
+@requires_solver
+@pytest.mark.parametrize("dt", [60, 300, 600, 3600])
+@pytest.mark.parametrize("flow", [0., .02])
+def test_closed_rooms_conserve_enthalpy_and_water(solver_workdir, dt, flow):
+    """Two insulated air volumes, isolated or exchanging equal dry-air mass."""
+    start = datetime(2026, 1, 1)
+    initial = [("A", 30., 28., .012), ("B", 50., 18., .006)]
+    raw = {
+        "simulation": {
+            "index": {"start": start.isoformat(),
+                      "end": (start + timedelta(seconds=5*dt)).isoformat(),
+                      "timestep": dt, "length": 6},
+            "tolerance": {"thermal": 1e-7, "convergence": 1e-7, "coupling_humidity": 1e-10},
+            "calc_flag": {"p": False, "t": True, "x": True, "c": False},
+            "coupling": {"moisture_enabled": True, "moist_enthalpy_enabled": True},
+        },
+        "nodes": [{"key": k, "t": t, "x": x, "calc_t": True, "calc_x": True,
+                   "v": v, "thermal_mass": 1.2*1006.*v} for k, v, t, x in initial],
+        "ventilation_branches": [{"key": "A->B", "vol": flow}, {"key": "B->A", "vol": flow}],
+    }
+    out, art = run_from_raw(raw_config=raw, run_id="closed_pair", tmp_base_dir=solver_workdir,
+                            add_surface=False, add_moisture_capacity=False)
+    # Backward Euler applied independently to water and total enthalpy.
+    for field in ("x", "h"):
+        values = []
+        for k, v, t0, x0 in initial:
+            t = np.array(read_series(art, out, "thermal_temperature", k), dtype=float)
+            x = np.array(read_series(art, out, "humidity_x", k), dtype=float)
+            t, x = np.r_[t0, t], np.r_[x0, x]
+            values.append(x if field == "x" else 1006.*t + x*(2500800. + 1846.*t))
+        for i, (_, v, _, _) in enumerate(initial):
+            exchange = 1.2*flow*(values[1-i][1:] - values[i][1:])
+            # Float32 output uncertainty below 0.5e-9 kg/kg or 0.0024 J/kg per state.
+            atol = 2*(1.2*v/dt + 1.2*flow)*(5e-10 if field == "x" else .0024)
+            np.testing.assert_allclose(1.2*v/dt*np.diff(values[i]), exchange, atol=atol, rtol=0)

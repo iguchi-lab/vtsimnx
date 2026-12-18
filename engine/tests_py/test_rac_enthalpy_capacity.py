@@ -292,3 +292,27 @@ def test_two_rac_room_balances(dt, pressure, mode, target, ambient, x, cap, tmp_
         actual = solve("auto_hvac", reverse)
         for a, b, tol in zip(actual, reference, (1e-4, 1e-4, 1e-7, 1e-7, .03, .01)):
             np.testing.assert_allclose(a, b, atol=tol, rtol=0)
+
+
+@pytest.mark.parametrize("dt", [60, 300, 600, 3600])
+@pytest.mark.parametrize("mode,target,outside,x", [
+    ("HEATING", 21., 12., .007), ("COOLING", 26., 34., .003),
+])
+@pytest.mark.parametrize("vent", [0., .05])
+def test_room_equipment_energy(dt, mode, target, outside, x, vent, tmp_path, monkeypatch):
+    """#386. Control volume around room and RAC, excluding the outdoor air."""
+    raw = case("temperature_priority", count=12, x=x, outside_t=outside, moist=True)
+    _configure_room(raw, dt, False, target, x, 50., .2, target, [mode]*12, "rh95")
+    for branch in raw["ventilation_branches"]:
+        branch["vol"] = vent
+    out, art = _run(raw, None, tmp_path, monkeypatch)
+
+    def series(field, key="AC"):
+        return np.asarray(read_series(art, out, field, key), dtype=float)
+
+    np.testing.assert_allclose(series("thermal_temperature", "room"), target, atol=1e-5, rtol=0)
+    for key in ("room", "AC"):
+        np.testing.assert_allclose(series("humidity_x", key), x, atol=1e-8, rtol=0)
+    expected = (50. + 1.2*vent*(1006. + 1846.*x))*abs(target-outside)
+    np.testing.assert_allclose(series("aircon_latent_heat"), 0., atol=1e-6, rtol=0)
+    np.testing.assert_allclose(series("aircon_sensible_heat"), expected, atol=.02, rtol=0)

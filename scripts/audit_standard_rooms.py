@@ -31,6 +31,8 @@ def audit(model, result, rooms=ROOMS):
     mass = series("vent.mass_flow_rate")
     flux = series("humidity.flux")
     x = series("humidity.x")
+    moist = sim.get("coupling", {}).get("moist_enthalpy_enabled", False)
+    temperature = series("thermal.temperature") if moist else None
     heat = {}
     for kind in ("advection", "capacity", "conduction", "convection", "radiation",
                  "heat_generation", "solar_gain", "nocturnal_loss"):
@@ -66,7 +68,12 @@ def audit(model, result, rooms=ROOMS):
                     air += m
                     water += sign * flux[key].astype(float)
                     if sign > 0:
-                        water += np.asarray(b.get("humidity_generation", 0)) * b.get("enable", True)
+                        generation = np.asarray(b.get("humidity_generation", 0)) * b.get("enable", True)
+                        water += generation
+                        # Injection is a separate target source even at zero/reverse flow.
+                        # Room evaporation draws its energy from the room itself.
+                        if moist and b.get("humidity_source_type") != "room_evaporation":
+                            energy += generation * (2500800. + 1846. * temperature[room].astype(float))
                     # Advection heat is already signed for the receiving end.
                     energy += np.where(m > 0, heat["advection_" + key], 0)
         for event in meta.get("metrics", {}).get("room_condensation", []):
