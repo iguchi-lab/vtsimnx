@@ -10,24 +10,32 @@ import pytest
 
 import app.solver_runner as sr
 from app.builder import build_config
-from tools.rac_criepi_standard_house import SOURCE, load_standard_house_source
+from tools.rac_criepi_standard_house import AC_SET_ROOMS, SOURCE, load_standard_house_source
 from .conftest import requires_solver
 from .helpers import read_series_matrix
 
 
 @pytest.mark.physics
 @requires_solver
-@pytest.mark.parametrize("pressure", [False, True])
-def test_annual_ac4_modes(monkeypatch, solver_workdir, capsys, pressure):
+@pytest.mark.parametrize("rooms", [(), ("LD",), AC_SET_ROOMS])
+def test_annual_ac4_modes(monkeypatch, solver_workdir, capsys, rooms):
+    pressure = bool(rooms)
     raw = load_standard_house_source()
     if pressure:
         # Controlled sensitivity case, not the Tokyo research gap network.
         nodes = {node["key"]: node for node in raw["nodes"]}
-        nodes["LD"].update(calc_p=True, p=0.)
+        for room in rooms:
+            nodes[room].update(calc_p=True, p=0.)
         wind = np.where(np.arange(8760) % 24 < 12, 2., -2.)
         for label, sign in (("windA", 1), ("windB", -1)):
             raw["nodes"].append(dict(key=label, t=nodes["外部"]["t"], p=(sign*wind).tolist()))
-            raw["ventilation_branches"].append(dict(key=label+"->LD", a=25./3600, n=1.5))
+            end = rooms[0] if sign > 0 else rooms[-1]
+            raw["ventilation_branches"].append(dict(key=label+"->"+end, a=25./3600, n=1.5))
+        if len(rooms) > 1:
+            raw["simulation"]["ventilation_balance"] = "mass"
+            for left, right in zip(rooms, rooms[1:]):
+                raw["ventilation_branches"].append(
+                    dict(key=left+"->"+right+" || transfer", a=50./3600, n=1.5))
         raw["simulation"].setdefault("calc_flag", {})["p"] = True
     config = build_config(deepcopy(raw), output_path=None)
     config["simulation"].setdefault("log", {})["verbosity"] = 0
@@ -46,7 +54,7 @@ def test_annual_ac4_modes(monkeypatch, solver_workdir, capsys, pressure):
     report(input_sha256=case_hash, source=hashlib.sha256(SOURCE.read_bytes()).hexdigest(),
            solver=hashlib.sha256(Path(sr.SOLVER_EXE).read_bytes()).hexdigest(),
            models=[u.get("model") for u in units.values()],
-           pressure_case=pressure)
+           pressure_rooms=rooms)
 
     def run(name, mode=None, constraints=False):
         with monkeypatch.context() as env:
@@ -81,7 +89,7 @@ def test_annual_ac4_modes(monkeypatch, solver_workdir, capsys, pressure):
             assert stats["newton_attempted"] == stats["newton_accepted"] + stats["fallback"]
             assert sum(sum(row.values()) for row in stats["by_state"].values()) == 8760
             report(case=name, decisions=stats["by_state"])
-        report(case=name, pressure_case=pressure, heating_kWh=abs(q[heat]).sum()/1000,
+        report(case=name, pressure_rooms=rooms, heating_kWh=abs(q[heat]).sum()/1000,
                cooling_kWh=(abs(q[cool])+abs(latent[cool])).sum()/1000,
                power_kWh=power.sum()/1000, max_unmet_K=abs(unmet).max(),
                unmet_unit_hours=int((abs(unmet) > .1).sum()),
@@ -97,6 +105,25 @@ def test_annual_ac4_modes(monkeypatch, solver_workdir, capsys, pressure):
             wind_flow = np.asarray(rows)[:, keys.index("windA->LD")]
             assert -.03 < wind_flow.min() < 0. < wind_flow.max() < .03
             assert np.all(wind_flow * wind > 0.)
+            if len(rooms) > 1:
+                branches = {b["key"]: b for b in config["ventilation_branches"]}
+                ids, rows = read_series_matrix(art, out, "vent_mass_flow_rate")
+                mass = np.asarray(rows)
+                residuals = []
+                for room in rooms:
+                    signs = [(branches[k]["target"] == room) - (branches[k]["source"] == room)
+                             for k in ids]
+                    assert any(signs)
+                    residuals.append(float(abs(mass @ signs).max()))
+                report(case=name, max_residual_kg_s=residuals)
+                assert max(residuals) < 2e-6
+                for left, right in zip(rooms, rooms[1:]):
+                    # The builder normalizes branch labels. Use physical endpoints.
+                    cols = [i for i, k in enumerate(ids) if branches[k]["source"] == left
+                            and branches[k]["target"] == right and branches[k].get("type") == "gap"]
+                    assert len(cols) == 1, (left, right, cols)
+                    transfer = mass[:, cols[0]]
+                    assert np.all(transfer * wind > 0.)
             report(case=name, flow_range_m3s=[wind_flow.min(), wind_flow.max()])
         return np.stack([q, latent, power, unmet])
 
@@ -123,6 +150,6 @@ def test_annual_ac4_modes(monkeypatch, solver_workdir, capsys, pressure):
     np.testing.assert_array_equal(abs(limited[3]) > .1, abs(sequential_limited[3]) > .1)
     changed = np.argwhere((abs(baseline[3]) > .1) != (abs(limited[3]) > .1))
     for hour, unit in changed[:10]:
-        report(hour=int(hour)+1, unit=list(units)[unit], pressure_case=pressure,
+        report(hour=int(hour)+1, unit=list(units)[unit], pressure_rooms=rooms,
                default_values=baseline[:, hour, unit].tolist(),
                constrained_values=limited[:, hour, unit].tolist())
