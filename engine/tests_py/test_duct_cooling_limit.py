@@ -10,7 +10,10 @@ from tests_py.test_humidistat_fan_network import fan_case
 from vtsimnx.archenv.archenv import saturation_vapor_pressure_pa, vapor_pressure_from_humidity_ratio_pa
 
 
-@pytest.mark.parametrize("coupled, variable", [(True, False), (False, False), (True, True)])
+@pytest.mark.parametrize("coupled, variable, standard", [
+    (True, False, False), (False, False, False), (True, True, False),
+    (True, False, True), (True, True, True),
+])
 @pytest.mark.parametrize("balance", ["volume", "mass"])
 @pytest.mark.parametrize("method,x,dt,maximum", [
     ("rh95", .005, 3600, None),
@@ -21,11 +24,12 @@ from vtsimnx.archenv.archenv import saturation_vapor_pressure_pa, vapor_pressure
     ("rh95", .018, 300, None),
     ("rh95", .018, 600, None),
 ])
-def test_duct_cooling_limit(coupled, variable, balance, method, x, dt, maximum, tmp_path, monkeypatch):
-    monkeypatch.setenv("VTSIMNX_BETA_HVAC_CONSTRAINTS", "1")
-    monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "auto_hvac")
-    monkeypatch.setenv("VTSIMNX_BETA_DUCT_NEWTON", "1")
-    monkeypatch.setenv("VTSIMNX_BETA_DUCT_COOLING_LIMIT", "1")
+def test_duct_cooling_limit(coupled, variable, balance, method, x, dt, maximum, standard, tmp_path, monkeypatch):
+    if not standard:
+        monkeypatch.setenv("VTSIMNX_BETA_HVAC_CONSTRAINTS", "1")
+        monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "auto_hvac")
+        monkeypatch.setenv("VTSIMNX_BETA_DUCT_NEWTON", "1")
+        monkeypatch.setenv("VTSIMNX_BETA_DUCT_COOLING_LIMIT", "1")
     raw = fan_case(method, control="temperature_priority")
     raw["simulation"]["coupling"]["moisture_enabled"] = coupled
     raw["simulation"]["ventilation_balance"] = balance
@@ -140,7 +144,8 @@ def test_duct_cooling_retries_at_higher_speed_before_relaxing_room(tmp_path, mon
     assert latent[1] > 0. and sensible[1] + latent[1] <= 7664.646
 
 
-def test_default_capacity_boost_retains_airflow_and_room_balance(tmp_path, monkeypatch):
+@pytest.mark.parametrize("standard", [False, True])
+def test_default_capacity_boost_retains_airflow_and_room_balance(standard, tmp_path, monkeypatch):
     """#295: actual capacity retry, not just the predicate selecting fan ownership."""
     import os
 
@@ -148,6 +153,8 @@ def test_default_capacity_boost_retains_airflow_and_room_balance(tmp_path, monke
         if name.startswith("VTSIMNX_BETA_"):
             monkeypatch.delenv(name)
     monkeypatch.delenv("VTSIMNX_HEAT_SPEED", raising=False)
+    if not standard:
+        monkeypatch.setenv("VTSIMNX_BETA_HVAC_CONSTRAINTS", "0")
     raw = fan_case(control="temperature_priority")
     outdoor = np.array([37.] * 2 + [30.] * 8)
     raw["nodes"][0].update(t=outdoor.tolist(), x=[.022] * 10)
@@ -169,7 +176,8 @@ def test_default_capacity_boost_retains_airflow_and_room_balance(tmp_path, monke
     def series(name, key="AC"):
         return np.asarray(read_series(art, out, name, key), dtype=float)
 
-    assert "能力判定: 最大側風量で要求設定を再評価" in (art / "solver.log").read_text()
+    event = "ductCoolingLimited=1" if standard else "能力判定: 最大側風量で要求設定を再評価"
+    assert event in (art / "solver.log").read_text()
     room = series("thermal_temperature", "room")
     flow = series("vent_flow_rate", "return->AC")
     sensible = series("aircon_sensible_heat")

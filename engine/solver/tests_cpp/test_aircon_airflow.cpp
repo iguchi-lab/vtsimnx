@@ -616,9 +616,10 @@ int main() {
         // The pressure-network flow can match the target with a stale P-Q curve.
         b.set_node = "IN";
         b.required_heat_w = 7200.0;
+        setenv("VTSIMNX_BETA_DUCT_NEWTON", "0", 1);
         expectTrue(!controller.checkAndAdjustDuctCentralAirflow(thermal, vent, flows, logs),
-                   "default preserves matched-flow shortcut");
-        setenv("VTSIMNX_BETA_COUPLING", "newton_hvac", 1);
+                   "opt-out preserves matched-flow shortcut");
+        unsetenv("VTSIMNX_BETA_DUCT_NEWTON");
         expectTrue(controller.checkAndAdjustDuctCentralAirflow(thermal, vent, flows, logs),
                    "matched flow must still check the settled heating command");
         unsetenv("VTSIMNX_BETA_COUPLING");
@@ -670,11 +671,17 @@ int main() {
                 vent, node, OperationMode::Heating, node.key, 0.2 * requested,
                 ratioTol, nullptr, aircon::airflow::FanSpeedUpdate::Damped);
         };
+        setenv("VTSIMNX_BETA_DUCT_NEWTON", "0", 1);
         expectTrue(!correctFan(0.1009), "trial keeps the rated-curve tolerance");
         expectTrue(!correctFan(0.100005, aircon::airflow::kFanRatioTol),
                    "settled curve accepts a residual within final tolerance");
         expectTrue(correctFan(0.10009, aircon::airflow::kFanRatioTol),
                    "settled curve rejects a residual only within trial tolerance");
+        vg[edge] = fan;
+        unsetenv("VTSIMNX_BETA_DUCT_NEWTON");
+        expectTrue(!correctFan(0.100005, aircon::airflow::kFanRatioTol), "default final tolerance");
+        expectTrue(correctFan(0.1009), "default refines the low-speed curve");
+        expectNear(vg[edge].p_max, 80 * 0.10045 * 0.10045, 1e-12, "default pressure affinity");
         vg[edge] = fan;
         for (const char* mode : {"sequential_hvac", "newton_hvac", "auto_hvac"}) {
             setenv("VTSIMNX_BETA_COUPLING", mode, 1);

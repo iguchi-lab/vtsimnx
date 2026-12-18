@@ -20,8 +20,8 @@
 | 変数 | 値・適用範囲 |
 |---|---|
 | `VTSIMNX_BETA_COUPLING` | 0 / newton / anderson / picard / newton_direct / newton_hvac / auto_hvac / sequential_hvac。未設定なら小規模非空調で直接Newton、対象空調で解法のみ自動選択。0は従来法。詳しくは [auto_hvac](auto_hvac.md) |
-| `VTSIMNX_BETA_HVAC_CONSTRAINTS` | 未指定は温度優先・直接還気RAC/電中研の全熱制約。0は第4段階を解除、1は湿度制御等も試用 |
-| `VTSIMNX_BETA_DUCT_NEWTON` | 1: ダクト空調の熱・風量連成試行（前提条件あり） |
+| `VTSIMNX_BETA_HVAC_CONSTRAINTS` | 未指定は温度優先・直接還気RAC/電中研とダクトの全熱制約。0は第4段階を解除、1は湿度制御等も試用 |
+| `VTSIMNX_BETA_DUCT_NEWTON` | [未指定時の標準条件と試験時の併用設定](hvac_constraints.md#duct-newton)。0でダクトの標準変更を解除 |
 | `VTSIMNX_BETA_DUCT_COOLING_LIMIT` | 1: ダクト冷房の能力制約 |
 | `VTSIMNX_BETA_DUCT_HEATING_LIMIT` | 1: ダクト暖房の能力制約 |
 | `VTSIMNX_BETA_DUCT_MIN_SPEED` | 1: ダクト機の最低速度探索 |

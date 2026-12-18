@@ -13,6 +13,7 @@ class ThermalNetwork;
 
 namespace aircon::airflow {
 
+bool refineDuctFan();
 bool ductNewtonEnabled();
 bool ductCoolingLimitEnabled();
 bool ductHeatingLimitEnabled();
