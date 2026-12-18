@@ -39,12 +39,16 @@ def winter_house(monkeypatch):
         for layer in surface.get("layers", []):
             layer.pop("key", None)
     raw["simulation"].setdefault("calc_flag", {})["p"] = True
+    # Resolve the upwind temperature at the precision needed for the
+    # independent density check. This affects the test input only.
+    raw["simulation"]["tolerance"].update(convergence=1e-5, thermal=1e-5)
     return window(raw, 24, 72)
 
 
 @pytest.mark.physics
 @requires_solver
-def test_opening_sensitivity(monkeypatch, solver_workdir, capsys):
+def test_opening_sensitivity(monkeypatch, solver_workdir, capsys, caplog):
+    caplog.set_level("WARNING")
     for key in list(os.environ):
         if key.startswith("VTSIMNX_BETA_"):
             monkeypatch.delenv(key)
@@ -95,8 +99,6 @@ def test_opening_sensitivity(monkeypatch, solver_workdir, capsys):
             rh = 100 * vapor_pressure_from_humidity_ratio_pa(x) / saturation_vapor_pressure_pa(temp)
             data.extend([temp, rh])
         flow = series("vent_flow_rate", target)
-        with capsys.disabled():
-            print("opening controls", config["simulation"].get("ventilation_balance"), config["simulation"].get("ventilation_density"), flush=True)
         branches = indexed(config)
         ids, rows = read_series_matrix(art, out, "vent_mass_flow_rate")
         mass = np.asarray(rows, dtype=float)
@@ -116,12 +118,11 @@ def test_opening_sensitivity(monkeypatch, solver_workdir, capsys):
         rounding = np.finfo(np.float32).eps * (abs(p_ld) + abs(p_k))
         with capsys.disabled():
             print("balance", name, residuals, float(abs(p_ld-p_k).mean()),
-                  float(abs(implied).mean()), float(abs(p_ld-p_k-implied).max()), flush=True)
+                  float(abs(implied).mean()), float(abs(p_ld-p_k-implied).max()),
+                  float(abs(mass[:, ids.index(target)] - rho * flow).max()), flush=True)
         assert max(residuals) < 2e-6
-        delta = abs(mass[:, ids.index(target)] - rho * flow)
-        assert float((delta - 2e-6 * abs(rho * flow)).max()) <= 2e-8, (name, float(delta.max()))
-        excess = float((abs(p_ld-p_k-implied) - rounding).max())
-        assert excess <= 2e-9, (name, excess)
+        np.testing.assert_allclose(mass[:, ids.index(target)], rho * flow, atol=2e-8, rtol=2e-6)
+        assert np.all(abs(p_ld-p_k-implied) <= rounding + 2e-9)
         keys, power = read_series_matrix(art, out, "aircon_power")
         assert len(keys) == 4 and np.min(power) >= 0.
         watts = np.sum(power, axis=1)
