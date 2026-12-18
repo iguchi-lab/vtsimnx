@@ -73,6 +73,15 @@ public:
         evaluated_ = true;
         const double residual = requested - speed;
         if (std::abs(residual) <= speedTolerance_) {
+            // A damped midpoint can be inside the predictor band while the
+            // final fan curve still needs correction. Keep just the alternating
+            // streak for one such pass at the same minimum command.
+            if (!active_ && minimumProcess && previousConflict_ && !predictorIncreased_ &&
+                residual < 0.0 && lastRequest_ && requested == *lastRequest_) {
+                previousConflict_ = false;
+                conflicts_ = reversals_ = previousDirection_ = 0;
+                return std::nullopt;
+            }
             resetConflictTracking();
             return active_ ? std::optional<double>{speed} : std::nullopt;
         }

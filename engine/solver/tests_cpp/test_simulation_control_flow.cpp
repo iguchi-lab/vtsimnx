@@ -274,6 +274,23 @@ void testPressureRefinementOnlyForRemainingPressureError() {
                "disabled pressure: no refinement");
 }
 
+void testLargeTemperatureOscillation() {
+    simulation::detail::LargeTemperatureOscillation state;
+    constexpr double tol = 0.001;
+    // Step 249: a slowly contracting outlet oscillation, far above tolerance.
+    for (double change : {1.1035, -1.09243, 1.08151, -1.07060, 1.05988, -1.04916})
+        expectTrue(!state.update(3, change, tol), "wait for six consecutive reversals");
+    expectTrue(state.update(3, 1.03864, tol), "damp a slowly contracting two-cycle");
+    expectTrue(!state.update(3, -0.005, tol), "leave small changes to the near-tolerance detector");
+    for (int i = 0; i < 16; ++i)
+        expectTrue(!state.update(i % 2, i % 2 ? -1.0 : 1.0, tol), "never combine different nodes");
+    for (int i = 0; i < 16; ++i)
+        expectTrue(!state.update(2, (i % 2 ? -1.0 : 1.0) * std::pow(0.8, i), tol),
+                   "rapid decay needs no extra relaxation");
+    for (int i = 0; i < 16; ++i)
+        expectTrue(!state.update(2, 1.0, tol), "monotone changes are not oscillation");
+}
+
 void testNearToleranceOscillation() {
     simulation::detail::TemperatureOscillation state;
     constexpr double tol = 1e-6;
@@ -907,6 +924,7 @@ int main() {
     testPressureRefinementOnlyForRemainingPressureError();
     testInnerCouplingMaxIterations();
     testTemperatureRelaxationAlpha();
+    testLargeTemperatureOscillation();
     testNearToleranceOscillation();
     testUnphysicalTemperatureDetection();
     testUnphysicalHumidityDetection();
