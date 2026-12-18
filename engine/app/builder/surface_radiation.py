@@ -1,7 +1,12 @@
 from __future__ import annotations
 
 from .surface_constants import DEFAULT_ALPHA_R, SURFACE_PAIR
-from .surface_layers import _branch_log_detail, _get_surface_part, get_node_prefix
+from .surface_layers import (
+    _branch_log_detail,
+    _build_layer_node_dict,
+    _get_surface_part,
+    get_node_prefix,
+)
 from .logger import get_logger
 
 logger = get_logger(__name__)
@@ -121,7 +126,12 @@ def _collect_room_to_node_area(
     return result
 
 
+# 星形にすると枝が減る最小の面数（n(n-1)/2 > n）。3面以下は面どうしを直接結ぶ。
+MIN_STAR_SURFACES = 4
+
+
 def process_radiation(node: str, surface_nodes: list[tuple[str, float]], verbose: bool = True) -> list:
+    """室内の面を総当たりに結ぶ放射枝 G_ij = α_r A_i A_j / ΣA を作る。"""
     thermal_branches: list = []
     if len(surface_nodes) < 2:
         return thermal_branches
@@ -142,3 +152,30 @@ def process_radiation(node: str, surface_nodes: list[tuple[str, float]], verbose
             thermal_branches.append(b)
 
     return thermal_branches
+
+
+def process_radiation_star(
+    hub_key: str,
+    surface_nodes: list[tuple[str, float]],
+    initial_t: float | None = None,
+    verbose: bool = True,
+) -> tuple[dict, list]:
+    """
+    process_radiation と等価な、放射節点 hub_key を中心とする星形の枝を作る。
+
+    g_i = α_r A_i で結ぶと、熱容量も発熱もない hub の温度は面積加重の平均表面温度になり、
+    hub を消去した面どうしの係数 g_i g_j / Σg は α_r A_i A_j / ΣA に一致する（近似ではない）。
+    戻り値: (hub のノード, 放射枝)
+    """
+    hub = _build_layer_node_dict(hub_key, "internal", 0.0, None)
+    if initial_t is not None:
+        hub["t"] = initial_t
+    branches = [
+        {"key": f"{hub_key}->{key}", "conductance": DEFAULT_ALPHA_R * area, "subtype": "radiation"}
+        for key, area in surface_nodes
+    ]
+    if verbose:
+        logger.info(f"　室内放射の節点【{hub_key}】を追加します。")
+        for b in branches:
+            logger.info(f"　室内放射熱ブランチ【{b['key']}】を追加します。{_branch_log_detail(b)}")
+    return hub, branches
