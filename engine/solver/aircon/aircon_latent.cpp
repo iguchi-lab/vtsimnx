@@ -193,10 +193,9 @@ LatentProcessResult estimateLatentProcess(const AirconValidationData& validData,
         if (moistEnthalpyEnabled) {
             const double qTotal = thermal_moist_air::processedEnthalpyHeatW(
                 tIn, xIn, tOut, result.supplyX, airFlowRate, /*heating=*/false);
-            const double cpEff = 0.5 * (thermal_moist_air::moistAirCp(xIn) +
-                                       thermal_moist_air::moistAirCp(result.supplyX));
-            result.sensibleHeatCapacity = std::min(
-                qTotal, kAirDensity * std::abs(airFlowRate) * cpEff * std::max(0.0, tIn - tOut));
+            const double sensible = -thermal_moist_air::signedSensibleHeatW(
+                tIn, xIn, tOut, result.supplyX, std::abs(airFlowRate), true);
+            result.sensibleHeatCapacity = std::clamp(sensible, 0.0, qTotal);
             result.latentHeatCapacity = std::max(0.0, qTotal - result.sensibleHeatCapacity);
         }
         return result;

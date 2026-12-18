@@ -1384,6 +1384,37 @@ int main() {
             }
         }
 
+        // Equal mean humidity and ΔT give the same fan demand, even
+        // when dehumidification pushes total cooling above the rating.
+        {
+            using thermal_moist_air::signedSensibleHeatW;
+            const double qs = signedSensibleHeatW(27, .016, 17, .008, .1, true);
+            const double qt = thermal_moist_air::signedProcessedHeatW(27, .016, 17, .008, .1, true);
+            expectNear(qs, -.12 * (1006 + 1846 * .012) * 10, 1e-9, "wet coil sensible");
+            expectNear(qt, qs - .12 * (2500800 + 1846 * 22) * .008, 1e-9, "enthalpy split");
+            expectNear(qs, signedSensibleHeatW(27, .012, 17, .012, .1, true), 1e-9, "dry coil");
+            expectNear(signedSensibleHeatW(27, .016, 27, .008, .1, true), 0, 0, "latent only");
+            expectNear(signedSensibleHeatW(17, .008, 27, .016, .1, false), 1207.2, 1e-9, "dry heating");
+            VertexProperties n;
+            n.type = "aircon";
+            n.on = true;
+            n.current_requested_pre_temp = 27;
+            n.aircon_control_state = AirconControlState::SetpointControlled;
+            n.ac_spec = nlohmann::json{{"Q", {{"cooling", {{"rtd", 2.2}, {"max", 3.0}}}}}};
+            n.initializeAirconSpec();
+            const auto demand = [&] {
+                return aircon::airflow::selectFlowHeatBasis(n, OperationMode::Cooling, -qs, 27).heatW;
+            };
+            expectNear(demand(), -qs, 1e-9, "local measured sensible heat");
+            n.set_node = "ROOM";
+            n.in_node = "RETURN";
+            n.required_heat_w = qs;
+            expectNear(demand(), -qs, 1e-9, "remote return fan demand");
+            expectTrue(-qt > 3000 && -qs < 3000, "only total exceeds equipment capacity");
+            n.aircon_control_state = AirconControlState::CapacityLimited;
+            expectNear(demand(), 3000, 1e-9, "capacity-limited design airflow override");
+        }
+
         // 未達 0.5 K 縁: 一度 Q_max に入ったら設定到達まで維持する。
         {
             VertexProperties node;

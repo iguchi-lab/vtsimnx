@@ -183,7 +183,7 @@ bool AirconController::advanceHumidityAirflowSearch(ThermalNetwork& thermal,
             search.minimumRatio = std::clamp(*minimumFlow/design, 1e-4, 1.0);
             const auto request = coolingRequest(thermal, node, node.on, false, true, false, &flows);
             const auto demandFlow = aircon::airflow::computeTargetFlowFromProcessedHeat(
-                node, OperationMode::Cooling, std::max(1.0, request.coolingW()), 0.0, minimumW);
+                node, OperationMode::Cooling, std::max(1.0, request.sensibleW), 0.0, minimumW);
             search.tried.push_back(search.ratio);
             if (demandFlow) search.enqueue(*demandFlow/design);
         } else {
