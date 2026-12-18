@@ -172,7 +172,16 @@ public:
         for (Eigen::Index j = 0; j < size; ++j) {
             auto& d = *active[j];
             const double e = error(graph, d);
-            const double next = frozen(graph, d) ? 0. : std::max(0., d.rate + delta[j]);
+            double step = delta[j];
+            // The isothermal Jacobian omits the warming of a wet surface.
+            // When its film residual reverses, bound a further overshoot by
+            // the zero crossing between the two actual coupled states.
+            if (size > 1 && d.surface() && e * d.previousError < 0.) {
+                const double secant = -e * (d.rate - d.previousRate) / (e - d.previousError);
+                if (step * secant > 0. && std::abs(secant) < std::abs(step))
+                    step = secant;
+            }
+            const double next = frozen(graph, d) ? 0. : std::max(0., d.rate + step);
             const double heat = next * archenv::vapor_latent_heat(graph[d.site].current_t);
             if (!moistureChanged && std::abs(heat - d.heat) < 1e-6) continue;
             scheduled[d.site] += heat - d.heat;

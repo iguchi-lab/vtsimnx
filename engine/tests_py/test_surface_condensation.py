@@ -191,3 +191,35 @@ def test_intermittent_surface_drain(dt, reverse, monkeypatch, tmp_path):
     # Integrate independently to catch a leaked drain on dry steps.
     np.testing.assert_allclose(36.*(x[-1]-X_IN),
                                dt*np.sum(M*(X_IN-x)-rate), atol=1e-7, rtol=0)
+
+
+@pytest.mark.parametrize("dt", [60, 300, 600, 3600])
+def test_two_warm_wet_surfaces(dt, tmp_path):
+    """Latent warming can reverse the film residual on successive passes."""
+    raw = surface_case(floating=True)
+    raw["simulation"]["index"].update(
+        timestep=dt, end=(datetime(2000, 1, 1) + timedelta(seconds=5*dt)).isoformat())
+    raw["nodes"][0].update(t=34., x=.026)
+    raw["nodes"][1].update(t=34., x=.026, v=50.)
+    raw["nodes"][3]["t"] = 5.
+    raw["thermal_branches"][1]["conductance"] = 5.
+    raw["nodes"].append(dict(key="second", type="layer", t=20., calc_t=True))
+    raw["thermal_branches"].extend([
+        dict(key="room->second", source="room", target="second", type="conductance",
+             subtype="convection", conductance=20.),
+        dict(key="second->cold", source="second", target="cold", type="conductance",
+             subtype="conduction", conductance=10.),
+    ])
+    metrics, read = solve(raw, tmp_path)
+    x = read("humidity_x", "room")
+    events = metrics["surface_condensation"]
+    assert len(events) == 2*len(x) and not metrics["room_condensation"]
+    rate = event_rates(events, len(x), "kg_s")
+    np.testing.assert_allclose(60*np.diff(x, prepend=.026)/dt, M*(.026-x)-rate, atol=3e-9)
+    for key, ua in (("surface", 10.), ("second", 20.)):
+        t = read("thermal_temperature_layer", key)
+        r = event_rates([e for e in events if e["surface"] == key], len(x), "kg_s")
+        assert np.all(r > 0.)
+        np.testing.assert_allclose(r, ua/1006*(x-humidity_ratio_from_rh(t, 100)), atol=1e-10)
+        np.testing.assert_allclose(ua*(34-t) + .5*ua*(5-t) + r*(2500800-2366.8*t),
+                                   0., atol=1e-4)
