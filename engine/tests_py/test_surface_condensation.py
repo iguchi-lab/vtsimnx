@@ -1,4 +1,6 @@
 """Independent water, latent heat and film-transfer balances for surface condensation."""
+from datetime import datetime, timedelta
+
 import numpy as np
 import pytest
 
@@ -142,3 +144,39 @@ def test_no_automatic_drain_for_disabled_or_explicit_transfer(monkeypatch, tmp_p
         raw["thermal_branches"][0]["enable"] = False
     metrics, _ = solve(raw, tmp_path)
     assert metrics["surface_condensation"] == []
+
+
+@pytest.mark.parametrize("dt", [60, 300, 600, 3600])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_intermittent_surface_drain(dt, reverse, monkeypatch, tmp_path):
+    """Cooling and reheating a surface must start and stop liquid removal."""
+    monkeypatch.setenv("VTSIMNX_BETA_ROOM_CONDENSATION", "1")
+    wall = np.array([20., 10., 7., 20., 20., 9.])
+    raw = surface_case(wall.tolist(), reverse=reverse)
+    end = datetime(2000, 1, 1) + timedelta(seconds=dt*(len(wall)-1))
+    raw["simulation"]["index"].update(timestep=dt, end=end.isoformat())
+    metrics, read = solve(raw, tmp_path)
+    x = read("humidity_x", "room")
+    events = metrics["surface_condensation"]
+    assert not metrics["room_condensation"] and not metrics["surface_frost_unmodeled"]
+    assert [e["step"] for e in events] == [2, 3, 6]
+    # First solve the room with no condensation. Add the film term only
+    # if the free humidity exceeds saturation at this step's surface.
+    xs = humidity_ratio_from_rh(wall, 100.)
+    prev = X_IN
+    expected = []
+    for limit in xs:
+        rhs = 36./dt*prev + M*X_IN
+        diag = 36./dt + M
+        free = rhs/diag
+        prev = (rhs + G*limit)/(diag + G) if free > limit else free
+        expected.append(prev)
+    rate = event_rates(events, len(x), "kg_s")
+    heat = event_rates(events, len(x), "latent_W")
+    expected_rate = G*np.maximum(np.array(expected)-xs, 0.)
+    np.testing.assert_allclose(x, expected, atol=2e-8, rtol=0)
+    np.testing.assert_allclose(rate, expected_rate, atol=1e-10, rtol=0)
+    np.testing.assert_allclose(heat, rate*(2500800.-2366.8*wall), atol=1e-5, rtol=0)
+    # Integrate independently to catch a leaked drain on dry steps.
+    np.testing.assert_allclose(36.*(x[-1]-X_IN),
+                               dt*np.sum(M*(X_IN-x)-rate), atol=1e-7, rtol=0)
