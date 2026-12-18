@@ -44,6 +44,8 @@ struct HumidityNetworkTerms {
     // 有効換気枝の無向隣接（流量・向き非依存）。疎行列の固定上位パターン用。
     std::vector<std::vector<Vertex>> ventNeighbors;
     std::vector<Vertex> updateVertices;
+    // 水分の出入り・貯留・空調に関わる節点（グラフ順）。空なら全節点を対象にする。
+    std::vector<Vertex> nodes;
 };
 
 // 湿気収支の内訳 [kg/s]（診断用。ソルバ数値には影響しない）
@@ -60,6 +62,7 @@ struct MoistureBalanceTerms {
     std::vector<double> storage;             // C*(x_new-x_n)/dt
     std::vector<double> residual;            // storage - (vent+gen+materialTransport)
     double maxAbsResidual = 0.0;
+    std::vector<Vertex> nodes;               // 値を書いた節点。ほかは常に0
 };
 
 // 湿気ネットワーク固有の組み立て責務を集約するヘルパー。
@@ -91,12 +94,14 @@ public:
     core::humidity::HumiditySolverContext& humidistatSolverContext();
 
     const MoistureBalanceTerms& lastMoistureBalance() const { return lastMoistureBalance_; }
+    MoistureBalanceTerms& moistureBalanceBuffer() { return lastMoistureBalance_; }
     void setLastMoistureBalance(MoistureBalanceTerms bal) {
         lastMoistureBalance_ = std::move(bal);
     }
 
 private:
     void ensureNodeIndex(ConstNodeStateView nodeState) const;
+    void ensureMoistureNodes(const Graph& nodes, const Graph& vent) const;
 
     mutable bool nodeIndexInitialized = false;
     mutable const Graph* cachedGraphPtr_ = nullptr;
@@ -106,6 +111,9 @@ private:
     mutable std::unordered_map<std::string, Vertex> nodeKeyToVertex;
     // moisture_conductance を持つ熱側の枝（登録順）。計算中に変わらないので一度だけ集める。
     mutable std::vector<Edge> moistureEdges_;
+    mutable std::vector<Vertex> moistureNodes_;
+    mutable const void* moistureNodesVentGraph_ = nullptr;
+    mutable size_t moistureNodesVentEdges_ = 0;
     mutable bool outputCacheInitialized = false;
     mutable std::vector<Vertex> outputVerticesOrdered;
     mutable std::vector<std::string> outputKeysOrdered;

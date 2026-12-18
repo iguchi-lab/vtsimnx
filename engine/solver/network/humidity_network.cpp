@@ -33,11 +33,20 @@ void HumidityNetwork::buildTerms(ConstNodeStateView nodeState,
     const auto& vGraph = ventNetwork.getGraph();
     const auto& tKeyToV = nodeKeyToVertex;
     const size_t nV = static_cast<size_t>(boost::num_vertices(tGraph));
+    ensureMoistureNodes(tGraph, vGraph);
+    // 同じ節点集合で使い回す項は、前回書いた節点だけを消せばよい。
+    const bool reuse = !terms.nodes.empty() && terms.nodes == moistureNodes_ &&
+        terms.outSum.size() == nV && terms.inflow.size() == nV && terms.moistureLinks.size() == nV &&
+        terms.phaseChangeLinks.size() == nV && terms.ventNeighbors.size() == nV;
 
     terms.genByVertex.clear();
-    terms.genByVertex.reserve(boost::num_vertices(tGraph) / 4 + 1);
-    terms.outSum.assign(nV, 0.0);
-    const auto clearLists = [nV](auto& lists) {
+    if (reuse) for (Vertex v : moistureNodes_) terms.outSum[v] = 0.0;
+    else terms.outSum.assign(nV, 0.0);
+    const auto clearLists = [&](auto& lists) {
+        if (reuse) {
+            for (Vertex v : moistureNodes_) lists[v].clear();
+            return;
+        }
         lists.resize(nV);
         for (auto& list : lists) list.clear();  // 確保済みの領域は残す
     };
@@ -46,7 +55,7 @@ void HumidityNetwork::buildTerms(ConstNodeStateView nodeState,
     clearLists(terms.phaseChangeLinks);
     clearLists(terms.ventNeighbors);
     terms.updateVertices.clear();
-    terms.updateVertices.reserve(nV / 4 + 1);
+    terms.nodes = moistureNodes_;
 
     auto idxOf = [](Vertex v) { return static_cast<size_t>(v); };
 
@@ -141,7 +150,7 @@ void HumidityNetwork::buildTerms(ConstNodeStateView nodeState,
 
     // 除湿時だけ supplyX を固定。暖房・停止・乾きコイルは同じ線形系で
     // 混合湿度を解き、還気循環による水分の消失を防ぐ。
-    for (auto v : boost::make_iterator_range(boost::vertices(tGraph))) {
+    for (Vertex v : moistureNodes_) {
         if (!humiditySolveNode(tGraph[v])) continue;
         // A passive aircon with no storage, sink or outflow has no mixing
         // equation. A pressure solve can leave roundoff on its inlet only.
@@ -194,8 +203,40 @@ void HumidityNetwork::ensureNodeIndex(ConstNodeStateView nodeState) const {
     cachedNumEdges_ = nE;
     cachedTopologyRevision_ = nodeState.topologyRevision;
     nodeIndexInitialized = true;
+    moistureNodes_.clear();
     // グラフが変わった場合は出力キャッシュも無効化
     outputCacheInitialized = false;
     outputVerticesOrdered.clear();
     outputKeysOrdered.clear();
+}
+
+// 壁の内部など、水分の出入りも貯留もない節点では全ての項が0になる。
+// 条件はどれも計算中に変わらないので、グラフが変わったときだけ集め直す。
+void HumidityNetwork::ensureMoistureNodes(const Graph& nodes, const Graph& vent) const {
+    const size_t ventEdges = static_cast<size_t>(boost::num_edges(vent));
+    if (!moistureNodes_.empty() && moistureNodesVentGraph_ == &vent && moistureNodesVentEdges_ == ventEdges) return;
+    std::vector<char> used(boost::num_vertices(nodes), 0);
+    const auto mark = [&](const std::string& key) {
+        const auto it = nodeKeyToVertex.find(key);
+        if (it != nodeKeyToVertex.end()) used[it->second] = 1;
+    };
+    for (auto e : boost::make_iterator_range(boost::edges(vent))) {
+        mark(vent[boost::source(e, vent)].key);
+        mark(vent[boost::target(e, vent)].key);
+    }
+    for (const auto& e : moistureEdges_)
+        used[boost::source(e, nodes)] = used[boost::target(e, nodes)] = 1;
+    for (auto v : boost::make_iterator_range(boost::vertices(nodes))) {
+        const auto& n = nodes[v];
+        if (n.calc_x || n.v != 0.0 || n.moisture_capacity != 0.0) used[v] = 1;
+        if (n.type == "aircon") {
+            used[v] = 1;
+            mark(n.set_node);
+            mark(n.in_node);
+        }
+    }
+    moistureNodes_.clear();
+    for (size_t v = 0; v < used.size(); ++v) if (used[v]) moistureNodes_.push_back(static_cast<Vertex>(v));
+    moistureNodesVentGraph_ = &vent;
+    moistureNodesVentEdges_ = ventEdges;
 }

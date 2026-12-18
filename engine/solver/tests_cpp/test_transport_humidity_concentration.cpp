@@ -120,6 +120,86 @@ int main() {
     }
 
 
+    // 湿気に関わらない節点を省いても、全節点を対象にした収支と一致する。
+    // 項と収支の置き場を使い回しても、前回の流量・発湿が残らない。
+    {
+        auto room = makeNode("room");
+        room.calc_x = true;
+        room.current_x = .008;
+        auto outside = makeNode("outside");
+        outside.v = 0;
+        outside.current_x = .004;
+        auto wall = makeNode("wall");  // 壁の内部：換気・湿気の枝なし、容積なし
+        wall.v = 0;
+        wall.type = "layer";
+        auto material = makeNode("material");  // 湿気の枝だけでつながる材料
+        material.v = 0;
+        material.calc_x = true;
+        material.moisture_capacity = 50.;
+        material.current_x = .006;
+        auto store = makeNode("store");  // 熱の枝だけだが容積がある
+        std::vector<VertexProperties> nodes{wall, room, outside, material, store};
+        auto in = makeFixedFlowEdge("outside->room", "outside", "room", .02);
+        in.current_humidity_generation = 1e-5;
+        std::vector<EdgeProperties> branches{in, makeFixedFlowEdge("room->outside", "room", "outside", .02)};
+        EdgeProperties link{};
+        link.key = link.unique_id = "room->material";
+        link.type = "conductance";
+        link.source = "room";
+        link.target = "material";
+        link.current_enabled = true;
+        link.moisture_conductance = .003;
+        EdgeProperties conduction = link;
+        conduction.key = conduction.unique_id = "room->wall";
+        conduction.target = "wall";
+        conduction.moisture_conductance = 0.;
+        auto toStore = conduction;
+        toStore.key = toStore.unique_id = "wall->store";
+        toStore.source = "wall";
+        toStore.target = "store";
+        std::vector<EdgeProperties> thermalBranches{link, conduction, toStore};
+        VentilationNetwork vent;
+        ThermalNetwork thermal;
+        HumidityNetwork humidity;
+        vent.buildFromData(nodes, branches, constants, logs);
+        thermal.buildFromData(nodes, thermalBranches, branches, constants, logs);
+        vent.updatePropertiesForTimestep(nodes, branches, 0);
+        auto& graph = thermal.getGraph();
+        const auto& index = thermal.getKeyToVertex();
+        const auto view = static_cast<const ThermalNetwork&>(thermal).nodeStateView();
+        const std::vector<double> xN(nodes.size(), .005);
+        HumidityNetworkTerms terms;
+        MoistureBalanceTerms reused;
+        for (double scale : {1., 0., 2.}) {
+            auto& ventGraph = vent.getGraph();
+            for (auto e : boost::make_iterator_range(boost::edges(ventGraph))) {
+                ventGraph[e].flow_rate = .02 * scale;
+                if (ventGraph[e].key == "outside->room") ventGraph[e].current_humidity_generation = 1e-5 * scale;
+            }
+            humidity.buildTerms(view, vent, terms);
+            if (terms.nodes.size() != 4) throw std::runtime_error("moisture nodes must omit only the wall");
+            for (Vertex v : terms.nodes)
+                if (v == index.at("wall")) throw std::runtime_error("wall has no moisture role");
+            core::humidity::evaluateMoistureBalanceTerms(graph, terms, xN, constants.timestep, reused);
+            auto full = terms;
+            full.nodes.clear();
+            MoistureBalanceTerms expected;
+            core::humidity::evaluateMoistureBalanceTerms(graph, full, xN, constants.timestep, expected);
+            if (reused.ventilationTransport != expected.ventilationTransport ||
+                reused.vaporGeneration != expected.vaporGeneration ||
+                reused.materialTransport != expected.materialTransport ||
+                reused.materialPhaseChange != expected.materialPhaseChange ||
+                reused.airconCondensation != expected.airconCondensation ||
+                reused.storage != expected.storage || reused.residual != expected.residual ||
+                reused.maxAbsResidual != expected.maxAbsResidual)
+                throw std::runtime_error("selected-node moisture balance differs from all nodes");
+            const auto roomV = index.at("room");
+            expectNear(terms.outSum[roomV], .02 * scale * 1.2, 1e-15, "room outflow is rebuilt");
+            expectNear(reused.vaporGeneration[roomV], 1e-5 * scale, 1e-18, "room generation is rebuilt");
+            if (reused.storage[index.at("store")] == 0.) throw std::runtime_error("stored moisture was omitted");
+        }
+    }
+
     // ------------------------------------------------------------------
     // 1) humidity: 1-step implicit update (m3/s -> kg/s conversion included)
     // ------------------------------------------------------------------
