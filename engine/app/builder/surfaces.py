@@ -32,9 +32,11 @@ from .surface_layers import (
     process_surface,
 )
 from .surface_radiation import (
+    MIN_STAR_SURFACES,
     _collect_room_to_node_area,
     collect_room_side_surfaces,
     process_radiation,
+    process_radiation_star,
 )
 from .surface_rc import _build_rc_continuous_abcd, _layers_to_rc_arrays
 from .surface_response import (
@@ -64,7 +66,7 @@ def process_surfaces(
     builder から呼び出す統合処理。
     - 各面の要素分割ノード/熱ブランチを生成
     - 日射（壁/床/天井・ガラス）の熱ブランチを追加（add_solar が True の場合）
-    - 室内放射の熱ブランチを追加（add_radiation が True の場合）
+    - 室内放射の熱ブランチを追加（add_radiation が True の場合。4面以上の室は放射節点も追加）
     戻り値は (add_nodes, add_thermal_branches)。
     verbose=False にするとノード/ブランチごとの詳細ログを出さず処理を軽くする。
     """
@@ -138,9 +140,20 @@ def process_surfaces(
         room_to_node_area = _collect_room_to_node_area(
             surface_data, exclude_glass=radiation_exclude_glass
         )
+        used_keys = {str(n.get("key")) for n in [*(node_config or []), *nodes] if isinstance(n, dict)}
         for node, node_surfaces in room_to_node_area.items():
-            if node_surfaces:
+            if len(node_surfaces) < MIN_STAR_SURFACES:
                 thermal_branches.extend(process_radiation(node, node_surfaces, verbose=verbose))
+                continue
+            # ノード名の重複は入力エラーになるため、利用者のノードと重ならない名前を選ぶ。
+            hub_key = f"{node}_radiation"
+            while hub_key in used_keys:
+                hub_key += "_"
+            used_keys.add(hub_key)
+            hub, branches = process_radiation_star(
+                hub_key, node_surfaces, initial_t_by_node_key.get(node), verbose=verbose)
+            nodes.append(hub)
+            thermal_branches.extend(branches)
         logger.info("室内放射の解析が完了しました。")
     else:
         logger.info("室内放射の解析をスキップします。")
@@ -182,6 +195,7 @@ __all__ = [
     "get_node_prefix",
     "process_glass_solar",
     "process_radiation",
+    "process_radiation_star",
     "process_surface",
     "process_surfaces",
     "process_wall_nocturnal",

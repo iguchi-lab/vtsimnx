@@ -61,7 +61,7 @@ PYTHONPATH=. python examples/standard_house_05p.py 36301120_SE.has --thermal-sol
 PYTHONPATH=. python examples/standard_house_05p.py 36301120_SE.has --thermal-solver condensed --run
 ```
 
-C++では放射枝と出力を維持し、組立後の行列から固定係数の layer 行だけを消去する。
+C++では入力の放射枝と出力を維持し（builderは2026-12-18から4面以上の室を星形の放射枝で渡す。#399）、組立後の行列から固定係数の layer 行だけを消去する。
 室・設備側と壁側の結合が非対称でも扱える。固定行の再構築時に壁体のLU分解と応答を作り直し、
 壁側の右辺が前回と一致する間だけ履歴の求解結果を再利用する。
 全試行で全温度を復元し、元の行列の残差・設定温度・熱収支を検査する。
