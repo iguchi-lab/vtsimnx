@@ -389,7 +389,7 @@ void runInnerCoupling(InnerCouplingContext& ctx,
 
     // Only a supply humidity update can reopen our own active cooling
     // constraint. Never override a controller bracket or a rejected state.
-    const char* mode = (outerIteration == 0 || ctx.refreshDuctCooling)
+    const char* mode = (outerIteration == 0 || ctx.refreshDuctLimit)
         ? beta_coupling::selectedMode(ctx.ventilation, ctx.thermal, ctx.constants) : nullptr;
     const bool automatic = mode && std::string_view(mode) == "auto_hvac";
     const bool hvacMode = mode && (automatic || std::string_view(mode) == "newton_hvac");
@@ -411,7 +411,7 @@ void runInnerCoupling(InnerCouplingContext& ctx,
         }
     }
 
-    if (!solveDuct) ctx.refreshDuctCooling = false;
+    if (!solveDuct) ctx.refreshDuctLimit = false;
 
     while (true) {
         ++coupledIter;
@@ -465,7 +465,7 @@ void runInnerCoupling(InnerCouplingContext& ctx,
         const bool hvacSolved = hvacTrial &&
             beta_coupling::tryPrediction(ctx.ventilation, ctx.thermal, ctx.constants, ctx.logs,
                                          automatic && metrics ? &metrics->autoRejection : nullptr, solveDuct,
-                                         &ctx.refreshDuctCooling);
+                                         &ctx.refreshDuctLimit);
         if (automatic && hvacTrial && metrics) {
             metrics->autoAttempted = true;
             metrics->autoSolved = hvacSolved;
@@ -665,8 +665,8 @@ void runInnerCoupling(InnerCouplingContext& ctx,
         reuseDryState = !ctx.constants.ventilationMoistDensity && (hvacSolved || reuseDryState) && humidityActive &&
             !ctx.constants.moistEnthalpyEnabled && latentPrev == heatSources.humidityLatent;
         if (humidityDependentHeating && rawHumidityChange > 1e-10) reuseDryState = false;
-        // The active wet-coil heat row also depends on return humidity.
-        if (ctx.refreshDuctCooling && (rawHumidityChange > 1e-10 || !reuseDryState)) {
+        // An active duct limit depends on return humidity in both modes.
+        if (ctx.refreshDuctLimit && (rawHumidityChange > 1e-10 || !reuseDryState)) {
             reuseDryState = false;
             pendingNewton = true;
         }
@@ -796,7 +796,7 @@ void runInnerCoupling(InnerCouplingContext& ctx,
             }
             // A room-level humidity tolerance can still leave a large
             // capacity error at the inlet. Refresh before testing the coil.
-            if (ctx.refreshDuctCooling && pendingNewton && humidityActive &&
+            if (ctx.refreshDuctLimit && pendingNewton && humidityActive &&
                 rawHumidityChange > 1e-10 && coupledIter < detail::effectiveMaxCouplingIterations(ctx.constants))
                 continue;
             logInnerCouplingConverged(ctx.logs, logEnabled, coupledIter);

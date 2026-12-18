@@ -168,6 +168,7 @@ struct Model {
         Edge fan;
         double sign, rated, minimum, maximum;
         bool capacityEnabled = false;
+        bool humidHeating = false;
         bool limited = false;
 
         bool useLimitStartup() const {
@@ -184,10 +185,9 @@ struct Model {
         if (outlets.size() != 1 || !idleAircon.empty()) return false;
         const auto& ac = tg[retained[outlets.front()]];
         const bool heating = ac.current_mode == AirconRequestedMode::Heating;
-        const char* flag = std::getenv("VTSIMNX_BETA_DUCT_HEATING_LIMIT");
-        const bool capacityEnabled = heating ? flag && std::string_view(flag) == "1"
+        const bool capacityEnabled = heating ? aircon::airflow::ductHeatingLimitEnabled()
                                              : humidity && aircon::airflow::ductCoolingLimitEnabled();
-        if (refresh && (heating || !capacityEnabled ||
+        if (refresh && (!capacityEnabled ||
             ac.aircon_control_state != AirconControlState::CapacityLimited)) return false;
         // applyPreset can start the unit after updateForTimestep has set Off.
         const bool starting = capacityEnabled && ac.on && ac.aircon_control_state == AirconControlState::Off;
@@ -227,6 +227,7 @@ struct Model {
             duct = Duct{e, heating ? 1. : -1., rated, minimum, maximum};
         }
         if (!duct || supply != 1) return false;
+        duct->humidHeating = heating && humidity && capacityEnabled;
         duct->capacityEnabled = capacityEnabled && maximum > aircon::onoff::kLoadDeadbandW;
         if (refresh) {
             // The control row has no wall columns, so reduction leaves it unchanged.
@@ -498,7 +499,11 @@ struct Model {
                 out.jac(q,np+ti[b]) = -cp*f.volume + k*buoyancy(tb,fan.h_to,vg[b].current_x);
                 // The equipment limit is on actual processed heat, including
                 // the same density correction used by calculateHeatCapacity.
-                const double cpAir = duct->sign * archenv::SPECIFIC_HEAT_AIR;
+                // The heating coil conserves x. Freeze return humidity for
+                // this Jacobian, then refresh the limit after moisture solves.
+                const double cpAir = duct->humidHeating
+                    ? thermal_moist_air::moistAirCp(tg[retained[ti[a]]].current_x)
+                    : duct->sign * archenv::SPECIFIC_HEAT_AIR;
                 double dMass = cpAir*(tb-ta);
                 double dIn = -cpAir*f.mass, dOut = cpAir*f.mass;
                 out.coilHeat = f.mass*dMass;
@@ -1051,7 +1056,7 @@ const char* selectedMode(const VentilationNetwork& vent, const ThermalNetwork& t
 
 bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
                    const SimulationConstants& constants, std::ostream& logs,
-                   const char** rejection, bool solveDuct, bool* refreshCooling) {
+                   const char** rejection, bool solveDuct, bool* refreshLimit) {
     const char* raw = selectedMode(vent, thermal, constants);
     if (!raw) return false;
     const std::string_view mode(raw);
@@ -1063,8 +1068,8 @@ bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
     if (flag && std::string_view(flag)=="1") profile.emplace();
     const auto result = solveTrial(vent, thermal, constants, hvac ? Method::HvacNewton : direct ? Method::DirectNewton : mode == "newton" ? Method::Newton :
         (mode == "anderson" ? Method::Anderson : Method::Picard),profile ? &*profile : nullptr,solveDuct,
-        refreshCooling && *refreshCooling);
-    if (refreshCooling) *refreshCooling = false;
+        refreshLimit && *refreshLimit);
+    if (refreshLimit) *refreshLimit = false;
     if (rejection) *rejection = result.rejection;
     if (profile) profile->enter(NewtonProfile::Control);
     if (hvac && result.accepted) {
@@ -1087,7 +1092,8 @@ bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
             return false;
         }
     }
-    if (refreshCooling) *refreshCooling = result.accepted && result.ductCoolingLimited;
+    if (refreshLimit) *refreshLimit = result.accepted &&
+        (result.ductCoolingLimited || (result.ductHeatingLimited && constants.humidityCalc));
     if (profile) profile->report(result,result.accepted);
     if (constants.logVerbosity > 0)
         logs << "[beta-coupling] " << mode << " accepted=" << result.accepted

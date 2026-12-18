@@ -370,7 +370,7 @@ bool AirconController::checkAndAdjustCapacity(ThermalNetwork& thermalNetwork,
                                               bool* supplyHumidityChanged,
                                               double humidityAbsTol,
                                               std::vector<AirconStateProposal>* outProposals,
-                                              bool ductCoolingLimited,
+                                              bool ductCapacityLimited,
                                               aircon::airflow::DuctOperatingPoint* point) const {
     moistEnthalpyEnabled_ = constants.moistEnthalpyEnabled;
     const double xTol = (humidityAbsTol > 0.0) ? humidityAbsTol : aircon::tol::kSupplyX;
@@ -406,7 +406,11 @@ bool AirconController::checkAndAdjustCapacity(ThermalNetwork& thermalNetwork,
             nodeProps.in_node==nodeProps.set_node &&
             nodeProps.control_mode==AirconControlMode::TemperaturePriority &&
             context.airFlowRate>aircon::tol::kHasFlowM3s;
-        if ((constants.humidityCalc && aircon::capacity::heatingConstraintEnabled(nodeProps)) ||
+        const bool ductHeating = nodeProps.current_mode == AirconRequestedMode::Heating &&
+            nodeProps.control_mode == AirconControlMode::TemperaturePriority &&
+            nodeProps.in_node != nodeProps.set_node && aircon::airflow::isDuctCentralModel(nodeProps) &&
+            aircon::airflow::ductHeatingLimitEnabled();
+        if ((constants.humidityCalc && (aircon::capacity::heatingConstraintEnabled(nodeProps) || ductHeating)) ||
             ThermalSolverLinearDirect::usesCoolingConstraint(thermalNetwork, airconKey, constants))
             nodeProps.aircon_step.rac_enthalpy_load = true;
         auto loads = aircon::latent::estimateLatentProcess(
@@ -415,17 +419,17 @@ bool AirconController::checkAndAdjustCapacity(ThermalNetwork& thermalNetwork,
         candidates.push_back({airconKey, context, loads});
     }
     bool boundariesChanged = false;
-    const bool preciseBoundary = ductCoolingLimited || (point && point->ownsSpeed());
+    const bool preciseBoundary = ductCapacityLimited || (point && point->ownsSpeed());
     const double boundaryTol = preciseBoundary ? std::min(xTol, aircon::tol::kSupplyX) : xTol;
     for (const auto& candidate : candidates) {
         if (applySupplyHumidityBoundary(thermalNetwork, candidate.key,
                                         thermalNetwork.getNode(candidate.key),
                                         candidate.context, candidate.loads, boundaryTol, logs,
-                                        supplyHumidityChanged, outProposals, ductCoolingLimited))
+                                        supplyHumidityChanged, outProposals, ductCapacityLimited))
             boundariesChanged = true;
     }
     if (boundariesChanged) return false;
-    if (point && !ductCoolingLimited && candidates.size() == 1 && outProposals &&
+    if (point && !ductCapacityLimited && candidates.size() == 1 && outProposals &&
         timestep_.capacityLimitBracket.empty() && timestep_.capacityFlowBoost.empty()) {
         const auto& c = candidates.front();
         const auto& unit = thermalNetwork.getNode(c.key);
@@ -441,7 +445,7 @@ bool AirconController::checkAndAdjustCapacity(ThermalNetwork& thermalNetwork,
     // In decoupled humidity mode the return can change after Newton,
     // even when the supply boundary is already exact (e.g. RH95).
     // Refresh the same power constraint before starting a capacity bracket.
-    if (ductCoolingLimited && candidates.size() == 1 && supplyHumidityChanged) {
+    if (ductCapacityLimited && candidates.size() == 1 && supplyHumidityChanged) {
         const auto& c = candidates.front();
         std::string source;
         const auto maximum = aircon::capacity::resolveMaxHeatCapacity(

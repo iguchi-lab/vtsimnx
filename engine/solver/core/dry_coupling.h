@@ -49,6 +49,6 @@ const char* selectedMode(const VentilationNetwork& vent, const ThermalNetwork& t
 bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
                    const SimulationConstants& constants, std::ostream& logs,
                    const char** rejection = nullptr, bool solveDuct = false,
-                   bool* refreshCooling = nullptr);
+                   bool* refreshLimit = nullptr);
 
 } // namespace beta_coupling
