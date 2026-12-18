@@ -395,7 +395,7 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
 
             if (stoppedEarly) {
                 stoppedEarly = false;
-                innerCtx.refreshDuctCooling = false;
+                innerCtx.refreshDuctLimit = false;
                 ++controlIterations;
                 recordPass("early_stop");
                 continue;
@@ -406,7 +406,7 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
                 simulation::appendLoopMeta(ctx.meta, loopIndex1Based);
             auto airconCtx = simulation::makeAirconIterationContext(ctx, airconMeta);
             airconCtx.fanSearch = innerCtx.fanSearch;
-            airconCtx.ductCoolingLimited = innerCtx.refreshDuctCooling;
+            airconCtx.ductCapacityLimited = innerCtx.refreshDuctLimit;
             if (findSpeed) airconCtx.ductPoint = &ductPoint;
             airconCtx.heatingRestartBandK = heatingRestartBandK;
             const auto airconAction =
@@ -421,12 +421,12 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
             // bounded solve. It must not exhaust the temperature/airflow search budget.
             if (airconAction == simulation::AirconIterationAction::RecomputeForSupplyHumidity) {
                 // Reserve half of the boundary budget for ordinary fallback.
-                if (boundaryIterations >= maxBoundary / 2) innerCtx.refreshDuctCooling = false;
+                if (boundaryIterations >= maxBoundary / 2) innerCtx.refreshDuctLimit = false;
                 if (++boundaryIterations >= maxBoundary)
                     throw simulation::Error(simulation::ErrorCode::HumidityNotConverged,
                         "Aircon supply humidity boundary did not converge within the coupling iteration limit");
             } else {
-                innerCtx.refreshDuctCooling = false;
+                innerCtx.refreshDuctLimit = false;
                 boundaryIterations = 0;
                 ++controlIterations;
             }

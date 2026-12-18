@@ -46,7 +46,7 @@ struct InnerCouplingContext {
     TimestepSolveMetrics* metrics = nullptr;
     aircon::airflow::HeatingFanSpeedSearch* fanSearch = nullptr;
     bool startedOff = false;
-    bool refreshDuctCooling = false;
+    bool refreshDuctLimit = false;
     bool holdFanSpeed = false;
     // Only an actual provisional switch may discard the initial thermal trial.
     std::function<bool()> tryEarlyStop{};
@@ -64,7 +64,7 @@ struct AirconIterationContext {
     aircon::airflow::HeatingFanSpeedSearch* fanSearch = nullptr;
     std::optional<double> heatingRestartBandK = std::nullopt;
     long simulationTimestepIndex = 0;
-    bool ductCoolingLimited = false;
+    bool ductCapacityLimited = false;
     aircon::airflow::DuctOperatingPoint* ductPoint = nullptr;
 };
 

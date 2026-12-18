@@ -145,12 +145,20 @@ bool ductNewtonEnabled() {
         HeatSpeedTrial::enabled() && HeatSpeedTrial::coupledFanEnabled();
 }
 
-bool ductCoolingLimitEnabled() {
-    const char* flag = std::getenv("VTSIMNX_BETA_DUCT_COOLING_LIMIT");
+static bool ductLimitEnabled(const char* key) {
+    const char* flag = std::getenv(key);
     const char* mode = std::getenv("VTSIMNX_BETA_COUPLING");
     return flag && std::string_view(flag) == "1" && mode &&
         (std::string_view(mode) == "auto_hvac" || std::string_view(mode) == "newton_hvac") &&
         ductNewtonEnabled();
+}
+
+bool ductCoolingLimitEnabled() {
+    return ductLimitEnabled("VTSIMNX_BETA_DUCT_COOLING_LIMIT");
+}
+
+bool ductHeatingLimitEnabled() {
+    return ductLimitEnabled("VTSIMNX_BETA_DUCT_HEATING_LIMIT");
 }
 
 void applyFanAffinity(EdgeProperties& edge, double speedRatio) {

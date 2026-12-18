@@ -15,6 +15,7 @@ namespace aircon::airflow {
 
 bool ductNewtonEnabled();
 bool ductCoolingLimitEnabled();
+bool ductHeatingLimitEnabled();
 void applyFanAffinity(EdgeProperties& edge, double speedRatio);
 bool isDuctCentralModel(const VertexProperties& nodeProps);
 

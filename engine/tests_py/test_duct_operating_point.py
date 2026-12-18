@@ -87,7 +87,9 @@ def test_off_candidate_then_minimum_speed(heating, reference, predict, tmp_path,
         assert 0. < heat[i] < 760.  # no artificial minimum sensible output
         assert flow[i] == pytest.approx(.040208, abs=2e-6)
         lift = s("thermal_temperature")[i] - s("thermal_temperature", "return")[i]
-        assert sign*1.2*1006.*flow[i]*lift == pytest.approx(heat[i], abs=.01)
+        cp = 1006. + 1846.*.005 if heating else 1006.
+        assert sign*1.2*cp*flow[i]*lift == pytest.approx(heat[i], abs=.01)
+        assert s("aircon_power")[i]*s("aircon_cop")[i] == pytest.approx(heat[i], abs=.02)
     for i in (6, 8):
         assert heat[i] == 0. and abs(flow[i]) < 1e-5
     assert heat[9] > 0.

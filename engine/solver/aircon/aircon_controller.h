@@ -162,7 +162,7 @@ private:
                                      std::ostream& logs,
                                      bool* supplyHumidityChanged,
                                      std::vector<AirconStateProposal>* outProposals,
-                                     bool ductCoolingLimited = false) const;
+                                     bool ductCapacityLimited = false) const;
 
     // 冷房コイル下限で能力上限を締める。機器 Qmax は変えない。
     void applyCoolingCoilCapacityCeiling(const VertexProperties& nodeProps,
@@ -330,7 +330,7 @@ public:
                                 bool* supplyHumidityChanged = nullptr,
                                 double humidityAbsTol = aircon::tol::kSupplyX,
                                 std::vector<AirconStateProposal>* outProposals = nullptr,
-                                bool ductCoolingLimited = false,
+                                bool ductCapacityLimited = false,
                                 aircon::airflow::DuctOperatingPoint* point = nullptr) const;
 
     // DUCT_CENTRAL 用: 処理熱量に応じて送風量を補正する。
