@@ -26,6 +26,7 @@ class RoomCondensation {
     };
     HumiditySolverContext& linear;
     std::vector<Drain> drains;
+    static constexpr unsigned maxCorrections = 32;
     unsigned corrections = 0;
 
     static bool room(const VertexProperties& n) {
@@ -46,13 +47,20 @@ class RoomCondensation {
                (d.surface() ? d.rate / d.transfer : 0);
     }
 
-    static bool balanced(const Graph& graph, const Drain& d, double e) {
+    bool balanced(const Graph& graph, const Drain& d, double e) const {
         if (frozen(graph, d)) return d.rate == 0;
         const auto& n = graph[d.air];
         // The original room saturation guard also protects float32 output.
         const double tol = 2 * std::numeric_limits<float>::epsilon() * n.current_x;
-        if (d.surface())
-            return std::abs(d.rate - d.transfer * std::max(0., n.current_x - boundary(graph, d))) <= 1e-12;
+        if (d.surface()) {
+            const double target = d.transfer * std::max(0., n.current_x - boundary(graph, d));
+            // A converged air/flow network can still move the dew point by
+            // a few micrograms per kg. At the last check only, allow that
+            // noise on a wet film, capped at 0.36 mg/h (0.000251 W).
+            const double limit = corrections == maxCorrections && d.rate > 0. && target > 0.
+                ? std::clamp(d.transfer * 1e-8, 1e-12, 1e-10) : 1e-12;
+            return std::abs(d.rate - target) <= limit;
+        }
         return aircon::latent::unsaturatedBeforeAndAfterSerialization(n.current_t, n.current_x) &&
                (d.rate == 0 || std::abs(e) <= tol);
     }
@@ -172,7 +180,16 @@ public:
         for (Eigen::Index j = 0; j < size; ++j) {
             auto& d = *active[j];
             const double e = error(graph, d);
-            const double next = frozen(graph, d) ? 0. : std::max(0., d.rate + delta[j]);
+            double step = delta[j];
+            // The isothermal Jacobian omits the warming of a wet surface.
+            // When its film residual reverses, bound a further overshoot by
+            // the zero crossing between the two actual coupled states.
+            if (size > 1 && d.surface() && e * d.previousError < 0.) {
+                const double secant = -e * (d.rate - d.previousRate) / (e - d.previousError);
+                if (step * secant > 0. && std::abs(secant) < std::abs(step))
+                    step = secant;
+            }
+            const double next = frozen(graph, d) ? 0. : std::max(0., d.rate + step);
             const double heat = next * archenv::vapor_latent_heat(graph[d.site].current_t);
             if (!moistureChanged && std::abs(heat - d.heat) < 1e-6) continue;
             scheduled[d.site] += heat - d.heat;
@@ -186,7 +203,7 @@ public:
             linear.roomCondensation.clear();
             for (const auto& d : drains)
                 if (d.rate > 0) linear.roomCondensation[d.air] += d.rate;
-            if (++corrections > 32)
+            if (++corrections > maxCorrections)
                 throw simulation::Error(simulation::ErrorCode::HumidityNotConverged, "Condensation did not converge");
         }
         return changed;
