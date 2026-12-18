@@ -36,7 +36,7 @@ def solve(raw, tmp_path):
 @pytest.mark.parametrize("balance", ["volume", "mass"])
 @pytest.mark.parametrize("enabled", [True, False])
 @pytest.mark.parametrize("ambient", [40.3, 40.6])
-def test_wet_capacity_speed(balance, enabled, tmp_path, monkeypatch):
+def test_wet_capacity_speed(balance, enabled, ambient, tmp_path, monkeypatch):
     raw = circuit(monkeypatch)
     if not enabled:
         monkeypatch.delenv("VTSIMNX_BETA_DUCT_MIN_SPEED")
