@@ -192,7 +192,7 @@ private:
         VertexProperties& nodeProps,
         const RuntimeContext& context,
         const aircon::latent::LatentProcessResult& loads,
-        bool coordinateHumidityCapacity, std::size_t runningUnits,
+        bool serializeCapacitySearch, std::size_t runningUnits,
         std::string& capacitySearchKey,
         std::optional<double>& pendingRecovery,
         std::ostream& logs,
