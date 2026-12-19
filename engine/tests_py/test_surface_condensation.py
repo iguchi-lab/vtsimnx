@@ -285,3 +285,30 @@ def test_constant_humidity_without_dry_storage(moist, tmp_path):
     storage = 36*.006*1846*np.diff(t, prepend=20.)/DT if moist else 0.
     np.testing.assert_allclose(10*(np.array(raw["nodes"][0]["t"])-t), storage,
                                atol=3e-5, rtol=0)
+
+
+def test_slow_bulk_and_film_convergence(tmp_path):
+    """#342 follow-up. A warm wet room and two films need more than 32 corrections."""
+    raw = surface_case(10., floating=True)
+    raw["nodes"][0].update(t=32., x=.024)
+    raw["nodes"][1].update(t=25., x=.020, calc_t=True, thermal_mass=1e6)
+    raw["nodes"][3]["t"] = 24.
+    raw["thermal_branches"][0]["conductance"] = 100.
+    raw["nodes"].append(dict(key="wall", type="layer", t=24.95, calc_t=False))
+    raw["thermal_branches"].append(dict(key="room->wall", source="room", target="wall",
+                                        type="conductance", subtype="convection", conductance=10.))
+    metrics, read = solve(raw, tmp_path, add_capacity=True)
+    t = read("thermal_temperature", "room")
+    x = read("humidity_x", "room")
+    films = metrics["surface_condensation"]
+    bulk = metrics["room_condensation"]
+    assert bulk and {e["surface"] for e in films} == {"surface", "wall"}
+    assert np.all(x <= humidity_ratio_from_rh(t, 100))
+    drain = event_rates(bulk + films, len(x), "kg_s")
+    np.testing.assert_allclose(36 * np.diff(x, prepend=.020) / DT,
+                               M * (.024 - x) - drain, atol=3e-9)
+    for key, ua in (("surface", 100.), ("wall", 10.)):
+        rate = event_rates([e for e in films if e["surface"] == key], len(x), "kg_s")
+        ts = read("thermal_temperature_layer", key)
+        predicted = ua / 1006 * np.maximum(0., x - humidity_ratio_from_rh(ts, 100))
+        np.testing.assert_allclose(rate, predicted, atol=3e-10)
