@@ -583,10 +583,15 @@ int main() {
             }
             expectTrue(out.valid, "RAC x>1 case: estimateCOP valid");
 
-            // 比較対象ソフトの同一条件内部値に合わせた基準（kW）
-            const double expectedPowerKw = 1.779127167;
-            const double tolKw = 2.0e-4;
-            expectNear(out.power, expectedPowerKw, tolKw, "RAC x>1 case: power regression");
+            // pyhees 97d4e08, section4_3. See docs/records/acmodel_reference_2026-12-19.md.
+            expectNear(out.power, 1.7791271672538445, 1e-8, "RAC x>1 power");
+            expectNear(out.COP, 3.341472779135965, 1e-7, "RAC x>1 COP");
+            in.Q = in.Q_S = 1.5 / 0.0036;
+            in.Q_L = 0.;
+            const auto low = model->estimateCOP("cooling", in);
+            expectTrue(low.valid, "RAC low load valid");
+            expectNear(low.power, 0.071849877067371, 1e-8, "RAC low load power");
+            expectNear(low.COP, 5.799128456072006, 1e-7, "RAC low load COP");
         }
     }
 
@@ -1085,7 +1090,7 @@ int main() {
                            std::isfinite(result.COP) && result.COP > 0.0, "DUCT_CENTRAL cold inlet heating");
             }
             expectTrue(outA.valid, "DUCT_CENTRAL pyhees alignment: case A valid");
-            expectNear(outA.power, 6.2831481025202525, 2.0e-3,
+            expectNear(outA.power, 6.283148370843654, 1e-6,
                        "DUCT_CENTRAL pyhees alignment: total power");
             {
                 double fanKw = 0.0;
@@ -1156,6 +1161,19 @@ int main() {
                 }
                 expectTrue(outAt80.valid && outOver80.valid,
                            "DUCT_CENTRAL defrost threshold boundary: both valid");
+                // pyhees section4_2_a gives electricity. Display COP uses delivered heat.
+                expectNear(outAt80.power, 2.0813901288220293, 1e-6, "duct no defrost power");
+                expectNear(outAt80.COP, 2.882688793857076, 2e-6, "duct no defrost COP");
+                expectNear(outOver80.power, 2.6135713082094814, 1e-6, "duct defrost power");
+                expectNear(outOver80.COP, 2.29570931589026, 2e-6, "duct delivered COP");
+                expectNear(6. / (0.77 * outOver80.power), 2.98144066998735, 2e-6, "duct source COP");
+                auto belowMin = at80;
+                belowMin.Q = belowMin.Q_S = 1000.;
+                belowMin.T_ex = 7.;
+                const auto low = model->estimateCOP("heating", belowMin);
+                expectTrue(low.valid, "duct continuous below minimum");
+                expectNear(low.power, 0.791573611126588, 1e-6, "duct continuous power");
+                expectNear(low.COP, 1.263306388620983, 2e-6, "duct continuous COP");
                 expectNear(outAt80.power * outAt80.COP, 6., 1e-10, "heating load at threshold");
                 expectNear(outOver80.power * outOver80.COP, 6., 1e-10, "heating load during defrost");
                 // pyhees準拠: h_ex > 80 のみ補正（必要出力増）で電力増になる
@@ -1506,18 +1524,29 @@ int main() {
             expectTrue(rawHeat.valid && winter.valid && rawHeat.COP == winter.COP && rawHeat.power == winter.power,
                        "normal heating unchanged without lift guard");
             expectTrue(!unit->estimateCOP("cooling", cold).valid, "reject nonpositive lift without guard");
-            bool found = false;
-            for (int t = 15; t <= 30; ++t) {
-                const auto point = makeInput(small, "cooling", 27., 50., t, 60., 182.);
-                const auto off = unit->estimateCOP("cooling", point);
-                if (!off.valid) continue;
+            // Pre-#126 positive lift, independently iterated with fixed calibration.
+            auto standard = AirconModelFactory::createModel("CRIEPI", highspec);
+            const auto checkLift = [&](const char* mode, double ti, double te, double power,
+                                       double cop, double guardedPower, double guardedCop) {
+                auto point = makeInput(highspec, mode, ti, 50., te, 60., 700.);
+                point.X_in = 0.005;
+                point.X_ex = 0.002;
+                const std::string tag = std::string("CRIEPI ") + mode + " Tex=" + std::to_string(te);
+                const auto off = standard->estimateCOP(mode, point);
                 unsetenv("VTSIMNX_CRIEPI_LIFT_GUARD");
-                const auto on = unit->estimateCOP("cooling", point);
+                const auto on = standard->estimateCOP(mode, point);
                 setenv("VTSIMNX_CRIEPI_LIFT_GUARD", "0", 1);
-                if (on.valid && off.COP > on.COP && off.power < on.power) found = true;
-            }
+                expectTrue(off.valid && on.valid, tag + " valid");
+                expectNear(off.power, power, 1e-8, tag + " reference power");
+                expectNear(off.COP, cop, 1e-6, tag + " reference COP");
+                expectNear(on.power, guardedPower, 1e-8, tag + " default power");
+                expectNear(on.COP, guardedCop, 1e-6, tag + " default COP");
+            };
+            checkLift("cooling", 27., 35., .0954370760624, 7.334675672, .0954370760624, 7.334675672);
+            checkLift("cooling", 27., 25., .0503183642904, 13.911422000, .0578525649263, 12.099722819);
+            checkLift("heating", 20., 7., .0950817127802, 7.362088666, .0950817127802, 7.362088666);
+            checkLift("heating", 20., 22., .0412444362325, 16.971986138, .0489487339799, 14.300676301);
             unsetenv("VTSIMNX_CRIEPI_LIFT_GUARD");
-            expectTrue(found, "positive lift below 5 K is not capped with guard off");
         }
 
         // (4) issue の年間計算ケース: 外気 21.5°C・室内 27°C・処理熱量 182 W（能力 3 割品）で valid
