@@ -833,6 +833,89 @@ struct FixedPointSteps {
     }
 };
 
+// A duct trial can switch between a prescribed room temperature and a
+// binding equipment capacity. All changes stay in the trial vector and Model.
+struct DuctTrial {
+    enum class Action { Verify, Reevaluate, Reject };
+
+    Model& model;
+    Vec& y;
+    Result& result;
+    const bool refresh;
+    const int q = model.np + model.nt;
+    const double initialSpeed = model.duct ? y[q+1] : 0.;
+    bool testedLimit = false;
+    bool failedSetpoint = false;
+
+    void restoreNetwork() {
+        for (auto v : boost::make_iterator_range(boost::vertices(model.vg)))
+            if (model.pi[v] >= 0) y[model.pi[v]] = model.vg[v].current_p;
+        for (int i=0; i<model.nt; ++i)
+            y[model.np+i] = model.tg[model.retained[i]].current_t;
+    }
+
+    void startLimit() {
+        testedLimit = true;
+        auto& d = *model.duct;
+        d.limited = true;
+        y[q] = d.maximum;
+        y[q+1] = d.limitSpeed();
+    }
+
+    void warmStart() {
+        if (!model.duct || !model.duct->capacityEnabled) return;
+        const int coil = model.outlets.front();
+        const int room = model.full.colIndices[coil].front();
+        if (refresh || model.duct->sign*(y[model.np+room]-model.full.b[coil]) < -1e-5)
+            startLimit();
+    }
+
+    bool tryLimit(Evaluation& ev) {
+        if (!model.duct || !model.duct->capacityEnabled || testedLimit) return false;
+        // An infeasible cold outlet may be far from the physical branch.
+        if (model.duct->sign < 0.) restoreNetwork();
+        startLimit();
+        ev = model.evaluate(y,result);
+        return true;
+    }
+
+    Action reject(const char* reason) {
+        result.rejection = reason;
+        return Action::Reject;
+    }
+
+    Action check(Evaluation& ev) {
+        auto& d = *model.duct;
+        if (d.limited) {
+            const int coil = model.outlets.front();
+            const int room = model.full.colIndices[coil].front();
+            if (d.sign*(y[model.np+room]-model.full.b[coil]) >= 0.) {
+                if (failedSetpoint && d.sign < 0.) return reject("newton_step");
+                d.limited = false;
+                if (d.sign < 0. && !refresh) {
+                    // A wet start does not prove capacity is binding.
+                    restoreNetwork();
+                    y[q] = initialSpeed*d.rated;
+                    y[q+1] = initialSpeed;
+                } else {
+                    // Seed the restored Dirichlet row exactly before checking heat residuals.
+                    y[model.np+room] = model.full.b[coil];
+                }
+                ev = model.evaluate(y,result);
+                return Action::Reevaluate;
+            }
+        } else if (d.capacityEnabled && ev.coilHeat > d.maximum) {
+            return tryLimit(ev) ? Action::Reevaluate : reject("duct_load");
+        }
+        if (!d.limited && d.sign < 0. && !refresh &&
+            model.tg[model.retained[model.outlets.front()]].aircon_control_state ==
+                AirconControlState::Off) return reject("duct_ineligible");
+        if (!ev.coolingFeasible || !(y[q] > aircon::onoff::kLoadDeadbandW) ||
+            (!d.limited && y[q] > d.maximum)) return reject("duct_load");
+        return Action::Verify;
+    }
+};
+
 // Short-lived view of one fully expanded candidate. Verification only reads
 // the network. A rejected direct solve must not seed the sequential fallback.
 struct TrialCandidate {
@@ -991,40 +1074,11 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
         y[np+n] = speed*d.rated;
         y[np+n+1] = speed;
     }
-    auto restoreNetwork = [&]() {
-        for (auto v : boost::make_iterator_range(boost::vertices(graph)))
-            if (model.pi[v] >= 0) y[model.pi[v]] = graph[v].current_p;
-        for (int i=0; i<n; ++i) y[np+i] = model.tg[model.retained[i]].current_t;
-    };
-    restoreNetwork();
+    DuctTrial ductTrial{model, y, result, refresh};
+    ductTrial.restoreNetwork();
     if (!valid(y,n,solveDuct)) return reject("initial_state");
-    // Warm-start a cold restart or an unmet previous step on the bounded
-    // branch. Release this branch if the room crosses the request.
-    bool testedLimit = false;
-    bool failedSetpoint = false;
-    const double initialSpeed = solveDuct ? y[np+n+1] : 0.;
-    auto startLimit = [&]() {
-        testedLimit = true;
-        auto& d = *model.duct;
-        d.limited = true;
-        y[np+n] = d.maximum;
-        y[np+n+1] = d.limitSpeed();
-    };
-    if (model.duct && model.duct->capacityEnabled) {
-        const int coil = model.outlets.front();
-        const int room = model.full.colIndices[coil].front();
-        if (refresh || model.duct->sign*(y[np+room]-model.full.b[coil]) < -1e-5) startLimit();
-    }
+    ductTrial.warmStart();
     auto ev = model.evaluate(y,result);
-    auto tryCapacityLimit = [&]() {
-        if (!model.duct || !model.duct->capacityEnabled || testedLimit) return false;
-        // An infeasible cold outlet can leave the trial far from the
-        // physical branch. Restart cooling from the last network state.
-        if (model.duct->sign < 0.) restoreNetwork();
-        startLimit();
-        ev = model.evaluate(y,result);
-        return true;
-    };
     FixedPointSteps fixedPoint;
     for (int it=0; it<=100; ++it) {
         result.iterations = it;
@@ -1037,38 +1091,9 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
         if (ev.norm() <= 1. && withinPressure && withinHeat) {
             if (profile) profile->enter(NewtonProfile::Verify);
             if (solveDuct) {
-                const auto& d = *model.duct;
-                if (d.limited) {
-                    const int coil = model.outlets.front();
-                    const int room = model.full.colIndices[coil].front();
-                    if (d.sign*(y[np+room]-model.full.b[coil]) >= 0.) {
-                        if (failedSetpoint && d.sign < 0.) return reject("newton_step");
-                        model.duct->limited = false;
-                        if (d.sign < 0. && !refresh) {
-                            // A wet start does not prove capacity is binding.
-                            // Restore the original setpoint trial, including fan speed.
-                            restoreNetwork();
-                            y[np+n] = initialSpeed*d.rated;
-                            y[np+n+1] = initialSpeed;
-                            ev = model.evaluate(y,result);
-                            continue;
-                        }
-                        // Seed the restored Dirichlet row exactly. Otherwise
-                        // the merit function sees only a temperature error in
-                        // kelvins beside heat residuals measured in watts.
-                        y[np+room] = model.full.b[coil];
-                        ev = model.evaluate(y,result);
-                        continue;
-                    }
-                } else if (d.capacityEnabled && ev.coilHeat > d.maximum) {
-                    if (!tryCapacityLimit()) return reject("duct_load");
-                    continue;
-                }
-                if (!d.limited && d.sign < 0. && !refresh &&
-                    model.tg[model.retained[model.outlets.front()]].aircon_control_state ==
-                        AirconControlState::Off) return reject("duct_ineligible");
-                if (!ev.coolingFeasible || !(y[np+n] > aircon::onoff::kLoadDeadbandW) ||
-                    (!d.limited && y[np+n] > d.maximum)) return reject("duct_load");
+                const auto action = ductTrial.check(ev);
+                if (action == DuctTrial::Action::Reevaluate) continue;
+                if (action == DuctTrial::Action::Reject) return result;
             }
             if (!model.checkFull(y,ev,result,direct)) return reject("full_balance");
             const TrialCandidate candidate{model, y, ev, result};
@@ -1085,8 +1110,8 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
             if (!improve(model,y,ev,y.size(),result)) {
                 // An infeasible setpoint may require an invalid outlet
                 // temperature. A bounded trial must still prove unmet demand.
-                failedSetpoint = true;
-                if (tryCapacityLimit()) continue;
+                ductTrial.failedSetpoint = true;
+                if (ductTrial.tryLimit(ev)) continue;
                 return reject("newton_step");
             }
             continue;
