@@ -34,6 +34,20 @@
 namespace simulation {
 namespace {
 
+// A stopped zero-volume unit with only an inlet has no humidity
+// diagonal. Re-solve pressure before rejecting the step. Never discard
+// an inlet or accept an unbalanced moisture equation here.
+bool stalledPassiveAircon(const Graph& graph, const HumidityNetworkTerms& terms) {
+    for (const auto v : terms.updateVertices) {
+        const auto& node = graph[v];
+        if (node.type == "aircon" && !node.on && node.v == 0. && node.moisture_capacity == 0. &&
+            terms.outSum[v] == 0. && !terms.inflow[v].empty() &&
+            terms.moistureLinks[v].empty() && !terms.genByVertex.count(v))
+            return true;
+    }
+    return false;
+}
+
 // Compare adjacent calls within one timestep, including outer aircon restarts.
 // The graph topology and branch laws are fixed within this timestep. Capture
 // active endpoints before dead-end reduction, and committed outputs afterwards.
@@ -653,6 +667,13 @@ void runInnerCoupling(InnerCouplingContext& ctx,
             }
             logHumiditySolverNotConverged(ctx.logs, logEnabled, lastHumiditySolveStats);
             if (!lastHumiditySolveStats.converged) {
+                if (!refinePressure && ctx.constants.pressureCalc &&
+                    coupledIter < detail::effectiveMaxCouplingIterations(ctx.constants) &&
+                    stalledPassiveAircon(ctx.thermal.getGraph(), ctx.humidity.termsBuffer())) {
+                    refinePressure = true;
+                    reuseDryState = false;
+                    continue;
+                }
                 throw Error(
                     ErrorCode::HumidityNotConverged,
                     "Humidity solver did not converge during inner coupling");
