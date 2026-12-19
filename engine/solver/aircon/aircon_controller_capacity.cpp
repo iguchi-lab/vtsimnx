@@ -205,14 +205,18 @@ AirconController::CapacityUnitOutcome AirconController::advanceCapacityLimitSear
             timestep_.capacityLimitBracket[airconKey] = {old, std::min(50.0, old+width), false};
             timestep_.capacityLimitBracket.at(airconKey).interpolate = true;
         }
-        if (nodeProps.model == "RAC" && nodeProps.in_node == nodeProps.set_node &&
+        const bool useNeutral = nodeProps.model == "RAC" ||
+            (nodeProps.model == "CRIEPI" && context.operationMode == OperationMode::Cooling);
+        if (useNeutral && nodeProps.in_node == nodeProps.set_node &&
             nodeProps.control_mode == AirconControlMode::TemperaturePriority &&
             !timestep_.capacityLimitBracket.count(airconKey)) {
             const double set = nodeProps.current_pre_temp;
             const auto neutral = ThermalSolverLinearDirect::racNeutralTemperature(
                 thermalNetwork, airconKey, constants, logs);
             const bool heating = context.operationMode == OperationMode::Heating;
-            if (neutral && (heating ? set > *neutral : set < *neutral)) {
+            if (neutral && (heating ? set > *neutral : set < *neutral) &&
+                (nodeProps.model == "RAC" ||
+                 aircon::capacity::unsafeCoolingTrial(set, context.validData.airconTemp, *neutral))) {
                 auto& bracket = timestep_.capacityLimitBracket[airconKey];
                 bracket.tLow = std::min(set, *neutral);
                 bracket.tHigh = std::max(set, *neutral);

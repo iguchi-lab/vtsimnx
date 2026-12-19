@@ -2,6 +2,7 @@
 
 #include "archenv/include/archenv.h"
 #include "simulation_error.h"
+#include "simulation_runner_helpers.h"
 
 #include <algorithm>
 #include <cmath>
@@ -351,6 +352,16 @@ void applyBracketStepResult(
 } // namespace
 
 namespace aircon::capacity {
+
+bool unsafeCoolingTrial(double set, double supply, double neutral) {
+    if (!(neutral > set && supply < set)) return false;
+    // For a direct return the first bracket starts at the room setpoint.
+    // At fixed flows T_supply varies linearly from supply to neutral.
+    const double trial = 0.5 * (set + std::min(kSetpointCeiling, set + kCapacityLimitInitialBracketWidth));
+    if (trial <= neutral) return false;
+    const double predicted = supply + (trial - set) * (neutral - supply) / (neutral - set);
+    return simulation::detail::couplingTemperatureUnphysical(predicted);
+}
 
 std::optional<double> resolveMaxHeatCapacity(const VertexProperties& nodeProps,
                                              OperationMode operationMode,
