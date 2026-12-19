@@ -507,7 +507,7 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
                 // boundary. Refine only this attempt, never the user's input.
                 if (ctx.constants.moistEnthalpyEnabled) {
                     auto& local = innerCtx.constants;
-                    local.couplingHumidityTolerance = std::min(couplingHumidityTol(local), 1e-8);
+                    local.couplingHumidityTolerance = std::min(couplingHumidityTol(local), 1e-10);
                     local.couplingTemperatureTolerance = std::min(couplingTemperatureTol(local), 1e-6);
                 }
                 recordPass("room_condensation");

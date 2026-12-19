@@ -1,4 +1,4 @@
-"""Independent inventory and sensible heat checks for drained room condensate."""
+"""Independent water and energy checks for drained room condensate."""
 import numpy as np
 import pytest
 
@@ -18,6 +18,7 @@ def test_closed_room(enabled, initial, monkeypatch, tmp_path):
     else:
         monkeypatch.setenv("VTSIMNX_BETA_ROOM_CONDENSATION", str(int(enabled)))
     raw = _raw_humidity_advection_case()
+    raw["simulation"]["coupling"]["moist_enthalpy_enabled"] = False
     raw["nodes"][1].update(t=10., x=initial, thermal_mass=100000.)
     raw["ventilation_branches"] = []
     raw["thermal_branches"] = []
@@ -45,9 +46,11 @@ def test_closed_room(enabled, initial, monkeypatch, tmp_path):
 
 @pytest.mark.parametrize("dt", [60, 600, 3600])
 @pytest.mark.parametrize("flow", [.005, .5])
-def test_two_rooms_with_air_exchange(dt, flow, monkeypatch, tmp_path):
+@pytest.mark.parametrize("moist", [False, True], ids=["sensible", "enthalpy"])
+def test_two_rooms_with_air_exchange(moist, dt, flow, monkeypatch, tmp_path):
     monkeypatch.delenv("VTSIMNX_BETA_ROOM_CONDENSATION", raising=False)
     raw = _raw_humidity_advection_case()
+    raw["simulation"]["coupling"]["moist_enthalpy_enabled"] = moist
     raw["simulation"]["index"].update(timestep=dt, end={60: "2000-01-01T00:05:00",
                                                        600: "2000-01-01T00:50:00",
                                                        3600: "2000-01-01T05:00:00"}[dt])
@@ -63,28 +66,42 @@ def test_two_rooms_with_air_exchange(dt, flow, monkeypatch, tmp_path):
     events = out["metrics"]["room_condensation"]
     assert {e["room"] for e in events} == {"A", "B"}
     t_sum, x_sum = np.zeros(6), np.zeros(6)
+    vapour = np.zeros(6)
+    temperatures = {}
     for room in ("A", "B"):
         t = np.array(read_series(art, out, "thermal_temperature", room))
         x = np.array(read_series(art, out, "humidity_x", room))
         assert np.all(vapor_pressure_from_humidity_ratio_pa(x) <= saturation_vapor_pressure_pa(t))
+        temperatures[room] = t
+        vapour += 36*x*(2500800 + 1846*t)
         t_sum += t
         x_sum += x
     water, heat = np.zeros(6), np.zeros(6)
     for e in events:
         water[e["step"] - 1] += dt * e["kg_s"]
-        heat[e["step"] - 1] += dt * e["latent_W"]
+        i = e["step"] - 1
+        if moist:
+            # Inter-room transfers cancel. Only liquid leaves the two rooms.
+            heat[i] -= dt * e["kg_s"] * 4212.8 * temperatures[e["room"]][i]
+        else:
+            heat[i] += dt * e["latent_W"]
     np.testing.assert_allclose(36 * (.018 - x_sum), water.cumsum(), atol=1e-7)
-    np.testing.assert_allclose(100000 * (t_sum - 20.), heat.cumsum(), atol=.2)
+    stored = 100000 * (t_sum - 20.)
+    if moist:
+        stored += vapour - 36 * (.0095 + .0085) * (2500800 + 1846*10.)
+    np.testing.assert_allclose(stored, heat.cumsum(), atol=.2)
 
 
 @pytest.mark.parametrize("dt", [60, 300, 600, 3600])
 @pytest.mark.parametrize("origin", ["cooling", "generation"])
-def test_condensation_from_unsaturated_initial_and_boundary_state(dt, origin, monkeypatch, tmp_path):
+@pytest.mark.parametrize("moist", [False, True], ids=["sensible", "enthalpy"])
+def test_condensation_from_unsaturated_initial_and_boundary_state(moist, dt, origin, monkeypatch, tmp_path):
     """Condensation must originate from cooling or generation, not imposed supersaturation."""
     from datetime import datetime, timedelta
 
     monkeypatch.delenv("VTSIMNX_BETA_ROOM_CONDENSATION", raising=False)
     raw = _raw_humidity_advection_case()
+    raw["simulation"]["coupling"]["moist_enthalpy_enabled"] = moist
     n = 12
     raw["simulation"]["index"].update(
         length=n, timestep=dt,
@@ -97,7 +114,7 @@ def test_condensation_from_unsaturated_initial_and_boundary_state(dt, origin, mo
     raw["thermal_branches"][0]["conductance"] = 1000.
     raw["ventilation_branches"] = []
     # Closed moisture boundary. In the generation case, each step adds 25 g
-    # of vapour; its sensible heat is zero in this separate-sensible model.
+    # of vapour at room temperature.
     generation = 0. if origin == "cooling" else .025 / dt
     raw["humidity_source"][0]["generation_rate"] = [generation] * n
     for temp, humidity in ((outdoor_t, outdoor_x), (initial_t, initial_x)):
@@ -119,8 +136,15 @@ def test_condensation_from_unsaturated_initial_and_boundary_state(dt, origin, mo
     # Independent backward-Euler room balances, including initial inventory.
     np.testing.assert_allclose(36 * np.diff(x, prepend=initial_x) / dt - generation + water,
                                0., atol=5e-9)
-    np.testing.assert_allclose(100000 * np.diff(t, prepend=initial_t) / dt
-                               + 1000 * (t - outdoor_t) - heat, 0., atol=.02)
+    residual = 100000 * np.diff(t, prepend=initial_t) / dt + 1000 * (t - outdoor_t)
+    if moist:
+        hv = 2500800 + 1846*t
+        initial_vapour = initial_x * (2500800 + 1846*initial_t)
+        residual += 36*np.diff(x*hv, prepend=initial_vapour)/dt
+        residual += 4212.8*t*water - generation*hv
+    else:
+        residual -= heat
+    np.testing.assert_allclose(residual, 0., atol=.02)
 
 
 @pytest.mark.parametrize("flag", [None, "1", "0"])
