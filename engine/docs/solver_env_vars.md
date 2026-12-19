@@ -28,6 +28,7 @@
 | `VTSIMNX_BETA_DUCT_COOLING_LIMIT` | 標準時ON。試験時の1には DUCT_NEWTON の有効化と COUPLING=auto_hvac または newton_hvac が必要（冷房） |
 | `VTSIMNX_BETA_DUCT_HEATING_LIMIT` | 標準時ON。冷房と同じ併用条件で暖房の制約を指定 |
 | `VTSIMNX_BETA_DUCT_MIN_SPEED` | ダクト冷房能力制限が有効な場合に限る。湿り空気方式の単一ダクト冷房では最低速度での再試行と送風候補を既定で使用。0 で両方無効。顕熱方式の最低速度探索は従来どおり 1 で有効 |
+| `VTSIMNX_BETA_DUCT_HEATING_RESTART` | 1: 湿り空気方式で単一ダクト暖房の停止試算後に最低速度で再試行。既定OFF。ダクトの暖冷房能力制限が有効で、DUCT_MIN_SPEED が無効化されていない場合のみ |
 | `VTSIMNX_BETA_DUCT_CYCLING` | 1: 低負荷電力モデル（物理モデルの変更） |
 | `VTSIMNX_BETA_COIL_MOISTURE` | 1: 湿りコイルと水分回路網の連成 |
 | `VTSIMNX_BETA_ROOM_CONDENSATION` | 温湿度計算で室内凝縮・表面結露を標準有効（湿り空気方式を含む）。0で解除。1は解法の自動選択を抑止。湿度変化全体の潜熱換算時は未指定で無効、1でエラー |
