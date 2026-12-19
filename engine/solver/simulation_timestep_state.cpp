@@ -175,7 +175,11 @@ void advanceTimestep(TimestepStateUpdater& state,
 
     // 時変プロパティ反映後の mode を見て、エアコン初期状態を設定する。
     // （更新前に呼ぶと前ステップの mode を参照してしまう）
-    airconController.applyPreset(thermalNetwork, logs);
+    // 最短運転・停止時間や制御間引きがあると OFF からの起動が抑えられるため、予測しない。
+    const bool predictStart = constants.temperatureCalc && constants.airconMinOnTimesteps == 0 &&
+                              constants.airconMinOffTimesteps == 0 &&
+                              constants.airconControlIntervalTimesteps < 2;
+    airconController.applyPreset(thermalNetwork, logs, predictStart);
     airconController.beginOnOffDurationTimestep(thermalNetwork);
 
     if (constants.pressureCalc || constants.temperatureCalc || constants.humidityCalc ||

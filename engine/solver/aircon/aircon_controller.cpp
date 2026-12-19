@@ -43,6 +43,25 @@ inline double clampHeatCapacity(double value) {
     return value;
 }
 
+// 設定室から直接吸い込む個別空調（温度優先）で、室温が設定の不要側にあるか。
+// 最短停止時間があると OFF から起動できないので対象にしない。
+bool startsSatisfied(const ThermalNetwork& network, const VertexProperties& unit) {
+    if ((unit.model != "RAC" && unit.model != "CRIEPI") || unit.set_node.empty() ||
+        unit.in_node != unit.set_node ||
+        unit.control_mode != AirconControlMode::TemperaturePriority ||
+        unit.min_on_timesteps.value_or(0) > 0 || unit.min_off_timesteps.value_or(0) > 0) {
+        return false;
+    }
+    double room = 0.0;
+    if (!aircon::network_utils::tryGetTempFromThermalNetwork(network, unit.set_node, room)) {
+        return false;
+    }
+    return (unit.current_mode == AirconRequestedMode::Heating &&
+            room > unit.current_requested_pre_temp) ||
+           (unit.current_mode == AirconRequestedMode::Cooling &&
+            room < unit.current_requested_pre_temp);
+}
+
 } // namespace
 
 AirconController::~AirconController() = default;
@@ -55,6 +74,7 @@ void AirconController::initializeModels(ThermalNetwork& thermalNetwork,
     airconKeysCacheInitialized_ = false;
     airconKeysOrdered_.clear();
     warm_.lastAppliedMode.clear();
+    warm_.startedOff.clear();
     clearCouplingWarmStart();
     resetTimestepControlSearches();
 
@@ -385,6 +405,7 @@ bool AirconController::controlAllAircons(ThermalNetwork& thermalNetwork,
     auto apply = [&](const Decision& d) {
         auto& unit = thermalNetwork.getNode(d.key);
         const bool wasOn = unit.on;
+        if (d.result.on) warm_.startedOff.erase(d.key);
         if (d.humidistat) {
             unit.aircon_step.humidity_overcool_hold = d.overcool;
             unit.aircon_step.aircon_min_process_hold = d.minimum;
@@ -402,7 +423,10 @@ bool AirconController::controlAllAircons(ThermalNetwork& thermalNetwork,
 
     for (const auto& airconKey : keys) {
         auto& nodeProps = thermalNetwork.getNode(airconKey);
-        const double floorK = aircon::onoff::usesOrdinaryHeatingRestartBand(
+        // OFF から解き始めた時刻は、ON から解いた場合の負荷判定に合わせて再起動幅を使わない。
+        // 幅は停止後の再起動用で、起動要求のあった時刻を停止のまま残すためのものではない。
+        const bool startedOff = !nodeProps.on && warm_.startedOff.count(airconKey) > 0;
+        const double floorK = startedOff ? 0.0 : aircon::onoff::usesOrdinaryHeatingRestartBand(
             nodeProps.current_mode, nodeProps.control_mode)
             ? heatingRestartBandK.value_or(configuredFloorK) : configuredFloorK;
         const auto policy = aircon::onoff::OnOffPolicy::make(
@@ -631,8 +655,10 @@ void AirconController::endOnOffDurationTimestep(const ThermalNetwork& thermalNet
 }
 
 void AirconController::applyPreset(ThermalNetwork& thermalNetwork,
-                                   std::ostream& logs) const {
+                                   std::ostream& logs,
+                                   bool predictStart) const {
     auto& graph = thermalNetwork.getGraph();
+    warm_.startedOff.clear();
     // 順序を決定的にしてログ/挙動の再現性を上げる
     for (const auto& airconKey : getAirconKeys()) {
         auto& nodeProps = thermalNetwork.getNode(airconKey);
@@ -648,6 +674,13 @@ void AirconController::applyPreset(ThermalNetwork& thermalNetwork,
             // 初回・OFF→運転・暖房↔冷房切替は ON で開始。モード継続時は前ステップの ON/OFF を維持。
             if (firstOrWasOff || modeSwitched) {
                 nodeProps.on = true;
+            }
+            // スケジュール起動（OFF→運転）で前時刻の室温がすでに設定を満たすなら、ON と仮定した
+            // 計算はほぼ取り消される。OFF から解き始め、要否は controlAllAircons が判定する。
+            if (predictStart && firstOrWasOff && it != warm_.lastAppliedMode.end() &&
+                startsSatisfied(thermalNetwork, nodeProps)) {
+                nodeProps.on = false;
+                warm_.startedOff.insert(airconKey);
             }
         }
         // The schedule can change on after node initialization. The first
