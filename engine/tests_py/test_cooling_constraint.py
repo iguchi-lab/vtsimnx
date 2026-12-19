@@ -69,10 +69,9 @@ def test_cooling_constraint(model, control, method, moist, mass, dt, solver, tmp
     np.testing.assert_allclose(water, 0., atol=5e-9)
     storage = 240000/dt * np.diff(room, prepend=26.) if mass else 0.
     if moist:
-        if mass:
-            # Air storage already includes dry air. Add vapour exactly once.
-            vapor = (2500800 + 1846*room)*x
-            storage += 48/dt * np.diff(vapor, prepend=(2500800 + 1846*26)*0.018)
+        # Water is stored in either case, independently of dry heat capacity.
+        vapor = (2500800 + 1846*room)*x
+        storage += 48/dt * np.diff(vapor, prepend=(2500800 + 1846*26)*0.018)
         advection = 0.06*(h(outside, xo)-h(room, x)) + flow*(h(supply, xs)-h(room, x))
     else:
         advection = 1006*(0.06*(outside-room) + flow*(supply-room))

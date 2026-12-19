@@ -117,6 +117,10 @@ void postprocessAndReport(ThermalNetwork& network,
     // 1パス目: heat_source 加算と required_heat_w の初期化
     for (size_t i = 0; i < curV; ++i) {
         heatBalance[i] += graph[i].heat_source;
+        if (!topo.vapourOnly.empty()) {
+            const auto& term = topo.vapourOnly[i];
+            heatBalance[i] += term.previousW - term.slope * graph[i].current_t;
+        }
         if (graph[i].getTypeCode() == VertexProperties::TypeCode::Aircon) {
             graph[i].required_heat_w = std::numeric_limits<double>::quiet_NaN();
         }
@@ -240,7 +244,7 @@ double maxNormalizedTemperatureDefectK(const Graph& graph,
                                        const ConstantRowPlan* constantRows) {
     // 熱収支の行の対角（その節点温度の係数の絶対値 [W/K]）。組立と同じ係数を使う。
     auto diagonalAt = [&](Vertex balanceV) {
-        double diag = 0.0;
+        double diag = topo.vapourOnly.empty() ? 0. : -topo.vapourOnly[balanceV].slope;
         for (auto edge : topo.incidentEdges[static_cast<size_t>(balanceV)]) {
             if (!thermal_edge_physics::isActive(graph[edge])) continue;
             thermal_edge_physics::assembleTemperatureCoeffsAtNode(

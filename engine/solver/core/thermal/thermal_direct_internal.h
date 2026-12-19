@@ -52,6 +52,14 @@ struct TopologyCache {
     std::uint64_t enableSigStatic = 0;
     // 湿りエンタルピー署名で x を読む空気節点（空気 capacity 枝の空気側、枝の順）。
     std::vector<Vertex> moistCapacityAirVertices;
+    // With no thermal storage edge, a transient air volume still stores
+    // water vapour. Its net heat input is previousW - slope * T.
+    struct VapourStorage {
+        double slope = 0.;
+        double previousW = 0.;
+    };
+    std::vector<Vertex> vapourOnlyVertices;
+    std::vector<VapourStorage> vapourOnly;
     std::vector<std::pair<Vertex, Edge>> dedicatedAirEdges;
 
     std::vector<std::string> nodeNames;

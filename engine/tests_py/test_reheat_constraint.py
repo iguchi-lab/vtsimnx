@@ -57,7 +57,20 @@ def test_reheat_constraint(moist, limit_kw, tmp_path, monkeypatch):
     else:
         assert ql[7] > 0
         np.testing.assert_allclose(series("aircon_room_rh")[[2, 7]], 60., atol=0.001)
-        assert out["metrics"]["aircon_recalc_total"] <= 4
+        metrics = out["metrics"]
+        if moist:
+            # Dry outside air removes the latent demand at steps 5 and 6.
+            # With vapour storage there is no associated sensible demand.
+            power = series("aircon_power")
+            assert power[3] > 0 and power[6] > 0
+            np.testing.assert_array_equal(power[4:6], 0.)
+            np.testing.assert_array_equal(reheat[4:6], 0.)
+            assert metrics["aircon_on_off_recalc"] <= 2
+            assert metrics["aircon_supply_humidity_recalc"] <= 3
+            assert metrics["aircon_recalc_total"] == (
+                metrics["aircon_on_off_recalc"] + metrics["aircon_supply_humidity_recalc"])
+        else:
+            assert metrics["aircon_recalc_total"] <= 4
 
 
 @pytest.mark.parametrize("method", ["rh95", "bf", "coil_aoaf"])
