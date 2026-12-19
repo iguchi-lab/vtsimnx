@@ -466,8 +466,24 @@ bool AirconController::checkAndAdjustCapacity(ThermalNetwork& thermalNetwork,
             return false;
         }
     }
-    // getAirconKeys() already gives stable key order. Keep the first
-    // active bracket and freeze the other controls for coupled searches.
+    // A serialized capacity search can stop within tolerance at different
+    // points when the first room changes. Tie priority to the controlled
+    // rooms, not to the spelling of the equipment keys. Keep the existing
+    // order for remote controls, mixed fleets and humidity searches.
+    const auto directRoom = [&](const Candidate& c) {
+        const auto& unit = thermalNetwork.getNode(c.key);
+        return unit.aircon_step.rac_enthalpy_load && !unit.aircon_step.humidity_overcool_hold &&
+            (unit.model == "RAC" || unit.model == "CRIEPI") && !unit.set_node.empty() &&
+            unit.in_node == unit.set_node && unit.control_mode == AirconControlMode::TemperaturePriority;
+    };
+    if (candidates.size() > 1 && std::all_of(candidates.begin(), candidates.end(), directRoom)) {
+        std::sort(candidates.begin(), candidates.end(), [&](const Candidate& a, const Candidate& b) {
+            const auto& left = thermalNetwork.getNode(a.key).set_node;
+            const auto& right = thermalNetwork.getNode(b.key).set_node;
+            return left == right ? a.key < b.key : left < right;
+        });
+    }
+    // Keep the first active bracket and freeze the other controls.
     bool anyHumidityHold = false;
     bool multipleRac = candidates.size() > 1;
     std::string firstBracket;
