@@ -1,5 +1,7 @@
 #pragma once
 
+#include "simulation_data_profile.h"
+
 #include "simulation_metrics.h"
 #include "core/auto_hvac.h"
 #include "simulation_runner_helpers.h"
@@ -97,6 +99,7 @@ inline SharedNodeStateArgs makeSharedNodeStateArgs(ThermalNetwork& thermalNetwor
 
 inline TimestepInitialState captureTimestepInitialState(ThermalNetwork& thermalNetwork,
                                                         bool humidityCalc) {
+    data_profile::Timer dataTimer(data_profile::Phase::StateCapture);
     TimestepInitialState initial;
     if (humidityCalc) {
         captureXPrevByVertex(thermalNetwork.getGraph(), initial.humidityX);
@@ -110,6 +113,7 @@ inline void captureCouplingPrevState(CouplingSnapshot& snap,
                                      ThermalNetwork& thermalNetwork,
                                      const SimulationConstants& constants,
                                      bool humidityActive) {
+    data_profile::Timer dataTimer(data_profile::Phase::StateCapture);
     if (constants.pressureCalc) {
         snap.pressure = ventNetwork.collectPressureValues();
     }

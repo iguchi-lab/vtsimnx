@@ -1,3 +1,4 @@
+#include "simulation_data_profile.h"
 #include "simulation_runner_helpers.h"
 
 #include "network/ventilation_network.h"
@@ -25,6 +26,7 @@ inline int activeCouplingStateCount(const SimulationConstants& constants) {
 } // namespace
 
 void convertDoublesToF32(std::vector<float>& dst, const std::vector<double>& src) {
+    simulation::data_profile::Timer dataTimer(simulation::data_profile::Phase::Convert);
     dst.resize(src.size());
     for (size_t i = 0; i < src.size(); ++i) {
         const double x = src[i];
@@ -37,6 +39,7 @@ void convertDoublesToF32(std::vector<float>& dst, const std::vector<double>& src
 }
 
 double calculateMaxAbsDiff(const std::vector<double>& oldValues, const std::vector<double>& newValues) {
+    simulation::data_profile::Timer dataTimer(simulation::data_profile::Phase::Convergence);
     const size_t n = std::min(oldValues.size(), newValues.size());
     double maxChange = 0.0;
     for (size_t i = 0; i < n; ++i) {
@@ -51,6 +54,7 @@ double calculateMaxAbsDiff(const std::vector<double>& oldValues, const std::vect
 
 double calculateTemperatureChangeByVertex(const Graph& graph, const std::vector<double>& prevTemps,
                                           std::size_t* dominant, double* signedDelta) {
+    simulation::data_profile::Timer dataTimer(simulation::data_profile::Phase::Convergence);
     double maxChange = 0.0;
     for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
         const size_t idx = static_cast<size_t>(v);
@@ -116,6 +120,7 @@ void ensureHeatSourceVectors(SeparatedHeatSources& src, std::size_t nV) {
 }
 
 void captureScheduledHeatSources(const Graph& graph, SeparatedHeatSources& src) {
+    simulation::data_profile::Timer dataTimer(simulation::data_profile::Phase::StateCapture);
     const size_t nV = static_cast<size_t>(boost::num_vertices(graph));
     ensureHeatSourceVectors(src, nV);
     for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
@@ -217,6 +222,7 @@ void updateLatentFromPhaseChange(const Graph& graph,
 }
 
 void capturePrevTempsByVertex(const Graph& graph, std::vector<double>& prevTempsByVertex) {
+    simulation::data_profile::Timer dataTimer(simulation::data_profile::Phase::StateCapture);
     const size_t vCount = static_cast<size_t>(boost::num_vertices(graph));
     prevTempsByVertex.resize(vCount);
     for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
@@ -225,6 +231,7 @@ void capturePrevTempsByVertex(const Graph& graph, std::vector<double>& prevTemps
 }
 
 void captureXPrevByVertex(const Graph& graph, std::vector<double>& xPrev) {
+    simulation::data_profile::Timer dataTimer(simulation::data_profile::Phase::StateCapture);
     const size_t vCount = static_cast<size_t>(boost::num_vertices(graph));
     xPrev.resize(vCount);
     for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
@@ -233,6 +240,7 @@ void captureXPrevByVertex(const Graph& graph, std::vector<double>& xPrev) {
 }
 
 void captureWPrevByVertex(const Graph& graph, std::vector<double>& wPrev) {
+    simulation::data_profile::Timer dataTimer(simulation::data_profile::Phase::StateCapture);
     const size_t vCount = static_cast<size_t>(boost::num_vertices(graph));
     wPrev.resize(vCount);
     for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
@@ -241,6 +249,7 @@ void captureWPrevByVertex(const Graph& graph, std::vector<double>& wPrev) {
 }
 
 void capturePrevHumidityByVertex(const Graph& graph, std::vector<double>& prevHumidityByVertex) {
+    simulation::data_profile::Timer dataTimer(simulation::data_profile::Phase::StateCapture);
     const size_t vCount = static_cast<size_t>(boost::num_vertices(graph));
     prevHumidityByVertex.resize(vCount);
     for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
@@ -249,6 +258,7 @@ void capturePrevHumidityByVertex(const Graph& graph, std::vector<double>& prevHu
 }
 
 double calculateHumidityChangeByVertex(const Graph& graph, const std::vector<double>& prevHumidityByVertex) {
+    simulation::data_profile::Timer dataTimer(simulation::data_profile::Phase::Convergence);
     double maxChange = 0.0;
     for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
         const size_t idx = static_cast<size_t>(v);
@@ -281,6 +291,7 @@ double couplingTemperatureRelaxation(double configured,
 void restoreTemperaturesByVertex(Graph& graph,
                                  VentilationNetwork& ventNetwork,
                                  const std::vector<double>& prevTemps) {
+    simulation::data_profile::Timer dataTimer(simulation::data_profile::Phase::StateRestore);
     const auto& vKeyToV = ventNetwork.getKeyToVertex();
     auto& vGraph = ventNetwork.getGraph();
     for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
@@ -296,6 +307,7 @@ void restoreTemperaturesByVertex(Graph& graph,
 }
 
 bool anyUnphysicalCalcTemperature(const Graph& graph) {
+    simulation::data_profile::Timer dataTimer(simulation::data_profile::Phase::Convergence);
     for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
         if (!graph[v].calc_t) continue;
         if (couplingTemperatureUnphysical(graph[v].current_t)) return true;
@@ -304,6 +316,7 @@ bool anyUnphysicalCalcTemperature(const Graph& graph) {
 }
 
 bool anyUnphysicalCalcHumidity(const Graph& graph) {
+    simulation::data_profile::Timer dataTimer(simulation::data_profile::Phase::Convergence);
     for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
         if (!humiditySolveNode(graph[v])) continue;
         if (couplingHumidityUnphysical(graph[v].current_x)) return true;
@@ -364,6 +377,7 @@ void relaxHumidityByVertex(Graph& graph,
 void restoreUnknownHumidityStateToGraph(Graph& graph,
                                         VentilationNetwork& ventNetwork,
                                         const std::vector<double>& xPrev) {
+    simulation::data_profile::Timer dataTimer(simulation::data_profile::Phase::StateRestore);
     const auto& vKeyToV = ventNetwork.getKeyToVertex();
     auto& vGraph = ventNetwork.getGraph();
     for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
@@ -381,6 +395,7 @@ void restoreUnknownHumidityStateToGraph(Graph& graph,
 }
 
 void restoreWPrevToGraph(Graph& graph, const std::vector<double>& wPrev) {
+    simulation::data_profile::Timer dataTimer(simulation::data_profile::Phase::StateRestore);
     for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
         const size_t i = static_cast<size_t>(v);
         if (i < wPrev.size()) {

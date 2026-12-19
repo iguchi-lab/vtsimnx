@@ -1,3 +1,4 @@
+#include "simulation_data_profile.h"
 #include "transport/concentration_solver.h"
 
 #include "network/contaminant_network.h"
@@ -30,6 +31,7 @@ ConcentrationSolveStats updateConcentrationIfEnabled(const SimulationConstants& 
     if (!constants.concentrationCalc) return stats;
     const bool logEnabled = constants.logVerbosity >= 1;
 
+    simulation::data_profile::Timer dataTimer(simulation::data_profile::Phase::Concentration);
     ScopedTimer timer(timings, "concentration_update", meta);
 
     auto& tGraph = nodeGraph;

@@ -239,6 +239,7 @@ if(VTSIMNX_BUILD_CPP_TESTS)
         hrv_controller
         app_smoke
         artifact_io_strict
+        data_profile
         simulation_control_flow
         simulation_runner_integration
         archenv_parity

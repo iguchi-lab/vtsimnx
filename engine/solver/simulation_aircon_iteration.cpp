@@ -1,3 +1,4 @@
+#include "simulation_data_profile.h"
 #include "simulation_aircon_iteration.h"
 
 #include "aircon/aircon_controller.h"
@@ -18,6 +19,7 @@ namespace simulation {
 AirconIterationAction runAirconIteration(AirconIterationContext& ctx,
                                          const FlowRateMap& flowRates,
                                          int& totalIterations) {
+    simulation::data_profile::Timer dataTimer(simulation::data_profile::Phase::AirconControl);
     if (auto* overrideFn = test_hooks::airconIterationOverride()) {
         if (auto forced = overrideFn(ctx)) {
             return *forced;
