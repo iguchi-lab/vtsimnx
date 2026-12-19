@@ -27,7 +27,9 @@ class RoomCondensation {
     HumiditySolverContext& linear;
     bool enthalpy;
     std::vector<Drain> drains;
-    static constexpr unsigned maxCorrections = 32;
+    // Retain the original acceptance check before extending a slow solve (#342).
+    static constexpr unsigned firstBudget = 32;
+    static constexpr unsigned maxCorrections = 2 * firstBudget;
     unsigned corrections = 0;
 
     static bool room(const VertexProperties& n) {
@@ -56,9 +58,10 @@ class RoomCondensation {
         if (d.surface()) {
             const double target = d.transfer * std::max(0., n.current_x - boundary(graph, d));
             // A converged air/flow network can still move the dew point by
-            // a few micrograms per kg. At the last check only, allow that
+            // a few micrograms per kg. At each budget boundary, allow that
             // noise on a wet film, capped at 0.36 mg/h (0.000251 W).
-            const double limit = corrections == maxCorrections && d.rate > 0. && target > 0.
+            const bool checkpoint = corrections == firstBudget || corrections == maxCorrections;
+            const double limit = checkpoint && d.rate > 0. && target > 0.
                 ? std::clamp(d.transfer * 1e-8, 1e-12, 1e-10) : 1e-12;
             return std::abs(d.rate - target) <= limit;
         }
