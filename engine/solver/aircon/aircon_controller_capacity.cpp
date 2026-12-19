@@ -130,7 +130,7 @@ AirconController::CapacityUnitOutcome AirconController::advanceCapacityLimitSear
         context.operationMode == OperationMode::Cooling && runningUnits == 1 &&
         nodeProps.control_mode == AirconControlMode::TemperaturePriority &&
         nodeProps.in_node != nodeProps.set_node && aircon::airflow::isDuctCentralModel(nodeProps) &&
-        constants.humidityCalc && !constants.moistEnthalpyEnabled && aircon::airflow::ductCoolingLimitEnabled();
+        constants.humidityCalc && aircon::airflow::ductCoolingLimitEnabled();
 
     std::ostringstream oss;
     oss << "　" << airconKey << " 最大処理熱量=";
@@ -173,7 +173,7 @@ AirconController::CapacityUnitOutcome AirconController::advanceCapacityLimitSear
             // Using that small ceiling here could reduce airflow and
             // turn the requested-temperature retry into an extreme trial.
             // A design-flow command is not the measured PQ operating point.
-            // For the duct trial compare speed ratios before relaxing Troom.
+            // For both sensible and enthalpy runs compare fan speed ratios before relaxing Troom.
             const double threshold = context.fanFlowRate + aircon::airflow::kCapacityBoostFlowM3s;
             if (flow && (ductCoolingFallback || *flow > threshold)) {
                 aircon::airflow::DuctCentralFlowWrite write;

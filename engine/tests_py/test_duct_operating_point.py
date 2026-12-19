@@ -222,3 +222,32 @@ def test_wet_heating_restart_switches(dt, end, tmp_path, monkeypatch):
     # After accepted shutdown at step 5, the heat request at step 7 is locked out.
     assert not enabled("aircon_sensible_heat")[5:9].any()
     assert enabled("aircon_sensible_heat")[9] > 0
+
+
+@pytest.mark.parametrize("balance", ["volume", "mass"])
+@pytest.mark.parametrize("reference", [False, True])
+def test_enthalpy_capacity_boost_uses_fan_speed(balance, reference, tmp_path, monkeypatch):
+    """Flow can exceed design while the fan still has speed in reserve."""
+    raw = circuit(monkeypatch, reference)
+    for flag in ("COUPLING", "HVAC_CONSTRAINTS", "DUCT_NEWTON", "DUCT_COOLING_LIMIT",
+                 "DUCT_HEATING_LIMIT", "DUCT_MIN_SPEED"):
+        monkeypatch.delenv("VTSIMNX_BETA_" + flag)
+    raw["simulation"].setdefault("coupling", {}).update(
+        moisture_enabled=True, moist_enthalpy_enabled=True)
+    raw["simulation"]["ventilation_balance"] = balance
+    raw["nodes"][0].update(t=[40.6] * 2 + [34.] * 8, x=[.018] * 10)
+    s, log = solve(raw, tmp_path)
+    assert "最大側風量で要求設定を再評価" in log
+    assert 27. < s("thermal_temperature", "room")[1] < 27.03
+    q = s("vent_flow_rate", "return->AC")[1]
+    dp = s("vent_pressure")[1] - s("vent_pressure", "return")[1]
+    assert q == pytest.approx(.5222222222 - (.5222222222 - .3777777778) * dp / 200., abs=1e-5)
+    heat = s("aircon_sensible_heat") + s("aircon_latent_heat")
+    assert 7655 < heat[1] and np.all(heat <= 7664.646 + .001)
+
+    def h(key):
+        t = s("thermal_temperature", key)[1]
+        return 1006*t + (2500800 + 1846*t)*s("humidity_x", key)[1]
+
+    mass = s("vent_mass_flow_rate", "return->AC")[1] if balance == "mass" else 1.2*q
+    assert mass * (h("return") - h("AC")) == pytest.approx(heat[1], abs=.03)
