@@ -122,11 +122,37 @@ def test_condensation_from_unsaturated_initial_and_boundary_state(dt, origin, mo
     np.testing.assert_allclose(100000 * np.diff(t, prepend=initial_t) / dt
                                + 1000 * (t - outdoor_t) - heat, 0., atol=.02)
 
-def test_moist_enthalpy_does_not_add_a_second_latent_source(monkeypatch, tmp_path):
-    monkeypatch.delenv("VTSIMNX_BETA_ROOM_CONDENSATION", raising=False)
+
+@pytest.mark.parametrize("flag", [None, "1", "0"])
+def test_closed_moist_room_drain(monkeypatch, tmp_path, flag):
+    """No external heat. Only drained liquid can change total enthalpy."""
+    if flag is None:
+        monkeypatch.delenv("VTSIMNX_BETA_ROOM_CONDENSATION", raising=False)
+    else:
+        monkeypatch.setenv("VTSIMNX_BETA_ROOM_CONDENSATION", flag)
     raw = _raw_humidity_advection_case()
     raw["simulation"]["coupling"]["moist_enthalpy_enabled"] = True
-    out, _ = run_from_raw(raw_config=raw, run_id="enthalpy", tmp_base_dir=tmp_path,
-                          add_surface=False, add_capacity=True, add_moisture_capacity=False)
-    assert "room_condensation" not in out["metrics"]
-    assert "surface_condensation" not in out["metrics"]
+    raw["nodes"][1].update(t=10., x=.0095, thermal_mass=100000.)
+    raw["ventilation_branches"] = []
+    raw["thermal_branches"] = []
+    raw.pop("humidity_source")
+    out, art = run_from_raw(raw_config=raw, run_id="enthalpy", tmp_base_dir=tmp_path,
+                            add_surface=False, add_capacity=True, add_moisture_capacity=False)
+    t = np.asarray(read_series(art, out, "thermal_temperature", "room"))
+    x = np.asarray(read_series(art, out, "humidity_x", "room"))
+    metrics = out["metrics"]
+    if flag == "0":
+        assert "room_condensation" not in metrics and "surface_condensation" not in metrics
+        np.testing.assert_allclose(t, 10., atol=1e-5, rtol=0)
+        np.testing.assert_allclose(x, .0095, atol=1e-9, rtol=0)
+        return
+    events = metrics["room_condensation"]
+    assert events and not metrics["surface_condensation"]
+    drained = np.zeros_like(x)
+    for e in events:
+        assert e["room"] == "room" and e["kg_s"] > 0.
+        drained[e["step"] - 1] += e["kg_s"] * 3600.
+    assert np.all(vapor_pressure_from_humidity_ratio_pa(x) <= saturation_vapor_pressure_pa(t))
+    np.testing.assert_allclose(36.*np.diff(x, prepend=.0095), -drained, atol=1e-7, rtol=0)
+    energy = 100000.*(t-10.) + 36.*(x*(2500800. + 1846.*t) - .0095*(2500800. + 18460.))
+    np.testing.assert_allclose(energy, -np.cumsum(4212.8*t*drained), atol=.3, rtol=0)
