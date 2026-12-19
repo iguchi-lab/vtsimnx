@@ -570,15 +570,14 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
             "Concentration transport solve failed (singular, non-finite or negative solution)");
     }
 
-    buildTimestepResult(ctx.constants,
-                        ctx.ventilation,
-                        ctx.thermal,
-                        ctx.humidity,
-                        ctx.contaminant,
-                        ctx.aircon,
-                        step.flowRates,
-                        ctx.logs,
-                        timestepResultOut);
+    try {
+        buildTimestepResult(ctx.constants, ctx.ventilation, ctx.thermal, ctx.humidity,
+                            ctx.contaminant, ctx.aircon, step.flowRates, ctx.logs, timestepResultOut);
+    } catch (const simulation::Error& error) {
+        if (error.code() != simulation::ErrorCode::AirconPowerFailed) throw;
+        throw simulation::Error(error.code(), std::string(error.what()) +
+            ", step_index=" + std::to_string(ctx.simulationTimestepIndex));
+    }
 
     if (condensation) condensation->finish(ctx.thermal.getGraph(), metrics);
     logTimestepFinished(ctx.logs, logEnabled, totalIterations);

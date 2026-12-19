@@ -38,7 +38,7 @@ def test_remote_return_power_domain(return_temp, cooling, rejected):
         assert out["status"] == "error", out
         assert out["error_code"] == "aircon_power_failed", out
         for field in ("model=DUCT_CENTRAL", "mode=cooling", "in_node=return",
-                      "outside_node=outside", f"{return_temp:.6f}"):
+                      "outside_node=outside", "step_index=1", f"{return_temp:.6f}"):
             assert field in out["error"], out
         return
 

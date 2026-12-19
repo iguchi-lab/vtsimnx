@@ -6,6 +6,7 @@
 
 | 変数 | 未設定時 | 値・適用範囲 |
 |---|---|---|
+| `VTSIMNX_CRIEPI_LIFT_GUARD` | ON | 0 のみ電中研モデルの独自の温度差下限5 Kを無効化（比較検証用）。非正の温度差や未収束で停止する場合がある。 |
 | `VTSIMNX_HEAT_SPEED` | ON | 1: 熱・風量の連成試行、0: 無効 |
 | `VTSIMNX_STARTUP_FLOOR` | ON | 1: 起動時の風量候補補正、0: 無効 |
 | `VTSIMNX_HEATING_CAPACITY_RESPONSE` | ON | 0: 個別暖房の能力超過時の熱応答推定を無効、1: 適用条件は従来どおり |

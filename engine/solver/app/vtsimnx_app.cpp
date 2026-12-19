@@ -1,3 +1,4 @@
+#include "acmodel/criepi_lift.h"
 #include "app/vtsimnx_app.h"
 #include "app/solver_provenance.h"
 
@@ -353,6 +354,7 @@ static bool runSimulationLoop(const InputData& inputData,
                     const std::string schemaPathStr = schemaPath.string();
                     auto schemaJson = ArtifactIO::schemaToJson(
                         simConstants.length, simConstants.timestep, schema);
+                    schemaJson["criepi_minimum_lift_K"] = acmodel::criepiMinimumLiftK();
                     schemaJson["moist_enthalpy_enabled"] = simConstants.moistEnthalpyEnabled;
                     schemaJson["ventilation_density"] = simConstants.ventilationMoistDensity ? "moist" : "dry";
                     if (simConstants.concentrationCalc) {
