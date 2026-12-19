@@ -4,6 +4,14 @@
 using namespace aircon_test;
 
 int main() {
+    // The 5 K midpoint extrapolates to 120 °C for a 12 K lift and
+    // 0.6 K room response (15 + 5 * 12.6 / 0.6). Test both sides.
+    using aircon::capacity::unsafeCoolingTrial;
+    expectTrue(unsafeCoolingTrial(27., 15., 27.59), "short storage step needs a neutral bound");
+    expectTrue(!unsafeCoolingTrial(27., 15., 27.61), "safe cooling search stays unchanged");
+    expectTrue(!unsafeCoolingTrial(27., 15., 27.), "zero room response is not a bracket");
+    expectTrue(!unsafeCoolingTrial(27., 15., 34.), "midpoint still cools");
+    expectTrue(!unsafeCoolingTrial(49., 37., 49.2), "setpoint ceiling clips first step");
     TwoAirconFixture fixture;
     auto& thermal = fixture.thermal;
     auto& flowRates = fixture.flowRates;

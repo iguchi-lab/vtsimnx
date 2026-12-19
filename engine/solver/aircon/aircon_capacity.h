@@ -16,6 +16,8 @@
 
 namespace aircon::capacity {
 
+bool unsafeCoolingTrial(double set, double supply, double neutral);
+
 // The scalar response holds the other boundaries fixed. Never use it to
 // coordinate several running units, even if only one first hits its limit.
 inline bool heatingResponseEnabled(const char* flag, std::size_t runningUnits) {
