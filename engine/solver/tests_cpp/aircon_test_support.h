@@ -35,6 +35,21 @@
 
 namespace aircon_test {
 
+// モック登録はテストでのみ使用。実機の initializeModels は変更しない。
+class TestController final : public AirconController {
+public:
+    void registerModelForTesting(const std::string& airconKey,
+                                 std::unique_ptr<acmodel::AirconSpec> model) {
+        airconModels[airconKey] = std::move(model);
+        if (std::find(airconKeysOrdered_.begin(), airconKeysOrdered_.end(), airconKey) ==
+            airconKeysOrdered_.end()) {
+            airconKeysOrdered_.push_back(airconKey);
+            std::sort(airconKeysOrdered_.begin(), airconKeysOrdered_.end());
+        }
+        airconKeysCacheInitialized_ = true;
+    }
+};
+
 inline int g_failures = 0;
 
 inline void fail(const std::string& msg) {
@@ -126,7 +141,7 @@ inline nlohmann::json makeAcSpecWithMax(double coolingMaxKw, double heatingMaxKw
 struct TwoAirconFixture {
     ThermalNetwork thermal;
     FlowRateMap flowRates;
-    AirconController controller;
+    TestController controller;
     int calls = 0;
     std::vector<CallRecord> history;
 
