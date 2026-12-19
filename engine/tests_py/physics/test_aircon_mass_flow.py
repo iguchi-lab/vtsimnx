@@ -61,13 +61,16 @@ def column(art, out, name, key):
     return data.reshape(-1, len(keys))[:, keys.index(key)]
 
 
+@pytest.mark.parametrize("moist", [False, True], ids=["default", "moist"])
 @pytest.mark.parametrize("season", WINDOWS)
 @pytest.mark.parametrize("balance", [None, "mass", "volume"], ids=["mass_default", "mass", "volume"])
-def test_aircon_sensible_heat_matches_advected_heat(solver_workdir, season, balance):
+def test_aircon_sensible_heat_matches_advected_heat(solver_workdir, season, balance, moist):
     offset, mode = WINDOWS[season]
     raw = house(offset, balance)
     assert set(raw["aircon"][0]["mode"]) == {mode}
     cfg = build_config(raw, output_path=None)
+    if moist:
+        cfg["simulation"].setdefault("coupling", {})["moist_enthalpy_enabled"] = True
     cfg["simulation"]["log"] = {"verbosity": 0}
     out = sr.run_solver(cfg, run_id=f"ac_mass_{season}_{balance}", write_manifest=False)
     assert out["status"] == "ok", out.get("error")
