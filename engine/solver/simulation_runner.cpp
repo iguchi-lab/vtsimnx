@@ -445,9 +445,11 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
             auto airconCtx = simulation::makeAirconIterationContext(ctx, airconMeta);
             airconCtx.fanSearch = innerCtx.fanSearch;
             airconCtx.ductCapacityLimited = innerCtx.refreshDuctLimit;
-            // Moist cooling can retry at the minimum speed once, but does
-            // not use the dry capacity search or the early-stop predictor.
-            if (findSpeed || (tryRestart && wetDuct)) airconCtx.ductPoint = &ductPoint;
+            // Wet heating may retry once without enabling the cooling
+            // fan-only trial, dry capacity search or early-stop predictor.
+            if (tryRestart && ductPoint.useForControl(ctx.constants.moistEnthalpyEnabled,
+                    ctx.thermal.getNode(ctx.aircon.getAirconKeys().front())))
+                airconCtx.ductPoint = &ductPoint;
             airconCtx.heatingRestartBandK = heatingRestartBandK;
             const auto airconAction =
                 runAirconIteration(airconCtx, step.flowRates, totalIterations);

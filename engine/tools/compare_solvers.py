@@ -55,7 +55,7 @@ GROUPS = (
 # Never record or restore arbitrary environment variables.
 BETA_KEYS = (
     "COUPLING", "HVAC_CONSTRAINTS", "DUCT_NEWTON", "DUCT_COOLING_LIMIT",
-    "DUCT_HEATING_LIMIT", "DUCT_MIN_SPEED", "DUCT_CYCLING", "COIL_MOISTURE",
+    "DUCT_HEATING_LIMIT", "DUCT_MIN_SPEED", "DUCT_HEATING_RESTART", "DUCT_CYCLING", "COIL_MOISTURE",
     "ROOM_CONDENSATION", "DUCT_EARLY_STOP",
 )
 MODES = ("0", "newton", "picard", "anderson", "newton_direct", "sequential_hvac",

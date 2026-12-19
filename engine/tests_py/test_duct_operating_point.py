@@ -81,7 +81,7 @@ def test_wet_capacity_speed(balance, enabled, ambient, tmp_path, monkeypatch):
         assert speed == pytest.approx(1., abs=1e-5)
 
 
-@pytest.mark.parametrize("heating, moist", [(True, False), (False, False), (False, True)])
+@pytest.mark.parametrize("heating, moist", [(True, False), (False, False), (False, True), (True, True)])
 @pytest.mark.parametrize("reference", [True, False])
 @pytest.mark.parametrize("predict", [False, True])
 def test_off_candidate_then_minimum_speed(heating, moist, reference, predict, tmp_path, monkeypatch):
@@ -89,6 +89,8 @@ def test_off_candidate_then_minimum_speed(heating, moist, reference, predict, tm
     # Without a pressure reference the sequential path must reach the
     # same low-load operating point as the joint Newton solution.
     raw = circuit(monkeypatch, reference)
+    if heating and moist:
+        monkeypatch.setenv("VTSIMNX_BETA_DUCT_HEATING_RESTART", "1")
     if moist:
         raw["simulation"].setdefault("coupling", {}).update(
             moisture_enabled=True, moist_enthalpy_enabled=True)
@@ -188,3 +190,35 @@ def test_moist_duct_fan_only_after_stop_hold(offset, accept, tmp_path, monkeypat
         assert abs(flow[1]) < 1e-5 and s("aircon_power")[1] == 0.
     assert abs(flow[8]) < 1e-5 and s("aircon_power")[8] == 0.
     assert s("aircon_sensible_heat")[9] > 0.
+
+
+@pytest.mark.parametrize("dt, end", [(60, "00:09:00"), (300, "00:45:00"),
+                                      (600, "01:30:00"), (3600, "09:00:00")])
+def test_wet_heating_restart_switches(dt, end, tmp_path, monkeypatch):
+    raw = circuit(monkeypatch, False)
+    raw["simulation"]["index"].update(timestep=dt, end=f"2000-01-01T{end}")
+    raw["simulation"].setdefault("coupling", {}).update(
+        moisture_enabled=True, moist_enthalpy_enabled=True)
+    raw["nodes"].append(dict(key="buffer", t=35., x=.005))
+    raw["thermal_branches"].append({"key": "buffer->return", "conductance": 300.})
+    raw["nodes"][0].update(t=[13., 25., 25., 13., 25., 27., 29., 25., 31., 13.], x=[.005] * 10)
+    raw["aircon"][0]["mode"] = ["HEATING"] * 8 + ["OFF", "HEATING"]
+    raw["aircon"][0]["min_off_seconds"] = 3 * dt
+    switch = "VTSIMNX_BETA_DUCT_HEATING_RESTART"
+    monkeypatch.delenv(switch, raising=False)
+    baseline, _ = solve(raw, tmp_path / "default")
+    monkeypatch.setenv(switch, "0")
+    disabled, _ = solve(raw, tmp_path / "off")
+    monkeypatch.setenv(switch, "1")
+    enabled, log = solve(raw, tmp_path / "on")
+    monkeypatch.setenv("VTSIMNX_BETA_DUCT_MIN_SPEED", "0")
+    blocked, _ = solve(raw, tmp_path / "blocked")
+    for field in ("aircon_sensible_heat", "aircon_power", "aircon_temperature_unmet"):
+        np.testing.assert_array_equal(disabled(field), baseline(field))
+        np.testing.assert_array_equal(blocked(field), baseline(field))
+    assert "restart at floor=" in log
+    assert enabled("aircon_temperature_unmet")[1] < baseline("aircon_temperature_unmet")[1]
+    # A trial within a timestep must not start the off-duration clock.
+    # After accepted shutdown at step 5, the heat request at step 7 is locked out.
+    assert not enabled("aircon_sensible_heat")[5:9].any()
+    assert enabled("aircon_sensible_heat")[9] > 0

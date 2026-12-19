@@ -60,6 +60,17 @@ public:
         return (flag ? std::string_view(flag) == "1" : moist) && ductCoolingLimitEnabled();
     }
 
+    // The caller has checked the global minimum-speed switch and the
+    // single-unit prerequisites. Keep the wet heating trial opt-in.
+    static bool useForControl(bool moist, const VertexProperties& ac) {
+        if (!moist) return true;
+        if (!isDuctCentralModel(ac)) return false;
+        if (ac.current_mode == AirconRequestedMode::Cooling) return true;
+        if (ac.current_mode != AirconRequestedMode::Heating) return false;
+        const char* flag = std::getenv("VTSIMNX_BETA_DUCT_HEATING_RESTART");
+        return flag && std::string_view(flag) == "1" && ductHeatingLimitEnabled();
+    }
+
     bool ownsSpeed() const { return active_; }
     void cancel() { active_ = false; exhausted_ = true; }
 
