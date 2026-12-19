@@ -99,3 +99,9 @@ def test_connected_capacity_and_balances(tmp_path, n, heating, seconds):
 
     raw["aircon"].reverse()
     np.testing.assert_allclose(simulate(raw, tmp_path, "reverse"), results, atol=1e-8, rtol=0)
+
+    # Reversing the list alone leaves the sorted equipment keys unchanged.
+    # Reverse the keys too, keeping all controls attached to their rooms.
+    for i, unit in enumerate(raw["aircon"]):
+        unit["key"] = f"AC{i}"
+    np.testing.assert_allclose(simulate(raw, tmp_path, "rename"), results, atol=1e-8, rtol=0)
