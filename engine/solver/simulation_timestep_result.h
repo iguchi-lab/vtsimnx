@@ -18,4 +18,5 @@ void buildTimestepResult(const SimulationConstants& constants,
                          AirconController& airconController,
                          const FlowRateMap& flowRates,
                          std::ostream& logs,
-                         TimestepResult& timestepResultOut);
+                         TimestepResult& timestepResultOut,
+                         long stepIndex);

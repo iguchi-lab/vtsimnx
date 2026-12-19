@@ -554,13 +554,18 @@ namespace {
 
 // 室参照と機器負荷の失敗は独立。機器自体の欠落は従来どおり呼出元に通知する。
 template<class Read>
-void forEachOutputUnit(const std::vector<std::string>& keys, ThermalNetwork& network, Read read) {
+void forEachOutputUnit(const std::vector<std::string>& keys, ThermalNetwork& network, Read read,
+                       AirconController::OutputTrace trace = {}, const char* fields = "") {
     for (size_t i = 0; i < keys.size(); ++i) {
         const auto& unit = network.getNode(keys[i]);
         try {
             read(i, unit);
         } catch (...) {
             // v2.3.0 互換。取得できなかった機器の列は初期値のまま。
+            if (trace.logs) {
+                *trace.logs << "[WARN] aircon_output_fallback step_index=" << trace.stepIndex
+                            << " unit=" << keys[i] << " fields=" << fields << '\n';
+            }
         }
     }
 }
@@ -586,7 +591,7 @@ double temperatureUnmet(const VertexProperties& unit, double t) {
 } // namespace
 
 AirconController::HeatOutputs AirconController::collectHeatOutputs(
-    ThermalNetwork& network, const FlowRateMap& flows) const {
+    ThermalNetwork& network, const FlowRateMap& flows, OutputTrace trace) const {
     const auto& keys = getAirconKeys();
     const size_t n = keys.size();
     HeatOutputs out{std::vector<double>(n), std::vector<double>(n), std::vector<double>(n)};
@@ -606,11 +611,11 @@ AirconController::HeatOutputs AirconController::collectHeatOutputs(
         out.sensible[i] = loads.sensibleHeatCapacity;
         out.latent[i] = loads.latentHeatCapacity;
         out.reheat[i] = loads.reheatCapacity;
-    });
+    }, trace, "sensibleHeatCapacity,latentHeatCapacity,reheatCapacity");
     return out;
 }
 
-AirconController::RoomOutputs AirconController::collectRoomOutputs(ThermalNetwork& network) const {
+AirconController::RoomOutputs AirconController::collectRoomOutputs(ThermalNetwork& network, OutputTrace trace) const {
     const auto& keys = getAirconKeys();
     const size_t n = keys.size();
     RoomOutputs out{std::vector<double>(n), std::vector<double>(n), std::vector<double>(n)};
@@ -622,7 +627,7 @@ AirconController::RoomOutputs AirconController::collectRoomOutputs(ThermalNetwor
         if (unit.current_mode == AirconRequestedMode::Cooling && std::isfinite(unit.current_pre_rh))
             out.humidityUnmet[i] = std::max(0.0, rh - unit.current_pre_rh);
         out.temperatureUnmet[i] = temperatureUnmet(unit, room.current_t);
-    });
+    }, trace, "roomRelativeHumidity,humidityUnmet,temperatureUnmet");
     return out;
 }
 
