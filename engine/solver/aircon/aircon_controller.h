@@ -396,7 +396,7 @@ public:
     // === 設定 ===
     /** predictStart: 個別空調のスケジュール起動で、前時刻の室温が設定を満たしていれば OFF から解き始める */
     void applyPreset(ThermalNetwork& thermalNetwork, std::ostream& logFile,
-                     bool predictStart = false) const;
+                     bool predictStart = false, std::uint32_t minOffTimesteps = 0) const;
 
     /** 能力超過時の二分探索 bracket をクリア（タイムステップ先頭で呼ぶ） */
     void resetTimestepControlSearches() const {
