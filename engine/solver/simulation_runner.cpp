@@ -1,3 +1,4 @@
+#include "simulation_data_profile.h"
 #include "simulation_runner.h"
 
 #include "aircon/aircon_airflow.h"
@@ -84,6 +85,7 @@ bool acceptedStateConverged(simulation::Context& ctx,
                              const SeparatedHeatSources& heatSources,
                              const FlowRateMap& flows,
                              AcceptedStateSummary* summaryOut = nullptr) {
+    simulation::data_profile::Timer dataTimer(simulation::data_profile::Phase::Convergence);
     if (ctx.constants.pressureCalc && !ctx.ventilation.getLastPressureConverged()) return false;
     auto& graph = ctx.thermal.getGraph();
     double thermalDefectK = 0.0;
@@ -616,12 +618,14 @@ void runSimulation(VentilationNetwork& ventNetwork,
 
         explicit TimestepAttemptStart(CoupledNetworkRuntimeState& buffer) : network(buffer) {}
         void capture(simulation::Context& ctx) {
+            simulation::data_profile::Timer dataTimer(simulation::data_profile::Phase::RetryCapture);
             network.capture(ctx.thermal.getGraph(), ctx.ventilation.getGraph());
             windHistory = ctx.ventilation.windPressureHistory();
             pressureConverged = ctx.ventilation.getLastPressureConverged();
             ctx.aircon.captureAttemptWarmState(airconWarm);
         }
         void restore(simulation::Context& ctx) const {
+            simulation::data_profile::Timer dataTimer(simulation::data_profile::Phase::RetryRestore);
             network.restore(ctx.thermal.getGraph(), ctx.ventilation.getGraph());
             ctx.ventilation.windPressureHistory() = windHistory;
             ctx.ventilation.setLastPressureConverged(pressureConverged);

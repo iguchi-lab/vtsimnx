@@ -1,4 +1,5 @@
 #include "simulation_coupling_control.h"
+#include "simulation_data_profile.h"
 
 #include "simulation_error.h"
 #include "utils/utils.h"
@@ -19,6 +20,7 @@ InnerCouplingEval evaluateInnerCoupling(const SimulationConstants& constants,
                                         std::size_t minCouplingIterations,
                                         const CoupledDelta& delta,
                                         bool pressureConvergedAfterFirstSolve) {
+    data_profile::Timer dataTimer(data_profile::Phase::Convergence);
     InnerCouplingEval eval;
     eval.delta = delta;
     eval.pressureTol = couplingPressureTol(constants);

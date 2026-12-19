@@ -1,3 +1,4 @@
+#include "simulation_data_profile.h"
 #include "core/humidity/humidity_solver.h"
 
 #include "core/humidity/humidity_coupling.h"
@@ -292,6 +293,7 @@ HumiditySolveStats updateHumidityIfEnabled(const SimulationConstants& constants,
     HumiditySolveStats stats{};
     if (!constants.humidityCalc) return stats;
 
+    simulation::data_profile::Timer dataTimer(simulation::data_profile::Phase::Humidity);
     ScopedTimer timer(timings, "humidity_update", meta);
 
     auto& tGraph = nodeGraph;

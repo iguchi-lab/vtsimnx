@@ -1,3 +1,4 @@
+#include "simulation_data_profile.h"
 #include "acmodel/criepi_lift.h"
 #include "app/vtsimnx_app.h"
 #include "app/solver_provenance.h"
@@ -246,6 +247,7 @@ static bool runSimulationLoop(const InputData& inputData,
                               simulation::TimestepSolveMetrics& runMetricsOut,
                               json& supersaturation) {
     try {
+        simulation::data_profile::Timer dataTimer(simulation::data_profile::Phase::Other);
         ScopedTimer loopTimer(timings, "runSimulationLoop");
         // 設定ファイルを解析（ログも蓄積）
         SimulationConstants simConstants;
@@ -280,6 +282,7 @@ static bool runSimulationLoop(const InputData& inputData,
         AirconController   airconController;
 
         {
+            simulation::data_profile::Timer dataTimer(simulation::data_profile::Phase::Initialization);
             ScopedLogSection initScope(logs, "初期化: ネットワークトポロジー構築中...");
             writeLog(logs, " トポロジ構築中...");
             auto topoStart = std::chrono::steady_clock::now();
@@ -340,11 +343,13 @@ static bool runSimulationLoop(const InputData& inputData,
                                         contaminantNetwork, airconController, simConstants, timestepIndex,
                                         timestepResult, logs, timings, stepMeta, runMetrics);
             if (simConstants.humidityCalc) {
+                simulation::data_profile::Timer dataTimer(simulation::data_profile::Phase::Diagnostics);
                 core::humidity::recordSupersaturation(supersaturation,
                     thermalNetwork.getGraph(), static_cast<std::size_t>(timestepIndex + 1));
             }
 
             {
+                simulation::data_profile::Timer dataTimer(simulation::data_profile::Phase::Write);
                 ScopedTimer timer(timings, "write_timestep_results", stepMeta);
                 initializeSchemaIfNeeded(schema, ventNetwork, thermalNetwork, humidityNetwork,
                                          contaminantNetwork, airconController, simConstants);
@@ -454,35 +459,37 @@ static bool runSimulationLoop(const InputData& inputData,
                     " max_RH_percent=" + std::to_string(it.value()["max_rh_percent"].get<double>()));
             }
         }
-        outFiles.ventPressureFile.flush();
-        outFiles.ventFlowRateFile.flush();
-        outFiles.thermalTemperatureFile.flush();
-        outFiles.thermalTemperatureCapacityFile.flush();
-        outFiles.thermalTemperatureLayerFile.flush();
-        outFiles.humidityXFile.flush();
-        outFiles.humidityFluxFile.flush();
-        outFiles.concentrationCFile.flush();
-        outFiles.concentrationFluxFile.flush();
-        outFiles.thermalHeatRateAdvectionFile.flush();
-        outFiles.thermalHeatRateHeatGenerationFile.flush();
-        outFiles.thermalHeatRateSolarGainFile.flush();
-        outFiles.thermalHeatRateNocturnalLossFile.flush();
-        outFiles.thermalHeatRateConvectionFile.flush();
-        outFiles.thermalHeatRateConductionFile.flush();
-        outFiles.thermalHeatRateRadiationFile.flush();
-        outFiles.thermalHeatRateCapacityFile.flush();
-        outFiles.airconSensibleHeatFile.flush();
-        outFiles.airconLatentHeatFile.flush();
-        outFiles.airconReheatFile.flush();
-        outFiles.airconRoomRHFile.flush();
-        outFiles.airconHumidityUnmetFile.flush();
-        outFiles.airconTemperatureUnmetFile.flush();
-        outFiles.airconPowerFile.flush();
-        outFiles.airconCOPFile.flush();
-        outFiles.hrvSensibleHeatFile.flush();
-        outFiles.hrvLatentHeatFile.flush();
-        if (outFiles.ventMassFlowRateFile != nullptr) outFiles.ventMassFlowRateFile->flush();
-
+        {
+            simulation::data_profile::Timer dataTimer(simulation::data_profile::Phase::Write);
+            outFiles.ventPressureFile.flush();
+            outFiles.ventFlowRateFile.flush();
+            outFiles.thermalTemperatureFile.flush();
+            outFiles.thermalTemperatureCapacityFile.flush();
+            outFiles.thermalTemperatureLayerFile.flush();
+            outFiles.humidityXFile.flush();
+            outFiles.humidityFluxFile.flush();
+            outFiles.concentrationCFile.flush();
+            outFiles.concentrationFluxFile.flush();
+            outFiles.thermalHeatRateAdvectionFile.flush();
+            outFiles.thermalHeatRateHeatGenerationFile.flush();
+            outFiles.thermalHeatRateSolarGainFile.flush();
+            outFiles.thermalHeatRateNocturnalLossFile.flush();
+            outFiles.thermalHeatRateConvectionFile.flush();
+            outFiles.thermalHeatRateConductionFile.flush();
+            outFiles.thermalHeatRateRadiationFile.flush();
+            outFiles.thermalHeatRateCapacityFile.flush();
+            outFiles.airconSensibleHeatFile.flush();
+            outFiles.airconLatentHeatFile.flush();
+            outFiles.airconReheatFile.flush();
+            outFiles.airconRoomRHFile.flush();
+            outFiles.airconHumidityUnmetFile.flush();
+            outFiles.airconTemperatureUnmetFile.flush();
+            outFiles.airconPowerFile.flush();
+            outFiles.airconCOPFile.flush();
+            outFiles.hrvSensibleHeatFile.flush();
+            outFiles.hrvLatentHeatFile.flush();
+            if (outFiles.ventMassFlowRateFile != nullptr) outFiles.ventMassFlowRateFile->flush();
+        }
         clearLogTimestepMeta(logs);
         writeLog(logs, "タイムステップループ終了");
         return true;
@@ -644,6 +651,7 @@ static bool writeErrorOutput(const char* outputPath,
 } // namespace
 
 int runVtsimnxSolverApp(const char* inputPath, const char* outputPath) {
+    simulation::data_profile::reset(std::getenv("VTSIMNX_DATA_PROFILE") != nullptr);
     const std::filesystem::path outputJsonPath = std::filesystem::path(outputPath);
     const std::filesystem::path outputParent = outputJsonPath.has_parent_path() ? outputJsonPath.parent_path()
                                                                                 : std::filesystem::current_path();
@@ -1023,35 +1031,39 @@ int runVtsimnxSolverApp(const char* inputPath, const char* outputPath) {
     double simMs = std::chrono::duration_cast<std::chrono::duration<double, std::milli>>(simEnd - simStart).count();
     timings.push_back({"simulation_total", simMs, ""});
 
-    airconCOPFile.close();
-    hrvLatentHeatFile.close();
-    hrvSensibleHeatFile.close();
-    airconPowerFile.close();
-    airconLatentHeatFile.close();
-    airconReheatFile.close();
-    airconRoomRHFile.close();
-    airconHumidityUnmetFile.close();
-    airconTemperatureUnmetFile.close();
-    airconSensibleHeatFile.close();
-    thermalHeatRateCapacityFile.close();
-    thermalHeatRateRadiationFile.close();
-    thermalHeatRateConductionFile.close();
-    thermalHeatRateConvectionFile.close();
-    thermalHeatRateNocturnalLossFile.close();
-    thermalHeatRateSolarGainFile.close();
-    thermalHeatRateHeatGenerationFile.close();
-    thermalHeatRateAdvectionFile.close();
-    thermalTemperatureFile.close();
-    thermalTemperatureLayerFile.close();
-    thermalTemperatureCapacityFile.close();
-    humidityXFile.close();
-    humidityFluxFile.close();
-    concentrationCFile.close();
-    concentrationFluxFile.close();
-    ventFlowRateFile.close();
-    if (ventMassFlowRateFile.is_open()) ventMassFlowRateFile.close();
-    ventPressureFile.close();
-    logFile.close();
+    {
+        simulation::data_profile::Timer dataTimer(simulation::data_profile::Phase::CloseFiles);
+        airconCOPFile.close();
+        hrvLatentHeatFile.close();
+        hrvSensibleHeatFile.close();
+        airconPowerFile.close();
+        airconLatentHeatFile.close();
+        airconReheatFile.close();
+        airconRoomRHFile.close();
+        airconHumidityUnmetFile.close();
+        airconTemperatureUnmetFile.close();
+        airconSensibleHeatFile.close();
+        thermalHeatRateCapacityFile.close();
+        thermalHeatRateRadiationFile.close();
+        thermalHeatRateConductionFile.close();
+        thermalHeatRateConvectionFile.close();
+        thermalHeatRateNocturnalLossFile.close();
+        thermalHeatRateSolarGainFile.close();
+        thermalHeatRateHeatGenerationFile.close();
+        thermalHeatRateAdvectionFile.close();
+        thermalTemperatureFile.close();
+        thermalTemperatureLayerFile.close();
+        thermalTemperatureCapacityFile.close();
+        humidityXFile.close();
+        humidityFluxFile.close();
+        concentrationCFile.close();
+        concentrationFluxFile.close();
+        ventFlowRateFile.close();
+        if (ventMassFlowRateFile.is_open()) ventMassFlowRateFile.close();
+        ventPressureFile.close();
+        logFile.close();
+    }
+    simulation::data_profile::append(timings);
 
     if (simulationSuccess) {
         std::map<std::string, std::string> resultFiles = {

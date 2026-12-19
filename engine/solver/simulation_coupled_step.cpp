@@ -1,3 +1,4 @@
+#include "simulation_data_profile.h"
 #include "simulation_coupled_step.h"
 
 #include "core/thermal/thermal_solver_linear_direct.h"
@@ -21,6 +22,7 @@ CoupledStepData performCoupledStepCalculation(VentilationNetwork& ventNetwork,
                                               const std::string& meta,
                                               simulation::TimestepSolveMetrics* metrics,
                                               bool refinePressure) {
+    simulation::data_profile::Timer dataTimer(simulation::data_profile::Phase::PressureThermal);
     const bool logEnabled = (constants.logVerbosity > 0);
     CoupledStepData step;
 

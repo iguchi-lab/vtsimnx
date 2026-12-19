@@ -1,3 +1,4 @@
+#include "simulation_data_profile.h"
 #include "simulation_timestep_state.h"
 #include "core/dry_coupling.h"
 
@@ -158,6 +159,7 @@ void advanceTimestep(TimestepStateUpdater& state,
     {
         // 各ステップの先頭で、当該インデックスの時変プロパティを反映する
         if (verboseStepLog) writeLog(logs, " 時変プロパティ更新中...");
+        simulation::data_profile::Timer dataTimer(simulation::data_profile::Phase::SeriesUpdate);
         ScopedTimer timer(timings, "parse_timestep_data", stepMeta);
         const auto topoStart =
             verboseStepLog ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};

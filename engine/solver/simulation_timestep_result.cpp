@@ -1,3 +1,4 @@
+#include "simulation_data_profile.h"
 #include "simulation_timestep_result.h"
 
 #include "aircon/aircon_controller.h"
@@ -18,6 +19,7 @@ void buildTimestepResult(const SimulationConstants& constants,
                          std::ostream& logs,
                          TimestepResult& timestepResultOut,
                          long stepIndex) {
+    simulation::data_profile::Timer dataTimer(simulation::data_profile::Phase::Collect);
     using simulation::detail::convertDoublesToF32;
 
     TimestepResult timestepResult;
