@@ -444,143 +444,146 @@ struct Model {
         return cache->schur.reduce(full,conductance,load);
     }
 
-    Evaluation evaluate(const Vec& y, Result& result) const {
-        ++result.evaluations;
-        const int size = np+nt + (duct ? 2 : 0);
-        Evaluation out{Vec::Zero(size), Mat::Zero(size,size), conductance, {}, {}, 0, 0};
-        out.flows.reserve(boost::num_edges(vg));
-        if (anderson) out.signs.reserve(boost::num_edges(vg));
-        out.residual.segment(np,nt) = conductance * y.segment(np,nt) - load;
-        for (auto e : boost::make_iterator_range(boost::edges(vg))) {
-            const auto a = boost::source(e,vg), b = boost::target(e,vg);
-            const int i = pi[a], j = pi[b];
-            const double ta = ti[a] >= 0 ? y[np+ti[a]] : vg[a].current_t;
-            const double tb = ti[b] >= 0 ? y[np+ti[b]] : vg[b].current_t;
-            double ratio;
-            const double pa = i >= 0 ? y[i] : vg[a].current_p;
-            const double pb = j >= 0 ? y[j] : vg[b].current_p;
-            Flow f;
-            if (duct && e == duct->fan) {
-                const int q = np+nt, s = q+1;
-                // Never mutate the graph in a line search. Differentiate the
-                // actual piecewise fan law at fixed pressures and temperatures.
-                auto fan = vg[e];
-                auto sample = [&](double speed, double& densityRatio) {
-                    aircon::airflow::applyFanAffinity(fan,speed);
-                    return evaluateFlow(fan,pa,pb,ta,tb,densityRatio,vg[a].current_x,vg[b].current_x);
-                };
-                f = sample(y[s],ratio);
-                if (!(f.volume > archenv::FLOW_RATE_MIN)) {
-                    out.mass = out.heat = INFINITY;
-                    return out;
-                }
-                const double lo = std::max(0.,y[s]-1e-6), hi = std::min(1.,y[s]+1e-6);
-                double unused;
-                const double upper = sample(hi,unused).volume;
-                const double dv = (upper - sample(lo,unused).volume)/(hi-lo);
-                const double rho = archenv::DENSITY_DRY_AIR * ratio;
-                if (i >= 0) out.jac(i,s) += rho*dv;
-                if (j >= 0) out.jac(j,s) -= rho*dv;
+    struct BranchState {
+        Vertex a, b;
+        double pa, pb, ta, tb;
+    };
 
-                // Match coilSignedSensibleHeatW (reference density times
-                // volumetric flow). Network mass transport still uses rho.
-                const double cp = duct->sign * archenv::DENSITY_DRY_AIR * archenv::SPECIFIC_HEAT_AIR;
-                const double k = cp*(tb-ta);
-                out.residual[q] = y[q] - k*f.volume;
-                out.jac(q,q) = 1.;
-                out.jac(q,s) = -k*dv;
-                if (i >= 0) out.jac(q,i) = -k*f.dp/rho;
-                if (j >= 0) out.jac(q,j) =  k*f.dp/rho;
-                const auto buoyancy = [&](double t, double h, double x) {
-                    return f.dp/rho * archenv::GRAVITY * h * ventilation::pressureDensity(t,x)/(t+273.15);
-                };
-                out.jac(q,np+ti[a]) = cp*f.volume - k*buoyancy(ta,fan.h_from,vg[a].current_x);
-                out.jac(q,np+ti[b]) = -cp*f.volume + k*buoyancy(tb,fan.h_to,vg[b].current_x);
-                // The equipment limit is on actual processed heat, including
-                // the same density correction used by calculateHeatCapacity.
-                // The heating coil conserves x. Freeze return humidity for
-                // this Jacobian, then refresh the limit after moisture solves.
-                const double cpAir = duct->humidHeating
-                    ? thermal_moist_air::moistAirCp(tg[retained[ti[a]]].current_x)
-                    : duct->sign * archenv::SPECIFIC_HEAT_AIR;
-                double dMass = cpAir*(tb-ta);
-                double dIn = -cpAir*f.mass, dOut = cpAir*f.mass;
-                out.coilHeat = f.mass*dMass;
-                if (duct->capacityEnabled && duct->sign < 0.) {
-                    // Eliminate supply humidity and condensate at the current
-                    // return humidity. The outer moisture solve updates it.
-                    const auto& ac = tg[retained[ti[b]]];
-                    AirconValidationData data{};
-                    data.indoorX = tg[retained[ti[a]]].current_x;
-                    if (!(data.indoorX >= 0.) || !std::isfinite(data.indoorX)) {
-                        out.mass = out.heat = INFINITY;
-                        return out;
-                    }
-                    auto coil = [&](double in, double supply, double mass) {
-                        data.indoorTemp = in;
-                        data.airconTemp = supply;
-                        return aircon::latent::estimateLatentProcess(data, OperationMode::Cooling,
-                            mass*archenv::SPECIFIC_HEAT_AIR*(in-supply),
-                            mass/archenv::DENSITY_DRY_AIR, ac, /*moistEnthalpyEnabled=*/true);
-                    };
-                    out.coolingLoads = coil(ta,tb,f.mass);
-                    const auto& loads = out.coolingLoads;
-                    out.coilHeat = aircon::latent::totalHeatCapacity(loads);
-                    out.coolingFeasible = ta > tb && std::isfinite(out.coilHeat) &&
-                        (!aircon::latent::usesPhysicalCoil(ac) || loads.coilTemp >= ac.min_coil_temperature);
-                    if (duct->limited) {
-                        // Differentiate the same wet/dry coil law as the controller.
-                        auto total = [&](double in, double supply, double mass) {
-                            return aircon::latent::totalHeatCapacity(coil(in,supply,mass));
-                        };
-                        constexpr double h = 1e-5;
-                        const double dm = h*f.mass;
-                        dIn = (total(ta+h,tb,f.mass)-total(ta-h,tb,f.mass))/(2*h);
-                        dOut = (total(ta,tb+h,f.mass)-total(ta,tb-h,f.mass))/(2*h);
-                        dMass = (total(ta,tb,f.mass+dm)-total(ta,tb,f.mass-dm))/(2*dm);
-                    }
-                }
-                if (duct->limited) {
-                    out.residual[q] = y[q] - out.coilHeat;
-                    out.jac(q,s) = -dMass*rho*dv;
-                    if (i >= 0) out.jac(q,i) = -dMass*f.dp;
-                    if (j >= 0) out.jac(q,j) =  dMass*f.dp;
-                    out.jac(q,np+ti[a]) = -dIn - dMass*f.ts;
-                    out.jac(q,np+ti[b]) = -dOut - dMass*f.tt;
-                }
-                // Scale both additional residuals in watts.
-                out.residual[s] = duct->rated*y[s] - std::clamp(y[q],duct->minimum,duct->rated);
-                out.jac(s,s) = duct->rated;
-                if (y[q] > duct->minimum && y[q] < duct->rated) out.jac(s,q) = -1.;
-            } else {
-                f = evaluateFlow(vg[e],pa,pb,ta,tb,ratio,vg[a].current_x,vg[b].current_x);
+    // The capacity equation replaces the sensible load row only at a binding limit.
+    bool addCoilConstraint(const BranchState& state, const Flow& f, double rho, double dv,
+                           const Vec& y, Evaluation& out) const {
+        const auto a = state.a, b = state.b;
+        const double ta = state.ta, tb = state.tb;
+        const int i = pi[a], j = pi[b], q = np+nt, s = q+1;
+        // The equipment limit is on actual processed heat, including
+        // the same density correction used by calculateHeatCapacity.
+        // The heating coil conserves x. Freeze return humidity for
+        // this Jacobian, then refresh the limit after moisture solves.
+        const double cpAir = duct->humidHeating
+            ? thermal_moist_air::moistAirCp(tg[retained[ti[a]]].current_x)
+            : duct->sign * archenv::SPECIFIC_HEAT_AIR;
+        double dMass = cpAir*(tb-ta);
+        double dIn = -cpAir*f.mass, dOut = cpAir*f.mass;
+        out.coilHeat = f.mass*dMass;
+        if (duct->capacityEnabled && duct->sign < 0.) {
+            // Eliminate supply humidity and condensate at the current
+            // return humidity. The outer moisture solve updates it.
+            const auto& ac = tg[retained[ti[b]]];
+            AirconValidationData data{};
+            data.indoorX = tg[retained[ti[a]]].current_x;
+            if (!(data.indoorX >= 0.) || !std::isfinite(data.indoorX)) {
+                return false;
             }
-            out.flows.push_back({f.volume,f.mass,ratio,f.dp,f.ts,f.tt});
-            if (anderson) out.signs.push_back((f.volume > 0) - (f.volume < 0));
-            const int to = f.volume > 0 ? ti[b] : ti[a];
-            const double heatFactor = archenv::SPECIFIC_HEAT_AIR * (tb - ta);
-            const bool transport = to >= 0 && !boundary[to] && std::abs(f.volume) >= archenv::FLOW_RATE_MIN;
-            if (transport) out.residual[np+to] += f.mass * heatFactor;
-            if (i >= 0) out.residual[i] += f.mass;
-            if (j >= 0) out.residual[j] -= f.mass;
-            auto add = [&](int p, int t, double sign, double dT) {
-                if (p >= 0) {
-                    if (i >= 0) out.jac(i,p) += sign*f.dp;
-                    if (j >= 0) out.jac(j,p) -= sign*f.dp;
-                    if (transport) out.jac(np+to,p) += heatFactor * sign*f.dp;
-                }
-                if (t >= 0) {
-                    if (i >= 0) out.jac(i,np+t) += dT;
-                    if (j >= 0) out.jac(j,np+t) -= dT;
-                    if (transport) {
-                        out.jac(np+to,np+t) += heatFactor * dT;
-                        out.frozen(to,t) -= sign * archenv::SPECIFIC_HEAT_AIR * f.mass;
-                    }
-                }
+            auto coil = [&](double in, double supply, double mass) {
+                data.indoorTemp = in;
+                data.airconTemp = supply;
+                return aircon::latent::estimateLatentProcess(data, OperationMode::Cooling,
+                    mass*archenv::SPECIFIC_HEAT_AIR*(in-supply),
+                    mass/archenv::DENSITY_DRY_AIR, ac, /*moistEnthalpyEnabled=*/true);
             };
-            add(i, ti[a], 1, f.ts);
-            add(j, ti[b], -1, f.tt);
+            out.coolingLoads = coil(ta,tb,f.mass);
+            const auto& loads = out.coolingLoads;
+            out.coilHeat = aircon::latent::totalHeatCapacity(loads);
+            out.coolingFeasible = ta > tb && std::isfinite(out.coilHeat) &&
+                (!aircon::latent::usesPhysicalCoil(ac) || loads.coilTemp >= ac.min_coil_temperature);
+            if (duct->limited) {
+                // Differentiate the same wet/dry coil law as the controller.
+                auto total = [&](double in, double supply, double mass) {
+                    return aircon::latent::totalHeatCapacity(coil(in,supply,mass));
+                };
+                constexpr double h = 1e-5;
+                const double dm = h*f.mass;
+                dIn = (total(ta+h,tb,f.mass)-total(ta-h,tb,f.mass))/(2*h);
+                dOut = (total(ta,tb+h,f.mass)-total(ta,tb-h,f.mass))/(2*h);
+                dMass = (total(ta,tb,f.mass+dm)-total(ta,tb,f.mass-dm))/(2*dm);
+            }
         }
+        if (duct->limited) {
+            out.residual[q] = y[q] - out.coilHeat;
+            out.jac(q,s) = -dMass*rho*dv;
+            if (i >= 0) out.jac(q,i) = -dMass*f.dp;
+            if (j >= 0) out.jac(q,j) =  dMass*f.dp;
+            out.jac(q,np+ti[a]) = -dIn - dMass*f.ts;
+            out.jac(q,np+ti[b]) = -dOut - dMass*f.tt;
+        }
+        return true;
+    }
+
+    bool evaluateDuctFan(const BranchState& state, const Vec& y, Evaluation& out,
+                         Flow& f, double& ratio) const {
+        const auto& [a,b,pa,pb,ta,tb] = state;
+        const int i = pi[a], j = pi[b];
+        const int q = np+nt, s = q+1;
+        // Never mutate the graph in a line search. Differentiate the
+        // actual piecewise fan law at fixed pressures and temperatures.
+        auto fan = vg[duct->fan];
+        auto sample = [&](double speed, double& densityRatio) {
+            aircon::airflow::applyFanAffinity(fan,speed);
+            return evaluateFlow(fan,pa,pb,ta,tb,densityRatio,vg[a].current_x,vg[b].current_x);
+        };
+        f = sample(y[s],ratio);
+        if (!(f.volume > archenv::FLOW_RATE_MIN)) {
+            return false;
+        }
+        const double lo = std::max(0.,y[s]-1e-6), hi = std::min(1.,y[s]+1e-6);
+        double unused;
+        const double upper = sample(hi,unused).volume;
+        const double dv = (upper - sample(lo,unused).volume)/(hi-lo);
+        const double rho = archenv::DENSITY_DRY_AIR * ratio;
+        if (i >= 0) out.jac(i,s) += rho*dv;
+        if (j >= 0) out.jac(j,s) -= rho*dv;
+
+        // Match coilSignedSensibleHeatW (reference density times
+        // volumetric flow). Network mass transport still uses rho.
+        const double cp = duct->sign * archenv::DENSITY_DRY_AIR * archenv::SPECIFIC_HEAT_AIR;
+        const double k = cp*(tb-ta);
+        out.residual[q] = y[q] - k*f.volume;
+        out.jac(q,q) = 1.;
+        out.jac(q,s) = -k*dv;
+        if (i >= 0) out.jac(q,i) = -k*f.dp/rho;
+        if (j >= 0) out.jac(q,j) =  k*f.dp/rho;
+        const auto buoyancy = [&](double t, double h, double x) {
+            return f.dp/rho * archenv::GRAVITY * h * ventilation::pressureDensity(t,x)/(t+273.15);
+        };
+        out.jac(q,np+ti[a]) = cp*f.volume - k*buoyancy(ta,fan.h_from,vg[a].current_x);
+        out.jac(q,np+ti[b]) = -cp*f.volume + k*buoyancy(tb,fan.h_to,vg[b].current_x);
+        if (!addCoilConstraint(state, f, rho, dv, y, out)) return false;
+        // Scale both additional residuals in watts.
+        out.residual[s] = duct->rated*y[s] - std::clamp(y[q],duct->minimum,duct->rated);
+        out.jac(s,s) = duct->rated;
+        if (y[q] > duct->minimum && y[q] < duct->rated) out.jac(s,q) = -1.;
+        return true;
+    }
+
+    // Update both mass balance and downstream advection with the same signed flow.
+    void addTransport(Vertex a, Vertex b, double ta, double tb, const Flow& f, Evaluation& out) const {
+        const int i = pi[a], j = pi[b];
+        const int to = f.volume > 0 ? ti[b] : ti[a];
+        const double heatFactor = archenv::SPECIFIC_HEAT_AIR * (tb - ta);
+        const bool transport = to >= 0 && !boundary[to] && std::abs(f.volume) >= archenv::FLOW_RATE_MIN;
+        if (transport) out.residual[np+to] += f.mass * heatFactor;
+        if (i >= 0) out.residual[i] += f.mass;
+        if (j >= 0) out.residual[j] -= f.mass;
+        auto add = [&](int p, int t, double sign, double dT) {
+            if (p >= 0) {
+                if (i >= 0) out.jac(i,p) += sign*f.dp;
+                if (j >= 0) out.jac(j,p) -= sign*f.dp;
+                if (transport) out.jac(np+to,p) += heatFactor * sign*f.dp;
+            }
+            if (t >= 0) {
+                if (i >= 0) out.jac(i,np+t) += dT;
+                if (j >= 0) out.jac(j,np+t) -= dT;
+                if (transport) {
+                    out.jac(np+to,np+t) += heatFactor * dT;
+                    out.frozen(to,t) -= sign * archenv::SPECIFIC_HEAT_AIR * f.mass;
+                }
+            }
+        };
+        add(i, ti[a], 1, f.ts);
+        add(j, ti[b], -1, f.tt);
+    }
+
+    void addRecoveryRows(const Vec& y, Evaluation& out) const {
         // Recovery rows: Tout - Tin - eta_eff*(Tother-Tin) = 0.
         // Differentiate the signed mass flows of the two inlet branches.
         for (const auto& r : recovery) {
@@ -615,6 +618,9 @@ struct Model {
             massColumns(r.own,fraction.dOwn);
             massColumns(r.opposite,fraction.dOther);
         }
+    }
+
+    void applyEquipmentRows(const Vec& y, Evaluation& out) const {
         // A stopped coil with no incident heat or advective transport has no
         // temperature equation. Only pin an entirely unused unknown, never an
         // active room or a row with an unmatched source. Recheck every trial.
@@ -633,6 +639,38 @@ struct Model {
             out.jac(row,np+nt) = 1.;
             out.residual[row] = y[np+nt] - duct->maximum;
         }
+    }
+
+    Evaluation evaluate(const Vec& y, Result& result) const {
+        ++result.evaluations;
+        const int size = np+nt + (duct ? 2 : 0);
+        Evaluation out{Vec::Zero(size), Mat::Zero(size,size), conductance, {}, {}, 0, 0};
+        out.flows.reserve(boost::num_edges(vg));
+        if (anderson) out.signs.reserve(boost::num_edges(vg));
+        out.residual.segment(np,nt) = conductance * y.segment(np,nt) - load;
+        for (auto e : boost::make_iterator_range(boost::edges(vg))) {
+            const auto a = boost::source(e,vg), b = boost::target(e,vg);
+            const int i = pi[a], j = pi[b];
+            const double ta = ti[a] >= 0 ? y[np+ti[a]] : vg[a].current_t;
+            const double tb = ti[b] >= 0 ? y[np+ti[b]] : vg[b].current_t;
+            double ratio;
+            const double pa = i >= 0 ? y[i] : vg[a].current_p;
+            const double pb = j >= 0 ? y[j] : vg[b].current_p;
+            Flow f;
+            if (duct && e == duct->fan) {
+                if (!evaluateDuctFan({a,b,pa,pb,ta,tb}, y, out, f, ratio)) {
+                    out.mass = out.heat = INFINITY;
+                    return out;
+                }
+            } else {
+                f = evaluateFlow(vg[e],pa,pb,ta,tb,ratio,vg[a].current_x,vg[b].current_x);
+            }
+            out.flows.push_back({f.volume,f.mass,ratio,f.dp,f.ts,f.tt});
+            if (anderson) out.signs.push_back((f.volume > 0) - (f.volume < 0));
+            addTransport(a, b, ta, tb, f, out);
+        }
+        addRecoveryRows(y, out);
+        applyEquipmentRows(y, out);
         out.mass = np ? out.residual.head(np).lpNorm<Eigen::Infinity>() : 0.;
         out.heat = out.residual.tail(size-np).lpNorm<Eigen::Infinity>();
         if (!out.residual.allFinite() || !out.jac.allFinite())
