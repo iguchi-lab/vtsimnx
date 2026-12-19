@@ -90,7 +90,11 @@ bool acceptedStateConverged(simulation::Context& ctx,
     if (ctx.constants.temperatureCalc) {
         if (anyUnphysicalCalcTemperature(graph)) return false;
         // 熱収支は水分と同じく対角係数で正規化した欠損を、連成の温度許容で判定する。
-        const double temperatureTol = couplingTemperatureTol(ctx.constants);
+        // The humidity solve changes enthalpy after the thermal solve.
+        // Refine only final acceptance, preserving stricter user settings.
+        const double requested = couplingTemperatureTol(ctx.constants);
+        const double temperatureTol = ctx.constants.moistEnthalpyEnabled
+            ? std::min(requested, 1e-5) : requested;
         if (!ThermalSolverLinearDirect::validateCurrentState(
                 ctx.thermal, ctx.constants, temperatureTol, ctx.logs, &thermalDefectK)) {
             std::ostringstream message;
@@ -342,6 +346,7 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
     SeparatedHeatSources acceptedCandidateHeatSources = heatSources;
     bool outerLoopConverged = false;
     bool stateAcceptanceRejected = false;
+    unsigned consecutiveRejections = 0;
     for (std::size_t iteration = 0; controlIterations < maxOuter; ++iteration) {
         if (trace) trace->begin();
         const auto innerStart = trace ? metrics->coupledIterations : 0;
@@ -356,6 +361,7 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
                            trace->stageMs[0], trace->stageMs[1], trace->stageMs[2], std::move(trace->units)});
         };
         heatingFanSearch.beginIteration();
+        consecutiveRejections = stateAcceptanceRejected ? consecutiveRejections + 1 : 0;
         stateAcceptanceRejected = false;
         if (metrics) metrics->outerIterations = iteration + 1;
         // 外側反復開始時: 空調顕熱をクリア（scheduled / latent は維持）
@@ -396,6 +402,15 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
                 ductPoint.ownsSpeed() ||
                 (airconCount == 1 && ctx.aircon.hasCapacityFlowBoost());
             try {
+                // A small alternating pressure/temperature cycle can span
+                // several final checks. Dampen the next trial only, keeping
+                // all tolerances and the independent balance check intact.
+                innerCtx.constants.temperatureRelaxation = ctx.constants.temperatureRelaxation;
+                const bool slowBoundary = wetDuct && boundaryIterations > 3 * maxBoundary / 4;
+                if (slowBoundary || (ctx.constants.moistEnthalpyEnabled && consecutiveRejections >= 4)) {
+                    auto& alpha = innerCtx.constants.temperatureRelaxation;
+                    if (!(alpha > 0.0 && alpha <= 0.5)) alpha = 0.5;
+                }
                 runInnerCoupling(innerCtx, logEnabled, iteration, initial, step, totalIterations,
                                  heatSources, forceMinTwo && iteration == 0);
             } catch (const simulation::Error& error) {

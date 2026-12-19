@@ -145,3 +145,32 @@ def test_cooling_setpoint_does_not_cycle(isolated_solver, monkeypatch, backend):
     # A pattern-only symmetry check used to accept 12.47 C instead of 26 C.
     assert room_t[0] == pytest.approx(26.0, abs=1e-3), room_t
     assert all(0.0 < temp < 32.0 for temp in room_t), room_t
+
+
+@pytest.mark.parametrize("choice,requested,expected", [
+    (None, 1e-3, 1e-3),
+    (True, 1e-3, 1e-5),
+    (True, 1e-7, 1e-7),
+    (False, 1e-3, 1e-3),
+])
+def test_final_temperature_acceptance(isolated_solver, choice, requested, expected):
+    """The final bound applies only to enthalpy and never weakens a tighter input."""
+    import json
+    import re
+    from tests_py.physics.helpers import read_solver_log, run_from_raw
+    from tests_py.physics.test_humidity_balance import _raw_humidity_advection_case
+
+    raw = _raw_humidity_advection_case()
+    raw["simulation"]["tolerance"]["coupling_temperature"] = requested
+    if choice is not None:
+        raw["simulation"]["coupling"]["moist_enthalpy_enabled"] = choice
+    out, art = run_from_raw(raw_config=raw, run_id="final_bound", tmp_base_dir=isolated_solver,
+                            add_surface=False, add_moisture_capacity=False)
+    schema = json.loads((art / "schema.json").read_text(encoding="utf8"))
+    assert schema["moist_enthalpy_enabled"] is (choice is True)
+    accepted = re.findall(r"熱計算\(採用状態\): 合格 \(defect_K=([^,]+), tolerance_K=([^,]+),",
+                          read_solver_log(art, out))
+    assert len(accepted) >= 6
+    for defect, limit in accepted:
+        assert float(limit) == expected
+        assert float(defect) <= expected
