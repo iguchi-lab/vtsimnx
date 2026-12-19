@@ -776,6 +776,63 @@ bool improve(const Model& model, Vec& y, Evaluation& ev, int size, Result& resul
     }
     return false;
 }
+// Picard and Anderson are comparison methods. Keep their history local to
+// one solve and discard it whenever a branch changes direction.
+struct FixedPointSteps {
+    struct Point { Vec g, r; };
+    std::vector<Point> history;
+    std::vector<int> previous;
+
+    bool accelerate(const Model& model, const Vec& r, Vec& plain, Evaluation& next,
+                    const std::vector<int>& signs, Result& result) {
+        const int n = model.nt;
+        if (previous != signs) history.clear();
+        previous = signs;
+        history.push_back({plain.tail(n), r});
+        if (history.size() > 3) history.erase(history.begin());
+        const int m = static_cast<int>(history.size()) - 1;
+        if (m == 0) return false;
+
+        Mat dr(n,m), dg(n,m);
+        for (int k=0; k<m; ++k) {
+            dr.col(k) = history[k+1].r - history[k].r;
+            dg.col(k) = history[k+1].g - history[k].g;
+        }
+        auto qr = dr.colPivHouseholderQr();
+        qr.setThreshold(1e-10);
+        Vec trial = plain;
+        trial.tail(n) -= dg * qr.solve(r);
+        if (valid(trial,n)) {
+            auto test = model.evaluate(trial,result);
+            if (test.signs == previous && test.norm() < next.norm()) {
+                plain.swap(trial);
+                next = std::move(test);
+                return true;
+            }
+        }
+        history.clear();
+        return false;
+    }
+
+    bool advance(const Model& model, Vec& y, Evaluation& ev, Result& result) {
+        const int np = model.np, n = model.nt;
+        for (int k=0; ev.mass > massTol; ++k)
+            if (k >= 50 || !improve(model,y,ev,np,result)) return false;
+        Eigen::FullPivLU<Mat> lu(ev.frozen);
+        if (!lu.isInvertible()) return false;
+        Vec r = lu.solve(-ev.residual.tail(n));
+        Vec plain = y;
+        plain.tail(n) += r;
+        if (!valid(plain,n)) return false;
+        auto next = model.evaluate(plain,result);
+        if (model.anderson && accelerate(model, r, plain, next, ev.signs, result))
+            ++result.accelerated;
+        y.swap(plain);
+        ev = std::move(next);
+        return true;
+    }
+};
+
 // Short-lived view of one fully expanded candidate. Verification only reads
 // the network. A rejected direct solve must not seed the sequential fallback.
 struct TrialCandidate {
@@ -968,9 +1025,7 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
         ev = model.evaluate(y,result);
         return true;
     };
-    struct Point { Vec g, r; };
-    std::vector<Point> history;
-    std::vector<int> previous;
+    FixedPointSteps fixedPoint;
     for (int it=0; it<=100; ++it) {
         result.iterations = it;
         result.massResidual = ev.mass;
@@ -1036,45 +1091,7 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
             }
             continue;
         }
-        for (int k=0; ev.mass > massTol; ++k)
-            if (k >= 50 || !improve(model,y,ev,np,result)) return result;
-        Eigen::FullPivLU<Mat> lu(ev.frozen);
-        if (!lu.isInvertible()) return result;
-        Vec r = lu.solve(-ev.residual.tail(n));
-        Vec plain = y;
-        plain.tail(n) += r;
-        if (!valid(plain,n)) return result;
-        auto next = model.evaluate(plain,result);
-        if (method == Method::Anderson) {
-            if (previous != ev.signs) history.clear();
-            previous = ev.signs;
-            history.push_back({plain.tail(n), r});
-            if (history.size() > 3) history.erase(history.begin());
-            const int m = static_cast<int>(history.size()) - 1;
-            if (m > 0) {
-                Mat dr(n,m), dg(n,m);
-                for (int k=0; k<m; ++k) {
-                    dr.col(k) = history[k+1].r - history[k].r;
-                    dg.col(k) = history[k+1].g - history[k].g;
-                }
-                auto qr = dr.colPivHouseholderQr();
-                qr.setThreshold(1e-10);
-                Vec trial = plain;
-                trial.tail(n) -= dg * qr.solve(r);
-                if (valid(trial,n)) {
-                    auto test = model.evaluate(trial,result);
-                    if (test.signs == previous && test.norm() < next.norm()) {
-                        ++result.accelerated;
-                        y.swap(trial);
-                        ev = std::move(test);
-                        continue;
-                    }
-                }
-                history.clear();
-            }
-        }
-        y.swap(plain);
-        ev = std::move(next);
+        if (!fixedPoint.advance(model, y, ev, result)) return result;
     }
     return reject("iteration_limit");
 }
