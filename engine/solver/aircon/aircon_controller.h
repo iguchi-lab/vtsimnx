@@ -149,12 +149,6 @@ private:
                                                            std::ostream& logs,
                                                            bool logDetail) const;
 
-    // returnPower=true: power[W] を返す, false: COP を返す
-    std::vector<double> calculatePowerOrCOPValues(ThermalNetwork& thermalNetwork,
-                                                  const FlowRateMap& flowRates,
-                                                  std::ostream& logs,
-                                                  bool returnPower) const;
-
     // 吹出湿度の固定境界。割線加速と緩和は現状維持。境界が動いたら true。
     bool applySupplyHumidityBoundary(ThermalNetwork& thermalNetwork,
                                      const std::string& airconKey,
@@ -374,6 +368,18 @@ public:
                                                 const FlowRateMap& flowRates,
                                                 const std::string& dataType) const;
 
+    struct PowerOutputs {
+        std::vector<double> powerW, cop;
+    };
+
+    PowerOutputs collectPowerOutputs(ThermalNetwork& network, const FlowRateMap& flows,
+                                     std::ostream& logs) const;
+
+private:
+    PowerOutputs evaluatePowerOutputs(ThermalNetwork& network, const FlowRateMap& flows,
+                                      std::ostream& logs, bool logDetail) const;
+
+public:
     std::vector<double> calculatePowerValues(ThermalNetwork& thermalNetwork,
                                              const FlowRateMap& flowRates,
                                              std::ostream& logFile) const;

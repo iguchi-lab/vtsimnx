@@ -38,6 +38,8 @@ namespace aircon_test {
 // モック登録はテストでのみ使用。実機の initializeModels は変更しない。
 class TestController final : public AirconController {
 public:
+    void setTestVerbosity(int level) { logVerbosity_ = level; }
+
     void registerModelForTesting(const std::string& airconKey,
                                  std::unique_ptr<acmodel::AirconSpec> model) {
         airconModels[airconKey] = std::move(model);
@@ -93,6 +95,7 @@ public:
         if (history_) history_->push_back(CallRecord{mode, inputdata});
         acmodel::COPResult r;
         r.COP = 4.0;
+        r.logMessages.push_back("model evaluation");
         r.power = 0.2; // [kW]
         r.valid = true;
         return r;

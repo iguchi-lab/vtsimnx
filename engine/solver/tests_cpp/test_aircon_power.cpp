@@ -90,6 +90,35 @@ int main() {
     auto& calls = fixture.calls;
     auto& history = fixture.history;
 
+    // 通常の時系列出力では確定した運転点を一度だけ評価する。
+    {
+        std::ostringstream together, separate;
+        const auto result = controller.collectPowerOutputs(thermal, flowRates, together);
+        expectTrue(calls == 1, "one evaluation for both power and COP");
+        const auto watts = controller.calculatePowerValues(thermal, flowRates, separate);
+        const auto cop = controller.calculateCOPValues(thermal, flowRates, separate);
+        expectTrue(result.powerW == watts && result.cop == cop, "same power and COP including off units");
+        expectTrue(together.str() == separate.str(), "unchanged output log");
+        expectTrue(calls == 3, "individual queries evaluate the current state");
+        FlowRateMap noFlow;
+        noFlow[{"IN", "A"}] = noFlow[{"IN", "B"}] = 0.;
+        const auto next = controller.collectPowerOutputs(thermal, noFlow, together);
+        expectTrue(next.powerW.at(1) == 0. && next.cop.at(1) == 0., "no stale result between calls");
+    }
+
+    {
+        TwoAirconFixture verbose;
+        verbose.controller.setTestVerbosity(2);
+        std::ostringstream together, separate;
+        const auto out = verbose.controller.collectPowerOutputs(verbose.thermal, verbose.flowRates, together);
+        expectTrue(verbose.calls == 2, "verbose mode keeps both model evaluations");
+        const auto power = verbose.controller.calculatePowerValues(verbose.thermal, verbose.flowRates, separate);
+        const auto cop = verbose.controller.calculateCOPValues(verbose.thermal, verbose.flowRates, separate);
+        expectTrue(out.powerW == power && out.cop == cop, "verbose output values");
+        expectTrue(together.str().find("model evaluation") != std::string::npos &&
+                   together.str() == separate.str(), "preserve verbose model log order");
+    }
+
     // OFF(A) は 0.0、ON(B) は estimateCOP が呼ばれて値が入る
     {
         calls = 0;
@@ -277,8 +306,15 @@ int main() {
         } catch (const simulation::Error& error) {
             powerFailed = error.code() == simulation::ErrorCode::AirconPowerFailed;
         }
-        expectTrue(powerFailed, "invalid power input must fail instead of producing valid zero power");
         expectTrue(calls == 1, "invalid in_node case: only valid unit should call estimateCOP");
+        bool batchFailed = false;
+        try {
+            (void)controller.collectPowerOutputs(thermal, flowRates, std::cout);
+        } catch (const simulation::Error& error) {
+            batchFailed = error.code() == simulation::ErrorCode::AirconPowerFailed;
+        }
+        expectTrue(batchFailed && calls == 2, "batch reports invalid inlet after the valid unit");
+        expectTrue(powerFailed, "invalid power input must fail instead of producing valid zero power");
     }
 
     // 符号付き処理熱量ヘルパ
