@@ -1,0 +1,1511 @@
+{
+  "baseline": {
+    "commit": "008b412e8919bf376f386f4f90bade31ef45ab29",
+    "solver_sha256": "1aaadc547e06abfdbcc882b615c441b8b5fd147d831f533e0370c64b3206147b"
+  },
+  "candidate": {
+    "commit": "3282bfc5e7b5893a48670f077a546e486dd82639",
+    "solver_sha256": "bb51911b198cfc2e6c2edd07592abe9c547234af0cb1bcefca067f4080afe158"
+  },
+  "steps": 9168,
+  "warmup_steps": 408,
+  "binary_files_per_case": 28,
+  "differing_files": 0,
+  "default_cases": [
+    {
+      "system": "05p",
+      "grade": 4,
+      "gap_scale": 0,
+      "input_sha256": "809592ec012ddb02c1195a60d8eebbc5358b3913a8fbf435a6159e63796b0e6e",
+      "power": 3501.307550954819,
+      "sensible_heat": 8915.603326489925,
+      "latent_heat": 1096.5840264905692,
+      "room_W": 8.690357208251953e-05,
+      "supersat_h": 0,
+      "over_h": 0,
+      "air_over_h": 0,
+      "unmet_unit_h": 0,
+      "binary_set_sha256": "e6257b2592031085974cedba9cb622ccdbc4c0a7764bff7c33aecd6276beafbe",
+      "diagnostic_set_sha256": "e21ae4715fa58b9e9b174b7eebd21d37a4959b0eabfcd7949ccbfb83277ae286",
+      "elapsed_s": [
+        38.4495,
+        38.7279
+      ],
+      "cpu_s": [
+        38.3313,
+        38.6051
+      ]
+    },
+    {
+      "system": "05p",
+      "grade": 4,
+      "gap_scale": 0.5,
+      "input_sha256": "ee0d18ddb554fae252385635f73676517999321efc3ce85119eac323ece82f8d",
+      "power": 3555.2191888656616,
+      "sensible_heat": 9108.163542113125,
+      "latent_heat": 1253.796218076229,
+      "room_W": 7.63898715376854e-05,
+      "supersat_h": 0,
+      "over_h": 0,
+      "air_over_h": 0,
+      "unmet_unit_h": 0,
+      "binary_set_sha256": "fc0f1269a52caae92ade264bcc8dd1ec405222f8e7361fc03b662b9522cad8c8",
+      "diagnostic_set_sha256": "32aee0a8d1a11b22b7a9bf36dbcf9a790635d4b13be50c7f0d1ed8a9cbc9c7a4",
+      "elapsed_s": [
+        37.0139,
+        47.9928
+      ],
+      "cpu_s": [
+        36.9428,
+        47.8669
+      ]
+    },
+    {
+      "system": "05p",
+      "grade": 4,
+      "gap_scale": 1,
+      "input_sha256": "be595683980d4727e19fc0b895fd3048fd6530552f2fe87bd7aee20bf98b2b3d",
+      "power": 3605.380268218994,
+      "sensible_heat": 9264.928679328203,
+      "latent_heat": 1383.4578024377822,
+      "room_W": 7.869675755500793e-05,
+      "supersat_h": 0,
+      "over_h": 0,
+      "air_over_h": 0,
+      "unmet_unit_h": 0,
+      "binary_set_sha256": "b34b7d77f7fb93e88cc4e16c8d01cc4fd9e1f77bcebf1374521376d18ff3bc3d",
+      "diagnostic_set_sha256": "a108f75654d0a66cfedb1f707d8595b68b00e7217abcd81af815f04466d52c4c",
+      "elapsed_s": [
+        41.947,
+        41.5223
+      ],
+      "cpu_s": [
+        41.9223,
+        41.4325
+      ]
+    },
+    {
+      "system": "05p",
+      "grade": 4,
+      "gap_scale": 2,
+      "input_sha256": "15c0061220ff2a735c1526a8cf605abea949f86e964f860fb3f01bd10205b61a",
+      "power": 3708.2121834411623,
+      "sensible_heat": 9579.784276392222,
+      "latent_heat": 1619.0315624189675,
+      "room_W": 8.330866694450378e-05,
+      "supersat_h": 0,
+      "over_h": 0,
+      "air_over_h": 0,
+      "unmet_unit_h": 0,
+      "binary_set_sha256": "8ef1475b9386cb9b326d829e9b66775a536b2eace0e8e7c154b3762d6fcd0145",
+      "diagnostic_set_sha256": "5a48b4e037ed5e58df1fc7d506f0a8f6bb30a79c26c7ac844cb98b4b3ba46c6b",
+      "elapsed_s": [
+        38.883,
+        51.73
+      ],
+      "cpu_s": [
+        38.8693,
+        51.6486
+      ]
+    },
+    {
+      "system": "05p",
+      "grade": 4,
+      "gap_scale": 4,
+      "input_sha256": "821ae87b4dbe36e359565775826a72a02929024329a19038022a94f9a9572e15",
+      "power": 3897.1586717948912,
+      "sensible_heat": 10218.356170584679,
+      "latent_heat": 2021.1746521470548,
+      "room_W": 7.62939453125e-05,
+      "supersat_h": 0,
+      "over_h": 0,
+      "air_over_h": 0,
+      "unmet_unit_h": 0,
+      "binary_set_sha256": "415f2144a6be2f7995b00975ff906e1bc43917ce4b6220233fed606314936ac7",
+      "diagnostic_set_sha256": "a8c1878806929ff6bcedd98a20ff18a9394df361aae167a3e3f562a7a1889fbc",
+      "elapsed_s": [
+        40.4115,
+        45.8887
+      ],
+      "cpu_s": [
+        40.2867,
+        45.8016
+      ]
+    },
+    {
+      "system": "05p",
+      "grade": 4,
+      "gap_scale": 8,
+      "input_sha256": "2e02052c0d865e973eff931b51b8f4d024487094c3a065af53dca741890f1a24",
+      "power": 4242.331615966797,
+      "sensible_heat": 11516.849700719238,
+      "latent_heat": 2618.886100449562,
+      "room_W": 8.58306884765625e-05,
+      "supersat_h": 0,
+      "over_h": 0,
+      "air_over_h": 0,
+      "unmet_unit_h": 8,
+      "binary_set_sha256": "49ca4888bb97a6d375887a8d65faf322422de7c43c51504cbe135867ea10e42d",
+      "diagnostic_set_sha256": "3dd33a00e3b22365bb73552d895b6c141456e780c57f4c6863707680f1e18885",
+      "elapsed_s": [
+        41.0775,
+        51.6968
+      ],
+      "cpu_s": [
+        41.0479,
+        51.6276
+      ]
+    },
+    {
+      "system": "05p",
+      "grade": 5,
+      "gap_scale": 0,
+      "input_sha256": "b738bfdb859ce9ada96b7950f9f255d60dc368e00eb09a7f32fae4b4989c204a",
+      "power": 2948.210541566849,
+      "sensible_heat": 6478.773231152058,
+      "latent_heat": 1103.564658857584,
+      "room_W": 8.270703187918116e-05,
+      "supersat_h": 0,
+      "over_h": 0,
+      "air_over_h": 0,
+      "unmet_unit_h": 0,
+      "binary_set_sha256": "cd2237e2e5d2b758385823f12e9ab80b8025e82ae0a66559b0a7664b3e7e45d1",
+      "diagnostic_set_sha256": "f81b5722384cf17e358b902a5b83349bf279b77e037c2cc260154797f73b57b2",
+      "elapsed_s": [
+        43.7437,
+        51.208
+      ],
+      "cpu_s": [
+        43.7076,
+        51.173
+      ]
+    },
+    {
+      "system": "05p",
+      "grade": 5,
+      "gap_scale": 0.5,
+      "input_sha256": "d92d7fee209ef3cff5a2d07754fcf78a017af8f66cff578d52c0f6f3dd0a87f5",
+      "power": 3003.022576227188,
+      "sensible_heat": 6659.420331902027,
+      "latent_heat": 1260.3811646065712,
+      "room_W": 7.682293653488159e-05,
+      "supersat_h": 0,
+      "over_h": 0,
+      "air_over_h": 0,
+      "unmet_unit_h": 0,
+      "binary_set_sha256": "a3b41273fbeee9c8081fe8bd8257ed2693294e39990d6ff6881700db2158ca09",
+      "diagnostic_set_sha256": "21ff7de6900fdc74da57fd2fa815963970789bda09acc950d2240a4888a486bd",
+      "elapsed_s": [
+        54.6632,
+        55.9246
+      ],
+      "cpu_s": [
+        54.622,
+        55.8111
+      ]
+    },
+    {
+      "system": "05p",
+      "grade": 5,
+      "gap_scale": 1,
+      "input_sha256": "875a29f1d76e031834b3bb895ae3503dfc6b0a1409c8a5bcb3734fa79c4f9e16",
+      "power": 3057.9597704925536,
+      "sensible_heat": 6808.077574526072,
+      "latent_heat": 1388.8588621277809,
+      "room_W": 7.686391404604365e-05,
+      "supersat_h": 0,
+      "over_h": 0,
+      "air_over_h": 0,
+      "unmet_unit_h": 0,
+      "binary_set_sha256": "a9c9b32e6f5c18ce3299f370f93854fb19f6240448900902b24483f54650abde",
+      "diagnostic_set_sha256": "d72094d5f9d7f4bff4c4ca767deb835b12590f86994a04d9f12956d6d2d6aab9",
+      "elapsed_s": [
+        47.9354,
+        52.471
+      ],
+      "cpu_s": [
+        47.734,
+        52.4411
+      ]
+    },
+    {
+      "system": "05p",
+      "grade": 5,
+      "gap_scale": 2,
+      "input_sha256": "1f8dce95c82d367873b9b80204a139d1e8a2af1e51d33186ca6cf9083abc156c",
+      "power": 3157.3096088256834,
+      "sensible_heat": 7108.317238445639,
+      "latent_heat": 1621.3962181432844,
+      "room_W": 7.221661371659138e-05,
+      "supersat_h": 0,
+      "over_h": 0,
+      "air_over_h": 0,
+      "unmet_unit_h": 0,
+      "binary_set_sha256": "039385d93cfda60bab0e8d957ce653455c6afc51682002875ebd3d11f97d8e6a",
+      "diagnostic_set_sha256": "a7f78639ae6fa4ef3c1d029e186dafd296cf10d0bdabe150e3c256de9272a903",
+      "elapsed_s": [
+        50.6117,
+        56.4428
+      ],
+      "cpu_s": [
+        50.5813,
+        56.3158
+      ]
+    },
+    {
+      "system": "05p",
+      "grade": 5,
+      "gap_scale": 4,
+      "input_sha256": "1e104723eee199090384a7cc521fbaf6affd0a7c3964e73df1876ab9249a43b0",
+      "power": 3352.745431970596,
+      "sensible_heat": 7725.261139579654,
+      "latent_heat": 2016.273743580103,
+      "room_W": 7.580220767522405e-05,
+      "supersat_h": 0,
+      "over_h": 0,
+      "air_over_h": 0,
+      "unmet_unit_h": 0,
+      "binary_set_sha256": "e843a94dee445eabe4f486246a061736ef601d3ff7eaece54a90e6847e2d64ba",
+      "diagnostic_set_sha256": "78fb9eefd8906f7c658508a51e522ac8f45f95f4dd6473fc59ac676fd795e78a",
+      "elapsed_s": [
+        60.3975,
+        56.8269
+      ],
+      "cpu_s": [
+        60.2915,
+        56.7481
+      ]
+    },
+    {
+      "system": "05p",
+      "grade": 5,
+      "gap_scale": 8,
+      "input_sha256": "de2d5182f0bd60c5ff181ac278664e943347510286dd8f8a41f580979577b5ca",
+      "power": 3718.8026609306335,
+      "sensible_heat": 9000.584535394906,
+      "latent_heat": 2614.274985037446,
+      "room_W": 8.459575474262238e-05,
+      "supersat_h": 0,
+      "over_h": 0,
+      "air_over_h": 0,
+      "unmet_unit_h": 0,
+      "binary_set_sha256": "446a46973d3a57d4373970edd565ab74cbc75210c8232948a64edcd15ff1f632",
+      "diagnostic_set_sha256": "2ffeebf5c0dfc46ae20922337439e06b8365571e82c7730e08d0772d61272cd3",
+      "elapsed_s": [
+        61.7467,
+        59.9038
+      ],
+      "cpu_s": [
+        61.6733,
+        59.824
+      ]
+    },
+    {
+      "system": "05p",
+      "grade": 6,
+      "gap_scale": 0,
+      "input_sha256": "d960c9134f808821c5b767a51afd211dd7ece272b24eacb8479ac7041aec664e",
+      "power": 2583.216438840866,
+      "sensible_heat": 4944.2283442878725,
+      "latent_heat": 1098.7699911568166,
+      "room_W": 6.079782974666159e-05,
+      "supersat_h": 0,
+      "over_h": 0,
+      "air_over_h": 0,
+      "unmet_unit_h": 0,
+      "binary_set_sha256": "daaa567748334789bb9e954fcc24e49721c4752390e506ac6ba84e97d295a7cf",
+      "diagnostic_set_sha256": "ffd1b84d0dd2c55e883fd7d708edd5df4bce3edd930e0fe4804dc4c7ba870c7d",
+      "elapsed_s": [
+        49.125,
+        48.795
+      ],
+      "cpu_s": [
+        49.0536,
+        48.6611
+      ]
+    },
+    {
+      "system": "05p",
+      "grade": 6,
+      "gap_scale": 0.5,
+      "input_sha256": "6522f89071ba3826f1fd7c1bf4ee56b2a670fdcb193d765dcd75acc36c913a0a",
+      "power": 2652.1921556549073,
+      "sensible_heat": 5112.744203724466,
+      "latent_heat": 1252.3795086679459,
+      "room_W": 7.103010943865229e-05,
+      "supersat_h": 0,
+      "over_h": 0,
+      "air_over_h": 0,
+      "unmet_unit_h": 0,
+      "binary_set_sha256": "94d1c73812a4e5b71e735b0c73c864a06a6f35cb8aa27bd75094e3f4f5dc3457",
+      "diagnostic_set_sha256": "5b9c3558628ba2894ef9e0db9104f55bac3ff585253b2d60ffd09283f412640a",
+      "elapsed_s": [
+        48.215,
+        50.6749
+      ],
+      "cpu_s": [
+        48.0615,
+        50.5503
+      ]
+    },
+    {
+      "system": "05p",
+      "grade": 6,
+      "gap_scale": 1,
+      "input_sha256": "2cc7113beda2a5bed2ba2b8f98cdfce960b6fe2d3ee0bc4eba506e6e6c34866c",
+      "power": 2702.380747543335,
+      "sensible_heat": 5252.554034571171,
+      "latent_heat": 1377.2073132185935,
+      "room_W": 6.90147273871844e-05,
+      "supersat_h": 0,
+      "over_h": 0,
+      "air_over_h": 0,
+      "unmet_unit_h": 0,
+      "binary_set_sha256": "59a7b69c3105fe61228cf4f4fedf461f3bfb0431060f6d611455fb6d30058f5b",
+      "diagnostic_set_sha256": "8fedd3439952fb05189c4e0496e60ac1fc29780cda17b1f0868b10e8cd18100d",
+      "elapsed_s": [
+        58.7411,
+        55.8673
+      ],
+      "cpu_s": [
+        58.6602,
+        55.7694
+      ]
+    },
+    {
+      "system": "05p",
+      "grade": 6,
+      "gap_scale": 2,
+      "input_sha256": "c456ecda6b7dd431c569541a4b954114063ce9989a9f91ee91f531b4d7946127",
+      "power": 2804.6280255470274,
+      "sensible_heat": 5540.33594358015,
+      "latent_heat": 1600.476945442021,
+      "room_W": 7.528718424509862e-05,
+      "supersat_h": 0,
+      "over_h": 0,
+      "air_over_h": 0,
+      "unmet_unit_h": 0,
+      "binary_set_sha256": "019b2d81165ea2222279380cf489a937999637237e516d1d81c032efc04d41dc",
+      "diagnostic_set_sha256": "d861f09eadf33166c0493cc2dcd32f5000787dda7e2a9c02df55724c26b0432a",
+      "elapsed_s": [
+        54.775,
+        55.5869
+      ],
+      "cpu_s": [
+        54.7379,
+        55.4567
+      ]
+    },
+    {
+      "system": "05p",
+      "grade": 6,
+      "gap_scale": 4,
+      "input_sha256": "e5d3ce86d0f4ad698541db97ecf3c7b34b762040b4aa75bb90c746e924f069ed",
+      "power": 3010.866714920044,
+      "sensible_heat": 6140.527804823399,
+      "latent_heat": 1975.6270078631044,
+      "room_W": 7.146969437599182e-05,
+      "supersat_h": 0,
+      "over_h": 0,
+      "air_over_h": 0,
+      "unmet_unit_h": 0,
+      "binary_set_sha256": "23598c36cbd88acc48b6be1624e46f68140ecf4661fc9a5ffc1b9c9da29a3805",
+      "diagnostic_set_sha256": "74fb619d9574aa0612db9ad8e283a9c71d4fbb098f35a3251f86eafb040ec734",
+      "elapsed_s": [
+        56.3959,
+        63.7593
+      ],
+      "cpu_s": [
+        56.3572,
+        63.5884
+      ]
+    },
+    {
+      "system": "05p",
+      "grade": 6,
+      "gap_scale": 8,
+      "input_sha256": "e5dca131a3660912ded9f724e89df736202c87e501d7e23207d1f21844c8a482",
+      "power": 3405.9529646320343,
+      "sensible_heat": 7405.556079592228,
+      "latent_heat": 2547.806192367673,
+      "room_W": 6.73532485961914e-05,
+      "supersat_h": 0,
+      "over_h": 0,
+      "air_over_h": 0,
+      "unmet_unit_h": 0,
+      "binary_set_sha256": "343abc293b37ba580a47445b25bbe468ac3a564a3c3af3fec8154dc801b7b6ec",
+      "diagnostic_set_sha256": "b77ac03ea66571ee53c9e4101223efb20a817ee5278ccef6fab00a1e3942024d",
+      "elapsed_s": [
+        54.1906,
+        65.9268
+      ],
+      "cpu_s": [
+        54.0962,
+        65.8946
+      ]
+    },
+    {
+      "system": "05p",
+      "grade": 7,
+      "gap_scale": 0,
+      "input_sha256": "5eaeeca7e4274a01a474868bc54246a852403c7a71b243c384b3471844a72e71",
+      "power": 2357.596424732208,
+      "sensible_heat": 3759.52923892045,
+      "latent_heat": 1064.9181016416549,
+      "room_W": 3.939121961593628e-05,
+      "supersat_h": 0,
+      "over_h": 0,
+      "air_over_h": 0,
+      "unmet_unit_h": 0,
+      "binary_set_sha256": "8b8d0635c99b7c9efba00a39865619233bd0551d1ec0885db646560e7b8fb8d5",
+      "diagnostic_set_sha256": "1217ddce26d5d41acda5f8c25e79bcfff0d09e176468c2e813f15cdc9d914d05",
+      "elapsed_s": [
+        45.9084,
+        54.3303
+      ],
+      "cpu_s": [
+        45.7529,
+        54.14
+      ]
+    },
+    {
+      "system": "05p",
+      "grade": 7,
+      "gap_scale": 0.5,
+      "input_sha256": "6ac1c2f0835f9217170febfccc320962edd521bcc4232639109faf69d91c2e36",
+      "power": 2440.7806195049284,
+      "sensible_heat": 3925.764694536686,
+      "latent_heat": 1205.8592926504612,
+      "room_W": 4.043606702452962e-05,
+      "supersat_h": 0,
+      "over_h": 0,
+      "air_over_h": 0,
+      "unmet_unit_h": 0,
+      "binary_set_sha256": "a146d2fb7300bae960b35cb42a0a635f74c9ff111c779553f3c982a06ea39aed",
+      "diagnostic_set_sha256": "8f2d2d747f6a4802a65cd4108abda9e4a71f3232a912108947e68a1cb9724acd",
+      "elapsed_s": [
+        47.8914,
+        49.6029
+      ],
+      "cpu_s": [
+        47.7619,
+        49.4742
+      ]
+    },
+    {
+      "system": "05p",
+      "grade": 7,
+      "gap_scale": 1,
+      "input_sha256": "28b4c70064c6e0ae29598b5a127e0ad6b538f9bc04ed05eab3e2b167139558aa",
+      "power": 2495.0860894680022,
+      "sensible_heat": 4063.4980508503913,
+      "latent_heat": 1319.179787431717,
+      "room_W": 3.977387746090244e-05,
+      "supersat_h": 0,
+      "over_h": 0,
+      "air_over_h": 0,
+      "unmet_unit_h": 0,
+      "binary_set_sha256": "82f8b942464c5e3a84820ea73ed3347448a1f00b30847c5dbf38fe5031137259",
+      "diagnostic_set_sha256": "a6b723ad3964b10ff7851e273f091aa7296554f80d4891113259b418b2a72d78",
+      "elapsed_s": [
+        47.1701,
+        55.8827
+      ],
+      "cpu_s": [
+        47.1142,
+        55.7614
+      ]
+    },
+    {
+      "system": "05p",
+      "grade": 7,
+      "gap_scale": 2,
+      "input_sha256": "5e9d08fc988fd60f18d9247c7c0e01f9b3d83a447babb88713753662c3ca34ed",
+      "power": 2608.959772216797,
+      "sensible_heat": 4348.476880966425,
+      "latent_heat": 1520.0204464027881,
+      "room_W": 4.0173529896492255e-05,
+      "supersat_h": 0,
+      "over_h": 0,
+      "air_over_h": 0,
+      "unmet_unit_h": 0,
+      "binary_set_sha256": "802ffab4bbd012003e96c6cc592f28fc913520534aee9ebab46096f7bfed0250",
+      "diagnostic_set_sha256": "c7ff551f41ae14845def9f5a16f193d8eb7c9e0234f289af76b4d8192a77f2dc",
+      "elapsed_s": [
+        46.3347,
+        54.176
+      ],
+      "cpu_s": [
+        46.2682,
+        54.0786
+      ]
+    },
+    {
+      "system": "05p",
+      "grade": 7,
+      "gap_scale": 4,
+      "input_sha256": "306318c699525fa142673c8dc734fca02c88b94f9ed5ccbdf41b55ad89e6d821",
+      "power": 2828.6714562778475,
+      "sensible_heat": 4954.939926809192,
+      "latent_heat": 1850.3554574233294,
+      "room_W": 4.959106581736705e-05,
+      "supersat_h": 0,
+      "over_h": 0,
+      "air_over_h": 0,
+      "unmet_unit_h": 0,
+      "binary_set_sha256": "1eeffbd5d2bb7e9ad4071e8f6baf4da04eacd6399018e09c5935d81753ba6216",
+      "diagnostic_set_sha256": "f5c4bfba0aa53f18bf762a776a90c57b21e5c49131e1b92ebc2ad69e9a35ba6b",
+      "elapsed_s": [
+        47.7029,
+        54.2894
+      ],
+      "cpu_s": [
+        47.5912,
+        54.1889
+      ]
+    },
+    {
+      "system": "05p",
+      "grade": 7,
+      "gap_scale": 8,
+      "input_sha256": "d93db3913899217ccf16781c18204fe2aa03ca3cfd9d0b1e6289135685953033",
+      "power": 3245.3983411598206,
+      "sensible_heat": 6262.254659957647,
+      "latent_heat": 2348.294803486347,
+      "room_W": 5.3882598876953125e-05,
+      "supersat_h": 0,
+      "over_h": 0,
+      "air_over_h": 0,
+      "unmet_unit_h": 0,
+      "binary_set_sha256": "44b50d8b11a5adddc7ae932cd7a66ffec9c74eb5cd47bad6db26715fd9b0efa9",
+      "diagnostic_set_sha256": "5441842de7e8aaa975a599ea7c1a434f6475bd81b595f555eb4623c74fa08b40",
+      "elapsed_s": [
+        50.881,
+        57.0566
+      ],
+      "cpu_s": [
+        50.8178,
+        56.9896
+      ]
+    },
+    {
+      "system": "ac4",
+      "grade": 4,
+      "gap_scale": 0,
+      "input_sha256": "dc8035e34211673e5a75565e6a062de9d6c41a97032fe23c9067914d27159a8b",
+      "power": 1005.6367107276917,
+      "sensible_heat": 4602.246401929021,
+      "latent_heat": 343.38323932671835,
+      "room_W": 0.00023186206817626953,
+      "supersat_h": 0,
+      "over_h": 0,
+      "air_over_h": 0,
+      "unmet_unit_h": 0,
+      "binary_set_sha256": "2437cffa6700fedb713926825ee4df0c52fa5f927b6496d29517c5fea262cddb",
+      "diagnostic_set_sha256": "6cc24da57481df51cfa04bef4626235481290142f3f01a11226334136f73d01f",
+      "elapsed_s": [
+        22.7249,
+        22.3682
+      ],
+      "cpu_s": [
+        22.6448,
+        22.335
+      ]
+    },
+    {
+      "system": "ac4",
+      "grade": 4,
+      "gap_scale": 0.5,
+      "input_sha256": "8a3e0f7100974fd0611d58276b42ab6d4a8c95bf8628cbdb7feb966cfcdef93e",
+      "power": 1009.1187990512848,
+      "sensible_heat": 4600.2787646544575,
+      "latent_heat": 350.1189766652761,
+      "room_W": 0.00030308961868286133,
+      "supersat_h": 0,
+      "over_h": 0,
+      "air_over_h": 0,
+      "unmet_unit_h": 0,
+      "binary_set_sha256": "7ca1cca929c1066f2edc62ed298bc7a5a8dc440d27c41e5474a70d651604f8b7",
+      "diagnostic_set_sha256": "c3d9a4bf8fd0d9f93d1122814a50accb02289899e9719a85eb99f310b9ab2e16",
+      "elapsed_s": [
+        25.4498,
+        32.8036
+      ],
+      "cpu_s": [
+        25.3332,
+        32.7534
+      ]
+    },
+    {
+      "system": "ac4",
+      "grade": 4,
+      "gap_scale": 1,
+      "input_sha256": "fd5a34aea4e17d7b283396a02aef72d69b611617c9ca051a8b3ece64b7cf1c04",
+      "power": 1012.996052236557,
+      "sensible_heat": 4599.109456439644,
+      "latent_heat": 359.8961758929781,
+      "room_W": 0.0002522468566894531,
+      "supersat_h": 0,
+      "over_h": 0,
+      "air_over_h": 0,
+      "unmet_unit_h": 0,
+      "binary_set_sha256": "f5957a4f3e303033b63f295ddb90cf88a26947a63231464490f8e8174857aa7e",
+      "diagnostic_set_sha256": "3082b5162f6e6e67358b5efde75eabfef5f9852030006b8a3149c72d768290cd",
+      "elapsed_s": [
+        27.408,
+        31.4095
+      ],
+      "cpu_s": [
+        27.2904,
+        31.3278
+      ]
+    },
+    {
+      "system": "ac4",
+      "grade": 4,
+      "gap_scale": 2,
+      "input_sha256": "edc43cf9df1a7386913b8dd717b6026056708b09a4ad580511b2dd5911de6b1d",
+      "power": 1024.0451169376374,
+      "sensible_heat": 4613.789772357106,
+      "latent_heat": 383.15897684651884,
+      "room_W": 0.00028204917907714844,
+      "supersat_h": 0,
+      "over_h": 0,
+      "air_over_h": 0,
+      "unmet_unit_h": 0,
+      "binary_set_sha256": "8d975d511413cf4bc8e6ccec950229185160af71a4f97befe0017875d8f39541",
+      "diagnostic_set_sha256": "98e320585ae8016d0f0cd665464b0f7a64f3aeb08436b0e540b698363068dcd9",
+      "elapsed_s": [
+        30.3608,
+        30.1299
+      ],
+      "cpu_s": [
+        30.3056,
+        30.0891
+      ]
+    },
+    {
+      "system": "ac4",
+      "grade": 4,
+      "gap_scale": 4,
+      "input_sha256": "997a5b7157c0b91552c656003446b373f03eca9e2e82dee9c36e98198f3e9bcc",
+      "power": 1060.3834647712708,
+      "sensible_heat": 4705.902618270218,
+      "latent_heat": 434.19634291593997,
+      "room_W": 0.0002789497375488281,
+      "supersat_h": 0,
+      "over_h": 0,
+      "air_over_h": 0,
+      "unmet_unit_h": 3,
+      "binary_set_sha256": "de38e07872cfcd154821a5b52207cb71b69f68f7c6956d343af9b427031690af",
+      "diagnostic_set_sha256": "8a061fd8125cb4c0a0f12442a81cef4a5246f319f181c15bf613a8493e586e53",
+      "elapsed_s": [
+        29.0153,
+        38.1923
+      ],
+      "cpu_s": [
+        28.9501,
+        38.1466
+      ]
+    },
+    {
+      "system": "ac4",
+      "grade": 4,
+      "gap_scale": 8,
+      "input_sha256": "a7734bbb699559dd5947b78c82f84b1aeea0b79abfc246ef8bf7d815c6993104",
+      "power": 1155.5384120025635,
+      "sensible_heat": 4988.782504865169,
+      "latent_heat": 536.4285307713029,
+      "room_W": 0.0002573728561401367,
+      "supersat_h": 0,
+      "over_h": 0,
+      "air_over_h": 0,
+      "unmet_unit_h": 3,
+      "binary_set_sha256": "0577f76f5d6203834473bb221a132cdc13e761121f3b3566c549b02cbccff74f",
+      "diagnostic_set_sha256": "c4bfbf2133f09aa3ab9521f4461dcbf11bdc158eb2045169bc53599f63ea7fe8",
+      "elapsed_s": [
+        28.0456,
+        33.6857
+      ],
+      "cpu_s": [
+        27.9406,
+        33.5962
+      ]
+    },
+    {
+      "system": "ac4",
+      "grade": 5,
+      "gap_scale": 0,
+      "input_sha256": "432aa753e9d90038194619115e6d3e829e9bbf41b148546ec4147e18b26980f2",
+      "power": 840.9201042776108,
+      "sensible_heat": 3894.755418910861,
+      "latent_heat": 327.1406734352889,
+      "room_W": 0.0001621842384338379,
+      "supersat_h": 0,
+      "over_h": 0,
+      "air_over_h": 0,
+      "unmet_unit_h": 0,
+      "binary_set_sha256": "5f21a9b26f1255ddd0cb07f615e2a1bde4d3cd4d641e92a0ceb1e230dc07b236",
+      "diagnostic_set_sha256": "d0ba8d61532875a92dcceb319b7be4613b512e26ac72107d966396ae6f093539",
+      "elapsed_s": [
+        28.1703,
+        34.4586
+      ],
+      "cpu_s": [
+        28.1236,
+        34.4375
+      ]
+    },
+    {
+      "system": "ac4",
+      "grade": 5,
+      "gap_scale": 0.5,
+      "input_sha256": "da6be05230fba0c207351eec867e0a5a2a01161dcc015a0e979a7b65cb2f0833",
+      "power": 843.7081437911987,
+      "sensible_heat": 3891.223744214952,
+      "latent_heat": 333.5014193884761,
+      "room_W": 0.00015944242477416992,
+      "supersat_h": 0,
+      "over_h": 0,
+      "air_over_h": 0,
+      "unmet_unit_h": 0,
+      "binary_set_sha256": "5491b9495a1eac54c787d9ce43aff43a666c98739db8a705cd7bee7db360afe3",
+      "diagnostic_set_sha256": "111fb1134e9d629d5c26fb9b9aaf339961fb5bd372074cec84172dd337c08181",
+      "elapsed_s": [
+        33.9153,
+        46.1209
+      ],
+      "cpu_s": [
+        33.8129,
+        46.0307
+      ]
+    },
+    {
+      "system": "ac4",
+      "grade": 5,
+      "gap_scale": 1,
+      "input_sha256": "17f0c1310732e3fe19fd6ec8dfc236cbd90bb7bcfb5fc5fab986d44069a685c2",
+      "power": 846.9575665607452,
+      "sensible_heat": 3889.682535707414,
+      "latent_heat": 342.6439691438147,
+      "room_W": 0.0001653432846069336,
+      "supersat_h": 0,
+      "over_h": 0,
+      "air_over_h": 0,
+      "unmet_unit_h": 0,
+      "binary_set_sha256": "38294a671f71a9b0953fb075cc693f8a8ff9a3dca392c5dfb9e736319495f108",
+      "diagnostic_set_sha256": "cc15a842e3957e11ec2f2c07d762c2f366e7c2d596e90faa43450c16312ffc49",
+      "elapsed_s": [
+        33.8406,
+        42.3033
+      ],
+      "cpu_s": [
+        33.7417,
+        42.2684
+      ]
+    },
+    {
+      "system": "ac4",
+      "grade": 5,
+      "gap_scale": 2,
+      "input_sha256": "718b791bb586214201ff0b41719760ccafca1d8c273de8866e632e05233d6f9e",
+      "power": 858.9058796577453,
+      "sensible_heat": 3906.792781821251,
+      "latent_heat": 364.42817919230754,
+      "room_W": 0.00019890069961547852,
+      "supersat_h": 0,
+      "over_h": 0,
+      "air_over_h": 0,
+      "unmet_unit_h": 0,
+      "binary_set_sha256": "dc042864d8dcc61201019faf587185a4f0cfa73050a35792ef9d1ff82c14e017",
+      "diagnostic_set_sha256": "d01574d8fc025c7dd67223f3db0112292435ea266511ac7fc9dac4d4ca9ed73c",
+      "elapsed_s": [
+        40.1303,
+        36.8486
+      ],
+      "cpu_s": [
+        39.9907,
+        36.7359
+      ]
+    },
+    {
+      "system": "ac4",
+      "grade": 5,
+      "gap_scale": 4,
+      "input_sha256": "f3c6a25579c9069e23f03d41570693636908d5101149a4eae75efc67f4bb4758",
+      "power": 896.0956026973724,
+      "sensible_heat": 4004.9520217518807,
+      "latent_heat": 412.4858939620137,
+      "room_W": 0.00017377734184265137,
+      "supersat_h": 0,
+      "over_h": 0,
+      "air_over_h": 0,
+      "unmet_unit_h": 0,
+      "binary_set_sha256": "99d476d3932f9c49316d74fc6dc3f2c9e45bd428a66f1bb892093dbe8dae9f37",
+      "diagnostic_set_sha256": "21eedc3d74f540ebdb64ad6242498d9f67d80836f9e6377b94031464e787ed8d",
+      "elapsed_s": [
+        35.5683,
+        38.5742
+      ],
+      "cpu_s": [
+        35.4818,
+        38.4623
+      ]
+    },
+    {
+      "system": "ac4",
+      "grade": 5,
+      "gap_scale": 8,
+      "input_sha256": "aabae43cc6d8f2345f977a9ea349144e631018d207decf627fba231bf90b0354",
+      "power": 991.8224033756256,
+      "sensible_heat": 4296.073268299997,
+      "latent_heat": 508.1991318866935,
+      "room_W": 0.00026237964630126953,
+      "supersat_h": 0,
+      "over_h": 0,
+      "air_over_h": 0,
+      "unmet_unit_h": 2,
+      "binary_set_sha256": "7e5e3f2041a29b3ce6902cf6a504d02366b83511c4e583fa32e5881076f7576a",
+      "diagnostic_set_sha256": "87df276e16c5de106ca5f27d32690733a61d9a8b3cb0afda355c3b42b957d499",
+      "elapsed_s": [
+        35.9724,
+        39.0265
+      ],
+      "cpu_s": [
+        35.8517,
+        38.9512
+      ]
+    },
+    {
+      "system": "ac4",
+      "grade": 6,
+      "gap_scale": 0,
+      "input_sha256": "1e22ab726381ae83d2d5f52b141b78f65d7d4467eb26857ca7989247ba32c1ea",
+      "power": 732.2636329421997,
+      "sensible_heat": 3369.56512371254,
+      "latent_heat": 283.9346302405405,
+      "room_W": 0.0001532435417175293,
+      "supersat_h": 0,
+      "over_h": 0,
+      "air_over_h": 0,
+      "unmet_unit_h": 0,
+      "binary_set_sha256": "44457f430a6e21271ca54b6b54dd1c97c0e83c638898e5bfb9ee165b636cac61",
+      "diagnostic_set_sha256": "5dd1beda4c9bbb4ddffe58aa16aa8fd13ab20eabc90abaa8e362f43dba43f54a",
+      "elapsed_s": [
+        30.2263,
+        31.5566
+      ],
+      "cpu_s": [
+        30.1207,
+        31.5385
+      ]
+    },
+    {
+      "system": "ac4",
+      "grade": 6,
+      "gap_scale": 0.5,
+      "input_sha256": "6edafda1e81e5a9c73cbb4c51ea2d295bce7e7e083834863888bfdbe9785e225",
+      "power": 735.9059117660522,
+      "sensible_heat": 3366.637456656337,
+      "latent_heat": 289.40116599050486,
+      "room_W": 0.00018411874771118164,
+      "supersat_h": 0,
+      "over_h": 0,
+      "air_over_h": 0,
+      "unmet_unit_h": 0,
+      "binary_set_sha256": "3c3d5a55d110a1047732d3f2a0639431fff63a09ffaa44599cf01e6971b98d71",
+      "diagnostic_set_sha256": "a09d8324925a4c040ba1df189cccea00eef35a3ca57602d94d61ed043f85158c",
+      "elapsed_s": [
+        42.0839,
+        40.1219
+      ],
+      "cpu_s": [
+        41.9973,
+        40.0416
+      ]
+    },
+    {
+      "system": "ac4",
+      "grade": 6,
+      "gap_scale": 1,
+      "input_sha256": "9274054a0294d8a900ca953067c852626a0f0526b26ed448fc81c3d28853ba08",
+      "power": 739.1930871715546,
+      "sensible_heat": 3366.497402974844,
+      "latent_heat": 297.28691388525374,
+      "room_W": 0.00016099214553833008,
+      "supersat_h": 0,
+      "over_h": 0,
+      "air_over_h": 0,
+      "unmet_unit_h": 0,
+      "binary_set_sha256": "1300ba4b0f7870a8882b93addae521e40ee952996454d384d18f6c4d63e1ec1f",
+      "diagnostic_set_sha256": "c461995b2c2815c8a9c58f476e4239e5b7dbe2de03e7262d8474e541e02e20aa",
+      "elapsed_s": [
+        38.8942,
+        41.462
+      ],
+      "cpu_s": [
+        38.8018,
+        41.3773
+      ]
+    },
+    {
+      "system": "ac4",
+      "grade": 6,
+      "gap_scale": 2,
+      "input_sha256": "4b147c1ee95772fe5bff8c4a8b6b53b3e75220909bbf7e831c534728dcd6713f",
+      "power": 750.729035820961,
+      "sensible_heat": 3388.8141754745843,
+      "latent_heat": 316.404875544417,
+      "room_W": 0.00017437338829040527,
+      "supersat_h": 0,
+      "over_h": 0,
+      "air_over_h": 0,
+      "unmet_unit_h": 0,
+      "binary_set_sha256": "9fb95a2183ad7d70537b61697871c8d2a9dae54703128504cea2190911599f1c",
+      "diagnostic_set_sha256": "d810e2eecfecf10bbe73a5fa3b91bceee9bf8d404ab9ecd8169363d4b9dc32b4",
+      "elapsed_s": [
+        43.4523,
+        38.7425
+      ],
+      "cpu_s": [
+        43.3382,
+        38.6075
+      ]
+    },
+    {
+      "system": "ac4",
+      "grade": 6,
+      "gap_scale": 4,
+      "input_sha256": "c9c2b99f8d1c2872b4ad94eb41ea1480554e56f3c4af96951b3634f0fb891358",
+      "power": 791.1839983615876,
+      "sensible_heat": 3499.3229622948766,
+      "latent_heat": 358.3501541208993,
+      "room_W": 0.00017726421356201172,
+      "supersat_h": 0,
+      "over_h": 0,
+      "air_over_h": 0,
+      "unmet_unit_h": 0,
+      "binary_set_sha256": "d6690fac8091a3898dc53ffc067bffeb66c4ba99fd3660456f3704be00982539",
+      "diagnostic_set_sha256": "a963224c798a138c69e4d4e312879630bc6ec2c35ac83dab343a2ac82027155b",
+      "elapsed_s": [
+        38.5715,
+        38.7204
+      ],
+      "cpu_s": [
+        38.454,
+        38.627
+      ]
+    },
+    {
+      "system": "ac4",
+      "grade": 6,
+      "gap_scale": 8,
+      "input_sha256": "714420006077fda7d41c5b8828ccbdb35205347a4c82286994c7b25c6252f870",
+      "power": 888.060176498413,
+      "sensible_heat": 3817.7212330421207,
+      "latent_heat": 442.7872414212853,
+      "room_W": 0.0001742839813232422,
+      "supersat_h": 0,
+      "over_h": 0,
+      "air_over_h": 0,
+      "unmet_unit_h": 0,
+      "binary_set_sha256": "735ce49ef1696defa50a116c85a4632abc81f8b8d65158e8c6a84eb73ac20478",
+      "diagnostic_set_sha256": "01c1919a5022262b763573a88118c4670bf088db03313fb4c078314a3c16c5b2",
+      "elapsed_s": [
+        34.3228,
+        36.3102
+      ],
+      "cpu_s": [
+        34.2499,
+        36.1844
+      ]
+    },
+    {
+      "system": "ac4",
+      "grade": 7,
+      "gap_scale": 0,
+      "input_sha256": "a2b0c54324a90794bc9416cfc6b9aacfd130577c7247c3e52938a53bc458748c",
+      "power": 685.5810245952606,
+      "sensible_heat": 2929.9933282927873,
+      "latent_heat": 214.5220525958794,
+      "room_W": 0.0001487135887145996,
+      "supersat_h": 0,
+      "over_h": 0,
+      "air_over_h": 0,
+      "unmet_unit_h": 0,
+      "binary_set_sha256": "6a1174592c5b8dbf0ae2093113bf99e69f6c5aaa56e9a2e37830c7cdad70ca2c",
+      "diagnostic_set_sha256": "82a24440a6d816e966c174cf6a655115743a41161bde2739a3b4089d92fb2c84",
+      "elapsed_s": [
+        34.8562,
+        38.8208
+      ],
+      "cpu_s": [
+        34.7872,
+        38.7751
+      ]
+    },
+    {
+      "system": "ac4",
+      "grade": 7,
+      "gap_scale": 0.5,
+      "input_sha256": "493e3ceafdf74da3badb4e18f3dfc41707864e62c01fe079c8adfa9bd65f0be8",
+      "power": 690.3923061065674,
+      "sensible_heat": 2930.8434742623567,
+      "latent_heat": 218.56294446207528,
+      "room_W": 0.0001646280288696289,
+      "supersat_h": 0,
+      "over_h": 0,
+      "air_over_h": 0,
+      "unmet_unit_h": 0,
+      "binary_set_sha256": "4ae92409382f69ee77a9a1160cbc71708eb1fe69da150f86596031b8369ebe65",
+      "diagnostic_set_sha256": "5dd84367c7dad9e373db4fbd1175bbea1fa6a00dd3464cd88bc83e6526d26218",
+      "elapsed_s": [
+        40.2148,
+        37.2883
+      ],
+      "cpu_s": [
+        40.1184,
+        37.2182
+      ]
+    },
+    {
+      "system": "ac4",
+      "grade": 7,
+      "gap_scale": 1,
+      "input_sha256": "5af577d3d06e9cfa27155c70b0dc4e1fbd2cad77ab1751c3eb24d879206d5f9b",
+      "power": 695.3653899173737,
+      "sensible_heat": 2934.9316651239396,
+      "latent_heat": 224.48798462009748,
+      "room_W": 0.00015461444854736328,
+      "supersat_h": 0,
+      "over_h": 0,
+      "air_over_h": 0,
+      "unmet_unit_h": 0,
+      "binary_set_sha256": "70c3c027f5c162bf265c3a996799bd36e82b580775e9cb3dfe52e6b7927fc807",
+      "diagnostic_set_sha256": "a15e3cfec6896265fa8d2e5d3e55f29f8c88f45d1c5fed59e00ee20874314867",
+      "elapsed_s": [
+        39.2837,
+        40.1109
+      ],
+      "cpu_s": [
+        39.1801,
+        39.9804
+      ]
+    },
+    {
+      "system": "ac4",
+      "grade": 7,
+      "gap_scale": 2,
+      "input_sha256": "be4bf1196fa7bd0dc1d251c7e01d03f0b10cda77429327291a849e3d14104c05",
+      "power": 708.071664428711,
+      "sensible_heat": 2968.8270518687964,
+      "latent_heat": 239.2135229942905,
+      "room_W": 0.00019368529319763184,
+      "supersat_h": 0,
+      "over_h": 0,
+      "air_over_h": 0,
+      "unmet_unit_h": 0,
+      "binary_set_sha256": "a41016493c37a4afc4f820845a575e8a5e5877e01373509ef87248a35d669fb4",
+      "diagnostic_set_sha256": "3cbb7db832dede71ddd4b03a18dc0f0a2e9f92ed19ff4bee3ef160ba82935178",
+      "elapsed_s": [
+        38.2668,
+        45.757
+      ],
+      "cpu_s": [
+        38.1942,
+        45.6483
+      ]
+    },
+    {
+      "system": "ac4",
+      "grade": 7,
+      "gap_scale": 4,
+      "input_sha256": "1e72287f350529c10afd18dd998e1e8fdc1288c3d813b449ba9eee47054c9747",
+      "power": 748.2940271224976,
+      "sensible_heat": 3110.760142988201,
+      "latent_heat": 271.87359610166703,
+      "room_W": 0.0001538395881652832,
+      "supersat_h": 0,
+      "over_h": 0,
+      "air_over_h": 0,
+      "unmet_unit_h": 0,
+      "binary_set_sha256": "9fbcc20c812242d7bf49373700d69cef9fddc4b41c4abe46c47b8af322330d46",
+      "diagnostic_set_sha256": "b4da9f110085b8cb2aef38dc643b4792c14cffa7f5a62b50777108634278eda4",
+      "elapsed_s": [
+        41.5815,
+        44.9366
+      ],
+      "cpu_s": [
+        41.5436,
+        44.8304
+      ]
+    },
+    {
+      "system": "ac4",
+      "grade": 7,
+      "gap_scale": 8,
+      "input_sha256": "4158c3bdcdcfc2ec3052218303ab20d5dc699f96de753b8f4b17a95fa02a922d",
+      "power": 844.5576437664032,
+      "sensible_heat": 3492.8881271300615,
+      "latent_heat": 339.6526543701357,
+      "room_W": 0.00018960237503051758,
+      "supersat_h": 0,
+      "over_h": 0,
+      "air_over_h": 0,
+      "unmet_unit_h": 0,
+      "binary_set_sha256": "24f22932f1e7191cb53c5a7c6d10b6d8a908f6520526181058a7a3b2d506ec83",
+      "diagnostic_set_sha256": "bbb64790b9b1c55a84ccc37d8cb33185d45df3530a6991d85ebccb610997f61e",
+      "elapsed_s": [
+        38.8761,
+        45.933
+      ],
+      "cpu_s": [
+        38.8502,
+        45.8443
+      ]
+    }
+  ],
+  "control_checks": [
+    {
+      "system": "05p",
+      "grade": 6,
+      "gap_scale": 8,
+      "moist_enthalpy": false,
+      "input_sha256": "e5dca131a3660912ded9f724e89df736202c87e501d7e23207d1f21844c8a482",
+      "binary_set_sha256": "343abc293b37ba580a47445b25bbe468ac3a564a3c3af3fec8154dc801b7b6ec",
+      "coupled_iterations": 57680,
+      "aircon_recalc_total": 3053,
+      "pressure_solve_calls": 25453,
+      "outer_iterations": 22170,
+      "newton_accepted": 8785
+    },
+    {
+      "system": "ac4",
+      "grade": 6,
+      "gap_scale": 8,
+      "moist_enthalpy": false,
+      "input_sha256": "714420006077fda7d41c5b8828ccbdb35205347a4c82286994c7b25c6252f870",
+      "binary_set_sha256": "735ce49ef1696defa50a116c85a4632abc81f8b8d65158e8c6a84eb73ac20478",
+      "coupled_iterations": 35609,
+      "aircon_recalc_total": 2513,
+      "pressure_solve_calls": 18519,
+      "outer_iterations": 21977,
+      "newton_accepted": 8727
+    },
+    {
+      "system": "05p",
+      "grade": 6,
+      "gap_scale": 8,
+      "moist_enthalpy": true,
+      "input_sha256": "53ff2e5696d58b9670c203092575aa8aef2728474401bef3ee07ee85444491d3",
+      "binary_set_sha256": "8e6ac8f9eb43c4b12f32cf51e852ae89d0641996a69c9218cef233135c17de48",
+      "coupled_iterations": 458472,
+      "aircon_recalc_total": 147932,
+      "pressure_solve_calls": 458472,
+      "outer_iterations": 176699,
+      "newton_accepted": null
+    },
+    {
+      "system": "ac4",
+      "grade": 6,
+      "gap_scale": 8,
+      "moist_enthalpy": true,
+      "input_sha256": "25b8bb53d26159e6f06d9ccfcb96a84e66b30928ea8577ffe4f542422cb7f887",
+      "binary_set_sha256": "3db7a176a6175aa25cd9ef086377c8a9051b80108eec8f8dd9ccae4d7c4bce1c",
+      "coupled_iterations": 118849,
+      "aircon_recalc_total": 19803,
+      "pressure_solve_calls": 118849,
+      "outer_iterations": 48243,
+      "newton_accepted": null
+    }
+  ],
+  "paired_runs": [
+    {
+      "system": "05p",
+      "pair": 0,
+      "solver": "base422",
+      "elapsed": 58.76360821699927,
+      "cpu": 58.690751999999996,
+      "aircon_ms": 759.2548199999982,
+      "humidity_ms": 3933.1521490000064,
+      "pressure_ms": 3997.283933999993,
+      "thermal_ms": 6956.861379999989
+    },
+    {
+      "system": "05p",
+      "pair": 0,
+      "solver": "clean422",
+      "elapsed": 56.38086650000332,
+      "cpu": 56.330237000000004,
+      "aircon_ms": 715.1521239999979,
+      "humidity_ms": 3836.452351000001,
+      "pressure_ms": 3964.1939580000067,
+      "thermal_ms": 6425.330401000001
+    },
+    {
+      "system": "05p",
+      "pair": 1,
+      "solver": "base422",
+      "elapsed": 59.3447854180049,
+      "cpu": 59.33295099999998,
+      "aircon_ms": 691.5643329999992,
+      "humidity_ms": 3935.6296409999986,
+      "pressure_ms": 4043.132389000007,
+      "thermal_ms": 6687.413703999981
+    },
+    {
+      "system": "05p",
+      "pair": 1,
+      "solver": "clean422",
+      "elapsed": 56.075980392997735,
+      "cpu": 56.065546999999995,
+      "aircon_ms": 697.8775059999998,
+      "humidity_ms": 3784.189459000013,
+      "pressure_ms": 3857.3502230000104,
+      "thermal_ms": 6500.024036999992
+    },
+    {
+      "system": "05p",
+      "pair": 2,
+      "solver": "base422",
+      "elapsed": 65.92096984099771,
+      "cpu": 65.81675500000003,
+      "aircon_ms": 803.8223909999991,
+      "humidity_ms": 4415.353797999999,
+      "pressure_ms": 4534.007534999997,
+      "thermal_ms": 7482.846823999989
+    },
+    {
+      "system": "05p",
+      "pair": 2,
+      "solver": "clean422",
+      "elapsed": 71.31070678400283,
+      "cpu": 71.26085,
+      "aircon_ms": 833.5962519999991,
+      "humidity_ms": 4599.6017439999905,
+      "pressure_ms": 4682.711382000002,
+      "thermal_ms": 8250.19115099998
+    },
+    {
+      "system": "05p",
+      "pair": 3,
+      "solver": "base422",
+      "elapsed": 66.56104669100023,
+      "cpu": 66.46526799999998,
+      "aircon_ms": 854.1460489999979,
+      "humidity_ms": 4576.454127000025,
+      "pressure_ms": 4508.371866999996,
+      "thermal_ms": 7822.598369999981
+    },
+    {
+      "system": "05p",
+      "pair": 3,
+      "solver": "clean422",
+      "elapsed": 75.94165109199821,
+      "cpu": 75.891887,
+      "aircon_ms": 986.4959200000022,
+      "humidity_ms": 5248.777001999991,
+      "pressure_ms": 5033.277486000001,
+      "thermal_ms": 8867.24676499998
+    },
+    {
+      "system": "05p",
+      "pair": 4,
+      "solver": "base422",
+      "elapsed": 66.92535917499481,
+      "cpu": 66.76285700000005,
+      "aircon_ms": 891.4888439999959,
+      "humidity_ms": 4319.866065999985,
+      "pressure_ms": 4405.520591999997,
+      "thermal_ms": 7035.730819000015
+    },
+    {
+      "system": "05p",
+      "pair": 4,
+      "solver": "clean422",
+      "elapsed": 56.87069551899913,
+      "cpu": 56.718794999999886,
+      "aircon_ms": 717.4763680000018,
+      "humidity_ms": 3949.5768570000055,
+      "pressure_ms": 3990.6999050000036,
+      "thermal_ms": 6424.511249999995
+    },
+    {
+      "system": "05p",
+      "pair": 5,
+      "solver": "base422",
+      "elapsed": 53.8343121709986,
+      "cpu": 53.70729599999993,
+      "aircon_ms": 667.1938580000025,
+      "humidity_ms": 3770.256382999992,
+      "pressure_ms": 3760.4153150000043,
+      "thermal_ms": 6141.471332
+    },
+    {
+      "system": "05p",
+      "pair": 5,
+      "solver": "clean422",
+      "elapsed": 54.762655398997595,
+      "cpu": 54.63141400000006,
+      "aircon_ms": 697.9129669999982,
+      "humidity_ms": 3754.571438999992,
+      "pressure_ms": 3797.366287000013,
+      "thermal_ms": 6136.686884
+    },
+    {
+      "system": "ac4",
+      "pair": 0,
+      "solver": "base422",
+      "elapsed": 37.57106130300235,
+      "cpu": 37.464420999999994,
+      "aircon_ms": 403.2546010000006,
+      "humidity_ms": 2403.358519,
+      "pressure_ms": 2489.448268999999,
+      "thermal_ms": 4494.549541999999
+    },
+    {
+      "system": "ac4",
+      "pair": 0,
+      "solver": "clean422",
+      "elapsed": 37.49160370699974,
+      "cpu": 37.42624,
+      "aircon_ms": 407.72526300000044,
+      "humidity_ms": 2378.206605000004,
+      "pressure_ms": 2530.1207539999978,
+      "thermal_ms": 4549.729029999993
+    },
+    {
+      "system": "ac4",
+      "pair": 1,
+      "solver": "base422",
+      "elapsed": 38.35055976500007,
+      "cpu": 38.23904000000002,
+      "aircon_ms": 416.128282000001,
+      "humidity_ms": 2426.000060999988,
+      "pressure_ms": 2572.78046,
+      "thermal_ms": 4600.129959000003
+    },
+    {
+      "system": "ac4",
+      "pair": 1,
+      "solver": "clean422",
+      "elapsed": 39.59100737800327,
+      "cpu": 39.511555999999985,
+      "aircon_ms": 386.8213470000001,
+      "humidity_ms": 2424.9671299999986,
+      "pressure_ms": 2500.8259340000054,
+      "thermal_ms": 4725.808278
+    },
+    {
+      "system": "ac4",
+      "pair": 2,
+      "solver": "base422",
+      "elapsed": 38.457209950000106,
+      "cpu": 38.348206000000005,
+      "aircon_ms": 383.75041799999883,
+      "humidity_ms": 2396.0679469999923,
+      "pressure_ms": 2576.0838130000047,
+      "thermal_ms": 4764.278773999996
+    },
+    {
+      "system": "ac4",
+      "pair": 2,
+      "solver": "clean422",
+      "elapsed": 40.504499964998104,
+      "cpu": 40.35154499999999,
+      "aircon_ms": 425.31669400000055,
+      "humidity_ms": 2594.5264699999984,
+      "pressure_ms": 2656.2818870000074,
+      "thermal_ms": 4918.432753999994
+    },
+    {
+      "system": "ac4",
+      "pair": 3,
+      "solver": "base422",
+      "elapsed": 43.84348169800069,
+      "cpu": 43.75890800000002,
+      "aircon_ms": 448.4854890000001,
+      "humidity_ms": 2705.8940129999996,
+      "pressure_ms": 2802.8532259999943,
+      "thermal_ms": 5170.589513000008
+    },
+    {
+      "system": "ac4",
+      "pair": 3,
+      "solver": "clean422",
+      "elapsed": 45.8246341769991,
+      "cpu": 45.700422,
+      "aircon_ms": 472.83837700000066,
+      "humidity_ms": 2891.7895739999954,
+      "pressure_ms": 2931.0260060000037,
+      "thermal_ms": 5594.179011999994
+    },
+    {
+      "system": "ac4",
+      "pair": 4,
+      "solver": "base422",
+      "elapsed": 51.586267479004164,
+      "cpu": 51.440736999999956,
+      "aircon_ms": 569.9110819999976,
+      "humidity_ms": 3074.667613000008,
+      "pressure_ms": 3208.7785449999947,
+      "thermal_ms": 5975.379557999999
+    },
+    {
+      "system": "ac4",
+      "pair": 4,
+      "solver": "clean422",
+      "elapsed": 50.28397132200189,
+      "cpu": 50.136743000000024,
+      "aircon_ms": 485.9989780000006,
+      "humidity_ms": 2957.640480000007,
+      "pressure_ms": 3147.5494950000075,
+      "thermal_ms": 6184.213119000009
+    },
+    {
+      "system": "ac4",
+      "pair": 5,
+      "solver": "base422",
+      "elapsed": 48.301860034996935,
+      "cpu": 48.177503,
+      "aircon_ms": 476.389223,
+      "humidity_ms": 2791.572540999996,
+      "pressure_ms": 2963.8273489999974,
+      "thermal_ms": 5848.461642000009
+    },
+    {
+      "system": "ac4",
+      "pair": 5,
+      "solver": "clean422",
+      "elapsed": 51.19942454599368,
+      "cpu": 51.00304299999999,
+      "aircon_ms": 566.8266529999983,
+      "humidity_ms": 3030.0037130000032,
+      "pressure_ms": 3136.1761439999937,
+      "thermal_ms": 6142.870630999999
+    }
+  ],
+  "profile_replay": {
+    "summary": {
+      "success": 341,
+      "profiles": 341,
+      "rows": 248879,
+      "omitted": 0,
+      "files": 9407,
+      "retry": 8,
+      "rejected": 0
+    },
+    "exits": {
+      "capacity": 14106,
+      "humidity": 221784,
+      "accepted": 12361,
+      "onoff": 276,
+      "flow": 256,
+      "early_stop": 16,
+      "acceptance_rejected": 54,
+      "humidity_search": 26
+    },
+    "same_errors": 5,
+    "differences": 0
+  }
+}
