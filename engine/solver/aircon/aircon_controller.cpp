@@ -164,17 +164,6 @@ void AirconController::initializeModels(ThermalNetwork& thermalNetwork,
     writeDomainLog(logs, "空調", "モデル初期化総数: " + std::to_string(initialized) + "台");
 }
 
-void AirconController::registerModelForTesting(const std::string& airconKey,
-                                               std::unique_ptr<acmodel::AirconSpec> model) {
-    airconModels[airconKey] = std::move(model);
-    if (std::find(airconKeysOrdered_.begin(), airconKeysOrdered_.end(), airconKey) ==
-        airconKeysOrdered_.end()) {
-        airconKeysOrdered_.push_back(airconKey);
-        std::sort(airconKeysOrdered_.begin(), airconKeysOrdered_.end());
-    }
-    airconKeysCacheInitialized_ = true;
-}
-
 acmodel::AirconSpec* AirconController::getModel(const std::string& airconKey) const {
     auto it = airconModels.find(airconKey);
     if (it == airconModels.end()) {
