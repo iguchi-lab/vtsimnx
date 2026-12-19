@@ -4,6 +4,8 @@ on:
     branches: [main]
     paths:
       - engine/solver/simulation_data_profile.h
+      - engine/solver/app/vtsimnx_app.cpp
+      - engine/solver/simulation_timestep_result.cpp
   workflow_dispatch:
     inputs:
       mode:
@@ -24,6 +26,8 @@ concurrency:
 
 jobs:
   validate:
+    # Only #420 performance PRs run the costly automatic profile.
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.head_ref, 'perf/420-')
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     strategy:
@@ -47,7 +51,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           path: baseline
-          ref: 546ba96503e4c7950a895c2dbf5c3255a7800c15
+          # Incremental PR comparison uses the #458 candidate tree, while manual
+          # final-grid validation retains the #417 baseline. Do not merge the
+          # dependent draft until #458 has passed and been merged.
+          ref: ${{ github.event_name == 'pull_request' && 'a854eabe200b719af5b0add57f73ff647200b4d2' || '546ba96503e4c7950a895c2dbf5c3255a7800c15' }}
           persist-credentials: false
       - name: Build both solvers in Release mode
         run: |
