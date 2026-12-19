@@ -776,6 +776,133 @@ bool improve(const Model& model, Vec& y, Evaluation& ev, int size, Result& resul
     }
     return false;
 }
+// Short-lived view of one fully expanded candidate. Verification only reads
+// the network. A rejected direct solve must not seed the sequential fallback.
+struct TrialCandidate {
+    const Model& model;
+    const Vec& y;
+    const Evaluation& ev;
+    Result& result;
+
+    bool reject(const char* reason) const {
+        result.rejection = reason;
+        return false;
+    }
+
+    bool verifyDirect(const SimulationConstants& constants) const {
+        const auto& graph = model.vg;
+        // A zero residual alone does not identify an unanchored network.
+        if (result.fullHeatResidual > effectiveThermalBalanceToleranceW(constants) ||
+            !ev.jac.fullPivLu().isInvertible()) return reject("full_jacobian");
+        for (int i : model.outlets) {
+            const auto& ac = model.tg[model.retained[i]];
+            const bool constrained = model.outlets.size() == 1 &&
+                aircon::capacity::heatingConstraintEnabled(ac);
+            if (!constrained && (ac.model!="RAC" || ac.in_node!=ac.set_node ||
+                ac.control_mode!=AirconControlMode::TemperaturePriority)) continue;
+            // The constraint column names the solved inlet, not the previous state.
+            const int room = model.full.colIndices[i].front();
+            double flow = 0.;
+            for (const auto& f : model.stagedFlows) {
+                const auto& a = graph[boost::source(f.edge,graph)].key;
+                const auto& b = graph[boost::target(f.edge,graph)].key;
+                if (a==ac.in_node && b==ac.key && f.volume>0.) flow += f.volume*f.ratio;
+                if (b==ac.in_node && a==ac.key && f.volume<0.) flow -= f.volume*f.ratio;
+            }
+            if (constrained) {
+                // The fixed-temperature Newton trial cannot enforce a
+                // binding heat rate. Defer before committing any state.
+                std::string source;
+                const auto rating = aircon::capacity::resolveMaxHeatCapacity(
+                    ac, OperationMode::Heating, source);
+                const double cp = constants.humidityCalc
+                    ? thermal_moist_air::moistAirCp(model.tg[model.retained[room]].current_x)
+                    : archenv::SPECIFIC_HEAT_AIR;
+                const double load = thermal_moist_air::massFlowKgPerS(flow) *
+                    cp * (model.x[i] - model.x[room]);
+                if (rating && load > *rating) return reject("heating_capacity");
+                continue;
+            }
+            if (!feasibleRacTrial(ac,model.x[room],model.tg[model.retained[room]].current_x,
+                                  model.x[i],flow,constants.humidityCalc,&result.rejection)) return false;
+        }
+        return true;
+    }
+
+    bool commitDirect(ThermalNetwork& thermal, Graph& graph, bool hvac, bool solveDuct, bool refresh) const {
+        const int n = model.nt, np = model.np;
+        auto& ctx = thermal.directTContext();
+        ThermalSolverLinearDirect::detail::ensureThermalTopology(thermal,ctx);
+        if (ctx.topology.parameterIndexToVertex.size()+model.recovery.size() != model.x.size()) return reject("topology");
+        // No writes to either physical state until the full candidate is checked.
+        // A Newton commit changes flow and room temperatures, not the
+        // constant rows (no advection or controlled rooms). Preserve the
+        // sequential Schur factor only for the same verified wall block.
+        auto& plan = ctx.system.constantRows;
+        if (plan.valid && (!result.reusedWallFactor ||
+            !plan.matches(ctx.topology.parameterIndexToVertex.size(),
+                ThermalSolverLinearDirect::detail::computeCoeffSignatureBreakdown(
+                    thermal.getGraph(),ctx.topology).enableSig,false))) {
+            plan.valid = false;
+            ctx.schur.reset();
+        }
+        ctx.solutionReuse.valid = false;
+        ctx.postprocessReuse.valid = false;
+        ctx.topology.moist.enabled = false;
+        if (hvac) {
+            ctx.topology.rhsCoeffSig = 0;
+            ThermalSolverLinearDirect::detail::fillFixedRowAirconVertex(
+                thermal.getGraph(),ctx.topology);
+        }
+        auto& tg = thermal.getGraph();
+        for (int i=0; i<n; ++i) tg[model.retained[i]].current_t = model.x[i];
+        for (std::size_t i=0; i<model.walls.size(); ++i)
+            tg[model.walls[i]].current_t = model.x[n+i];
+        if (solveDuct && model.duct->limited) {
+            const int coil = model.outlets.front();
+            auto& ac = tg[model.retained[coil]];
+            ac.current_pre_temp = model.x[model.full.colIndices[coil].front()];
+            ac.aircon_control_state = AirconControlState::CapacityLimited;
+            result.ductHeatingLimited = model.duct->sign > 0.;
+            result.ductCoolingLimited = model.duct->sign < 0.;
+        } else if (refresh) {
+            auto& ac = tg[model.retained[model.outlets.front()]];
+            ac.current_pre_temp = ac.current_requested_pre_temp;
+            ac.aircon_control_state = AirconControlState::SetpointControlled;
+        }
+        if (solveDuct)
+            aircon::airflow::applyFanAffinity(graph[model.duct->fan],y[np+n+1]);
+        for (const auto& f : model.stagedFlows) {
+            graph[f.edge].flow_rate = f.volume;
+            graph[f.edge].advection_density_ratio = f.ratio;
+        }
+        return true;
+    }
+
+    void finish(VentilationNetwork& vent, ThermalNetwork& thermal,
+                const SimulationConstants& constants, bool direct) const {
+        auto& graph = vent.getGraph();
+        const int np = model.np;
+        for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
+            if (model.pi[v]>=0) graph[v].current_p=y[model.pi[v]];
+            if (model.ti[v]>=0) graph[v].current_t=y[np+model.ti[v]];
+        }
+        if (direct) {
+            vent.refreshDensityCache();
+            vent.setLastPressureConverged(true);
+            thermal.syncFlowRatesFromVentilationNetwork(vent);
+            if (result.ductCoolingLimited && !constants.moistureCouplingEnabled) {
+                // Feed the solved boundary into the upcoming moisture
+                // solve. The controller checks it again at the new return x.
+                const auto& ac = model.tg[model.retained[model.outlets.front()]];
+                aircon::latent::applySupplyHumidityToAirconNode(
+                    thermal, ac.key, ev.coolingLoads, aircon::tol::kSupplyX, 1.);
+            }
+            // The outer accepted-state check computes heat rates and thermal diagnostics.
+        }
+        result.accepted = true;
+    }
+};
 } // namespace
 
 static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
@@ -889,107 +1016,13 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
                     (!d.limited && y[np+n] > d.maximum)) return reject("duct_load");
             }
             if (!model.checkFull(y,ev,result,direct)) return reject("full_balance");
+            const TrialCandidate candidate{model, y, ev, result};
             if (direct) {
-                // A zero residual alone does not identify an unanchored network.
-                if (result.fullHeatResidual > effectiveThermalBalanceToleranceW(constants) ||
-                    !ev.jac.fullPivLu().isInvertible()) return reject("full_jacobian");
-                for (int i : model.outlets) {
-                    const auto& ac = model.tg[model.retained[i]];
-                    const bool constrained = model.outlets.size() == 1 &&
-                        aircon::capacity::heatingConstraintEnabled(ac);
-                    if (!constrained && (ac.model!="RAC" || ac.in_node!=ac.set_node ||
-                        ac.control_mode!=AirconControlMode::TemperaturePriority)) continue;
-                    // The constraint column names the solved inlet, not the previous state.
-                    const int room = model.full.colIndices[i].front();
-                    double flow = 0.;
-                    for (const auto& f : model.stagedFlows) {
-                        const auto& a = graph[boost::source(f.edge,graph)].key;
-                        const auto& b = graph[boost::target(f.edge,graph)].key;
-                        if (a==ac.in_node && b==ac.key && f.volume>0.) flow += f.volume*f.ratio;
-                        if (b==ac.in_node && a==ac.key && f.volume<0.) flow -= f.volume*f.ratio;
-                    }
-                    if (constrained) {
-                        // The fixed-temperature Newton trial cannot enforce a
-                        // binding heat rate. Defer before committing any state.
-                        std::string source;
-                        const auto rating = aircon::capacity::resolveMaxHeatCapacity(
-                            ac, OperationMode::Heating, source);
-                        const double cp = constants.humidityCalc
-                            ? thermal_moist_air::moistAirCp(model.tg[model.retained[room]].current_x)
-                            : archenv::SPECIFIC_HEAT_AIR;
-                        const double load = thermal_moist_air::massFlowKgPerS(flow) *
-                            cp * (model.x[i] - model.x[room]);
-                        if (rating && load > *rating) return reject("heating_capacity");
-                        continue;
-                    }
-                    if (!feasibleRacTrial(ac,model.x[room],model.tg[model.retained[room]].current_x,
-                                          model.x[i],flow,constants.humidityCalc,&result.rejection)) return result;
-                }
+                if (!candidate.verifyDirect(constants)) return result;
                 if (profile) profile->enter(NewtonProfile::Commit);
-                auto& ctx = thermal.directTContext();
-                ThermalSolverLinearDirect::detail::ensureThermalTopology(thermal,ctx);
-                if (ctx.topology.parameterIndexToVertex.size()+model.recovery.size() != model.x.size()) return reject("topology");
-                // No writes to either physical state until the full candidate is checked.
-                // A Newton commit changes flow and room temperatures, not the
-                // constant rows (no advection or controlled rooms). Preserve the
-                // sequential Schur factor only for the same verified wall block.
-                auto& plan = ctx.system.constantRows;
-                if (plan.valid && (!result.reusedWallFactor ||
-                    !plan.matches(ctx.topology.parameterIndexToVertex.size(),
-                        ThermalSolverLinearDirect::detail::computeCoeffSignatureBreakdown(
-                            thermal.getGraph(),ctx.topology).enableSig,false))) {
-                    plan.valid = false;
-                    ctx.schur.reset();
-                }
-                ctx.solutionReuse.valid = false;
-                ctx.postprocessReuse.valid = false;
-                ctx.topology.moist.enabled = false;
-                if (hvac) {
-                    ctx.topology.rhsCoeffSig = 0;
-                    ThermalSolverLinearDirect::detail::fillFixedRowAirconVertex(
-                        thermal.getGraph(),ctx.topology);
-                }
-                auto& tg = thermal.getGraph();
-                for (int i=0; i<n; ++i) tg[model.retained[i]].current_t = model.x[i];
-                for (std::size_t i=0; i<model.walls.size(); ++i)
-                    tg[model.walls[i]].current_t = model.x[n+i];
-                if (solveDuct && model.duct->limited) {
-                    const int coil = model.outlets.front();
-                    auto& ac = tg[model.retained[coil]];
-                    ac.current_pre_temp = model.x[model.full.colIndices[coil].front()];
-                    ac.aircon_control_state = AirconControlState::CapacityLimited;
-                    result.ductHeatingLimited = model.duct->sign > 0.;
-                    result.ductCoolingLimited = model.duct->sign < 0.;
-                } else if (refresh) {
-                    auto& ac = tg[model.retained[model.outlets.front()]];
-                    ac.current_pre_temp = ac.current_requested_pre_temp;
-                    ac.aircon_control_state = AirconControlState::SetpointControlled;
-                }
-                if (solveDuct)
-                    aircon::airflow::applyFanAffinity(graph[model.duct->fan],y[np+n+1]);
-                for (const auto& f : model.stagedFlows) {
-                    graph[f.edge].flow_rate = f.volume;
-                    graph[f.edge].advection_density_ratio = f.ratio;
-                }
+                if (!candidate.commitDirect(thermal, graph, hvac, solveDuct, refresh)) return result;
             }
-            for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
-                if (model.pi[v]>=0) graph[v].current_p=y[model.pi[v]];
-                if (model.ti[v]>=0) graph[v].current_t=y[np+model.ti[v]];
-            }
-            if (direct) {
-                vent.refreshDensityCache();
-                vent.setLastPressureConverged(true);
-                thermal.syncFlowRatesFromVentilationNetwork(vent);
-                if (result.ductCoolingLimited && !constants.moistureCouplingEnabled) {
-                    // Feed the solved boundary into the upcoming moisture
-                    // solve. The controller checks it again at the new return x.
-                    const auto& ac = model.tg[model.retained[model.outlets.front()]];
-                    aircon::latent::applySupplyHumidityToAirconNode(
-                        thermal, ac.key, ev.coolingLoads, aircon::tol::kSupplyX, 1.);
-                }
-                // The outer accepted-state check computes heat rates and thermal diagnostics.
-            }
-            result.accepted = true;
+            candidate.finish(vent, thermal, constants, direct);
             return result;
         }
         if (it == 100) break;
