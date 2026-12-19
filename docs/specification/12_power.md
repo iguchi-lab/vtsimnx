@@ -19,7 +19,9 @@
 | CRIEPI | [家庭用エアコンの熱源特性モデルの開発 その1 冷房運転時モデル](https://doi.org/10.18948/shase.38.190_41) | 冷凍サイクル温度差の下限5 Kは独自補正。 |
 | DUCT_CENTRAL | [pyhees 第4章第2節と付録の照合箇所](../../engine/docs/duct_central_model_validation.md) | 暖房COPの分子は室への供給顕熱で、霜取りで増加する圧縮機負荷を含めない。最低能力未満の断続運転は試験用の別経路。 |
 
-上表は照合先と現行仕様を示す。参照版・コミットを固定した3機種の独立検算、CRIEPI暖房の参照元と霜取り時のCOP定義の照合は未完了である。
+pyhees の照合はコミット `97d4e08ff0ca321ad45800d4bb607dcbda18be7f` で行った。RAC の [C_af,H](https://github.com/BRI-EES-House/pyhees/blob/97d4e08ff0ca321ad45800d4bb607dcbda18be7f/src/pyhees/section4_3.py#L147-L156) は0.8、[C_hm,C](https://github.com/BRI-EES-House/pyhees/blob/97d4e08ff0ca321ad45800d4bb607dcbda18be7f/src/pyhees/section4_3.py#L754-L763) は1.15で現行値と一致する。
+
+ダクト暖房は [霜取り補正を含む熱源負荷](https://github.com/BRI-EES-House/pyhees/blob/97d4e08ff0ca321ad45800d4bb607dcbda18be7f/src/pyhees/section4_2_a.py#L202-L232) を使い、[圧縮機と送風機の合計消費電力量](https://github.com/BRI-EES-House/pyhees/blob/97d4e08ff0ca321ad45800d4bb607dcbda18be7f/src/pyhees/section4_2_a.py#L117-L122) を返す。この返り値から表示用COPの分子は確定できない。3機種の独立参照値による電力・COPの全体検算とCRIEPI暖房の参照元確認は未完了である。
 
 ## 2. ソルバからの呼出し
 
