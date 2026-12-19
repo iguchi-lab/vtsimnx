@@ -48,12 +48,12 @@ void endTimestepDuration(OnOffDurationState& state, bool beganOn, bool endedOn) 
 
 std::uint32_t resolveMinOnTimesteps(std::optional<std::uint32_t> perNode,
                                     std::uint32_t simulationDefault) {
-    return perNode.has_value() ? *perNode : simulationDefault;
+    return perNode.value_or(simulationDefault);
 }
 
 std::uint32_t resolveMinOffTimesteps(std::optional<std::uint32_t> perNode,
                                      std::uint32_t simulationDefault) {
-    return perNode.has_value() ? *perNode : simulationDefault;
+    return perNode.value_or(simulationDefault);
 }
 
 bool shouldThrottleOnOffControl(const OnOffTimingLimits& limits) {
@@ -69,21 +69,9 @@ DurationGuardResult applyMinOnOffDuration(bool proposedOn,
                                           const OnOffDurationState& state,
                                           std::uint32_t minOnTimesteps,
                                           std::uint32_t minOffTimesteps) {
-    DurationGuardResult out;
-    out.shouldBeOn = proposedOn;
-    if (proposedOn == currentlyOn) return out;
-
-    const std::uint32_t steps = state.stepsInCurrentState;
-    if (currentlyOn && !proposedOn && minOnTimesteps > 0 && steps < minOnTimesteps) {
-        out.shouldBeOn = true;
-        out.held = true;
-        return out;
-    }
-    if (!currentlyOn && proposedOn && minOffTimesteps > 0 && steps < minOffTimesteps) {
-        out.shouldBeOn = false;
-        out.held = true;
-    }
-    return out;
+    const auto minimum = currentlyOn ? minOnTimesteps : minOffTimesteps;
+    const bool held = proposedOn != currentlyOn && state.stepsInCurrentState < minimum;
+    return {held ? currentlyOn : proposedOn, held};
 }
 
 OnOffPolicy OnOffPolicy::make(bool idealRoomLoad,
@@ -105,17 +93,24 @@ double restartBandK(double tolerance, double floorK) {
     return std::max(tol, floor);
 }
 
+namespace {
+
+// 幅内では現在の発停を保持する。停止からの再起動判定では false を渡す。
+bool temperatureDemand(AirconRequestedMode mode, double diff, double bandK, bool currentlyOn) {
+    if (std::abs(diff) <= bandK) return currentlyOn;
+    if (mode == AirconRequestedMode::Cooling) return diff > 0.0;
+    if (mode == AirconRequestedMode::Auto) return true;
+    return diff < 0.0;
+}
+
+} // namespace
+
 bool temperatureWouldRestart(AirconRequestedMode mode,
                              double freeTempC,
                              double targetTempC,
                              double bandK) {
     if (!std::isfinite(freeTempC) || !std::isfinite(targetTempC)) return false;
-    const double diff = freeTempC - targetTempC;
-    if (std::abs(diff) <= bandK) return false;
-    if (mode == AirconRequestedMode::Cooling) return diff > 0.0;
-    if (mode == AirconRequestedMode::Auto) return true;
-  // HEATING / その他は暖房側（低温で再起動）
-    return diff < 0.0;
+    return temperatureDemand(mode, freeTempC - targetTempC, bandK, false);
 }
 
 const char* minCapacityModeKey(AirconRequestedMode currentMode, double requiredHeatW) {
@@ -266,23 +261,11 @@ Decision decideFromTemperature(AirconRequestedMode mode,
         return decision;
     }
     const double bandK = restartBandK(tolerance, restartBandFloorK);
-    const double diff = currentTemp - targetTemp;
-    const bool withinBand = std::abs(diff) <= bandK;
-
-    switch (mode) {
-        case AirconRequestedMode::Heating:
-            decision.shouldBeOn = withinBand ? currentlyOn : (diff < 0.0);
-            break;
-        case AirconRequestedMode::Cooling:
-            decision.shouldBeOn = withinBand ? currentlyOn : (diff > 0.0);
-            break;
-        case AirconRequestedMode::Auto:
-            decision.shouldBeOn = withinBand ? currentlyOn : true;
-            break;
-        case AirconRequestedMode::Off:
-        default:
-            throw std::runtime_error(std::string("エアコンのモードが不正です: ") + toWireString(mode));
+    if (mode != AirconRequestedMode::Heating && mode != AirconRequestedMode::Cooling &&
+        mode != AirconRequestedMode::Auto) {
+        throw std::runtime_error(std::string("エアコンのモードが不正です: ") + toWireString(mode));
     }
+    decision.shouldBeOn = temperatureDemand(mode, currentTemp - targetTemp, bandK, currentlyOn);
 
     std::ostringstream detail;
     detail << "T=" << currentTemp << "°C";
