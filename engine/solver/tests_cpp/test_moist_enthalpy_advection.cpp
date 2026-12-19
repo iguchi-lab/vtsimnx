@@ -101,6 +101,27 @@ void testParserMoistEnthalpyFlag() {
     std::ostringstream logs;
     {
         auto j = minimalSimJson(true);
+        auto enabled = [&]() { return parseSimulationConstants(j, logs).moistEnthalpyEnabled; };
+        expectTrue(enabled(), "coupled temperature and humidity default to enthalpy");
+        auto& cp = j["simulation"]["coupling"];
+        cp = {{"moisture_enabled", true}};
+        expectTrue(enabled(), "omitted flag with coupling block");
+        cp["moist_enthalpy_enabled"] = false;
+        expectTrue(!enabled(), "explicit sensible mode");
+        cp = {{"moisture_enabled", false}};
+        expectTrue(!enabled(), "decoupled humidity");
+        for (int mode : {1, 2}) {
+            cp = {{"latent_coupling_mode", mode}};
+            expectTrue(!enabled(), "preserve separate latent coupling");
+        }
+        cp = nlohmann::json::object();
+        j["simulation"]["calc_flag"]["t"] = false;
+        expectTrue(!enabled(), "humidity only");
+        j = minimalSimJson(false);
+        expectTrue(!enabled(), "temperature only");
+    }
+    {
+        auto j = minimalSimJson(true);
         j["simulation"]["coupling"] = {
             {"moist_enthalpy_enabled", true},
             {"moisture_enabled", true},

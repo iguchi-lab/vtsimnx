@@ -359,7 +359,7 @@
 | `latent_coupling_mode` | `0` / `1` / `2` \| `"disabled"` / `"Disabled"` / `"DISABLED"` / `"from_humidity_change"` / `"FromHumidityChange"` / `"feedback_to_thermal"` / `"FeedbackToThermal"` / `"from_phase_change"` / `"FromPhaseChange"` |  |  |  |  | 潜熱→熱の連成。disabled（既定, 0）/ from_phase_change（2）/ from_humidity_change（1, 非推奨・警告） |
 | `latent_absolute_tolerance_w` | number |  |  | ≥ 0 |  | 潜熱源の収束の絶対許容 [W]。\|ΔQ\| ≤ abs + rel·max(\|Q_old\|,\|Q_new\|)。既定1.0 |
 | `latent_relative_tolerance` | number |  |  | ≥ 0 |  | 潜熱源の収束の相対許容。既定1e-3 |
-| `moist_enthalpy_enabled` | bool |  |  |  |  | 換気移流・空気蓄熱・空調処理を湿り空気エンタルピーで解く。既定 false |
+| `moist_enthalpy_enabled` | bool |  |  |  |  | 換気移流・空気蓄熱・空調処理を湿り空気エンタルピーで解く。温湿度連成ありで別の潜熱モードがなければ既定 true。従来方式は false |
 | `humidity_solver_max_iter` | integer |  |  | > 0 |  | 廃止予定。直接法のため無視する（警告） |
 | `humidity_solver_tolerance` | number |  |  | > 0 |  | 湿気の直接法の残差許容。既定1e-9 |
 

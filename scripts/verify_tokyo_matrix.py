@@ -60,7 +60,8 @@ def audit(model, output):
     if len(rooms) != 13 or start != 408 or metrics["solve_timesteps"] != 9168:
         raise ValueError("Expected 13 rooms and 408 + 8760 complete steps")
     root = output.parent / meta["artifact_dir"]
-    schema = json.loads((root / "schema.json").read_bytes())["series"]
+    artifact = json.loads((root / "schema.json").read_bytes())
+    schema = artifact["series"]
 
     def read(name, key):
         cols = schema[name.replace(".", "_")]["keys"]
@@ -74,9 +75,11 @@ def audit(model, output):
         t = read("thermal.temperature", key)
         return 1006*t + (2500800 + 1846*t)*read("humidity.x", key)
 
-    # The experimental enthalpy path can run without automatic solver selection.
+    sim = model["simulation"]
+    # The enthalpy path can run without automatic solver selection.
     # Keep mandatory metrics for the default matrix, and never report missing counts as zero.
-    moist = model["simulation"].get("coupling", {}).get("moist_enthalpy_enabled", False)
+    # Older outputs used the sensible default when the input omitted the key.
+    moist = artifact.get("moist_enthalpy_enabled", sim.get("coupling", {}).get("moist_enthalpy_enabled", False))
     auto = metrics.get("auto_hvac") if moist else metrics["auto_hvac"]
     balances = list(audit_standard_rooms.audit(model, output, rooms))
     heat = np.stack([v[0] for _, v in balances])
@@ -122,7 +125,7 @@ def main():
     parser.add_argument("solver", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--moist", action="store_true",
-                        help="Use the experimental moist enthalpy and condensation settings")
+                        help="Use the legacy verification settings (explicit enthalpy, relaxation 0.7 and humidity tolerance 1e-8)")
     args = parser.parse_args()
     solver = args.solver.resolve(strict=True)
     weather = tokyo_annual.weather()

@@ -90,7 +90,11 @@ bool acceptedStateConverged(simulation::Context& ctx,
     if (ctx.constants.temperatureCalc) {
         if (anyUnphysicalCalcTemperature(graph)) return false;
         // 熱収支は水分と同じく対角係数で正規化した欠損を、連成の温度許容で判定する。
-        const double temperatureTol = couplingTemperatureTol(ctx.constants);
+        // The humidity solve changes enthalpy after the thermal solve.
+        // Refine only final acceptance, preserving stricter user settings.
+        const double requested = couplingTemperatureTol(ctx.constants);
+        const double temperatureTol = ctx.constants.moistEnthalpyEnabled
+            ? std::min(requested, 1e-5) : requested;
         if (!ThermalSolverLinearDirect::validateCurrentState(
                 ctx.thermal, ctx.constants, temperatureTol, ctx.logs, &thermalDefectK)) {
             std::ostringstream message;

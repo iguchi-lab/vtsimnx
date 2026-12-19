@@ -353,6 +353,7 @@ static bool runSimulationLoop(const InputData& inputData,
                     const std::string schemaPathStr = schemaPath.string();
                     auto schemaJson = ArtifactIO::schemaToJson(
                         simConstants.length, simConstants.timestep, schema);
+                    schemaJson["moist_enthalpy_enabled"] = simConstants.moistEnthalpyEnabled;
                     schemaJson["ventilation_density"] = simConstants.ventilationMoistDensity ? "moist" : "dry";
                     if (simConstants.concentrationCalc) {
                         schemaJson["concentration_basis"] =

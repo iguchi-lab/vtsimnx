@@ -19,7 +19,8 @@ def audit(model, result, rooms=ROOMS):
     if meta["status"] != "ok" or meta["index"] != sim["index"]:
         raise ValueError("Incomplete result or different time axis")
     root = result.parent / meta["artifact_dir"]
-    schema = json.loads((root / "schema.json").read_text(encoding="utf8"))["series"]
+    artifact = json.loads((root / "schema.json").read_bytes())
+    schema = artifact["series"]
 
     def series(name):
         keys = schema[name.replace(".", "_")]["keys"]
@@ -31,7 +32,8 @@ def audit(model, result, rooms=ROOMS):
     mass = series("vent.mass_flow_rate")
     flux = series("humidity.flux")
     x = series("humidity.x")
-    moist = sim.get("coupling", {}).get("moist_enthalpy_enabled", False)
+    # Older outputs used the sensible default when the input omitted the key.
+    moist = artifact.get("moist_enthalpy_enabled", sim.get("coupling", {}).get("moist_enthalpy_enabled", False))
     temperature = series("thermal.temperature") if moist else None
     # Surface nodes have a separate output series from zone air.
     surface_t = (series("thermal.temperature.layer")
