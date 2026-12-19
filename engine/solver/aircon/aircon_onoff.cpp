@@ -32,10 +32,6 @@ void beginTimestepDuration(OnOffDurationState& state, bool currentlyOn) {
     if (!state.primed) {
         state.stepsInCurrentState = kBootstrapDurationSteps;
         state.primed = true;
-        return;
-    }
-    if (state.stepsInCurrentState < kBootstrapDurationSteps) {
-        ++state.stepsInCurrentState;
     }
 }
 
@@ -43,6 +39,9 @@ void endTimestepDuration(OnOffDurationState& state, bool beganOn, bool endedOn) 
     if (beganOn != endedOn) {
         state.stepsInCurrentState = 1;
         state.primed = true;
+    } else if (state.stepsInCurrentState < kBootstrapDurationSteps) {
+        // Only accepted intervals count. The next step has not elapsed yet.
+        ++state.stepsInCurrentState;
     }
 }
 

@@ -38,6 +38,25 @@ void testTransitionBoundaries() {
             }
         }
     }
+    for (bool on : {false, true}) {
+        for (unsigned minimum : {1u, 2u, 3u, 10u}) {
+            OnOffDurationState state;
+            beginTimestepDuration(state, !on);
+            expectTrue(!applyMinOnOffDuration(on, !on, state, minimum, minimum).held,
+                       "bootstrap permits first transition");
+            endTimestepDuration(state, !on, on);
+            for (unsigned elapsed = 1; elapsed <= minimum; ++elapsed) {
+                beginTimestepDuration(state, on);
+                for (int trial = 0; trial < 3; ++trial) {
+                    const auto guard = applyMinOnOffDuration(!on, on, state, minimum, minimum);
+                    expectTrue(state.stepsInCurrentState == elapsed && guard.held == (elapsed < minimum),
+                               "only completed intervals satisfy minimum duration");
+                }
+                endTimestepDuration(state, on, elapsed < minimum ? on : !on);
+            }
+            expectTrue(state.stepsInCurrentState == 1, "restart counts one accepted interval");
+        }
+    }
     expectTrue(resolveMinOnTimesteps(0u, 2) == 0 && resolveMinOffTimesteps(std::nullopt, 2) == 2,
                "explicit zero overrides inherited duration");
     bool invalid = false;
