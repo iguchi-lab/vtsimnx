@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import statistics
 import subprocess
 import tempfile
 import time
@@ -56,32 +57,52 @@ def solve(exe, model, data):
         return {"seconds": seconds, "files": files, "audit": result}
 
 
-def compare(reference, candidate, grade, output):
+def compare(reference, candidate, grade, output, *, sensible=False, repeat=1, gap=None):
     from .verify_tokyo_matrix import prepare, tokyo_annual
 
     weather = tokyo_annual.weather()
     output.mkdir(exist_ok=False)
     binaries = {k: digest(p) for k, p in (("base", reference), ("head", candidate))}
-    for index, scale in enumerate((8, 0, 4, 1, 2, .5)):
+    scales = (8, 0, 4, 1, 2, .5) if gap is None else (gap,)
+    for index, scale in enumerate(scales):
         for offset, system in enumerate(("05p", "ac4")):
-            name = f"{system}-{grade}-{scale}"
+            name = f"{system}-{grade}-{scale:g}"
             model = prepare(weather, system, grade, scale)
-            model["simulation"].setdefault("coupling", {})["moist_enthalpy_enabled"] = True
+            if not sensible:
+                model["simulation"].setdefault("coupling", {})["moist_enthalpy_enabled"] = True
             data = json.dumps(model, ensure_ascii=False, allow_nan=False).encode()
-            row = {"case": name, "input": hashlib.sha256(data).hexdigest(), "binaries": binaries}
+            row = {"case": name, "input": hashlib.sha256(data).hexdigest(),
+                   "binaries": binaries, "method": "sensible" if sensible else "enthalpy"}
             order = [("base", reference), ("head", candidate)]
             if (index + offset) % 2:
                 order.reverse()
-            for key, exe in order:
-                row[key] = solve(exe, model, data)
+            times = {"base": [], "head": []}
+            for attempt in range(repeat):
+                for key, exe in order:
+                    measurement = solve(exe, model, data)
+                    times[key].append(measurement["seconds"])
+                    if attempt and measurement["files"] != row[key]["files"]:
+                        raise ValueError(f"Non-reproducible time series: {name} {key}")
+                    row[key] = measurement
+                order.reverse()
+            row["timings"] = times
             a, b = row["base"]["files"], row["head"]["files"]
             row["changed"] = sorted(k for k in a.keys() | b.keys() if a.get(k) != b.get(k))
             (output / (name + ".json")).write_text(
                 json.dumps(row, ensure_ascii=False, allow_nan=False, indent=1), encoding="utf8")
-            summary = {"case": name, "changed": len(row["changed"])}
+            summary = {"case": name, "changed": len(row["changed"]), "method": row["method"],
+                       "timings": {k: [round(t, 3) for t in series] for k, series in times.items()}}
             for key in ("base", "head"):
                 audit = row[key]["audit"]
-                summary[key] = dict(seconds=round(row[key]["seconds"], 3), unmet=audit["unmet"],
+                units = list(audit["operation_by_unit"].values())
+                summary[key] = dict(seconds=round(statistics.median(times[key]), 3), unmet=audit["unmet"],
+                                    idle=sum(len(u["unmet_zero_power_and_load"]) for u in units),
+                                    power_only=sum(len(u["unmet_power_only"]) for u in units),
+                                    loaded=sum(len(u["unmet_with_load"]) for u in units),
+                                    starts=sum(u["load_starts"] for u in units),
+                                    stops=sum(u["load_stops"] for u in units),
+                                    sensible=sum(u["sensible_kWh"] for u in units),
+                                    latent=sum(u["latent_kWh"] for u in units),
                                     peak=audit["peak_unmet"], balances=audit["balances"],
                                     supersat=audit["supersat"], air_excess=audit["air_excess"],
                                     power=sum(v["power_kWh"] for v in audit["hvac"]["equipment"].values()),
@@ -100,13 +121,19 @@ def main():
     parser.add_argument("base", type=Path, nargs="?")
     parser.add_argument("head", type=Path, nargs="?")
     parser.add_argument("--grade", type=int, choices=range(4, 8))
+    parser.add_argument("--sensible", action="store_true", help="Use the default sensible heat method")
+    parser.add_argument("--gap", type=float, choices=(0, .5, 1, 2, 4, 8), help="Restrict to one gap scale")
+    parser.add_argument("--repeat", type=int, default=1, help="Alternating run pairs per case")
     parser.add_argument("--output", type=Path, default=Path("paired-results"))
     args = parser.parse_args()
     if not args.verify_weather and not (args.base and args.head and args.grade):
         parser.error("Provide BASE HEAD --grade N or --verify-weather")
+    if args.repeat < 1:
+        parser.error("--repeat must be positive")
     verify_weather()
     if not args.verify_weather:
-        compare(args.base.resolve(strict=True), args.head.resolve(strict=True), args.grade, args.output)
+        compare(args.base.resolve(strict=True), args.head.resolve(strict=True), args.grade, args.output,
+                sensible=args.sensible, repeat=args.repeat, gap=args.gap)
 
 
 if __name__ == "__main__":
