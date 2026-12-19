@@ -904,9 +904,41 @@ void testParserPositiveIntegerIterations() {
     }
 }
 
+void testAirconIterationBudget() {
+    using Action = simulation::AirconIterationAction;
+    simulation::AirconIterationBudget budget{3, 4, 1};
+    bool refresh = true;
+    for (int pass = 1; pass <= 4; ++pass) {
+        const bool allowed = budget.count(Action::RecomputeForSupplyHumidity, refresh);
+        expectTrue(allowed == (pass < 4), "boundary limit checked after increment");
+        expectTrue(refresh == (pass <= 2), "ordinary fallback starts after half the budget");
+        expectTrue(budget.control == 0, "humidity preserves control iterations");
+    }
+    expectTrue(budget.count(Action::RecomputeForFlow, refresh) && budget.control == 1 &&
+               budget.boundary == 0, "flow consumes control and resets boundary");
+    expectTrue(budget.startNextCandidate() && budget.control == 0 && budget.boundary == 0,
+               "new airflow candidate gets a fresh budget");
+    for (auto action : {Action::RecomputeForControl, Action::RecomputeForCapacity, Action::Accept}) {
+        refresh = true;
+        expectTrue(budget.count(action, refresh) && !refresh, "ordinary pass clears duct refresh");
+    }
+    expectTrue(budget.control == 3 && !budget.startNextCandidate() && budget.control == 3,
+               "rejected candidate cannot reset the control budget");
+    simulation::AirconIterationBudget single{1, 1, 0};
+    refresh = true;
+    expectTrue(!single.count(Action::RecomputeForSupplyHumidity, refresh) && !refresh &&
+               !single.startNextCandidate(), "one boundary step and no extra candidates");
+    expectTrue(std::string(simulation::airconPassName(Action::RecomputeForControl)) == "onoff" &&
+               std::string(simulation::airconPassName(Action::RecomputeForCapacity)) == "capacity" &&
+               std::string(simulation::airconPassName(Action::RecomputeForFlow)) == "flow" &&
+               std::string(simulation::airconPassName(Action::RecomputeForSupplyHumidity)) == "humidity",
+               "stable trace labels");
+}
+
 } // namespace
 
 int main() {
+    testAirconIterationBudget();
     {
         aircon::airflow::FanSpeedFixedPoint legacy, reduced;
         expectNear(legacy.next(1, .1, false), .55, 1e-12, "default damping unchanged");

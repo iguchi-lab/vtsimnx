@@ -6,6 +6,7 @@
 #include "vtsim_solver.h"
 #include "vtsimnx_solver_timing.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <vector>
@@ -19,6 +20,45 @@ enum class AirconIterationAction {
     RecomputeForCapacity,
     RecomputeForSupplyHumidity,
 };
+
+// 同一時刻内の反復上限。計測用の通算回数は風量候補の切替時にもリセットしない。
+struct AirconIterationBudget {
+    const std::size_t maxControl;
+    const std::size_t maxBoundary;
+    const std::size_t maxCandidates;
+    std::size_t control = 0;
+    std::size_t boundary = 0;
+    std::size_t candidates = 0;
+
+    bool startNextCandidate() {
+        if (++candidates > maxCandidates) return false;
+        control = boundary = 0;
+        return true;
+    }
+
+    // 吹出湿度の反復だけ別枠で数える。false は湿度境界の上限到達。
+    bool count(AirconIterationAction action, bool& refreshDuctLimit) {
+        if (action == AirconIterationAction::RecomputeForSupplyHumidity) {
+            if (boundary >= maxBoundary / 2) refreshDuctLimit = false;
+            return ++boundary < maxBoundary;
+        }
+        refreshDuctLimit = false;
+        boundary = 0;
+        ++control;
+        return true;
+    }
+};
+
+inline const char* airconPassName(AirconIterationAction action) {
+    switch (action) {
+        case AirconIterationAction::RecomputeForControl: return "onoff";
+        case AirconIterationAction::RecomputeForCapacity: return "capacity";
+        case AirconIterationAction::RecomputeForFlow: return "flow";
+        case AirconIterationAction::RecomputeForSupplyHumidity: return "humidity";
+        case AirconIterationAction::Accept: return "accepted";
+    }
+    return "unknown";
+}
 
 struct AirconIterationResult {
     AirconIterationAction action = AirconIterationAction::Accept;

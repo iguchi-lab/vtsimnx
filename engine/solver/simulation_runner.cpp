@@ -332,23 +332,19 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
     // Current-step capacity, humidity and airflow trials start from fresh search state.
     ctx.aircon.resetTimestepControlSearches();
 
-    const std::size_t maxOuter = effectiveMaxAirconControlIterations(ctx.constants);
-    const std::size_t maxBoundary = effectiveMaxCouplingIterations(ctx.constants);
-    std::size_t controlIterations = 0;
-    std::size_t boundaryIterations = 0;
-    std::size_t airflowCandidates = 0;
-    const auto startNextAirflowCandidate = [&]() {
-        // Each airflow candidate gets its own bounded control and boundary solve.
-        if (++airflowCandidates > 8 * airconCount) return false;
-        controlIterations = 0;
-        boundaryIterations = 0;
-        return true;
+    simulation::AirconIterationBudget budget{
+        effectiveMaxAirconControlIterations(ctx.constants),
+        effectiveMaxCouplingIterations(ctx.constants), 8 * airconCount};
+    const auto requireNextCandidate = [&]() {
+        if (!budget.startNextCandidate())
+            throw simulation::Error(simulation::ErrorCode::CouplingMaxIterations,
+                                    "Humidity airflow candidate limit exceeded");
     };
     SeparatedHeatSources acceptedCandidateHeatSources = heatSources;
     bool outerLoopConverged = false;
     bool stateAcceptanceRejected = false;
     unsigned consecutiveRejections = 0;
-    for (std::size_t iteration = 0; controlIterations < maxOuter; ++iteration) {
+    for (std::size_t iteration = 0; budget.control < budget.maxControl; ++iteration) {
         if (trace) trace->begin();
         const auto innerStart = trace ? metrics->coupledIterations : 0;
         const double p0 = trace ? metrics->pressureMs : 0;
@@ -390,7 +386,7 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
             const bool wetDuct = ctx.constants.moistEnthalpyEnabled && airconCount == 1 &&
                 ctx.thermal.getNode(ctx.aircon.getAirconKeys().front()).current_mode == AirconRequestedMode::Cooling &&
                 aircon::airflow::isDuctCentralModel(ctx.thermal.getNode(ctx.aircon.getAirconKeys().front()));
-            const bool refineFan = wetDuct && controlIterations > maxOuter / 2;
+            const bool refineFan = wetDuct && budget.control > budget.maxControl / 2;
             if (refineFan) {
                 innerCtx.constants.ventilationTolerance = std::min(ctx.constants.ventilationTolerance, 5e-9);
                 innerCtx.constants.couplingHumidityTolerance = std::min(couplingHumidityTol(ctx.constants), 1e-10);
@@ -407,7 +403,7 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
                 // several final checks. Dampen the next trial only, keeping
                 // all tolerances and the independent balance check intact.
                 innerCtx.constants.temperatureRelaxation = ctx.constants.temperatureRelaxation;
-                const bool slowBoundary = wetDuct && boundaryIterations > 3 * maxBoundary / 4;
+                const bool slowBoundary = wetDuct && budget.boundary > 3 * budget.maxBoundary / 4;
                 if (dampDuctRetry || slowBoundary || (ctx.constants.moistEnthalpyEnabled && consecutiveRejections >= 4)) {
                     auto& alpha = innerCtx.constants.temperatureRelaxation;
                     if (!(alpha > 0.0 && alpha <= 0.5)) alpha = 0.5;
@@ -425,7 +421,7 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
                 if (!unavailableTrial || !ctx.aircon.rejectHumidityAirflowCandidate(
                         ctx.thermal, ctx.ventilation, ctx.logs, error.what()))
                     throw;
-                if (!startNextAirflowCandidate()) throw;
+                if (!budget.startNextCandidate()) throw;
                 recordPass("trial_rejected");
                 heatSources = acceptedCandidateHeatSources;
                 continue;
@@ -438,7 +434,7 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
             if (stoppedEarly) {
                 stoppedEarly = false;
                 innerCtx.refreshDuctLimit = false;
-                ++controlIterations;
+                ++budget.control;
                 recordPass("early_stop");
                 continue;
             }
@@ -461,25 +457,12 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
             if (earlyTrial && *earlyTrial && ctx.thermal.getNode(ctx.aircon.getAirconKeys().front()).on)
                 throw RetryWithoutEarlyStop{};
 
-            // Converging humidity at a fixed control candidate is a separate
-            // bounded solve. It must not exhaust the temperature/airflow search budget.
-            if (airconAction == simulation::AirconIterationAction::RecomputeForSupplyHumidity) {
-                // Reserve half of the boundary budget for ordinary fallback.
-                if (boundaryIterations >= maxBoundary / 2) innerCtx.refreshDuctLimit = false;
-                if (++boundaryIterations >= maxBoundary)
-                    throw simulation::Error(simulation::ErrorCode::HumidityNotConverged,
-                        "Aircon supply humidity boundary did not converge at step " + std::to_string(ctx.simulationTimestepIndex));
-            } else {
-                innerCtx.refreshDuctLimit = false;
-                boundaryIterations = 0;
-                ++controlIterations;
+            if (!budget.count(airconAction, innerCtx.refreshDuctLimit)) {
+                throw simulation::Error(simulation::ErrorCode::HumidityNotConverged,
+                    "Aircon supply humidity boundary did not converge at step " + std::to_string(ctx.simulationTimestepIndex));
             }
-
             if (airconAction != simulation::AirconIterationAction::Accept) {
-                using Action = simulation::AirconIterationAction;
-                recordPass(airconAction == Action::RecomputeForControl ? "onoff" :
-                           airconAction == Action::RecomputeForCapacity ? "capacity" :
-                           airconAction == Action::RecomputeForFlow ? "flow" : "humidity");
+                recordPass(simulation::airconPassName(airconAction));
                 logAirconRecompute(ctx.logs, logEnabled);
                 continue;
             }
@@ -490,9 +473,7 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
                 if (!ctx.aircon.rejectHumidityAirflowCandidate(
                         ctx.thermal, ctx.ventilation, ctx.logs, invalidOutlet))
                     throw simulation::Error(simulation::ErrorCode::CapacityConstraintUnresolved, invalidOutlet);
-                if (!startNextAirflowCandidate())
-                    throw simulation::Error(simulation::ErrorCode::CouplingMaxIterations,
-                        "Humidity airflow candidate limit exceeded");
+                requireNextCandidate();
                 recordPass("invalid_outlet");
                 heatSources = acceptedCandidateHeatSources;
                 continue;
@@ -510,9 +491,7 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
             acceptedCandidateHeatSources = heatSources;
             if (ctx.constants.humidityCalc && ctx.constants.temperatureCalc &&
                 ctx.aircon.advanceHumidityAirflowSearch(ctx.thermal, ctx.ventilation, step.flowRates, ctx.logs)) {
-                if (!startNextAirflowCandidate())
-                    throw simulation::Error(simulation::ErrorCode::CouplingMaxIterations,
-                        "Humidity airflow candidate limit exceeded");
+                requireNextCandidate();
                 recordPass("humidity_search");
                 continue;
             }
