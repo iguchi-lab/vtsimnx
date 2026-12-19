@@ -84,7 +84,6 @@ std::unordered_map<Vertex, double> idealRoomLoadHumidityFixes(const Graph& graph
 }
 
 void assignIdealRoomLoadLatent(Graph& graph, const HumidityNetworkTerms& terms,
-                               const std::vector<double>& xN, double dt,
                                MoistureBalanceTerms& bal) {
     clearIdealRoomLoadLatent(graph, terms);
     for (Vertex ac : terms.nodes) {
@@ -404,7 +403,7 @@ HumiditySolveStats updateHumidityIfEnabled(const SimulationConstants& constants,
 
     auto& bal = humidityNetwork.moistureBalanceBuffer();
     evaluateMoistureBalanceTerms(tGraph, terms, ctx.xN, dt, bal);
-    assignIdealRoomLoadLatent(tGraph, terms, ctx.xN, dt, bal);
+    assignIdealRoomLoadLatent(tGraph, terms, bal);
     stats.maxMoistureBalanceResidual = humidityNetwork.lastMoistureBalance().maxAbsResidual;
 
     stats.updated = true;
