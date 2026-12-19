@@ -102,13 +102,24 @@ void testAirconProfile() {
     step.begin();
     step.boosts = 1;
     step.heatSpeedTrials = 2;
-    step.record({1, "flow", 12});
+    step.record({1, "flow", 12, 1, 0, 0, 0., 0., 0., -1., -1., 0., nlohmann::json::array()});
     step.begin();
     expectTrue(!step.boosts && step.stageMs[2] < 0 && step.units.empty(), "clear only per-pass data");
     run.merge(step, 41);
     const auto j = run.json();
+    const auto& row = j.at("rows").at(0);
+    const bool detailed = simulation::AirconProfile::level() == 2;
+    expectTrue(row.size() == j.at("columns").size() && row.size() == (detailed ? 15 : 14),
+               "profile row matches schema");
+    nlohmann::json event = nlohmann::json::object();
+    step.pass.stampDiscarded(event);
+    expectTrue(event.contains("discarded_attempt_ms") == detailed, "retry timing is opt-in");
+    if (detailed) {
+        expectTrue(j.at("columns").at(13) == "pass_ms" && row.at(13).get<double>() >= 0.,
+                   "pass timing before timestep");
+    }
     expectTrue(j.at("heat_speed_trials") == 2, "merge inner corrections across passes");
-    expectTrue(j.at("rows").at(0).at(3) == 41 && j.at("rows").at(0).at(2) == 12,
+    expectTrue(j.at("rows").at(0).back() == 41 && j.at("rows").at(0).at(2) == 12,
                "keep simultaneous reasons and timestep");
 }
 

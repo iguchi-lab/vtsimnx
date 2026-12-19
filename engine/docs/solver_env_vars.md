@@ -39,7 +39,7 @@
 
 | 変数 | 値 |
 |---|---|
-| `VTSIMNX_AIRCON_PROFILE` | 1: 空調反復の内訳 |
+| `VTSIMNX_AIRCON_PROFILE` | 1: 空調反復の内訳、2: 外側反復と破棄した時刻試行の時間も記録 |
 | `VTSIMNX_COUPLING_PROFILE` | 1: 連成反復の内訳 |
 | `VTSIMNX_COUPLING_TRACE` | 1: 連成反復の詳細記録 |
 | `VTSIMNX_NEWTON_PROFILE` | 1: Newton試行の内訳 |
