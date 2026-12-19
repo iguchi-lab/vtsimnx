@@ -61,7 +61,7 @@ def compare(reference, candidate, grade, output, *, sensible=False, repeat=1, ga
     from .verify_tokyo_matrix import prepare, tokyo_annual
 
     weather = tokyo_annual.weather()
-    output.mkdir(exist_ok=False)
+    output.mkdir(parents=True, exist_ok=False)
     binaries = {k: digest(p) for k, p in (("base", reference), ("head", candidate))}
     scales = (8, 0, 4, 1, 2, .5) if gap is None else (gap,)
     for index, scale in enumerate(scales):
