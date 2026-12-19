@@ -7,6 +7,7 @@
 #include "simulation_runner_helpers.h"
 #include "utils/utils.h"
 
+#include <algorithm>
 #include <chrono>
 #include <string>
 #include <utility>
@@ -26,7 +27,12 @@ AirconIterationAction runAirconIteration(AirconIterationContext& ctx,
     const std::string meta(ctx.meta);
     auto* metrics = ctx.metrics;
     bool supplyHumidityChanged = false;
-    const double humidityAbsTol = detail::couplingHumidityTol(ctx.constants);
+    // The coil load and the air-side enthalpy must use the same supply state.
+    // A room-level humidity tolerance can leave a measurable latent load gap.
+    constexpr double kMoistSupplyHumidityTol = 1e-8;  // kg/kg(DA)
+    const double roomTol = detail::couplingHumidityTol(ctx.constants);
+    const double humidityAbsTol = ctx.constants.moistEnthalpyEnabled
+        ? std::min(kMoistSupplyHumidityTol, roomTol) : roomTol;
     std::vector<AirconStateProposal> proposals;
     auto* trace = metrics && metrics->airconProfile ? &*metrics->airconProfile : nullptr;
     if (trace) {
