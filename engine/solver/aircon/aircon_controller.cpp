@@ -470,12 +470,19 @@ bool AirconController::controlAllAircons(ThermalNetwork& thermalNetwork,
                 nodeProps.min_on_timesteps, onOffTiming.minOnTimesteps);
             const std::uint32_t minOff = aircon::onoff::resolveMinOffTimesteps(
                 nodeProps.min_off_timesteps, onOffTiming.minOffTimesteps);
-            const auto durationGuard = aircon::onoff::applyMinOnOffDuration(
-                result.on, nodeProps.on, warm_.onOffDuration[airconKey], minOn, minOff);
-            if (durationGuard.held) {
-                result.on = durationGuard.shouldBeOn;
-                result.stateChanged = result.on != nodeProps.on;
-                result.logMessage += " (min_onoff_duration)";
+            // Explicit OFF always wins. An intermediate ON/OFF guess is not
+            // an accepted transition and must not change the duration guard.
+            if ((minOn || minOff) && nodeProps.current_mode != AirconRequestedMode::Off) {
+                const auto previous = warm_.onOffDurationBeganOn.find(airconKey);
+                const bool acceptedOn = previous != warm_.onOffDurationBeganOn.end()
+                    ? previous->second : nodeProps.on;
+                const auto guard = aircon::onoff::applyMinOnOffDuration(
+                    result.on, acceptedOn, warm_.onOffDuration[airconKey], minOn, minOff);
+                if (guard.held) {
+                    result.on = guard.shouldBeOn;
+                    result.stateChanged = result.on != nodeProps.on;
+                    result.logMessage += " (min_onoff_duration)";
+                }
             }
         }
 
@@ -702,7 +709,8 @@ void AirconController::endOnOffDurationTimestep(const ThermalNetwork& thermalNet
 
 void AirconController::applyPreset(ThermalNetwork& thermalNetwork,
                                    std::ostream& logs,
-                                   bool predictStart) const {
+                                   bool predictStart,
+                                   std::uint32_t minOffTimesteps) const {
     auto& graph = thermalNetwork.getGraph();
     warm_.startedOff.clear();
     // 順序を決定的にしてログ/挙動の再現性を上げる
@@ -719,7 +727,12 @@ void AirconController::applyPreset(ThermalNetwork& thermalNetwork,
                                        it->second != AirconRequestedMode::Off && it->second != mode);
             // 初回・OFF→運転・暖房↔冷房切替は ON で開始。モード継続時は前ステップの ON/OFF を維持。
             if (firstOrWasOff || modeSwitched) {
-                nodeProps.on = true;
+                const auto minimum = aircon::onoff::resolveMinOffTimesteps(
+                    nodeProps.min_off_timesteps, minOffTimesteps);
+                const auto duration = warm_.onOffDuration.find(airconKey);
+                const bool lockedOff = !nodeProps.on && duration != warm_.onOffDuration.end() &&
+                    duration->second.stepsInCurrentState < minimum;
+                nodeProps.on = !lockedOff;
             }
             // スケジュール起動（OFF→運転）で前時刻の室温がすでに設定を満たすなら、ON と仮定した
             // 計算はほぼ取り消される。OFF から解き始め、要否は controlAllAircons が判定する。

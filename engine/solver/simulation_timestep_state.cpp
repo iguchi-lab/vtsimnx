@@ -179,8 +179,9 @@ void advanceTimestep(TimestepStateUpdater& state,
     const bool predictStart = constants.temperatureCalc && constants.airconMinOnTimesteps == 0 &&
                               constants.airconMinOffTimesteps == 0 &&
                               constants.airconControlIntervalTimesteps < 2;
-    airconController.applyPreset(thermalNetwork, logs, predictStart);
+    // Capture the previous accepted state before the schedule seeds this trial.
     airconController.beginOnOffDurationTimestep(thermalNetwork);
+    airconController.applyPreset(thermalNetwork, logs, predictStart, constants.airconMinOffTimesteps);
 
     if (constants.pressureCalc || constants.temperatureCalc || constants.humidityCalc ||
         constants.concentrationCalc) {
