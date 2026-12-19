@@ -26,8 +26,8 @@ namespace core::humidity {
 namespace {
 constexpr double kIdealHumidityTol = 1e-9;
 
-void clearIdealRoomLoadLatent(Graph& graph) {
-    for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
+void clearIdealRoomLoadLatent(Graph& graph, const HumidityNetworkTerms& terms) {
+    for (Vertex v : terms.nodes) {
         auto& n = graph[v];
         if (n.getTypeCode() != VertexProperties::TypeCode::Aircon) continue;
         if (!aircon::humidity_control::idealRoomLoad(n)) continue;
@@ -64,9 +64,9 @@ Vertex vertexByKeyOrThrow(const Graph& graph, const std::string& key) {
     throw std::out_of_range("humidity: node not found: " + key);
 }
 
-std::unordered_map<Vertex, double> idealRoomLoadHumidityFixes(const Graph& graph) {
+std::unordered_map<Vertex, double> idealRoomLoadHumidityFixes(const Graph& graph, const HumidityNetworkTerms& terms) {
     std::unordered_map<Vertex, double> fixes;
-    for (auto ac : boost::make_iterator_range(boost::vertices(graph))) {
+    for (Vertex ac : terms.nodes) {
         const auto& node = graph[ac];
         if (!aircon::humidity_control::idealRoomLoadHumidityActive(node)) continue;
         const auto found = findVertexByKey(graph, node.set_node);
@@ -86,8 +86,8 @@ std::unordered_map<Vertex, double> idealRoomLoadHumidityFixes(const Graph& graph
 void assignIdealRoomLoadLatent(Graph& graph, const HumidityNetworkTerms& terms,
                                const std::vector<double>& xN, double dt,
                                MoistureBalanceTerms& bal) {
-    clearIdealRoomLoadLatent(graph);
-    for (auto ac : boost::make_iterator_range(boost::vertices(graph))) {
+    clearIdealRoomLoadLatent(graph, terms);
+    for (Vertex ac : terms.nodes) {
         auto& node = graph[ac];
         if (!aircon::humidity_control::idealRoomLoadHumidityActive(node)) continue;
         const auto found = findVertexByKey(graph, node.set_node);
@@ -152,13 +152,13 @@ std::optional<Vertex> updateHumidistatRequests(
                               HumiditySolverContext& probe,
                               simulation::TimestepSolveMetrics* metrics, bool moist) {
     bool active = false;
-    for (auto v : boost::make_iterator_range(boost::vertices(graph)))
+    for (Vertex v : terms.nodes)
         active = active || (graph[v].type == "aircon" && aircon::humidity_control::enabled(graph[v]));
     if (!active) return {};
     std::size_t equipment = 0;
     std::vector<Vertex> units, rooms, inlets;
     std::vector<double> targets;
-    for (auto ac : boost::make_iterator_range(boost::vertices(graph))) {
+    for (Vertex ac : terms.nodes) {
         auto& node = graph[ac];
         if (node.type != "aircon") continue;
         ++equipment;
@@ -313,7 +313,7 @@ HumiditySolveStats updateHumidityIfEnabled(const SimulationConstants& constants,
     ctx.xIterate.resize(nV);
     ctx.xN.resize(nV);
     ctx.xSolved.resize(nV);
-    for (auto v : boost::make_iterator_range(boost::vertices(tGraph))) {
+    for (Vertex v : terms.nodes) {
         const size_t i = static_cast<size_t>(v);
         const double xk = tGraph[v].current_x;
         ctx.xIterate[i] = xk;
@@ -325,7 +325,7 @@ HumiditySolveStats updateHumidityIfEnabled(const SimulationConstants& constants,
         }
     }
 
-    clearIdealRoomLoadLatent(tGraph);
+    clearIdealRoomLoadLatent(tGraph, terms);
 
     auto accumulateSolve = [&](const SolveStats& solve) {
         stats.iterations += solve.iterations;
@@ -371,10 +371,10 @@ HumiditySolveStats updateHumidityIfEnabled(const SimulationConstants& constants,
     }
     applyHumidityStateToGraphs(tGraph, vGraph, vKeyToV, terms.updateVertices, ctx.xSolved);
 
-    const auto idealFixes = idealRoomLoadHumidityFixes(tGraph);
+    const auto idealFixes = idealRoomLoadHumidityFixes(tGraph, terms);
     if (!idealFixes.empty()) {
         // Neighbor states after the free solve become the iterate for the fixed pass.
-        for (auto v : boost::make_iterator_range(boost::vertices(tGraph))) {
+        for (Vertex v : terms.nodes) {
             ctx.xIterate[static_cast<size_t>(v)] = tGraph[v].current_x;
         }
         solve = solveHumidityImplicitStep(
@@ -402,10 +402,9 @@ HumiditySolveStats updateHumidityIfEnabled(const SimulationConstants& constants,
         applyHumidityStateToGraphs(tGraph, vGraph, vKeyToV, {*ac}, ctx.xSolved);
     }
 
-    MoistureBalanceTerms bal;
+    auto& bal = humidityNetwork.moistureBalanceBuffer();
     evaluateMoistureBalanceTerms(tGraph, terms, ctx.xN, dt, bal);
     assignIdealRoomLoadLatent(tGraph, terms, ctx.xN, dt, bal);
-    humidityNetwork.setLastMoistureBalance(std::move(bal));
     stats.maxMoistureBalanceResidual = humidityNetwork.lastMoistureBalance().maxAbsResidual;
 
     stats.updated = true;

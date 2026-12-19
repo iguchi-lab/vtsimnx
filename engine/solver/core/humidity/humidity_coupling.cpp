@@ -430,17 +430,24 @@ void evaluateMoistureBalanceTerms(const Graph& tGraph,
                                   MoistureBalanceTerms& out) {
     constexpr double rho = PhysicalConstants::DENSITY_DRY_AIR;
     const size_t nV = static_cast<size_t>(boost::num_vertices(tGraph));
-    out.ventilationTransport.assign(nV, 0.0);
-    out.vaporGeneration.assign(nV, 0.0);
-    out.materialTransport.assign(nV, 0.0);
-    out.materialPhaseChange.assign(nV, 0.0);
-    out.airconCondensation.assign(nV, 0.0);
-    out.storage.assign(nV, 0.0);
-    out.residual.assign(nV, 0.0);
+    // 前回と同じ節点集合なら、対象の節点だけを上書きする（ほかは0のまま）。
+    if (terms.nodes.empty() || out.nodes != terms.nodes || out.residual.size() != nV) {
+        for (auto* values : {&out.ventilationTransport, &out.vaporGeneration, &out.materialTransport,
+                             &out.materialPhaseChange, &out.airconCondensation, &out.storage, &out.residual})
+            values->assign(nV, 0.0);
+        out.nodes = terms.nodes;
+    }
     out.maxAbsResidual = 0.0;
     if (!(dt > 0.0) || nV == 0) {
         return;
     }
+
+    std::vector<Vertex> allNodes;
+    if (terms.nodes.empty()) {
+        const auto range = boost::vertices(tGraph);
+        allNodes.assign(range.first, range.second);
+    }
+    const std::vector<Vertex>& nodes = terms.nodes.empty() ? allNodes : terms.nodes;
 
     auto xOf = [&](Vertex v) -> double {
         return tGraph[v].current_x;
@@ -455,7 +462,7 @@ void evaluateMoistureBalanceTerms(const Graph& tGraph,
     // 理想空調の除湿対象は節点ごとではなく、先に一度だけ集める。
     // 内側で全節点を探すと N² になり、等級6（約3000節点）では湿度更新の大半を占めた。
     std::unordered_set<std::string> idealSetKeys;
-    for (auto ac : boost::make_iterator_range(boost::vertices(tGraph))) {
+    for (Vertex ac : nodes) {
         const auto& n = tGraph[ac];
         if (!aircon::humidity_control::idealRoomLoadHumidityActive(n)) continue;
         if (!n.set_node.empty()) {
@@ -463,7 +470,7 @@ void evaluateMoistureBalanceTerms(const Graph& tGraph,
         }
     }
 
-    for (auto v : boost::make_iterator_range(boost::vertices(tGraph))) {
+    for (Vertex v : nodes) {
         const size_t i = idxOf(v);
         const double xi = xOf(v);
 
