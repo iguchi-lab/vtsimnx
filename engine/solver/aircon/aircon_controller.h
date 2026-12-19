@@ -356,6 +356,20 @@ public:
     // === データ収集・ログ ===
     const std::vector<std::string>& getAirconKeys() const;
 
+    struct HeatOutputs {
+        std::vector<double> sensible, latent, reheat;
+    };
+    struct RoomOutputs {
+        std::vector<double> relativeHumidity, humidityUnmet, temperatureUnmet;
+    };
+
+    HeatOutputs collectHeatOutputs(ThermalNetwork& network, const FlowRateMap& flows) const;
+    RoomOutputs collectRoomOutputs(ThermalNetwork& network) const;
+
+    // 未知のキーは nullopt。従来の collectAirconDataValues ではゼロ列へ戻す。
+    std::optional<std::vector<double>> tryCollectAirconDataValues(
+        ThermalNetwork& network, const FlowRateMap& flows, const std::string& key) const;
+
     std::vector<double> collectAirconDataValues(ThermalNetwork& thermalNetwork,
                                                 const FlowRateMap& flowRates,
                                                 const std::string& dataType) const;

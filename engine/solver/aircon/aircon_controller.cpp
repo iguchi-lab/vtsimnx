@@ -550,86 +550,117 @@ const std::vector<std::string>& AirconController::getAirconKeys() const {
     return airconKeysOrdered_;
 }
 
-std::vector<double> AirconController::collectAirconDataValues(ThermalNetwork& thermalNetwork,
-                                                              const FlowRateMap& flowRates,
-                                                              const std::string& dataType) const {
-    const auto& keys = getAirconKeys();
-    std::vector<double> values(keys.size(), 0.0);
+namespace {
+
+// 室参照と機器負荷の失敗は独立。機器自体の欠落は従来どおり呼出元に通知する。
+template<class Read>
+void forEachOutputUnit(const std::vector<std::string>& keys, ThermalNetwork& network, Read read) {
     for (size_t i = 0; i < keys.size(); ++i) {
-        const std::string& airconKey = keys[i];
-        const auto& nodeProps = thermalNetwork.getNode(airconKey);
+        const auto& unit = network.getNode(keys[i]);
         try {
-            if (dataType == "airconTemp") {
-                double t = 0.0;
-                if (aircon::network_utils::tryGetTempFromThermalNetwork(thermalNetwork, nodeProps.key, t)) values[i] = t;
-            } else if (dataType == "inTemp") {
-                if (!nodeProps.in_node.empty()) {
-                    double t = 0.0;
-                    if (aircon::network_utils::tryGetTempFromThermalNetwork(thermalNetwork, nodeProps.in_node, t)) values[i] = t;
-                }
-            } else if (dataType == "flow") {
-                values[i] = aircon::network_utils::getAirconProcessFlowRate(
-                    flowRates, nodeProps.in_node, nodeProps.key);
-            } else if (dataType == "roomRelativeHumidity" || dataType == "humidityUnmet" || dataType == "temperatureUnmet") {
-                const auto& room = thermalNetwork.getNode(nodeProps.set_node);
-                const double rh = 100.0 * archenv::STANDARD_ATMOSPHERIC_PRESSURE * room.current_x /
-                    (0.622 + room.current_x) / archenv::saturation_vapor_pressure(room.current_t);
-                if (dataType == "roomRelativeHumidity") values[i] = rh;
-                else if (dataType == "humidityUnmet") values[i] =
-                    nodeProps.current_mode == AirconRequestedMode::Cooling &&
-                            std::isfinite(nodeProps.current_pre_rh)
-                        ? std::max(0.0, rh - nodeProps.current_pre_rh)
-                        : 0.0;
-                else
-                    values[i] = nodeProps.current_mode == AirconRequestedMode::Cooling
-                                      ? std::max(0.0, room.current_t - nodeProps.current_requested_pre_temp)
-                                      : nodeProps.current_mode == AirconRequestedMode::Heating
-                                            ? std::max(0.0, nodeProps.current_requested_pre_temp - room.current_t)
-                                            : nodeProps.current_mode == AirconRequestedMode::Auto
-                                                  ? std::abs(room.current_t - nodeProps.current_requested_pre_temp)
-                                                  : 0.0;
-            } else if (dataType == "sensibleHeatCapacity" || dataType == "latentHeatCapacity" || dataType == "reheatCapacity") {
-                // 処理熱量は「実機出力」として扱うため、OFF時は 0 を返す。
-                // 出力収集は副作用なし（supplyX のグラフ適用は外側ループ側の正本）。
-                if (!nodeProps.on) {
-                    values[i] = 0.0;
-                    continue;
-                }
-                if (aircon::humidity_control::idealRoomLoad(nodeProps)) {
-                    if (dataType == "reheatCapacity") {
-                        values[i] = 0.0;
-                    } else if (dataType == "sensibleHeatCapacity") {
-                        // モード方向の需要だけを正で報告（逆符号は 0）。
-                        const double q = nodeProps.required_heat_w;
-                        if (!std::isfinite(q)) {
-                            values[i] = 0.0;
-                        } else if (nodeProps.current_mode == AirconRequestedMode::Cooling) {
-                            values[i] = std::max(0.0, -q);
-                        } else if (nodeProps.current_mode == AirconRequestedMode::Heating) {
-                            values[i] = std::max(0.0, q);
-                        } else {
-                            values[i] = std::abs(q);
-                        }
-                    } else {
-                        values[i] = std::isfinite(nodeProps.aircon_step.required_latent_w)
-                            ? std::max(0.0, nodeProps.aircon_step.required_latent_w) : 0.0;
-                    }
-                    continue;
-                }
-                auto context = prepareRuntimeContext(airconKey, thermalNetwork, nodeProps, flowRates);
-                const auto loads = aircon::latent::estimateLatentProcess(
-                    context.validData, context.operationMode, context.heatCapacity, context.airFlowRate,
-                    nodeProps, moistEnthalpyEnabled_);
-                values[i] = dataType == "reheatCapacity" ? loads.reheatCapacity : (dataType == "sensibleHeatCapacity")
-                                ? loads.sensibleHeatCapacity
-                                : loads.latentHeatCapacity;
-            }
+            read(i, unit);
         } catch (...) {
-            values[i] = 0.0;
+            // v2.3.0 互換。取得できなかった機器の列は初期値のまま。
         }
     }
+}
+
+double idealSensibleOutput(const VertexProperties& unit) {
+    const double q = unit.required_heat_w;
+    if (!std::isfinite(q)) return 0.0;
+    if (unit.current_mode == AirconRequestedMode::Cooling) return std::max(0.0, -q);
+    if (unit.current_mode == AirconRequestedMode::Heating) return std::max(0.0, q);
+    return std::abs(q);
+}
+
+double temperatureUnmet(const VertexProperties& unit, double t) {
+    const double target = unit.current_requested_pre_temp;
+    switch (unit.current_mode) {
+        case AirconRequestedMode::Cooling: return std::max(0.0, t - target);
+        case AirconRequestedMode::Heating: return std::max(0.0, target - t);
+        case AirconRequestedMode::Auto: return std::abs(t - target);
+        default: return 0.0;
+    }
+}
+
+} // namespace
+
+AirconController::HeatOutputs AirconController::collectHeatOutputs(
+    ThermalNetwork& network, const FlowRateMap& flows) const {
+    const auto& keys = getAirconKeys();
+    const size_t n = keys.size();
+    HeatOutputs out{std::vector<double>(n), std::vector<double>(n), std::vector<double>(n)};
+    forEachOutputUnit(keys, network, [&](size_t i, const VertexProperties& unit) {
+        if (!unit.on) return;
+        if (aircon::humidity_control::idealRoomLoad(unit)) {
+            out.sensible[i] = idealSensibleOutput(unit);
+            const double latent = unit.aircon_step.required_latent_w;
+            out.latent[i] = std::isfinite(latent) ? std::max(0.0, latent) : 0.0;
+            return;
+        }
+        // 出力では確定した状態を読むだけで、吹出湿度をグラフへ書き戻さない。
+        const auto context = prepareRuntimeContext(keys[i], network, unit, flows);
+        const auto loads = aircon::latent::estimateLatentProcess(
+            context.validData, context.operationMode, context.heatCapacity, context.airFlowRate,
+            unit, moistEnthalpyEnabled_);
+        out.sensible[i] = loads.sensibleHeatCapacity;
+        out.latent[i] = loads.latentHeatCapacity;
+        out.reheat[i] = loads.reheatCapacity;
+    });
+    return out;
+}
+
+AirconController::RoomOutputs AirconController::collectRoomOutputs(ThermalNetwork& network) const {
+    const auto& keys = getAirconKeys();
+    const size_t n = keys.size();
+    RoomOutputs out{std::vector<double>(n), std::vector<double>(n), std::vector<double>(n)};
+    forEachOutputUnit(keys, network, [&](size_t i, const VertexProperties& unit) {
+        const auto& room = network.getNode(unit.set_node);
+        const double rh = 100.0 * archenv::STANDARD_ATMOSPHERIC_PRESSURE * room.current_x /
+            (0.622 + room.current_x) / archenv::saturation_vapor_pressure(room.current_t);
+        out.relativeHumidity[i] = rh;
+        if (unit.current_mode == AirconRequestedMode::Cooling && std::isfinite(unit.current_pre_rh))
+            out.humidityUnmet[i] = std::max(0.0, rh - unit.current_pre_rh);
+        out.temperatureUnmet[i] = temperatureUnmet(unit, room.current_t);
+    });
+    return out;
+}
+
+std::optional<std::vector<double>> AirconController::tryCollectAirconDataValues(
+    ThermalNetwork& network, const FlowRateMap& flows, const std::string& key) const {
+    if (key == "sensibleHeatCapacity") return collectHeatOutputs(network, flows).sensible;
+    if (key == "latentHeatCapacity") return collectHeatOutputs(network, flows).latent;
+    if (key == "reheatCapacity") return collectHeatOutputs(network, flows).reheat;
+    if (key == "roomRelativeHumidity") return collectRoomOutputs(network).relativeHumidity;
+    if (key == "humidityUnmet") return collectRoomOutputs(network).humidityUnmet;
+    if (key == "temperatureUnmet") return collectRoomOutputs(network).temperatureUnmet;
+
+    const bool flow = key == "flow";
+    const bool inlet = key == "inTemp";
+    if (!flow && !inlet && key != "airconTemp") return std::nullopt;
+    const auto& keys = getAirconKeys();
+    std::vector<double> values(keys.size());
+    forEachOutputUnit(keys, network, [&](size_t i, const VertexProperties& unit) {
+        if (flow) {
+            values[i] = aircon::network_utils::getAirconProcessFlowRate(flows, unit.in_node, unit.key);
+            return;
+        }
+        if (inlet && unit.in_node.empty()) return;
+        double t = 0.0;
+        if (aircon::network_utils::tryGetTempFromThermalNetwork(network, inlet ? unit.in_node : unit.key, t))
+            values[i] = t;
+    });
     return values;
 }
+
+std::vector<double> AirconController::collectAirconDataValues(
+    ThermalNetwork& network, const FlowRateMap& flows, const std::string& key) const {
+    if (auto values = tryCollectAirconDataValues(network, flows, key)) return std::move(*values);
+    const auto& keys = getAirconKeys();
+    for (const auto& name : keys) (void)network.getNode(name);
+    return std::vector<double>(keys.size());
+}
+
 void AirconController::clearCouplingWarmStart() {
     warm_.humidityAirflowWarmRatio.clear();
     warm_.prevAirconStateSig = 0;
