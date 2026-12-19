@@ -19,7 +19,7 @@ def isolated_solver(tmp_path, monkeypatch):
 
 
 def run_case(*, coupled=True, source_temp=1000.0, temperature_alpha=1.0,
-             humidity_alpha=1.0, source_x=0.01, humidity_enabled=True):
+             humidity_alpha=1.0, source_x=0.01, humidity_enabled=True, enthalpy=None):
     raw = {
         "simulation": {
             "index": {"start": "2026-01-01T00:00:00", "end": "2026-01-01T00:00:00",
@@ -41,6 +41,8 @@ def run_case(*, coupled=True, source_temp=1000.0, temperature_alpha=1.0,
             {"key": "room->outside", "vol": 0.1},
         ],
     }
+    if enthalpy is not None:
+        raw["simulation"]["coupling"]["moist_enthalpy_enabled"] = enthalpy
     built = build_config(raw, output_path=None, add_surface=False, add_aircon=False,
                          add_capacity=False, add_moisture_capacity=False)
     # Bound runtime and distinguish false convergence from mere slow convergence.
@@ -58,10 +60,19 @@ def test_unphysical_temperature_never_returns_ok(isolated_solver, coupled, humid
 
 @pytest.mark.parametrize("coupled", [True, False])
 def test_unphysical_humidity_never_returns_ok(isolated_solver, coupled):
-    out = run_case(coupled=coupled, source_temp=20.0, source_x=0.8)
+    out = run_case(coupled=coupled, source_temp=20.0, source_x=0.8, enthalpy=False)
     assert out["status"] == "error", out
     assert out["error_code"] == "humidity_not_converged", out
     assert "node=room" in out["error"]
+
+
+def test_unphysical_vapour_inflow_rejected_before_humidity_solve(isolated_solver):
+    # At 0.8 kg/kg the inflow enthalpy already makes the first thermal
+    # candidate invalid. Do not accept an arbitrary error or a clipped state.
+    out = run_case(source_temp=20., source_x=.8, enthalpy=True)
+    assert out["status"] == "error", out
+    assert out["error_code"] == "thermal_not_converged", out
+    assert "node=room" in out["error"] and "T_C=" in out["error"]
 
 
 @pytest.mark.parametrize("field", ["temperature", "humidity"])

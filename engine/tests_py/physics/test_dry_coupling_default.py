@@ -19,11 +19,12 @@ def test_dry_default_newton_vs_sequential(solver_workdir, monkeypatch, dt, balan
 
 @pytest.mark.parametrize("dt", [60, 300, 600, 3600])
 @pytest.mark.parametrize("balance", ["volume", "mass"])
-def test_moist_newton_vs_sequential(solver_workdir, monkeypatch, dt, balance):
-    _check_non_hvac(solver_workdir, monkeypatch, dt, balance, humidity=True)
+@pytest.mark.parametrize("enthalpy", [False, True], ids=["sensible", "enthalpy"])
+def test_humidity_solver_selection(solver_workdir, monkeypatch, dt, balance, enthalpy):
+    _check_non_hvac(solver_workdir, monkeypatch, dt, balance, humidity=True, enthalpy=enthalpy)
 
 
-def _check_non_hvac(solver_workdir, monkeypatch, dt, balance, humidity):
+def _check_non_hvac(solver_workdir, monkeypatch, dt, balance, humidity, enthalpy=False):
     raw = _raw_two_room_opening_case()
     raw["simulation"]["index"].update(
         timestep=dt, end=(datetime(2000, 1, 1) + timedelta(seconds=5 * dt)).isoformat())
@@ -34,7 +35,7 @@ def _check_non_hvac(solver_workdir, monkeypatch, dt, balance, humidity):
 
     if humidity:
         raw["simulation"]["calc_flag"]["x"] = True
-        raw["simulation"]["coupling"] = {"moisture_enabled": True}
+        raw["simulation"]["coupling"] = {"moisture_enabled": True, "moist_enthalpy_enabled": enthalpy}
         for node, x in zip(raw["nodes"], (.006, .003, .004, .005)):
             node["x"] = x
             node["calc_x"] = node["key"].startswith("room_")
@@ -62,7 +63,11 @@ def _check_non_hvac(solver_workdir, monkeypatch, dt, balance, humidity):
     mode = "newton_hvac" if humidity else None
     new = solve(None)
     assert "[beta-coupling]" not in ref[-1]
-    assert new[-1].count(f"[beta-coupling] {mode or 'newton_direct'} accepted=1") == 6, new[-1]
+    if enthalpy:
+        # Newton does not assemble the full water-vapour energy equation.
+        assert "[beta-coupling]" not in new[-1]
+    else:
+        assert new[-1].count(f"[beta-coupling] {mode or 'newton_direct'} accepted=1") == 6, new[-1]
     for derived, atol in ((0, 5e-5), (1, 2e-6), (2, 2e-4), (3, 2e-6), (4, 2e-8)):
         for candidate, reference in zip(new[derived], ref[derived]):
             assert candidate == pytest.approx(reference, rel=0, abs=atol)
@@ -83,6 +88,16 @@ def _check_non_hvac(solver_workdir, monkeypatch, dt, balance, humidity):
                      max(-m2[k], 0.) * (tb[k] - ta[k])) + 10. * (tb[k] - ta[k])
         qb = 1006. * (max(m2[k], 0.) * (ta[k] - tb[k]) +
                      max(-m3[k], 0.) * (5. - tb[k])) + 10. * (ta[k] - tb[k])
+        if enthalpy:
+            # Add upstream vapour advection and subtract vapour storage.
+            def vapour(t, x):
+                return (2500800. + 1846.*t)*x
+
+            va, vb = vapour(ta[k], xa[k]), vapour(tb[k], xb[k])
+            qa += max(m1[k], 0.)*(vapour(10., .006)-va) + max(-m2[k], 0.)*(vb-va)
+            qb += max(m2[k], 0.)*(va-vb) + max(-m3[k], 0.)*(vapour(5., .003)-vb)
+            qa -= 60.*(va-vapour(prev_a, prev_xa))/dt
+            qb -= 60.*(vb-vapour(prev_b, prev_xb))/dt
         # Float32 T differencing at 60 s can amplify serialization errors.
         assert abs(1e6 * (ta[k] - prev_a) / dt - qa) < 0.1
         assert abs(1e6 * (tb[k] - prev_b) / dt - qb) < 0.1
