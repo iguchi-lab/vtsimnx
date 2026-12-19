@@ -350,12 +350,31 @@ void hvac(SimulationConstants c) {
           !feasibleRacTrial(ac,27,.018,15,.1,true) &&
           !feasibleRacTrial(ac,27,.008,4,.01,false),"latent cooling and safety limits");
     ac.current_mode=AirconRequestedMode::Heating;
-    ac.current_pre_temp=35.;
-    check(!predict(vent,thermal,c,Method::HvacNewton).accepted &&
-          ac.current_t==prev,"capacity fallback even below 60 C");
-    ac.current_pre_temp=59.;
-    check(!predict(vent,thermal,c,Method::HvacNewton).accepted &&
-          ac.current_t==prev,"outlet limit must fall back");
+    // A failed direct trial must leave the physical state for the fallback solver intact.
+    auto snapshot = [&]() {
+        std::vector<double> state;
+        const auto& vg = vent.getGraph();
+        for (auto v : boost::make_iterator_range(boost::vertices(vg))) {
+            state.push_back(vg[v].current_p);
+            state.push_back(vg[v].current_t);
+        }
+        for (auto e : boost::make_iterator_range(boost::edges(vg))) {
+            state.push_back(vg[e].flow_rate);
+            state.push_back(vg[e].advection_density_ratio);
+        }
+        for (auto v : boost::make_iterator_range(boost::vertices(g)))
+            state.push_back(g[v].current_t);
+        return state;
+    };
+    for (double target : {35., 59.}) {
+        ac.current_pre_temp = target;
+        const auto before = snapshot();
+        const auto rejected = predict(vent,thermal,c,Method::HvacNewton);
+        check(!rejected.accepted && rejected.rejection && ac.current_t == prev &&
+              ac.current_pre_temp == target && snapshot() == before, "rejection preserves thermal and flow state");
+        const char* expected = target == 35. ? "rac_capacity" : "rac_temperature_guard";
+        check(std::string(rejected.rejection) == expected, "fallback reason identifies the failed guard");
+    }
 
     const double rating=5944.62;
     const double target=aircon::capacity::boundedSearchTargetW(rating);
