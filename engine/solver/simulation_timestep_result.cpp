@@ -16,7 +16,8 @@ void buildTimestepResult(const SimulationConstants& constants,
                          AirconController& airconController,
                          const FlowRateMap& flowRates,
                          std::ostream& logs,
-                         TimestepResult& timestepResultOut) {
+                         TimestepResult& timestepResultOut,
+                         long stepIndex) {
     using simulation::detail::convertDoublesToF32;
 
     TimestepResult timestepResult;
@@ -48,11 +49,12 @@ void buildTimestepResult(const SimulationConstants& constants,
         convertDoublesToF32(timestepResult.heatRateRadiation, thermalNetwork.collectHeatRateValuesRadiation());
         convertDoublesToF32(timestepResult.heatRateCapacity, thermalNetwork.collectHeatRateValuesCapacity());
 
-        const auto heat = airconController.collectHeatOutputs(thermalNetwork, flowRates);
+        const AirconController::OutputTrace trace{&logs, stepIndex};
+        const auto heat = airconController.collectHeatOutputs(thermalNetwork, flowRates, trace);
         convertDoublesToF32(timestepResult.airconSensibleHeat, heat.sensible);
         convertDoublesToF32(timestepResult.airconLatentHeat, heat.latent);
         convertDoublesToF32(timestepResult.airconReheat, heat.reheat);
-        const auto room = airconController.collectRoomOutputs(thermalNetwork);
+        const auto room = airconController.collectRoomOutputs(thermalNetwork, trace);
         convertDoublesToF32(timestepResult.airconRoomRH, room.relativeHumidity);
         convertDoublesToF32(timestepResult.airconHumidityUnmet, room.humidityUnmet);
         convertDoublesToF32(timestepResult.airconTemperatureUnmet, room.temperatureUnmet);

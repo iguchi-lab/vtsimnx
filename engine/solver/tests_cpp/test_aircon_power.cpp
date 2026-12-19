@@ -1,5 +1,6 @@
 // 空調の電力・COP と処理熱量
 #include "aircon_test_support.h"
+#include <sstream>
 #include "acmodel/duct_central_model.h"
 
 using namespace aircon_test;
@@ -75,10 +76,19 @@ int main() {
             missing = true;
         }
         expectTrue(missing, "invalid room must exercise throwing lookup");
-        const auto rh = read("roomRelativeHumidity");
+        std::ostringstream diagnostics;
+        const auto rh = sample.controller.collectRoomOutputs(network, {&diagnostics, 37}).relativeHumidity;
+        expectTrue(rh == read("roomRelativeHumidity"), "diagnostics preserve values");
+        const auto warning = diagnostics.str();
+        expectTrue(warning == "[WARN] aircon_output_fallback step_index=37 unit=A "
+                              "fields=roomRelativeHumidity,humidityUnmet,temperatureUnmet\n",
+                   "trace only the affected unit and columns");
         expectTrue(rh.size() == 2 && rh[0] == 0.0 && rh[1] > 0.0,
                    "room lookup failure must not suppress the next unit");
         a.set_node = "IN";
+        sample.controller.collectRoomOutputs(network, {&diagnostics, 38});
+        sample.controller.collectHeatOutputs(network, sample.flowRates, {&diagnostics, 38});
+        expectTrue(diagnostics.str() == warning, "no warning for valid zeros or recovered rooms");
         expectTrue(read("roomRelativeHumidity").at(0) > 0.0, "recovered room is read again");
     }
 

@@ -357,8 +357,13 @@ public:
         std::vector<double> relativeHumidity, humidityUnmet, temperatureUnmet;
     };
 
-    HeatOutputs collectHeatOutputs(ThermalNetwork& network, const FlowRateMap& flows) const;
-    RoomOutputs collectRoomOutputs(ThermalNetwork& network) const;
+    // 時系列出力時のみ、ゼロに戻した列を記録する。
+    struct OutputTrace {
+        std::ostream* logs;
+        long stepIndex;
+    };
+    HeatOutputs collectHeatOutputs(ThermalNetwork& network, const FlowRateMap& flows, OutputTrace trace = {}) const;
+    RoomOutputs collectRoomOutputs(ThermalNetwork& network, OutputTrace trace = {}) const;
 
     // 未知のキーは nullopt。従来の collectAirconDataValues ではゼロ列へ戻す。
     std::optional<std::vector<double>> tryCollectAirconDataValues(

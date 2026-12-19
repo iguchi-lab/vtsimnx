@@ -554,7 +554,8 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
 
     try {
         buildTimestepResult(ctx.constants, ctx.ventilation, ctx.thermal, ctx.humidity,
-                            ctx.contaminant, ctx.aircon, step.flowRates, ctx.logs, timestepResultOut);
+                            ctx.contaminant, ctx.aircon, step.flowRates, ctx.logs, timestepResultOut,
+                            ctx.simulationTimestepIndex);
     } catch (const simulation::Error& error) {
         if (error.code() != simulation::ErrorCode::AirconPowerFailed) throw;
         throw simulation::Error(error.code(), std::string(error.what()) +
