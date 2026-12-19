@@ -56,10 +56,9 @@ void buildTimestepResult(const SimulationConstants& constants,
         convertDoublesToF32(timestepResult.airconRoomRH, room.relativeHumidity);
         convertDoublesToF32(timestepResult.airconHumidityUnmet, room.humidityUnmet);
         convertDoublesToF32(timestepResult.airconTemperatureUnmet, room.temperatureUnmet);
-        convertDoublesToF32(timestepResult.airconPower,
-                            airconController.calculatePowerValues(thermalNetwork, flowRates, logs));
-        convertDoublesToF32(timestepResult.airconCOP,
-                            airconController.calculateCOPValues(thermalNetwork, flowRates, logs));
+        const auto power = airconController.collectPowerOutputs(thermalNetwork, flowRates, logs);
+        convertDoublesToF32(timestepResult.airconPower, power.powerW);
+        convertDoublesToF32(timestepResult.airconCOP, power.cop);
         convertDoublesToF32(timestepResult.hrvSensibleHeat,
                             hrv::collectSensibleRecoveredW(thermalNetwork, ventNetwork));
         convertDoublesToF32(timestepResult.hrvLatentHeat,

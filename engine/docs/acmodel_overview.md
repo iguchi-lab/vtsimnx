@@ -189,7 +189,7 @@ CRIEPI は JIS の min/rtd/max 点で仕様値 COP を ±1% 以内で再現し�
 - `valid` : 計算が有効か
 - `logMessages` : 詳細ログ（verbosityに応じて solver が出力）
 
-solver 側（`AirconController::estimatePowerAndCOPForAircon`、`aircon/aircon_power.cpp`）は `power` を \([W]\) に変換し、再熱電力を加えて出力します。`valid=false`・非有限・`power<=0`・`COP<0` は例外とし、`calculatePowerOrCOPValues` が `ErrorCode::AirconPowerFailed` に包んで計算を止めます（[仕様 §2](../../docs/specification/12_power.md#2-ソルバからの呼出し)）。
+solver 側（`AirconController::estimatePowerAndCOPForAircon`、`aircon/aircon_power.cpp`）は `power` を \([W]\) に変換し、再熱電力を加えて出力します。`valid=false`・非有限・`power<=0`・`COP<0` は例外とし、`evaluatePowerOutputs` が `ErrorCode::AirconPowerFailed` に包んで計算を止めます（[仕様 §2](../../docs/specification/12_power.md#2-ソルバからの呼出し)）。通常の時系列出力では1回の機器評価から電力とCOPを取得します。詳細ログ（verbosity 2以上）ではログの順序と件数を保つため個別に評価します。
 
 単位の注意:
 
