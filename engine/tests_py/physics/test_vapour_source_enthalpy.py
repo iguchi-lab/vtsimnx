@@ -13,7 +13,8 @@ from .helpers import read_series, run_from_raw
 @pytest.mark.parametrize("source_type", ["no_source", None, "vapor_injection", "external_source", "room_evaporation"])
 @pytest.mark.parametrize("dt", [60, 300, 600, 3600])
 @pytest.mark.parametrize("flow", [0.02, 0.0, -0.02])
-def test_vapour_source_energy(solver_workdir, source_type, flow, dt):
+@pytest.mark.parametrize("dry_storage", [True, False], ids=["full", "vapour_only"])
+def test_vapour_source_energy(solver_workdir, source_type, flow, dt, dry_storage):
     # A scheduled source on the declared target, even when the branch reverses.
     g = np.array([0., 0.1, 0.1, 0., 0.2, 0.]) / 3600.
     enabled = [True, True, False, True, True, True]
@@ -48,7 +49,7 @@ def test_vapour_source_energy(solver_workdir, source_type, flow, dt):
         "thermal_branches": [{"key": "outside->room", "conductance": 5.}],
     }
     out, art = run_from_raw(raw_config=raw, run_id="vapour_source", tmp_base_dir=solver_workdir,
-                            add_surface=False, add_moisture_capacity=False)
+                            add_surface=False, add_capacity=dry_storage, add_moisture_capacity=False)
     t = np.array(read_series(art, out, "thermal_temperature", "room"), dtype=float)
     x = np.array(read_series(art, out, "humidity_x", "room"), dtype=float)
     assert t.shape == x.shape == g.shape
@@ -61,7 +62,11 @@ def test_vapour_source_energy(solver_workdir, source_type, flow, dt):
     g *= enabled
     water = 1.2 * 30. / dt * (x - np.r_[.008, x[:-1]]) - m * (boundary_x - x) - g
     injection = 0. if source_type == "room_evaporation" else g * (2500800. + 1846. * t)
-    energy = (1.2 * 30. / dt * (h_room - np.r_[h(25., .008), h_room[:-1]])
+    # Storage excludes dry air when there is no capacity branch. Airflow
+    # always transports the full enthalpy, even in that case.
+    stored = h_room if dry_storage else h_room - 1006.*t
+    initial = h(25., .008) if dry_storage else h(25., .008) - 1006.*25.
+    energy = (1.2 * 30. / dt * (stored - np.r_[initial, stored[:-1]])
               - m * (h(25., boundary_x) - h_room) - 5. * (25. - t) - injection)
     # Float32 output: two readings within [0, 32) C, [0, 0.016) kg/kg.
     # Bound the propagated rounding of storage and advection independently.

@@ -141,6 +141,17 @@ void rebuildTopologyCache(ThermalNetwork& network,
         }
     }
 
+    topo.vapourOnlyVertices.clear();
+    topo.vapourOnly.clear();
+    for (Vertex v : topo.parameterIndexToVertex) {
+        if (!graph[v].calc_x || graph[v].v <= 0.) continue;
+        const auto& edges = topo.incidentEdges[v];
+        const bool hasStorage = std::any_of(edges.begin(), edges.end(), [&](Edge e) {
+            return thermal_edge_physics::isAirCapacityEdge(graph, e) &&
+                   thermal_edge_physics::airVertexOfCapacityEdge(graph, e) == v;
+        });
+        if (!hasStorage) topo.vapourOnlyVertices.push_back(v);
+    }
     topo.initialized = true;
 }
 

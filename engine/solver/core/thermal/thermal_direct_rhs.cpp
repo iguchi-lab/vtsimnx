@@ -79,6 +79,10 @@ CoeffSignatureBreakdown computeCoeffSignatureBreakdown(const Graph& graph, const
             s.humidityXSig = hashDoubleBits(s.humidityXSig, graph[tv].current_x);
             s.humidityXSig = hashDoubleBits(s.humidityXSig, thermal_edge_physics::vapourInjectionRate(graph[e]));
         }
+        if (!topo.vapourOnly.empty()) {
+            for (Vertex v : topo.vapourOnlyVertices)
+                s.humidityXSig = hashDoubleBits(s.humidityXSig, topo.vapourOnly[v].slope);
+        }
         for (Vertex airV : topo.moistCapacityAirVertices) {
             s.humidityXSig = hashDoubleBits(s.humidityXSig, graph[airV].current_x);
             s.humidityXSig = hashDoubleBits(
@@ -197,7 +201,9 @@ void buildRhsOnlyAbsoluteFast(const Graph& graph, const TopologyCache& topo, std
         }
 
         const Vertex rowV = topo.parameterIndexToVertex[i];
-        bOut[i] += thermal_edge_physics::heatSourceToRhs(graph[balanceVertex(graph, topo, rowV)].heat_source);
+        const Vertex balance = balanceVertex(graph, topo, rowV);
+        bOut[i] += thermal_edge_physics::heatSourceToRhs(graph[balance].heat_source);
+        if (!topo.vapourOnly.empty()) bOut[i] -= topo.vapourOnly[balance].previousW;
 
         if (i < topo.knownTermsByRow.size()) {
             for (const auto& t : topo.knownTermsByRow[i]) {

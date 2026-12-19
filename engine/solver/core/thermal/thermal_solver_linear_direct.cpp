@@ -509,6 +509,26 @@ void solveTemperaturesLinearDirect(ThermalNetwork& network,
     ctx.topology.moist.enabled = constants.moistEnthalpyEnabled;
     ctx.topology.moist.dt = static_cast<double>(constants.timestep);
     ctx.topology.moist.humidityXnByVertex = network.moistEnthalpyHumidityXn();
+    // Keep dry capacitance disabled. Discretize only the vapour inventory
+    // m * x * (Lv + cpv*T), using the same time level as the humidity solve.
+    auto& vapour = ctx.topology.vapourOnly;
+    const auto* xn = ctx.topology.moist.humidityXnByVertex;
+    if (constants.moistEnthalpyEnabled && xn && ctx.temperatureReferenceGraph == &graph &&
+        !ctx.topology.vapourOnlyVertices.empty() && constants.timestep > 0) {
+        vapour.resize(curV);
+        for (Vertex v : ctx.topology.vapourOnlyVertices) {
+            const double mass = graph[v].moisture_capacity > 0. ? graph[v].moisture_capacity
+                : archenv::DENSITY_DRY_AIR * graph[v].v;
+            const double rate = mass / constants.timestep;
+            const double x0 = xn->at(v), x = graph[v].current_x;
+            const double t0 = ctx.unconstrainedTemperatureReference.at(v);
+            vapour[v].slope = rate * x * archenv::SPECIFIC_HEAT_WATER_VAPOR;
+            vapour[v].previousW = rate * ((x0 - x) * archenv::LATENT_HEAT_VAPORIZATION +
+                x0 * archenv::SPECIFIC_HEAT_WATER_VAPOR * t0);
+        }
+    } else {
+        vapour.clear();
+    }
     auto& storage = ctx.topology.moist.dedicatedStorage;
     storage.clear();
     if (constants.moistEnthalpyEnabled && !ctx.topology.dedicatedAirEdges.empty()) {

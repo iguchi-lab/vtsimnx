@@ -9,6 +9,7 @@ namespace {
 bool rowHasConstantCoefficients(const Graph& graph, const TopologyCache& topo, Vertex v) {
     if (graph[v].getTypeCode() == VertexProperties::TypeCode::Aircon) return false;
     if (!topo.airconBySetVertex[static_cast<size_t>(v)].empty()) return false;
+    if (topo.moist.enabled && graph[v].calc_x && graph[v].v > 0.) return false;
     for (auto edge : topo.incidentEdges[static_cast<size_t>(v)]) {
         if (graph[edge].getTypeCode() == EdgeProperties::TypeCode::Advection) return false;
         if (topo.moist.enabled && thermal_edge_physics::isAirCapacityEdge(graph, edge)) return false;
@@ -165,6 +166,11 @@ void buildLinearSystemAbsoluteFast(const Graph& graph, const TopologyCache& topo
             continue;
         }
 
+        if (!topo.vapourOnly.empty()) {
+            const auto& term = topo.vapourOnly[balance];
+            addCoeffOrKnownToB(i, topo.rowIndexMaps[i], balance, -term.slope);
+            system.b[i] -= term.previousW;
+        }
         processNodeNet(i, topo.rowIndexMaps[i], balance, 1.0);
     }
     // A zero-volume plenum disconnected by a stopped fan has no temperature

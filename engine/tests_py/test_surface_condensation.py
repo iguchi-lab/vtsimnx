@@ -110,20 +110,21 @@ def test_floating_surface(monkeypatch, tmp_path):
 
 
 @pytest.mark.parametrize("standard", [False, True])
-@pytest.mark.parametrize("moist", [False, True], ids=["sensible", "enthalpy"])
-def test_two_surfaces_and_bulk_air(moist, standard, monkeypatch, tmp_path):
+@pytest.mark.parametrize("moist,with_capacity", [(False, False), (True, True), (True, False)],
+                         ids=["sensible", "enthalpy", "vapour_only"])
+def test_two_surfaces_and_bulk_air(moist, with_capacity, standard, monkeypatch, tmp_path):
     if standard:
         monkeypatch.delenv("VTSIMNX_BETA_ROOM_CONDENSATION", raising=False)
     else:
         monkeypatch.setenv("VTSIMNX_BETA_ROOM_CONDENSATION", "1")
     raw = surface_case(5.)
     raw["simulation"]["coupling"]["moist_enthalpy_enabled"] = moist
-    capacity = 100000. if moist else 1e9
+    capacity = 100000. if with_capacity else 1e9
     raw["nodes"][1].update(t=10., calc_t=True, thermal_mass=capacity)
     raw["nodes"].append(dict(key="surface2", type="layer", t=7., calc_t=False))
     raw["thermal_branches"].append(dict(key="surface2->room", type="conductance",
                                         source="surface2", target="room", subtype="convection", conductance=10.))
-    metrics, read = solve(raw, tmp_path, add_capacity=moist)
+    metrics, read = solve(raw, tmp_path, add_capacity=with_capacity)
     t, x = read("thermal_temperature", "room"), read("humidity_x", "room")
     surface = metrics["surface_condensation"]
     bulk = metrics["room_condensation"]
@@ -136,7 +137,8 @@ def test_two_surfaces_and_bulk_air(moist, standard, monkeypatch, tmp_path):
                                (2500800 - 2366.8*t), atol=1e-5)
     residual = M*1006*(25.-t) + 10*(5.-t) + 10*(7.-t)
     if moist:
-        residual -= capacity*np.diff(t, prepend=10.)/DT
+        if with_capacity:
+            residual -= capacity*np.diff(t, prepend=10.)/DT
         vapour = x*(2500800 + 1846*t)
         residual += M*(X_IN*(2500800 + 1846*25) - vapour)
         residual -= 36*np.diff(vapour, prepend=X_IN*(2500800 + 1846*10))/DT
@@ -266,3 +268,20 @@ def test_moist_air_and_surface_drain_energy(dt, explicit, monkeypatch, tmp_path)
     # Room + surface: heat exported at fixed surface and liquid drains at both sites.
     loss = event_rates(surface, len(t), "latent_W") + 4212.8*(s*5. + b*t)
     np.testing.assert_allclose(storage, q-loss, atol=1e7*1e-6/dt+.003, rtol=0)
+
+@pytest.mark.parametrize("moist", [False, True])
+def test_constant_humidity_without_dry_storage(moist, tmp_path):
+    """Changing T at constant x exercises the cached RHS with fresh T_n."""
+    raw = _raw_humidity_advection_case()
+    raw["simulation"]["coupling"]["moist_enthalpy_enabled"] = moist
+    raw["nodes"][0].update(t=[25., 30., 20., 28., 19., 23.])
+    raw["ventilation_branches"] = []
+    raw.pop("humidity_source")
+    raw["thermal_branches"][0]["conductance"] = 10.
+    _, read = solve(raw, tmp_path)
+    t = read("thermal_temperature", "room")
+    x = read("humidity_x", "room")
+    np.testing.assert_allclose(x, .006)
+    storage = 36*.006*1846*np.diff(t, prepend=20.)/DT if moist else 0.
+    np.testing.assert_allclose(10*(np.array(raw["nodes"][0]["t"])-t), storage,
+                               atol=3e-5, rtol=0)
