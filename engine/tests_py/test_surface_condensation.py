@@ -41,9 +41,9 @@ def surface_case(surface_t=10., floating=False, reverse=False):
     return raw
 
 
-def solve(raw, tmp_path):
+def solve(raw, tmp_path, *, add_capacity=False):
     out, art = run_from_raw(raw_config=raw, run_id="surface", tmp_base_dir=tmp_path,
-                            add_surface=False, add_capacity=False, add_moisture_capacity=False)
+                            add_surface=False, add_capacity=add_capacity, add_moisture_capacity=False)
     def read(name, key):
         return np.asarray(read_series(art, out, name, key))
 
@@ -110,29 +110,44 @@ def test_floating_surface(monkeypatch, tmp_path):
 
 
 @pytest.mark.parametrize("standard", [False, True])
-def test_two_surfaces_and_bulk_air(standard, monkeypatch, tmp_path):
+@pytest.mark.parametrize("moist", [False, True], ids=["sensible", "enthalpy"])
+def test_two_surfaces_and_bulk_air(moist, standard, monkeypatch, tmp_path):
     if standard:
         monkeypatch.delenv("VTSIMNX_BETA_ROOM_CONDENSATION", raising=False)
     else:
         monkeypatch.setenv("VTSIMNX_BETA_ROOM_CONDENSATION", "1")
     raw = surface_case(5.)
-    raw["nodes"][1].update(t=10., calc_t=True, thermal_mass=1e9)
+    raw["simulation"]["coupling"]["moist_enthalpy_enabled"] = moist
+    capacity = 100000. if moist else 1e9
+    raw["nodes"][1].update(t=10., calc_t=True, thermal_mass=capacity)
     raw["nodes"].append(dict(key="surface2", type="layer", t=7., calc_t=False))
     raw["thermal_branches"].append(dict(key="surface2->room", type="conductance",
                                         source="surface2", target="room", subtype="convection", conductance=10.))
-    metrics, read = solve(raw, tmp_path)
+    metrics, read = solve(raw, tmp_path, add_capacity=moist)
     t, x = read("thermal_temperature", "room"), read("humidity_x", "room")
     surface = metrics["surface_condensation"]
     bulk = metrics["room_condensation"]
     assert {e["surface"] for e in surface} == {"surface", "surface2"}
     assert bulk
     # Fixed surfaces absorb their own latent heat. Only bulk condensation
-    # warms the air directly (no thermal storage branch in this fixture).
+    # warms the air directly. Retain the original steady sensible fixture.
     bulk_heat = event_rates(bulk, len(x), "latent_W")
     np.testing.assert_allclose(bulk_heat, event_rates(bulk, len(x), "kg_s") *
                                (2500800 - 2366.8*t), atol=1e-5)
-    np.testing.assert_allclose(M*1006*(25.-t) + 10*(5.-t) + 10*(7.-t) + bulk_heat,
-                               0., atol=.001)
+    residual = M*1006*(25.-t) + 10*(5.-t) + 10*(7.-t)
+    if moist:
+        residual -= capacity*np.diff(t, prepend=10.)/DT
+        vapour = x*(2500800 + 1846*t)
+        residual += M*(X_IN*(2500800 + 1846*25) - vapour)
+        residual -= 36*np.diff(vapour, prepend=X_IN*(2500800 + 1846*10))/DT
+        residual -= 4212.8*t*event_rates(bulk, len(x), "kg_s")
+        for key, temp in (("surface", 5.), ("surface2", 7.)):
+            events = [e for e in surface if e["surface"] == key]
+            residual -= event_rates(events, len(x), "latent_W")
+            residual -= 4212.8*temp*event_rates(events, len(x), "kg_s")
+    else:
+        residual += bulk_heat
+    np.testing.assert_allclose(residual, 0., atol=.001)
     total = event_rates(surface+bulk, len(x), "kg_s")
     np.testing.assert_allclose(36*np.diff(x, prepend=X_IN)/DT, M*(X_IN-x)-total, atol=1e-10)
     for key, temp in (("surface", 5.), ("surface2", 7.)):
