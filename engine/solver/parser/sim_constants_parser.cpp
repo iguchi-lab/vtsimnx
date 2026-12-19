@@ -650,12 +650,6 @@ SimulationConstants parseSimulationConstants(const nlohmann::json& config,
         }
     }
 
-    // Preserve explicit choices and the separate latent heat models.
-    if ((!sim.contains("coupling") || !sim["coupling"].contains("moist_enthalpy_enabled")) &&
-        outConstants.temperatureCalc && outConstants.humidityCalc &&
-        outConstants.moistureCouplingEnabled && outConstants.latentCouplingMode == 0) {
-        outConstants.moistEnthalpyEnabled = true;
-    }
     if (outConstants.moistEnthalpyEnabled) {
         if (!outConstants.humidityCalc) {
             throw std::runtime_error(

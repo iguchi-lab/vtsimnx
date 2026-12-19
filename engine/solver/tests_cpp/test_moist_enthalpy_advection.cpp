@@ -102,10 +102,10 @@ void testParserMoistEnthalpyFlag() {
     {
         auto j = minimalSimJson(true);
         auto enabled = [&]() { return parseSimulationConstants(j, logs).moistEnthalpyEnabled; };
-        expectTrue(enabled(), "coupled temperature and humidity default to enthalpy");
+        expectTrue(!enabled(), "enthalpy requires opt-in");
         auto& cp = j["simulation"]["coupling"];
         cp = {{"moisture_enabled", true}};
-        expectTrue(enabled(), "omitted flag with coupling block");
+        expectTrue(!enabled(), "omitted flag with coupling block");
         cp["moist_enthalpy_enabled"] = false;
         expectTrue(!enabled(), "explicit sensible mode");
         cp = {{"moisture_enabled", false}};

@@ -148,7 +148,7 @@ def test_cooling_setpoint_does_not_cycle(isolated_solver, monkeypatch, backend):
 
 
 @pytest.mark.parametrize("choice,requested,expected", [
-    (None, 1e-3, 1e-5),
+    (None, 1e-3, 1e-3),
     (True, 1e-3, 1e-5),
     (True, 1e-7, 1e-7),
     (False, 1e-3, 1e-3),
@@ -167,7 +167,7 @@ def test_final_temperature_acceptance(isolated_solver, choice, requested, expect
     out, art = run_from_raw(raw_config=raw, run_id="final_bound", tmp_base_dir=isolated_solver,
                             add_surface=False, add_moisture_capacity=False)
     schema = json.loads((art / "schema.json").read_text(encoding="utf8"))
-    assert schema["moist_enthalpy_enabled"] is (choice is not False)
+    assert schema["moist_enthalpy_enabled"] is (choice is True)
     accepted = re.findall(r"熱計算\(採用状態\): 合格 \(defect_K=([^,]+), tolerance_K=([^,]+),",
                           read_solver_log(art, out))
     assert len(accepted) >= 6
