@@ -71,7 +71,10 @@ inline std::uint64_t hashDoubleBits(std::uint64_t h, double x) {
     std::uint64_t bits = 0;
     static_assert(sizeof(double) == sizeof(std::uint64_t), "double size mismatch");
     std::memcpy(&bits, &x, sizeof(bits));
-    return fnv1a64_update(h, bits);
+    // The sign bit alone cannot affect lower bits in a word-wise FNV
+    // update. Fold the upper half down so simultaneous flow reversals
+    // and paired RHS sign changes invalidate the cached state.
+    return fnv1a64_update(h, bits ^ (bits >> 32));
 }
 
 // 非ゼロパターンが対称か（A(i,j) があれば A(j,i) もあるか）だけを見る。
