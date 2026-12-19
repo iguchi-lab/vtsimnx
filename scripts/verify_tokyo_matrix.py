@@ -6,6 +6,9 @@ python -m scripts.verify_tokyo_matrix /path/to/vtsimnx_solver wet --enthalpy
 python -m scripts.verify_tokyo_matrix /path/to/vtsimnx_solver retry --enthalpy --min-speed
 
 unmet_hours_by_unit lists zero-based evaluation hours with |unmet| > 0.1 K.
+operation_by_unit separates zero output, power alone, and positive load.
+Its load transitions and energies exclude warmup. Solver counters include it.
+Use --enthalpy --heating-restart and/or --cycling for explicit duct trials.
 Zero power and load alone do not establish why a unit stopped.
 """
 import argparse
@@ -25,7 +28,7 @@ from examples import standard_house_05p as house
 import vtsimnx as vt
 from vtsimnx.utils.jsonable import to_jsonable
 
-from .unmet_hours import unmet_hours
+from .unmet_hours import hourly_operation, unmet_hours
 from . import audit_room_condensation, audit_standard_hvac, audit_standard_rooms
 from . import audit_surface_condensation, tokyo_annual
 
@@ -104,6 +107,10 @@ def audit(model, output):
         "room_spread_K": float(np.ptp([read("thermal.temperature", k) for k in rooms], axis=0).max()),
         "humidity_spread": float(np.ptp([read("humidity.x", k) for k in rooms], axis=0).max()),
         "unmet_hours_by_unit": {},
+        "operation_by_unit": {},
+        "control_counts_with_warmup": {
+            key: metrics.get(key) for key in ("coupled_iterations", "aircon_recalc_total")
+        },
         "peak_unmet": 0., "peak_flow": 0., "coil_W": 0., "air_excess": 0, "unmet": 0,
     }
     for name in ("surface_condensation", "room_condensation", "surface_frost_unmodeled"):
@@ -118,8 +125,9 @@ def audit(model, output):
         q = sensible + latent
         air = read("vent.mass_flow_rate", edge)*abs(enthalpy(key) - enthalpy(edge.split("->")[0]))
         unmet = abs(read("aircon.temperature_unmet", key))
-        result["unmet_hours_by_unit"][key] = unmet_hours(
-            unmet, read("aircon.power", key), sensible, latent)
+        power = read("aircon.power", key)
+        result["unmet_hours_by_unit"][key] = unmet_hours(unmet, power, sensible, latent)
+        result["operation_by_unit"][key] = hourly_operation(unmet, power, sensible, latent)
         result["coil_W"] = max(result["coil_W"], float(abs(air-q)[q > 0].max(initial=0)))
         result["peak_unmet"] = max(result["peak_unmet"], float(unmet.max()))
         result["peak_flow"] = max(result["peak_flow"], float(abs(read("vent.flow_rate", edge)).max()))
@@ -140,11 +148,17 @@ def main():
                        help="Enable moist enthalpy without overriding solver tolerances")
     parser.add_argument("--min-speed", action="store_true",
                         help="Test the duct minimum-speed restart with --enthalpy")
+    parser.add_argument("--heating-restart", action="store_true",
+                        help="Test minimum-speed duct heating restart with --enthalpy")
+    parser.add_argument("--cycling", action="store_true",
+                        help="Test compressor duty below minimum continuous duct capacity")
     modes.add_argument("--moist", action="store_true",
                         help="Use the legacy verification settings (explicit enthalpy, relaxation 0.7 and humidity tolerance 1e-8)")
     args = parser.parse_args()
     if args.min_speed and not args.enthalpy:
         parser.error("--min-speed requires --enthalpy")
+    if args.heating_restart and not args.enthalpy:
+        parser.error("--heating-restart requires --enthalpy")
     solver = args.solver.resolve(strict=True)
     weather = tokyo_annual.weather()
     args.output.mkdir(parents=True, exist_ok=False)
@@ -153,6 +167,10 @@ def main():
         env["VTSIMNX_BETA_ROOM_CONDENSATION"] = "1"
     if args.min_speed:
         env["VTSIMNX_BETA_DUCT_MIN_SPEED"] = "1"
+    if args.heating_restart:
+        env["VTSIMNX_BETA_DUCT_HEATING_RESTART"] = "1"
+    if args.cycling:
+        env["VTSIMNX_BETA_DUCT_CYCLING"] = "1"
     failed = []
     for grade in range(4, 8):
         for scale in (0, 0.5, 1, 2, 4, 8):
@@ -165,6 +183,8 @@ def main():
                     data = json.dumps(model, ensure_ascii=False, allow_nan=False).encode("utf8")
                     row = {"base": hashlib.sha256(data).hexdigest()}
                     row["min_speed_trial"] = args.min_speed
+                    row["heating_restart_trial"] = args.heating_restart
+                    row["cycling_trial"] = args.cycling
                     if args.enthalpy:
                         model["simulation"].setdefault("coupling", {})["moist_enthalpy_enabled"] = True
                         data = json.dumps(model, ensure_ascii=False, allow_nan=False).encode("utf8")
