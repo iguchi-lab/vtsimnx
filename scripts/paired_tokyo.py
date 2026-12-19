@@ -57,7 +57,7 @@ def solve(exe, model, data):
         return {"seconds": seconds, "files": files, "audit": result}
 
 
-def compare(reference, candidate, grade, output, *, sensible=False, repeat=1, gap=None):
+def compare(reference, candidate, grade, output, *, sensible=False, repeat=1, gap=None, reverse=False):
     from .verify_tokyo_matrix import prepare, tokyo_annual
 
     weather = tokyo_annual.weather()
@@ -74,8 +74,9 @@ def compare(reference, candidate, grade, output, *, sensible=False, repeat=1, ga
             row = {"case": name, "input": hashlib.sha256(data).hexdigest(),
                    "binaries": binaries, "method": "sensible" if sensible else "enthalpy"}
             order = [("base", reference), ("head", candidate)]
-            if (index + offset) % 2:
+            if (index + offset + int(reverse)) % 2:
                 order.reverse()
+            row["first"] = order[0][0]
             times = {"base": [], "head": []}
             for attempt in range(repeat):
                 for key, exe in order:
@@ -121,6 +122,7 @@ def main():
     parser.add_argument("base", type=Path, nargs="?")
     parser.add_argument("head", type=Path, nargs="?")
     parser.add_argument("--grade", type=int, choices=range(4, 8))
+    parser.add_argument("--reverse", action="store_true", help="Reverse the initial solver order for every pair")
     parser.add_argument("--sensible", action="store_true", help="Use the default sensible heat method")
     parser.add_argument("--gap", type=float, choices=(0, .5, 1, 2, 4, 8), help="Restrict to one gap scale")
     parser.add_argument("--repeat", type=int, default=1, help="Alternating run pairs per case")
@@ -133,7 +135,7 @@ def main():
     verify_weather()
     if not args.verify_weather:
         compare(args.base.resolve(strict=True), args.head.resolve(strict=True), args.grade, args.output,
-                sensible=args.sensible, repeat=args.repeat, gap=args.gap)
+                sensible=args.sensible, repeat=args.repeat, gap=args.gap, reverse=args.reverse)
 
 
 if __name__ == "__main__":

@@ -61,9 +61,9 @@ jobs:
         if: inputs.mode != 'benchmark'
         env:
           PYTHONPATH: .:engine
-          METHOD: ${{ inputs.mode || 'sensible' }}
+          METHOD: ${{ inputs.mode || 'enthalpy' }}
         run: |
-          flags=()
+          flags=(--reverse)
           if [ "$METHOD" = sensible ]; then flags+=(--sensible); fi
           python -m scripts.paired_tokyo baseline/engine/build/vtsimnx_solver engine/build/vtsimnx_solver \
             --grade ${{ matrix.grade }} "${flags[@]}"
