@@ -3,7 +3,6 @@
 #include "aircon/aircon_latent.h"
 #include "aircon/aircon_airflow.h"
 #include "core/dry_coupling.h"
-#include "core/humidity/room_condensation.h"
 #include "core/dry_assembly.h"
 #include "hrv/hrv_controller.h"
 #include "core/newton_rac_trial.h"
@@ -1014,64 +1013,18 @@ Result predict(VentilationNetwork& vent, ThermalNetwork& thermal,
     return solveTrial(vent,thermal,constants,method,nullptr);
 }
 
-const char* selectedMode(const VentilationNetwork& vent, const ThermalNetwork& thermal,
-                         const SimulationConstants& constants) {
-    if (const char* mode = std::getenv("VTSIMNX_BETA_COUPLING")) return mode;
-    if (!constants.pressureCalc || !constants.temperatureCalc ||
-        constants.concentrationCalc || constants.moistEnthalpyEnabled ||
-        constants.ventilationMoistDensity || constants.temperatureRelaxation != 1.0)
-        return nullptr;
-    const bool moist = constants.humidityCalc;
-    if (moist && (!constants.moistureCouplingEnabled || constants.humidityRelaxation != 1.0 ||
-                  constants.latentCouplingMode != 0 || core::humidity::RoomCondensation::explicitlyEnabled()))
-        return nullptr;
-    // This is a numerical choice only. Equipment load and fan models
-    // continue to read the explicit environment setting, never this default.
-    const auto& tg = thermal.getGraph();
-    unsigned units = 0;
-    for (auto v : boost::make_iterator_range(boost::vertices(tg))) {
-        const auto& ac = tg[v];
-        if (ac.type != "aircon") continue;
-        if (++units > 4 || ac.control_mode != AirconControlMode::TemperaturePriority)
-            return nullptr;
-        if (!aircon::airflow::isDuctCentralModel(ac) &&
-            ((ac.model != "RAC" && ac.model != "CRIEPI") || ac.in_node != ac.set_node))
-            return nullptr;
-    }
-    if (units) {
-        if (constants.timestep < 60 || constants.timestep > 3600 ||
-            (!moist && core::humidity::RoomCondensation::explicitlyEnabled()))
-            return nullptr;
-        return "auto_hvac";
-    }
+namespace {
 
-    // Only passive moisture transport may follow the non-HVAC shortcut.
-    constexpr std::size_t maxUnknowns = 64;
-    std::size_t temperatures = 0, pressures = 0;
-    bool hasHumidity = false;
-    for (auto v : boost::make_iterator_range(boost::vertices(tg))) {
-        if (tg[v].type == "hrv") return nullptr;
-        if (moist && tg[v].calc_x) {
-            if (tg[v].moisture_capacity != 0.0) return nullptr;
-            hasHumidity = true;
-        }
-        if (tg[v].calc_t && ++temperatures > maxUnknowns) return nullptr;
-    }
-    if (!temperatures) return nullptr;
-    const auto& vg = vent.getGraph();
-    for (auto v : boost::make_iterator_range(boost::vertices(vg))) {
-        if (vg[v].calc_p && temperatures + ++pressures > maxUnknowns) return nullptr;
-    }
-    if (!pressures) return nullptr;
-    if (!moist) return "newton_direct";
-    if (!hasHumidity) return nullptr;
-    for (auto e : boost::make_iterator_range(boost::edges(tg)))
-        if (tg[e].moisture_conductance != 0.0) return nullptr;
-    for (auto e : boost::make_iterator_range(boost::edges(vg)))
-        if (vg[e].current_humidity_generation != 0.0) return nullptr;
-    // This path continues through humidity and the outer convergence checks.
-    return "newton_hvac";
+std::optional<Method> predictionMethod(std::string_view mode) {
+    if (mode == "auto_hvac" || mode == "newton_hvac") return Method::HvacNewton;
+    if (mode == "newton_direct") return Method::DirectNewton;
+    if (mode == "newton") return Method::Newton;
+    if (mode == "anderson") return Method::Anderson;
+    if (mode == "picard") return Method::Picard;
+    return std::nullopt;
 }
+
+} // namespace
 
 bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
                    const SimulationConstants& constants, std::ostream& logs,
@@ -1079,15 +1032,16 @@ bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
     const char* raw = selectedMode(vent, thermal, constants);
     if (!raw) return false;
     const std::string_view mode(raw);
-    const bool hvac = mode == "newton_hvac" || mode == "auto_hvac";
-    const bool direct = hvac || mode == "newton_direct";
-    if (!direct && mode != "newton" && mode != "anderson" && mode != "picard") return false;
+    const auto method = predictionMethod(mode);
+    if (!method) return false;
+    const bool hvac = *method == Method::HvacNewton;
+    const bool direct = hvac || *method == Method::DirectNewton;
     std::optional<NewtonProfile> profile;
     const char* flag = std::getenv("VTSIMNX_NEWTON_PROFILE");
     if (flag && std::string_view(flag)=="1") profile.emplace();
-    const auto result = solveTrial(vent, thermal, constants, hvac ? Method::HvacNewton : direct ? Method::DirectNewton : mode == "newton" ? Method::Newton :
-        (mode == "anderson" ? Method::Anderson : Method::Picard),profile ? &*profile : nullptr,solveDuct,
-        refreshLimit && *refreshLimit);
+    const auto result = solveTrial(vent, thermal, constants, *method,
+                                   profile ? &*profile : nullptr, solveDuct,
+                                   refreshLimit && *refreshLimit);
     if (refreshLimit) *refreshLimit = false;
     if (rejection) *rejection = result.rejection;
     if (profile) profile->enter(NewtonProfile::Control);
