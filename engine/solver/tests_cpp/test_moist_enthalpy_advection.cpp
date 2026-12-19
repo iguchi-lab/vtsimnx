@@ -821,6 +821,16 @@ void testCoolingSupplyHumiditySameTimestepPropagation() {
     expectNear(xAfterFresh, expectedX, 1e-12, "same-timestep humidity obeys implicit water balance");
     expectTrue(xAfterFresh < xInit, "same-timestep: room humidity falls toward supplyX");
     expectTrue(xAfterFresh > supplyX - 1e-6, "room x stays above supply boundary");
+
+    auto& unit = thermal.getNode("AC");
+    for (const auto mode : {AirconControlMode::TemperaturePriority, AirconControlMode::TemperatureHumidity}) {
+        unit.current_x = xInit;
+        unit.control_mode = mode;
+        expectTrue(aircon::latent::applySupplyHumidityToAirconNode(
+            thermal, "AC", loads, 1e-9, 1.0, true), "wet trial needs a new solve");
+        const double fraction = mode == AirconControlMode::TemperatureHumidity ? 0.75 : 0.25;
+        expectNear(unit.current_x, xInit + fraction * (supplyX - xInit), 1e-12, "wet trial damping");
+    }
 }
 
 void testApplySupplyHumidityChangeDetectionIgnoresRemovalOnly() {
