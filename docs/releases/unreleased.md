@@ -11,3 +11,5 @@
 比較するときは実行ファイル、入力、環境変数の未設定・明示値を記録する。[環境変数](../../engine/docs/solver_env_vars.md)と[湿気計算の仕様](../specification/09_moisture.md)を参照。
 
 リリース候補確定時に、v2.2.1 と同じ全館空調・合成気象の入力で年間電力量を再比較する。開発途中の差をリリース版の数値として扱わない。
+
+開発版の確認例（#395、efa17b8）。`engine/tools/compare_solvers.py` の `synthetic_weather()` を `examples/standard_house_05p.py` の `build_input_data` に与えた全館空調（隙間倍率1、既定の顕熱方式）で、助走408時間を除く8,760時間の空調機電力量は2,851.61 kWh。v2.2.1 の報告値2,800.8 kWhに対して約1.8%増加した。旧版は今回再計算していない。東京実気象の比較とは別の例である。
