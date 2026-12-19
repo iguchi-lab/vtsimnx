@@ -1,4 +1,5 @@
 #include "criepi_model.h"
+#include "criepi_lift.h"
 #include "aircon_constants.h"
 #include "acmodel.h"
 #include "../../archenv/include/archenv.h"  // archenvライブラリ統合
@@ -19,13 +20,7 @@ namespace PythonConstants {
     constexpr double BYPASS_FACTOR = 0.2;
     constexpr double ERROR_THRESHOLD = 1e-3;
     constexpr double MAX_TEMP = 50.0;
-    // 冷凍サイクルの温度差（凝縮温度 − 蒸発温度）の下限 [K]（モデル仕様, issue #126）。
-    // 閉形式 COP は温度差が小さい/負で発散・負値になる（外気が室内より低い冷房など）。
-    // 温度差 < 下限のときは温度差 = 下限として理論 COP を頭打ちにする（COP は有限・正で、
-    // 温度差下限での値に飽和する。外気がさらに下がっても COP は増えない）。
-    // 5 K: JIS の min/rtd/max 点（温度差は最小負荷でも約 9 K 以上）の COP を ±1% 以内に保つ
-    // 上限として探索した値（8 K で境界、10 K で逸脱）に余裕を見たもの。
-    constexpr double MIN_CYCLE_DELTA_T = 5.0;
+
     const std::vector<std::string> MODES = {"cooling", "heating"};
     const std::vector<std::string> KEYS_CRIEPI = {"min", "rtd", "max"};
 }
@@ -466,15 +461,16 @@ COPResult CRIEPIModel::estimateCoolingCOP(const InputData& inputdata) {
     const double denom = (Q * D) + (A * Pc);
     const double numer = Q * (A - C);
 
-    // 温度差の下限（MIN_CYCLE_DELTA_T）を適用する。
+    // 温度差の下限（既定5 K）を適用する。
     // 閉形式解の温度差 D + C/COP が下限未満（または閉形式が成立しない）の場合は、
     // 理論 COP を A/下限 に固定する。このとき COP は T_cnd に依存しないので直接求まる。
+    const double floorK = criepiMinimumLiftK();
     bool solved = false;
     if (std::isfinite(denom) && std::abs(denom) > 1e-12 && std::isfinite(numer)) {
         double COP_closed = numer / denom;
         if (std::isfinite(COP_closed) && COP_closed > 0.0) {
             const double deltaT_closed = D + C / COP_closed;
-            if (deltaT_closed >= PythonConstants::MIN_CYCLE_DELTA_T) {
+            if (deltaT_closed > 0.0 && deltaT_closed >= floorK) {
                 COP = COP_closed;
                 solved = true;
                 calculationLogs_.push_back("　　　閉形式で計算: COP=" + std::to_string(COP));
@@ -482,10 +478,11 @@ COPResult CRIEPIModel::estimateCoolingCOP(const InputData& inputdata) {
         }
     }
 
+    if (!solved && floorK == 0.0) return result;
     if (!solved) {
-        const double Refrigeration_COP = A / PythonConstants::MIN_CYCLE_DELTA_T;
+        const double Refrigeration_COP = A / floorK;
         COP = Refrigeration_COP * Q / (Q + Pc * Refrigeration_COP);
-        calculationLogs_.push_back("　　　温度差下限(" + std::to_string(PythonConstants::MIN_CYCLE_DELTA_T) +
+        calculationLogs_.push_back("　　　温度差下限(" + std::to_string(floorK) +
                                    "K)を適用: COP=" + std::to_string(COP));
     }
 
@@ -573,6 +570,7 @@ COPResult CRIEPIModel::estimateHeatingCOP(const InputData& inputdata) {
     const double denom = (Q * B) + (A * Pc);
     const double numer = Q * (A + E);
 
+    const double floorK = criepiMinimumLiftK();
     bool solved = false;
     if (std::isfinite(denom) && std::abs(denom) > 1e-12 && std::isfinite(numer)) {
         double COP_closed = numer / denom;
@@ -580,7 +578,7 @@ COPResult CRIEPIModel::estimateHeatingCOP(const InputData& inputdata) {
             // 閉形式解で得たCOPからT_evpを計算し、飽和回避が不要ならそのまま採用
             double T_evp_raw = T_ex_adjusted - E + (E / COP_closed);
             double T_evp_adj = avoidOverSaturation(T_evp_raw, inputdata.X_ex);
-            const bool deltaT_ok = (T_cnd - T_evp_raw) >= PythonConstants::MIN_CYCLE_DELTA_T;
+            const bool deltaT_ok = T_cnd > T_evp_raw && (T_cnd - T_evp_raw) >= floorK;
             if (deltaT_ok && std::abs(T_evp_adj - T_evp_raw) < 1e-9) {
                 COP = COP_closed;
                 solved = true;
@@ -601,17 +599,22 @@ COPResult CRIEPIModel::estimateHeatingCOP(const InputData& inputdata) {
             double T_evp = T_ex_adjusted - (Q_w - Q_w / COP) / (M_evp * cp_ex);
             T_evp = avoidOverSaturation(T_evp, inputdata.X_ex);
 
-            // 温度差の下限（MIN_CYCLE_DELTA_T）を適用（issue #126）
-            const double deltaT = std::max(T_cnd - T_evp, PythonConstants::MIN_CYCLE_DELTA_T);
+            // 温度差の下限（既定5 K）を適用（issue #126）
+            const double deltaT = std::max(T_cnd - T_evp, floorK);
+            if (!(deltaT > 0.0) || !std::isfinite(deltaT)) return result;
+            if (T_cnd - T_evp < floorK)
+                calculationLogs_.push_back("　　　暖房の温度差下限を適用");
             double Refrigeration_COP = coeff_R * (T_cnd + 273.15) / deltaT;
             double calc_COP = Refrigeration_COP * Q / (Q + Pc * Refrigeration_COP);
 
+            if (floorK == 0.0 && (!(calc_COP > 0.0) || !std::isfinite(calc_COP))) return result;
             if (std::abs(calc_COP - COP) < tolerance) {
                 break;
             }
             COP = calc_COP;
 
             if (i == max_iterations - 1) {
+                if (floorK == 0.0) return result;
                 calculationLogs_.push_back("　　　警告: 反復計算が収束しませんでした");
             }
         }
@@ -694,7 +697,7 @@ nlohmann::json CRIEPIModel::getModelParameters() const {
     params["bypass_factor"] = PythonConstants::BYPASS_FACTOR;
     params["error_threshold"] = PythonConstants::ERROR_THRESHOLD;
     params["max_temp"] = PythonConstants::MAX_TEMP;
-    params["min_cycle_delta_t"] = PythonConstants::MIN_CYCLE_DELTA_T;
+    params["min_cycle_delta_t"] = criepiMinimumLiftK();
     
     // 係数情報
     if (!coeffs_.empty()) {

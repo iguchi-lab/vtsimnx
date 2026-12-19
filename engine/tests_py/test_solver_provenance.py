@@ -12,6 +12,7 @@ import app.solver_runner as sr
 @pytest.mark.parametrize("source_temp,expected", [(20.0, "ok"), (1000.0, "error")])
 def test_solver_provenance(isolated_solver, monkeypatch, source_temp, expected):
     monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
+    monkeypatch.setenv("VTSIMNX_CRIEPI_LIFT_GUARD", "0")
     monkeypatch.setenv("VTSIMNX_HEAT_SPEED", "0")
     monkeypatch.setenv("VTSIMNX_RH95_FIRST", "")
     monkeypatch.setenv("VTSIMNX_API_KEY", "test-secret-not-in-output")
@@ -20,6 +21,7 @@ def test_solver_provenance(isolated_solver, monkeypatch, source_temp, expected):
     meta = output["solver_provenance"]
     assert meta["environment"]["VTSIMNX_BETA_COUPLING"] is None
     assert meta["coupling_default_policy"] == "newton_small_dry_or_passive_moist"
+    assert meta["environment"]["VTSIMNX_CRIEPI_LIFT_GUARD"] == "0"
     assert meta["environment"]["VTSIMNX_HEAT_SPEED"] == "0"
     assert meta["environment"]["VTSIMNX_RH95_FIRST"] == ""
     assert 0 < meta["fan_ratio_tolerance"] <= meta["fan_trial_ratio_tolerance"]

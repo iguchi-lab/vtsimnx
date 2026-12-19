@@ -1,4 +1,5 @@
 #include <iostream>
+#include <cstdlib>
 #include <limits>
 #include <fstream>
 #include <sstream>
@@ -1486,6 +1487,37 @@ int main() {
                     expectTrue(out.COP < kCopCap, tag + " COP < cap (actual=" + std::to_string(out.COP) + ")");
                 }
             }
+        }
+
+        // #374: isolate the vtsimNX correction from the positive-lift solution.
+        {
+            auto unit = AirconModelFactory::createModel("CRIEPI", small);
+            const auto hot = makeInput(small, "cooling", 27., 50., 35., 60., 600.);
+            const auto cold = makeInput(small, "cooling", 27., 50., -10., 60., 182.);
+            const auto heat = makeInput(small, "heating", 20., 50., 7., 60., 600.);
+            const auto normal = unit->estimateCOP("cooling", hot);
+            const auto winter = unit->estimateCOP("heating", heat);
+            expectTrue(unit->estimateCOP("cooling", cold).valid, "guarded cold-night cooling");
+            setenv("VTSIMNX_CRIEPI_LIFT_GUARD", "0", 1);
+            const auto raw = unit->estimateCOP("cooling", hot);
+            const auto rawHeat = unit->estimateCOP("heating", heat);
+            expectTrue(raw.valid && normal.valid && raw.COP == normal.COP && raw.power == normal.power,
+                       "normal cooling unchanged without lift guard");
+            expectTrue(rawHeat.valid && winter.valid && rawHeat.COP == winter.COP && rawHeat.power == winter.power,
+                       "normal heating unchanged without lift guard");
+            expectTrue(!unit->estimateCOP("cooling", cold).valid, "reject nonpositive lift without guard");
+            bool found = false;
+            for (int t = 15; t <= 30; ++t) {
+                const auto point = makeInput(small, "cooling", 27., 50., t, 60., 182.);
+                const auto off = unit->estimateCOP("cooling", point);
+                if (!off.valid) continue;
+                unsetenv("VTSIMNX_CRIEPI_LIFT_GUARD");
+                const auto on = unit->estimateCOP("cooling", point);
+                setenv("VTSIMNX_CRIEPI_LIFT_GUARD", "0", 1);
+                if (on.valid && off.COP > on.COP && off.power < on.power) found = true;
+            }
+            unsetenv("VTSIMNX_CRIEPI_LIFT_GUARD");
+            expectTrue(found, "positive lift below 5 K is not capped with guard off");
         }
 
         // (4) issue の年間計算ケース: 外気 21.5°C・室内 27°C・処理熱量 182 W（能力 3 割品）で valid
