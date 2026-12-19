@@ -28,6 +28,7 @@
 class ThermalNetwork;
 class VentilationNetwork;
 namespace aircon::airflow { class DuctOperatingPoint; }
+namespace aircon_test { class TestController; }
 namespace aircon::latent { struct LatentProcessResult; }
 
 /**
@@ -58,6 +59,8 @@ struct AirconValidationData {
  * @brief エアコン関連の処理を管理するクラス
  */
 class AirconController {
+    friend class aircon_test::TestController;
+
 private:
     // エアコンモデルを保存するマップ (エアコンキー -> acmodelインスタンス)
     std::unordered_map<std::string, std::unique_ptr<acmodel::AirconSpec>> airconModels;
@@ -218,10 +221,6 @@ public:
     simulation::detail::CoupledNetworkRuntimeState& attemptStateBuffer() { return attemptStateBuffer_; }
     acmodel::AirconSpec* getModel(const std::string& airconKey) const;
     ~AirconController();
-
-    // === テスト用（本番コードの挙動は変えない）===
-    // モデルを外部から登録できる注入口。単体テストでモックモデルを差し込むために使用する。
-    void registerModelForTesting(const std::string& airconKey, std::unique_ptr<acmodel::AirconSpec> model);
 
     // === 計算関数 ===
     // エアコンの処理熱量（顕熱）を計算する。
