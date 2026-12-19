@@ -48,6 +48,8 @@ struct AirconTimestepSearches {
 // 時間段階をまたいで残し、やり直しでは開始時点へ戻す。
 struct AirconAttemptWarmState {
     std::unordered_map<std::string, AirconRequestedMode> lastAppliedMode;
+    // スケジュール起動の時刻を OFF から解き始めた機器。一度 ON になるか時刻が進むと外す。
+    std::unordered_set<std::string> startedOff;
     std::unordered_map<std::string, double> humidityAirflowWarmRatio;
     std::unordered_map<std::string, onoff::OnOffDurationState> onOffDuration;
     std::unordered_map<std::string, bool> onOffDurationBeganOn;

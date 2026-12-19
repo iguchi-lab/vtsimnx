@@ -804,6 +804,47 @@ int main() {
                    "preset state: mode switch HEATING→COOLING restarts ON");
     }
 
+    // スケジュール起動: 室温が設定を満たしていれば OFF から解き始め、要否は再起動幅なしで判定
+    {
+        const auto start = [](AirconRequestedMode mode, double room, bool predict,
+                              const std::string& model = "RAC", std::uint32_t minOff = 0) {
+            ThermalNetwork net;
+            net.addNode(makeNode("R", "normal", room));
+            auto ac = makeNode("AC", "aircon", room);
+            ac.set_node = ac.in_node = "R";
+            ac.model = "IDEAL";  // モデル生成は不要。判定に使う機種名は初期化後に入れる
+            ac.current_mode = AirconRequestedMode::Off;
+            net.addNode(ac);
+            AirconController c;
+            std::ostringstream logs;
+            c.initializeModels(net, logs, 0);
+            auto& unit = net.getNode("AC");
+            unit.model = model;
+            unit.current_pre_temp = unit.current_requested_pre_temp = 20.0;
+            if (minOff > 0) unit.min_off_timesteps = minOff;
+            c.applyPreset(net, logs, predict);
+            unit.current_mode = mode;
+            c.applyPreset(net, logs, predict);
+            const bool startedOn = unit.on;
+            // 解いた結果、室温が設定をわずかに割った状態（再起動幅 0.1 K の内側）を模擬する。
+            net.getNode("R").current_t = mode == AirconRequestedMode::Cooling ? 20.05 : 19.95;
+            std::vector<AirconStateProposal> proposals;
+            c.controlAllAircons(net, 0.001, logs, nullptr, 0.0, &proposals, nullptr, 0.01, 0.1);
+            return std::make_pair(startedOn, unit.on);
+        };
+        const auto H = AirconRequestedMode::Heating;
+        const auto C = AirconRequestedMode::Cooling;
+        expectTrue(start(H, 21.0, true) == std::make_pair(false, true),
+                   "satisfied heating start: solve OFF first, then start inside the restart band");
+        expectTrue(start(C, 19.0, true) == std::make_pair(false, true),
+                   "satisfied cooling start: solve OFF first, then start inside the restart band");
+        expectTrue(start(H, 19.0, true).first && start(C, 21.0, true).first,
+                   "demand at schedule start keeps the ON trial");
+        expectTrue(start(H, 21.0, false).first, "prediction disabled keeps the ON trial");
+        expectTrue(start(H, 21.0, true, "DUCT_CENTRAL").first, "duct unit keeps the ON trial");
+        expectTrue(start(H, 21.0, true, "RAC", 2).first, "minimum OFF time keeps the ON trial");
+    }
+
     // 熱ソルバが required_heat_w を符号付き処理熱量として書く
     {
         auto makeSolveConstants = []() {
