@@ -1,6 +1,6 @@
 # Refactoring Backlog
 
-最終更新: 2026-11-15
+最終更新　2026-12-19
 
 進捗の正本は [GitHub Issue #35](https://github.com/iguchi-lab/vtsimnx/issues/35)。本書は設計時の受け入れ条件を残す。検証を伴う今回の変更は [改良記録](../../../docs/records/issue_improvements_2026-11-14.md) を参照。
 
@@ -129,3 +129,58 @@
 - `manifest.json` / `schema.json` / `solver.log` の契約互換。
 - 代表ケースで `simulation_total` 性能退行が +3% 以内。
 
+
+## 2026-12-19　空調制御の整理前の調査（[#422](https://github.com/iguchi-lab/vtsimnx/issues/422)）
+
+計算基準は v2.3.0（008b412）。#428 でテストを追加した f54b0b8 を調査した。
+
+### ①⑨　空調出力と例外
+
+通常の時系列収集は顕熱・潜熱・再熱・室相対湿度・湿度未達・温度未達の6項目。
+下記の温度2項目は通常の時系列、Python API、例題に呼出しがないが、C++ の公開メソッドから取得できるため維持する。
+試験専用フラグによる分岐はない。外部の C++ 利用者までは調査できない。
+
+|対象|実行回数|判断|
+|---|---:|---|
+|airconTemp の温度取得|2|停止機を含む機器順の確認に使用|
+|inTemp の温度取得|3|共通吸込・吸込欠損の確認に使用|
+|flow の取得|8|質量流量試験で処理風量を照合|
+|calculateSignedProcessedHeat|5|移流と機器の顕熱を照合|
+|例外時のゼロ代入|1|不正な室参照と後続機器の継続を #428 で検証|
+
+aircon_controller.cpp のみを GCC の -O0 --coverage で計測し、aircon_power、aircon_mass_flow、
+aircon_airflow、aircon_latent の4試験を実行。gcov -b で行48.46%（454行中）、
+分岐の実行44.36%、各方向を少なくとも一度通過26.07%（798分岐中）。全試験の網羅率とは異なる。
+
+solver 本体の catch (...) は以下の7か所。試験と同梱ライブラリを除外した。
+
+- aircon_controller.cpp 1か所。対象機器自体の取得は try の外。室参照等の失敗は当該機器の値を0にする。未知キーは初期値0のまま。正常な停止と区別できないため、次の診断変更では呼出し元の時刻、機器キー、項目名、原因を記録する。警告・欠損値の導入は別PRとする。
+- vtsimnx_app.cpp のログ設定と parser_utils.h のログ設定の計2か所は既定値1へ戻す。整数判定が異なるため単純に統合しない。
+- vtsimnx_app.cpp の正常・異常出力の計2か所は補助情報 index の追記失敗を許容する。
+- simulation_runner.cpp はモード復元・再試行棄却記録後、simulation_timestep_state.cpp は診断追記後に再送出する。各1か所を維持する。
+
+### ②③⑩⑪　実験・互換経路の扱い
+
+- Picard、Anderson、直接 Newton は test_app_smoke の明示モードと比較用に維持。Woodbury は test_thermal_direct_cache と test_thermal_direct_woodbury が参照し、既定OFFを維持する。未使用と判断できる実験はなかった。
+- COUPLING の未指定は対象条件で自動選択、0は従来法。逐次法は基準解と不採用時の復帰に必要。sequential_hvac は機器負荷を揃えた比較用で、明示時の冷暖房能力制限には auto_hvac または newton_hvac を使う。
+- ダクトの5設定は [環境変数表](../solver_env_vars.md) に従う。solver_provenance.h は未指定を null、空文字と0は文字列で記録。再現時は未指定を明示OFFで置き換えない。最低速度再試行は湿り空気方式の低負荷冷房で運転点を再評価するために維持。診断は再試行と解法の採否を比較するために残す。
+- registerModelForTesting の利用は tests_cpp の共通部品・風量・潜熱・電力試験に限定。モック登録の移管時にはキー順、再登録、質量流量と電力の照合を保つ。
+
+### ⑫　品質検査の初期値
+
+CI は C++ の -Wall -Wextra、CTest、ASan/UBSan、復帰・能力制限の限定カバレッジ、Python の Ruff・型検査・pytest、物理回帰と変更前後の比較を実行する。限定カバレッジは変更パスに依存する。
+
+|対象|分岐数からの複雑度概算（最大候補）|深さ|複数ファイルで一致する10行窓|
+|---|---|---|---:|
+|solver の .cpp と .h 計171件|runInnerCoupling 234、parseSimulationConstants 198、runTimestepAttempt 122|dry_coupling.cpp の波括弧9段|47|
+|vtsimnx、engine/app、examples の Python 127件|validate_aircon_node 55、lint_raw_config 48、validate_aircon_spec 45|solver_artifacts.py の制御構造8段|27|
+
+テストと nlohmann を除外。Python はノートブック用の !pip を含む vs_simheat_sample.py を除外。
+C++ は行頭から始まる関数定義を簡易抽出し、1に if、case、for、while、catch、論理積・論理和・三項演算子の数を加えた。
+Python は AST の条件・ループ・例外節・内包表記・論理分岐を同様に加算。深さは言語間で比較しない。
+空白を正規化し空行と # で始まる行を除いた連続10行を照合（C++ はコメント・文字列も除去）。
+重なる窓を含み、重複関数の件数とは異なる。
+
+C++ では humidity_solver.cpp の assignIdealRoomLoadLatent に未使用引数 xN、dt の警告を確認。
+Python の単純な名前参照検索では初期化ファイルを除き68件の未使用 import 候補があるが、solar.py の再公開や get_artifact_file.py の文字列型注釈も含む。
+調査値を合否に使わず、既存の警告と Ruff を優先。複雑度は変更関数ごとに比較し、誤検出とCI時間を評価してから自動判定を導入する。
