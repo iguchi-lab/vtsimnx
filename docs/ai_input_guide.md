@@ -1,8 +1,14 @@
 # 入力 JSON の組み立て
 
-対象版: **v2.2.1**（`GET /version` または `pyproject.toml`）。人間も AI も、入力を書くときはこのページから始めてください。GitHub の URL を渡してモデル作成を頼むときは、先に [モデル作成を AI に頼むとき](ai_authoring.md) を読ませてください。
+対象版: **v2.3.0**（`GET /version` または `pyproject.toml`）。人間も AI も、入力を書くときはこのページから始めてください。GitHub の URL を渡してモデル作成を頼むときは、先に [モデル作成を AI に頼むとき](ai_authoring.md) を読ませてください。
 
 次に読むもの: [クイックスタート](builder_input_quickstart.md)（実行コード）、[早見表](node_branch_schema.md)（キー一覧）、[単位](units.md)。項目の定義が必要なときだけ [builder 入力正本](../engine/docs/builder_json.md) に進みます。
+
+### 旧版の計算を再現する場合
+
+入力が同じでも、v2.3.0 では機器の能力制約や凝縮によって温湿度と電力量が変わります。過去の結果を再現する場合は、計算したサーバーの版と実行ファイルも揃えてください。
+
+通常は顕熱方式です。湿り空気エンタルピー方式を使う場合だけ、既存の `simulation.coupling` に `"moist_enthalpy_enabled": true` を追加してください。ほかの設定は保持します。計算時間が増える場合があります。[設定と制約](releases/v2.3.0.md)
 
 ## 1. 何をモデルにするか
 
