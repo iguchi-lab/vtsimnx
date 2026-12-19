@@ -634,42 +634,45 @@ void runSimulation(VentilationNetwork& ventNetwork,
     const auto& bands = aircon::onoff::kHeatingRestartBandsK;
     const auto bandCount = ordinaryHeating ? bands.size() : 1;
     simulation::TimestepDiagnostics retries;
-    bool outletRetried = false;
-    const auto runWithOutletRetry = [&](std::optional<double> band) {
+    // 同じ設定幅での再試行は1回だけ。再試行中の例外をこの層で捕捉し直さない。
+    const auto runDuctAttempt = [&](std::optional<double> band) {
+        const bool selected = metrics->autoNewton;
+        bool earlyTrial = false;
+        bool damped = false;
         try {
-            bool earlyTrial = false;
-            const bool selected = metrics->autoNewton;
-            try {
-                runTimestepAttempt(ctx, timestepResultOut, band, &earlyTrial);
-                return;
-            } catch (const RetryWithoutEarlyStop&) {
-                // The unconstrained solution calls for a restart.
-            } catch (const simulation::Error& error) {
-                if (!earlyTrial) {
-                    const auto& keys = ctx.aircon.getAirconKeys();
-                    if (!constants.moistEnthalpyEnabled || keys.size() != 1 ||
-                        error.code() != simulation::ErrorCode::CouplingMaxIterations ||
-                        !aircon::airflow::DuctOperatingPoint::enabled(true) ||
-                        thermalNetwork.getNode(keys.front()).current_mode != AirconRequestedMode::Cooling)
-                        throw;
-                    // Changed return-air history can expose a later HRV two-cycle.
-                    // Retry once from the original state with damped updates.
-                    retries.record({{"kind", "duct_moist_coupling_retry"},
-                                    {"previous_error", error.what()}});
-                    start.restore(ctx);
-                    metrics->autoNewton = selected;
-                    metrics->autoAttempted = false;
-                    runTimestepAttempt(ctx, timestepResultOut, band, nullptr, true);
-                    return;
-                }
+            runTimestepAttempt(ctx, timestepResultOut, band, &earlyTrial);
+            return;
+        } catch (const RetryWithoutEarlyStop&) {
+            // 仮停止を解除して再計算する。
+        } catch (const simulation::Error& error) {
+            if (!earlyTrial) {
+                const auto& keys = ctx.aircon.getAirconKeys();
+                if (!constants.moistEnthalpyEnabled || keys.size() != 1 ||
+                    error.code() != simulation::ErrorCode::CouplingMaxIterations ||
+                    !aircon::airflow::DuctOperatingPoint::enabled(true) ||
+                    thermalNetwork.getNode(keys.front()).current_mode != AirconRequestedMode::Cooling)
+                    throw;
+                // 全熱交換器の還気履歴による二周期振動に対する緩和。
+                damped = true;
+                retries.record({{"kind", "duct_moist_coupling_retry"},
+                                {"previous_error", error.what()}});
             }
+        }
+        if (!damped) {
             retries.record({{"kind", "duct_early_stop_rejected"},
                             {"discarded_coupled_iterations", metrics->coupledIterations},
                             {"discarded_pressure_solves", metrics->pressureSolveCalls}});
-            start.restore(ctx);
-            metrics->autoNewton = selected;
-            metrics->autoAttempted = false;
-            runTimestepAttempt(ctx, timestepResultOut, band);
+        }
+        start.restore(ctx);
+        metrics->autoNewton = selected;
+        metrics->autoAttempted = false;
+        runTimestepAttempt(ctx, timestepResultOut, band, nullptr, damped);
+    };
+
+    bool outletRetried = false;
+    const auto runWithOutletRetry = [&](std::optional<double> band) {
+        try {
+            runDuctAttempt(band);
         } catch (const simulation::OppositeModeOutletTemperatureError& error) {
             if (!canRetryOppositeOutlet || outletRetried) throw;
             outletRetried = true;
