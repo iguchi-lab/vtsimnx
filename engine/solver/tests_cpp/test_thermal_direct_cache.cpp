@@ -242,6 +242,78 @@ int main() {
         }
         const auto after = ThermalSolverLinearDirect::getDirectTCacheStats(controlled.directTContext());
         expectTrue(after.rhsOnlyBuild >= before.rhsOnlyBuild + 2, "node source uses cached RHS");
+        controlled.getNode("AC").current_pre_temp = 23.;
+        ThermalSolverLinearDirect::solveTemperaturesLinearDirect(
+            controlled, constants, log, controlled.directTContext());
+        const auto changed = ThermalSolverLinearDirect::getDirectTCacheStats(controlled.directTContext());
+        expectEqU64(changed.rhsOnlyBuild, after.rhsOnlyBuild + 1, "new setpoint uses cached matrix");
+        expectTrue(std::abs(controlled.getNode("N").current_t - 23.) < 1e-9, "new setpoint is applied");
+        expectTrue(std::abs(1.2 * 0.1 * 1006. * (controlled.getNode("AC").current_t - 23.) - 3.) < 1e-8,
+                   "new supply temperature balances 3 W wall loss");
+    }
+    {
+        // A -> room -> B. Reverse both paths at equal flow magnitude.
+        // The upstream boundary changes even though total throughflow does not.
+        ThermalNetwork cross;
+        n.heat_source = 0.;
+        cross.addNode(n);
+        k.key = "A";
+        k.current_t = 12.;
+        cross.addNode(k);
+        k.key = "B";
+        k.current_t = 32.;
+        cross.addNode(k);
+        adv.key = adv.unique_id = "left";
+        adv.source = "A";
+        adv.target = "N";
+        cross.addEdge(adv);
+        adv.key = adv.unique_id = "right";
+        adv.source = "N";
+        adv.target = "B";
+        cross.addEdge(adv);
+        auto& ctx = cross.directTContext();
+        for (double flow : {.1, -.1, .1}) {
+            for (auto edge : boost::make_iterator_range(boost::edges(cross.getGraph())))
+                cross.getGraph()[edge].flow_rate = flow;
+            const auto before = ThermalSolverLinearDirect::getDirectTCacheStats(ctx);
+            ThermalSolverLinearDirect::solveTemperaturesLinearDirect(cross, constants, log, ctx);
+            const auto after = ThermalSolverLinearDirect::getDirectTCacheStats(ctx);
+            expectEqU64(after.fullBuild, before.fullBuild + 1, "flow reversal rebuilds coefficients");
+            const auto upstream = flow > 0. ? "A" : "B";
+            expectTrue(std::abs(cross.getNode("N").current_t - cross.getNode(upstream).current_t) < 1e-9,
+                       "room follows upstream temperature");
+            cross.getNode(upstream).current_t += 1.;
+            ThermalSolverLinearDirect::solveTemperaturesLinearDirect(cross, constants, log, ctx);
+            const auto reused = ThermalSolverLinearDirect::getDirectTCacheStats(ctx);
+            expectEqU64(reused.rhsOnlyBuild, after.rhsOnlyBuild + 1, "inlet temperature changes RHS only");
+            expectTrue(std::abs(cross.getNode("N").current_t - cross.getNode(upstream).current_t) < 1e-9,
+                       "cached solve uses updated upstream temperature");
+        }
+    }
+    {
+        // The same sign change can occur on both entries of the RHS.
+        // Keep the factorization but recompute the solution.
+        ThermalNetwork pair;
+        k.key = "zero";
+        k.current_t = 0.;
+        pair.addNode(k);
+        for (const auto key : {"P", "Q"}) {
+            n.key = key;
+            pair.addNode(n);
+            cond.key = cond.unique_id = key;
+            cond.source = key;
+            cond.target = "zero";
+            pair.addEdge(cond);
+        }
+        auto& ctx = pair.directTContext();
+        for (double q : {2., -2., 2.}) {
+            pair.getNode("P").heat_source = q;
+            pair.getNode("Q").heat_source = -q;
+            ThermalSolverLinearDirect::solveTemperaturesLinearDirect(pair, constants, log, ctx);
+            expectTrue(std::abs(pair.getNode("P").current_t - q) < 1e-9 &&
+                       std::abs(pair.getNode("Q").current_t + q) < 1e-9,
+                       "opposite heat sources follow the new RHS");
+        }
     }
     if (g_failures == 0) {
         std::cout << "[OK] all tests passed\n";
