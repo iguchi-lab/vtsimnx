@@ -152,3 +152,39 @@ def test_early_stop_is_provisional(mode, sign, dt, end, tmp_path, monkeypatch):
     np.testing.assert_array_equal(state[2] > 0, ref[2] > 0)
     np.testing.assert_allclose(state, ref, atol=1e-5, rtol=1e-6)
     assert not trial(True, guarded=True)[0]
+
+
+@pytest.mark.parametrize("offset, accept", [(0.60, True), (0.25, False)])
+def test_moist_duct_fan_only_after_stop_hold(offset, accept, tmp_path, monkeypatch):
+    """Compare the solved OFF and recirculation points with the compressor stopped."""
+    raw = circuit(monkeypatch, False)
+    for flag in ("COUPLING", "HVAC_CONSTRAINTS", "DUCT_NEWTON", "DUCT_COOLING_LIMIT", "DUCT_HEATING_LIMIT"):
+        monkeypatch.delenv("VTSIMNX_BETA_" + flag)
+    raw["simulation"].setdefault("coupling", {}).update(
+        moisture_enabled=True, moist_enthalpy_enabled=True)
+    raw["nodes"].append(dict(key="buffer", t=19., x=.005))
+    raw["thermal_branches"].append({"key": "buffer->return", "conductance": 300.})
+    raw["nodes"][0].update(t=[41.] + [27. + offset] * 7 + [31., 41.], x=[.005] * 10)
+    raw["aircon"][0]["mode"] = ["COOLING"] * 8 + ["OFF", "COOLING"]
+    monkeypatch.setenv("VTSIMNX_BETA_DUCT_MIN_SPEED", "0")
+    off, _ = solve(raw, tmp_path / "baseline")
+    monkeypatch.delenv("VTSIMNX_BETA_DUCT_MIN_SPEED")
+    s, log = solve(raw, tmp_path / "candidate")
+    assert "duct-fan-only trial" in log
+    before = off("thermal_temperature", "room")[1]
+    after = s("thermal_temperature", "room")[1]
+    assert before > 27.2 and off("aircon_power")[1] == 0.
+    assert s("aircon_sensible_heat")[1] == s("aircon_latent_heat")[1] == 0.
+    flow = s("vent_flow_rate", "return->AC")
+    if accept:
+        assert abs(after - 27.) < .05
+        assert flow[1] == pytest.approx(.040208, abs=2e-6)
+        assert s("aircon_power")[1] == pytest.approx(26.733, abs=.01)
+        assert s("aircon_cop")[1] == 0.
+        assert s("humidity_x")[1] == pytest.approx(s("humidity_x", "return")[1], abs=1e-7)
+    else:
+        assert "duct-fan-only reverted" in log
+        assert after == pytest.approx(before, abs=1e-5)
+        assert abs(flow[1]) < 1e-5 and s("aircon_power")[1] == 0.
+    assert abs(flow[8]) < 1e-5 and s("aircon_power")[8] == 0.
+    assert s("aircon_sensible_heat")[9] > 0.

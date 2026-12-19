@@ -39,7 +39,7 @@ std::pair<double, double> AirconController::estimatePowerAndCOPForAircon(
         if (auto* duct = dynamic_cast<acmodel::DuctCentralModel*>(model)) {
             // A stopped fan may still admit passive pressure-driven flow.
             // Only intentional powered ventilation consumes fan electricity.
-            if (nodeProps.on || nodeProps.vol_zero > 0.0)
+            if (nodeProps.on || nodeProps.vol_zero > 0.0 || nodeProps.aircon_step.duct_fan_only_m3s > 0.)
                 fanPowerW = 1000.0 * duct->estimateFanPower(
                     modeKey(nodeProps.on ? context.operationMode : aircon::network_utils::fanMode(nodeProps)), context.airFlowRate);
         }

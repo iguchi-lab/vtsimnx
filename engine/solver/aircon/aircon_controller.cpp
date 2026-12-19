@@ -359,7 +359,7 @@ void AirconController::prepareAirflowForSolve(ThermalNetwork& thermalNetwork,
         // never the warmer reset requested setpoint that can imply heating.
         if (node.on && std::abs(current) > aircon::airflow::kExistingFlowSkipM3s && !initialHumidityPoint) continue;
         const auto mode = aircon::network_utils::fanMode(node);
-        double target = node.vol_zero;
+        double target = std::max(node.vol_zero, node.aircon_step.duct_fan_only_m3s);
         if (node.on) {
             std::string source;
             const auto qmax = aircon::capacity::resolveMaxHeatCapacity(node, mode, source);
@@ -386,7 +386,8 @@ bool AirconController::controlAllAircons(ThermalNetwork& thermalNetwork,
                                          double restartBandFloorK,
                                          std::optional<double> heatingRestartBandK,
                                          const aircon::onoff::OnOffTimingLimits& onOffTiming,
-                                         bool provisionalSwitch) const {
+                                         bool provisionalSwitch,
+                                         bool allowFanOnly) const {
     bool allControlled = true;
     const double configuredFloorK = std::max(0.0, restartBandFloorK);
     const bool throttleOnOff = aircon::onoff::shouldThrottleOnOffControl(onOffTiming);
@@ -493,12 +494,32 @@ bool AirconController::controlAllAircons(ThermalNetwork& thermalNetwork,
         // 湿度優先は過冷却床ロックアウトとファンのみ運転を持つ。温度の
         // onoff_hold で上書きすると、停止判定やドライ還気混合が崩れる。
         if (!humidityEnabled && nodeProps.current_mode != AirconRequestedMode::Off) {
+            const bool restart = result.on && !wasOn;
             const auto held = aircon::onoff::holdOscillatingOnOff(
                 result.on, wasOn, timestep_.onOffHold[airconKey]);
             result.on = held.shouldBeOn;
             result.stateChanged = result.on != wasOn;
             if (held.held) {
                 result.logMessage += " (onoff_hold)";
+                // #404. Keep the compressor locked OFF. Compare a solved
+                // circulation-only point with OFF once, including overcooling.
+                auto& step = nodeProps.aircon_step;
+                const double error = currentTemp - targetTemp;
+                if (allowFanOnly && !held.shouldBeOn) {
+                    if (step.duct_fan_only_m3s > 0.) {
+                        if (!(std::abs(error) < step.duct_off_error_k)) {
+                            step.duct_fan_only_m3s = 0.;
+                            result.logMessage += " (duct-fan-only reverted)";
+                        }
+                    } else if (restart && error > 0. && step.duct_off_error_k == 0. &&
+                               minProcessKW.value_or(0.) > 0.) {
+                        const auto flow = aircon::airflow::computeTargetFlowFromProcessedHeat(
+                            nodeProps, OperationMode::Cooling, 1000. * *minProcessKW);
+                        step.duct_off_error_k = error;
+                        step.duct_fan_only_m3s = flow.value_or(0.);
+                        result.logMessage += " (duct-fan-only trial)";
+                    }
+                }
             }
         }
         Decision decision{airconKey, std::move(result), policy, minPlan, useRequiredHeat,
