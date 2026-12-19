@@ -9,9 +9,11 @@ Python クライアントで入力を構築し、HTTP engine で計算を実行�
 `vtsimnx/`（Pythonライブラリ）と `engine/`（FastAPI+solver）を同じリポジトリで保守します。
 APIサーバー実装の正本は `engine/` です。
 
+v2.2.1 から移行する場合は[東京の年間48条件による比較](docs/records/tokyo_v2.3.0.md)も確認してください。研究条件を比較する際は、全ケースでソルバの版と設定を揃えてください。
+
 最新リリース: [GitHub Releases](https://github.com/iguchi-lab/vtsimnx/releases/latest)
 
-最新安定版は [v2.2.1（冷房時の湿度補正とダクト空調の起動時風量制御を高速化）](docs/releases/v2.2.1.md) です。v2.0.0 で、v1.11.0 から入力の互換性が変わっています（[移行の注意](docs/releases/v2.0.0.md#移行の注意)）。
+最新安定版は [v2.3.0（空調能力制約・結露計算・連成解法の更新）](docs/releases/v2.3.0.md) です。v2.0.0 で、v1.11.0 から入力の互換性が変わっています（[移行の注意](docs/releases/v2.0.0.md#移行の注意)）。
 
 バージョン正本は `pyproject.toml`（API / `get_version()` / tag が参照）。運用: `docs/release_policy.md`  
 公開 API の安定性: `docs/public_api.md`　単位系: `docs/units.md`
