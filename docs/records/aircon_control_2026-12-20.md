@@ -2,6 +2,8 @@
 
 2026年12月20日、[Issue #417](https://github.com/iguchi-lab/vtsimnx/issues/417)。比較基準は #422 統合後の [d997047](https://github.com/iguchi-lab/vtsimnx/commit/d9970479c33db1f23223537a3927a4bbc59fb9ec)。変更後は [dab505c](https://github.com/iguchi-lab/vtsimnx/commit/dab505c41f8d35ce456d61d2d909834c1fde8666) までの計算実装。#455 以降の検証用変更は計算に影響しない。
 
+[集計と実行記録](validation/aircon_control_2026-12-20.json)に気象データの照合値、実行コミット、4回の各測定値を収録した。入力・両ソルバー・時系列の SHA-256 は各実行の保存期間内に取得できる条件別の監査JSONに含まれる。ZIPの照合値とは区別する。
+
 ## 年間結果と採否
 
 従来方式では全48条件の出力が一致した。湿り空気方式では全館の運転中の未達が6→3台時となり、停止中と電力だけがある時間帯は残った。湿り空気方式、暖房再試行、最低能力未満の運転率による電力補正は引き続き明示指定で利用する。

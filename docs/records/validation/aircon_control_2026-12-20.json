@@ -1,0 +1,379 @@
+{
+  "issue": 417,
+  "baseline": "d9970479c33db1f23223537a3927a4bbc59fb9ec",
+  "solver_revision": "dab505c41f8d35ce456d61d2d909834c1fde8666",
+  "case_table": "../aircon_control_2026-12-20.csv",
+  "weather": {
+    "year": 2025,
+    "zone": "Asia/Tokyo",
+    "station": "47662",
+    "sha256": {
+      "2024.gz": "949d2627a0ab2efe57cdf2bbb624724bebe5d9d9a13b42350bfb93c9ed4d0578",
+      "2025.gz": "5194371285fe7901a056330289e534429660e22c953ba6ab86e2d0f5b8f4b914",
+      "solar25.hourly": "bd90961a1cccd6ab4f0bdb6a162c9a5003435784cac28244b9a2b4dcafe71a20"
+    }
+  },
+  "warmup_hours": 408,
+  "evaluation_hours": 8760,
+  "unmet_threshold_K": 0.1,
+  "archive_contents": "Per-case JSON with input and binary SHA-256, time-series file digests and audits. Archive digests identify the ZIP files, not solver binaries.",
+  "runs": {
+    "sensible": {
+      "url": "https://github.com/iguchi-lab/vtsimnx/actions/runs/50529385390",
+      "commit": "94f8ffe635b37ee965f4e0431d7acea3e1a50fa0",
+      "archives": [
+        {
+          "name": "tokyo-paired-grade-4",
+          "id": 17327340679,
+          "digest": "sha256:556a40fd632a2c794a584f194e7f75795b11936c52b0ffc348dd4570583d7fe0",
+          "expires_at": "2027-03-19T19:23:27Z"
+        },
+        {
+          "name": "tokyo-paired-grade-5",
+          "id": 17326942587,
+          "digest": "sha256:d01c4d59fe830f867eac4b0361767f274670233c511009b3fa801e9b3ac70e15",
+          "expires_at": "2027-03-19T19:23:27Z"
+        },
+        {
+          "name": "tokyo-paired-grade-6",
+          "id": 17326792788,
+          "digest": "sha256:63491575080d5f35d40c1b99ca64d0bab9c2d28ab159832bf321d30a8e4a289d",
+          "expires_at": "2027-03-19T19:23:27Z"
+        },
+        {
+          "name": "tokyo-paired-grade-7",
+          "id": 17327271509,
+          "digest": "sha256:17eb150884acd2c86c94e334526145f4e380b9032603126a724461f13ad9920c",
+          "expires_at": "2027-03-19T19:23:27Z"
+        }
+      ]
+    },
+    "enthalpy": {
+      "url": "https://github.com/iguchi-lab/vtsimnx/actions/runs/50517089612",
+      "commit": "ac4783495e744e6088de3664621992037f200a81",
+      "archives": [
+        {
+          "name": "tokyo-paired-grade-4",
+          "id": 17323842054,
+          "digest": "sha256:7f6c2f279bf8fa9f4fcd783546f7ab7930b25f89afcd106279d25fbe192d7302",
+          "expires_at": "2027-03-19T17:25:22Z"
+        },
+        {
+          "name": "tokyo-paired-grade-5",
+          "id": 17323494514,
+          "digest": "sha256:7a389f56dbbed6089c99766b60df62213a6ede77f8ad9ba46af901651aa3fd05",
+          "expires_at": "2027-03-19T17:25:22Z"
+        },
+        {
+          "name": "tokyo-paired-grade-6",
+          "id": 17324267894,
+          "digest": "sha256:cc2bb12bee9fdcfd5608d981de56f5b929c6b3241520177967b3a38d8627e5cb",
+          "expires_at": "2027-03-19T17:25:22Z"
+        },
+        {
+          "name": "tokyo-paired-grade-7",
+          "id": 17323698623,
+          "digest": "sha256:717ef676cca53f75c73477ab94ba8a4f1b04f050c8ee0fad7c8ddb31244dd3dd",
+          "expires_at": "2027-03-19T17:25:22Z"
+        }
+      ]
+    },
+    "enthalpy_reverse": {
+      "url": "https://github.com/iguchi-lab/vtsimnx/actions/runs/50531590504",
+      "commit": "ba37cd25beef073272cdceae792dc1b3470272e3",
+      "archives": [
+        {
+          "name": "tokyo-paired-grade-4",
+          "id": 17328223073,
+          "digest": "sha256:b120eae3b254135f14c45ee5e250a96e37daa8089bc75337aede0ae31bb77e16",
+          "expires_at": "2027-03-19T19:45:27Z"
+        },
+        {
+          "name": "tokyo-paired-grade-5",
+          "id": 17328578444,
+          "digest": "sha256:859df53e65b724e863e72e017c10890a96b678cd17e173ff692ea31c10355370",
+          "expires_at": "2027-03-19T19:45:27Z"
+        },
+        {
+          "name": "tokyo-paired-grade-6",
+          "id": 17330306452,
+          "digest": "sha256:3cb047db07a88999cc2299562be1397abcde6b9c439ad363c652a83e11c788b7",
+          "expires_at": "2027-03-19T19:45:27Z"
+        },
+        {
+          "name": "tokyo-paired-grade-7",
+          "id": 17328139721,
+          "digest": "sha256:926308de20014f676ef52e7b13b2b1ca359e56a0c3d43dfbebacb7da324a930a",
+          "expires_at": "2027-03-19T19:45:27Z"
+        }
+      ]
+    },
+    "timing": {
+      "url": "https://github.com/iguchi-lab/vtsimnx/actions/runs/50525941465",
+      "commit": "1b44e40b70d986c6172ec0c4934e4015fe07fcb6",
+      "archives": [
+        {
+          "name": "tokyo-paired-grade-4",
+          "id": 17325983619,
+          "digest": "sha256:e19c90690567137d15d0123cd846f4e9c59705d9973302dbb47bc1d7285a8417",
+          "expires_at": "2027-03-19T18:50:04Z"
+        }
+      ]
+    }
+  },
+  "summary": [
+    {
+      "method": "sensible",
+      "system": "05p",
+      "cases": 24,
+      "changed_cases": [],
+      "base": {
+        "unmet_unit_hours": 8,
+        "unmet_idle": 0,
+        "unmet_power_only": 0,
+        "unmet_with_load": 8,
+        "peak_unmet_K": 0.6298965811729431,
+        "sensible_kWh": 164094.52960921734,
+        "latent_kWh": 39158.57484202238,
+        "power_kWh": 74883.38981975363,
+        "load_starts": 4928,
+        "load_stops": 4929,
+        "coupled_iterations": 1396037,
+        "aircon_recalc_total": 67917,
+        "supersat_room_hours": 0,
+        "over_unit_hours": 0,
+        "air_excess_unit_hours": 0,
+        "max_heat_residual_W": 0.00008690357208251953,
+        "max_water_residual_kg_s": 6.703325725241857e-10,
+        "max_air_residual_kg_s": 7.031485438346863e-8
+      },
+      "head": {
+        "unmet_unit_hours": 8,
+        "unmet_idle": 0,
+        "unmet_power_only": 0,
+        "unmet_with_load": 8,
+        "peak_unmet_K": 0.6298965811729431,
+        "sensible_kWh": 164094.52960921734,
+        "latent_kWh": 39158.57484202238,
+        "power_kWh": 74883.38981975363,
+        "load_starts": 4928,
+        "load_stops": 4929,
+        "coupled_iterations": 1396037,
+        "aircon_recalc_total": 67917,
+        "supersat_room_hours": 0,
+        "over_unit_hours": 0,
+        "air_excess_unit_hours": 0,
+        "max_heat_residual_W": 0.00008690357208251953,
+        "max_water_residual_kg_s": 6.703325725241857e-10,
+        "max_air_residual_kg_s": 7.031485438346863e-8
+      }
+    },
+    {
+      "method": "sensible",
+      "system": "ac4",
+      "cases": 24,
+      "changed_cases": [],
+      "base": {
+        "unmet_unit_hours": 8,
+        "unmet_idle": 0,
+        "unmet_power_only": 0,
+        "unmet_with_load": 8,
+        "peak_unmet_K": 0.5803726315498352,
+        "sensible_kWh": 91170.39135318791,
+        "latent_kWh": 8192.059011410527,
+        "power_kWh": 20555.726002485277,
+        "load_starts": 41071,
+        "load_stops": 41071,
+        "coupled_iterations": 875216,
+        "aircon_recalc_total": 60657,
+        "supersat_room_hours": 0,
+        "over_unit_hours": 0,
+        "air_excess_unit_hours": 0,
+        "max_heat_residual_W": 0.00030308961868286133,
+        "max_water_residual_kg_s": 6.888604894737468e-10,
+        "max_air_residual_kg_s": 6.741720426362008e-8
+      },
+      "head": {
+        "unmet_unit_hours": 8,
+        "unmet_idle": 0,
+        "unmet_power_only": 0,
+        "unmet_with_load": 8,
+        "peak_unmet_K": 0.5803726315498352,
+        "sensible_kWh": 91170.39135318791,
+        "latent_kWh": 8192.059011410527,
+        "power_kWh": 20555.726002485277,
+        "load_starts": 41071,
+        "load_stops": 41071,
+        "coupled_iterations": 875216,
+        "aircon_recalc_total": 60657,
+        "supersat_room_hours": 0,
+        "over_unit_hours": 0,
+        "air_excess_unit_hours": 0,
+        "max_heat_residual_W": 0.00030308961868286133,
+        "max_water_residual_kg_s": 6.888604894737468e-10,
+        "max_air_residual_kg_s": 6.741720426362008e-8
+      }
+    },
+    {
+      "method": "enthalpy",
+      "system": "05p",
+      "cases": 24,
+      "changed_cases": [
+        "05p-4-8",
+        "05p-5-8"
+      ],
+      "base": {
+        "unmet_unit_hours": 202,
+        "unmet_idle": 102,
+        "unmet_power_only": 94,
+        "unmet_with_load": 6,
+        "peak_unmet_K": 0.400390625,
+        "sensible_kWh": 161318.19870883264,
+        "latent_kWh": 39608.85861911842,
+        "power_kWh": 74789.80732383538,
+        "load_starts": 4691,
+        "load_stops": 4691,
+        "coupled_iterations": 9220586,
+        "aircon_recalc_total": 2894301,
+        "supersat_room_hours": 0,
+        "over_unit_hours": 0,
+        "air_excess_unit_hours": 0,
+        "max_heat_residual_W": 0.006256868170595453,
+        "max_water_residual_kg_s": 5.571461375444094e-10,
+        "max_air_residual_kg_s": 7.472408469766378e-8
+      },
+      "head": {
+        "unmet_unit_hours": 199,
+        "unmet_idle": 102,
+        "unmet_power_only": 94,
+        "unmet_with_load": 3,
+        "peak_unmet_K": 0.39276471734046936,
+        "sensible_kWh": 161318.4894653958,
+        "latent_kWh": 39609.18294308254,
+        "power_kWh": 74790.1778920803,
+        "load_starts": 4691,
+        "load_stops": 4691,
+        "coupled_iterations": 9206769,
+        "aircon_recalc_total": 2888954,
+        "supersat_room_hours": 0,
+        "over_unit_hours": 0,
+        "air_excess_unit_hours": 0,
+        "max_heat_residual_W": 0.006256868170595453,
+        "max_water_residual_kg_s": 5.885983387606401e-10,
+        "max_air_residual_kg_s": 7.472408469766378e-8
+      }
+    },
+    {
+      "method": "enthalpy",
+      "system": "ac4",
+      "cases": 24,
+      "changed_cases": [],
+      "base": {
+        "unmet_unit_hours": 0,
+        "unmet_idle": 0,
+        "unmet_power_only": 0,
+        "unmet_with_load": 0,
+        "peak_unmet_K": 0.09986276179552078,
+        "sensible_kWh": 89031.59216876587,
+        "latent_kWh": 7499.8313598041295,
+        "power_kWh": 19906.598217802046,
+        "load_starts": 40702,
+        "load_stops": 40702,
+        "coupled_iterations": 2923837,
+        "aircon_recalc_total": 473649,
+        "supersat_room_hours": 0,
+        "over_unit_hours": 0,
+        "air_excess_unit_hours": 0,
+        "max_heat_residual_W": 0.009935953038393563,
+        "max_water_residual_kg_s": 6.823436889908459e-10,
+        "max_air_residual_kg_s": 6.056689016986638e-8
+      },
+      "head": {
+        "unmet_unit_hours": 0,
+        "unmet_idle": 0,
+        "unmet_power_only": 0,
+        "unmet_with_load": 0,
+        "peak_unmet_K": 0.09986276179552078,
+        "sensible_kWh": 89031.59216876587,
+        "latent_kWh": 7499.8313598041295,
+        "power_kWh": 19906.598217802046,
+        "load_starts": 40702,
+        "load_stops": 40702,
+        "coupled_iterations": 2923837,
+        "aircon_recalc_total": 473649,
+        "supersat_room_hours": 0,
+        "over_unit_hours": 0,
+        "air_excess_unit_hours": 0,
+        "max_heat_residual_W": 0.009935953038393563,
+        "max_water_residual_kg_s": 6.823436889908459e-10,
+        "max_air_residual_kg_s": 6.056689016986638e-8
+      }
+    }
+  ],
+  "timing_grade4_gap8_seconds": [
+    {
+      "system": "05p",
+      "method": "sensible",
+      "base": [
+        21.049,
+        21.497,
+        21.447,
+        20.797
+      ],
+      "head": [
+        21.347,
+        20.997,
+        20.949,
+        21.497
+      ]
+    },
+    {
+      "system": "ac4",
+      "method": "sensible",
+      "base": [
+        14.486,
+        14.135,
+        14.536,
+        14.037
+      ],
+      "head": [
+        14.186,
+        14.587,
+        14.035,
+        14.487
+      ]
+    },
+    {
+      "system": "05p",
+      "method": "enthalpy",
+      "base": [
+        131.271,
+        131.772,
+        128.669,
+        128.314
+      ],
+      "head": [
+        125.363,
+        125.86,
+        126.212,
+        129.916
+      ]
+    },
+    {
+      "system": "ac4",
+      "method": "enthalpy",
+      "base": [
+        41.129,
+        41.377,
+        41.329,
+        42.382
+      ],
+      "head": [
+        42.182,
+        41.179,
+        41.38,
+        41.129
+      ]
+    }
+  ]
+}
