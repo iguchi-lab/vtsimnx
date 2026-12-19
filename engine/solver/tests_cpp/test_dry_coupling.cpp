@@ -265,6 +265,29 @@ void hvac(SimulationConstants c) {
     ac.initializeAirconSpec();
     ac.current_pre_temp=20.;
     c.humidityCalc=true;
+    // 自動選択は解法だけを変更する。明示モードは対象判定より先に読む。
+    auto policy = c;
+    for (int dt : {59, 60, 3600, 3601}) {
+        policy.timestep = dt;
+        const char* selected = selectedMode(vent, thermal, policy);
+        if (dt == 60 || dt == 3600)
+            check(selected && std::string(selected) == "auto_hvac", "inclusive automatic HVAC time range");
+        else
+            check(!selected, "outside automatic HVAC time range");
+    }
+    policy = c;
+    policy.moistEnthalpyEnabled = true;
+    check(!selectedMode(vent, thermal, policy), "explicit enthalpy disables automatic shortcut");
+    for (const char* name : {"", "0", "sequential_hvac", "unknown"}) {
+        setenv("VTSIMNX_BETA_COUPLING", name, 1);
+        const char* selected = selectedMode(vent, thermal, policy);
+        check(selected && std::string(selected) == name, "explicit mode takes precedence");
+        bool refresh = true;
+        const char* reason = "unchanged";
+        check(!tryPrediction(vent, thermal, c, logs, &reason, false, &refresh) && refresh &&
+              std::string(reason) == "unchanged", "no trial or bookkeeping changes for sequential path");
+    }
+    unsetenv("VTSIMNX_BETA_COUPLING");
     setenv("VTSIMNX_BETA_COUPLING","newton_hvac",1);
     bool ok=tryPrediction(vent,thermal,c,logs);
     unsetenv("VTSIMNX_BETA_COUPLING");

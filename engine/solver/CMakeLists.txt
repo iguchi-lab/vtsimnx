@@ -111,6 +111,7 @@ set(MAIN_SOURCES
     simulation_aircon_iteration.cpp
     simulation_inner_coupling.cpp
     core/dry_coupling.cpp
+    core/dry_coupling_policy.cpp
     transport/concentration_solver.cpp
     transport/concentration_exponential.cpp
     app/vtsimnx_app.cpp
