@@ -5,6 +5,38 @@
 using namespace aircon_test;
 
 int main() {
+    // #422: v2.3.0 の出力互換性。欠損と正常なゼロの区別は別変更で扱う。
+    {
+        TwoAirconFixture sample;
+        auto& network = sample.thermal;
+        auto read = [&](const char* key) {
+            return sample.controller.collectAirconDataValues(network, sample.flowRates, key);
+        };
+        network.getNode("B").current_t = 18.0;
+        expectTrue(read("airconTemp") == std::vector<double>{20.0, 18.0}, "sorted outlet temperatures");
+        expectTrue(read("inTemp") == std::vector<double>{26.0, 26.0}, "shared inlet");
+        expectTrue(read("unknown") == std::vector<double>{0.0, 0.0}, "legacy unknown output");
+
+        auto& a = network.getNode("A");
+        a.in_node.clear();
+        expectTrue(read("inTemp") == std::vector<double>{0.0, 26.0}, "missing inlet is local to A");
+        a.set_node = "missing-room";
+        network.getNode("B").set_node = "IN";
+        bool missing = false;
+        try {
+            (void)network.getNode(a.set_node);
+        } catch (const std::exception&) {
+            missing = true;
+        }
+        expectTrue(missing, "invalid room must exercise throwing lookup");
+        const auto rh = read("roomRelativeHumidity");
+        expectTrue(rh.size() == 2 && rh[0] == 0.0 && rh[1] > 0.0,
+                   "room lookup failure must not suppress the next unit");
+        a.set_node = "IN";
+        expectTrue(read("roomRelativeHumidity").at(0) > 0.0, "recovered room is read again");
+    }
+
+
     TwoAirconFixture fixture;
     auto& thermal = fixture.thermal;
     auto& flowRates = fixture.flowRates;
