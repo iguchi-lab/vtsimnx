@@ -48,9 +48,16 @@ class DuctOperatingPoint {
     }
 
 public:
-    static bool enabled() {
+    static bool supportsFanOnly(VentilationNetwork& ventilation, const VertexProperties& ac) {
+        return !ac.on && ac.current_mode == AirconRequestedMode::Cooling &&
+            ac.control_mode == AirconControlMode::TemperaturePriority &&
+            ac.in_node != ac.set_node && ac.vol_zero == 0. && isDuctCentralModel(ac) &&
+            findFan(ventilation, ac);
+    }
+
+    static bool enabled(bool moist) {
         const char* flag = std::getenv("VTSIMNX_BETA_DUCT_MIN_SPEED");
-        return flag && std::string_view(flag) == "1" && ductCoolingLimitEnabled();
+        return (flag ? std::string_view(flag) == "1" : moist) && ductCoolingLimitEnabled();
     }
 
     bool ownsSpeed() const { return active_; }

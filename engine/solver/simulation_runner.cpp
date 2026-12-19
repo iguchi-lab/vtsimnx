@@ -207,7 +207,8 @@ bool acceptedStateConverged(simulation::Context& ctx,
 namespace { struct RetryWithoutEarlyStop {}; }
 
 static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timestepResultOut,
-                               std::optional<double> heatingRestartBandK, bool* earlyTrial = nullptr) {
+                               std::optional<double> heatingRestartBandK, bool* earlyTrial = nullptr,
+                               bool dampDuctRetry = false) {
     auto* metrics = ctx.metrics;
     // Retain the first-pass decision and outcome across a timestep retry.
     // A retried attempt always takes the sequential path.
@@ -270,7 +271,7 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
     aircon::airflow::DuctOperatingPoint ductPoint;
     const bool tryRestart = airconCount == 1 && ctx.constants.temperatureCalc &&
         ctx.constants.pressureCalc && ctx.constants.humidityCalc &&
-        aircon::airflow::DuctOperatingPoint::enabled();
+        aircon::airflow::DuctOperatingPoint::enabled(ctx.constants.moistEnthalpyEnabled);
     const bool findSpeed = tryRestart && !ctx.constants.moistEnthalpyEnabled;
     if (metrics && airconCount && simulation::AirconProfile::enabled()) metrics->airconProfile.emplace();
     auto* trace = metrics && metrics->airconProfile ? &*metrics->airconProfile : nullptr;
@@ -407,10 +408,12 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
                 // all tolerances and the independent balance check intact.
                 innerCtx.constants.temperatureRelaxation = ctx.constants.temperatureRelaxation;
                 const bool slowBoundary = wetDuct && boundaryIterations > 3 * maxBoundary / 4;
-                if (slowBoundary || (ctx.constants.moistEnthalpyEnabled && consecutiveRejections >= 4)) {
+                if (dampDuctRetry || slowBoundary || (ctx.constants.moistEnthalpyEnabled && consecutiveRejections >= 4)) {
                     auto& alpha = innerCtx.constants.temperatureRelaxation;
                     if (!(alpha > 0.0 && alpha <= 0.5)) alpha = 0.5;
                 }
+                if (dampDuctRetry)
+                    innerCtx.constants.humidityRelaxation = std::min(0.5, ctx.constants.humidityRelaxation);
                 runInnerCoupling(innerCtx, logEnabled, iteration, initial, step, totalIterations,
                                  heatSources, forceMinTwo && iteration == 0);
             } catch (const simulation::Error& error) {
@@ -662,8 +665,24 @@ void runSimulation(VentilationNetwork& ventNetwork,
                 return;
             } catch (const RetryWithoutEarlyStop&) {
                 // The unconstrained solution calls for a restart.
-            } catch (const simulation::Error&) {
-                if (!earlyTrial) throw;
+            } catch (const simulation::Error& error) {
+                if (!earlyTrial) {
+                    const auto& keys = ctx.aircon.getAirconKeys();
+                    if (!constants.moistEnthalpyEnabled || keys.size() != 1 ||
+                        error.code() != simulation::ErrorCode::CouplingMaxIterations ||
+                        !aircon::airflow::DuctOperatingPoint::enabled(true) ||
+                        thermalNetwork.getNode(keys.front()).current_mode != AirconRequestedMode::Cooling)
+                        throw;
+                    // Changed return-air history can expose a later HRV two-cycle.
+                    // Retry once from the original state with damped updates.
+                    retries.record({{"kind", "duct_moist_coupling_retry"},
+                                    {"previous_error", error.what()}});
+                    start.restore(ctx);
+                    metrics->autoNewton = selected;
+                    metrics->autoAttempted = false;
+                    runTimestepAttempt(ctx, timestepResultOut, band, nullptr, true);
+                    return;
+                }
             }
             retries.record({{"kind", "duct_early_stop_rejected"},
                             {"discarded_coupled_iterations", metrics->coupledIterations},

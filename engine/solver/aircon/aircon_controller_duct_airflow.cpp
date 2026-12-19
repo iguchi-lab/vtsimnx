@@ -53,7 +53,7 @@ bool AirconController::checkAndAdjustDuctCentralAirflow(ThermalNetwork& thermalN
         if (!nodeProps.on) {
             const auto mode = aircon::network_utils::fanMode(nodeProps);
             bool changed = aircon::airflow::applyDuctCentralTargetFlow(
-                ventNetwork, nodeProps, mode, nodeProps.vol_zero,
+                ventNetwork, nodeProps, mode, std::max(nodeProps.vol_zero, nodeProps.aircon_step.duct_fan_only_m3s),
                 aircon::airflow::kFanRatioTol, aircon::airflow::kCircuitFlowTolM3s);
             if (changed) {
                 adjustmentMade = true;

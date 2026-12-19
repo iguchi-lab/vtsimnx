@@ -86,7 +86,9 @@ AirconIterationAction runAirconIteration(AirconIterationContext& ctx,
         allAirconControlled = ctx.aircon.controlAllAircons(
             ctx.thermal, effectiveAirconTemperatureToleranceK(ctx.constants), ctx.logs,
             &supplyHumidityChanged, humidityAbsTol, &proposals, &flowRates,
-            ctx.constants.airconRestartBandK, ctx.heatingRestartBandK, onOffTiming, provisional);
+            ctx.constants.airconRestartBandK, ctx.heatingRestartBandK, onOffTiming, provisional,
+            ctx.ductPoint && ctx.constants.moistEnthalpyEnabled &&
+            ctx.ductPoint->supportsFanOnly(ctx.ventilation, ctx.thermal.getNode(ctx.aircon.getAirconKeys().front())));
         if (metrics) {
             const auto elapsed = std::chrono::duration<double, std::milli>(
                 std::chrono::steady_clock::now() - t0).count();

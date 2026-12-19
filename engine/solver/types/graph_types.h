@@ -16,6 +16,8 @@
 // 時間段階先頭で落とす空調探索。メンバを足しても reset は代入のまま。
 // current_mode / on / current_pre_temp など運転状態は含めない。
 struct AirconTimestepNodeState {
+    double duct_fan_only_m3s = 0.;
+    double duct_off_error_k = 0.;
     bool aircon_flow_unmet_boost = false;
     bool aircon_min_process_hold = false;
     double humidity_supply_request = std::numeric_limits<double>::quiet_NaN();

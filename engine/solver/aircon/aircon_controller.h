@@ -286,7 +286,8 @@ public:
                            std::optional<double> heatingRestartBandK = std::nullopt,
                            const aircon::onoff::OnOffTimingLimits& onOffTiming =
                                aircon::onoff::OnOffTimingLimits{},
-                           bool provisionalSwitch = false) const;
+                           bool provisionalSwitch = false,
+                           bool allowFanOnly = false) const;
 
     void beginOnOffDurationTimestep(const ThermalNetwork& thermalNetwork) const;
     void endOnOffDurationTimestep(const ThermalNetwork& thermalNetwork) const;
