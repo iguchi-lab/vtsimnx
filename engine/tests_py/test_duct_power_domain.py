@@ -12,6 +12,9 @@ from tests_py.test_humidistat_fan_network import fan_case
 
 @pytest.mark.parametrize("return_temp, cooling, rejected", [
     (34.9, True, False),
+    (35.0, True, False),
+    (35.0001, True, True),
+    (35.0001, False, False),
     (40.3, True, True),
     (40.3, False, False),
 ])
@@ -35,7 +38,7 @@ def test_remote_return_power_domain(return_temp, cooling, rejected):
         assert out["status"] == "error", out
         assert out["error_code"] == "aircon_power_failed", out
         for field in ("model=DUCT_CENTRAL", "mode=cooling", "in_node=return",
-                      "outside_node=outside", "40.300000"):
+                      "outside_node=outside", f"{return_temp:.6f}"):
             assert field in out["error"], out
         return
 
