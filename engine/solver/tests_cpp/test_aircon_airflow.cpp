@@ -160,7 +160,7 @@ void testAirflowRestoresControlRegime() {
     fan.q_max = fan.q_max_rated = 0.2; fan.q1 = fan.q1_rated = 0.1;
     fan.p_max = fan.p_max_rated = 80; fan.p1 = fan.p1_rated = 40;
     boost::add_edge(r, a, fan, graph);
-    AirconController controller;
+    TestController controller;
     controller.registerModelForTesting("AC", std::make_unique<FakeAirconModel>(nullptr, nullptr));
     FlowRateMap flows;
     flows[{"ROOM", "AC"}] = 0.2;
@@ -368,7 +368,7 @@ int main() {
         fan.q_max = 0.02; fan.q1 = 0.01;
         fan.p_max = 0.8; fan.p1 = 0.4;
         const auto edge = boost::add_edge(r, a, fan, graph).first;
-        AirconController controller;
+        TestController controller;
         controller.registerModelForTesting("AC", std::make_unique<FakeAirconModel>(nullptr, nullptr));
         controller.prepareAirflowForSolve(thermal, ventilation);
         expectNear(graph[edge].q_max, 0.2, 1e-12, "new humidity point starts at full fan speed");
