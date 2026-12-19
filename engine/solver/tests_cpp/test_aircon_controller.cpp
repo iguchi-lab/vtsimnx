@@ -6,6 +6,50 @@ using namespace aircon_test;
 
 namespace {
 
+void testTransitionBoundaries() {
+    using namespace aircon::onoff;
+    using Mode = AirconRequestedMode;
+    for (auto mode : {Mode::Cooling, Mode::Heating, Mode::Auto}) {
+        for (double d : {-1.25, -1., 0., 1., 1.25}) {
+            const bool outside = std::abs(d) > 1.;
+            const bool demand = mode == Mode::Cooling ? d > 1. :
+                                mode == Mode::Heating ? d < -1. : outside;
+            expectTrue(temperatureWouldRestart(mode, 20. + d, 20., 1.) == demand,
+                       "restart excludes the exact boundary");
+            for (bool on : {false, true}) {
+                const auto result = decide(mode, on, 20. + d, 20., 0., false, 0., 1., 1.);
+                expectTrue(result.shouldBeOn == (outside ? demand : on), "temperature hold and release");
+                const auto load = decide(mode, on, 20., 20., 0., true, -d, 1., 1.);
+                expectTrue(load.shouldBeOn == (on && demand), "signed demand only while running");
+            }
+        }
+    }
+    for (bool on : {false, true}) {
+        for (bool proposed : {false, true}) {
+            for (unsigned elapsed : {0u, 1u, 2u, 3u, 4u}) {
+                OnOffDurationState state;
+                state.stepsInCurrentState = elapsed;
+                const auto result = applyMinOnOffDuration(proposed, on, state, 3, 2);
+                const bool held = proposed != on && elapsed < (on ? 3u : 2u);
+                expectTrue(result.held == held && result.shouldBeOn == (held ? on : proposed),
+                           "duration guard applies to the departing state");
+                const auto disabled = applyMinOnOffDuration(proposed, on, state, 0, 0);
+                expectTrue(!disabled.held && disabled.shouldBeOn == proposed, "zero disables duration guard");
+            }
+        }
+    }
+    expectTrue(resolveMinOnTimesteps(0u, 2) == 0 && resolveMinOffTimesteps(std::nullopt, 2) == 2,
+               "explicit zero overrides inherited duration");
+    bool invalid = false;
+    try {
+        (void)decide(Mode::Off, false, 20., 20., 0., false, 0., 1., 1.);
+    } catch (const std::runtime_error&) {
+        invalid = true;
+    }
+    expectTrue(invalid, "OFF is invalid for a finite temperature decision even inside the band");
+}
+
+
 void testAirconTimestepSearchInventory() {
     using aircon::airflow::HeatSpeedTrial;
     expectTrue(HeatSpeedTrial::allowOppositeFloor(true, 0, true, 1.0),
@@ -128,6 +172,7 @@ void testSupplyHumidityStep() {
 }  // namespace
 
 int main() {
+    testTransitionBoundaries();
     testAirconTimestepSearchInventory();
     testSupplyHumidityStep();
     TwoAirconFixture fixture;
