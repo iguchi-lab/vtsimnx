@@ -635,6 +635,12 @@ void runSimulation(VentilationNetwork& ventNetwork,
     const auto& bands = aircon::onoff::kHeatingRestartBandsK;
     const auto bandCount = ordinaryHeating ? bands.size() : 1;
     simulation::TimestepDiagnostics retries;
+    simulation::AirconProfile::Timer attempt;
+    attempt.restart();
+    const auto recordDiscarded = [&](nlohmann::json event) {
+        attempt.stampDiscarded(event);
+        retries.record(std::move(event));
+    };
     // 同じ設定幅での再試行は1回だけ。再試行中の例外をこの層で捕捉し直さない。
     const auto runDuctAttempt = [&](std::optional<double> band) {
         const bool selected = metrics->autoNewton;
@@ -655,18 +661,19 @@ void runSimulation(VentilationNetwork& ventNetwork,
                     throw;
                 // 全熱交換器の還気履歴による二周期振動に対する緩和。
                 damped = true;
-                retries.record({{"kind", "duct_moist_coupling_retry"},
+                recordDiscarded({{"kind", "duct_moist_coupling_retry"},
                                 {"previous_error", error.what()}});
             }
         }
         if (!damped) {
-            retries.record({{"kind", "duct_early_stop_rejected"},
+            recordDiscarded({{"kind", "duct_early_stop_rejected"},
                             {"discarded_coupled_iterations", metrics->coupledIterations},
                             {"discarded_pressure_solves", metrics->pressureSolveCalls}});
         }
         start.restore(ctx);
         metrics->autoNewton = selected;
         metrics->autoAttempted = false;
+        attempt.restart();
         runTimestepAttempt(ctx, timestepResultOut, band, nullptr, damped);
     };
 
@@ -677,6 +684,8 @@ void runSimulation(VentilationNetwork& ventNetwork,
         } catch (const simulation::OppositeModeOutletTemperatureError& error) {
             if (!canRetryOppositeOutlet || outletRetried) throw;
             outletRetried = true;
+            nlohmann::json event;
+            attempt.stampDiscarded(event);
             start.restore(ctx);
             auto& unit = thermalNetwork.getNode(error.airconKey());
             auto scheduledMode = std::exchange(unit.current_mode, AirconRequestedMode::Off);
@@ -685,8 +694,10 @@ void runSimulation(VentilationNetwork& ventNetwork,
             writeDomainLog(logs, "空調", unit.key + (heating
                 ? " 吹出低温候補を棄却。暖房OFFで同じ時刻を再計算"
                 : " 吹出高温候補を棄却。冷房OFFで同じ時刻を再計算"));
-            nlohmann::json event{{"kind", heating ? "cold_outlet_off_retry" : "hot_outlet_off_retry"}, {"aircon", unit.key},
-                                 {"previous_error", error.what()}};
+            event["kind"] = heating ? "cold_outlet_off_retry" : "hot_outlet_off_retry";
+            event["aircon"] = unit.key;
+            event["previous_error"] = error.what();
+            attempt.restart();
             try {
                 runTimestepAttempt(ctx, timestepResultOut, band);
             } catch (...) {
@@ -705,12 +716,12 @@ void runSimulation(VentilationNetwork& ventNetwork,
             retries.record(std::move(event));
         }
     };
-    std::string previousError;
+    nlohmann::json previousAttempt;
     for (std::size_t i = 0; i < bandCount; ++i) {
         const auto retryEvent = [&] {
-            return nlohmann::json{{"previous_band_k", bands[i - 1]},
-                                  {"retry_band_k", bands[i]},
-                                  {"previous_error", previousError}};
+            previousAttempt["previous_band_k"] = bands[i - 1];
+            previousAttempt["retry_band_k"] = bands[i];
+            return std::move(previousAttempt);
         };
         try {
             runWithOutletRetry(ordinaryHeating ? std::optional<double>{bands[i]} : std::nullopt);
@@ -726,9 +737,11 @@ void runSimulation(VentilationNetwork& ventNetwork,
                 metrics->timestepRetryDiagnostics = std::move(retries);
                 throw;
             }
-            previousError = error.what();
+            previousAttempt = {{"previous_error", error.what()}};
+            attempt.stampDiscarded(previousAttempt);
             // These failures precede the commit of conduction history and carried latent heat.
             start.restore(ctx);
+            attempt.restart();
             continue;
         }
         if (i != 0) {
