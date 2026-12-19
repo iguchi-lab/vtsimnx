@@ -406,7 +406,8 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
                 // several final checks. Dampen the next trial only, keeping
                 // all tolerances and the independent balance check intact.
                 innerCtx.constants.temperatureRelaxation = ctx.constants.temperatureRelaxation;
-                if (ctx.constants.moistEnthalpyEnabled && consecutiveRejections >= 4) {
+                const bool slowBoundary = wetDuct && boundaryIterations > 3 * maxBoundary / 4;
+                if (slowBoundary || (ctx.constants.moistEnthalpyEnabled && consecutiveRejections >= 4)) {
                     auto& alpha = innerCtx.constants.temperatureRelaxation;
                     if (!(alpha > 0.0 && alpha <= 0.5)) alpha = 0.5;
                 }
