@@ -5,6 +5,48 @@
 using namespace aircon_test;
 
 int main() {
+    // 確定した室・機器の状態から出力を取得し、運転要求や水分状態を変更しない。
+    {
+        TwoAirconFixture sample;
+        auto& unit = sample.thermal.getNode("B");
+        auto& room = sample.thermal.getNode("IN");
+        unit.set_node = "IN";
+        unit.control_mode = AirconControlMode::IdealRoomLoad;
+        unit.current_mode = AirconRequestedMode::Cooling;
+        unit.current_requested_pre_temp = 24.0;
+        unit.current_pre_rh = 50.0;
+        unit.required_heat_w = -540.0;
+        unit.aircon_step.required_latent_w = 120.0;
+        const double x = room.current_x;
+        auto read = [&](const char* key) {
+            return sample.controller.collectAirconDataValues(sample.thermal, sample.flowRates, key).at(1);
+        };
+        expectNear(read("sensibleHeatCapacity"), 540., 0., "cooling sensible magnitude");
+        expectNear(read("latentHeatCapacity"), 120., 0., "positive latent load");
+        expectNear(read("reheatCapacity"), 0., 0., "no ideal reheat");
+        expectNear(read("temperatureUnmet"), 2., 0., "cooling above set point");
+        const double rh = read("roomRelativeHumidity");
+        expectTrue(rh > 50., "fixture exceeds humidity target");
+        expectNear(read("humidityUnmet"), rh - 50., 0., "cooling humidity excess");
+        expectTrue(room.current_x == x && unit.required_heat_w == -540. &&
+                   unit.aircon_step.required_latent_w == 120., "read leaves loads and humidity unchanged");
+        unit.current_mode = AirconRequestedMode::Heating;
+        unit.aircon_step.required_latent_w = -1.;
+        unit.current_requested_pre_temp = 29.;
+        expectNear(read("sensibleHeatCapacity"), 0., 0., "opposite load");
+        expectNear(read("latentHeatCapacity"), 0., 0., "no negative ideal latent");
+        expectNear(read("humidityUnmet"), 0., 0., "no heating humidity excess");
+        expectNear(read("temperatureUnmet"), 3., 0., "heating below set point");
+        unit.current_mode = AirconRequestedMode::Auto;
+        expectNear(read("temperatureUnmet"), 3., 0., "auto absolute difference");
+        expectNear(read("sensibleHeatCapacity"), 540., 0., "auto magnitude");
+        unit.required_heat_w = std::numeric_limits<double>::quiet_NaN();
+        expectNear(read("sensibleHeatCapacity"), 0., 0., "missing ideal demand");
+        unit.on = false;
+        unit.required_heat_w = 500.;
+        expectNear(read("sensibleHeatCapacity"), 0., 0., "stopped despite demand");
+        expectNear(read("temperatureUnmet"), 3., 0., "room reporting continues when off");
+    }
     // #422: v2.3.0 の出力互換性。欠損と正常なゼロの区別は別変更で扱う。
     {
         TwoAirconFixture sample;
@@ -15,6 +57,10 @@ int main() {
         network.getNode("B").current_t = 18.0;
         expectTrue(read("airconTemp") == std::vector<double>{20.0, 18.0}, "sorted outlet temperatures");
         expectTrue(read("inTemp") == std::vector<double>{26.0, 26.0}, "shared inlet");
+        expectTrue(!sample.controller.tryCollectAirconDataValues(network, sample.flowRates, "unknown"),
+                   "unknown is distinct from a real zero");
+        const auto known = sample.controller.tryCollectAirconDataValues(network, sample.flowRates, "reheatCapacity");
+        expectTrue(known && known->at(0) == 0., "stopped unit has a known zero");
         expectTrue(read("unknown") == std::vector<double>{0.0, 0.0}, "legacy unknown output");
 
         auto& a = network.getNode("A");

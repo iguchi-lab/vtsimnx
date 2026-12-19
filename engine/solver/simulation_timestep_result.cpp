@@ -48,18 +48,14 @@ void buildTimestepResult(const SimulationConstants& constants,
         convertDoublesToF32(timestepResult.heatRateRadiation, thermalNetwork.collectHeatRateValuesRadiation());
         convertDoublesToF32(timestepResult.heatRateCapacity, thermalNetwork.collectHeatRateValuesCapacity());
 
-        convertDoublesToF32(timestepResult.airconSensibleHeat,
-                            airconController.collectAirconDataValues(thermalNetwork, flowRates, "sensibleHeatCapacity"));
-        convertDoublesToF32(timestepResult.airconLatentHeat,
-                            airconController.collectAirconDataValues(thermalNetwork, flowRates, "latentHeatCapacity"));
-        convertDoublesToF32(timestepResult.airconReheat,
-                            airconController.collectAirconDataValues(thermalNetwork, flowRates, "reheatCapacity"));
-        convertDoublesToF32(timestepResult.airconRoomRH,
-                            airconController.collectAirconDataValues(thermalNetwork, flowRates, "roomRelativeHumidity"));
-        convertDoublesToF32(timestepResult.airconHumidityUnmet,
-                            airconController.collectAirconDataValues(thermalNetwork, flowRates, "humidityUnmet"));
-        convertDoublesToF32(timestepResult.airconTemperatureUnmet,
-                            airconController.collectAirconDataValues(thermalNetwork, flowRates, "temperatureUnmet"));
+        const auto heat = airconController.collectHeatOutputs(thermalNetwork, flowRates);
+        convertDoublesToF32(timestepResult.airconSensibleHeat, heat.sensible);
+        convertDoublesToF32(timestepResult.airconLatentHeat, heat.latent);
+        convertDoublesToF32(timestepResult.airconReheat, heat.reheat);
+        const auto room = airconController.collectRoomOutputs(thermalNetwork);
+        convertDoublesToF32(timestepResult.airconRoomRH, room.relativeHumidity);
+        convertDoublesToF32(timestepResult.airconHumidityUnmet, room.humidityUnmet);
+        convertDoublesToF32(timestepResult.airconTemperatureUnmet, room.temperatureUnmet);
         convertDoublesToF32(timestepResult.airconPower,
                             airconController.calculatePowerValues(thermalNetwork, flowRates, logs));
         convertDoublesToF32(timestepResult.airconCOP,
