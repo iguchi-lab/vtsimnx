@@ -162,7 +162,7 @@ void testPassiveDischargeWaterBalance() {
         supply.current_x = c.supplyXUpperBound;
         auto& discharge = net.getNode("outlet");
         discharge.current_x = c.outletXUpperBound + 5e-17;
-        AirconController controller;
+        TestController controller;
         int calls = 0;
         std::vector<CallRecord> history;
         controller.registerModelForTesting("AC", std::make_unique<FakeAirconModel>(&calls, &history));
@@ -223,7 +223,7 @@ void testMixedDischargeSaturationAcceptance() {
                "a mixed outlet must not invent an upstream pure-supply humidity cap");
     expectTrue(aircon::network_utils::supplyOutletKeys(net, ac).size() == 1,
                "reverse inflow must not remove the outlet from saturation checks");
-    AirconController controller;
+    TestController controller;
     controller.registerModelForTesting("AC", std::make_unique<FakeAirconModel>(nullptr, nullptr));
     FlowRateMap flows;
     flows[{"return", "AC"}] = 0.045;
@@ -260,7 +260,7 @@ void testSettledFanTrialAdvancesToDehumidification() {
     ac.ac_spec = {{"latent_method", "none"}, {"Q", {{"cooling", {{"rtd", 7.2}}}}}};
     ac.initializeAirconSpec();
     thermal.addNode(ac);
-    AirconController controller;
+    TestController controller;
     controller.registerModelForTesting("AC", std::make_unique<FakeAirconModel>(nullptr, nullptr));
     FlowRateMap flows;
     flows[{"RETURN", "AC"}] = 0.045;
@@ -437,7 +437,6 @@ int main() {
     testCoilDewPointContinuity();
     TwoAirconFixture fixture;
     auto& thermal = fixture.thermal;
-    auto& flowRates = fixture.flowRates;
     auto& controller = fixture.controller;
 
     // OFF/heating humidity belongs to the implicit mixing equation. Controller
