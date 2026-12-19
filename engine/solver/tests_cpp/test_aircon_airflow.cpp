@@ -6,6 +6,51 @@ using namespace aircon_test;
 
 namespace {
 
+void testDuctSwitches() {
+    using namespace aircon::airflow;
+    constexpr const char* keys[] = {
+        "VTSIMNX_BETA_COUPLING", "VTSIMNX_BETA_HVAC_CONSTRAINTS", "VTSIMNX_BETA_DUCT_NEWTON",
+        "VTSIMNX_BETA_DUCT_HEATING_LIMIT", "VTSIMNX_BETA_DUCT_COOLING_LIMIT"};
+    std::vector<std::optional<std::string>> saved;
+    for (auto key : keys) {
+        const char* value = std::getenv(key);
+        saved.push_back(value ? std::optional<std::string>(value) : std::nullopt);
+        unsetenv(key);
+    }
+    const bool speed = HeatSpeedTrial::enabled();
+    auto check = [&](bool refine, bool coupled, bool newton, bool heat, bool cool, const char* label) {
+        expectTrue(refineDuctFan() == refine && HeatSpeedTrial::coupledFanEnabled() == coupled &&
+                   ductNewtonEnabled() == (speed && newton) &&
+                   ductHeatingLimitEnabled() == (speed && heat) &&
+                   ductCoolingLimitEnabled() == (speed && cool), label);
+    };
+    check(true, true, true, true, true, "unconfigured duct defaults");
+    for (auto key : keys) {
+        setenv(key, "0", 1);
+        check(false, false, false, false, false, "explicit off leaves standard mode");
+        unsetenv(key);
+    }
+    setenv(keys[0], "", 1);
+    check(false, false, false, false, false, "empty is specified");
+    setenv(keys[0], "auto_hvac", 1);
+    check(true, false, false, false, false, "load mode alone");
+    setenv(keys[2], "1", 1);
+    check(true, false, false, false, false, "Newton needs constraints");
+    setenv(keys[1], "1", 1);
+    setenv(keys[3], "1", 1);
+    check(true, true, true, true, false, "explicit heating only");
+    setenv(keys[4], "1", 1);
+    setenv(keys[3], "0", 1);
+    setenv(keys[0], "newton_hvac", 1);
+    check(true, true, true, false, true, "explicit cooling only");
+    setenv(keys[0], "sequential_hvac", 1);
+    check(true, true, true, false, false, "sequential comparison excludes limits");
+    for (size_t i = 0; i < saved.size(); ++i) {
+        if (saved[i]) setenv(keys[i], saved[i]->c_str(), 1);
+        else unsetenv(keys[i]);
+    }
+}
+
 void testOppositeModeOutletAircon() {
     using simulation::detail::kCouplingTemperatureAbsMax;
     using simulation::detail::kCouplingTemperatureAbsMin;
@@ -142,6 +187,7 @@ void testAirflowRestoresControlRegime() {
 } // namespace
 
 int main() {
+    testDuctSwitches();
     {
         aircon::airflow::FanSpeedFixedPoint solver;
         // g(s) = 0.2 + 0.6 s の解は 0.5。傾きが分かる 2 回目の更新で着く。
