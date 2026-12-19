@@ -2,10 +2,14 @@ name: Tokyo paired annual validation
 on:
   workflow_dispatch:
     inputs:
-      benchmark:
-        description: "Repeat grade 4 at gap scale 8 four times in both modes instead of the full moist grid"
-        type: boolean
-        default: false
+      mode:
+        description: "Annual grid or four timing pairs for grade 4 at gap scale 8"
+        type: choice
+        options:
+          - enthalpy
+          - sensible
+          - benchmark
+        default: enthalpy
   pull_request:
     paths:
       - .github/workflows/tokyo-paired.yml
@@ -25,7 +29,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        grade: ${{ fromJSON((github.event_name == 'pull_request' || inputs.benchmark) && '[4]' || '[4,5,6,7]') }}
+        grade: ${{ fromJSON(inputs.mode == 'benchmark' && '[4]' || '[4,5,6,7]') }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -54,12 +58,17 @@ jobs:
             cmake --build "$d/build-solver" --target vtsimnx_solver -j3
           done
       - name: Compare identical annual inputs
-        if: github.event_name == 'workflow_dispatch' && !inputs.benchmark
+        if: inputs.mode != 'benchmark'
         env:
           PYTHONPATH: .:engine
-        run: python -m scripts.paired_tokyo baseline/engine/build/vtsimnx_solver engine/build/vtsimnx_solver --grade ${{ matrix.grade }}
+          METHOD: ${{ inputs.mode || 'sensible' }}
+        run: |
+          flags=()
+          if [ "$METHOD" = sensible ]; then flags+=(--sensible); fi
+          python -m scripts.paired_tokyo baseline/engine/build/vtsimnx_solver engine/build/vtsimnx_solver \
+            --grade ${{ matrix.grade }} "${flags[@]}"
       - name: Alternate both versions for repeated timings
-        if: github.event_name == 'pull_request' || inputs.benchmark
+        if: inputs.mode == 'benchmark'
         env:
           PYTHONPATH: .:engine
         run: |
