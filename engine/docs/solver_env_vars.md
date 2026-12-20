@@ -12,7 +12,6 @@
 | `VTSIMNX_HEATING_CAPACITY_RESPONSE` | ON | 0: 個別暖房の能力超過時の熱応答推定を無効、1: 適用条件は従来どおり |
 | `VTSIMNX_RH95_AFTER_FAN` | ON | 1: 増風後のRH95湿度候補更新、0: 無効 |
 | `VTSIMNX_RH95_FIRST` | ON | 1: 湿りコイルのRH95候補を先行評価、0: 無効 |
-| `VTSIMNX_PRESSURE_PREDICTOR` | OFF | qr: 圧力NewtonのQR予測を試行 |
 | `VTSIMNX_THERMAL_DIRECT_LU` | KLU利用可能ならKLU、それ以外はEigen | klu / eigen（lu、sparseluも可）: 直接熱ソルバの分解器選択 |
 
 ## 標準機能の解除と試験機能の指定

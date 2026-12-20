@@ -64,10 +64,6 @@ void accumulateTimestepMetrics(TimestepSolveMetrics& runMetrics, const TimestepS
     runMetrics.pressureNewtonAccepted += stepMetrics.pressureNewtonAccepted;
     runMetrics.pressureNewtonToCeres += stepMetrics.pressureNewtonToCeres;
     runMetrics.pressureNewtonIterations += stepMetrics.pressureNewtonIterations;
-    runMetrics.predictorAttempts += stepMetrics.predictorAttempts;
-    runMetrics.predictorUsed += stepMetrics.predictorUsed;
-    runMetrics.predictorRetries += stepMetrics.predictorRetries;
-    runMetrics.predictorDiscarded += stepMetrics.predictorDiscarded;
     runMetrics.pressureWindContinuationAttempts += stepMetrics.pressureWindContinuationAttempts;
     runMetrics.pressureWindContinuationAccepted += stepMetrics.pressureWindContinuationAccepted;
     runMetrics.offOutletRetryAccepted += stepMetrics.offOutletRetryAccepted;

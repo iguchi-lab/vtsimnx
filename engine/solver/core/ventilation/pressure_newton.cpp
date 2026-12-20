@@ -140,8 +140,6 @@ struct PressureNewtonCache::Impl {
     explicit Impl(ceres::Problem& problem) : layout(buildLayout(problem)) {}
     Layout layout;
     bool used = false;
-    // Nonempty only after successful Newton with a fresh numeric QR.
-    std::vector<double> previousSolution;
     using Matrix = Eigen::SparseMatrix<double>;
     Eigen::SparseQR<Matrix, Eigen::COLAMDOrdering<int>> qr;
     std::vector<int> outer, inner;
@@ -194,10 +192,6 @@ PressureNewtonCache::PressureNewtonCache(ceres::Problem& problem)
     : impl_(std::make_unique<Impl>(problem)) {}
 PressureNewtonCache::~PressureNewtonCache() = default;
 
-void PressureNewtonCache::invalidatePrediction() {
-    impl_->previousSolution.clear();
-}
-
 PressureNewtonResult solvePressureNewton(ceres::Problem& problem, const PressureNewtonOptions& options) {
     return PressureNewtonCache(problem).solve(options);
 }
@@ -215,8 +209,6 @@ PressureNewtonResult PressureNewtonCache::solve(const PressureNewtonOptions& opt
     const int n = static_cast<int>(layout.unknowns.size());
     std::vector<double> x0(static_cast<size_t>(n));
     for (int j = 0; j < n; ++j) x0[static_cast<size_t>(j)] = *layout.unknowns[static_cast<size_t>(j)];
-    const bool predictionReady = options.predictFromQR && impl_->previousSolution == x0;
-    invalidatePrediction();
     auto restore = [&]() {
         for (int j = 0; j < n; ++j) *layout.unknowns[static_cast<size_t>(j)] = x0[static_cast<size_t>(j)];
     };
@@ -233,31 +225,6 @@ PressureNewtonResult PressureNewtonCache::solve(const PressureNewtonOptions& opt
     auto& J = impl_->matrix;
     auto& qr = impl_->qr;
     Eigen::VectorXd trial;
-    // One modified-Newton predictor from the last successful factorization.
-    // The residual and trial derivatives always use the current flow laws.
-    if (predictionReady && options.maxIterations > 0 &&
-        r.lpNorm<Eigen::Infinity>() > options.residualTol) {
-        result.predictionTried = true;
-        const Eigen::VectorXd correction = qr.solve(-r);
-        if (qr.info() == Eigen::Success && correction.allFinite()) {
-            bool finite = true;
-            for (int j = 0; j < n; ++j) {
-                const double p = x0[j] + correction[j];
-                finite = finite && std::isfinite(p);
-                *layout.unknowns[j] = p;
-            }
-            Entries predicted;
-            if (finite && evaluate(layout, trial, Pass::Initial, predicted) &&
-                trial.lpNorm<Eigen::Infinity>() < r.lpNorm<Eigen::Infinity>() &&
-                trial.squaredNorm() < r.squaredNorm()) {
-                result.predictionUsed = true;
-                r.swap(trial);
-                triplets.swap(predicted);
-                cost = result.finalCost = 0.5 * r.squaredNorm();
-            }
-        }
-        if (!result.predictionUsed) restore();
-    }
     std::vector<double> xBase(static_cast<size_t>(n));
 
     for (int it = 0; it < options.maxIterations; ++it) {
@@ -335,9 +302,6 @@ PressureNewtonResult PressureNewtonCache::solve(const PressureNewtonOptions& opt
     if (!result.finished) {
         if (result.reason[0] == '\0') result.reason = "max iterations";
         restore();
-    } else if (options.predictFromQR && result.factorizations > 0) {
-        impl_->previousSolution.resize(x0.size());
-        for (int j = 0; j < n; ++j) impl_->previousSolution[j] = *layout.unknowns[j];
     }
     return result;
 }

@@ -252,7 +252,7 @@ void testAcceptedTrial() {
     expectTrue(cache.solve(opt).finished, "retry after invalid derivative");
 }
 
-void testQRPrediction() {
+void testNewtonCoefficientChanges() {
     double x = 0, y = 0;
     ceres::Problem problem;
     auto* law = new SwitchLaw;
@@ -260,25 +260,15 @@ void testQRPrediction() {
     ventilation::PressureNewtonCache cache(problem);
     ventilation::PressureNewtonOptions opt;
     opt.residualTol = 1e-12;
-    opt.predictFromQR = true;
-    auto first = cache.solve(opt);
-    expectTrue(first.finished && !first.predictionTried, "cold start");
-    law->scale = 1.25;
-    auto better = cache.solve(opt);
-    expectTrue(better.finished && better.predictionUsed && std::abs(x - 1.6) < 1e-11,
-               "improving prediction refined by current Jacobian");
-    law->scale = -1;
-    auto worse = cache.solve(opt);
-    expectTrue(worse.finished && worse.predictionTried && !worse.predictionUsed &&
-               std::abs(x + 2) < 1e-11 && std::abs(y + 4) < 1e-11, "reject uphill prediction");
-    x = 0;
-    expectTrue(!cache.solve(opt).predictionTried, "modified seed skips predictor");
-    cache.invalidatePrediction();
-    law->scale = 1;
-    expectTrue(!cache.solve(opt).predictionTried, "explicit reset skips predictor");
-    opt.predictFromQR = false;
-    law->scale = 2;
-    expectTrue(!cache.solve(opt).predictionTried, "baseline skips predictor");
+    for (double scale : {1.0, 1.25, -1.0, 2.0}) {
+        law->scale = scale;
+        const auto result = cache.solve(opt);
+        expectTrue(result.finished && std::abs(x - 2.0 / scale) < 1e-11 &&
+                   std::abs(y - 4.0 / scale) < 1e-11, "current Jacobian after coefficient change");
+    }
+    x = 0.0;
+    expectTrue(cache.solve(opt).finished && std::abs(x - 1.0) < 1e-11,
+               "solve from changed initial pressure");
 }
 
 void testNewtonCache() {
@@ -349,7 +339,7 @@ void testArrayAggregationOrderAndReset() {
 
 int main() {
     testAcceptedTrial();
-    testQRPrediction();
+    testNewtonCoefficientChanges();
     testNewtonCache();
     testArrayAggregationOrderAndReset();
     testAcceptedBranchesReachHeatAndHumidity();

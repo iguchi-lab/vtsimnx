@@ -25,8 +25,6 @@ struct PressureSolverSetup {
     bool newtonAttempted = false;
     bool newtonAccepted = false;
     int newtonIterations = 0;
-    bool predictionTried = false, predictionUsed = false, predictionRetry = false;
-    int predictionDiscarded = 0;
     // 探索の終了判定で合格した圧力と、その評価。同じ圧力の最終評価に使い回す。
     struct AcceptedEvaluation {
         VertexPressures pressures;

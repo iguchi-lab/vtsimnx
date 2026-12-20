@@ -7,8 +7,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cctype>
-#include <cstdlib>
-#include <string_view>
 #include <iomanip>
 #include <sstream>
 #include <vector>
@@ -297,35 +295,13 @@ void PressureCeresTrials::searchPrimaryPressure(const SimulationConstants& const
     setup.newtonAttempted = false;
     setup.newtonAccepted = false;
     setup.newtonIterations = 0;
-    setup.predictionTried = setup.predictionUsed = setup.predictionRetry = false;
-    setup.predictionDiscarded = 0;
-    if (cache && refineForCoupling) cache->invalidatePrediction();
     if (!refineForCoupling) {
         ventilation::PressureNewtonOptions newtonOptions;
         newtonOptions.residualTol = 0.1 * massBalanceMaxAbs;
         // 反復上限は Ceres 試行と同じ maxInnerIterations を超えない
         newtonOptions.maxIterations = static_cast<int>(std::min<std::size_t>(30, constants.maxInnerIterations));
-        static const bool predict = [] {
-            const char* value = std::getenv("VTSIMNX_PRESSURE_PREDICTOR");
-            return value && std::string_view(value) == "qr";
-        }();
-        newtonOptions.predictFromQR = predict && cache;
-        auto newton = cache ? cache->solve(newtonOptions)
+        const auto newton = cache ? cache->solve(newtonOptions)
                                   : ventilation::solvePressureNewton(problem, newtonOptions);
-        if (newtonOptions.predictFromQR) {
-            const bool retry = newton.predictionUsed && !newton.finished;
-            setup.predictionTried = newton.predictionTried;
-            setup.predictionUsed = newton.predictionUsed;
-            setup.predictionRetry = retry;
-            if (retry) {
-                // solve() restored the original seed. Retry the ordinary method
-                // before Ceres; include the discarded steps in the work count.
-                const int discarded = newton.iterations;
-                newtonOptions.predictFromQR = false;
-                newton = cache->solve(newtonOptions);
-                setup.predictionDiscarded = discarded;
-            }
-        }
         if (newton.usable) {
             setup.newtonAttempted = true;
             setup.newtonIterations = newton.iterations;
@@ -351,7 +327,6 @@ void PressureCeresTrials::searchPrimaryPressure(const SimulationConstants& const
         }
     }
 
-    if (cache) cache->invalidatePrediction();
     const auto& trials = ventilation::primaryTrustRegionTrials();
     if (refineForCoupling) {
         writeDomainLog(logFile_, "圧力", "連成収束のため勾配精密化から開始します（物理許容値は維持）");
