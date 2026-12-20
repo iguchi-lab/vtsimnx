@@ -458,9 +458,13 @@ def test_moist_newton_dry_wall_schur(solver_workdir, monkeypatch, dt, layers, op
     if cooling:
         raw["thermal_branches"].append({"key": "void->room_a", "heat_generation": 1300.})
 
-    def run(mode):
+    def run(mode, cached=False):
+        if cached:
+            monkeypatch.setenv("VTSIMNX_BETA_MOIST_ASSEMBLY_CACHE", "1")
+        else:
+            monkeypatch.delenv("VTSIMNX_BETA_MOIST_ASSEMBLY_CACHE", raising=False)
         monkeypatch.setenv("VTSIMNX_BETA_COUPLING", mode)
-        out, path = run_from_raw(raw_config=deepcopy(raw), run_id=f"wall_{mode}",
+        out, path = run_from_raw(raw_config=deepcopy(raw), run_id=f"wall_{mode}_{cached}",
                                  tmp_base_dir=solver_workdir, add_aircon=hvac,
                                  add_surface=True, add_surface_radiation=False,
                                  add_moisture_capacity=False)
@@ -481,6 +485,10 @@ def test_moist_newton_dry_wall_schur(solver_workdir, monkeypatch, dt, layers, op
     ref, _ = run("0")
     mode = ("newton_moist_rac_cool" if cooling else "newton_moist_rac") if hvac else "newton_moist_repeat"
     new, log = run(mode)
+    cached, cached_log = run(mode, True)
+    assert cached == new
+    assert any(f"{mode} accepted=1" in line and " assembly=1 " in line
+               for line in cached_log.splitlines()), cached_log
     accepted = [line for line in log.splitlines() if f"{mode} accepted=1" in line]
     assert accepted and any(" walls=0 " not in line for line in accepted), log
     limits = {"thermal_temperature": 5e-5, "thermal_temperature_layer": 5e-5,
@@ -534,7 +542,11 @@ def test_moist_newton_multi_direct_return(solver_workdir, monkeypatch, dt, balan
         raw["heat_recovery_vent"] = [{"key": "HRV", "outdoor": "out_h", "room": "room_a",
                                      "vol": .015, "recovery": "total", "eta_t": .8, "eta_x": .6}]
 
-    def run(mode):
+    def run(mode, cached=False):
+        if cached:
+            monkeypatch.setenv("VTSIMNX_BETA_MOIST_ASSEMBLY_CACHE", "1")
+        else:
+            monkeypatch.delenv("VTSIMNX_BETA_MOIST_ASSEMBLY_CACHE", raising=False)
         if models[0] == "RAC" or recovery:
             monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
             if mode == "0":
@@ -543,7 +555,7 @@ def test_moist_newton_multi_direct_return(solver_workdir, monkeypatch, dt, balan
                 monkeypatch.setenv("VTSIMNX_BETA_MOIST_PT", mode)
         else:
             monkeypatch.setenv("VTSIMNX_BETA_COUPLING", mode)
-        out, path = run_from_raw(raw_config=deepcopy(raw), run_id=f"multi_rac_{mode}",
+        out, path = run_from_raw(raw_config=deepcopy(raw), run_id=f"multi_rac_{mode}_{cached}",
                                  tmp_base_dir=solver_workdir, add_aircon=True,
                                  add_surface=False, add_moisture_capacity=False)
         assert_artifact_no_nan_inf(path, out)
@@ -557,7 +569,13 @@ def test_moist_newton_multi_direct_return(solver_workdir, monkeypatch, dt, balan
 
     ref, _ = run("0")
     mode = "newton_moist_rac_multi"
-    new, log = run("newton_moist_auto" if recovery else mode)
+    opt_in = "newton_moist_auto" if recovery else mode
+    new, log = run(opt_in)
+    if recovery:
+        cached, cached_log = run(opt_in, True)
+        assert cached == new
+        assert any(f"{mode} accepted=1" in line and " assembly=1 " in line
+                   for line in cached_log.splitlines()), cached_log
     n = sum(op != "OFF" for op in operations)
     accepted = [line for line in log.splitlines() if f"{mode} accepted=1" in line]
     assert any(f" setpoints={n} " in line and (not recovery or " recoveryRows=2 " in line)
@@ -611,7 +629,11 @@ def test_moist_newton_duct(solver_workdir, monkeypatch, dt, balance, variable_x,
         raw["heat_recovery_vent"] = [{"key": "HRV", "outdoor": "outside", "room": "room",
                                      "vol": .015, "recovery": "total", "eta_t": .8, "eta_x": .6}]
 
-    def run(trial, strict=False):
+    def run(trial, strict=False, cached=False):
+        if cached:
+            monkeypatch.setenv("VTSIMNX_BETA_MOIST_ASSEMBLY_CACHE", "1")
+        else:
+            monkeypatch.delenv("VTSIMNX_BETA_MOIST_ASSEMBLY_CACHE", raising=False)
         monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
         if trial:
             monkeypatch.setenv("VTSIMNX_BETA_MOIST_PT", "newton_moist_auto" if recovery else trial_mode)
@@ -622,7 +644,7 @@ def test_moist_newton_duct(solver_workdir, monkeypatch, dt, balance, variable_x,
             config["simulation"]["tolerance"].update(
                 coupling_humidity=1e-10, coupling_temperature=1e-8,
                 coupling_pressure=1e-8, ventilation=1e-9)
-        out, path = run_from_raw(raw_config=config, run_id=f"moist_duct_{trial}_{strict}",
+        out, path = run_from_raw(raw_config=config, run_id=f"moist_duct_{trial}_{strict}_{cached}",
                                  tmp_base_dir=solver_workdir, add_aircon=True,
                                  add_surface=False, add_moisture_capacity=False)
         assert_artifact_no_nan_inf(path, out)
@@ -639,6 +661,11 @@ def test_moist_newton_duct(solver_workdir, monkeypatch, dt, balance, variable_x,
 
     ref, _ = run(False)
     new, log = run(True)
+    if recovery:
+        cached, cached_log = run(True, cached=True)
+        assert cached == new
+        assert any(f"{trial_mode} accepted=1" in line and " assembly=1 " in line
+                   for line in cached_log.splitlines()), cached_log
     assert any(f"{trial_mode} accepted=1" in line and
                (not recovery or " recoveryRows=2 " in line) for line in log.splitlines()), log
     def differences(actual, expected):
@@ -743,3 +770,36 @@ def test_moist_auto_opt_in_precedence(solver_workdir, monkeypatch, enthalpy, bal
     switched, log = run(True)
     assert switched == baseline
     assert "[beta-coupling] newton_moist" not in log
+
+
+@pytest.mark.parametrize("balance", ["volume", "mass"])
+def test_moist_auto_humidity_priority_duct_fallback(solver_workdir, monkeypatch, balance):
+    """Humidity-priority/reheat control must keep its ordinary controller path."""
+    from tests_py.test_humidistat_fan_network import fan_case
+    from .helpers import assert_artifact_no_nan_inf
+
+    raw = fan_case(control="humidity_priority")
+    sim = raw["simulation"]
+    sim["coupling"] = {"moisture_enabled": True, "moist_enthalpy_enabled": True}
+    sim["ventilation_balance"] = balance
+    # A fixed warm/humid outdoor condition provides dehumidification demand
+    # without imposing a change of humidity-priority control state mid-hour.
+    raw["nodes"][0].update(t=30., x=.016)
+    raw["aircon"][0]["mode"] = ["COOLING"]*9 + ["OFF"]
+
+    def run(trial):
+        monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
+        if trial:
+            monkeypatch.setenv("VTSIMNX_BETA_MOIST_PT", "newton_moist_auto")
+        else:
+            monkeypatch.delenv("VTSIMNX_BETA_MOIST_PT", raising=False)
+        out, art = run_from_raw(raw_config=deepcopy(raw), run_id=f"moist_humidity_priority_{trial}",
+                                tmp_base_dir=solver_workdir, add_aircon=True,
+                                add_surface=False, add_moisture_capacity=False)
+        assert_artifact_no_nan_inf(art, out)
+        return {p.name: p.read_bytes() for p in art.glob("*.f32.bin")}, read_solver_log(art, out)
+
+    baseline, _ = run(False)
+    switched, log = run(True)
+    assert switched == baseline
+    assert "newton_moist_duct_cool accepted=1" not in log
