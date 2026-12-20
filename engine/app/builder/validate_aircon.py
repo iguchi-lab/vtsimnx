@@ -41,8 +41,9 @@ def validate_aircon_node(
     mode = node.get("mode")
     heat, cool = node.get("heating_setpoint"), node.get("cooling_setpoint")
     if heat is not None or cool is not None:
-        if not all(isinstance(v, (float, int)) and not isinstance(v, bool) and np.isfinite(v)
-                   for v in (heat, cool)) or heat >= cool:
+        if (not isinstance(heat, (float, int)) or isinstance(heat, bool) or not np.isfinite(heat)
+                or not isinstance(cool, (float, int)) or isinstance(cool, bool) or not np.isfinite(cool)
+                or heat >= cool):
             errors.append(f"{node['key']}: require finite heating_setpoint < cooling_setpoint")
             return True
         if pre is not None:
