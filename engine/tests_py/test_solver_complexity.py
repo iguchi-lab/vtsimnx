@@ -14,6 +14,9 @@ DRY = "core/dry_coupling.cpp"
 AC = "aircon/aircon_controller.cpp"
 ONOFF = "aircon/aircon_onoff.cpp"
 INNER = "simulation_inner_coupling.cpp"
+SPARSE = "core/thermal/thermal_direct_solve.cpp"
+FLOW = "aircon/aircon_airflow.cpp"
+COIL = "core/humidity/coil_boundary.h"
 RUNNER = "simulation_runner.cpp"
 CAPACITY = "aircon/aircon_controller_capacity.cpp"
 # ファイル、定義の先頭、分岐数+1、関数本体を含む最大深さ
@@ -43,7 +46,18 @@ LIMITS = [
     (INNER, "bool capacityDependsOnHumidity", 13, 2),
     (INNER, "void initializeNewtonTrial", 14, 3),
     (INNER, "void updateConvergencePredictors", 19, 3),
-    (RUNNER, "static void runTimestepAttempt", 61, 5),
+    (SPARSE, "bool solveSparseDirect", 49, 4),
+    (SPARSE, "bool mapSparseValues", 12, 3),
+    (SPARSE, "bool solveCholesky", 8, 4),
+    (FLOW, "bool HeatSpeedTrial::correct", 46, 2),
+    (FLOW, "const VertexProperties* singleSpeedTrialUnit", 13, 2),
+    (FLOW, "EdgeProperties* singleSpeedTrialFan", 10, 2),
+    (FLOW, "double minimumProcessHeatW", 3, 2),
+    (COIL, "inline std::optional<CoilBoundary> wetCoilBoundary", 46, 4),
+    (COIL, "inline std::optional<Vertex> singleWetCoilUnit", 15, 3),
+    (COIL, "inline bool validWetCoilOutlets", 12, 2),
+    (RUNNER, "static void resetAttemptMetrics", 4, 1),
+    (RUNNER, "static void runTimestepAttempt", 48, 5),
     (RUNNER, "static void initializeAttemptHeatSources", 3, 2),
     (RUNNER, "static bool eligibleForEarlyStop", 8, 1),
     (RUNNER, "static void configureEarlyStop", 17, 7),
