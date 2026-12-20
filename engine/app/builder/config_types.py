@@ -120,6 +120,8 @@ class NodeType(TypedDict):
     x: np.ndarray | None
     c: np.ndarray | None
     pre_temp: float | None
+    heating_setpoint: NotRequired[float]
+    cooling_setpoint: NotRequired[float]
     control_mode: str
     min_on_timesteps: NotRequired[int]
     min_off_timesteps: NotRequired[int]

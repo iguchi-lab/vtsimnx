@@ -201,7 +201,7 @@ namespace { struct RetryWithoutEarlyStop {}; }
 
 static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timestepResultOut,
                                std::optional<double> heatingRestartBandK, bool* earlyTrial = nullptr,
-                               bool dampDuctRetry = false) {
+                               bool dampDuctRetry = false, bool predictOnly = false) {
     auto* metrics = ctx.metrics;
     // Retain the first-pass decision and outcome across a timestep retry.
     // A retried attempt always takes the sequential path.
@@ -513,6 +513,8 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
             "Final coupled state did not satisfy thermal/moisture/latent acceptance criteria within the iteration limit");
     }
     ensureOuterAirconLoopConverged(outerLoopConverged);
+    // Discard a free-temperature prediction before committing any history or output.
+    if (predictOnly) return;
 
     if (simulation::latentCouplingActive(ctx.constants)) {
         ctx.thermal.setCarriedHumidityLatent(heatSources.humidityLatent);
@@ -588,24 +590,6 @@ void simulation::detail::solveIntoScratch(simulation::Context& ctx, TimestepResu
     auto* metrics = ctx.metrics;
     metrics->offOutletRetryAccepted = 0;
     metrics->offOutletRetryRejected = 0;
-    bool ordinaryHeating = false;
-    bool canRetryOppositeOutlet = false;
-    if (constants.temperatureCalc) {
-        for (const auto& key : airconController.getAirconKeys()) {
-            const auto& node = thermalNetwork.getNode(key);
-            ordinaryHeating |= !constants.airconRestartBandExplicit &&
-                aircon::onoff::usesOrdinaryHeatingRestartBand(node.current_mode, node.control_mode);
-            canRetryOppositeOutlet |= node.control_mode == AirconControlMode::TemperaturePriority &&
-                (node.current_mode == AirconRequestedMode::Heating ||
-                 node.current_mode == AirconRequestedMode::Cooling) &&
-                aircon::airflow::isDuctCentralModel(node);
-        }
-    }
-    if (!ordinaryHeating && !canRetryOppositeOutlet) {
-        runTimestepAttempt(ctx, timestepResultOut, std::nullopt);
-        return;
-    }
-
     struct TimestepAttemptStart {
         CoupledNetworkRuntimeState& network;  // 毎ステップ確保し直さず使い回す
         ventilation::WindPressureHistory windHistory;
@@ -633,6 +617,64 @@ void simulation::detail::solveIntoScratch(simulation::Context& ctx, TimestepResu
         }
     };
     TimestepAttemptStart start(ctx.aircon.attemptStateBuffer());
+    // Resolve all enabled units together using the same free temperatures.
+    using Mode = AirconRequestedMode;
+    std::vector<std::pair<std::string, Mode>> choices;
+    if (constants.temperatureCalc) {
+        for (const auto& key : airconController.getAirconKeys()) {
+            const auto& unit = thermalNetwork.getNode(key);
+            if (unit.auto_setpoints && unit.current_mode == Mode::Auto)
+                choices.emplace_back(key, Mode::Off);
+        }
+    }
+    if (!choices.empty()) {
+        start.capture(ctx);
+        for (const auto& choice : choices) {
+            auto& unit = thermalNetwork.getNode(choice.first);
+            unit.current_mode = Mode::Off;
+            unit.on = false;
+        }
+        thermalNetwork.notifyChanged(ThermalChange::Pattern);
+        try {
+            runTimestepAttempt(ctx, timestepResultOut, std::nullopt, nullptr, false, true);
+            for (auto& [key, mode] : choices) {
+                const auto& unit = thermalNetwork.getNode(key);
+                const double t = thermalNetwork.getNode(unit.set_node).current_t;
+                const auto [heat, cool] = *unit.auto_setpoints;
+                if (t < heat) mode = Mode::Heating;
+                if (t > cool) mode = Mode::Cooling;
+            }
+        } catch (...) {
+            start.restore(ctx);
+            throw;
+        }
+        start.restore(ctx);
+        for (const auto& [key, mode] : choices) {
+            auto& unit = thermalNetwork.getNode(key);
+            unit.current_mode = mode;
+            const auto [heat, cool] = *unit.auto_setpoints;
+            unit.current_pre_temp = unit.current_requested_pre_temp = mode == Mode::Cooling ? cool : heat;
+            if (mode == Mode::Off) unit.on = false;
+        }
+    }
+    bool ordinaryHeating = false;
+    bool canRetryOppositeOutlet = false;
+    if (constants.temperatureCalc) {
+        for (const auto& key : airconController.getAirconKeys()) {
+            const auto& node = thermalNetwork.getNode(key);
+            ordinaryHeating |= !constants.airconRestartBandExplicit &&
+                aircon::onoff::usesOrdinaryHeatingRestartBand(node.current_mode, node.control_mode);
+            canRetryOppositeOutlet |= node.control_mode == AirconControlMode::TemperaturePriority &&
+                (node.current_mode == AirconRequestedMode::Heating ||
+                 node.current_mode == AirconRequestedMode::Cooling) &&
+                aircon::airflow::isDuctCentralModel(node);
+        }
+    }
+    if (!ordinaryHeating && !canRetryOppositeOutlet) {
+        runTimestepAttempt(ctx, timestepResultOut, std::nullopt);
+        return;
+    }
+
     start.capture(ctx);
     const auto& bands = aircon::onoff::kHeatingRestartBandsK;
     const auto bandCount = ordinaryHeating ? bands.size() : 1;

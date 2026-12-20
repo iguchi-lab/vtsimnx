@@ -97,6 +97,7 @@ public:
         bind("aircon_reheat", schema.airconReheatKeys, &TimestepResult::airconReheat);
         bind("aircon_room_rh", schema.airconRoomRHKeys, &TimestepResult::airconRoomRH);
         bind("aircon_humidity_unmet", schema.airconHumidityUnmetKeys, &TimestepResult::airconHumidityUnmet);
+        bind("aircon_operating_mode", schema.airconOperatingModeKeys, &TimestepResult::airconOperatingMode);
         bind("aircon_temperature_unmet", schema.airconTemperatureUnmetKeys, &TimestepResult::airconTemperatureUnmet);
         bind("aircon_power", schema.airconPowerKeys, &TimestepResult::airconPower);
         bind("aircon_cop", schema.airconCOPKeys, &TimestepResult::airconCOP);

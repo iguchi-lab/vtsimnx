@@ -58,6 +58,7 @@ nlohmann::json schemaToJson(long length, long timestepSec, const OutputSchema& s
         {"aircon_reheat", {{"keys", s.airconReheatKeys}}},
         {"aircon_room_rh", {{"keys", s.airconRoomRHKeys}}},
         {"aircon_humidity_unmet", {{"keys", s.airconHumidityUnmetKeys}}},
+        {"aircon_operating_mode", {{"keys", s.airconOperatingModeKeys}}},
         {"aircon_temperature_unmet", {{"keys", s.airconTemperatureUnmetKeys}}},
         {"aircon_power", {{"keys", s.airconPowerKeys}}},
         {"aircon_cop", {{"keys", s.airconCOPKeys}}},

@@ -299,7 +299,21 @@ void readNodeBoundaries(const json& nodeJson,
                         std::ostream& logs) {
     // 型が aircon の場合、モデル未指定時は RAC をデフォルトにし、仕様を初期化
     if (node.type == "aircon") {
-        if (!nodeJson.contains("pre_temp")) {
+        if (nodeJson.contains("heating_setpoint") || nodeJson.contains("cooling_setpoint")) {
+            if (nodeJson.contains("pre_temp"))
+                throw std::runtime_error(nodePrefix + ": pre_temp cannot be combined with dual setpoints");
+            using Mode = AirconRequestedMode;
+            const double heat = parser_utils::getNumberIfPresent(nodeJson, "heating_setpoint", nodePrefix, NAN);
+            const double cool = parser_utils::getNumberIfPresent(nodeJson, "cooling_setpoint", nodePrefix, NAN);
+            if (!std::isfinite(heat) || !std::isfinite(cool) || !(heat < cool))
+                throw std::runtime_error(nodePrefix + ": require finite heating_setpoint < cooling_setpoint");
+            const auto valid = [](Mode m) { return m == Mode::Auto || m == Mode::Off; };
+            if (node.control_mode != AirconControlMode::TemperaturePriority ||
+                (node.mode.empty() ? node.current_mode != Mode::Auto
+                                   : !std::all_of(node.mode.begin(), node.mode.end(), valid)))
+                throw std::runtime_error(nodePrefix + ": dual setpoints require temperature_priority and AUTO/OFF");
+            node.auto_setpoints.emplace(heat, cool);
+        } else if (!nodeJson.contains("pre_temp")) {
             throw std::runtime_error(
                 nodePrefix + ".pre_temp is required for aircon nodes "
                 "(omitting it would silently use 20 C)");

@@ -34,13 +34,30 @@ builderは「吸込空間 → 空調ノード → 吹出先空間」の2枝を�
 | 入力 | 意味 |
 |---|---|
 | `mode` | 運転モード（`HEATING` / `COOLING` / `AUTO` / `OFF`）の定数または時系列 |
-| `pre_temp` | 要求設定温度 $T_{\mathrm{req}}$（必須。省略はエラー。全時刻 20°C にはしない）。能力内で成立する実効設定温度 $T_{\mathrm{eff}}$ とは区別する |
+| `pre_temp` | 要求設定温度 $T_{\mathrm{req}}$（暖冷房別の設定温度を使う場合を除いて必須）。能力内で成立する実効設定温度 $T_{\mathrm{eff}}$ とは区別する |
 | `pre_rh` | 設定相対湿度[%]（任意）。使い方は `control_mode` による（§2） |
 | `control_mode` | 温湿度の制御目的（§2）。省略時は `temperature_priority` |
 | `model` | COP・電力を算定する機器モデル（§12） |
 | `ac_spec.latent_method` | 冷却に伴う潜熱処理の方式（§5） |
 
 能力制限のない運転では $T_{\mathrm{eff}}=T_{\mathrm{req}}$ とし、能力が不足する場合は実効設定温度を緩和する（§9）。`model`・`control_mode`・`latent_method` はそれぞれ別の指定であり、`model="IDEAL"` と `pre_rh` による除湿も同義ではない。
+
+### 暖房・冷房の設定温度を分ける通年 AUTO
+
+空調機の入力で `pre_temp` を省き、次のように指定する。
+
+```json
+{
+  "mode": "AUTO",
+  "control_mode": "temperature_priority",
+  "heating_setpoint": 20.0,
+  "cooling_setpoint": 27.0
+}
+```
+
+両設定は有限の定数（℃）とし、暖房設定を冷房設定より低くする。運転可能な時刻は `AUTO`（3）、禁止する時刻は `OFF`（0）とする。例えば全館は通年 AUTO、個別室は在室予定に合わせて AUTO と OFF の配列を与えられる。`pre_temp` だけを使う従来の AUTO は単一設定温度で動作する。
+
+各時刻でこの方式の空調機を同時に停止した試行計算を行い、各機の制御室（`set`）の室温を判定する。例では20℃未満で暖房、27℃超で冷房を要求し、20℃以上27℃以下では停止する。試行時の蓄熱・湿気を次の時刻へ持ち越さず、時刻の初期状態から選んだ運転方向で解き直す。既存の発停許容幅と機器能力の制約が適用される。判定は時刻ごとに一度で、他室の運転による室温変化や能力制限により、最終室温が範囲を外れることがある。
 
 ## 2. 制御モード
 
@@ -366,6 +383,7 @@ $$\mathrm{COP}=Q/P,\qquad E_{\mathrm{Wh}}=\frac{1}{3600}\sum_{n=0}^{N-1}P^{n+1}\
 | `aircon_reheat` | 再熱量 [W]。冷却顕熱・潜熱には含めない |
 | `aircon_room_rh` | 設定対象室の実際の相対湿度 [%] |
 | `aircon_humidity_unmet` | 冷房時の RH 上限超過 [percentage points]。停止・暖房時は 0 |
+| `aircon_operating_mode` | 各機の発停・運転方向（0 停止、1 暖房、2 冷房）。年間集計では入力 AUTO の代わりにこの出力を使う |
 | `aircon_temperature_unmet` | 冷房: max(0, 室温−設定)、暖房: max(0, 設定−室温) [K]。AUTO は絶対差、停止時は 0。過冷却は冷房未達に含めない |
 
 凝縮水量は空調ノードの内部量 `aircon_moisture_removal_kg_s` [kg/s] に保持する。吹出境界に織込み済みのため、湿気の収支残差に二重計上しない。

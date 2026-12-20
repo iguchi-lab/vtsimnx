@@ -93,6 +93,7 @@ struct OutputFiles {
     std::ofstream& airconReheatFile;
     std::ofstream& airconRoomRHFile;
     std::ofstream& airconHumidityUnmetFile;
+    std::ofstream& airconOperatingModeFile;
     std::ofstream& airconTemperatureUnmetFile;
     std::ofstream& airconPowerFile;
     std::ofstream& airconCOPFile;
@@ -138,6 +139,7 @@ static void initializeSchemaIfNeeded(ArtifactIO::OutputSchema& schema,
         schema.airconReheatKeys = airconKeys;
         schema.airconRoomRHKeys = airconKeys;
         schema.airconHumidityUnmetKeys = airconKeys;
+        schema.airconOperatingModeKeys = airconKeys;
         schema.airconTemperatureUnmetKeys = airconKeys;
         schema.airconPowerKeys = airconKeys;
         schema.airconCOPKeys = airconKeys;
@@ -417,6 +419,7 @@ static bool runSimulationLoop(const InputData& inputData,
                     !writeSeries(outFiles.airconReheatFile, timestepResult.airconReheat, schema.airconReheatKeys.size()) ||
                     !writeSeries(outFiles.airconRoomRHFile, timestepResult.airconRoomRH, schema.airconRoomRHKeys.size()) ||
                     !writeSeries(outFiles.airconHumidityUnmetFile, timestepResult.airconHumidityUnmet, schema.airconHumidityUnmetKeys.size()) ||
+                    !writeSeries(outFiles.airconOperatingModeFile, timestepResult.airconOperatingMode, schema.airconOperatingModeKeys.size()) ||
                     !writeSeries(outFiles.airconTemperatureUnmetFile, timestepResult.airconTemperatureUnmet, schema.airconTemperatureUnmetKeys.size()) ||
                     !writeSeries(outFiles.airconPowerFile, timestepResult.airconPower, schema.airconPowerKeys.size()) ||
                     !writeSeries(outFiles.airconCOPFile, timestepResult.airconCOP, schema.airconCOPKeys.size()) ||
@@ -450,6 +453,7 @@ static bool runSimulationLoop(const InputData& inputData,
                     outFiles.airconReheatFile.flush();
                     outFiles.airconRoomRHFile.flush();
                     outFiles.airconHumidityUnmetFile.flush();
+                    outFiles.airconOperatingModeFile.flush();
                     outFiles.airconTemperatureUnmetFile.flush();
                     outFiles.airconPowerFile.flush();
                     outFiles.airconCOPFile.flush();
@@ -491,6 +495,7 @@ static bool runSimulationLoop(const InputData& inputData,
             outFiles.airconReheatFile.flush();
             outFiles.airconRoomRHFile.flush();
             outFiles.airconHumidityUnmetFile.flush();
+            outFiles.airconOperatingModeFile.flush();
             outFiles.airconTemperatureUnmetFile.flush();
             outFiles.airconPowerFile.flush();
             outFiles.airconCOPFile.flush();
@@ -706,6 +711,7 @@ int runVtsimnxSolverApp(const char* inputPath, const char* outputPath) {
     const std::string airconReheatBinName = "aircon.reheat.f32.bin";
     const std::string airconRoomRHBinName = "aircon.room_rh.f32.bin";
     const std::string airconHumidityUnmetBinName = "aircon.humidity_unmet.f32.bin";
+    const std::string airconOperatingModeBinName = "aircon.operating_mode.f32.bin";
     const std::string airconTemperatureUnmetBinName = "aircon.temperature_unmet.f32.bin";
     const std::string airconPowerBinName = "aircon.power.f32.bin";
     const std::string airconCOPBinName = "aircon.cop.f32.bin";
@@ -734,6 +740,7 @@ int runVtsimnxSolverApp(const char* inputPath, const char* outputPath) {
     const std::filesystem::path airconReheatBinPath = artifactDirPath / airconReheatBinName;
     const std::filesystem::path airconRoomRHBinPath = artifactDirPath / airconRoomRHBinName;
     const std::filesystem::path airconHumidityUnmetBinPath = artifactDirPath / airconHumidityUnmetBinName;
+    const std::filesystem::path airconOperatingModeBinPath = artifactDirPath / airconOperatingModeBinName;
     const std::filesystem::path airconTemperatureUnmetBinPath = artifactDirPath / airconTemperatureUnmetBinName;
     const std::filesystem::path airconPowerBinPath = artifactDirPath / airconPowerBinName;
     const std::filesystem::path airconCOPBinPath = artifactDirPath / airconCOPBinName;
@@ -856,6 +863,11 @@ int runVtsimnxSolverApp(const char* inputPath, const char* outputPath) {
         std::cerr << "エラー: 結果ファイルを開けません: " << airconHumidityUnmetBinPath << "\n";
         return 1;
     }
+    std::ofstream airconOperatingModeFile(airconOperatingModeBinPath, std::ios::out | std::ios::binary | std::ios::trunc);
+    if (!airconOperatingModeFile.is_open()) {
+        std::cerr << "エラー: 結果ファイルを開けません: " << airconOperatingModeBinPath << "\n";
+        return 1;
+    }
     std::ofstream airconTemperatureUnmetFile(airconTemperatureUnmetBinPath, std::ios::out | std::ios::binary | std::ios::trunc);
     if (!airconTemperatureUnmetFile.is_open()) {
         std::cerr << "エラー: 結果ファイルを開けません: " << airconTemperatureUnmetBinPath << "\n";
@@ -933,6 +945,7 @@ int runVtsimnxSolverApp(const char* inputPath, const char* outputPath) {
         airconReheatFile,
         airconRoomRHFile,
         airconHumidityUnmetFile,
+        airconOperatingModeFile,
         airconTemperatureUnmetFile,
         airconPowerFile,
         airconCOPFile,
@@ -989,6 +1002,7 @@ int runVtsimnxSolverApp(const char* inputPath, const char* outputPath) {
         airconReheatFile.close();
         airconRoomRHFile.close();
         airconHumidityUnmetFile.close();
+        airconOperatingModeFile.close();
         airconTemperatureUnmetFile.close();
         airconSensibleHeatFile.close();
         thermalHeatRateCapacityFile.close();
@@ -1038,6 +1052,7 @@ int runVtsimnxSolverApp(const char* inputPath, const char* outputPath) {
             {"aircon_reheat", airconReheatBinName},
             {"aircon_room_rh", airconRoomRHBinName},
             {"aircon_humidity_unmet", airconHumidityUnmetBinName},
+            {"aircon_operating_mode", airconOperatingModeBinName},
             {"aircon_temperature_unmet", airconTemperatureUnmetBinName},
             {"aircon_power", airconPowerBinName},
             {"aircon_cop", airconCOPBinName},

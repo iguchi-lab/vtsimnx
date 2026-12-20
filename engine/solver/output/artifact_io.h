@@ -45,6 +45,7 @@ struct OutputSchema {
     std::vector<std::string> airconReheatKeys;
     std::vector<std::string> airconRoomRHKeys;
     std::vector<std::string> airconHumidityUnmetKeys;
+    std::vector<std::string> airconOperatingModeKeys;
     std::vector<std::string> airconTemperatureUnmetKeys;
     std::vector<std::string> airconPowerKeys;
     std::vector<std::string> airconCOPKeys;
