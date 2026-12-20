@@ -105,7 +105,7 @@ public:
 
 private:
     void ensureNodeIndex(ConstNodeStateView nodeState) const;
-    void ensureMoistureNodes(const Graph& nodes, const Graph& vent) const;
+    void rebuildMoistureNodes(const Graph& nodes, const Graph& vent) const;
 
     mutable bool nodeIndexInitialized = false;
     mutable const Graph* cachedGraphPtr_ = nullptr;
@@ -116,8 +116,9 @@ private:
     // moisture_conductance を持つ熱側の枝（登録順）。計算中に変わらないので一度だけ集める。
     mutable std::vector<Edge> moistureEdges_;
     mutable std::vector<Vertex> moistureNodes_;
-    mutable const void* moistureNodesVentGraph_ = nullptr;
-    mutable size_t moistureNodesVentEdges_ = 0;
+    // Thermal vertex indices in ventilation edge order. No flow or enabled state is cached.
+    struct VentEndpoints { Vertex from, to; };
+    mutable std::vector<VentEndpoints> ventEndpoints_;
     mutable bool outputCacheInitialized = false;
     mutable std::vector<Vertex> outputVerticesOrdered;
     mutable std::vector<std::string> outputKeysOrdered;

@@ -77,6 +77,41 @@ int main() {
     std::ostringstream logs;
     TimingList timings;
     const auto constants = makeConstants();
+    {
+        ThermalNetwork thermal;
+        VentilationNetwork vent;
+        HumidityNetwork humidity;
+        HumidityNetworkTerms terms;
+        const auto a = thermal.addNode(makeNode("A"));
+        const auto b = thermal.addNode(makeNode("B"));
+        const auto c = thermal.addNode(makeNode("C"));
+        const auto view = static_cast<const ThermalNetwork&>(thermal).nodeStateView();
+        std::vector<VertexProperties> nodes{makeNode("C"), makeNode("B"), makeNode("A")};
+        auto rebuild = [&](const std::string& dst) {
+            vent.buildFromData(nodes, {makeFixedFlowEdge("one", "A", dst, .1),
+                                       makeFixedFlowEdge("two", "A", dst, .2)}, constants, logs);
+            vent.updatePropertiesForTimestep(0);
+            humidity.buildTerms(view, vent, terms);
+        };
+        const double rho = PhysicalConstants::DENSITY_DRY_AIR;
+        rebuild("B");
+        expectNear(terms.outSum[a], .3 * rho, 1e-14, "parallel edges");
+        expectNear(terms.inflow[b].at(0).second, .3 * rho, 1e-14, "merged inflow");
+        auto& graph = vent.getGraph();
+        for (auto edge : boost::make_iterator_range(boost::edges(graph))) {
+            graph[edge].current_enabled = graph[edge].key == "two";
+            graph[edge].flow_rate = -.2;
+        }
+        humidity.buildTerms(view, vent, terms);
+        expectNear(terms.outSum[b], .2 * rho, 1e-14, "reverse after stop");
+        expectNear(terms.inflow[a].at(0).second, .2 * rho, 1e-14, "reverse mass balance");
+        for (auto edge : boost::make_iterator_range(boost::edges(graph))) graph[edge].current_enabled = true;
+        humidity.buildTerms(view, vent, terms);
+        expectNear(terms.outSum[b], .4 * rho, 1e-14, "restart");
+        rebuild("C");
+        expectNear(terms.inflow[c].at(0).second, .3 * rho, 1e-14, "same edge count, new endpoint");
+        if (!terms.inflow[b].empty()) throw std::runtime_error("stale inflow after rebuild");
+    }
     // A passive, zero-volume mixing node must not acquire a zero diagonal
     // from an inlet pressure roundoff. Keep real through-flow and reject a
     // finite unbalanced inlet. Flow units below are m3/s.

@@ -58,13 +58,33 @@ void HumidityNetwork::buildTerms(ConstNodeStateView nodeState,
     const auto& vGraph = ventNetwork.getGraph();
     const auto& tKeyToV = nodeKeyToVertex;
     const size_t nV = static_cast<size_t>(boost::num_vertices(tGraph));
-    ensureMoistureNodes(tGraph, vGraph);
+    // Validate the cached endpoints during the existing generation pass. Even
+    // disabled branches participate: a same-size rebuild can change their endpoints.
+    bool rebuild = moistureNodes_.empty() || ventEndpoints_.size() != boost::num_edges(vGraph);
+    terms.genByVertex.clear();
+    size_t slot = 0;
+    for (auto e : boost::make_iterator_range(boost::edges(vGraph))) {
+        if (!rebuild) {
+            const auto& endpoints = ventEndpoints_[slot++];
+            rebuild = endpoints.from >= nV || endpoints.to >= nV ||
+                tGraph[endpoints.from].key != vGraph[boost::source(e, vGraph)].key ||
+                tGraph[endpoints.to].key != vGraph[boost::target(e, vGraph)].key;
+        }
+        const auto& ep = vGraph[e];
+        if (!ep.current_enabled) continue;
+        const double g = ep.current_humidity_generation;
+        if (g == 0.0) continue;
+        auto itT = tKeyToV.find(ep.target);
+        if (itT == tKeyToV.end()) continue;
+        terms.genByVertex[itT->second] += g;
+    }
+
+    if (rebuild) rebuildMoistureNodes(tGraph, vGraph);
     // 同じ節点集合で使い回す項は、前回書いた節点だけを消せばよい。
     const bool reuse = !terms.nodes.empty() && terms.nodes == moistureNodes_ &&
         terms.outSum.size() == nV && terms.inflow.size() == nV && terms.moistureLinks.size() == nV &&
         terms.phaseChangeLinks.size() == nV && terms.ventNeighbors.size() == nV;
 
-    terms.genByVertex.clear();
     if (reuse) for (Vertex v : moistureNodes_) terms.outSum[v] = 0.0;
     else terms.outSum.assign(nV, 0.0);
     const auto clearLists = [&](auto& lists) {
@@ -96,45 +116,27 @@ void HumidityNetwork::buildTerms(ConstNodeStateView nodeState,
         }
     };
 
-    // 生成項（発湿）: 換気ブランチの humidity_generation を target 側へ集計
-    for (auto e : boost::make_iterator_range(boost::edges(vGraph))) {
-        const auto& ep = vGraph[e];
-        if (!ep.current_enabled) continue;
-        const double g = ep.current_humidity_generation;
-        if (g == 0.0) continue;
-        auto itT = tKeyToV.find(ep.target);
-        if (itT == tKeyToV.end()) continue;
-        terms.genByVertex[itT->second] += g;
-    }
-
     // Apply the same drain to the implicit solve and the independent acceptance check.
     for (const auto& [v, rate] : humiditySolverContext_->roomCondensation)
         terms.genByVertex[v] -= rate;
 
     // 換気枝から inflow/outflow を構築し、有効枝は流量ゼロでも無向隣接を登録
+    slot = 0;
     for (auto e : boost::make_iterator_range(boost::edges(vGraph))) {
+        const auto [from, to] = ventEndpoints_[slot++];
         const auto& ep = vGraph[e];
-        if (!ep.current_enabled) continue;
-
-        const Vertex vSv = boost::source(e, vGraph);
-        const Vertex vTv = boost::target(e, vGraph);
-        const std::string& kS = vGraph[vSv].key;
-        const std::string& kT = vGraph[vTv].key;
-
-        auto itTS = tKeyToV.find(kS);
-        auto itTT = tKeyToV.find(kT);
-        if (itTS == tKeyToV.end() || itTT == tKeyToV.end()) continue;
+        if (!ep.current_enabled || from >= nV || to >= nV) continue;
 
         // 空調に接する枝も湿気移流に含める。暖房・停止の過乾燥防止は
         // 求解前の吸込湿度同期（supplyX パススルー）であり、枝を切ると
         // 異室回路で水分が保存されない。
-        addVentNeighbor(itTS->second, itTT->second);
+        addVentNeighbor(from, to);
 
         const double f = ep.flow_rate; // [m3/s]
         if (f == 0.0) continue;
 
-        Vertex src = itTS->second;
-        Vertex dst = itTT->second;
+        Vertex src = from;
+        Vertex dst = to;
         double mDot = f * PhysicalConstants::DENSITY_DRY_AIR * ep.advection_density_ratio; // [kg/s]
         if (mDot < 0.0) {
             mDot = -mDot;
@@ -249,17 +251,20 @@ void HumidityNetwork::ensureNodeIndex(ConstNodeStateView nodeState) const {
 
 // 壁の内部など、水分の出入りも貯留もない節点では全ての項が0になる。
 // 条件はどれも計算中に変わらないので、グラフが変わったときだけ集め直す。
-void HumidityNetwork::ensureMoistureNodes(const Graph& nodes, const Graph& vent) const {
-    const size_t ventEdges = static_cast<size_t>(boost::num_edges(vent));
-    if (!moistureNodes_.empty() && moistureNodesVentGraph_ == &vent && moistureNodesVentEdges_ == ventEdges) return;
-    std::vector<char> used(boost::num_vertices(nodes), 0);
-    const auto mark = [&](const std::string& key) {
+void HumidityNetwork::rebuildMoistureNodes(const Graph& nodes, const Graph& vent) const {
+    const auto count = boost::num_vertices(nodes);
+    std::vector<char> used(count, 0);
+    const auto mark = [&](const std::string& key) -> Vertex {
         const auto it = nodeKeyToVertex.find(key);
-        if (it != nodeKeyToVertex.end()) used[it->second] = 1;
+        if (it == nodeKeyToVertex.end()) return count;
+        used[it->second] = 1;
+        return it->second;
     };
+    ventEndpoints_.clear();
+    ventEndpoints_.reserve(boost::num_edges(vent));
     for (auto e : boost::make_iterator_range(boost::edges(vent))) {
-        mark(vent[boost::source(e, vent)].key);
-        mark(vent[boost::target(e, vent)].key);
+        ventEndpoints_.push_back({mark(vent[boost::source(e, vent)].key),
+                                  mark(vent[boost::target(e, vent)].key)});
     }
     for (const auto& e : moistureEdges_)
         used[boost::source(e, nodes)] = used[boost::target(e, nodes)] = 1;
@@ -274,6 +279,4 @@ void HumidityNetwork::ensureMoistureNodes(const Graph& nodes, const Graph& vent)
     }
     moistureNodes_.clear();
     for (size_t v = 0; v < used.size(); ++v) if (used[v]) moistureNodes_.push_back(static_cast<Vertex>(v));
-    moistureNodesVentGraph_ = &vent;
-    moistureNodesVentEdges_ = ventEdges;
 }
