@@ -185,6 +185,12 @@ public:
             auto& d = *active[j];
             const double e = error(graph, d);
             double step = delta[j];
+            // In a slow multi-film solve the isothermal correction can keep
+            // exciting a small cycle across the dew point. After the original
+            // checkpoint, damp wet films before applying the secant bound.
+            if (corrections >= firstBudget && size > 1 && d.surface() &&
+                d.rate > 0. && d.rate + step > 0. && !frozen(graph, d))
+                step *= 0.5;
             // The isothermal Jacobian omits the warming of a wet surface.
             // When its film residual reverses, bound a further overshoot by
             // the zero crossing between the two actual coupled states.
