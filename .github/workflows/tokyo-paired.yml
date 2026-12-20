@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        grade: [4,5,6,7]
+        grade: [4,5,6,7,benchmark]
         method: [sensible, enthalpy]
     steps:
       - uses: actions/checkout@v4
@@ -56,8 +56,13 @@ jobs:
         run: |
           flags=()
           if [ "$METHOD" = sensible ]; then flags+=(--sensible); fi
+          grade=${{ matrix.grade }}
+          if [ "$grade" = benchmark ]; then
+            grade=4
+            flags+=(--gap 8 --repeat 4)
+          fi
           python -m scripts.paired_tokyo baseline/engine/build/vtsimnx_solver engine/build/vtsimnx_solver \
-            --grade ${{ matrix.grade }} --require-identical "${flags[@]}"
+            --grade "$grade" --require-identical "${flags[@]}"
       - name: Save summaries only
         if: always()
         uses: actions/upload-artifact@v4
