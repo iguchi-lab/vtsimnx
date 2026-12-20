@@ -13,6 +13,7 @@
 #include "simulation_aircon_iteration.h"
 #include "simulation_error.h"
 #include "simulation_runner.h"
+#include "simulation_runtime_state.h"
 #include "types/common_types.h"
 #include "vtsim_solver.h"
 #include "vtsimnx_solver_timing.h"
@@ -97,6 +98,75 @@ std::optional<simulation::AirconIterationAction> heatingRetryTrial(simulation::A
         return simulation::AirconIterationAction::RecomputeForControl;
     }
     return simulation::AirconIterationAction::Accept;
+}
+
+void testRetryStateRoundTrip() {
+    Graph thermal(2), ventilation(2);
+    const auto first = boost::add_edge(0, 1, ventilation).first;
+    const auto second = boost::add_edge(1, 0, ventilation).first;
+    simulation::detail::CoupledNetworkRuntimeState saved;
+    auto& unit = thermal[1];
+    auto& fan = ventilation[first];
+    unit.key = "AC";
+    unit.type = "aircon";
+    for (int pass = 1; pass <= 2; ++pass) {
+        const double x = pass;
+        thermal[0].current_t = 18 + x;
+        thermal[0].heat_source = -x;
+        ventilation[0].current_p = x;
+        ventilation[1].current_x = x / 100;
+        ventilation[1].current_w = x / 10;
+        unit.current_mode = AirconRequestedMode::Heating;
+        unit.current_pre_temp = 20 + x;
+        unit.required_heat_w = 500 * x;
+        unit.on = true;
+        unit.aircon_control_state = AirconControlState::CapacityLimited;
+        unit.aircon_moisture_removal_kg_s = x / 1000;
+        unit.aircon_step.humidity_search_low = x / 4;
+        unit.aircon_step.humidity_overcool_hold = true;
+        fan.flow_rate = -x;
+        fan.advection_density_ratio = 1 + x / 10;
+        fan.current_vol = x / 2;
+        fan.p_max = x + 1;
+        fan.p1 = x + 2;
+        fan.q_max = x + 3;
+        fan.q1 = x + 4;
+        fan.fan_curve_rated = true;
+        fan.p_max_rated = x + 5;
+        fan.p1_rated = x + 6;
+        fan.q_max_rated = x + 7;
+        fan.q1_rated = x + 8;
+        ventilation[second].flow_rate = x;
+        saved.capture(thermal, ventilation);
+        for (int attempt = 0; attempt < 2; ++attempt) {
+            thermal[0].current_t = thermal[0].heat_source = 0;
+            ventilation[0].current_p = ventilation[1].current_x = ventilation[1].current_w = 0;
+            unit.current_mode = AirconRequestedMode::Off;
+            unit.on = false;
+            unit.current_pre_temp = unit.required_heat_w = unit.aircon_moisture_removal_kg_s = 0;
+            unit.aircon_control_state = AirconControlState::Off;
+            unit.aircon_step = {};
+            fan = EdgeProperties{};
+            fan.vol = {x, 99};
+            ventilation[second].flow_rate = 0;
+            saved.restore(thermal, ventilation);
+            expectTrue(thermal[0].current_t == 18 + x && thermal[0].heat_source == -x &&
+                       ventilation[0].current_p == x && ventilation[1].current_x == x / 100 &&
+                       ventilation[1].current_w == x / 10, "retry node state");
+            expectTrue(unit.on && unit.current_mode == AirconRequestedMode::Heating &&
+                       unit.aircon_control_state == AirconControlState::CapacityLimited &&
+                       unit.current_pre_temp == 20 + x && unit.required_heat_w == 500 * x &&
+                       unit.aircon_moisture_removal_kg_s == x / 1000 &&
+                       unit.aircon_step.humidity_search_low == x / 4 &&
+                       unit.aircon_step.humidity_overcool_hold, "retry equipment state");
+            expectTrue(fan.flow_rate == -x && ventilation[second].flow_rate == x &&
+                       fan.advection_density_ratio == 1 + x / 10 && fan.current_vol == x / 2 &&
+                       fan.p_max == x + 1 && fan.p1 == x + 2 && fan.q_max == x + 3 && fan.q1 == x + 4 &&
+                       fan.fan_curve_rated && fan.p_max_rated == x + 5 && fan.p1_rated == x + 6 &&
+                       fan.q_max_rated == x + 7 && fan.q1_rated == x + 8, "retry fan curves and edge order");
+            expectTrue(fan.vol == std::vector<double>({x, 99}), "restore leaves schedules alone");
+        }
+    }
 }
 
 void testHeatingRestartRetry(SimulationConstants constants) {
@@ -272,6 +342,7 @@ void testAcceptedStateLoggedOncePerTimestep(SimulationConstants constants) {
 } // namespace
 
 int main() {
+    testRetryStateRoundTrip();
     {
         ArtifactIO::OutputSchema schema;
         schema.temperatureKeys = {"A", "B", "C"};
