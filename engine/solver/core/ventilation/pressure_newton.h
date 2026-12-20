@@ -19,15 +19,12 @@ struct PressureNewtonResult {
     int patternAnalyses = 0;
     int factorizations = 0;
     int valueUpdates = 0;  // Refilled the compressed matrix without rebuilding its structure.
-    bool predictionTried = false;
-    bool predictionUsed = false;
 };
 
 struct PressureNewtonOptions {
     double residualTol = 0.0;   // max|r| の目標（物理許容値より小さくする）
     int maxIterations = 30;
     int maxBacktracks = 30;
-    bool predictFromQR = false;  // experimental, opt in only
 };
 
 // One cache per immutable problem structure. Parameter values and numerical
@@ -36,7 +33,6 @@ class PressureNewtonCache {
 public:
     explicit PressureNewtonCache(ceres::Problem& problem);
     ~PressureNewtonCache();
-    void invalidatePrediction();
     PressureNewtonResult solve(const PressureNewtonOptions& options);
 
 private:

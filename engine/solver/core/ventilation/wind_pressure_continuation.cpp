@@ -99,10 +99,6 @@ void recordSolveMetrics(simulation::TimestepSolveMetrics* metrics,
         static_cast<std::size_t>(std::max(0, result.ceresIterations));
     if (result.usedFallback) ++metrics->pressureFallbackCount;
     metrics->pressureNewtonIterations += static_cast<std::size_t>(std::max(0, result.newtonIterations));
-    if (result.predictionTried) ++metrics->predictorAttempts;
-    if (result.predictionUsed) ++metrics->predictorUsed;
-    if (result.predictionRetry) ++metrics->predictorRetries;
-    metrics->predictorDiscarded += result.predictionDiscarded;
     if (result.newtonAccepted) ++metrics->pressureNewtonAccepted;
     else if (result.newtonAttempted) ++metrics->pressureNewtonToCeres;
 }

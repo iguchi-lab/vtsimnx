@@ -63,8 +63,6 @@ struct TimestepSolveMetrics {
     std::size_t pressureNewtonAccepted = 0;    // 自前 Newton で受理した圧力計算の回数
     std::size_t pressureNewtonToCeres = 0;     // Newton を試して Ceres に回った回数
     std::size_t pressureNewtonIterations = 0;
-    std::size_t predictorAttempts = 0, predictorUsed = 0;
-    std::size_t predictorRetries = 0, predictorDiscarded = 0;
     std::size_t pressureWindContinuationAttempts = 0;
     std::size_t pressureWindContinuationAccepted = 0;
     PressureDiagnostics pressureDiagnostics;
@@ -162,12 +160,6 @@ struct TimestepSolveMetrics {
                               {"newton_selected", autoSelected}, {"newton_attempted", autoTrials},
                               {"newton_accepted", autoAccepted}, {"fallback", autoTrials-autoAccepted},
                               {"by_state", autoBreakdown}};
-        }
-        if (predictorAttempts > 0) {
-            j["predictor_attempts"] = predictorAttempts;
-            j["predictor_used"] = predictorUsed;
-            j["predictor_retries"] = predictorRetries;
-            j["predictor_discarded_steps"] = predictorDiscarded;
         }
         if (solveTimesteps > 0) {
             j["outer_iterations_mean"] =
