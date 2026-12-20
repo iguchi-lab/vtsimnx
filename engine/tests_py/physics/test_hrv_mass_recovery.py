@@ -186,3 +186,35 @@ def test_recovery_transient_ledger(dt, coupled, fixed, qex, solver_workdir, monk
         transfer = eff*small*(room-boundary)
         np.testing.assert_allclose(ms*(supply-boundary), transfer, atol=tol*.05, rtol=0)
         np.testing.assert_allclose(me*(room-exhaust), transfer, atol=tol*.05, rtol=0)
+
+
+@pytest.mark.parametrize("qex", [.002, .01, .02, .04])
+@pytest.mark.parametrize("summer", [False, True])
+@pytest.mark.parametrize("eta_x", [0., .6])
+def test_moist_pt_hrv_four_port(qex, summer, eta_x, solver_workdir, monkeypatch):
+    """Same physical HRV controller, independent frozen-X Newton T equations."""
+    raw = case(qex, moist=True, summer=summer)
+    raw["heat_recovery_vent"][0]["eta_x"] = eta_x
+    monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
+    monkeypatch.delenv("VTSIMNX_BETA_MOIST_PT", raising=False)
+    _, _, ref = solve(raw, solver_workdir)
+    names = ("thermal_temperature", "humidity_x")
+    keys = ("OA", "R", "H", "H_exhaust")
+    reference = {(n,k): ref(n,k).copy() for n in names for k in keys}
+    for k in ("OA->H","R->H_exhaust"):
+        reference["vent_mass_flow_rate",k] = ref("vent_mass_flow_rate",k).copy()
+
+    monkeypatch.setenv("VTSIMNX_BETA_MOIST_PT", "newton_moist_hrv")
+    out, art, s = solve(raw, solver_workdir)
+    assert "newton_moist_hrv accepted=1" in read_solver_log(art,out)
+    limits = {"thermal_temperature": 5e-5, "humidity_x": 2e-8, "vent_mass_flow_rate": 2e-6}
+    for (n,k), values in reference.items():
+        assert s(n,k) == pytest.approx(values,abs=limits[n],rel=0), (n,k)
+
+    def h(k):
+        t, x = s("thermal_temperature",k), s("humidity_x",k)
+        return CP*t+x*(LV+CPV*t)
+    ms, me = s("vent_mass_flow_rate","OA->H"), s("vent_mass_flow_rate","R->H_exhaust")
+    assert ms*(h("H")-h("OA")) == pytest.approx(me*(h("R")-h("H_exhaust")),abs=.003,rel=0)
+    assert ms*(s("humidity_x","H")-s("humidity_x","OA")) == pytest.approx(
+        me*(s("humidity_x","R")-s("humidity_x","H_exhaust")),abs=1e-9,rel=0)

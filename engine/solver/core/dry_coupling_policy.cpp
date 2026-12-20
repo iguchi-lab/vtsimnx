@@ -48,7 +48,8 @@ const char* selectedMode(const VentilationNetwork& vent, const ThermalNetwork& t
     if (constants.moistEnthalpyEnabled) {
         const char* moist = std::getenv("VTSIMNX_BETA_MOIST_PT");
         if (moist && (std::string_view(moist) == "newton_moist_duct_heat" ||
-                      std::string_view(moist) == "newton_moist_duct_cool")) return moist;
+                      std::string_view(moist) == "newton_moist_duct_cool" ||
+                      std::string_view(moist) == "newton_moist_hrv")) return moist;
     }
     if (!constants.pressureCalc || !constants.temperatureCalc ||
         constants.concentrationCalc || constants.moistEnthalpyEnabled ||

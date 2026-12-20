@@ -44,6 +44,28 @@ HrvParams readParams(const VertexProperties& node) {
     return p;
 }
 
+Fraction moistExhaustTemperatureFraction(double own, double other,
+                                          double etaT, double etaX,
+                                          double returnX, double outdoorX) {
+    if (!(own > 0. && other > 0.)) return recoveryFraction(own,other,etaT);
+    using thermal_moist_air::moistAirCp;
+    const auto fe = recoveryFraction(own,other,etaT);
+    const auto fs = recoveryFraction(other,own,etaT);
+    const auto ge = recoveryFraction(own,other,etaX);
+    const double cpOut = moistAirCp(outdoorX);
+    const double w = archenv::SPECIFIC_HEAT_WATER_VAPOR*(returnX-outdoorX);
+    const double b = w*ge.value, cpExhaust = moistAirCp(returnX)-b;
+    // Te = Tr - F*(Tr-To); latent terms cancel by water conservation.
+    // F = (cpOut*fe - b*(1-fs)) / cpExhaust.
+    const double f = (cpOut*fe.value-b*(1.-fs.value))/cpExhaust;
+    const auto derivative = [&](double dfe,double dfs,double dge) {
+        const double db = w*dge;
+        return (cpOut*dfe - db*(1.-fs.value) + b*dfs + f*db)/cpExhaust;
+    };
+    return {f, derivative(fe.dOwn,fs.dOther,ge.dOwn),
+               derivative(fe.dOther,fs.dOwn,ge.dOther)};
+}
+
 namespace {
 std::vector<std::string> listHrvKeys(const ThermalNetwork& thermalNetwork) {
     std::vector<std::string> keys;

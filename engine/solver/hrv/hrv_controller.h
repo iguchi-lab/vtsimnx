@@ -32,6 +32,13 @@ inline Fraction recoveryFraction(double own, double other, double eta) {
     return {eta * other / own, -(eta * other / own) / own, eta / own};
 }
 
+// Fixed return/outdoor X reduction of the same four-port enthalpy and
+// moisture balance used by the sequential HRV controller. The derivatives
+// are with respect to exhaust (own) and supply (other) signed dry-air mass.
+Fraction moistExhaustTemperatureFraction(double own, double other,
+                                          double etaT, double etaX,
+                                          double returnX, double outdoorX);
+
 struct BoundaryError {
     double temperature = 0., humidity = 0.;
 };

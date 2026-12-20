@@ -114,6 +114,24 @@ int main() {
     expectNear(f.dOther,(hrv::recoveryFraction(ms,me+eps,.5).value-
                          hrv::recoveryFraction(ms,me-eps,.5).value)/(2*eps),1e-7,"other derivative");
 
+    // Moist exhaust fraction must reproduce the sequential four-port
+    // enthalpy equation and its derivative on both sides of the mass split.
+    for (double q : {.1,.3}) {
+        exhaustFlow.flow_rate = q;
+        const double mExhaust = q*.6*archenv::DENSITY_DRY_AIR;
+        hrv::updateSupplyBoundaries(thermal,vent,true,logs,0);
+        const auto g = hrv::moistExhaustTemperatureFraction(mExhaust,ms,.5,.4,.008,.002);
+        expectNear(ea.current_t,20.-20.*g.value,1e-10,"moist exhaust equation");
+        auto sample = [&](double a,double b) {
+            return hrv::moistExhaustTemperatureFraction(a,b,.5,.4,.008,.002).value;
+        };
+        expectNear(g.dOwn,(sample(mExhaust+eps,ms)-sample(mExhaust-eps,ms))/(2*eps),
+                   1e-7,"moist exhaust own derivative");
+        expectNear(g.dOther,(sample(mExhaust,ms+eps)-sample(mExhaust,ms-eps))/(2*eps),
+                   1e-7,"moist exhaust other derivative");
+    }
+    exhaustFlow.flow_rate = .1;
+
     auto& node=thermal.getNode("HRV1");
     node.model="sensible";
     node.ac_spec["recovery"]="sensible";
