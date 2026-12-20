@@ -193,6 +193,10 @@ class SimulationSection(_StrictExtraBase):
     max_inner_iteration: int | None = Field(description="旧形式。iteration があれば max_inner は iteration を優先", default=None, strict=True, gt=0)
     max_coupling_iteration: int | None = Field(description="旧形式。iteration の同名値より後に読まれ上書きする", default=None, strict=True, gt=0)
     max_aircon_control_iteration: int | None = Field(description="旧形式。iteration の同名値より後に読まれ上書きする", default=None, strict=True, gt=0)
+    output_selection: dict[str, Literal[True] | list[str]] | None = Field(
+        default=None,
+        description="出力系列名と全列指定（true）または節点・枝などのキー配列。省略時は全出力。",
+    )
     wind_pressure_nodes: list[str] | None = Field(
         default=None,
         description="風圧継続の対象とする固定圧ノード。未指定なら行き止まり除去前の calc_p=false 全ノード、空配列で無効"
