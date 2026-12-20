@@ -219,7 +219,6 @@ int main() {
         ventNet.buildFromData(nodes, reversed, constants, logs);
         checkTransfer(4.0);
         thermalNet.buildFromData(nodes, thEdgesEmpty, reversed, constants, logs);
-        thermalNet.commitResponseConductionHistory();
         checkTransfer(5.0);
     }
 

@@ -42,7 +42,7 @@
 
 | 文書 | 役割 |
 |---|---|
-| [仕様 第八章](../../docs/specification/08_thermal.md) | 壁の展開（RC・応答係数）の規範 |
+| [仕様 第八章](../../docs/specification/08_thermal.md) | 壁の展開（RC）の規範 |
 | [`moisture_network_phase1.md`](moisture_network_phase1.md) | 湿気回路網 Phase1 |
 | [`physics_math_notes.md`](physics_math_notes.md) | 符号・離散化の注意 |
 

@@ -141,3 +141,26 @@ def test_rc_uvalue_numeric_regression(solver_workdir):
     assert_artifact_no_nan_inf(art_rc, out_rc)
     assert_energy_balance_residuals(art_rc, out_rc, nodes=["room"])
     assert_convergence_from_log(read_solver_log(art_rc, out_rc), expect_thermal=True)
+
+
+@pytest.mark.physics
+@requires_solver
+def test_tutorial06_rc_layer_order(solver_workdir):
+    """Run both notebook inputs without executing notebook code or contacting an API."""
+    import ast
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[3]
+    notebook = next((root / "tutorials").glob("06_*.ipynb"))
+    cells = json.loads(notebook.read_text(encoding="utf-8"))["cells"]
+    source = next("".join(c["source"]) for c in cells if "".join(c["source"]).startswith("configs = "))
+    configs = ast.literal_eval(source.split("=", 1)[1].strip())
+    assert set(configs) == {"plywood_inside", "insulation_inside"}
+    temperatures = []
+    for name, raw in configs.items():
+        output, artifacts = run_from_raw(raw_config=raw, run_id=name, tmp_base_dir=solver_workdir)
+        values = read_series(artifacts, output, "thermal_temperature", "room")
+        assert len(values) == 24
+        assert_all_finite(values)
+        temperatures.append(values)
+    assert any(abs(a - b) > 1e-5 for a, b in zip(*temperatures))

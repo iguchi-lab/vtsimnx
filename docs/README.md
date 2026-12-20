@@ -56,7 +56,7 @@
 |---|---|
 | [`solar_usage.md`](solar_usage.md) | 日射取得 |
 | [`surface_usage.md`](surface_usage.md) | `surfaces` の組み立て |
-| [`response_factor_method.md`](response_factor_method.md) | 旧版の応答係数法・CTF（廃止） |
+| [`response_factor_method.md`](archive/response_factor_method.md) | 旧版の応答係数法・CTF（廃止） |
 | [`aircon.md`](aircon.md) | 空調の接続・制御モード（温度優先・湿度優先・温湿度満足・`ideal_room_load`）・潜熱・`pre_rh`・電力 |
 | [`duct_central_airflow_control.md`](duct_central_airflow_control.md) | 全館空調の風量と最低能力 |
 | [`heat_recovery_vent.md`](heat_recovery_vent.md) | 熱交換換気 |

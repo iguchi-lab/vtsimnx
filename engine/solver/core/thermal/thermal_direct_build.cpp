@@ -48,10 +48,6 @@ void captureConstantRows(const Graph& graph, const TopologyCache& topo, std::uin
                 if (ep.getTypeCode() == EdgeProperties::TypeCode::HeatGeneration) {
                     plan.rhsTerms.push_back({RhsTerm::Kind::HeatGeneration,
                                              thermal_edge_physics::heatGenerationRhsSignAtNode(v, sv), v, edge});
-                } else if (ep.getTypeCode() == EdgeProperties::TypeCode::ResponseConduction) {
-                    plan.rhsTerms.push_back({thermal_edge_physics::responseHistIsSrcSide(v, sv)
-                                                 ? RhsTerm::Kind::ResponseSrc : RhsTerm::Kind::ResponseTgt,
-                                             1.0, v, edge});
                 }
             }
         }
@@ -89,12 +85,6 @@ double constantRowRhs(const Graph& graph, const ConstantRowPlan& plan, size_t ro
             break;
         case Kind::HeatGeneration:
             b += term.coeff * graph[term.edge].current_heat_generation;
-            break;
-        case Kind::ResponseSrc:
-            b += thermal_direct_response::evalResponseHistoryWattSrc(graph[term.edge]);
-            break;
-        case Kind::ResponseTgt:
-            b += thermal_direct_response::evalResponseHistoryWattTgt(graph[term.edge]);
             break;
         }
     }

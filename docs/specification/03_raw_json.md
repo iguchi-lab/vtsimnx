@@ -75,7 +75,7 @@ eta は流入側の濃度除去効率、humidity_generation は kg/s、dust_gene
 | heat_generation | heat_generation | W |
 | 共通の湿気結合 | moisture_conductance、任意の moisture_transfer_type | kg/s、分類 |
 
-enable は有効・無効の条件である。CTF の resp_c_* は履歴熱流への無次元係数。熱・湿気コンダクタンスを同じものとして扱わない。
+enable は有効・無効の条件である。熱・湿気コンダクタンスを同じものとして扱わない。
 
 ## 6. 高位入力及び時系列
 

@@ -5,7 +5,7 @@
 
 ## 1. 適用範囲・記号
 
-ノード温度 T [°C] を未知数とし、熱流 Q [W] の収支を解く。G は W/K、C_T は J/K、Δt は s、面積 A は m²とする。RC の枝係数は面積込み、応答係数は面積当たりとする。
+ノード温度 T [°C] を未知数とし、熱流 Q [W] の収支を解く。G は W/K、C_T は J/K、Δt は s、面積 A は m²とする。RC の枝係数は面積込みとする。
 
 ## 2. 熱収支及び容量
 
@@ -42,7 +42,7 @@ surfaces[] は、ビルダーが表 8-1 により節点と熱枝へ展開する�
 | 中空層（air_layer=true） | 両端節点間の伝導枝 G=A/R | A·d·c_air を両端節点へ1/2ずつ | R（thermal_resistance／r_value／r）>0、d>0 が必須。中心節点は作らない |
 | 通気層（ventilated_air_layer=true） | 中心節点を追加し、左端→中心・中心→右端の対流枝 A·α_c1、A·α_c2、左端→右端の放射枝 A·α_r | 中心節点に A·d·c_air | α_c1・α_c2 既定 4.4、α_r 既定 4.7 W/(m²·K)。d>0 が必須。air_layer との併用は入力エラー |
 | layers なし、u_value | 対流・伝導 A·u_value・対流の3枝（表面節点2つ） | a_capacity·A を両表面へ1/2ずつ（既定0） | u_value は表面間の値であり、表面抵抗を含む部位全体の熱貫流率ではない |
-| whole_window_u（part=glass のみ） | u_value=1/(1/U_w−1/α_i−1/α_o) として上の行と同じ | 同上 | α_i 既定 1/0.11、α_o 既定 1/0.04。抵抗が正でなければ入力エラー。u_value・layers・response との併用は入力エラー。室内長波放射の枝を作らない |
+| whole_window_u（part=glass のみ） | u_value=1/(1/U_w−1/α_i−1/α_o) として上の行と同じ | 同上 | α_i 既定 1/0.11、α_o 既定 1/0.04。抵抗が正でなければ入力エラー。u_value・layers との併用は入力エラー。室内長波放射の枝を作らない |
 
 c_air は空気の体積熱容量で、層の air_v_capa（別名 v_capa_air、v_capa）、未指定又は負なら 1298 J/(m³·K) とする。層の時間方向の離散化は §2 の容量項による。
 
@@ -91,23 +91,9 @@ moist_enthalpy_enabled の場合は式 (8-4) に置き換える。
 
 温度求解中の x は既知として扱う。空気容量の蓄積は ρ₀V{h^{n+1}−h^n}/Δt を基にする。air_capacity の係数は体積から再評価し、家具等の乾き容量は別に保持する。必要な連成条件は第六章による。
 
-## 5. 応答係数・CTF
+## 5. 旧応答係数法からの移行
 
-source 側の熱流密度は式 (8-5) の形式で扱う。
-
-![式 (8-5)](equations/eq-8-5.svg)
-
-[数式ソース](equations/eq-8-5.tex)
-
-熱流密度 q'' は source 側・target 側それぞれ壁体へ流入する向きを正とする。target 側にも固有の係数を用いる。a、b の単位は W/(m² K)、c は無次元、回路網への熱流は A q'' [W] とする。蓄熱があるので両側熱流を常に互いの負値とみなさない。
-
-初期温度で温度履歴を埋め、熱流履歴は0から開始する。履歴は受理された時間段階で更新し、連成反復で時間を進めない。
-
-layer_method="response" で layers がある面は、表面節点2つ、両側の対流枝（表 8-1 と同じ）、表面間の response_conduction 枝1本へ展開する。response 辞書があればその係数を用い、なければ時間刻みと層物性から自動生成する。自動生成の方式は response_method で選ぶ。arx_rc（既定）は層中心に状態を置いた RC 連鎖をそのまま ARX 形式にし、n 層で a・b の長さ n+1、c の長さ n とする。modal_expsum は離散系の固有モードを response_terms 個（正の整数、省略時は全数、層数が上限）に縮約し、除いたモードの定常寄与を直接項へ戻して定常 U 値を保つ。空気層・通気層の指定はこの経路では入力エラーとする。
-
-自動係数生成では、v_capa=0 の層を状態に数えない（2026-11-19、`ab464a0`）。容量層が1つ以上あり全層ではない場合、容量層だけを状態とし、隣り合う容量層の間の抵抗を R_half,i+Σ(d/λ)（間の零容量層）+R_half,j、両端の抵抗を表面側の零容量層の Σ(d/λ) と端の容量層の半層抵抗の和とする。状態が1つの場合、target 側の抵抗は最後の半層抵抗とする。
-
-自動係数生成で sum_c>0.9999 の場合、U=1/Σ(d/λ) の定常係数 a=[U]、b=[−U]、c=[] へ戻す。等号はこの分岐に含まない。抵抗が正でない場合は U=0 とする。この処理では蓄熱と時間遅れを失う。
+壁の層構成は第3節の RC 法で展開する。旧 response_conduction 枝と係数の直接入力は廃止し、エラーとする。熱容量の配置が異なるため、過去の時系列を再現する場合は旧版と当時の入力を用いる。
 
 ## 6. 数値処理・出力・制約
 
@@ -119,8 +105,8 @@ thermal_temperature [°C] と thermal_heat_rate_* [W] を出力する。伝導�
 
 G=10 W/K、T_s=20°C、T_t=5°C の伝導枝は150 W。容量のみなら (C/Δt+G)T^{n+1}=C T^n/Δt+G T_b+Q の一室既知解と比較する。
 
-根拠：[熱流関数](../../engine/solver/core/thermal/heat_calculation.h)、[熱行列](../../engine/solver/core/thermal/thermal_direct_build.cpp)、[湿り空気](../../engine/solver/core/thermal/thermal_moist_air.h)、[応答係数生成](../../engine/app/builder/surface_response.py)、[RC生成](../../engine/app/builder/surface_rc.py)、[日射配分](../../engine/app/builder/surface_solar.py)。
-SPEC-08-001：容量の離散化。SPEC-08-002：CTF 面積とフォールバック。
+根拠：[熱流関数](../../engine/solver/core/thermal/heat_calculation.h)、[熱行列](../../engine/solver/core/thermal/thermal_direct_build.cpp)、[湿り空気](../../engine/solver/core/thermal/thermal_moist_air.h)、[RC生成](../../engine/app/builder/surface_layers.py)、[日射配分](../../engine/app/builder/surface_solar.py)。
+SPEC-08-001：容量の離散化。SPEC-08-002：旧CTF方式の廃止。
 [既存既知解テスト](../../engine/solver/tests_cpp/test_core_physics_known_solutions.cpp)。今回 C++ 実行は未実施。
 2026-09-17：熱収支・移流・CTF を初稿化。
 2026-12-05（0.3）：窓透過日射の保存的な室内配分と、零容量層を含む応答係数生成を追記。

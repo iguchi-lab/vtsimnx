@@ -66,11 +66,7 @@
 ### 2.2 パーサ/入力バリデーション
 
 - `vtsimnx_solver_cpp_test_parser_thermal_branches`
-  - 検証内容: `response_conduction` 必須項目/係数長整合
-  - 具体例:
-    - `area` 欠損で例外
-    - `resp_a_src` と `resp_b_src` 長さ不一致で例外
-    - 正常データで係数配列が期待どおりにパース
+  - 検証内容: コンダクタンスと面積を保持し、旧熱枝と係数入力を拒否する。
   - 合格基準: 異常系は例外、正常系は値一致
 
 - `vtsimnx_solver_cpp_test_parser_branches_validation`
@@ -123,7 +119,7 @@
 - `vtsimnx_solver_cpp_test_thermal_constant_rows`
   - 検証内容: 係数が一定の行（壁体内部など）の組立を省いても、全行を組み立てた場合と同じになること
   - 具体例:
-    - 風量・既知温度・発熱・応答係数の履歴・枝の有効無効・空調の ON/OFF・絶対湿度を順に変え、毎回新しく組み立てた場合と比べる（乾き空気・湿り空気エンタルピーの両方）
+    - 風量・既知温度・発熱・枝の有効無効・空調の ON/OFF・絶対湿度を順に変え、毎回新しく組み立てた場合と比べる（乾き空気・湿り空気エンタルピーの両方）
   - 合格基準: 行列と右辺が完全一致、温度差 1e-10 K 未満、一定とみなす行は壁体の行だけ
 
 - `vtsimnx_solver_cpp_test_thermal_acceptance_defect`
@@ -136,7 +132,7 @@
 - `vtsimnx_solver_cpp_test_thermal_deferred_breakdown`
   - 検証内容: 熱流の内訳（`heat_rate` / `current_q_*`）を採用状態の検査（`validateCurrentState`）でだけ確定すること（#201）
   - 具体例:
-    - 空調・伝導・対流・放射・移流・応答係数壁を持つ網で、内訳を遅らせた熱計算（`setDeferHeatBreakdown(true)`）と通常の熱計算を比べる
+    - 空調・伝導・対流・放射・移流・伝導壁を持つ網で、内訳を遅らせた熱計算（`setDeferHeatBreakdown(true)`）と通常の熱計算を比べる
     - 反復中: 収支（RMSE / max）、`required_heat_w`、温度は通常と bit 一致し、各 edge の `heat_rate` は更新されない
     - 採用状態の検査後: 全 edge の `heat_rate` / `current_q_src` / `current_q_tgt` が通常の熱計算と bit 一致する
   - 合格基準: 上記がすべて bit 一致

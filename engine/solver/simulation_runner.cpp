@@ -522,10 +522,6 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
 
     ctx.aircon.observeAirconStateSignature(airconStateSignature(ctx.thermal));
 
-    if (ctx.constants.temperatureCalc) {
-        ctx.thermal.commitResponseConductionHistory();
-    }
-
     const auto sharedNodeState = makeSharedNodeStateArgs(ctx.thermal);
     const auto concStats = transport::updateConcentrationIfEnabled(ctx.constants,
                                             ctx.ventilation,

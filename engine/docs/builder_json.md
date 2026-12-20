@@ -373,7 +373,7 @@ builder の raw_config では `key` 記法（`A->B` / `->外部` 等）から `s
 
 HTTP `/run` や `prepare_raw_config()` 経由でも、上記の既知フィールドは strip されません（未定義キーだけ除去）。`ac_spec` / `heat_source` / `humidity_source` の内部キーも同じ扱いです。計算せずに検査する場合は `POST /validate`、展開だけ見る場合は `POST /build` を使います。
 
-RC の展開規則は [仕様 第八章 §3](../../docs/specification/08_thermal.md#3-伝導対流及び放射)、使い方は [surfaces](../../docs/surface_usage.md) と [応答係数法ガイド](../../docs/response_factor_method.md) です。
+RC の展開規則は [仕様 第八章 §3](../../docs/specification/08_thermal.md#3-伝導対流及び放射)、使い方は [surfaces](../../docs/surface_usage.md) です。
 
 日射・放射の背景は [建築環境工学の基礎 §2〜3](../../docs/building_environment_engineering_basics.md)、使い方は [日射ガイド](../../docs/solar_usage.md)。
 

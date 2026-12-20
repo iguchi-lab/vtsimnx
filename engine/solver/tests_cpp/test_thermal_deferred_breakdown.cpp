@@ -12,7 +12,7 @@
 #include "core/thermal/thermal_solver_linear_direct.h"
 #include "network/thermal_network.h"
 
-// 熱流の内訳（heat_rate / current_q_*）を採用状態でだけ確定する（#201）:
+// 熱流の内訳（heat_rate）を採用状態でだけ確定する（#201）:
 //  - setDeferHeatBreakdown(true) の熱計算は、熱収支（rmse/max）と required_heat_w を
 //    通常（内訳も更新）の熱計算と完全に同じ値で返し、edge の内訳は更新しない。
 //  - validateCurrentState（採用状態の検査）が内訳を確定し、通常の熱計算と bit 一致する。
@@ -53,7 +53,7 @@ VertexProperties makeNode(const std::string& key, bool calcT, double t) {
     return n;
 }
 
-// 室（set）と空調（還気/吹出が室に直結）、外気への伝導・放射、隣室、応答係数壁を持つ網。
+// 室（set）と空調（還気/吹出が室に直結）、外気への伝導・放射、隣室、伝導壁を持つ網。
 void buildNetwork(ThermalNetwork& net) {
     VertexProperties out = makeNode("OUT", false, 0.0);
     VertexProperties room = makeNode("ROOM", true, 20.0);
@@ -119,15 +119,12 @@ void buildNetwork(ThermalNetwork& net) {
     EdgeProperties wall{};
     wall.key = "wall";
     wall.unique_id = "wall";
-    wall.type = "response_conduction";
+    wall.type = "conductance";
     wall.source = "WOUT";
     wall.target = "WIN";
     wall.area = 1.0;
     wall.current_enabled = true;
-    wall.resp_a_src = {2.0, 0.5};
-    wall.resp_b_src = {-1.0};
-    wall.resp_a_tgt = {2.0, 0.5};
-    wall.resp_b_tgt = {-1.0};
+    wall.conductance = 2.0;
     net.addEdge(wall);
 
     EdgeProperties wallRoom{};
@@ -144,12 +141,6 @@ void buildNetwork(ThermalNetwork& net) {
     for (auto e : boost::make_iterator_range(boost::edges(g))) {
         auto& ep = g[e];
         ep.heat_rate = kSentinel;
-        if (ep.getTypeCode() != EdgeProperties::TypeCode::ResponseConduction) continue;
-        ep.hist_t_src.assign(1, 0.0);
-        ep.hist_t_tgt.assign(1, 0.0);
-        ep.response_initialized = true;
-        ep.current_q_src = kSentinel;
-        ep.current_q_tgt = kSentinel;
     }
 }
 
@@ -176,8 +167,6 @@ void checkEdgesEqual(const ThermalNetwork& a, const ThermalNetwork& b, const std
         const auto& pa = ga[*ea.first];
         const auto& pb = gb[*eb.first];
         expectBitEqual(pb.heat_rate, pa.heat_rate, tag + ": heat_rate " + pa.key);
-        expectBitEqual(pb.current_q_src, pa.current_q_src, tag + ": q_src " + pa.key);
-        expectBitEqual(pb.current_q_tgt, pa.current_q_tgt, tag + ": q_tgt " + pa.key);
     }
 }
 
