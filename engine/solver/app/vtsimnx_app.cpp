@@ -201,10 +201,6 @@ static bool readFileToString(const char* path, std::string& out, std::string& er
 // 入力データ構造体
 struct InputData {
     json inputJson;
-    SimulationConstants simConstants;
-    std::vector<VertexProperties> allNodes;
-    std::vector<EdgeProperties> allVentilationBranches;
-    std::vector<EdgeProperties> allThermalBranches;
     std::string inputContent;
     input_series::LoadStats seriesStats;
     double seriesLoadMs = 0.0;
@@ -275,9 +271,6 @@ static bool runSimulationLoop(const InputData& inputData,
 
         // 最適化: ネットワークをループ外で一度だけ作成
         // 最初のタイムステップで全データを読み込んでトポロジーを構築
-        std::vector<VertexProperties> allNodes;
-        std::vector<EdgeProperties>   allVentilationBranches;
-        std::vector<EdgeProperties>   allThermalBranches;
         VentilationNetwork ventNetwork;
         ThermalNetwork     thermalNetwork;
         HumidityNetwork    humidityNetwork;
@@ -290,6 +283,11 @@ static bool runSimulationLoop(const InputData& inputData,
             writeLog(logs, " トポロジ構築中...");
             auto topoStart = std::chrono::steady_clock::now();
 
+            // buildFromData copies each schedule into its graph. Release the parse buffers
+            // before the timestep loop allocates its result and retry buffers.
+            std::vector<VertexProperties> allNodes;
+            std::vector<EdgeProperties> allVentilationBranches;
+            std::vector<EdgeProperties> allThermalBranches;
             {
                 ScopedTimer timer(timings, "initial_data_parse");
                 allNodes               = parseNodes(inputData.inputJson, logs, 0);
@@ -316,9 +314,7 @@ static bool runSimulationLoop(const InputData& inputData,
             writeLog(logs, oss.str());
         }
 
-        const simulation::TimeSeriesInputs timeSeriesInputs{
-            allNodes, allVentilationBranches, allThermalBranches};
-        simulation::TimestepStateUpdater timestepState(timeSeriesInputs, thermalNetwork, simConstants);
+        simulation::TimestepStateUpdater timestepState(thermalNetwork, simConstants);
 
         constexpr size_t kResultsFlushIntervalLines = 2000;
         size_t resultsLinesWritten = 0;

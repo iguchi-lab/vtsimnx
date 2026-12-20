@@ -7,6 +7,7 @@
 #include "core/thermal/thermal_direct_internal.h"
 #include "core/thermal/thermal_solver_linear_direct.h"
 #include "network/thermal_network.h"
+#include "simulation_timestep_state.h"
 
 namespace {
 
@@ -121,7 +122,39 @@ void setKnownTemperature(ThermalNetwork& net, double t) {
 
 } // namespace
 
+static void testAcceptedTemperatureHistory() {
+    const auto constants = makeConstants();
+    ThermalNetwork thermal;
+    VentilationNetwork vent;
+    std::ostringstream logs;
+    {
+        VertexProperties room{};
+        room.key = "room";
+        room.type = "normal";
+        room.t = {20., 23., 26.};
+        thermal.addNode(room);
+        VertexProperties storage{};
+        storage.type = "capacity";
+        storage.ref_node = room.key;
+        storage.key = "storage";
+        thermal.addNode(storage);
+    }
+    simulation::TimestepStateUpdater state(thermal, constants);
+    state.applyTimestepInputs(vent, thermal, 0, logs, false);
+    expectNear(temperatureOf(thermal, "room"), 20., 0., "graph owns schedule");
+    state.retainTemperatures(thermal);
+    state.applyTimestepInputs(vent, thermal, 1, logs, false);
+    thermal.getNode("room").current_t = 99.;  // rejected trial
+    state.applyTimestepInputs(vent, thermal, 1, logs, false);
+    expectNear(temperatureOf(thermal, "room"), 23., 0., "same step restores schedule");
+    expectNear(temperatureOf(thermal, "storage"), 20., 0., "retry does not advance history");
+    state.retainTemperatures(thermal);
+    state.applyTimestepInputs(vent, thermal, 2, logs, false);
+    expectNear(temperatureOf(thermal, "storage"), 23., 0., "accepted temperature advances once");
+}
+
 int main() {
+    testAcceptedTemperatureHistory();
     const SimulationConstants constants = makeConstants();
     const double kTol = 1e-6;
     using ThermalSolverLinearDirect::detail::DirectTSolverContext;

@@ -284,13 +284,7 @@ void VentilationNetwork::applySolveResults(const PressureSolveResult& result) {
 }
 
 // タイムステップに応じてノードとエッジの時変プロパティを更新
-void VentilationNetwork::updatePropertiesForTimestep(const std::vector<VertexProperties>& allNodes,
-                                                     const std::vector<EdgeProperties>& ventilationBranches,
-                                                     long timestep) {
-    // 時系列を保持している graph 内のプロパティを更新（JSON再パースは不要）
-    (void)allNodes;
-    (void)ventilationBranches;
-
+void VentilationNetwork::updatePropertiesForTimestep(long timestep) {
     // 時系列を持たない頂点・枝では updateForTimestep は何もしないので、対象を一度だけ集める。
     // 固定風量の枝は、ステップ内で flow_rate が書き換わりうるので毎ステップ戻す。
     if (!timestepUpdateCacheInitialized) {

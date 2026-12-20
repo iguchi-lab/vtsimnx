@@ -91,10 +91,9 @@ void accumulateTimestepMetrics(TimestepSolveMetrics& runMetrics, const TimestepS
 
 } // namespace
 
-TimestepStateUpdater::TimestepStateUpdater(const TimeSeriesInputs& inputs,
-                                           const ThermalNetwork& thermalNetwork,
+TimestepStateUpdater::TimestepStateUpdater(const ThermalNetwork& thermalNetwork,
                                            const SimulationConstants& constants)
-    : inputs_(inputs), temperatureCalc_(constants.temperatureCalc) {
+    : temperatureCalc_(constants.temperatureCalc) {
     if (!temperatureCalc_) return;
     // string map を避け、vertex index ベースで保持する
     const auto& thermalGraph = thermalNetwork.getGraph();
@@ -120,9 +119,8 @@ void TimestepStateUpdater::applyTimestepInputs(VentilationNetwork& ventNetwork,
                                                long timestepIndex,
                                                std::ostream& logs,
                                                bool verbose) {
-    ventNetwork.updatePropertiesForTimestep(inputs_.nodes, inputs_.ventilationBranches, timestepIndex);
-    thermalNetwork.updatePropertiesForTimestep(inputs_.nodes, inputs_.thermalBranches,
-                                               inputs_.ventilationBranches, timestepIndex);
+    ventNetwork.updatePropertiesForTimestep(timestepIndex);
+    thermalNetwork.updatePropertiesForTimestep(timestepIndex);
 
     if (temperatureCalc_ && havePrevTemps_ && !capacityVertices_.empty()) {
         auto& thermalGraph = thermalNetwork.getGraph();
