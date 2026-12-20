@@ -227,8 +227,8 @@ FullEvaluation evaluatePTX(const Case& c, const State& s) {
         const auto q=thermal_moist_air::linearizeTransport(s.t[a],s.x[a],s.t[b],s.x[b],f.mass);
         if (dst<n) {
             r[n+dst]+=q.residualW;
-            if (a<n) j(n+dst,2*n+a)-=f.mass*hx(a);
-            if (b<n) j(n+dst,2*n+b)+=f.mass*hx(b);
+            if (a<n) j(n+dst,2*n+a)+=q.dSourceX;
+            if (b<n) j(n+dst,2*n+b)+=q.dTargetX;
         }
         auto addWaterMassRow=[&](int v,double sign) {
             if (v>=n) return;

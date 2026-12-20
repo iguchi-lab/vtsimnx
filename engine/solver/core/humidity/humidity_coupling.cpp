@@ -295,53 +295,38 @@ SolveStats solveHumidityImplicitStep(const Graph& tGraph,
             }
             const auto [cap, g] = moistureRow(tGraph, terms, v);
 
-            double rhs = 0.0;
-            if (cap > 0.0) {
-                double diag = 1.0 + dt * terms.outSum[i] / cap;
-                rhs = ctx.xN[i] + dt * (g / cap);
-
+            const bool transient = cap > 0.0;
+            if (!transient && holdInitialHumidity(terms, i, g)) {
+                // Keep zero-valued ventilation slots for the fixed sparse pattern.
+                double rhs = 0.0;
+                if (tripsOut) tripsOut->emplace_back(r, r, 1.0);
                 if (i < terms.ventNeighbors.size()) {
                     for (const Vertex nv : terms.ventNeighbors[i]) {
-                        const double md = inflowFrom(i, nv);
-                        addStructural(r, nv, -dt * md / cap, rhs);
+                        addStructural(r, nv, 0.0, rhs);
                     }
                 }
-                for (const auto& lk : terms.moistureLinks[i]) {
-                    const double k = lk.second;
-                    diag += dt * (k / cap);
-                    addStructural(r, lk.first, -dt * (k / cap), rhs);
-                }
-                if (tripsOut) tripsOut->emplace_back(r, r, diag);
-                bOut[r] = rhs;
-            } else {
-                if (holdInitialHumidity(terms, i, g)) {
-                    // identity でも換気隣接スロットを0で埋め pattern を固定
-                    if (tripsOut) tripsOut->emplace_back(r, r, 1.0);
-                    if (i < terms.ventNeighbors.size()) {
-                        for (const Vertex nv : terms.ventNeighbors[i]) {
-                            addStructural(r, nv, 0.0, rhs);
-                        }
-                    }
-                    // No inventory or transport: retain the accepted start
-                    // state, not moisture from a discarded control candidate.
-                    bOut[r] = ctx.xN[i];
-                } else {
-                    double diag = terms.outSum[i];
-                    rhs = g;
-                    if (i < terms.ventNeighbors.size()) {
-                        for (const Vertex nv : terms.ventNeighbors[i]) {
-                            addStructural(r, nv, -inflowFrom(i, nv), rhs);
-                        }
-                    }
-                    for (const auto& lk : terms.moistureLinks[i]) {
-                        const double k = lk.second;
-                        diag += k;
-                        addStructural(r, lk.first, -k, rhs);
-                    }
-                    if (tripsOut) tripsOut->emplace_back(r, r, diag);
-                    bOut[r] = rhs;
+                // No inventory or transport: retain the accepted start state.
+                bOut[r] = ctx.xN[i];
+                continue;
+            }
+
+            // One water balance for both storage and massless mixing nodes.
+            // Retain the existing row scaling and arithmetic order.
+            double diag = transient ? 1.0 + dt * terms.outSum[i] / cap : terms.outSum[i];
+            double rhs = transient ? ctx.xN[i] + dt * (g / cap) : g;
+            if (i < terms.ventNeighbors.size()) {
+                for (const Vertex nv : terms.ventNeighbors[i]) {
+                    const double md = inflowFrom(i, nv);
+                    addStructural(r, nv, transient ? -dt * md / cap : -md, rhs);
                 }
             }
+            for (const auto& lk : terms.moistureLinks[i]) {
+                const double k = transient ? dt * (lk.second / cap) : lk.second;
+                diag += k;
+                addStructural(r, lk.first, -k, rhs);
+            }
+            if (tripsOut) tripsOut->emplace_back(r, r, diag);
+            bOut[r] = rhs;
         }
     };
 
@@ -421,7 +406,6 @@ void evaluateMoistureBalanceTerms(const Graph& tGraph,
                                   const std::vector<double>& xN,
                                   double dt,
                                   MoistureBalanceTerms& out) {
-    constexpr double rho = PhysicalConstants::DENSITY_DRY_AIR;
     const size_t nV = static_cast<size_t>(boost::num_vertices(tGraph));
     // 前回と同じ節点集合なら、対象の節点だけを上書きする（ほかは0のまま）。
     if (terms.nodes.empty() || out.nodes != terms.nodes || out.residual.size() != nV) {
@@ -478,8 +462,8 @@ void evaluateMoistureBalanceTerms(const Graph& tGraph,
         }
         out.ventilationTransport[i] = vent;
 
-        const auto itG = terms.genByVertex.find(v);
-        out.vaporGeneration[i] = (itG == terms.genByVertex.end()) ? 0.0 : itG->second;
+        const auto [cap, generation] = moistureRow(tGraph, terms, v);
+        out.vaporGeneration[i] = generation;
 
         double matAll = 0.0;
         if (i < terms.moistureLinks.size()) {
@@ -502,9 +486,6 @@ void evaluateMoistureBalanceTerms(const Graph& tGraph,
             out.airconCondensation[i] = -std::max(0.0, tGraph[v].aircon_moisture_removal_kg_s);
         }
 
-        const double cap = (tGraph[v].moisture_capacity > 0.0)
-                               ? tGraph[v].moisture_capacity
-                               : (rho * tGraph[v].v);
         if (cap > 0.0 && i < xN.size()) {
             out.storage[i] = cap * (xi - xN[i]) / dt;
         } else {

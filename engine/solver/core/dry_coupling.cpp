@@ -631,14 +631,12 @@ struct Model {
     void addTransport(Vertex a, Vertex b, double ta, double tb, const Flow& f, Evaluation& out) const {
         const int i = pi[a], j = pi[b];
         const int to = f.volume > 0 ? ti[b] : ti[a];
-        const auto heat = moist.enabled
-            ? thermal_moist_air::linearizeTransport(ta, tg[plan.thermalIndex[a]].current_x,
-                                                   tb, tg[plan.thermalIndex[b]].current_x, f.mass)
-            : thermal_moist_air::TransportLinearization{0., archenv::SPECIFIC_HEAT_AIR*(tb-ta),
-                -archenv::SPECIFIC_HEAT_AIR*f.mass, archenv::SPECIFIC_HEAT_AIR*f.mass};
+        const double xa = moist.enabled ? tg[plan.thermalIndex[a]].current_x : 0.;
+        const double xb = moist.enabled ? tg[plan.thermalIndex[b]].current_x : 0.;
+        const auto heat = thermal_moist_air::linearizeTransport(ta, xa, tb, xb, f.mass, moist.enabled);
         const double heatFactor = heat.dMass;
         const bool transport = to >= 0 && !boundary[to] && std::abs(f.volume) >= archenv::FLOW_RATE_MIN;
-        if (transport) out.residual[np+to] += f.mass * heatFactor;
+        if (transport) out.residual[np+to] += heat.residualW;
         if (i >= 0) out.residual[i] += f.mass;
         if (j >= 0) out.residual[j] -= f.mass;
         auto add = [&](int p, int t, double sign, double dT) {
