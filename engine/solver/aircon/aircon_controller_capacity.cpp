@@ -77,6 +77,55 @@ bool tryCapacityFlowBoost(VentilationNetwork& ventNetwork, const VertexPropertie
     return aircon::airflow::applyDuctCentralTargetFlow(
         ventNetwork, nodeProps, mode, *flow, write);
 }
+
+aircon::capacity::CapacityBracket humidityCapacityBracket(double setpoint, double excessW, double flow) {
+    const double width = capacitySearchWidthK(excessW, flow);
+    return {setpoint, std::min(50.0, setpoint + width), false, true};
+}
+
+void startNeutralBracket(ThermalNetwork& thermalNetwork, const SimulationConstants& constants,
+                         const std::string& airconKey, const VertexProperties& nodeProps,
+                         OperationMode mode, double airconTemp,
+                         aircon::capacity::CapacityBracketMap& brackets, std::ostream& logs) {
+    const bool useNeutral = nodeProps.model == "RAC" ||
+        (nodeProps.model == "CRIEPI" && mode == OperationMode::Cooling);
+    if (useNeutral && nodeProps.in_node == nodeProps.set_node &&
+        nodeProps.control_mode == AirconControlMode::TemperaturePriority &&
+        !brackets.count(airconKey)) {
+        const double set = nodeProps.current_pre_temp;
+        const auto neutral = ThermalSolverLinearDirect::racNeutralTemperature(
+            thermalNetwork, airconKey, constants, logs);
+        const bool heating = mode == OperationMode::Heating;
+        if (neutral && (heating ? set > *neutral : set < *neutral) &&
+            (nodeProps.model == "RAC" ||
+             aircon::capacity::unsafeCoolingTrial(set, airconTemp, *neutral))) {
+            auto& bracket = brackets[airconKey];
+            bracket.tLow = std::min(set, *neutral);
+            bracket.tHigh = std::max(set, *neutral);
+            bracket.interpolate = true;
+        }
+    }
+}
+
+bool usesDuctEnthalpy(const VertexProperties& unit) {
+    return unit.control_mode == AirconControlMode::TemperaturePriority &&
+        unit.in_node != unit.set_node && aircon::airflow::isDuctCentralModel(unit) &&
+        ((unit.current_mode == AirconRequestedMode::Heating && aircon::airflow::ductHeatingLimitEnabled()) ||
+         (unit.current_mode == AirconRequestedMode::Cooling && aircon::airflow::ductCoolingLimitEnabled()));
+}
+
+bool usesRoomEnthalpy(const VertexProperties& nodeProps, bool standardLoads,
+                      const char* beta, bool checkEnthalpy, double flow) {
+    const bool rac = nodeProps.model == "RAC";
+    // Explicit HVAC comparison modes historically included RAC enthalpy
+    // even when the active constraints were disabled.
+    const bool equipment = (standardLoads && (rac || nodeProps.model == "CRIEPI")) ||
+        (rac && beta && beta_coupling::usesHvacLoads(beta));
+    return checkEnthalpy && equipment &&
+        nodeProps.in_node == nodeProps.set_node &&
+        nodeProps.control_mode == AirconControlMode::TemperaturePriority &&
+        flow > aircon::tol::kHasFlowM3s;
+}
 } // namespace
 
 void AirconController::applyCoolingCoilCapacityCeiling(
@@ -155,7 +204,10 @@ AirconController::CapacityUnitOutcome AirconController::advanceCapacityLimitSear
     }
     const double sensibleQ = std::max(0.0, loads.sensibleHeatCapacity);
     const double latentQ = std::max(0.0, loads.latentHeatCapacity);
-    double current = aircon::latent::totalHeatCapacity(loads);
+    const double current = aircon::latent::totalHeatCapacity(loads);
+    // The load and limit stay fixed for this pass. The bracket can change.
+    const bool exceeded = maxHeatCapacity && aircon::capacity::capacityExceedsLimit(current, *maxHeatCapacity);
+    const bool spare = maxHeatCapacity && aircon::capacity::capacityWellBelowLimit(current, *maxHeatCapacity);
     // After releasing the active limit, a slower fan and new return
     // humidity can put a setpoint solution just above the rating. Keep
     // the sequential fallback's entire acceptance band below the cap.
@@ -180,19 +232,16 @@ AirconController::CapacityUnitOutcome AirconController::advanceCapacityLimitSear
     // Re-bracket a settled humidistat near its current capacity root.
     // Other rooms may change the load; retain this unit's constrained
     // humidity boundary while recovering either excess or spare capacity.
-    if (maxHeatCapacity && nodeProps.aircon_step.humidity_overcool_hold &&
+    if (exceeded && nodeProps.aircon_step.humidity_overcool_hold &&
         nodeProps.aircon_control_state == AirconControlState::CapacityLimited &&
         !timestep_.capacityLimitBracket.count(airconKey) && context.airFlowRate > aircon::tol::kHasFlowM3s) {
-        const double old = nodeProps.current_pre_temp;
-        const double width = capacitySearchWidthK(current - *maxHeatCapacity, context.airFlowRate);
-        if (aircon::capacity::capacityExceedsLimit(current, *maxHeatCapacity)) {
-            timestep_.capacityLimitBracket[airconKey] = {old, std::min(50.0, old + width), false};
-        }
+        timestep_.capacityLimitBracket[airconKey] = humidityCapacityBracket(
+            nodeProps.current_pre_temp, current - *maxHeatCapacity, context.airFlowRate);
     }
     if (nodeProps.aircon_step.humidity_overcool_hold && timestep_.capacityLimitBracket.count(airconKey))
         timestep_.capacityLimitBracket.at(airconKey).interpolate = true;
     bool unitAdjusted = false;
-    if (maxHeatCapacity && aircon::capacity::capacityExceedsLimit(current, *maxHeatCapacity)) {
+    if (exceeded) {
         // Moisture can push a previously feasible Newton trial over capacity.
         // Let the direct constraint solve run before changing the setpoint.
         if (thermalNetwork.getLastThermalMethod() == "HVAC-Newton" &&
@@ -215,29 +264,11 @@ AirconController::CapacityUnitOutcome AirconController::advanceCapacityLimitSear
         }
         if (aircon::humidity_control::enabled(nodeProps) &&
             !timestep_.capacityLimitBracket.count(airconKey)) {
-            const double old = nodeProps.current_pre_temp;
-            const double width = capacitySearchWidthK(current - *maxHeatCapacity, context.airFlowRate);
-            timestep_.capacityLimitBracket[airconKey] = {old, std::min(50.0, old+width), false};
-            timestep_.capacityLimitBracket.at(airconKey).interpolate = true;
+            timestep_.capacityLimitBracket[airconKey] = humidityCapacityBracket(
+                nodeProps.current_pre_temp, current - *maxHeatCapacity, context.airFlowRate);
         }
-        const bool useNeutral = nodeProps.model == "RAC" ||
-            (nodeProps.model == "CRIEPI" && context.operationMode == OperationMode::Cooling);
-        if (useNeutral && nodeProps.in_node == nodeProps.set_node &&
-            nodeProps.control_mode == AirconControlMode::TemperaturePriority &&
-            !timestep_.capacityLimitBracket.count(airconKey)) {
-            const double set = nodeProps.current_pre_temp;
-            const auto neutral = ThermalSolverLinearDirect::racNeutralTemperature(
-                thermalNetwork, airconKey, constants, logs);
-            const bool heating = context.operationMode == OperationMode::Heating;
-            if (neutral && (heating ? set > *neutral : set < *neutral) &&
-                (nodeProps.model == "RAC" ||
-                 aircon::capacity::unsafeCoolingTrial(set, context.validData.airconTemp, *neutral))) {
-                auto& bracket = timestep_.capacityLimitBracket[airconKey];
-                bracket.tLow = std::min(set, *neutral);
-                bracket.tHigh = std::max(set, *neutral);
-                bracket.interpolate = true;
-            }
-        }
+        startNeutralBracket(thermalNetwork, constants, airconKey, nodeProps, context.operationMode,
+                            context.validData.airconTemp, timestep_.capacityLimitBracket, logs);
         // Eliminate the heat balance rows from the active constraint
         // Q + (Q / lift) * d(lift)/dTset * deltaTset = Qmax.
         const bool useResponse = aircon::capacity::heatingResponseEnabled(runningUnits);
@@ -269,9 +300,7 @@ AirconController::CapacityUnitOutcome AirconController::advanceCapacityLimitSear
             timestep_.capacityLimitBracket,
             oss,
             unitAdjusted, trial);
-    } else if (maxHeatCapacity &&
-               aircon::capacity::capacityWellBelowLimit(current, *maxHeatCapacity) &&
-               timestep_.capacityLimitBracket.count(airconKey)) {
+    } else if (spare && timestep_.capacityLimitBracket.count(airconKey)) {
         aircon::capacity::applyUnderCapacityBracketAdjustment(
             airconKey,
             nodeProps,
@@ -295,8 +324,7 @@ AirconController::CapacityUnitOutcome AirconController::advanceCapacityLimitSear
             if (!nodeProps.aircon_step.humidity_overcool_hold)
                 nodeProps.current_pre_temp = nodeProps.current_requested_pre_temp;
             nodeProps.aircon_control_state = AirconControlState::SetpointControlled;
-        } else if (maxHeatCapacity && aircon::capacity::capacityWellBelowLimit(current, *maxHeatCapacity) &&
-                   !timestep_.capacityLimitBracket.count(airconKey) &&
+        } else if (spare && !timestep_.capacityLimitBracket.count(airconKey) &&
                    !aircon::humidity_control::enabled(nodeProps) &&
                    timestep_.capacityRecoveryAttempted.insert(airconKey).second) {
             // Trial, not unconditional release: re-solve at the request
@@ -308,10 +336,9 @@ AirconController::CapacityUnitOutcome AirconController::advanceCapacityLimitSear
     }
     if (serializeCapacitySearch && timestep_.capacityLimitBracket.count(airconKey) && capacitySearchKey.empty())
         capacitySearchKey = airconKey;
-    if (!unitAdjusted && maxHeatCapacity && nodeProps.aircon_step.humidity_overcool_hold &&
+    if (!unitAdjusted && spare && nodeProps.aircon_step.humidity_overcool_hold &&
         nodeProps.aircon_control_state == AirconControlState::CapacityLimited &&
         !timestep_.capacityLimitBracket.count(airconKey) && context.airFlowRate > aircon::tol::kHasFlowM3s &&
-        aircon::capacity::capacityWellBelowLimit(current, *maxHeatCapacity) &&
         nodeProps.current_pre_temp > nodeProps.current_requested_pre_temp-nodeProps.max_overcooling+aircon::tol::kTempSearchK) {
         pendingRecovery = *maxHeatCapacity;
     }
@@ -420,20 +447,9 @@ bool AirconController::checkAndAdjustCapacity(ThermalNetwork& thermalNetwork,
         // Re-evaluate #291 with the settled intake humidity and flow, even
         // after an ordinary fallback or a fan correction. The existing bracket
         // re-solves the network at a relaxed setpoint instead of clipping T.
-        const bool rac = nodeProps.model == "RAC";
-        // Explicit HVAC comparison modes historically included RAC enthalpy
-        // even when the active constraints were disabled.
-        const bool equipment = (standardLoads && (rac || nodeProps.model == "CRIEPI")) ||
-            (rac && beta && beta_coupling::usesHvacLoads(beta));
-        nodeProps.aircon_step.rac_enthalpy_load = checkEnthalpy && equipment &&
-            nodeProps.in_node == nodeProps.set_node &&
-            nodeProps.control_mode==AirconControlMode::TemperaturePriority &&
-            context.airFlowRate>aircon::tol::kHasFlowM3s;
-        const bool ductEnthalpy =
-            nodeProps.control_mode == AirconControlMode::TemperaturePriority &&
-            nodeProps.in_node != nodeProps.set_node && aircon::airflow::isDuctCentralModel(nodeProps) &&
-            ((nodeProps.current_mode == AirconRequestedMode::Heating && aircon::airflow::ductHeatingLimitEnabled()) ||
-             (nodeProps.current_mode == AirconRequestedMode::Cooling && aircon::airflow::ductCoolingLimitEnabled()));
+        nodeProps.aircon_step.rac_enthalpy_load = usesRoomEnthalpy(
+            nodeProps, standardLoads, beta, checkEnthalpy, context.airFlowRate);
+        const bool ductEnthalpy = usesDuctEnthalpy(nodeProps);
         if ((constants.humidityCalc && (aircon::capacity::heatingConstraintEnabled(nodeProps) || ductEnthalpy)) ||
             ThermalSolverLinearDirect::usesCoolingConstraint(thermalNetwork, airconKey, constants))
             nodeProps.aircon_step.rac_enthalpy_load = true;
