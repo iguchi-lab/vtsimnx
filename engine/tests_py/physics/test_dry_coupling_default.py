@@ -485,3 +485,71 @@ def test_moist_newton_dry_wall_schur(solver_workdir, monkeypatch, dt, layers, op
               "aircon_sensible_heat": .05, "aircon_latent_heat": .05, "aircon_power": .05}
     for name, expected in ref.items():
         assert new[name] == pytest.approx(expected, rel=0, abs=limits[name]), name
+
+
+@pytest.mark.parametrize("dt", [60, 3600])
+@pytest.mark.parametrize("balance", ["volume", "mass"])
+@pytest.mark.parametrize("operations", [("HEATING", "HEATING"), ("COOLING", "COOLING"),
+                                        ("HEATING", "COOLING"), ("HEATING", "OFF")])
+def test_moist_newton_multi_direct_return(solver_workdir, monkeypatch, dt, balance, operations):
+    """Independent physical setpoint rows and atomic acceptance of all coils."""
+    from .test_hvac_onoff import _raw_hvac_onoff_case
+    from .helpers import assert_artifact_no_nan_inf, read_series_matrix
+
+    raw = _raw_two_room_opening_case()
+    sim = raw["simulation"]
+    sim["index"].update(timestep=dt, end=(datetime(2000, 1, 1) + timedelta(seconds=5*dt)).isoformat())
+    sim["calc_flag"]["x"] = True
+    sim["coupling"] = {"moisture_enabled": True, "moist_enthalpy_enabled": True}
+    sim["ventilation_balance"] = balance
+    outdoor = 34. if all(op == "COOLING" for op in operations) else 10.
+    for node in raw["nodes"][:2]:
+        node.update(calc_x=False, x=.006, t=outdoor)
+    raw["aircon"] = []
+    for i, (node, op) in enumerate(zip(raw["nodes"][2:], operations)):
+        room = node["key"]
+        cool = op == "COOLING"
+        target = 26. if cool else 22.
+        node.update(calc_x=True, x=.006, t=target + (.01 if cool else -.01))
+        raw["thermal_branches"].append({"key": f"out_h->{room}", "conductance": 30.})
+        if cool:
+            raw["thermal_branches"].append({"key": f"void->{room}", "heat_generation": 1300.})
+        ac = deepcopy(_raw_hvac_onoff_case()["aircon"][0])
+        ac.update(key=f"AC{i+1}", set=room, outside="out_h", pre_temp=target, mode=[op]*6)
+        raw["aircon"].append(ac)
+    for branch in raw["ventilation_branches"]:
+        branch["area"] *= .01
+
+    def run(mode):
+        monkeypatch.setenv("VTSIMNX_BETA_COUPLING", mode)
+        out, path = run_from_raw(raw_config=deepcopy(raw), run_id=f"multi_rac_{mode}",
+                                 tmp_base_dir=solver_workdir, add_aircon=True,
+                                 add_surface=False, add_moisture_capacity=False)
+        assert_artifact_no_nan_inf(path, out)
+        result = {}
+        for name in ("thermal_temperature", "humidity_x", "vent_pressure", "vent_flow_rate",
+                     "aircon_sensible_heat", "aircon_latent_heat", "aircon_power"):
+            keys, values = read_series_matrix(path, out, name)
+            assert keys and values, name
+            result[name] = {key: [row[i] for row in values] for i, key in enumerate(keys)}
+        return result, read_solver_log(path, out)
+
+    ref, _ = run("0")
+    mode = "newton_moist_rac_multi"
+    new, log = run(mode)
+    n = sum(op != "OFF" for op in operations)
+    accepted = [line for line in log.splitlines() if f"{mode} accepted=1" in line]
+    assert any(f" setpoints={n} " in line for line in accepted), log
+    limits = {"thermal_temperature": 5e-5, "humidity_x": 2e-8,
+              "vent_pressure": 2e-4, "vent_flow_rate": 2e-6,
+              "aircon_sensible_heat": .05, "aircon_latent_heat": .05, "aircon_power": .05}
+    for name, outputs in ref.items():
+        assert new[name].keys() == outputs.keys()
+        for key, expected in outputs.items():
+            assert new[name][key] == pytest.approx(expected, rel=0, abs=limits[name]), (name,key)
+    for i, op in enumerate(operations):
+        sensible = new["aircon_sensible_heat"][f"AC{i+1}"]
+        if op == "OFF":
+            assert all(abs(q) < .05 for q in sensible)
+        else:
+            assert any(abs(q) > 1. for q in sensible)

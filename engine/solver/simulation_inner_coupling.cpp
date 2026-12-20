@@ -597,7 +597,7 @@ bool capacityDependsOnHumidity(InnerCouplingContext& ctx) {
 // newton_direct they can never skip the humidity update or final checks.
 bool coupledTrialMode(std::string_view mode) {
     return mode == "newton_hvac" || mode == "newton_moist" || mode == "newton_moist_repeat" || mode == "newton_moist_rac" ||
-           mode == "newton_moist_rac_cool";
+           mode == "newton_moist_rac_cool" || mode == "newton_moist_rac_multi";
 }
 
 void scheduleMoistRetry(detail::InnerCouplingState& state, const char* mode, bool accepted) {
@@ -605,7 +605,8 @@ void scheduleMoistRetry(detail::InnerCouplingState& state, const char* mode, boo
     // rest of this loop must follow the normal sequential recovery path.
     if (accepted && !state.refinePressure && mode &&
         (std::string_view(mode) == "newton_moist_repeat" || std::string_view(mode) == "newton_moist_rac" ||
-         std::string_view(mode) == "newton_moist_rac_cool"))
+         std::string_view(mode) == "newton_moist_rac_cool" ||
+         std::string_view(mode) == "newton_moist_rac_multi"))
         state.pendingNewton = true;
 }
 
