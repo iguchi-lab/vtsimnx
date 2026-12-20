@@ -304,6 +304,53 @@ static void commitAttemptResult(simulation::Context& ctx, CoupledStepData& step,
     }
 }
 
+static bool prepareDuctTrial(simulation::Context& ctx, simulation::InnerCouplingContext& innerCtx,
+                             aircon::airflow::DuctOperatingPoint& ductPoint,
+                             const simulation::AirconIterationBudget& budget,
+                             std::size_t airconCount, std::size_t iteration, bool tryRestart) {
+    if (tryRestart) ductPoint.seedRestart(ctx.ventilation,
+        ctx.thermal.getNode(ctx.aircon.getAirconKeys().front()), ctx.logs);
+
+    // Capacity-driven airflow and the operating-point search take
+    // precedence over the inner sensible-load speed correction.
+    // This must also hold with all beta options disabled (#295).
+    // In a slow wet-coil solve, provisional fan corrections move the
+    // humidity root. Finish the boundary at fixed speed, then still
+    // require the outer fan curve and all acceptance checks to pass.
+    const bool wetDuct = ctx.constants.moistEnthalpyEnabled && airconCount == 1 &&
+        ctx.thermal.getNode(ctx.aircon.getAirconKeys().front()).current_mode == AirconRequestedMode::Cooling &&
+        aircon::airflow::isDuctCentralModel(ctx.thermal.getNode(ctx.aircon.getAirconKeys().front()));
+    const bool refineFan = wetDuct && budget.control > budget.maxControl / 2;
+    if (refineFan) {
+        innerCtx.constants.ventilationTolerance = std::min(ctx.constants.ventilationTolerance, 5e-9);
+        innerCtx.constants.couplingHumidityTolerance = std::min(couplingHumidityTol(ctx.constants), 1e-10);
+        // Resolve temperature noise below the relative fan-speed tolerance
+        // for a 1 K coil lift. Never loosen a stricter user tolerance.
+        innerCtx.constants.couplingTemperatureTolerance = std::min(
+            couplingTemperatureTol(innerCtx.constants), aircon::airflow::kFanRatioTol);
+    }
+    innerCtx.holdFanSpeed = (wetDuct && iteration > 0) ||
+        ductPoint.ownsSpeed() ||
+        (airconCount == 1 && ctx.aircon.hasCapacityFlowBoost());
+    return wetDuct;
+}
+
+static void setTrialRelaxation(simulation::Context& ctx, simulation::InnerCouplingContext& innerCtx,
+                               const simulation::AirconIterationBudget& budget, bool wetDuct,
+                               bool dampDuctRetry, unsigned consecutiveRejections) {
+    // A small alternating pressure/temperature cycle can span
+    // several final checks. Dampen the next trial only, keeping
+    // all tolerances and the independent balance check intact.
+    innerCtx.constants.temperatureRelaxation = ctx.constants.temperatureRelaxation;
+    const bool slowBoundary = wetDuct && budget.boundary > 3 * budget.maxBoundary / 4;
+    if (dampDuctRetry || slowBoundary || (ctx.constants.moistEnthalpyEnabled && consecutiveRejections >= 4)) {
+        auto& alpha = innerCtx.constants.temperatureRelaxation;
+        if (!(alpha > 0.0 && alpha <= 0.5)) alpha = 0.5;
+    }
+    if (dampDuctRetry)
+        innerCtx.constants.humidityRelaxation = std::min(0.5, ctx.constants.humidityRelaxation);
+}
+
 static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timestepResultOut,
                                std::optional<double> heatingRestartBandK, bool* earlyTrial = nullptr,
                                bool dampDuctRetry = false, bool predictOnly = false) {
@@ -409,42 +456,10 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
             // 湿度連成の前に空調吹出境界を整える（current_x=0 固定境界による室内乾燥を防ぐ）
             ctx.aircon.syncHumidityBoundariesBeforeSolve(ctx.thermal);
             ctx.aircon.prepareAirflowForSolve(ctx.thermal, ctx.ventilation);
-            if (tryRestart) ductPoint.seedRestart(ctx.ventilation,
-                ctx.thermal.getNode(ctx.aircon.getAirconKeys().front()), ctx.logs);
-
-            // Capacity-driven airflow and the operating-point search take
-            // precedence over the inner sensible-load speed correction.
-            // This must also hold with all beta options disabled (#295).
-            // In a slow wet-coil solve, provisional fan corrections move the
-            // humidity root. Finish the boundary at fixed speed, then still
-            // require the outer fan curve and all acceptance checks to pass.
-            const bool wetDuct = ctx.constants.moistEnthalpyEnabled && airconCount == 1 &&
-                ctx.thermal.getNode(ctx.aircon.getAirconKeys().front()).current_mode == AirconRequestedMode::Cooling &&
-                aircon::airflow::isDuctCentralModel(ctx.thermal.getNode(ctx.aircon.getAirconKeys().front()));
-            const bool refineFan = wetDuct && budget.control > budget.maxControl / 2;
-            if (refineFan) {
-                innerCtx.constants.ventilationTolerance = std::min(ctx.constants.ventilationTolerance, 5e-9);
-                innerCtx.constants.couplingHumidityTolerance = std::min(couplingHumidityTol(ctx.constants), 1e-10);
-                // Resolve temperature noise below the relative fan-speed tolerance
-                // for a 1 K coil lift. Never loosen a stricter user tolerance.
-                innerCtx.constants.couplingTemperatureTolerance = std::min(
-                    couplingTemperatureTol(innerCtx.constants), aircon::airflow::kFanRatioTol);
-            }
-            innerCtx.holdFanSpeed = (wetDuct && iteration > 0) ||
-                ductPoint.ownsSpeed() ||
-                (airconCount == 1 && ctx.aircon.hasCapacityFlowBoost());
+            const bool wetDuct = prepareDuctTrial(ctx, innerCtx, ductPoint, budget,
+                                                  airconCount, iteration, tryRestart);
             try {
-                // A small alternating pressure/temperature cycle can span
-                // several final checks. Dampen the next trial only, keeping
-                // all tolerances and the independent balance check intact.
-                innerCtx.constants.temperatureRelaxation = ctx.constants.temperatureRelaxation;
-                const bool slowBoundary = wetDuct && budget.boundary > 3 * budget.maxBoundary / 4;
-                if (dampDuctRetry || slowBoundary || (ctx.constants.moistEnthalpyEnabled && consecutiveRejections >= 4)) {
-                    auto& alpha = innerCtx.constants.temperatureRelaxation;
-                    if (!(alpha > 0.0 && alpha <= 0.5)) alpha = 0.5;
-                }
-                if (dampDuctRetry)
-                    innerCtx.constants.humidityRelaxation = std::min(0.5, ctx.constants.humidityRelaxation);
+                setTrialRelaxation(ctx, innerCtx, budget, wetDuct, dampDuctRetry, consecutiveRejections);
                 runInnerCoupling(innerCtx, logEnabled, iteration, initial, step, totalIterations,
                                  heatSources, forceMinTwo && iteration == 0);
             } catch (const simulation::Error& error) {
