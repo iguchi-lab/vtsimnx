@@ -484,28 +484,9 @@ bool validateCurrentState(ThermalNetwork& network,
     return true;
 }
 
-void solveTemperaturesLinearDirect(ThermalNetwork& network,
-                                   const SimulationConstants& constants,
-                                   std::ostream& logFile) {
-    solveTemperaturesLinearDirect(network, constants, logFile, detail::defaultDirectTContext());
-}
-
-void solveTemperaturesLinearDirect(ThermalNetwork& network,
-                                   const SimulationConstants& constants,
-                                   std::ostream& logFile,
-                                   detail::DirectTSolverContext& ctx) {
-    ++ctx.stats.calls;
-    auto startTime = std::chrono::high_resolution_clock::now();
-    auto& graph = network.getGraph();
-    const size_t curV = boost::num_vertices(graph);
-    detail::ensureThermalTopology(network, ctx);
-    const size_t n = ctx.topology.nodeNames.size();
-    if (n == 0) {
-        network.setLastThermalConvergence(true, 0.0, 0.0, "DirectT(no-active-node)");
-        return;
-    }
-
-    // 湿りエンタルピー組立コンテキスト（係数署名より前に同期）
+namespace {
+void prepareMoistStorage(ThermalNetwork& network, const SimulationConstants& constants,
+                         detail::DirectTSolverContext& ctx, const Graph& graph, size_t curV) {
     ctx.topology.moist.enabled = constants.moistEnthalpyEnabled;
     ctx.topology.moist.dt = static_cast<double>(constants.timestep);
     ctx.topology.moist.humidityXnByVertex = network.moistEnthalpyHumidityXn();
@@ -540,6 +521,70 @@ void solveTemperaturesLinearDirect(ThermalNetwork& network,
                 if (graph[edge].current_enabled) storage[air] = true;
         }
     }
+}
+
+// Both the normal solve and the neutral-temperature trial hold isolated rows.
+// The caller decides how to report an unconnected source.
+std::optional<double> fillUnconstrainedRows(detail::LinearSystem& system, const Graph& graph,
+                                            const detail::DirectTSolverContext& ctx) {
+    for (size_t i = 0; i < system.unconstrainedRows.size(); ++i) {
+        if (!system.unconstrainedRows[i]) continue;
+        const double source = std::abs(system.b[i]);
+        if (source > 1e-12) return source;
+        const auto v = ctx.topology.parameterIndexToVertex[i];
+        system.b[i] = ctx.temperatureReferenceGraph == &graph &&
+            v < ctx.unconstrainedTemperatureReference.size()
+            ? ctx.unconstrainedTemperatureReference[v] : graph[v].current_t;
+    }
+    return {};
+}
+
+struct ThermalCacheKey {
+    const Graph* graph;
+    size_t n;
+    std::uint64_t coeffSig;
+    std::uint64_t rhsHash;
+
+    template<class Cache>
+    bool matches(const Cache& cache) const {
+        return cache.valid && cache.graphPtr == graph && cache.n == n &&
+               cache.coeffSig == coeffSig && cache.rhsHash == rhsHash;
+    }
+
+    template<class Cache>
+    void store(Cache& cache, bool valid) const {
+        cache.valid = valid;
+        cache.graphPtr = graph;
+        cache.n = n;
+        cache.coeffSig = coeffSig;
+        cache.rhsHash = rhsHash;
+    }
+};
+} // namespace
+
+void solveTemperaturesLinearDirect(ThermalNetwork& network,
+                                   const SimulationConstants& constants,
+                                   std::ostream& logFile) {
+    solveTemperaturesLinearDirect(network, constants, logFile, detail::defaultDirectTContext());
+}
+
+void solveTemperaturesLinearDirect(ThermalNetwork& network,
+                                   const SimulationConstants& constants,
+                                   std::ostream& logFile,
+                                   detail::DirectTSolverContext& ctx) {
+    ++ctx.stats.calls;
+    auto startTime = std::chrono::high_resolution_clock::now();
+    auto& graph = network.getGraph();
+    const size_t curV = boost::num_vertices(graph);
+    detail::ensureThermalTopology(network, ctx);
+    const size_t n = ctx.topology.nodeNames.size();
+    if (n == 0) {
+        network.setLastThermalConvergence(true, 0.0, 0.0, "DirectT(no-active-node)");
+        return;
+    }
+
+    // 湿りエンタルピー組立コンテキスト（係数署名より前に同期）
+    prepareMoistStorage(network, constants, ctx, graph, curV);
 
     const detail::CoeffSignatureBreakdown coeffSigBreakdown =
         detail::computeCoeffSignatureBreakdown(graph, ctx.topology);
@@ -596,33 +641,18 @@ void solveTemperaturesLinearDirect(ThermalNetwork& network,
         detail::buildLinearSystemAbsoluteFast(graph, ctx.topology, coeffSigBreakdown.enableSig, ctx.system);
     }
 
-    for (size_t i = 0; i < ctx.system.unconstrainedRows.size(); ++i) {
-        if (!ctx.system.unconstrainedRows[i]) continue;
-        if (std::abs(ctx.system.b[i]) > 1e-12) {
-            network.setLastThermalConvergence(false, std::abs(ctx.system.b[i]),
-                                              std::abs(ctx.system.b[i]), "DirectT(unconnected-source)");
-            return;
-        }
-        const auto v = ctx.topology.parameterIndexToVertex[i];
-        ctx.system.b[i] = ctx.temperatureReferenceGraph == &graph &&
-            v < ctx.unconstrainedTemperatureReference.size()
-            ? ctx.unconstrainedTemperatureReference[v] : graph[v].current_t;
+    if (const auto source = fillUnconstrainedRows(ctx.system, graph, ctx)) {
+        network.setLastThermalConvergence(false, *source, *source, "DirectT(unconnected-source)");
+        return;
     }
-    const std::uint64_t rhsHash = hashRhsValues(ctx.system.b);
+    const ThermalCacheKey key{&graph, n, coeffSig, hashRhsValues(ctx.system.b)};
 
-    if (ctx.temperaturesBuffer.size() != n) ctx.temperaturesBuffer.assign(n, 0.0);
-    else std::fill(ctx.temperaturesBuffer.begin(), ctx.temperaturesBuffer.end(), 0.0);
+    ctx.temperaturesBuffer.assign(n, 0.0);
     std::vector<double>& temperatures = ctx.temperaturesBuffer;
     bool solved = false;
     std::string method = "LLT";
     const bool canReusePreviousSolution =
-        canReuseFactorization &&
-        ctx.solutionReuse.valid &&
-        ctx.solutionReuse.graphPtr == &graph &&
-        ctx.solutionReuse.n == n &&
-        ctx.solutionReuse.coeffSig == coeffSig &&
-        ctx.solutionReuse.rhsHash == rhsHash &&
-        ctx.solutionReuse.temperatures.size() == n;
+        canReuseFactorization && key.matches(ctx.solutionReuse) && ctx.solutionReuse.temperatures.size() == n;
     if (ctx.condensedMode) {
         if (!ctx.schur) {
             ctx.schur = std::make_shared<detail::ThermalSchur>();
@@ -703,22 +733,13 @@ void solveTemperaturesLinearDirect(ThermalNetwork& network,
         }
     }
 
-    ctx.solutionReuse.valid = !outletLimited;
-    ctx.solutionReuse.graphPtr = &graph;
-    ctx.solutionReuse.n = n;
-    ctx.solutionReuse.coeffSig = coeffSig;
-    ctx.solutionReuse.rhsHash = rhsHash;
+    key.store(ctx.solutionReuse, !outletLimited);
     ctx.solutionReuse.temperatures = temperatures;
     ctx.solutionReuse.method = stripRhsCachedSuffixes(method);
 
     for (size_t i = 0; i < n; ++i) graph[ctx.topology.parameterIndexToVertex[i]].current_t = temperatures[i];
     const bool canReusePostprocess =
-        !outletLimited && canReusePreviousSolution &&
-        ctx.postprocessReuse.valid &&
-        ctx.postprocessReuse.graphPtr == &graph &&
-        ctx.postprocessReuse.n == n &&
-        ctx.postprocessReuse.coeffSig == coeffSig &&
-        ctx.postprocessReuse.rhsHash == rhsHash;
+        !outletLimited && canReusePreviousSolution && key.matches(ctx.postprocessReuse);
 
     if (canReusePostprocess) {
         ++ctx.stats.postprocessReuse;
@@ -746,11 +767,7 @@ void solveTemperaturesLinearDirect(ThermalNetwork& network,
                 ? &ctx.system.constantRows : nullptr);
     }
 
-    ctx.postprocessReuse.valid = !outletLimited;
-    ctx.postprocessReuse.graphPtr = &graph;
-    ctx.postprocessReuse.n = n;
-    ctx.postprocessReuse.coeffSig = coeffSig;
-    ctx.postprocessReuse.rhsHash = rhsHash;
+    key.store(ctx.postprocessReuse, !outletLimited);
     ctx.postprocessReuse.converged = network.getLastThermalConverged();
     ctx.postprocessReuse.rmse = network.getLastThermalRmseBalance();
     ctx.postprocessReuse.maxBalance = network.getLastThermalMaxBalance();
@@ -778,14 +795,7 @@ std::optional<double> racNeutralTemperature(ThermalNetwork& network, const std::
         const auto signature = detail::computeCoeffSignatureBreakdown(graph, topo);
         trial.initWithPattern(topo.rowColsPattern);
         detail::buildLinearSystemAbsoluteFast(graph, topo, signature.enableSig, trial);
-        for (size_t row = 0; row < trial.unconstrainedRows.size(); ++row) {
-            if (!trial.unconstrainedRows[row]) continue;
-            if (std::abs(trial.b[row]) > 1e-12) return {};
-            const auto v = topo.parameterIndexToVertex[row];
-            trial.b[row] = ctx.temperatureReferenceGraph == &graph &&
-                v < ctx.unconstrainedTemperatureReference.size()
-                ? ctx.unconstrainedTemperatureReference[v] : graph[v].current_t;
-        }
+        if (fillUnconstrainedRows(trial, graph, ctx)) return {};
     } else {
         trial = ctx.system;
     }
