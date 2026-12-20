@@ -59,3 +59,46 @@ jobs:
           assert m["pressure_fallback_count"] == 1
           audit(model, out)
           PYTHON
+      - name: Replay identical input with only the supernode fallback removed
+        env:
+          PYTHONPATH: .:engine
+        run: |
+          python - <<'PYTHON'
+          from pathlib import Path
+          p = Path("engine/solver/core/ventilation/pressure_solver_orchestrate.cpp")
+          s = p.read_text()
+          start = s.index("    auto fallbackResult = PressureFallbackSolver(*this).run(")
+          end = s.index("    if (auto mixed = PressureMixedOpeningSolver", start)
+          p.write_text(s[:start] + s[end:])
+          PYTHON
+          git diff -- engine/solver/core/ventilation/pressure_solver_orchestrate.cpp
+          cmake --build engine/build-solver --target vtsimnx_solver -j3
+          python - <<'PYTHON'
+          import json, subprocess
+          from pathlib import Path
+          from scripts.paired_tokyo import digest
+          from scripts.verify_tokyo_matrix import audit
+          src, work = Path("pressure-replay"), Path("without-supernode")
+          work.mkdir()
+          data = (src/"input.json").read_bytes()
+          (work/"input.json").write_bytes(data)
+          exe = Path("engine/build/vtsimnx_solver").resolve(strict=True)
+          run = subprocess.run([exe, "input.json", "out.json"], cwd=work, stdout=subprocess.DEVNULL)
+          out = work/"out.json"
+          meta = json.loads(out.read_bytes())
+          print("NO_SUPERNODE", run.returncode, meta["status"], meta.get("error_code"), str(meta.get("error", ""))[:400])
+          print("NO_SUPERNODE_EVENTS", json.dumps(meta.get("pressure_diagnostics", {}).get("last_event"), ensure_ascii=False))
+          if meta["status"] != "ok":
+              assert meta.get("error_code") == "pressure_not_converged", meta.get("error_code")
+          else:
+              assert run.returncode == 0
+              audit(json.loads(data), out)
+              def hashes(path):
+                  root = path / json.loads((path/"out.json").read_bytes())["artifact_dir"]
+                  files = {p.name: digest(p) for p in root.glob("*.bin")}
+                  assert files
+                  files["schema.json"] = digest(root/"schema.json")
+                  return files
+              a, b = hashes(src), hashes(work)
+              print("NO_SUPERNODE_DIFF", sorted(k for k in a.keys() | b.keys() if a.get(k) != b.get(k)))
+          PYTHON
