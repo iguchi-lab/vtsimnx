@@ -13,7 +13,7 @@ concurrency:
 
 jobs:
   validate:
-    if: github.head_ref == 'refactor/420-compare-state'
+    if: github.head_ref == 'refactor/420-'
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     strategy:
