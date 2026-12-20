@@ -42,6 +42,41 @@ double capacitySearchWidthK(double heatDeltaW, double airFlowM3s) {
         archenv::DENSITY_DRY_AIR * archenv::SPECIFIC_HEAT_AIR * airFlowM3s);
     return std::clamp(2.0 * std::abs(heatDeltaW) / denom, 0.005, 0.25);
 }
+
+bool isDirectRoomCapacityUnit(const VertexProperties& unit) {
+    return unit.aircon_step.rac_enthalpy_load && !unit.aircon_step.humidity_overcool_hold &&
+        (unit.model == "RAC" || unit.model == "CRIEPI") && !unit.set_node.empty() &&
+        unit.in_node == unit.set_node && unit.control_mode == AirconControlMode::TemperaturePriority;
+}
+
+bool needsHumiditySearch(const VertexProperties& nodeProps, double airFlowRate) {
+    return aircon::humidity_control::enabled(nodeProps) && nodeProps.aircon_step.humidity_overcool_hold &&
+        nodeProps.aircon_control_state != AirconControlState::CapacityLimited &&
+        airFlowRate > aircon::tol::kHasFlowM3s && std::isfinite(nodeProps.aircon_step.humidity_supply_request);
+}
+
+bool tryCapacityFlowBoost(VentilationNetwork& ventNetwork, const VertexProperties& nodeProps,
+                          OperationMode mode, double equipmentMaxW, double fanFlowRate,
+                          bool ductCoolingFallback) {
+    const auto flow = aircon::airflow::computeTargetFlowFromProcessedHeat(
+        nodeProps, mode, equipmentMaxW, nodeProps.vol_zero, 0.0);
+    // A coil-temperature ceiling is NOT the equipment rating.
+    // Using that small ceiling here could reduce airflow and
+    // turn the requested-temperature retry into an extreme trial.
+    // A design-flow command is not the measured PQ operating point.
+    // For both sensible and enthalpy runs compare fan speed ratios before relaxing Troom.
+    const double threshold = fanFlowRate + aircon::airflow::kCapacityBoostFlowM3s;
+    if (!flow || !(ductCoolingFallback || *flow > threshold)) return false;
+    aircon::airflow::DuctCentralFlowWrite write;
+    write.ratioTol = aircon::airflow::kFanTrialRatioTol;
+    write.fixedFlowTolM3s = aircon::airflow::kCircuitFlowTolM3s;
+    if (ductCoolingFallback) {
+        write.fanUpdate = aircon::airflow::FanSpeedUpdate::IncreaseOnly;
+        write.increaseFixedFlowAbove = fanFlowRate;
+    }
+    return aircon::airflow::applyDuctCentralTargetFlow(
+        ventNetwork, nodeProps, mode, *flow, write);
+}
 } // namespace
 
 void AirconController::applyCoolingCoilCapacityCeiling(
@@ -165,37 +200,18 @@ AirconController::CapacityUnitOutcome AirconController::advanceCapacityLimitSear
             return CapacityUnitOutcome::Adjusted;
         if (!aircon::humidity_control::enabled(nodeProps) &&
             aircon::airflow::isDuctCentralModel(nodeProps) && equipmentMaxHeatCapacity &&
-            timestep_.capacityFlowBoost.insert(airconKey).second) {
-            const auto flow = aircon::airflow::computeTargetFlowFromProcessedHeat(
-                nodeProps, context.operationMode, *equipmentMaxHeatCapacity, nodeProps.vol_zero, 0.0);
-            // A coil-temperature ceiling is NOT the equipment rating.
-            // Using that small ceiling here could reduce airflow and
-            // turn the requested-temperature retry into an extreme trial.
-            // A design-flow command is not the measured PQ operating point.
-            // For both sensible and enthalpy runs compare fan speed ratios before relaxing Troom.
-            const double threshold = context.fanFlowRate + aircon::airflow::kCapacityBoostFlowM3s;
-            if (flow && (ductCoolingFallback || *flow > threshold)) {
-                aircon::airflow::DuctCentralFlowWrite write;
-                write.ratioTol = aircon::airflow::kFanTrialRatioTol;
-                write.fixedFlowTolM3s = aircon::airflow::kCircuitFlowTolM3s;
-                if (ductCoolingFallback) {
-                    write.fanUpdate = aircon::airflow::FanSpeedUpdate::IncreaseOnly;
-                    write.increaseFixedFlowAbove = context.fanFlowRate;
-                }
-                bool changed = aircon::airflow::applyDuctCentralTargetFlow(
-                    ventNetwork, nodeProps, context.operationMode, *flow, write);
-                if (changed) {
-                    timestep_.capacityLimitBracket.erase(airconKey);
-                    nodeProps.current_pre_temp = nodeProps.current_requested_pre_temp;
-                    if (outProposals) {
-                        auto proposal = makeAirconStateProposalBase(airconKey, nodeProps);
-                        proposal.reasons = AirconRecomputeReason::AirflowChanged;
-                        outProposals->push_back(std::move(proposal));
-                    }
-                    writeDomainLog(logs, "空調", "能力判定: 最大側風量で要求設定を再評価 " + airconKey);
-                    return CapacityUnitOutcome::FlowBoosted;
-                }
+            timestep_.capacityFlowBoost.insert(airconKey).second &&
+            tryCapacityFlowBoost(ventNetwork, nodeProps, context.operationMode, *equipmentMaxHeatCapacity,
+                                 context.fanFlowRate, ductCoolingFallback)) {
+            timestep_.capacityLimitBracket.erase(airconKey);
+            nodeProps.current_pre_temp = nodeProps.current_requested_pre_temp;
+            if (outProposals) {
+                auto proposal = makeAirconStateProposalBase(airconKey, nodeProps);
+                proposal.reasons = AirconRecomputeReason::AirflowChanged;
+                outProposals->push_back(std::move(proposal));
             }
+            writeDomainLog(logs, "空調", "能力判定: 最大側風量で要求設定を再評価 " + airconKey);
+            return CapacityUnitOutcome::FlowBoosted;
         }
         if (aircon::humidity_control::enabled(nodeProps) &&
             !timestep_.capacityLimitBracket.count(airconKey)) {
@@ -469,10 +485,7 @@ bool AirconController::checkAndAdjustCapacity(ThermalNetwork& thermalNetwork,
     // rooms, not to the spelling of the equipment keys. Keep the existing
     // order for remote controls, mixed fleets and humidity searches.
     const auto directRoom = [&](const Candidate& c) {
-        const auto& unit = thermalNetwork.getNode(c.key);
-        return unit.aircon_step.rac_enthalpy_load && !unit.aircon_step.humidity_overcool_hold &&
-            (unit.model == "RAC" || unit.model == "CRIEPI") && !unit.set_node.empty() &&
-            unit.in_node == unit.set_node && unit.control_mode == AirconControlMode::TemperaturePriority;
+        return isDirectRoomCapacityUnit(thermalNetwork.getNode(c.key));
     };
     if (candidates.size() > 1 && std::all_of(candidates.begin(), candidates.end(), directRoom)) {
         std::sort(candidates.begin(), candidates.end(), [&](const Candidate& a, const Candidate& b) {
@@ -502,9 +515,7 @@ bool AirconController::checkAndAdjustCapacity(ThermalNetwork& thermalNetwork,
         const auto& airconKey = candidate.key;
         auto& nodeProps = thermalNetwork.getNode(airconKey);
         const auto& context = candidate.context;
-        const bool searchHumidity = aircon::humidity_control::enabled(nodeProps) && nodeProps.aircon_step.humidity_overcool_hold &&
-            nodeProps.aircon_control_state != AirconControlState::CapacityLimited &&
-            context.airFlowRate > aircon::tol::kHasFlowM3s && std::isfinite(nodeProps.aircon_step.humidity_supply_request);
+        const bool searchHumidity = needsHumiditySearch(nodeProps, context.airFlowRate);
         if (!capacitySearchKey.empty() && (searchHumidity || airconKey != capacitySearchKey)) {
             // Revisit the deferred controller even if the other capacity
             // bracket closes without changing its setpoint in this pass.
