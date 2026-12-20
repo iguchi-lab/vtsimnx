@@ -1306,6 +1306,62 @@ std::optional<Method> predictionMethod(std::string_view mode) {
     return std::nullopt;
 }
 
+// Only the explicit moist equipment experiment needs a runtime snapshot.
+// Keep its rollback and diagnostics outside the common prediction dispatcher.
+struct MoistRacRollback {
+    simulation::detail::CoupledNetworkRuntimeState before;
+    bool pressureOk, thermalOk;
+    double thermalRmse, thermalMax;
+    std::string thermalMethod;
+    MoistRacRollback(VentilationNetwork& vent, ThermalNetwork& thermal)
+        : pressureOk(vent.getLastPressureConverged()), thermalOk(thermal.getLastThermalConverged()),
+          thermalRmse(thermal.getLastThermalRmseBalance()), thermalMax(thermal.getLastThermalMaxBalance()),
+          thermalMethod(thermal.getLastThermalMethod()) {
+        before.capture(thermal.getGraph(), vent.getGraph());
+    }
+    void restore(VentilationNetwork& vent, ThermalNetwork& thermal) const {
+        before.restore(thermal.getGraph(), vent.getGraph());
+        vent.refreshDensityCache();
+        vent.setLastPressureConverged(pressureOk);
+        thermal.syncFlowRatesFromVentilationNetwork(vent);
+        thermal.setLastThermalConvergence(thermalOk,thermalRmse,thermalMax,thermalMethod);
+    }
+};
+
+bool postprocessPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
+                           const SimulationConstants& constants, std::ostream& logs,
+                           bool hvac, const std::optional<MoistRacRollback>& rollback,
+                           const char** rejection) {
+    if (!hvac && !rollback) return true;
+    auto& ctx = thermal.directTContext();
+    const ThermalSolverLinearDirect::detail::ConstantRowPlan* balancePlan = nullptr;
+    if (hvac) {
+        // Existing dry HVAC: preserve the latent boundary update and cached
+        // constant rows. Moist HVAC has a local assembly and no HRV yet.
+        hrv::updateSupplyBoundaries(thermal,vent,false,logs,constants.logVerbosity,false,true);
+        const auto& plan = *ctx.dryAssembly;
+        auto& vg = vent.getGraph();
+        const auto& tg = thermal.getGraph();
+        for (auto v : boost::make_iterator_range(boost::vertices(vg)))
+            vg[v].current_t = tg[plan.thermalIndex[v]].current_t;
+        balancePlan = &plan.full.constantRows;
+    }
+    // required_heat_w must be computed before airflow/latent/controller trials.
+    ThermalSolverLinearDirect::detail::postprocessAndReport(
+        thermal,thermal.getGraph(),ctx.topology,boost::num_vertices(thermal.getGraph()),
+        ctx.topology.parameterIndexToVertex.size(),constants,
+        hvac ? "HVAC-Newton" : "Moist-RAC-Newton",logs,
+        std::chrono::high_resolution_clock::now(),ctx.stats,nullptr,false,balancePlan);
+    if (thermal.getLastThermalConverged()) return true;
+    if (rollback) {
+        rollback->restore(vent,thermal);
+        if (constants.logVerbosity > 0)
+            logs << "[beta-coupling] newton_moist_rac accepted=0 rejection=moist_rac_postprocess\n";
+    }
+    if (rejection) *rejection = rollback ? "moist_rac_postprocess" : "thermal_postprocess";
+    return false;
+}
+
 } // namespace
 
 bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
@@ -1318,13 +1374,8 @@ bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
     if (!method) return false;
     const bool hvac = *method == Method::HvacNewton;
     const bool moistRac = mode == "newton_moist_rac";
-    simulation::detail::CoupledNetworkRuntimeState before;
-    if (moistRac) before.capture(thermal.getGraph(), vent.getGraph());
-    const bool pressureOk = vent.getLastPressureConverged();
-    const bool thermalOk = thermal.getLastThermalConverged();
-    const double thermalRmse = thermal.getLastThermalRmseBalance();
-    const double thermalMax = thermal.getLastThermalMaxBalance();
-    const std::string thermalMethod = moistRac ? thermal.getLastThermalMethod() : "";
+    std::optional<MoistRacRollback> rollback;
+    if (moistRac) rollback.emplace(vent,thermal);
     const bool direct = isDirectMethod(*method);
     std::optional<NewtonProfile> profile;
     const char* flag = std::getenv("VTSIMNX_NEWTON_PROFILE");
@@ -1335,48 +1386,9 @@ bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
     if (refreshLimit) *refreshLimit = false;
     if (rejection) *rejection = result.rejection;
     if (profile) profile->enter(NewtonProfile::Control);
-    if (hvac && result.accepted) {
-        // Update latent boundaries with the same eta_x and recovery mode as
-        // the sequential path, then compute load before any fan/control trial.
-        hrv::updateSupplyBoundaries(thermal,vent,false,logs,constants.logVerbosity,false,true);
-        auto& ctx = thermal.directTContext();
-        const auto& plan = *ctx.dryAssembly;
-        auto& vg = vent.getGraph();
-        const auto& tg = thermal.getGraph();
-        for (auto v : boost::make_iterator_range(boost::vertices(vg)))
-            vg[v].current_t = tg[plan.thermalIndex[v]].current_t;
-        ThermalSolverLinearDirect::detail::postprocessAndReport(
-            thermal,thermal.getGraph(),ctx.topology,boost::num_vertices(thermal.getGraph()),
-            ctx.topology.parameterIndexToVertex.size(),constants,"HVAC-Newton",logs,
-            std::chrono::high_resolution_clock::now(),ctx.stats,nullptr,false,&plan.full.constantRows);
-        if (!thermal.getLastThermalConverged()) {
-            if (rejection) *rejection = "thermal_postprocess";
-            if (profile) profile->report(result,false);
-            return false;
-        }
-    }
-    if (moistRac && result.accepted) {
-        // The controller consumes required_heat_w before updating humidity
-        // and equipment state. Use the same balance as sequential DirectT;
-        // the moist trial's assembly is local, never reuse the dry plan.
-        auto& ctx = thermal.directTContext();
-        const auto& tg = thermal.getGraph();
-        ThermalSolverLinearDirect::detail::postprocessAndReport(
-            thermal,thermal.getGraph(),ctx.topology,boost::num_vertices(tg),
-            ctx.topology.parameterIndexToVertex.size(),constants,"Moist-RAC-Newton",logs,
-            std::chrono::high_resolution_clock::now(),ctx.stats,nullptr,false,nullptr);
-        if (!thermal.getLastThermalConverged()) {
-            before.restore(thermal.getGraph(), vent.getGraph());
-            vent.refreshDensityCache();
-            vent.setLastPressureConverged(pressureOk);
-            thermal.syncFlowRatesFromVentilationNetwork(vent);
-            thermal.setLastThermalConvergence(thermalOk,thermalRmse,thermalMax,thermalMethod);
-            if (rejection) *rejection = "moist_rac_postprocess";
-            if (constants.logVerbosity > 0)
-                logs << "[beta-coupling] " << mode << " accepted=0 rejection=moist_rac_postprocess\n";
-            if (profile) profile->report(result,false);
-            return false;
-        }
+    if (result.accepted && !postprocessPrediction(vent,thermal,constants,logs,hvac,rollback,rejection)) {
+        if (profile) profile->report(result,false);
+        return false;
     }
     if (refreshLimit) *refreshLimit = result.accepted &&
         (result.ductCoolingLimited || (result.ductHeatingLimited && constants.humidityCalc));
