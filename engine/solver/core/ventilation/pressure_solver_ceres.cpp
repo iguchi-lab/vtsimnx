@@ -1,3 +1,4 @@
+#include "core/ventilation/pressure_ceres_call.h"
 #include "core/ventilation/pressure_ceres_trials.h"
 #include "core/ventilation/pressure_newton.h"
 #include "core/ventilation/pressure_solver_trial_spec.h"
@@ -102,7 +103,7 @@ PressureCeresTrials::TrialResult PressureCeresTrials::runSolverTrial(
             normalized.AddResidualBlock(cost, new ceres::ScaledLoss(
                 problem.GetLossFunctionForResidualBlock(block), weight, ceres::DO_NOT_TAKE_OWNERSHIP), parameters);
         }
-        ceres::Solve(options, &normalized, &summary);
+        ventilation::solveWithCeres(options, &normalized, &summary);
         // Preserve original diagnostic cost units for subsequent fallback stages.
         summary.initial_cost /= weight;
         summary.final_cost /= weight;
@@ -114,7 +115,7 @@ PressureCeresTrials::TrialResult PressureCeresTrials::runSolverTrial(
             iteration.gradient_norm /= weight;
         }
     } else {
-        ceres::Solve(options, &problem, &summary);
+        ventilation::solveWithCeres(options, &problem, &summary);
     }
     logCeresTiming(startLog.empty() ? successLog : startLog, summary, logger);
     // trial「成功」= Ceres が CONVERGENCE を返し cost が有限。final_cost と ventTol は比較しない。
@@ -176,7 +177,7 @@ PressureCeresTrials::TrialResult PressureCeresTrials::runTwoStageRelaxation(
     options1.jacobi_scaling = true;
     options1.minimizer_progress_to_stdout = false;
 
-    ceres::Solve(options1, &problem, &summary);
+    ventilation::solveWithCeres(options1, &problem, &summary);
     logCeresTiming(labelStage1, summary, logger);
     if (afterStage1) {
         afterStage1(summary);
@@ -191,7 +192,7 @@ PressureCeresTrials::TrialResult PressureCeresTrials::runTwoStageRelaxation(
     options2.use_inner_iterations = true;
     options2.minimizer_progress_to_stdout = false;
 
-    ceres::Solve(options2, &problem, &summary);
+    ventilation::solveWithCeres(options2, &problem, &summary);
     logCeresTiming(labelStage2, summary, logger);
 
     TrialResult result;
@@ -236,7 +237,7 @@ PressureCeresTrials::TrialResult PressureCeresTrials::runUltraPreciseTrial(
         onTolerance(options.function_tolerance);
     }
 
-    ceres::Solve(options, &problem, &summary);
+    ventilation::solveWithCeres(options, &problem, &summary);
     logCeresTiming(labelTiming, summary, logger);
 
     TrialResult result;

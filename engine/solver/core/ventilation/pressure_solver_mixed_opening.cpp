@@ -1,3 +1,4 @@
+#include "core/ventilation/pressure_ceres_call.h"
 #include "core/ventilation/pressure_mixed_opening.h"
 #include "core/ventilation/flow_calculation.h"
 #include "core/ventilation/pressure_constraints.h"
@@ -68,7 +69,7 @@ std::optional<PressureSolveResult> PressureMixedOpeningSolver::tryMixedOpeningPr
     options.gradient_tolerance = 1e-14;
     options.parameter_tolerance = 1e-15;
     ceres::Solver::Summary summary;
-    ceres::Solve(options, &problem, &summary);
+    ventilation::solveWithCeres(options, &problem, &summary);
     // Recompute all flows from the original laws. Auxiliary flows are search variables only.
     const double massBalanceRelative = effectiveVentilationBalanceRelativeTolerance(constants);
     auto evaluation = flowEval_.evaluatePressureSolution(
