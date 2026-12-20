@@ -252,32 +252,54 @@ struct Model {
           plan(scratch ? *scratch : workspace(thermal)),
           pi(plan.pi), ti(plan.ti), retained(plan.retained), walls(plan.walls), full(plan.full) {}
 
-    bool prepareMoist(const ThermalNetwork& net, const SimulationConstants& constants) {
+    bool prepareMoist(ThermalNetwork& net, const SimulationConstants& constants) {
         if (constants.ventilationMoistDensity || constants.concentrationCalc ||
             !(constants.timestep > 0) || boost::num_vertices(tg) > 64) return false;
-        moist.enabled = true;
-        moist.dt = constants.timestep;
-        moist.humidityXnByVertex = net.moistEnthalpyHumidityXn();
-        moist.dedicatedStorage.assign(boost::num_vertices(tg),false);
         for (auto v : boost::make_iterator_range(boost::vertices(tg))) {
             const auto& node = tg[v];
             if (node.type == "layer" || node.type == "hrv" || node.type == "aircon" ||
                 !std::isfinite(node.current_x) || node.current_x < 0.) return false;
         }
+        auto& ctx = net.directTContext();
+        ThermalSolverLinearDirect::detail::ensureThermalTopology(net,ctx);
+        const auto* xn = net.moistEnthalpyHumidityXn();
+        const auto& airOnly = ctx.topology.vapourOnlyVertices;
+        if (!airOnly.empty() && (!xn || xn->size() < boost::num_vertices(tg) ||
+            ctx.temperatureReferenceGraph != &tg ||
+            ctx.unconstrainedTemperatureReference.size() < boost::num_vertices(tg))) return false;
         for (auto edge : boost::make_iterator_range(boost::edges(tg))) {
-            if (!tg[edge].current_enabled) continue;
-            if (thermal_edge_physics::vapourInjectionRate(tg[edge]) != 0.) return false;
-            if (!thermal_edge_physics::isAirCapacityEdge(tg,edge)) continue;
+            if (!tg[edge].current_enabled || !thermal_edge_physics::isAirCapacityEdge(tg,edge)) continue;
             const auto air = thermal_edge_physics::airVertexOfCapacityEdge(tg,edge);
             const auto cap = thermal_edge_physics::capacityRefVertexOfEdge(tg,edge);
-            if (tg[cap].calc_t || !moist.humidityXnByVertex ||
-                air >= moist.humidityXnByVertex->size()) return false;
-            if (thermal_edge_physics::isDedicatedAirCapacityEdge(tg[edge]))
-                moist.dedicatedStorage[air] = true;
+            if (tg[cap].calc_t || !xn || air >= xn->size()) return false;
         }
-        for (auto edge : boost::make_iterator_range(boost::edges(vg)))
-            if (vg[edge].current_enabled && vg[edge].current_humidity_generation != 0.) return false;
+        ThermalSolverLinearDirect::detail::prepareMoistStorage(net,constants,ctx,tg,boost::num_vertices(tg));
+        moist = ctx.topology.moist;
         return true;
+    }
+
+    void addMoistSources(ThermalNetwork& net) {
+        auto add = [&](Vertex v, double slope, double rhs) {
+            const int i = plan.row[v];
+            if (i < 0) return;
+            full.A[i].push_back(slope);
+            full.colIndices[i].push_back(i);
+            full.b[i] += rhs;
+        };
+        const auto& topo = net.directTContext().topology;
+        for (Vertex v : topo.vapourOnlyVertices) {
+            const auto& term = topo.vapourOnly.at(v);
+            add(v,term.slope,term.previousW);
+        }
+        // Before syncFlowRatesFromVentilationNetwork the schedule on the
+        // thermal copy can be stale. Injection stays at the declared target.
+        for (auto edge : boost::make_iterator_range(boost::edges(vg))) {
+            const double rate = thermal_edge_physics::vapourInjectionRate(vg[edge]);
+            if (rate == 0.) continue;
+            add(plan.thermalIndex[boost::target(edge,vg)],
+                -rate * archenv::SPECIFIC_HEAT_WATER_VAPOR,
+                rate * archenv::LATENT_HEAT_VAPORIZATION);
+        }
     }
 
     bool rebuild(ThermalNetwork& net, Result& result, const std::vector<bool>& extra) {
@@ -330,6 +352,8 @@ struct Model {
             const auto thermal = plan.thermalIndex[v];
             if (touchesVent[thermal]) ti[v] = row[thermal];
         }
+
+        if (moist.enabled) addMoistSources(net);
 
         // Each parallel edge contributes separately; prepare() sums duplicate entries.
         for (auto e : boost::make_iterator_range(boost::edges(tg))) {

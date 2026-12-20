@@ -498,7 +498,9 @@ bool reusableFactorization(detail::DirectTSolverContext& ctx, size_t n, std::uin
     return !ctx.condensedMode && analyzed && factorized && sameSize && sameCoefficients;
 }
 
-void prepareMoistStorage(ThermalNetwork& network, const SimulationConstants& constants,
+} // namespace
+
+void detail::prepareMoistStorage(ThermalNetwork& network, const SimulationConstants& constants,
                          detail::DirectTSolverContext& ctx, const Graph& graph, size_t curV) {
     ctx.topology.moist.enabled = constants.moistEnthalpyEnabled;
     ctx.topology.moist.dt = static_cast<double>(constants.timestep);
@@ -536,6 +538,7 @@ void prepareMoistStorage(ThermalNetwork& network, const SimulationConstants& con
     }
 }
 
+namespace {
 // Both the normal solve and the neutral-temperature trial hold isolated rows.
 // The caller decides how to report an unconnected source.
 std::optional<double> fillUnconstrainedRows(detail::LinearSystem& system, const Graph& graph,
@@ -597,7 +600,7 @@ void solveTemperaturesLinearDirect(ThermalNetwork& network,
     }
 
     // 湿りエンタルピー組立コンテキスト（係数署名より前に同期）
-    prepareMoistStorage(network, constants, ctx, graph, curV);
+    detail::prepareMoistStorage(network, constants, ctx, graph, curV);
 
     const detail::CoeffSignatureBreakdown coeffSigBreakdown =
         detail::computeCoeffSignatureBreakdown(graph, ctx.topology);

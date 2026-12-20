@@ -31,7 +31,16 @@ def test_moist_newton_vs_sequential(solver_workdir, monkeypatch, dt, balance, mo
     _check_non_hvac(solver_workdir, monkeypatch, dt, balance, humidity=True, enthalpy=True, moist_trial=moist_trial)
 
 
-def _check_non_hvac(solver_workdir, monkeypatch, dt, balance, humidity, enthalpy=False, moist_trial=None):
+@pytest.mark.parametrize("dt", [60, 300, 600, 3600])
+@pytest.mark.parametrize("dry_storage", [True, False])
+@pytest.mark.parametrize("source", ["vapor_injection", "room_evaporation"])
+def test_moist_newton_sources(solver_workdir, monkeypatch, dt, dry_storage, source):
+    _check_non_hvac(solver_workdir, monkeypatch, dt, "mass", humidity=True, enthalpy=True,
+                    moist_trial="newton_moist_repeat", dry_storage=dry_storage, source=source)
+
+
+def _check_non_hvac(solver_workdir, monkeypatch, dt, balance, humidity, enthalpy=False,
+                    moist_trial=None, dry_storage=True, source=None):
     raw = _raw_two_room_opening_case()
     raw["simulation"]["index"].update(
         timestep=dt, end=(datetime(2000, 1, 1) + timedelta(seconds=5 * dt)).isoformat())
@@ -39,6 +48,13 @@ def _check_non_hvac(solver_workdir, monkeypatch, dt, balance, humidity, enthalpy
     raw["nodes"][0]["p"] = [20., 20., -20., -20., 20., 20.]
     raw["nodes"][1]["t"] = [5.] * 6
     edges = ("out_h->room_a", "room_a->room_b", "room_b->out_l")
+
+    generation = [0., 1e-5, 2e-5, 0., 1e-5, 0.] if source else [0.] * 6
+    if source:
+        raw["ventilation_branches"][0].update(humidity_generation=generation, humidity_source_type=source)
+    if not dry_storage:
+        for node in raw["nodes"][2:]:
+            node.pop("thermal_mass", None)
 
     if humidity:
         raw["simulation"]["calc_flag"]["x"] = True
@@ -54,7 +70,7 @@ def _check_non_hvac(solver_workdir, monkeypatch, dt, balance, humidity, enthalpy
             monkeypatch.setenv("VTSIMNX_BETA_COUPLING", mode)
         out, art = run_from_raw(raw_config=deepcopy(raw), run_id=f"non_hvac_{humidity}_{mode}",
                                 tmp_base_dir=solver_workdir, add_surface=False,
-                                add_capacity=True, add_moisture_capacity=False)
+                                add_capacity=dry_storage, add_moisture_capacity=False)
         def series(name, key):
             return read_series(art, out, name, key)
         temps = [series("thermal_temperature", room) for room in ("room_a", "room_b")]
@@ -114,14 +130,17 @@ def _check_non_hvac(solver_workdir, monkeypatch, dt, balance, humidity, enthalpy
             qa -= 60.*(va-vapour(prev_a, prev_xa))/dt
             qb -= 60.*(vb-vapour(prev_b, prev_xb))/dt
         # Float32 T differencing at 60 s can amplify serialization errors.
-        assert abs(1e6 * (ta[k] - prev_a) / dt - qa) < 0.1
-        assert abs(1e6 * (tb[k] - prev_b) / dt - qb) < 0.1
+        if source == "vapor_injection":
+            qa += generation[k] * (2500800. + 1846.*ta[k])
+        capacity = 1e6 if dry_storage else 0.
+        assert abs(capacity * (ta[k] - prev_a) / dt - qa) < 0.1
+        assert abs(capacity * (tb[k] - prev_b) / dt - qb) < 0.1
         prev_a, prev_b = ta[k], tb[k]
         if humidity:
             # 50 m³ per room, reference dry air density 1.2 kg/m³.
             wa = max(m1[k], 0.) * (.006 - xa[k]) + max(-m2[k], 0.) * (xb[k] - xa[k])
             wb = max(m2[k], 0.) * (xa[k] - xb[k]) + max(-m3[k], 0.) * (.003 - xb[k])
-            assert abs(60. * (xa[k] - prev_xa) / dt - wa) < 2e-8
+            assert abs(60. * (xa[k] - prev_xa) / dt - wa - generation[k]) < 2e-8
             assert abs(60. * (xb[k] - prev_xb) / dt - wb) < 2e-8
             prev_xa, prev_xb = xa[k], xb[k]
 

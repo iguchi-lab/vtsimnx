@@ -325,6 +325,8 @@ struct DirectTSolverContext {
 
 DirectTSolverContext& defaultDirectTContext();
 void ensureThermalTopology(ThermalNetwork& network, DirectTSolverContext& ctx);
+void prepareMoistStorage(ThermalNetwork& network, const SimulationConstants& constants,
+                         DirectTSolverContext& ctx, const Graph& graph, size_t curV);
 
 // --- split implementation functions ---
 void rebuildTopologyCache(ThermalNetwork& network, const Graph& graph, size_t curV, size_t curE, TopologyCache& topo);
