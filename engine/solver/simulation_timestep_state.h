@@ -19,19 +19,12 @@ class AirconController;
 
 namespace simulation {
 
-// 全ステップ分の時系列入力。時変プロパティは各ステップでここから反映する。
-struct TimeSeriesInputs {
-    const std::vector<VertexProperties>& nodes;
-    const std::vector<EdgeProperties>& ventilationBranches;
-    const std::vector<EdgeProperties>& thermalBranches;
-};
-
+// 時系列は構築済みの各グラフが所有する。更新側は入力パーサーへの参照を保持しない。
 // ステップをまたぐ状態の更新: 時変プロパティの反映と、熱容量ノードへの前ステップ温度の受け渡し。
 class TimestepStateUpdater {
 public:
     // ネットワーク構築後に作る。熱容量ノードと参照ノードの対応をここで固定する。
-    TimestepStateUpdater(const TimeSeriesInputs& inputs,
-                         const ThermalNetwork& thermalNetwork,
+    TimestepStateUpdater(const ThermalNetwork& thermalNetwork,
                          const SimulationConstants& constants);
 
     beta_coupling::AutoHvac selector;
@@ -48,7 +41,6 @@ public:
     void retainTemperatures(const ThermalNetwork& thermalNetwork);
 
 private:
-    TimeSeriesInputs inputs_;
     bool temperatureCalc_ = false;
     std::vector<Vertex> capacityVertices_;
     std::vector<Vertex> capacityRefVertices_;

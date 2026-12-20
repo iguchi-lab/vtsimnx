@@ -310,15 +310,7 @@ void ThermalNetwork::setLastThermalConvergence(bool ok, double rmseBalance, doub
 }
 
 // タイムステップに応じてノードとエッジの時変プロパティを更新
-void ThermalNetwork::updatePropertiesForTimestep(const std::vector<VertexProperties>& allNodes,
-                                                  const std::vector<EdgeProperties>& thermalBranches,
-                                                 const std::vector<EdgeProperties>& ventilationBranches,
-                                                  long timestep) {
-    // 時系列を保持している graph 内のプロパティを更新（JSON再パースは不要）
-    (void)allNodes;
-    (void)thermalBranches;
-    (void)ventilationBranches;
-
+void ThermalNetwork::updatePropertiesForTimestep(long timestep) {
     // 時系列を持たない頂点・枝では updateForTimestep は何もしないので、対象を一度だけ集めて
     // それだけを更新する（全頂点・全枝を毎ステップなめるとメモリアクセスが重い）。
     if (!timestepUpdateCacheInitialized) {

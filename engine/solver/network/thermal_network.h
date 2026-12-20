@@ -154,11 +154,11 @@ public:
     void syncFlowRatesFromVentilationNetwork(const VentilationNetwork& ventNetwork);
 
     // タイムステップに応じてノードとエッジの時変プロパティを更新
-    void updatePropertiesForTimestep(const std::vector<VertexProperties>& allNodes,
-                                      const std::vector<EdgeProperties>& thermalBranches,
-                                      const std::vector<EdgeProperties>& ventilationBranches,
-                                      long timestep);
-
+    void updatePropertiesForTimestep(long timestep);
+    // Compatibility for callers that still pass the original input arrays.
+    void updatePropertiesForTimestep(const std::vector<VertexProperties>&, const std::vector<EdgeProperties>&,
+                                     const std::vector<EdgeProperties>&,
+                                     long timestep) { updatePropertiesForTimestep(timestep); }
 
     // 3) Solve
     void solveTemperature(const SimulationConstants& constants, std::ostream& logs);

@@ -97,9 +97,10 @@ public:
     void syncTemperaturesFromThermalNetwork(const ThermalNetwork& thermalNetwork);
     // 固定吹出・HRV境界も含め、輸送出力を共通節点状態に揃える。
     void syncTransportState(ConstNodeStateView nodeState);
-    void updatePropertiesForTimestep(const std::vector<VertexProperties>& allNodes,
-                                     const std::vector<EdgeProperties>& ventilationBranches,
-                                     long timestep);
+    void updatePropertiesForTimestep(long timestep);
+    // Compatibility for callers that still pass the original input arrays.
+    void updatePropertiesForTimestep(const std::vector<VertexProperties>&, const std::vector<EdgeProperties>&,
+                                     long timestep) { updatePropertiesForTimestep(timestep); }
 
     // 3) Solve
     // accepted / metrics / method を含む詳細結果。連成側はこちらを使う。
