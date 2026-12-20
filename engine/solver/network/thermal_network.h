@@ -167,7 +167,7 @@ public:
     // 専用出力
     // 温度（3系列）
     const std::vector<std::string>& getTemperatureKeys() const;
-    void collectThermalSeries(TimestepResult& out) const;
+    void collectThermalSeries(TimestepResult& out, const ArtifactIO::OutputSelection* selection = nullptr) const;
     std::vector<double> collectTemperatureValues() const;
     const std::vector<std::string>& getTemperatureKeysCapacity() const;
     std::vector<double> collectTemperatureValuesCapacity() const;

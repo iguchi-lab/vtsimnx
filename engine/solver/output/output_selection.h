@@ -8,7 +8,7 @@
 
 namespace ArtifactIO {
 
-// Compile once from the complete schema. Project only after diagnostics and retries.
+// Compile once from the first completed step. Later steps reuse the source indices.
 class OutputSelection {
     using Field = std::vector<float> TimestepResult::*;
     struct Projection {
@@ -19,6 +19,24 @@ class OutputSelection {
     std::vector<Projection> projections;
 
 public:
+    bool active() const { return !projections.empty(); }
+
+    const std::vector<std::size_t>* columns(Field field, std::size_t width) const {
+        for (const auto& plan : projections) {
+            if (plan.field != field) continue;
+            if (plan.width != width)
+                throw std::runtime_error("output_selection: source width differs from schema");
+            return &plan.indices;
+        }
+        return nullptr; // all columns
+    }
+
+    bool wants(Field field) const {
+        for (const auto& plan : projections)
+            if (plan.field == field) return !plan.indices.empty();
+        return true;
+    }
+
     void initialize(const nlohmann::json& simulation, OutputSchema& schema) {
         projections.clear();
         if (!simulation.contains("output_selection")) return;

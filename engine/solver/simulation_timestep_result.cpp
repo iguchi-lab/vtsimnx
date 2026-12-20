@@ -7,7 +7,7 @@
 #include "network/humidity_network.h"
 #include "network/thermal_network.h"
 #include "network/ventilation_network.h"
-#include "simulation_runner_helpers.h"
+#include "output_series.h"
 
 void buildTimestepResult(const SimulationConstants& constants,
                          VentilationNetwork& ventNetwork,
@@ -20,7 +20,14 @@ void buildTimestepResult(const SimulationConstants& constants,
                          TimestepResult& timestepResult,
                          long stepIndex) {
     simulation::data_profile::Timer dataTimer(simulation::data_profile::Phase::Collect);
-    using simulation::detail::convertDoublesToF32;
+    using simulation::detail::collectSeries;
+    using simulation::detail::OutputField;
+    const auto* selection = constants.outputSelection;
+    const auto wants = [&](OutputField field) { return !selection || selection->wants(field); };
+    const auto store = [&](OutputField field, const std::vector<double>& values) {
+        collectSeries(timestepResult, field, selection, values.size(),
+                      [&](std::size_t i) { return values[i]; });
+    };
 
     timestepResult.clearForReuse();
     if (constants.humidityCalc || constants.concentrationCalc) {
@@ -29,45 +36,60 @@ void buildTimestepResult(const SimulationConstants& constants,
 
     // 圧力を解かない固定流量の回路でも風量は出力する。
     if (constants.pressureCalc || constants.temperatureCalc || constants.humidityCalc || constants.concentrationCalc) {
-        ventNetwork.collectVentilationSeries(timestepResult, constants.pressureCalc, constants.ventilationMassBalance);
+        ventNetwork.collectVentilationSeries(timestepResult, constants.pressureCalc, constants.ventilationMassBalance, selection);
     }
 
     if (constants.temperatureCalc) {
-        thermalNetwork.collectThermalSeries(timestepResult);
+        thermalNetwork.collectThermalSeries(timestepResult, selection);
 
         const AirconController::OutputTrace trace{&logs, stepIndex};
-        const auto heat = airconController.collectHeatOutputs(thermalNetwork, flowRates, trace);
-        convertDoublesToF32(timestepResult.airconSensibleHeat, heat.sensible);
-        convertDoublesToF32(timestepResult.airconLatentHeat, heat.latent);
-        convertDoublesToF32(timestepResult.airconReheat, heat.reheat);
-        const auto room = airconController.collectRoomOutputs(thermalNetwork, trace);
-        convertDoublesToF32(timestepResult.airconRoomRH, room.relativeHumidity);
-        convertDoublesToF32(timestepResult.airconHumidityUnmet, room.humidityUnmet);
-        convertDoublesToF32(timestepResult.airconTemperatureUnmet, room.temperatureUnmet);
-        const auto power = airconController.collectPowerOutputs(thermalNetwork, flowRates, logs);
-        convertDoublesToF32(timestepResult.airconPower, power.powerW);
-        convertDoublesToF32(timestepResult.airconCOP, power.cop);
-        convertDoublesToF32(timestepResult.hrvSensibleHeat,
-                            hrv::collectSensibleRecoveredW(thermalNetwork, ventNetwork));
-        convertDoublesToF32(timestepResult.hrvLatentHeat,
-                            hrv::collectLatentRecoveredW(thermalNetwork, ventNetwork));
+        if (constants.logVerbosity >= 2 ||
+            wants(&TimestepResult::airconSensibleHeat) ||
+            wants(&TimestepResult::airconLatentHeat) ||
+            wants(&TimestepResult::airconReheat)) {
+            const auto heat = airconController.collectHeatOutputs(thermalNetwork, flowRates, trace);
+            store(&TimestepResult::airconSensibleHeat, heat.sensible);
+            store(&TimestepResult::airconLatentHeat, heat.latent);
+            store(&TimestepResult::airconReheat, heat.reheat);
+        }
+        if (constants.logVerbosity >= 2 ||
+            wants(&TimestepResult::airconRoomRH) ||
+            wants(&TimestepResult::airconHumidityUnmet) ||
+            wants(&TimestepResult::airconTemperatureUnmet)) {
+            const auto room = airconController.collectRoomOutputs(thermalNetwork, trace);
+            store(&TimestepResult::airconRoomRH, room.relativeHumidity);
+            store(&TimestepResult::airconHumidityUnmet, room.humidityUnmet);
+            store(&TimestepResult::airconTemperatureUnmet, room.temperatureUnmet);
+        }
+        if (constants.logVerbosity >= 2 ||
+            wants(&TimestepResult::airconPower) ||
+            wants(&TimestepResult::airconCOP)) {
+            const auto power = airconController.collectPowerOutputs(thermalNetwork, flowRates, logs);
+            store(&TimestepResult::airconPower, power.powerW);
+            store(&TimestepResult::airconCOP, power.cop);
+        }
+        if (wants(&TimestepResult::hrvSensibleHeat))
+            store(&TimestepResult::hrvSensibleHeat, hrv::collectSensibleRecoveredW(thermalNetwork, ventNetwork));
+        if (wants(&TimestepResult::hrvLatentHeat))
+            store(&TimestepResult::hrvLatentHeat, hrv::collectLatentRecoveredW(thermalNetwork, ventNetwork));
     }
 
-    if (constants.humidityCalc) {
-        convertDoublesToF32(
-            timestepResult.humidityX,
-            humidityNetwork.collectOutputValues(static_cast<const ThermalNetwork&>(thermalNetwork).nodeStateView()));
-        convertDoublesToF32(
-            timestepResult.humidityFlux,
-            ventNetwork.collectHumidityFluxValues());
-    }
-    if (constants.concentrationCalc) {
-        convertDoublesToF32(
-            timestepResult.concentrationC,
-            contaminantNetwork.collectOutputValues(static_cast<const ThermalNetwork&>(thermalNetwork).nodeStateView()));
-        convertDoublesToF32(
-            timestepResult.concentrationFlux,
-            ventNetwork.collectConcentrationFluxValues(constants,
-                static_cast<const ThermalNetwork&>(thermalNetwork).nodeStateView()));
+    if (constants.humidityCalc || constants.concentrationCalc) {
+        const auto state = static_cast<const ThermalNetwork&>(thermalNetwork).nodeStateView();
+        const auto edges = ventNetwork.getFlowRateKeys().size();
+        if (constants.humidityCalc) {
+            const auto& nodes = humidityNetwork.outputVertices(state);
+            collectSeries(timestepResult, &TimestepResult::humidityX, selection, nodes.size(),
+                          [&](std::size_t i) { return state.graph[nodes[i]].current_x; });
+            collectSeries(timestepResult, &TimestepResult::humidityFlux, selection, edges,
+                          [&](std::size_t i) { return ventNetwork.humidityFluxAt(i); });
+        }
+        if (constants.concentrationCalc) {
+            const auto& nodes = contaminantNetwork.outputVertices(state);
+            collectSeries(timestepResult, &TimestepResult::concentrationC, selection, nodes.size(),
+                          [&](std::size_t i) { return state.graph[nodes[i]].current_c; });
+            collectSeries(timestepResult, &TimestepResult::concentrationFlux, selection, edges,
+                          [&](std::size_t i) { return ventNetwork.concentrationFluxAt(i, constants, state); });
+        }
     }
 }

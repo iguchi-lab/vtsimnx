@@ -136,22 +136,26 @@ void VentilationNetwork::syncTransportState(ConstNodeStateView nodeState) {
     }
 }
 
+double VentilationNetwork::humidityFluxAt(std::size_t i) const {
+    const Edge e = flowRateEdgesOrdered[i];
+    const Vertex sv = boost::source(e, graph);
+    const Vertex tv = boost::target(e, graph);
+    const auto& ep = graph[e];
+    const double q = ep.flow_rate; // [m3/s], edge direction signed
+    const double mDot = PhysicalConstants::DENSITY_DRY_AIR * q * ep.advection_density_ratio;
+    if (q >= 0.0) {
+        return mDot * graph[sv].current_x;
+    } else {
+        return mDot * graph[tv].current_x;
+    }
+}
+
 std::vector<double> VentilationNetwork::collectHumidityFluxValues() const {
     (void)getFlowRateKeys();
     std::vector<double> values;
     values.resize(flowRateEdgesOrdered.size(), 0.0);
     for (size_t i = 0; i < flowRateEdgesOrdered.size(); ++i) {
-        const Edge e = flowRateEdgesOrdered[i];
-        const Vertex sv = boost::source(e, graph);
-        const Vertex tv = boost::target(e, graph);
-        const auto& ep = graph[e];
-        const double q = ep.flow_rate; // [m3/s], edge direction signed
-        const double mDot = PhysicalConstants::DENSITY_DRY_AIR * q * ep.advection_density_ratio;
-        if (q >= 0.0) {
-            values[i] = mDot * graph[sv].current_x;
-        } else {
-            values[i] = mDot * graph[tv].current_x;
-        }
+        values[i] = humidityFluxAt(i);
     }
     return values;
 }
@@ -166,23 +170,27 @@ std::vector<double> VentilationNetwork::collectMassFlowRateValues() const {
     return values;
 }
 
+double VentilationNetwork::concentrationFluxAt(std::size_t i, const SimulationConstants& constants, ConstNodeStateView nodeState) const {
+    const Edge e = flowRateEdgesOrdered[i];
+    const Vertex sv = boost::source(e, graph);
+    const Vertex tv = boost::target(e, graph);
+    const auto& ep = graph[e];
+    if (!ep.current_enabled || ep.flow_rate == 0.0) return 0.0;
+    const auto& up = graph[ep.flow_rate >= 0.0 ? sv : tv];
+    const auto it = nodeState.keyToVertex.find(up.key);
+    if (it == nodeState.keyToVertex.end()) return 0.0;
+    const auto& state = nodeState.graph[it->second];
+    const double qEff = transport::concentrationFlow(ep, state.current_t, state.current_x, constants) * (1.0 - ep.eta);
+    return qEff * state.current_c;
+}
+
 std::vector<double> VentilationNetwork::collectConcentrationFluxValues(
     const SimulationConstants& constants, ConstNodeStateView nodeState) const {
     (void)getFlowRateKeys();
     std::vector<double> values;
     values.resize(flowRateEdgesOrdered.size(), 0.0);
     for (size_t i = 0; i < flowRateEdgesOrdered.size(); ++i) {
-        const Edge e = flowRateEdgesOrdered[i];
-        const Vertex sv = boost::source(e, graph);
-        const Vertex tv = boost::target(e, graph);
-        const auto& ep = graph[e];
-        if (!ep.current_enabled || ep.flow_rate == 0.0) continue;
-        const auto& up = graph[ep.flow_rate >= 0.0 ? sv : tv];
-        const auto it = nodeState.keyToVertex.find(up.key);
-        if (it == nodeState.keyToVertex.end()) continue;
-        const auto& state = nodeState.graph[it->second];
-        const double qEff = transport::concentrationFlow(ep, state.current_t, state.current_x, constants) * (1.0 - ep.eta);
-        values[i] = qEff * state.current_c;
+        values[i] = concentrationFluxAt(i, constants, nodeState);
     }
     return values;
 }
@@ -202,22 +210,22 @@ FlowRateMap VentilationNetwork::collectFlowRateMap() const {
     return out;
 }
 
-void VentilationNetwork::collectVentilationSeries(TimestepResult& out, bool pressure, bool mass) const {
-    using simulation::detail::writeOutputSeries;
+void VentilationNetwork::collectVentilationSeries(TimestepResult& out, bool pressure, bool mass, const ArtifactIO::OutputSelection* selection) const {
+    using simulation::detail::collectSeries;
     if (pressure) {
         (void)getPressureKeys();
-        writeOutputSeries(out.pressure, pressureVerticesOrdered.size(), [&](std::size_t i) {
+        collectSeries(out, &TimestepResult::pressure, selection, pressureVerticesOrdered.size(), [&](std::size_t i) {
             return graph[pressureVerticesOrdered[i]].current_p;
         });
     } else {
         out.pressure.clear();
     }
     (void)getFlowRateKeys();
-    writeOutputSeries(out.flowRate, flowRateEdgesOrdered.size(), [&](std::size_t i) {
+    collectSeries(out, &TimestepResult::flowRate, selection, flowRateEdgesOrdered.size(), [&](std::size_t i) {
         return graph[flowRateEdgesOrdered[i]].flow_rate;
     });
     if (mass) {
-        writeOutputSeries(out.massFlowRate, flowRateEdgesOrdered.size(), [&](std::size_t i) {
+        collectSeries(out, &TimestepResult::massFlowRate, selection, flowRateEdgesOrdered.size(), [&](std::size_t i) {
             const auto& ep = graph[flowRateEdgesOrdered[i]];
             return PhysicalConstants::DENSITY_DRY_AIR * ep.flow_rate * ep.advection_density_ratio;
         });

@@ -45,6 +45,10 @@ public:
     // 4) Output APIs
     const std::vector<std::string>& getOutputKeys(ConstNodeStateView nodeState) const;
     std::vector<double> collectOutputValues(ConstNodeStateView nodeState) const;
+    const auto& outputVertices(ConstNodeStateView nodeState) const {
+        (void)getOutputKeys(nodeState);
+        return outputVerticesOrdered;
+    }
 
     // 5) Diagnostics / cache controls
     void invalidateCaches();

@@ -121,3 +121,39 @@ def test_humidity_mass_balance_finite_and_responds(solver_workdir):
     )
     assert_artifact_no_nan_inf(art, out)
     assert_convergence_from_log(read_solver_log(art, out), expect_thermal=True)
+
+
+@pytest.mark.physics
+@requires_solver
+def test_selected_humidity_artifacts_round_trip(solver_workdir):
+    import json
+
+    from vtsimnx.artifacts import decode_f32_series
+
+    def run(label, selection=None):
+        raw = _raw_humidity_advection_case()
+        if selection is not None:
+            raw["simulation"]["output_selection"] = selection
+        out, folder = run_from_raw(
+            raw_config=raw, run_id=label, tmp_base_dir=solver_workdir,
+            add_surface=False, add_capacity=True, add_moisture_capacity=False,
+        )
+        schema = json.loads((folder / "schema.json").read_text(encoding="utf-8"))
+
+        def decode(name):
+            data = (folder / out["result_files"][name]).read_bytes()
+            return decode_f32_series(data, schema, name, index_spec=raw["simulation"]["index"])
+
+        return decode
+
+    full = run("humidity_all")
+    selected = run("humidity_selected", {"humidity_x": ["room"], "humidity_flux": True})
+    temperature = run("temperature_only", {"thermal_temperature": ["room"]})
+    room = full("humidity_x")[["room"]]
+    assert room.shape == (6, 1) and room["room"].nunique() > 1
+    assert selected("humidity_x").equals(room)
+    assert selected("humidity_flux").equals(full("humidity_flux"))
+    assert selected("thermal_temperature").shape == (6, 0)
+    assert temperature("thermal_temperature").equals(full("thermal_temperature")[["room"]])
+    assert temperature("humidity_x").shape == (6, 0)
+    assert temperature("humidity_flux").shape == (6, 0)
