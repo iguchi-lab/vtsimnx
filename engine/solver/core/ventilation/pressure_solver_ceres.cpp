@@ -292,13 +292,13 @@ void PressureCeresTrials::searchPrimaryPressure(const SimulationConstants& const
 
     // まず自前の Gauss–Newton（疎 QR・直線探索）で解く。物理収支に合格すればそれを採り、
     // 合格しなければ（未収束・特異・直線探索失敗を含む）従来の Ceres 試行に進む。
-    // Validation: refine with Newton, try LM on failure, retain Ceres.
+    // Validation: keep original Ceres refinement; isolate ordinary LM retries.
     setup.newtonAttempted = false;
     setup.newtonAccepted = false;
     setup.newtonIterations = 0;
-    {
+    if (!refineForCoupling) {
         ventilation::PressureNewtonOptions newtonOptions;
-        newtonOptions.residualTol = refineForCoupling ? std::min(1e-13, 0.1 * massBalanceMaxAbs) : 0.1 * massBalanceMaxAbs;
+        newtonOptions.residualTol = 0.1 * massBalanceMaxAbs;
         // 反復上限は Ceres 試行と同じ maxInnerIterations を超えない
         newtonOptions.maxIterations = static_cast<int>(std::min<std::size_t>(30, constants.maxInnerIterations));
         auto newton = cache ? cache->solve(newtonOptions)
