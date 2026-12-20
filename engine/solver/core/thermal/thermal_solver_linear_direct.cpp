@@ -6,6 +6,7 @@
 
 #include "aircon/heating_constraint.h"
 #include "aircon/aircon_latent.h"
+#include "aircon/fixed_return_cooling.h"
 #include <algorithm>
 #include <optional>
 #include <cstdlib>
@@ -190,14 +191,8 @@ bool solveCoolingConstraint(Graph& graph, detail::DirectTSolverContext& ctx,
     if (!(x >= 0.) || !std::isfinite(x)) return false;
     const double mass = thermal_moist_air::massFlowKgPerS(flow);
     const double g = mass * archenv::SPECIFIC_HEAT_AIR;
-    auto coil = [&](double tr, double ts) {
-        AirconValidationData d{};
-        d.indoorTemp = tr;
-        d.airconTemp = ts;
-        d.indoorX = x;
-        return aircon::latent::estimateLatentProcess(d, OperationMode::Cooling,
-            g * std::max(0., tr - ts), flow, unit, /*moistEnthalpyEnabled=*/true);
-    };
+    const aircon::latent::FixedReturnCoolingLaw law{unit,x,flow,g};
+    auto coil = [&](double tr, double ts) { return law.loads(tr,ts); };
     // For moist advection the outlet column represents enthalpy at
     // the old supply humidity. Express it in watts before changing x.
     auto demand = [&](double tr, double ts) {
@@ -213,19 +208,7 @@ bool solveCoolingConstraint(Graph& graph, detail::DirectTSolverContext& ctx,
     const bool floorActive = unit.control_mode == AirconControlMode::HumidityPriority ||
         aircon::latent::usesPhysicalCoil(unit);
     auto feasible = [&](double tr, double ts, const auto& loads) {
-        return ts <= tr && (unit.model != "RAC" || ts >= 5.) &&
-            (!floorActive || loads.coilTemp >= unit.min_coil_temperature) &&
-            aircon::latent::totalHeatCapacity(loads) <= maxQ;
-    };
-    // Invert the monotone forward coil at a prescribed total enthalpy drop.
-    auto discharge = [&](double tr, double q) {
-        double lo = std::max(-80., tr - q/g), hi = tr;
-        for (int n = 0; n < 40; ++n) {
-            const double mid = (lo + hi) * .5;
-            if (aircon::latent::totalHeatCapacity(coil(tr, mid)) > q) lo = mid;
-            else hi = mid;
-        }
-        return hi;
+        return law.feasible(tr,ts,loads,maxQ,floorActive);
     };
     const double target = unit.aircon_control_state == AirconControlState::CapacityLimited &&
         unit.control_mode == AirconControlMode::TemperaturePriority ?
@@ -250,7 +233,7 @@ bool solveCoolingConstraint(Graph& graph, detail::DirectTSolverContext& ctx,
     // for dry advection, total for moist). Keep an attainable lower end.
     auto roomAt = [&](double q) { return t[i] + (q0 - q)/k; };
     auto supplyAt = [&](double q) {
-        return moist ? discharge(roomAt(q), q) : roomAt(q) - q/g;
+        return moist ? law.discharge(roomAt(q), q) : roomAt(q) - q/g;
     };
     auto allowed = [&](double q) {
         const double tr = roomAt(q), ts = supplyAt(q);

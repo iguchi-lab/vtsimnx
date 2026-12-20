@@ -1,5 +1,6 @@
 #include "core/ventilation/air_density.h"
 #include "aircon/heating_constraint.h"
+#include "aircon/fixed_return_cooling.h"
 #include "aircon/aircon_latent.h"
 #include "aircon/aircon_airflow.h"
 #include "core/dry_coupling.h"
@@ -253,12 +254,11 @@ struct Model {
           plan(scratch ? *scratch : workspace(thermal)),
           pi(plan.pi), ti(plan.ti), retained(plan.retained), walls(plan.walls), full(plan.full) {}
 
-    // First HVAC extension: one running, direct-return CRIEPI heater, with
-    // both airflow branches prescribed. A capacity-limited or cooling state
-    // needs the sequential coil constraint solver and is deliberately excluded.
-    bool eligibleMoistHeating(const VertexProperties& ac) const {
+    // A single running direct-return CRIEPI with prescribed airflow.
+    // Capacity-limited states still require the sequential control solver.
+    bool eligibleMoistDirectReturn(const VertexProperties& ac, bool cooling) const {
         if (!ac.calc_t || !ac.on || ac.model != "CRIEPI" ||
-            ac.current_mode != AirconRequestedMode::Heating ||
+            ac.current_mode != (cooling ? AirconRequestedMode::Cooling : AirconRequestedMode::Heating) ||
             ac.in_node.empty() || ac.in_node != ac.set_node ||
             ac.control_mode != AirconControlMode::TemperaturePriority ||
             ac.aircon_control_state != AirconControlState::SetpointControlled ||
@@ -277,7 +277,7 @@ struct Model {
         return inlet == 1 && outlet == 1;
     }
 
-    bool prepareMoist(ThermalNetwork& net, const SimulationConstants& constants, bool directReturn) {
+    bool prepareMoist(ThermalNetwork& net, const SimulationConstants& constants, bool directReturn, bool cooling) {
         if (constants.ventilationMoistDensity || constants.concentrationCalc ||
             !(constants.timestep > 0) || boost::num_vertices(tg) > 64) return false;
         unsigned units = 0;
@@ -286,13 +286,14 @@ struct Model {
             if (node.type == "layer" || node.type == "hrv" ||
                 !std::isfinite(node.current_x) || node.current_x < 0.) return false;
             if (node.type == "aircon") {
-                if (!directReturn || ++units > 1 || !eligibleMoistHeating(node)) return false;
+                if (!directReturn || ++units > 1 || !eligibleMoistDirectReturn(node,cooling)) return false;
                 for (auto e : boost::make_iterator_range(boost::edges(tg)))
                     if ((boost::source(e,tg) == v || boost::target(e,tg) == v) &&
                         tg[e].type != "advection") return false;
             }
         }
         if (directReturn && units != 1) return false;
+        if (cooling && !aircon::capacity::directCapacityEnabled()) return false;
         auto& ctx = net.directTContext();
         ThermalSolverLinearDirect::detail::ensureThermalTopology(net,ctx);
         const auto* xn = net.moistEnthalpyHumidityXn();
@@ -1042,12 +1043,15 @@ struct TrialCandidate {
         return false;
     }
 
-    bool verifyMoistHeating() const {
-        if (model.outlets.size() != 1) return reject("moist_rac_setpoint");
-        const int i = model.outlets.front();
-        const int room = model.full.colIndices[i].front();
-        const auto& ac = model.tg[model.retained[i]];
-        const double inletX = model.tg[model.retained[room]].current_x;
+    struct CoolingCommit {
+        int index;
+        double temperature, humidity, condensate;
+    };
+    std::optional<CoolingCommit> cooling;
+    TrialCandidate(const Model& m, const Vec& candidate, const Evaluation& evaluation, Result& r)
+        : model(m), y(candidate), ev(evaluation), result(r) {}
+
+    std::optional<double> directReturnFlow(const VertexProperties& ac) const {
         double inlet = 0., outlet = 0.;
         const auto& graph = model.vg;
         for (const auto& f : model.stagedFlows) {
@@ -1056,22 +1060,78 @@ struct TrialCandidate {
             if (a == ac.in_node && b == ac.key) inlet += f.volume * f.ratio;
             if (a == ac.key && b == ac.in_node) outlet += f.volume * f.ratio;
         }
-        const double lift = model.x[i] - model.x[room];
         if (!(inlet > archenv::FLOW_RATE_MIN && outlet > archenv::FLOW_RATE_MIN) ||
-            std::abs(inlet-outlet) > 1e-9 || !(lift > 0.) || model.x[i] > 60.)
-            return reject("moist_rac_circuit");
+            std::abs(inlet-outlet) > 1e-9) return {};
+        return inlet;
+    }
+
+    bool verifyMoistHeating() const {
+        if (model.outlets.size() != 1) return reject("moist_rac_setpoint");
+        const int i = model.outlets.front();
+        const int room = model.full.colIndices[i].front();
+        const auto& ac = model.tg[model.retained[i]];
+        const double inletX = model.tg[model.retained[room]].current_x;
+        const auto flow = directReturnFlow(ac);
+        const double lift = model.x[i] - model.x[room];
+        if (!flow || !(lift > 0.) || model.x[i] > 60.) return reject("moist_rac_circuit");
         std::string source;
         const auto limit = aircon::capacity::resolveMaxHeatCapacity(ac, OperationMode::Heating, source);
-        const double load = thermal_moist_air::massFlowKgPerS(inlet) *
+        const double load = thermal_moist_air::massFlowKgPerS(*flow) *
             thermal_moist_air::moistAirCp(inletX) * lift;
         const double actual = thermal_moist_air::signedProcessedHeatW(
-            model.x[room],inletX,model.x[i],ac.current_x,inlet,true);
+            model.x[room],inletX,model.x[i],ac.current_x,*flow,true);
         // Match DirectT's heating limit including its artifact-rounding margin.
         // A stale humidity boundary also must not exceed the equipment limit.
         if (!limit || !std::isfinite(*limit) || !std::isfinite(load) ||
             !std::isfinite(actual) || actual <= 0. || std::max(load,actual) > *limit - 0.01)
             return reject("moist_rac_capacity");
         return true;
+    }
+
+    bool stageMoistCooling(const SimulationConstants& constants) {
+        if (model.outlets.size() != 1) return reject("moist_rac_setpoint");
+        const int i = model.outlets.front(), room = model.full.colIndices[i].front();
+        const auto& ac = model.tg[model.retained[i]];
+        const auto flow = directReturnFlow(ac);
+        if (!flow) return reject("moist_rac_circuit");
+        const double tr = model.x[room], xr = model.tg[model.retained[room]].current_x;
+        const double q = -thermal_moist_air::signedProcessedHeatW(tr,xr,model.x[i],ac.current_x,*flow,true);
+        std::string source;
+        const auto limit = aircon::capacity::resolveMaxHeatCapacity(ac,OperationMode::Cooling,source);
+        if (!limit || !std::isfinite(*limit) || !(q > 0.) || q > *limit - 0.01)
+            return reject("moist_rac_capacity");
+        const aircon::latent::FixedReturnCoolingLaw law{
+            ac,xr,*flow,thermal_moist_air::massFlowKgPerS(*flow)*archenv::SPECIFIC_HEAT_AIR};
+        // The frozen-X PT trial fixes the delivered enthalpy. Repartition
+        // the discharge into T and X with the sequential coil inverse.
+        // Both AC branches are fixed-volume and touch just this room, so
+        // preserving supply enthalpy preserves its heat balance and airflow.
+        const double ts = law.discharge(tr,q);
+        const auto loads = law.loads(tr,ts);
+        if (!(ts > -80. && ts < 120.) || !std::isfinite(loads.supplyX) || loads.supplyX < 0. ||
+            loads.supplyX > xr || loads.reheatCapacity != 0. ||
+            !std::isfinite(loads.condensationRateKgPerS) || loads.condensationRateKgPerS < 0. ||
+            !law.feasible(tr,ts,loads,*limit-.01,aircon::latent::usesPhysicalCoil(ac)))
+            return reject("moist_rac_coil");
+        const double actual = -thermal_moist_air::signedProcessedHeatW(tr,xr,ts,loads.supplyX,*flow,true);
+        const double tolerance = std::min(heatTol,effectiveThermalBalanceToleranceW(constants));
+        if (!std::isfinite(actual) || std::abs(actual-q) > tolerance ||
+            std::abs(aircon::latent::totalHeatCapacity(loads)-q) > tolerance)
+            return reject("moist_rac_enthalpy");
+        cooling = CoolingCommit{i, ts, loads.supplyX, loads.condensationRateKgPerS};
+        return true;
+    }
+
+    bool verifyMoistEquipment(const SimulationConstants& constants, bool moistRac, bool moistCooling) {
+        return !moistRac || (moistCooling ? stageMoistCooling(constants) : verifyMoistHeating());
+    }
+
+    void commitCooling(Graph& graph) const {
+        if (!cooling) return;
+        auto& ac = graph[model.retained[cooling->index]];
+        ac.current_t = cooling->temperature;
+        ac.current_x = cooling->humidity;
+        ac.aircon_moisture_removal_kg_s = cooling->condensate;
     }
 
     bool verifyDirect(const SimulationConstants& constants) const {
@@ -1151,6 +1211,7 @@ struct TrialCandidate {
         for (int i=0; i<n; ++i) tg[model.retained[i]].current_t = model.x[i];
         for (std::size_t i=0; i<model.walls.size(); ++i)
             tg[model.walls[i]].current_t = model.x[n+i];
+        commitCooling(tg);
         if (solveDuct && model.duct->limited) {
             const int coil = model.outlets.front();
             auto& ac = tg[model.retained[coil]];
@@ -1179,6 +1240,8 @@ struct TrialCandidate {
         for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
             if (model.pi[v]>=0) graph[v].current_p=y[model.pi[v]];
             if (model.ti[v]>=0) graph[v].current_t=y[np+model.ti[v]];
+            if (cooling && model.ti[v] == cooling->index)
+                graph[v].current_t = cooling->temperature;
         }
         if (direct) {
             vent.refreshDensityCache();
@@ -1213,7 +1276,7 @@ static bool supportsTrial(const SimulationConstants& c, Method method, bool duct
 
 static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
                const SimulationConstants& constants, Method method, NewtonProfile* profile, bool solveDuct = false,
-               bool refresh = false, bool moistRac = false) {
+               bool refresh = false, bool moistRac = false, bool moistCooling = false) {
     Result result;
     const auto reject = [&](const char* reason) {
         result.rejection = reason;
@@ -1228,7 +1291,7 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
                    !(effectiveThermalBalanceToleranceW(constants) > 0))) return reject("invalid_tolerance");
     ventilation::flow_curve::applySimulationTuning(constants);
     Model model(graph,thermal,method);
-    if (moistTrial && !model.prepareMoist(thermal,constants,moistRac)) return reject("moist_ineligible");
+    if (moistTrial && !model.prepareMoist(thermal,constants,moistRac,moistCooling)) return reject("moist_ineligible");
     if (!model.build(thermal,result,hvac,profile)) return reject("model_build");
     if (profile) profile->enter(NewtonProfile::Iteration);
     const int n = model.nt, np = model.np;
@@ -1263,10 +1326,10 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
                 if (action == DuctTrial::Action::Reject) return result;
             }
             if (!model.checkFull(y,ev,result,direct)) return reject("full_balance");
-            const TrialCandidate candidate{model, y, ev, result};
+            TrialCandidate candidate(model, y, ev, result);
             if (direct) {
                 if (!candidate.verifyDirect(constants)) return result;
-                if (moistRac && !candidate.verifyMoistHeating()) return result;
+                if (!candidate.verifyMoistEquipment(constants,moistRac,moistCooling)) return result;
                 if (profile) profile->enter(NewtonProfile::Commit);
                 if (!candidate.commitDirect(thermal, graph, hvac, solveDuct, refresh)) return result;
             }
@@ -1299,7 +1362,8 @@ namespace {
 std::optional<Method> predictionMethod(std::string_view mode) {
     if (mode == "auto_hvac" || mode == "newton_hvac") return Method::HvacNewton;
     if (mode == "newton_direct") return Method::DirectNewton;
-    if (mode == "newton_moist" || mode == "newton_moist_repeat" || mode == "newton_moist_rac") return Method::MoistNewton;
+    if (mode == "newton_moist" || mode == "newton_moist_repeat" || mode == "newton_moist_rac" || mode == "newton_moist_rac_cool")
+        return Method::MoistNewton;
     if (mode == "newton") return Method::Newton;
     if (mode == "anderson") return Method::Anderson;
     if (mode == "picard") return Method::Picard;
@@ -1331,7 +1395,7 @@ struct MoistRacRollback {
 bool postprocessPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
                            const SimulationConstants& constants, std::ostream& logs,
                            bool hvac, const std::optional<MoistRacRollback>& rollback,
-                           const char** rejection) {
+                           const char** rejection, std::string_view mode) {
     if (!hvac && !rollback) return true;
     auto& ctx = thermal.directTContext();
     const ThermalSolverLinearDirect::detail::ConstantRowPlan* balancePlan = nullptr;
@@ -1356,7 +1420,7 @@ bool postprocessPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
     if (rollback) {
         rollback->restore(vent,thermal);
         if (constants.logVerbosity > 0)
-            logs << "[beta-coupling] newton_moist_rac accepted=0 rejection=moist_rac_postprocess\n";
+            logs << "[beta-coupling] " << mode << " accepted=0 rejection=moist_rac_postprocess\n";
     }
     if (rejection) *rejection = rollback ? "moist_rac_postprocess" : "thermal_postprocess";
     return false;
@@ -1373,7 +1437,8 @@ bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
     const auto method = predictionMethod(mode);
     if (!method) return false;
     const bool hvac = *method == Method::HvacNewton;
-    const bool moistRac = mode == "newton_moist_rac";
+    const bool moistCooling = mode == "newton_moist_rac_cool";
+    const bool moistRac = moistCooling || mode == "newton_moist_rac";
     std::optional<MoistRacRollback> rollback;
     if (moistRac) rollback.emplace(vent,thermal);
     const bool direct = isDirectMethod(*method);
@@ -1382,11 +1447,11 @@ bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
     if (flag && std::string_view(flag)=="1") profile.emplace();
     const auto result = solveTrial(vent, thermal, constants, *method,
                                    profile ? &*profile : nullptr, solveDuct,
-                                   refreshLimit && *refreshLimit, moistRac);
+                                   refreshLimit && *refreshLimit, moistRac, moistCooling);
     if (refreshLimit) *refreshLimit = false;
     if (rejection) *rejection = result.rejection;
     if (profile) profile->enter(NewtonProfile::Control);
-    if (result.accepted && !postprocessPrediction(vent,thermal,constants,logs,hvac,rollback,rejection)) {
+    if (result.accepted && !postprocessPrediction(vent,thermal,constants,logs,hvac,rollback,rejection,mode)) {
         if (profile) profile->report(result,false);
         return false;
     }

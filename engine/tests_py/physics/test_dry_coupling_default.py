@@ -296,7 +296,18 @@ def test_moist_newton_direct_return_fallback(solver_workdir, monkeypatch, dt, op
 @pytest.mark.parametrize("dt", [60, 300, 600, 3600])
 @pytest.mark.parametrize("balance", ["volume", "mass"])
 def test_moist_newton_fixed_return_heating(solver_workdir, monkeypatch, dt, balance):
-    """One running CRIEPI heater, no change to the outer controller."""
+    _check_moist_fixed_return(solver_workdir, monkeypatch, dt, balance, "HEATING", .004)
+
+
+@pytest.mark.parametrize("dt", [60, 300, 600, 3600])
+@pytest.mark.parametrize("balance", ["volume", "mass"])
+@pytest.mark.parametrize("x", [.006, .018], ids=["dry", "humid"])
+def test_moist_newton_fixed_return_cooling(solver_workdir, monkeypatch, dt, balance, x):
+    _check_moist_fixed_return(solver_workdir, monkeypatch, dt, balance, "COOLING", x)
+
+
+def _check_moist_fixed_return(solver_workdir, monkeypatch, dt, balance, operation, x):
+    """One running CRIEPI, no change to the outer controller."""
     from .test_hvac_onoff import _raw_hvac_onoff_case
     from .helpers import assert_artifact_no_nan_inf
 
@@ -306,13 +317,19 @@ def test_moist_newton_fixed_return_heating(solver_workdir, monkeypatch, dt, bala
     sim["calc_flag"]["x"] = True
     sim["coupling"] = {"moisture_enabled": True, "moist_enthalpy_enabled": True}
     sim["ventilation_balance"] = balance
+    cooling = operation == "COOLING"
+    target = 26. if cooling else 22.
     for node in raw["nodes"]:
         room = node["key"].startswith("room_")
-        node.update(calc_x=room, x=.004, t=(21.99 if node["key"] == "room_a" else 20.) if room else 10.)
+        temperature = (target + (.01 if cooling else -.01) if node["key"] == "room_a"
+                       else (28. if cooling else 20.)) if room else (34. if cooling else 10.)
+        node.update(calc_x=room, x=x, t=temperature)
+    if cooling:
+        raw["thermal_branches"].append({"key": "void->room_a", "heat_generation": 1300.})
     for branch in raw["ventilation_branches"]:
         branch["area"] *= .01
     raw["aircon"] = _raw_hvac_onoff_case()["aircon"]
-    raw["aircon"][0].update(set="room_a", outside="out_h", pre_temp=22., mode=["HEATING"]*6)
+    raw["aircon"][0].update(set="room_a", outside="out_h", pre_temp=target, mode=[operation]*6)
 
     def run(mode):
         monkeypatch.setenv("VTSIMNX_BETA_COUPLING", mode)
@@ -336,8 +353,9 @@ def test_moist_newton_fixed_return_heating(solver_workdir, monkeypatch, dt, bala
         return series, read_solver_log(path, out)
 
     reference, _ = run("0")
-    trial, log = run("newton_moist_rac")
-    assert "newton_moist_rac accepted=1" in log
+    mode = "newton_moist_rac_cool" if cooling else "newton_moist_rac"
+    trial, log = run(mode)
+    assert f"{mode} accepted=1" in log
     tolerances = {"thermal_temperature": 5e-5, "humidity_x": 2e-8,
                   "vent_pressure": 2e-4, "vent_flow_rate": 2e-6,
                   "aircon_sensible_heat": .05, "aircon_latent_heat": .05,
@@ -347,5 +365,56 @@ def test_moist_newton_fixed_return_heating(solver_workdir, monkeypatch, dt, bala
     sensible = trial["aircon_sensible_heat", "AC1"]
     latent = trial["aircon_latent_heat", "AC1"]
     assert any(q > 1. for q in sensible)
-    assert all(q + l <= 5400.01 for q, l in zip(sensible, latent))
-    assert all(abs(x) <= .05 for x in latent)
+    maximum = 3300.01 if cooling else 5400.01
+    assert all(q + l <= maximum for q, l in zip(sensible, latent))
+    if cooling and x > .01:
+        assert any(l > 1. for l in latent), "humid cooling case must exercise dehumidification"
+    else:
+        assert all(abs(l) <= .05 for l in latent)
+
+    # Independently reconstruct processed heat from serialized states.
+    tr, ts = (trial["thermal_temperature", k] for k in ("room_a", "AC1"))
+    xr, xs = (trial["humidity_x", k] for k in ("room_a", "AC1"))
+    flow = trial["vent_flow_rate", "room_a->AC1"]
+    def h(t, humidity):
+        return 1006.*t + (2500800.+1846.*t)*humidity
+    for k, q in enumerate(sensible):
+        if q <= 1.:
+            continue
+        mass = 1.2 * flow[k]  # fixed-volume equipment branches use reference density
+        expected = mass * abs(h(tr[k],xr[k])-h(ts[k],xs[k]))
+        assert q + latent[k] == pytest.approx(expected, abs=.02, rel=0)
+
+
+def test_moist_newton_fixed_return_cooling_limit_fallback(solver_workdir, monkeypatch):
+    from .test_hvac_onoff import _raw_hvac_onoff_case
+    from .helpers import assert_artifact_no_nan_inf
+
+    raw = _raw_two_room_opening_case()
+    sim = raw["simulation"]
+    dt = 300
+    sim["index"].update(timestep=dt, end=(datetime(2000, 1, 1) + timedelta(seconds=5*dt)).isoformat())
+    sim["calc_flag"]["x"] = True
+    sim["coupling"] = {"moisture_enabled": True, "moist_enthalpy_enabled": True}
+    for node in raw["nodes"]:
+        room = node["key"].startswith("room_")
+        node.update(calc_x=room, x=.006, t=26. if room else 34.)
+    for branch in raw["ventilation_branches"]:
+        branch["area"] *= .01
+    raw["thermal_branches"].append({"key": "void->room_a", "heat_generation": 3800.})
+    raw["aircon"] = _raw_hvac_onoff_case()["aircon"]
+    raw["aircon"][0].update(set="room_a", outside="out_h", pre_temp=26., mode=["COOLING"]*6)
+
+    def run(mode):
+        monkeypatch.setenv("VTSIMNX_BETA_COUPLING", mode)
+        out, path = run_from_raw(raw_config=deepcopy(raw), run_id=f"fixed_return_limit_{mode}",
+                                 tmp_base_dir=solver_workdir, add_aircon=True,
+                                 add_surface=False, add_moisture_capacity=False)
+        assert_artifact_no_nan_inf(path, out)
+        return {p.name: p.read_bytes() for p in path.glob("*.f32.bin")}, read_solver_log(path, out)
+
+    reference, _ = run("0")
+    trial, log = run("newton_moist_rac_cool")
+    assert "newton_moist_rac_cool accepted=0" in log
+    assert "newton_moist_rac_cool accepted=1" not in log
+    assert trial == reference
