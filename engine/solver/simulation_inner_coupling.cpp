@@ -613,8 +613,20 @@ void scheduleMoistRetry(detail::InnerCouplingState& state, const char* mode, boo
         state.pendingNewton = true;
 }
 
+void configureDuctTrial(InnerCouplingContext& ctx, detail::InnerCouplingState& state, const char* mode) {
+    if (state.waitingForAirflow && mode && std::string_view(mode) == "newton_moist_duct_cool") {
+        // Cooling: keep the standard sensible-load fan controller and
+        // solve P/T for its current fan curve, not a new speed unknown.
+        state.waitingForAirflow = false;
+    } else if (state.waitingForAirflow && aircon::airflow::ductNewtonEnabled()) {
+        state.solveDuct = !ctx.fanSearch || !ctx.fanSearch->ownsSpeed();
+        state.waitingForAirflow = false;
+        if (!state.solveDuct) state.pendingNewton = false;
+    }
+}
+
 void initializeNewtonTrial(InnerCouplingContext& ctx, detail::InnerCouplingState& state,
-                           bool hvacMode, bool automatic) {
+                           bool hvacMode, bool automatic, const char* mode) {
     auto* metrics = ctx.metrics;
     state.pendingNewton = hvacMode && (!automatic || (metrics && metrics->autoNewton));
     if (state.pendingNewton) {
@@ -624,11 +636,7 @@ void initializeNewtonTrial(InnerCouplingContext& ctx, detail::InnerCouplingState
         for (auto v : boost::make_iterator_range(boost::vertices(g)))
             if (g[v].type == "aircon" && g[v].on && aircon::airflow::isDuctCentralModel(g[v]))
                 state.waitingForAirflow = true;
-        if (state.waitingForAirflow && aircon::airflow::ductNewtonEnabled()) {
-            state.solveDuct = !ctx.fanSearch || !ctx.fanSearch->ownsSpeed();
-            state.waitingForAirflow = false;
-            if (!state.solveDuct) state.pendingNewton = false;
-        }
+        configureDuctTrial(ctx,state,mode);
     }
 
     if (!state.solveDuct) ctx.refreshDuctLimit = false;
@@ -769,7 +777,7 @@ void runInnerCoupling(InnerCouplingContext& ctx,
         ? beta_coupling::selectedMode(ctx.ventilation, ctx.thermal, ctx.constants) : nullptr;
     const bool automatic = mode && std::string_view(mode) == "auto_hvac";
     const bool hvacMode = mode && (automatic || coupledTrialMode(mode));
-    initializeNewtonTrial(ctx, state, hvacMode, automatic);
+    initializeNewtonTrial(ctx, state, hvacMode, automatic, mode);
 
     while (true) {
         ++coupledIter;

@@ -188,7 +188,7 @@ struct Model {
             return std::clamp(maximum, minimum, rated) / rated;
         }
     };
-    std::optional<Duct> duct;
+    std::optional<Duct> duct, fixedDuct;
 
     bool bindDuct(bool refresh, bool humidity) {
         if (outlets.size() != 1 || !idleAircon.empty()) return false;
@@ -245,6 +245,15 @@ struct Model {
         }
         return true;
     }
+    bool bindTrialDuct(bool solveDuct, bool hvac, bool refresh, bool humidity, MoistEquipmentMode mode) {
+        if (solveDuct) return hvac && bindDuct(refresh,humidity);
+        if (mode != MoistEquipmentMode::DuctCooling) return true;
+        if (!bindDuct(false,humidity)) return false;
+        fixedDuct = std::move(duct);
+        duct.reset();
+        return true;
+    }
+
     Mat conductance;
     Vec load;
     ThermalSolverLinearDirect::detail::LinearSystem& full;
@@ -1155,9 +1164,9 @@ struct TrialCandidate {
     }
 
     bool verifyMoistDuct(const SimulationConstants& constants) const {
-        if (!model.duct || model.outlets.size() != 1)
+        if ((!model.duct && !model.fixedDuct) || model.outlets.size() != 1)
             return reject("moist_duct_circuit");
-        const auto& d = *model.duct;
+        const auto& d = model.duct ? *model.duct : *model.fixedDuct;
         const auto inlet = boost::source(d.fan,model.vg);
         const int i = model.outlets.front(), r = model.ti[inlet];
         if (r < 0 || !(d.sign*(model.x[i]-model.x[r]) > 0.) ||
@@ -1181,6 +1190,23 @@ struct TrialCandidate {
         if (!std::isfinite(actual) || actual <= 0. || actual > d.maximum + limitTol ||
             (d.limited && std::abs(actual-d.maximum) > limitTol))
             return reject("moist_duct_capacity");
+        if (model.fixedDuct) {
+            // The existing sensible-load fan controller owns the fan curve.
+            // Test wet-coil feasibility at its solved operating point, but
+            // leave the humidity boundary and speed to the ordinary updates.
+            AirconValidationData data{};
+            data.indoorX = ret.current_x;
+            data.indoorTemp = model.x[r];
+            data.airconTemp = model.x[i];
+            const double volume = flow->volume*flow->ratio;
+            const auto loads = aircon::latent::estimateLatentProcess(data, OperationMode::Cooling,
+                volume*archenv::DENSITY_DRY_AIR*archenv::SPECIFIC_HEAT_AIR*(data.indoorTemp-data.airconTemp),
+                volume, ac, true);
+            const double total = aircon::latent::totalHeatCapacity(loads);
+            if (!std::isfinite(total) || total > d.maximum + limitTol ||
+                (aircon::latent::usesPhysicalCoil(ac) && loads.coilTemp < ac.min_coil_temperature))
+                return reject("moist_duct_coil");
+        }
         return true;
     }
 
@@ -1346,7 +1372,7 @@ static bool supportsTrial(const SimulationConstants& c, Method method, bool duct
     if (method == Method::MoistNewton)
         return c.humidityCalc && c.moistEnthalpyEnabled && c.moistureCouplingEnabled &&
                c.temperatureRelaxation == 1. && c.humidityRelaxation == 1. &&
-               duct == (equipment == MoistEquipmentMode::DuctHeating || equipment == MoistEquipmentMode::DuctCooling);
+               duct == (equipment == MoistEquipmentMode::DuctHeating);
     return !c.moistEnthalpyEnabled && (!c.humidityCalc || method == Method::HvacNewton);
 }
 
@@ -1371,7 +1397,8 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
     if (!model.build(thermal,result,hvac,profile)) return reject("model_build");
     if (profile) profile->enter(NewtonProfile::Iteration);
     const int n = model.nt, np = model.np;
-    if (solveDuct && (!hvac || !model.bindDuct(refresh,constants.humidityCalc))) return reject("duct_ineligible");
+    if (!model.bindTrialDuct(solveDuct,hvac,refresh,constants.humidityCalc,moistRac))
+        return reject("duct_ineligible");
     Vec y(np+n+(solveDuct ? 2 : 0));
     if (solveDuct) {
         const auto& d = *model.duct;
