@@ -440,6 +440,32 @@ void testDirectTContextsIndependentAcrossNetworks() {
     expectTrue(statsB2.calls == 1, "netB unchanged");
 }
 
+void testPressureIndependentBalance() {
+    std::ostringstream logs;
+    auto c = baseConstants();
+    VentilationNetwork net;
+    net.buildFromData({makeVentNode("EXT", false, 10.0), makeVentNode("ROOM", true, 4.9),
+                       makeVentNode("LOW", false, 0.0)},
+                      {makeFixedFlow("in", "EXT", "ROOM", 0.1),
+                       makeFixedFlow("out", "ROOM", "LOW", 0.1)}, c, logs);
+    for (bool refine : {false, true}) {
+        for (bool balanced : {true, false, true}) {
+            for (auto edge : boost::make_iterator_range(boost::edges(net.getGraph()))) {
+                auto& branch = net.getGraph()[edge];
+                branch.current_vol = branch.key == "out" && !balanced ? 0.0 : 0.1;
+            }
+            const auto r = net.solvePressureDetailed(c, logs, refine);
+            expectTrue(r.accepted == balanced && net.getLastPressureConverged() == balanced,
+                       "prescribed flows still require a fresh physical balance");
+            expectTrue(!r.newtonAttempted && r.ceresCalls == 0 && !r.usedFallback,
+                       "no adjustable pressure: no numerical solve");
+            expectNear(r.pressures.at("ROOM"), 4.9, 0.0, "preserve existing pressure");
+            expectNear(r.balances.at("ROOM"), balanced ? 0.0 : 0.1, 1e-12, "physical residual");
+            expectNear(r.flows.at({"EXT", "ROOM"}), 0.1, 1e-12, "inlet flow preserved");
+        }
+    }
+}
+
 void testNumericalStopDoesNotDecideFinalAcceptance() {
     std::ostringstream logs;
     auto c = baseConstants();
@@ -447,8 +473,10 @@ void testNumericalStopDoesNotDecideFinalAcceptance() {
     const auto ext = makeVentNode("EXT", false, 10.0);
     const auto room = makeVentNode("ROOM", true, 4.9);
     VentilationNetwork net;
-    net.buildFromData({ext, room}, {makeFixedFlow("EXT->ROOM", "EXT", "ROOM", 0.1)},
-                      c, logs);
+    // Keep an adjustable pressure in a separate branch to exercise Ceres.
+    net.buildFromData({ext, room, makeVentNode("OTHER", true, 10.0)},
+                      {makeFixedFlow("EXT->ROOM", "EXT", "ROOM", 0.1),
+                       makeOpening("EXT->OTHER", "EXT", "OTHER")}, c, logs);
     const auto rejected = net.solvePressureDetailed(c, logs);
     expectTrue(logs.str().find("ceres_term=CONVERGENCE") != std::string::npos,
                "stationary but unbalanced candidate terminates numerically");
@@ -611,8 +639,12 @@ void testFallbackLogsConvergenceNotUnknown() {
 
     auto room = makeVentNode("ROOM", true, 0.0);
     auto ext = makeVentNode("EXT", false, 10.0);
-    std::vector<VertexProperties> nodes = {room, ext};
-    std::vector<EdgeProperties> vent = {makeFixedFlow("EXT->ROOM", "EXT", "ROOM", 0.1)};
+    // Two fixed boundaries keep OTHER out of passive dead-end reduction.
+    std::vector<VertexProperties> nodes = {room, ext, makeVentNode("OTHER", true, 10.0),
+                                           makeVentNode("OUT", false, 10.0)};
+    std::vector<EdgeProperties> vent = {makeFixedFlow("EXT->ROOM", "EXT", "ROOM", 0.1),
+                                        makeOpening("EXT->OTHER", "EXT", "OTHER"),
+                                        makeOpening("OTHER->OUT", "OTHER", "OUT")};
 
     VentilationNetwork ventNet;
     ThermalNetwork thermal;
@@ -648,6 +680,7 @@ int main() {
         testDeadEndTreeHydrostaticsAndFanRestart();
         testFailedReducedSolveRestoresTopologyAndState();
         testDirectTContextsIndependentAcrossNetworks();
+        testPressureIndependentBalance();
         testNumericalStopDoesNotDecideFinalAcceptance();
         testSupernodeRestoresEdgesAtEachStage();
         testFallbackLogsConvergenceNotUnknown();

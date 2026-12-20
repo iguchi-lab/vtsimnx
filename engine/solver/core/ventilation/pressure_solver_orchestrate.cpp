@@ -52,6 +52,22 @@ PressureSolver::Impl::SolverResult PressureSolver::Impl::solvePressures(
     auto& nodeNames = setup.nodeNames;
     ceres::Problem& problem = *primaryProblem_;
 
+    // calc_p can be set even when every incident branch has a prescribed
+    // flow. No pressure change can correct the residual in this case.
+    if (problem.NumParameters() == 0) {
+        const auto candidate = flow.extractVertexPressures(pressures, setup.vertexToParameterIndexVec);
+        auto eval = flow.evaluatePressureSolution(candidate, tols.massBalanceMaxAbs,
+                                                  /*keepBranchFlows=*/true, tols.massBalanceRelative);
+        network_.setLastPressureConverged(eval.accepted);
+        writeDomainLog(logFile_, "圧力", std::string("圧力変数なし | physical_accepted=") +
+                       (eval.accepted ? "1" : "0") + " | " + eval.detail);
+        const bool accepted = eval.accepted;
+        return makePressureSolveResult(flow.extractPressures(pressures, nodeNames),
+            std::move(eval.flows), std::move(eval.allNodeBalances), accepted,
+            eval.solvedNodeMetrics, accepted ? "primary" : "", 0, false,
+            std::move(eval.branchFlows));
+    }
+
     const auto beforeCeres = ventilation::pressureCeresDispatches;
     ceres::Solver::Summary summary;
     PressureCeresTrials(network_, logFile_).searchPrimaryPressure(
