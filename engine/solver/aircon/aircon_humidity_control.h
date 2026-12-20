@@ -6,6 +6,10 @@
 #include <cmath>
 #include <cstdlib>
 #include <string_view>
+#include <string>
+#include <unordered_map>
+#include <vector>
+#include <algorithm>
 
 namespace aircon::humidity_control {
 
@@ -43,6 +47,19 @@ inline double targetHumidityRatio(const VertexProperties& ac, double roomTempera
 inline bool idealRoomLoadHumidityActive(const VertexProperties& n) {
     return idealRoomLoad(n) && n.on && n.current_mode == AirconRequestedMode::Cooling &&
            std::isfinite(n.current_pre_rh);
+}
+
+// The configured mode is fixed, while operation and the requested sink vary per trial.
+inline std::unordered_map<std::string, double> idealRemovalByRoom(
+    const Graph& graph, const std::vector<Vertex>& candidates) {
+    std::unordered_map<std::string, double> removal;
+    for (const auto v : candidates) {
+        const auto& n = graph[v];
+        if (!idealRoomLoadHumidityActive(n)) continue;
+        if (n.set_node.empty() || !std::isfinite(n.aircon_step.required_moisture_kg_s)) continue;
+        removal[n.set_node] += std::max(0.0, n.aircon_step.required_moisture_kg_s);
+    }
+    return removal;
 }
 
 // Invert the SAME saturation bound used for serialized outlet acceptance.
