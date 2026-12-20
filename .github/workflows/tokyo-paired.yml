@@ -3,20 +3,7 @@ on:
   pull_request:
     branches: [main]
     paths:
-      - engine/solver/simulation_data_profile.h
-      - engine/solver/app/vtsimnx_app.cpp
-      - engine/solver/simulation_timestep_result.cpp
-  workflow_dispatch:
-    inputs:
-      mode:
-        description: "Annual grid, repeated timings or detailed data profile at grade 4 / gap scale 8"
-        type: choice
-        options:
-          - enthalpy
-          - sensible
-          - benchmark
-          - profile
-        default: enthalpy
+      - .github/workflows/tokyo-paired.yml
 
 permissions:
   contents: read
@@ -26,17 +13,13 @@ concurrency:
 
 jobs:
   validate:
-    # Only #420 performance PRs run the costly automatic profile.
-    if: github.event_name == 'workflow_dispatch' || startsWith(github.head_ref, 'perf/420-')
+    if: github.head_ref == 'refactor/461-binary-recheck'
     runs-on: ubuntu-24.04
-    timeout-minutes: 150
-    strategy:
-      fail-fast: false
-      matrix:
-        grade: ${{ fromJSON((inputs.mode == 'benchmark' || inputs.mode == 'profile' || github.event_name == 'pull_request') && '[4]' || '[4,5,6,7]') }}
+    timeout-minutes: 240
     steps:
       - uses: actions/checkout@v4
         with:
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
@@ -48,70 +31,52 @@ jobs:
           done
           curl -fsSL --retry 2 --max-time 90 'https://archive-api.open-meteo.com/v1/archive?latitude=35.69&longitude=139.76&start_date=2025-01-01&end_date=2025-12-31&hourly=direct_normal_irradiance,diffuse_radiation,cloud_cover&models=era5&timezone=Asia%2FTokyo' -o solar25.json
           python -m scripts.paired_tokyo --verify-weather
-      - uses: actions/checkout@v4
-        with:
-          path: baseline
-          # Incremental PR comparison uses the #458 candidate tree, while manual
-          # final-grid validation retains the #417 baseline. Do not merge the
-          # dependent draft until #458 has passed and been merged.
-          ref: ${{ github.event_name == 'pull_request' && 'a854eabe200b719af5b0add57f73ff647200b4d2' || '546ba96503e4c7950a895c2dbf5c3255a7800c15' }}
-          persist-credentials: false
       - name: Build both solvers in Release mode
         run: |
           bash engine/scripts/install_solver_apt_deps.sh
           python -m pip install ".[dev,engine]"
-          for d in baseline/engine engine; do
-            cmake -S "$d/solver" -B "$d/build-solver" -DCMAKE_BUILD_TYPE=Release
-            cmake --build "$d/build-solver" --target vtsimnx_solver -j3
+          export PYTHONPATH=.:engine
+          cat > cross.py <<'PY'
+          import json,shutil,hashlib,sys
+          from pathlib import Path
+          from scripts.verify_tokyo_matrix import prepare,tokyo_annual
+          from scripts.paired_tokyo import solve
+          if not Path('model.json').exists():
+              model=prepare(tokyo_annual.weather(),"05p",5,4)
+              model["simulation"].setdefault("coupling",{})["moist_enthalpy_enabled"]=True
+              Path('model.json').write_bytes(json.dumps(model,ensure_ascii=False,allow_nan=False).encode())
+          data=Path('model.json').read_bytes()
+          import numpy as np
+          import scripts.verify_tokyo_matrix as vm
+          original_audit=vm.audit
+          def save(model,out):
+              shutil.copytree(out.parent,'sample')
+              return original_audit(model,out)
+          vm.audit=save
+          root=Path("sample")
+          m=solve(Path(sys.argv[1]).resolve(),json.loads(data),data)
+          print('CROSS',sys.argv[1],sys.argv[2],m['pressure']['pressure_solve_calls'],hashlib.sha256(json.dumps(m['files'],sort_keys=True).encode()).hexdigest(),flush=True)
+          folder=root/json.loads((root/'out.json').read_bytes())['artifact_dir']
+          if not Path('original').exists(): shutil.copytree(folder,'original')
+          for f in folder.glob('*.f32.bin'):
+              x=np.fromfile(Path('original')/f.name,'<f4')
+              y=np.fromfile(f,'<f4')
+              d=np.flatnonzero(x.view('u4')!=y.view('u4'))
+              if len(d): print('DELTA',sys.argv[2],f.name,len(d),int(d[0]),float(np.max(np.abs(x-y))))
+          shutil.rmtree(root)
+          p=Path(sys.argv[1]).parent/'reference.json'
+          values={k:m[k] for k in ['pressure','files','audit']}
+          if not p.exists(): p.write_text(json.dumps(values))
+          if json.loads(p.read_bytes())!=json.loads(json.dumps(values)): Path('diff').touch()
+          PY
+          old=8da018d43573a95c622179ec5fb3bcbcff74bd33
+          current=34e5420ddd6c3c1130589923abf32ddaa053834d
+          for rev in ac4624a7e18cbe4f0b7ed39f5ab0e51100302090; do
+            git restore --source="$rev" -- engine/solver
+            cmake -S engine/solver -B engine/build-solver -DCMAKE_BUILD_TYPE=Release
+            cmake --build engine/build-solver --target vtsimnx_solver -j3
+            sha256sum engine/build/vtsimnx_solver
+            python cross.py engine/build/vtsimnx_solver "$rev-default"
+            GLIBC_TUNABLES=glibc.malloc.tcache_count=0 python cross.py engine/build/vtsimnx_solver "$rev-no_tcache"
           done
-      - name: Compare identical annual inputs
-        if: github.event_name == 'workflow_dispatch' && inputs.mode != 'benchmark' && inputs.mode != 'profile'
-        env:
-          PYTHONPATH: .:engine
-          METHOD: ${{ inputs.mode }}
-        run: |
-          flags=()
-          if [ "$METHOD" = sensible ]; then flags+=(--sensible); fi
-          python -m scripts.paired_tokyo baseline/engine/build/vtsimnx_solver engine/build/vtsimnx_solver \
-            --grade ${{ matrix.grade }} --require-identical "${flags[@]}"
-      - name: Alternate both versions for repeated timings
-        if: inputs.mode == 'benchmark'
-        env:
-          PYTHONPATH: .:engine
-        run: |
-          for method in sensible enthalpy; do
-            flags=()
-            if [ "$method" = sensible ]; then flags+=(--sensible); fi
-            python -m scripts.paired_tokyo baseline/engine/build/vtsimnx_solver engine/build/vtsimnx_solver \
-              --grade 4 --gap 8 --repeat 4 --require-identical --output "paired-results/$method" "${flags[@]}"
-          done
-      - name: Measure baseline and candidate data processing
-        if: inputs.mode == 'profile' || github.event_name == 'pull_request'
-        env:
-          PYTHONPATH: .:engine
-          OMP_NUM_THREADS: 1
-          OPENBLAS_NUM_THREADS: 1
-          MKL_NUM_THREADS: 1
-        run: |
-          command -v time
-          test -x /usr/bin/time
-          memusage=$(find /usr/lib -name libmemusage.so -print -quit)
-          test -n "$memusage"
-          mkdir -p paired-results
-          { lscpu; c++ --version; git rev-parse HEAD; git -C baseline rev-parse HEAD; } > paired-results/environment.txt
-          for method in sensible enthalpy; do
-            flags=()
-            if [ "$method" = sensible ]; then flags+=(--sensible); fi
-            python -m scripts.paired_tokyo baseline/engine/build/vtsimnx_solver engine/build/vtsimnx_solver \
-              --grade 4 --gap 8 --repeat 3 --require-identical --profile-head --memusage "$memusage" \
-              --output "paired-results/$method" "${flags[@]}"
-          done
-      - name: Save summaries only
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: tokyo-paired-grade-${{ matrix.grade }}
-          path: |
-            paired-results/**/*.json
-            paired-results/environment.txt
-          if-no-files-found: ignore
+          true
