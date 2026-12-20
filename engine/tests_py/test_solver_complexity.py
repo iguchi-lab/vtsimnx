@@ -34,7 +34,7 @@ LIMITS = [
     (ONOFF, "Decision decideFromTemperature", 6, 2),
     ("parser/sim_constants_parser.cpp", "SimulationConstants parseSimulationConstants", 5, 2),
     ("parser/nodes_parser.cpp", "std::vector<VertexProperties> parseNodes", 5, 3),
-    ("core/humidity/humidity_coupling.cpp", "SolveStats solveHumidityImplicitStep", 84, 7),
+    ("core/humidity/humidity_coupling.cpp", "SolveStats solveHumidityImplicitStep", 46, 7),
     (INNER, "void runInnerCoupling", 49, 5),
     (INNER, "bool solveCoupledTrial", 10, 3),
     (INNER, "LatentUpdate updateTrialLatent", 3, 3),
@@ -50,11 +50,25 @@ LIMITS = [
     (RUNNER, "static void commitAttemptResult", 5, 2),
     (RUNNER, "static bool prepareDuctTrial", 11, 2),
     (RUNNER, "static void setTrialRelaxation", 9, 2),
-    (CAPACITY, "AirconController::advanceCapacityLimitSearch", 88, 4),
-    (CAPACITY, "AirconController::checkAndAdjustCapacity", 70, 4),
+    (CAPACITY, "AirconController::advanceCapacityLimitSearch", 47, 4),
+    (CAPACITY, "AirconController::checkAndAdjustCapacity", 45, 4),
     (CAPACITY, "bool isDirectRoomCapacityUnit", 7, 1),
     (CAPACITY, "bool needsHumiditySearch", 5, 1),
     (CAPACITY, "bool tryCapacityFlowBoost", 5, 2),
+    ("core/humidity/humidity_coupling.cpp", "bool factorizeHumidityMatrix", 3, 2),
+    ("core/humidity/humidity_coupling.cpp", "bool applyHumiditySolution", 6, 3),
+    ("core/humidity/humidity_coupling.cpp", "bool checkHumidityResidual", 4, 2),
+    ("core/humidity/humidity_coupling.cpp", "HumiditySignatures humiditySignatures", 13, 3),
+    ("core/thermal/thermal_solver_linear_direct.cpp", "void prepareMoistStorage", 13, 3),
+    ("core/thermal/thermal_solver_linear_direct.cpp", "std::optional<double> fillUnconstrainedRows", 6, 2),
+    ("core/thermal/thermal_solver_linear_direct.cpp", "bool reusableFactorization", 7, 1),
+    (CAPACITY, "void startNeutralBracket", 12, 3),
+    (CAPACITY, "bool usesRoomEnthalpy", 10, 1),
+    (CAPACITY, "bool usesDuctEnthalpy", 7, 1),
+    (CAPACITY, "bool needsDuctFallback", 9, 1),
+    (CAPACITY, "bool canUseHeatingResponse", 14, 1),
+    (CAPACITY, "FleetSearch planFleetSearch", 11, 3),
+    (CAPACITY, "bool canReopenHumiditySearch", 4, 1),
 ]
 
 # コメントとリテラル内の分岐記号を除外する。
@@ -98,7 +112,7 @@ def test_direct_temperature_solver_complexity():
         path.read_text(encoding="utf-8"), "void solveTemperaturesLinearDirect",
         parameter_type="DirectTSolverContext",
     )
-    assert score <= 80
+    assert score <= 49
     assert peak <= 4
 
 
