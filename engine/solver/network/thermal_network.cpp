@@ -34,6 +34,7 @@ Vertex ThermalNetwork::addNode(const VertexProperties& node) {
     VertexProperties props = node;
     props.name = node.key;  // nameフィールドにkeyの値を設定
 
+    humidityObservationNodes_.reset();
     Vertex v = boost::add_vertex(props, graph);
     keyToVertex[node.key] = v;
     return v;
@@ -80,7 +81,22 @@ const VertexProperties& ThermalNetwork::getNode(const std::string& key) const {
     return graph[keyToVertex.at(key)];
 }
 
+const HumidityObservationNodes& ThermalNetwork::humidityObservationNodes() const {
+    if (!humidityObservationNodes_) {
+        HumidityObservationNodes nodes;
+        for (const auto v : boost::make_iterator_range(boost::vertices(graph))) {
+            const auto& n = graph[v];
+            if (n.type == "normal" || n.type == "aircon" || n.type == "hrv")
+                nodes.air.push_back(v);
+            if (idealRoomLoadControlMode(n.control_mode)) nodes.idealUnits.push_back(v);
+        }
+        humidityObservationNodes_ = std::move(nodes);
+    }
+    return *humidityObservationNodes_;
+}
+
 void ThermalNetwork::invalidateCaches() {
+    humidityObservationNodes_.reset();
     temperatureCacheInitialized = false;
     temperatureVerticesOrdered.clear();
     temperatureKeysOrdered.clear();

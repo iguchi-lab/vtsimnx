@@ -9,6 +9,8 @@
 #include <boost/range/iterator_range.hpp>
 
 #include "core/humidity/humidity_solver.h"
+#include "core/humidity/supersaturation_diagnostics.h"
+#include "aircon/aircon_humidity_control.h"
 #include "network/humidity_network.h"
 #include "network/thermal_network.h"
 #include "network/ventilation_network.h"
@@ -95,10 +97,74 @@ SimulationConstants makeConstants() {
 }
 
 
+void testHumidityObservationNodes() {
+    ThermalNetwork net;
+    const auto room = net.addNode(makeNode("room", true, 30., 0.02));
+    auto material = makeNode("material", true, 0., 0.2);
+    material.type = "layer";
+    net.addNode(material);
+    auto unit = makeNode("unit1", false, 0., 0.02);
+    unit.type = "aircon";
+    unit.control_mode = AirconControlMode::IdealRoomLoad;
+    unit.current_mode = AirconRequestedMode::Cooling;
+    unit.current_pre_rh = 55.;
+    unit.set_node = "room";
+    unit.on = true;
+    unit.aircon_step.required_moisture_kg_s = 0.0003;
+    const auto a = net.addNode(unit);
+    unit.key = "unit2";
+    unit.aircon_step.required_moisture_kg_s = 0.0002;
+    const auto b = net.addNode(unit);
+    expectTrue(net.humidityObservationNodes().air.size() == 3, "exclude material");
+    auto hrv = makeNode("exchanger", false, 0., 0.02);
+    hrv.type = "hrv";
+    const auto exchanger = net.addNode(hrv);
+    const auto& candidates = net.humidityObservationNodes();
+    expectTrue(candidates.air == std::vector<Vertex>({room, a, b, exchanger}), "air order after add");
+    expectTrue(candidates.idealUnits == std::vector<Vertex>({a, b}), "ideal unit order");
+    auto& graph = net.getGraph();
+    nlohmann::json actual, reference;
+    for (std::size_t step = 1; step <= 4; ++step) {
+        if (step == 2) {
+            graph[a].on = false;
+            graph[room].current_x = 0.005;
+        } else if (step == 3) {
+            graph[b].current_mode = AirconRequestedMode::Heating;
+            graph[exchanger].current_x = std::numeric_limits<double>::quiet_NaN();
+        } else if (step == 4) {
+            graph[a].on = true;
+            graph[a].aircon_step.required_moisture_kg_s = 0.0006;
+            graph[room].current_x = 0.025;
+        }
+        std::vector<Vertex> air;
+        double full = 0.;
+        for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
+            const auto& n = graph[v];
+            if (n.type == "normal" || n.type == "aircon" || n.type == "hrv") air.push_back(v);
+            if (aircon::humidity_control::idealRoomLoadHumidityActive(n) && n.set_node == "room" &&
+                std::isfinite(n.aircon_step.required_moisture_kg_s))
+                full += std::max(0., n.aircon_step.required_moisture_kg_s);
+        }
+        core::humidity::recordSupersaturation(reference, graph, step, air);
+        core::humidity::recordSupersaturation(actual, graph, step, candidates.air);
+        expectTrue(actual == reference, "supersaturation counts, endpoints and maximum match full scan");
+        const auto removal = aircon::humidity_control::idealRemovalByRoom(graph, candidates.idealUnits);
+        const double selected = removal.empty() ? 0. : removal.at("room");
+        expectTrue(selected == full && -full + selected == 0., "ideal sink and moisture residual match");
+    }
+    expectTrue(actual.size() == 4 && actual.at("room").at("steps") == 2 &&
+               actual.at("exchanger").at("steps") == 2, "only current supersaturated air");
+    std::ostringstream logs;
+    net.buildFromData({}, {}, {}, makeConstants(), logs);
+    expectTrue(net.humidityObservationNodes().air.empty() &&
+               net.humidityObservationNodes().idealUnits.empty(), "rebuild clears candidates");
+}
+
 } // namespace
 
 int main() {
     try {
+        testHumidityObservationNodes();
         const auto constants = makeConstants();
         std::ostringstream logs;
         TimingList timings;

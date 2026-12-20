@@ -347,7 +347,8 @@ static bool runSimulationLoop(const InputData& inputData,
             if (simConstants.humidityCalc) {
                 simulation::data_profile::Timer dataTimer(simulation::data_profile::Phase::Diagnostics);
                 core::humidity::recordSupersaturation(supersaturation,
-                    thermalNetwork.getGraph(), static_cast<std::size_t>(timestepIndex + 1));
+                    thermalNetwork.getGraph(), static_cast<std::size_t>(timestepIndex + 1),
+                    thermalNetwork.humidityObservationNodes().air);
             }
 
             {

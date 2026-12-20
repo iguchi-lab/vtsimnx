@@ -25,10 +25,17 @@ struct DirectTSolverContext;
 } // namespace detail
 } // namespace ThermalSolverLinearDirect
 
+// Fixed membership only. Preserve graph order for floating-point accumulation.
+struct HumidityObservationNodes {
+    std::vector<Vertex> air;
+    std::vector<Vertex> idealUnits;
+};
+
 // 熱回路網クラス
 class ThermalNetwork {
 private:
     Graph graph;
+    mutable std::optional<HumidityObservationNodes> humidityObservationNodes_;
     std::unordered_map<std::string, Vertex> keyToVertex;  // キーから頂点への高速マッピング
     // 直近の熱計算の収束情報（ログだけだと上位ロジックが判断できないため保持する）
     bool lastThermalConverged = true;
@@ -193,6 +200,8 @@ public:
     std::vector<double> collectHeatRateValuesCapacity() const;
 
     // 5) Diagnostics / cache controls
+    // Invalidate after changing a node type or its configured control mode.
+    const HumidityObservationNodes& humidityObservationNodes() const;
     void invalidateCaches();
     // グラフの状態を外から書き換えたときに呼ぶ。捨てる範囲は DirectT 側が change から決める。
     void notifyChanged(ThermalChange change);
