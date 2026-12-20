@@ -84,7 +84,6 @@ struct Evaluation {
     // Keep branch order, including parallel and reverse-flow branches.
     struct Transport { double volume, mass, ratio, dp, ts, tt; };
     std::vector<Transport> flows;
-    std::vector<int> signs;
     double mass, heat;
     double coilHeat = 0.;
     bool coolingFeasible = true;
@@ -118,7 +117,6 @@ struct NewtonProfile {
 
 struct Model {
     const Graph& vg;
-    const bool anderson;
     const Graph& tg;
     using Assembly = ThermalSolverLinearDirect::detail::DryAssembly;
     static Assembly& workspace(ThermalNetwork& net) {
@@ -247,7 +245,7 @@ struct Model {
     std::shared_ptr<ThermalSolverLinearDirect::detail::DryWallCache> cache;
 
     Model(const Graph& vent, ThermalNetwork& thermal, Method method)
-        : vg(vent), anderson(method == Method::Anderson), tg(thermal.getGraph()),
+        : vg(vent), tg(thermal.getGraph()),
           scratch(method == Method::MoistNewton ? std::make_unique<Assembly>() : nullptr),
           plan(scratch ? *scratch : workspace(thermal)),
           pi(plan.pi), ti(plan.ti), retained(plan.retained), walls(plan.walls), full(plan.full) {}
@@ -721,9 +719,8 @@ struct Model {
     Evaluation evaluate(const Vec& y, Result& result) const {
         ++result.evaluations;
         const int size = np+nt + (duct ? 2 : 0);
-        Evaluation out{Vec::Zero(size), Mat::Zero(size,size), conductance, {}, {}, 0, 0};
+        Evaluation out{Vec::Zero(size), Mat::Zero(size,size), conductance, {}, 0, 0};
         out.flows.reserve(boost::num_edges(vg));
-        if (anderson) out.signs.reserve(boost::num_edges(vg));
         out.residual.segment(np,nt) = conductance * y.segment(np,nt) - load;
         for (auto e : boost::make_iterator_range(boost::edges(vg))) {
             const auto a = boost::source(e,vg), b = boost::target(e,vg);
@@ -743,7 +740,6 @@ struct Model {
                 f = evaluateFlow(vg[e],pa,pb,ta,tb,ratio,vg[a].current_x,vg[b].current_x);
             }
             out.flows.push_back({f.volume,f.mass,ratio,f.dp,f.ts,f.tt});
-            if (anderson) out.signs.push_back((f.volume > 0) - (f.volume < 0));
             addTransport(a, b, ta, tb, f, out);
         }
         addRecoveryRows(y, out);
@@ -856,63 +852,6 @@ bool improve(const Model& model, Vec& y, Evaluation& ev, int size, Result& resul
     }
     return false;
 }
-// Picard and Anderson are comparison methods. Keep their history local to
-// one solve and discard it whenever a branch changes direction.
-struct FixedPointSteps {
-    struct Point { Vec g, r; };
-    std::vector<Point> history;
-    std::vector<int> previous;
-
-    bool accelerate(const Model& model, const Vec& r, Vec& plain, Evaluation& next,
-                    const std::vector<int>& signs, Result& result) {
-        const int n = model.nt;
-        if (previous != signs) history.clear();
-        previous = signs;
-        history.push_back({plain.tail(n), r});
-        if (history.size() > 3) history.erase(history.begin());
-        const int m = static_cast<int>(history.size()) - 1;
-        if (m == 0) return false;
-
-        Mat dr(n,m), dg(n,m);
-        for (int k=0; k<m; ++k) {
-            dr.col(k) = history[k+1].r - history[k].r;
-            dg.col(k) = history[k+1].g - history[k].g;
-        }
-        auto qr = dr.colPivHouseholderQr();
-        qr.setThreshold(1e-10);
-        Vec trial = plain;
-        trial.tail(n) -= dg * qr.solve(r);
-        if (valid(trial,n)) {
-            auto test = model.evaluate(trial,result);
-            if (test.signs == previous && test.norm() < next.norm()) {
-                plain.swap(trial);
-                next = std::move(test);
-                return true;
-            }
-        }
-        history.clear();
-        return false;
-    }
-
-    bool advance(const Model& model, Vec& y, Evaluation& ev, Result& result) {
-        const int np = model.np, n = model.nt;
-        for (int k=0; ev.mass > massTol; ++k)
-            if (k >= 50 || !improve(model,y,ev,np,result)) return false;
-        Eigen::FullPivLU<Mat> lu(ev.frozen);
-        if (!lu.isInvertible()) return false;
-        Vec r = lu.solve(-ev.residual.tail(n));
-        Vec plain = y;
-        plain.tail(n) += r;
-        if (!valid(plain,n)) return false;
-        auto next = model.evaluate(plain,result);
-        if (model.anderson && accelerate(model, r, plain, next, ev.signs, result))
-            ++result.accelerated;
-        y.swap(plain);
-        ev = std::move(next);
-        return true;
-    }
-};
-
 // A duct trial can switch between a prescribed room temperature and a
 // binding equipment capacity. All changes stay in the trial vector and Model.
 struct DuctTrial {
@@ -1181,7 +1120,6 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
     if (!valid(y,n,solveDuct)) return reject("initial_state");
     ductTrial.warmStart();
     auto ev = model.evaluate(y,result);
-    FixedPointSteps fixedPoint;
     for (int it=0; it<=100; ++it) {
         result.iterations = it;
         result.massResidual = ev.mass;
@@ -1208,17 +1146,13 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
             return result;
         }
         if (it == 100) break;
-        if (method == Method::Newton || direct) {
-            if (!improve(model,y,ev,y.size(),result)) {
-                // An infeasible setpoint may require an invalid outlet
-                // temperature. A bounded trial must still prove unmet demand.
-                ductTrial.failedSetpoint = true;
-                if (ductTrial.tryLimit(ev)) continue;
-                return reject("newton_step");
-            }
-            continue;
+        if (!improve(model,y,ev,y.size(),result)) {
+            // An infeasible setpoint may require an invalid outlet
+            // temperature. A bounded trial must still prove unmet demand.
+            ductTrial.failedSetpoint = true;
+            if (ductTrial.tryLimit(ev)) continue;
+            return reject("newton_step");
         }
-        if (!fixedPoint.advance(model, y, ev, result)) return result;
     }
     return reject("iteration_limit");
 }
@@ -1234,9 +1168,8 @@ std::optional<Method> predictionMethod(std::string_view mode) {
     if (mode == "auto_hvac" || mode == "newton_hvac") return Method::HvacNewton;
     if (mode == "newton_direct") return Method::DirectNewton;
     if (mode == "newton_moist_repeat") return Method::MoistNewton;
-    if (mode == "newton") return Method::Newton;
-    if (mode == "anderson") return Method::Anderson;
-    if (mode == "picard") return Method::Picard;
+    // Historical comparison-mode names are accepted as warm-start aliases.
+    if (mode == "newton" || mode == "anderson" || mode == "picard") return Method::Newton;
     return std::nullopt;
 }
 
@@ -1290,7 +1223,7 @@ bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
              << " ductCoolingLimited=" << result.ductCoolingLimited
              << " rejection=" << (result.rejection ? result.rejection : "none")
              << " iterations=" << result.iterations << " evaluations=" << result.evaluations
-             << " accelerated=" << result.accelerated
+             << " method=" << (*method == Method::Newton ? std::string_view("newton") : mode)
              << " p=" << result.pressures << " t=" << result.temperatures
              << " walls=" << result.walls << " reused=" << result.reusedWallFactor
              << " setpoints=" << result.setpoints << " recoveryRows=" << result.recoveryRows

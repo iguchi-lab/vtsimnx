@@ -108,7 +108,7 @@ std::array<double,4> run(SimulationConstants c, Method method, double wind, bool
     std::cout << "mass=" << c.ventilationMassBalance << " wind=" << wind
               << " fan=" << fan << " method=" << static_cast<int>(method)
               << " it=" << r.iterations << " eval=" << r.evaluations
-              << " accel=" << r.accelerated << " massErr=" << r.massResidual
+              << " massErr=" << r.massResidual
               << " heatErr=" << r.heatResidual << std::endl;
     check(r.accepted && r.massResidual <= 1e-9 && r.heatResidual <= 1e-5, "joint balance");
     if (method == Method::DirectNewton) {
@@ -470,20 +470,18 @@ int main() {
         derivatives();
         hvac(c);
         stoppedCoil(c);
-        const auto reference = mixed(c,Method::Picard,false);
-        for (auto m : {Method::Picard,Method::Anderson,Method::Newton,Method::DirectNewton}) {
+        const auto reference = mixed(c,Method::Newton,false);
+        for (auto m : {Method::Newton,Method::DirectNewton}) {
             const auto reduced = mixed(c,m,true);
             for (size_t i=0;i<reference.size();++i)
                 check(std::abs(reduced[i]-reference[i])<1e-5,"Schur comparison");
         }
         for (double wind : {-2.,2.}) {
             for (bool fan : {false,true}) {
-                auto ref = run(c,Method::Picard,wind,fan);
-                for (auto method : {Method::Anderson,Method::Newton,Method::DirectNewton}) {
-                    auto y = run(c,method,wind,fan);
-                    for (size_t k=0;k<y.size();++k)
-                        check(std::abs(ref[k]-y[k]) < 1e-5, "coupled methods disagree");
-                }
+                auto ref = run(c,Method::Newton,wind,fan);
+                auto y = run(c,Method::DirectNewton,wind,fan);
+                for (size_t k=0;k<y.size();++k)
+                    check(std::abs(ref[k]-y[k]) < 1e-5, "warm-start/direct Newton disagree");
             }
         }
     }
