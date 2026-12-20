@@ -51,8 +51,6 @@ def _build_output_json(raw: dict[str, Any], *, options: BuildOptions) -> dict[st
             radiation_exclude_glass=options.add_surface_radiation_exclude_glass,
             layer_method=options.surface_layer_method,
             time_step=float(sim_config["index"]["timestep"]),
-            response_method=options.response_method,
-            response_terms=options.response_terms,
         )
         node_config.extend(add_nodes)
         thermal_config.extend(add_tb)
@@ -254,7 +252,7 @@ def build_config_with_warnings(
     add_surface / add_aircon / add_capacity で各処理の有無を制御できる。
     add_surface_solar / add_surface_radiation で表面の日射・室内放射処理を個別に制御できる。
     add_surface_radiation_exclude_glass で室内放射対象からガラス面を除外できる。
-    surface_layer_method / response_method は None（未指定）のとき JSON / 既定値で解決する。
+    surface_layer_method は None（未指定）のとき JSON / 既定値で解決する。
     """
     logger.info("設定データの読み込み開始")
     try:
@@ -304,7 +302,7 @@ def build_config_with_warning_details(
 ) -> tuple[dict[str, Any], list[str], list[dict]]:
     """
     設定 raw_config を正規化・展開・検証して dict と warnings（文字列/構造化）を返す。
-    surface_layer_method / response_method は None（未指定）のとき JSON / 既定値で解決する。
+    surface_layer_method は None（未指定）のとき JSON / 既定値で解決する。
     """
     logger.info("設定データの読み込み開始")
     validated, warnings, warning_details = _build_core(
@@ -353,7 +351,7 @@ def build_config(
     add_surface / add_aircon / add_capacity で各処理の有無を制御できる。
     add_surface_solar / add_surface_radiation で表面の日射・室内放射処理を個別に制御できる。
     add_surface_radiation_exclude_glass で室内放射対象からガラス面を除外できる。
-    surface_layer_method / response_method は None（未指定）のとき JSON / 既定値で解決する。
+    surface_layer_method は None（未指定）のとき JSON / 既定値で解決する。
     """
     validated, _warnings = build_config_with_warnings(
         raw_config,

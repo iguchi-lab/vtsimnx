@@ -138,7 +138,6 @@ surfaces = [
 - [壁体の展開の規範（仕様 第八章 表 8-1）](specification/08_thermal.md#31-壁体の展開layer_methodrc)
 - [builder入力仕様](../engine/docs/builder_json.md)
 
-## 応答係数法を使う場合
+## 旧版の応答係数法からの移行
 
-`layer_method="response"` の式、係数生成、RC法との違いと履歴初期化は
-[応答係数法ガイド](response_factor_method.md)を参照してください。
+壁体は材料の層構成を `layers` に指定し、`layer_method` は省略するか `rc` としてください。旧係数からの自動変換は行いません。詳細は[移行案内](releases/unreleased.md)を参照してください。

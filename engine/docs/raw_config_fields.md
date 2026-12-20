@@ -23,7 +23,7 @@
 | `heat_source` | [heat_source[]](#heatsourcemodel)[] |  |  |  |  | 発熱（人体・機器等の顕熱）。builder が thermal_branches の heat_generation に変換。heat_sources も可 |
 | `humidity_source` | [humidity_source[]](#humiditysourcemodel)[] |  |  |  |  | 発湿源。builder が ventilation_branches の humidity_generation に変換。humidity_sources も可 |
 
-互換のため、[builder](#builderoptions) の各キー（`surface_layer_method`, `response_method`, `response_terms`, `add_surface`, `add_aircon`, `add_heat_recovery_vent`, `add_capacity`, `add_moisture_capacity`, `add_surface_solar`, `add_surface_nocturnal`, `add_surface_radiation`, `add_surface_radiation_exclude_glass`）はトップレベルにも書けます。
+互換のため、[builder](#builderoptions) の各キー（`surface_layer_method`, `add_surface`, `add_aircon`, `add_heat_recovery_vent`, `add_capacity`, `add_moisture_capacity`, `add_surface_solar`, `add_surface_nocturnal`, `add_surface_radiation`, `add_surface_radiation_exclude_glass`）はトップレベルにも書けます。
 
 <a id="simulationsection"></a>
 
@@ -145,12 +145,6 @@
 | `u_value` | number |  |  |  | W/(m2·K) | 面積当たり熱コンダクタンス。conductance = u_value * area |
 | `area` | number |  |  |  | m2 | 面積 |
 | `heat_generation` | 時系列可 |  |  |  | W | target への発熱源 |
-| `resp_a_src` | number[] |  |  |  |  | 応答係数（source 側 a） |
-| `resp_b_src` | number[] |  |  |  |  | 応答係数（source 側 b） |
-| `resp_c_src` | number[] |  |  |  |  | 応答係数（source 側 c） |
-| `resp_a_tgt` | number[] |  |  |  |  | 応答係数（target 側 a） |
-| `resp_b_tgt` | number[] |  |  |  |  | 応答係数（target 側 b） |
-| `resp_c_tgt` | number[] |  |  |  |  | 応答係数（target 側 c） |
 | `moisture_conductance` | number |  |  |  |  | 湿気コンダクタンス |
 | `moisture_transfer_type` | `"phase_change"` / `"vapor_diffusion"` / `"liquid_transport"` / `"sorption"` |  |  |  |  | 湿気移動種別。phase_change のみ潜熱診断対象。liquid_transport / sorption は将来用分類（現状は kΔx のみ）。 |
 
@@ -161,8 +155,6 @@
 | キー | 型 | 必須 | 既定 | 制約 | 単位 | 説明 |
 |---|---|---|---|---|---|---|
 | `surface_layer_method` | string |  |  |  |  | 全 surfaces の既定の壁モデル。rc（既定）/ response |
-| `response_method` | string |  |  |  |  | 応答係数の自動生成方式。arx_rc（既定）/ modal_expsum |
-| `response_terms` | integer |  |  |  |  | modal_expsum で残すモード数（正の整数）。省略時は全数 |
 | `add_surface` | bool |  |  |  |  | surfaces を展開する。既定 true |
 | `add_aircon` | bool |  |  |  |  | aircon を展開する。既定 true |
 | `add_heat_recovery_vent` | bool |  |  |  |  | heat_recovery_vent を展開する。既定 true |
@@ -187,7 +179,7 @@
 | `u_value` | number |  |  |  | W/(m2·K) | layers 省略時の表面間コンダクタンス/面積。表面抵抗を含む部位全体の熱貫流率ではない |
 | `alpha_i` | number |  |  |  |  | 室A側の対流熱伝達率 [W/(m²·K)]。既定4.4（whole_window_u では 1/0.11） |
 | `alpha_o` | number |  |  |  |  | 室B側の対流熱伝達率 [W/(m²·K)]。既定20.3（whole_window_u では 1/0.04） |
-| `layer_method` | string |  |  |  |  | 壁モデル。rc / response。未指定は builder.surface_layer_method |
+| `layer_method` | string |  |  |  |  | 壁モデル。rc。未指定は builder.surface_layer_method |
 | `solar` | 時系列可 |  |  |  | W/m2 | 日射取得 |
 | `nocturnal` | 時系列可 |  |  |  | W/m2 | 夜間放射（推奨キー） |
 | `night_radiation` | 時系列可 |  |  |  | W/m2 | 夜間放射（互換キー） |
@@ -195,14 +187,11 @@
 | `epsilon` | number |  |  |  |  | 長波放射率 |
 | `comment` | string |  |  |  |  | コメント |
 | `a_capacity` | number |  |  |  |  | u_value の面の面積当たり熱容量 [J/(m²·K)]。両表面へ1/2ずつ。既定0 |
-| `response_method` | string |  |  |  |  | この面だけ応答係数の生成方式を上書き |
-| `response_terms` | integer |  |  |  |  | この面だけ modal_expsum のモード数を上書き |
 | `SCC` | number |  |  |  |  | 窓透過日射のうち室空気へ入る割合。既定0 |
 | `SCR` | number |  |  |  |  | 窓透過日射のうち室内表面へ配る割合。既定は eta、無ければ0.8 |
 | `scc` | number |  |  |  |  | SCC の別名 |
 | `scr` | number |  |  |  |  | SCR の別名 |
 | `scr_distribution` | `"simheat"` |  |  |  |  | 窓透過日射の SCR 室内配分の明示（省略時も同じ）。'simheat' のみ可。床50%/その他50%を面積×吸収率で按分し ΣQi=Qrad を保存。受熱面 eta で放射をさらに減衰させる旧配分は不可。 |
-| `response` | object |  |  |  |  | 応答係数の手入力（resp_a_src 等）。あれば自動生成より優先 |
 
 <a id="airconmodel"></a>
 

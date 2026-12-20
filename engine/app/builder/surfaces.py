@@ -38,11 +38,6 @@ from .surface_radiation import (
     process_radiation,
     process_radiation_star,
 )
-from .surface_rc import _build_rc_continuous_abcd, _layers_to_rc_arrays
-from .surface_response import (
-    _auto_response_coefficients_from_layers,
-    _process_surface_response_method,
-)
 from .surface_solar import process_glass_solar, process_wall_nocturnal, process_wall_solar
 
 logger = get_logger(__name__)
@@ -58,7 +53,7 @@ def process_surfaces(
     radiation_exclude_glass: bool = False,
     layer_method: str = "rc",
     time_step: float | None = None,
-    response_method: str = "arx_rc",
+    response_method: str | None = None,
     response_terms: int | None = None,
     verbose: bool = True,
 ) -> tuple[list, list]:
@@ -70,6 +65,10 @@ def process_surfaces(
     戻り値は (add_nodes, add_thermal_branches)。
     verbose=False にするとノード/ブランチごとの詳細ログを出さず処理を軽くする。
     """
+    from app.wall_model import check_wall_fields
+    check_wall_fields({"layer_method": layer_method})
+    if response_method is not None or response_terms is not None:
+        raise ValueError("response_method and response_terms were removed. Use layer_method='rc'.")
     if not surface_config:
         return [], []
 
@@ -102,8 +101,6 @@ def process_surfaces(
             s,
             initial_t_by_node_key=initial_t_by_node_key,
             time_step=time_step,
-            response_method=response_method,
-            response_terms=response_terms,
             verbose=verbose,
         )
         nodes.extend(add_nodes)
@@ -176,19 +173,15 @@ __all__ = [
     "_apply_hollow_layer",
     "_apply_normal_layer",
     "_apply_ventilated_layer",
-    "_auto_response_coefficients_from_layers",
     "_branch_log_detail",
     "_build_layer_node_dict",
-    "_build_rc_continuous_abcd",
     "_collect_room_to_node_area",
     "_get_air_v_capa",
     "_get_surface_part",
     "_layer_flag",
     "_layer_float",
-    "_layers_to_rc_arrays",
     "_leading_node_key_from_layer_key",
     "_node_log_detail",
-    "_process_surface_response_method",
     "_process_surface_u_value",
     "_scalar_initial_temperature",
     "collect_room_side_surfaces",

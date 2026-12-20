@@ -52,7 +52,7 @@ TITLES = {
 
 # トップレベルの互換 builder オプションは builder セクションと同じなので一行にまとめる。
 TOP_LEVEL_BUILDER_COMPAT = {
-    "surface_layer_method", "response_method", "response_terms", "add_surface", "add_aircon",
+    "surface_layer_method", "add_surface", "add_aircon",
     "add_heat_recovery_vent", "add_capacity", "add_moisture_capacity", "add_surface_solar",
     "add_surface_nocturnal", "add_surface_radiation", "add_surface_radiation_exclude_glass",
 }

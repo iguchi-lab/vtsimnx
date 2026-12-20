@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Any
+from app.wall_model import check_wall_fields
 
 
 _BOOL_FLAGS_DEFAULT_TRUE = (
@@ -21,7 +22,6 @@ _BOOL_FLAGS_DEFAULT_FALSE = (
 )
 
 _DEFAULT_SURFACE_LAYER_METHOD = "rc"
-_DEFAULT_RESPONSE_METHOD = "arx_rc"
 
 
 def _pick_bool(obj: dict[str, Any], name: str) -> bool | None:
@@ -32,25 +32,6 @@ def _pick_bool(obj: dict[str, Any], name: str) -> bool | None:
 def _pick_str(obj: dict[str, Any], name: str) -> str | None:
     v = obj.get(name)
     return v if isinstance(v, str) and v else None
-
-
-def _pick_optional_int(obj: dict[str, Any], name: str) -> int | None:
-    v = obj.get(name)
-    if v is None:
-        return None
-    return _coerce_positive_int(v, name)
-
-
-def _coerce_positive_int(v: Any, name: str) -> int:
-    """bool・非整数 float を拒否し、正の整数のみ受理する。"""
-    if isinstance(v, bool) or not isinstance(v, (int, float)):
-        raise ValueError(f"{name} must be a positive int, got {v!r}")
-    if isinstance(v, float) and not v.is_integer():
-        raise ValueError(f"{name} must be a positive int, got {v!r}")
-    iv = int(v)
-    if iv <= 0:
-        raise ValueError(f"{name} must be a positive int, got {iv}")
-    return iv
 
 
 @dataclass(frozen=True)
@@ -67,8 +48,6 @@ class BuildOptions:
     add_surface_radiation: bool = True
     add_surface_radiation_exclude_glass: bool = False
     surface_layer_method: str = _DEFAULT_SURFACE_LAYER_METHOD
-    response_method: str = _DEFAULT_RESPONSE_METHOD
-    response_terms: int | None = None
 
     @classmethod
     def resolve(
@@ -95,6 +74,17 @@ class BuildOptions:
           3. raw トップレベルの同名キー
           4. 既定値
         """
+        check_wall_fields(raw)
+        check_wall_fields(raw.get("builder"))
+        check_wall_fields({"surface_layer_method": surface_layer_method})
+        if response_method is not None or response_terms is not None:
+            raise ValueError("response_method and response_terms were removed. Use surface_layer_method='rc'.")
+        for section in ("surfaces", "thermal_branches"):
+            items = raw.get(section)
+            if isinstance(items, list):
+                for item in items:
+                    check_wall_fields(item)
+
         pending: dict[str, bool | None] = {
             "add_surface": add_surface,
             "add_aircon": add_aircon,
@@ -127,10 +117,6 @@ class BuildOptions:
             resolved_bools[name] = False if v is None else bool(v)
 
         resolved_layer = surface_layer_method
-        resolved_rm = response_method
-        resolved_rt = response_terms
-        if resolved_rt is not None:
-            resolved_rt = _coerce_positive_int(resolved_rt, "response_terms")
 
         if resolved_layer is None and builder_opt is not None:
             resolved_layer = _pick_str(builder_opt, "surface_layer_method")
@@ -139,28 +125,9 @@ class BuildOptions:
         if resolved_layer is None:
             resolved_layer = _DEFAULT_SURFACE_LAYER_METHOD
 
-        if resolved_rm is None and builder_opt is not None:
-            resolved_rm = _pick_str(builder_opt, "response_method")
-        if resolved_rm is None:
-            resolved_rm = _pick_str(raw, "response_method")
-        if resolved_rm is None:
-            resolved_rm = _DEFAULT_RESPONSE_METHOD
-
-        if resolved_rt is None and builder_opt is not None:
-            try:
-                resolved_rt = _pick_optional_int(builder_opt, "response_terms")
-            except ValueError as e:
-                raise ValueError(
-                    f"builder.response_terms must be a positive int, got {builder_opt.get('response_terms')!r}"
-                ) from e
-        if resolved_rt is None and "response_terms" in raw:
-            resolved_rt = _pick_optional_int(raw, "response_terms")
-
         return cls(
             **resolved_bools,
             surface_layer_method=resolved_layer,
-            response_method=resolved_rm,
-            response_terms=resolved_rt,
         )
 
 

@@ -263,21 +263,24 @@ def process_surface(
     initial_t_by_node_key: dict[str, float] | None = None,
     *,
     time_step: float | None = None,
-    response_method: str = "arx_rc",
+    response_method: str | None = None,
     response_terms: int | None = None,
     verbose: bool = True,
 ) -> tuple[list, list]:
     nodes: list = []
     thermal_branches: list = []
 
+    from app.wall_model import check_wall_fields
+    check_wall_fields(surface)
+    if response_method is not None or response_terms is not None:
+        raise ValueError("response_method and response_terms were removed. Use layer_method='rc'.")
     start_node, end_node, i_prefix, o_prefix = get_node_prefix(surface)
     a = surface["area"]
     alpha_i = surface.get("alpha_i", DEFAULT_ALPHA_I)
     alpha_o = surface.get("alpha_o", DEFAULT_ALPHA_O)
-    layer_method = surface.get("layer_method", "rc")
 
     if surface.get("whole_window_u") is not None:
-        if _get_surface_part(surface) != "glass" or any(surface.get(k) is not None for k in ("u_value", "layers", "response")):
+        if _get_surface_part(surface) != "glass" or any(surface.get(k) is not None for k in ("u_value", "layers")):
             raise ValueError(f"{surface['key']}: whole_window_u は単独で窓の熱抵抗を指定します")
         # 等価総合熱伝達率。別途室内長波放射ブランチを生成しない。
         alpha_i = surface.get("alpha_i", 1 / 0.11)
@@ -291,14 +294,6 @@ def process_surface(
         return _process_surface_u_value(
             {**surface, "u_value": 1 / resistance}, start_node, end_node, i_prefix, o_prefix,
             a, alpha_i, alpha_o, initial_t_by_node_key, verbose,
-        )
-
-    if "layers" in surface and layer_method == "response":
-        from .surface_response import _process_surface_response_method
-
-        return _process_surface_response_method(
-            surface, start_node, end_node, i_prefix, o_prefix, a,
-            initial_t_by_node_key, time_step, response_method, response_terms, verbose,
         )
 
     if "layers" in surface:

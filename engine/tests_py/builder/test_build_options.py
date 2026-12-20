@@ -17,8 +17,6 @@ def test_build_options_defaults():
     assert opt.add_surface_radiation is True
     assert opt.add_surface_radiation_exclude_glass is False
     assert opt.surface_layer_method == "rc"
-    assert opt.response_method == "arx_rc"
-    assert opt.response_terms is None
 
 
 def test_build_options_prefers_function_args():
@@ -43,64 +41,12 @@ def test_build_options_reads_builder_then_toplevel():
     assert opt.add_surface_radiation_exclude_glass is True
 
 
-def test_build_options_reads_layer_method_from_builder_when_unspecified():
-    opt = BuildOptions.resolve(
-        {"builder": {"surface_layer_method": "response", "response_method": "ctf", "response_terms": 8}}
-    )
-    assert opt.surface_layer_method == "response"
-    assert opt.response_method == "ctf"
-    assert opt.response_terms == 8
-
-
-def test_build_options_explicit_rc_overrides_json_response():
-    # 明示的に "rc" を渡した場合は JSON の "response" に上書きされない
-    opt = BuildOptions.resolve(
-        {"builder": {"surface_layer_method": "response", "response_method": "ctf", "response_terms": 8}},
-        surface_layer_method="rc",
-    )
-    assert opt.surface_layer_method == "rc"
-    # response_* は独立解決: 未指定なら JSON を読む
-    assert opt.response_method == "ctf"
-    assert opt.response_terms == 8
-
-
-def test_build_options_explicit_response_method_overrides_json():
-    opt = BuildOptions.resolve(
-        {"builder": {"response_method": "ctf", "response_terms": 8}},
-        response_method="arx_rc",
-        response_terms=3,
-    )
-    assert opt.response_method == "arx_rc"
-    assert opt.response_terms == 3
-
-
-def test_build_options_independent_string_resolution():
-    # surface_layer_method だけ明示しても response_* の JSON 解決は阻害しない
-    opt = BuildOptions.resolve(
-        {"builder": {"surface_layer_method": "response", "response_method": "ctf", "response_terms": 8}},
-        surface_layer_method="u_value",
-    )
-    assert opt.surface_layer_method == "u_value"
-    assert opt.response_method == "ctf"
-    assert opt.response_terms == 8
-
-
-def test_build_options_invalid_response_terms():
-    with pytest.raises(ValueError, match="builder.response_terms"):
-        BuildOptions.resolve({"builder": {"response_terms": "x"}})
-
-
-def test_build_options_rejects_bool_and_non_integer_response_terms():
-    with pytest.raises(ValueError, match="response_terms"):
-        BuildOptions.resolve({"builder": {"response_terms": True}})
-    with pytest.raises(ValueError, match="response_terms"):
-        BuildOptions.resolve({"builder": {"response_terms": 2.9}})
-    with pytest.raises(ValueError, match="response_terms"):
-        BuildOptions.resolve({}, response_terms=0)
-    with pytest.raises(ValueError, match="response_terms"):
-        BuildOptions.resolve({}, response_terms=-1)
-
-
-def test_build_options_accepts_integer_float_response_terms():
-    opt = BuildOptions.resolve({"builder": {"response_terms": 4.0}})
-    assert opt.response_terms == 4
+@pytest.mark.parametrize("key,value", [
+    ("surface_layer_method", "response"), ("response_method", "arx_rc"), ("response_terms", 4),
+])
+def test_removed_wall_options(key, value):
+    for raw in ({key: value}, {"builder": {key: value}}):
+        with pytest.raises(ValueError, match="rc"):
+            BuildOptions.resolve(raw, surface_layer_method="rc")
+    with pytest.raises(ValueError, match="rc"):
+        BuildOptions.resolve({}, **{key: value})

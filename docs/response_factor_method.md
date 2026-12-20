@@ -1,6 +1,6 @@
-# 応答係数法（壁の履歴）
+# 旧版資料・応答係数法（壁の履歴）
 
-> **使い方** — 壁の書き方は [surfaces](surface_usage.md)。背景は [建築環境の基礎](building_environment_engineering_basics.md)。規範は [仕様 第八章 §5](specification/08_thermal.md#5-応答係数ctf)。
+> この機能は #461 で廃止しました。現行の壁入力は [surfaces](surface_usage.md) を参照してください。以下は過去の計算を再現するための記録です。
 
 壁には熱容量があるため、今の両面温度が同じでも、過去の加熱・冷却で今の表面熱流は変わります。応答係数法は、その履歴を係数と過去の値で表し、壁内部の全温度を建物全体の未知数にしない方法です。
 
@@ -152,11 +152,11 @@ surfaces = [{
 
 | 対象 | コード |
 |---|---|
-| 状態空間の構築 | [`surface_rc.py`](../engine/app/builder/surface_rc.py) |
-| 係数生成・次数削減・定常化 | [`surface_response.py`](../engine/app/builder/surface_response.py) |
-| 入力係数の検査 | [`branches_parser.cpp`](../engine/solver/parser/branches_parser.cpp) |
-| 初期化・履歴確定 | [`thermal_network.cpp`](../engine/solver/network/thermal_network.cpp) |
-| 履歴項・両端熱流 | [`thermal_direct_response.h`](../engine/solver/core/thermal/thermal_direct_response.h) |
-| 全体収支・共通出力 | [`thermal_edge_physics.h`](../engine/solver/core/thermal/thermal_edge_physics.h) |
+| 状態空間の構築 | [`surface_rc.py`](https://github.com/iguchi-lab/vtsimnx/blob/v2.3.0/engine/app/builder/surface_rc.py) |
+| 係数生成・次数削減・定常化 | [`surface_response.py`](https://github.com/iguchi-lab/vtsimnx/blob/v2.3.0/engine/app/builder/surface_response.py) |
+| 入力係数の検査 | [`branches_parser.cpp`](https://github.com/iguchi-lab/vtsimnx/blob/v2.3.0/engine/solver/parser/branches_parser.cpp) |
+| 初期化・履歴確定 | [`thermal_network.cpp`](https://github.com/iguchi-lab/vtsimnx/blob/v2.3.0/engine/solver/network/thermal_network.cpp) |
+| 履歴項・両端熱流 | [`thermal_direct_response.h`](https://github.com/iguchi-lab/vtsimnx/blob/v2.3.0/engine/solver/core/thermal/thermal_direct_response.h) |
+| 全体収支・共通出力 | [`thermal_edge_physics.h`](https://github.com/iguchi-lab/vtsimnx/blob/v2.3.0/engine/solver/core/thermal/thermal_edge_physics.h) |
 
-項目の一覧は [項目一覧 surfaces[]](../engine/docs/raw_config_fields.md#surfacemodel) を参照してください。
+項目の一覧は [項目一覧 surfaces[]](https://github.com/iguchi-lab/vtsimnx/blob/v2.3.0/engine/docs/raw_config_fields.md#surfacemodel) を参照してください。

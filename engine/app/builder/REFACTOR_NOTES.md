@@ -29,8 +29,7 @@ surfaces リファクタ後、他モジュールで検討・対応するとよ�
 `BuildOptions.resolve()`（`build_options.py`）に集約済み。
 
 - bool 系: 引数 `None` → JSON → 既定
-- `surface_layer_method` / `response_method` / `response_terms`: 引数 `None` を未指定とし、明示値は JSON に負けない
-- `response_terms` は正の整数のみ
+- 壁体の層構成は RC 法で展開する。旧応答係数指定は入力時に拒否する。
 
 ---
 
@@ -63,5 +62,5 @@ surfaces リファクタ後、他モジュールで検討・対応するとよ�
 - **utils.py**: `series_summary_for_log` を追加。
 - **heat_sources.py / moisture.py**: 上記を利用するよう変更。
 - **thermal.py**: `_scalar_initial_temperature` を surfaces / surface_layers から import。
-- **surfaces.py 分割**: `surface_constants` / `surface_layers` / `surface_rc` / `surface_response` / `surface_solar` / `surface_radiation`。`surfaces.py` は facade + `process_surfaces`。
+- **surfaces.py 分割**: `surface_constants` / `surface_layers` / `surface_solar` / `surface_radiation`。`surfaces.py` は facade + `process_surfaces`。
 - **BuildOptions**: `build_options.py` に dataclass 化し、`builder.py` のオプション解決を集約。

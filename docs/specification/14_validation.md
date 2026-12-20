@@ -57,7 +57,7 @@ python docs/specification/examples/verify_examples.py
 
 ## 5. 今後の詳細検証
 
-換気は逆流・微小差圧・ファン接点・固定圧力・並列流路を検証する。熱は単一抵抗、単一容量、壁の定常・過渡、CTF履歴、放射係数と面積を検証する。湿気は双方向リンク・無容量・負値拒否・外側反復回数を変えた時間積分を検証する。濃度は発生・沈着・除去・無容量と多室の時間刻み依存を検証する。電力は零負荷、停止、例外、各機種の定格・部分負荷を分ける。
+換気は逆流・微小差圧・ファン接点・固定圧力・並列流路を検証する。熱は単一抵抗、単一容量、壁の定常・過渡、放射係数と面積を検証する。湿気は双方向リンク・無容量・負値拒否・外側反復回数を変えた時間積分を検証する。濃度は発生・沈着・除去・無容量と多室の時間刻み依存を検証する。電力は零負荷、停止、例外、各機種の定格・部分負荷を分ける。
 
 相対誤差・絶対誤差・収支残差の許容値は、物理量、保存精度、基準解に応じて定める。「テストファイルがある」だけでは仕様の全条件を検証済みとしない。
 
@@ -80,4 +80,4 @@ python docs/specification/examples/verify_examples.py
 | Ao/Af の復元 | [aoaf_report_restoration](../records/aoaf_report_restoration_2026-11-16.md) | 報告書の湿潤条件の参照値、24試験、168時間の住宅計算 |
 | 湿度要求の風量選定 | [humidity_airflow_control](../records/humidity_airflow_control_2026-11-15.md) | 5潜熱方式の年間計算と独立の水分収支 |
 | 複数台湿度制御 | [humidity_capacity_coupling](../records/humidity_capacity_coupling_2026-11-15.md) | 回帰試験、合成気象の年間、住宅の季節・年間各24条件 |
-| 窓透過日射の配分、零容量層、暖房ファン探索、NaT | 各 commit の単体テスト（test_scr_distribution_simheat.py、test_surfaces_response_conduction.py、test_aircon_controller.cpp、test_to_jsonable.py） | テストの存在と内容を読解。本改訂での実行はしていない |
+| 窓透過日射の配分、零容量層、暖房ファン探索、NaT | 各 commit の単体テスト（test_scr_distribution_simheat.py、test_surfaces_rc.py、test_aircon_controller.cpp、test_to_jsonable.py） | テストの存在と内容を読解。本改訂での実行はしていない |

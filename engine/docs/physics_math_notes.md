@@ -32,11 +32,6 @@ flowchart TB
 - RC法（層分割）:
   - 伝熱ブランチ `conductance`: **\[W/K]**（builderが面積込みで生成）
   - 層ノードの `thermal_mass`: **\[J/K]**
-- 応答係数法（CTF / `response_conduction`）:
-  - 係数は **面積あたり（per m²）**で扱う（option B）
-  - `resp_a_*`, `resp_b_*`: \([W/m^2/K]\)
-  - `resp_c_*`: 無次元
-  - solver側で温度項に **面積 \(A\)** を掛けて \([W]\) に変換する（よって `area` 必須）
 
 換気（風量）の単位について（重要）:
 
@@ -66,11 +61,9 @@ flowchart LR
 
 ### 3. 壁モデルで壊れやすい点
 
-式と展開規則は [仕様 第八章](../../docs/specification/08_thermal.md)（RC は表 8-1、応答係数は §5）です。改修時は次を確認してください。
+式と展開規則は [仕様 第八章](../../docs/specification/08_thermal.md)（RC は表 8-1）です。改修時は次を確認してください。
 
-- RC の層容量は層の両端節点へ 1/2 ずつ配る。層中心に節点を置く応答係数の生成とは容量配置が異なり、同じ層入力でも過渡応答は一致しない
-- 応答係数は面積当たり。面積は温度項に一度だけ掛け、熱流履歴（既に W）には掛けない
-- 自動生成で `sum_c > 0.9999` のとき定常 U 値へ切り替える分岐（`surface_response.py`）は蓄熱を失う。閾値を変えるときは仕様・実装・テストを同時に直す。`test_surfaces_response_conduction.py` の `test_auto_response_coefficients_falls_back_to_steady_state_when_sum_c_near_1` は閾値前後の網羅や過渡応答の一致までは保証しない
+- RC の層容量は層の両端節点へ 1/2 ずつ配る。
 
 ---
 

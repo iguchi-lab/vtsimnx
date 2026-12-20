@@ -139,8 +139,6 @@ def test_prepare_raw_config_keeps_surface_builder_fields():
                 "night_radiation": [3.0, 4.0],
                 "comment": "wall note",
                 "a_capacity": 1000.0,
-                "response_method": "arx_rc",
-                "response_terms": 5,
                 "SCC": 0.1,
                 "SCR": 0.8,
                 "epsilon": 0.9,
@@ -153,8 +151,6 @@ def test_prepare_raw_config_keeps_surface_builder_fields():
     assert surface["night_radiation"] == [3.0, 4.0]
     assert surface["comment"] == "wall note"
     assert surface["a_capacity"] == 1000.0
-    assert surface["response_method"] == "arx_rc"
-    assert surface["response_terms"] == 5
     assert surface["SCC"] == 0.1
     assert surface["SCR"] == 0.8
     assert not any("nocturnal" in w for w in warnings)
@@ -315,3 +311,12 @@ def test_supported_latent_modes(mode):
     from app.schemas.config import SimulationCoupling
 
     assert SimulationCoupling(latent_coupling_mode=mode).latent_coupling_mode == mode
+
+
+@pytest.mark.parametrize("option", [
+    {"response": {}}, {"layer_method": "response"}, {"response_method": "arx_rc"}, {"response_terms": 3},
+])
+def test_response_wall_rejected_even_when_stripping_unknown_keys(option):
+    raw = {**MIN_CFG, "surfaces": [{"key": "A->B", "area": 2, "part": "wall", **option}]}
+    with pytest.raises(ValueError, match="rc"):
+        prepare_raw_config(raw, unknown_keys="strip")

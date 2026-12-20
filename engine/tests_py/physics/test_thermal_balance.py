@@ -54,9 +54,9 @@ def _raw_two_layer_wall_rc_case() -> dict:
     }
 
 
-def _raw_equivalent_uvalue_case(*, method: str) -> dict:
+def _raw_equivalent_uvalue_case() -> dict:
     raw = {
-        "builder": {"surface_layer_method": method},
+        "builder": {"surface_layer_method": "rc"},
         "simulation": {
             "index": {
                 "start": "2000-01-01T00:00:00",
@@ -83,16 +83,6 @@ def _raw_equivalent_uvalue_case(*, method: str) -> dict:
             }
         ],
     }
-    if method == "response":
-        raw["surfaces"][0]["layer_method"] = "response"
-        raw["surfaces"][0]["response"] = {
-            "resp_a_src": [0.5],
-            "resp_b_src": [-0.5],
-            "resp_a_tgt": [0.5],
-            "resp_b_tgt": [-0.5],
-            "resp_c_src": [],
-            "resp_c_tgt": [],
-        }
     return raw
 
 
@@ -132,36 +122,22 @@ def test_physical_golden_room_cooling_rc(solver_workdir):
 
 @pytest.mark.physics
 @requires_solver
-def test_rc_vs_response_numeric_regression(solver_workdir):
+def test_rc_uvalue_numeric_regression(solver_workdir):
     golden = json.loads(THERMAL_GOLDEN_PATH.read_text(encoding="utf-8"))
     expected = golden["equivalent_uvalue_rc_vs_response"]["room_temperature"]
 
     out_rc, art_rc = run_from_raw(
-        raw_config=_raw_equivalent_uvalue_case(method="rc"),
+        raw_config=_raw_equivalent_uvalue_case(),
         run_id="equiv_rc",
-        tmp_base_dir=solver_workdir,
-    )
-    out_resp, art_resp = run_from_raw(
-        raw_config=_raw_equivalent_uvalue_case(method="response"),
-        run_id="equiv_response",
         tmp_base_dir=solver_workdir,
     )
 
     rc = read_series(art_rc, out_rc, "thermal_temperature", "room")
-    resp = read_series(art_resp, out_resp, "thermal_temperature", "room")
 
-    assert len(rc) == len(resp) == len(expected)
+    assert len(rc) == len(expected)
     for r, e in zip(rc, expected):
         assert abs(r - e) <= 1e-4
-    for s, e in zip(resp, expected):
-        assert abs(s - e) <= 1e-4
-
-    max_abs_diff = max(abs(r - s) for r, s in zip(rc, resp))
-    assert max_abs_diff <= 1e-6
 
     assert_artifact_no_nan_inf(art_rc, out_rc)
-    assert_artifact_no_nan_inf(art_resp, out_resp)
     assert_energy_balance_residuals(art_rc, out_rc, nodes=["room"])
     assert_convergence_from_log(read_solver_log(art_rc, out_rc), expect_thermal=True)
-    # response 法は heat_rate 符号規約が異なる場合があるため、収束ログと有限性を主検証にする
-    assert_convergence_from_log(read_solver_log(art_resp, out_resp), expect_thermal=True)
