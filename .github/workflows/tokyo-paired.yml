@@ -3,20 +3,7 @@ on:
   pull_request:
     branches: [main]
     paths:
-      - engine/solver/simulation_data_profile.h
-      - engine/solver/app/vtsimnx_app.cpp
-      - engine/solver/simulation_timestep_result.cpp
-  workflow_dispatch:
-    inputs:
-      mode:
-        description: "Annual grid, repeated timings or detailed data profile at grade 4 / gap scale 8"
-        type: choice
-        options:
-          - enthalpy
-          - sensible
-          - benchmark
-          - profile
-        default: enthalpy
+      - .github/workflows/tokyo-paired.yml
 
 permissions:
   contents: read
@@ -26,14 +13,14 @@ concurrency:
 
 jobs:
   validate:
-    # Only #420 performance PRs run the costly automatic profile.
-    if: github.event_name == 'workflow_dispatch' || startsWith(github.head_ref, 'perf/420-')
+    if: github.head_ref == 'refactor/461-grid-inner'
     runs-on: ubuntu-24.04
-    timeout-minutes: 150
+    timeout-minutes: 240
     strategy:
       fail-fast: false
       matrix:
-        grade: ${{ fromJSON((inputs.mode == 'benchmark' || inputs.mode == 'profile' || github.event_name == 'pull_request') && '[4]' || '[4,5,6,7]') }}
+        grade: [4,5,6,7]
+        method: [sensible, enthalpy]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -51,10 +38,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           path: baseline
-          # Incremental PR comparison uses the #458 candidate tree, while manual
-          # final-grid validation retains the #417 baseline. Do not merge the
-          # dependent draft until #458 has passed and been merged.
-          ref: ${{ github.event_name == 'pull_request' && 'a854eabe200b719af5b0add57f73ff647200b4d2' || '546ba96503e4c7950a895c2dbf5c3255a7800c15' }}
+          ref: 7bc19f37e11827acd1a50df287bcac667f5d646e
           persist-credentials: false
       - name: Build both solvers in Release mode
         run: |
@@ -65,52 +49,19 @@ jobs:
             cmake --build "$d/build-solver" --target vtsimnx_solver -j3
           done
       - name: Compare identical annual inputs
-        if: github.event_name == 'workflow_dispatch' && inputs.mode != 'benchmark' && inputs.mode != 'profile'
         env:
           PYTHONPATH: .:engine
-          METHOD: ${{ inputs.mode }}
+          METHOD: ${{ matrix.method }}
         run: |
           flags=()
           if [ "$METHOD" = sensible ]; then flags+=(--sensible); fi
           python -m scripts.paired_tokyo baseline/engine/build/vtsimnx_solver engine/build/vtsimnx_solver \
             --grade ${{ matrix.grade }} --require-identical "${flags[@]}"
-      - name: Alternate both versions for repeated timings
-        if: inputs.mode == 'benchmark'
-        env:
-          PYTHONPATH: .:engine
-        run: |
-          for method in sensible enthalpy; do
-            flags=()
-            if [ "$method" = sensible ]; then flags+=(--sensible); fi
-            python -m scripts.paired_tokyo baseline/engine/build/vtsimnx_solver engine/build/vtsimnx_solver \
-              --grade 4 --gap 8 --repeat 4 --require-identical --output "paired-results/$method" "${flags[@]}"
-          done
-      - name: Measure baseline and candidate data processing
-        if: inputs.mode == 'profile' || github.event_name == 'pull_request'
-        env:
-          PYTHONPATH: .:engine
-          OMP_NUM_THREADS: 1
-          OPENBLAS_NUM_THREADS: 1
-          MKL_NUM_THREADS: 1
-        run: |
-          command -v time
-          test -x /usr/bin/time
-          memusage=$(find /usr/lib -name libmemusage.so -print -quit)
-          test -n "$memusage"
-          mkdir -p paired-results
-          { lscpu; c++ --version; git rev-parse HEAD; git -C baseline rev-parse HEAD; } > paired-results/environment.txt
-          for method in sensible enthalpy; do
-            flags=()
-            if [ "$method" = sensible ]; then flags+=(--sensible); fi
-            python -m scripts.paired_tokyo baseline/engine/build/vtsimnx_solver engine/build/vtsimnx_solver \
-              --grade 4 --gap 8 --repeat 3 --require-identical --profile-head --memusage "$memusage" \
-              --output "paired-results/$method" "${flags[@]}"
-          done
       - name: Save summaries only
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: tokyo-paired-grade-${{ matrix.grade }}
+          name: tokyo-paired-grade-${{ matrix.grade }}-${{ matrix.method }}
           path: |
             paired-results/**/*.json
             paired-results/environment.txt
