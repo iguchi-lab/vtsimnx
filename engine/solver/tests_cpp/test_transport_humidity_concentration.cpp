@@ -120,6 +120,55 @@ int main() {
     }
 
 
+    // #460: outlet-only pressure noise must not dry an idle massless duct.
+    for (bool reverse : {false, true}) {
+        auto ac = makeNode("ac");
+        ac.v = 0.;
+        ac.current_x = .0104;
+        auto room = makeNode("room");
+        std::vector<VertexProperties> nodes{ac, room};
+        auto edge = makeFixedFlowEdge("duct", reverse ? "room" : "ac", reverse ? "ac" : "room", 0.);
+        edge.type = "gap";
+        edge.vol.clear();
+        edge.a = 1e-6;
+        edge.n = 1.8;
+        VentilationNetwork vent;
+        ThermalNetwork thermal;
+        HumidityNetwork humidity;
+        vent.buildFromData(nodes, {edge}, constants, logs);
+        thermal.buildFromData(nodes, {}, {edge}, constants, logs);
+        auto& graph = thermal.getGraph();
+        const auto v = thermal.getKeyToVertex().at("ac");
+        const auto dst = thermal.getKeyToVertex().at("room");
+        graph[v].type = "aircon";
+        auto& branch = vent.getGraph()[*boost::edges(vent.getGraph()).first];
+        HumidityNetworkTerms terms;
+        auto& ctx = humidity.humiditySolverContext();
+        ctx.xN.assign(2, .0104);
+        ctx.xIterate.assign(2, .005);
+        auto check = [&](double q, bool isolated) {
+            branch.flow_rate = reverse ? -q : q;
+            humidity.buildTerms(static_cast<const ThermalNetwork&>(thermal).nodeStateView(), vent, terms);
+            expectNear(terms.outSum[v], isolated ? 0. : q * 1.2, 1e-22, "outlet balance");
+            if (terms.inflow[dst].empty() != isolated) throw std::runtime_error("paired outlet");
+            if (isolated) {
+                auto result = core::humidity::solveHumidityImplicitStep(graph, terms, constants.timestep, 1e-9, ctx);
+                if (!result.converged) throw std::runtime_error("isolated duct humidity");
+                expectNear(ctx.xSolved[v], .0104, 1e-15, "retain start humidity");
+            }
+        };
+        graph[v].on = false;
+        check(2e-16, true);
+        check(1e-7, false);
+        branch.has_prescribed_vol = true;
+        check(2e-16, false);
+        branch.has_prescribed_vol = false;
+        graph[v].on = true;
+        check(2e-16, false);
+        graph[v].on = false;
+        check(2e-16, true);
+    }
+
     // 湿気に関わらない節点を省いても、全節点を対象にした収支と一致する。
     // 項と収支の置き場を使い回しても、前回の流量・発湿が残らない。
     {
