@@ -454,9 +454,13 @@ def test_moist_newton_dry_wall_schur(solver_workdir, monkeypatch, dt, layers, op
     if cooling:
         raw["thermal_branches"].append({"key": "void->room_a", "heat_generation": 1300.})
 
-    def run(mode):
+    def run(mode, cached=False):
+        if cached:
+            monkeypatch.setenv("VTSIMNX_BETA_MOIST_ASSEMBLY_CACHE", "1")
+        else:
+            monkeypatch.delenv("VTSIMNX_BETA_MOIST_ASSEMBLY_CACHE", raising=False)
         monkeypatch.setenv("VTSIMNX_BETA_COUPLING", mode)
-        out, path = run_from_raw(raw_config=deepcopy(raw), run_id=f"wall_{mode}",
+        out, path = run_from_raw(raw_config=deepcopy(raw), run_id=f"wall_{mode}_{cached}",
                                  tmp_base_dir=solver_workdir, add_aircon=hvac,
                                  add_surface=True, add_surface_radiation=False,
                                  add_moisture_capacity=False)
@@ -477,6 +481,10 @@ def test_moist_newton_dry_wall_schur(solver_workdir, monkeypatch, dt, layers, op
     ref, _ = run("0")
     mode = ("newton_moist_rac_cool" if cooling else "newton_moist_rac") if hvac else "newton_moist_repeat"
     new, log = run(mode)
+    cached, cached_log = run(mode, True)
+    assert cached == new
+    assert any(f"{mode} accepted=1" in line and " assembly=1 " in line
+               for line in cached_log.splitlines()), cached_log
     accepted = [line for line in log.splitlines() if f"{mode} accepted=1" in line]
     assert accepted and any(" walls=0 " not in line for line in accepted), log
     limits = {"thermal_temperature": 5e-5, "thermal_temperature_layer": 5e-5,
