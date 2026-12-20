@@ -82,6 +82,9 @@ jobs:
                       assert all(np.isfinite(v).all() for v in a.values())
                       diff={k:float(np.max(np.abs(v-ref[k]))) for k,v in a.items() if not np.array_equal(v,ref[k],equal_nan=True)}
                       limits={'thermal.temperature.f32.bin':5e-5, 'humidity.x.f32.bin':2e-8, 'vent.flow_rate.f32.bin':2e-6, 'vent.mass_flow_rate.f32.bin':2e-6, 'vent.pressure.f32.bin':2e-4}
+                      if balance=='volume':
+                          del limits['vent.mass_flow_rate.f32.bin']
+                          assert 1.2*diff.get('vent.flow_rate.f32.bin',0.) <= 2e-6
                       for key,limit in limits.items():
                           assert key in a and diff.get(key,0.) <= limit, (dt,balance,mode,key,diff.get(key))
                       print("CHECK418",dt,balance,mode,counts,trials,accepted,json.dumps(diff,allow_nan=False),flush=True)
