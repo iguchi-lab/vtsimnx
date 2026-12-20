@@ -211,6 +211,7 @@ if(VTSIMNX_BUILD_CPP_TESTS)
         thermal_deferred_breakdown
         thermal_advection_sign
         moist_enthalpy_advection
+        moist_transport_jacobian
         thermal_enable
         pressure_constraints
         pressure_sparse_blocks
