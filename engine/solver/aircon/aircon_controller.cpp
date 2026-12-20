@@ -73,6 +73,7 @@ void AirconController::initializeModels(ThermalNetwork& thermalNetwork,
     airconModels.clear();
     airconKeysCacheInitialized_ = false;
     airconKeysOrdered_.clear();
+    bindings_.clear();
     warm_.lastAppliedMode.clear();
     warm_.startedOff.clear();
     clearCouplingWarmStart();
@@ -294,8 +295,9 @@ AirconController::RuntimeContext AirconController::prepareRuntimeContext(
 void AirconController::syncHumidityBoundariesBeforeSolve(ThermalNetwork& thermalNetwork) const {
     // Pass-through humidity is solved with the room, never copied from its
     // previous iterate. Only clear the obsolete condensation diagnostic here.
-    for (const auto& airconKey : getAirconKeys()) {
-        auto& node = thermalNetwork.getNode(airconKey);
+    const auto& keys = getAirconKeys();
+    for (std::size_t unitIndex = 0; unitIndex < keys.size(); ++unitIndex) {
+        auto& node = thermalNetwork.getGraph()[unitVertex(thermalNetwork, unitIndex)];
         if (airconHumidityPassthrough(node)) {
             node.aircon_moisture_removal_kg_s = 0.0;
         }
@@ -305,8 +307,10 @@ void AirconController::syncHumidityBoundariesBeforeSolve(ThermalNetwork& thermal
 void AirconController::prepareAirflowForSolve(ThermalNetwork& thermalNetwork,
                                               VentilationNetwork& ventNetwork) const {
     std::optional<FlowRateMap> flows;  // DUCT_CENTRAL があるときだけ、風量を変える前の値を 1 回集める
-    for (const auto& key : getAirconKeys()) {
-        auto& node = thermalNetwork.getNode(key);
+    const auto& keys = getAirconKeys();
+    for (std::size_t unitIndex = 0; unitIndex < keys.size(); ++unitIndex) {
+        const auto& key = keys[unitIndex];
+        auto& node = thermalNetwork.getGraph()[unitVertex(thermalNetwork, unitIndex)];
         if (!aircon::airflow::isDuctCentralModel(node)) continue;
         if (!flows) flows = ventNetwork.collectFlowRateMap();
         const bool humidistat = aircon::humidity_control::enabled(node);
@@ -384,6 +388,7 @@ bool AirconController::controlAllAircons(ThermalNetwork& thermalNetwork,
     const auto& keys = getAirconKeys();
     const bool batch = keys.size() > 1 && aircon::humidity_control::coupledEnabled();
     struct Decision {
+        Vertex vertex;
         const std::string& key;
         AirconControlResult result;
         aircon::onoff::OnOffPolicy policy;
@@ -393,7 +398,7 @@ bool AirconController::controlAllAircons(ThermalNetwork& thermalNetwork,
     std::vector<Decision> pending;
     if (batch) pending.reserve(keys.size());
     auto apply = [&](const Decision& d) {
-        auto& unit = thermalNetwork.getNode(d.key);
+        auto& unit = thermalNetwork.getGraph()[d.vertex];
         const bool wasOn = unit.on;
         if (d.result.on) warm_.startedOff.erase(d.key);
         if (d.humidistat) {
@@ -411,8 +416,10 @@ bool AirconController::controlAllAircons(ThermalNetwork& thermalNetwork,
             aircon::onoff::commitOnOffHold(wasOn, unit.on, timestep_.onOffHold[d.key]);
     };
 
-    for (const auto& airconKey : keys) {
-        auto& nodeProps = thermalNetwork.getNode(airconKey);
+    for (std::size_t unitIndex = 0; unitIndex < keys.size(); ++unitIndex) {
+        const auto& airconKey = keys[unitIndex];
+        const Vertex vertex = unitVertex(thermalNetwork, unitIndex);
+        auto& nodeProps = thermalNetwork.getGraph()[vertex];
         // OFF から解き始めた時刻は、ON から解いた場合の負荷判定に合わせて再起動幅を使わない。
         // 幅は停止後の再起動用で、起動要求のあった時刻を停止のまま残すためのものではない。
         const bool startedOff = !nodeProps.on && warm_.startedOff.count(airconKey) > 0;
@@ -518,7 +525,7 @@ bool AirconController::controlAllAircons(ThermalNetwork& thermalNetwork,
                 }
             }
         }
-        Decision decision{airconKey, std::move(result), policy, minPlan, useRequiredHeat,
+        Decision decision{vertex, airconKey, std::move(result), policy, minPlan, useRequiredHeat,
                           humidityEnabled, overcool, minimum};
         if (batch) pending.push_back(std::move(decision));
         else apply(decision);
@@ -532,7 +539,7 @@ bool AirconController::controlAllAircons(ThermalNetwork& thermalNetwork,
         timestep_.boundaryIterations.clear();
         timestep_.fanSpeedFixedPoint.clear();
         for (const auto& d : pending) {
-            auto& unit = thermalNetwork.getNode(d.key);
+            auto& unit = thermalNetwork.getGraph()[d.vertex];
             if (d.humidistat && d.result.stateChanged) timestep_.humidityFanTrialDone.erase(d.key);
             if (unit.aircon_step.humidity_overcool_hold) {
                 unit.aircon_step.humidity_search_low = unit.aircon_step.humidity_search_high =
@@ -547,6 +554,7 @@ bool AirconController::controlAllAircons(ThermalNetwork& thermalNetwork,
 const std::vector<std::string>& AirconController::getAirconKeys() const {
     if (!airconKeysCacheInitialized_) {
         airconKeysOrdered_.clear();
+        bindings_.clear();
         airconKeysOrdered_.reserve(airconModels.size());
         for (const auto& kv : airconModels) {
             airconKeysOrdered_.push_back(kv.first);
@@ -557,14 +565,37 @@ const std::vector<std::string>& AirconController::getAirconKeys() const {
     return airconKeysOrdered_;
 }
 
-namespace {
+Vertex AirconController::unitVertex(const ThermalNetwork& network, std::size_t index) const {
+    if (boundNetwork_ != &network || boundRevision_ != network.getTopologyRevision() ||
+        bindings_.size() != airconKeysOrdered_.size()) {
+        bindings_.assign(airconKeysOrdered_.size(), UnitBinding{});
+        boundNetwork_ = &network;
+        boundRevision_ = network.getTopologyRevision();
+    }
+    auto& slot = bindings_[index].unit;
+    const auto& key = airconKeysOrdered_[index];
+    // A different graph may occupy the same address with the same revision.
+    if (!slot || *slot >= boost::num_vertices(network.getGraph()) || network.getGraph()[*slot].key != key)
+        slot = network.getKeyToVertex().at(key);
+    return *slot;
+}
+
+// Called inside forEachOutputUnit after unitVertex has checked the graph.
+const VertexProperties& AirconController::controlRoom(const ThermalNetwork& network, std::size_t index,
+                                                       const std::string& key) const {
+    auto& slot = bindings_[index].room;
+    const auto& graph = network.getGraph();
+    if (!slot || *slot >= boost::num_vertices(graph) || graph[*slot].key != key)
+        slot = network.getKeyToVertex().at(key);
+    return graph[*slot];
+}
 
 // 室参照と機器負荷の失敗は独立。機器自体の欠落は従来どおり呼出元に通知する。
 template<class Read>
-void forEachOutputUnit(const std::vector<std::string>& keys, ThermalNetwork& network, Read read,
-                       AirconController::OutputTrace trace = {}, const char* fields = "") {
+void AirconController::forEachOutputUnit(const std::vector<std::string>& keys, ThermalNetwork& network, Read read,
+                       OutputTrace trace, const char* fields) const {
     for (size_t i = 0; i < keys.size(); ++i) {
-        const auto& unit = network.getNode(keys[i]);
+        const auto& unit = network.getGraph()[unitVertex(network, i)];
         try {
             read(i, unit);
         } catch (...) {
@@ -576,6 +607,8 @@ void forEachOutputUnit(const std::vector<std::string>& keys, ThermalNetwork& net
         }
     }
 }
+
+namespace {
 
 double idealSensibleOutput(const VertexProperties& unit) {
     const double q = unit.required_heat_w;
@@ -627,7 +660,7 @@ AirconController::RoomOutputs AirconController::collectRoomOutputs(ThermalNetwor
     const size_t n = keys.size();
     RoomOutputs out{std::vector<double>(n), std::vector<double>(n), std::vector<double>(n)};
     forEachOutputUnit(keys, network, [&](size_t i, const VertexProperties& unit) {
-        const auto& room = network.getNode(unit.set_node);
+        const auto& room = controlRoom(network, i, unit.set_node);
         const double rh = 100.0 * archenv::STANDARD_ATMOSPHERIC_PRESSURE * room.current_x /
             (0.622 + room.current_x) / archenv::saturation_vapor_pressure(room.current_t);
         out.relativeHumidity[i] = rh;
@@ -692,16 +725,20 @@ bool AirconController::shouldForceMinTwoCouplingIters(std::uint64_t currentSig) 
 }
 
 void AirconController::beginOnOffDurationTimestep(const ThermalNetwork& thermalNetwork) const {
-    for (const auto& airconKey : getAirconKeys()) {
-        const auto& nodeProps = thermalNetwork.getNode(airconKey);
+    const auto& keys = getAirconKeys();
+    for (std::size_t unitIndex = 0; unitIndex < keys.size(); ++unitIndex) {
+        const auto& airconKey = keys[unitIndex];
+        const auto& nodeProps = thermalNetwork.getGraph()[unitVertex(thermalNetwork, unitIndex)];
         warm_.onOffDurationBeganOn[airconKey] = nodeProps.on;
         aircon::onoff::beginTimestepDuration(warm_.onOffDuration[airconKey], nodeProps.on);
     }
 }
 
 void AirconController::endOnOffDurationTimestep(const ThermalNetwork& thermalNetwork) const {
-    for (const auto& airconKey : getAirconKeys()) {
-        const auto& nodeProps = thermalNetwork.getNode(airconKey);
+    const auto& keys = getAirconKeys();
+    for (std::size_t unitIndex = 0; unitIndex < keys.size(); ++unitIndex) {
+        const auto& airconKey = keys[unitIndex];
+        const auto& nodeProps = thermalNetwork.getGraph()[unitVertex(thermalNetwork, unitIndex)];
         const bool beganOn = warm_.onOffDurationBeganOn[airconKey];
         aircon::onoff::endTimestepDuration(warm_.onOffDuration[airconKey], beganOn, nodeProps.on);
     }
@@ -714,8 +751,10 @@ void AirconController::applyPreset(ThermalNetwork& thermalNetwork,
     auto& graph = thermalNetwork.getGraph();
     warm_.startedOff.clear();
     // 順序を決定的にしてログ/挙動の再現性を上げる
-    for (const auto& airconKey : getAirconKeys()) {
-        auto& nodeProps = thermalNetwork.getNode(airconKey);
+    const auto& keys = getAirconKeys();
+    for (std::size_t unitIndex = 0; unitIndex < keys.size(); ++unitIndex) {
+        const auto& airconKey = keys[unitIndex];
+        auto& nodeProps = thermalNetwork.getGraph()[unitVertex(thermalNetwork, unitIndex)];
         const AirconRequestedMode mode = nodeProps.current_mode;
         if (mode == AirconRequestedMode::Off) {
             nodeProps.on = false;

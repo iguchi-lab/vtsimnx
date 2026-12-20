@@ -6,6 +6,35 @@
 using namespace aircon_test;
 
 int main() {
+    {
+        TwoAirconFixture sample;
+        auto& net = sample.thermal;
+        auto read = [&]() { return sample.controller.collectRoomOutputs(net).relativeHumidity; };
+        net.getNode("A").set_node = "IN";
+        net.getNode("B").set_node = "OUT";
+        const auto before = read();
+        expectTrue(before[0] != before[1], "distinct room references");
+        net.getNode("A").set_node = "OUT";
+        expectTrue(read()[0] == before[1], "changed room without rebuilding");
+        const auto in = net.getNode("IN");
+        const auto out = net.getNode("OUT");
+        std::ostringstream logs;
+        net.buildFromData({}, {}, {}, SimulationConstants{}, logs);
+        net.addNode(makeNode("B", "aircon", 20.0));
+        net.addNode(out);
+        net.addNode(in);
+        bool missing = false;
+        try {
+            (void)read();
+        } catch (const std::out_of_range&) {
+            missing = true;
+        }
+        expectTrue(missing, "missing equipment still throws after rebuild");
+        net.addNode(makeNode("A", "aircon", 20.0));
+        net.getNode("A").set_node = "IN";
+        net.getNode("B").set_node = "OUT";
+        expectTrue(read() == before, "rebuild preserves sorted unit order and refreshes rooms");
+    }
     // 確定した室・機器の状態から出力を取得し、運転要求や水分状態を変更しない。
     {
         TwoAirconFixture sample;

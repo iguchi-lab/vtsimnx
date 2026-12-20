@@ -83,6 +83,17 @@ private:
     // 出力用：エアコンキー順キャッシュ（全 type=aircon。COPモデル有無とは独立）
     mutable bool airconKeysCacheInitialized_ = false;
     mutable std::vector<std::string> airconKeysOrdered_;
+    // Same order as airconKeysOrdered_. Never retain references into a graph.
+    struct UnitBinding {
+        std::optional<Vertex> unit;
+        std::optional<Vertex> room;
+    };
+    mutable std::vector<UnitBinding> bindings_;
+    mutable const ThermalNetwork* boundNetwork_ = nullptr;
+    mutable std::uint64_t boundRevision_ = 0;
+    Vertex unitVertex(const ThermalNetwork& network, std::size_t index) const;
+    const VertexProperties& controlRoom(const ThermalNetwork& network, std::size_t index,
+                                        const std::string& key) const;
 
     mutable aircon::AirconTimestepSearches timestep_;
     mutable aircon::AirconAttemptWarmState warm_;
@@ -362,6 +373,11 @@ public:
         std::ostream* logs;
         long stepIndex;
     };
+private:
+    template<class Read>
+    void forEachOutputUnit(const std::vector<std::string>& keys, ThermalNetwork& network, Read read,
+                           OutputTrace trace = {}, const char* fields = "") const;
+public:
     HeatOutputs collectHeatOutputs(ThermalNetwork& network, const FlowRateMap& flows, OutputTrace trace = {}) const;
     RoomOutputs collectRoomOutputs(ThermalNetwork& network, OutputTrace trace = {}) const;
 
