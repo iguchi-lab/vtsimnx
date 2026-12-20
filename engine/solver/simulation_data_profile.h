@@ -70,5 +70,3 @@ inline void append(TimingList& timings) {
 }
 
 } // namespace simulation::data_profile
-
-// Verification-only #418 annual preflight workflow trigger; do not merge.

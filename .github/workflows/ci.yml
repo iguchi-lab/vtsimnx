@@ -526,3 +526,51 @@ jobs:
           name: cpp-focus-coverage
           path: engine/coverage-focus/
           if-no-files-found: warn
+
+  moist-pt-annual-preflight:
+    # Verification-only branch: never merge this workflow change.
+    if: github.head_ref == 'experiment/418-moist-annual-preflight'
+    needs: [cpp-solver]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [ac4, 05p]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Verify weather against the recorded reference
+        run: |
+          for y in 2024 2025; do
+            curl -fsSL --retry 2 --max-time 60 "https://data.meteostat.net/hourly/$y/47662.csv.gz" -o "$y.gz"
+          done
+          curl -fsSL --retry 2 --max-time 90 'https://archive-api.open-meteo.com/v1/archive?latitude=35.69&longitude=139.76&start_date=2025-01-01&end_date=2025-12-31&hourly=direct_normal_irradiance,diffuse_radiation,cloud_cover&models=era5&timezone=Asia%2FTokyo' -o solar25.json
+          python -m scripts.paired_tokyo --verify-weather
+      - name: Install engine and solver dependencies
+        run: |
+          bash engine/scripts/install_solver_apt_deps.sh
+          python -m pip install ".[dev,engine]"
+      - uses: actions/download-artifact@v4
+        with:
+          name: solver-release
+          path: engine/build
+      - name: Unified modes - two alternating timing pairs
+        env:
+          PYTHONPATH: .:engine
+          OMP_NUM_THREADS: 1
+          OPENBLAS_NUM_THREADS: 1
+          MKL_NUM_THREADS: 1
+        run: |
+          chmod +x engine/build/vtsimnx_solver
+          python -m scripts.moist_pt_annual engine/build/vtsimnx_solver --system ${{ matrix.system }} --grade 4 --gap 8 --output moist-pt-annual.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: moist-pt-annual-${{ matrix.system }}
+          path: moist-pt-annual.json
+          if-no-files-found: ignore
