@@ -376,6 +376,38 @@ std::optional<double> updateTrialHumidity(InnerCouplingContext& ctx,
     return rawHumidityChange;
 }
 
+bool recoveryBoundarySettled(InnerCouplingContext& ctx,
+                             detail::InnerCouplingState& state,
+                             bool hasRecovery, bool humidityActive,
+                             const std::string& loopMeta) {
+    // HRV is an internal boundary, including in a temperature- or
+    // humidity-only solve. Do not accept a state with lagged recovery.
+    const auto hrvError = hasRecovery
+        ? hrv::boundaryError(ctx.thermal,ctx.ventilation,ctx.constants.moistEnthalpyEnabled)
+        : hrv::BoundaryError{};
+    // A recovery outlet can still oscillate below the general room
+    // tolerance. Retain its reversal history until its own check passes.
+    if (ctx.constants.moistEnthalpyEnabled && hasRecovery && humidityActive &&
+        hrvError.humidity >= hrvHumidityTolerance(ctx.constants)) {
+        state.history.humidityPending = true;
+    }
+    const bool pressureBoundarySettled = !hasRecovery || !ctx.constants.pressureCalc ||
+        ctx.constants.temperatureCalc || !ctx.constants.humidityCalc ||
+        calculateTemperatureChangeByVertex(ctx.thermal.getGraph(), state.snap.temperature) <
+            detail::couplingTemperatureTol(ctx.constants);
+    const bool checkHrvTemperature = ctx.constants.temperatureCalc ||
+        (ctx.constants.pressureCalc && ctx.constants.humidityCalc);
+    const bool hrvSettled = pressureBoundarySettled &&
+        (!checkHrvTemperature ||
+         hrvError.temperature < detail::couplingTemperatureTol(ctx.constants)) &&
+        (!humidityActive || hrvError.humidity < hrvHumidityTolerance(ctx.constants));
+    if (!hrvSettled && state.coupledIter >= detail::effectiveMaxCouplingIterations(ctx.constants))
+        throw Error(ErrorCode::CouplingMaxIterations,
+                    hrvFailure(ctx, loopMeta, checkHrvTemperature, humidityActive,
+                               pressureBoundarySettled));
+    return hrvSettled;
+}
+
 } // namespace
 
 void runDecoupledHumidityStep(InnerCouplingContext& ctx,
@@ -664,31 +696,7 @@ void runInnerCoupling(InnerCouplingContext& ctx,
                 std::max({maxAbsVector(latentPrev), maxAbsVector(heatSources.humidityLatent), maxAbsVector(latentRaw)});
         }
 
-        // HRV is an internal boundary, including in a temperature- or
-        // humidity-only solve. Do not accept a state with lagged recovery.
-        const auto hrvError = hasRecovery
-            ? hrv::boundaryError(ctx.thermal,ctx.ventilation,ctx.constants.moistEnthalpyEnabled)
-            : hrv::BoundaryError{};
-        // A recovery outlet can still oscillate below the general room
-        // tolerance. Retain its reversal history until its own check passes.
-        if (ctx.constants.moistEnthalpyEnabled && hasRecovery && humidityActive &&
-            hrvError.humidity >= hrvHumidityTolerance(ctx.constants)) {
-            history.humidityPending = true;
-        }
-        const bool pressureBoundarySettled = !hasRecovery || !ctx.constants.pressureCalc ||
-            ctx.constants.temperatureCalc || !ctx.constants.humidityCalc ||
-            calculateTemperatureChangeByVertex(ctx.thermal.getGraph(),snap.temperature) <
-                detail::couplingTemperatureTol(ctx.constants);
-        const bool checkHrvTemperature = ctx.constants.temperatureCalc ||
-            (ctx.constants.pressureCalc && ctx.constants.humidityCalc);
-        const bool hrvSettled = pressureBoundarySettled &&
-            (!checkHrvTemperature ||
-             hrvError.temperature < detail::couplingTemperatureTol(ctx.constants)) &&
-            (!humidityActive || hrvError.humidity < hrvHumidityTolerance(ctx.constants));
-        if (!hrvSettled && coupledIter >= detail::effectiveMaxCouplingIterations(ctx.constants))
-            throw Error(ErrorCode::CouplingMaxIterations,
-                        hrvFailure(ctx, loopMeta, checkHrvTemperature, humidityActive,
-                                   pressureBoundarySettled));
+        const bool hrvSettled = recoveryBoundarySettled(ctx, state, hasRecovery, humidityActive, loopMeta);
 
         // 熱→湿気の順に1回解いた結果が確定しているか（仕様書 第6章 §4）。
         // - 圧力を解かない（圧力は温度に依存するため）
