@@ -13,6 +13,7 @@
 #include "network/ventilation_network.h"
 #include "simulation_coupled_step.h"
 #include "simulation_coupling_control.h"
+#include "simulation_coupling_observer.h"
 #include "simulation_error.h"
 #include "simulation_metrics.h"
 #include "simulation_runner_helpers.h"
@@ -48,128 +49,10 @@ bool stalledPassiveAircon(const Graph& graph, const HumidityNetworkTerms& terms)
     return false;
 }
 
-// Compare adjacent calls within one timestep, including outer aircon restarts.
-// The graph topology and branch laws are fixed within this timestep. Capture
-// active endpoints before dead-end reduction, and committed outputs afterwards.
-struct PressureObservation {
-    CouplingProfile& profile;
-    double pressureStart, thermalStart;
-    std::string input, temperatureBand;
-    bool sameSeed = true;
-    std::vector<double> previousFlows;
-    bool wasRefined = false;
-
-    PressureObservation(CouplingProfile& p, const TimestepSolveMetrics& m, const Graph& g)
-        : profile(p), pressureStart(m.pressureMs), thermalStart(m.thermalMs) {
-        std::vector<double> temp, fixed, controls, seed;
-        for (auto v : boost::make_iterator_range(boost::vertices(g))) {
-            seed.push_back(g[v].current_p);
-            if (!g[v].calc_p) fixed.push_back(g[v].current_p);
-        }
-        for (auto e : boost::make_iterator_range(boost::edges(g))) {
-            const auto& b = g[e];
-            controls.push_back(b.current_enabled ? 1.0 : 0.0);
-            if (!b.current_enabled) continue;
-            temp.push_back(g[boost::source(e,g)].current_t);
-            temp.push_back(g[boost::target(e,g)].current_t);
-            controls.insert(controls.end(), {b.current_vol, b.p_max, b.p1, b.q_max, b.q1,
-                b.alpha, b.area, b.a, b.n, b.h_from, b.h_to, b.k_total, b.friction_factor,
-                b.length, b.diameter, b.zeta_total});
-        }
-        if (p.seen) {
-            sameSeed = seed == p.pressure;
-            if (temp != p.temperature) input += "T";
-            if (fixed != p.boundary) input += "P";
-            if (controls != p.branch) input += "B";
-            if (input.empty()) input = "same";
-            if (temp.size() == p.temperature.size() && controls == p.branch) {
-                double d = 0;
-                for (size_t i = 0; i < temp.size(); ++i)
-                    d = std::max(d, std::abs(temp[i] - p.temperature[i]));
-                temperatureBand = d == 0 ? "equal" : d < 1e-6 ? "lt1e-6" :
-                    d < 1e-4 ? "lt1e-4" : d < 1e-2 ? "lt1e-2" : "ge1e-2";
-            }
-        } else input = "first";
-        p.temperature.swap(temp);
-        p.boundary.swap(fixed);
-        p.branch.swap(controls);
-    }
-
-    void finish(const TimestepSolveMetrics& m, const Graph& g, const std::string& cause,
-                bool refine, size_t iteration) {
-        const CouplingProfile::Totals cost{1, m.pressureMs-pressureStart, m.thermalMs-thermalStart};
-        auto add = [&](const std::string& key) { profile.groups[key].add(cost); };
-        add("cause/" + cause);
-        add("inputs/" + input);
-        add("inner/" + std::to_string(std::min<size_t>(iteration, 10)));
-        if (refine) add("refined");
-        if (!temperatureBand.empty()) add("deltaT/" + temperatureBand);
-        std::vector<double> pressures, flows;
-        for (auto v : boost::make_iterator_range(boost::vertices(g))) pressures.push_back(g[v].current_p);
-        for (auto e : boost::make_iterator_range(boost::edges(g))) {
-            flows.push_back(g[e].flow_rate);
-            flows.push_back(g[e].advection_density_ratio);
-        }
-        if (profile.seen) {
-            const bool sameP = pressures == profile.pressure;
-            const bool sameFlow = flows == profile.transport;
-            if (sameP) add("same_pressure");
-            if (sameFlow) add("same_transport");
-            if (sameP && sameFlow) add("same_outputs");
-            if (input == "same" && sameSeed && !refine && sameP && sameFlow)
-                add("repeat_candidate");
-        }
-        profile.pressure.swap(pressures);
-        profile.transport.swap(flows);
-        if (CouplingProfile::tracing()) previousFlows.swap(flows);
-        wasRefined = refine;
-        profile.seen = true;
-    }
-};
-
 using detail::CouplingSnapshot;
 using detail::InnerCouplingAction;
 using detail::InnerCouplingEval;
 using detail::SeparatedHeatSources;
-
-// Only compare branch flows from consecutive solves in the same inner loop.
-// The signed difference follows the stored edge direction. A flow change is
-// an observation, not a stopping criterion.
-void traceCoupling(PressureObservation& observation, const VentilationNetwork& vent,
-                   const CouplingSnapshot& snap, const InnerCouplingEval& eval,
-                   int outer, size_t inner, const std::string& cause,
-                   const std::string& temperatureKey, double signedTemperature,
-                   double alpha, bool refined) {
-    auto& profile = observation.profile;
-    simulation::CouplingProfile::Peak pressure, flow, atPressure, atTemperature;
-    const auto& keys = vent.getPressureKeys();
-    const auto values = vent.collectPressureValues();
-    for (size_t i = 0; i < std::min({keys.size(), values.size(), snap.pressure.size()}); ++i)
-        pressure.consider(keys[i], values[i] - snap.pressure[i]);
-
-    const auto& g = vent.getGraph();
-    const auto& prev = observation.previousFlows;
-    const bool comparable = inner > 1 && prev.size() == 2 * boost::num_edges(g);
-    if (comparable) {
-        size_t i = 0;
-        for (auto e : boost::make_iterator_range(boost::edges(g))) {
-            const auto& a = g[boost::source(e, g)].key;
-            const auto& b = g[boost::target(e, g)].key;
-            const auto& edge = g[e];
-            const double change = edge.flow_rate - prev[i];
-            i += 2;
-            flow.consider(edge.unique_id, change);
-            if (a == pressure.key || b == pressure.key) atPressure.consider(edge.unique_id, change);
-            if (a == temperatureKey || b == temperatureKey) atTemperature.consider(edge.unique_id, change);
-        }
-    }
-    profile.record({outer, inner, cause, eval.blockers, refined, alpha,
-                    pressure.key, pressure.delta, temperatureKey, signedTemperature,
-                    comparable, flow.key, flow.delta, atPressure.key, atPressure.delta,
-                    atTemperature.key, atTemperature.delta, eval.delta.pressureChange,
-                    eval.delta.temperatureChange, eval.pressureTol, eval.temperatureTol});
-}
-
 
 using detail::calculateHumidityChangeByVertex;
 using detail::calculateMaxAbsDiff;
@@ -396,12 +279,7 @@ void runInnerCoupling(InnerCouplingContext& ctx,
     const bool coupledFan = tryHeatSpeed && aircon::airflow::HeatSpeedTrial::coupledFanEnabled();
     bool refinePressure = false;
     double passTemperatureAlpha = 1.0;
-    const bool profile = metrics && ctx.constants.pressureCalc && CouplingProfile::enabled();
-    std::string cause;
-    if (profile) {
-        if (!metrics->couplingProfile) metrics->couplingProfile.emplace();
-        cause = metrics->couplingProfile->seen ? "outer_restart" : "first";
-    }
+    detail::CouplingObserver observer(metrics, ctx.constants.pressureCalc);
 
     // Only a supply humidity update can reopen our own active cooling
     // constraint. Never override a controller bracket or a rejected state.
@@ -472,8 +350,7 @@ void runInnerCoupling(InnerCouplingContext& ctx,
                 "空気-熱-湿気 連成反復 " + std::to_string(coupledIter) + ":");
         }
 
-        std::optional<PressureObservation> observation;
-        if (profile) observation.emplace(*metrics->couplingProfile, *metrics, ctx.ventilation.getGraph());
+        observer.begin(ctx.ventilation.getGraph());
         const std::string loopMeta =
             appendLoopMeta(meta, outerLogIndex, static_cast<int>(coupledIter));
         // Unlike a dry shortcut this trial must pass through the fan search,
@@ -499,7 +376,7 @@ void runInnerCoupling(InnerCouplingContext& ctx,
             step = performCoupledStepCalculation(ctx.ventilation, ctx.thermal, ctx.constants,
                                                  ctx.logs, ctx.timings, loopMeta, metrics, refinePressure);
         }
-        if (observation) observation->finish(*metrics, ctx.ventilation.getGraph(), cause, refinePressure, coupledIter);
+        observer.finish(ctx.ventilation.getGraph(), refinePressure, coupledIter);
         if (!ctx.constants.pressureCalc) {
             step.flowRates = ctx.ventilation.collectFlowRateMap();
         }
@@ -548,7 +425,7 @@ void runInnerCoupling(InnerCouplingContext& ctx,
                 else if (airflowChanged) ++metrics->airconProfile->boosts;
                 else ++metrics->airconProfile->heatingRetries;
             }
-            if (profile) cause = (airflowChanged || corrected) ? "airflow" : "heating_retry";
+            observer.retry(airflowChanged || corrected);
             detail::restoreTemperaturesByVertex(
                 ctx.thermal.getGraph(), ctx.ventilation, snap.temperature);
             detail::invalidateAirconRequiredHeat(ctx.thermal.getGraph());
@@ -721,7 +598,7 @@ void runInnerCoupling(InnerCouplingContext& ctx,
             delta.temperatureChange =
                 std::max(rawTemperatureChange,
                          calculateTemperatureChangeByVertex(ctx.thermal.getGraph(), snap.temperature));
-            if (observation && CouplingProfile::tracing() && delta.temperatureChange > rawTemperatureChange)
+            if (observer.tracing() && delta.temperatureChange > rawTemperatureChange)
                 calculateTemperatureChangeByVertex(ctx.thermal.getGraph(), snap.temperature, &dominant, &signedChange);
         }
         if (humidityActive) {
@@ -805,11 +682,8 @@ void runInnerCoupling(InnerCouplingContext& ctx,
             delta,
             ctx.ventilation.getLastPressureConverged());
 
-        if (observation && CouplingProfile::tracing()) {
-            const std::string key = signedChange == 0 ? std::string{} : ctx.thermal.getGraph()[dominant].key;
-            traceCoupling(*observation, ctx.ventilation, snap, eval, outerLogIndex, coupledIter,
-                          cause, key, signedChange, passTemperatureAlpha, observation->wasRefined);
-        }
+        observer.trace(ctx.ventilation, snap, eval, outerLogIndex, coupledIter,
+                       ctx.thermal.getGraph(), dominant, signedChange, passTemperatureAlpha);
         if (eval.action == InnerCouplingAction::ThrowPressureNonConvergence) {
             logPressureFallbackStop(ctx.logs, logEnabled);
             throw Error(ErrorCode::PressureNotConverged,
@@ -860,13 +734,7 @@ void runInnerCoupling(InnerCouplingContext& ctx,
         }
         // Local to this inner loop: retain precision until convergence, then
         // reset for the next timestep / air-conditioner control iteration.
-        if (profile) {
-            cause = coupledIter < minCouplingIters ? "minimum" : "";
-            if (eval.blockers & 1u) cause += "P";
-            if (eval.blockers & 2u) cause += "T";
-            if (eval.blockers & 4u) cause += "X";
-            if (eval.blockers & 8u) cause += "Q";
-        }
+        observer.next(coupledIter < minCouplingIters, eval.blockers);
         refinePressure = refinePressure || eval.refinePressure;
     }
 }
