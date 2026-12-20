@@ -1,7 +1,9 @@
 #pragma once
 
 #include <ceres/ceres.h>
+#include <algorithm>
 #include <cstddef>
+#include <functional>
 #include <memory>
 #include <vector>
 
@@ -11,13 +13,16 @@ namespace ventilation {
 // calling thread. Count dispatches, including unsuccessful and zero-step ones.
 inline thread_local std::size_t pressureCeresDispatches = 0;
 
-// One block per group fixes the inner sweep order even when allocation
-// addresses change. Each singleton is an independent set by construction.
+// These inner solves use one contiguous pressure vector. Sort its scalar
+// blocks by index, independent of Ceres enumeration and the vector base.
+// Mixed opening solves with a second vector do not use inner iterations.
+// Each singleton is an independent set by construction.
 inline std::shared_ptr<ceres::ParameterBlockOrdering> pressureInnerOrdering(
     const ceres::Problem& problem) {
     auto order = std::make_shared<ceres::ParameterBlockOrdering>();
     std::vector<double*> blocks;
     problem.GetParameterBlocks(&blocks);
+    std::sort(blocks.begin(), blocks.end(), std::less<double*>{});
     int group = 0;
     for (double* block : blocks) order->AddElementToGroup(block, group++);
     return order;
