@@ -112,9 +112,10 @@ struct NewtonProfile {
         enter(Control);
         double total = 0;
         for (double value : ms) total += value;
-        std::fprintf(stderr,"nxprof nx=%.6f assemble=%.6f schur=%.6f iterate=%.6f verify=%.6f commit=%.6f control=%.6f ok=%d evals=%d reuse=%d active=%d assembly_hit=%d\n",
+        std::fprintf(stderr,"nxprof nx=%.6f assemble=%.6f schur=%.6f iterate=%.6f verify=%.6f commit=%.6f control=%.6f ok=%d evals=%d reuse=%d active=%d assembly_hit=%d reason=%s\n",
             total,ms[Assembly],ms[Schur],ms[Iteration],ms[Verify],ms[Commit],ms[Control],
-            int(ok),result.evaluations,int(result.reusedWallFactor),result.setpoints,int(result.reusedAssembly));
+            int(ok),result.evaluations,int(result.reusedWallFactor),result.setpoints,int(result.reusedAssembly),
+            result.rejection ? result.rejection : "none");
     }
 };
 
