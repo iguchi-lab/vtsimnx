@@ -1,0 +1,41 @@
+name: Moist RAC PT benchmark
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/moist-rac-benchmark.yml
+      - engine/experiments/moist_rac_benchmark.py
+permissions:
+  contents: read
+jobs:
+  benchmark:
+    if: github.head_ref == 'experiment/418-moist-rac-benchmark'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Build Release solver
+        run: |
+          VTSIMNX_APT_CLEAN=0 bash engine/scripts/install_solver_apt_deps.sh
+          python -m pip install ".[dev,engine]"
+          cmake -S engine/solver -B engine/build-solver -DCMAKE_BUILD_TYPE=Release -DVTSIMNX_BUILD_CPP_TESTS=OFF
+          cmake --build engine/build-solver --target vtsimnx_solver -j3
+      - name: Compare with sequential mode (same binary)
+        env:
+          PYTHONPATH: .:engine
+          OMP_NUM_THREADS: 1
+          OPENBLAS_NUM_THREADS: 1
+          MKL_NUM_THREADS: 1
+        run: |
+          python engine/experiments/moist_rac_benchmark.py engine/build/vtsimnx_solver --output moist-rac-benchmark.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: moist-rac-benchmark
+          path: moist-rac-benchmark.json
+          if-no-files-found: ignore
