@@ -186,3 +186,24 @@ def test_recovery_transient_ledger(dt, coupled, fixed, qex, solver_workdir, monk
         transfer = eff*small*(room-boundary)
         np.testing.assert_allclose(ms*(supply-boundary), transfer, atol=tol*.05, rtol=0)
         np.testing.assert_allclose(me*(room-exhaust), transfer, atol=tol*.05, rtol=0)
+
+
+@pytest.mark.parametrize("summer", [False, True])
+def test_passive_moist_pt_keeps_hrv_sequential(summer, solver_workdir, monkeypatch):
+    monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
+    monkeypatch.delenv("VTSIMNX_BETA_MOIST_PT", raising=False)
+    from copy import deepcopy
+    raw = case(.01, moist=True, summer=summer)
+
+    def run(label):
+        out, path = run_from_raw(raw_config=deepcopy(raw), run_id=label, tmp_base_dir=solver_workdir,
+                                 add_surface=False, add_capacity=False, add_moisture_capacity=False)
+        files = {p.name: p.read_bytes() for p in path.glob("*.f32.bin")}
+        assert files
+        return files, read_solver_log(path, out)
+
+    base, _ = run("base_hrv")
+    monkeypatch.setenv("VTSIMNX_BETA_MOIST_PT", "newton_moist_repeat")
+    head, log = run("passive_pt_hrv")
+    assert "[beta-coupling] newton_moist_repeat" not in log
+    assert head == base

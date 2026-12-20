@@ -13,6 +13,7 @@ import app.solver_runner as sr
 def test_solver_provenance(isolated_solver, monkeypatch, source_temp, expected):
     monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
     monkeypatch.setenv("VTSIMNX_CRIEPI_LIFT_GUARD", "0")
+    monkeypatch.setenv("VTSIMNX_BETA_MOIST_PT", "newton_moist_repeat")
     retired = {
         "VTSIMNX_HEAT_SPEED", "VTSIMNX_STARTUP_FLOOR", "VTSIMNX_HEATING_CAPACITY_RESPONSE",
         "VTSIMNX_RH95_FIRST", "VTSIMNX_RH95_AFTER_FAN",
@@ -25,6 +26,7 @@ def test_solver_provenance(isolated_solver, monkeypatch, source_temp, expected):
     assert output["status"] == expected
     meta = output["solver_provenance"]
     assert meta["environment"]["VTSIMNX_BETA_COUPLING"] is None
+    assert meta["environment"]["VTSIMNX_BETA_MOIST_PT"] == "newton_moist_repeat"
     assert meta["coupling_default_policy"] == "newton_small_dry_or_passive_moist"
     assert meta["environment"]["VTSIMNX_CRIEPI_LIFT_GUARD"] == "0"
     assert retired.isdisjoint(meta["environment"])

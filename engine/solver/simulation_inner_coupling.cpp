@@ -593,6 +593,19 @@ bool capacityDependsOnHumidity(InnerCouplingContext& ctx) {
     return false;
 }
 
+// Moist PT trials must enter the coupled loop after its snapshot. Unlike
+// newton_direct they can never skip the humidity update or final checks.
+bool coupledTrialMode(std::string_view mode) {
+    return mode == "newton_hvac" || mode == "newton_moist_repeat";
+}
+
+void scheduleMoistRetry(detail::InnerCouplingState& state, const char* mode, bool accepted) {
+    // Once a trial fails or a tighter pressure check is requested, the
+    // rest of this loop must follow the normal sequential recovery path.
+    if (accepted && !state.refinePressure && mode && std::string_view(mode) == "newton_moist_repeat")
+        state.pendingNewton = true;
+}
+
 void initializeNewtonTrial(InnerCouplingContext& ctx, detail::InnerCouplingState& state,
                            bool hvacMode, bool automatic) {
     auto* metrics = ctx.metrics;
@@ -748,7 +761,7 @@ void runInnerCoupling(InnerCouplingContext& ctx,
     const char* mode = (outerIteration == 0 || ctx.refreshDuctLimit)
         ? beta_coupling::selectedMode(ctx.ventilation, ctx.thermal, ctx.constants) : nullptr;
     const bool automatic = mode && std::string_view(mode) == "auto_hvac";
-    const bool hvacMode = mode && (automatic || std::string_view(mode) == "newton_hvac");
+    const bool hvacMode = mode && (automatic || coupledTrialMode(mode));
     initializeNewtonTrial(ctx, state, hvacMode, automatic);
 
     while (true) {
@@ -852,6 +865,7 @@ void runInnerCoupling(InnerCouplingContext& ctx,
                        ctx.thermal.getGraph(), trial->dominant, trial->signedChange, state.passTemperatureAlpha);
         if (finishCouplingTrial(ctx, state, observer, eval, delta, hrvSettled, humidityActive,
                                 rawHumidityChange, minCouplingIters, logEnabled)) break;
+        scheduleMoistRetry(state, mode, hvacSolved);
     }
 }
 

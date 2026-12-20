@@ -24,7 +24,31 @@ def test_humidity_solver_selection(solver_workdir, monkeypatch, dt, balance, ent
     _check_non_hvac(solver_workdir, monkeypatch, dt, balance, humidity=True, enthalpy=enthalpy)
 
 
-def _check_non_hvac(solver_workdir, monkeypatch, dt, balance, humidity, enthalpy=False):
+@pytest.mark.parametrize("dt", [60, 300, 600, 3600])
+@pytest.mark.parametrize("balance", ["volume", "mass"])
+def test_moist_newton_vs_sequential(solver_workdir, monkeypatch, dt, balance):
+    _check_non_hvac(solver_workdir, monkeypatch, dt, balance, humidity=True, enthalpy=True,
+                    moist_trial="newton_moist_repeat")
+
+
+@pytest.mark.parametrize("dt", [60, 300, 600, 3600])
+@pytest.mark.parametrize("dry_storage", [True, False])
+@pytest.mark.parametrize("source", ["vapor_injection", "room_evaporation"])
+def test_moist_newton_sources(solver_workdir, monkeypatch, dt, dry_storage, source):
+    _check_non_hvac(solver_workdir, monkeypatch, dt, "mass", humidity=True, enthalpy=True,
+                    moist_trial="newton_moist_repeat", dry_storage=dry_storage, source=source)
+
+
+@pytest.mark.parametrize("dt", [60, 300, 600, 3600])
+@pytest.mark.parametrize("balance", ["volume", "mass"])
+@pytest.mark.parametrize("initial", [.002, .008])
+def test_moist_newton_buffer(solver_workdir, monkeypatch, dt, balance, initial):
+    _check_non_hvac(solver_workdir, monkeypatch, dt, balance, humidity=True, enthalpy=True,
+                    moist_trial="newton_moist_repeat", buffer_initial=initial)
+
+
+def _check_non_hvac(solver_workdir, monkeypatch, dt, balance, humidity, enthalpy=False,
+                    moist_trial=None, dry_storage=True, source=None, buffer_initial=None):
     raw = _raw_two_room_opening_case()
     raw["simulation"]["index"].update(
         timestep=dt, end=(datetime(2000, 1, 1) + timedelta(seconds=5 * dt)).isoformat())
@@ -33,6 +57,13 @@ def _check_non_hvac(solver_workdir, monkeypatch, dt, balance, humidity, enthalpy
     raw["nodes"][1]["t"] = [5.] * 6
     edges = ("out_h->room_a", "room_a->room_b", "room_b->out_l")
 
+    generation = [0., 1e-5, 2e-5, 0., 1e-5, 0.] if source else [0.] * 6
+    if source:
+        raw["ventilation_branches"][0].update(humidity_generation=generation, humidity_source_type=source)
+    if not dry_storage:
+        for node in raw["nodes"][2:]:
+            node.pop("thermal_mass", None)
+
     if humidity:
         raw["simulation"]["calc_flag"]["x"] = True
         raw["simulation"]["coupling"] = {"moisture_enabled": True, "moist_enthalpy_enabled": enthalpy}
@@ -40,14 +71,36 @@ def _check_non_hvac(solver_workdir, monkeypatch, dt, balance, humidity, enthalpy
             node["x"] = x
             node["calc_x"] = node["key"].startswith("room_")
 
+    buffer_capacity = 18.
+    if buffer_initial is not None:
+        raw["nodes"][2].update(moisture_capacity=buffer_capacity, moisture_capacity_unit="kg/(kg/kg)")
+
     def solve(mode):
-        if mode is None:
+        monkeypatch.delenv("VTSIMNX_BETA_MOIST_PT", raising=False)
+        if mode == "newton_moist_repeat":
+            monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
+            monkeypatch.setenv("VTSIMNX_BETA_MOIST_PT", mode)
+        elif mode is None:
             monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
         else:
             monkeypatch.setenv("VTSIMNX_BETA_COUPLING", mode)
-        out, art = run_from_raw(raw_config=deepcopy(raw), run_id=f"non_hvac_{humidity}_{mode}",
-                                tmp_base_dir=solver_workdir, add_surface=False,
-                                add_capacity=True, add_moisture_capacity=False)
+        if buffer_initial is None:
+            out, art = run_from_raw(raw_config=deepcopy(raw), run_id=f"non_hvac_{humidity}_{mode}",
+                                    tmp_base_dir=solver_workdir, add_surface=False,
+                                    add_capacity=dry_storage, add_moisture_capacity=False)
+        else:
+            from app.builder import build_config
+            import app.solver_runner as sr
+
+            cfg = build_config(deepcopy(raw), output_path=None, add_aircon=False, add_surface=False,
+                               add_capacity=True, add_moisture_capacity=True)
+            material, = [n for n in cfg["nodes"] if n.get("subtype") == "moisture"]
+            material["x"] = buffer_initial
+            cfg["simulation"].setdefault("log", {})["verbosity"] = 1
+            out = sr.run_solver(cfg, run_id=f"moist_buffer_{mode}", write_manifest=False)
+            assert out.get("status") == "ok", out.get("error")
+            art = sr.resolve_artifact_path(out["artifact_dir"])
+
         def series(name, key):
             return read_series(art, out, name, key)
         temps = [series("thermal_temperature", room) for room in ("room_a", "room_b")]
@@ -56,15 +109,22 @@ def _check_non_hvac(solver_workdir, monkeypatch, dt, balance, humidity, enthalpy
         mass = ([series("vent_mass_flow_rate", edge) for edge in edges] if balance == "mass"
                 else [[1.2 * q for q in branch] for branch in flow])
         x = [series("humidity_x", room) for room in ("room_a", "room_b")] if humidity else []
+        if buffer_initial is not None:
+            x.append(series("humidity_x", material["key"]))
         return temps, flow, pressure, mass, x, read_solver_log(art, out)
 
-    ref = solve("0")
+    ref = solve(None if moist_trial else "0")
     # Exercise the existing Newton path that continues into the moisture solve.
     mode = "newton_hvac" if humidity else None
-    new = solve(None)
+    new = solve(moist_trial)
     assert "[beta-coupling]" not in ref[-1]
-    if enthalpy:
-        # Newton does not assemble the full water-vapour energy equation.
+    if moist_trial:
+        trials = [line for line in new[-1].splitlines() if f"[beta-coupling] {moist_trial} " in line]
+        assert len(trials) > 6, trials
+        assert all(("direct=1" in line) == ("accepted=1" in line) for line in trials)
+        assert any("accepted=1" in line for line in trials), trials
+    elif enthalpy:
+        # The experimental Newton trial is never automatically selected.
         assert "[beta-coupling]" not in new[-1]
     else:
         assert new[-1].count(f"[beta-coupling] {mode or 'newton_direct'} accepted=1") == 6, new[-1]
@@ -77,7 +137,8 @@ def _check_non_hvac(solver_workdir, monkeypatch, dt, balance, humidity, enthalpy
     # mass flow and upstream temperature, not the solver's heat-rate output.
     prev_a, prev_b = 25., 15.
     if humidity:
-        xa, xb = new[4]
+        xa, xb = new[4][:2]
+        previous_material = buffer_initial
         prev_xa, prev_xb = .004, .005
         assert len(xa) == len(xb) == 6
     for k in range(6):
@@ -99,14 +160,27 @@ def _check_non_hvac(solver_workdir, monkeypatch, dt, balance, humidity, enthalpy
             qa -= 60.*(va-vapour(prev_a, prev_xa))/dt
             qb -= 60.*(vb-vapour(prev_b, prev_xb))/dt
         # Float32 T differencing at 60 s can amplify serialization errors.
-        assert abs(1e6 * (ta[k] - prev_a) / dt - qa) < 0.1
-        assert abs(1e6 * (tb[k] - prev_b) / dt - qb) < 0.1
+        if source == "vapor_injection":
+            qa += generation[k] * (2500800. + 1846.*ta[k])
+        capacity = 1e6 if dry_storage else 0.
+        assert abs(capacity * (ta[k] - prev_a) / dt - qa) < 0.1
+        assert abs(capacity * (tb[k] - prev_b) / dt - qb) < 0.1
         prev_a, prev_b = ta[k], tb[k]
         if humidity:
             # 50 m³ per room, reference dry air density 1.2 kg/m³.
             wa = max(m1[k], 0.) * (.006 - xa[k]) + max(-m2[k], 0.) * (xb[k] - xa[k])
             wb = max(m2[k], 0.) * (xa[k] - xb[k]) + max(-m3[k], 0.) * (.003 - xb[k])
-            assert abs(60. * (xa[k] - prev_xa) / dt - wa) < 2e-8
+            if buffer_initial is not None:
+                # The builder uses G = C/dt. Check both sides of the exchange
+                # independently, including the material history after reversal.
+                current = new[4][2][k]
+                exchange = buffer_capacity * (xa[k] - current) / dt
+                if k == 0:
+                    assert (exchange > 0.) == (buffer_initial < .004)
+                assert abs(buffer_capacity * (current - previous_material) / dt - exchange) < 2e-8
+                wa -= exchange
+                previous_material = current
+            assert abs(60. * (xa[k] - prev_xa) / dt - wa - generation[k]) < 2e-8
             assert abs(60. * (xb[k] - prev_xb) / dt - wb) < 2e-8
             prev_xa, prev_xb = xa[k], xb[k]
 
@@ -137,3 +211,124 @@ def test_dry_default_only_applies_to_supported_inputs(solver_workdir, monkeypatc
                             tmp_base_dir=solver_workdir, add_surface=False,
                             add_capacity=True, add_moisture_capacity=False)
     assert "[beta-coupling]" not in read_solver_log(art, out)
+
+
+@pytest.mark.parametrize("unsupported", ["moist_density", "relaxed", "disabled"])
+def test_moist_newton_fallback_is_sequential(solver_workdir, monkeypatch, unsupported):
+    raw = _raw_two_room_opening_case()
+    sim = raw["simulation"]
+    sim["calc_flag"]["x"] = True
+    sim["coupling"] = {"moisture_enabled": True, "moist_enthalpy_enabled": unsupported != "disabled"}
+    if unsupported == "moist_density":
+        sim["ventilation_density"] = "moist"
+        sim["ventilation_balance"] = "mass"
+    elif unsupported == "relaxed":
+        sim["coupling"]["temperature_relaxation"] = 0.5
+    for node, x in zip(raw["nodes"], (.006, .003, .004, .005)):
+        node.update(x=x, calc_x=node["key"].startswith("room_"))
+
+    def run(mode):
+        monkeypatch.setenv("VTSIMNX_BETA_COUPLING", mode)
+        out, path = run_from_raw(raw_config=deepcopy(raw), run_id=f"fallback_{mode}",
+                                 tmp_base_dir=solver_workdir, add_surface=False,
+                                 add_moisture_capacity=False)
+        data = {p.name: p.read_bytes() for p in path.glob("*.f32.bin")}
+        assert data
+        return data, read_solver_log(path, out)
+
+    ref, _ = run("0")
+    trial, log = run("newton_moist_repeat")
+    assert "[beta-coupling] newton_moist_repeat accepted=0" in log
+    assert "[beta-coupling] newton_moist_repeat accepted=1" not in log
+    assert trial == ref
+
+
+@pytest.mark.parametrize("dt", [60, 300, 600, 3600])
+@pytest.mark.parametrize("operation", ["HEATING", "COOLING"])
+def test_moist_newton_direct_return_fallback(solver_workdir, monkeypatch, dt, operation):
+    """A passive trial must never bypass the RAC control and latent update."""
+    from .test_hvac_onoff import _raw_hvac_onoff_case
+    from .helpers import read_series_matrix, assert_artifact_no_nan_inf
+
+    raw = _raw_two_room_opening_case()
+    sim = raw["simulation"]
+    sim["index"].update(timestep=dt, end=(datetime(2000, 1, 1) + timedelta(seconds=5*dt)).isoformat())
+    sim["calc_flag"]["x"] = True
+    sim["coupling"] = {"moisture_enabled": True, "moist_enthalpy_enabled": True}
+    cooling = operation == "COOLING"
+    for node in raw["nodes"]:
+        room = node["key"].startswith("room_")
+        node.update(calc_x=room, x=.013 if cooling else .004,
+                    t=(30. if cooling else 16.) if room else (34. if cooling else 5.))
+    for branch in raw["ventilation_branches"]:
+        branch["area"] *= .01
+    raw["aircon"] = _raw_hvac_onoff_case()["aircon"]
+    raw["aircon"][0].update(set="room_a", outside="out_h", pre_temp=26. if cooling else 22.,
+                            mode=["OFF"]*3 + [operation]*3)
+
+    def run(mode, independent=False):
+        monkeypatch.delenv("VTSIMNX_BETA_MOIST_PT", raising=False)
+        if independent or mode is None:
+            monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
+            if mode is not None:
+                monkeypatch.setenv("VTSIMNX_BETA_MOIST_PT", mode)
+        else:
+            monkeypatch.setenv("VTSIMNX_BETA_COUPLING", mode)
+        out, path = run_from_raw(raw_config=deepcopy(raw), run_id=f"rac_{mode}_{independent}",
+                                 tmp_base_dir=solver_workdir, add_aircon=True,
+                                 add_surface=False, add_moisture_capacity=False)
+        assert_artifact_no_nan_inf(path, out)
+        _, rows = read_series_matrix(path, out, "aircon_sensible_heat")
+        assert len(rows) == 6
+        assert all(abs(row[0]) < 1e-3 for row in rows[:3])
+        assert any(abs(row[0]) > 1. for row in rows[3:])
+        data = {p.name: p.read_bytes() for p in path.glob("*.f32.bin")}
+        assert "humidity.x.f32.bin" in data and "thermal.temperature.f32.bin" in data
+        return data, read_solver_log(path, out)
+
+    ref, _ = run("0")
+    trial, log = run("newton_moist_repeat")
+    assert "[beta-coupling] newton_moist_repeat accepted=0" in log
+    assert "[beta-coupling] newton_moist_repeat accepted=1" not in log
+    assert trial == ref
+    default, _ = run(None)
+    independent, log = run("newton_moist_repeat", independent=True)
+    assert "[beta-coupling] newton_moist_repeat" not in log
+    assert independent == default
+
+
+@pytest.mark.parametrize("operation", ["HEATING", "COOLING"])
+def test_passive_moist_pt_keeps_duct_hrv_sequential(solver_workdir, monkeypatch, operation):
+    from tests_py.test_humidistat_fan_network import fan_case
+    raw = fan_case(control="temperature_priority")
+    sim = raw["simulation"]
+    sim["index"].update(timestep=3600, end="2000-01-01T09:00:00")
+    sim["coupling"] = {"moisture_enabled": True, "moist_enthalpy_enabled": True}
+    cooling = operation == "COOLING"
+    x = .018 if cooling else .005
+    raw["nodes"][0].update(t=[33.,35.,36.,38.,39.,37.,34.,38.,35.,36.] if cooling
+                          else [21.,19.,18.,15.,14.,17.,20.,15.,19.,18.], x=x)
+    for node in raw["nodes"][1:]:
+        node["x"] = x
+    raw["nodes"][1].update(calc_p=False, thermal_mass=240000.)
+    raw["nodes"][2]["v"] = 0.
+    for branch in raw["ventilation_branches"][-2:]:
+        branch["area"] = .06
+    raw["aircon"][0]["mode"] = [operation]*9 + ["OFF"]
+    raw["heat_recovery_vent"] = [{"key":"HRV","outdoor":"outside","room":"room","vol":.015,
+                                  "recovery":"total","eta_t":.8,"eta_x":.6}]
+    monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
+    monkeypatch.delenv("VTSIMNX_BETA_MOIST_PT", raising=False)
+
+    def run(label):
+        out, path = run_from_raw(raw_config=deepcopy(raw), run_id=label, tmp_base_dir=solver_workdir,
+                                 add_aircon=True, add_surface=False, add_moisture_capacity=False)
+        files = {p.name: p.read_bytes() for p in path.glob("*.f32.bin")}
+        assert files
+        return files, read_solver_log(path, out)
+
+    base, _ = run("base_duct_hrv")
+    monkeypatch.setenv("VTSIMNX_BETA_MOIST_PT", "newton_moist_repeat")
+    head, log = run("passive_pt_duct_hrv")
+    assert "[beta-coupling] newton_moist_repeat" not in log
+    assert head == base

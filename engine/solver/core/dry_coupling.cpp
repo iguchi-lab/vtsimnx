@@ -22,6 +22,8 @@
 #include "core/thermal/thermal_direct_internal.h"
 #include "core/thermal/thermal_schur.h"
 #include "core/thermal/thermal_moist_air.h"
+#include "core/thermal/thermal_edge_physics.h"
+#include "core/thermal/moist_transport_jacobian.h"
 
 namespace ThermalSolverLinearDirect::detail {
 struct DryWallCache {
@@ -124,6 +126,10 @@ struct Model {
         if (!saved) saved = std::make_shared<Assembly>();
         return *saved;
     }
+    // A moist trial changes the assembly at every X iterate. Keep its
+    // coefficients entirely separate from the reusable dry plan.
+    std::unique_ptr<Assembly> scratch;
+    thermal_moist_air::MoistAssembleContext moist;
     Assembly& plan;
     std::vector<int>& pi;
     std::vector<int>& ti;  // ventilation vertex -> independent pressure and temperature slots
@@ -241,8 +247,60 @@ struct Model {
     std::shared_ptr<ThermalSolverLinearDirect::detail::DryWallCache> cache;
 
     Model(const Graph& vent, ThermalNetwork& thermal, Method method)
-        : vg(vent), anderson(method == Method::Anderson), tg(thermal.getGraph()), plan(workspace(thermal)),
+        : vg(vent), anderson(method == Method::Anderson), tg(thermal.getGraph()),
+          scratch(method == Method::MoistNewton ? std::make_unique<Assembly>() : nullptr),
+          plan(scratch ? *scratch : workspace(thermal)),
           pi(plan.pi), ti(plan.ti), retained(plan.retained), walls(plan.walls), full(plan.full) {}
+
+    bool prepareMoist(ThermalNetwork& net, const SimulationConstants& constants) {
+        if (constants.ventilationMoistDensity || constants.concentrationCalc ||
+            !(constants.timestep > 0) || boost::num_vertices(tg) > 64) return false;
+        for (auto v : boost::make_iterator_range(boost::vertices(tg))) {
+            const auto& node = tg[v];
+            if (node.type == "layer" || node.type == "hrv" || node.type == "aircon" ||
+                !std::isfinite(node.current_x) || node.current_x < 0.) return false;
+        }
+        auto& ctx = net.directTContext();
+        ThermalSolverLinearDirect::detail::ensureThermalTopology(net,ctx);
+        const auto* xn = net.moistEnthalpyHumidityXn();
+        const auto& airOnly = ctx.topology.vapourOnlyVertices;
+        if (!airOnly.empty() && (!xn || xn->size() < boost::num_vertices(tg) ||
+            ctx.temperatureReferenceGraph != &tg ||
+            ctx.unconstrainedTemperatureReference.size() < boost::num_vertices(tg))) return false;
+        for (auto edge : boost::make_iterator_range(boost::edges(tg))) {
+            if (!tg[edge].current_enabled || !thermal_edge_physics::isAirCapacityEdge(tg,edge)) continue;
+            const auto air = thermal_edge_physics::airVertexOfCapacityEdge(tg,edge);
+            const auto cap = thermal_edge_physics::capacityRefVertexOfEdge(tg,edge);
+            if (tg[cap].calc_t || !xn || air >= xn->size()) return false;
+        }
+        ThermalSolverLinearDirect::detail::prepareMoistStorage(net,constants,ctx,tg,boost::num_vertices(tg));
+        moist = ctx.topology.moist;
+        return true;
+    }
+
+    void addMoistSources(ThermalNetwork& net) {
+        auto add = [&](Vertex v, double slope, double rhs) {
+            const int i = plan.row[v];
+            if (i < 0) return;
+            full.A[i].push_back(slope);
+            full.colIndices[i].push_back(i);
+            full.b[i] += rhs;
+        };
+        const auto& topo = net.directTContext().topology;
+        for (Vertex v : topo.vapourOnlyVertices) {
+            const auto& term = topo.vapourOnly.at(v);
+            add(v,term.slope,term.previousW);
+        }
+        // Before syncFlowRatesFromVentilationNetwork the schedule on the
+        // thermal copy can be stale. Injection stays at the declared target.
+        for (auto edge : boost::make_iterator_range(boost::edges(vg))) {
+            const double rate = thermal_edge_physics::vapourInjectionRate(vg[edge]);
+            if (rate == 0.) continue;
+            add(plan.thermalIndex[boost::target(edge,vg)],
+                -rate * archenv::SPECIFIC_HEAT_WATER_VAPOR,
+                rate * archenv::LATENT_HEAT_VAPORIZATION);
+        }
+    }
 
     bool rebuild(ThermalNetwork& net, Result& result, const std::vector<bool>& extra) {
         plan = Assembly{};
@@ -295,6 +353,8 @@ struct Model {
             if (touchesVent[thermal]) ti[v] = row[thermal];
         }
 
+        if (moist.enabled) addMoistSources(net);
+
         // Each parallel edge contributes separately; prepare() sums duplicate entries.
         for (auto e : boost::make_iterator_range(boost::edges(tg))) {
             const auto& ep = tg[e];
@@ -310,7 +370,19 @@ struct Model {
             if (item.plainConduction) item.conductance = ep.conductance;
             else item.edge = e;
             if (ep.type == "advection" || !ep.current_enabled) continue;
-            if (ep.type == "heat_generation") {
+            if (moist.enabled && thermal_edge_physics::isAirCapacityEdge(tg,e)) {
+                const Vertex air = thermal_edge_physics::airVertexOfCapacityEdge(tg,e);
+                const int i = row[air];
+                if (i < 0) continue;
+                thermal_edge_physics::assembleEdgeAtNode(tg,e,air,-1.,
+                    [&](Vertex v, double coeff) {
+                        if (row[v] < 0) full.b[i] -= coeff * tg[v].current_t;
+                        else {
+                            full.A[i].push_back(coeff);
+                            full.colIndices[i].push_back(row[v]);
+                        }
+                    }, [&](double rhs) { full.b[i] += rhs; }, &moist);
+            } else if (ep.type == "heat_generation") {
                 if (row[a] >= 0) full.b[row[a]] -= ep.current_heat_generation;
                 if (row[b] >= 0) full.b[row[b]] += ep.current_heat_generation;
             } else if (ep.type == "conductance") {
@@ -559,7 +631,12 @@ struct Model {
     void addTransport(Vertex a, Vertex b, double ta, double tb, const Flow& f, Evaluation& out) const {
         const int i = pi[a], j = pi[b];
         const int to = f.volume > 0 ? ti[b] : ti[a];
-        const double heatFactor = archenv::SPECIFIC_HEAT_AIR * (tb - ta);
+        const auto heat = moist.enabled
+            ? thermal_moist_air::linearizeTransport(ta, tg[plan.thermalIndex[a]].current_x,
+                                                   tb, tg[plan.thermalIndex[b]].current_x, f.mass)
+            : thermal_moist_air::TransportLinearization{0., archenv::SPECIFIC_HEAT_AIR*(tb-ta),
+                -archenv::SPECIFIC_HEAT_AIR*f.mass, archenv::SPECIFIC_HEAT_AIR*f.mass};
+        const double heatFactor = heat.dMass;
         const bool transport = to >= 0 && !boundary[to] && std::abs(f.volume) >= archenv::FLOW_RATE_MIN;
         if (transport) out.residual[np+to] += f.mass * heatFactor;
         if (i >= 0) out.residual[i] += f.mass;
@@ -575,7 +652,7 @@ struct Model {
                 if (j >= 0) out.jac(j,np+t) -= dT;
                 if (transport) {
                     out.jac(np+to,np+t) += heatFactor * dT;
-                    out.frozen(to,t) -= sign * archenv::SPECIFIC_HEAT_AIR * f.mass;
+                    out.frozen(to,t) += sign > 0 ? heat.dSourceT : heat.dTargetT;
                 }
             }
         };
@@ -712,7 +789,10 @@ struct Model {
             }
             const int to = f.volume > 0 ? ti[b] : ti[a];
             if (to >= 0 && !boundary[to] && std::abs(f.volume) >= archenv::FLOW_RATE_MIN)
-                residual[to] += f.mass * archenv::SPECIFIC_HEAT_AIR * (tb-ta);
+                residual[to] += moist.enabled
+                    ? f.mass * (archenv::total_enthalpy_from_x(tb,tg[plan.thermalIndex[b]].current_x) -
+                                archenv::total_enthalpy_from_x(ta,tg[plan.thermalIndex[a]].current_x))
+                    : f.mass * archenv::SPECIFIC_HEAT_AIR * (tb-ta);
         }
         for (const auto& r : recovery) {
             const double own = mass(r.own,ev), other = mass(r.opposite,ev);
@@ -969,6 +1049,14 @@ struct TrialCandidate {
         return true;
     }
 
+    void prepareCommittedTopology(ThermalNetwork& thermal) const {
+        auto& ctx = thermal.directTContext();
+        if (model.moist.enabled) {
+            ctx.topology.moist = model.moist;
+            ctx.topology.rhsCoeffSig = 0;
+        } else ctx.topology.moist.enabled = false;
+    }
+
     bool commitDirect(ThermalNetwork& thermal, Graph& graph, bool hvac, bool solveDuct, bool refresh) const {
         const int n = model.nt, np = model.np;
         auto& ctx = thermal.directTContext();
@@ -988,7 +1076,7 @@ struct TrialCandidate {
         }
         ctx.solutionReuse.valid = false;
         ctx.postprocessReuse.valid = false;
-        ctx.topology.moist.enabled = false;
+        prepareCommittedTopology(thermal);
         if (hvac) {
             ctx.topology.rhsCoeffSig = 0;
             ThermalSolverLinearDirect::detail::fillFixedRowAirconVertex(
@@ -1045,6 +1133,19 @@ struct TrialCandidate {
 };
 } // namespace
 
+static bool isDirectMethod(Method method) {
+    return method == Method::HvacNewton || method == Method::DirectNewton ||
+           method == Method::MoistNewton;
+}
+
+static bool supportsTrial(const SimulationConstants& c, Method method, bool duct) {
+    if (!c.pressureCalc || !c.temperatureCalc) return false;
+    if (method == Method::MoistNewton)
+        return c.humidityCalc && c.moistEnthalpyEnabled && c.moistureCouplingEnabled &&
+               c.temperatureRelaxation == 1. && c.humidityRelaxation == 1. && !duct;
+    return !c.moistEnthalpyEnabled && (!c.humidityCalc || method == Method::HvacNewton);
+}
+
 static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
                const SimulationConstants& constants, Method method, NewtonProfile* profile, bool solveDuct = false,
                bool refresh = false) {
@@ -1054,14 +1155,15 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
         return result;
     };
     const bool hvac = method == Method::HvacNewton;
-    if (!constants.pressureCalc || !constants.temperatureCalc || (constants.humidityCalc && !hvac) ||
-        constants.moistEnthalpyEnabled) return reject("unsupported_mode");
+    const bool moistTrial = method == Method::MoistNewton;
+    if (!supportsTrial(constants,method,solveDuct)) return reject("unsupported_mode");
     auto& graph = vent.getGraph();
-    const bool direct = hvac || method == Method::DirectNewton;
+    const bool direct = isDirectMethod(method);
     if (direct && (!(constants.ventilationTolerance > 0) ||
                    !(effectiveThermalBalanceToleranceW(constants) > 0))) return reject("invalid_tolerance");
     ventilation::flow_curve::applySimulationTuning(constants);
     Model model(graph,thermal,method);
+    if (moistTrial && !model.prepareMoist(thermal,constants)) return reject("moist_ineligible");
     if (!model.build(thermal,result,hvac,profile)) return reject("model_build");
     if (profile) profile->enter(NewtonProfile::Iteration);
     const int n = model.nt, np = model.np;
@@ -1131,6 +1233,7 @@ namespace {
 std::optional<Method> predictionMethod(std::string_view mode) {
     if (mode == "auto_hvac" || mode == "newton_hvac") return Method::HvacNewton;
     if (mode == "newton_direct") return Method::DirectNewton;
+    if (mode == "newton_moist_repeat") return Method::MoistNewton;
     if (mode == "newton") return Method::Newton;
     if (mode == "anderson") return Method::Anderson;
     if (mode == "picard") return Method::Picard;
@@ -1148,7 +1251,7 @@ bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
     const auto method = predictionMethod(mode);
     if (!method) return false;
     const bool hvac = *method == Method::HvacNewton;
-    const bool direct = hvac || *method == Method::DirectNewton;
+    const bool direct = isDirectMethod(*method);
     std::optional<NewtonProfile> profile;
     const char* flag = std::getenv("VTSIMNX_NEWTON_PROFILE");
     if (flag && std::string_view(flag)=="1") profile.emplace();
