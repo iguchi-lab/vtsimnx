@@ -1,4 +1,4 @@
-"""#422 で分割した関数の分岐とブロックの深さを監視する。
+"""#422・#461 で分割した関数の分岐とブロックの深さを監視する。
 
 C++ は選定した定義に限る字句上の近似。初期化子とラムダの波括弧も数える。
 関数の移動や正当な増加時は、対象と上限をレビューで更新する。
@@ -13,6 +13,9 @@ ENGINE = Path(__file__).resolve().parents[1]
 DRY = "core/dry_coupling.cpp"
 AC = "aircon/aircon_controller.cpp"
 ONOFF = "aircon/aircon_onoff.cpp"
+INNER = "simulation_inner_coupling.cpp"
+RUNNER = "simulation_runner.cpp"
+CAPACITY = "aircon/aircon_controller_capacity.cpp"
 # ファイル、定義の先頭、分岐数+1、関数本体を含む最大深さ
 LIMITS = [
     (DRY, "Evaluation evaluate", 15, 4),
@@ -29,7 +32,29 @@ LIMITS = [
     (AC, "AirconController::collectRoomOutputs", 3, 2),
     (ONOFF, "DurationGuardResult applyMinOnOffDuration", 4, 2),
     (ONOFF, "Decision decideFromTemperature", 6, 2),
-    ("simulation_runner.cpp", "static void runTimestepAttempt", 115, 7),
+    ("parser/sim_constants_parser.cpp", "SimulationConstants parseSimulationConstants", 5, 2),
+    ("parser/nodes_parser.cpp", "std::vector<VertexProperties> parseNodes", 5, 3),
+    ("core/humidity/humidity_coupling.cpp", "SolveStats solveHumidityImplicitStep", 84, 7),
+    (INNER, "void runInnerCoupling", 49, 5),
+    (INNER, "bool solveCoupledTrial", 10, 3),
+    (INNER, "LatentUpdate updateTrialLatent", 3, 3),
+    (INNER, "CoupledDelta measureTrialChanges", 12, 3),
+    (INNER, "bool finishCouplingTrial", 19, 4),
+    (INNER, "bool capacityDependsOnHumidity", 13, 2),
+    (INNER, "void initializeNewtonTrial", 14, 3),
+    (INNER, "void updateConvergencePredictors", 19, 3),
+    (RUNNER, "static void runTimestepAttempt", 61, 5),
+    (RUNNER, "static void initializeAttemptHeatSources", 3, 2),
+    (RUNNER, "static bool eligibleForEarlyStop", 8, 1),
+    (RUNNER, "static void configureEarlyStop", 17, 7),
+    (RUNNER, "static void commitAttemptResult", 5, 2),
+    (RUNNER, "static bool prepareDuctTrial", 11, 2),
+    (RUNNER, "static void setTrialRelaxation", 9, 2),
+    (CAPACITY, "AirconController::advanceCapacityLimitSearch", 88, 4),
+    (CAPACITY, "AirconController::checkAndAdjustCapacity", 70, 4),
+    (CAPACITY, "bool isDirectRoomCapacityUnit", 7, 1),
+    (CAPACITY, "bool needsHumiditySearch", 5, 1),
+    (CAPACITY, "bool tryCapacityFlowBoost", 5, 2),
 ]
 
 # コメントとリテラル内の分岐記号を除外する。
@@ -37,10 +62,12 @@ IGNORE = re.compile(r"""/\*.*?\*/|//[^\n]*|R"([^ ()\\\s]*)\(.*?\)\1"|"(?:\\.|[^"
 TOKEN = re.compile(r"\b(?:if|case|for|while|catch)\b|&&|\|\||[?{}]")
 
 
-def cpp_metrics(source, signature):
+def cpp_metrics(source, signature, *, parameter_type=None):
     code = IGNORE.sub(" ", source)
     pattern = r"\b" + r"\s+".join(map(re.escape, signature.split())) + r"\s*\([^;{}]*\)\s*(?:const\s*)?\{"
     matches = list(re.finditer(pattern, code))
+    if parameter_type:
+        matches = [m for m in matches if parameter_type in m[0].partition("(")[2]]
     assert len(matches) == 1, f"Expected one definition of {signature}, found {len(matches)}"
     score = depth = peak = 1
     for token in TOKEN.finditer(code, matches[0].end()):
@@ -62,6 +89,17 @@ def test_solver_complexity(path, signature, branches, nesting):
     score, peak = cpp_metrics(source, signature)
     assert score <= branches
     assert peak <= nesting
+
+
+def test_direct_temperature_solver_complexity():
+    # 同名の転送関数を除き、コンテキストを受け取る実装を監視する。
+    path = ENGINE / "solver/core/thermal/thermal_solver_linear_direct.cpp"
+    score, peak = cpp_metrics(
+        path.read_text(encoding="utf-8"), "void solveTemperaturesLinearDirect",
+        parameter_type="DirectTSolverContext",
+    )
+    assert score <= 80
+    assert peak <= 4
 
 
 def test_scanner():
