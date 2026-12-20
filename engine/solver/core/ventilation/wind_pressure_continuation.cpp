@@ -95,6 +95,12 @@ void recordSolveMetrics(simulation::TimestepSolveMetrics* metrics,
                         const PressureSolveResult& result) {
     if (metrics == nullptr) return;
     ++metrics->pressureSolveCalls;
+    metrics->pressureCeresCalls += result.ceresCalls;
+    if (result.ceresCalls) {
+        if (result.couplingRefinement) ++metrics->pressureCeresRefinement;
+        else if (result.newtonAttempted) ++metrics->pressureCeresAfterNewton;
+        else ++metrics->pressureCeresOther;
+    }
     metrics->pressureCeresIterations +=
         static_cast<std::size_t>(std::max(0, result.ceresIterations));
     if (result.usedFallback) ++metrics->pressureFallbackCount;

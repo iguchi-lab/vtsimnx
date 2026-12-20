@@ -70,6 +70,16 @@ flowchart TD
 
 計測値: `pressure_newton_accepted`（Newton で受理）、`pressure_newton_to_ceres`（Newton を試して Ceres に回った）、`pressure_newton_iterations`。
 
+`pressure_ceres_calls` は圧力求解で実際に呼んだ `ceres::Solve` の回数。再試行・代替解法・成功ステップ0の呼出しも含む。
+次の3項目は Ceres を1回以上使った**圧力求解の件数**を、開始理由で重複なく分ける。風圧継続の各求解も数える。
+
+- `pressure_ceres_refinement` 連成の精密化要求
+- `pressure_ceres_after_newton` 通常求解で Newton を試行後に Ceres を使用
+- `pressure_ceres_other` 通常求解で Newton が利用できない場合など
+
+1件で複数回呼ぶ場合があるため、3項目の合計は呼出し回数以下となる。全圧固定で流量だけを評価した場合はどれにも加算しない。
+
+
 ---
 
 ## 4. 通常試行（同一の Ceres 問題）

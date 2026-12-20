@@ -1,3 +1,4 @@
+#include "core/ventilation/pressure_ceres_call.h"
 #include "core/ventilation/pressure_solver_impl.h"
 #include "core/ventilation/flow_curve_runtime.h"
 #include "core/ventilation/pressure_ceres_trials.h"
@@ -51,10 +52,13 @@ PressureSolver::Impl::SolverResult PressureSolver::Impl::solvePressures(
     auto& nodeNames = setup.nodeNames;
     ceres::Problem& problem = *primaryProblem_;
 
+    const auto beforeCeres = ventilation::pressureCeresDispatches;
     ceres::Solver::Summary summary;
     PressureCeresTrials(network_, logFile_).searchPrimaryPressure(
         constants, problem, summary, setup, tols.massBalanceMaxAbs, refineForCoupling, primaryNewton_.get());
     auto withNewton = [&](PressureSolveResult r) {
+        r.ceresCalls = ventilation::pressureCeresDispatches - beforeCeres;
+        r.couplingRefinement = refineForCoupling;
         r.newtonAttempted = setup.newtonAttempted;
         r.newtonAccepted = setup.newtonAccepted && r.accepted && r.method == "primary";
         r.newtonIterations = setup.newtonIterations;

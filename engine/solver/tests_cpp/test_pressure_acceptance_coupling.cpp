@@ -171,8 +171,14 @@ void testCouplingRefinesAnAlreadyAcceptedWeakGapSolution() {
     expectTrue(ordinary.accepted, "weak gap already satisfies physical flow tolerance");
     expectTrue(std::abs(ordinary.pressures.at("ROOM") - 5.0) > 1e-4,
                "accepted weak flow can still have pressure error");
+    simulation::TimestepSolveMetrics metrics;
     const auto refined = performCoupledStepCalculation(ventNet, thermal, c, logs, timings,
-                                                       "refine", nullptr, true);
+                                                       "refine", &metrics, true);
+    expectTrue(metrics.pressureCeresCalls >= 1 && metrics.pressureCeresRefinement == 1 &&
+               metrics.pressureCeresAfterNewton == 0 && metrics.pressureCeresOther == 0,
+               "coupling refinement counts one solve and all Ceres dispatches");
+    expectTrue(metrics.toJson().at("pressure_ceres_calls") == metrics.pressureCeresCalls,
+               "Ceres dispatches exported");
     expectNear(refined.pressureMap.at("ROOM"), 5.0, 1e-7,
                "explicit coupling request reaches symmetric known pressure");
     const auto repeat = performCoupledStepCalculation(ventNet, thermal, c, logs, timings,
@@ -202,6 +208,7 @@ void testFixedPressureOnlyAccepted() {
     PressureSolver solver(ventNet, logs);
     auto result = solver.solveDetailed(constants);
     expectTrue(result.accepted, "fixed-pressure: accepted");
+    expectTrue(result.ceresCalls == 0, "fixed pressure bypasses Ceres");
     expectTrue(result.method == "fixed_pressure", "fixed-pressure: method");
     expectTrue(ventNet.getLastPressureConverged(), "fixed-pressure: flag");
     expectNear(result.flows.at({"A", "B"}), 0.25, 1e-12, "fixed-pressure: flow");
