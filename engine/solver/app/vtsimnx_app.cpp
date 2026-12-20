@@ -322,6 +322,7 @@ static bool runSimulationLoop(const InputData& inputData,
         ArtifactIO::OutputSchema schema;
         bool schemasWritten = false;
 
+        TimestepResult timestepResult;
         for (long timestepIndex = 0; timestepIndex < simConstants.length; timestepIndex++) {
             std::string stepMeta;
             if (timingsEnabled()) {
@@ -338,7 +339,6 @@ static bool runSimulationLoop(const InputData& inputData,
                     true);
             }
 
-            TimestepResult timestepResult;
             simulation::advanceTimestep(timestepState, ventNetwork, thermalNetwork, humidityNetwork,
                                         contaminantNetwork, airconController, simConstants, timestepIndex,
                                         timestepResult, logs, timings, stepMeta, runMetrics);
