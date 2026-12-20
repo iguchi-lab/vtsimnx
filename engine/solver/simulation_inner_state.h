@@ -1,0 +1,41 @@
+#pragma once
+
+#include "aircon/aircon_airflow.h"
+#include "core/humidity/humidity_solver.h"
+#include "simulation_runner_helpers.h"
+#include "simulation_timestep_state.h"
+
+#include <cstddef>
+#include <limits>
+
+namespace simulation::detail {
+
+// One instance per runInnerCoupling. A fan retry discards only history that
+// describes convergence at the previous airflow, not the trial or its budget.
+struct InnerCouplingState {
+    struct AirflowHistory {
+        double prevRawTemperatureChange = std::numeric_limits<double>::infinity();
+        CouplingChangePredictor changePredictor;
+        TemperatureOscillation oscillation;
+        LargeTemperatureOscillation largeOscillation;
+        aircon::airflow::HeatingOutletDrift outletDrift;
+        bool humidityPending = false;
+        bool dampMoistureCycle = false;
+        bool reuseDryState = false;
+    } history;
+
+    CouplingSnapshot snap;
+    core::humidity::HumiditySolveStats lastHumiditySolveStats{};
+    double lastLatentAppliedW = 0.0;
+    std::size_t coupledIter = 0;
+    aircon::airflow::HeatSpeedTrial heatSpeed;
+    bool refinePressure = false;
+    double passTemperatureAlpha = 1.0;
+    bool pendingNewton = false;
+    bool waitingForAirflow = false;
+    bool solveDuct = false;
+
+    void resetForAirflowRetry() { history = {}; }
+};
+
+} // namespace simulation::detail
