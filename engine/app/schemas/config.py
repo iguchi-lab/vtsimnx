@@ -9,6 +9,7 @@ from typing import Any, Literal, Sequence, Union
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.wall_model import check_wall_fields
 from app.schemas.units import (
     AREA_M2,
     CONCENTRATION,
@@ -402,7 +403,14 @@ class VentilationBranchModel(_StrictExtraBase):
     dust_generation: ScalarOrSeries | None = Field(default=None, description="target への発塵源（濃度単位に合わせる）")
 
 
-class ThermalBranchModel(_StrictExtraBase):
+class _WallInput(_StrictExtraBase):
+    @model_validator(mode="before")
+    @classmethod
+    def validate_wall_model(cls, data: Any) -> Any:
+        return check_wall_fields(data)
+
+
+class ThermalBranchModel(_WallInput):
     key: str = Field(description="ブランチ名（必須）")
     type: str | None = Field(default=None, description="ブランチタイプ。例: conductance, heat_generation")
     subtype: str | None = Field(default=None, description="サブタイプ。例: convection, conduction, radiation, solar_gain")
@@ -428,12 +436,6 @@ class ThermalBranchModel(_StrictExtraBase):
         description="target への発熱源",
         json_schema_extra=field_extra(HEAT_RATE_W),
     )
-    resp_a_src: list[float] | None = Field(default=None, description="応答係数（source 側 a）")
-    resp_b_src: list[float] | None = Field(default=None, description="応答係数（source 側 b）")
-    resp_c_src: list[float] | None = Field(default=None, description="応答係数（source 側 c）")
-    resp_a_tgt: list[float] | None = Field(default=None, description="応答係数（target 側 a）")
-    resp_b_tgt: list[float] | None = Field(default=None, description="応答係数（target 側 b）")
-    resp_c_tgt: list[float] | None = Field(default=None, description="応答係数（target 側 c）")
     moisture_conductance: float | None = Field(default=None, description="湿気コンダクタンス")
     moisture_transfer_type: Literal["phase_change", "vapor_diffusion", "liquid_transport", "sorption"] | None = Field(
         default=None,
@@ -474,7 +476,7 @@ class SurfaceLayerModel(_StrictExtraBase):
     alpha_r: float | None = Field(default=None, description="通気層の両端間の放射熱伝達率 [W/(m²·K)]。既定4.7")
 
 
-class SurfaceModel(_StrictExtraBase):
+class SurfaceModel(_WallInput):
     whole_window_u: float | None = Field(default=None, gt=0, description="窓全体の熱貫流率（両側の表面抵抗込み）", json_schema_extra=field_extra(U_VALUE_W_M2K))
     key: str = Field(description="「室A->室B」の2端子（必須）。|| 以降はコメント。層は室A側から並べる")
     part: str | None = Field(default=None, description="室A側の部位（必須）。wall / floor / ceiling / glass（window は glass）。floor の反対側は ceiling")
@@ -489,7 +491,7 @@ class SurfaceModel(_StrictExtraBase):
     )
     alpha_i: float | None = Field(default=None, description="室A側の対流熱伝達率 [W/(m²·K)]。既定4.4（whole_window_u では 1/0.11）")
     alpha_o: float | None = Field(default=None, description="室B側の対流熱伝達率 [W/(m²·K)]。既定20.3（whole_window_u では 1/0.04）")
-    layer_method: str | None = Field(default=None, description="壁モデル。rc / response。未指定は builder.surface_layer_method")
+    layer_method: str | None = Field(default=None, description="壁モデル。rc。未指定は builder.surface_layer_method")
     solar: ScalarOrSeries | None = Field(
         default=None,
         description="日射取得",
@@ -509,8 +511,6 @@ class SurfaceModel(_StrictExtraBase):
     epsilon: float | None = Field(default=None, description="長波放射率")
     comment: str | None = Field(default=None, description="コメント")
     a_capacity: float | None = Field(default=None, description="u_value の面の面積当たり熱容量 [J/(m²·K)]。両表面へ1/2ずつ。既定0")
-    response_method: str | None = Field(default=None, description="この面だけ応答係数の生成方式を上書き")
-    response_terms: int | None = Field(default=None, description="この面だけ modal_expsum のモード数を上書き")
     SCC: float | None = Field(default=None, description="窓透過日射のうち室空気へ入る割合。既定0")
     SCR: float | None = Field(default=None, description="窓透過日射のうち室内表面へ配る割合。既定は eta、無ければ0.8")
     scc: float | None = Field(default=None, description="SCC の別名")
@@ -523,7 +523,6 @@ class SurfaceModel(_StrictExtraBase):
             "受熱面 eta で放射をさらに減衰させる旧配分は不可。"
         ),
     )
-    response: dict[str, Any] | None = Field(default=None, description="応答係数の手入力（resp_a_src 等）。あれば自動生成より優先")
 
 
 POWER_KW = "kW"
@@ -741,10 +740,8 @@ class HeatRecoveryVentModel(_StrictExtraBase):
     exhaust: HeatRecoveryFanModel | None = None
 
 
-class BuilderOptions(_StrictExtraBase):
+class BuilderOptions(_WallInput):
     surface_layer_method: str | None = Field(default=None, description="全 surfaces の既定の壁モデル。rc（既定）/ response")
-    response_method: str | None = Field(default=None, description="応答係数の自動生成方式。arx_rc（既定）/ modal_expsum")
-    response_terms: int | None = Field(default=None, description="modal_expsum で残すモード数（正の整数）。省略時は全数")
     add_surface: bool | None = Field(default=None, description="surfaces を展開する。既定 true")
     add_aircon: bool | None = Field(default=None, description="aircon を展開する。既定 true")
     add_heat_recovery_vent: bool | None = Field(default=None, description="heat_recovery_vent を展開する。既定 true")
@@ -756,7 +753,7 @@ class BuilderOptions(_StrictExtraBase):
     add_surface_radiation_exclude_glass: bool | None = Field(default=None, description="室内長波放射から part=glass を除く。既定 false")
 
 
-class RawSimConfig(_StrictExtraBase):
+class RawSimConfig(_WallInput):
     """API / builder が受け取る raw_config。"""
 
     simulation: SimulationSection = Field(description="計算期間・許容値・反復・連成（必須）")
@@ -781,8 +778,6 @@ class RawSimConfig(_StrictExtraBase):
     humidity_source: list[HumiditySourceModel] | None = Field(default=None, description="発湿源。builder が ventilation_branches の humidity_generation に変換。humidity_sources も可")
     # 互換トップレベル builder オプション
     surface_layer_method: str | None = None
-    response_method: str | None = None
-    response_terms: int | None = None
     add_surface: bool | None = None
     add_aircon: bool | None = None
     add_heat_recovery_vent: bool | None = None

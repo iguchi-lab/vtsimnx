@@ -1,8 +1,7 @@
 """
 surfaces モジュールの内部ヘルパー（_get_air_v_capa, _build_layer_node_dict,
-_apply_*_layer, _layers_to_rc_arrays, _build_rc_continuous_abcd）のユニットテスト。
+_apply_*_layer）のユニットテスト。
 """
-import numpy as np
 import pytest
 
 from app.builder.surfaces import (
@@ -12,8 +11,6 @@ from app.builder.surfaces import (
     _apply_ventilated_layer,
     _apply_hollow_layer,
     _apply_normal_layer,
-    _layers_to_rc_arrays,
-    _build_rc_continuous_abcd,
 )
 
 
@@ -135,58 +132,3 @@ def test_apply_normal_layer_raises_when_lambda_missing():
         _apply_normal_layer(
             {"t": 0.1, "v_capa": 1000.0}, 0, "L", "R", 10.0, "S"
         )
-
-
-# --- _layers_to_rc_arrays ---
-
-
-def test_layers_to_rc_arrays_returns_arrays():
-    layers = [
-        {"lambda": 1.0, "t": 0.1, "v_capa": 1000.0},
-        {"lambda": 0.5, "t": 0.2, "v_capa": 2000.0},
-    ]
-    n, lam, thk, vc, C, R_half, R_between = _layers_to_rc_arrays(layers)
-    assert n == 2
-    assert len(lam) == 2
-    assert len(R_between) == 1
-    assert abs(C[0] - 100.0) < 1e-9
-    assert abs(C[1] - 400.0) < 1e-9
-
-
-def test_layers_to_rc_arrays_raises_when_empty():
-    with pytest.raises(ValueError, match="layers is empty"):
-        _layers_to_rc_arrays([])
-
-
-def test_layers_to_rc_arrays_raises_when_invalid_lambda():
-    with pytest.raises(ValueError, match="invalid layer properties"):
-        _layers_to_rc_arrays([{"lambda": 0.0, "t": 0.1, "v_capa": 1000.0}])
-
-
-# --- _build_rc_continuous_abcd ---
-
-
-def test_build_rc_continuous_abcd_single_layer():
-    n = 1
-    C = np.array([100.0])
-    R_half = np.array([0.05])
-    R_between = np.array([])
-    A, B, Cmat, Dmat = _build_rc_continuous_abcd(n, C, R_half, R_between)
-    assert A.shape == (1, 1)
-    assert B.shape == (1, 2)
-    assert Cmat.shape == (2, 1)
-    assert Dmat.shape == (2, 2)
-    # 1層: g_s = g_t = 1/0.05 = 20, A[0,0] = -(20+20)/100 = -0.4
-    assert abs(A[0, 0] - (-0.4)) < 1e-9
-
-
-def test_build_rc_continuous_abcd_two_layers():
-    n = 2
-    C = np.array([100.0, 200.0])
-    R_half = np.array([0.05, 0.1])
-    R_between = np.array([0.15])
-    A, B, Cmat, Dmat = _build_rc_continuous_abcd(n, C, R_half, R_between)
-    assert A.shape == (2, 2)
-    assert B.shape == (2, 2)
-    assert Cmat.shape == (2, 2)
-    assert Dmat.shape == (2, 2)

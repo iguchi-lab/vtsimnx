@@ -73,7 +73,6 @@ eta は流入側の濃度除去効率、humidity_generation は kg/s、dust_gene
 |---|---|---|
 | conductance | conductance | W/K |
 | heat_generation | heat_generation | W |
-| response_conduction | area、resp_a_src、resp_b_src、resp_a_tgt、resp_b_tgt | m²、W/(m² K) |
 | 共通の湿気結合 | moisture_conductance、任意の moisture_transfer_type | kg/s、分類 |
 
 enable は有効・無効の条件である。CTF の resp_c_* は履歴熱流への無次元係数。熱・湿気コンダクタンスを同じものとして扱わない。

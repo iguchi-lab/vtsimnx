@@ -19,7 +19,7 @@
    - 公開 CI: `physics-regression`（Python E2E）および `cpp-solver`（C++ known solutions）
 4. **数値回帰（regression）**
    - SimHeat / 既存ケースとの比較
-   - RC法・応答係数法の比較観点
+   - RC法の過渡応答とU値指定
 5. **実測比較ケース（将来拡張）**
    - 実測データとの比較検証
    - 公開可能な条件で再現可能な形に整理
@@ -29,7 +29,7 @@
 | カテゴリ | CI ジョブ | テスト |
 |----------|-----------|--------|
 | 単室熱収支（RC golden + エネルギー残差 + 収束） | `physics-regression` | `tests_py/physics/test_thermal_balance.py` |
-| RC vs 応答係数（容量なしの等価表面間係数） | `physics-regression` | 同上 |
+| RC法のU値指定 | `physics-regression` | 同上 |
 | 複数室＋換気連成（体積流量収支） | `physics-regression` | `tests_py/physics/test_multiroom_vent.py` |
 | 日射・夜間放射 | `physics-regression` | `tests_py/physics/test_solar_nocturnal.py` |
 | 湿気応答・非負性・枝流束検査（Phase1） | `physics-regression` | `tests_py/physics/test_humidity_balance.py` |
@@ -61,7 +61,7 @@ golden 一致だけでは誤った結果を固定しうるため、テストご�
 
 ### 既存テストの範囲を読む際の注意
 
-- `test_rc_vs_response_numeric_regression` の比較壁は容量なしで、応答係数も履歴項を持たない。多層壁の非定常応答や自動生成CTFの精度をこのテストだけで保証できない。
+- `test_rc_uvalue_numeric_regression` で、容量なしの壁の室温を従来の基準値と比較する。
 - `test_concentration_mass_balance_nonnegative` は有限性・非負性と、枝流束から作る全節点収支の総和を検査する。各枝を両端で相殺した総和は構成上0になり得るため、蓄積・発生・沈着まで含む独立の物質収支検証にはならない。
 - v1.8.1以降の濃度更新は、結合した未知節点を有限体積の連立陰解法で解く。閉鎖多室のΣV cを保存し、HRV内部のゼロ容量節点も同時に解く。2026-12-13 以降は、有限体積を区間内で係数一定とした連立系の指数積分で進める（刻み幅による誤差なし、つながり方に依存しない）。
   `engine/tests_py/physics/test_transport_conservation.py`で総量保存、HRV伝達、除去、刻み細分化を独立に検査する。

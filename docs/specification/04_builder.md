@@ -18,10 +18,8 @@ build_config は検証後の dict、build_config_with_warnings は (dict, 警告
 | add_surface_solar、add_surface_nocturnal、add_surface_radiation | True |
 | add_surface_radiation_exclude_glass | False |
 | surface_layer_method | rc |
-| response_method | arx_rc |
-| response_terms | None（個別処理に委ねる） |
 
-response_terms を指定する場合は正の整数とする。bool、非整数 float、0、負値を拒否する。
+壁モデルは RC 法のみ。旧応答係数の設定は、他の設定で上書きされる場合も入力エラーとする。
 
 ## 3. 変換順序
 

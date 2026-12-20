@@ -26,7 +26,6 @@ class VentilationBranchTypeEnum(str, Enum):
 class ThermalBranchTypeEnum(str, Enum):
     CONDUCTANCE = "conductance"
     HEAT_GENERATION = "heat_generation"
-    RESPONSE_CONDUCTION = "response_conduction"
 
 
 # 湿気枝の移動種別。liquid_transport / sorption は将来用分類（現状は kΔx のみ）。
@@ -190,13 +189,6 @@ class ThermalBranchType(TypedDict):
     u_value: float | None
     area: float | None
     heat_generation: np.ndarray | None
-    # response_conduction 用（係数は配列）
-    resp_a_src: np.ndarray | None
-    resp_b_src: np.ndarray | None
-    resp_c_src: np.ndarray | None
-    resp_a_tgt: np.ndarray | None
-    resp_b_tgt: np.ndarray | None
-    resp_c_tgt: np.ndarray | None
     # 湿気回路網（Phase1）
     # source/target 間の湿気伝達コンダクタンス [kg/s]
     moisture_conductance: float | None

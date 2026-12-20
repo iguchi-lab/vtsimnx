@@ -42,7 +42,7 @@ python -m pytest tests_py -m "not physics and not perf"
 
 ### どこまでカバーしているか（現状）
 
-- **builder**: parse（`||`, `&&`, `A->B->C`展開）/ surfaces展開 / aircon展開 / thermal_mass→capacity変換 / validation（未知キー削除、type推定、重複key処理、response_conductionの係数チェック）
+- **builder**: parse（`||`, `&&`, `A->B->C`展開）/ surfaces展開 / aircon展開 / thermal_mass→capacity変換 / validation（未知キー削除、type推定、重複key処理、廃止した応答係数入力の拒否）
 - **API層**: `/run` のI/Oやgzip受理など（solverはモック）
 - **solver_runner**: IOパス/後始末/エラーハンドリング（solverバイナリ有無でskipするテストあり）
 - **物理回帰（`physics/`）**: pytest marker `physics`。公開 CI の `physics-regression` ジョブで実行

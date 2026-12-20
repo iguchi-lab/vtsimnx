@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from typing import Any, cast
+from app.wall_model import check_wall_fields
 
 import numpy as np
 
@@ -26,7 +27,6 @@ from .validate_common import (
     _normalize_branch_enable,
     _normalize_pressure_loss_fields,
     _normalize_scalar_eta,
-    _validate_response_conduction,
     parse_chain,
     set_default_generation,
     strip_unknown_fields,
@@ -190,6 +190,11 @@ def validate_thermal_config(
             errors.extend(result.errors)
             continue
 
+        try:
+            check_wall_fields(branch)
+        except ValueError as exc:
+            errors.append(f"{branch['key']}: {exc}")
+            continue
         # 未知キーを削除
         warnings.extend(
             strip_unknown_fields(
@@ -256,9 +261,6 @@ def validate_thermal_config(
                 f"熱ブランチ {branch['key']}: moisture_transfer_type は "
                 f"{'|'.join(MOISTURE_TRANSFER_TYPES)} のいずれかである必要があります"
             )
-
-        if branch["type"] == ThermalBranchTypeEnum.RESPONSE_CONDUCTION:
-            errors.extend(_validate_response_conduction(branch))
 
         # heat_generation 時系列長の正規化（スカラーも length 展開）
         if "heat_generation" in branch and branch.get("heat_generation") is not None:

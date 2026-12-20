@@ -49,15 +49,12 @@ def test_estimated_nocturnal_radiation_is_surface_heat_loss(solver_workdir):
     ) == pytest.approx([-60.28002487] * 2)
 
 
-def test_reduced_response_wall_equal_boundaries_has_no_heat_source(solver_workdir):
+def test_rc_wall_equal_boundaries_has_no_heat_source(solver_workdir):
     raw = wall_config()
     surface = raw["surfaces"][0]
     surface.pop("u_value")
     surface.update(
         {
-            "layer_method": "response",
-            "response_method": "modal_expsum",
-            "response_terms": 1,
             "layers": [
                 {"lambda": 1.4, "t": 0.1, "v_capa": 2e6},
                 {"lambda": 0.04, "t": 0.05, "v_capa": 3e4},
@@ -66,14 +63,14 @@ def test_reduced_response_wall_equal_boundaries_has_no_heat_source(solver_workdi
     )
     out, art = run_from_raw(
         raw_config=raw,
-        run_id="modal_isothermal",
+        run_id="rc_isothermal",
         tmp_base_dir=solver_workdir,
         add_capacity=False,
         add_surface_radiation=False,
     )
     schema = json.loads((art / "schema.json").read_text())
     keys = schema["series"]["thermal_temperature_layer"]["keys"]
-    assert len(keys) == 2
+    assert len(keys) == 3
     for key in keys:
         assert read_series(art, out, "thermal_temperature_layer", key) == pytest.approx(
             [20, 20], abs=1e-5

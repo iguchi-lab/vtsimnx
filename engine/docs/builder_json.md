@@ -99,9 +99,9 @@ flowchart LR
 1. 関数引数 / API の `add_*`・`surface_layer_method` など（明示指定のみ）
 2. `raw_config["builder"]` 内の同名キー
 3. `raw_config` トップレベルの同名キー
-4. 既定値（`surface_layer_method="rc"`, `response_method="arx_rc"`, 各 `add_*=true` など）
+4. 既定値（`surface_layer_method="rc"`, 各 `add_*=true` など）
 
-重要: 関数引数の既定は「未指定 = `None`」です。`"rc"` を明示した場合は JSON の `"response"` に上書きされません。
+旧指定は優先順位にかかわらず入力エラーになります。壁体は `layers` と `rc` で指定してください。
 
 #### 3.1 `surface_layer_method`（全surface一括の壁モデル指定）
 
@@ -114,7 +114,6 @@ flowchart LR
 ```
 
 - `"rc"`: RC法（デフォルト）
-- `"response"`: 応答係数法（CTF, `response_conduction`）
 
 互換としてトップレベルに `"surface_layer_method"` を置くことも許可されています。
 
@@ -139,31 +138,6 @@ flowchart LR
 ```
 
 各フラグの意味と既定は [項目一覧 builder](raw_config_fields.md#builderoptions) です。`add_moisture_capacity` の展開規則は [仕様 第九章 §2.1](../../docs/specification/09_moisture.md#21-材料の湿気容量の展開)、`add_surface_radiation` の対象は [仕様 第八章 §3.2](../../docs/specification/08_thermal.md#32-室内長波放射) です。
-
-#### 3.2 応答係数の自動生成方法（CTF）
-
-`layer_method="response"` で `surface.response` を省略した場合、builder は `layers` から CTF係数を自動生成します。
-
-```json
-{
-  "builder": {
-    "response_method": "arx_rc",
-    "response_terms": 6
-  }
-}
-```
-
-- `response_method`:
-  - `"arx_rc"`（既定）: RC連鎖（状態数＝層数）をそのままARX化（次数＝層数）
-  - `"modal_expsum"`: 離散系をモード分解して **指数項（λ^k）の和**で近似し、`response_terms` 個に縮約してARX化
-- `response_terms`:
-  - `"modal_expsum"` のときに効く「項数（次数）」です（未指定なら層数相当）
-  - **正の整数のみ**受理（`bool`・非整数 float・`<=0` はエラー）
-  - `resp_a_* / resp_b_*` の長さは `response_terms+1`
-  - `resp_c_*` の長さは `response_terms`
-
-互換としてトップレベルに `"response_method"` / `"response_terms"` を置くことも許可されています。
-`response_method` / `response_terms` も `surface_layer_method` と同様に、未指定（`None`）のときだけ JSON を読みます。
 
 ---
 
@@ -346,9 +320,6 @@ builder の raw_config では `key` 記法（`A->B` / `->外部` 等）から `s
   - 互換: `u_value`（\[W/m2/K]）と `area`（\[m2]）があれば `conductance=u_value*area` に正規化
 - `heat_generation`
   - `heat_generation`（\[W]、スカラーor配列）
-- `response_conduction`（CTF）
-  - `area` が必須（係数が per m² のため）
-  - 係数の式・書式は [応答係数法ガイド](../../docs/response_factor_method.md)、規範は [仕様 第八章 §5](../../docs/specification/08_thermal.md#5-応答係数ctf)
 
 熱収支の規範は [仕様 第八章](../../docs/specification/08_thermal.md)、背景は [建築環境工学の基礎](../../docs/building_environment_engineering_basics.md)。
 
@@ -397,12 +368,12 @@ builder の raw_config では `key` 記法（`A->B` / `->外部` 等）から `s
 項目の型・既定・説明は [項目一覧 surfaces[]](raw_config_fields.md#surfacemodel) と [layers[]](raw_config_fields.md#surfacelayermodel)、生成する節点・枝・容量は [仕様 第八章 表 8-1](../../docs/specification/08_thermal.md#31-壁体の展開layer_methodrc) です。注意点:
 
 - `layers[].t` は **m** で指定する。mm で渡すと熱容量が約1000倍になる。
-- `whole_window_u` は `part="glass"` だけで使え、`u_value`・`layers`・`response` との併用はエラー。窓本体の抵抗 `1/U − 1/alpha_i − 1/alpha_o` が正でなければエラー（[`envelope_rating.md`](../../docs/envelope_rating.md)）。
+- `whole_window_u` は `part="glass"` だけで使え、`u_value`・`layers` との併用はエラー。窓本体の抵抗 `1/U − 1/alpha_i − 1/alpha_o` が正でなければエラー（[`envelope_rating.md`](../../docs/envelope_rating.md)）。
 - `scr_distribution` は `"simheat"` のみ（[`surface_usage.md`](../../docs/surface_usage.md)）。
 
 HTTP `/run` や `prepare_raw_config()` 経由でも、上記の既知フィールドは strip されません（未定義キーだけ除去）。`ac_spec` / `heat_source` / `humidity_source` の内部キーも同じ扱いです。計算せずに検査する場合は `POST /validate`、展開だけ見る場合は `POST /build` を使います。
 
-RC/CTF の展開規則は [仕様 第八章 §3・§5](../../docs/specification/08_thermal.md#3-伝導対流及び放射)、使い方は [surfaces](../../docs/surface_usage.md) と [応答係数法ガイド](../../docs/response_factor_method.md) です。
+RC の展開規則は [仕様 第八章 §3](../../docs/specification/08_thermal.md#3-伝導対流及び放射)、使い方は [surfaces](../../docs/surface_usage.md) と [応答係数法ガイド](../../docs/response_factor_method.md) です。
 
 日射・放射の背景は [建築環境工学の基礎 §2〜3](../../docs/building_environment_engineering_basics.md)、使い方は [日射ガイド](../../docs/solar_usage.md)。
 
