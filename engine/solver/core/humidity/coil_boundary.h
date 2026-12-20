@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/coupling_options.h"
 #include "aircon/aircon_airflow.h"
 #include "aircon/aircon_humidity_control.h"
 #include "aircon/aircon_latent.h"
@@ -7,9 +8,7 @@
 #include "core/humidity/humidity_coupling.h"
 #include <boost/range/iterator_range.hpp>
 #include <cmath>
-#include <cstdlib>
 #include <optional>
-#include <string_view>
 
 namespace core::humidity {
 
@@ -25,8 +24,7 @@ inline std::optional<CoilBoundary> wetCoilBoundary(
         const Graph& graph, const HumidityNetworkTerms& terms,
         const SimulationConstants& constants, const HumiditySolverContext& ctx,
         bool& backsolve) {
-    const char* flag = std::getenv("VTSIMNX_BETA_COIL_MOISTURE");
-    if (!flag || std::string_view(flag) != "1" || !constants.temperatureCalc ||
+    if (!coupling_options::wetCoil() || !constants.temperatureCalc ||
         constants.moistEnthalpyEnabled || constants.humidityRelaxation != 1.0 ||
         !ctx.factorized || !ctx.solver) return {};
     std::optional<Vertex> unit;

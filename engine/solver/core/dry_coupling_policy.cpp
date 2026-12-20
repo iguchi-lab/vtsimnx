@@ -1,9 +1,8 @@
+#include "core/coupling_options.h"
 #include "core/dry_coupling.h"
 #include "aircon/aircon_airflow.h"
-#include "core/humidity/room_condensation.h"
 
 #include <boost/range/iterator_range.hpp>
-#include <cstdlib>
 
 namespace beta_coupling {
 namespace {
@@ -42,14 +41,14 @@ const char* passiveMode(const VentilationNetwork& vent, const ThermalNetwork& th
 
 const char* selectedMode(const VentilationNetwork& vent, const ThermalNetwork& thermal,
                          const SimulationConstants& constants) {
-    if (const char* mode = std::getenv("VTSIMNX_BETA_COUPLING")) return mode;
+    if (const char* mode = coupling_options::requestedMode()) return mode;
     if (!constants.pressureCalc || !constants.temperatureCalc ||
         constants.concentrationCalc || constants.moistEnthalpyEnabled ||
         constants.ventilationMoistDensity || constants.temperatureRelaxation != 1.0)
         return nullptr;
     const bool moist = constants.humidityCalc;
     if (moist && (!constants.moistureCouplingEnabled || constants.humidityRelaxation != 1.0 ||
-                  constants.latentCouplingMode != 0 || core::humidity::RoomCondensation::explicitlyEnabled()))
+                  constants.latentCouplingMode != 0 || coupling_options::condensation().enabled()))
         return nullptr;
     // This is a numerical choice only. Equipment load and fan models
     // continue to read the explicit environment setting, never this default.
@@ -66,7 +65,7 @@ const char* selectedMode(const VentilationNetwork& vent, const ThermalNetwork& t
     }
     if (units) {
         if (constants.timestep < 60 || constants.timestep > 3600 ||
-            (!moist && core::humidity::RoomCondensation::explicitlyEnabled()))
+            (!moist && coupling_options::condensation().enabled()))
             return nullptr;
         return "auto_hvac";
     }

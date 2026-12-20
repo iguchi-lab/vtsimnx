@@ -2,12 +2,44 @@
 #include "aircon_test_support.h"
 #include "aircon/aircon_humidity_control.h"
 #include "aircon/heating_constraint.h"
-#include "aircon/hvac_options.h"
+#include "core/coupling_options.h"
 #include <cstdlib>
 
 using namespace aircon_test;
 
 namespace {
+
+void testCouplingDefaults() {
+    using namespace coupling_options;
+    constexpr const char* names[] = {
+        "VTSIMNX_BETA_ROOM_CONDENSATION", "VTSIMNX_BETA_DUCT_MIN_SPEED",
+        "VTSIMNX_BETA_DUCT_EARLY_STOP", "VTSIMNX_BETA_DUCT_HEATING_RESTART",
+        "VTSIMNX_BETA_DUCT_CYCLING", "VTSIMNX_BETA_COIL_MOISTURE"};
+    std::vector<std::optional<std::string>> saved;
+    for (auto name : names) {
+        const auto* value = std::getenv(name);
+        saved.push_back(value ? std::optional<std::string>(value) : std::nullopt);
+        unsetenv(name);
+    }
+    expectTrue(condensation().enabled(true) && !condensation().enabled() &&
+               minimumSpeed(true) && !minimumSpeed(false) &&
+               !earlyStop() && !heatingRestart() && !cycling() && !wetCoil(), "standard controls");
+    for (auto name : names) {
+        for (auto value : {"1", "0", "", "true", "01"}) {
+            setenv(name, value, 1);
+            const bool on = std::string_view(value) == "1";
+            const auto enabled = [&](int i) { return name == names[i] && on; };
+            expectTrue(condensation().enabled() == enabled(0) &&
+                       condensation().enabled(true) == (name != names[0] || on) &&
+                       minimumSpeed(false) == enabled(1) && minimumSpeed(true) == (name != names[1] || on) &&
+                       earlyStop() == enabled(2) && heatingRestart() == enabled(3) &&
+                       cycling() == enabled(4) && wetCoil() == enabled(5), "independent explicit settings");
+        }
+        unsetenv(name);
+    }
+    for (size_t i = 0; i < saved.size(); ++i)
+        if (saved[i]) setenv(names[i], saved[i]->c_str(), 1);
+}
 
 void testDuctSwitches() {
     using namespace aircon::airflow;
@@ -21,7 +53,7 @@ void testDuctSwitches() {
         unsetenv(key);
     }
     auto checkConstraints = [](bool specified, bool direct, bool coupled) {
-        expectTrue(aircon::ConstraintSetting{}.specified() == specified &&
+        expectTrue(coupling_options::constraints().specified() == specified &&
                    aircon::capacity::directCapacityEnabled() == direct &&
                    aircon::humidity_control::coupledEnabled() == coupled,
                    "explicit HVAC constraints and direct capacity defaults");
@@ -203,6 +235,7 @@ void testAirflowRestoresControlRegime() {
 } // namespace
 
 int main() {
+    testCouplingDefaults();
     testDuctSwitches();
     {
         aircon::airflow::FanSpeedFixedPoint solver;

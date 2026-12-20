@@ -1,4 +1,4 @@
-#include "aircon/hvac_options.h"
+#include "core/coupling_options.h"
 #include "core/thermal/thermal_solver_linear_direct.h"
 #include "core/thermal/thermal_direct_internal.h"
 
@@ -165,7 +165,7 @@ std::optional<DirectReturnCircuit> coolingCircuit(const Graph& graph, const deta
         unit.current_mode != AirconRequestedMode::Cooling || unit.in_node != unit.set_node ||
         (unit.control_mode != AirconControlMode::TemperaturePriority &&
          (unit.control_mode != AirconControlMode::HumidityPriority ||
-          !aircon::ConstraintSetting{}.specified()))) return {};
+          !coupling_options::constraints().specified()))) return {};
     return directReturnCircuit(graph, topo, ac);
 }
 

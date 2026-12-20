@@ -1,3 +1,4 @@
+#include "core/coupling_options.h"
 #include "simulation_data_profile.h"
 #include "simulation_timestep_state.h"
 #include "core/dry_coupling.h"
@@ -5,7 +6,6 @@
 #include "aircon/aircon_controller.h"
 #include "aircon/aircon_airflow.h"
 #include "aircon/aircon_network_utils.h"
-#include <cstdlib>
 #include "simulation_runner.h"
 #include "simulation_context.h"
 #include <utility>
@@ -189,7 +189,7 @@ void advanceTimestep(TimestepStateUpdater& state,
         TimestepSolveMetrics stepMetrics;
         using State = beta_coupling::AutoHvac::State;
         const char* mode = airconController.getAirconKeys().empty()
-            ? std::getenv("VTSIMNX_BETA_COUPLING")
+            ? coupling_options::requestedMode()
             : beta_coupling::selectedMode(ventNetwork, thermalNetwork, constants);
         const bool automatic = mode && std::string_view(mode) == "auto_hvac";
         const bool eligible = automatic && constants.pressureCalc && constants.temperatureCalc &&
