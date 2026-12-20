@@ -1,6 +1,7 @@
 #include "core/thermal/moist_transport_jacobian.h"
 
 #include "core/dry_coupling.h"
+#include "core/thermal/thermal_edge_physics.h"
 
 #include <algorithm>
 #include <array>
@@ -90,9 +91,84 @@ void exerciseBranch(const char* kind, double dp) {
         check(derivative[col], (residual(plus) - residual(minus)) / (2 * h));
     }
 }
+// Compare the Newton residual sign (outflow positive) with DirectT's b - A*T.
+// The moisture history is fixed even when the trial temperatures change.
+void exerciseAssembly(double q, double dt, bool injection, int storage) {
+    Graph g;
+    const Vertex a = boost::add_vertex(g), b = boost::add_vertex(g);
+    const Vertex previous = boost::add_vertex(g);
+    g[a].current_t = 28.; g[a].current_x = 0.014;
+    g[b].current_t = 21.; g[b].current_x = 0.008;
+    g[b].v = 42.;
+    g[previous].current_t = 18.;
+    const std::vector<double> xn{0.015, 0.011, 0.};
+    thermal_moist_air::MoistAssembleContext ctx;
+    ctx.enabled = true;
+    ctx.dt = dt;
+    ctx.humidityXnByVertex = &xn;
+    const Edge adv = boost::add_edge(a, b, g).first;
+    auto& e = g[adv];
+    e.type = "advection";
+    e.current_enabled = true;
+    e.flow_rate = q;
+    e.advection_density_ratio = 1.07;
+    e.current_humidity_generation = 2e-5;
+    e.humidity_source_type = injection ? "vapor_injection" : "room_evaporation";
+    const double mass = q * archenv::DENSITY_DRY_AIR * e.advection_density_ratio;
+    const auto transport = thermal_moist_air::linearizeTransport(
+        g[a].current_t, g[a].current_x, g[b].current_t, g[b].current_x, mass);
+    const Edge cap = boost::add_edge(previous, b, g).first;
+    g[cap].type = "conductance";
+    g[cap].current_enabled = storage != 0;
+    g[cap].subtype = storage == 1 ? "air_capacity" : "capacity";
+    const double r = archenv::DENSITY_DRY_AIR * g[b].v / dt;
+    g[cap].conductance = r * archenv::SPECIFIC_HEAT_AIR;
+    const double cpv = archenv::SPECIFIC_HEAT_WATER_VAPOR;
+    const double latent = archenv::LATENT_HEAT_VAPORIZATION;
+    const double source = injection ? 2e-5 : 0.;
+    for (Vertex row : {a,b}) {
+        const bool receives = q > 0. ? row == b : q < 0. && row == a;
+        double value = receives ? transport.residualW : 0.;
+        double da = receives ? transport.dSourceT : 0.;
+        double db = receives ? transport.dTargetT : 0.;
+        if (row == b) {
+            value -= source * (latent + cpv * g[b].current_t);
+            db -= source * cpv;
+            if (storage) {
+                value += r * (archenv::total_enthalpy_from_x(g[b].current_t, g[b].current_x)
+                            - archenv::total_enthalpy_from_x(g[previous].current_t, xn[b]));
+                db += r * archenv::air_specific_heat(g[b].current_x);
+            }
+        }
+        auto residual = [&]() {
+            double result = 0.;
+            for (Edge edge : {adv, cap}) {
+                thermal_edge_physics::assembleEdgeAtNode(g, edge, row, 1.,
+                    [&](Vertex col, double coef) { result -= coef * g[col].current_t; },
+                    [&](double rhs) { result += rhs; }, &ctx);
+            }
+            return result;
+        };
+        check(value, residual());
+        for (Vertex col : {a,b}) {
+            const double t = g[col].current_t;
+            constexpr double h = 1e-3;
+            g[col].current_t = t + h;
+            const double plus = residual();
+            g[col].current_t = t - h;
+            const double minus = residual();
+            g[col].current_t = t;
+            check(col == a ? da : db, (plus - minus) / (2*h));
+        }
+    }
+}
 } // namespace
 
 int main() {
+    for (double q : {-0.1, 0., 0.1})
+        for (double dt : {60., 300., 600., 3600.})
+            for (bool injection : {false, true})
+                for (int storage : {0, 1, 2}) exerciseAssembly(q, dt, injection, storage);
     for (const char* kind : {"simple_opening", "gap", "pressure_loss"}) {
         exerciseBranch(kind, -9.);
         exerciseBranch(kind, 9.);
