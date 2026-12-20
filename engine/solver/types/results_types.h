@@ -46,6 +46,7 @@ struct TimestepResult {
     std::vector<float> airconReheat;   // キー順は AirconController が提供
     std::vector<float> airconRoomRH;   // キー順は AirconController が提供
     std::vector<float> airconHumidityUnmet;   // キー順は AirconController が提供
+    std::vector<float> airconOperatingMode;   // キー順は AirconController が提供
     std::vector<float> airconTemperatureUnmet;   // キー順は AirconController が提供
     std::vector<float> airconPower;        // キー順は AirconController が提供
     std::vector<float> airconCOP;          // キー順は AirconController が提供
@@ -85,6 +86,7 @@ struct TimestepResult {
         airconReheat.clear();
         airconRoomRH.clear();
         airconHumidityUnmet.clear();
+        airconOperatingMode.clear();
         airconTemperatureUnmet.clear();
         airconPower.clear();
         airconCOP.clear();

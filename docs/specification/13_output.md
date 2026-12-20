@@ -63,6 +63,7 @@ run_calc は output.index を優先し、復元可能でなければ送信 confi
 | aircon_power、aircon_cop | W、無次元 |
 | aircon_reheat | W、再熱量（冷却顕熱・潜熱に含めない） |
 | aircon_room_rh | %、設定対象室の相対湿度 |
+| aircon_operating_mode | 0 停止、1 暖房、2 冷房。各時間段階の運転結果 |
 | aircon_humidity_unmet、aircon_temperature_unmet | %ポイント、K。定義は[空調のモデルと制御 §12.2](../aircon.md#122-出力と成功判定) |
 | hrv_sensible_heat、hrv_latent_heat | W |
 

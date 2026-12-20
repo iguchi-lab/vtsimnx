@@ -39,7 +39,25 @@ def validate_aircon_node(
     sim_length = int(sim_config["index"]["length"])
     pre = node.get("pre_temp")
     mode = node.get("mode")
-    if pre is None:
+    heat, cool = node.get("heating_setpoint"), node.get("cooling_setpoint")
+    if heat is not None or cool is not None:
+        if (not isinstance(heat, (float, int)) or isinstance(heat, bool) or not np.isfinite(heat)
+                or not isinstance(cool, (float, int)) or isinstance(cool, bool) or not np.isfinite(cool)
+                or heat >= cool):
+            errors.append(f"{node['key']}: require finite heating_setpoint < cooling_setpoint")
+            return True
+        if pre is not None:
+            errors.append(f"{node['key']}: pre_temp cannot be combined with dual setpoints")
+            return True
+        series = ensure_timeseries(mode, sim_length)
+        if node.get("control_mode", "temperature_priority") != "temperature_priority" or any(
+            v not in (0, 3, "OFF", "AUTO") for v in series
+        ):
+            errors.append(f"{node['key']}: dual setpoints require temperature_priority and AUTO/OFF")
+            return True
+        node.pop("pre_temp", None)
+        node["mode"] = series
+    elif pre is None:
         errors.append(
             f"ノード {node['key']}: 空調には pre_temp（設定温度）が必要です。"
             "省略すると全時刻 20°C になるため、省略できません。"

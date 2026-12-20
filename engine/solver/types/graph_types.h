@@ -5,6 +5,7 @@
 #include <optional>
 #include <string>
 #include <vector>
+#include <utility>
 
 #include <boost/graph/adjacency_list.hpp>
 #include <nlohmann/json.hpp>
@@ -56,6 +57,8 @@ struct VertexProperties {
     std::string outside_node;
     std::string model;
     std::vector<AirconRequestedMode> mode;
+    // Optional constant heating/cooling limits for AUTO. Runtime mode is resolved per step.
+    std::optional<std::pair<double, double>> auto_setpoints;
     AirconRequestedMode current_mode = AirconRequestedMode::Off;
     nlohmann::json ac_spec;
     bool calc_p = false;
@@ -142,6 +145,7 @@ struct VertexProperties {
         forEachSeries(*this, [step](const auto& series, auto& current) {
             if (step < series.size()) current = series[step];
         });
+        if (auto_setpoints && mode.empty()) current_mode = AirconRequestedMode::Auto;
         if (step < pre_temp.size()) {
             current_requested_pre_temp = pre_temp[step];
             // タイムステップ先頭で実効設定を要求値へ戻す（能力制限は当該 step 内で再適用）

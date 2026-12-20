@@ -318,9 +318,15 @@ class NodeModel(_UnitTiming):
     in_node: str | None = Field(default=None, description="solver 形式の空調ノード: 吸込ノード")
     set_node: str | None = Field(default=None, description="solver 形式の空調ノード: 温度制御対象ノード")
     outside_node: str | None = Field(default=None, description="solver 形式の空調ノード: 外気状態の参照ノード")
+    heating_setpoint: float | None = Field(
+        default=None, description="AUTO 暖房設定温度（冷房設定と対で指定）", json_schema_extra=field_extra(TEMPERATURE_C),
+    )
+    cooling_setpoint: float | None = Field(
+        default=None, description="AUTO 冷房設定温度（暖房設定より高い値）", json_schema_extra=field_extra(TEMPERATURE_C),
+    )
     pre_temp: ScalarOrSeries | None = Field(
         default=None,
-        description="空調の要求設定温度。type=aircon では必須（省略はエラー。全時刻 20°C にはしない）",
+        description="空調の要求設定温度。type=aircon で暖房・冷房の両設定を指定する場合を除き必須",
         json_schema_extra=field_extra(TEMPERATURE_C),
     )
     control_mode: Literal[
@@ -659,9 +665,15 @@ class AirconModel(_UnitTiming):
     key: str = Field(description="空調機名（必須）。展開後の空調ノード名")
     set: str | None = Field(default=None, description="温度制御対象ノード（必須、nodes[].key）")
     outside: str | None = Field(default=None, description="外気状態の参照ノード（必須、nodes[].key）")
+    heating_setpoint: float | None = Field(
+        default=None, description="AUTO 暖房設定温度（冷房設定と対で指定）", json_schema_extra=field_extra(TEMPERATURE_C),
+    )
+    cooling_setpoint: float | None = Field(
+        default=None, description="AUTO 冷房設定温度（暖房設定より高い値）", json_schema_extra=field_extra(TEMPERATURE_C),
+    )
     pre_temp: ScalarOrSeries | None = Field(
         default=None,
-        description="要求設定温度。必須（省略はエラー。全時刻 20°C にはしない）",
+        description="要求設定温度。暖房・冷房の両設定を指定する場合を除き必須",
         json_schema_extra=field_extra(TEMPERATURE_C),
     )
     control_mode: Literal[

@@ -75,6 +75,7 @@ SERIES_UNITS: Mapping[str, str] = {
     "aircon_reheat": HEAT_RATE_W,
     "aircon_room_rh": "%",
     "aircon_humidity_unmet": "%",
+    "aircon_operating_mode": "1",
     "aircon_temperature_unmet": "K",
     "aircon_power": HEAT_RATE_W,
     "aircon_cop": "-",

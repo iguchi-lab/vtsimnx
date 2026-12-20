@@ -211,6 +211,8 @@ def lint_raw_config(raw: dict[str, Any]) -> list[dict[str, Any]]:
             ("pre_temp", "設定温度"),
             ("mode", "運転モード（HEATING/COOLING/OFF 等）"),
         ):
+            if field == "pre_temp" and all(ac.get(k) is not None for k in ("heating_setpoint", "cooling_setpoint")):
+                continue
             if ac.get(field) is None:
                 issues.append(
                     _issue(

@@ -42,6 +42,17 @@ void buildTimestepResult(const SimulationConstants& constants,
     if (constants.temperatureCalc) {
         thermalNetwork.collectThermalSeries(timestepResult, selection);
 
+        if (wants(&TimestepResult::airconOperatingMode)) {
+            const auto& keys = airconController.getAirconKeys();
+            collectSeries(timestepResult, &TimestepResult::airconOperatingMode, selection, keys.size(),
+                [&](std::size_t i) {
+                    const auto& unit = thermalNetwork.getNode(keys[i]);
+                    if (!unit.on) return 0.;
+                    if (unit.current_mode == AirconRequestedMode::Auto)
+                        return unit.required_heat_w < 0. ? 2. : 1.;
+                    return static_cast<double>(unit.current_mode);
+                });
+        }
         const AirconController::OutputTrace trace{&logs, stepIndex};
         if (constants.logVerbosity >= 2 ||
             wants(&TimestepResult::airconSensibleHeat) ||

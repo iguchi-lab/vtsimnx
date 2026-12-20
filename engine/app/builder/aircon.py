@@ -34,12 +34,15 @@ def process_aircon(aircon: dict) -> tuple[list, list]:
     out_node = aircon.get("out", aircon["set"])
     set_node = aircon["set"]
     outside_node = aircon["outside"]
-    if aircon.get("pre_temp") is None:
+    dual = any(aircon.get(k) is not None for k in ("heating_setpoint", "cooling_setpoint"))
+    if dual and aircon.get("pre_temp") is not None:
+        raise ValueError("pre_temp cannot be combined with heating_setpoint/cooling_setpoint")
+    if not dual and aircon.get("pre_temp") is None:
         raise ValueError(
             f"空調 {aircon.get('key', '?')}: pre_temp（設定温度）が必要です。"
             "省略すると全時刻 20°C になるため、省略できません。"
         )
-    pre_temp = aircon["pre_temp"]
+    pre_temp = aircon.get("pre_temp")
     pre_rh = aircon.get("pre_rh")
     model = aircon.get("model", "RAC")
     mode = aircon["mode"]
@@ -83,7 +86,7 @@ def process_aircon(aircon: dict) -> tuple[list, list]:
     }
     if pre_rh is not None:
         ac_node["pre_rh"] = pre_rh
-    for field in ("control_mode", "max_overcooling", "min_coil_temperature", "reheat_cop",
+    for field in ("heating_setpoint", "cooling_setpoint", "control_mode", "max_overcooling", "min_coil_temperature", "reheat_cop",
                   "min_on_timesteps", "min_off_timesteps", "min_on_seconds", "min_off_seconds"):
         if aircon.get(field) is not None:
             ac_node[field] = aircon[field]

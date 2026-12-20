@@ -14,13 +14,13 @@
 
 ## 1. 適用範囲・入力
 
-空調機と熱交換換気を扱う。空調では吸込 in_node、吹出側、外気 outside_node、制御対象 set_node を区別する。set_node が吸込・吹出の室と異なる遠隔制御を許す。pre_temp は°Cで必須（省略はエラー。全時刻 20°C にはしない）。pre_rh は%、ac_spec の能力はkW、風量はm³/sとする。
+空調機と熱交換換気を扱う。空調では吸込 in_node、吹出側、外気 outside_node、制御対象 set_node を区別する。set_node が吸込・吹出の室と異なる遠隔制御を許す。単一設定には pre_temp（℃）が必要である。温度優先の AUTO では代わりに heating_setpoint と cooling_setpoint（℃）を対で指定できる。[通年 AUTO](../aircon.md#暖房冷房の設定温度を分ける通年-auto)を参照。pre_rh は%、ac_spec の能力はkW、風量はm³/sとする。
 
 ## 2. 空調の設定値と ON/OFF
 
 ### 2.1 二つの設定温度
 
-requestedSetpoint（要求設定）はスケジュールの pre_temp、effectiveSetpoint（実効設定）は熱計算で制御対象室を拘束する温度である。実効設定は能力制限（§4.1）と湿度優先の過冷却でだけ要求設定から離れ、各時間段階の開始時に要求設定へ戻す。ON/OFF の再起動判定は要求設定を参照する。同一の set_node を複数の空調が制御する入力は拒否する。
+requestedSetpoint（要求設定）はスケジュールの pre_temp 又は通年 AUTO が選んだ運転方向の設定温度、effectiveSetpoint（実効設定）は熱計算で制御対象室を拘束する温度である。実効設定は能力制限（§4.1）と湿度優先の過冷却でだけ要求設定から離れ、各時間段階の開始時に要求設定へ戻す。ON/OFF の再起動判定は要求設定を参照する。同一の set_node を複数の空調が制御する入力は拒否する。
 
 ### 2.2 必要負荷による判定
 
