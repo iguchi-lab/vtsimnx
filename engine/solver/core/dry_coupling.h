@@ -5,7 +5,7 @@
 
 namespace beta_coupling {
 
-enum class Method { Picard, Anderson, Newton, DirectNewton, HvacNewton };
+enum class Method { Picard, Anderson, Newton, DirectNewton, HvacNewton, MoistNewtonSeed };
 
 struct Flow {
     double volume; // m3/s

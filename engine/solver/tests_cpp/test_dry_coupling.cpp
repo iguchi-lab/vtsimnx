@@ -398,6 +398,47 @@ void hvac(SimulationConstants c) {
     ac.heat_source=100.;
     check(!predict(vent,thermal,c,Method::HvacNewton).accepted,"unbalanced idle source");
 }
+void moistSeed(SimulationConstants c) {
+    c.humidityCalc = c.moistEnthalpyEnabled = true;
+    c.ventilationMoistDensity = false;
+    c.ventilationMassBalance = false;
+    std::vector<VertexProperties> nodes;
+    for (std::string name : {"L","A","R"}) {
+        VertexProperties v{};
+        v.key = name;
+        v.type = "normal";
+        v.calc_p = v.calc_t = v.calc_x = name == "A";
+        v.current_t = name == "L" ? 24. : 20.;
+        v.current_x = name == "L" ? 0.010 : 0.008;
+        v.current_p = name == "L" ? 8. : 0.;
+        nodes.push_back(v);
+    }
+    nodes[1].current_p = 3.;
+    const std::vector<EdgeProperties> links = {
+        edge("simple_opening","L","A",0.), edge("simple_opening","A","R",0.)};
+    VentilationNetwork vent;
+    ThermalNetwork thermal;
+    std::ostringstream logs;
+    vent.buildFromData(nodes,links,c,logs);
+    thermal.buildFromData(nodes,{},links,c,logs);
+    const auto& room = thermal.getNode("A");
+    const auto& a = vent.getNode("A");
+    check(!selectedMode(vent,thermal,c), "no automatic moist seed");
+    auto unsupported = c;
+    unsupported.ventilationMoistDensity = true;
+    check(!predict(vent,thermal,unsupported,Method::MoistNewtonSeed).accepted &&
+          a.current_p == 3., "unsupported density leaves pressure unchanged");
+    auto result = predict(vent,thermal,c,Method::MoistNewtonSeed);
+    check(result.accepted && result.fullHeatResidual < 1e-5 &&
+          std::abs(a.current_p-4.) < 1e-6, "symmetric pressure seed");
+    check(room.current_t == 20. && a.current_t == 20. && room.current_x == 0.008,
+          "pressure seed must not commit temperatures or humidity");
+    vent.getNode("A").current_p = 3.;
+    setenv("VTSIMNX_BETA_COUPLING","newton_moist_seed",1);
+    const bool direct = tryPrediction(vent,thermal,c,logs);
+    unsetenv("VTSIMNX_BETA_COUPLING");
+    check(!direct && std::abs(a.current_p-4.) < 1e-6, "sequential checks remain mandatory");
+}
 } // namespace
 
 int main() {
@@ -411,6 +452,8 @@ int main() {
         c.thermalTolerance = c.convergenceTolerance = 1e-6;
         c.timestep = 3600;
         c.logVerbosity = 0;
+        ventilation::flow_curve::applySimulationTuning(c);
+        if (mode == 0) moistSeed(c);
         ventilation::flow_curve::applySimulationTuning(c);
         derivatives();
         hvac(c);
