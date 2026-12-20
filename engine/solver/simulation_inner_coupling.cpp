@@ -323,6 +323,59 @@ void updateTrialTemperature(InnerCouplingContext& ctx, detail::InnerCouplingStat
     state.history.prevRawTemperatureChange = rawTemperatureChange;
 }
 
+// A missing result requests a refined pressure solve before applying latent heat.
+std::optional<double> updateTrialHumidity(InnerCouplingContext& ctx,
+                                          detail::InnerCouplingState& state,
+                                          const detail::TimestepInitialState& initial,
+                                          CoupledStepData& step,
+                                          const std::string& loopMeta,
+                                          bool logEnabled) {
+    auto* metrics = ctx.metrics;
+    const auto& snap = state.snap;
+    const auto sharedNodeState = makeSharedNodeStateArgs(ctx.thermal);
+    restoreWPrevToGraph(sharedNodeState.nodeGraph, initial.moistureW);
+    const auto t0 = std::chrono::steady_clock::now();
+    state.lastHumiditySolveStats = core::humidity::updateHumidityIfEnabled(
+        ctx.constants,
+        ctx.ventilation,
+        sharedNodeState.nodeGraph,
+        sharedNodeState.nodeState,
+        ctx.humidity,
+        step.flowRates, ctx.logs, ctx.timings,
+        loopMeta,
+        &initial.humidityX,
+        metrics);
+    if (metrics) {
+        ctx.metrics->humidityMs +=
+            std::chrono::duration<double, std::milli>(
+                std::chrono::steady_clock::now() - t0)
+                .count();
+    }
+    logHumiditySolverNotConverged(ctx.logs, logEnabled, state.lastHumiditySolveStats);
+    if (!state.lastHumiditySolveStats.converged) {
+        if (!state.refinePressure && ctx.constants.pressureCalc &&
+            state.coupledIter < detail::effectiveMaxCouplingIterations(ctx.constants) &&
+            stalledPassiveAircon(ctx.thermal.getGraph(), ctx.humidity.termsBuffer())) {
+            state.refinePressure = true;
+            state.history.reuseDryState = false;
+            return std::nullopt;
+        }
+        throw Error(
+            ErrorCode::HumidityNotConverged,
+            "Humidity solver did not converge during inner coupling");
+    }
+    const double rawHumidityChange = calculateHumidityChangeByVertex(ctx.thermal.getGraph(), snap.humidity);
+    if (anyUnphysicalCalcHumidity(ctx.thermal.getGraph())) {
+        throw Error(ErrorCode::HumidityNotConverged,
+                    "Unphysical humidity candidate rejected; " +
+                    invalidStateDetail(ctx.thermal.getGraph(), false));
+    } else {
+        relaxHumidityByVertex(ctx.thermal.getGraph(), ctx.ventilation, snap.humidity,
+                              ctx.constants.humidityRelaxation);
+    }
+    return rawHumidityChange;
+}
+
 } // namespace
 
 void runDecoupledHumidityStep(InnerCouplingContext& ctx,
@@ -543,47 +596,9 @@ void runInnerCoupling(InnerCouplingContext& ctx,
         updateTrialTemperature(ctx, state, *trial, hvacSolved, logEnabled);
 
         if (humidityActive) {
-            const auto sharedNodeState = makeSharedNodeStateArgs(ctx.thermal);
-            restoreWPrevToGraph(sharedNodeState.nodeGraph, initial.moistureW);
-            const auto t0 = std::chrono::steady_clock::now();
-            state.lastHumiditySolveStats = core::humidity::updateHumidityIfEnabled(
-                ctx.constants,
-                ctx.ventilation,
-                sharedNodeState.nodeGraph,
-                sharedNodeState.nodeState,
-                ctx.humidity,
-                step.flowRates, ctx.logs, ctx.timings,
-                loopMeta,
-                &initial.humidityX,
-                metrics);
-            if (metrics) {
-                ctx.metrics->humidityMs +=
-                    std::chrono::duration<double, std::milli>(
-                        std::chrono::steady_clock::now() - t0)
-                        .count();
-            }
-            logHumiditySolverNotConverged(ctx.logs, logEnabled, state.lastHumiditySolveStats);
-            if (!state.lastHumiditySolveStats.converged) {
-                if (!state.refinePressure && ctx.constants.pressureCalc &&
-                    coupledIter < detail::effectiveMaxCouplingIterations(ctx.constants) &&
-                    stalledPassiveAircon(ctx.thermal.getGraph(), ctx.humidity.termsBuffer())) {
-                    state.refinePressure = true;
-                    history.reuseDryState = false;
-                    continue;
-                }
-                throw Error(
-                    ErrorCode::HumidityNotConverged,
-                    "Humidity solver did not converge during inner coupling");
-            }
-            rawHumidityChange = calculateHumidityChangeByVertex(ctx.thermal.getGraph(), snap.humidity);
-            if (anyUnphysicalCalcHumidity(ctx.thermal.getGraph())) {
-                throw Error(ErrorCode::HumidityNotConverged,
-                            "Unphysical humidity candidate rejected; " +
-                            invalidStateDetail(ctx.thermal.getGraph(), false));
-            } else {
-                relaxHumidityByVertex(ctx.thermal.getGraph(), ctx.ventilation, snap.humidity,
-                                      ctx.constants.humidityRelaxation);
-            }
+            const auto change = updateTrialHumidity(ctx, state, initial, step, loopMeta, logEnabled);
+            if (!change) continue;
+            rawHumidityChange = *change;
         }
 
         // 湿気更新＋緩和の直後に latent を更新。湿度未更新の内側パスでは持ち越し値を維持。
