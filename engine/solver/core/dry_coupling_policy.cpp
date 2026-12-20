@@ -42,6 +42,12 @@ const char* passiveMode(const VentilationNetwork& vent, const ThermalNetwork& th
 const char* selectedMode(const VentilationNetwork& vent, const ThermalNetwork& thermal,
                          const SimulationConstants& constants) {
     if (const char* mode = coupling_options::requestedMode()) return mode;
+    // Keep the numerical experiment independent of the legacy switch that
+    // also configures equipment-control options.
+    if (constants.moistEnthalpyEnabled) {
+        const char* moist = std::getenv("VTSIMNX_BETA_MOIST_PT");
+        if (moist && std::string_view(moist) == "newton_moist_rac_multi") return moist;
+    }
     if (!constants.pressureCalc || !constants.temperatureCalc ||
         constants.concentrationCalc || constants.moistEnthalpyEnabled ||
         constants.ventilationMoistDensity || constants.temperatureRelaxation != 1.0)

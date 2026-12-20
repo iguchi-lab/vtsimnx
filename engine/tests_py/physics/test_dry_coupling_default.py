@@ -491,7 +491,8 @@ def test_moist_newton_dry_wall_schur(solver_workdir, monkeypatch, dt, layers, op
 @pytest.mark.parametrize("balance", ["volume", "mass"])
 @pytest.mark.parametrize("operations", [("HEATING", "HEATING"), ("COOLING", "COOLING"),
                                         ("HEATING", "COOLING"), ("HEATING", "OFF")])
-def test_moist_newton_multi_direct_return(solver_workdir, monkeypatch, dt, balance, operations):
+@pytest.mark.parametrize("models", [("CRIEPI", "CRIEPI"), ("RAC", "CRIEPI")])
+def test_moist_newton_multi_direct_return(solver_workdir, monkeypatch, dt, balance, operations, models):
     """Independent physical setpoint rows and atomic acceptance of all coils."""
     from .test_hvac_onoff import _raw_hvac_onoff_case
     from .helpers import assert_artifact_no_nan_inf, read_series_matrix
@@ -515,13 +516,24 @@ def test_moist_newton_multi_direct_return(solver_workdir, monkeypatch, dt, balan
         if cool:
             raw["thermal_branches"].append({"key": f"void->{room}", "heat_generation": 1300.})
         ac = deepcopy(_raw_hvac_onoff_case()["aircon"][0])
-        ac.update(key=f"AC{i+1}", set=room, outside="out_h", pre_temp=target, mode=[op]*6)
+        ac.update(key=f"AC{i+1}", set=room, outside="out_h", pre_temp=target, mode=[op]*6,
+                  model=models[i])
+        if models[i] == "RAC":
+            from vtsimnx.models.standard_house.systems import make_aircon_specs
+            ac["ac_spec"] = make_aircon_specs()["rac"]
         raw["aircon"].append(ac)
     for branch in raw["ventilation_branches"]:
         branch["area"] *= .01
 
     def run(mode):
-        monkeypatch.setenv("VTSIMNX_BETA_COUPLING", mode)
+        if models[0] == "RAC":
+            monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
+            if mode == "0":
+                monkeypatch.delenv("VTSIMNX_BETA_MOIST_PT", raising=False)
+            else:
+                monkeypatch.setenv("VTSIMNX_BETA_MOIST_PT", mode)
+        else:
+            monkeypatch.setenv("VTSIMNX_BETA_COUPLING", mode)
         out, path = run_from_raw(raw_config=deepcopy(raw), run_id=f"multi_rac_{mode}",
                                  tmp_base_dir=solver_workdir, add_aircon=True,
                                  add_surface=False, add_moisture_capacity=False)

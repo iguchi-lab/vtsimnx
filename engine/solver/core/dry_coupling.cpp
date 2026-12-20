@@ -259,7 +259,9 @@ struct Model {
     // Direct-return CRIEPI with prescribed airflow.
     // Capacity-limited states still require the sequential control solver.
     bool eligibleMoistDirectReturn(const VertexProperties& ac, MoistRacMode mode) const {
-        if (!ac.calc_t || ac.model != "CRIEPI" || ac.in_node.empty() ||
+        const bool supportedModel = ac.model == "CRIEPI" ||
+            (mode == MoistRacMode::Multiple && ac.model == "RAC");
+        if (!ac.calc_t || !supportedModel || ac.in_node.empty() ||
             ac.in_node != ac.set_node || ac.control_mode != AirconControlMode::TemperaturePriority)
             return false;
         if (ac.on) {
