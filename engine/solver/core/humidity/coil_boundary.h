@@ -17,6 +17,43 @@ struct CoilBoundary {
     double supply, removal;
 };
 
+inline std::optional<Vertex> singleWetCoilUnit(const Graph& graph, const HumidityNetworkTerms& terms) {
+    std::optional<Vertex> unit;
+    for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
+        if (graph[v].type != "aircon") continue;
+        if (unit) return {};
+        unit = v;
+    }
+    if (!unit) return {};
+    const auto ac = *unit;
+    const auto& n = graph[ac];
+    if (!n.on || n.current_mode != AirconRequestedMode::Cooling ||
+        n.control_mode != AirconControlMode::TemperaturePriority ||
+        !aircon::airflow::isDuctCentralModel(n) || aircon::humidity_control::idealRoomLoad(n) ||
+        n.v > 0 || n.moisture_capacity > 0 || !terms.moistureLinks[ac].empty() ||
+        terms.genByVertex.count(ac) || terms.inflow[ac].size() != 1) return {};
+    return ac;
+}
+
+inline bool validWetCoilOutlets(const Graph& graph, const HumidityNetworkTerms& terms,
+                                const HumiditySolverContext& ctx, Vertex ac,
+                                const Eigen::VectorXd& response, double scale, double supplyChange) {
+    const auto& n = graph[ac];
+    // Leave a binding discharge-plenum limit to the ordinary controller.
+    // Do not reinstall an unconstrained wet boundary on every retry.
+    for (auto v : ctx.updateVertices) {
+        const double predicted = ctx.xSolved[v] + supplyChange * response[ctx.rowByVertex.at(v)] / scale;
+        if (!std::isfinite(predicted) || predicted < 0) return false;
+        const auto& outlet = graph[v];
+        if (outlet.type != "normal" || outlet.v > 0 || outlet.moisture_capacity > 0 ||
+            outlet.key == n.in_node || outlet.key == n.set_node) continue;
+        for (const auto& link : terms.inflow[v])
+            if (link.first == ac && predicted >= aircon::latent::saturationHumidityUpperBound(outlet.current_t))
+                return false;
+    }
+    return true;
+}
+
 // The current water solution is already available. At fixed T and flow,
 // x_return(s) = x_return(s0) + gain*(s-s0). Use one backsolve, never an
 // explicit inverse. Keep the passive (dry) row until a wet root is verified.
@@ -27,12 +64,7 @@ inline std::optional<CoilBoundary> wetCoilBoundary(
     if (!coupling_options::wetCoil() || !constants.temperatureCalc ||
         constants.moistEnthalpyEnabled || constants.humidityRelaxation != 1.0 ||
         !ctx.factorized || !ctx.solver) return {};
-    std::optional<Vertex> unit;
-    for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
-        if (graph[v].type != "aircon") continue;
-        if (unit) return {};
-        unit = v;
-    }
+    const auto unit = singleWetCoilUnit(graph, terms);
     if (!unit) return {};
     const auto ac = *unit;
     const auto& n = graph[ac];
@@ -90,18 +122,7 @@ inline std::optional<CoilBoundary> wetCoilBoundary(
         const double f = loads.supplyX - s;
         if (std::abs(f) <= 1e-12 && loads.condensationRateKgPerS > 0 &&
             std::isfinite(loads.coilTemp) && aircon::latent::unsaturatedBeforeAndAfterSerialization(n.current_t, s)) {
-            // Leave a binding discharge-plenum limit to the ordinary controller.
-            // Do not reinstall an unconstrained wet boundary on every retry.
-            for (auto v : ctx.updateVertices) {
-                const double predicted = ctx.xSolved[v] + (s - s0) * response[ctx.rowByVertex.at(v)] / scale;
-                if (!std::isfinite(predicted) || predicted < 0) return {};
-                const auto& outlet = graph[v];
-                if (outlet.type != "normal" || outlet.v > 0 || outlet.moisture_capacity > 0 ||
-                    outlet.key == n.in_node || outlet.key == n.set_node) continue;
-                for (const auto& link : terms.inflow[v])
-                    if (link.first == ac && predicted >= aircon::latent::saturationHumidityUpperBound(outlet.current_t))
-                        return {};
-            }
+            if (!validWetCoilOutlets(graph, terms, ctx, ac, response, scale, s - s0)) return {};
             return CoilBoundary{ac, s, loads.condensationRateKgPerS};
         }
         if (std::abs(f - fprev) < 1e-15) return {};
