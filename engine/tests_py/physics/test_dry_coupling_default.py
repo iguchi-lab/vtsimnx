@@ -39,8 +39,16 @@ def test_moist_newton_sources(solver_workdir, monkeypatch, dt, dry_storage, sour
                     moist_trial="newton_moist_repeat", dry_storage=dry_storage, source=source)
 
 
+@pytest.mark.parametrize("dt", [60, 300, 600, 3600])
+@pytest.mark.parametrize("balance", ["volume", "mass"])
+@pytest.mark.parametrize("initial", [.002, .008])
+def test_moist_newton_buffer(solver_workdir, monkeypatch, dt, balance, initial):
+    _check_non_hvac(solver_workdir, monkeypatch, dt, balance, humidity=True, enthalpy=True,
+                    moist_trial="newton_moist_repeat", buffer_initial=initial)
+
+
 def _check_non_hvac(solver_workdir, monkeypatch, dt, balance, humidity, enthalpy=False,
-                    moist_trial=None, dry_storage=True, source=None):
+                    moist_trial=None, dry_storage=True, source=None, buffer_initial=None):
     raw = _raw_two_room_opening_case()
     raw["simulation"]["index"].update(
         timestep=dt, end=(datetime(2000, 1, 1) + timedelta(seconds=5 * dt)).isoformat())
@@ -63,14 +71,32 @@ def _check_non_hvac(solver_workdir, monkeypatch, dt, balance, humidity, enthalpy
             node["x"] = x
             node["calc_x"] = node["key"].startswith("room_")
 
+    buffer_capacity = 18.
+    if buffer_initial is not None:
+        raw["nodes"][2].update(moisture_capacity=buffer_capacity, moisture_capacity_unit="kg/(kg/kg)")
+
     def solve(mode):
         if mode is None:
             monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
         else:
             monkeypatch.setenv("VTSIMNX_BETA_COUPLING", mode)
-        out, art = run_from_raw(raw_config=deepcopy(raw), run_id=f"non_hvac_{humidity}_{mode}",
-                                tmp_base_dir=solver_workdir, add_surface=False,
-                                add_capacity=dry_storage, add_moisture_capacity=False)
+        if buffer_initial is None:
+            out, art = run_from_raw(raw_config=deepcopy(raw), run_id=f"non_hvac_{humidity}_{mode}",
+                                    tmp_base_dir=solver_workdir, add_surface=False,
+                                    add_capacity=dry_storage, add_moisture_capacity=False)
+        else:
+            from app.builder import build_config
+            import app.solver_runner as sr
+
+            cfg = build_config(deepcopy(raw), output_path=None, add_aircon=False, add_surface=False,
+                               add_capacity=True, add_moisture_capacity=True)
+            material, = [n for n in cfg["nodes"] if n.get("subtype") == "moisture"]
+            material["x"] = buffer_initial
+            cfg["simulation"].setdefault("log", {})["verbosity"] = 1
+            out = sr.run_solver(cfg, run_id=f"moist_buffer_{mode}", write_manifest=False)
+            assert out.get("status") == "ok", out.get("error")
+            art = sr.resolve_artifact_path(out["artifact_dir"])
+
         def series(name, key):
             return read_series(art, out, name, key)
         temps = [series("thermal_temperature", room) for room in ("room_a", "room_b")]
@@ -79,6 +105,8 @@ def _check_non_hvac(solver_workdir, monkeypatch, dt, balance, humidity, enthalpy
         mass = ([series("vent_mass_flow_rate", edge) for edge in edges] if balance == "mass"
                 else [[1.2 * q for q in branch] for branch in flow])
         x = [series("humidity_x", room) for room in ("room_a", "room_b")] if humidity else []
+        if buffer_initial is not None:
+            x.append(series("humidity_x", material["key"]))
         return temps, flow, pressure, mass, x, read_solver_log(art, out)
 
     ref = solve("0")
@@ -108,7 +136,8 @@ def _check_non_hvac(solver_workdir, monkeypatch, dt, balance, humidity, enthalpy
     # mass flow and upstream temperature, not the solver's heat-rate output.
     prev_a, prev_b = 25., 15.
     if humidity:
-        xa, xb = new[4]
+        xa, xb = new[4][:2]
+        previous_material = buffer_initial
         prev_xa, prev_xb = .004, .005
         assert len(xa) == len(xb) == 6
     for k in range(6):
@@ -140,6 +169,16 @@ def _check_non_hvac(solver_workdir, monkeypatch, dt, balance, humidity, enthalpy
             # 50 m³ per room, reference dry air density 1.2 kg/m³.
             wa = max(m1[k], 0.) * (.006 - xa[k]) + max(-m2[k], 0.) * (xb[k] - xa[k])
             wb = max(m2[k], 0.) * (xa[k] - xb[k]) + max(-m3[k], 0.) * (.003 - xb[k])
+            if buffer_initial is not None:
+                # The builder uses G = C/dt. Check both sides of the exchange
+                # independently, including the material history after reversal.
+                current = new[4][2][k]
+                exchange = buffer_capacity * (xa[k] - current) / dt
+                if k == 0:
+                    assert (exchange > 0.) == (buffer_initial < .004)
+                assert abs(buffer_capacity * (current - previous_material) / dt - exchange) < 2e-8
+                wa -= exchange
+                previous_material = current
             assert abs(60. * (xa[k] - prev_xa) / dt - wa - generation[k]) < 2e-8
             assert abs(60. * (xb[k] - prev_xb) / dt - wb) < 2e-8
             prev_xa, prev_xb = xa[k], xb[k]
