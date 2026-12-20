@@ -6,13 +6,8 @@
 #include <cmath>
 #include <limits>
 #include <string>
-#include <string_view>
 
 namespace aircon {
-
-inline bool wetRh95FirstEnabled(const char* value) {
-    return !value || std::string_view(value) == "1";
-}
 
 // 除湿中の吹出湿度 x を、コイル計算が返す値へ外側反復で合わせるときの歩幅。
 // 同じ温度・風量・処理領域の直前の残差から傾きを見積もる割線法。残差が一定の割合でしか

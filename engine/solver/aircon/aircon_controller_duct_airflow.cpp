@@ -21,8 +21,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstdlib>
-#include <string_view>
 #include <functional>
 #include <iomanip>
 #include <limits>
@@ -179,11 +177,7 @@ bool AirconController::checkAndAdjustDuctCentralAirflow(ThermalNetwork& thermalN
         unitReasons |= AirconRecomputeReason::AirflowChanged;
         // Re-evaluate the wet boundary only after the network has solved
         // the new fan curve. Keep the heat basis and fan law unchanged.
-        static const bool refresh = [] {
-            const auto* v = std::getenv("VTSIMNX_RH95_AFTER_FAN");
-            return !v || std::string_view(v) == "1";
-        }();
-        if (refresh && fanPresent && context.operationMode == OperationMode::Cooling &&
+        if (fanPresent && context.operationMode == OperationMode::Cooling &&
             nodeProps.aircon_control_state == AirconControlState::SetpointControlled &&
             nodeProps.required_heat_w < 0 && !heatBasis.unmetBoost &&
             !timestep_.capacityFlowBoost.count(airconKey)) {
