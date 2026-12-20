@@ -124,7 +124,7 @@ def compare(reference, candidate, grade, output, *, sensible=False, repeat=1, ga
     binaries = {k: digest(p) for k, p in (("base", reference), ("head", candidate))}
     scales = (8, 0, 4, 1, 2, .5) if gap is None else (gap,)
     for index, scale in enumerate(scales):
-        for offset, system in enumerate(("05p", "ac4")):
+        for offset, system in enumerate(("05p",) if profile_head else ("05p", "ac4")):
             name = f"{system}-{grade}-{scale:g}"
             model = prepare(weather, system, grade, scale)
             if not sensible:
@@ -138,6 +138,8 @@ def compare(reference, candidate, grade, output, *, sensible=False, repeat=1, ga
             row["first"] = order[0][0]
             times = {"base": [], "head": []}
             row["measurements"] = {"base": [], "head": []}
+            if profile_head:
+                repeat = 6 if sensible else 2
             for attempt in range(repeat):
                 for key, exe in order:
                     measurement = solve(exe, model, data)
@@ -152,13 +154,16 @@ def compare(reference, candidate, grade, output, *, sensible=False, repeat=1, ga
             a, b = row["base"]["files"], row["head"]["files"]
             row["changed"] = sorted(k for k in a.keys() | b.keys() if a.get(k) != b.get(k))
             if profile_head:
+                row["profile_base"] = []
                 row["profile_head"] = []
                 for _ in range(repeat):
-                    measurement = solve(candidate, model, data, profile=True)
-                    if measurement["files"] != b or measurement["peak_rss_kib"] is None:
-                        raise ValueError(f"Profile output mismatch or missing GNU time RSS: {name}")
-                    row["profile_head"].append({k: v for k, v in measurement.items()
-                                                 if k not in ("audit", "files")})
+                    for key, exe in order:
+                        measurement = solve(exe, model, data, profile=True)
+                        if measurement["files"] != row[key]["files"] or measurement["audit"] != row[key]["audit"]:
+                            raise ValueError(f"Profile output mismatch: {name} {key}")
+                        row["profile_" + key].append({k: v for k, v in measurement.items()
+                                                      if k not in ("audit", "files")})
+                    order.reverse()
             if memusage:
                 row["allocations"] = {}
                 for key, exe in order:
