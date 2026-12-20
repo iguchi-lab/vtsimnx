@@ -6,7 +6,7 @@
 
 ## 教材一覧
 
-GitHubでは計算済みのノートをそのまま閲覧できます。Colabで再計算する場合も、17以外は接続可能なengineが必要です。
+教材06は再実行すると比較図が表示されます。Colabで再計算する場合も、17以外は接続可能なengineが必要です。
 
 | 番号 | 教材 | 主な計算 | Colab |
 |---|---|---|---|
@@ -15,7 +15,7 @@ GitHubでは計算済みのノートをそのまま閲覧できます。Colabで
 | 03 | [ファンのPQ特性](03_%E3%83%95%E3%82%A1%E3%83%B3%E3%81%AEPQ%E7%89%B9%E6%80%A7.ipynb) | ファンPQ特性と流路抵抗から運転点を求める。 | [開く](https://colab.research.google.com/github/iguchi-lab/vtsimnx/blob/v2.0.0/tutorials/03_%E3%83%95%E3%82%A1%E3%83%B3%E3%81%AEPQ%E7%89%B9%E6%80%A7.ipynb) |
 | 04 | [一室の発熱と蓄熱](04_%E4%B8%80%E5%AE%A4%E3%81%AE%E7%99%BA%E7%86%B1%E3%81%A8%E8%93%84%E7%86%B1.ipynb) | 発熱・換気・壁の熱損失と熱容量から室温の時間変化を求める。 | [開く](https://colab.research.google.com/github/iguchi-lab/vtsimnx/blob/v2.0.0/tutorials/04_%E4%B8%80%E5%AE%A4%E3%81%AE%E7%99%BA%E7%86%B1%E3%81%A8%E8%93%84%E7%86%B1.ipynb) |
 | 05 | [授業の9節点熱回路](05_%E6%8E%88%E6%A5%AD%E3%81%AE9%E7%AF%80%E7%82%B9%E7%86%B1%E5%9B%9E%E8%B7%AF.ipynb) | 4種類の壁を9節点の熱回路で表し、48時間の温度応答を求める。 | [開く](https://colab.research.google.com/github/iguchi-lab/vtsimnx/blob/v2.0.0/tutorials/05_%E6%8E%88%E6%A5%AD%E3%81%AE9%E7%AF%80%E7%82%B9%E7%86%B1%E5%9B%9E%E8%B7%AF.ipynb) |
-| 06 | [壁層・日射・夜間放射](06_%E5%A3%81%E5%B1%A4%E3%83%BB%E6%97%A5%E5%B0%84%E3%83%BB%E5%A4%9C%E9%96%93%E6%94%BE%E5%B0%84.ipynb) | 壁層のRC法と応答係数法、日射・夜間放射の影響を比較する。 | [開く](https://colab.research.google.com/github/iguchi-lab/vtsimnx/blob/v2.0.0/tutorials/06_%E5%A3%81%E5%B1%A4%E3%83%BB%E6%97%A5%E5%B0%84%E3%83%BB%E5%A4%9C%E9%96%93%E6%94%BE%E5%B0%84.ipynb) |
+| 06 | [壁層・日射・夜間放射](06_%E5%A3%81%E5%B1%A4%E3%83%BB%E6%97%A5%E5%B0%84%E3%83%BB%E5%A4%9C%E9%96%93%E6%94%BE%E5%B0%84.ipynb) | 同じ日射・夜間放射の下で、RC壁の層順による室温差を比較する。 | [開く](https://colab.research.google.com/github/iguchi-lab/vtsimnx/blob/main/tutorials/06_%E5%A3%81%E5%B1%A4%E3%83%BB%E6%97%A5%E5%B0%84%E3%83%BB%E5%A4%9C%E9%96%93%E6%94%BE%E5%B0%84.ipynb) |
 | 07 | [湿気容量と吸放湿](07_%E6%B9%BF%E6%B0%97%E5%AE%B9%E9%87%8F%E3%81%A8%E5%90%B8%E6%94%BE%E6%B9%BF.ipynb) | 湿気容量の有無による絶対湿度の応答を比較する。 | [開く](https://colab.research.google.com/github/iguchi-lab/vtsimnx/blob/v2.0.0/tutorials/07_%E6%B9%BF%E6%B0%97%E5%AE%B9%E9%87%8F%E3%81%A8%E5%90%B8%E6%94%BE%E6%B9%BF.ipynb) |
 | 08 | [CO2減衰と多室保存](08_CO2%E6%B8%9B%E8%A1%B0%E3%81%A8%E5%A4%9A%E5%AE%A4%E4%BF%9D%E5%AD%98.ipynb) | CO₂濃度の減衰と多室間の移流・保存を確認する。 | [開く](https://colab.research.google.com/github/iguchi-lab/vtsimnx/blob/v2.0.0/tutorials/08_CO2%E6%B8%9B%E8%A1%B0%E3%81%A8%E5%A4%9A%E5%AE%A4%E4%BF%9D%E5%AD%98.ipynb) |
 | 09 | [粉塵沈着とフィルター](09_%E7%B2%89%E5%A1%B5%E6%B2%88%E7%9D%80%E3%81%A8%E3%83%95%E3%82%A3%E3%83%AB%E3%82%BF%E3%83%BC.ipynb) | 粒子濃度に対する沈着とフィルターの影響を比較する。 | [開く](https://colab.research.google.com/github/iguchi-lab/vtsimnx/blob/v2.0.0/tutorials/09_%E7%B2%89%E5%A1%B5%E6%B2%88%E7%9D%80%E3%81%A8%E3%83%95%E3%82%A3%E3%83%AB%E3%82%BF%E3%83%BC.ipynb) |
