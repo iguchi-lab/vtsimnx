@@ -141,9 +141,10 @@ jobs:
       - name: Make solver executable
         run: chmod +x engine/build/vtsimnx_solver
 
+      # 時間を測る perf-history と、住宅の版間比較は並列にしない。
       - name: Pytest (engine/tests_py)
         working-directory: engine
-        run: python -m pytest tests_py -m "not physics and not perf"
+        run: python -m pytest tests_py -m "not physics and not perf" -n logical --dist worksteal
 
   physics-regression:
     needs: cpp-solver
@@ -177,7 +178,7 @@ jobs:
 
       - name: Pytest physics baselines
         working-directory: engine
-        run: python -m pytest tests_py -m physics
+        run: python -m pytest tests_py -m physics -n logical --dist worksteal
 
   perf-history:
     needs: cpp-solver
@@ -341,7 +342,7 @@ jobs:
           chmod +x engine/build/vtsimnx_solver
           cp engine/build/vtsimnx_solver "$RUNNER_TEMP/solver-head"
           python engine/tools/compare_solvers.py record --solver engine/build/vtsimnx_solver --cases "$RUNNER_TEMP/cases"
-          (cd engine && python -m pytest tests_py -q -m "not perf") || echo "::notice::一部のテストが失敗したため、入力がそろっていない可能性があります。"
+          (cd engine && python -m pytest tests_py -q -m "not perf" -n logical --dist worksteal) || echo "::notice::一部のテストが失敗したため、入力がそろっていない可能性があります。"
           python engine/tools/compare_solvers.py restore --solver engine/build/vtsimnx_solver
           python engine/tools/compare_solvers.py houses --cases "$RUNNER_TEMP/cases"
 
