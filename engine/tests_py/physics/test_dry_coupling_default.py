@@ -418,3 +418,70 @@ def test_moist_newton_fixed_return_cooling_limit_fallback(solver_workdir, monkey
     assert "newton_moist_rac_cool accepted=0" in log
     assert "newton_moist_rac_cool accepted=1" not in log
     assert trial == reference
+
+
+@pytest.mark.parametrize("dt", [60, 3600])
+@pytest.mark.parametrize("layers", [2, 40])
+@pytest.mark.parametrize("operation", ["PASSIVE", "HEATING", "COOLING"])
+def test_moist_newton_dry_wall_schur(solver_workdir, monkeypatch, dt, layers, operation):
+    """Dry solid layers are eliminated; fixed-X moist air retains its storage."""
+    from .test_hvac_onoff import _raw_hvac_onoff_case
+    from .helpers import assert_artifact_no_nan_inf, read_series_matrix
+
+    raw = _raw_two_room_opening_case()
+    sim = raw["simulation"]
+    sim["index"].update(timestep=dt, end=(datetime(2000, 1, 1) + timedelta(seconds=5*dt)).isoformat())
+    sim["calc_flag"]["x"] = True
+    sim["coupling"] = {"moisture_enabled": True, "moist_enthalpy_enabled": True}
+    sim["ventilation_balance"] = "mass"
+    cooling = operation == "COOLING"
+    hvac = operation != "PASSIVE"
+    target = 26. if cooling else 22.
+    for node in raw["nodes"]:
+        room = node["key"].startswith("room_")
+        node.update(calc_x=room, x=.006 if cooling else .004,
+                    t=(target + (.01 if cooling else -.01) if node["key"] == "room_a"
+                       else (28. if cooling else 20.)) if room else (34. if cooling else 10.))
+    for branch in raw["ventilation_branches"]:
+        branch["area"] *= .01
+    # Same resistance and thermal mass for both discretizations.
+    raw["surfaces"] = [{"key": "room_a->out_h", "part": "wall", "area": 10.,
+                        "layers": [{"lambda": 1.4, "t": .1/layers, "v_capa": 2e6}]*layers
+                                  + [{"lambda": .04, "t": .05, "v_capa": 3e4}]}]
+    if hvac:
+        raw["aircon"] = _raw_hvac_onoff_case()["aircon"]
+        raw["aircon"][0].update(set="room_a", outside="out_h", pre_temp=target, mode=[operation]*6)
+    if cooling:
+        raw["thermal_branches"].append({"key": "void->room_a", "heat_generation": 1300.})
+
+    def run(mode):
+        monkeypatch.setenv("VTSIMNX_BETA_COUPLING", mode)
+        out, path = run_from_raw(raw_config=deepcopy(raw), run_id=f"wall_{mode}",
+                                 tmp_base_dir=solver_workdir, add_aircon=hvac,
+                                 add_surface=True, add_surface_radiation=False,
+                                 add_moisture_capacity=False)
+        assert_artifact_no_nan_inf(path, out)
+        series = {}
+        names = ["thermal_temperature", "thermal_temperature_layer", "humidity_x",
+                 "vent_pressure", "vent_flow_rate", "vent_mass_flow_rate"]
+        if hvac:
+            names.extend(["aircon_sensible_heat", "aircon_latent_heat", "aircon_power"])
+        for name in names:
+            keys, values = read_series_matrix(path,out,name)
+            assert keys and values, name
+            series[name] = [v for row in values for v in row]
+            if name == "thermal_temperature_layer":
+                assert len(keys) >= layers
+        return series, read_solver_log(path,out)
+
+    ref, _ = run("0")
+    mode = ("newton_moist_rac_cool" if cooling else "newton_moist_rac") if hvac else "newton_moist_repeat"
+    new, log = run(mode)
+    accepted = [line for line in log.splitlines() if f"{mode} accepted=1" in line]
+    assert accepted and any(" walls=0 " not in line for line in accepted), log
+    limits = {"thermal_temperature": 5e-5, "thermal_temperature_layer": 5e-5,
+              "humidity_x": 2e-8, "vent_pressure": 2e-4,
+              "vent_flow_rate": 2e-6, "vent_mass_flow_rate": 2e-6,
+              "aircon_sensible_heat": .05, "aircon_latent_heat": .05, "aircon_power": .05}
+    for name, expected in ref.items():
+        assert new[name] == pytest.approx(expected, rel=0, abs=limits[name]), name

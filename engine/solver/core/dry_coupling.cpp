@@ -279,12 +279,24 @@ struct Model {
 
     bool prepareMoist(ThermalNetwork& net, const SimulationConstants& constants, bool directReturn, bool cooling) {
         if (constants.ventilationMoistDensity || constants.concentrationCalc ||
-            !(constants.timestep > 0) || boost::num_vertices(tg) > 64) return false;
+            !(constants.timestep > 0)) return false;
+        // Count only the dense retained unknowns, not the fixed storage
+        // references or dry wall layers eliminated by the existing Schur
+        // solver. Its own dimensions and full-balance checks still apply.
+        unsigned unknowns = 0;
+        for (auto v : boost::make_iterator_range(boost::vertices(vg))) {
+            if (vg[v].calc_p && (++unknowns > 64 || vg[v].type == "layer")) return false;
+        }
+        for (auto e : boost::make_iterator_range(boost::edges(vg)))
+            if (vg[boost::source(e,vg)].type == "layer" || vg[boost::target(e,vg)].type == "layer")
+                return false;
         unsigned units = 0;
         for (auto v : boost::make_iterator_range(boost::vertices(tg))) {
             const auto& node = tg[v];
-            if (node.type == "layer" || node.type == "hrv" ||
-                !std::isfinite(node.current_x) || node.current_x < 0.) return false;
+            if (node.type == "hrv" || !std::isfinite(node.current_x) || node.current_x < 0.) return false;
+            if (node.type == "layer") {
+                if (node.calc_x || node.v > 0. || node.moisture_capacity > 0.) return false;
+            } else if (node.calc_t && ++unknowns > 64) return false;
             if (node.type == "aircon") {
                 if (!directReturn || ++units > 1 || !eligibleMoistDirectReturn(node,cooling)) return false;
                 for (auto e : boost::make_iterator_range(boost::edges(tg)))
