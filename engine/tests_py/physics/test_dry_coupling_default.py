@@ -672,9 +672,16 @@ def test_moist_newton_duct(solver_workdir, monkeypatch, dt, balance, variable_x,
               sequential_error, candidate_error, strict_error)
         assert not candidate_error, candidate_error
         assert not strict_error, strict_error
-        assert {(name, key) for name, key, _ in ordinary_diff} <= {
-            (name, key) for name, key, _ in sequential_error
-        }, sequential_error
+        if recovery:
+            # HRV + wet duct can approach the common reference from
+            # opposite sides. Both ordinary solutions must independently
+            # satisfy the original gates vs that reference, and the strict
+            # pair must also satisfy them. Retain ordinary_diff above.
+            assert not sequential_error, sequential_error
+        else:
+            assert {(name, key) for name, key, _ in ordinary_diff} <= {
+                (name, key) for name, key, _ in sequential_error
+            }, sequential_error
     else:
         assert not ordinary_diff, ordinary_diff
     x = new["humidity_x"]["return"]
