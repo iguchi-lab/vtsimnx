@@ -6,21 +6,48 @@
 #include "parser_utils.h"
 #include "utils/utils.h"
 
-SimulationConstants parseSimulationConstants(const nlohmann::json& config,
-                                             std::ostream& logs)
-{
-    SimulationConstants outConstants;
-    // ログ冗長度（任意, 既定 1）
-    outConstants.logVerbosity = parser_utils::readVerbosity(config);
-    const bool logEnabled = (outConstants.logVerbosity > 0);
-    if (logEnabled) {
-        writeLog(logs, "シミュレーション定数を解析中...");
+namespace {
+using Json = nlohmann::json;
+
+struct ParseLog {
+    std::ostream& logs;
+    bool logEnabled;
+
+    template<class Formatter>
+    void operator()(const Formatter& formatter) const {
+        if (!logEnabled) return;
+        std::ostringstream oss;
+        formatter(oss);
+        writeLog(logs, oss.str());
     }
-    // ルート検証
-    if (!config.contains("simulation") || !config["simulation"].is_object()) {
-        throw std::runtime_error("Missing or invalid 'simulation' object");
+};
+
+template<class T>
+bool readField(const Json& object, const char* key, const char* group, T& dest, bool required) {
+    const auto it = object.find(key);
+    if (!required && it == object.end()) return false;
+    constexpr bool boolean = std::is_same_v<T, bool>;
+    constexpr bool string = std::is_same_v<T, std::string>;
+    constexpr auto type = boolean ? "boolean" : string ? "string" : "number";
+    if (it == object.end() || !(boolean ? it->is_boolean() : string ? it->is_string() : it->is_number())) {
+        throw std::runtime_error(std::string("Missing or invalid 'simulation.") + group + "." + key +
+                                 "' (" + type + " required)");
     }
-    const auto& sim = config["simulation"];
+    dest = *it;
+    return true;
+}
+
+template<class T>
+void readRequired(const Json& object, const char* key, const char* group, T& dest) {
+    readField(object, key, group, dest, true);
+}
+
+template<class T>
+bool readOptional(const Json& object, const char* key, const char* group, T& dest) {
+    return readField(object, key, group, dest, false);
+}
+
+void readIndexAndSolver(const Json& sim, SimulationConstants& outConstants, const ParseLog& logLine) {
     if (sim.contains("thermal_solver")) {
         const auto& mode = sim.at("thermal_solver");
         if (mode != "direct" && mode != "condensed")
@@ -34,16 +61,7 @@ SimulationConstants parseSimulationConstants(const nlohmann::json& config,
         throw std::runtime_error("Missing or invalid 'simulation.index' object");
     }
     const auto& idx = sim["index"];
-    if (!idx.contains("start") || !idx["start"].is_string()) {
-        throw std::runtime_error("Missing or invalid 'simulation.index.start' (string required)");
-    }
-    outConstants.startTime = idx["start"];
-    auto logLine = [&](const auto& formatter) {
-        if (!logEnabled) return;
-        std::ostringstream oss;
-        formatter(oss);
-        writeLog(logs, oss.str());
-    };
+    readRequired(idx, "start", "index", outConstants.startTime);
 
     logLine([&](std::ostringstream& oss) {
         oss << "  ログ冗長度(verbosity): " << outConstants.logVerbosity;
@@ -52,37 +70,27 @@ SimulationConstants parseSimulationConstants(const nlohmann::json& config,
     logLine([&](std::ostringstream& oss) {
         oss << "  シミュレーション開始時刻: " << outConstants.startTime;
     });
-    if (!idx.contains("end") || !idx["end"].is_string()) {
-        throw std::runtime_error("Missing or invalid 'simulation.index.end' (string required)");
-    }
-    outConstants.endTime   = idx["end"];
+    readRequired(idx, "end", "index", outConstants.endTime);
     logLine([&](std::ostringstream& oss) {
         oss << "  シミュレーション終了時刻: " << outConstants.endTime;
     });
-    if (!idx.contains("timestep") || !idx["timestep"].is_number()) {
-        throw std::runtime_error("Missing or invalid 'simulation.index.timestep' (number required)");
-    }
-    outConstants.timestep  = idx["timestep"];
+    readRequired(idx, "timestep", "index", outConstants.timestep);
     logLine([&](std::ostringstream& oss) {
         oss << "  シミュレーション時間ステップ: " << outConstants.timestep;
     });
-    if (!idx.contains("length") || !idx["length"].is_number()) {
-        throw std::runtime_error("Missing or invalid 'simulation.index.length' (number required)");
-    }
-    outConstants.length    = idx["length"];
+    readRequired(idx, "length", "index", outConstants.length);
     logLine([&](std::ostringstream& oss) {
         oss << "  シミュレーション長さ: " << outConstants.length;
     });
+}
 
+void readTolerances(const Json& sim, SimulationConstants& outConstants, const ParseLog& logLine) {
     // 許容誤差
     if (!sim.contains("tolerance") || !sim["tolerance"].is_object()) {
         throw std::runtime_error("Missing or invalid 'simulation.tolerance' object");
     }
     const auto& tol = sim["tolerance"];
-    if (!tol.contains("ventilation") || !tol["ventilation"].is_number()) {
-        throw std::runtime_error("Missing or invalid 'simulation.tolerance.ventilation' (number required)");
-    }
-    outConstants.ventilationTolerance = tol["ventilation"];
+    readRequired(tol, "ventilation", "tolerance", outConstants.ventilationTolerance);
     logLine([&](std::ostringstream& oss) {
         oss << "  圧力許容誤差: " << outConstants.ventilationTolerance;
     });
@@ -131,10 +139,7 @@ SimulationConstants parseSimulationConstants(const nlohmann::json& config,
             oss << "  ファン平滑化幅[Pa]: " << outConstants.fanCurveSmoothingWidthPa;
         });
     }
-    if (!tol.contains("thermal") || !tol["thermal"].is_number()) {
-        throw std::runtime_error("Missing or invalid 'simulation.tolerance.thermal' (number required)");
-    }
-    outConstants.thermalTolerance = tol["thermal"];
+    readRequired(tol, "thermal", "tolerance", outConstants.thermalTolerance);
     // 用途別の正本。個別キーが無ければ thermal を共通初期値として埋める（後方互換）。
     outConstants.airconTemperatureToleranceK = outConstants.thermalTolerance;
     outConstants.thermalBalanceToleranceW = outConstants.thermalTolerance;
@@ -142,12 +147,7 @@ SimulationConstants parseSimulationConstants(const nlohmann::json& config,
     logLine([&](std::ostringstream& oss) {
         oss << "  温度許容誤差(thermal/互換・空調[K]): " << outConstants.thermalTolerance;
     });
-    if (tol.contains("aircon_temperature")) {
-        if (!tol["aircon_temperature"].is_number()) {
-            throw std::runtime_error(
-                "Missing or invalid 'simulation.tolerance.aircon_temperature' (number required)");
-        }
-        outConstants.airconTemperatureToleranceK = tol["aircon_temperature"];
+    if (readOptional(tol, "aircon_temperature", "tolerance", outConstants.airconTemperatureToleranceK)) {
         logLine([&](std::ostringstream& oss) {
             oss << "  空調温度許容誤差[K]: " << outConstants.airconTemperatureToleranceK;
         });
@@ -170,62 +170,40 @@ SimulationConstants parseSimulationConstants(const nlohmann::json& config,
             oss << "  空調再起動ヒステリシス床[K]: " << outConstants.airconRestartBandK;
         });
     }
-    if (tol.contains("thermal_balance")) {
-        if (!tol["thermal_balance"].is_number()) {
-            throw std::runtime_error(
-                "Missing or invalid 'simulation.tolerance.thermal_balance' (number required)");
-        }
-        outConstants.thermalBalanceToleranceW = tol["thermal_balance"];
+    if (readOptional(tol, "thermal_balance", "tolerance", outConstants.thermalBalanceToleranceW)) {
         logLine([&](std::ostringstream& oss) {
             oss << "  熱収支許容誤差[W]: " << outConstants.thermalBalanceToleranceW;
         });
     }
-    if (tol.contains("thermal_linear_residual")) {
-        if (!tol["thermal_linear_residual"].is_number()) {
-            throw std::runtime_error(
-                "Missing or invalid 'simulation.tolerance.thermal_linear_residual' (number required)");
-        }
-        outConstants.thermalLinearResidualRelativeTolerance = tol["thermal_linear_residual"];
+    if (readOptional(tol, "thermal_linear_residual", "tolerance", outConstants.thermalLinearResidualRelativeTolerance)) {
         logLine([&](std::ostringstream& oss) {
             oss << "  熱線形残差相対許容: " << outConstants.thermalLinearResidualRelativeTolerance;
         });
     }
-    if (!tol.contains("convergence") || !tol["convergence"].is_number()) {
-        throw std::runtime_error("Missing or invalid 'simulation.tolerance.convergence' (number required)");
-    }
-    outConstants.convergenceTolerance = tol["convergence"];
+    readRequired(tol, "convergence", "tolerance", outConstants.convergenceTolerance);
     logLine([&](std::ostringstream& oss) {
         oss << "  収束許容誤差: " << outConstants.convergenceTolerance;
     });
 
     // 連成反復の停止判定（任意）
-    if (tol.contains("coupling_pressure")) {
-        if (!tol["coupling_pressure"].is_number()) {
-            throw std::runtime_error("Missing or invalid 'simulation.tolerance.coupling_pressure' (number required)");
-        }
-        outConstants.couplingPressureTolerance = tol["coupling_pressure"];
+    if (readOptional(tol, "coupling_pressure", "tolerance", outConstants.couplingPressureTolerance)) {
         logLine([&](std::ostringstream& oss) {
             oss << "  連成(圧力)許容誤差: " << outConstants.couplingPressureTolerance;
         });
     }
-    if (tol.contains("coupling_temperature")) {
-        if (!tol["coupling_temperature"].is_number()) {
-            throw std::runtime_error("Missing or invalid 'simulation.tolerance.coupling_temperature' (number required)");
-        }
-        outConstants.couplingTemperatureTolerance = tol["coupling_temperature"];
+    if (readOptional(tol, "coupling_temperature", "tolerance", outConstants.couplingTemperatureTolerance)) {
         logLine([&](std::ostringstream& oss) {
             oss << "  連成(温度)許容誤差: " << outConstants.couplingTemperatureTolerance;
         });
     }
-    if (tol.contains("coupling_humidity")) {
-        if (!tol["coupling_humidity"].is_number()) {
-            throw std::runtime_error("Missing or invalid 'simulation.tolerance.coupling_humidity' (number required)");
-        }
-        outConstants.couplingHumidityTolerance = tol["coupling_humidity"];
+    if (readOptional(tol, "coupling_humidity", "tolerance", outConstants.couplingHumidityTolerance)) {
         logLine([&](std::ostringstream& oss) {
             oss << "  連成(湿気)許容誤差: " << outConstants.couplingHumidityTolerance;
         });
     }
+}
+
+void readIterations(const Json& sim, SimulationConstants& outConstants, const ParseLog& logLine) {
     bool customMaxInner = false;
     outConstants.maxInnerIterations = 100;
     auto readPositiveSizeT = [](const nlohmann::json& value, const char* path) -> std::size_t {
@@ -282,37 +260,19 @@ SimulationConstants parseSimulationConstants(const nlohmann::json& config,
         oss << "  最大連成反復回数: " << outConstants.maxCouplingIterations
             << ", 最大空調制御反復回数: " << outConstants.maxAirconControlIterations;
     });
+}
 
+void readCoupling(const Json& sim, SimulationConstants& outConstants, const ParseLog& logLine) {
     // 3ネットワーク連成制御（任意）
     if (sim.contains("coupling")) {
         if (!sim["coupling"].is_object()) {
             throw std::runtime_error("Missing or invalid 'simulation.coupling' object");
         }
         const auto& cp = sim["coupling"];
-        if (cp.contains("moisture_enabled")) {
-            if (!cp["moisture_enabled"].is_boolean()) {
-                throw std::runtime_error("Missing or invalid 'simulation.coupling.moisture_enabled' (boolean required)");
-            }
-            outConstants.moistureCouplingEnabled = cp["moisture_enabled"];
-        }
-        if (cp.contains("humidity_relaxation")) {
-            if (!cp["humidity_relaxation"].is_number()) {
-                throw std::runtime_error("Missing or invalid 'simulation.coupling.humidity_relaxation' (number required)");
-            }
-            outConstants.humidityRelaxation = cp["humidity_relaxation"];
-        }
-        if (cp.contains("temperature_relaxation")) {
-            if (!cp["temperature_relaxation"].is_number()) {
-                throw std::runtime_error("Missing or invalid 'simulation.coupling.temperature_relaxation' (number required)");
-            }
-            outConstants.temperatureRelaxation = cp["temperature_relaxation"];
-        }
-        if (cp.contains("latent_relaxation")) {
-            if (!cp["latent_relaxation"].is_number()) {
-                throw std::runtime_error("Missing or invalid 'simulation.coupling.latent_relaxation' (number required)");
-            }
-            outConstants.latentRelaxation = cp["latent_relaxation"];
-        }
+        readOptional(cp, "moisture_enabled", "coupling", outConstants.moistureCouplingEnabled);
+        readOptional(cp, "humidity_relaxation", "coupling", outConstants.humidityRelaxation);
+        readOptional(cp, "temperature_relaxation", "coupling", outConstants.temperatureRelaxation);
+        readOptional(cp, "latent_relaxation", "coupling", outConstants.latentRelaxation);
         if (cp.contains("latent_coupling_mode")) {
             if (cp["latent_coupling_mode"].is_string()) {
                 const std::string mode = cp["latent_coupling_mode"].get<std::string>();
@@ -368,13 +328,7 @@ SimulationConstants parseSimulationConstants(const nlohmann::json& config,
             }
             outConstants.couplingLatentRelativeTolerance = cp["latent_relative_tolerance"];
         }
-        if (cp.contains("moist_enthalpy_enabled")) {
-            if (!cp["moist_enthalpy_enabled"].is_boolean()) {
-                throw std::runtime_error(
-                    "Missing or invalid 'simulation.coupling.moist_enthalpy_enabled' (boolean required)");
-            }
-            outConstants.moistEnthalpyEnabled = cp["moist_enthalpy_enabled"];
-        }
+        readOptional(cp, "moist_enthalpy_enabled", "coupling", outConstants.moistEnthalpyEnabled);
         if (cp.contains("humidity_solver_max_iter")) {
             if (!cp["humidity_solver_max_iter"].is_number_integer()) {
                 throw std::runtime_error("Missing or invalid 'simulation.coupling.humidity_solver_max_iter' (integer required)");
@@ -383,12 +337,7 @@ SimulationConstants parseSimulationConstants(const nlohmann::json& config,
                 oss << "  [WARN] simulation.coupling.humidity_solver_max_iter は廃止予定です（直接法のため無視されます）";
             });
         }
-        if (cp.contains("humidity_solver_tolerance")) {
-            if (!cp["humidity_solver_tolerance"].is_number()) {
-                throw std::runtime_error("Missing or invalid 'simulation.coupling.humidity_solver_tolerance' (number required)");
-            }
-            outConstants.humiditySolverTolerance = cp["humidity_solver_tolerance"];
-        }
+        readOptional(cp, "humidity_solver_tolerance", "coupling", outConstants.humiditySolverTolerance);
     }
     if (!(outConstants.humidityRelaxation > 0.0 && outConstants.humidityRelaxation <= 1.0)) {
         throw std::runtime_error("'simulation.coupling.humidity_relaxation' must be in (0, 1]");
@@ -409,41 +358,33 @@ SimulationConstants parseSimulationConstants(const nlohmann::json& config,
             << ", latent_relaxation=" << outConstants.latentRelaxation
             << ", humidity_solver_tolerance=" << outConstants.humiditySolverTolerance;
     });
+}
 
+void readCalculationFlags(const Json& sim, SimulationConstants& outConstants, const ParseLog& logLine) {
     // 計算フラグ
     if (!sim.contains("calc_flag") || !sim["calc_flag"].is_object()) {
         throw std::runtime_error("Missing or invalid 'simulation.calc_flag' object");
     }
     const auto& cf = sim["calc_flag"];
-    if (!cf.contains("p") || !cf["p"].is_boolean()) {
-        throw std::runtime_error("Missing or invalid 'simulation.calc_flag.p' (boolean required)");
-    }
-    outConstants.pressureCalc = cf["p"];
+    readRequired(cf, "p", "calc_flag", outConstants.pressureCalc);
     logLine([&](std::ostringstream& oss) {
         oss << "  圧力計算フラグ: " << parser_utils::boolToString(outConstants.pressureCalc);
     });
-    if (!cf.contains("t") || !cf["t"].is_boolean()) {
-        throw std::runtime_error("Missing or invalid 'simulation.calc_flag.t' (boolean required)");
-    }
-    outConstants.temperatureCalc = cf["t"];
+    readRequired(cf, "t", "calc_flag", outConstants.temperatureCalc);
     logLine([&](std::ostringstream& oss) {
         oss << "  温度計算フラグ: " << parser_utils::boolToString(outConstants.temperatureCalc);
     });
-    if (!cf.contains("x") || !cf["x"].is_boolean()) {
-        throw std::runtime_error("Missing or invalid 'simulation.calc_flag.x' (boolean required)");
-    }
-    outConstants.humidityCalc = cf["x"];
+    readRequired(cf, "x", "calc_flag", outConstants.humidityCalc);
     logLine([&](std::ostringstream& oss) {
         oss << "  湿度計算フラグ: " << parser_utils::boolToString(outConstants.humidityCalc);
     });
-    if (!cf.contains("c") || !cf["c"].is_boolean()) {
-        throw std::runtime_error("Missing or invalid 'simulation.calc_flag.c' (boolean required)");
-    }
-    outConstants.concentrationCalc = cf["c"];
+    readRequired(cf, "c", "calc_flag", outConstants.concentrationCalc);
     logLine([&](std::ostringstream& oss) {
         oss << "  濃度計算フラグ: " << parser_utils::boolToString(outConstants.concentrationCalc);
     });
+}
 
+void readControl(const Json& sim, SimulationConstants& outConstants, const ParseLog& logLine) {
     auto readNonNegativeU32 = [](const nlohmann::json& value, const char* path) -> std::uint32_t {
         if (!value.is_number_integer()) {
             throw std::runtime_error(std::string("Missing or invalid '") + path +
@@ -538,7 +479,9 @@ SimulationConstants parseSimulationConstants(const nlohmann::json& config,
                 << ", 制御間引き[step]: " << outConstants.airconControlIntervalTimesteps;
         });
     }
+}
 
+void readWindPressure(const Json& sim, SimulationConstants& outConstants, const ParseLog& logLine) {
     if (sim.contains("wind_pressure_nodes") && !sim["wind_pressure_nodes"].is_null()) {
         if (!sim["wind_pressure_nodes"].is_array()) {
             throw std::runtime_error(
@@ -565,7 +508,9 @@ SimulationConstants parseSimulationConstants(const nlohmann::json& config,
             }
         });
     }
+}
 
+void readTransport(const Json& sim, SimulationConstants& outConstants, const ParseLog& logLine) {
     // 換気の収支（#155）。キー省略時は mass。明示 "volume" で体積収支（互換）。開口密度は volume 以外のみ。
     if (sim.contains("ventilation_balance") && !sim["ventilation_balance"].is_null()) {
         const auto& value = sim["ventilation_balance"];
@@ -634,7 +579,9 @@ SimulationConstants parseSimulationConstants(const nlohmann::json& config,
             });
         }
     }
+}
 
+void validateCoupling(const SimulationConstants& outConstants) {
     // 潜熱フィードバックは moisture 連成＋温度計算が必須（非連成だと熱へ未反映になる）
     if (outConstants.latentCouplingMode != 0) {
         if (!outConstants.moistureCouplingEnabled) {
@@ -679,13 +626,39 @@ SimulationConstants parseSimulationConstants(const nlohmann::json& config,
                 "applied as equal-and-opposite terms on material and air nodes");
         }
     }
+}
+
+} // namespace
+
+SimulationConstants parseSimulationConstants(const nlohmann::json& config,
+                                             std::ostream& logs)
+{
+    SimulationConstants outConstants;
+    // ログ冗長度（任意, 既定 1）
+    outConstants.logVerbosity = parser_utils::readVerbosity(config);
+    const bool logEnabled = (outConstants.logVerbosity > 0);
+    if (logEnabled) {
+        writeLog(logs, "シミュレーション定数を解析中...");
+    }
+    // ルート検証
+    if (!config.contains("simulation") || !config["simulation"].is_object()) {
+        throw std::runtime_error("Missing or invalid 'simulation' object");
+    }
+    const auto& sim = config["simulation"];
+    const ParseLog logLine{logs, logEnabled};
+    readIndexAndSolver(sim, outConstants, logLine);
+    readTolerances(sim, outConstants, logLine);
+    readIterations(sim, outConstants, logLine);
+    readCoupling(sim, outConstants, logLine);
+    readCalculationFlags(sim, outConstants, logLine);
+    readControl(sim, outConstants, logLine);
+    readWindPressure(sim, outConstants, logLine);
+    readTransport(sim, outConstants, logLine);
+    validateCoupling(outConstants);
 
     if (logEnabled) {
         writeLog(logs, "  設定ファイルを解析しました。");
     }
 
-
     return outConstants;
 }
-
-
