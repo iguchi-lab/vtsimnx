@@ -443,6 +443,37 @@ bool solveCoupledTrial(InnerCouplingContext& ctx, detail::InnerCouplingState& st
     return hvacSolved;
 }
 
+
+struct LatentUpdate {
+    std::vector<double> previous;
+    std::vector<double> raw;
+};
+
+LatentUpdate updateTrialLatent(InnerCouplingContext& ctx, detail::InnerCouplingState& state,
+                               SeparatedHeatSources& heatSources,
+                               const detail::TimestepInitialState& initial,
+                               LatentCouplingMode latentMode, double dt,
+                               bool latentActive, bool humidityActive) {
+    LatentUpdate update{heatSources.humidityLatent, {}};
+    if (!latentActive) {
+        std::fill(heatSources.humidityLatent.begin(), heatSources.humidityLatent.end(), 0.0);
+        composeHeatSourcesIntoGraph(ctx.thermal.getGraph(), heatSources);
+        state.lastLatentAppliedW = 0.0;
+    } else if (humidityActive) {
+        state.lastLatentAppliedW = applyLatentHeatSources(
+            latentMode,
+            ctx,
+            heatSources,
+            initial.humidityX,
+            dt,
+            ctx.constants.latentRelaxation, &update.raw);
+    } else {
+        composeHeatSourcesIntoGraph(ctx.thermal.getGraph(), heatSources);
+        state.lastLatentAppliedW = sumAbs(heatSources.humidityLatent);
+    }
+    return update;
+}
+
 } // namespace
 
 void runDecoupledHumidityStep(InnerCouplingContext& ctx,
@@ -644,24 +675,10 @@ void runInnerCoupling(InnerCouplingContext& ctx,
         }
 
         // 湿気更新＋緩和の直後に latent を更新。湿度未更新の内側パスでは持ち越し値を維持。
-        const std::vector<double> latentPrev = heatSources.humidityLatent;
-        std::vector<double> latentRaw;
-        if (!latentActive) {
-            std::fill(heatSources.humidityLatent.begin(), heatSources.humidityLatent.end(), 0.0);
-            composeHeatSourcesIntoGraph(ctx.thermal.getGraph(), heatSources);
-            state.lastLatentAppliedW = 0.0;
-        } else if (humidityActive) {
-            state.lastLatentAppliedW = applyLatentHeatSources(
-                latentMode,
-                ctx,
-                heatSources,
-                initial.humidityX,
-                dt,
-                ctx.constants.latentRelaxation, &latentRaw);
-        } else {
-            composeHeatSourcesIntoGraph(ctx.thermal.getGraph(), heatSources);
-            state.lastLatentAppliedW = sumAbs(heatSources.humidityLatent);
-        }
+        const auto latent = updateTrialLatent(ctx, state, heatSources, initial, latentMode,
+                                              dt, latentActive, humidityActive);
+        const auto& latentPrev = latent.previous;
+        const auto& latentRaw = latent.raw;
 
         // Valid only within this fixed-control inner loop. Newton excludes
         // moist enthalpy. Even a tiny change to latent forcing requires a solve.
