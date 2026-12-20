@@ -384,29 +384,29 @@ std::vector<double> ThermalNetwork::collectHeatRateValuesCapacity() const {
     return values;
 }
 
-void ThermalNetwork::collectThermalSeries(TimestepResult& out) const {
+void ThermalNetwork::collectThermalSeries(TimestepResult& out, const ArtifactIO::OutputSelection* selection) const {
     (void)getTemperatureKeys();
-    const auto temperatures = [&](auto& dst, const auto& vertices) {
-        simulation::detail::writeOutputSeries(dst, vertices.size(), [&](std::size_t i) {
+    const auto temperatures = [&](auto field, const auto& vertices) {
+        simulation::detail::collectSeries(out, field, selection, vertices.size(), [&](std::size_t i) {
             return graph[vertices[i]].current_t;
         });
     };
-    temperatures(out.temperature, temperatureVerticesOrdered);
-    temperatures(out.temperatureCapacity, temperatureVerticesOrderedCapacity);
-    temperatures(out.temperatureLayer, temperatureVerticesOrderedLayer);
+    temperatures(&TimestepResult::temperature, temperatureVerticesOrdered);
+    temperatures(&TimestepResult::temperatureCapacity, temperatureVerticesOrderedCapacity);
+    temperatures(&TimestepResult::temperatureLayer, temperatureVerticesOrderedLayer);
 
     (void)getHeatRateKeysAdvection(); // initializes all heat-rate groups
-    const auto heatRates = [&](auto& dst, const auto& edges) {
-        simulation::detail::writeOutputSeries(dst, edges.size(), [&](std::size_t i) {
+    const auto heatRates = [&](auto field, const auto& edges) {
+        simulation::detail::collectSeries(out, field, selection, edges.size(), [&](std::size_t i) {
             return graph[edges[i]].heat_rate;
         });
     };
-    heatRates(out.heatRateAdvection, heatRateEdgesOrderedAdvection);
-    heatRates(out.heatRateHeatGeneration, heatRateEdgesOrderedHeatGeneration);
-    heatRates(out.heatRateSolarGain, heatRateEdgesOrderedSolarGain);
-    heatRates(out.heatRateNocturnalLoss, heatRateEdgesOrderedNocturnalLoss);
-    heatRates(out.heatRateConvection, heatRateEdgesOrderedConvection);
-    heatRates(out.heatRateConduction, heatRateEdgesOrderedConduction);
-    heatRates(out.heatRateRadiation, heatRateEdgesOrderedRadiation);
-    heatRates(out.heatRateCapacity, heatRateEdgesOrderedCapacity);
+    heatRates(&TimestepResult::heatRateAdvection, heatRateEdgesOrderedAdvection);
+    heatRates(&TimestepResult::heatRateHeatGeneration, heatRateEdgesOrderedHeatGeneration);
+    heatRates(&TimestepResult::heatRateSolarGain, heatRateEdgesOrderedSolarGain);
+    heatRates(&TimestepResult::heatRateNocturnalLoss, heatRateEdgesOrderedNocturnalLoss);
+    heatRates(&TimestepResult::heatRateConvection, heatRateEdgesOrderedConvection);
+    heatRates(&TimestepResult::heatRateConduction, heatRateEdgesOrderedConduction);
+    heatRates(&TimestepResult::heatRateRadiation, heatRateEdgesOrderedRadiation);
+    heatRates(&TimestepResult::heatRateCapacity, heatRateEdgesOrderedCapacity);
 }

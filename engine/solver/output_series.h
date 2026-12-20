@@ -1,6 +1,7 @@
 #pragma once
 
 #include "simulation_data_profile.h"
+#include "output/output_selection.h"
 
 #include <cmath>
 #include <cstddef>
@@ -22,6 +23,23 @@ inline void writeOutputSeries(std::vector<float>& dst, std::size_t count, Read r
                 "non-finite value in timestep result (index=" + std::to_string(i) + ")");
         }
         dst[i] = static_cast<float>(x);
+    }
+}
+
+using OutputField = std::vector<float> TimestepResult::*;
+
+template<class Read>
+inline void collectSeries(TimestepResult& result, OutputField field,
+                          const ArtifactIO::OutputSelection* selection,
+                          std::size_t width, Read read) {
+    auto& dst = result.*field;
+    const auto* cols = selection ? selection->columns(field, width) : nullptr;
+    if (!cols) {
+        writeOutputSeries(dst, width, read);
+    } else if (cols->empty()) {
+        dst.clear();
+    } else {
+        writeOutputSeries(dst, cols->size(), [&](std::size_t i) { return read((*cols)[i]); });
     }
 }
 

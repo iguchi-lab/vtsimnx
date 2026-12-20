@@ -44,6 +44,8 @@ using HeatBalanceMap = std::map<std::string, double>;                         //
 using AirconDataMap = std::map<std::string, double>; // {node} -> [値]
 
 // シミュレーション定数を格納する構造体
+namespace ArtifactIO { class OutputSelection; }
+
 struct SimulationConstants {
     std::string startTime;
     std::string endTime;
@@ -124,6 +126,8 @@ struct SimulationConstants {
     std::optional<std::vector<std::string>> windPressureNodes;
     bool useCondensedThermal = false; // explicit condensed
     bool autoCondensedThermal = false; // enabled when omitted in simulation JSON
+    // Non-owning, scoped to the app loop. Set after the first schema is written.
+    const ArtifactIO::OutputSelection* outputSelection = nullptr;
 };
 
 // Limit automatic selection to large, layer-dominated air-conditioned networks.

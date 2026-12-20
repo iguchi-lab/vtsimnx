@@ -113,13 +113,15 @@ public:
 
     // 専用出力
     const std::vector<std::string>& getPressureKeys() const;
-    void collectVentilationSeries(TimestepResult& out, bool pressure, bool mass) const;
+    void collectVentilationSeries(TimestepResult& out, bool pressure, bool mass, const ArtifactIO::OutputSelection* selection = nullptr) const;
     std::vector<double> collectPressureValues() const;
     const std::vector<std::string>& getFlowRateKeys() const;
     std::vector<double> collectFlowRateValues() const;
     // 移流の質量流量 [kg/s]（ρ0·flow_rate·advection_density_ratio）。キー順は getFlowRateKeys と同一。
     std::vector<double> collectMassFlowRateValues() const;
     // 湿気移動量（kg/s, 水分基準）。キー順は getFlowRateKeys と同一。
+    double humidityFluxAt(std::size_t i) const;
+    double concentrationFluxAt(std::size_t i, const SimulationConstants& constants, ConstNodeStateView nodeState) const;
     std::vector<double> collectHumidityFluxValues() const;
     // 汚染物質移動量（濃度×流量, count/s 相当）。キー順は getFlowRateKeys と同一。
     std::vector<double> collectConcentrationFluxValues(

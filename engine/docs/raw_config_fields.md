@@ -43,6 +43,7 @@
 | `max_inner_iteration` | integer |  |  | > 0 |  | 旧形式。iteration があれば max_inner は iteration を優先 |
 | `max_coupling_iteration` | integer |  |  | > 0 |  | 旧形式。iteration の同名値より後に読まれ上書きする |
 | `max_aircon_control_iteration` | integer |  |  | > 0 |  | 旧形式。iteration の同名値より後に読まれ上書きする |
+| `output_selection` | object |  |  |  |  | 出力系列名と全列指定（true）または節点・枝などのキー配列。省略時は全出力。 |
 | `wind_pressure_nodes` | string[] |  |  |  |  | 風圧継続の対象とする固定圧ノード。未指定なら行き止まり除去前の calc_p=false 全ノード、空配列で無効空配列で風圧継続を無効化する。 |
 | `concentration_basis` | `"per_volume"` / `"mixing_ratio"` |  |  |  |  | 濃度の基準。per_volume（既定）は実体積あたり、mixing_ratio は ppm 等の乾き空気基準混合比 |
 | `ventilation_balance` | `"volume"` / `"mass"` |  |  |  |  | 換気の圧力収支と熱・湿気の移流。キー省略は mass（質量流量収支・移流 ρ(T_風上)·Q）。volume は互換用の体積流量収支・移流 ρ0·Q（指定風量は ρ0·vol）（#155） |

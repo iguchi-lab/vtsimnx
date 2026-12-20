@@ -380,7 +380,10 @@ static bool runSimulationLoop(const InputData& inputData,
                     schemasWritten = true;
                 }
 
-                selection.apply(timestepResult);
+                if (!simConstants.outputSelection && selection.active()) {
+                    selection.apply(timestepResult);
+                    simConstants.outputSelection = &selection;
+                }
                 auto writeSeries = [&](std::ofstream& ofs,
                                        const std::vector<float>& values,
                                        size_t expected) -> bool {
