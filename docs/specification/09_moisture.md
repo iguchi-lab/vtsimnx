@@ -93,9 +93,8 @@ r=A_x x−b とし、b のユークリッドノルムが正なら ||r||₂/||b||
 |---|---|
 | disabled（0、既定） | 反映しない |
 | from_phase_change（2） | moisture_capacity>0 の材料ノードにだけ Q=−L_v ṁ_phase。空気ノード・換気・発湿・空調は熱源にしない |
-| from_humidity_change（1、非推奨・警告） | Q=−ρV L Δx/Δt。換気による湿度変化も相変化とみなし得る |
 
-ṁ_phase は材料から空気への向き（蒸発）を正とし、材料ノードでは phase_change 枝の正味流入量の符号を反転した値である。latent_coupling_mode を使う場合は moisture_enabled=true とし、湿度計算が有効なら calc_flag.t=true も必要とする。moist_enthalpy_enabled（第八章 §4）は calc_flag.x・calc_flag.t・moisture_enabled が全て真であることを要し、from_humidity_change（二重計上）及び from_phase_change（空気側の対向項がない）とは併用できない。いずれも違反は入力エラーとする。
+ṁ_phase は材料から空気への向き（蒸発）を正とし、材料ノードでは phase_change 枝の正味流入量の符号を反転した値である。latent_coupling_mode を使う場合は moisture_enabled=true とし、湿度計算が有効なら calc_flag.t=true も必要とする。moist_enthalpy_enabled（第八章 §4）は calc_flag.x・calc_flag.t・moisture_enabled が全て真であることを要し、from_phase_change（空気側の対向項がない）とは併用できない。いずれも違反は入力エラーとする。
 
 線形湿気ソルバには、全ノードの x を飽和湿度へ一律にクリップする処理はない。空調潜熱処理の飽和判定と、一般の結露水モデルを区別する。
 

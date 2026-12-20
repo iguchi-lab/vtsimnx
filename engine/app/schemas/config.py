@@ -118,12 +118,22 @@ class SimulationCoupling(_StrictExtraBase):
     humidity_relaxation: float | None = Field(description="湿度の緩和係数。既定1.0", default=None, gt=0, le=1, allow_inf_nan=False)
     temperature_relaxation: float | None = Field(description="温度 Picard 緩和の上限（振動時はさらに下げる）。既定1.0", default=None, gt=0, le=1, allow_inf_nan=False)
     latent_relaxation: float | None = Field(description="潜熱フィードバックの緩和。既定0.5", default=None, gt=0, le=1, allow_inf_nan=False)
-    latent_coupling_mode: Union[Literal[0, 1, 2], Literal["disabled", "Disabled", "DISABLED", "from_humidity_change", "FromHumidityChange", "feedback_to_thermal", "FeedbackToThermal", "from_phase_change", "FromPhaseChange"]] | None = Field(default=None, description="潜熱→熱の連成。disabled（既定, 0）/ from_phase_change（2）/ from_humidity_change（1, 非推奨・警告）")
+    latent_coupling_mode: Union[Literal[0, 2], Literal["disabled", "Disabled", "DISABLED", "from_phase_change", "FromPhaseChange"]] | None = Field(default=None, description="潜熱→熱の連成。disabled（既定, 0）/ from_phase_change（2）/ from_humidity_change（1, 非推奨・警告）")
     latent_absolute_tolerance_w: float | None = Field(description="潜熱源の収束の絶対許容 [W]。|ΔQ| ≤ abs + rel·max(|Q_old|,|Q_new|)。既定1.0", default=None, ge=0, allow_inf_nan=False)
     latent_relative_tolerance: float | None = Field(description="潜熱源の収束の相対許容。既定1e-3", default=None, ge=0, allow_inf_nan=False)
     moist_enthalpy_enabled: bool | None = Field(default=None, description="換気移流・空気蓄熱・空調処理を湿り空気エンタルピーで解く。既定 false")
     humidity_solver_max_iter: int | None = Field(description="廃止予定。直接法のため無視する（警告）", default=None, strict=True, gt=0)
     humidity_solver_tolerance: float | None = Field(description="湿気の直接法の残差許容。既定1e-9", default=None, gt=0, allow_inf_nan=False)
+
+    @field_validator("latent_coupling_mode", mode="before")
+    @classmethod
+    def reject_removed_latent_mode(cls, value: Any) -> Any:
+        if value in (1, "from_humidity_change", "FromHumidityChange", "feedback_to_thermal", "FeedbackToThermal"):
+            raise ValueError(
+                "from_humidity_change は廃止しました。既定は disabled (0)、材料の相変化は "
+                "from_phase_change (2)、換気潜熱は disabled と moist_enthalpy_enabled=true を指定してください。"
+            )
+        return value
 
 
 class SimulationControl(_StrictExtraBase):

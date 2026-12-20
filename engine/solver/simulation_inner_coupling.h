@@ -6,24 +6,24 @@
 #include "vtsimnx_solver_timing.h"
 
 #include <cstddef>
+#include <stdexcept>
 
 namespace simulation {
 
-// 0=Disabled, 1=FromHumidityChange（実験・非推奨）, 2=FromPhaseChange（材料相変化）
+// 0=Disabled, 1=廃止, 2=FromPhaseChange（材料相変化）
 enum class LatentCouplingMode {
     Disabled = 0,
-    FromHumidityChange = 1,
     FromPhaseChange = 2,
 };
 
 inline LatentCouplingMode latentCouplingModeFromConstants(const SimulationConstants& c) {
     switch (c.latentCouplingMode) {
-    case static_cast<int>(LatentCouplingMode::FromHumidityChange):
-        return LatentCouplingMode::FromHumidityChange;
     case static_cast<int>(LatentCouplingMode::FromPhaseChange):
         return LatentCouplingMode::FromPhaseChange;
-    default:
+    case 0:
         return LatentCouplingMode::Disabled;
+    default:
+        throw std::invalid_argument("latent_coupling_mode must be disabled (0) or from_phase_change (2)");
     }
 }
 
@@ -31,9 +31,7 @@ inline bool latentCouplingActive(const SimulationConstants& c) {
     if (!(c.humidityCalc && c.temperatureCalc && c.moistureCouplingEnabled)) {
         return false;
     }
-    const auto mode = latentCouplingModeFromConstants(c);
-    return mode == LatentCouplingMode::FromHumidityChange ||
-           mode == LatentCouplingMode::FromPhaseChange;
+    return latentCouplingModeFromConstants(c) == LatentCouplingMode::FromPhaseChange;
 }
 
 void runInnerCoupling(InnerCouplingContext& ctx,

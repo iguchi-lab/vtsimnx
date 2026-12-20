@@ -274,44 +274,18 @@ void readCoupling(const Json& sim, SimulationConstants& outConstants, const Pars
         readOptional(cp, "temperature_relaxation", "coupling", outConstants.temperatureRelaxation);
         readOptional(cp, "latent_relaxation", "coupling", outConstants.latentRelaxation);
         if (cp.contains("latent_coupling_mode")) {
-            if (cp["latent_coupling_mode"].is_string()) {
-                const std::string mode = cp["latent_coupling_mode"].get<std::string>();
-                if (mode == "disabled" || mode == "Disabled" || mode == "DISABLED") {
-                    outConstants.latentCouplingMode = 0;
-                } else if (mode == "from_humidity_change" || mode == "FromHumidityChange" ||
-                           mode == "feedback_to_thermal" || mode == "FeedbackToThermal") {
-                    // 実験用・非推奨（換気由来の Δx を相変化と誤認し得る）。将来削除予定。
-                    outConstants.latentCouplingMode = 1;
-                    logLine([&](std::ostringstream& oss) {
-                        oss << "  [WARN] simulation.coupling.latent_coupling_mode="
-                               "from_humidity_change は非推奨です。"
-                               "材料相変化には from_phase_change、"
-                               "換気潜熱には moist_enthalpy_enabled を使ってください。";
-                    });
-                } else if (mode == "from_phase_change" || mode == "FromPhaseChange") {
-                    outConstants.latentCouplingMode = 2;
-                } else {
-                    throw std::runtime_error(
-                        "Invalid 'simulation.coupling.latent_coupling_mode' "
-                        "(disabled|from_phase_change|from_humidity_change)");
-                }
-            } else if (cp["latent_coupling_mode"].is_number_integer()) {
-                outConstants.latentCouplingMode = cp["latent_coupling_mode"].get<int>();
-                if (outConstants.latentCouplingMode < 0 || outConstants.latentCouplingMode > 2) {
-                    throw std::runtime_error(
-                        "Invalid 'simulation.coupling.latent_coupling_mode' (0|1|2)");
-                }
-                if (outConstants.latentCouplingMode == 1) {
-                    logLine([&](std::ostringstream& oss) {
-                        oss << "  [WARN] simulation.coupling.latent_coupling_mode=1 "
-                               "(from_humidity_change) は非推奨です。"
-                               "材料相変化には from_phase_change、"
-                               "換気潜熱には moist_enthalpy_enabled を使ってください。";
-                    });
-                }
+            const auto& mode = cp.at("latent_coupling_mode");
+            if (mode == "disabled" || mode == "Disabled" || mode == "DISABLED" ||
+                (mode.is_number_integer() && mode == 0)) {
+                outConstants.latentCouplingMode = 0;
+            } else if (mode == "from_phase_change" || mode == "FromPhaseChange" ||
+                       (mode.is_number_integer() && mode == 2)) {
+                outConstants.latentCouplingMode = 2;
             } else {
                 throw std::runtime_error(
-                    "Invalid 'simulation.coupling.latent_coupling_mode' (string|int)");
+                    "Invalid 'simulation.coupling.latent_coupling_mode': from_humidity_change "
+                    "(feedback_to_thermal, 1) was removed. Use disabled (0) or from_phase_change (2) "
+                    "for material phase change. For ventilation enthalpy use disabled with moist_enthalpy_enabled=true.");
             }
         }
         if (cp.contains("latent_absolute_tolerance_w")) {
@@ -613,11 +587,6 @@ void validateCoupling(const SimulationConstants& outConstants) {
                 "Invalid combination: simulation.coupling.moist_enthalpy_enabled requires "
                 "moisture_enabled=true (decoupled humidity cannot feed updated x into the "
                 "same-timestep thermal solve)");
-        }
-        if (outConstants.latentCouplingMode == 1) {
-            throw std::runtime_error(
-                "Invalid combination: simulation.coupling.moist_enthalpy_enabled cannot be used "
-                "with latent_coupling_mode=from_humidity_change (double-counting risk)");
         }
         if (outConstants.latentCouplingMode == 2) {
             throw std::runtime_error(

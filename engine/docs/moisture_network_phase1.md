@@ -21,7 +21,7 @@ flowchart TD
     P["圧力 p"] --> T["温度 T"]
     T --> X["湿度 x"]
     X --> L{"latent_coupling_mode"}
-    L -->|from_phase_change 等| H["材料ノード heat_source"]
+    L -->|from_phase_change| H["材料ノード heat_source"]
     L -->|disabled| D["Δp / ΔT / Δx で収束判定"]
     H --> D
     D -->|未収束| P
@@ -56,4 +56,3 @@ flowchart TD
 - `vapor_diffusion` / `liquid_transport` / `sorption` 固有の移動式（現状は全て `kΔx`）
 - 相変化潜熱の材料↔空気の対向項。これにより `from_phase_change` と `moist_enthalpy_enabled` の併用を解禁
 - 顕熱方式での `room_evaporation` 発湿の室内潜熱
-- `from_humidity_change` の削除
