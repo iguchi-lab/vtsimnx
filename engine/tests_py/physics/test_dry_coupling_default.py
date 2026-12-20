@@ -26,11 +26,12 @@ def test_humidity_solver_selection(solver_workdir, monkeypatch, dt, balance, ent
 
 @pytest.mark.parametrize("dt", [60, 300, 600, 3600])
 @pytest.mark.parametrize("balance", ["volume", "mass"])
-def test_moist_newton_vs_sequential(solver_workdir, monkeypatch, dt, balance):
-    _check_non_hvac(solver_workdir, monkeypatch, dt, balance, humidity=True, enthalpy=True, moist_trial=True)
+@pytest.mark.parametrize("moist_trial", ["newton_moist", "newton_moist_repeat"])
+def test_moist_newton_vs_sequential(solver_workdir, monkeypatch, dt, balance, moist_trial):
+    _check_non_hvac(solver_workdir, monkeypatch, dt, balance, humidity=True, enthalpy=True, moist_trial=moist_trial)
 
 
-def _check_non_hvac(solver_workdir, monkeypatch, dt, balance, humidity, enthalpy=False, moist_trial=False):
+def _check_non_hvac(solver_workdir, monkeypatch, dt, balance, humidity, enthalpy=False, moist_trial=None):
     raw = _raw_two_room_opening_case()
     raw["simulation"]["index"].update(
         timestep=dt, end=(datetime(2000, 1, 1) + timedelta(seconds=5 * dt)).isoformat())
@@ -67,11 +68,14 @@ def _check_non_hvac(solver_workdir, monkeypatch, dt, balance, humidity, enthalpy
     ref = solve("0")
     # Exercise the existing Newton path that continues into the moisture solve.
     mode = "newton_hvac" if humidity else None
-    new = solve("newton_moist" if moist_trial else None)
+    new = solve(moist_trial)
     assert "[beta-coupling]" not in ref[-1]
     if moist_trial:
-        trials = [line for line in new[-1].splitlines() if "[beta-coupling] newton_moist " in line]
-        assert len(trials) == 6, trials
+        trials = [line for line in new[-1].splitlines() if f"[beta-coupling] {moist_trial} " in line]
+        if moist_trial == "newton_moist":
+            assert len(trials) == 6, trials
+        else:
+            assert len(trials) > 6, trials
         assert all(("direct=1" in line) == ("accepted=1" in line) for line in trials)
         assert any("accepted=1" in line for line in trials), trials
     elif enthalpy:

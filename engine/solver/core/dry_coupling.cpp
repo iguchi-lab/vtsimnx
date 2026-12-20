@@ -1025,6 +1025,14 @@ struct TrialCandidate {
         return true;
     }
 
+    void prepareCommittedTopology(ThermalNetwork& thermal) const {
+        auto& ctx = thermal.directTContext();
+        if (model.moist.enabled) {
+            ctx.topology.moist = model.moist;
+            ctx.topology.rhsCoeffSig = 0;
+        } else ctx.topology.moist.enabled = false;
+    }
+
     bool commitDirect(ThermalNetwork& thermal, Graph& graph, bool hvac, bool solveDuct, bool refresh) const {
         const int n = model.nt, np = model.np;
         auto& ctx = thermal.directTContext();
@@ -1044,10 +1052,7 @@ struct TrialCandidate {
         }
         ctx.solutionReuse.valid = false;
         ctx.postprocessReuse.valid = false;
-        if (model.moist.enabled) {
-            ctx.topology.moist = model.moist;
-            ctx.topology.rhsCoeffSig = 0;
-        } else ctx.topology.moist.enabled = false;
+        prepareCommittedTopology(thermal);
         if (hvac) {
             ctx.topology.rhsCoeffSig = 0;
             ThermalSolverLinearDirect::detail::fillFixedRowAirconVertex(
@@ -1104,6 +1109,11 @@ struct TrialCandidate {
 };
 } // namespace
 
+static bool isDirectMethod(Method method) {
+    return method == Method::HvacNewton || method == Method::DirectNewton ||
+           method == Method::MoistNewton;
+}
+
 static bool supportsTrial(const SimulationConstants& c, Method method, bool duct) {
     if (!c.pressureCalc || !c.temperatureCalc) return false;
     if (method == Method::MoistNewton)
@@ -1124,7 +1134,7 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
     const bool moistTrial = method == Method::MoistNewton;
     if (!supportsTrial(constants,method,solveDuct)) return reject("unsupported_mode");
     auto& graph = vent.getGraph();
-    const bool direct = hvac || moistTrial || method == Method::DirectNewton;
+    const bool direct = isDirectMethod(method);
     if (direct && (!(constants.ventilationTolerance > 0) ||
                    !(effectiveThermalBalanceToleranceW(constants) > 0))) return reject("invalid_tolerance");
     ventilation::flow_curve::applySimulationTuning(constants);
@@ -1199,7 +1209,7 @@ namespace {
 std::optional<Method> predictionMethod(std::string_view mode) {
     if (mode == "auto_hvac" || mode == "newton_hvac") return Method::HvacNewton;
     if (mode == "newton_direct") return Method::DirectNewton;
-    if (mode == "newton_moist") return Method::MoistNewton;
+    if (mode == "newton_moist" || mode == "newton_moist_repeat") return Method::MoistNewton;
     if (mode == "newton") return Method::Newton;
     if (mode == "anderson") return Method::Anderson;
     if (mode == "picard") return Method::Picard;
@@ -1217,7 +1227,7 @@ bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
     const auto method = predictionMethod(mode);
     if (!method) return false;
     const bool hvac = *method == Method::HvacNewton;
-    const bool direct = hvac || *method == Method::DirectNewton || *method == Method::MoistNewton;
+    const bool direct = isDirectMethod(*method);
     std::optional<NewtonProfile> profile;
     const char* flag = std::getenv("VTSIMNX_NEWTON_PROFILE");
     if (flag && std::string_view(flag)=="1") profile.emplace();
