@@ -2,12 +2,37 @@
 #include "network/ventilation_network.h"
 #include "core/humidity/humidity_coupling.h"
 #include "types/common_types.h"
+#include "core/ventilation/flow_law.h"
 
 #include <algorithm>
 #include <cmath>
 #include <unordered_map>
 
 #include <boost/range/iterator_range.hpp>
+
+namespace {
+constexpr double roundoffKgS = 1e-14;
+
+// Only called for a stopped, storage-free AC with a tiny net outlet.
+// An intentional prescribed flow, even below roundoff, is not pressure noise.
+bool pressureOutletOnly(const Graph& graph, const std::string& key) {
+    bool outgoing = false;
+    for (auto e : boost::make_iterator_range(boost::edges(graph))) {
+        const auto& branch = graph[e];
+        if (!branch.current_enabled || branch.flow_rate == 0.) continue;
+        auto from = boost::source(e, graph);
+        auto to = boost::target(e, graph);
+        if (branch.flow_rate < 0.) std::swap(from, to);
+        if (graph[to].key == key) return false;
+        if (graph[from].key != key) continue;
+        const auto law = FlowCalculation::resolveFlowLaw(branch);
+        if (law == FlowCalculation::FlowLaw::FixedVolume ||
+            law == FlowCalculation::FlowLaw::Unknown) return false;
+        outgoing = true;
+    }
+    return outgoing;
+}
+} // namespace
 
 HumidityNetwork::HumidityNetwork()
     : humiditySolverContext_(std::make_unique<core::humidity::HumiditySolverContext>()),
@@ -160,7 +185,6 @@ void HumidityNetwork::buildTerms(ConstNodeStateView nodeState,
         if (node.type == "aircon" && node.v == 0 && node.moisture_capacity == 0 &&
             terms.outSum[v] == 0 && !terms.inflow[v].empty() &&
             terms.moistureLinks[v].empty() && !terms.genByVertex.count(v)) {
-            constexpr double roundoffKgS = 1e-14;
             double incoming = 0;
             for (const auto& link : terms.inflow[v]) incoming += link.second;
             if (incoming <= roundoffKgS) {
@@ -168,6 +192,19 @@ void HumidityNetwork::buildTerms(ConstNodeStateView nodeState,
                     terms.outSum[src] = std::max(0.0, terms.outSum[src] - rate);
                 terms.inflow[v].clear();
             }
+        }
+        // Outlet-only roundoff would otherwise give m*x=0 and erase x_n.
+        // Drop the same transfer from every receiving row, keeping adjacency.
+        if (node.type == "aircon" && !node.on && node.v == 0 && node.moisture_capacity == 0 &&
+            terms.inflow[v].empty() && terms.outSum[v] > 0 && terms.outSum[v] <= roundoffKgS &&
+            terms.moistureLinks[v].empty() && !terms.genByVertex.count(v) &&
+            pressureOutletOnly(vGraph, node.key)) {
+            for (Vertex dst : terms.ventNeighbors[v]) {
+                auto& links = terms.inflow[dst];
+                links.erase(std::remove_if(links.begin(), links.end(),
+                    [v](const auto& link) { return link.first == v; }), links.end());
+            }
+            terms.outSum[v] = 0.;
         }
         terms.updateVertices.push_back(v);
     }
