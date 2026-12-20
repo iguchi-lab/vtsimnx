@@ -74,6 +74,67 @@ bool retrySolveWithLu(DirectTSolverContext& ctx,
     return true;
 }
 
+bool mapSparseValues(SparseLUCache& sparseLu, const LinearSystem& system, size_t n) {
+    // valuePtr mapping (row-wise)
+    sparseLu.valuePtrIndexByRow.assign(n, {});
+    std::vector<std::vector<std::pair<int, int>>> rowEntries(n);
+    for (size_t r = 0; r < n; ++r) rowEntries[r].reserve(system.colIndices[r].size());
+    double* base = sparseLu.A.valuePtr();
+    for (int outer = 0; outer < sparseLu.A.outerSize(); ++outer) {
+        for (Eigen::SparseMatrix<double>::InnerIterator it(sparseLu.A, outer); it; ++it) {
+            const int r = it.row();
+            const int c = it.col();
+            const int p = static_cast<int>(&it.valueRef() - base);
+            if (r >= 0 && r < static_cast<int>(n)) rowEntries[static_cast<size_t>(r)].emplace_back(c, p);
+        }
+    }
+    for (size_t r = 0; r < n; ++r) {
+        auto& entries = rowEntries[r];
+        std::sort(entries.begin(), entries.end(),
+                  [](const auto& a, const auto& b) { return a.first < b.first; });
+        const auto& cols = system.colIndices[r];
+        sparseLu.valuePtrIndexByRow[r].assign(cols.size(), -1);
+        size_t j = 0;
+        for (size_t k = 0; k < cols.size(); ++k) {
+            const int col = cols[k];
+            while (j < entries.size() && entries[j].first < col) ++j;
+            if (j == entries.size() || entries[j].first != col) return false;
+            sparseLu.valuePtrIndexByRow[r][k] = entries[j].second;
+        }
+    }
+    return true;
+}
+
+bool solveCholesky(DirectTSolverContext& ctx, const Eigen::VectorXd& b, Eigen::VectorXd& sol,
+                   std::ostream& logFile, std::string& methodLabel, bool refactor) {
+    auto& chol = ctx.chol;
+    auto attempt = [&](auto& solver, const char* label, const char* failure) {
+        if (refactor) {
+            ++ctx.stats.cholFactorize;
+            solver.factorize(ctx.sparseLu.A);
+            if (solver.info() != Eigen::Success) {
+                writeDomainLog(logFile, "熱", failure);
+                return false;
+            }
+            chol.factorized = true;
+            chol.valueHash = ctx.sparseLu.valueHash;
+        }
+        sol = solver.solve(b);
+        if (solver.info() != Eigen::Success) return false;
+        methodLabel = label;
+        if (!refactor) methodLabel += "(cached)";
+        return true;
+    };
+    if (attempt(chol.llt, "LLT", "[ERROR] DirectT: LLT 因子分解に失敗（非SPD/悪条件）") ||
+        attempt(chol.ldlt, "LDLT", "[ERROR] DirectT: LDLT 因子分解に失敗（非SPD/不定/悪条件）"))
+        return true;
+    if (refactor) {
+        chol.factorized = false;
+        chol.patternSymmetric = false;
+    }
+    return false;
+}
+
 } // namespace
 
 bool solveSparseDirect(DirectTSolverContext& ctx,
@@ -138,39 +199,7 @@ bool solveSparseDirect(DirectTSolverContext& ctx,
         sparseLu.A.setFromTriplets(triplets.begin(), triplets.end());
         sparseLu.A.makeCompressed();
 
-        // valuePtr mapping (row-wise)
-        sparseLu.valuePtrIndexByRow.assign(n, {});
-        std::vector<std::vector<std::pair<int, int>>> rowEntries(n);
-        for (size_t r = 0; r < n; ++r) rowEntries[r].reserve(system.colIndices[r].size());
-        double* base = sparseLu.A.valuePtr();
-        for (int outer = 0; outer < sparseLu.A.outerSize(); ++outer) {
-            for (Eigen::SparseMatrix<double>::InnerIterator it(sparseLu.A, outer); it; ++it) {
-                const int r = it.row();
-                const int c = it.col();
-                const int p = static_cast<int>(&it.valueRef() - base);
-                if (r >= 0 && r < static_cast<int>(n)) rowEntries[static_cast<size_t>(r)].emplace_back(c, p);
-            }
-        }
-        for (size_t r = 0; r < n; ++r) {
-            auto& entries = rowEntries[r];
-            std::sort(entries.begin(), entries.end(),
-                      [](const auto& a, const auto& b) { return a.first < b.first; });
-            const auto& cols = system.colIndices[r];
-            sparseLu.valuePtrIndexByRow[r].assign(cols.size(), -1);
-            size_t j = 0;
-            for (size_t k = 0; k < cols.size(); ++k) {
-                const int col = cols[k];
-                while (j < entries.size() && entries[j].first < col) ++j;
-                if (j < entries.size() && entries[j].first == col) sparseLu.valuePtrIndexByRow[r][k] = entries[j].second;
-            }
-        }
-        bool mappingOk = true;
-        for (size_t r = 0; r < n && mappingOk; ++r) {
-            for (int p : sparseLu.valuePtrIndexByRow[r]) {
-                if (p < 0) { mappingOk = false; break; }
-            }
-        }
-        if (!mappingOk) {
+        if (!mapSparseValues(sparseLu, system, n)) {
             writeDomainLog(logFile, "熱", "[ERROR] DirectT: valuePtrIndexByRow の構築に失敗（パターン不一致）。停止します。");
             sparseLu.analyzed = false;
             sparseLu.eigenAnalyzed = false;
@@ -182,13 +211,9 @@ bool solveSparseDirect(DirectTSolverContext& ctx,
             return false;
         }
 
-        if (useKluBackend) {
-            if (!luBackend.analyze(sparseLu.A, static_cast<int>(n), nnz, patternHash, kDirectTScope)) {
-                return false;
-            }
-        } else {
-            luBackend.analyze(sparseLu.A, static_cast<int>(n), nnz, patternHash, kDirectTScope);
-        }
+        const bool requireAnalysis = useKluBackend;
+        const bool analyzed = luBackend.analyze(sparseLu.A, static_cast<int>(n), nnz, patternHash, kDirectTScope);
+        if (requireAnalysis && !analyzed) return false;
         sparseLu.valueHash = valueHash;
 
         chol.analyzed = false;
@@ -236,52 +261,8 @@ bool solveSparseDirect(DirectTSolverContext& ctx,
             chol.analyzed = true;
         }
 
-        if (!chol.factorized || chol.valueHash != sparseLu.valueHash) {
-            ++stats.cholFactorize;
-            chol.llt.factorize(sparseLu.A);
-            if (chol.llt.info() == Eigen::Success) {
-                chol.factorized = true;
-                chol.valueHash = sparseLu.valueHash;
-                sol = chol.llt.solve(b);
-                if (chol.llt.info() == Eigen::Success) {
-                    solved = true;
-                    methodLabel = "LLT";
-                }
-            } else {
-                writeDomainLog(logFile, "熱", "[ERROR] DirectT: LLT 因子分解に失敗（非SPD/悪条件）");
-            }
-            if (!solved) {
-                ++stats.cholFactorize;
-                chol.ldlt.factorize(sparseLu.A);
-                if (chol.ldlt.info() == Eigen::Success) {
-                    chol.factorized = true;
-                    chol.valueHash = sparseLu.valueHash;
-                    sol = chol.ldlt.solve(b);
-                    if (chol.ldlt.info() == Eigen::Success) {
-                        solved = true;
-                        methodLabel = "LDLT";
-                    }
-                } else {
-                    writeDomainLog(logFile, "熱", "[ERROR] DirectT: LDLT 因子分解に失敗（非SPD/不定/悪条件）");
-                }
-            }
-            if (!solved) {
-                chol.factorized = false;
-                chol.patternSymmetric = false;
-            }
-        } else {
-            sol = chol.llt.solve(b);
-            if (chol.llt.info() == Eigen::Success) {
-                solved = true;
-                methodLabel = "LLT(cached)";
-            } else {
-                sol = chol.ldlt.solve(b);
-                if (chol.ldlt.info() == Eigen::Success) {
-                    solved = true;
-                    methodLabel = "LDLT(cached)";
-                }
-            }
-        }
+        solved = solveCholesky(ctx, b, sol, logFile, methodLabel,
+                               !chol.factorized || chol.valueHash != sparseLu.valueHash);
     }
 
     if (!solved) {
@@ -391,17 +372,7 @@ bool solveWithCachedFactorization(DirectTSolverContext& ctx,
     bool ok = false;
 
     if (chol.analyzed && chol.factorized && chol.patternSymmetric) {
-        sol = chol.llt.solve(b);
-        if (chol.llt.info() == Eigen::Success) {
-            ok = true;
-            methodLabel = "LLT(cached)";
-        } else {
-            sol = chol.ldlt.solve(b);
-            if (chol.ldlt.info() == Eigen::Success) {
-                ok = true;
-                methodLabel = "LDLT(cached)";
-            }
-        }
+        ok = solveCholesky(ctx, b, sol, logFile, methodLabel, false);
     }
     if (!ok && sparseLu.analyzed && sparseLu.factorized) {
         ok = luBackend.solve(b,
