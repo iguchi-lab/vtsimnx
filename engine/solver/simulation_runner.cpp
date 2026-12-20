@@ -198,6 +198,112 @@ bool acceptedStateConverged(simulation::Context& ctx,
 
 namespace { struct RetryWithoutEarlyStop {}; }
 
+static void initializeAttemptHeatSources(simulation::Context& ctx, SeparatedHeatSources& heatSources) {
+    ensureHeatSourceVectors(heatSources,
+                            static_cast<size_t>(boost::num_vertices(ctx.thermal.getGraph())));
+    // タイムステップ開始時の heat_source を scheduled として保持
+    captureScheduledHeatSources(ctx.thermal.getGraph(), heatSources);
+    std::fill(heatSources.airconSensible.begin(), heatSources.airconSensible.end(), 0.0);
+
+    // 同一 ThermalNetwork に保持した前ステップ潜熱を latent(0) として引き継ぐ
+    if (simulation::latentCouplingActive(ctx.constants) &&
+        ctx.thermal.carriedHumidityLatent().size() == heatSources.humidityLatent.size()) {
+        heatSources.humidityLatent = ctx.thermal.carriedHumidityLatent();
+    } else {
+        std::fill(heatSources.humidityLatent.begin(), heatSources.humidityLatent.end(), 0.0);
+    }
+}
+
+static bool eligibleForEarlyStop(const VertexProperties& ac, bool heating) {
+    return ac.on && (heating || ac.current_mode == AirconRequestedMode::Cooling) &&
+        ac.control_mode == AirconControlMode::TemperaturePriority &&
+        !ac.min_on_timesteps.value_or(0) && !ac.min_off_timesteps.value_or(0) &&
+        aircon::airflow::isDuctCentralModel(ac) && !aircon::humidity_control::enabled(ac);
+}
+
+static void configureEarlyStop(simulation::Context& ctx, simulation::InnerCouplingContext& innerCtx,
+                               CoupledStepData& step, bool& stoppedEarly, bool* earlyTrial,
+                               bool findSpeed, std::optional<double> heatingRestartBandK,
+                               simulation::AirconProfile* trace) {
+    auto* metrics = ctx.metrics;
+    // Predict only the rejection of an ON trial. The unconstrained OFF
+    // solution must still pass the normal restart, humidity and balance checks.
+    if (earlyTrial && findSpeed && coupling_options::earlyStop() &&
+        !ctx.constants.airconControlIntervalTimesteps && !ctx.constants.airconMinOnTimesteps &&
+        !ctx.constants.airconMinOffTimesteps) {
+        const auto& ac = ctx.thermal.getNode(ctx.aircon.getAirconKeys().front());
+        const bool heating = ac.current_mode == AirconRequestedMode::Heating;
+        if (eligibleForEarlyStop(ac, heating)) {
+            innerCtx.tryEarlyStop = [&ctx, &step, &stoppedEarly, &ac, heating, earlyTrial, heatingRestartBandK, metrics, trace] {
+                const double demand = heating ? ac.required_heat_w : -ac.required_heat_w;
+                // Screening margin only. Near zero, finish the usual ON solve.
+                constexpr double reverseMarginW = 100.;
+                if (!(std::isfinite(demand) && demand < -reverseMarginW) ||
+                    ac.aircon_control_state != AirconControlState::SetpointControlled ||
+                    ac.current_pre_temp != ac.current_requested_pre_temp ||
+                    ctx.aircon.hasCapacityFlowBoost()) return false;
+                const double outlet = ac.current_t, humidity = ac.current_x;
+                bool changed = false;
+                stoppedEarly = !ctx.aircon.controlAllAircons(
+                    ctx.thermal, effectiveAirconTemperatureToleranceK(ctx.constants), ctx.logs,
+                    &changed, couplingHumidityTol(ctx.constants), nullptr, &step.flowRates,
+                    ctx.constants.airconRestartBandK, heatingRestartBandK, {}, true);
+                if (stoppedEarly) {
+                    *earlyTrial = true;
+                    const auto reasons = simulation::reasonsFromAirconFlags(false, false, false, changed);
+                    simulation::recordAirconRecomputeMetrics(metrics, reasons);
+                    if (trace) {
+                        trace->reasons = static_cast<unsigned>(reasons);
+                        trace->units.push_back({ac.key, toWireString(ac.current_mode), toWireString(ac.control_mode),
+                            true, airconControlStateName(AirconControlState::SetpointControlled),
+                            ac.current_requested_pre_temp, ac.current_requested_pre_temp,
+                            heating ? demand : -demand, outlet, humidity, ac.on,
+                            airconControlStateName(ac.aircon_control_state), ac.current_pre_temp, ac.current_x,
+                            trace->reasons, nullptr, nullptr, nullptr, nullptr});
+                    }
+                }
+                return stoppedEarly;
+            };
+        }
+    }
+}
+
+static void commitAttemptResult(simulation::Context& ctx, CoupledStepData& step,
+                                const SeparatedHeatSources& heatSources, TimestepResult& timestepResultOut) {
+    if (simulation::latentCouplingActive(ctx.constants)) {
+        ctx.thermal.setCarriedHumidityLatent(heatSources.humidityLatent);
+    } else {
+        ctx.thermal.clearCarriedHumidityLatent();
+    }
+
+    ctx.aircon.observeAirconStateSignature(airconStateSignature(ctx.thermal));
+
+    const auto sharedNodeState = makeSharedNodeStateArgs(ctx.thermal);
+    const auto concStats = transport::updateConcentrationIfEnabled(ctx.constants,
+                                            ctx.ventilation,
+                                            sharedNodeState.nodeGraph,
+                                            sharedNodeState.nodeState,
+                                            ctx.contaminant,
+                                            ctx.logs,
+                                            ctx.timings,
+                                            std::string(ctx.meta));
+    if (!concStats.converged) {
+        throw simulation::Error(
+            simulation::ErrorCode::ConcentrationNotConverged,
+            "Concentration transport solve failed (singular, non-finite or negative solution)");
+    }
+
+    try {
+        buildTimestepResult(ctx.constants, ctx.ventilation, ctx.thermal, ctx.humidity,
+                            ctx.contaminant, ctx.aircon, step.flowRates, ctx.logs, timestepResultOut,
+                            ctx.simulationTimestepIndex);
+    } catch (const simulation::Error& error) {
+        if (error.code() != simulation::ErrorCode::AirconPowerFailed) throw;
+        throw simulation::Error(error.code(), std::string(error.what()) +
+            ", step_index=" + std::to_string(ctx.simulationTimestepIndex));
+    }
+}
+
 static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timestepResultOut,
                                std::optional<double> heatingRestartBandK, bool* earlyTrial = nullptr,
                                bool dampDuctRetry = false, bool predictOnly = false) {
@@ -235,19 +341,7 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
         condensation.emplace(ctx.humidity.humiditySolverContext(), ctx.thermal.getGraph(), ctx.constants.moistEnthalpyEnabled);
     }
     SeparatedHeatSources heatSources;
-    ensureHeatSourceVectors(heatSources,
-                            static_cast<size_t>(boost::num_vertices(ctx.thermal.getGraph())));
-    // タイムステップ開始時の heat_source を scheduled として保持
-    captureScheduledHeatSources(ctx.thermal.getGraph(), heatSources);
-    std::fill(heatSources.airconSensible.begin(), heatSources.airconSensible.end(), 0.0);
-
-    // 同一 ThermalNetwork に保持した前ステップ潜熱を latent(0) として引き継ぐ
-    if (simulation::latentCouplingActive(ctx.constants) &&
-        ctx.thermal.carriedHumidityLatent().size() == heatSources.humidityLatent.size()) {
-        heatSources.humidityLatent = ctx.thermal.carriedHumidityLatent();
-    } else {
-        std::fill(heatSources.humidityLatent.begin(), heatSources.humidityLatent.end(), 0.0);
-    }
+    initializeAttemptHeatSources(ctx, heatSources);
 
     // 1 台のときだけ区間探索する。試行のローカルなので TimestepAttemptStart には入れない。
     aircon::airflow::HeatingFanSpeedSearch heatingFanSearch;
@@ -265,50 +359,8 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
         innerCtx.startedOff = !ctx.thermal.getNode(ctx.aircon.getAirconKeys().front()).on;
     }
 
-    // Predict only the rejection of an ON trial. The unconstrained OFF
-    // solution must still pass the normal restart, humidity and balance checks.
     bool stoppedEarly = false;
-    if (earlyTrial && findSpeed && coupling_options::earlyStop() &&
-        !ctx.constants.airconControlIntervalTimesteps && !ctx.constants.airconMinOnTimesteps &&
-        !ctx.constants.airconMinOffTimesteps) {
-        const auto& ac = ctx.thermal.getNode(ctx.aircon.getAirconKeys().front());
-        const bool heating = ac.current_mode == AirconRequestedMode::Heating;
-        if (ac.on && (heating || ac.current_mode == AirconRequestedMode::Cooling) &&
-            ac.control_mode == AirconControlMode::TemperaturePriority &&
-            !ac.min_on_timesteps.value_or(0) && !ac.min_off_timesteps.value_or(0) &&
-            aircon::airflow::isDuctCentralModel(ac) && !aircon::humidity_control::enabled(ac)) {
-            innerCtx.tryEarlyStop = [&, heating] {
-                const double demand = heating ? ac.required_heat_w : -ac.required_heat_w;
-                // Screening margin only. Near zero, finish the usual ON solve.
-                constexpr double reverseMarginW = 100.;
-                if (!(std::isfinite(demand) && demand < -reverseMarginW) ||
-                    ac.aircon_control_state != AirconControlState::SetpointControlled ||
-                    ac.current_pre_temp != ac.current_requested_pre_temp ||
-                    ctx.aircon.hasCapacityFlowBoost()) return false;
-                const double outlet = ac.current_t, humidity = ac.current_x;
-                bool changed = false;
-                stoppedEarly = !ctx.aircon.controlAllAircons(
-                    ctx.thermal, effectiveAirconTemperatureToleranceK(ctx.constants), ctx.logs,
-                    &changed, couplingHumidityTol(ctx.constants), nullptr, &step.flowRates,
-                    ctx.constants.airconRestartBandK, heatingRestartBandK, {}, true);
-                if (stoppedEarly) {
-                    *earlyTrial = true;
-                    const auto reasons = simulation::reasonsFromAirconFlags(false, false, false, changed);
-                    simulation::recordAirconRecomputeMetrics(metrics, reasons);
-                    if (trace) {
-                        trace->reasons = static_cast<unsigned>(reasons);
-                        trace->units.push_back({ac.key, toWireString(ac.current_mode), toWireString(ac.control_mode),
-                            true, airconControlStateName(AirconControlState::SetpointControlled),
-                            ac.current_requested_pre_temp, ac.current_requested_pre_temp,
-                            heating ? demand : -demand, outlet, humidity, ac.on,
-                            airconControlStateName(ac.aircon_control_state), ac.current_pre_temp, ac.current_x,
-                            trace->reasons, nullptr, nullptr, nullptr, nullptr});
-                    }
-                }
-                return stoppedEarly;
-            };
-        }
-    }
+    configureEarlyStop(ctx, innerCtx, step, stoppedEarly, earlyTrial, findSpeed, heatingRestartBandK, trace);
 
     const std::uint64_t airconSigBefore = airconStateSignature(ctx.thermal);
     const bool forceMinTwo = ctx.aircon.shouldForceMinTwoCouplingIters(airconSigBefore);
@@ -512,38 +564,7 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
     // Discard a free-temperature prediction before committing any history or output.
     if (predictOnly) return;
 
-    if (simulation::latentCouplingActive(ctx.constants)) {
-        ctx.thermal.setCarriedHumidityLatent(heatSources.humidityLatent);
-    } else {
-        ctx.thermal.clearCarriedHumidityLatent();
-    }
-
-    ctx.aircon.observeAirconStateSignature(airconStateSignature(ctx.thermal));
-
-    const auto sharedNodeState = makeSharedNodeStateArgs(ctx.thermal);
-    const auto concStats = transport::updateConcentrationIfEnabled(ctx.constants,
-                                            ctx.ventilation,
-                                            sharedNodeState.nodeGraph,
-                                            sharedNodeState.nodeState,
-                                            ctx.contaminant,
-                                            ctx.logs,
-                                            ctx.timings,
-                                            std::string(ctx.meta));
-    if (!concStats.converged) {
-        throw simulation::Error(
-            simulation::ErrorCode::ConcentrationNotConverged,
-            "Concentration transport solve failed (singular, non-finite or negative solution)");
-    }
-
-    try {
-        buildTimestepResult(ctx.constants, ctx.ventilation, ctx.thermal, ctx.humidity,
-                            ctx.contaminant, ctx.aircon, step.flowRates, ctx.logs, timestepResultOut,
-                            ctx.simulationTimestepIndex);
-    } catch (const simulation::Error& error) {
-        if (error.code() != simulation::ErrorCode::AirconPowerFailed) throw;
-        throw simulation::Error(error.code(), std::string(error.what()) +
-            ", step_index=" + std::to_string(ctx.simulationTimestepIndex));
-    }
+    commitAttemptResult(ctx, step, heatSources, timestepResultOut);
 
     if (condensation) condensation->finish(ctx.thermal.getGraph(), metrics);
     logTimestepFinished(ctx.logs, logEnabled, totalIterations);
