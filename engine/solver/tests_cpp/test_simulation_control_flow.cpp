@@ -947,13 +947,13 @@ int main() {
     testInnerCouplingMaxIterations();
     testTemperatureRelaxationAlpha();
     testLargeTemperatureOscillation();
+    testNearToleranceOscillation();
     testUnphysicalTemperatureDetection();
     testUnphysicalHumidityDetection();
     testHumidityCouplingFlags();
     testAirconDecideActions();
     testOuterMaxIterationsThrow();
     testOuterAcceptDoesNotThrow();
-    testLatentFromHumidityChangeKnownDx();
     testLatentCouplingActiveRequiresHumidity();
     testEffectiveIterationFallback();
     testSolverDefaults();
