@@ -15,6 +15,7 @@
 #include "simulation_coupling_control.h"
 #include "simulation_error.h"
 #include "simulation_inner_coupling.h"
+#include "simulation_inner_state.h"
 #include "simulation_metrics.h"
 #include "simulation_runner_helpers.h"
 #include "types/aircon_control_state.h"
@@ -42,6 +43,27 @@ void fail(const std::string& msg) {
 
 void expectTrue(bool cond, const std::string& msg) {
     if (!cond) fail(msg);
+}
+
+void testAirflowRetryState() {
+    simulation::detail::InnerCouplingState state;
+    state.coupledIter = 7;
+    state.heatSpeed.passes = 3;
+    state.refinePressure = state.pendingNewton = state.waitingForAirflow = true;
+    state.passTemperatureAlpha = 0.25;
+    state.snap.temperature = {19.5};
+    auto& h = state.history;
+    h.prevRawTemperatureChange = 0.125;
+    h.oscillation.reversals = h.largeOscillation.reversals = 3;
+    h.humidityPending = h.dampMoistureCycle = h.reuseDryState = true;
+    state.resetForAirflowRetry();
+    expectTrue(std::isinf(h.prevRawTemperatureChange) && !h.oscillation.reversals &&
+               !h.largeOscillation.reversals && !h.humidityPending && !h.dampMoistureCycle &&
+               !h.reuseDryState, "airflow retry clears obsolete convergence history");
+    expectTrue(state.coupledIter == 7 && state.heatSpeed.passes == 3 &&
+               state.refinePressure && state.pendingNewton && state.waitingForAirflow &&
+               state.passTemperatureAlpha == 0.25 && state.snap.temperature.at(0) == 19.5,
+               "airflow retry preserves budget, snapshot, search and refinement");
 }
 
 void expectNear(double actual, double expected, double tol, const std::string& msg) {
@@ -912,6 +934,7 @@ void testAirconIterationBudget() {
 } // namespace
 
 int main() {
+    testAirflowRetryState();
     testAirconIterationBudget();
     {
         aircon::airflow::FanSpeedFixedPoint legacy, reduced;
