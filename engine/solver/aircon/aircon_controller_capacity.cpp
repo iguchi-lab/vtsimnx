@@ -1,7 +1,7 @@
+#include "core/coupling_options.h"
 #include "simulation_error.h"
 #include "core/auto_hvac.h"
 #include "core/thermal/thermal_solver_linear_direct.h"
-#include <cstdlib>
 #include "network/humidity_network.h"
 #include "aircon/aircon_controller.h"
 #include "aircon/duct_operating_point.h"
@@ -385,7 +385,7 @@ bool AirconController::checkAndAdjustCapacity(ThermalNetwork& thermalNetwork,
         RuntimeContext context;
         aircon::latent::LatentProcessResult loads;
     };
-    const char* beta = std::getenv("VTSIMNX_BETA_COUPLING");
+    const char* beta = coupling_options::requestedMode();
     // The equipment's enthalpy rise/drop is independent of how the air
     // flow is found. Fixed-volume circuits also provide a dry-air mass flow
     // through prepareRuntimeContext; pressure solving is not a prerequisite.

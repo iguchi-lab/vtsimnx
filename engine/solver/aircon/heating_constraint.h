@@ -1,12 +1,12 @@
 #pragma once
 
 #include "aircon/aircon_capacity.h"
-#include "aircon/hvac_options.h"
+#include "core/coupling_options.h"
 
 namespace aircon::capacity {
 
 inline bool directCapacityEnabled() {
-    return ConstraintSetting{}.directEnabled();
+    return coupling_options::constraints().enabled(true);
 }
 
 inline bool heatingConstraintEligible(const VertexProperties& unit) {

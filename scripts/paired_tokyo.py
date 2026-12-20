@@ -54,6 +54,7 @@ def parse_allocations(stderr):
 
 
 def solve(exe, model, data, *, profile=False, memusage=None):
+    import numpy as np
     from .verify_tokyo_matrix import audit
 
     env = {k: v for k, v in os.environ.items() if not k.startswith("VTSIMNX_")}
@@ -112,6 +113,11 @@ def solve(exe, model, data, *, profile=False, memusage=None):
             summary["allocations"] = parse_allocations(process.stderr.decode(errors="replace"))
         if profile:
             summary["data_phase_ms"] = phases
+        keys = json.loads((artifacts / "schema.json").read_bytes())["series"]["humidity_x"]["keys"]
+        values = np.fromfile(artifacts / "humidity.x.f32.bin", dtype="<f4").reshape(-1, len(keys))
+        summary["humidity_check"] = (keys, values)
+        summary["pressure"] = {k: v for k, v in meta["metrics"].items()
+                               if k.startswith("pressure_") and isinstance(v, (int, float))}
         return summary
 
 
@@ -122,6 +128,7 @@ def compare(reference, candidate, grade, output, *, sensible=False, repeat=1, ga
     weather = tokyo_annual.weather()
     output.mkdir(parents=True, exist_ok=False)
     binaries = {k: digest(p) for k, p in (("base", reference), ("head", candidate))}
+    mismatches = []
     scales = (8, 0, 4, 1, 2, .5) if gap is None else (gap,)
     for index, scale in enumerate(scales):
         for offset, system in enumerate(("05p", "ac4")):
@@ -132,6 +139,7 @@ def compare(reference, candidate, grade, output, *, sensible=False, repeat=1, ga
             data = json.dumps(model, ensure_ascii=False, allow_nan=False).encode()
             row = {"case": name, "input": hashlib.sha256(data).hexdigest(),
                    "binaries": binaries, "method": "sensible" if sensible else "enthalpy"}
+            humidity = {}
             order = [("base", reference), ("head", candidate)]
             if (index + offset + int(reverse)) % 2:
                 order.reverse()
@@ -141,6 +149,7 @@ def compare(reference, candidate, grade, output, *, sensible=False, repeat=1, ga
             for attempt in range(repeat):
                 for key, exe in order:
                     measurement = solve(exe, model, data)
+                    humidity[key] = measurement.pop("humidity_check")
                     times[key].append(measurement["seconds"])
                     row["measurements"][key].append({k: v for k, v in measurement.items()
                                                      if k not in ("audit", "files")})
@@ -188,6 +197,18 @@ def compare(reference, candidate, grade, output, *, sensible=False, repeat=1, ga
                                              for v in audit["hvac"]["equipment"].values()
                                              for mode in ("heating", "cooling")),
                                     **audit["control_counts_with_warmup"])
+            summary["pressure"] = row["head"]["pressure"]
+            summary["changed_files"] = row["changed"]
+            if row["changed"]:
+                keys, before = humidity["base"]
+                after_keys, after = humidity["head"]
+                if keys != after_keys or before.shape != after.shape:
+                    raise ValueError("Humidity schema mismatch")
+                summary["humidity_diffs"] = {
+                    k: [int((before[:, i] != after[:, i]).sum()),
+                        float(abs(before[:, i] - after[:, i]).max()),
+                        int(((before[:, i] == 0) & (after[:, i] > 0)).sum())]
+                    for i, k in enumerate(keys) if (before[:, i] != after[:, i]).any()}
             print("PAIRED", json.dumps(summary, allow_nan=False), flush=True)
             if profile_head:
                 print("DATA_PROFILE", json.dumps({
@@ -202,9 +223,13 @@ def compare(reference, candidate, grade, output, *, sensible=False, repeat=1, ga
                     "allocations": row.get("allocations"),
                 }, allow_nan=False), flush=True)
             if require_identical and row["changed"]:
-                raise ValueError(f"Output changed: {name} {row['changed']}")
+                mismatches.append(name)
             if any(summary["head"][k] for k in ("over", "air_excess", "supersat")):
                 raise ValueError(f"Physical check failed: {name}")
+
+
+    if mismatches:
+        raise ValueError(f"Output changed: {mismatches}")
 
 
 def main():
