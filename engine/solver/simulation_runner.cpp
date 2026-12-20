@@ -351,19 +351,51 @@ static void setTrialRelaxation(simulation::Context& ctx, simulation::InnerCoupli
         innerCtx.constants.humidityRelaxation = std::min(0.5, ctx.constants.humidityRelaxation);
 }
 
+static void resetAttemptMetrics(simulation::TimestepSolveMetrics& metrics) {
+    // Retain the first-pass decision and outcome across a timestep retry.
+    // A retried attempt always takes the sequential path.
+    const bool selected = metrics.autoNewton && !metrics.autoAttempted;
+    const bool attempted = metrics.autoAttempted;
+    const char* rejection = metrics.autoRejection;
+    metrics.reset();
+    metrics.autoNewton = selected;
+    metrics.autoAttempted = attempted;
+    metrics.autoRejection = attempted && !rejection ? "timestep_retry" : rejection;
+}
+
+namespace {
+struct AirconPassRecorder {
+    simulation::AirconProfile* trace;
+    const simulation::TimestepSolveMetrics& metrics;
+    std::size_t iteration;
+    std::size_t innerStart = 0;
+    double p0 = 0, t0 = 0, x0 = 0;
+
+    AirconPassRecorder(simulation::AirconProfile* profile, const simulation::TimestepSolveMetrics& stats,
+                       std::size_t index) : trace(profile), metrics(stats), iteration(index) {
+        if (!trace) return;
+        trace->begin();
+        innerStart = metrics.coupledIterations;
+        p0 = metrics.pressureMs;
+        t0 = metrics.thermalMs;
+        x0 = metrics.humidityMs;
+    }
+
+    void operator()(const char* exitName) const {
+        if (!trace) return;
+        trace->record({iteration + 1, exitName, trace->reasons, metrics.coupledIterations - innerStart,
+                       trace->boosts, trace->heatingRetries, metrics.pressureMs - p0,
+                       metrics.thermalMs - t0, metrics.humidityMs - x0,
+                       trace->stageMs[0], trace->stageMs[1], trace->stageMs[2], std::move(trace->units)});
+    }
+};
+} // namespace
+
 static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timestepResultOut,
                                std::optional<double> heatingRestartBandK, bool* earlyTrial = nullptr,
                                bool dampDuctRetry = false, bool predictOnly = false) {
     auto* metrics = ctx.metrics;
-    // Retain the first-pass decision and outcome across a timestep retry.
-    // A retried attempt always takes the sequential path.
-    const bool selected = metrics->autoNewton && !metrics->autoAttempted;
-    const bool attempted = metrics->autoAttempted;
-    const char* rejection = metrics->autoRejection;
-    metrics->reset();
-    metrics->autoNewton = selected;
-    metrics->autoAttempted = attempted;
-    metrics->autoRejection = attempted && !rejection ? "timestep_retry" : rejection;
+    resetAttemptMetrics(*metrics);
 
     const bool logEnabled = (ctx.constants.logVerbosity > 0);
     int totalIterations = 0;
@@ -399,8 +431,8 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
         ctx.constants.pressureCalc && ctx.constants.humidityCalc &&
         aircon::airflow::DuctOperatingPoint::enabled(ctx.constants.moistEnthalpyEnabled);
     const bool findSpeed = tryRestart && !ctx.constants.moistEnthalpyEnabled;
-    if (metrics && airconCount && simulation::AirconProfile::enabled()) metrics->airconProfile.emplace();
-    auto* trace = metrics && metrics->airconProfile ? &*metrics->airconProfile : nullptr;
+    if (airconCount && simulation::AirconProfile::enabled()) metrics->airconProfile.emplace();
+    auto* trace = metrics->airconProfile ? &*metrics->airconProfile : nullptr;
     if (airconCount == 1) {
         innerCtx.fanSearch = &heatingFanSearch;
         innerCtx.startedOff = !ctx.thermal.getNode(ctx.aircon.getAirconKeys().front()).on;
@@ -427,22 +459,11 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
     bool stateAcceptanceRejected = false;
     unsigned consecutiveRejections = 0;
     for (std::size_t iteration = 0; budget.control < budget.maxControl; ++iteration) {
-        if (trace) trace->begin();
-        const auto innerStart = trace ? metrics->coupledIterations : 0;
-        const double p0 = trace ? metrics->pressureMs : 0;
-        const double t0 = trace ? metrics->thermalMs : 0;
-        const double x0 = trace ? metrics->humidityMs : 0;
-        const auto recordPass = [&](const char* exitName) {
-            if (!trace) return;
-            trace->record({iteration + 1, exitName, trace->reasons, metrics->coupledIterations - innerStart,
-                           trace->boosts, trace->heatingRetries, metrics->pressureMs - p0,
-                           metrics->thermalMs - t0, metrics->humidityMs - x0,
-                           trace->stageMs[0], trace->stageMs[1], trace->stageMs[2], std::move(trace->units)});
-        };
+        const AirconPassRecorder recordPass(trace, *metrics, iteration);
         heatingFanSearch.beginIteration();
         consecutiveRejections = stateAcceptanceRejected ? consecutiveRejections + 1 : 0;
         stateAcceptanceRejected = false;
-        if (metrics) metrics->outerIterations = iteration + 1;
+        metrics->outerIterations = iteration + 1;
         // 外側反復開始時: 空調顕熱をクリア（scheduled / latent は維持）
         std::fill(heatSources.airconSensible.begin(), heatSources.airconSensible.end(), 0.0);
         composeHeatSourcesIntoGraph(ctx.thermal.getGraph(), heatSources);
@@ -583,9 +604,7 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
 
     if (condensation) condensation->finish(ctx.thermal.getGraph(), metrics);
     logTimestepFinished(ctx.logs, logEnabled, totalIterations);
-    if (metrics) {
-        metrics->finalizeTimestepOuterStats();
-    }
+    metrics->finalizeTimestepOuterStats();
 }
 
 void runSimulation(VentilationNetwork& ventNetwork,
