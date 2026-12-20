@@ -27,6 +27,7 @@
 #include <cmath>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -156,6 +157,92 @@ std::string hrvFailure(InnerCouplingContext& ctx, const std::string& meta,
     return message.str();
 }
 
+struct FanRetryPolicy {
+    explicit FanRetryPolicy(const InnerCouplingContext& ctx)
+        : tryHeatSpeed(ctx.constants.pressureCalc && ctx.constants.temperatureCalc &&
+                       aircon::airflow::HeatSpeedTrial::shouldTry(ctx.holdFanSpeed)),
+          coupledFan(tryHeatSpeed && aircon::airflow::HeatSpeedTrial::coupledFanEnabled()) {}
+
+    bool tryHeatSpeed;
+    bool coupledFan;
+};
+
+struct TemperatureTrial {
+    bool unphysicalTemperature;
+    std::size_t dominant;
+    double signedChange;
+    double rawTemperatureChange;
+};
+
+// A retry restores the thermal state and consumes this iteration. Only a
+// retained candidate may reach the early-stop and relaxation decisions.
+std::optional<TemperatureTrial> evaluateFanTrial(
+        InnerCouplingContext& ctx, detail::InnerCouplingState& state,
+        detail::CouplingObserver& observer, const FanRetryPolicy& policy,
+        bool hvacSolved, bool logEnabled) {
+    auto& history = state.history;
+    const auto& snap = state.snap;
+    const auto coupledIter = state.coupledIter;
+    auto* metrics = ctx.metrics;
+    // 冷暖房の必要負荷が増えたとき、古い小風量のまま設定温度拘束を
+    // 収束させようとしない。候補は採用せず、増やした風量で解き直す。
+    // 能力探索中は対象外。減速などの最終制御は内側収束後に行う。
+    const bool unphysicalTemperature = ctx.constants.temperatureCalc &&
+        anyUnphysicalCalcTemperature(ctx.thermal.getGraph());
+    const bool airflowChanged = ctx.constants.temperatureCalc &&
+        !(ctx.constants.moistEnthalpyEnabled && ctx.holdFanSpeed) &&
+        aircon::airflow::increaseAirflowForCoupledSolve(
+            ctx.ventilation, ctx.thermal.getGraph(), ctx.logs, logEnabled, ctx.fanSearch);
+    std::size_t dominant = 0;
+    double signedChange = 0.0;
+    const double rawTemperatureChange = ctx.constants.temperatureCalc && !airflowChanged
+        ? calculateTemperatureChangeByVertex(ctx.thermal.getGraph(), snap.temperature,
+                                             &dominant, &signedChange)
+        : 0.0;
+    // Reopen the fan solve after pressure/thermal iteration. This threshold
+    // only schedules a trial. All final convergence checks still apply.
+    constexpr double kFanTrialChangeK = 0.1;
+    state.heatSpeed.lateCorrection = coupledIter != state.heatSpeed.passes + 1;
+    const bool retryFan = policy.coupledFan && !history.reuseDryState && rawTemperatureChange < kFanTrialChangeK;
+    if (retryFan && state.heatSpeed.lateCorrection) state.heatSpeed.root = {};
+    const bool corrected = policy.tryHeatSpeed && !unphysicalTemperature && !airflowChanged &&
+        (!state.heatSpeed.lateCorrection || retryFan) &&
+        coupledIter + 3 < detail::effectiveMaxCouplingIterations(ctx.constants) &&
+        state.heatSpeed.correct(ctx.ventilation, ctx.thermal.getGraph(), ctx.fanSearch);
+    bool heatingTrialRejected = false;
+    if (!airflowChanged && !corrected && ctx.constants.pressureCalc &&
+        ctx.fanSearch && ctx.fanSearch->ownsSpeed()) {
+        const bool drifting = !unphysicalTemperature && !hvacSolved && !history.reuseDryState &&
+            !ctx.holdFanSpeed && history.outletDrift.update(coupledIter, dominant, signedChange,
+                                                   couplingTemperatureTol(ctx.constants));
+        if (unphysicalTemperature || drifting) {
+            heatingTrialRejected = aircon::airflow::retryHeatingFan(
+                ctx.ventilation, ctx.thermal.getGraph(), detail::kCouplingTemperatureAbsMax,
+                *ctx.fanSearch, ctx.logs, drifting ? &ctx.thermal.getGraph()[dominant].key : nullptr);
+        }
+    }
+    if (airflowChanged || corrected || heatingTrialRejected) {
+        if (metrics && metrics->airconProfile) {
+            if (corrected) ++metrics->airconProfile->heatSpeedTrials;
+            else if (airflowChanged) ++metrics->airconProfile->boosts;
+            else ++metrics->airconProfile->heatingRetries;
+        }
+        observer.retry(airflowChanged || corrected);
+        detail::restoreTemperaturesByVertex(
+            ctx.thermal.getGraph(), ctx.ventilation, snap.temperature);
+        detail::invalidateAirconRequiredHeat(ctx.thermal.getGraph());
+        state.resetForAirflowRetry();
+        if (coupledIter >= detail::effectiveMaxCouplingIterations(ctx.constants)) {
+            throw Error(ErrorCode::CouplingMaxIterations,
+                        "Maximum iteration count reached while updating aircon airflow");
+        }
+        return std::nullopt;
+    }
+
+    state.waitingForAirflow = false;
+    return TemperatureTrial{unphysicalTemperature, dominant, signedChange, rawTemperatureChange};
+}
+
 } // namespace
 
 void runDecoupledHumidityStep(InnerCouplingContext& ctx,
@@ -265,9 +352,7 @@ void runInnerCoupling(InnerCouplingContext& ctx,
     const size_t nV = static_cast<size_t>(boost::num_vertices(ctx.thermal.getGraph()));
     detail::ensureHeatSourceVectors(heatSources, nV);
     state.heatSpeed.startup = ctx.startedOff && outerIteration == 1;
-    const bool tryHeatSpeed = ctx.constants.pressureCalc && ctx.constants.temperatureCalc &&
-        aircon::airflow::HeatSpeedTrial::shouldTry(ctx.holdFanSpeed);
-    const bool coupledFan = tryHeatSpeed && aircon::airflow::HeatSpeedTrial::coupledFanEnabled();
+    const FanRetryPolicy fanPolicy(ctx);
     detail::CouplingObserver observer(metrics, ctx.constants.pressureCalc);
 
     // Only a supply humidity update can reopen our own active cooling
@@ -367,62 +452,9 @@ void runInnerCoupling(InnerCouplingContext& ctx,
             step.flowRates = ctx.ventilation.collectFlowRateMap();
         }
 
-        // 冷暖房の必要負荷が増えたとき、古い小風量のまま設定温度拘束を
-        // 収束させようとしない。候補は採用せず、増やした風量で解き直す。
-        // 能力探索中は対象外。減速などの最終制御は内側収束後に行う。
-        const bool unphysicalTemperature = ctx.constants.temperatureCalc &&
-            anyUnphysicalCalcTemperature(ctx.thermal.getGraph());
-        const bool airflowChanged = ctx.constants.temperatureCalc &&
-            !(ctx.constants.moistEnthalpyEnabled && ctx.holdFanSpeed) &&
-            aircon::airflow::increaseAirflowForCoupledSolve(
-                ctx.ventilation, ctx.thermal.getGraph(), ctx.logs, logEnabled, ctx.fanSearch);
-        std::size_t dominant = 0;
-        double signedChange = 0.0;
-        const double rawTemperatureChange = ctx.constants.temperatureCalc && !airflowChanged
-            ? calculateTemperatureChangeByVertex(ctx.thermal.getGraph(), snap.temperature,
-                                                 &dominant, &signedChange)
-            : 0.0;
-        // Reopen the fan solve after pressure/thermal iteration. This threshold
-        // only schedules a trial. All final convergence checks still apply.
-        constexpr double kFanTrialChangeK = 0.1;
-        state.heatSpeed.lateCorrection = coupledIter != state.heatSpeed.passes + 1;
-        const bool retryFan = coupledFan && !history.reuseDryState && rawTemperatureChange < kFanTrialChangeK;
-        if (retryFan && state.heatSpeed.lateCorrection) state.heatSpeed.root = {};
-        const bool corrected = tryHeatSpeed && !unphysicalTemperature && !airflowChanged &&
-            (!state.heatSpeed.lateCorrection || retryFan) &&
-            coupledIter + 3 < detail::effectiveMaxCouplingIterations(ctx.constants) &&
-            state.heatSpeed.correct(ctx.ventilation, ctx.thermal.getGraph(), ctx.fanSearch);
-        bool heatingTrialRejected = false;
-        if (!airflowChanged && !corrected && ctx.constants.pressureCalc &&
-            ctx.fanSearch && ctx.fanSearch->ownsSpeed()) {
-            const bool drifting = !unphysicalTemperature && !hvacSolved && !history.reuseDryState &&
-                !ctx.holdFanSpeed && history.outletDrift.update(coupledIter, dominant, signedChange,
-                                                       couplingTemperatureTol(ctx.constants));
-            if (unphysicalTemperature || drifting) {
-                heatingTrialRejected = aircon::airflow::retryHeatingFan(
-                    ctx.ventilation, ctx.thermal.getGraph(), detail::kCouplingTemperatureAbsMax,
-                    *ctx.fanSearch, ctx.logs, drifting ? &ctx.thermal.getGraph()[dominant].key : nullptr);
-            }
-        }
-        if (airflowChanged || corrected || heatingTrialRejected) {
-            if (metrics && metrics->airconProfile) {
-                if (corrected) ++metrics->airconProfile->heatSpeedTrials;
-                else if (airflowChanged) ++metrics->airconProfile->boosts;
-                else ++metrics->airconProfile->heatingRetries;
-            }
-            observer.retry(airflowChanged || corrected);
-            detail::restoreTemperaturesByVertex(
-                ctx.thermal.getGraph(), ctx.ventilation, snap.temperature);
-            detail::invalidateAirconRequiredHeat(ctx.thermal.getGraph());
-            state.resetForAirflowRetry();
-            if (coupledIter >= detail::effectiveMaxCouplingIterations(ctx.constants)) {
-                throw Error(ErrorCode::CouplingMaxIterations,
-                            "Maximum iteration count reached while updating aircon airflow");
-            }
-            continue;
-        }
-
-        state.waitingForAirflow = false;
+        auto trial = evaluateFanTrial(ctx, state, observer, fanPolicy, hvacSolved, logEnabled);
+        if (!trial) continue;
+        auto& [unphysicalTemperature, dominant, signedChange, rawTemperatureChange] = *trial;
         if (outerIteration == 0 && coupledIter == 1 && !unphysicalTemperature &&
             ctx.tryEarlyStop && ctx.tryEarlyStop()) return;
         if (hvacSolved && !unphysicalTemperature && !humidityActive && !latentActive) return;
