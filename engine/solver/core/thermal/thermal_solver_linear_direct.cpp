@@ -485,6 +485,19 @@ bool validateCurrentState(ThermalNetwork& network,
 }
 
 namespace {
+// Record all reasons even when an earlier condition already prevents reuse.
+bool reusableFactorization(detail::DirectTSolverContext& ctx, size_t n, std::uint64_t coeffSig) {
+    const bool analyzed = ctx.sparseLu.analyzed;
+    const bool factorized = ctx.sparseLu.factorized || (ctx.chol.analyzed && ctx.chol.factorized);
+    const bool sameSize = ctx.sparseLu.n == static_cast<int>(n);
+    const bool sameCoefficients = ctx.sparseLu.coeffSig == coeffSig;
+    ctx.stats.reuseMissNotAnalyzed += !analyzed;
+    ctx.stats.reuseMissNoFactorized += !factorized;
+    ctx.stats.reuseMissSizeMismatch += !sameSize;
+    ctx.stats.reuseMissCoeffSigMismatch += !sameCoefficients;
+    return !ctx.condensedMode && analyzed && factorized && sameSize && sameCoefficients;
+}
+
 void prepareMoistStorage(ThermalNetwork& network, const SimulationConstants& constants,
                          detail::DirectTSolverContext& ctx, const Graph& graph, size_t curV) {
     ctx.topology.moist.enabled = constants.moistEnthalpyEnabled;
@@ -613,14 +626,7 @@ void solveTemperaturesLinearDirect(ThermalNetwork& network,
     if (!ctx.system.constantRows.matches(n, coeffSigBreakdown.enableSig, ctx.topology.moist.enabled))
         ctx.schur.reset();
 
-    bool canReuseFactorization = !ctx.condensedMode;
-    if (!ctx.sparseLu.analyzed) { canReuseFactorization = false; ++ctx.stats.reuseMissNotAnalyzed; }
-    if (!(ctx.sparseLu.factorized || (ctx.chol.analyzed && ctx.chol.factorized))) {
-        canReuseFactorization = false;
-        ++ctx.stats.reuseMissNoFactorized;
-    }
-    if (ctx.sparseLu.n != static_cast<int>(n)) { canReuseFactorization = false; ++ctx.stats.reuseMissSizeMismatch; }
-    if (ctx.sparseLu.coeffSig != coeffSig) { canReuseFactorization = false; ++ctx.stats.reuseMissCoeffSigMismatch; }
+    const bool canReuseFactorization = reusableFactorization(ctx, n, coeffSig);
 
     // 右辺前計算は行列再利用時だけ使う。湿りエンタルピー連成では係数が毎反復変わり、
     // 先に組むと fullBuild と二重になる。固定温度行だけは検算用に常に同期する。
