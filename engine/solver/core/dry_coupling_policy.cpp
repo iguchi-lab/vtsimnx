@@ -47,7 +47,8 @@ const char* selectedMode(const VentilationNetwork& vent, const ThermalNetwork& t
     // equipment control, making an otherwise matched comparison impossible.
     if (constants.moistEnthalpyEnabled) {
         const char* moist = std::getenv("VTSIMNX_BETA_MOIST_PT");
-        if (moist && std::string_view(moist) == "newton_moist_duct_heat") return moist;
+        if (moist && (std::string_view(moist) == "newton_moist_duct_heat" ||
+                      std::string_view(moist) == "newton_moist_duct_cool")) return moist;
     }
     if (!constants.pressureCalc || !constants.temperatureCalc ||
         constants.concentrationCalc || constants.moistEnthalpyEnabled ||

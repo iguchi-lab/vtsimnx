@@ -558,7 +558,8 @@ def test_moist_newton_multi_direct_return(solver_workdir, monkeypatch, dt, balan
 @pytest.mark.parametrize("dt", [60, 3600])
 @pytest.mark.parametrize("balance", ["volume", "mass"])
 @pytest.mark.parametrize("variable_x", [False, True])
-def test_moist_newton_duct_heating(solver_workdir, monkeypatch, dt, balance, variable_x):
+@pytest.mark.parametrize("operation", ["HEATING", "COOLING"])
+def test_moist_newton_duct(solver_workdir, monkeypatch, dt, balance, variable_x, operation):
     """Compare with the actual default moist controller, not a legacy beta controller."""
     from tests_py.test_humidistat_fan_network import fan_case
     from .helpers import assert_artifact_no_nan_inf, read_series_matrix
@@ -568,21 +569,26 @@ def test_moist_newton_duct_heating(solver_workdir, monkeypatch, dt, balance, var
     sim["index"].update(timestep=dt, end=(datetime(2000, 1, 1) + timedelta(seconds=9*dt)).isoformat())
     sim["coupling"] = {"moisture_enabled": True, "moist_enthalpy_enabled": True}
     sim["ventilation_balance"] = balance
-    ambient = [21., 19., 18., 15., 14., 17., 20., 15., 19., 18.]
-    raw["nodes"][0].update(t=ambient, x=([.005, .004, .006, .005, .007, .004, .006, .005, .004, .005]
-                                        if variable_x else [.005]*10))
+    cooling = operation == "COOLING"
+    ambient = ([33., 35., 36., 38., 39., 37., 34., 38., 35., 36.] if cooling
+               else [21., 19., 18., 15., 14., 17., 20., 15., 19., 18.])
+    initial_x = .018 if cooling and variable_x else (.006 if cooling else .005)
+    humidity = ([initial_x+v for v in (0.,-.001,.001,0.,.002,-.001,.001,0.,-.001,0.)]
+                if variable_x else [initial_x]*10)
+    raw["nodes"][0].update(t=ambient, x=humidity)
     for node in raw["nodes"][1:]:
-        node.update(x=.005)
+        node.update(x=initial_x)
     raw["nodes"][1].update(calc_p=False, thermal_mass=240000.)
     raw["nodes"][2]["v"] = 0.
     for branch in raw["ventilation_branches"][-2:]:
         branch["area"] = .06
-    raw["aircon"][0]["mode"] = ["HEATING"]*9 + ["OFF"]
+    raw["aircon"][0]["mode"] = [operation]*9 + ["OFF"]
+    trial_mode = "newton_moist_duct_cool" if cooling else "newton_moist_duct_heat"
 
     def run(trial):
         monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
         if trial:
-            monkeypatch.setenv("VTSIMNX_BETA_MOIST_PT", "newton_moist_duct_heat")
+            monkeypatch.setenv("VTSIMNX_BETA_MOIST_PT", trial_mode)
         else:
             monkeypatch.delenv("VTSIMNX_BETA_MOIST_PT", raising=False)
         out, path = run_from_raw(raw_config=deepcopy(raw), run_id=f"moist_duct_{trial}",
@@ -602,7 +608,7 @@ def test_moist_newton_duct_heating(solver_workdir, monkeypatch, dt, balance, var
 
     ref, _ = run(False)
     new, log = run(True)
-    assert "newton_moist_duct_heat accepted=1" in log, log
+    assert f"{trial_mode} accepted=1" in log, log
     for name, series in ref.items():
         assert new[name].keys() == series.keys()
         # Airflow and pressure may differ by the *existing* controller's
@@ -626,8 +632,18 @@ def test_moist_newton_duct_heating(solver_workdir, monkeypatch, dt, balance, var
     mass = (new["vent_mass_flow_rate"]["return->AC"] if balance == "mass"
             else [1.2*v for v in new["vent_flow_rate"]["return->AC"]])
     heat = new["aircon_sensible_heat"]["AC"]
+    latent = new["aircon_latent_heat"]["AC"]
+    supply_x = new["humidity_x"]["AC"]
     for j in range(9):
         if heat[j] > 1.:
-            assert new["humidity_x"]["AC"][j] == pytest.approx(x[j], abs=1e-8)
-            assert heat[j] == pytest.approx(mass[j]*(1006.+1846.*x[j])*(t_out[j]-t_in[j]), abs=.02)
+            if cooling:
+                assert 0. <= supply_x[j] <= x[j]+1e-8
+            else:
+                assert supply_x[j] == pytest.approx(x[j], abs=1e-8)
+            def enthalpy(t, xx):
+                return 1006.*t + (2500800.+1846.*t)*xx
+            assert heat[j]+latent[j] == pytest.approx(
+                mass[j]*abs(enthalpy(t_out[j],supply_x[j])-enthalpy(t_in[j],x[j])), abs=.02)
     assert abs(heat[-1]) < .05
+    if cooling and variable_x:
+        assert any(v > 1. for v in latent)

@@ -118,7 +118,7 @@ struct NewtonProfile {
     }
 };
 
-enum class MoistEquipmentMode { None, Heating, Cooling, Multiple, DuctHeating };
+enum class MoistEquipmentMode { None, Heating, Cooling, Multiple, DuctHeating, DuctCooling };
 
 struct Model {
     const Graph& vg;
@@ -259,9 +259,10 @@ struct Model {
     // Direct-return CRIEPI with prescribed airflow.
     // Capacity-limited states still require the sequential control solver.
     bool eligibleMoistEquipment(const VertexProperties& ac, MoistEquipmentMode mode) const {
-        if (mode == MoistEquipmentMode::DuctHeating)
+        if (mode == MoistEquipmentMode::DuctHeating || mode == MoistEquipmentMode::DuctCooling)
             return ac.calc_t && ac.on && aircon::airflow::isDuctCentralModel(ac) &&
-                   ac.current_mode == AirconRequestedMode::Heating &&
+                   ac.current_mode == (mode == MoistEquipmentMode::DuctHeating
+                       ? AirconRequestedMode::Heating : AirconRequestedMode::Cooling) &&
                    ac.control_mode == AirconControlMode::TemperaturePriority;
         if (!ac.calc_t || ac.model != "CRIEPI" || ac.in_node.empty() ||
             ac.in_node != ac.set_node || ac.control_mode != AirconControlMode::TemperaturePriority)
@@ -1153,13 +1154,14 @@ struct TrialCandidate {
         return true;
     }
 
-    bool verifyMoistDuctHeating(const SimulationConstants& constants) const {
-        if (!model.duct || model.outlets.size() != 1 || model.duct->sign < 0.)
+    bool verifyMoistDuct(const SimulationConstants& constants) const {
+        if (!model.duct || model.outlets.size() != 1)
             return reject("moist_duct_circuit");
         const auto& d = *model.duct;
         const auto inlet = boost::source(d.fan,model.vg);
         const int i = model.outlets.front(), r = model.ti[inlet];
-        if (r < 0 || !(model.x[i] > model.x[r]) || model.x[i] > 60.)
+        if (r < 0 || !(d.sign*(model.x[i]-model.x[r]) > 0.) ||
+            (d.sign > 0. ? model.x[i] > 60. : model.x[i] < 5.))
             return reject("moist_duct_circuit");
         const auto& ac = model.tg[model.retained[i]];
         const auto& ret = model.tg[model.retained[r]];
@@ -1167,12 +1169,15 @@ struct TrialCandidate {
                        [&](const Model::Transport& f) { return f.edge == d.fan; });
         if (flow == model.stagedFlows.end() || !(flow->volume > 0.))
             return reject("moist_duct_circuit");
-        const double actual = thermal_moist_air::signedProcessedHeatW(
+        const double actual = d.sign * thermal_moist_air::signedProcessedHeatW(
             model.x[r],ret.current_x,model.x[i],ac.current_x,flow->volume*flow->ratio,true);
         const double limitTol = effectiveThermalBalanceToleranceW(constants);
-        // A binding coil limit is computed with return humidity. If the
-        // frozen supply X has not caught up, defer to the sequential control
-        // rather than certify a different actual enthalpy rate.
+        // The existing duct coil law checks load, fan and wet/dry feasibility
+        // with the frozen return X. The actual frozen outlet enthalpy must
+        // also satisfy the limit. For a binding limit require the same rate;
+        // otherwise defer to the sequential controller. Unlike fixed-flow
+        // direct return, changing the outlet T/X after the solve would
+        // change the duct buoyancy/PQ operating point, so never do that here.
         if (!std::isfinite(actual) || actual <= 0. || actual > d.maximum + limitTol ||
             (d.limited && std::abs(actual-d.maximum) > limitTol))
             return reject("moist_duct_capacity");
@@ -1181,7 +1186,8 @@ struct TrialCandidate {
 
     bool verifyMoistEquipment(const SimulationConstants& constants, MoistEquipmentMode mode) {
         if (mode == MoistEquipmentMode::None) return true;
-        if (mode == MoistEquipmentMode::DuctHeating) return verifyMoistDuctHeating(constants);
+        if (mode == MoistEquipmentMode::DuctHeating || mode == MoistEquipmentMode::DuctCooling)
+            return verifyMoistDuct(constants);
         if (mode != MoistEquipmentMode::Multiple && model.outlets.size() != 1)
             return reject("moist_rac_setpoint");
         // All unit limits must pass before ANY coil state is committed.
@@ -1340,7 +1346,7 @@ static bool supportsTrial(const SimulationConstants& c, Method method, bool duct
     if (method == Method::MoistNewton)
         return c.humidityCalc && c.moistEnthalpyEnabled && c.moistureCouplingEnabled &&
                c.temperatureRelaxation == 1. && c.humidityRelaxation == 1. &&
-               duct == (equipment == MoistEquipmentMode::DuctHeating);
+               duct == (equipment == MoistEquipmentMode::DuctHeating || equipment == MoistEquipmentMode::DuctCooling);
     return !c.moistEnthalpyEnabled && (!c.humidityCalc || method == Method::HvacNewton);
 }
 
@@ -1432,7 +1438,7 @@ namespace {
 std::optional<Method> predictionMethod(std::string_view mode) {
     if (mode == "auto_hvac" || mode == "newton_hvac") return Method::HvacNewton;
     if (mode == "newton_direct") return Method::DirectNewton;
-    if (mode == "newton_moist" || mode == "newton_moist_repeat" || mode == "newton_moist_rac" || mode == "newton_moist_rac_cool" || mode == "newton_moist_rac_multi" || mode == "newton_moist_duct_heat")
+    if (mode == "newton_moist" || mode == "newton_moist_repeat" || mode == "newton_moist_rac" || mode == "newton_moist_rac_cool" || mode == "newton_moist_rac_multi" || mode == "newton_moist_duct_heat" || mode == "newton_moist_duct_cool")
         return Method::MoistNewton;
     if (mode == "newton") return Method::Newton;
     if (mode == "anderson") return Method::Anderson;
@@ -1442,6 +1448,7 @@ std::optional<Method> predictionMethod(std::string_view mode) {
 
 MoistEquipmentMode moistEquipmentMode(std::string_view mode) {
     if (mode == "newton_moist_duct_heat") return MoistEquipmentMode::DuctHeating;
+    if (mode == "newton_moist_duct_cool") return MoistEquipmentMode::DuctCooling;
     if (mode == "newton_moist_rac_multi") return MoistEquipmentMode::Multiple;
     if (mode == "newton_moist_rac_cool") return MoistEquipmentMode::Cooling;
     if (mode == "newton_moist_rac") return MoistEquipmentMode::Heating;
