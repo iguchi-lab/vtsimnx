@@ -26,11 +26,12 @@ def test_humidity_solver_selection(solver_workdir, monkeypatch, dt, balance, ent
 
 @pytest.mark.parametrize("dt", [60, 300, 600, 3600])
 @pytest.mark.parametrize("balance", ["volume", "mass"])
-def test_moist_pressure_seed_vs_sequential(solver_workdir, monkeypatch, dt, balance):
-    _check_non_hvac(solver_workdir, monkeypatch, dt, balance, humidity=True, enthalpy=True, seed=True)
+@pytest.mark.parametrize("seed", ["newton_moist_seed", "newton_moist_pt_seed"])
+def test_moist_pressure_seed_vs_sequential(solver_workdir, monkeypatch, dt, balance, seed):
+    _check_non_hvac(solver_workdir, monkeypatch, dt, balance, humidity=True, enthalpy=True, seed=seed)
 
 
-def _check_non_hvac(solver_workdir, monkeypatch, dt, balance, humidity, enthalpy=False, seed=False):
+def _check_non_hvac(solver_workdir, monkeypatch, dt, balance, humidity, enthalpy=False, seed=None):
     raw = _raw_two_room_opening_case()
     raw["simulation"]["index"].update(
         timestep=dt, end=(datetime(2000, 1, 1) + timedelta(seconds=5 * dt)).isoformat())
@@ -67,10 +68,10 @@ def _check_non_hvac(solver_workdir, monkeypatch, dt, balance, humidity, enthalpy
     ref = solve("0")
     # Exercise the existing Newton path that continues into the moisture solve.
     mode = "newton_hvac" if humidity else None
-    new = solve("newton_moist_seed" if seed else None)
+    new = solve(seed)
     assert "[beta-coupling]" not in ref[-1]
     if seed:
-        trials = [line for line in new[-1].splitlines() if "[beta-coupling] newton_moist_seed" in line]
+        trials = [line for line in new[-1].splitlines() if f"[beta-coupling] {seed} " in line]
         assert len(trials) == 6, trials
         assert all("direct=0" in line for line in trials)
         assert any("accepted=1" in line for line in trials), trials

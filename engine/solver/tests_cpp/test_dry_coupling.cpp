@@ -438,6 +438,12 @@ void moistSeed(SimulationConstants c) {
     const bool direct = tryPrediction(vent,thermal,c,logs);
     unsetenv("VTSIMNX_BETA_COUPLING");
     check(!direct && std::abs(a.current_p-4.) < 1e-6, "sequential checks remain mandatory");
+    vent.getNode("A").current_p = 3.;
+    result = predict(vent,thermal,c,Method::MoistPTSeed);
+    check(result.accepted && std::abs(a.current_p-4.) < 1e-6 && a.current_t > 24.,
+          "temperature-dependent density gets an enthalpy-consistent temperature seed");
+    check(room.current_t == 20. && room.current_x == 0.008 && a.current_x == 0.008,
+          "PT seed does not overwrite thermal or moisture state");
 }
 } // namespace
 

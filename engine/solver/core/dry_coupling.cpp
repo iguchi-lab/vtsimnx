@@ -116,9 +116,14 @@ struct NewtonProfile {
     }
 };
 
+bool moistSeedMethod(Method method) {
+    return method == Method::MoistNewtonSeed || method == Method::MoistPTSeed;
+}
+
 struct Model {
     const Graph& vg;
     const bool anderson;
+    const bool pressureOnly;
     const Graph& tg;
     using Assembly = ThermalSolverLinearDirect::detail::DryAssembly;
     static Assembly& workspace(ThermalNetwork& net) {
@@ -247,8 +252,8 @@ struct Model {
     std::shared_ptr<ThermalSolverLinearDirect::detail::DryWallCache> cache;
 
     Model(const Graph& vent, ThermalNetwork& thermal, Method method)
-        : vg(vent), anderson(method == Method::Anderson), tg(thermal.getGraph()),
-          scratch(method == Method::MoistNewtonSeed ? std::make_unique<Assembly>() : nullptr),
+        : vg(vent), anderson(method == Method::Anderson), pressureOnly(method == Method::MoistNewtonSeed), tg(thermal.getGraph()),
+          scratch(moistSeedMethod(method) ? std::make_unique<Assembly>() : nullptr),
           plan(scratch ? *scratch : workspace(thermal)),
           pi(plan.pi), ti(plan.ti), retained(plan.retained), walls(plan.walls), full(plan.full) {}
 
@@ -751,6 +756,7 @@ struct Model {
         }
         // Wall recovery only fills eliminated temperatures. No ventilation
         // endpoint is eliminated, so its mass flow is exactly the evaluated one.
+        if (moist.enabled && !ev.jac.fullPivLu().isInvertible()) return false;
         if (ev.flows.size() != boost::num_edges(vg)) return false;
         std::size_t k = 0;
         for (auto e : boost::make_iterator_range(boost::edges(vg))) {
@@ -1081,7 +1087,7 @@ struct TrialCandidate {
         const int np = model.np;
         for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
             if (model.pi[v]>=0) graph[v].current_p=y[model.pi[v]];
-            if (!model.moist.enabled && model.ti[v]>=0) graph[v].current_t=y[np+model.ti[v]];
+            if (!model.pressureOnly && model.ti[v]>=0) graph[v].current_t=y[np+model.ti[v]];
         }
         if (direct) {
             vent.refreshDensityCache();
@@ -1103,7 +1109,7 @@ struct TrialCandidate {
 
 static bool supportsTrial(const SimulationConstants& c, Method method, bool duct) {
     if (!c.pressureCalc || !c.temperatureCalc) return false;
-    if (method == Method::MoistNewtonSeed)
+    if (moistSeedMethod(method))
         return c.humidityCalc && c.moistEnthalpyEnabled && !duct;
     return !c.moistEnthalpyEnabled && (!c.humidityCalc || method == Method::HvacNewton);
 }
@@ -1117,7 +1123,7 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
         return result;
     };
     const bool hvac = method == Method::HvacNewton;
-    const bool seed = method == Method::MoistNewtonSeed;
+    const bool seed = moistSeedMethod(method);
     if (!supportsTrial(constants,method,solveDuct)) return reject("unsupported_mode");
     auto& graph = vent.getGraph();
     const bool direct = hvac || method == Method::DirectNewton;
@@ -1149,9 +1155,10 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
         result.massResidual = ev.mass;
         result.heatResidual = ev.heat;
         if (!std::isfinite(ev.norm())) return reject("nonfinite_residual");
-        const bool withinPressure = !direct ||
+        const bool checkTolerance = direct || seed;
+        const bool withinPressure = !checkTolerance ||
             ev.mass <= constants.ventilationTolerance * archenv::DENSITY_DRY_AIR;
-        const bool withinHeat = !direct || ev.heat <= effectiveThermalBalanceToleranceW(constants);
+        const bool withinHeat = !checkTolerance || ev.heat <= effectiveThermalBalanceToleranceW(constants);
         if (ev.norm() <= 1. && withinPressure && withinHeat) {
             if (profile) profile->enter(NewtonProfile::Verify);
             if (solveDuct) {
@@ -1195,6 +1202,7 @@ namespace {
 std::optional<Method> predictionMethod(std::string_view mode) {
     if (mode == "auto_hvac" || mode == "newton_hvac") return Method::HvacNewton;
     if (mode == "newton_direct") return Method::DirectNewton;
+    if (mode == "newton_moist_pt_seed") return Method::MoistPTSeed;
     if (mode == "newton_moist_seed") return Method::MoistNewtonSeed;
     if (mode == "newton") return Method::Newton;
     if (mode == "anderson") return Method::Anderson;
