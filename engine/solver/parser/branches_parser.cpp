@@ -350,6 +350,7 @@ std::vector<EdgeProperties> parseThermalBranches(const json& config, std::ostrea
         const std::string branchPrefix = "thermal_branches[" + std::to_string(index-1) + "]";
 
         branch.key  = requireStringAndGet(branchJson, "key", branchPrefix);
+        branch.type = requireStringAndGet(branchJson, "type", branchPrefix);
         if (branch.type == "response_conduction" || branchJson.contains("response") ||
             branchJson.contains("resp_a_src") || branchJson.contains("resp_b_src") ||
             branchJson.contains("resp_c_src") || branchJson.contains("resp_a_tgt") ||
@@ -357,7 +358,6 @@ std::vector<EdgeProperties> parseThermalBranches(const json& config, std::ostrea
             throw std::runtime_error(branchPrefix + ": response_conduction was removed. "
                                      "Use RC conductance and capacity branches instead.");
         }
-        branch.type = requireStringAndGet(branchJson, "type", branchPrefix);
 
         // 重複チェック: 同じブランチ名が既に存在する場合はエラー
         ensureUniqueKeyOrThrow("thermal_branches", branch.key, seenKeys);
