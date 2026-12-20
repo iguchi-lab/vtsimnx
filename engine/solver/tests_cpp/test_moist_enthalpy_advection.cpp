@@ -110,7 +110,7 @@ void testParserMoistEnthalpyFlag() {
         expectTrue(!enabled(), "explicit sensible mode");
         cp = {{"moisture_enabled", false}};
         expectTrue(!enabled(), "decoupled humidity");
-        for (int mode : {1, 2}) {
+        for (int mode : {0, 2}) {
             cp = {{"latent_coupling_mode", mode}};
             expectTrue(!enabled(), "preserve separate latent coupling");
         }

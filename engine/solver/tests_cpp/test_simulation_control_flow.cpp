@@ -625,49 +625,11 @@ void testOuterAcceptDoesNotThrow() {
     expectTrue(!threw, "outer: Accept path must not throw");
 }
 
-void testLatentFromHumidityChangeKnownDx() {
-    using simulation::detail::updateLatentFromHumidityChange;
-
-    Graph g;
-    const auto v = boost::add_vertex(g);
-    g[v].key = "ROOM";
-    g[v].v = 10.0;
-    g[v].current_x = 0.012;
-    const std::vector<double> xN{0.010};
-    const double dt = 2.0;
-    const double rho = PhysicalConstants::DENSITY_DRY_AIR;
-    const double L = PhysicalConstants::LATENT_HEAT_VAPORIZATION;
-    const double expected = -rho * 10.0 * L * (0.012 - 0.010) / dt;
-
-    std::vector<double> latent{0.0};
-    updateLatentFromHumidityChange(g, xN, dt, /*relaxation=*/1.0, latent);
-    expectNear(latent[0], expected, 1e-9, "latent: known dx formula");
-
-    // V<=0 → 0
-    g[v].v = 0.0;
-    latent[0] = 123.0;
-    updateLatentFromHumidityChange(g, xN, dt, 1.0, latent);
-    expectNear(latent[0], 0.0, 0.0, "latent: V<=0 yields 0");
-
-    // relaxation: Q = (1-a)*prev + a*raw
-    g[v].v = 10.0;
-    latent[0] = 100.0;
-    updateLatentFromHumidityChange(g, xN, dt, 0.5, latent);
-    expectNear(latent[0], 0.5 * 100.0 + 0.5 * expected, 1e-9, "latent: relaxation mix");
-
-    // dt<=0 → no-op
-    latent[0] = 42.0;
-    updateLatentFromHumidityChange(g, xN, 0.0, 1.0, latent);
-    expectNear(latent[0], 42.0, 0.0, "latent: dt<=0 no-op");
-}
-
 void testLatentCouplingActiveRequiresHumidity() {
     SimulationConstants c{};
     c.humidityCalc = true;
     c.temperatureCalc = true;
     c.moistureCouplingEnabled = true;
-    c.latentCouplingMode = 1;
-    expectTrue(simulation::latentCouplingActive(c), "latent active when humidity+T+moisture on");
     c.latentCouplingMode = 2;
     expectTrue(simulation::latentCouplingActive(c), "latent active for from_phase_change");
     c.humidityCalc = false;
@@ -843,11 +805,24 @@ void testParserPositiveIntegerIterations() {
         const auto c = parseSimulationConstants(j, logs);
         expectTrue(c.latentCouplingMode == 0, "parser: disabled");
     }
-    {
+    for (const auto& mode : nlohmann::json::array({"from_humidity_change", "FromHumidityChange",
+                                                   "feedback_to_thermal", "FeedbackToThermal", 1})) {
         auto j = minimalSimJson();
-        j["simulation"]["coupling"] = {{"latent_coupling_mode", "from_humidity_change"}};
-        const auto c = parseSimulationConstants(j, logs);
-        expectTrue(c.latentCouplingMode == 1, "parser: from_humidity_change");
+        j["simulation"]["coupling"] = {{"latent_coupling_mode", mode}};
+        bool rejected = false;
+        try {
+            (void)parseSimulationConstants(j, logs);
+        } catch (const std::runtime_error& e) {
+            const std::string msg = e.what();
+            rejected = msg.find("disabled") != std::string::npos &&
+                       msg.find("from_phase_change") != std::string::npos;
+        }
+        expectTrue(rejected, "removed latent mode must fail with migration guidance");
+    }
+    for (int mode : {0, 2}) {
+        auto j = minimalSimJson();
+        j["simulation"]["coupling"] = {{"latent_coupling_mode", mode}};
+        expectTrue(parseSimulationConstants(j, logs).latentCouplingMode == mode, "numeric latent mode");
     }
     {
         auto j = minimalSimJson();
@@ -857,15 +832,9 @@ void testParserPositiveIntegerIterations() {
     }
     {
         auto j = minimalSimJson();
-        j["simulation"]["coupling"] = {{"latent_coupling_mode", "feedback_to_thermal"}};
-        const auto c = parseSimulationConstants(j, logs);
-        expectTrue(c.latentCouplingMode == 1, "parser: feedback_to_thermal alias");
-    }
-    {
-        auto j = minimalSimJson();
         j["simulation"]["coupling"] = {
             {"moisture_enabled", false},
-            {"latent_coupling_mode", "from_humidity_change"},
+            {"latent_coupling_mode", "from_phase_change"},
         };
         bool threw = false;
         try {
@@ -880,7 +849,7 @@ void testParserPositiveIntegerIterations() {
     {
         auto j = minimalSimJson();
         j["simulation"]["calc_flag"] = {{"p", true}, {"t", false}, {"x", true}, {"c", false}};
-        j["simulation"]["coupling"] = {{"latent_coupling_mode", "from_humidity_change"}};
+        j["simulation"]["coupling"] = {{"latent_coupling_mode", "from_phase_change"}};
         bool threw = false;
         try {
             (void)parseSimulationConstants(j, logs);
@@ -985,7 +954,6 @@ int main() {
     testAirconDecideActions();
     testOuterMaxIterationsThrow();
     testOuterAcceptDoesNotThrow();
-    testLatentFromHumidityChangeKnownDx();
     testLatentCouplingActiveRequiresHumidity();
     testEffectiveIterationFallback();
     testSolverDefaults();

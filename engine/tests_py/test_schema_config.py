@@ -300,3 +300,18 @@ def test_build_config_rejects_invalid_humidity_source_type():
     }
     with pytest.raises(Exception, match="humidity_source_type"):
         build_config(cfg, add_aircon=False, add_capacity=False, add_surface=False)
+
+
+@pytest.mark.parametrize("mode", [1, "from_humidity_change", "FromHumidityChange", "feedback_to_thermal", "FeedbackToThermal"])
+def test_removed_latent_mode_rejected(mode):
+    from app.schemas.config import SimulationCoupling
+
+    with pytest.raises(ValueError, match="disabled.*from_phase_change"):
+        SimulationCoupling(latent_coupling_mode=mode)
+
+
+@pytest.mark.parametrize("mode", [0, 2, "disabled", "Disabled", "DISABLED", "from_phase_change", "FromPhaseChange"])
+def test_supported_latent_modes(mode):
+    from app.schemas.config import SimulationCoupling
+
+    assert SimulationCoupling(latent_coupling_mode=mode).latent_coupling_mode == mode

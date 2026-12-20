@@ -194,7 +194,6 @@ using detail::couplingTemperatureRelaxation;
 using detail::couplingTemperatureTol;
 using detail::needsInnerCoupledIteration;
 using detail::restoreWPrevToGraph;
-using detail::updateLatentFromHumidityChange;
 using detail::updateLatentFromPhaseChange;
 using detail::CoupledDelta;
 
@@ -238,20 +237,15 @@ double applyLatentHeatSources(LatentCouplingMode mode,
         composeHeatSourcesIntoGraph(ctx.thermal.getGraph(), heatSources);
         return 0.0;
     }
-    if (mode == LatentCouplingMode::FromPhaseChange) {
-        HumidityNetworkTerms terms;
-        MoistureBalanceTerms bal;
-        const auto shared = makeSharedNodeStateArgs(ctx.thermal);
-        ctx.humidity.buildTerms(shared.nodeState, ctx.ventilation, terms);
-        core::humidity::evaluateMoistureBalanceTerms(
-            ctx.thermal.getGraph(), terms, xN, dt, bal);
-        ctx.humidity.setLastMoistureBalance(bal);
-        updateLatentFromPhaseChange(
-            ctx.thermal.getGraph(), bal, latentRelaxation, heatSources.humidityLatent, rawOut);
-    } else {
-        updateLatentFromHumidityChange(
-            ctx.thermal.getGraph(), xN, dt, latentRelaxation, heatSources.humidityLatent, rawOut);
-    }
+    HumidityNetworkTerms terms;
+    MoistureBalanceTerms bal;
+    const auto shared = makeSharedNodeStateArgs(ctx.thermal);
+    ctx.humidity.buildTerms(shared.nodeState, ctx.ventilation, terms);
+    core::humidity::evaluateMoistureBalanceTerms(
+        ctx.thermal.getGraph(), terms, xN, dt, bal);
+    ctx.humidity.setLastMoistureBalance(bal);
+    updateLatentFromPhaseChange(
+        ctx.thermal.getGraph(), bal, latentRelaxation, heatSources.humidityLatent, rawOut);
     composeHeatSourcesIntoGraph(ctx.thermal.getGraph(), heatSources);
     return sumAbs(heatSources.humidityLatent);
 }

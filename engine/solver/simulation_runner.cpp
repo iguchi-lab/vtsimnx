@@ -174,11 +174,7 @@ bool acceptedStateConverged(simulation::Context& ctx,
     if (simulation::latentCouplingActive(ctx.constants)) {
         auto mixed = heatSources.humidityLatent;
         std::vector<double> raw;
-        if (simulation::latentCouplingModeFromConstants(ctx.constants) == simulation::LatentCouplingMode::FromPhaseChange) {
-            updateLatentFromPhaseChange(graph, water, 1.0, mixed, &raw);
-        } else {
-            updateLatentFromHumidityChange(graph, initial.humidityX, ctx.constants.timestep, 1.0, mixed, &raw);
-        }
+        updateLatentFromPhaseChange(graph, water, 1.0, mixed, &raw);
         for (size_t i = 0; i < raw.size(); ++i) {
             const double defect = std::abs(raw[i] - heatSources.humidityLatent[i]);
             const double tolerance = simulation::detail::couplingLatentTolW(
@@ -238,13 +234,7 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
     const bool forced = core::humidity::RoomCondensation::explicitlyEnabled();
     if (ctx.constants.temperatureCalc && ctx.constants.humidityCalc &&
         (forced || !std::getenv("VTSIMNX_BETA_ROOM_CONDENSATION"))) {
-        if (simulation::latentCouplingActive(ctx.constants) &&
-            simulation::latentCouplingModeFromConstants(ctx.constants) == simulation::LatentCouplingMode::FromHumidityChange) {
-            if (forced)
-                throw std::invalid_argument("Room condensation requires separate sensible and phase-change heat");
-        } else {
-            condensation.emplace(ctx.humidity.humiditySolverContext(), ctx.thermal.getGraph(), ctx.constants.moistEnthalpyEnabled);
-        }
+        condensation.emplace(ctx.humidity.humiditySolverContext(), ctx.thermal.getGraph(), ctx.constants.moistEnthalpyEnabled);
     }
     SeparatedHeatSources heatSources;
     ensureHeatSourceVectors(heatSources,
