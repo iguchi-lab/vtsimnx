@@ -40,6 +40,7 @@ using json = nlohmann::json;
 #include "simulation_error.h"
 #include "utils/utils.h"
 #include "output/artifact_io.h"
+#include "output/output_selection.h"
 
 namespace {
 
@@ -320,6 +321,7 @@ static bool runSimulationLoop(const InputData& inputData,
         constexpr size_t kResultsFlushIntervalLines = 2000;
         size_t resultsLinesWritten = 0;
         ArtifactIO::OutputSchema schema;
+        ArtifactIO::OutputSelection selection;
         bool schemasWritten = false;
 
         TimestepResult timestepResult;
@@ -355,6 +357,7 @@ static bool runSimulationLoop(const InputData& inputData,
                                          contaminantNetwork, airconController, simConstants);
 
                 if (!schemasWritten) {
+                    selection.initialize(inputData.inputJson.at("simulation"), schema);
                     std::string schemaErr;
                     const std::string schemaPathStr = schemaPath.string();
                     auto schemaJson = ArtifactIO::schemaToJson(
@@ -377,6 +380,7 @@ static bool runSimulationLoop(const InputData& inputData,
                     schemasWritten = true;
                 }
 
+                selection.apply(timestepResult);
                 auto writeSeries = [&](std::ofstream& ofs,
                                        const std::vector<float>& values,
                                        size_t expected) -> bool {

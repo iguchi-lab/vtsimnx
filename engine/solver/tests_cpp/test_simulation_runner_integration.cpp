@@ -1,4 +1,5 @@
 #include <iostream>
+#include "output/output_selection.h"
 #include <optional>
 #include <sstream>
 #include <string>
@@ -271,6 +272,44 @@ void testAcceptedStateLoggedOncePerTimestep(SimulationConstants constants) {
 } // namespace
 
 int main() {
+    {
+        ArtifactIO::OutputSchema schema;
+        schema.temperatureKeys = {"A", "B", "C"};
+        schema.flowRateKeys = {"ab", "bc"};
+        schema.pressureKeys = {"A"};
+        schema.airconPowerKeys = {"AC"};
+        ArtifactIO::OutputSelection selection;
+        TimestepResult result;
+        result.temperature = {1, 2, 3};
+        selection.initialize(nlohmann::json::object(), schema);
+        selection.apply(result);
+        expectTrue(result.temperature.size() == 3, "default all outputs");
+        selection.initialize({{"output_selection", {
+            {"thermal_temperature", {"C", "B"}}, {"vent_flow_rate", {"bc"}}, {"aircon_power", true}
+        }}}, schema);
+        expectTrue(schema.temperatureKeys == std::vector<std::string>({"B", "C"}) &&
+                   schema.pressureKeys.empty(), "schema follows full output order");
+        for (int step = 0; step < 3; ++step) {
+            const float x = static_cast<float>(step);
+            result.temperature = {x, x + 1, x + 2};
+            result.flowRate = {x, -x};
+            result.pressure = {x};
+            result.airconPower = {x};
+            selection.apply(result);
+            expectTrue(result.temperature == std::vector<float>({x + 1, x + 2}) &&
+                       result.flowRate == std::vector<float>({-x}) && result.pressure.empty() &&
+                       result.airconPower == std::vector<float>({x}), "selected values across timesteps");
+        }
+        for (const auto& rule : std::vector<nlohmann::json>{
+                 {{"unknown", true}}, {{"thermal_temperature", {"Z"}}},
+                 {{"thermal_temperature", {"B", "B"}}}, {{"aircon_power", false}}}) {
+            auto copy = schema;
+            try {
+                selection.initialize({{"output_selection", rule}}, copy);
+                fail("invalid output selection accepted");
+            } catch (const std::invalid_argument&) {}
+        }
+    }
     {
         TimestepResult scratch;
         scratch.temperatureLayer = {1.f, 2.f};

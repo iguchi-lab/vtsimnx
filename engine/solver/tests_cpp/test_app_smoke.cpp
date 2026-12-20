@@ -226,6 +226,39 @@ int main() {
         expectTrue(out2.contains("status") && out2["status"] == "ok", "output2.status == ok");
         if (out2.contains("artifact_dir") && out2["artifact_dir"].is_string()) {
             const fs::path artifactDir2 = base / out2["artifact_dir"].get<std::string>();
+            // Compare the exact float32 bytes at both timesteps against the full run.
+            const auto full = json::parse(readAll(artifactDir2 / "schema.json"));
+            const auto& keys = full.at("series").at("thermal_temperature").at("keys");
+            std::size_t room = 0;
+            while (room < keys.size() && keys.at(room) != "room") ++room;
+            expectTrue(room < keys.size(), "room column in full output");
+            auto subset = cfg2;
+            subset["simulation"]["output_selection"] = {
+                {"thermal_temperature", json::array({"room"})}, {"aircon_power", true},
+                {"aircon_sensible_heat", true}, {"aircon_latent_heat", true}, {"humidity_x", true}};
+            const auto src = base / "subset.json";
+            const auto dst = base / "selected.json";
+            std::ofstream(src) << subset.dump();
+            const int status = runVtsimnxSolverApp(src.c_str(), dst.c_str());
+            expectTrue(status == 0, "selected output run");
+            if (status == 0 && room < keys.size()) {
+                const auto out = json::parse(readAll(dst));
+                const auto dir = base / out.at("artifact_dir").get<std::string>();
+                const auto selected = json::parse(readAll(dir / "schema.json"));
+                expectTrue(selected.at("length") == 2 &&
+                           selected.at("series").at("thermal_temperature").at("keys") == json::array({"room"}),
+                           "selected schema and length");
+                const auto bytes = [](const fs::path& folder, const json& manifest, const char* name) {
+                    return readAll(folder / manifest.at("result_files").at(name).get<std::string>());
+                };
+                const auto temperatures = bytes(artifactDir2, out2, "thermal_temperature");
+                expectTrue(bytes(dir, out, "thermal_temperature") ==
+                           temperatures.substr(room * 4, 4) + temperatures.substr((keys.size() + room) * 4, 4),
+                           "room temperature bytes");
+                for (const auto* field : {"aircon_sensible_heat", "aircon_latent_heat", "aircon_power"})
+                    expectTrue(bytes(dir, out, field) == bytes(artifactDir2, out2, field), field);
+                expectTrue(bytes(dir, out, "aircon_cop").empty(), "excluded series");
+            }
             const fs::path logPath2 = artifactDir2 / "solver.log";
             expectTrue(fs::exists(logPath2), "solver.log exists for output2");
             if (fs::exists(logPath2)) {
