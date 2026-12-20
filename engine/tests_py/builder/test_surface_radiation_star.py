@@ -77,12 +77,15 @@ def test_hub_key_avoids_user_node():
     assert {b["source"] for b in radiation(built)} == {"室_radiation_"}
 
 
-@pytest.mark.parametrize("method", ["rc", "response"])
+@pytest.mark.parametrize("reverse_layers", [False, True])
 @pytest.mark.parametrize("solver", ["direct", "condensed"])
-def test_star_reproduces_pairwise_solution(method, solver, tmp_path, monkeypatch):
+def test_star_reproduces_pairwise_solution(reverse_layers, solver, tmp_path, monkeypatch):
     raw = raw_room()
     raw["simulation"]["thermal_solver"] = solver
-    raw["builder"] = {"surface_layer_method": method}
+    if reverse_layers:
+        for face in raw["surfaces"]:
+            if "layers" in face:
+                face["layers"].reverse()
 
     def solve(name):
         out, art = run_from_raw(raw_config=deepcopy(raw), run_id=name, tmp_base_dir=tmp_path)
