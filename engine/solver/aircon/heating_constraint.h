@@ -1,14 +1,12 @@
 #pragma once
 
 #include "aircon/aircon_capacity.h"
-#include <cstdlib>
-#include <string_view>
+#include "aircon/hvac_options.h"
 
 namespace aircon::capacity {
 
 inline bool directCapacityEnabled() {
-    const char* flag = std::getenv("VTSIMNX_BETA_HVAC_CONSTRAINTS");
-    return !flag || std::string_view(flag) == "1";
+    return ConstraintSetting{}.directEnabled();
 }
 
 inline bool heatingConstraintEligible(const VertexProperties& unit) {

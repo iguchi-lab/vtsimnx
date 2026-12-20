@@ -1,5 +1,8 @@
 // 空調の風量: 暖房ファン速度探索、ダクト風量補正、処理風量
 #include "aircon_test_support.h"
+#include "aircon/aircon_humidity_control.h"
+#include "aircon/heating_constraint.h"
+#include "aircon/hvac_options.h"
 #include <cstdlib>
 
 using namespace aircon_test;
@@ -17,6 +20,20 @@ void testDuctSwitches() {
         saved.push_back(value ? std::optional<std::string>(value) : std::nullopt);
         unsetenv(key);
     }
+    auto checkConstraints = [](bool specified, bool direct, bool coupled) {
+        expectTrue(aircon::ConstraintSetting{}.specified() == specified &&
+                   aircon::capacity::directCapacityEnabled() == direct &&
+                   aircon::humidity_control::coupledEnabled() == coupled,
+                   "explicit HVAC constraints and direct capacity defaults");
+    };
+    checkConstraints(false, true, false);
+    for (const char* value : {"", "0", "01", "true"}) {
+        setenv(keys[1], value, 1);
+        checkConstraints(true, false, false);
+    }
+    setenv(keys[1], "1", 1);
+    checkConstraints(true, true, true);
+    unsetenv(keys[1]);
     auto check = [&](bool refine, bool coupled, bool newton, bool heat, bool cool, const char* label) {
         expectTrue(refineDuctFan() == refine && HeatSpeedTrial::coupledFanEnabled() == coupled &&
                    ductNewtonEnabled() == newton &&
