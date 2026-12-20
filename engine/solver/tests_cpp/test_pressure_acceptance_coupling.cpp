@@ -639,9 +639,12 @@ void testFallbackLogsConvergenceNotUnknown() {
 
     auto room = makeVentNode("ROOM", true, 0.0);
     auto ext = makeVentNode("EXT", false, 10.0);
-    std::vector<VertexProperties> nodes = {room, ext, makeVentNode("OTHER", true, 10.0)};
+    // Two fixed boundaries keep OTHER out of passive dead-end reduction.
+    std::vector<VertexProperties> nodes = {room, ext, makeVentNode("OTHER", true, 10.0),
+                                           makeVentNode("OUT", false, 10.0)};
     std::vector<EdgeProperties> vent = {makeFixedFlow("EXT->ROOM", "EXT", "ROOM", 0.1),
-                                        makeOpening("EXT->OTHER", "EXT", "OTHER")};
+                                        makeOpening("EXT->OTHER", "EXT", "OTHER"),
+                                        makeOpening("OTHER->OUT", "OTHER", "OUT")};
 
     VentilationNetwork ventNet;
     ThermalNetwork thermal;
