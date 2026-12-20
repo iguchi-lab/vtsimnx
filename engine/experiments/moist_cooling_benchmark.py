@@ -32,7 +32,7 @@ LIMITS = {
 }
 
 
-def input_data(dt, balance, length, x):
+def input_data(dt, balance, length, x, tolerance=None):
     raw = _raw_two_room_opening_case()
     sim = raw["simulation"]
     sim["index"].update(timestep=dt, length=length,
@@ -54,6 +54,8 @@ def input_data(dt, balance, length, x):
     cfg = build_config(raw, output_path=None, add_aircon=True, add_surface=False,
                        add_capacity=True, add_moisture_capacity=False)
     cfg["simulation"].setdefault("log", {})["verbosity"] = 0
+    if tolerance:
+        cfg["simulation"]["tolerance"].update(tolerance)
     return json.dumps(cfg, ensure_ascii=False, allow_nan=False).encode()
 
 
@@ -109,6 +111,47 @@ def compare(exe, dt, balance, length, repeat, x):
     }
 
 
+
+def diagnose(exe, dt, balance, length, x):
+    """Separate finite stopping-error effects from a difference in equations.
+
+    Only the failing fixture is recomputed, at identical stricter tolerances
+    in both modes. Neither the production defaults nor screening limits change.
+    """
+    tight = {"coupling_humidity": 1e-10, "coupling_temperature": 1e-8,
+             "coupling_pressure": 1e-8, "ventilation": 1e-9}
+    default_data = input_data(dt, balance, length, x)
+    tight_data = input_data(dt, balance, length, x, tight)
+    result = {"dt": dt, "balance": balance, "initial_x": x,
+              "tight_tolerance": tight}
+    arrays = {}
+    for label, data in (("default", default_data), ("tight", tight_data)):
+        for mode in MODES:
+            key = label + ":" + mode
+            try:
+                elapsed, arrays[key], counters = run(exe, data, mode, True)
+                result[key] = {"seconds": elapsed, "counts": counters}
+            except RuntimeError as exc:
+                result[key] = {"error": str(exc)}
+    for output in LIMITS:
+        for name, a, b in (
+            ("default_difference", "default:0", "default:"+MODES[1]),
+            ("tight_difference", "tight:0", "tight:"+MODES[1]),
+            ("sequential_tolerance_effect", "default:0", "tight:0"),
+            ("newton_tolerance_effect", "default:"+MODES[1], "tight:"+MODES[1]),
+        ):
+            if a not in arrays or b not in arrays:
+                continue
+            va, vb = arrays[a][output], arrays[b][output]
+            if not va.size:
+                continue
+            idx = int(np.argmax(np.abs(vb-va)))
+            result.setdefault(name, {})[output] = {
+                "max_difference": float(abs(va[idx]-vb[idx])),
+                "flat_index": idx, "reference": float(va[idx]), "comparison": float(vb[idx])}
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("solver", type=Path)
@@ -125,6 +168,12 @@ def main():
                 print("MOIST_COOL_418", json.dumps(case, allow_nan=False), flush=True)
                 results.append(case)
                 args.output.write_text(json.dumps(results, indent=2, allow_nan=False))
+    for case in results:
+        if case["violations"]:
+            diagnosis = diagnose(args.solver.resolve(), case["dt"], case["balance"], args.steps, case["initial_x"])
+            print("MOIST_COOL_DIAG_418", json.dumps(diagnosis, allow_nan=False), flush=True)
+            case["diagnosis"] = diagnosis
+            args.output.write_text(json.dumps(results, indent=2, allow_nan=False))
     assert all(not c["violations"] for c in results), "Numerical differences exceeded screening limits"
     assert all(c["counts"][1]["newton_accepted"] > 0 for c in results), "No accepted trial in a condition"
 
