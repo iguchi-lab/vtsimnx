@@ -176,7 +176,8 @@ struct VertexProperties {
 };
 
 // 連成試行が動かす空調ノード状態。探索は aircon_step の代入。運転状態 6 項は reset しない。
-inline void copyAirconTimestepNodeState(const VertexProperties& from, VertexProperties& to) {
+template<class Source, class Destination>
+inline void copyAirconTimestepNodeState(const Source& from, Destination& to) {
     to.current_mode = from.current_mode;
     to.current_pre_temp = from.current_pre_temp;
     to.required_heat_w = from.required_heat_w;
