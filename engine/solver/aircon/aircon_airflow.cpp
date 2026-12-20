@@ -1,7 +1,7 @@
 #include "aircon/aircon_airflow.h"
 
 #include "aircon/aircon_capacity.h"
-#include "core/auto_hvac.h"
+#include "aircon/hvac_options.h"
 #include "aircon/aircon_operation_mode.h"
 #include "network/thermal_network.h"
 #include "types/aircon_control_state.h"
@@ -11,46 +11,6 @@
 #include <cmath>
 #include <optional>
 #include <vector>
-#include <cstdlib>
-#include <string_view>
-
-namespace {
-
-// Resolve once per query. Tests and embedded callers can change switches
-// between calls. An empty value is explicit, not the standard configuration.
-struct DuctOptions {
-    const char* mode = std::getenv("VTSIMNX_BETA_COUPLING");
-    const char* constraints = std::getenv("VTSIMNX_BETA_HVAC_CONSTRAINTS");
-    const char* newton = std::getenv("VTSIMNX_BETA_DUCT_NEWTON");
-    const char* heating = std::getenv("VTSIMNX_BETA_DUCT_HEATING_LIMIT");
-    const char* cooling = std::getenv("VTSIMNX_BETA_DUCT_COOLING_LIMIT");
-    bool standard = !mode && !constraints && !newton && !heating && !cooling;
-
-    static bool on(const char* value) {
-        return value && std::string_view(value) == "1";
-    }
-
-    bool refine() const {
-        return standard || (mode && beta_coupling::usesHvacLoads(mode));
-    }
-
-    bool coupled() const {
-        return standard || (on(constraints) && refine());
-    }
-
-    bool useNewton() const {
-        return (standard || on(newton)) && coupled();
-    }
-
-    bool limit(const char* flag) const {
-        if (standard) return true;
-        return on(flag) && mode &&
-            (std::string_view(mode) == "auto_hvac" || std::string_view(mode) == "newton_hvac") &&
-            useNewton();
-    }
-};
-
-} // namespace
 
 bool aircon::airflow::refineDuctFan() {
     return DuctOptions{}.refine();
