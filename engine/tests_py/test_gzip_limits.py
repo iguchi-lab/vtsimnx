@@ -56,9 +56,9 @@ def test_gzip_members_share_one_limit(monkeypatch, chunk_size):
     assert json.loads(sent[1]["body"])["error"]["code"] == "body_too_large"
 
 
-@pytest.mark.parametrize("content", [b"bad", gzip.compress(b"ok")[:-1],
-                                     gzip.compress(b"ok") + b"garbage",
-                                     gzip.compress(b"ok") + gzip.compress(b"second")[:-3]])
+@pytest.mark.parametrize("content", [b"bad", gzip.compress(b"ok", mtime=0)[:-1],
+                                     gzip.compress(b"ok", mtime=0) + b"garbage",
+                                     gzip.compress(b"ok", mtime=0) + gzip.compress(b"second", mtime=0)[:-3]])
 def test_invalid_or_truncated_members_rejected(monkeypatch, content):
     sent, received = invoke(monkeypatch, [content])
     assert sent[0]["status"] == 400 and not received
@@ -78,7 +78,7 @@ def test_large_expansion_does_not_allocate_the_full_output():
 
 
 def test_compressed_limit_and_disconnect(monkeypatch):
-    content = gzip.compress(b"ok")
+    content = gzip.compress(b"ok", mtime=0)
     sent, received = invoke(monkeypatch, [content], compressed_limit=len(content)-1)
     assert sent[0]["status"] == 413 and not received
     sent, received = invoke(monkeypatch, [content[:5]], disconnect=True)
