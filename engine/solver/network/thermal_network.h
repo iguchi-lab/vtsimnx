@@ -84,7 +84,6 @@ private:
     const Graph* indexedGraph_ = nullptr;
     std::unordered_map<std::string, Edge> advectionById_;
     std::vector<TransferSlot> transferSlots_;
-    std::vector<Edge> responseEdges_;
     void ensureTransferIndex();
 
     // 毎ステップ更新が要る頂点・枝（時系列を持つもの、空調）。それ以外は値が変わらない。
@@ -130,7 +129,7 @@ public:
     }
     ThermalSolverLinearDirect::detail::DirectTSolverContext& directTContext();
 
-    // true の間、熱計算は edge の出力用熱流内訳（heat_rate / current_q_*）を更新しない。
+    // true の間、熱計算は edge の出力用熱流内訳（heat_rate）を更新しない。
     // 内訳は採用状態の ThermalSolverLinearDirect::validateCurrentState が確定する。
     // 既定 false（solveTemperature 単体で内訳を読む呼び出し側の互換のため）。
     void setDeferHeatBreakdown(bool defer) { deferHeatBreakdown_ = defer; }
@@ -160,8 +159,6 @@ public:
                                       const std::vector<EdgeProperties>& ventilationBranches,
                                       long timestep);
 
-    // 応答係数履歴をタイムステップ受理時に1回だけ進める（内側連成中は呼ばない）
-    void commitResponseConductionHistory();
 
     // 3) Solve
     void solveTemperature(const SimulationConstants& constants, std::ostream& logs);

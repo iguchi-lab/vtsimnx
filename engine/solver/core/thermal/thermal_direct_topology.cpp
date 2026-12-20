@@ -33,14 +33,12 @@ void rebuildTopologyCache(ThermalNetwork& network,
     }
 
     topo.advectionEdges.clear();
-    topo.responseEdges.clear();
     topo.airconVertices.clear();
     topo.coeffRelevantAirconVertices.clear();
     topo.coeffRelevantSetVertices.clear();
     for (auto e : boost::make_iterator_range(boost::edges(graph))) {
         auto tc = graph[e].getTypeCode();
         if (tc == EdgeProperties::TypeCode::Advection) topo.advectionEdges.push_back(e);
-        else if (tc == EdgeProperties::TypeCode::ResponseConduction) topo.responseEdges.push_back(e);
     }
     for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
         if (graph[v].getTypeCode() == VertexProperties::TypeCode::Aircon) topo.airconVertices.push_back(v);

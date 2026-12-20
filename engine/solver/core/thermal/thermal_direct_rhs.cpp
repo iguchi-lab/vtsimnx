@@ -52,7 +52,7 @@ CoeffSignatureBreakdown computeCoeffSignatureBreakdown(const Graph& graph, const
             s.setNodeActiveSig = fnv1a64_update(s.setNodeActiveSig, 1u);
         }
     }
-    // enable 切替は係数パターンを変える（特に conductance / heat_generation / response）。
+    // enable 切替は係数パターンを変える（特に conductance / heat_generation）。
     // 枝の両端と種別は構築時の固定ハッシュ、毎回は enable を 64 枝ずつのビット列で畳む（#234）。
     s.enableSig = fnv1a64_update(topo.enableSigStatic, static_cast<std::uint64_t>(topo.enableSigEdges.size()));
     {
@@ -110,7 +110,6 @@ void rebuildRhsPrecomputeForCoeffSig(const Graph& graph, TopologyCache& topo, st
     const size_t n = topo.parameterIndexToVertex.size();
     topo.knownTermsByRow.assign(n, {});
     topo.heatGenByRow.assign(n, {});
-    topo.responseHistByRow.assign(n, {});
     topo.moistConstRhsByRow.assign(n, {});
     fillFixedRowAirconVertex(graph, topo);
 
@@ -122,9 +121,6 @@ void rebuildRhsPrecomputeForCoeffSig(const Graph& graph, TopologyCache& topo, st
     auto addHeatGen = [&](size_t row, Edge e, double sign) {
         if (std::abs(sign) < 1e-15) return;
         topo.heatGenByRow[row].push_back(TopologyCache::HeatGenTerm{e, sign});
-    };
-    auto addRespHist = [&](size_t row, Edge e, bool isSrc, double factor) {
-        topo.responseHistByRow[row].push_back(TopologyCache::ResponseHistTerm{e, isSrc, factor});
     };
     auto addMoistConst = [&](size_t row, double value) {
         if (std::abs(value) < 1e-15) return;
@@ -162,8 +158,6 @@ void rebuildRhsPrecomputeForCoeffSig(const Graph& graph, TopologyCache& topo, st
             const auto tc = ep.getTypeCode();
             if (tc == EdgeProperties::TypeCode::HeatGeneration) {
                 addHeatGen(i, edge, thermal_edge_physics::heatGenerationRhsSignAtNode(procV, sv));
-            } else if (tc == EdgeProperties::TypeCode::ResponseConduction) {
-                addRespHist(i, edge, thermal_edge_physics::responseHistIsSrcSide(procV, sv), 1.0);
             }
         }
 
@@ -186,8 +180,6 @@ void rebuildRhsPrecomputeForCoeffSig(const Graph& graph, TopologyCache& topo, st
 }
 
 void buildRhsOnlyAbsoluteFast(const Graph& graph, const TopologyCache& topo, std::vector<double>& bOut) {
-    using thermal_direct_response::evalResponseHistoryWattSrc;
-    using thermal_direct_response::evalResponseHistoryWattTgt;
 
     const size_t n = topo.parameterIndexToVertex.size();
     bOut.assign(n, 0.0);
@@ -219,13 +211,6 @@ void buildRhsOnlyAbsoluteFast(const Graph& graph, const TopologyCache& topo, std
         if (i < topo.heatGenByRow.size()) {
             for (const auto& t : topo.heatGenByRow[i]) {
                 bOut[i] += t.sign * graph[t.e].current_heat_generation;
-            }
-        }
-        if (i < topo.responseHistByRow.size()) {
-            for (const auto& t : topo.responseHistByRow[i]) {
-                const double hW = t.isSrc ? evalResponseHistoryWattSrc(graph[t.e])
-                                          : evalResponseHistoryWattTgt(graph[t.e]);
-                bOut[i] += t.factor * hW;
             }
         }
     }

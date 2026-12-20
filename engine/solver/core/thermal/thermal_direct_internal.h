@@ -1,7 +1,6 @@
 #pragma once
 
 #include "../../vtsim_solver.h"
-#include "core/thermal/thermal_direct_response.h"
 #include "core/thermal/thermal_moist_air.h"
 #include "core/thermal/thermal_linear_utils.h"
 #include "core/thermal/heat_calculation.h"
@@ -42,7 +41,6 @@ struct TopologyCache {
     std::vector<Vertex> airconSetVertex;
 
     std::vector<Edge> advectionEdges;
-    std::vector<Edge> responseEdges;
     std::vector<Vertex> airconVertices;
     std::vector<Vertex> coeffRelevantAirconVertices;
     std::vector<Vertex> coeffRelevantSetVertices;
@@ -79,14 +77,8 @@ struct TopologyCache {
         Edge e{};
         double sign = 0.0; // b += sign * current_heat_generation
     };
-    struct ResponseHistTerm {
-        Edge e{};
-        bool isSrc = true;  // true: src-side history, false: tgt-side history
-        double factor = 1.0;
-    };
     std::vector<std::vector<KnownTerm>> knownTermsByRow;
     std::vector<std::vector<HeatGenTerm>> heatGenByRow;
-    std::vector<std::vector<ResponseHistTerm>> responseHistByRow;
     std::vector<Vertex> fixedRowAirconVertex; // [row] -> aircon vertex providing set temp (or max if not fixed)
     // 湿りエンタルピーの温度非依存 RHS（b += value）
     struct ConstRhsTerm {
@@ -116,7 +108,7 @@ inline Vertex balanceVertex(const Graph& graph, const TopologyCache& topo, Verte
 // 右辺だけを通常の組立と同じ順序で計算し直す（結果はビット単位で一致する）。
 struct ConstantRowPlan {
     struct RhsTerm {
-        enum class Kind : std::uint8_t { KnownTemperature, HeatGeneration, ResponseSrc, ResponseTgt };
+        enum class Kind : std::uint8_t { KnownTemperature, HeatGeneration };
         Kind kind = Kind::KnownTemperature;
         double coeff = 0.0;  // KnownTemperature: A の係数、HeatGeneration: 符号
         Vertex vertex = 0;
@@ -371,7 +363,7 @@ struct AcceptanceDefect {
 };
 
 // storeBreakdown=false: 熱収支（rmse/max）と required_heat_w だけを求め、edge の出力用内訳
-// （heat_rate / current_q_*）は更新しない。内訳は採用状態の validateCurrentState
+// （heat_rate）は更新しない。内訳は採用状態の validateCurrentState
 // （acceptance 非 null。常に storeBreakdown=true として扱う）で一度だけ確定する。
 // balancePlan は、現在の枝の有効・無効に対応する控えがあるときだけ渡す（内訳を更新しない場合に使う）。
 void postprocessAndReport(ThermalNetwork& network,

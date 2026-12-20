@@ -83,19 +83,7 @@ void build(ThermalNetwork& net) {
     auto gain = edge("solar", "heat_generation", "OUT", "W2");
     gain.current_heat_generation = 35.0;
     net.addEdge(gain);
-    auto response = edge("resp", "response_conduction", "W3", "W1");
-    response.area = 2.0;
-    response.resp_a_src = {1.5, -0.4};
-    response.resp_b_src = {-0.6, -0.5};
-    response.resp_a_tgt = {1.4, -0.3};
-    response.resp_b_tgt = {-0.6, -0.5};
-    response.resp_c_src = {0.2};
-    response.resp_c_tgt = {0.1};
-    response.hist_t_src = {11.0};
-    response.hist_t_tgt = {14.0};
-    response.hist_q_src = {3.0};
-    response.hist_q_tgt = {-2.0};
-    net.addEdge(response);
+    addConductance(net, "W3-W1", "W3", "W1", 1.2);
     for (const auto& [id, s, t, q] : std::vector<std::tuple<std::string, std::string, std::string, double>>{
              {"a1", "OUT", "R1", 0.01}, {"a2", "R1", "R2", 0.02}, {"a3", "R2", "OUT", 0.01},
              {"a4", "R1", "AC", 0.1}, {"a5", "AC", "R1", 0.1}}) {
@@ -136,7 +124,6 @@ void run(bool moist, bool condensed = false) {
             node("W1_c").current_t = 16.2;
             node("W2").heat_source = 12.0;
             edgeById(net, "solar").current_heat_generation = 80.0;
-            edgeById(net, "resp").hist_t_src = {9.0};
             edgeById(net, "a1").flow_rate = 0.02; }},
         {"conduction edge disabled", [&] { edgeById(net, "W2-W3").current_enabled = false; }},
         {"flow after disabling", [&] { edgeById(net, "a1").flow_rate = 0.017; }},

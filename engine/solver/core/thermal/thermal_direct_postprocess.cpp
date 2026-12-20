@@ -21,7 +21,7 @@ double edgeHeatIntoVertex(const Graph& graph, Edge e, Vertex v, double heatRate)
         }
         return 0.0;
     }
-    // conductance / capacity / response など: sv -= Q, tv += Q（Q=heatRate）
+    // conductance / capacity など: sv -= Q, tv += Q（Q=heatRate）
     if (tv == v) return heatRate;
     if (sv == v) return -heatRate;
     return 0.0;
@@ -85,7 +85,7 @@ void postprocessAndReport(ThermalNetwork& network,
                           AcceptanceDefect* acceptance,
                           bool storeBreakdown,
                           const ConstantRowPlan* balancePlan) {
-    // 採用状態の検査では必ず内訳（出力する heat_rate / current_q_*）を確定する。
+    // 採用状態の検査では必ず内訳（出力する heat_rate）を確定する。
     // 反復中は受理判定・空調制御に使う熱収支と required_heat_w だけを求める。
     if (acceptance) storeBreakdown = true;
     std::vector<double> heatBalance(curV, 0.0);

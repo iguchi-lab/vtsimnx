@@ -3,7 +3,6 @@
 #include "core/thermal/thermal_solver.h"
 #include "core/thermal/thermal_solver_linear_direct.h"
 #include "core/thermal/thermal_direct_internal.h"
-#include "core/thermal/thermal_direct_response.h"
 #include "utils/utils.h"
 
 #include <iostream>
@@ -126,7 +125,6 @@ void ThermalNetwork::invalidateCaches() {
     indexedGraph_ = nullptr;
     advectionById_.clear();
     transferSlots_.clear();
-    responseEdges_.clear();
     advectionIncidentCacheInitialized = false;
     advectionEdgesIncident.clear();
     timestepUpdateCacheInitialized = false;
@@ -220,32 +218,6 @@ void ThermalNetwork::buildFromData(const std::vector<VertexProperties>& allNodes
         }
 
         if (simConstants.temperatureCalc) {
-            // response_conduction の履歴初期化（両端の初期温度で埋める）
-            // - parseNodes(..., timestep=0) 済みなので current_t が入っている前提
-            for (auto e : boost::make_iterator_range(boost::edges(graph))) {
-                auto& ep = graph[e];
-                if (ep.getTypeCode() != EdgeProperties::TypeCode::ResponseConduction) continue;
-                const Vertex sv = boost::source(e, graph);
-                const Vertex tv = boost::target(e, graph);
-                const double Ts0 = graph[sv].current_t;
-                const double Tt0 = graph[tv].current_t;
-
-                const size_t tSrcLag = (ep.resp_a_src.size() > 0 ? ep.resp_a_src.size() - 1 : 0);
-                const size_t tTgtLag = (ep.resp_a_tgt.size() > 0 ? ep.resp_a_tgt.size() - 1 : 0);
-                // b係数の遅れも同じ長さを要求するのが自然だが、入力の自由度を保つため max を採用
-                const size_t tLagMax = std::max({tSrcLag, tTgtLag,
-                                                 (ep.resp_b_src.size() > 0 ? ep.resp_b_src.size() - 1 : 0),
-                                                 (ep.resp_b_tgt.size() > 0 ? ep.resp_b_tgt.size() - 1 : 0)});
-
-                ep.hist_t_src.assign(tLagMax, Ts0);
-                ep.hist_t_tgt.assign(tLagMax, Tt0);
-                ep.hist_q_src.assign(ep.resp_c_src.size(), 0.0);
-                ep.hist_q_tgt.assign(ep.resp_c_tgt.size(), 0.0);
-                ep.current_q_src = 0.0;
-                ep.current_q_tgt = 0.0;
-                ep.response_initialized = true;
-            }
-
             // 換気ブランチに対応する移流熱ブランチを作成・追加
             for (const auto& ventEdge : ventilationBranches) {
                 EdgeProperties advectionEdge;
@@ -288,13 +260,10 @@ void ThermalNetwork::ensureTransferIndex() {
     if (indexedGraph_ == &graph) return;
     advectionById_.clear();
     transferSlots_.clear();
-    responseEdges_.clear();
     for (auto e : boost::make_iterator_range(boost::edges(graph))) {
         const auto& ep = graph[e];
         if (ep.getTypeCode() == EdgeProperties::TypeCode::Advection) {
             advectionById_[ep.unique_id] = e;
-        } else if (ep.getTypeCode() == EdgeProperties::TypeCode::ResponseConduction) {
-            responseEdges_.push_back(e);
         }
     }
     indexedGraph_ = &graph;
@@ -369,13 +338,3 @@ void ThermalNetwork::updatePropertiesForTimestep(const std::vector<VertexPropert
     for (const auto v : timestepUpdateVertices) graph[v].updateForTimestep(static_cast<int>(timestep));
     for (const auto e : timestepUpdateEdges) graph[e].updateForTimestep(static_cast<int>(timestep));
 }
-
-void ThermalNetwork::commitResponseConductionHistory() {
-    ensureTransferIndex();
-    for (auto e : responseEdges_) {
-        auto& ep = graph[e];
-        const Vertex sv = boost::source(e, graph);
-        const Vertex tv = boost::target(e, graph);
-        thermal_direct_response::commitResponseHistory(ep, graph[sv].current_t, graph[tv].current_t);
-    }
-} 
