@@ -39,11 +39,11 @@ struct DuctOptions {
     }
 
     bool useNewton() const {
-        return (standard || on(newton)) && aircon::airflow::HeatSpeedTrial::enabled() && coupled();
+        return (standard || on(newton)) && coupled();
     }
 
     bool limit(const char* flag) const {
-        if (standard) return aircon::airflow::HeatSpeedTrial::enabled();
+        if (standard) return true;
         return on(flag) && mode &&
             (std::string_view(mode) == "auto_hvac" || std::string_view(mode) == "newton_hvac") &&
             useNewton();
@@ -407,21 +407,6 @@ std::string oppositeModeOutletAircon(const ThermalNetwork& thermal,
         }
     }
     return {};
-}
-
-bool HeatSpeedTrial::enabledFor(const char* flag) {
-    // Preserve the old opt-out behavior for explicit non-"1" values.
-    return !flag || std::string_view(flag) == "1";
-}
-
-bool HeatSpeedTrial::enabled() {
-    static const bool on = enabledFor(std::getenv("VTSIMNX_HEAT_SPEED"));
-    return on;
-}
-
-bool HeatSpeedTrial::startupEnabled() {
-    static const bool enabled = enabledFor(std::getenv("VTSIMNX_STARTUP_FLOOR"));
-    return enabled;
 }
 
 bool HeatSpeedTrial::coupledFanEnabled() {

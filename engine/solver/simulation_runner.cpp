@@ -264,8 +264,7 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
     auto* trace = metrics && metrics->airconProfile ? &*metrics->airconProfile : nullptr;
     if (airconCount == 1) {
         innerCtx.fanSearch = &heatingFanSearch;
-        if (aircon::airflow::HeatSpeedTrial::startupEnabled())
-            innerCtx.startedOff = !ctx.thermal.getNode(ctx.aircon.getAirconKeys().front()).on;
+        innerCtx.startedOff = !ctx.thermal.getNode(ctx.aircon.getAirconKeys().front()).on;
     }
 
     // Predict only the rejection of an ON trial. The unconstrained OFF

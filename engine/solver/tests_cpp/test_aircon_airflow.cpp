@@ -17,12 +17,11 @@ void testDuctSwitches() {
         saved.push_back(value ? std::optional<std::string>(value) : std::nullopt);
         unsetenv(key);
     }
-    const bool speed = HeatSpeedTrial::enabled();
     auto check = [&](bool refine, bool coupled, bool newton, bool heat, bool cool, const char* label) {
         expectTrue(refineDuctFan() == refine && HeatSpeedTrial::coupledFanEnabled() == coupled &&
-                   ductNewtonEnabled() == (speed && newton) &&
-                   ductHeatingLimitEnabled() == (speed && heat) &&
-                   ductCoolingLimitEnabled() == (speed && cool), label);
+                   ductNewtonEnabled() == newton &&
+                   ductHeatingLimitEnabled() == heat &&
+                   ductCoolingLimitEnabled() == cool, label);
     };
     check(true, true, true, true, true, "unconfigured duct defaults");
     for (auto key : keys) {

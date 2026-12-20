@@ -7,16 +7,13 @@
 | 変数 | 未設定時 | 値・適用範囲 |
 |---|---|---|
 | `VTSIMNX_CRIEPI_LIFT_GUARD` | ON | 0 のみ電中研モデルの独自の温度差下限5 Kを無効化（比較検証用）。非正の温度差や未収束で停止する場合がある。 |
-| `VTSIMNX_HEAT_SPEED` | ON | 1: 熱・風量の連成試行、0: 無効 |
-| `VTSIMNX_STARTUP_FLOOR` | ON | 1: 起動時の風量候補補正、0: 無効 |
-| `VTSIMNX_HEATING_CAPACITY_RESPONSE` | ON | 0: 個別暖房の能力超過時の熱応答推定を無効、1: 適用条件は従来どおり |
 | `VTSIMNX_RH95_AFTER_FAN` | ON | 1: 増風後のRH95湿度候補更新、0: 無効 |
 | `VTSIMNX_RH95_FIRST` | ON | 1: 湿りコイルのRH95候補を先行評価、0: 無効 |
 | `VTSIMNX_THERMAL_DIRECT_LU` | KLU利用可能ならKLU、それ以外はEigen | klu / eigen（lu、sparseluも可）: 直接熱ソルバの分解器選択 |
 
 ## 標準機能の解除と試験機能の指定
 
-ダクトの標準制御は 接頭辞 VTSIMNX_BETA_ に続く `COUPLING`、`HVAC_CONSTRAINTS`、`DUCT_NEWTON`、`DUCT_COOLING_LIMIT`、`DUCT_HEATING_LIMIT` がすべて未設定で、熱・風量の連成試行が有効な場合に適用する。どれかを明示すると実験用の組合せに移る。標準のダクト制御だけを解除する指定は `VTSIMNX_BETA_DUCT_NEWTON=0`。低負荷電力・湿りコイル連成の試験・早期棄却は未設定時OFF。最低速度探索の既定値は湿り空気方式と顕熱方式で異なる。
+ダクトの標準制御は 接頭辞 VTSIMNX_BETA_ に続く `COUPLING`、`HVAC_CONSTRAINTS`、`DUCT_NEWTON`、`DUCT_COOLING_LIMIT`、`DUCT_HEATING_LIMIT` がすべて未設定の場合に適用する。どれかを明示すると実験用の組合せに移る。標準のダクト制御だけを解除する指定は `VTSIMNX_BETA_DUCT_NEWTON=0`。低負荷電力・湿りコイル連成の試験・早期棄却は未設定時OFF。最低速度探索の既定値は湿り空気方式と顕熱方式で異なる。
 
 | 変数 | 値・適用範囲 |
 |---|---|
