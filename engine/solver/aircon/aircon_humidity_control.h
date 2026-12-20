@@ -4,7 +4,7 @@
 #include "aircon/aircon_saturation.h"
 #include "archenv/include/archenv.h"
 #include <cmath>
-#include "aircon/hvac_options.h"
+#include "core/coupling_options.h"
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -13,7 +13,7 @@
 namespace aircon::humidity_control {
 
 inline bool coupledEnabled() {
-    return ConstraintSetting{}.explicitlyEnabled();
+    return coupling_options::constraints().enabled();
 }
 
 inline bool humidityControlMode(const VertexProperties& n) {

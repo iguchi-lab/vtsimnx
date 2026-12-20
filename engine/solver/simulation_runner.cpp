@@ -1,3 +1,4 @@
+#include "core/coupling_options.h"
 #include "simulation_data_profile.h"
 #include "simulation_runner.h"
 
@@ -30,8 +31,6 @@
 #include <boost/range/iterator_range.hpp>
 #include <cstddef>
 #include <cstdint>
-#include <cstdlib>
-#include <string_view>
 #include <string>
 #include <utility>
 #include <vector>
@@ -231,9 +230,8 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
     std::optional<core::humidity::RoomCondensation> condensation;
     // Explicit beta runs retain their sequential solver and compatibility checks.
     // Moist balances subtract the drained vapour enthalpy as well as releasing latent heat.
-    const bool forced = core::humidity::RoomCondensation::explicitlyEnabled();
     if (ctx.constants.temperatureCalc && ctx.constants.humidityCalc &&
-        (forced || !std::getenv("VTSIMNX_BETA_ROOM_CONDENSATION"))) {
+        coupling_options::condensation().enabled(true)) {
         condensation.emplace(ctx.humidity.humiditySolverContext(), ctx.thermal.getGraph(), ctx.constants.moistEnthalpyEnabled);
     }
     SeparatedHeatSources heatSources;
@@ -270,8 +268,7 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
     // Predict only the rejection of an ON trial. The unconstrained OFF
     // solution must still pass the normal restart, humidity and balance checks.
     bool stoppedEarly = false;
-    const char* predict = earlyTrial && findSpeed ? std::getenv("VTSIMNX_BETA_DUCT_EARLY_STOP") : nullptr;
-    if (predict && std::string_view(predict) == "1" &&
+    if (earlyTrial && findSpeed && coupling_options::earlyStop() &&
         !ctx.constants.airconControlIntervalTimesteps && !ctx.constants.airconMinOnTimesteps &&
         !ctx.constants.airconMinOffTimesteps) {
         const auto& ac = ctx.thermal.getNode(ctx.aircon.getAirconKeys().front());

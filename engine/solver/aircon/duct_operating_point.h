@@ -1,14 +1,13 @@
 #pragma once
 
+#include "core/coupling_options.h"
 #include "aircon/aircon_airflow.h"
 #include "types/aircon_control_state.h"
 #include <boost/range/iterator_range.hpp>
 
 #include <algorithm>
 #include <cmath>
-#include <cstdlib>
 #include <ostream>
-#include <string_view>
 
 namespace aircon::airflow {
 
@@ -56,8 +55,7 @@ public:
     }
 
     static bool enabled(bool moist) {
-        const char* flag = std::getenv("VTSIMNX_BETA_DUCT_MIN_SPEED");
-        return (flag ? std::string_view(flag) == "1" : moist) && ductCoolingLimitEnabled();
+        return coupling_options::minimumSpeed(moist) && ductCoolingLimitEnabled();
     }
 
     // The caller has checked the global minimum-speed switch and the
@@ -67,8 +65,7 @@ public:
         if (!isDuctCentralModel(ac)) return false;
         if (ac.current_mode == AirconRequestedMode::Cooling) return true;
         if (ac.current_mode != AirconRequestedMode::Heating) return false;
-        const char* flag = std::getenv("VTSIMNX_BETA_DUCT_HEATING_RESTART");
-        return flag && std::string_view(flag) == "1" && ductHeatingLimitEnabled();
+        return coupling_options::heatingRestart() && ductHeatingLimitEnabled();
     }
 
     bool ownsSpeed() const { return active_; }

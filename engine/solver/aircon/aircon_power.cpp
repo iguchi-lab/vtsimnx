@@ -1,3 +1,4 @@
+#include "core/coupling_options.h"
 #include "aircon/aircon_controller.h"
 #include "aircon/aircon_humidity_control.h"
 #include "aircon/aircon_latent.h"
@@ -105,8 +106,7 @@ std::pair<double, double> AirconController::estimatePowerAndCOPForAircon(
         writeDomainLog(logs, "空調", warn.str());
     }
     auto* duct = dynamic_cast<acmodel::DuctCentralModel*>(model);
-    const char* flag = std::getenv("VTSIMNX_BETA_DUCT_CYCLING");
-    const bool cycle = duct && flag && std::string_view(flag) == "1" &&
+    const bool cycle = duct && coupling_options::cycling() &&
         nodeProps.control_mode == AirconControlMode::TemperaturePriority && loads.reheatCapacity == 0.;
     bool extrapolate = false;
     if (!model->isValidOperatingCondition(input.T_ex, input.T_in)) {

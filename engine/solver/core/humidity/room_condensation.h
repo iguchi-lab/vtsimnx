@@ -6,9 +6,7 @@
 #include "simulation_metrics.h"
 #include <algorithm>
 #include <cmath>
-#include <cstdlib>
 #include <Eigen/LU>
-#include <string_view>
 #include <set>
 #include <boost/range/iterator_range.hpp>
 
@@ -95,11 +93,6 @@ public:
         }
     }
     ~RoomCondensation() { linear.roomCondensation.clear(); }
-
-    static bool explicitlyEnabled() {
-        const char* flag = std::getenv("VTSIMNX_BETA_ROOM_CONDENSATION");
-        return flag && std::string_view(flag) == "1";
-    }
 
     bool advance(const Graph& graph, double dt, std::vector<double>& scheduled) {
         // All drains sharing a moisture network use the same isothermal
