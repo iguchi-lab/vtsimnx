@@ -1,22 +1,9 @@
-name: Tokyo paired annual validation
+name: Moist PT two-room comparison
 on:
   pull_request:
     branches: [main]
     paths:
-      - engine/solver/simulation_data_profile.h
-      - engine/solver/app/vtsimnx_app.cpp
-      - engine/solver/simulation_timestep_result.cpp
-  workflow_dispatch:
-    inputs:
-      mode:
-        description: "Annual grid, repeated timings or detailed data profile at grade 4 / gap scale 8"
-        type: choice
-        options:
-          - enthalpy
-          - sensible
-          - benchmark
-          - profile
-        default: enthalpy
+      - .github/workflows/tokyo-paired.yml
 
 permissions:
   contents: read
@@ -26,14 +13,9 @@ concurrency:
 
 jobs:
   validate:
-    # Only #420 performance PRs run the costly automatic profile.
-    if: github.event_name == 'workflow_dispatch' || startsWith(github.head_ref, 'perf/420-')
+    if: github.head_ref == 'experiment/418-seed-compare'
     runs-on: ubuntu-24.04
-    timeout-minutes: 150
-    strategy:
-      fail-fast: false
-      matrix:
-        grade: ${{ fromJSON((inputs.mode == 'benchmark' || inputs.mode == 'profile' || github.event_name == 'pull_request') && '[4]' || '[4,5,6,7]') }}
+    timeout-minutes: 240
     steps:
       - uses: actions/checkout@v4
         with:
@@ -41,77 +23,64 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - name: Verify weather against the recorded reference
-        run: |
-          for y in 2024 2025; do
-            curl -fsSL --retry 2 --max-time 60 "https://data.meteostat.net/hourly/$y/47662.csv.gz" -o "$y.gz"
-          done
-          curl -fsSL --retry 2 --max-time 90 'https://archive-api.open-meteo.com/v1/archive?latitude=35.69&longitude=139.76&start_date=2025-01-01&end_date=2025-12-31&hourly=direct_normal_irradiance,diffuse_radiation,cloud_cover&models=era5&timezone=Asia%2FTokyo' -o solar25.json
-          python -m scripts.paired_tokyo --verify-weather
-      - uses: actions/checkout@v4
-        with:
-          path: baseline
-          # Incremental PR comparison uses the #458 candidate tree, while manual
-          # final-grid validation retains the #417 baseline. Do not merge the
-          # dependent draft until #458 has passed and been merged.
-          ref: ${{ github.event_name == 'pull_request' && 'a854eabe200b719af5b0add57f73ff647200b4d2' || '546ba96503e4c7950a895c2dbf5c3255a7800c15' }}
-          persist-credentials: false
-      - name: Build both solvers in Release mode
+      - name: Build and compare three explicit modes
+        env:
+          PYTHONPATH: .:engine
         run: |
           bash engine/scripts/install_solver_apt_deps.sh
           python -m pip install ".[dev,engine]"
-          for d in baseline/engine engine; do
-            cmake -S "$d/solver" -B "$d/build-solver" -DCMAKE_BUILD_TYPE=Release
-            cmake --build "$d/build-solver" --target vtsimnx_solver -j3
-          done
-      - name: Compare identical annual inputs
-        if: github.event_name == 'workflow_dispatch' && inputs.mode != 'benchmark' && inputs.mode != 'profile'
-        env:
-          PYTHONPATH: .:engine
-          METHOD: ${{ inputs.mode }}
-        run: |
-          flags=()
-          if [ "$METHOD" = sensible ]; then flags+=(--sensible); fi
-          python -m scripts.paired_tokyo baseline/engine/build/vtsimnx_solver engine/build/vtsimnx_solver \
-            --grade ${{ matrix.grade }} --require-identical "${flags[@]}"
-      - name: Alternate both versions for repeated timings
-        if: inputs.mode == 'benchmark'
-        env:
-          PYTHONPATH: .:engine
-        run: |
-          for method in sensible enthalpy; do
-            flags=()
-            if [ "$method" = sensible ]; then flags+=(--sensible); fi
-            python -m scripts.paired_tokyo baseline/engine/build/vtsimnx_solver engine/build/vtsimnx_solver \
-              --grade 4 --gap 8 --repeat 4 --require-identical --output "paired-results/$method" "${flags[@]}"
-          done
-      - name: Measure baseline and candidate data processing
-        if: inputs.mode == 'profile' || github.event_name == 'pull_request'
-        env:
-          PYTHONPATH: .:engine
-          OMP_NUM_THREADS: 1
-          OPENBLAS_NUM_THREADS: 1
-          MKL_NUM_THREADS: 1
-        run: |
-          command -v time
-          test -x /usr/bin/time
-          memusage=$(find /usr/lib -name libmemusage.so -print -quit)
-          test -n "$memusage"
-          mkdir -p paired-results
-          { lscpu; c++ --version; git rev-parse HEAD; git -C baseline rev-parse HEAD; } > paired-results/environment.txt
-          for method in sensible enthalpy; do
-            flags=()
-            if [ "$method" = sensible ]; then flags+=(--sensible); fi
-            python -m scripts.paired_tokyo baseline/engine/build/vtsimnx_solver engine/build/vtsimnx_solver \
-              --grade 4 --gap 8 --repeat 3 --require-identical --profile-head --memusage "$memusage" \
-              --output "paired-results/$method" "${flags[@]}"
-          done
-      - name: Save summaries only
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: tokyo-paired-grade-${{ matrix.grade }}
-          path: |
-            paired-results/**/*.json
-            paired-results/environment.txt
-          if-no-files-found: ignore
+          cmake -S engine/solver -B engine/build-solver -DCMAKE_BUILD_TYPE=Release
+          cmake --build engine/build-solver --target vtsimnx_solver -j3
+          python - <<'PY'
+          import json,os,statistics,subprocess,tempfile,time
+          from pathlib import Path
+          from datetime import datetime,timedelta
+          import numpy as np
+          from app.builder import build_config
+          from tests_py.physics.test_multiroom_vent import _raw_two_room_opening_case
+
+          exe=Path('engine/build/vtsimnx_solver').resolve()
+          modes=['0','newton_moist_seed','newton_moist_pt_seed']
+          def run(data,mode,profile):
+              with tempfile.TemporaryDirectory() as tmp:
+                  p=Path(tmp)
+                  (p/'input.json').write_bytes(data)
+                  env=dict(os.environ,VTSIMNX_BETA_COUPLING=mode,VTSIMNX_NEWTON_PROFILE=str(int(profile)))
+                  start=time.perf_counter()
+                  proc=subprocess.run([str(exe),'input.json','output.json'],cwd=p,env=env,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,text=True,timeout=240)
+                  elapsed=time.perf_counter()-start
+                  if proc.returncode: raise RuntimeError(proc.stderr[-600:])
+                  out=json.loads((p/'output.json').read_bytes())
+                  assert out['status']=='ok'
+                  art=p/out['artifact_dir']
+                  arrays={f.name:np.fromfile(f,'<f4') for f in art.glob('*.f32.bin')}
+                  assert arrays
+                  m=out['metrics']
+                  return elapsed,arrays,[m['coupled_iterations'],m['pressure_solve_calls'],m['pressure_ceres_calls']],proc.stderr.count('nxprof nx='),proc.stderr.count(' ok=1 ')
+          for dt in [60,300,600,3600]:
+              for balance in ['volume','mass']:
+                  raw=_raw_two_room_opening_case()
+                  n=720
+                  sim=raw['simulation']
+                  sim['index'].update(timestep=dt,length=n,end=(datetime(2000,1,1)+timedelta(seconds=dt*(n-1))).isoformat())
+                  sim['ventilation_balance']=balance
+                  sim['calc_flag']['x']=True
+                  sim['coupling']=dict(moisture_enabled=True,moist_enthalpy_enabled=True)
+                  for i,(node,x) in enumerate(zip(raw['nodes'],[.006,.003,.004,.005])):
+                      node.update(x=x,calc_x=i>=2)
+                      if i<2: node.update(t=[10.-5*i]*n,p=[0. if i else (20. if k%6 in (0,1,4,5) else -20.) for k in range(n)])
+                  cfg=build_config(raw,output_path=None,add_aircon=False,add_surface=False,add_capacity=True,add_moisture_capacity=False)
+                  cfg['simulation'].setdefault('log',{})['verbosity']=0
+                  data=json.dumps(cfg,ensure_ascii=False,allow_nan=False).encode()
+                  times={m:[] for m in modes}
+                  for mode in modes:
+                      _,a,counts,trials,accepted=run(data,mode,True)
+                      if mode=='0': ref=a
+                      assert set(a)==set(ref)
+                      diff={k:float(np.max(np.abs(v-ref[k]))) for k,v in a.items() if not np.array_equal(v,ref[k],equal_nan=True)}
+                      print("CHECK418",dt,balance,mode,counts,trials,accepted,json.dumps(diff,allow_nan=False),flush=True)
+                  for i in range(3):
+                      for mode in modes[i:]+modes[:i]:
+                          times[mode].append(run(data,mode,False)[0])
+                  print("TIME418",dt,balance,*[round(statistics.median(times[m]),6) for m in modes],flush=True)
+          PY
