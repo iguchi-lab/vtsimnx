@@ -1,6 +1,5 @@
 #include <cmath>
 #include <cstdint>
-#include <cstdlib>
 #include <iostream>
 #include <sstream>
 #include <string>
@@ -21,12 +20,6 @@ void fail(const std::string& msg) {
 
 void expectTrue(bool cond, const std::string& msg) {
     if (!cond) fail(msg);
-}
-
-void expectEqU64(std::uint64_t actual, std::uint64_t expected, const std::string& msg) {
-    if (actual != expected) {
-        fail(msg + " (actual=" + std::to_string(actual) + ", expected=" + std::to_string(expected) + ")");
-    }
 }
 
 void expectNear(double actual, double expected, double tol, const std::string& msg) {
@@ -108,44 +101,32 @@ double solveTemperatureAtN(ThermalNetwork& net, const SimulationConstants& const
 } // namespace
 
 int main() {
-    // 本番既定は無効。単体で経路を検証するときだけオプトインする。
-    setenv("VTSIMNX_THERMAL_WOODBURY", "1", 1);
     const SimulationConstants constants = makeConstants();
     const double kTol = 1e-9;
 
-    // ------------------------------------------------------------
-    // Woodbury vs 完全再因子分解の数値一致
-    // ------------------------------------------------------------
     ThermalNetwork baseOn = buildAirconToggleNetwork(true);
-  std::ostringstream logRef;
+    std::ostringstream logRef;
     ThermalSolverLinearDirect::solveTemperaturesLinearDirect(baseOn, constants, logRef);
     const double tOnRef = solveTemperatureAtN(baseOn, constants);
-
-    ThermalNetwork woodburyPath = buildAirconToggleNetwork(true);
-    std::ostringstream logWood;
-    ThermalSolverLinearDirect::solveTemperaturesLinearDirect(woodburyPath, constants, logWood);
-    woodburyPath.getGraph()[woodburyPath.getKeyToVertex().at("AC")].on = false;
-    const double tOffWoodbury = solveTemperatureAtN(woodburyPath, constants);
 
     ThermalSolverLinearDirect::resetDirectTSolverContext();
     ThermalNetwork fullRef = buildAirconToggleNetwork(true);
     ThermalSolverLinearDirect::solveTemperaturesLinearDirect(fullRef, constants, logRef);
     fullRef.getGraph()[fullRef.getKeyToVertex().at("AC")].on = false;
+    ThermalSolverLinearDirect::resetDirectTSolverContext();
     const double tOffFull = solveTemperatureAtN(fullRef, constants);
 
-    expectNear(tOffWoodbury, tOffFull, kTol, "Woodbury aircon OFF matches full refactor");
     expectTrue(std::isfinite(tOnRef), "ON state reference is finite");
 
     ThermalSolverLinearDirect::resetDirectTSolverContext();
     ThermalNetwork flowCase = buildAirconToggleNetwork(true);
-    ThermalSolverLinearDirect::solveTemperaturesLinearDirect(flowCase, constants, logWood);
+    ThermalSolverLinearDirect::solveTemperaturesLinearDirect(flowCase, constants, logRef);
     flowCase.getGraph()[flowCase.getKeyToVertex().at("AC")].on = false;
-    solveTemperatureAtN(flowCase, constants);
+    const double tOff = solveTemperatureAtN(flowCase, constants);
+    expectNear(tOff, tOffFull, kTol, "aircon OFF matches fresh factorization");
     const auto stats = ThermalSolverLinearDirect::getDirectTCacheStats();
-    expectTrue(stats.solveWoodbury >= 1, "Woodbury solve counter incremented");
 
     const auto solveFullBeforeFlow = stats.solveFull;
-    const auto woodburyBeforeFlow = stats.solveWoodbury;
     EdgeProperties* adv = nullptr;
     for (auto e : boost::make_iterator_range(boost::edges(flowCase.getGraph()))) {
         if (flowCase.getGraph()[e].unique_id == "adv") adv = &flowCase.getGraph()[e];
@@ -155,13 +136,10 @@ int main() {
     solveTemperatureAtN(flowCase, constants);
     const auto statsAfterFlow = ThermalSolverLinearDirect::getDirectTCacheStats();
     expectTrue(statsAfterFlow.solveFull > solveFullBeforeFlow,
-               "flow coeff change uses full solve (not Woodbury cache path)");
-    expectEqU64(statsAfterFlow.solveWoodbury,
-                woodburyBeforeFlow,
-                "flow coeff change does not use Woodbury");
+               "flow coeff change uses full solve");
 
     if (g_failures == 0) {
-        std::cout << "[OK] test_thermal_direct_woodbury\n";
+        std::cout << "[OK] test_thermal_direct_aircon_toggle\n";
         return 0;
     }
     return 1;

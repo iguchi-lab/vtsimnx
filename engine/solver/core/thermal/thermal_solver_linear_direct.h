@@ -35,7 +35,6 @@ struct DirectTCacheStats {
     std::uint64_t fullBuild = 0;
     std::uint64_t solveCached = 0;
     std::uint64_t solveFull = 0;
-    std::uint64_t solveWoodbury = 0;
     std::uint64_t luFactorize = 0;
 };
 

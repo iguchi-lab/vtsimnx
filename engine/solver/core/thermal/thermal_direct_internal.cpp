@@ -15,8 +15,6 @@ void resetSparseLuCache(SparseLUCache& cache) {
     cache.coeffSig = 0;
     cache.valuePtrIndexByRow.clear();
     cache.A.resize(0, 0);
-    cache.valuesAtFactorize.clear();
-    cache.woodburyActive = false;
     cache.solver.~SparseLU();
     new (&cache.solver) Eigen::SparseLU<Eigen::SparseMatrix<double>>();
 }
@@ -75,8 +73,6 @@ void DirectTSolverContext::invalidateFor(ThermalChange change) {
     if (change == ThermalChange::RhsOnly) return;
 
     sparseLu.factorized = false;
-    sparseLu.woodburyActive = false;
-    sparseLu.valuesAtFactorize.clear();
     chol.factorized = false;
 #if defined(VTSIMNX_USE_KLU) && (VTSIMNX_USE_KLU)
     klu.factorized = false;
