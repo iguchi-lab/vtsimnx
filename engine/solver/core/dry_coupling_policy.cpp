@@ -42,6 +42,13 @@ const char* passiveMode(const VentilationNetwork& vent, const ThermalNetwork& th
 const char* selectedMode(const VentilationNetwork& vent, const ThermalNetwork& thermal,
                          const SimulationConstants& constants) {
     if (const char* mode = coupling_options::requestedMode()) return mode;
+    // Moist PT experiments select only a numerical solver. Do not route this
+    // switch through requestedMode(): that legacy switch also changes duct
+    // equipment control, making an otherwise matched comparison impossible.
+    if (constants.moistEnthalpyEnabled) {
+        const char* moist = std::getenv("VTSIMNX_BETA_MOIST_PT");
+        if (moist && std::string_view(moist) == "newton_moist_duct_heat") return moist;
+    }
     if (!constants.pressureCalc || !constants.temperatureCalc ||
         constants.concentrationCalc || constants.moistEnthalpyEnabled ||
         constants.ventilationMoistDensity || constants.temperatureRelaxation != 1.0)

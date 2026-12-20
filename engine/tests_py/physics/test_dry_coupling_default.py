@@ -553,3 +553,81 @@ def test_moist_newton_multi_direct_return(solver_workdir, monkeypatch, dt, balan
             assert all(abs(q) < .05 for q in sensible)
         else:
             assert any(abs(q) > 1. for q in sensible)
+
+
+@pytest.mark.parametrize("dt", [60, 3600])
+@pytest.mark.parametrize("balance", ["volume", "mass"])
+@pytest.mark.parametrize("variable_x", [False, True])
+def test_moist_newton_duct_heating(solver_workdir, monkeypatch, dt, balance, variable_x):
+    """Compare with the actual default moist controller, not a legacy beta controller."""
+    from tests_py.test_humidistat_fan_network import fan_case
+    from .helpers import assert_artifact_no_nan_inf, read_series_matrix
+
+    raw = fan_case(control="temperature_priority")
+    sim = raw["simulation"]
+    sim["index"].update(timestep=dt, end=(datetime(2000, 1, 1) + timedelta(seconds=9*dt)).isoformat())
+    sim["coupling"] = {"moisture_enabled": True, "moist_enthalpy_enabled": True}
+    sim["ventilation_balance"] = balance
+    ambient = [21., 19., 18., 15., 14., 17., 20., 15., 19., 18.]
+    raw["nodes"][0].update(t=ambient, x=([.005, .004, .006, .005, .007, .004, .006, .005, .004, .005]
+                                        if variable_x else [.005]*10))
+    for node in raw["nodes"][1:]:
+        node.update(x=.005)
+    raw["nodes"][1].update(calc_p=False, thermal_mass=240000.)
+    raw["nodes"][2]["v"] = 0.
+    for branch in raw["ventilation_branches"][-2:]:
+        branch["area"] = .06
+    raw["aircon"][0]["mode"] = ["HEATING"]*9 + ["OFF"]
+
+    def run(trial):
+        monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
+        if trial:
+            monkeypatch.setenv("VTSIMNX_BETA_MOIST_PT", "newton_moist_duct_heat")
+        else:
+            monkeypatch.delenv("VTSIMNX_BETA_MOIST_PT", raising=False)
+        out, path = run_from_raw(raw_config=deepcopy(raw), run_id=f"moist_duct_{trial}",
+                                 tmp_base_dir=solver_workdir, add_aircon=True,
+                                 add_surface=False, add_moisture_capacity=False)
+        assert_artifact_no_nan_inf(path, out)
+        names = ["thermal_temperature", "humidity_x", "vent_pressure", "vent_flow_rate",
+                 "aircon_sensible_heat", "aircon_latent_heat", "aircon_power"]
+        if balance == "mass":
+            names.append("vent_mass_flow_rate")
+        values = {}
+        for name in names:
+            keys, rows = read_series_matrix(path, out, name)
+            assert keys and rows, name
+            values[name] = {key: [row[i] for row in rows] for i, key in enumerate(keys)}
+        return values, read_solver_log(path, out)
+
+    ref, _ = run(False)
+    new, log = run(True)
+    assert "newton_moist_duct_heat accepted=1" in log, log
+    for name, series in ref.items():
+        assert new[name].keys() == series.keys()
+        # Airflow and pressure may differ by the *existing* controller's
+        # finite fan-search tolerance. All temperatures and heat balances
+        # are additionally checked at the tighter physical-test scales.
+        for key, expected in series.items():
+            atol, rtol = {
+                "thermal_temperature": (1e-4, 0.),
+                "humidity_x": (2e-8, 0.),
+                "vent_pressure": (2e-4, .004),
+                "vent_flow_rate": (2e-6, .002),
+                "vent_mass_flow_rate": (2e-6, .002),
+                "aircon_sensible_heat": (.02, 0.),
+                "aircon_latent_heat": (.02, 0.),
+                "aircon_power": (.05, .002),
+            }[name]
+            assert new[name][key] == pytest.approx(expected, rel=rtol, abs=atol), (name, key)
+    x = new["humidity_x"]["return"]
+    t_in = new["thermal_temperature"]["return"]
+    t_out = new["thermal_temperature"]["AC"]
+    mass = (new["vent_mass_flow_rate"]["return->AC"] if balance == "mass"
+            else [1.2*v for v in new["vent_flow_rate"]["return->AC"]])
+    heat = new["aircon_sensible_heat"]["AC"]
+    for j in range(9):
+        if heat[j] > 1.:
+            assert new["humidity_x"]["AC"][j] == pytest.approx(x[j], abs=1e-8)
+            assert heat[j] == pytest.approx(mass[j]*(1006.+1846.*x[j])*(t_out[j]-t_in[j]), abs=.02)
+    assert abs(heat[-1]) < .05

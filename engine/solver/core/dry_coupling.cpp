@@ -118,7 +118,7 @@ struct NewtonProfile {
     }
 };
 
-enum class MoistRacMode { None, Heating, Cooling, Multiple };
+enum class MoistEquipmentMode { None, Heating, Cooling, Multiple, DuctHeating };
 
 struct Model {
     const Graph& vg;
@@ -258,18 +258,22 @@ struct Model {
 
     // Direct-return CRIEPI with prescribed airflow.
     // Capacity-limited states still require the sequential control solver.
-    bool eligibleMoistDirectReturn(const VertexProperties& ac, MoistRacMode mode) const {
+    bool eligibleMoistEquipment(const VertexProperties& ac, MoistEquipmentMode mode) const {
+        if (mode == MoistEquipmentMode::DuctHeating)
+            return ac.calc_t && ac.on && aircon::airflow::isDuctCentralModel(ac) &&
+                   ac.current_mode == AirconRequestedMode::Heating &&
+                   ac.control_mode == AirconControlMode::TemperaturePriority;
         if (!ac.calc_t || ac.model != "CRIEPI" || ac.in_node.empty() ||
             ac.in_node != ac.set_node || ac.control_mode != AirconControlMode::TemperaturePriority)
             return false;
         if (ac.on) {
             if (ac.current_mode != AirconRequestedMode::Cooling &&
                 ac.current_mode != AirconRequestedMode::Heating) return false;
-            if ((mode == MoistRacMode::Cooling && ac.current_mode != AirconRequestedMode::Cooling) ||
-                (mode == MoistRacMode::Heating && ac.current_mode != AirconRequestedMode::Heating) ||
+            if ((mode == MoistEquipmentMode::Cooling && ac.current_mode != AirconRequestedMode::Cooling) ||
+                (mode == MoistEquipmentMode::Heating && ac.current_mode != AirconRequestedMode::Heating) ||
                 ac.aircon_control_state != AirconControlState::SetpointControlled ||
                 ac.current_pre_temp != ac.current_requested_pre_temp) return false;
-        } else if (ac.heat_source != 0. || mode != MoistRacMode::Multiple) return false;
+        } else if (ac.heat_source != 0. || mode != MoistEquipmentMode::Multiple) return false;
         unsigned inlet = 0, outlet = 0;
         double inletFlow = 0., outletFlow = 0.;
         for (auto e : boost::make_iterator_range(boost::edges(vg))) {
@@ -291,7 +295,7 @@ struct Model {
         return inlet == 1 && outlet == 1 && std::abs(inletFlow-outletFlow) <= 1e-9;
     }
 
-    bool prepareMoist(ThermalNetwork& net, const SimulationConstants& constants, MoistRacMode mode) {
+    bool prepareMoist(ThermalNetwork& net, const SimulationConstants& constants, MoistEquipmentMode mode) {
         if (constants.ventilationMoistDensity || constants.concentrationCalc ||
             !(constants.timestep > 0)) return false;
         // Count only the dense retained unknowns, not the fixed storage
@@ -313,9 +317,9 @@ struct Model {
             } else if (node.calc_t && ++unknowns > 64) return false;
             if (node.type == "aircon") {
                 ++units;
-                if (mode == MoistRacMode::None ||
-                    (mode != MoistRacMode::Multiple && units > 1) ||
-                    !eligibleMoistDirectReturn(node,mode)) return false;
+                if (mode == MoistEquipmentMode::None ||
+                    (mode != MoistEquipmentMode::Multiple && units > 1) ||
+                    !eligibleMoistEquipment(node,mode)) return false;
                 if (node.on && node.current_mode == AirconRequestedMode::Cooling &&
                     !aircon::capacity::directCapacityEnabled()) return false;
                 for (auto e : boost::make_iterator_range(boost::edges(tg)))
@@ -323,7 +327,7 @@ struct Model {
                         tg[e].type != "advection") return false;
             }
         }
-        if (mode != MoistRacMode::None && units == 0) return false;
+        if (mode != MoistEquipmentMode::None && units == 0) return false;
         auto& ctx = net.directTContext();
         ThermalSolverLinearDirect::detail::ensureThermalTopology(net,ctx);
         const auto* xn = net.moistEnthalpyHumidityXn();
@@ -1149,9 +1153,36 @@ struct TrialCandidate {
         return true;
     }
 
-    bool verifyMoistEquipment(const SimulationConstants& constants, MoistRacMode mode) {
-        if (mode == MoistRacMode::None) return true;
-        if (mode != MoistRacMode::Multiple && model.outlets.size() != 1)
+    bool verifyMoistDuctHeating(const SimulationConstants& constants) const {
+        if (!model.duct || model.outlets.size() != 1 || model.duct->sign < 0.)
+            return reject("moist_duct_circuit");
+        const auto& d = *model.duct;
+        const auto inlet = boost::source(d.fan,model.vg);
+        const int i = model.outlets.front(), r = model.ti[inlet];
+        if (r < 0 || !(model.x[i] > model.x[r]) || model.x[i] > 60.)
+            return reject("moist_duct_circuit");
+        const auto& ac = model.tg[model.retained[i]];
+        const auto& ret = model.tg[model.retained[r]];
+        const auto flow = std::find_if(model.stagedFlows.begin(),model.stagedFlows.end(),
+                       [&](const Model::Transport& f) { return f.edge == d.fan; });
+        if (flow == model.stagedFlows.end() || !(flow->volume > 0.))
+            return reject("moist_duct_circuit");
+        const double actual = thermal_moist_air::signedProcessedHeatW(
+            model.x[r],ret.current_x,model.x[i],ac.current_x,flow->volume*flow->ratio,true);
+        const double limitTol = effectiveThermalBalanceToleranceW(constants);
+        // A binding coil limit is computed with return humidity. If the
+        // frozen supply X has not caught up, defer to the sequential control
+        // rather than certify a different actual enthalpy rate.
+        if (!std::isfinite(actual) || actual <= 0. || actual > d.maximum + limitTol ||
+            (d.limited && std::abs(actual-d.maximum) > limitTol))
+            return reject("moist_duct_capacity");
+        return true;
+    }
+
+    bool verifyMoistEquipment(const SimulationConstants& constants, MoistEquipmentMode mode) {
+        if (mode == MoistEquipmentMode::None) return true;
+        if (mode == MoistEquipmentMode::DuctHeating) return verifyMoistDuctHeating(constants);
+        if (mode != MoistEquipmentMode::Multiple && model.outlets.size() != 1)
             return reject("moist_rac_setpoint");
         // All unit limits must pass before ANY coil state is committed.
         for (int i : model.outlets) {
@@ -1304,25 +1335,26 @@ static bool isDirectMethod(Method method) {
            method == Method::MoistNewton;
 }
 
-static bool supportsTrial(const SimulationConstants& c, Method method, bool duct) {
+static bool supportsTrial(const SimulationConstants& c, Method method, bool duct, MoistEquipmentMode equipment) {
     if (!c.pressureCalc || !c.temperatureCalc) return false;
     if (method == Method::MoistNewton)
         return c.humidityCalc && c.moistEnthalpyEnabled && c.moistureCouplingEnabled &&
-               c.temperatureRelaxation == 1. && c.humidityRelaxation == 1. && !duct;
+               c.temperatureRelaxation == 1. && c.humidityRelaxation == 1. &&
+               duct == (equipment == MoistEquipmentMode::DuctHeating);
     return !c.moistEnthalpyEnabled && (!c.humidityCalc || method == Method::HvacNewton);
 }
 
 static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
                const SimulationConstants& constants, Method method, NewtonProfile* profile, bool solveDuct = false,
-               bool refresh = false, MoistRacMode moistRac = MoistRacMode::None) {
+               bool refresh = false, MoistEquipmentMode moistRac = MoistEquipmentMode::None) {
     Result result;
     const auto reject = [&](const char* reason) {
         result.rejection = reason;
         return result;
     };
-    const bool hvac = method == Method::HvacNewton || moistRac != MoistRacMode::None;
+    const bool hvac = method == Method::HvacNewton || moistRac != MoistEquipmentMode::None;
     const bool moistTrial = method == Method::MoistNewton;
-    if (!supportsTrial(constants,method,solveDuct)) return reject("unsupported_mode");
+    if (!supportsTrial(constants,method,solveDuct,moistRac)) return reject("unsupported_mode");
     auto& graph = vent.getGraph();
     const bool direct = isDirectMethod(method);
     if (direct && (!(constants.ventilationTolerance > 0) ||
@@ -1400,7 +1432,7 @@ namespace {
 std::optional<Method> predictionMethod(std::string_view mode) {
     if (mode == "auto_hvac" || mode == "newton_hvac") return Method::HvacNewton;
     if (mode == "newton_direct") return Method::DirectNewton;
-    if (mode == "newton_moist" || mode == "newton_moist_repeat" || mode == "newton_moist_rac" || mode == "newton_moist_rac_cool" || mode == "newton_moist_rac_multi")
+    if (mode == "newton_moist" || mode == "newton_moist_repeat" || mode == "newton_moist_rac" || mode == "newton_moist_rac_cool" || mode == "newton_moist_rac_multi" || mode == "newton_moist_duct_heat")
         return Method::MoistNewton;
     if (mode == "newton") return Method::Newton;
     if (mode == "anderson") return Method::Anderson;
@@ -1408,21 +1440,22 @@ std::optional<Method> predictionMethod(std::string_view mode) {
     return std::nullopt;
 }
 
-MoistRacMode moistRacMode(std::string_view mode) {
-    if (mode == "newton_moist_rac_multi") return MoistRacMode::Multiple;
-    if (mode == "newton_moist_rac_cool") return MoistRacMode::Cooling;
-    if (mode == "newton_moist_rac") return MoistRacMode::Heating;
-    return MoistRacMode::None;
+MoistEquipmentMode moistEquipmentMode(std::string_view mode) {
+    if (mode == "newton_moist_duct_heat") return MoistEquipmentMode::DuctHeating;
+    if (mode == "newton_moist_rac_multi") return MoistEquipmentMode::Multiple;
+    if (mode == "newton_moist_rac_cool") return MoistEquipmentMode::Cooling;
+    if (mode == "newton_moist_rac") return MoistEquipmentMode::Heating;
+    return MoistEquipmentMode::None;
 }
 
 // Only the explicit moist equipment experiment needs a runtime snapshot.
 // Keep its rollback and diagnostics outside the common prediction dispatcher.
-struct MoistRacRollback {
+struct MoistEquipmentRollback {
     simulation::detail::CoupledNetworkRuntimeState before;
     bool pressureOk, thermalOk;
     double thermalRmse, thermalMax;
     std::string thermalMethod;
-    MoistRacRollback(VentilationNetwork& vent, ThermalNetwork& thermal)
+    MoistEquipmentRollback(VentilationNetwork& vent, ThermalNetwork& thermal)
         : pressureOk(vent.getLastPressureConverged()), thermalOk(thermal.getLastThermalConverged()),
           thermalRmse(thermal.getLastThermalRmseBalance()), thermalMax(thermal.getLastThermalMaxBalance()),
           thermalMethod(thermal.getLastThermalMethod()) {
@@ -1439,7 +1472,7 @@ struct MoistRacRollback {
 
 bool postprocessPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
                            const SimulationConstants& constants, std::ostream& logs,
-                           bool hvac, const std::optional<MoistRacRollback>& rollback,
+                           bool hvac, const std::optional<MoistEquipmentRollback>& rollback,
                            const char** rejection, std::string_view mode) {
     if (!hvac && !rollback) return true;
     auto& ctx = thermal.directTContext();
@@ -1459,7 +1492,7 @@ bool postprocessPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
     ThermalSolverLinearDirect::detail::postprocessAndReport(
         thermal,thermal.getGraph(),ctx.topology,boost::num_vertices(thermal.getGraph()),
         ctx.topology.parameterIndexToVertex.size(),constants,
-        hvac ? "HVAC-Newton" : "Moist-RAC-Newton",logs,
+        hvac ? "HVAC-Newton" : "Moist-Equipment-Newton",logs,
         std::chrono::high_resolution_clock::now(),ctx.stats,nullptr,false,balancePlan);
     if (thermal.getLastThermalConverged()) return true;
     if (rollback) {
@@ -1482,9 +1515,9 @@ bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
     const auto method = predictionMethod(mode);
     if (!method) return false;
     const bool hvac = *method == Method::HvacNewton;
-    const auto moistRac = moistRacMode(mode);
-    std::optional<MoistRacRollback> rollback;
-    if (moistRac != MoistRacMode::None) rollback.emplace(vent,thermal);
+    const auto moistRac = moistEquipmentMode(mode);
+    std::optional<MoistEquipmentRollback> rollback;
+    if (moistRac != MoistEquipmentMode::None) rollback.emplace(vent,thermal);
     const bool direct = isDirectMethod(*method);
     std::optional<NewtonProfile> profile;
     const char* flag = std::getenv("VTSIMNX_NEWTON_PROFILE");
