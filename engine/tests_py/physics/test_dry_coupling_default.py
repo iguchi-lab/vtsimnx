@@ -284,3 +284,68 @@ def test_moist_newton_direct_return_fallback(solver_workdir, monkeypatch, dt, op
     assert "[beta-coupling] newton_moist_repeat accepted=0" in log
     assert "[beta-coupling] newton_moist_repeat accepted=1" not in log
     assert trial == ref
+
+    if cooling:
+        # The first HVAC extension must leave cooling/latent control untouched.
+        trial, log = run("newton_moist_rac")
+        assert "newton_moist_rac accepted=0" in log
+        assert "newton_moist_rac accepted=1" not in log
+        assert trial == ref
+
+
+@pytest.mark.parametrize("dt", [60, 300, 600, 3600])
+@pytest.mark.parametrize("balance", ["volume", "mass"])
+def test_moist_newton_fixed_return_heating(solver_workdir, monkeypatch, dt, balance):
+    """One running CRIEPI heater, no change to the outer controller."""
+    from .test_hvac_onoff import _raw_hvac_onoff_case
+    from .helpers import assert_artifact_no_nan_inf
+
+    raw = _raw_two_room_opening_case()
+    sim = raw["simulation"]
+    sim["index"].update(timestep=dt, end=(datetime(2000, 1, 1) + timedelta(seconds=5*dt)).isoformat())
+    sim["calc_flag"]["x"] = True
+    sim["coupling"] = {"moisture_enabled": True, "moist_enthalpy_enabled": True}
+    sim["ventilation_balance"] = balance
+    for node in raw["nodes"]:
+        room = node["key"].startswith("room_")
+        node.update(calc_x=room, x=.004, t=(21.99 if node["key"] == "room_a" else 20.) if room else 10.)
+    for branch in raw["ventilation_branches"]:
+        branch["area"] *= .01
+    raw["aircon"] = _raw_hvac_onoff_case()["aircon"]
+    raw["aircon"][0].update(set="room_a", outside="out_h", pre_temp=22., mode=["HEATING"]*6)
+
+    def run(mode):
+        monkeypatch.setenv("VTSIMNX_BETA_COUPLING", mode)
+        out, path = run_from_raw(raw_config=deepcopy(raw), run_id=f"fixed_return_{mode}",
+                                 tmp_base_dir=solver_workdir, add_aircon=True,
+                                 add_surface=False, add_moisture_capacity=False)
+        assert_artifact_no_nan_inf(path, out)
+        series = {
+            (name, key): read_series(path, out, name, key)
+            for name, keys in (
+                ("thermal_temperature", ("room_a", "room_b", "AC1")),
+                ("humidity_x", ("room_a", "room_b", "AC1")),
+                ("vent_pressure", ("room_a", "room_b")),
+                ("vent_flow_rate", ("out_h->room_a", "room_a->room_b", "room_b->out_l",
+                                    "room_a->AC1", "AC1->room_a")),
+                ("aircon_sensible_heat", ("AC1",)),
+                ("aircon_latent_heat", ("AC1",)),
+                ("aircon_power", ("AC1",)),
+            ) for key in keys
+        }
+        return series, read_solver_log(path, out)
+
+    reference, _ = run("0")
+    trial, log = run("newton_moist_rac")
+    assert "newton_moist_rac accepted=1" in log
+    tolerances = {"thermal_temperature": 5e-5, "humidity_x": 2e-8,
+                  "vent_pressure": 2e-4, "vent_flow_rate": 2e-6,
+                  "aircon_sensible_heat": .05, "aircon_latent_heat": .05,
+                  "aircon_power": .05}
+    for (name, key), expected in reference.items():
+        assert trial[name, key] == pytest.approx(expected, rel=0, abs=tolerances[name]), (name, key)
+    sensible = trial["aircon_sensible_heat", "AC1"]
+    latent = trial["aircon_latent_heat", "AC1"]
+    assert any(q > 1. for q in sensible)
+    assert all(q + l <= 5400.01 for q, l in zip(sensible, latent))
+    assert all(abs(x) <= .05 for x in latent)
