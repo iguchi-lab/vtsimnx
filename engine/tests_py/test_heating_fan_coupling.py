@@ -150,3 +150,36 @@ def test_outdoor_below_power_model_range_stops_with_clear_error(heating_solver):
     assert "in_node=room" in out["error"], out
     assert "outside_node=outside" in out["error"], out
     assert "外気温度=-25.000000°C（適用範囲 -20.000000〜50.000000°C）" in out["error"], out
+
+
+def test_coupling_observation_does_not_change_series(heating_solver, monkeypatch):
+    baseline = None
+    for profile, trace in [("0", "0"), ("1", "0"), ("0", "1")]:
+        monkeypatch.setenv("VTSIMNX_COUPLING_PROFILE", profile)
+        monkeypatch.setenv("VTSIMNX_COUPLING_TRACE", trace)
+        built = build_config(heating_fan_case(), output_path=None, add_surface=False,
+                             add_aircon=True, add_capacity=False, add_moisture_capacity=False)
+        out = sr.run_solver(built)
+        assert out["status"] == "ok", out
+        art = sr.resolve_artifact_path(out["artifact_dir"])
+        series = {p.name: p.read_bytes() for p in art.glob("*.bin")}
+        assert series
+        groups = out["metrics"].get("coupling_profile")
+        if baseline is None:
+            baseline = series
+            assert groups is None
+            continue
+        assert series == baseline
+        assert groups["cause/first"]["calls"] >= 1
+        assert groups["cause/airflow"]["calls"] >= 1
+        if trace == "0":
+            assert "trace" not in groups
+            continue
+        report = groups["trace"]
+        assert report["omitted"] == 0 and report["rows"]
+        columns = report["columns"]
+        assert all(len(row) == len(columns) for row in report["rows"])
+        assert {row[columns.index("step_1based")] for row in report["rows"]} == {1, 2}
+        for row in report["rows"]:
+            if row[columns.index("inner")] == 1:
+                assert not row[columns.index("comparable")]
