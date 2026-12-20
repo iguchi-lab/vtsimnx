@@ -529,7 +529,7 @@ jobs:
 
   moist-pt-annual-grid:
     # Verification-only branch: never merge this workflow change.
-    if: github.head_ref == 'experiment/418-moist-annual-grid-ac4'
+    if: github.head_ref == 'experiment/418-moist-annual-grid-05p'
     needs: [cpp-solver]
     runs-on: ubuntu-24.04
     timeout-minutes: 150
@@ -538,8 +538,8 @@ jobs:
       max-parallel: 8
       matrix:
         grade: [4, 5, 6, 7]
-        system: [ac4]
-        gap_group: [0, 1]
+        system: [05p]
+        gap: [0, 0.5, 1, 2, 4, 8]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -572,18 +572,11 @@ jobs:
         run: |
           chmod +x engine/build/vtsimnx_solver
           mkdir -p moist-pt-results
-          failures=0
-          if [ "${{ matrix.gap_group }}" = "0" ]; then gaps=(0 1 4); else gaps=(0.5 2 8); fi
-          # Keep all case reports even when one case fails.
-          for gap in "${gaps[@]}"; do
-            python -m scripts.moist_pt_annual engine/build/vtsimnx_solver --system ${{ matrix.system }} \
-              --grade ${{ matrix.grade }} --gap "$gap" --output "moist-pt-results/${{ matrix.system }}-${{ matrix.grade }}-$gap.json" || failures=$((failures+1))
-          done
-          echo "MOIST_GRID_FAILURES $failures"
-          test "$failures" -eq 0
+          python -m scripts.moist_pt_annual engine/build/vtsimnx_solver --system ${{ matrix.system }} \
+            --grade ${{ matrix.grade }} --gap ${{ matrix.gap }} --output "moist-pt-results/${{ matrix.system }}-${{ matrix.grade }}-${{ matrix.gap }}.json"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: moist-pt-annual-${{ matrix.system }}-${{ matrix.grade }}-${{ matrix.gap_group }}
+          name: moist-pt-annual-${{ matrix.system }}-${{ matrix.grade }}-${{ matrix.gap }}
           path: moist-pt-results
           if-no-files-found: ignore
