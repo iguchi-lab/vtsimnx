@@ -491,7 +491,9 @@ def test_moist_newton_dry_wall_schur(solver_workdir, monkeypatch, dt, layers, op
 @pytest.mark.parametrize("balance", ["volume", "mass"])
 @pytest.mark.parametrize("operations", [("HEATING", "HEATING"), ("COOLING", "COOLING"),
                                         ("HEATING", "COOLING"), ("HEATING", "OFF")])
-def test_moist_newton_multi_direct_return(solver_workdir, monkeypatch, dt, balance, operations):
+@pytest.mark.parametrize("models", [("CRIEPI", "CRIEPI"), ("RAC", "CRIEPI")])
+@pytest.mark.parametrize("recovery", [False, True])
+def test_moist_newton_multi_direct_return(solver_workdir, monkeypatch, dt, balance, operations, models, recovery):
     """Independent physical setpoint rows and atomic acceptance of all coils."""
     from .test_hvac_onoff import _raw_hvac_onoff_case
     from .helpers import assert_artifact_no_nan_inf, read_series_matrix
@@ -515,13 +517,28 @@ def test_moist_newton_multi_direct_return(solver_workdir, monkeypatch, dt, balan
         if cool:
             raw["thermal_branches"].append({"key": f"void->{room}", "heat_generation": 1300.})
         ac = deepcopy(_raw_hvac_onoff_case()["aircon"][0])
-        ac.update(key=f"AC{i+1}", set=room, outside="out_h", pre_temp=target, mode=[op]*6)
+        ac.update(key=f"AC{i+1}", set=room, outside="out_h", pre_temp=target, mode=[op]*6,
+                  model=models[i])
+        if models[i] == "RAC":
+            from vtsimnx.models.standard_house.systems import make_aircon_specs
+            ac["ac_spec"] = make_aircon_specs()["rac"]
         raw["aircon"].append(ac)
     for branch in raw["ventilation_branches"]:
         branch["area"] *= .01
 
+    if recovery:
+        raw["heat_recovery_vent"] = [{"key": "HRV", "outdoor": "out_h", "room": "room_a",
+                                     "vol": .015, "recovery": "total", "eta_t": .8, "eta_x": .6}]
+
     def run(mode):
-        monkeypatch.setenv("VTSIMNX_BETA_COUPLING", mode)
+        if models[0] == "RAC" or recovery:
+            monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
+            if mode == "0":
+                monkeypatch.delenv("VTSIMNX_BETA_MOIST_PT", raising=False)
+            else:
+                monkeypatch.setenv("VTSIMNX_BETA_MOIST_PT", mode)
+        else:
+            monkeypatch.setenv("VTSIMNX_BETA_COUPLING", mode)
         out, path = run_from_raw(raw_config=deepcopy(raw), run_id=f"multi_rac_{mode}",
                                  tmp_base_dir=solver_workdir, add_aircon=True,
                                  add_surface=False, add_moisture_capacity=False)
@@ -536,10 +553,11 @@ def test_moist_newton_multi_direct_return(solver_workdir, monkeypatch, dt, balan
 
     ref, _ = run("0")
     mode = "newton_moist_rac_multi"
-    new, log = run(mode)
+    new, log = run("newton_moist_auto" if recovery else mode)
     n = sum(op != "OFF" for op in operations)
     accepted = [line for line in log.splitlines() if f"{mode} accepted=1" in line]
-    assert any(f" setpoints={n} " in line for line in accepted), log
+    assert any(f" setpoints={n} " in line and (not recovery or " recoveryRows=2 " in line)
+               for line in accepted), log
     limits = {"thermal_temperature": 5e-5, "humidity_x": 2e-8,
               "vent_pressure": 2e-4, "vent_flow_rate": 2e-6,
               "aircon_sensible_heat": .05, "aircon_latent_heat": .05, "aircon_power": .05}
@@ -559,7 +577,8 @@ def test_moist_newton_multi_direct_return(solver_workdir, monkeypatch, dt, balan
 @pytest.mark.parametrize("balance", ["volume", "mass"])
 @pytest.mark.parametrize("variable_x", [False, True])
 @pytest.mark.parametrize("operation", ["HEATING", "COOLING"])
-def test_moist_newton_duct(solver_workdir, monkeypatch, dt, balance, variable_x, operation):
+@pytest.mark.parametrize("recovery", [False, True])
+def test_moist_newton_duct(solver_workdir, monkeypatch, dt, balance, variable_x, operation, recovery):
     """Compare with the actual default moist controller, not a legacy beta controller."""
     from tests_py.test_humidistat_fan_network import fan_case
     from .helpers import assert_artifact_no_nan_inf, read_series_matrix
@@ -584,11 +603,14 @@ def test_moist_newton_duct(solver_workdir, monkeypatch, dt, balance, variable_x,
         branch["area"] = .06
     raw["aircon"][0]["mode"] = [operation]*9 + ["OFF"]
     trial_mode = "newton_moist_duct_cool" if cooling else "newton_moist_duct_heat"
+    if recovery:
+        raw["heat_recovery_vent"] = [{"key": "HRV", "outdoor": "outside", "room": "room",
+                                     "vol": .015, "recovery": "total", "eta_t": .8, "eta_x": .6}]
 
     def run(trial, strict=False):
         monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
         if trial:
-            monkeypatch.setenv("VTSIMNX_BETA_MOIST_PT", trial_mode)
+            monkeypatch.setenv("VTSIMNX_BETA_MOIST_PT", "newton_moist_auto" if recovery else trial_mode)
         else:
             monkeypatch.delenv("VTSIMNX_BETA_MOIST_PT", raising=False)
         config = deepcopy(raw)
@@ -613,7 +635,8 @@ def test_moist_newton_duct(solver_workdir, monkeypatch, dt, balance, variable_x,
 
     ref, _ = run(False)
     new, log = run(True)
-    assert f"{trial_mode} accepted=1" in log, log
+    assert any(f"{trial_mode} accepted=1" in line and
+               (not recovery or " recoveryRows=2 " in line) for line in log.splitlines()), log
     def differences(actual, expected):
         failures = []
         for name, series in expected.items():

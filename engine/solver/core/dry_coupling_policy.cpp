@@ -37,6 +37,30 @@ const char* passiveMode(const VentilationNetwork& vent, const ThermalNetwork& th
     return "newton_hvac";
 }
 
+// The opt-in chooses only a numerical path. It never enables moist
+// enthalpy, changes the fan controller, or substitutes a control state.
+const char* autoMoistMode(const ThermalNetwork& thermal) {
+    const auto& tg = thermal.getGraph();
+    unsigned units = 0;
+    const VertexProperties* duct = nullptr;
+    bool recovery = false;
+    for (auto v : boost::make_iterator_range(boost::vertices(tg))) {
+        const auto& node = tg[v];
+        recovery |= node.type == "hrv";
+        if (node.type != "aircon") continue;
+        ++units;
+        if (aircon::airflow::isDuctCentralModel(node)) duct = &node;
+    }
+    if (duct) {
+        if (units != 1 || !duct->on) return nullptr;
+        if (duct->current_mode == AirconRequestedMode::Heating) return "newton_moist_duct_heat";
+        if (duct->current_mode == AirconRequestedMode::Cooling) return "newton_moist_duct_cool";
+        return nullptr;
+    }
+    if (units) return "newton_moist_rac_multi";
+    return recovery ? "newton_moist_hrv" : "newton_moist_repeat";
+}
+
 } // namespace
 
 const char* selectedMode(const VentilationNetwork& vent, const ThermalNetwork& thermal,
@@ -47,8 +71,13 @@ const char* selectedMode(const VentilationNetwork& vent, const ThermalNetwork& t
     // equipment control, making an otherwise matched comparison impossible.
     if (constants.moistEnthalpyEnabled) {
         const char* moist = std::getenv("VTSIMNX_BETA_MOIST_PT");
-        if (moist && (std::string_view(moist) == "newton_moist_duct_heat" ||
-                      std::string_view(moist) == "newton_moist_duct_cool")) return moist;
+        if (moist && std::string_view(moist) == "newton_moist_auto")
+            return autoMoistMode(thermal);
+        if (moist && (std::string_view(moist) == "newton_moist_repeat" ||
+                      std::string_view(moist) == "newton_moist_rac_multi" ||
+                      std::string_view(moist) == "newton_moist_duct_heat" ||
+                      std::string_view(moist) == "newton_moist_duct_cool" ||
+                      std::string_view(moist) == "newton_moist_hrv")) return moist;
     }
     if (!constants.pressureCalc || !constants.temperatureCalc ||
         constants.concentrationCalc || constants.moistEnthalpyEnabled ||

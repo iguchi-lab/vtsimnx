@@ -118,7 +118,7 @@ struct NewtonProfile {
     }
 };
 
-enum class MoistEquipmentMode { None, Heating, Cooling, Multiple, DuctHeating, DuctCooling };
+enum class MoistEquipmentMode { None, Heating, Cooling, Multiple, DuctHeating, DuctCooling, RecoveryOnly };
 
 struct Model {
     const Graph& vg;
@@ -141,7 +141,8 @@ struct Model {
     std::vector<Vertex>& walls;
     struct Recovery {
         Vertex target, inlet, other, reverseInlet;
-        double eta;
+        double eta, etaX;
+        bool exhaust;
         using Terms = std::vector<std::pair<std::size_t,double>>;
         Terms own, opposite;
     };
@@ -273,7 +274,9 @@ struct Model {
                    ac.current_mode == (mode == MoistEquipmentMode::DuctHeating
                        ? AirconRequestedMode::Heating : AirconRequestedMode::Cooling) &&
                    ac.control_mode == AirconControlMode::TemperaturePriority;
-        if (!ac.calc_t || ac.model != "CRIEPI" || ac.in_node.empty() ||
+        const bool supportedModel = ac.model == "CRIEPI" ||
+            (mode == MoistEquipmentMode::Multiple && ac.model == "RAC");
+        if (!ac.calc_t || !supportedModel || ac.in_node.empty() ||
             ac.in_node != ac.set_node || ac.control_mode != AirconControlMode::TemperaturePriority)
             return false;
         if (ac.on) {
@@ -321,13 +324,17 @@ struct Model {
         unsigned units = 0;
         for (auto v : boost::make_iterator_range(boost::vertices(tg))) {
             const auto& node = tg[v];
-            if (node.type == "hrv" || !std::isfinite(node.current_x) || node.current_x < 0.) return false;
-            if (node.type == "layer") {
+            if (!std::isfinite(node.current_x) || node.current_x < 0.) return false;
+            if (node.type == "hrv") {
+                // Four-port boundary: add its supply and exhaust T unknowns.
+                if (mode == MoistEquipmentMode::None ||
+                    hrv::readParams(node).exhaust_node.empty() || (unknowns += 2) > 64) return false;
+            } else if (node.type == "layer") {
                 if (node.calc_x || node.v > 0. || node.moisture_capacity > 0.) return false;
             } else if (node.calc_t && ++unknowns > 64) return false;
             if (node.type == "aircon") {
                 ++units;
-                if (mode == MoistEquipmentMode::None ||
+                if (mode == MoistEquipmentMode::None || mode == MoistEquipmentMode::RecoveryOnly ||
                     (mode != MoistEquipmentMode::Multiple && units > 1) ||
                     !eligibleMoistEquipment(node,mode)) return false;
                 if (node.on && node.current_mode == AirconRequestedMode::Cooling &&
@@ -337,7 +344,7 @@ struct Model {
                         tg[e].type != "advection") return false;
             }
         }
-        if (mode != MoistEquipmentMode::None && units == 0) return false;
+        if (mode != MoistEquipmentMode::None && mode != MoistEquipmentMode::RecoveryOnly && units == 0) return false;
         auto& ctx = net.directTContext();
         ThermalSolverLinearDirect::detail::ensureThermalTopology(net,ctx);
         const auto* xn = net.moistEnthalpyHumidityXn();
@@ -508,12 +515,12 @@ struct Model {
             if (exhaustOut == keys.end()) exhaustOut = oa;
             auto supplyTerms = recoveryTerms(unit.outside_node,unit.key);
             auto exhaustTerms = recoveryTerms(unit.in_node,params.exhaust_node);
-            recovery.push_back({v,oa->second,ra->second,sa->second,params.eta_t,supplyTerms,exhaustTerms});
+            recovery.push_back({v,oa->second,ra->second,sa->second,params.eta_t,params.eta_x,false,supplyTerms,exhaustTerms});
             if (!params.exhaust_node.empty()) {
                 auto ea = keys.find(params.exhaust_node);
                 if (ea == keys.end() || extra[ea->second] || tg[ea->second].calc_t) return false;
                 extra[ea->second] = true;
-                recovery.push_back({ea->second,ra->second,oa->second,exhaustOut->second,params.eta_t,exhaustTerms,supplyTerms});
+                recovery.push_back({ea->second,ra->second,oa->second,exhaustOut->second,params.eta_t,params.eta_x,true,exhaustTerms,supplyTerms});
             }
         }
         for (const auto& r : recovery)
@@ -738,13 +745,20 @@ struct Model {
         add(j, ti[b], -1, f.tt);
     }
 
+    hrv::Fraction recoveryTemperatureFraction(const Recovery& r, double own, double other) const {
+        if (!moist.enabled || !r.exhaust || !(own > 0. && other > 0.))
+            return hrv::recoveryFraction(own,other,r.eta);
+        return hrv::moistExhaustTemperatureFraction(
+            own,other,r.eta,r.etaX,tg[r.inlet].current_x,tg[r.other].current_x);
+    }
+
     void addRecoveryRows(const Vec& y, Evaluation& out) const {
         // Recovery rows: Tout - Tin - eta_eff*(Tother-Tin) = 0.
         // Differentiate the signed mass flows of the two inlet branches.
         for (const auto& r : recovery) {
             const int i = plan.row[r.target];
             const double own = mass(r.own,out), other = mass(r.opposite,out);
-            const auto fraction = hrv::recoveryFraction(own,other,r.eta);
+            const auto fraction = recoveryTemperatureFraction(r,own,other);
             const Vertex inlet = own < 0. ? r.reverseInlet : r.inlet;
             auto temperature = [&](Vertex v) {
                 const int t = plan.row[v];
@@ -874,7 +888,7 @@ struct Model {
         }
         for (const auto& r : recovery) {
             const double own = mass(r.own,ev), other = mass(r.opposite,ev);
-            const auto f = hrv::recoveryFraction(own,other,r.eta);
+            const auto f = recoveryTemperatureFraction(r,own,other);
             auto temperature = [&](Vertex v) {
                 const int t = plan.row[v];
                 return t >= 0 ? x[t] : tg[v].current_t;
@@ -1211,7 +1225,7 @@ struct TrialCandidate {
     }
 
     bool verifyMoistEquipment(const SimulationConstants& constants, MoistEquipmentMode mode) {
-        if (mode == MoistEquipmentMode::None) return true;
+        if (mode == MoistEquipmentMode::None || mode == MoistEquipmentMode::RecoveryOnly) return true;
         if (mode == MoistEquipmentMode::DuctHeating || mode == MoistEquipmentMode::DuctCooling)
             return verifyMoistDuct(constants);
         if (mode != MoistEquipmentMode::Multiple && model.outlets.size() != 1)
@@ -1465,7 +1479,7 @@ namespace {
 std::optional<Method> predictionMethod(std::string_view mode) {
     if (mode == "auto_hvac" || mode == "newton_hvac") return Method::HvacNewton;
     if (mode == "newton_direct") return Method::DirectNewton;
-    if (mode == "newton_moist" || mode == "newton_moist_repeat" || mode == "newton_moist_rac" || mode == "newton_moist_rac_cool" || mode == "newton_moist_rac_multi" || mode == "newton_moist_duct_heat" || mode == "newton_moist_duct_cool")
+    if (mode == "newton_moist" || mode == "newton_moist_repeat" || mode == "newton_moist_rac" || mode == "newton_moist_rac_cool" || mode == "newton_moist_rac_multi" || mode == "newton_moist_duct_heat" || mode == "newton_moist_duct_cool" || mode == "newton_moist_hrv")
         return Method::MoistNewton;
     if (mode == "newton") return Method::Newton;
     if (mode == "anderson") return Method::Anderson;
@@ -1474,6 +1488,7 @@ std::optional<Method> predictionMethod(std::string_view mode) {
 }
 
 MoistEquipmentMode moistEquipmentMode(std::string_view mode) {
+    if (mode == "newton_moist_hrv") return MoistEquipmentMode::RecoveryOnly;
     if (mode == "newton_moist_duct_heat") return MoistEquipmentMode::DuctHeating;
     if (mode == "newton_moist_duct_cool") return MoistEquipmentMode::DuctCooling;
     if (mode == "newton_moist_rac_multi") return MoistEquipmentMode::Multiple;
@@ -1507,13 +1522,13 @@ struct MoistEquipmentRollback {
 bool postprocessPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
                            const SimulationConstants& constants, std::ostream& logs,
                            bool hvac, const std::optional<MoistEquipmentRollback>& rollback,
-                           const char** rejection, std::string_view mode) {
+                           const char** rejection, std::string_view mode, bool recovery) {
     if (!hvac && !rollback) return true;
     auto& ctx = thermal.directTContext();
     const ThermalSolverLinearDirect::detail::ConstantRowPlan* balancePlan = nullptr;
     if (hvac) {
         // Existing dry HVAC: preserve the latent boundary update and cached
-        // constant rows. Moist HVAC has a local assembly and no HRV yet.
+        // constant rows. Moist HVAC uses the frozen-X assembly.
         hrv::updateSupplyBoundaries(thermal,vent,false,logs,constants.logVerbosity,false,true);
         const auto& plan = *ctx.dryAssembly;
         auto& vg = vent.getGraph();
@@ -1528,7 +1543,16 @@ bool postprocessPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
         ctx.topology.parameterIndexToVertex.size(),constants,
         hvac ? "HVAC-Newton" : "Moist-Equipment-Newton",logs,
         std::chrono::high_resolution_clock::now(),ctx.stats,nullptr,false,balancePlan);
-    if (thermal.getLastThermalConverged()) return true;
+    if (thermal.getLastThermalConverged()) {
+        // Keep the PT solve and heat check on the frozen-X state. Then
+        // update the recovery humidity boundary before the ordinary moisture
+        // solver. Its boundary-error check drives the next outer X iterate.
+        if (recovery && rollback) {
+            hrv::updateSupplyBoundaries(thermal,vent,true,logs,constants.logVerbosity,false,true);
+            vent.syncTransportState(static_cast<const ThermalNetwork&>(thermal).nodeStateView());
+        }
+        return true;
+    }
     if (rollback) {
         rollback->restore(vent,thermal);
         if (constants.logVerbosity > 0)
@@ -1562,7 +1586,7 @@ bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
     if (refreshLimit) *refreshLimit = false;
     if (rejection) *rejection = result.rejection;
     if (profile) profile->enter(NewtonProfile::Control);
-    if (result.accepted && !postprocessPrediction(vent,thermal,constants,logs,hvac,rollback,rejection,mode)) {
+    if (result.accepted && !postprocessPrediction(vent,thermal,constants,logs,hvac,rollback,rejection,mode,result.recoveryRows > 0)) {
         if (profile) profile->report(result,false);
         return false;
     }
