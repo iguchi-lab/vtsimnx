@@ -114,8 +114,7 @@ struct NewtonProfile {
         for (double value : ms) total += value;
         std::fprintf(stderr,"nxprof nx=%.6f assemble=%.6f schur=%.6f iterate=%.6f verify=%.6f commit=%.6f control=%.6f ok=%d evals=%d reuse=%d active=%d assembly_hit=%d reason=%s\n",
             total,ms[Assembly],ms[Schur],ms[Iteration],ms[Verify],ms[Commit],ms[Control],
-            int(ok),result.evaluations,int(result.reusedWallFactor),result.setpoints,int(result.reusedAssembly),
-            result.rejection ? result.rejection : "none");
+            int(ok),result.evaluations,int(result.reusedWallFactor),result.setpoints,int(result.reusedAssembly),result.rejection ? result.rejection : "none");
     }
 };
 
@@ -131,8 +130,17 @@ struct Model {
         if (!saved) saved = std::make_shared<Assembly>();
         return *saved;
     }
-    // A moist trial changes the assembly at every X iterate. Keep its
-    // coefficients entirely separate from the reusable dry plan.
+    static Assembly& moistWorkspace(ThermalNetwork& net) {
+        auto& saved = net.directTContext().moistAssembly;
+        if (!saved) saved = std::make_shared<Assembly>();
+        return *saved;
+    }
+    static bool reuseMoistLayout() {
+        const char* flag = std::getenv("VTSIMNX_BETA_MOIST_ASSEMBLY_CACHE");
+        return flag && std::string_view(flag) == "1";
+    }
+    // Cache only row mapping and storage allocation in the experimental
+    // moist workspace. All matrix/RHS entries are rebuilt at the current X.
     std::unique_ptr<Assembly> scratch;
     thermal_moist_air::MoistAssembleContext moist;
     Assembly& plan;
@@ -253,8 +261,8 @@ struct Model {
 
     Model(const Graph& vent, ThermalNetwork& thermal, Method method)
         : vg(vent), anderson(method == Method::Anderson), tg(thermal.getGraph()),
-          scratch(method == Method::MoistNewton ? std::make_unique<Assembly>() : nullptr),
-          plan(scratch ? *scratch : workspace(thermal)),
+          scratch(method == Method::MoistNewton && !reuseMoistLayout() ? std::make_unique<Assembly>() : nullptr),
+          plan(scratch ? *scratch : (method == Method::MoistNewton ? moistWorkspace(thermal) : workspace(thermal))),
           pi(plan.pi), ti(plan.ti), retained(plan.retained), walls(plan.walls), full(plan.full) {}
 
     // Direct-return CRIEPI with prescribed airflow.
@@ -410,14 +418,24 @@ struct Model {
         full.b.resize(total);
         for (int i = 0; i < total; ++i) {
             const auto v = i < nt ? retained[i] : walls[i-nt];
-            full.A[i].clear();
-            full.colIndices[i].clear();
             row[v] = i;
-            full.b[i] = tg[v].heat_source;
         }
         for (auto v : boost::make_iterator_range(boost::vertices(vg))) {
             const auto thermal = plan.thermalIndex[v];
             if (touchesVent[thermal]) ti[v] = row[thermal];
+        }
+        plan.np = np;
+        return assembleRows(net, true);
+    }
+
+    bool assembleRows(ThermalNetwork& net, bool recordLayout) {
+        plan.valid = false;
+        const auto& row = plan.row;
+        for (int i = 0; i < nt + static_cast<int>(walls.size()); ++i) {
+            const auto v = i < nt ? retained[i] : walls[i-nt];
+            full.A[i].clear();
+            full.colIndices[i].clear();
+            full.b[i] = tg[v].heat_source;
         }
 
         if (moist.enabled) addMoistSources(net);
@@ -425,17 +443,18 @@ struct Model {
         // Each parallel edge contributes separately; prepare() sums duplicate entries.
         for (auto e : boost::make_iterator_range(boost::edges(tg))) {
             const auto& ep = tg[e];
-            plan.links.push_back({boost::source(e,tg),boost::target(e,tg),ep.type,
-                                  ep.conductance,ep.current_enabled});
             const auto a = boost::source(e,tg), b = boost::target(e,tg);
-            // Use the same dry balance path as the sequential thermal solver.
-            // Dynamic links must be read after the flow and HRV updates.
-            auto& item = full.constantRows.balanceEdges.emplace_back();
-            item.source = a;
-            item.target = b;
-            item.plainConduction = ep.type == "conductance" && ep.current_enabled;
-            if (item.plainConduction) item.conductance = ep.conductance;
-            else item.edge = e;
+            if (recordLayout) {
+                plan.links.push_back({a,b,ep.type,ep.conductance,ep.current_enabled});
+                // Dry postprocessing uses cached balance edges. The moist
+                // path reads actual edges and does not use this plan.
+                auto& item = full.constantRows.balanceEdges.emplace_back();
+                item.source = a;
+                item.target = b;
+                item.plainConduction = ep.type == "conductance" && ep.current_enabled;
+                if (item.plainConduction) item.conductance = ep.conductance;
+                else item.edge = e;
+            }
             if (ep.type == "advection" || !ep.current_enabled) continue;
             if (moist.enabled && thermal_edge_physics::isAirCapacityEdge(tg,e)) {
                 const Vertex air = thermal_edge_physics::airVertexOfCapacityEdge(tg,e);
@@ -467,12 +486,13 @@ struct Model {
             } else return false;
         }
 
-        for (int i=0; i<nt; ++i) {
-            const auto v = retained[i];
-            if (plan.coil[v] || extra[v])
-                plan.controlRows.push_back({i,full.A[i],full.colIndices[i]});
+        if (recordLayout) {
+            for (int i=0; i<nt; ++i) {
+                const auto v = retained[i];
+                if (plan.coil[v] || plan.extra[v])
+                    plan.controlRows.push_back({i,full.A[i],full.colIndices[i]});
+            }
         }
-        plan.np = np;
         plan.valid = true;
         return true;
     }
@@ -507,11 +527,12 @@ struct Model {
         }
         for (const auto& r : recovery)
             if (extra[r.inlet] || extra[r.other] || extra[r.reverseInlet]) return false;
-        if (plan.matches(vg,tg,extra) && plan.refresh(tg)) {
+        if (plan.matches(vg,tg,extra) && (moist.enabled || plan.refresh(tg))) {
             result.reusedAssembly = true;
             result.pressures = np = plan.np;
             result.temperatures = nt = static_cast<int>(retained.size());
             result.walls = static_cast<int>(walls.size());
+            if (moist.enabled && !assembleRows(net, false)) return false;
         } else if (!rebuild(net,result,extra)) return false;
         const auto& row = plan.row;
 
@@ -1514,6 +1535,7 @@ bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
              << " accelerated=" << result.accelerated
              << " p=" << result.pressures << " t=" << result.temperatures
              << " walls=" << result.walls << " reused=" << result.reusedWallFactor
+             << " assembly=" << result.reusedAssembly
              << " setpoints=" << result.setpoints << " recoveryRows=" << result.recoveryRows
              << " fullHeat=" << result.fullHeatResidual << " direct=" << (direct && result.accepted) << '\n';
     return direct && result.accepted;

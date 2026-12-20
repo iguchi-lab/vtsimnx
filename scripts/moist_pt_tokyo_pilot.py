@@ -20,7 +20,7 @@ import numpy as np
 from .paired_tokyo import verify_weather
 from .verify_tokyo_matrix import audit, prepare, tokyo_annual
 
-MODE = {"base": None, "head": "newton_moist_rac_multi"}
+MODE = {"base": None, "head": "newton_moist_rac_multi", "cached": "newton_moist_rac_multi"}
 
 
 def run(exe, root, model_bytes, mode, profile=False):
@@ -29,6 +29,8 @@ def run(exe, root, model_bytes, mode, profile=False):
     env = {k: v for k, v in os.environ.items() if not k.startswith("VTSIMNX_")}
     if MODE[mode]:
         env["VTSIMNX_BETA_MOIST_PT"] = MODE[mode]
+    if mode == "cached":
+        env["VTSIMNX_BETA_MOIST_ASSEMBLY_CACHE"] = "1"
     if profile:
         env["VTSIMNX_NEWTON_PROFILE"] = "1"
     with (root/"stderr.txt").open("w") as err:
@@ -132,7 +134,7 @@ def main():
              "layer_temperature_unknowns": sum(bool(n.get("calc_t")) and n.get("type")=="layer" for n in ns),
              "layer_moisture_unknowns": sum(bool(n.get("calc_x")) and n.get("type")=="layer" for n in ns)}
     summary = {"case": f"ac4-{args.grade}-{args.gap:g}", "input_sha256": hashlib.sha256(data).hexdigest(),
-               "shape":shape, "steady_timing": {"base":[],"head":[]}, "audits":{}, "counts":{}}
+               "shape":shape, "steady_timing": {k:[] for k in MODE}, "audits":{}, "counts":{}}
     print("MOIST_PILOT_INPUT",json.dumps(shape),flush=True)
     if args.profile_only:
         with tempfile.TemporaryDirectory() as temp:
@@ -146,13 +148,14 @@ def main():
         root = Path(temp)
         for n in range(args.repeat):
             pair = {}
-            for mode in (("base","head") if n%2==0 else ("head","base")):
+            for mode in (tuple(MODE) if n%2==0 else tuple(reversed(MODE))):
                 sec,out,_ = run(exe,root/f"{n}-{mode}",data,mode)
                 summary["steady_timing"][mode].append(sec)
                 pair[mode] = out
                 meta = json.loads(out.read_bytes())
                 summary["counts"][mode] = {k:meta["metrics"].get(k) for k in
                                           ("coupled_iterations","pressure_solve_calls","aircon_recalc_total","outer_iterations")}
+            assert all(v["max_abs"]==0 for v in compare(model,pair["head"],pair["cached"]).values()), "cache changed results"
             if n == 0:
                 for mode in MODE:
                     summary["audits"][mode] = audit(model,pair[mode])
@@ -160,7 +163,7 @@ def main():
                 first_head = pair["head"]
             else:
                 assert all(v["max_abs"]==0 for v in compare(model,first_head,pair["head"]).values())
-        _, profile_out, profile = run(exe,root/"profile-head",data,"head",True)
+        _, profile_out, profile = run(exe,root/"profile-cached",data,"cached",True)
         assert all(v["max_abs"]==0 for v in compare(model,first_head,profile_out).values())
         summary["trial_profile"] = profile
     summary["median_seconds"] = {k:statistics.median(v) for k,v in summary["steady_timing"].items()}
@@ -174,6 +177,7 @@ def main():
               "air_excess":a["air_excess"],"balances":a["balances"],"unmet":a["unmet"],
               "peak_unmet":a["peak_unmet"],"coil_W":a["coil_W"]}),flush=True)
         assert not (over or a["supersat"] or a["air_excess"]), f"{mode}: physical check failed"
+    assert summary["trial_profile"].get("assembly_hit",0)>0, "Cache did not hit"
     assert summary["trial_profile"].get("accepted",0)>0, "No actual Newton adoption in Tokyo case"
 
 

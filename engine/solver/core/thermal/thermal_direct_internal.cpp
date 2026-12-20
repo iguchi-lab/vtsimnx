@@ -52,6 +52,7 @@ void DirectTSolverContext::reset() {
     system = LinearSystem{};
     schur.reset();
     dryAssembly.reset();
+    moistAssembly.reset();
     dryWallCache.reset();
     condensedMode = false;
     systemN = 0;

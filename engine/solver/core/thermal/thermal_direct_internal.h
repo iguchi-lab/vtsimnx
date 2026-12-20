@@ -290,7 +290,7 @@ struct DirectTSolverContext {
     std::shared_ptr<ThermalSchur> schur;
     // Separate from the full thermal solver: no advection in the predictor's wall block.
     std::shared_ptr<DryWallCache> dryWallCache;
-    std::shared_ptr<DryAssembly> dryAssembly;
+    std::shared_ptr<DryAssembly> dryAssembly, moistAssembly;
     bool condensedMode = false;
     TopologyCache topology;
     SparseLUCache sparseLu;

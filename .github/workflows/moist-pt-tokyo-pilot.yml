@@ -11,7 +11,7 @@ jobs:
   pilot:
     if: github.head_ref == 'experiment/418-moist-tokyo-pilot'
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
         with:
@@ -32,16 +32,16 @@ jobs:
           python -m pip install ".[dev,engine]"
           cmake -S engine/solver -B engine/build-solver -DCMAKE_BUILD_TYPE=Release -DVTSIMNX_BUILD_CPP_TESTS=OFF
           cmake --build engine/build-solver --target vtsimnx_solver -j3
-      - name: Profile existing candidate without changing numerical settings
+      - name: Same binary: sequential, uncached and cached Newton
         env:
           PYTHONPATH: .:engine
           OMP_NUM_THREADS: 1
           OPENBLAS_NUM_THREADS: 1
           MKL_NUM_THREADS: 1
-        run: python -m scripts.moist_pt_tokyo_pilot engine/build/vtsimnx_solver --grade 4 --gap 8 --profile-only --output moist-pt-pilot.json
+        run: python -m scripts.moist_pt_tokyo_pilot engine/build/vtsimnx_solver --grade 4 --gap 8 --output moist-pt-cache.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: moist-pt-tokyo-pilot
-          path: moist-pt-pilot.json
+          path: moist-pt-cache.json
           if-no-files-found: ignore
