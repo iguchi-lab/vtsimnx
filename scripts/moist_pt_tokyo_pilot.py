@@ -50,6 +50,14 @@ def run(exe, root, model_bytes, mode, profile=False):
                     continue
                 m = re.search(r" ok=(\d+) .* reason=(\S+)",line)
                 if m:
+                    for phase in ("nx", "assemble", "schur", "iterate", "verify", "commit", "control"):
+                        match = re.search(rf"\b{phase}=([0-9.]+)", line)
+                        if match:
+                            prof[f"ms_{phase}"] += float(match[1])
+                    for key in ("evals", "reuse", "assembly_hit"):
+                        match = re.search(rf"\b{key}=(\d+)", line)
+                        if match:
+                            prof[key] += int(match[1])
                     prof["trials"] += 1
                     prof["accepted" if int(m[1]) else f"reject_{m[2]}"] += 1
     return elapsed, out, dict(prof)
@@ -108,6 +116,7 @@ def main():
     p.add_argument("--gap",type=float,choices=(0,.5,1,2,4,8),default=8)
     p.add_argument("--repeat",type=int,default=2)
     p.add_argument("--output",type=Path,required=True)
+    p.add_argument("--profile-only", action="store_true")
     args = p.parse_args()
     assert args.repeat >= 2
     verify_weather()
@@ -125,6 +134,14 @@ def main():
     summary = {"case": f"ac4-{args.grade}-{args.gap:g}", "input_sha256": hashlib.sha256(data).hexdigest(),
                "shape":shape, "steady_timing": {"base":[],"head":[]}, "audits":{}, "counts":{}}
     print("MOIST_PILOT_INPUT",json.dumps(shape),flush=True)
+    if args.profile_only:
+        with tempfile.TemporaryDirectory() as temp:
+            _, _, profile = run(exe,Path(temp)/"profile-head",data,"head",True)
+        assert profile.get("accepted",0)>0
+        summary["trial_profile"] = profile
+        args.output.write_text(json.dumps(summary,ensure_ascii=False,indent=1))
+        print("MOIST_PILOT_PHASES",json.dumps(profile),flush=True)
+        return
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
         for n in range(args.repeat):

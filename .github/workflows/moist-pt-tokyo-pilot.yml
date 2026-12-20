@@ -32,13 +32,13 @@ jobs:
           python -m pip install ".[dev,engine]"
           cmake -S engine/solver -B engine/build-solver -DCMAKE_BUILD_TYPE=Release -DVTSIMNX_BUILD_CPP_TESTS=OFF
           cmake --build engine/build-solver --target vtsimnx_solver -j3
-      - name: Same binary and controller, two alternating pairs
+      - name: Profile existing candidate without changing numerical settings
         env:
           PYTHONPATH: .:engine
           OMP_NUM_THREADS: 1
           OPENBLAS_NUM_THREADS: 1
           MKL_NUM_THREADS: 1
-        run: python -m scripts.moist_pt_tokyo_pilot engine/build/vtsimnx_solver --grade 4 --gap 8 --output moist-pt-pilot.json
+        run: python -m scripts.moist_pt_tokyo_pilot engine/build/vtsimnx_solver --grade 4 --gap 8 --profile-only --output moist-pt-pilot.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
