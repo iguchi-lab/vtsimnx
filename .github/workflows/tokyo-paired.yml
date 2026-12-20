@@ -3,37 +3,19 @@ on:
   pull_request:
     branches: [main]
     paths:
+      - scripts/moist_pt_annual.py
       - engine/solver/simulation_data_profile.h
-      - engine/solver/app/vtsimnx_app.cpp
-      - engine/solver/simulation_timestep_result.cpp
-  workflow_dispatch:
-    inputs:
-      mode:
-        description: "Annual grid, repeated timings or detailed data profile at grade 4 / gap scale 8"
-        type: choice
-        options:
-          - enthalpy
-          - sensible
-          - benchmark
-          - profile
-        default: enthalpy
-
 permissions:
   contents: read
-concurrency:
-  group: tokyo-paired-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
-  validate:
-    # Only #420 performance PRs run the costly automatic profile.
-    if: github.event_name == 'workflow_dispatch' || startsWith(github.head_ref, 'perf/420-')
+  pilot:
+    if: github.head_ref == 'experiment/418-moist-annual-preflight'
     runs-on: ubuntu-24.04
-    timeout-minutes: 150
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
-        grade: ${{ fromJSON((inputs.mode == 'benchmark' || inputs.mode == 'profile' || github.event_name == 'pull_request') && '[4]' || '[4,5,6,7]') }}
+        system: [ac4, 05p]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -48,70 +30,22 @@ jobs:
           done
           curl -fsSL --retry 2 --max-time 90 'https://archive-api.open-meteo.com/v1/archive?latitude=35.69&longitude=139.76&start_date=2025-01-01&end_date=2025-12-31&hourly=direct_normal_irradiance,diffuse_radiation,cloud_cover&models=era5&timezone=Asia%2FTokyo' -o solar25.json
           python -m scripts.paired_tokyo --verify-weather
-      - uses: actions/checkout@v4
-        with:
-          path: baseline
-          # Incremental PR comparison uses the #458 candidate tree, while manual
-          # final-grid validation retains the #417 baseline. Do not merge the
-          # dependent draft until #458 has passed and been merged.
-          ref: ${{ github.event_name == 'pull_request' && 'a854eabe200b719af5b0add57f73ff647200b4d2' || '546ba96503e4c7950a895c2dbf5c3255a7800c15' }}
-          persist-credentials: false
-      - name: Build both solvers in Release mode
+      - name: Build Release solver
         run: |
           bash engine/scripts/install_solver_apt_deps.sh
           python -m pip install ".[dev,engine]"
-          for d in baseline/engine engine; do
-            cmake -S "$d/solver" -B "$d/build-solver" -DCMAKE_BUILD_TYPE=Release
-            cmake --build "$d/build-solver" --target vtsimnx_solver -j3
-          done
-      - name: Compare identical annual inputs
-        if: github.event_name == 'workflow_dispatch' && inputs.mode != 'benchmark' && inputs.mode != 'profile'
-        env:
-          PYTHONPATH: .:engine
-          METHOD: ${{ inputs.mode }}
-        run: |
-          flags=()
-          if [ "$METHOD" = sensible ]; then flags+=(--sensible); fi
-          python -m scripts.paired_tokyo baseline/engine/build/vtsimnx_solver engine/build/vtsimnx_solver \
-            --grade ${{ matrix.grade }} --require-identical "${flags[@]}"
-      - name: Alternate both versions for repeated timings
-        if: inputs.mode == 'benchmark'
-        env:
-          PYTHONPATH: .:engine
-        run: |
-          for method in sensible enthalpy; do
-            flags=()
-            if [ "$method" = sensible ]; then flags+=(--sensible); fi
-            python -m scripts.paired_tokyo baseline/engine/build/vtsimnx_solver engine/build/vtsimnx_solver \
-              --grade 4 --gap 8 --repeat 4 --require-identical --output "paired-results/$method" "${flags[@]}"
-          done
-      - name: Measure baseline and candidate data processing
-        if: inputs.mode == 'profile' || github.event_name == 'pull_request'
+          cmake -S engine/solver -B engine/build-solver -DCMAKE_BUILD_TYPE=Release -DVTSIMNX_BUILD_CPP_TESTS=OFF
+          cmake --build engine/build-solver --target vtsimnx_solver -j3
+      - name: Unified modes: same binary, two alternating timing pairs
         env:
           PYTHONPATH: .:engine
           OMP_NUM_THREADS: 1
           OPENBLAS_NUM_THREADS: 1
           MKL_NUM_THREADS: 1
-        run: |
-          command -v time
-          test -x /usr/bin/time
-          memusage=$(find /usr/lib -name libmemusage.so -print -quit)
-          test -n "$memusage"
-          mkdir -p paired-results
-          { lscpu; c++ --version; git rev-parse HEAD; git -C baseline rev-parse HEAD; } > paired-results/environment.txt
-          for method in sensible enthalpy; do
-            flags=()
-            if [ "$method" = sensible ]; then flags+=(--sensible); fi
-            python -m scripts.paired_tokyo baseline/engine/build/vtsimnx_solver engine/build/vtsimnx_solver \
-              --grade 4 --gap 8 --repeat 3 --require-identical --profile-head --memusage "$memusage" \
-              --output "paired-results/$method" "${flags[@]}"
-          done
-      - name: Save summaries only
+        run: python -m scripts.moist_pt_annual engine/build/vtsimnx_solver --system ${{ matrix.system }} --grade 4 --gap 8 --output moist-pt-annual.json
+      - uses: actions/upload-artifact@v4
         if: always()
-        uses: actions/upload-artifact@v4
         with:
-          name: tokyo-paired-grade-${{ matrix.grade }}
-          path: |
-            paired-results/**/*.json
-            paired-results/environment.txt
+          name: moist-pt-annual-${{ matrix.system }}
+          path: moist-pt-annual.json
           if-no-files-found: ignore
