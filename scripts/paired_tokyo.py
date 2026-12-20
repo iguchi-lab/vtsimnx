@@ -54,6 +54,7 @@ def parse_allocations(stderr):
 
 
 def solve(exe, model, data, *, profile=False, memusage=None):
+    import numpy as np
     from .verify_tokyo_matrix import audit
 
     env = {k: v for k, v in os.environ.items() if not k.startswith("VTSIMNX_")}
@@ -82,6 +83,10 @@ def solve(exe, model, data, *, profile=False, memusage=None):
             raise RuntimeError(meta.get("error", "solver failed"))
         artifacts = root / meta["artifact_dir"]
         result = audit(model, out)
+        fields = ("thermal.temperature", "humidity.x", "aircon.power", "aircon.sensible_heat", "aircon.latent_heat")
+        snapshot = {k: np.fromfile(artifacts / (k + ".f32.bin"), dtype="<f4") for k in fields}
+        if not all(v.size and np.isfinite(v).all() for v in snapshot.values()):
+            raise ValueError("Invalid series")
         series = list(artifacts.glob("*.bin"))
         files = {p.name: digest(p) for p in series}
         if not files:
@@ -112,6 +117,9 @@ def solve(exe, model, data, *, profile=False, memusage=None):
             summary["allocations"] = parse_allocations(process.stderr.decode(errors="replace"))
         if profile:
             summary["data_phase_ms"] = phases
+        summary["pressure"] = {k: v for k, v in meta["metrics"].items()
+                               if k.startswith("pressure_") and isinstance(v, (int, float))}
+        summary["snapshot"] = snapshot
         return summary
 
 
@@ -132,6 +140,7 @@ def compare(reference, candidate, grade, output, *, sensible=False, repeat=1, ga
             data = json.dumps(model, ensure_ascii=False, allow_nan=False).encode()
             row = {"case": name, "input": hashlib.sha256(data).hexdigest(),
                    "binaries": binaries, "method": "sensible" if sensible else "enthalpy"}
+            snapshots = {}
             order = [("base", reference), ("head", candidate)]
             if (index + offset + int(reverse)) % 2:
                 order.reverse()
@@ -141,6 +150,7 @@ def compare(reference, candidate, grade, output, *, sensible=False, repeat=1, ga
             for attempt in range(repeat):
                 for key, exe in order:
                     measurement = solve(exe, model, data)
+                    snapshots[key] = measurement.pop("snapshot")
                     times[key].append(measurement["seconds"])
                     row["measurements"][key].append({k: v for k, v in measurement.items()
                                                      if k not in ("audit", "files")})
@@ -188,6 +198,10 @@ def compare(reference, candidate, grade, output, *, sensible=False, repeat=1, ga
                                              for v in audit["hvac"]["equipment"].values()
                                              for mode in ("heating", "cooling")),
                                     **audit["control_counts_with_warmup"])
+            summary["pressure"] = {k: row[k]["pressure"] for k in ("base", "head")}
+            summary["max_abs"] = {k: float(abs(v.astype(float) - snapshots["base"][k]).max())
+                                  for k, v in snapshots["head"].items()}
+            summary["changed_files"] = row["changed"]
             print("PAIRED", json.dumps(summary, allow_nan=False), flush=True)
             if profile_head:
                 print("DATA_PROFILE", json.dumps({

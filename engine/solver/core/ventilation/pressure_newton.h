@@ -25,6 +25,7 @@ struct PressureNewtonOptions {
     double residualTol = 0.0;   // max|r| の目標（物理許容値より小さくする）
     int maxIterations = 30;
     int maxBacktracks = 30;
+    bool lm = false;
 };
 
 // One cache per immutable problem structure. Parameter values and numerical

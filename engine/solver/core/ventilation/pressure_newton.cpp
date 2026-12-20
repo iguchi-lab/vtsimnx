@@ -227,6 +227,10 @@ PressureNewtonResult PressureNewtonCache::solve(const PressureNewtonOptions& opt
     Eigen::VectorXd trial;
     std::vector<double> xBase(static_cast<size_t>(n));
 
+    // Validation only: solve [J; sqrt(lambda)*D] dx = [-r; 0].
+    // Restart from the original state after any failed Newton attempt.
+    double lambda = 1e-4;
+    int stalled = 0;
     for (int it = 0; it < options.maxIterations; ++it) {
         if (r.cwiseAbs().maxCoeff() <= options.residualTol) {
             result.finished = true;
@@ -236,6 +240,76 @@ PressureNewtonResult PressureNewtonCache::solve(const PressureNewtonOptions& opt
         if (J.nonZeros() == 0) {
             result.reason = "singular jacobian";
             break;
+        }
+        if (options.lm) {
+            const int m = layout.numResiduals;
+            Entries augmented = triplets;
+            for (int j = 0; j < n; ++j) {
+                const double scale = std::max(1e-10, J.col(j).norm());
+                augmented.emplace_back(m + j, j, std::sqrt(lambda) * scale);
+            }
+            Impl::Matrix A(m + n, n);
+            A.setFromTriplets(augmented.begin(), augmented.end());
+            Eigen::VectorXd rhs = Eigen::VectorXd::Zero(m + n);
+            rhs.head(m) = -r;
+            Eigen::SparseQR<Impl::Matrix, Eigen::COLAMDOrdering<int>> damped;
+            damped.compute(A);
+            ++result.factorizations;
+            if (damped.info() != Eigen::Success || damped.rank() < n) {
+                result.reason = "LM factorization failed";
+                break;
+            }
+            const Eigen::VectorXd step = damped.solve(rhs);
+            if (damped.info() != Eigen::Success || !step.allFinite()) {
+                result.reason = "LM step failed";
+                break;
+            }
+            bool moved = false;
+            for (int j = 0; j < n; ++j) {
+                auto& x = *layout.unknowns[j];
+                xBase[j] = x;
+                x += step[j];
+                moved |= x != xBase[j];
+            }
+            ++result.iterations;
+            if (!moved) {
+                result.reason = "LM machine precision";
+                break;
+            }
+            const double predicted = cost - 0.5 * (r + J * step).squaredNorm();
+            if (predicted > 0 && evaluate(layout, trial, Pass::Trial, triplets)) {
+                const double next = 0.5 * trial.squaredNorm();
+                const double gain = (cost - next) / predicted;
+                if (gain > 1e-4 && next < cost) {
+                    if (gain > .75) lambda = std::max(1e-16, lambda * .25);
+                    else if (gain < .25) lambda *= 2.;
+                    stalled = cost - next <= cost * 1e-12 ? stalled + 1 : 0;
+                    r.swap(trial);
+                    result.finalCost = cost = next;
+                    if (r.cwiseAbs().maxCoeff() <= options.residualTol) {
+                        result.finished = true;
+                        break;
+                    }
+                    if (stalled >= 3) {
+                        result.reason = "LM stagnation";
+                        break;
+                    }
+                    triplets.clear();
+                    if (!evaluate(layout, r, Pass::Accepted, triplets)) {
+                        result.reason = "LM derivative failed";
+                        restore();
+                        return result;
+                    }
+                    continue;
+                }
+            }
+            for (int j = 0; j < n; ++j) *layout.unknowns[j] = xBase[j];
+            lambda *= 10.;
+            if (lambda > 1e12) {
+                result.reason = "LM rejected steps";
+                break;
+            }
+            continue;
         }
         if (!impl_->matches(J)) {
             qr.analyzePattern(J);

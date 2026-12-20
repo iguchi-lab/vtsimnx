@@ -252,6 +252,24 @@ void testAcceptedTrial() {
     expectTrue(cache.solve(opt).finished, "retry after invalid derivative");
 }
 
+void testLmRetry() {
+    double x = 0.25;
+    ceres::Problem problem;
+    auto* law = new TrialBalance;
+    problem.AddResidualBlock(law, nullptr, &x);
+    ventilation::PressureNewtonCache cache(problem);
+    ventilation::PressureNewtonOptions o;
+    o.residualTol = 1e-13;
+    o.lm = true;
+    o.maxIterations = 1;
+    expectTrue(!cache.solve(o).finished && x == 0.25, "LM failure rolls back");
+    o.maxIterations = 50;
+    expectTrue(cache.solve(o).finished && std::abs(x - 1.) < 1e-12, "LM reaches root");
+    law->target = -1.;
+    x = .25;
+    expectTrue(!cache.solve(o).finished && x == .25, "stationary non-root rejected");
+}
+
 void testNewtonCoefficientChanges() {
     double x = 0, y = 0;
     ceres::Problem problem;
@@ -339,6 +357,7 @@ void testArrayAggregationOrderAndReset() {
 
 int main() {
     testAcceptedTrial();
+    testLmRetry();
     testNewtonCoefficientChanges();
     testNewtonCache();
     testArrayAggregationOrderAndReset();
