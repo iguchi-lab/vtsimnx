@@ -26,7 +26,7 @@ def test_humidity_solver_selection(solver_workdir, monkeypatch, dt, balance, ent
 
 @pytest.mark.parametrize("dt", [60, 300, 600, 3600])
 @pytest.mark.parametrize("balance", ["volume", "mass"])
-@pytest.mark.parametrize("moist_trial", ["newton_moist", "newton_moist_repeat"])
+@pytest.mark.parametrize("moist_trial", ["newton_moist", "newton_moist_repeat", "newton_moist_auto"])
 def test_moist_newton_vs_sequential(solver_workdir, monkeypatch, dt, balance, moist_trial):
     _check_non_hvac(solver_workdir, monkeypatch, dt, balance, humidity=True, enthalpy=True, moist_trial=moist_trial)
 
@@ -76,8 +76,11 @@ def _check_non_hvac(solver_workdir, monkeypatch, dt, balance, humidity, enthalpy
         raw["nodes"][2].update(moisture_capacity=buffer_capacity, moisture_capacity_unit="kg/(kg/kg)")
 
     def solve(mode):
-        if mode is None:
+        monkeypatch.delenv("VTSIMNX_BETA_MOIST_PT", raising=False)
+        if mode is None or mode == "newton_moist_auto":
             monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
+            if mode == "newton_moist_auto":
+                monkeypatch.setenv("VTSIMNX_BETA_MOIST_PT", mode)
         else:
             monkeypatch.setenv("VTSIMNX_BETA_COUPLING", mode)
         if buffer_initial is None:
@@ -115,7 +118,8 @@ def _check_non_hvac(solver_workdir, monkeypatch, dt, balance, humidity, enthalpy
     new = solve(moist_trial)
     assert "[beta-coupling]" not in ref[-1]
     if moist_trial:
-        trials = [line for line in new[-1].splitlines() if f"[beta-coupling] {moist_trial} " in line]
+        expected_mode = "newton_moist_repeat" if moist_trial == "newton_moist_auto" else moist_trial
+        trials = [line for line in new[-1].splitlines() if f"[beta-coupling] {expected_mode} " in line]
         if moist_trial == "newton_moist":
             assert len(trials) == 6, trials
         else:
@@ -705,3 +709,37 @@ def test_moist_newton_duct(solver_workdir, monkeypatch, dt, balance, variable_x,
     assert abs(heat[-1]) < .05
     if cooling and variable_x:
         assert any(v > 1. for v in latent)
+
+
+@pytest.mark.parametrize("enthalpy", [False, True])
+@pytest.mark.parametrize("balance", ["volume", "mass"])
+def test_moist_auto_opt_in_precedence(solver_workdir, monkeypatch, enthalpy, balance):
+    """The numerical switch cannot enable physics or override explicit sequential."""
+    raw = _raw_two_room_opening_case()
+    sim = raw["simulation"]
+    sim["calc_flag"]["x"] = True
+    sim["ventilation_balance"] = balance
+    sim["coupling"] = {"moisture_enabled": True, "moist_enthalpy_enabled": enthalpy}
+    for node, x in zip(raw["nodes"], (.006, .003, .004, .005)):
+        node.update(x=x, calc_x=node["key"].startswith("room_"))
+    if enthalpy:
+        monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "0")
+    else:
+        monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
+
+    def run(opt_in):
+        if opt_in:
+            monkeypatch.setenv("VTSIMNX_BETA_MOIST_PT", "newton_moist_auto")
+        else:
+            monkeypatch.delenv("VTSIMNX_BETA_MOIST_PT", raising=False)
+        out, art = run_from_raw(raw_config=deepcopy(raw), run_id=f"moist_auto_precedence_{opt_in}",
+                                tmp_base_dir=solver_workdir, add_surface=False,
+                                add_moisture_capacity=False)
+        outputs = {p.name: p.read_bytes() for p in art.glob("*.f32.bin")}
+        assert outputs
+        return outputs, read_solver_log(art, out)
+
+    baseline, _ = run(False)
+    switched, log = run(True)
+    assert switched == baseline
+    assert "[beta-coupling] newton_moist" not in log
