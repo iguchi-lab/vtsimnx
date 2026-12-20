@@ -408,6 +408,41 @@ bool recoveryBoundarySettled(InnerCouplingContext& ctx,
     return hrvSettled;
 }
 
+
+bool solveCoupledTrial(InnerCouplingContext& ctx, detail::InnerCouplingState& state,
+                       detail::CouplingObserver& observer, CoupledStepData& step,
+                       const std::string& loopMeta, bool hvacTrial, bool automatic) {
+    auto* metrics = ctx.metrics;
+    // Unlike a dry shortcut this trial must pass through the fan search,
+    // humidity/latent iteration and outer controls. Snapshot before solving.
+    const bool hvacSolved = hvacTrial &&
+        beta_coupling::tryPrediction(ctx.ventilation, ctx.thermal, ctx.constants, ctx.logs,
+                                     automatic && metrics ? &metrics->autoRejection : nullptr, state.solveDuct,
+                                     &ctx.refreshDuctLimit);
+    if (automatic && hvacTrial && metrics) {
+        metrics->autoAttempted = true;
+        metrics->autoSolved = hvacSolved;
+    }
+    if (state.history.reuseDryState) {
+        // Humidity still evolves. Refresh HRV return/supply humidity before
+        // rebuilding the moisture terms; pressure and dry heat are unchanged.
+        hrv::updateSupplyBoundaries(ctx.thermal,ctx.ventilation,false,ctx.logs,
+                                    ctx.constants.logVerbosity,false,true);
+    } else if (hvacSolved) {
+        step = CoupledStepData{};
+        step.flowRates = ctx.ventilation.collectFlowRateMap();
+    } else {
+        ScopedTimer timer(ctx.timings, "performCoupledCalculation", loopMeta);
+        step = performCoupledStepCalculation(ctx.ventilation, ctx.thermal, ctx.constants,
+                                             ctx.logs, ctx.timings, loopMeta, metrics, state.refinePressure);
+    }
+    observer.finish(ctx.ventilation.getGraph(), state.refinePressure, state.coupledIter);
+    if (!ctx.constants.pressureCalc) {
+        step.flowRates = ctx.ventilation.collectFlowRateMap();
+    }
+    return hvacSolved;
+}
+
 } // namespace
 
 void runDecoupledHumidityStep(InnerCouplingContext& ctx,
@@ -589,33 +624,8 @@ void runInnerCoupling(InnerCouplingContext& ctx,
         observer.begin(ctx.ventilation.getGraph());
         const std::string loopMeta =
             appendLoopMeta(meta, outerLogIndex, static_cast<int>(coupledIter));
-        // Unlike a dry shortcut this trial must pass through the fan search,
-        // humidity/latent iteration and outer controls. Snapshot before solving.
-        const bool hvacSolved = hvacTrial &&
-            beta_coupling::tryPrediction(ctx.ventilation, ctx.thermal, ctx.constants, ctx.logs,
-                                         automatic && metrics ? &metrics->autoRejection : nullptr, state.solveDuct,
-                                         &ctx.refreshDuctLimit);
-        if (automatic && hvacTrial && metrics) {
-            metrics->autoAttempted = true;
-            metrics->autoSolved = hvacSolved;
-        }
-        if (history.reuseDryState) {
-            // Humidity still evolves. Refresh HRV return/supply humidity before
-            // rebuilding the moisture terms; pressure and dry heat are unchanged.
-            hrv::updateSupplyBoundaries(ctx.thermal,ctx.ventilation,false,ctx.logs,
-                                        ctx.constants.logVerbosity,false,true);
-        } else if (hvacSolved) {
-            step = CoupledStepData{};
-            step.flowRates = ctx.ventilation.collectFlowRateMap();
-        } else {
-            ScopedTimer timer(ctx.timings, "performCoupledCalculation", loopMeta);
-            step = performCoupledStepCalculation(ctx.ventilation, ctx.thermal, ctx.constants,
-                                                 ctx.logs, ctx.timings, loopMeta, metrics, state.refinePressure);
-        }
-        observer.finish(ctx.ventilation.getGraph(), state.refinePressure, coupledIter);
-        if (!ctx.constants.pressureCalc) {
-            step.flowRates = ctx.ventilation.collectFlowRateMap();
-        }
+        const bool hvacSolved = solveCoupledTrial(ctx, state, observer, step, loopMeta,
+                                                  hvacTrial, automatic);
 
         auto trial = evaluateFanTrial(ctx, state, observer, fanPolicy, hvacSolved, logEnabled);
         if (!trial) continue;
