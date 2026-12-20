@@ -17,12 +17,12 @@ void buildTimestepResult(const SimulationConstants& constants,
                          AirconController& airconController,
                          const FlowRateMap& flowRates,
                          std::ostream& logs,
-                         TimestepResult& timestepResultOut,
+                         TimestepResult& timestepResult,
                          long stepIndex) {
     simulation::data_profile::Timer dataTimer(simulation::data_profile::Phase::Collect);
     using simulation::detail::convertDoublesToF32;
 
-    TimestepResult timestepResult;
+    timestepResult.clearForReuse();
     if (constants.humidityCalc || constants.concentrationCalc) {
         ventNetwork.syncTransportState(static_cast<const ThermalNetwork&>(thermalNetwork).nodeStateView());
     }
@@ -86,6 +86,4 @@ void buildTimestepResult(const SimulationConstants& constants,
             ventNetwork.collectConcentrationFluxValues(constants,
                 static_cast<const ThermalNetwork&>(thermalNetwork).nodeStateView()));
     }
-
-    timestepResultOut = std::move(timestepResult);
 }

@@ -271,6 +271,22 @@ void testAcceptedStateLoggedOncePerTimestep(SimulationConstants constants) {
 } // namespace
 
 int main() {
+    {
+        TimestepResult scratch;
+        scratch.temperatureLayer = {1.f, 2.f};
+        scratch.airconPower = {10.f};
+        scratch.massFlowRate = {3.f};
+        scratch.humidityX = {0.01f};
+        scratch.concentrationFlux = {4.f};
+        scratch.heatBalanceMap["room"] = 1.;
+        const auto capacity = scratch.temperatureLayer.capacity();
+        scratch.clearForReuse();
+        expectTrue(scratch.temperatureLayer.capacity() == capacity, "output capacity retained");
+        expectTrue(scratch.temperatureLayer.empty() && scratch.airconPower.empty() &&
+                   scratch.massFlowRate.empty() && scratch.humidityX.empty() &&
+                   scratch.concentrationFlux.empty() && scratch.heatBalanceMap.empty(),
+                   "previous timestep series cleared");
+    }
     SimulationConstants constants{};
     constants.logVerbosity = 0;
     constants.pressureCalc = false;

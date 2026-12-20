@@ -587,11 +587,22 @@ void runSimulation(VentilationNetwork& ventNetwork,
                    long simulationTimestepIndex) {
     simulation::TimestepSolveMetrics localMetrics;
     auto* metrics = metricsIn ? metricsIn : &localMetrics;
-    metrics->offOutletRetryAccepted = 0;
-    metrics->offOutletRetryRejected = 0;
     simulation::Context ctx{ventNetwork, thermalNetwork, humidityNetwork, contaminantNetwork,
                             airconController, constants, logs, timings, meta, metrics,
                             simulationTimestepIndex};
+    TimestepResult scratch;
+    simulation::detail::solveIntoScratch(ctx, scratch);
+    timestepResultOut = std::move(scratch);
+}
+
+void simulation::detail::solveIntoScratch(simulation::Context& ctx, TimestepResult& timestepResultOut) {
+    const auto& constants = ctx.constants;
+    auto& thermalNetwork = ctx.thermal;
+    auto& airconController = ctx.aircon;
+    auto& logs = ctx.logs;
+    auto* metrics = ctx.metrics;
+    metrics->offOutletRetryAccepted = 0;
+    metrics->offOutletRetryRejected = 0;
     bool ordinaryHeating = false;
     bool canRetryOppositeOutlet = false;
     if (constants.temperatureCalc) {

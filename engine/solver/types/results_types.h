@@ -57,6 +57,42 @@ struct TimestepResult {
     // その他（将来の拡張用）
     AirconDataMap humidityMap;
     AirconDataMap concentrationMap;
+
+    // 前回の無効系列や途中で失敗した値を残さず、配列の容量は再利用する。
+    void clearForReuse() {
+        pressure.clear();
+        flowRate.clear();
+        massFlowRate.clear();
+        flowBalanceMap.clear();
+        temperature.clear();
+        temperatureCapacity.clear();
+        temperatureLayer.clear();
+        humidityX.clear();
+        humidityFlux.clear();
+        concentrationC.clear();
+        concentrationFlux.clear();
+        heatRateAdvection.clear();
+        heatRateHeatGeneration.clear();
+        heatRateSolarGain.clear();
+        heatRateNocturnalLoss.clear();
+        heatRateConvection.clear();
+        heatRateConduction.clear();
+        heatRateRadiation.clear();
+        heatRateCapacity.clear();
+        heatBalanceMap.clear();
+        airconSensibleHeat.clear();
+        airconLatentHeat.clear();
+        airconReheat.clear();
+        airconRoomRH.clear();
+        airconHumidityUnmet.clear();
+        airconTemperatureUnmet.clear();
+        airconPower.clear();
+        airconCOP.clear();
+        hrvSensibleHeat.clear();
+        hrvLatentHeat.clear();
+        humidityMap.clear();
+        concentrationMap.clear();
+    }
 };
 
 // シミュレーション結果の履歴を格納する構造体

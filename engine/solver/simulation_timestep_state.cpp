@@ -7,6 +7,8 @@
 #include "aircon/aircon_network_utils.h"
 #include <cstdlib>
 #include "simulation_runner.h"
+#include "simulation_context.h"
+#include <utility>
 #include "utils/utils.h"
 
 #include <boost/range/iterator_range.hpp>
@@ -223,9 +225,9 @@ void advanceTimestep(TimestepStateUpdater& state,
         const bool selected = eligible && !oppositeStart && state.selector.choose(bucket, ductNewton);
         stepMetrics.autoNewton = selected;
         try {
-            runSimulation(ventNetwork, thermalNetwork, humidityNetwork, contaminantNetwork,
-                          airconController, constants, timestepResult, logs, timings,
-                          stepMeta, &stepMetrics, timestepIndex);
+            Context ctx{ventNetwork, thermalNetwork, humidityNetwork, contaminantNetwork,
+                        airconController, constants, logs, timings, stepMeta, &stepMetrics, timestepIndex};
+            detail::solveIntoScratch(ctx, state.resultScratch);
         } catch (...) {
             appendTimestepDiagnostics(runMetrics, stepMetrics, timestepIndex);
             throw;
@@ -254,6 +256,7 @@ void advanceTimestep(TimestepStateUpdater& state,
     airconController.endOnOffDurationTimestep(thermalNetwork);
 
     state.retainTemperatures(thermalNetwork);
+    std::swap(timestepResult, state.resultScratch);
 }
 
 } // namespace simulation
