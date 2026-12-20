@@ -1,3 +1,4 @@
+#include "output_series.h"
 #include "simulation_data_profile.h"
 #include "simulation_runner_helpers.h"
 
@@ -26,16 +27,7 @@ inline int activeCouplingStateCount(const SimulationConstants& constants) {
 } // namespace
 
 void convertDoublesToF32(std::vector<float>& dst, const std::vector<double>& src) {
-    simulation::data_profile::Timer dataTimer(simulation::data_profile::Phase::Convert);
-    dst.resize(src.size());
-    for (size_t i = 0; i < src.size(); ++i) {
-        const double x = src[i];
-        if (!std::isfinite(x)) {
-            throw std::runtime_error(
-                "non-finite value in timestep result (index=" + std::to_string(i) + ")");
-        }
-        dst[i] = static_cast<float>(x);
-    }
+    writeOutputSeries(dst, src.size(), [&](std::size_t i) { return src[i]; });
 }
 
 double calculateMaxAbsDiff(const std::vector<double>& oldValues, const std::vector<double>& newValues) {

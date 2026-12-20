@@ -1,3 +1,4 @@
+#include "output_series.h"
 #include "network/thermal_network.h"
 
 #include <algorithm>
@@ -383,3 +384,29 @@ std::vector<double> ThermalNetwork::collectHeatRateValuesCapacity() const {
     return values;
 }
 
+void ThermalNetwork::collectThermalSeries(TimestepResult& out) const {
+    (void)getTemperatureKeys();
+    const auto temperatures = [&](auto& dst, const auto& vertices) {
+        simulation::detail::writeOutputSeries(dst, vertices.size(), [&](std::size_t i) {
+            return graph[vertices[i]].current_t;
+        });
+    };
+    temperatures(out.temperature, temperatureVerticesOrdered);
+    temperatures(out.temperatureCapacity, temperatureVerticesOrderedCapacity);
+    temperatures(out.temperatureLayer, temperatureVerticesOrderedLayer);
+
+    (void)getHeatRateKeysAdvection(); // initializes all heat-rate groups
+    const auto heatRates = [&](auto& dst, const auto& edges) {
+        simulation::detail::writeOutputSeries(dst, edges.size(), [&](std::size_t i) {
+            return graph[edges[i]].heat_rate;
+        });
+    };
+    heatRates(out.heatRateAdvection, heatRateEdgesOrderedAdvection);
+    heatRates(out.heatRateHeatGeneration, heatRateEdgesOrderedHeatGeneration);
+    heatRates(out.heatRateSolarGain, heatRateEdgesOrderedSolarGain);
+    heatRates(out.heatRateNocturnalLoss, heatRateEdgesOrderedNocturnalLoss);
+    heatRates(out.heatRateConvection, heatRateEdgesOrderedConvection);
+    heatRates(out.heatRateConduction, heatRateEdgesOrderedConduction);
+    heatRates(out.heatRateRadiation, heatRateEdgesOrderedRadiation);
+    heatRates(out.heatRateCapacity, heatRateEdgesOrderedCapacity);
+}

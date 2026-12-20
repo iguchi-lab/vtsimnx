@@ -1,3 +1,4 @@
+#include <limits>
 #include <iostream>
 #include <sstream>
 #include <stdexcept>
@@ -86,6 +87,50 @@ int main() {
     const std::vector<VertexProperties> nodes = {makeNode("A"), makeNode("B")};
     const std::vector<EdgeProperties> ventEdges = {makeVentEdge("A->B", "A", "B")};
     const std::vector<EdgeProperties> thEdges = {makeThermalEdge("T_A->B", "A", "B")};
+
+    {
+        ThermalNetwork thermal;
+        VentilationNetwork vent;
+        auto reversedNodes = nodes;
+        std::reverse(reversedNodes.begin(), reversedNodes.end());
+        thermal.buildFromData(reversedNodes, thEdges, ventEdges, constants, logs);
+        vent.buildFromData(reversedNodes, ventEdges, constants, logs);
+        auto& tg = thermal.getGraph();
+        auto& vg = vent.getGraph();
+        tg[0].current_t = 23.123456789;
+        vg[0].current_p = -0.123456789;
+        vg[*boost::edges(vg).first].flow_rate = -0.123456789;
+        TimestepResult out;
+        thermal.collectThermalSeries(out);
+        vent.collectVentilationSeries(out, true, true);
+        auto check = [](const std::vector<float>& actual, const std::vector<double>& old) {
+            expectTrue(actual == std::vector<float>(old.begin(), old.end()), "direct float series mismatch");
+        };
+        check(out.temperature, thermal.collectTemperatureValues());
+        check(out.temperatureCapacity, thermal.collectTemperatureValuesCapacity());
+        check(out.temperatureLayer, thermal.collectTemperatureValuesLayer());
+        check(out.heatRateAdvection, thermal.collectHeatRateValuesAdvection());
+        check(out.heatRateHeatGeneration, thermal.collectHeatRateValuesHeatGeneration());
+        check(out.heatRateSolarGain, thermal.collectHeatRateValuesSolarGain());
+        check(out.heatRateNocturnalLoss, thermal.collectHeatRateValuesNocturnalLoss());
+        check(out.heatRateConvection, thermal.collectHeatRateValuesConvection());
+        check(out.heatRateConduction, thermal.collectHeatRateValuesConduction());
+        check(out.heatRateRadiation, thermal.collectHeatRateValuesRadiation());
+        check(out.heatRateCapacity, thermal.collectHeatRateValuesCapacity());
+        check(out.pressure, vent.collectPressureValues());
+        check(out.flowRate, vent.collectFlowRateValues());
+        check(out.massFlowRate, vent.collectMassFlowRateValues());
+        vent.collectVentilationSeries(out, false, false);
+        expectTrue(out.pressure.empty() && out.massFlowRate.empty(), "disabled series");
+        check(out.flowRate, vent.collectFlowRateValues());
+        tg[0].current_t = std::numeric_limits<double>::quiet_NaN();
+        bool rejected = false;
+        try { thermal.collectThermalSeries(out); }
+        catch (const std::runtime_error& e) {
+            rejected = std::string(e.what()).find("non-finite value in timestep result") == 0;
+        }
+        expectTrue(rejected, "finite check on direct output");
+    }
 
     // VentilationNetwork: build twice should not accumulate vertices/edges
     {

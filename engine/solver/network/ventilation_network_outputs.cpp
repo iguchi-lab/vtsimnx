@@ -1,3 +1,4 @@
+#include "output_series.h"
 #include "network/ventilation_network.h"
 #include "types/common_types.h"
 #include "transport/concentration_flow.h"
@@ -201,3 +202,26 @@ FlowRateMap VentilationNetwork::collectFlowRateMap() const {
     return out;
 }
 
+void VentilationNetwork::collectVentilationSeries(TimestepResult& out, bool pressure, bool mass) const {
+    using simulation::detail::writeOutputSeries;
+    if (pressure) {
+        (void)getPressureKeys();
+        writeOutputSeries(out.pressure, pressureVerticesOrdered.size(), [&](std::size_t i) {
+            return graph[pressureVerticesOrdered[i]].current_p;
+        });
+    } else {
+        out.pressure.clear();
+    }
+    (void)getFlowRateKeys();
+    writeOutputSeries(out.flowRate, flowRateEdgesOrdered.size(), [&](std::size_t i) {
+        return graph[flowRateEdgesOrdered[i]].flow_rate;
+    });
+    if (mass) {
+        writeOutputSeries(out.massFlowRate, flowRateEdgesOrdered.size(), [&](std::size_t i) {
+            const auto& ep = graph[flowRateEdgesOrdered[i]];
+            return PhysicalConstants::DENSITY_DRY_AIR * ep.flow_rate * ep.advection_density_ratio;
+        });
+    } else {
+        out.massFlowRate.clear();
+    }
+}
