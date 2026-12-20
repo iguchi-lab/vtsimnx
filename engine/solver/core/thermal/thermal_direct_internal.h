@@ -195,9 +195,6 @@ struct SparseLUCache {
     Eigen::SparseMatrix<double> A;
     std::vector<std::vector<int>> valuePtrIndexByRow; // system.colIndices と同型
     Eigen::SparseLU<Eigen::SparseMatrix<double>> solver;
-    // Woodbury: LU は valuesAtFactorize の係数行列のまま。A は最新係数。
-    std::vector<double> valuesAtFactorize;
-    bool woodburyActive = false;
 };
 
 struct SparseCholeskyCache {
@@ -231,8 +228,6 @@ struct DirectTStats {
     std::uint64_t cholFactorize = 0;
     std::uint64_t solveCached = 0;
     std::uint64_t solveFull = 0;
-    std::uint64_t solveWoodbury = 0;
-    std::uint64_t woodburyFallback = 0;
     std::uint64_t rhsSolutionReuse = 0;
     std::uint64_t postprocessReuse = 0;
 };
@@ -364,31 +359,6 @@ bool solveWithCachedFactorization(DirectTSolverContext& ctx,
                                  double tolerance,
                                  std::ostream& logFile,
                                  std::string& methodLabel);
-
-/** flow/enable/湿度以外が変わらず aircon ON/OFF または設定行だけが変わるか。 */
-bool isAirconSetOnlyCoeffSigChange(const CoeffSignatureBreakdown& prev,
-                                   const CoeffSignatureBreakdown& cur);
-
-/** 分析済み疎行列に LinearSystem の係数だけを流し込む（パターン不変）。 */
-bool syncSparseMatrixValuesFromSystem(SparseLUCache& sparseLu, const LinearSystem& system);
-
-void captureSparseLuValuesAtFactorize(SparseLUCache& sparseLu);
-
-/** 空調行切替の Woodbury 用に、既存の疎行列から LU 基準を遅延構築する。 */
-bool ensureLuFactorizeBaseForWoodbury(DirectTSolverContext& ctx, std::ostream& logFile);
-
-/**
- * キャッシュ LU（基準係数）に対し A = A0 + 低ランク更新を Woodbury で解く。
- * woodburyActive でない場合は通常の LU solve にフォールバックする。
- */
-bool solveSparseLuWoodbury(DirectTSolverContext& ctx,
-                           const LinearSystem& system,
-                           const Eigen::VectorXd& b,
-                           Eigen::VectorXd& sol,
-                           double tolerance,
-                           std::ostream& logFile,
-                           const std::string& scope,
-                           std::string& methodLabel);
 
 void resetOptionalDirectSolverCaches(DirectTSolverContext& ctx);
 

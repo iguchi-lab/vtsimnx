@@ -1,4 +1,3 @@
-#include <cstdlib>
 #include <iostream>
 #include <sstream>
 #include <string>
@@ -35,8 +34,6 @@ EdgeProperties* findEdgeByUniqueId(Graph& g, const std::string& uid) {
 } // namespace
 
 int main() {
-    // Woodbury 経路のカウンタ検証のため単体テストだけオプトインする。
-    setenv("VTSIMNX_THERMAL_WOODBURY", "1", 1);
     // ------------------------------------------------------------
     // DirectT: 係数シグネチャが同一なら rhsOnlyBuild/solveCached に入ること
     // ------------------------------------------------------------
@@ -149,8 +146,6 @@ int main() {
     expectEqU64(s3.calls, s2.calls + 1, "DirectT: calls increments (3)");
     expectEqU64(s3.fullBuild, s2.fullBuild + 1, "DirectT: aircon toggle -> fullBuild");
     expectEqU64(s3.solveFull, s2.solveFull + 1, "DirectT: aircon toggle -> solveFull entry");
-    expectEqU64(s3.solveWoodbury, s2.solveWoodbury + 1, "DirectT: aircon toggle -> Woodbury solve");
-    expectEqU64(s3.luFactorize, s2.luFactorize, "DirectT: aircon toggle skips LU refactorize");
     expectEqU64(s3.rhsPrecomputeRebuild, s2.rhsPrecomputeRebuild,
                 "DirectT: coeff change skips unused rhs precompute");
 

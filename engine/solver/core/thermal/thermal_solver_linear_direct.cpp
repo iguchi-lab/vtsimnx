@@ -393,7 +393,6 @@ DirectTCacheStats getDirectTCacheStats(detail::DirectTSolverContext& ctx) {
     s.fullBuild = stats.fullBuild;
     s.solveCached = stats.solveCached;
     s.solveFull = stats.solveFull;
-    s.solveWoodbury = stats.solveWoodbury;
     s.luFactorize = stats.luFactorize;
     return s;
 }
@@ -541,7 +540,6 @@ void solveTemperaturesLinearDirect(ThermalNetwork& network,
         }
     }
 
-    const detail::CoeffSignatureBreakdown prevCoeffSigBreakdown = ctx.lastCoeffSigBreakdown;
     const detail::CoeffSignatureBreakdown coeffSigBreakdown =
         detail::computeCoeffSignatureBreakdown(graph, ctx.topology);
     const std::uint64_t coeffSig = coeffSigBreakdown.combined();
@@ -577,21 +575,6 @@ void solveTemperaturesLinearDirect(ThermalNetwork& network,
     }
     if (ctx.sparseLu.n != static_cast<int>(n)) { canReuseFactorization = false; ++ctx.stats.reuseMissSizeMismatch; }
     if (ctx.sparseLu.coeffSig != coeffSig) { canReuseFactorization = false; ++ctx.stats.reuseMissCoeffSigMismatch; }
-
-    // Woodbury 低ランク更新は単純な ON/OFF 単体テストでは一致するが、実機ネットワーク
-    // （湿度制御・能力連成）では残差が b スケールまで膨らみ、ERROR ログと設定温度拘束違反を
-    // 起こす。実装は残し、既定は無効（フル再因子化）。明示オプトイン時のみ有効。
-    static const bool enableWoodburyAirconUpdate = [] {
-        const char* env = std::getenv("VTSIMNX_THERMAL_WOODBURY");
-        return env != nullptr && (std::string(env) == "1" || std::string(env) == "true" ||
-                                  std::string(env) == "TRUE" || std::string(env) == "on");
-    }();
-    bool canWoodburyLowRankUpdate =
-        !ctx.condensedMode && enableWoodburyAirconUpdate &&
-        !canReuseFactorization &&
-        ctx.sparseLu.analyzed &&
-        ctx.sparseLu.n == static_cast<int>(n) &&
-        detail::isAirconSetOnlyCoeffSigChange(prevCoeffSigBreakdown, coeffSigBreakdown);
 
     // 右辺前計算は行列再利用時だけ使う。湿りエンタルピー連成では係数が毎反復変わり、
     // 先に組むと fullBuild と二重になる。固定温度行だけは検算用に常に同期する。
@@ -676,50 +659,14 @@ void solveTemperaturesLinearDirect(ThermalNetwork& network,
         }
     } else if (!solved) {
         ++ctx.stats.solveFull;
-        if (canWoodburyLowRankUpdate && !ctx.sparseLu.factorized) {
-            canWoodburyLowRankUpdate =
-                detail::ensureLuFactorizeBaseForWoodbury(ctx, logFile);
-        }
-        if (canWoodburyLowRankUpdate &&
-            detail::syncSparseMatrixValuesFromSystem(ctx.sparseLu, ctx.system)) {
-            if (ctx.rhsBuffer.size() != static_cast<int>(n)) ctx.rhsBuffer.resize(static_cast<int>(n));
-            for (size_t i = 0; i < n; ++i) ctx.rhsBuffer[static_cast<int>(i)] = ctx.system.b[i];
-            Eigen::VectorXd woodburySol;
-            solved = detail::solveSparseLuWoodbury(
-                ctx,
-                ctx.system,
-                ctx.rhsBuffer,
-                woodburySol,
-                effectiveThermalLinearResidualRelativeTolerance(constants),
-                logFile,
-                "DirectT",
-                method);
-            if (solved) {
-                for (size_t i = 0; i < n; ++i) temperatures[i] = woodburySol[static_cast<int>(i)];
-            } else {
-                // sync 済みの現行 A に対し、基準 LU は A0 のままなので再因子化させる。
-                ctx.sparseLu.factorized = false;
-                ctx.sparseLu.woodburyActive = false;
-                ctx.sparseLu.valuesAtFactorize.clear();
-                ctx.chol.factorized = false;
-#if defined(VTSIMNX_USE_KLU) && (VTSIMNX_USE_KLU)
-                ctx.klu.factorized = false;
-#endif
-            }
-        }
-        if (!solved) {
-            solved = detail::solveSparseDirect(
-                ctx,
-                ctx.system,
-                temperatures,
-                effectiveThermalLinearResidualRelativeTolerance(constants),
-                logFile,
-                method);
-        }
+        solved = detail::solveSparseDirect(
+            ctx,
+            ctx.system,
+            temperatures,
+            effectiveThermalLinearResidualRelativeTolerance(constants),
+            logFile,
+            method);
         if (solved) {
-            if (!ctx.topology.coeffRelevantAirconVertices.empty()) {
-                detail::ensureLuFactorizeBaseForWoodbury(ctx, logFile);
-            }
             ctx.sparseLu.coeffSig = coeffSig;
         }
     }

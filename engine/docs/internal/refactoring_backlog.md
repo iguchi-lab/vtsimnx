@@ -161,7 +161,7 @@ solver 本体の catch (...) は以下の7か所。試験と同梱ライブラ�
 
 ### ②③⑩⑪　実験・互換経路の扱い
 
-- Picard、Anderson、直接 Newton は test_app_smoke の明示モードと比較用に維持。Woodbury は test_thermal_direct_cache と test_thermal_direct_woodbury が参照し、既定OFFを維持する。未使用と判断できる実験はなかった。
+- Picard、Anderson、直接 Newton は test_app_smoke の明示モードと比較用に維持。Woodbury は #461 で削除し、空調発停時の検証は通常の再因子分解で継続する。
 - COUPLING の未指定は対象条件で自動選択、0は従来法。逐次法は基準解と不採用時の復帰に必要。sequential_hvac は機器負荷を揃えた比較用で、明示時の冷暖房能力制限には auto_hvac または newton_hvac を使う。
 - ダクトの5設定は [環境変数表](../solver_env_vars.md) に従う。solver_provenance.h は未指定を null、空文字と0は文字列で記録。再現時は未指定を明示OFFで置き換えない。最低速度再試行は湿り空気方式の低負荷冷房で運転点を再評価するために維持。診断は再試行と解法の採否を比較するために残す。
 - registerModelForTesting の利用は tests_cpp の共通部品・風量・潜熱・電力試験に限定。モック登録の移管時にはキー順、再登録、質量流量と電力の照合を保つ。
