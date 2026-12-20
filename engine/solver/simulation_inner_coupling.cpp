@@ -243,6 +243,86 @@ std::optional<TemperatureTrial> evaluateFanTrial(
     return TemperatureTrial{unphysicalTemperature, dominant, signedChange, rawTemperatureChange};
 }
 
+double trialTemperatureRelaxation(const InnerCouplingContext& ctx,
+                                  detail::InnerCouplingState& state,
+                                  const TemperatureTrial& trial) {
+    auto& history = state.history;
+    const auto coupledIter = state.coupledIter;
+    const auto dominant = trial.dominant;
+    const double signedChange = trial.signedChange;
+    const double rawTemperatureChange = trial.rawTemperatureChange;
+    const double tol = couplingTemperatureTol(ctx.constants);
+    double temperatureAlpha = couplingTemperatureRelaxation(
+        ctx.constants.temperatureRelaxation,
+        coupledIter,
+        rawTemperatureChange,
+        history.prevRawTemperatureChange,
+        tol);
+    // 大きい側だけが既に緩和される往復も、実際の更新幅で検出する。
+    // 収束判定には従来どおり緩和前の変化量も使う。
+    const double observedChange = rawTemperatureChange > 10.0 * tol
+        ? temperatureAlpha * signedChange : signedChange;
+    // Counterflow can reverse near equal room temperatures while the
+    // moisture balance still oscillates. Keep the original acceptance tests.
+    const bool alternating = history.oscillation.update(dominant, observedChange, tol, history.humidityPending);
+    if (ctx.constants.pressureCalc && history.oscillation.persistentCycle()) {
+        state.refinePressure = true;
+    }
+    const bool slowReversal = ctx.fanSearch && ctx.constants.pressureCalc &&
+        history.largeOscillation.update(dominant, signedChange, tol);
+    if (alternating || history.oscillation.persistentCycle() || slowReversal) {
+        temperatureAlpha = std::min(temperatureAlpha, detail::kCouplingTemperatureStallRelaxation);
+    }
+    // A near two-cycle can survive the first damping stage: with
+    // gain near -1 at alpha=0.5, halving alpha gives gain near 0.
+    // Require repeated same-node reversals and unresolved moisture.
+    // Acceptance still tests the unrelaxed temperature and humidity.
+    if (history.humidityPending && history.oscillation.persistentCycle() &&
+        coupledIter > detail::effectiveMaxCouplingIterations(ctx.constants) / 2) {
+        // Keep the step while the dominant node switches between
+        // the room and the recovery outlet. Reset on a fan change.
+        history.dampMoistureCycle = true;
+    }
+    if (history.dampMoistureCycle) {
+        temperatureAlpha = std::min(temperatureAlpha,
+            0.5 * detail::kCouplingTemperatureStallRelaxation);
+    }
+    return temperatureAlpha;
+}
+
+void updateTrialTemperature(InnerCouplingContext& ctx, detail::InnerCouplingState& state,
+                            const TemperatureTrial& trial, bool hvacSolved, bool logEnabled) {
+    if (!ctx.constants.temperatureCalc) return;
+    if (trial.unphysicalTemperature) {
+        const auto detail = invalidStateDetail(ctx.thermal.getGraph(), true);
+        auto unit = aircon::airflow::oppositeModeOutletAircon(
+            ctx.thermal, ctx.ventilation,
+            detail::kCouplingTemperatureAbsMin, detail::kCouplingTemperatureAbsMax);
+        if (!unit.empty()) throw OppositeModeOutletTemperatureError(detail, std::move(unit));
+        throw ThermalDomainError(detail);
+    }
+    const double rawTemperatureChange = trial.rawTemperatureChange;
+    // Only relax a Picard retry. A single temperature solve must keep the
+    // full coil temperature change immediately after starting the unit.
+    if (!hvacSolved && !state.history.reuseDryState && needsInnerCoupledIteration(ctx.constants)) {
+        const double temperatureAlpha = trialTemperatureRelaxation(ctx, state, trial);
+        state.passTemperatureAlpha = temperatureAlpha;
+        relaxTemperatureByVertex(ctx.thermal.getGraph(), ctx.ventilation, state.snap.temperature,
+                                 temperatureAlpha);
+        if (ctx.constants.pressureCalc) {
+            ctx.ventilation.syncTemperaturesFromThermalNetwork(ctx.thermal);
+        }
+        if (logEnabled && temperatureAlpha < 1.0) {
+            writeDomainLog(
+                ctx.logs,
+                "連成",
+                "温度緩和: alpha=" + std::to_string(temperatureAlpha) +
+                    ", 生温度変化量: " + std::to_string(rawTemperatureChange) + " K");
+        }
+    }
+    state.history.prevRawTemperatureChange = rawTemperatureChange;
+}
+
 } // namespace
 
 void runDecoupledHumidityStep(InnerCouplingContext& ctx,
@@ -460,71 +540,7 @@ void runInnerCoupling(InnerCouplingContext& ctx,
         if (hvacSolved && !unphysicalTemperature && !humidityActive && !latentActive) return;
         double rawHumidityChange = 0.0;
 
-        if (ctx.constants.temperatureCalc) {
-            if (unphysicalTemperature) {
-                const auto detail = invalidStateDetail(ctx.thermal.getGraph(), true);
-                auto unit = aircon::airflow::oppositeModeOutletAircon(
-                    ctx.thermal, ctx.ventilation,
-                    detail::kCouplingTemperatureAbsMin, detail::kCouplingTemperatureAbsMax);
-                if (!unit.empty()) throw OppositeModeOutletTemperatureError(detail, std::move(unit));
-                throw ThermalDomainError(detail);
-            } else if (!hvacSolved && !history.reuseDryState && needsInnerCoupledIteration(ctx.constants)) {
-                // 20K 混合は Picard 再反復があるときだけ。温度だけの 1 回解に
-                // 掛けると空調 ON 直後のコイル ΔT が切れ、次ステップで除熱になる。
-                const double tol = couplingTemperatureTol(ctx.constants);
-                double temperatureAlpha = couplingTemperatureRelaxation(
-                    ctx.constants.temperatureRelaxation,
-                    coupledIter,
-                    rawTemperatureChange,
-                    history.prevRawTemperatureChange,
-                    tol);
-                // 大きい側だけが既に緩和される往復も、実際の更新幅で検出する。
-                // 収束判定には従来どおり緩和前の変化量も使う。
-                const double observedChange = rawTemperatureChange > 10.0 * tol
-                    ? temperatureAlpha * signedChange : signedChange;
-                // Counterflow can reverse near equal room temperatures while the
-                // moisture balance still oscillates. Keep the original acceptance tests.
-                const bool alternating = history.oscillation.update(dominant, observedChange, tol, history.humidityPending);
-                if (ctx.constants.pressureCalc && history.oscillation.persistentCycle()) {
-                    state.refinePressure = true;
-                }
-                const bool slowReversal = ctx.fanSearch && ctx.constants.pressureCalc &&
-                    history.largeOscillation.update(dominant, signedChange, tol);
-                if (alternating || history.oscillation.persistentCycle() || slowReversal) {
-                    temperatureAlpha = std::min(temperatureAlpha, detail::kCouplingTemperatureStallRelaxation);
-                }
-                // A near two-cycle can survive the first damping stage: with
-                // gain near -1 at alpha=0.5, halving alpha gives gain near 0.
-                // Require repeated same-node reversals and unresolved moisture.
-                // Acceptance still tests the unrelaxed temperature and humidity.
-                if (history.humidityPending && history.oscillation.persistentCycle() &&
-                    coupledIter > detail::effectiveMaxCouplingIterations(ctx.constants) / 2) {
-                    // Keep the step while the dominant node switches between
-                    // the room and the recovery outlet. Reset on a fan change.
-                    history.dampMoistureCycle = true;
-                }
-                if (history.dampMoistureCycle) {
-                    temperatureAlpha = std::min(temperatureAlpha,
-                        0.5 * detail::kCouplingTemperatureStallRelaxation);
-                }
-                state.passTemperatureAlpha = temperatureAlpha;
-                relaxTemperatureByVertex(ctx.thermal.getGraph(), ctx.ventilation, snap.temperature,
-                                         temperatureAlpha);
-                if (ctx.constants.pressureCalc) {
-                    ctx.ventilation.syncTemperaturesFromThermalNetwork(ctx.thermal);
-                }
-                if (logEnabled && temperatureAlpha < 1.0) {
-                    writeDomainLog(
-                        ctx.logs,
-                        "連成",
-                        "温度緩和: alpha=" + std::to_string(temperatureAlpha) +
-                            ", 生温度変化量: " + std::to_string(rawTemperatureChange) + " K");
-                }
-                history.prevRawTemperatureChange = rawTemperatureChange;
-            } else {
-                history.prevRawTemperatureChange = rawTemperatureChange;
-            }
-        }
+        updateTrialTemperature(ctx, state, *trial, hvacSolved, logEnabled);
 
         if (humidityActive) {
             const auto sharedNodeState = makeSharedNodeStateArgs(ctx.thermal);
