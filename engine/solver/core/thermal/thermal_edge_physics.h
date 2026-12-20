@@ -79,6 +79,20 @@ inline double vapourInjectionRate(const EdgeProperties& ep) {
         ? ep.current_humidity_generation : 0.0;
 }
 
+// Inlet heat of an operating coil is handled by its equipment constraint.
+// Use the same downstream node and exclusion in coefficients, RHS and output.
+struct AdvectionDestination {
+    Vertex vertex;
+    bool receivesHeat;
+};
+
+inline AdvectionDestination advectionDestination(const Graph& graph, const EdgeProperties& ep,
+                                                 Vertex sv, Vertex tv) {
+    if (ep.flow_rate > 0.)
+        return {tv, !(ep.is_aircon_inflow && graph[tv].on)};
+    return {sv, !(graph[sv].getTypeCode() == VertexProperties::TypeCode::Aircon && graph[sv].on)};
+}
+
 // 温度に比例する係数だけを組み立てる（conductance / advection の a0,b0）。
 // 湿りエンタルピーの温度非依存項は assembleMoistConstRhsAtNode 側。
 template <typename AddCoeffOrKnown>
@@ -143,37 +157,24 @@ inline void assembleTemperatureCoeffsAtNode(const Graph& graph,
         double flowRate = ep.flow_rate;
         if (std::abs(flowRate) < archenv::FLOW_RATE_MIN) return;
 
+        const auto destination = advectionDestination(graph, ep, sv, tv);
+        if (!destination.receivesHeat || destination.vertex != v) return;
+        double mCpS, mCpT;
         if (moistOn) {
             const double mDot = thermal_moist_air::massFlowKgPerS(flowRate) * ep.advection_density_ratio;
-            const double cpS = thermal_moist_air::moistAirCp(graph[sv].current_x);
-            const double cpT = thermal_moist_air::moistAirCp(graph[tv].current_x);
-            if (flowRate > 0) {
-                if (tv == v && !(ep.is_aircon_inflow && graph[tv].on)) {
-                    addCoeffOrKnown(sv, f * (+mDot * cpS));
-                    addCoeffOrKnown(tv, f * (-mDot * cpT));
-                }
-            } else {
-                if (sv == v && !(graph[sv].getTypeCode() == VertexProperties::TypeCode::Aircon &&
-                                 graph[sv].on)) {
-                    addCoeffOrKnown(tv, f * (-mDot * cpT));
-                    addCoeffOrKnown(sv, f * (+mDot * cpS));
-                }
-            }
-            return;
-        }
-
-        const double mDotCp = archenv::DENSITY_DRY_AIR * archenv::SPECIFIC_HEAT_AIR * flowRate *
-                              ep.advection_density_ratio;
-        if (flowRate > 0) {
-            if (tv == v && !(ep.is_aircon_inflow && graph[tv].on)) {
-                addCoeffOrKnown(sv, f * (+mDotCp));
-                addCoeffOrKnown(tv, f * (-mDotCp));
-            }
+            mCpS = mDot * thermal_moist_air::moistAirCp(graph[sv].current_x);
+            mCpT = mDot * thermal_moist_air::moistAirCp(graph[tv].current_x);
         } else {
-            if (sv == v && !(graph[sv].getTypeCode() == VertexProperties::TypeCode::Aircon && graph[sv].on)) {
-                addCoeffOrKnown(tv, f * (-mDotCp));
-                addCoeffOrKnown(sv, f * (+mDotCp));
-            }
+            mCpS = mCpT = archenv::DENSITY_DRY_AIR * archenv::SPECIFIC_HEAT_AIR * flowRate *
+                          ep.advection_density_ratio;
+        }
+        // Keep coefficient insertion order for forward and reverse flow.
+        if (flowRate > 0.) {
+            addCoeffOrKnown(sv, f * (+mCpS));
+            addCoeffOrKnown(tv, f * (-mCpT));
+        } else {
+            addCoeffOrKnown(tv, f * (-mCpT));
+            addCoeffOrKnown(sv, f * (+mCpS));
         }
         return;
     }
@@ -204,16 +205,8 @@ inline void assembleMoistConstRhsAtNode(const Graph& graph,
         const double xt = graph[tv].current_x;
         // 流入 = mDot*(h_s-h_t) → A*T = -hs - mDot*Lv*(xs-xt) のため b へ -潜熱項
         const double latentW = mDot * Lv * (xs - xt);
-        if (flowRate > 0) {
-            if (tv == v && !(ep.is_aircon_inflow && graph[tv].on)) {
-                addRhs(f * (-latentW));
-            }
-        } else {
-            if (sv == v && !(graph[sv].getTypeCode() == VertexProperties::TypeCode::Aircon &&
-                             graph[sv].on)) {
-                addRhs(f * (-latentW));
-            }
-        }
+        const auto destination = advectionDestination(graph, ep, sv, tv);
+        if (destination.receivesHeat && destination.vertex == v) addRhs(f * (-latentW));
         return;
     }
 
@@ -289,13 +282,11 @@ inline EdgePostprocessEval evaluatePostprocess(const Graph& graph,
         double Q = moistOn ? HeatCalculation::calcAdvectionHeatMoist(
                                  Ts, graph[sv].current_x, Tt, graph[tv].current_x, ep)
                            : HeatCalculation::calcAdvectionHeat(Ts, Tt, ep);
-        if (ep.flow_rate > 0) {
-            if (ep.is_aircon_inflow && graph[tv].on) Q = 0.0;
-            r.addTgt = Q;
-        } else {
-            if (graph[sv].getTypeCode() == VertexProperties::TypeCode::Aircon && graph[sv].on) Q = 0.0;
-            r.addSrc = Q;
-        }
+        const auto destination = advectionDestination(graph, ep, sv, tv);
+        if (!destination.receivesHeat) Q = 0.0;
+        // Match the original convention even for a self-loop.
+        if (ep.flow_rate > 0.) r.addTgt = Q;
+        else r.addSrc = Q;
         r.heatRate = Q;  // Advection only; injection is a separate target-node source.
         if (moistOn)
             r.addTgt += vapourInjectionRate(ep) *
