@@ -875,64 +875,8 @@ int runVtsimnxSolverApp(const char* inputPath, const char* outputPath) {
         return 1;
     }
 
-    // 出力ファイルのバッファを大きくしてI/Oオーバーヘッドを低減
-    constexpr size_t kFileBufferBytes = 1u << 20; // 1MiB
-    std::vector<char> logBuf(kFileBufferBytes);
-    std::vector<char> ventPressureBuf(kFileBufferBytes);
-    std::vector<char> ventFlowRateBuf(kFileBufferBytes);
-    std::vector<char> thermalTemperatureBuf(kFileBufferBytes);
-    std::vector<char> thermalTemperatureCapacityBuf(kFileBufferBytes);
-    std::vector<char> thermalTemperatureLayerBuf(kFileBufferBytes);
-    std::vector<char> humidityXBuf(kFileBufferBytes);
-    std::vector<char> humidityFluxBuf(kFileBufferBytes);
-    std::vector<char> concentrationCBuf(kFileBufferBytes);
-    std::vector<char> concentrationFluxBuf(kFileBufferBytes);
-    std::vector<char> thermalHeatRateAdvectionBuf(kFileBufferBytes);
-    std::vector<char> thermalHeatRateHeatGenerationBuf(kFileBufferBytes);
-    std::vector<char> thermalHeatRateSolarGainBuf(kFileBufferBytes);
-    std::vector<char> thermalHeatRateNocturnalLossBuf(kFileBufferBytes);
-    std::vector<char> thermalHeatRateConvectionBuf(kFileBufferBytes);
-    std::vector<char> thermalHeatRateConductionBuf(kFileBufferBytes);
-    std::vector<char> thermalHeatRateRadiationBuf(kFileBufferBytes);
-    std::vector<char> thermalHeatRateCapacityBuf(kFileBufferBytes);
-    std::vector<char> airconSensibleHeatBuf(kFileBufferBytes);
-    std::vector<char> airconLatentHeatBuf(kFileBufferBytes);
-    std::vector<char> airconReheatBuf(kFileBufferBytes);
-    std::vector<char> airconRoomRHBuf(kFileBufferBytes);
-    std::vector<char> airconHumidityUnmetBuf(kFileBufferBytes);
-    std::vector<char> airconTemperatureUnmetBuf(kFileBufferBytes);
-    std::vector<char> airconPowerBuf(kFileBufferBytes);
-    std::vector<char> airconCOPBuf(kFileBufferBytes);
-    std::vector<char> hrvSensibleHeatBuf(kFileBufferBytes);
-    std::vector<char> hrvLatentHeatBuf(kFileBufferBytes);
-    logFile.rdbuf()->pubsetbuf(logBuf.data(), static_cast<std::streamsize>(logBuf.size()));
-    ventPressureFile.rdbuf()->pubsetbuf(ventPressureBuf.data(), static_cast<std::streamsize>(ventPressureBuf.size()));
-    ventFlowRateFile.rdbuf()->pubsetbuf(ventFlowRateBuf.data(), static_cast<std::streamsize>(ventFlowRateBuf.size()));
-    thermalTemperatureFile.rdbuf()->pubsetbuf(thermalTemperatureBuf.data(), static_cast<std::streamsize>(thermalTemperatureBuf.size()));
-    thermalTemperatureCapacityFile.rdbuf()->pubsetbuf(thermalTemperatureCapacityBuf.data(), static_cast<std::streamsize>(thermalTemperatureCapacityBuf.size()));
-    thermalTemperatureLayerFile.rdbuf()->pubsetbuf(thermalTemperatureLayerBuf.data(), static_cast<std::streamsize>(thermalTemperatureLayerBuf.size()));
-    humidityXFile.rdbuf()->pubsetbuf(humidityXBuf.data(), static_cast<std::streamsize>(humidityXBuf.size()));
-    humidityFluxFile.rdbuf()->pubsetbuf(humidityFluxBuf.data(), static_cast<std::streamsize>(humidityFluxBuf.size()));
-    concentrationCFile.rdbuf()->pubsetbuf(concentrationCBuf.data(), static_cast<std::streamsize>(concentrationCBuf.size()));
-    concentrationFluxFile.rdbuf()->pubsetbuf(concentrationFluxBuf.data(), static_cast<std::streamsize>(concentrationFluxBuf.size()));
-    thermalHeatRateAdvectionFile.rdbuf()->pubsetbuf(thermalHeatRateAdvectionBuf.data(), static_cast<std::streamsize>(thermalHeatRateAdvectionBuf.size()));
-    thermalHeatRateHeatGenerationFile.rdbuf()->pubsetbuf(thermalHeatRateHeatGenerationBuf.data(), static_cast<std::streamsize>(thermalHeatRateHeatGenerationBuf.size()));
-    thermalHeatRateSolarGainFile.rdbuf()->pubsetbuf(thermalHeatRateSolarGainBuf.data(), static_cast<std::streamsize>(thermalHeatRateSolarGainBuf.size()));
-    thermalHeatRateNocturnalLossFile.rdbuf()->pubsetbuf(thermalHeatRateNocturnalLossBuf.data(), static_cast<std::streamsize>(thermalHeatRateNocturnalLossBuf.size()));
-    thermalHeatRateConvectionFile.rdbuf()->pubsetbuf(thermalHeatRateConvectionBuf.data(), static_cast<std::streamsize>(thermalHeatRateConvectionBuf.size()));
-    thermalHeatRateConductionFile.rdbuf()->pubsetbuf(thermalHeatRateConductionBuf.data(), static_cast<std::streamsize>(thermalHeatRateConductionBuf.size()));
-    thermalHeatRateRadiationFile.rdbuf()->pubsetbuf(thermalHeatRateRadiationBuf.data(), static_cast<std::streamsize>(thermalHeatRateRadiationBuf.size()));
-    thermalHeatRateCapacityFile.rdbuf()->pubsetbuf(thermalHeatRateCapacityBuf.data(), static_cast<std::streamsize>(thermalHeatRateCapacityBuf.size()));
-    airconSensibleHeatFile.rdbuf()->pubsetbuf(airconSensibleHeatBuf.data(), static_cast<std::streamsize>(airconSensibleHeatBuf.size()));
-    airconLatentHeatFile.rdbuf()->pubsetbuf(airconLatentHeatBuf.data(), static_cast<std::streamsize>(airconLatentHeatBuf.size()));
-    airconReheatFile.rdbuf()->pubsetbuf(airconReheatBuf.data(), static_cast<std::streamsize>(airconReheatBuf.size()));
-    airconRoomRHFile.rdbuf()->pubsetbuf(airconRoomRHBuf.data(), static_cast<std::streamsize>(airconRoomRHBuf.size()));
-    airconHumidityUnmetFile.rdbuf()->pubsetbuf(airconHumidityUnmetBuf.data(), static_cast<std::streamsize>(airconHumidityUnmetBuf.size()));
-    airconTemperatureUnmetFile.rdbuf()->pubsetbuf(airconTemperatureUnmetBuf.data(), static_cast<std::streamsize>(airconTemperatureUnmetBuf.size()));
-    airconPowerFile.rdbuf()->pubsetbuf(airconPowerBuf.data(), static_cast<std::streamsize>(airconPowerBuf.size()));
-    airconCOPFile.rdbuf()->pubsetbuf(airconCOPBuf.data(), static_cast<std::streamsize>(airconCOPBuf.size()));
-    hrvSensibleHeatFile.rdbuf()->pubsetbuf(hrvSensibleHeatBuf.data(), static_cast<std::streamsize>(hrvSensibleHeatBuf.size()));
-    hrvLatentHeatFile.rdbuf()->pubsetbuf(hrvLatentHeatBuf.data(), static_cast<std::streamsize>(hrvLatentHeatBuf.size()));
+    // ofstream の既定バッファを使う。open 後の pubsetbuf は
+    // libstdc++ では効果がなく、ファイルごとの 1 MiB 配列が残るだけだった。
 
     InputData inputData;
     std::string err;
@@ -1000,7 +944,6 @@ int runVtsimnxSolverApp(const char* inputPath, const char* outputPath) {
         }
     }
     std::ofstream ventMassFlowRateFile;
-    std::vector<char> ventMassFlowRateBuf;
     if (ventMassFlowRateRequested) {
         const std::filesystem::path ventMassFlowRateBinPath = artifactDirPath / ventMassFlowRateBinName;
         ventMassFlowRateFile.open(ventMassFlowRateBinPath, std::ios::out | std::ios::binary | std::ios::trunc);
@@ -1008,9 +951,6 @@ int runVtsimnxSolverApp(const char* inputPath, const char* outputPath) {
             std::cerr << "エラー: 結果ファイルを開けません: " << ventMassFlowRateBinPath << "\n";
             return 1;
         }
-        ventMassFlowRateBuf.resize(kFileBufferBytes);
-        ventMassFlowRateFile.rdbuf()->pubsetbuf(ventMassFlowRateBuf.data(),
-                                                static_cast<std::streamsize>(ventMassFlowRateBuf.size()));
         outFiles.ventMassFlowRateFile = &ventMassFlowRateFile;
     }
 
