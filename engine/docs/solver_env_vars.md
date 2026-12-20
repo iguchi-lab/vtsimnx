@@ -7,8 +7,6 @@
 | 変数 | 未設定時 | 値・適用範囲 |
 |---|---|---|
 | `VTSIMNX_CRIEPI_LIFT_GUARD` | ON | 0 のみ電中研モデルの独自の温度差下限5 Kを無効化（比較検証用）。非正の温度差や未収束で停止する場合がある。 |
-| `VTSIMNX_RH95_AFTER_FAN` | ON | 1: 増風後のRH95湿度候補更新、0: 無効 |
-| `VTSIMNX_RH95_FIRST` | ON | 1: 湿りコイルのRH95候補を先行評価、0: 無効 |
 | `VTSIMNX_THERMAL_DIRECT_LU` | KLU利用可能ならKLU、それ以外はEigen | klu / eigen（lu、sparseluも可）: 直接熱ソルバの分解器選択 |
 
 ## 標準機能の解除と試験機能の指定

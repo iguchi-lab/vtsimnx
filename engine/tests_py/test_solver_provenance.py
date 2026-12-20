@@ -13,9 +13,13 @@ import app.solver_runner as sr
 def test_solver_provenance(isolated_solver, monkeypatch, source_temp, expected):
     monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
     monkeypatch.setenv("VTSIMNX_CRIEPI_LIFT_GUARD", "0")
-    for key in ("VTSIMNX_HEAT_SPEED", "VTSIMNX_STARTUP_FLOOR", "VTSIMNX_HEATING_CAPACITY_RESPONSE"):
+    retired = {
+        "VTSIMNX_HEAT_SPEED", "VTSIMNX_STARTUP_FLOOR", "VTSIMNX_HEATING_CAPACITY_RESPONSE",
+        "VTSIMNX_RH95_FIRST", "VTSIMNX_RH95_AFTER_FAN",
+    }
+    for key in retired:
         monkeypatch.setenv(key, "0")
-    monkeypatch.setenv("VTSIMNX_RH95_FIRST", "")
+    monkeypatch.setenv("VTSIMNX_AIRCON_PROFILE", "")
     monkeypatch.setenv("VTSIMNX_API_KEY", "test-secret-not-in-output")
     output = run_case(source_temp=source_temp)
     assert output["status"] == expected
@@ -23,8 +27,8 @@ def test_solver_provenance(isolated_solver, monkeypatch, source_temp, expected):
     assert meta["environment"]["VTSIMNX_BETA_COUPLING"] is None
     assert meta["coupling_default_policy"] == "newton_small_dry_or_passive_moist"
     assert meta["environment"]["VTSIMNX_CRIEPI_LIFT_GUARD"] == "0"
-    assert not {"VTSIMNX_HEAT_SPEED", "VTSIMNX_STARTUP_FLOOR", "VTSIMNX_HEATING_CAPACITY_RESPONSE"}.intersection(meta["environment"])
-    assert meta["environment"]["VTSIMNX_RH95_FIRST"] == ""
+    assert retired.isdisjoint(meta["environment"])
+    assert meta["environment"]["VTSIMNX_AIRCON_PROFILE"] == ""
     assert 0 < meta["fan_ratio_tolerance"] <= meta["fan_trial_ratio_tolerance"]
     assert isinstance(meta["klu_available"], bool)
     assert meta["git_revision"] is None or re.fullmatch(r"[0-9a-f]{40,64}", meta["git_revision"])

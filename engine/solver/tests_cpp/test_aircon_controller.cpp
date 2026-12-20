@@ -132,9 +132,6 @@ void testAirconTimestepSearchInventory() {
 }
 
 void testSupplyHumidityStep() {
-    expectTrue(aircon::wetRh95FirstEnabled(nullptr) && aircon::wetRh95FirstEnabled("1") &&
-               !aircon::wetRh95FirstEnabled("0") && !aircon::wetRh95FirstEnabled("invalid"),
-               "wet RH95 first step defaults on and allows opting out");
     aircon::SupplyHumidityStep rh95, normal, otherRegime;
     expectTrue(rh95.relaxation(.012, -.001, 26., .1, "rh95", false, true) == 1.,
                "try wet RH95 target on first observation");

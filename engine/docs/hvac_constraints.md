@@ -149,7 +149,7 @@ RH95、BF、coil_aoaf の特性と過冷却下限を維持する。乾きコイ�
 <a id="duct-newton"></a>
 ### ㉘ ダクト機の必要顕熱・ファン速度・圧力・温度を同時に解く
 
-個別に試験する場合は次の3変数を併用する。自動選択の代わりに `newton_hvac` でも試せる。`sequential_hvac` 指定時 では使わない。
+個別に試験する場合は次の3変数を併用する。自動選択の代わりに `newton_hvac` でも試せる。`sequential_hvac` 指定時は使わない。
 
 ```sh
 export VTSIMNX_BETA_HVAC_CONSTRAINTS=1
