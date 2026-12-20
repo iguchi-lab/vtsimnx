@@ -1,5 +1,6 @@
 // 空調の電力・COP と処理熱量
 #include "aircon_test_support.h"
+#include <cstdlib>
 #include <sstream>
 #include "acmodel/duct_central_model.h"
 
@@ -431,6 +432,10 @@ int main() {
             }
         };
 
+        const char* maxInlet = "VTSIMNX_DUCT_COOLING_EXTRAPOLATION_MAX_C";
+        const char* prior = std::getenv(maxInlet);
+        const std::string saved = prior ? prior : "";
+        unsetenv(maxInlet);
         outside.current_t = 32.0;
         inlet.current_t = 35.0;
         expectValid();
@@ -438,6 +443,26 @@ int main() {
         expectDomainError("室内側温度=35.001000");
         inlet.current_t = 40.3;
         expectDomainError("室内側温度=40.300000");
+        for (const char* invalid : {"40", "41C", "inf", "nan", ""}) {
+            setenv(maxInlet, invalid, 1);
+            expectDomainError("室内側温度=40.300000");
+        }
+        setenv(maxInlet, "40.3", 1);
+        std::ostringstream warnings;
+        const auto trial = duct.controller.collectPowerOutputs(network, duct.flowRates, warnings);
+        expectTrue(std::isfinite(trial.powerW.at(1)) && trial.powerW.at(1) > 0. &&
+                   std::isfinite(trial.cop.at(1)) && trial.cop.at(1) > 0., "finite extrapolated power and COP");
+        const auto warning = warnings.str();
+        expectTrue(warning.find("duct_cooling_power_extrapolated") != std::string::npos &&
+                   warning.find("40.300000") != std::string::npos, "log the actual hot inlet");
+        expectNear(inlet.current_t, 40.3, 0., "do not clip the return air");
+        inlet.current_t = 40.301;
+        expectDomainError("室内側温度=40.301000");
+        inlet.current_t = 39.;
+        outside.current_t = 50.001;
+        expectDomainError("外気温度=50.001000");
+        if (prior) setenv(maxInlet, saved.c_str(), 1);
+        else unsetenv(maxInlet);
         inlet.current_t = 30.0;
         outside.current_t = 50.0;
         expectValid();

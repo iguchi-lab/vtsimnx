@@ -8,12 +8,28 @@
 #include "acmodel/duct_central_model.h"
 #include "simulation_error.h"
 #include "utils/utils.h"
+#include <charconv>
+#include <iostream>
 #include <cmath>
 #include <cstdlib>
 #include <string_view>
 #include <iomanip>
 #include <sstream>
 #include <stdexcept>
+
+namespace {
+// No default extrapolation. The requested upper bound is a study limit,
+// not a change to the manufacturer's operating domain.
+bool allowHotDuctInlet(double inlet) {
+    const char* raw = std::getenv("VTSIMNX_DUCT_COOLING_EXTRAPOLATION_MAX_C");
+    if (!raw || !std::isfinite(inlet)) return false;
+    const std::string_view value(raw);
+    double maximum = 0.;
+    const auto parsed = std::from_chars(value.data(), value.data()+value.size(), maximum);
+    return parsed.ec == std::errc{} && parsed.ptr == value.data()+value.size() &&
+           std::isfinite(maximum) && inlet <= maximum;
+}
+} // namespace
 
 std::pair<double, double> AirconController::estimatePowerAndCOPForAircon(
     const std::string& airconKey,
@@ -88,7 +104,11 @@ std::pair<double, double> AirconController::estimatePowerAndCOPForAircon(
              << ", T_coil=" << loads.coilTemp << "°C, X_coil=" << loads.coilX << ")";
         writeDomainLog(logs, "空調", warn.str());
     }
-    // 電力モデルの適用温度範囲外なら、COP を外挿せずに計算を止める（#125）。
+    auto* duct = dynamic_cast<acmodel::DuctCentralModel*>(model);
+    const char* flag = std::getenv("VTSIMNX_BETA_DUCT_CYCLING");
+    const bool cycle = duct && flag && std::string_view(flag) == "1" &&
+        nodeProps.control_mode == AirconControlMode::TemperaturePriority && loads.reheatCapacity == 0.;
+    bool extrapolate = false;
     if (!model->isValidOperatingCondition(input.T_ex, input.T_in)) {
         const auto range = model->operatingTemperatureRange();
         std::ostringstream msg;
@@ -99,13 +119,19 @@ std::pair<double, double> AirconController::estimatePowerAndCOPForAircon(
             << ", 室内側温度=" << input.T_in << "°C（適用範囲 " << range.indoorMin << "〜" << range.indoorMax << "°C）"
             << ", 外気温度=" << input.T_ex << "°C（適用範囲 " << range.outdoorMin << "〜" << range.outdoorMax << "°C）"
             << std::setprecision(2) << ", 処理熱量=" << totalHeatW << "W";
-        throw std::runtime_error(msg.str());
+        extrapolate = duct && !cycle && std::string_view(mk) == "cooling" &&
+            input.T_in > range.indoorMax && input.T_ex >= range.outdoorMin &&
+            input.T_ex <= range.outdoorMax && allowHotDuctInlet(input.T_in);
+        if (!extrapolate) throw std::runtime_error(msg.str());
+        if (logDetail) {
+            const auto warning = "[WARN] duct_cooling_power_extrapolated unit=" + airconKey +
+                                 " " + msg.str() + "\n";
+            logs << warning;
+            if (logVerbosity_ <= 0 && &logs != &std::cerr) std::cerr << warning;
+        }
     }
-    const char* flag = std::getenv("VTSIMNX_BETA_DUCT_CYCLING");
-    auto* duct = dynamic_cast<acmodel::DuctCentralModel*>(model);
-    const bool cycle = duct && flag && std::string_view(flag) == "1" &&
-        nodeProps.control_mode == AirconControlMode::TemperaturePriority && loads.reheatCapacity == 0.;
-    auto result = cycle ? duct->estimateCyclingCOP(mk, input) : model->estimateCOP(mk, input);
+    auto result = extrapolate ? duct->estimateCoolingCOP(input)
+                : cycle ? duct->estimateCyclingCOP(mk, input) : model->estimateCOP(mk, input);
     if (logVerbosity_ >= 2) {
         for (const auto& msg : result.logMessages) {
             writeDomainLog(logs, "空調", msg);
