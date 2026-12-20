@@ -279,11 +279,9 @@ int main() {
     }
     {
         using namespace aircon::capacity;
-        expectTrue(heatingResponseEnabled(nullptr, 1) && heatingResponseEnabled("1", 1),
-                   "single running unit uses heating response by default");
-        expectTrue(!heatingResponseEnabled("0", 1) && !heatingResponseEnabled(nullptr, 2) &&
-                   !heatingResponseEnabled("1", 3) && !heatingResponseEnabled(nullptr, 0),
-                   "opt out or multiple running units retain original search");
+        expectTrue(heatingResponseEnabled(1), "single running unit may use heating response");
+        expectTrue(!heatingResponseEnabled(0) && !heatingResponseEnabled(2) && !heatingResponseEnabled(3),
+                   "heating response requires exactly one running unit");
         VertexProperties ac{};
         ac.current_pre_temp = 20.;
         ac.set_node = ac.in_node = "R1";

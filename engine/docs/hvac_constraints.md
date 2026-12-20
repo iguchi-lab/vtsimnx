@@ -63,7 +63,7 @@ RAC・CRIEPIの固定冷房、温度優先（湿度優先は明示指定1のみ�
 `VTSIMNX_BETA_HVAC_CONSTRAINTS=1` と `VTSIMNX_BETA_COUPLING` の
 `sequential_hvac`、`auto_hvac`、`newton_hvac` のいずれかを併用する。
 追加補正の対象は、温度優先で設定温度を維持できる DUCT_CENTRAL 1台とそのファン1台。
-`VTSIMNX_HEAT_SPEED=0` の場合、能力制限時、未達増風時、別の速度探索中は追加補正を行わない。
+能力制限時、未達増風時、別の速度探索中は追加補正を行わない。
 
 運転方向に一致する正味の必要顕熱の大きさを $Q$ とする。正の負荷に対し、最低処理熱量と定格熱量から速度指令 $r$ を求める。
 現在の速度比を $s$ とし、換気網と熱回路網を解き直すたびに $Q(s)$ を更新する。
@@ -149,7 +149,7 @@ RH95、BF、coil_aoaf の特性と過冷却下限を維持する。乾きコイ�
 <a id="duct-newton"></a>
 ### ㉘ ダクト機の必要顕熱・ファン速度・圧力・温度を同時に解く
 
-個別に試験する場合は次の3変数を併用する。自動選択の代わりに `newton_hvac` でも試せる。`sequential_hvac` や `VTSIMNX_HEAT_SPEED=0` では使わない。
+個別に試験する場合は次の3変数を併用する。自動選択の代わりに `newton_hvac` でも試せる。`sequential_hvac` 指定時 では使わない。
 
 ```sh
 export VTSIMNX_BETA_HVAC_CONSTRAINTS=1

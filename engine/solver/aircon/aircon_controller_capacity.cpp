@@ -2,7 +2,6 @@
 #include "core/auto_hvac.h"
 #include "core/thermal/thermal_solver_linear_direct.h"
 #include <cstdlib>
-#include <string_view>
 #include "network/humidity_network.h"
 #include "aircon/aircon_controller.h"
 #include "aircon/duct_operating_point.h"
@@ -225,8 +224,7 @@ AirconController::CapacityUnitOutcome AirconController::advanceCapacityLimitSear
         }
         // Eliminate the heat balance rows from the active constraint
         // Q + (Q / lift) * d(lift)/dTset * deltaTset = Qmax.
-        const bool useResponse = aircon::capacity::heatingResponseEnabled(
-            std::getenv("VTSIMNX_HEATING_CAPACITY_RESPONSE"), runningUnits);
+        const bool useResponse = aircon::capacity::heatingResponseEnabled(runningUnits);
         std::optional<double> trial;
         const double lift = context.validData.airconTemp - context.validData.indoorTemp;
         if (useResponse && !serializeCapacitySearch &&

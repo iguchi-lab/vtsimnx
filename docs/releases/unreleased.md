@@ -17,3 +17,7 @@
 `surface_layer_method` と各面の `layer_method` は省略するか `"rc"` を指定してください。旧指定 `"response"`、`response_method`、`response_terms`、係数の直接入力 `response` と `resp_a_*`・`resp_b_*`・`resp_c_*`、熱枝 `response_conduction` は入力エラーになります。
 
 材料の厚さ、熱伝導率、容積比熱から `layers` を作り直してください。U値による定常計算は引き続き使用できます。RC法では熱容量を層の両端に配分するため、旧方式と過渡応答が異なる場合があります。係数の自動変換はありません。旧計算の再現には旧版を使用してください。
+
+## 熱・風量制御の切替の廃止（#461）
+
+必要顕熱に基づくファン速度補正、起動時の風量候補補正、単独暖房の能力超過時の熱応答推定は、従来の適用条件で標準動作を維持します。環境変数 `VTSIMNX_HEAT_SPEED`、`VTSIMNX_STARTUP_FLOOR`、`VTSIMNX_HEATING_CAPACITY_RESPONSE` は読み込まず、計算条件の記録からも外しました。旧版で無効化していた場合、同じ条件の再現には旧版と当時の設定が必要です。従来から未設定の場合は設定変更不要です。

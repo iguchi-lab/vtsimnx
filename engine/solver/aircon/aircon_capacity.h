@@ -6,7 +6,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
-#include <string_view>
 #include <limits>
 #include <optional>
 #include <sstream>
@@ -20,8 +19,8 @@ bool unsafeCoolingTrial(double set, double supply, double neutral);
 
 // The scalar response holds the other boundaries fixed. Never use it to
 // coordinate several running units, even if only one first hits its limit.
-inline bool heatingResponseEnabled(const char* flag, std::size_t runningUnits) {
-    return runningUnits == 1 && (!flag || std::string_view(flag) == "1");
+inline bool heatingResponseEnabled(std::size_t runningUnits) {
+    return runningUnits == 1;
 }
 
 // The full physical acceptance interval has the former one-sided width

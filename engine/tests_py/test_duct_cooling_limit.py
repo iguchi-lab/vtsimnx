@@ -152,7 +152,6 @@ def test_default_capacity_boost_retains_airflow_and_room_balance(standard, tmp_p
     for name in tuple(os.environ):
         if name.startswith("VTSIMNX_BETA_"):
             monkeypatch.delenv(name)
-    monkeypatch.delenv("VTSIMNX_HEAT_SPEED", raising=False)
     if not standard:
         monkeypatch.setenv("VTSIMNX_BETA_HVAC_CONSTRAINTS", "0")
     raw = fan_case(control="temperature_priority")
