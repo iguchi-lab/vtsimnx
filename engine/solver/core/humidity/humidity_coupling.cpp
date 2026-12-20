@@ -36,6 +36,63 @@ std::uint64_t hashRhsVector(const Eigen::VectorXd& b) {
     }
     return h;
 }
+
+bool holdInitialHumidity(const HumidityNetworkTerms& terms, size_t i, double generation) {
+    return !(terms.outSum[i] > 0.0) && terms.inflow[i].empty() &&
+           terms.moistureLinks[i].empty() && generation == 0.0;
+}
+
+bool factorizeHumidityMatrix(HumiditySolverContext& ctx, SolveStats& stats, bool patternSame) {
+    if (!patternSame) {
+        ctx.solver = std::make_unique<Eigen::SparseLU<Eigen::SparseMatrix<double>>>();
+        ctx.solver->analyzePattern(ctx.matrix);
+        ++ctx.patternAnalyzes;
+        stats.patternAnalyzes = 1;
+    }
+    ctx.solver->factorize(ctx.matrix);
+    if (ctx.solver->info() != Eigen::Success) {
+        ctx.analyzed = false;
+        ctx.factorized = false;
+        failSolve(stats);
+        return false;
+    }
+    ctx.analyzed = true;
+    ctx.factorized = true;
+    ++ctx.factorizes;
+    stats.factorizes = 1;
+    return true;
+}
+
+bool applyHumiditySolution(HumiditySolverContext& ctx, const Graph& tGraph,
+                           const std::vector<Vertex>& updateVertices) {
+    const auto& x = ctx.solution;
+    const int n = static_cast<int>(updateVertices.size());
+    if (ctx.xSolved.size() < static_cast<size_t>(boost::num_vertices(tGraph))) {
+        ctx.xSolved.resize(static_cast<size_t>(boost::num_vertices(tGraph)));
+    }
+    for (int r = 0; r < n; ++r) {
+        const double xi = x[r];
+        if (!std::isfinite(xi) || xi < -kHumidityNegEpsilon) {
+            return false;
+        }
+        const Vertex v = updateVertices[static_cast<size_t>(r)];
+        ctx.xSolved[idxOf(v)] = (xi < 0.0) ? 0.0 : xi;
+    }
+    return true;
+}
+
+bool checkHumidityResidual(HumiditySolverContext& ctx, SolveStats& stats, double tol) {
+    const Eigen::VectorXd residual = ctx.matrix * ctx.solution - ctx.rhs;
+    const double bNorm = ctx.rhs.norm();
+    const double relResidual = (bNorm > 0.0) ? (residual.norm() / bNorm) : residual.norm();
+    stats.finalRelativeResidual = relResidual;
+    ctx.lastRelativeResidual = relResidual;
+    if (!(relResidual <= tol) || !std::isfinite(relResidual)) {
+        stats.converged = false;
+        return false;
+    }
+    return true;
+}
 } // namespace
 
 void HumiditySolverContext::invalidate() {
@@ -165,9 +222,7 @@ SolveStats solveHumidityImplicitStep(const Graph& tGraph,
         }
 
         if (!(cap > 0.0)) {
-            const bool hasFlow = (terms.outSum[i] > 0.0) || !terms.inflow[i].empty();
-            const bool hasLinks = !terms.moistureLinks[i].empty();
-            const bool holdIdentity = !hasFlow && !hasLinks && g == 0.0;
+            const bool holdIdentity = holdInitialHumidity(terms, i, g);
             coeffSig = fnv1a64_update(coeffSig, holdIdentity ? 1u : 0u);
             coeffSig = hashDoubleBits(coeffSig, g);
         }
@@ -248,9 +303,7 @@ SolveStats solveHumidityImplicitStep(const Graph& tGraph,
                 if (tripsOut) tripsOut->emplace_back(r, r, diag);
                 bOut[r] = rhs;
             } else {
-                const bool hasFlow = (terms.outSum[i] > 0.0) || !terms.inflow[i].empty();
-                const bool hasLinks = !terms.moistureLinks[i].empty();
-                if (!hasFlow && !hasLinks && g == 0.0) {
+                if (holdInitialHumidity(terms, i, g)) {
                     // identity でも換気隣接スロットを0で埋め pattern を固定
                     if (tripsOut) tripsOut->emplace_back(r, r, 1.0);
                     if (i < terms.ventNeighbors.size()) {
@@ -281,38 +334,11 @@ SolveStats solveHumidityImplicitStep(const Graph& tGraph,
         }
     };
 
-    auto applySolutionToXSolved = [&](const Eigen::VectorXd& x) -> bool {
-        if (ctx.xSolved.size() < static_cast<size_t>(boost::num_vertices(tGraph))) {
-            ctx.xSolved.resize(static_cast<size_t>(boost::num_vertices(tGraph)));
-        }
-        for (int r = 0; r < n; ++r) {
-            const double xi = x[r];
-            if (!std::isfinite(xi) || xi < -kHumidityNegEpsilon) {
-                return false;
-            }
-            const Vertex v = updateVertices[static_cast<size_t>(r)];
-            ctx.xSolved[idxOf(v)] = (xi < 0.0) ? 0.0 : xi;
-        }
-        return true;
-    };
-
-    auto finalizeResidual = [&](const Eigen::VectorXd& x) -> bool {
-        const Eigen::VectorXd residual = ctx.matrix * x - ctx.rhs;
-        const double bNorm = ctx.rhs.norm();
-        const double relResidual = (bNorm > 0.0) ? (residual.norm() / bNorm) : residual.norm();
-        stats.finalRelativeResidual = relResidual;
-        ctx.lastRelativeResidual = relResidual;
-        if (!(relResidual <= tol) || !std::isfinite(relResidual)) {
-            stats.converged = false;
-            return false;
-        }
-        return true;
-    };
-
+    std::uint64_t rhsSig = 0;
     // --- Level 3: coeffs unchanged → RHS only (or solution reuse) ------------
     if (coeffsSame) {
         buildMatrixAndRhs(nullptr, ctx.rhs);
-        const std::uint64_t rhsSig = hashRhsVector(ctx.rhs);
+        rhsSig = hashRhsVector(ctx.rhs);
         if (ctx.rhsSignature == rhsSig &&
             ctx.solution.size() == n) {
             ++ctx.solutionReuse;
@@ -320,7 +346,7 @@ SolveStats solveHumidityImplicitStep(const Graph& tGraph,
             stats.iterations = 1;
             stats.converged = true;
             stats.finalRelativeResidual = ctx.lastRelativeResidual;
-            if (!applySolutionToXSolved(ctx.solution)) {
+            if (!applyHumiditySolution(ctx, tGraph, updateVertices)) {
                 failSolve(stats);
                 ctx.factorized = false;
                 return stats;
@@ -330,65 +356,21 @@ SolveStats solveHumidityImplicitStep(const Graph& tGraph,
 
         ++ctx.rhsOnlySolves;
         stats.rhsOnlySolves = 1;
-        ctx.solution = ctx.solver->solve(ctx.rhs);
-        stats.iterations = 1;
-        stats.converged = (ctx.solver->info() == Eigen::Success);
-        if (!stats.converged || ctx.solution.size() != n) {
-            failSolve(stats);
-            return stats;
-        }
-        if (!finalizeResidual(ctx.solution)) return stats;
-        if (!applySolutionToXSolved(ctx.solution)) {
-            failSolve(stats);
-            return stats;
-        }
-        ctx.rhsSignature = rhsSig;
-        return stats;
-    }
-
-    // --- Rebuild matrix: pattern same → factorize only; else analyze+factorize ---
-    std::vector<Triplet> trips;
-    buildMatrixAndRhs(&trips, ctx.rhs);
-
-    ctx.matrix.resize(n, n);
-    ctx.matrix.setFromTriplets(trips.begin(), trips.end());
-    ctx.matrix.makeCompressed();
-
-    ctx.updateVertices = updateVertices;
-    ctx.rowByVertex = std::move(rowByVertex);
-    ctx.patternSignature = patternSig;
-    ctx.coefficientSignature = coeffSig;
-    ctx.rhsSignature = 0; // invalidate until successful solve
-
-    if (patternSame) {
-        // 同一 sparsity: symbolic を再利用し数値分解のみ
-        ctx.solver->factorize(ctx.matrix);
-        if (ctx.solver->info() != Eigen::Success) {
-            ctx.analyzed = false;
-            ctx.factorized = false;
-            failSolve(stats);
-            return stats;
-        }
-        ctx.factorized = true;
-        ++ctx.factorizes;
-        stats.factorizes = 1;
     } else {
-        ctx.solver = std::make_unique<Eigen::SparseLU<Eigen::SparseMatrix<double>>>();
-        ctx.solver->analyzePattern(ctx.matrix);
-        ++ctx.patternAnalyzes;
-        stats.patternAnalyzes = 1;
+        // --- Rebuild matrix: pattern same → factorize only; else analyze+factorize ---
+        std::vector<Triplet> trips;
+        buildMatrixAndRhs(&trips, ctx.rhs);
 
-        ctx.solver->factorize(ctx.matrix);
-        if (ctx.solver->info() != Eigen::Success) {
-            ctx.analyzed = false;
-            ctx.factorized = false;
-            failSolve(stats);
-            return stats;
-        }
-        ctx.analyzed = true;
-        ctx.factorized = true;
-        ++ctx.factorizes;
-        stats.factorizes = 1;
+        ctx.matrix.resize(n, n);
+        ctx.matrix.setFromTriplets(trips.begin(), trips.end());
+        ctx.matrix.makeCompressed();
+
+        ctx.updateVertices = updateVertices;
+        ctx.rowByVertex = std::move(rowByVertex);
+        ctx.patternSignature = patternSig;
+        ctx.coefficientSignature = coeffSig;
+        ctx.rhsSignature = 0; // invalidate until successful solve
+        if (!factorizeHumidityMatrix(ctx, stats, patternSame)) return stats;
     }
 
     ctx.solution = ctx.solver->solve(ctx.rhs);
@@ -398,12 +380,12 @@ SolveStats solveHumidityImplicitStep(const Graph& tGraph,
         failSolve(stats);
         return stats;
     }
-    if (!finalizeResidual(ctx.solution)) return stats;
-    if (!applySolutionToXSolved(ctx.solution)) {
+    if (!checkHumidityResidual(ctx, stats, tol)) return stats;
+    if (!applyHumiditySolution(ctx, tGraph, updateVertices)) {
         failSolve(stats);
         return stats;
     }
-    ctx.rhsSignature = hashRhsVector(ctx.rhs);
+    ctx.rhsSignature = coeffsSame ? rhsSig : hashRhsVector(ctx.rhs);
     return stats;
 }
 
