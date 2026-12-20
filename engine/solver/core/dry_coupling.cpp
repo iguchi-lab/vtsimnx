@@ -269,22 +269,26 @@ struct Model {
                 (mode == MoistRacMode::Heating && ac.current_mode != AirconRequestedMode::Heating) ||
                 ac.aircon_control_state != AirconControlState::SetpointControlled ||
                 ac.current_pre_temp != ac.current_requested_pre_temp) return false;
-        } else if (mode != MoistRacMode::Multiple) return false;
+        } else if (ac.heat_source != 0. || mode != MoistRacMode::Multiple) return false;
         unsigned inlet = 0, outlet = 0;
+        double inletFlow = 0., outletFlow = 0.;
         for (auto e : boost::make_iterator_range(boost::edges(vg))) {
             const auto& a = vg[boost::source(e,vg)].key;
             const auto& b = vg[boost::target(e,vg)].key;
             if (a != ac.key && b != ac.key) continue;
             const auto law = FlowCalculation::resolveFlowLaw(vg[e]);
-            if (ac.on ? law != FlowCalculation::FlowLaw::FixedVolume
-                      : (law != FlowCalculation::FlowLaw::Disabled &&
-                         (law != FlowCalculation::FlowLaw::FixedVolume || vg[e].current_vol != 0.)))
-                return false;
-            if (a == ac.in_node && b == ac.key) ++inlet;
-            else if (a == ac.key && b == ac.in_node) ++outlet;
+            if (law != FlowCalculation::FlowLaw::FixedVolume &&
+                (ac.on || law != FlowCalculation::FlowLaw::Disabled)) return false;
+            const double flow = law == FlowCalculation::FlowLaw::Disabled ? 0. : vg[e].current_vol;
+            if (!std::isfinite(flow) || flow < 0.) return false;
+            if (a == ac.in_node && b == ac.key) { ++inlet; inletFlow += flow; }
+            else if (a == ac.key && b == ac.in_node) { ++outlet; outletFlow += flow; }
             else return false;
         }
-        return inlet == 1 && outlet == 1;
+        // A stopped fixed-flow unit may retain its prescribed recirculation.
+        // Do not silently turn it off: retain the passive coil energy row
+        // (or pin it only if both branches actually carry no flow).
+        return inlet == 1 && outlet == 1 && std::abs(inletFlow-outletFlow) <= 1e-9;
     }
 
     bool prepareMoist(ThermalNetwork& net, const SimulationConstants& constants, MoistRacMode mode) {
