@@ -113,6 +113,7 @@ public:
 
     // 専用出力
     const std::vector<std::string>& getPressureKeys() const;
+    void collectVentilationSeries(TimestepResult& out, bool pressure, bool mass) const;
     std::vector<double> collectPressureValues() const;
     const std::vector<std::string>& getFlowRateKeys() const;
     std::vector<double> collectFlowRateValues() const;

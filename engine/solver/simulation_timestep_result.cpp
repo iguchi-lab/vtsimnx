@@ -27,29 +27,13 @@ void buildTimestepResult(const SimulationConstants& constants,
         ventNetwork.syncTransportState(static_cast<const ThermalNetwork&>(thermalNetwork).nodeStateView());
     }
 
-    if (constants.pressureCalc) {
-        convertDoublesToF32(timestepResult.pressure, ventNetwork.collectPressureValues());
-    }
-    // 換気回路網を構築している場合は風量を出力する（圧力収束計算をしない固定流量のみのときも固定値を出力）
+    // 圧力を解かない固定流量の回路でも風量は出力する。
     if (constants.pressureCalc || constants.temperatureCalc || constants.humidityCalc || constants.concentrationCalc) {
-        convertDoublesToF32(timestepResult.flowRate, ventNetwork.collectFlowRateValues());
-        if (constants.ventilationMassBalance) {
-            convertDoublesToF32(timestepResult.massFlowRate, ventNetwork.collectMassFlowRateValues());
-        }
+        ventNetwork.collectVentilationSeries(timestepResult, constants.pressureCalc, constants.ventilationMassBalance);
     }
 
     if (constants.temperatureCalc) {
-        convertDoublesToF32(timestepResult.temperature, thermalNetwork.collectTemperatureValues());
-        convertDoublesToF32(timestepResult.temperatureCapacity, thermalNetwork.collectTemperatureValuesCapacity());
-        convertDoublesToF32(timestepResult.temperatureLayer, thermalNetwork.collectTemperatureValuesLayer());
-        convertDoublesToF32(timestepResult.heatRateAdvection, thermalNetwork.collectHeatRateValuesAdvection());
-        convertDoublesToF32(timestepResult.heatRateHeatGeneration, thermalNetwork.collectHeatRateValuesHeatGeneration());
-        convertDoublesToF32(timestepResult.heatRateSolarGain, thermalNetwork.collectHeatRateValuesSolarGain());
-        convertDoublesToF32(timestepResult.heatRateNocturnalLoss, thermalNetwork.collectHeatRateValuesNocturnalLoss());
-        convertDoublesToF32(timestepResult.heatRateConvection, thermalNetwork.collectHeatRateValuesConvection());
-        convertDoublesToF32(timestepResult.heatRateConduction, thermalNetwork.collectHeatRateValuesConduction());
-        convertDoublesToF32(timestepResult.heatRateRadiation, thermalNetwork.collectHeatRateValuesRadiation());
-        convertDoublesToF32(timestepResult.heatRateCapacity, thermalNetwork.collectHeatRateValuesCapacity());
+        thermalNetwork.collectThermalSeries(timestepResult);
 
         const AirconController::OutputTrace trace{&logs, stepIndex};
         const auto heat = airconController.collectHeatOutputs(thermalNetwork, flowRates, trace);
