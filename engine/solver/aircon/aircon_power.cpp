@@ -142,7 +142,7 @@ AirconController::PowerOutputs AirconController::evaluatePowerOutputs(
     PowerOutputs out{std::vector<double>(keys.size()), std::vector<double>(keys.size())};
     for (size_t i = 0; i < keys.size(); ++i) {
         const std::string& airconKey = keys[i];
-        const auto& nodeProps = thermalNetwork.getNode(airconKey);
+        const auto& nodeProps = thermalNetwork.getGraph()[unitVertex(thermalNetwork, i)];
         if (!nodeProps.on && !aircon::airflow::isDuctCentralModel(nodeProps)) {
             continue;
         }
