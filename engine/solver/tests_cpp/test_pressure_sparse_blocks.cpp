@@ -1,4 +1,5 @@
 #include <ceres/ceres.h>
+#include "core/ventilation/pressure_ceres_call.h"
 #include "core/ventilation/newton_branches.h"
 #include <cmath>
 #include <iostream>
@@ -88,6 +89,14 @@ void checkResidual(Network& n, const std::vector<Vertex>& group, bool node) {
 }
 
 int main() {
+    {
+        double pressure[3]{};
+        ceres::Problem problem;
+        for (int i : {2, 0, 1}) problem.AddParameterBlock(&pressure[i], 1);
+        const auto order = ventilation::pressureInnerOrdering(problem);
+        check(order->GroupId(&pressure[2]) == 0 && order->GroupId(&pressure[0]) == 1 &&
+              order->GroupId(&pressure[1]) == 2, "inner sweep follows registration, not address order");
+    }
     {
         Network n(3);
         n.indices[2] = -1;
