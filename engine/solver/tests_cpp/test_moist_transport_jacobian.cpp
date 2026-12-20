@@ -56,6 +56,27 @@ void exercise(bool fixedSource, double m, double xa, double xb) {
         }
     }
 }
+// Both thermal formulations share the same transport API. Verify X and T
+// partials against independent physical equations, including reverse flow.
+void exerciseThermalForm(bool moist, double m) {
+    const std::array<double,4> state{29., 0.017, 19., 0.005};
+    auto residual = [&](const std::array<double,4>& z) {
+        return m * (moist
+            ? archenv::total_enthalpy_from_x(z[2], z[3]) - archenv::total_enthalpy_from_x(z[0], z[1])
+            : archenv::SPECIFIC_HEAT_AIR * (z[2] - z[0]));
+    };
+    const auto q = thermal_moist_air::linearizeTransport(
+        state[0], state[1], state[2], state[3], m, moist);
+    const std::array<double,4> analytic{q.dSourceT,q.dSourceX,q.dTargetT,q.dTargetX};
+    check(q.residualW, residual(state));
+    for (int col=0; col<4; ++col) {
+        auto plus=state, minus=state;
+        const double h = col%2 == 0 ? 1e-3 : 1e-6;
+        plus[col]+=h;
+        minus[col]-=h;
+        check(analytic[col], (residual(plus)-residual(minus))/(2*h));
+    }
+}
 // Exercise the solver's actual mass-flow derivatives, including buoyancy.
 // Signed mass already includes the density correction, so do not apply it twice.
 void exerciseBranch(const char* kind, double dp) {
@@ -165,6 +186,8 @@ void exerciseAssembly(double q, double dt, bool injection, int storage) {
 } // namespace
 
 int main() {
+    for (bool moist : {false, true})
+        for (double m : {-0.13, 0., 0.13}) exerciseThermalForm(moist, m);
     for (double q : {-0.1, 0., 0.1})
         for (double dt : {60., 300., 600., 3600.})
             for (bool injection : {false, true})
