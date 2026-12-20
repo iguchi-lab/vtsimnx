@@ -500,7 +500,8 @@ bool reusableFactorization(detail::DirectTSolverContext& ctx, size_t n, std::uin
 
 } // namespace
 
-void detail::prepareMoistStorage(ThermalNetwork& network, const SimulationConstants& constants,
+namespace detail {
+void prepareMoistStorage(ThermalNetwork& network, const SimulationConstants& constants,
                          detail::DirectTSolverContext& ctx, const Graph& graph, size_t curV) {
     ctx.topology.moist.enabled = constants.moistEnthalpyEnabled;
     ctx.topology.moist.dt = static_cast<double>(constants.timestep);
@@ -537,6 +538,8 @@ void detail::prepareMoistStorage(ThermalNetwork& network, const SimulationConsta
         }
     }
 }
+
+} // namespace detail
 
 namespace {
 // Both the normal solve and the neutral-temperature trial hold isolated rows.

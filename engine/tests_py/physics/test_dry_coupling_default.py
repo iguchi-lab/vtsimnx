@@ -171,3 +171,33 @@ def test_dry_default_only_applies_to_supported_inputs(solver_workdir, monkeypatc
                             tmp_base_dir=solver_workdir, add_surface=False,
                             add_capacity=True, add_moisture_capacity=False)
     assert "[beta-coupling]" not in read_solver_log(art, out)
+
+
+@pytest.mark.parametrize("unsupported", ["moist_density", "relaxed", "disabled"])
+def test_moist_newton_fallback_is_sequential(solver_workdir, monkeypatch, unsupported):
+    raw = _raw_two_room_opening_case()
+    sim = raw["simulation"]
+    sim["calc_flag"]["x"] = True
+    sim["coupling"] = {"moisture_enabled": True, "moist_enthalpy_enabled": unsupported != "disabled"}
+    if unsupported == "moist_density":
+        sim["ventilation_density"] = "moist"
+        sim["ventilation_balance"] = "mass"
+    elif unsupported == "relaxed":
+        sim["coupling"]["temperature_relaxation"] = 0.5
+    for node, x in zip(raw["nodes"], (.006, .003, .004, .005)):
+        node.update(x=x, calc_x=node["key"].startswith("room_"))
+
+    def run(mode):
+        monkeypatch.setenv("VTSIMNX_BETA_COUPLING", mode)
+        out, path = run_from_raw(raw_config=deepcopy(raw), run_id=f"fallback_{mode}",
+                                 tmp_base_dir=solver_workdir, add_surface=False,
+                                 add_moisture_capacity=False)
+        data = {p.name: p.read_bytes() for p in path.glob("*.f32.bin")}
+        assert data
+        return data, read_solver_log(path, out)
+
+    ref, _ = run("0")
+    trial, log = run("newton_moist_repeat")
+    assert "[beta-coupling] newton_moist_repeat accepted=0" in log
+    assert "[beta-coupling] newton_moist_repeat accepted=1" not in log
+    assert trial == ref
