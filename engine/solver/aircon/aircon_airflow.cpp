@@ -373,15 +373,12 @@ bool HeatSpeedTrial::coupledFanEnabled() {
     return DuctOptions{}.coupled();
 }
 
-bool HeatSpeedTrial::correct(VentilationNetwork& ventilation, const Graph& thermal,
-                             HeatingFanSpeedSearch* search) {
-    // Eliminate pressure and temperature at the current speed, then solve
-    // s - clamp(Qreq(s)/Qrtd, floor, 1) = 0. Never accept a trial here.
-    if (passes >= (refineDuctFan() ? 3 : 2) || (search && search->ownsSpeed())) return false;
+namespace {
+const VertexProperties* singleSpeedTrialUnit(const Graph& thermal) {
     const VertexProperties* unit = nullptr;
     for (auto v : boost::make_iterator_range(boost::vertices(thermal))) {
         if (thermal[v].getTypeCode() != VertexProperties::TypeCode::Aircon) continue;
-        if (unit) return false;
+        if (unit) return nullptr;
         unit = &thermal[v];
     }
     if (!unit || !unit->on || !isDuctCentralModel(*unit) || unit->set_node.empty() ||
@@ -389,7 +386,37 @@ bool HeatSpeedTrial::correct(VentilationNetwork& ventilation, const Graph& therm
         unit->control_mode != AirconControlMode::TemperaturePriority ||
         unit->aircon_step.aircon_flow_unmet_boost ||
         unit->current_pre_temp != unit->current_requested_pre_temp ||
-        !std::isfinite(unit->required_heat_w)) return false;
+        !std::isfinite(unit->required_heat_w)) return nullptr;
+    return unit;
+}
+
+EdgeProperties* singleSpeedTrialFan(Graph& g, const VertexProperties& n) {
+    EdgeProperties* fan = nullptr;
+    for (auto e : boost::make_iterator_range(boost::edges(g))) {
+        if (g[e].type != "fan" || g[e].subtype != "aircon") continue;
+        if (g[boost::source(e,g)].key != n.key && g[boost::target(e,g)].key != n.key) continue;
+        if (fan) return nullptr;
+        fan = &g[e];
+    }
+    if (!fan || !fan->fan_curve_rated || !(fan->q_max_rated > 0)) return nullptr;
+    return fan;
+}
+
+double minimumProcessHeatW(const VertexProperties& node, OperationMode mode) {
+    if (const auto* spec = node.getAirconSpec()) {
+        if (const auto q = spec->getMinProcess(modeKey(mode))) return *q * 1000.0;
+    }
+    return 0.0;
+}
+} // namespace
+
+bool HeatSpeedTrial::correct(VentilationNetwork& ventilation, const Graph& thermal,
+                             HeatingFanSpeedSearch* search) {
+    // Eliminate pressure and temperature at the current speed, then solve
+    // s - clamp(Qreq(s)/Qrtd, floor, 1) = 0. Never accept a trial here.
+    if (passes >= (refineDuctFan() ? 3 : 2) || (search && search->ownsSpeed())) return false;
+    const auto* unit = singleSpeedTrialUnit(thermal);
+    if (!unit) return false;
     const auto& n = *unit;
     const bool aligned = (n.current_mode == AirconRequestedMode::Heating && n.required_heat_w > 0) ||
                          (n.current_mode == AirconRequestedMode::Cooling && n.required_heat_w < 0);
@@ -403,22 +430,12 @@ bool HeatSpeedTrial::correct(VentilationNetwork& ventilation, const Graph& therm
     if (!design) return false;
     const auto basis = selectFlowHeatBasis(n, mode, std::abs(n.required_heat_w), n.current_requested_pre_temp);
     if (basis.heatW != std::abs(n.required_heat_w)) return false;
-    double minimum = 0;
-    if (const auto* spec = n.getAirconSpec()) {
-        if (auto q = spec->getMinProcess(modeKey(mode))) minimum = *q * 1000;
-    }
+    const double minimum = minimumProcessHeatW(n, mode);
     bool floor = false;
     const auto target = computeTargetFlowFromProcessedHeat(n, mode, basis.heatW, n.vol_zero, minimum, &floor);
     if (!target || !std::isfinite(*target) || *target < kAbsFlowSnapM3s) return false;
-    auto& g = ventilation.getGraph();
-    EdgeProperties* fan = nullptr;
-    for (auto e : boost::make_iterator_range(boost::edges(g))) {
-        if (g[e].type != "fan" || g[e].subtype != "aircon") continue;
-        if (g[boost::source(e,g)].key != n.key && g[boost::target(e,g)].key != n.key) continue;
-        if (fan) return false;
-        fan = &g[e];
-    }
-    if (!fan || !fan->fan_curve_rated || !(fan->q_max_rated > 0)) return false;
+    auto* fan = singleSpeedTrialFan(ventilation.getGraph(), n);
+    if (!fan) return false;
     const double speed = fan->q_max / fan->q_max_rated;
     if (!aligned && !allowOppositeFloor(startup, passes, floor, speed)) return false;
     const double request = *target / *design;
@@ -480,10 +497,7 @@ bool increaseAirflowForCoupledSolve(VentilationNetwork& ventNetwork,
         const auto basis = selectFlowHeatBasis(node, mode,
                                                std::abs(node.required_heat_w),
                                                node.current_requested_pre_temp);
-        double minProcessW = 0.0;
-        if (const auto* spec = node.getAirconSpec()) {
-            if (const auto q = spec->getMinProcess(modeKey(mode))) minProcessW = *q * 1000.0;
-        }
+        const double minProcessW = minimumProcessHeatW(node, mode);
         const auto target = computeTargetFlowFromProcessedHeat(
             node, mode, basis.heatW, node.vol_zero, minProcessW);
         if (!target || !std::isfinite(*target)) continue;
