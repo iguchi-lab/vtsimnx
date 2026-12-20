@@ -44,7 +44,8 @@ private:
     bool temperatureCalc_ = false;
     std::vector<Vertex> capacityVertices_;
     std::vector<Vertex> capacityRefVertices_;
-    std::vector<double> prevTempByVertex_;
+    // Index by capacity slot, not graph vertex. Multiple slots may share a source.
+    std::vector<double> acceptedReferenceTemps_;
     bool havePrevTemps_ = false;
 };
 

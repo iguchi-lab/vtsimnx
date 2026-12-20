@@ -98,7 +98,6 @@ TimestepStateUpdater::TimestepStateUpdater(const ThermalNetwork& thermalNetwork,
     // string map を避け、vertex index ベースで保持する
     const auto& thermalGraph = thermalNetwork.getGraph();
     const size_t vCount = static_cast<size_t>(boost::num_vertices(thermalGraph));
-    prevTempByVertex_.assign(vCount, 0.0);
     capacityVertices_.reserve(vCount / 8 + 1);
     capacityRefVertices_.reserve(vCount / 8 + 1);
     const auto& keyToVertex = thermalNetwork.getKeyToVertex();
@@ -112,6 +111,7 @@ TimestepStateUpdater::TimestepStateUpdater(const ThermalNetwork& thermalNetwork,
             }
         }
     }
+    acceptedReferenceTemps_.resize(capacityRefVertices_.size());
 }
 
 void TimestepStateUpdater::applyTimestepInputs(VentilationNetwork& ventNetwork,
@@ -125,8 +125,7 @@ void TimestepStateUpdater::applyTimestepInputs(VentilationNetwork& ventNetwork,
     if (temperatureCalc_ && havePrevTemps_ && !capacityVertices_.empty()) {
         auto& thermalGraph = thermalNetwork.getGraph();
         for (size_t i = 0; i < capacityVertices_.size(); ++i) {
-            thermalGraph[capacityVertices_[i]].current_t =
-                prevTempByVertex_[static_cast<size_t>(capacityRefVertices_[i])];
+            thermalGraph[capacityVertices_[i]].current_t = acceptedReferenceTemps_[i];
         }
         // 容量ノードは固定ノードなので、温度更新は右辺だけを変える。
         thermalNetwork.notifyChanged(ThermalChange::RhsOnly);
@@ -137,8 +136,11 @@ void TimestepStateUpdater::applyTimestepInputs(VentilationNetwork& ventNetwork,
 }
 
 void TimestepStateUpdater::retainTemperatures(const ThermalNetwork& thermalNetwork) {
-    if (!temperatureCalc_) return;
-    detail::capturePrevTempsByVertex(thermalNetwork.getGraph(), prevTempByVertex_);
+    if (capacityRefVertices_.empty()) return;
+    data_profile::Timer dataTimer(data_profile::Phase::StateCapture);
+    const auto& graph = thermalNetwork.getGraph();
+    for (size_t i = 0; i < capacityRefVertices_.size(); ++i)
+        acceptedReferenceTemps_[i] = graph[capacityRefVertices_[i]].current_t;
     havePrevTemps_ = true;
 }
 

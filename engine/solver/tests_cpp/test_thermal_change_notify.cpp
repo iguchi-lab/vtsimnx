@@ -138,6 +138,11 @@ static void testAcceptedTemperatureHistory() {
         storage.ref_node = room.key;
         storage.key = "storage";
         thermal.addNode(storage);
+        storage.key = "shared";
+        thermal.addNode(storage);
+        storage.key = "chained";
+        storage.ref_node = "storage";
+        thermal.addNode(storage);
     }
     simulation::TimestepStateUpdater state(thermal, constants);
     state.applyTimestepInputs(vent, thermal, 0, logs, false);
@@ -150,6 +155,8 @@ static void testAcceptedTemperatureHistory() {
     expectNear(temperatureOf(thermal, "storage"), 20., 0., "retry does not advance history");
     state.retainTemperatures(thermal);
     state.applyTimestepInputs(vent, thermal, 2, logs, false);
+    expectNear(temperatureOf(thermal, "shared"), 23., 0., "shared reference");
+    expectNear(temperatureOf(thermal, "chained"), 20., 0., "read previous slot before writing new values");
     expectNear(temperatureOf(thermal, "storage"), 23., 0., "accepted temperature advances once");
 }
 
