@@ -240,3 +240,47 @@ def test_moist_newton_fallback_is_sequential(solver_workdir, monkeypatch, unsupp
     assert "[beta-coupling] newton_moist_repeat accepted=0" in log
     assert "[beta-coupling] newton_moist_repeat accepted=1" not in log
     assert trial == ref
+
+
+@pytest.mark.parametrize("dt", [60, 300, 600, 3600])
+@pytest.mark.parametrize("operation", ["HEATING", "COOLING"])
+def test_moist_newton_direct_return_fallback(solver_workdir, monkeypatch, dt, operation):
+    """A passive trial must never bypass the RAC control and latent update."""
+    from .test_hvac_onoff import _raw_hvac_onoff_case
+    from .helpers import read_series_matrix, assert_artifact_no_nan_inf
+
+    raw = _raw_two_room_opening_case()
+    sim = raw["simulation"]
+    sim["index"].update(timestep=dt, end=(datetime(2000, 1, 1) + timedelta(seconds=5*dt)).isoformat())
+    sim["calc_flag"]["x"] = True
+    sim["coupling"] = {"moisture_enabled": True, "moist_enthalpy_enabled": True}
+    cooling = operation == "COOLING"
+    for node in raw["nodes"]:
+        room = node["key"].startswith("room_")
+        node.update(calc_x=room, x=.013 if cooling else .004,
+                    t=(30. if cooling else 16.) if room else (34. if cooling else 5.))
+    for branch in raw["ventilation_branches"]:
+        branch["area"] *= .01
+    raw["aircon"] = _raw_hvac_onoff_case()["aircon"]
+    raw["aircon"][0].update(set="room_a", outside="out_h", pre_temp=26. if cooling else 22.,
+                            mode=["OFF"]*3 + [operation]*3)
+
+    def run(mode):
+        monkeypatch.setenv("VTSIMNX_BETA_COUPLING", mode)
+        out, path = run_from_raw(raw_config=deepcopy(raw), run_id=f"rac_{mode}",
+                                 tmp_base_dir=solver_workdir, add_aircon=True,
+                                 add_surface=False, add_moisture_capacity=False)
+        assert_artifact_no_nan_inf(path, out)
+        _, rows = read_series_matrix(path, out, "aircon_sensible_heat")
+        assert len(rows) == 6
+        assert all(abs(row[0]) < 1e-3 for row in rows[:3])
+        assert any(abs(row[0]) > 1. for row in rows[3:])
+        data = {p.name: p.read_bytes() for p in path.glob("*.f32.bin")}
+        assert "humidity.x.f32.bin" in data and "thermal.temperature.f32.bin" in data
+        return data, read_solver_log(path, out)
+
+    ref, _ = run("0")
+    trial, log = run("newton_moist_repeat")
+    assert "[beta-coupling] newton_moist_repeat accepted=0" in log
+    assert "[beta-coupling] newton_moist_repeat accepted=1" not in log
+    assert trial == ref
