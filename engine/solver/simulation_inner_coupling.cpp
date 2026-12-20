@@ -593,6 +593,12 @@ bool capacityDependsOnHumidity(InnerCouplingContext& ctx) {
     return false;
 }
 
+// Moist PT trials must enter the coupled loop after its snapshot. Unlike
+// newton_direct they can never skip the humidity update or final checks.
+bool coupledTrialMode(std::string_view mode) {
+    return mode == "newton_hvac" || mode == "newton_moist";
+}
+
 void initializeNewtonTrial(InnerCouplingContext& ctx, detail::InnerCouplingState& state,
                            bool hvacMode, bool automatic) {
     auto* metrics = ctx.metrics;
@@ -748,7 +754,7 @@ void runInnerCoupling(InnerCouplingContext& ctx,
     const char* mode = (outerIteration == 0 || ctx.refreshDuctLimit)
         ? beta_coupling::selectedMode(ctx.ventilation, ctx.thermal, ctx.constants) : nullptr;
     const bool automatic = mode && std::string_view(mode) == "auto_hvac";
-    const bool hvacMode = mode && (automatic || std::string_view(mode) == "newton_hvac");
+    const bool hvacMode = mode && (automatic || coupledTrialMode(mode));
     initializeNewtonTrial(ctx, state, hvacMode, automatic);
 
     while (true) {

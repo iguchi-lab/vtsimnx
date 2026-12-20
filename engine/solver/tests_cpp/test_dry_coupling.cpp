@@ -398,6 +398,47 @@ void hvac(SimulationConstants c) {
     ac.heat_source=100.;
     check(!predict(vent,thermal,c,Method::HvacNewton).accepted,"unbalanced idle source");
 }
+void moistDirect(SimulationConstants c) {
+    c.humidityCalc = c.moistEnthalpyEnabled = c.moistureCouplingEnabled = true;
+    c.temperatureRelaxation = c.humidityRelaxation = 1.;
+    c.ventilationMoistDensity = false;
+    c.ventilationMassBalance = false;
+    std::vector<VertexProperties> nodes;
+    for (std::string name : {"L","A","R"}) {
+        VertexProperties v{};
+        v.key = name;
+        v.type = "normal";
+        v.calc_p = v.calc_t = v.calc_x = name == "A";
+        v.current_t = name == "L" ? 24. : 20.;
+        v.current_x = name == "L" ? 0.010 : 0.008;
+        v.current_p = name == "L" ? 8. : 0.;
+        nodes.push_back(v);
+    }
+    nodes[1].current_p = 3.;
+    const std::vector<EdgeProperties> links = {
+        edge("simple_opening","L","A",0.), edge("simple_opening","A","R",0.)};
+    VentilationNetwork vent;
+    ThermalNetwork thermal;
+    std::ostringstream logs;
+    vent.buildFromData(nodes,links,c,logs);
+    thermal.buildFromData(nodes,{},links,c,logs);
+    const auto& room = thermal.getNode("A");
+    const auto& a = vent.getNode("A");
+    check(!selectedMode(vent,thermal,c), "no automatic moist Newton");
+    auto unsupported = c;
+    unsupported.ventilationMoistDensity = true;
+    check(!predict(vent,thermal,unsupported,Method::MoistNewton).accepted &&
+          a.current_p == 3., "unsupported density leaves pressure unchanged");
+    const auto result = predict(vent,thermal,c,Method::MoistNewton);
+    check(result.accepted && result.fullHeatResidual < 1e-5 &&
+          std::abs(a.current_p-4.) < 1e-6, "symmetric pressure solve");
+    const double expected = (archenv::total_enthalpy_from_x(24.,0.010) -
+        0.008*archenv::LATENT_HEAT_VAPORIZATION)/archenv::air_specific_heat(0.008);
+    check(std::abs(room.current_t-expected) < 1e-6 && room.current_t == a.current_t,
+          "fixed-X enthalpy balance before the humidity update");
+    check(room.current_x == 0.008 && a.current_x == 0.008,
+          "PT must not overwrite humidity");
+}
 } // namespace
 
 int main() {
@@ -411,6 +452,8 @@ int main() {
         c.thermalTolerance = c.convergenceTolerance = 1e-6;
         c.timestep = 3600;
         c.logVerbosity = 0;
+        ventilation::flow_curve::applySimulationTuning(c);
+        if (mode == 0) moistDirect(c);
         ventilation::flow_curve::applySimulationTuning(c);
         derivatives();
         hvac(c);
