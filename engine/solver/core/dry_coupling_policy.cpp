@@ -37,13 +37,31 @@ const char* passiveMode(const VentilationNetwork& vent, const ThermalNetwork& th
     return "newton_hvac";
 }
 
+// Independent opt-in: leave ordinary HVAC/HRV and unsupported networks
+// on their original path, even if the caller sets the moist PT option.
+const char* moistPtMode(const ThermalNetwork& thermal, const SimulationConstants& c) {
+    const char* mode = std::getenv("VTSIMNX_BETA_MOIST_PT");
+    if (!mode || std::string_view(mode) != "newton_moist_repeat") return nullptr;
+    if (!c.pressureCalc || !c.temperatureCalc || !c.humidityCalc ||
+        !c.moistureCouplingEnabled || c.ventilationMoistDensity || c.concentrationCalc ||
+        c.temperatureRelaxation != 1. || c.humidityRelaxation != 1.) return nullptr;
+    const auto& graph = thermal.getGraph();
+    if (boost::num_vertices(graph) > 64) return nullptr;
+    for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
+        const auto& node = graph[v];
+        if (node.type == "aircon" || node.type == "hrv" || node.type == "layer") return nullptr;
+    }
+    return "newton_moist_repeat";
+}
+
 } // namespace
 
 const char* selectedMode(const VentilationNetwork& vent, const ThermalNetwork& thermal,
                          const SimulationConstants& constants) {
     if (const char* mode = coupling_options::requestedMode()) return mode;
+    if (constants.moistEnthalpyEnabled) return moistPtMode(thermal, constants);
     if (!constants.pressureCalc || !constants.temperatureCalc ||
-        constants.concentrationCalc || constants.moistEnthalpyEnabled ||
+        constants.concentrationCalc ||
         constants.ventilationMoistDensity || constants.temperatureRelaxation != 1.0)
         return nullptr;
     const bool moist = constants.humidityCalc;

@@ -23,6 +23,7 @@ inline nlohmann::json collect() {
     Json env = Json::object();
     for (const char* key : {
         "VTSIMNX_BETA_COUPLING",
+        "VTSIMNX_BETA_MOIST_PT",
         "VTSIMNX_BETA_HVAC_CONSTRAINTS",
         "VTSIMNX_BETA_DUCT_NEWTON",
         "VTSIMNX_BETA_DUCT_COOLING_LIMIT",

@@ -16,6 +16,7 @@
 | 変数 | 値・適用範囲 |
 |---|---|
 | `VTSIMNX_BETA_COUPLING` | 0 / newton / anderson / picard / newton_direct / newton_hvac / auto_hvac / sequential_hvac。未設定なら小規模非空調で直接Newton、対象空調で解法のみ自動選択。0は従来法。詳しくは [auto_hvac](auto_hvac.md) |
+| `VTSIMNX_BETA_MOIST_PT` | newton_moist_repeat: 湿り空気エンタルピーを明示した小規模非空調回路の固定XのP,T反復試行。既定OFF。空調・全熱交換・壁層は対象外。COUPLINGの明示指定を優先。 |
 | `VTSIMNX_BETA_HVAC_CONSTRAINTS` | 未指定または厳密に `1` のとき直接還気の能力制約を有効化。湿度制御の連成は `1` のみ。湿度優先の冷房回路の候補判定では、空文字や `0` を含め指定の有無を確認する。ダクトの標準制御条件は上記参照 |
 | `VTSIMNX_BETA_DUCT_NEWTON` | [未指定時の標準条件と試験時の併用設定](hvac_constraints.md#duct-newton)。0でダクトの標準変更を解除 |
 | `VTSIMNX_BETA_DUCT_COOLING_LIMIT` | 標準時ON。試験時の1には DUCT_NEWTON の有効化と COUPLING=auto_hvac または newton_hvac が必要（冷房） |

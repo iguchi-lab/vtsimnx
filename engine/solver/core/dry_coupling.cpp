@@ -1233,7 +1233,7 @@ namespace {
 std::optional<Method> predictionMethod(std::string_view mode) {
     if (mode == "auto_hvac" || mode == "newton_hvac") return Method::HvacNewton;
     if (mode == "newton_direct") return Method::DirectNewton;
-    if (mode == "newton_moist" || mode == "newton_moist_repeat") return Method::MoistNewton;
+    if (mode == "newton_moist_repeat") return Method::MoistNewton;
     if (mode == "newton") return Method::Newton;
     if (mode == "anderson") return Method::Anderson;
     if (mode == "picard") return Method::Picard;

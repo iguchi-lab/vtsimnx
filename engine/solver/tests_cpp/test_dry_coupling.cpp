@@ -425,6 +425,18 @@ void moistDirect(SimulationConstants c) {
     const auto& room = thermal.getNode("A");
     const auto& a = vent.getNode("A");
     check(!selectedMode(vent,thermal,c), "no automatic moist Newton");
+    setenv("VTSIMNX_BETA_MOIST_PT","newton_moist_repeat",1);
+    const char* moistMode = selectedMode(vent,thermal,c);
+    check(moistMode && std::string(moistMode) == "newton_moist_repeat", "independent opt-in");
+    setenv("VTSIMNX_BETA_COUPLING","0",1);
+    check(std::string(selectedMode(vent,thermal,c)) == "0", "legacy sequential override");
+    unsetenv("VTSIMNX_BETA_COUPLING");
+    auto sensible = c;
+    sensible.moistEnthalpyEnabled = false;
+    const char* ordinaryMode = selectedMode(vent,thermal,sensible);
+    check(!ordinaryMode || std::string(ordinaryMode) != "newton_moist_repeat", "no enthalpy activation");
+    unsetenv("VTSIMNX_BETA_MOIST_PT");
+
     auto unsupported = c;
     unsupported.ventilationMoistDensity = true;
     check(!predict(vent,thermal,unsupported,Method::MoistNewton).accepted &&
