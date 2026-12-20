@@ -93,6 +93,103 @@ bool checkHumidityResidual(HumiditySolverContext& ctx, SolveStats& stats, double
     }
     return true;
 }
+
+using FixedHumidity = std::unordered_map<Vertex, double>;
+
+bool fixedXOf(const FixedHumidity* fixedHumidity, Vertex v, double* out) {
+    if (!fixedHumidity) return false;
+    auto it = fixedHumidity->find(v);
+    if (it == fixedHumidity->end()) return false;
+    *out = it->second;
+    return true;
+}
+
+struct MoistureRow {
+    double capacity;
+    double generation;
+};
+
+MoistureRow moistureRow(const Graph& graph, const HumidityNetworkTerms& terms, Vertex v) {
+    const auto& node = graph[v];
+    const auto it = terms.genByVertex.find(v);
+    return {node.moisture_capacity > 0.0 ? node.moisture_capacity : PhysicalConstants::DENSITY_DRY_AIR * node.v,
+            it == terms.genByVertex.end() ? 0.0 : it->second};
+}
+
+struct HumiditySignatures {
+    std::uint64_t pattern;
+    std::uint64_t coefficients;
+};
+
+HumiditySignatures humiditySignatures(const Graph& tGraph, const HumidityNetworkTerms& terms,
+                                      const std::vector<Vertex>& updateVertices,
+                                      const std::unordered_map<Vertex, int>& rowByVertex,
+                                      const FixedHumidity* fixedHumidity, double dt) {
+    const int n = static_cast<int>(updateVertices.size());
+    std::uint64_t patternSig = 0;
+    std::uint64_t coeffSig = 0;
+    patternSig = fnv1a64_update(patternSig, static_cast<std::uint64_t>(n));
+    coeffSig = hashDoubleBits(coeffSig, dt);
+    if (fixedHumidity) {
+        for (const auto& kv : *fixedHumidity) {
+            patternSig = fnv1a64_update(patternSig, static_cast<std::uint64_t>(kv.first));
+            patternSig = fnv1a64_update(patternSig, 1u);
+            coeffSig = hashDoubleBits(coeffSig, kv.second);
+        }
+    }
+
+    auto addColumn = [&](int row, Vertex v) {
+        const auto col = rowByVertex.find(v);
+        if (col != rowByVertex.end()) {
+            patternSig = fnv1a64_update(patternSig, (static_cast<std::uint64_t>(row) << 32) ^
+                                                    static_cast<std::uint64_t>(col->second));
+        }
+    };
+    for (int r = 0; r < n; ++r) {
+        const Vertex v = updateVertices[static_cast<size_t>(r)];
+        const size_t i = idxOf(v);
+        patternSig = fnv1a64_update(patternSig, static_cast<std::uint64_t>(v));
+        // 対角は常に存在
+        patternSig = fnv1a64_update(
+            patternSig,
+            (static_cast<std::uint64_t>(r) << 32) ^ static_cast<std::uint64_t>(r));
+
+        double fixedX = 0.0;
+        if (fixedXOf(fixedHumidity, v, &fixedX)) {
+            coeffSig = hashDoubleBits(coeffSig, fixedX);
+            continue;
+        }
+
+        const auto [cap, g] = moistureRow(tGraph, terms, v);
+
+        coeffSig = hashDoubleBits(coeffSig, cap);
+        coeffSig = hashDoubleBits(coeffSig, terms.outSum[i]);
+        coeffSig = fnv1a64_update(coeffSig, (cap > 0.0) ? 1u : 0u);
+
+        // パターンは流量非依存の換気隣接＋湿気リンク（固定上位パターン）
+        if (i < terms.ventNeighbors.size()) {
+            for (const Vertex nv : terms.ventNeighbors[i]) addColumn(r, nv);
+        }
+        for (const auto& in : terms.inflow[i]) {
+            coeffSig = fnv1a64_update(coeffSig, static_cast<std::uint64_t>(in.first));
+            coeffSig = hashDoubleBits(coeffSig, in.second);
+        }
+        for (const auto& lk : terms.moistureLinks[i]) {
+            const Vertex ov = lk.first;
+            const double k = lk.second;
+            coeffSig = fnv1a64_update(coeffSig, static_cast<std::uint64_t>(ov));
+            coeffSig = hashDoubleBits(coeffSig, k);
+            addColumn(r, ov);
+        }
+
+        if (!(cap > 0.0)) {
+            const bool holdIdentity = holdInitialHumidity(terms, i, g);
+            coeffSig = fnv1a64_update(coeffSig, holdIdentity ? 1u : 0u);
+            coeffSig = hashDoubleBits(coeffSig, g);
+        }
+    }
+    return {patternSig, coeffSig};
+}
 } // namespace
 
 void HumiditySolverContext::invalidate() {
@@ -123,7 +220,6 @@ SolveStats solveHumidityImplicitStep(const Graph& tGraph,
     // 項全体を複製せず、未知数の並びだけ差し替える（#233）。
     const std::vector<Vertex>& updateVertices =
         updateVerticesOverride ? *updateVerticesOverride : terms.updateVertices;
-    constexpr double rho = PhysicalConstants::DENSITY_DRY_AIR; // [kg/m3]
     const double tol = (tolerance > 0.0) ? tolerance : 1e-9;
     SolveStats stats{};
     const int n = static_cast<int>(updateVertices.size());
@@ -145,88 +241,8 @@ SolveStats solveHumidityImplicitStep(const Graph& tGraph,
         rowByVertex[updateVertices[static_cast<size_t>(r)]] = r;
     }
 
-    std::uint64_t patternSig = 0;
-    std::uint64_t coeffSig = 0;
-    patternSig = fnv1a64_update(patternSig, static_cast<std::uint64_t>(n));
-    coeffSig = hashDoubleBits(coeffSig, dt);
-    if (fixedHumidity) {
-        for (const auto& kv : *fixedHumidity) {
-            patternSig = fnv1a64_update(patternSig, static_cast<std::uint64_t>(kv.first));
-            patternSig = fnv1a64_update(patternSig, 1u);
-            coeffSig = hashDoubleBits(coeffSig, kv.second);
-        }
-    }
-
-    auto fixedXOf = [&](Vertex v, double* out) -> bool {
-        if (!fixedHumidity) return false;
-        auto it = fixedHumidity->find(v);
-        if (it == fixedHumidity->end()) return false;
-        *out = it->second;
-        return true;
-    };
-
-    for (int r = 0; r < n; ++r) {
-        const Vertex v = updateVertices[static_cast<size_t>(r)];
-        const size_t i = idxOf(v);
-        patternSig = fnv1a64_update(patternSig, static_cast<std::uint64_t>(v));
-        // 対角は常に存在
-        patternSig = fnv1a64_update(
-            patternSig,
-            (static_cast<std::uint64_t>(r) << 32) ^ static_cast<std::uint64_t>(r));
-
-        double fixedX = 0.0;
-        if (fixedXOf(v, &fixedX)) {
-            coeffSig = hashDoubleBits(coeffSig, fixedX);
-            continue;
-        }
-
-        const double V = tGraph[v].v;
-        const double cap = (tGraph[v].moisture_capacity > 0.0)
-                               ? tGraph[v].moisture_capacity
-                               : (rho * V);
-        const auto itG = terms.genByVertex.find(v);
-        const double g = (itG == terms.genByVertex.end()) ? 0.0 : itG->second;
-
-        coeffSig = hashDoubleBits(coeffSig, cap);
-        coeffSig = hashDoubleBits(coeffSig, terms.outSum[i]);
-        coeffSig = fnv1a64_update(coeffSig, (cap > 0.0) ? 1u : 0u);
-
-        // パターンは流量非依存の換気隣接＋湿気リンク（固定上位パターン）
-        if (i < terms.ventNeighbors.size()) {
-            for (const Vertex nv : terms.ventNeighbors[i]) {
-                auto itCol = rowByVertex.find(nv);
-                if (itCol != rowByVertex.end()) {
-                    patternSig = fnv1a64_update(
-                        patternSig,
-                        (static_cast<std::uint64_t>(r) << 32) ^
-                            static_cast<std::uint64_t>(itCol->second));
-                }
-            }
-        }
-        for (const auto& in : terms.inflow[i]) {
-            coeffSig = fnv1a64_update(coeffSig, static_cast<std::uint64_t>(in.first));
-            coeffSig = hashDoubleBits(coeffSig, in.second);
-        }
-        for (const auto& lk : terms.moistureLinks[i]) {
-            const Vertex ov = lk.first;
-            const double k = lk.second;
-            coeffSig = fnv1a64_update(coeffSig, static_cast<std::uint64_t>(ov));
-            coeffSig = hashDoubleBits(coeffSig, k);
-            auto itCol = rowByVertex.find(ov);
-            if (itCol != rowByVertex.end()) {
-                patternSig = fnv1a64_update(
-                    patternSig,
-                    (static_cast<std::uint64_t>(r) << 32) ^
-                        static_cast<std::uint64_t>(itCol->second));
-            }
-        }
-
-        if (!(cap > 0.0)) {
-            const bool holdIdentity = holdInitialHumidity(terms, i, g);
-            coeffSig = fnv1a64_update(coeffSig, holdIdentity ? 1u : 0u);
-            coeffSig = hashDoubleBits(coeffSig, g);
-        }
-    }
+    const auto [patternSig, coeffSig] =
+        humiditySignatures(tGraph, terms, updateVertices, rowByVertex, fixedHumidity, dt);
 
     const bool patternSame =
         ctx.analyzed &&
@@ -271,18 +287,13 @@ SolveStats solveHumidityImplicitStep(const Graph& tGraph,
             const Vertex v = updateVertices[static_cast<size_t>(r)];
             const size_t i = idxOf(v);
             double fixedX = 0.0;
-            if (fixedXOf(v, &fixedX)) {
+            if (fixedXOf(fixedHumidity, v, &fixedX)) {
                 // Identity row: x = x_target (ideal_room_load set-node humidity)
                 if (tripsOut) tripsOut->emplace_back(r, r, 1.0);
                 bOut[r] = fixedX;
                 continue;
             }
-            const double V = tGraph[v].v;
-            const double cap = (tGraph[v].moisture_capacity > 0.0)
-                                   ? tGraph[v].moisture_capacity
-                                   : (rho * V);
-            const auto itG = terms.genByVertex.find(v);
-            const double g = (itG == terms.genByVertex.end()) ? 0.0 : itG->second;
+            const auto [cap, g] = moistureRow(tGraph, terms, v);
 
             double rhs = 0.0;
             if (cap > 0.0) {
