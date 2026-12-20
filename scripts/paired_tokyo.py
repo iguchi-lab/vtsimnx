@@ -53,7 +53,27 @@ def parse_allocations(stderr):
     }
 
 
-def solve(exe, model, data, *, profile=False, memusage=None):
+def pressure_counts(metrics, *, require_no_ceres=False):
+    """Older baselines do not report dispatches; iterations cannot substitute."""
+    names = ("pressure_solve_calls", "pressure_ceres_calls", "pressure_ceres_refinement",
+             "pressure_ceres_after_newton", "pressure_ceres_other")
+    if not any(name in metrics for name in names[1:]):
+        if require_no_ceres:
+            raise ValueError("Candidate lacks Ceres call counts")
+        return None
+    counts = {name: metrics.get(name) for name in names}
+    if any(type(value) is not int or value < 0 for value in counts.values()):
+        raise ValueError(f"Invalid pressure counters: {counts}")
+    calls = counts["pressure_ceres_calls"]
+    solves = sum(counts[name] for name in names[2:])
+    if bool(calls) != bool(solves) or solves > min(calls, counts["pressure_solve_calls"]):
+        raise ValueError(f"Inconsistent pressure counters: {counts}")
+    if require_no_ceres and calls:
+        raise ValueError(f"Candidate used Ceres: {counts}")
+    return counts
+
+
+def solve(exe, model, data, *, profile=False, memusage=None, require_no_ceres=False):
     from .verify_tokyo_matrix import audit
 
     env = {k: v for k, v in os.environ.items() if not k.startswith("VTSIMNX_")}
@@ -80,6 +100,7 @@ def solve(exe, model, data, *, profile=False, memusage=None):
         meta = json.loads(out.read_bytes())
         if meta.get("status") != "ok":
             raise RuntimeError(meta.get("error", "solver failed"))
+        pressure = pressure_counts(meta["metrics"], require_no_ceres=require_no_ceres)
         artifacts = root / meta["artifact_dir"]
         result = audit(model, out)
         series = list(artifacts.glob("*.bin"))
@@ -100,7 +121,7 @@ def solve(exe, model, data, *, profile=False, memusage=None):
         elif phases:
             raise ValueError("Unexpected data profiling in ordinary run")
         rss = root / "rss.txt"
-        summary = {"seconds": seconds, "files": files, "audit": result,
+        summary = {"pressure": pressure, "seconds": seconds, "files": files, "audit": result,
                    "peak_rss_kib": int(rss.read_text().strip()) if rss.exists() else None,
                    "series_bytes": sum(p.stat().st_size for p in series),
                    "artifact_bytes": out.stat().st_size + sum(p.stat().st_size for p in artifacts.iterdir()
@@ -116,7 +137,7 @@ def solve(exe, model, data, *, profile=False, memusage=None):
 
 
 def compare(reference, candidate, grade, output, *, sensible=False, repeat=1, gap=None, reverse=False,
-            profile_head=False, memusage=None, require_identical=False):
+            profile_head=False, memusage=None, require_identical=False, require_no_ceres=False):
     from .verify_tokyo_matrix import prepare, tokyo_annual
 
     weather = tokyo_annual.weather()
@@ -140,7 +161,7 @@ def compare(reference, candidate, grade, output, *, sensible=False, repeat=1, ga
             row["measurements"] = {"base": [], "head": []}
             for attempt in range(repeat):
                 for key, exe in order:
-                    measurement = solve(exe, model, data)
+                    measurement = solve(exe, model, data, require_no_ceres=require_no_ceres and key == "head")
                     times[key].append(measurement["seconds"])
                     row["measurements"][key].append({k: v for k, v in measurement.items()
                                                      if k not in ("audit", "files")})
@@ -154,7 +175,7 @@ def compare(reference, candidate, grade, output, *, sensible=False, repeat=1, ga
             if profile_head:
                 row["profile_head"] = []
                 for _ in range(repeat):
-                    measurement = solve(candidate, model, data, profile=True)
+                    measurement = solve(candidate, model, data, profile=True, require_no_ceres=require_no_ceres)
                     if measurement["files"] != b or measurement["peak_rss_kib"] is None:
                         raise ValueError(f"Profile output mismatch or missing GNU time RSS: {name}")
                     row["profile_head"].append({k: v for k, v in measurement.items()
@@ -162,7 +183,8 @@ def compare(reference, candidate, grade, output, *, sensible=False, repeat=1, ga
             if memusage:
                 row["allocations"] = {}
                 for key, exe in order:
-                    measurement = solve(exe, model, data, memusage=memusage)
+                    measurement = solve(exe, model, data, memusage=memusage,
+                                        require_no_ceres=require_no_ceres and key == "head")
                     if measurement["files"] != row[key]["files"]:
                         raise ValueError(f"Allocation profiling changed time series: {name} {key}")
                     row["allocations"][key] = measurement["allocations"]
@@ -188,6 +210,7 @@ def compare(reference, candidate, grade, output, *, sensible=False, repeat=1, ga
                                              for v in audit["hvac"]["equipment"].values()
                                              for mode in ("heating", "cooling")),
                                     **audit["control_counts_with_warmup"])
+            summary["pressure"] = {k: row[k]["pressure"] for k in ("base", "head")}
             print("PAIRED", json.dumps(summary, allow_nan=False), flush=True)
             if profile_head:
                 print("DATA_PROFILE", json.dumps({
@@ -219,6 +242,8 @@ def main():
     parser.add_argument("--repeat", type=int, default=1, help="Alternating run pairs per case")
     parser.add_argument("--profile-head", action="store_true", help="Separate repeated detailed phase measurements")
     parser.add_argument("--memusage", type=Path, help="Separate allocation pass using glibc libmemusage.so")
+    parser.add_argument("--require-no-ceres", action="store_true",
+                        help="Require measured zero pressure Ceres calls for every candidate run")
     parser.add_argument("--require-identical", action="store_true", help="Fail on any schema or series difference")
     parser.add_argument("--output", type=Path, default=Path("paired-results"))
     args = parser.parse_args()
@@ -231,7 +256,7 @@ def main():
         compare(args.base.resolve(strict=True), args.head.resolve(strict=True), args.grade, args.output,
                 sensible=args.sensible, repeat=args.repeat, gap=args.gap, reverse=args.reverse,
                 profile_head=args.profile_head, memusage=args.memusage.resolve(strict=True) if args.memusage else None,
-                require_identical=args.require_identical)
+                require_identical=args.require_identical, require_no_ceres=args.require_no_ceres)
 
 
 if __name__ == "__main__":
