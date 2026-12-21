@@ -40,6 +40,8 @@ set(VENTILATION_PRESSURE_SOURCES
     core/ventilation/pressure_solver_warmstart.cpp
     core/ventilation/pressure_solver_ceres.cpp
     core/ventilation/pressure_newton.cpp
+    core/ventilation/pressure_mixed_passive.cpp
+    core/ventilation/pressure_mixed_passive_network.cpp
     core/ventilation/pressure_solver_fallback.cpp
     core/ventilation/pressure_solver_fallback_partition.cpp
     core/ventilation/pressure_solver_fallback_aggregate.cpp
@@ -199,6 +201,14 @@ if(VTSIMNX_BUILD_CPP_TESTS)
     target_compile_options(vtsimnx_solver_cpp_test_pressure_newton_standalone PRIVATE -Wall -Wextra)
     add_test(NAME vtsimnx_solver_cpp_test_pressure_newton_standalone
         COMMAND vtsimnx_solver_cpp_test_pressure_newton_standalone)
+    add_executable(vtsimnx_solver_cpp_test_pressure_mixed_passive_standalone
+        tests_cpp/test_pressure_mixed_passive_standalone.cpp
+        core/ventilation/pressure_mixed_passive.cpp
+        core/ventilation/pressure_newton.cpp)
+    target_link_libraries(vtsimnx_solver_cpp_test_pressure_mixed_passive_standalone PRIVATE Eigen3::Eigen)
+    target_compile_options(vtsimnx_solver_cpp_test_pressure_mixed_passive_standalone PRIVATE -Wall -Wextra)
+    add_test(NAME vtsimnx_solver_cpp_test_pressure_mixed_passive_standalone
+        COMMAND vtsimnx_solver_cpp_test_pressure_mixed_passive_standalone)
     # Physical acceptance and setup must compile without Ceres headers or linkage.
     add_executable(vtsimnx_solver_cpp_test_pressure_result_standalone
         tests_cpp/test_pressure_result_standalone.cpp)

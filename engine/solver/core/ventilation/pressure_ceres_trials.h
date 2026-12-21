@@ -63,6 +63,7 @@ private:
                         const ceres::Solver::Summary& summary,
                         std::function<void(const std::string&)> logger = {});
 
+    VentilationNetwork& network_;
     std::ostream& logFile_;
     PressureFlowEval flowEval_;
 };

@@ -2,6 +2,7 @@
 #include "core/ventilation/pressure_ceres_call.h"
 #include "core/ventilation/pressure_ceres_trials.h"
 #include "core/ventilation/pressure_newton.h"
+#include "core/ventilation/pressure_mixed_passive_network.h"
 #include "core/ventilation/pressure_solver_trial_spec.h"
 #include "network/ventilation_network.h"
 #include "utils/utils.h"
@@ -41,7 +42,7 @@ std::string formatSeconds(double seconds) {
 } // namespace
 
 PressureCeresTrials::PressureCeresTrials(VentilationNetwork& network, std::ostream& logFile)
-    : logFile_(logFile), flowEval_(network, logFile) {}
+    : network_(network), logFile_(logFile), flowEval_(network, logFile) {}
 
 void PressureCeresTrials::logCeresTiming(const std::string& label,
                                     const ceres::Solver::Summary& summary,
@@ -370,6 +371,30 @@ void PressureCeresTrials::searchPrimaryPressure(const SimulationConstants& const
         }
     }
 
+    // Before invoking a backend, try an equivalent mixed P/Q formulation
+    // only for supported passive, anchored networks. Rejected candidates
+    // leave the original Ceres seed and acceptance rules unchanged.
+    if (!refineForCoupling) {
+        auto mixed = ventilation::tryNativeMixedPassive(
+            network_, flowEval_, setup, constants, massBalanceMaxAbs, logFile_);
+        if (mixed.result.eligible) {
+            setup.newtonAttempted = true;
+            setup.newtonIterations += mixed.result.solve.iterations;
+        }
+        if (mixed.candidate) {
+            std::copy(mixed.candidate->pressures.begin(), mixed.candidate->pressures.end(),
+                      setup.pressures.begin());
+            setup.newtonAccepted = true;
+            summary = ventilation::PressureSearchSummary{};
+            summary.initial_cost = mixed.result.solve.initialCost;
+            summary.final_cost = mixed.result.solve.finalCost;
+            summary.termination_type = ventilation::PressureTermination::Converged;
+            summary.num_successful_steps = mixed.result.solve.iterations;
+            setup.acceptedEvaluation.emplace(std::move(mixed.candidate->accepted));
+            return;
+        }
+    }
+    
     const auto& trials = ventilation::primaryTrustRegionTrials();
     if (refineForCoupling) {
         writeDomainLog(logFile_, "圧力", "連成収束のため勾配精密化から開始します（物理許容値は維持）");
