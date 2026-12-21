@@ -268,6 +268,84 @@ def test_reduced_ptx_hrv_transient(qex, summer, dt, balance, recovery, solver_wo
             np.testing.assert_allclose(s(field,key), ref(field,key), atol=tol, rtol=0)
 
 
+@pytest.mark.parametrize("recovery", ["total","sensible"])
+@pytest.mark.parametrize("balance", ["mass","volume"])
+@pytest.mark.parametrize("dt", [60,3600])
+@pytest.mark.parametrize("qex", [.01,.04])
+def test_reduced_ptx_hrv_direct_heating(qex, dt, balance, recovery, solver_workdir, monkeypatch):
+    """One P/T/X state includes the heating coil and both HRV boundaries."""
+    from copy import deepcopy
+    from .test_hvac_onoff import _raw_hvac_onoff_case
+
+    raw=case(qex,moist=True)
+    sim=raw["simulation"]
+    n=8
+    sim["index"].update(length=n,timestep=dt,end=(datetime(2026,1,1)+timedelta(seconds=(n-1)*dt)).isoformat())
+    sim["ventilation_balance"]=balance
+    to=np.array([5.,5.,7.,6.,4.,5.,5.,6.])
+    xo=np.array([.003,.003,.0038,.0035,.003,.003,.0032,.0035])
+    raw["nodes"][0].update(t=to.tolist(),x=xo.tolist())
+    xi=.004
+    raw["nodes"][1].update(t=22.,x=xi,thermal_mass=240000.)
+    raw["heat_recovery_vent"][0]["recovery"]=recovery
+    gen=.02/3600.
+    raw["ventilation_branches"][-1].update(humidity_generation=gen,humidity_source_type="vapor_injection")
+    raw["thermal_branches"][0]["conductance"]=100.
+    eta_x=.6 if recovery=="total" else 0.
+    raw["aircon"]=_raw_hvac_onoff_case()["aircon"]
+    raw["aircon"][0].update(set="R",outside="OA",pre_temp=22.,mode=["HEATING"]*n)
+
+    def run(label):
+        out,art=run_from_raw(raw_config=deepcopy(raw),run_id=label,tmp_base_dir=solver_workdir,
+                             add_aircon=True,add_surface=False,add_capacity=True,add_moisture_capacity=False)
+        def series(field,key):
+            a=np.array(read_series(art,out,field,key),dtype=float)
+            assert a.shape==to.shape and np.isfinite(a).all()
+            return a
+        return series,read_solver_log(art,out)
+
+    monkeypatch.delenv("VTSIMNX_BETA_COUPLING",raising=False)
+    monkeypatch.delenv("VTSIMNX_BETA_MOIST_PT",raising=False)
+    ref,_=run("hrv_heating_reference")
+    monkeypatch.setenv("VTSIMNX_BETA_MOIST_PT","newton_moist_coupled")
+    s,log=run("hrv_heating_ptx")
+    accepted=[line for line in log.splitlines() if "[beta-coupling] newton_moist_coupled accepted=1" in line]
+    assert any("xEliminated=4 " in line and "recoveryRows=2 " in line and "setpoints=1 " in line
+               for line in accepted),log[-12000:]
+    assert "Supersaturation:" not in log
+    mass_field="vent_mass_flow_rate" if balance=="mass" else "vent_flow_rate"
+    density=1. if balance=="mass" else 1.2
+    ms,me,ss,ee,gap,mi,ma=[density*s(mass_field,k) for k in
+                          ("OA->H","R->H_exhaust","H->R","H_exhaust->OA","R->OA","R->AC1","AC1->R")]
+    tr,ts,te,ta=[s("thermal_temperature",k) for k in ("R","H","H_exhaust","AC1")]
+    xr,xs,xe,xa=[s("humidity_x",k) for k in ("R","H","H_exhaust","AC1")]
+    q=s("aircon_sensible_heat","AC1")
+    h=lambda t,x: CP*t+x*(LV+CPV*t)
+    small=np.minimum(ms,me)
+    np.testing.assert_allclose(ss,ms,atol=2e-8,rtol=0)
+    np.testing.assert_allclose(ee,me,atol=2e-8,rtol=0)
+    np.testing.assert_allclose(ms-me,gap,atol=2e-8,rtol=0)
+    np.testing.assert_allclose(mi,ma,atol=2e-8,rtol=0)
+    np.testing.assert_allclose(ms*(ts-to),.8*small*(tr-to),atol=1e-6,rtol=0)
+    np.testing.assert_allclose(ms*(xs-xo),eta_x*small*(xr-xo),atol=1e-9,rtol=0)
+    np.testing.assert_allclose(me*(xr-xe),ms*(xs-xo),atol=1e-9,rtol=0)
+    np.testing.assert_allclose(ms*(h(ts,xs)-h(to,xo)),me*(h(tr,xr)-h(te,xe)),atol=.003,rtol=0)
+    np.testing.assert_allclose(q,ma*(h(ta,xa)-h(tr,xr)),atol=.02,rtol=0)
+    assert np.max(q)<=5400.02 and np.max(q)>1.
+    assert np.max(abs(s("aircon_latent_heat","AC1")))<.02
+    water=36./dt*(xr-np.r_[xi,xr[:-1]])+me*xr+np.maximum(gap,0)*xr-ss*xs+np.minimum(gap,0)*xo-gen-ma*(xa-xr)
+    np.testing.assert_allclose(water,0.,atol=1e-8,rtol=0)
+    vap=xr*(LV+CPV*tr)
+    heat=(240000./dt*(tr-np.r_[22.,tr[:-1]])+
+          36./dt*(vap-np.r_[xi*(LV+CPV*22.),vap[:-1]])+
+          100.*(tr-to)+ss*(h(tr,xr)-h(ts,xs))+
+          np.maximum(-gap,0)*(h(tr,xr)-h(to,xo))-300.-gen*(LV+CPV*tr)-q)
+    np.testing.assert_allclose(heat,0.,atol=.03,rtol=0)
+    for field,tol in (("thermal_temperature",.001),("humidity_x",1e-7),("vent_pressure",.001)):
+        for key in ("R","H","H_exhaust","AC1"):
+            np.testing.assert_allclose(s(field,key),ref(field,key),atol=tol,rtol=0)
+
+
 def test_reduced_ptx_hrv_wet_outlet_is_rejected(solver_workdir, monkeypatch):
     """The unmodeled HRV outlet phase change is not silently accepted."""
     from copy import deepcopy
