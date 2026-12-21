@@ -867,6 +867,24 @@ struct Model {
         }
     }
 
+    double ventilationTemperature(const Vec& y, Vertex v) const {
+        return ti[v]>=0 ? y[np+ti[v]] : vg[v].current_t;
+    }
+
+    bool addReducedTransport(const Vec& y, Evaluation& out, Result& result) const {
+        if (!water) return true;
+        Mat sensitivity;
+        if (!restoreReducedHumidity(out,sensitivity,result)) return false;
+        addReducedStorage(y,out,sensitivity);
+        size_t k=0;
+        for (const auto& [a,b] : plan.ventilationLinks) {
+            const auto& f=out.flows[k++];
+            addTransport(a,b,ventilationTemperature(y,a),ventilationTemperature(y,b),
+                         {f.volume,f.mass,f.dp,f.ts,f.tt},out,&sensitivity);
+        }
+        return true;
+    }
+
     Evaluation evaluate(const Vec& y, Result& result) const {
         ++result.evaluations;
         const int size = np+nt + (duct ? 2 : 0);
@@ -876,8 +894,8 @@ struct Model {
         for (auto e : boost::make_iterator_range(boost::edges(vg))) {
             const auto a = boost::source(e,vg), b = boost::target(e,vg);
             const int i = pi[a], j = pi[b];
-            const double ta = ti[a] >= 0 ? y[np+ti[a]] : vg[a].current_t;
-            const double tb = ti[b] >= 0 ? y[np+ti[b]] : vg[b].current_t;
+            const double ta = ventilationTemperature(y,a);
+            const double tb = ventilationTemperature(y,b);
             double ratio;
             const double pa = i >= 0 ? y[i] : vg[a].current_p;
             const double pb = j >= 0 ? y[j] : vg[b].current_p;
@@ -893,20 +911,9 @@ struct Model {
             out.flows.push_back({f.volume,f.mass,ratio,f.dp,f.ts,f.tt});
             if (!water) addTransport(a, b, ta, tb, f, out);
         }
-        if (water) {
-            Mat sensitivity;
-            if (!restoreReducedHumidity(out,sensitivity,result)) {
-                out.mass=out.heat=INFINITY;
-                return out;
-            }
-            addReducedStorage(y,out,sensitivity);
-            size_t k=0;
-            for (const auto& [a,b] : plan.ventilationLinks) {
-                const auto& f=out.flows[k++];
-                const double ta=ti[a]>=0 ? y[np+ti[a]] : vg[a].current_t;
-                const double tb=ti[b]>=0 ? y[np+ti[b]] : vg[b].current_t;
-                addTransport(a,b,ta,tb,{f.volume,f.mass,f.dp,f.ts,f.tt},out,&sensitivity);
-            }
+        if (!addReducedTransport(y,out,result)) {
+            out.mass=out.heat=INFINITY;
+            return out;
         }
         addRecoveryRows(y, out);
         applyEquipmentRows(y, out);
