@@ -17,7 +17,6 @@ fi
   cmake \
   libboost-dev \
   libeigen3-dev \
-  libceres-dev \
   libsuitesparse-dev
 if [[ "${VTSIMNX_APT_CLEAN:-1}" == "1" ]]; then
   "${SUDO[@]}" rm -rf /var/lib/apt/lists/*

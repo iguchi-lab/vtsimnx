@@ -104,7 +104,7 @@ SimulationConstants makeConstants() {
     SimulationConstants c{};
     c.timestep = 3600;
     c.length = 1;
-    // 体積流量収支の物理合否。Ceres 停止条件とは分離（ceresFunctionRelative 等）。
+    // 体積流量収支の物理合否。内部停止条件とは分離。
     c.ventilationTolerance = 1e-8;
     c.thermalTolerance = 1e-10;
     c.convergenceTolerance = 1e-10;

@@ -476,7 +476,7 @@ static bool usesMultiDuctPtx(const VentilationNetwork& vent, const ThermalNetwor
     if (!constants.moistEnthalpyEnabled || count < 2) return false;
     const char* mode = beta_coupling::selectedMode(vent, thermal, constants);
     return mode && std::string_view(mode) == "newton_moist_coupled" &&
-           beta_coupling::reducedMoistTopology(thermal);
+           beta_coupling::reducedMoistTopology(thermal, constants.ventilationMoistDensity);
 }
 
 bool AirconController::checkAndAdjustCapacity(ThermalNetwork& thermalNetwork,

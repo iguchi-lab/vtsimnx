@@ -3,6 +3,7 @@
 #include "core/ventilation/newton_branches.h"
 #include <functional>
 #include <memory>
+#include <limits>
 
 namespace ventilation {
 
@@ -34,7 +35,7 @@ struct PressureNewtonResult {
     bool candidateRetained = false; // unfinished iterate, never a convergence claim
     bool usable = false;        // この問題を扱えた（損失関数・多次元ブロックなし）
     int iterations = 0;         // Newton ステップ数
-    double initialCost = 0.0;   // ½‖r‖²
+    double initialCost = std::numeric_limits<double>::infinity();   // ½‖r‖²
     double finalCost = 0.0;
     const char* reason = "";
     bool reusedLayout = false;

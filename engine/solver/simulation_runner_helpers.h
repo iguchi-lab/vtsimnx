@@ -124,12 +124,13 @@ void composeHeatSourcesIntoGraph(Graph& graph, const SeparatedHeatSources& src);
 double maxAbsLatentHeatChange(const std::vector<double>& prev,
                               const std::vector<double>& curr);
 
-// 材料ノードのみ: Q = -L * m_phase, m_phase = -materialPhaseChange（正=蒸発）
+// Sensible mode heats only the material. Moist mode pairs both endpoints.
 void updateLatentFromPhaseChange(const Graph& graph,
                                  const MoistureBalanceTerms& bal,
                                  double relaxation,
                                  std::vector<double>& humidityLatentInOut,
-                                    std::vector<double>* rawOut = nullptr);
+                                 std::vector<double>* rawOut = nullptr,
+                                 const HumidityNetworkTerms* moistTerms = nullptr);
 
 void capturePrevTempsByVertex(const Graph& graph, std::vector<double>& prevTempsByVertex);
 void captureXPrevByVertex(const Graph& graph, std::vector<double>& xPrev);

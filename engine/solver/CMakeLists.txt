@@ -38,7 +38,7 @@ set(VENTILATION_PRESSURE_SOURCES
     core/ventilation/pressure_solver_orchestrate.cpp
     core/ventilation/pressure_solver_mixed_opening.cpp
     core/ventilation/pressure_solver_warmstart.cpp
-    core/ventilation/pressure_solver_ceres.cpp
+    core/ventilation/pressure_search.cpp
     core/ventilation/pressure_newton.cpp
     core/ventilation/pressure_mixed_passive.cpp
     core/ventilation/pressure_mixed_passive_network.cpp
@@ -49,7 +49,6 @@ set(VENTILATION_PRESSURE_SOURCES
     core/ventilation/pressure_solver_fallback_mutation.cpp
     core/ventilation/pressure_solver_fallback_full.cpp
     core/ventilation/pressure_solver_fallback_decision.cpp
-    core/ventilation/pressure_constraints.cpp
     core/ventilation/wind_pressure_continuation.cpp
 )
 
@@ -134,7 +133,6 @@ set(ALL_SOURCES
 # Compile numerical code once, and share it with the CLI and every C++ test.
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR}/../build)
 find_package(Boost REQUIRED)
-find_package(Ceres REQUIRED)
 find_package(Eigen3 REQUIRED)
 option(VTSIMNX_ENABLE_KLU "Enable KLU backend for thermal direct solver" ON)
 option(VTSIMNX_ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
@@ -153,7 +151,7 @@ add_custom_target(vtsimnx_build_info
 add_dependencies(vtsimnx_core vtsimnx_build_info)
 target_include_directories(vtsimnx_core PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 
-target_link_libraries(vtsimnx_core PUBLIC Boost::boost ceres Eigen3::Eigen)
+target_link_libraries(vtsimnx_core PUBLIC Boost::boost Eigen3::Eigen)
 target_compile_options(vtsimnx_core PRIVATE -Wall -Wextra)
 if(VTSIMNX_ENABLE_KLU)
     find_path(KLU_INCLUDE_DIR NAMES klu.h PATH_SUFFIXES suitesparse)

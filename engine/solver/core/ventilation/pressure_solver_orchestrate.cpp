@@ -1,7 +1,6 @@
-#include "core/ventilation/pressure_ceres_call.h"
+#include "core/ventilation/pressure_search.h"
 #include "core/ventilation/pressure_solver_impl.h"
 #include "core/ventilation/flow_curve_runtime.h"
-#include "core/ventilation/pressure_ceres_trials.h"
 #include "core/ventilation/pressure_fallback_solver.h"
 #include "core/ventilation/pressure_flow_eval.h"
 #include "core/ventilation/pressure_mixed_opening.h"
@@ -67,18 +66,16 @@ PressureSolver::Impl::SolverResult PressureSolver::Impl::solvePressures(
             std::move(eval.branchFlows));
     }
 
-    const auto beforeCeres = ventilation::pressureCeresDispatches;
     ventilation::PressureSearchSummary summary;
-    PressureCeresTrials(network_, logFile_).searchPrimaryPressure(
-        constants, [this]() -> ceres::Problem& { return getPrimaryCeresProblem(); },
+    PressureSearch(network_, logFile_).searchPrimaryPressure(
+        constants, primaryNative_,
         summary, setup, tols.massBalanceMaxAbs, refineForCoupling, primaryNewton_.get());
     auto withNewton = [&](PressureSolveResult r) {
-        r.ceresCalls = ventilation::pressureCeresDispatches - beforeCeres;
+        r.ceresIterations = 0;
         r.couplingRefinement = refineForCoupling;
         r.newtonAttempted = setup.newtonAttempted;
         r.newtonAccepted = setup.newtonAccepted && r.accepted && r.method == "primary";
         r.newtonIterations = setup.newtonIterations;
-        if (r.newtonAccepted) r.ceresIterations = 0;
         return r;
     };
 
@@ -101,10 +98,9 @@ PressureSolver::Impl::SolverResult PressureSolver::Impl::solvePressures(
     } else {
         const auto& metrics = eval.solvedNodeMetrics;
         // Newton で受理したときは summary に Newton の値が入っている。ログでは解法名を分ける。
-        const char* method = setup.newtonAccepted ? "newton" : "ceres";
+        const char* method = "newton";
         const bool solverSaidConverged = summary.termination_type == ventilation::PressureTermination::Converged;
-        const std::size_t iterations = setup.newtonAccepted
-            ? static_cast<std::size_t>(setup.newtonIterations) : summary.iteration_count;
+        const auto iterations = setup.newtonIterations;
         std::ostringstream oss;
         oss << std::scientific << std::setprecision(6);
         oss << "圧力計算評価 | " << method << "_term="
@@ -124,7 +120,7 @@ PressureSolver::Impl::SolverResult PressureSolver::Impl::solvePressures(
                      "物理収支合格 | mass_maxAbs=" + acceptedLog.str() +
                          " | tol=" + std::to_string(tols.massBalanceMaxAbs));
             return withNewton(makeEvaluatedPressureResult(std::move(pressureMap), std::move(eval),
-                                                          "primary", summary.num_successful_steps));
+                                                          "primary", 0));
         }
     }
 
@@ -139,5 +135,5 @@ PressureSolver::Impl::SolverResult PressureSolver::Impl::solvePressures(
 
     network_.setLastPressureConverged(false);
     return withNewton(makeEvaluatedPressureResult(std::move(pressureMap), std::move(eval),
-                                                  "primary", summary.num_successful_steps));
+                                                  "primary", 0));
 }

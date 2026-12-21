@@ -3,6 +3,7 @@
 // material use the same backward-Euler history throughout the outer iteration.
 #include "core/dry_coupling.h"
 #include "core/humidity/humidity_coupling.h"
+#include "core/humidity/material_phase.h"
 #include "core/thermal/moist_transport_jacobian.h"
 #include "core/ventilation/flow_curve_runtime.h"
 
@@ -515,8 +516,7 @@ State runPTX(const Case& c, Reduction reduction=Reduction::None) {
     throw std::runtime_error("full P,T,X iteration limit");
 }
 
-// Test-only candidate for a thermally resolved adsorbing/desorbing
-// material. No parser guard or existing latent source allocation changes.
+// Test the shared phase law against independent water and energy ledgers.
 // The gas phase uses the existing moist-air enthalpy reference. Exchange
 // carries the vapour enthalpy at its upstream temperature into the other
 // energy ledger; the pair is equal and opposite. Material energy here is
@@ -538,9 +538,8 @@ FullEvaluation evaluatePhase(const Case& c,const PhaseState& s) {
     for (int i=0;i<n;++i) {
         const int a=n+i, xa=2*n+i, xm=3*n+i, m=k+i;
         const double t=s.air.t[i], tm=s.materialT[i];
-        const double exchange=c.sorption*(s.air.x[i]-s.air.x[n+2+i]);
-        const double h=Case::lv+Case::cpv*(exchange>=0. ? t : tm);
-        const double Q=exchange*h;
+        const auto q=core::humidity::phaseHeat(c.sorption,s.air.x[i],s.air.x[n+2+i],t,tm);
+        const double Q=q.watts;
         e.residual[a]+=phaseUA*(t-tm)+Q;
         e.residual[m]=phaseHeatCapacity/c.dt*(tm-previousMaterialT(i))+phaseUA*(tm-t)-Q;
         e.jacobian(a,a)+=phaseUA;
@@ -551,9 +550,9 @@ FullEvaluation evaluatePhase(const Case& c,const PhaseState& s) {
             e.jacobian(a,col)+=dQ;
             e.jacobian(m,col)-=dQ;
         };
-        antisymmetric(xa,c.sorption*h);
-        antisymmetric(xm,-c.sorption*h);
-        antisymmetric(exchange>=0. ? a : m,exchange*Case::cpv);
+        antisymmetric(xa,q.dAirX);
+        antisymmetric(xm,-q.dAirX);
+        antisymmetric(q.fromAir ? a : m,q.dDonorT);
     }
     return e;
 }
@@ -755,5 +754,5 @@ int main() {
                     require(std::abs(full.air.x[i]-reduced.air.x[i])<1e-11,"phase reduced X");
             }
     tuning=saved;
-    std::cout << "32 test-only material phase enthalpy full/reduced PTX cases passed\n";
+    std::cout << "32 material phase enthalpy full/reduced PTX cases passed\n";
 }

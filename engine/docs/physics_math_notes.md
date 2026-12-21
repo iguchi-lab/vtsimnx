@@ -49,10 +49,10 @@ flowchart LR
 - 換気回路網の **C++ solver 内部**が扱う風量は常に **体積流量 \(\dot V\) \([m^3/s]\)** です
   - `ventilation_branches[].vol`（`fixed_flow` / `has_prescribed_vol`）も solver 入力時点では \([m^3/s]\)
   - `FlowRateMap` / `FlowBalanceMap` / `ventilationTolerance` も **体積流量収支 [m³/s]**（質量収支ではない）
-  - Ceres の `function/parameter/gradient_tolerance` は相対停止条件であり、`ventilationTolerance` とは別物
-  - ログの「Ceres相対停止 (CONVERGENCE)」は最適化の停止であり、物理合否ではない。物理合否は各 calc_p ノードで \(|balance| \le ventilationTolerance + ventilation\_relative \cdot \sum_j |Q_{ij}|\)（`ventilation_relative` 未指定時は 0、従来どおり絶対値のみ）。規範は[仕様 第七章 §6.1](../../docs/specification/07_ventilation.md#61-物理合否)。未達なら次手法→フォールバックへ進む（最終的に合格すれば計算自体は成功）。ログ規約の正本は [`solver_logging.md`](solver_logging.md)
+  - Newton 法と減衰 LM の内部残差目標は[換気仕様 §6.3](../../docs/specification/07_ventilation.md#63-通常解法の試行)による。
+  - 物理合否は各 calc_p ノードで \(|balance| \le ventilationTolerance + ventilation\_relative \cdot \sum_j |Q_{ij}|\)（`ventilation_relative` 未指定時は 0、従来どおり絶対値のみ）。規範は[仕様 第七章 §6.1](../../docs/specification/07_ventilation.md#61-物理合否)。未達なら次手法→フォールバックへ進む（最終的に合格すれば計算自体は成功）。ログ規約の正本は [`solver_logging.md`](solver_logging.md)
   - 任意 `simulation.tolerance.pressure_flow_linear_limit` [Pa]（小差圧の線形化切替、既定 `1e-10`）、`fan_smoothing_width` [Pa]（ファン tanh 幅、既定 `1e-6`）
-  - `enable=false` および `fixed_flow` / `vol` 指定枝は、Ceres 残差・最終 `flow_rate` とも同一規則で扱う
+  - `enable=false` および `fixed_flow` / `vol` 指定枝は、求解時の残差・最終 `flow_rate` とも同一規則で扱う
 - 熱の移流では \(\rho c_p \dot V\) を使って \([W]\) に変換します
 - 湿度（絶対湿度 \(x\)）の移流では、\(\rho \dot V\) により **質量流量 \([kg/s]\)** に変換して扱います（\(\rho\) は乾燥空気密度の近似）
 - 濃度（\(c\)）の移流は、old_vtsim 互換として **体積流量 \([m^3/s]\)** ベースで扱います（\(\dot V/V\) が \([1/s]\) になるため）

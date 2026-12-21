@@ -1,11 +1,8 @@
 #include "core/ventilation/pressure_fallback_lm.h"
 #include "core/ventilation/pressure_solver_impl.h"
-#include "core/ventilation/pressure_ceres_trials.h"
 #include "core/ventilation/pressure_fallback_solver.h"
 #include "core/ventilation/pressure_native_constraints.h"
-#include "core/ventilation/pressure_newton_ceres.h"
 #include "core/ventilation/pressure_solver_internal.h"
-#include "core/ventilation/pressure_solver_trial_spec.h"
 #include "network/ventilation_network.h"
 
 #include <algorithm>
@@ -19,9 +16,7 @@ PressureFallbackSolver::AggregateSolveResult PressureFallbackSolver::solveAggreg
         Graph& g,
         const SupernodePartition& partition,
         const PressureMap& prevPressureMap,
-        const FallbackLogger& fallbackLog) {
-    auto log2 = [&](const std::string& msg) { fallbackLog(2, msg); };
-    PressureCeresTrials trials(owner_.network_, owner_.logFile_);
+        const FallbackLogger& /*fallbackLog*/) {
 
     AggregateSolveResult result;
     result.mapping = buildAggregateMapping(g, partition.vertices, partition.groupOfVertex);
@@ -45,91 +40,6 @@ PressureFallbackSolver::AggregateSolveResult PressureFallbackSolver::solveAggreg
     bool aggregateConverged = ventilation::tryFallbackLm(
         builder.view(), ventilation::makePressureSolverTolerances(constants).massBalanceMaxAbs,
         constants.maxInnerIterations, result.summary, [] { return true; });
-    std::unique_ptr<ceres::Problem> fallback;
-    auto aggregateProblem = [&]() -> ceres::Problem& {
-        if (!fallback) fallback = ventilation::pressureCeresProblem(builder.view());
-        return *fallback;
-    };
-    auto tryAggregateTrial = [&](const std::string& label,
-                         const std::function<void(ceres::Solver::Options&)>& configure,
-                         bool normalizeFlowResiduals = false) {
-        if (aggregateConverged) return;
-        auto r = trials.runSolverTrial(label,
-                                       /*successLog=*/"",
-                                       aggregateProblem(),
-                                       result.summary,
-                                       constants.ventilationTolerance,
-                                       configure,
-                                       log2, normalizeFlowResiduals);
-        aggregateConverged = r.converged;
-        if (aggregateConverged) {
-            std::ostringstream os;
-            os << std::scientific << std::setprecision(6) << result.summary.final_cost;
-            fallbackLog(2, label + " 収束 | residual=" + os.str() + " | tol=" +
-                               std::to_string(r.usedTolerance));
-        }
-    };
-
-    for (const auto& t : ventilation::aggregateTrustRegionTrials()) {
-        if (aggregateConverged) break;
-        tryAggregateTrial(t.startLog, [&](ceres::Solver::Options& o) { t.configure(o, constants); }, t.normalizeFlowResiduals);
-    }
-
-    if (!aggregateConverged) {
-        fallbackLog(2, "[集約-⑤] 段階的緩和法でソルバーを再実行します");
-        auto r = trials.runTwoStageRelaxation(
-            constants,
-            aggregateProblem(),
-            result.summary,
-            "[集約-⑤] 段階1",
-            "[集約-⑤] 段階2",
-            [&](const ventilation::PressureSearchSummary& s1) {
-                std::ostringstream os;
-                os << std::scientific << std::setprecision(6) << s1.final_cost;
-                fallbackLog(3, "[集約-⑤] 段階1完了 | residual=" + os.str());
-            },
-            log2);
-        aggregateConverged = r.converged;
-        if (aggregateConverged) {
-            std::ostringstream os;
-            os << std::scientific << std::setprecision(6) << result.summary.final_cost;
-            fallbackLog(2, "[集約-⑤] 収束 | residual=" + os.str() + " | tol=" +
-                               std::to_string(r.usedTolerance));
-        }
-    }
-
-    tryAggregateTrial("[集約-⑥] Line Search方式でソルバーを再実行します",
-              [&](ceres::Solver::Options& o) { ventilation::configureLineSearchLbfgs(o, constants); });
-
-    if (!aggregateConverged) {
-        fallbackLog(2, "[集約-⑦] 超精密設定で最終試行します");
-        const double refCost = result.summary.final_cost;
-        auto r = trials.runUltraPreciseTrial(
-            constants,
-            aggregateProblem(),
-            result.summary,
-            "[集約-⑦] 超精密設定",
-            refCost,
-            [&](double usedTol) {
-                fallbackLog(3, "[集約-⑦] 調整済み許容誤差=" + std::to_string(usedTol));
-            },
-            log2);
-        aggregateConverged = r.converged;
-        if (aggregateConverged) {
-            std::ostringstream os;
-            os << std::scientific << std::setprecision(6) << result.summary.final_cost;
-            fallbackLog(2, "[集約-⑦] 収束 | residual=" + os.str() + " | tol=" +
-                               std::to_string(r.usedTolerance));
-        }
-    }
-
-    if (!aggregateConverged) {
-        std::ostringstream os;
-        os.setf(std::ios::scientific);
-        os << std::setprecision(6) << result.summary.final_cost;
-        fallbackLog(2, "[集約] 未収束 | residual=" + os.str() +
-                           " | tol=" + std::to_string(constants.ventilationTolerance));
-    }
     result.ok = aggregateConverged;
 
     auto vrA = boost::vertices(g);

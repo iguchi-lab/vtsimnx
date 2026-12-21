@@ -106,7 +106,7 @@ void recordSolveMetrics(simulation::TimestepSolveMetrics* metrics,
     if (result.usedFallback) ++metrics->pressureFallbackCount;
     metrics->pressureNewtonIterations += static_cast<std::size_t>(std::max(0, result.newtonIterations));
     if (result.newtonAccepted) ++metrics->pressureNewtonAccepted;
-    else if (result.newtonAttempted) ++metrics->pressureNewtonToCeres;
+    else if (result.newtonAttempted && result.ceresCalls) ++metrics->pressureNewtonToCeres;
 }
 
 const FlowBalanceMap::value_type* worstUnknownResidual(

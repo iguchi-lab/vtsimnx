@@ -588,12 +588,6 @@ void validateCoupling(const SimulationConstants& outConstants) {
                 "moisture_enabled=true (decoupled humidity cannot feed updated x into the "
                 "same-timestep thermal solve)");
         }
-        if (outConstants.latentCouplingMode == 2) {
-            throw std::runtime_error(
-                "Invalid combination: simulation.coupling.moist_enthalpy_enabled cannot be used "
-                "with latent_coupling_mode=from_phase_change until phase-change energy is "
-                "applied as equal-and-opposite terms on material and air nodes");
-        }
     }
 }
 

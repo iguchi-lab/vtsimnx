@@ -1,5 +1,5 @@
+#include "core/ventilation/pressure_newton.h"
 #include "core/ventilation/flow_aggregation.h"
-#include "core/ventilation/pressure_newton_ceres.h"
 #include "core/ventilation/newton_branches.h"
 #include <limits>
 #include <cmath>
@@ -179,10 +179,10 @@ void testRestoredDeadEndKeepsEvaluatedZero() {
 }
 
 // Switch nonzeros without changing matrix size or nnz.
-struct SwitchLaw final : ceres::SizedCostFunction<2, 1, 1> {
+struct SwitchLaw final {
     bool swap = false;
     double scale = 1.0;
-    bool Evaluate(double const* const* p, double* r, double** j) const override {
+    bool Evaluate(double const* const* p, double* r, double** j) const {
         r[0] = scale * p[swap ? 1 : 0][0] - 2.0;
         r[1] = scale * p[swap ? 0 : 1][0] - 4.0;
         if (j) {
@@ -196,19 +196,15 @@ struct SwitchLaw final : ceres::SizedCostFunction<2, 1, 1> {
     }
 };
 
-class TrialBalance final : public ceres::CostFunction, public ventilation::NewtonBalance {
+class TrialBalance final : public ventilation::NewtonBalance {
 public:
-    TrialBalance() {
-        set_num_residuals(1);
-        mutable_parameter_block_sizes()->push_back(1);
-    }
     double target = 1.0;
     mutable std::vector<double> points;
     bool badDerivative = false;
 
     std::vector<int> bindBranches(ventilation::BranchRegistry&,
                                   const std::vector<double*>&) const override { return {}; }
-    bool Evaluate(double const* const* p, double* r, double** j) const override {
+    bool Evaluate(double const* const* p, double* r, double** j) const {
         const double x = p[0][0];
         r[0] = x * x - target;
         if (j && j[0]) j[0][0] = badDerivative && x == 1.25
@@ -224,44 +220,50 @@ public:
 
 void testAcceptedTrial() {
     double x = 0.1;
-    ceres::Problem problem;
-    auto* law = new TrialBalance;
-    problem.AddResidualBlock(law, nullptr, &x);
-    ventilation::PressureNewtonCache cache(ventilation::pressureNewtonView(problem));
+    TrialBalance law;
+    ventilation::PressureNewtonProblem problem;
+    problem.parameters = {{&x}};
+    problem.residuals.push_back({1, {&x},
+        [&law](double const* const* p, double* r, double** j) { return law.Evaluate(p, r, j); },
+        &law, false});
+    ventilation::PressureNewtonCache cache(problem);
     ventilation::PressureNewtonOptions opt;
     opt.residualTol = 1e-12;
     const auto first = cache.solve(opt);
     expectTrue(first.finished && std::abs(x - 1.0) < 1e-11, "backtracked solve");
-    expectTrue(law->points.size() > static_cast<size_t>(first.iterations + 1), "backtracking exercised");
-    for (size_t i = 1; i < law->points.size(); ++i)
-        expectTrue(law->points[i] != law->points[i-1], "accepted point evaluated just once");
-    law->target = 4;
+    expectTrue(law.points.size() > static_cast<size_t>(first.iterations + 1), "backtracking exercised");
+    for (size_t i = 1; i < law.points.size(); ++i)
+        expectTrue(law.points[i] != law.points[i-1], "accepted point evaluated just once");
+    law.target = 4;
     expectTrue(cache.solve(opt).finished && std::abs(x - 2.0) < 1e-11, "new solve refreshes trial data");
 
     // x = 2 gives an exact first trial at 1.25. An unused derivative
     // must not change acceptance, but a required invalid one must fail.
-    law->badDerivative = true;
-    law->target = 1;
+    law.badDerivative = true;
+    law.target = 1;
     x = 2;
     opt.residualTol = 0.6;
     expectTrue(cache.solve(opt).finished && x == 1.25, "terminal residual alone determines convergence");
     x = 2;
     opt.residualTol = 1e-12;
     expectTrue(!cache.solve(opt).finished && x == 2, "invalid required derivative restores input");
-    law->badDerivative = false;
+    law.badDerivative = false;
     expectTrue(cache.solve(opt).finished, "retry after invalid derivative");
 }
 
 void testNewtonCoefficientChanges() {
     double x = 0, y = 0;
-    ceres::Problem problem;
-    auto* law = new SwitchLaw;
-    problem.AddResidualBlock(law, nullptr, &x, &y);
-    ventilation::PressureNewtonCache cache(ventilation::pressureNewtonView(problem));
+    SwitchLaw law;
+    ventilation::PressureNewtonProblem problem;
+    problem.parameters = {{&x}, {&y}};
+    problem.residuals.push_back({2, {&x, &y},
+        [&law](double const* const* p, double* r, double** j) { return law.Evaluate(p, r, j); },
+        nullptr, false});
+    ventilation::PressureNewtonCache cache(problem);
     ventilation::PressureNewtonOptions opt;
     opt.residualTol = 1e-12;
     for (double scale : {1.0, 1.25, -1.0, 2.0}) {
-        law->scale = scale;
+        law.scale = scale;
         const auto result = cache.solve(opt);
         expectTrue(result.finished && std::abs(x - 2.0 / scale) < 1e-11 &&
                    std::abs(y - 4.0 / scale) < 1e-11, "current Jacobian after coefficient change");
@@ -273,15 +275,18 @@ void testNewtonCoefficientChanges() {
 
 void testNewtonCache() {
     double x = 0, y = 0;
-    ceres::Problem problem;
-    auto* law = new SwitchLaw;
-    problem.AddResidualBlock(law, nullptr, &x, &y);
-    ventilation::PressureNewtonCache cache(ventilation::pressureNewtonView(problem));
+    SwitchLaw law;
+    ventilation::PressureNewtonProblem problem;
+    problem.parameters = {{&x}, {&y}};
+    problem.residuals.push_back({2, {&x, &y},
+        [&law](double const* const* p, double* r, double** j) { return law.Evaluate(p, r, j); },
+        nullptr, false});
+    ventilation::PressureNewtonCache cache(problem);
     ventilation::PressureNewtonOptions options;
     options.residualTol = 1e-12;
     for (int pass = 0; pass < 4; ++pass) {
-        law->scale = pass == 0 ? 1.0 : 2.0;
-        law->swap = pass >= 2;
+        law.scale = pass == 0 ? 1.0 : 2.0;
+        law.swap = pass >= 2;
         x = y = 0;
         auto result = cache.solve(options);
         expectTrue(result.finished && result.reusedLayout == (pass > 0), "layout reuse");
@@ -293,10 +298,10 @@ void testNewtonCache() {
         auto fresh = ventilation::solvePressureNewton(problem, options);
         expectTrue(fresh.finished && x == savedX && y == savedY, "same as fresh QR");
     }
-    law->scale = 0;
+    law.scale = 0;
     x = 1; y = 3;
     expectTrue(!cache.solve(options).finished && x == 1 && y == 3, "singular step restores inputs");
-    law->scale = 1;
+    law.scale = 1;
     const auto recovered = cache.solve(options);
     expectTrue(recovered.finished && recovered.valueUpdates == 0, "empty matrix clears cached slots");
 }

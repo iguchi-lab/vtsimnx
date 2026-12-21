@@ -234,15 +234,10 @@ void testMakeTolerancesUsesVentilationTolerance() {
     expectNear(ventilation::makePressureSolverTolerances(c).massBalanceRelative, 0.01, 0.0,
                "massBalanceRelative from ventilationBalanceRelativeTolerance");
     expectNear(t.interfaceFlowMaxAbs, 3.5e-4, 0.0, "interfaceFlowMaxAbs from ventilationTolerance");
-    expectNear(t.ceresFunctionRelative, 1e-12, 0.0, "ceres function relative default");
-    expectNear(t.ceresParameter, 1e-12, 0.0, "ceres parameter default");
-    expectNear(t.ceresGradient, 1e-10, 0.0, "ceres gradient default");
-    expectTrue(t.ceresFunctionRelative != t.massBalanceMaxAbs,
-               "ceres stop tol must differ from volume-flow acceptance");
 }
 
 void testFallbackOuterStopUsesRestoredCostNotTemporary() {
-    // Ceres 改善 + 仮ネットワーク改善 + 復元後悪化 → 復元後基準で打ち切り
+    // LM 改善 + 仮ネットワーク改善 + 復元後悪化 → 復元後基準で打ち切り
     constexpr double lastCeres = 1.0;
     constexpr double currCeres = 0.5;          // 改善
     constexpr double lastRestored = 1.0;

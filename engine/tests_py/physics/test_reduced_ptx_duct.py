@@ -12,8 +12,8 @@ pytestmark = [pytest.mark.physics, requires_solver]
 
 
 @pytest.mark.parametrize("dt", [60,3600])
-@pytest.mark.parametrize("balance", ["mass","volume"])
-@pytest.mark.parametrize("recovery", [None,"sensible","total"])
+@pytest.mark.parametrize("balance,recovery",
+    [(b,r) for b in ("mass","volume","moist") for r in (None,"sensible","total")])
 def test_reduced_ptx_duct_heating(dt,balance,recovery,solver_workdir,monkeypatch):
     from tests_py.test_humidistat_fan_network import fan_case
 
@@ -22,6 +22,10 @@ def test_reduced_ptx_duct_heating(dt,balance,recovery,solver_workdir,monkeypatch
     sim=raw["simulation"]
     sim["index"].update(length=n,timestep=dt,end=(datetime(2000,1,1)+timedelta(seconds=(n-1)*dt)).isoformat())
     sim["coupling"]={"moisture_enabled":True,"moist_enthalpy_enabled":True}
+    moist_density = balance=="moist"
+    if moist_density:
+        balance="mass"
+        sim.update(ventilation_density="moist",ventilation_opening_density="upwind")
     sim["ventilation_balance"]=balance
     to=np.array([15.,15.,15.,14.,14.,13.,13.,15.,15.,15.])
     xo=np.full(n,.003)
@@ -45,9 +49,9 @@ def test_reduced_ptx_duct_heating(dt,balance,recovery,solver_workdir,monkeypatch
         return lambda field,key:np.asarray(read_series(art,out,field,key),dtype=float),read_solver_log(art,out)
 
     monkeypatch.delenv("VTSIMNX_BETA_COUPLING",raising=False)
-    monkeypatch.delenv("VTSIMNX_BETA_MOIST_PT",raising=False)
+    monkeypatch.setenv("VTSIMNX_BETA_MOIST_PT", "0")
     ref,_=run("duct_heating_reference")
-    monkeypatch.setenv("VTSIMNX_BETA_MOIST_PT","newton_moist_coupled")
+    monkeypatch.delenv("VTSIMNX_BETA_MOIST_PT", raising=False)
     s,log=run("duct_heating_reduced")
     accepted=[line for line in log.splitlines() if "[beta-coupling] newton_moist_coupled accepted=1" in line]
     nx=6 if recovery else 4
@@ -60,6 +64,12 @@ def test_reduced_ptx_duct_heating(dt,balance,recovery,solver_workdir,monkeypatch
         ("return->AC","AC->supply","supply->room","room->return","outside->room","room->outside")]
     t,ti,ta,ts=[s("thermal_temperature",k) for k in ("room","return","AC","supply")]
     x,xi,xa,xs=[s("humidity_x",k) for k in ("room","return","AC","supply")]
+    if moist_density:
+        for key,temp,humidity,mass in (("supply->room",ts,xs,ms),("room->return",t,x,mr)):
+            flow=s("vent_flow_rate",key)
+            assert np.min(flow)>0.
+            dry=101325./(287.055*(temp+273.15))/(1.+humidity/.622)
+            np.testing.assert_allclose(mass,flow*dry,atol=2e-7,rtol=0)
     q=s("aircon_sensible_heat","AC")
     lat=s("aircon_latent_heat","AC")
     h=lambda a,b:1006.*a+(2500800.+1846.*a)*b
@@ -140,9 +150,9 @@ def test_reduced_ptx_duct_cooling(dt,balance,method,recovery,solver_workdir,monk
         return lambda field,key:np.asarray(read_series(art,out,field,key),dtype=float),read_solver_log(art,out)
 
     monkeypatch.delenv("VTSIMNX_BETA_COUPLING",raising=False)
-    monkeypatch.delenv("VTSIMNX_BETA_MOIST_PT",raising=False)
+    monkeypatch.setenv("VTSIMNX_BETA_MOIST_PT", "0")
     ref,_=run("duct_cooling_reference")
-    monkeypatch.setenv("VTSIMNX_BETA_MOIST_PT","newton_moist_coupled")
+    monkeypatch.delenv("VTSIMNX_BETA_MOIST_PT", raising=False)
     s,log=run("duct_cooling_reduced")
     accepted=[line for line in log.splitlines() if "[beta-coupling] newton_moist_coupled accepted=1" in line]
     attempts=[line for line in log.splitlines() if "[beta-coupling] newton_moist_coupled accepted=" in line]
@@ -231,9 +241,9 @@ def test_two_room_duct_seasonal_stop_keeps_water_balance(balance,newton,solver_w
     raw["ventilation_branches"].extend([dict(key="supply->R2",alpha=.65,area=.05),
                                          dict(key="R2->return",alpha=.65,area=.05)])
     monkeypatch.delenv("VTSIMNX_BETA_COUPLING",raising=False)
-    monkeypatch.delenv("VTSIMNX_BETA_MOIST_PT",raising=False)
+    monkeypatch.setenv("VTSIMNX_BETA_MOIST_PT", "0")
     if newton:
-        monkeypatch.setenv("VTSIMNX_BETA_MOIST_PT","newton_moist_coupled")
+        monkeypatch.delenv("VTSIMNX_BETA_MOIST_PT", raising=False)
     out,art=run_from_raw(raw_config=raw,run_id=f"seasonal-stop-{balance}-{newton}",tmp_base_dir=solver_workdir,
                          add_aircon=True,add_surface=False,add_capacity=True,add_moisture_capacity=False)
     assert_artifact_no_nan_inf(art,out)
