@@ -25,9 +25,11 @@ std::optional<PressureSolveResult> PressureFallbackSolver::tryPrimaryWarmStart(
     // setup が primary キャッシュと同一なら Problem を再利用
     ceres::Problem* problemPtr = nullptr;
     std::unique_ptr<ceres::Problem> ephemeral;
-    if (owner_.primaryProblemReady_ && owner_.primaryProblem_ && owner_.primarySetup_ &&
+    if (owner_.primaryProblemReady_ && owner_.primarySetup_ &&
         &setup == owner_.primarySetup_.get()) {
-        problemPtr = owner_.primaryProblem_.get();
+        // Preserve the original cached gauge target, even if Ceres was not
+        // yet materialized by the native-first primary search.
+        problemPtr = &owner_.getPrimaryCeresProblem();
     } else {
         ephemeral = std::make_unique<ceres::Problem>();
         owner_.addFlowBalanceConstraints(setup, *ephemeral);
@@ -36,7 +38,8 @@ std::optional<PressureSolveResult> PressureFallbackSolver::tryPrimaryWarmStart(
 
     ventilation::PressureSearchSummary summary;
     PressureCeresTrials(owner_.network_, owner_.logFile_).searchPrimaryPressure(
-        constants, *problemPtr, summary, setup, massBalanceMaxAbs);
+        constants, [&]() -> ceres::Problem& { return *problemPtr; }, summary, setup,
+        massBalanceMaxAbs, false, nullptr);
 
     const double massBalanceRelative = effectiveVentilationBalanceRelativeTolerance(constants);
     auto eval = flowEval_.evaluatePressureSolution(

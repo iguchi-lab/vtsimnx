@@ -50,11 +50,10 @@ PressureSolver::Impl::SolverResult PressureSolver::Impl::solvePressures(
     auto& setup = *primarySetup_;
     auto& pressures = setup.pressures;
     auto& nodeNames = setup.nodeNames;
-    ceres::Problem& problem = *primaryProblem_;
 
     // calc_p can be set even when every incident branch has a prescribed
     // flow. No pressure change can correct the residual in this case.
-    if (problem.NumParameters() == 0) {
+    if (primaryNative_.parameters.empty()) {
         const auto candidate = flow.extractVertexPressures(pressures, setup.vertexToParameterIndexVec);
         auto eval = flow.evaluatePressureSolution(candidate, tols.massBalanceMaxAbs,
                                                   /*keepBranchFlows=*/true, tols.massBalanceRelative);
@@ -71,7 +70,8 @@ PressureSolver::Impl::SolverResult PressureSolver::Impl::solvePressures(
     const auto beforeCeres = ventilation::pressureCeresDispatches;
     ventilation::PressureSearchSummary summary;
     PressureCeresTrials(network_, logFile_).searchPrimaryPressure(
-        constants, problem, summary, setup, tols.massBalanceMaxAbs, refineForCoupling, primaryNewton_.get());
+        constants, [this]() -> ceres::Problem& { return getPrimaryCeresProblem(); },
+        summary, setup, tols.massBalanceMaxAbs, refineForCoupling, primaryNewton_.get());
     auto withNewton = [&](PressureSolveResult r) {
         r.ceresCalls = ventilation::pressureCeresDispatches - beforeCeres;
         r.couplingRefinement = refineForCoupling;
