@@ -207,7 +207,10 @@ def test_reduced_ptx_hrv_transient(qex, summer, dt, balance, recovery, solver_wo
     xo = np.array([.012, .012, .013, .014, .013, .012, .013, .012] if summer else
                   [.003, .003, .0038, .0035, .003, .003, .0032, .0035])
     raw["nodes"][0].update(t=to.tolist(), x=xo.tolist())
-    raw["nodes"][1]["thermal_mass"] = 240000.
+    # Keep this case in the non-condensing heat-exchanger domain. A
+    # separate regression below covers the previously observed wet outlet.
+    xi = .008 if summer else .004
+    raw["nodes"][1].update(thermal_mass=240000., x=xi)
     raw["heat_recovery_vent"][0]["recovery"] = recovery
     raw["ventilation_branches"][-1]["humidity_source_type"] = "vapor_injection"
     eta_x = .6 if recovery == "total" else 0.
@@ -232,8 +235,11 @@ def test_reduced_ptx_hrv_transient(qex, summer, dt, balance, recovery, solver_wo
     assert len(accepted) >= n, log[-12000:]
     assert all("xEliminated=3 " in line and "recoveryRows=2 " in line for line in accepted), accepted
     assert not out["metrics"].get("room_condensation")
+    assert "Supersaturation:" not in log
 
-    ms, me, ss, ee, gap = [s("vent_mass_flow_rate", k) for k in
+    mass_field = "vent_mass_flow_rate" if balance == "mass" else "vent_flow_rate"
+    density = 1. if balance == "mass" else 1.2
+    ms, me, ss, ee, gap = [density*s(mass_field, k) for k in
                           ("OA->H", "R->H_exhaust", "H->R", "H_exhaust->OA", "R->OA")]
     tr, ts, te = [s("thermal_temperature", k) for k in ("R", "H", "H_exhaust")]
     xr, xs, xe = [s("humidity_x", k) for k in ("R", "H", "H_exhaust")]
@@ -249,17 +255,48 @@ def test_reduced_ptx_hrv_transient(qex, summer, dt, balance, recovery, solver_wo
     np.testing.assert_allclose(ms*(h(ts,xs)-h(to,xo)), me*(h(tr,xr)-h(te,xe)), atol=.003, rtol=0)
     # Use the independently reconstructed room balance and the two
     # actual outgoing mass fluxes, not a converged-solver flag.
-    water = 36./dt*(xr-np.r_[.008,xr[:-1]]) + me*xr + np.maximum(gap,0)*xr - ss*xs + np.minimum(gap,0)*xo - gen
+    water = 36./dt*(xr-np.r_[xi,xr[:-1]]) + me*xr + np.maximum(gap,0)*xr - ss*xs + np.minimum(gap,0)*xo - gen
     np.testing.assert_allclose(water, 0., atol=1e-8, rtol=0)
     vap = xr*(LV+CPV*tr)
     heat = (240000./dt*(tr-np.r_[20.,tr[:-1]]) +
-            36./dt*(vap-np.r_[.008*(LV+CPV*20.),vap[:-1]]) +
+            36./dt*(vap-np.r_[xi*(LV+CPV*20.),vap[:-1]]) +
             20.*(tr-to) + ss*(h(tr,xr)-h(ts,xs)) +
             np.maximum(-gap,0)*(h(tr,xr)-h(to,xo)) - gain - gen*(LV+CPV*tr))
     np.testing.assert_allclose(heat, 0., atol=.03, rtol=0)
     for field, tol in (("thermal_temperature", .0005), ("humidity_x", 1e-7), ("vent_pressure", .0005)):
         for key in ("R", "H", "H_exhaust"):
             np.testing.assert_allclose(s(field,key), ref(field,key), atol=tol, rtol=0)
+
+
+def test_reduced_ptx_hrv_wet_outlet_is_rejected(solver_workdir, monkeypatch):
+    """The unmodeled HRV outlet phase change is not silently accepted."""
+    from copy import deepcopy
+    raw = case(.01, moist=True)
+    n, dt = 8, 60
+    end = datetime(2026, 1, 1) + timedelta(seconds=(n-1)*dt)
+    raw["simulation"]["index"].update(length=n, timestep=dt, end=end.isoformat())
+    raw["simulation"]["ventilation_balance"] = "volume"
+    raw["nodes"][0].update(t=[5.,5.,7.,6.,4.,5.,5.,6.],
+                           x=[.003,.003,.0038,.0035,.003,.003,.0032,.0035])
+    raw["nodes"][1].update(thermal_mass=240000., x=.008)
+    raw["heat_recovery_vent"][0]["recovery"] = "sensible"
+    raw["ventilation_branches"][-1]["humidity_source_type"] = "vapor_injection"
+
+    def run(label):
+        out, art = run_from_raw(raw_config=deepcopy(raw), run_id=label, tmp_base_dir=solver_workdir,
+                                add_surface=False, add_capacity=True, add_moisture_capacity=False)
+        arrays = {p.name:p.read_bytes() for p in art.glob("*.f32.bin")}
+        return arrays, read_solver_log(art,out)
+
+    monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
+    monkeypatch.delenv("VTSIMNX_BETA_MOIST_PT", raising=False)
+    ref, ref_log = run("hrv_wet_reference")
+    monkeypatch.setenv("VTSIMNX_BETA_MOIST_PT", "newton_moist_coupled")
+    head, log = run("hrv_wet_rejected")
+    assert "Supersaturation: H_exhaust" in ref_log and "Supersaturation: H_exhaust" in log
+    assert "[beta-coupling] newton_moist_coupled accepted=0" in log
+    assert "[beta-coupling] newton_moist_coupled accepted=1" not in log
+    assert head == ref  # no candidate state was committed
 
 
 @pytest.mark.parametrize("summer", [False, True])
