@@ -37,7 +37,7 @@ jobs:
         timeout-minutes: 15
         run: |
           for i in {1..50}; do
-            if gh api "repos/$GITHUB_REPOSITORY/actions/runs/50733827393/artifacts" --jq '.artifacts[] | select(.name=="solver-release" and .expired==false) | .name' | grep -qx solver-release; then exit 0; fi
+            if gh api "repos/$GITHUB_REPOSITORY/actions/runs/50739740506/artifacts" --jq '.artifacts[] | select(.name=="solver-release" and .expired==false) | .name' | grep -qx solver-release; then exit 0; fi
             sleep 15
           done
           exit 1
@@ -47,7 +47,7 @@ jobs:
           name: solver-release
           path: engine/build
           github-token: ${{ secrets.GITHUB_TOKEN }}
-          run-id: 50733827393
+          run-id: 50739740506
       - name: Compare same binary and identical Tokyo inputs
         env:
           PYTHONPATH: ".:engine"
