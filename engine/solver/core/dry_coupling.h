@@ -47,10 +47,7 @@ struct Result {
 // and transport on success. Fixed boundaries and previous-step nodes stay fixed.
 Result predict(VentilationNetwork& vent, ThermalNetwork& thermal,
                const SimulationConstants& constants, Method method);
-// Shared topology guard for passive moist trials (also used by the direct test entry).
-bool reducedMoistTopology(const ThermalNetwork& thermal);
-// First nonlinear-density PTX subset: passive, positive-inventory water rows.
-bool reducedMoistDensityTopology(const ThermalNetwork& thermal);
+bool reducedMoistTopology(const ThermalNetwork& thermal, bool densityDependent);
 
 // Numerical policy only: small passive networks or eligible temperature-controlled HVAC.
 // Explicit settings (including 0) take precedence. Do not infer equipment laws here.
@@ -61,6 +58,7 @@ const char* selectedMode(const VentilationNetwork& vent, const ThermalNetwork& t
 bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
                    const SimulationConstants& constants, std::ostream& logs,
                    const char** rejection = nullptr, bool solveDuct = false,
-                   bool* refreshLimit = nullptr, HumidityNetwork* humidity = nullptr);
+                   bool* refreshLimit = nullptr, HumidityNetwork* humidity = nullptr,
+                   const std::vector<double>* appliedPhaseHeat = nullptr);
 
 } // namespace beta_coupling

@@ -1,7 +1,6 @@
 #pragma once
 
-// Production residual arithmetic and native scalar problem assembly. No
-// Ceres types or headers: Ceres compatibility is a separate adapter.
+// Production residual arithmetic and scalar pressure problem assembly.
 #include "core/ventilation/air_density.h"
 #include "core/ventilation/pressure_newton.h"
 #include "core/ventilation/flow_calculation.h"

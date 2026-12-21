@@ -189,14 +189,11 @@ struct PressureSolutionEvaluation {
     std::string detail;
 };
 
-// Ceres 停止条件と物理合否を分離する内部設定。
+// 内部停止条件と物理合否を分離する内部設定。
 struct PressureSolverTolerances {
     double massBalanceMaxAbs = 1e-6;      // [m³/s] max |calc_p node volume-flow balance|
     double massBalanceRelative = 0.0;     // rtol in |balance| <= atol + rtol·Σ|Q|
     double interfaceFlowMaxAbs = 1e-6;    // [m³/s] max |Q_original - Q_fixed|
-    double ceresFunctionRelative = 1e-12; // Ceres function_tolerance（相対）
-    double ceresParameter = 1e-12;        // Ceres parameter_tolerance
-    double ceresGradient = 1e-10;         // Ceres gradient_tolerance
 };
 
 inline PressureSolverTolerances makePressureSolverTolerances(const SimulationConstants& constants) {
@@ -211,25 +208,25 @@ inline PressureSolverTolerances makePressureSolverTolerances(const SimulationCon
 // ネットワーク側は「復元後コスト」のみを使い、仮ネットワーク（fixed_flow）コストは使わない。
 enum class FallbackOuterProgress {
     Continue,
-    StopNoNetImprove,   // Ceres は改善したが復元後 net が改善せず
-    StopNoCeresImprove, // Ceres も改善せず
+    StopNoNetImprove,   // Solver は改善したが復元後 net が改善せず
+    StopNoSolverImprove, // Solver も改善せず
 };
 
 inline FallbackOuterProgress decideFallbackOuterProgress(
         int outer,
         int minOuter,
-        double ceresCost,
-        double lastCeresCost,
+        double solverCost,
+        double lastSolverCost,
         double restoredNetworkCost,
         double lastRestoredNetworkCost,
         double improveFactor = 0.995) {
-    const bool ceresImproved = ceresCost < lastCeresCost * improveFactor;
+    const bool solverImproved = solverCost < lastSolverCost * improveFactor;
     const bool netImproved = restoredNetworkCost < lastRestoredNetworkCost * improveFactor;
-    if (outer >= minOuter && ceresImproved && !netImproved) {
+    if (outer >= minOuter && solverImproved && !netImproved) {
         return FallbackOuterProgress::StopNoNetImprove;
     }
-    if (outer >= minOuter && !ceresImproved) {
-        return FallbackOuterProgress::StopNoCeresImprove;
+    if (outer >= minOuter && !solverImproved) {
+        return FallbackOuterProgress::StopNoSolverImprove;
     }
     return FallbackOuterProgress::Continue;
 }

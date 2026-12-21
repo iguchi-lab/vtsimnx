@@ -1,7 +1,5 @@
-#include "core/ventilation/pressure_newton_ceres.h"
 #include "core/ventilation/pressure_solver_impl.h"
 #include "core/ventilation/pressure_native_constraints.h"
-#include "core/ventilation/pressure_constraints.h"
 #include "core/ventilation/pressure_solver_internal.h"
 #include "network/ventilation_network.h"
 #include "utils/utils.h"
@@ -90,28 +88,6 @@ bool PressureSolver::Impl::initializeSolverSetup(PressureSolverSetup& setup) {
     return true;
 }
 
-void PressureSolver::Impl::addFlowBalanceConstraints(const PressureSolverSetup& setup, ceres::Problem& problem) {
-    const auto* density = network_.densityCache();
-    const auto& keyToVertex = network_.getKeyToVertex();
-    for (const std::string& nodeName : setup.nodeNames) {
-        auto it = keyToVertex.find(nodeName);
-        if (it == keyToVertex.end()) {
-            continue;
-        }
-        PressureConstraints::addFlowBalanceConstraint(problem, it->second,
-            network_.getGraph(), setup.vertexToParameterIndexVec,
-            setup.incidentEdgesByVertex, density, setup.pressures);
-    }
-    PressureConstraints::addPressureGaugeAnchors(
-        problem,
-        network_.getGraph(),
-        setup.vertexToParameterIndexVec,
-        setup.pressures,
-        &setup.incidentEdgesByVertex,
-        logFile_,
-        /*anchorWeight=*/1.0);
-}
-
 ventilation::PressureNewtonProblem PressureSolver::Impl::buildPrimaryNativeProblem(const PressureSolverSetup& setup) {
     ventilation::native_pressure::ProblemBuilder builder;
     const auto* density=network_.densityCache();
@@ -127,11 +103,6 @@ ventilation::PressureNewtonProblem PressureSolver::Impl::buildPrimaryNativeProbl
     return builder.view();
 }
 
-ceres::Problem& PressureSolver::Impl::getPrimaryCeresProblem() {
-    if (!primaryProblem_) primaryProblem_=ventilation::pressureCeresProblem(primaryNative_);
-    return *primaryProblem_;
-}
-
 bool PressureSolver::Impl::ensurePrimaryProblemCached() {
     if (primaryProblemReady_ && primarySetup_) {
         setInitialPressures(primarySetup_->pressures, primarySetup_->nodeNames);
@@ -139,7 +110,6 @@ bool PressureSolver::Impl::ensurePrimaryProblemCached() {
     }
 
     primaryNewton_.reset();
-    primaryProblem_.reset();
     primaryNative_ = {};
     primarySetup_ = std::make_unique<PressureSolverSetup>();
     if (!initializeSolverSetup(*primarySetup_)) {

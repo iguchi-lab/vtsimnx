@@ -1,10 +1,7 @@
 #include "core/ventilation/pressure_fallback_lm.h"
-#include "core/ventilation/pressure_ceres_call.h"
 #include "core/ventilation/pressure_mixed_opening.h"
 #include "core/ventilation/flow_calculation.h"
 #include "core/ventilation/pressure_native_constraints.h"
-#include "core/ventilation/pressure_newton_ceres.h"
-#include "core/ventilation/pressure_solver_trial_spec.h"
 #include "network/ventilation_network.h"
 #include "utils/utils.h"
 
@@ -68,22 +65,8 @@ std::optional<PressureSolveResult> PressureMixedOpeningSolver::tryMixedOpeningPr
             tolerance, /*keepBranchFlows=*/true, massBalanceRelative);
     };
     ventilation::PressureSearchSummary native;
-    int steps = 0;
-    if (ventilation::tryFallbackLm(builder.view(), tolerance, constants.maxInnerIterations,
-                                   native, [&] { return evaluate().accepted; })) {
-        steps = native.num_successful_steps;
-    } else {
-        auto problem = ventilation::pressureCeresProblem(builder.view());
-        ceres::Solver::Options options;
-        ventilation::configureStandardLmQr(options, constants);
-        // The inverse pressure residual may have to resolve sub-nanopascal differences.
-        options.function_tolerance = 1e-14;
-        options.gradient_tolerance = 1e-14;
-        options.parameter_tolerance = 1e-15;
-        ceres::Solver::Summary summary;
-        ventilation::solveWithCeres(options, problem.get(), &summary);
-        steps = summary.num_successful_steps;
-    }
+    if (!ventilation::tryFallbackLm(builder.view(), tolerance, constants.maxInnerIterations,
+                                    native, [&] { return evaluate().accepted; })) return std::nullopt;
     // Recompute from original laws. Auxiliary flows are search variables only.
     auto evaluation = evaluate();
     writeDomainLog(logFile_, "圧力", evaluation.accepted
@@ -93,5 +76,5 @@ std::optional<PressureSolveResult> PressureMixedOpeningSolver::tryMixedOpeningPr
     network_.setLastPressureConverged(true);
     return makeEvaluatedPressureResult(flowEval_.extractPressures(pressures, setup.nodeNames),
                                       std::move(evaluation),
-                                      "mixed_opening", steps, /*usedFallback=*/true);
+                                      "mixed_opening", 0, /*usedFallback=*/true);
 }

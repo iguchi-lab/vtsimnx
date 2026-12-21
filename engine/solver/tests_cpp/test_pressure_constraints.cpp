@@ -6,17 +6,14 @@
 #include <string>
 #include <vector>
 
-#include <ceres/ceres.h>
 
 #include "core/ventilation/flow_calculation.h"
 #include "core/ventilation/flow_jacobian.h"
-#include "core/ventilation/pressure_constraints.h"
 #include "core/ventilation/pressure_native_constraints.h"
 #include "core/ventilation/pressure_fallback_lm.h"
 
 #include "../archenv/include/archenv.h"
 
-// pressure_constraints.cpp は calculateDensity を外部参照する（pressure_solver.cpp に本体）。
 // constraints 単体テストでは最小リンクにするため、ここで提供する。
 double calculateDensity(double temperature) {
     return archenv::STANDARD_ATMOSPHERIC_PRESSURE /
@@ -104,7 +101,6 @@ void testOpeningFlowInverse() {
 }
 
 void testMixedOpeningWithDuct() {
-    using namespace PressureConstraints;
     for (double openingFlow : {-4.68 / 3600.0, 0.0, 4.68 / 3600.0}) {
         TwoNodeOneEdgeFixture fx;
         fx.g[fx.eAB].area = 2.0;
@@ -139,30 +135,6 @@ void testMixedOpeningWithDuct() {
         std::vector<double> pressures{1.2, 1.2};
         std::vector<Edge> mixed{fx.eAB};
         std::vector<double> flows{-openingFlow}; // Seed from the opposite direction.
-        ceres::Problem problem;
-        for (Vertex node : {fx.vA, fx.vB}) {
-            addMixedFlowBalanceConstraint(problem, node, fx.g, fx.vertexToParameterIndexVec,
-                fx.incidentEdgesByVertex, nullptr, pressures, mixed, flows);
-        }
-        addOpeningPressureConstraint(problem, fx.g, fx.eAB, &pressures[0], &pressures[1], flows[0]);
-        ceres::Solver::Options options;
-        options.linear_solver_type = ceres::DENSE_QR;
-        options.function_tolerance = 1e-14;
-        options.gradient_tolerance = 1e-14;
-        options.parameter_tolerance = 1e-15;
-        ceres::Solver::Summary result;
-        ceres::Solve(options, &problem, &result);
-        expectNear(flows[0], openingFlow, 1e-10, "mixed near-zero / reversing opening flow");
-        const double recovered = FlowCalculation::calculateUnifiedFlow(
-            pressures[0] - pressures[1], fx.g[fx.eAB]);
-        expectNear(recovered, openingFlow, 5e-7, "original opening law passes final flow tolerance");
-        expectNear(FlowCalculation::calculateUnifiedFlow(pressures[1] - fx.g[outdoors].current_p, duct),
-                   expectedDuctFlow, 5e-7, "original duct law passes final flow tolerance");
-        expectTrue(fx.g[fx.eAB].type == "simple_opening", "mixed solve keeps opening type");
-
-        // Rebuild the same production rows without a Ceres Problem, from the
-        // same reversed seed, and verify the independently specified flows.
-        pressures[0] = pressures[1] = 1.2; flows[0] = -openingFlow;
         ventilation::native_pressure::ProblemBuilder native;
         for (Vertex node : {fx.vA, fx.vB})
             native.addFlowBalance({node}, true, fx.g, fx.vertexToParameterIndexVec,
@@ -175,6 +147,10 @@ void testMixedOpeningWithDuct() {
             checked = true;
             return false;
         });
+        expectTrue(summary.termination_type == ventilation::PressureTermination::NoConvergence &&
+                   std::isfinite(summary.final_cost) &&
+                   (openingFlow == 0.0 ? summary.final_cost == 0.0 : summary.final_cost > 0.0),
+                   "rejected mixed LM reports restored seed cost");
         expectTrue(checked && !rejected && pressures == p0 && flows == q0,
                    "rejected mixed LM restores every pressure and auxiliary flow");
         expectTrue(ventilation::tryFallbackLm(native.view(), 1e-6, 100, summary, [&] {
@@ -186,55 +162,26 @@ void testMixedOpeningWithDuct() {
                    openingFlow, 5e-7, "native mixed original opening law");
         expectNear(FlowCalculation::calculateUnifiedFlow(pressures[1]-fx.g[outdoors].current_p,duct),
                    expectedDuctFlow, 5e-7, "native mixed original duct law");
+        expectTrue(fx.g[fx.eAB].type == "simple_opening", "mixed solve keeps opening type");
     }
 }
 
-bool isDenseParameterLayout(const ceres::CostFunction& f, size_t n) {
-    const auto& sizes = f.parameter_block_sizes();
-    return sizes.size() == 1 && static_cast<size_t>(sizes[0]) == n;
+using ventilation::native_pressure::FlowBalanceCore;
+
+double evalResidual(const FlowBalanceCore& row, const std::vector<double>& p) {
+    const double* params[] = {&p[0], &p[1]};
+    double residual = 0.;
+    expectTrue(row.evaluate(params, &residual, nullptr), "flow residual evaluates");
+    return residual;
 }
 
-std::vector<const double*> evalParams(ceres::CostFunction& f, const std::vector<double>& p) {
-    const auto& sizes = f.parameter_block_sizes();
-    if (isDenseParameterLayout(f, p.size())) {
-        return {p.data()};
-    }
-    std::vector<const double*> params(sizes.size());
-    for (size_t i = 0; i < sizes.size(); ++i) {
-        expectTrue(sizes[i] == 1, "scalar residual uses 1-sized blocks");
-        expectTrue(i < p.size(), "scalar block index in range");
-        params[i] = &p[i];
-    }
-    return params;
-}
-
-double evalResidual(ceres::CostFunction& f, const std::vector<double>& p) {
-    const auto params = evalParams(f, p);
-    double r[1] = {0.0};
-    const bool ok = f.Evaluate(params.data(), r, nullptr);
-    expectTrue(ok, "Evaluate returns true");
-    return r[0];
-}
-
-std::vector<double> evalJacobian(ceres::CostFunction& f, const std::vector<double>& p) {
-    const auto params = evalParams(f, p);
-    double r[1] = {0.0};
-    if (isDenseParameterLayout(f, p.size())) {
-        std::vector<double> J(p.size(), 0.0);
-        double* jacobians[] = {J.data()};
-        const bool ok = f.Evaluate(params.data(), r, jacobians);
-        expectTrue(ok, "Evaluate returns true (with jacobians)");
-        return J;
-    }
-    const auto& sizes = f.parameter_block_sizes();
-    std::vector<double> J(p.size(), 0.0);
-    std::vector<double*> jp(sizes.size(), nullptr);
-    for (size_t i = 0; i < sizes.size(); ++i) {
-        jp[i] = &J[i];
-    }
-    const bool ok = f.Evaluate(params.data(), r, jp.data());
-    expectTrue(ok, "Evaluate returns true (with jacobians)");
-    return J;
+std::vector<double> evalJacobian(const FlowBalanceCore& row, const std::vector<double>& p) {
+    const double* params[] = {&p[0], &p[1]};
+    std::vector<double> jac(2);
+    double* columns[] = {&jac[0], &jac[1]};
+    double residual = 0.;
+    expectTrue(row.evaluate(params, &residual, columns), "flow Jacobian evaluates");
+    return jac;
 }
 
 } // namespace
@@ -245,25 +192,20 @@ int main() {
     // -----------------------------
     {
         TwoNodeOneEdgeFixture fx;
-        std::unique_ptr<ceres::CostFunction> cA(
-            PressureConstraints::createFlowBalanceConstraint(
-                "A", fx.g, fx.nodeKeyToVertex, fx.vertexToParameterIndexVec,
-                fx.incidentEdgesByVertex, /*numParameters=*/2, fx.log));
-        std::unique_ptr<ceres::CostFunction> cB(
-            PressureConstraints::createFlowBalanceConstraint(
-                "B", fx.g, fx.nodeKeyToVertex, fx.vertexToParameterIndexVec,
-                fx.incidentEdgesByVertex, /*numParameters=*/2, fx.log));
-
+        FlowBalanceCore cA({fx.vA}, true, fx.g, fx.vertexToParameterIndexVec,
+                           fx.incidentEdgesByVertex, nullptr, 2);
+        FlowBalanceCore cB({fx.vB}, true, fx.g, fx.vertexToParameterIndexVec,
+                           fx.incidentEdgesByVertex, nullptr, 2);
         std::vector<double> p = {10.0, 0.0}; // dp = pA - pB > 0 => flow A->B
         const double dp = p[0] - p[1];
         const double q = FlowCalculation::calculateUnifiedFlow(dp, fx.g[fx.eAB]);
         const double dQdp = FlowJacobianCommon::calculateJacobian(dp, fx.g[fx.eAB]);
 
-        expectNear(evalResidual(*cA, p), -q, 1e-12, "flow_balance(A): residual == -Q");
-        expectNear(evalResidual(*cB, p), +q, 1e-12, "flow_balance(B): residual == +Q");
+        expectNear(evalResidual(cA, p), -q, 1e-12, "flow_balance(A): residual == -Q");
+        expectNear(evalResidual(cB, p), +q, 1e-12, "flow_balance(B): residual == +Q");
 
-        const auto JA = evalJacobian(*cA, p);
-        const auto JB = evalJacobian(*cB, p);
+        const auto JA = evalJacobian(cA, p);
+        const auto JB = evalJacobian(cB, p);
         expectNear(JA[0], -dQdp, 1e-9, "flow_balance(A): dR/dpA");
         expectNear(JA[1], +dQdp, 1e-9, "flow_balance(A): dR/dpB");
         expectNear(JB[0], +dQdp, 1e-9, "flow_balance(B): dR/dpA");
@@ -276,8 +218,8 @@ int main() {
             std::vector<double> p_minus = p;
             p_plus[static_cast<size_t>(i)] += h;
             p_minus[static_cast<size_t>(i)] -= h;
-            const double dnumA = (evalResidual(*cA, p_plus) - evalResidual(*cA, p_minus)) / (2.0 * h);
-            const double dnumB = (evalResidual(*cB, p_plus) - evalResidual(*cB, p_minus)) / (2.0 * h);
+            const double dnumA = (evalResidual(cA, p_plus) - evalResidual(cA, p_minus)) / (2.0 * h);
+            const double dnumB = (evalResidual(cB, p_plus) - evalResidual(cB, p_minus)) / (2.0 * h);
             expectNear(JA[static_cast<size_t>(i)], dnumA, 1e-6, "flow_balance(A): numeric jacobian match");
             expectNear(JB[static_cast<size_t>(i)], dnumB, 1e-6, "flow_balance(B): numeric jacobian match");
         }
@@ -288,15 +230,12 @@ int main() {
     // -----------------------------
     {
         TwoNodeOneEdgeFixture fx;
-        std::unique_ptr<ceres::CostFunction> cMissing(
-            PressureConstraints::createFlowBalanceConstraint(
-                "NO_SUCH_NODE", fx.g, fx.nodeKeyToVertex, fx.vertexToParameterIndexVec,
-                fx.incidentEdgesByVertex, /*numParameters=*/2, fx.log));
-
+        FlowBalanceCore cMissing({}, true, fx.g, fx.vertexToParameterIndexVec,
+                                 fx.incidentEdgesByVertex, nullptr, 2);
         std::vector<double> p = {10.0, 0.0};
-        const double r = evalResidual(*cMissing, p);
+        const double r = evalResidual(cMissing, p);
         expectNear(r, 0.0, 0.0, "flow_balance(missing): residual == 0");
-        const auto J = evalJacobian(*cMissing, p);
+        const auto J = evalJacobian(cMissing, p);
         expectNear(J[0], 0.0, 0.0, "flow_balance(missing): dR/dp0 == 0");
         expectNear(J[1], 0.0, 0.0, "flow_balance(missing): dR/dp1 == 0");
     }
@@ -307,18 +246,16 @@ int main() {
     {
         TwoNodeOneEdgeFixture fx;
         std::vector<Vertex> group = {fx.vA};
-        std::unique_ptr<ceres::CostFunction> cGroup(
-            PressureConstraints::createGroupFlowBalanceConstraint(
-                group, fx.g, fx.vertexToParameterIndexVec, fx.incidentEdgesByVertex,
-                /*numParameters=*/2, fx.log));
+        FlowBalanceCore cGroup(group, false, fx.g, fx.vertexToParameterIndexVec,
+                               fx.incidentEdgesByVertex, nullptr, 2);
 
         std::vector<double> p = {10.0, 0.0};
         const double dp = p[0] - p[1];
         const double q = FlowCalculation::calculateUnifiedFlow(dp, fx.g[fx.eAB]);
         const double dQdp = FlowJacobianCommon::calculateJacobian(dp, fx.g[fx.eAB]);
 
-        expectNear(evalResidual(*cGroup, p), -q, 1e-12, "group_flow_balance({A}): residual == -Q");
-        const auto J = evalJacobian(*cGroup, p);
+        expectNear(evalResidual(cGroup, p), -q, 1e-12, "group_flow_balance({A}): residual == -Q");
+        const auto J = evalJacobian(cGroup, p);
         expectNear(J[0], -dQdp, 1e-9, "group_flow_balance({A}): dR/dpA");
         expectNear(J[1], +dQdp, 1e-9, "group_flow_balance({A}): dR/dpB");
     }
@@ -327,16 +264,15 @@ int main() {
     // SoftAnchorConstraint: residual and jacobian
     // -----------------------------
     {
-        std::unique_ptr<ceres::CostFunction> c(
-            PressureConstraints::createSoftAnchorConstraint(/*parameterIndex=*/0,
-                                                           /*targetPressure=*/123.0,
-                                                           /*weight=*/0.5,
-                                                           /*numParameters=*/2));
-        std::vector<double> p = {10.0, 0.0};
-        expectNear(evalResidual(*c, p), 0.5 * (10.0 - 123.0), 1e-12, "soft_anchor: residual");
-        const auto J = evalJacobian(*c, p);
-        expectNear(J[0], 0.5, 0.0, "soft_anchor: dR/dp0 == weight");
-        expectNear(J[1], 0.0, 0.0, "soft_anchor: dR/dp1 == 0");
+        double values[] = {10., 0.};
+        const double* params[] = {values};
+        double residual = 0., derivatives[] = {1., 1.};
+        double* jac[] = {derivatives};
+        expectTrue(ventilation::native_pressure::evaluateSoftAnchor(
+            0, 123., .5, 2, params, &residual, jac), "anchor evaluates");
+        expectNear(residual, .5 * (10. - 123.), 1e-12, "anchor residual");
+        expectNear(derivatives[0], .5, 0., "anchor slope");
+        expectNear(derivatives[1], 0., 0., "unrelated column");
     }
 
     {

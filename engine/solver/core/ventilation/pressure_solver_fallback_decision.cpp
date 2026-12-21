@@ -87,7 +87,7 @@ PressureFallbackSolver::FallbackOuterAction PressureFallbackSolver::evaluateFall
                                " | 外部反復 " + std::to_string(outer) + "/" +
                                std::to_string(maxOuter));
         } else {
-            fallbackLog(0, "[圧力] [Fallback] 全節点ソルバ Ceres/仮物理未達 | cost=" + osFull.str() +
+            fallbackLog(0, "[圧力] [Fallback] 全節点ソルバ LM/仮物理未達 | cost=" + osFull.str() +
                                " | 復元後評価へ続行");
         }
     }
@@ -156,7 +156,7 @@ PressureFallbackSolver::FallbackOuterAction PressureFallbackSolver::evaluateFall
         }
     }
 
-    // Ceres ok に関係なく、必ず元エッジ特性へ復元してから質量収支と interface を評価する。
+    // LM の成否 に関係なく、必ず元エッジ特性へ復元してから質量収支と interface を評価する。
     edgeGuard.restore();
     auto evalFinal = flowEval_.evaluatePressureSolution(
         restoredPressures, massBalanceMaxAbs, /*keepBranchFlows=*/false, massBalanceRelative);
@@ -219,32 +219,10 @@ PressureFallbackSolver::FallbackOuterAction PressureFallbackSolver::evaluateFall
         outer, minOuter,
         fullNode.summary.final_cost, state.lastCostOuter,
         currNetworkCostOuter, state.lastNetworkCostOuter);
-    if (progress == ventilation::FallbackOuterProgress::StopNoNetImprove) {
-        double improve_pct_ceres = (state.lastCostOuter - fullNode.summary.final_cost) /
-                                   std::max(1e-300, state.lastCostOuter) * 100.0;
-        double improve_pct_net   = (state.lastNetworkCostOuter - currNetworkCostOuter) /
-                                   std::max(1e-300, state.lastNetworkCostOuter) * 100.0;
-        std::ostringstream osC, osN;
-        osC.setf(std::ios::fixed);
-        osN.setf(std::ios::fixed);
-        osC << std::setprecision(3) << improve_pct_ceres;
-        osN << std::setprecision(3) << improve_pct_net;
-        fallbackLog(0, outerTag + " net改善なし打ち切り (ceres=" + osC.str() +
-                          "%, net=" + osN.str() + "%, 閾値=0.5%)");
-        return FallbackOuterAction::StopOuter;
-    }
-    if (progress == ventilation::FallbackOuterProgress::StopNoCeresImprove) {
-        double improve_pct_ceres = (state.lastCostOuter - fullNode.summary.final_cost) /
-                                   std::max(1e-300, state.lastCostOuter) * 100.0;
-        double improve_pct_net   = (state.lastNetworkCostOuter - currNetworkCostOuter) /
-                                   std::max(1e-300, state.lastNetworkCostOuter) * 100.0;
-        std::ostringstream osC, osN;
-        osC.setf(std::ios::fixed);
-        osN.setf(std::ios::fixed);
-        osC << std::setprecision(3) << improve_pct_ceres;
-        osN << std::setprecision(3) << improve_pct_net;
-        fallbackLog(0, outerTag + " ceres改善なし打ち切り (ceres=" + osC.str() +
-                          "%, net=" + osN.str() + "%, 閾値=0.5%)");
+    if (progress != ventilation::FallbackOuterProgress::Continue) {
+        const auto reason = progress == ventilation::FallbackOuterProgress::StopNoNetImprove
+            ? "復元後の収支" : "LM の目的関数";
+        fallbackLog(0, outerTag + " " + reason + "の改善が閾値以下のため打ち切り");
         return FallbackOuterAction::StopOuter;
     }
 

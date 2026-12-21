@@ -12,6 +12,7 @@ namespace ventilation {
 template<class Accept>
 bool tryFallbackLm(const PressureNewtonProblem& problem, double tolerance,
                    std::size_t budget, PressureSearchSummary& summary, Accept accept) {
+    summary = {};
     if (problem.parameters.empty() || !budget || !(tolerance > 0.0)) return false;
     std::vector<double> seed;
     seed.reserve(problem.parameters.size());
@@ -25,10 +26,10 @@ bool tryFallbackLm(const PressureNewtonProblem& problem, double tolerance,
     options.damped = true;
     const auto r = solvePressureNewton(problem, options);
     if (r.usable && r.finished && std::isfinite(r.finalCost) && accept()) {
-        summary = {PressureTermination::Converged, 0, r.initialCost, r.finalCost,
-                   r.iterations, static_cast<std::size_t>(r.iterations)};
+        summary = {PressureTermination::Converged, r.finalCost};
         return true;
     }
+    if (std::isfinite(r.initialCost)) summary = {PressureTermination::NoConvergence, r.initialCost};
     // Restore both pressure and auxiliary flow without invalidating row pointers.
     for (std::size_t i = 0; i < seed.size(); ++i) *problem.parameters[i].value = seed[i];
     return false;

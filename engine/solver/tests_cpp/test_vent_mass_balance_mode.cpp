@@ -1,3 +1,4 @@
+#include "core/ventilation/pressure_native_constraints.h"
 // simulation.ventilation_balance="mass"（#155 第3段）の圧力収支・受理と移流の質量流量。
 #include <cmath>
 #include <functional>
@@ -12,11 +13,9 @@
 #include <nlohmann/json.hpp>
 
 #include <boost/range/iterator_range.hpp>
-#include <ceres/ceres.h>
 
 #include "core/humidity/humidity_solver.h"
 #include "core/ventilation/flow_curve_runtime.h"
-#include "core/ventilation/pressure_constraints.h"
 #include "core/ventilation/pressure_solver.h"
 #include "network/humidity_network.h"
 #include "network/thermal_network.h"
@@ -368,13 +367,13 @@ void testMassResidualJacobian() {
     for (bool rho0Opening : {false, true}) {
         ventilation::flow_curve::applySimulationTuning(massConstants(rho0Opening));
         for (const char* node : {"A", "B"}) {
-            std::unique_ptr<ceres::CostFunction> cost(PressureConstraints::createFlowBalanceConstraint(
-                node, g, keyToVertex, vToParam, incident, 2, log));
+            ventilation::native_pressure::FlowBalanceCore cost(
+                {keyToVertex.at(node)}, true, g, vToParam, incident, nullptr, 2);
             auto evaluate = [&](const std::vector<double>& p, double* jac) {
                 const double* params[] = {&p[0], &p[1]};
                 double r = 0.0;
                 double* jacobians[] = {jac, jac ? jac + 1 : nullptr};
-                expectTrue(cost->Evaluate(params, &r, jac ? jacobians : nullptr), "evaluate");
+                expectTrue(cost.evaluate(params, &r, jac ? jacobians : nullptr), "evaluate");
                 return r;
             };
             // 正逆どちらの流れも含む点（差圧 0 付近は避ける）

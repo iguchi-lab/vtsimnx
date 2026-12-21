@@ -405,7 +405,8 @@ void hvac(SimulationConstants c) {
     }
     policy = c;
     policy.moistEnthalpyEnabled = true;
-    check(!selectedMode(vent, thermal, policy), "explicit enthalpy disables automatic shortcut");
+    const char* moistDefault = selectedMode(vent, thermal, policy);
+    check(moistDefault && std::string(moistDefault) == "newton_moist_coupled", "explicit enthalpy selects PTX");
     for (const char* name : {"", "0", "sequential_hvac", "unknown"}) {
         setenv("VTSIMNX_BETA_COUPLING", name, 1);
         const char* selected = selectedMode(vent, thermal, policy);
@@ -552,7 +553,11 @@ void moistDirect(SimulationConstants c) {
     thermal.buildFromData(nodes,{},links,c,logs);
     const auto& room = thermal.getNode("A");
     const auto& a = vent.getNode("A");
-    check(!selectedMode(vent,thermal,c), "no automatic moist Newton");
+    unsetenv("VTSIMNX_BETA_MOIST_PT");
+    const char* automatic = selectedMode(vent,thermal,c);
+    check(automatic && std::string(automatic) == "newton_moist_coupled", "default moist PTX");
+    setenv("VTSIMNX_BETA_MOIST_PT","0",1);
+    check(!selectedMode(vent,thermal,c), "sequential comparison");
     setenv("VTSIMNX_BETA_MOIST_PT","newton_moist_repeat",1);
     const char* moistMode = selectedMode(vent,thermal,c);
     check(moistMode && std::string(moistMode) == "newton_moist_coupled", "legacy alias uses reduced PTX");

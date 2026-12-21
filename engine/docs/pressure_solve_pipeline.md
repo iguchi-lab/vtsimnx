@@ -2,8 +2,6 @@
 
 > **実装説明** — 流量式・合否の規範は [仕様 第七章](../../docs/specification/07_ventilation.md)。連成の入れ子は [計算ループ](simulation_loops.md)。この文書は「どの不合格で次の段へ進むか」の現状地図です。関数名は公開 API ではありません。
 
-対象実装: 現状の `main`（司令塔・Ceres 試行・fallback・mixed opening・流量評価がファイルと型で分かれた状態）。食い違う場合はコードを優先します。
-
 合否・試行の設定値・代替解法の閾値は [仕様 第七章 §6](../../docs/specification/07_ventilation.md#6-数値解法合否) が正本です。この文書はそれらを関数・ファイル・ログに対応付けます。値を変えるときは仕様とコードを直し、ここには写しません。
 
 ---
@@ -39,77 +37,17 @@ flowchart TD
 
 ---
 
-## 2. PressureSolver 内部
+## 2. 圧力問題の組み立て
 
-`PressureSolver::Impl::solvePressures()`（`pressure_solver_orchestrate.cpp`）の段です。各段の途中で物理合格ならそこで返します。
+`pressure_native_constraints.h` で節点の収支、ゲージ、開口の拘束を組み立てる。固定圧は更新しない。ゲージは探索だけに使い、物理合否は元の枝から求めた節点収支で決める。
 
-```mermaid
-flowchart TD
-    A["未知圧ノード?"} -->|なし| F["fixed_pressure<br/>流量だけ評価"]
-    A -->|あり| N["自前 Newton（pressure_newton.cpp）"]
-    N --> NP{"物理合格?"}
-    NP -->|Yes| OK1
-    NP -->|No| B["通常試行 PressureCeresTrials"]
-    B --> P{"物理合格?"}
-    P -->|Yes| OK1["method=primary"]
-    P -->|No| C["スーパーノード fallback"]
-    C --> W{"warm-start 合格?"}
-    W -->|Yes| OK2["method=fallback_warmstart"]
-    W -->|No| D["開口がある?"}
-    D -->|No| NG["不採用<br/>method 空"]
-    D -->|Yes| M["mixed_opening"]
-    M --> Q{"物理合格?"}
-    Q -->|Yes| OK3["method=mixed_opening"]
-    Q -->|No| NG
-    F --> R{"流量評価 OK?"}
-    R -->|Yes| OK0["method=fixed_pressure"]
-    R -->|No| NG
-```
+## 3. 主問題の探索
 
-`refineForCoupling=true`（内側連成で圧力変化だけが残ったとき）は、通常試行の①標準 LM を飛ばし、勾配精密化から始めます。物理許容値は変えません。
+`pressure_search.cpp` が Gauss–Newton と減衰 LM を同じ問題に適用する。必要に応じて受動回路の混合形式、ファン回路の再試行に進む。反復上限と精密化の条件は[仕様 §6.3](../../docs/specification/07_ventilation.md#63-通常解法の試行)を参照。旧版との比較用に Ceres の呼出し件数と移行件数は 0 のまま出力する。
 
----
+## 4. 代替解法で共通の処理
 
-## 3. 自前 Newton（#235）
-
-`ventilation::solvePressureNewton()`（`pressure_newton.cpp`）が、Ceres の `Problem` に登録した残差ブロックの `CostFunction::Evaluate` を直接呼んで、疎ヤコビアンを組み、Gauss–Newton（`Eigen::SparseQR`、Armijo の後退直線探索）で解きます。残差の最大値が 0.1·ε_v 以下になったら `checkSearchStop()` で物理合否を判定し、合格ならそこで返します（`method=primary`、ログ `Newton: 収束`）。未収束・特異・直線探索失敗・物理不合格のときは出発点に戻し、次の Ceres 試行に進みます（ログ `→ Ceres`）。損失関数や多次元パラメータブロックがある問題は扱わず、そのまま Ceres に進みます。`refineForCoupling` のときは使いません。
-
-計測値: `pressure_newton_accepted`（Newton で受理）、`pressure_newton_to_ceres`（Newton を試して Ceres に回った）、`pressure_newton_iterations`。
-
-`pressure_ceres_calls` は圧力求解で実際に呼んだ `ceres::Solve` の回数。再試行・代替解法・成功ステップ0の呼出しも含む。
-次の3項目は Ceres を1回以上使った**圧力求解の件数**を、開始理由で重複なく分ける。風圧継続の各求解も数える。
-
-- `pressure_ceres_refinement` 連成の精密化要求
-- `pressure_ceres_after_newton` 通常求解で Newton を試行後に Ceres を使用
-- `pressure_ceres_other` 通常求解で Newton が利用できない場合など
-
-1件で複数回呼ぶ場合があるため、3項目の合計は呼出し回数以下となる。全圧固定で流量だけを評価した場合はどれにも加算しない。
-
-
----
-
-## 4. 通常試行（同一の Ceres 問題）
-
-未知変数はノード圧力だけです。枝流量は残差の中で評価します。問題構成は `pressure_constraints.cpp`、試行設定は `pressure_solver_trial_spec.h`。
-
-途中で物理合格なら残りを打ち切ります。Ceres が `CONVERGENCE` でも不合格なら次へ進みます。
-
-| 順 | ログ上の呼び方 | 設定関数（`pressure_solver_trial_spec.h` / `pressure_solver_ceres.cpp`） |
-|---|---|---|
-| ① | `①標準設定` | `configureStandardLmQr` + `selectPressureLinearSolver`。`refineForCoupling` ではスキップ |
-| 勾配精密化 | `勾配停止を精密化` | `configureGradientRefinement`、`normalizeFlowResiduals=true` |
-| ② | `②堅牢設定` | `configureRobustDoglegQr` |
-| ③ | `③DENSE_SCHUR設定` | `configureDoglegDenseSchur` |
-| ④ | `④SPARSE_NORMAL_CHOLESKY設定` | `configureDoglegSparseCholesky` |
-| ⑤ | `⑤段階的緩和法(段階1/2)` | `PressureCeresTrials::runTwoStageRelaxation` |
-| ⑥ | `⑥Line Search方式` | `configureLineSearchLbfgs` |
-| ⑦ | `⑦超精密設定` | `PressureCeresTrials::runUltraPreciseTrial` |
-
-各段の設定値は[仕様 表 7-1](../../docs/specification/07_ventilation.md#63-通常解法の試行)です。①〜④の並びは `primaryTrustRegionTrials()` にあり、⑤〜⑦は `searchPrimaryPressure()` が続けて呼びます。
-
-集約ソルバと全節点再解も ①〜⑦（と勾配精密化）を同じ順で持ちます。通常試行と全節点再解は物理合格で打ち切り、集約は Ceres CONVERGENCE で打ち切ります。
-
----
+`tryFallbackLm` は集約、全節点再解、混合開口に同じ減衰 LM を使う。棄却時は圧力と補助流量を復元する。集約解は初期値を作るためだけに使う。
 
 ## 5. スーパーノード fallback
 
@@ -174,12 +112,12 @@ fallback が採用できなかったあとに一度だけ走ります。条件�
 | セットアップ | `pressure_solver.cpp`、型は `PressureSolverSetup`（`pressure_solver_internal.h`） |
 | 流量評価・合否 | `PressureFlowEval`（`pressure_flow_eval.{h,cpp}`） |
 | 自前 Newton | `pressure_newton.{h,cpp}`（`solvePressureNewton`） |
-| 通常 Ceres 試行 | `PressureCeresTrials`（`pressure_ceres_trials.h`, `pressure_solver_ceres.cpp`, `pressure_solver_trial_spec.h`） |
+| 主問題と代替解法の探索 | `pressure_search.cpp`、`pressure_fallback_lm.h` |
 | 集約（スーパーノード代表圧） | `pressure_solver_fallback_aggregate.cpp` |
 | 全節点再解（界面流量固定後） | `pressure_solver_fallback_full.cpp` |
 | 開口流量を未知にした再試行 | `PressureMixedOpeningSolver`（`pressure_mixed_opening.h`, `pressure_solver_mixed_opening.cpp`） |
 | fallback 後の通常再試行 | `pressure_solver_warmstart.cpp`（`PressureFallbackSolver`） |
-| 残差・開口拘束・ゲージ | `pressure_constraints.{h,cpp}` |
+| 残差・開口拘束・ゲージ | `pressure_native_constraints.h` |
 | 流量式 | `flow_curve.h`, `flow_calculation.h`, `flow_jacobian.h` |
 | 物理合否 | `pressure_balance.h` |
 | fallback 入口 | `PressureFallbackSolver`（`pressure_fallback_solver.h`, `pressure_solver_fallback.cpp`） |
@@ -195,7 +133,7 @@ fallback が採用できなかったあとに一度だけ走ります。条件�
 この地図は処理順の説明です。次を同じ変更に混ぜないでください。
 
 - 流量式・許容値・合否条件（仕様第七章）
-- Ceres 残差の式そのもの
+- 収支残差の式そのもの
 - 試行列の並べ替えや合否判定の変更
 
 ### 圧力を調整できない回路（#460）

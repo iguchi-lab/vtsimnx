@@ -1,5 +1,5 @@
+#include "core/ventilation/pressure_search.h"
 #include "core/ventilation/pressure_fallback_solver.h"
-#include "core/ventilation/pressure_ceres_trials.h"
 #include "core/ventilation/pressure_solver_internal.h"
 #include "network/ventilation_network.h"
 #include "utils/utils.h"
@@ -22,23 +22,15 @@ std::optional<PressureSolveResult> PressureFallbackSolver::tryPrimaryWarmStart(
         }
     }
 
-    // setup が primary キャッシュと同一なら Problem を再利用
-    ceres::Problem* problemPtr = nullptr;
-    std::unique_ptr<ceres::Problem> ephemeral;
-    if (owner_.primaryProblemReady_ && owner_.primarySetup_ &&
-        &setup == owner_.primarySetup_.get()) {
-        // Preserve the original cached gauge target, even if Ceres was not
-        // yet materialized by the native-first primary search.
-        problemPtr = &owner_.getPrimaryCeresProblem();
-    } else {
-        ephemeral = std::make_unique<ceres::Problem>();
-        owner_.addFlowBalanceConstraints(setup, *ephemeral);
-        problemPtr = ephemeral.get();
-    }
+    // Reuse the original gauge targets without enabling the primary fan search.
+    const bool cached = owner_.primaryProblemReady_ && &setup == owner_.primarySetup_.get();
+    ventilation::PressureNewtonProblem ephemeral;
+    if (!cached) ephemeral = owner_.buildPrimaryNativeProblem(setup);
+    const auto& problem = cached ? owner_.primaryNative_ : ephemeral;
 
     ventilation::PressureSearchSummary summary;
-    PressureCeresTrials(owner_.network_, owner_.logFile_).searchPrimaryPressure(
-        constants, [&]() -> ceres::Problem& { return *problemPtr; }, summary, setup,
+    PressureSearch(owner_.network_, owner_.logFile_).searchPrimaryPressure(
+        constants, problem, summary, setup,
         massBalanceMaxAbs, false, nullptr);
 
     const double massBalanceRelative = effectiveVentilationBalanceRelativeTolerance(constants);
@@ -48,7 +40,7 @@ std::optional<PressureSolveResult> PressureFallbackSolver::tryPrimaryWarmStart(
     {
         std::ostringstream oss;
         oss << std::scientific << std::setprecision(6);
-        oss << "[Fallback] warm-start 評価 | ceres_cost=" << summary.final_cost
+        oss << "[Fallback] warm-start 評価 | native_cost=" << summary.final_cost
             << " | mass_maxAbs=" << (eval.flowOk ? eval.solvedNodeMetrics.maxAbs : -1.0)
             << " | mass_tol=" << massBalanceMaxAbs
             << " | flow_ok=" << (eval.flowOk ? 1 : 0)
@@ -61,5 +53,5 @@ std::optional<PressureSolveResult> PressureFallbackSolver::tryPrimaryWarmStart(
     owner_.network_.setLastPressureConverged(true);
     return makeEvaluatedPressureResult(flowEval_.extractPressures(setup.pressures, setup.nodeNames),
                                        std::move(eval),
-                                       "fallback_warmstart", summary.num_successful_steps, /*usedFallback=*/true);
+                                       "fallback_warmstart", 0, /*usedFallback=*/true);
 }

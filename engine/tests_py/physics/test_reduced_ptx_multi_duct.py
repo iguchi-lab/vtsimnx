@@ -115,12 +115,14 @@ def audit(raw, s, *, compare=None):
                 np.testing.assert_allclose(s(f,k("AC")),compare(f,k("AC")),atol=5.,rtol=0)
 
 
-@pytest.mark.parametrize("units",[2,4])
-@pytest.mark.parametrize("fleet",["H","C","HC"])
-@pytest.mark.parametrize("balance",["mass","volume"])
+@pytest.mark.parametrize("units",[2,4,5])
+@pytest.mark.parametrize("fleet,balance",
+    [(f,b) for f in ("H","C","HC") for b in ("mass","volume")] + [("H","moist")])
 @pytest.mark.parametrize("dt",[60,3600])
 def test_reduced_ptx_multi_duct(dt,balance,fleet,units,solver_workdir,monkeypatch):
-    raw=multi_duct_case(dt,balance,fleet,units)
+    raw=multi_duct_case(dt,"mass" if balance=="moist" else balance,fleet,units)
+    if balance=="moist":
+        raw["simulation"].update(ventilation_density="moist",ventilation_opening_density="upwind")
 
     def run(label):
         out,art=run_from_raw(raw_config=deepcopy(raw),run_id=label,tmp_base_dir=solver_workdir,
@@ -129,9 +131,9 @@ def test_reduced_ptx_multi_duct(dt,balance,fleet,units,solver_workdir,monkeypatc
         s=lambda f,k:np.asarray(read_series(art,out,f,k),dtype=float)
         return s,read_solver_log(art,out)
     monkeypatch.delenv("VTSIMNX_BETA_COUPLING",raising=False)
-    monkeypatch.delenv("VTSIMNX_BETA_MOIST_PT",raising=False)
+    monkeypatch.setenv("VTSIMNX_BETA_MOIST_PT", "0")
     ref,_=run("multi_duct_reference")
-    monkeypatch.setenv("VTSIMNX_BETA_MOIST_PT","newton_moist_coupled")
+    monkeypatch.delenv("VTSIMNX_BETA_MOIST_PT", raising=False)
     s,log=run("multi_duct_reduced")
     accepted=[line for line in log.splitlines() if "[beta-coupling] newton_moist_coupled accepted=1" in line]
     assert any(f"setpoints={units} " in line and f"xEliminated={4*units} " in line for line in accepted),log[-8000:]

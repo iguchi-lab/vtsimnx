@@ -107,8 +107,8 @@ bool acceptedStateConverged(simulation::Context& ctx,
     double waterDefect = 0.0;
     double waterRelativeResidual = 0.0;
     MoistureBalanceTerms water;
+    HumidityNetworkTerms terms;
     if (ctx.constants.humidityCalc) {
-        HumidityNetworkTerms terms;
         ctx.humidity.buildTerms(static_cast<const ThermalNetwork&>(ctx.thermal).nodeStateView(),
                                 ctx.ventilation, terms);
         core::humidity::evaluateMoistureBalanceTerms(
@@ -173,7 +173,8 @@ bool acceptedStateConverged(simulation::Context& ctx,
     if (simulation::latentCouplingActive(ctx.constants)) {
         auto mixed = heatSources.humidityLatent;
         std::vector<double> raw;
-        updateLatentFromPhaseChange(graph, water, 1.0, mixed, &raw);
+        updateLatentFromPhaseChange(graph, water, 1.0, mixed, &raw,
+                                    ctx.constants.moistEnthalpyEnabled ? &terms : nullptr);
         for (size_t i = 0; i < raw.size(); ++i) {
             const double defect = std::abs(raw[i] - heatSources.humidityLatent[i]);
             const double tolerance = simulation::detail::couplingLatentTolW(

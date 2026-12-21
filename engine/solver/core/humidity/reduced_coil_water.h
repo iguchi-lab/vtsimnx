@@ -120,7 +120,7 @@ inline std::optional<ReducedFleetWater> reduceCoolingFleet(
         const std::vector<CoolingWaterUnit>& units, double tolerance,
         std::vector<double>& humidity) {
     const int n=static_cast<int>(units.size());
-    if (n<1 || n>4 || !ctx.solver || !ctx.factorized) return {};
+    if (n<1 || n>ctx.solution.size() || !ctx.solver || !ctx.factorized) return {};
     ReducedFleetWater fleet;
     fleet.units=units;
     fleet.loads.resize(n);
