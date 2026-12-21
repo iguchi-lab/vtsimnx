@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <iostream>
 #include <sstream>
@@ -72,6 +73,47 @@ void checkBlend() {
                    .002,1e-12,"stopped stream bypass");
     expectNear(hrv::recoveryBlend(.002,.008,hrv::recoveryFraction(.1,.1,.65)).value,
                .0059,1e-12,"equal mass blend");
+}
+
+// Eight derivatives at independent temperature, humidity and mass
+// arguments. The actual two-stream energy recovery is checked separately.
+void checkMoistExhaust() {
+    for (auto oa : {hrv::AirState{0.,.002}, hrv::AirState{32.,.014}}) {
+        const hrv::AirState ra{20.,.008};
+        for (double ms : {.05,.15}) {
+            for (double me : {.035,.1,.2}) {
+                for (double etaX : {0.,.6}) {
+                    const auto ts=hrv::recoveryFraction(ms,me,.8);
+                    const auto xs=hrv::recoveryFraction(ms,me,etaX);
+                    const auto te=hrv::recoveryFraction(me,ms,.8);
+                    const auto xe=hrv::recoveryFraction(me,ms,etaX);
+                    const double supplyT=hrv::recoveryBlend(oa.t,ra.t,ts).value;
+                    const double supplyX=hrv::recoveryBlend(oa.x,ra.x,xs).value;
+                    const double exhaustX=hrv::recoveryBlend(ra.x,oa.x,xe).value;
+                    const auto e=hrv::moistExhaustTemperature(oa,ra,supplyT,exhaustX,te,xe);
+                    auto h = [](double t, double x) { return 1006.*t+x*(2500800.+1846.*t); };
+                    expectNear(ms*(h(supplyT,supplyX)-h(oa.t,oa.x)),
+                               me*(h(ra.t,ra.x)-h(e.temperature,exhaustX)),1e-8,
+                               "independent total enthalpy recovery");
+                    using Args=std::array<double,8>;
+                    const Args values{oa.t,oa.x,ra.t,ra.x,supplyT,exhaustX,me,ms};
+                    const Args analytic{e.dOutdoor.t,e.dOutdoor.x,e.dReturn.t,e.dReturn.x,
+                                        e.dSupplyT,e.dExhaustX,e.dOwnMass,e.dOtherMass};
+                    auto at = [&](const Args& q) {
+                        return hrv::moistExhaustTemperature({q[0],q[1]},{q[2],q[3]},q[4],q[5],
+                            hrv::recoveryFraction(q[6],q[7],.8),
+                            hrv::recoveryFraction(q[6],q[7],etaX)).temperature;
+                    };
+                    for (size_t k=0; k<values.size(); ++k) {
+                        Args plus=values, minus=values;
+                        constexpr double step=1e-7;
+                        plus[k]+=step; minus[k]-=step;
+                        expectNear(analytic[k],(at(plus)-at(minus))/(2*step),1e-5,"exhaust derivative");
+                    }
+                }
+            }
+        }
+    }
 }
 
 // Same production water matrix, but the two massless recovery outlets
@@ -155,6 +197,7 @@ void checkWaterBlock() {
 
 int main() {
     checkBlend();
+    checkMoistExhaust();
     checkWaterBlock();
     ThermalNetwork thermal;
     thermal.addNode(makeNode("OA", "normal", 0.0, 0.002));
