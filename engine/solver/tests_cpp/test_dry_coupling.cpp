@@ -4,7 +4,9 @@
 #include "core/ventilation/flow_curve_runtime.h"
 #include "core/ventilation/pressure_solver.h"
 #include "core/thermal/thermal_solver_linear_direct.h"
+#include <algorithm>
 #include <array>
+#include <Eigen/Dense>
 #include <cstdlib>
 #include "core/newton_rac_trial.h"
 #include <cmath>
@@ -73,6 +75,130 @@ void derivatives() {
             check(std::abs(f.mass/z-f.dp) < 1e-8*std::abs(f.dp),"linear region");
         }
     }
+}
+
+// The humidity derivatives are prerequisites for the future nonlinear
+// reduced water block. Production moist-density PTX remains disabled.
+void humidityDensityDerivatives(SimulationConstants constants) {
+    using namespace ventilation;
+    constants.ventilationMassBalance = true;
+    constants.ventilationMoistDensity = true;
+    for (bool upwind : {false,true}) {
+        constants.ventilationOpeningDensityRho0 = !upwind;
+        flow_curve::applySimulationTuning(constants);
+        for (std::string kind : {"simple_opening","gap","fan","pressure_loss"}) {
+            auto e = edge(kind,"A","B",1.7);
+            e.h_to = .35;
+            constexpr double ts=26.,tt=9.,xs=.016,xt=.004,eps=.622;
+            const double rho_s=calculateDensity(ts)/(1.+xs/eps);
+            const double rho_t=calculateDensity(tt)/(1.+xt/eps);
+            const double head=archenv::GRAVITY*(e.h_from*rho_s*(1.+xs)-e.h_to*rho_t*(1.+xt));
+            for (double z : {-55.,-30.,-9.,1.,6.}) {
+                const double ps=z+head;
+                const auto f=branchFlow(e,ps,0.,ts,tt,xs,xt);
+                auto m=[&](double a,double b,double c,double d,double q) {
+                    return branchFlow(e,a,0.,b,c,d,q).mass;
+                };
+                constexpr double ht=1e-5,hx=1e-7;
+                const auto close=[&](double a,double b,const char* field) {
+                    check(std::abs(a-b)<1e-8+1e-5*std::abs(b),
+                          std::string("moist density ")+field+" "+kind+" dp="+std::to_string(z));
+                };
+                close(f.dp,(m(ps+ht,ts,tt,xs,xt)-m(ps-ht,ts,tt,xs,xt))/(2*ht),"P");
+                close(f.ts,(m(ps,ts+ht,tt,xs,xt)-m(ps,ts-ht,tt,xs,xt))/(2*ht),"Ts");
+                close(f.tt,(m(ps,ts,tt+ht,xs,xt)-m(ps,ts,tt-ht,xs,xt))/(2*ht),"Tt");
+                close(f.xs,(m(ps,ts,tt,xs+hx,xt)-m(ps,ts,tt,xs-hx,xt))/(2*hx),"Xs");
+                close(f.xt,(m(ps,ts,tt,xs,xt+hx)-m(ps,ts,tt,xs,xt-hx))/(2*hx),"Xt");
+                close(f.mass,f.volume*(f.volume>=0.?rho_s:rho_t),"dry_air_mass");
+            }
+            e.current_enabled=false;
+            auto off=branchFlow(e,5.,0.,ts,tt,xs,xt);
+            check(off.mass==0. && off.xs==0. && off.xt==0.,"disabled moist density branch");
+            e.current_enabled=true;
+            e.current_vol=.03;
+            e.vol={e.current_vol};
+            const auto fixed=branchFlow(e,-8.,0.,ts,tt,xs,xt);
+            check(fixed.xs==0. && fixed.xt==0. && fixed.mass==archenv::DENSITY_DRY_AIR*e.current_vol,
+                  "standard-volume fixed flow has no humidity derivative");
+            // In legacy dry mode, the same X changes have no mass effect.
+            flow_curve::runtimeTuning().moistDensity=false;
+            const auto dry=branchFlow(e,-8.,0.,ts,tt,xs,xt);
+            check(dry.xs==0. && dry.xt==0.,"dry density preserves zero X partials");
+            flow_curve::runtimeTuning().moistDensity=true;
+        }
+    }
+    constants.ventilationMoistDensity=false;
+    flow_curve::applySimulationTuning(constants);
+}
+
+// Independently assemble a complete three-unknown passive P/T/X residual.
+// The heat row here is conservative (outgoing minus incoming enthalpy);
+// at dry-air balance it agrees with the incoming-only thermal equation.
+// This is a test-local prototype, not activation of the production PTX path.
+void coupledMoistDensityAnalyticJacobian() {
+    using V=Eigen::Vector3d;
+    using M=Eigen::Matrix3d;
+    constexpr double L=2500800.,cp=1006.,cv=1846.,storage=36.,K=30.,Q=100.;
+    for (bool upwind : {false,true}) for (double dt : {60.,3600.})
+        for (bool reverseHumidity : {false,true}) {
+            SimulationConstants constants{};
+            constants.ventilationMassBalance=true;
+            constants.ventilationMoistDensity=true;
+            constants.ventilationOpeningDensityRho0=!upwind;
+            ventilation::flow_curve::applySimulationTuning(constants);
+            auto a=edge("gap","A","R",.3),b=edge("simple_opening","R","B",1.7);
+            a.h_to=1.1;b.h_to=.2;
+            const double ta=25.,tb=15.,xa=reverseHumidity?.004:.012;
+            const double xb=reverseHumidity?.012:.004,tn=21.,xn=.008;
+            auto h=[&](double t,double x){return cp*t+(L+cv*t)*x;};
+            auto evaluate=[&](const V& z,M* jac) {
+                const double p=z[0],t=z[1],x=z[2];
+                const auto in=branchFlow(a,30.,p,ta,t,xa,x);
+                const auto out=branchFlow(b,p,-30.,t,tb,x,xb);
+                check(in.mass>0. && out.mass>0.,"test stays in the fixed-flow-sign region");
+                const V di(-in.dp,in.tt,in.xt),doo(out.dp,out.ts,out.xs);
+                const double ht=h(t,x),ha=h(ta,xa);
+                const V dh(0.,cp+cv*x,L+cv*t);
+                if(jac) {
+                    jac->row(0)=(doo-di).transpose();
+                    jac->row(1)=(x*doo-xa*di+V(0.,0.,storage/dt+out.mass)).transpose();
+                    jac->row(2)=(ht*doo-ha*di+out.mass*dh+V(0.,storage/dt*(cp+cv*x)+K,
+                                                                            storage/dt*(L+cv*t))).transpose();
+                }
+                return V(out.mass-in.mass,
+                         storage/dt*(x-xn)+out.mass*x-in.mass*xa,
+                         storage/dt*(ht-h(tn,xn))+K*(t-tb)+out.mass*ht-in.mass*ha-Q);
+            };
+            V y(0.,tn,xn);
+            auto norm=[](const V& r) {return std::max({std::abs(r[0])/1e-9,std::abs(r[1])/1e-10,std::abs(r[2])/1e-5});};
+            bool converged=false;
+            for(int it=0;it<20;++it) {
+                M j;
+                const V r=evaluate(y,&j);
+                for(int k=0;k<3;++k) {
+                    const double step=k==2?1e-7:1e-5;
+                    V hi=y,lo=y;hi[k]+=step;lo[k]-=step;
+                    const V diff=(evaluate(hi,nullptr)-evaluate(lo,nullptr))/(2.*step);
+                    for(int i=0;i<3;++i)
+                        check(std::abs(j(i,k)-diff[i])<1e-7+1e-5*std::abs(diff[i]),
+                              "full conservative P/T/X finite-difference Jacobian");
+                }
+                if(norm(r)<=1.) {converged=true;break;}
+                const V delta=j.fullPivLu().solve(-r);
+                // Physical monotone norm line search. Small test network has
+                // positive forward flow throughout the accepted Newton steps.
+                bool accepted=false;
+                for(double alpha=1.;alpha>=1./1024.;alpha*=.5) {
+                    const V next=y+alpha*delta;
+                    if(next[0]<=-20. || next[0]>=20. || next[2]<=0. || next[2]>=.02) continue;
+                    if(norm(evaluate(next,nullptr))<norm(r)) {y=next;accepted=true;break;}
+                }
+                check(accepted,"test-local moist density Newton descent");
+            }
+            check(converged && y[2]>std::min(xa,xn) && y[2]<std::max(xa,xn),
+                  "test-local full P/T/X convergence and water maximum principle");
+        }
+    ventilation::flow_curve::resetRuntimeTuningToDefaults();
 }
 
 std::array<double,4> run(SimulationConstants c, Method method, double wind, bool fan) {
@@ -513,6 +639,8 @@ void moistDirect(SimulationConstants c) {
 } // namespace
 
 int main() {
+    humidityDensityDerivatives(SimulationConstants{});
+    coupledMoistDensityAnalyticJacobian();
     for (int mode : {0,1,2}) {
         SimulationConstants c{};
         c.temperatureCalc = c.pressureCalc = true;

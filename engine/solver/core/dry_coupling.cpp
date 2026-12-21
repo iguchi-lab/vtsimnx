@@ -68,12 +68,33 @@ static Flow evaluateFlow(const EdgeProperties& e, double ps, double pt, double t
             else f.tt -= 0.5 * m * dt / rk;
         }
     }
+    if (tuning.moistDensity) {
+        // rho_da = rho_dry(T)/(1+x/epsilon), rho_air = (1+x)*rho_da.
+        // Hydrostatic pressure and coefficient density use rho_air;
+        // transported dry-air mass uses rho_da, with its own upwind sign.
+        constexpr double eps = 0.622;
+        const double dxs = -rds/(eps+xs), dxt = -rdt/(eps+xt);
+        const double dRs = (eps-1.)*rds/(eps+xs), dRt = (eps-1.)*rdt/(eps+xt);
+        f.xs = -dp*archenv::GRAVITY*e.h_from*dRs;
+        f.xt =  dp*archenv::GRAVITY*e.h_to*dRt;
+        if (tuning.massBalance && law != FlowLaw::FixedVolume &&
+            law != FlowLaw::Disabled && law != FlowLaw::Unknown) {
+            if (q >= 0.) f.xs += dxs*q;
+            else f.xt += dxt*q;
+            if (tuning.openingDensityUpwind &&
+                (law == FlowLaw::SimpleOpening || law == FlowLaw::PressureLoss)) {
+                if (z >= 0.) f.xs -= .5*m*dRs/rk;
+                else f.xt -= .5*m*dRt/rk;
+            }
+        }
+    }
     return f;
 }
 
-Flow branchFlow(const EdgeProperties& e, double ps, double pt, double ts, double tt) {
+Flow branchFlow(const EdgeProperties& e, double ps, double pt, double ts, double tt,
+                double xs, double xt) {
     double ratio;
-    return evaluateFlow(e,ps,pt,ts,tt,ratio);
+    return evaluateFlow(e,ps,pt,ts,tt,ratio,xs,xt);
 }
 
 namespace {
