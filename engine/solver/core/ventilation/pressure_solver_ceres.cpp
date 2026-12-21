@@ -7,6 +7,8 @@
 #include "utils/utils.h"
 
 #include <algorithm>
+#include <cstdlib>
+#include <iostream>
 #include <cmath>
 #include <cctype>
 #include <iomanip>
@@ -266,6 +268,8 @@ void PressureCeresTrials::searchPrimaryPressure(const SimulationConstants& const
                                        bool refineForCoupling,
                                        ventilation::PressureNewtonCache* cache) {
     bool stopSearch = false;
+    bool diagnosticLmFailed = false;
+    double diagnosticTarget = 0.;
     setup.acceptedEvaluation.reset();
     // A trial can end the search, but this flag never authorizes its output.
     auto checkSearchStop = [&]() -> bool {
@@ -276,6 +280,16 @@ void PressureCeresTrials::searchPrimaryPressure(const SimulationConstants& const
             effectiveVentilationBalanceRelativeTolerance(constants);
         auto eval = flowEval_.evaluatePressureSolution(
             vertexPressures, massBalanceMaxAbs, /*keepBranchFlows=*/true, massBalanceRelative);
+        if (diagnosticLmFailed && std::getenv("VTSIMNX_LM_PROBE")) {
+            ventilation::PressureNewtonOptions measure;
+            measure.maxIterations = 0;
+            measure.residualTol = diagnosticTarget;
+            const auto residual = cache ? cache->solve(measure)
+                                        : ventilation::solvePressureNewton(problem, measure);
+            std::cerr << std::setprecision(17) << "CERES_PROBE|" << residual.diagnosticResidual
+                      << "|" << diagnosticTarget << "|" << eval.solvedNodeMetrics.maxAbs
+                      << "|" << massBalanceMaxAbs << "|" << (eval.flowOk && eval.accepted) << "\n";
+        }
         if (eval.flowOk && eval.accepted) {
             stopSearch = true;
             writeDomainLog(logFile_, "圧力", "物理収支合格のため試行を終了します (mass_maxAbs=" +
@@ -321,6 +335,8 @@ void PressureCeresTrials::searchPrimaryPressure(const SimulationConstants& const
             if (newtonOptions.maxIterations > 0) {
                 auto lm = cache ? cache->solve(newtonOptions)
                                 : ventilation::solvePressureNewton(problem, newtonOptions);
+                diagnosticLmFailed = !lm.finished;
+                diagnosticTarget = newtonOptions.residualTol;
                 lm.iterations += iterations;
                 writeDomainLog(logFile_, "圧力", std::string("LM: ") + (lm.finished ? "accepted residual" : lm.reason));
                 newton = lm;
