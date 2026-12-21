@@ -1,0 +1,51 @@
+name: Issue 416 redundant Newton trial comparison
+on:
+  pull_request:
+    branches: [main, perf/416-reduced-ptx-one-pass]
+    paths:
+      - scripts/validate_wall_ptx_pair.py
+      - .github/workflows/ptx-wall-pair-validation.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Runtime dependencies
+        run: |
+          bash engine/scripts/install_solver_apt_deps.sh
+          python -m pip install ".[dev,engine]"
+      - name: Download before solver
+        uses: actions/download-artifact@v4
+        with:
+          name: solver-release
+          path: before
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50704804462
+      - name: Download after solver
+        uses: actions/download-artifact@v4
+        with:
+          name: solver-release
+          path: after
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50706216965
+      - name: Smoke then annual validation
+        env:
+          PYTHONPATH: ".:engine"
+        run: |
+          chmod +x before/vtsimnx_solver after/vtsimnx_solver
+          python -m scripts.validate_wall_ptx_pair after/vtsimnx_solver --reference-solver before/vtsimnx_solver --length 48 --balances mass --output wall-pair-smoke.json
+          python -m scripts.validate_wall_ptx_pair after/vtsimnx_solver --reference-solver before/vtsimnx_solver --balances mass --output wall-pair-annual.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: wall-ptx-pair
+          path: |
+            wall-pair-smoke.json
+            wall-pair-annual.json
