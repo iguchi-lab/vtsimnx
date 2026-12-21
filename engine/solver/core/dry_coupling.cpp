@@ -383,9 +383,6 @@ struct Model {
         auto& ctx=water->network.humiditySolverContext();
         ctx.xN=*history;
         for (auto v : boost::make_iterator_range(boost::vertices(tg))) {
-            if (water->appliedPhaseHeat &&
-                (tg[v].type=="hrv" || tg[v].type=="aircon" || (tg[v].calc_x && tg[v].type=="layer")))
-                return false;
             water->base[v]=tg[v].current_x;
             if (!std::isfinite((*history)[v]) || (*history)[v]<0.) return false;
         }
