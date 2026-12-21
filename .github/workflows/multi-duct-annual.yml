@@ -1,4 +1,4 @@
-name: Issue 416 multi duct annual split-run retry
+name: Issue 416 multi duct annual missing-side retry
 on:
   pull_request:
     branches: [main]
@@ -12,10 +12,13 @@ jobs:
     timeout-minutes: 120
     strategy:
       fail-fast: false
-      max-parallel: 6
+      max-parallel: 2
       matrix:
-        case: [{units: 2, fleet: C, balance: mass}, {units: 2, fleet: HC, balance: mass}, {units: 4, fleet: C, balance: volume}, {units: 4, fleet: C, balance: mass}, {units: 4, fleet: HC, balance: mass}, {units: 4, fleet: HC, balance: volume}]
-        side: [base, head]
+        include:
+          - {case: {units: 2, fleet: HC, balance: mass}, side: head}
+          - {case: {units: 4, fleet: C, balance: mass}, side: base}
+          - {case: {units: 4, fleet: C, balance: mass}, side: head}
+          - {case: {units: 4, fleet: HC, balance: mass}, side: head}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
@@ -57,7 +60,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        case: [{units: 2, fleet: C, balance: mass}, {units: 2, fleet: HC, balance: mass}, {units: 4, fleet: C, balance: volume}, {units: 4, fleet: C, balance: mass}, {units: 4, fleet: HC, balance: mass}, {units: 4, fleet: HC, balance: volume}]
+        case: [{units: 2, fleet: HC, balance: mass}, {units: 4, fleet: C, balance: mass}, {units: 4, fleet: HC, balance: mass}]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
@@ -73,6 +76,8 @@ jobs:
         with:
           name: multi-duct-${{ matrix.case.units }}-${{ matrix.case.fleet }}-${{ matrix.case.balance }}-base
           path: base-data
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: ${{ matrix.case.fleet == 'HC' && '50804388287' || github.run_id }}
       - uses: actions/download-artifact@v4
         with:
           name: multi-duct-${{ matrix.case.units }}-${{ matrix.case.fleet }}-${{ matrix.case.balance }}-head
