@@ -92,5 +92,68 @@ int main() {
     one.retainFailedCandidate = true;
     const auto unchanged = solvePressureNewton(nonlinear, one);
     check(!unchanged.candidateRetained && q == 1.5, "unimproved iterate is not retained");
+    // An improved LM trial must not be labelled strict convergence merely
+    // because the caller may decide to check its physical acceptability.
+    q = 1.;
+    one.maxIterations = 1;
+    one.residualTol = 1e-13;
+    const auto candidate = solvePressureNewton(nonlinear, one);
+    check(!candidate.finished && candidate.candidateRetained &&
+          candidate.finalCost < candidate.initialCost &&
+          std::abs(q*q-2.) > one.residualTol,
+          "improved refinement LM iterate remains strictly unfinished");
+    q = 1.;
+    one.retainFailedCandidate = false;
+    const auto rejected = solvePressureNewton(nonlinear, one);
+    check(!rejected.finished && !rejected.candidateRetained && q==1.,
+          "default LM path still restores the original state");
+    // Nearly dependent pressure residuals: column-equilibrated damping can
+    // leave the nonlinear weak mode unresolved until the final step.
+    // Both variants have the same two-iteration cap and strict residual.
+    double p1 = 1., p2 = 1.;
+    PressureNewtonProblem weak;
+    weak.parameters = {{&p1}, {&p2}};
+    PressureNewtonResidual weakRow;
+    weakRow.size = 2;
+    weakRow.parameters = {&p1, &p2};
+    weakRow.evaluate = [](double const* const* p, double* r, double** j) {
+        constexpr double eps = 1e-6;
+        const double a = p[0][0], b = p[1][0];
+        r[0] = a+b-2.;
+        r[1] = r[0]+eps*(b*b-2.);
+        if (j) {
+            if (j[0]) { j[0][0] = 1.; j[0][1] = 1.; }
+            if (j[1]) { j[1][0] = 1.; j[1][1] = 1.+2.*eps*b; }
+        }
+        return true;
+    };
+    weak.residuals.push_back(weakRow);
+    PressureNewtonOptions polish;
+    polish.damped = true;
+    polish.maxIterations = 2;
+    polish.residualTol = 1e-8;
+    const auto onePolish = solvePressureNewton(weak, polish);
+    check(!onePolish.finished && p1 == 1. && p2 == 1., "one late polish misses strict weak-mode root and rolls back");
+    polish.polishIterations = 2;
+    const auto twoPolishes = solvePressureNewton(weak, polish);
+    check(twoPolishes.finished && twoPolishes.iterations <= 2 &&
+          std::abs(p1+p2-2.) <= polish.residualTol &&
+          std::abs(p1+p2-2.+1e-6*(p2*p2-2.)) <= polish.residualTol,
+          "two undamped late polishes reach the unchanged weak-mode residual target");
+
+    // An early undamped factorization of a rank-deficient problem cannot
+    // succeed. Fall back to damping without increasing the iteration budget.
+    p1 = p2 = 0.;
+    weak.residuals[0].evaluate = [](double const* const* p, double* r, double** j) {
+        r[0] = r[1] = p[0][0]+p[1][0]-2.;
+        if (j) for (int k=0;k<2;++k) if (j[k]) j[k][0] = j[k][1] = 1.;
+        return true;
+    };
+    polish.maxIterations = polish.polishIterations = 3;
+    polish.residualTol = 1e-3;
+    const auto rankDeficient = solvePressureNewton(weak, polish);
+    check(rankDeficient.finished && rankDeficient.factorizations <= 3 &&
+          std::abs(p1+p2-2.) <= polish.residualTol,
+          "rank-deficient early polish returns to damping");
     return failures ? 1 : 0;
 }
