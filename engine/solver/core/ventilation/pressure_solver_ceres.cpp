@@ -292,17 +292,33 @@ void PressureCeresTrials::searchPrimaryPressure(const SimulationConstants& const
 
     // まず自前の Gauss–Newton（疎 QR・直線探索）で解く。物理収支に合格すればそれを採り、
     // 合格しなければ（未収束・特異・直線探索失敗を含む）従来の Ceres 試行に進む。
-    // 連成の精密化要求のときは従来どおり Ceres の正規化再試行から始める。
+    // 連成の精密化も同じ残差方程式で解く。未達の場合は Ceres を保険として維持する。
     setup.newtonAttempted = false;
     setup.newtonAccepted = false;
     setup.newtonIterations = 0;
-    if (!refineForCoupling) {
+    {
         ventilation::PressureNewtonOptions newtonOptions;
-        newtonOptions.residualTol = 0.1 * massBalanceMaxAbs;
+        newtonOptions.residualTol = refineForCoupling ? std::min(1e-13, 0.1 * massBalanceMaxAbs) : 0.1 * massBalanceMaxAbs;
         // 反復上限は Ceres 試行と同じ maxInnerIterations を超えない
         newtonOptions.maxIterations = static_cast<int>(std::min<std::size_t>(30, constants.maxInnerIterations));
-        const auto newton = cache ? cache->solve(newtonOptions)
-                                  : ventilation::solvePressureNewton(problem, newtonOptions);
+        auto newton = cache ? cache->solve(newtonOptions)
+                            : ventilation::solvePressureNewton(problem, newtonOptions);
+        // Failed trials restore the initial pressure; the damped search uses
+        // the same equations and target (never a looser acceptance criterion).
+        if (newton.usable && !newton.finished) {
+            const auto iterations = newton.iterations;
+            newtonOptions.damped = true;
+            newtonOptions.maxIterations = static_cast<int>(std::min<std::size_t>(
+                100, constants.maxInnerIterations - std::min<std::size_t>(
+                    constants.maxInnerIterations, static_cast<std::size_t>(iterations))));
+            if (newtonOptions.maxIterations > 0) {
+                auto lm = cache ? cache->solve(newtonOptions)
+                                : ventilation::solvePressureNewton(problem, newtonOptions);
+                lm.iterations += iterations;
+                writeDomainLog(logFile_, "圧力", std::string("LM: ") + (lm.finished ? "accepted residual" : lm.reason));
+                newton = lm;
+            }
+        }
         if (newton.usable) {
             setup.newtonAttempted = true;
             setup.newtonIterations = newton.iterations;

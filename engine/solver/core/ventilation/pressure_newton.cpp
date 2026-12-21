@@ -227,6 +227,8 @@ PressureNewtonResult PressureNewtonCache::solve(const PressureNewtonOptions& opt
     Eigen::VectorXd trial;
     std::vector<double> xBase(static_cast<size_t>(n));
 
+    double lambda = 1e-4;
+    int stagnant = 0;
     for (int it = 0; it < options.maxIterations; ++it) {
         if (r.cwiseAbs().maxCoeff() <= options.residualTol) {
             result.finished = true;
@@ -236,6 +238,86 @@ PressureNewtonResult PressureNewtonCache::solve(const PressureNewtonOptions& opt
         if (J.nonZeros() == 0) {
             result.reason = "singular jacobian";
             break;
+        }
+        if (options.damped) {
+            // Equilibrate columns and solve the augmented least-squares system,
+            // avoiding condition-number squaring of J^T J. Zero columns receive
+            // a scale floor, but a stationary nonzero residual remains a failure.
+            const int m = layout.numResiduals;
+            Entries augmented;
+            Eigen::VectorXd scales(n);
+            for (int j = 0; j < n; ++j) {
+                scales[j] = std::max(1e-14, J.col(j).norm());
+                for (Impl::Matrix::InnerIterator entry(J, j); entry; ++entry) {
+                    augmented.emplace_back(entry.row(), j, entry.value() / scales[j]);
+                }
+                augmented.emplace_back(m+j, j, std::sqrt(lambda));
+            }
+            Impl::Matrix A(m+n, n);
+            A.setFromTriplets(augmented.begin(), augmented.end());
+            Eigen::VectorXd rhs = Eigen::VectorXd::Zero(m+n);
+            rhs.head(m) = -r;
+            Eigen::SparseQR<Impl::Matrix, Eigen::COLAMDOrdering<int>> damped;
+            damped.compute(A);
+            ++result.factorizations;
+            if (damped.info() != Eigen::Success || damped.rank() < n) {
+                result.reason = "LM factorization failed";
+                break;
+            }
+            const Eigen::VectorXd delta = damped.solve(rhs);
+            const Eigen::VectorXd step = delta.cwiseQuotient(scales);
+            if (damped.info() != Eigen::Success || !step.allFinite()) {
+                result.reason = "LM step failed";
+                break;
+            }
+            bool moved = false;
+            for (int j = 0; j < n; ++j) {
+                double& x = *layout.unknowns[j];
+                xBase[j] = x;
+                x += step[j];
+                moved |= x != xBase[j];
+            }
+            ++result.iterations;
+            if (!moved) {
+                result.reason = "LM machine precision";
+                break;
+            }
+            const Eigen::VectorXd js = J * step;
+            const double predicted = -r.dot(js) - 0.5 * js.squaredNorm();
+            if (evaluate(layout, trial, Pass::Trial, triplets)) {
+                const double next = 0.5 * trial.squaredNorm();
+                if (trial.cwiseAbs().maxCoeff() <= options.residualTol) {
+                    result.finalCost = next;
+                    result.finished = true;
+                    break;
+                }
+                const double gain = predicted > 0 ? (cost-next)/predicted : 0.0;
+                if (gain > 1e-4 && next < cost) {
+                    if (gain > .75) lambda = std::max(1e-16, lambda * .25);
+                    else if (gain < .25) lambda *= 2.;
+                    stagnant = cost-next <= cost*1e-12 ? stagnant+1 : 0;
+                    r.swap(trial);
+                    result.finalCost = cost = next;
+                    if (stagnant >= 3) {
+                        result.reason = "LM stagnation";
+                        break;
+                    }
+                    triplets.clear();
+                    if (!evaluate(layout, r, Pass::Accepted, triplets)) {
+                        result.reason = "LM derivative failed";
+                        restore();
+                        return result;
+                    }
+                    continue;
+                }
+            }
+            for (int j = 0; j < n; ++j) *layout.unknowns[j] = xBase[j];
+            lambda *= 10.;
+            if (lambda > 1e12) {
+                result.reason = "LM rejected steps";
+                break;
+            }
+            continue;
         }
         if (!impl_->matches(J)) {
             qr.analyzePattern(J);
@@ -257,7 +339,7 @@ PressureNewtonResult PressureNewtonCache::solve(const PressureNewtonOptions& opt
         }
         for (int j = 0; j < n; ++j) xBase[static_cast<size_t>(j)] = *layout.unknowns[static_cast<size_t>(j)];
         // Gauss–Newton 方向は ½‖r‖² の降下方向。Armijo 条件で歩幅を選ぶ。
-        const double slope = -2.0 * cost;  // d/dα ½‖r + αJdx‖² at α=0（J dx = -r のとき）
+        const double slope = - (J * dx).squaredNorm(); // Least-squares directional derivative
         double alpha = 1.0;
         bool accepted = false;
         for (int k = 0; k < options.maxBacktracks; ++k) {

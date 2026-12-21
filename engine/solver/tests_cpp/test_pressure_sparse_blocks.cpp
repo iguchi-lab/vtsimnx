@@ -1,5 +1,6 @@
 #include <ceres/ceres.h>
 #include "core/ventilation/pressure_ceres_call.h"
+#include "core/ventilation/pressure_newton.h"
 #include "core/ventilation/newton_branches.h"
 #include <cmath>
 #include <iostream>
@@ -89,6 +90,33 @@ void checkResidual(Network& n, const std::vector<Vertex>& group, bool node) {
 }
 
 int main() {
+    {
+        // Very different row scales exercise the damped augmented system.
+        struct ScaledResidual : ceres::SizedCostFunction<2, 1, 1> {
+            bool Evaluate(double const* const* x, double* r, double** j) const override {
+                r[0] = 1e-6 * (x[0][0] - 5.0);
+                r[1] = 1000. * (x[1][0] + 2.0);
+                if (j && j[0]) { j[0][0] = 1e-6; j[0][1] = 0.; }
+                if (j && j[1]) { j[1][0] = 0.; j[1][1] = 1000.; }
+                return true;
+            }
+        };
+        double a = 0., b = 0.;
+        ceres::Problem p;
+        p.AddResidualBlock(new ScaledResidual, nullptr, &a, &b);
+        ventilation::PressureNewtonOptions options;
+        options.damped = true;
+        options.residualTol = 1e-13;
+        options.maxIterations = 1;
+        auto failed = ventilation::solvePressureNewton(p, options);
+        check(failed.usable && !failed.finished && a == 0. && b == 0.,
+              "unsuccessful damped attempt restores both parameters");
+        options.maxIterations = 100;
+        const auto solved = ventilation::solvePressureNewton(p, options);
+        check(solved.finished, "damped solve converges to unchanged residual tolerance");
+        near(a, 5., 1e-7, "weak row reaches known pressure");
+        near(b, -2., 1e-12, "strong row reaches known pressure");
+    }
     {
         double pressure[3]{};
         ceres::Problem problem;

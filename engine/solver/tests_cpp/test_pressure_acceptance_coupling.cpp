@@ -174,9 +174,9 @@ void testCouplingRefinesAnAlreadyAcceptedWeakGapSolution() {
     simulation::TimestepSolveMetrics metrics;
     const auto refined = performCoupledStepCalculation(ventNet, thermal, c, logs, timings,
                                                        "refine", &metrics, true);
-    expectTrue(metrics.pressureCeresCalls >= 1 && metrics.pressureCeresRefinement == 1 &&
+    expectTrue(metrics.pressureCeresCalls == 0 && metrics.pressureCeresRefinement == 0 &&
                metrics.pressureCeresAfterNewton == 0 && metrics.pressureCeresOther == 0,
-               "coupling refinement counts one solve and all Ceres dispatches");
+               "weak-gap coupling refinement uses the common Newton path");
     expectTrue(metrics.toJson().at("pressure_ceres_calls") == metrics.pressureCeresCalls,
                "Ceres dispatches exported");
     expectNear(refined.pressureMap.at("ROOM"), 5.0, 1e-7,
