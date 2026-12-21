@@ -309,9 +309,18 @@ void PressureCeresTrials::searchPrimaryPressure(const SimulationConstants& const
         newtonOptions.residualTol = refineForCoupling ? std::min(1e-13, 0.1 * massBalanceMaxAbs) : 0.1 * massBalanceMaxAbs;
         // 反復上限は Ceres 試行と同じ maxInnerIterations を超えない
         newtonOptions.maxIterations = static_cast<int>(std::min<std::size_t>(30, constants.maxInnerIterations));
-        std::vector<double> lmInitial;
+        std::vector<double> lmInitial, newtonCandidate, original;
+        const bool probeWarm = std::getenv("VTSIMNX_LM_PHYSICAL") && !refineForCoupling;
+        if (probeWarm) {
+            original = setup.pressures;
+            newtonOptions.retainFailedCandidate = true;
+        }
         auto newton = cache ? cache->solve(newtonOptions)
                             : ventilation::solvePressureNewton(problem, newtonOptions);
+        if (probeWarm && newton.candidateRetained) {
+            newtonCandidate = setup.pressures;
+            std::copy(original.begin(), original.end(), setup.pressures.begin());
+        }
         // Failed trials restore the initial pressure; the damped search uses
         // the same equations and target (never a looser acceptance criterion).
         if (newton.usable && !newton.finished) {
@@ -355,8 +364,8 @@ void PressureCeresTrials::searchPrimaryPressure(const SimulationConstants& const
             if (newton.candidateRetained) {
                 // Diagnostic only: discard every extended result before Ceres.
                 const auto candidate = setup.pressures;
-                for (int source = 0; source < 2; ++source) {
-                    const auto& seed = source == 0 ? lmInitial : candidate;
+                for (int source = 0; source < (newtonCandidate.empty() ? 2 : 3); ++source) {
+                    const auto& seed = source == 0 ? lmInitial : (source == 1 ? candidate : newtonCandidate);
                     for (int budget : {70, 1000}) {
                         std::copy(seed.begin(), seed.end(), setup.pressures.begin());
                         auto probeOptions = newtonOptions;
