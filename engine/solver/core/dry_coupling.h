@@ -17,9 +17,12 @@ struct Flow {
     double dp;     // derivative of mass wrt source minus target pressure [kg/(s Pa)]
     double ts;     // derivatives including buoyancy [kg/(s K)]
     double tt;
+    double xs = 0.; // derivative of dry-air mass wrt source humidity ratio [kg/s per kg/kgDA]
+    double xt = 0.;
 };
 
-Flow branchFlow(const EdgeProperties& edge, double ps, double pt, double ts, double tt);
+Flow branchFlow(const EdgeProperties& edge, double ps, double pt, double ts, double tt,
+                double xs = 0., double xt = 0.);
 
 struct Result {
     bool accepted = false;
