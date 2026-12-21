@@ -42,9 +42,35 @@ def run(exe, root, model, mode, detailed=False):
     res={}
     for f in d.glob("*.f32.bin"):
         k=f.name.removesuffix(".f32.bin").replace(".","_")
-        if not f.stat().st_size or not k.startswith(("thermal_temperature","humidity_x","aircon_","ventilation_flow")): continue
+        if not f.stat().st_size or not k.startswith(("thermal_temperature","humidity_x","aircon_","vent_mass_flow_rate")): continue
         keys=schema[k]["keys"]
         res[k]=(keys,np.fromfile(f,"<f4").reshape(-1,len(keys)))
+    from scripts.audit_standard_rooms import audit
+    # The 400 h run has no warmup. Use its first state only for the preceding storage.
+    import copy
+    check=copy.deepcopy(model)
+    check["simulation"]["warmup"]={"steps":1}
+    def get(k,v):
+        keys,x=res[k]
+        return x[:,keys.index(v)].astype(float)
+    def h(v):
+        t=get("thermal_temperature",v)
+        return 1006*t+(2500800+1846*t)*get("humidity_x",v)
+    unit,=[n["key"] for n in model["nodes"] if n["type"]=="aircon"]
+    edge,=[e for e in res["vent_mass_flow_rate"][0] if e.endswith("->"+unit)]
+    inlet=edge.split("->")[0]
+    air=get("vent_mass_flow_rate",edge)*(h(inlet)-h(unit))
+    q=get("aircon_sensible_heat",unit)+get("aircon_latent_heat",unit)
+    err=np.max(abs(air[q>0]-q[q>0]))
+    miss=abs(get("aircon_temperature_unmet",unit))
+    print("COIL",mode,err,"unmet",sum(miss>.1),"max",max(miss),"kWh",sum(get("aircon_power",unit))/1000,flush=True)
+    for t in (38,85,134):
+        print("CHECK",mode,t,"air",air[t],"q",q[t],"x",get("humidity_x",inlet)[t],get("humidity_x",unit)[t],"LD",get("thermal_temperature","LD")[t],flush=True)
+    rooms=[n["key"] for n in model["nodes"] if n.get("v",0)>0 and all(n.get(k) for k in ("calc_p","calc_t","calc_x"))]
+    r=list(audit(check,out,rooms))
+    maxima=np.max([abs(v).max(axis=1) for _,v in r],axis=0)
+    print("BALANCE",mode,len(r),maxima,flush=True)
+    assert err<=.1 and all(maxima<=[.01,1e-8,1e-6])
     return res,(d/meta.get("log_file","solver.log")).read_text().splitlines()
 
 from engine.tools.compare_solvers import comparison_inputs
