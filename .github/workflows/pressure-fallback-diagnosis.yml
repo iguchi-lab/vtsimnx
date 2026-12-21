@@ -1,0 +1,84 @@
+name: Issue 460 native primary lazy backend Tokyo targeted verification
+on:
+  pull_request:
+    branches: [main]
+    paths: [scripts/validate_pressure_tokyo.py, .github/workflows/pressure-fallback-diagnosis.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  diagnose:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include:
+          - {grade: 5, system: "05p", method: enthalpy, gap: 8}
+          - {grade: 5, system: "05p", method: sensible, gap: 8}
+          - {grade: 4, system: ac4, method: enthalpy, gap: 8}
+          - {grade: 7, system: "05p", method: enthalpy, gap: 8}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          name: pinned-tokyo-weather
+          path: .
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50784201444
+      - name: Verify weather and install dependencies
+        run: |
+          python -m scripts.paired_tokyo --verify-weather
+          bash engine/scripts/install_solver_apt_deps.sh
+          python -m pip install ".[dev,engine]"
+      - name: Wait for matching candidate artifact
+        id: candidate
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HEAD_SHA: db82e6e3752eeb2debe89a692042dbf27735615b
+        timeout-minutes: 30
+        run: |
+          for i in {1..100}; do
+            ci_id=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$HEAD_SHA&event=pull_request" --jq '.workflow_runs[0].id // empty')
+            if [[ -n "$ci_id" ]] && gh api "repos/$GITHUB_REPOSITORY/actions/runs/$ci_id/artifacts" --jq '.artifacts[] | select(.name=="solver-release" and .expired==false) | .name' | grep -qx solver-release; then
+              echo "run_id=$ci_id" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            sleep 15
+          done
+          exit 1
+      - name: Candidate solver from PR #697 tested head
+        uses: actions/download-artifact@v4
+        with:
+          name: solver-release
+          path: engine/build
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: ${{ steps.candidate.outputs.run_id }}
+      - name: Download baseline solver (main 952c7d36, tree identical to PR #692 latest candidate)
+        uses: actions/download-artifact@v4
+        with:
+          name: solver-release
+          path: baseline
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50824415429
+      - name: Compare same input, original residual criteria
+        env:
+          PYTHONPATH: ".:engine"
+          PYTHONHASHSEED: "0"
+          OMP_NUM_THREADS: "1"
+          OPENBLAS_NUM_THREADS: "1"
+          MKL_NUM_THREADS: "1"
+        run: |
+          chmod +x baseline/vtsimnx_solver engine/build/vtsimnx_solver
+          python -m scripts.validate_pressure_tokyo baseline/vtsimnx_solver engine/build/vtsimnx_solver --method ${{ matrix.method }} --system ${{ matrix.system }} --grade ${{ matrix.grade }} --gap ${{ matrix.gap }} --output pressure-paired.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pressure-diagnostic-${{ matrix.system }}-${{ matrix.method }}-${{ matrix.grade }}-${{ matrix.gap }}
+          path: |
+            pressure-paired.json
+          if-no-files-found: ignore
