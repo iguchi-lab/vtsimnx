@@ -1,0 +1,44 @@
+name: Issue 416 duct heating annual comparison
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - scripts/validate_duct_ptx.py
+      - .github/workflows/ptx-duct-validation.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Runtime dependencies
+        run: |
+          bash engine/scripts/install_solver_apt_deps.sh
+          python -m pip install ".[dev,engine]"
+      - name: Download tested solver from PR 603 CI
+        uses: actions/download-artifact@v4
+        with:
+          name: solver-release
+          path: engine/build
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50715594832
+      - name: Smoke then annual validation
+        env:
+          PYTHONPATH: ".:engine"
+        run: |
+          chmod +x engine/build/vtsimnx_solver
+          python -m scripts.validate_duct_ptx engine/build/vtsimnx_solver --length 48 --output duct-smoke.json
+          python -m scripts.validate_duct_ptx engine/build/vtsimnx_solver --output duct-ptx-annual.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: duct-ptx-annual
+          path: |
+            duct-smoke.json
+            duct-ptx-annual.json
