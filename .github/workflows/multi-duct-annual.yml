@@ -1,0 +1,61 @@
+name: Issue 416 multi duct annual validation
+on:
+  pull_request:
+    branches: [main]
+    paths: [scripts/validate_multi_duct.py, .github/workflows/multi-duct-annual.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        units: [2, 4]
+        fleet: [H, C, HC]
+        balance: [mass, volume]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: b6c17260ea60ee0ad3cb32e4a6e6197c95251c41
+          path: candidate
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Dependencies
+        working-directory: candidate
+        run: |
+          bash engine/scripts/install_solver_apt_deps.sh
+          python -m pip install ".[dev,engine]"
+      - uses: actions/download-artifact@v4
+        with:
+          name: solver-release
+          path: baseline
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50797731502
+      - uses: actions/download-artifact@v4
+        with:
+          name: solver-release
+          path: candidate/engine/build
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50800985062
+      - name: Independent annual balances and paired output
+        working-directory: candidate
+        env:
+          PYTHONPATH: ".:engine"
+          OMP_NUM_THREADS: "1"
+          OPENBLAS_NUM_THREADS: "1"
+          MKL_NUM_THREADS: "1"
+        run: |
+          chmod +x ../baseline/vtsimnx_solver engine/build/vtsimnx_solver
+          python ../scripts/validate_multi_duct.py --base ../baseline/vtsimnx_solver --head engine/build/vtsimnx_solver --units ${{ matrix.units }} --fleet ${{ matrix.fleet }} --balance ${{ matrix.balance }} --output ../multi-duct-annual.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: multi-duct-${{ matrix.units }}-${{ matrix.fleet }}-${{ matrix.balance }}
+          path: multi-duct-annual.json
+          if-no-files-found: ignore
