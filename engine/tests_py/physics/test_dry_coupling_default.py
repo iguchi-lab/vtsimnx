@@ -458,6 +458,8 @@ def test_moist_newton_fallback_is_sequential(solver_workdir, monkeypatch, unsupp
         sim["ventilation_balance"] = "mass"
         raw["nodes"].append(dict(key="isolated", v=0., t=20., x=.004, calc_x=True,
                                  calc_t=False, calc_p=False))
+        # Keep the stagnant node in the input graph with a stopped flow.
+        raw["ventilation_branches"].append(dict(key="out_h->isolated", vol=0.))
     elif unsupported == "relaxed":
         sim["coupling"]["temperature_relaxation"] = 0.5
     for node, x in zip(raw["nodes"], (.006, .003, .004, .005)):
