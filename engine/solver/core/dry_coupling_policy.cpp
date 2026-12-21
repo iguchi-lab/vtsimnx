@@ -121,10 +121,10 @@ bool reducedMoistTopology(const ThermalNetwork& thermal) {
         if (pt > kPassiveMoistUnknownLimit || x > kPassiveMoistUnknownLimit) return false;
     }
     if (!units) return true;
-    // The verified direct heating and HRV rows may coexist. Keep
-    // duct+HRV and wet cooling+HRV gated until independently checked.
+    // Direct fixed-flow coils and noncondensing HRV use common water rows.
+    // Keep duct+HRV and simultaneous heating/cooling on the ordinary path.
     if (ductUnits && (units!=1 || recoveries)) return false;
-    return coolingRequested ? !heatingRequested && !recoveries : heatingRequested;
+    return coolingRequested ? !heatingRequested : heatingRequested;
 }
 
 const char* selectedMode(const VentilationNetwork& vent, const ThermalNetwork& thermal,
