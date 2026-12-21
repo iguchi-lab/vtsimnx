@@ -5,12 +5,10 @@
 
 #include "core/ventilation/pressure_search_summary.h"
 
-#include <functional>
+#include "core/ventilation/pressure_newton.h"
 #include <iosfwd>
-#include <string>
 
 class VentilationNetwork;
-#include "core/ventilation/pressure_newton.h"
 
 // Native primary pressure search.
 class PressureSearch {
