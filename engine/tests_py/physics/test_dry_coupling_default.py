@@ -17,6 +17,14 @@ def test_dry_default_newton_vs_sequential(solver_workdir, monkeypatch, dt, balan
     _check_non_hvac(solver_workdir, monkeypatch, dt, balance, humidity=False)
 
 
+@pytest.mark.parametrize("dt", [60, 3600])
+@pytest.mark.parametrize("balance", ["volume", "mass"])
+@pytest.mark.parametrize("seed_mode", ["newton", "picard", "anderson"])
+def test_legacy_warm_start_aliases(solver_workdir, monkeypatch, dt, balance, seed_mode):
+    _check_non_hvac(solver_workdir, monkeypatch, dt, balance, humidity=False,
+                    seed_mode=seed_mode)
+
+
 @pytest.mark.parametrize("dt", [60, 300, 600, 3600])
 @pytest.mark.parametrize("balance", ["volume", "mass"])
 @pytest.mark.parametrize("enthalpy", [False, True], ids=["sensible", "enthalpy"])
@@ -48,7 +56,7 @@ def test_moist_newton_buffer(solver_workdir, monkeypatch, dt, balance, initial):
 
 
 def _check_non_hvac(solver_workdir, monkeypatch, dt, balance, humidity, enthalpy=False,
-                    moist_trial=None, dry_storage=True, source=None, buffer_initial=None):
+                    moist_trial=None, dry_storage=True, source=None, buffer_initial=None, seed_mode=None):
     raw = _raw_two_room_opening_case()
     raw["simulation"]["index"].update(
         timestep=dt, end=(datetime(2000, 1, 1) + timedelta(seconds=5 * dt)).isoformat())
@@ -116,12 +124,17 @@ def _check_non_hvac(solver_workdir, monkeypatch, dt, balance, humidity, enthalpy
     ref = solve(None if moist_trial else "0")
     # Exercise the existing Newton path that continues into the moisture solve.
     mode = "newton_hvac" if humidity else None
-    new = solve(moist_trial)
+    new = solve(moist_trial or seed_mode)
     assert "[beta-coupling]" not in ref[-1]
     if moist_trial:
         trials = [line for line in new[-1].splitlines() if f"[beta-coupling] {moist_trial} " in line]
         assert len(trials) > 6, trials
         assert all(("direct=1" in line) == ("accepted=1" in line) for line in trials)
+        assert any("accepted=1" in line for line in trials), trials
+    elif seed_mode:
+        trials = [line for line in new[-1].splitlines() if f"[beta-coupling] {seed_mode} " in line]
+        assert len(trials) == 6, trials
+        assert all("method=newton " in line and "direct=0" in line for line in trials)
         assert any("accepted=1" in line for line in trials), trials
     elif enthalpy:
         # The experimental Newton trial is never automatically selected.

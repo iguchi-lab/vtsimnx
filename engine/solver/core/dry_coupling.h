@@ -5,7 +5,7 @@
 
 namespace beta_coupling {
 
-enum class Method { Picard, Anderson, Newton, DirectNewton, HvacNewton, MoistNewton };
+enum class Method { Newton, DirectNewton, HvacNewton, MoistNewton };
 
 struct Flow {
     double volume; // m3/s
@@ -31,7 +31,6 @@ struct Result {
     bool reusedWallFactor = false;
     bool reusedAssembly = false;
     double fullHeatResidual = 0.0;
-    int accelerated = 0;
     double massResidual = 0.0;
     double heatResidual = 0.0;
 };

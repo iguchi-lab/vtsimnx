@@ -339,6 +339,11 @@ int main() {
             const auto log = readAll(base / result.at("artifact_dir").get<std::string>() / "solver.log");
             expectTrue(countOccurrences(log, "[beta-coupling] " + mode + " accepted=1") == 1,
                        mode + " must predict exactly once on the first outer pass");
+            if (mode != "newton_direct") {
+                expectTrue(countOccurrences(log, " method=newton ") == 1 &&
+                           countOccurrences(log, " direct=0") == 1,
+                           mode + " must use the common Newton warm start");
+            }
             if (mode == "newton_direct") {
                 expectTrue(countOccurrences(log, " direct=1") == 1 &&
                            result.at("metrics").at("coupled_iterations") == 1,

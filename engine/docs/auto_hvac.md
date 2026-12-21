@@ -42,6 +42,10 @@ VTSIMNX_BETA_MOIST_PT=newton_moist_repeat ./vtsimnx_solver input.json output.jso
 
 小規模2室（8条件×8,760ステップ）の試験では52.34%の短縮を確認した。実住宅の空調付き統合Newton候補・初回のみの試行方式は標準採用せず、研究記録に残す。詳しい48条件の比較は[検証記録](../../docs/records/moist_pt_2026-12-21.md)、検討過程は [Issue #418](https://github.com/iguchi-lab/vtsimnx/issues/418)。圧力・温度・湿度の完全同時求解は#416で扱う。
 
+## 旧比較用解法の統合
+
+Picard・Anderson の専用P/T初期値予測は廃止し、`VTSIMNX_BETA_COUPLING=picard` および `anderson` は `newton` と同じNewton初期値予測として受け付ける。ログの指定名に加えて `method=newton` を記録する。直接解の採用・逐次法への復帰、機器制御への適用条件は変更しない。過去の比較計算の厳密な再現には旧版を使用する。
+
 ## 選択手順
 
 時刻ごとの入力と運転初期状態を反映してから、最初の外側反復で使う解法を決める。⑭の実測時間の比較は廃止した。計算機の混雑で選択履歴が変わるのを防ぐためである。
