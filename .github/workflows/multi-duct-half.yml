@@ -1,0 +1,90 @@
+name: Issue 416 multi duct half-year supplemental latest-candidate comparison
+on:
+  pull_request:
+    branches: [main]
+    paths: [scripts/validate_multi_duct_half.py, .github/workflows/multi-duct-half.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  calculate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        case: [{units: 2, fleet: HC, balance: mass}, {units: 4, fleet: C, balance: mass}, {units: 4, fleet: HC, balance: mass}]
+        side: [base, head]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: a3f8fc69007c5f7f95929e38d96a2b700a17e9b2
+          path: candidate
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Dependencies
+        working-directory: candidate
+        run: |
+          bash engine/scripts/install_solver_apt_deps.sh
+          python -m pip install ".[dev,engine]"
+      - uses: actions/download-artifact@v4
+        with:
+          name: solver-release
+          path: candidate/engine/build
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: ${{ matrix.side == 'base' && '50824415429' || '50826229574' }}
+      - name: Independent half-year balance (one binary per runner)
+        working-directory: candidate
+        env:
+          PYTHONPATH: ".:engine"
+          OMP_NUM_THREADS: "1"
+          OPENBLAS_NUM_THREADS: "1"
+          MKL_NUM_THREADS: "1"
+        run: |
+          chmod +x engine/build/vtsimnx_solver
+          python ../scripts/validate_multi_duct_half.py --hours 4380 --side ${{ matrix.side }} --exe engine/build/vtsimnx_solver --units ${{ matrix.case.units }} --fleet ${{ matrix.case.fleet }} --balance ${{ matrix.case.balance }} --output ../side-data
+      - uses: actions/upload-artifact@v4
+        with:
+          name: multi-duct-${{ matrix.case.units }}-${{ matrix.case.fleet }}-${{ matrix.case.balance }}-${{ matrix.side }}
+          path: side-data
+  compare:
+    if: always()
+    needs: calculate
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [{units: 2, fleet: HC, balance: mass}, {units: 4, fleet: C, balance: mass}, {units: 4, fleet: HC, balance: mass}]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: a3f8fc69007c5f7f95929e38d96a2b700a17e9b2
+          path: candidate
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - working-directory: candidate
+        run: python -m pip install ".[dev,engine]"
+      - uses: actions/download-artifact@v4
+        with:
+          name: multi-duct-${{ matrix.case.units }}-${{ matrix.case.fleet }}-${{ matrix.case.balance }}-base
+          path: base-data
+      - uses: actions/download-artifact@v4
+        with:
+          name: multi-duct-${{ matrix.case.units }}-${{ matrix.case.fleet }}-${{ matrix.case.balance }}-head
+          path: head-data
+      - name: Paired comparison with original physical and numerical checks for 4380 hours
+        working-directory: candidate
+        env:
+          PYTHONPATH: ".:engine"
+        run: python ../scripts/validate_multi_duct_half.py --hours 4380 --side compare --units ${{ matrix.case.units }} --fleet ${{ matrix.case.fleet }} --balance ${{ matrix.case.balance }} --base-data ../base-data --head-data ../head-data --output ../multi-duct-annual.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: comparison-${{ matrix.case.units }}-${{ matrix.case.fleet }}-${{ matrix.case.balance }}
+          path: multi-duct-annual.json
+          if-no-files-found: ignore
