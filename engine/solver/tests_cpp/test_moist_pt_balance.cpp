@@ -4,6 +4,7 @@
 #include "core/dry_coupling.h"
 #include "core/humidity/humidity_coupling.h"
 #include "core/thermal/moist_transport_jacobian.h"
+#include "core/ventilation/flow_curve_runtime.h"
 
 #include <Eigen/Dense>
 #include <boost/range/iterator_range.hpp>
@@ -26,6 +27,7 @@ void require(bool ok, const char* message) {
 struct Case {
     int rooms;
     double dt, direction, volume, generation, sorption;
+    bool densityDependent = false;
     double oldT(int i) const { return 20. + i; }
     double oldX(int i) const { return 0.007 + 0.001*i; }
     double storage() const { return archenv::DENSITY_DRY_AIR * volume / dt; }
@@ -59,7 +61,7 @@ std::vector<Branch> flows(const Case& c, const State& s) {
     for (int k = 0; k <= n; ++k) {
         const int a = k == 0 ? n : k-1, b = k == n ? n+1 : k;
         edge.h_from = edge.h_to = 0.4 + 0.4*k;
-        auto f = beta_coupling::branchFlow(edge,s.p[a],s.p[b],s.t[a],s.t[b]);
+        auto f = beta_coupling::branchFlow(edge,s.p[a],s.p[b],s.t[a],s.t[b],s.x[a],s.x[b]);
         require(c.direction*f.mass > 0., "unexpected flow reversal");
         result.push_back({a,b,f});
     }
@@ -183,7 +185,7 @@ struct WaterStep {
         ctx.xN=initial.x;
     }
 
-    void restore(const Case& c, State& s) {
+    void restoreFrozen(const Case& c, State& s) {
         const auto values=flows(c,s);
         const auto& vg=vent.getGraph();
         std::vector<HumidityBranchFlow> trial;
@@ -205,6 +207,22 @@ struct WaterStep {
         require(stats.converged,"humidity solve");
         for (Vertex v : terms.updateVertices) s.x[v]=ctx.xSolved[v];
     }
+
+    // In the moist-density experiment the production linear water solve
+    // is evaluated at the current humidity, then the flows are reevaluated.
+    // This independent fixed-point reference is deliberately test-only.
+    void restore(const Case& c, State& s) {
+        if (!c.densityDependent) { restoreFrozen(c,s); return; }
+        for (int iteration=0;iteration<60;++iteration) {
+            const auto old=s.x;
+            restoreFrozen(c,s);
+            double change=0.;
+            for (auto v : terms.updateVertices)
+                change=std::max(change,std::abs(s.x[v]-old[v]));
+            if (change<=1e-14) return;
+        }
+        throw std::runtime_error("nonlinear fixed-PT water block iteration limit");
+    }
 };
 
 State initialState(const Case& c) {
@@ -212,6 +230,7 @@ State initialState(const Case& c) {
     State s{Vec::Zero(n+2),Vec::Constant(n+2,18.),
             std::vector<double>(2*n+2,Case::outsideX)};
     s.p[n]=c.direction*12.;
+    if (c.densityDependent) { s.x[n]=0.004; s.x[n+1]=0.016; }
     for (int i=0;i<n;++i) {
         s.p[i]=s.p[n]*(n-i)/(n+1.);
         s.t[i]=c.oldT(i);
@@ -240,8 +259,8 @@ State run(const Case& c, bool simultaneous) {
 }
 
 // #416: test-only complete P,T,X Newton on the same reduced physical model.
-// No new production solver, no condensation, no moist-density dependence,
-// and no allocation of material sorption heat (the #416/⑥ extension).
+// No new production solver, no condensation, and no allocation of material
+// sorption heat (the #416/⑥ extension). Density dependence is explicit.
 // Room pressure and temperature, room X and material X are all unknowns.
 // Keep the water ledger in its original outflow/inflow form even away from
 // the mass-balanced solution. Reversing a branch changes its upstream node.
@@ -287,7 +306,7 @@ FullEvaluation evaluatePTX(const Case& c, const State& s) {
         };
         addWaterMassRow(a,1.);
         addWaterMassRow(b,-1.);
-        auto column=[&](int v,double dp,double dt,double direct) {
+        auto column=[&](int v,double dp,double dt,double dx,double direct) {
             if (v>=n) return;
             auto row=[&](int node,double sign) {
                 if (node>=n) return;
@@ -295,16 +314,19 @@ FullEvaluation evaluatePTX(const Case& c, const State& s) {
                 j(node,n+v)+=sign*dt;
                 j(2*n+node,v)+=sign*s.x[src]*dp;
                 j(2*n+node,n+v)+=sign*s.x[src]*dt;
+                j(node,2*n+v)+=sign*dx;
+                j(2*n+node,2*n+v)+=sign*s.x[src]*dx;
             };
             row(a,1.);
             row(b,-1.);
             if (dst<n) {
                 j(n+dst,v)+=q.dMass*dp;
                 j(n+dst,n+v)+=q.dMass*dt+direct;
+                j(n+dst,2*n+v)+=q.dMass*dx;
             }
         };
-        column(a,f.dp,f.ts,q.dSourceT);
-        column(b,-f.dp,f.tt,q.dTargetT);
+        column(a,f.dp,f.ts,f.xs,q.dSourceT);
+        column(b,-f.dp,f.tt,f.xt,q.dTargetT);
     }
     return e;
 }
@@ -367,20 +389,42 @@ void restoreMaterialHumidity(const Case& c, State& s) {
 
 enum class Reduction { None, Material, AllHumidity };
 
-// At fixed P,T, the entire water block is linear. The production implicit
-// solver uses scaled rows (dt/C for capacity rows). Reuse its factorization to
-// obtain S = dX/d(P,T) = -A_X^-1 R_X,PT, in exactly that row scaling.
-Mat reducedPTJacobian(const Case& c, const FullEvaluation& e, WaterStep& water) {
+// At fixed P,T the frozen-flow production water matrix is linear. When
+// density depends on X, its full derivative additionally contains the
+// product-rule terms ±X_up ∂m/∂X. Add those to the same scaled rows,
+// and differentiate the converged nonlinear water residual, not one
+// intermediate frozen-flow iteration.
+Mat reducedPTJacobian(const Case& c, const State& s, const FullEvaluation& e, WaterStep& water) {
     const int n=c.rooms, k=2*n;
     Vec scale=Vec::Ones(k);
     if (c.storage()>0.) scale.head(n).setConstant(1./c.storage());
     scale.tail(n).setConstant(c.dt/Case::materialCap);
     const Mat expected=scale.asDiagonal()*e.jacobian.bottomRightCorner(k,k);
-    const Mat actual(water.ctx.matrix);
+    Mat actual(water.ctx.matrix);
+    if (c.densityDependent) {
+        for (const auto& [a,b,f] : flows(c,s)) {
+            const double up=s.x[f.mass>0.?a:b];
+            auto row=[&](int v,double sign) {
+                if (v>=n) return;
+                if (a<n) actual(v,a)+=sign*scale[v]*up*f.xs;
+                if (b<n) actual(v,b)+=sign*scale[v]*up*f.xt;
+            };
+            row(a,1.);
+            row(b,-1.);
+        }
+    }
     require((actual-expected).cwiseAbs().maxCoeff()<1e-12,"production water block vs physical derivative");
     const Mat rhs=-(scale.asDiagonal()*e.jacobian.bottomLeftCorner(k,k));
-    const Mat sensitivity=water.ctx.solver->solve(rhs);
-    require(water.ctx.solver->info()==Eigen::Success && sensitivity.allFinite(),"humidity sensitivity");
+    Mat sensitivity;
+    if (c.densityDependent) {
+        const auto lu=actual.fullPivLu();
+        require(lu.isInvertible(),"nonlinear humidity tangent invertibility");
+        sensitivity=lu.solve(rhs);
+    } else {
+        sensitivity=water.ctx.solver->solve(rhs);
+        require(water.ctx.solver->info()==Eigen::Success,"linear humidity factorization");
+    }
+    require(sensitivity.allFinite(),"humidity sensitivity");
     require((actual*sensitivity-rhs).cwiseAbs().maxCoeff()<1e-11,"humidity sensitivity residual");
     return e.jacobian.topLeftCorner(k,k)+e.jacobian.topRightCorner(k,k)*sensitivity;
 }
@@ -389,7 +433,7 @@ void checkReducedJacobian(const Case& c,const State& s,WaterStep& water) {
     const int k=2*c.rooms;
     const Vec u=unknownScale(c.rooms), w=residualScale(c.rooms);
     const Mat j=w.head(k).cwiseInverse().asDiagonal()*
-        reducedPTJacobian(c,evaluatePTX(c,s),water)*u.head(k).asDiagonal();
+        reducedPTJacobian(c,s,evaluatePTX(c,s),water)*u.head(k).asDiagonal();
     for (int col=0;col<k;++col) {
         Vec dx=Vec::Zero(2*k);
         dx[col]=1e-5*u[col];
@@ -433,7 +477,7 @@ State runPTX(const Case& c, Reduction reduction=Reduction::None) {
         Mat reduced=j.topLeftCorner(rows,rows);
         if (reduction==Reduction::AllHumidity) {
             reduced=w.head(rows).cwiseInverse().asDiagonal()*
-                reducedPTJacobian(c,e,water)*u.head(rows).asDiagonal();
+                reducedPTJacobian(c,s,e,water)*u.head(rows).asDiagonal();
         } else if (reduction==Reduction::Material) {
             // The eliminated diagonal material block has no off-diagonal
             // couplings. Use the same full physical Jacobian, no new solver.
@@ -497,4 +541,25 @@ int main() {
                     require(std::abs(a.x[i]-b.x[i])<1e-11, "humidity comparison");
             }
     std::cout << "128 fixed-X, full PTX and all-X eliminated coupling cases passed\n";
+    // 32 additional cases with the actual humidity-dependent branch law.
+    // Compare a full Newton reference to the nonlinear all-X elimination.
+    // Both share the same stored dry-air inventory semantics and frozen
+    // production water matrix; no production policy is enabled here.
+    const auto saved=ventilation::flow_curve::runtimeTuning();
+    auto& tuning=ventilation::flow_curve::runtimeTuning();
+    tuning.moistDensity=true;
+    tuning.massBalance=true;
+    for (int rooms : {1,2}) for (double dt : {60.,3600.})
+        for (double direction : {-1.,1.}) for (double sorption : {0.,0.002})
+            for (bool upwind : {false,true}) {
+                tuning.openingDensityUpwind=upwind;
+                Case c{rooms,dt,direction,42.,2e-5,sorption,true};
+                auto full=runPTX(c), reduced=runPTX(c,Reduction::AllHumidity);
+                require((full.p-reduced.p).cwiseAbs().maxCoeff()<1e-8,"moist-density reduced pressure");
+                require((full.t-reduced.t).cwiseAbs().maxCoeff()<1e-7,"moist-density reduced temperature");
+                for (std::size_t i=0;i<full.x.size();++i)
+                    require(std::abs(full.x[i]-reduced.x[i])<1e-11,"moist-density reduced humidity");
+            }
+    tuning=saved;
+    std::cout << "32 moist-density full PTX and nonlinear all-X reduction cases passed\n";
 }
