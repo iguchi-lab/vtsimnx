@@ -628,6 +628,20 @@ void initializeNewtonTrial(InnerCouplingContext& ctx, detail::InnerCouplingState
     if (!state.solveDuct) ctx.refreshDuctLimit = false;
 }
 
+// A direct reduced PTX trial has already checked P/T with the water
+// solution factored for that exact candidate. If the ordinary water step
+// reused that solution unchanged, another nonlinear trial would only
+// reproduce it. Keep the usual final-state and minimum-iteration checks.
+bool exactReducedMoistTrial(const InnerCouplingContext& ctx, const detail::InnerCouplingState& state,
+                            const char* mode, bool accepted, bool humidityActive, bool latentActive) {
+    const auto& h = state.lastHumiditySolveStats;
+    return accepted && mode && std::string_view(mode) == "newton_moist_coupled" &&
+           humidityActive && !latentActive && !state.refinePressure &&
+           h.updated && h.converged && h.solutionReuse == 1 &&
+           h.factorizes == 0 && h.rhsOnlySolves == 0 &&
+           state.passTemperatureAlpha == 1. && ctx.constants.humidityRelaxation == 1.;
+}
+
 void updateConvergencePredictors(InnerCouplingContext& ctx, detail::InnerCouplingState& state,
                                  CoupledDelta& delta, bool humidityActive, bool latentActive,
                                  bool humidityDependentCapacity, double rawHumidityChange,
@@ -852,6 +866,7 @@ void runInnerCoupling(InnerCouplingContext& ctx,
 
         updateConvergencePredictors(ctx, state, delta, humidityActive, latentActive,
                                     humidityDependentCapacity, rawHumidityChange, latentRaw, heatSources);
+        delta.firstPassExact |= exactReducedMoistTrial(ctx, state, mode, hvacSolved, humidityActive, latentActive);
 
         const InnerCouplingEval eval = evaluateInnerCoupling(
             ctx.constants,
