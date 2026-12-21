@@ -427,6 +427,46 @@ PressureNewtonResult PressureNewtonCache::solve(const PressureNewtonOptions& opt
                     std::cerr << "|" << probe.finished << "|" << probe.iterations
                               << "|" << probe.diagnosticResidual << "|"
                               << (probe.reason[0] ? probe.reason : "iteration_limit_or_success");
+                // Diagnostic only: is a strictly better represented pressure
+                // available among adjacent floating-point values?
+                Eigen::VectorXd neighborResidual;
+                Entries neighborEntries;
+                evaluate(layout, neighborResidual, Pass::Initial, neighborEntries);
+                double neighborMax=neighborResidual.cwiseAbs().maxCoeff();
+                Eigen::VectorXd ulpBound=Eigen::VectorXd::Zero(layout.numResiduals);
+                for (const auto& entry : neighborEntries) {
+                    const double x=*layout.unknowns[entry.col()];
+                    const double ulp=std::abs(std::nextafter(x,INFINITY)-x);
+                    ulpBound[entry.row()]+=std::abs(entry.value())*ulp;
+                }
+                int neighborMoves=0;
+                for (int sweep=0;sweep<8 && neighborMax>options.residualTol;++sweep) {
+                    int winner=-1;
+                    double winnerValue=0., nextMax=neighborMax;
+                    double nextCost=neighborResidual.squaredNorm();
+                    for (int j=0;j<n;++j) {
+                        double& x=*layout.unknowns[j];
+                        const double saved=x;
+                        for (double direction : {-INFINITY, INFINITY}) {
+                            x=std::nextafter(saved,direction);
+                            if (evaluate(layout,trial,Pass::Trial,neighborEntries)) {
+                                const double nr=trial.cwiseAbs().maxCoeff(), nc=trial.squaredNorm();
+                                if (nr<nextMax || (nr==nextMax && nc<nextCost)) {
+                                    winner=j;winnerValue=x;nextMax=nr;nextCost=nc;
+                                }
+                            }
+                        }
+                        x=saved;
+                    }
+                    if (winner<0) break;
+                    *layout.unknowns[winner]=winnerValue;
+                    ++neighborMoves;
+                    evaluate(layout,neighborResidual,Pass::Trial,neighborEntries);
+                    neighborMax=neighborResidual.cwiseAbs().maxCoeff();
+                }
+                std::cerr << "|" << neighborMax << "|" << neighborMoves
+                          << "|" << ulpBound.cwiseAbs().maxCoeff();
+                for (int j=0;j<n;++j) *layout.unknowns[j]=best[j];
             }
             std::cerr << "\n";
         }
