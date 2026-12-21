@@ -398,7 +398,12 @@ PressureNewtonResult PressureNewtonCache::solve(const PressureNewtonOptions& opt
     }
     if (!result.finished) {
         if (result.reason[0] == '\0') result.reason = "max iterations";
-        restore();
+        if (options.retainFailedCandidate && std::isfinite(result.finalCost) &&
+            result.finalCost < result.initialCost) {
+            result.candidateRetained = true;
+        } else {
+            restore();
+        }
     }
     return result;
 }

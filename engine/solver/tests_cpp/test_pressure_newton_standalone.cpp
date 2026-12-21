@@ -51,5 +51,46 @@ int main() {
     problem.residuals[0].hasLoss = false;
     problem.parameters[0].size = 2;
     check(!solvePressureNewton(problem, options).usable, "non-scalar parameter rejected");
+
+    // Two permitted steps solve x^2=2 only if Newton progress reaches LM.
+    // The same strict target is used for both solvers; no failed candidate is
+    // labeled converged, and ordinary callers retain their rollback contract.
+    double q = 1.;
+    PressureNewtonProblem nonlinear;
+    nonlinear.parameters = {{&q}};
+    PressureNewtonResidual quadratic;
+    quadratic.size = 1;
+    quadratic.parameters = {&q};
+    quadratic.evaluate = [](double const* const* p, double* r, double** j) {
+        r[0] = p[0][0]*p[0][0]-2.;
+        if (j && j[0]) j[0][0] = 2.*p[0][0];
+        return true;
+    };
+    nonlinear.residuals.push_back(quadratic);
+    PressureNewtonOptions one;
+    one.maxIterations = 1;
+    one.residualTol = .01;
+    const auto coldNewton = solvePressureNewton(nonlinear, one);
+    check(!coldNewton.finished && !coldNewton.candidateRetained && q == 1.,
+          "default Newton failure restores initial state");
+    one.retainFailedCandidate = true;
+    const auto seed = solvePressureNewton(nonlinear, one);
+    check(!seed.finished && seed.candidateRetained && std::abs(q-1.5) < 1e-15,
+          "unfinished improved Newton iterate retained explicitly");
+    one.retainFailedCandidate = false;
+    one.damped = true;
+    const auto warm = solvePressureNewton(nonlinear, one);
+    check(warm.finished && !warm.candidateRetained && std::abs(q*q-2.) <= one.residualTol,
+          "LM continuation reaches unchanged strict target in remaining step");
+    q = 1.;
+    const auto coldLM = solvePressureNewton(nonlinear, one);
+    check(!coldLM.finished && q == 1., "restarting LM loses useful Newton progress");
+    q = 1.5;
+    one.maxIterations = 0;
+    const auto failedWarm = solvePressureNewton(nonlinear, one);
+    check(!failedWarm.finished && q == 1.5, "failed LM restores its continuation seed");
+    one.retainFailedCandidate = true;
+    const auto unchanged = solvePressureNewton(nonlinear, one);
+    check(!unchanged.candidateRetained && q == 1.5, "unimproved iterate is not retained");
     return failures ? 1 : 0;
 }
