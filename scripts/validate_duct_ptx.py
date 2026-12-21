@@ -106,7 +106,14 @@ def run(exe,case,prepared,mode,profile=False):
         elapsed=time.monotonic()-start
         if process.returncode: raise RuntimeError(process.stderr.decode(errors="replace")[-3000:])
         meta=json.loads((root/"out.json").read_bytes())
-        assert meta["status"]=="ok",meta.get("error")
+        if meta["status"]!="ok":
+            # Preserve the distinction between a new failure and a pre-existing
+            # sequential failure. Continue with the other mode/cases.
+            tail=""
+            art=root/meta.get("artifact_dir","")
+            log=art/meta.get("log_file","solver.log")
+            if log.exists(): tail=log.read_text(errors="replace")[-5000:]
+            raise RuntimeError(f"{case} {mode}: {meta.get('error')}; log={tail}")
         row=audit(root/meta["artifact_dir"],meta,case,prepared)
         row["seconds"]=elapsed
         if profile:
@@ -123,11 +130,23 @@ def main():
     p.add_argument("--output",type=Path,required=True)
     args=p.parse_args(); exe=args.solver.resolve(strict=True)
     rows=[]
+    any_failure=False
     for i,case in enumerate(product(("mass","volume"),(1,2))):
         prepared=prepare(args.length,*case)
         a={}
         for mode in (("base","head") if i%2==0 else ("head","base")):
-            a[mode]=run(exe,case,prepared,mode)
+            try:
+                a[mode]=run(exe,case,prepared,mode)
+            except Exception as exc:
+                a[mode]={"failure":str(exc)}
+                print("DUCT_PTX_FAILURE",case,mode,str(exc),flush=True)
+        if any("failure" in a[mode] for mode in a):
+            for mode in a: a[mode].pop("states",None)
+            row={"case":case,"length":args.length,**a}
+            print("DUCT_PTX",json.dumps(row,allow_nan=False),flush=True)
+            rows.append(row);args.output.write_text(json.dumps(rows,allow_nan=False,indent=2))
+            any_failure=True
+            continue
         diagnostic=run(exe,case,prepared,"head",True)
         a["head"]["trials"]=diagnostic["trials"];a["head"]["accepted"]=diagnostic["accepted"]
         a["head"]["active"]=diagnostic["active"]
@@ -136,6 +155,8 @@ def main():
         row={"case":case,"length":args.length,"diff":diff,**a}
         print("DUCT_PTX",json.dumps(row,allow_nan=False),flush=True)
         rows.append(row);args.output.write_text(json.dumps(rows,allow_nan=False,indent=2))
-        assert diagnostic["active"]>0,("no active duct trial",row)
-        assert diff["T"]<.05 and diff["X"]<2e-6,row
+        if not (diagnostic["active"]>0 and diff["T"]<.05 and diff["X"]<2e-6):
+            any_failure=True
+            print("DUCT_PTX_DIFFERENCE_FAILURE",row,flush=True)
+    if any_failure: raise RuntimeError("At least one physical or convergence check failed; see individual cases")
 if __name__=="__main__": main()
