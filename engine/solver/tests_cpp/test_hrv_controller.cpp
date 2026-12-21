@@ -1,15 +1,19 @@
+#include <algorithm>
 #include <cmath>
 #include <iostream>
 #include <sstream>
 #include <string>
 
 #include "hrv/hrv_controller.h"
+#include "core/humidity/humidity_coupling.h"
+#include "network/humidity_network.h"
 #include "network/thermal_network.h"
 #include "network/ventilation_network.h"
 #include "types/graph_types.h"
 #include "archenv/include/archenv.h"
 
 #include <boost/graph/adjacency_list.hpp>
+#include <boost/range/iterator_range.hpp>
 
 namespace {
 
@@ -70,10 +74,88 @@ void checkBlend() {
                .0059,1e-12,"equal mass blend");
 }
 
+// Same production water matrix, but the two massless recovery outlets
+// have linear boundary rows instead of fixed X. Use independently
+// balanced mass flows (including the makeup-air or exfiltration branch).
+void checkWaterBlock() {
+    ThermalNetwork thermal;
+    const auto oa=thermal.addNode(makeNode("OA","normal",10.,.004));
+    auto room=makeNode("R","normal",20.,.009);
+    room.v=30.;
+    room.calc_x=true;
+    const auto r=thermal.addNode(room);
+    const auto sa=thermal.addNode(makeNode("SA","hrv",15.,.006));
+    const auto ea=thermal.addNode(makeNode("EA","normal",15.,.007));
+    VentilationNetwork vent;
+    for (const auto* key : {"OA","R","SA","EA"}) vent.addNode(thermal.getNode(key));
+    auto branch = [&](const char* a, const char* b) {
+        EdgeProperties e{};
+        e.source=a; e.target=b; e.current_enabled=true;
+        vent.addEdge(e);
+    };
+    branch("OA","SA"); branch("SA","R");
+    branch("R","EA"); branch("EA","OA"); branch("R","OA");
+    HumidityNetwork water;
+    auto& terms=water.termsBuffer();
+    auto& ctx=water.humiditySolverContext();
+    const auto& graph=thermal.getGraph();
+    const auto view=static_cast<const ThermalNetwork&>(thermal).nodeStateView();
+    constexpr double dt=600., xo=.004, xn=.009, gen=2e-5;
+    const double cap=archenv::DENSITY_DRY_AIR*room.v;
+    for (double ms : {0.,.04,.12,-.03}) {
+        for (double me : {0.,.035,.10,-.025}) {
+            for (double eta : {0.,.6}) {
+                for (auto e : boost::make_iterator_range(boost::edges(vent.getGraph()))) {
+                    auto& ep=vent.getGraph()[e];
+                    const double m=ep.source=="SA" || ep.target=="SA" ? ms :
+                                   ep.source=="EA" || ep.target=="EA" ? me : ms-me;
+                    ep.flow_rate=m/archenv::DENSITY_DRY_AIR;
+                    ep.advection_density_ratio=1.;
+                }
+                water.buildTerms(view,vent,terms);
+                expectTrue(terms.boundaryMix.empty(),"ordinary assembly clears boundary rows");
+                expectTrue(terms.updateVertices.size()==1 && terms.updateVertices.front()==r,"room only");
+                terms.genByVertex[r]=gen;
+                const double fs=hrv::recoveryFraction(ms,me,eta).value;
+                const double fe=hrv::recoveryFraction(me,ms,eta).value;
+                terms.boundaryMix[sa]={{ms<0. ? r : oa,1.-fs},{r,fs}};
+                terms.boundaryMix[ea]={{me<0. ? oa : r,1.-fe},{oa,fe}};
+                terms.updateVertices.push_back(sa);
+                terms.updateVertices.push_back(ea);
+                ctx.xN={xo,xn,.006,.007};
+                ctx.xIterate=ctx.xN;
+                const auto result=core::humidity::solveHumidityImplicitStep(graph,terms,dt,1e-9,ctx);
+                expectTrue(result.converged,"coupled recovery water solve");
+                if (!result.converged) continue;
+                // Independent scalar elimination of the recovery rows.
+                const double out=std::max(-ms,0.)+std::max(me,0.)+std::max(ms-me,0.);
+                const double feed=std::max(ms,0.)*(1.-fs)+std::max(-me,0.)+std::max(me-ms,0.);
+                const double expected=(cap/dt*xn+gen+feed*xo)/(cap/dt+out-std::max(ms,0.)*fs);
+                const double xr=ctx.xSolved[r], xs=ctx.xSolved[sa], xe=ctx.xSolved[ea];
+                expectNear(xr,expected,1e-12,"room exact eliminated water balance");
+                expectNear(xs,ms<0. ? xr : xo+fs*(xr-xo),1e-12,"supply boundary");
+                expectNear(xe,me<0. ? xo : xr+fe*(xo-xr),1e-12,"exhaust boundary");
+                if (ms>0. && me>0.) expectNear(ms*(xs-xo),me*(xr-xe),1e-12,"balanced water recovery");
+                const auto reused=core::humidity::solveHumidityImplicitStep(graph,terms,dt,1e-9,ctx);
+                expectTrue(reused.converged && reused.solutionReuse==1,"recovery block exact cache reuse");
+                expectNear(graph[r].current_x,xn,0.,"trial leaves accepted X unchanged");
+                water.buildTerms(view,vent,terms);
+                terms.genByVertex[r]=gen;
+                ctx.xIterate[sa]=xs;
+                ctx.xIterate[ea]=xe;
+                const auto ordinary=core::humidity::solveHumidityImplicitStep(graph,terms,dt,1e-9,ctx);
+                expectTrue(ordinary.converged,"ordinary fixed boundary water solve");
+                if (ordinary.converged) expectNear(ctx.xSolved[r],xr,1e-12,"ordinary water update same room X");
+            }
+        }
+    }
+}
+
 } // namespace
 
 int main() {
     checkBlend();
+    checkWaterBlock();
     ThermalNetwork thermal;
     thermal.addNode(makeNode("OA", "normal", 0.0, 0.002));
     thermal.addNode(makeNode("ROOM", "normal", 20.0, 0.008));

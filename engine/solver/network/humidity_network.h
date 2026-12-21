@@ -51,6 +51,10 @@ struct HumidityNetworkTerms {
     // 有効換気枝の無向隣接（流量・向き非依存）。疎行列の固定上位パターン用。
     std::vector<std::vector<Vertex>> ventNeighbors;
     std::vector<Vertex> updateVertices;
+    // Optional algebraic boundary X_v = sum(w_j*X_j), not a water
+    // flux or capacity. Candidate callers explicitly include v in
+    // updateVertices; ordinary assembly leaves this map empty.
+    std::unordered_map<Vertex, std::vector<std::pair<Vertex, double>>> boundaryMix;
     // 水分の出入り・貯留・空調に関わる節点（グラフ順）。空なら全節点を対象にする。
     std::vector<Vertex> nodes;
 };
