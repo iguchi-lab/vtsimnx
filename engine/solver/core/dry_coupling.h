@@ -49,7 +49,7 @@ Result predict(VentilationNetwork& vent, ThermalNetwork& thermal,
                const SimulationConstants& constants, Method method);
 // Shared topology guard for passive moist trials (also used by the direct test entry).
 bool reducedMoistTopology(const ThermalNetwork& thermal);
-// First nonlinear-density PTX subset: passive, positive-inventory water rows.
+// Nonlinear density supports passive transport and setpoint heating ducts.
 bool reducedMoistDensityTopology(const ThermalNetwork& thermal);
 
 // Numerical policy only: small passive networks or eligible temperature-controlled HVAC.

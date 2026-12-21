@@ -12,8 +12,8 @@ pytestmark = [pytest.mark.physics, requires_solver]
 
 
 @pytest.mark.parametrize("dt", [60,3600])
-@pytest.mark.parametrize("balance", ["mass","volume"])
-@pytest.mark.parametrize("recovery", [None,"sensible","total"])
+@pytest.mark.parametrize("balance,recovery",
+    [(b,r) for b in ("mass","volume") for r in (None,"sensible","total")] + [("moist",None)])
 def test_reduced_ptx_duct_heating(dt,balance,recovery,solver_workdir,monkeypatch):
     from tests_py.test_humidistat_fan_network import fan_case
 
@@ -22,6 +22,10 @@ def test_reduced_ptx_duct_heating(dt,balance,recovery,solver_workdir,monkeypatch
     sim=raw["simulation"]
     sim["index"].update(length=n,timestep=dt,end=(datetime(2000,1,1)+timedelta(seconds=(n-1)*dt)).isoformat())
     sim["coupling"]={"moisture_enabled":True,"moist_enthalpy_enabled":True}
+    moist_density = balance=="moist"
+    if moist_density:
+        balance="mass"
+        sim.update(ventilation_density="moist",ventilation_opening_density="upwind")
     sim["ventilation_balance"]=balance
     to=np.array([15.,15.,15.,14.,14.,13.,13.,15.,15.,15.])
     xo=np.full(n,.003)
@@ -60,6 +64,12 @@ def test_reduced_ptx_duct_heating(dt,balance,recovery,solver_workdir,monkeypatch
         ("return->AC","AC->supply","supply->room","room->return","outside->room","room->outside")]
     t,ti,ta,ts=[s("thermal_temperature",k) for k in ("room","return","AC","supply")]
     x,xi,xa,xs=[s("humidity_x",k) for k in ("room","return","AC","supply")]
+    if moist_density:
+        for key,temp,humidity,mass in (("supply->room",ts,xs,ms),("room->return",t,x,mr)):
+            flow=s("vent_flow_rate",key)
+            assert np.min(flow)>0.
+            dry=101325./(287.055*(temp+273.15))/(1.+humidity/.622)
+            np.testing.assert_allclose(mass,flow*dry,atol=2e-7,rtol=0)
     q=s("aircon_sensible_heat","AC")
     lat=s("aircon_latent_heat","AC")
     h=lambda a,b:1006.*a+(2500800.+1846.*a)*b

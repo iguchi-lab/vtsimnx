@@ -508,6 +508,15 @@ struct Model {
         return true;
     }
 
+    // Match the production water equation: storage rows use dt/C,
+    // algebraic mixing rows remain in kg/s.
+    double waterRowScale(Vertex v) const {
+        const auto& node=tg[v];
+        const double capacity=node.moisture_capacity>0. ? node.moisture_capacity :
+            archenv::DENSITY_DRY_AIR*node.v;
+        return capacity>0. ? water->dt/capacity : 1.;
+    }
+
     bool sampleDensityFlows(const Vec& y, Evaluation& out) const {
         std::vector<HumidityBranchFlow> flow;
         flow.reserve(boost::num_edges(vg));
@@ -528,6 +537,12 @@ struct Model {
             flow.push_back({f.volume,ratio});
         }
         water->network.buildTerms(water->view,vent,water->terms,&flow);
+        // Do not differentiate an isolated identity row or a stagnant outlet.
+        for (Vertex v : water->terms.updateVertices) {
+            const auto& node=tg[v];
+            if (!(node.moisture_capacity>0. || node.v>0. || water->terms.outSum[v]>0.))
+                return false;
+        }
         return !water->terms.updateVertices.empty() &&
             water->terms.updateVertices.size()<=kPassiveMoistUnknownLimit &&
             water->terms.boundaryMix.empty();
@@ -554,10 +569,7 @@ struct Model {
             auto add=[&](Vertex v,double sign) {
                 const int r=row(v);
                 if (r<0) return;
-                const auto& node=tg[v];
-                const double capacity=node.moisture_capacity>0. ? node.moisture_capacity :
-                    archenv::DENSITY_DRY_AIR*node.v;
-                const double factor=sign*water->dt/capacity*up;
+                const double factor=sign*waterRowScale(v)*up;
                 const int ca=row(av), cb=row(bv);
                 if (ca>=0) tangent(r,ca)+=factor*f.xs;
                 if (cb>=0) tangent(r,cb)+=factor*f.xt;
@@ -674,12 +686,6 @@ struct Model {
             inletMassRow=unit.unit;
             rhs.row(row(unit.unit))+=(out.humidity[unit.inlet]-out.humidity[unit.unit])*massDerivative.row(k);
         }
-        auto scale=[&](Vertex v) {
-            const auto& node=tg[v];
-            const double capacity=node.moisture_capacity>0. ? node.moisture_capacity :
-                archenv::DENSITY_DRY_AIR*node.v;
-            return capacity>0. ? water->dt/capacity : 1.;
-        };
         size_t k=0;
         for (auto e : boost::make_iterator_range(boost::edges(vg))) {
             const size_t branch = k++;
@@ -693,7 +699,7 @@ struct Model {
             auto add=[&](Vertex v,double sign) {
                 const int r=row(v);
                 if (r<0 || inletMassRow==v || water->terms.boundaryMix.count(v)) return;
-                const double factor=-sign*scale(v)*up;
+                const double factor=-sign*waterRowScale(v)*up;
                 addFlowColumns(rhs,r,branch,factor,out);
             };
             add(av,1.);
