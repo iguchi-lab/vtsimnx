@@ -52,7 +52,13 @@ def material_balance(s,ref,initial,t,x,to,dt):
     assert abs(g[0])>1e-7
     np.testing.assert_allclose(50./dt*(xm-np.r_[initial,xm[:-1]]),g,atol=5e-9,rtol=0)
     np.testing.assert_allclose(10.*(tm-to),phase,atol=.001,rtol=0)
-    np.testing.assert_allclose(tm,ref("thermal_temperature","mat"),atol=.001,rtol=0)
+    # Independently audit the sequential state too. Both paths share
+    # timestep history, so matching each other cannot detect double counting.
+    tr,xr=ref("thermal_temperature","mat"),ref("humidity_x","mat")
+    gr=.002*(ref("humidity_x","room")-xr)
+    qr=gr*(2500800.+1846.*np.where(gr>=0.,ref("thermal_temperature","room"),tr))
+    np.testing.assert_allclose(10.*(tr-to),qr,atol=.001,rtol=0)
+    np.testing.assert_allclose(tm,tr,atol=.001,rtol=0)
     np.testing.assert_allclose(xm,ref("humidity_x","mat"),atol=2e-7,rtol=0)
     return g,phase
 

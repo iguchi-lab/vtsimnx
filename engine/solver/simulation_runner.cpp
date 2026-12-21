@@ -615,6 +615,14 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
 
     commitAttemptResult(ctx, step, heatSources, timestepResultOut);
 
+    // Only scheduled sources survive a step. The previous latent load is
+    // already retained separately as the next iteration's initial guess.
+    // finish() removes the temporary condensation terms from this schedule.
+    if (simulation::latentCouplingActive(ctx.constants)) {
+        auto& graph = ctx.thermal.getGraph();
+        for (auto v : boost::make_iterator_range(boost::vertices(graph)))
+            graph[v].heat_source = heatSources.scheduled[v];
+    }
     if (condensation) condensation->finish(ctx.thermal.getGraph(), metrics);
     logTimestepFinished(ctx.logs, logEnabled, totalIterations);
     metrics->finalizeTimestepOuterStats();
