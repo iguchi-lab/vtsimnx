@@ -302,11 +302,11 @@ struct Model {
         const auto* history=net.moistEnthalpyHumidityXn();
         const size_t count=boost::num_vertices(tg);
         if (!history || history->size()!=count || constants.latentCouplingMode!=0) return false;
-        // No condensation drains, coil or heat-recovery boundaries in this
-        // first reduced block. The caller keeps the ordinary outer checks and
-        // rejects a saturated candidate. Materials without thermal feedback
-        // are included in the same linear water solve.
-        if (existing && !existing->humiditySolverContext().roomCondensation.empty()) return false;
+        // Condensation rates and their energy terms are fixed within each
+        // outer phase trial; buildTerms includes the same scheduled drain
+        // used by the sequential solve. The ordinary outer phase checks
+        // still update the rates and reject a saturated candidate.
+        // Coil/HRV boundaries and material latent feedback remain excluded.
         water=std::make_unique<ReducedHumidity>(net,constants,existing);
         water->base.resize(count);
         water->storage.assign(count,0.);
