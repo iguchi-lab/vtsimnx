@@ -65,6 +65,33 @@ def test_reduced_ptx_real_network(solver_workdir, monkeypatch, dt, balance, scen
                     buffer_initial=.008 if scenario == "buffer" else None)
 
 
+@pytest.mark.parametrize("balance", ["volume", "mass"])
+def test_reduced_ptx_accepted_once_per_step(solver_workdir, monkeypatch, balance):
+    """Reuse the already balanced water solution instead of repeating PTX."""
+    raw = _raw_two_room_opening_case()
+    raw["simulation"]["ventilation_balance"] = balance
+    raw["simulation"]["calc_flag"]["x"] = True
+    raw["simulation"]["coupling"] = {"moisture_enabled": True, "moist_enthalpy_enabled": True}
+    raw["nodes"][0]["p"] = [6., 6., -6., -6., 6., 6.]
+    for node, t, x in zip(raw["nodes"], (20.,22.,20.,20.), (.007,.008,.008,.008)):
+        node.update(t=t, x=x, calc_x=node["key"].startswith("room_"))
+    for branch, area in zip(raw["ventilation_branches"], (.025,.04,.025)):
+        branch["area"] = area
+    raw["nodes"][2].update(moisture_capacity=18., moisture_capacity_unit="kg/(kg/kg)")
+    raw["ventilation_branches"][0].update(
+        humidity_generation=[1e-5,2e-6,1e-5,2e-6,1e-5,2e-6], humidity_source_type="vapor_injection")
+    monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
+    monkeypatch.setenv("VTSIMNX_BETA_MOIST_PT", "newton_moist_coupled")
+    out, art = run_from_raw(raw_config=raw, run_id=f"one_pass_{balance}",
+                            tmp_base_dir=solver_workdir, add_surface=False,
+                            add_moisture_capacity=True)
+    trials = [line for line in read_solver_log(art,out).splitlines()
+              if "[beta-coupling] newton_moist_coupled " in line]
+    assert len(trials) == 6, trials
+    assert all("accepted=1" in line and "xEliminated=3 " in line for line in trials), trials
+    assert not out["metrics"].get("room_condensation")
+
+
 @pytest.mark.parametrize("dt", [60, 300, 600, 3600])
 @pytest.mark.parametrize("balance", ["volume", "mass"])
 @pytest.mark.parametrize("buffer_initial", [None, .008])
