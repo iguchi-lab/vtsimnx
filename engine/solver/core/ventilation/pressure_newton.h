@@ -35,6 +35,7 @@ struct PressureNewtonResult {
     int iterations = 0;         // Newton ステップ数
     double initialCost = 0.0;   // ½‖r‖²
     double finalCost = 0.0;
+    double diagnosticResidual = 0.0; // validation-only, evaluated before rollback
     const char* reason = "";
     bool reusedLayout = false;
     int patternAnalyses = 0;

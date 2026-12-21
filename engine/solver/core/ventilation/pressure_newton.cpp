@@ -6,6 +6,9 @@
 #include <Eigen/SparseQR>
 
 #include <algorithm>
+#include <cstdlib>
+#include <iostream>
+#include <iomanip>
 #include <cmath>
 #include <unordered_map>
 #include <vector>
@@ -196,6 +199,8 @@ PressureNewtonResult solvePressureNewton(const PressureNewtonProblem& problem, c
 }
 
 PressureNewtonResult PressureNewtonCache::solve(const PressureNewtonOptions& options) {
+    static thread_local bool probing = false;
+    const bool diagnostics = std::getenv("VTSIMNX_LM_PROBE") != nullptr;
     PressureNewtonResult result;
     Layout& layout = impl_->layout;
     result.reusedLayout = impl_->used;
@@ -395,6 +400,36 @@ PressureNewtonResult PressureNewtonCache::solve(const PressureNewtonOptions& opt
     }
     if (!result.finished && r.size() > 0 && r.cwiseAbs().maxCoeff() <= options.residualTol) {
         result.finished = true;
+    }
+    if (diagnostics) {
+        Eigen::VectorXd actual;
+        Entries unused;
+        if (evaluate(layout, actual, Pass::Trial, unused))
+            result.diagnosticResidual = actual.cwiseAbs().maxCoeff();
+        if (options.damped && !probing) {
+            std::cerr << std::setprecision(17) << "LM_PROBE|" << result.finished
+                      << "|" << result.iterations << "|" << result.diagnosticResidual
+                      << "|" << options.residualTol << "|" << lambda << "|"
+                      << (result.reason[0] ? result.reason : "iteration_limit_or_success");
+            if (!result.finished) {
+                std::vector<double> best(static_cast<size_t>(n));
+                for (int j=0;j<n;++j) best[j]=*layout.unknowns[j];
+                PressureNewtonOptions more=options;
+                more.maxIterations=1000; // research only; original trial/result unchanged
+                probing=true;
+                restore();
+                const auto fromInitial=solve(more);
+                for (int j=0;j<n;++j) *layout.unknowns[j]=best[j];
+                const auto fromBest=solve(more);
+                for (int j=0;j<n;++j) *layout.unknowns[j]=best[j];
+                probing=false;
+                for (const auto& probe : {fromInitial,fromBest})
+                    std::cerr << "|" << probe.finished << "|" << probe.iterations
+                              << "|" << probe.diagnosticResidual << "|"
+                              << (probe.reason[0] ? probe.reason : "iteration_limit_or_success");
+            }
+            std::cerr << "\n";
+        }
     }
     if (!result.finished) {
         if (result.reason[0] == '\0') result.reason = "max iterations";
