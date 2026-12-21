@@ -1,0 +1,94 @@
+name: Issue 650 strict LM continuation annual validation
+on:
+  pull_request:
+    branches: [main]
+    paths: [scripts/validate_pressure_tokyo.py, .github/workflows/pressure-fallback-diagnosis.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  diagnose:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        include:
+          - {"grade":4,"system":"ac4","method":"enthalpy","gap":1}
+          - {"grade":4,"system":"05p","method":"sensible","gap":0.5}
+          - {"grade":4,"system":"05p","method":"sensible","gap":8}
+          - {"grade":4,"system":"05p","method":"enthalpy","gap":8}
+          - {"grade":4,"system":"05p","method":"enthalpy","gap":1}
+          - {"grade":4,"system":"05p","method":"enthalpy","gap":2}
+          - {"grade":4,"system":"05p","method":"enthalpy","gap":4}
+          - {"grade":4,"system":"05p","method":"enthalpy","gap":0.5}
+          - {"grade":5,"system":"ac4","method":"enthalpy","gap":0.5}
+          - {"grade":5,"system":"05p","method":"sensible","gap":2}
+          - {"grade":5,"system":"05p","method":"sensible","gap":4}
+          - {"grade":5,"system":"05p","method":"sensible","gap":8}
+          - {"grade":4,"system":"ac4","method":"sensible","gap":0}
+          - {"grade":4,"system":"ac4","method":"enthalpy","gap":0}
+          - {"grade":7,"system":"05p","method":"sensible","gap":0}
+          - {"grade":7,"system":"05p","method":"enthalpy","gap":0}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Verify weather and install dependencies
+        run: |
+          for y in 2024 2025; do
+            curl -fsSL --retry 2 --max-time 60 "https://data.meteostat.net/hourly/$y/47662.csv.gz" -o "$y.gz"
+          done
+          curl -fsSL --retry 2 --max-time 90 'https://archive-api.open-meteo.com/v1/archive?latitude=35.69&longitude=139.76&start_date=2025-01-01&end_date=2025-12-31&hourly=direct_normal_irradiance,diffuse_radiation,cloud_cover&models=era5&timezone=Asia%2FTokyo' -o solar25.json
+          python -m scripts.paired_tokyo --verify-weather
+          bash engine/scripts/install_solver_apt_deps.sh
+          python -m pip install ".[dev,engine]"
+      - name: Wait for matching candidate artifact
+        id: candidate
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HEAD_SHA: 31330deaf37ebdcbbc293c9fa05ede287028e52d
+        timeout-minutes: 20
+        run: |
+          for i in {1..70}; do
+            ci_id=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$HEAD_SHA&event=pull_request" --jq '.workflow_runs[0].id // empty')
+            if [[ -n "$ci_id" ]] && gh api "repos/$GITHUB_REPOSITORY/actions/runs/$ci_id/artifacts" --jq '.artifacts[] | select(.name=="solver-release" and .expired==false) | .name' | grep -qx solver-release; then
+              echo "run_id=$ci_id" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            sleep 15
+          done
+          exit 1
+      - name: Candidate diagnostic solver
+        uses: actions/download-artifact@v4
+        with:
+          name: solver-release
+          path: engine/build
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: ${{ steps.candidate.outputs.run_id }}
+      - name: Download baseline solver (main 331e5ef3 after #644)
+        uses: actions/download-artifact@v4
+        with:
+          name: solver-release
+          path: baseline
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50763305723
+      - name: Compare same input, original residual criteria
+        env:
+          PYTHONPATH: ".:engine"
+          PYTHONHASHSEED: "0"
+          OMP_NUM_THREADS: "1"
+          OPENBLAS_NUM_THREADS: "1"
+          MKL_NUM_THREADS: "1"
+        run: |
+          chmod +x baseline/vtsimnx_solver engine/build/vtsimnx_solver
+          python -m scripts.validate_pressure_tokyo baseline/vtsimnx_solver engine/build/vtsimnx_solver --method ${{ matrix.method }} --system ${{ matrix.system }} --grade ${{ matrix.grade }} --gap ${{ matrix.gap }} --output pressure-paired.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pressure-diagnostic-${{ matrix.system }}-${{ matrix.method }}-${{ matrix.grade }}-${{ matrix.gap }}
+          path: |
+            pressure-paired.json
+          if-no-files-found: ignore
