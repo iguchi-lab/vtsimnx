@@ -1,6 +1,6 @@
 """#460: paired annual pressure refinement validation, identical Tokyo inputs."""
 import argparse
-from collections import Counter
+from collections import Counter, deque
 import hashlib
 import json
 import os
@@ -37,6 +37,20 @@ def run(exe, root, model, mode, detailed=False):
     meta=json.loads(out.read_bytes())
     if meta["status"]!="ok":
         raise RuntimeError(str(meta.get("error",meta["status"])))
+    if mode == "head":
+        log=root/meta["artifact_dir"]/meta.get("log_file","solver.log")
+        before=deque(maxlen=60)
+        captures=[]
+        active=0
+        for line in log.open(errors="replace"):
+            if "LM physical rejection" in line or "[圧力] ①標準設定でソルバー" in line:
+                captures.append({"before":list(before),"trigger":line,"after":[]})
+                active=60
+            elif active:
+                captures[-1]["after"].append(line)
+                active-=1
+            before.append(line)
+        Path("lm-target-trace.json").write_text(json.dumps(captures,ensure_ascii=False,indent=1))
     counts=Counter()
     if detailed:
         log=root/meta["artifact_dir"]/meta.get("log_file","solver.log")
@@ -126,7 +140,7 @@ def main():
         outputs={}
         order=("base","head") if (args.grade+int(args.gap*2)+(args.system=="05p"))%2==0 else ("head","base")
         for mode in order:
-            seconds,out,_=run(executables[mode],root/mode,model,mode)
+            seconds,out,_=run(executables[mode],root/mode,model,mode,detailed=mode=="head")
             row["seconds"][mode]=seconds
             outputs[mode]=out
             a=audit(model,out)
