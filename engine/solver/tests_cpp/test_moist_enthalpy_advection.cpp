@@ -882,6 +882,53 @@ void testPassthroughHumidityOnOffClearsDrySupply() {
                "passthrough never overwrites solved humidity with inlet drift");
 }
 
+// Check both equation assembly and the independent output ledger when an
+// operating coil owns the incoming heat. Vapour injection stays at target.
+void testSharedAdvectionDestination() {
+    for (bool moist : {false, true}) {
+        for (double flow : {-0.09, 0., 0.09}) {
+            for (bool sourceOn : {false, true}) {
+                for (bool targetOn : {false, true}) {
+                    for (bool inlet : {false, true}) {
+                        Graph g;
+                        const Vertex a=boost::add_vertex(g), b=boost::add_vertex(g);
+                        g[a].type="aircon"; g[a].on=sourceOn;
+                        g[b].type="aircon"; g[b].on=targetOn;
+                        g[a].current_t=28.; g[b].current_t=16.;
+                        g[a].current_x=.013; g[b].current_x=.007;
+                        const Edge e=boost::add_edge(a,b,g).first;
+                        g[e].type="advection";
+                        g[e].flow_rate=flow; g[e].advection_density_ratio=1.07;
+                        g[e].is_aircon_inflow=inlet;
+                        g[e].current_humidity_generation=2e-5;
+                        g[e].humidity_source_type="vapor_injection";
+                        thermal_moist_air::MoistAssembleContext ctx;
+                        ctx.enabled=moist;
+                        const auto result=thermal_edge_physics::evaluatePostprocess(g,e,&ctx);
+                        const double dh=moist ? archenv::total_enthalpy_from_x(28.,.013) -
+                            archenv::total_enthalpy_from_x(16.,.007) : archenv::SPECIFIC_HEAT_AIR*12.;
+                        const bool blocked=flow>0. ? inlet && targetOn : sourceOn;
+                        const double adv=blocked ? 0. : archenv::DENSITY_DRY_AIR*flow*1.07*dh;
+                        const double injection=moist ? 2e-5*(archenv::LATENT_HEAT_VAPORIZATION +
+                            archenv::SPECIFIC_HEAT_WATER_VAPOR*16.) : 0.;
+                        expectNear(result.heatRate,adv,1e-9,"advection output");
+                        expectNear(result.addSrc,flow>0. ? 0. : adv,1e-9,"source ledger");
+                        expectNear(result.addTgt,(flow>0. ? adv : 0.)+injection,1e-9,"target ledger");
+                        for (Vertex v : {a,b}) {
+                            double residual=0.;
+                            thermal_edge_physics::assembleEdgeAtNode(g,e,v,1.,
+                                [&](Vertex col,double coefficient) {residual-=coefficient*g[col].current_t;},
+                                [&](double rhs) {residual+=rhs;},&ctx);
+                            expectNear(residual,-(v==a ? result.addSrc : result.addTgt),1e-9,
+                                       "assembled receiving row");
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 void testAirconProcessedEnthalpyHelper() {
     const double Q = 0.1;
     const double tIn = 27.0, tOut = 14.0;
@@ -959,6 +1006,7 @@ int main() {
         testCoolingSupplyHumiditySameTimestepPropagation();
         testApplySupplyHumidityChangeDetectionIgnoresRemovalOnly();
         testPassthroughHumidityOnOffClearsDrySupply();
+        testSharedAdvectionDestination();
         testAirconProcessedEnthalpyHelper();
         testAirconLatentProcessMoistTotal();
         std::cout << "OK moist enthalpy advection/storage\n";
