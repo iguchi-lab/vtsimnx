@@ -1,0 +1,73 @@
+name: Issue 636 concentration difference diagnosis
+on:
+  pull_request:
+    branches: [main]
+    paths: [scripts/validate_concentration_tokyo.py, .github/workflows/ptx-concentration-validation.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  diagnose:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        include:
+          - {grade: 7, system: "05p", method: enthalpy, basis: per_volume}
+          - {grade: 7, system: "05p", method: enthalpy, basis: mixing_ratio}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Verify weather and install dependencies
+        run: |
+          for y in 2024 2025; do
+            curl -fsSL --retry 2 --max-time 60 "https://data.meteostat.net/hourly/$y/47662.csv.gz" -o "$y.gz"
+          done
+          curl -fsSL --retry 2 --max-time 90 'https://archive-api.open-meteo.com/v1/archive?latitude=35.69&longitude=139.76&start_date=2025-01-01&end_date=2025-12-31&hourly=direct_normal_irradiance,diffuse_radiation,cloud_cover&models=era5&timezone=Asia%2FTokyo' -o solar25.json
+          python -m scripts.paired_tokyo --verify-weather
+          bash engine/scripts/install_solver_apt_deps.sh
+          python -m pip install ".[dev,engine]"
+      - name: Wait for candidate solver artifact
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        timeout-minutes: 15
+        run: |
+          for i in {1..50}; do
+            if gh api "repos/$GITHUB_REPOSITORY/actions/runs/50757868413/artifacts" --jq '.artifacts[] | select(.name=="solver-release" and .expired==false) | .name' | grep -qx solver-release; then exit 0; fi
+            sleep 15
+          done
+          exit 1
+      - name: Download candidate solver (#637)
+        uses: actions/download-artifact@v4
+        with:
+          name: solver-release
+          path: engine/build
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50757868413
+      - name: Download baseline solver (main 0d8bb605 after #634)
+        uses: actions/download-artifact@v4
+        with:
+          name: solver-release
+          path: baseline
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50756269042
+      - name: Compare same input, original residual criteria
+        env:
+          PYTHONPATH: ".:engine"
+          OMP_NUM_THREADS: "1"
+          OPENBLAS_NUM_THREADS: "1"
+          MKL_NUM_THREADS: "1"
+        run: |
+          chmod +x baseline/vtsimnx_solver engine/build/vtsimnx_solver
+          python -m scripts.validate_concentration_tokyo baseline/vtsimnx_solver engine/build/vtsimnx_solver --method ${{ matrix.method }} --system ${{ matrix.system }} --grade ${{ matrix.grade }} --diagnostics-only --gap 0 --basis ${{ matrix.basis }} --output pressure-paired.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: concentration-${{ matrix.system }}-${{ matrix.basis }}
+          path: |
+            pressure-paired.json
+          if-no-files-found: ignore
