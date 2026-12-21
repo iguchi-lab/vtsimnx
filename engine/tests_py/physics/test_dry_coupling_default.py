@@ -892,7 +892,7 @@ def test_reduced_ptx_direct_cooling(solver_workdir, monkeypatch, dt, balance, me
 
 
 @pytest.mark.parametrize("operation", ["HEATING", "COOLING"])
-def test_passive_moist_pt_keeps_duct_hrv_sequential(solver_workdir, monkeypatch, operation):
+def test_passive_moist_pt_duct_hrv_policy(solver_workdir, monkeypatch, operation):
     from tests_py.test_humidistat_fan_network import fan_case
     raw = fan_case(control="temperature_priority")
     sim = raw["simulation"]
@@ -919,10 +919,24 @@ def test_passive_moist_pt_keeps_duct_hrv_sequential(solver_workdir, monkeypatch,
                                  add_aircon=True, add_surface=False, add_moisture_capacity=False)
         files = {p.name: p.read_bytes() for p in path.glob("*.f32.bin")}
         assert files
-        return files, read_solver_log(path, out)
+        return files, read_solver_log(path, out), lambda field,key:read_series(path,out,field,key)
 
-    base, _ = run("base_duct_hrv")
+    base, _, ref = run("base_duct_hrv")
     monkeypatch.setenv("VTSIMNX_BETA_MOIST_PT", "newton_moist_repeat")
-    head, log = run("passive_pt_duct_hrv")
-    assert "[beta-coupling] newton_moist_coupled" not in log
-    assert head == base
+    head, log, series = run("passive_pt_duct_hrv")
+    if cooling:
+        # Cooling duct with HRV remains outside the verified scope.
+        assert "[beta-coupling] newton_moist_coupled" not in log
+        assert head == base
+    else:
+        # Heating now shares the noncondensing recovery rows. Require an
+        # actually accepted trial as well as physically stable annual-style
+        # start/stop behavior; not byte equality of two different methods.
+        assert any("accepted=1" in line and "recoveryRows=2 " in line
+                   for line in log.splitlines() if "[beta-coupling] newton_moist_coupled" in line)
+        assert "Supersaturation:" not in log
+        for field,tol in (("thermal_temperature",.05),("humidity_x",2e-7)):
+            for key in ("room","return","supply","AC","HRV","HRV_exhaust"):
+                assert series(field,key) == pytest.approx(ref(field,key),abs=tol,rel=0)
+        assert series("aircon_sensible_heat","AC") == pytest.approx(ref("aircon_sensible_heat","AC"),abs=5.,rel=0)
+        assert series("aircon_power","AC")[-1] == 0.
