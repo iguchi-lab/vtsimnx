@@ -218,8 +218,64 @@ void checkLiquidEquilibrium() {
     expectNear(frozen.liquid,0.,0.,"no fictitious liquid drain");
 }
 
+// Exercise the forward four-port equilibrium using the real recovered wet
+// states, with an independent dry-exchange and liquid enthalpy ledger.
+// Keeping dry-exchange T/X distinct from final T/X is essential for a
+// future reduced PTX moisture row: Xsat(T) and the drain energy must both
+// refer to the corrected wet state.
+void checkMoistRecoveryEquilibrium() {
+    struct Case { hrv::AirState oa, ra; };
+    const std::array<Case,3> cases{{
+        {{5.,.003},{20.,.012}},       // wet EA in sensible winter recovery
+        {{32.,.028},{24.,.009}},      // wet SA in sensible summer recovery
+        {{15.,.004},{22.,.006}}       // dry reference
+    }};
+    auto h = [](hrv::AirState a) { return 1006.*a.t+a.x*(2500800.+1846.*a.t); };
+    auto hl = [](double t) { return (1846.+2366.8)*t; };
+    int wetSupply=0, wetExhaust=0, dryOutlets=0;
+    for (const auto& s : cases) {
+        for (double ms : {.05,.1}) for (double me : {.05,.1}) {
+            for (double etaX : {0.,.6}) {
+                constexpr double etaT=.8;
+                const double m=std::min(ms,me);
+                const hrv::AirState drySupply{s.oa.t+etaT*m/ms*(s.ra.t-s.oa.t),
+                                              s.oa.x+etaX*m/ms*(s.ra.x-s.oa.x)};
+                const hrv::AirState dryExhaust{s.ra.t+etaT*m/me*(s.oa.t-s.ra.t),
+                                               s.ra.x+etaX*m/me*(s.oa.x-s.ra.x)};
+                const auto result=hrv::equilibrateMoistRecovery(s.oa,s.ra,drySupply,dryExhaust,
+                    hrv::recoveryFraction(me,ms,etaT),hrv::recoveryFraction(me,ms,etaX));
+                const auto& sa=result.supply;
+                const auto& ea=result.exhaust;
+                expectTrue(!sa.unsupportedFrozen && !ea.unsupportedFrozen,"nonfrozen recovery domain");
+                expectTrue(sa.liquid>=0. && ea.liquid>=0.,"nonnegative separate drains");
+                expectNear(ms*s.oa.x+me*s.ra.x,
+                           ms*(sa.air.x+sa.liquid)+me*(ea.air.x+ea.liquid),
+                           1e-12,"four-port water including both drains");
+                expectNear(ms*h(s.oa)+me*h(s.ra),
+                           ms*(h(sa.air)+sa.liquid*hl(sa.air.t))+
+                           me*(h(ea.air)+ea.liquid*hl(ea.air.t)),
+                           1e-7,"four-port moist energy including both drains");
+                for (const auto* outlet : {&sa,&ea}) {
+                    expectTrue(outlet->air.x<=archenv::absolute_humidity(outlet->air.t,100.),
+                               "outlet unsaturated or saturated");
+                    if (outlet->liquid==0.) ++dryOutlets;
+                }
+                wetSupply+=sa.liquid>0.;
+                wetExhaust+=ea.liquid>0.;
+                // Independent local wet-row water closure for given T:
+                // Xdry = Xwet + liquid, with Xwet the corrected boundary.
+                expectNear(sa.air.x+sa.liquid,drySupply.x,1e-14,"supply water row");
+                expectNear(ea.air.x+ea.liquid,dryExhaust.x,1e-14,"exhaust water row");
+                if (sa.liquid>0.) expectTrue(sa.air.t>drySupply.t,"wet supply latent heating");
+            }
+        }
+    }
+    expectTrue(wetSupply>0 && wetExhaust>0 && dryOutlets>0,"both wet branches and dry domain covered");
+}
+
 int main() {
     checkLiquidEquilibrium();
+    checkMoistRecoveryEquilibrium();
     checkBlend();
     checkMoistExhaust();
     checkWaterBlock();
