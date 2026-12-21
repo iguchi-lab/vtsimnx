@@ -55,6 +55,16 @@ def test_moist_newton_buffer(solver_workdir, monkeypatch, dt, balance, initial):
                     moist_trial="newton_moist_repeat", buffer_initial=initial)
 
 
+@pytest.mark.parametrize("dt", [60, 300, 600, 3600])
+@pytest.mark.parametrize("balance", ["volume", "mass"])
+@pytest.mark.parametrize("scenario", ["storage", "vapour", "evaporation", "buffer"])
+def test_reduced_ptx_real_network(solver_workdir, monkeypatch, dt, balance, scenario):
+    _check_non_hvac(solver_workdir, monkeypatch, dt, balance, humidity=True, enthalpy=True,
+                    moist_trial="newton_moist_coupled", dry_storage=scenario != "evaporation",
+                    source={"vapour": "vapor_injection", "evaporation": "room_evaporation"}.get(scenario),
+                    buffer_initial=.008 if scenario == "buffer" else None)
+
+
 def _check_non_hvac(solver_workdir, monkeypatch, dt, balance, humidity, enthalpy=False,
                     moist_trial=None, dry_storage=True, source=None, buffer_initial=None, seed_mode=None):
     raw = _raw_two_room_opening_case()
@@ -85,7 +95,7 @@ def _check_non_hvac(solver_workdir, monkeypatch, dt, balance, humidity, enthalpy
 
     def solve(mode):
         monkeypatch.delenv("VTSIMNX_BETA_MOIST_PT", raising=False)
-        if mode == "newton_moist_repeat":
+        if mode in ("newton_moist_repeat", "newton_moist_coupled"):
             monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
             monkeypatch.setenv("VTSIMNX_BETA_MOIST_PT", mode)
         elif mode is None:
@@ -128,7 +138,13 @@ def _check_non_hvac(solver_workdir, monkeypatch, dt, balance, humidity, enthalpy
     assert "[beta-coupling]" not in ref[-1]
     if moist_trial:
         trials = [line for line in new[-1].splitlines() if f"[beta-coupling] {moist_trial} " in line]
-        assert len(trials) > 6, trials
+        if moist_trial == "newton_moist_coupled":
+            assert len(trials) >= 6, trials
+            expected = 3 if buffer_initial is not None else 2
+            assert any("accepted=1" in line and f"xEliminated={expected} " in line
+                       for line in trials), trials
+        else:
+            assert len(trials) > 6, trials
         assert all(("direct=1" in line) == ("accepted=1" in line) for line in trials)
         assert any("accepted=1" in line for line in trials), trials
     elif seed_mode:

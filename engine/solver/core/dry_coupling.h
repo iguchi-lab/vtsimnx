@@ -3,9 +3,11 @@
 #include "network/ventilation_network.h"
 #include "network/thermal_network.h"
 
+class HumidityNetwork;
+
 namespace beta_coupling {
 
-enum class Method { Newton, DirectNewton, HvacNewton, MoistNewton };
+enum class Method { Newton, DirectNewton, HvacNewton, MoistNewton, MoistReducedNewton };
 
 struct Flow {
     double volume; // m3/s
@@ -26,6 +28,7 @@ struct Result {
     int evaluations = 0;
     int setpoints = 0, recoveryRows = 0;
     int pressures = 0;
+    int humidities = 0; // eliminated linear water rows, if any
     int temperatures = 0; // retained after elimination
     int walls = 0;
     bool reusedWallFactor = false;
@@ -48,6 +51,6 @@ const char* selectedMode(const VentilationNetwork& vent, const ThermalNetwork& t
 bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
                    const SimulationConstants& constants, std::ostream& logs,
                    const char** rejection = nullptr, bool solveDuct = false,
-                   bool* refreshLimit = nullptr);
+                   bool* refreshLimit = nullptr, HumidityNetwork* humidity = nullptr);
 
 } // namespace beta_coupling
