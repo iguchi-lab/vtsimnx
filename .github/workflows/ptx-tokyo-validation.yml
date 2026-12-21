@@ -1,0 +1,61 @@
+name: Issue 416 Tokyo annual verification
+on:
+  pull_request:
+    branches: [main]
+    paths: [scripts/validate_ptx_tokyo.py, .github/workflows/ptx-tokyo-validation.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  annual:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      max-parallel: 12
+      matrix:
+        grade: [4, 5, 6, 7]
+        system: [ac4, "05p"]
+        gap_group: [0, 1]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Verify weather and install dependencies
+        run: |
+          for y in 2024 2025; do
+            curl -fsSL --retry 2 --max-time 60 "https://data.meteostat.net/hourly/$y/47662.csv.gz" -o "$y.gz"
+          done
+          curl -fsSL --retry 2 --max-time 90 'https://archive-api.open-meteo.com/v1/archive?latitude=35.69&longitude=139.76&start_date=2025-01-01&end_date=2025-12-31&hourly=direct_normal_irradiance,diffuse_radiation,cloud_cover&models=era5&timezone=Asia%2FTokyo' -o solar25.json
+          python -m scripts.paired_tokyo --verify-weather
+          bash engine/scripts/install_solver_apt_deps.sh
+          python -m pip install ".[dev,engine]"
+      - name: Download tested #598 solver
+        uses: actions/download-artifact@v4
+        with:
+          name: solver-release
+          path: engine/build
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50713145736
+      - name: Compare same binary and identical Tokyo inputs
+        env:
+          PYTHONPATH: ".:engine"
+          OMP_NUM_THREADS: "1"
+          OPENBLAS_NUM_THREADS: "1"
+          MKL_NUM_THREADS: "1"
+        run: |
+          chmod +x engine/build/vtsimnx_solver
+          mkdir -p ptx-tokyo
+          failures=0
+          if [ "${{ matrix.gap_group }}" = "0" ]; then gaps=(0 1 4); else gaps=(0.5 2 8); fi
+          for gap in "${gaps[@]}"; do
+            python -m scripts.validate_ptx_tokyo engine/build/vtsimnx_solver --system ${{ matrix.system }} --grade ${{ matrix.grade }} --gap "$gap" --output "ptx-tokyo/${{ matrix.system }}-${{ matrix.grade }}-$gap.json" || failures=$((failures+1))
+          done
+          test "$failures" -eq 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ptx-tokyo-${{ matrix.system }}-${{ matrix.grade }}-${{ matrix.gap_group }}
+          path: ptx-tokyo
+          if-no-files-found: ignore
