@@ -228,6 +228,7 @@ PressureNewtonResult PressureNewtonCache::solve(const PressureNewtonOptions& opt
     std::vector<double> xBase(static_cast<size_t>(n));
 
     double lambda = 1e-4;
+    bool triedPrecisionRetry = false;
     int stagnant = 0;
     for (int it = 0; it < options.maxIterations; ++it) {
         if (r.cwiseAbs().maxCoeff() <= options.residualTol) {
@@ -265,7 +266,7 @@ PressureNewtonResult PressureNewtonCache::solve(const PressureNewtonOptions& opt
                 break;
             }
             const Eigen::VectorXd delta = damped.solve(rhs);
-            const Eigen::VectorXd step = delta.cwiseQuotient(scales);
+            Eigen::VectorXd step = delta.cwiseQuotient(scales);
             if (damped.info() != Eigen::Success || !step.allFinite()) {
                 result.reason = "LM step failed";
                 break;
@@ -275,10 +276,21 @@ PressureNewtonResult PressureNewtonCache::solve(const PressureNewtonOptions& opt
                 double& x = *layout.unknowns[j];
                 xBase[j] = x;
                 x += step[j];
-                moved |= x != xBase[j];
+                // Trust-region prediction must correspond to the pressure
+                // actually represented in the trial, including rounding.
+                step[j] = x - xBase[j];
+                moved |= step[j] != 0.;
             }
             ++result.iterations;
             if (!moved) {
+                // Increasing damping can round every component to zero even
+                // when the undamped correction has a representable root.
+                // Try the existing minimum damping once, then retain failure.
+                if (!triedPrecisionRetry && lambda > 1e-16) {
+                    triedPrecisionRetry = true;
+                    lambda = 1e-16;
+                    continue;
+                }
                 result.reason = "LM machine precision";
                 break;
             }

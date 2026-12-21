@@ -118,6 +118,34 @@ int main() {
         near(b, -2., 1e-12, "strong row reaches known pressure");
     }
     {
+        // Near the precision limit, the nonorthogonal residual model
+        // must use the pressure actually stored after each update.
+        struct RoundedCoupledResidual : ceres::SizedCostFunction<2, 1, 1> {
+            bool Evaluate(double const* const* x, double* r, double** j) const override {
+                const double ulp=std::nextafter(1.5,2.)-1.5;
+                const double a=(x[0][0]-1.5)/ulp, b=(x[1][0]-1.5)/ulp;
+                r[0] = 1e-11*(a-.9*b-2.1);
+                r[1] = 1e-13*(b-1.);
+                if (j && j[0]) { j[0][0]=1e-11/ulp; j[0][1]=0.; }
+                if (j && j[1]) { j[1][0]=-.9e-11/ulp; j[1][1]=1e-13/ulp; }
+                return true;
+            }
+        };
+        const double ulp=std::nextafter(1.5,2.)-1.5;
+        double a=1.5+20.*ulp,b=1.5+20.*ulp;
+        ceres::Problem p;
+        p.AddResidualBlock(new RoundedCoupledResidual,nullptr,&a,&b);
+        ventilation::PressureNewtonOptions options;
+        options.damped=true;
+        options.residualTol=1e-13;
+        options.maxIterations=100;
+        const auto solved=ventilation::solvePressureNewton(p,options);
+        check(solved.finished,"coupled rounded realization meets unchanged target");
+        std::vector<double> r;
+        check(p.Evaluate({},nullptr,&r,nullptr,nullptr),"rounded coupled point evaluates");
+        for (double v:r) check(std::abs(v)<=options.residualTol,"rounded actual residual");
+    }
+    {
         double pressure[3]{};
         ceres::Problem problem;
         for (int i : {2, 0, 1}) problem.AddParameterBlock(&pressure[i], 1);
