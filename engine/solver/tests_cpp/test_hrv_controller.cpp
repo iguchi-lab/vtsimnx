@@ -275,6 +275,46 @@ void checkMoistRecoveryEquilibrium() {
     expectTrue(wetSupply>0 && wetExhaust>0 && dryOutlets>0,"both wet branches and dry domain covered");
 }
 
+// Validate the dry exchange chain required by both wet thermal rows.
+// The reference is a four-port conservation ledger, not a call to the
+// implementation of moistExhaustTemperature.
+void checkDryRecoveryRows() {
+    for (const auto oa : {hrv::AirState{5.,.003},hrv::AirState{32.,.025}}) {
+        const hrv::AirState ra{23.,.010};
+        for (const double ms : {.06,.15}) for (const double etaX : {0.,.1,.6}) {
+            constexpr double me=.1, etaT=.8;
+            const std::array<double,6> a{{oa.t,oa.x,ra.t,ra.x,ms,me}};
+            auto reference=[&](const std::array<double,6>& q) {
+                const double m=std::min(q[4],q[5]);
+                const hrv::AirState sa{q[0]+etaT*m/q[4]*(q[2]-q[0]),
+                    q[1]+etaX*m/q[4]*(q[3]-q[1])};
+                const double ex=q[3]-etaX*m/q[5]*(q[3]-q[1]);
+                auto h=[](double t,double x){return 1006.*t+x*(2500800.+1846.*t);};
+                const double he=h(q[2],q[3])-q[4]/q[5]*(h(sa.t,sa.x)-h(q[0],q[1]));
+                return std::array<hrv::AirState,2>{{sa,{(he-2500800.*ex)/(1006.+1846.*ex),ex}}};
+            };
+            const auto rows=hrv::dryRecoveryRows(oa,ra,ms,me,etaT,etaX);
+            const auto expected=reference(a);
+            const std::array<hrv::DryOutletRow,2> actual{{rows.supply,rows.exhaust}};
+            for (std::size_t k=0;k<2;++k) {
+                const auto& row=actual[k];
+                expectNear(row.state.t,expected[k].t,1e-10,"forward dry T");
+                expectNear(row.state.x,expected[k].x,1e-14,"forward dry X");
+                const std::array<hrv::AirState,6> d{{row.dOutdoorT,row.dOutdoorX,
+                    row.dReturnT,row.dReturnX,row.dSupplyMass,row.dExhaustMass}};
+                for (std::size_t j=0;j<a.size();++j) {
+                    auto p=a, m=a;
+                    const double eps=j==1 || j==3 ? 1e-8 : (j>=4 ? 1e-7 : 1e-5);
+                    p[j]+=eps; m[j]-=eps;
+                    const auto hi=reference(p)[k], lo=reference(m)[k];
+                    expectNear(d[j].t,(hi.t-lo.t)/(2*eps),1e-3,"dry recovery T chain");
+                    expectNear(d[j].x,(hi.x-lo.x)/(2*eps),1e-8,"dry recovery X chain");
+                }
+            }
+        }
+    }
+}
+
 // The local wet-row energy residual and all four partial derivatives must
 // agree with an independent moist air + liquid ledger, at a wet solution
 // and away from it. Phase switches and frost are not differentiated here.
@@ -406,6 +446,7 @@ void checkWetRecoveryWaterBlock() {
 int main() {
     checkLiquidEquilibrium();
     checkLiquidEnergyRow();
+    checkDryRecoveryRows();
     checkWetRecoveryWaterBlock();
     checkMoistRecoveryEquilibrium();
     checkBlend();
