@@ -23,10 +23,11 @@ def attempt(exe, balance, mode, n, dest=None):
         meta=json.loads((root/"out.json").read_bytes()) if (root/"out.json").exists() else {}
         ok=process.returncode==0 and meta.get("status")=="ok"
         if dest:
-            print("DIAG_META",balance,mode,n,ok,{k:v for k,v in meta.items() if k not in ("metrics","result_files")},flush=True)
+            print("DIAG_META",balance,mode,n,ok,{k:meta.get(k) for k in ("status","error","artifact_dir","log_file")},flush=True)
             for p in sorted(root.rglob("*")):
-                if p.is_file() and p.suffix in (".log",".txt"):
-                    print("DIAG_TAIL",p.relative_to(root),p.read_text(errors="replace")[-16000:],flush=True)
+                if p.is_file() and p.suffix in (".log",".txt") and not ok:
+                    tail=p.read_text(errors="replace").splitlines()[-12:]
+                    print("DIAG_TAIL",p.relative_to(root)," | ".join(tail)[-1800:],flush=True)
             if ok:
                 art=root/meta["artifact_dir"]
                 schema=json.loads((art/"schema.json").read_bytes())["series"]
