@@ -1,7 +1,7 @@
 // 空調の潜熱・湿度: コイル除湿、飽和制約
 #include "aircon_test_support.h"
 #include "aircon/aircon_humidity_control.h"
-#include "core/humidity/coil_boundary.h"
+#include "core/humidity/reduced_coil_water.h"
 #include "archenv/include/archenv.h"
 
 using namespace aircon_test;
@@ -69,6 +69,61 @@ void testCoilWaterResponseAndRoot() {
             expectTrue(!rejected,"network acceptance may reject a valid scalar root");
         }
     }
+}
+
+// Differentiate the physical wet constraint through the same sparse
+// mixing factors. Check all derivative columns against independently
+// bisected scalar roots, including the initial moisture inventory.
+void testReducedCoilSensitivity() {
+    using namespace core::humidity;
+    const double mass=.24, capacity=60.;
+    for (double dt : {60.,300.,3600.}) for (const std::string method : {"rh95","bf","coil_aoaf"})
+        for (double xn : {.004,.018}) {
+            Graph graph;
+            const Vertex room=boost::add_vertex(graph), ac=boost::add_vertex(graph);
+            graph[room].type="normal"; graph[room].v=50.; graph[room].calc_x=true;
+            auto& coil=graph[ac];
+            coil.type="aircon"; coil.on=true; coil.current_mode=AirconRequestedMode::Cooling;
+            coil.ac_spec={{"latent_method",method},{"bf",.2},{"Af",.133},{"Ao",4.84}};
+            HumidityNetworkTerms terms;
+            terms.outSum={mass,mass}; terms.inflow={{{ac,mass}},{{room,mass}}};
+            terms.ventNeighbors={{ac},{room}}; terms.moistureLinks.resize(2);
+            terms.updateVertices={room,ac};
+            HumiditySolverContext ctx;
+            ctx.xN=ctx.xIterate=ctx.xSolved={xn,xn};
+            const auto stats=solveHumidityImplicitStep(graph,terms,dt,1e-10,ctx);
+            expectTrue(stats.converged,"dry mixing matrix before reduction");
+            if (!stats.converged) continue;
+            auto humidity=ctx.xSolved;
+            const auto reduced=reduceCoolingCoil(graph,terms,ctx,ac,room,30.,12.,mass,dt,1e-10,humidity);
+            expectTrue(reduced.has_value(),"reduced cooling water root: "+method);
+            if (!reduced) continue;
+            const auto root=[&](double ti,double to,double initial) {
+                const auto returnX=[&](double s){return (capacity/dt*initial+mass*s)/(capacity/dt+mass);};
+                double lo=0.,hi=initial;
+                for (int j=0;j<70;++j) {
+                    const double s=(lo+hi)/2.;
+                    if (evaluateReducedCoil(coil,ti,to,returnX(s),mass).supplyX>s) lo=s; else hi=s;
+                }
+                const double supply=(lo+hi)/2.;
+                return Eigen::Vector2d{returnX(supply),supply};
+            };
+            const auto ref=root(30.,12.,xn);
+            expectNear(humidity[room],ref[0],2e-12,"reduced return water");
+            expectNear(humidity[ac],ref[1],2e-12,"reduced supply water");
+            expectNear(reduced->loads.condensationRateKgPerS,mass*(ref[0]-ref[1]),1e-12,"reduced drain");
+            Eigen::MatrixXd sensitivity=Eigen::MatrixXd::Zero(2,3);
+            // The dry recirculation solution is X_room=X_coil=X_n.
+            sensitivity.col(2).setOnes();
+            expectTrue(applyReducedCoilSensitivity(*reduced,ctx,ac,room,0,1,sensitivity),
+                       "finite implicit moisture derivative");
+            const double ht=1e-4,hx=1e-7;
+            Eigen::Matrix<double,2,3> fd;
+            fd.col(0)=(root(30.+ht,12.,xn)-root(30.-ht,12.,xn))/(2*ht);
+            fd.col(1)=(root(30.,12.+ht,xn)-root(30.,12.-ht,xn))/(2*ht);
+            fd.col(2)=(root(30.,12.,xn+hx)-root(30.,12.,xn-hx))/(2*hx);
+            expectTrue((sensitivity-fd).cwiseAbs().maxCoeff()<2e-6,"wet differentiation vs independent root");
+        }
 }
 
 // Issue #24: locate the actual dry/wet transition without duplicating its formula.
@@ -384,6 +439,7 @@ void testHumidityTargetUsesRoomTemperature() {
 
 int main() {
     testCoilWaterResponseAndRoot();
+    testReducedCoilSensitivity();
     testNearlyDryCoilIsExactPassthrough();
     testHumidityTargetUsesRoomTemperature();
     testMixedDischargeSaturationAcceptance();
