@@ -118,6 +118,36 @@ int main() {
         near(b, -2., 1e-12, "strong row reaches known pressure");
     }
     {
+        // The exact minimizer lies between representable doubles. A strict
+        // solve must still fail/restore. An explicitly requested physical
+        // fallback may retain the stationary point, but never mark it solved.
+        struct RoundoffResidual : ceres::SizedCostFunction<1, 1> {
+            bool Evaluate(double const* const* x, double* r, double** j) const override {
+                const double ulp=std::nextafter(1.5,2.)-1.5;
+                r[0]=1e-12*((x[0][0]-1.5)/ulp-.25);
+                if (j && j[0]) j[0][0]=1e-12/ulp;
+                return true;
+            }
+        };
+        const double ulp=std::nextafter(1.5,2.)-1.5;
+        double a=1.5+8.*ulp;
+        ceres::Problem p;
+        p.AddResidualBlock(new RoundoffResidual,nullptr,&a);
+        ventilation::PressureNewtonOptions options;
+        options.damped=true;
+        options.residualTol=1e-13;
+        const auto strict=ventilation::solvePressureNewton(p,options);
+        check(!strict.finished && !strict.roundoffCandidate && a==1.5+8.*ulp,
+              "strict roundoff failure restores input");
+        options.returnRoundoffCandidate=true;
+        const auto retained=ventilation::solvePressureNewton(p,options);
+        check(!retained.finished && retained.roundoffCandidate && a==1.5,
+              "only explicit fallback retains undamped roundoff-limited iterate");
+        std::vector<double> r;
+        check(p.Evaluate({},nullptr,&r,nullptr,nullptr),"retained point evaluates");
+        check(std::abs(r.at(0))>options.residualTol,"strict tolerance not relaxed");
+    }
+    {
         double pressure[3]{};
         ceres::Problem problem;
         for (int i : {2, 0, 1}) problem.AddParameterBlock(&pressure[i], 1);

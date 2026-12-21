@@ -301,6 +301,10 @@ void PressureCeresTrials::searchPrimaryPressure(const SimulationConstants& const
         newtonOptions.residualTol = refineForCoupling ? std::min(1e-13, 0.1 * massBalanceMaxAbs) : 0.1 * massBalanceMaxAbs;
         // 反復上限は Ceres 試行と同じ maxInnerIterations を超えない
         newtonOptions.maxIterations = static_cast<int>(std::min<std::size_t>(30, constants.maxInnerIterations));
+        // Keep the original state for the existing physical fallback check.
+        // Only a refinement which cannot move even with undamped QR can
+        // nominate its roundoff-limited state to that check.
+        std::vector<double> original;
         auto newton = cache ? cache->solve(newtonOptions)
                             : ventilation::solvePressureNewton(problem, newtonOptions);
         // Failed trials restore the initial pressure; the damped search uses
@@ -308,6 +312,8 @@ void PressureCeresTrials::searchPrimaryPressure(const SimulationConstants& const
         if (newton.usable && !newton.finished) {
             const auto iterations = newton.iterations;
             newtonOptions.damped = true;
+            newtonOptions.returnRoundoffCandidate = refineForCoupling;
+            if (refineForCoupling) original = setup.pressures;
             newtonOptions.maxIterations = static_cast<int>(std::min<std::size_t>(
                 100, constants.maxInnerIterations - std::min<std::size_t>(
                     constants.maxInnerIterations, static_cast<std::size_t>(iterations))));
@@ -335,11 +341,23 @@ void PressureCeresTrials::searchPrimaryPressure(const SimulationConstants& const
                 << " | analyses=" << newton.patternAnalyses
                 << " | factorizations=" << newton.factorizations
                 << " | value_updates=" << newton.valueUpdates;
-            if (!newton.finished) oss << " | 理由=" << newton.reason << " → Ceres";
+            if (!newton.finished) oss << " | 理由=" << newton.reason
+                << (newton.roundoffCandidate ? " → 物理検査" : " → Ceres");
             writeDomainLog(logFile_, "圧力", oss.str());
             if (newton.finished && checkSearchStop()) {
                 setup.newtonAccepted = true;
                 return;
+            }
+            // Exactly the same physical acceptance used for a Ceres
+            // NO_CONVERGENCE trial. Do not mark the strict residual target
+            // converged: only the independent final gate can accept it.
+            if (newton.roundoffCandidate) {
+                if (checkSearchStop()) {
+                    writeDomainLog(logFile_, "圧力", "LM: roundoff-limited physical fallback accepted");
+                    setup.newtonAccepted = true;
+                    return;
+                }
+                std::copy(original.begin(), original.end(), setup.pressures.begin());
             }
         }
     }

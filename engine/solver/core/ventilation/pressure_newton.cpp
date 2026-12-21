@@ -280,6 +280,22 @@ PressureNewtonResult PressureNewtonCache::solve(const PressureNewtonOptions& opt
             ++result.iterations;
             if (!moved) {
                 result.reason = "LM machine precision";
+                // Large damping can make a step round to zero before the
+                // least-squares problem is actually at machine precision.
+                // Only report a retained candidate when the *undamped*
+                // full-rank Newton correction also cannot change a double.
+                if (options.returnRoundoffCandidate) {
+                    Eigen::SparseQR<Impl::Matrix, Eigen::COLAMDOrdering<int>> terminal;
+                    terminal.compute(J);
+                    ++result.factorizations;
+                    if (terminal.info() == Eigen::Success && terminal.rank() == n) {
+                        const Eigen::VectorXd correction = terminal.solve(-r);
+                        bool stationary = terminal.info() == Eigen::Success && correction.allFinite();
+                        for (int j = 0; stationary && j < n; ++j)
+                            stationary = xBase[j] + correction[j] == xBase[j];
+                        result.roundoffCandidate = stationary;
+                    }
+                }
                 break;
             }
             const Eigen::VectorXd js = J * step;
@@ -383,7 +399,7 @@ PressureNewtonResult PressureNewtonCache::solve(const PressureNewtonOptions& opt
     }
     if (!result.finished) {
         if (result.reason[0] == '\0') result.reason = "max iterations";
-        restore();
+        if (!result.roundoffCandidate) restore();
     }
     return result;
 }
