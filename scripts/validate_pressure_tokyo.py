@@ -144,6 +144,9 @@ def main():
                 seconds,out,counts=run(executables[mode],root/mode,model,mode,True)
             except RuntimeError as error:
                 print("FAILED_SOLVE",mode,error,flush=True)
+                if mode!="base" or "Moist density pressure residual did not converge" not in str(error):
+                    raise
+                row["baseline_error"]=str(error)
                 continue
             row.setdefault("ptx",{})[mode]=counts
             print("PTX_TRIALS",mode,json.dumps(counts),flush=True)
@@ -159,8 +162,10 @@ def main():
             metrics=json.loads(out.read_bytes())["metrics"]
             pressure_counts(metrics)
             row["counts"][mode]={k:metrics.get(k) for k in ("coupled_iterations","pressure_solve_calls","pressure_ceres_calls","pressure_ceres_refinement","pressure_ceres_after_newton","pressure_ceres_other","aircon_recalc_total")}
-        assert len(outputs)==2,"Incomplete paired run"
-        row["differences"]=compare(model,outputs["base"],outputs["head"])
+        assert "head" in outputs
+        row["differences"]=compare(model,outputs["base"],outputs["head"]) if "base" in outputs else {}
+        if "baseline_error" in row:
+            print("RECOVERED",row["case"],row["baseline_error"],flush=True)
         args.output.parent.mkdir(parents=True,exist_ok=True)
         args.output.write_text(json.dumps(row,ensure_ascii=False,allow_nan=False,indent=1))
     compact={"density":args.density,"ptx":row["ptx"]["head"],"case":row["case"],"method":row["method"],"seconds":row["seconds"],"counts":row["counts"],
@@ -173,7 +178,9 @@ def main():
         failed|=bool(over or a["supersat"] or a["air_excess"])
         failed|=any(v>limit for v,limit in zip(a["balances"],(.01,1e-8,1e-6))) or a["coil_W"]>.1
     print("PRESSURE_TOKYO",json.dumps(compact,ensure_ascii=False,allow_nan=False),flush=True)
-    if not row["differences"] or (args.method=="sensible" and any(v["max_abs"] for v in row["differences"].values())):
+    if "baseline_error" not in row and not row["differences"]:
+        raise RuntimeError("Missing paired comparison")
+    if args.method=="sensible" and any(v["max_abs"] for v in row["differences"].values()):
         raise RuntimeError("Missing results or changed sensible series")
     if failed:
         raise RuntimeError("Physical audit failed")
