@@ -53,11 +53,6 @@ std::optional<PressureSolveResult> PressureFallbackSolver::run(
         case ventilation::PressureTermination::Failure:
             terminationType = "FAILURE (計算失敗)";
             break;
-        case ventilation::PressureTermination::UserFailure:
-            terminationType = "USER_FAILURE (ユーザー関数エラー)";
-            break;
-        default:
-            terminationType = "UNKNOWN (" + std::to_string(summary.termination_code) + ")";
     }
     fallbackLog(1, "[圧力] 最終試行の終了理由: " + terminationType);
 

@@ -147,6 +147,9 @@ void testMixedOpeningWithDuct() {
             checked = true;
             return false;
         });
+        expectTrue(summary.termination_type == ventilation::PressureTermination::NoConvergence &&
+                   std::isfinite(summary.final_cost) && summary.final_cost > 0.0,
+                   "rejected mixed LM reports restored seed cost");
         expectTrue(checked && !rejected && pressures == p0 && flows == q0,
                    "rejected mixed LM restores every pressure and auxiliary flow");
         expectTrue(ventilation::tryFallbackLm(native.view(), 1e-6, 100, summary, [&] {

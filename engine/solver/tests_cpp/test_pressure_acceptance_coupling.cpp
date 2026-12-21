@@ -699,12 +699,15 @@ void testFallbackLogsConvergenceNotUnknown() {
     ventNet.buildFromData(nodes, vent, constants, logs);
     thermal.buildFromData(nodes, {}, vent, constants, logs);
 
+    simulation::TimestepSolveMetrics metrics;
     try {
-        (void)performCoupledStepCalculation(ventNet, thermal, constants, logs, timings, "log");
+        (void)performCoupledStepCalculation(ventNet, thermal, constants, logs, timings, "log", &metrics);
     } catch (const simulation::Error&) {
         // expected
     }
     const std::string text = logs.str();
+    expectTrue(metrics.pressureNewtonToCeres == 0 && metrics.pressureCeresCalls == 0,
+               "failed native solve does not count a Ceres transition");
     expectTrue(text.find("UNKNOWN (0)") == std::string::npos,
                "fallback log must not say UNKNOWN (0) for CONVERGENCE");
     // CONVERGENCE または NO_CONVERGENCE のどちらかが明示されていればよい

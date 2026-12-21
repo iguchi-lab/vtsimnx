@@ -94,10 +94,8 @@ void PressureSearch::searchPrimaryPressure(const SimulationConstants& constants,
             setup.newtonAttempted = true;
             setup.newtonIterations = newton.iterations;
             summary = ventilation::PressureSearchSummary{};
-            summary.initial_cost = newton.initialCost;
             summary.final_cost = newton.finalCost;
             summary.termination_type = newton.finished ? ventilation::PressureTermination::Converged : ventilation::PressureTermination::NoConvergence;
-            summary.num_successful_steps = newton.iterations;
             std::ostringstream oss;
             oss << std::scientific << std::setprecision(6)
                 << "Newton: " << (newton.finished ? "収束" : "未収束") << " | iter=" << newton.iterations
@@ -135,10 +133,8 @@ void PressureSearch::searchPrimaryPressure(const SimulationConstants& constants,
                       setup.pressures.begin());
             setup.newtonAccepted = true;
             summary = ventilation::PressureSearchSummary{};
-            summary.initial_cost = mixed.result.solve.initialCost;
             summary.final_cost = mixed.result.solve.finalCost;
             summary.termination_type = ventilation::PressureTermination::Converged;
-            summary.num_successful_steps = mixed.result.solve.iterations;
             setup.acceptedEvaluation.emplace(std::move(mixed.candidate->accepted));
             return;
         }
@@ -156,10 +152,8 @@ void PressureSearch::searchPrimaryPressure(const SimulationConstants& constants,
                       setup.pressures.begin());
             setup.newtonAccepted = true;
             summary = ventilation::PressureSearchSummary{};
-            summary.initial_cost = fan.solve.initialCost;
             summary.final_cost = fan.solve.finalCost;
             summary.termination_type = ventilation::PressureTermination::Converged;
-            summary.num_successful_steps = fan.iterations;
             setup.acceptedEvaluation.emplace(std::move(fan.candidate->accepted));
             return;
         }
