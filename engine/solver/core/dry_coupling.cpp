@@ -14,6 +14,7 @@
 #include <Eigen/Dense>
 #include <boost/range/iterator_range.hpp>
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdio>
 #include <optional>
@@ -156,7 +157,9 @@ struct Model {
     std::vector<Vertex>& walls;
     struct Recovery {
         Vertex target, inlet, other, reverseInlet;
-        double eta;
+        double eta, etaX;
+        Vertex supply;
+        bool exhaust;
         using Terms = std::vector<std::pair<std::size_t,double>>;
         Terms own, opposite;
     };
@@ -178,6 +181,22 @@ struct Model {
         for (const auto& [k,sign] : terms) m += sign * ev.flows[k].mass;
         return m;
     }
+    void addFlowColumns(Mat& jac, int row, std::size_t k, double factor,
+                        const Evaluation& ev) const {
+        const auto [a,b] = plan.ventilationLinks[k];
+        const auto& f = ev.flows[k];
+        if (pi[a] >= 0) jac(row,pi[a]) += factor*f.dp;
+        if (pi[b] >= 0) jac(row,pi[b]) -= factor*f.dp;
+        if (ti[a] >= 0) jac(row,np+ti[a]) += factor*f.ts;
+        if (ti[b] >= 0) jac(row,np+ti[b]) += factor*f.tt;
+    }
+
+    void addRecoveryMassColumns(Mat& jac, int row, const Recovery::Terms& terms,
+                                double factor, const Evaluation& ev) const {
+        if (factor == 0.) return;
+        for (const auto& [k,sign] : terms) addFlowColumns(jac,row,k,factor*sign,ev);
+    }
+
     std::vector<Recovery> recovery;
     std::vector<bool> boundary;
     std::vector<int> outlets;
@@ -306,7 +325,7 @@ struct Model {
         // outer phase trial; buildTerms includes the same scheduled drain
         // used by the sequential solve. The ordinary outer phase checks
         // still update the rates and reject a saturated candidate.
-        // Coil/HRV boundaries and material latent feedback remain excluded.
+        // Coil boundaries and material latent feedback remain excluded.
         water=std::make_unique<ReducedHumidity>(net,constants,existing);
         water->base.resize(count);
         water->storage.assign(count,0.);
@@ -335,6 +354,37 @@ struct Model {
         return true;
     }
 
+    bool addRecoveryHumidityRows(const Evaluation& ev) const {
+        auto& terms = water->terms;
+        for (const auto& r : recovery) {
+            const auto& n = tg[r.target];
+            // Boundary equations may replace only a massless, source-free,
+            // fixed HRV outlet. No physical moisture row may be discarded.
+            if (n.calc_x || n.v != 0. || n.moisture_capacity != 0. ||
+                !terms.moistureLinks[r.target].empty() || terms.genByVertex.count(r.target))
+                return false;
+            const double own = mass(r.own,ev), other = mass(r.opposite,ev);
+            const auto fraction = hrv::recoveryFraction(own,other,r.etaX);
+            const Vertex inlet = own < 0. ? r.reverseInlet : r.inlet;
+            terms.boundaryMix[r.target] = {{inlet,1.-fraction.value},{r.other,fraction.value}};
+            terms.updateVertices.push_back(r.target);
+        }
+        return true;
+    }
+
+    void addRecoveryHumiditySensitivity(const Evaluation& ev, Mat& rhs) const {
+        const auto& rows = water->network.humiditySolverContext().rowByVertex;
+        for (const auto& r : recovery) {
+            const double own = mass(r.own,ev), other = mass(r.opposite,ev);
+            const auto fraction = hrv::recoveryFraction(own,other,r.etaX);
+            const Vertex inlet = own < 0. ? r.reverseInlet : r.inlet;
+            const auto blend = hrv::recoveryBlend(ev.humidity[inlet],ev.humidity[r.other],fraction);
+            const int i = rows.at(r.target);
+            addRecoveryMassColumns(rhs,i,r.own,blend.dOwnMass,ev);
+            addRecoveryMassColumns(rhs,i,r.opposite,blend.dOtherMass,ev);
+        }
+    }
+
     // A_X X=b_X with P,T held at this candidate. The SparseLU factors from
     // that solve are also used for the response to every P/T column.
     bool restoreReducedHumidity(Evaluation& out, Mat& sensitivity, Result& result) const {
@@ -348,6 +398,7 @@ struct Model {
             flow.push_back({f.volume,f.ratio});
         }
         water->network.buildTerms(water->view,vent,water->terms,&flow);
+        if (!addRecoveryHumidityRows(out)) return false;
         ctx.xIterate=water->base; // fixed boundaries and the accepted history
         const auto stats=core::humidity::solveHumidityImplicitStep(
             tg,water->terms,water->dt,water->tolerance,ctx);
@@ -369,7 +420,8 @@ struct Model {
         };
         size_t k=0;
         for (auto e : boost::make_iterator_range(boost::edges(vg))) {
-            const auto& f=out.flows[k++];
+            const size_t branch = k++;
+            const auto& f=out.flows[branch];
             if (!vg[e].current_enabled || f.mass==0.) continue;
             const auto a=boost::source(e,vg), b=boost::target(e,vg);
             const auto av=plan.thermalIndex[a], bv=plan.thermalIndex[b];
@@ -378,16 +430,14 @@ struct Model {
             // The production implicit solver scales storage rows by dt/C.
             auto add=[&](Vertex v,double sign) {
                 const int r=row(v);
-                if (r<0) return;
+                if (r<0 || water->terms.boundaryMix.count(v)) return;
                 const double factor=-sign*scale(v)*up;
-                if (pi[a]>=0) rhs(r,pi[a])+=factor*f.dp;
-                if (pi[b]>=0) rhs(r,pi[b])-=factor*f.dp;
-                if (ti[a]>=0) rhs(r,np+ti[a])+=factor*f.ts;
-                if (ti[b]>=0) rhs(r,np+ti[b])+=factor*f.tt;
+                addFlowColumns(rhs,r,branch,factor,out);
             };
             add(av,1.);
             add(bv,-1.);
         }
+        addRecoveryHumiditySensitivity(out,rhs);
         sensitivity=ctx.solver->solve(rhs);
         if (ctx.solver->info()!=Eigen::Success || !sensitivity.allFinite()) return false;
         const double norm=rhs.norm();
@@ -567,7 +617,7 @@ struct Model {
             const auto& unit = tg[v];
             if (unit.type == "aircon" && (!hvac || !unit.calc_t)) return false;
             if (unit.type != "hrv") continue;
-            if (!hvac || unit.calc_t || extra[v]) return false;
+            if ((!hvac && !water) || unit.calc_t || extra[v]) return false;
             auto oa = keys.find(unit.outside_node), ra = keys.find(unit.in_node);
             if (oa == keys.end() || ra == keys.end()) return false;
             const auto params = hrv::readParams(unit);
@@ -578,12 +628,14 @@ struct Model {
             if (exhaustOut == keys.end()) exhaustOut = oa;
             auto supplyTerms = recoveryTerms(unit.outside_node,unit.key);
             auto exhaustTerms = recoveryTerms(unit.in_node,params.exhaust_node);
-            recovery.push_back({v,oa->second,ra->second,sa->second,params.eta_t,supplyTerms,exhaustTerms});
+            if (water && params.exhaust_node.empty()) return false;
+            recovery.push_back({v,oa->second,ra->second,sa->second,params.eta_t,params.eta_x,v,false,supplyTerms,exhaustTerms});
             if (!params.exhaust_node.empty()) {
                 auto ea = keys.find(params.exhaust_node);
                 if (ea == keys.end() || extra[ea->second] || tg[ea->second].calc_t) return false;
                 extra[ea->second] = true;
-                recovery.push_back({ea->second,ra->second,oa->second,exhaustOut->second,params.eta_t,exhaustTerms,supplyTerms});
+                recovery.push_back({ea->second,ra->second,oa->second,exhaustOut->second,
+                                    params.eta_t,params.eta_x,v,true,exhaustTerms,supplyTerms});
             }
         }
         for (const auto& r : recovery)
@@ -812,40 +864,59 @@ struct Model {
         add(j, ti[b], -1, f.tt);
     }
 
-    void addRecoveryRows(const Vec& y, Evaluation& out) const {
-        // Recovery rows: Tout - Tin - eta_eff*(Tother-Tin) = 0.
-        // Differentiate the signed mass flows of the two inlet branches.
+    struct RecoveryTemperature {
+        double value=0., dOwn=0., dOther=0.;
+        std::array<std::pair<Vertex,double>,3> t{}, x{};
+    };
+
+    // One boundary law for the Newton residual, analytic Jacobian, and
+    // reconstructed full-network residual. Exhaust energy depends on
+    // both outlet states when moist enthalpy is enabled.
+    template<class Temperature>
+    RecoveryTemperature recoveryTemperature(const Recovery& r, const Evaluation& ev,
+                                             Temperature temperature) const {
+        const double own = mass(r.own,ev), other = mass(r.opposite,ev);
+        const auto fraction = hrv::recoveryFraction(own,other,r.eta);
+        RecoveryTemperature result;
+        if (water && r.exhaust && own > 0. && other > 0.) {
+            const auto xe = hrv::recoveryFraction(own,other,r.etaX);
+            const hrv::AirState oa{temperature(r.other),ev.humidity[r.other]};
+            const hrv::AirState ra{temperature(r.inlet),ev.humidity[r.inlet]};
+            const auto e = hrv::moistExhaustTemperature(oa,ra,temperature(r.supply),
+                                                       ev.humidity[r.target],fraction,xe);
+            result.value=e.temperature;
+            result.dOwn=e.dOwnMass;
+            result.dOther=e.dOtherMass;
+            result.t={{{r.other,e.dOutdoor.t},{r.inlet,e.dReturn.t},{r.supply,e.dSupplyT}}};
+            result.x={{{r.other,e.dOutdoor.x},{r.inlet,e.dReturn.x},{r.target,e.dExhaustX}}};
+        } else {
+            const Vertex inlet = own < 0. ? r.reverseInlet : r.inlet;
+            const auto blend = hrv::recoveryBlend(temperature(inlet),temperature(r.other),fraction);
+            result.value=blend.value;
+            result.dOwn=blend.dOwnMass;
+            result.dOther=blend.dOtherMass;
+            result.t={{{inlet,blend.dInlet},{r.other,blend.dOther},{inlet,0.}}};
+        }
+        return result;
+    }
+
+    void addRecoveryRows(const Vec& y, Evaluation& out, const Mat* sensitivity=nullptr) const {
         for (const auto& r : recovery) {
             const int i = plan.row[r.target];
-            const double own = mass(r.own,out), other = mass(r.opposite,out);
-            const auto fraction = hrv::recoveryFraction(own,other,r.eta);
-            const Vertex inlet = own < 0. ? r.reverseInlet : r.inlet;
             auto temperature = [&](Vertex v) {
                 const int t = plan.row[v];
                 return t >= 0 ? y[np+t] : tg[v].current_t;
             };
-            const auto blend = hrv::recoveryBlend(temperature(inlet),temperature(r.other),fraction);
-            out.residual[np+i] -= blend.value;
-            auto tempColumn = [&](Vertex v,double value) {
+            const auto boundaryState = recoveryTemperature(r,out,temperature);
+            out.residual[np+i] -= boundaryState.value;
+            for (const auto& [v,coeff] : boundaryState.t) {
                 const int t = plan.row[v];
-                if (t >= 0) out.frozen(i,t) -= value;
-            };
-            tempColumn(inlet,blend.dInlet);
-            tempColumn(r.other,blend.dOther);
-            auto massColumns = [&](const Recovery::Terms& terms,double factor) {
-                if (factor == 0.) return;
-                for (const auto& [k,sign] : terms) {
-                    const auto [a,b] = plan.ventilationLinks[k];
-                    const auto& f = out.flows[k];
-                    const double d = -factor*sign;
-                    if (pi[a] >= 0) out.jac(np+i,pi[a]) += d*f.dp;
-                    if (pi[b] >= 0) out.jac(np+i,pi[b]) -= d*f.dp;
-                    if (ti[a] >= 0) out.jac(np+i,np+ti[a]) += d*f.ts;
-                    if (ti[b] >= 0) out.jac(np+i,np+ti[b]) += d*f.tt;
-                }
-            };
-            massColumns(r.own,blend.dOwnMass);
-            massColumns(r.opposite,blend.dOtherMass);
+                if (t >= 0) out.frozen(i,t) -= coeff;
+            }
+            for (const auto& [v,coeff] : boundaryState.x)
+                addReducedHumidityColumn(out,sensitivity,np+i,v,-coeff);
+            addRecoveryMassColumns(out.jac,np+i,r.own,-boundaryState.dOwn,out);
+            addRecoveryMassColumns(out.jac,np+i,r.opposite,-boundaryState.dOther,out);
         }
     }
 
@@ -875,7 +946,10 @@ struct Model {
     }
 
     bool addReducedTransport(const Vec& y, Evaluation& out, Result& result) const {
-        if (!water) return true;
+        if (!water) {
+            addRecoveryRows(y,out);
+            return true;
+        }
         Mat sensitivity;
         if (!restoreReducedHumidity(out,sensitivity,result)) return false;
         addReducedStorage(y,out,sensitivity);
@@ -885,6 +959,7 @@ struct Model {
             addTransport(a,b,ventilationTemperature(y,a),ventilationTemperature(y,b),
                          {f.volume,f.mass,f.dp,f.ts,f.tt},out,&sensitivity);
         }
+        addRecoveryRows(y,out,&sensitivity);
         return true;
     }
 
@@ -918,7 +993,6 @@ struct Model {
             out.mass=out.heat=INFINITY;
             return out;
         }
-        addRecoveryRows(y, out);
         applyEquipmentRows(y, out);
         out.mass = np ? out.residual.head(np).lpNorm<Eigen::Infinity>() : 0.;
         out.heat = out.residual.tail(size-np).lpNorm<Eigen::Infinity>();
@@ -976,14 +1050,13 @@ struct Model {
                     : f.mass * archenv::SPECIFIC_HEAT_AIR * (tb-ta);
         }
         for (const auto& r : recovery) {
-            const double own = mass(r.own,ev), other = mass(r.opposite,ev);
-            const auto f = hrv::recoveryFraction(own,other,r.eta);
             auto temperature = [&](Vertex v) {
                 const int t = plan.row[v];
                 return t >= 0 ? x[t] : tg[v].current_t;
             };
-            const double tin = temperature(own < 0. ? r.reverseInlet : r.inlet);
-            residual[plan.row[r.target]] -= hrv::recoveryBlend(tin,temperature(r.other),f).value;
+            residual[plan.row[r.target]] -= recoveryTemperature(r,ev,temperature).value;
+            if (water && !aircon::latent::unsaturatedBeforeAndAfterSerialization(
+                    temperature(r.target),ev.humidity[r.target])) return false;
         }
         for (double r : residual) {
             if (!std::isfinite(r)) return false;
@@ -1231,6 +1304,18 @@ struct TrialCandidate {
         return true;
     }
 
+    void commitRecoveryHumidity(VentilationNetwork& vent, ThermalNetwork& thermal) const {
+        if (!model.water) return;
+        auto& tg = thermal.getGraph();
+        auto& vg = vent.getGraph();
+        const auto& keys = vent.getKeyToVertex();
+        for (const auto& r : model.recovery) {
+            tg[r.target].current_x=ev.humidity[r.target];
+            const auto it=keys.find(tg[r.target].key);
+            if (it!=keys.end()) vg[it->second].current_x=ev.humidity[r.target];
+        }
+    }
+
     void finish(VentilationNetwork& vent, ThermalNetwork& thermal,
                 const SimulationConstants& constants, bool direct) const {
         auto& graph = vent.getGraph();
@@ -1240,6 +1325,9 @@ struct TrialCandidate {
             if (model.ti[v]>=0) graph[v].current_t=y[np+model.ti[v]];
         }
         if (direct) {
+            // HRV outlet humidity is a boundary for the ordinary water
+            // update; commit only these derived boundaries after all checks.
+            commitRecoveryHumidity(vent,thermal);
             vent.refreshDensityCache();
             vent.setLastPressureConverged(true);
             thermal.syncFlowRatesFromVentilationNetwork(vent);
@@ -1250,8 +1338,8 @@ struct TrialCandidate {
                 aircon::latent::applySupplyHumidityToAirconNode(
                     thermal, ac.key, ev.coolingLoads, aircon::tol::kSupplyX, 1.);
             }
-            // The water-reduced trial does not apply humidity here. The
-            // ordinary humidity update reuses the accepted matrix/solution
+            // The water-reduced trial does not apply room/material humidity
+            // here. The ordinary humidity update reuses the matrix/solution
             // when signatures match and applies X through its existing
             // state/diagnostic path before acceptance.
             // The outer accepted-state check computes heat rates and thermal diagnostics.
