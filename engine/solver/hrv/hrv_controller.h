@@ -44,6 +44,20 @@ inline Blend recoveryBlend(double inlet, double other, const Fraction& f) {
             f.dOwn * difference, f.dOther * difference};
 }
 
+struct AirState { double t, x; };
+
+// Exhaust temperature from opposing total enthalpy transfer. The
+// supply temperature and exhaust humidity are independent arguments;
+// their own mixing rows/chain rule supply the remaining derivatives.
+// Only called when both streams are forward, so fractions are bounded.
+struct MoistExhaust {
+    double temperature;
+    AirState dOutdoor, dReturn;
+    double dSupplyT, dExhaustX, dOwnMass, dOtherMass;
+};
+MoistExhaust moistExhaustTemperature(AirState outdoor, AirState room,
+    double supplyT, double exhaustX, const Fraction& te, const Fraction& xe);
+
 struct BoundaryError {
     double temperature = 0., humidity = 0.;
 };

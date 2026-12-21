@@ -44,6 +44,25 @@ HrvParams readParams(const VertexProperties& node) {
     return p;
 }
 
+MoistExhaust moistExhaustTemperature(AirState oa, AirState ra, double supplyT,
+                                      double exhaustX, const Fraction& te, const Fraction& xe) {
+    using namespace thermal_moist_air;
+    const double cpv = archenv::SPECIFIC_HEAT_WATER_VAPOR;
+    const double lv = archenv::LATENT_HEAT_VAPORIZATION;
+    const double dt = ra.t-oa.t, dx = ra.x-oa.x;
+    const double cpOA = moistAirCp(oa.x), cpEA = moistAirCp(exhaustX);
+    const double hsX = lv + cpv*supplyT;
+    const double dh = cpOA*te.value*dt + xe.value*dx*hsX;
+    const double he = moistAirEnthalpy(ra.t,ra.x) - dh;
+    const double t = (he - lv*exhaustX)/cpEA;
+    return {t,
+        {cpOA*te.value/cpEA, (xe.value*hsX-cpv*te.value*dt)/cpEA},
+        {(moistAirCp(ra.x)-cpOA*te.value)/cpEA, (lv+cpv*ra.t-xe.value*hsX)/cpEA},
+        -xe.value*dx*cpv/cpEA, -(lv+cpv*t)/cpEA,
+        -(cpOA*dt*te.dOwn+dx*hsX*xe.dOwn)/cpEA,
+        -(cpOA*dt*te.dOther+dx*hsX*xe.dOther)/cpEA};
+}
+
 namespace {
 std::vector<std::string> listHrvKeys(const ThermalNetwork& thermalNetwork) {
     std::vector<std::string> keys;
@@ -74,24 +93,23 @@ double directedMass(const VentilationNetwork& vent, const std::string& from, con
     return mass;
 }
 
-struct State { double t, x; };
 struct Boundaries {
-    State supply, exhaust;
+    AirState supply, exhaust;
     double ms, me;
 };
-State state(const VertexProperties& node) { return {node.current_t, node.current_x}; }
+AirState state(const VertexProperties& node) { return {node.current_t, node.current_x}; }
 
 Boundaries calculate(const VertexProperties& node, const HrvParams& p,
                      const ThermalNetwork& thermal, const VentilationNetwork& vent,
                      bool moistEnthalpy) {
     const auto& g = thermal.getGraph();
     const auto& keys = thermal.getKeyToVertex();
-    auto get = [&](const std::string& key, State fallback) {
+    auto get = [&](const std::string& key, AirState fallback) {
         const auto it = keys.find(key);
         return it == keys.end() ? fallback : state(g[it->second]);
     };
-    const State oa = get(node.outside_node, state(node));
-    const State ra = get(node.in_node, state(node));
+    const AirState oa = get(node.outside_node, state(node));
+    const AirState ra = get(node.in_node, state(node));
     const double ms = directedMass(vent,node.outside_node,node.key);
     const double me = directedMass(vent,node.in_node,p.exhaust_node);
     const auto ts = recoveryFraction(ms,me,p.eta_t);
@@ -105,12 +123,7 @@ Boundaries calculate(const VertexProperties& node, const HrvParams& p,
     // In enthalpy mode use the same h(T,x) as air transport. Derive exhaust
     // temperature from the opposing enthalpy transfer and water transfer.
     if (moistEnthalpy && ms > 0. && me > 0.) {
-        using namespace thermal_moist_air;
-        const double dhPerExhaust = moistAirCp(oa.x)*te.value*(ra.t-oa.t) +
-            xe.value*(ra.x-oa.x)*(archenv::LATENT_HEAT_VAPORIZATION +
-                           archenv::SPECIFIC_HEAT_WATER_VAPOR*b.supply.t);
-        const double he = moistAirEnthalpy(ra.t,ra.x) - dhPerExhaust;
-        b.exhaust.t = (he - archenv::LATENT_HEAT_VAPORIZATION*b.exhaust.x)/moistAirCp(b.exhaust.x);
+        b.exhaust.t = moistExhaustTemperature(oa,ra,b.supply.t,b.exhaust.x,te,xe).temperature;
     }
     return b;
 }
@@ -140,7 +153,7 @@ void updateSupplyBoundaries(ThermalNetwork& thermal,
                                      std::ostream& logs, int logVerbosity,
                                      bool updateTemperature, bool updateHumidity) {
     auto& g = thermal.getGraph();
-    forEachBoundary(thermal,vent,moistEnthalpy,[&](Vertex v, State next, const Boundaries&) {
+    forEachBoundary(thermal,vent,moistEnthalpy,[&](Vertex v, AirState next, const Boundaries&) {
         auto& node = g[v];
         if (updateTemperature) node.current_t = next.t;
         if (updateHumidity) node.current_x = next.x;
@@ -153,7 +166,7 @@ BoundaryError boundaryError(const ThermalNetwork& thermal, const VentilationNetw
                             bool moistEnthalpy, std::ostream* diagnostics) {
     BoundaryError error;
     const auto& g = thermal.getGraph();
-    forEachBoundary(thermal,vent,moistEnthalpy,[&](Vertex v, State next, const Boundaries& b) {
+    forEachBoundary(thermal,vent,moistEnthalpy,[&](Vertex v, AirState next, const Boundaries& b) {
         const double dt = next.t-g[v].current_t;
         const double dx = next.x-g[v].current_x;
         error.temperature = std::max(error.temperature,std::abs(dt));
