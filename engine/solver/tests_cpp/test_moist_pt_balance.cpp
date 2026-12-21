@@ -28,13 +28,13 @@ struct Case {
     int rooms;
     double dt, direction, volume, generation, sorption;
     bool densityDependent = false;
+    double materialInitial = 0.011;
     double oldT(int i) const { return 20. + i; }
     double oldX(int i) const { return 0.007 + 0.001*i; }
     double storage() const { return archenv::DENSITY_DRY_AIR * volume / dt; }
     static constexpr double materialCap = 35.;
     static constexpr double sourceW = 35.;
     static constexpr double outsideX = 0.006;
-    static constexpr double materialX = 0.011;
     static constexpr double lv = archenv::LATENT_HEAT_VAPORIZATION;
     static constexpr double cpv = archenv::SPECIFIC_HEAT_WATER_VAPOR;
 };
@@ -133,7 +133,7 @@ void audit(const Case& c, const State& s) {
             c.generation*(Case::lv + Case::cpv*s.t[i]);
         require(std::abs(in-out)<1e-11, "dry air balance");
         require(std::abs(water)<1e-11, "vapour balance");
-        require(std::abs(Case::materialCap*(xm-Case::materialX)/c.dt + transfer)<1e-11,
+        require(std::abs(Case::materialCap*(xm-c.materialInitial)/c.dt + transfer)<1e-11,
                 "material balance");
         require(std::abs(heat)<1e-5, "enthalpy balance");
     }
@@ -235,7 +235,7 @@ State initialState(const Case& c) {
         s.p[i]=s.p[n]*(n-i)/(n+1.);
         s.t[i]=c.oldT(i);
         s.x[i]=c.oldX(i);
-        s.x[n+2+i]=Case::materialX;
+        s.x[n+2+i]=c.materialInitial;
     }
     return s;
 }
@@ -285,7 +285,7 @@ FullEvaluation evaluatePTX(const Case& c, const State& s) {
 
         const double exchange=c.sorption*(s.x[i]-s.x[material]);
         r[x]=c.storage()*(s.x[i]-c.oldX(i))+exchange-c.generation;
-        r[m]=Case::materialCap*(s.x[material]-Case::materialX)/c.dt-exchange;
+        r[m]=Case::materialCap*(s.x[material]-c.materialInitial)/c.dt-exchange;
         j(x,x)=c.storage()+c.sorption;
         j(x,m)=j(m,x)=-c.sorption;
         j(m,m)=Case::materialCap/c.dt+c.sorption;
@@ -383,7 +383,7 @@ void checkPTXJacobian(const Case& c,const State& s) {
 void restoreMaterialHumidity(const Case& c, State& s) {
     const double inventory = Case::materialCap/c.dt;
     for (int i=0;i<c.rooms;++i)
-        s.x[c.rooms+2+i] = (inventory*Case::materialX+c.sorption*s.x[i])/
+        s.x[c.rooms+2+i] = (inventory*c.materialInitial+c.sorption*s.x[i])/
                            (inventory+c.sorption);
 }
 
@@ -394,7 +394,8 @@ enum class Reduction { None, Material, AllHumidity };
 // product-rule terms ±X_up ∂m/∂X. Add those to the same scaled rows,
 // and differentiate the converged nonlinear water residual, not one
 // intermediate frozen-flow iteration.
-Mat reducedPTJacobian(const Case& c, const State& s, const FullEvaluation& e, WaterStep& water) {
+Mat reducedPTJacobian(const Case& c, const State& s, const FullEvaluation& e, WaterStep& water,
+                      Mat* sensitivityOut=nullptr) {
     const int n=c.rooms, k=2*n;
     Vec scale=Vec::Ones(k);
     if (c.storage()>0.) scale.head(n).setConstant(1./c.storage());
@@ -426,6 +427,7 @@ Mat reducedPTJacobian(const Case& c, const State& s, const FullEvaluation& e, Wa
     }
     require(sensitivity.allFinite(),"humidity sensitivity");
     require((actual*sensitivity-rhs).cwiseAbs().maxCoeff()<1e-11,"humidity sensitivity residual");
+    if (sensitivityOut) *sensitivityOut=sensitivity;
     return e.jacobian.topLeftCorner(k,k)+e.jacobian.topRightCorner(k,k)*sensitivity;
 }
 
@@ -513,6 +515,184 @@ State runPTX(const Case& c, Reduction reduction=Reduction::None) {
     throw std::runtime_error("full P,T,X iteration limit");
 }
 
+// Test-only candidate for a thermally resolved adsorbing/desorbing
+// material. No parser guard or existing latent source allocation changes.
+// The gas phase uses the existing moist-air enthalpy reference. Exchange
+// carries the vapour enthalpy at its upstream temperature into the other
+// energy ledger; the pair is equal and opposite. Material energy here is
+// a prescribed thermal capacitance (bound-water-reference model), not a
+// validated sorption isotherm or heat-of-sorption material model.
+struct PhaseState {
+    State air;
+    Vec materialT;
+};
+constexpr double phaseUA=6., phaseHeatCapacity=120000.;
+double previousMaterialT(int i) { return 19.+.5*i; }
+
+FullEvaluation evaluatePhase(const Case& c,const PhaseState& s) {
+    const int n=c.rooms, k=4*n;
+    const auto base=evaluatePTX(c,s.air);
+    FullEvaluation e{Vec::Zero(5*n),Mat::Zero(5*n,5*n)};
+    e.residual.head(k)=base.residual;
+    e.jacobian.topLeftCorner(k,k)=base.jacobian;
+    for (int i=0;i<n;++i) {
+        const int a=n+i, xa=2*n+i, xm=3*n+i, m=k+i;
+        const double t=s.air.t[i], tm=s.materialT[i];
+        const double exchange=c.sorption*(s.air.x[i]-s.air.x[n+2+i]);
+        const double h=Case::lv+Case::cpv*(exchange>=0. ? t : tm);
+        const double Q=exchange*h;
+        e.residual[a]+=phaseUA*(t-tm)+Q;
+        e.residual[m]=phaseHeatCapacity/c.dt*(tm-previousMaterialT(i))+phaseUA*(tm-t)-Q;
+        e.jacobian(a,a)+=phaseUA;
+        e.jacobian(a,m)-=phaseUA;
+        e.jacobian(m,a)-=phaseUA;
+        e.jacobian(m,m)+=phaseUA+phaseHeatCapacity/c.dt;
+        auto antisymmetric=[&](int col,double dQ) {
+            e.jacobian(a,col)+=dQ;
+            e.jacobian(m,col)-=dQ;
+        };
+        antisymmetric(xa,c.sorption*h);
+        antisymmetric(xm,-c.sorption*h);
+        antisymmetric(exchange>=0. ? a : m,exchange*Case::cpv);
+    }
+    return e;
+}
+
+PhaseState phaseMove(const Case& c,const PhaseState& s,const Vec& delta) {
+    return {movedPTX(c,s.air,delta.head(4*c.rooms)),s.materialT+delta.tail(c.rooms)};
+}
+
+// PT + material-temperature rows are retained; all water unknowns are
+// eliminated against the same production water matrix / nonlinear tangent.
+int phaseRetained(int i,int n) { return i<2*n ? i : i+2*n; }
+Mat phaseReduced(const Case& c,const PhaseState& s,const FullEvaluation& e,WaterStep& water) {
+    const int n=c.rooms;
+    Mat S;
+    reducedPTJacobian(c,s.air,evaluatePTX(c,s.air),water,&S);
+    Mat sensitivity=Mat::Zero(2*n,3*n);
+    sensitivity.leftCols(2*n)=S;
+    Mat J(3*n,3*n), cross(3*n,2*n);
+    for (int i=0;i<3*n;++i) {
+        const int r=phaseRetained(i,n);
+        for (int j=0;j<3*n;++j) J(i,j)=e.jacobian(r,phaseRetained(j,n));
+        cross.row(i)=e.jacobian.block(r,2*n,1,2*n);
+    }
+    return J+cross*sensitivity;
+}
+Vec phaseRetainedVec(const Vec& v,int n) {
+    Vec r(3*n);
+    r.head(2*n)=v.head(2*n);
+    r.tail(n)=v.tail(n);
+    return r;
+}
+
+void auditPhase(const Case& c,const PhaseState& s) {
+    const int n=c.rooms;
+    const auto f=flows(c,s.air);
+    auto h=[](double t,double x) { return archenv::SPECIFIC_HEAT_AIR*t+
+        x*(Case::lv+Case::cpv*t); };
+    for (int i=0;i<n;++i) {
+        const int up=c.direction>0 ? f[i].a : f[i+1].b;
+        const double in=std::abs(f[c.direction>0 ? i : i+1].f.mass);
+        const double out=std::abs(f[c.direction>0 ? i+1 : i].f.mass);
+        const double t=s.air.t[i], tm=s.materialT[i], xa=s.air.x[i], xm=s.air.x[n+2+i];
+        const double exchange=c.sorption*(xa-xm);
+        const double phase=exchange*(Case::lv+Case::cpv*(exchange>=0. ? t : tm));
+        const double wa=c.storage()*(xa-c.oldX(i))+out*xa-in*s.air.x[up]-c.generation+exchange;
+        const double wm=Case::materialCap*(xm-c.materialInitial)/c.dt-exchange;
+        const double airHeat=c.storage()*(h(t,xa)-h(c.oldT(i),c.oldX(i)))+
+            out*h(t,xa)-in*h(s.air.t[up],s.air.x[up])-Case::sourceW-
+            c.generation*(Case::lv+Case::cpv*t);
+        const double materialHeat=phaseHeatCapacity/c.dt*(tm-previousMaterialT(i));
+        require(std::abs(in-out)<1e-11,"phase dry-air balance");
+        require(std::abs(wa)<1e-11 && std::abs(wm)<1e-11,"phase independent water balance");
+        require(std::abs(airHeat+phaseUA*(t-tm)+phase)<1e-5,"phase air enthalpy balance");
+        require(std::abs(materialHeat+phaseUA*(tm-t)-phase)<1e-5,"phase material energy balance");
+        require(std::abs(airHeat+materialHeat)<1e-5,"phase combined enthalpy balance");
+    }
+}
+
+void checkPhaseJac(const Case& c,const PhaseState& s,WaterStep& water,bool reduced) {
+    const int n=c.rooms, k=reduced ? 3*n : 5*n;
+    Vec u(5*n),w(5*n);
+    u.head(4*n)=unknownScale(n); u.tail(n).setConstant(10.);
+    w.head(4*n)=residualScale(n); w.tail(n).setConstant(100.);
+    const Vec uc=reduced ? phaseRetainedVec(u,n) : u;
+    const Vec wc=reduced ? phaseRetainedVec(w,n) : w;
+    const auto e=evaluatePhase(c,s);
+    const Mat J=reduced ? phaseReduced(c,s,e,water) : e.jacobian;
+    const Mat scaled=wc.cwiseInverse().asDiagonal()*J*uc.asDiagonal();
+    for (int col=0;col<k;++col) {
+        Vec dx=Vec::Zero(5*n);
+        dx[reduced ? phaseRetained(col,n) : col]=1e-5*uc[col];
+        auto plus=phaseMove(c,s,dx),minus=phaseMove(c,s,-dx);
+        if (reduced) {
+            water.restore(c,plus.air);
+            water.restore(c,minus.air);
+        }
+        Vec num=evaluatePhase(c,plus).residual-evaluatePhase(c,minus).residual;
+        if (reduced) num=phaseRetainedVec(num,n);
+        num=num.cwiseQuotient(wc)/(2e-5);
+        for (int row=0;row<k;++row) {
+            const double scale=std::max({1.,std::abs(num[row]),std::abs(scaled(row,col))});
+            require(std::abs(num[row]-scaled(row,col))<=3e-6*scale,
+                    "phase full/reduced finite-difference Jacobian");
+        }
+    }
+}
+
+PhaseState runPhase(const Case& c,bool reduced) {
+    const int n=c.rooms,k=reduced ? 3*n : 5*n;
+    PhaseState s{initialState(c),Vec::Zero(n)};
+    for (int i=0;i<n;++i) s.materialT[i]=previousMaterialT(i);
+    WaterStep water(c,s.air);
+    Vec u(5*n),w(5*n);
+    u.head(4*n)=unknownScale(n); u.tail(n).setConstant(10.);
+    w.head(4*n)=residualScale(n); w.tail(n).setConstant(100.);
+    const Vec uc=reduced ? phaseRetainedVec(u,n) : u;
+    const Vec wc=reduced ? phaseRetainedVec(w,n) : w;
+    if (reduced) {
+        water.restore(c,s.air);
+        for (int i=0;i<n;++i) {
+            require(water.terms.phaseChangeLinks[i].size()==1 &&
+                    water.terms.phaseChangeLinks[n+2+i].size()==1,
+                    "phase designation from production water terms");
+        }
+    }
+    checkPhaseJac(c,s,water,reduced);
+    if (reduced) water.restore(c,s.air);
+    for (int it=0;it<60;++it) {
+        auto e=evaluatePhase(c,s);
+        Vec residual=e.residual.cwiseQuotient(w);
+        const double norm=residual.cwiseAbs().maxCoeff();
+        if (norm<1e-10) {
+            auditPhase(c,s);
+            checkPhaseJac(c,s,water,reduced);
+            return s;
+        }
+        Mat J=reduced ? phaseReduced(c,s,e,water) : e.jacobian;
+        if (reduced) residual=phaseRetainedVec(residual,n);
+        const Mat scaled=wc.cwiseInverse().asDiagonal()*J*uc.asDiagonal();
+        const auto lu=scaled.fullPivLu();
+        require(lu.isInvertible(),"phase coupled Jacobian singular");
+        const Vec step=uc.cwiseProduct(lu.solve(-residual));
+        Vec dx=Vec::Zero(5*n);
+        for (int i=0;i<k;++i) dx[reduced ? phaseRetained(i,n) : i]=step[i];
+        bool done=false;
+        for (double alpha=1.;alpha>=1./1024.;alpha*=.5) {
+            auto trial=phaseMove(c,s,alpha*dx);
+            try {
+                if (reduced) water.restore(c,trial.air);
+                if (*std::min_element(trial.air.x.begin(),trial.air.x.end())<0.) continue;
+                const auto r=evaluatePhase(c,trial).residual.cwiseQuotient(w).cwiseAbs().maxCoeff();
+                if (r<norm) { s=std::move(trial);done=true;break; }
+            } catch (const std::runtime_error&) {}
+        }
+        require(done,"phase coupled line search");
+    }
+    throw std::runtime_error("phase coupled iteration limit");
+}
+
 } // namespace
 
 int main() {
@@ -560,6 +740,20 @@ int main() {
                 for (std::size_t i=0;i<full.x.size();++i)
                     require(std::abs(full.x[i]-reduced.x[i])<1e-11,"moist-density reduced humidity");
             }
-    tuning=saved;
     std::cout << "32 moist-density full PTX and nonlinear all-X reduction cases passed\n";
+    for (int rooms : {1,2}) for (double dt : {60.,3600.})
+        for (double direction : {-1.,1.}) for (bool density : {false,true})
+            for (double materialInitial : {.002,.018}) {
+                tuning.moistDensity=density;
+                tuning.openingDensityUpwind=true;
+                Case c{rooms,dt,direction,42.,2e-5,.002,density,materialInitial};
+                const auto full=runPhase(c,false), reduced=runPhase(c,true);
+                require((full.air.p-reduced.air.p).cwiseAbs().maxCoeff()<1e-8,"phase reduced P");
+                require((full.air.t-reduced.air.t).cwiseAbs().maxCoeff()<1e-7,"phase reduced T");
+                require((full.materialT-reduced.materialT).cwiseAbs().maxCoeff()<1e-7,"phase reduced material T");
+                for (std::size_t i=0;i<full.air.x.size();++i)
+                    require(std::abs(full.air.x[i]-reduced.air.x[i])<1e-11,"phase reduced X");
+            }
+    tuning=saved;
+    std::cout << "32 test-only material phase enthalpy full/reduced PTX cases passed\n";
 }
