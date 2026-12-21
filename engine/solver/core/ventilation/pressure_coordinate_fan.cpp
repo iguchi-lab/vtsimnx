@@ -49,14 +49,15 @@ std::optional<CoordinateModel> makeCoordinateModel(
     CoordinateModel model{flow.extractVertexPressures(setup.pressures,setup.vertexToParameterIndexVec),
                           std::vector<bool>(n), std::vector<std::vector<Incident>>(n)};
     std::vector<std::vector<Vertex>> adjacent(n);
-    std::vector<bool> anchored(n,false);
+    std::vector<int> component(n,-1);
+    std::vector<std::pair<Vertex,Vertex>> fanLinks;
     std::queue<Vertex> walk;
     std::vector<double> dry(n);
     const bool mass=flow_curve::massBalance();
     for (Vertex i=0;i<n;++i) {
         if (!std::isfinite(model.pressures[i])) return std::nullopt;
         model.fixed[i]=setup.vertexToParameterIndexVec[i]<0;
-        if (model.fixed[i]) { anchored[i]=true; walk.push(i); }
+        if (model.fixed[i]) { component[i]=0; walk.push(i); }
         dry[i]=mass ? dryDensity(g[i].current_t,g[i].current_x) : 1.;
         if (!positive(dry[i])) return std::nullopt;
     }
@@ -66,7 +67,7 @@ std::optional<CoordinateModel> makeCoordinateModel(
         if (a==b || (model.fixed[a] && model.fixed[b])) continue;
         const auto law=FlowCalculation::resolveFlowLaw(g[e]);
         if (law==FlowLaw::Disabled) continue;
-        if (law==FlowLaw::Fan) fan=true;
+        if (law==FlowLaw::Fan) { fan=true; fanLinks.emplace_back(a,b); }
         else if (law!=FlowLaw::FixedVolume) {
             if (!positivePassiveBranch(g[e],law)) return std::nullopt;
             adjacent[a].push_back(b);
@@ -79,16 +80,33 @@ std::optional<CoordinateModel> makeCoordinateModel(
         model.incident[b].push_back({e,-1.,rp,rm});
     }
     if (!fan) return std::nullopt;
-    // A saturated fan is not a pressure reference. Every unknown must
-    // connect to fixed pressure through positive passive conductances.
-    while (!walk.empty()) {
-        const auto i=walk.front();walk.pop();
-        for (auto j:adjacent[i]) if (!anchored[j]) {
-            anchored[j]=true;walk.push(j);
+    // Fixed pressure components first. A floating passive component
+    // needs only one temporary gauge during the coordinate sweeps.
+    // This is NOT a fixed network node; all physical rows (including
+    // the gauge vertex) remain in the existing native solver and audit.
+    auto propagate=[&](int label) {
+        while (!walk.empty()) {
+            const auto i=walk.front();walk.pop();
+            for (auto j:adjacent[i]) if (component[j]<0) {
+                component[j]=label;walk.push(j);
+            }
         }
+    };
+    propagate(0);
+    int label=0;
+    for (Vertex i=0;i<n;++i) {
+        if (component[i]>=0) continue;
+        if (adjacent[i].empty()) return std::nullopt;
+        component[i]=++label;
+        model.fixed[i]=true;
+        walk.push(i);
+        propagate(label);
     }
-    for (Vertex i=0;i<n;++i)
-        if (!model.fixed[i]&&!anchored[i]) return std::nullopt;
+    // A fan crossing separate passive components could determine their
+    // relative pressure. Do not suppress that degree of freedom by
+    // assigning two gauges. A saturated fan alone is not a reference.
+    for (const auto& [a,b]:fanLinks)
+        if (component[a]!=component[b]) return std::nullopt;
     return model;
 }
 

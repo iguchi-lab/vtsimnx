@@ -24,7 +24,7 @@ def power(dp, k, n):
     return np.where(abs(dp)>=limit,k*np.sign(dp)*abs(dp)**(1./n),
                     k*limit**(1./n-1.)*dp)
 
-def make_case(size, spread, seed, variant):
+def make_case(size, spread, seed, variant, floating=False):
     rng = np.random.default_rng(seed)
     use_mass=bool(seed%2)
     expected=rng.integers(-80,81,size=(HOURS//2,size))/4.
@@ -36,10 +36,10 @@ def make_case(size, spread, seed, variant):
     rho=101325./(287.055*(t+273.15))
     dry=rho/(1.+x/.622) if use_mass else rho
     rho_pressure=dry*(1.+x) if use_mass else rho
-    chain={(i,i+1) for i in range(size)}
+    chain={(i,i+1) for i in range(1 if floating else 0,size)}
     pairs=set(chain)
     for i in range(1,size+1):
-        if rng.random()<.35: pairs.add((0,i))
+        if not floating and rng.random()<.35: pairs.add((0,i))
         if rng.random()<.55:
             j=int(rng.integers(1,size+1))
             if i!=j: pairs.add(tuple(sorted((i,j))))
@@ -105,26 +105,32 @@ def make_case(size, spread, seed, variant):
 
 @pytest.mark.physics
 @requires_solver
-def test_fan_coordinate_seed_without_ceres(solver_workdir):
-    # The previously manufactured 64-node / 4-decade / seed 3
-    # moist-mass circuit required two Ceres calls despite a valid root.
-    raw, expected, design, names=make_case(64,4,3,"fan")
+@pytest.mark.parametrize("size,seed,floating",[(64,3,False),(22,0,True)])
+def test_fan_coordinate_seed_without_ceres(solver_workdir,size,seed,floating):
+    # Both the anchored moist-mass and floating volume fan fixtures
+    # originally required two Ceres calls despite a valid physical root.
+    raw, expected, design, names=make_case(size,4,seed,"fan",floating)
     out,art=run_from_raw(raw_config=raw,run_id="fan_coordinate_manufactured",
         tmp_base_dir=solver_workdir,add_surface=False,add_capacity=False,
         add_moisture_capacity=False)
     pk,pv=read_series_matrix(art,out,"vent_pressure")
-    qk,qv=read_series_matrix(art,out,"vent_mass_flow_rate")
+    mass=raw["simulation"]["ventilation_balance"]=="mass"
+    qk,qv=read_series_matrix(art,out,"vent_mass_flow_rate" if mass else "vent_flow_rate")
     pressure=np.asarray(pv,dtype=float)[:,[pk.index(x) for x in names[1:-2]]]
     q=np.asarray(qv,dtype=float)
     assert pressure.shape==expected.shape and len(q)==HOURS
     assert np.isfinite(pressure).all() and np.isfinite(q).all()
-    assert float(np.max(abs(pressure-expected)))<1e-3
+    delta=pressure-expected
+    if floating: delta-=delta.mean(axis=1,keepdims=True)
+    assert float(np.max(abs(delta)))<1e-3
     balance=np.zeros((HOURS,len(names)))
     rounding=np.zeros_like(balance)
     for u,v,key,target in design:
         actual=q[:,qk.index(key)]
-        ulp=np.abs(np.spacing(actual.astype(np.float32))).astype(float)/1.2
-        actual=actual/1.2
+        ulp=np.abs(np.spacing(actual.astype(np.float32))).astype(float)
+        if mass:
+            actual=actual/1.2
+            ulp=ulp/1.2
         balance[:,u]-=actual
         balance[:,v]+=actual
         rounding[:,u]+=ulp
