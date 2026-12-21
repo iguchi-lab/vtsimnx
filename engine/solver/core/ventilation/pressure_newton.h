@@ -49,6 +49,7 @@ struct PressureNewtonOptions {
     int maxBacktracks = 30;
     bool damped = false; // Levenberg–Marquardt fallback, same residual target
     bool retainFailedCandidate = false; // caller must continue solving or restore its original state
+    int polishIterations = 1; // number of existing final LM iterations eligible for undamped polish
 };
 
 // One cache per immutable problem structure. Parameter values and numerical

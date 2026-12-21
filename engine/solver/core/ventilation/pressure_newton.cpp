@@ -226,8 +226,11 @@ PressureNewtonResult PressureNewtonCache::solve(const PressureNewtonOptions& opt
     Eigen::VectorXd trial;
     std::vector<double> xBase(static_cast<size_t>(n));
 
-    double lambda = 1e-4;
+    constexpr double initialDamping = 1e-4;
+    double lambda = initialDamping;
     bool triedPrecisionRetry = false;
+    bool earlyPolishRejected = false;
+    bool earlyPolishAccepted = false;
     int stagnant = 0;
     for (int it = 0; it < options.maxIterations; ++it) {
         if (r.cwiseAbs().maxCoeff() <= options.residualTol) {
@@ -244,10 +247,20 @@ PressureNewtonResult PressureNewtonCache::solve(const PressureNewtonOptions& opt
             // avoiding condition-number squaring of J^T J. Zero columns receive
             // a scale floor, but a stationary nonzero residual remains a failure.
             const int m = layout.numResiduals;
-            // Use the last already-permitted iteration as an unregularized
-            // local polish. It succeeds only through the unchanged strict
-            // residual target; otherwise the whole solve still restores x0.
-            const double damping = it + 1 == options.maxIterations ? 0.0 : lambda;
+            // Keep the strict target and the iteration budget. For ordinary
+            // solves, allow a few of the already-permitted late iterations
+            // to polish without regularization. A rejected early polish
+            // leaves p and lambda unchanged and returns to damping; do not
+            // repeatedly try it at the same point. Do not displace a
+            // well-progressing weakly damped trajectory: enter early polish
+            // only when the equilibrated damping has not fallen below its
+            // original level. If a polish is accepted, allow its continuation
+            // within the original iteration budget. The final polish is unchanged.
+            const bool last = it + 1 == options.maxIterations;
+            const bool earlyPolish = !last && !earlyPolishRejected &&
+                (earlyPolishAccepted || lambda >= initialDamping) &&
+                options.maxIterations - it <= options.polishIterations;
+            const double damping = (last || earlyPolish) ? 0.0 : lambda;
             Entries augmented;
             Eigen::VectorXd scales(n);
             for (int j = 0; j < n; ++j) {
@@ -265,12 +278,14 @@ PressureNewtonResult PressureNewtonCache::solve(const PressureNewtonOptions& opt
             damped.compute(A);
             ++result.factorizations;
             if (damped.info() != Eigen::Success || damped.rank() < n) {
+                if (earlyPolish) { earlyPolishRejected = true; continue; }
                 result.reason = "LM factorization failed";
                 break;
             }
             const Eigen::VectorXd delta = damped.solve(rhs);
             Eigen::VectorXd step = delta.cwiseQuotient(scales);
             if (damped.info() != Eigen::Success || !step.allFinite()) {
+                if (earlyPolish) { earlyPolishRejected = true; continue; }
                 result.reason = "LM step failed";
                 break;
             }
@@ -286,6 +301,7 @@ PressureNewtonResult PressureNewtonCache::solve(const PressureNewtonOptions& opt
             }
             ++result.iterations;
             if (!moved) {
+                if (earlyPolish) { earlyPolishRejected = true; continue; }
                 // Increasing damping can round every component to zero even
                 // when the undamped correction has a representable root.
                 // Try the existing minimum damping once, then retain failure.
@@ -308,6 +324,8 @@ PressureNewtonResult PressureNewtonCache::solve(const PressureNewtonOptions& opt
                 }
                 const double gain = predicted > 0 ? (cost-next)/predicted : 0.0;
                 if (gain > 1e-4 && next < cost) {
+                    earlyPolishRejected = false;
+                    earlyPolishAccepted |= earlyPolish;
                     if (gain > .75) lambda = std::max(1e-16, lambda * .25);
                     else if (gain < .25) lambda *= 2.;
                     stagnant = cost-next <= cost*1e-12 ? stagnant+1 : 0;
@@ -327,6 +345,7 @@ PressureNewtonResult PressureNewtonCache::solve(const PressureNewtonOptions& opt
                 }
             }
             for (int j = 0; j < n; ++j) *layout.unknowns[j] = xBase[j];
+            if (earlyPolish) { earlyPolishRejected = true; continue; }
             lambda *= 10.;
             if (lambda > 1e12) {
                 result.reason = "LM rejected steps";
@@ -409,3 +428,4 @@ PressureNewtonResult PressureNewtonCache::solve(const PressureNewtonOptions& opt
 }
 
 } // namespace ventilation
+
