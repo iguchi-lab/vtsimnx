@@ -441,6 +441,11 @@ def test_moist_newton_direct_return_fallback(solver_workdir, monkeypatch, dt):
     raw["aircon"] = _raw_hvac_onoff_case()["aircon"]
     raw["aircon"][0].update(set="room_a", outside="out_h", pre_temp=26.,
                             mode=["OFF"]*3 + ["COOLING"]*3)
+    # A single temperature-priority coil may now use reduced PTX. A
+    # multi-coil cooling network remains on the ordinary controller.
+    idle = deepcopy(raw["aircon"][0])
+    idle.update(key="AC2",set="room_b",mode=["OFF"]*6)
+    raw["aircon"].append(idle)
 
     def run(mode, independent=False):
         monkeypatch.delenv("VTSIMNX_BETA_MOIST_PT", raising=False)
@@ -684,6 +689,89 @@ def test_reduced_ptx_direct_heating_fleet(solver_workdir, monkeypatch, dt, balan
         assert t[room]==pytest.approx(ref("thermal_temperature",room),rel=0,abs=.002)
         assert x[room]==pytest.approx(ref("humidity_x",room),rel=0,abs=2e-7)
         assert q==pytest.approx(ref("aircon_sensible_heat",ac),rel=0,abs=.5)
+
+
+@pytest.mark.parametrize("dt", [60,3600])
+@pytest.mark.parametrize("balance", ["mass","volume"])
+@pytest.mark.parametrize("method", ["rh95","bf","coil_aoaf"])
+@pytest.mark.parametrize("humid", [False,True])
+def test_reduced_ptx_direct_cooling(solver_workdir, monkeypatch, dt, balance, method, humid):
+    """The same forward dry/wet coil, reduced water row and room enthalpy balance."""
+    from .test_hvac_onoff import _raw_hvac_onoff_case
+    from .helpers import assert_artifact_no_nan_inf
+
+    raw=_raw_two_room_opening_case()
+    sim=raw["simulation"]
+    n=6
+    sim["index"].update(length=n,timestep=dt,end=(datetime(2000,1,1)+timedelta(seconds=(n-1)*dt)).isoformat())
+    sim["ventilation_balance"]=balance
+    sim["calc_flag"]["x"]=True
+    sim["coupling"]={"moisture_enabled":True,"moist_enthalpy_enabled":True}
+    x0=.015 if humid else .004
+    for node,t in zip(raw["nodes"],(34.,34.,26.,28.)):
+        node.update(t=t,x=x0,calc_x=node["key"].startswith("room_"))
+    for branch in raw["ventilation_branches"]:
+        branch["area"]*=.01
+    raw["thermal_branches"].append(dict(key="out_h->room_a",type="conductance",conductance=150.))
+    raw["aircon"]=_raw_hvac_onoff_case()["aircon"]
+    ac=raw["aircon"][0]
+    ac.update(set="room_a",outside="out_h",pre_temp=26.,mode=["COOLING"]*n,vol=.1)
+    ac["ac_spec"].update(latent_method=method,bf=.2,Af=.133,Ao=4.84)
+    ac["ac_spec"]["Q"]["cooling"]["max"]=5.4
+
+    def run(label):
+        out,art=run_from_raw(raw_config=deepcopy(raw),run_id=label,tmp_base_dir=solver_workdir,
+                             add_aircon=True,add_surface=False,add_moisture_capacity=False)
+        assert_artifact_no_nan_inf(art,out)
+        return lambda field,key: read_series(art,out,field,key),read_solver_log(art,out)
+
+    monkeypatch.delenv("VTSIMNX_BETA_COUPLING",raising=False)
+    monkeypatch.delenv("VTSIMNX_BETA_MOIST_PT",raising=False)
+    ref,_=run("direct_cooling_reference")
+    monkeypatch.setenv("VTSIMNX_BETA_MOIST_PT","newton_moist_coupled")
+    s,log=run("direct_cooling_ptx")
+    accepted=[line for line in log.splitlines() if "[beta-coupling] newton_moist_coupled accepted=1" in line]
+    assert any("setpoints=1 " in line and "xEliminated=3 " in line for line in accepted), log[-12000:]
+    assert "Supersaturation:" not in log
+    a,b,sa=(s("thermal_temperature",k) for k in ("room_a","room_b","AC1"))
+    x,y,sx=(s("humidity_x",k) for k in ("room_a","room_b","AC1"))
+    q,latent=(s(f"aircon_{k}_heat","AC1") for k in ("sensible","latent"))
+    field="vent_mass_flow_rate" if balance=="mass" else "vent_flow_rate"
+    ratio=1. if balance=="mass" else 1.2
+    m1,m2,m3,mi,ms=[[ratio*v for v in s(field,k)] for k in
+        ("out_h->room_a","room_a->room_b","room_b->out_l","room_a->AC1","AC1->room_a")]
+    h=lambda t,z: 1006.*t+(2500800.+1846.*t)*z
+    vap=lambda t,z: (2500800.+1846.*t)*z
+    pa,pb,px,py=26.,28.,x0,x0
+    for k in range(n):
+        assert abs(m1[k]-m2[k])<2e-6 and abs(m2[k]-m3[k])<2e-6
+        assert mi[k]==pytest.approx(ms[k],abs=2e-8)
+        assert -.02<=q[k]+latent[k]<=5400.02 and latent[k]>=-.02
+        if ms[k]>1e-6:
+            assert sx[k]<=x[k]+1e-8
+            assert q[k]+latent[k]==pytest.approx(ms[k]*(h(a[k],x[k])-h(sa[k],sx[k])),abs=.03)
+            assert q[k]==pytest.approx(ms[k]*(1006.+1846.*(x[k]+sx[k])*.5)*(a[k]-sa[k]),abs=.03)
+        wa=max(m1[k],0.)*(x0-x[k])+max(-m2[k],0.)*(y[k]-x[k])+ms[k]*(sx[k]-x[k])
+        wb=max(m2[k],0.)*(x[k]-y[k])+max(-m3[k],0.)*(x0-y[k])
+        assert abs(60.*(x[k]-px)/dt-wa)<2e-8
+        assert abs(60.*(y[k]-py)/dt-wb)<2e-8
+        qa=(max(m1[k],0.)*(h(34.,x0)-h(a[k],x[k]))+
+            max(-m2[k],0.)*(h(b[k],y[k])-h(a[k],x[k]))+
+            ms[k]*(h(sa[k],sx[k])-h(a[k],x[k]))+10.*(b[k]-a[k])+150.*(34.-a[k]))
+        qb=max(m2[k],0.)*(h(a[k],x[k])-h(b[k],y[k]))+max(-m3[k],0.)*(h(34.,x0)-h(b[k],y[k]))+10.*(a[k]-b[k])
+        assert abs(1e6*(a[k]-pa)/dt+60.*(vap(a[k],x[k])-vap(pa,px))/dt-qa)<.1
+        assert abs(1e6*(b[k]-pb)/dt+60.*(vap(b[k],y[k])-vap(pb,py))/dt-qb)<.1
+        pa,pb,px,py=a[k],b[k],x[k],y[k]
+    if humid:
+        assert max(latent)>1.
+    else:
+        assert max(abs(v) for v in latent)<.02
+    for field,keys,atol in (("thermal_temperature",("room_a","room_b","AC1"),.003),
+                           ("humidity_x",("room_a","room_b","AC1"),6e-7),
+                           ("aircon_sensible_heat",("AC1",),1.),
+                           ("aircon_latent_heat",("AC1",),1.)):
+        for key in keys:
+            assert s(field,key)==pytest.approx(ref(field,key),rel=0,abs=atol)
 
 
 @pytest.mark.parametrize("operation", ["HEATING", "COOLING"])
