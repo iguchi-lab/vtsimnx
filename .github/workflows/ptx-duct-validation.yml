@@ -1,9 +1,10 @@
-name: Issue 416 duct heating annual comparison
+name: Issue 607 two-room duct convergence diagnosis
 on:
   pull_request:
     branches: [main]
     paths:
       - scripts/validate_duct_ptx.py
+      - scripts/diagnose_duct_ptx.py
       - .github/workflows/ptx-duct-validation.yml
 permissions:
   contents: read
@@ -28,17 +29,14 @@ jobs:
           path: engine/build
           github-token: ${{ secrets.GITHUB_TOKEN }}
           run-id: 50715594832
-      - name: Smoke then annual validation
+      - name: Locate failing prefix and retain diagnostic log
         env:
           PYTHONPATH: ".:engine"
         run: |
           chmod +x engine/build/vtsimnx_solver
-          python -m scripts.validate_duct_ptx engine/build/vtsimnx_solver --length 48 --output duct-smoke.json
-          python -m scripts.validate_duct_ptx engine/build/vtsimnx_solver --output duct-ptx-annual.json
+          python -m scripts.diagnose_duct_ptx engine/build/vtsimnx_solver --output duct-diagnosis
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: duct-ptx-annual
-          path: |
-            duct-smoke.json
-            duct-ptx-annual.json
+          name: duct-diagnosis
+          path: duct-diagnosis
