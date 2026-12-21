@@ -193,7 +193,7 @@ struct Model {
         if (ti[b] >= 0) jac(row,np+ti[b]) += factor*f.tt;
     }
 
-    void addRecoveryMassColumns(Mat& jac, int row, const Recovery::Terms& terms,
+    void addMassColumns(Mat& jac, int row, const Recovery::Terms& terms,
                                 double factor, const Evaluation& ev) const {
         if (factor == 0.) return;
         for (const auto& [k,sign] : terms) addFlowColumns(jac,row,k,factor*sign,ev);
@@ -329,7 +329,7 @@ struct Model {
         // outer phase trial; buildTerms includes the same scheduled drain
         // used by the sequential solve. The ordinary outer phase checks
         // still update the rates and reject a saturated candidate.
-        // Material latent feedback remains excluded; direct cooling coils
+        // Material latent feedback remains excluded; cooling coils
         // restore their wet boundaries within the water reduction.
         water=std::make_unique<ReducedHumidity>(net,constants,existing);
         water->base.resize(count);
@@ -385,8 +385,8 @@ struct Model {
             const Vertex inlet = own < 0. ? r.reverseInlet : r.inlet;
             const auto blend = hrv::recoveryBlend(ev.humidity[inlet],ev.humidity[r.other],fraction);
             const int i = rows.at(r.target);
-            addRecoveryMassColumns(rhs,i,r.own,blend.dOwnMass,ev);
-            addRecoveryMassColumns(rhs,i,r.opposite,blend.dOtherMass,ev);
+            addMassColumns(rhs,i,r.own,blend.dOwnMass,ev);
+            addMassColumns(rhs,i,r.opposite,blend.dOtherMass,ev);
         }
     }
 
@@ -398,7 +398,14 @@ struct Model {
         if (terms.inflow[coil].size()!=1 || terms.inflow[coil].front().first!=inlet ||
             !terms.moistureLinks[coil].empty() || terms.genByVertex.count(coil)) return false;
         const double mass=terms.inflow[coil].front().second;
-        if (!(mass>1e-8) || std::abs(terms.outSum[coil]-mass)>massTol) return false;
+        if (!(mass>1e-8)) return false;
+        if (aircon::airflow::isDuctCentralModel(tg[coil])) {
+            // During a Newton trial the pressure residual may be nonzero.
+            // Evaluate the equipment law on the inlet dry-air mass. Only
+            // the coil row uses m_in for both coefficients; the pressure
+            // row still enforces m_out=m_in before acceptance.
+            terms.outSum[coil]=mass;
+        } else if (std::abs(terms.outSum[coil]-mass)>massTol) return false;
         // The previous outer state may have a fixed wet boundary. Always
         // use the dry mixing row as the reference for this local reduction.
         auto& rows=terms.updateVertices;
@@ -436,16 +443,28 @@ struct Model {
             std::vector<core::humidity::CoolingWaterUnit> units;
             for (const auto& [i,j] : reducedCooling)
                 units.push_back({retained[i],retained[j],y[np+j],y[np+i],
-                                 water->terms.inflow[retained[i]].front().second,np+j,np+i});
+                                 water->terms.inflow[retained[i]].front().second,np+j,np+i,
+                                  aircon::airflow::isDuctCentralModel(tg[retained[i]])});
             cooling=core::humidity::reduceCoolingFleet(tg,ctx,units,water->tolerance,out.humidity);
             if (!cooling) return false;
             out.reducedCoolingLoads=cooling->loads;
         }
         Mat rhs=Mat::Zero(result.humidities,np+nt);
+        Mat massDerivative=Mat::Zero(cooling ? cooling->units.size() : 0,np+nt);
+        Vertex inletMassRow=boost::num_vertices(tg);
         auto row=[&](Vertex v) -> int {
             const auto it=ctx.rowByVertex.find(v);
             return it==ctx.rowByVertex.end() ? -1 : it->second;
         };
+        if (cooling) for (std::size_t k=0;k<cooling->units.size();++k) {
+            const auto& unit=cooling->units[k];
+            if (!unit.variableMass) continue;
+            const auto terms=recoveryTerms(tg[unit.inlet].key,tg[unit.unit].key);
+            if (std::abs(mass(terms,out)-unit.mass)>massTol) return false;
+            addMassColumns(massDerivative,static_cast<int>(k),terms,1.,out);
+            inletMassRow=unit.unit;
+            rhs.row(row(unit.unit))+=(out.humidity[unit.inlet]-out.humidity[unit.unit])*massDerivative.row(k);
+        }
         auto scale=[&](Vertex v) {
             const auto& node=tg[v];
             const double capacity=node.moisture_capacity>0. ? node.moisture_capacity :
@@ -464,7 +483,7 @@ struct Model {
             // The production implicit solver scales storage rows by dt/C.
             auto add=[&](Vertex v,double sign) {
                 const int r=row(v);
-                if (r<0 || water->terms.boundaryMix.count(v)) return;
+                if (r<0 || inletMassRow==v || water->terms.boundaryMix.count(v)) return;
                 const double factor=-sign*scale(v)*up;
                 addFlowColumns(rhs,r,branch,factor,out);
             };
@@ -478,7 +497,7 @@ struct Model {
         const double err=(ctx.matrix*sensitivity-rhs).norm();
         const double tol=water->tolerance>0. ? water->tolerance : 1e-9;
         if (!std::isfinite(err) || err>(norm>0. ? tol*norm : tol)) return false;
-        return !cooling || core::humidity::applyReducedFleetSensitivity(*cooling,ctx,sensitivity);
+        return !cooling || core::humidity::applyReducedFleetSensitivity(*cooling,ctx,sensitivity,&massDerivative);
     }
 
     double humidityAt(const Evaluation& ev, Vertex v) const {
@@ -769,8 +788,11 @@ struct Model {
             if (j<0 || j>=nt || controlled[j] || extra[room->second]) return false;
             controlled[j] = boundary[i] = true;
             outlets.push_back(i);
-            if (water && ac.current_mode==AirconRequestedMode::Cooling)
-                reducedCooling.push_back({i,j});
+            if (water && ac.current_mode==AirconRequestedMode::Cooling) {
+                const int inlet=airconInlet(i,j);
+                if (inlet<0) return false;
+                reducedCooling.push_back({i,inlet});
+            }
             full.A[i] = {1.};
             full.colIndices[i] = {j};
             full.b[i] = ac.current_pre_temp;
@@ -1019,8 +1041,8 @@ struct Model {
             }
             for (const auto& [v,coeff] : boundaryState.x)
                 addReducedHumidityColumn(out,sensitivity,np+i,v,-coeff);
-            addRecoveryMassColumns(out.jac,np+i,r.own,-boundaryState.dOwn,out);
-            addRecoveryMassColumns(out.jac,np+i,r.opposite,-boundaryState.dOther,out);
+            addMassColumns(out.jac,np+i,r.own,-boundaryState.dOwn,out);
+            addMassColumns(out.jac,np+i,r.opposite,-boundaryState.dOther,out);
         }
     }
 

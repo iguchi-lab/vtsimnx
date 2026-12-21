@@ -55,6 +55,10 @@ struct InnerCouplingContext {
     // Issued only by a changed, already accepted condensation trial; consumed
     // on the next inner solve even if the candidate is rejected.
     bool retryMoistCondensation = false;
+    // A new controller-prescribed fan or supply humidity boundary is a
+    // different physical problem. Reopen the eligible wet duct PTX trial
+    // once, but never on an unchanged final-state rejection.
+    bool retryMoistDuctBoundary = false;
 
     void refineCondensationFlow() {
         if (!constants.pressureCalc || !constants.moistEnthalpyEnabled) return;

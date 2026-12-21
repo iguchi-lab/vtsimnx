@@ -593,18 +593,23 @@ bool capacityDependsOnHumidity(InnerCouplingContext& ctx) {
     return false;
 }
 
-// After a final-state rejection we still use the sequential recovery
-// path. Only an actual phase-rate change earns one more passive PTX trial.
+// Final-state rejection still takes the sequential recovery path. Only
+// a real change of phase rate or of a wet duct's controller boundary
+// earns another opt-in PTX trial. Eligibility and actual physical acceptance
+// remain unchanged.
 const char* selectInnerTrialMode(InnerCouplingContext& ctx, std::size_t outerIteration) {
     const bool phaseRetry = ctx.retryMoistCondensation;
+    const bool ductRetry = ctx.retryMoistDuctBoundary;
     ctx.retryMoistCondensation = false;
+    ctx.retryMoistDuctBoundary = false;
     if (outerIteration == 0 || ctx.refreshDuctLimit)
         return beta_coupling::selectedMode(ctx.ventilation, ctx.thermal, ctx.constants);
-    if (!phaseRetry) return nullptr;
+    if (!phaseRetry && !ductRetry) return nullptr;
     const char* mode = beta_coupling::selectedMode(ctx.ventilation, ctx.thermal, ctx.constants);
     if (!mode || std::string_view(mode) != "newton_moist_coupled") return nullptr;
     if (ctx.constants.logVerbosity > 0)
-        ctx.logs << "[beta-coupling] retry moist condensation\n";
+        ctx.logs << (phaseRetry ? "[beta-coupling] retry moist condensation\n"
+                                : "[beta-coupling] retry moist duct boundary\n");
     return mode;
 }
 

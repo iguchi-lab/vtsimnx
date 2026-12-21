@@ -59,15 +59,17 @@ bool eligibleMoistDirectAircon(const VertexProperties& node) {
 }
 
 // A duct's fan speed is an outer control variable. Within one established
-// heating setting the same P/T/X equations can use its current fan curve.
-bool eligibleMoistDuctHeating(const VertexProperties& node) {
+// heating/cooling setting the same P/T/X equations can use its current fan curve.
+bool eligibleMoistDuct(const VertexProperties& node) {
     return aircon::airflow::isDuctCentralModel(node) && node.on &&
-           node.current_mode==AirconRequestedMode::Heating &&
+           (node.current_mode==AirconRequestedMode::Heating ||
+            node.current_mode==AirconRequestedMode::Cooling) &&
            node.aircon_control_state==AirconControlState::SetpointControlled &&
            node.current_pre_temp==node.current_requested_pre_temp &&
            node.control_mode==AirconControlMode::TemperaturePriority &&
            node.calc_p && node.calc_t && node.v==0. && node.moisture_capacity==0. &&
-           node.aircon_moisture_removal_kg_s==0. && node.in_node!=node.set_node;
+           (node.current_mode==AirconRequestedMode::Cooling ||
+            node.aircon_moisture_removal_kg_s==0.) && node.in_node!=node.set_node;
 }
 
 // Independent opt-in: leave ordinary HVAC and unsupported networks
@@ -97,7 +99,7 @@ bool reducedMoistTopology(const ThermalNetwork& thermal) {
         if (node.type == "aircon") {
             if (++units > 4) return false;
             if (aircon::airflow::isDuctCentralModel(node)) {
-                if (++ductUnits>1 || !eligibleMoistDuctHeating(node)) return false;
+                if (++ductUnits>1 || !eligibleMoistDuct(node)) return false;
             } else if (!eligibleMoistDirectAircon(node)) return false;
             heatingRequested |= node.current_mode == AirconRequestedMode::Heating;
             coolingRequested |= node.current_mode == AirconRequestedMode::Cooling;
