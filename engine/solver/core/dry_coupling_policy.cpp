@@ -75,7 +75,7 @@ const char* moistPtMode(const ThermalNetwork& thermal, const SimulationConstants
 
 bool reducedMoistTopology(const ThermalNetwork& thermal) {
     const auto& graph = thermal.getGraph();
-    int pt = 0, x = 0, units = 0, recoveries = 0;
+    int pt = 0, x = 0, units = 0;
     bool heatingRequested = false;
     for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
         const auto& node = graph[v];
@@ -84,7 +84,6 @@ bool reducedMoistTopology(const ThermalNetwork& thermal) {
             heatingRequested |= node.current_mode == AirconRequestedMode::Heating;
         }
         if (node.type == "hrv") {
-            ++recoveries;
             const auto p = hrv::readParams(node);
             if (p.exhaust_node.empty() || node.calc_t || node.calc_x) return false;
             // Supply and exhaust are auxiliary T and linear X rows.
@@ -101,7 +100,7 @@ bool reducedMoistTopology(const ThermalNetwork& thermal) {
         x += static_cast<int>(humiditySolveNode(node));
         if (pt > kPassiveMoistUnknownLimit || x > kPassiveMoistUnknownLimit) return false;
     }
-    return !units || (heatingRequested && !recoveries);
+    return !units || heatingRequested;
 }
 
 const char* selectedMode(const VentilationNetwork& vent, const ThermalNetwork& thermal,
