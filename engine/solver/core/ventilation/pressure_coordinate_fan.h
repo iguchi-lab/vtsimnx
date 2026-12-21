@@ -10,9 +10,10 @@ struct FanCoordinateTrial {
     std::optional<NativeMixedPassiveCandidate> candidate;
 };
 
-// Native alternative for anchored networks with fan curves. Uses the exact
+// Native alternative for passively connected networks with fan curves. Uses the exact
 // forward law for coordinate brackets, then the existing strict Newton/LM.
-// Rejected trials restore every original pressure.
+// A temporary floating-component gauge only seeds the full solver;
+// rejected trials restore every original pressure.
 FanCoordinateTrial tryFanCoordinatePressure(
     VentilationNetwork& network, PressureFlowEval& flow,
     PressureSolverSetup& setup, const SimulationConstants& constants,
