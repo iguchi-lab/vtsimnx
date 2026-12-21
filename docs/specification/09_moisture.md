@@ -94,9 +94,12 @@ r=A_x x−b とし、b のユークリッドノルムが正なら ||r||₂/||b||
 | 値 | 熱源 |
 |---|---|
 | disabled（0、既定） | 反映しない |
-| from_phase_change（2） | moisture_capacity>0 の材料ノードにだけ Q=−L_v ṁ_phase。空気ノード・換気・発湿・空調は熱源にしない |
+| from_phase_change（2）、顕熱方式 | moisture_capacity>0 の材料ノードにだけ Q=−L_v ṁ_phase |
+| from_phase_change（2）、湿り空気方式 | phase_change の枝ごとに、空気側と材料側に等量・逆符号の水蒸気移動熱を加える |
 
-ṁ_phase は材料から空気への向き（蒸発）を正とし、材料ノードでは phase_change 枝の正味流入量の符号を反転した値である。latent_coupling_mode を使う場合は moisture_enabled=true とし、湿度計算が有効なら calc_flag.t=true も必要とする。moist_enthalpy_enabled（第八章 §4）は calc_flag.x・calc_flag.t・moisture_enabled が全て真であることを要し、from_phase_change（空気側の対向項がない）とは併用できない。いずれも違反は入力エラーとする。
+ṁ_phase は材料から空気への向き（蒸発）を正とし、材料ノードでは phase_change 枝の正味流入量の符号を反転した値である。latent_coupling_mode を使う場合は moisture_enabled=true とし、湿度計算が有効なら calc_flag.t=true も必要とする。moist_enthalpy_enabled（第八章 §4）は calc_flag.x・calc_flag.t・moisture_enabled が全て真であることを要する。いずれも違反は入力エラーとする。
+
+両方を明示指定するとき、空気（v>0）と材料（v=0、moisture_capacity>0）を結ぶ相変化枝の両端で温度と絶対湿度を解く必要がある。固定温度の湿気容量補助ノードは対象外。枝ごとに空気から材料への水分移動量を G=K(x_air−x_mat) とする。G≥0 では空気温度、G<0 では材料温度を T_src として Q=G(2500800+1846 T_src) W を計算し、材料に +Q、空気に −Q を与える。複数枝がある場合も供給側温度は枝ごとに決める。このモデルは材料の吸着熱を別途加算しない。逐次連成で計算し、未緩和の熱源と受理状態の整合を検査する。
 
 線形湿気ソルバには、全ノードの x を飽和湿度へ一律にクリップする処理はない。空調潜熱処理の飽和判定と、一般の結露水モデルを区別する。
 

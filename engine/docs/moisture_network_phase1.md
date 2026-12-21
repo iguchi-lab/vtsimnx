@@ -21,7 +21,7 @@ flowchart TD
     P["圧力 p"] --> T["温度 T"]
     T --> X["湿度 x"]
     X --> L{"latent_coupling_mode"}
-    L -->|from_phase_change| H["材料ノード heat_source"]
+    L -->|from_phase_change| H["顕熱は材料側、湿りエンタルピーは材料と空気の両側に反映"]
     L -->|disabled| D["Δp / ΔT / Δx で収束判定"]
     H --> D
     D -->|未収束| P
@@ -54,5 +54,5 @@ flowchart TD
 
 - 非線形 HAM（吸着等温線・ヒステリシス、温湿度依存物性、液水移動、結露・再蒸発）と多層壁の高忠実度湿気移動
 - `vapor_diffusion` / `liquid_transport` / `sorption` 固有の移動式（現状は全て `kΔx`）
-- 相変化潜熱の材料↔空気の対向項。これにより `from_phase_change` と `moist_enthalpy_enabled` の併用を解禁
+- 相変化熱を含む材料温度と空気の圧力・温度・絶対湿度の同時求解（現状は[逐次連成](../../docs/specification/09_moisture.md)）
 - 顕熱方式での `room_evaporation` 発湿の室内潜熱
