@@ -82,13 +82,26 @@ const char* moistPtMode(const ThermalNetwork& thermal, const SimulationConstants
     const char* mode = canonicalMode(std::getenv("VTSIMNX_BETA_MOIST_PT"));
     if (!mode || std::string_view(mode) != "newton_moist_coupled") return nullptr;
     if (!c.pressureCalc || !c.temperatureCalc || !c.humidityCalc ||
-        !c.moistureCouplingEnabled || c.ventilationMoistDensity ||
+        !c.moistureCouplingEnabled ||
+        (c.ventilationMoistDensity && !reducedMoistDensityTopology(thermal)) ||
         c.temperatureRelaxation != 1. || c.humidityRelaxation != 1.) return nullptr;
     if (!reducedMoistTopology(thermal)) return nullptr;
     return mode;
 }
 
 } // namespace
+
+bool reducedMoistDensityTopology(const ThermalNetwork& thermal) {
+    const auto& graph=thermal.getGraph();
+    for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
+        const auto& node=graph[v];
+        if (node.type=="aircon" || node.type=="hrv") return false;
+        // No algebraic mixing / isolated identity rows in the first subset.
+        if (humiditySolveNode(node) && !(node.moisture_capacity>0. || node.v>0.))
+            return false;
+    }
+    return true;
+}
 
 bool reducedMoistTopology(const ThermalNetwork& thermal) {
     const auto& graph = thermal.getGraph();
