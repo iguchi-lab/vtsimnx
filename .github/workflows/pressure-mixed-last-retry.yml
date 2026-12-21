@@ -1,0 +1,56 @@
+name: Issue 460 single delayed anchored passive pressure shard
+on:
+  pull_request:
+    branches: [main]
+    paths: [scripts/pressure_mixed_law_validation.py, .github/workflows/pressure-mixed-last-retry.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        size: [22]
+        spread: [4]
+        variant: [passive]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install dependencies
+        run: |
+          bash engine/scripts/install_solver_apt_deps.sh
+          python -m pip install ".[dev,engine]"
+      - name: Download baseline PR 687
+        uses: actions/download-artifact@v4
+        with:
+          name: solver-release
+          path: baseline
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50819498740
+      - name: Download PR 692 tested candidate
+        uses: actions/download-artifact@v4
+        with:
+          name: solver-release
+          path: engine/build
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50819970190
+      - name: Compare manufactured solution and independent balance
+        env:
+          PYTHONPATH: ".:engine"
+          OMP_NUM_THREADS: "1"
+          OPENBLAS_NUM_THREADS: "1"
+        run: |
+          chmod +x baseline/vtsimnx_solver engine/build/vtsimnx_solver
+          python scripts/pressure_mixed_law_validation.py --base baseline/vtsimnx_solver --head engine/build/vtsimnx_solver --size ${{ matrix.size }} --spread ${{ matrix.spread }} --variant ${{ matrix.variant }} --output report.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mixed-law-${{ matrix.variant }}-${{ matrix.size }}-${{ matrix.spread }}
+          path: report.json
+          if-no-files-found: ignore
