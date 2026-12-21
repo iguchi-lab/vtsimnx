@@ -195,7 +195,31 @@ void checkWaterBlock() {
 
 } // namespace
 
+void checkLiquidEquilibrium() {
+    using archenv::total_enthalpy_from_x;
+    const auto dry=hrv::equilibrateLiquid({20.,.005});
+    expectNear(dry.air.t,20.,0.,"dry outlet unchanged");
+    expectNear(dry.air.x,.005,0.,"dry humidity unchanged");
+    expectNear(dry.liquid,0.,0.,"dry outlet has no drain");
+    for (const auto inlet : {hrv::AirState{8.,.010},hrv::AirState{24.,.024}}) {
+        const auto wet=hrv::equilibrateLiquid(inlet);
+        expectTrue(!wet.unsupportedFrozen && wet.liquid > 0.,"liquid drain active");
+        expectTrue(wet.air.t > inlet.t,"latent heat warms the outlet");
+        expectNear(wet.air.x + wet.liquid,inlet.x,1e-14,"water conservation");
+        const double hl=archenv::LATENT_HEAT_VAPORIZATION +
+            archenv::SPECIFIC_HEAT_WATER_VAPOR*wet.air.t-archenv::vapor_latent_heat(wet.air.t);
+        expectNear(total_enthalpy_from_x(wet.air.t,wet.air.x)+wet.liquid*hl,
+                   total_enthalpy_from_x(inlet.t,inlet.x),1e-8,"air plus liquid enthalpy conservation");
+        expectTrue(wet.air.x <= archenv::absolute_humidity(wet.air.t,100.),"saturated physical outlet");
+    }
+    const auto frozen=hrv::equilibrateLiquid({-10.,.002});
+    expectTrue(frozen.unsupportedFrozen,"separate unsupported frost domain");
+    expectNear(frozen.air.t,-10.,0.,"no fictitious frost energy");
+    expectNear(frozen.liquid,0.,0.,"no fictitious liquid drain");
+}
+
 int main() {
+    checkLiquidEquilibrium();
     checkBlend();
     checkMoistExhaust();
     checkWaterBlock();
