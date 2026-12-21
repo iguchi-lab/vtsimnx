@@ -651,13 +651,14 @@ void simulation::detail::solveIntoScratch(simulation::Context& ctx, TimestepResu
             pressureConverged = ctx.ventilation.getLastPressureConverged();
             ctx.aircon.captureAttemptWarmState(airconWarm);
         }
-        void restore(simulation::Context& ctx) const {
+        void restore(simulation::Context& ctx,
+                     ThermalChange change = ThermalChange::Pattern) const {
             simulation::data_profile::Timer dataTimer(simulation::data_profile::Phase::RetryRestore);
             network.restore(ctx.thermal.getGraph(), ctx.ventilation.getGraph());
             ctx.ventilation.windPressureHistory() = windHistory;
             ctx.ventilation.setLastPressureConverged(pressureConverged);
             ctx.ventilation.invalidatePressureSolverContext();
-            ctx.thermal.notifyChanged(ThermalChange::Pattern);
+            ctx.thermal.notifyChanged(change);
             ctx.thermal.syncFlowRatesFromVentilationNetwork(ctx.ventilation);
             ctx.humidity.invalidateCaches();
             ctx.aircon.restoreAttemptWarmState(airconWarm);
@@ -681,7 +682,9 @@ void simulation::detail::solveIntoScratch(simulation::Context& ctx, TimestepResu
             unit.current_mode = Mode::Off;
             unit.on = false;
         }
-        thermalNetwork.notifyChanged(ThermalChange::Pattern);
+        // 停止試算は発停だけを変え、熱回路網の節点・枝の構成は変えない。
+        // 記号解析は残し、因子は捨てる。疎パターンが変われば patternHash の照合で再解析される。
+        thermalNetwork.notifyChanged(ThermalChange::Values);
         try {
             runTimestepAttempt(ctx, timestepResultOut, std::nullopt, nullptr, false, true);
             for (auto& [key, mode] : choices) {
@@ -692,10 +695,10 @@ void simulation::detail::solveIntoScratch(simulation::Context& ctx, TimestepResu
                 if (t > cool) mode = Mode::Cooling;
             }
         } catch (...) {
-            start.restore(ctx);
+            start.restore(ctx, ThermalChange::Values);
             throw;
         }
-        start.restore(ctx);
+        start.restore(ctx, ThermalChange::Values);
         for (const auto& [key, mode] : choices) {
             auto& unit = thermalNetwork.getNode(key);
             unit.current_mode = mode;

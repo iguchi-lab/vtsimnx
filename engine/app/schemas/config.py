@@ -119,7 +119,7 @@ class SimulationCoupling(_StrictExtraBase):
     humidity_relaxation: float | None = Field(description="湿度の緩和係数。既定1.0", default=None, gt=0, le=1, allow_inf_nan=False)
     temperature_relaxation: float | None = Field(description="温度 Picard 緩和の上限（振動時はさらに下げる）。既定1.0", default=None, gt=0, le=1, allow_inf_nan=False)
     latent_relaxation: float | None = Field(description="潜熱フィードバックの緩和。既定0.5", default=None, gt=0, le=1, allow_inf_nan=False)
-    latent_coupling_mode: Union[Literal[0, 2], Literal["disabled", "Disabled", "DISABLED", "from_phase_change", "FromPhaseChange"]] | None = Field(default=None, description="潜熱→熱の連成。disabled（既定, 0）/ from_phase_change（2）/ from_humidity_change（1, 非推奨・警告）")
+    latent_coupling_mode: Union[Literal[0, 2], Literal["disabled", "Disabled", "DISABLED", "from_phase_change", "FromPhaseChange"]] | None = Field(default=None, description="潜熱→熱の連成。disabled（既定, 0）/ from_phase_change（2）。from_humidity_change（1）は廃止で入力エラー")
     latent_absolute_tolerance_w: float | None = Field(description="潜熱源の収束の絶対許容 [W]。|ΔQ| ≤ abs + rel·max(|Q_old|,|Q_new|)。既定1.0", default=None, ge=0, allow_inf_nan=False)
     latent_relative_tolerance: float | None = Field(description="潜熱源の収束の相対許容。既定1e-3", default=None, ge=0, allow_inf_nan=False)
     moist_enthalpy_enabled: bool | None = Field(default=None, description="換気移流・空気蓄熱・空調処理を湿り空気エンタルピーで解く。既定 false")
@@ -753,7 +753,7 @@ class HeatRecoveryVentModel(_StrictExtraBase):
 
 
 class BuilderOptions(_WallInput):
-    surface_layer_method: str | None = Field(default=None, description="全 surfaces の既定の壁モデル。rc（既定）/ response")
+    surface_layer_method: str | None = Field(default=None, description="全 surfaces の既定の壁モデル。rc のみ（既定）。response は廃止で入力エラー")
     add_surface: bool | None = Field(default=None, description="surfaces を展開する。既定 true")
     add_aircon: bool | None = Field(default=None, description="aircon を展開する。既定 true")
     add_heat_recovery_vent: bool | None = Field(default=None, description="heat_recovery_vent を展開する。既定 true")
