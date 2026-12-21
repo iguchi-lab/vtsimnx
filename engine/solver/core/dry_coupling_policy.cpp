@@ -57,12 +57,19 @@ const char* moistPtMode(const ThermalNetwork& thermal, const SimulationConstants
 
 bool passiveMoistTopology(const ThermalNetwork& thermal) {
     const auto& graph = thermal.getGraph();
-    if (boost::num_vertices(graph) > 64) return false;
+    int pt = 0, x = 0;
     for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
         const auto& node = graph[v];
         if (node.type == "aircon" || node.type == "hrv") return false;
-        if (node.type == "layer" && (node.calc_x || node.calc_p || node.v != 0. ||
-                                    node.moisture_capacity != 0.)) return false;
+        if (node.type == "layer") {
+            if (node.calc_x || node.calc_p || node.v != 0. || node.moisture_capacity != 0.) return false;
+            // The actual assembled P/T count is checked again in Model::build.
+            // Dry wall and fixed history nodes do not enlarge the dense system.
+            continue;
+        }
+        pt += static_cast<int>(node.calc_p) + static_cast<int>(node.calc_t);
+        x += static_cast<int>(node.calc_x);
+        if (pt > kPassiveMoistUnknownLimit || x > kPassiveMoistUnknownLimit) return false;
     }
     return true;
 }

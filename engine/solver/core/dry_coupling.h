@@ -7,6 +7,8 @@ class HumidityNetwork;
 
 namespace beta_coupling {
 
+inline constexpr int kPassiveMoistUnknownLimit = 64;
+
 enum class Method { Newton, DirectNewton, HvacNewton, MoistReducedNewton };
 
 struct Flow {
