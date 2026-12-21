@@ -1,0 +1,53 @@
+name: Issue 416 duct cooling annual verification
+on:
+  pull_request:
+    branches: [main]
+    paths: [scripts/validate_duct_cooling_ptx.py, .github/workflows/ptx-duct-cooling-validation.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        method: [rh95, bf, coil_aoaf]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Runtime dependencies
+        run: |
+          bash engine/scripts/install_solver_apt_deps.sh
+          python -m pip install ".[dev,engine]"
+      - name: Wait for candidate solver artifact
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        timeout-minutes: 15
+        run: |
+          for i in {1..50}; do
+            if gh api "repos/$GITHUB_REPOSITORY/actions/runs/50724865091/artifacts" --jq '.artifacts[] | select(.name=="solver-release" and .expired==false) | .name' | grep -qx solver-release; then exit 0; fi
+            sleep 15
+          done
+          exit 1
+      - name: Download current duct cooling solver
+        uses: actions/download-artifact@v4
+        with:
+          name: solver-release
+          path: engine/build
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50724865091
+      - name: Seasonal annual validation
+        env:
+          PYTHONPATH: ".:engine"
+        run: |
+          chmod +x engine/build/vtsimnx_solver
+          python -m scripts.validate_duct_cooling_ptx engine/build/vtsimnx_solver --method ${{ matrix.method }} --output duct-annual.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: duct-cooling-${{ matrix.method }}
+          path: duct-annual.json
