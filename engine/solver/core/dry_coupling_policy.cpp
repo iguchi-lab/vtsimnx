@@ -95,9 +95,7 @@ bool reducedMoistDensityTopology(const ThermalNetwork& thermal) {
     const auto& graph=thermal.getGraph();
     for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
         const auto& node=graph[v];
-        // Heating coils pass water through. Cooling and HRV need extra
-        // boundary derivatives and stay on the sequential path.
-        if (node.type=="hrv") return false;
+        // Heating passes water through. Cooling still needs coil derivatives.
         if (node.type=="aircon" && (!eligibleMoistDuct(node) ||
             node.current_mode!=AirconRequestedMode::Heating)) return false;
     }

@@ -189,7 +189,7 @@ def test_recovery_transient_ledger(dt, coupled, fixed, qex, solver_workdir, monk
 
 
 @pytest.mark.parametrize("recovery", ["total", "sensible"])
-@pytest.mark.parametrize("balance", ["volume", "mass"])
+@pytest.mark.parametrize("balance", ["mass", "volume", "moist_mass"])
 @pytest.mark.parametrize("dt", [60, 3600])
 @pytest.mark.parametrize("summer", [False, True])
 @pytest.mark.parametrize("qex", [.01, .04])
@@ -201,6 +201,9 @@ def test_reduced_ptx_hrv_transient(qex, summer, dt, balance, recovery, solver_wo
     n = 8
     end = datetime(2026, 1, 1) + timedelta(seconds=(n-1)*dt)
     raw["simulation"]["index"].update(length=n, timestep=dt, end=end.isoformat())
+    if balance == "moist_mass":
+        balance = "mass"
+        raw["simulation"].update(ventilation_density="moist", ventilation_opening_density="upwind")
     raw["simulation"]["ventilation_balance"] = balance
     to = np.array([30., 30., 32., 33., 31., 29., 31., 30.] if summer else
                   [5., 5., 7., 6., 4., 5., 5., 6.])
@@ -387,7 +390,7 @@ def test_reduced_ptx_hrv_wet_hvac(balance, recovery, mode, method, solver_workdi
 
 @pytest.mark.parametrize("summer", [False, True])
 @pytest.mark.parametrize("recovery", ["sensible", "total"])
-@pytest.mark.parametrize("balance", ["mass", "volume"])
+@pytest.mark.parametrize("balance", ["mass", "volume", "moist_mass"])
 def test_reduced_ptx_hrv_wet_outlet(summer, recovery, balance, solver_workdir, monkeypatch):
     """Direct P/T/X with a liquid drain and independent room/four-port ledgers."""
     from copy import deepcopy
@@ -396,6 +399,9 @@ def test_reduced_ptx_hrv_wet_outlet(summer, recovery, balance, solver_workdir, m
     n, dt = 8, 60
     end = datetime(2026, 1, 1) + timedelta(seconds=(n-1)*dt)
     raw["simulation"]["index"].update(length=n, timestep=dt, end=end.isoformat())
+    if balance == "moist_mass":
+        balance = "mass"
+        raw["simulation"].update(ventilation_density="moist", ventilation_opening_density="upwind")
     raw["simulation"]["ventilation_balance"] = balance
     to, xo, xi = (32., .025, .0075) if summer else (5., .003, .0115)
     raw["nodes"][0].update(t=to, x=xo)
