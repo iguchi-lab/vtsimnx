@@ -45,10 +45,10 @@ std::optional<PressureSolveResult> PressureFallbackSolver::run(
     switch(summary.termination_type) {
         case ventilation::PressureTermination::Converged:
             // 物理収支不合格でフォールバックへ来た場合もここへ入る
-            terminationType = "CONVERGENCE (Ceres相対停止・物理不合格でフォールバック)";
+            terminationType = "CONVERGENCE (内部残差目標達成・物理不合格でフォールバック)";
             break;
         case ventilation::PressureTermination::NoConvergence:
-            terminationType = "NO_CONVERGENCE (最終試行が最大反復到達・物理は別判定)";
+            terminationType = "NO_CONVERGENCE (内部残差目標未達・物理は別判定)";
             break;
         case ventilation::PressureTermination::Failure:
             terminationType = "FAILURE (計算失敗)";

@@ -521,13 +521,13 @@ void testNumericalStopDoesNotDecideFinalAcceptance() {
     const auto ext = makeVentNode("EXT", false, 10.0);
     const auto room = makeVentNode("ROOM", true, 4.9);
     VentilationNetwork net;
-    // Keep an adjustable pressure in a separate branch to exercise Ceres.
+    // Keep an adjustable pressure in a separate branch to exercise native search.
     net.buildFromData({ext, room, makeVentNode("OTHER", true, 10.0)},
                       {makeFixedFlow("EXT->ROOM", "EXT", "ROOM", 0.1),
                        makeOpening("EXT->OTHER", "EXT", "OTHER")}, c, logs);
     const auto rejected = net.solvePressureDetailed(c, logs);
-    expectTrue(logs.str().find("ceres_term=CONVERGENCE") != std::string::npos,
-               "stationary but unbalanced candidate terminates numerically");
+    expectTrue(rejected.ceresCalls == 0 && logs.str().find("physical_accepted=0") != std::string::npos,
+               "native search reports the independent physical rejection");
     expectTrue(!rejected.accepted && !net.getLastPressureConverged(),
                "numerically converged candidate is rejected by flow balance");
     expectNear(rejected.balances.at("ROOM"), 0.1, 1e-12,
@@ -592,7 +592,7 @@ void testSupernodeRestoresEdgesAtEachStage() {
         {"[集約] スーパーノード代表圧フェーズ開始", false},
         {"[界面] 固定流量化ブランチ=", true},
         {"[全節点] 界面流量固定のうえ全節点を再解", true},
-        {"全節点ソルバ Ceres/仮物理未達", true},
+        {"全節点ソルバ LM/仮物理未達", true},
         {"restored mass_maxAbs=", false},
         {"通常ソルバーを再実行します", false},
     };
@@ -710,7 +710,7 @@ void testFallbackLogsConvergenceNotUnknown() {
     // CONVERGENCE または NO_CONVERGENCE のどちらかが明示されていればよい
     expectTrue(text.find("CONVERGENCE") != std::string::npos ||
                    text.find("NO_CONVERGENCE") != std::string::npos,
-               "fallback log names a known Ceres termination");
+               "fallback log names a known native termination");
 }
 
 } // namespace

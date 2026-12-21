@@ -87,7 +87,7 @@ PressureFallbackSolver::FallbackOuterAction PressureFallbackSolver::evaluateFall
                                " | 外部反復 " + std::to_string(outer) + "/" +
                                std::to_string(maxOuter));
         } else {
-            fallbackLog(0, "[圧力] [Fallback] 全節点ソルバ Ceres/仮物理未達 | cost=" + osFull.str() +
+            fallbackLog(0, "[圧力] [Fallback] 全節点ソルバ LM/仮物理未達 | cost=" + osFull.str() +
                                " | 復元後評価へ続行");
         }
     }

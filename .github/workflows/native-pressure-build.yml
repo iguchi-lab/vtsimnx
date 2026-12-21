@@ -1,0 +1,32 @@
+name: Native pressure build without Ceres
+on:
+  pull_request:
+    paths: ['.github/workflows/native-pressure-build.yml']
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install only native build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake g++ libboost-dev libeigen3-dev libsuitesparse-dev
+          test ! -f /usr/include/ceres/ceres.h
+      - name: Build and verify CLI linkage
+        run: |
+          cmake -S engine/solver -B build-native -DCMAKE_BUILD_TYPE=Release -DCMAKE_DISABLE_FIND_PACKAGE_Ceres=TRUE
+          cmake --build build-native -j2
+          ldd engine/build/vtsimnx_solver | tee native-libs.txt
+          if grep -Ei 'ceres|not found' native-libs.txt; then exit 1; fi
+          if grep -RiE '/ceres/' build-native/CMakeFiles/vtsimnx_core.dir --include='*.d'; then exit 1; fi
+      - name: Run native tests including application smoke and balance checks
+        run: ctest --test-dir build-native --output-on-failure --timeout 300
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-cli
+          path: |
+            engine/build/vtsimnx_solver
+            native-libs.txt

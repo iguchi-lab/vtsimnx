@@ -38,7 +38,7 @@ set(VENTILATION_PRESSURE_SOURCES
     core/ventilation/pressure_solver_orchestrate.cpp
     core/ventilation/pressure_solver_mixed_opening.cpp
     core/ventilation/pressure_solver_warmstart.cpp
-    core/ventilation/pressure_solver_ceres.cpp
+    core/ventilation/pressure_search.cpp
     core/ventilation/pressure_newton.cpp
     core/ventilation/pressure_mixed_passive.cpp
     core/ventilation/pressure_mixed_passive_network.cpp
@@ -49,7 +49,6 @@ set(VENTILATION_PRESSURE_SOURCES
     core/ventilation/pressure_solver_fallback_mutation.cpp
     core/ventilation/pressure_solver_fallback_full.cpp
     core/ventilation/pressure_solver_fallback_decision.cpp
-    core/ventilation/pressure_constraints.cpp
     core/ventilation/wind_pressure_continuation.cpp
 )
 
@@ -134,7 +133,6 @@ set(ALL_SOURCES
 # Compile numerical code once, and share it with the CLI and every C++ test.
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR}/../build)
 find_package(Boost REQUIRED)
-find_package(Ceres REQUIRED)
 find_package(Eigen3 REQUIRED)
 option(VTSIMNX_ENABLE_KLU "Enable KLU backend for thermal direct solver" ON)
 option(VTSIMNX_ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
@@ -153,7 +151,7 @@ add_custom_target(vtsimnx_build_info
 add_dependencies(vtsimnx_core vtsimnx_build_info)
 target_include_directories(vtsimnx_core PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 
-target_link_libraries(vtsimnx_core PUBLIC Boost::boost ceres Eigen3::Eigen)
+target_link_libraries(vtsimnx_core PUBLIC Boost::boost Eigen3::Eigen)
 target_compile_options(vtsimnx_core PRIVATE -Wall -Wextra)
 if(VTSIMNX_ENABLE_KLU)
     find_path(KLU_INCLUDE_DIR NAMES klu.h PATH_SUFFIXES suitesparse)
@@ -279,10 +277,21 @@ if(VTSIMNX_BUILD_CPP_TESTS)
         archenv_parity
         outer_flow_rate
     )
+    # Only the legacy adapter comparisons require Ceres.
+    set(adapter_tests pressure_constraints pressure_sparse_blocks vent_mass_balance_mode vent_parallel_branch_flow_rates)
+    find_package(Ceres QUIET)
+    if(NOT Ceres_FOUND)
+        message(STATUS "Ceres unavailable: omitting adapter tests: ${adapter_tests}")
+        list(REMOVE_ITEM SOLVER_CPP_TESTS ${adapter_tests})
+    endif()
     foreach(name IN LISTS SOLVER_CPP_TESTS)
         set(target vtsimnx_solver_cpp_test_${name})
         add_executable(${target} tests_cpp/test_${name}.cpp)
         target_link_libraries(${target} PRIVATE vtsimnx_core)
+        if(name IN_LIST adapter_tests)
+            target_sources(${target} PRIVATE core/ventilation/pressure_constraints.cpp)
+            target_link_libraries(${target} PRIVATE ceres)
+        endif()
         target_compile_options(${target} PRIVATE -Wall -Wextra)
         add_test(NAME ${target} COMMAND ${target})
     endforeach()
