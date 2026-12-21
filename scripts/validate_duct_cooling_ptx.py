@@ -87,9 +87,21 @@ def audit(root,meta,case,prepared):
     assert float(total.max())<=7664.646+.03 and min(q)>=-.02 and min(latent)>=-.02
     assert max(latent)>1.,(case,'no wet coil')
     assert not meta["metrics"].get("room_condensation")
-    rh=max(float(np.max(100*(101325*x[k]/(.622+x[k]))/(610.94*np.exp(17.625*t[k]/(t[k]+243.04)))))
-           for k in (*ledger,"AC","return","supply"))
-    assert rh<=100.,rh
+    # Use the same Goff-Gratch saturation convention as the engine (but
+    # independently evaluate from the saved f32 temperatures and humidities).
+    # The earlier Magnus approximation shifted the saturation boundary by
+    # 0.15 percentage points at these coil temperatures.
+    def rh_series(t, x):
+        tk=t+273.15
+        ratio=373.15/tk
+        water=-7.90298*(ratio-1)+5.02808*np.log10(ratio)-1.3816e-7*(10**(11.344*(1-1/ratio))-1)+8.1328e-3*(10**(-3.4919*(ratio-1))-1)+np.log10(1013.246)
+        ice=-9.09718*(273.16/tk-1)-3.56654*np.log10(273.16/tk)+.876793*(1-tk/273.16)+np.log10(6.1071)
+        ps=100*10**np.where(t>0,water,ice)
+        return (101325*x/(.622+x))/ps*100
+    rhs={k:rh_series(t[k],x[k]) for k in (*ledger,"AC","return","supply")}
+    kmax=max(rhs,key=lambda k:float(rhs[k].max()))
+    imax=int(np.argmax(rhs[kmax])); rh=float(rhs[kmax][imax])
+    assert rh<=100.,(kmax,imax,rh,float(t[kmax][imax]),float(x[kmax][imax]))
     states={k:np.stack([field[r] for r in ledger]) for k,field in (("T",t),("X",x))}
     return {"errors":errs,"rh":rh,"states":states,"q_kWh":float(total.sum()/1000),"latent_kWh":float(latent.sum()/1000),
             "power_kWh":float(power.sum()/1000),"q_max":float(total.max())}
