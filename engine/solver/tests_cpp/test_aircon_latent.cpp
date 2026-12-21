@@ -1,11 +1,75 @@
 // 空調の潜熱・湿度: コイル除湿、飽和制約
 #include "aircon_test_support.h"
 #include "aircon/aircon_humidity_control.h"
+#include "core/humidity/coil_boundary.h"
 #include "archenv/include/archenv.h"
 
 using namespace aircon_test;
 
 namespace {
+
+// Use the actual common water matrix and coil law. Independently
+// bisect the scalar water/coil intersection using its two-node balance.
+void testCoilWaterResponseAndRoot() {
+    using namespace core::humidity;
+    const double mass = .24, capacity = 60., xn = .018;
+    for (double dt : {60., 300.}) for (bool dry : {false,true}) {
+        Graph graph;
+        const Vertex room = boost::add_vertex(graph), ac = boost::add_vertex(graph);
+        graph[room].type="normal"; graph[room].v=50.; graph[room].calc_x=true;
+        graph[ac].type="aircon"; graph[ac].on=true;
+        graph[ac].current_mode=AirconRequestedMode::Cooling;
+        HumidityNetworkTerms terms;
+        terms.outSum={mass,mass};
+        terms.inflow={{{ac,mass}},{{room,mass}}};
+        terms.ventNeighbors={{ac},{room}};
+        terms.moistureLinks.resize(2);
+        terms.updateVertices={room};
+        if (dry) terms.updateVertices.push_back(ac);
+        HumiditySolverContext ctx;
+        ctx.xN={xn,xn}; ctx.xIterate=ctx.xSolved={xn,dry ? xn : .012};
+        const auto stats=solveHumidityImplicitStep(graph,terms,dt,1e-10,ctx);
+        expectTrue(stats.converged,"common water response starts with a valid solve");
+        if (!stats.converged) continue;
+        bool backsolve=false;
+        const auto response=coilWaterResponse(graph,terms,ctx,ac,room,dt,backsolve);
+        expectTrue(backsolve && response.has_value(),"one common water backsolve");
+        if (!response) continue;
+        const double gain=mass/(capacity/dt+mass);
+        expectNear(response->gain,gain,1e-12,"affine independent room response");
+        const double s0=ctx.xSolved[ac], x0=ctx.xSolved[room];
+        expectNear(x0,(capacity/dt*xn+mass*s0)/(capacity/dt+mass),1e-12,
+                   "physical room water balance before coil root");
+        for (const std::string method : {"rh95","bf","coil_aoaf"}) for (bool moist : {false,true}) {
+            graph[ac].ac_spec={{"latent_method",method},{"bf",.2},{"Af",.133},{"Ao",4.84}};
+            AirconValidationData data{};
+            data.indoorTemp=30.; data.airconTemp=12.;
+            auto coil=[&](double x) {
+                data.indoorX=x;
+                return aircon::latent::estimateLatentProcess(data,OperationMode::Cooling,
+                        mass*archenv::SPECIFIC_HEAT_AIR*18.,.2,graph[ac],moist);
+            };
+            double lo=0., hi=xn;
+            for (int j=0;j<70;++j) {
+                const double s=(lo+hi)/2.;
+                const double x=(capacity/dt*xn+mass*s)/(capacity/dt+mass);
+                if (coil(x).supplyX>s) lo=s; else hi=s;
+            }
+            const double ref=(lo+hi)/2.;
+            const auto first=coil(x0);
+            const auto root=solveCoilWaterRoot(ac,12.,s0,x0,response->gain,first,coil,
+                                              [](double){return true;});
+            expectTrue(root.has_value(),"wet scalar intersection: "+method);
+            if (!root) continue;
+            expectNear(root->supply,ref,2e-12,"shared coil root vs independent bisection");
+            const double returnX=(capacity/dt*xn+mass*root->supply)/(capacity/dt+mass);
+            expectNear(root->removal,mass*(returnX-root->supply),1e-12,"root conserves water");
+            const auto rejected=solveCoilWaterRoot(ac,12.,s0,x0,response->gain,first,coil,
+                                                  [](double){return false;});
+            expectTrue(!rejected,"network acceptance may reject a valid scalar root");
+        }
+    }
+}
 
 // Issue #24: locate the actual dry/wet transition without duplicating its formula.
 void testReportAoAfReferenceValues() {
@@ -319,6 +383,7 @@ void testHumidityTargetUsesRoomTemperature() {
 }
 
 int main() {
+    testCoilWaterResponseAndRoot();
     testNearlyDryCoilIsExactPassthrough();
     testHumidityTargetUsesRoomTemperature();
     testMixedDischargeSaturationAcceptance();
