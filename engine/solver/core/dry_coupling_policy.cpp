@@ -39,10 +39,13 @@ const char* passiveMode(const VentilationNetwork& vent, const ThermalNetwork& th
 
 // Independent opt-in: leave ordinary HVAC/HRV and unsupported networks
 // on their original path, even if the caller sets the moist PT option.
+const char* canonicalMode(const char* mode) {
+    return mode && std::string_view(mode) == "newton_moist_repeat" ? "newton_moist_coupled" : mode;
+}
+
 const char* moistPtMode(const ThermalNetwork& thermal, const SimulationConstants& c) {
-    const char* mode = std::getenv("VTSIMNX_BETA_MOIST_PT");
-    if (!mode || (std::string_view(mode) != "newton_moist_repeat" &&
-                  std::string_view(mode) != "newton_moist_coupled")) return nullptr;
+    const char* mode = canonicalMode(std::getenv("VTSIMNX_BETA_MOIST_PT"));
+    if (!mode || std::string_view(mode) != "newton_moist_coupled") return nullptr;
     if (!c.pressureCalc || !c.temperatureCalc || !c.humidityCalc ||
         !c.moistureCouplingEnabled || c.ventilationMoistDensity || c.concentrationCalc ||
         c.temperatureRelaxation != 1. || c.humidityRelaxation != 1.) return nullptr;
@@ -59,7 +62,7 @@ const char* moistPtMode(const ThermalNetwork& thermal, const SimulationConstants
 
 const char* selectedMode(const VentilationNetwork& vent, const ThermalNetwork& thermal,
                          const SimulationConstants& constants) {
-    if (const char* mode = coupling_options::requestedMode()) return mode;
+    if (const char* mode = canonicalMode(coupling_options::requestedMode())) return mode;
     if (constants.moistEnthalpyEnabled) return moistPtMode(thermal, constants);
     if (!constants.pressureCalc || !constants.temperatureCalc ||
         constants.concentrationCalc ||

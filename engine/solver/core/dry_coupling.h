@@ -7,7 +7,7 @@ class HumidityNetwork;
 
 namespace beta_coupling {
 
-enum class Method { Newton, DirectNewton, HvacNewton, MoistNewton, MoistReducedNewton };
+enum class Method { Newton, DirectNewton, HvacNewton, MoistReducedNewton };
 
 struct Flow {
     double volume; // m3/s
