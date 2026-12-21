@@ -101,6 +101,14 @@ LiquidEquilibrium equilibrateLiquid(AirState inlet) {
     return {{t,x}, inlet.x-x, false};
 }
 
+MoistRecoveryEquilibrium equilibrateMoistRecovery(AirState outdoor, AirState room,
+    AirState drySupply, AirState dryExhaust, const Fraction& te, const Fraction& xe) {
+    dryExhaust.t = moistExhaustTemperature(outdoor, room, drySupply.t, dryExhaust.x, te, xe).temperature;
+    const auto supply = equilibrateLiquid(drySupply);
+    const auto exhaust = equilibrateLiquid(dryExhaust);
+    return {supply, exhaust};
+}
+
 namespace {
 std::vector<std::string> listHrvKeys(const ThermalNetwork& thermalNetwork) {
     std::vector<std::string> keys;
@@ -163,14 +171,12 @@ Boundaries calculate(const VertexProperties& node, const HrvParams& p,
     // In enthalpy mode use the same h(T,x) as air transport. Derive exhaust
     // temperature from the opposing enthalpy transfer and water transfer.
     if (moistEnthalpy && ms > 0. && me > 0.) {
-        b.exhaust.t = moistExhaustTemperature(oa,ra,b.supply.t,b.exhaust.x,te,xe).temperature;
-        const auto sa = equilibrateLiquid(b.supply);
-        const auto ea = equilibrateLiquid(b.exhaust);
-        b.supply = sa.air;
-        b.exhaust = ea.air;
-        b.supplyLiquid = ms * sa.liquid;
-        b.exhaustLiquid = me * ea.liquid;
-        b.unsupportedFrozen = sa.unsupportedFrozen || ea.unsupportedFrozen;
+        const auto wet = equilibrateMoistRecovery(oa,ra,b.supply,b.exhaust,te,xe);
+        b.supply = wet.supply.air;
+        b.exhaust = wet.exhaust.air;
+        b.supplyLiquid = ms * wet.supply.liquid;
+        b.exhaustLiquid = me * wet.exhaust.liquid;
+        b.unsupportedFrozen = wet.supply.unsupportedFrozen || wet.exhaust.unsupportedFrozen;
     }
     return b;
 }

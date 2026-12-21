@@ -67,6 +67,16 @@ struct MoistExhaust {
 MoistExhaust moistExhaustTemperature(AirState outdoor, AirState room,
     double supplyT, double exhaustX, const Fraction& te, const Fraction& xe);
 
+// Shared four-port forward-flow boundary for the sequential update and
+// future condensed PTX rows. The exhaust exchange must be calculated with
+// the *dry-exchange* supply temperature and exhaust humidity, before the
+// two adiabatic liquid equilibria alter either outlet.
+struct MoistRecoveryEquilibrium {
+    LiquidEquilibrium supply, exhaust;
+};
+MoistRecoveryEquilibrium equilibrateMoistRecovery(AirState outdoor, AirState room,
+    AirState drySupply, AirState dryExhaust, const Fraction& te, const Fraction& xe);
+
 struct BoundaryError {
     double temperature = 0., humidity = 0.;
 };
