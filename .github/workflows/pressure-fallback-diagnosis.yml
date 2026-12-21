@@ -1,0 +1,65 @@
+name: Issue 460 LM Tokyo 96 validation
+on:
+  pull_request:
+    branches: [main]
+    paths: [scripts/validate_pressure_tokyo.py, .github/workflows/pressure-fallback-diagnosis.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  diagnose:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        grade: [4, 5, 6, 7]
+        system: [ac4, "05p"]
+        method: [sensible, enthalpy]
+        gap: [0, 0.5, 1, 2, 4, 8]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Verify weather and install dependencies
+        run: |
+          for y in 2024 2025; do
+            curl -fsSL --retry 2 --max-time 60 "https://data.meteostat.net/hourly/$y/47662.csv.gz" -o "$y.gz"
+          done
+          curl -fsSL --retry 2 --max-time 90 'https://archive-api.open-meteo.com/v1/archive?latitude=35.69&longitude=139.76&start_date=2025-01-01&end_date=2025-12-31&hourly=direct_normal_irradiance,diffuse_radiation,cloud_cover&models=era5&timezone=Asia%2FTokyo' -o solar25.json
+          python -m scripts.paired_tokyo --verify-weather
+          bash engine/scripts/install_solver_apt_deps.sh
+          python -m pip install ".[dev,engine]"
+      - name: Download tested candidate from PR 647
+        uses: actions/download-artifact@v4
+        with:
+          name: solver-release
+          path: engine/build
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50769604237
+      - name: Download baseline solver (main 331e5ef3 after #644)
+        uses: actions/download-artifact@v4
+        with:
+          name: solver-release
+          path: baseline
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50763305723
+      - name: Compare same input, original residual criteria
+        env:
+          PYTHONPATH: ".:engine"
+          PYTHONHASHSEED: "0"
+          OMP_NUM_THREADS: "1"
+          OPENBLAS_NUM_THREADS: "1"
+          MKL_NUM_THREADS: "1"
+        run: |
+          chmod +x baseline/vtsimnx_solver engine/build/vtsimnx_solver
+          python -m scripts.validate_pressure_tokyo baseline/vtsimnx_solver engine/build/vtsimnx_solver --method ${{ matrix.method }} --system ${{ matrix.system }} --grade ${{ matrix.grade }} --gap ${{ matrix.gap }} --output pressure-paired.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pressure-diagnostic-${{ matrix.system }}-${{ matrix.method }}-${{ matrix.grade }}-${{ matrix.gap }}
+          path: |
+            pressure-paired.json
+          if-no-files-found: ignore
