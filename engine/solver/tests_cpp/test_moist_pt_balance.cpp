@@ -305,7 +305,18 @@ void checkPTXJacobian(const Case& c,const State& s) {
     }
 }
 
-State runPTX(const Case& c) {
+// A material leaf shares just one moisture conductance with its room.
+// Its backward-Euler row is linear and can be eliminated exactly. This
+// mirrors the standard-house material topology; sorption heat is not yet
+// coupled in this fixture.
+void restoreMaterialHumidity(const Case& c, State& s) {
+    const double inventory = Case::materialCap/c.dt;
+    for (int i=0;i<c.rooms;++i)
+        s.x[c.rooms+2+i] = (inventory*Case::materialX+c.sorption*s.x[i])/
+                           (inventory+c.sorption);
+}
+
+State runPTX(const Case& c, bool eliminateMaterial = false) {
     const int n=c.rooms;
     State s{Vec::Zero(n+2), Vec::Constant(n+2,18.),
             std::vector<double>(2*n+2,Case::outsideX)};
@@ -316,6 +327,8 @@ State runPTX(const Case& c) {
         s.x[i]=c.oldX(i);
         s.x[n+2+i]=Case::materialX;
     }
+    if (eliminateMaterial) restoreMaterialHumidity(c,s);
+    const int rows = eliminateMaterial ? 3*n : 4*n;
     const Vec u=unknownScale(n), w=residualScale(n);
     checkPTXJacobian(c,s);
     for (int iteration=0; iteration<60; ++iteration) {
@@ -327,14 +340,24 @@ State runPTX(const Case& c) {
             audit(c,s);
             return s;
         }
-        const Mat j=w.cwiseInverse().asDiagonal()*e.jacobian*u.asDiagonal();
-        const auto lu=j.fullPivLu();
-        require(lu.isInvertible(),"full P,T,X Jacobian singular");
-        const Vec delta=u.cwiseProduct(lu.solve(-scaled));
+        Mat j=w.cwiseInverse().asDiagonal()*e.jacobian*u.asDiagonal();
+        Mat reduced=j.topLeftCorner(rows,rows);
+        if (eliminateMaterial) {
+            // The eliminated diagonal material block has no off-diagonal
+            // couplings. Use the same full physical Jacobian, no new solver.
+            for (int i=0;i<n;++i)
+                reduced.col(2*n+i) -= j.block(0,3*n+i,rows,1) *
+                    (j(3*n+i,2*n+i)/j(3*n+i,3*n+i));
+        }
+        const auto lu=reduced.fullPivLu();
+        require(lu.isInvertible(),"P,T,X Jacobian singular");
+        Vec delta=Vec::Zero(4*n);
+        delta.head(rows)=u.head(rows).cwiseProduct(lu.solve(-scaled.head(rows)));
         require(delta.allFinite(),"full P,T,X step nonfinite");
         bool accepted=false;
         for (double alpha=1.;alpha>=1./1024.;alpha*=0.5) {
             State trial=movedPTX(c,s,alpha*delta);
+            if (eliminateMaterial) restoreMaterialHumidity(c,trial);
             if (*std::min_element(trial.x.begin(),trial.x.end())<0.) continue;
             try {
                 const auto next=evaluatePTX(c,trial);
@@ -361,7 +384,11 @@ int main() {
             for (double generation : {0.,2e-5}) for (double sorption : {0.,0.002}) {
                 Case c{rooms,dt,direction,volume,generation,sorption};
                 const auto a = run(c,true), b = run(c,false);
-                const auto full=runPTX(c);
+                const auto full=runPTX(c), reduced=runPTX(c,true);
+                require((reduced.p-full.p).cwiseAbs().maxCoeff()<1e-8, "Schur PTX pressure");
+                require((reduced.t-full.t).cwiseAbs().maxCoeff()<1e-7, "Schur PTX temperature");
+                for (size_t i=0; i<full.x.size(); ++i)
+                    require(std::abs(reduced.x[i]-full.x[i])<1e-11, "Schur PTX humidity, including material");
                 require((full.p-a.p).cwiseAbs().maxCoeff()<1e-8, "full PTX pressure comparison");
                 require((full.t-a.t).cwiseAbs().maxCoeff()<1e-7, "full PTX temperature comparison");
                 for (size_t i=0; i<a.x.size(); ++i)
