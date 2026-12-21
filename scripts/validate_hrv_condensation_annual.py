@@ -1,4 +1,4 @@
-"""Issue #594 annual four-port HRV condensation verification under prescribed seasonal inlet states."""
+"""Issue #594 annual four-port HRV condensation verification with seasonally conditioned return air."""
 import argparse, json, os, subprocess, tempfile, time
 from datetime import datetime, timedelta
 from itertools import product
@@ -31,16 +31,23 @@ def input_model(recovery,balance,flow):
     raw["simulation"]["ventilation_balance"]=balance
     raw["simulation"].setdefault("log",{})["verbosity"]=0
     raw["nodes"][0].update(t=to.tolist(),x=xo.tolist())
-    raw["nodes"][1].update(t=tr.tolist(),x=xr.tolist(),calc_t=False,calc_x=False)
+    # Keep one physical temperature/humidity unknown. The builder derives
+    # calc_flag from nodes, so two prescribed inlets alone disable x and t.
+    # A balanced conditioning loop supplies the room from a prescribed
+    # seasonal reservoir without adding a net dry-air mass source.
+    raw["nodes"][1].update(t=float(tr[0]),x=float(xr[0]),calc_t=True,calc_x=True)
+    raw["nodes"].append(dict(key="SET",t=tr.tolist(),x=xr.tolist(),p=0.))
     raw["thermal_branches"]=[]
     raw["ventilation_branches"]=[b for b in raw["ventilation_branches"] if b["key"]!="void->R"]
+    raw["ventilation_branches"] += [dict(key="SET->R",vol=.25),dict(key="R->SET",vol=.25)]
     eta_x=.1 if recovery=="total" else 0.
     raw["heat_recovery_vent"][0].update(recovery=recovery,eta_x=eta_x)
     cfg=build_config(raw,output_path=None,add_surface=False,add_capacity=False,add_moisture_capacity=False)
-    return cfg,(to,xo,tr,xr),eta_x
+    assert cfg["simulation"]["calc_flag"]["t"] and cfg["simulation"]["calc_flag"]["x"]
+    return cfg,eta_x
 
 def run(exe,recovery,balance,flow):
-    cfg,states,eta_x=input_model(recovery,balance,flow)
+    cfg,eta_x=input_model(recovery,balance,flow)
     with tempfile.TemporaryDirectory() as tmp:
         root=Path(tmp)
         (root/"input.json").write_text(json.dumps(cfg,allow_nan=False))
@@ -59,7 +66,8 @@ def run(exe,recovery,balance,flow):
             a=np.fromfile(art/meta["result_files"][name],dtype="<f4").reshape(-1,len(keys))[:,keys.index(key)].astype(float)
             assert a.shape==(8760,) and np.isfinite(a).all(),(name,key,a.shape)
             return a
-        to,xo,tr,xr=states
+        to,tr=[at("thermal_temperature",k) for k in ("OA","R")]
+        xo,xr=[at("humidity_x",k) for k in ("OA","R")]
         ts,te=[at("thermal_temperature",k) for k in ("H","H_exhaust")]
         xs,xe=[at("humidity_x",k) for k in ("H","H_exhaust")]
         field="vent_mass_flow_rate" if balance=="mass" else "vent_flow_rate"
