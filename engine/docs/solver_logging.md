@@ -1,7 +1,7 @@
 # ソルバログ規約（第1段）
 
 C++ solver（`solver.log`）のログ表記の正本です。  
-ループ構造は [`simulation_loops.md`](simulation_loops.md)、Ceres と物理合否の分離は [`physics_math_notes.md`](physics_math_notes.md) を参照してください。
+ループ構造は [`simulation_loops.md`](simulation_loops.md)、探索の終了と物理合否の分離は [`physics_math_notes.md`](physics_math_notes.md) を参照してください。
 
 ## 階層
 
@@ -15,7 +15,7 @@ C++ solver（`solver.log`）のログ表記の正本です。
 |---|---|---|
 | 換気の物理収支（`mass_maxAbs ≤ ventilationTolerance`） | **合格 / 未達** | `[圧力] 物理収支合格` |
 | 線形ソルバ・連成反復の停止 | **収束 / 未収束** | `[熱] 熱計算(線形): 収束` |
-| Ceres 最適化の相対停止 | **Ceres相対停止(CONVERGENCE)** | 物理合格と混同しない |
+| 内部残差目標の達成 | `*_term=CONVERGENCE` | 物理合格は `physical_accepted=1` で確認 |
 
 ## 重大度
 
@@ -42,7 +42,7 @@ C++ solver（`solver.log`）のログ表記の正本です。
 
 ## ドメイン別の最小方針
 
-- **圧力**: Ceres 停止と物理合否を分けて書く。最終受理は「物理収支合格」。風圧継続は `[INFO] 風圧継続:` / `[INFO] 風圧継続診断:`
+- **圧力**: 探索の終了と物理合否を分けて書く。最終受理は「物理収支合格」。風圧継続は `[INFO] 風圧継続:` / `[INFO] 風圧継続診断:`
 - **熱**: 収支 RMSE による収束／未収束。線形代数失敗は `[ERROR]`
 - **湿気**: 成功時の毎ステップログは出さない。未収束時のみ
 - **濃度**: `calc_c` 有効かつ verbosity≥1 で更新完了を1行。異常時は `[ERROR]`
