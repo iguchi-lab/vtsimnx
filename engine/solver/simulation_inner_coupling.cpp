@@ -554,6 +554,9 @@ bool finishCouplingTrial(InnerCouplingContext& ctx, detail::InnerCouplingState& 
             if (!accepted.accepted) {
                 if (coupledIter >= detail::effectiveMaxCouplingIterations(ctx.constants))
                     throw Error(ErrorCode::CouplingMaxIterations, "Moist density pressure residual did not converge");
+                // A small humidity change can still invalidate the mass balance.
+                // Keep tracking reversals until the coupled state passes.
+                state.history.humidityPending = true;
                 state.refinePressure = true;
                 return false;
             }

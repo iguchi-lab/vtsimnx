@@ -215,6 +215,20 @@ static void initializeAttemptHeatSources(simulation::Context& ctx, SeparatedHeat
     }
 }
 
+static void commitHeatSources(simulation::Context& ctx, const SeparatedHeatSources& heatSources) {
+    // Only scheduled sources survive a step. The previous latent load is
+    // already retained separately as the next iteration's initial guess.
+    // finish() removes the temporary condensation terms from this schedule.
+    if (simulation::latentCouplingActive(ctx.constants)) {
+        ctx.thermal.setCarriedHumidityLatent(heatSources.humidityLatent);
+        auto& graph = ctx.thermal.getGraph();
+        for (auto v : boost::make_iterator_range(boost::vertices(graph)))
+            graph[v].heat_source = heatSources.scheduled[v];
+    } else {
+        ctx.thermal.clearCarriedHumidityLatent();
+    }
+}
+
 static bool eligibleForEarlyStop(const VertexProperties& ac, bool heating) {
     return ac.on && (heating || ac.current_mode == AirconRequestedMode::Cooling) &&
         ac.control_mode == AirconControlMode::TemperaturePriority &&
@@ -271,12 +285,6 @@ static void configureEarlyStop(simulation::Context& ctx, simulation::InnerCoupli
 
 static void commitAttemptResult(simulation::Context& ctx, CoupledStepData& step,
                                 const SeparatedHeatSources& heatSources, TimestepResult& timestepResultOut) {
-    if (simulation::latentCouplingActive(ctx.constants)) {
-        ctx.thermal.setCarriedHumidityLatent(heatSources.humidityLatent);
-    } else {
-        ctx.thermal.clearCarriedHumidityLatent();
-    }
-
     ctx.aircon.observeAirconStateSignature(airconStateSignature(ctx.thermal));
 
     const auto sharedNodeState = makeSharedNodeStateArgs(ctx.thermal);
@@ -303,6 +311,7 @@ static void commitAttemptResult(simulation::Context& ctx, CoupledStepData& step,
         throw simulation::Error(error.code(), std::string(error.what()) +
             ", step_index=" + std::to_string(ctx.simulationTimestepIndex));
     }
+    commitHeatSources(ctx, heatSources);
 }
 
 static bool prepareDuctTrial(simulation::Context& ctx, simulation::InnerCouplingContext& innerCtx,
@@ -615,14 +624,6 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
 
     commitAttemptResult(ctx, step, heatSources, timestepResultOut);
 
-    // Only scheduled sources survive a step. The previous latent load is
-    // already retained separately as the next iteration's initial guess.
-    // finish() removes the temporary condensation terms from this schedule.
-    if (simulation::latentCouplingActive(ctx.constants)) {
-        auto& graph = ctx.thermal.getGraph();
-        for (auto v : boost::make_iterator_range(boost::vertices(graph)))
-            graph[v].heat_source = heatSources.scheduled[v];
-    }
     if (condensation) condensation->finish(ctx.thermal.getGraph(), metrics);
     logTimestepFinished(ctx.logs, logEnabled, totalIterations);
     metrics->finalizeTimestepOuterStats();
