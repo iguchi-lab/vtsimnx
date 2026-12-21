@@ -308,13 +308,21 @@ void PressureCeresTrials::searchPrimaryPressure(const SimulationConstants& const
         newtonOptions.residualTol = refineForCoupling ? std::min(1e-13, 0.1 * massBalanceMaxAbs) : 0.1 * massBalanceMaxAbs;
         // 反復上限は Ceres 試行と同じ maxInnerIterations を超えない
         newtonOptions.maxIterations = static_cast<int>(std::min<std::size_t>(30, constants.maxInnerIterations));
+        // Preserve useful ordinary-Newton progress for LM within the same total
+        // iteration budget. Coupling refinement keeps its existing trajectory.
+        std::vector<double> initialPressures;
+        if (!refineForCoupling) {
+            initialPressures = setup.pressures;
+            newtonOptions.retainFailedCandidate = true;
+        }
         auto newton = cache ? cache->solve(newtonOptions)
                             : ventilation::solvePressureNewton(problem, newtonOptions);
-        // Failed trials restore the initial pressure; the damped search uses
-        // the same equations and target (never a looser acceptance criterion).
+        // The retained Newton iterate only seeds LM. Acceptance still requires
+        // the original strict residual target and independent physical check.
         if (newton.usable && !newton.finished) {
             const auto iterations = newton.iterations;
             newtonOptions.damped = true;
+            newtonOptions.retainFailedCandidate = false;
             newtonOptions.maxIterations = static_cast<int>(std::min<std::size_t>(
                 100, constants.maxInnerIterations - std::min<std::size_t>(
                     constants.maxInnerIterations, static_cast<std::size_t>(iterations))));
@@ -348,6 +356,11 @@ void PressureCeresTrials::searchPrimaryPressure(const SimulationConstants& const
                 setup.newtonAccepted = true;
                 return;
             }
+        }
+        // LM failure restores its seed; restore the solve's original pressures
+        // before Ceres, including when no LM budget remained or physics failed.
+        if (!initialPressures.empty()) {
+            std::copy(initialPressures.begin(), initialPressures.end(), setup.pressures.begin());
         }
     }
 
