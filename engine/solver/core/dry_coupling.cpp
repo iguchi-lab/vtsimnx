@@ -296,7 +296,7 @@ struct Model {
           pi(plan.pi), ti(plan.ti), retained(plan.retained), walls(plan.walls), full(plan.full) {}
 
     bool prepareMoist(ThermalNetwork& net, const SimulationConstants& constants) {
-        if (constants.ventilationMoistDensity || constants.concentrationCalc ||
+        if (constants.ventilationMoistDensity ||
             !(constants.timestep > 0) || !reducedMoistTopology(net)) return false;
         for (auto v : boost::make_iterator_range(boost::vertices(tg))) {
             const auto& node = tg[v];

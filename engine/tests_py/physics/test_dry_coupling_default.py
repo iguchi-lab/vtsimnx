@@ -187,7 +187,7 @@ def test_reduced_ptx_keeps_surface_drain(solver_workdir, monkeypatch, dt, balanc
 
 def _check_non_hvac(solver_workdir, monkeypatch, dt, balance, humidity, enthalpy=False,
                     moist_trial=None, dry_storage=True, source=None, buffer_initial=None, seed_mode=None,
-                    wall_count=0):
+                    wall_count=0, concentration_basis=None):
     raw = _raw_two_room_opening_case()
     raw["simulation"]["index"].update(
         timestep=dt, end=(datetime(2000, 1, 1) + timedelta(seconds=5 * dt)).isoformat())
@@ -195,6 +195,16 @@ def _check_non_hvac(solver_workdir, monkeypatch, dt, balance, humidity, enthalpy
     raw["nodes"][0]["p"] = [20., 20., -20., -20., 20., 20.]
     raw["nodes"][1]["t"] = [5.] * 6
     edges = ("out_h->room_a", "room_a->room_b", "room_b->out_l")
+
+    tracers = []
+    if concentration_basis:
+        raw["simulation"]["calc_flag"]["c"] = True
+        raw["simulation"]["concentration_basis"] = concentration_basis
+        for node, c in zip(raw["nodes"], (400., 600., 1100., 900.)):
+            node.update(c=c, calc_c=node["key"].startswith("room_"))
+        raw["nodes"][2]["beta"] = .0001
+        raw["ventilation_branches"][0]["eta"] = .2
+        raw["ventilation_branches"][1]["dust_generation"] = 3.
 
     generation = [0., 1e-5, 2e-5, 0., 1e-5, 0.] if source else [0.] * 6
     if source:
@@ -254,6 +264,10 @@ def _check_non_hvac(solver_workdir, monkeypatch, dt, balance, humidity, enthalpy
             assert out.get("status") == "ok", out.get("error")
             art = sr.resolve_artifact_path(out["artifact_dir"])
 
+        if concentration_basis:
+            from .test_ptx_concentration import check_transport
+            tracers.append(check_transport(art, out, dt, balance, concentration_basis))
+
         def series(name, key):
             return read_series(art, out, name, key)
         temps = [series("thermal_temperature", room) for room in ("room_a", "room_b")]
@@ -299,6 +313,9 @@ def _check_non_hvac(solver_workdir, monkeypatch, dt, balance, humidity, enthalpy
     for derived, atol in ((0, 5e-5), (1, 2e-6), (2, 2e-4), (3, 2e-6), (4, 2e-8)):
         for candidate, reference in zip(new[derived], ref[derived]):
             assert candidate == pytest.approx(reference, rel=0, abs=atol)
+    if concentration_basis:
+        for candidate, reference in zip(tracers[1], tracers[0]):
+            assert candidate == pytest.approx(reference, rel=0, abs=.002)
     ta, tb = new[0][:2]
     prev_w = [20.] * wall_count
     m1, m2, m3 = new[3]

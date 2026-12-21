@@ -82,7 +82,7 @@ const char* moistPtMode(const ThermalNetwork& thermal, const SimulationConstants
     const char* mode = canonicalMode(std::getenv("VTSIMNX_BETA_MOIST_PT"));
     if (!mode || std::string_view(mode) != "newton_moist_coupled") return nullptr;
     if (!c.pressureCalc || !c.temperatureCalc || !c.humidityCalc ||
-        !c.moistureCouplingEnabled || c.ventilationMoistDensity || c.concentrationCalc ||
+        !c.moistureCouplingEnabled || c.ventilationMoistDensity ||
         c.temperatureRelaxation != 1. || c.humidityRelaxation != 1.) return nullptr;
     if (!reducedMoistTopology(thermal)) return nullptr;
     return mode;
