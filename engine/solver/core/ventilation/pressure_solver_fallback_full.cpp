@@ -99,7 +99,7 @@ PressureFallbackSolver::FullNodeSetup PressureFallbackSolver::buildFullNodeSetup
 
 bool PressureFallbackSolver::runFullNodeTrials(const SimulationConstants& constants,
                                      ceres::Problem& fullProblem,
-                                     ceres::Solver::Summary& fullSummary,
+                                     ventilation::PressureSearchSummary& fullSummary,
                                      FullNodeSetup& setup,
                                      double massBalanceMaxAbs,
                                      const std::function<void(int, const std::string&)>& fallbackLog) {
@@ -160,7 +160,7 @@ bool PressureFallbackSolver::runFullNodeTrials(const SimulationConstants& consta
             fullSummary,
             "[全節点-⑤] 段階1",
             "[全節点-⑤] 段階2",
-            [&](const ceres::Solver::Summary& s1) {
+            [&](const ventilation::PressureSearchSummary& s1) {
                 std::ostringstream os;
                 os << std::scientific << std::setprecision(6) << s1.final_cost;
                 fallbackLog(3, "[全節点-⑤] 段階1完了 | residual=" + os.str());

@@ -1,5 +1,8 @@
 #include "core/ventilation/pressure_solver_internal.h"
 #include <stdexcept>
+#include <type_traits>
+#include "core/ventilation/pressure_search_summary.h"
+static_assert(std::is_trivially_copyable_v<ventilation::PressureSearchSummary>);
 
 int main() {
     PressureSolverSetup setup;

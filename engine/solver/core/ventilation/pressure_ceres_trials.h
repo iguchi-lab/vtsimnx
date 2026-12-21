@@ -3,6 +3,7 @@
 #include "core/ventilation/pressure_solver_internal.h"
 #include "core/ventilation/pressure_flow_eval.h"
 
+#include "core/ventilation/pressure_search_summary.h"
 #include <ceres/ceres.h>
 
 #include <functional>
@@ -26,7 +27,7 @@ public:
 
     void searchPrimaryPressure(const SimulationConstants& constants,
                                ceres::Problem& problem,
-                               ceres::Solver::Summary& summary,
+                               ventilation::PressureSearchSummary& summary,
                                SolverSetup& setup,
                                double massBalanceMaxAbs,
                                bool refineForCoupling = false,
@@ -35,7 +36,7 @@ public:
     TrialResult runSolverTrial(const std::string& startLog,
                                const std::string& successLog,
                                ceres::Problem& problem,
-                               ceres::Solver::Summary& summary,
+                               ventilation::PressureSearchSummary& summary,
                                double successTolerance,
                                const std::function<void(ceres::Solver::Options&)>& configureOptions,
                                std::function<void(const std::string&)> logger = {},
@@ -43,15 +44,15 @@ public:
     TrialResult runTwoStageRelaxation(
         const SimulationConstants& constants,
         ceres::Problem& problem,
-        ceres::Solver::Summary& summary,
+        ventilation::PressureSearchSummary& summary,
         const std::string& labelStage1,
         const std::string& labelStage2,
-        const std::function<void(const ceres::Solver::Summary&)>& afterStage1,
+        const std::function<void(const ventilation::PressureSearchSummary&)>& afterStage1,
         std::function<void(const std::string&)> logger = {});
     TrialResult runUltraPreciseTrial(
         const SimulationConstants& constants,
         ceres::Problem& problem,
-        ceres::Solver::Summary& summary,
+        ventilation::PressureSearchSummary& summary,
         const std::string& labelTiming,
         double referenceCost,
         const std::function<void(double)>& onTolerance,

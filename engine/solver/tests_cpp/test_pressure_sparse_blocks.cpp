@@ -3,6 +3,7 @@
 #include "core/ventilation/pressure_newton_ceres.h"
 #include "core/ventilation/newton_branches.h"
 #include <cmath>
+#include <limits>
 #include <iostream>
 #include <memory>
 #include <sstream>
@@ -90,6 +91,22 @@ void checkResidual(Network& n, const std::vector<Vertex>& group, bool node) {
 }
 
 int main() {
+    for (auto pair : {std::pair{ceres::CONVERGENCE, ventilation::PressureTermination::Converged},
+                      std::pair{ceres::NO_CONVERGENCE, ventilation::PressureTermination::NoConvergence},
+                      std::pair{ceres::FAILURE, ventilation::PressureTermination::Failure},
+                      std::pair{ceres::USER_SUCCESS, ventilation::PressureTermination::UserSuccess},
+                      std::pair{ceres::USER_FAILURE, ventilation::PressureTermination::UserFailure}}) {
+        ceres::Solver::Summary source;
+        source.termination_type = pair.first;
+        source.initial_cost = 3.; source.final_cost = std::numeric_limits<double>::infinity();
+        source.num_successful_steps = 2; source.iterations.resize(4);
+        const auto snapshot = ventilation::pressureSearchSummary(source);
+        check(snapshot.termination_type == pair.second &&
+              snapshot.termination_code == static_cast<int>(pair.first), "termination mapping");
+        check(snapshot.initial_cost == 3. && std::isinf(snapshot.final_cost), "cost preserved, no acceptance implied");
+        check(snapshot.num_successful_steps == 2 && snapshot.iteration_count == 4, "step counts remain distinct");
+    }
+
     {
         // Very different row scales exercise the damped augmented system.
         struct ScaledResidual : ceres::SizedCostFunction<2, 1, 1> {

@@ -69,7 +69,7 @@ PressureSolver::Impl::SolverResult PressureSolver::Impl::solvePressures(
     }
 
     const auto beforeCeres = ventilation::pressureCeresDispatches;
-    ceres::Solver::Summary summary;
+    ventilation::PressureSearchSummary summary;
     PressureCeresTrials(network_, logFile_).searchPrimaryPressure(
         constants, problem, summary, setup, tols.massBalanceMaxAbs, refineForCoupling, primaryNewton_.get());
     auto withNewton = [&](PressureSolveResult r) {
@@ -102,9 +102,9 @@ PressureSolver::Impl::SolverResult PressureSolver::Impl::solvePressures(
         const auto& metrics = eval.solvedNodeMetrics;
         // Newton で受理したときは summary に Newton の値が入っている。ログでは解法名を分ける。
         const char* method = setup.newtonAccepted ? "newton" : "ceres";
-        const bool solverSaidConverged = summary.termination_type == ceres::CONVERGENCE;
+        const bool solverSaidConverged = summary.termination_type == ventilation::PressureTermination::Converged;
         const std::size_t iterations = setup.newtonAccepted
-            ? static_cast<std::size_t>(setup.newtonIterations) : summary.iterations.size();
+            ? static_cast<std::size_t>(setup.newtonIterations) : summary.iteration_count;
         std::ostringstream oss;
         oss << std::scientific << std::setprecision(6);
         oss << "圧力計算評価 | " << method << "_term="

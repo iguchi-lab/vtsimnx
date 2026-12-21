@@ -4,6 +4,7 @@
 #include "core/ventilation/pressure_flow_eval.h"
 #include "core/ventilation/edge_mutation_guard.h"
 
+#include "core/ventilation/pressure_search_summary.h"
 #include <ceres/ceres.h>
 
 #include <functional>
@@ -23,7 +24,7 @@ public:
     std::optional<PressureSolveResult> run(
         const SimulationConstants& constants,
         PressureSolverSetup& setup,
-        ceres::Solver::Summary& summary);
+        ventilation::PressureSearchSummary& summary);
 
 private:
     using Impl = PressureSolver::Impl;
@@ -58,7 +59,7 @@ private:
         AggregateMapping mapping;
         std::vector<double> pressures;
         PressureMap pressureMap;
-        ceres::Solver::Summary summary;
+        ventilation::PressureSearchSummary summary;
         bool ok = false;
         int superCount = 0;
         double anchorTargetPressure = 0.0;
@@ -75,7 +76,7 @@ private:
     struct FullNodeSolveResult {
         FullNodeSetup setup;
         VertexPressures pressures;
-        ceres::Solver::Summary summary;
+        ventilation::PressureSearchSummary summary;
         bool ok = false;
     };
 
@@ -119,7 +120,7 @@ private:
     bool runFullNodeTrials(
         const SimulationConstants& constants,
         ceres::Problem& fullProblem,
-        ceres::Solver::Summary& fullSummary,
+        ventilation::PressureSearchSummary& fullSummary,
         FullNodeSetup& setup,
         double massBalanceMaxAbs,
         const FallbackLogger& fallbackLog);

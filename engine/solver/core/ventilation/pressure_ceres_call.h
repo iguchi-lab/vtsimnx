@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/ventilation/pressure_search_summary.h"
 #include <ceres/ceres.h>
 #include <algorithm>
 #include <cstddef>
@@ -8,6 +9,24 @@
 #include <vector>
 
 namespace ventilation {
+
+inline PressureSearchSummary pressureSearchSummary(const ceres::Solver::Summary& source) {
+    PressureSearchSummary result;
+    switch (source.termination_type) {
+        case ceres::CONVERGENCE: result.termination_type = PressureTermination::Converged; break;
+        case ceres::NO_CONVERGENCE: result.termination_type = PressureTermination::NoConvergence; break;
+        case ceres::FAILURE: result.termination_type = PressureTermination::Failure; break;
+        case ceres::USER_SUCCESS: result.termination_type = PressureTermination::UserSuccess; break;
+        case ceres::USER_FAILURE: result.termination_type = PressureTermination::UserFailure; break;
+        default: result.termination_type = PressureTermination::Unknown; break;
+    }
+    result.termination_code = static_cast<int>(source.termination_type);
+    result.initial_cost = source.initial_cost;
+    result.final_cost = source.final_cost;
+    result.num_successful_steps = source.num_successful_steps;
+    result.iteration_count = source.iterations.size();
+    return result;
+}
 
 // All trials for one pressure solve are dispatched synchronously on its
 // calling thread. Count dispatches, including unsuccessful and zero-step ones.

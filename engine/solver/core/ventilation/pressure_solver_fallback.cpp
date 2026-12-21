@@ -20,7 +20,7 @@ PressureFallbackSolver::PressureFallbackSolver(PressureSolver::Impl& owner)
 std::optional<PressureSolveResult> PressureFallbackSolver::run(
         const SimulationConstants& constants,
         PressureSolverSetup& setup,
-        ceres::Solver::Summary& summary) {
+        ventilation::PressureSearchSummary& summary) {
     auto& nodeNames = setup.nodeNames;
     auto& pressures = setup.pressures;
 
@@ -43,21 +43,21 @@ std::optional<PressureSolveResult> PressureFallbackSolver::run(
 
     std::string terminationType;
     switch(summary.termination_type) {
-        case ceres::CONVERGENCE:
+        case ventilation::PressureTermination::Converged:
             // 物理収支不合格でフォールバックへ来た場合もここへ入る
             terminationType = "CONVERGENCE (Ceres相対停止・物理不合格でフォールバック)";
             break;
-        case ceres::NO_CONVERGENCE:
+        case ventilation::PressureTermination::NoConvergence:
             terminationType = "NO_CONVERGENCE (最終試行が最大反復到達・物理は別判定)";
             break;
-        case ceres::FAILURE:
+        case ventilation::PressureTermination::Failure:
             terminationType = "FAILURE (計算失敗)";
             break;
-        case ceres::USER_FAILURE:
+        case ventilation::PressureTermination::UserFailure:
             terminationType = "USER_FAILURE (ユーザー関数エラー)";
             break;
         default:
-            terminationType = "UNKNOWN (" + std::to_string(static_cast<int>(summary.termination_type)) + ")";
+            terminationType = "UNKNOWN (" + std::to_string(summary.termination_code) + ")";
     }
     fallbackLog(1, "[圧力] 最終試行の終了理由: " + terminationType);
 

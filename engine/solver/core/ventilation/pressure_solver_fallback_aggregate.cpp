@@ -73,7 +73,7 @@ PressureFallbackSolver::AggregateSolveResult PressureFallbackSolver::solveAggreg
             result.summary,
             "[集約-⑤] 段階1",
             "[集約-⑤] 段階2",
-            [&](const ceres::Solver::Summary& s1) {
+            [&](const ventilation::PressureSearchSummary& s1) {
                 std::ostringstream os;
                 os << std::scientific << std::setprecision(6) << s1.final_cost;
                 fallbackLog(3, "[集約-⑤] 段階1完了 | residual=" + os.str());
