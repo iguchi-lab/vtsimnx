@@ -170,7 +170,7 @@ private:
                                      std::ostream& logs,
                                      bool* supplyHumidityChanged,
                                      std::vector<AirconStateProposal>* outProposals,
-                                     bool ductCapacityLimited = false) const;
+                                     bool ductCapacityLimited, bool multiDuctPtx) const;
 
     // 冷房コイル下限で能力上限を締める。機器 Qmax は変えない。
     void applyCoolingCoilCapacityCeiling(const VertexProperties& nodeProps,

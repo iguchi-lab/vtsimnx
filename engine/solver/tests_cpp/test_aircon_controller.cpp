@@ -132,6 +132,16 @@ void testAirconTimestepSearchInventory() {
 }
 
 void testSupplyHumidityStep() {
+    aircon::SupplyHumidityStep bf;
+    expectTrue(!bf.contractingBypass(-.001, 26., .1), "no history");
+    bf.relaxation(.012, -.001, 26., .1, "bypass_factor", false);
+    expectTrue(bf.contractingBypass(-.0008, 26., .1), "shrinking fixed-flow defect");
+    expectTrue(!bf.contractingBypass(.0008, 26., .1) &&
+               !bf.contractingBypass(-.0011, 26., .1) &&
+               !bf.contractingBypass(-.0008, 27., .1) &&
+               !bf.contractingBypass(-.0008, 26., .2), "reject changed point or oscillation");
+    bf.afterFanUpdate();
+    expectTrue(!bf.contractingBypass(-.0008, 26., .1), "fan update invalidates history");
     aircon::SupplyHumidityStep rh95, normal, otherRegime;
     expectTrue(rh95.relaxation(.012, -.001, 26., .1, "rh95", false, true) == 1.,
                "try wet RH95 target on first observation");

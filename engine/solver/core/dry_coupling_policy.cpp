@@ -95,10 +95,9 @@ bool reducedMoistDensityTopology(const ThermalNetwork& thermal) {
     const auto& graph=thermal.getGraph();
     for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
         const auto& node=graph[v];
-        if (node.type=="aircon" || node.type=="hrv") return false;
-        // No algebraic mixing / isolated identity rows in the first subset.
-        if (humiditySolveNode(node) && !(node.moisture_capacity>0. || node.v>0.))
-            return false;
+        // Heating passes water through. Cooling still needs coil derivatives.
+        if (node.type=="aircon" && (!eligibleMoistDuct(node) ||
+            node.current_mode!=AirconRequestedMode::Heating)) return false;
     }
     return true;
 }
@@ -112,7 +111,8 @@ bool reducedMoistTopology(const ThermalNetwork& thermal) {
         if (node.type == "aircon") {
             if (++units > 4) return false;
             if (aircon::airflow::isDuctCentralModel(node)) {
-                if (++ductUnits>1 || !eligibleMoistDuct(node)) return false;
+                ++ductUnits;
+                if (!eligibleMoistDuct(node)) return false;
             } else if (!eligibleMoistDirectAircon(node)) return false;
             heatingRequested |= node.current_mode == AirconRequestedMode::Heating;
             coolingRequested |= node.current_mode == AirconRequestedMode::Cooling;
@@ -137,8 +137,10 @@ bool reducedMoistTopology(const ThermalNetwork& thermal) {
     }
     if (!units) return true;
     // Direct coils keep independent heat/water rows, including mixed modes.
-    // Duct equipment remains a single-unit topology.
-    if (ductUnits && units!=1) return false;
+    // Established duct fan settings use the same independent rows. Keep
+    // mixed direct/duct fleets excluded until separately validated; the
+    // variable-speed DuctTrial remains a distinct single-unit method.
+    if (ductUnits && ductUnits!=units) return false;
     return heatingRequested || coolingRequested;
 }
 

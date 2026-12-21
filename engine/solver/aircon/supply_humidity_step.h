@@ -15,6 +15,15 @@ namespace aircon {
 // その時間段階では残差の幅までに抑える（濡れと乾きの境を越える往復を断つ）。
 class SupplyHumidityStep {
 public:
+    // Check the unrelaxed coil defect at an unchanged operating point.
+    // Never accelerate the first observation, an oscillation, or a fan change.
+    bool contractingBypass(double residual, double setpoint, double flow) const {
+        return !fanChanged_ && regime_ == "bypass_factor" &&
+            std::abs(setpoint_ - setpoint) < tol::kHistorySetpointK &&
+            std::abs(flow_ - flow) < tol::kHistoryFlowM3s &&
+            residual * residual_ > 0. && std::abs(residual) < std::abs(residual_);
+    }
+
     void afterFanUpdate() { fanChanged_ = true; }
     // residual: コイル計算の吹出湿度 − x。direct: 履歴がないときに残差の幅だけ進む（湿度優先）。
     double relaxation(double x, double residual, double setpoint, double flow,

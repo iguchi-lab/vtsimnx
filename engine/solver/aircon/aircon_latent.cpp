@@ -424,7 +424,8 @@ bool applySupplyHumidityToAirconNode(ThermalNetwork& thermalNetwork,
                                      const LatentProcessResult& loads,
                                      double humidityAbsTol,
                                      double relaxation,
-                                     bool coupledEnthalpy) {
+                                     bool coupledEnthalpy,
+                                     bool contractingBypass) {
     auto& node = thermalNetwork.getNode(airconKey);
     const bool limitChanged = node.aircon_step.humidity_capacity_limited != loads.humidityCapacityLimited;
     node.aircon_step.humidity_capacity_limited = loads.humidityCapacityLimited;
@@ -462,7 +463,8 @@ bool applySupplyHumidityToAirconNode(ThermalNetwork& thermalNetwork,
             // The simultaneous controller solves a water-balance request
             // with a separate reheat coil. A quarter step can exhaust the
             // boundary budget even for a steadily contracting residual.
-            const double cap = aircon::humidity_control::simultaneous(node) ? 0.75 : 0.25;
+            const double cap = aircon::humidity_control::simultaneous(node) ? 0.75 :
+                               (contractingBypass ? 0.5 : 0.25);
             relaxation = std::min(relaxation, cap);
         }
         const double mixed = std::isfinite(node.current_x)
