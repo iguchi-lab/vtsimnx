@@ -1,0 +1,134 @@
+"""A weakly connected fan network must not require a divergent pressure seed."""
+from datetime import datetime, timedelta
+import numpy as np
+import pytest
+from .conftest import requires_solver
+from .helpers import run_from_raw, read_series_matrix
+
+TOL = 1e-9
+HOURS = 12
+
+def fan(dp, pmax, p1, qmax, q1):
+    # Independent reconstruction of the smoothed pressure-flow characteristic.
+    p=-dp
+    w=1e-6
+    a=(1.+np.tanh((p-pmax-w)/w))/2.
+    b=(1.+np.tanh((p-p1-w)/w))/2.
+    c=(1.+np.tanh((p-w)/w))/2.
+    return ((1.-a)*b*q1*(p-pmax)/(p1-pmax)
+            +c*(1.-b)*(q1+(qmax-q1)*(p-p1)/(-p1))
+            +(1.-c)*qmax)
+
+def power(dp, k, n):
+    limit=1e-10
+    return np.where(abs(dp)>=limit,k*np.sign(dp)*abs(dp)**(1./n),
+                    k*limit**(1./n-1.)*dp)
+
+def make_case(size, spread, seed, variant):
+    rng = np.random.default_rng(seed)
+    use_mass=bool(seed%2)
+    expected=rng.integers(-80,81,size=(HOURS//2,size))/4.
+    expected=np.concatenate((expected,-expected),axis=0)
+    pressure=np.column_stack((np.zeros(HOURS),expected,np.zeros((HOURS,2))))
+    names=["outside"]+[f"r{i}" for i in range(size)]+["supply","exhaust"]
+    t=rng.uniform(20.,33.,len(names))
+    x=rng.uniform(.004,.012,len(names))
+    rho=101325./(287.055*(t+273.15))
+    dry=rho/(1.+x/.622) if use_mass else rho
+    rho_pressure=dry*(1.+x) if use_mass else rho
+    chain={(i,i+1) for i in range(size)}
+    pairs=set(chain)
+    for i in range(1,size+1):
+        if rng.random()<.35: pairs.add((0,i))
+        if rng.random()<.55:
+            j=int(rng.integers(1,size+1))
+            if i!=j: pairs.add(tuple(sorted((i,j))))
+    design=[]
+    net=np.zeros_like(pressure)
+    branches=[]
+    for j,(u,v) in enumerate(sorted(pairs)):
+        k=float(.003*10**(-spread*rng.random()))
+        n=float(rng.uniform(1.,2.))
+        hs,ht=rng.uniform(0.,2.,2)
+        dp=(pressure[:,u]-rho_pressure[u]*9.80665*hs)-(pressure[:,v]-rho_pressure[v]*9.80665*ht)
+        key=f"{names[u]}->{names[v]}"
+        edge=dict(key=key,h_from=float(hs),h_to=float(ht))
+        kind=j%4
+        if variant=="fan" and (u,v) not in chain and kind==0:
+            pmax=float(rng.uniform(15.,35.))
+            p1=.4*pmax
+            qmax=k*6.
+            q1=.55*qmax
+            edge.update(type="fan",p_max=pmax,p1=p1,q_max=qmax,q1=q1)
+            q=fan(dp,pmax,p1,qmax,q1)
+        elif kind in (1,2):
+            # Choose area to obtain the same coefficient scale at rho0.
+            alpha=.65
+            loss=3.
+            rk=np.where(dp>=0,rho_pressure[u],rho_pressure[v]) if use_mass else 1.2
+            if kind==1:
+                area=k/(alpha*np.sqrt(2./1.2))
+                edge.update(type="simple_opening",alpha=alpha,area=float(area))
+                q=power(dp,alpha*area*np.sqrt(2./rk),2.)
+            else:
+                area=k/np.sqrt(2./(1.2*loss))
+                edge.update(type="pressure_loss",area=float(area),k_total=loss)
+                q=power(dp,area*np.sqrt(2./(rk*loss)),2.)
+        else:
+            edge.update(type="gap",a=k,n=n)
+            q=power(dp,k,n)
+        normalized=q*np.where(q>=0,dry[u]/1.2,dry[v]/1.2) if use_mass else q
+        branches.append(edge)
+        design.append((u,v,key,normalized))
+        net[:,u]-=normalized
+        net[:,v]+=normalized
+    for i in range(1,size+1):
+        for u,v,q in ((i,size+2,np.maximum(net[:,i],0.)),
+                      (size+1,i,np.maximum(-net[:,i],0.))):
+            key=f"{names[u]}->{names[v]}"
+            branches.append(dict(key=key,vol=q.tolist()))
+            design.append((u,v,key,q))
+    start=datetime(2026,1,1)
+    raw=dict(simulation=dict(index=dict(start=start.isoformat(),
+        end=(start+timedelta(hours=HOURS-1)).isoformat(),timestep=3600,length=HOURS),
+        tolerance=dict(ventilation=TOL),calc_flag=dict(p=True,t=False,x=False,c=False),
+        ventilation_balance="mass" if use_mass else "volume",
+        ventilation_density="moist" if use_mass else "dry"),
+        nodes=[dict(key=key,p=float(rng.uniform(-3,3)) if 0<i<=size else 0.,
+                    t=float(t[i]),x=float(x[i]),calc_p=0<i<=size,calc_t=False,
+                    calc_x=False,v=40. if 0<i<=size else 0.) for i,key in enumerate(names)],
+        ventilation_branches=branches,thermal_branches=[])
+    if variant=="fan":
+        assert any(e.get("type")=="fan" for e in branches)
+    return raw,expected,design,names
+
+
+@pytest.mark.physics
+@requires_solver
+def test_fan_coordinate_seed_without_ceres(solver_workdir):
+    # The previously manufactured 64-node / 4-decade / seed 3
+    # moist-mass circuit required two Ceres calls despite a valid root.
+    raw, expected, design, names=make_case(64,4,3,"fan")
+    out,art=run_from_raw(raw_config=raw,run_id="fan_coordinate_manufactured",
+        tmp_base_dir=solver_workdir,add_surface=False,add_capacity=False,
+        add_moisture_capacity=False)
+    pk,pv=read_series_matrix(art,out,"vent_pressure")
+    qk,qv=read_series_matrix(art,out,"vent_mass_flow_rate")
+    pressure=np.asarray(pv,dtype=float)[:,[pk.index(x) for x in names[1:-2]]]
+    q=np.asarray(qv,dtype=float)
+    assert pressure.shape==expected.shape and len(q)==HOURS
+    assert np.isfinite(pressure).all() and np.isfinite(q).all()
+    assert float(np.max(abs(pressure-expected)))<1e-3
+    balance=np.zeros((HOURS,len(names)))
+    rounding=np.zeros_like(balance)
+    for u,v,key,target in design:
+        actual=q[:,qk.index(key)]
+        ulp=np.abs(np.spacing(actual.astype(np.float32))).astype(float)/1.2
+        actual=actual/1.2
+        balance[:,u]-=actual
+        balance[:,v]+=actual
+        rounding[:,u]+=ulp
+        rounding[:,v]+=ulp
+        assert np.max(abs(actual-target))<1e-7
+    assert np.all(abs(balance[:,1:-2])<=TOL+rounding[:,1:-2])
+    assert out["metrics"]["pressure_ceres_calls"]==0
