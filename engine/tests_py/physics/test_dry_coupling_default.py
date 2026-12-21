@@ -712,7 +712,7 @@ def test_reduced_ptx_direct_heating_fleet(solver_workdir, monkeypatch, dt, balan
 @pytest.mark.parametrize("balance", ["mass","volume"])
 @pytest.mark.parametrize("units", [2,4])
 @pytest.mark.parametrize("with_hrv", [False,True])
-def test_reduced_ptx_direct_cooling_fleet(solver_workdir, monkeypatch, dt, balance, units, with_hrv):
+def test_reduced_ptx_direct_cooling_fleet(solver_workdir, monkeypatch, dt, balance, units, with_hrv, mixed=False):
     """Wet interacting cooling coils and an OFF interval share one water reduction."""
     import numpy as np
     from .test_hvac_onoff import _raw_hvac_onoff_case
@@ -727,22 +727,25 @@ def test_reduced_ptx_direct_cooling_fleet(solver_workdir, monkeypatch, dt, balan
     sim["coupling"]={"moisture_enabled":True,"moist_enthalpy_enabled":True}
     rooms=[f"R{k}" for k in range(units)]
     coils=[f"AC{k}" for k in range(units)]
+    targets=[34.5 if mixed and k%2 else 26. for k in range(units)]
     chain=["L",*rooms,"O"]
     edges=[f"{a}->{b}" for a,b in zip(chain,chain[1:])]
     raw["nodes"]=[dict(key="L",t=34.,x=.015,p=20.),dict(key="O",t=34.,x=.015,p=0.)]+[
-        dict(key=k,t=26.,x=.015,v=50.,thermal_mass=3e5,calc_p=True,calc_t=True,calc_x=True) for k in rooms]
+        dict(key=k,t=target,x=.015,v=50.,thermal_mass=3e5,calc_p=True,calc_t=True,calc_x=True) for k,target in zip(rooms,targets)]
     raw["ventilation_branches"]=[dict(key=e,type="simple_opening",alpha=.7,area=.008) for e in edges]
     raw["thermal_branches"]=[dict(key=f"L->{k}",type="conductance",conductance=130.) for k in rooms]
     prototype=_raw_hvac_onoff_case()["aircon"][0]
     raw["aircon"]=[]
-    for ac,room in zip(coils,rooms):
+    for ac,room,target in zip(coils,rooms,targets):
         unit=deepcopy(prototype)
-        unit.update(key=ac,set=room,outside="L",mode=["COOLING"]*n,pre_temp=26.,vol=.1)
+        mode="HEATING" if target==34.5 else "COOLING"
+        unit.update(key=ac,set=room,outside="L",mode=[mode]*n,pre_temp=target,vol=.1)
         method=("rh95","bf","coil_aoaf")[len(raw["aircon"])%3]
         unit["ac_spec"].update(latent_method=method,bf=.2,Af=.133,Ao=4.84)
         unit["ac_spec"]["Q"]["cooling"]["max"]=5.4
         raw["aircon"].append(unit)
-    raw["aircon"][-1]["mode"]=["COOLING"]*3+["OFF"]*2+["COOLING"]*3
+    last_mode=raw["aircon"][-1]["mode"][0]
+    raw["aircon"][-1]["mode"]=[last_mode]*3+["OFF"]*2+[last_mode]*3
     if with_hrv:
         raw["heat_recovery_vent"]=[dict(key=f"H{k}",outdoor="L",room=room,vol=.01,
             recovery="total" if k%2==0 else "sensible",eta_t=.8,eta_x=.6) for k,room in enumerate(rooms)]
@@ -778,7 +781,8 @@ def test_reduced_ptx_direct_cooling_fleet(solver_workdir, monkeypatch, dt, balan
         q=s("aircon_sensible_heat",ac)
         latent=s("aircon_latent_heat",ac)
         mi,ms=flow(f"{room}->{ac}"),flow(f"{ac}->{room}")
-        prev,prev_x=26.,.015
+        heating=targets[i]==34.5
+        prev,prev_x=targets[i],.015
         recovery_heat=np.zeros(n);recovery_water=np.zeros(n)
         if with_hrv:
             hx=f"H{i}";ex=hx+"_exhaust"
@@ -809,7 +813,10 @@ def test_reduced_ptx_direct_cooling_fleet(solver_workdir, monkeypatch, dt, balan
             assert -.02<=q[k]+latent[k]<=5400.02 and latent[k]>=-.02
             if ms[k]>1e-6:
                 assert sx<=xi+1e-8
-                assert q[k]+latent[k]==pytest.approx(ms[k]*(h(a,xi)-h(sa,sx)),abs=.03)
+                sign=-1. if heating else 1.
+                assert q[k]+latent[k]==pytest.approx(sign*ms[k]*(h(a,xi)-h(sa,sx)),abs=.03)
+                if heating:
+                    assert sx==pytest.approx(xi,abs=1e-8)
             water=(max(m[i][k],0.)*(x[left][k]-xi)+max(-m[i+1][k],0.)*(x[right][k]-xi)+
                    ms[k]*(sx-xi)+recovery_water[k])
             assert abs(60.*(xi-prev_x)/dt-water)<2e-8
@@ -818,7 +825,10 @@ def test_reduced_ptx_direct_cooling_fleet(solver_workdir, monkeypatch, dt, balan
                   ms[k]*(h(sa,sx)-h(a,xi))+130.*(34.-a)+recovery_heat[k])
             assert abs(3e5*(a-prev)/dt+60.*(vapor(a,xi)-vapor(prev,prev_x))/dt-heat)<.1
             prev,prev_x=a,xi
-        assert max(latent)>1.
+        if heating:
+            assert max(abs(v) for v in latent)<.02
+        else:
+            assert max(latent)>1.
         assert t[room]==pytest.approx(ref("thermal_temperature",room),rel=0,abs=.004)
         assert x[room]==pytest.approx(ref("humidity_x",room),rel=0,abs=6e-7)
         assert q==pytest.approx(ref("aircon_sensible_heat",ac),rel=0,abs=1.)

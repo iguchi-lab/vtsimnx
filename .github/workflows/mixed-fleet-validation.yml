@@ -1,0 +1,56 @@
+name: Issue 643 mixed fleet endurance validation
+on:
+  pull_request:
+    branches: [main]
+    paths: [scripts/validate_mixed_fleet.py, .github/workflows/mixed-fleet-validation.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        balance: [mass, volume]
+        units: [2, 4]
+        hrv: [0, 1]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Dependencies
+        run: |
+          bash engine/scripts/install_solver_apt_deps.sh
+          python -m pip install ".[dev,engine]"
+      - name: Wait for latest candidate build
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          for i in {1..60}; do
+            if gh api "repos/$GITHUB_REPOSITORY/actions/runs/50763305723/artifacts" --jq '.artifacts[] | select(.name=="solver-release") | .name' | grep -qx solver-release; then exit 0; fi
+            sleep 15
+          done
+          exit 1
+      - uses: actions/download-artifact@v4
+        with:
+          name: solver-release
+          path: engine/build
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50763305723
+      - name: Independent balances over 8760 hours
+        env:
+          PYTHONPATH: ".:engine"
+          OMP_NUM_THREADS: "1"
+          OPENBLAS_NUM_THREADS: "1"
+        run: |
+          chmod +x engine/build/vtsimnx_solver
+          python -m scripts.validate_mixed_fleet --balance ${{ matrix.balance }} --units ${{ matrix.units }} --hrv ${{ matrix.hrv }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mixed-${{ matrix.balance }}-${{ matrix.units }}-${{ matrix.hrv }}
+          path: mixed-annual.json
+          if-no-files-found: ignore
