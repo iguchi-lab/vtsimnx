@@ -2,7 +2,7 @@ name: Issue 460 remaining pressure fallback diagnosis
 on:
   pull_request:
     branches: [main]
-    paths: [scripts/diagnose_pressure_fallback.py, .github/workflows/pressure-fallback-diagnosis.yml]
+    paths: [scripts/diagnose_pressure_fallback.py, scripts/validate_pressure_tokyo.py, .github/workflows/pressure-fallback-diagnosis.yml]
 permissions:
   contents: read
   actions: read
@@ -39,17 +39,33 @@ jobs:
         timeout-minutes: 15
         run: |
           for i in {1..50}; do
-            if gh api "repos/$GITHUB_REPOSITORY/actions/runs/50725834593/artifacts" --jq '.artifacts[] | select(.name=="solver-release" and .expired==false) | .name' | grep -qx solver-release; then exit 0; fi
+            if gh api "repos/$GITHUB_REPOSITORY/actions/runs/50732172782/artifacts" --jq '.artifacts[] | select(.name=="solver-release" and .expired==false) | .name' | grep -qx solver-release; then exit 0; fi
             sleep 15
           done
           exit 1
-      - name: Download candidate solver (#613)
+      - name: Download candidate solver (#618)
         uses: actions/download-artifact@v4
         with:
           name: solver-release
           path: engine/build
           github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50732172782
+      - name: Download parent solver (#613)
+        uses: actions/download-artifact@v4
+        with:
+          name: solver-release
+          path: baseline
+          github-token: ${{ secrets.GITHUB_TOKEN }}
           run-id: 50725834593
+      - name: Compare same input, original residual criteria
+        env:
+          PYTHONPATH: ".:engine"
+          OMP_NUM_THREADS: "1"
+          OPENBLAS_NUM_THREADS: "1"
+          MKL_NUM_THREADS: "1"
+        run: |
+          chmod +x baseline/vtsimnx_solver engine/build/vtsimnx_solver
+          python -m scripts.validate_pressure_tokyo baseline/vtsimnx_solver engine/build/vtsimnx_solver --method ${{ matrix.method }} --system ${{ matrix.system }} --grade ${{ matrix.grade }} --gap 0 --output pressure-paired.json
       - name: Aggregate fallback diagnostics
         env:
           PYTHONPATH: ".:engine"
@@ -60,5 +76,7 @@ jobs:
         if: always()
         with:
           name: pressure-diagnostic-${{ matrix.system }}-${{ matrix.method }}
-          path: pressure-diagnostic.json
+          path: |
+            pressure-diagnostic.json
+            pressure-paired.json
           if-no-files-found: ignore
