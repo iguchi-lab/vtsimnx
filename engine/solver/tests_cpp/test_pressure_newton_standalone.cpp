@@ -92,5 +92,20 @@ int main() {
     one.retainFailedCandidate = true;
     const auto unchanged = solvePressureNewton(nonlinear, one);
     check(!unchanged.candidateRetained && q == 1.5, "unimproved iterate is not retained");
+    // An improved LM trial must not be labelled strict convergence merely
+    // because the caller may decide to check its physical acceptability.
+    q = 1.;
+    one.maxIterations = 1;
+    one.residualTol = 1e-13;
+    const auto candidate = solvePressureNewton(nonlinear, one);
+    check(!candidate.finished && candidate.candidateRetained &&
+          candidate.finalCost < candidate.initialCost &&
+          std::abs(q*q-2.) > one.residualTol,
+          "improved refinement LM iterate remains strictly unfinished");
+    q = 1.;
+    one.retainFailedCandidate = false;
+    const auto rejected = solvePressureNewton(nonlinear, one);
+    check(!rejected.finished && !rejected.candidateRetained && q==1.,
+          "default LM path still restores the original state");
     return failures ? 1 : 0;
 }
