@@ -288,6 +288,7 @@ class Run:
     seconds: float = 0.0
     iterations: int | None = None
     series: dict[str, np.ndarray] = field(default_factory=dict)
+    ceres_calls: int | None = None
 
 
 @dataclass
@@ -326,7 +327,7 @@ def run_solver(solver: Path, case: Path, env: dict[str, str] | None = None) -> R
             return Run(False, str(output.get("error_code") or output.get("error") or "error")[:120], seconds)
         series = {p.name.removesuffix(".f32.bin"): np.fromfile(p, dtype="<f4").astype(float)
                   for p in work.rglob("*.f32.bin")}
-        return Run(True, "", seconds, (output.get("metrics") or {}).get("coupled_iterations"), series)
+        return Run(True, "", seconds, (output.get("metrics") or {}).get("coupled_iterations"), series, (output.get("metrics") or {}).get("pressure_ceres_calls"))
 
 
 def group_of(series: str) -> str:
