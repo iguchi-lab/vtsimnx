@@ -567,7 +567,8 @@ def test_reduced_ptx_direct_heating_capacity_transition(solver_workdir, monkeypa
     sim["ventilation_balance"] = "mass"
     sim["calc_flag"]["x"] = True
     sim["coupling"] = {"moisture_enabled": True, "moist_enthalpy_enabled": True}
-    raw["nodes"][0].update(p=[20.]*n,t=[5.,5.,5.,-10.,-10.,5.,5.,5.],x=.0025)
+    raw["nodes"][0].update(p=[20.]*n,t=[5.,5.,5.,-10.,-10.,5.,5.,5.],
+                           x=[.0025]*3+[.001]*2+[.0025]*3)
     raw["nodes"][1].update(p=[0.]*n,t=5.,x=.003)
     for node in raw["nodes"][2:]:
         node.update(t=22.,x=.004,calc_x=True)
