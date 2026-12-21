@@ -1,10 +1,9 @@
-name: Issue 607 two-room duct convergence diagnosis
+name: Issue 607 repaired duct annual validation
 on:
   pull_request:
     branches: [main]
     paths:
       - scripts/validate_duct_ptx.py
-      - scripts/diagnose_duct_ptx.py
       - .github/workflows/ptx-duct-validation.yml
 permissions:
   contents: read
@@ -22,21 +21,24 @@ jobs:
         run: |
           bash engine/scripts/install_solver_apt_deps.sh
           python -m pip install ".[dev,engine]"
-      - name: Download tested solver from PR 603 CI
+      - name: Download tested solver from PR 610 CI
         uses: actions/download-artifact@v4
         with:
           name: solver-release
           path: engine/build
           github-token: ${{ secrets.GITHUB_TOKEN }}
-          run-id: 50715594832
-      - name: Locate failing prefix and retain diagnostic log
+          run-id: 50723570425
+      - name: Smoke then annual validation
         env:
           PYTHONPATH: ".:engine"
         run: |
           chmod +x engine/build/vtsimnx_solver
-          python -m scripts.diagnose_duct_ptx engine/build/vtsimnx_solver --output duct-diagnosis
+          python -m scripts.validate_duct_ptx engine/build/vtsimnx_solver --length 48 --output duct-smoke.json
+          python -m scripts.validate_duct_ptx engine/build/vtsimnx_solver --output duct-ptx-annual.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: duct-diagnosis
-          path: duct-diagnosis
+          name: duct-ptx-annual-607
+          path: |
+            duct-smoke.json
+            duct-ptx-annual.json
