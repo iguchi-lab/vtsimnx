@@ -93,6 +93,7 @@ struct Evaluation {
     bool coolingFeasible = true;
     aircon::latent::LatentProcessResult coolingLoads{};
     std::vector<double> humidity; // local, never committed during line search
+    std::vector<aircon::latent::LatentProcessResult> reducedCoolingLoads;
     double norm() const { return std::max(mass / massTol, heat / heatTol); }
 };
 
@@ -202,7 +203,7 @@ struct Model {
     std::vector<bool> boundary;
     std::vector<int> outlets;
     struct CoolingRow { int outlet, inlet; };
-    std::optional<CoolingRow> reducedCooling;
+    std::vector<CoolingRow> reducedCooling;
     std::vector<int> idleAircon;
     std::vector<double> x;
     struct Transport { Edge edge; double volume, ratio; };
@@ -328,8 +329,8 @@ struct Model {
         // outer phase trial; buildTerms includes the same scheduled drain
         // used by the sequential solve. The ordinary outer phase checks
         // still update the rates and reject a saturated candidate.
-        // Material latent feedback remains excluded; a single direct cooling
-        // coil restores its wet boundary within the water reduction.
+        // Material latent feedback remains excluded; direct cooling coils
+        // restore their wet boundaries within the water reduction.
         water=std::make_unique<ReducedHumidity>(net,constants,existing);
         water->base.resize(count);
         water->storage.assign(count,0.);
@@ -391,10 +392,9 @@ struct Model {
 
     // A_X X=b_X with P,T held at this candidate. The SparseLU factors from
     // that solve are also used for the response to every P/T column.
-    bool prepareCoolingWaterRow() const {
-        if (!reducedCooling) return true;
+    bool prepareCoolingWaterRow(const CoolingRow& row) const {
         auto& terms=water->terms;
-        const auto coil=retained[reducedCooling->outlet], inlet=retained[reducedCooling->inlet];
+        const auto coil=retained[row.outlet], inlet=retained[row.inlet];
         if (terms.inflow[coil].size()!=1 || terms.inflow[coil].front().first!=inlet ||
             !terms.moistureLinks[coil].empty() || terms.genByVertex.count(coil)) return false;
         const double mass=terms.inflow[coil].front().second;
@@ -420,7 +420,9 @@ struct Model {
             flow.push_back({f.volume,f.ratio});
         }
         water->network.buildTerms(water->view,vent,water->terms,&flow);
-        if (!addRecoveryHumidityRows(out) || !prepareCoolingWaterRow()) return false;
+        if (!addRecoveryHumidityRows(out)) return false;
+        for (const auto& row : reducedCooling)
+            if (!prepareCoolingWaterRow(row)) return false;
         ctx.xIterate=water->base; // fixed boundaries and the accepted history
         const auto stats=core::humidity::solveHumidityImplicitStep(
             tg,water->terms,water->dt,water->tolerance,ctx);
@@ -429,15 +431,15 @@ struct Model {
         result.humidities=static_cast<int>(water->terms.updateVertices.size());
         out.humidity=water->base;
         for (auto v : water->terms.updateVertices) out.humidity[v]=ctx.xSolved[v];
-        std::optional<core::humidity::ReducedCoilWater> cooling;
-        if (reducedCooling) {
-            const auto [i,j]=*reducedCooling;
-            const Vertex coil=retained[i], inlet=retained[j];
-            cooling=core::humidity::reduceCoolingCoil(tg,water->terms,ctx,coil,inlet,
-                y[np+j],y[np+i],water->terms.inflow[coil].front().second,
-                water->dt,water->tolerance,out.humidity);
+        std::optional<core::humidity::ReducedFleetWater> cooling;
+        if (!reducedCooling.empty()) {
+            std::vector<core::humidity::CoolingWaterUnit> units;
+            for (const auto& [i,j] : reducedCooling)
+                units.push_back({retained[i],retained[j],y[np+j],y[np+i],
+                                 water->terms.inflow[retained[i]].front().second,np+j,np+i});
+            cooling=core::humidity::reduceCoolingFleet(tg,ctx,units,water->tolerance,out.humidity);
             if (!cooling) return false;
-            out.coolingLoads=cooling->loads;
+            out.reducedCoolingLoads=cooling->loads;
         }
         Mat rhs=Mat::Zero(result.humidities,np+nt);
         auto row=[&](Vertex v) -> int {
@@ -476,10 +478,7 @@ struct Model {
         const double err=(ctx.matrix*sensitivity-rhs).norm();
         const double tol=water->tolerance>0. ? water->tolerance : 1e-9;
         if (!std::isfinite(err) || err>(norm>0. ? tol*norm : tol)) return false;
-        if (!cooling) return true;
-        const auto [i,j]=*reducedCooling;
-        return core::humidity::applyReducedCoilSensitivity(*cooling,ctx,retained[i],retained[j],
-                                                          np+j,np+i,sensitivity);
+        return !cooling || core::humidity::applyReducedFleetSensitivity(*cooling,ctx,sensitivity);
     }
 
     double humidityAt(const Evaluation& ev, Vertex v) const {
@@ -770,10 +769,8 @@ struct Model {
             if (j<0 || j>=nt || controlled[j] || extra[room->second]) return false;
             controlled[j] = boundary[i] = true;
             outlets.push_back(i);
-            if (water && ac.current_mode==AirconRequestedMode::Cooling) {
-                if (reducedCooling) return false;
-                reducedCooling=CoolingRow{i,j};
-            }
+            if (water && ac.current_mode==AirconRequestedMode::Cooling)
+                reducedCooling.push_back({i,j});
             full.A[i] = {1.};
             full.colIndices[i] = {j};
             full.b[i] = ac.current_pre_temp;
@@ -1345,7 +1342,10 @@ struct TrialCandidate {
         const double xi = model.humidityAt(ev,model.retained[inlet]);
         const double xo = model.humidityAt(ev,model.retained[i]);
         if (ac.current_mode==AirconRequestedMode::Cooling) {
-            const auto& loads=ev.coolingLoads;
+            const auto it=std::find_if(model.reducedCooling.begin(),model.reducedCooling.end(),
+                                      [i](const auto& r){return r.outlet==i;});
+            if (it==model.reducedCooling.end()) return reject("cooling_water_row");
+            const auto& loads=ev.reducedCoolingLoads[it-model.reducedCooling.begin()];
             if (std::abs(xo-loads.supplyX)>aircon::tol::kSupplyX ||
                 !aircon::latent::unsaturatedBeforeAndAfterSerialization(model.x[i],xo) ||
                 loads.reheatCapacity>0. || loads.humidityCapacityLimited ||
@@ -1496,7 +1496,12 @@ struct TrialCandidate {
             vent.refreshDensityCache();
             vent.setLastPressureConverged(true);
             thermal.syncFlowRatesFromVentilationNetwork(vent);
-            if (model.reducedCooling || (result.ductCoolingLimited && !constants.moistureCouplingEnabled)) {
+            for (std::size_t k=0;k<model.reducedCooling.size();++k) {
+                const auto& ac=model.tg[model.retained[model.reducedCooling[k].outlet]];
+                aircon::latent::applySupplyHumidityToAirconNode(
+                    thermal,ac.key,ev.reducedCoolingLoads[k],aircon::tol::kSupplyX,1.);
+            }
+            if (result.ductCoolingLimited && !constants.moistureCouplingEnabled) {
                 // Feed the solved boundary into the upcoming moisture
                 // solve. The controller checks it again at the new return x.
                 const auto& ac = model.tg[model.retained[model.outlets.front()]];

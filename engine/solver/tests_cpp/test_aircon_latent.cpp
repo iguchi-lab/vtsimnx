@@ -95,7 +95,7 @@ void testReducedCoilSensitivity() {
             expectTrue(stats.converged,"dry mixing matrix before reduction");
             if (!stats.converged) continue;
             auto humidity=ctx.xSolved;
-            const auto reduced=reduceCoolingCoil(graph,terms,ctx,ac,room,30.,12.,mass,dt,1e-10,humidity);
+            const auto reduced=reduceCoolingFleet(graph,ctx,{{ac,room,30.,12.,mass,0,1}},1e-10,humidity);
             expectTrue(reduced.has_value(),"reduced cooling water root: "+method);
             if (!reduced) continue;
             const auto root=[&](double ti,double to,double initial) {
@@ -111,11 +111,11 @@ void testReducedCoilSensitivity() {
             const auto ref=root(30.,12.,xn);
             expectNear(humidity[room],ref[0],2e-12,"reduced return water");
             expectNear(humidity[ac],ref[1],2e-12,"reduced supply water");
-            expectNear(reduced->loads.condensationRateKgPerS,mass*(ref[0]-ref[1]),1e-12,"reduced drain");
+            expectNear(reduced->loads[0].condensationRateKgPerS,mass*(ref[0]-ref[1]),1e-12,"reduced drain");
             Eigen::MatrixXd sensitivity=Eigen::MatrixXd::Zero(2,3);
             // The dry recirculation solution is X_room=X_coil=X_n.
             sensitivity.col(2).setOnes();
-            expectTrue(applyReducedCoilSensitivity(*reduced,ctx,ac,room,0,1,sensitivity),
+            expectTrue(applyReducedFleetSensitivity(*reduced,ctx,sensitivity),
                        "finite implicit moisture derivative");
             const double ht=1e-4,hx=1e-7;
             Eigen::Matrix<double,2,3> fd;
@@ -124,6 +124,101 @@ void testReducedCoilSensitivity() {
             fd.col(2)=(root(30.,12.,xn+hx)-root(30.,12.,xn-hx))/(2*hx);
             expectTrue((sensitivity-fd).cwiseAbs().maxCoeff()<2e-6,"wet differentiation vs independent root");
         }
+}
+
+// Compare coupled equipment rows against an independently iterated
+// full water balance, not another use of the reduced fleet algorithm.
+void testReducedCoolingFleetWater() {
+    using namespace core::humidity;
+    constexpr double mass=.18,mix=.02,cap=60.;
+    for (int n : {2,4}) for (double dt : {60.,3600.})
+        for (const std::string method : {"rh95","bf","coil_aoaf"})
+            for (bool mixed : {false,true}) {
+        Graph graph;
+        for (int i=0;i<2*n;++i) boost::add_vertex(graph);
+        HumidityNetworkTerms terms;
+        terms.outSum.resize(2*n);
+        terms.inflow.resize(2*n);
+        terms.ventNeighbors.resize(2*n);
+        terms.moistureLinks.resize(2*n);
+        std::vector<CoolingWaterUnit> units;
+        Eigen::VectorXd initial(n), inlet(n), outlet(n);
+        HumiditySolverContext ctx;
+        ctx.xN.resize(2*n);
+        for (int k=0;k<n;++k) {
+            const Vertex room=k, ac=n+k, previous=(k+n-1)%n, next=(k+1)%n;
+            auto& r=graph[room];
+            r.type="normal"; r.calc_x=true; r.v=50.;
+            auto& a=graph[ac];
+            a.type="aircon"; a.on=true; a.current_mode=AirconRequestedMode::Cooling;
+            a.ac_spec={{"latent_method",method},{"bf",.2},{"Af",.133},{"Ao",4.84}};
+            terms.outSum[room]=mass+mix;
+            terms.outSum[ac]=mass;
+            terms.inflow[room]={{ac,mass},{previous,mix}};
+            terms.inflow[ac]={{room,mass}};
+            terms.ventNeighbors[room]={ac,previous};
+            if (next!=previous) terms.ventNeighbors[room].push_back(next);
+            terms.ventNeighbors[ac]={room};
+            initial[k]=mixed && k%2 ? .004 : .018;
+            inlet[k]=30.;
+            outlet[k]=mixed && k%2 ? 26. : 12.;
+            ctx.xN[room]=ctx.xN[ac]=initial[k];
+            units.push_back({ac,room,inlet[k],outlet[k],mass,k,n+k});
+            terms.updateVertices.push_back(room);
+            terms.updateVertices.push_back(ac);
+        }
+        ctx.xIterate=ctx.xSolved=ctx.xN;
+        const auto stats=solveHumidityImplicitStep(graph,terms,dt,1e-10,ctx);
+        expectTrue(stats.converged,"fleet dry matrix");
+        if (!stats.converged) continue;
+        auto humidity=ctx.xSolved;
+        const auto fleet=reduceCoolingFleet(graph,ctx,units,1e-10,humidity);
+        expectTrue(fleet.has_value(),"fleet wet/dry reduced water: "+method);
+        if (!fleet) continue;
+        // Iterate the independent physical room ledger with its two
+        // incoming advective terms; no sparse response or coil Jacobian.
+        const auto reference=[&](const Eigen::VectorXd& ti,const Eigen::VectorXd& to,const Eigen::VectorXd& xn) {
+            Eigen::VectorXd room=xn, supply(n), next(n);
+            for (int iter=0;iter<12000;++iter) {
+                for (int k=0;k<n;++k)
+                    supply[k]=evaluateReducedCoil(graph[n+k],ti[k],to[k],room[k],mass).supplyX;
+                for (int k=0;k<n;++k)
+                    next[k]=(cap/dt*xn[k]+mass*supply[k]+mix*room[(k+n-1)%n])/(cap/dt+mass+mix);
+                double error=(next-room).cwiseAbs().maxCoeff();
+                room=next;
+                if (error<1e-15) break;
+            }
+            Eigen::VectorXd answer(2*n);
+            for (int k=0;k<n;++k) {
+                answer[ctx.rowByVertex.at(static_cast<Vertex>(k))]=room[k];
+                answer[ctx.rowByVertex.at(static_cast<Vertex>(n+k))]=
+                    evaluateReducedCoil(graph[n+k],ti[k],to[k],room[k],mass).supplyX;
+            }
+            return answer;
+        };
+        const auto ref=reference(inlet,outlet,initial);
+        for (int k=0;k<n;++k) {
+            const auto r=static_cast<Vertex>(k), a=static_cast<Vertex>(n+k);
+            expectNear(humidity[r],ref[ctx.rowByVertex.at(r)],2e-12,"fleet independently balanced return");
+            expectNear(humidity[a],ref[ctx.rowByVertex.at(a)],2e-12,"fleet independently balanced supply");
+            expectNear(fleet->loads[k].condensationRateKgPerS,mass*(humidity[r]-humidity[a]),1e-12,"fleet water drain");
+        }
+        Eigen::MatrixXd rhs=Eigen::MatrixXd::Zero(2*n,3*n);
+        for (int k=0;k<n;++k) rhs(ctx.rowByVertex.at(static_cast<Vertex>(k)),2*n+k)=1.;
+        Eigen::MatrixXd sensitivity=ctx.solver->solve(rhs);
+        expectTrue(applyReducedFleetSensitivity(*fleet,ctx,sensitivity),"fleet implicit derivatives");
+        Eigen::MatrixXd fd(2*n,3*n);
+        for (int k=0;k<3*n;++k) {
+            auto it=inlet,ot=outlet,xn=initial;
+            const double h=k<2*n ? 1e-4 : 1e-7;
+            Eigen::VectorXd* value=k<n ? &it : (k<2*n ? &ot : &xn);
+            (*value)[k%n]+=h;
+            const auto plus=reference(it,ot,xn);
+            (*value)[k%n]-=2*h;
+            fd.col(k)=(plus-reference(it,ot,xn))/(2*h);
+        }
+        expectTrue((sensitivity-fd).cwiseAbs().maxCoeff()<3e-6,"fleet derivative vs independent full water iteration");
+    }
 }
 
 // Issue #24: locate the actual dry/wet transition without duplicating its formula.
@@ -440,6 +535,7 @@ void testHumidityTargetUsesRoomTemperature() {
 int main() {
     testCoilWaterResponseAndRoot();
     testReducedCoilSensitivity();
+    testReducedCoolingFleetWater();
     testNearlyDryCoilIsExactPassthrough();
     testHumidityTargetUsesRoomTemperature();
     testMixedDischargeSaturationAcceptance();

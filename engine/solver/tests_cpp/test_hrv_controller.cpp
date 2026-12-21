@@ -303,6 +303,39 @@ int main() {
     expectNear(ea.current_x,.008,1e-12,"sensible exhaust humidity");
     expectNear(hrv::collectLatentRecoveredW(thermal,vent)[0],0.,1e-9,"sensible latent output");
 
+    // Condensate must disappear immediately on stopping/reversing either
+    // stream, not be retained as a stale outlet temperature or humidity.
+    thermal.getNode("OA").current_t=5.;
+    thermal.getNode("OA").current_x=.003;
+    thermal.getNode("ROOM").current_t=20.;
+    thermal.getNode("ROOM").current_x=.012;
+    node.ac_spec["eta_t"]=.8;
+    const auto es = boost::edge(vent.getKeyToVertex().at("OA"),
+                                vent.getKeyToVertex().at("HRV1"),vent.getGraph()).first;
+    auto& supplyFlow = vent.getGraph()[es];
+    hrv::updateSupplyBoundaries(thermal,vent,true,logs,2);
+    const double wetT=ea.current_t, wetX=ea.current_x;
+    expectTrue(wetT>0. && wetX>0. && wetX<.012,"nonfrozen wet exhaust");
+    expectTrue(wetX<=archenv::absolute_humidity(wetT,100.),"wet exhaust saturation");
+    for (auto* flow : {&supplyFlow,&exhaustFlow}) {
+        for (double q : {0.,-.1}) {
+            flow->flow_rate=q;
+            hrv::updateSupplyBoundaries(thermal,vent,true,logs,2);
+            const bool reverseSupply=flow==&supplyFlow && q<0.;
+            const bool reverseExhaust=flow==&exhaustFlow && q<0.;
+            expectNear(sa.current_t,reverseSupply?20.:5.,1e-9,"wet supply bypass T");
+            expectNear(sa.current_x,reverseSupply?.012:.003,1e-12,"wet supply bypass X");
+            expectNear(ea.current_t,reverseExhaust?5.:20.,1e-9,"wet exhaust bypass T");
+            expectNear(ea.current_x,reverseExhaust?.003:.012,1e-12,"wet exhaust bypass X");
+            expectNear(hrv::collectSensibleRecoveredW(thermal,vent)[0],0.,1e-9,"wet stopped sensible");
+            expectNear(hrv::collectLatentRecoveredW(thermal,vent)[0],0.,1e-9,"wet stopped latent");
+            flow->flow_rate=.1;
+            hrv::updateSupplyBoundaries(thermal,vent,true,logs,2);
+            expectNear(ea.current_t,wetT,1e-9,"condensation restored after restart T");
+            expectNear(ea.current_x,wetX,1e-12,"condensation restored after restart X");
+        }
+    }
+
     if (g_failures == 0) {
         std::cout << "OK\n";
         return 0;
