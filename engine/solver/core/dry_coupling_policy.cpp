@@ -124,8 +124,9 @@ bool reducedMoistTopology(const ThermalNetwork& thermal) {
     }
     if (!units) return true;
     // Direct fixed-flow coils and noncondensing HRV use common water rows.
-    // Keep duct+HRV and simultaneous heating/cooling on the ordinary path.
-    if (ductUnits && (units!=1 || recoveries)) return false;
+    // A single heating duct may coexist with noncondensing recovery rows.
+    // Keep duct cooling+HRV and simultaneous heating/cooling gated.
+    if (ductUnits && (units!=1 || (coolingRequested && recoveries))) return false;
     return coolingRequested ? !heatingRequested : heatingRequested;
 }
 
