@@ -210,6 +210,15 @@ if(VTSIMNX_BUILD_CPP_TESTS)
     target_compile_options(vtsimnx_solver_cpp_test_pressure_mixed_passive_standalone PRIVATE -Wall -Wextra)
     add_test(NAME vtsimnx_solver_cpp_test_pressure_mixed_passive_standalone
         COMMAND vtsimnx_solver_cpp_test_pressure_mixed_passive_standalone)
+    # Production residual assembly uses real graph/flow laws without the Ceres
+    # adapter or the vtsimnx_core library.
+    add_executable(vtsimnx_solver_cpp_test_pressure_native_assembly
+        tests_cpp/test_pressure_native_assembly.cpp
+        core/ventilation/pressure_newton.cpp)
+    target_link_libraries(vtsimnx_solver_cpp_test_pressure_native_assembly PRIVATE Boost::boost Eigen3::Eigen)
+    target_compile_options(vtsimnx_solver_cpp_test_pressure_native_assembly PRIVATE -Wall -Wextra)
+    add_test(NAME vtsimnx_solver_cpp_test_pressure_native_assembly
+        COMMAND vtsimnx_solver_cpp_test_pressure_native_assembly)
     # Physical acceptance and setup must compile without Ceres headers or linkage.
     add_executable(vtsimnx_solver_cpp_test_pressure_result_standalone
         tests_cpp/test_pressure_result_standalone.cpp)

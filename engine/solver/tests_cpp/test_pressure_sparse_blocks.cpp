@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "core/ventilation/pressure_constraints.h"
+#include "core/ventilation/pressure_native_constraints.h"
 #include "core/ventilation/pressure_solver_trial_spec.h"
 #include "core/ventilation/edge_mutation_guard.h"
 #include "archenv/include/archenv.h"
@@ -88,9 +89,136 @@ void checkResidual(Network& n, const std::vector<Vertex>& group, bool node) {
         jp[i] = &jac[i];
     }
 }
+
+// Compare every row/column by its actual parameter address (not by an
+// undocumented Ceres parameter enumeration order).
+void checkNativeRows(const ventilation::PressureNewtonProblem& native,
+                     const ventilation::PressureNewtonProblem& reference) {
+    check(native.parameters.size() == reference.parameters.size(), "native parameter count");
+    check(native.residuals.size() == reference.residuals.size(), "native row count");
+    if (native.residuals.size() != reference.residuals.size()) return;
+    for (const auto& p : native.parameters) {
+        check(std::count_if(reference.parameters.begin(), reference.parameters.end(),
+            [&](const auto& q) { return p.value == q.value && p.size == q.size &&
+                                        p.constant == q.constant; }) == 1,
+            "native scalar parameter identity");
+    }
+    for (size_t i = 0; i < native.residuals.size(); ++i) {
+        const auto& a = native.residuals[i]; const auto& b = reference.residuals[i];
+        check(a.size == b.size && a.parameters == b.parameters && a.hasLoss == b.hasLoss &&
+              bool(a.balance) == bool(b.balance), "native residual layout");
+        if (a.parameters != b.parameters || a.size != 1 || b.size != 1) return;
+        const auto n = a.parameters.size();
+        std::vector<double> ja(n), jb(n);
+        std::vector<double*> pa, pb;
+        for (size_t k=0;k<n;++k) { pa.push_back(&ja[k]); pb.push_back(&jb[k]); }
+        double ra = 0., rb = 0.;
+        check(a.evaluate(a.parameters.data(), &ra, pa.data()) &&
+              b.evaluate(b.parameters.data(), &rb, pb.data()), "both native/adapter rows evaluate");
+        check(ra == rb && ja == jb, "native and Ceres-adapter residual/Jacobian exactly equal");
+        if (n) {
+            pa[0] = pb[0] = nullptr;
+            check(a.evaluate(a.parameters.data(), &ra, pa.data()) &&
+                  b.evaluate(b.parameters.data(), &rb, pb.data()) &&
+                  ra == rb && ja == jb, "native partial Jacobian matches");
+        }
+    }
+}
+
+void checkNativeAssembly() {
+    // Anchored gap chain: independent known solution 20/10 Pa and
+    // .002 sqrt(10) m^3/s.
+    Network n(4);
+    for (int i=0;i<2;++i) n.graph[i].calc_p=true;
+    n.graph[2].calc_p=n.graph[3].calc_p=false;
+    n.graph[2].current_p=30.; n.graph[3].current_p=0.;
+    n.indices[2]=n.indices[3]=-1;
+    n.pressures[0]=18.; n.pressures[1]=12.;
+    std::fill(n.density.begin(),n.density.end(),1.2);
+    n.add(2,0); n.add(0,1); n.add(1,3);
+    ceres::Problem cbase;
+    ventilation::native_pressure::ProblemBuilder native;
+    for (Vertex node : {Vertex(0), Vertex(1)}) {
+        PressureConstraints::addFlowBalanceConstraint(cbase,node,n.graph,n.indices,n.incident,&n.density,n.pressures);
+        native.addFlowBalance({node},true,n.graph,n.indices,n.incident,&n.density,n.pressures);
+    }
+    std::ostringstream la,lb;
+    PressureConstraints::addPressureGaugeAnchors(cbase,n.graph,n.indices,n.pressures,&n.incident,la);
+    native.addGaugeAnchors(n.graph,n.indices,n.pressures,&n.incident,lb);
+    check(la.str()==lb.str(),"same anchored gauge log");
+    checkNativeRows(native.view(),ventilation::pressureNewtonView(cbase));
+    ventilation::PressureNewtonOptions options;
+    options.residualTol=1e-13; options.maxIterations=100; options.damped=true;
+    auto result=ventilation::solvePressureNewton(native.view(),options);
+    check(result.finished,"native anchored pressure reaches unchanged strict residual");
+    near(n.pressures[0],20.,1e-9,"native chain pressure A");
+    near(n.pressures[1],10.,1e-9,"native chain pressure B");
+    near(.002*std::sqrt(n.pressures[0]-n.pressures[1]),.002*std::sqrt(10.),1e-13,"native chain physical flow");
+    n.pressures[0]=18.; n.pressures[1]=12.;
+    const auto ref=ventilation::solvePressureNewton(cbase,options);
+    check(ref.finished,"Ceres view also reaches strict residual");
+    near(n.pressures[0],20.,1e-9,"Ceres view independent root");
+
+    // Floating pair with fixed return flow. Gauge fixes only the reference,
+    // not the second pressure or either node's balance.
+    Network floatNet(2);
+    floatNet.graph[0].calc_p=floatNet.graph[1].calc_p=true;
+    floatNet.graph[0].key="float0"; floatNet.graph[1].key="float1";
+    floatNet.pressures={9.,2.};
+    floatNet.density={1.2,1.2};
+    floatNet.add(0,1);
+    auto returned=floatNet.add(1,0,true); floatNet.graph[returned].current_vol=.006;
+    ceres::Problem cb;
+    ventilation::native_pressure::ProblemBuilder nb;
+    for (Vertex v : {Vertex(0),Vertex(1)}) {
+        PressureConstraints::addFlowBalanceConstraint(cb,v,floatNet.graph,floatNet.indices,
+            floatNet.incident,&floatNet.density,floatNet.pressures);
+        nb.addFlowBalance({v},true,floatNet.graph,floatNet.indices,floatNet.incident,
+            &floatNet.density,floatNet.pressures);
+    }
+    std::ostringstream lc,ld;
+    PressureConstraints::addPressureGaugeAnchors(cb,floatNet.graph,floatNet.indices,floatNet.pressures,&floatNet.incident,lc);
+    nb.addGaugeAnchors(floatNet.graph,floatNet.indices,floatNet.pressures,&floatNet.incident,ld);
+    check(nb.view().residuals.size()==3,"floating gauge produces one scalar row");
+    check(lc.str()==ld.str(),"same floating gauge log");
+    checkNativeRows(nb.view(),ventilation::pressureNewtonView(cb));
+    // Copy the view into a cache, destroy the builder, retain the core through
+    // the evaluator lifetime. Non-owning graph and pressure storage stay alive.
+    std::unique_ptr<ventilation::PressureNewtonCache> cache;
+    {
+        auto copy=nb;
+        cache=std::make_unique<ventilation::PressureNewtonCache>(copy.view());
+    }
+    nb=ventilation::native_pressure::ProblemBuilder{};
+    const auto solved=cache->solve(options);
+    check(solved.finished,"native floating pressure reaches unchanged strict residual");
+    near(floatNet.pressures[0],9.,1e-12,"native preserved floating gauge");
+    near(floatNet.pressures[1],0.,1e-9,"native floating physical pressure difference");
+    near(.002*std::sqrt(floatNet.pressures[0]-floatNet.pressures[1]),.006,1e-13,"native both-node balance");
+
+    // Aggregation and constant-flow residuals retain their original topology
+    // and parameter-free rows, including inconsistent fixed-only components.
+    Network g(4);
+    g.add(0,1); g.add(1,2); g.add(2,3,true);
+    g.indices[1]=0; g.indices[2]=-1; g.indices[3]=3;
+    g.graph[0].calc_p=g.graph[1].calc_p=g.graph[3].calc_p=true;
+    g.graph[2].calc_p=false;
+    ceres::Problem cg; ventilation::native_pressure::ProblemBuilder ng;
+    PressureConstraints::addGroupFlowBalanceConstraint(cg,{0,1},g.graph,g.indices,g.incident,&g.density,g.pressures);
+    ng.addFlowBalance({0,1},false,g.graph,g.indices,g.incident,&g.density,g.pressures);
+    PressureConstraints::addFlowBalanceConstraint(cg,3,g.graph,g.indices,g.incident,&g.density,g.pressures);
+    ng.addFlowBalance({3},true,g.graph,g.indices,g.incident,&g.density,g.pressures);
+    std::ostringstream le,lf;
+    PressureConstraints::addPressureGaugeAnchors(cg,g.graph,g.indices,g.pressures,&g.incident,le);
+    ng.addGaugeAnchors(g.graph,g.indices,g.pressures,&g.incident,lf);
+    check(le.str()==lf.str(),"same fixed-only gauge warning");
+    check(ng.view().residuals.size()==2 && ng.view().residuals[1].parameters.empty(),"native constant row retained");
+    checkNativeRows(ng.view(),ventilation::pressureNewtonView(cg));
+}
 }
 
 int main() {
+    checkNativeAssembly();
     for (auto pair : {std::pair{ceres::CONVERGENCE, ventilation::PressureTermination::Converged},
                       std::pair{ceres::NO_CONVERGENCE, ventilation::PressureTermination::NoConvergence},
                       std::pair{ceres::FAILURE, ventilation::PressureTermination::Failure},

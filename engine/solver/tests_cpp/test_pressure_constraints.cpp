@@ -11,6 +11,7 @@
 #include "core/ventilation/flow_calculation.h"
 #include "core/ventilation/flow_jacobian.h"
 #include "core/ventilation/pressure_constraints.h"
+#include "core/ventilation/pressure_native_constraints.h"
 
 #include "../archenv/include/archenv.h"
 
@@ -157,6 +158,26 @@ void testMixedOpeningWithDuct() {
         expectNear(FlowCalculation::calculateUnifiedFlow(pressures[1] - fx.g[outdoors].current_p, duct),
                    expectedDuctFlow, 5e-7, "original duct law passes final flow tolerance");
         expectTrue(fx.g[fx.eAB].type == "simple_opening", "mixed solve keeps opening type");
+
+        // Rebuild the same production rows without a Ceres Problem, from the
+        // same reversed seed, and verify the independently specified flows.
+        pressures[0] = pressures[1] = 1.2; flows[0] = -openingFlow;
+        ventilation::native_pressure::ProblemBuilder native;
+        for (Vertex node : {fx.vA, fx.vB})
+            native.addFlowBalance({node}, true, fx.g, fx.vertexToParameterIndexVec,
+                fx.incidentEdgesByVertex, nullptr, pressures, &mixed, &flows);
+        native.addOpeningPressure(fx.g, fx.eAB, &pressures[0], &pressures[1], flows[0]);
+        ventilation::PressureNewtonOptions nativeOptions;
+        nativeOptions.residualTol = 1e-13;
+        nativeOptions.maxIterations = 100;
+        nativeOptions.damped = true;
+        const auto nativeResult = ventilation::solvePressureNewton(native.view(), nativeOptions);
+        expectTrue(nativeResult.finished, "native mixed opening meets strict internal target");
+        expectNear(flows[0], openingFlow, 1e-10, "native mixed opening auxiliary flow");
+        expectNear(FlowCalculation::calculateUnifiedFlow(pressures[0]-pressures[1],fx.g[fx.eAB]),
+                   openingFlow, 5e-7, "native mixed original opening law");
+        expectNear(FlowCalculation::calculateUnifiedFlow(pressures[1]-fx.g[outdoors].current_p,duct),
+                   expectedDuctFlow, 5e-7, "native mixed original duct law");
     }
 }
 
