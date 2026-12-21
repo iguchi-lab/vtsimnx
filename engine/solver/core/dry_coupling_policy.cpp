@@ -121,8 +121,10 @@ bool reducedMoistTopology(const ThermalNetwork& thermal) {
         if (pt > kPassiveMoistUnknownLimit || x > kPassiveMoistUnknownLimit) return false;
     }
     if (!units) return true;
-    if (recoveries || (ductUnits && units!=1)) return false;
-    return coolingRequested ? units==1 && !heatingRequested : heatingRequested;
+    // The verified direct heating and HRV rows may coexist. Keep
+    // duct+HRV and wet cooling+HRV gated until independently checked.
+    if (ductUnits && (units!=1 || recoveries)) return false;
+    return coolingRequested ? units==1 && !heatingRequested && !recoveries : heatingRequested;
 }
 
 const char* selectedMode(const VentilationNetwork& vent, const ThermalNetwork& thermal,
