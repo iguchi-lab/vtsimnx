@@ -39,7 +39,7 @@ const char* passiveMode(const VentilationNetwork& vent, const ThermalNetwork& th
     return "newton_hvac";
 }
 
-// A direct fixed-flow heating fleet or one cooling coil may contain ordinary
+// A direct fixed-flow heating or cooling fleet may contain ordinary
 // OFF units or a natural-temperature trial before startup. The actual circulation,
 // independent setpoint rows and physical heat limits are checked by Model.
 bool eligibleMoistDirectAircon(const VertexProperties& node) {
@@ -122,7 +122,7 @@ bool reducedMoistTopology(const ThermalNetwork& thermal) {
     }
     if (!units) return true;
     if (recoveries || (ductUnits && units!=1)) return false;
-    return coolingRequested ? units==1 && !heatingRequested : heatingRequested;
+    return coolingRequested || heatingRequested;
 }
 
 const char* selectedMode(const VentilationNetwork& vent, const ThermalNetwork& thermal,
