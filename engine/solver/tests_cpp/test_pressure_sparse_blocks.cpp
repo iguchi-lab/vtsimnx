@@ -108,9 +108,12 @@ int main() {
         options.damped = true;
         options.residualTol = 1e-13;
         options.maxIterations = 1;
-        auto failed = ventilation::solvePressureNewton(p, options);
-        check(failed.usable && !failed.finished && a == 0. && b == 0.,
-              "unsuccessful damped attempt restores both parameters");
+        const auto polished = ventilation::solvePressureNewton(p, options);
+        check(polished.usable && polished.finished,
+              "last permitted iteration performs strict undamped polish");
+        near(a, 5., 1e-7, "one-step polish reaches weak known pressure");
+        near(b, -2., 1e-12, "one-step polish reaches strong known pressure");
+        a = b = 0.;
         options.maxIterations = 100;
         const auto solved = ventilation::solvePressureNewton(p, options);
         check(solved.finished, "damped solve converges to unchanged residual tolerance");

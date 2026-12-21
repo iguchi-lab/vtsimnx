@@ -245,6 +245,10 @@ PressureNewtonResult PressureNewtonCache::solve(const PressureNewtonOptions& opt
             // avoiding condition-number squaring of J^T J. Zero columns receive
             // a scale floor, but a stationary nonzero residual remains a failure.
             const int m = layout.numResiduals;
+            // Use the last already-permitted iteration as an unregularized
+            // local polish. It succeeds only through the unchanged strict
+            // residual target; otherwise the whole solve still restores x0.
+            const double damping = it + 1 == options.maxIterations ? 0.0 : lambda;
             Entries augmented;
             Eigen::VectorXd scales(n);
             for (int j = 0; j < n; ++j) {
@@ -252,7 +256,7 @@ PressureNewtonResult PressureNewtonCache::solve(const PressureNewtonOptions& opt
                 for (Impl::Matrix::InnerIterator entry(J, j); entry; ++entry) {
                     augmented.emplace_back(entry.row(), j, entry.value() / scales[j]);
                 }
-                augmented.emplace_back(m+j, j, std::sqrt(lambda));
+                if (damping > 0.0) augmented.emplace_back(m+j, j, std::sqrt(damping));
             }
             Impl::Matrix A(m+n, n);
             A.setFromTriplets(augmented.begin(), augmented.end());
