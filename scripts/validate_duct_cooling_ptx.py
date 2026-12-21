@@ -131,13 +131,19 @@ def run(exe,case,prepared,mode,profile=False):
             raise RuntimeError(f"{case} {mode}: {meta.get('error')}; log={tail}")
         row=audit(root/meta["artifact_dir"],meta,case,prepared)
         row["seconds"]=elapsed
+        # The CLI counters are independent of the Newton profile, which
+        # covers only the coupled trial (and is reported in milliseconds).
+        row["solver_metrics"]={k:v for k,v in meta["metrics"].items()
+                               if isinstance(v,(int,float)) and np.isfinite(v)}
+        row["timing_ms"]={t["name"]:t["duration_ms"] for t in meta["timings"]
+                          if not t.get("meta")}
         if profile:
             log=process.stderr.decode(errors="replace")
             accepted=re.findall(r"^nxprof .*\bok=1 .*\bactive=([0-9]+)",log,re.M)
             row["accepted"]=len(accepted);row["active"]=sum(int(a)>0 for a in accepted)
             row["trials"]=log.count("nxprof ")
             phases=("nx","assemble","schur","iterate","verify","commit","control")
-            row["profile_seconds"]={k:sum(float(m) for m in re.findall(r"^nxprof .*?\b"+k+r"=([0-9.]+)",log,re.M)) for k in phases}
+            row["profile_ms"]={k:sum(float(m) for m in re.findall(r"^nxprof .*?\b"+k+r"=([0-9.]+)",log,re.M)) for k in phases}
         return row
 
 def main():
@@ -172,7 +178,7 @@ def main():
         diagnostic=run(exe,case,prepared,"head",True)
         old_diagnostic=run(previous,case,prepared,"previous",True)
         for mode,d in (("head",diagnostic),("previous",old_diagnostic)):
-            for k in ("trials","accepted","active","profile_seconds"): a[mode][k]=d[k]
+            for k in ("trials","accepted","active","profile_ms"): a[mode][k]=d[k]
         diff={k:float(abs(a["head"]["states"][k]-a["base"]["states"][k]).max()) for k in ("T","X")}
         prev_diff={k:float(abs(a["head"]["states"][k]-a["previous"]["states"][k]).max()) for k in ("T","X")}
         for mode in a: del a[mode]["states"]
