@@ -10,6 +10,7 @@
 #include <string>
 
 class VentilationNetwork;
+namespace ventilation { class PressureNewtonCache; }
 
 // Ceres 試行の実行（①〜⑦の並びと残差式は変えない）。
 class PressureCeresTrials {

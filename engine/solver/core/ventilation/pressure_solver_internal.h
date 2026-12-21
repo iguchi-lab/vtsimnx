@@ -4,9 +4,8 @@
 // This header is intentionally not included from `pressure_solver.h`
 // to keep public compile-time dependencies low.
 
-#include "core/ventilation/pressure_solver_impl.h"
+#include "core/ventilation/pressure_solve_result.h"
 #include "core/ventilation/pressure_balance.h"
-#include <ceres/ceres.h>
 
 #include <map>
 #include <optional>
@@ -38,13 +37,13 @@ inline PressureSolveResult makeEvaluatedPressureResult(
         PressureMap pressures,
         ventilation::PressureSolutionEvaluation evaluation,
         const char* method,
-        const ceres::Solver::Summary& searchSummary,
+        int successfulSteps,
         bool usedFallback = false) {
     const bool accepted = evaluation.accepted;
     return makePressureSolveResult(
         std::move(pressures), std::move(evaluation.flows),
         std::move(evaluation.allNodeBalances), accepted, evaluation.solvedNodeMetrics,
         accepted ? method : "",
-        accepted ? static_cast<int>(searchSummary.num_successful_steps) : 0,
+        accepted ? successfulSteps : 0,
         accepted && usedFallback, std::move(evaluation.branchFlows));
 }

@@ -199,6 +199,11 @@ if(VTSIMNX_BUILD_CPP_TESTS)
     target_compile_options(vtsimnx_solver_cpp_test_pressure_newton_standalone PRIVATE -Wall -Wextra)
     add_test(NAME vtsimnx_solver_cpp_test_pressure_newton_standalone
         COMMAND vtsimnx_solver_cpp_test_pressure_newton_standalone)
+    # Physical acceptance and setup must compile without Ceres headers or linkage.
+    add_executable(vtsimnx_solver_cpp_test_pressure_result_standalone
+        tests_cpp/test_pressure_result_standalone.cpp)
+    add_test(NAME vtsimnx_solver_cpp_test_pressure_result_standalone
+        COMMAND vtsimnx_solver_cpp_test_pressure_result_standalone)
     set(SOLVER_CPP_TESTS
         flow_math
         dry_coupling
