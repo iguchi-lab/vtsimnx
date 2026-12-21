@@ -118,6 +118,38 @@ int main() {
         near(b, -2., 1e-12, "strong row reaches known pressure");
     }
     {
+        // Both components of the continuous solution are 0.4 ulp from
+        // the initial pressure. One adjacent representable value meets
+        // the *unchanged* 1e-13 residual target, although rounding the
+        // simultaneous damped step leaves both pressures unchanged.
+        struct RoundedResidual : ceres::SizedCostFunction<2, 1, 1> {
+            bool Evaluate(double const* const* x, double* r, double** j) const override {
+                const double ulp = std::nextafter(1.5, 2.) - 1.5;
+                const double a = (x[0][0]-1.5)/ulp, b = (x[1][0]-1.5)/ulp;
+                r[0] = 4e-13 * (a+b-.8);
+                r[1] = 4e-14 * (a-b);
+                if (j && j[0]) { j[0][0] = 4e-13/ulp; j[0][1] = 4e-14/ulp; }
+                if (j && j[1]) { j[1][0] = 4e-13/ulp; j[1][1] = -4e-14/ulp; }
+                return true;
+            }
+        };
+        double a = 1.5, b = 1.5;
+        ceres::Problem p;
+        p.AddResidualBlock(new RoundedResidual, nullptr, &a, &b);
+        ventilation::PressureNewtonOptions options;
+        options.damped = true;
+        options.residualTol = 1e-13;
+        const auto solved = ventilation::solvePressureNewton(p, options);
+        check(solved.finished, "one-ulp refinement meets unchanged residual target");
+        std::vector<double> residuals;
+        check(p.Evaluate({}, nullptr, &residuals, nullptr, nullptr), "rounded solution evaluates");
+        for (double r : residuals) check(std::abs(r)<=options.residualTol, "strict residual");
+        a = b = 1.5;
+        options.residualTol = 1e-14; // no nearby representable solution
+        const auto failed = ventilation::solvePressureNewton(p, options);
+        check(!failed.finished && a==1.5 && b==1.5, "failed ulp search restores input");
+    }
+    {
         double pressure[3]{};
         ceres::Problem problem;
         for (int i : {2, 0, 1}) problem.AddParameterBlock(&pressure[i], 1);

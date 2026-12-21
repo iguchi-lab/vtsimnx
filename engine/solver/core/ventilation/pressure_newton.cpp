@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <unordered_map>
 #include <vector>
 
@@ -279,7 +280,31 @@ PressureNewtonResult PressureNewtonCache::solve(const PressureNewtonOptions& opt
             }
             ++result.iterations;
             if (!moved) {
-                result.reason = "LM machine precision";
+                // A continuous Newton step smaller than half an ulp may round
+                // every coordinate back to its old value. The adjacent
+                // representable pressure can nevertheless satisfy the original
+                // residual target (coupled rows need not be orthogonal).
+                // Probe one coordinate at a time only for small systems and
+                // only at this otherwise terminal state. Never accept a
+                // merely smaller residual or loosen residualTol.
+                if (n <= 64) {
+                    for (int j = 0; j < n && !result.finished; ++j) {
+                        double& x = *layout.unknowns[j];
+                        for (double toward : {-std::numeric_limits<double>::infinity(),
+                                               std::numeric_limits<double>::infinity()}) {
+                            x = std::nextafter(xBase[j], toward);
+                            if (std::isfinite(x) && evaluate(layout, trial, Pass::Trial, triplets) &&
+                                trial.cwiseAbs().maxCoeff() <= options.residualTol) {
+                                r = trial;
+                                result.finalCost = .5 * r.squaredNorm();
+                                result.finished = true;
+                                break;
+                            }
+                            x = xBase[j];
+                        }
+                    }
+                }
+                if (!result.finished) result.reason = "LM machine precision";
                 break;
             }
             const Eigen::VectorXd js = J * step;
