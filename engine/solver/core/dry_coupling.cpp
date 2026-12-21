@@ -352,6 +352,7 @@ struct Model {
         const auto stats=core::humidity::solveHumidityImplicitStep(
             tg,water->terms,water->dt,water->tolerance,ctx);
         if (!stats.converged || water->terms.updateVertices.empty() || !ctx.solver) return false;
+        if (water->terms.updateVertices.size() > kPassiveMoistUnknownLimit) return false;
         result.humidities=static_cast<int>(water->terms.updateVertices.size());
         out.humidity=water->base;
         for (auto v : water->terms.updateVertices) out.humidity[v]=ctx.xSolved[v];
@@ -593,6 +594,7 @@ struct Model {
             result.temperatures = nt = static_cast<int>(retained.size());
             result.walls = static_cast<int>(walls.size());
         } else if (!rebuild(net,result,extra)) return false;
+        if (water && np+nt > kPassiveMoistUnknownLimit) return false;
         const auto& row = plan.row;
 
         // Keep room balances in place. Replace the coil's own balance with
