@@ -29,8 +29,8 @@ def make_case(size, spread, seed):
     # independent boundary or to a random cross edge. No gauge ambiguity.
     expected = rng.integers(-80,81,size=(HOURS//2,size)) / 4.
     expected = np.concatenate((expected, -expected), axis=0)
-    pressure = np.column_stack((np.zeros(HOURS), expected))
-    names = ["outside"] + [f"r{i}" for i in range(size)]
+    pressure = np.column_stack((np.zeros(HOURS), expected, np.zeros((HOURS,2))))
+    names = ["outside"] + [f"r{i}" for i in range(size)] + ["supply","exhaust"]
     pairs = {(i,i+1) for i in range(size)}
     for i in range(1,size+1):
         if rng.random() < .35:
@@ -46,16 +46,16 @@ def make_case(size, spread, seed):
         a = float(.003 * 10**(-spread*rng.random()))
         n = float(rng.uniform(1.,2.))
         q = gap(pressure[:,u]-pressure[:,v],a,n)
-        key=f"{names[u]}->{names[v]}||gap{j}"
+        key=f"{names[u]}->{names[v]}"
         branches.append(dict(key=key,type="gap",a=a,n=n))
         design.append((u,v,key,q))
         net[:,u]-=q
         net[:,v]+=q
     # Known continuity correction: separate nonnegative inlet and outlet schedules.
     for i in range(1,size+1):
-        for u,v,q in ((i,0,np.maximum(net[:,i],0.)),
-                      (0,i,np.maximum(-net[:,i],0.))):
-            key=f"{names[u]}->{names[v]}||fixed{i}"
+        for u,v,q in ((i,size+2,np.maximum(net[:,i],0.)),
+                      (size+1,i,np.maximum(-net[:,i],0.))):
+            key=f"{names[u]}->{names[v]}"
             branches.append(dict(key=key,vol=q.tolist()))
             design.append((u,v,key,q))
     start=datetime(2026,1,1)
@@ -64,7 +64,8 @@ def make_case(size, spread, seed):
         tolerance=dict(ventilation=TOL),calc_flag=dict(p=True,t=False,x=False,c=False),
         ventilation_balance="volume"),
         nodes=[dict(key="outside",p=0.,t=20.,calc_p=False)] +
-        [dict(key=x,p=float(rng.uniform(-3,3)),t=20.,v=40.,calc_p=True) for x in names[1:]],
+        [dict(key=x,p=float(rng.uniform(-3,3)),t=20.,v=40.,calc_p=True) for x in names[1:size+1]] +
+        [dict(key=x,p=0.,t=20.,calc_p=False) for x in names[-2:]],
         ventilation_branches=branches,thermal_branches=[])
     return raw, expected, design, names
 
@@ -89,7 +90,7 @@ def job(exe, raw, expected, design, names, d):
         art=sr.resolve_artifact_path(out["artifact_dir"])
         pk,pv=read_series_matrix(art,out,"vent_pressure")
         qk,qv=read_series_matrix(art,out,"vent_flow_rate")
-        p=np.asarray(pv,dtype=float)[:,[pk.index(x) for x in names[1:]]]
+        p=np.asarray(pv,dtype=float)[:,[pk.index(x) for x in names[1:-2]]]
         q=np.asarray(qv,dtype=float)
         assert p.shape==expected.shape and len(q)==HOURS
         assert np.isfinite(p).all() and np.isfinite(q).all()
@@ -106,8 +107,8 @@ def job(exe, raw, expected, design, names, d):
             rounding[:,u]+=ulp
             rounding[:,v]+=ulp
             flow_error=max(flow_error,float(np.max(abs(actual-target))))
-        b=float(np.max(abs(balance[:,1:])))
-        b_excess=float(np.max(abs(balance[:,1:])-rounding[:,1:]-TOL))
+        b=float(np.max(abs(balance[:,1:-2])))
+        b_excess=float(np.max(abs(balance[:,1:-2])-rounding[:,1:-2]-TOL))
         m=out["metrics"]
         ceres=m["pressure_ceres_calls"]
         assert ceres==sum(m[k] for k in ("pressure_ceres_refinement","pressure_ceres_after_newton","pressure_ceres_other"))
