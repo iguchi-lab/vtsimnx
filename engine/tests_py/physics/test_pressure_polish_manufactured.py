@@ -62,10 +62,11 @@ def make_case(size, spread, seed):
 
 @pytest.mark.physics
 @requires_solver
-def test_pressure_late_polish_keeps_weakly_damped_trajectory(solver_workdir):
-    # The unrestricted early-polish candidate called Ceres twice; the prior
-    # single last polish and selectively enabled early polish should not.
-    raw, expected, design, names = make_case(128, 0, 1)
+@pytest.mark.parametrize("size,spread,seed", [(128, 0, 1), (64, 0, 3), (128, 0, 3),
+    (64, 2, 3), (128, 2, 1), (128, 2, 3), (128, 4, 3)])
+def test_pressure_late_polish_keeps_weakly_damped_trajectory(solver_workdir, size, spread, seed):
+    # Include previously difficult ordinary solves; require independent\n    # known-root and flow-balance audits as well as zero Ceres dispatch.
+    raw, expected, design, names = make_case(size, spread, seed)
     out, art = run_from_raw(raw_config=raw, run_id="pressure_late_polish_manufactured",
                             tmp_base_dir=solver_workdir, add_surface=False,
                             add_capacity=False, add_moisture_capacity=False)
