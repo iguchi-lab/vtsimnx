@@ -1,0 +1,54 @@
+name: Issue 594 annual wet HRV independent ledger
+on:
+  pull_request:
+    branches: [main]
+    paths: [scripts/validate_hrv_condensation_annual.py, .github/workflows/hrv-condensation-annual.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        recovery: [sensible, total]
+        balance: [mass, volume]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Runtime dependencies
+        run: |
+          bash engine/scripts/install_solver_apt_deps.sh
+          python -m pip install ".[dev,engine]"
+      - name: Wait for candidate solver artifact
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        timeout-minutes: 15
+        run: |
+          for i in {1..50}; do
+            if gh api "repos/$GITHUB_REPOSITORY/actions/runs/50726295665/artifacts" --jq '.artifacts[] | select(.name=="solver-release" and .expired==false) | .name' | grep -qx solver-release; then exit 0; fi
+            sleep 15
+          done
+          exit 1
+      - name: Download HRV condensate candidate solver
+        uses: actions/download-artifact@v4
+        with:
+          name: solver-release
+          path: engine/build
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50726295665
+      - name: Seasonal annual validation
+        env:
+          PYTHONPATH: ".:engine"
+        run: |
+          chmod +x engine/build/vtsimnx_solver
+          python -m scripts.validate_hrv_condensation_annual engine/build/vtsimnx_solver --recovery ${{ matrix.recovery }} --balance ${{ matrix.balance }} --output hrv-annual.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hrv-${{ matrix.recovery }}-${{ matrix.balance }}
+          path: hrv-annual.json
