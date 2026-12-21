@@ -75,3 +75,58 @@ def test_reduced_ptx_duct_heating(dt,balance,solver_workdir,monkeypatch):
                            ("aircon_sensible_heat",("AC",),5.)):
         for key in keys:
             np.testing.assert_allclose(s(field,key),ref(field,key),atol=tol,rtol=0)
+
+
+@pytest.mark.parametrize("balance", ["mass","volume"])
+@pytest.mark.parametrize("newton", [False,True])
+def test_two_room_duct_seasonal_stop_keeps_water_balance(balance,newton,solver_workdir,monkeypatch):
+    """#607: first seasonal OFF hour of the previously failing annual case."""
+    from tests_py.test_humidistat_fan_network import fan_case
+
+    raw=fan_case(control="temperature_priority")
+    n=2838
+    hour=np.arange(n)
+    cycle=np.sin(2*np.pi*(hour-2200)/8760)
+    to=14.+7.*cycle+1.5*np.sin(2*np.pi*hour/24)
+    xo=.0035+.001*cycle
+    raw["simulation"]["index"].update(length=n,timestep=3600,end=(datetime(2000,1,1)+timedelta(hours=n-1)).isoformat())
+    raw["simulation"]["coupling"]={"moisture_enabled":True,"moist_enthalpy_enabled":True}
+    raw["simulation"]["ventilation_balance"]=balance
+    raw["simulation"]["tolerance"]={"ventilation":1e-6,"thermal":1e-6,"convergence":1e-6,"coupling_humidity":1e-8}
+    raw["nodes"][0].update(t=to.tolist(),x=xo.tolist())
+    for node in raw["nodes"][1:]:
+        node.update(t=22.,x=.004)
+    raw["nodes"][1].update(calc_p=False,thermal_mass=240000.)
+    raw["nodes"][2]["v"]=0.
+    raw["thermal_branches"][0]["conductance"]=250.
+    for branch in raw["ventilation_branches"][-2:]:
+        branch["area"]=.09
+    raw["aircon"][0].update(pre_temp=22.,mode=["HEATING" if v<18.5 else "OFF" for v in to])
+    assert raw["aircon"][0]["mode"][-2:]==["HEATING","OFF"]
+    raw["nodes"].append(dict(key="R2",t=22.,x=.004,v=30.,thermal_mass=180000.,
+                             calc_t=True,calc_x=True,calc_p=True,p=0.))
+    raw["thermal_branches"].append(dict(key="outside->R2",conductance=80.))
+    raw["ventilation_branches"].extend([dict(key="supply->R2",alpha=.65,area=.05),
+                                         dict(key="R2->return",alpha=.65,area=.05)])
+    monkeypatch.delenv("VTSIMNX_BETA_COUPLING",raising=False)
+    monkeypatch.delenv("VTSIMNX_BETA_MOIST_PT",raising=False)
+    if newton:
+        monkeypatch.setenv("VTSIMNX_BETA_MOIST_PT","newton_moist_coupled")
+    out,art=run_from_raw(raw_config=raw,run_id=f"seasonal-stop-{balance}-{newton}",tmp_base_dir=solver_workdir,
+                         add_aircon=True,add_surface=False,add_capacity=True,add_moisture_capacity=False)
+    assert_artifact_no_nan_inf(art,out)
+    def read(field,key):
+        return np.asarray(read_series(art,out,field,key),dtype=float)
+    # Zero head, no fan, one fixed reference: the entire loop is stagnant.
+    for edge in ("return->AC","AC->supply","supply->room","room->return","supply->R2","R2->return"):
+        q=read("vent_flow_rate",edge)
+        assert q[-2]>1e-6 and q[-1]==0.,edge
+    assert read("aircon_sensible_heat","AC")[-1]==0.
+    x=read("humidity_x","room")
+    x2=read("humidity_x","R2")
+    assert min(x[-2:])>0. and min(x2[-2:])>0.
+    assert abs(x2[-1]-x2[-2])<1e-9
+    # Room still exchanges with outdoors; the stopped loop adds no water.
+    field="vent_mass_flow_rate" if balance=="mass" else "vent_flow_rate"
+    m=(1. if balance=="mass" else 1.2)*read(field,"outside->room")[-1]
+    assert abs(48./3600*(x[-1]-x[-2])+m*(x[-1]-xo[-1]))<5e-8

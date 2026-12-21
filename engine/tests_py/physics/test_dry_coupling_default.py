@@ -697,6 +697,7 @@ def test_reduced_ptx_direct_heating_fleet(solver_workdir, monkeypatch, dt, balan
 @pytest.mark.parametrize("with_hrv", [False,True])
 def test_reduced_ptx_direct_cooling_fleet(solver_workdir, monkeypatch, dt, balance, units, with_hrv):
     """Wet interacting cooling coils and an OFF interval share one water reduction."""
+    import numpy as np
     from .test_hvac_onoff import _raw_hvac_onoff_case
     from .helpers import assert_artifact_no_nan_inf
 

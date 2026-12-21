@@ -16,8 +16,16 @@ class PassiveDeadEndReduction {
         Vertex parent;
         Edge edge;
     };
+    // A head-free passive component with one fixed pressure has the
+    // exact uniform-pressure solution even if its branches form cycles.
+    struct FlatComponent {
+        Vertex anchor;
+        std::vector<Vertex> vertices;
+        std::vector<Edge> edges;
+    };
     Graph& graph_;
     std::vector<Leaf> leaves_;
+    std::vector<FlatComponent> flat_;
     bool restored_ = false;
 
 public:
@@ -60,7 +68,47 @@ public:
                     if (--degree[endpoint] == 1) pending.push_back(endpoint);
             }
         }
+        // Peel leaves first, then inspect the remaining unknown-only
+        // connected components. Fixed nodes are terminals, not bridges.
+        // This deliberately excludes any prescribed nonzero transfer,
+        // fan, elevation head, or second fixed pressure boundary.
+        const Vertex noAnchor=boost::num_vertices(graph);
+        std::vector<bool> seen(incident.size(),false), edgeSeen(activeEdges.size(),false);
+        for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
+            if (!graph[v].calc_p || !degree[v] || seen[v]) continue;
+            FlatComponent component{noAnchor, {v}, {}};
+            bool eligible=true;
+            seen[v]=true;
+            for (std::size_t i=0;i<component.vertices.size();++i) {
+                const auto u=component.vertices[i];
+                for (const auto index : incident[u]) {
+                    if (removed[index] || edgeSeen[index]) continue;
+                    edgeSeen[index]=true;
+                    const auto e=activeEdges[index];
+                    const auto& edge=graph[e];
+                    if (FlowCalculation::isFixedVolumeFlowEdge(edge) ||
+                        (edge.type!="simple_opening" && edge.type!="gap" && edge.type!="pressure_loss") ||
+                        edge.h_from!=0. || edge.h_to!=0.) eligible=false;
+                    component.edges.push_back(e);
+                    const auto a=boost::source(e,graph), b=boost::target(e,graph);
+                    const auto other=a==u ? b : a;
+                    if (graph[other].calc_p) {
+                        if (!seen[other]) {
+                            seen[other]=true;
+                            component.vertices.push_back(other);
+                        }
+                    } else if (component.anchor==noAnchor) component.anchor=other;
+                    else if (component.anchor!=other) eligible=false;
+                }
+            }
+            if (eligible && component.anchor!=noAnchor)
+                flat_.push_back(std::move(component));
+        }
         // Allocate the reduction first; no partial mutation if allocation fails.
+        for (const auto& component : flat_) {
+            for (auto v : component.vertices) graph[v].calc_p=false;
+            for (auto e : component.edges) graph[e].current_enabled=false;
+        }
         for (const auto& leaf : leaves_) {
             graph[leaf.vertex].calc_p = false;
             graph[leaf.edge].current_enabled = false;
@@ -73,6 +121,10 @@ public:
 
     void restore() noexcept {
         if (restored_) return;
+        for (const auto& component : flat_) {
+            for (auto v : component.vertices) graph_[v].calc_p=true;
+            for (auto e : component.edges) graph_[e].current_enabled=true;
+        }
         for (const auto& leaf : leaves_) {
             graph_[leaf.vertex].calc_p = true;
             graph_[leaf.edge].current_enabled = true;
@@ -82,7 +134,18 @@ public:
 
     void expand(PressureSolveResult& result, double tolerance, double relativeTolerance = 0.0) {
         restore();
-        if (!result.accepted || leaves_.empty()) return;
+        if (!result.accepted || (leaves_.empty() && flat_.empty())) return;
+        // A single fixed anchor may change in wind continuation; use
+        // its accepted pressure, not the value before the solve.
+        for (const auto& component : flat_) {
+            const double p=result.pressures.at(graph_[component.anchor].key);
+            if (!std::isfinite(p)) result.accepted=false;
+            for (auto v : component.vertices) result.pressures[graph_[v].key]=p;
+            for (auto e : component.edges) {
+                const double q=FlowCalculation::calculateUnifiedFlow(0.,graph_[e]);
+                if (!std::isfinite(q) || q!=0.) result.accepted=false;
+            }
+        }
         for (auto it = leaves_.rbegin(); it != leaves_.rend(); ++it) {
             const auto& edge = graph_[it->edge];
             const bool isSource = boost::source(it->edge, graph_) == it->vertex;

@@ -362,6 +362,54 @@ void testDeadEndTreeHydrostaticsAndFanRestart() {
     expectNear(step.flowRates.at({"ROOM", "DUCT"}), -0.02, constants.ventilationTolerance, "fan restart duct");
 }
 
+
+void testStoppedFanPassiveCycleAndRestart() {
+    std::ostringstream logs;
+    TimingList timings;
+    auto constants=baseConstants();
+    std::vector<VertexProperties> nodes={
+        makeVentNode("ROOM",false,8.),makeVentNode("R2",true,-20.),
+        makeVentNode("RETURN",true,100.),makeVentNode("SUPPLY",true,-100.)
+    };
+    auto fan=makeFixedFlow("RETURN->SUPPLY","RETURN","SUPPLY",0.);
+    fan.type="fan";
+    fan.q_max=fan.q1=0.;
+    std::vector<EdgeProperties> edges={
+        makeOpening("ROOM->RETURN","ROOM","RETURN"),
+        makeOpening("R2->RETURN","R2","RETURN"),
+        makeOpening("SUPPLY->ROOM","SUPPLY","ROOM"),
+        makeOpening("SUPPLY->R2","SUPPLY","R2"),
+        fan
+    };
+    VentilationNetwork vent;
+    ThermalNetwork thermal;
+    vent.buildFromData(nodes,edges,constants,logs);
+    auto step=performCoupledStepCalculation(vent,thermal,constants,logs,timings,"stopped-cycle");
+    for (auto key : {"R2","RETURN","SUPPLY"}) {
+        expectNear(step.pressureMap.at(key),8.,0.,"uniform pressure in head-free stopped loop");
+        expectTrue(vent.getNode(key).calc_p,"pressure unknown restored");
+    }
+    auto& graph=vent.getGraph();
+    for (auto e : boost::make_iterator_range(boost::edges(graph))) {
+        expectNear(graph[e].flow_rate,0.,0.,"zero flow in head-free loop");
+        expectTrue(graph[e].current_enabled,"edge restored");
+        if (graph[e].key==fan.key) graph[e].current_vol=.02;
+    }
+    step=performCoupledStepCalculation(vent,thermal,constants,logs,timings,"restart-cycle");
+    expectNear(step.flowRates.at({"RETURN","SUPPLY"}),.02,1e-9,"prescribed restart retained");
+    expectNear(step.flowRates.at({"SUPPLY","ROOM"})+step.flowRates.at({"SUPPLY","R2"}),
+               .02,constants.ventilationTolerance,"restart supply balance");
+    expectTrue(step.flowRates.at({"SUPPLY","R2"})>0.,"restored parallel loop");
+
+    // A nonzero elevation head can drive flow even with the fan off.
+    for (auto e : boost::make_iterator_range(boost::edges(graph))) {
+        if (graph[e].key==fan.key) graph[e].current_vol=0.;
+        if (graph[e].key=="SUPPLY->R2") graph[e].h_to=1.;
+    }
+    step=performCoupledStepCalculation(vent,thermal,constants,logs,timings,"head-driven-cycle");
+    expectTrue(std::abs(step.flowRates.at({"SUPPLY","R2"}))>1e-5,"head-driven flow not suppressed");
+}
+
 void testFailedReducedSolveRestoresTopologyAndState() {
     std::ostringstream logs;
     TimingList timings;
@@ -678,6 +726,7 @@ int main() {
         testOrdinaryAcceptedDoesNotUseWindContinuation();
         testDeadEndRoundoffAndSmallPrescribedFlow();
         testDeadEndTreeHydrostaticsAndFanRestart();
+        testStoppedFanPassiveCycleAndRestart();
         testFailedReducedSolveRestoresTopologyAndState();
         testDirectTContextsIndependentAcrossNetworks();
         testPressureIndependentBalance();
