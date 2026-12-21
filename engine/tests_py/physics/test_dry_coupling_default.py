@@ -694,8 +694,10 @@ def test_reduced_ptx_direct_heating_fleet(solver_workdir, monkeypatch, dt, balan
 @pytest.mark.parametrize("dt", [60,3600])
 @pytest.mark.parametrize("balance", ["mass","volume"])
 @pytest.mark.parametrize("units", [2,4])
-def test_reduced_ptx_direct_cooling_fleet(solver_workdir, monkeypatch, dt, balance, units):
+@pytest.mark.parametrize("with_hrv", [False,True])
+def test_reduced_ptx_direct_cooling_fleet(solver_workdir, monkeypatch, dt, balance, units, with_hrv):
     """Wet interacting cooling coils and an OFF interval share one water reduction."""
+    import numpy as np
     from .test_hvac_onoff import _raw_hvac_onoff_case
     from .helpers import assert_artifact_no_nan_inf
 
@@ -724,6 +726,9 @@ def test_reduced_ptx_direct_cooling_fleet(solver_workdir, monkeypatch, dt, balan
         unit["ac_spec"]["Q"]["cooling"]["max"]=5.4
         raw["aircon"].append(unit)
     raw["aircon"][-1]["mode"]=["COOLING"]*3+["OFF"]*2+["COOLING"]*3
+    if with_hrv:
+        raw["heat_recovery_vent"]=[dict(key=f"H{k}",outdoor="L",room=room,vol=.01,
+            recovery="total" if k%2==0 else "sensible",eta_t=.8,eta_x=.6) for k,room in enumerate(rooms)]
 
     def run(label):
         out,art=run_from_raw(raw_config=deepcopy(raw),run_id=label,tmp_base_dir=solver_workdir,
@@ -737,7 +742,9 @@ def test_reduced_ptx_direct_cooling_fleet(solver_workdir, monkeypatch, dt, balan
     monkeypatch.setenv("VTSIMNX_BETA_MOIST_PT","newton_moist_coupled")
     s,log=run("cool_fleet_ptx")
     accepted=[line for line in log.splitlines() if "[beta-coupling] newton_moist_coupled accepted=1" in line]
-    assert any(f"setpoints={units} " in line and f"xEliminated={2*units} " in line for line in accepted), log[-12000:]
+    expected_x=(4 if with_hrv else 2)*units
+    assert any(f"setpoints={units} " in line and f"xEliminated={expected_x} " in line and
+               (not with_hrv or f"recoveryRows={2*units} " in line) for line in accepted), log[-12000:]
     assert any(f"setpoints={units-1} " in line for line in accepted), accepted
     assert "Supersaturation:" not in log
     t={k:s("thermal_temperature",k) for k in [*rooms,*coils]}
@@ -755,6 +762,26 @@ def test_reduced_ptx_direct_cooling_fleet(solver_workdir, monkeypatch, dt, balan
         latent=s("aircon_latent_heat",ac)
         mi,ms=flow(f"{room}->{ac}"),flow(f"{ac}->{room}")
         prev,prev_x=26.,.015
+        recovery_heat=np.zeros(n);recovery_water=np.zeros(n)
+        if with_hrv:
+            hx=f"H{i}";ex=hx+"_exhaust"
+            supply,exhaust=flow(f"{hx}->{room}"),flow(f"{room}->{ex}")
+            incoming,outgoing=flow(f"L->{hx}"),flow(f"{ex}->L")
+            ts,te=s("thermal_temperature",hx),s("thermal_temperature",ex)
+            xs,xe=s("humidity_x",hx),s("humidity_x",ex)
+            supply,exhaust,incoming,outgoing=map(np.asarray,(supply,exhaust,incoming,outgoing))
+            ts,te,xs,xe=map(np.asarray,(ts,te,xs,xe))
+            tr,xr=np.asarray(t[room]),np.asarray(x[room])
+            np.testing.assert_allclose(supply,incoming,atol=2e-8,rtol=0)
+            np.testing.assert_allclose(exhaust,outgoing,atol=2e-8,rtol=0)
+            np.testing.assert_allclose(supply,exhaust,atol=2e-8,rtol=0)
+            small=np.minimum(supply,exhaust)
+            eta_x=.6 if i%2==0 else 0.
+            np.testing.assert_allclose(supply*(xs-.015),eta_x*small*(xr-.015),atol=1e-9,rtol=0)
+            np.testing.assert_allclose(exhaust*(xr-xe),supply*(xs-.015),atol=1e-9,rtol=0)
+            np.testing.assert_allclose(supply*(h(ts,xs)-h(34.,.015)),exhaust*(h(tr,xr)-h(te,xe)),atol=.003,rtol=0)
+            recovery_water=supply*xs-exhaust*xr
+            recovery_heat=supply*(h(ts,xs)-h(tr,xr))
         if i==units-1:
             assert all(abs(v)<.02 for v in q[3:5])
         for k in range(n):
@@ -767,11 +794,11 @@ def test_reduced_ptx_direct_cooling_fleet(solver_workdir, monkeypatch, dt, balan
                 assert sx<=xi+1e-8
                 assert q[k]+latent[k]==pytest.approx(ms[k]*(h(a,xi)-h(sa,sx)),abs=.03)
             water=(max(m[i][k],0.)*(x[left][k]-xi)+max(-m[i+1][k],0.)*(x[right][k]-xi)+
-                   ms[k]*(sx-xi))
+                   ms[k]*(sx-xi)+recovery_water[k])
             assert abs(60.*(xi-prev_x)/dt-water)<2e-8
             heat=(max(m[i][k],0.)*(h(t[left][k],x[left][k])-h(a,xi))+
                   max(-m[i+1][k],0.)*(h(t[right][k],x[right][k])-h(a,xi))+
-                  ms[k]*(h(sa,sx)-h(a,xi))+130.*(34.-a))
+                  ms[k]*(h(sa,sx)-h(a,xi))+130.*(34.-a)+recovery_heat[k])
             assert abs(3e5*(a-prev)/dt+60.*(vapor(a,xi)-vapor(prev,prev_x))/dt-heat)<.1
             prev,prev_x=a,xi
         assert max(latent)>1.
