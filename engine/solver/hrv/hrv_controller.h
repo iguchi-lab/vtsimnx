@@ -55,6 +55,16 @@ struct LiquidEquilibrium {
 };
 LiquidEquilibrium equilibrateLiquid(AirState inlet);
 
+// Local energy row for the nonfrozen liquid branch. The drain is eliminated
+// as dry.x - outlet.x; the caller must enforce phase feasibility separately.
+// Residual is J/kg dry air, derivatives are with respect to T and X of each
+// independent state (no saturation chain rule is included here).
+struct LiquidEnergyRow {
+    double residual;
+    AirState dDry, dOutlet;
+};
+LiquidEnergyRow liquidEnergyRow(AirState dry, AirState outlet);
+
 // Exhaust temperature from opposing total enthalpy transfer. The
 // supply temperature and exhaust humidity are independent arguments;
 // their own mixing rows/chain rule supply the remaining derivatives.

@@ -22,6 +22,8 @@ constexpr double SPECIFIC_HEAT_WATER_VAPOR = 1846.0;
 
 // 蒸発潜熱 [J/kg] (0℃基準)
 constexpr double LATENT_HEAT_VAPORIZATION = 2500800.0;
+// Temperature coefficient of vapor_latent_heat [J/(kg K)].
+constexpr double LATENT_HEAT_VAPORIZATION_T_COEFF = 2366.8;
 
 // 乾燥空気密度 [kg/m³] (標準状態)
 constexpr double DENSITY_DRY_AIR = 1.2;

@@ -64,6 +64,29 @@ MoistExhaust moistExhaustTemperature(AirState oa, AirState ra, double supplyT,
         -(cpOA*dt*te.dOther+dx*hsX*xe.dOther)/cpEA};
 }
 
+namespace {
+// Keep the existing enthalpy reference and operation order used by the
+// equilibrium bisection. The same term enters the reduced wet energy row.
+double drainEnthalpy(double t) {
+    return archenv::LATENT_HEAT_VAPORIZATION +
+           archenv::SPECIFIC_HEAT_WATER_VAPOR*t - archenv::vapor_latent_heat(t);
+}
+double liquidOutletEnthalpy(AirState outlet, double totalX) {
+    return thermal_moist_air::moistAirEnthalpy(outlet.t,outlet.x) +
+           (totalX-outlet.x)*drainEnthalpy(outlet.t);
+}
+} // namespace
+
+LiquidEnergyRow liquidEnergyRow(AirState dry, AirState outlet) {
+    using namespace thermal_moist_air;
+    const double cpv = archenv::SPECIFIC_HEAT_WATER_VAPOR;
+    const double hl = drainEnthalpy(outlet.t);
+    const double cl = cpv + archenv::LATENT_HEAT_VAPORIZATION_T_COEFF;
+    return {liquidOutletEnthalpy(outlet,dry.x)-moistAirEnthalpy(dry.t,dry.x),
+            {-moistAirCp(dry.x),hl-(archenv::LATENT_HEAT_VAPORIZATION+cpv*dry.t)},
+            {moistAirCp(outlet.x)+(dry.x-outlet.x)*cl,archenv::vapor_latent_heat(outlet.t)}};
+}
+
 LiquidEquilibrium equilibrateLiquid(AirState inlet) {
     using namespace thermal_moist_air;
     using aircon::latent::saturationHumidityUpperBound;
@@ -76,12 +99,7 @@ LiquidEquilibrium equilibrateLiquid(AirState inlet) {
     auto vapor = [&](double t) { return std::min(inlet.x, saturationHumidityUpperBound(t)); };
     auto total = [&](double t) {
         const double x = vapor(t);
-        // h_l = h_v - L_v(T), consistent with the existing psychrometric
-        // reference (liquid water h_l=0 at 0 C).
-        const double hl = archenv::LATENT_HEAT_VAPORIZATION +
-                          archenv::SPECIFIC_HEAT_WATER_VAPOR*t -
-                          archenv::vapor_latent_heat(t);
-        return moistAirEnthalpy(t,x) + (inlet.x-x)*hl;
+        return liquidOutletEnthalpy({t,x},inlet.x);
     };
     // Only liquid equilibrium above freezing is supported. Frozen/ice
     // condensation is explicitly left unchanged; no latent heat is invented.
