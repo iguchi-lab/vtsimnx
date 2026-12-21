@@ -1,6 +1,7 @@
 #include "hrv/hrv_controller.h"
 
 #include "core/thermal/thermal_moist_air.h"
+#include "aircon/aircon_saturation.h"
 #include "archenv/include/archenv.h"
 
 #include <algorithm>
@@ -63,6 +64,43 @@ MoistExhaust moistExhaustTemperature(AirState oa, AirState ra, double supplyT,
         -(cpOA*dt*te.dOther+dx*hsX*xe.dOther)/cpEA};
 }
 
+LiquidEquilibrium equilibrateLiquid(AirState inlet) {
+    using namespace thermal_moist_air;
+    using aircon::latent::saturationHumidityUpperBound;
+    if (aircon::latent::unsaturatedBeforeAndAfterSerialization(inlet.t, inlet.x))
+        return {inlet, 0., false};
+    // Invalid inputs remain subject to the existing physical state checks.
+    if (!std::isfinite(inlet.t) || !std::isfinite(inlet.x) || inlet.x < 0.)
+        return {inlet, 0., false};
+    const double targetH = moistAirEnthalpy(inlet.t, inlet.x);
+    auto vapor = [&](double t) { return std::min(inlet.x, saturationHumidityUpperBound(t)); };
+    auto total = [&](double t) {
+        const double x = vapor(t);
+        // h_l = h_v - L_v(T), consistent with the existing psychrometric
+        // reference (liquid water h_l=0 at 0 C).
+        const double hl = archenv::LATENT_HEAT_VAPORIZATION +
+                          archenv::SPECIFIC_HEAT_WATER_VAPOR*t -
+                          archenv::vapor_latent_heat(t);
+        return moistAirEnthalpy(t,x) + (inlet.x-x)*hl;
+    };
+    // Only liquid equilibrium above freezing is supported. Frozen/ice
+    // condensation is explicitly left unchanged; no latent heat is invented.
+    double lo = std::max(0., inlet.t);
+    if (total(lo) > targetH) return {inlet, 0., true};
+    double hi = std::max(1., lo+1.);
+    while (hi < 80. && total(hi) < targetH) hi = std::min(80., hi+5.);
+    if (total(hi) < targetH || !std::isfinite(total(hi))) return {inlet, 0., false};
+    // The equilibrium energy is monotone on the liquid-water domain.
+    for (int i=0; i<64; ++i) {
+        const double t = lo + 0.5*(hi-lo);
+        if (total(t) < targetH) lo = t;
+        else hi = t;
+    }
+    const double t = lo + 0.5*(hi-lo);
+    const double x = vapor(t);
+    return {{t,x}, inlet.x-x, false};
+}
+
 namespace {
 std::vector<std::string> listHrvKeys(const ThermalNetwork& thermalNetwork) {
     std::vector<std::string> keys;
@@ -96,6 +134,8 @@ double directedMass(const VentilationNetwork& vent, const std::string& from, con
 struct Boundaries {
     AirState supply, exhaust;
     double ms, me;
+    double supplyLiquid = 0., exhaustLiquid = 0.;
+    bool unsupportedFrozen = false;
 };
 AirState state(const VertexProperties& node) { return {node.current_t, node.current_x}; }
 
@@ -124,6 +164,13 @@ Boundaries calculate(const VertexProperties& node, const HrvParams& p,
     // temperature from the opposing enthalpy transfer and water transfer.
     if (moistEnthalpy && ms > 0. && me > 0.) {
         b.exhaust.t = moistExhaustTemperature(oa,ra,b.supply.t,b.exhaust.x,te,xe).temperature;
+        const auto sa = equilibrateLiquid(b.supply);
+        const auto ea = equilibrateLiquid(b.exhaust);
+        b.supply = sa.air;
+        b.exhaust = ea.air;
+        b.supplyLiquid = ms * sa.liquid;
+        b.exhaustLiquid = me * ea.liquid;
+        b.unsupportedFrozen = sa.unsupportedFrozen || ea.unsupportedFrozen;
     }
     return b;
 }
@@ -153,12 +200,17 @@ void updateSupplyBoundaries(ThermalNetwork& thermal,
                                      std::ostream& logs, int logVerbosity,
                                      bool updateTemperature, bool updateHumidity) {
     auto& g = thermal.getGraph();
-    forEachBoundary(thermal,vent,moistEnthalpy,[&](Vertex v, AirState next, const Boundaries&) {
+    forEachBoundary(thermal,vent,moistEnthalpy,[&](Vertex v, AirState next, const Boundaries& b) {
         auto& node = g[v];
         if (updateTemperature) node.current_t = next.t;
         if (updateHumidity) node.current_x = next.x;
-        if (logVerbosity >= 2)
-            logs << "　　[HRV] " << node.key << " T=" << node.current_t << " x=" << node.current_x << "\n";
+        if (logVerbosity >= 2) {
+            logs << "　　[HRV] " << node.key << " T=" << node.current_t << " x=" << node.current_x;
+            if (node.type == "hrv" && (b.supplyLiquid > 0. || b.exhaustLiquid > 0. || b.unsupportedFrozen))
+                logs << " supply_drain_kg_s=" << b.supplyLiquid << " exhaust_drain_kg_s=" << b.exhaustLiquid
+                     << " frost_unmodeled=" << b.unsupportedFrozen;
+            logs << "\n";
+        }
     });
 }
 

@@ -361,7 +361,7 @@ def test_reduced_ptx_hrv_direct_hvac(qex, dt, balance, recovery, mode, method, s
 
 
 def test_reduced_ptx_hrv_wet_outlet_is_rejected(solver_workdir, monkeypatch):
-    """The unmodeled HRV outlet phase change is not silently accepted."""
+    """The dry PTX candidate must fall back to the liquid equilibrium boundary."""
     from copy import deepcopy
     raw = case(.01, moist=True)
     n, dt = 8, 60
@@ -385,10 +385,64 @@ def test_reduced_ptx_hrv_wet_outlet_is_rejected(solver_workdir, monkeypatch):
     ref, ref_log = run("hrv_wet_reference")
     monkeypatch.setenv("VTSIMNX_BETA_MOIST_PT", "newton_moist_coupled")
     head, log = run("hrv_wet_rejected")
-    assert "Supersaturation: H_exhaust" in ref_log and "Supersaturation: H_exhaust" in log
+    assert "Supersaturation: H_exhaust" not in ref_log and "Supersaturation: H_exhaust" not in log
     assert "[beta-coupling] newton_moist_coupled accepted=0" in log
     assert "[beta-coupling] newton_moist_coupled accepted=1" not in log
     assert head == ref  # no candidate state was committed
+
+
+@pytest.mark.parametrize("summer", [False, True])
+@pytest.mark.parametrize("recovery", ["sensible", "total"])
+@pytest.mark.parametrize("balance", ["mass", "volume"])
+@pytest.mark.parametrize("fixed", [False, True])
+def test_hrv_liquid_equilibrium_four_port_ledger(summer, recovery, balance, fixed,
+                                                solver_workdir, monkeypatch):
+    """Liquid drain, both recovery types, both directions of heat transfer."""
+    monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
+    monkeypatch.delenv("VTSIMNX_BETA_MOIST_PT", raising=False)
+    qex = .04 if summer else .01
+    raw = case(qex, moist=True, summer=summer, fixed=fixed)
+    n, dt = 8, 60
+    raw["simulation"]["index"].update(length=n, timestep=dt,
+        end=(datetime(2026,1,1)+timedelta(seconds=(n-1)*dt)).isoformat())
+    raw["simulation"]["ventilation_balance"] = balance
+    to, xo, xi = (32., .025, .0075) if summer else (5., .003, .0115)
+    raw["nodes"][0].update(t=to,x=xo)
+    raw["nodes"][1].update(thermal_mass=240000., x=xi)
+    eta_x = .1 if recovery == "total" else 0.
+    raw["heat_recovery_vent"][0].update(recovery=recovery,eta_x=eta_x)
+    raw["ventilation_branches"][-1]["humidity_source_type"] = "vapor_injection"
+    out, art = run_from_raw(raw_config=raw, run_id="hrv_wet_ledger", tmp_base_dir=solver_workdir,
+                           add_surface=False,add_capacity=True,add_moisture_capacity=False)
+    def s(field,key):
+        a=np.asarray(read_series(art,out,field,key),dtype=float)
+        assert a.shape==(n,) and np.isfinite(a).all()
+        return a
+    massfield="vent_mass_flow_rate" if balance=="mass" else "vent_flow_rate"
+    density=1. if balance=="mass" else 1.2
+    ms,me,ss,ee=[density*s(massfield,k) for k in
+                 ("OA->H","R->H_exhaust","H->R","H_exhaust->OA")]
+    tr,ts,te=[s("thermal_temperature",k) for k in ("R","H","H_exhaust")]
+    xr,xs,xe=[s("humidity_x",k) for k in ("R","H","H_exhaust")]
+    small=np.minimum(ms,me)
+    assert np.all(small>0.)
+    np.testing.assert_allclose(ms,ss,atol=2e-8,rtol=0)
+    np.testing.assert_allclose(me,ee,atol=2e-8,rtol=0)
+    # Dry law defines vapour transfer before either phase split; reconstruct
+    # liquid rates and enthalpy independently from the saved node states.
+    transfer=eta_x*small*(xr-xo)
+    ds=ms*(xo-xs)+transfer
+    de=me*(xr-xe)-transfer
+    assert np.min(ds)>=-2e-9 and np.min(de)>=-2e-9
+    assert np.max(ds if summer else de)>1e-7
+    h=lambda t,x: CP*t+x*(LV+CPV*t)
+    hl=lambda t: (CPV+2366.8)*t
+    ledger=ms*(h(ts,xs)-h(to,xo))+me*(h(te,xe)-h(tr,xr))+ds*hl(ts)+de*hl(te)
+    np.testing.assert_allclose(ledger,0.,atol=.005,rtol=0)
+    # Intermediate dry temperatures can be below the dew point. The actual
+    # outlet reported by the solver must not be supersaturated.
+    log=read_solver_log(art,out)
+    assert "Supersaturation: H " not in log and "Supersaturation: H_exhaust" not in log
 
 
 @pytest.mark.parametrize("summer", [False, True])
