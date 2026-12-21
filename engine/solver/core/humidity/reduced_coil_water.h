@@ -28,7 +28,8 @@ inline aircon::latent::LatentProcessResult evaluateReducedCoil(
                         mass/archenv::DENSITY_DRY_AIR,node,true);
 }
 
-inline bool reducedCoilDerivatives(ReducedCoilWater& result, const VertexProperties& node,
+template<class Derivatives>
+inline bool coilPartialDerivatives(Derivatives& result, const VertexProperties& node,
         double inlet, double outlet, double x, double mass) {
     // Differentiate the forward equipment model (including its actual
     // saturation/coil laws), not a second approximation to that model.
@@ -41,10 +42,14 @@ inline bool reducedCoilDerivatives(ReducedCoilWater& result, const VertexPropert
     result.dInT = (supply(inlet+hT,outlet,x)-supply(inlet-hT,outlet,x))/(2*hT);
     result.dOutT = (supply(inlet,outlet+hT,x)-supply(inlet,outlet-hT,x))/(2*hT);
     result.dInX = (supply(inlet,outlet,x+hX)-supply(inlet,outlet,x-hX))/(2*hX);
+    return std::isfinite(result.dInT) && std::isfinite(result.dOutT) && std::isfinite(result.dInX);
+}
+
+inline bool reducedCoilDerivatives(ReducedCoilWater& result, const VertexProperties& node,
+        double inlet, double outlet, double x, double mass) {
+    if (!coilPartialDerivatives(result,node,inlet,outlet,x,mass)) return false;
     // A nearly singular wet active set is left to the ordinary controller.
-    const double denominator = 1.-result.wet->gain*result.dInX;
-    return std::isfinite(result.dInT) && std::isfinite(result.dOutT) &&
-           std::isfinite(result.dInX) && denominator > 1e-9;
+    return 1.-result.wet->gain*result.dInX>1e-9;
 }
 
 inline std::optional<ReducedCoilWater> reduceCoolingCoil(
