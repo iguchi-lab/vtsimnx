@@ -38,7 +38,7 @@ def run(exe, root, model, mode, detailed=False):
     if meta["status"]!="ok":
         raise RuntimeError(str(meta.get("error",meta["status"])))
     if mode == "head":
-        lines=[line for line in (root/"stderr.txt").read_text().splitlines() if line.startswith(("LM_PROBE|","CERES_PROBE|"))]
+        lines=[line for line in (root/"stderr.txt").read_text().splitlines() if line.startswith(("LM_PROBE|","CERES_PROBE|","LM_PHYSICAL|"))]
         Path("lm-probe.json").write_text(json.dumps(lines,indent=1))
     counts=Counter()
     if detailed:

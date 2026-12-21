@@ -415,6 +415,7 @@ PressureNewtonResult PressureNewtonCache::solve(const PressureNewtonOptions& opt
                 std::vector<double> best(static_cast<size_t>(n));
                 for (int j=0;j<n;++j) best[j]=*layout.unknowns[j];
                 PressureNewtonOptions more=options;
+                more.beforeFailureRestore = {};
                 more.maxIterations=1000; // research only; original trial/result unchanged
                 probing=true;
                 restore();
@@ -473,6 +474,7 @@ PressureNewtonResult PressureNewtonCache::solve(const PressureNewtonOptions& opt
     }
     if (!result.finished) {
         if (result.reason[0] == '\0') result.reason = "max iterations";
+        if (options.beforeFailureRestore) options.beforeFailureRestore();
         restore();
     }
     return result;

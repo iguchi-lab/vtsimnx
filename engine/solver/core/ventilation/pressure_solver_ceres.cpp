@@ -333,6 +333,16 @@ void PressureCeresTrials::searchPrimaryPressure(const SimulationConstants& const
                 100, constants.maxInnerIterations - std::min<std::size_t>(
                     constants.maxInnerIterations, static_cast<std::size_t>(iterations))));
             if (newtonOptions.maxIterations > 0) {
+                if (std::getenv("VTSIMNX_LM_PROBE")) {
+                    newtonOptions.beforeFailureRestore = [&]() {
+                        const auto pressures=flowEval_.extractVertexPressures(setup.pressures,setup.vertexToParameterIndexVec);
+                        const auto physical=flowEval_.evaluatePressureSolution(pressures,massBalanceMaxAbs,false,
+                            effectiveVentilationBalanceRelativeTolerance(constants));
+                        std::cerr << std::setprecision(17) << "LM_PHYSICAL|" << physical.flowOk
+                                  << "|" << physical.accepted << "|" << physical.solvedNodeMetrics.maxAbs
+                                  << "|" << massBalanceMaxAbs << "\n";
+                    };
+                }
                 auto lm = cache ? cache->solve(newtonOptions)
                                 : ventilation::solvePressureNewton(problem, newtonOptions);
                 diagnosticLmFailed = !lm.finished;

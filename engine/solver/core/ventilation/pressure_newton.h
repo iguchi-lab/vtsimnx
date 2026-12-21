@@ -47,6 +47,7 @@ struct PressureNewtonOptions {
     double residualTol = 0.0;   // max|r| の目標（物理許容値より小さくする）
     int maxIterations = 30;
     int maxBacktracks = 30;
+    std::function<void()> beforeFailureRestore; // validation-only observer
     bool damped = false; // Levenberg–Marquardt fallback, same residual target
 };
 
