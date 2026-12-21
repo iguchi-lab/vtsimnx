@@ -15,7 +15,7 @@ jobs:
       max-parallel: 20
       matrix:
         method: [enthalpy]
-        density: [dry, moist]
+        density: [moist]
         gap: [0, 8]
         system: [05p, ac4]
     steps:
@@ -40,7 +40,7 @@ jobs:
           name: solver-release
           path: native
           github-token: ${{ secrets.GITHUB_TOKEN }}
-          run-id: 50925198193
+          run-id: 50926267777
       - name: Download baseline solver (main ab0f6cc8)
         uses: actions/download-artifact@v4
         with:

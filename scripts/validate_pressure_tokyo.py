@@ -137,11 +137,15 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         root=Path(tmp)
         outputs={}
-        order=("base","head") if (args.grade+int(args.gap*2)+(args.system=="05p"))%2==0 else ("head","base")
-        for mode in order:
+        # Independent directories, identical input. These parallel runs are
+        # for physics verification only, not for timing comparisons.
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            jobs={k:pool.submit(run,exe,root/k,model,k,True) for k,exe in executables.items()}
+        for mode,job in jobs.items():
             print("BEGIN",mode,row["input_sha256"],flush=True)
             try:
-                seconds,out,counts=run(executables[mode],root/mode,model,mode,True)
+                seconds,out,counts=job.result()
             except RuntimeError as error:
                 print("FAILED_SOLVE",mode,error,flush=True)
                 if mode!="base" or "Moist density pressure residual did not converge" not in str(error):
