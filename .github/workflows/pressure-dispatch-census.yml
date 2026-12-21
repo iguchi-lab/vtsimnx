@@ -1,0 +1,64 @@
+name: Issue 460 no-Ceres detailed output difference census
+on:
+  pull_request:
+    branches: [main]
+    paths: [scripts/pressure_dispatch_census.py, .github/workflows/pressure-dispatch-census.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  census:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install dependencies
+        run: |
+          bash engine/scripts/install_solver_apt_deps.sh
+          python -m pip install ".[dev,engine]"
+      - name: Download baseline PR 697 main tree
+        uses: actions/download-artifact@v4
+        with:
+          name: solver-release
+          path: baseline
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50831336577
+      - name: Download PR 710 no-Ceres CLI
+        uses: actions/download-artifact@v4
+        with:
+          name: solver-release
+          path: native
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50904240816
+      - name: Record and replay tests
+        env:
+          PYTHONPATH: ".:engine"
+          OMP_NUM_THREADS: "1"
+          OPENBLAS_NUM_THREADS: "1"
+          MKL_NUM_THREADS: "1"
+          PYTHONHASHSEED: "0"
+        run: |
+          set -euo pipefail
+          mkdir -p engine/build
+          install -m755 "$(find native -name vtsimnx_solver -type f -print -quit)" engine/build/vtsimnx_solver
+          chmod +x baseline/vtsimnx_solver
+          sha256sum baseline/vtsimnx_solver engine/build/vtsimnx_solver
+          python scripts/pressure_dispatch_census.py record --solver engine/build/vtsimnx_solver --cases "$RUNNER_TEMP/cases"
+          cp scripts/fan_coordinate_regression.py engine/tests_py/physics/test_pressure_fan_coordinate.py
+          set +e
+          (cd engine && python -m pytest tests_py -q -m "not perf" -n logical --dist worksteal)
+          test_rc=$?
+          set -e
+          python scripts/pressure_dispatch_census.py restore --solver engine/build/vtsimnx_solver --cases "$RUNNER_TEMP/cases"
+          if [[ "$test_rc" != 0 ]]; then echo "::error::Input collection tests failed; no exhaustive-census claim is permitted"; exit "$test_rc"; fi
+          python scripts/pressure_dispatch_census.py houses --cases "$RUNNER_TEMP/cases"
+          python scripts/pressure_dispatch_census.py census --cases "$RUNNER_TEMP/cases" --base baseline/vtsimnx_solver --head engine/build/vtsimnx_solver --output pressure-census --jobs "$(nproc)"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pressure-dispatch-census
+          path: pressure-census
+          if-no-files-found: ignore
