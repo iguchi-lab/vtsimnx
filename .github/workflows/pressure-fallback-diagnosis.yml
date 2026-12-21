@@ -7,7 +7,31 @@ permissions:
   contents: read
   actions: read
 jobs:
+  weather:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Download and verify pinned Tokyo weather once
+        run: |
+          for y in 2024 2025; do
+            curl -fsSL --retry 8 --retry-all-errors --retry-delay 10 --max-time 90 "https://data.meteostat.net/hourly/$y/47662.csv.gz" -o "$y.gz"
+          done
+          curl -fsSL --retry 8 --retry-all-errors --retry-delay 10 --max-time 90 'https://archive-api.open-meteo.com/v1/archive?latitude=35.69&longitude=139.76&start_date=2025-01-01&end_date=2025-12-31&hourly=direct_normal_irradiance,diffuse_radiation,cloud_cover&models=era5&timezone=Asia%2FTokyo' -o solar25.json
+          python -m scripts.paired_tokyo --verify-weather
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pinned-tokyo-weather
+          path: |
+            2024.gz
+            2025.gz
+            solar25.json
+          if-no-files-found: error
   diagnose:
+    needs: weather
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     strategy:
@@ -24,12 +48,12 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          name: pinned-tokyo-weather
+          path: .
       - name: Verify weather and install dependencies
         run: |
-          for y in 2024 2025; do
-            curl -fsSL --retry 2 --max-time 60 "https://data.meteostat.net/hourly/$y/47662.csv.gz" -o "$y.gz"
-          done
-          curl -fsSL --retry 2 --max-time 90 'https://archive-api.open-meteo.com/v1/archive?latitude=35.69&longitude=139.76&start_date=2025-01-01&end_date=2025-12-31&hourly=direct_normal_irradiance,diffuse_radiation,cloud_cover&models=era5&timezone=Asia%2FTokyo' -o solar25.json
           python -m scripts.paired_tokyo --verify-weather
           bash engine/scripts/install_solver_apt_deps.sh
           python -m pip install ".[dev,engine]"
