@@ -136,23 +136,29 @@ def run(exe,case,prepared,mode,profile=False):
             accepted=re.findall(r"^nxprof .*\bok=1 .*\bactive=([0-9]+)",log,re.M)
             row["accepted"]=len(accepted);row["active"]=sum(int(a)>0 for a in accepted)
             row["trials"]=log.count("nxprof ")
+            phases=("nx","assemble","schur","iterate","verify","commit","control")
+            row["profile_seconds"]={k:sum(float(m) for m in re.findall(r"^nxprof .*?\b"+k+r"=([0-9.]+)",log,re.M)) for k in phases}
         return row
 
 def main():
     p=argparse.ArgumentParser()
     p.add_argument("solver",type=Path)
+    p.add_argument("--previous",type=Path,required=True)
     p.add_argument("--length",type=int,default=8760)
     p.add_argument("--output",type=Path,required=True)
     p.add_argument("--method",choices=("rh95","bf","coil_aoaf"),required=True)
     args=p.parse_args(); exe=args.solver.resolve(strict=True)
+    previous=args.previous.resolve(strict=True)
     rows=[]
     any_failure=False
     for i,case in enumerate(product(("mass","volume"),(1,2),(args.method,))):
         prepared=prepare(args.length,*case)
         a={}
-        for mode in (("base","head") if i%2==0 else ("head","base")):
+        # Alternate all three uninstrumented runs on the same runner.
+        order=("base","previous","head") if i%2==0 else ("head","previous","base")
+        for mode in order:
             try:
-                a[mode]=run(exe,case,prepared,mode)
+                a[mode]=run(previous if mode=="previous" else exe,case,prepared,mode)
             except Exception as exc:
                 a[mode]={"failure":str(exc)}
                 print("DUCT_PTX_FAILURE",case,mode,str(exc),flush=True)
@@ -164,14 +170,16 @@ def main():
             any_failure=True
             continue
         diagnostic=run(exe,case,prepared,"head",True)
-        a["head"]["trials"]=diagnostic["trials"];a["head"]["accepted"]=diagnostic["accepted"]
-        a["head"]["active"]=diagnostic["active"]
+        old_diagnostic=run(previous,case,prepared,"previous",True)
+        for mode,d in (("head",diagnostic),("previous",old_diagnostic)):
+            for k in ("trials","accepted","active","profile_seconds"): a[mode][k]=d[k]
         diff={k:float(abs(a["head"]["states"][k]-a["base"]["states"][k]).max()) for k in ("T","X")}
+        prev_diff={k:float(abs(a["head"]["states"][k]-a["previous"]["states"][k]).max()) for k in ("T","X")}
         for mode in a: del a[mode]["states"]
-        row={"case":case,"length":args.length,"diff":diff,**a}
+        row={"case":case,"length":args.length,"diff":diff,"previous_diff":prev_diff,**a}
         print("DUCT_PTX",json.dumps(row,allow_nan=False),flush=True)
         rows.append(row);args.output.write_text(json.dumps(rows,allow_nan=False,indent=2))
-        if not (diagnostic["active"]>0 and diff["T"]<.05 and diff["X"]<2e-6):
+        if not (diagnostic["active"]>0 and diff["T"]<.05 and diff["X"]<2e-6 and prev_diff["T"]<.05 and prev_diff["X"]<2e-6):
             any_failure=True
             print("DUCT_PTX_DIFFERENCE_FAILURE",row,flush=True)
     if any_failure: raise RuntimeError("At least one physical or convergence check failed; see individual cases")

@@ -29,7 +29,7 @@ jobs:
         timeout-minutes: 15
         run: |
           for i in {1..50}; do
-            if gh api "repos/$GITHUB_REPOSITORY/actions/runs/50724865091/artifacts" --jq '.artifacts[] | select(.name=="solver-release" and .expired==false) | .name' | grep -qx solver-release; then exit 0; fi
+            if gh api "repos/$GITHUB_REPOSITORY/actions/runs/50730741998/artifacts" --jq '.artifacts[] | select(.name=="solver-release" and .expired==false) | .name' | grep -qx solver-release; then exit 0; fi
             sleep 15
           done
           exit 1
@@ -39,13 +39,20 @@ jobs:
           name: solver-release
           path: engine/build
           github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50730741998
+      - name: Download previously validated duct cooling solver
+        uses: actions/download-artifact@v4
+        with:
+          name: solver-release
+          path: previous
+          github-token: ${{ secrets.GITHUB_TOKEN }}
           run-id: 50724865091
       - name: Seasonal annual validation
         env:
           PYTHONPATH: ".:engine"
         run: |
-          chmod +x engine/build/vtsimnx_solver
-          python -m scripts.validate_duct_cooling_ptx engine/build/vtsimnx_solver --method ${{ matrix.method }} --output duct-annual.json
+          chmod +x engine/build/vtsimnx_solver previous/vtsimnx_solver
+          python -m scripts.validate_duct_cooling_ptx engine/build/vtsimnx_solver --previous previous/vtsimnx_solver --method ${{ matrix.method }} --output duct-annual.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
