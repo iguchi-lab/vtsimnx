@@ -39,9 +39,41 @@ VertexProperties makeNode(const std::string& key, const std::string& type, doubl
     return v;
 }
 
+// Exercise both streams, all smooth flow regimes, and scalar T/X
+// derivatives with the same law used by the production boundary update.
+void checkBlend() {
+    for (double inlet : {0.,.002,32.,.014}) {
+        const double other = inlet < 1. ? .008 : 20.;
+        for (double own : {.05,.15,-.05}) {
+            for (double opposite : {.04,.2,-.03}) {
+                const auto f = hrv::recoveryFraction(own,opposite,.65);
+                const auto b = hrv::recoveryBlend(inlet,other,f);
+                auto at = [](double i, double o, double m, double e) {
+                    return hrv::recoveryBlend(i,o,hrv::recoveryFraction(m,e,.65)).value;
+                };
+                constexpr double eps=1e-6;
+                expectNear(b.dInlet,(at(inlet+eps,other,own,opposite)-
+                    at(inlet-eps,other,own,opposite))/(2*eps),1e-7,"blend inlet");
+                expectNear(b.dOther,(at(inlet,other+eps,own,opposite)-
+                    at(inlet,other-eps,own,opposite))/(2*eps),1e-7,"blend other");
+                expectNear(b.dOwnMass,(at(inlet,other,own+eps,opposite)-
+                    at(inlet,other,own-eps,opposite))/(2*eps),1e-6,"blend own mass");
+                expectNear(b.dOtherMass,(at(inlet,other,own,opposite+eps)-
+                    at(inlet,other,own,opposite-eps))/(2*eps),1e-6,"blend other mass");
+            }
+        }
+    }
+    for (double own : {0.,.1,-.1})
+        expectNear(hrv::recoveryBlend(.002,.008,hrv::recoveryFraction(own,0.,.65)).value,
+                   .002,1e-12,"stopped stream bypass");
+    expectNear(hrv::recoveryBlend(.002,.008,hrv::recoveryFraction(.1,.1,.65)).value,
+               .0059,1e-12,"equal mass blend");
+}
+
 } // namespace
 
 int main() {
+    checkBlend();
     ThermalNetwork thermal;
     thermal.addNode(makeNode("OA", "normal", 0.0, 0.002));
     thermal.addNode(makeNode("ROOM", "normal", 20.0, 0.008));

@@ -32,6 +32,18 @@ inline Fraction recoveryFraction(double own, double other, double eta) {
     return {eta * other / own, -(eta * other / own) / own, eta / own};
 }
 
+// Both temperature and humidity obey this same linear mixing law once
+// the two signed stream masses are fixed. Derivatives are useful for
+// the coupled residual; choose the reverse inlet before calling.
+struct Blend {
+    double value, dInlet, dOther, dOwnMass, dOtherMass;
+};
+inline Blend recoveryBlend(double inlet, double other, const Fraction& f) {
+    const double difference = other - inlet;
+    return {inlet + f.value * difference, 1. - f.value, f.value,
+            f.dOwn * difference, f.dOther * difference};
+}
+
 struct BoundaryError {
     double temperature = 0., humidity = 0.;
 };

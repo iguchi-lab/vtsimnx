@@ -94,20 +94,20 @@ Boundaries calculate(const VertexProperties& node, const HrvParams& p,
     const State ra = get(node.in_node, state(node));
     const double ms = directedMass(vent,node.outside_node,node.key);
     const double me = directedMass(vent,node.in_node,p.exhaust_node);
-    const double ts = recoveryFraction(ms,me,p.eta_t).value;
-    const double xs = recoveryFraction(ms,me,p.eta_x).value;
-    const double te = recoveryFraction(me,ms,p.eta_t).value;
-    const double xe = recoveryFraction(me,ms,p.eta_x).value;
-    Boundaries b{{oa.t+ts*(ra.t-oa.t),oa.x+xs*(ra.x-oa.x)},
-                 {ra.t+te*(oa.t-ra.t),ra.x+xe*(oa.x-ra.x)},ms,me};
+    const auto ts = recoveryFraction(ms,me,p.eta_t);
+    const auto xs = recoveryFraction(ms,me,p.eta_x);
+    const auto te = recoveryFraction(me,ms,p.eta_t);
+    const auto xe = recoveryFraction(me,ms,p.eta_x);
+    Boundaries b{{recoveryBlend(oa.t,ra.t,ts).value,recoveryBlend(oa.x,ra.x,xs).value},
+                 {recoveryBlend(ra.t,oa.t,te).value,recoveryBlend(ra.x,oa.x,xe).value},ms,me};
     if (ms < 0.) b.supply = get(node.set_node,ra);
     if (me < 0.) b.exhaust = get(p.exhaust_out,oa);
     // In enthalpy mode use the same h(T,x) as air transport. Derive exhaust
     // temperature from the opposing enthalpy transfer and water transfer.
     if (moistEnthalpy && ms > 0. && me > 0.) {
         using namespace thermal_moist_air;
-        const double dhPerExhaust = moistAirCp(oa.x)*te*(ra.t-oa.t) +
-            xe*(ra.x-oa.x)*(archenv::LATENT_HEAT_VAPORIZATION +
+        const double dhPerExhaust = moistAirCp(oa.x)*te.value*(ra.t-oa.t) +
+            xe.value*(ra.x-oa.x)*(archenv::LATENT_HEAT_VAPORIZATION +
                            archenv::SPECIFIC_HEAT_WATER_VAPOR*b.supply.t);
         const double he = moistAirEnthalpy(ra.t,ra.x) - dhPerExhaust;
         b.exhaust.t = (he - archenv::LATENT_HEAT_VAPORIZATION*b.exhaust.x)/moistAirCp(b.exhaust.x);
