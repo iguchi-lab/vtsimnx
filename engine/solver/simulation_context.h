@@ -52,12 +52,16 @@ struct InnerCouplingContext {
     bool holdFanSpeed = false;
     // Only an actual provisional switch may discard the initial thermal trial.
     std::function<bool()> tryEarlyStop{};
+    // Issued only by a changed, already accepted condensation trial; consumed
+    // on the next inner solve even if the candidate is rejected.
+    bool retryMoistCondensation = false;
 
     void refineCondensationFlow() {
         if (!constants.pressureCalc || !constants.moistEnthalpyEnabled) return;
         // At x=0.01, 1.2 kg/m3 * 5e-9 m3/s * x is 0.216 mg/h.
         // This sets the flow scale only. Each film still has to pass its own residual check.
         constants.ventilationTolerance = std::min(constants.ventilationTolerance, 5e-9);
+        retryMoistCondensation = true;
     }
 };
 

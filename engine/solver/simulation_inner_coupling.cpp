@@ -593,6 +593,21 @@ bool capacityDependsOnHumidity(InnerCouplingContext& ctx) {
     return false;
 }
 
+// After a final-state rejection we still use the sequential recovery
+// path. Only an actual phase-rate change earns one more passive PTX trial.
+const char* selectInnerTrialMode(InnerCouplingContext& ctx, std::size_t outerIteration) {
+    const bool phaseRetry = ctx.retryMoistCondensation;
+    ctx.retryMoistCondensation = false;
+    if (outerIteration == 0 || ctx.refreshDuctLimit)
+        return beta_coupling::selectedMode(ctx.ventilation, ctx.thermal, ctx.constants);
+    if (!phaseRetry) return nullptr;
+    const char* mode = beta_coupling::selectedMode(ctx.ventilation, ctx.thermal, ctx.constants);
+    if (!mode || std::string_view(mode) != "newton_moist_coupled") return nullptr;
+    if (ctx.constants.logVerbosity > 0)
+        ctx.logs << "[beta-coupling] retry moist condensation\n";
+    return mode;
+}
+
 // Moist PT trials must enter the coupled loop after its snapshot. Unlike
 // newton_direct they can never skip the humidity update or final checks.
 bool coupledTrialMode(std::string_view mode) {
@@ -773,8 +788,7 @@ void runInnerCoupling(InnerCouplingContext& ctx,
 
     // Only a supply humidity update can reopen our own active cooling
     // constraint. Never override a controller bracket or a rejected state.
-    const char* mode = (outerIteration == 0 || ctx.refreshDuctLimit)
-        ? beta_coupling::selectedMode(ctx.ventilation, ctx.thermal, ctx.constants) : nullptr;
+    const char* mode = selectInnerTrialMode(ctx, outerIteration);
     const bool automatic = mode && std::string_view(mode) == "auto_hvac";
     const bool hvacMode = mode && (automatic || coupledTrialMode(mode));
     initializeNewtonTrial(ctx, state, hvacMode, automatic);
@@ -787,8 +801,9 @@ void runInnerCoupling(InnerCouplingContext& ctx,
 
         // 熱計算前に分離熱源を合成（潜熱は前反復値 = latent(k)）
         composeHeatSourcesIntoGraph(ctx.thermal.getGraph(), heatSources);
-        // Only the first outer pass can take the shortcut. A failed final state
-        // check therefore always restarts with the ordinary coupled solver.
+        // The first outer pass or an actual fixed-rate phase retry may
+        // take the shortcut. A failed final state check still restarts
+        // with the ordinary coupled solver.
         const bool hvacTrial = state.pendingNewton && !state.waitingForAirflow;
         if (hvacTrial) state.pendingNewton = false;
         if (coupledIter == 1 && mode && !hvacMode &&
