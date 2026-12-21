@@ -824,28 +824,28 @@ struct Model {
                 const int t = plan.row[v];
                 return t >= 0 ? y[np+t] : tg[v].current_t;
             };
-            const double tin = temperature(inlet), dt = temperature(r.other)-tin;
-            out.residual[np+i] -= tin + fraction.value*dt;
+            const auto blend = hrv::recoveryBlend(temperature(inlet),temperature(r.other),fraction);
+            out.residual[np+i] -= blend.value;
             auto tempColumn = [&](Vertex v,double value) {
                 const int t = plan.row[v];
                 if (t >= 0) out.frozen(i,t) -= value;
             };
-            tempColumn(inlet,1.-fraction.value);
-            tempColumn(r.other,fraction.value);
+            tempColumn(inlet,blend.dInlet);
+            tempColumn(r.other,blend.dOther);
             auto massColumns = [&](const Recovery::Terms& terms,double factor) {
                 if (factor == 0.) return;
                 for (const auto& [k,sign] : terms) {
                     const auto [a,b] = plan.ventilationLinks[k];
                     const auto& f = out.flows[k];
-                    const double d = -dt*factor*sign;
+                    const double d = -factor*sign;
                     if (pi[a] >= 0) out.jac(np+i,pi[a]) += d*f.dp;
                     if (pi[b] >= 0) out.jac(np+i,pi[b]) -= d*f.dp;
                     if (ti[a] >= 0) out.jac(np+i,np+ti[a]) += d*f.ts;
                     if (ti[b] >= 0) out.jac(np+i,np+ti[b]) += d*f.tt;
                 }
             };
-            massColumns(r.own,fraction.dOwn);
-            massColumns(r.opposite,fraction.dOther);
+            massColumns(r.own,blend.dOwnMass);
+            massColumns(r.opposite,blend.dOtherMass);
         }
     }
 
@@ -983,7 +983,7 @@ struct Model {
                 return t >= 0 ? x[t] : tg[v].current_t;
             };
             const double tin = temperature(own < 0. ? r.reverseInlet : r.inlet);
-            residual[plan.row[r.target]] -= tin + f.value*(temperature(r.other)-tin);
+            residual[plan.row[r.target]] -= hrv::recoveryBlend(tin,temperature(r.other),f).value;
         }
         for (double r : residual) {
             if (!std::isfinite(r)) return false;
