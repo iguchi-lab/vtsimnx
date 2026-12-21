@@ -43,7 +43,7 @@ def run(exe, root, model, mode, detailed=False):
         captures=[]
         active=0
         for line in log.open(errors="replace"):
-            if "LM physical rejection" in line or "[圧力] ①標準設定でソルバー" in line:
+            if "LM physical rejection" in line or "LM_EXTEND" in line or "[圧力] ①標準設定でソルバー" in line:
                 captures.append({"before":list(before),"trigger":line,"after":[]})
                 active=60
             elif active:

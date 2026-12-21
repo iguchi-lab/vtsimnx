@@ -353,6 +353,26 @@ void PressureCeresTrials::searchPrimaryPressure(const SimulationConstants& const
                 return;
             }
             if (newton.candidateRetained) {
+                // Diagnostic only: discard every extended result before Ceres.
+                const auto candidate = setup.pressures;
+                for (int source = 0; source < 2; ++source) {
+                    const auto& seed = source == 0 ? lmInitial : candidate;
+                    for (int budget : {70, 1000}) {
+                        std::copy(seed.begin(), seed.end(), setup.pressures.begin());
+                        auto probeOptions = newtonOptions;
+                        probeOptions.maxIterations = budget;
+                        probeOptions.retainFailedCandidate = false;
+                        auto probe = cache ? cache->solve(probeOptions)
+                                           : ventilation::solvePressureNewton(problem, probeOptions);
+                        std::ostringstream trace;
+                        trace << std::scientific << std::setprecision(17)
+                              << "LM_EXTEND source=" << source << " budget=" << budget
+                              << " strict=" << probe.finished << " iter=" << probe.iterations
+                              << " cost=" << probe.finalCost << " target=" << probeOptions.residualTol
+                              << " reason=" << probe.reason;
+                        writeDomainLog(logFile_, "圧力", trace.str());
+                    }
+                }
                 std::copy(lmInitial.begin(),lmInitial.end(),setup.pressures.begin());
                 writeDomainLog(logFile_, "圧力", "LM physical rejection: restored all pressures before Ceres");
             }

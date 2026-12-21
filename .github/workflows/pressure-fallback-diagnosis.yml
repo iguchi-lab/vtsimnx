@@ -15,7 +15,9 @@ jobs:
       max-parallel: 8
       matrix:
         include:
-          - {grade: 4, system: "05p", method: sensible}
+          - {grade: 4, system: "05p", method: sensible, gap: 0.5}
+          - {grade: 4, system: "05p", method: sensible, gap: 8}
+          - {grade: 4, system: ac4, method: enthalpy, gap: 1}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -30,13 +32,29 @@ jobs:
           python -m scripts.paired_tokyo --verify-weather
           bash engine/scripts/install_solver_apt_deps.sh
           python -m pip install ".[dev,engine]"
-      - name: Candidate solver already validated in representative four cases
+      - name: Wait for matching candidate artifact
+        id: candidate
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        timeout-minutes: 20
+        run: |
+          for i in {1..70}; do
+            ci_id=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$HEAD_SHA&event=pull_request" --jq '.workflow_runs[0].id // empty')
+            if [[ -n "$ci_id" ]] && gh api "repos/$GITHUB_REPOSITORY/actions/runs/$ci_id/artifacts" --jq '.artifacts[] | select(.name=="solver-release" and .expired==false) | .name' | grep -qx solver-release; then
+              echo "run_id=$ci_id" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            sleep 15
+          done
+          exit 1
+      - name: Candidate diagnostic solver
         uses: actions/download-artifact@v4
         with:
           name: solver-release
           path: engine/build
           github-token: ${{ secrets.GITHUB_TOKEN }}
-          run-id: 50769604237
+          run-id: ${{ steps.candidate.outputs.run_id }}
       - name: Download baseline solver (main 331e5ef3 after #644)
         uses: actions/download-artifact@v4
         with:
@@ -61,11 +79,11 @@ jobs:
           MKL_NUM_THREADS: "1"
         run: |
           chmod +x baseline/vtsimnx_solver engine/build/vtsimnx_solver
-          python -m scripts.validate_pressure_tokyo baseline/vtsimnx_solver engine/build/vtsimnx_solver --method ${{ matrix.method }} --system ${{ matrix.system }} --grade ${{ matrix.grade }} --gap 0.5 --output pressure-paired.json
+          python -m scripts.validate_pressure_tokyo baseline/vtsimnx_solver engine/build/vtsimnx_solver --method ${{ matrix.method }} --system ${{ matrix.system }} --grade ${{ matrix.grade }} --gap ${{ matrix.gap }} --output pressure-paired.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: pressure-diagnostic-${{ matrix.system }}-${{ matrix.method }}
+          name: pressure-diagnostic-${{ matrix.system }}-${{ matrix.method }}-${{ matrix.gap }}
           path: |
             pressure-paired.json
             lm-target-trace.json
