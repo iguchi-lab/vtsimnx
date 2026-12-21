@@ -35,6 +35,13 @@ struct HumiditySolverContext;
 
 using WeightedVertexLinks = std::vector<std::vector<std::pair<Vertex, double>>>;
 
+// A trial can supply candidate transport without changing accepted graph state.
+// Entries follow ventilation graph edge order, including disabled edges.
+struct HumidityBranchFlow {
+    double volume;       // signed m3/s
+    double densityRatio; // dry-air mass conversion relative to reference density
+};
+
 struct HumidityNetworkTerms {
     std::unordered_map<Vertex, double> genByVertex;
     std::vector<double> outSum;
@@ -79,7 +86,8 @@ public:
     // 2) Build / Update / Sync
     void buildTerms(ConstNodeStateView nodeState,
                     const VentilationNetwork& ventNetwork,
-                    HumidityNetworkTerms& terms) const;
+                    HumidityNetworkTerms& terms,
+                    const std::vector<HumidityBranchFlow>* trialFlows = nullptr) const;
 
     // 4) Output APIs
     const std::vector<std::string>& getOutputKeys(ConstNodeStateView nodeState) const;

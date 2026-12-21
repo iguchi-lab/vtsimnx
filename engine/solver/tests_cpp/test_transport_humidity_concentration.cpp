@@ -111,6 +111,50 @@ int main() {
         rebuild("C");
         expectNear(terms.inflow[c].at(0).second, .3 * rho, 1e-14, "same edge count, new endpoint");
         if (!terms.inflow[b].empty()) throw std::runtime_error("stale inflow after rebuild");
+        // Candidate flows are assembled by the same code, without writing
+        // them into the accepted ventilation state. Vary density, reverse
+        // flow, and keep an enabled zero-flow slot.
+        for (bool enabled : {false, true}) {
+            for (double first : {-.15, 0., .15}) {
+                std::vector<HumidityBranchFlow> trial;
+                for (auto edge : boost::make_iterator_range(boost::edges(graph))) {
+                    const bool one = graph[edge].key == "one";
+                    graph[edge].current_enabled = one || enabled;
+                    graph[edge].flow_rate = one ? .1 : .2;
+                    graph[edge].advection_density_ratio = 1.;
+                    trial.push_back({one ? first : -.2, one ? .9 : 1.1});
+                }
+                HumidityNetworkTerms candidate;
+                humidity.buildTerms(view, vent, candidate, &trial);
+                // Do not change the graph before assembling the trial.
+                for (auto edge : boost::make_iterator_range(boost::edges(graph))) {
+                    const bool one = graph[edge].key == "one";
+                    expectNear(graph[edge].flow_rate, one ? .1 : .2, 1e-14, "trial leaves graph flow");
+                    expectNear(graph[edge].advection_density_ratio, 1., 1e-14, "trial leaves graph density");
+                }
+                size_t slot = 0;
+                for (auto edge : boost::make_iterator_range(boost::edges(graph))) {
+                    graph[edge].flow_rate = trial[slot].volume;
+                    graph[edge].advection_density_ratio = trial[slot++].densityRatio;
+                }
+                humidity.buildTerms(view, vent, terms);
+                if (candidate.outSum != terms.outSum || candidate.inflow != terms.inflow ||
+                    candidate.ventNeighbors != terms.ventNeighbors ||
+                    candidate.updateVertices != terms.updateVertices)
+                    throw std::runtime_error("candidate and committed humidity terms differ");
+                // Restore original flows for the next trial.
+                for (auto edge : boost::make_iterator_range(boost::edges(graph))) {
+                    graph[edge].flow_rate = graph[edge].key == "one" ? .1 : .2;
+                    graph[edge].advection_density_ratio = 1.;
+                }
+            }
+        }
+        try {
+            const std::vector<HumidityBranchFlow> invalid;
+            humidity.buildTerms(view, vent, terms, &invalid);
+            throw std::runtime_error("wrong candidate flow count accepted");
+        } catch (const std::invalid_argument&) {
+        }
     }
     // A passive, zero-volume mixing node must not acquire a zero diagonal
     // from an inlet pressure roundoff. Keep real through-flow and reject a
@@ -184,6 +228,15 @@ int main() {
         auto check = [&](double q, bool isolated) {
             branch.flow_rate = reverse ? -q : q;
             humidity.buildTerms(static_cast<const ThermalNetwork&>(thermal).nodeStateView(), vent, terms);
+            HumidityNetworkTerms candidate;
+            const std::vector<HumidityBranchFlow> trial{{branch.flow_rate, branch.advection_density_ratio}};
+            const double accepted = branch.flow_rate;
+            branch.flow_rate = 0.; // deliberately different from the trial
+            humidity.buildTerms(static_cast<const ThermalNetwork&>(thermal).nodeStateView(), vent, candidate, &trial);
+            expectNear(branch.flow_rate, 0., 0., "trial leaves stopped duct graph");
+            branch.flow_rate = accepted;
+            if (candidate.outSum != terms.outSum || candidate.inflow != terms.inflow)
+                throw std::runtime_error("pressure outlet trial noise handling");
             expectNear(terms.outSum[v], isolated ? 0. : q * 1.2, 1e-22, "outlet balance");
             if (terms.inflow[dst].empty() != isolated) throw std::runtime_error("paired outlet");
             if (isolated) {

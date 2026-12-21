@@ -6,6 +6,7 @@
 #include "core/thermal/moist_transport_jacobian.h"
 
 #include <Eigen/Dense>
+#include <boost/range/iterator_range.hpp>
 #include <algorithm>
 #include <cmath>
 #include <iostream>
@@ -136,53 +137,101 @@ void audit(const Case& c, const State& s) {
     }
 }
 
-State run(const Case& c, bool simultaneous) {
-    const int n = c.rooms, count = 2*n+2;
-    Graph graph(count);
-    State s{Vec::Zero(n+2), Vec::Constant(n+2,18.), std::vector<double>(count,Case::outsideX)};
-    s.p[n] = c.direction*12.;
+// Use exactly the production implicit moisture matrix and its SparseLU
+// factors for both the split reference and a fully reduced P,T trial.
+struct WaterStep {
+    Graph graph;
+    VentilationNetwork vent;
+    HumidityNetwork humidity;
     HumidityNetworkTerms terms;
-    terms.moistureLinks.resize(count);
-    terms.ventNeighbors.resize(count);
-    for (int i=0; i<n; ++i) {
-        const int m = n+2+i;
-        s.p[i] = s.p[n]*(n-i)/(n+1.);
-        s.t[i] = c.oldT(i);
-        s.x[i] = c.oldX(i);
-        s.x[m] = Case::materialX;
-        graph[i].v = c.volume;
-        graph[m].moisture_capacity = Case::materialCap;
-        graph[i].calc_x = graph[m].calc_x = true;
-        terms.updateVertices.push_back(i);
-        terms.updateVertices.push_back(m);
-        terms.genByVertex[i] = c.generation;
-        terms.moistureLinks[i].emplace_back(m,c.sorption);
-        terms.moistureLinks[m].emplace_back(i,c.sorption);
+    core::humidity::HumiditySolverContext& ctx;
+    std::unordered_map<std::string, Vertex> keys;
+
+    WaterStep(const Case& c, const State& initial)
+        : graph(2*c.rooms+2), ctx(humidity.humiditySolverContext()) {
+        const int n=c.rooms;
+        auto& vg=vent.getGraph();
+        vg=Graph(n+2);
+        for (int i=0;i<2*n+2;++i) {
+            graph[i].key=std::to_string(i);
+            keys.emplace(graph[i].key,i);
+            if (i<n+2) vg[i].key=graph[i].key;
+        }
+        for (int i=0; i<n; ++i) {
+            const int m=n+2+i;
+            graph[i].v=c.volume;
+            graph[m].moisture_capacity=Case::materialCap;
+            graph[i].calc_x=graph[m].calc_x=true;
+            EdgeProperties link{};
+            link.current_enabled=true;
+            link.moisture_conductance=c.sorption;
+            boost::add_edge(i,m,link,graph);
+        }
+        // Match actual branch order by a stable fixture index, not the
+        // adjacency-list traversal order. Source generation is registered at
+        // the target independently of instantaneous flow direction.
+        int k=0;
+        for (const auto& link : flows(c,initial)) {
+            EdgeProperties edge{};
+            edge.current_enabled=true;
+            edge.key=std::to_string(k++);
+            edge.source=vg[link.a].key;
+            edge.target=vg[link.b].key;
+            edge.current_humidity_generation=link.b<n ? c.generation : 0.;
+            boost::add_edge(link.a,link.b,edge,vg);
+        }
+        ctx.xN=initial.x;
     }
-    for (const auto& link : flows(c,s)) {
-        terms.ventNeighbors[link.a].push_back(link.b);
-        terms.ventNeighbors[link.b].push_back(link.a);
+
+    void restore(const Case& c, State& s) {
+        const auto values=flows(c,s);
+        const auto& vg=vent.getGraph();
+        std::vector<HumidityBranchFlow> trial;
+        trial.reserve(values.size());
+        for (auto e : boost::make_iterator_range(boost::edges(vg))) {
+            const auto& f=values.at(std::stoi(vg[e].key)).f;
+            const double ratio=f.mass/(archenv::DENSITY_DRY_AIR*f.volume);
+            trial.push_back({f.volume,ratio});
+        }
+        humidity.buildTerms(ConstNodeStateView{graph,keys},vent,terms,&trial);
+        // Key ordering in this small fixture gives room X, then material X.
+        require(terms.updateVertices.size()==static_cast<size_t>(2*c.rooms),"water block size");
+        for (int i=0;i<c.rooms;++i)
+            require(terms.updateVertices[i]==static_cast<Vertex>(i) &&
+                    terms.updateVertices[c.rooms+i]==static_cast<Vertex>(c.rooms+2+i),
+                    "water block ordering");
+        ctx.xIterate=s.x;
+        const auto stats=core::humidity::solveHumidityImplicitStep(graph,terms,c.dt,1e-11,ctx);
+        require(stats.converged,"humidity solve");
+        for (Vertex v : terms.updateVertices) s.x[v]=ctx.xSolved[v];
     }
-    core::humidity::HumiditySolverContext ctx;
-    ctx.xN = s.x;
-    for (int outer = 0; outer<40; ++outer) {
+};
+
+State initialState(const Case& c) {
+    const int n=c.rooms;
+    State s{Vec::Zero(n+2),Vec::Constant(n+2,18.),
+            std::vector<double>(2*n+2,Case::outsideX)};
+    s.p[n]=c.direction*12.;
+    for (int i=0;i<n;++i) {
+        s.p[i]=s.p[n]*(n-i)/(n+1.);
+        s.t[i]=c.oldT(i);
+        s.x[i]=c.oldX(i);
+        s.x[n+2+i]=Case::materialX;
+    }
+    return s;
+}
+
+State run(const Case& c, bool simultaneous) {
+    State s=initialState(c);
+    WaterStep water(c,s);
+    for (int outer=0;outer<40;++outer) {
         solvePT(c,s,simultaneous);
-        terms.outSum.assign(count,0.);
-        terms.inflow.assign(count,{});
-        for (const auto& [a,b,f] : flows(c,s)) {
-            const int src = f.mass>0 ? a : b, dst = f.mass>0 ? b : a;
-            terms.outSum[src] += std::abs(f.mass);
-            terms.inflow[dst].emplace_back(src,std::abs(f.mass));
-        }
-        ctx.xIterate = s.x;
-        const auto stats = core::humidity::solveHumidityImplicitStep(graph,terms,c.dt,1e-11,ctx);
-        require(stats.converged, "humidity solve");
-        double change = 0.;
-        for (Vertex v : terms.updateVertices) {
-            change = std::max(change,std::abs(ctx.xSolved[v]-s.x[v]));
-            s.x[v] = ctx.xSolved[v];
-        }
-        if (change < 1e-14) {
+        const auto old=s.x;
+        water.restore(c,s);
+        double change=0.;
+        for (Vertex v : water.terms.updateVertices)
+            change=std::max(change,std::abs(old[v]-s.x[v]));
+        if (change<1e-14) {
             audit(c,s);
             return s;
         }
@@ -316,19 +365,58 @@ void restoreMaterialHumidity(const Case& c, State& s) {
                            (inventory+c.sorption);
 }
 
-State runPTX(const Case& c, bool eliminateMaterial = false) {
-    const int n=c.rooms;
-    State s{Vec::Zero(n+2), Vec::Constant(n+2,18.),
-            std::vector<double>(2*n+2,Case::outsideX)};
-    s.p[n]=c.direction*12.;
-    for (int i=0; i<n; ++i) {
-        s.p[i]=s.p[n]*(n-i)/(n+1.);
-        s.t[i]=c.oldT(i);
-        s.x[i]=c.oldX(i);
-        s.x[n+2+i]=Case::materialX;
+enum class Reduction { None, Material, AllHumidity };
+
+// At fixed P,T, the entire water block is linear. The production implicit
+// solver uses scaled rows (dt/C for capacity rows). Reuse its factorization to
+// obtain S = dX/d(P,T) = -A_X^-1 R_X,PT, in exactly that row scaling.
+Mat reducedPTJacobian(const Case& c, const FullEvaluation& e, WaterStep& water) {
+    const int n=c.rooms, k=2*n;
+    Vec scale=Vec::Ones(k);
+    if (c.storage()>0.) scale.head(n).setConstant(1./c.storage());
+    scale.tail(n).setConstant(c.dt/Case::materialCap);
+    const Mat expected=scale.asDiagonal()*e.jacobian.bottomRightCorner(k,k);
+    const Mat actual(water.ctx.matrix);
+    require((actual-expected).cwiseAbs().maxCoeff()<1e-12,"production water block vs physical derivative");
+    const Mat rhs=-(scale.asDiagonal()*e.jacobian.bottomLeftCorner(k,k));
+    const Mat sensitivity=water.ctx.solver->solve(rhs);
+    require(water.ctx.solver->info()==Eigen::Success && sensitivity.allFinite(),"humidity sensitivity");
+    require((actual*sensitivity-rhs).cwiseAbs().maxCoeff()<1e-11,"humidity sensitivity residual");
+    return e.jacobian.topLeftCorner(k,k)+e.jacobian.topRightCorner(k,k)*sensitivity;
+}
+
+void checkReducedJacobian(const Case& c,const State& s,WaterStep& water) {
+    const int k=2*c.rooms;
+    const Vec u=unknownScale(c.rooms), w=residualScale(c.rooms);
+    const Mat j=w.head(k).cwiseInverse().asDiagonal()*
+        reducedPTJacobian(c,evaluatePTX(c,s),water)*u.head(k).asDiagonal();
+    for (int col=0;col<k;++col) {
+        Vec dx=Vec::Zero(2*k);
+        dx[col]=1e-5*u[col];
+        State plus=movedPTX(c,s,dx), minus=movedPTX(c,s,-dx);
+        water.restore(c,plus);
+        water.restore(c,minus);
+        const Vec numerical=(evaluatePTX(c,plus).residual.head(k)-
+            evaluatePTX(c,minus).residual.head(k)).cwiseQuotient(w.head(k))/(2e-5);
+        for (int row=0;row<k;++row) {
+            const double magnitude=std::max({1.,std::abs(numerical[row]),std::abs(j(row,col))});
+            require(std::abs(numerical[row]-j(row,col))<=3e-6*magnitude,"reduced PT analytic/finite difference");
+        }
     }
-    if (eliminateMaterial) restoreMaterialHumidity(c,s);
-    const int rows = eliminateMaterial ? 3*n : 4*n;
+}
+
+State runPTX(const Case& c, Reduction reduction=Reduction::None) {
+    const int n=c.rooms;
+    State s=initialState(c);
+    WaterStep water(c,s);
+    if (reduction==Reduction::Material) restoreMaterialHumidity(c,s);
+    if (reduction==Reduction::AllHumidity) {
+        water.restore(c,s);
+        checkReducedJacobian(c,s,water);
+        water.restore(c,s); // restore factors after the finite-difference samples
+    }
+    const int rows=reduction==Reduction::AllHumidity ? 2*n :
+                   reduction==Reduction::Material ? 3*n : 4*n;
     const Vec u=unknownScale(n), w=residualScale(n);
     checkPTXJacobian(c,s);
     for (int iteration=0; iteration<60; ++iteration) {
@@ -337,12 +425,16 @@ State runPTX(const Case& c, bool eliminateMaterial = false) {
         const double norm=scaled.cwiseAbs().maxCoeff();
         if (norm<1e-10) {
             checkPTXJacobian(c,s);
+            if (reduction==Reduction::AllHumidity) checkReducedJacobian(c,s,water);
             audit(c,s);
             return s;
         }
         Mat j=w.cwiseInverse().asDiagonal()*e.jacobian*u.asDiagonal();
         Mat reduced=j.topLeftCorner(rows,rows);
-        if (eliminateMaterial) {
+        if (reduction==Reduction::AllHumidity) {
+            reduced=w.head(rows).cwiseInverse().asDiagonal()*
+                reducedPTJacobian(c,e,water)*u.head(rows).asDiagonal();
+        } else if (reduction==Reduction::Material) {
             // The eliminated diagonal material block has no off-diagonal
             // couplings. Use the same full physical Jacobian, no new solver.
             for (int i=0;i<n;++i)
@@ -357,9 +449,10 @@ State runPTX(const Case& c, bool eliminateMaterial = false) {
         bool accepted=false;
         for (double alpha=1.;alpha>=1./1024.;alpha*=0.5) {
             State trial=movedPTX(c,s,alpha*delta);
-            if (eliminateMaterial) restoreMaterialHumidity(c,trial);
-            if (*std::min_element(trial.x.begin(),trial.x.end())<0.) continue;
+            if (reduction==Reduction::Material) restoreMaterialHumidity(c,trial);
             try {
+                if (reduction==Reduction::AllHumidity) water.restore(c,trial);
+                if (*std::min_element(trial.x.begin(),trial.x.end())<0.) continue;
                 const auto next=evaluatePTX(c,trial);
                 if (next.residual.cwiseQuotient(w).cwiseAbs().maxCoeff()<norm) {
                     s=std::move(trial);
@@ -384,7 +477,12 @@ int main() {
             for (double generation : {0.,2e-5}) for (double sorption : {0.,0.002}) {
                 Case c{rooms,dt,direction,volume,generation,sorption};
                 const auto a = run(c,true), b = run(c,false);
-                const auto full=runPTX(c), reduced=runPTX(c,true);
+                const auto full=runPTX(c), reduced=runPTX(c,Reduction::Material);
+                const auto eliminated=runPTX(c,Reduction::AllHumidity);
+                require((eliminated.p-full.p).cwiseAbs().maxCoeff()<1e-8,"all-X eliminated pressure");
+                require((eliminated.t-full.t).cwiseAbs().maxCoeff()<1e-7,"all-X eliminated temperature");
+                for (size_t i=0;i<full.x.size();++i)
+                    require(std::abs(eliminated.x[i]-full.x[i])<1e-11,"all-X eliminated humidity");
                 require((reduced.p-full.p).cwiseAbs().maxCoeff()<1e-8, "Schur PTX pressure");
                 require((reduced.t-full.t).cwiseAbs().maxCoeff()<1e-7, "Schur PTX temperature");
                 for (size_t i=0; i<full.x.size(); ++i)
@@ -398,5 +496,5 @@ int main() {
                 for (size_t i=0; i<a.x.size(); ++i)
                     require(std::abs(a.x[i]-b.x[i])<1e-11, "humidity comparison");
             }
-    std::cout << "128 fixed-X and full PTX coupling cases passed\n";
+    std::cout << "128 fixed-X, full PTX and all-X eliminated coupling cases passed\n";
 }

@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <stdexcept>
 #include <unordered_map>
 
 #include <boost/range/iterator_range.hpp>
@@ -15,14 +16,18 @@ constexpr double roundoffKgS = 1e-14;
 
 // Only called for a stopped, storage-free AC with a tiny net outlet.
 // An intentional prescribed flow, even below roundoff, is not pressure noise.
-bool pressureOutletOnly(const Graph& graph, const std::string& key) {
+bool pressureOutletOnly(const Graph& graph, const std::string& key,
+                        const std::vector<HumidityBranchFlow>* trialFlows) {
     bool outgoing = false;
+    size_t slot = 0;
     for (auto e : boost::make_iterator_range(boost::edges(graph))) {
         const auto& branch = graph[e];
-        if (!branch.current_enabled || branch.flow_rate == 0.) continue;
+        const double volume = trialFlows ? (*trialFlows)[slot].volume : branch.flow_rate;
+        ++slot;
+        if (!branch.current_enabled || volume == 0.) continue;
         auto from = boost::source(e, graph);
         auto to = boost::target(e, graph);
-        if (branch.flow_rate < 0.) std::swap(from, to);
+        if (volume < 0.) std::swap(from, to);
         if (graph[to].key == key) return false;
         if (graph[from].key != key) continue;
         const auto law = FlowCalculation::resolveFlowLaw(branch);
@@ -52,10 +57,13 @@ core::humidity::HumiditySolverContext& HumidityNetwork::humidistatSolverContext(
 
 void HumidityNetwork::buildTerms(ConstNodeStateView nodeState,
                                  const VentilationNetwork& ventNetwork,
-                                 HumidityNetworkTerms& terms) const {
+                                 HumidityNetworkTerms& terms,
+                                 const std::vector<HumidityBranchFlow>* trialFlows) const {
     ensureNodeIndex(nodeState);
     const auto& tGraph = nodeState.graph;
     const auto& vGraph = ventNetwork.getGraph();
+    if (trialFlows && trialFlows->size() != boost::num_edges(vGraph))
+        throw std::invalid_argument("humidity trial flow count does not match ventilation graph");
     const auto& tKeyToV = nodeKeyToVertex;
     const size_t nV = static_cast<size_t>(boost::num_vertices(tGraph));
     // Validate the cached endpoints during the existing generation pass. Even
@@ -123,8 +131,11 @@ void HumidityNetwork::buildTerms(ConstNodeStateView nodeState,
     // 換気枝から inflow/outflow を構築し、有効枝は流量ゼロでも無向隣接を登録
     slot = 0;
     for (auto e : boost::make_iterator_range(boost::edges(vGraph))) {
-        const auto [from, to] = ventEndpoints_[slot++];
+        const auto [from, to] = ventEndpoints_[slot];
         const auto& ep = vGraph[e];
+        const auto flow = trialFlows ? (*trialFlows)[slot] :
+            HumidityBranchFlow{ep.flow_rate, ep.advection_density_ratio};
+        ++slot;
         if (!ep.current_enabled || from >= nV || to >= nV) continue;
 
         // 空調に接する枝も湿気移流に含める。暖房・停止の過乾燥防止は
@@ -132,12 +143,12 @@ void HumidityNetwork::buildTerms(ConstNodeStateView nodeState,
         // 異室回路で水分が保存されない。
         addVentNeighbor(from, to);
 
-        const double f = ep.flow_rate; // [m3/s]
+        const double f = flow.volume; // [m3/s]
         if (f == 0.0) continue;
 
         Vertex src = from;
         Vertex dst = to;
-        double mDot = f * PhysicalConstants::DENSITY_DRY_AIR * ep.advection_density_ratio; // [kg/s]
+        double mDot = f * PhysicalConstants::DENSITY_DRY_AIR * flow.densityRatio; // [kg/s]
         if (mDot < 0.0) {
             mDot = -mDot;
             std::swap(src, dst);
@@ -200,7 +211,7 @@ void HumidityNetwork::buildTerms(ConstNodeStateView nodeState,
         if (node.type == "aircon" && !node.on && node.v == 0 && node.moisture_capacity == 0 &&
             terms.inflow[v].empty() && terms.outSum[v] > 0 && terms.outSum[v] <= roundoffKgS &&
             terms.moistureLinks[v].empty() && !terms.genByVertex.count(v) &&
-            pressureOutletOnly(vGraph, node.key)) {
+            pressureOutletOnly(vGraph, node.key, trialFlows)) {
             for (Vertex dst : terms.ventNeighbors[v]) {
                 auto& links = terms.inflow[dst];
                 links.erase(std::remove_if(links.begin(), links.end(),
