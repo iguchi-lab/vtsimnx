@@ -1,0 +1,38 @@
+name: Issue 416 unified PTX summer control history
+on:
+  pull_request:
+    branches: [main]
+    paths: [scripts/validate_pressure_tokyo.py, .github/workflows/pressure-fallback-diagnosis.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  diagnose:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: |
+          bash engine/scripts/install_solver_apt_deps.sh
+          python -m pip install ".[dev,engine]"
+      - name: Candidate no-Ceres CLI from PR 718
+        uses: actions/download-artifact@v4
+        with:
+          name: solver-release
+          path: native
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50917695669
+      - name: Compare same input, original residual criteria
+        env:
+          PYTHONPATH: ".:engine"
+          PYTHONHASHSEED: "0"
+          OMP_NUM_THREADS: "1"
+          OPENBLAS_NUM_THREADS: "1"
+          MKL_NUM_THREADS: "1"
+        run: |
+          mkdir -p engine/build
+          install -m755 "$(find native -name vtsimnx_solver -type f -print -quit)" engine/build/vtsimnx_solver
+          python -m scripts.validate_pressure_tokyo
