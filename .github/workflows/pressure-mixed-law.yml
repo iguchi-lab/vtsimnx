@@ -1,0 +1,62 @@
+name: Issue 460 no-Ceres CLI all manufactured roots
+on:
+  pull_request:
+    branches: [main]
+    paths: [scripts/pressure_mixed_law_validation.py, scripts/pressure_floating_validation.py, .github/workflows/pressure-mixed-law.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install dependencies
+        run: |
+          bash engine/scripts/install_solver_apt_deps.sh
+          python -m pip install ".[dev,engine]"
+      - name: Download baseline PR 697
+        uses: actions/download-artifact@v4
+        with:
+          name: solver-release
+          path: baseline
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50831336577
+      - name: Download PR 706 no-Ceres CLI
+        uses: actions/download-artifact@v4
+        with:
+          name: native-cli
+          path: native
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50899628764
+      - name: Compare manufactured solution and independent balance
+        env:
+          PYTHONPATH: ".:engine"
+          OMP_NUM_THREADS: "1"
+          OPENBLAS_NUM_THREADS: "1"
+        run: |
+          mkdir -p engine/build
+          install -m755 "$(find native -name vtsimnx_solver -type f -print -quit)" engine/build/vtsimnx_solver
+          chmod +x baseline/vtsimnx_solver
+          sha256sum baseline/vtsimnx_solver engine/build/vtsimnx_solver
+          mkdir -p manufactured
+          for size in 22 64 128; do
+            for variant in passive fan; do
+              for spread in 0 4; do
+                python scripts/pressure_mixed_law_validation.py --base baseline/vtsimnx_solver --head engine/build/vtsimnx_solver --size "$size" --spread "$spread" --variant "$variant" --output "manufactured/anchored-$size-$spread-$variant.json"
+              done
+              for topology in floating mixed; do
+                python scripts/pressure_floating_validation.py --base baseline/vtsimnx_solver --head engine/build/vtsimnx_solver --size "$size" --spread 4 --variant "$variant" --topology "$topology" --output "manufactured/$topology-$size-$variant.json"
+              done
+            done
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-primary-manufactured-roots
+          path: manufactured
+          if-no-files-found: ignore
