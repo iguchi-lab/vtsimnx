@@ -112,7 +112,8 @@ bool reducedMoistTopology(const ThermalNetwork& thermal) {
         if (node.type == "aircon") {
             if (++units > 4) return false;
             if (aircon::airflow::isDuctCentralModel(node)) {
-                if (++ductUnits>1 || !eligibleMoistDuct(node)) return false;
+                ++ductUnits;
+                if (!eligibleMoistDuct(node)) return false;
             } else if (!eligibleMoistDirectAircon(node)) return false;
             heatingRequested |= node.current_mode == AirconRequestedMode::Heating;
             coolingRequested |= node.current_mode == AirconRequestedMode::Cooling;
@@ -137,8 +138,10 @@ bool reducedMoistTopology(const ThermalNetwork& thermal) {
     }
     if (!units) return true;
     // Direct coils keep independent heat/water rows, including mixed modes.
-    // Duct equipment remains a single-unit topology.
-    if (ductUnits && units!=1) return false;
+    // Established duct fan settings use the same independent rows. Keep
+    // mixed direct/duct fleets excluded until separately validated; the
+    // variable-speed DuctTrial remains a distinct single-unit method.
+    if (ductUnits && ductUnits!=units) return false;
     return heatingRequested || coolingRequested;
 }
 
