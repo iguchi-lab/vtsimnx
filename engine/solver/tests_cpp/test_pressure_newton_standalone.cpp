@@ -51,5 +51,29 @@ int main() {
     problem.residuals[0].hasLoss = false;
     problem.parameters[0].size = 2;
     check(!solvePressureNewton(problem, options).usable, "non-scalar parameter rejected");
+    double q=1.;
+    PressureNewtonProblem quadratic;
+    quadratic.parameters={{&q}};
+    PressureNewtonResidual square;
+    square.size=1;square.parameters={&q};
+    square.evaluate=[](double const* const* p,double* r,double** j) {
+        r[0]=p[0][0]*p[0][0]-2.;
+        if (j && j[0]) j[0][0]=2.*p[0][0];
+        return true;
+    };
+    quadratic.residuals.push_back(square);
+    PressureNewtonOptions one;
+    one.damped=true;one.maxIterations=1;one.residualTol=1e-13;
+    auto failed=solvePressureNewton(quadratic,one);
+    check(!failed.finished && !failed.candidateRetained && q==1.,"default failure restores nonlinear trial");
+    one.retainFailedCandidate=true;
+    auto retained=solvePressureNewton(quadratic,one);
+    check(!retained.finished && retained.candidateRetained && std::abs(q-1.5)<1e-15,
+          "retained candidate is not strict convergence or physical acceptance");
+    check(std::abs(q*q-2.)>one.residualTol,"strict tolerance remains unchanged");
+    one.retainFailedCandidate=false;
+    const auto retry=solvePressureNewton(quadratic,one);
+    check(!retry.finished && !retry.candidateRetained && q==1.5,
+          "default rollback remains enabled on subsequent calls");
     return failures ? 1 : 0;
 }

@@ -7,6 +7,7 @@
 #include "utils/utils.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <cmath>
 #include <cctype>
 #include <iomanip>
@@ -308,6 +309,7 @@ void PressureCeresTrials::searchPrimaryPressure(const SimulationConstants& const
         newtonOptions.residualTol = refineForCoupling ? std::min(1e-13, 0.1 * massBalanceMaxAbs) : 0.1 * massBalanceMaxAbs;
         // 反復上限は Ceres 試行と同じ maxInnerIterations を超えない
         newtonOptions.maxIterations = static_cast<int>(std::min<std::size_t>(30, constants.maxInnerIterations));
+        std::vector<double> lmInitial;
         auto newton = cache ? cache->solve(newtonOptions)
                             : ventilation::solvePressureNewton(problem, newtonOptions);
         // Failed trials restore the initial pressure; the damped search uses
@@ -319,6 +321,8 @@ void PressureCeresTrials::searchPrimaryPressure(const SimulationConstants& const
                 100, constants.maxInnerIterations - std::min<std::size_t>(
                     constants.maxInnerIterations, static_cast<std::size_t>(iterations))));
             if (newtonOptions.maxIterations > 0) {
+                newtonOptions.retainFailedCandidate = std::getenv("VTSIMNX_LM_PHYSICAL") != nullptr;
+                if (newtonOptions.retainFailedCandidate) lmInitial=setup.pressures;
                 auto lm = cache ? cache->solve(newtonOptions)
                                 : ventilation::solvePressureNewton(problem, newtonOptions);
                 lm.iterations += iterations;
@@ -342,11 +346,15 @@ void PressureCeresTrials::searchPrimaryPressure(const SimulationConstants& const
                 << " | analyses=" << newton.patternAnalyses
                 << " | factorizations=" << newton.factorizations
                 << " | value_updates=" << newton.valueUpdates;
-            if (!newton.finished) oss << " | 理由=" << newton.reason << " → Ceres";
+            if (!newton.finished) oss << " | 理由=" << newton.reason << (newton.candidateRetained ? " → common physical check" : " → Ceres");
             writeDomainLog(logFile_, "圧力", oss.str());
-            if (newton.finished && checkSearchStop()) {
+            if ((newton.finished || newton.candidateRetained) && checkSearchStop()) {
                 setup.newtonAccepted = true;
                 return;
+            }
+            if (newton.candidateRetained) {
+                std::copy(lmInitial.begin(),lmInitial.end(),setup.pressures.begin());
+                writeDomainLog(logFile_, "圧力", "LM physical rejection: restored all pressures before Ceres");
             }
         }
     }

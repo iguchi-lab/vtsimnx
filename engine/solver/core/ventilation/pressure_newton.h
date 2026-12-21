@@ -31,6 +31,7 @@ struct PressureNewtonProblem {
 // 最終的な合否は呼び出し側の物理収支判定が行う。ここは残差を下げるだけ。
 struct PressureNewtonResult {
     bool finished = false;      // 残差が residualTol 以下に下がった
+    bool candidateRetained = false; // still requires independent physical acceptance
     bool usable = false;        // この問題を扱えた（損失関数・多次元ブロックなし）
     int iterations = 0;         // Newton ステップ数
     double initialCost = 0.0;   // ½‖r‖²
@@ -46,6 +47,7 @@ struct PressureNewtonOptions {
     double residualTol = 0.0;   // max|r| の目標（物理許容値より小さくする）
     int maxIterations = 30;
     int maxBacktracks = 30;
+    bool retainFailedCandidate = false; // caller must accept physically or restore all parameters
     bool damped = false; // Levenberg–Marquardt fallback, same residual target
 };
 
@@ -62,7 +64,8 @@ private:
     std::unique_ptr<Impl> impl_;
 };
 
-// 失敗時（finished=false）は、パラメータを呼び出し前の値に戻す。
+// Failure restores parameters by default. Explicitly retained LM candidates
+// require the caller to apply the unchanged physical test or restore all values.
 PressureNewtonResult solvePressureNewton(const PressureNewtonProblem& problem, const PressureNewtonOptions& options);
 
 } // namespace ventilation
