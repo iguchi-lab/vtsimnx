@@ -41,7 +41,8 @@ const char* passiveMode(const VentilationNetwork& vent, const ThermalNetwork& th
 // on their original path, even if the caller sets the moist PT option.
 const char* moistPtMode(const ThermalNetwork& thermal, const SimulationConstants& c) {
     const char* mode = std::getenv("VTSIMNX_BETA_MOIST_PT");
-    if (!mode || std::string_view(mode) != "newton_moist_repeat") return nullptr;
+    if (!mode || (std::string_view(mode) != "newton_moist_repeat" &&
+                  std::string_view(mode) != "newton_moist_coupled")) return nullptr;
     if (!c.pressureCalc || !c.temperatureCalc || !c.humidityCalc ||
         !c.moistureCouplingEnabled || c.ventilationMoistDensity || c.concentrationCalc ||
         c.temperatureRelaxation != 1. || c.humidityRelaxation != 1.) return nullptr;
@@ -51,7 +52,7 @@ const char* moistPtMode(const ThermalNetwork& thermal, const SimulationConstants
         const auto& node = graph[v];
         if (node.type == "aircon" || node.type == "hrv" || node.type == "layer") return nullptr;
     }
-    return "newton_moist_repeat";
+    return mode;
 }
 
 } // namespace

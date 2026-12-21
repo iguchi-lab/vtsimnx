@@ -1,4 +1,6 @@
+#include <boost/range/iterator_range.hpp>
 #include "core/dry_coupling.h"
+#include "core/humidity/humidity_coupling.h"
 #include "core/ventilation/flow_curve_runtime.h"
 #include "core/ventilation/pressure_solver.h"
 #include "core/thermal/thermal_solver_linear_direct.h"
@@ -450,6 +452,38 @@ void moistDirect(SimulationConstants c) {
           "fixed-X enthalpy balance before the humidity update");
     check(room.current_x == 0.008 && a.current_x == 0.008,
           "PT must not overwrite humidity");
+    // Without timestep history, a reduced water solve cannot be attempted.
+    check(!predict(vent,thermal,c,Method::MoistReducedNewton).accepted,
+          "missing water history rejects reduced PT");
+    std::vector<double> history(boost::num_vertices(thermal.getGraph()));
+    for (auto v : boost::make_iterator_range(boost::vertices(thermal.getGraph())))
+        history[v]=thermal.getGraph()[v].current_x;
+    thermal.setMoistEnthalpyHumidityXn(history);
+    const auto coupled=predict(vent,thermal,c,Method::MoistReducedNewton);
+    check(coupled.accepted && coupled.humidities==1 && coupled.fullHeatResidual<1e-5,
+          "actual reduced P/T/X solve");
+    check(std::abs(a.current_p-4.)<1e-6 && std::abs(room.current_t-24.)<1e-6,
+          "balanced transport implies source temperature and humidity");
+    // The same production humidity step applies the already-solved X after
+    // trial acceptance; a rejected Newton step cannot write it.
+    check(room.current_x==.008 && a.current_x==.008,"candidate humidity is not committed");
+    HumidityNetwork humidity;
+    setenv("VTSIMNX_BETA_MOIST_PT","newton_moist_coupled",1);
+    check(tryPrediction(vent,thermal,c,logs,nullptr,false,nullptr,&humidity),
+          "coupled trial using the ordinary humidity workspace");
+    unsetenv("VTSIMNX_BETA_MOIST_PT");
+    auto& workspace=humidity.humiditySolverContext();
+    auto& terms=humidity.termsBuffer();
+    humidity.buildTerms(static_cast<const ThermalNetwork&>(thermal).nodeStateView(),vent,terms);
+    const auto solved=core::humidity::solveHumidityImplicitStep(
+        thermal.getGraph(),terms,c.timestep,c.humiditySolverTolerance,workspace);
+    const auto v=thermal.getKeyToVertex().at("A");
+    check(solved.converged && solved.solutionReuse==1 &&
+          std::abs(workspace.xSolved[v]-.010)<1e-12,"ordinary update reuses accepted water solution");
+    auto phase=c;
+    phase.latentCouplingMode=2;
+    check(!predict(vent,thermal,phase,Method::MoistReducedNewton).accepted &&
+          room.current_x==.008 && a.current_x==.008,"phase coupling keeps existing path");
 }
 } // namespace
 
