@@ -1,3 +1,4 @@
+#include "core/ventilation/pressure_newton_ceres.h"
 #include "core/ventilation/pressure_ceres_call.h"
 #include "core/ventilation/pressure_ceres_trials.h"
 #include "core/ventilation/pressure_newton.h"

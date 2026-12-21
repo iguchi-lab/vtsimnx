@@ -1,6 +1,5 @@
 #pragma once
 
-#include <ceres/cost_function.h>
 #include <unordered_map>
 #include <vector>
 
@@ -20,8 +19,9 @@ struct BranchBinding {
 };
 using BranchRegistry = std::unordered_map<const void*, BranchBinding>;
 
-class NewtonBalance : public ceres::CostFunction {
+class NewtonBalance {
 public:
+    virtual ~NewtonBalance() = default;
     // 0: independent, positive: produce, negative: consume. Slots are 1-based.
     virtual std::vector<int> bindBranches(BranchRegistry& registry,
                                          const std::vector<double*>& parameters) const = 0;

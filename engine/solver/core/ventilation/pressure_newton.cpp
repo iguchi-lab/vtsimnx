@@ -14,7 +14,8 @@ namespace ventilation {
 namespace {
 
 struct BlockInfo {
-    const ceres::CostFunction* cost = nullptr;
+    int size = 0;
+    std::function<bool(double const* const*, double*, double**)> evaluate;
     std::vector<double*> parameters;
     std::vector<int> columns;  // -1: 定数ブロック
     int residualOffset = 0;
@@ -34,38 +35,36 @@ struct Layout {
     const char* reason = "";
 };
 
-Layout buildLayout(ceres::Problem& problem) {
+Layout buildLayout(const PressureNewtonProblem& problem) {
     Layout layout;
-    std::vector<double*> parameterBlocks;
-    problem.GetParameterBlocks(&parameterBlocks);
     std::unordered_map<const double*, int> column;
-    for (double* block : parameterBlocks) {
-        if (problem.ParameterBlockSize(block) != 1) {
+    for (const auto& parameter : problem.parameters) {
+        double* block = parameter.value;
+        if (parameter.size != 1) {
             layout.usable = false;
             layout.reason = "multi-dimensional parameter block";
             return layout;
         }
-        if (problem.IsParameterBlockConstant(block)) continue;
+        if (parameter.constant) continue;
         column.emplace(block, static_cast<int>(layout.unknowns.size()));
         layout.unknowns.push_back(block);
     }
-    std::vector<ceres::ResidualBlockId> ids;
-    problem.GetResidualBlocks(&ids);
     BranchRegistry registry;
-    layout.blocks.reserve(ids.size());
-    for (auto id : ids) {
-        if (problem.GetLossFunctionForResidualBlock(id) != nullptr) {
+    layout.blocks.reserve(problem.residuals.size());
+    for (const auto& residual : problem.residuals) {
+        if (residual.hasLoss) {
             layout.usable = false;
             layout.reason = "loss function";
             return layout;
         }
         BlockInfo info;
-        info.cost = problem.GetCostFunctionForResidualBlock(id);
-        problem.GetParameterBlocksForResidualBlock(id, &info.parameters);
-        info.balance = dynamic_cast<const NewtonBalance*>(info.cost);
+        info.size = residual.size;
+        info.evaluate = residual.evaluate;
+        info.parameters = residual.parameters;
+        info.balance = residual.balance;
         if (info.balance) {
             info.slots = info.balance->bindBranches(registry, info.parameters);
-            info.trialJacobian.resize(info.parameters.size() * info.cost->num_residuals());
+            info.trialJacobian.resize(info.parameters.size() * info.size);
         }
         info.columns.reserve(info.parameters.size());
         for (double* p : info.parameters) {
@@ -73,7 +72,7 @@ Layout buildLayout(ceres::Problem& problem) {
             info.columns.push_back(it == column.end() ? -1 : it->second);
         }
         info.residualOffset = layout.numResiduals;
-        layout.numResiduals += info.cost->num_residuals();
+        layout.numResiduals += info.size;
         layout.blocks.push_back(std::move(info));
     }
     layout.branchValues.resize(registry.size());
@@ -95,7 +94,7 @@ bool evaluate(Layout& layout, Eigen::VectorXd& r, Pass pass, Entries& triplets) 
     std::vector<double*> jac;
     std::vector<double> scratch;
     for (auto& block : layout.blocks) {
-        const int m = block.cost->num_residuals();
+        const int m = block.size;
         auto& jacStorage = block.balance ? block.trialJacobian : scratch;
         if (pass != Pass::Accepted || !block.balance) {
             const bool needJac = block.balance || pass != Pass::Trial;
@@ -108,12 +107,12 @@ bool evaluate(Layout& layout, Eigen::VectorXd& r, Pass pass, Entries& triplets) 
                 }
             }
             // A retry overwrites every balance row, including both endpoints
-            // of each shared branch. Generic Ceres costs keep the original path.
+            // of each shared branch. Generic residuals keep the original path.
             auto** derivatives = needJac ? jac.data() : nullptr;
             const bool ok = block.balance
                 ? block.balance->evaluateNewton(block.parameters.data(), local.data(), derivatives,
                                                  block.slots.data(), layout.branchValues.data())
-                : block.cost->Evaluate(block.parameters.data(), local.data(), derivatives);
+                : block.evaluate(block.parameters.data(), local.data(), derivatives);
             if (!ok) return false;
             for (int i = 0; i < m; ++i) {
                 if (!std::isfinite(local[static_cast<size_t>(i)])) return false;
@@ -137,7 +136,7 @@ bool evaluate(Layout& layout, Eigen::VectorXd& r, Pass pass, Entries& triplets) 
 } // namespace
 
 struct PressureNewtonCache::Impl {
-    explicit Impl(ceres::Problem& problem) : layout(buildLayout(problem)) {}
+    explicit Impl(const PressureNewtonProblem& problem) : layout(buildLayout(problem)) {}
     Layout layout;
     bool used = false;
     using Matrix = Eigen::SparseMatrix<double>;
@@ -188,11 +187,11 @@ struct PressureNewtonCache::Impl {
     }
 };
 
-PressureNewtonCache::PressureNewtonCache(ceres::Problem& problem)
+PressureNewtonCache::PressureNewtonCache(const PressureNewtonProblem& problem)
     : impl_(std::make_unique<Impl>(problem)) {}
 PressureNewtonCache::~PressureNewtonCache() = default;
 
-PressureNewtonResult solvePressureNewton(ceres::Problem& problem, const PressureNewtonOptions& options) {
+PressureNewtonResult solvePressureNewton(const PressureNewtonProblem& problem, const PressureNewtonOptions& options) {
     return PressureNewtonCache(problem).solve(options);
 }
 
