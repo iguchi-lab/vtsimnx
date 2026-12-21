@@ -77,6 +77,74 @@ def test_reduced_ptx_duct_heating(dt,balance,solver_workdir,monkeypatch):
             np.testing.assert_allclose(s(field,key),ref(field,key),atol=tol,rtol=0)
 
 
+@pytest.mark.parametrize("dt", [60,3600])
+@pytest.mark.parametrize("balance", ["mass","volume"])
+@pytest.mark.parametrize("method", ["rh95","bf","coil_aoaf"])
+def test_reduced_ptx_duct_cooling(dt,balance,method,solver_workdir,monkeypatch):
+    """Pressure-dependent coil flow and wet return/supply humidity share one solve."""
+    from tests_py.test_humidistat_fan_network import fan_case
+
+    raw=fan_case(method,control="temperature_priority")
+    n=10
+    sim=raw["simulation"]
+    sim["index"].update(length=n,timestep=dt,end=(datetime(2000,1,1)+timedelta(seconds=(n-1)*dt)).isoformat())
+    sim["coupling"]={"moisture_enabled":True,"moist_enthalpy_enabled":True}
+    sim["ventilation_balance"]=balance
+    to=np.array([32.,32.,33.,33.,34.,34.,33.,32.,32.,33.])
+    xo=np.full(n,.016)
+    raw["nodes"][0].update(t=to.tolist(),x=xo.tolist())
+    for node in raw["nodes"][1:]:
+        node.update(t=27.,x=.014)
+    raw["nodes"][1].update(calc_p=False,thermal_mass=240000.)
+    raw["nodes"][2]["v"]=0.
+    for branch in raw["ventilation_branches"][-2:]:
+        branch["area"]=.09
+    raw["aircon"][0].update(pre_temp=27.,mode=["COOLING"]*n)
+
+    def run(label):
+        out,art=run_from_raw(raw_config=deepcopy(raw),run_id=label,tmp_base_dir=solver_workdir,
+                             add_aircon=True,add_surface=False,add_capacity=True,add_moisture_capacity=False)
+        assert_artifact_no_nan_inf(art,out)
+        return lambda field,key:np.asarray(read_series(art,out,field,key),dtype=float),read_solver_log(art,out)
+
+    monkeypatch.delenv("VTSIMNX_BETA_COUPLING",raising=False)
+    monkeypatch.delenv("VTSIMNX_BETA_MOIST_PT",raising=False)
+    ref,_=run("duct_cooling_reference")
+    monkeypatch.setenv("VTSIMNX_BETA_MOIST_PT","newton_moist_coupled")
+    s,log=run("duct_cooling_reduced")
+    accepted=[line for line in log.splitlines() if "[beta-coupling] newton_moist_coupled accepted=1" in line]
+    attempts=[line for line in log.splitlines() if "[beta-coupling] newton_moist_coupled accepted=" in line]
+    assert any("setpoints=1 " in line and "xEliminated=4 " in line for line in accepted),"\n".join(attempts[-20:]) or log[-3000:]
+    assert "Supersaturation:" not in log
+    mass_field="vent_mass_flow_rate" if balance=="mass" else "vent_flow_rate"
+    rho=1. if balance=="mass" else 1.2
+    mi,ma,ms,mr,mo,me=[rho*s(mass_field,k) for k in
+        ("return->AC","AC->supply","supply->room","room->return","outside->room","room->outside")]
+    t,ti,ta,ts=[s("thermal_temperature",k) for k in ("room","return","AC","supply")]
+    x,xi,xa,xs=[s("humidity_x",k) for k in ("room","return","AC","supply")]
+    q=s("aircon_sensible_heat","AC")
+    lat=s("aircon_latent_heat","AC")
+    h=lambda a,b:1006.*a+(2500800.+1846.*a)*b
+    for a,b in ((mi,ma),(ma,ms),(mr,mi),(mo,me)):
+        np.testing.assert_allclose(a,b,atol=2e-7,rtol=0)
+    assert np.max(mi)-np.min(mi)>1e-4
+    assert np.all(xa<=xi+2e-8) and np.min(lat)>=-.02 and np.max(lat)>1.
+    np.testing.assert_allclose(xa,xs,atol=2e-8,rtol=0)
+    np.testing.assert_allclose(q+lat,mi*(h(ti,xi)-h(ta,xa)),atol=.08,rtol=0)
+    assert np.max(q+lat)<=7664.646+.03
+    np.testing.assert_allclose(48./dt*(x-np.r_[.014,x[:-1]])+mr*x+me*x-ms*xs-mo*xo,0.,atol=5e-8,rtol=0)
+    vap=x*(2500800.+1846.*t)
+    heat=(240000./dt*(t-np.r_[27.,t[:-1]])+48./dt*(vap-np.r_[.014*(2500800.+1846.*27.),vap[:-1]])+
+          500.*(t-to)+ms*(h(t,x)-h(ts,xs))+mo*(h(t,x)-h(to,xo)))
+    np.testing.assert_allclose(heat,0.,atol=.12,rtol=0)
+    for field,keys,tol in (("thermal_temperature",("room","return","AC","supply"),.04),
+                           ("humidity_x",("room","return","AC","supply"),5e-7),
+                           ("aircon_sensible_heat",("AC",),5.),
+                           ("aircon_latent_heat",("AC",),5.)):
+        for key in keys:
+            np.testing.assert_allclose(s(field,key),ref(field,key),atol=tol,rtol=0)
+
+
 @pytest.mark.parametrize("balance", ["mass","volume"])
 @pytest.mark.parametrize("newton", [False,True])
 def test_two_room_duct_seasonal_stop_keeps_water_balance(balance,newton,solver_workdir,monkeypatch):

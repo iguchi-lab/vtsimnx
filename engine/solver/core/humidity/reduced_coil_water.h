@@ -21,31 +21,47 @@ inline aircon::latent::LatentProcessResult evaluateReducedCoil(
 }
 
 struct CoilPartials {
-    double dInT=0., dOutT=0., dInX=1.;
+    double dInT=0., dOutT=0., dInX=1., dMass=0.;
 };
 
-inline bool coilPartialDerivatives(CoilPartials& result, const VertexProperties& node,
+// The local condensate iteration needs only the inlet humidity derivative.
+// Temperature and mass derivatives are required once, at its accepted root.
+inline bool coilHumidityPartial(CoilPartials& result, const VertexProperties& node,
         double inlet, double outlet, double x, double mass) {
-    // Differentiate the forward equipment model (including its actual
-    // saturation/coil laws), not a second approximation to that model.
-    constexpr double hT = 1e-5;
     const double hX = std::min(1e-8,.25*x);
     if (!(hX>0.)) return false;
-    auto supply = [&](double ti,double to,double xi) {
-        return evaluateReducedCoil(node,ti,to,xi,mass).supplyX;
+    result.dInX=(evaluateReducedCoil(node,inlet,outlet,x+hX,mass).supplyX-
+                 evaluateReducedCoil(node,inlet,outlet,x-hX,mass).supplyX)/(2*hX);
+    return std::isfinite(result.dInX);
+}
+
+inline bool coilThermalMassPartials(CoilPartials& result, const VertexProperties& node,
+        double inlet, double outlet, double x, double mass, bool variableMass) {
+    // Differentiate the same forward equipment model, including its actual
+    // saturation/coil laws. Do not duplicate the physical coil equations.
+    constexpr double hT = 1e-5;
+    auto supply = [&](double ti,double to,double m) {
+        return evaluateReducedCoil(node,ti,to,x,m).supplyX;
     };
-    result.dInT = (supply(inlet+hT,outlet,x)-supply(inlet-hT,outlet,x))/(2*hT);
-    result.dOutT = (supply(inlet,outlet+hT,x)-supply(inlet,outlet-hT,x))/(2*hT);
-    result.dInX = (supply(inlet,outlet,x+hX)-supply(inlet,outlet,x-hX))/(2*hX);
-    return std::isfinite(result.dInT) && std::isfinite(result.dOutT) && std::isfinite(result.dInX);
+    result.dInT=(supply(inlet+hT,outlet,mass)-supply(inlet-hT,outlet,mass))/(2*hT);
+    result.dOutT=(supply(inlet,outlet+hT,mass)-supply(inlet,outlet-hT,mass))/(2*hT);
+    if (variableMass) {
+        const double hm=std::min(1e-5,.25*mass);
+        if (!(hm>0.)) return false;
+        result.dMass=(supply(inlet,outlet,mass+hm)-supply(inlet,outlet,mass-hm))/(2*hm);
+    }
+    return std::isfinite(result.dInT) && std::isfinite(result.dOutT) &&
+           std::isfinite(result.dMass);
 }
 
 // All coefficients refer to the same current P/T iterate and existing
-// massless dry mixing rows. Airflow is fixed for these direct-return units.
+// massless dry mixing rows. Direct-return circulation is fixed; duct
+// circulation varies with pressure even when the fan setting is fixed.
 struct CoolingWaterUnit {
     Vertex unit, inlet;
     double ti, to, mass;
     int tiColumn, toColumn;
+    bool variableMass=false;
 };
 
 struct ReducedFleetWater {
@@ -75,7 +91,7 @@ inline bool evaluateFleetWater(const Graph& graph, const HumiditySolverContext& 
         loads=evaluateReducedCoil(node,unit.ti,unit.to,x[row],unit.mass);
         d=CoilPartials{};
         if (loads.condensationRateKgPerS>0. &&
-            !coilPartialDerivatives(d,node,unit.ti,unit.to,x[row],unit.mass)) return false;
+            !coilHumidityPartial(d,node,unit.ti,unit.to,x[row],unit.mass)) return false;
         if (!std::isfinite(loads.condensationRateKgPerS) || loads.condensationRateKgPerS<0.) return false;
         residual[k]-=loads.condensationRateKgPerS;
         fleet.jacobian.row(k)+=unit.mass*(1.-d.dInX)*fleet.response.row(row);
@@ -128,6 +144,16 @@ inline std::optional<ReducedFleetWater> reduceCoolingFleet(
     for (int iter=0;iter<16;++iter) {
         if (residual.lpNorm<Eigen::Infinity>()<=1e-14 &&
             acceptedFleetWater(ctx,fleet,x,tolerance)) {
+            // Only the final equilibrium needs cross-derivatives for P/T.
+            // Delay them until acceptance, with no change to either residual
+            // criterion or the finite-difference steps.
+            for (int k=0;k<n;++k) {
+                const auto& unit=units[k];
+                if (fleet.loads[k].condensationRateKgPerS>0. &&
+                    !coilThermalMassPartials(fleet.partials[k],graph[unit.unit],
+                        unit.ti,unit.to,x[ctx.rowByVertex.at(unit.inlet)],unit.mass,
+                        unit.variableMass)) return {};
+            }
             for (Vertex v : ctx.updateVertices) humidity[v]=x[ctx.rowByVertex.at(v)];
             return fleet;
         }
@@ -151,10 +177,11 @@ inline std::optional<ReducedFleetWater> reduceCoolingFleet(
     return {};
 }
 
-// With fixed mass flow dD = J^-1 [m(1-f_X)dX_in - m f_T dT].
+// dD = J^-1 [m(1-f_X)dX_in - m f_T dT + (D/m-m*f_m) dm].
 // The same inverse water responses restore every eliminated X derivative.
 inline bool applyReducedFleetSensitivity(const ReducedFleetWater& fleet,
-        const HumiditySolverContext& ctx, Eigen::MatrixXd& sensitivity) {
+        const HumiditySolverContext& ctx, Eigen::MatrixXd& sensitivity,
+        const Eigen::MatrixXd* massSensitivity=nullptr) {
     const int n=static_cast<int>(fleet.units.size());
     Eigen::MatrixXd rhs(n,sensitivity.cols());
     for (int k=0;k<n;++k) {
@@ -163,6 +190,12 @@ inline bool applyReducedFleetSensitivity(const ReducedFleetWater& fleet,
         rhs.row(k)=unit.mass*(1.-d.dInX)*sensitivity.row(ctx.rowByVertex.at(unit.inlet));
         if (unit.tiColumn>=0) rhs(k,unit.tiColumn)-=unit.mass*d.dInT;
         if (unit.toColumn>=0) rhs(k,unit.toColumn)-=unit.mass*d.dOutT;
+        if (unit.variableMass) {
+            if (!massSensitivity || massSensitivity->rows()!=n ||
+                massSensitivity->cols()!=sensitivity.cols()) return false;
+            const double partial=fleet.loads[k].condensationRateKgPerS/unit.mass-unit.mass*d.dMass;
+            rhs.row(k)+=partial*massSensitivity->row(k);
+        }
     }
     Eigen::FullPivLU<Eigen::MatrixXd> lu(fleet.jacobian);
     if (!lu.isInvertible()) return false;

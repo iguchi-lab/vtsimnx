@@ -95,33 +95,41 @@ void testReducedCoilSensitivity() {
             expectTrue(stats.converged,"dry mixing matrix before reduction");
             if (!stats.converged) continue;
             auto humidity=ctx.xSolved;
-            const auto reduced=reduceCoolingFleet(graph,ctx,{{ac,room,30.,12.,mass,0,1}},1e-10,humidity);
+            const auto reduced=reduceCoolingFleet(graph,ctx,{{ac,room,30.,12.,mass,0,1,true}},1e-10,humidity);
             expectTrue(reduced.has_value(),"reduced cooling water root: "+method);
             if (!reduced) continue;
-            const auto root=[&](double ti,double to,double initial) {
-                const auto returnX=[&](double s){return (capacity/dt*initial+mass*s)/(capacity/dt+mass);};
+            const auto root=[&](double ti,double to,double initial,double circulation) {
+                const auto returnX=[&](double s){return (capacity/dt*initial+circulation*s)/(capacity/dt+circulation);};
                 double lo=0.,hi=initial;
                 for (int j=0;j<70;++j) {
                     const double s=(lo+hi)/2.;
-                    if (evaluateReducedCoil(coil,ti,to,returnX(s),mass).supplyX>s) lo=s; else hi=s;
+                    if (evaluateReducedCoil(coil,ti,to,returnX(s),circulation).supplyX>s) lo=s; else hi=s;
                 }
                 const double supply=(lo+hi)/2.;
                 return Eigen::Vector2d{returnX(supply),supply};
             };
-            const auto ref=root(30.,12.,xn);
+            const auto ref=root(30.,12.,xn,mass);
             expectNear(humidity[room],ref[0],2e-12,"reduced return water");
             expectNear(humidity[ac],ref[1],2e-12,"reduced supply water");
             expectNear(reduced->loads[0].condensationRateKgPerS,mass*(ref[0]-ref[1]),1e-12,"reduced drain");
-            Eigen::MatrixXd sensitivity=Eigen::MatrixXd::Zero(2,3);
+            Eigen::MatrixXd sensitivity=Eigen::MatrixXd::Zero(2,4);
             // The dry recirculation solution is X_room=X_coil=X_n.
             sensitivity.col(2).setOnes();
-            expectTrue(applyReducedFleetSensitivity(*reduced,ctx,sensitivity),
+            // Differentiate A(m)X=b-d at the wet, accepted state.
+            Eigen::VectorXd massRhs=Eigen::VectorXd::Zero(2);
+            massRhs[ctx.rowByVertex.at(room)]=-dt/capacity*(humidity[room]-humidity[ac]);
+            massRhs[ctx.rowByVertex.at(ac)]=humidity[room]-humidity[ac];
+            sensitivity.col(3)=ctx.solver->solve(massRhs);
+            Eigen::MatrixXd dm=Eigen::MatrixXd::Zero(1,4);
+            dm(0,3)=1.;
+            expectTrue(applyReducedFleetSensitivity(*reduced,ctx,sensitivity,&dm),
                        "finite implicit moisture derivative");
             const double ht=1e-4,hx=1e-7;
-            Eigen::Matrix<double,2,3> fd;
-            fd.col(0)=(root(30.+ht,12.,xn)-root(30.-ht,12.,xn))/(2*ht);
-            fd.col(1)=(root(30.,12.+ht,xn)-root(30.,12.-ht,xn))/(2*ht);
-            fd.col(2)=(root(30.,12.,xn+hx)-root(30.,12.,xn-hx))/(2*hx);
+            Eigen::Matrix<double,2,4> fd;
+            fd.col(0)=(root(30.+ht,12.,xn,mass)-root(30.-ht,12.,xn,mass))/(2*ht);
+            fd.col(1)=(root(30.,12.+ht,xn,mass)-root(30.,12.-ht,xn,mass))/(2*ht);
+            fd.col(2)=(root(30.,12.,xn+hx,mass)-root(30.,12.,xn-hx,mass))/(2*hx);
+            fd.col(3)=(root(30.,12.,xn,mass+ht)-root(30.,12.,xn,mass-ht))/(2*ht);
             expectTrue((sensitivity-fd).cwiseAbs().maxCoeff()<2e-6,"wet differentiation vs independent root");
         }
 }
