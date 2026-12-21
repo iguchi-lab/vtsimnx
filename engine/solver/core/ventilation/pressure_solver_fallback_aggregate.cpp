@@ -1,3 +1,4 @@
+#include "core/ventilation/pressure_fallback_lm.h"
 #include "core/ventilation/pressure_solver_impl.h"
 #include "core/ventilation/pressure_ceres_trials.h"
 #include "core/ventilation/pressure_fallback_solver.h"
@@ -40,16 +41,22 @@ PressureFallbackSolver::AggregateSolveResult PressureFallbackSolver::solveAggreg
         result.superCount,
         partition.incidentEdgesByVertex);
 
-    auto fallback = ventilation::pressureCeresProblem(builder.view());
-    auto& aggregateProblem = *fallback;
-    bool aggregateConverged = false;
+    // A converged aggregate is only a seed. Full-node acceptance remains mandatory.
+    bool aggregateConverged = ventilation::tryFallbackLm(
+        builder.view(), ventilation::makePressureSolverTolerances(constants).massBalanceMaxAbs,
+        constants.maxInnerIterations, result.summary, [] { return true; });
+    std::unique_ptr<ceres::Problem> fallback;
+    auto aggregateProblem = [&]() -> ceres::Problem& {
+        if (!fallback) fallback = ventilation::pressureCeresProblem(builder.view());
+        return *fallback;
+    };
     auto tryAggregateTrial = [&](const std::string& label,
                          const std::function<void(ceres::Solver::Options&)>& configure,
                          bool normalizeFlowResiduals = false) {
         if (aggregateConverged) return;
         auto r = trials.runSolverTrial(label,
                                        /*successLog=*/"",
-                                       aggregateProblem,
+                                       aggregateProblem(),
                                        result.summary,
                                        constants.ventilationTolerance,
                                        configure,
@@ -72,7 +79,7 @@ PressureFallbackSolver::AggregateSolveResult PressureFallbackSolver::solveAggreg
         fallbackLog(2, "[集約-⑤] 段階的緩和法でソルバーを再実行します");
         auto r = trials.runTwoStageRelaxation(
             constants,
-            aggregateProblem,
+            aggregateProblem(),
             result.summary,
             "[集約-⑤] 段階1",
             "[集約-⑤] 段階2",
@@ -99,7 +106,7 @@ PressureFallbackSolver::AggregateSolveResult PressureFallbackSolver::solveAggreg
         const double refCost = result.summary.final_cost;
         auto r = trials.runUltraPreciseTrial(
             constants,
-            aggregateProblem,
+            aggregateProblem(),
             result.summary,
             "[集約-⑦] 超精密設定",
             refCost,

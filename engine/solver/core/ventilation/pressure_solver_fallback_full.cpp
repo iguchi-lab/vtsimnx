@@ -1,3 +1,4 @@
+#include "core/ventilation/pressure_fallback_lm.h"
 #include "core/ventilation/pressure_solver_impl.h"
 #include "core/ventilation/pressure_ceres_trials.h"
 #include "core/ventilation/pressure_fallback_solver.h"
@@ -43,10 +44,9 @@ PressureFallbackSolver::FullNodeSolveResult PressureFallbackSolver::solveFullNet
         owner_.logFile_,
         /*anchorWeight=*/1.0);
 
-    auto fullProblem = ventilation::pressureCeresProblem(builder.view());
     result.ok = runFullNodeTrials(
         constants,
-        *fullProblem,
+        builder.view(),
         result.summary,
         result.setup,
         ventilation::makePressureSolverTolerances(constants).massBalanceMaxAbs,
@@ -99,7 +99,7 @@ PressureFallbackSolver::FullNodeSetup PressureFallbackSolver::buildFullNodeSetup
 }
 
 bool PressureFallbackSolver::runFullNodeTrials(const SimulationConstants& constants,
-                                     ceres::Problem& fullProblem,
+                                     const ventilation::PressureNewtonProblem& native,
                                      ventilation::PressureSearchSummary& fullSummary,
                                      FullNodeSetup& setup,
                                      double massBalanceMaxAbs,
@@ -109,8 +109,7 @@ bool PressureFallbackSolver::runFullNodeTrials(const SimulationConstants& consta
     PressureCeresTrials trials(owner_.network_, owner_.logFile_);
 
     const double massBalanceRelative = effectiveVentilationBalanceRelativeTolerance(constants);
-    auto checkPhysical = [&]() -> bool {
-        if (!std::isfinite(fullSummary.final_cost)) return false;
+    auto checkFlow = [&]() -> bool {
         auto eval = flowEval_.evaluatePressureSolution(
             flowEval_.extractVertexPressures(setup.pressures, setup.vertexToParamIndexVec),
             massBalanceMaxAbs, /*keepBranchFlows=*/false, massBalanceRelative);
@@ -122,6 +121,14 @@ bool PressureFallbackSolver::runFullNodeTrials(const SimulationConstants& consta
             return true;
         }
         return false;
+    };
+
+    if (ventilation::tryFallbackLm(native, massBalanceMaxAbs, constants.maxInnerIterations,
+                                   fullSummary, checkFlow)) return true;
+    auto fallback = ventilation::pressureCeresProblem(native);
+    auto& fullProblem = *fallback;
+    auto checkPhysical = [&]() {
+        return std::isfinite(fullSummary.final_cost) && checkFlow();
     };
 
     auto tryTrial = [&](const std::string& startMsg,

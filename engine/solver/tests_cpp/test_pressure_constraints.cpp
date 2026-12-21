@@ -12,6 +12,7 @@
 #include "core/ventilation/flow_jacobian.h"
 #include "core/ventilation/pressure_constraints.h"
 #include "core/ventilation/pressure_native_constraints.h"
+#include "core/ventilation/pressure_fallback_lm.h"
 
 #include "../archenv/include/archenv.h"
 
@@ -167,12 +168,19 @@ void testMixedOpeningWithDuct() {
             native.addFlowBalance({node}, true, fx.g, fx.vertexToParameterIndexVec,
                 fx.incidentEdgesByVertex, nullptr, pressures, &mixed, &flows);
         native.addOpeningPressure(fx.g, fx.eAB, &pressures[0], &pressures[1], flows[0]);
-        ventilation::PressureNewtonOptions nativeOptions;
-        nativeOptions.residualTol = 1e-13;
-        nativeOptions.maxIterations = 100;
-        nativeOptions.damped = true;
-        const auto nativeResult = ventilation::solvePressureNewton(native.view(), nativeOptions);
-        expectTrue(nativeResult.finished, "native mixed opening meets strict internal target");
+        ventilation::PressureSearchSummary summary;
+        const auto p0 = pressures, q0 = flows;
+        bool checked = false;
+        const bool rejected = ventilation::tryFallbackLm(native.view(), 1e-6, 100, summary, [&] {
+            checked = true;
+            return false;
+        });
+        expectTrue(checked && !rejected && pressures == p0 && flows == q0,
+                   "rejected mixed LM restores every pressure and auxiliary flow");
+        expectTrue(ventilation::tryFallbackLm(native.view(), 1e-6, 100, summary, [&] {
+            return std::abs(FlowCalculation::calculateUnifiedFlow(
+                pressures[0]-pressures[1], fx.g[fx.eAB]) - openingFlow) < 5e-7;
+        }), "native mixed opening meets strict internal target and forward check");
         expectNear(flows[0], openingFlow, 1e-10, "native mixed opening auxiliary flow");
         expectNear(FlowCalculation::calculateUnifiedFlow(pressures[0]-pressures[1],fx.g[fx.eAB]),
                    openingFlow, 5e-7, "native mixed original opening law");

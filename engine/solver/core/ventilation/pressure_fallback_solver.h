@@ -5,7 +5,6 @@
 #include "core/ventilation/edge_mutation_guard.h"
 
 #include "core/ventilation/pressure_search_summary.h"
-#include <ceres/ceres.h>
 
 #include <functional>
 #include <limits>
@@ -121,7 +120,7 @@ private:
         const PressureMap& aggregatePressureMap);
     bool runFullNodeTrials(
         const SimulationConstants& constants,
-        ceres::Problem& fullProblem,
+        const ventilation::PressureNewtonProblem& native,
         ventilation::PressureSearchSummary& fullSummary,
         FullNodeSetup& setup,
         double massBalanceMaxAbs,
