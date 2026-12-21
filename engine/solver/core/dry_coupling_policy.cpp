@@ -39,6 +39,22 @@ const char* passiveMode(const VentilationNetwork& vent, const ThermalNetwork& th
     return "newton_hvac";
 }
 
+// A direct fixed-flow heating fleet may contain ordinary OFF units or
+// a natural-temperature trial before startup. The actual circulation,
+// independent setpoint rows and physical heat limits are checked by Model.
+bool eligibleMoistDirectHeating(const VertexProperties& node) {
+    const bool heating = node.current_mode == AirconRequestedMode::Heating;
+    const bool control = node.on
+        ? heating && node.aircon_control_state == AirconControlState::SetpointControlled
+        : (heating || node.current_mode == AirconRequestedMode::Off) &&
+          node.aircon_control_state == AirconControlState::Off;
+    return control && node.calc_t && !node.calc_p &&
+           node.control_mode == AirconControlMode::TemperaturePriority &&
+           (node.model == "RAC" || node.model == "CRIEPI") &&
+           node.in_node == node.set_node && node.v == 0. &&
+           node.moisture_capacity == 0. && node.aircon_moisture_removal_kg_s == 0.;
+}
+
 // Independent opt-in: leave ordinary HVAC and unsupported networks
 // on their original path, even if the caller sets the moist PT option.
 const char* canonicalMode(const char* mode) {
@@ -51,29 +67,21 @@ const char* moistPtMode(const ThermalNetwork& thermal, const SimulationConstants
     if (!c.pressureCalc || !c.temperatureCalc || !c.humidityCalc ||
         !c.moistureCouplingEnabled || c.ventilationMoistDensity || c.concentrationCalc ||
         c.temperatureRelaxation != 1. || c.humidityRelaxation != 1.) return nullptr;
-    if (!passiveMoistTopology(thermal)) return nullptr;
+    if (!reducedMoistTopology(thermal)) return nullptr;
     return mode;
 }
 
 } // namespace
 
-bool passiveMoistTopology(const ThermalNetwork& thermal) {
+bool reducedMoistTopology(const ThermalNetwork& thermal) {
     const auto& graph = thermal.getGraph();
     int pt = 0, x = 0, units = 0, recoveries = 0;
+    bool heatingRequested = false;
     for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
         const auto& node = graph[v];
         if (node.type == "aircon") {
-            // First equipment extension: one direct-return heating unit,
-            // strictly inside the setpoint-controlled, fixed-flow domain.
-            // The actual circulation topology and capacity are checked by Model.
-            if (++units > 1 || !node.on || !node.calc_t || node.calc_p ||
-                node.current_mode != AirconRequestedMode::Heating ||
-                node.aircon_control_state != AirconControlState::SetpointControlled ||
-                node.control_mode != AirconControlMode::TemperaturePriority ||
-                (node.model != "RAC" && node.model != "CRIEPI") ||
-                node.in_node != node.set_node || node.v != 0. ||
-                node.moisture_capacity != 0. || node.aircon_moisture_removal_kg_s != 0.)
-                return false;
+            if (++units > 4 || !eligibleMoistDirectHeating(node)) return false;
+            heatingRequested |= node.current_mode == AirconRequestedMode::Heating;
         }
         if (node.type == "hrv") {
             ++recoveries;
@@ -93,7 +101,7 @@ bool passiveMoistTopology(const ThermalNetwork& thermal) {
         x += static_cast<int>(humiditySolveNode(node));
         if (pt > kPassiveMoistUnknownLimit || x > kPassiveMoistUnknownLimit) return false;
     }
-    return !(units && recoveries);
+    return !units || (heatingRequested && !recoveries);
 }
 
 const char* selectedMode(const VentilationNetwork& vent, const ThermalNetwork& thermal,
