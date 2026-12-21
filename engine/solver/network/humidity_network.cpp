@@ -108,6 +108,7 @@ void HumidityNetwork::buildTerms(ConstNodeStateView nodeState,
     clearLists(terms.phaseChangeLinks);
     clearLists(terms.ventNeighbors);
     terms.updateVertices.clear();
+    terms.boundaryMix.clear();
     terms.nodes = moistureNodes_;
 
     auto idxOf = [](Vertex v) { return static_cast<size_t>(v); };

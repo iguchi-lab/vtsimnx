@@ -116,6 +116,44 @@ MoistureRow moistureRow(const Graph& graph, const HumidityNetworkTerms& terms, V
             it == terms.genByVertex.end() ? 0.0 : it->second};
 }
 
+// Identity and linear-mixing boundaries replace the physical water
+// row only at explicitly controlled vertices. Include their structure
+// and coefficients in the same cache signature as transport rows.
+template<class AddColumn>
+bool algebraicSignature(const HumidityNetworkTerms& terms, const FixedHumidity* fixedHumidity,
+                        Vertex v, int r, std::uint64_t& patternSig, std::uint64_t& coeffSig,
+                        AddColumn addColumn) {
+    double fixedX = 0.;
+    if (fixedXOf(fixedHumidity, v, &fixedX)) {
+        coeffSig = hashDoubleBits(coeffSig, fixedX);
+        return true;
+    }
+    const auto mix = terms.boundaryMix.find(v);
+    if (mix == terms.boundaryMix.end()) return false;
+    patternSig = fnv1a64_update(patternSig, 2u);
+    for (const auto& [from, weight] : mix->second) {
+        addColumn(r, from);
+        coeffSig = hashDoubleBits(coeffSig, weight);
+    }
+    return true;
+}
+
+template<class AddColumn>
+bool assembleAlgebraicRow(const HumidityNetworkTerms& terms, const FixedHumidity* fixedHumidity,
+                          Vertex v, int r, std::vector<Eigen::Triplet<double>>* trips,
+                          Eigen::VectorXd& b, AddColumn addColumn) {
+    double rhs = 0.;
+    if (!fixedXOf(fixedHumidity, v, &rhs)) {
+        const auto mix = terms.boundaryMix.find(v);
+        if (mix == terms.boundaryMix.end()) return false;
+        for (const auto& [from, weight] : mix->second)
+            addColumn(r, from, -weight, rhs);
+    }
+    if (trips) trips->emplace_back(r, r, 1.);
+    b[r] = rhs;
+    return true;
+}
+
 struct HumiditySignatures {
     std::uint64_t pattern;
     std::uint64_t coefficients;
@@ -154,11 +192,7 @@ HumiditySignatures humiditySignatures(const Graph& tGraph, const HumidityNetwork
             patternSig,
             (static_cast<std::uint64_t>(r) << 32) ^ static_cast<std::uint64_t>(r));
 
-        double fixedX = 0.0;
-        if (fixedXOf(fixedHumidity, v, &fixedX)) {
-            coeffSig = hashDoubleBits(coeffSig, fixedX);
-            continue;
-        }
+        if (algebraicSignature(terms, fixedHumidity, v, r, patternSig, coeffSig, addColumn)) continue;
 
         const auto [cap, g] = moistureRow(tGraph, terms, v);
 
@@ -286,13 +320,7 @@ SolveStats solveHumidityImplicitStep(const Graph& tGraph,
         for (int r = 0; r < n; ++r) {
             const Vertex v = updateVertices[static_cast<size_t>(r)];
             const size_t i = idxOf(v);
-            double fixedX = 0.0;
-            if (fixedXOf(fixedHumidity, v, &fixedX)) {
-                // Identity row: x = x_target (ideal_room_load set-node humidity)
-                if (tripsOut) tripsOut->emplace_back(r, r, 1.0);
-                bOut[r] = fixedX;
-                continue;
-            }
+            if (assembleAlgebraicRow(terms, fixedHumidity, v, r, tripsOut, bOut, addStructural)) continue;
             const auto [cap, g] = moistureRow(tGraph, terms, v);
 
             const bool transient = cap > 0.0;
