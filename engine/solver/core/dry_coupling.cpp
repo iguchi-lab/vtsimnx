@@ -5,6 +5,7 @@
 #include "core/dry_coupling.h"
 #include "core/dry_assembly.h"
 #include "core/humidity/humidity_coupling.h"
+#include "core/humidity/reduced_coil_water.h"
 #include "aircon/aircon_saturation.h"
 #include "hrv/hrv_controller.h"
 #include "core/newton_rac_trial.h"
@@ -200,6 +201,8 @@ struct Model {
     std::vector<Recovery> recovery;
     std::vector<bool> boundary;
     std::vector<int> outlets;
+    struct CoolingRow { int outlet, inlet; };
+    std::optional<CoolingRow> reducedCooling;
     std::vector<int> idleAircon;
     std::vector<double> x;
     struct Transport { Edge edge; double volume, ratio; };
@@ -325,7 +328,8 @@ struct Model {
         // outer phase trial; buildTerms includes the same scheduled drain
         // used by the sequential solve. The ordinary outer phase checks
         // still update the rates and reject a saturated candidate.
-        // Active dehumidification boundaries and material latent feedback remain excluded.
+        // Material latent feedback remains excluded; a single direct cooling
+        // coil restores its wet boundary within the water reduction.
         water=std::make_unique<ReducedHumidity>(net,constants,existing);
         water->base.resize(count);
         water->storage.assign(count,0.);
@@ -387,7 +391,25 @@ struct Model {
 
     // A_X X=b_X with P,T held at this candidate. The SparseLU factors from
     // that solve are also used for the response to every P/T column.
-    bool restoreReducedHumidity(Evaluation& out, Mat& sensitivity, Result& result) const {
+    bool prepareCoolingWaterRow() const {
+        if (!reducedCooling) return true;
+        auto& terms=water->terms;
+        const auto coil=retained[reducedCooling->outlet], inlet=retained[reducedCooling->inlet];
+        if (terms.inflow[coil].size()!=1 || terms.inflow[coil].front().first!=inlet ||
+            !terms.moistureLinks[coil].empty() || terms.genByVertex.count(coil)) return false;
+        const double mass=terms.inflow[coil].front().second;
+        if (!(mass>1e-8) || std::abs(terms.outSum[coil]-mass)>massTol) return false;
+        // The previous outer state may have a fixed wet boundary. Always
+        // use the dry mixing row as the reference for this local reduction.
+        auto& rows=terms.updateVertices;
+        if (std::find(rows.begin(),rows.end(),coil)==rows.end()) {
+            rows.push_back(coil);
+            std::sort(rows.begin(),rows.end(),[&](Vertex a,Vertex b){return tg[a].key<tg[b].key;});
+        }
+        return true;
+    }
+
+    bool restoreReducedHumidity(const Vec& y, Evaluation& out, Mat& sensitivity, Result& result) const {
         auto& ctx=water->network.humiditySolverContext();
         std::vector<HumidityBranchFlow> flow;
         flow.reserve(out.flows.size());
@@ -398,7 +420,7 @@ struct Model {
             flow.push_back({f.volume,f.ratio});
         }
         water->network.buildTerms(water->view,vent,water->terms,&flow);
-        if (!addRecoveryHumidityRows(out)) return false;
+        if (!addRecoveryHumidityRows(out) || !prepareCoolingWaterRow()) return false;
         ctx.xIterate=water->base; // fixed boundaries and the accepted history
         const auto stats=core::humidity::solveHumidityImplicitStep(
             tg,water->terms,water->dt,water->tolerance,ctx);
@@ -407,6 +429,16 @@ struct Model {
         result.humidities=static_cast<int>(water->terms.updateVertices.size());
         out.humidity=water->base;
         for (auto v : water->terms.updateVertices) out.humidity[v]=ctx.xSolved[v];
+        std::optional<core::humidity::ReducedCoilWater> cooling;
+        if (reducedCooling) {
+            const auto [i,j]=*reducedCooling;
+            const Vertex coil=retained[i], inlet=retained[j];
+            cooling=core::humidity::reduceCoolingCoil(tg,water->terms,ctx,coil,inlet,
+                y[np+j],y[np+i],water->terms.inflow[coil].front().second,
+                water->dt,water->tolerance,out.humidity);
+            if (!cooling) return false;
+            out.coolingLoads=cooling->loads;
+        }
         Mat rhs=Mat::Zero(result.humidities,np+nt);
         auto row=[&](Vertex v) -> int {
             const auto it=ctx.rowByVertex.find(v);
@@ -443,7 +475,11 @@ struct Model {
         const double norm=rhs.norm();
         const double err=(ctx.matrix*sensitivity-rhs).norm();
         const double tol=water->tolerance>0. ? water->tolerance : 1e-9;
-        return std::isfinite(err) && err<=(norm>0. ? tol*norm : tol);
+        if (!std::isfinite(err) || err>(norm>0. ? tol*norm : tol)) return false;
+        if (!cooling) return true;
+        const auto [i,j]=*reducedCooling;
+        return core::humidity::applyReducedCoilSensitivity(*cooling,ctx,retained[i],retained[j],
+                                                          np+j,np+i,sensitivity);
     }
 
     double humidityAt(const Evaluation& ev, Vertex v) const {
@@ -608,10 +644,10 @@ struct Model {
         return true;
     }
 
-    // A massless direct-return heating coil owns no moisture or storage
+    // A massless direct-return coil owns no separate storage
     // equation other than the common mixing row. Prove the actual topology
     // rather than inferring it from the equipment name alone.
-    bool fixedHeatingCirculation(Vertex coil) const {
+    bool fixedDirectCirculation(Vertex coil) const {
         const auto& ac = tg[coil];
         double inlet = 0., supply = 0.;
         unsigned inCount = 0, outCount = 0;
@@ -647,7 +683,7 @@ struct Model {
         for (auto v : boost::make_iterator_range(boost::vertices(tg))) {
             const auto& unit = tg[v];
             if (unit.type == "aircon" &&
-                (!unit.calc_t || (!hvac && (!water || !fixedHeatingCirculation(v))))) return false;
+                (!unit.calc_t || (!hvac && (!water || !fixedDirectCirculation(v))))) return false;
             if (unit.type != "hrv") continue;
             if ((!hvac && !water) || unit.calc_t || extra[v]) return false;
             auto oa = keys.find(unit.outside_node), ra = keys.find(unit.in_node);
@@ -699,6 +735,10 @@ struct Model {
             if (j<0 || j>=nt || controlled[j] || extra[room->second]) return false;
             controlled[j] = boundary[i] = true;
             outlets.push_back(i);
+            if (water && ac.current_mode==AirconRequestedMode::Cooling) {
+                if (reducedCooling) return false;
+                reducedCooling=CoolingRow{i,j};
+            }
             full.A[i] = {1.};
             full.colIndices[i] = {j};
             full.b[i] = ac.current_pre_temp;
@@ -983,7 +1023,7 @@ struct Model {
             return true;
         }
         Mat sensitivity;
-        if (!restoreReducedHumidity(out,sensitivity,result)) return false;
+        if (!restoreReducedHumidity(y,out,sensitivity,result)) return false;
         addReducedStorage(y,out,sensitivity);
         size_t k=0;
         for (const auto& [a,b] : plan.ventilationLinks) {
@@ -1250,11 +1290,18 @@ struct TrialCandidate {
         return flow;
     }
 
-    bool verifyMoistHeating(int i, int room, double flow) const {
+    bool verifyMoistAircon(int i, int room, double flow) const {
         const auto& ac = model.tg[model.retained[i]];
         const double xi = model.humidityAt(ev,model.retained[room]);
         const double xo = model.humidityAt(ev,model.retained[i]);
-        if (std::abs(xi-xo) > aircon::tol::kSupplyX) return reject("heating_water");
+        if (ac.current_mode==AirconRequestedMode::Cooling) {
+            const auto& loads=ev.coolingLoads;
+            if (std::abs(xo-loads.supplyX)>aircon::tol::kSupplyX ||
+                !aircon::latent::unsaturatedBeforeAndAfterSerialization(model.x[i],xo) ||
+                loads.reheatCapacity>0. || loads.humidityCapacityLimited ||
+                (aircon::latent::usesPhysicalCoil(ac) && loads.coilTemp<ac.min_coil_temperature))
+                return reject("cooling_water");
+        } else if (std::abs(xi-xo)>aircon::tol::kSupplyX) return reject("heating_water");
         return feasibleRacTrial(ac,model.x[room],xi,model.x[i],flow,true,&result.rejection);
     }
 
@@ -1272,7 +1319,7 @@ struct TrialCandidate {
             const int room = model.full.colIndices[i].front();
             const double flow = directInletFlow(ac);
             if (model.water) {
-                if (!verifyMoistHeating(i,room,flow)) return false;
+                if (!verifyMoistAircon(i,room,flow)) return false;
                 continue;
             }
             if (constrained) {
@@ -1308,17 +1355,16 @@ struct TrialCandidate {
         }
     }
 
-    void commitMoistHeatingDuty(Graph& tg, const std::vector<Vertex>& aircons) const {
-        // In the verified heating circulation the coil has equal inlet/outlet
-        // water content and the set-room residual is zero. Its sensible duty
-        // is therefore the same required room load (within the checked
-        // residual). The ordinary final-state postprocess remains authoritative.
+    void commitMoistAirconDuty(Graph& tg, const std::vector<Vertex>& aircons) const {
+        // With direct return the signed enthalpy duty equals the room's
+        // verified required heat. This is the common thermal postprocess
+        // convention for non-duct units, not a change to the airflow law.
         if (!model.water) return;
         for (Vertex v : aircons) tg[v].required_heat_w = std::numeric_limits<double>::quiet_NaN();
         for (int i : model.outlets) {
             auto& ac = tg[model.retained[i]];
             const int room = model.full.colIndices[i].front();
-            ac.required_heat_w = thermal_moist_air::signedSensibleHeatW(
+            ac.required_heat_w = thermal_moist_air::signedProcessedHeatW(
                 model.x[room],model.humidityAt(ev,model.retained[room]),
                 model.x[i],model.humidityAt(ev,model.retained[i]),
                 directInletFlow(ac),true);
@@ -1349,7 +1395,7 @@ struct TrialCandidate {
         for (int i=0; i<n; ++i) tg[model.retained[i]].current_t = model.x[i];
         for (std::size_t i=0; i<model.walls.size(); ++i)
             tg[model.walls[i]].current_t = model.x[n+i];
-        commitMoistHeatingDuty(tg,ctx.topology.airconVertices);
+        commitMoistAirconDuty(tg,ctx.topology.airconVertices);
         if (solveDuct && model.duct->limited) {
             const int coil = model.outlets.front();
             auto& ac = tg[model.retained[coil]];
@@ -1398,7 +1444,7 @@ struct TrialCandidate {
             vent.refreshDensityCache();
             vent.setLastPressureConverged(true);
             thermal.syncFlowRatesFromVentilationNetwork(vent);
-            if (result.ductCoolingLimited && !constants.moistureCouplingEnabled) {
+            if (model.reducedCooling || (result.ductCoolingLimited && !constants.moistureCouplingEnabled)) {
                 // Feed the solved boundary into the upcoming moisture
                 // solve. The controller checks it again at the new return x.
                 const auto& ac = model.tg[model.retained[model.outlets.front()]];
