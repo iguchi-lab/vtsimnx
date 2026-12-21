@@ -1,5 +1,5 @@
 #include "output_series.h"
-#include "archenv/include/archenv.h"
+#include "core/humidity/material_phase.h"
 #include "simulation_data_profile.h"
 #include "simulation_runner_helpers.h"
 
@@ -138,30 +138,6 @@ double maxAbsLatentHeatChange(const std::vector<double>& prev, const std::vector
     return calculateMaxAbsDiff(prev, curr);
 }
 
-// Moist enthalpy uses the vapour enthalpy of the donating node.
-// One transfer per edge, with opposite signs and no extra sorption heat.
-static void pairedPhaseHeat(const Graph& graph, const HumidityNetworkTerms& terms,
-                            std::vector<double>& heat) {
-    for (Vertex a = 0; a < terms.phaseChangeLinks.size(); ++a) {
-        for (const auto& [b, k] : terms.phaseChangeLinks[a]) {
-            if (a > b) continue;  // symmetric adjacency
-            const Vertex i = graph[a].v > 0. ? a : b;
-            const Vertex j = i == a ? b : a;
-            const auto& air = graph[i];
-            const auto& mat = graph[j];
-            if (!(air.v > 0.) || mat.v != 0. || !(mat.moisture_capacity > 0.) ||
-                !mat.calc_x || !mat.calc_t || !air.calc_x || !air.calc_t)
-                throw std::runtime_error("phase_change requires coupled air and material nodes");
-            const double rate = k * (air.current_x - mat.current_x);
-            const double donor = rate >= 0. ? air.current_t : mat.current_t;
-            const double q = rate * (archenv::LATENT_HEAT_VAPORIZATION +
-                                     archenv::SPECIFIC_HEAT_WATER_VAPOR * donor);
-            heat[i] -= q;
-            heat[j] += q;
-        }
-    }
-}
-
 void updateLatentFromPhaseChange(const Graph& graph,
                                  const MoistureBalanceTerms& bal,
                                  double relaxation,
@@ -177,7 +153,10 @@ void updateLatentFromPhaseChange(const Graph& graph,
     const double L = PhysicalConstants::LATENT_HEAT_VAPORIZATION;
 
     std::vector<double> qRaw(nV, 0.0);
-    if (moistTerms) pairedPhaseHeat(graph, *moistTerms, qRaw);
+    if (moistTerms) core::humidity::forEachPhaseHeat(graph, *moistTerms,
+        [&](Vertex v){ return graph[v].current_t; },
+        [&](Vertex v){ return graph[v].current_x; },
+        [&](Vertex a, Vertex m, const auto& q){ qRaw[a] -= q.watts; qRaw[m] += q.watts; });
     bool oscillating = false;
     for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
         const size_t i = static_cast<size_t>(v);

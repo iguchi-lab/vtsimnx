@@ -412,14 +412,15 @@ bool recoveryBoundarySettled(InnerCouplingContext& ctx,
 
 bool solveCoupledTrial(InnerCouplingContext& ctx, detail::InnerCouplingState& state,
                        detail::CouplingObserver& observer, CoupledStepData& step,
-                       const std::string& loopMeta, bool hvacTrial, bool automatic) {
+                       const std::string& loopMeta, bool hvacTrial, bool automatic,
+                       const SeparatedHeatSources& heatSources) {
     auto* metrics = ctx.metrics;
     // Unlike a dry shortcut this trial must pass through the fan search,
     // humidity/latent iteration and outer controls. Snapshot before solving.
     const bool hvacSolved = hvacTrial &&
         beta_coupling::tryPrediction(ctx.ventilation, ctx.thermal, ctx.constants, ctx.logs,
                                      automatic && metrics ? &metrics->autoRejection : nullptr, state.solveDuct,
-                                     &ctx.refreshDuctLimit, &ctx.humidity);
+                                     &ctx.refreshDuctLimit, &ctx.humidity, &heatSources.humidityLatent);
     if (automatic && hvacTrial && metrics) {
         metrics->autoAttempted = true;
         metrics->autoSolved = hvacSolved;
@@ -854,7 +855,7 @@ void runInnerCoupling(InnerCouplingContext& ctx,
         const std::string loopMeta =
             appendLoopMeta(meta, outerLogIndex, static_cast<int>(coupledIter));
         const bool hvacSolved = solveCoupledTrial(ctx, state, observer, step, loopMeta,
-                                                  hvacTrial, automatic);
+                                                  hvacTrial, automatic, heatSources);
 
         auto trial = evaluateFanTrial(ctx, state, observer, fanPolicy, hvacSolved, logEnabled);
         if (!trial) continue;
