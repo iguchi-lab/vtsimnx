@@ -1,7 +1,9 @@
+#include "core/ventilation/pressure_fallback_lm.h"
 #include "core/ventilation/pressure_solver_impl.h"
 #include "core/ventilation/pressure_ceres_trials.h"
 #include "core/ventilation/pressure_fallback_solver.h"
-#include "core/ventilation/pressure_constraints.h"
+#include "core/ventilation/pressure_native_constraints.h"
+#include "core/ventilation/pressure_newton_ceres.h"
 #include "core/ventilation/pressure_solver_internal.h"
 #include "core/ventilation/pressure_solver_trial_spec.h"
 #include "network/ventilation_network.h"
@@ -26,10 +28,10 @@ PressureFallbackSolver::AggregateSolveResult PressureFallbackSolver::solveAggreg
     auto& vToParamIdx = result.mapping.vertexToParamIndex;
     result.pressures = initializeAggregatePressures(g, result.mapping, prevPressureMap);
 
-    ceres::Problem aggregateProblem;
+    ventilation::native_pressure::ProblemBuilder builder;
     result.superCount = *std::max_element(partition.groupOfVertex.begin(), partition.groupOfVertex.end()) + 1;
     setupAggregateProblem(
-        aggregateProblem,
+        builder,
         result.mapping,
         g,
         partition.vertices,
@@ -39,14 +41,22 @@ PressureFallbackSolver::AggregateSolveResult PressureFallbackSolver::solveAggreg
         result.superCount,
         partition.incidentEdgesByVertex);
 
-    bool aggregateConverged = false;
+    // A converged aggregate is only a seed. Full-node acceptance remains mandatory.
+    bool aggregateConverged = ventilation::tryFallbackLm(
+        builder.view(), ventilation::makePressureSolverTolerances(constants).massBalanceMaxAbs,
+        constants.maxInnerIterations, result.summary, [] { return true; });
+    std::unique_ptr<ceres::Problem> fallback;
+    auto aggregateProblem = [&]() -> ceres::Problem& {
+        if (!fallback) fallback = ventilation::pressureCeresProblem(builder.view());
+        return *fallback;
+    };
     auto tryAggregateTrial = [&](const std::string& label,
                          const std::function<void(ceres::Solver::Options&)>& configure,
                          bool normalizeFlowResiduals = false) {
         if (aggregateConverged) return;
         auto r = trials.runSolverTrial(label,
                                        /*successLog=*/"",
-                                       aggregateProblem,
+                                       aggregateProblem(),
                                        result.summary,
                                        constants.ventilationTolerance,
                                        configure,
@@ -69,7 +79,7 @@ PressureFallbackSolver::AggregateSolveResult PressureFallbackSolver::solveAggreg
         fallbackLog(2, "[集約-⑤] 段階的緩和法でソルバーを再実行します");
         auto r = trials.runTwoStageRelaxation(
             constants,
-            aggregateProblem,
+            aggregateProblem(),
             result.summary,
             "[集約-⑤] 段階1",
             "[集約-⑤] 段階2",
@@ -96,7 +106,7 @@ PressureFallbackSolver::AggregateSolveResult PressureFallbackSolver::solveAggreg
         const double refCost = result.summary.final_cost;
         auto r = trials.runUltraPreciseTrial(
             constants,
-            aggregateProblem,
+            aggregateProblem(),
             result.summary,
             "[集約-⑦] 超精密設定",
             refCost,
@@ -224,7 +234,7 @@ std::vector<double> PressureFallbackSolver::initializeAggregatePressures(
 }
 
 void PressureFallbackSolver::setupAggregateProblem(
-    ceres::Problem& aggregateProblem,
+    ventilation::native_pressure::ProblemBuilder& builder,
     const AggregateMapping& mapping,
     Graph& graph,
     const std::vector<Vertex>& vertices,
@@ -236,7 +246,7 @@ void PressureFallbackSolver::setupAggregateProblem(
     const auto* density = owner_.network_.densityCache();
 
     auto addNodeResidual = [&](Vertex nodeVertex) {
-        PressureConstraints::addFlowBalanceConstraint(aggregateProblem, nodeVertex, graph,
+        builder.addFlowBalance({nodeVertex}, true, graph,
             mapping.vertexToParamIndexVec, incidentEdgesByVertex, density, aggregatePressures);
     };
 
@@ -256,7 +266,7 @@ void PressureFallbackSolver::setupAggregateProblem(
 
         for (const auto& gv : groupVertices) {
             if (gv.empty()) continue;
-            PressureConstraints::addGroupFlowBalanceConstraint(aggregateProblem, gv, graph,
+            builder.addFlowBalance(gv, false, graph,
                 mapping.vertexToParamIndexVec, incidentEdgesByVertex, density, aggregatePressures);
         }
 
@@ -286,10 +296,7 @@ void PressureFallbackSolver::setupAggregateProblem(
                 continue;
             }
             const double target = groupMean[gid] / static_cast<double>(groupCount[gid]);
-            aggregateProblem.AddResidualBlock(
-                PressureConstraints::createSoftAnchorConstraint(0, target, /*weight=*/1e-9, 1),
-                nullptr,
-                &aggregatePressures[idx]);
+            builder.addSoftAnchor(aggregatePressures[idx], target, /*weight=*/1e-9);
         }
     } else {
         const auto& keyToVertex = owner_.network_.getKeyToVertex();
@@ -303,8 +310,7 @@ void PressureFallbackSolver::setupAggregateProblem(
     }
 
     // 固定圧境界のない連結成分ごとにゲージを1つだけ固定（全グループへの強固定はしない）。
-    PressureConstraints::addPressureGaugeAnchors(
-        aggregateProblem,
+    builder.addGaugeAnchors(
         graph,
         mapping.vertexToParamIndexVec,
         aggregatePressures,

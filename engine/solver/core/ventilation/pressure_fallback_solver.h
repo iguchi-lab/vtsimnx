@@ -5,7 +5,6 @@
 #include "core/ventilation/edge_mutation_guard.h"
 
 #include "core/ventilation/pressure_search_summary.h"
-#include <ceres/ceres.h>
 
 #include <functional>
 #include <limits>
@@ -14,6 +13,8 @@
 #include <string>
 #include <utility>
 #include <vector>
+
+namespace ventilation::native_pressure { class ProblemBuilder; }
 
 // Fallback 経路（partition / aggregate / mutation / full-node / decision）。
 // 型もここへ閉じ、公開 PressureSolver ヘッダには出さない。
@@ -105,7 +106,7 @@ private:
         const AggregateMapping& mapping,
         const PressureMap& prevPressureMap);
     void setupAggregateProblem(
-        ceres::Problem& problem,
+        ventilation::native_pressure::ProblemBuilder& problem,
         const AggregateMapping& mapping,
         Graph& graph,
         const std::vector<Vertex>& vertices,
@@ -119,7 +120,7 @@ private:
         const PressureMap& aggregatePressureMap);
     bool runFullNodeTrials(
         const SimulationConstants& constants,
-        ceres::Problem& fullProblem,
+        const ventilation::PressureNewtonProblem& native,
         ventilation::PressureSearchSummary& fullSummary,
         FullNodeSetup& setup,
         double massBalanceMaxAbs,
