@@ -35,6 +35,17 @@ def run(exe, root, model, mode, detailed=False):
         raise RuntimeError(f"{mode} failed: {(root/'stderr.txt').read_text()[-3000:]}")
     meta=json.loads(out.read_bytes())
     if meta["status"]!="ok":
+        for path in root.rglob("solver.log"):
+            with path.open(errors="replace") as src:
+                from collections import deque
+                tail=deque(maxlen=100)
+                for line in src:
+                    if "タイムステップ終了" in line:
+                        prev=line
+                    if "beta-coupling" in line:
+                        last=line
+                    tail.append(line)
+                print("ERRORLOG",mode,locals().get("prev"),locals().get("last"),"".join(tail),flush=True)
         raise RuntimeError(str(meta.get("error",meta["status"])))
     counts=Counter()
     if detailed:
@@ -128,7 +139,12 @@ def main():
         outputs={}
         order=("base","head") if (args.grade+int(args.gap*2)+(args.system=="05p"))%2==0 else ("head","base")
         for mode in order:
-            seconds,out,counts=run(executables[mode],root/mode,model,mode,True)
+            print("BEGIN",mode,row["input_sha256"],flush=True)
+            try:
+                seconds,out,counts=run(executables[mode],root/mode,model,mode,True)
+            except RuntimeError as error:
+                print("FAILED_SOLVE",mode,error,flush=True)
+                continue
             row.setdefault("ptx",{})[mode]=counts
             print("PTX_TRIALS",mode,json.dumps(counts),flush=True)
             assert (root/mode/"input.json").read_bytes()==data
@@ -143,6 +159,7 @@ def main():
             metrics=json.loads(out.read_bytes())["metrics"]
             pressure_counts(metrics)
             row["counts"][mode]={k:metrics.get(k) for k in ("coupled_iterations","pressure_solve_calls","pressure_ceres_calls","pressure_ceres_refinement","pressure_ceres_after_newton","pressure_ceres_other","aircon_recalc_total")}
+        assert len(outputs)==2,"Incomplete paired run"
         row["differences"]=compare(model,outputs["base"],outputs["head"])
         args.output.parent.mkdir(parents=True,exist_ok=True)
         args.output.write_text(json.dumps(row,ensure_ascii=False,allow_nan=False,indent=1))
