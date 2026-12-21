@@ -42,6 +42,7 @@ set(VENTILATION_PRESSURE_SOURCES
     core/ventilation/pressure_newton.cpp
     core/ventilation/pressure_mixed_passive.cpp
     core/ventilation/pressure_mixed_passive_network.cpp
+    core/ventilation/pressure_coordinate_fan.cpp
     core/ventilation/pressure_solver_fallback.cpp
     core/ventilation/pressure_solver_fallback_partition.cpp
     core/ventilation/pressure_solver_fallback_aggregate.cpp
