@@ -471,6 +471,14 @@ AirconController::HumidityRecoveryOutcome AirconController::recoverHumiditySpare
     return changed ? HumidityRecoveryOutcome::BracketMoved : HumidityRecoveryOutcome::Unchanged;
 }
 
+static bool usesMultiDuctPtx(const VentilationNetwork& vent, const ThermalNetwork& thermal,
+                             const SimulationConstants& constants, std::size_t count) {
+    if (!constants.moistEnthalpyEnabled || count < 2) return false;
+    const char* mode = beta_coupling::selectedMode(vent, thermal, constants);
+    return mode && std::string_view(mode) == "newton_moist_coupled" &&
+           beta_coupling::reducedMoistTopology(thermal);
+}
+
 bool AirconController::checkAndAdjustCapacity(ThermalNetwork& thermalNetwork,
                                               VentilationNetwork& ventNetwork,
                                               const SimulationConstants& constants,
@@ -523,10 +531,7 @@ bool AirconController::checkAndAdjustCapacity(ThermalNetwork& thermalNetwork,
             nodeProps, moistEnthalpyEnabled_);
         candidates.push_back({airconKey, context, loads});
     }
-    const char* mode = moistEnthalpyEnabled_ && candidates.size() > 1
-        ? beta_coupling::selectedMode(ventNetwork, thermalNetwork, constants) : nullptr;
-    const bool multiDuctPtx = mode && std::string_view(mode) == "newton_moist_coupled" &&
-        beta_coupling::reducedMoistTopology(thermalNetwork);
+    const bool multiDuctPtx = usesMultiDuctPtx(ventNetwork, thermalNetwork, constants, candidates.size());
     bool boundariesChanged = false;
     const bool preciseBoundary = ductCapacityLimited || (point && point->ownsSpeed());
     const double boundaryTol = preciseBoundary ? std::min(xTol, aircon::tol::kSupplyX) : xTol;
