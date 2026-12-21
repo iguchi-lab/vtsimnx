@@ -205,5 +205,5 @@ def test_passive_moist_pt_keeps_hrv_sequential(summer, solver_workdir, monkeypat
     base, _ = run("base_hrv")
     monkeypatch.setenv("VTSIMNX_BETA_MOIST_PT", "newton_moist_repeat")
     head, log = run("passive_pt_hrv")
-    assert "[beta-coupling] newton_moist_repeat" not in log
+    assert "[beta-coupling] newton_moist_coupled" not in log
     assert head == base

@@ -429,29 +429,20 @@ void moistDirect(SimulationConstants c) {
     check(!selectedMode(vent,thermal,c), "no automatic moist Newton");
     setenv("VTSIMNX_BETA_MOIST_PT","newton_moist_repeat",1);
     const char* moistMode = selectedMode(vent,thermal,c);
-    check(moistMode && std::string(moistMode) == "newton_moist_repeat", "independent opt-in");
+    check(moistMode && std::string(moistMode) == "newton_moist_coupled", "legacy alias uses reduced PTX");
     setenv("VTSIMNX_BETA_COUPLING","0",1);
     check(std::string(selectedMode(vent,thermal,c)) == "0", "legacy sequential override");
     unsetenv("VTSIMNX_BETA_COUPLING");
     auto sensible = c;
     sensible.moistEnthalpyEnabled = false;
     const char* ordinaryMode = selectedMode(vent,thermal,sensible);
-    check(!ordinaryMode || std::string(ordinaryMode) != "newton_moist_repeat", "no enthalpy activation");
+    check(!ordinaryMode || std::string(ordinaryMode) != "newton_moist_coupled", "no enthalpy activation");
     unsetenv("VTSIMNX_BETA_MOIST_PT");
 
     auto unsupported = c;
     unsupported.ventilationMoistDensity = true;
-    check(!predict(vent,thermal,unsupported,Method::MoistNewton).accepted &&
+    check(!predict(vent,thermal,unsupported,Method::MoistReducedNewton).accepted &&
           a.current_p == 3., "unsupported density leaves pressure unchanged");
-    const auto result = predict(vent,thermal,c,Method::MoistNewton);
-    check(result.accepted && result.fullHeatResidual < 1e-5 &&
-          std::abs(a.current_p-4.) < 1e-6, "symmetric pressure solve");
-    const double expected = (archenv::total_enthalpy_from_x(24.,0.010) -
-        0.008*archenv::LATENT_HEAT_VAPORIZATION)/archenv::air_specific_heat(0.008);
-    check(std::abs(room.current_t-expected) < 1e-6 && room.current_t == a.current_t,
-          "fixed-X enthalpy balance before the humidity update");
-    check(room.current_x == 0.008 && a.current_x == 0.008,
-          "PT must not overwrite humidity");
     // Without timestep history, a reduced water solve cannot be attempted.
     check(!predict(vent,thermal,c,Method::MoistReducedNewton).accepted,
           "missing water history rejects reduced PT");

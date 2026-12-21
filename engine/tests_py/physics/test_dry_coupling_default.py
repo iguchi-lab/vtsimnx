@@ -44,7 +44,7 @@ def test_moist_newton_vs_sequential(solver_workdir, monkeypatch, dt, balance):
 @pytest.mark.parametrize("source", ["vapor_injection", "room_evaporation"])
 def test_moist_newton_sources(solver_workdir, monkeypatch, dt, dry_storage, source):
     _check_non_hvac(solver_workdir, monkeypatch, dt, "mass", humidity=True, enthalpy=True,
-                    moist_trial="newton_moist_repeat", dry_storage=dry_storage, source=source)
+                    moist_trial="newton_moist_coupled", dry_storage=dry_storage, source=source)
 
 
 @pytest.mark.parametrize("dt", [60, 300, 600, 3600])
@@ -52,7 +52,7 @@ def test_moist_newton_sources(solver_workdir, monkeypatch, dt, dry_storage, sour
 @pytest.mark.parametrize("initial", [.002, .008])
 def test_moist_newton_buffer(solver_workdir, monkeypatch, dt, balance, initial):
     _check_non_hvac(solver_workdir, monkeypatch, dt, balance, humidity=True, enthalpy=True,
-                    moist_trial="newton_moist_repeat", buffer_initial=initial)
+                    moist_trial="newton_moist_coupled", buffer_initial=initial)
 
 
 @pytest.mark.parametrize("dt", [60, 300, 600, 3600])
@@ -137,14 +137,12 @@ def _check_non_hvac(solver_workdir, monkeypatch, dt, balance, humidity, enthalpy
     new = solve(moist_trial or seed_mode)
     assert "[beta-coupling]" not in ref[-1]
     if moist_trial:
-        trials = [line for line in new[-1].splitlines() if f"[beta-coupling] {moist_trial} " in line]
-        if moist_trial == "newton_moist_coupled":
-            assert len(trials) >= 6, trials
-            expected = 3 if buffer_initial is not None else 2
-            assert any("accepted=1" in line and f"xEliminated={expected} " in line
-                       for line in trials), trials
-        else:
-            assert len(trials) > 6, trials
+        # Both the legacy name and the new name select the single reduced method.
+        trials = [line for line in new[-1].splitlines() if "[beta-coupling] newton_moist_coupled " in line]
+        assert len(trials) >= 6, trials
+        expected = 3 if buffer_initial is not None else 2
+        assert any("accepted=1" in line and f"xEliminated={expected} " in line
+                   for line in trials), trials
         assert all(("direct=1" in line) == ("accepted=1" in line) for line in trials)
         assert any("accepted=1" in line for line in trials), trials
     elif seed_mode:
@@ -267,8 +265,8 @@ def test_moist_newton_fallback_is_sequential(solver_workdir, monkeypatch, unsupp
 
     ref, _ = run("0")
     trial, log = run("newton_moist_repeat")
-    assert "[beta-coupling] newton_moist_repeat accepted=0" in log
-    assert "[beta-coupling] newton_moist_repeat accepted=1" not in log
+    assert "[beta-coupling] newton_moist_coupled accepted=0" in log
+    assert "[beta-coupling] newton_moist_coupled accepted=1" not in log
     assert trial == ref
 
 
@@ -317,12 +315,12 @@ def test_moist_newton_direct_return_fallback(solver_workdir, monkeypatch, dt, op
 
     ref, _ = run("0")
     trial, log = run("newton_moist_repeat")
-    assert "[beta-coupling] newton_moist_repeat accepted=0" in log
-    assert "[beta-coupling] newton_moist_repeat accepted=1" not in log
+    assert "[beta-coupling] newton_moist_coupled accepted=0" in log
+    assert "[beta-coupling] newton_moist_coupled accepted=1" not in log
     assert trial == ref
     default, _ = run(None)
     independent, log = run("newton_moist_repeat", independent=True)
-    assert "[beta-coupling] newton_moist_repeat" not in log
+    assert "[beta-coupling] newton_moist_coupled" not in log
     assert independent == default
 
 
@@ -359,5 +357,5 @@ def test_passive_moist_pt_keeps_duct_hrv_sequential(solver_workdir, monkeypatch,
     base, _ = run("base_duct_hrv")
     monkeypatch.setenv("VTSIMNX_BETA_MOIST_PT", "newton_moist_repeat")
     head, log = run("passive_pt_duct_hrv")
-    assert "[beta-coupling] newton_moist_repeat" not in log
+    assert "[beta-coupling] newton_moist_coupled" not in log
     assert head == base

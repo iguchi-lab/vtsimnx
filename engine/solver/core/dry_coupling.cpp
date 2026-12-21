@@ -267,7 +267,7 @@ struct Model {
 
     Model(const VentilationNetwork& ventilation, ThermalNetwork& thermal, Method method)
         : vent(ventilation), vg(ventilation.getGraph()), tg(thermal.getGraph()),
-          scratch((method == Method::MoistNewton || method == Method::MoistReducedNewton)
+          scratch(method == Method::MoistReducedNewton
                   ? std::make_unique<Assembly>() : nullptr),
           plan(scratch ? *scratch : workspace(thermal)),
           pi(plan.pi), ti(plan.ti), retained(plan.retained), walls(plan.walls), full(plan.full) {}
@@ -1260,12 +1260,12 @@ struct TrialCandidate {
 
 static bool isDirectMethod(Method method) {
     return method == Method::HvacNewton || method == Method::DirectNewton ||
-           method == Method::MoistNewton || method == Method::MoistReducedNewton;
+           method == Method::MoistReducedNewton;
 }
 
 static bool supportsTrial(const SimulationConstants& c, Method method, bool duct) {
     if (!c.pressureCalc || !c.temperatureCalc) return false;
-    if (method == Method::MoistNewton || method == Method::MoistReducedNewton)
+    if (method == Method::MoistReducedNewton)
         return c.humidityCalc && c.moistEnthalpyEnabled && c.moistureCouplingEnabled &&
                c.temperatureRelaxation == 1. && c.humidityRelaxation == 1. && !duct;
     return !c.moistEnthalpyEnabled && (!c.humidityCalc || method == Method::HvacNewton);
@@ -1280,7 +1280,7 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
         return result;
     };
     const bool hvac = method == Method::HvacNewton;
-    const bool moistTrial = method == Method::MoistNewton || method == Method::MoistReducedNewton;
+    const bool moistTrial = method == Method::MoistReducedNewton;
     if (!supportsTrial(constants,method,solveDuct)) return reject("unsupported_mode");
     auto& graph = vent.getGraph();
     const bool direct = isDirectMethod(method);
@@ -1289,7 +1289,7 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
     ventilation::flow_curve::applySimulationTuning(constants);
     Model model(vent,thermal,method);
     if (moistTrial && !model.prepareMoist(thermal,constants)) return reject("moist_ineligible");
-    if (method == Method::MoistReducedNewton && !model.prepareReducedHumidity(thermal,constants,humidity))
+    if (moistTrial && !model.prepareReducedHumidity(thermal,constants,humidity))
         return reject("humidity_elimination_ineligible");
     if (!model.build(thermal,result,hvac,profile)) return reject("model_build");
     if (profile) profile->enter(NewtonProfile::Iteration);
@@ -1355,7 +1355,6 @@ namespace {
 std::optional<Method> predictionMethod(std::string_view mode) {
     if (mode == "auto_hvac" || mode == "newton_hvac") return Method::HvacNewton;
     if (mode == "newton_direct") return Method::DirectNewton;
-    if (mode == "newton_moist_repeat") return Method::MoistNewton;
     if (mode == "newton_moist_coupled") return Method::MoistReducedNewton;
     // Historical comparison-mode names are accepted as warm-start aliases.
     if (mode == "newton" || mode == "anderson" || mode == "picard") return Method::Newton;
