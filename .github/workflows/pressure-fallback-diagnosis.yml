@@ -39,17 +39,17 @@ jobs:
         timeout-minutes: 15
         run: |
           for i in {1..50}; do
-            if gh api "repos/$GITHUB_REPOSITORY/actions/runs/50732172782/artifacts" --jq '.artifacts[] | select(.name=="solver-release" and .expired==false) | .name' | grep -qx solver-release; then exit 0; fi
+            if gh api "repos/$GITHUB_REPOSITORY/actions/runs/50733472251/artifacts" --jq '.artifacts[] | select(.name=="solver-release" and .expired==false) | .name' | grep -qx solver-release; then exit 0; fi
             sleep 15
           done
           exit 1
-      - name: Download candidate solver (#618)
+      - name: Download candidate solver (#620)
         uses: actions/download-artifact@v4
         with:
           name: solver-release
           path: engine/build
           github-token: ${{ secrets.GITHUB_TOKEN }}
-          run-id: 50732172782
+          run-id: 50733472251
       - name: Download parent solver (#613)
         uses: actions/download-artifact@v4
         with:

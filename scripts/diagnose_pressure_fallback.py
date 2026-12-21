@@ -31,7 +31,7 @@ def main():
                     count["newton"]+=1
                     if "Newton: 未収束" in l:
                         count["failed"]+=1
-                        why=re.search(r"理由=(.*?) → Ceres",l)
+                        why=re.search(r"理由=(.*?) → (?:Ceres|物理検査)",l)
                         reason=why.group(1) if why else "unknown"
                         reasons[reason]+=1
                         cost=re.search(r"cost=([0-9.eE+-]+)",l)
