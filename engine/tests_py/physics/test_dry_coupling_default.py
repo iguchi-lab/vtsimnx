@@ -185,13 +185,25 @@ def test_reduced_ptx_keeps_surface_drain(solver_workdir, monkeypatch, dt, balanc
         prev_t, prev_x = ta[k], xa[k]
 
 
+@pytest.mark.parametrize("dt", [60, 300, 600, 3600])
+@pytest.mark.parametrize("source", [None, "vapor_injection"])
+@pytest.mark.parametrize("buffer_initial", [None, .008])
+def test_reduced_ptx_moist_density(solver_workdir, monkeypatch, dt, source, buffer_initial):
+    _check_non_hvac(solver_workdir, monkeypatch, dt, "mass", humidity=True, enthalpy=True,
+                    moist_trial="newton_moist_coupled", buffer_initial=buffer_initial,
+                    source=source, moist_density=True)
+
+
 def _check_non_hvac(solver_workdir, monkeypatch, dt, balance, humidity, enthalpy=False,
                     moist_trial=None, dry_storage=True, source=None, buffer_initial=None, seed_mode=None,
-                    wall_count=0, concentration_basis=None):
+                    wall_count=0, concentration_basis=None, moist_density=False):
     raw = _raw_two_room_opening_case()
     raw["simulation"]["index"].update(
         timestep=dt, end=(datetime(2000, 1, 1) + timedelta(seconds=5 * dt)).isoformat())
     raw["simulation"]["ventilation_balance"] = balance
+    if moist_density:
+        raw["simulation"]["ventilation_density"] = "moist"
+        raw["simulation"]["ventilation_opening_density"] = "upwind"
     raw["nodes"][0]["p"] = [20., 20., -20., -20., 20., 20.]
     raw["nodes"][1]["t"] = [5.] * 6
     edges = ("out_h->room_a", "room_a->room_b", "room_b->out_l")
@@ -331,6 +343,21 @@ def _check_non_hvac(solver_workdir, monkeypatch, dt, balance, humidity, enthalpy
         assert (m2[k] > 0) == (k not in (2, 3))
         assert abs(m1[k] - m2[k]) < 2e-6
         assert abs(m2[k] - m3[k]) < 2e-6
+        if moist_density:
+            # Independent ideal-gas density and opening-law audit at the
+            # accepted P/T/X, not the solver's density/heat-rate diagnostics.
+            ps = (raw["nodes"][0]["p"][k], new[2][0][k], new[2][1][k], 0.)
+            ts = (10., ta[k], tb[k], 5.)
+            xs = (.006, xa[k], xb[k], .003)
+            for j, area in enumerate((.5, 1., .5)):
+                q = new[1][j][k]
+                upstream = j if q >= 0. else j+1
+                dry = 101325./(287.055*(ts[upstream]+273.15))/(1.+xs[upstream]/.622)
+                rho = dry*(1.+xs[upstream])
+                dp = ps[j]-ps[j+1]
+                expected = .7*area*(2.*abs(dp)/rho)**.5*(1. if dp >= 0. else -1.)
+                assert q == pytest.approx(expected, abs=2e-6, rel=0.)
+                assert new[3][j][k] == pytest.approx(q*dry, abs=2e-6, rel=0.)
         qa = 1006. * (max(m1[k], 0.) * (10. - ta[k]) +
                      max(-m2[k], 0.) * (tb[k] - ta[k])) + 10. * (tb[k] - ta[k])
         qb = 1006. * (max(m2[k], 0.) * (ta[k] - tb[k]) +
@@ -409,15 +436,16 @@ def test_dry_default_only_applies_to_supported_inputs(solver_workdir, monkeypatc
     assert "[beta-coupling]" not in read_solver_log(art, out)
 
 
-@pytest.mark.parametrize("unsupported", ["moist_density", "relaxed", "disabled"])
+@pytest.mark.parametrize("unsupported", ["moist_density_massless", "relaxed", "disabled"])
 def test_moist_newton_fallback_is_sequential(solver_workdir, monkeypatch, unsupported):
     raw = _raw_two_room_opening_case()
     sim = raw["simulation"]
     sim["calc_flag"]["x"] = True
     sim["coupling"] = {"moisture_enabled": True, "moist_enthalpy_enabled": unsupported != "disabled"}
-    if unsupported == "moist_density":
+    if unsupported == "moist_density_massless":
         sim["ventilation_density"] = "moist"
         sim["ventilation_balance"] = "mass"
+        raw["nodes"][2]["v"] = 0.
     elif unsupported == "relaxed":
         sim["coupling"]["temperature_relaxation"] = 0.5
     for node, x in zip(raw["nodes"], (.006, .003, .004, .005)):
