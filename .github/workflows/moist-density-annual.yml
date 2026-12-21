@@ -1,0 +1,57 @@
+name: Issue 416 annual passive moist density PTX
+on:
+  pull_request:
+    branches: [main]
+    paths: [scripts/validate_moist_density_annual.py, .github/workflows/moist-density-annual.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        buffer: [0, 1]
+        generation: [0, 1]
+        wind: [3, 20]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install dependencies
+        run: |
+          bash engine/scripts/install_solver_apt_deps.sh
+          python -m pip install ".[dev,engine]"
+      - name: Download baseline PR 685 (main 4b5a97b5)
+        uses: actions/download-artifact@v4
+        with:
+          name: solver-release
+          path: baseline
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50819498740
+      - name: Download PR 689 candidate
+        uses: actions/download-artifact@v4
+        with:
+          name: solver-release
+          path: engine/build
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50821470154
+      - name: Paired annual run and independent laws/balances
+        env:
+          PYTHONPATH: ".:engine"
+          OMP_NUM_THREADS: "1"
+          OPENBLAS_NUM_THREADS: "1"
+          MKL_NUM_THREADS: "1"
+        run: |
+          chmod +x baseline/vtsimnx_solver engine/build/vtsimnx_solver
+          python scripts/validate_moist_density_annual.py --base baseline/vtsimnx_solver --head engine/build/vtsimnx_solver --buffer ${{ matrix.buffer }} --generation ${{ matrix.generation }} --wind ${{ matrix.wind }} --output report.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: density-annual-${{ matrix.buffer }}-${{ matrix.generation }}-${{ matrix.wind }}
+          path: report.json
+          if-no-files-found: ignore
