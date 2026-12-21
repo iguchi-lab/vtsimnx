@@ -2,6 +2,7 @@
 #include "core/dry_coupling.h"
 #include "aircon/aircon_airflow.h"
 #include "hrv/hrv_controller.h"
+#include "network/humidity_network.h"
 
 #include <boost/range/iterator_range.hpp>
 
@@ -58,11 +59,24 @@ const char* moistPtMode(const ThermalNetwork& thermal, const SimulationConstants
 
 bool passiveMoistTopology(const ThermalNetwork& thermal) {
     const auto& graph = thermal.getGraph();
-    int pt = 0, x = 0;
+    int pt = 0, x = 0, units = 0, recoveries = 0;
     for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
         const auto& node = graph[v];
-        if (node.type == "aircon") return false;
+        if (node.type == "aircon") {
+            // First equipment extension: one direct-return heating unit,
+            // strictly inside the setpoint-controlled, fixed-flow domain.
+            // The actual circulation topology and capacity are checked by Model.
+            if (++units > 1 || !node.on || !node.calc_t || node.calc_p ||
+                node.current_mode != AirconRequestedMode::Heating ||
+                node.aircon_control_state != AirconControlState::SetpointControlled ||
+                node.control_mode != AirconControlMode::TemperaturePriority ||
+                (node.model != "RAC" && node.model != "CRIEPI") ||
+                node.in_node != node.set_node || node.v != 0. ||
+                node.moisture_capacity != 0. || node.aircon_moisture_removal_kg_s != 0.)
+                return false;
+        }
         if (node.type == "hrv") {
+            ++recoveries;
             const auto p = hrv::readParams(node);
             if (p.exhaust_node.empty() || node.calc_t || node.calc_x) return false;
             // Supply and exhaust are auxiliary T and linear X rows.
@@ -76,10 +90,10 @@ bool passiveMoistTopology(const ThermalNetwork& thermal) {
             continue;
         }
         pt += static_cast<int>(node.calc_p) + static_cast<int>(node.calc_t);
-        x += static_cast<int>(node.calc_x);
+        x += static_cast<int>(humiditySolveNode(node));
         if (pt > kPassiveMoistUnknownLimit || x > kPassiveMoistUnknownLimit) return false;
     }
-    return true;
+    return !(units && recoveries);
 }
 
 const char* selectedMode(const VentilationNetwork& vent, const ThermalNetwork& thermal,

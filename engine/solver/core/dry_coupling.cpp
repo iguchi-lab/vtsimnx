@@ -325,7 +325,7 @@ struct Model {
         // outer phase trial; buildTerms includes the same scheduled drain
         // used by the sequential solve. The ordinary outer phase checks
         // still update the rates and reject a saturated candidate.
-        // Coil boundaries and material latent feedback remain excluded.
+        // Active dehumidification boundaries and material latent feedback remain excluded.
         water=std::make_unique<ReducedHumidity>(net,constants,existing);
         water->base.resize(count);
         water->storage.assign(count,0.);
@@ -608,6 +608,36 @@ struct Model {
         return true;
     }
 
+    // A massless direct-return heating coil owns no moisture or storage
+    // equation other than the common mixing row. Prove the actual topology
+    // rather than inferring it from the equipment name alone.
+    bool fixedHeatingCirculation(Vertex coil) const {
+        const auto& ac = tg[coil];
+        double inlet = 0., supply = 0.;
+        unsigned inCount = 0, outCount = 0;
+        for (auto e : boost::make_iterator_range(boost::edges(vg))) {
+            const auto& a = vg[boost::source(e,vg)].key;
+            const auto& b = vg[boost::target(e,vg)].key;
+            if (a != ac.key && b != ac.key) continue;
+            const auto& branch = vg[e];
+            if (!branch.current_enabled) continue;
+            if (FlowCalculation::resolveFlowLaw(branch) != FlowCalculation::FlowLaw::FixedVolume ||
+                branch.current_humidity_generation != 0. ||
+                !(branch.current_vol > 0.)) return false;
+            if (a == ac.in_node && b == ac.key) {
+                inlet += branch.current_vol; ++inCount;
+            } else if (a == ac.key && b == ac.set_node) {
+                supply += branch.current_vol; ++outCount;
+            } else return false;
+        }
+        for (auto e : boost::make_iterator_range(boost::edges(tg))) {
+            if (boost::source(e,tg) != coil && boost::target(e,tg) != coil) continue;
+            if (tg[e].current_enabled && (tg[e].type != "advection" ||
+                                          tg[e].moisture_conductance != 0.)) return false;
+        }
+        return inCount == 1 && outCount == 1 && inlet == supply;
+    }
+
     bool build(ThermalNetwork& net, Result& result, bool hvac, NewtonProfile* profile) {
         for (auto e : boost::make_iterator_range(boost::edges(vg)))
             if (FlowCalculation::resolveFlowLaw(vg[e]) == FlowCalculation::FlowLaw::Unknown) return false;
@@ -615,7 +645,8 @@ struct Model {
         std::vector<bool> extra(boost::num_vertices(tg),false);
         for (auto v : boost::make_iterator_range(boost::vertices(tg))) {
             const auto& unit = tg[v];
-            if (unit.type == "aircon" && (!hvac || !unit.calc_t)) return false;
+            if (unit.type == "aircon" &&
+                (!unit.calc_t || (!hvac && (!water || !fixedHeatingCirculation(v))))) return false;
             if (unit.type != "hrv") continue;
             if ((!hvac && !water) || unit.calc_t || extra[v]) return false;
             auto oa = keys.find(unit.outside_node), ra = keys.find(unit.in_node);
@@ -1206,8 +1237,27 @@ struct TrialCandidate {
         return false;
     }
 
-    bool verifyDirect(const SimulationConstants& constants) const {
+    double directInletFlow(const VertexProperties& ac) const {
         const auto& graph = model.vg;
+        double flow = 0.;
+        for (const auto& f : model.stagedFlows) {
+            const auto& a = graph[boost::source(f.edge,graph)].key;
+            const auto& b = graph[boost::target(f.edge,graph)].key;
+            if (a==ac.in_node && b==ac.key && f.volume>0.) flow += f.volume*f.ratio;
+            if (b==ac.in_node && a==ac.key && f.volume<0.) flow -= f.volume*f.ratio;
+        }
+        return flow;
+    }
+
+    bool verifyMoistHeating(int i, int room, double flow) const {
+        const auto& ac = model.tg[model.retained[i]];
+        const double xi = model.humidityAt(ev,model.retained[room]);
+        const double xo = model.humidityAt(ev,model.retained[i]);
+        if (std::abs(xi-xo) > aircon::tol::kSupplyX) return reject("heating_water");
+        return feasibleRacTrial(ac,model.x[room],xi,model.x[i],flow,true,&result.rejection);
+    }
+
+    bool verifyDirect(const SimulationConstants& constants) const {
         // A zero residual alone does not identify an unanchored network.
         if (result.fullHeatResidual > effectiveThermalBalanceToleranceW(constants) ||
             !ev.jac.fullPivLu().isInvertible()) return reject("full_jacobian");
@@ -1215,16 +1265,14 @@ struct TrialCandidate {
             const auto& ac = model.tg[model.retained[i]];
             const bool constrained = model.outlets.size() == 1 &&
                 aircon::capacity::heatingConstraintEnabled(ac);
-            if (!constrained && (ac.model!="RAC" || ac.in_node!=ac.set_node ||
+            if (!model.water && !constrained && (ac.model!="RAC" || ac.in_node!=ac.set_node ||
                 ac.control_mode!=AirconControlMode::TemperaturePriority)) continue;
             // The constraint column names the solved inlet, not the previous state.
             const int room = model.full.colIndices[i].front();
-            double flow = 0.;
-            for (const auto& f : model.stagedFlows) {
-                const auto& a = graph[boost::source(f.edge,graph)].key;
-                const auto& b = graph[boost::target(f.edge,graph)].key;
-                if (a==ac.in_node && b==ac.key && f.volume>0.) flow += f.volume*f.ratio;
-                if (b==ac.in_node && a==ac.key && f.volume<0.) flow -= f.volume*f.ratio;
+            const double flow = directInletFlow(ac);
+            if (model.water) {
+                if (!verifyMoistHeating(i,room,flow)) return false;
+                continue;
             }
             if (constrained) {
                 // The fixed-temperature Newton trial cannot enforce a
@@ -1246,12 +1294,33 @@ struct TrialCandidate {
         return true;
     }
 
-    void prepareCommittedTopology(ThermalNetwork& thermal) const {
+    void prepareCommittedTopology(ThermalNetwork& thermal, bool hvac) const {
         auto& ctx = thermal.directTContext();
         if (model.moist.enabled) {
             ctx.topology.moist = model.moist;
             ctx.topology.rhsCoeffSig = 0;
         } else ctx.topology.moist.enabled = false;
+        if (hvac || (model.water && !model.outlets.empty())) {
+            ctx.topology.rhsCoeffSig = 0;
+            ThermalSolverLinearDirect::detail::fillFixedRowAirconVertex(
+                thermal.getGraph(),ctx.topology);
+        }
+    }
+
+    void commitMoistHeatingDuty(Graph& tg) const {
+        // In the verified heating circulation the coil has equal inlet/outlet
+        // water content and the set-room residual is zero. Its sensible duty
+        // is therefore the same required room load (within the checked
+        // residual). The ordinary final-state postprocess remains authoritative.
+        if (!model.water) return;
+        for (int i : model.outlets) {
+            auto& ac = tg[model.retained[i]];
+            const int room = model.full.colIndices[i].front();
+            ac.required_heat_w = thermal_moist_air::signedSensibleHeatW(
+                model.x[room],model.humidityAt(ev,model.retained[room]),
+                model.x[i],model.humidityAt(ev,model.retained[i]),
+                directInletFlow(ac),true);
+        }
     }
 
     bool commitDirect(ThermalNetwork& thermal, Graph& graph, bool hvac, bool solveDuct, bool refresh) const {
@@ -1273,16 +1342,12 @@ struct TrialCandidate {
         }
         ctx.solutionReuse.valid = false;
         ctx.postprocessReuse.valid = false;
-        prepareCommittedTopology(thermal);
-        if (hvac) {
-            ctx.topology.rhsCoeffSig = 0;
-            ThermalSolverLinearDirect::detail::fillFixedRowAirconVertex(
-                thermal.getGraph(),ctx.topology);
-        }
+        prepareCommittedTopology(thermal,hvac);
         auto& tg = thermal.getGraph();
         for (int i=0; i<n; ++i) tg[model.retained[i]].current_t = model.x[i];
         for (std::size_t i=0; i<model.walls.size(); ++i)
             tg[model.walls[i]].current_t = model.x[n+i];
+        commitMoistHeatingDuty(tg);
         if (solveDuct && model.duct->limited) {
             const int coil = model.outlets.front();
             auto& ac = tg[model.retained[coil]];
