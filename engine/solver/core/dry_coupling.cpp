@@ -651,7 +651,6 @@ struct Model {
         const auto& ac = tg[coil];
         double inlet = 0., supply = 0.;
         unsigned inCount = 0, outCount = 0;
-        if (ac.heat_source != 0.) return false;
         for (auto e : boost::make_iterator_range(boost::edges(vg))) {
             const auto& a = vg[boost::source(e,vg)].key;
             const auto& b = vg[boost::target(e,vg)].key;
@@ -667,12 +666,48 @@ struct Model {
                 supply += flow; ++outCount;
             } else return false;
         }
+        return inCount == 1 && outCount == 1 && inlet == supply && (!ac.on || inlet > 0.);
+    }
+
+    bool sourceFreeCoil(Vertex coil) const {
+        if (tg[coil].heat_source!=0.) return false;
         for (auto e : boost::make_iterator_range(boost::edges(tg))) {
             if (boost::source(e,tg) != coil && boost::target(e,tg) != coil) continue;
             if (tg[e].current_enabled && (tg[e].type != "advection" ||
                                           tg[e].moisture_conductance != 0.)) return false;
         }
-        return inCount == 1 && outCount == 1 && inlet == supply && (!ac.on || inlet > 0.);
+        return true;
+    }
+
+    bool fixedDuctSetting(Vertex coil) const {
+        const auto& ac=tg[coil];
+        int fans=0, outlets=0;
+        for (auto e : boost::make_iterator_range(boost::edges(vg))) {
+            const auto& a=vg[boost::source(e,vg)].key;
+            const auto& b=vg[boost::target(e,vg)].key;
+            if (a!=ac.key && b!=ac.key) continue;
+            const auto& branch=vg[e];
+            if (!branch.current_enabled || branch.current_humidity_generation!=0.) return false;
+            if (a==ac.in_node && b==ac.key && branch.type=="fan" && branch.subtype=="aircon" &&
+                branch.q_max>0. && branch.p_max>0.) ++fans;
+            else if (a==ac.key && b!=ac.in_node && branch.type!="fan") ++outlets;
+            else return false;
+        }
+        return fans==1 && outlets>0;
+    }
+
+    bool moistAirconTopology(Vertex coil) const {
+        if (!sourceFreeCoil(coil)) return false;
+        return aircon::airflow::isDuctCentralModel(tg[coil])
+            ? fixedDuctSetting(coil) : fixedDirectCirculation(coil);
+    }
+
+    int airconInlet(int i, int room) const {
+        const auto& ac=tg[retained[i]];
+        if (!aircon::airflow::isDuctCentralModel(ac)) return room;
+        for (int j=0;j<nt;++j)
+            if (tg[retained[j]].key==ac.in_node && tg[retained[j]].calc_x) return j;
+        return -1;
     }
 
     bool build(ThermalNetwork& net, Result& result, bool hvac, NewtonProfile* profile) {
@@ -683,7 +718,7 @@ struct Model {
         for (auto v : boost::make_iterator_range(boost::vertices(tg))) {
             const auto& unit = tg[v];
             if (unit.type == "aircon" &&
-                (!unit.calc_t || (!hvac && (!water || !fixedDirectCirculation(v))))) return false;
+                (!unit.calc_t || (!hvac && (!water || !moistAirconTopology(v))))) return false;
             if (unit.type != "hrv") continue;
             if ((!hvac && !water) || unit.calc_t || extra[v]) return false;
             auto oa = keys.find(unit.outside_node), ra = keys.find(unit.in_node);
@@ -1290,9 +1325,24 @@ struct TrialCandidate {
         return flow;
     }
 
+    bool ductOneWay(const VertexProperties& ac, double flow) const {
+        double out=0.;
+        const auto& graph=model.vg;
+        for (const auto& f : model.stagedFlows) {
+            if (graph[boost::source(f.edge,graph)].key!=ac.key) continue;
+            if (f.volume<0.) return false;
+            out+=f.volume*f.ratio;
+        }
+        return flow>aircon::tol::kHasFlowM3s &&
+               std::abs(out-flow)*archenv::DENSITY_DRY_AIR<=massTol;
+    }
+
     bool verifyMoistAircon(int i, int room, double flow) const {
         const auto& ac = model.tg[model.retained[i]];
-        const double xi = model.humidityAt(ev,model.retained[room]);
+        const int inlet=model.airconInlet(i,room);
+        if (inlet<0 || (aircon::airflow::isDuctCentralModel(ac) && !ductOneWay(ac,flow)))
+            return reject("duct_transport");
+        const double xi = model.humidityAt(ev,model.retained[inlet]);
         const double xo = model.humidityAt(ev,model.retained[i]);
         if (ac.current_mode==AirconRequestedMode::Cooling) {
             const auto& loads=ev.coolingLoads;
@@ -1302,7 +1352,7 @@ struct TrialCandidate {
                 (aircon::latent::usesPhysicalCoil(ac) && loads.coilTemp<ac.min_coil_temperature))
                 return reject("cooling_water");
         } else if (std::abs(xi-xo)>aircon::tol::kSupplyX) return reject("heating_water");
-        return feasibleRacTrial(ac,model.x[room],xi,model.x[i],flow,true,&result.rejection);
+        return feasibleRacTrial(ac,model.x[inlet],xi,model.x[i],flow,true,&result.rejection);
     }
 
     bool verifyDirect(const SimulationConstants& constants) const {
@@ -1356,16 +1406,18 @@ struct TrialCandidate {
     }
 
     void commitMoistAirconDuty(Graph& tg, const std::vector<Vertex>& aircons) const {
-        // With direct return the signed enthalpy duty equals the room's
-        // verified required heat. This is the common thermal postprocess
-        // convention for non-duct units, not a change to the airflow law.
+        // Use the same required-load convention as the common thermal
+        // postprocess: direct-room enthalpy duty, or actual return-to-coil
+        // sensible duty for a variable-flow duct. No fan law changes.
         if (!model.water) return;
         for (Vertex v : aircons) tg[v].required_heat_w = std::numeric_limits<double>::quiet_NaN();
         for (int i : model.outlets) {
             auto& ac = tg[model.retained[i]];
-            const int room = model.full.colIndices[i].front();
-            ac.required_heat_w = thermal_moist_air::signedProcessedHeatW(
-                model.x[room],model.humidityAt(ev,model.retained[room]),
+            const int inlet = model.airconInlet(i,model.full.colIndices[i].front());
+            const auto heat = aircon::airflow::isDuctCentralModel(ac)
+                ? thermal_moist_air::signedSensibleHeatW : thermal_moist_air::signedProcessedHeatW;
+            ac.required_heat_w = heat(
+                model.x[inlet],model.humidityAt(ev,model.retained[inlet]),
                 model.x[i],model.humidityAt(ev,model.retained[i]),
                 directInletFlow(ac),true);
         }
