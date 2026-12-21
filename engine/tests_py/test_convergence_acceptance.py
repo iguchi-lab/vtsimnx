@@ -189,11 +189,11 @@ def test_remote_room_setpoint_cannot_bypass_capacity_limit():
     assert heat == pytest.approx(150 * (room - 18) + 40 * (return_t - 18), abs=0.02)
 
 
-def phase_change_case(alpha):
+def phase_change_case(alpha, *, dt=3600, initial=.002, reverse=False, ventilated=False):
     raw = {
         "simulation": {
             "index": {"start": "2026-01-01T00:00:00", "end": "2026-01-01T00:00:00",
-                      "length": 1, "timestep": 3600},
+                      "length": 1, "timestep": dt},
             "calc_flag": {"p": False, "t": True, "x": True, "c": False},
             "tolerance": {"thermal": 1e-3, "convergence": 1e-3, "coupling_humidity": 1e-8},
             "coupling": {"moisture_enabled": True, "latent_coupling_mode": "from_phase_change",
@@ -203,12 +203,26 @@ def phase_change_case(alpha):
         },
         "nodes": [{"key": "outside", "t": 20.0, "x": 0.01},
                   {"key": "room", "t": 20.0, "calc_t": True, "x": 0.01, "calc_x": True, "v": 100.0},
-                  {"key": "mat", "t": 20.0, "calc_t": True, "x": 0.002, "calc_x": True}],
+                  {"key": "mat", "t": 20.0, "calc_t": True, "x": initial, "calc_x": True}],
         "thermal_branches": [{"key": "outside->room", "conductance": 10.0},
                              {"key": "outside->mat", "conductance": 10.0},
-                             {"key": "mat->room", "conductance": 0.0, "moisture_conductance": 0.002}],
+                             {"key": "room->mat" if reverse else "mat->room", "conductance": 0.0, "moisture_conductance": 0.002}],
         "ventilation_branches": [],
     }
+    if ventilated:
+        sim = raw["simulation"]
+        sim["calc_flag"]["p"] = True
+        sim["ventilation_balance"] = "mass"
+        sim["tolerance"].update(ventilation=1e-9, thermal=1e-7, convergence=1e-7,
+                                coupling_humidity=1e-10)
+        sim["coupling"].update(moist_enthalpy_enabled=True,
+                               latent_absolute_tolerance_w=1e-7, latent_relative_tolerance=1e-9)
+        raw["nodes"][0].update(p=8., x=.007)
+        raw["nodes"][1].update(p=2., calc_p=True)
+        raw["nodes"].append(dict(key="sink", p=0., t=20., x=.007))
+        raw["ventilation_branches"] = [
+            dict(key=key, type="simple_opening", alpha=.7, area=.01)
+            for key in ("outside->room", "room->sink")]
     built = build(raw, aircon=False)
     next(n for n in built["nodes"] if n["key"] == "mat")["moisture_capacity"] = 50.0
     return built
@@ -222,6 +236,98 @@ def test_phase_change_heat_is_balanced_before_acceptance(alpha):
     final_x_difference = 0.008 / (1 + 3600 * 0.002 * (1 / 50 + 1 / 120))
     latent_w = 2_500_000 * 0.002 * final_x_difference
     assert 10 * (mat_t - 20) == pytest.approx(latent_w, abs=0.04)
+
+
+@pytest.mark.parametrize("alpha", [1., .5])
+@pytest.mark.parametrize("initial", [.002, .012])
+@pytest.mark.parametrize("dt,reverse", [(60, True), (3600, False)])
+def test_moist_material_exchange_closes_both_energy_rows(alpha, initial, dt, reverse):
+    built = phase_change_case(alpha, dt=dt, initial=initial, reverse=reverse)
+    sim = built["simulation"]
+    sim["coupling"].update(moist_enthalpy_enabled=True, latent_absolute_tolerance_w=1e-6,
+                            latent_relative_tolerance=1e-8)
+    out, art = result(built)
+
+    def sample(field, node):
+        return read_series(art, out, field, node)[0]
+
+    ta, tm = [sample("thermal_temperature", key) for key in ("room", "mat")]
+    xa, xm = [sample("humidity_x", key) for key in ("room", "mat")]
+    # Recover both inventories analytically before multiplying by L/dt.
+    # Subtracting serialized float32 values would lose precision at 60 s.
+    transfer = .002 * (.01 - initial) / (1 + dt * .002 * (1 / 50 + 1 / 120))
+    air_x = .01 - dt * transfer / 120
+    assert xa == pytest.approx(air_x, abs=1e-9)
+    assert xm == pytest.approx(initial + dt * transfer / 50, abs=1e-9)
+    assert .002 * (xa - xm) == pytest.approx(transfer, abs=1e-10)
+
+    def vapor(t):
+        return 2500800. + 1846. * t
+
+    phase = transfer * vapor(ta if transfer > 0 else tm)
+    storage = 120 / dt * (air_x * vapor(ta) - .01 * vapor(20.))
+    air = 10 * (ta - 20) + storage
+    material = 10 * (tm - 20)
+    assert air + phase == pytest.approx(0, abs=.001)
+    assert material - phase == pytest.approx(0, abs=.001)
+    assert air + material == pytest.approx(0, abs=.001)
+
+
+@pytest.mark.parametrize("dt", [60, 3600])
+@pytest.mark.parametrize("initial", [.002, .012])
+@pytest.mark.parametrize("density", ["dry", "moist"])
+def test_ventilated_material_reduced_ptx(monkeypatch, dt, initial, density):
+    from copy import deepcopy
+    from tests_py.physics.helpers import read_solver_log
+
+    case = phase_change_case(1., dt=dt, initial=initial, ventilated=True)
+    if density == "moist":
+        case["simulation"].update(ventilation_density="moist", ventilation_opening_density="upwind")
+
+    def run():
+        out, art = result(deepcopy(case))
+        def first(field, node):
+            return float(read_series(art, out, field, node)[0])
+        return [first("thermal_temperature", v) for v in ("room", "mat")] + [
+            first("humidity_x", v) for v in ("room", "mat")] + [
+            first("vent_mass_flow_rate", key) for key in ("outside->room", "room->sink")
+        ] + [first("vent_pressure", "room")], read_solver_log(art, out)
+
+    monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
+    monkeypatch.delenv("VTSIMNX_BETA_MOIST_PT", raising=False)
+    ref, _ = run()
+    monkeypatch.setenv("VTSIMNX_BETA_MOIST_PT", "newton_moist_coupled")
+    trial, log = run()
+    assert "newton_moist_coupled accepted=1" in log, log[-4000:]
+    assert "xEliminated=2 " in log
+    for a, b, tol in zip(trial, ref, [2e-5, 2e-5, 1e-8, 1e-8, 1e-8, 1e-8, 1e-5]):
+        assert abs(a-b) <= tol
+    ta, tm, xa, xm, mi, mo, _ = trial
+    assert mi > 0 and abs(mi-mo) < 1e-8
+    g = .002 * (xa-xm)
+    assert g * (.01-initial) > 0
+    assert abs(120/dt*(xa-.01)+mo*xa-mi*.007+g) < 2e-9
+    assert abs(50/dt*(xm-initial)-g) < 1e-9
+
+    def h(t, x):
+        return 1006*t + x*(2500800+1846*t)
+
+    transfer = g*(2500800+1846*(ta if g > 0 else tm))
+    storage = 120/dt*(xa*(2500800+1846*ta)-.01*(2500800+1846*20))
+    air = 10*(ta-20)+storage+mi*(h(ta,xa)-h(20,.007))
+    mat = 10*(tm-20)
+    assert abs(air+transfer) < .005
+    assert abs(mat-transfer) < .001
+    assert abs(air+mat) < .005
+
+
+def test_moist_phase_change_refuses_missing_material_heat_row():
+    built = phase_change_case(1.)
+    built["simulation"]["coupling"]["moist_enthalpy_enabled"] = True
+    next(n for n in built["nodes"] if n["key"] == "mat")["calc_t"] = False
+    out = sr.run_solver(built)
+    assert out["status"] == "error", out
+    assert "phase_change requires coupled air and material nodes" in str(out)
 
 
 def test_tiny_relaxation_is_not_false_convergence():

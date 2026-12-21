@@ -9,13 +9,12 @@
 | Python パッケージ | リポジトリルート [`pyproject.toml`](../../pyproject.toml) の `.[engine]` |
 | コンテナ起動 | [`engine/Dockerfile`](../Dockerfile) |
 
-apt パッケージ一覧（スクリプトと同じ）:
+ビルドスクリプトがインストールする apt パッケージ
 
 - `build-essential`
 - `cmake`
 - `libboost-dev`
 - `libeigen3-dev`
-- `libceres-dev`
 - `libsuitesparse-dev`
 
 GitHub Actions のジョブも上記スクリプトを呼ぶ。運用メモは [`RUN_FASTAPI.md`](../RUN_FASTAPI.md)。

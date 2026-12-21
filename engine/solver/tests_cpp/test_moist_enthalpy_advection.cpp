@@ -199,15 +199,9 @@ void testParserMoistEnthalpyFlag() {
             {"latent_coupling_mode", "from_phase_change"},
             {"moisture_enabled", true},
         };
-        bool threw = false;
-        try {
-            (void)parseSimulationConstants(j, logs);
-        } catch (const std::runtime_error& e) {
-            threw = true;
-            expectTrue(std::string(e.what()).find("from_phase_change") != std::string::npos,
-                       "parser: moist+from_phase_change message");
-        }
-        expectTrue(threw, "parser: moist+from_phase_change throws");
+        const auto c = parseSimulationConstants(j, logs);
+        expectTrue(c.moistEnthalpyEnabled && c.latentCouplingMode == 2,
+                   "parser: explicit paired phase exchange");
     }
 }
 

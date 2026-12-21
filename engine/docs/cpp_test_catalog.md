@@ -31,12 +31,8 @@
   - 合格基準: すべての点で差が `2e-3` 以内
 
 - `vtsimnx_solver_cpp_test_pressure_constraints`
-  - 検証内容: Ceres制約（残差/Jacobian）の符号・微分正当性
-  - 具体例:
-    - 2ノード1枝（A-B）の流量収支で、A残差は `-Q`、B残差は `+Q`
-    - `SoftAnchorConstraint` の勾配が重みと一致
-    - 欠損ノード指定時は残差/Jacobianがゼロ
-  - 合格基準: 解析式と数値微分が許容誤差内で一致
+  - 開口の逆関数と微分を調べ、ダクトを含む圧力・開口流量の混合問題を正流・逆流・流量ゼロで解く。
+  - 候補を意図的に棄却し、初期圧力・補助流量・目的関数値の復元を検査する。採用時は元の流量式と独立に与えた流量を照合する。
 
 - `vtsimnx_solver_cpp_test_vent_parallel_branch_flow_rates`
   - 検証内容: 並列枝の流量が枝ごとに保持されること
