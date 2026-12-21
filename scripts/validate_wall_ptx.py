@@ -193,10 +193,10 @@ def run(exe, prepared, case, mode, verbose=False):
             log=(art/meta.get("log_file","solver.log")).read_text(errors="replace")
             result["trials"]=log.count(f"[beta-coupling] {mode} accepted=")
             result["accepted"]=log.count(f"[beta-coupling] {mode} accepted=1")
-        trials=[line for line in log.splitlines() if f"[beta-coupling] {mode} accepted=1" in line]
-        assert any(f"walls={count} " in line and "xEliminated=3 " in line and "reused=1 " in line
-                   for line in trials), trials[:4]
-        result["reuse"]=sum("reused=1 " in line for line in trials)
+            trials=[line for line in log.splitlines() if f"[beta-coupling] {mode} accepted=1" in line]
+            assert any(f"walls={count} " in line and "xEliminated=3 " in line and "reused=1 " in line
+                       for line in trials), trials[:4]
+            result["reuse"]=sum("reused=1 " in line for line in trials)
         return result
 
 
