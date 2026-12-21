@@ -195,7 +195,7 @@ bool AirconController::applySupplyHumidityBoundary(ThermalNetwork& thermalNetwor
                                                    std::ostream& logs,
                                                    bool* supplyHumidityChanged,
                                                    std::vector<AirconStateProposal>* outProposals,
-                                                   bool ductCapacityLimited) const {
+                                                   bool ductCapacityLimited, bool multiDuctPtx) const {
     const double oldSupplyX = nodeProps.current_x;
     const double residual = loads.supplyX - oldSupplyX;
     const bool humidityPriority = aircon::humidity_control::enabled(nodeProps) &&
@@ -212,11 +212,16 @@ bool AirconController::applySupplyHumidityBoundary(ThermalNetwork& thermalNetwor
     // At fixed total power the unmet temperature is an output, not a
     // new control request. Keep secant history across moisture updates.
     const double request = ductCapacityLimited ? nodeProps.current_requested_pre_temp : nodeProps.current_pre_temp;
-    const double relaxation = timestep_.boundaryIterations[airconKey].relaxation(
+    auto& history = timestep_.boundaryIterations[airconKey];
+    const bool contracting = multiDuctPtx && wet && !humidityPriority &&
+        loads.regime == "bypass_factor" &&
+        aircon::airflow::isDuctCentralModel(nodeProps) &&
+        history.contractingBypass(residual, request, context.airFlowRate);
+    const double relaxation = history.relaxation(
         oldSupplyX, residual, request, context.airFlowRate, loads.regime,
         humidityPriority || reheat || ductCapacityLimited, wet);
     const bool boundaryChanged = aircon::latent::applySupplyHumidityToAirconNode(
-        thermalNetwork, airconKey, loads, xTol, relaxation, moistEnthalpyEnabled_);
+        thermalNetwork, airconKey, loads, xTol, relaxation, moistEnthalpyEnabled_, contracting);
     if (logVerbosity_ > 0 && (boundaryChanged || logVerbosity_ >= 2)) {
         logLatentBoundary(logs, "capacity", airconKey, context.validData, loads,
                           nodeProps, context.airFlowRate, oldSupplyX, boundaryChanged);
