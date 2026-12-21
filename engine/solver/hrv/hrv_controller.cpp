@@ -64,6 +64,28 @@ MoistExhaust moistExhaustTemperature(AirState oa, AirState ra, double supplyT,
         -(cpOA*dt*te.dOther+dx*hsX*xe.dOther)/cpEA};
 }
 
+DryRecoveryRows dryRecoveryRows(AirState oa, AirState ra,
+                                double ms, double me, double etaT, double etaX) {
+    const auto ts = recoveryBlend(oa.t,ra.t,recoveryFraction(ms,me,etaT));
+    const auto xs = recoveryBlend(oa.x,ra.x,recoveryFraction(ms,me,etaX));
+    const auto te = recoveryFraction(me,ms,etaT);
+    const auto xe = recoveryFraction(me,ms,etaX);
+    const auto ex = recoveryBlend(ra.x,oa.x,xe);
+    const auto et = moistExhaustTemperature(oa,ra,ts.value,ex.value,te,xe);
+    return {
+        {{ts.value,xs.value}, {ts.dInlet,0.}, {0.,xs.dInlet},
+            {ts.dOther,0.}, {0.,xs.dOther},
+            {ts.dOwnMass,xs.dOwnMass}, {ts.dOtherMass,xs.dOtherMass}},
+        {{et.temperature,ex.value},
+            {et.dOutdoor.t+et.dSupplyT*ts.dInlet,0.},
+            {et.dOutdoor.x+et.dExhaustX*ex.dOther,ex.dOther},
+            {et.dReturn.t+et.dSupplyT*ts.dOther,0.},
+            {et.dReturn.x+et.dExhaustX*ex.dInlet,ex.dInlet},
+            {et.dOtherMass+et.dSupplyT*ts.dOwnMass+et.dExhaustX*ex.dOtherMass,ex.dOtherMass},
+            {et.dOwnMass+et.dSupplyT*ts.dOtherMass+et.dExhaustX*ex.dOwnMass,ex.dOwnMass}}
+    };
+}
+
 namespace {
 // Keep the existing enthalpy reference and operation order used by the
 // equilibrium bisection. The same term enters the reduced wet energy row.

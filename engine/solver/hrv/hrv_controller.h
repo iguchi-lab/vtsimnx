@@ -77,6 +77,17 @@ struct MoistExhaust {
 MoistExhaust moistExhaustTemperature(AirState outdoor, AirState room,
     double supplyT, double exhaustX, const Fraction& te, const Fraction& xe);
 
+// Forward dry-exchange outlet plus analytic partials. The mass arguments
+// are independently signed supply/exhaust dry-air mass rates; use only
+// when both are positive. Condensation is applied after these two states.
+struct DryOutletRow {
+    AirState state;
+    AirState dOutdoorT, dOutdoorX, dReturnT, dReturnX, dSupplyMass, dExhaustMass;
+};
+struct DryRecoveryRows { DryOutletRow supply, exhaust; };
+DryRecoveryRows dryRecoveryRows(AirState outdoor, AirState room,
+                                double ms, double me, double etaT, double etaX);
+
 // Shared four-port forward-flow boundary for the sequential update and
 // future condensed PTX rows. The exhaust exchange must be calculated with
 // the *dry-exchange* supply temperature and exhaust humidity, before the

@@ -93,6 +93,7 @@ struct Evaluation {
     bool coolingFeasible = true;
     aircon::latent::LatentProcessResult coolingLoads{};
     std::vector<double> humidity; // local, never committed during line search
+    std::vector<bool> wetRecovery; // phase set local to this candidate
     std::vector<aircon::latent::LatentProcessResult> reducedCoolingLoads;
     double norm() const { return std::max(mass / massTol, heat / heatTol); }
 };
@@ -377,9 +378,75 @@ struct Model {
         return true;
     }
 
-    void addRecoveryHumiditySensitivity(const Evaluation& ev, Mat& rhs) const {
+    double recoveryTemperatureAt(const Vec& y, Vertex v) const {
+        const int t=plan.row[v];
+        return t>=0 ? y[np+t] : tg[v].current_t;
+    }
+
+    template<class Temperature>
+    hrv::DryOutletRow forwardDryRow(const Recovery& r, const Evaluation& ev,
+                                    Temperature temperature) const {
+        const auto oa=r.exhaust ? r.other : r.inlet;
+        const auto ra=r.exhaust ? r.inlet : r.other;
+        const double own=mass(r.own,ev), other=mass(r.opposite,ev);
+        const auto rows=hrv::dryRecoveryRows({temperature(oa),ev.humidity[oa]},
+            {temperature(ra),ev.humidity[ra]},r.exhaust ? other : own,
+            r.exhaust ? own : other,r.eta,r.etaX);
+        return r.exhaust ? rows.exhaust : rows.supply;
+    }
+
+    bool recoveryPhaseSet(const Vec& y, const Evaluation& ev, std::vector<bool>& wet) const {
+        wet.assign(recovery.size(),false);
+        const auto temperature=[&](Vertex v){return recoveryTemperatureAt(y,v);};
+        for (std::size_t k=0;k<recovery.size();++k) {
+            const auto& r=recovery[k];
+            if (!(mass(r.own,ev)>0. && mass(r.opposite,ev)>0.)) continue;
+            const auto dry=forwardDryRow(r,ev,temperature).state;
+            if (!std::isfinite(dry.t) || !std::isfinite(dry.x) || dry.x<0.) return false;
+            if (aircon::latent::unsaturatedBeforeAndAfterSerialization(dry.t,dry.x)) continue;
+            // Only liquid water above freezing. A phase trial may not
+            // introduce a new frost model or accept an invalid boundary.
+            if (dry.t<=0.) {
+                const auto eq=hrv::equilibrateLiquid(dry);
+                if (eq.unsupportedFrozen || !(eq.liquid>0.) || !(eq.air.t>0.)) return false;
+            }
+            wet[k]=true;
+        }
+        return true;
+    }
+
+    bool recoveryFixedHumidity(const Vec& y, const Evaluation& ev,
+                               std::unordered_map<Vertex,double>& fixed) const {
+        fixed.clear();
+        for (std::size_t k=0;k<recovery.size();++k) {
+            if (!ev.wetRecovery[k]) continue;
+            const auto v=recovery[k].target;
+            const double t=recoveryTemperatureAt(y,v);
+            if (!(t>0.)) return false;
+            const double bound=aircon::latent::saturationHumidityUpperBound(t);
+            if (!std::isfinite(bound) || bound<0.) return false;
+            fixed.emplace(v,bound);
+        }
+        return true;
+    }
+
+    bool addRecoveryHumiditySensitivity(const Vec& y, const Evaluation& ev, Mat& rhs) const {
         const auto& rows = water->network.humiditySolverContext().rowByVertex;
-        for (const auto& r : recovery) {
+        for (std::size_t k=0;k<recovery.size();++k) {
+            const auto& r=recovery[k];
+            if (ev.wetRecovery[k]) {
+                const int i=rows.at(r.target);
+                const int t=plan.row[r.target];
+                const double temp=y[np+t], h=std::min(1e-5,0.25*temp);
+                if (!(h>0.)) return false;
+                // Same conservative saturation function as the forward
+                // equilibrium; avoid crossing the freezing branch.
+                const double d=(aircon::latent::saturationHumidityUpperBound(temp+h)-
+                                aircon::latent::saturationHumidityUpperBound(temp-h))/(2*h);
+                if (!std::isfinite(d)) return false;
+                rhs(i,np+t)=d;
+                continue;
+            }
             const double own = mass(r.own,ev), other = mass(r.opposite,ev);
             const auto fraction = hrv::recoveryFraction(own,other,r.etaX);
             const Vertex inlet = own < 0. ? r.reverseInlet : r.inlet;
@@ -388,6 +455,7 @@ struct Model {
             addMassColumns(rhs,i,r.own,blend.dOwnMass,ev);
             addMassColumns(rhs,i,r.opposite,blend.dOtherMass,ev);
         }
+        return true;
     }
 
     // A_X X=b_X with P,T held at this candidate. The SparseLU factors from
@@ -430,25 +498,42 @@ struct Model {
         if (!addRecoveryHumidityRows(out)) return false;
         for (const auto& row : reducedCooling)
             if (!prepareCoolingWaterRow(row)) return false;
-        ctx.xIterate=water->base; // fixed boundaries and the accepted history
-        const auto stats=core::humidity::solveHumidityImplicitStep(
-            tg,water->terms,water->dt,water->tolerance,ctx);
-        if (!stats.converged || water->terms.updateVertices.empty() || !ctx.solver) return false;
-        if (water->terms.updateVertices.size() > kPassiveMoistUnknownLimit) return false;
-        result.humidities=static_cast<int>(water->terms.updateVertices.size());
-        out.humidity=water->base;
-        for (auto v : water->terms.updateVertices) out.humidity[v]=ctx.xSolved[v];
         std::optional<core::humidity::ReducedFleetWater> cooling;
-        if (!reducedCooling.empty()) {
-            std::vector<core::humidity::CoolingWaterUnit> units;
-            for (const auto& [i,j] : reducedCooling)
-                units.push_back({retained[i],retained[j],y[np+j],y[np+i],
-                                 water->terms.inflow[retained[i]].front().second,np+j,np+i,
-                                  aircon::airflow::isDuctCentralModel(tg[retained[i]])});
-            cooling=core::humidity::reduceCoolingFleet(tg,ctx,units,water->tolerance,out.humidity);
-            if (!cooling) return false;
-            out.reducedCoolingLoads=cooling->loads;
+        out.wetRecovery.assign(recovery.size(),false);
+        std::unordered_map<Vertex,double> fixed;
+        bool phasesSettled=false;
+        // Each humidity solve and coil reduction uses the same P/T iterate.
+        // A changed recovery phase replaces only its auxiliary water row.
+        // Reject oscillatory/frozen candidates instead of forcing a phase.
+        for (int phase=0;phase<8;++phase) {
+            if (!recoveryFixedHumidity(y,out,fixed)) return false;
+            ctx.xIterate=water->base; // fixed boundaries and the accepted history
+            const auto stats=core::humidity::solveHumidityImplicitStep(
+                tg,water->terms,water->dt,water->tolerance,ctx,fixed.empty() ? nullptr : &fixed);
+            if (!stats.converged || water->terms.updateVertices.empty() || !ctx.solver) return false;
+            if (water->terms.updateVertices.size() > kPassiveMoistUnknownLimit) return false;
+            result.humidities=static_cast<int>(water->terms.updateVertices.size());
+            out.humidity=water->base;
+            for (auto v : water->terms.updateVertices) out.humidity[v]=ctx.xSolved[v];
+            if (!reducedCooling.empty()) {
+                std::vector<core::humidity::CoolingWaterUnit> units;
+                for (const auto& [i,j] : reducedCooling)
+                    units.push_back({retained[i],retained[j],y[np+j],y[np+i],
+                                     water->terms.inflow[retained[i]].front().second,np+j,np+i,
+                                      aircon::airflow::isDuctCentralModel(tg[retained[i]])});
+                cooling=core::humidity::reduceCoolingFleet(tg,ctx,units,water->tolerance,out.humidity);
+                if (!cooling) return false;
+                out.reducedCoolingLoads=cooling->loads;
+            }
+            std::vector<bool> desired;
+            if (!recoveryPhaseSet(y,out,desired)) return false;
+            if (desired==out.wetRecovery) {
+                phasesSettled=true;
+                break;
+            }
+            out.wetRecovery=std::move(desired);
         }
+        if (!phasesSettled) return false;
         Mat rhs=Mat::Zero(result.humidities,np+nt);
         Mat massDerivative=Mat::Zero(cooling ? cooling->units.size() : 0,np+nt);
         Vertex inletMassRow=boost::num_vertices(tg);
@@ -490,7 +575,7 @@ struct Model {
             add(av,1.);
             add(bv,-1.);
         }
-        addRecoveryHumiditySensitivity(out,rhs);
+        if (!addRecoveryHumiditySensitivity(y,out,rhs)) return false;
         sensitivity=ctx.solver->solve(rhs);
         if (ctx.solver->info()!=Eigen::Success || !sensitivity.allFinite()) return false;
         const double norm=rhs.norm();
@@ -1026,8 +1111,57 @@ struct Model {
         return result;
     }
 
+    bool wetPair(const Evaluation& ev, std::size_t k) const {
+        return !ev.wetRecovery.empty() &&
+               (ev.wetRecovery[k] || ev.wetRecovery[k^1u]);
+    }
+
+    struct RecoveryEquation {
+        double residual;
+        hrv::AirState dDry, dOutlet;
+    };
+    static RecoveryEquation wetEquation(hrv::AirState dry, hrv::AirState outlet, bool wet) {
+        if (!wet) return {outlet.t-dry.t,{-1.,0.},{1.,0.}};
+        const auto e=hrv::liquidEnergyRow(dry,outlet);
+        // Fixed temperature boundary rows have units K. Use the existing
+        // reference heat capacity to express the new energy row in K too.
+        constexpr double cp=archenv::SPECIFIC_HEAT_AIR;
+        return {e.residual/cp,{e.dDry.t/cp,e.dDry.x/cp},{e.dOutlet.t/cp,e.dOutlet.x/cp}};
+    }
+
+    void addWetRecoveryRow(const Vec& y, Evaluation& out, const Mat* sensitivity,
+                           std::size_t k) const {
+        const auto& r=recovery[k];
+        const auto oa=r.exhaust ? r.other : r.inlet;
+        const auto ra=r.exhaust ? r.inlet : r.other;
+        const auto i=plan.row[r.target];
+        const auto temperature=[&](Vertex v){return recoveryTemperatureAt(y,v);};
+        const auto dry=forwardDryRow(r,out,temperature);
+        const auto equation=wetEquation(dry.state,{y[np+i],out.humidity[r.target]},out.wetRecovery[k]);
+        auto chain=[&](hrv::AirState d){return equation.dDry.t*d.t+equation.dDry.x*d.x;};
+        // Replace the identity outlet-temperature row, not any room balance.
+        out.residual[np+i]+=equation.residual-y[np+i];
+        out.frozen(i,i)+=equation.dOutlet.t-1.;
+        auto addT=[&](Vertex v,hrv::AirState d) {
+            const int t=plan.row[v];
+            if (t>=0) out.frozen(i,t)+=chain(d);
+        };
+        addT(oa,dry.dOutdoorT);
+        addT(ra,dry.dReturnT);
+        addReducedHumidityColumn(out,sensitivity,np+i,oa,chain(dry.dOutdoorX));
+        addReducedHumidityColumn(out,sensitivity,np+i,ra,chain(dry.dReturnX));
+        addReducedHumidityColumn(out,sensitivity,np+i,r.target,equation.dOutlet.x);
+        addMassColumns(out.jac,np+i,r.own,chain(r.exhaust ? dry.dExhaustMass : dry.dSupplyMass),out);
+        addMassColumns(out.jac,np+i,r.opposite,chain(r.exhaust ? dry.dSupplyMass : dry.dExhaustMass),out);
+    }
+
     void addRecoveryRows(const Vec& y, Evaluation& out, const Mat* sensitivity=nullptr) const {
-        for (const auto& r : recovery) {
+        for (std::size_t k=0;k<recovery.size();++k) {
+            if (wetPair(out,k)) {
+                addWetRecoveryRow(y,out,sensitivity,k);
+                continue;
+            }
+            const auto& r=recovery[k];
             const int i = plan.row[r.target];
             auto temperature = [&](Vertex v) {
                 const int t = plan.row[v];
@@ -1175,12 +1309,28 @@ struct Model {
                                 archenv::total_enthalpy_from_x(ta,humidityAt(ev,plan.thermalIndex[a])))
                     : f.mass * archenv::SPECIFIC_HEAT_AIR * (tb-ta);
         }
-        for (const auto& r : recovery) {
+        result.wetRecoveryRows=0;
+        for (std::size_t k=0;k<recovery.size();++k) {
+            const auto& r=recovery[k];
             auto temperature = [&](Vertex v) {
                 const int t = plan.row[v];
                 return t >= 0 ? x[t] : tg[v].current_t;
             };
-            residual[plan.row[r.target]] -= recoveryTemperature(r,ev,temperature).value;
+            const int i=plan.row[r.target];
+            if (wetPair(ev,k)) {
+                const auto dry=forwardDryRow(r,ev,temperature);
+                const hrv::AirState outlet{temperature(r.target),ev.humidity[r.target]};
+                const bool wet=ev.wetRecovery[k];
+                const auto eq=hrv::equilibrateLiquid(dry.state);
+                // Independent forward phase reconstruction, no commit on
+                // phase mismatch, negative drain or unsupported frost.
+                if (eq.unsupportedFrozen || (eq.liquid>0.)!=wet ||
+                    (wet && (!(outlet.t>0.) || dry.state.x<outlet.x)) ||
+                    std::abs(outlet.t-eq.air.t)>heatTol ||
+                    std::abs(outlet.x-eq.air.x)>water->tolerance) return false;
+                residual[i]+=wetEquation(dry.state,outlet,wet).residual-outlet.t;
+                result.wetRecoveryRows+=static_cast<int>(wet);
+            } else residual[i]-=recoveryTemperature(r,ev,temperature).value;
             if (water && !aircon::latent::unsaturatedBeforeAndAfterSerialization(
                     temperature(r.target),ev.humidity[r.target])) return false;
         }
@@ -1699,6 +1849,7 @@ bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
              << " xEliminated=" << result.humidities
              << " walls=" << result.walls << " reused=" << result.reusedWallFactor
              << " setpoints=" << result.setpoints << " recoveryRows=" << result.recoveryRows
+             << " wetRecoveryRows=" << result.wetRecoveryRows
              << " fullHeat=" << result.fullHeatResidual << " direct=" << (direct && result.accepted) << '\n';
     return direct && result.accepted;
 }
