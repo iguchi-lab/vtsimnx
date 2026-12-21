@@ -3,6 +3,7 @@
 #include "core/ventilation/pressure_ceres_trials.h"
 #include "core/ventilation/pressure_newton.h"
 #include "core/ventilation/pressure_mixed_passive_network.h"
+#include "core/ventilation/pressure_coordinate_fan.h"
 #include "core/ventilation/pressure_solver_trial_spec.h"
 #include "network/ventilation_network.h"
 #include "utils/utils.h"
@@ -395,6 +396,27 @@ void PressureCeresTrials::searchPrimaryPressure(const SimulationConstants& const
         }
     }
     
+    if (!refineForCoupling && cache) {
+        auto fan = ventilation::tryFanCoordinatePressure(
+            network_, flowEval_, setup, constants, massBalanceMaxAbs, *cache, logFile_);
+        if (fan.attempted) {
+            setup.newtonAttempted = true;
+            setup.newtonIterations += fan.iterations;
+        }
+        if (fan.candidate) {
+            std::copy(fan.candidate->pressures.begin(), fan.candidate->pressures.end(),
+                      setup.pressures.begin());
+            setup.newtonAccepted = true;
+            summary = ventilation::PressureSearchSummary{};
+            summary.initial_cost = fan.solve.initialCost;
+            summary.final_cost = fan.solve.finalCost;
+            summary.termination_type = ventilation::PressureTermination::Converged;
+            summary.num_successful_steps = fan.iterations;
+            setup.acceptedEvaluation.emplace(std::move(fan.candidate->accepted));
+            return;
+        }
+    }
+
     const auto& trials = ventilation::primaryTrustRegionTrials();
     if (refineForCoupling) {
         writeDomainLog(logFile_, "圧力", "連成収束のため勾配精密化から開始します（物理許容値は維持）");
