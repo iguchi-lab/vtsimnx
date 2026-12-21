@@ -6,6 +6,8 @@
 #include <string>
 
 #include "hrv/hrv_controller.h"
+#include "aircon/aircon_saturation.h"
+#include <unordered_map>
 #include "core/humidity/humidity_coupling.h"
 #include "network/humidity_network.h"
 #include "network/thermal_network.h"
@@ -273,8 +275,138 @@ void checkMoistRecoveryEquilibrium() {
     expectTrue(wetSupply>0 && wetExhaust>0 && dryOutlets>0,"both wet branches and dry domain covered");
 }
 
+// The local wet-row energy residual and all four partial derivatives must
+// agree with an independent moist air + liquid ledger, at a wet solution
+// and away from it. Phase switches and frost are not differentiated here.
+void checkLiquidEnergyRow() {
+    auto independent = [](hrv::AirState dry, hrv::AirState out) {
+        auto h = [](hrv::AirState a) { return 1006.*a.t+a.x*(2500800.+1846.*a.t); };
+        return h(out)+(dry.x-out.x)*(1846.+2366.8)*out.t-h(dry);
+    };
+    for (auto dry : {hrv::AirState{3.,.007},hrv::AirState{8.,.010},
+                     hrv::AirState{24.,.024},hrv::AirState{30.,.035}}) {
+        const auto wet = hrv::equilibrateLiquid(dry);
+        expectTrue(wet.liquid>0. && !wet.unsupportedFrozen,"energy row wet reference");
+        for (double offset : {0.,.2,-.2}) {
+            auto out=wet.air;
+            out.t+=offset;
+            const auto row=hrv::liquidEnergyRow(dry,out);
+            expectNear(row.residual,independent(dry,out),1e-8,"wet energy residual independent ledger");
+            if (offset==0.) expectNear(row.residual,0.,1e-8,"wet equilibrium solves energy row");
+            const std::array<double,4> derivatives{row.dDry.t,row.dDry.x,row.dOutlet.t,row.dOutlet.x};
+            const std::array<double,4> values{dry.t,dry.x,out.t,out.x};
+            for (std::size_t k=0;k<4;++k) {
+                auto plus=values,minus=values;
+                const double step=k%2 ? 1e-7 : 1e-5;
+                plus[k]+=step; minus[k]-=step;
+                const double central=(independent({plus[0],plus[1]},{plus[2],plus[3]})-
+                    independent({minus[0],minus[1]},{minus[2],minus[3]}))/(2*step);
+                expectNear(derivatives[k],central,1e-3,"wet energy row derivative");
+            }
+        }
+    }
+}
+
+// Fixed candidate P/T and a known phase set: a wet outlet has an
+// identity water row X=Xsat(T), a dry outlet retains its mixing row.
+// Check the real water block, including one-sided drains and the response
+// of the room and other algebraic boundary to a unit wet-row source.
+void checkWetRecoveryWaterBlock() {
+    ThermalNetwork thermal;
+    const auto oa=thermal.addNode(makeNode("OA","normal",5.,.003));
+    auto room=makeNode("R","normal",20.,.012);
+    room.v=30.; room.calc_x=true;
+    const auto r=thermal.addNode(room);
+    const auto sa=thermal.addNode(makeNode("SA","hrv",15.,.006));
+    const auto ea=thermal.addNode(makeNode("EA","normal",15.,.007));
+    VentilationNetwork vent;
+    for (const auto* key : {"OA","R","SA","EA"}) vent.addNode(thermal.getNode(key));
+    auto branch = [&](const char* a, const char* b) {
+        EdgeProperties e{};
+        e.source=a; e.target=b; e.current_enabled=true;
+        vent.addEdge(e);
+    };
+    branch("OA","SA"); branch("SA","R");
+    branch("R","EA"); branch("EA","OA"); branch("R","OA");
+    HumidityNetwork water;
+    auto& terms=water.termsBuffer();
+    auto& ctx=water.humiditySolverContext();
+    const auto& graph=thermal.getGraph();
+    struct Case { hrv::AirState oa, ra; };
+    const std::array<Case,3> cases{{{{5.,.003},{20.,.012}},
+                                    {{32.,.028},{24.,.009}},
+                                    {{15.,.004},{22.,.006}}}};
+    constexpr double dt=600.;
+    const double cap=archenv::DENSITY_DRY_AIR*room.v;
+    int wetRows=0,dryRows=0;
+    for (const auto& s : cases) {
+        thermal.getNode("OA").current_x=s.oa.x;
+        thermal.getNode("R").current_x=s.ra.x;
+        for (double ms : {.05,.1}) for (double me : {.05,.1}) for (double etaX : {0.,.6}) {
+            constexpr double etaT=.8;
+            const auto ts=hrv::recoveryFraction(ms,me,etaT);
+            const auto xs=hrv::recoveryFraction(ms,me,etaX);
+            const auto te=hrv::recoveryFraction(me,ms,etaT);
+            const auto xe=hrv::recoveryFraction(me,ms,etaX);
+            const hrv::AirState drySA{hrv::recoveryBlend(s.oa.t,s.ra.t,ts).value,
+                                       hrv::recoveryBlend(s.oa.x,s.ra.x,xs).value};
+            const hrv::AirState dryEA{hrv::recoveryBlend(s.ra.t,s.oa.t,te).value,
+                                       hrv::recoveryBlend(s.ra.x,s.oa.x,xe).value};
+            const auto wet=hrv::equilibrateMoistRecovery(s.oa,s.ra,drySA,dryEA,te,xe);
+            for (auto e : boost::make_iterator_range(boost::edges(vent.getGraph()))) {
+                auto& ep=vent.getGraph()[e];
+                const double m=ep.source=="SA" || ep.target=="SA" ? ms :
+                               ep.source=="EA" || ep.target=="EA" ? me : ms-me;
+                ep.flow_rate=m/archenv::DENSITY_DRY_AIR;
+                ep.advection_density_ratio=1.;
+            }
+            water.buildTerms(static_cast<const ThermalNetwork&>(thermal).nodeStateView(),vent,terms);
+            const double xn=s.ra.x-.0001;
+            const double out=me+std::max(ms-me,0.);
+            terms.genByVertex[r]=cap/dt*(s.ra.x-xn)+out*s.ra.x-
+                ms*wet.supply.air.x-std::max(me-ms,0.)*s.oa.x;
+            std::unordered_map<Vertex,double> fixed;
+            auto bind = [&](Vertex v, Vertex a, Vertex b, double f, const hrv::LiquidEquilibrium& q) {
+                if (q.liquid>0.) {
+                    // Identical conservative saturation target as the sequential equilibrium.
+                    fixed[v]=aircon::latent::saturationHumidityUpperBound(q.air.t);
+                    ++wetRows;
+                } else {
+                    terms.boundaryMix[v]={{a,1.-f},{b,f}};
+                    ++dryRows;
+                }
+                terms.updateVertices.push_back(v);
+            };
+            bind(sa,oa,r,xs.value,wet.supply);
+            bind(ea,r,oa,xe.value,wet.exhaust);
+            ctx.xN={s.oa.x,xn,.006,.007};
+            ctx.xIterate=ctx.xN;
+            const auto stats=core::humidity::solveHumidityImplicitStep(graph,terms,dt,1e-9,ctx,&fixed);
+            expectTrue(stats.converged,"fixed-temperature wet-boundary water solve");
+            if (!stats.converged) continue;
+            expectNear(ctx.xSolved[r],s.ra.x,1e-12,"independent room water balance");
+            expectNear(ctx.xSolved[sa],wet.supply.air.x,1e-12,"supply wet/dry row");
+            expectNear(ctx.xSolved[ea],wet.exhaust.air.x,1e-12,"exhaust wet/dry row");
+            for (const auto& [v,value] : fixed) {
+                Eigen::VectorXd rhs=Eigen::VectorXd::Zero(ctx.matrix.rows());
+                rhs[ctx.rowByVertex.at(v)]=1.;
+                const Eigen::VectorXd response=ctx.solver->solve(rhs);
+                const double denom=cap/dt+out-(fixed.count(sa)?0.:ms*xs.value);
+                expectNear(response[ctx.rowByVertex.at(r)],v==sa?ms/denom:0.,1e-10,
+                           "independent room sensitivity to wet boundary");
+                expectNear(response[ctx.rowByVertex.at(v)],1.,1e-12,"wet identity response");
+                expectTrue((ctx.matrix*response-rhs).norm()<1e-10,"wet sensitivity linear residual");
+            }
+            expectNear(graph[r].current_x,s.ra.x,0.,"candidate does not commit room humidity");
+        }
+    }
+    expectTrue(wetRows>0 && dryRows>0,"wet/dry fixed-temperature water rows exercised");
+}
+
 int main() {
     checkLiquidEquilibrium();
+    checkLiquidEnergyRow();
+    checkWetRecoveryWaterBlock();
     checkMoistRecoveryEquilibrium();
     checkBlend();
     checkMoistExhaust();

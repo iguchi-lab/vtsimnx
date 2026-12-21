@@ -55,7 +55,7 @@ double air_specific_heat(double x) {
 
 double vapor_latent_heat(double temp_c) {
     // L(T) = L₀ - 2.3668 * T (温度依存性)
-    return LATENT_HEAT_VAPORIZATION - 2366.8 * temp_c;
+    return LATENT_HEAT_VAPORIZATION - LATENT_HEAT_VAPORIZATION_T_COEFF * temp_c;
 }
 
 // ====================================================================
