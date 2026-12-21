@@ -261,7 +261,7 @@ PressureCeresTrials::TrialResult PressureCeresTrials::runUltraPreciseTrial(
 // =============================================================================
 
 void PressureCeresTrials::searchPrimaryPressure(const SimulationConstants& constants,
-                                       ceres::Problem& problem,
+                                       const std::function<ceres::Problem&()>& fallbackProblem,
                                        ventilation::PressureSearchSummary& summary,
                                        SolverSetup& setup,
                                        double massBalanceMaxAbs,
@@ -316,8 +316,8 @@ void PressureCeresTrials::searchPrimaryPressure(const SimulationConstants& const
         // iteration budget. Coupling refinement keeps its existing trajectory.
         const auto initialPressures = setup.pressures;
         newtonOptions.retainFailedCandidate = !refineForCoupling;
-        auto newton = cache ? cache->solve(newtonOptions)
-                            : ventilation::solvePressureNewton(problem, newtonOptions);
+        auto newton=cache ? cache->solve(newtonOptions)
+                          : ventilation::solvePressureNewton(fallbackProblem(),newtonOptions);
         // An ordinary retained Newton iterate only seeds LM. Its acceptance
         // still requires the original strict residual target and physical check.
         if (newton.usable && !newton.finished) {
@@ -333,8 +333,8 @@ void PressureCeresTrials::searchPrimaryPressure(const SimulationConstants& const
                 100, constants.maxInnerIterations - std::min<std::size_t>(
                     constants.maxInnerIterations, static_cast<std::size_t>(iterations))));
             if (newtonOptions.maxIterations > 0) {
-                auto lm = cache ? cache->solve(newtonOptions)
-                                : ventilation::solvePressureNewton(problem, newtonOptions);
+                auto lm=cache ? cache->solve(newtonOptions)
+                              : ventilation::solvePressureNewton(fallbackProblem(),newtonOptions);
                 lm.iterations += iterations;
                 writeDomainLog(logFile_, "圧力", std::string("LM: ") + (lm.finished ? "accepted residual" : lm.reason));
                 newton = lm;
@@ -417,6 +417,7 @@ void PressureCeresTrials::searchPrimaryPressure(const SimulationConstants& const
         }
     }
 
+    auto& problem=fallbackProblem();
     const auto& trials = ventilation::primaryTrustRegionTrials();
     if (refineForCoupling) {
         writeDomainLog(logFile_, "圧力", "連成収束のため勾配精密化から開始します（物理許容値は維持）");

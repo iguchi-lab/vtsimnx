@@ -26,12 +26,12 @@ public:
     PressureCeresTrials(VentilationNetwork& network, std::ostream& logFile);
 
     void searchPrimaryPressure(const SimulationConstants& constants,
-                               ceres::Problem& problem,
+                               const std::function<ceres::Problem&()>& fallbackProblem,
                                ventilation::PressureSearchSummary& summary,
                                SolverSetup& setup,
                                double massBalanceMaxAbs,
-                               bool refineForCoupling = false,
-                               ventilation::PressureNewtonCache* cache = nullptr);
+                               bool refineForCoupling,
+                               ventilation::PressureNewtonCache* cache);
 
     TrialResult runSolverTrial(const std::string& startLog,
                                const std::string& successLog,

@@ -1,5 +1,6 @@
 #include "core/ventilation/pressure_newton_ceres.h"
 #include "core/ventilation/pressure_solver_impl.h"
+#include "core/ventilation/pressure_native_constraints.h"
 #include "core/ventilation/pressure_constraints.h"
 #include "core/ventilation/pressure_solver_internal.h"
 #include "network/ventilation_network.h"
@@ -111,25 +112,45 @@ void PressureSolver::Impl::addFlowBalanceConstraints(const PressureSolverSetup& 
         /*anchorWeight=*/1.0);
 }
 
+ventilation::PressureNewtonProblem PressureSolver::Impl::buildPrimaryNativeProblem(const PressureSolverSetup& setup) {
+    ventilation::native_pressure::ProblemBuilder builder;
+    const auto* density=network_.densityCache();
+    const auto& keyToVertex=network_.getKeyToVertex();
+    for (const auto& nodeName:setup.nodeNames) {
+        auto it=keyToVertex.find(nodeName);
+        if (it==keyToVertex.end()) continue;
+        builder.addFlowBalance({it->second},true,network_.getGraph(),
+            setup.vertexToParameterIndexVec,setup.incidentEdgesByVertex,density,setup.pressures);
+    }
+    builder.addGaugeAnchors(network_.getGraph(),setup.vertexToParameterIndexVec,
+                            setup.pressures,&setup.incidentEdgesByVertex,logFile_,1.0);
+    return builder.view();
+}
+
+ceres::Problem& PressureSolver::Impl::getPrimaryCeresProblem() {
+    if (!primaryProblem_) primaryProblem_=ventilation::pressureCeresProblem(primaryNative_);
+    return *primaryProblem_;
+}
+
 bool PressureSolver::Impl::ensurePrimaryProblemCached() {
-    if (primaryProblemReady_ && primaryProblem_ && primarySetup_) {
+    if (primaryProblemReady_ && primarySetup_) {
         setInitialPressures(primarySetup_->pressures, primarySetup_->nodeNames);
         return true;
     }
 
     primaryNewton_.reset();
+    primaryProblem_.reset();
+    primaryNative_ = {};
     primarySetup_ = std::make_unique<PressureSolverSetup>();
     if (!initializeSolverSetup(*primarySetup_)) {
         primaryProblemReady_ = false;
-        primaryProblem_.reset();
         primarySetup_.reset();
         return false;
     }
 
-    primaryProblem_ = std::make_unique<ceres::Problem>();
-    addFlowBalanceConstraints(*primarySetup_, *primaryProblem_);
-    if (primaryProblem_->NumParameters() > 0) {
-        primaryNewton_ = std::make_unique<ventilation::PressureNewtonCache>(ventilation::pressureNewtonView(*primaryProblem_));
+    primaryNative_=buildPrimaryNativeProblem(*primarySetup_);
+    if (!primaryNative_.parameters.empty()) {
+        primaryNewton_=std::make_unique<ventilation::PressureNewtonCache>(primaryNative_);
     }
     primaryProblemReady_ = true;
     return true;

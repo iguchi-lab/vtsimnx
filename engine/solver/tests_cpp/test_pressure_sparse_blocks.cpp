@@ -147,6 +147,8 @@ void checkNativeAssembly() {
     native.addGaugeAnchors(n.graph,n.indices,n.pressures,&n.incident,lb);
     check(la.str()==lb.str(),"same anchored gauge log");
     checkNativeRows(native.view(),ventilation::pressureNewtonView(cbase));
+    auto materialized=ventilation::pressureCeresProblem(native.view());
+    checkNativeRows(native.view(),ventilation::pressureNewtonView(*materialized));
     ventilation::PressureNewtonOptions options;
     options.residualTol=1e-13; options.maxIterations=100; options.damped=true;
     auto result=ventilation::solvePressureNewton(native.view(),options);
@@ -158,6 +160,12 @@ void checkNativeAssembly() {
     const auto ref=ventilation::solvePressureNewton(cbase,options);
     check(ref.finished,"Ceres view also reaches strict residual");
     near(n.pressures[0],20.,1e-9,"Ceres view independent root");
+    n.pressures[0]=18.; n.pressures[1]=12.;
+    ceres::Solver::Options co; co.linear_solver_type=ceres::DENSE_QR;
+    co.function_tolerance=1e-14; co.gradient_tolerance=1e-14; co.parameter_tolerance=1e-15;
+    ceres::Solver::Summary cs; ceres::Solve(co,materialized.get(),&cs);
+    near(n.pressures[0],20.,1e-6,"materialized fallback independent root A");
+    near(n.pressures[1],10.,1e-6,"materialized fallback independent root B");
 
     // Floating pair with fixed return flow. Gauge fixes only the reference,
     // not the second pressure or either node's balance.
@@ -182,6 +190,7 @@ void checkNativeAssembly() {
     check(nb.view().residuals.size()==3,"floating gauge produces one scalar row");
     check(lc.str()==ld.str(),"same floating gauge log");
     checkNativeRows(nb.view(),ventilation::pressureNewtonView(cb));
+    auto deferred=nb.view();
     // Copy the view into a cache, destroy the builder, retain the core through
     // the evaluator lifetime. Non-owning graph and pressure storage stay alive.
     std::unique_ptr<ventilation::PressureNewtonCache> cache;
@@ -195,6 +204,14 @@ void checkNativeAssembly() {
     near(floatNet.pressures[0],9.,1e-12,"native preserved floating gauge");
     near(floatNet.pressures[1],0.,1e-9,"native floating physical pressure difference");
     near(.002*std::sqrt(floatNet.pressures[0]-floatNet.pressures[1]),.006,1e-13,"native both-node balance");
+    // The fallback retains the originally assembled gauge target even if
+    // materialization (and solving) happens after an altered pressure seed.
+    floatNet.pressures[0]=7.; floatNet.pressures[1]=1.;
+    auto cm=ventilation::pressureCeresProblem(deferred);
+    checkNativeRows(deferred,ventilation::pressureNewtonView(*cm));
+    ceres::Solver::Summary cf; ceres::Solve(co,cm.get(),&cf);
+    near(floatNet.pressures[0],9.,1e-10,"materialized gauge target unchanged");
+    near(floatNet.pressures[1],0.,1e-6,"materialized floating root");
 
     // Aggregation and constant-flow residuals retain their original topology
     // and parameter-free rows, including inconsistent fixed-only components.
