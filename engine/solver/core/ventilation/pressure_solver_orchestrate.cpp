@@ -124,7 +124,7 @@ PressureSolver::Impl::SolverResult PressureSolver::Impl::solvePressures(
                      "物理収支合格 | mass_maxAbs=" + acceptedLog.str() +
                          " | tol=" + std::to_string(tols.massBalanceMaxAbs));
             return withNewton(makeEvaluatedPressureResult(std::move(pressureMap), std::move(eval),
-                                                          "primary", summary));
+                                                          "primary", summary.num_successful_steps));
         }
     }
 
@@ -139,5 +139,5 @@ PressureSolver::Impl::SolverResult PressureSolver::Impl::solvePressures(
 
     network_.setLastPressureConverged(false);
     return withNewton(makeEvaluatedPressureResult(std::move(pressureMap), std::move(eval),
-                                                  "primary", summary));
+                                                  "primary", summary.num_successful_steps));
 }
