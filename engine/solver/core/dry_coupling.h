@@ -47,7 +47,7 @@ struct Result {
 // and transport on success. Fixed boundaries and previous-step nodes stay fixed.
 Result predict(VentilationNetwork& vent, ThermalNetwork& thermal,
                const SimulationConstants& constants, Method method);
-bool reducedMoistTopology(const ThermalNetwork& thermal, bool densityDependent);
+bool reducedMoistTopology(const ThermalNetwork& thermal);
 
 // Numerical policy only: small passive networks or eligible temperature-controlled HVAC.
 // Explicit settings (including 0) take precedence. Do not infer equipment laws here.

@@ -11,10 +11,57 @@ from .helpers import assert_artifact_no_nan_inf, read_series, read_solver_log, r
 pytestmark = [pytest.mark.physics, requires_solver]
 
 
+def duct_pair(raw, material, monkeypatch):
+    from app.builder import build_config
+    import app.solver_runner as sr
+
+    if material is not None:
+        raw["simulation"]["coupling"].update(latent_coupling_mode="from_phase_change",
+            latent_absolute_tolerance_w=1e-7,latent_relative_tolerance=1e-9)
+        raw["nodes"].append(dict(key="mat",t=22.,x=material,calc_t=True,calc_x=True,v=0.))
+        raw["thermal_branches"].extend([
+            dict(key="outside->mat",conductance=10.),
+            dict(key="mat->room",conductance=0.,moisture_conductance=.002)])
+    cfg=build_config(raw,output_path=None,add_aircon=True,add_surface=False,
+                     add_capacity=True,add_moisture_capacity=False)
+    cfg["simulation"].setdefault("log",{})["verbosity"]=1
+    if material is not None:
+        next(n for n in cfg["nodes"] if n["key"]=="mat")["moisture_capacity"]=50.
+
+    def run(label):
+        out=sr.run_solver(deepcopy(cfg),run_id=label,write_manifest=False)
+        assert out["status"]=="ok",out.get("error")
+        art=sr.resolve_artifact_path(out["artifact_dir"])
+        assert_artifact_no_nan_inf(art,out)
+        return lambda field,key:np.asarray(read_series(art,out,field,key),dtype=float),read_solver_log(art,out)
+
+    monkeypatch.delenv("VTSIMNX_BETA_COUPLING",raising=False)
+    monkeypatch.setenv("VTSIMNX_BETA_MOIST_PT","0")
+    ref,_=run("duct_reference")
+    monkeypatch.delenv("VTSIMNX_BETA_MOIST_PT")
+    s,log=run("duct_reduced")
+    return ref,s,log
+
+
+def material_balance(s,ref,initial,t,x,to,dt):
+    if initial is None:
+        return 0.,0.
+    tm,xm=(s(k,"mat") for k in ("thermal_temperature","humidity_x"))
+    g=.002*(x-xm)
+    phase=g*(2500800.+1846.*np.where(g>=0.,t,tm))
+    assert abs(g[0])>1e-7
+    np.testing.assert_allclose(50./dt*(xm-np.r_[initial,xm[:-1]]),g,atol=5e-9,rtol=0)
+    np.testing.assert_allclose(10.*(tm-to),phase,atol=.001,rtol=0)
+    np.testing.assert_allclose(tm,ref("thermal_temperature","mat"),atol=.001,rtol=0)
+    np.testing.assert_allclose(xm,ref("humidity_x","mat"),atol=2e-7,rtol=0)
+    return g,phase
+
+
 @pytest.mark.parametrize("dt", [60,3600])
-@pytest.mark.parametrize("balance,recovery",
-    [(b,r) for b in ("mass","volume","moist") for r in (None,"sensible","total")])
-def test_reduced_ptx_duct_heating(dt,balance,recovery,solver_workdir,monkeypatch):
+@pytest.mark.parametrize("balance,recovery,material",
+    [(b,r,None) for b in ("mass","volume","moist") for r in (None,"sensible","total")] +
+    [("moist","total",x) for x in (.002,.007)])
+def test_reduced_ptx_duct_heating(dt,balance,recovery,material,solver_workdir,monkeypatch):
     from tests_py.test_humidistat_fan_network import fan_case
 
     raw=fan_case(control="temperature_priority")
@@ -42,19 +89,9 @@ def test_reduced_ptx_duct_heating(dt,balance,recovery,solver_workdir,monkeypatch
         raw["heat_recovery_vent"]=[dict(key="H",outdoor="outside",room="room",
                                            recovery=recovery,eta_t=.8,eta_x=eta_x,vol=.015)]
 
-    def run(label):
-        out,art=run_from_raw(raw_config=deepcopy(raw),run_id=label,tmp_base_dir=solver_workdir,
-                             add_aircon=True,add_surface=False,add_capacity=True,add_moisture_capacity=False)
-        assert_artifact_no_nan_inf(art,out)
-        return lambda field,key:np.asarray(read_series(art,out,field,key),dtype=float),read_solver_log(art,out)
-
-    monkeypatch.delenv("VTSIMNX_BETA_COUPLING",raising=False)
-    monkeypatch.setenv("VTSIMNX_BETA_MOIST_PT", "0")
-    ref,_=run("duct_heating_reference")
-    monkeypatch.delenv("VTSIMNX_BETA_MOIST_PT", raising=False)
-    s,log=run("duct_heating_reduced")
+    ref,s,log=duct_pair(raw,material,monkeypatch)
     accepted=[line for line in log.splitlines() if "[beta-coupling] newton_moist_coupled accepted=1" in line]
-    nx=6 if recovery else 4
+    nx=(6 if recovery else 4) + int(material is not None)
     assert any("setpoints=1 " in line and f"xEliminated={nx} " in line and
                (not recovery or "recoveryRows=2 " in line) for line in accepted),log[-12000:]
     assert "Supersaturation:" not in log
@@ -102,11 +139,12 @@ def test_reduced_ptx_duct_heating(dt,balance,recovery,solver_workdir,monkeypatch
         for key in ("H","H_exhaust"):
             np.testing.assert_allclose(s("thermal_temperature",key),ref("thermal_temperature",key),atol=.03,rtol=0)
             np.testing.assert_allclose(s("humidity_x",key),ref("humidity_x",key),atol=2e-7,rtol=0)
-    np.testing.assert_allclose(48./dt*(x-np.r_[.004,x[:-1]])+mr*x+me*x-ms*xs-mo*xo+hrv_water,0.,atol=5e-8,rtol=0)
+    g,phase=material_balance(s,ref,material,t,x,to,dt)
+    np.testing.assert_allclose(48./dt*(x-np.r_[.004,x[:-1]])+mr*x+me*x-ms*xs-mo*xo+hrv_water+g,0.,atol=5e-8,rtol=0)
     vap=x*(2500800.+1846.*t)
     heat=(240000./dt*(t-np.r_[22.,t[:-1]])+48./dt*(vap-np.r_[.004*(2500800.+1846.*22.),vap[:-1]])+
           500.*(t-to)+ms*(h(t,x)-h(ts,xs))+mo*(h(t,x)-h(to,xo))+hrv_heat)
-    np.testing.assert_allclose(heat,0.,atol=.12,rtol=0)
+    np.testing.assert_allclose(heat+phase,0.,atol=.12,rtol=0)
     for field,keys,tol in (("thermal_temperature",("room","return","AC","supply"),.03),
                            ("humidity_x",("room","return","AC","supply"),2e-7),
                            ("aircon_sensible_heat",("AC",),5.)):
@@ -115,10 +153,10 @@ def test_reduced_ptx_duct_heating(dt,balance,recovery,solver_workdir,monkeypatch
 
 
 @pytest.mark.parametrize("dt", [60,3600])
-@pytest.mark.parametrize("balance", ["mass","volume"])
-@pytest.mark.parametrize("method", ["rh95","bf","coil_aoaf"])
-@pytest.mark.parametrize("recovery", [None,"sensible","total"])
-def test_reduced_ptx_duct_cooling(dt,balance,method,recovery,solver_workdir,monkeypatch):
+@pytest.mark.parametrize("balance,method,recovery,material",
+    [(b,m,r,None) for b in ("mass","volume","moist") for m in ("rh95","bf","coil_aoaf")
+     for r in (None,"sensible","total")] + [(b,"bf","total",x) for b in ("mass","moist") for x in (.009,.017)])
+def test_reduced_ptx_duct_cooling(dt,balance,method,recovery,material,solver_workdir,monkeypatch):
     """Wet duct coil and optional noncondensing HRV share P/T/X rows."""
     from tests_py.test_humidistat_fan_network import fan_case
 
@@ -127,6 +165,9 @@ def test_reduced_ptx_duct_cooling(dt,balance,method,recovery,solver_workdir,monk
     sim=raw["simulation"]
     sim["index"].update(length=n,timestep=dt,end=(datetime(2000,1,1)+timedelta(seconds=(n-1)*dt)).isoformat())
     sim["coupling"]={"moisture_enabled":True,"moist_enthalpy_enabled":True}
+    if balance=="moist":
+        balance="mass"
+        sim.update(ventilation_density="moist",ventilation_opening_density="upwind")
     sim["ventilation_balance"]=balance
     to=np.array([32.,32.,33.,33.,34.,34.,33.,32.,32.,33.])
     xo=np.full(n,.016)
@@ -143,20 +184,10 @@ def test_reduced_ptx_duct_cooling(dt,balance,method,recovery,solver_workdir,monk
         raw["heat_recovery_vent"]=[dict(key="H",outdoor="outside",room="room",
                                            recovery=recovery,eta_t=.8,eta_x=eta_x,vol=.015)]
 
-    def run(label):
-        out,art=run_from_raw(raw_config=deepcopy(raw),run_id=label,tmp_base_dir=solver_workdir,
-                             add_aircon=True,add_surface=False,add_capacity=True,add_moisture_capacity=False)
-        assert_artifact_no_nan_inf(art,out)
-        return lambda field,key:np.asarray(read_series(art,out,field,key),dtype=float),read_solver_log(art,out)
-
-    monkeypatch.delenv("VTSIMNX_BETA_COUPLING",raising=False)
-    monkeypatch.setenv("VTSIMNX_BETA_MOIST_PT", "0")
-    ref,_=run("duct_cooling_reference")
-    monkeypatch.delenv("VTSIMNX_BETA_MOIST_PT", raising=False)
-    s,log=run("duct_cooling_reduced")
+    ref,s,log=duct_pair(raw,material,monkeypatch)
     accepted=[line for line in log.splitlines() if "[beta-coupling] newton_moist_coupled accepted=1" in line]
     attempts=[line for line in log.splitlines() if "[beta-coupling] newton_moist_coupled accepted=" in line]
-    nx=6 if recovery else 4
+    nx=(6 if recovery else 4) + int(material is not None)
     assert any("setpoints=1 " in line and f"xEliminated={nx} " in line and
                (not recovery or "recoveryRows=2 " in line) for line in accepted),"\n".join(attempts[-20:]) or log[-3000:]
     assert "Supersaturation:" not in log
@@ -196,11 +227,12 @@ def test_reduced_ptx_duct_cooling(dt,balance,method,recovery,solver_workdir,monk
         for key in ("H","H_exhaust"):
             np.testing.assert_allclose(s("thermal_temperature",key),ref("thermal_temperature",key),atol=.04,rtol=0)
             np.testing.assert_allclose(s("humidity_x",key),ref("humidity_x",key),atol=5e-7,rtol=0)
-    np.testing.assert_allclose(48./dt*(x-np.r_[.014,x[:-1]])+mr*x+me*x-ms*xs-mo*xo+hrv_water,0.,atol=5e-8,rtol=0)
+    g,phase=material_balance(s,ref,material,t,x,to,dt)
+    np.testing.assert_allclose(48./dt*(x-np.r_[.014,x[:-1]])+mr*x+me*x-ms*xs-mo*xo+hrv_water+g,0.,atol=5e-8,rtol=0)
     vap=x*(2500800.+1846.*t)
     heat=(240000./dt*(t-np.r_[27.,t[:-1]])+48./dt*(vap-np.r_[.014*(2500800.+1846.*27.),vap[:-1]])+
           500.*(t-to)+ms*(h(t,x)-h(ts,xs))+mo*(h(t,x)-h(to,xo))+hrv_heat)
-    np.testing.assert_allclose(heat,0.,atol=.12,rtol=0)
+    np.testing.assert_allclose(heat+phase,0.,atol=.12,rtol=0)
     for field,keys,tol in (("thermal_temperature",("room","return","AC","supply"),.04),
                            ("humidity_x",("room","return","AC","supply"),5e-7),
                            ("aircon_sensible_heat",("AC",),5.),

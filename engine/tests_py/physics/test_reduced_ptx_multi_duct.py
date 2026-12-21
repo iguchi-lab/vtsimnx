@@ -117,7 +117,7 @@ def audit(raw, s, *, compare=None):
 
 @pytest.mark.parametrize("units",[2,4,5])
 @pytest.mark.parametrize("fleet,balance",
-    [(f,b) for f in ("H","C","HC") for b in ("mass","volume")] + [("H","moist")])
+    [(f,b) for f in ("H","C","HC") for b in ("mass","volume","moist")])
 @pytest.mark.parametrize("dt",[60,3600])
 def test_reduced_ptx_multi_duct(dt,balance,fleet,units,solver_workdir,monkeypatch):
     raw=multi_duct_case(dt,"mass" if balance=="moist" else balance,fleet,units)
