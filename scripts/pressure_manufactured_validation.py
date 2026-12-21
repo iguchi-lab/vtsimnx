@@ -111,8 +111,11 @@ def job(exe, raw, expected, design, names, d):
         b_excess=float(np.max(abs(balance[:,1:-2])-rounding[:,1:-2]-TOL))
         m=out["metrics"]
         ceres=m["pressure_ceres_calls"]
-        assert ceres==sum(m[k] for k in ("pressure_ceres_refinement","pressure_ceres_after_newton","pressure_ceres_other"))
-        return dict(ok=True,seconds=elapsed,ceres=ceres,
+        classified=sum(m[k] for k in ("pressure_ceres_refinement","pressure_ceres_after_newton","pressure_ceres_other"))
+        # The three reasons count pressure solves, not backend dispatches.
+        # One fallback solve may call Ceres several times (pipeline specification).
+        count_consistency=(0 <= classified <= ceres and (classified==0)==(ceres==0))
+        return dict(ok=True,seconds=elapsed,ceres=ceres,count_consistency=count_consistency,
                     counts={k:v for k,v in m.items() if k.startswith("pressure_")},
                     max_pressure_error=float(np.max(abs(p-expected))),
                     max_flow_error=flow_error,max_artifact_balance=b,
@@ -143,6 +146,7 @@ def main():
     audits=[r for r in rows if r["head"]["ok"] and not r["head"]["audit"]]
     print("MANUFACTURED_SUMMARY",json.dumps({"cases":len(rows),"broken":len(bad),
           "remaining":len(remain),"head_audit_failures":len(audits)}),flush=True)
-    assert not bad and not remain and not audits
+    inconsistent=[r for r in rows if any(r[k]["ok"] and not r[k]["count_consistency"] for k in ("base","head"))]
+    assert not bad and not remain and not audits and not inconsistent
 if __name__=="__main__":
     main()
