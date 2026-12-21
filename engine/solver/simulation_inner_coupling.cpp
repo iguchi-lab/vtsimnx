@@ -129,7 +129,8 @@ double applyLatentHeatSources(LatentCouplingMode mode,
         ctx.thermal.getGraph(), terms, xN, dt, bal);
     ctx.humidity.setLastMoistureBalance(bal);
     updateLatentFromPhaseChange(
-        ctx.thermal.getGraph(), bal, latentRelaxation, heatSources.humidityLatent, rawOut);
+        ctx.thermal.getGraph(), bal, latentRelaxation, heatSources.humidityLatent, rawOut,
+        ctx.constants.moistEnthalpyEnabled ? &terms : nullptr);
     composeHeatSourcesIntoGraph(ctx.thermal.getGraph(), heatSources);
     return sumAbs(heatSources.humidityLatent);
 }

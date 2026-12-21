@@ -224,6 +224,38 @@ def test_phase_change_heat_is_balanced_before_acceptance(alpha):
     assert 10 * (mat_t - 20) == pytest.approx(latent_w, abs=0.04)
 
 
+@pytest.mark.parametrize("alpha", [1., .5])
+@pytest.mark.parametrize("initial", [.002, .012])
+def test_moist_material_exchange_closes_both_energy_rows(alpha, initial):
+    built = phase_change_case(alpha)
+    sim = built["simulation"]
+    sim["coupling"].update(moist_enthalpy_enabled=True, latent_absolute_tolerance_w=1e-6,
+                            latent_relative_tolerance=1e-8)
+    next(n for n in built["nodes"] if n["key"] == "mat")["x"] = initial
+    out, art = result(built)
+
+    def sample(field, node):
+        return read_series(art, out, field, node)[0]
+
+    ta, tm = [sample("thermal_temperature", key) for key in ("room", "mat")]
+    xa, xm = [sample("humidity_x", key) for key in ("room", "mat")]
+    transfer = .002 * (xa - xm)
+    assert transfer * (.01 - initial) > 0.
+    assert 120 * (xa - .01) / 3600 + transfer == pytest.approx(0, abs=1e-10)
+    assert 50 * (xm - initial) / 3600 - transfer == pytest.approx(0, abs=1e-10)
+
+    def vapor(t):
+        return 2500800. + 1846. * t
+
+    phase = transfer * vapor(ta if transfer > 0 else tm)
+    storage = 120 / 3600 * (xa * vapor(ta) - .01 * vapor(20.))
+    air = 10 * (ta - 20) + storage
+    material = 10 * (tm - 20)
+    assert air + phase == pytest.approx(0, abs=.001)
+    assert material - phase == pytest.approx(0, abs=.001)
+    assert air + material == pytest.approx(0, abs=.001)
+
+
 def test_tiny_relaxation_is_not_false_convergence():
     built = phase_change_case(1e-6)
     built["simulation"]["iteration"] = {"max_coupling": 30}
