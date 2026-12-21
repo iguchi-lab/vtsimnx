@@ -471,6 +471,40 @@ void moistDirect(SimulationConstants c) {
     const auto v=thermal.getKeyToVertex().at("A");
     check(solved.converged && solved.solutionReuse==1 &&
           std::abs(workspace.xSolved[v]-.010)<1e-12,"ordinary update reuses accepted water solution");
+    // A scheduled liquid drain is a constant RHS in the linear water
+    // block. Its energy source is held fixed during this outer phase trial.
+    // The ordinary phase solver, not the Newton trial, updates that rate.
+    auto inletMass = [&]() {
+        const auto& g = vent.getGraph();
+        for (auto e : boost::make_iterator_range(boost::edges(g))) {
+            if (g[boost::source(e,g)].key=="L" && g[boost::target(e,g)].key=="A")
+                return archenv::DENSITY_DRY_AIR*g[e].advection_density_ratio*g[e].flow_rate;
+        }
+        return 0.;
+    };
+    const double drain=.001*inletMass();
+    check(drain>0.,"positive prescribed drain");
+    workspace.roomCondensation[v]=drain;
+    const double source=-4212.8*room.current_t*drain;
+    thermal.getNode("A").heat_source=source;
+    setenv("VTSIMNX_BETA_MOIST_PT","newton_moist_coupled",1);
+    check(tryPrediction(vent,thermal,c,logs,nullptr,false,nullptr,&humidity),
+          "fixed condensation RHS can use reduced PTX");
+    unsetenv("VTSIMNX_BETA_MOIST_PT");
+    check(workspace.roomCondensation.at(v)==drain,"Newton must not change drain rate");
+    humidity.buildTerms(static_cast<const ThermalNetwork&>(thermal).nodeStateView(),vent,terms);
+    const auto drained=core::humidity::solveHumidityImplicitStep(
+        thermal.getGraph(),terms,c.timestep,c.humiditySolverTolerance,workspace);
+    const double actualMass=inletMass();
+    const double expectedX=.010-drain/actualMass;
+    check(drained.converged && drained.solutionReuse==1 &&
+          std::abs(workspace.xSolved[v]-expectedX)<1e-12,"drain water balance and reuse");
+    const double residual=actualMass*(archenv::total_enthalpy_from_x(24.,.010)-
+        archenv::total_enthalpy_from_x(room.current_t,expectedX))+source;
+    check(std::abs(residual)<1e-5,"fixed drain independent heat balance");
+    check(room.current_x==.008 && a.current_x==.008,"drain trial keeps humidity uncommitted");
+    workspace.roomCondensation.clear();
+    thermal.getNode("A").heat_source=0.;
     auto phase=c;
     phase.latentCouplingMode=2;
     check(!predict(vent,thermal,phase,Method::MoistReducedNewton).accepted &&
