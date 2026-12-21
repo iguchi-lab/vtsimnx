@@ -1,0 +1,40 @@
+name: Verify Tokyo input serialization
+on:
+  pull_request:
+    branches: [main]
+    paths: [scripts/check_tokyo_serialization.py, .github/workflows/verify-tokyo-input.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  diagnose:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        probe: [1,2]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          name: pinned-tokyo-weather
+          path: .
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50784201444
+      - name: Verify weather and install dependencies
+        run: |
+          python -m scripts.paired_tokyo --verify-weather
+          python -m pip install ".[dev,engine]"
+      - name: Compare independently generated inputs
+        env:
+          PYTHONPATH: ".:engine"
+          PYTHONHASHSEED: "0"
+          OMP_NUM_THREADS: "1"
+          OPENBLAS_NUM_THREADS: "1"
+          MKL_NUM_THREADS: "1"
+        run: |
+          lscpu | grep "Model name"
+          python -m scripts.check_tokyo_serialization
