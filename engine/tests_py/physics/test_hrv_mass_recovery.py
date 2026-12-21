@@ -272,8 +272,9 @@ def test_reduced_ptx_hrv_transient(qex, summer, dt, balance, recovery, solver_wo
 @pytest.mark.parametrize("balance", ["mass","volume"])
 @pytest.mark.parametrize("dt", [60,3600])
 @pytest.mark.parametrize("qex", [.01,.04])
-def test_reduced_ptx_hrv_direct_heating(qex, dt, balance, recovery, solver_workdir, monkeypatch):
-    """One P/T/X state includes the heating coil and both HRV boundaries."""
+@pytest.mark.parametrize("mode,method", [("HEATING",None),("COOLING","rh95"),("COOLING","bf"),("COOLING","coil_aoaf")])
+def test_reduced_ptx_hrv_direct_hvac(qex, dt, balance, recovery, mode, method, solver_workdir, monkeypatch):
+    """One P/T/X state includes the wet/dry coil and both HRV boundaries."""
     from copy import deepcopy
     from .test_hvac_onoff import _raw_hvac_onoff_case
 
@@ -282,18 +283,26 @@ def test_reduced_ptx_hrv_direct_heating(qex, dt, balance, recovery, solver_workd
     n=8
     sim["index"].update(length=n,timestep=dt,end=(datetime(2026,1,1)+timedelta(seconds=(n-1)*dt)).isoformat())
     sim["ventilation_balance"]=balance
-    to=np.array([5.,5.,7.,6.,4.,5.,5.,6.])
-    xo=np.array([.003,.003,.0038,.0035,.003,.003,.0032,.0035])
+    heating=mode=="HEATING"
+    sign=1. if heating else -1.
+    target=22. if heating else 26.
+    to=np.array([5.,5.,7.,6.,4.,5.,5.,6.] if heating else [34.,34.,35.,36.,35.,34.,34.,35.])
+    xo=np.array([.003,.003,.0038,.0035,.003,.003,.0032,.0035] if heating else [.018,.018,.017,.018,.018,.017,.018,.018])
     raw["nodes"][0].update(t=to.tolist(),x=xo.tolist())
-    xi=.004
-    raw["nodes"][1].update(t=22.,x=xi,thermal_mass=240000.)
+    xi=.004 if heating else .015
+    raw["nodes"][1].update(t=target,x=xi,thermal_mass=240000.)
     raw["heat_recovery_vent"][0]["recovery"]=recovery
     gen=.02/3600.
     raw["ventilation_branches"][-1].update(humidity_generation=gen,humidity_source_type="vapor_injection")
-    raw["thermal_branches"][0]["conductance"]=100.
+    ua=100. if heating else 150.
+    raw["thermal_branches"][0]["conductance"]=ua
     eta_x=.6 if recovery=="total" else 0.
     raw["aircon"]=_raw_hvac_onoff_case()["aircon"]
-    raw["aircon"][0].update(set="R",outside="OA",pre_temp=22.,mode=["HEATING"]*n)
+    raw["aircon"][0].update(set="R",outside="OA",pre_temp=target,mode=[mode]*n)
+    if not heating:
+        raw["aircon"][0].update(vol=.16)
+        raw["aircon"][0]["ac_spec"].update(latent_method=method,bf=.2,Af=.133,Ao=4.84)
+        raw["aircon"][0]["ac_spec"]["Q"]["cooling"]["max"]=5.4
 
     def run(label):
         out,art=run_from_raw(raw_config=deepcopy(raw),run_id=label,tmp_base_dir=solver_workdir,
@@ -306,9 +315,9 @@ def test_reduced_ptx_hrv_direct_heating(qex, dt, balance, recovery, solver_workd
 
     monkeypatch.delenv("VTSIMNX_BETA_COUPLING",raising=False)
     monkeypatch.delenv("VTSIMNX_BETA_MOIST_PT",raising=False)
-    ref,_=run("hrv_heating_reference")
+    ref,_=run("hrv_hvac_reference")
     monkeypatch.setenv("VTSIMNX_BETA_MOIST_PT","newton_moist_coupled")
-    s,log=run("hrv_heating_ptx")
+    s,log=run("hrv_hvac_ptx")
     accepted=[line for line in log.splitlines() if "[beta-coupling] newton_moist_coupled accepted=1" in line]
     assert any("xEliminated=4 " in line and "recoveryRows=2 " in line and "setpoints=1 " in line
                for line in accepted),log[-12000:]
@@ -319,7 +328,8 @@ def test_reduced_ptx_hrv_direct_heating(qex, dt, balance, recovery, solver_workd
                           ("OA->H","R->H_exhaust","H->R","H_exhaust->OA","R->OA","R->AC1","AC1->R")]
     tr,ts,te,ta=[s("thermal_temperature",k) for k in ("R","H","H_exhaust","AC1")]
     xr,xs,xe,xa=[s("humidity_x",k) for k in ("R","H","H_exhaust","AC1")]
-    q=s("aircon_sensible_heat","AC1")
+    lat=s("aircon_latent_heat","AC1")
+    q=s("aircon_sensible_heat","AC1")+lat
     h=lambda t,x: CP*t+x*(LV+CPV*t)
     small=np.minimum(ms,me)
     np.testing.assert_allclose(ss,ms,atol=2e-8,rtol=0)
@@ -330,16 +340,20 @@ def test_reduced_ptx_hrv_direct_heating(qex, dt, balance, recovery, solver_workd
     np.testing.assert_allclose(ms*(xs-xo),eta_x*small*(xr-xo),atol=1e-9,rtol=0)
     np.testing.assert_allclose(me*(xr-xe),ms*(xs-xo),atol=1e-9,rtol=0)
     np.testing.assert_allclose(ms*(h(ts,xs)-h(to,xo)),me*(h(tr,xr)-h(te,xe)),atol=.003,rtol=0)
-    np.testing.assert_allclose(q,ma*(h(ta,xa)-h(tr,xr)),atol=.02,rtol=0)
-    assert np.max(q)<=5400.02 and np.max(q)>1.
-    assert np.max(abs(s("aircon_latent_heat","AC1")))<.02
+    np.testing.assert_allclose(q,sign*ma*(h(ta,xa)-h(tr,xr)),atol=.03,rtol=0)
+    assert np.max(q)<=5400.03 and np.max(q)>1.
+    if heating:
+        assert np.max(abs(lat))<.02
+    else:
+        assert np.min(lat)>=-.02 and np.max(lat)>1.
+        assert np.all(xa<=xr+1e-8)
     water=36./dt*(xr-np.r_[xi,xr[:-1]])+me*xr+np.maximum(gap,0)*xr-ss*xs+np.minimum(gap,0)*xo-gen-ma*(xa-xr)
     np.testing.assert_allclose(water,0.,atol=1e-8,rtol=0)
     vap=xr*(LV+CPV*tr)
-    heat=(240000./dt*(tr-np.r_[22.,tr[:-1]])+
-          36./dt*(vap-np.r_[xi*(LV+CPV*22.),vap[:-1]])+
-          100.*(tr-to)+ss*(h(tr,xr)-h(ts,xs))+
-          np.maximum(-gap,0)*(h(tr,xr)-h(to,xo))-300.-gen*(LV+CPV*tr)-q)
+    heat=(240000./dt*(tr-np.r_[target,tr[:-1]])+
+          36./dt*(vap-np.r_[xi*(LV+CPV*target),vap[:-1]])+
+          ua*(tr-to)+ss*(h(tr,xr)-h(ts,xs))+
+          np.maximum(-gap,0)*(h(tr,xr)-h(to,xo))-300.-gen*(LV+CPV*tr)-sign*q)
     np.testing.assert_allclose(heat,0.,atol=.03,rtol=0)
     for field,tol in (("thermal_temperature",.001),("humidity_x",1e-7),("vent_pressure",.001)):
         for key in ("R","H","H_exhaust","AC1"):
@@ -347,7 +361,7 @@ def test_reduced_ptx_hrv_direct_heating(qex, dt, balance, recovery, solver_workd
 
 
 def test_reduced_ptx_hrv_wet_outlet_is_rejected(solver_workdir, monkeypatch):
-    """The unmodeled HRV outlet phase change is not silently accepted."""
+    """The dry PTX candidate must fall back to the liquid equilibrium boundary."""
     from copy import deepcopy
     raw = case(.01, moist=True)
     n, dt = 8, 60
@@ -371,10 +385,64 @@ def test_reduced_ptx_hrv_wet_outlet_is_rejected(solver_workdir, monkeypatch):
     ref, ref_log = run("hrv_wet_reference")
     monkeypatch.setenv("VTSIMNX_BETA_MOIST_PT", "newton_moist_coupled")
     head, log = run("hrv_wet_rejected")
-    assert "Supersaturation: H_exhaust" in ref_log and "Supersaturation: H_exhaust" in log
+    assert "Supersaturation: H_exhaust" not in ref_log and "Supersaturation: H_exhaust" not in log
     assert "[beta-coupling] newton_moist_coupled accepted=0" in log
     assert "[beta-coupling] newton_moist_coupled accepted=1" not in log
     assert head == ref  # no candidate state was committed
+
+
+@pytest.mark.parametrize("summer", [False, True])
+@pytest.mark.parametrize("recovery", ["sensible", "total"])
+@pytest.mark.parametrize("balance", ["mass", "volume"])
+@pytest.mark.parametrize("fixed", [False, True])
+def test_hrv_liquid_equilibrium_four_port_ledger(summer, recovery, balance, fixed,
+                                                solver_workdir, monkeypatch):
+    """Liquid drain, both recovery types, both directions of heat transfer."""
+    monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
+    monkeypatch.delenv("VTSIMNX_BETA_MOIST_PT", raising=False)
+    qex = .04 if summer else .01
+    raw = case(qex, moist=True, summer=summer, fixed=fixed)
+    n, dt = 8, 60
+    raw["simulation"]["index"].update(length=n, timestep=dt,
+        end=(datetime(2026,1,1)+timedelta(seconds=(n-1)*dt)).isoformat())
+    raw["simulation"]["ventilation_balance"] = balance
+    to, xo, xi = (32., .025, .0075) if summer else (5., .003, .0115)
+    raw["nodes"][0].update(t=to,x=xo)
+    raw["nodes"][1].update(thermal_mass=240000., x=xi)
+    eta_x = .1 if recovery == "total" else 0.
+    raw["heat_recovery_vent"][0].update(recovery=recovery,eta_x=eta_x)
+    raw["ventilation_branches"][-1]["humidity_source_type"] = "vapor_injection"
+    out, art = run_from_raw(raw_config=raw, run_id="hrv_wet_ledger", tmp_base_dir=solver_workdir,
+                           add_surface=False,add_capacity=True,add_moisture_capacity=False)
+    def s(field,key):
+        a=np.asarray(read_series(art,out,field,key),dtype=float)
+        assert a.shape==(n,) and np.isfinite(a).all()
+        return a
+    massfield="vent_mass_flow_rate" if balance=="mass" else "vent_flow_rate"
+    density=1. if balance=="mass" else 1.2
+    ms,me,ss,ee=[density*s(massfield,k) for k in
+                 ("OA->H","R->H_exhaust","H->R","H_exhaust->OA")]
+    tr,ts,te=[s("thermal_temperature",k) for k in ("R","H","H_exhaust")]
+    xr,xs,xe=[s("humidity_x",k) for k in ("R","H","H_exhaust")]
+    small=np.minimum(ms,me)
+    assert np.all(small>0.)
+    np.testing.assert_allclose(ms,ss,atol=2e-8,rtol=0)
+    np.testing.assert_allclose(me,ee,atol=2e-8,rtol=0)
+    # Dry law defines vapour transfer before either phase split; reconstruct
+    # liquid rates and enthalpy independently from the saved node states.
+    transfer=eta_x*small*(xr-xo)
+    ds=ms*(xo-xs)+transfer
+    de=me*(xr-xe)-transfer
+    assert np.min(ds)>=-2e-9 and np.min(de)>=-2e-9
+    assert np.max(ds if summer else de)>1e-7
+    h=lambda t,x: CP*t+x*(LV+CPV*t)
+    hl=lambda t: (CPV+2366.8)*t
+    ledger=ms*(h(ts,xs)-h(to,xo))+me*(h(te,xe)-h(tr,xr))+ds*hl(ts)+de*hl(te)
+    np.testing.assert_allclose(ledger,0.,atol=.005,rtol=0)
+    # Intermediate dry temperatures can be below the dew point. The actual
+    # outlet reported by the solver must not be supersaturated.
+    log=read_solver_log(art,out)
+    assert "Supersaturation: H " not in log and "Supersaturation: H_exhaust" not in log
 
 
 @pytest.mark.parametrize("summer", [False, True])

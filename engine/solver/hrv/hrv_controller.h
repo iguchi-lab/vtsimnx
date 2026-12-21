@@ -46,6 +46,15 @@ inline Blend recoveryBlend(double inlet, double other, const Fraction& f) {
 
 struct AirState { double t, x; };
 
+// Adiabatic equilibrium after the dry exchange law. Condensate is drained
+// immediately; the equivalent liquid mass is per kg dry air. No frost model.
+struct LiquidEquilibrium {
+    AirState air;
+    double liquid = 0.;
+    bool unsupportedFrozen = false;
+};
+LiquidEquilibrium equilibrateLiquid(AirState inlet);
+
 // Exhaust temperature from opposing total enthalpy transfer. The
 // supply temperature and exhaust humidity are independent arguments;
 // their own mixing rows/chain rule supply the remaining derivatives.
