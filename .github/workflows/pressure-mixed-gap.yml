@@ -1,0 +1,44 @@
+name: Issue 460 native mixed gap proof of concept
+on:
+  pull_request:
+    branches: [main]
+    paths: [scripts/pressure_mixed_gap_experiment.cpp, scripts/generate_mixed_gap_experiment.py, .github/workflows/pressure-mixed-gap.yml]
+permissions:
+  contents: read
+jobs:
+  mixed:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: 7509c43e595e2aa4cc88f22c7a780b1389c765c4
+          path: candidate
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Build only Eigen native pressure solver (no Ceres linkage)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y libeigen3-dev
+          python -m pip install numpy
+          g++ -std=c++17 -O2 -Icandidate/engine/solver -I/usr/include/eigen3 scripts/pressure_mixed_gap_experiment.cpp candidate/engine/solver/core/ventilation/pressure_newton.cpp -o mixed
+          ldd mixed | tee linkage.txt
+          if grep -qi ceres linkage.txt; then exit 1; fi
+      - name: Known-root manufactured tests; strictly recompute physical flow from pressures
+        run: |
+          set -euo pipefail
+          python scripts/generate_mixed_gap_experiment.py cases
+          for f in cases/*.txt; do
+            echo "$f"
+            ./mixed "$f"
+          done | tee output.txt
+          test "$(grep -c 'SUMMARY mixed_failures=0 physical_strict_failures=0' output.txt)" -eq 64
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-mixed-gap-proof
+          path: |
+            cases/
+            output.txt
+            linkage.txt
