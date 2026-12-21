@@ -3,6 +3,7 @@
 #include "core/ventilation/newton_branches.h"
 #include <functional>
 #include <memory>
+#include <iosfwd>
 
 namespace ventilation {
 
@@ -48,6 +49,7 @@ struct PressureNewtonOptions {
     int maxIterations = 30;
     int maxBacktracks = 30;
     bool damped = false; // Levenberg–Marquardt fallback, same residual target
+    std::ostream* diagnostic = nullptr; // verification branch only
     bool retainFailedCandidate = false; // caller must continue solving or restore its original state
 };
 

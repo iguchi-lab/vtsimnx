@@ -9,6 +9,8 @@
 #include <cmath>
 #include <unordered_map>
 #include <vector>
+#include <ostream>
+#include <iomanip>
 
 namespace ventilation {
 namespace {
@@ -226,6 +228,10 @@ PressureNewtonResult PressureNewtonCache::solve(const PressureNewtonOptions& opt
     Eigen::VectorXd trial;
     std::vector<double> xBase(static_cast<size_t>(n));
 
+    if (options.diagnostic) {
+        *options.diagnostic << std::setprecision(17) << "PRESSURE_TRACE initial residual_max=" << r.cwiseAbs().maxCoeff()
+                            << " cost=" << cost << " target=" << options.residualTol << " n=" << n << '\n';
+    }
     double lambda = 1e-4;
     bool triedPrecisionRetry = false;
     int stagnant = 0;
@@ -248,6 +254,10 @@ PressureNewtonResult PressureNewtonCache::solve(const PressureNewtonOptions& opt
             // local polish. It succeeds only through the unchanged strict
             // residual target; otherwise the whole solve still restores x0.
             const double damping = it + 1 == options.maxIterations ? 0.0 : lambda;
+            if (options.diagnostic) {
+                *options.diagnostic << "PRESSURE_TRACE iter=" << it << " damping=" << damping
+                                    << " residual_max=" << r.cwiseAbs().maxCoeff() << " cost=" << cost << '\n';
+            }
             Entries augmented;
             Eigen::VectorXd scales(n);
             for (int j = 0; j < n; ++j) {
@@ -297,10 +307,18 @@ PressureNewtonResult PressureNewtonCache::solve(const PressureNewtonOptions& opt
                 result.reason = "LM machine precision";
                 break;
             }
+            if (options.diagnostic) {
+                *options.diagnostic << "PRESSURE_TRACE step_max=" << step.cwiseAbs().maxCoeff() << '\n';
+            }
             const Eigen::VectorXd js = J * step;
             const double predicted = -r.dot(js) - 0.5 * js.squaredNorm();
             if (evaluate(layout, trial, Pass::Trial, triplets)) {
                 const double next = 0.5 * trial.squaredNorm();
+                if (options.diagnostic) {
+                    *options.diagnostic << "PRESSURE_TRACE trial_max=" << trial.cwiseAbs().maxCoeff()
+                        << " next=" << next << " predicted=" << predicted
+                        << " gain=" << (predicted > 0 ? (cost-next)/predicted : 0.0) << '\n';
+                }
                 if (trial.cwiseAbs().maxCoeff() <= options.residualTol) {
                     result.finalCost = next;
                     result.finished = true;
@@ -404,6 +422,10 @@ PressureNewtonResult PressureNewtonCache::solve(const PressureNewtonOptions& opt
         } else {
             restore();
         }
+    }
+    if (options.diagnostic) {
+        *options.diagnostic << "PRESSURE_TRACE final residual_max=" << r.cwiseAbs().maxCoeff()
+            << " final_cost=" << result.finalCost << " finished=" << result.finished << " reason=" << result.reason << '\n';
     }
     return result;
 }

@@ -12,6 +12,7 @@
 #include <iomanip>
 #include <sstream>
 #include <vector>
+#include <iostream>
 
 namespace {
 
@@ -299,7 +300,9 @@ void PressureCeresTrials::searchPrimaryPressure(const SimulationConstants& const
 
     // まず自前の Gauss–Newton（疎 QR・直線探索）で解く。物理収支に合格すればそれを採り、
     // 合格しなければ（未収束・特異・直線探索失敗を含む）従来の Ceres 試行に進む。
-    // 連成の精密化も同じ残差方程式で解く。未達の場合は Ceres を保険として維持する。
+    // Experimental: keep the same strict target, but allow an improved
+    // unfinished refinement LM candidate through the same physical gate as Ceres.
+    // The ordinary pressure-solve path is unchanged.
     setup.newtonAttempted = false;
     setup.newtonAccepted = false;
     setup.newtonIterations = 0;
@@ -310,19 +313,25 @@ void PressureCeresTrials::searchPrimaryPressure(const SimulationConstants& const
         newtonOptions.maxIterations = static_cast<int>(std::min<std::size_t>(30, constants.maxInnerIterations));
         // Preserve useful ordinary-Newton progress for LM within the same total
         // iteration budget. Coupling refinement keeps its existing trajectory.
-        std::vector<double> initialPressures;
-        if (!refineForCoupling) {
-            initialPressures = setup.pressures;
-            newtonOptions.retainFailedCandidate = true;
-        }
+        const auto initialPressures = setup.pressures;
+        newtonOptions.retainFailedCandidate = !refineForCoupling;
+        std::ostringstream diagnostic;
         auto newton = cache ? cache->solve(newtonOptions)
                             : ventilation::solvePressureNewton(problem, newtonOptions);
-        // The retained Newton iterate only seeds LM. Acceptance still requires
-        // the original strict residual target and independent physical check.
+        // An ordinary retained Newton iterate only seeds LM. Its acceptance
+        // still requires the original strict residual target and physical check.
         if (newton.usable && !newton.finished) {
+            if (!refineForCoupling) {
+                diagnostic << std::setprecision(17) << "PRESSURE_TRACE GN iterations=" << newton.iterations
+                    << " initial=" << newton.initialCost << " final=" << newton.finalCost << " reason=" << newton.reason
+                    << " retained=" << newton.candidateRetained << '\n';
+                newtonOptions.diagnostic = &diagnostic;
+            }
             const auto iterations = newton.iterations;
             newtonOptions.damped = true;
-            newtonOptions.retainFailedCandidate = false;
+            // Retain only a finite, cost-improved LM iterate; the native solver
+            // restores on unusable/evaluation failure. This does not change its target.
+            newtonOptions.retainFailedCandidate = refineForCoupling;
             newtonOptions.maxIterations = static_cast<int>(std::min<std::size_t>(
                 100, constants.maxInnerIterations - std::min<std::size_t>(
                     constants.maxInnerIterations, static_cast<std::size_t>(iterations))));
@@ -350,16 +359,25 @@ void PressureCeresTrials::searchPrimaryPressure(const SimulationConstants& const
                 << " | analyses=" << newton.patternAnalyses
                 << " | factorizations=" << newton.factorizations
                 << " | value_updates=" << newton.valueUpdates;
-            if (!newton.finished) oss << " | 理由=" << newton.reason << " → Ceres";
+            const bool refinementCandidate = refineForCoupling && newton.candidateRetained;
+            if (!newton.finished) oss << " | 理由=" << newton.reason
+                << (refinementCandidate ? " | refinement LM candidate: strict target not met" : " → Ceres");
             writeDomainLog(logFile_, "圧力", oss.str());
-            if (newton.finished && checkSearchStop()) {
+            if ((newton.finished || refinementCandidate) && checkSearchStop()) {
                 setup.newtonAccepted = true;
                 return;
             }
         }
-        // LM failure restores its seed; restore the solve's original pressures
-        // before Ceres, including when no LM budget remained or physics failed.
-        if (!initialPressures.empty()) {
+        if (!refineForCoupling) {
+            std::cerr << std::setprecision(17) << "PRESSURE_TRACE dispatch timestep="
+                << logging_detail::timestepMeta(logFile_) << " target=" << newtonOptions.residualTol
+                << " finished=" << newton.finished << " usable=" << newton.usable
+                << " reason=" << newton.reason << " iter=" << newton.iterations << " cost=" << newton.finalCost << '\n'
+                << diagnostic.str();
+        }
+        // Undo ordinary continuation or a retained rejected refinement LM
+        // candidate. Other refinement paths keep the original Ceres seed.
+        if (!refineForCoupling || newton.candidateRetained) {
             std::copy(initialPressures.begin(), initialPressures.end(), setup.pressures.begin());
         }
     }
