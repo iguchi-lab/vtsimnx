@@ -444,7 +444,12 @@ def test_dry_default_only_applies_to_supported_inputs(solver_workdir, monkeypatc
     out, art = run_from_raw(raw_config=raw, run_id=f"dry_excluded_{excluded}",
                             tmp_base_dir=solver_workdir, add_surface=False,
                             add_capacity=True, add_moisture_capacity=False)
-    assert "[beta-coupling]" not in read_solver_log(art, out)
+    log = read_solver_log(art, out)
+    if excluded == "enthalpy":
+        assert "[beta-coupling] newton_moist_coupled accepted=1" in log
+        assert all("newton_moist_coupled" in line for line in log.splitlines() if "[beta-coupling]" in line)
+    else:
+        assert "[beta-coupling]" not in log
 
 
 @pytest.mark.parametrize("unsupported", ["moist_density_isolated", "relaxed", "disabled"])
@@ -507,13 +512,10 @@ def test_moist_newton_direct_return_fallback(solver_workdir, monkeypatch, dt):
     raw["aircon"].append(idle)
 
     def run(mode, independent=False):
-        monkeypatch.setenv("VTSIMNX_BETA_MOIST_PT", "0")
-        if independent or mode is None:
-            monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
-            if mode is not None:
-                monkeypatch.setenv("VTSIMNX_BETA_MOIST_PT", mode)
-        else:
-            monkeypatch.setenv("VTSIMNX_BETA_COUPLING", mode)
+        monkeypatch.delenv("VTSIMNX_BETA_MOIST_PT", raising=False)
+        monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
+        if mode is not None:
+            monkeypatch.setenv("VTSIMNX_BETA_MOIST_PT" if independent else "VTSIMNX_BETA_COUPLING", mode)
         out, path = run_from_raw(raw_config=deepcopy(raw), run_id=f"rac_{mode}_{independent}",
                                  tmp_base_dir=solver_workdir, add_aircon=True,
                                  add_surface=False, add_moisture_capacity=False)
@@ -527,14 +529,12 @@ def test_moist_newton_direct_return_fallback(solver_workdir, monkeypatch, dt):
         return data, read_solver_log(path, out)
 
     ref, _ = run("0")
-    trial, log = run("newton_moist_repeat")
-    assert "[beta-coupling] newton_moist_coupled accepted=0" in log
-    assert "[beta-coupling] newton_moist_coupled accepted=1" not in log
-    assert trial == ref
-    default, _ = run(None)
-    independent, log = run("newton_moist_repeat", independent=True)
-    assert "[beta-coupling] newton_moist_coupled" not in log
-    assert independent == default
+    for mode, independent in [(None, False), ("newton_moist_repeat", False), ("newton_moist_repeat", True)]:
+        trial, log = run(mode, independent)
+        assert "[beta-coupling] newton_moist_coupled accepted=0" in log
+        assert "rejection=moist_ineligible" in log
+        assert "[beta-coupling] newton_moist_coupled accepted=1" not in log
+        assert trial == ref
 
 
 @pytest.mark.parametrize("dt", [60, 300, 600, 3600])

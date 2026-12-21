@@ -39,40 +39,30 @@ const char* passiveMode(const VentilationNetwork& vent, const ThermalNetwork& th
     return "newton_hvac";
 }
 
-// A direct fixed-flow heating or cooling fleet may contain ordinary
-// OFF units or a natural-temperature trial before startup. The actual circulation,
-// independent setpoint rows and physical heat limits are checked by Model.
-bool eligibleMoistDirectAircon(const VertexProperties& node) {
-    const bool heating = node.current_mode == AirconRequestedMode::Heating;
+// Model checks circulation, independent setpoint rows and physical heat limits.
+bool eligibleMoistAircon(const VertexProperties& node, bool densityDependent) {
+    if (!node.calc_t || node.v != 0. || node.moisture_capacity != 0. ||
+        node.control_mode != AirconControlMode::TemperaturePriority) return false;
+
     const bool cooling = node.current_mode == AirconRequestedMode::Cooling;
-    const bool requested = heating || cooling;
-    const bool control = node.on
-        ? requested && node.aircon_control_state == AirconControlState::SetpointControlled
-        : (requested || node.current_mode == AirconRequestedMode::Off) &&
-          node.aircon_control_state == AirconControlState::Off;
-    return control && node.calc_t && !node.calc_p &&
-           node.control_mode == AirconControlMode::TemperaturePriority &&
-           (node.model == "RAC" || node.model == "CRIEPI") &&
-           node.in_node == node.set_node && node.v == 0. &&
-           node.moisture_capacity == 0. &&
-           ((node.on && cooling) || node.aircon_moisture_removal_kg_s == 0.);
+    const bool requested = cooling || node.current_mode == AirconRequestedMode::Heating;
+    if (node.on) {
+        if (!requested || node.aircon_control_state != AirconControlState::SetpointControlled)
+            return false;
+        // Cooling reduction requires a linear water operator.
+        if (cooling && densityDependent) return false;
+    } else if (node.aircon_control_state != AirconControlState::Off ||
+               (!requested && node.current_mode != AirconRequestedMode::Off)) return false;
+    if (!(node.on && cooling) && node.aircon_moisture_removal_kg_s != 0.) return false;
+
+    // A duct needs an established fan setting. A direct unit has fixed flow.
+    if (aircon::airflow::isDuctCentralModel(node))
+        return node.on && node.calc_p && node.in_node != node.set_node &&
+               node.current_pre_temp == node.current_requested_pre_temp;
+    return !node.calc_p && node.in_node == node.set_node &&
+           (node.model == "RAC" || node.model == "CRIEPI");
 }
 
-// A duct's fan speed is an outer control variable. Within one established
-// heating/cooling setting the same P/T/X equations can use its current fan curve.
-bool eligibleMoistDuct(const VertexProperties& node) {
-    return aircon::airflow::isDuctCentralModel(node) && node.on &&
-           (node.current_mode==AirconRequestedMode::Heating ||
-            node.current_mode==AirconRequestedMode::Cooling) &&
-           node.aircon_control_state==AirconControlState::SetpointControlled &&
-           node.current_pre_temp==node.current_requested_pre_temp &&
-           node.control_mode==AirconControlMode::TemperaturePriority &&
-           node.calc_p && node.calc_t && node.v==0. && node.moisture_capacity==0. &&
-           (node.current_mode==AirconRequestedMode::Cooling ||
-            node.aircon_moisture_removal_kg_s==0.) && node.in_node!=node.set_node;
-}
-
-// Keep the historical name as an alias for explicit comparison runs.
 const char* canonicalMode(const char* mode) {
     return mode && std::string_view(mode) == "newton_moist_repeat" ? "newton_moist_coupled" : mode;
 }
@@ -94,13 +84,7 @@ bool reducedMoistTopology(const ThermalNetwork& thermal, bool densityDependent) 
     const auto& graph = thermal.getGraph();
     for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
         const auto& node = graph[v];
-        if (node.type == "aircon") {
-            // Cooling reduction requires a linear water operator.
-            if (densityDependent && node.on && node.current_mode == AirconRequestedMode::Cooling)
-                return false;
-            if (aircon::airflow::isDuctCentralModel(node)
-                ? !eligibleMoistDuct(node) : !eligibleMoistDirectAircon(node)) return false;
-        }
+        if (node.type == "aircon" && !eligibleMoistAircon(node, densityDependent)) return false;
         if (node.type == "hrv" && (node.calc_t || node.calc_x)) return false;
         if (node.type == "layer" && (node.calc_x || node.calc_p || node.v != 0. ||
                                      node.moisture_capacity != 0.)) return false;
