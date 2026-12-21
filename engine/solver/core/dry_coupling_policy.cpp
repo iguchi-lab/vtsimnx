@@ -1,6 +1,7 @@
 #include "core/coupling_options.h"
 #include "core/dry_coupling.h"
 #include "aircon/aircon_airflow.h"
+#include "hrv/hrv_controller.h"
 
 #include <boost/range/iterator_range.hpp>
 
@@ -37,7 +38,7 @@ const char* passiveMode(const VentilationNetwork& vent, const ThermalNetwork& th
     return "newton_hvac";
 }
 
-// Independent opt-in: leave ordinary HVAC/HRV and unsupported networks
+// Independent opt-in: leave ordinary HVAC and unsupported networks
 // on their original path, even if the caller sets the moist PT option.
 const char* canonicalMode(const char* mode) {
     return mode && std::string_view(mode) == "newton_moist_repeat" ? "newton_moist_coupled" : mode;
@@ -60,7 +61,14 @@ bool passiveMoistTopology(const ThermalNetwork& thermal) {
     int pt = 0, x = 0;
     for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
         const auto& node = graph[v];
-        if (node.type == "aircon" || node.type == "hrv") return false;
+        if (node.type == "aircon") return false;
+        if (node.type == "hrv") {
+            const auto p = hrv::readParams(node);
+            if (p.exhaust_node.empty() || node.calc_t || node.calc_x) return false;
+            // Supply and exhaust are auxiliary T and linear X rows.
+            pt += 2;
+            x += 2;
+        }
         if (node.type == "layer") {
             if (node.calc_x || node.calc_p || node.v != 0. || node.moisture_capacity != 0.) return false;
             // The actual assembled P/T count is checked again in Model::build.
