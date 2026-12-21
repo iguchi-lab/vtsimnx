@@ -622,17 +622,21 @@ void scheduleMoistRetry(detail::InnerCouplingState& state, const char* mode, boo
         state.pendingNewton = true;
 }
 
+bool hasActiveDuct(const Graph& graph) {
+    for (auto v : boost::make_iterator_range(boost::vertices(graph)))
+        if (graph[v].type=="aircon" && graph[v].on && aircon::airflow::isDuctCentralModel(graph[v]))
+            return true;
+    return false;
+}
+
 void initializeNewtonTrial(InnerCouplingContext& ctx, detail::InnerCouplingState& state,
-                           bool hvacMode, bool automatic) {
+                           bool hvacMode, bool automatic, bool reducedMoist) {
     auto* metrics = ctx.metrics;
     state.pendingNewton = hvacMode && (!automatic || (metrics && metrics->autoNewton));
-    if (state.pendingNewton) {
+    if (state.pendingNewton && !reducedMoist) {
         // Ducted units select flow from a provisional load. Preserve those
         // sequential trials before solving for a fixed fan setting.
-        const auto& g = ctx.thermal.getGraph();
-        for (auto v : boost::make_iterator_range(boost::vertices(g)))
-            if (g[v].type == "aircon" && g[v].on && aircon::airflow::isDuctCentralModel(g[v]))
-                state.waitingForAirflow = true;
+        state.waitingForAirflow=hasActiveDuct(ctx.thermal.getGraph());
         if (state.waitingForAirflow && aircon::airflow::ductNewtonEnabled()) {
             state.solveDuct = !ctx.fanSearch || !ctx.fanSearch->ownsSpeed();
             state.waitingForAirflow = false;
@@ -640,6 +644,8 @@ void initializeNewtonTrial(InnerCouplingContext& ctx, detail::InnerCouplingState
         }
     }
 
+    // Reduced PTX keeps the current fan curve and uses the established
+    // outer sensible-load airflow controller, not the dry speed unknown.
     if (!state.solveDuct) ctx.refreshDuctLimit = false;
 }
 
@@ -791,7 +797,8 @@ void runInnerCoupling(InnerCouplingContext& ctx,
     const char* mode = selectInnerTrialMode(ctx, outerIteration);
     const bool automatic = mode && std::string_view(mode) == "auto_hvac";
     const bool hvacMode = mode && (automatic || coupledTrialMode(mode));
-    initializeNewtonTrial(ctx, state, hvacMode, automatic);
+    initializeNewtonTrial(ctx, state, hvacMode, automatic,
+                          mode && std::string_view(mode)=="newton_moist_coupled");
 
     while (true) {
         ++coupledIter;
