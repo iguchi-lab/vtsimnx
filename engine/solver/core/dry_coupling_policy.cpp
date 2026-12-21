@@ -49,16 +49,23 @@ const char* moistPtMode(const ThermalNetwork& thermal, const SimulationConstants
     if (!c.pressureCalc || !c.temperatureCalc || !c.humidityCalc ||
         !c.moistureCouplingEnabled || c.ventilationMoistDensity || c.concentrationCalc ||
         c.temperatureRelaxation != 1. || c.humidityRelaxation != 1.) return nullptr;
-    const auto& graph = thermal.getGraph();
-    if (boost::num_vertices(graph) > 64) return nullptr;
-    for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
-        const auto& node = graph[v];
-        if (node.type == "aircon" || node.type == "hrv" || node.type == "layer") return nullptr;
-    }
+    if (!passiveMoistTopology(thermal)) return nullptr;
     return mode;
 }
 
 } // namespace
+
+bool passiveMoistTopology(const ThermalNetwork& thermal) {
+    const auto& graph = thermal.getGraph();
+    if (boost::num_vertices(graph) > 64) return false;
+    for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
+        const auto& node = graph[v];
+        if (node.type == "aircon" || node.type == "hrv") return false;
+        if (node.type == "layer" && (node.calc_x || node.calc_p || node.v != 0. ||
+                                    node.moisture_capacity != 0.)) return false;
+    }
+    return true;
+}
 
 const char* selectedMode(const VentilationNetwork& vent, const ThermalNetwork& thermal,
                          const SimulationConstants& constants) {

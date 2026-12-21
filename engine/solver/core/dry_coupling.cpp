@@ -274,11 +274,10 @@ struct Model {
 
     bool prepareMoist(ThermalNetwork& net, const SimulationConstants& constants) {
         if (constants.ventilationMoistDensity || constants.concentrationCalc ||
-            !(constants.timestep > 0) || boost::num_vertices(tg) > 64) return false;
+            !(constants.timestep > 0) || !passiveMoistTopology(net)) return false;
         for (auto v : boost::make_iterator_range(boost::vertices(tg))) {
             const auto& node = tg[v];
-            if (node.type == "layer" || node.type == "hrv" || node.type == "aircon" ||
-                !std::isfinite(node.current_x) || node.current_x < 0.) return false;
+            if (!std::isfinite(node.current_x) || node.current_x < 0.) return false;
         }
         auto& ctx = net.directTContext();
         ThermalSolverLinearDirect::detail::ensureThermalTopology(net,ctx);
@@ -331,6 +330,8 @@ struct Model {
             const auto air=thermal_edge_physics::airVertexOfCapacityEdge(tg,e);
             water->storage[air]+=thermal_edge_physics::airRhoVOverDt(tg,e,moist);
         }
+        for (auto v : boost::make_iterator_range(boost::vertices(tg)))
+            if (tg[v].type == "layer" && water->storage[v] != 0.) return false;
         return true;
     }
 

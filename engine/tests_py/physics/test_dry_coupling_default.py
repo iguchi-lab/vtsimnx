@@ -65,8 +65,85 @@ def test_reduced_ptx_real_network(solver_workdir, monkeypatch, dt, balance, scen
                     buffer_initial=.008 if scenario == "buffer" else None)
 
 
+@pytest.mark.parametrize("dt", [60, 300, 600, 3600])
+@pytest.mark.parametrize("balance", ["volume", "mass"])
+@pytest.mark.parametrize("buffer_initial", [None, .008])
+def test_reduced_ptx_dry_wall(solver_workdir, monkeypatch, dt, balance, buffer_initial):
+    _check_non_hvac(solver_workdir, monkeypatch, dt, balance, humidity=True, enthalpy=True,
+                    moist_trial="newton_moist_coupled", buffer_initial=buffer_initial, wall=True)
+
+
+@pytest.mark.parametrize("dt", [60, 3600])
+@pytest.mark.parametrize("balance", ["volume", "mass"])
+def test_reduced_ptx_keeps_surface_drain(solver_workdir, monkeypatch, dt, balance):
+    """A dry-wall trial cannot suppress existing condensation and drain balances."""
+    raw = _raw_two_room_opening_case()
+    raw["simulation"]["index"].update(
+        timestep=dt, end=(datetime(2000, 1, 1) + timedelta(seconds=5*dt)).isoformat())
+    raw["simulation"]["ventilation_balance"] = balance
+    raw["simulation"]["calc_flag"]["x"] = True
+    raw["simulation"]["coupling"] = {"moisture_enabled": True, "moist_enthalpy_enabled": True}
+    raw["nodes"][0]["p"] = [20., 20., -20., -20., 20., 20.]
+    for node in raw["nodes"]:
+        room = node["key"].startswith("room_")
+        node.update(t=24. if room else 25., x=.012, calc_x=room)
+    raw["nodes"].append(dict(key="W", type="layer", t=10., calc_t=False, calc_x=False))
+    raw["thermal_branches"].append(
+        dict(key="room_a->W", type="conductance", subtype="convection", conductance=10.))
+    monkeypatch.setenv("VTSIMNX_BETA_ROOM_CONDENSATION", "1")
+    monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
+
+    def solve(mode):
+        if mode is None:
+            monkeypatch.delenv("VTSIMNX_BETA_MOIST_PT", raising=False)
+        else:
+            monkeypatch.setenv("VTSIMNX_BETA_MOIST_PT", mode)
+        out, art = run_from_raw(raw_config=deepcopy(raw), run_id=f"moist_wall_{mode}",
+                                tmp_base_dir=solver_workdir, add_surface=False,
+                                add_moisture_capacity=False)
+        temps = [read_series(art, out, "thermal_temperature", room)
+                 for room in ("room_a", "room_b")]
+        humidity = [read_series(art, out, "humidity_x", room) for room in ("room_a", "room_b")]
+        flows = [read_series(art, out,
+                             "vent_mass_flow_rate" if balance=="mass" else "vent_flow_rate", edge)
+                 for edge in ("out_h->room_a", "room_a->room_b", "room_b->out_l")]
+        if balance == "volume":
+            flows = [[1.2*q for q in f] for f in flows]
+        events = out["metrics"]["surface_condensation"]
+        assert events and all(e["room"] == "room_a" and e["surface"] == "W" for e in events)
+        assert not out["metrics"]["room_condensation"]
+        return temps, humidity, flows, {e["step"]-1: e["kg_s"] for e in events}, read_solver_log(art, out)
+
+    ref = solve(None)
+    candidate = solve("newton_moist_coupled")
+    assert "[beta-coupling] newton_moist_coupled " in candidate[-1]
+    for block, tolerance in ((0, .002), (1, 1e-6), (2, 2e-6)):
+        for val, expected in zip(candidate[block], ref[block]):
+            assert val == pytest.approx(expected, abs=tolerance, rel=0)
+    ta, tb = candidate[0]
+    xa, xb = candidate[1]
+    m1, m2, m3 = candidate[2]
+    prev_t, prev_x = 24., .012
+    def h(t, x):
+        return 1006.*t + (2500800.+1846.*t)*x
+
+    for k in range(6):
+        drain = candidate[3].get(k, 0.)
+        qa = max(m1[k], 0.)*(h(25., .012)-h(ta[k],xa[k]))
+        qa += max(-m2[k], 0.)*(h(tb[k],xb[k])-h(ta[k],xa[k]))
+        qa += 10.*(tb[k]-ta[k]) + 10.*(10.-ta[k])
+        qa -= drain*(2500800.+1846.*10.)
+        storage = (1e6*(ta[k]-prev_t) + 60.*(
+            xa[k]*(2500800.+1846.*ta[k])-prev_x*(2500800.+1846.*prev_t)))/dt
+        wa = max(m1[k], 0.)*(.012-xa[k]) + max(-m2[k], 0.)*(xb[k]-xa[k])
+        assert abs(storage-qa) < .1
+        assert abs(60.*(xa[k]-prev_x)/dt-wa+drain) < 2e-8
+        prev_t, prev_x = ta[k], xa[k]
+
+
 def _check_non_hvac(solver_workdir, monkeypatch, dt, balance, humidity, enthalpy=False,
-                    moist_trial=None, dry_storage=True, source=None, buffer_initial=None, seed_mode=None):
+                    moist_trial=None, dry_storage=True, source=None, buffer_initial=None, seed_mode=None,
+                    wall=False):
     raw = _raw_two_room_opening_case()
     raw["simulation"]["index"].update(
         timestep=dt, end=(datetime(2000, 1, 1) + timedelta(seconds=5 * dt)).isoformat())
@@ -88,6 +165,18 @@ def _check_non_hvac(solver_workdir, monkeypatch, dt, balance, humidity, enthalpy
         for node, x in zip(raw["nodes"], (.006, .003, .004, .005)):
             node["x"] = x
             node["calc_x"] = node["key"].startswith("room_")
+
+    # One purely thermal layer with independent previous-step storage.
+    # Its room-side link is a real convection surface. The chosen dry
+    # inputs are above dewpoint (normally no condensation drain).
+    wall_capacity = 300000.
+    if wall:
+        raw["nodes"].append(dict(key="W", type="layer", t=20., calc_t=True,
+                                 calc_x=False, x=0., thermal_mass=wall_capacity))
+        raw["thermal_branches"] += [
+            dict(key="room_a->W", type="conductance", subtype="convection", conductance=20.),
+            dict(key="W->out_l", type="conductance", subtype="conduction", conductance=10.),
+        ]
 
     buffer_capacity = 18.
     if buffer_initial is not None:
@@ -122,6 +211,9 @@ def _check_non_hvac(solver_workdir, monkeypatch, dt, balance, humidity, enthalpy
         def series(name, key):
             return read_series(art, out, name, key)
         temps = [series("thermal_temperature", room) for room in ("room_a", "room_b")]
+        if wall:
+            temps.append(series("thermal_temperature_layer", "W"))
+            assert not out["metrics"].get("surface_condensation")
         flow = [series("vent_flow_rate", edge) for edge in edges]
         pressure = [series("vent_pressure", room) for room in ("room_a", "room_b")]
         mass = ([series("vent_mass_flow_rate", edge) for edge in edges] if balance == "mass"
@@ -143,6 +235,9 @@ def _check_non_hvac(solver_workdir, monkeypatch, dt, balance, humidity, enthalpy
         expected = 3 if buffer_initial is not None else 2
         assert any("accepted=1" in line and f"xEliminated={expected} " in line
                    for line in trials), trials
+        if wall:
+            assert any("accepted=1" in line and "walls=1 " in line and "reused=1 " in line
+                       for line in trials), trials
         assert all(("direct=1" in line) == ("accepted=1" in line) for line in trials)
         assert any("accepted=1" in line for line in trials), trials
     elif seed_mode:
@@ -158,7 +253,8 @@ def _check_non_hvac(solver_workdir, monkeypatch, dt, balance, humidity, enthalpy
     for derived, atol in ((0, 5e-5), (1, 2e-6), (2, 2e-4), (3, 2e-6), (4, 2e-8)):
         for candidate, reference in zip(new[derived], ref[derived]):
             assert candidate == pytest.approx(reference, rel=0, abs=atol)
-    ta, tb = new[0]
+    ta, tb = new[0][:2]
+    prev_w = 20.
     m1, m2, m3 = new[3]
     # Independent backward-Euler balance using total thermal_mass, signed
     # mass flow and upstream temperature, not the solver's heat-rate output.
@@ -189,6 +285,12 @@ def _check_non_hvac(solver_workdir, monkeypatch, dt, balance, humidity, enthalpy
         # Float32 T differencing at 60 s can amplify serialization errors.
         if source == "vapor_injection":
             qa += generation[k] * (2500800. + 1846.*ta[k])
+        if wall:
+            tw = new[0][2][k]
+            qa += 20. * (tw-ta[k])
+            wall_heat = 20. * (ta[k]-tw) + 10. * (5.-tw)
+            assert abs(wall_capacity * (tw-prev_w) / dt - wall_heat) < .1
+            prev_w = tw
         capacity = 1e6 if dry_storage else 0.
         assert abs(capacity * (ta[k] - prev_a) / dt - qa) < 0.1
         assert abs(capacity * (tb[k] - prev_b) / dt - qb) < 0.1
