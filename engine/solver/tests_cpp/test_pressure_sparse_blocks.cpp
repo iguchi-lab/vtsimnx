@@ -1,6 +1,6 @@
 #include <ceres/ceres.h>
 #include "core/ventilation/pressure_ceres_call.h"
-#include "core/ventilation/pressure_newton.h"
+#include "core/ventilation/pressure_newton_ceres.h"
 #include "core/ventilation/newton_branches.h"
 #include <cmath>
 #include <iostream>
@@ -197,7 +197,7 @@ int main() {
                     if (params[i].size() != 2) return 1;
                     check(balances[i]->evaluateNewton(params[i].data(), &r, withJac ? ja : nullptr,
                             slots[i].data(), values.data()), "shared evaluation");
-                    check(balances[i]->Evaluate(params[i].data(), &ref, withJac ? jb : nullptr),
+                    check(p.GetCostFunctionForResidualBlock(ids[i])->Evaluate(params[i].data(), &ref, withJac ? jb : nullptr),
                             "independent evaluation");
                     check(r == ref && a[0] == b[0] && a[1] == b[1],
                           "same residuals and derivatives with reversal and parallel branches");

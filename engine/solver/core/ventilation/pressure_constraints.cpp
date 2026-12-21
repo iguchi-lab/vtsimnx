@@ -28,7 +28,7 @@ namespace {
 // Production residual layout: one scalar Ceres block per incident unknown
 // pressure (and optional opening flow). Dense all-pressure blocks were removed
 // once sparse/scalar production callers were the only path (Issue #153).
-class FlowBalanceConstraintImpl final : public ventilation::NewtonBalance {
+class FlowBalanceConstraintImpl final : public ceres::CostFunction, public ventilation::NewtonBalance {
 public:
     FlowBalanceConstraintImpl(
         const std::vector<Vertex>& vertices, bool singleNode, const Graph& graph,

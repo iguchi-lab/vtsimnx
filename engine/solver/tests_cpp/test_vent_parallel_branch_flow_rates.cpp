@@ -1,5 +1,5 @@
 #include "core/ventilation/flow_aggregation.h"
-#include "core/ventilation/pressure_newton.h"
+#include "core/ventilation/pressure_newton_ceres.h"
 #include "core/ventilation/newton_branches.h"
 #include <limits>
 #include <cmath>
@@ -196,7 +196,7 @@ struct SwitchLaw final : ceres::SizedCostFunction<2, 1, 1> {
     }
 };
 
-class TrialBalance final : public ventilation::NewtonBalance {
+class TrialBalance final : public ceres::CostFunction, public ventilation::NewtonBalance {
 public:
     TrialBalance() {
         set_num_residuals(1);
@@ -227,7 +227,7 @@ void testAcceptedTrial() {
     ceres::Problem problem;
     auto* law = new TrialBalance;
     problem.AddResidualBlock(law, nullptr, &x);
-    ventilation::PressureNewtonCache cache(problem);
+    ventilation::PressureNewtonCache cache(ventilation::pressureNewtonView(problem));
     ventilation::PressureNewtonOptions opt;
     opt.residualTol = 1e-12;
     const auto first = cache.solve(opt);
@@ -257,7 +257,7 @@ void testNewtonCoefficientChanges() {
     ceres::Problem problem;
     auto* law = new SwitchLaw;
     problem.AddResidualBlock(law, nullptr, &x, &y);
-    ventilation::PressureNewtonCache cache(problem);
+    ventilation::PressureNewtonCache cache(ventilation::pressureNewtonView(problem));
     ventilation::PressureNewtonOptions opt;
     opt.residualTol = 1e-12;
     for (double scale : {1.0, 1.25, -1.0, 2.0}) {
@@ -276,7 +276,7 @@ void testNewtonCache() {
     ceres::Problem problem;
     auto* law = new SwitchLaw;
     problem.AddResidualBlock(law, nullptr, &x, &y);
-    ventilation::PressureNewtonCache cache(problem);
+    ventilation::PressureNewtonCache cache(ventilation::pressureNewtonView(problem));
     ventilation::PressureNewtonOptions options;
     options.residualTol = 1e-12;
     for (int pass = 0; pass < 4; ++pass) {

@@ -1,3 +1,4 @@
+#include "core/ventilation/pressure_newton_ceres.h"
 #include "core/ventilation/pressure_solver_impl.h"
 #include "core/ventilation/pressure_constraints.h"
 #include "core/ventilation/pressure_solver_internal.h"
@@ -128,7 +129,7 @@ bool PressureSolver::Impl::ensurePrimaryProblemCached() {
     primaryProblem_ = std::make_unique<ceres::Problem>();
     addFlowBalanceConstraints(*primarySetup_, *primaryProblem_);
     if (primaryProblem_->NumParameters() > 0) {
-        primaryNewton_ = std::make_unique<ventilation::PressureNewtonCache>(*primaryProblem_);
+        primaryNewton_ = std::make_unique<ventilation::PressureNewtonCache>(ventilation::pressureNewtonView(*primaryProblem_));
     }
     primaryProblemReady_ = true;
     return true;

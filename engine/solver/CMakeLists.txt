@@ -191,6 +191,14 @@ target_link_libraries(vtsimnx_solver PRIVATE vtsimnx_core)
 
 if(VTSIMNX_BUILD_CPP_TESTS)
     enable_testing()
+    # Verify the Newton/LM implementation without linking Ceres or the core.
+    add_executable(vtsimnx_solver_cpp_test_pressure_newton_standalone
+        tests_cpp/test_pressure_newton_standalone.cpp
+        core/ventilation/pressure_newton.cpp)
+    target_link_libraries(vtsimnx_solver_cpp_test_pressure_newton_standalone PRIVATE Eigen3::Eigen)
+    target_compile_options(vtsimnx_solver_cpp_test_pressure_newton_standalone PRIVATE -Wall -Wextra)
+    add_test(NAME vtsimnx_solver_cpp_test_pressure_newton_standalone
+        COMMAND vtsimnx_solver_cpp_test_pressure_newton_standalone)
     set(SOLVER_CPP_TESTS
         flow_math
         dry_coupling
