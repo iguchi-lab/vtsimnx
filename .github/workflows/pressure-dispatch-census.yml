@@ -1,0 +1,60 @@
+name: Issue 460 selective polish recorded-input dispatch census
+on:
+  pull_request:
+    branches: [main]
+    paths: [scripts/pressure_dispatch_census.py, .github/workflows/pressure-dispatch-census.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  census:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install dependencies
+        run: |
+          bash engine/scripts/install_solver_apt_deps.sh
+          python -m pip install ".[dev,engine]"
+      - name: Download baseline main 5188cbf9
+        uses: actions/download-artifact@v4
+        with:
+          name: solver-release
+          path: baseline
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50801775446
+      - name: Download PR 679 tested candidate
+        uses: actions/download-artifact@v4
+        with:
+          name: solver-release
+          path: engine/build
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50805491314
+      - name: Record and replay tests
+        env:
+          PYTHONPATH: ".:engine"
+          OMP_NUM_THREADS: "1"
+          OPENBLAS_NUM_THREADS: "1"
+          MKL_NUM_THREADS: "1"
+          PYTHONHASHSEED: "0"
+        run: |
+          set -euo pipefail
+          chmod +x baseline/vtsimnx_solver engine/build/vtsimnx_solver
+          python scripts/pressure_dispatch_census.py record --solver engine/build/vtsimnx_solver --cases "$RUNNER_TEMP/cases"
+          set +e
+          (cd engine && python -m pytest tests_py -q -m "not perf" -n logical --dist worksteal)
+          test_rc=$?
+          set -e
+          python scripts/pressure_dispatch_census.py restore --solver engine/build/vtsimnx_solver --cases "$RUNNER_TEMP/cases"
+          if [[ "$test_rc" != 0 ]]; then echo "::error::Input collection tests failed; no exhaustive-census claim is permitted"; exit "$test_rc"; fi
+          python scripts/pressure_dispatch_census.py houses --cases "$RUNNER_TEMP/cases"
+          python scripts/pressure_dispatch_census.py census --cases "$RUNNER_TEMP/cases" --base baseline/vtsimnx_solver --head engine/build/vtsimnx_solver --output pressure-census --jobs "$(nproc)"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pressure-dispatch-census
+          path: pressure-census
+          if-no-files-found: ignore
