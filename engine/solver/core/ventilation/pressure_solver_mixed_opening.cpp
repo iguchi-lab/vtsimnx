@@ -1,7 +1,8 @@
 #include "core/ventilation/pressure_ceres_call.h"
 #include "core/ventilation/pressure_mixed_opening.h"
 #include "core/ventilation/flow_calculation.h"
-#include "core/ventilation/pressure_constraints.h"
+#include "core/ventilation/pressure_native_constraints.h"
+#include "core/ventilation/pressure_newton_ceres.h"
 #include "core/ventilation/pressure_solver_trial_spec.h"
 #include "network/ventilation_network.h"
 #include "utils/utils.h"
@@ -41,13 +42,12 @@ std::optional<PressureSolveResult> PressureMixedOpeningSolver::tryMixedOpeningPr
         const double candidate = seed.at(vertex);
         pressures[index] = std::isfinite(candidate) ? candidate : setup.pressures[index];
     }
-    ceres::Problem problem;
+    ventilation::native_pressure::ProblemBuilder builder;
     const auto* density = network_.densityCache();
     for (const auto& [vertex, index] : setup.vertexToParameterIndex) {
         (void)index;
-        PressureConstraints::addMixedFlowBalanceConstraint(
-            problem, vertex, graph, indices, setup.incidentEdgesByVertex, density,
-            pressures, openings, flows);
+        builder.addFlowBalance({vertex}, true, graph, indices, setup.incidentEdgesByVertex, density,
+            pressures, &openings, &flows);
     }
     auto pressureAt = [&](Vertex vertex) -> double* {
         const int index = indices[vertex];
@@ -55,13 +55,12 @@ std::optional<PressureSolveResult> PressureMixedOpeningSolver::tryMixedOpeningPr
     };
     for (size_t i = 0; i < openings.size(); ++i) {
         const Edge edge = openings[i];
-        PressureConstraints::addOpeningPressureConstraint(
-            problem, graph, edge, pressureAt(boost::source(edge, graph)),
+        builder.addOpeningPressure(graph, edge, pressureAt(boost::source(edge, graph)),
             pressureAt(boost::target(edge, graph)), flows[i]);
     }
-    PressureConstraints::addPressureGaugeAnchors(
-        problem, graph, indices, pressures, &setup.incidentEdgesByVertex, logFile_, 1.0);
+    builder.addGaugeAnchors(graph, indices, pressures, &setup.incidentEdgesByVertex, logFile_, 1.0);
 
+    auto problem = ventilation::pressureCeresProblem(builder.view());
     ceres::Solver::Options options;
     ventilation::configureStandardLmQr(options, constants);
     // The inverse pressure residual may have to resolve sub-nanopascal differences.
@@ -69,7 +68,7 @@ std::optional<PressureSolveResult> PressureMixedOpeningSolver::tryMixedOpeningPr
     options.gradient_tolerance = 1e-14;
     options.parameter_tolerance = 1e-15;
     ceres::Solver::Summary summary;
-    ventilation::solveWithCeres(options, &problem, &summary);
+    ventilation::solveWithCeres(options, problem.get(), &summary);
     // Recompute all flows from the original laws. Auxiliary flows are search variables only.
     const double massBalanceRelative = effectiveVentilationBalanceRelativeTolerance(constants);
     auto evaluation = flowEval_.evaluatePressureSolution(

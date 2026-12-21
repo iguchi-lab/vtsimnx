@@ -331,6 +331,20 @@ int main() {
         expectNear(J[1], 0.0, 0.0, "soft_anchor: dR/dp1 == 0");
     }
 
+    {
+        double pressure = 4.0;
+        ventilation::native_pressure::ProblemBuilder builder;
+        builder.addSoftAnchor(pressure, 3.0, 1e-9);
+        pressure = -2.0;
+        const auto& row = builder.view().residuals.at(0);
+        const double* parameters[] = {row.parameters.at(0)};
+        double residual = 0.0, derivative = 0.0;
+        double* jacobians[] = {&derivative};
+        expectTrue(row.evaluate(parameters, &residual, jacobians), "aggregate anchor evaluation");
+        expectNear(residual, -5e-9, 1e-22, "aggregate anchor retains previous mean");
+        expectNear(derivative, 1e-9, 0.0, "aggregate anchor weak weight");
+    }
+
     testOpeningFlowInverse();
     testMixedOpeningWithDuct();
 

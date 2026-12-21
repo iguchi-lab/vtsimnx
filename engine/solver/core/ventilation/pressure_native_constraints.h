@@ -499,16 +499,20 @@ public:
             nullptr, false});
     }
 
+    void addSoftAnchor(double& pressure, double target, double weight) {
+        add({1, {&pressure},
+            [target, weight](double const* const* p, double* r, double** j) {
+                return evaluateSoftAnchor(0, target, weight, 1, p, r, j);
+            }, nullptr, false});
+    }
+
     void addGaugeAnchors(const Graph& graph, const std::vector<int>& indices,
                          const std::vector<double>& pressures,
                          const std::vector<std::vector<Edge>>* incident, std::ostream& log,
                          double weight = 1.0) {
         forEachGaugeAnchor(
             [&](size_t index, double target, double rowWeight) {
-                add({1, {const_cast<double*>(&pressures[index])},
-                    [target, rowWeight](double const* const* p, double* r, double** j) {
-                        return evaluateSoftAnchor(0, target, rowWeight, 1, p, r, j);
-                    }, nullptr, false});
+                addSoftAnchor(const_cast<double&>(pressures[index]), target, rowWeight);
             }, graph, indices, pressures, incident, log, weight);
     }
 

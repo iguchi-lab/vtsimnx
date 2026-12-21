@@ -1,7 +1,8 @@
 #include "core/ventilation/pressure_solver_impl.h"
 #include "core/ventilation/pressure_ceres_trials.h"
 #include "core/ventilation/pressure_fallback_solver.h"
-#include "core/ventilation/pressure_constraints.h"
+#include "core/ventilation/pressure_native_constraints.h"
+#include "core/ventilation/pressure_newton_ceres.h"
 #include "core/ventilation/pressure_solver_internal.h"
 #include "core/ventilation/pressure_solver_trial_spec.h"
 #include "network/ventilation_network.h"
@@ -19,7 +20,7 @@ PressureFallbackSolver::FullNodeSolveResult PressureFallbackSolver::solveFullNet
         const FallbackLogger& fallbackLog) {
     FullNodeSolveResult result;
     result.setup = buildFullNodeSetup(g, aggregatePressureMap);
-    ceres::Problem fullProblem;
+    ventilation::native_pressure::ProblemBuilder builder;
     auto& vToParamIdxFull = result.setup.vertexToParamIndex;
     const auto& fullNodeNames = result.setup.nodeNames;
     std::vector<double>& fullNodePressures = result.setup.pressures;
@@ -29,13 +30,12 @@ PressureFallbackSolver::FullNodeSolveResult PressureFallbackSolver::solveFullNet
         if (it == owner_.network_.getKeyToVertex().end()) {
             continue;
         }
-        PressureConstraints::addFlowBalanceConstraint(fullProblem, it->second, g,
+        builder.addFlowBalance({it->second}, true, g,
             result.setup.vertexToParamIndexVec, partition.incidentEdgesByVertex,
             owner_.network_.densityCache(), fullNodePressures);
     }
     // Primary と同じ連結成分解析で、固定圧境界のない成分へゲージアンカーを付ける。
-    PressureConstraints::addPressureGaugeAnchors(
-        fullProblem,
+    builder.addGaugeAnchors(
         g,
         result.setup.vertexToParamIndexVec,
         fullNodePressures,
@@ -43,9 +43,10 @@ PressureFallbackSolver::FullNodeSolveResult PressureFallbackSolver::solveFullNet
         owner_.logFile_,
         /*anchorWeight=*/1.0);
 
+    auto fullProblem = ventilation::pressureCeresProblem(builder.view());
     result.ok = runFullNodeTrials(
         constants,
-        fullProblem,
+        *fullProblem,
         result.summary,
         result.setup,
         ventilation::makePressureSolverTolerances(constants).massBalanceMaxAbs,
