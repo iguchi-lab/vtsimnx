@@ -69,11 +69,12 @@ PressureCeresTrials::TrialResult PressureCeresTrials::runSolverTrial(
     const std::string& startLog,
     const std::string& successLog,
     ceres::Problem& problem,
-    ceres::Solver::Summary& summary,
+    ventilation::PressureSearchSummary& report,
     double successTolerance,
     const std::function<void(ceres::Solver::Options&)>& configureOptions,
     std::function<void(const std::string&)> logger,
     bool normalizeFlowResiduals) {
+    ceres::Solver::Summary summary;
     auto log = [&](const std::string& msg) {
         if (msg.empty()) return;
         if (logger) logger(msg);
@@ -154,17 +155,19 @@ PressureCeresTrials::TrialResult PressureCeresTrials::runSolverTrial(
     TrialResult result;
     result.converged = converged;
     result.usedTolerance = usedTolerance;
+    report = ventilation::pressureSearchSummary(summary);
     return result;
 }
 
 PressureCeresTrials::TrialResult PressureCeresTrials::runTwoStageRelaxation(
     const SimulationConstants& constants,
     ceres::Problem& problem,
-    ceres::Solver::Summary& summary,
+    ventilation::PressureSearchSummary& report,
     const std::string& labelStage1,
     const std::string& labelStage2,
-    const std::function<void(const ceres::Solver::Summary&)>& afterStage1,
+    const std::function<void(const ventilation::PressureSearchSummary&)>& afterStage1,
     std::function<void(const std::string&)> logger) {
+    ceres::Solver::Summary summary;
     // 段階的緩和法:
     // - 段階1: 緩い許容誤差で前進
     // - 段階2: 厳しめ設定で収束判定（この許容誤差で成功判定）
@@ -181,7 +184,7 @@ PressureCeresTrials::TrialResult PressureCeresTrials::runTwoStageRelaxation(
     ventilation::solveWithCeres(options1, &problem, &summary);
     logCeresTiming(labelStage1, summary, logger);
     if (afterStage1) {
-        afterStage1(summary);
+        afterStage1(ventilation::pressureSearchSummary(summary));
     }
 
     ceres::Solver::Options options2;
@@ -201,17 +204,19 @@ PressureCeresTrials::TrialResult PressureCeresTrials::runTwoStageRelaxation(
     // 最終物理合否は solvePressures / fallback 側。ここは Ceres CONVERGENCE のみ。
     result.converged = (summary.termination_type == ceres::CONVERGENCE) &&
                        std::isfinite(summary.final_cost);
+    report = ventilation::pressureSearchSummary(summary);
     return result;
 }
 
 PressureCeresTrials::TrialResult PressureCeresTrials::runUltraPreciseTrial(
     const SimulationConstants& constants,
     ceres::Problem& problem,
-    ceres::Solver::Summary& summary,
+    ventilation::PressureSearchSummary& report,
     const std::string& labelTiming,
     double referenceCost,
     const std::function<void(double)>& onTolerance,
     std::function<void(const std::string&)> logger) {
+    ceres::Solver::Summary summary;
     ceres::Solver::Options options;
     options.trust_region_strategy_type = ceres::DOGLEG;
     options.linear_solver_type = ceres::DENSE_QR;
@@ -245,6 +250,7 @@ PressureCeresTrials::TrialResult PressureCeresTrials::runUltraPreciseTrial(
     result.usedTolerance = options.function_tolerance;
     result.converged = (summary.termination_type == ceres::CONVERGENCE) &&
                        std::isfinite(summary.final_cost);
+    report = ventilation::pressureSearchSummary(summary);
     return result;
 }
 
@@ -254,7 +260,7 @@ PressureCeresTrials::TrialResult PressureCeresTrials::runUltraPreciseTrial(
 
 void PressureCeresTrials::searchPrimaryPressure(const SimulationConstants& constants,
                                        ceres::Problem& problem,
-                                       ceres::Solver::Summary& summary,
+                                       ventilation::PressureSearchSummary& summary,
                                        SolverSetup& setup,
                                        double massBalanceMaxAbs,
                                        bool refineForCoupling,
@@ -323,10 +329,10 @@ void PressureCeresTrials::searchPrimaryPressure(const SimulationConstants& const
         if (newton.usable) {
             setup.newtonAttempted = true;
             setup.newtonIterations = newton.iterations;
-            summary = ceres::Solver::Summary{};
+            summary = ventilation::PressureSearchSummary{};
             summary.initial_cost = newton.initialCost;
             summary.final_cost = newton.finalCost;
-            summary.termination_type = newton.finished ? ceres::CONVERGENCE : ceres::NO_CONVERGENCE;
+            summary.termination_type = newton.finished ? ventilation::PressureTermination::Converged : ventilation::PressureTermination::NoConvergence;
             summary.num_successful_steps = newton.iterations;
             std::ostringstream oss;
             oss << std::scientific << std::setprecision(6)
@@ -372,17 +378,17 @@ void PressureCeresTrials::searchPrimaryPressure(const SimulationConstants& const
             summary,
             "[圧力] ⑤段階的緩和法(段階1)",
             "[圧力] ⑤段階的緩和法(段階2)",
-            [&](const ceres::Solver::Summary& s1) {
+            [&](const ventilation::PressureSearchSummary& s1) {
                 std::ostringstream oss;
                 oss << std::scientific << std::setprecision(6);
                 oss << "[圧力] 段階1完了: 残差=" << s1.final_cost
                     << ", 終了理由=";
                 switch(s1.termination_type) {
-                    case ceres::CONVERGENCE: oss << "CONVERGENCE"; break;
-                    case ceres::NO_CONVERGENCE: oss << "NO_CONVERGENCE"; break;
-                    case ceres::FAILURE: oss << "FAILURE"; break;
-                    case ceres::USER_FAILURE: oss << "USER_FAILURE"; break;
-                    default: oss << "UNKNOWN(" << static_cast<int>(s1.termination_type) << ")"; break;
+                    case ventilation::PressureTermination::Converged: oss << "CONVERGENCE"; break;
+                    case ventilation::PressureTermination::NoConvergence: oss << "NO_CONVERGENCE"; break;
+                    case ventilation::PressureTermination::Failure: oss << "FAILURE"; break;
+                    case ventilation::PressureTermination::UserFailure: oss << "USER_FAILURE"; break;
+                    default: oss << "UNKNOWN(" << s1.termination_code << ")"; break;
                 }
                 oss << ", 反復回数=" << s1.num_successful_steps;
                 writeDomainLog(logFile_, "圧力", oss.str());
@@ -395,11 +401,11 @@ void PressureCeresTrials::searchPrimaryPressure(const SimulationConstants& const
             oss << std::scientific << std::setprecision(6);
             oss << "段階2後も物理未達: 終了理由=";
             switch(summary.termination_type) {
-                case ceres::CONVERGENCE: oss << "CONVERGENCE"; break;
-                case ceres::NO_CONVERGENCE: oss << "NO_CONVERGENCE (最大反復回数到達)"; break;
-                case ceres::FAILURE: oss << "FAILURE (計算失敗)"; break;
-                case ceres::USER_FAILURE: oss << "USER_FAILURE (ユーザー関数エラー)"; break;
-                default: oss << "UNKNOWN(" << static_cast<int>(summary.termination_type) << ")"; break;
+                case ventilation::PressureTermination::Converged: oss << "CONVERGENCE"; break;
+                case ventilation::PressureTermination::NoConvergence: oss << "NO_CONVERGENCE (最大反復回数到達)"; break;
+                case ventilation::PressureTermination::Failure: oss << "FAILURE (計算失敗)"; break;
+                case ventilation::PressureTermination::UserFailure: oss << "USER_FAILURE (ユーザー関数エラー)"; break;
+                default: oss << "UNKNOWN(" << summary.termination_code << ")"; break;
             }
             oss << ", 最終残差=" << summary.final_cost
                 << ", 許容誤差=" << r.usedTolerance
@@ -442,11 +448,11 @@ void PressureCeresTrials::searchPrimaryPressure(const SimulationConstants& const
             oss << std::scientific << std::setprecision(6);
             oss << "超精密設定後も物理未達: 終了理由=";
             switch(summary.termination_type) {
-                case ceres::CONVERGENCE: oss << "CONVERGENCE"; break;
-                case ceres::NO_CONVERGENCE: oss << "NO_CONVERGENCE (最大反復回数到達)"; break;
-                case ceres::FAILURE: oss << "FAILURE (計算失敗)"; break;
-                case ceres::USER_FAILURE: oss << "USER_FAILURE (ユーザー関数エラー)"; break;
-                default: oss << "UNKNOWN(" << static_cast<int>(summary.termination_type) << ")"; break;
+                case ventilation::PressureTermination::Converged: oss << "CONVERGENCE"; break;
+                case ventilation::PressureTermination::NoConvergence: oss << "NO_CONVERGENCE (最大反復回数到達)"; break;
+                case ventilation::PressureTermination::Failure: oss << "FAILURE (計算失敗)"; break;
+                case ventilation::PressureTermination::UserFailure: oss << "USER_FAILURE (ユーザー関数エラー)"; break;
+                default: oss << "UNKNOWN(" << summary.termination_code << ")"; break;
             }
             oss << ", 最終残差=" << summary.final_cost
                 << ", 許容誤差=" << r.usedTolerance

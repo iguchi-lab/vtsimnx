@@ -34,7 +34,7 @@ std::optional<PressureSolveResult> PressureFallbackSolver::tryPrimaryWarmStart(
         problemPtr = ephemeral.get();
     }
 
-    ceres::Solver::Summary summary;
+    ventilation::PressureSearchSummary summary;
     PressureCeresTrials(owner_.network_, owner_.logFile_).searchPrimaryPressure(
         constants, *problemPtr, summary, setup, massBalanceMaxAbs);
 
