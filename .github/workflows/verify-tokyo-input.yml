@@ -9,10 +9,10 @@ permissions:
 jobs:
   diagnose:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     strategy:
       matrix:
-        probe: [1,2]
+        system: [05p, ac4]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -28,13 +28,30 @@ jobs:
         run: |
           python -m scripts.paired_tokyo --verify-weather
           python -m pip install ".[dev,engine]"
-      - name: Compare independently generated inputs
+          bash engine/scripts/install_solver_apt_deps.sh
+      - uses: actions/download-artifact@v4
+        with:
+          name: solver-release
+          path: baseline
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50831336577
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-cli
+          path: native
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50899628764
+      - uses: actions/download-artifact@v4
+        with:
+          name: solver-release
+          path: clean
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50904240816
+      - name: Compare all three binaries on identical JSON bytes
         env:
           PYTHONPATH: ".:engine"
           PYTHONHASHSEED: "0"
           OMP_NUM_THREADS: "1"
           OPENBLAS_NUM_THREADS: "1"
           MKL_NUM_THREADS: "1"
-        run: |
-          lscpu | grep "Model name"
-          python -m scripts.check_tokyo_serialization
+        run: python -m scripts.triple_annual ${{ matrix.system }}
