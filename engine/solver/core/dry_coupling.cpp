@@ -753,7 +753,7 @@ struct Model {
             [&](Vertex a, Vertex m, const auto& q) {
                 auto add=[&](int i,double sign) {
                     ev.residual[np+i]+=sign*q.watts;
-                    ev.frozen(i,plan.row[q.donor])+=sign*q.dDonorT;
+                    ev.frozen(i,plan.row[q.fromAir ? a : m])+=sign*q.dDonorT;
                     addReducedHumidityColumn(ev,&sensitivity,np+i,a,sign*q.dAirX);
                     addReducedHumidityColumn(ev,&sensitivity,np+i,m,-sign*q.dAirX);
                 };

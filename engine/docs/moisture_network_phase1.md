@@ -54,5 +54,5 @@ flowchart TD
 
 - 非線形 HAM（吸着等温線・ヒステリシス、温湿度依存物性、液水移動、結露・再蒸発）と多層壁の高忠実度湿気移動
 - `vapor_diffusion` / `liquid_transport` / `sorption` 固有の移動式（現状は全て `kΔx`）
-- 相変化熱を含む材料温度と空気の圧力・温度・絶対湿度の同時求解（現状は[逐次連成](../../docs/specification/09_moisture.md)）
+- [材料相変化の縮約 PTX](../../docs/specification/09_moisture.md) を空調・熱交換換気と組み合わせる検証
 - 顕熱方式での `room_evaporation` 発湿の室内潜熱
