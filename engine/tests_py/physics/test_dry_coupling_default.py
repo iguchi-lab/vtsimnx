@@ -155,6 +155,12 @@ def test_reduced_ptx_keeps_surface_drain(solver_workdir, monkeypatch, dt, balanc
     ref = solve(None)
     candidate = solve("newton_moist_coupled")
     assert "[beta-coupling] newton_moist_coupled " in candidate[-1]
+    # A successful PTX retry must occur after the existing phase solver
+    # has changed a drain, not just during the initial dry trial.
+    phase_retries = candidate[-1].split("[beta-coupling] retry moist condensation")
+    assert len(phase_retries) > 1, candidate[-1]
+    assert any("[beta-coupling] newton_moist_coupled accepted=1" in log
+               for log in phase_retries[1:]), candidate[-1]
     for block, tolerance in ((0, .002), (1, 1e-6), (2, 2e-6)):
         for val, expected in zip(candidate[block], ref[block]):
             assert val == pytest.approx(expected, abs=tolerance, rel=0)
