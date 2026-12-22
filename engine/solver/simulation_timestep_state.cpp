@@ -190,10 +190,10 @@ void advanceTimestep(TimestepStateUpdater& state,
         ScopedTimer timer(timings, "runSimulation", stepMeta);
         TimestepSolveMetrics stepMetrics;
         using State = beta_coupling::AutoHvac::State;
-        const char* mode = airconController.getAirconKeys().empty()
+        const beta_coupling::TrialMode mode(airconController.getAirconKeys().empty()
             ? coupling_options::requestedMode()
-            : beta_coupling::selectedMode(ventNetwork, thermalNetwork, constants);
-        const bool automatic = mode && std::string_view(mode) == "auto_hvac";
+            : beta_coupling::selectedMode(ventNetwork, thermalNetwork, constants));
+        const bool automatic = mode.automatic();
         const bool eligible = automatic && constants.pressureCalc && constants.temperatureCalc &&
                               !constants.moistEnthalpyEnabled;
         State bucket = State::Idle;

@@ -131,8 +131,7 @@ bool acceptedStateConverged(simulation::Context& ctx,
         for (auto v : terms.updateVertices) {
             if (couplingHumidityUnphysical(graph[v].current_x)) return false;
             const size_t i = static_cast<size_t>(v);
-            const double capacity = graph[v].moisture_capacity > 0.0
-                ? graph[v].moisture_capacity : PhysicalConstants::DENSITY_DRY_AIR * graph[v].v;
+            const double capacity = graph[v].effectiveMoistureCapacity();
             double diagonal = capacity / ctx.constants.timestep + terms.outSum[i];
             for (const auto& link : terms.moistureLinks[i]) diagonal += link.second;
             const double explained = water.residual[i] + idealRemovalAt(v);

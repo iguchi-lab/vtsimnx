@@ -115,8 +115,7 @@ public:
             for (Eigen::Index j = 0; j < size; ++j) {
                 const auto& d = *active[j];
                 const auto& n = graph[d.air];
-                const double cap = n.moisture_capacity > 0 ? n.moisture_capacity
-                    : PhysicalConstants::DENSITY_DRY_AIR * n.v;
+                const double cap = n.effectiveMoistureCapacity();
                 Eigen::VectorXd rhs = Eigen::VectorXd::Zero(linear.rhs.size());
                 if (!linear.fixedHumidityVertices.count(d.air))
                     rhs[linear.rowByVertex.at(d.air)] = dt / cap;

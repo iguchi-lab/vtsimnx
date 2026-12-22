@@ -413,12 +413,12 @@ void hvac(SimulationConstants c) {
         check(selected && std::string(selected) == name, "explicit mode takes precedence");
         bool refresh = true;
         const char* reason = "unchanged";
-        check(!tryPrediction(vent, thermal, c, logs, selected, &reason, false, &refresh) && refresh &&
+        check(!tryPrediction(vent, thermal, c, logs, TrialMode(selected), &reason, false, &refresh) && refresh &&
               std::string(reason) == "unchanged", "no trial or bookkeeping changes for sequential path");
     }
     unsetenv("VTSIMNX_BETA_COUPLING");
     setenv("VTSIMNX_BETA_COUPLING","newton_hvac",1);
-    bool ok=tryPrediction(vent,thermal,c,logs,selectedMode(vent,thermal,c));
+    bool ok=tryPrediction(vent,thermal,c,logs,TrialMode(selectedMode(vent,thermal,c)));
     unsetenv("VTSIMNX_BETA_COUPLING");
     check(ok && std::abs(thermal.getNode("R").current_t-20)<1e-7 &&
           ac.current_t>20 && ac.required_heat_w>1000,"controlled room load");
@@ -591,7 +591,7 @@ void moistDirect(SimulationConstants c) {
     check(room.current_x==.008 && a.current_x==.008,"candidate humidity is not committed");
     HumidityNetwork humidity;
     setenv("VTSIMNX_BETA_MOIST_PT","newton_moist_coupled",1);
-    check(tryPrediction(vent,thermal,c,logs,selectedMode(vent,thermal,c),nullptr,false,nullptr,&humidity),
+    check(tryPrediction(vent,thermal,c,logs,TrialMode(selectedMode(vent,thermal,c)),nullptr,false,nullptr,&humidity),
           "coupled trial using the ordinary humidity workspace");
     unsetenv("VTSIMNX_BETA_MOIST_PT");
     auto& workspace=humidity.humiditySolverContext();
@@ -619,7 +619,7 @@ void moistDirect(SimulationConstants c) {
     const double source=-4212.8*room.current_t*drain;
     thermal.getNode("A").heat_source=source;
     setenv("VTSIMNX_BETA_MOIST_PT","newton_moist_coupled",1);
-    check(tryPrediction(vent,thermal,c,logs,selectedMode(vent,thermal,c),nullptr,false,nullptr,&humidity),
+    check(tryPrediction(vent,thermal,c,logs,TrialMode(selectedMode(vent,thermal,c)),nullptr,false,nullptr,&humidity),
           "fixed condensation RHS can use reduced PTX");
     unsetenv("VTSIMNX_BETA_MOIST_PT");
     check(workspace.roomCondensation.at(v)==drain,"Newton must not change drain rate");

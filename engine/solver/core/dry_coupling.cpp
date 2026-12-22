@@ -383,10 +383,7 @@ struct Model {
         }
         const auto& topo=net.directTContext().topology;
         for (Vertex v : topo.vapourOnlyVertices) {
-            const auto& node=tg[v];
-            const double mass=node.moisture_capacity>0. ? node.moisture_capacity :
-                archenv::DENSITY_DRY_AIR*node.v;
-            water->storage[v]+=mass/water->dt;
+            water->storage[v]+=tg[v].effectiveMoistureCapacity()/water->dt;
         }
         // Use exactly the same storage coefficient and duplicate-capacity
         // suppression as the common DirectT assembly.
@@ -527,9 +524,7 @@ struct Model {
     // Match the production water equation: storage rows use dt/C,
     // algebraic mixing rows remain in kg/s.
     double waterRowScale(Vertex v) const {
-        const auto& node=tg[v];
-        const double capacity=node.moisture_capacity>0. ? node.moisture_capacity :
-            archenv::DENSITY_DRY_AIR*node.v;
+        const double capacity=tg[v].effectiveMoistureCapacity();
         return capacity>0. ? water->dt/capacity : 1.;
     }
 
@@ -563,7 +558,7 @@ struct Model {
         for (const auto& row : reducedCooling)
             if (!prepareCoolingWaterRow(row)) return false;
         return !water->terms.updateVertices.empty() &&
-               water->terms.updateVertices.size()<=kPassiveMoistUnknownLimit;
+               water->terms.updateVertices.size()<=kReducedUnknownLimit;
     }
 
     bool restoreReducedHumidity(const Vec& y, Evaluation& out, Mat& sensitivity, Result& result) const {
@@ -607,27 +602,44 @@ struct Model {
                 out.wetRecovery=std::move(desired);
                 continue;
             }
-            if (density) {
-                Vec x(result.humidities);
-                double change=0.;
-                for (Vertex v : ctx.updateVertices) {
-                    x[ctx.rowByVertex.at(v)]=sampled[v];
-                    change=std::max(change,std::abs(sampled[v]-out.humidity[v]));
-                }
-                if (change>std::min(1e-13,tol)) continue;
+            if (!waterResponse(y,out,cooling,sensitivity)) return false;
+            if (!density) return true;
+            const int n=result.humidities;
+            Vec x(n), residual(n);
+            for (Vertex v : ctx.updateVertices) {
+                const int r=ctx.rowByVertex.at(v);
+                x[r]=sampled[v];
+                residual[r]=out.humidity[v]-x[r];
+            }
+            // Use the same implicit derivative for the nonlinear water
+            // correction and for elimination into the P,T Jacobian.
+            const Mat lhs=Mat::Identity(n,n)-sensitivity.rightCols(n);
+            const auto lu=lhs.fullPivLu();
+            if (!lu.isInvertible()) return false;
+            if (residual.lpNorm<Eigen::Infinity>()<=std::min(1e-13,tol)) {
                 Vec defect=ctx.matrix*x-ctx.rhs;
                 if (cooling) for (std::size_t k=0;k<cooling->units.size();++k)
                     defect[ctx.rowByVertex.at(cooling->units[k].unit)]+=cooling->loads[k].condensationRateKgPerS;
                 const double norm=ctx.rhs.norm(), err=defect.norm();
-                if (!std::isfinite(err) || err>(norm>0. ? tol*norm : tol)) continue;
+                if (!std::isfinite(err) || err>(norm>0. ? tol*norm : tol)) return false;
                 out.humidity.swap(sampled);
+                const Mat direct=sensitivity.leftCols(np+nt);
+                sensitivity=lu.solve(direct);
+                const double error=(lhs*sensitivity-direct).norm(), scale=direct.norm();
+                return sensitivity.allFinite() && std::isfinite(error) && error<=(scale>0. ? tol*scale : tol);
             }
-            return waterSensitivity(y,out,cooling,sensitivity);
+            const Vec delta=lu.solve(residual);
+            if (!delta.allFinite()) return false;
+            for (Vertex v : ctx.updateVertices) {
+                const int r=ctx.rowByVertex.at(v);
+                out.humidity[v]=std::max(0.,x[r]+delta[r]);
+            }
         }
         return false;
     }
 
-    bool waterSensitivity(const Vec& y, const Evaluation& out,
+    // Compute F_PT and (for variable density) F_X of X = F(P,T,X).
+    bool waterResponse(const Vec& y, const Evaluation& out,
             const std::optional<core::humidity::ReducedFleetWater>& cooling, Mat& sensitivity) const {
         auto& ctx=water->network.humiditySolverContext();
         const int n=static_cast<int>(ctx.updateVertices.size());
@@ -676,16 +688,7 @@ struct Model {
         if (!std::isfinite(err) || err>(norm>0. ? tol*norm : tol)) return false;
         if (cooling && !core::humidity::applyReducedFleetSensitivity(*cooling,ctx,sensitivity,&massDerivative))
             return false;
-        if (!water->densityDependent) return true;
-        // X = F(P,T,X). The columns above include both coil and HRV
-        // responses. Solve (I - F_X) dX = F_PT without a second coil law.
-        const Mat lhs=Mat::Identity(n,n)-sensitivity.rightCols(n);
-        const Mat direct=sensitivity.leftCols(np+nt);
-        const auto lu=lhs.fullPivLu();
-        if (!lu.isInvertible()) return false;
-        sensitivity=lu.solve(direct);
-        const double error=(lhs*sensitivity-direct).norm(), scale=direct.norm();
-        return sensitivity.allFinite() && std::isfinite(error) && error<=(scale>0. ? tol*scale : tol);
+        return true;
     }
 
     double humidityAt(const Evaluation& ev, Vertex v) const {
@@ -973,7 +976,7 @@ struct Model {
             result.temperatures = nt = static_cast<int>(retained.size());
             result.walls = static_cast<int>(walls.size());
         } else if (!rebuild(net,result,extra)) return false;
-        if (water && np+nt > kPassiveMoistUnknownLimit) return false;
+        if (water && np+nt > kReducedUnknownLimit) return false;
         const auto& row = plan.row;
 
         // Keep room balances in place. Replace the coil's own balance with
@@ -1835,11 +1838,9 @@ static bool isDirectMethod(Method method) {
 }
 
 static bool supportsTrial(const SimulationConstants& c, Method method, bool duct) {
-    if (!c.pressureCalc || !c.temperatureCalc) return false;
     if (c.moistEnthalpyEnabled)
-        return method == Method::CoupledNewton && c.humidityCalc && c.moistureCouplingEnabled &&
-               c.temperatureRelaxation == 1. && c.humidityRelaxation == 1. && !duct;
-    return !c.humidityCalc || method == Method::CoupledNewton;
+        return method == Method::CoupledNewton && !duct && supportsWaterElimination(c);
+    return c.pressureCalc && c.temperatureCalc && (!c.humidityCalc || method == Method::CoupledNewton);
 }
 
 static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
@@ -1924,38 +1925,32 @@ Result predict(VentilationNetwork& vent, ThermalNetwork& thermal,
     return solveTrial(vent,thermal,constants,method,nullptr);
 }
 
-namespace {
-
-std::optional<Method> predictionMethod(const char* raw, bool enthalpy) {
-    if (!raw) return std::nullopt;
-    const std::string_view mode(raw);
-    if ((mode == "newton_moist_coupled") != enthalpy) return std::nullopt;
-    if (enthalpy || mode == "auto_hvac" || mode == "newton_hvac") return Method::CoupledNewton;
-    if (mode == "newton_direct") return Method::DirectNewton;
+std::optional<Method> TrialMode::method() const {
+    if (coupled()) return Method::CoupledNewton;
+    if (name == "newton_direct") return Method::DirectNewton;
     // Historical comparison-mode names are accepted as warm-start aliases.
-    if (mode == "newton" || mode == "anderson" || mode == "picard") return Method::Newton;
+    if (name == "newton" || name == "anderson" || name == "picard") return Method::Newton;
     return std::nullopt;
 }
 
-} // namespace
-
 bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
-                   const SimulationConstants& constants, std::ostream& logs, const char* raw,
+                   const SimulationConstants& constants, std::ostream& logs, TrialMode mode,
                    const char** rejection, bool solveDuct, bool* refreshLimit, HumidityNetwork* humidity,
                    const std::vector<double>* appliedPhaseHeat) {
-    const auto method = predictionMethod(raw, constants.moistEnthalpyEnabled);
+    const auto method = mode.method();
     if (!method) return false;
-    const std::string_view mode(raw);
     const bool sensible = *method == Method::CoupledNewton && !constants.moistEnthalpyEnabled;
     const bool direct = isDirectMethod(*method);
     std::optional<NewtonProfile> profile;
     const char* flag = std::getenv("VTSIMNX_NEWTON_PROFILE");
     if (flag && std::string_view(flag)=="1") profile.emplace();
-    const auto result = solveTrial(vent, thermal, constants, *method,
+    Result result;
+    if (mode.moist() != constants.moistEnthalpyEnabled)
+        result.rejection = "unsupported_mode";
+    else
+        result = solveTrial(vent, thermal, constants, *method,
                                    profile ? &*profile : nullptr, solveDuct,
                                    refreshLimit && *refreshLimit, humidity, appliedPhaseHeat);
-    if (refreshLimit) *refreshLimit = false;
-    if (rejection) *rejection = result.rejection;
     if (profile) profile->enter(NewtonProfile::Control);
     if (sensible && result.accepted) {
         // Update latent boundaries with the same eta_x and recovery mode as
@@ -1972,21 +1967,21 @@ bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
             ctx.topology.parameterIndexToVertex.size(),constants,"HVAC-Newton",logs,
             std::chrono::high_resolution_clock::now(),ctx.stats,nullptr,false,&plan.full.constantRows);
         if (!thermal.getLastThermalConverged()) {
-            if (rejection) *rejection = "thermal_postprocess";
-            if (profile) profile->report(result,false);
-            return false;
+            result.accepted = false;
+            result.rejection = "thermal_postprocess";
         }
     }
+    if (rejection) *rejection = result.rejection;
     if (refreshLimit) *refreshLimit = result.accepted &&
         (result.ductCoolingLimited || (result.ductHeatingLimited && constants.humidityCalc));
     if (profile) profile->report(result,result.accepted);
     if (constants.logVerbosity > 0)
-        logs << "[beta-coupling] " << mode << " accepted=" << result.accepted
+        logs << "[beta-coupling] " << mode.name << " accepted=" << result.accepted
              << " duct=" << solveDuct << " ductHeatingLimited=" << result.ductHeatingLimited
              << " ductCoolingLimited=" << result.ductCoolingLimited
              << " rejection=" << (result.rejection ? result.rejection : "none")
              << " iterations=" << result.iterations << " evaluations=" << result.evaluations
-             << " method=" << (*method == Method::Newton ? std::string_view("newton") : mode)
+             << " method=" << (*method == Method::Newton ? std::string_view("newton") : mode.name)
              << " p=" << result.pressures << " t=" << result.temperatures
              << " xEliminated=" << result.humidities
              << " walls=" << result.walls << " reused=" << result.reusedWallFactor

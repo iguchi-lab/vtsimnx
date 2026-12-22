@@ -474,9 +474,8 @@ AirconController::HumidityRecoveryOutcome AirconController::recoverHumiditySpare
 static bool usesMultiDuctPtx(const VentilationNetwork& vent, const ThermalNetwork& thermal,
                              const SimulationConstants& constants, std::size_t count) {
     if (!constants.moistEnthalpyEnabled || count < 2) return false;
-    const char* mode = beta_coupling::selectedMode(vent, thermal, constants);
-    return mode && std::string_view(mode) == "newton_moist_coupled" &&
-           beta_coupling::reducedMoistTopology(thermal);
+    const beta_coupling::TrialMode mode(beta_coupling::selectedMode(vent, thermal, constants));
+    return mode.moist() && beta_coupling::reducedMoistTopology(thermal);
 }
 
 bool AirconController::checkAndAdjustCapacity(ThermalNetwork& thermalNetwork,
