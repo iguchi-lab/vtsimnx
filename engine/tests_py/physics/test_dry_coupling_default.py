@@ -186,10 +186,11 @@ def test_reduced_ptx_keeps_surface_drain(solver_workdir, monkeypatch, dt, balanc
 
 
 @pytest.mark.parametrize("dt", [60, 300, 600, 3600])
-@pytest.mark.parametrize("source", [None, "vapor_injection"])
+@pytest.mark.parametrize("enthalpy,source", [(True,None), (True,"vapor_injection"),
+                                             (False,None), (False,"room_evaporation")])
 @pytest.mark.parametrize("buffer_initial", [None, .008])
-def test_reduced_ptx_moist_density(solver_workdir, monkeypatch, dt, source, buffer_initial):
-    _check_non_hvac(solver_workdir, monkeypatch, dt, "mass", humidity=True, enthalpy=True,
+def test_reduced_ptx_moist_density(solver_workdir, monkeypatch, dt, enthalpy, source, buffer_initial):
+    _check_non_hvac(solver_workdir, monkeypatch, dt, "mass", humidity=True, enthalpy=enthalpy,
                     moist_trial="newton_moist_coupled", buffer_initial=buffer_initial,
                     source=source, moist_density=True)
 

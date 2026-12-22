@@ -343,6 +343,7 @@ struct Model {
         }
         auto& ctx = net.directTContext();
         ThermalSolverLinearDirect::detail::ensureThermalTopology(net,ctx);
+        if (!constants.moistEnthalpyEnabled) return true;
         const auto* xn = net.moistEnthalpyHumidityXn();
         const auto& airOnly = ctx.topology.vapourOnlyVertices;
         if (!airOnly.empty() && (!xn || xn->size() < boost::num_vertices(tg) ||
@@ -381,6 +382,7 @@ struct Model {
             water->base[v]=tg[v].current_x;
             if (!std::isfinite((*history)[v]) || (*history)[v]<0.) return false;
         }
+        if (!moist.enabled) return true;
         const auto& topo=net.directTContext().topology;
         for (Vertex v : topo.vapourOnlyVertices) {
             water->storage[v]+=tg[v].effectiveMoistureCapacity()/water->dt;
@@ -434,6 +436,7 @@ struct Model {
 
     bool recoveryPhaseSet(const Vec& y, const Evaluation& ev, std::vector<bool>& wet) const {
         wet.assign(recovery.size(),false);
+        if (!moist.enabled) return true;
         const auto temperature=[&](Vertex v){return recoveryTemperatureAt(y,v);};
         for (std::size_t k=0;k<recovery.size();++k) {
             const auto& r=recovery[k];
@@ -587,7 +590,7 @@ struct Model {
                 for (const auto& [i,j] : reducedCooling)
                     units.push_back({retained[i],retained[j],y[np+j],y[np+i],
                                      water->terms.inflow[retained[i]].front().second,np+j,np+i,
-                                      aircon::airflow::isDuctCentralModel(tg[retained[i]])});
+                                      aircon::airflow::isDuctCentralModel(tg[retained[i]]),moist.enabled});
                 cooling=core::humidity::reduceCoolingFleet(tg,ctx,units,water->tolerance,out.humidity);
                 if (!cooling) return false;
                 out.reducedCoolingLoads=cooling->loads;
@@ -1220,7 +1223,7 @@ struct Model {
         const double own = mass(r.own,ev), other = mass(r.opposite,ev);
         const auto fraction = hrv::recoveryFraction(own,other,r.eta);
         RecoveryTemperature result;
-        if (water && r.exhaust && own > 0. && other > 0.) {
+        if (moist.enabled && r.exhaust && own > 0. && other > 0.) {
             const auto xe = hrv::recoveryFraction(own,other,r.etaX);
             const hrv::AirState oa{temperature(r.other),ev.humidity[r.other]};
             const hrv::AirState ra{temperature(r.inlet),ev.humidity[r.inlet]};
@@ -1734,7 +1737,7 @@ struct TrialCandidate {
             ac.required_heat_w = heat(
                 model.x[inlet],model.humidityAt(ev,model.retained[inlet]),
                 model.x[i],model.humidityAt(ev,model.retained[i]),
-                directInletFlow(ac),true);
+                directInletFlow(ac),model.moist.enabled);
         }
     }
 
@@ -1839,7 +1842,7 @@ static bool isDirectMethod(Method method) {
 }
 
 static bool supportsTrial(const SimulationConstants& c, Method method, bool duct) {
-    if (c.moistEnthalpyEnabled)
+    if (c.needsCoupledHumidity())
         return method == Method::CoupledNewton && !duct && supportsWaterElimination(c);
     return c.pressureCalc && c.temperatureCalc && (!c.humidityCalc || method == Method::CoupledNewton);
 }
@@ -1855,8 +1858,8 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
     };
     const bool coupled = method == Method::CoupledNewton;
     // For sensible heat with fixed density the X block is downstream of P,T.
-    // Only eliminate X inside Newton when the heat balance depends on it.
-    const bool eliminateWater = constants.moistEnthalpyEnabled;
+    // Eliminate X inside Newton whenever pressure or heat depends on it.
+    const bool eliminateWater = constants.needsCoupledHumidity();
     if (!supportsTrial(constants,method,solveDuct)) return reject("unsupported_mode");
     auto& graph = vent.getGraph();
     const bool direct = isDirectMethod(method);
@@ -1940,20 +1943,20 @@ bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
                    const std::vector<double>* appliedPhaseHeat) {
     const auto method = mode.method();
     if (!method) return false;
-    const bool sensible = *method == Method::CoupledNewton && !constants.moistEnthalpyEnabled;
+    const bool downstreamHumidity = *method == Method::CoupledNewton && !constants.needsCoupledHumidity();
     const bool direct = isDirectMethod(*method);
     std::optional<NewtonProfile> profile;
     const char* flag = std::getenv("VTSIMNX_NEWTON_PROFILE");
     if (flag && std::string_view(flag)=="1") profile.emplace();
     Result result;
-    if (mode.moist() != constants.moistEnthalpyEnabled)
+    if (mode.moist() != constants.needsCoupledHumidity())
         result.rejection = "unsupported_mode";
     else
         result = solveTrial(vent, thermal, constants, *method,
                                    profile ? &*profile : nullptr, solveDuct,
                                    refreshLimit && *refreshLimit, humidity, appliedPhaseHeat);
     if (profile) profile->enter(NewtonProfile::Control);
-    if (sensible && result.accepted) {
+    if (downstreamHumidity && result.accepted) {
         // Update latent boundaries with the same eta_x and recovery mode as
         // the sequential path, then compute load before any fan/control trial.
         hrv::updateSupplyBoundaries(thermal,vent,false,logs,constants.logVerbosity,false,true);

@@ -87,7 +87,7 @@ bool reducedMoistTopology(const ThermalNetwork& thermal) {
 const char* selectedMode(const VentilationNetwork& vent, const ThermalNetwork& thermal,
                          const SimulationConstants& constants) {
     if (const char* mode = canonicalMode(coupling_options::requestedMode())) return mode;
-    if (constants.moistEnthalpyEnabled) return moistPtMode(constants);
+    if (constants.needsCoupledHumidity()) return moistPtMode(constants);
     if (!constants.pressureCalc || !constants.temperatureCalc ||
         constants.concentrationCalc ||
         constants.ventilationMoistDensity || constants.temperatureRelaxation != 1.0)
