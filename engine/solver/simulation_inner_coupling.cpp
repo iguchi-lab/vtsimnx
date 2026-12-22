@@ -181,23 +181,19 @@ struct TemperatureTrial {
 std::optional<TemperatureTrial> evaluateFanTrial(
         InnerCouplingContext& ctx, detail::InnerCouplingState& state,
         detail::CouplingObserver& observer, const FanRetryPolicy& policy,
-        bool hvacSolved, bool logEnabled) {
+        bool hvacSolved) {
     auto& history = state.history;
     const auto& snap = state.snap;
     const auto coupledIter = state.coupledIter;
     auto* metrics = ctx.metrics;
-    // 冷暖房の必要負荷が増えたとき、古い小風量のまま設定温度拘束を
-    // 収束させようとしない。候補は採用せず、増やした風量で解き直す。
-    // 能力探索中は対象外。減速などの最終制御は内側収束後に行う。
+    // Normal sensible-load airflow changes belong to the outer controller.
+    // Only the existing specialized speed trial and invalid-heating recovery
+    // remain here until their own control migration has been validated.
     const bool unphysicalTemperature = ctx.constants.temperatureCalc &&
         anyUnphysicalCalcTemperature(ctx.thermal.getGraph());
-    const bool airflowChanged = ctx.constants.temperatureCalc &&
-        !ctx.holdFanSpeed &&
-        aircon::airflow::increaseAirflowForCoupledSolve(
-            ctx.ventilation, ctx.thermal.getGraph(), ctx.logs, logEnabled, ctx.fanSearch);
     std::size_t dominant = 0;
     double signedChange = 0.0;
-    const double rawTemperatureChange = ctx.constants.temperatureCalc && !airflowChanged
+    const double rawTemperatureChange = ctx.constants.temperatureCalc
         ? calculateTemperatureChangeByVertex(ctx.thermal.getGraph(), snap.temperature,
                                              &dominant, &signedChange)
         : 0.0;
@@ -207,12 +203,12 @@ std::optional<TemperatureTrial> evaluateFanTrial(
     state.heatSpeed.lateCorrection = coupledIter != state.heatSpeed.passes + 1;
     const bool retryFan = policy.coupledFan && !history.reuseDryState && rawTemperatureChange < kFanTrialChangeK;
     if (retryFan && state.heatSpeed.lateCorrection) state.heatSpeed.root = {};
-    const bool corrected = policy.tryHeatSpeed && !unphysicalTemperature && !airflowChanged &&
+    const bool corrected = policy.tryHeatSpeed && !unphysicalTemperature &&
         (!state.heatSpeed.lateCorrection || retryFan) &&
         coupledIter + 3 < detail::effectiveMaxCouplingIterations(ctx.constants) &&
         state.heatSpeed.correct(ctx.ventilation, ctx.thermal.getGraph(), ctx.fanSearch);
     bool heatingTrialRejected = false;
-    if (!airflowChanged && !corrected && ctx.constants.pressureCalc &&
+    if (!corrected && ctx.constants.pressureCalc &&
         ctx.fanSearch && ctx.fanSearch->ownsSpeed()) {
         const bool drifting = !unphysicalTemperature && !hvacSolved && !history.reuseDryState &&
             !ctx.holdFanSpeed && history.outletDrift.update(coupledIter, dominant, signedChange,
@@ -223,13 +219,12 @@ std::optional<TemperatureTrial> evaluateFanTrial(
                 *ctx.fanSearch, ctx.logs, drifting ? &ctx.thermal.getGraph()[dominant].key : nullptr);
         }
     }
-    if (airflowChanged || corrected || heatingTrialRejected) {
+    if (corrected || heatingTrialRejected) {
         if (metrics && metrics->airconProfile) {
             if (corrected) ++metrics->airconProfile->heatSpeedTrials;
-            else if (airflowChanged) ++metrics->airconProfile->boosts;
             else ++metrics->airconProfile->heatingRetries;
         }
-        observer.retry(airflowChanged || corrected);
+        observer.retry(corrected);
         detail::restoreTemperaturesByVertex(
             ctx.thermal.getGraph(), ctx.ventilation, snap.temperature);
         detail::invalidateAirconRequiredHeat(ctx.thermal.getGraph());
@@ -802,7 +797,7 @@ std::optional<PtxControlDemand> runInnerCoupling(InnerCouplingContext& ctx,
                                                   mode, coupled, heatSources, demand);
         if (demand) return demand;
 
-        auto trial = evaluateFanTrial(ctx, state, observer, fanPolicy, hvacSolved, logEnabled);
+        auto trial = evaluateFanTrial(ctx, state, observer, fanPolicy, hvacSolved);
         if (!trial) continue;
         if (outerIteration == 0 && coupledIter == 1 && !trial->unphysicalTemperature &&
             ctx.tryEarlyStop && ctx.tryEarlyStop()) return std::nullopt;

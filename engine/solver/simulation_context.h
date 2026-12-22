@@ -79,6 +79,8 @@ struct AirconIterationContext {
     long simulationTimestepIndex = 0;
     bool ductCapacityLimited = false;
     aircon::airflow::DuctOperatingPoint* ductPoint = nullptr;
+    // Preserve the active candidate's existing capacity/search ownership.
+    bool holdFanSpeed = false;
 };
 
 inline int toLogIndex1Based(std::size_t zeroBased) noexcept {

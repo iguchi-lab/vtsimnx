@@ -50,6 +50,23 @@ bool advancePtxDemand(AirconIterationContext& ctx, const PtxControlDemand& deman
     return changed;
 }
 
+// A settled inner trial supplies sensible demand, not a fan command.
+// Apply at the flow stage only, after ON/OFF and capacity/coil checks.
+// If the command changes, skip ordinary flow tracking for this candidate.
+static bool advanceSolvedDemand(AirconIterationContext& ctx) {
+    if (!ctx.constants.temperatureCalc || ctx.holdFanSpeed) return false;
+    const bool changed = aircon::airflow::increaseAirflowForCoupledSolve(
+        ctx.ventilation, ctx.thermal.getGraph(), ctx.logs,
+        ctx.constants.logVerbosity > 0, ctx.fanSearch);
+    if (changed) {
+        if (ctx.constants.logVerbosity > 0)
+            ctx.logs << "[PTX solved demand] owner=outer airflow_changed=1\n";
+        if (ctx.metrics && ctx.metrics->airconProfile)
+            ++ctx.metrics->airconProfile->boosts;
+    }
+    return changed;
+}
+
 AirconIterationAction runAirconIteration(AirconIterationContext& ctx,
                                          const FlowRateMap& flowRates,
                                          int& totalIterations) {
@@ -186,9 +203,10 @@ AirconIterationAction runAirconIteration(AirconIterationContext& ctx,
     {
         ScopedTimer timer(ctx.timings, "aircon_duct_flow_adjust", meta);
         const auto t0 = std::chrono::steady_clock::now();
-        ductFlowAdjusted = ctx.aircon.checkAndAdjustDuctCentralAirflow(
-            ctx.thermal, ctx.ventilation, flowRates, ctx.logs, &supplyHumidityChanged,
-            humidityAbsTol, &proposals, ctx.fanSearch);
+        ductFlowAdjusted = advanceSolvedDemand(ctx) ||
+            ctx.aircon.checkAndAdjustDuctCentralAirflow(
+                ctx.thermal, ctx.ventilation, flowRates, ctx.logs, &supplyHumidityChanged,
+                humidityAbsTol, &proposals, ctx.fanSearch);
         if (metrics) {
             const auto elapsed = std::chrono::duration<double, std::milli>(
                 std::chrono::steady_clock::now() - t0).count();
