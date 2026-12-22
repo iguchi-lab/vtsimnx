@@ -242,7 +242,7 @@ struct Model {
     std::vector<int> outlets;
     struct CoolingRow { int outlet, inlet; };
     std::vector<CoolingRow> reducedCooling;
-    std::vector<int> idleAircon;
+    std::vector<std::pair<int,double>> isolatedRows;
     std::vector<double> x;
     struct Transport { Edge edge; double volume, ratio; };
     std::vector<Transport> stagedFlows;
@@ -267,7 +267,7 @@ struct Model {
     std::optional<Duct> duct;
 
     bool bindDuct(bool refresh, bool humidity) {
-        if (outlets.size() != 1 || !idleAircon.empty()) return false;
+        if (outlets.size() != 1) return false;
         const auto& ac = tg[retained[outlets.front()]];
         const bool heating = ac.current_mode == AirconRequestedMode::Heating;
         const bool capacityEnabled = heating ? aircon::airflow::ductHeatingLimitEnabled()
@@ -985,9 +985,9 @@ struct Model {
         std::vector<bool> controlled(nt,false);
         for (int i=0; i<nt; ++i) {
             const auto& ac = tg[retained[i]];
-            if (ac.type != "aircon") continue;
-            if (!ac.on) {
-                if (coupled && full.A[i].empty() && full.b[i]==0.) idleAircon.push_back(i);
+            if (ac.type != "aircon" || !ac.on) {
+                if (coupled && !extra[retained[i]] && full.A[i].empty() && full.b[i]==0.)
+                    isolatedRows.emplace_back(i,net.directTContext().unconstrainedTemperature(tg,retained[i]));
                 continue;
             }
             if (ac.heat_source != 0.) return false;
@@ -1315,14 +1315,13 @@ struct Model {
     }
 
     void applyEquipmentRows(const Vec& y, Evaluation& out) const {
-        // A stopped coil with no incident heat or advective transport has no
-        // temperature equation. Only pin an entirely unused unknown, never an
-        // active room or a row with an unmatched source. Recheck every trial.
-        for (int i : idleAircon) {
+        // As in DirectT, hold the start-of-step value only while both
+        // row and column are unused. Recheck after every flow change.
+        for (const auto& [i,reference] : isolatedRows) {
             if (out.frozen.row(i).isZero(0.) && out.frozen.col(i).isZero(0.) &&
                 out.jac.row(np+i).isZero(0.) && out.residual[np+i]==0.) {
                 out.frozen(i,i) = 1.;
-                out.residual[np+i] = y[np+i]-tg[retained[i]].current_t;
+                out.residual[np+i] = y[np+i]-reference;
             }
         }
         out.jac.block(np,np,nt,nt) += out.frozen;
@@ -1503,7 +1502,7 @@ bool improve(const Model& model, Vec& y, Evaluation& ev, int size, Result& resul
         // pressures are unbalanced. Restore flow directions at fixed T before
         // retrying the full system. Never accept this pressure-only iterate.
         if (size != y.size() || model.np == 0 || ev.mass <= massTol ||
-            (model.idleAircon.empty() && !(model.duct && model.duct->useLimitStartup()))) return false;
+            (model.isolatedRows.empty() && !(model.duct && model.duct->useLimitStartup()))) return false;
         if (model.duct && model.duct->useLimitStartup()) {
             // One damped pressure step at zero flow can still leave branches
             // reversed. Restore mass balance before updating the temperatures.
