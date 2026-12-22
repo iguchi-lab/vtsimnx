@@ -63,9 +63,9 @@ public:
             ductCoolingLimitEnabled();
     }
 
-    static bool optionalCapacitySearchEnabled(bool moist) {
-        // The reverse-load restart is a control validity check, not permission
-        // to change the optional capacity-driven speed search policy.
+    static bool earlyStopSpeedSearchEnabled(bool moist) {
+        // The early-stop predictor remains opt-in for sensible room heat.
+        // A physical capacity constraint can still trigger the outer speed search.
         return coupling_options::minimumSpeed(moist) && ductCoolingLimitEnabled();
     }
 
