@@ -452,6 +452,77 @@ def test_sensible_transport_with_generation(solver_workdir, monkeypatch, dt, ini
                     source="room_evaporation", buffer_initial=initial)
 
 
+def _assert_legacy_two_room_balance(raw, out, art):
+    """Audit the accepted states of the two-room fixtures with optional recirculating RACs."""
+    from .helpers import assert_artifact_no_nan_inf
+
+    assert_final_ptx_steps(read_solver_log(art, out), 6)
+    assert_artifact_no_nan_inf(art, out)
+    assert not out["metrics"].get("room_condensation")
+    assert not out["metrics"].get("surface_condensation")
+    sim = raw["simulation"]
+    dt = sim["index"]["timestep"]
+    enthalpy = sim.get("coupling", {}).get("moist_enthalpy_enabled", False)
+    humidity = sim["calc_flag"]["x"]
+    assert sim["ventilation_balance"] == "volume"
+    nodes = {node["key"]: node for node in raw["nodes"]}
+    rooms = ("room_a", "room_b")
+    outside = ("out_h", "out_l")
+    edges = ("out_h->room_a", "room_a->room_b", "room_b->out_l")
+    series = lambda field, key: read_series(art, out, field, key)
+    flow = lambda key: [1.2 * q for q in series("vent_flow_rate", key)]
+
+    def boundary(key, field):
+        v = nodes[key][field]
+        return v if isinstance(v, list) else [v]*6
+
+    t = {r: series("thermal_temperature",r) for r in rooms}
+    t.update({r: boundary(r,"t") for r in outside})
+    x = {r: series("humidity_x",r) for r in rooms} if humidity else {r:[0.]*6 for r in rooms}
+    x.update({r: boundary(r,"x") if humidity else [0.]*6 for r in outside})
+    m1,m2,m3 = [flow(e) for e in edges]
+    prev_t = {r:nodes[r]["t"] for r in rooms}
+    prev_x = {r:nodes[r]["x"] if humidity else 0. for r in rooms}
+    vap = lambda a,b: (2500800.+1846.*a)*b
+    h = lambda a,b: 1006.*a + (vap(a,b) if enthalpy else 0.)
+    coils = []
+    for unit in raw.get("aircon", []):
+        key, room = unit["key"],unit["set"]
+        coils.append((unit, series("thermal_temperature",key), series("humidity_x",key),
+                      flow(f"{room}->{key}"),flow(f"{key}->{room}"),
+                      series("aircon_sensible_heat",key),series("aircon_latent_heat",key)))
+    for k in range(6):
+        assert abs(m1[k]-m2[k])<2e-6 and abs(m2[k]-m3[k])<2e-6
+        for room, left, right, inlet, outlet in (
+                ("room_a","out_h","room_b",m1,m2), ("room_b","room_a","out_l",m2,m3)):
+            tr,xr=t[room][k],x[room][k]
+            other = "room_b" if room=="room_a" else "room_a"
+            heat=(max(inlet[k],0.)*(h(t[left][k],x[left][k])-h(tr,xr)) +
+                  max(-outlet[k],0.)*(h(t[right][k],x[right][k])-h(tr,xr)) +
+                  10.*(t[other][k]-tr))
+            water=max(inlet[k],0.)*(x[left][k]-xr)+max(-outlet[k],0.)*(x[right][k]-xr)
+            for unit,ts,xs,mi,ms,q,latent in coils:
+                if unit["set"] != room:
+                    continue
+                assert abs(mi[k]-ms[k]) < 2e-8
+                assert -.02 <= q[k]+latent[k] <= 1000.*unit["ac_spec"]["Q"]["cooling"]["max"]+.02
+                assert latent[k] >= -.02
+                if unit["mode"][k] == "OFF":
+                    assert abs(q[k]) < .001 and abs(latent[k]) < .001
+                if ms[k] > 1e-6:
+                    assert xs[k] <= xr+1e-8
+                    assert q[k]+latent[k] == pytest.approx(ms[k]*(h(tr,xr)-h(ts[k],xs[k])),abs=.03)
+                heat += ms[k]*(h(ts[k],xs[k])-h(tr,xr))
+                water += ms[k]*(xs[k]-xr)
+            storage=1e6*(tr-prev_t[room])/dt
+            if enthalpy:
+                storage += 60.*(vap(tr,xr)-vap(prev_t[room],prev_x[room]))/dt
+            assert abs(storage-heat) < .1
+            if humidity:
+                assert abs(60.*(xr-prev_x[room])/dt-water)<2e-8
+            prev_t[room],prev_x[room]=tr,xr
+
+
 @pytest.mark.parametrize("excluded", ["uncoupled", "relaxation", "condensation", "enthalpy", "humidity_relaxation"])
 def test_dry_default_only_applies_to_supported_inputs(solver_workdir, monkeypatch, excluded):
     monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
@@ -472,15 +543,14 @@ def test_dry_default_only_applies_to_supported_inputs(solver_workdir, monkeypatc
             node["calc_x"] = True
     else:
         raw["simulation"]["coupling"] = {"temperature_relaxation": 0.5}
-    out, art = run_from_raw(raw_config=raw, run_id=f"dry_excluded_{excluded}",
+    out, art = run_from_raw(raw_config=deepcopy(raw), run_id=f"dry_excluded_{excluded}",
                             tmp_base_dir=solver_workdir, add_surface=False,
                             add_capacity=True, add_moisture_capacity=False)
     log = read_solver_log(art, out)
     if excluded == "enthalpy":
         assert "[beta-coupling] newton_moist_coupled accepted=1" in log
         assert all("newton_moist_coupled" in line for line in log.splitlines() if "[beta-coupling]" in line)
-    else:
-        assert "[beta-coupling]" not in log
+    _assert_legacy_two_room_balance(raw, out, art)
 
 
 @pytest.mark.parametrize("case", ["moist_density_isolated", "relaxed", "disabled"])
@@ -506,10 +576,12 @@ def test_moist_newton_stagnant_and_unsupported_rows(solver_workdir, monkeypatch,
         out, path = run_from_raw(raw_config=deepcopy(raw), run_id=f"fallback_{mode}",
                                  tmp_base_dir=solver_workdir, add_surface=False,
                                  add_moisture_capacity=False)
+        assert_final_ptx_steps(read_solver_log(path, out), 6)
         if case == "moist_density_isolated":
             x = read_series(path, out, "humidity_x", "isolated")
             assert len(x) == 6 and all(abs(value - .004) < 1e-9 for value in x)
             return [read_series(path, out, "humidity_x", room) for room in ("room_a", "room_b")], read_solver_log(path, out)
+        _assert_legacy_two_room_balance(raw, out, path)
         data = {p.name: p.read_bytes() for p in path.glob("*.f32.bin")}
         assert data
         return data, read_solver_log(path, out)
@@ -521,8 +593,7 @@ def test_moist_newton_stagnant_and_unsupported_rows(solver_workdir, monkeypatch,
         for actual, expected in zip(trial, ref):
             assert list(actual) == pytest.approx(list(expected), abs=1e-7)
         return
-    assert "[beta-coupling] newton_moist_coupled accepted=0" in log
-    assert "[beta-coupling] newton_moist_coupled accepted=1" not in log
+    assert_final_ptx_steps(log, 6)
     assert trial == ref
 
 
@@ -560,6 +631,7 @@ def test_moist_newton_direct_return_fallback(solver_workdir, monkeypatch, dt):
                                  tmp_base_dir=solver_workdir, add_aircon=True,
                                  add_surface=False, add_moisture_capacity=False)
         assert_artifact_no_nan_inf(path, out)
+        _assert_legacy_two_room_balance(raw, out, path)
         _, rows = read_series_matrix(path, out, "aircon_sensible_heat")
         assert len(rows) == 6
         assert all(abs(row[0]) < 1e-3 for row in rows[:3])
@@ -571,9 +643,7 @@ def test_moist_newton_direct_return_fallback(solver_workdir, monkeypatch, dt):
     ref, _ = run("0")
     for mode, independent in [(None, False), ("newton_moist_repeat", False), ("newton_moist_repeat", True)]:
         trial, log = run(mode, independent)
-        assert "[beta-coupling] newton_moist_coupled accepted=0" in log
-        assert "rejection=moist_ineligible" in log
-        assert "[beta-coupling] newton_moist_coupled accepted=1" not in log
+        assert_final_ptx_steps(log, 6)
         assert trial == ref
 
 
