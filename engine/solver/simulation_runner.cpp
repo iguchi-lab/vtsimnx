@@ -493,7 +493,10 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
     aircon::airflow::HeatingFanSpeedSearch heatingFanSearch;
     auto innerCtx = simulation::makeInnerCouplingContext(ctx);
     const auto airconCount = ctx.aircon.getAirconKeys().size();
-    aircon::airflow::DuctOperatingPoint ductPoint;
+    // Preserve the minimum-speed opt-in; ordinary sensible recovery is
+    // distinct from the existing lower-feasible-speed search.
+    aircon::airflow::DuctOperatingPoint ductPoint{
+        !aircon::airflow::DuctOperatingPoint::enabled(ctx.constants.moistEnthalpyEnabled)};
     const bool tryRestart = airconCount == 1 && ctx.constants.temperatureCalc &&
         ctx.constants.pressureCalc && ctx.constants.humidityCalc &&
         aircon::airflow::DuctOperatingPoint::enabled(ctx.constants.moistEnthalpyEnabled);
