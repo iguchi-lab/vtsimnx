@@ -1,0 +1,84 @@
+name: PTX frozen main reference formal regression
+on:
+  push:
+    branches: [ptx-frozen-reference-formal-validation]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  formal:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      PYTHONPATH: ".:engine"
+      PYTHONHASHSEED: "0"
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: bf2e58f97704e20bc4a6c77201c7de6087b4e68a
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 51126166864
+          name: strict-binary
+          path: engine/build
+      - name: Verify test-only changes and exact fixed solver
+        run: |
+          test "$(git rev-parse HEAD)" = "bf2e58f97704e20bc4a6c77201c7de6087b4e68a"
+          diff <(printf '%s\n' "engine/tests_py/physics/fixtures/ptx_non_hvac_main.json" "engine/tests_py/physics/helpers.py" "engine/tests_py/physics/test_annual_hvac_modes.py" "engine/tests_py/physics/test_dry_coupling_default.py" "engine/tests_py/physics/test_multiroom_vent.py" "engine/tests_py/test_convergence_acceptance.py" "engine/tests_py/test_duct_heating_limit.py" "engine/tests_py/test_heating_fan_coupling.py") <(git diff --name-only aa8683f62386abf55532fb1cbdcf63501265c18c HEAD)
+          bash engine/scripts/install_solver_apt_deps.sh
+          python -m pip install ".[dev,engine]"
+          chmod +x engine/build/vtsimnx_solver
+          sha256sum engine/build/vtsimnx_solver
+          strings engine/build/vtsimnx_solver | grep PTX_ONLY
+          echo "2da3d09bdd2c762ccd100c0b5d5aca1e6e75d6bfe24f59ec852655754260bfbc  engine/tests_py/physics/fixtures/ptx_non_hvac_main.json" | sha256sum -c -
+      - name: Run all formal regression tests without skips
+        working-directory: engine
+        run: |
+          status=0
+          python -m pytest tests_py -q -m "not perf" -n logical --dist worksteal --tb=line --junitxml=ptx-formal.xml > ptx-formal.log 2>&1 || status=$?
+          tail -n 100 ptx-formal.log | cut -c1-800
+          exit "$status"
+      - name: Audit all cases and the changed physical test families
+        if: always()
+        working-directory: engine
+        run: |
+          python - <<'PY'
+          import collections, json, xml.etree.ElementTree as ET
+          root=ET.parse("ptx-formal.xml").getroot()
+          counts=collections.Counter()
+          duct=collections.Counter()
+          reference=collections.Counter()
+          for case in root.iter("testcase"):
+              status=next((x for x in ("failure","error","skipped") if case.find(x) is not None),"pass")
+              counts[status]+=1
+              name=case.get("name","")
+              if name.startswith(("test_dry_default_newton_vs_sequential","test_legacy_warm_start_aliases","test_humidity_solver_selection","test_moist_newton_vs_sequential","test_moist_newton_sources","test_moist_newton_buffer","test_reduced_ptx_real_network","test_reduced_ptx_dry_wall","test_reduced_ptx_large_wall","test_reduced_ptx_moist_density","test_moist_density_mixing_row","test_sensible_transport_with_generation","test_passive_concentration_ptx")):
+                  reference[status]+=1
+              if name.startswith(("test_annual_ac4_modes","test_multiroom_vent_coupling_temperatures_approach","test_heating_load_increase_from_minimum_fan","test_load_jump_updates_all_airflow_paths","test_duct_heating_limit")):
+                  duct[status]+=1
+                  failure=case.find(status) if status!="pass" else None
+                  print("PHYSICAL_RESULT",json.dumps({"name":case.get("name"),"status":status,
+                        "message":(failure.get("message") or "")[:700] if failure is not None else ""},ensure_ascii=False))
+          print("FORMAL_COUNTS",json.dumps(dict(counts)))
+          print("PHYSICAL_COUNTS",json.dumps(dict(duct)))
+          print("FROZEN_REFERENCE_FORMAL_COUNTS",json.dumps(dict(reference)))
+          assert sum(reference.values())==178 and reference["pass"]==178
+          assert sum(counts.values())==2276 and sum(duct.values())==65
+          assert not counts["error"] and not counts["skipped"]
+          assert duct["pass"] == 65
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: frozen-reference-formal
+          path: |
+            engine/ptx-formal.xml
+            engine/ptx-formal.log
+          if-no-files-found: error
