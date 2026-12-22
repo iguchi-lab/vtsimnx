@@ -23,7 +23,9 @@ jobs:
         with:
           ref: b1a2f10aaab39b1ff70dc5dc7f3908b8fe6de86b
           path: pinned-probe
-          sparse-checkout: scripts/ptx_strict_probe.py
+          sparse-checkout: |
+            scripts/ptx_strict_probe.py
+            engine/tools/compare_solvers.py
           sparse-checkout-cone-mode: false
       - uses: actions/setup-python@v5
         with:
@@ -47,6 +49,8 @@ jobs:
           chmod +x strict/vtsimnx_solver base/vtsimnx_solver
           sha256sum strict/vtsimnx_solver base/vtsimnx_solver
           cp pinned-probe/scripts/ptx_strict_probe.py scripts/ptx_strict_probe.py
+          cp pinned-probe/engine/tools/compare_solvers.py engine/tools/compare_solvers.py
+          test "$(git hash-object engine/tools/compare_solvers.py)" = "13da530aeaea3a3d4c4d10634d083a97c4f6f81f"
           test "$(git hash-object scripts/ptx_strict_probe.py)" = "34ada6e171f7331774e768482be79dd5dbcbfce9"
       - name: Record every main input using the pinned main solver
         run: |
