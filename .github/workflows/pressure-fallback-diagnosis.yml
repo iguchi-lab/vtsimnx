@@ -1,0 +1,82 @@
+name: Issue 416 humidity step comparison
+on:
+  pull_request:
+    branches: [main]
+    paths: [scripts/validate_pressure_tokyo.py, .github/workflows/pressure-fallback-diagnosis.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  diagnose:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      max-parallel: 12
+      matrix:
+        method: [enthalpy]
+        density: [dry]
+        gap: [0, 0.5, 1, 2, 4, 8]
+        system: [05p, ac4]
+        include:
+          - {method: enthalpy, density: moist, gap: 0, system: ac4}
+          - {method: enthalpy, density: moist, gap: 8, system: ac4}
+          - {method: enthalpy, density: moist, gap: 0, system: 05p}
+          - {method: enthalpy, density: moist, gap: 8, system: 05p}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          name: pinned-tokyo-weather
+          path: .
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50784201444
+      - name: Verify weather and install dependencies
+        run: |
+          python -m scripts.paired_tokyo --verify-weather
+          bash engine/scripts/install_solver_apt_deps.sh
+          python -m pip install ".[dev,engine]"
+      - name: Candidate from PR 730
+        uses: actions/download-artifact@v4
+        with:
+          name: solver-release
+          path: native
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50940500911
+      - name: Download PR 726 baseline
+        uses: actions/download-artifact@v4
+        with:
+          name: solver-release
+          path: baseline
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50938574742
+      - name: Compare same input, original residual criteria
+        env:
+          PYTHONPATH: ".:engine"
+          PYTHONHASHSEED: "0"
+          OMP_NUM_THREADS: "1"
+          OPENBLAS_NUM_THREADS: "1"
+          MKL_NUM_THREADS: "1"
+        run: |
+          mkdir -p engine/build
+          install -m755 "$(find native -name vtsimnx_solver -type f -print -quit)" engine/build/vtsimnx_solver
+          chmod +x baseline/vtsimnx_solver
+          sha256sum baseline/vtsimnx_solver engine/build/vtsimnx_solver
+          failed=0
+          grades="4 5 6 7"
+          if [ "${{ matrix.density }}" = "moist" ]; then
+            grades=$((7-3*${{ matrix.gap }}/8))
+          fi
+          for grade in $grades; do
+            python -m scripts.validate_pressure_tokyo baseline/vtsimnx_solver engine/build/vtsimnx_solver --method ${{ matrix.method }} --system ${{ matrix.system }} --grade "$grade" --gap ${{ matrix.gap }} --density ${{ matrix.density }} --output paired/result-$grade.json || failed=1
+          done
+          exit "$failed"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ptx-${{ matrix.density }}-${{ matrix.system }}-${{ matrix.method }}-${{ matrix.gap }}
+          path: paired
+          if-no-files-found: warn
