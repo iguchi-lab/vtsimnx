@@ -580,6 +580,27 @@ int main() {
         const auto reverseDemand = holdOscillatingOnOff(false,true,hold,false);
         expectTrue(reverseDemand.held && !reverseDemand.shouldBeOn, "reverse duty releases ON hold");
         expectTrue(!holdOscillatingOnOff(true,false,hold).shouldBeOn, "OFF survives repeated demand");
+
+        // A startup followed by a reverse load at excessive circulation
+        // needs an OFF probe and a separate minimum-speed PTX trial before
+        // the ordinary oscillation guard is allowed to freeze the command.
+        OnOffHoldState probe;
+        commitOnOffHold(false,true,probe);
+        const auto offProbe = holdOscillatingOnOff(false,true,probe,false,true);
+        expectTrue(!offProbe.shouldBeOn && !offProbe.held && !probe.frozen,
+                   "provisional OFF after startup does not freeze the controller");
+        const auto restartProbe = holdOscillatingOnOff(true,false,probe,true,true);
+        expectTrue(restartProbe.shouldBeOn && !restartProbe.held && !probe.frozen,
+                   "minimum-flow provisional restart remains available");
+        const auto acceptedOn = holdOscillatingOnOff(true,true,probe);
+        expectTrue(acceptedOn.shouldBeOn && !acceptedOn.held,
+                   "physical load at minimum speed can remain ON");
+        const auto rejectedDuty = holdOscillatingOnOff(false,true,probe,false);
+        expectTrue(!rejectedDuty.shouldBeOn && rejectedDuty.held && probe.frozen,
+                   "ordinary final reverse duty still freezes OFF");
+        const auto frozenProbe = holdOscillatingOnOff(true,false,probe,true,true);
+        expectTrue(!frozenProbe.shouldBeOn && frozenProbe.held,
+                   "provisional retry cannot bypass an existing frozen OFF");
     }
 
     {
