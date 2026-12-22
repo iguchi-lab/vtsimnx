@@ -2133,8 +2133,22 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
             // accurately as an undamped linear solve. Polish the same PTX
             // equations while progress is possible. This extra accuracy is
             // not a new acceptance gate; all original checks remain below.
-            if (it < 100 && ev.norm() > 1e-3 &&
-                improve(model,y,ev,y.size(),result,damping)) continue;
+            if (it < 100 && ev.norm() > 1e-3) {
+                const Vec accepted = y;
+                if (improve(model,y,ev,y.size(),result,damping) && ev.norm() <= 1. &&
+                    (!direct || (ev.mass <= constants.ventilationTolerance * archenv::DENSITY_DRY_AIR &&
+                        ev.heat <= effectiveThermalBalanceToleranceW(constants)))) continue;
+                // Failed polishing may have evaluated a different humidity
+                // active set. Restore and re-evaluate the original accepted
+                // vector before the full-network audit.
+                y = accepted;
+                ev = model.evaluate(y,result);
+                result.massResidual = ev.mass;
+                result.heatResidual = ev.heat;
+                if (!(ev.norm() <= 1.) || (direct &&
+                    (!(ev.mass <= constants.ventilationTolerance * archenv::DENSITY_DRY_AIR) ||
+                     !(ev.heat <= effectiveThermalBalanceToleranceW(constants))))) return reject("full_balance");
+            }
             if (profile) profile->enter(NewtonProfile::Verify);
             if (solveDuct) {
                 const auto action = ductTrial.check(ev);
