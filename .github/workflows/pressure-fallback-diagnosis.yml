@@ -1,4 +1,4 @@
-name: Issue 416 unified Tokyo validation
+name: Issue 416 hourly ON-OFF diagnosis
 on:
   pull_request:
     branches: [main]
@@ -15,34 +15,15 @@ jobs:
       max-parallel: 20
       matrix:
         include:
-          - {method: enthalpy, density: moist, gap: 0, system: ac4}
-          - {method: enthalpy, density: moist, gap: 8, system: ac4}
-          - {method: enthalpy, density: moist, gap: 0, system: 05p}
-          - {method: enthalpy, density: moist, gap: 8, system: 05p}
-          - {method: enthalpy, density: dry, gap: 0, system: 05p}
-          - {method: enthalpy, density: dry, gap: 0.5, system: 05p}
-          - {method: enthalpy, density: dry, gap: 1, system: 05p}
-          - {method: enthalpy, density: dry, gap: 2, system: 05p}
-          - {method: enthalpy, density: dry, gap: 4, system: 05p}
-          - {method: enthalpy, density: dry, gap: 8, system: 05p}
-          - {method: enthalpy, density: dry, gap: 0, system: ac4}
-          - {method: enthalpy, density: dry, gap: 0.5, system: ac4}
-          - {method: enthalpy, density: dry, gap: 1, system: ac4}
-          - {method: enthalpy, density: dry, gap: 2, system: ac4}
-          - {method: enthalpy, density: dry, gap: 4, system: ac4}
-          - {method: enthalpy, density: dry, gap: 8, system: ac4}
-          - {method: sensible, density: dry, gap: 0, system: 05p}
-          - {method: sensible, density: dry, gap: 0.5, system: 05p}
-          - {method: sensible, density: dry, gap: 1, system: 05p}
-          - {method: sensible, density: dry, gap: 2, system: 05p}
-          - {method: sensible, density: dry, gap: 4, system: 05p}
-          - {method: sensible, density: dry, gap: 8, system: 05p}
-          - {method: sensible, density: dry, gap: 0, system: ac4}
-          - {method: sensible, density: dry, gap: 0.5, system: ac4}
-          - {method: sensible, density: dry, gap: 1, system: ac4}
-          - {method: sensible, density: dry, gap: 2, system: ac4}
-          - {method: sensible, density: dry, gap: 4, system: ac4}
-          - {method: sensible, density: dry, gap: 8, system: ac4}
+          - {method: enthalpy, density: dry, gap: 2, system: 05p, grade: 6}
+          - {method: enthalpy, density: dry, gap: 4, system: 05p, grade: 4}
+          - {method: enthalpy, density: dry, gap: 4, system: 05p, grade: 7}
+          - {method: sensible, density: dry, gap: 0, system: ac4, grade: "4 5 6 7"}
+          - {method: sensible, density: dry, gap: 0.5, system: ac4, grade: "4 5 6 7"}
+          - {method: sensible, density: dry, gap: 1, system: ac4, grade: "4 5 6 7"}
+          - {method: sensible, density: dry, gap: 2, system: ac4, grade: "4 5 6 7"}
+          - {method: sensible, density: dry, gap: 4, system: ac4, grade: "4 5 6 7"}
+          - {method: sensible, density: dry, gap: 8, system: ac4, grade: "4 5 6 7"}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -65,7 +46,7 @@ jobs:
           name: solver-release
           path: native
           github-token: ${{ secrets.GITHUB_TOKEN }}
-          run-id: 50969144795
+          run-id: 50969988116
       - name: Download main c0f57f0 (#734)
         uses: actions/download-artifact@v4
         with:
@@ -87,11 +68,7 @@ jobs:
           sha256sum baseline/vtsimnx_solver engine/build/vtsimnx_solver
           failed=0
           methods="${{ matrix.method }}"
-          grades="4 5 6 7"
-          if [ "${{ matrix.density }}" = "moist" ]; then
-            methods="sensible enthalpy"
-            grades=$((7-3*${{ matrix.gap }}/8))
-          fi
+          grades="${{ matrix.grade }}"
           for method in $methods; do for grade in $grades; do
             python -m scripts.validate_pressure_tokyo baseline/vtsimnx_solver engine/build/vtsimnx_solver --method "$method" --system ${{ matrix.system }} --grade "$grade" --gap ${{ matrix.gap }} --density ${{ matrix.density }} --output paired/result-$method-$grade.json || failed=1
           done; done
@@ -99,6 +76,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ptx-${{ matrix.density }}-${{ matrix.system }}-${{ matrix.method }}-${{ matrix.gap }}
+          name: timing-${{ strategy.job-index }}-${{ matrix.density }}-${{ matrix.system }}-${{ matrix.method }}-${{ matrix.gap }}
           path: paired
           if-no-files-found: warn

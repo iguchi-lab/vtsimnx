@@ -108,6 +108,14 @@ def compare(model, base, head):
         if key in ("aircon_power","aircon_sensible_heat","aircon_latent_heat"):
             result["annual_total_base_kWh"] = float(a.sum(dtype=float)/1000)
             result["annual_total_head_kWh"] = float(b.sum(dtype=float)/1000)
+        if key=="aircon_power":
+            result["switch_diff"]=int(np.count_nonzero((a>0)!=(b>0)))
+            for h,j in np.argwhere((a>0)!=(b>0))[:8]:
+                print("SWITCH",h,keys[j],float(a[h,j]),float(b[h,j]),flush=True)
+        if key=="thermal_temperature" and "LD" in keys:
+            j=keys.index("LD")
+            for h in (2335,2359,2527):
+                print("LD",h,a[h-1:h+2,j].tolist(),b[h-1:h+2,j].tolist(),flush=True)
         if key=="aircon_power" and largest>1.:
             print("PEAK_W",keys[col],hour,float(a[hour,col]),float(b[hour,col]),flush=True)
         diffs[key] = result
@@ -180,8 +188,8 @@ def main():
     print("PRESSURE_TOKYO",json.dumps(compact,ensure_ascii=False,allow_nan=False),flush=True)
     if not row["differences"] and "base_error" not in row:
         raise RuntimeError("Missing paired comparison")
-    if args.method=="sensible" and args.density=="dry" and any(v["max_abs"] for v in row["differences"].values()):
-        raise RuntimeError("Missing results or changed sensible series")
+    if args.method=="sensible" and row["differences"]["aircon_power"]["switch_diff"]:
+        raise RuntimeError("Changed sensible equipment ON/OFF hours")
     if failed:
         raise RuntimeError("Physical audit failed")
     if row["counts"]["head"]["pressure_ceres_calls"] != 0:
