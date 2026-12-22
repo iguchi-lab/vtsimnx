@@ -416,25 +416,29 @@ bool recoveryBoundarySettled(InnerCouplingContext& ctx,
 
 bool solvePtx(InnerCouplingContext& ctx, beta_coupling::TrialMode mode,
               const SeparatedHeatSources& heatSources, bool& controlOnly, const char*& rejection) {
-    beta_coupling::TrialLoads loads;
-    const auto solve = [&] {
+    for (int pass=0; pass<detail::effectiveMaxCouplingIterations(ctx.constants); ++pass) {
+        beta_coupling::TrialLoads loads;
         controlOnly = false;
-        return beta_coupling::tryPrediction(
-            ctx.ventilation, ctx.thermal, ctx.constants, ctx.logs, mode, &rejection,
-            false, &ctx.refreshDuctLimit, &ctx.humidity, &heatSources.humidityLatent, &controlOnly, &loads);
-    };
-    if (solve()) return true;
-    bool changed = false;
-    for (const auto& [v,q,outlet] : loads) {
-        const auto& unit = ctx.thermal.getGraph()[v];
-        if (aircon::airflow::oppositeModeOutlet(unit,outlet,detail::kCouplingTemperatureAbsMin,
-                                               detail::kCouplingTemperatureAbsMax))
-            throw OppositeModeOutletTemperatureError("PTX opposite outlet demand",unit.key);
-        if (!ctx.holdFanSpeed)
-            changed |= aircon::airflow::increaseAirflowForDemand(ctx.ventilation,
-                unit,q,ctx.logs,ctx.constants.logVerbosity>0,ctx.fanSearch);
+        if (beta_coupling::tryPrediction(
+                ctx.ventilation, ctx.thermal, ctx.constants, ctx.logs, mode, &rejection,
+                false, &ctx.refreshDuctLimit, &ctx.humidity, &heatSources.humidityLatent, &controlOnly, &loads))
+            return true;
+        bool changed = false;
+        for (const auto& [v,q,outlet] : loads) {
+            const auto& unit = ctx.thermal.getGraph()[v];
+            if (ctx.constants.logVerbosity > 0)
+                ctx.logs << "[PTX demand] " << unit.key << " W=" << q << " outlet=" << outlet
+                         << " hold=" << ctx.holdFanSpeed << " pass=" << pass << "\n";
+            if (aircon::airflow::oppositeModeOutlet(unit,outlet,detail::kCouplingTemperatureAbsMin,
+                                                   detail::kCouplingTemperatureAbsMax))
+                throw OppositeModeOutletTemperatureError("PTX opposite outlet demand",unit.key);
+            if (!ctx.holdFanSpeed)
+                changed |= aircon::airflow::increaseAirflowForDemand(ctx.ventilation,
+                    unit,q,ctx.logs,ctx.constants.logVerbosity>0,ctx.fanSearch);
+        }
+        if (!changed) break;
     }
-    return changed && solve();
+    return false;
 }
 
 bool solveCoupledTrial(InnerCouplingContext& ctx, detail::InnerCouplingState& state,

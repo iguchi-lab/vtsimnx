@@ -1364,6 +1364,7 @@ struct Model {
         const double g = mdot * archenv::SPECIFIC_HEAT_AIR;
         const double sensible = g * c.sign * (supply-inlet);
         double watts = sensible;
+        double coilDefect = -INFINITY;
         if (c.humidity && sensible > 0.) {
             AirconValidationData data{};
             data.indoorTemp = inlet;
@@ -1371,10 +1372,13 @@ struct Model {
             data.airconTemp = supply;
             data.setTemp = c.target;
             const auto mode = c.sign > 0 ? OperationMode::Heating : OperationMode::Cooling;
-            watts = aircon::latent::totalHeatCapacity(aircon::latent::estimateLatentProcess(
-                data,mode,sensible,mdot/archenv::DENSITY_DRY_AIR,ac,true));
+            const auto loads = aircon::latent::estimateLatentProcess(
+                data,mode,sensible,mdot/archenv::DENSITY_DRY_AIR,ac,true);
+            watts = aircon::latent::totalHeatCapacity(loads);
+            if (c.sign < 0 && aircon::latent::usesPhysicalCoil(ac))
+                coilDefect = ac.min_coil_temperature - loads.coilTemp + heatTol;
         }
-        const double excess = (watts-c.rating)/g;
+        const double excess = std::max((watts-c.rating)/g,coilDefect);
         if (ac.model != "RAC") return excess;
         // Keep the computed outlet inside the guard even at the Newton stopping residual.
         return std::max(excess,heatTol + (c.sign > 0 ? supply-60. : 5.-supply));
@@ -1406,6 +1410,10 @@ struct Model {
                 const double dX = (defect(y[j],y[i],xi+dx,m)-excess)/dx;
                 addReducedHumidityColumn(out,&sensitivity,i,retained[c.inlet],c.sign*dX);
             }
+            // A limited coil must also satisfy the heat tolerance in watts.
+            const double scale = std::max(1.,m * archenv::SPECIFIC_HEAT_AIR);
+            out.residual[i] *= scale;
+            out.jac.row(i) *= scale;
         }
     }
 

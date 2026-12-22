@@ -33,7 +33,7 @@ const char* passiveMode(const VentilationNetwork& vent, const ThermalNetwork& th
 // Model checks circulation, independent setpoint rows and physical heat limits.
 bool eligibleMoistAircon(const VertexProperties& node) {
     if (!node.calc_t || node.v != 0. || node.moisture_capacity != 0. ||
-        node.control_mode != AirconControlMode::TemperaturePriority) return false;
+        (node.on && node.control_mode != AirconControlMode::TemperaturePriority)) return false;
 
     const bool cooling = node.current_mode == AirconRequestedMode::Cooling;
     const bool requested = cooling || node.current_mode == AirconRequestedMode::Heating;
