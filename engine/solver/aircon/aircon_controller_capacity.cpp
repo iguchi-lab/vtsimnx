@@ -142,6 +142,10 @@ struct CapacityTrial {
             aircon::airflow::isDuctCentralModel(nodeProps);
     }
 
+    bool increaseOnly(bool fallback, bool constrained) const {
+        return fallback || ptxLimited(constrained);
+    }
+
     bool needsDuctFallback(double current, double rating, bool humidityCalc) const {
         // After releasing the active limit, a slower fan and new return
         // humidity can put a setpoint solution just above the rating. Keep
@@ -327,7 +331,7 @@ AirconController::CapacityUnitOutcome AirconController::advanceCapacityLimitSear
     if (policy.canBoost(exceeded, ptxCapacityLimited) && equipmentMaxHeatCapacity &&
         timestep_.capacityFlowBoost.insert(airconKey).second &&
         tryCapacityFlowBoost(ventNetwork, nodeProps, context.operationMode, *equipmentMaxHeatCapacity,
-                             context.fanFlowRate, ductCoolingFallback || policy.ptxLimited(ptxCapacityLimited))) {
+                             context.fanFlowRate, policy.increaseOnly(ductCoolingFallback, ptxCapacityLimited))) {
         timestep_.capacityLimitBracket.erase(airconKey);
         nodeProps.current_pre_temp = nodeProps.current_requested_pre_temp;
         if (outProposals) {

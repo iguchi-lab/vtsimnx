@@ -1739,7 +1739,11 @@ bool improve(const Model& model, Vec& y, Evaluation& ev, int size, Result& resul
             if (after < (1.-.1*scale)*before) {
                 y.swap(candidate);
                 ev = std::move(trial);
-                damping = std::max(1e-28,std::min(1e-16,damping*.01));
+                // Retain regularization across accepted iterates. A near-full
+                // step admits less damping; repeated short steps need more.
+                // Resetting every accepted step to almost zero repeats the
+                // same ill-conditioned Newton direction at a flow reversal.
+                damping = std::clamp(damping*(scale >= .5 ? .25 : 2.),1e-28,1e12);
                 return true;
             }
         }
@@ -1752,7 +1756,8 @@ bool improve(const Model& model, Vec& y, Evaluation& ev, int size, Result& resul
 // be inaccurate across a flow reversal or complementarity switch. Refresh
 // the Jacobian, not the physical equations or their stopping tolerances.
 struct LmProgress {
-    double damping = 1e-20;
+    static constexpr double initialDamping = 1e-6;
+    double damping = initialDamping;
     int slow = 0;
 };
 
@@ -1760,9 +1765,12 @@ bool updateLm(const Model& model, Vec& y, Evaluation& ev, int size, Result& resu
     const bool coupled = size==y.size();
     const double before = coupled ? ev.norm() : ev.mass;
     const bool refresh = state.slow >= 3;
-    if (refresh) state.damping = 1e-20;
+    // The alternate Jacobian is evaluated at the same physical point.
+    // Preserve the accepted trust scale, but do not inherit a saturated
+    // damping value from unsuccessful probes of the other Jacobian.
+    const double previousDamping = state.damping;
     if (!improve(model,y,ev,size,result,state.damping,refresh)) {
-        state.damping = 1e-20;
+        state.damping = std::clamp(previousDamping,LmProgress::initialDamping,1.);
         if (!improve(model,y,ev,size,result,state.damping,!refresh)) return false;
     }
     const double after = coupled ? ev.norm() : ev.mass;
