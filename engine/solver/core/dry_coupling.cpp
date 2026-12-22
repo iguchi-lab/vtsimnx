@@ -548,11 +548,8 @@ struct Model {
             flow.push_back({f.volume,ratio});
         }
         water->network.buildTerms(water->view,vent,water->terms,&flow);
-        if (water->densityDependent) {
-            for (Vertex v : water->terms.updateVertices)
-                if (!(tg[v].moisture_capacity>0. || tg[v].v>0. || water->terms.outSum[v]>0.))
-                    return false;
-        }
+        // The common water matrix also handles stagnant rows (X = X_n)
+        // and massless nodes connected by moisture conductance.
         if (!addRecoveryHumidityRows(out)) return false;
         for (const auto& row : reducedCooling)
             if (!prepareCoolingWaterRow(row)) return false;
@@ -923,6 +920,8 @@ struct Model {
 
     bool moistAirconTopology(Vertex coil) const {
         if (!sourceFreeCoil(coil)) return false;
+        // Inactive coils have only transport rows, no controlled outlet.
+        if (!tg[coil].on) return true;
         return aircon::airflow::isDuctCentralModel(tg[coil])
             ? fixedDuctSetting(coil) : fixedDirectCirculation(coil);
     }

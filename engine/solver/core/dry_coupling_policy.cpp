@@ -54,8 +54,8 @@ bool eligibleMoistAircon(const VertexProperties& node) {
 
     // A duct needs an established fan setting. A direct unit has fixed flow.
     if (aircon::airflow::isDuctCentralModel(node))
-        return node.on && node.calc_p && node.in_node != node.set_node &&
-               node.current_pre_temp == node.current_requested_pre_temp;
+        return node.calc_p && node.in_node != node.set_node &&
+               (!node.on || node.current_pre_temp == node.current_requested_pre_temp);
     return !node.calc_p && node.in_node == node.set_node &&
            (node.model == "RAC" || node.model == "CRIEPI");
 }
