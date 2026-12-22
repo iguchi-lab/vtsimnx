@@ -370,10 +370,11 @@ std::optional<double> updateTrialHumidity(InnerCouplingContext& ctx,
                     "Unphysical humidity candidate rejected; " +
                     invalidStateDetail(ctx.thermal.getGraph(), false));
     } else {
-        // Density depends on both T and X. Keep a damped Picard update
-        // on the same step for both fields. Test the raw changes above.
+        // Damp X with T only while T still requires another iteration.
+        // A final candidate needs the actual implicit water solution.
         double alpha = ctx.constants.humidityRelaxation;
-        if (ctx.constants.ventilationMoistDensity)
+        if (ctx.constants.ventilationMoistDensity &&
+            state.history.prevRawTemperatureChange > detail::couplingTemperatureTol(ctx.constants))
             alpha = std::min(alpha, state.passTemperatureAlpha);
         relaxHumidityByVertex(ctx.thermal.getGraph(), ctx.ventilation, snap.humidity, alpha);
     }
