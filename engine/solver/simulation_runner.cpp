@@ -495,7 +495,10 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
     aircon::airflow::HeatingFanSpeedSearch heatingFanSearch;
     auto innerCtx = simulation::makeInnerCouplingContext(ctx);
     const auto airconCount = ctx.aircon.getAirconKeys().size();
-    aircon::airflow::DuctOperatingPoint ductPoint;
+    // Standard temperature control recovers the sensible command. The
+    // existing explicit minimum-speed option retains its opt-in search.
+    aircon::airflow::DuctOperatingPoint ductPoint{
+        !aircon::airflow::DuctOperatingPoint::earlyStopSpeedSearchEnabled(ctx.constants.moistEnthalpyEnabled)};
     const auto [tryRestart, findSpeed] = ductTrialPolicy(ctx.constants, airconCount);
     if (airconCount && simulation::AirconProfile::enabled()) metrics->airconProfile.emplace();
     auto* trace = metrics->airconProfile ? &*metrics->airconProfile : nullptr;
