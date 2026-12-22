@@ -1736,6 +1736,7 @@ void recordNumericalRetry(const Model& model, const Vec& y, const Evaluation& ev
 // when the analytic model no longer predicts useful progress. All probes
 // are provisional P/T(/eliminated-X) states and use no other solver.
 Mat numericalJacobian(const Model& model, const Vec& y, const Evaluation& ev, int size, Result& result) {
+    ++result.fdJacobianBuilds;
     Mat jac = ev.jac.topLeftCorner(size,size);
     const bool coupled = size == y.size();
     for (int j=0; j<size; ++j) {
@@ -1763,11 +1764,10 @@ Mat numericalJacobian(const Model& model, const Vec& y, const Evaluation& ev, in
 // use nonlinear acceptance tolerances as linear-system conditioning scales:
 // stiff mass and heat rows can differ by many orders of magnitude.
 bool improve(const Model& model, Vec& y, Evaluation& ev, int size, Result& result, double& damping,
-             bool numerical = false) {
+             const Mat* numerical = nullptr) {
     const bool coupled = size == y.size();
     Vec r = ev.residual.head(size);
-    Mat jac = numerical ? numericalJacobian(model,y,ev,size,result) :
-        Mat(ev.jac.topLeftCorner(size,size));
+    Mat jac = numerical ? *numerical : Mat(ev.jac.topLeftCorner(size,size));
     if (!r.allFinite() || !jac.allFinite()) return false;
     for (int i=0; i<size; ++i) {
         const double scale = std::max(1e-12,jac.row(i).cwiseAbs().maxCoeff());
@@ -1817,10 +1817,11 @@ bool improve(const Model& model, Vec& y, Evaluation& ev, int size, Result& resul
 // The max-norm prediction and actual reduction both use massTol/heatTol.
 // All variables remain in the full PTX vector; no state is committed here.
 bool improvePhysicalMerit(const Model& model, Vec& y, Evaluation& ev,
-                           Result& result, double& damping) {
+                           Result& result, double& damping,
+                           const Mat& linearization, int dampingAttempts = 10) {
     const int size = static_cast<int>(y.size());
     Vec residual = ev.residual;
-    Mat jac = numericalJacobian(model,y,ev,size,result);
+    Mat jac = linearization.topLeftCorner(size,size);
     for (int i=0; i<size; ++i) {
         const double physical = i < model.np ? massTol : heatTol;
         residual[i] /= physical;
@@ -1849,7 +1850,7 @@ bool improvePhysicalMerit(const Model& model, Vec& y, Evaluation& ev,
     augmented.topRows(size) = weightedJac;
     Vec rhs = Vec::Zero(2*size);
     rhs.head(size) = -weightedResidual;
-    for (int attempt=0; attempt<10; ++attempt) {
+    for (int attempt=0; attempt<dampingAttempts; ++attempt) {
         augmented.bottomRows(size).diagonal().setConstant(std::sqrt(damping));
         const Vec step = augmented.colPivHouseholderQr().solve(rhs).cwiseQuotient(scales);
         for (double scale=1.; scale>=1./65536; scale*=.5) {
@@ -1891,19 +1892,41 @@ bool updateLm(const Model& model, Vec& y, Evaluation& ev, int size, Result& resu
     const bool coupled = size==y.size();
     const double before = coupled ? ev.norm() : ev.mass;
     const bool refresh = state.slow >= 3;
-    // Ordinary fast convergence keeps the existing LM path. A slow full
-    // PTX iteration may use the physical-merit model, never a partial solve.
-    bool improved = coupled && refresh &&
-        improvePhysicalMerit(model,y,ev,result,state.physicalDamping);
+    // Each fallback below runs only while y and ev are unchanged.
+    // Build central differences lazily, at most once for this iterate;
+    // the row-equilibrated LM and physical-merit model may share them.
+    std::optional<Mat> numerical;
+    const auto fd = [&]() -> const Mat& {
+        if (!numerical) numerical.emplace(numericalJacobian(model,y,ev,size,result));
+        return *numerical;
+    };
+    const auto physical = [&](bool tryAnalytic) {
+        // Give the existing analytic Jacobian one damping attempt at the
+        // beginning of a stagnation streak. If the accepted reduction is
+        // still small, the next iteration uses refreshed differences.
+        // A rejected analytic model does not alter numerical damping.
+        if (tryAnalytic) {
+            double damping = state.physicalDamping;
+            if (improvePhysicalMerit(model,y,ev,result,damping,ev.jac,1)) {
+                state.physicalDamping = damping;
+                ++result.analyticMeritSteps;
+                return true;
+            }
+        }
+        return improvePhysicalMerit(model,y,ev,result,state.physicalDamping,fd());
+    };
+    // Ordinary fast convergence keeps the existing LM path. The merit
+    // model is only available for the full PTX vector, never a partial solve.
+    bool improved = coupled && refresh && physical(state.slow == 3);
     if (!improved) {
         if (refresh) state.damping = 1e-20;
-        improved = improve(model,y,ev,size,result,state.damping,refresh);
+        improved = improve(model,y,ev,size,result,state.damping,refresh ? &fd() : nullptr);
         if (!improved) {
             state.damping = 1e-20;
-            improved = improve(model,y,ev,size,result,state.damping,!refresh);
+            improved = improve(model,y,ev,size,result,state.damping,refresh ? nullptr : &fd());
         }
         if (!improved && coupled && !refresh)
-            improved = improvePhysicalMerit(model,y,ev,result,state.physicalDamping);
+            improved = physical(true);
     }
     if (!improved) return false;
     const double after = coupled ? ev.norm() : ev.mass;
@@ -2527,6 +2550,8 @@ bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
              << " mass=" << result.massResidual << " heat=" << result.heatResidual
              << " fullHeat=" << result.fullHeatResidual << " direct=" << (direct && result.accepted)
              << " physicalMeritSteps=" << result.physicalMeritSteps
+             << " fdJacobianBuilds=" << result.fdJacobianBuilds
+             << " analyticMeritSteps=" << result.analyticMeritSteps
              << " stalledRow=" << result.stalledRow << " stalledResidual=" << result.stalledResidual << '\n';
     if (constants.logVerbosity > 0 && !result.rejectedLinearization.empty())
         logs << "[PTX rejection linearization]" << result.rejectedLinearization << '\n';
