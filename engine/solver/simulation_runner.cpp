@@ -442,6 +442,22 @@ struct AirconPassRecorder {
 };
 } // namespace
 
+// Separate validity of a low-speed reverse-load trial from eligibility
+// for the optional capacity speed search; neither changes the physics solver.
+struct DuctTrialPolicy {
+    bool tryRestart;
+    bool findSpeed;
+};
+
+static DuctTrialPolicy ductTrialPolicy(const SimulationConstants& constants, std::size_t airconCount) {
+    const bool tryRestart = airconCount == 1 && constants.temperatureCalc &&
+        constants.pressureCalc && constants.humidityCalc &&
+        aircon::airflow::DuctOperatingPoint::enabled(constants.moistEnthalpyEnabled);
+    const bool findSpeed = tryRestart && !constants.moistEnthalpyEnabled &&
+        aircon::airflow::DuctOperatingPoint::optionalCapacitySearchEnabled(constants.moistEnthalpyEnabled);
+    return {tryRestart, findSpeed};
+}
+
 static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timestepResultOut,
                                std::optional<double> heatingRestartBandK, bool* earlyTrial = nullptr,
                                bool dampDuctRetry = false, bool predictOnly = false) {
@@ -480,11 +496,7 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
     auto innerCtx = simulation::makeInnerCouplingContext(ctx);
     const auto airconCount = ctx.aircon.getAirconKeys().size();
     aircon::airflow::DuctOperatingPoint ductPoint;
-    const bool tryRestart = airconCount == 1 && ctx.constants.temperatureCalc &&
-        ctx.constants.pressureCalc && ctx.constants.humidityCalc &&
-        aircon::airflow::DuctOperatingPoint::enabled(ctx.constants.moistEnthalpyEnabled);
-    const bool findSpeed = tryRestart && !ctx.constants.moistEnthalpyEnabled &&
-        aircon::airflow::DuctOperatingPoint::optionalCapacitySearchEnabled(ctx.constants.moistEnthalpyEnabled);
+    const auto [tryRestart, findSpeed] = ductTrialPolicy(ctx.constants, airconCount);
     if (airconCount && simulation::AirconProfile::enabled()) metrics->airconProfile.emplace();
     auto* trace = metrics->airconProfile ? &*metrics->airconProfile : nullptr;
     if (airconCount == 1) {
