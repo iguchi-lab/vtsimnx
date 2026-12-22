@@ -427,20 +427,20 @@ bool solveCoupledTrial(InnerCouplingContext& ctx, detail::InnerCouplingState& st
                        detail::CouplingObserver& observer, CoupledStepData& step,
                        const std::string& loopMeta, beta_coupling::TrialMode mode, bool attempt,
                        const SeparatedHeatSources& heatSources,
-                       std::optional<PtxControlDemand>& demand) {
+                       std::optional<PtxNumericalRetry>& demand) {
     auto* metrics = ctx.metrics;
     bool controlOnly = false;
     const char* rejection = nullptr;
-    beta_coupling::TrialLoads loads;
+    beta_coupling::TrialRetryUnits retryUnits;
     const bool hvacSolved = attempt && !state.history.reuseDryState;
     if (hvacSolved && !beta_coupling::tryPrediction(
             ctx.ventilation, ctx.thermal, ctx.constants, ctx.logs, mode, &rejection,
-            false, &ctx.refreshDuctLimit, &ctx.humidity, &heatSources.humidityLatent, &controlOnly, &loads)) {
+            false, &ctx.refreshDuctLimit, &ctx.humidity, &heatSources.humidityLatent, &controlOnly, &retryUnits)) {
         std::string failure = std::string("PTX_ONLY reason=") +
             (rejection ? rejection : "unknown") + " " + loopMeta;
-        if (loads.empty()) throw std::runtime_error(failure);
+        if (retryUnits.empty()) throw std::runtime_error(failure);
         // Only the outer control owner may change airflow and restart.
-        demand = PtxControlDemand{std::move(loads), std::move(failure)};
+        demand = PtxNumericalRetry{std::move(retryUnits), std::move(failure)};
         return false;
     }
     if (state.history.reuseDryState) {
@@ -734,7 +734,7 @@ void runDecoupledHumidityStep(InnerCouplingContext& ctx,
     }
 }
 
-std::optional<PtxControlDemand> runInnerCoupling(InnerCouplingContext& ctx,
+std::optional<PtxNumericalRetry> runInnerCoupling(InnerCouplingContext& ctx,
                       bool logEnabled,
                       std::size_t outerIteration,
                       const detail::TimestepInitialState& initial,
@@ -805,7 +805,7 @@ std::optional<PtxControlDemand> runInnerCoupling(InnerCouplingContext& ctx,
         observer.begin(ctx.ventilation.getGraph());
         const std::string loopMeta =
             appendLoopMeta(meta, outerLogIndex, static_cast<int>(coupledIter));
-        std::optional<PtxControlDemand> demand;
+        std::optional<PtxNumericalRetry> demand;
         const bool hvacSolved = solveCoupledTrial(ctx, state, observer, step, loopMeta,
                                                   mode, coupled, heatSources, demand);
         if (demand) return demand;

@@ -1718,26 +1718,17 @@ std::string rejectedLinearization(const Model& model, const Vec& y,
     return out.str();
 }
 
-// A setpoint can demand an impossible lift at the current airflow.
-// Only the sensible demand goes to the controller, never the trial state.
-void estimateFanLoads(const Model& model, const Vec& y, const Evaluation& ev, Result& result) {
-    const auto lu = ev.jac.fullPivLu();
+// A rejected PTX iterate has no physical signed load. Report only the
+// affected controlled units; the outer controller may choose a bounded
+// numerical fan probe, or reject if its search already owns the command.
+void recordNumericalRetry(const Model& model, const Vec& y, const Evaluation& ev, Result& result) {
     const char* trace = std::getenv("VTSIMNX_PTX_REJECTION_DIAGNOSTIC");
     if (trace && std::string_view(trace) == "1")
-        result.rejectedLinearization = rejectedLinearization(model,y,ev,lu);
-    if (!lu.isInvertible() || model.outlets.empty()) return;
-    const Vec proposed = y + lu.solve(-ev.residual);
+        result.rejectedLinearization = rejectedLinearization(model,y,ev,ev.jac.fullPivLu());
     for (int i : model.outlets) {
         const auto v = model.retained[i];
-        const auto& ac = model.tg[v];
-        if (!aircon::airflow::isDuctCentralModel(ac)) continue;
-        for (size_t k=0; k<ev.flows.size(); ++k) {
-            const auto [a,b] = model.plan.ventilationLinks[k];
-            if (model.vg[a].key != ac.in_node || model.vg[b].key != ac.key) continue;
-            const double lift = proposed[model.np+i] - model.ventilationTemperature(proposed,a);
-            const double q = ev.flows[k].mass * archenv::SPECIFIC_HEAT_AIR * lift;
-            if (ev.flows[k].mass > 0. && std::isfinite(q)) result.fanLoads.push_back({v,q,proposed[model.np+i]});
-        }
+        if (aircon::airflow::isDuctCentralModel(model.tg[v]))
+            result.retryUnits.push_back(v);
     }
 }
 
@@ -2369,12 +2360,12 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
             ductTrial.failedSetpoint = true;
             if (ductTrial.tryLimit(ev)) continue;
             recordStalledRow(model,ev,result);
-            estimateFanLoads(model,y,ev,result);
+            recordNumericalRetry(model,y,ev,result);
             return reject("newton_step");
         }
     }
     recordStalledRow(model,ev,result);
-    estimateFanLoads(model,y,ev,result);
+    recordNumericalRetry(model,y,ev,result);
     return reject("iteration_limit");
 }
 
@@ -2417,7 +2408,7 @@ static void finalizeDryTransport(ThermalNetwork& thermal, VentilationNetwork& ve
 bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
                    const SimulationConstants& constants, std::ostream& logs, TrialMode mode,
                    const char** rejection, bool solveDuct, bool* refreshLimit, HumidityNetwork* humidity,
-                   const std::vector<double>* appliedPhaseHeat, bool* controlOnly, TrialLoads* fanLoads) {
+                   const std::vector<double>* appliedPhaseHeat, bool* controlOnly, TrialRetryUnits* retryUnits) {
     const auto method = mode.method();
     if (!method) return false;
     const bool downstreamHumidity = *method == Method::CoupledNewton && !constants.needsCoupledHumidity();
@@ -2435,7 +2426,7 @@ bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
     if (profile) profile->enter(NewtonProfile::Control);
     if (downstreamHumidity && result.accepted)
         finalizeDryTransport(thermal,vent,constants,logs,result);
-    if (fanLoads) *fanLoads = std::move(result.fanLoads);
+    if (retryUnits) *retryUnits = std::move(result.retryUnits);
     if (rejection) *rejection = result.rejection;
     if (refreshLimit) *refreshLimit = result.accepted &&
         (result.ductCoolingLimited || (result.ductHeatingLimited && constants.humidityCalc));

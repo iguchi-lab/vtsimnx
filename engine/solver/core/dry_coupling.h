@@ -37,15 +37,15 @@ struct Flow {
 Flow branchFlow(const EdgeProperties& edge, double ps, double pt, double ts, double tt,
                 double xs = 0., double xt = 0.);
 
-struct TrialLoad { Vertex unit; double sensibleW, outlet; };
-using TrialLoads = std::vector<TrialLoad>;
+// Numerical rejection request: deliberately carries no load or temperature.
+using TrialRetryUnits = std::vector<Vertex>;
 
 struct Result {
     bool accepted = false;
     bool ductHeatingLimited = false;
     bool ductCoolingLimited = false;
     const char* rejection = nullptr;
-    TrialLoads fanLoads;
+    TrialRetryUnits retryUnits;
     const char* provisional = nullptr;
     int iterations = 0;
     int evaluations = 0;
@@ -82,6 +82,6 @@ bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
                    const char** rejection = nullptr, bool solveDuct = false,
                    bool* refreshLimit = nullptr, HumidityNetwork* humidity = nullptr,
                    const std::vector<double>* appliedPhaseHeat = nullptr, bool* controlOnly = nullptr,
-                   TrialLoads* fanLoads = nullptr);
+                   TrialRetryUnits* retryUnits = nullptr);
 
 } // namespace beta_coupling

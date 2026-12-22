@@ -37,13 +37,13 @@ inline bool latentCouplingActive(const SimulationConstants& c) {
     return latentCouplingModeFromConstants(c) == LatentCouplingMode::FromPhaseChange;
 }
 
-// A failed physical candidate can report a load estimate, never a solved state.
-struct PtxControlDemand {
-    beta_coupling::TrialLoads loads;
+// A failed physical candidate only identifies units for a possible numerical retry.
+struct PtxNumericalRetry {
+    beta_coupling::TrialRetryUnits units;
     std::string failure;
 };
 
-[[nodiscard]] std::optional<PtxControlDemand> runInnerCoupling(InnerCouplingContext& ctx,
+[[nodiscard]] std::optional<PtxNumericalRetry> runInnerCoupling(InnerCouplingContext& ctx,
                       bool logEnabled,
                       std::size_t outerIteration,
                       const detail::TimestepInitialState& initial,

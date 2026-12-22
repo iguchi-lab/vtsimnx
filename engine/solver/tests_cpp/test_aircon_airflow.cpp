@@ -852,14 +852,25 @@ int main() {
         expectTrue(update(), "large demand can reach rated fan speed");
         expectNear(vg[edge].q_max, 0.2, 1e-12, "predictor never exceeds rated fan speed");
 
-        // A rejected PTX trial passes a new demand before the graph can
-        // commit it. The previous accepted load must not mask that demand.
+        // Explicit sensible demand maps to flow without committing the load.
         vg[edge] = fan;
         node.required_heat_w = 100.0;
         expectTrue(aircon::airflow::increaseAirflowForDemand(vent, node, 3600.0, logs, true, nullptr),
                    "provisional demand is independent of the previously accepted load");
         expectNear(vg[edge].q_max, 0.1, 1e-12, "provisional half-load requests half fan speed");
-        expectNear(node.required_heat_w, 100.0, 1e-12, "do not commit the rejected trial");
+        expectNear(node.required_heat_w, 100.0, 1e-12, "do not commit the demand");
+        // A numerical failure has no signed load; sample a bounded design
+        // fan command without modifying accepted heat or temperature.
+        vg[edge] = fan;
+        node.required_heat_w = -100.0;
+        const double beforeT = node.current_t;
+        expectTrue(aircon::airflow::increaseAirflowForNumericalRetry(vent,node,logs,true,nullptr),
+                   "numerical rejection probes rated airflow independent of load sign");
+        expectNear(vg[edge].q_max,0.2,1e-12,"numerical probe does not exceed rated flow");
+        expectNear(node.required_heat_w,-100.0,1e-12,"numerical probe does not invent a heat load");
+        expectNear(node.current_t,beforeT,1e-12,"numerical probe does not commit temperature");
+        expectTrue(!aircon::airflow::increaseAirflowForNumericalRetry(vent,node,logs,true,nullptr),
+                   "unchanged command prohibits repeated numerical retries");
 
         vg[edge] = fan;
         node.required_heat_w = 3600.0;

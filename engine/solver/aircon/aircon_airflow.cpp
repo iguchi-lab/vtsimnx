@@ -465,42 +465,21 @@ bool HeatSpeedTrial::correct(VentilationNetwork& ventilation, const Graph& therm
     return true;
 }
 
-bool increaseAirflowForDemand(VentilationNetwork& ventNetwork, const VertexProperties& node,
-                              double demand, std::ostream& logs, bool logEnabled,
-                              HeatingFanSpeedSearch* search) {
+static bool eligibleAirflowIncrease(const VertexProperties& node, HeatingFanSpeedSearch* search) {
     if (node.getTypeCode() != VertexProperties::TypeCode::Aircon || !node.on ||
         !isDuctCentralModel(node) || node.current_mode == AirconRequestedMode::Off ||
         node.set_node.empty() ||
-        node.aircon_control_state == AirconControlState::CapacityLimited ||
-        !std::isfinite(demand) || demand == 0.0) {
+        node.aircon_control_state == AirconControlState::CapacityLimited) {
         return false;
     }
     if (search && node.current_mode == AirconRequestedMode::Heating && search->ownsSpeed()) {
         return false;
     }
-    const OperationMode mode =
-        node.current_mode == AirconRequestedMode::Auto
-            ? (demand > 0.0 ? OperationMode::Heating : OperationMode::Cooling)
-            : operationModeFromRequested(node.current_mode);
-    // Humidistat modes alter cooling only; heating still needs the same
-    // airflow recovery when its load rises from a low-speed state.
-    // ideal_room_load は機器風量を使わないので冷暖とも除外する。
-    if (idealRoomLoadControlMode(node.control_mode)) return false;
-    const bool humidityControl = humidityControlMode(node.control_mode);
-    if (!isHeating(mode) && humidityControl) return false;
-    if ((isHeating(mode) && demand < 0.0) ||
-        (!isHeating(mode) && demand > 0.0)) return false;
-    // This is a provisional sensible demand, not the last accepted
-    // required_heat_w. The latter may be a small load from the previous
-    // fan setting and can prevent an infeasible startup from increasing
-    // airflow. Apply the usual rating and fan limits to the actual trial.
-    std::string source;
-    const auto maxHeat = aircon::capacity::resolveMaxHeatCapacity(node, mode, source);
-    const double heat = maxHeat ? std::min(std::abs(demand), *maxHeat) : std::abs(demand);
-    const double minProcessW = minimumProcessHeatW(node, mode);
-    const auto target = computeTargetFlowFromProcessedHeat(
-        node, mode, heat, node.vol_zero, minProcessW);
-    if (!target || !std::isfinite(*target)) return false;
+    return true;
+}
+
+static bool increaseAirflowToward(VentilationNetwork& ventNetwork, const VertexProperties& node,
+                                 OperationMode mode, double target, HeatingFanSpeedSearch* search) {
     double currentFlow = 0.0;
     if (!node.in_node.empty()) {
         const auto& vg = ventNetwork.getGraph();
@@ -517,22 +496,73 @@ bool increaseAirflowForDemand(VentilationNetwork& ventNetwork, const VertexPrope
     bool fanPresent = false;
     DuctCentralFlowWrite write;
     write.ratioTol = kFanTrialRatioTol;
-    write.fixedFlowTolM3s = std::max(kMinCircuitFlowTolM3s, kFanTrialRatioTol * std::max(currentFlow, *target));
+    write.fixedFlowTolM3s = std::max(kMinCircuitFlowTolM3s, kFanTrialRatioTol * std::max(currentFlow, target));
     write.fanUpdate = FanSpeedUpdate::IncreaseOnly;
     write.fanPresent = &fanPresent;
     write.requireIntakeForFixedFlow = true;
     write.increaseFixedFlowAbove = currentFlow;
-    bool changed = applyDuctCentralTargetFlow(ventNetwork, node, mode, *target, write);
+    bool changed = applyDuctCentralTargetFlow(ventNetwork, node, mode, target, write);
     if (!changed) return false;
     if (fanPresent && search && node.current_mode == AirconRequestedMode::Heating) {
         search->recordPredictorIncrease();
     }
+    return true;
+}
+
+bool increaseAirflowForDemand(VentilationNetwork& ventNetwork, const VertexProperties& node,
+                              double demand, std::ostream& logs, bool logEnabled,
+                              HeatingFanSpeedSearch* search) {
+    if (!eligibleAirflowIncrease(node,search) || !std::isfinite(demand) || demand == 0.0)
+        return false;
+    const OperationMode mode =
+        node.current_mode == AirconRequestedMode::Auto
+            ? (demand > 0.0 ? OperationMode::Heating : OperationMode::Cooling)
+            : operationModeFromRequested(node.current_mode);
+    // Humidistat modes alter cooling only; heating still needs the same
+    // airflow recovery when its load rises from a low-speed state.
+    // ideal_room_load は機器風量を使わないので冷暖とも除外する。
+    if (idealRoomLoadControlMode(node.control_mode)) return false;
+    const bool humidityControl = humidityControlMode(node.control_mode);
+    if (!isHeating(mode) && humidityControl) return false;
+    if ((isHeating(mode) && demand < 0.0) ||
+        (!isHeating(mode) && demand > 0.0)) return false;
+    // Use a supplied sensible load; numerical rejection is a separate
+    // operation and never enters this load-to-flow mapping.
+    std::string source;
+    const auto maxHeat = aircon::capacity::resolveMaxHeatCapacity(node, mode, source);
+    const double heat = maxHeat ? std::min(std::abs(demand), *maxHeat) : std::abs(demand);
+    const double minProcessW = minimumProcessHeatW(node, mode);
+    const auto target = computeTargetFlowFromProcessedHeat(
+        node, mode, heat, node.vol_zero, minProcessW);
+    if (!target || !std::isfinite(*target)) return false;
+    if (!increaseAirflowToward(ventNetwork,node,mode,*target,search)) return false;
     if (logEnabled) {
         writeDomainLog(logs, "空調", node.key +
             " 空調風量先行補正: Qreq=" + std::to_string(demand) +
             " W, target=" + std::to_string(*target) +
             " m3/s; 温度候補を破棄して圧力・温度を再計算");
     }
+    return true;
+}
+
+
+bool increaseAirflowForNumericalRetry(VentilationNetwork& ventNetwork, const VertexProperties& node,
+                                      std::ostream& logs, bool logEnabled,
+                                      HeatingFanSpeedSearch* search) {
+    if (!eligibleAirflowIncrease(node,search) || idealRoomLoadControlMode(node.control_mode))
+        return false;
+    if (node.current_mode != AirconRequestedMode::Heating &&
+        node.current_mode != AirconRequestedMode::Cooling) return false;
+    const auto mode = operationModeFromRequested(node.current_mode);
+    if (!isHeating(mode) && humidityControlMode(node.control_mode)) return false;
+    // Rated airflow is only a bounded search point, not a heat-demand
+    // estimate or an accepted fan command. A successful PTX trial must
+    // still pass the ordinary sensible-load fan control and all balances.
+    const auto target = readSpecPositive(node.ac_spec,"V_inner",modeKey(mode),"dsgn");
+    if (!target || !increaseAirflowToward(ventNetwork,node,mode,*target,search)) return false;
+    if (logEnabled)
+        writeDomainLog(logs,"空調",node.key +
+            " PTX numerical fan probe: target=" + std::to_string(*target) + " m3/s");
     return true;
 }
 

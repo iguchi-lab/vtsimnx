@@ -111,6 +111,10 @@ struct HeatSpeedTrial {
 bool increaseAirflowForDemand(VentilationNetwork& ventNetwork, const VertexProperties& node,
                               double demand, std::ostream& logs, bool logEnabled,
                               HeatingFanSpeedSearch* search);
+// A numerical retry supplies no heat demand. Probe a bounded fan command
+// and require the ordinary controller to select final flow after a PTX root.
+bool increaseAirflowForNumericalRetry(VentilationNetwork&, const VertexProperties&,
+                                      std::ostream&, bool, HeatingFanSpeedSearch*);
 bool increaseAirflowForCoupledSolve(VentilationNetwork& ventNetwork,
                                        const Graph& thermalGraph,
                                        std::ostream& logs,

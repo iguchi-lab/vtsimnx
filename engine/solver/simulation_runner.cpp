@@ -362,18 +362,18 @@ static void setTrialRelaxation(simulation::Context& ctx, simulation::InnerCoupli
         innerCtx.constants.humidityRelaxation = std::min(0.5, ctx.constants.humidityRelaxation);
 }
 
-static void retryPtxControlDemand(simulation::Context& ctx, simulation::InnerCouplingContext& innerCtx,
-                                  const simulation::PtxControlDemand& demand,
+static void retryPtxNumericalRetry(simulation::Context& ctx, simulation::InnerCouplingContext& innerCtx,
+                                  const simulation::PtxNumericalRetry& demand,
                                   simulation::AirconIterationBudget& budget, std::size_t iteration) {
     auto airconCtx = simulation::makeAirconIterationContext(ctx, ctx.meta);
     airconCtx.fanSearch = innerCtx.fanSearch;
     // One outer control pass per command change; do not grant an extra
     // retry budget or run normal controls on a failed physical candidate.
     const bool hold = innerCtx.holdFanSpeed || budget.control + 1 >= budget.maxControl;
-    if (!simulation::advancePtxDemand(airconCtx, demand, hold, iteration + 1))
+    if (!simulation::advancePtxRetry(airconCtx, demand, hold, iteration + 1))
         throw std::runtime_error(demand.failure);
     budget.count(simulation::AirconIterationAction::RecomputeForFlow, innerCtx.refreshDuctLimit);
-    innerCtx.changedBoundary = "ptx_demand";
+    innerCtx.changedBoundary = "ptx_numerical_retry";
 }
 
 namespace {
@@ -498,7 +498,7 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
                 setTrialRelaxation(ctx, innerCtx, budget, wetDuct, dampDuctRetry, consecutiveRejections);
                 if (const auto demand = runInnerCoupling(innerCtx, logEnabled, iteration, initial, step,
                         totalIterations, heatSources, forceMinTwo && iteration == 0)) {
-                    retryPtxControlDemand(ctx, innerCtx, *demand, budget, iteration);
+                    retryPtxNumericalRetry(ctx, innerCtx, *demand, budget, iteration);
                     heatSources = acceptedCandidateHeatSources;
                     recordPass("ptx_demand");
                     logAirconRecompute(ctx.logs, logEnabled);
