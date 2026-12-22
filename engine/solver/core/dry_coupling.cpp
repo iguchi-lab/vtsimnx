@@ -1811,11 +1811,79 @@ bool improve(const Model& model, Vec& y, Evaluation& ev, int size, Result& resul
     return false;
 }
 
+// Use the *same physical residual units as the root acceptance* for the
+// stagnation recovery model. Row-equilibration alone can give a tiny
+// physical progress even when its linear least-squares residual improves.
+// The max-norm prediction and actual reduction both use massTol/heatTol.
+// All variables remain in the full PTX vector; no state is committed here.
+bool improvePhysicalMerit(const Model& model, Vec& y, Evaluation& ev,
+                           Result& result, double& damping) {
+    const int size = static_cast<int>(y.size());
+    Vec residual = ev.residual;
+    Mat jac = numericalJacobian(model,y,ev,size,result);
+    for (int i=0; i<size; ++i) {
+        const double physical = i < model.np ? massTol : heatTol;
+        residual[i] /= physical;
+        jac.row(i) /= physical;
+    }
+    const double before = residual.lpNorm<Eigen::Infinity>();
+    if (!residual.allFinite() || !jac.allFinite() || !std::isfinite(before) ||
+        !(before > 0.)) return false;
+
+    // An IRLS linear model emphasizes the largest physical defects
+    // (a fourth-power norm surrogate), while column equilibration makes
+    // pressure and temperature increments comparable to the QR damping.
+    Vec weightedResidual = residual;
+    Mat weightedJac = jac;
+    for (int i=0; i<size; ++i) {
+        const double weight = std::max(.05,std::abs(residual[i])/before);
+        weightedResidual[i] *= weight;
+        weightedJac.row(i) *= weight;
+    }
+    Vec scales(size);
+    for (int j=0; j<size; ++j) {
+        scales[j] = std::max(1.,weightedJac.col(j).norm());
+        weightedJac.col(j) /= scales[j];
+    }
+    Mat augmented = Mat::Zero(2*size,size);
+    augmented.topRows(size) = weightedJac;
+    Vec rhs = Vec::Zero(2*size);
+    rhs.head(size) = -weightedResidual;
+    for (int attempt=0; attempt<10; ++attempt) {
+        augmented.bottomRows(size).diagonal().setConstant(std::sqrt(damping));
+        const Vec step = augmented.colPivHouseholderQr().solve(rhs).cwiseQuotient(scales);
+        for (double scale=1.; scale>=1./65536; scale*=.5) {
+            Vec candidate = y + scale*step;
+            if (model.duct && model.duct->useLimitStartup())
+                candidate[model.np+model.nt+1] = std::min(candidate[model.np+model.nt+1],1.);
+            if (!valid(candidate,model.nt,model.duct.has_value())) continue;
+            // Use the actual bounded step for the linear model, not the
+            // unclipped Newton vector. A non-descent model is not evidence.
+            const double prediction = before -
+                (residual+jac*(candidate-y)).lpNorm<Eigen::Infinity>();
+            if (!(prediction > 0.)) continue;
+            auto trial = model.evaluate(candidate,result);
+            const double actual = before - trial.norm();
+            if (!(actual > 0.) || actual < .1*prediction) continue;
+            const double ratio = actual/prediction;
+            if (ratio < .25) damping = std::min(1e12,4.*damping);
+            else if (ratio > .75 && scale==1.) damping = std::max(1e-16,.25*damping);
+            y.swap(candidate);
+            ev = std::move(trial);
+            ++result.physicalMeritSteps;
+            return true;
+        }
+        damping = std::min(1e12,10.*damping);
+    }
+    return false;
+}
+
 // A few very small accepted steps indicate that the linearization may
 // be inaccurate across a flow reversal or complementarity switch. Refresh
 // the Jacobian, not the physical equations or their stopping tolerances.
 struct LmProgress {
     double damping = 1e-20;
+    double physicalDamping = 1e-6;
     int slow = 0;
 };
 
@@ -1823,13 +1891,24 @@ bool updateLm(const Model& model, Vec& y, Evaluation& ev, int size, Result& resu
     const bool coupled = size==y.size();
     const double before = coupled ? ev.norm() : ev.mass;
     const bool refresh = state.slow >= 3;
-    if (refresh) state.damping = 1e-20;
-    if (!improve(model,y,ev,size,result,state.damping,refresh)) {
-        state.damping = 1e-20;
-        if (!improve(model,y,ev,size,result,state.damping,!refresh)) return false;
+    // Ordinary fast convergence keeps the existing LM path. A slow full
+    // PTX iteration may use the physical-merit model, never a partial solve.
+    bool improved = coupled && refresh &&
+        improvePhysicalMerit(model,y,ev,result,state.physicalDamping);
+    if (!improved) {
+        if (refresh) state.damping = 1e-20;
+        improved = improve(model,y,ev,size,result,state.damping,refresh);
+        if (!improved) {
+            state.damping = 1e-20;
+            improved = improve(model,y,ev,size,result,state.damping,!refresh);
+        }
+        if (!improved && coupled && !refresh)
+            improved = improvePhysicalMerit(model,y,ev,result,state.physicalDamping);
     }
+    if (!improved) return false;
     const double after = coupled ? ev.norm() : ev.mass;
     state.slow = after > .95*before ? state.slow+1 : 0;
+    if (!state.slow) state.physicalDamping = 1e-6;
     return true;
 }
 
@@ -2447,6 +2526,7 @@ bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
              << " provisional=" << (result.provisional ? result.provisional : "none")
              << " mass=" << result.massResidual << " heat=" << result.heatResidual
              << " fullHeat=" << result.fullHeatResidual << " direct=" << (direct && result.accepted)
+             << " physicalMeritSteps=" << result.physicalMeritSteps
              << " stalledRow=" << result.stalledRow << " stalledResidual=" << result.stalledResidual << '\n';
     if (constants.logVerbosity > 0 && !result.rejectedLinearization.empty())
         logs << "[PTX rejection linearization]" << result.rejectedLinearization << '\n';
