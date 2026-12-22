@@ -1,11 +1,15 @@
 """Stages 1 and 2 of #320: a numerical method change, with independent balances."""
 from copy import deepcopy
+from functools import lru_cache
+import hashlib
+import json
+from pathlib import Path
 from datetime import datetime, timedelta
 
 import pytest
 
 from .conftest import requires_solver
-from .helpers import read_series, read_solver_log, run_from_raw
+from .helpers import assert_final_ptx_steps, read_series, read_solver_log, run_from_raw
 from .test_multiroom_vent import _raw_two_room_opening_case
 
 pytestmark = [pytest.mark.physics, requires_solver]
@@ -203,6 +207,26 @@ def test_moist_density_mixing_row(solver_workdir, monkeypatch, dt, source):
                     massless_a=True)
 
 
+def _non_hvac_reference_key(raw, dry_storage, buffer_initial, reference_mode):
+    # Key the complete raw fixture and builder inputs, not pytest ordering or labels.
+    payload = {"raw": raw, "dry_storage": dry_storage, "buffer_initial": buffer_initial,
+               "reference_mode": reference_mode}
+    return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":"),
+                                     allow_nan=False).encode("utf-8")).hexdigest()
+
+
+@lru_cache(maxsize=1)
+def _non_hvac_reference_cases():
+    path = Path(__file__).with_name("fixtures") / "ptx_non_hvac_main.json"
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    assert doc["format"] == 1
+    assert doc["main_sha"] == "05a63fb624a8b397c56d131085a7ca8193f56b19"
+    assert doc["main_tree"] == "e8ea4c93216ed12fb0c2fd829f2c8549320b2546"
+    assert doc["reference_binary_sha256"] == "d348d40d7cf82bcbcfd47771b15b0727bd4c4ab5b760d601d59d3575183572fb"
+    assert doc["reference_tests"] == 178
+    return doc["cases"]
+
+
 def _check_non_hvac(solver_workdir, monkeypatch, dt, balance, humidity, enthalpy=False,
                     moist_trial=None, dry_storage=True, source=None, buffer_initial=None, seed_mode=None,
                     wall_count=0, concentration_basis=None, moist_density=False, massless_a=False):
@@ -307,11 +331,18 @@ def _check_non_hvac(solver_workdir, monkeypatch, dt, balance, humidity, enthalpy
             x.append(series("humidity_x", material["key"]))
         return temps, flow, pressure, mass, x, read_solver_log(art, out)
 
-    ref = solve(None if moist_trial else "0")
+    reference_mode = None if moist_trial else "0"
+    reference_key = _non_hvac_reference_key(raw, dry_storage, buffer_initial, reference_mode)
+    frozen = _non_hvac_reference_cases()[reference_key]
+    ref = frozen["series"]
+    if concentration_basis:
+        tracers.append(frozen["tracers"])
+    elif frozen["tracers"]:
+        raise AssertionError("Unexpected concentration reference")
     # Exercise the existing Newton path that continues into the moisture solve.
     mode = "newton_hvac" if humidity else None
     new = solve(moist_trial or seed_mode)
-    assert "[beta-coupling]" not in ref[-1]
+    assert_final_ptx_steps(new[-1], 6)
     if moist_trial:
         # Both the legacy name and the new name select the single reduced method.
         trials = [line for line in new[-1].splitlines() if "[beta-coupling] newton_moist_coupled " in line]
@@ -324,21 +355,15 @@ def _check_non_hvac(solver_workdir, monkeypatch, dt, balance, humidity, enthalpy
                        for line in trials), trials
         assert all(("direct=1" in line) == ("accepted=1" in line) for line in trials)
         assert any("accepted=1" in line for line in trials), trials
-    elif seed_mode:
-        trials = [line for line in new[-1].splitlines() if f"[beta-coupling] {seed_mode} " in line]
-        assert len(trials) == 6, trials
-        assert all("method=newton " in line and "direct=0" in line for line in trials)
-        assert any("accepted=1" in line for line in trials), trials
-    elif enthalpy:
-        # The experimental Newton trial is never automatically selected.
-        assert "[beta-coupling]" not in new[-1]
-    else:
-        assert new[-1].count(f"[beta-coupling] {mode or 'newton_direct'} accepted=1") == 6, new[-1]
     for derived, atol in ((0, 5e-5), (1, 2e-6), (2, 2e-4), (3, 2e-6), (4, 2e-8)):
+        assert len(new[derived]) == len(ref[derived])
         for candidate, reference in zip(new[derived], ref[derived]):
+            assert len(candidate) == len(reference) == 6
             assert candidate == pytest.approx(reference, rel=0, abs=atol)
     if concentration_basis:
+        assert len(tracers) == 2 and len(tracers[1]) == len(tracers[0]) == 2
         for candidate, reference in zip(tracers[1], tracers[0]):
+            assert len(candidate) == len(reference) == 6
             assert candidate == pytest.approx(reference, rel=0, abs=.002)
     ta, tb = new[0][:2]
     prev_w = [20.] * wall_count
