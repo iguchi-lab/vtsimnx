@@ -25,6 +25,7 @@ class DuctOperatingPoint {
     bool exhausted_ = false;
     unsigned trials_ = 0;
     double requested_ = 0.;
+    bool floorRecoveryOnly_ = false;
 
     static EdgeProperties* findFan(VentilationNetwork& ventilation, const VertexProperties& ac) {
         auto& g = ventilation.getGraph();
@@ -47,7 +48,42 @@ class DuctOperatingPoint {
             std::isfinite(ac.required_heat_w) && isDuctCentralModel(ac);
     }
 
+    bool requestTrial(EdgeProperties& fan, double speed) {
+        requested_ = speed;
+        ++trials_;
+        applyFanAffinity(fan, speed);
+        return true;
+    }
+
+    // Default sensible control uses the load command, not a search for
+    // the smallest flow whose total (sensible + latent) heat is at capacity.
+    // After an initial infeasible command, solve the existing upper-flow
+    // recovery; test the updated sensible command once. If it fails the
+    // physical capacity/temperature constraint, replay the upper point.
+    // The replay must pass the same PTX and independent acceptance checks.
+    bool recoverSensibleFloor(EdgeProperties& fan, double floor, double tol,
+                             std::ostream& logs) {
+        const bool feasible = previous_.error <= 0. && previous_.speed >= floor-tol;
+        if (trials_ == 1 && feasible) {
+            high_ = previous_;
+            if (floor < high_.speed-tol) return requestTrial(fan, floor);
+        } else if (trials_ == 2 && !feasible) {
+            logs << "[duct-capacity-recovery] sensible command infeasible; replay upper="
+                 << high_.speed << '\n';
+            return requestTrial(fan, high_.speed);
+        } else if (!feasible) {
+            cancel();
+            return false;
+        }
+        logs << "[duct-capacity-recovery] accepted speed=" << previous_.speed
+             << " sensible floor=" << floor << " trials=" << trials_ << '\n';
+        return false;
+    }
+
 public:
+    explicit DuctOperatingPoint(bool floorRecoveryOnly = false)
+        : floorRecoveryOnly_(floorRecoveryOnly) {}
+
     static bool supportsFanOnly(VentilationNetwork& ventilation, const VertexProperties& ac) {
         return !ac.on && ac.current_mode == AirconRequestedMode::Cooling &&
             ac.control_mode == AirconControlMode::TemperaturePriority &&
@@ -161,18 +197,14 @@ public:
         const Point last = previous_;
         previous_ = {speed,error,unmet};
         constexpr double tol = 1e-6;
-        auto trial = [&](double next) {
-            requested_ = next;
-            ++trials_;
-            applyFanAffinity(*fan,next);
-            return true;
-        };
+
         if (!active_) {
             if (speed >= upper-tol || floor > upper) return false;
             active_ = true;
             low_ = previous_;
-            return trial(upper);
+            return requestTrial(*fan, upper);
         }
+        if (floorRecoveryOnly_) return recoverSensibleFloor(*fan, floor, tol, logs);
         if (error > 0. || speed < floor-tol) {
             if (speed >= upper-tol || trials_ >= 16) { cancel(); return false; }
             low_ = previous_;
@@ -187,7 +219,7 @@ public:
         }
         if (!(high_.speed > low_.speed)) { cancel(); return false; }
         const double width = high_.speed-low_.speed;
-        if (width <= tol || trials_ >= 15) return trial(high_.speed);
+        if (width <= tol || trials_ >= 15) return requestTrial(*fan, high_.speed);
         double next = low_.speed + 0.5*width;
         if (!low_.unmet && low_.error > 0. && high_.error < 0.) {
             next = low_.speed + width*low_.error/(low_.error-high_.error);
@@ -199,7 +231,7 @@ public:
             }
             next = std::clamp(next,low_.speed+1e-5*width,high_.speed-1e-5*width);
         }
-        return trial(std::min(std::max(floor,next),high_.speed));
+        return requestTrial(*fan, std::min(std::max(floor,next),high_.speed));
     }
 };
 
