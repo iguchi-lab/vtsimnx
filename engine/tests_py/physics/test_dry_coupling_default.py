@@ -1005,3 +1005,49 @@ def test_passive_moist_pt_duct_hrv_policy(solver_workdir, monkeypatch, operation
     for field in ("aircon_sensible_heat","aircon_latent_heat"):
         assert series(field,"AC") == pytest.approx(ref(field,"AC"),abs=5.,rel=0)
     assert series("aircon_power","AC")[-1] == 0.
+
+
+@pytest.mark.parametrize("density", ["fixed", "moist"])
+def test_ptx_bulk_condensation(solver_workdir, monkeypatch, density):
+    """A wet provisional room must reach phase equilibrium before output."""
+    from vtsimnx.archenv.archenv import saturation_vapor_pressure_pa, vapor_pressure_from_humidity_ratio_pa
+
+    raw = _raw_two_room_opening_case()
+    sim = raw["simulation"]
+    sim["calc_flag"]["x"] = True
+    sim["coupling"] = {"moisture_enabled": True, "moist_enthalpy_enabled": True}
+    sim["ventilation_balance"] = "mass"
+    if density == "moist":
+        sim.update(ventilation_density="moist", ventilation_opening_density="upwind")
+    for node in raw["nodes"]:
+        room = node["key"].startswith("room_")
+        node.update(t=24. if room else 10., x=.014 if room else .005, calc_x=room)
+    for branch in raw["ventilation_branches"]:
+        branch["area"] *= .001
+    raw["thermal_branches"].append(dict(key="room_a->out_h", type="conductance", conductance=1000.))
+    monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
+    monkeypatch.delenv("VTSIMNX_BETA_MOIST_PT", raising=False)
+    monkeypatch.setenv("VTSIMNX_BETA_ROOM_CONDENSATION", "1")
+    out, art = run_from_raw(raw_config=raw, run_id=f"bulk_{density}", tmp_base_dir=solver_workdir,
+                            add_surface=False, add_moisture_capacity=False)
+    log = read_solver_log(art, out)
+    retries = log.split("[beta-coupling] retry moist condensation")
+    assert "newton_moist_coupled accepted=1" in retries[0], [line for line in retries[0].splitlines() if "beta-coupling" in line]
+    assert any("newton_moist_coupled accepted=1" in part for part in retries[1:])
+    drains = {e["step"]-1: e["kg_s"] for e in out["metrics"]["room_condensation"] if e["room"] == "room_a"}
+    assert drains and min(drains.values()) > 0.
+    ta, tb = (read_series(art, out, "thermal_temperature", r) for r in ("room_a", "room_b"))
+    xa = read_series(art, out, "humidity_x", "room_a")
+    mi, mo = (read_series(art, out, "vent_mass_flow_rate", r) for r in ("out_h->room_a", "room_a->room_b"))
+    t0, x0 = 24., .014
+    for k, (t, x) in enumerate(zip(ta, xa)):
+        assert vapor_pressure_from_humidity_ratio_pa(x) <= saturation_vapor_pressure_pa(t)
+        drain = drains.get(k, 0.)
+        assert mi[k] > 0. and abs(mi[k]-mo[k]) < 1e-6
+        assert abs(60.*(x-x0)/3600. + mo[k]*x - mi[k]*.005 + drain) < 1e-8
+        # Heat carried away by condensate is the liquid enthalpy.
+        v, v0 = x*(2500800.+1846.*t), x0*(2500800.+1846.*t0)
+        storage = (1e6*(t-t0) + 60.*(v-v0))/3600.
+        adv = mi[k]*(1006.*(10.-t) + .005*(2500800.+1846.*10.) - v)
+        assert abs(storage - adv + 1000.*(t-10.) + 10.*(t-tb[k]) + 4212.8*t*drain) < .01
+        t0, x0 = t, x

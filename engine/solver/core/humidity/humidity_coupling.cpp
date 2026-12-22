@@ -112,7 +112,7 @@ struct MoistureRow {
 MoistureRow moistureRow(const Graph& graph, const HumidityNetworkTerms& terms, Vertex v) {
     const auto& node = graph[v];
     const auto it = terms.genByVertex.find(v);
-    return {node.moisture_capacity > 0.0 ? node.moisture_capacity : PhysicalConstants::DENSITY_DRY_AIR * node.v,
+    return {node.effectiveMoistureCapacity(),
             it == terms.genByVertex.end() ? 0.0 : it->second};
 }
 

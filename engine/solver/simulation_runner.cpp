@@ -131,8 +131,7 @@ bool acceptedStateConverged(simulation::Context& ctx,
         for (auto v : terms.updateVertices) {
             if (couplingHumidityUnphysical(graph[v].current_x)) return false;
             const size_t i = static_cast<size_t>(v);
-            const double capacity = graph[v].moisture_capacity > 0.0
-                ? graph[v].moisture_capacity : PhysicalConstants::DENSITY_DRY_AIR * graph[v].v;
+            const double capacity = graph[v].effectiveMoistureCapacity();
             double diagonal = capacity / ctx.constants.timestep + terms.outSum[i];
             for (const auto& link : terms.moistureLinks[i]) diagonal += link.second;
             const double explained = water.residual[i] + idealRemovalAt(v);
@@ -215,6 +214,20 @@ static void initializeAttemptHeatSources(simulation::Context& ctx, SeparatedHeat
     }
 }
 
+static void commitHeatSources(simulation::Context& ctx, const SeparatedHeatSources& heatSources) {
+    // Only scheduled sources survive a step. The previous latent load is
+    // already retained separately as the next iteration's initial guess.
+    // finish() removes the temporary condensation terms from this schedule.
+    if (simulation::latentCouplingActive(ctx.constants)) {
+        ctx.thermal.setCarriedHumidityLatent(heatSources.humidityLatent);
+        auto& graph = ctx.thermal.getGraph();
+        for (auto v : boost::make_iterator_range(boost::vertices(graph)))
+            graph[v].heat_source = heatSources.scheduled[v];
+    } else {
+        ctx.thermal.clearCarriedHumidityLatent();
+    }
+}
+
 static bool eligibleForEarlyStop(const VertexProperties& ac, bool heating) {
     return ac.on && (heating || ac.current_mode == AirconRequestedMode::Cooling) &&
         ac.control_mode == AirconControlMode::TemperaturePriority &&
@@ -271,12 +284,6 @@ static void configureEarlyStop(simulation::Context& ctx, simulation::InnerCoupli
 
 static void commitAttemptResult(simulation::Context& ctx, CoupledStepData& step,
                                 const SeparatedHeatSources& heatSources, TimestepResult& timestepResultOut) {
-    if (simulation::latentCouplingActive(ctx.constants)) {
-        ctx.thermal.setCarriedHumidityLatent(heatSources.humidityLatent);
-    } else {
-        ctx.thermal.clearCarriedHumidityLatent();
-    }
-
     ctx.aircon.observeAirconStateSignature(airconStateSignature(ctx.thermal));
 
     const auto sharedNodeState = makeSharedNodeStateArgs(ctx.thermal);
@@ -303,6 +310,7 @@ static void commitAttemptResult(simulation::Context& ctx, CoupledStepData& step,
         throw simulation::Error(error.code(), std::string(error.what()) +
             ", step_index=" + std::to_string(ctx.simulationTimestepIndex));
     }
+    commitHeatSources(ctx, heatSources);
 }
 
 static bool prepareDuctTrial(simulation::Context& ctx, simulation::InnerCouplingContext& innerCtx,
@@ -334,12 +342,6 @@ static bool prepareDuctTrial(simulation::Context& ctx, simulation::InnerCoupling
         ductPoint.ownsSpeed() ||
         (airconCount == 1 && ctx.aircon.hasCapacityFlowBoost());
     return wetDuct;
-}
-
-// Only a controller-prescribed new wet-duct boundary earns a retry.
-static bool retryMoistDuctBoundary(bool wetDuct, simulation::AirconIterationAction action) {
-    return wetDuct && (action == simulation::AirconIterationAction::RecomputeForSupplyHumidity ||
-                       action == simulation::AirconIterationAction::RecomputeForFlow);
 }
 
 static void setTrialRelaxation(simulation::Context& ctx, simulation::InnerCouplingContext& innerCtx,
@@ -542,12 +544,7 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
                     "Aircon supply humidity boundary did not converge at step " + std::to_string(ctx.simulationTimestepIndex));
             }
             if (airconAction != simulation::AirconIterationAction::Accept) {
-                // The controller has changed the actual boundary. The
-                // next solve may reuse the same coupled equations rather
-                // than falling back to repeated sequential humidity updates.
-                // Only the opt-in, eligible, setpoint-controlled wet duct
-                // can select that mode; bracket/rejection/damping still gate it.
-                innerCtx.retryMoistDuctBoundary = retryMoistDuctBoundary(wetDuct, airconAction);
+                innerCtx.changedBoundary = simulation::airconPassName(airconAction);
                 recordPass(simulation::airconPassName(airconAction));
                 logAirconRecompute(ctx.logs, logEnabled);
                 continue;

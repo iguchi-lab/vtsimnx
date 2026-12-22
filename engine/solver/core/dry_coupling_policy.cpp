@@ -12,7 +12,6 @@ namespace {
 const char* passiveMode(const VentilationNetwork& vent, const ThermalNetwork& thermal, bool moist) {
     const auto& tg = thermal.getGraph();
     // Only passive moisture transport may follow the non-HVAC shortcut.
-    constexpr std::size_t maxUnknowns = 64;
     std::size_t temperatures = 0, pressures = 0;
     bool hasHumidity = false;
     for (auto v : boost::make_iterator_range(boost::vertices(tg))) {
@@ -21,12 +20,12 @@ const char* passiveMode(const VentilationNetwork& vent, const ThermalNetwork& th
             if (tg[v].moisture_capacity != 0.0) return nullptr;
             hasHumidity = true;
         }
-        if (tg[v].calc_t && ++temperatures > maxUnknowns) return nullptr;
+        if (tg[v].calc_t && ++temperatures > kReducedUnknownLimit) return nullptr;
     }
     if (!temperatures) return nullptr;
     const auto& vg = vent.getGraph();
     for (auto v : boost::make_iterator_range(boost::vertices(vg))) {
-        if (vg[v].calc_p && temperatures + ++pressures > maxUnknowns) return nullptr;
+        if (vg[v].calc_p && temperatures + ++pressures > kReducedUnknownLimit) return nullptr;
     }
     if (!pressures) return nullptr;
     if (!moist) return "newton_direct";
@@ -40,7 +39,7 @@ const char* passiveMode(const VentilationNetwork& vent, const ThermalNetwork& th
 }
 
 // Model checks circulation, independent setpoint rows and physical heat limits.
-bool eligibleMoistAircon(const VertexProperties& node, bool densityDependent) {
+bool eligibleMoistAircon(const VertexProperties& node) {
     if (!node.calc_t || node.v != 0. || node.moisture_capacity != 0. ||
         node.control_mode != AirconControlMode::TemperaturePriority) return false;
 
@@ -49,8 +48,6 @@ bool eligibleMoistAircon(const VertexProperties& node, bool densityDependent) {
     if (node.on) {
         if (!requested || node.aircon_control_state != AirconControlState::SetpointControlled)
             return false;
-        // Cooling reduction requires a linear water operator.
-        if (cooling && densityDependent) return false;
     } else if (node.aircon_control_state != AirconControlState::Off ||
                (!requested && node.current_mode != AirconRequestedMode::Off)) return false;
     if (!(node.on && cooling) && node.aircon_moisture_removal_kg_s != 0.) return false;
@@ -72,19 +69,21 @@ const char* moistPtMode(const SimulationConstants& c) {
     // defaults to PTX. An explicit 0 retains a sequential reference.
     const char* mode = canonicalMode(std::getenv("VTSIMNX_BETA_MOIST_PT"));
     if (mode && std::string_view(mode) != "newton_moist_coupled") return nullptr;
-    if (!c.pressureCalc || !c.temperatureCalc || !c.humidityCalc ||
-        !c.moistureCouplingEnabled || c.temperatureRelaxation != 1. ||
-        c.humidityRelaxation != 1.) return nullptr;
-    return "newton_moist_coupled";
+    return supportsWaterElimination(c) ? "newton_moist_coupled" : nullptr;
 }
 
 } // namespace
 
-bool reducedMoistTopology(const ThermalNetwork& thermal, bool densityDependent) {
+bool supportsWaterElimination(const SimulationConstants& c) {
+    return c.pressureCalc && c.temperatureCalc && c.humidityCalc && c.moistureCouplingEnabled &&
+           c.temperatureRelaxation == 1. && c.humidityRelaxation == 1.;
+}
+
+bool reducedMoistTopology(const ThermalNetwork& thermal) {
     const auto& graph = thermal.getGraph();
     for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
         const auto& node = graph[v];
-        if (node.type == "aircon" && !eligibleMoistAircon(node, densityDependent)) return false;
+        if (node.type == "aircon" && !eligibleMoistAircon(node)) return false;
         if (node.type == "hrv" && (node.calc_t || node.calc_x)) return false;
         if (node.type == "layer" && (node.calc_x || node.calc_p || node.v != 0. ||
                                      node.moisture_capacity != 0.)) return false;

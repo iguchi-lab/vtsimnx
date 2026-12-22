@@ -75,8 +75,7 @@ inline std::optional<CoilWaterResponse> coilWaterResponse(
     } else {
         // A known supply appears in the RHS of all downstream rows.
         for (auto v : ctx.updateVertices) {
-            const double cap = graph[v].moisture_capacity > 0 ? graph[v].moisture_capacity
-                : graph[v].v * PhysicalConstants::DENSITY_DRY_AIR;
+            const double cap = graph[v].effectiveMoistureCapacity();
             for (const auto& [src, rate] : terms.inflow[v])
                 if (src == ac) rhs[ctx.rowByVertex.at(v)] += rate * (cap > 0 ? dt / cap : 1.);
         }

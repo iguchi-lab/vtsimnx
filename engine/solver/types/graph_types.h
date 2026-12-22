@@ -10,6 +10,7 @@
 #include <boost/graph/adjacency_list.hpp>
 #include <nlohmann/json.hpp>
 
+#include "types/common_types.h"
 #include "types/aircon_types.h"
 #include "types/aircon_control_state.h"
 #include "types/aircon_mode_enums.h"
@@ -74,8 +75,11 @@ struct VertexProperties {
     // 材料側などの含湿状態（Phase1 湿気回路網）
     std::vector<double> w;
     double current_w = 0.0;
-    // 湿気容量 [kg/(kg/kg)]（0以下は容量なしとして扱う）
+    // 湿気容量 [kg/(kg/kg)]。正の指定値がなければ室容積から求める。
     double moisture_capacity = 0.0;
+    double effectiveMoistureCapacity() const {
+        return moisture_capacity > 0.0 ? moisture_capacity : PhysicalConstants::DENSITY_DRY_AIR * v;
+    }
     std::vector<double> c;
     double current_c = 0.0;
     // 濃度の沈着率 [1/s]（濃度計算用）

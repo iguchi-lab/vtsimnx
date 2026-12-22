@@ -91,8 +91,12 @@ public:
                 !explicitTransfer.count(std::minmax(a, s)))
                 drains.push_back({a, s, b.conductance / archenv::SPECIFIC_HEAT_AIR, b.unique_id});
         }
+        linear.roomCondensationActive = true;
     }
-    ~RoomCondensation() { linear.roomCondensation.clear(); }
+    ~RoomCondensation() {
+        linear.roomCondensationActive = false;
+        linear.roomCondensation.clear();
+    }
 
     bool advance(const Graph& graph, double dt, std::vector<double>& scheduled) {
         // All drains sharing a moisture network use the same isothermal
@@ -115,8 +119,7 @@ public:
             for (Eigen::Index j = 0; j < size; ++j) {
                 const auto& d = *active[j];
                 const auto& n = graph[d.air];
-                const double cap = n.moisture_capacity > 0 ? n.moisture_capacity
-                    : PhysicalConstants::DENSITY_DRY_AIR * n.v;
+                const double cap = n.effectiveMoistureCapacity();
                 Eigen::VectorXd rhs = Eigen::VectorXd::Zero(linear.rhs.size());
                 if (!linear.fixedHumidityVertices.count(d.air))
                     rhs[linear.rowByVertex.at(d.air)] = dt / cap;

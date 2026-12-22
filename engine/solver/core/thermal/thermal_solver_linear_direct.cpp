@@ -514,8 +514,7 @@ void prepareMoistStorage(ThermalNetwork& network, const SimulationConstants& con
         !ctx.topology.vapourOnlyVertices.empty() && constants.timestep > 0) {
         vapour.resize(curV);
         for (Vertex v : ctx.topology.vapourOnlyVertices) {
-            const double mass = graph[v].moisture_capacity > 0. ? graph[v].moisture_capacity
-                : archenv::DENSITY_DRY_AIR * graph[v].v;
+            const double mass = graph[v].effectiveMoistureCapacity();
             const double rate = mass / constants.timestep;
             const double x0 = xn->at(v), x = graph[v].current_x;
             const double t0 = ctx.unconstrainedTemperatureReference.at(v);

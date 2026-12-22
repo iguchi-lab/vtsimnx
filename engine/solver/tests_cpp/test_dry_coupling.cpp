@@ -340,7 +340,7 @@ void stoppedCoil(SimulationConstants c) {
     std::ostringstream logs;
     vent.buildFromData(nodes,flows,c,logs);
     thermal.buildFromData(nodes,{},flows,c,logs);
-    const auto r = predict(vent,thermal,c,Method::HvacNewton);
+    const auto r = predict(vent,thermal,c,Method::CoupledNewton);
     check(r.accepted && r.massResidual <= 1e-9 && r.fullHeatResidual <= 1e-5 &&
           std::abs(thermal.getNode("AC").current_t - 12.) < 1e-5,
           "restore inflow before solving the stopped coil temperature");
@@ -413,12 +413,12 @@ void hvac(SimulationConstants c) {
         check(selected && std::string(selected) == name, "explicit mode takes precedence");
         bool refresh = true;
         const char* reason = "unchanged";
-        check(!tryPrediction(vent, thermal, c, logs, &reason, false, &refresh) && refresh &&
+        check(!tryPrediction(vent, thermal, c, logs, TrialMode(selected), &reason, false, &refresh) && refresh &&
               std::string(reason) == "unchanged", "no trial or bookkeeping changes for sequential path");
     }
     unsetenv("VTSIMNX_BETA_COUPLING");
     setenv("VTSIMNX_BETA_COUPLING","newton_hvac",1);
-    bool ok=tryPrediction(vent,thermal,c,logs);
+    bool ok=tryPrediction(vent,thermal,c,logs,TrialMode(selectedMode(vent,thermal,c)));
     unsetenv("VTSIMNX_BETA_COUPLING");
     check(ok && std::abs(thermal.getNode("R").current_t-20)<1e-7 &&
           ac.current_t>20 && ac.required_heat_w>1000,"controlled room load");
@@ -446,13 +446,13 @@ void hvac(SimulationConstants c) {
         if (g[branch].type=="conductance") e=branch;
     const double active = ac.current_t;
     g[e].current_enabled = false;
-    auto disabled = predict(vent,thermal,c,Method::HvacNewton);
+    auto disabled = predict(vent,thermal,c,Method::CoupledNewton);
     check(disabled.accepted && !disabled.reusedAssembly && ac.current_t < active,
           "disable conductance");
     g[e].current_enabled = true;
-    check(!predict(vent,thermal,c,Method::HvacNewton).reusedAssembly,"reenable conductance");
+    check(!predict(vent,thermal,c,Method::CoupledNewton).reusedAssembly,"reenable conductance");
     thermal.getNode("OA").current_t = vent.getNode("OA").current_t = 12.;
-    auto warmer = predict(vent,thermal,c,Method::HvacNewton);
+    auto warmer = predict(vent,thermal,c,Method::CoupledNewton);
     check(warmer.accepted && warmer.reusedAssembly && ac.current_t < active &&
           std::abs(thermal.getNode("SA").current_t-16.8)<1e-7,"refresh boundary and HRV");
     const double prev = ac.current_t;
@@ -498,7 +498,7 @@ void hvac(SimulationConstants c) {
     for (double target : {35., 59.}) {
         ac.current_pre_temp = target;
         const auto before = snapshot();
-        const auto rejected = predict(vent,thermal,c,Method::HvacNewton);
+        const auto rejected = predict(vent,thermal,c,Method::CoupledNewton);
         check(!rejected.accepted && rejected.rejection && ac.current_t == prev &&
               ac.current_pre_temp == target && snapshot() == before, "rejection preserves thermal and flow state");
         const char* expected = target == 35. ? "rac_capacity" : "rac_temperature_guard";
@@ -522,10 +522,10 @@ void hvac(SimulationConstants c) {
         auto& e=graph[*it];
         if (e.source=="AC" || e.target=="AC") e.current_enabled=false;
     }
-    const auto idle=predict(vent,thermal,c,Method::HvacNewton);
+    const auto idle=predict(vent,thermal,c,Method::CoupledNewton);
     check(idle.reusedAssembly && idle.accepted && ac.current_t==prev,"disconnected stopped coil");
     ac.heat_source=100.;
-    check(!predict(vent,thermal,c,Method::HvacNewton).accepted,"unbalanced idle source");
+    check(!predict(vent,thermal,c,Method::CoupledNewton).accepted,"unbalanced idle source");
 }
 void moistDirect(SimulationConstants c) {
     c.humidityCalc = c.moistEnthalpyEnabled = c.moistureCouplingEnabled = true;
@@ -572,16 +572,16 @@ void moistDirect(SimulationConstants c) {
 
     auto unsupported = c;
     unsupported.ventilationMoistDensity = true;
-    check(!predict(vent,thermal,unsupported,Method::MoistReducedNewton).accepted &&
+    check(!predict(vent,thermal,unsupported,Method::CoupledNewton).accepted &&
           a.current_p == 3., "unsupported density leaves pressure unchanged");
     // Without timestep history, a reduced water solve cannot be attempted.
-    check(!predict(vent,thermal,c,Method::MoistReducedNewton).accepted,
+    check(!predict(vent,thermal,c,Method::CoupledNewton).accepted,
           "missing water history rejects reduced PT");
     std::vector<double> history(boost::num_vertices(thermal.getGraph()));
     for (auto v : boost::make_iterator_range(boost::vertices(thermal.getGraph())))
         history[v]=thermal.getGraph()[v].current_x;
     thermal.setMoistEnthalpyHumidityXn(history);
-    const auto coupled=predict(vent,thermal,c,Method::MoistReducedNewton);
+    const auto coupled=predict(vent,thermal,c,Method::CoupledNewton);
     check(coupled.accepted && coupled.humidities==1 && coupled.fullHeatResidual<1e-5,
           "actual reduced P/T/X solve");
     check(std::abs(a.current_p-4.)<1e-6 && std::abs(room.current_t-24.)<1e-6,
@@ -591,7 +591,7 @@ void moistDirect(SimulationConstants c) {
     check(room.current_x==.008 && a.current_x==.008,"candidate humidity is not committed");
     HumidityNetwork humidity;
     setenv("VTSIMNX_BETA_MOIST_PT","newton_moist_coupled",1);
-    check(tryPrediction(vent,thermal,c,logs,nullptr,false,nullptr,&humidity),
+    check(tryPrediction(vent,thermal,c,logs,TrialMode(selectedMode(vent,thermal,c)),nullptr,false,nullptr,&humidity),
           "coupled trial using the ordinary humidity workspace");
     unsetenv("VTSIMNX_BETA_MOIST_PT");
     auto& workspace=humidity.humiditySolverContext();
@@ -619,7 +619,7 @@ void moistDirect(SimulationConstants c) {
     const double source=-4212.8*room.current_t*drain;
     thermal.getNode("A").heat_source=source;
     setenv("VTSIMNX_BETA_MOIST_PT","newton_moist_coupled",1);
-    check(tryPrediction(vent,thermal,c,logs,nullptr,false,nullptr,&humidity),
+    check(tryPrediction(vent,thermal,c,logs,TrialMode(selectedMode(vent,thermal,c)),nullptr,false,nullptr,&humidity),
           "fixed condensation RHS can use reduced PTX");
     unsetenv("VTSIMNX_BETA_MOIST_PT");
     check(workspace.roomCondensation.at(v)==drain,"Newton must not change drain rate");
@@ -638,7 +638,7 @@ void moistDirect(SimulationConstants c) {
     thermal.getNode("A").heat_source=0.;
     auto phase=c;
     phase.latentCouplingMode=2;
-    check(!predict(vent,thermal,phase,Method::MoistReducedNewton).accepted &&
+    check(!predict(vent,thermal,phase,Method::CoupledNewton).accepted &&
           room.current_x==.008 && a.current_x==.008,"phase coupling keeps existing path");
 }
 } // namespace

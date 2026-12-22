@@ -1,5 +1,7 @@
 #pragma once
 
+#include <optional>
+#include <string_view>
 #include "network/ventilation_network.h"
 #include "network/thermal_network.h"
 
@@ -7,9 +9,19 @@ class HumidityNetwork;
 
 namespace beta_coupling {
 
-inline constexpr int kPassiveMoistUnknownLimit = 64;
+inline constexpr int kReducedUnknownLimit = 64;
 
-enum class Method { Newton, DirectNewton, HvacNewton, MoistReducedNewton };
+enum class Method { Newton, DirectNewton, CoupledNewton };
+
+// Interpret legacy setting names once at the solver boundary.
+struct TrialMode {
+    std::string_view name;
+    explicit TrialMode(const char* raw = nullptr) : name(raw ? raw : "") {}
+    bool automatic() const { return name == "auto_hvac"; }
+    bool moist() const { return name == "newton_moist_coupled"; }
+    bool coupled() const { return automatic() || moist() || name == "newton_hvac"; }
+    std::optional<Method> method() const;
+};
 
 struct Flow {
     double volume; // m3/s
@@ -43,11 +55,12 @@ struct Result {
     double heatResidual = 0.0;
 };
 
-// Warm starts only seed ventilation. DirectNewton and HvacNewton also commits thermal unknowns
+// Warm starts only seed ventilation. DirectNewton and CoupledNewton also commit thermal unknowns
 // and transport on success. Fixed boundaries and previous-step nodes stay fixed.
 Result predict(VentilationNetwork& vent, ThermalNetwork& thermal,
                const SimulationConstants& constants, Method method);
-bool reducedMoistTopology(const ThermalNetwork& thermal, bool densityDependent);
+bool supportsWaterElimination(const SimulationConstants& constants);
+bool reducedMoistTopology(const ThermalNetwork& thermal);
 
 // Numerical policy only: small passive networks or eligible temperature-controlled HVAC.
 // Explicit settings (including 0) take precedence. Do not infer equipment laws here.
@@ -56,7 +69,7 @@ const char* selectedMode(const VentilationNetwork& vent, const ThermalNetwork& t
 
 // Returns true only for a complete direct solution. Other methods just seed the solver.
 bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
-                   const SimulationConstants& constants, std::ostream& logs,
+                   const SimulationConstants& constants, std::ostream& logs, TrialMode mode,
                    const char** rejection = nullptr, bool solveDuct = false,
                    bool* refreshLimit = nullptr, HumidityNetwork* humidity = nullptr,
                    const std::vector<double>* appliedPhaseHeat = nullptr);

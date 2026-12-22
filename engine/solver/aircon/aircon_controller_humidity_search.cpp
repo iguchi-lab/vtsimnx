@@ -3,7 +3,6 @@
 #include "aircon/aircon_controller.h"
 #include "aircon/aircon_onoff.h"
 #include "aircon/aircon_capacity.h"
-#include "aircon/aircon_airflow.h"
 #include "aircon/aircon_tolerances.h"
 #include "aircon/aircon_latent.h"
 #include "aircon/aircon_humidity_control.h"
@@ -195,7 +194,7 @@ bool AirconController::applySupplyHumidityBoundary(ThermalNetwork& thermalNetwor
                                                    std::ostream& logs,
                                                    bool* supplyHumidityChanged,
                                                    std::vector<AirconStateProposal>* outProposals,
-                                                   bool ductCapacityLimited, bool multiDuctPtx) const {
+                                                   bool ductCapacityLimited) const {
     const double oldSupplyX = nodeProps.current_x;
     const double residual = loads.supplyX - oldSupplyX;
     const bool humidityPriority = aircon::humidity_control::enabled(nodeProps) &&
@@ -213,10 +212,7 @@ bool AirconController::applySupplyHumidityBoundary(ThermalNetwork& thermalNetwor
     // new control request. Keep secant history across moisture updates.
     const double request = ductCapacityLimited ? nodeProps.current_requested_pre_temp : nodeProps.current_pre_temp;
     auto& history = timestep_.boundaryIterations[airconKey];
-    const bool contracting = multiDuctPtx && wet && !humidityPriority &&
-        loads.regime == "bypass_factor" &&
-        aircon::airflow::isDuctCentralModel(nodeProps) &&
-        history.contractingBypass(residual, request, context.airFlowRate);
+    const bool contracting = wet && history.contracting(residual, request, context.airFlowRate, loads.regime);
     const double relaxation = history.relaxation(
         oldSupplyX, residual, request, context.airFlowRate, loads.regime,
         humidityPriority || reheat || ductCapacityLimited, wet);

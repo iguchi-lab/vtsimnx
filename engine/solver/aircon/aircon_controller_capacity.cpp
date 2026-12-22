@@ -1,4 +1,3 @@
-#include "core/dry_coupling.h"
 #include <string_view>
 #include "core/coupling_options.h"
 #include "simulation_error.h"
@@ -471,14 +470,6 @@ AirconController::HumidityRecoveryOutcome AirconController::recoverHumiditySpare
     return changed ? HumidityRecoveryOutcome::BracketMoved : HumidityRecoveryOutcome::Unchanged;
 }
 
-static bool usesMultiDuctPtx(const VentilationNetwork& vent, const ThermalNetwork& thermal,
-                             const SimulationConstants& constants, std::size_t count) {
-    if (!constants.moistEnthalpyEnabled || count < 2) return false;
-    const char* mode = beta_coupling::selectedMode(vent, thermal, constants);
-    return mode && std::string_view(mode) == "newton_moist_coupled" &&
-           beta_coupling::reducedMoistTopology(thermal, constants.ventilationMoistDensity);
-}
-
 bool AirconController::checkAndAdjustCapacity(ThermalNetwork& thermalNetwork,
                                               VentilationNetwork& ventNetwork,
                                               const SimulationConstants& constants,
@@ -531,7 +522,6 @@ bool AirconController::checkAndAdjustCapacity(ThermalNetwork& thermalNetwork,
             nodeProps, moistEnthalpyEnabled_);
         candidates.push_back({airconKey, context, loads});
     }
-    const bool multiDuctPtx = usesMultiDuctPtx(ventNetwork, thermalNetwork, constants, candidates.size());
     bool boundariesChanged = false;
     const bool preciseBoundary = ductCapacityLimited || (point && point->ownsSpeed());
     const double boundaryTol = preciseBoundary ? std::min(xTol, aircon::tol::kSupplyX) : xTol;
@@ -539,7 +529,7 @@ bool AirconController::checkAndAdjustCapacity(ThermalNetwork& thermalNetwork,
         if (applySupplyHumidityBoundary(thermalNetwork, candidate.key,
                                         thermalNetwork.getNode(candidate.key),
                                         candidate.context, candidate.loads, boundaryTol, logs,
-                                        supplyHumidityChanged, outProposals, ductCapacityLimited, multiDuctPtx))
+                                        supplyHumidityChanged, outProposals, ductCapacityLimited))
             boundariesChanged = true;
     }
     if (boundariesChanged) return false;
