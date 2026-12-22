@@ -81,9 +81,11 @@ void logAcceptedStateSummary(simulation::Context& ctx, const AcceptedStateSummar
 bool acceptedStateConverged(simulation::Context& ctx,
                              const TimestepInitialState& initial,
                              const SeparatedHeatSources& heatSources,
-                             const FlowRateMap& flows,
+                             const CoupledStepData& step,
                              AcceptedStateSummary* summaryOut = nullptr) {
     simulation::data_profile::Timer dataTimer(simulation::data_profile::Phase::Convergence);
+    if (step.controlOnly) return false;
+    const auto& flows = step.flowRates;
     if (ctx.constants.pressureCalc && !ctx.ventilation.getLastPressureConverged()) return false;
     auto& graph = ctx.thermal.getGraph();
     double thermalDefectK = 0.0;
@@ -564,8 +566,10 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
             // 同一状態の受理検査は 1 回だけ行う。advanceHumidityAirflowSearch が false の
             // ときは熱・湿気・換気の状態を変えないため、この結果をそのまま最終判定に使う。
             AcceptedStateSummary acceptedSummary;
+            // A changed control already restarted the loop above. If ON
+            // was held, reuse the ordinary unchanged-boundary retry.
             stateAcceptanceRejected = !acceptedStateConverged(
-                ctx, initial, heatSources, step.flowRates, &acceptedSummary);
+                ctx, initial, heatSources, step, &acceptedSummary);
             if (stateAcceptanceRejected) {
                 recordPass("acceptance_rejected");
                 continue;

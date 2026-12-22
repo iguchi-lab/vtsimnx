@@ -1622,6 +1622,7 @@ struct TrialCandidate {
     const Vec& y;
     const Evaluation& ev;
     Result& result;
+    bool* controlOnly;
 
     bool reject(const char* reason) const {
         result.rejection = reason;
@@ -1671,7 +1672,7 @@ struct TrialCandidate {
                 (aircon::latent::usesPhysicalCoil(ac) && loads.coilTemp<ac.min_coil_temperature))
                 return reject("cooling_water");
         } else if (std::abs(xi-xo)>aircon::tol::kSupplyX) return reject("heating_water");
-        return feasibleRacTrial(ac,model.x[inlet],xi,model.x[i],flow,true,&result.rejection);
+        return feasibleRacTrial(ac,model.x[inlet],xi,model.x[i],flow,true,&result.rejection,controlOnly);
     }
 
     bool verifyDirect(const SimulationConstants& constants) const {
@@ -1706,7 +1707,7 @@ struct TrialCandidate {
                 continue;
             }
             if (!feasibleRacTrial(ac,model.x[room],model.tg[model.retained[room]].current_x,
-                                  model.x[i],flow,constants.humidityCalc,&result.rejection)) return false;
+                                  model.x[i],flow,constants.humidityCalc,&result.rejection,controlOnly)) return false;
         }
         return true;
     }
@@ -1853,7 +1854,7 @@ static bool supportsTrial(const SimulationConstants& c, Method method, bool duct
 static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
                const SimulationConstants& constants, Method method, NewtonProfile* profile, bool solveDuct = false,
                bool refresh = false, HumidityNetwork* humidity = nullptr,
-               const std::vector<double>* appliedPhaseHeat = nullptr) {
+               const std::vector<double>* appliedPhaseHeat = nullptr, bool* controlOnly = nullptr) {
     Result result;
     const auto reject = [&](const char* reason) {
         result.rejection = reason;
@@ -1906,7 +1907,7 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
                 if (action == DuctTrial::Action::Reject) return result;
             }
             if (!model.checkFull(y,ev,result,direct)) return reject("full_balance");
-            const TrialCandidate candidate{model, y, ev, result};
+            const TrialCandidate candidate{model, y, ev, result, controlOnly};
             if (direct) {
                 if (!candidate.verifyDirect(constants)) return result;
                 if (profile) profile->enter(NewtonProfile::Commit);
@@ -1943,7 +1944,7 @@ std::optional<Method> TrialMode::method() const {
 bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
                    const SimulationConstants& constants, std::ostream& logs, TrialMode mode,
                    const char** rejection, bool solveDuct, bool* refreshLimit, HumidityNetwork* humidity,
-                   const std::vector<double>* appliedPhaseHeat) {
+                   const std::vector<double>* appliedPhaseHeat, bool* controlOnly) {
     const auto method = mode.method();
     if (!method) return false;
     const bool downstreamHumidity = *method == Method::CoupledNewton && !constants.needsCoupledHumidity();
@@ -1957,7 +1958,7 @@ bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
     else
         result = solveTrial(vent, thermal, constants, *method,
                                    profile ? &*profile : nullptr, solveDuct,
-                                   refreshLimit && *refreshLimit, humidity, appliedPhaseHeat);
+                                   refreshLimit && *refreshLimit, humidity, appliedPhaseHeat, controlOnly);
     if (profile) profile->enter(NewtonProfile::Control);
     if (downstreamHumidity && result.accepted) {
         // Update latent boundaries with the same eta_x and recovery mode as
@@ -1994,6 +1995,7 @@ bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
              << " walls=" << result.walls << " reused=" << result.reusedWallFactor
              << " setpoints=" << result.setpoints << " recoveryRows=" << result.recoveryRows
              << " wetRecoveryRows=" << result.wetRecoveryRows
+             << " controlOnly=" << (controlOnly && *controlOnly && result.accepted)
              << " fullHeat=" << result.fullHeatResidual << " direct=" << (direct && result.accepted) << '\n';
     return direct && result.accepted;
 }

@@ -15,6 +15,8 @@ struct CoupledStepData {
     PressureMap pressureMap;
     FlowRateMap flowRates;
     FlowBalanceMap flowBalance;
+    // An opposite load may inform ON/OFF, never finish a timestep.
+    bool controlOnly = false;
 };
 
 // 換気・熱計算の「1回分」を実行する（内側連成反復の制御は呼び出し側）

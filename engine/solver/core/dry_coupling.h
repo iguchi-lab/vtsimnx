@@ -72,6 +72,6 @@ bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
                    const SimulationConstants& constants, std::ostream& logs, TrialMode mode,
                    const char** rejection = nullptr, bool solveDuct = false,
                    bool* refreshLimit = nullptr, HumidityNetwork* humidity = nullptr,
-                   const std::vector<double>* appliedPhaseHeat = nullptr);
+                   const std::vector<double>* appliedPhaseHeat = nullptr, bool* controlOnly = nullptr);
 
 } // namespace beta_coupling

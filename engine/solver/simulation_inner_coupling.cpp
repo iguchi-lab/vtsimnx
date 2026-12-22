@@ -421,10 +421,11 @@ bool solveCoupledTrial(InnerCouplingContext& ctx, detail::InnerCouplingState& st
     auto* metrics = ctx.metrics;
     // Unlike a dry shortcut this trial must pass through the fan search,
     // humidity/latent iteration and outer controls. Snapshot before solving.
+    bool controlOnly = false;
     const bool hvacSolved = attempt &&
         beta_coupling::tryPrediction(ctx.ventilation, ctx.thermal, ctx.constants, ctx.logs, mode,
                                      mode.automatic() && metrics ? &metrics->autoRejection : nullptr, state.solveDuct,
-                                     &ctx.refreshDuctLimit, &ctx.humidity, &heatSources.humidityLatent);
+                                     &ctx.refreshDuctLimit, &ctx.humidity, &heatSources.humidityLatent, &controlOnly);
     if (mode.automatic() && attempt && metrics) {
         metrics->autoAttempted = true;
         metrics->autoSolved = hvacSolved;
@@ -436,6 +437,7 @@ bool solveCoupledTrial(InnerCouplingContext& ctx, detail::InnerCouplingState& st
                                     ctx.constants.logVerbosity,false,true);
     } else if (hvacSolved) {
         step = CoupledStepData{};
+        step.controlOnly = controlOnly;
         step.flowRates = ctx.ventilation.collectFlowRateMap();
     } else {
         ScopedTimer timer(ctx.timings, "performCoupledCalculation", loopMeta);

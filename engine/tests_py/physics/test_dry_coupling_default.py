@@ -1066,3 +1066,37 @@ def test_ptx_bulk_condensation(solver_workdir, monkeypatch, density):
         adv = mi[k]*(1006.*(10.-t) + .005*(2500800.+1846.*10.) - v)
         assert abs(storage - adv + 1000.*(t-10.) + 10.*(t-tb[k]) + 4212.8*t*drain) < .01
         t0, x0 = t, x
+
+
+@pytest.mark.parametrize("operation,weather", [("HEATING", (10., 32.)), ("COOLING", (32., 10.))])
+def test_ptx_reverse_load_is_only_a_control_trial(solver_workdir, monkeypatch, operation, weather):
+    """A reversal must release the room setpoint and solve the OFF balance."""
+    from .test_hvac_onoff import _raw_hvac_onoff_case
+
+    raw = _raw_two_room_opening_case()
+    raw["simulation"]["calc_flag"]["x"] = True
+    raw["simulation"]["coupling"] = dict(moisture_enabled=True, moist_enthalpy_enabled=True)
+    for node in raw["nodes"]:
+        room = node["key"].startswith("room_")
+        node.update(calc_x=room, x=.004, t=22. if room else [weather[0]]*3 + [weather[1]]*3)
+    for branch in raw["ventilation_branches"]:
+        branch["area"] *= .01
+    raw["thermal_branches"].append(dict(key="out_h->room_a", type="conductance", conductance=80.))
+    raw["aircon"] = _raw_hvac_onoff_case()["aircon"]
+    raw["aircon"][0].update(set="room_a", outside="out_h", mode=[operation]*6)
+
+    def solve(mode):
+        monkeypatch.setenv("VTSIMNX_BETA_COUPLING", mode)
+        out, art = run_from_raw(raw_config=deepcopy(raw), run_id=f"reverse_{operation}_{mode}",
+                                tmp_base_dir=solver_workdir, add_aircon=True, add_surface=False,
+                                add_moisture_capacity=False)
+        return (read_series(art, out, "thermal_temperature", "room_a"),
+                read_series(art, out, "aircon_sensible_heat", "AC1"), read_solver_log(art, out))
+
+    ref_t, ref_q, _ = solve("0")
+    t, q, log = solve("newton_moist_coupled")
+    assert "controlOnly=1" in log and "rejection=rac_opposite_load" not in log
+    assert abs(q[2]) > 1. and max(map(abs, q[3:])) < .001
+    assert (t[3]-22.) * (weather[1]-22.) > 0.
+    assert t == pytest.approx(ref_t, abs=5e-5, rel=0.)
+    assert q == pytest.approx(ref_q, abs=.01, rel=0.)
