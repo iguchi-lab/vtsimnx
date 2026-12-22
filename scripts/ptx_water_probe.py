@@ -15,7 +15,7 @@ def instrument():
             line=line.replace("return false;",'return (std::fprintf(stderr,"'+tag+'\\n"),false);')
             if 'return {};' in line:
                 line=line.replace('return {};','{ std::fprintf(stderr,"'+tag+'\\n"); return {}; }')
-            if 'if (residual.lpNorm<Eigen::Infinity>()' in line:
+            if name.startswith('dry') and 'if (residual.lpNorm<Eigen::Infinity>()' in line:
                 line='''                if (iter==31) { double change=residual.lpNorm<Eigen::Infinity>();
                     for (Vertex v : ctx.updateVertices) if (std::abs(sampled[v]-out.humidity[v])==change)
                         std::fprintf(stderr,"ptx slow %s %.4g\\n",tg[v].key.c_str(),change);
@@ -54,7 +54,7 @@ def probe():
             print('RESULT',meta['status'],meta.get('error'),meta.get('metrics',{}).get('coupled_iterations'),flush=True)
             for log in p.rglob('solver.log'):
                 if meta['status']!='ok':
-                    print('LAST',log.read_text(errors='replace')[-1250:],flush=True)
+                    print('LAST',log.read_text(errors='replace')[-4000:],flush=True)
                 attempts=[l for l in log.read_text(errors='replace').splitlines() if '[beta-coupling] newton_moist_coupled accepted=' in l]
                 print('PTX',len(attempts),Counter(l.split('rejection=')[1].split()[0] for l in attempts),flush=True)
 
