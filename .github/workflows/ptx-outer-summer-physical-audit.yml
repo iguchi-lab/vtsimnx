@@ -21,7 +21,7 @@ jobs:
           ref: e3bcabed1f06081f577b5d58fad9b1c5b6d335db
       - uses: actions/checkout@v4
         with:
-          ref: 75acf2ac40ba620004b07cb3ecc330fa0457a5b8
+          ref: ${{ github.sha }}
           path: pinned-audit
           sparse-checkout: |
             scripts/audit_standard_rooms.py

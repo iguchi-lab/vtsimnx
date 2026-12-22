@@ -98,9 +98,14 @@ def audit(model, result, rooms=ROOMS):
         # A cold-start window has the actual input X_n at its first hour.
         # For warmed-up windows the preceding serialized state is unchanged.
         if start == 0:
-            initial_x = np.asarray(node["x"], dtype=float)
+            # VertexProperties::current_x defaults to 0; readNodeSeries only
+            # assigns it when x is present. For calc_x, the parser also accepts
+            # a constant initial series and rejects a changing one.
+            initial_x = np.asarray(node.get("x", 0.0), dtype=float)
+            if initial_x.ndim == 1 and initial_x.size and np.all(initial_x == initial_x[0]):
+                initial_x = initial_x[0]
             if initial_x.ndim != 0 or not np.isfinite(initial_x):
-                raise ValueError(f"Expected explicit scalar initial X for {room}")
+                raise ValueError(f"Invalid initial X for {room}")
             water[0] -= (float(x[room][0]) - float(initial_x)) * (1.2 * node["v"] / dt)
         water[1:] -= np.diff(x[room].astype(float)) * (1.2 * node["v"] / dt)
         balances = np.stack([energy, water, air])[:, start:]
