@@ -8,11 +8,16 @@ from tests_py.test_humidistat_fan_network import fan_case
 from vtsimnx.archenv.archenv import humidity_ratio_from_rh
 
 
-def solve(method, dt, enabled, tmp_path, monkeypatch):
-    monkeypatch.setenv("VTSIMNX_BETA_COIL_MOISTURE", str(int(enabled)))
-    monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "auto_hvac")
-    for flag in ("HVAC_CONSTRAINTS", "DUCT_NEWTON", "DUCT_HEATING_LIMIT", "DUCT_COOLING_LIMIT", "DUCT_MIN_SPEED"):
-        monkeypatch.setenv("VTSIMNX_BETA_" + flag, "1")
+def solve(method, dt, enabled, tmp_path, monkeypatch, *, explicit=True):
+    flags = ("HVAC_CONSTRAINTS", "DUCT_NEWTON", "DUCT_HEATING_LIMIT", "DUCT_COOLING_LIMIT", "DUCT_MIN_SPEED")
+    if explicit:
+        monkeypatch.setenv("VTSIMNX_BETA_COIL_MOISTURE", str(int(enabled)))
+        monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "auto_hvac")
+        for flag in flags:
+            monkeypatch.setenv("VTSIMNX_BETA_" + flag, "1")
+    else:
+        for flag in (*flags, "COIL_MOISTURE", "COUPLING", "DUCT_HEATING_RESTART", "DUCT_EARLY_STOP"):
+            monkeypatch.delenv("VTSIMNX_BETA_" + flag, raising=False)
     raw = fan_case(method, control="temperature_priority")
     raw["simulation"]["index"].update(timestep=dt, end="2000-01-01T00:09:00" if dt == 60
                                       else "2000-01-01T09:00:00")
