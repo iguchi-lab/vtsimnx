@@ -1,0 +1,88 @@
+name: Strict PTX inventory
+on:
+  pull_request:
+    branches: [main]
+    paths: [.github/workflows/strict-ptx.yml, scripts/ptx_strict_probe.py]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 8f5394923b053d3ffc5caa71e9a18b79941f54a8
+      - run: |
+          bash engine/scripts/install_solver_apt_deps.sh
+          cmake -S engine/solver -B engine/build-solver -DCMAKE_BUILD_TYPE=Release -DVTSIMNX_BUILD_CPP_TESTS=OFF
+          cmake --build engine/build-solver -j"$(nproc)"
+          strings engine/build/vtsimnx_solver | grep PTX_ONLY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: strict-binary
+          path: engine/build/vtsimnx_solver
+          if-no-files-found: error
+  survey:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [ac4, 05p]
+        gap: [0, 0.5, 1, 2, 4, 8]
+        include:
+          - {system: regression, gap: 0}
+    env:
+      PYTHONPATH: ".:engine"
+      PYTHONHASHSEED: "0"
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          name: strict-binary
+          path: strict
+      - uses: actions/download-artifact@v4
+        if: matrix.system == 'regression'
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50969988116
+          name: solver-release
+          path: base
+      - uses: actions/download-artifact@v4
+        if: matrix.system != 'regression'
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50784201444
+          name: pinned-tokyo-weather
+          path: .
+      - name: Install dependencies
+        run: |
+          bash engine/scripts/install_solver_apt_deps.sh
+          python -m pip install ".[dev,engine]"
+          chmod +x strict/vtsimnx_solver
+          sha256sum strict/vtsimnx_solver
+      - name: Record every input using the merged solver
+        if: matrix.system == 'regression'
+        run: |
+          mkdir -p engine/build
+          chmod +x base/vtsimnx_solver
+          cp base/vtsimnx_solver engine/build/
+          python engine/tools/compare_solvers.py record --solver engine/build/vtsimnx_solver --cases "$PWD/cases"
+          (cd engine && python -m pytest tests_py -q -m "not perf" -n logical --dist worksteal) || echo '::warning::Check collected count'
+          python engine/tools/compare_solvers.py restore --solver engine/build/vtsimnx_solver
+          python engine/tools/compare_solvers.py houses --cases "$PWD/cases"
+      - name: Inventory every outcome
+        run: python -m scripts.ptx_strict_probe ${{ matrix.system }} ${{ matrix.gap }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: strict-${{ matrix.system }}-${{ matrix.gap }}
+          path: results.jsonl
+          if-no-files-found: error

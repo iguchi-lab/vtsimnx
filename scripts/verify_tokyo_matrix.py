@@ -89,7 +89,7 @@ def audit(model, output):
     # Keep mandatory metrics for the default matrix, and never report missing counts as zero.
     # Older outputs used the sensible default when the input omitted the key.
     moist = artifact.get("moist_enthalpy_enabled", sim.get("coupling", {}).get("moist_enthalpy_enabled", False))
-    auto = metrics.get("auto_hvac") if moist else metrics["auto_hvac"]
+    auto = metrics.get("auto_hvac")
     balances = list(audit_standard_rooms.audit(model, output, rooms))
     heat = np.stack([v[0] for _, v in balances])
     bulk = audit_room_condensation.audit(model, output)
