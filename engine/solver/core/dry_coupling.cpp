@@ -13,6 +13,7 @@
 #include "core/ventilation/flow_jacobian.h"
 #include "core/ventilation/mass_flow.h"
 #include "core/ventilation/pressure_solver.h"
+#include "core/ventilation/passive_dead_end_reduction.h"
 #include <Eigen/Dense>
 #include <boost/range/iterator_range.hpp>
 #include <algorithm>
@@ -242,13 +243,13 @@ struct Model {
     std::vector<int> outlets;
     struct DirectControl {
         int coil, room;
-        double flow, rating, sign;
+        double flow, rating, sign, target;
         bool humidity;
     };
     std::vector<DirectControl> controls;
     struct CoolingRow { int outlet, inlet; };
     std::vector<CoolingRow> reducedCooling;
-    std::vector<std::pair<int,double>> idleAircon;
+    std::vector<std::pair<int,double>> idleRows;
     std::vector<double> x;
     struct Transport { Edge edge; double volume, ratio; };
     std::vector<Transport> stagedFlows;
@@ -273,7 +274,9 @@ struct Model {
     std::optional<Duct> duct;
 
     bool bindDuct(bool refresh, bool humidity) {
-        if (outlets.size() != 1 || !idleAircon.empty()) return false;
+        if (outlets.size() != 1) return false;
+        for (const auto& row : idleRows)
+            if (tg[retained[row.first]].type == "aircon") return false;
         const auto& ac = tg[retained[outlets.front()]];
         const bool heating = ac.current_mode == AirconRequestedMode::Heating;
         const bool capacityEnabled = heating ? aircon::airflow::ductHeatingLimitEnabled()
@@ -991,10 +994,9 @@ struct Model {
         std::vector<bool> controlled(nt,false);
         for (int i=0; i<nt; ++i) {
             const auto& ac = tg[retained[i]];
-            if (ac.type != "aircon") continue;
-            if (!ac.on) {
-                if (coupled && full.A[i].empty() && full.b[i]==0.)
-                    idleAircon.emplace_back(i,net.directTContext().unconstrainedTemperature(tg,retained[i]));
+            if (ac.type != "aircon" || !ac.on) {
+                if (coupled && !extra[retained[i]] && full.A[i].empty() && full.b[i]==0.)
+                    idleRows.emplace_back(i,net.directTContext().unconstrainedTemperature(tg,retained[i]));
                 continue;
             }
             if (ac.heat_source != 0.) return false;
@@ -1323,7 +1325,8 @@ struct Model {
 
     // Replace only the setpoint row. In signed coordinates both inequalities
     // must hold, with equality at either the target or the equipment limit.
-    void prepareControls(const SimulationConstants& c) {
+    void prepareControls(const SimulationConstants& c, bool enabled) {
+        if (!enabled) return;
         for (int i : outlets) {
             const auto& ac = tg[retained[i]];
             if (ac.in_node != ac.set_node || ac.control_mode != AirconControlMode::TemperaturePriority ||
@@ -1337,7 +1340,9 @@ struct Model {
             for (auto e : boost::make_iterator_range(boost::edges(vg))) {
                 if (vg[boost::target(e,vg)].key != ac.key) continue;
                 controls.push_back({i,full.colIndices[i].front(),vg[e].current_vol,
-                    *rating - (c.humidityCalc ? 0.01 : 0.),heating ? 1. : -1.,c.humidityCalc});
+                    *rating - (c.humidityCalc ? 0.01 : 0.),heating ? 1. : -1.,
+                    ac.aircon_control_state == AirconControlState::CapacityLimited ?
+                        ac.current_requested_pre_temp : ac.current_pre_temp,c.humidityCalc});
             }
         }
     }
@@ -1368,6 +1373,7 @@ struct Model {
             const double xi = c.humidity ? humidityAt(out,retained[c.room]) : 0.;
             auto defect = [&](double room, double supply) { return equipmentDefect(c,room,supply,xi); };
             const double excess = defect(y[j],y[i]);
+            out.residual[i] = y[j] - c.target;
             if (excess <= c.sign*out.residual[i]) continue;
             constexpr double h = 1e-5;
             out.residual[i] = c.sign*excess;
@@ -1384,17 +1390,18 @@ struct Model {
 
     void commitControls(Graph& graph) const {
         for (const auto& c : controls) {
-            if (c.sign*(x[c.room]-full.b[c.coil]) >= -heatTol) continue;
+            const bool limited = c.sign*(x[c.room]-c.target) < -heatTol;
             auto& ac = graph[retained[c.coil]];
-            ac.current_pre_temp = x[c.room];
-            ac.aircon_control_state = AirconControlState::CapacityLimited;
+            ac.current_pre_temp = limited ? x[c.room] : c.target;
+            ac.aircon_control_state = limited ? AirconControlState::CapacityLimited
+                                              : AirconControlState::SetpointControlled;
         }
     }
 
     void applyEquipmentRows(const Vec& y, Evaluation& out, const Mat& sensitivity) const {
         // As in DirectT, hold the start-of-step value only while both
         // row and column are unused. Recheck after every flow change.
-        for (const auto& [i,reference] : idleAircon) {
+        for (const auto& [i,reference] : idleRows) {
             if (out.frozen.row(i).isZero(0.) && out.frozen.col(i).isZero(0.) &&
                 out.jac.row(np+i).isZero(0.) && out.residual[np+i]==0.) {
                 out.frozen(i,i) = 1.;
@@ -1492,7 +1499,7 @@ struct Model {
         for (const auto& c : controls) {
             const double excess=equipmentDefect(c,x[c.room],x[c.coil],humidityAt(ev,retained[c.room]));
             if (!std::isfinite(excess)) return false;
-            residual[c.coil] = std::max(c.sign*residual[c.coil],excess);
+            residual[c.coil] = std::max(c.sign*(x[c.room]-c.target),excess);
         }
         if (water) {
             if (water->appliedPhaseHeat) core::humidity::forEachPhaseHeat(tg,water->terms,
@@ -1746,6 +1753,37 @@ struct TrialCandidate {
         return false;
     }
 
+    PressureMap expanded = {};
+
+    // Recover exactly stagnant branches at the candidate T,X before any
+    // network writes, then verify mass balance on the original graph.
+    bool expandPressure(std::optional<ventilation::PassiveDeadEndReduction>& reduction,
+                        const SimulationConstants& c) {
+        if (!reduction || reduction->empty()) return true;
+        PressureSolveResult pressure;
+        pressure.accepted = true;
+        const auto& g = model.vg;
+        for (auto v : boost::make_iterator_range(boost::vertices(g))) {
+            const int i = model.pi[v];
+            pressure.pressures[g[v].key] = i < 0 ? g[v].current_p : y[i];
+            pressure.balances[g[v].key] = 0.;
+        }
+        for (const auto& f : model.stagedFlows) {
+            const auto& a = g[boost::source(f.edge,g)].key;
+            const auto& b = g[boost::target(f.edge,g)].key;
+            pressure.flows[{a,b}] += f.volume;
+            pressure.balances[a] -= f.volume*f.ratio;
+            pressure.balances[b] += f.volume*f.ratio;
+        }
+        reduction->expand(pressure,c.ventilationTolerance,effectiveVentilationBalanceRelativeTolerance(c),
+            [&](Vertex v) {
+                return ventilation::pressureDensity(model.ventilationTemperature(y,v),
+                    model.humidityAt(ev,model.plan.thermalIndex[v]));
+            });
+        expanded = std::move(pressure.pressures);
+        return pressure.accepted || reject("expanded_pressure");
+    }
+
     double directInletFlow(const VertexProperties& ac, bool equivalent) const {
         const auto& graph = model.vg;
         double flow = 0.;
@@ -1926,7 +1964,8 @@ struct TrialCandidate {
         auto& graph = vent.getGraph();
         const int np = model.np;
         for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
-            if (model.pi[v]>=0) graph[v].current_p=y[model.pi[v]];
+            if (!expanded.empty()) graph[v].current_p = expanded.at(graph[v].key);
+            else if (model.pi[v]>=0) graph[v].current_p=y[model.pi[v]];
             if (model.ti[v]>=0) graph[v].current_t=y[np+model.ti[v]];
         }
         if (direct) {
@@ -1988,12 +2027,14 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
     if (direct && (!(constants.ventilationTolerance > 0) ||
                    !(effectiveThermalBalanceToleranceW(constants) > 0))) return reject("invalid_tolerance");
     ventilation::flow_curve::applySimulationTuning(constants);
+    std::optional<ventilation::PassiveDeadEndReduction> reduction;
+    if (controlOnly) reduction.emplace(graph);
     Model model(vent,thermal,eliminateWater);
     if (eliminateWater && !model.prepareMoist(thermal,constants)) return reject("moist_ineligible");
     if (eliminateWater && !model.prepareReducedHumidity(thermal,constants,humidity,appliedPhaseHeat))
         return reject("humidity_elimination_ineligible");
     if (!model.build(thermal,result,coupled,profile)) return reject("model_build");
-    if (controlOnly) model.prepareControls(constants);
+    model.prepareControls(constants,controlOnly != nullptr);
     if (profile) profile->enter(NewtonProfile::Iteration);
     const int n = model.nt, np = model.np;
     if (solveDuct && (!coupled || !model.bindDuct(refresh,constants.humidityCalc))) return reject("duct_ineligible");
@@ -2026,9 +2067,9 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
                 if (action == DuctTrial::Action::Reject) return result;
             }
             if (!model.checkFull(y,ev,result,direct)) return reject("full_balance");
-            const TrialCandidate candidate{model, y, ev, result, controlOnly};
+            TrialCandidate candidate{model, y, ev, result, controlOnly};
             if (direct) {
-                if (!candidate.verifyDirect(constants)) return result;
+                if (!candidate.verifyDirect(constants) || !candidate.expandPressure(reduction,constants)) return result;
                 if (profile) profile->enter(NewtonProfile::Commit);
                 if (!candidate.commitDirect(thermal, graph, coupled, solveDuct, refresh)) return result;
             }

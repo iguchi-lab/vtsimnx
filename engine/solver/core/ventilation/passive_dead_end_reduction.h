@@ -132,9 +132,18 @@ public:
         restored_ = true;
     }
 
+    bool empty() const { return leaves_.empty() && flat_.empty(); }
+
     void expand(PressureSolveResult& result, double tolerance, double relativeTolerance = 0.0) {
+        expand(result,tolerance,relativeTolerance,[&](Vertex v) {
+            return ventilation::pressureDensity(graph_[v].current_t,graph_[v].current_x);
+        });
+    }
+
+    template<class Density>
+    void expand(PressureSolveResult& result, double tolerance, double relativeTolerance, Density density) {
         restore();
-        if (!result.accepted || (leaves_.empty() && flat_.empty())) return;
+        if (!result.accepted || empty()) return;
         // A single fixed anchor may change in wind continuation; use
         // its accepted pressure, not the value before the solve.
         for (const auto& component : flat_) {
@@ -149,9 +158,9 @@ public:
         for (auto it = leaves_.rbegin(); it != leaves_.rend(); ++it) {
             const auto& edge = graph_[it->edge];
             const bool isSource = boost::source(it->edge, graph_) == it->vertex;
-            const double leafHead = ventilation::pressureDensity(graph_[it->vertex].current_t, graph_[it->vertex].current_x) *
+            const double leafHead = density(it->vertex) *
                 archenv::GRAVITY * (isSource ? edge.h_from : edge.h_to);
-            const double parentHead = ventilation::pressureDensity(graph_[it->parent].current_t, graph_[it->parent].current_x) *
+            const double parentHead = density(it->parent) *
                 archenv::GRAVITY * (isSource ? edge.h_to : edge.h_from);
             const double parentTotal = result.pressures.at(graph_[it->parent].key) - parentHead;
             const double p = parentTotal + leafHead;

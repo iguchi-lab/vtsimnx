@@ -47,7 +47,7 @@ inline bool feasibleRacTrial(const VertexProperties& ac, double inlet, double xI
         if (provisional) *provisional = reason;
         return true;
     };
-    if (heating ? outlet>60. : outlet<5.) return demandOnly("rac_temperature_guard");
+    if (ac.model == "RAC" && (heating ? outlet>60. : outlet<5.)) return demandOnly("rac_temperature_guard");
     const double lift = heating ? outlet-inlet : inlet-outlet;
     if (lift < 0.) return demandOnly("rac_opposite_load");
     std::string source;

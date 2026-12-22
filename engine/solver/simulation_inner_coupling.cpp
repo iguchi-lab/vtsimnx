@@ -613,7 +613,7 @@ bool capacityDependsOnHumidity(InnerCouplingContext& ctx) {
             if (aircon::capacity::heatingConstraintEligible(unit)) return true;
             // Even with prescribed airflow the attainable cooling load
             // depends on the return humidity after the moisture solve.
-            if (!ctx.constants.pressureCalc && unit.current_mode == AirconRequestedMode::Cooling &&
+            if ((ctx.constants.pressureCalc || unit.current_mode == AirconRequestedMode::Cooling) &&
                 unit.in_node == unit.set_node && (unit.model == "RAC" || unit.model == "CRIEPI") &&
                 unit.control_mode == AirconControlMode::TemperaturePriority) return true;
         }
