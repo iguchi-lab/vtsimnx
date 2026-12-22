@@ -61,7 +61,7 @@ def tokyo():
                                 if "[ts=" in line: last=line
                                 if "[beta-coupling]" in line: trial=line.strip()
                                 if "受入検査" in line: check=line.strip()
-                                if "風量先行補正" in line: fan=line.strip()
+                                if "[PTX demand]" in line: fan=line.strip()
                                 if "最大処理熱量=" in line: cap=line.strip()
                         record(dict(row,ok=False,error=err,last=last[:220],trial=trial[-460:],check=check[-240:],fan=fan[-220:],cap=cap[-250:]))
                         continue
