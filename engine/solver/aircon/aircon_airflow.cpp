@@ -229,11 +229,23 @@ bool updateDuctCentralFanAffinity(VentilationNetwork& ventNetwork,
         const double qScale = std::max({edge.q_max_rated, edge.q_max, desired.q_max, 1e-6});
         const double pScale = std::max({edge.p_max_rated, edge.p_max, desired.p_max, 1e-6});
         if (update == FanSpeedUpdate::IncreaseOnly && desired.q_max <= edge.q_max + ratioTol * qScale) continue;
+        // A final regular load command is a relative fan-speed residual,
+        // not an absolute difference measured against the rated flow.
+        // At part load the former absolute tolerance can admit an order
+        // of magnitude larger relative error. Keep a small absolute
+        // numerical floor; never exceed the caller's existing tolerance.
+        // Predictor and numerically rejected-point continuation keep their
+        // own trial tolerances; this path uses only an accepted PTX load.
+        constexpr double finalCommandRelativeTol = 1e-6;
+        constexpr double finalCommandAbsoluteTol = 1e-7;
+        const double commandTol = update == FanSpeedUpdate::Damped
+            ? std::min(ratioTol, std::max(finalCommandAbsoluteTol, finalCommandRelativeTol * lambda))
+            : ratioTol;
         const bool same =
-            std::abs(edge.q_max - desired.q_max) <= ratioTol * qScale &&
-            std::abs(edge.q1 - desired.q1) <= ratioTol * qScale &&
-            std::abs(edge.p_max - desired.p_max) <= ratioTol * pScale &&
-            std::abs(edge.p1 - desired.p1) <= ratioTol * pScale;
+            std::abs(edge.q_max - desired.q_max) <= commandTol * qScale &&
+            std::abs(edge.q1 - desired.q1) <= commandTol * qScale &&
+            std::abs(edge.p_max - desired.p_max) <= commandTol * pScale &&
+            std::abs(edge.p1 - desired.p1) <= commandTol * pScale;
         if (same) continue;
         const double currentLambda = edge.q_max_rated > 0.0
             ? std::clamp(edge.q_max / edge.q_max_rated, 0.0, 1.0) : lambda;
