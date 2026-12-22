@@ -12,7 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: e794bd1f6803edcd09edf152ffcc1133aa30c054
+          ref: c1c9865d9933323e6eb940837d74a47fdc50181b
       - run: |
           bash engine/scripts/install_solver_apt_deps.sh
           cmake -S engine/solver -B engine/build-solver -DCMAKE_BUILD_TYPE=Release -DVTSIMNX_BUILD_CPP_TESTS=OFF
@@ -31,7 +31,7 @@ jobs:
       fail-fast: false
       matrix:
         system: [ac4, 05p]
-        gap: [0.5, 8]
+        gap: [0, 0.5, 1, 2, 4, 8]
         include:
           - {system: regression, gap: 0}
     env:
