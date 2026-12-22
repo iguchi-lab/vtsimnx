@@ -44,6 +44,10 @@ bool advancePtxRetry(AirconIterationContext& ctx, const PtxNumericalRetry& deman
     return changed;
 }
 
+static void clearNumericalFanRecovery(AirconIterationContext& ctx) {
+    if (ctx.fanSearch) ctx.fanSearch->clearNumericalRecovery();
+}
+
 AirconIterationAction runAirconIteration(AirconIterationContext& ctx,
                                          const FlowRateMap& flowRates,
                                          int& totalIterations) {
@@ -128,6 +132,7 @@ AirconIterationAction runAirconIteration(AirconIterationContext& ctx,
     }
 
     if (!allAirconControlled) {
+        clearNumericalFanRecovery(ctx);
         if (provisional) ctx.ductPoint->switched(ctx.thermal.getNode(ctx.aircon.getAirconKeys().front()).on);
         if (ctx.ductPoint && ctx.ductPoint->ownsSpeed()) ctx.ductPoint->cancel();
         const auto reasons = aggregateProposalReasons(proposals) |
@@ -152,6 +157,7 @@ AirconIterationAction runAirconIteration(AirconIterationContext& ctx,
         }
     }
     if (ctx.ductPoint && ctx.ductPoint->ownsSpeed() && !adjustmentMade) {
+        clearNumericalFanRecovery(ctx);
         // Hold each candidate until its moisture boundary is settled.
         const auto reasons = aggregateProposalReasons(proposals) |
             reasonsFromAirconFlags(false, true, false, supplyHumidityChanged);
@@ -159,6 +165,7 @@ AirconIterationAction runAirconIteration(AirconIterationContext& ctx,
         return finish(reasons);
     }
     if (adjustmentMade) {
+        clearNumericalFanRecovery(ctx);
         if (ctx.ductPoint && ctx.ductPoint->ownsSpeed()) ctx.ductPoint->cancel();
         const auto reasons = aggregateProposalReasons(proposals) |
                              reasonsFromAirconFlags(false, true, adjustmentMade, supplyHumidityChanged);
@@ -174,6 +181,13 @@ AirconIterationAction runAirconIteration(AirconIterationContext& ctx,
         recordAirconRecomputeMetrics(metrics, reasons);
         return finish(reasons);
     }
+
+    // A root flagged control-only may trigger the ordinary ON/OFF or
+    // capacity correction above, but is not an accepted load sample for
+    // the numerical fan continuation.
+    if (ctx.controlOnly && ctx.fanSearch && ctx.fanSearch->numericalRecoveryActive())
+        throw simulation::Error(simulation::ErrorCode::CapacityConstraintUnresolved,
+            "Numerical fan continuation needs a physical PTX load observation");
 
     // 3) 処理熱が安定したあと、最後に DUCT_CENTRAL 風量を処理熱へ合わせる。
     bool ductFlowAdjusted = false;

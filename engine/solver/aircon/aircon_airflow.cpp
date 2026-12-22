@@ -215,7 +215,9 @@ bool updateDuctCentralFanAffinity(VentilationNetwork& ventNetwork,
         ensureFanRatedCurve(edge);
         if (search && fans.size() == 1 && vDsgn && edge.q_max_rated > 0.0) {
             const double speed = edge.q_max / edge.q_max_rated;
-            const auto next = search->proposeSpeed(speed, lambda, nodeProps.aircon_step.aircon_min_process_hold);
+            const auto next = search->numericalRecoveryActive()
+                ? std::optional<double>{search->proposeNumericalSpeed(speed, lambda, ratioTol)}
+                : search->proposeSpeed(speed, lambda, nodeProps.aircon_step.aircon_min_process_hold);
             if (next) {
                 if (*next == speed) return false;
                 applyFanAffinity(edge, *next);
@@ -559,7 +561,21 @@ bool increaseAirflowForNumericalRetry(VentilationNetwork& ventNetwork, const Ver
     // estimate or an accepted fan command. A successful PTX trial must
     // still pass the ordinary sensible-load fan control and all balances.
     const auto target = readSpecPositive(node.ac_spec,"V_inner",modeKey(mode),"dsgn");
-    if (!target || !increaseAirflowToward(ventNetwork,node,mode,*target,search)) return false;
+    if (!target) return false;
+    if (search) {
+        if (auto* fan = singleSpeedTrialFan(ventNetwork.getGraph(),node)) {
+            const double speed = fan->q_max/fan->q_max_rated;
+            const auto next = search->rejectNumericalSpeed(speed);
+            if (!next || *next == speed) return false;
+            applyFanAffinity(*fan,*next);
+            if (logEnabled)
+                writeDomainLog(logs,"空調",node.key +
+                    " PTX numerical fan continuation: rejected=" + std::to_string(speed) +
+                    " next=" + std::to_string(*next));
+            return true;
+        }
+    }
+    if (!increaseAirflowToward(ventNetwork,node,mode,*target,search)) return false;
     if (logEnabled)
         writeDomainLog(logs,"空調",node.key +
             " PTX numerical fan probe: target=" + std::to_string(*target) + " m3/s");

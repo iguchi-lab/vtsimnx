@@ -32,15 +32,71 @@ private:
     unsigned increases = 0;
 };
 
+// Numerical continuation never interprets a rejected PTX iterate as a
+// load or capacity observation. Only accepted points define the signed
+// sensible-load command residual. A rejected point changes the next
+// numerical sample; it cannot authorize acceptance of a different speed.
+class FanCommandContinuation {
+public:
+    bool active() const { return active_; }
+
+    std::optional<double> reject(double speed) {
+        if (!std::isfinite(speed) || speed < 0. || speed > 1.) return std::nullopt;
+        rejected_ = speed;
+        if (!active_) {
+            if (speed >= 1.) return std::nullopt;
+            active_ = true;
+            return 1.;
+        }
+        if (!accepted_) return std::nullopt;
+        const double next = (*accepted_ + speed) / 2.;
+        if (next == speed || next == *accepted_) return std::nullopt;
+        return next;
+    }
+
+    double propose(double speed, double requested, double tolerance) {
+        accepted_ = speed;
+        if (rejected_ && speed == *rejected_) rejected_.reset();
+        const double residual = requested - speed;
+        if (std::abs(residual) <= tolerance &&
+            std::abs(requested*requested - speed*speed) <= tolerance) return speed;
+        if (residual > 0.) positive_ = speed;
+        else negative_ = speed;
+        double next = requested;
+        if (positive_ && negative_)
+            next = (*positive_ + *negative_) / 2.;
+        // A failed sample is not a physical bound. Approach it from the
+        // last accepted solution rather than repeating a discontinuous jump.
+        if (rejected_ && (*rejected_-speed)*(next-*rejected_) >= 0. &&
+            (next-speed)*(*rejected_-speed) > 0.)
+            next = (speed + *rejected_) / 2.;
+        if (next == speed)
+            throw simulation::Error(simulation::ErrorCode::AirconMaxIterations,
+                "Fan command continuation stalled with nonzero sensible-load residual");
+        return next;
+    }
+
+private:
+    bool active_ = false;
+    std::optional<double> accepted_, rejected_, positive_, negative_;
+};
+
 // One timestep, one heating fan. Transfer control to the outer solve when
 // the predictor and corrector repeatedly undo each other's updates.
 class HeatingFanSpeedSearch {
 public:
     void beginIteration() {
         // A skipped airflow evaluation means another control stage took over.
-        if (!evaluated_) *this = HeatingFanSpeedSearch{};
+        if (!evaluated_ && !numerical_.active()) *this = HeatingFanSpeedSearch{};
         evaluated_ = false;
         predictorIncreased_ = false;
+    }
+
+    bool numericalRecoveryActive() const { return numerical_.active(); }
+    void clearNumericalRecovery() { numerical_ = {}; }
+    std::optional<double> rejectNumericalSpeed(double speed) { return numerical_.reject(speed); }
+    double proposeNumericalSpeed(double speed, double requested, double tolerance) {
+        return numerical_.propose(speed, requested, tolerance);
     }
 
     void recordPredictorIncrease() { predictorIncreased_ = true; }
@@ -142,6 +198,7 @@ private:
         lastRequest_.reset();
     }
 
+    FanCommandContinuation numerical_;
     static constexpr double speedTolerance_ = 0.001;
     std::optional<double> positiveResidualSpeed_, negativeResidualSpeed_, rejectedSpeed_;
     int conflicts_ = 0;

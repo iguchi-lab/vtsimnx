@@ -166,10 +166,17 @@ std::string hrvFailure(InnerCouplingContext& ctx, const std::string& meta,
     return message.str();
 }
 
+// Once the outer controller starts numerical command continuation, keep
+// that command fixed throughout the entire coupled solve. In particular,
+// do not let the old inner predictor undo the rated/continuation probe.
+bool fanCommandHeld(const InnerCouplingContext& ctx) {
+    return ctx.holdFanSpeed || (ctx.fanSearch && ctx.fanSearch->numericalRecoveryActive());
+}
+
 struct FanRetryPolicy {
     explicit FanRetryPolicy(const InnerCouplingContext& ctx)
         : tryHeatSpeed(ctx.constants.pressureCalc && ctx.constants.temperatureCalc &&
-                       aircon::airflow::HeatSpeedTrial::shouldTry(ctx.holdFanSpeed)),
+                       aircon::airflow::HeatSpeedTrial::shouldTry(fanCommandHeld(ctx))),
           coupledFan(tryHeatSpeed && aircon::airflow::HeatSpeedTrial::coupledFanEnabled()) {}
 
     bool tryHeatSpeed;
@@ -199,7 +206,7 @@ std::optional<TemperatureTrial> evaluateFanTrial(
     const bool unphysicalTemperature = ctx.constants.temperatureCalc &&
         anyUnphysicalCalcTemperature(ctx.thermal.getGraph());
     const bool airflowChanged = ctx.constants.temperatureCalc &&
-        !ctx.holdFanSpeed &&
+        !fanCommandHeld(ctx) &&
         aircon::airflow::increaseAirflowForCoupledSolve(
             ctx.ventilation, ctx.thermal.getGraph(), ctx.logs, logEnabled, ctx.fanSearch);
     std::size_t dominant = 0;
@@ -220,7 +227,7 @@ std::optional<TemperatureTrial> evaluateFanTrial(
         state.heatSpeed.correct(ctx.ventilation, ctx.thermal.getGraph(), ctx.fanSearch);
     bool heatingTrialRejected = false;
     if (!airflowChanged && !corrected && ctx.constants.pressureCalc &&
-        ctx.fanSearch && ctx.fanSearch->ownsSpeed()) {
+        ctx.fanSearch && ctx.fanSearch->ownsSpeed() && !ctx.fanSearch->numericalRecoveryActive()) {
         const bool drifting = !unphysicalTemperature && !hvacSolved && !history.reuseDryState &&
             !ctx.holdFanSpeed && history.outletDrift.update(coupledIter, dominant, signedChange,
                                                    couplingTemperatureTol(ctx.constants));

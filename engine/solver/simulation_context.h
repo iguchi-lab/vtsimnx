@@ -78,6 +78,7 @@ struct AirconIterationContext {
     std::optional<double> heatingRestartBandK = std::nullopt;
     long simulationTimestepIndex = 0;
     bool ductCapacityLimited = false;
+    bool controlOnly = false;
     aircon::airflow::DuctOperatingPoint* ductPoint = nullptr;
 };
 

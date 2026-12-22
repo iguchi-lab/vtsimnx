@@ -9,6 +9,20 @@ using namespace aircon_test;
 
 namespace {
 
+void testFanCommandContinuation() {
+    using aircon::airflow::FanCommandContinuation;
+    FanCommandContinuation flow;
+    expectNear(flow.reject(.1).value_or(-1.),1.,1e-12,"probe at rated fan command");
+    expectTrue(flow.active(),"outer numerical continuation owns the command");
+    expectNear(flow.propose(1.,.1,1e-5),.55,1e-12,"accepted rated solution cannot jump back to rejected point");
+    expectNear(flow.reject(.55).value_or(-1.),.775,1e-12,"bisect from last accepted solution after rejection");
+    expectNear(flow.propose(.775,.9,1e-5),.8875,1e-12,"bracket uses signed residuals from accepted points");
+    expectNear(flow.propose(.8875,.8875,1e-5),.8875,1e-12,"accept only actual command residual");
+    FanCommandContinuation noAnchor;
+    expectNear(noAnchor.reject(.1).value_or(-1.),1.,1e-12,"rated numerical probe");
+    expectTrue(!noAnchor.reject(1.).has_value(),"no accepted anchor is not physical evidence");
+}
+
 void testCouplingDefaults() {
     using namespace coupling_options;
     constexpr const char* names[] = {
@@ -235,6 +249,7 @@ void testAirflowRestoresControlRegime() {
 } // namespace
 
 int main() {
+    testFanCommandContinuation();
     testCouplingDefaults();
     testDuctSwitches();
     {

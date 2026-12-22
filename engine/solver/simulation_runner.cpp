@@ -575,6 +575,7 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
             auto airconCtx = simulation::makeAirconIterationContext(ctx, airconMeta);
             airconCtx.fanSearch = innerCtx.fanSearch;
             airconCtx.ductCapacityLimited = innerCtx.refreshDuctLimit;
+            airconCtx.controlOnly = step.controlOnly;
             // Wet heating may retry once without enabling the cooling
             // fan-only trial, dry capacity search or early-stop predictor.
             if (tryRestart && ductPoint.useForControl(ctx.constants.moistEnthalpyEnabled,

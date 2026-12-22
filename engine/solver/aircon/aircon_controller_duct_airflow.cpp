@@ -30,6 +30,19 @@
 #include <unordered_map>
 #include <utility>
 
+namespace {
+aircon::airflow::HeatingFanSpeedSearch* selectFlowSearch(
+        const VertexProperties& unit, aircon::airflow::HeatingFanSpeedSearch* search) {
+    if (!search || unit.aircon_control_state == AirconControlState::CapacityLimited) return nullptr;
+    return (unit.current_mode == AirconRequestedMode::Heating || search->numericalRecoveryActive())
+        ? search : nullptr;
+}
+
+bool ownsFlowSearch(const aircon::airflow::HeatingFanSpeedSearch* search) {
+    return search && (search->ownsSpeed() || search->numericalRecoveryActive());
+}
+}
+
 bool AirconController::checkAndAdjustDuctCentralAirflow(ThermalNetwork& thermalNetwork,
                                                         VentilationNetwork& ventNetwork,
                                                         const FlowRateMap& flowRates,
@@ -126,9 +139,8 @@ bool AirconController::checkAndAdjustDuctCentralAirflow(ThermalNetwork& thermalN
         // 既定では実風量が目標に近ければ更新を省く。βの設定温度制御では曲線も照合する。
         bool fanPresent = false;
         bool edgeUpdated = false;
-        auto* heatingSearch = nodeProps.current_mode == AirconRequestedMode::Heating &&
-            nodeProps.aircon_control_state != AirconControlState::CapacityLimited ? search : nullptr;
-        const bool searchWasActive = heatingSearch && heatingSearch->ownsSpeed();
+        auto* heatingSearch = selectFlowSearch(nodeProps,search);
+        const bool searchWasActive = ownsFlowSearch(heatingSearch);
         const bool checkCurve = aircon::airflow::refineDuctFan() &&
             targetFlow > 0.0 && nodeProps.aircon_control_state == AirconControlState::SetpointControlled &&
             !heatBasis.unmetBoost && !timestep_.capacityFlowBoost.count(airconKey);
