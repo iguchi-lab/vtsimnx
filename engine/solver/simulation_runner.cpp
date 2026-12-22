@@ -454,7 +454,7 @@ static DuctTrialPolicy ductTrialPolicy(const SimulationConstants& constants, std
         constants.pressureCalc && constants.humidityCalc &&
         aircon::airflow::DuctOperatingPoint::enabled(constants.moistEnthalpyEnabled);
     const bool findSpeed = tryRestart && !constants.moistEnthalpyEnabled &&
-        aircon::airflow::DuctOperatingPoint::optionalCapacitySearchEnabled(constants.moistEnthalpyEnabled);
+        aircon::airflow::DuctOperatingPoint::earlyStopSpeedSearchEnabled(constants.moistEnthalpyEnabled);
     return {tryRestart, findSpeed};
 }
 
