@@ -1,0 +1,169 @@
+name: PTX V31 retained observation and reporting refactor
+on:
+  push:
+    branches: [ptx-direct-observation-validation]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    outputs:
+      binary_ready: ${{ steps.ready.outputs.binary_ready }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 237cf78eac3883ab478d819b1da254e9a48342fe
+      - run: |
+          bash engine/scripts/install_solver_apt_deps.sh
+          cmake -S engine/solver -B engine/build-solver -DCMAKE_BUILD_TYPE=Release -DVTSIMNX_BUILD_CPP_TESTS=ON
+          cmake --build engine/build-solver -j"$(nproc)"
+          git rev-parse HEAD
+          strings engine/build/vtsimnx_solver | grep PTX_ONLY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: strict-binary
+          path: engine/build/vtsimnx_solver
+          if-no-files-found: error
+      - id: ready
+        run: echo "binary_ready=true" >> "$GITHUB_OUTPUT"
+      - name: C++ regression
+        run: ctest --test-dir engine/build-solver --output-on-failure
+  survey:
+    needs: build
+    if: ${{ always() && needs.build.outputs.binary_ready == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {system: regression, gap: 0}
+    env:
+      PYTHONPATH: ".:engine"
+      VTSIMNX_PTX_REJECTION_DIAGNOSTIC: "1"
+      PYTHONHASHSEED: "0"
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          name: strict-binary
+          path: strict
+      - uses: actions/download-artifact@v4
+        if: matrix.system == 'regression'
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50969988116
+          name: solver-release
+          path: base
+      - uses: actions/download-artifact@v4
+        if: matrix.system != 'regression'
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50784201444
+          name: pinned-tokyo-weather
+          path: .
+      - name: Install dependencies
+        run: |
+          bash engine/scripts/install_solver_apt_deps.sh
+          python -m pip install ".[dev,engine]"
+          chmod +x strict/vtsimnx_solver
+          sha256sum strict/vtsimnx_solver
+      - name: Record every input using the merged solver
+        if: matrix.system == 'regression'
+        run: |
+          mkdir -p engine/build
+          chmod +x base/vtsimnx_solver
+          cp base/vtsimnx_solver engine/build/
+          python engine/tools/compare_solvers.py record --solver engine/build/vtsimnx_solver --cases "$PWD/cases"
+          (cd engine && python -m pytest tests_py -q -m "not perf" -n logical --dist worksteal) || echo '::warning::Check collected count'
+          python engine/tools/compare_solvers.py restore --solver engine/build/vtsimnx_solver
+          python engine/tools/compare_solvers.py houses --cases "$PWD/cases"
+      - name: Inventory every outcome
+        run: |
+          sed -i 's/\[PTX demand\]/[PTX numerical retry]/g' scripts/ptx_strict_probe.py
+          python -m scripts.ptx_strict_probe ${{ matrix.system }} ${{ matrix.gap }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: strict-${{ matrix.system }}-${{ matrix.gap }}
+          path: results.jsonl
+          if-no-files-found: error
+
+  formal:
+    needs: build
+    if: ${{ always() && needs.build.outputs.binary_ready == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      PYTHONPATH: ".:engine"
+      PYTHONHASHSEED: "0"
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 237cf78eac3883ab478d819b1da254e9a48342fe
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          name: strict-binary
+          path: engine/build
+      - name: Install dependencies
+        run: |
+          bash engine/scripts/install_solver_apt_deps.sh
+          python -m pip install ".[dev,engine]"
+          chmod +x engine/build/vtsimnx_solver
+      - name: Formal complete candidate regression
+        working-directory: engine
+        run: |
+          status=0
+          python -m pytest tests_py -q -m "not perf" -n logical --dist worksteal --tb=line --basetemp=/tmp/ptx-focus --junitxml=ptx-focus.xml > ptx-formal.log 2>&1 || status=$?
+          tail -n 60 ptx-formal.log | cut -c1-800
+          exit "$status"
+      - name: Report formal full counts
+        if: always()
+        run: |
+          python - <<'PY'
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+          f = Path('engine/ptx-focus.xml')
+          if f.exists():
+              for suite in ET.parse(f).getroot().iter('testsuite'):
+                  print('FORMAL_COUNTS', {k:suite.get(k) for k in ('tests','failures','errors','skipped')})
+              startup = [t for t in ET.parse(f).getroot().iter('testcase') if 'test_duct_startup_retry' in t.get('classname','')]
+              print('STARTUP_COUNTS', {'tests':len(startup), 'passed':sum(not any(t.find(k) is not None for k in ('failure','error','skipped')) for t in startup)})
+              for t in startup:
+                  print('STARTUP_RESULT', t.get('name'), 'pass' if not any(t.find(k) is not None for k in ('failure','error','skipped')) else 'fail')
+          PY
+      - name: Audit observation and complexity regression
+        if: always()
+        run: |
+          python - <<'PY'
+          import xml.etree.ElementTree as ET
+          selected = [t for t in ET.parse('engine/ptx-focus.xml').getroot().iter('testcase')
+                      if t.get('name','').startswith('test_coupling_observation_does_not_change_series')
+                      or ('bool tryPrediction' in t.get('name','') and 'test_solver_complexity' in t.get('name',''))
+                      or ('runInnerCoupling' in t.get('name','') and 'test_solver_complexity' in t.get('name',''))]
+          assert len(selected)==3
+          for t in selected:
+              ok = not any(t.find(k) is not None for k in ('failure','error','skipped'))
+              print('OBSERVATION_RESULT', t.get('name'), ok)
+              assert ok
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: experiment-formal
+          path: |
+            engine/ptx-focus.xml
+            engine/ptx-formal.log
+          if-no-files-found: warn
+
