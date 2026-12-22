@@ -2076,6 +2076,31 @@ static bool supportsTrial(const SimulationConstants& c, Method method, bool duct
     return c.pressureCalc && c.temperatureCalc && (!c.humidityCalc || method == Method::CoupledNewton);
 }
 
+// Keep the original convergence criteria in one place for both accepted
+// iterates and optional accuracy polishing.
+bool acceptableResidual(const Evaluation& ev, const SimulationConstants& c, bool direct) {
+    return ev.norm() <= 1. && (!direct ||
+        (ev.mass <= c.ventilationTolerance * archenv::DENSITY_DRY_AIR &&
+         ev.heat <= effectiveThermalBalanceToleranceW(c)));
+}
+
+enum class PolishAction { Keep, Refined, Invalid };
+
+PolishAction polishAccepted(const Model& model, Vec& y, Evaluation& ev, Result& result,
+                            double& damping, const SimulationConstants& c, bool direct, int iteration) {
+    if (iteration >= 100 || ev.norm() <= 1e-3) return PolishAction::Keep;
+    const Vec accepted = y;
+    if (improve(model,y,ev,y.size(),result,damping) && acceptableResidual(ev,c,direct))
+        return PolishAction::Refined;
+    // Failed polishing may change humidity scratch or the active set.
+    // Restore and re-evaluate the accepted vector before the full audit.
+    y = accepted;
+    ev = model.evaluate(y,result);
+    result.massResidual = ev.mass;
+    result.heatResidual = ev.heat;
+    return acceptableResidual(ev,c,direct) ? PolishAction::Keep : PolishAction::Invalid;
+}
+
 static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
                const SimulationConstants& constants, Method method, NewtonProfile* profile, bool solveDuct = false,
                bool refresh = false, HumidityNetwork* humidity = nullptr,
@@ -2125,34 +2150,15 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
         result.massResidual = ev.mass;
         result.heatResidual = ev.heat;
         if (!std::isfinite(ev.norm())) return reject("nonfinite_residual");
-        const bool withinPressure = !direct ||
-            ev.mass <= constants.ventilationTolerance * archenv::DENSITY_DRY_AIR;
-        const bool withinHeat = !direct || ev.heat <= effectiveThermalBalanceToleranceW(constants);
-        if (ev.norm() <= 1. && withinPressure && withinHeat) {
-            // A damped step need not reproduce prescribed temperatures as
-            // accurately as an undamped linear solve. Polish the same PTX
-            // equations while progress is possible. This extra accuracy is
-            // not a new acceptance gate; all original checks remain below.
-            if (it < 100 && ev.norm() > 1e-3) {
-                const Vec accepted = y;
-                if (improve(model,y,ev,y.size(),result,damping) && ev.norm() <= 1. &&
-                    (!direct || (ev.mass <= constants.ventilationTolerance * archenv::DENSITY_DRY_AIR &&
-                        ev.heat <= effectiveThermalBalanceToleranceW(constants)))) continue;
-                // Failed polishing may have evaluated a different humidity
-                // active set. Restore and re-evaluate the original accepted
-                // vector before the full-network audit.
-                y = accepted;
-                ev = model.evaluate(y,result);
-                result.massResidual = ev.mass;
-                result.heatResidual = ev.heat;
-                if (!(ev.norm() <= 1.) || (direct &&
-                    (!(ev.mass <= constants.ventilationTolerance * archenv::DENSITY_DRY_AIR) ||
-                     !(ev.heat <= effectiveThermalBalanceToleranceW(constants))))) return reject("full_balance");
-            }
+        if (acceptableResidual(ev,constants,direct)) {
+            const auto polish = polishAccepted(model,y,ev,result,damping,constants,direct,it);
+            if (polish == PolishAction::Refined) continue;
+            if (polish == PolishAction::Invalid) return reject("full_balance");
             if (profile) profile->enter(NewtonProfile::Verify);
             if (solveDuct) {
+                damping = 1e-6;
                 const auto action = ductTrial.check(ev);
-                if (action == DuctTrial::Action::Reevaluate) { damping = 1e-6; continue; }
+                if (action == DuctTrial::Action::Reevaluate) continue;
                 if (action == DuctTrial::Action::Reject) return result;
             }
             if (!model.checkFull(y,ev,result,direct)) return reject("full_balance");
@@ -2167,11 +2173,12 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
         }
         if (it == 100) break;
         if (!improve(model,y,ev,y.size(),result,damping)) {
-            if (ev.mass > massTol && seedPressure(model,y,ev,result)) { damping = 1e-6; continue; }
+            damping = 1e-6;
+            if (ev.mass > massTol && seedPressure(model,y,ev,result)) continue;
             // An infeasible setpoint may require an invalid outlet
             // temperature. A bounded trial must still prove unmet demand.
             ductTrial.failedSetpoint = true;
-            if (ductTrial.tryLimit(ev)) { damping = 1e-6; continue; }
+            if (ductTrial.tryLimit(ev)) continue;
             estimateFanLoads(model,y,ev,result);
             return reject("newton_step");
         }
