@@ -11,10 +11,10 @@ ROOMS = ("LD", "和室", "寝室", "子供室1", "子供室2", "2階ホール", 
 def audit(model, result, rooms=ROOMS):
     sim = model["simulation"]
     steps = sim["index"]["length"]
-    start = sim["warmup"]["steps"]
+    start = sim.get("warmup", {}).get("steps", 0)
     dt = sim["index"]["timestep"]
-    if not 0 < start < steps:
-        raise ValueError("Need the preceding warmup state")
+    if not 0 <= start < steps:
+        raise ValueError("Invalid audit evaluation window")
     meta = json.loads(result.read_text(encoding="utf8"))
     if meta["status"] != "ok" or meta["index"] != sim["index"]:
         raise ValueError("Incomplete result or different time axis")
@@ -95,6 +95,13 @@ def audit(model, result, rooms=ROOMS):
                 if moist:
                     energy[i] -= event["kg_s"] * (2500800. + 1846. * float(surface_t[event["surface"]][i]))
                 # Surface (not room-air) receives the latent heat.
+        # A cold-start window has the actual input X_n at its first hour.
+        # For warmed-up windows the preceding serialized state is unchanged.
+        if start == 0:
+            initial_x = np.asarray(node["x"], dtype=float)
+            if initial_x.ndim != 0 or not np.isfinite(initial_x):
+                raise ValueError(f"Expected explicit scalar initial X for {room}")
+            water[0] -= (float(x[room][0]) - float(initial_x)) * (1.2 * node["v"] / dt)
         water[1:] -= np.diff(x[room].astype(float)) * (1.2 * node["v"] / dt)
         balances = np.stack([energy, water, air])[:, start:]
         if not np.isfinite(balances).all():
