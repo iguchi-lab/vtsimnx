@@ -11,9 +11,6 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
-      CCACHE_DIR: ${{ github.workspace }}/.ccache
-      CCACHE_MAXSIZE: 500M
-      CCACHE_COMPILERCHECK: content
       PYTHONPATH: ".:engine"
       OMP_NUM_THREADS: "1"
       OPENBLAS_NUM_THREADS: "1"
@@ -21,11 +18,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          ref: 95f8a7a1dcd030240f29278cc25f7de674a65cbd
-          path: candidate
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
@@ -36,22 +28,16 @@ jobs:
           path: .
           github-token: ${{ secrets.GITHUB_TOKEN }}
           run-id: 50784201444
-      - uses: actions/cache/restore@v4
+      - uses: actions/download-artifact@v4
         with:
-          path: .ccache
-          key: ptx-water-measure
-          restore-keys: ccache-release-
+          name: solver-release
+          path: native
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50934974648
       - run: |
           VTSIMNX_APT_CLEAN=0 bash engine/scripts/install_solver_apt_deps.sh
-          sudo apt-get install -y --no-install-recommends ccache
           python -m pip install ".[dev,engine]"
           python -m scripts.paired_tokyo --verify-weather
-      - name: Instrument the candidate copy
-        run: |
-          git -C candidate apply ../scripts/ptx_water.patch
-          python -m scripts.ptx_water_probe instrument
-          cd candidate/engine
-          cmake -S solver -B build-solver -DCMAKE_BUILD_TYPE=Release -DVTSIMNX_BUILD_CPP_TESTS=ON -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
-          cmake --build build-solver -j"$(nproc)" --target vtsimnx_solver
+          chmod +x native/vtsimnx_solver
       - name: Profile seasonal inputs
-        run: python -m scripts.ptx_water_probe run
+        run: python -m scripts.ptx_water_probe
