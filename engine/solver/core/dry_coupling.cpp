@@ -1930,7 +1930,7 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
         }
         if (it == 100) break;
         if (!improve(model,y,ev,y.size(),result)) {
-            if (it == 0 && seedPressure(model,y,ev,result)) continue;
+            if (ev.mass > massTol && seedPressure(model,y,ev,result)) continue;
             // An infeasible setpoint may require an invalid outlet
             // temperature. A bounded trial must still prove unmet demand.
             ductTrial.failedSetpoint = true;

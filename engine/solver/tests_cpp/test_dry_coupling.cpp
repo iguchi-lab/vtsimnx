@@ -466,6 +466,11 @@ void hvac(SimulationConstants c) {
           reason && std::string(reason)=="rac_capacity","reject excessive enthalpy lift");
     check(!feasibleRacTrial(ac,20,.008,61,.01,true,&reason) &&
           reason && std::string(reason)=="rac_temperature_guard","separate numerical guard");
+    for (double outlet : {30.,61.}) {
+        controlOnly = false;
+        check(feasibleRacTrial(ac,20,.008,outlet,.2,true,nullptr,&controlOnly) && controlOnly,
+              "unattainable setpoint is provisional for capacity control");
+    }
     check(feasibleRacTrial(ac,20,.008,30,.1,true) &&
           !feasibleRacTrial(ac,20,.008,30,.2,true) &&
           !feasibleRacTrial(ac,20,.008,30,0.,true) &&

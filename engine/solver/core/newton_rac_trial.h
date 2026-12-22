@@ -38,16 +38,16 @@ inline bool feasibleRacTrial(const VertexProperties& ac, double inlet, double xI
         ac.current_mode == AirconRequestedMode::Off) return reject("rac_invalid_state");
     const auto mode = resolveOperationModeForRuntime(ac.current_mode,inlet,outlet);
     const bool heating = mode == OperationMode::Heating;
-    // Keep #286 as a separate numerical guard, not an equipment rating.
-    if ((heating && outlet>60.) || (!heating && outlet<5.)) return reject("rac_temperature_guard");
-    const double lift = heating ? outlet-inlet : inlet-outlet;
-    // A setpoint equation can request the opposite operation. Only the
-    // controller may use that solution, never a standalone prediction.
-    if (lift < 0.) {
-        if (!controlOnly) return reject("rac_opposite_load");
+    // A setpoint trial expresses demand. Only the controller may use it
+    // outside the feasible operating range. Final acceptance forbids it.
+    const auto demandOnly = [&](const char* reason) {
+        if (!controlOnly) return reject(reason);
         *controlOnly = true;
         return true;
-    }
+    };
+    if (heating ? outlet>60. : outlet<5.) return demandOnly("rac_temperature_guard");
+    const double lift = heating ? outlet-inlet : inlet-outlet;
+    if (lift < 0.) return demandOnly("rac_opposite_load");
     std::string source;
     const auto limit = aircon::capacity::resolveMaxHeatCapacity(ac,mode,source);
     if (!limit || !std::isfinite(*limit) || *limit<=0.) return reject("rac_missing_limit");
@@ -67,7 +67,7 @@ inline bool feasibleRacTrial(const VertexProperties& ac, double inlet, double xI
     }
     const auto bound = racOutletLimit(inlet,xIn,xOut,flow,*limit,heating,humidity);
     if (!bound || !std::isfinite(*bound)) return reject("rac_invalid_bound");
-    if (heating ? outlet > *bound : outlet < *bound) return reject("rac_capacity");
+    if (heating ? outlet > *bound : outlet < *bound) return demandOnly("rac_capacity");
     return true;
 }
 

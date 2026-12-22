@@ -67,8 +67,7 @@ const char* moistPtMode(const SimulationConstants& c) {
 } // namespace
 
 bool supportsWaterElimination(const SimulationConstants& c) {
-    return c.pressureCalc && c.temperatureCalc && c.humidityCalc && c.moistureCouplingEnabled &&
-           c.temperatureRelaxation == 1. && c.humidityRelaxation == 1.;
+    return c.pressureCalc && c.temperatureCalc && c.humidityCalc && c.moistureCouplingEnabled;
 }
 
 bool reducedMoistTopology(const ThermalNetwork& thermal) {
