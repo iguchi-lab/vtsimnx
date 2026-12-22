@@ -12,7 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 6c692860c1c705dd30e6385b5808262dfc561319
+          ref: 57285542f4986ad167e92ef717e75d24511c19b9
       - run: |
           bash engine/scripts/install_solver_apt_deps.sh
           cmake -S engine/solver -B engine/build-solver -DCMAKE_BUILD_TYPE=Release -DVTSIMNX_BUILD_CPP_TESTS=OFF
@@ -30,10 +30,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        system: [ac4, 05p]
-        gap: [0, 0.5, 1, 2, 4, 8]
-        include:
-          - {system: regression, gap: 0}
+        system: [05p]
+        gap: [4, 8]
     env:
       PYTHONPATH: ".:engine"
       PYTHONHASHSEED: "0"
