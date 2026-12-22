@@ -2169,7 +2169,9 @@ static bool eliminateWaterForTrial(const SimulationConstants& c, const ThermalNe
     for (auto v : boost::make_iterator_range(boost::vertices(g))) {
         const auto& ac=g[v];
         if (ac.type=="aircon" && ac.on &&
-            (ac.in_node!=ac.set_node || aircon::capacity::usesRoomEnthalpy(ac))) return true;
+            (ac.in_node!=ac.set_node || aircon::capacity::usesRoomEnthalpy(ac) ||
+             (ac.control_mode==AirconControlMode::HumidityPriority &&
+              ac.current_mode==AirconRequestedMode::Cooling))) return true;
     }
     return false;
 }

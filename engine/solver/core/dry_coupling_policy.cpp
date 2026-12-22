@@ -32,10 +32,14 @@ const char* passiveMode(const VentilationNetwork& vent, const ThermalNetwork& th
 
 // Model checks circulation, independent setpoint rows and physical heat limits.
 bool eligibleMoistAircon(const VertexProperties& node) {
-    if (!node.calc_t || node.v != 0. || node.moisture_capacity != 0. ||
-        (node.on && node.control_mode != AirconControlMode::TemperaturePriority)) return false;
-
     const bool cooling = node.current_mode == AirconRequestedMode::Cooling;
+    // Humidity priority uses the selected forward coil without reheat.
+    // Its setpoint remains an outer control command; solve the physical
+    // water block for that command before the outer capacity search.
+    const bool humidityCooling = cooling && node.control_mode == AirconControlMode::HumidityPriority;
+    if (!node.calc_t || node.v != 0. || node.moisture_capacity != 0. ||
+        (node.on && node.control_mode != AirconControlMode::TemperaturePriority &&
+         !humidityCooling)) return false;
     const bool requested = cooling || node.current_mode == AirconRequestedMode::Heating;
     if (node.on) {
         // The capacity controller adjusts the same setpoint row between trials.
