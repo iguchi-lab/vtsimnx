@@ -1684,6 +1684,46 @@ bool valid(const Vec& y, int nt, bool duct = false) {
     return y.allFinite() && t.minCoeff() > -80 && t.maxCoeff() < 120;
 }
 
+// Describe a rejected equation and its adjacent transport without evaluating
+// or changing the network. All quantities below belong to the rejected
+// iterate, not a physical operating point or a control command.
+std::string rejectedRowDetail(const Model& model, const Vec& y,
+                              const Evaluation& ev, Eigen::Index row) {
+    std::ostringstream out;
+    std::string key;
+    out << " row=" << row << ":";
+    if (row < model.np) {
+        for (auto v : boost::make_iterator_range(boost::vertices(model.vg)))
+            if (model.pi[v] == row) { key = model.vg[v].key; break; }
+        out << "P:" << key;
+    } else if (row < model.np + model.nt) {
+        const auto& node = model.tg[model.retained[row-model.np]];
+        key = node.key;
+        out << "T:" << key << ":type=" << node.type << ":volume=" << node.v
+            << ":previousT=" << node.current_t;
+    } else out << "equipment";
+    out << ":iterate=" << y[row] << ":residual=" << ev.residual[row]
+        << ":diagonal=" << ev.jac(row,row)
+        << ":Pnorm=" << ev.jac.row(row).head(model.np).norm()
+        << ":Tnorm=" << ev.jac.row(row).segment(model.np,model.nt).norm();
+    double inflow = 0., outflow = 0.;
+    std::size_t k = 0;
+    for (auto e : boost::make_iterator_range(boost::edges(model.vg))) {
+        if (k >= ev.flows.size()) break;
+        const auto& a = model.vg[boost::source(e,model.vg)].key;
+        const auto& b = model.vg[boost::target(e,model.vg)].key;
+        const auto& f = ev.flows[k++];
+        if (key.empty() || (a != key && b != key)) continue;
+        const double signedMass = a == key ? f.mass : -f.mass;
+        inflow += std::max(0., -signedMass);
+        outflow += std::max(0., signedMass);
+        out << ":branch=" << a << "->" << b << "," << model.vg[e].type
+            << ",q=" << f.volume << ",m=" << f.mass << ",dmdp=" << f.dp;
+    }
+    out << ":inflow=" << inflow << ":outflow=" << outflow;
+    return out.str();
+}
+
 // Inspect the rejected linearization without changing the iterate, physical
 // residual, fan demand, or control state. Equilibration uses the same linear
 // scales as improve(). The raw Newton step is a diagnostic, never a solution.
@@ -1701,8 +1741,22 @@ std::string rejectedLinearization(const Model& model, const Vec& y,
         << " rcond=" << lu.rcond() << " eqRank=" << eq.rank()
         << " eqRcond=" << eq.rcond() << " mass=" << ev.mass
         << " heat=" << ev.heat << " outlets=" << model.outlets.size();
+    // The largest normalized residual is not necessarily the near-null
+    // direction responsible for the unbounded Newton prediction.
+    if (ev.residual.allFinite() && ev.residual.size() == y.size()) {
+        Vec normalized = ev.residual.cwiseAbs();
+        normalized.head(model.np) /= massTol;
+        normalized.tail(normalized.size()-model.np) /= heatTol;
+        Eigen::Index row;
+        normalized.maxCoeff(&row);
+        out << " dominant{" << rejectedRowDetail(model,y,ev,row) << "}";
+    }
     if (lu.isInvertible() && model.nt > 0) {
         const Vec step = lu.solve(-ev.residual);
+        Eigen::Index tempIndex;
+        step.segment(model.np,model.nt).cwiseAbs().maxCoeff(&tempIndex);
+        out << " largestTemperatureStep{" << rejectedRowDetail(model,y,ev,model.np+tempIndex) << "}";
+
         const Vec proposed = y + step;
         const auto currentT = y.segment(model.np,model.nt);
         const auto proposedT = proposed.segment(model.np,model.nt);
