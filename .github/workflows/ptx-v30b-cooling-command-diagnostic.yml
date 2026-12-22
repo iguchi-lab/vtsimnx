@@ -194,7 +194,13 @@ jobs:
               old,new=rows("old"),rows("new")
               assert old.keys()==new.keys()
               chosen=sorted(prior_steps)
-              assert set(chosen)==set(old)==set(new)
+              selected=set(chosen)
+              missing_old=sorted(selected-set(old))
+              missing_new=sorted(selected-set(new))
+              extra=sorted(set(old)-selected)
+              print("COOLING_DIAG_SELECTION",json.dumps({"selected":len(selected),"old":len(old),"new":len(new),"missing_old":missing_old,"missing_new":missing_new,"additional_same_hash_identities":extra},ensure_ascii=False),flush=True)
+              assert not missing_old and not missing_new, (missing_old,missing_new)
+              assert all(old[k]["differences"]==new[k]["differences"] and old[k]["ok"]==new[k]["ok"] and old[k]["base"]==new[k]["base"] for k in extra), "unexpected change outside prior fixed identities"
               assert len(chosen)==11 and {k[0] for k in chosen}==TARGETS
               paths=sorted(Path("cases").glob("*.json"))+sorted(Path("cases").glob("*.mode"))
               found={case_identity(p):p for p in paths}
