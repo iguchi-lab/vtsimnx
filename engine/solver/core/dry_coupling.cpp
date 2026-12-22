@@ -1813,6 +1813,32 @@ Mat numericalJacobian(const Model& model, const Vec& y, const Evaluation& ev, in
     return jac;
 }
 
+// Exact equation-row preconditioning for an algebraic wet air junction.
+// The water equation uses outgoing X and the heat advection uses incoming
+// enthalpy differences. Off the mass manifold their latent parts contain
+// -h_v(T)*X*(outgoing-incoming mass). This can make the heat Jacobian
+// nearly parallel to the pressure row at weak, reversing flows.
+// Add that multiple of the existing mass row only to the linear system;
+// original nonlinear residuals, step acceptance and full checks are unchanged.
+void centerAlgebraicMixingRows(const Model& model, const Vec& y, const Evaluation& ev,
+                               Vec& residual, Mat& jac) {
+    if (!model.water || !model.moist.enabled || residual.size()!=y.size()) return;
+    for (auto v : boost::make_iterator_range(boost::vertices(model.vg))) {
+        const int p = model.pi[v], t = model.ti[v];
+        if (p<0 || t<0 || model.boundary[t]) continue;
+        const auto tv = model.plan.thermalIndex[v];
+        const auto& node = model.tg[tv];
+        if (node.type!="normal" || !node.calc_x || node.effectiveMoistureCapacity()!=0.) continue;
+        const double x = model.humidityAt(ev,tv);
+        const double hx = archenv::LATENT_HEAT_VAPORIZATION +
+                          archenv::SPECIFIC_HEAT_WATER_VAPOR*y[model.np+t];
+        const double coefficient = hx*x;
+        const int row = model.np+t;
+        residual[row] += coefficient*residual[p];
+        jac.row(row) += coefficient*jac.row(p);
+    }
+}
+
 // LM on the same PTX equations from the first iteration. Equilibrate
 // Jacobian rows and columns for the linearized least-squares step. Do not
 // use nonlinear acceptance tolerances as linear-system conditioning scales:
@@ -1823,6 +1849,7 @@ bool improve(const Model& model, Vec& y, Evaluation& ev, int size, Result& resul
     Vec r = ev.residual.head(size);
     Mat jac = numerical ? *numerical : Mat(ev.jac.topLeftCorner(size,size));
     if (!r.allFinite() || !jac.allFinite()) return false;
+    centerAlgebraicMixingRows(model,y,ev,r,jac);
     for (int i=0; i<size; ++i) {
         const double scale = std::max(1e-12,jac.row(i).cwiseAbs().maxCoeff());
         r[i] /= scale;
@@ -1888,10 +1915,19 @@ bool improvePhysicalMerit(const Model& model, Vec& y, Evaluation& ev,
     // An IRLS linear model emphasizes the largest physical defects
     // (a fourth-power norm surrogate), while column equilibration makes
     // pressure and temperature increments comparable to the QR damping.
-    Vec weightedResidual = residual;
-    Mat weightedJac = jac;
+    Vec weightedResidual = ev.residual;
+    Mat weightedJac = linearization.topLeftCorner(size,size);
+    centerAlgebraicMixingRows(model,y,ev,weightedResidual,weightedJac);
     for (int i=0; i<size; ++i) {
-        const double weight = std::max(.05,std::abs(residual[i])/before);
+        const double physical = i < model.np ? massTol : heatTol;
+        weightedResidual[i] /= physical;
+        weightedJac.row(i) /= physical;
+    }
+    const double centeredNorm = weightedResidual.lpNorm<Eigen::Infinity>();
+    if (!(centeredNorm>0.) || !std::isfinite(centeredNorm) ||
+        !weightedJac.allFinite()) return false;
+    for (int i=0; i<size; ++i) {
+        const double weight = std::max(.05,std::abs(weightedResidual[i])/centeredNorm);
         weightedResidual[i] *= weight;
         weightedJac.row(i) *= weight;
     }
