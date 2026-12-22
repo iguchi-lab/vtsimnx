@@ -1,0 +1,179 @@
+name: PTX V27 wet-coil airflow command attribution
+on:
+  push:
+    branches: [ptx-v27-wet-coil-airflow-diagnostic]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  replay:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      PYTHONPATH: ".:engine"
+      PYTHONHASHSEED: "0"
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 349a31dbb2b37ecde3c998e861090063fc8f526b
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50969988116
+          name: solver-release
+          path: base
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 51126166864
+          name: strict-binary
+          path: strict
+      - name: Install and identify fixed binaries
+        run: |
+          bash engine/scripts/install_solver_apt_deps.sh
+          python -m pip install ".[dev,engine]"
+          chmod +x base/vtsimnx_solver strict/vtsimnx_solver
+          sha256sum base/vtsimnx_solver strict/vtsimnx_solver
+          strings strict/vtsimnx_solver | grep PTX_ONLY
+      - name: Record the targeted existing test inputs with the independent merged solver
+        run: |
+          mkdir -p engine/build
+          cp base/vtsimnx_solver engine/build/vtsimnx_solver
+          python engine/tools/compare_solvers.py record --solver engine/build/vtsimnx_solver --cases "$PWD/cases"
+          status=0
+          (cd engine && python -m pytest -q --tb=line \
+            'tests_py/test_coil_boundary.py::test_wet_coil[3600-coil_aoaf]' \
+            'tests_py/test_coil_boundary.py::test_wet_coil[3600-bf]' \
+            'tests_py/test_coil_boundary.py::test_wet_coil[3600-bf_fixed]') || status=$?
+          echo "BASE_ASSERTIONS $status"
+          python engine/tools/compare_solvers.py restore --solver engine/build/vtsimnx_solver
+      - name: Replay exact wet-coil inputs under default and explicit control switches
+        run: |
+          python - <<'PY'
+          import json, os, shutil, subprocess, tempfile
+          from pathlib import Path
+          import numpy as np
+          from engine.tools.compare_solvers import BETA_KEYS, MODES
+          targets = {
+              "3a83e7381eb5cb9be2fa24e1069ac8cc644700081d0981fee4ac731c8d1f9280": "wet_coil_aoaf",
+              "8ee42261e81b03e1f846c7753b4664e1843677736bd7bd4440a31ecc0f44f857": "wet_coil_bf_fixed",
+              "e5cfa1e16f07ebe588c7d38fbade8fd206a26584c4011cb75dbeabbf1a26c461": "wet_coil_bf",
+          }
+          rows = []
+          def run(exe, case, flags):
+              env = os.environ.copy()
+              for key in BETA_KEYS:
+                  env.pop("VTSIMNX_BETA_"+key,None)
+              for key, value in flags.items():
+                  assert key in BETA_KEYS
+                  assert value in (MODES if key=="COUPLING" else ("0","1"))
+                  env["VTSIMNX_BETA_"+key] = value
+              env["VTSIMNX_AIRCON_PROFILE"]="1"
+              with tempfile.TemporaryDirectory() as tmp:
+                  root=Path(tmp)
+                  shutil.copy(case, root/"input.json")
+                  side=case.with_suffix(".series.f64.bin")
+                  if side.exists():
+                      shutil.copy(side,root/"input.series.f64.bin")
+                  p=subprocess.run([str(exe.resolve()),"input.json","output.json"],cwd=root,
+                                   env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=120)
+                  meta=json.loads((root/"output.json").read_bytes())
+                  assert meta["status"]=="ok", meta.get("error_code",p.returncode)
+                  art=root/meta["artifact_dir"]
+                  schema=json.loads((art/"schema.json").read_bytes())
+                  length=int(schema["length"])
+                  assert length==10
+                  def read(field,key):
+                      desc=schema["series"][field]
+                      path=art/meta["result_files"][field]
+                      assert path.stat().st_size==4*length*len(desc["keys"])
+                      result=np.fromfile(path,"<f4").reshape(length,-1)[:,desc["keys"].index(key)].astype(float)
+                      assert np.isfinite(result).all()
+                      return result
+                  t=read("thermal_temperature","room")
+                  x=read("humidity_x","room")
+                  ts=read("thermal_temperature","AC")
+                  xs=read("humidity_x","AC")
+                  ti=read("thermal_temperature","return")
+                  xi=read("humidity_x","return")
+                  q=read("vent_flow_rate","return->AC")
+                  qs=read("aircon_sensible_heat","AC")
+                  ql=read("aircon_latent_heat","AC")
+                  power=read("aircon_power","AC")
+                  cop=read("aircon_cop","AC")
+                  # The exact fixture's independent heat/water/energy ledgers
+                  # and tolerances from test_coil_boundary.py. No result values
+                  # derived from the other solver as the physical reference.
+                  outdoor=np.array([36,35,34,37,35,36,37,32,35,35],float)
+                  mdot=1.2*q
+                  demand=(500+.024*1006)*(outdoor-t)-240000/3600*np.diff(t,prepend=27.)
+                  water=48/3600*np.diff(x,prepend=.018)-.024*(.018-x)+mdot*(x-xs)
+                  h=lambda T,X:1006*T+(2500800+1846*T)*X
+                  errors={"room_sensible_W":float(np.max(abs(mdot*1006*(t-ts)-demand))),
+                          "room_water_kg_s":float(np.max(abs(water))),
+                          "coil_enthalpy_W":float(np.max(abs(qs+ql-mdot*(h(t,x)-h(ts,xs))))),
+                          "power_COP_W":float(np.max(abs(qs+ql-power*cop))),
+                          "capacity_max_W":float(np.max(qs+ql))}
+                  physical=(errors["room_sensible_W"]<=.03 and errors["room_water_kg_s"]<=3e-8
+                            and errors["coil_enthalpy_W"]<=.05 and errors["power_COP_W"]<=.02
+                            and errors["capacity_max_W"]<=7664.646+.01)
+                  profile=meta["metrics"]["aircon_profile"]
+                  assert profile.get("omitted",0)==0
+                  summary=[]
+                  for raw in profile["rows"]:
+                      v=dict(zip(profile["columns"],raw))
+                      if v.get("step_1based") not in (8,9,10):
+                          continue
+                      units=[]
+                      for row in v["units"]:
+                          vals=dict(zip(profile["unit_columns"],row))
+                          units.append({k:vals.get(k) for k in ("key","mode","state_before","required_W",
+                                      "state_after","processed_W","max_W","fan_m3_s","target_m3_s")})
+                      summary.append({k:v.get(k) for k in ("step_1based","outer","exit","reason_mask","boosts")} |
+                                     {"units":units})
+                  # Report only fixture control-decision lines, grouped by
+                  # completed timestep; not raw logs or input JSON.
+                  step=1
+                  events=[]
+                  markers=("能力判定: 最大側風量","DUCT_CENTRAL風量補正","PTX numerical fan probe",
+                           "最大処理熱量=","duct-fan-only")
+                  for line in (art/"solver.log").read_text().splitlines():
+                      if step in (8,9,10) and any(m in line for m in markers):
+                          events.append({"step":step,"event":line.strip()[:400]})
+                      if "タイムステップ終了" in line:
+                          step+=1
+                  values={str(i+1):{"room_C":float(t[i]),"return_C":float(ti[i]),"outlet_C":float(ts[i]),
+                         "room_x":float(x[i]),"return_x":float(xi[i]),"outlet_x":float(xs[i]),"flow_m3s":float(q[i]),
+                         "sensible_W":float(qs[i]),"latent_W":float(ql[i]),"power_W":float(power[i])}
+                         for i in (7,8,9)}
+                  return {"physical_ledgers":physical,"errors":errors,"values":values,"control":summary,"events":events}
+          for key,label in targets.items():
+              case=Path("cases")/(key+".json")
+              assert case.is_file(), f"missing exact recorded input: {label}"
+              modes=[("default",{})]
+              for mode in sorted(case.parent.glob(key+".*.mode")):
+                  flags=dict(line.split("=",1) for line in mode.read_text().splitlines() if line)
+                  modes.append((mode.stem.split(".")[-1],flags))
+              assert len(modes)>1, "explicit original test switches not reproduced"
+              for mode,flags in modes:
+                  for solver in ("base","strict"):
+                      try:
+                          row={"case":label,"input":key,"mode":mode,"flags":flags,"solver":solver} | run(Path(solver)/"vtsimnx_solver",case,flags)
+                      except Exception as exc:
+                          row={"case":label,"mode":mode,"solver":solver,"error":f"{type(exc).__name__}: {exc}"}
+                      rows.append(row)
+                      print("WET_FLOW_ATTRIBUTION",json.dumps(row,ensure_ascii=False,allow_nan=False),flush=True)
+          Path("wet-flow-attribution.json").write_text(json.dumps(rows,ensure_ascii=False,indent=2,allow_nan=False))
+          assert all("error" not in row and row["physical_ledgers"] for row in rows)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: wet-flow-attribution
+          path: wet-flow-attribution.json
+          if-no-files-found: error
