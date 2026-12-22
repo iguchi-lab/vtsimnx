@@ -41,3 +41,20 @@ def test_default_remote_return_minimum_command(heating, tmp_path, monkeypatch):
     for i in (6, 8):
         assert heat[i] == 0. and abs(flow[i]) < 1e-5
     assert heat[9] > 0.
+
+
+@pytest.mark.parametrize("method", ["bf_fixed", "bf", "coil_aoaf"])
+def test_default_capacity_recovers_sensible_command_within_step(method, tmp_path, monkeypatch):
+    from tests_py.test_coil_boundary import solve as solve_coil
+
+    # The unflagged run must satisfy the unchanged independent room heat,
+    # water, coil enthalpy, power and equipment capacity ledgers in solve_coil.
+    _, data = solve_coil(method, 3600, True, tmp_path, monkeypatch, explicit=False)
+    flow = data[-1]
+    # The last two hours have identical temperature demand after the higher
+    # load arrives. A provisional full-flow capacity probe must not become
+    # the final fan command for one hour before returning to the sensible law.
+    np.testing.assert_allclose(data[1, 8:10], 27., atol=1e-4, rtol=0)
+    assert 0. < flow[7] < flow[8]
+    assert flow[8] == pytest.approx(flow[9], abs=2e-6, rel=0.)
+    assert data[4, 4] == 0. and abs(flow[4]) < 1e-5
