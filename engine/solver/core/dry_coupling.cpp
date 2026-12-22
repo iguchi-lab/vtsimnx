@@ -1543,22 +1543,29 @@ struct Model {
     }
 
     bool checkFull(const Vec& y, const Evaluation& ev, Result& result, bool direct) {
+        // Distinguish a physical reconstruction rejection from a converged
+        // reduced residual. This is diagnostic only: every gate is unchanged.
+        const auto failure = [&](const std::string& reason, double defect = 0.) {
+            result.stalledRow = "full:" + reason;
+            result.stalledResidual = defect;
+            return false;
+        };
         if (direct) stagedFlows.reserve(boost::num_edges(vg));
         if (cache) {
-            if (!cache->schur.expand(y.segment(np,nt),x)) return false;
+            if (!cache->schur.expand(y.segment(np,nt),x)) return failure("wall_recovery");
         } else x.assign(y.data()+np, y.data()+np+nt);
         std::vector<double> residual = full.b;
         for (std::size_t i=0; i<x.size(); ++i) {
-            if (!std::isfinite(x[i]) || x[i] <= -80 || x[i] >= 120) return false;
+            if (!std::isfinite(x[i]) || x[i] <= -80 || x[i] >= 120) return failure("temperature",x[i]);
             residual[i] *= -1;
             for (std::size_t k=0; k<full.A[i].size(); ++k)
                 residual[i] += full.A[i][k] * x[full.colIndices[i][k]];
         }
         for (const auto& c : controls) {
             const double m = c.inletMass(ev);
-            if (!(m > archenv::FLOW_RATE_MIN)) return false;
+            if (!(m > archenv::FLOW_RATE_MIN)) return failure("equipment_inlet_mass",m);
             const double excess=equipmentDefect(c,x[c.inlet],x[c.coil],humidityAt(ev,retained[c.inlet]),m);
-            if (!std::isfinite(excess)) return false;
+            if (!std::isfinite(excess)) return failure("equipment_defect",excess);
             residual[c.coil] = std::max(c.sign*(x[c.room]-c.target),excess) *
                 std::max(1.,m*archenv::SPECIFIC_HEAT_AIR);
         }
@@ -1578,28 +1585,29 @@ struct Model {
                 if (tg[v].calc_x && tg[v].type=="normal" && tg[v].v>0. &&
                     !aircon::latent::unsaturatedBeforeAndAfterSerialization(x[i],ev.humidity[v])) {
                     const auto& ctx=water->network.humiditySolverContext();
-                    if (!ctx.roomCondensationActive || !tg[v].calc_t || !ctx.rowByVertex.count(v)) return false;
+                    if (!ctx.roomCondensationActive || !tg[v].calc_t || !ctx.rowByVertex.count(v))
+                        return failure("room_saturation:"+tg[v].key,ev.humidity[v]);
                 }
             }
         }
         if (duct && duct->limited) {
             const int coil = outlets.front(), room = full.colIndices[coil].front();
             if (duct->sign*(x[room]-full.b[coil]) >= 0. || !std::isfinite(ev.coilHeat) ||
-                std::abs(y[np+nt+1]-duct->limitSpeed()) > 1e-8) return false;
+                std::abs(y[np+nt+1]-duct->limitSpeed()) > 1e-8) return failure("duct_limit",ev.coilHeat);
             residual[coil] = ev.coilHeat - duct->maximum;
         }
         // Wall recovery only fills eliminated temperatures. No ventilation
         // endpoint is eliminated, so its mass flow is exactly the evaluated one.
-        if (ev.flows.size() != boost::num_edges(vg)) return false;
+        if (ev.flows.size() != boost::num_edges(vg)) return failure("flow_count",ev.flows.size());
         std::size_t k = 0;
         for (auto e : boost::make_iterator_range(boost::edges(vg))) {
             const auto a = boost::source(e,vg), b = boost::target(e,vg);
             const double ta = ti[a] >= 0 ? x[ti[a]] : vg[a].current_t;
             const double tb = ti[b] >= 0 ? x[ti[b]] : vg[b].current_t;
             const auto& f = ev.flows[k++];
-            if (!std::isfinite(f.volume) || !std::isfinite(f.mass)) return false;
+            if (!std::isfinite(f.volume) || !std::isfinite(f.mass)) return failure("flow_nonfinite",f.volume);
             if (direct) {
-                if (!std::isfinite(f.ratio)) return false;
+                if (!std::isfinite(f.ratio)) return failure("flow_density",f.ratio);
                 stagedFlows.push_back({e,f.volume,f.ratio});
             }
             const int to = f.volume > 0 ? ti[b] : ti[a];
@@ -1627,19 +1635,25 @@ struct Model {
                 if (eq.unsupportedFrozen || (eq.liquid>0.)!=wet ||
                     (wet && (!(outlet.t>0.) || dry.state.x<outlet.x)) ||
                     std::abs(outlet.t-eq.air.t)>recoveryTol ||
-                    std::abs(outlet.x-eq.air.x)>water->tolerance) return false;
+                    std::abs(outlet.x-eq.air.x)>water->tolerance)
+                    return failure("hrv_phase:"+tg[r.target].key+":wet="+std::to_string(wet)+
+                        ":frozen="+std::to_string(eq.unsupportedFrozen)+
+                        ":dT="+std::to_string(outlet.t-eq.air.t),outlet.x-eq.air.x);
                 residual[i]+=wetEquation(dry.state,outlet,wet).residual-outlet.t;
                 result.wetRecoveryRows+=static_cast<int>(wet);
             } else residual[i]-=recoveryTemperature(r,ev,temperature).value;
             residual[i] *= heatTol/recoveryTol;
             if (water && !aircon::latent::unsaturatedBeforeAndAfterSerialization(
-                    temperature(r.target),ev.humidity[r.target])) return false;
+                    temperature(r.target),ev.humidity[r.target]))
+                return failure("hrv_saturation:"+tg[r.target].key+":T="+
+                    std::to_string(temperature(r.target)),ev.humidity[r.target]);
         }
         for (double r : residual) {
-            if (!std::isfinite(r)) return false;
+            if (!std::isfinite(r)) return failure("heat_nonfinite",r);
             result.fullHeatResidual = std::max(result.fullHeatResidual,std::abs(r));
         }
-        return result.fullHeatResidual <= heatTol;
+        if (result.fullHeatResidual > heatTol) return failure("heat_residual",result.fullHeatResidual);
+        return true;
     }
 };
 

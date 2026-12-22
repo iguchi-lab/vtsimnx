@@ -175,8 +175,12 @@ def test_default_capacity_boost_retains_airflow_and_room_balance(standard, tmp_p
     def series(name, key="AC"):
         return np.asarray(read_series(art, out, name, key), dtype=float)
 
-    event = "ductCoolingLimited=1" if standard else "能力判定: 最大側風量で要求設定を再評価"
-    assert event in (art / "solver.log").read_text()
+    # The unified PTX path can enforce the same capability bound without
+    # first overshooting it to trigger the legacy fan retry. Retain evidence
+    # of actual capacity-limited operation and every independent balance below.
+    log = (art / "solver.log").read_text()
+    assert ("ductCoolingLimited=1" in log or
+            (not standard and "能力判定: 最大側風量で要求設定を再評価" in log))
     room = series("thermal_temperature", "room")
     flow = series("vent_flow_rate", "return->AC")
     sensible = series("aircon_sensible_heat")
