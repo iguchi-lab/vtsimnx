@@ -1395,25 +1395,34 @@ struct Model {
                 return equipmentDefect(c,t,s,xIn,flow);
             };
             const double excess = defect(y[j],y[i],xi,m);
-            if (excess <= c.sign*out.residual[i]) continue;
-            constexpr double h = 1e-5, dx = 1e-8;
-            const double dm = std::min(1e-7,0.25*m);
-            out.residual[i] = c.sign*excess;
-            out.jac.row(i).setZero();
-            out.jac(i,j) = c.sign*(defect(y[j]+h,y[i],xi,m)-defect(y[j]-h,y[i],xi,m))/(2*h);
-            out.jac(i,i) = c.sign*(defect(y[j],y[i]+h,xi,m)-defect(y[j],y[i]-h,xi,m))/(2*h);
-            const double dM = (defect(y[j],y[i],xi,m+dm)-defect(y[j],y[i],xi,m-dm))/(2*dm);
-            for (const auto& [k,direction] : c.supply)
-                if (direction*out.flows[k].mass > 0.)
-                    addFlowColumns(out.jac,i,k,c.sign*dM*direction,out,&sensitivity);
-            if (water) {
-                const double dX = (defect(y[j],y[i],xi+dx,m)-excess)/dx;
-                addReducedHumidityColumn(out,&sensitivity,i,retained[c.inlet],c.sign*dX);
+            if (excess > c.sign*out.residual[i]) {
+                constexpr double h = 1e-5, dx = 1e-8;
+                const double dm = std::min(1e-7,0.25*m);
+                out.residual[i] = c.sign*excess;
+                out.jac.row(i).setZero();
+                out.jac(i,j) = c.sign*(defect(y[j]+h,y[i],xi,m)-defect(y[j]-h,y[i],xi,m))/(2*h);
+                out.jac(i,i) = c.sign*(defect(y[j],y[i]+h,xi,m)-defect(y[j],y[i]-h,xi,m))/(2*h);
+                const double dM = (defect(y[j],y[i],xi,m+dm)-defect(y[j],y[i],xi,m-dm))/(2*dm);
+                for (const auto& [k,direction] : c.supply)
+                    if (direction*out.flows[k].mass > 0.)
+                        addFlowColumns(out.jac,i,k,c.sign*dM*direction,out,&sensitivity);
+                if (water) {
+                    const double dX = (defect(y[j],y[i],xi+dx,m)-excess)/dx;
+                    addReducedHumidityColumn(out,&sensitivity,i,retained[c.inlet],c.sign*dX);
+                }
             }
-            // A limited coil must also satisfy the heat tolerance in watts.
-            const double scale = std::max(1.,m * archenv::SPECIFIC_HEAT_AIR);
+            // Scale both branches of max(target defect, capacity defect)
+            // identically, in W-equivalent units. Scaling only the capacity
+            // branch creates a discontinuity right where the active row
+            // changes. Include the derivative of the mass-dependent scale.
+            constexpr double cp = archenv::SPECIFIC_HEAT_AIR;
+            const double scale = std::max(1.,m*cp);
+            const double unscaled = out.residual[i];
             out.residual[i] *= scale;
             out.jac.row(i) *= scale;
+            if (m*cp>1.) for (const auto& [k,direction] : c.supply)
+                if (direction*out.flows[k].mass > 0.)
+                    addFlowColumns(out.jac,i,k,unscaled*cp*direction,out,&sensitivity);
         }
     }
 
@@ -1534,7 +1543,8 @@ struct Model {
             if (!(m > archenv::FLOW_RATE_MIN)) return false;
             const double excess=equipmentDefect(c,x[c.inlet],x[c.coil],humidityAt(ev,retained[c.inlet]),m);
             if (!std::isfinite(excess)) return false;
-            residual[c.coil] = std::max(c.sign*(x[c.room]-c.target),excess);
+            residual[c.coil] = std::max(c.sign*(x[c.room]-c.target),excess) *
+                std::max(1.,m*archenv::SPECIFIC_HEAT_AIR);
         }
         if (water) {
             if (water->appliedPhaseHeat) core::humidity::forEachPhaseHeat(tg,water->terms,
@@ -2081,6 +2091,24 @@ static bool supportsTrial(const SimulationConstants& c, Method method, bool duct
     return c.pressureCalc && c.temperatureCalc && (!c.humidityCalc || method == Method::CoupledNewton);
 }
 
+// Report the largest normalized equation on a failed full PTX update.
+// This is diagnostic only and does not alter the candidate or acceptance.
+void recordStalledRow(const Model& model, const Evaluation& ev, Result& result) {
+    if (ev.residual.size()==0 || !ev.residual.allFinite()) return;
+    Vec normalized = ev.residual.cwiseAbs();
+    normalized.head(model.np) /= massTol;
+    normalized.tail(normalized.size()-model.np) /= heatTol;
+    Eigen::Index row;
+    normalized.maxCoeff(&row);
+    result.stalledResidual = ev.residual[row];
+    if (row<model.np) {
+        for (auto v : boost::make_iterator_range(boost::vertices(model.vg)))
+            if (model.pi[v]==row) { result.stalledRow = "P:" + model.vg[v].key; break; }
+    } else if (row<model.np+model.nt)
+        result.stalledRow = "T:" + model.tg[model.retained[row-model.np]].key;
+    else result.stalledRow = "equipment";
+}
+
 // Keep the original convergence criteria in one place for both accepted
 // iterates and optional accuracy polishing.
 bool acceptableResidual(const Evaluation& ev, const SimulationConstants& c, bool direct) {
@@ -2184,10 +2212,12 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
             // temperature. A bounded trial must still prove unmet demand.
             ductTrial.failedSetpoint = true;
             if (ductTrial.tryLimit(ev)) continue;
+            recordStalledRow(model,ev,result);
             estimateFanLoads(model,y,ev,result);
             return reject("newton_step");
         }
     }
+    recordStalledRow(model,ev,result);
     estimateFanLoads(model,y,ev,result);
     return reject("iteration_limit");
 }
@@ -2267,7 +2297,8 @@ bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
              << " controlOnly=" << (controlOnly && *controlOnly && result.accepted)
              << " provisional=" << (result.provisional ? result.provisional : "none")
              << " mass=" << result.massResidual << " heat=" << result.heatResidual
-             << " fullHeat=" << result.fullHeatResidual << " direct=" << (direct && result.accepted) << '\n';
+             << " fullHeat=" << result.fullHeatResidual << " direct=" << (direct && result.accepted)
+             << " stalledRow=" << result.stalledRow << " stalledResidual=" << result.stalledResidual << '\n';
     return direct && result.accepted;
 }
 } // namespace beta_coupling

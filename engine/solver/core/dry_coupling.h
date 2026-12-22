@@ -2,6 +2,7 @@
 
 #include <optional>
 #include <string_view>
+#include <string>
 #include "network/ventilation_network.h"
 #include "network/thermal_network.h"
 
@@ -58,6 +59,8 @@ struct Result {
     double fullHeatResidual = 0.0;
     double massResidual = 0.0;
     double heatResidual = 0.0;
+    std::string stalledRow;
+    double stalledResidual = 0.0;
 };
 
 // Warm starts only seed ventilation. DirectNewton and CoupledNewton also commit thermal unknowns
