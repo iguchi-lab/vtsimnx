@@ -1,7 +1,7 @@
-name: PTX V23 maximum-difference attribution
+name: PTX V23 manifest-based maximum-difference attribution
 on:
   push:
-    branches: [ptx-v23-difference-attribution]
+    branches: [ptx-v23-difference-manifest-diagnostic]
 permissions:
   actions: read
   contents: read
@@ -91,16 +91,29 @@ jobs:
                   if meta["status"] != "ok":
                       raise RuntimeError(str(meta.get("error_code","solver error")))
                   art = root/meta["artifact_dir"]
-                  schema = json.loads((art/"schema.json").read_bytes())["series"]
+                  schema = json.loads((art/"schema.json").read_bytes())
+                  length = int(schema["length"])
+                  files = meta["result_files"]
                   data = {}
-                  for field, desc in schema.items():
+                  for field, desc in schema["series"].items():
                       keys = desc["keys"]
-                      path = art/(field.replace("_", ".", 1)+".f32.bin")
-                      if not path.exists():
-                          raise RuntimeError(f"missing schema series {field}")
+                      # Mirror the engine's read_series_matrix contract rather than
+                      # deriving filenames from series names. Empty columns have
+                      # no samples; a present file must nevertheless be empty.
                       if not keys:
+                          if field in files:
+                              empty_path = art/files[field]
+                              if not empty_path.is_file() or empty_path.stat().st_size:
+                                  raise RuntimeError(f"invalid zero-column series {field}")
                           continue
-                      matrix = np.fromfile(path, "<f4").reshape(-1, len(keys)).astype(float)
+                      if field not in files:
+                          raise RuntimeError(f"missing manifest series {field}")
+                      path = art/files[field]
+                      if not path.is_file():
+                          raise RuntimeError(f"missing manifest file {field}: {files[field]}")
+                      if path.stat().st_size != 4 * length * len(keys):
+                          raise RuntimeError(f"schema size mismatch {field}: {path.stat().st_size}")
+                      matrix = np.fromfile(path, "<f4").reshape(length, len(keys)).astype(float)
                       for i, key in enumerate(keys):
                           data[(field, key)] = matrix[:, i]
                   return data
@@ -153,10 +166,19 @@ jobs:
           if len(results)!=len(targets) or any("error" in row or row["missing"] or not row["maxima"] for row in results):
               raise SystemExit("Attribution incomplete")
           PY
-      - name: Verify unchanged physical assertions with PTX binary
+      - uses: actions/checkout@v4
+        if: always()
+        with:
+          ref: 416a360c8e578074e3f30039c170ba958e2169f6
+          path: candidate-tests
+      - name: Verify fixed V23 candidate physical assertions with PTX binary
         if: always()
         run: |
-          cp strict/vtsimnx_solver engine/build/vtsimnx_solver
+          mkdir -p candidate-tests/engine/build
+          cp strict/vtsimnx_solver candidate-tests/engine/build/vtsimnx_solver
+          cd candidate-tests
+          git rev-parse HEAD
+          export PYTHONPATH="$PWD:$PWD/engine"
           cd engine
           python -m pytest -q --tb=line --junitxml=diff-physical.xml \
             'tests_py/physics/test_hrv_05p_winter.py::test_two_erv_winter_history[sensible-8-1416]' \
@@ -171,5 +193,5 @@ jobs:
           name: diff-attribution
           path: |
             diff-attribution.json
-            engine/diff-physical.xml
+            candidate-tests/engine/diff-physical.xml
           if-no-files-found: error
