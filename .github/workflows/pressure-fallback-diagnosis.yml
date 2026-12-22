@@ -1,4 +1,4 @@
-name: Issue 416 final Tokyo audits
+name: Issue 416 unified Tokyo validation
 on:
   pull_request:
     branches: [main]
@@ -12,7 +12,7 @@ jobs:
     timeout-minutes: 120
     strategy:
       fail-fast: false
-      max-parallel: 16
+      max-parallel: 20
       matrix:
         method: [sensible, enthalpy]
         density: [dry]
@@ -39,20 +39,20 @@ jobs:
           python -m scripts.paired_tokyo --verify-weather
           bash engine/scripts/install_solver_apt_deps.sh
           python -m pip install ".[dev,engine]"
-      - name: Candidate from PR 726
+      - name: Candidate from PR 730
         uses: actions/download-artifact@v4
         with:
           name: solver-release
           path: native
           github-token: ${{ secrets.GITHUB_TOKEN }}
-          run-id: 50938574742
+          run-id: 50942842624
       - name: Download matched baseline (main or earlier density solver)
         uses: actions/download-artifact@v4
         with:
           name: solver-release
           path: baseline
           github-token: ${{ secrets.GITHUB_TOKEN }}
-          run-id: ${{ matrix.density == 'moist' && '50932917645' || '50917695669' }}
+          run-id: ${{ matrix.density == 'moist' && '50941555144' || '50917695669' }}
       - name: Compare same input, original residual criteria
         env:
           PYTHONPATH: ".:engine"
