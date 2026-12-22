@@ -50,6 +50,8 @@ struct Result {
     int iterations = 0;
     int evaluations = 0;
     int physicalMeritSteps = 0; // accepted numerical search steps, not physical acceptance
+    int fdJacobianBuilds = 0; // center-difference builds, counted once per unchanged iterate
+    int analyticMeritSteps = 0; // subset of physicalMeritSteps (analytic linearization)
     int setpoints = 0, recoveryRows = 0, wetRecoveryRows = 0;
     int pressures = 0;
     int humidities = 0; // eliminated linear water rows, if any
