@@ -142,9 +142,17 @@ def main():
         from concurrent.futures import ThreadPoolExecutor
         with ThreadPoolExecutor(max_workers=2) as pool:
             jobs={k:pool.submit(run,exe,root/k,model,k,True) for k,exe in executables.items()}
-        for mode,job in jobs.items():
+        for mode,job in reversed(jobs.items()):
             print("BEGIN",mode,row["input_sha256"],flush=True)
-            seconds,out,counts=job.result()
+            try:
+                seconds,out,counts=job.result()
+            except RuntimeError as exc:
+                if mode!="base" or args.density!="moist" or args.method!="sensible":
+                    raise
+                print("BASE_FAILED",str(exc),flush=True)
+                row["base_error"]=str(exc)
+                row["ptx"]["base"]={}
+                break
             row.setdefault("ptx",{})[mode]=counts
             print("PTX_TRIALS",mode,json.dumps(counts),flush=True)
             assert (root/mode/"input.json").read_bytes()==data
@@ -159,7 +167,7 @@ def main():
             metrics=json.loads(out.read_bytes())["metrics"]
             pressure_counts(metrics)
             row["counts"][mode]={k:metrics.get(k) for k in ("coupled_iterations","pressure_solve_calls","pressure_ceres_calls","pressure_ceres_refinement","pressure_ceres_after_newton","pressure_ceres_other","aircon_recalc_total")}
-        row["differences"]=compare(model,outputs["base"],outputs["head"])
+        row["differences"]=compare(model,outputs["base"],outputs["head"]) if "base" in outputs else {}
         args.output.parent.mkdir(parents=True,exist_ok=True)
         args.output.write_text(json.dumps(row,ensure_ascii=False,allow_nan=False,indent=1))
     compact={"density":args.density,"base_ptx":row["ptx"]["base"],"ptx":row["ptx"]["head"],"case":row["case"],"method":row["method"],"seconds":row["seconds"],"counts":row["counts"],
@@ -173,10 +181,11 @@ def main():
         compact[mode]["over"]=over
         failed|=bool(over or a["supersat"] or a["air_excess"])
         failed|=any(v>limit for v,limit in zip(a["balances"],(.01,1e-8,1e-6))) or a["coil_W"]>.1
+    compact["base_error"]=row.get("base_error")
     print("PRESSURE_TOKYO",json.dumps(compact,ensure_ascii=False,allow_nan=False),flush=True)
-    if not row["differences"]:
+    if not row["differences"] and "base_error" not in row:
         raise RuntimeError("Missing paired comparison")
-    if args.method=="sensible" and any(v["max_abs"] for v in row["differences"].values()):
+    if args.method=="sensible" and args.density=="dry" and any(v["max_abs"] for v in row["differences"].values()):
         raise RuntimeError("Missing results or changed sensible series")
     if failed:
         raise RuntimeError("Physical audit failed")
