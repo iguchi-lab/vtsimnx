@@ -1,0 +1,87 @@
+name: PTX wet coil difference attribution
+on:
+  push:
+    branches: [ptx-outer-wet-coil-attribution]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  diagnostic:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      PYTHONPATH: ".:engine"
+      VTSIMNX_AIRCON_PROFILE: "1"
+      PYTHONHASHSEED: "0"
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: e3bcabed1f06081f577b5d58fad9b1c5b6d335db
+      - uses: actions/checkout@v4
+        with:
+          ref: 5946fef67bde5e364e77a1b5773dcadef828569b
+          path: pinned-diagnostic
+          sparse-checkout: |
+            scripts/ptx_outer_wet_coil_attribution.py
+            scripts/ptx_outer_house_attribution.py
+            scripts/verify_tokyo_matrix.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@v4
+        with:
+          ref: b1a2f10aaab39b1ff70dc5dc7f3908b8fe6de86b
+          path: pinned-probe
+          sparse-checkout: engine/tools/compare_solvers.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@v4
+        with:
+          ref: b4c7c667d80082f4348ff1f54d3709505c907f42
+          path: pinned-attribution
+          sparse-checkout: scripts/ptx_manifest_attribution.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-python@v4
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50969988116
+          name: solver-release
+          path: base
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 51177557450
+          name: strict-binary
+          path: first
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 51183814841
+          name: strict-binary
+          path: compat
+      - name: Record exact inventory inputs and replay against fixed binaries
+        run: |
+          bash engine/scripts/install_solver_apt_deps.sh
+          python -m pip install ".[dev,engine]"
+          chmod +x base/vtsimnx_solver first/vtsimnx_solver compat/vtsimnx_solver
+          sha256sum base/vtsimnx_solver first/vtsimnx_solver compat/vtsimnx_solver
+          cp pinned-probe/engine/tools/compare_solvers.py engine/tools/compare_solvers.py
+          test "$(git hash-object engine/tools/compare_solvers.py)" = "13da530aeaea3a3d4c4d10634d083a97c4f6f81f"
+          cp pinned-attribution/scripts/ptx_manifest_attribution.py scripts/ptx_manifest_attribution.py
+          test "$(git hash-object scripts/ptx_manifest_attribution.py)" = "3d3605b7acc79588a2eefacb205a193079f294d5"
+          cp pinned-diagnostic/scripts/*.py scripts/
+          mkdir -p engine/build
+          cp base/vtsimnx_solver engine/build/
+          python engine/tools/compare_solvers.py record --solver engine/build/vtsimnx_solver --cases "$PWD/cases"
+          (cd engine && python -m pytest 'tests_py/test_coil_boundary.py::test_wet_coil[3600-bf_fixed]' 'tests_py/test_coil_boundary.py::test_wet_coil[3600-bf]' 'tests_py/test_coil_boundary.py::test_wet_coil[3600-coil_aoaf]' -q) || echo '::warning::Baseline tests are input generators only; fixed case hash and replay are required below.'
+          python engine/tools/compare_solvers.py restore --solver engine/build/vtsimnx_solver
+          python -m py_compile scripts/ptx_outer_wet_coil_attribution.py
+          python -m scripts.ptx_outer_wet_coil_attribution
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: outer-wet-coil-attribution
+          path: outer-wet-coil.json
+          if-no-files-found: error
