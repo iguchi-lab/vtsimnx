@@ -344,12 +344,6 @@ static bool prepareDuctTrial(simulation::Context& ctx, simulation::InnerCoupling
     return wetDuct;
 }
 
-// Only a controller-prescribed new wet-duct boundary earns a retry.
-static bool retryMoistDuctBoundary(bool wetDuct, simulation::AirconIterationAction action) {
-    return wetDuct && (action == simulation::AirconIterationAction::RecomputeForSupplyHumidity ||
-                       action == simulation::AirconIterationAction::RecomputeForFlow);
-}
-
 static void setTrialRelaxation(simulation::Context& ctx, simulation::InnerCouplingContext& innerCtx,
                                const simulation::AirconIterationBudget& budget, bool wetDuct,
                                bool dampDuctRetry, unsigned consecutiveRejections) {
@@ -550,12 +544,7 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
                     "Aircon supply humidity boundary did not converge at step " + std::to_string(ctx.simulationTimestepIndex));
             }
             if (airconAction != simulation::AirconIterationAction::Accept) {
-                // The controller has changed the actual boundary. The
-                // next solve may reuse the same coupled equations rather
-                // than falling back to repeated sequential humidity updates.
-                // Only the opt-in, eligible, setpoint-controlled wet duct
-                // can select that mode; bracket/rejection/damping still gate it.
-                innerCtx.retryMoistDuctBoundary = retryMoistDuctBoundary(wetDuct, airconAction);
+                innerCtx.changedBoundary = simulation::airconPassName(airconAction);
                 recordPass(simulation::airconPassName(airconAction));
                 logAirconRecompute(ctx.logs, logEnabled);
                 continue;

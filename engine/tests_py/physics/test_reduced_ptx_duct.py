@@ -1,4 +1,4 @@
-"""Fixed fan-setting reduced PTX for a temperature-priority heating duct."""
+"""Fixed fan-setting reduced PTX for a temperature-priority heating or cooling duct."""
 from copy import deepcopy
 from datetime import datetime, timedelta
 
@@ -68,10 +68,32 @@ def material_balance(s,ref,initial,t,x,to,dt):
     [(b,r,None) for b in ("mass","volume","moist") for r in (None,"sensible","total")] +
     [("moist","total",x) for x in (.002,.007)])
 def test_reduced_ptx_duct_heating(dt,balance,recovery,material,solver_workdir,monkeypatch):
+    check_duct(dt, balance, recovery, material, monkeypatch, mode="HEATING", method="rh95")
+
+
+@pytest.mark.parametrize("dt", [60,3600])
+@pytest.mark.parametrize("balance,method,recovery,material",
+    [(b,m,r,None) for b in ("mass","volume","moist") for m in ("rh95","bf","coil_aoaf")
+     for r in (None,"sensible","total")] + [(b,"bf","total",x) for b in ("mass","moist") for x in (.009,.017)])
+def test_reduced_ptx_duct_cooling(dt,balance,method,recovery,material,solver_workdir,monkeypatch):
+    check_duct(dt, balance, recovery, material, monkeypatch, mode="COOLING", method=method)
+
+
+def check_duct(dt, balance, recovery, material, monkeypatch, *, mode, method):
+    """Compare against sequential calculation and reconstruct physical balances."""
     from tests_py.test_humidistat_fan_network import fan_case
 
-    raw=fan_case(control="temperature_priority")
-    n=10
+    raw=fan_case(method,control="temperature_priority")
+    heating = mode == "HEATING"
+    if heating:
+        t0, x0, temp_tol, humidity_tol = 22., .004, .03, 2e-7
+        to=np.array([15.,15.,15.,14.,14.,13.,13.,15.,15.,15.])
+        xo=np.full(len(to),.003)
+    else:
+        t0, x0, temp_tol, humidity_tol = 27., .014, .04, 5e-7
+        to=np.array([32.,32.,33.,33.,34.,34.,33.,32.,32.,33.])
+        xo=np.full(len(to),.016)
+    n=len(to)
     sim=raw["simulation"]
     sim["index"].update(length=n,timestep=dt,end=(datetime(2000,1,1)+timedelta(seconds=(n-1)*dt)).isoformat())
     sim["coupling"]={"moisture_enabled":True,"moist_enthalpy_enabled":True}
@@ -80,111 +102,14 @@ def test_reduced_ptx_duct_heating(dt,balance,recovery,material,solver_workdir,mo
         balance="mass"
         sim.update(ventilation_density="moist",ventilation_opening_density="upwind")
     sim["ventilation_balance"]=balance
-    to=np.array([15.,15.,15.,14.,14.,13.,13.,15.,15.,15.])
-    xo=np.full(n,.003)
     raw["nodes"][0].update(t=to.tolist(),x=xo.tolist())
     for node in raw["nodes"][1:]:
-        node.update(t=22.,x=.004)
+        node.update(t=t0,x=x0)
     raw["nodes"][1].update(calc_p=False,thermal_mass=240000.)
     raw["nodes"][2]["v"]=0.
     for branch in raw["ventilation_branches"][-2:]:
         branch["area"]=.09
-    raw["aircon"][0].update(pre_temp=22.,mode=["HEATING"]*n)
-    eta_x=.6 if recovery=="total" else 0.
-    if recovery:
-        raw["heat_recovery_vent"]=[dict(key="H",outdoor="outside",room="room",
-                                           recovery=recovery,eta_t=.8,eta_x=eta_x,vol=.015)]
-
-    ref,s,log=duct_pair(raw,material,monkeypatch)
-    accepted=[line for line in log.splitlines() if "[beta-coupling] newton_moist_coupled accepted=1" in line]
-    nx=(6 if recovery else 4) + int(material is not None)
-    assert any("setpoints=1 " in line and f"xEliminated={nx} " in line and
-               (not recovery or "recoveryRows=2 " in line) for line in accepted),log[-12000:]
-    assert "Supersaturation:" not in log
-    mass_field="vent_mass_flow_rate" if balance=="mass" else "vent_flow_rate"
-    rho=1. if balance=="mass" else 1.2
-    mi,ma,ms,mr,mo,me=[rho*s(mass_field,k) for k in
-        ("return->AC","AC->supply","supply->room","room->return","outside->room","room->outside")]
-    t,ti,ta,ts=[s("thermal_temperature",k) for k in ("room","return","AC","supply")]
-    x,xi,xa,xs=[s("humidity_x",k) for k in ("room","return","AC","supply")]
-    if moist_density:
-        for key,temp,humidity,mass in (("supply->room",ts,xs,ms),("room->return",t,x,mr)):
-            flow=s("vent_flow_rate",key)
-            assert np.min(flow)>0.
-            dry=101325./(287.055*(temp+273.15))/(1.+humidity/.622)
-            np.testing.assert_allclose(mass,flow*dry,atol=2e-7,rtol=0)
-    q=s("aircon_sensible_heat","AC")
-    lat=s("aircon_latent_heat","AC")
-    h=lambda a,b:1006.*a+(2500800.+1846.*a)*b
-    np.testing.assert_allclose(mi,ma,atol=2e-7,rtol=0)
-    np.testing.assert_allclose(ma,ms,atol=2e-7,rtol=0)
-    np.testing.assert_allclose(mr,mi,atol=2e-7,rtol=0)
-    np.testing.assert_allclose(mo,me,atol=2e-7,rtol=0)
-    np.testing.assert_allclose(xa,xi,atol=2e-8,rtol=0)
-    np.testing.assert_allclose(xa,xs,atol=2e-8,rtol=0)
-    np.testing.assert_allclose(q,mi*(h(ta,xa)-h(ti,xi)),atol=.06,rtol=0)
-    assert np.max(q)<=7733.992+.02 and np.max(q)>1.
-    assert np.max(abs(lat))<.02
-    hrv_water=0.; hrv_heat=0.
-    if recovery:
-        hs,he,ss,ee=[rho*s(mass_field,k) for k in
-                     ("outside->H","room->H_exhaust","H->room","H_exhaust->outside")]
-        ht,et=[s("thermal_temperature",k) for k in ("H","H_exhaust")]
-        hx,ex=[s("humidity_x",k) for k in ("H","H_exhaust")]
-        small=np.minimum(hs,he)
-        assert np.min(small)>0.
-        np.testing.assert_allclose(hs,ss,atol=2e-8,rtol=0)
-        np.testing.assert_allclose(he,ee,atol=2e-8,rtol=0)
-        np.testing.assert_allclose(mo+ss+ms,me+he+mr,atol=2e-7,rtol=0)
-        np.testing.assert_allclose(hs*(ht-to),.8*small*(t-to),atol=1e-6,rtol=0)
-        np.testing.assert_allclose(hs*(hx-xo),eta_x*small*(x-xo),atol=1e-9,rtol=0)
-        np.testing.assert_allclose(hs*(hx-xo),he*(x-ex),atol=1e-9,rtol=0)
-        np.testing.assert_allclose(hs*(h(ht,hx)-h(to,xo)),he*(h(t,x)-h(et,ex)),atol=.005,rtol=0)
-        hrv_water=he*x-ss*hx
-        hrv_heat=he*h(t,x)-ss*h(ht,hx)
-        for key in ("H","H_exhaust"):
-            np.testing.assert_allclose(s("thermal_temperature",key),ref("thermal_temperature",key),atol=.03,rtol=0)
-            np.testing.assert_allclose(s("humidity_x",key),ref("humidity_x",key),atol=2e-7,rtol=0)
-    g,phase=material_balance(s,ref,material,t,x,to,dt)
-    np.testing.assert_allclose(48./dt*(x-np.r_[.004,x[:-1]])+mr*x+me*x-ms*xs-mo*xo+hrv_water+g,0.,atol=5e-8,rtol=0)
-    vap=x*(2500800.+1846.*t)
-    heat=(240000./dt*(t-np.r_[22.,t[:-1]])+48./dt*(vap-np.r_[.004*(2500800.+1846.*22.),vap[:-1]])+
-          500.*(t-to)+ms*(h(t,x)-h(ts,xs))+mo*(h(t,x)-h(to,xo))+hrv_heat)
-    np.testing.assert_allclose(heat+phase,0.,atol=.12,rtol=0)
-    for field,keys,tol in (("thermal_temperature",("room","return","AC","supply"),.03),
-                           ("humidity_x",("room","return","AC","supply"),2e-7),
-                           ("aircon_sensible_heat",("AC",),5.)):
-        for key in keys:
-            np.testing.assert_allclose(s(field,key),ref(field,key),atol=tol,rtol=0)
-
-
-@pytest.mark.parametrize("dt", [60,3600])
-@pytest.mark.parametrize("balance,method,recovery,material",
-    [(b,m,r,None) for b in ("mass","volume","moist") for m in ("rh95","bf","coil_aoaf")
-     for r in (None,"sensible","total")] + [(b,"bf","total",x) for b in ("mass","moist") for x in (.009,.017)])
-def test_reduced_ptx_duct_cooling(dt,balance,method,recovery,material,solver_workdir,monkeypatch):
-    """Wet duct coil and optional noncondensing HRV share P/T/X rows."""
-    from tests_py.test_humidistat_fan_network import fan_case
-
-    raw=fan_case(method,control="temperature_priority")
-    n=10
-    sim=raw["simulation"]
-    sim["index"].update(length=n,timestep=dt,end=(datetime(2000,1,1)+timedelta(seconds=(n-1)*dt)).isoformat())
-    sim["coupling"]={"moisture_enabled":True,"moist_enthalpy_enabled":True}
-    if balance=="moist":
-        balance="mass"
-        sim.update(ventilation_density="moist",ventilation_opening_density="upwind")
-    sim["ventilation_balance"]=balance
-    to=np.array([32.,32.,33.,33.,34.,34.,33.,32.,32.,33.])
-    xo=np.full(n,.016)
-    raw["nodes"][0].update(t=to.tolist(),x=xo.tolist())
-    for node in raw["nodes"][1:]:
-        node.update(t=27.,x=.014)
-    raw["nodes"][1].update(calc_p=False,thermal_mass=240000.)
-    raw["nodes"][2]["v"]=0.
-    for branch in raw["ventilation_branches"][-2:]:
-        branch["area"]=.09
-    raw["aircon"][0].update(pre_temp=27.,mode=["COOLING"]*n)
+    raw["aircon"][0].update(pre_temp=t0,mode=[mode]*n)
     eta_x=.6 if recovery=="total" else 0.
     if recovery:
         raw["heat_recovery_vent"]=[dict(key="H",outdoor="outside",room="room",
@@ -203,16 +128,28 @@ def test_reduced_ptx_duct_cooling(dt,balance,method,recovery,material,solver_wor
         ("return->AC","AC->supply","supply->room","room->return","outside->room","room->outside")]
     t,ti,ta,ts=[s("thermal_temperature",k) for k in ("room","return","AC","supply")]
     x,xi,xa,xs=[s("humidity_x",k) for k in ("room","return","AC","supply")]
+    if moist_density:
+        for key,temp,humidity,mass in (("supply->room",ts,xs,ms),("room->return",t,x,mr)):
+            flow=s("vent_flow_rate",key)
+            assert np.min(flow)>0.
+            dry=101325./(287.055*(temp+273.15))/(1.+humidity/.622)
+            np.testing.assert_allclose(mass,flow*dry,atol=2e-7,rtol=0)
     q=s("aircon_sensible_heat","AC")
     lat=s("aircon_latent_heat","AC")
     h=lambda a,b:1006.*a+(2500800.+1846.*a)*b
     for a,b in ((mi,ma),(ma,ms),(mr,mi),(mo,me)):
         np.testing.assert_allclose(a,b,atol=2e-7,rtol=0)
-    assert np.max(mi)-np.min(mi)>1e-4
-    assert np.all(xa<=xi+2e-8) and np.min(lat)>=-.02 and np.max(lat)>1.
     np.testing.assert_allclose(xa,xs,atol=2e-8,rtol=0)
-    np.testing.assert_allclose(q+lat,mi*(h(ti,xi)-h(ta,xa)),atol=.08,rtol=0)
-    assert np.max(q+lat)<=7664.646+.03
+    if heating:
+        np.testing.assert_allclose(xa,xi,atol=2e-8,rtol=0)
+        np.testing.assert_allclose(q,mi*(h(ta,xa)-h(ti,xi)),atol=.06,rtol=0)
+        assert np.max(q)<=7733.992+.02 and np.max(q)>1.
+        assert np.max(abs(lat))<.02
+    else:
+        assert np.max(mi)-np.min(mi)>1e-4
+        assert np.all(xa<=xi+2e-8) and np.min(lat)>=-.02 and np.max(lat)>1.
+        np.testing.assert_allclose(q+lat,mi*(h(ti,xi)-h(ta,xa)),atol=.08,rtol=0)
+        assert np.max(q+lat)<=7664.646+.03
     hrv_water=0.; hrv_heat=0.
     if recovery:
         hs,he,ss,ee=[rho*s(mass_field,k) for k in
@@ -231,16 +168,16 @@ def test_reduced_ptx_duct_cooling(dt,balance,method,recovery,material,solver_wor
         hrv_water=he*x-ss*hx
         hrv_heat=he*h(t,x)-ss*h(ht,hx)
         for key in ("H","H_exhaust"):
-            np.testing.assert_allclose(s("thermal_temperature",key),ref("thermal_temperature",key),atol=.04,rtol=0)
-            np.testing.assert_allclose(s("humidity_x",key),ref("humidity_x",key),atol=5e-7,rtol=0)
+            np.testing.assert_allclose(s("thermal_temperature",key),ref("thermal_temperature",key),atol=temp_tol,rtol=0)
+            np.testing.assert_allclose(s("humidity_x",key),ref("humidity_x",key),atol=humidity_tol,rtol=0)
     g,phase=material_balance(s,ref,material,t,x,to,dt)
-    np.testing.assert_allclose(48./dt*(x-np.r_[.014,x[:-1]])+mr*x+me*x-ms*xs-mo*xo+hrv_water+g,0.,atol=5e-8,rtol=0)
+    np.testing.assert_allclose(48./dt*(x-np.r_[x0,x[:-1]])+mr*x+me*x-ms*xs-mo*xo+hrv_water+g,0.,atol=5e-8,rtol=0)
     vap=x*(2500800.+1846.*t)
-    heat=(240000./dt*(t-np.r_[27.,t[:-1]])+48./dt*(vap-np.r_[.014*(2500800.+1846.*27.),vap[:-1]])+
+    heat=(240000./dt*(t-np.r_[t0,t[:-1]])+48./dt*(vap-np.r_[x0*(2500800.+1846.*t0),vap[:-1]])+
           500.*(t-to)+ms*(h(t,x)-h(ts,xs))+mo*(h(t,x)-h(to,xo))+hrv_heat)
     np.testing.assert_allclose(heat+phase,0.,atol=.12,rtol=0)
-    for field,keys,tol in (("thermal_temperature",("room","return","AC","supply"),.04),
-                           ("humidity_x",("room","return","AC","supply"),5e-7),
+    for field,keys,tol in (("thermal_temperature",("room","return","AC","supply"),temp_tol),
+                           ("humidity_x",("room","return","AC","supply"),humidity_tol),
                            ("aircon_sensible_heat",("AC",),5.),
                            ("aircon_latent_heat",("AC",),5.)):
         for key in keys:

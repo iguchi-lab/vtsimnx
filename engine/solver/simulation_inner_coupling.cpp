@@ -303,6 +303,7 @@ void updateTrialTemperature(InnerCouplingContext& ctx, detail::InnerCouplingStat
         throw ThermalDomainError(detail);
     }
     const double rawTemperatureChange = trial.rawTemperatureChange;
+    state.passTemperatureAlpha = 1.;
     // Only relax a Picard retry. A single temperature solve must keep the
     // full coil temperature change immediately after starting the unit.
     if (!hvacSolved && !state.history.reuseDryState && needsInnerCoupledIteration(ctx.constants)) {
@@ -371,8 +372,12 @@ std::optional<double> updateTrialHumidity(InnerCouplingContext& ctx,
                     "Unphysical humidity candidate rejected; " +
                     invalidStateDetail(ctx.thermal.getGraph(), false));
     } else {
-        relaxHumidityByVertex(ctx.thermal.getGraph(), ctx.ventilation, snap.humidity,
-                              ctx.constants.humidityRelaxation);
+        // Density depends on both T and X. Keep a damped Picard update
+        // on the same step for both fields. Test the raw changes above.
+        double alpha = ctx.constants.humidityRelaxation;
+        if (ctx.constants.ventilationMoistDensity)
+            alpha = std::min(alpha, state.passTemperatureAlpha);
+        relaxHumidityByVertex(ctx.thermal.getGraph(), ctx.ventilation, snap.humidity, alpha);
     }
     return rawHumidityChange;
 }
@@ -604,18 +609,15 @@ bool capacityDependsOnHumidity(InnerCouplingContext& ctx) {
 // earns another opt-in PTX trial. Eligibility and actual physical acceptance
 // remain unchanged.
 beta_coupling::TrialMode selectInnerTrialMode(InnerCouplingContext& ctx, std::size_t outerIteration) {
-    const bool phaseRetry = ctx.retryMoistCondensation;
-    const bool ductRetry = ctx.retryMoistDuctBoundary;
-    ctx.retryMoistCondensation = false;
-    ctx.retryMoistDuctBoundary = false;
+    const auto boundary = ctx.changedBoundary;
+    ctx.changedBoundary = {};
     const bool initial = outerIteration == 0 || ctx.refreshDuctLimit;
-    if (!initial && !phaseRetry && !ductRetry) return beta_coupling::TrialMode{};
+    if (!initial && boundary.empty()) return beta_coupling::TrialMode{};
     const beta_coupling::TrialMode mode(beta_coupling::selectedMode(ctx.ventilation, ctx.thermal, ctx.constants));
     if (initial) return mode;
     if (!mode.moist()) return beta_coupling::TrialMode{};
     if (ctx.constants.logVerbosity > 0)
-        ctx.logs << (phaseRetry ? "[beta-coupling] retry moist condensation\n"
-                                : "[beta-coupling] retry moist duct boundary\n");
+        ctx.logs << "[beta-coupling] retry moist " << boundary << '\n';
     return mode;
 }
 
