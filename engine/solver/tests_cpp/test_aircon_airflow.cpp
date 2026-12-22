@@ -23,6 +23,38 @@ void testFanCommandContinuation() {
     expectTrue(!noAnchor.reject(1.).has_value(),"no accepted anchor is not physical evidence");
 }
 
+void testPartLoadFanCommandClosure() {
+    using namespace aircon::airflow;
+    VentilationNetwork network;
+    auto& graph = network.getGraph();
+    auto room = makeNode("ROOM", "normal", 20.0);
+    auto ac = makeNode("AC", "aircon", 22.0);
+    ac.model = "DUCT_CENTRAL";
+    ac.ac_spec = {{"V_inner", {{"heating", {{"dsgn", .2}}}}}};
+    const auto r = boost::add_vertex(room, graph), a = boost::add_vertex(ac, graph);
+    EdgeProperties fan;
+    fan.type = "fan"; fan.subtype = "aircon";
+    fan.fan_curve_rated = true;
+    fan.q_max_rated = .5; fan.q1_rated = .3;
+    fan.p_max_rated = 400.; fan.p1_rated = 200.;
+    const auto e = boost::add_edge(r,a,fan,graph).first;
+    for (double target : {.1,.4,.8}) {
+        applyFanAffinity(graph[e], target + 5e-6);
+        FanSpeedFixedPoint root;
+        bool fanPresent = false;
+        auto adjust = [&] {
+            return updateDuctCentralFanAffinity(network, ac, OperationMode::Heating,
+                "AC", target * .2, kFanRatioTol, &fanPresent, FanSpeedUpdate::Damped, nullptr, &root);
+        };
+        expectTrue(adjust() && fanPresent, "part-load final command must not accept the old rated-scale error");
+        for (int i=0; i<20 && adjust(); ++i) {}
+        expectTrue(!adjust(),"converged fan command no longer moves");
+        const double speed = graph[e].q_max / graph[e].q_max_rated;
+        expectNear(speed, target, 1e-6*target, "relative final fan command");
+        expectNear(graph[e].p_max / graph[e].p_max_rated, speed*speed, 1e-12, "fan affinity retained");
+    }
+}
+
 void testCouplingDefaults() {
     using namespace coupling_options;
     constexpr const char* names[] = {
@@ -250,6 +282,7 @@ void testAirflowRestoresControlRegime() {
 
 int main() {
     testFanCommandContinuation();
+    testPartLoadFanCommandClosure();
     testCouplingDefaults();
     testDuctSwitches();
     {
