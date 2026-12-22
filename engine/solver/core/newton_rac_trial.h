@@ -28,7 +28,8 @@ inline std::optional<double> racOutletLimit(double inlet, double xIn, double xOu
 // The existing controller remains responsible for re-solving a limited state.
 inline bool feasibleRacTrial(const VertexProperties& ac, double inlet, double xIn,
                              double outlet, double flow, bool humidity,
-                             const char** rejection = nullptr, bool* controlOnly = nullptr) {
+                             const char** rejection = nullptr, bool* controlOnly = nullptr,
+                             const char** provisional = nullptr) {
     const auto reject = [rejection](const char* reason) {
         if (rejection) *rejection = reason;
         return false;
@@ -43,6 +44,7 @@ inline bool feasibleRacTrial(const VertexProperties& ac, double inlet, double xI
     const auto demandOnly = [&](const char* reason) {
         if (!controlOnly) return reject(reason);
         *controlOnly = true;
+        if (provisional) *provisional = reason;
         return true;
     };
     if (heating ? outlet>60. : outlet<5.) return demandOnly("rac_temperature_guard");
