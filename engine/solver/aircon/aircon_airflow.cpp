@@ -203,6 +203,7 @@ bool updateDuctCentralFanAffinity(VentilationNetwork& ventNetwork,
     // The outer correction compares the solved fan curve with the load command.
     // The beta trial uses a relative tolerance at low load; the caller
     // may require a stricter final curve match.
+    const bool finalCommand = update == FanSpeedUpdate::Damped && ratioTol <= kFanRatioTol;
     const bool refine = update == FanSpeedUpdate::Damped && refineDuctFan() &&
         vDsgn && fans.size() == 1 && lambda > 0.0;
     if (refine) {
@@ -238,7 +239,7 @@ bool updateDuctCentralFanAffinity(VentilationNetwork& ventNetwork,
         // own trial tolerances; this path uses only an accepted PTX load.
         constexpr double finalCommandRelativeTol = 1e-6;
         constexpr double finalCommandAbsoluteTol = 1e-7;
-        const double commandTol = update == FanSpeedUpdate::Damped
+        const double commandTol = finalCommand
             ? std::min(ratioTol, std::max(finalCommandAbsoluteTol, finalCommandRelativeTol * lambda))
             : ratioTol;
         const bool same =
