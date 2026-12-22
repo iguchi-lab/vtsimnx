@@ -816,20 +816,20 @@ int main() {
         };
         setenv("VTSIMNX_BETA_DUCT_NEWTON", "0", 1);
         expectTrue(!correctFan(0.1009), "trial keeps the rated-curve tolerance");
-        expectTrue(!correctFan(0.100005, aircon::airflow::kFanRatioTol),
-                   "settled curve accepts a residual within final tolerance");
+        expectTrue(!correctFan(0.10000005, aircon::airflow::kFanRatioTol),
+                   "settled curve accepts a residual within stricter relative final tolerance");
         expectTrue(correctFan(0.10009, aircon::airflow::kFanRatioTol),
                    "settled curve rejects a residual only within trial tolerance");
         vg[edge] = fan;
         unsetenv("VTSIMNX_BETA_DUCT_NEWTON");
-        expectTrue(!correctFan(0.100005, aircon::airflow::kFanRatioTol), "default final tolerance");
+        expectTrue(!correctFan(0.10000005, aircon::airflow::kFanRatioTol), "default final tolerance");
         expectTrue(correctFan(0.1009), "default refines the low-speed curve");
         expectNear(vg[edge].p_max, 80 * 0.10045 * 0.10045, 1e-12, "default pressure affinity");
         vg[edge] = fan;
         for (const char* mode : {"sequential_hvac", "newton_hvac", "auto_hvac"}) {
             setenv("VTSIMNX_BETA_COUPLING", mode, 1);
-            expectTrue(!correctFan(0.100005, aircon::airflow::kFanRatioTol),
-                       "beta also accepts a residual within final tolerance");
+            expectTrue(!correctFan(0.10000005, aircon::airflow::kFanRatioTol),
+                       "beta also accepts a residual within stricter relative final tolerance");
             expectTrue(correctFan(0.10009, aircon::airflow::kFanRatioTol),
                        "beta also requires the stricter final curve match");
             vg[edge] = fan;
