@@ -1627,14 +1627,15 @@ struct TrialCandidate {
         return false;
     }
 
-    double directInletFlow(const VertexProperties& ac) const {
+    double directInletFlow(const VertexProperties& ac, bool equivalent) const {
         const auto& graph = model.vg;
         double flow = 0.;
         for (const auto& f : model.stagedFlows) {
             const auto& a = graph[boost::source(f.edge,graph)].key;
             const auto& b = graph[boost::target(f.edge,graph)].key;
-            if (a==ac.in_node && b==ac.key && f.volume>0.) flow += f.volume*f.ratio;
-            if (b==ac.in_node && a==ac.key && f.volume<0.) flow -= f.volume*f.ratio;
+            const double q=thermal_moist_air::coilDutyFlow(f.volume,f.ratio,equivalent);
+            if (a==ac.in_node && b==ac.key && f.volume>0.) flow += q;
+            if (b==ac.in_node && a==ac.key && f.volume<0.) flow -= q;
         }
         return flow;
     }
@@ -1684,7 +1685,7 @@ struct TrialCandidate {
                 ac.control_mode!=AirconControlMode::TemperaturePriority)) continue;
             // The constraint column names the solved inlet, not the previous state.
             const int room = model.full.colIndices[i].front();
-            const double flow = directInletFlow(ac);
+            const double flow = directInletFlow(ac,true);
             if (model.water) {
                 if (!verifyMoistAircon(i,room,flow)) return false;
                 continue;
@@ -1731,12 +1732,14 @@ struct TrialCandidate {
         for (int i : model.outlets) {
             auto& ac = tg[model.retained[i]];
             const int inlet = model.airconInlet(i,model.full.colIndices[i].front());
-            const auto heat = aircon::airflow::isDuctCentralModel(ac)
+            const bool duct = aircon::airflow::isDuctCentralModel(ac);
+            const auto heat = duct
                 ? thermal_moist_air::signedSensibleHeatW : thermal_moist_air::signedProcessedHeatW;
             ac.required_heat_w = heat(
                 model.x[inlet],model.humidityAt(ev,model.retained[inlet]),
                 model.x[i],model.humidityAt(ev,model.retained[i]),
-                directInletFlow(ac),model.moist.enabled);
+                directInletFlow(ac,model.moist.enabled || !duct),
+                model.moist.enabled);
         }
     }
 

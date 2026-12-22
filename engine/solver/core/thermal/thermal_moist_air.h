@@ -60,6 +60,12 @@ inline double processedEnthalpyHeatW(double tIn,
     return (dh > 0.0) ? (mDot * dh) : 0.0;
 }
 
+// Fan control uses actual volume in the sensible formulation. Moist
+// enthalpy duty uses equivalent dry-air volume, as in the equipment model.
+inline double coilDutyFlow(double volume, double densityRatio, bool moist) {
+    return moist ? volume * densityRatio : volume;
+}
+
 // Symmetric split of Δh: cp(mean x) ΔT + (Lv + cp_v mean T) Δx.
 // Only the first term drives airflow. The dry network retains its fixed cp.
 inline double signedSensibleHeatW(double tIn, double xIn, double tOut, double xOut,
