@@ -14,15 +14,35 @@ jobs:
       fail-fast: false
       max-parallel: 20
       matrix:
-        method: [sensible, enthalpy]
-        density: [dry]
-        gap: [0, 0.5, 1, 2, 4, 8]
-        system: [05p, ac4]
         include:
           - {method: enthalpy, density: moist, gap: 0, system: ac4}
           - {method: enthalpy, density: moist, gap: 8, system: ac4}
           - {method: enthalpy, density: moist, gap: 0, system: 05p}
           - {method: enthalpy, density: moist, gap: 8, system: 05p}
+          - {method: enthalpy, density: dry, gap: 0, system: 05p}
+          - {method: enthalpy, density: dry, gap: 0.5, system: 05p}
+          - {method: enthalpy, density: dry, gap: 1, system: 05p}
+          - {method: enthalpy, density: dry, gap: 2, system: 05p}
+          - {method: enthalpy, density: dry, gap: 4, system: 05p}
+          - {method: enthalpy, density: dry, gap: 8, system: 05p}
+          - {method: enthalpy, density: dry, gap: 0, system: ac4}
+          - {method: enthalpy, density: dry, gap: 0.5, system: ac4}
+          - {method: enthalpy, density: dry, gap: 1, system: ac4}
+          - {method: enthalpy, density: dry, gap: 2, system: ac4}
+          - {method: enthalpy, density: dry, gap: 4, system: ac4}
+          - {method: enthalpy, density: dry, gap: 8, system: ac4}
+          - {method: sensible, density: dry, gap: 0, system: 05p}
+          - {method: sensible, density: dry, gap: 0.5, system: 05p}
+          - {method: sensible, density: dry, gap: 1, system: 05p}
+          - {method: sensible, density: dry, gap: 2, system: 05p}
+          - {method: sensible, density: dry, gap: 4, system: 05p}
+          - {method: sensible, density: dry, gap: 8, system: 05p}
+          - {method: sensible, density: dry, gap: 0, system: ac4}
+          - {method: sensible, density: dry, gap: 0.5, system: ac4}
+          - {method: sensible, density: dry, gap: 1, system: ac4}
+          - {method: sensible, density: dry, gap: 2, system: ac4}
+          - {method: sensible, density: dry, gap: 4, system: ac4}
+          - {method: sensible, density: dry, gap: 8, system: ac4}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -45,7 +65,7 @@ jobs:
           name: solver-release
           path: native
           github-token: ${{ secrets.GITHUB_TOKEN }}
-          run-id: 50954274353
+          run-id: 50955275847
       - name: Download main 9d0b981 (#730)
         uses: actions/download-artifact@v4
         with:
