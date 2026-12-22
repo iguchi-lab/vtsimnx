@@ -75,6 +75,12 @@ struct ReducedFleetWater {
 // A X = b - E d. Here d>=0 is the condensate in kg/s and E contains
 // one unit impulse per massless coil row. Reuse the existing sparse
 // factor for every column, then solve only the small equipment system.
+inline double fleetInletHumidity(const Graph& graph, const HumiditySolverContext& ctx,
+        const CoolingWaterUnit& unit, const Eigen::VectorXd& x) {
+    const auto it=ctx.rowByVertex.find(unit.inlet);
+    return it==ctx.rowByVertex.end() ? graph[unit.inlet].current_x : x[it->second];
+}
+
 inline bool evaluateFleetWater(const Graph& graph, const HumiditySolverContext& ctx,
         const Eigen::VectorXd& drain, ReducedFleetWater& fleet,
         Eigen::VectorXd& x, Eigen::VectorXd& residual) {
@@ -85,17 +91,20 @@ inline bool evaluateFleetWater(const Graph& graph, const HumiditySolverContext& 
     residual=drain;
     for (int k=0;k<n;++k) {
         const auto& unit=fleet.units[k];
-        const int row=ctx.rowByVertex.at(unit.inlet);
+        const auto row=ctx.rowByVertex.find(unit.inlet);
+        const double xi=fleetInletHumidity(graph,ctx,unit,x);
+        if (!std::isfinite(xi) || xi<0.) return false;
         const auto& node=graph[unit.unit];
         auto& loads=fleet.loads[k];
         auto& d=fleet.partials[k];
-        loads=evaluateReducedCoil(node,unit.ti,unit.to,x[row],unit.mass,unit.enthalpy);
+        loads=evaluateReducedCoil(node,unit.ti,unit.to,xi,unit.mass,unit.enthalpy);
         d=CoilPartials{};
-        if (loads.condensationRateKgPerS>0. &&
-            !coilHumidityPartial(d,node,unit.ti,unit.to,x[row],unit.mass,unit.enthalpy)) return false;
+        if (row!=ctx.rowByVertex.end() && loads.condensationRateKgPerS>0. &&
+            !coilHumidityPartial(d,node,unit.ti,unit.to,xi,unit.mass,unit.enthalpy)) return false;
         if (!std::isfinite(loads.condensationRateKgPerS) || loads.condensationRateKgPerS<0.) return false;
         residual[k]-=loads.condensationRateKgPerS;
-        fleet.jacobian.row(k)+=unit.mass*(1.-d.dInX)*fleet.response.row(row);
+        if (row!=ctx.rowByVertex.end())
+            fleet.jacobian.row(k)+=unit.mass*(1.-d.dInX)*fleet.response.row(row->second);
     }
     return residual.allFinite() && fleet.jacobian.allFinite();
 }
@@ -130,7 +139,7 @@ inline std::optional<ReducedFleetWater> reduceCoolingFleet(
     for (int k=0;k<n;++k) {
         const auto& u=units[k];
         if (!(u.mass>1e-8) || !ctx.rowByVertex.count(u.unit) ||
-            !ctx.rowByVertex.count(u.inlet) || u.inlet==u.unit ||
+            (!ctx.rowByVertex.count(u.inlet) && graph[u.inlet].calc_x) || u.inlet==u.unit ||
             graph[u.unit].v!=0. || graph[u.unit].moisture_capacity!=0.) return {};
         const int row=ctx.rowByVertex.at(u.unit);
         if (impulses.row(row).sum()!=0.) return {};
@@ -152,7 +161,7 @@ inline std::optional<ReducedFleetWater> reduceCoolingFleet(
                 const auto& unit=units[k];
                 if (fleet.loads[k].condensationRateKgPerS>0. &&
                     !coilThermalMassPartials(fleet.partials[k],graph[unit.unit],
-                        unit.ti,unit.to,x[ctx.rowByVertex.at(unit.inlet)],unit.mass,
+                        unit.ti,unit.to,fleetInletHumidity(graph,ctx,unit,x),unit.mass,
                         unit.variableMass,unit.enthalpy)) return {};
             }
             for (Vertex v : ctx.updateVertices) humidity[v]=x[ctx.rowByVertex.at(v)];
@@ -188,7 +197,10 @@ inline bool applyReducedFleetSensitivity(const ReducedFleetWater& fleet,
     for (int k=0;k<n;++k) {
         const auto& unit=fleet.units[k];
         const auto& d=fleet.partials[k];
-        rhs.row(k)=unit.mass*(1.-d.dInX)*sensitivity.row(ctx.rowByVertex.at(unit.inlet));
+        const auto inlet=ctx.rowByVertex.find(unit.inlet);
+        rhs.row(k).setZero();
+        if (inlet!=ctx.rowByVertex.end())
+            rhs.row(k)=unit.mass*(1.-d.dInX)*sensitivity.row(inlet->second);
         if (unit.tiColumn>=0) rhs(k,unit.tiColumn)-=unit.mass*d.dInT;
         if (unit.toColumn>=0) rhs(k,unit.toColumn)-=unit.mass*d.dOutT;
         if (unit.variableMass) {
