@@ -1,0 +1,65 @@
+name: PTX V27 all changed inputs manifest series attribution
+on:
+  push:
+    branches: [ptx-v27-all-difference-series-diagnostic]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  attribution:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    env:
+      PYTHONPATH: ".:engine"
+      PYTHONHASHSEED: "0"
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50969988116
+          name: solver-release
+          path: base
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 51126166864
+          name: strict-binary
+          path: strict
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 51126166864
+          name: strict-regression-0
+          path: old
+      - name: Install and identify fixed binaries
+        run: |
+          bash engine/scripts/install_solver_apt_deps.sh
+          python -m pip install ".[dev,engine]"
+          chmod +x base/vtsimnx_solver strict/vtsimnx_solver
+          sha256sum base/vtsimnx_solver strict/vtsimnx_solver
+          strings strict/vtsimnx_solver | grep PTX_ONLY
+          git rev-parse HEAD
+      - name: Reproduce input corpus using the original merged solver
+        run: |
+          mkdir -p engine/build
+          cp base/vtsimnx_solver engine/build/
+          python engine/tools/compare_solvers.py record --solver engine/build/vtsimnx_solver --cases "$PWD/cases"
+          (cd engine && python -m pytest tests_py -q -m "not perf" -n logical --dist worksteal) || echo '::warning::Check recorded identities'
+          python engine/tools/compare_solvers.py restore --solver engine/build/vtsimnx_solver
+          python engine/tools/compare_solvers.py houses --cases "$PWD/cases"
+      - name: Replay only the 1083 changed identities and audit exact manifest columns
+        run: python scripts/ptx_manifest_attribution.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: series-attribution
+          path: |
+            series-attribution.jsonl
+            series-attribution-summary.json
+          if-no-files-found: error
