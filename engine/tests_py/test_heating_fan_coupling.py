@@ -211,7 +211,17 @@ def test_coupling_observation_does_not_change_series(heating_solver, monkeypatch
             continue
         assert series == baseline
         assert groups["cause/first"]["calls"] >= 1
-        assert groups["cause/airflow"]["calls"] >= 1
+        # A full PTX solve holds the command fixed. The new physical solve
+        # after an outer command must be observed, not an inner predictor.
+        outer_causes = ("outer_airflow", "outer_numerical_retry")
+        assert sum(groups.get("cause/" + cause, {}).get("calls", 0)
+                   for cause in outer_causes) >= 1
+        assert "cause/airflow" not in groups
+        room = read_series(art, out, "thermal_temperature", "room")
+        supply = read_series(art, out, "thermal_temperature", "AC")
+        heat = read_series(art, out, "aircon_sensible_heat", "AC")
+        assert_load_jump_physics(art, out, heating_fan_case(), room, supply, heat)
+        assert_final_ptx_steps((art / "solver.log").read_text(), len(room))
         if trace == "0":
             assert "trace" not in groups
             continue
@@ -220,6 +230,7 @@ def test_coupling_observation_does_not_change_series(heating_solver, monkeypatch
         columns = report["columns"]
         assert all(len(row) == len(columns) for row in report["rows"])
         assert {row[columns.index("step_1based")] for row in report["rows"]} == {1, 2}
+        assert any(row[columns.index("cause")] in outer_causes for row in report["rows"])
         for row in report["rows"]:
             if row[columns.index("inner")] == 1:
                 assert not row[columns.index("comparable")]
