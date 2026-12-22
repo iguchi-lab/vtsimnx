@@ -26,6 +26,8 @@ CoupledStepData performCoupledStepCalculation(VentilationNetwork& ventNetwork,
     const bool logEnabled = (constants.logVerbosity > 0);
     CoupledStepData step;
 
+    if (constants.pressureCalc && constants.temperatureCalc)
+        throw std::runtime_error("PTX_ONLY reason=sequential_entry " + meta);
     // 換気計算
     if (constants.pressureCalc) {
         // 行き止まり除去の前に固定圧境界を識別する（葉の calc_p=false 化を風圧と混同しない）。

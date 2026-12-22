@@ -324,10 +324,7 @@ static bool runSimulationLoop(const InputData& inputData,
 
         TimestepResult timestepResult;
         for (long timestepIndex = 0; timestepIndex < simConstants.length; timestepIndex++) {
-            std::string stepMeta;
-            if (timingsEnabled()) {
-                stepMeta = "timestep=" + std::to_string(timestepIndex + 1);
-            }
+            const std::string stepMeta = "timestep=" + std::to_string(timestepIndex + 1);
             ScopedTimer timestepTimer(timings, "timestep", stepMeta);
             setLogTimestepMeta(logs, static_cast<int>(timestepIndex + 1));
             const bool verboseStepLog = (simConstants.logVerbosity >= 2);
