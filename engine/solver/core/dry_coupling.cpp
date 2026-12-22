@@ -2129,6 +2129,12 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
             ev.mass <= constants.ventilationTolerance * archenv::DENSITY_DRY_AIR;
         const bool withinHeat = !direct || ev.heat <= effectiveThermalBalanceToleranceW(constants);
         if (ev.norm() <= 1. && withinPressure && withinHeat) {
+            // A damped step need not reproduce prescribed temperatures as
+            // accurately as an undamped linear solve. Polish the same PTX
+            // equations while progress is possible. This extra accuracy is
+            // not a new acceptance gate; all original checks remain below.
+            if (it < 100 && ev.norm() > 1e-3 &&
+                improve(model,y,ev,y.size(),result,damping)) continue;
             if (profile) profile->enter(NewtonProfile::Verify);
             if (solveDuct) {
                 const auto action = ductTrial.check(ev);
