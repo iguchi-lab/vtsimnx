@@ -2,6 +2,7 @@
 
 #include "core/coupling_options.h"
 #include "aircon/aircon_airflow.h"
+#include "aircon/hvac_options.h"
 #include "types/aircon_control_state.h"
 #include <boost/range/iterator_range.hpp>
 
@@ -55,7 +56,11 @@ public:
     }
 
     static bool enabled(bool moist) {
-        return coupling_options::minimumSpeed(moist) && ductCoolingLimitEnabled();
+        // Default PTX must check the low-speed operating point regardless of
+        // the room enthalpy equation. Explicit comparison configurations retain
+        // their independent minimum-speed opt-in and explicit 0 still wins.
+        return coupling_options::minimumSpeed(moist || DuctOptions{}.standard) &&
+            ductCoolingLimitEnabled();
     }
 
     // The caller has checked the global minimum-speed switch and the
