@@ -49,7 +49,7 @@ def tokyo():
                     try:
                         p=subprocess.run([exe,"input.json","output.json"],cwd=root,capture_output=True,timeout=900)
                     except subprocess.TimeoutExpired:
-                        record(dict(row,ok=False,error="timeout"))
+                        record(dict(row,ok=False,physical=False,error="timeout"))
                         continue
                     out=root/"output.json"
                     meta=json.loads(out.read_bytes()) if out.exists() else {}
@@ -63,9 +63,13 @@ def tokyo():
                                 if "受入検査" in line: check=line.strip()
                                 if "[PTX demand]" in line: fan=line.strip()
                                 if "最大処理熱量=" in line: cap=line.strip()
-                        record(dict(row,ok=False,error=err,last=last[:220],trial=trial[-460:],check=check[-240:],fan=fan[-220:],cap=cap[-250:]))
+                        record(dict(row,ok=False,physical=False,error=err,last=last[:220],trial=trial[-460:],check=check[-240:],fan=fan[-220:],cap=cap[-250:]))
                         continue
-                    a=audit(model,out)
+                    try:
+                        a=audit(model,out)
+                    except Exception as exc:
+                        record(dict(row,ok=True,physical=False,audit_error=f'{type(exc).__name__}: {exc}'))
+                        continue
                     over=sum(v[m]["above_rating_plus_1mW_h"] for v in a["hvac"]["equipment"].values()
                              for m in ("heating","cooling"))
                     valid=not (over or a["supersat"] or a["air_excess"] or a["coil_W"]>.1 or

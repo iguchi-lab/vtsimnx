@@ -1,0 +1,179 @@
+name: PTX experiment V13 diagnostic inventory
+on:
+  push:
+    branches: [ptx-experiment-v13-validation]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    outputs:
+      binary_ready: ${{ steps.ready.outputs.binary_ready }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ed9c03c70fae0122b147e52a442b809f18afc595
+      - run: |
+          bash engine/scripts/install_solver_apt_deps.sh
+          cmake -S engine/solver -B engine/build-solver -DCMAKE_BUILD_TYPE=Release -DVTSIMNX_BUILD_CPP_TESTS=ON
+          cmake --build engine/build-solver -j"$(nproc)"
+          git rev-parse HEAD
+          strings engine/build/vtsimnx_solver | grep PTX_ONLY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: strict-binary
+          path: engine/build/vtsimnx_solver
+          if-no-files-found: error
+      - id: ready
+        run: echo "binary_ready=true" >> "$GITHUB_OUTPUT"
+      - name: C++ regression
+        run: ctest --test-dir engine/build-solver --output-on-failure
+  survey:
+    needs: build
+    if: ${{ always() && needs.build.outputs.binary_ready == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {system: regression, gap: 0}
+          - {system: 05p, gap: 0.5}
+          - {system: ac4, gap: 0}
+          - {system: ac4, gap: 8}
+    env:
+      PYTHONPATH: ".:engine"
+      PYTHONHASHSEED: "0"
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          name: strict-binary
+          path: strict
+      - uses: actions/download-artifact@v4
+        if: matrix.system == 'regression'
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50969988116
+          name: solver-release
+          path: base
+      - uses: actions/download-artifact@v4
+        if: matrix.system != 'regression'
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50784201444
+          name: pinned-tokyo-weather
+          path: .
+      - name: Install dependencies
+        run: |
+          bash engine/scripts/install_solver_apt_deps.sh
+          python -m pip install ".[dev,engine]"
+          chmod +x strict/vtsimnx_solver
+          sha256sum strict/vtsimnx_solver
+      - name: Record every input using the merged solver
+        if: matrix.system == 'regression'
+        run: |
+          mkdir -p engine/build
+          chmod +x base/vtsimnx_solver
+          cp base/vtsimnx_solver engine/build/
+          python engine/tools/compare_solvers.py record --solver engine/build/vtsimnx_solver --cases "$PWD/cases"
+          (cd engine && python -m pytest tests_py -q -m "not perf" -n logical --dist worksteal) || echo '::warning::Check collected count'
+          python engine/tools/compare_solvers.py restore --solver engine/build/vtsimnx_solver
+          python engine/tools/compare_solvers.py houses --cases "$PWD/cases"
+      - name: Inventory every outcome
+        run: python -m scripts.ptx_strict_probe ${{ matrix.system }} ${{ matrix.gap }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: strict-${{ matrix.system }}-${{ matrix.gap }}
+          path: results.jsonl
+          if-no-files-found: error
+
+  focus:
+    needs: build
+    if: ${{ always() && needs.build.outputs.binary_ready == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      PYTHONPATH: ".:engine"
+      PYTHONHASHSEED: "0"
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ed9c03c70fae0122b147e52a442b809f18afc595
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          name: strict-binary
+          path: engine/build
+      - name: Install dependencies
+        run: |
+          bash engine/scripts/install_solver_apt_deps.sh
+          python -m pip install ".[dev,engine]"
+          chmod +x engine/build/vtsimnx_solver
+      - name: Equipment and coupling regressions
+        working-directory: engine
+        run: |
+          python -m pytest -q -m "not perf" -n logical --dist worksteal             tests_py/test_duct_cooling_limit.py tests_py/test_aircon_saturation.py             tests_py/test_coil_boundary.py tests_py/test_duct_operating_point.py             tests_py/test_control_consistency.py tests_py/test_solver_complexity.py             tests_py/physics/test_hrv_05p_winter.py tests_py/test_cooling_constraint.py tests_py/test_duct_power_domain.py tests_py/test_heating_fan_coupling.py --tb=line --basetemp=/tmp/ptx-focus --junitxml=ptx-focus.xml
+      - name: Summarize numerical convergence of synthetic unit tests
+        if: always()
+        run: |
+          python - <<'PY'
+          import pathlib, re, collections, json
+          root = pathlib.Path('/tmp/ptx-focus')
+          patterns = ('test_wet_capacity_speed_40_35', 'test_wet_coil_60_', 'test_duct_cooling_retries')
+          for p in root.rglob('solver.log'):
+              case = next((part for part in p.parts if any(part.startswith(c) for c in patterns)), None)
+              if not case:
+                  continue
+              # Only counts and numerical heat/flow observations from existing
+              # synthetic unit-test fixtures. No raw logs, paths, or input JSON.
+              lines = p.read_text(errors='replace').splitlines()
+              counts = {k: sum(marker in l for l in lines) for k, marker in {
+                  'outer': 'エアコン制御ループ', 'fan': '風量補正', 'capacity': '最大処理熱量',
+                  'accept': '最終状態整合', 'ptx': 'PTX_ONLY', 'boost': '能力判定'}.items()}
+              observations = []
+              for l in lines:
+                  if '最大処理熱量' in l and '現在処理熱量' in l:
+                      v = re.findall(r'(-?\d+(?:\.\d+)?)W', l)
+                      if len(v) >= 4:
+                          observations.append({'capacity_W': [float(x) for x in v[:4]]})
+                  elif '風量補正' in l:
+                      v = re.findall(r'(-?\d+(?:\.\d+)?)→(-?\d+(?:\.\d+)?) m3/s', l)
+                      if v:
+                          observations.append({'fan_m3s': [float(x) for x in v[0]]})
+              print('CONTROL_SUMMARY', json.dumps({'case':case, 'counts':counts, 'last':observations[-12:]}))
+          PY
+      - name: Report final controller events in the failing synthetic trajectories
+        if: always()
+        run: |
+          python - <<'PY'
+          import pathlib, json
+          root = pathlib.Path('/tmp/ptx-focus')
+          patterns = ('test_cooling_constraint_RAC_hu', 'test_remote_return_power_domain', 'test_fan_retry_respects_coupling_limit')
+          markers = ('[PTX demand]', '最大処理熱量=', '能力判定', '風量補正', '湿度', 'onoff_hold', '[beta-coupling]', '受入検査', 'PTX_ONLY')
+          for path in root.rglob('solver.log'):
+              case = next((p for p in path.parts if p.startswith(patterns)), None)
+              if case is None:
+                  continue
+              lines = path.read_text(errors='replace').splitlines()
+              events = [l.strip()[-500:] for l in lines if any(m in l for m in markers)]
+              print('CONTROL_TRACE', json.dumps({'case':case, 'events':events[-25:]},ensure_ascii=False))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: experiment-focus
+          path: engine/ptx-focus.xml
+          if-no-files-found: warn
+
