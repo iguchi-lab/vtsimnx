@@ -1,0 +1,72 @@
+name: PTX V31 integrated physical regression and retained observation
+on:
+  push:
+    branches: [ptx-v31-formal-observation-integration-validation]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  formal:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      PYTHONPATH: ".:engine"
+      PYTHONHASHSEED: "0"
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: b7d172a31fecf497740cb673fad025a2371f6123
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 51168436171
+          name: strict-binary
+          path: engine/build
+      - name: Verify identical fixed solver source and test-only delta
+        run: |
+          test "$(git rev-parse HEAD)" = "b7d172a31fecf497740cb673fad025a2371f6123"
+          diff <(printf '%s\n' "engine/tests_py/physics/fixtures/ptx_non_hvac_main.json" "engine/tests_py/physics/fixtures/ptx_surface_main.json" "engine/tests_py/physics/helpers.py" "engine/tests_py/physics/test_annual_hvac_modes.py" "engine/tests_py/physics/test_dry_coupling_default.py" "engine/tests_py/physics/test_multiroom_vent.py" "engine/tests_py/test_convergence_acceptance.py" "engine/tests_py/test_duct_heat_fan.py" "engine/tests_py/test_duct_heating_limit.py" "engine/tests_py/test_heating_fan_coupling.py") <(git diff --name-only 237cf78eac3883ab478d819b1da254e9a48342fe HEAD)
+          bash engine/scripts/install_solver_apt_deps.sh
+          python -m pip install ".[dev,engine]"
+          chmod +x engine/build/vtsimnx_solver
+          sha256sum engine/build/vtsimnx_solver
+          strings engine/build/vtsimnx_solver | grep PTX_ONLY
+          echo "2da3d09bdd2c762ccd100c0b5d5aca1e6e75d6bfe24f59ec852655754260bfbc  engine/tests_py/physics/fixtures/ptx_non_hvac_main.json" | sha256sum -c -
+          echo "c9bc742d6b8087009f78c458bd53732c85071055cbd72671564de7438c2b5f66  engine/tests_py/physics/fixtures/ptx_surface_main.json" | sha256sum -c -
+      - name: Run all formal regression tests
+        working-directory: engine
+        run: |
+          status=0
+          python -m pytest tests_py -q -m "not perf" -n logical --dist worksteal --tb=line --junitxml=ptx-formal.xml > ptx-formal.log 2>&1 || status=$?
+          tail -n 100 ptx-formal.log | cut -c1-800
+          exit "$status"
+      - name: Audit all test counts and any remaining failure
+        if: always()
+        working-directory: engine
+        run: |
+          python - <<'PY'
+          import collections,json,xml.etree.ElementTree as ET
+          root=ET.parse("ptx-formal.xml").getroot()
+          counts=collections.Counter()
+          for t in root.iter("testcase"):
+              status=next((x for x in ("failure","error","skipped") if t.find(x) is not None),"pass")
+              counts[status]+=1
+              if status!="pass":
+                  print("REMAINING_FORMAL",json.dumps({"class":t.get("classname"),"name":t.get("name"),"status":status,"message":(t.find(status).get("message") or "")[:1000]},ensure_ascii=False))
+          print("FORMAL_COUNTS",json.dumps(dict(counts)))
+          assert sum(counts.values())==2276 and not counts["error"] and not counts["skipped"]
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: v31-formal-observation-integration
+          path: |
+            engine/ptx-formal.xml
+            engine/ptx-formal.log
+          if-no-files-found: error
