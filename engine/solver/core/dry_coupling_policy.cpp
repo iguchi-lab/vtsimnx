@@ -11,15 +11,13 @@ namespace {
 
 const char* passiveMode(const VentilationNetwork& vent, const ThermalNetwork& thermal, bool moist) {
     const auto& tg = thermal.getGraph();
-    // Only passive moisture transport may follow the non-HVAC shortcut.
+    // With fixed density, sensible heat and no latent feedback, X is
+    // downstream of P,T even with moisture sources and material storage.
     std::size_t temperatures = 0, pressures = 0;
     bool hasHumidity = false;
     for (auto v : boost::make_iterator_range(boost::vertices(tg))) {
         if (tg[v].type == "hrv") return nullptr;
-        if (moist && tg[v].calc_x) {
-            if (tg[v].moisture_capacity != 0.0) return nullptr;
-            hasHumidity = true;
-        }
+        hasHumidity |= tg[v].calc_x;
         if (tg[v].calc_t && ++temperatures > kReducedUnknownLimit) return nullptr;
     }
     if (!temperatures) return nullptr;
@@ -29,13 +27,7 @@ const char* passiveMode(const VentilationNetwork& vent, const ThermalNetwork& th
     }
     if (!pressures) return nullptr;
     if (!moist) return "newton_direct";
-    if (!hasHumidity) return nullptr;
-    for (auto e : boost::make_iterator_range(boost::edges(tg)))
-        if (tg[e].moisture_conductance != 0.0) return nullptr;
-    for (auto e : boost::make_iterator_range(boost::edges(vg)))
-        if (vg[e].current_humidity_generation != 0.0) return nullptr;
-    // This path continues through humidity and the outer convergence checks.
-    return "newton_hvac";
+    return hasHumidity ? "newton_hvac" : nullptr;
 }
 
 // Model checks circulation, independent setpoint rows and physical heat limits.

@@ -419,16 +419,21 @@ def _check_non_hvac(solver_workdir, monkeypatch, dt, balance, humidity, enthalpy
             prev_xa, prev_xb = xa[k], xb[k]
 
 
-@pytest.mark.parametrize("excluded", ["uncoupled", "relaxation", "source", "condensation", "enthalpy", "humidity_relaxation"])
+@pytest.mark.parametrize("dt", [60, 3600])
+@pytest.mark.parametrize("initial", [None, .002, .008])
+def test_sensible_transport_with_generation(solver_workdir, monkeypatch, dt, initial):
+    _check_non_hvac(solver_workdir, monkeypatch, dt, "mass", humidity=True,
+                    source="room_evaporation", buffer_initial=initial)
+
+
+@pytest.mark.parametrize("excluded", ["uncoupled", "relaxation", "condensation", "enthalpy", "humidity_relaxation"])
 def test_dry_default_only_applies_to_supported_inputs(solver_workdir, monkeypatch, excluded):
     monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
     raw = _raw_two_room_opening_case()
     if excluded != "relaxation":
         coupling = {"moisture_enabled": excluded != "uncoupled"}
         raw["simulation"]["coupling"] = coupling
-        if excluded == "source":
-            raw["ventilation_branches"][0]["humidity_generation"] = [1e-6] * 6
-        elif excluded == "condensation":
+        if excluded == "condensation":
             monkeypatch.setenv("VTSIMNX_BETA_ROOM_CONDENSATION", "1")
         elif excluded == "enthalpy":
             coupling["moist_enthalpy_enabled"] = True
