@@ -34,20 +34,20 @@ jobs:
           python -m scripts.paired_tokyo --verify-weather
           bash engine/scripts/install_solver_apt_deps.sh
           python -m pip install ".[dev,engine]"
-      - name: Candidate from PR 726
+      - name: Candidate from PR 730
         uses: actions/download-artifact@v4
         with:
           name: solver-release
           path: native
           github-token: ${{ secrets.GITHUB_TOKEN }}
-          run-id: 50941555144
+          run-id: 50942842624
       - name: Download matched baseline (main or earlier density solver)
         uses: actions/download-artifact@v4
         with:
           name: solver-release
           path: baseline
           github-token: ${{ secrets.GITHUB_TOKEN }}
-          run-id: 50932917645
+          run-id: 50941555144
       - name: Compare same input, original residual criteria
         env:
           PYTHONPATH: ".:engine"
