@@ -14,7 +14,7 @@ namespace aircon::airflow {
 // One control attempt, one remote-return fan. Never retain a bound across
 // timesteps, starts or stops. All observations are from solved networks.
 class DuctOperatingPoint {
-    struct Point { double speed, error; };
+    struct Point { double speed, error; bool unmet = false; };
     Point low_{}, high_{};
     enum class Stop { Ready, CheckingOff, Restart, Done };
     Stop stop_ = Stop::Ready;
@@ -109,9 +109,18 @@ public:
     // load command and minimum process both remain lower bounds. A trial
     // that still exceeds capacity at full flow belongs to the capacity solver.
     bool advance(VentilationNetwork& ventilation, const VertexProperties& ac,
-                 double watts, std::ostream& logs) {
+                 double watts, std::ostream& logs, bool capacityConstrained = false) {
         if (exhausted_) return false;
-        if (!setpoint(ac) || ac.current_mode != AirconRequestedMode::Cooling ||
+        // A simultaneous equipment solve cannot produce an over-rating
+        // setpoint trial: the capacity row binds and room temperature floats.
+        // Such a solved point is the infeasible side of the same speed search.
+        const bool unmet = capacityConstrained && ac.on &&
+            ac.aircon_control_state == AirconControlState::CapacityLimited &&
+            ac.control_mode == AirconControlMode::TemperaturePriority &&
+            ac.current_pre_temp > ac.current_requested_pre_temp &&
+            ac.in_node != ac.set_node && isDuctCentralModel(ac) &&
+            std::isfinite(ac.required_heat_w);
+        if ((!setpoint(ac) && !unmet) || ac.current_mode != AirconRequestedMode::Cooling ||
             !(-ac.required_heat_w > onoff::kLoadDeadbandW) || !std::isfinite(watts)) {
             if (active_) cancel();
             return false;
@@ -123,7 +132,7 @@ public:
         const double limit = 1000.*spec->getCapacity("cooling","max").value_or(rated/1000.);
         if (!(rated > minimum && minimum > 0. && limit > minimum) ||
             !std::isfinite(rated + minimum + limit)) { cancel(); return false; }
-        if (!active_ && watts <= limit) return false;
+        if (!active_ && !unmet && watts <= limit) return false;
         auto* fan = findFan(ventilation, ac);
         if (!fan) { cancel(); return false; }
         const double speed = fan->q_max / fan->q_max_rated;
@@ -134,9 +143,12 @@ public:
             cancel();
             return false;
         }
-        const double error = watts - limit;
+        // For a constrained point only the sign is meaningful: its actual
+        // watts need not exceed the rating (the coil floor can bind instead).
+        // Use bisection rather than fitting a slope to that observation.
+        const double error = unmet ? 1.0 : watts - limit;
         const Point last = previous_;
-        previous_ = {speed,error};
+        previous_ = {speed,error,unmet};
         constexpr double tol = 1e-6;
         auto trial = [&](double next) {
             requested_ = next;
@@ -147,14 +159,14 @@ public:
         if (!active_) {
             if (speed >= upper-tol || floor > upper) return false;
             active_ = true;
-            low_ = {speed,error};
+            low_ = previous_;
             return trial(upper);
         }
         if (error > 0. || speed < floor-tol) {
             if (speed >= upper-tol || trials_ >= 16) { cancel(); return false; }
-            low_ = {speed,error};
+            low_ = previous_;
         } else {
-            high_ = {speed,error};
+            high_ = previous_;
             if (high_.speed-low_.speed <= tol || trials_ >= 15 ||
                 (error >= -0.01 && low_.error > 0.) || speed <= floor+tol) {
                 logs << "[duct-min-speed] speed=" << speed << " floor=" << floor
@@ -166,11 +178,11 @@ public:
         const double width = high_.speed-low_.speed;
         if (width <= tol || trials_ >= 15) return trial(high_.speed);
         double next = low_.speed + 0.5*width;
-        if (low_.error > 0. && high_.error < 0.) {
+        if (!low_.unmet && low_.error > 0. && high_.error < 0.) {
             next = low_.speed + width*low_.error/(low_.error-high_.error);
             // Two consecutive samples near the same end can give a
             // better local slope than a distant full-speed observation.
-            if (last.error*error > 0. && last.error != error) {
+            if (!last.unmet && last.error*error > 0. && last.error != error) {
                 const double local = speed - error*(speed-last.speed)/(error-last.error);
                 if (local > low_.speed && local < high_.speed) next = local;
             }

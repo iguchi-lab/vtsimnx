@@ -516,13 +516,13 @@ bool AirconController::checkAndAdjustCapacity(ThermalNetwork& thermalNetwork,
             boundariesChanged = true;
     }
     if (boundariesChanged) return false;
-    if (point && !moistEnthalpyEnabled_ && !ductCapacityLimited &&
+    if (point && !moistEnthalpyEnabled_ &&
         candidates.size() == 1 && outProposals &&
         timestep_.capacityLimitBracket.empty() && timestep_.capacityFlowBoost.empty()) {
         const auto& c = candidates.front();
         const auto& unit = thermalNetwork.getNode(c.key);
         const double watts = aircon::latent::totalHeatCapacity(c.loads);
-        if (point->advance(ventNetwork, unit, watts, logs)) {
+        if (point->advance(ventNetwork, unit, watts, logs, ductCapacityLimited)) {
             auto change = makeAirconStateProposalBase(c.key, unit);
             change.processedHeatW = watts;
             change.reasons = AirconRecomputeReason::AirflowChanged;

@@ -191,7 +191,7 @@ std::optional<TemperatureTrial> evaluateFanTrial(
     const bool unphysicalTemperature = ctx.constants.temperatureCalc &&
         anyUnphysicalCalcTemperature(ctx.thermal.getGraph());
     const bool airflowChanged = ctx.constants.temperatureCalc &&
-        !(ctx.constants.moistEnthalpyEnabled && ctx.holdFanSpeed) &&
+        !ctx.holdFanSpeed &&
         aircon::airflow::increaseAirflowForCoupledSolve(
             ctx.ventilation, ctx.thermal.getGraph(), ctx.logs, logEnabled, ctx.fanSearch);
     std::size_t dominant = 0;
