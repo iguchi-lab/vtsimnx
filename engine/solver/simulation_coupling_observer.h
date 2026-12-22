@@ -10,6 +10,7 @@
 #include <cmath>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace simulation::detail {
@@ -140,11 +141,17 @@ class CouplingObserver {
     std::string cause;
 
 public:
-    CouplingObserver(TimestepSolveMetrics* step, bool pressureCalc)
+    CouplingObserver(TimestepSolveMetrics* step, bool pressureCalc,
+                     std::string_view outerBoundary = {})
         : metrics(step && pressureCalc && CouplingProfile::enabled() ? step : nullptr) {
         if (!metrics) return;
         if (!metrics->couplingProfile) metrics->couplingProfile.emplace();
-        cause = metrics->couplingProfile->seen ? "outer_restart" : "first";
+        // Observe the actual owner and reason; do not relabel a new outer
+        // command as an obsolete inner airflow predictor. A numerical retry
+        // is distinct from controls based on a solved demand.
+        if (outerBoundary == "flow") cause = "outer_airflow";
+        else if (outerBoundary == "ptx_numerical_retry") cause = "outer_numerical_retry";
+        else cause = metrics->couplingProfile->seen ? "outer_restart" : "first";
     }
 
     void begin(const Graph& graph) {
