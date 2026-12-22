@@ -307,8 +307,7 @@ int main() {
                    !beta_coupling::usesHvacLoads(""), "consistent load basis for solver comparison");
     }
 
-    // Exercise the real zero-based outer loop; a direct call to predict() cannot
-    // detect a prediction accidentally scheduled for the second outer pass.
+    // Historical mode names cannot select a different joint solver.
     {
         json model = json::parse(R"({
           "simulation":{"log":{"verbosity":2},
@@ -337,18 +336,10 @@ int main() {
             if (status != 0) continue;
             const auto result = json::parse(readAll(output));
             const auto log = readAll(base / result.at("artifact_dir").get<std::string>() / "solver.log");
-            expectTrue(countOccurrences(log, "[beta-coupling] " + mode + " accepted=1") == 1,
-                       mode + " must predict exactly once on the first outer pass");
-            if (mode != "newton_direct") {
-                expectTrue(countOccurrences(log, " method=newton ") == 1 &&
-                           countOccurrences(log, " direct=0") == 1,
-                           mode + " must use the common Newton warm start");
-            }
-            if (mode == "newton_direct") {
-                expectTrue(countOccurrences(log, " direct=1") == 1 &&
-                           result.at("metrics").at("coupled_iterations") == 1,
-                           "direct Newton bypasses sequential solves");
-            }
+            expectTrue(countOccurrences(log, "[beta-coupling] newton_hvac accepted=1") == 1 &&
+                       countOccurrences(log, " direct=1") == 1 &&
+                       result.at("metrics").at("coupled_iterations") == 1,
+                       mode + " must use the joint solve exactly once");
         }
         model["simulation"]["index"]["length"] = 16;
         model["simulation"]["index"]["end"] = "2026-01-01 15:00:00";
@@ -369,11 +360,11 @@ int main() {
                            a.at("newton_selected")==16 && a.at("newton_attempted")==16 &&
                            a.at("by_state").at("idle").at("accepted")==16 &&
                            a.at("newton_accepted")==16 && a.at("fallback")==0 &&
-                           countOccurrences(log,"[beta-coupling] auto_hvac accepted=1")==16,
+                           countOccurrences(log,"[beta-coupling] newton_hvac accepted=1")==16,
                            "exactly one trial on selected steps only");
             } else {
-                expectTrue(!metrics.contains("auto_hvac") && log.find("[beta-coupling]")==std::string::npos,
-                           "fixed sequential mode must not predict");
+                expectTrue(!metrics.contains("auto_hvac") && countOccurrences(log,"[beta-coupling] newton_hvac accepted=1")==16,
+                           "legacy sequential setting must use PTX");
             }
         }
 

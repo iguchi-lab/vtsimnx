@@ -362,18 +362,6 @@ static void setTrialRelaxation(simulation::Context& ctx, simulation::InnerCoupli
         innerCtx.constants.humidityRelaxation = std::min(0.5, ctx.constants.humidityRelaxation);
 }
 
-static void resetAttemptMetrics(simulation::TimestepSolveMetrics& metrics) {
-    // Retain the first-pass decision and outcome across a timestep retry.
-    // A retried attempt always takes the sequential path.
-    const bool selected = metrics.autoNewton && !metrics.autoAttempted;
-    const bool attempted = metrics.autoAttempted;
-    const char* rejection = metrics.autoRejection;
-    metrics.reset();
-    metrics.autoNewton = selected;
-    metrics.autoAttempted = attempted;
-    metrics.autoRejection = attempted && !rejection ? "timestep_retry" : rejection;
-}
-
 namespace {
 struct AirconPassRecorder {
     simulation::AirconProfile* trace;
@@ -406,7 +394,7 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
                                std::optional<double> heatingRestartBandK, bool* earlyTrial = nullptr,
                                bool dampDuctRetry = false, bool predictOnly = false) {
     auto* metrics = ctx.metrics;
-    resetAttemptMetrics(*metrics);
+    metrics->reset();
 
     const bool logEnabled = (ctx.constants.logVerbosity > 0);
     int totalIterations = 0;
@@ -751,7 +739,6 @@ void simulation::detail::solveIntoScratch(simulation::Context& ctx, TimestepResu
     };
     // 同じ設定幅での再試行は1回だけ。再試行中の例外をこの層で捕捉し直さない。
     const auto runDuctAttempt = [&](std::optional<double> band) {
-        const bool selected = metrics->autoNewton;
         bool earlyTrial = false;
         bool damped = false;
         try {
@@ -779,8 +766,6 @@ void simulation::detail::solveIntoScratch(simulation::Context& ctx, TimestepResu
                             {"discarded_pressure_solves", metrics->pressureSolveCalls}});
         }
         start.restore(ctx);
-        metrics->autoNewton = selected;
-        metrics->autoAttempted = false;
         attempt.restart();
         runTimestepAttempt(ctx, timestepResultOut, band, nullptr, damped);
     };

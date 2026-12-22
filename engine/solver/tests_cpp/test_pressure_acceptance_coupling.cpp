@@ -106,6 +106,7 @@ void testRejectedPressureNotAppliedAndNoThermal(bool refine = false) {
     std::ostringstream logs;
     TimingList timings;
     auto constants = baseConstants();
+    // The single-field entry must reject joint calculations before mutating either graph.
     constants.temperatureCalc = true;
     constants.pressureCalc = true;
 
@@ -128,6 +129,14 @@ void testRejectedPressureNotAppliedAndNoThermal(bool refine = false) {
     const double pRoomBefore = ventNet.getGraph()[ventNet.getKeyToVertex().at("ROOM")].current_p;
     const double tRoomBefore = thermal.getGraph()[thermal.getKeyToVertex().at("ROOM")].current_t;
 
+    bool blocked = false;
+    try {
+        (void)performCoupledStepCalculation(ventNet, thermal, constants, logs, timings, "joint");
+    } catch (const std::runtime_error& e) {
+        blocked = std::string(e.what()).find("sequential_entry") != std::string::npos;
+    }
+    expectTrue(blocked, "joint solve cannot enter sequential path");
+    constants.temperatureCalc = false;
     bool threw = false;
     try {
         (void)performCoupledStepCalculation(ventNet, thermal, constants, logs, timings, "rej", nullptr, refine);

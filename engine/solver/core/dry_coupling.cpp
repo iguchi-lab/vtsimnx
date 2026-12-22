@@ -1935,6 +1935,13 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
             // temperature. A bounded trial must still prove unmet demand.
             ductTrial.failedSetpoint = true;
             if (ductTrial.tryLimit(ev)) continue;
+            const auto factor = ev.jac.fullPivLu();
+            result.rankDefect = y.size() - factor.rank();
+            if (!result.rankDefect) {
+                const Vec proposed = y + factor.solve(-ev.residual);
+                result.minTrial = proposed.segment(model.np,model.nt).minCoeff();
+                result.maxTrial = proposed.segment(model.np,model.nt).maxCoeff();
+            }
             return reject("newton_step");
         }
     }
@@ -2009,6 +2016,8 @@ bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
              << " setpoints=" << result.setpoints << " recoveryRows=" << result.recoveryRows
              << " wetRecoveryRows=" << result.wetRecoveryRows
              << " controlOnly=" << (controlOnly && *controlOnly && result.accepted)
+             << " mass=" << result.massResidual << " heat=" << result.heatResidual
+             << " rankDefect=" << result.rankDefect << " trialT=" << result.minTrial << "," << result.maxTrial
              << " fullHeat=" << result.fullHeatResidual << " direct=" << (direct && result.accepted) << '\n';
     return direct && result.accepted;
 }

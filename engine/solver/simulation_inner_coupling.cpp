@@ -435,6 +435,7 @@ bool solveCoupledTrial(InnerCouplingContext& ctx, detail::InnerCouplingState& st
                                     ctx.constants.logVerbosity,false,true);
     } else if (hvacSolved) {
         step = CoupledStepData{};
+        if (metrics) metrics->ptxSolved = true;
         step.controlOnly = controlOnly;
         step.flowRates = ctx.ventilation.collectFlowRateMap();
     } else {

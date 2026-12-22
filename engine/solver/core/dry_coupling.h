@@ -41,6 +41,8 @@ struct Result {
     bool ductHeatingLimited = false;
     bool ductCoolingLimited = false;
     const char* rejection = nullptr;
+    int rankDefect = 0;
+    double minTrial = 0., maxTrial = 0.;
     int iterations = 0;
     int evaluations = 0;
     int setpoints = 0, recoveryRows = 0, wetRecoveryRows = 0;

@@ -89,15 +89,14 @@ struct TimestepSolveMetrics {
     std::size_t airconSupplyHumidityRecalc = 0;
     // AirconRecomputeReason の OR（タイムステップ内の外側反復をまたぐ）
     std::uint32_t airconRecomputeReasonsMask = 0;
-    // These flags describe the first outer pass only. Count only completed steps.
-    bool autoNewton = false, autoAttempted = false, autoSolved = false;
+    // Track the actual solver on completed steps, including retries.
+    bool ptxSolved = false;
     std::size_t autoSteps = 0, autoSelected = 0, autoTrials = 0, autoAccepted = 0;
     double pressureMs = 0.0;
     double thermalMs = 0.0;
     double humidityMs = 0.0;
     double airconMs = 0.0;
 
-    const char* autoRejection = nullptr;
     nlohmann::json autoBreakdown;
 
     void recordAutoStep(const char* state, const char* outcome) {
