@@ -1032,7 +1032,7 @@ def test_ptx_bulk_condensation(solver_workdir, monkeypatch, density):
                             add_surface=False, add_moisture_capacity=False)
     log = read_solver_log(art, out)
     retries = log.split("[beta-coupling] retry moist condensation")
-    assert "newton_moist_coupled accepted=1" in retries[0]
+    assert "newton_moist_coupled accepted=1" in retries[0], [line for line in retries[0].splitlines() if "beta-coupling" in line]
     assert any("newton_moist_coupled accepted=1" in part for part in retries[1:])
     drains = {e["step"]-1: e["kg_s"] for e in out["metrics"]["room_condensation"] if e["room"] == "room_a"}
     assert drains and min(drains.values()) > 0.

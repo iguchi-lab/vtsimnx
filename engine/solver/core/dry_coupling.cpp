@@ -549,7 +549,6 @@ struct Model {
         }
         water->network.buildTerms(water->view,vent,water->terms,&flow);
         if (water->densityDependent) {
-            if (!water->terms.boundaryMix.empty()) return false;
             for (Vertex v : water->terms.updateVertices)
                 if (!(tg[v].moisture_capacity>0. || tg[v].v>0. || water->terms.outSum[v]>0.))
                     return false;
@@ -664,12 +663,11 @@ struct Model {
             const auto& f=out.flows[branch];
             const auto [a,b]=plan.ventilationLinks[branch];
             const auto av=plan.thermalIndex[a], bv=plan.thermalIndex[b];
-            if (f.mass==0.) {
-                if (water->densityDependent && out.humidity[av]!=out.humidity[bv] &&
-                    (f.dp!=0. || f.ts!=0. || f.tt!=0. || f.xs!=0. || f.xt!=0.)) return false;
-                continue;
-            }
-            const double up=out.humidity[f.mass>0. ? av : bv];
+            // At flow reversal, use the midpoint of the two one-sided
+            // derivatives of m*X_up. Both ends share the same flux derivative.
+            // The residual always uses the actual signed upwind flow.
+            const double up=f.mass==0. ? .5*(out.humidity[av]+out.humidity[bv])
+                                      : out.humidity[f.mass>0. ? av : bv];
             auto add=[&](Vertex v,double sign) {
                 const int r=row(v);
                 if (r<0 || inletMassRow[r] || water->terms.boundaryMix.count(v)) return;
