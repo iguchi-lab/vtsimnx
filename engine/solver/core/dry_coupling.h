@@ -49,6 +49,7 @@ struct Result {
     const char* provisional = nullptr;
     int iterations = 0;
     int evaluations = 0;
+    int equilibratedMeritSteps = 0; // numerical-search diagnostic
     int setpoints = 0, recoveryRows = 0, wetRecoveryRows = 0;
     int pressures = 0;
     int humidities = 0; // eliminated linear water rows, if any

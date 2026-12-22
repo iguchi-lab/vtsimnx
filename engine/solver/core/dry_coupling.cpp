@@ -1715,6 +1715,18 @@ std::string rejectedLinearization(const Model& model, const Vec& y,
             out << " outlet=" << model.tg[model.retained[i]].key
                 << ":" << y[model.np+i] << "->" << proposed[model.np+i];
     }
+    // These are provisional mass/command observations, not a physical demand.
+    for (const auto& control : model.controls) {
+        const auto& ac = model.tg[model.retained[control.coil]];
+        out << " provisionalInlet=" << ac.key << ":" << control.inletMass(ev);
+        for (auto e : boost::make_iterator_range(boost::edges(model.vg))) {
+            const auto& fan = model.vg[e];
+            if (fan.type != "fan" || fan.subtype != "aircon" || !(fan.q_max_rated > 0.)) continue;
+            if (model.vg[boost::source(e,model.vg)].key == ac.key ||
+                model.vg[boost::target(e,model.vg)].key == ac.key)
+                out << " commandRatio=" << fan.q_max/fan.q_max_rated;
+        }
+    }
     return out.str();
 }
 
@@ -1762,24 +1774,30 @@ Mat numericalJacobian(const Model& model, const Vec& y, const Evaluation& ev, in
 // Jacobian rows and columns for the linearized least-squares step. Do not
 // use nonlinear acceptance tolerances as linear-system conditioning scales:
 // stiff mass and heat rows can differ by many orders of magnitude.
+// The normal path deliberately retains the original search. When it
+// stagnates, use a merit consistent with the *same* equilibrated linear
+// model. Freeze weights for each line search: rescaling each candidate
+// could appear to reduce the residual simply by changing its weights.
 bool improve(const Model& model, Vec& y, Evaluation& ev, int size, Result& result, double& damping,
-             bool numerical = false) {
+             bool numerical = false, bool equilibratedMerit = false) {
     const bool coupled = size == y.size();
     Vec r = ev.residual.head(size);
     Mat jac = numerical ? numericalJacobian(model,y,ev,size,result) :
         Mat(ev.jac.topLeftCorner(size,size));
     if (!r.allFinite() || !jac.allFinite()) return false;
+    Vec rowScales(size);
     for (int i=0; i<size; ++i) {
-        const double scale = std::max(1e-12,jac.row(i).cwiseAbs().maxCoeff());
-        r[i] /= scale;
-        jac.row(i) /= scale;
+        rowScales[i] = std::max(1e-12,jac.row(i).cwiseAbs().maxCoeff());
+        r[i] /= rowScales[i];
+        jac.row(i) /= rowScales[i];
     }
     Vec scales(size);
     for (int j=0; j<size; ++j) {
         scales[j] = std::max(jac.col(j).norm(),1.);
         jac.col(j) /= scales[j];
     }
-    const double before = coupled ? ev.norm() : ev.mass / massTol;
+    const double before = equilibratedMerit ? r.squaredNorm() :
+        (coupled ? ev.norm() : ev.mass / massTol);
     if (!r.allFinite() || !std::isfinite(before) || !(before > 0.)) return false;
     // Positive damping from the first solve; augmented QR avoids J^T J.
     // The maximum normalized physical residual remains the line-search
@@ -1790,7 +1808,8 @@ bool improve(const Model& model, Vec& y, Evaluation& ev, int size, Result& resul
     rhs.head(size) = -r;
     for (int attempt=0; attempt<16; ++attempt) {
         augmented.bottomRows(size).diagonal().setConstant(std::sqrt(damping));
-        const Vec step = augmented.colPivHouseholderQr().solve(rhs).cwiseQuotient(scales);
+        const Vec linearStep = augmented.colPivHouseholderQr().solve(rhs);
+        const Vec step = linearStep.cwiseQuotient(scales);
         for (double scale=1.; scale>=1./65536; scale*=.5) {
             Vec candidate = y;
             candidate.head(size) += scale*step;
@@ -1798,13 +1817,27 @@ bool improve(const Model& model, Vec& y, Evaluation& ev, int size, Result& resul
                 candidate[model.np+model.nt+1] = std::min(candidate[model.np+model.nt+1],1.);
             if (!valid(candidate,model.nt,model.duct.has_value())) continue;
             auto trial = model.evaluate(candidate,result,!coupled);
-            const double after = coupled ? trial.norm() : trial.mass / massTol;
-            if (after < (1.-.1*scale)*before) {
-                y.swap(candidate);
-                ev = std::move(trial);
+            if (equilibratedMerit) {
+                // Actual versus predicted reduction of ||D R||^2, with
+                // fixed D and the identical QR linearization. All physical
+                // acceptance/residual thresholds remain in solveTrial.
+                if (!std::isfinite(trial.norm())) continue;
+                const double predicted = before-(r+jac*(scale*linearStep)).squaredNorm();
+                const double after = trial.residual.head(size).cwiseQuotient(rowScales).squaredNorm();
+                if (!(predicted > 0.) || !std::isfinite(after)) continue;
+                const double rho = (before-after)/predicted;
+                if (!(rho > .1)) continue;
+                if (rho > .75) damping = std::max(1e-28,damping*.25);
+                else if (rho < .25) damping = std::min(1e12,damping*4.);
+                ++result.equilibratedMeritSteps;
+            } else {
+                const double after = coupled ? trial.norm() : trial.mass / massTol;
+                if (!(after < (1.-.1*scale)*before)) continue;
                 damping = std::max(1e-28,std::min(1e-16,damping*.01));
-                return true;
             }
+            y.swap(candidate);
+            ev = std::move(trial);
+            return true;
         }
         damping = std::min(1e12,damping*100.);
     }
@@ -1817,16 +1850,34 @@ bool improve(const Model& model, Vec& y, Evaluation& ev, int size, Result& resul
 struct LmProgress {
     double damping = 1e-20;
     int slow = 0;
+    bool equilibratedMerit = false;
+
+    void useEquilibratedMerit() {
+        equilibratedMerit = true;
+        damping = 1e-6;
+    }
 };
 
 bool updateLm(const Model& model, Vec& y, Evaluation& ev, int size, Result& result, LmProgress& state) {
     const bool coupled = size==y.size();
     const double before = coupled ? ev.norm() : ev.mass;
     const bool refresh = state.slow >= 3;
-    if (refresh) state.damping = 1e-20;
-    if (!improve(model,y,ev,size,result,state.damping,refresh)) {
-        state.damping = 1e-20;
-        if (!improve(model,y,ev,size,result,state.damping,!refresh)) return false;
+    if (coupled && refresh && !state.equilibratedMerit) state.useEquilibratedMerit();
+    if (refresh && !state.equilibratedMerit) state.damping = 1e-20;
+    // Keep the scaled model and damping policy once activated. If the
+    // original path cannot find a step at all, try this same residual
+    // function with a consistent merit before declaring rejection.
+    const auto advance = [&](bool numerical) {
+        return improve(model,y,ev,size,result,state.damping,numerical,state.equilibratedMerit);
+    };
+    const double initialDamping = state.damping;
+    if (!advance(refresh)) {
+        state.damping = state.equilibratedMerit ? initialDamping : 1e-20;
+        if (!advance(!refresh)) {
+            if (!coupled || state.equilibratedMerit) return false;
+            state.useEquilibratedMerit();
+            if (!advance(true)) return false;
+        }
     }
     const double after = coupled ? ev.norm() : ev.mass;
     state.slow = after > .95*before ? state.slow+1 : 0;
@@ -2405,6 +2456,31 @@ static void finalizeDryTransport(ThermalNetwork& thermal, VentilationNetwork& ve
     }
 }
 
+static void logTrialResult(const SimulationConstants& constants, std::ostream& logs,
+                           TrialMode mode, Method method, bool solveDuct, bool direct,
+                           const bool* controlOnly, const Result& result) {
+    if (constants.logVerbosity > 0)
+        logs << "[beta-coupling] " << mode.name << " accepted=" << result.accepted
+             << " duct=" << solveDuct << " ductHeatingLimited=" << result.ductHeatingLimited
+             << " ductCoolingLimited=" << result.ductCoolingLimited
+             << " rejection=" << (result.rejection ? result.rejection : "none")
+             << " iterations=" << result.iterations << " evaluations=" << result.evaluations
+             << " method=" << (method == Method::Newton ? std::string_view("newton") : mode.name)
+             << " p=" << result.pressures << " t=" << result.temperatures
+             << " xEliminated=" << result.humidities
+             << " walls=" << result.walls << " reused=" << result.reusedWallFactor
+             << " setpoints=" << result.setpoints << " recoveryRows=" << result.recoveryRows
+             << " wetRecoveryRows=" << result.wetRecoveryRows
+             << " controlOnly=" << (controlOnly && *controlOnly && result.accepted)
+             << " provisional=" << (result.provisional ? result.provisional : "none")
+             << " mass=" << result.massResidual << " heat=" << result.heatResidual
+             << " fullHeat=" << result.fullHeatResidual << " direct=" << (direct && result.accepted)
+             << " stalledRow=" << result.stalledRow << " stalledResidual=" << result.stalledResidual
+             << " equilibratedMeritSteps=" << result.equilibratedMeritSteps << '\n';
+    if (constants.logVerbosity > 0 && !result.rejectedLinearization.empty())
+        logs << "[PTX rejection linearization]" << result.rejectedLinearization << '\n';
+}
+
 bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
                    const SimulationConstants& constants, std::ostream& logs, TrialMode mode,
                    const char** rejection, bool solveDuct, bool* refreshLimit, HumidityNetwork* humidity,
@@ -2431,25 +2507,7 @@ bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
     if (refreshLimit) *refreshLimit = result.accepted &&
         (result.ductCoolingLimited || (result.ductHeatingLimited && constants.humidityCalc));
     if (profile) profile->report(result,result.accepted);
-    if (constants.logVerbosity > 0)
-        logs << "[beta-coupling] " << mode.name << " accepted=" << result.accepted
-             << " duct=" << solveDuct << " ductHeatingLimited=" << result.ductHeatingLimited
-             << " ductCoolingLimited=" << result.ductCoolingLimited
-             << " rejection=" << (result.rejection ? result.rejection : "none")
-             << " iterations=" << result.iterations << " evaluations=" << result.evaluations
-             << " method=" << (*method == Method::Newton ? std::string_view("newton") : mode.name)
-             << " p=" << result.pressures << " t=" << result.temperatures
-             << " xEliminated=" << result.humidities
-             << " walls=" << result.walls << " reused=" << result.reusedWallFactor
-             << " setpoints=" << result.setpoints << " recoveryRows=" << result.recoveryRows
-             << " wetRecoveryRows=" << result.wetRecoveryRows
-             << " controlOnly=" << (controlOnly && *controlOnly && result.accepted)
-             << " provisional=" << (result.provisional ? result.provisional : "none")
-             << " mass=" << result.massResidual << " heat=" << result.heatResidual
-             << " fullHeat=" << result.fullHeatResidual << " direct=" << (direct && result.accepted)
-             << " stalledRow=" << result.stalledRow << " stalledResidual=" << result.stalledResidual << '\n';
-    if (constants.logVerbosity > 0 && !result.rejectedLinearization.empty())
-        logs << "[PTX rejection linearization]" << result.rejectedLinearization << '\n';
+    logTrialResult(constants,logs,mode,*method,solveDuct,direct,controlOnly,result);
     return direct && result.accepted;
 }
 } // namespace beta_coupling
