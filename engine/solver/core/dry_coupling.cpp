@@ -2313,6 +2313,8 @@ std::optional<Method> TrialMode::method() const {
 
 static void finalizeDryTransport(ThermalNetwork& thermal, VentilationNetwork& vent,
                                  const SimulationConstants& constants, std::ostream& logs, Result& result) {
+    // Reduced sensible-equipment trials have already committed the water block.
+    if (result.humidities > 0) return;
     // Update latent boundaries with the same eta_x and recovery mode as
     // the sequential path, then compute load before any fan/control trial.
     hrv::updateSupplyBoundaries(thermal,vent,false,logs,constants.logVerbosity,false,true);
@@ -2351,9 +2353,7 @@ bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
                                    profile ? &*profile : nullptr, solveDuct,
                                    refreshLimit && *refreshLimit, humidity, appliedPhaseHeat, controlOnly);
     if (profile) profile->enter(NewtonProfile::Control);
-    // Reduced sensible-equipment trials already committed their recovered
-    // boundaries and duty. Do not overwrite them with the lagged dry path.
-    if (downstreamHumidity && result.accepted && result.humidities==0)
+    if (downstreamHumidity && result.accepted)
         finalizeDryTransport(thermal,vent,constants,logs,result);
     if (fanLoads) *fanLoads = std::move(result.fanLoads);
     if (rejection) *rejection = result.rejection;
