@@ -1,7 +1,7 @@
-name: PTX wet mixing row preconditioning
+name: PTX full enthalpy mixing row preconditioning
 on:
   push:
-    branches: [ptx-wet-mixing-row-precondition-validation]
+    branches: [ptx-full-enthalpy-mixing-row-precondition-validation]
 permissions:
   actions: read
   contents: read
@@ -13,7 +13,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 1b123add1ef04ae2e0966707793cf7707f4aaf35
+          ref: 1afd52e070618a099fda812b27a2b6105c251943
       - run: |
           bash engine/scripts/install_solver_apt_deps.sh
           cmake -S engine/solver -B engine/build-solver -DCMAKE_BUILD_TYPE=Release -DVTSIMNX_BUILD_CPP_TESTS=ON
