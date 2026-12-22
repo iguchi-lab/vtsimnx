@@ -1,0 +1,90 @@
+name: PTX rejected transport row diagnostic
+on:
+  push:
+    branches: [ptx-rejected-transport-row-validation]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    outputs:
+      binary_ready: ${{ steps.ready.outputs.binary_ready }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 1f13182786d64345b7665b0497efeffc8010bf34
+      - run: |
+          bash engine/scripts/install_solver_apt_deps.sh
+          cmake -S engine/solver -B engine/build-solver -DCMAKE_BUILD_TYPE=Release -DVTSIMNX_BUILD_CPP_TESTS=ON
+          cmake --build engine/build-solver -j"$(nproc)"
+          git rev-parse HEAD
+          strings engine/build/vtsimnx_solver | grep PTX_ONLY
+          stat -c 'SOLVER_BYTES %s' engine/build/vtsimnx_solver
+          ldd engine/build/vtsimnx_solver | tee solver-linkage.txt
+          if grep -i ceres solver-linkage.txt; then exit 1; fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: strict-binary
+          path: engine/build/vtsimnx_solver
+          if-no-files-found: error
+      - id: ready
+        run: echo "binary_ready=true" >> "$GITHUB_OUTPUT"
+      - name: C++ regression
+        run: ctest --test-dir engine/build-solver --output-on-failure
+  focus:
+    needs: build
+    if: ${{ always() && needs.build.outputs.binary_ready == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {system: 05p, gap: 0, grade: 4, density: dry, method: enthalpy}
+    env:
+      PYTHONPATH: ".:engine"
+      VTSIMNX_PTX_REJECTION_DIAGNOSTIC: "1"
+      PYTHONHASHSEED: "0"
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 82c22dbc68012113e4d9235e9af08d0a50bf4e52
+      - uses: actions/checkout@v4
+        with:
+          ref: 5d67bff4a7dcd0c8bea2353cb0a7f8df4086ce75
+          path: pinned-audit
+          sparse-checkout: scripts/verify_tokyo_matrix.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          name: strict-binary
+          path: strict
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50784201444
+          name: pinned-tokyo-weather
+          path: .
+      - name: Verify and install
+        run: |
+          bash engine/scripts/install_solver_apt_deps.sh
+          python -m pip install ".[dev,engine]"
+          chmod +x strict/vtsimnx_solver
+          sha256sum strict/vtsimnx_solver
+          cp pinned-audit/scripts/verify_tokyo_matrix.py scripts/verify_tokyo_matrix.py
+          test "$(git hash-object scripts/verify_tokyo_matrix.py)" = "f3ec6efc12c9e19e76da156cf35d7a7931ba49b5"
+          python -m py_compile scripts/ptx_lm_merit_probe.py
+      - name: Fixed condition physical and numerical evaluation audit
+        run: python -m scripts.ptx_lm_merit_probe ${{ matrix.system }} ${{ matrix.gap }} ${{ matrix.grade }} ${{ matrix.density }} ${{ matrix.method }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: focus-${{ matrix.system }}-${{ matrix.gap }}-${{ matrix.grade }}-${{ matrix.density }}-${{ matrix.method }}
+          path: results.jsonl
+          if-no-files-found: error
