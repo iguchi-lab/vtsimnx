@@ -70,7 +70,11 @@ struct HeldOnOff {
 };
 
 inline HeldOnOff holdOscillatingOnOff(bool proposedOn, bool currentlyOn, OnOffHoldState& hold,
-                                      bool canHoldOn = true) {
+                                      bool canHoldOn = true, bool provisional = false) {
+    // The OFF/minimum-speed operating-point pair is a bounded control
+    // probe, not a second physical transition. Do not create a hold until
+    // the probe has completed. A previously frozen decision still wins.
+    if (provisional && !hold.frozen) return {proposedOn,false};
     if (!hold.frozen && hold.flippedThisTimestep && proposedOn != currentlyOn) {
         hold.frozen = true;
         hold.frozenOn = currentlyOn;
