@@ -20,7 +20,10 @@ public:
 inline const char* requestedMode() { return std::getenv("VTSIMNX_BETA_COUPLING"); }
 inline Switch constraints() { return Switch("VTSIMNX_BETA_HVAC_CONSTRAINTS"); }
 inline Switch condensation() { return Switch("VTSIMNX_BETA_ROOM_CONDENSATION"); }
-inline bool minimumSpeed(bool moist) { return Switch("VTSIMNX_BETA_DUCT_MIN_SPEED").enabled(moist); }
+// The outer operating-point controller must examine the minimum running
+// command before treating a reverse load at high airflow as shutdown.
+// This is independent of the room heat equation (sensible or enthalpy).
+inline bool minimumSpeed(bool /*moist*/) { return Switch("VTSIMNX_BETA_DUCT_MIN_SPEED").enabled(true); }
 
 // Experimental controls are opt-in, independent of automatic solver selection.
 inline bool earlyStop() { return Switch("VTSIMNX_BETA_DUCT_EARLY_STOP").enabled(); }
