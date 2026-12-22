@@ -57,7 +57,9 @@ def audit(root, data, mode, focus, strict):
     t_in,t_out=s("thermal_temperature","return"),s("thermal_temperature","AC")
     x_in,x_out=s("humidity_x","return"),s("humidity_x","AC")
     q_in=s("vent_flow_rate","return->AC")
-    m_in=s("vent_mass_flow_rate","return->AC")
+    m_in=s("vent_mass_flow_rate","return->AC") if "vent_mass_flow_rate" in data else None
+    if mode=="mass" and m_in is None:
+        raise ValueError("mass-balance input without dry mass output")
     # Both modes appear in the pre-existing test matrix; use the actual
     # specified mass basis, never choose the smaller energy residual.
     flowfield="vent_mass_flow_rate" if mode=="mass" else "vent_flow_rate"
@@ -73,7 +75,7 @@ def audit(root, data, mode, focus, strict):
     # active load, and never treat an unknown check as a physical pass.
     defect=np.abs(heat-processed)
     balance=stats(s(flowfield,"return->AC")-s(flowfield,"AC->supply"))
-    dry_air=stats(m_in-s("vent_mass_flow_rate","AC->supply"))
+    dry_air=stats(m_in-s("vent_mass_flow_rate","AC->supply")) if m_in is not None else None
     flow_path=stats(s(flowfield,"return->AC")-s(flowfield,"supply->room"))
     capacity=np.where(t_out>=t_in,7733.992,7664.646)
     capacity_excess=np.maximum(0.,processed-capacity)
