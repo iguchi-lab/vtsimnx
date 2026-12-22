@@ -792,7 +792,10 @@ std::optional<PtxNumericalRetry> runInnerCoupling(InnerCouplingContext& ctx,
     detail::ensureHeatSourceVectors(heatSources, nV);
     state.heatSpeed.startup = ctx.startedOff && outerIteration == 1;
     const FanRetryPolicy fanPolicy(ctx);
-    detail::CouplingObserver observer(metrics, ctx.constants.pressureCalc);
+    // Consume the outer boundary notification once; a later unchanged retry
+    // must not be counted as another command update.
+    detail::CouplingObserver observer(metrics, ctx.constants.pressureCalc,
+                                      std::exchange(ctx.changedBoundary, std::string_view{}));
 
     // Diagnostic build: one numerical method, irrespective of legacy
     // settings, previous failures, outer retries or fan search history.
