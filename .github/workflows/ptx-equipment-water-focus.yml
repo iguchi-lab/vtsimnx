@@ -17,7 +17,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: bcfad552fee950ae1b27a60cbbcf22cbadc671e4
+          ref: dbcee05120b91f02acebce468714da290fa62ecc
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
@@ -36,7 +36,36 @@ jobs:
         if: always()
         working-directory: engine
         run: |
-          python -m pytest -q -m "not perf" -n logical --dist worksteal             tests_py/test_duct_cooling_limit.py tests_py/test_aircon_saturation.py             tests_py/test_coil_boundary.py tests_py/test_duct_operating_point.py             tests_py/test_control_consistency.py tests_py/test_solver_complexity.py             tests_py/physics/test_hrv_05p_winter.py --junitxml=ptx-focus.xml
+          python -m pytest -q -m "not perf" -n logical --dist worksteal             tests_py/test_duct_cooling_limit.py tests_py/test_aircon_saturation.py             tests_py/test_coil_boundary.py tests_py/test_duct_operating_point.py             tests_py/test_control_consistency.py tests_py/test_solver_complexity.py             tests_py/physics/test_hrv_05p_winter.py --basetemp=/tmp/ptx-focus --junitxml=ptx-focus.xml
+      - name: Summarize numerical convergence of synthetic unit tests
+        if: always()
+        run: |
+          python - <<'PY'
+          import pathlib, re, collections, json
+          root = pathlib.Path('/tmp/ptx-focus')
+          patterns = ('test_wet_capacity_speed_40_35', 'test_wet_coil_60_', 'test_duct_cooling_retries')
+          for p in root.rglob('solver.log'):
+              case = next((part for part in p.parts if any(part.startswith(c) for c in patterns)), None)
+              if not case:
+                  continue
+              # Only counts and numerical heat/flow observations from existing
+              # synthetic unit-test fixtures. No raw logs, paths, or input JSON.
+              lines = p.read_text(errors='replace').splitlines()
+              counts = {k: sum(marker in l for l in lines) for k, marker in {
+                  'outer': 'エアコン制御ループ', 'fan': '風量補正', 'capacity': '最大処理熱量',
+                  'accept': '最終状態整合', 'ptx': 'PTX_ONLY', 'boost': '能力判定'}.items()}
+              observations = []
+              for l in lines:
+                  if '最大処理熱量' in l and '現在処理熱量' in l:
+                      v = re.findall(r'(-?\d+(?:\.\d+)?)W', l)
+                      if len(v) >= 4:
+                          observations.append({'capacity_W': [float(x) for x in v[:4]]})
+                  elif '風量補正' in l:
+                      v = re.findall(r'(-?\d+(?:\.\d+)?)→(-?\d+(?:\.\d+)?) m3/s', l)
+                      if v:
+                          observations.append({'fan_m3s': [float(x) for x in v[0]]})
+              print('CONTROL_SUMMARY', json.dumps({'case':case, 'counts':counts, 'last':observations[-12:]}))
+          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
