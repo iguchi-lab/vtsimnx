@@ -1358,13 +1358,13 @@ struct Model {
         return true;
     }
 
-    Evaluation evaluate(const Vec& y, Result& result) const {
+    Evaluation evaluate(const Vec& y, Result& result, bool seed = false) const {
         ++result.evaluations;
         const int size = np+nt + (duct ? 2 : 0);
         Evaluation out{Vec::Zero(size), Mat::Zero(size,size), conductance, {}, 0, 0};
         out.flows.reserve(boost::num_edges(vg));
         out.residual.segment(np,nt) = conductance * y.segment(np,nt) - load;
-        if (!water) for (auto e : boost::make_iterator_range(boost::edges(vg))) {
+        if (seed || !water) for (auto e : boost::make_iterator_range(boost::edges(vg))) {
             const auto a = boost::source(e,vg), b = boost::target(e,vg);
             const int i = pi[a], j = pi[b];
             const double ta = ventilationTemperature(y,a);
@@ -1383,6 +1383,10 @@ struct Model {
             }
             out.flows.push_back({f.volume,f.mass,ratio,f.dp,f.ts,f.tt,f.xs,f.xt});
             addTransport(a, b, ta, tb, f, out);
+        }
+        if (seed) {
+            out.mass = out.residual.head(np).lpNorm<Eigen::Infinity>();
+            return out;
         }
         if (!addReducedTransport(y,out,result)) {
             out.mass=out.heat=INFINITY;
@@ -1496,23 +1500,7 @@ bool valid(const Vec& y, int nt, bool duct = false) {
 
 bool improve(const Model& model, Vec& y, Evaluation& ev, int size, Result& result) {
     Eigen::FullPivLU<Mat> lu(ev.jac.topLeftCorner(size,size));
-    if (!lu.isInvertible()) {
-        // At duct startup the supply can have zero flow and no thermal
-        // anchor until a pressure differential is established.
-        // A stopped coil may temporarily have outflow but no inflow while
-        // pressures are unbalanced. Restore flow directions at fixed T before
-        // retrying the full system. Never accept this pressure-only iterate.
-        if (size != y.size() || model.np == 0 || ev.mass <= massTol ||
-            (model.idleAircon.empty() && !(model.duct && model.duct->useLimitStartup()))) return false;
-        if (model.duct && model.duct->useLimitStartup()) {
-            // One damped pressure step at zero flow can still leave branches
-            // reversed. Restore mass balance before updating the temperatures.
-            for (int k = 0; k < 32 && ev.mass > massTol; ++k)
-                if (!improve(model,y,ev,model.np,result)) return false;
-            return ev.mass <= massTol;
-        }
-        return improve(model, y, ev, model.np, result);
-    }
+    if (!lu.isInvertible()) return false;
     const Vec d = lu.solve(-ev.residual.head(size));
     const bool coupled = size == y.size();
     for (double scale = 1.; scale >= 1./65536; scale *= 0.5) {
@@ -1523,7 +1511,7 @@ bool improve(const Model& model, Vec& y, Evaluation& ev, int size, Result& resul
         if (model.duct && model.duct->useLimitStartup())
             candidate[model.np+model.nt+1] = std::min(candidate[model.np+model.nt+1],1.);
         if (!valid(candidate, model.nt, model.duct.has_value())) continue;
-        auto trial = model.evaluate(candidate,result);
+        auto trial = model.evaluate(candidate,result,!coupled);
         if (coupled ? trial.norm() < ev.norm() : trial.mass < ev.mass) {
             y.swap(candidate);
             ev = std::move(trial);
@@ -1532,6 +1520,30 @@ bool improve(const Model& model, Vec& y, Evaluation& ev, int size, Result& resul
     }
     return false;
 }
+
+// At stagnant or reversed initial flows a mixing or transport row may not
+// exist yet. Seed only P using the same PTX mass rows at the current T,X.
+// Neither this iterate nor its residual can be committed as a solution.
+bool seedPressure(const Model& model, Vec& y, Evaluation& ev, Result& result) {
+    if (!model.np) return false;
+    Vec seed = y;
+    auto mass = model.evaluate(seed,result,true);
+    if (!std::isfinite(mass.mass) || mass.mass <= massTol) return false;
+    for (int k=0; k<32 && mass.mass>massTol; ++k)
+        if (!improve(model,seed,mass,model.np,result)) break;
+    auto trial = model.evaluate(seed,result);
+    if (!std::isfinite(trial.norm()) || !(trial.mass < ev.mass)) return false;
+    y.swap(seed);
+    ev = std::move(trial);
+    return true;
+}
+
+Evaluation initialEvaluation(const Model& model, Vec& y, Result& result) {
+    auto ev = model.evaluate(y,result);
+    if (!std::isfinite(ev.norm())) seedPressure(model,y,ev,result);
+    return ev;
+}
+
 // A duct trial can switch between a prescribed room temperature and a
 // binding equipment capacity. All changes stay in the trial vector and Model.
 struct DuctTrial {
@@ -1890,7 +1902,7 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
     ductTrial.restoreNetwork();
     if (!valid(y,n,solveDuct)) return reject("initial_state");
     ductTrial.warmStart();
-    auto ev = model.evaluate(y,result);
+    auto ev = initialEvaluation(model,y,result);
     for (int it=0; it<=100; ++it) {
         result.iterations = it;
         result.massResidual = ev.mass;
@@ -1918,6 +1930,7 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
         }
         if (it == 100) break;
         if (!improve(model,y,ev,y.size(),result)) {
+            if (it == 0 && seedPressure(model,y,ev,result)) continue;
             // An infeasible setpoint may require an invalid outlet
             // temperature. A bounded trial must still prove unmet demand.
             ductTrial.failedSetpoint = true;
