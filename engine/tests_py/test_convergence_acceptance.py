@@ -6,8 +6,8 @@ import pytest
 
 from app.builder import build_config
 import app.solver_runner as sr
-from tests_py.physics.helpers import read_series
-from tests_py.test_heating_fan_coupling import heating_fan_case
+from tests_py.physics.helpers import assert_final_ptx_steps, read_series
+from tests_py.test_heating_fan_coupling import assert_load_jump_physics, heating_fan_case
 
 
 @pytest.fixture(autouse=True)
@@ -155,8 +155,13 @@ def test_load_jump_updates_all_airflow_paths(monkeypatch, mode, fixed, restart, 
     if restart:
         assert heat[1] == pytest.approx(0.0, abs=1e-3)
         assert read_series(art, out, "vent_flow_rate", "room->AC")[1] == pytest.approx(0.0, abs=1e-10)
-    else:
+    elif fixed:
+        # The pressure-disabled fixture still uses its prescribed-flow
+        # correction, which is not a coupled PTX problem.
         assert "空調風量先行補正" in (art / "solver.log").read_text()
+    else:
+        assert_load_jump_physics(art, out, raw, room, supply, heat)
+        assert_final_ptx_steps((art / "solver.log").read_text(), len(room))
 
 
 def test_remote_room_setpoint_cannot_bypass_capacity_limit():

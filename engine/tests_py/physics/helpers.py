@@ -301,6 +301,26 @@ def assert_artifact_no_nan_inf(artifact_dir: Path, output: dict[str, Any]) -> No
         assert_all_finite(vals, label=series_name)
 
 
+def assert_final_ptx_steps(log_text: str, expected: int) -> None:
+    """Require a physical direct PTX root and the final independent gate per completed step."""
+    last_ptx = ""
+    final_balance = False
+    steps = 0
+    for line in log_text.splitlines():
+        if "[beta-coupling]" in line:
+            last_ptx = line
+        if "最終状態整合" in line:
+            final_balance = True
+        if "タイムステップ終了" in line:
+            assert final_balance, f"step {steps}: no final independent balance acceptance"
+            assert all(marker in last_ptx for marker in (
+                " accepted=1 ", " direct=1 ", " controlOnly=0 ", " provisional=none ")), last_ptx
+            steps += 1
+            last_ptx = ""
+            final_balance = False
+    assert steps == expected, (steps, expected)
+
+
 def assert_convergence_from_log(
     log_text: str,
     *,

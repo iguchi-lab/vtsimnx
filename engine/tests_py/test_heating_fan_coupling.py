@@ -6,7 +6,7 @@ import pytest
 
 from app.builder import build_config
 import app.solver_runner as sr
-from tests_py.physics.helpers import read_series
+from tests_py.physics.helpers import assert_final_ptx_steps, read_series
 
 
 @pytest.fixture
@@ -71,7 +71,21 @@ def test_heating_load_increase_from_minimum_fan(heating_solver, monkeypatch, res
         assert heat[1] == pytest.approx(0.0, abs=1e-3), heat
         assert read_series(art, out, "vent_flow_rate", "room->AC")[1] == pytest.approx(0.0, abs=1e-10)
     else:
-        assert "空調風量先行補正" in (art / "solver.log").read_text()
+        assert_load_jump_physics(art, out, raw, room, supply, heat)
+        assert_final_ptx_steps((art / "solver.log").read_text(), len(room))
+
+
+def assert_load_jump_physics(art, out, raw, room, supply, heat):
+    """The fan must really increase and the accepted coil/room heat must close."""
+    flow = read_series(art, out, "vent_flow_rate", "room->AC")
+    assert flow[-1] > flow[0] > 0
+    outside = raw["nodes"][0]["t"]
+    conductance = raw["thermal_branches"][0]["conductance"]
+    for i, q in enumerate(heat):
+        # These fixtures have no capacity or humidity term.
+        assert q == pytest.approx(conductance * abs(room[i]-outside[i]), abs=.03)
+        assert q == pytest.approx(1.2*1006.*flow[i]*abs(supply[i]-room[i]), abs=.03)
+        assert 0 <= q <= 7733.992 + .001
 
 
 def test_fan_retry_respects_coupling_limit(heating_solver):

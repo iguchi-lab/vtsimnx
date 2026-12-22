@@ -99,8 +99,30 @@ def test_annual_ac4_modes(monkeypatch, solver_workdir, capsys, rooms):
                 # Idle acceptances alone do not exercise HVAC selection.
                 for state in ("single", "multiple"):
                     assert stats["by_state"][state]["accepted"] > 0
+                # Pressure and temperature are solved together independent
+                # of the legacy switch. Do not count an attempted legacy
+                # branch as proof of a binding physical equipment ceiling.
+                assert stats["fallback"] == 0
+                assert stats["newton_accepted"] == 8760
                 if constraints:
-                    assert stats["by_state"]["single"].get("heating_capacity", 0) > 0
+                    total = q + latent
+                    nodes = {n["key"]: n for n in config["nodes"]}
+                    ratings = np.array([
+                        [1000.*nodes[key]["ac_spec"]["Q"][m].get(
+                            "max", nodes[key]["ac_spec"]["Q"][m]["rtd"])
+                         for key in units] for m in ("heating", "cooling")
+                    ])
+                    assert np.all(total >= 0.)
+                    assert np.all(total[heat] <= np.broadcast_to(ratings[0], total.shape)[heat] + .001)
+                    assert np.all(total[cool] <= np.broadcast_to(ratings[1], total.shape)[cool] + .001)
+                    # Exercise a physically constrained single-unit heating
+                    # hour, not an idle acceptance or an old dispatch count.
+                    active = np.count_nonzero(total > .001, axis=1)
+                    binding = heat & (total >= ratings[0] - .011) & (abs(unmet) > .001)
+                    assert np.any(binding & (active == 1)[:, None])
+                    cop = read("cop")
+                    np.testing.assert_allclose((power*cop)[total > 0.], total[total > 0.],
+                                               rtol=0, atol=.02)
             keys, rows = read_series_matrix(art, out, "vent_flow_rate")
             wind_flow = np.asarray(rows)[:, keys.index("windA->LD")]
             assert -.03 < wind_flow.min() < 0. < wind_flow.max() < .03

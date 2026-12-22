@@ -7,6 +7,7 @@ from .helpers import (
     assert_all_finite,
     assert_artifact_no_nan_inf,
     assert_convergence_from_log,
+    assert_final_ptx_steps,
     assert_energy_balance_residuals,
     read_series,
     read_series_matrix,
@@ -89,11 +90,8 @@ def test_multiroom_vent_coupling_temperatures_approach(solver_workdir, monkeypat
     assert_artifact_no_nan_inf(art, out)
     assert_energy_balance_residuals(art, out, nodes=["room_a", "room_b"])
     log = read_solver_log(art, out)
-    # Direct Newton solves both balances without a separate thermal iteration.
-    accepted = log.count("[beta-coupling] newton_direct accepted=1")
-    assert accepted == (len(flow_rows) if mode == "default" else 0), log
-    assert_convergence_from_log(
-        log,
-        expect_thermal=mode == "sequential",
-        expect_pressure=True,
-    )
+    # Both historical selection inputs must use PTX for the coupled
+    # network. Test each final physical root, not a particular solver name
+    # or a legacy branch that would skip the coupled solve.
+    assert_final_ptx_steps(log, len(flow_rows))
+    assert_convergence_from_log(log, expect_thermal=False, expect_pressure=True)
