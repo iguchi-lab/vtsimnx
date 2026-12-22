@@ -132,6 +132,7 @@ void AirconController::applyOnOffControlResult(
 
     if (!nodeProps.on) {
         nodeProps.aircon_control_state = AirconControlState::Off;
+        nodeProps.aircon_step.ptx_humidity_capacity_target = std::numeric_limits<double>::quiet_NaN();
         timestep_.capacityLimitBracket.erase(airconKey);
         nodeProps.aircon_step.humidity_search_low = nodeProps.aircon_step.humidity_search_high =
             std::numeric_limits<double>::quiet_NaN();
