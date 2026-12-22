@@ -132,16 +132,20 @@ void testAirconTimestepSearchInventory() {
 }
 
 void testSupplyHumidityStep() {
-    aircon::SupplyHumidityStep bf;
-    expectTrue(!bf.contractingBypass(-.001, 26., .1), "no history");
-    bf.relaxation(.012, -.001, 26., .1, "bypass_factor", false);
-    expectTrue(bf.contractingBypass(-.0008, 26., .1), "shrinking fixed-flow defect");
-    expectTrue(!bf.contractingBypass(.0008, 26., .1) &&
-               !bf.contractingBypass(-.0011, 26., .1) &&
-               !bf.contractingBypass(-.0008, 27., .1) &&
-               !bf.contractingBypass(-.0008, 26., .2), "reject changed point or oscillation");
-    bf.afterFanUpdate();
-    expectTrue(!bf.contractingBypass(-.0008, 26., .1), "fan update invalidates history");
+    for (const std::string regime : {"bypass_factor", "rh95", "coil_wet"}) {
+        aircon::SupplyHumidityStep history;
+        expectTrue(!history.contracting(-.001, 26., .1, regime), "no history");
+        history.relaxation(.012, -.001, 26., .1, regime, false);
+        const std::string copy = regime;
+        expectTrue(history.contracting(-.0008, 26., .1, copy), "shrinking fixed-flow defect");
+        expectTrue(!history.contracting(.0008, 26., .1, regime) &&
+                   !history.contracting(-.0011, 26., .1, regime) &&
+                   !history.contracting(-.0008, 27., .1, regime) &&
+                   !history.contracting(-.0008, 26., .2, regime) &&
+                   !history.contracting(-.0008, 26., .1, "no_flow"), "reject changed point or oscillation");
+        history.afterFanUpdate();
+        expectTrue(!history.contracting(-.0008, 26., .1, regime), "fan update invalidates history");
+    }
     aircon::SupplyHumidityStep rh95, normal, otherRegime;
     expectTrue(rh95.relaxation(.012, -.001, 26., .1, "rh95", false, true) == 1.,
                "try wet RH95 target on first observation");

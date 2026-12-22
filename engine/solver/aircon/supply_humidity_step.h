@@ -6,6 +6,7 @@
 #include <cmath>
 #include <limits>
 #include <string>
+#include <string_view>
 
 namespace aircon {
 
@@ -17,10 +18,8 @@ class SupplyHumidityStep {
 public:
     // Check the unrelaxed coil defect at an unchanged operating point.
     // Never accelerate the first observation, an oscillation, or a fan change.
-    bool contractingBypass(double residual, double setpoint, double flow) const {
-        return !fanChanged_ && regime_ == "bypass_factor" &&
-            std::abs(setpoint_ - setpoint) < tol::kHistorySetpointK &&
-            std::abs(flow_ - flow) < tol::kHistoryFlowM3s &&
+    bool contracting(double residual, double setpoint, double flow, std::string_view regime) const {
+        return !fanChanged_ && !capped_ && samePoint(setpoint, flow, regime) &&
             residual * residual_ > 0. && std::abs(residual) < std::abs(residual_);
     }
 
@@ -28,9 +27,7 @@ public:
     // residual: コイル計算の吹出湿度 − x。direct: 履歴がないときに残差の幅だけ進む（湿度優先）。
     double relaxation(double x, double residual, double setpoint, double flow,
                       const std::string& regime, bool direct, bool firstWetRh95 = false) {
-        const bool sameCandidate = regime_ == regime &&
-            std::abs(setpoint_ - setpoint) < tol::kHistorySetpointK &&
-            std::abs(flow_ - flow) < tol::kHistoryFlowM3s;
+        const bool sameCandidate = samePoint(setpoint, flow, regime);
         if (overRelaxed_ && (regime_ != regime || std::abs(residual) > std::abs(residual_))) capped_ = true;
         // At a fixed outlet temperature the wet RH95 target is independent
         // of the old supply humidity. Try it once, then resume regular steps.
@@ -61,6 +58,11 @@ public:
     }
 
 private:
+    bool samePoint(double setpoint, double flow, std::string_view regime) const {
+        return regime == regime_ && std::abs(setpoint_ - setpoint) < tol::kHistorySetpointK &&
+            std::abs(flow_ - flow) < tol::kHistoryFlowM3s;
+    }
+
     bool fanChanged_ = false;
     bool refreshed_ = false;
     static constexpr double kMaxStep = 5.0;
