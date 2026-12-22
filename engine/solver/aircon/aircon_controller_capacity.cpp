@@ -115,10 +115,20 @@ bool usesDuctEnthalpy(const VertexProperties& unit) {
          (unit.current_mode == AirconRequestedMode::Cooling && aircon::airflow::ductCoolingLimitEnabled()));
 }
 
+bool outerHumiditySearchOwned(const VertexProperties& unit) {
+    return unit.aircon_step.humidity_overcool_hold &&
+           !aircon::capacity::ptxHumidityCapacityRequested(unit);
+}
+
+bool usesEquipmentEnthalpy(const VertexProperties& unit) {
+    return aircon::capacity::usesRoomEnthalpy(unit) ||
+           aircon::capacity::ptxHumidityCapacityRequested(unit);
+}
+
 bool canReopenHumiditySearch(const VertexProperties& unit, double flow,
                              const aircon::capacity::CapacityBracketMap& brackets,
                              const std::string& key) {
-    return unit.aircon_step.humidity_overcool_hold &&
+    return outerHumiditySearchOwned(unit) &&
            unit.aircon_control_state == AirconControlState::CapacityLimited &&
            !brackets.count(key) && flow > aircon::tol::kHasFlowM3s;
 }
@@ -182,6 +192,46 @@ struct CapacityTrial {
             sensibleQ > 0.0 && latentQ == 0.0 && std::isfinite(lift);
     }
 };
+
+// Start an explicit fixed-command, capacity-constrained PTX trial only
+// after the outer controller has measured a real excess. No humidity
+// bracket endpoints are reused across the change of physical equation.
+bool requestPtxHumidistatCapacity(ThermalNetwork& network, const SimulationConstants& constants,
+                                  const CapacityTrial& policy, VertexProperties& unit,
+                                  bool exceeded, aircon::capacity::CapacityBracketMap& brackets,
+                                  std::ostream& logs, std::vector<AirconStateProposal>* proposals) {
+    if (!exceeded) return false;
+    if (policy.ptxOwnsCoolingConstraint(network,constants)) return true;
+    if (!constants.pressureCalc || !constants.temperatureCalc || !constants.humidityCalc ||
+        network.getLastThermalMethod() != "HVAC-Newton" ||
+        !aircon::capacity::ptxHumidityCapacityEligible(unit)) return false;
+    if (aircon::capacity::ptxHumidityCapacityRequested(unit)) {
+        // The exact trial was not a feasible equipment result. Never
+        // repeat the same command or accept the excess on width alone.
+        throw simulation::Error(simulation::ErrorCode::CapacityConstraintUnresolved,
+            "PTX humidistat capacity trial exceeds physical limit: aircon="+policy.airconKey);
+    }
+    unit.aircon_step.ptx_humidity_capacity_target = unit.current_pre_temp;
+    unit.aircon_step.rac_enthalpy_load = true;
+    unit.aircon_control_state = AirconControlState::CapacityLimited;
+    brackets.erase(policy.airconKey);
+    if (proposals) {
+        auto proposal = makeAirconStateProposalBase(policy.airconKey,unit);
+        proposal.reasons = AirconRecomputeReason::CapacitySetpointChanged;
+        proposals->push_back(std::move(proposal));
+    }
+    writeDomainLog(logs,"空調","[PTX humidistat capacity] owner=outer key="+policy.airconKey+
+        " target="+std::to_string(unit.aircon_step.ptx_humidity_capacity_target));
+    return true;
+}
+
+// If the capacity complementarity released the target, restore ownership
+// to the ordinary humidistat before it may propose another temperature.
+void releasePtxHumidityCapacity(VertexProperties& unit) {
+    if (!aircon::capacity::ptxHumidityCapacityEligible(unit) ||
+        unit.aircon_control_state != AirconControlState::CapacityLimited)
+        unit.aircon_step.ptx_humidity_capacity_target = std::numeric_limits<double>::quiet_NaN();
+}
 
 struct FleetSearch {
     std::vector<std::string> keys;
@@ -337,7 +387,8 @@ AirconController::CapacityUnitOutcome AirconController::advanceCapacityLimitSear
     // max-side retry used by the controller for an over-capacity trial.
     // The latch survives until the next timestep, including the trial
     // where the increased airflow restores the requested room temperature.
-    if (exceeded && policy.ptxOwnsCoolingConstraint(thermalNetwork, constants))
+    if (requestPtxHumidistatCapacity(thermalNetwork,constants,policy,nodeProps,exceeded,
+                                    timestep_.capacityLimitBracket,logs,outProposals))
         return CapacityUnitOutcome::Adjusted;
     if (policy.canBoost(exceeded, ptxCapacityLimited) && equipmentMaxHeatCapacity &&
         timestep_.capacityFlowBoost.insert(airconKey).second &&
@@ -400,8 +451,8 @@ AirconController::CapacityUnitOutcome AirconController::advanceCapacityLimitSear
         // A settled load inside the capacity band closes the search,
         // including when a different controller moved its root.
         if (maxHeatCapacity) timestep_.capacityLimitBracket.erase(airconKey);
-        const bool atRequested = std::abs(nodeProps.current_pre_temp -
-            nodeProps.current_requested_pre_temp) <= aircon::tol::kSetpointK;
+        const bool atRequested = !aircon::capacity::ptxHumidityCapacityRequested(nodeProps) &&
+            std::abs(nodeProps.current_pre_temp - nodeProps.current_requested_pre_temp) <= aircon::tol::kSetpointK;
         if ((nodeProps.aircon_control_state != AirconControlState::CapacityLimited || atRequested) &&
             !timestep_.capacityLimitBracket.count(airconKey)) {
             if (!nodeProps.aircon_step.humidity_overcool_hold)
@@ -519,6 +570,7 @@ bool AirconController::checkAndAdjustCapacity(ThermalNetwork& thermalNetwork,
     // Updating one unit must not alter another unit's capacity observation.
     for (const auto& airconKey : getAirconKeys()) {
         auto& nodeProps = thermalNetwork.getNode(airconKey);
+        releasePtxHumidityCapacity(nodeProps);
         if (!nodeProps.on) continue;
         ++runningUnits;
         if (aircon::humidity_control::idealRoomLoad(nodeProps)) continue;
@@ -527,7 +579,8 @@ bool AirconController::checkAndAdjustCapacity(ThermalNetwork& thermalNetwork,
         // after an ordinary fallback or a fan correction. The existing bracket
         // re-solves the network at a relaxed setpoint instead of clipping T.
         nodeProps.aircon_step.rac_enthalpy_load = checkEnthalpy &&
-            aircon::capacity::usesRoomEnthalpy(nodeProps) && context.airFlowRate > aircon::tol::kHasFlowM3s;
+            usesEquipmentEnthalpy(nodeProps) &&
+            context.airFlowRate > aircon::tol::kHasFlowM3s;
         const bool ductEnthalpy = usesDuctEnthalpy(nodeProps);
         if ((constants.humidityCalc && (aircon::capacity::heatingConstraintEnabled(nodeProps) || ductEnthalpy)) ||
             ThermalSolverLinearDirect::usesCoolingConstraint(thermalNetwork, airconKey, constants))

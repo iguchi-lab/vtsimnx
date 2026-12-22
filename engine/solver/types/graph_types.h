@@ -26,6 +26,9 @@ struct AirconTimestepNodeState {
     bool humidity_demand = false;
     bool humidity_overcool_hold = false;
     bool humidity_capacity_limited = false;
+    // An outer controller command for a direct humidistat capacity trial.
+    // Distinct from current_pre_temp (the solved effective temperature).
+    double ptx_humidity_capacity_target = std::numeric_limits<double>::quiet_NaN();
     double humidity_search_low = std::numeric_limits<double>::quiet_NaN();
     double humidity_search_high = std::numeric_limits<double>::quiet_NaN();
     double humidity_search_error_low = std::numeric_limits<double>::quiet_NaN();

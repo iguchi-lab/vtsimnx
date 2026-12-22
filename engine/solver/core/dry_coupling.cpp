@@ -1357,7 +1357,8 @@ struct Model {
         if (!enabled) return;
         for (int i : outlets) {
             const auto& ac = tg[retained[i]];
-            if (ac.control_mode != AirconControlMode::TemperaturePriority) continue;
+            const bool humidistat = water && aircon::capacity::ptxHumidityCapacityRequested(ac);
+            if (ac.control_mode != AirconControlMode::TemperaturePriority && !humidistat) continue;
             const int room = full.colIndices[i].front();
             const auto inlet = airconInlet(i,room);
             if (!inlet) continue;
@@ -1368,10 +1369,11 @@ struct Model {
             const auto rating = aircon::capacity::resolveMaxHeatCapacity(ac,mode,source);
             if (!rating || !(*rating > 0.01)) continue;
             const bool enthalpy = c.humidityCalc && (*inlet != retained[room] || c.moistEnthalpyEnabled ||
-                aircon::capacity::usesRoomEnthalpy(ac));
+                aircon::capacity::usesRoomEnthalpy(ac) || humidistat);
             const double margin = *inlet != retained[room] ? 0.0005 : (enthalpy ? 0.01 : 0.0005);
-            const double target = ac.aircon_control_state == AirconControlState::CapacityLimited ?
-                ac.current_requested_pre_temp : ac.current_pre_temp;
+            const double target = humidistat ? ac.aircon_step.ptx_humidity_capacity_target :
+                (ac.aircon_control_state == AirconControlState::CapacityLimited ?
+                 ac.current_requested_pre_temp : ac.current_pre_temp);
             controls.push_back({i,room,*inlet,recoveryTerms(ac.in_node,ac.key),
                                 *rating-margin,heating ? 1. : -1.,target,enthalpy});
         }
@@ -2188,7 +2190,8 @@ static bool eliminateWaterForTrial(const SimulationConstants& c, const ThermalNe
     for (auto v : boost::make_iterator_range(boost::vertices(g))) {
         const auto& ac=g[v];
         if (ac.type=="aircon" && ac.on &&
-            (ac.in_node!=ac.set_node || aircon::capacity::usesRoomEnthalpy(ac))) return true;
+            (ac.in_node!=ac.set_node || aircon::capacity::usesRoomEnthalpy(ac) ||
+             aircon::capacity::ptxHumidityCapacityRequested(ac))) return true;
     }
     return false;
 }
