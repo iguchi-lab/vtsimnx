@@ -89,14 +89,40 @@ def assert_load_jump_physics(art, out, raw, room, supply, heat):
 
 
 def test_fan_retry_respects_coupling_limit(heating_solver):
-    built = build_config(heating_fan_case(), output_path=None, add_surface=False,
-                         add_aircon=True, add_capacity=False, add_moisture_capacity=False)
-    built["simulation"]["iteration"] = {"max_coupling": 2}
-    out = sr.run_solver(built)
+    import re
+
+    def run(coupling, control=None):
+        raw = heating_fan_case()
+        built = build_config(raw, output_path=None, add_surface=False,
+                             add_aircon=True, add_capacity=False, add_moisture_capacity=False)
+        built["simulation"]["iteration"] = {"max_coupling": coupling}
+        if control is not None:
+            built["simulation"]["iteration"]["max_aircon_control"] = control
+        out = sr.run_solver(built)
+        art = sr.resolve_artifact_path(out["artifact_dir"])
+        log = (art / "solver.log").read_text()
+        indices = list(map(int, re.findall(r"空気-熱-湿気 連成反復 (\d+):", log)))
+        assert indices and max(indices) <= coupling
+        return raw, out, art, log
+
+    # The now separate outer controller can change its fan command without
+    # using up the inner physical-solve budget. Success must still close.
+    raw, out, art, log = run(2)
+    assert out["status"] == "ok", out
+    room = read_series(art, out, "thermal_temperature", "room")
+    supply = read_series(art, out, "thermal_temperature", "AC")
+    heat = read_series(art, out, "aircon_sensible_heat", "AC")
+    assert room[-1] == pytest.approx(20.0, abs=1e-3)
+    assert heat[-1] == pytest.approx(7000.0, abs=2.0)
+    assert_load_jump_physics(art, out, raw, room, supply, heat)
+    assert_final_ptx_steps(log, 2)
+
+    # Do not remove the negative limit check: it belongs to the actual
+    # owner of fan commands. A too-short outer budget cannot commit a step.
+    _, out, _, log = run(2, 1)
     assert out["status"] == "error", out
-    assert out["error_code"] == "coupling_max_iterations", out
-    art = sr.resolve_artifact_path(out["artifact_dir"])
-    assert "空調風量先行補正" in (art / "solver.log").read_text()
+    assert out["error_code"] == "aircon_max_iterations", out
+    assert "タイムステップ終了" not in log
 
 
 @pytest.mark.parametrize("backend", ["klu", "eigen"])
