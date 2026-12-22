@@ -741,6 +741,25 @@ void runDecoupledHumidityStep(InnerCouplingContext& ctx,
     }
 }
 
+// Direct PTX solves do not pass through the old iterative convergence
+// evaluator. Record their real state changes without using those changes
+// as new stopping criteria; this is observation only.
+static void traceRetainedTrial(InnerCouplingContext& ctx, const detail::InnerCouplingState& state,
+                               detail::CouplingObserver& observer, int outerLogIndex) {
+    if (!observer.tracing()) return;
+    InnerCouplingEval eval{};
+    eval.pressureTol = detail::couplingPressureTol(ctx.constants);
+    eval.temperatureTol = detail::couplingTemperatureTol(ctx.constants);
+    eval.delta.pressureChange = calculateMaxAbsDiff(
+        state.snap.pressure, ctx.ventilation.collectPressureValues());
+    std::size_t dominant = 0;
+    double signedChange = 0.;
+    eval.delta.temperatureChange = calculateTemperatureChangeByVertex(
+        ctx.thermal.getGraph(), state.snap.temperature, &dominant, &signedChange);
+    observer.trace(ctx.ventilation, state.snap, eval, outerLogIndex, state.coupledIter,
+                   ctx.thermal.getGraph(), dominant, signedChange, state.passTemperatureAlpha);
+}
+
 std::optional<PtxNumericalRetry> runInnerCoupling(InnerCouplingContext& ctx,
                       bool logEnabled,
                       std::size_t outerIteration,
@@ -820,8 +839,14 @@ std::optional<PtxNumericalRetry> runInnerCoupling(InnerCouplingContext& ctx,
         auto trial = evaluateFanTrial(ctx, state, observer, fanPolicy, hvacSolved, logEnabled);
         if (!trial) continue;
         if (outerIteration == 0 && coupledIter == 1 && !trial->unphysicalTemperature &&
-            ctx.tryEarlyStop && ctx.tryEarlyStop()) return std::nullopt;
-        if (hvacSolved && !trial->unphysicalTemperature && !humidityActive && !latentActive) return std::nullopt;
+            ctx.tryEarlyStop && ctx.tryEarlyStop()) {
+            traceRetainedTrial(ctx, state, observer, outerLogIndex);
+            return std::nullopt;
+        }
+        if (hvacSolved && !trial->unphysicalTemperature && !humidityActive && !latentActive) {
+            traceRetainedTrial(ctx, state, observer, outerLogIndex);
+            return std::nullopt;
+        }
         double rawHumidityChange = 0.0;
 
         updateTrialTemperature(ctx, state, *trial, hvacSolved, logEnabled);
