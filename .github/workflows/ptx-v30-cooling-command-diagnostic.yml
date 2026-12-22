@@ -1,0 +1,213 @@
+name: PTX V30 changed cooling command attribution
+on:
+  push:
+    branches: [ptx-v30-cooling-command-diagnostic]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  diagnose:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      PYTHONPATH: ".:engine"
+      PYTHONHASHSEED: "0"
+      OMP_NUM_THREADS: "1"
+      OPENBLAS_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50969988116
+          name: solver-release
+          path: base
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 51126166864
+          name: strict-binary
+          path: v27
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 51142759076
+          name: strict-binary
+          path: v30
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 51126166864
+          name: strict-regression-0
+          path: old
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 51142759076
+          name: strict-regression-0
+          path: new
+      - name: Install and identify all three fixed binaries
+        run: |
+          bash engine/scripts/install_solver_apt_deps.sh
+          python -m pip install ".[dev,engine]"
+          chmod +x base/vtsimnx_solver v27/vtsimnx_solver v30/vtsimnx_solver
+          sha256sum base/vtsimnx_solver v27/vtsimnx_solver v30/vtsimnx_solver
+          strings v27/vtsimnx_solver | grep PTX_ONLY
+          strings v30/vtsimnx_solver | grep PTX_ONLY
+      - name: Record original tests without changing assertions
+        run: |
+          mkdir -p engine/build
+          cp base/vtsimnx_solver engine/build/vtsimnx_solver
+          python engine/tools/compare_solvers.py record --solver engine/build/vtsimnx_solver --cases "$PWD/cases"
+          status=0
+          (cd engine && python -m pytest -q --tb=line tests_py/test_coil_boundary.py tests_py/test_duct_cooling_limit.py tests_py/test_duct_operating_point.py tests_py/test_humidistat_fan_network.py -k 'test_wet_coil or test_wet_capacity_speed or test_duct_cooling_retries_at_higher_speed_before_relaxing_room or test_high_load_wet_coil_respects_rating_on_restart') || status=$?
+          echo "BASE_ASSERTIONS $status"
+          python engine/tools/compare_solvers.py restore --solver engine/build/vtsimnx_solver
+      - name: Compare original fixed results and collect command profiles
+        env:
+          VTSIMNX_AIRCON_PROFILE: "1"
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          import os
+          import tempfile
+          import numpy as np
+          from scripts.ptx_manifest_attribution import execute, compare_field, row_identity, case_identity
+          from engine.tools import compare_solvers as cs
+          
+          # Fixed identities from complete V27/V30 comparison; never select by a guessed filename.
+          TARGETS = {
+              "3a83e7381eb5cb9be2fa24e1069ac8cc644700081d0981fee4ac731c8d1f9280",
+              "56891d2267f3ee514b584644b33e5499d7f7900d2c4c2440775199ce5ad403bf",
+              "648af13bcbbfefb1dc9c833ff9f5aaad2d43211dc810f1076c3e69d68f8b9ec0",
+              "8ee42261e81b03e1f846c7753b4664e1843677736bd7bd4440a31ecc0f44f857",
+              "9e660f99c56d8b9cbc05f8d22dd3a05361136c0c16531620397035a3418c37f6",
+              "bba1daa3009872eef6321df9cda2d1145466b93010c57a964e8bfb1af0b24750",
+              "e5cfa1e16f07ebe588c7d38fbade8fd206a26584c4011cb75dbeabbf1a26c461",
+              "faa2358a5a9bc3e7ad1fef126e18efa578836d840c4b5b6da960e272a8f6d855",
+          }
+          SOLVERS = ("base", "v27", "v30")
+          FIELDS = ("thermal_temperature", "humidity_x", "vent_flow_rate", "vent_mass_flow_rate",
+                    "aircon_operating_mode", "aircon_sensible_heat", "aircon_latent_heat",
+                    "aircon_power", "aircon_cop", "aircon_temperature_unmet", "aircon_humidity_unmet")
+          MARKERS = ("能力判定:", "DUCT_CENTRAL風量補正", "duct-min-speed", "数値", "PTX numerical fan",
+                     "最大処理熱量=", "duct-fan-only", "newton_hvac", "newton_moist_coupled", "最終状態整合",
+                     "発停", "再起動", "運転状態")
+          
+          def rows(folder):
+              rr = [json.loads(line) for line in Path(folder,"results.jsonl").read_text().splitlines()]
+              assert len(rr) == 2365
+              selected = [r for r in rr if r["key"] in TARGETS]
+              result = {row_identity(r):r for r in selected}
+              assert len(result) == len(selected)
+              return result
+          
+          def series_diff(a,b):
+              assert a.keys() == b.keys()
+              ds = [compare_field(k,a[k],b[k]) for k in sorted(a)]
+              assert not any(d["nonfinite_mismatch"] for d in ds)
+              groups = {}
+              for d in ds:
+                  if d["max"] is not None:
+                      group=cs.group_of(d["file"].removesuffix(".f32.bin"))
+                      groups[group]=max(groups.get(group,0.),d["max"]["delta"])
+              return groups, [d for d in ds if d["max"] is not None]
+          
+          def safe(value):
+              if isinstance(value,dict): return {k:safe(v) for k,v in value.items()}
+              if isinstance(value,list): return [safe(v) for v in value]
+              if isinstance(value,float) and not np.isfinite(value): return None
+              return value
+          
+          def control(root, field_data, steps):
+              meta=json.loads((root/"output.json").read_bytes())
+              art=root/meta["artifact_dir"]
+              profile=meta.get("metrics",{}).get("aircon_profile")
+              trials=[]
+              if profile:
+                  for row in profile["rows"]:
+                      v=dict(zip(profile["columns"],row))
+                      if v.get("step_1based") in steps:
+                          units=[dict(zip(profile["unit_columns"],u)) for u in v.get("units",[])]
+                          trials.append({k:v.get(k) for k in ("step_1based","outer","exit","reason_mask","boosts")} |
+                                        {"units":[{k:u.get(k) for k in ("key","mode","state_before","required_W","state_after","processed_W","max_W","fan_m3_s","target_m3_s")} for u in units]})
+              events=[]
+              step=1
+              for line in (art/"solver.log").read_text().splitlines():
+                  if step in steps and any(x in line for x in MARKERS):
+                      events.append({"step":step,"line":line.strip()})
+                  if "タイムステップ終了" in line: step+=1
+              values={}
+              for i in steps:
+                  vals={}
+                  for field in FIELDS:
+                      if field not in field_data: continue
+                      keys, arr, _=field_data[field]
+                      if 0<i<=len(arr):
+                          vals[field]={key:float(v) for key,v in zip(keys,arr[i-1])}
+                  values[str(i)]=vals
+              return safe({"profile_available":bool(profile),"profile_omitted":profile.get("omitted",0) if profile else None,
+                           "trials":trials,"events":events,"values":values})
+          
+          def replay(identity, old, new, path):
+              inp=path.with_name(identity[0]+".json")
+              flags=path.read_text().splitlines() if path.suffix==".mode" else []
+              with tempfile.TemporaryDirectory() as tmp:
+                  root=Path(tmp)
+                  data={}
+                  for solver in SOLVERS:
+                      data[solver]=execute(Path(solver,"vtsimnx_solver").resolve(),inp,root/solver,flags)
+                  g27,d27=series_diff(data["base"],data["v27"])
+                  g30,d30=series_diff(data["base"],data["v30"])
+                  _,delta=series_diff(data["v27"],data["v30"])
+                  steps=set()
+                  # W, K and flow are deliberately not ranked against one another.
+                  for d in delta:
+                      if d["field"] in FIELDS:
+                          i=d["max"]["step"]
+                          steps.update((i-1,i,i+1))
+                  length=len(next(iter(data["v30"].values()))[1])
+                  steps=sorted(i for i in steps if 0<i<=length)
+                  details={s:control(root/s,data[s],steps) for s in SOLVERS}
+                  result={"key":identity[0],"flags":identity[1],"name":new["name"],
+                          "group_match_v27":g27==old["differences"],"group_match_v30":g30==new["differences"],
+                          "base_v27":d27,"base_v30":d30,"v27_v30":delta,"control":details,"steps":steps}
+                  data.clear()
+                  return result
+          
+          def main():
+              old,new=rows("old"),rows("new")
+              assert old.keys()==new.keys()
+              chosen=[key for key in old if old[key]["differences"]!=new[key]["differences"]]
+              assert len(chosen)==11 and {k[0] for k in chosen}==TARGETS
+              paths=sorted(Path("cases").glob("*.json"))+sorted(Path("cases").glob("*.mode"))
+              found={case_identity(p):p for p in paths}
+              assert len(found)==len(paths)
+              assert set(chosen)<=found.keys(), sorted(set(chosen)-found.keys())
+              reports=[]
+              for key in chosen:
+                  try: report=replay(key,old[key],new[key],found[key])
+                  except Exception as exc:
+                      report={"key":key[0],"flags":key[1],"error":f"{type(exc).__name__}: {exc}"}
+                  reports.append(report)
+                  # Emit concise values to logs and preserve complete trace in artifact.
+                  summary={k:report.get(k) for k in ("key","flags","name","group_match_v27","group_match_v30","steps","error")}
+                  summary["maxima"]={d["field"]:d["max"] for d in report.get("v27_v30",[]) if d["field"] in FIELDS}
+                  print("COOLING_DIAG",json.dumps(summary,ensure_ascii=False,allow_nan=False),flush=True)
+              Path("cooling-attribution.json").write_text(json.dumps(reports,ensure_ascii=False,allow_nan=False,indent=2))
+              print("COOLING_DIAG_COUNTS",json.dumps({"identities":len(reports),"exact_group_matches":sum(r.get("group_match_v27",False) and r.get("group_match_v30",False) for r in reports),"errors":sum("error" in r for r in reports)}),flush=True)
+              assert len(reports)==11 and all("error" not in r and r["group_match_v27"] and r["group_match_v30"] for r in reports)
+          
+          if __name__=="__main__":
+              main()
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cooling-command-attribution
+          path: cooling-attribution.json
+          if-no-files-found: error
