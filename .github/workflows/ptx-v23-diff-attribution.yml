@@ -1,0 +1,175 @@
+name: PTX V23 maximum-difference attribution
+on:
+  push:
+    branches: [ptx-v23-difference-attribution]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  replay:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      PYTHONPATH: ".:engine"
+      PYTHONHASHSEED: "0"
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 349a31dbb2b37ecde3c998e861090063fc8f526b
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50969988116
+          name: solver-release
+          path: base
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 51106169552
+          name: strict-binary
+          path: strict
+      - name: Install and identify fixed binaries
+        run: |
+          bash engine/scripts/install_solver_apt_deps.sh
+          python -m pip install ".[dev,engine]"
+          chmod +x base/vtsimnx_solver strict/vtsimnx_solver
+          sha256sum base/vtsimnx_solver strict/vtsimnx_solver
+          strings strict/vtsimnx_solver | grep PTX_ONLY
+      - name: Record the targeted existing test inputs with the independent merged solver
+        run: |
+          mkdir -p engine/build
+          cp base/vtsimnx_solver engine/build/vtsimnx_solver
+          python engine/tools/compare_solvers.py record --solver engine/build/vtsimnx_solver --cases "$PWD/cases"
+          status=0
+          (cd engine && python -m pytest -q --tb=line \
+            'tests_py/physics/test_hrv_05p_winter.py::test_two_erv_winter_history[sensible-8-1416]' \
+            'tests_py/physics/test_hrv_05p_winter.py::test_two_erv_winter_history[enthalpy-8-1416]' \
+            'tests_py/test_duct_operating_point.py::test_off_candidate_then_minimum_speed[False-False-True-False]' \
+            'tests_py/test_coil_boundary.py::test_wet_coil[3600-coil_aoaf]' \
+            'tests_py/test_coil_boundary.py::test_wet_coil[3600-bf]' \
+            'tests_py/test_coil_boundary.py::test_wet_coil[3600-bf_fixed]') || status=$?
+          echo "BASE_ASSERTIONS $status"
+          python engine/tools/compare_solvers.py restore --solver engine/build/vtsimnx_solver
+      - name: Attribute maximum differences to individual columns and steps
+        run: |
+          python - <<'PY'
+          import json, shutil, subprocess, tempfile, math
+          from pathlib import Path
+          import numpy as np
+          targets = {
+              "ad68ef3cbbe61babd070abf262e70af1cc0299133c76ab5f5cc3df5417b69198": "HRV_sensible_gap8",
+              "885f15292ca695bdc48a206f4372fbc9dc6b83379b15047aed4085fb37cf1701": "HRV_enthalpy_gap8",
+              "6c30e250bfac322aeb49c263746454e240dfc4a5ea4d6fc54fe034ba821a6d77": "duct_off_minimum_speed",
+              "3a83e7381eb5cb9be2fa24e1069ac8cc644700081d0981fee4ac731c8d1f9280": "wet_coil_aoaf",
+              "8ee42261e81b03e1f846c7753b4664e1843677736bd7bd4440a31ecc0f44f857": "wet_coil_bf_fixed",
+              "e5cfa1e16f07ebe588c7d38fbade8fd206a26584c4011cb75dbeabbf1a26c461": "wet_coil_bf",
+          }
+          results = []
+          def emit(row):
+              print("DIFF_ATTRIBUTION", json.dumps(row, allow_nan=False, ensure_ascii=False), flush=True)
+              results.append(row)
+          def scalar(v):
+              return float(v) if np.isfinite(v) else None
+          def run(exe, case):
+              with tempfile.TemporaryDirectory() as temp:
+                  root = Path(temp)
+                  shutil.copy(case, root/"input.json")
+                  sidecar = case.with_suffix(".series.f64.bin")
+                  if sidecar.exists():
+                      shutil.copy(sidecar, root/"input.series.f64.bin")
+                  p = subprocess.run([str(exe.resolve()), "input.json", "output.json"], cwd=root,
+                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=600)
+                  out = root/"output.json"
+                  if not out.exists():
+                      raise RuntimeError(f"no output, code {p.returncode}")
+                  meta = json.loads(out.read_bytes())
+                  if meta["status"] != "ok":
+                      raise RuntimeError(str(meta.get("error_code","solver error")))
+                  art = root/meta["artifact_dir"]
+                  schema = json.loads((art/"schema.json").read_bytes())["series"]
+                  data = {}
+                  for field, desc in schema.items():
+                      keys = desc["keys"]
+                      path = art/(field.replace("_", ".", 1)+".f32.bin")
+                      if not path.exists():
+                          raise RuntimeError(f"missing schema series {field}")
+                      if not keys:
+                          continue
+                      matrix = np.fromfile(path, "<f4").reshape(-1, len(keys)).astype(float)
+                      for i, key in enumerate(keys):
+                          data[(field, key)] = matrix[:, i]
+                  return data
+          def context(data, step):
+              wanted = ("thermal_temperature", "humidity_x", "vent_flow_rate", "vent_mass_flow_rate",
+                        "aircon_sensible_heat", "aircon_latent_heat", "aircon_power",
+                        "aircon_temperature_unmet")
+              return {f"{field}:{key}":scalar(values[step]) for (field,key),values in data.items()
+                      if field in wanted and step < len(values)
+                      and (field.startswith("aircon_") or key in ("room","LD","AC","return","ERV1","ERV2")
+                           or (field.startswith("vent_") and ("->AC" in key or "ERV" in key)))}
+          for key, label in targets.items():
+              case = Path("cases")/(key+".json")
+              if not case.exists():
+                  emit({"case":label,"key":key,"error":"exact inventory input not reproduced"})
+                  continue
+              try:
+                  base, strict = [run(Path(p)/"vtsimnx_solver", case) for p in ("base","strict")]
+                  by_field = {}
+                  missing = sorted([list(k) for k in base.keys() ^ strict.keys()])
+                  for field_key in sorted(base.keys() & strict.keys()):
+                      a,b = base[field_key], strict[field_key]
+                      if a.shape != b.shape:
+                          missing.append(list(field_key)+["shape mismatch"])
+                          continue
+                      diff = np.abs(a-b)
+                      mismatch = np.isfinite(a) ^ np.isfinite(b)
+                      if mismatch.any():
+                          missing.append(list(field_key)+["nonfinite mismatch"])
+                      diff[~np.isfinite(diff)] = 0
+                      if not len(diff):
+                          continue
+                      i = int(np.argmax(diff))
+                      field, column = field_key
+                      if diff[i] > 0 and (field not in by_field or diff[i] > by_field[field]["difference"]):
+                          by_field[field] = {"column":column,"step":i+1,"base":scalar(a[i]),
+                                             "ptx":scalar(b[i]),"difference":float(diff[i])}
+                  primary = {}
+                  for field in ("thermal_temperature","vent_flow_rate","aircon_sensible_heat",
+                                "aircon_latent_heat","aircon_power","humidity_x"):
+                      if field in by_field:
+                          step = by_field[field]["step"]-1
+                          primary[field] = {"step":step+1,"base":context(base,step),
+                                            "ptx":context(strict,step)}
+                  emit({"case":label,"key":key,"observed_series":len(base),"missing":missing,
+                        "maxima":by_field,"at_primary_maxima":primary})
+              except Exception as e:
+                  emit({"case":label,"key":key,"error":f"{type(e).__name__}: {e}"})
+          Path("diff-attribution.json").write_text(json.dumps(results, ensure_ascii=False, indent=2, allow_nan=False))
+          if len(results)!=len(targets) or any("error" in row or row["missing"] or not row["maxima"] for row in results):
+              raise SystemExit("Attribution incomplete")
+          PY
+      - name: Verify unchanged physical assertions with PTX binary
+        if: always()
+        run: |
+          cp strict/vtsimnx_solver engine/build/vtsimnx_solver
+          cd engine
+          python -m pytest -q --tb=line --junitxml=diff-physical.xml \
+            'tests_py/physics/test_hrv_05p_winter.py::test_two_erv_winter_history[sensible-8-1416]' \
+            'tests_py/physics/test_hrv_05p_winter.py::test_two_erv_winter_history[enthalpy-8-1416]' \
+            'tests_py/test_duct_operating_point.py::test_off_candidate_then_minimum_speed[False-False-True-False]' \
+            'tests_py/test_coil_boundary.py::test_wet_coil[3600-coil_aoaf]' \
+            'tests_py/test_coil_boundary.py::test_wet_coil[3600-bf]' \
+            'tests_py/test_coil_boundary.py::test_wet_coil[3600-bf_fixed]'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: diff-attribution
+          path: |
+            diff-attribution.json
+            engine/diff-physical.xml
+          if-no-files-found: error
