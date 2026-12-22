@@ -490,13 +490,16 @@ bool increaseAirflowForDemand(VentilationNetwork& ventNetwork, const VertexPrope
     if (!isHeating(mode) && humidityControl) return false;
     if ((isHeating(mode) && demand < 0.0) ||
         (!isHeating(mode) && demand > 0.0)) return false;
-    // 設定維持負荷と能力上限は通常の外側風量制御と同じ定義を使う。
-    const auto basis = selectFlowHeatBasis(node, mode,
-                                           std::abs(demand),
-                                           node.current_requested_pre_temp);
+    // This is a provisional sensible demand, not the last accepted
+    // required_heat_w. The latter may be a small load from the previous
+    // fan setting and can prevent an infeasible startup from increasing
+    // airflow. Apply the usual rating and fan limits to the actual trial.
+    std::string source;
+    const auto maxHeat = aircon::capacity::resolveMaxHeatCapacity(node, mode, source);
+    const double heat = maxHeat ? std::min(std::abs(demand), *maxHeat) : std::abs(demand);
     const double minProcessW = minimumProcessHeatW(node, mode);
     const auto target = computeTargetFlowFromProcessedHeat(
-        node, mode, basis.heatW, node.vol_zero, minProcessW);
+        node, mode, heat, node.vol_zero, minProcessW);
     if (!target || !std::isfinite(*target)) return false;
     double currentFlow = 0.0;
     if (!node.in_node.empty()) {
