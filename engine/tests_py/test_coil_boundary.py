@@ -8,11 +8,16 @@ from tests_py.test_humidistat_fan_network import fan_case
 from vtsimnx.archenv.archenv import humidity_ratio_from_rh
 
 
-def solve(method, dt, enabled, tmp_path, monkeypatch):
-    monkeypatch.setenv("VTSIMNX_BETA_COIL_MOISTURE", str(int(enabled)))
-    monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "auto_hvac")
-    for flag in ("HVAC_CONSTRAINTS", "DUCT_NEWTON", "DUCT_HEATING_LIMIT", "DUCT_COOLING_LIMIT", "DUCT_MIN_SPEED"):
-        monkeypatch.setenv("VTSIMNX_BETA_" + flag, "1")
+def solve(method, dt, enabled, tmp_path, monkeypatch, explicit=True):
+    flags = ("HVAC_CONSTRAINTS", "DUCT_NEWTON", "DUCT_HEATING_LIMIT", "DUCT_COOLING_LIMIT", "DUCT_MIN_SPEED")
+    if explicit:
+        monkeypatch.setenv("VTSIMNX_BETA_COIL_MOISTURE", str(int(enabled)))
+        monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "auto_hvac")
+        for flag in flags:
+            monkeypatch.setenv("VTSIMNX_BETA_" + flag, "1")
+    else:
+        for flag in (*flags, "COUPLING", "COIL_MOISTURE"):
+            monkeypatch.delenv("VTSIMNX_BETA_" + flag, raising=False)
     raw = fan_case(method, control="temperature_priority")
     raw["simulation"]["index"].update(timestep=dt, end="2000-01-01T00:09:00" if dt == 60
                                       else "2000-01-01T09:00:00")
@@ -66,6 +71,20 @@ def test_wet_coil(method, dt, tmp_path, monkeypatch):
     np.testing.assert_allclose(data[:2], ref[:2], atol=1e-4, rtol=0)
     np.testing.assert_allclose(data[2:4], ref[2:4], atol=2e-8, rtol=0)
     np.testing.assert_allclose(data[4], ref[4], atol=.02, rtol=0)
+    # Default sensible-room PTX must satisfy the same independent ledgers
+    # and wet-coil law. In the hourly capacity recovery at the final step
+    # it must also use the same feasible flow as the explicit speed search.
+    _, default = solve(method, dt, True, tmp_path / "default", monkeypatch, explicit=False)
+    if dt == 3600:
+        np.testing.assert_allclose(default[:2, -1], data[:2, -1], atol=1e-4, rtol=0)
+        np.testing.assert_allclose(default[2:4, -1], data[2:4, -1], atol=2e-8, rtol=0)
+        np.testing.assert_allclose(default[4, -1], data[4, -1], atol=.02, rtol=0)
+        np.testing.assert_allclose(default[5, -1], data[5, -1], atol=2e-6, rtol=0)
+    for result in (data, default):
+        check_coil(method, result)
+
+
+def check_coil(method, data):
     assert data[4, 4] == 0
     t, ti, x, xi, latent, flow = np.delete(data, 4, axis=1)
     assert np.all(latent > 0)

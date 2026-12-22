@@ -102,7 +102,9 @@ AirconIterationAction runAirconIteration(AirconIterationContext& ctx,
         return decideAirconIterationAction(reasons);
     };
 
-    const bool provisional = ctx.ductPoint && !ctx.aircon.hasCapacityFlowBoost() &&
+    const bool provisional = ctx.ductPoint &&
+        aircon::airflow::DuctOperatingPoint::enabled(ctx.constants.moistEnthalpyEnabled) &&
+        !ctx.aircon.hasCapacityFlowBoost() &&
         (!ctx.fanSearch || !ctx.fanSearch->ownsSpeed()) &&
         ctx.ductPoint->provisionalSwitch(ctx.ventilation, ctx.thermal.getNode(ctx.aircon.getAirconKeys().front()));
     // 1) ON/OFF（符号付き必要負荷）。OFF 変更があれば能力・風量より先に再計算へ戻る。

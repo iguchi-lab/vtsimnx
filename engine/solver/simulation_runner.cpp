@@ -317,6 +317,20 @@ static void commitAttemptResult(simulation::Context& ctx, CoupledStepData& step,
     commitHeatSources(ctx, heatSources);
 }
 
+// Capacity-constrained cooling must search an accepted physical operating
+// point regardless of the selected room heat-balance equation. Keep the
+// distinct opt-in stop/restart predictor and its startup policy unchanged.
+static aircon::airflow::DuctOperatingPoint* ductPointForControl(
+    simulation::Context& ctx, aircon::airflow::DuctOperatingPoint& point, bool tryRestart) {
+    if (ctx.aircon.getAirconKeys().size() != 1 || !ctx.constants.temperatureCalc ||
+        !ctx.constants.pressureCalc || !ctx.constants.humidityCalc) return nullptr;
+    const auto& ac = ctx.thermal.getNode(ctx.aircon.getAirconKeys().front());
+    if (tryRestart && point.useForControl(ctx.constants.moistEnthalpyEnabled, ac)) return &point;
+    const bool capacitySearch = point.enabled(true) &&
+        ac.current_mode == AirconRequestedMode::Cooling && aircon::airflow::isDuctCentralModel(ac);
+    return capacitySearch ? &point : nullptr;
+}
+
 static bool prepareDuctTrial(simulation::Context& ctx, simulation::InnerCouplingContext& innerCtx,
                              aircon::airflow::DuctOperatingPoint& ductPoint,
                              const simulation::AirconIterationBudget& budget,
@@ -575,11 +589,7 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
             auto airconCtx = simulation::makeAirconIterationContext(ctx, airconMeta);
             airconCtx.fanSearch = innerCtx.fanSearch;
             airconCtx.ductCapacityLimited = innerCtx.refreshDuctLimit;
-            // Wet heating may retry once without enabling the cooling
-            // fan-only trial, dry capacity search or early-stop predictor.
-            if (tryRestart && ductPoint.useForControl(ctx.constants.moistEnthalpyEnabled,
-                    ctx.thermal.getNode(ctx.aircon.getAirconKeys().front())))
-                airconCtx.ductPoint = &ductPoint;
+            airconCtx.ductPoint = ductPointForControl(ctx, ductPoint, tryRestart);
             airconCtx.heatingRestartBandK = heatingRestartBandK;
             const auto airconAction =
                 runAirconIteration(airconCtx, step.flowRates, totalIterations);
