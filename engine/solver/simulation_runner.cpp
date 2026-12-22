@@ -32,6 +32,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <stdexcept>
+#include <cmath>
 #include <utility>
 #include <vector>
 
@@ -362,6 +364,42 @@ static void setTrialRelaxation(simulation::Context& ctx, simulation::InnerCoupli
         innerCtx.constants.humidityRelaxation = std::min(0.5, ctx.constants.humidityRelaxation);
 }
 
+// A numerical failure is not evidence of a reverse load. Preserve only
+// the affected equipment identifiers so the outer controller can evaluate
+// an independent, fully accepted free-temperature PTX trial.
+struct PtxRetryExhausted : std::runtime_error {
+    beta_coupling::TrialRetryUnits units;
+    explicit PtxRetryExhausted(const simulation::PtxNumericalRetry& retry)
+        : std::runtime_error(retry.failure), units(retry.units) {}
+};
+
+// A rejected trial may not bypass explicit timing guards on a new OFF
+// command. Use the same accepted-duration state and policy as controlAllAircons.
+static bool permitsNumericalOffProbe(const VertexProperties& unit,
+                                     const aircon::AirconAttemptWarmState& warm,
+                                     const SimulationConstants& constants, long timestep) {
+    const auto timing = aircon::onoff::OnOffTimingLimits::fromSimulation(
+        constants.airconMinOnTimesteps, constants.airconMinOffTimesteps,
+        constants.airconControlIntervalTimesteps, timestep);
+    if (aircon::onoff::shouldThrottleOnOffControl(timing)) return false;
+    const auto began = warm.onOffDurationBeganOn.find(unit.key);
+    const bool acceptedOn = began == warm.onOffDurationBeganOn.end() ? unit.on : began->second;
+    const auto duration = warm.onOffDuration.find(unit.key);
+    const auto state = duration == warm.onOffDuration.end()
+        ? aircon::onoff::OnOffDurationState{} : duration->second;
+    return !aircon::onoff::applyMinOnOffDuration(false, acceptedOn, state,
+        aircon::onoff::resolveMinOnTimesteps(unit.min_on_timesteps, timing.minOnTimesteps),
+        aircon::onoff::resolveMinOffTimesteps(unit.min_off_timesteps, timing.minOffTimesteps)).shouldBeOn;
+}
+
+static void setOffControlCommand(VertexProperties& unit) {
+    unit.current_mode = AirconRequestedMode::Off;
+    unit.on = false;
+    unit.aircon_control_state = AirconControlState::Off;
+    unit.current_pre_temp = unit.current_requested_pre_temp;
+    unit.required_heat_w = std::numeric_limits<double>::quiet_NaN();
+}
+
 static void retryPtxNumericalRetry(simulation::Context& ctx, simulation::InnerCouplingContext& innerCtx,
                                   const simulation::PtxNumericalRetry& demand,
                                   simulation::AirconIterationBudget& budget, std::size_t iteration) {
@@ -371,7 +409,7 @@ static void retryPtxNumericalRetry(simulation::Context& ctx, simulation::InnerCo
     // retry budget or run normal controls on a failed physical candidate.
     const bool hold = innerCtx.holdFanSpeed || budget.control + 1 >= budget.maxControl;
     if (!simulation::advancePtxRetry(airconCtx, demand, hold, iteration + 1))
-        throw std::runtime_error(demand.failure);
+        throw PtxRetryExhausted(demand);
     budget.count(simulation::AirconIterationAction::RecomputeForFlow, innerCtx.refreshDuctLimit);
     innerCtx.changedBoundary = "ptx_numerical_retry";
 }
@@ -793,45 +831,113 @@ void simulation::detail::solveIntoScratch(simulation::Context& ctx, TimestepResu
     };
 
     bool outletRetried = false;
+    // The same bounded OFF retry is used after either a solved outlet
+    // observation or independently verified reverse thermostat demand.
+    const auto retryOff = [&](const std::string& key, std::optional<double> band,
+                              nlohmann::json event) {
+        outletRetried = true;
+        start.restore(ctx);
+        auto& unit = thermalNetwork.getNode(key);
+        const auto scheduledMode = unit.current_mode;
+        setOffControlCommand(unit);
+        const bool heating = scheduledMode == AirconRequestedMode::Heating;
+        const bool freeProbe = event.value("basis", std::string{}) == "accepted_ptx_free_temperature";
+        writeDomainLog(logs, "空調", unit.key + (freeProbe
+            ? " 停止PTXの室温が逆負荷を確認。OFFで同じ時刻を再計算"
+            : heating ? " 吹出低温候補を棄却。暖房OFFで同じ時刻を再計算"
+                      : " 吹出高温候補を棄却。冷房OFFで同じ時刻を再計算"));
+        event["kind"] = heating ? "cold_outlet_off_retry" : "hot_outlet_off_retry";
+        event["aircon"] = unit.key;
+        attempt.restart();
+        try {
+            runTimestepAttempt(ctx, timestepResultOut, band);
+        } catch (...) {
+            unit.current_mode = scheduledMode;
+            event["accepted"] = false;
+            ++metrics->offOutletRetryRejected;
+            retries.record(std::move(event));
+            throw;
+        }
+        event["accepted"] = true;
+        ++metrics->offOutletRetryAccepted;
+        writeDomainLog(logs, "空調", unit.key + (freeProbe
+            ? " 停止PTXで確認した逆負荷によりこの時刻はOFFで確定"
+            : heating ? " 予定は暖房だが、逆モード吹出のためこの時刻はOFFで確定"
+                      : " 予定は冷房だが、逆モード吹出のためこの時刻はOFFで確定"));
+        unit.current_mode = scheduledMode;
+        retries.record(std::move(event));
+    };
+
+    struct FreeTemperatureEvidence {
+        std::string unit;
+        double freeTemperature, target, tolerance;
+    };
+    const auto probeReverseDemand = [&](const beta_coupling::TrialRetryUnits& units,
+                                        std::optional<double> band) -> std::optional<FreeTemperatureEvidence> {
+        for (const auto v : units) {
+            start.restore(ctx);
+            auto& unit = thermalNetwork.getGraph()[v];
+            const auto mode = unit.current_mode;
+            if (unit.control_mode != AirconControlMode::TemperaturePriority ||
+                (mode != Mode::Heating && mode != Mode::Cooling) || unit.set_node.empty()) continue;
+            if (!permitsNumericalOffProbe(unit, start.airconWarm, constants,
+                                          ctx.simulationTimestepIndex)) continue;
+            const auto key = unit.key;
+            const auto room = unit.set_node;
+            const double target = unit.current_requested_pre_temp;
+            const double tolerance = effectiveAirconTemperatureToleranceK(constants);
+            // Probe one command at a time from the same physical timestep
+            // start. Other units retain their original control modes.
+            setOffControlCommand(unit);
+            thermalNetwork.notifyChanged(ThermalChange::Values);
+            double freeT = std::numeric_limits<double>::quiet_NaN();
+            try {
+                // predictOnly returns only after the ordinary independent
+                // heat/water/pressure acceptance gate; no history or output.
+                runTimestepAttempt(ctx, timestepResultOut, band, nullptr, false, true);
+                if (metrics->ptxSolved) freeT = thermalNetwork.getNode(room).current_t;
+            } catch (const std::runtime_error& failure) {
+                writeDomainLog(logs, "空調", key + " PTX free-temperature probe rejected: " + failure.what());
+            } catch (...) {
+                start.restore(ctx, ThermalChange::Values);
+                throw;
+            }
+            start.restore(ctx, ThermalChange::Values);
+            if (!std::isfinite(freeT)) continue;
+            const bool reverse = mode == Mode::Heating
+                ? freeT > target + tolerance : freeT < target - tolerance;
+            if (reverse) return FreeTemperatureEvidence{key,freeT,target,tolerance};
+        }
+        return std::nullopt;
+    };
+
     const auto runWithOutletRetry = [&](std::optional<double> band) {
         try {
             runDuctAttempt(band);
         } catch (const simulation::OppositeModeOutletTemperatureError& error) {
             if (!canRetryOppositeOutlet || outletRetried) throw;
-            outletRetried = true;
             nlohmann::json event;
             attempt.stampDiscarded(event);
-            start.restore(ctx);
-            auto& unit = thermalNetwork.getNode(error.airconKey());
-            auto scheduledMode = std::exchange(unit.current_mode, AirconRequestedMode::Off);
-            unit.on = false;
-            unit.aircon_control_state = AirconControlState::Off;
-            unit.current_pre_temp = unit.current_requested_pre_temp;
-            unit.required_heat_w = std::numeric_limits<double>::quiet_NaN();
-            const bool heating = scheduledMode == AirconRequestedMode::Heating;
-            writeDomainLog(logs, "空調", unit.key + (heating
-                ? " 吹出低温候補を棄却。暖房OFFで同じ時刻を再計算"
-                : " 吹出高温候補を棄却。冷房OFFで同じ時刻を再計算"));
-            event["kind"] = heating ? "cold_outlet_off_retry" : "hot_outlet_off_retry";
-            event["aircon"] = unit.key;
             event["previous_error"] = error.what();
-            attempt.restart();
-            try {
-                runTimestepAttempt(ctx, timestepResultOut, band);
-            } catch (...) {
-                unit.current_mode = std::move(scheduledMode);
-                event["accepted"] = false;
-                ++metrics->offOutletRetryRejected;
-                retries.record(std::move(event));
-                throw;
-            }
-            event["accepted"] = true;
-            ++metrics->offOutletRetryAccepted;
-            writeDomainLog(logs, "空調", unit.key + (heating
-                ? " 予定は暖房だが、逆モード吹出のためこの時刻はOFFで確定"
-                : " 予定は冷房だが、逆モード吹出のためこの時刻はOFFで確定"));
-            unit.current_mode = std::move(scheduledMode);
-            retries.record(std::move(event));
+            event["basis"] = "solved_outlet";
+            retryOff(error.airconKey(), band, std::move(event));
+        } catch (const PtxRetryExhausted& error) {
+            if (!canRetryOppositeOutlet || outletRetried) throw;
+            nlohmann::json event;
+            attempt.stampDiscarded(event);
+            const auto evidence = probeReverseDemand(error.units, band);
+            if (!evidence) throw;
+            event["previous_error"] = error.what();
+            event["basis"] = "accepted_ptx_free_temperature";
+            event["free_temperature_k_difference"] = evidence->freeTemperature - evidence->target;
+            event["free_temperature_c"] = evidence->freeTemperature;
+            event["target_temperature_c"] = evidence->target;
+            event["temperature_tolerance_k"] = evidence->tolerance;
+            writeDomainLog(logs, "空調", evidence->unit +
+                " [PTX accepted free temperature] owner=outer T=" +
+                std::to_string(evidence->freeTemperature) + " target=" +
+                std::to_string(evidence->target));
+            retryOff(evidence->unit, band, std::move(event));
         }
     };
     nlohmann::json previousAttempt;

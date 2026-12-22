@@ -28,6 +28,20 @@ def test_opposite_start(dt, delay, mode, initial, kind, tmp_path):
                             add_aircon=True, add_capacity=True, add_surface=False,
                             add_moisture_capacity=False)
     assert kind in json.dumps(out["timestep_retry_diagnostics"])
+    # A rejected numerical root cannot supply a physical load or a reverse
+    # outlet. An independently accepted free-temperature PTX root is the
+    # proof for the OFF command; the actual OFF attempt is still audited.
+    events = out["timestep_retry_diagnostics"]["events"]
+    reverse = [event for event in events if event.get("kind") == kind]
+    assert reverse
+    assert all(event["accepted"] for event in reverse)
+    probes = [event for event in reverse if event.get("basis") == "accepted_ptx_free_temperature"]
+    assert probes
+    for event in probes:
+        assert abs(event["free_temperature_c"] - initial) <= 1e-5
+        error = event["free_temperature_c"] - event["target_temperature_c"]
+        signed_error = error if mode == "HEATING" else -error
+        assert signed_error > event["temperature_tolerance_k"]
     # All boundary conditions equal the initial state. No sensible or water
     # source exists, so the rejected trial must leave the room unchanged.
     for field, key, expected, tol in [
