@@ -1814,12 +1814,12 @@ Mat numericalJacobian(const Model& model, const Vec& y, const Evaluation& ev, in
 }
 
 // Exact equation-row preconditioning for an algebraic wet air junction.
-// The water equation uses outgoing X and the heat advection uses incoming
-// enthalpy differences. Off the mass manifold their latent parts contain
-// -h_v(T)*X*(outgoing-incoming mass). This can make the heat Jacobian
-// nearly parallel to the pressure row at weak, reversing flows.
-// Add that multiple of the existing mass row only to the linear system;
-// original nonlinear residuals, step acceptance and full checks are unchanged.
+// The heat equation contains the local moist-air enthalpy times the same
+// dry-air mass imbalance as the pressure row. Subtracting that imbalance
+// from the linearized heat row removes the dominant pressure component at
+// weak, reversing flows. This unit-triangular row operation changes only
+// the LM linear system; nonlinear residuals, acceptance and full checks
+// remain the original PTX equations.
 void centerAlgebraicMixingRows(const Model& model, const Vec& y, const Evaluation& ev,
                                Vec& residual, Mat& jac) {
     if (!model.water || !model.moist.enabled || residual.size()!=y.size()) return;
@@ -1830,9 +1830,8 @@ void centerAlgebraicMixingRows(const Model& model, const Vec& y, const Evaluatio
         const auto& node = model.tg[tv];
         if (node.type!="normal" || !node.calc_x || node.effectiveMoistureCapacity()!=0.) continue;
         const double x = model.humidityAt(ev,tv);
-        const double hx = archenv::LATENT_HEAT_VAPORIZATION +
-                          archenv::SPECIFIC_HEAT_WATER_VAPOR*y[model.np+t];
-        const double coefficient = hx*x;
+        const double coefficient =
+            archenv::total_enthalpy_from_x(y[model.np+t],x);
         const int row = model.np+t;
         residual[row] += coefficient*residual[p];
         jac.row(row) += coefficient*jac.row(p);
