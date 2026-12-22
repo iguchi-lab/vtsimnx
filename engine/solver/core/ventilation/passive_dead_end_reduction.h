@@ -1,5 +1,7 @@
 #pragma once
 
+#include <boost/pending/disjoint_sets.hpp>
+
 #include "core/ventilation/air_density.h"
 #include "core/ventilation/flow_calculation.h"
 #include "core/ventilation/pressure_solver.h"
@@ -27,9 +29,31 @@ class PassiveDeadEndReduction {
     std::vector<Leaf> leaves_;
     std::vector<FlatComponent> flat_;
     bool restored_ = false;
+    std::vector<Vertex> gauges_;
+
+    // A prescribed flow carries no pressure information. Hold one pressure
+    // per floating component, and verify its omitted balance in expand().
+    std::vector<bool> pressureReferences(const std::vector<Edge>& edges) {
+        const auto n = boost::num_vertices(graph_);
+        boost::disjoint_sets_with_storage<> components(n+1);
+        for (auto e : edges)
+            if (!FlowCalculation::isFixedVolumeFlowEdge(graph_[e]))
+                components.union_set(boost::source(e,graph_),boost::target(e,graph_));
+        std::vector<bool> fixed(n);
+        for (auto v : boost::make_iterator_range(boost::vertices(graph_)))
+            if (!graph_[v].calc_p) components.union_set(v,n);
+        for (auto v : boost::make_iterator_range(boost::vertices(graph_))) {
+            if (components.find_set(v) != components.find_set(n)) {
+                gauges_.push_back(v);
+                components.union_set(v,n);
+                fixed[v] = true;
+            }
+        }
+        return fixed;
+    }
 
 public:
-    explicit PassiveDeadEndReduction(Graph& graph) : graph_(graph) {
+    explicit PassiveDeadEndReduction(Graph& graph, bool fixGauge = false) : graph_(graph) {
         std::vector<Edge> activeEdges;
         std::vector<std::vector<std::size_t>> incident(boost::num_vertices(graph));
         std::vector<std::size_t> degree(incident.size(), 0);
@@ -47,12 +71,13 @@ public:
                 ++degree[v];
             }
         }
+        const auto gauges = fixGauge ? pressureReferences(activeEdges) : std::vector<bool>(degree.size());
         std::vector<bool> removed(activeEdges.size(), false);
         for (auto v : boost::make_iterator_range(boost::vertices(graph)))
             if (degree[v] == 1) pending.push_back(v);
         for (std::size_t i = 0; i < pending.size(); ++i) {
             const auto v = pending[i];
-            if (!graph[v].calc_p || degree[v] != 1) continue;
+            if (!graph[v].calc_p || gauges[v] || degree[v] != 1) continue;
             for (auto index : incident[v]) {
                 if (removed[index]) continue;
                 const auto e = activeEdges[index];
@@ -75,7 +100,7 @@ public:
         const Vertex noAnchor=boost::num_vertices(graph);
         std::vector<bool> seen(incident.size(),false), edgeSeen(activeEdges.size(),false);
         for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
-            if (!graph[v].calc_p || !degree[v] || seen[v]) continue;
+            if (!graph[v].calc_p || gauges[v] || !degree[v] || seen[v]) continue;
             FlatComponent component{noAnchor, {v}, {}};
             bool eligible=true;
             seen[v]=true;
@@ -92,7 +117,7 @@ public:
                     component.edges.push_back(e);
                     const auto a=boost::source(e,graph), b=boost::target(e,graph);
                     const auto other=a==u ? b : a;
-                    if (graph[other].calc_p) {
+                    if (graph[other].calc_p && !gauges[other]) {
                         if (!seen[other]) {
                             seen[other]=true;
                             component.vertices.push_back(other);
@@ -105,6 +130,7 @@ public:
                 flat_.push_back(std::move(component));
         }
         // Allocate the reduction first; no partial mutation if allocation fails.
+        for (auto v : gauges_) graph[v].calc_p = false;
         for (const auto& component : flat_) {
             for (auto v : component.vertices) graph[v].calc_p=false;
             for (auto e : component.edges) graph[e].current_enabled=false;
@@ -121,6 +147,7 @@ public:
 
     void restore() noexcept {
         if (restored_) return;
+        for (auto v : gauges_) graph_[v].calc_p = true;
         for (const auto& component : flat_) {
             for (auto v : component.vertices) graph_[v].calc_p=true;
             for (auto e : component.edges) graph_[e].current_enabled=true;
@@ -132,7 +159,7 @@ public:
         restored_ = true;
     }
 
-    bool empty() const { return leaves_.empty() && flat_.empty(); }
+    bool empty() const { return gauges_.empty() && leaves_.empty() && flat_.empty(); }
 
     void expand(PressureSolveResult& result, double tolerance, double relativeTolerance = 0.0) {
         expand(result,tolerance,relativeTolerance,[&](Vertex v) {

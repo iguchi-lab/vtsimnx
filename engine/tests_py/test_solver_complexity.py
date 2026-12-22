@@ -79,7 +79,7 @@ LIMITS = [
     ("core/thermal/thermal_solver_linear_direct.cpp", "std::optional<double> fillUnconstrainedRows", 6, 2),
     ("core/thermal/thermal_solver_linear_direct.cpp", "bool reusableFactorization", 7, 1),
     (CAPACITY, "void startNeutralBracket", 12, 3),
-    (CAPACITY, "bool usesRoomEnthalpy", 10, 1),
+    ("aircon/heating_constraint.h", "bool usesRoomEnthalpy", 10, 1),
     (CAPACITY, "bool usesDuctEnthalpy", 7, 1),
     (CAPACITY, "bool needsDuctFallback", 9, 1),
     (CAPACITY, "bool canUseHeatingResponse", 14, 1),

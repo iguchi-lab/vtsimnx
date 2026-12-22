@@ -13,6 +13,7 @@
 #include "core/thermal/thermal_solver.h"
 #include "core/thermal/thermal_solver_linear_direct.h"
 #include "core/ventilation/pressure_solver.h"
+#include "core/ventilation/passive_dead_end_reduction.h"
 #include "network/thermal_network.h"
 #include "network/ventilation_network.h"
 #include "simulation_coupled_step.h"
@@ -87,6 +88,25 @@ EdgeProperties makeOpening(const std::string& key,
     e.h_from = 0.0;
     e.h_to = 0.0;
     return e;
+}
+
+void testFloatingPressureReduction() {
+    Graph graph;
+    const auto a = boost::add_vertex(makeVentNode("a",true,7.),graph);
+    const auto b = boost::add_vertex(makeVentNode("b",true,-4.),graph);
+    const auto e = boost::add_edge(a,b,makeOpening("a->b","a","b"),graph).first;
+    for (double error : {0.,0.01}) {
+        ventilation::PassiveDeadEndReduction reduction(graph,true);
+        PressureSolveResult trial;
+        trial.accepted = true;
+        trial.pressures = {{"a",7.},{"b",-4.}};
+        trial.balances = {{"a",error},{"b",0.}};
+        reduction.expand(trial,1e-9);
+        expectTrue(graph[a].calc_p && graph[b].calc_p && graph[e].current_enabled,
+                   "restore the complete pressure graph");
+        expectNear(trial.pressures.at("b"),7.,1e-12,"floating component uses initial reference");
+        expectTrue(trial.accepted == (error == 0.),"reference must satisfy mass balance");
+    }
 }
 
 SimulationConstants baseConstants() {
@@ -729,6 +749,7 @@ void testFallbackLogsConvergenceNotUnknown() {
 
 int main() {
     try {
+        testFloatingPressureReduction();
         testRejectedPressureNotAppliedAndNoThermal();
         testRejectedPressureNotAppliedAndNoThermal(true);
         testCouplingRefinesAnAlreadyAcceptedWeakGapSolution();

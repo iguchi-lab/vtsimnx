@@ -246,6 +246,15 @@ struct Model {
         Recovery::Terms supply;
         double rating, sign, target;
         bool humidity;
+
+        // A return and its supply can share the same two nodes. Only
+        // incoming dry-air mass crosses the equipment inlet.
+        double inletMass(const Evaluation& ev) const {
+            double total = 0.;
+            for (const auto& [k,direction] : supply)
+                total += std::max(0.,direction*ev.flows[k].mass);
+            return total;
+        }
     };
     std::vector<EquipmentControl> controls;
     struct CoolingRow { int outlet, inlet; };
@@ -1339,11 +1348,13 @@ struct Model {
             std::string source;
             const auto rating = aircon::capacity::resolveMaxHeatCapacity(ac,mode,source);
             if (!rating || !(*rating > 0.01)) continue;
-            const double margin = inlet != room ? 0.0005 : (c.humidityCalc ? 0.01 : 0.);
+            const bool enthalpy = c.humidityCalc && (inlet != room || c.moistEnthalpyEnabled ||
+                aircon::capacity::usesRoomEnthalpy(ac));
+            const double margin = inlet != room ? 0.0005 : (enthalpy ? 0.01 : 0.);
             const double target = ac.aircon_control_state == AirconControlState::CapacityLimited ?
                 ac.current_requested_pre_temp : ac.current_pre_temp;
             controls.push_back({i,room,inlet,recoveryTerms(ac.in_node,ac.key),
-                                *rating-margin,heating ? 1. : -1.,target,c.humidityCalc});
+                                *rating-margin,heating ? 1. : -1.,target,enthalpy});
         }
     }
 
@@ -1365,14 +1376,15 @@ struct Model {
         }
         const double excess = (watts-c.rating)/g;
         if (ac.model != "RAC") return excess;
-        return std::max(excess,c.sign > 0 ? supply-60. : 5.-supply);
+        // Keep the computed outlet inside the guard even at the Newton stopping residual.
+        return std::max(excess,heatTol + (c.sign > 0 ? supply-60. : 5.-supply));
     }
 
     void applyControls(const Vec& y, Evaluation& out, const Mat& sensitivity) const {
         for (const auto& c : controls) {
             const int i=np+c.coil, j=np+c.inlet;
             out.residual[i] = y[np+c.room] - c.target;
-            const double m = mass(c.supply,out);
+            const double m = c.inletMass(out);
             if (!(m > archenv::FLOW_RATE_MIN)) continue;
             const double xi = c.humidity ? humidityAt(out,retained[c.inlet]) : 0.;
             auto defect = [&](double t, double s, double xIn, double flow) {
@@ -1387,7 +1399,9 @@ struct Model {
             out.jac(i,j) = c.sign*(defect(y[j]+h,y[i],xi,m)-defect(y[j]-h,y[i],xi,m))/(2*h);
             out.jac(i,i) = c.sign*(defect(y[j],y[i]+h,xi,m)-defect(y[j],y[i]-h,xi,m))/(2*h);
             const double dM = (defect(y[j],y[i],xi,m+dm)-defect(y[j],y[i],xi,m-dm))/(2*dm);
-            addMassColumns(out.jac,i,c.supply,c.sign*dM,out,&sensitivity);
+            for (const auto& [k,direction] : c.supply)
+                if (direction*out.flows[k].mass > 0.)
+                    addFlowColumns(out.jac,i,k,c.sign*dM*direction,out,&sensitivity);
             if (water) {
                 const double dX = (defect(y[j],y[i],xi+dx,m)-excess)/dx;
                 addReducedHumidityColumn(out,&sensitivity,i,retained[c.inlet],c.sign*dX);
@@ -1395,10 +1409,14 @@ struct Model {
         }
     }
 
-    void commitControls(Graph& graph) const {
+    void commitControls(Graph& graph, Result& result) const {
         for (const auto& c : controls) {
             const bool limited = c.sign*(x[c.room]-c.target) < -heatTol;
             auto& ac = graph[retained[c.coil]];
+            if (limited && aircon::airflow::isDuctCentralModel(ac)) {
+                result.ductHeatingLimited |= c.sign > 0.;
+                result.ductCoolingLimited |= c.sign < 0.;
+            }
             ac.current_pre_temp = limited ? x[c.room] : c.target;
             ac.aircon_control_state = limited ? AirconControlState::CapacityLimited
                                               : AirconControlState::SetpointControlled;
@@ -1504,7 +1522,7 @@ struct Model {
                 residual[i] += full.A[i][k] * x[full.colIndices[i][k]];
         }
         for (const auto& c : controls) {
-            const double m = mass(c.supply,ev);
+            const double m = c.inletMass(ev);
             if (!(m > archenv::FLOW_RATE_MIN)) return false;
             const double excess=equipmentDefect(c,x[c.inlet],x[c.coil],humidityAt(ev,retained[c.inlet]),m);
             if (!std::isfinite(excess)) return false;
@@ -1871,7 +1889,8 @@ struct TrialCandidate {
                 continue;
             }
             if (!feasibleRacTrial(ac,model.x[room],model.tg[model.retained[room]].current_x,
-                                  model.x[i],flow,constants.humidityCalc,&result.rejection,controlOnly,&result.provisional)) return false;
+                                  model.x[i],flow,constants.humidityCalc && aircon::capacity::usesRoomEnthalpy(ac),
+                                  &result.rejection,controlOnly,&result.provisional)) return false;
         }
         return true;
     }
@@ -1933,7 +1952,7 @@ struct TrialCandidate {
         for (int i=0; i<n; ++i) tg[model.retained[i]].current_t = model.x[i];
         for (std::size_t i=0; i<model.walls.size(); ++i)
             tg[model.walls[i]].current_t = model.x[n+i];
-        model.commitControls(tg);
+        model.commitControls(tg,result);
         commitMoistAirconDuty(tg,ctx.topology.airconVertices);
         if (solveDuct && model.duct->limited) {
             const int coil = model.outlets.front();
@@ -1989,7 +2008,7 @@ struct TrialCandidate {
                 aircon::latent::applySupplyHumidityToAirconNode(
                     thermal,ac.key,ev.reducedCoolingLoads[k],aircon::tol::kSupplyX,1.);
             }
-            if (result.ductCoolingLimited && !constants.moistureCouplingEnabled) {
+            if (model.duct && result.ductCoolingLimited && !constants.moistureCouplingEnabled) {
                 // Feed the solved boundary into the upcoming moisture
                 // solve. The controller checks it again at the new return x.
                 const auto& ac = model.tg[model.retained[model.outlets.front()]];
@@ -2037,7 +2056,7 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
                    !(effectiveThermalBalanceToleranceW(constants) > 0))) return reject("invalid_tolerance");
     ventilation::flow_curve::applySimulationTuning(constants);
     std::optional<ventilation::PassiveDeadEndReduction> reduction;
-    if (controlOnly) reduction.emplace(graph);
+    if (controlOnly) reduction.emplace(graph,true);
     Model model(vent,thermal,eliminateWater);
     if (eliminateWater && !model.prepareMoist(thermal,constants)) return reject("moist_ineligible");
     if (eliminateWater && !model.prepareReducedHumidity(thermal,constants,humidity,appliedPhaseHeat))

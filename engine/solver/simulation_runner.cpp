@@ -783,6 +783,9 @@ void simulation::detail::solveIntoScratch(simulation::Context& ctx, TimestepResu
             auto& unit = thermalNetwork.getNode(error.airconKey());
             auto scheduledMode = std::exchange(unit.current_mode, AirconRequestedMode::Off);
             unit.on = false;
+            unit.aircon_control_state = AirconControlState::Off;
+            unit.current_pre_temp = unit.current_requested_pre_temp;
+            unit.required_heat_w = std::numeric_limits<double>::quiet_NaN();
             const bool heating = scheduledMode == AirconRequestedMode::Heating;
             writeDomainLog(logs, "空調", unit.key + (heating
                 ? " 吹出低温候補を棄却。暖房OFFで同じ時刻を再計算"
