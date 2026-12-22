@@ -610,18 +610,18 @@ bool finishCouplingTrial(InnerCouplingContext& ctx, detail::InnerCouplingState& 
 }
 
 bool capacityDependsOnHumidity(InnerCouplingContext& ctx) {
-    if (!ctx.constants.humidityCalc || !aircon::capacity::directCapacityEnabled()) return false;
+    if (!ctx.constants.humidityCalc) return false;
     const auto& g = ctx.thermal.getGraph();
-    for (auto v : boost::make_iterator_range(boost::vertices(g)))
-        if (g[v].type == "aircon" && g[v].on) {
-            const auto& unit = g[v];
-            if (aircon::capacity::heatingConstraintEligible(unit)) return true;
-            // Even with prescribed airflow the attainable cooling load
-            // depends on the return humidity after the moisture solve.
-            if ((ctx.constants.pressureCalc || unit.current_mode == AirconRequestedMode::Cooling) &&
-                unit.in_node == unit.set_node && (unit.model == "RAC" || unit.model == "CRIEPI") &&
-                unit.control_mode == AirconControlMode::TemperaturePriority) return true;
-        }
+    for (auto v : boost::make_iterator_range(boost::vertices(g))) {
+        const auto& unit = g[v];
+        if (unit.type != "aircon" || !unit.on ||
+            unit.control_mode != AirconControlMode::TemperaturePriority) continue;
+        if (ctx.constants.pressureCalc) return true;
+        if (aircon::capacity::directCapacityEnabled() &&
+            (aircon::capacity::heatingConstraintEligible(unit) ||
+             (unit.current_mode == AirconRequestedMode::Cooling && unit.in_node == unit.set_node &&
+              (unit.model == "RAC" || unit.model == "CRIEPI")))) return true;
+    }
     return false;
 }
 

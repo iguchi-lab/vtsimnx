@@ -241,12 +241,13 @@ struct Model {
     std::vector<Recovery> recovery;
     std::vector<bool> boundary;
     std::vector<int> outlets;
-    struct DirectControl {
-        int coil, room;
-        double flow, rating, sign, target;
+    struct EquipmentControl {
+        int coil, room, inlet;
+        Recovery::Terms supply;
+        double rating, sign, target;
         bool humidity;
     };
-    std::vector<DirectControl> controls;
+    std::vector<EquipmentControl> controls;
     struct CoolingRow { int outlet, inlet; };
     std::vector<CoolingRow> reducedCooling;
     std::vector<std::pair<int,double>> idleRows;
@@ -1329,38 +1330,38 @@ struct Model {
         if (!enabled) return;
         for (int i : outlets) {
             const auto& ac = tg[retained[i]];
-            if (ac.in_node != ac.set_node || ac.control_mode != AirconControlMode::TemperaturePriority ||
-                !fixedDirectCirculation(retained[i])) continue;
+            if (ac.control_mode != AirconControlMode::TemperaturePriority) continue;
+            const int room = full.colIndices[i].front(), inlet = airconInlet(i,room);
+            if (inlet < 0) continue;
             const bool heating = ac.current_mode == AirconRequestedMode::Heating;
             if (!heating && ac.current_mode != AirconRequestedMode::Cooling) continue;
             const auto mode = heating ? OperationMode::Heating : OperationMode::Cooling;
             std::string source;
             const auto rating = aircon::capacity::resolveMaxHeatCapacity(ac,mode,source);
             if (!rating || !(*rating > 0.01)) continue;
-            for (auto e : boost::make_iterator_range(boost::edges(vg))) {
-                if (vg[boost::target(e,vg)].key != ac.key) continue;
-                controls.push_back({i,full.colIndices[i].front(),vg[e].current_vol,
-                    *rating - (c.humidityCalc ? 0.01 : 0.),heating ? 1. : -1.,
-                    ac.aircon_control_state == AirconControlState::CapacityLimited ?
-                        ac.current_requested_pre_temp : ac.current_pre_temp,c.humidityCalc});
-            }
+            const double margin = inlet != room ? 0.0005 : (c.humidityCalc ? 0.01 : 0.);
+            const double target = ac.aircon_control_state == AirconControlState::CapacityLimited ?
+                ac.current_requested_pre_temp : ac.current_pre_temp;
+            controls.push_back({i,room,inlet,recoveryTerms(ac.in_node,ac.key),
+                                *rating-margin,heating ? 1. : -1.,target,c.humidityCalc});
         }
     }
 
-    double equipmentDefect(const DirectControl& c, double room, double supply, double xi) const {
+    double equipmentDefect(const EquipmentControl& c, double inlet, double supply,
+                           double xi, double mdot) const {
         const auto& ac = tg[retained[c.coil]];
-        const double g = thermal_moist_air::massFlowKgPerS(c.flow) * archenv::SPECIFIC_HEAT_AIR;
-        const double sensible = g * c.sign * (supply-room);
+        const double g = mdot * archenv::SPECIFIC_HEAT_AIR;
+        const double sensible = g * c.sign * (supply-inlet);
         double watts = sensible;
         if (c.humidity && sensible > 0.) {
             AirconValidationData data{};
-            data.indoorTemp = room;
+            data.indoorTemp = inlet;
             data.indoorX = xi;
             data.airconTemp = supply;
-            data.setTemp = ac.current_pre_temp;
+            data.setTemp = c.target;
             const auto mode = c.sign > 0 ? OperationMode::Heating : OperationMode::Cooling;
-            watts = aircon::latent::totalHeatCapacity(
-                aircon::latent::estimateLatentProcess(data,mode,sensible,c.flow,ac,true));
+            watts = aircon::latent::totalHeatCapacity(aircon::latent::estimateLatentProcess(
+                data,mode,sensible,mdot/archenv::DENSITY_DRY_AIR,ac,true));
         }
         const double excess = (watts-c.rating)/g;
         if (ac.model != "RAC") return excess;
@@ -1369,21 +1370,27 @@ struct Model {
 
     void applyControls(const Vec& y, Evaluation& out, const Mat& sensitivity) const {
         for (const auto& c : controls) {
-            const int i=np+c.coil, j=np+c.room;
-            const double xi = c.humidity ? humidityAt(out,retained[c.room]) : 0.;
-            auto defect = [&](double room, double supply) { return equipmentDefect(c,room,supply,xi); };
-            const double excess = defect(y[j],y[i]);
-            out.residual[i] = y[j] - c.target;
+            const int i=np+c.coil, j=np+c.inlet;
+            out.residual[i] = y[np+c.room] - c.target;
+            const double m = mass(c.supply,out);
+            if (!(m > archenv::FLOW_RATE_MIN)) continue;
+            const double xi = c.humidity ? humidityAt(out,retained[c.inlet]) : 0.;
+            auto defect = [&](double t, double s, double xIn, double flow) {
+                return equipmentDefect(c,t,s,xIn,flow);
+            };
+            const double excess = defect(y[j],y[i],xi,m);
             if (excess <= c.sign*out.residual[i]) continue;
-            constexpr double h = 1e-5;
+            constexpr double h = 1e-5, dx = 1e-8;
+            const double dm = std::min(1e-7,0.25*m);
             out.residual[i] = c.sign*excess;
             out.jac.row(i).setZero();
-            out.jac(i,j) = c.sign*(defect(y[j]+h,y[i])-defect(y[j]-h,y[i]))/(2*h);
-            out.jac(i,i) = c.sign*(defect(y[j],y[i]+h)-defect(y[j],y[i]-h))/(2*h);
+            out.jac(i,j) = c.sign*(defect(y[j]+h,y[i],xi,m)-defect(y[j]-h,y[i],xi,m))/(2*h);
+            out.jac(i,i) = c.sign*(defect(y[j],y[i]+h,xi,m)-defect(y[j],y[i]-h,xi,m))/(2*h);
+            const double dM = (defect(y[j],y[i],xi,m+dm)-defect(y[j],y[i],xi,m-dm))/(2*dm);
+            addMassColumns(out.jac,i,c.supply,c.sign*dM,out,&sensitivity);
             if (water) {
-                constexpr double dx = 1e-8;
-                const double slope = (equipmentDefect(c,y[j],y[i],xi+dx)-excess)/dx;
-                addReducedHumidityColumn(out,&sensitivity,i,retained[c.room],c.sign*slope);
+                const double dX = (defect(y[j],y[i],xi+dx,m)-excess)/dx;
+                addReducedHumidityColumn(out,&sensitivity,i,retained[c.inlet],c.sign*dX);
             }
         }
     }
@@ -1497,7 +1504,9 @@ struct Model {
                 residual[i] += full.A[i][k] * x[full.colIndices[i][k]];
         }
         for (const auto& c : controls) {
-            const double excess=equipmentDefect(c,x[c.room],x[c.coil],humidityAt(ev,retained[c.room]));
+            const double m = mass(c.supply,ev);
+            if (!(m > archenv::FLOW_RATE_MIN)) return false;
+            const double excess=equipmentDefect(c,x[c.inlet],x[c.coil],humidityAt(ev,retained[c.inlet]),m);
             if (!std::isfinite(excess)) return false;
             residual[c.coil] = std::max(c.sign*(x[c.room]-c.target),excess);
         }
