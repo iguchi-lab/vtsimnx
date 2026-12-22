@@ -146,6 +146,18 @@ struct CapacityTrial {
         return fallback || ptxLimited(constrained);
     }
 
+    bool ptxOwnsCoolingConstraint(ThermalNetwork& network,
+                                 const SimulationConstants& constants) const {
+        // PTX Model::prepareControls installs the capacity complementarity
+        // only for temperature-priority units. The legacy DirectT eligibility
+        // also includes explicitly requested humidity-priority RACs. That is
+        // not proof that PTX has applied their capacity row: returning
+        // Adjusted without a command change would retry the same root.
+        return nodeProps.control_mode == AirconControlMode::TemperaturePriority &&
+            network.getLastThermalMethod() == "HVAC-Newton" &&
+            ThermalSolverLinearDirect::usesCoolingConstraint(network, airconKey, constants);
+    }
+
     bool needsDuctFallback(double current, double rating, bool humidityCalc) const {
         // After releasing the active limit, a slower fan and new return
         // humidity can put a setpoint solution just above the rating. Keep
@@ -325,8 +337,7 @@ AirconController::CapacityUnitOutcome AirconController::advanceCapacityLimitSear
     // max-side retry used by the controller for an over-capacity trial.
     // The latch survives until the next timestep, including the trial
     // where the increased airflow restores the requested room temperature.
-    if (exceeded && thermalNetwork.getLastThermalMethod() == "HVAC-Newton" &&
-        ThermalSolverLinearDirect::usesCoolingConstraint(thermalNetwork, airconKey, constants))
+    if (exceeded && policy.ptxOwnsCoolingConstraint(thermalNetwork, constants))
         return CapacityUnitOutcome::Adjusted;
     if (policy.canBoost(exceeded, ptxCapacityLimited) && equipmentMaxHeatCapacity &&
         timestep_.capacityFlowBoost.insert(airconKey).second &&
