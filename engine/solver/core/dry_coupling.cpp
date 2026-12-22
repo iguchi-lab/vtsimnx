@@ -25,6 +25,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <string_view>
+#include <sstream>
 
 #include "core/thermal/thermal_direct_internal.h"
 #include "core/thermal/thermal_schur.h"
@@ -1683,10 +1684,47 @@ bool valid(const Vec& y, int nt, bool duct = false) {
     return y.allFinite() && t.minCoeff() > -80 && t.maxCoeff() < 120;
 }
 
+// Inspect the rejected linearization without changing the iterate, physical
+// residual, fan demand, or control state. Equilibration uses the same linear
+// scales as improve(). The raw Newton step is a diagnostic, never a solution.
+std::string rejectedLinearization(const Model& model, const Vec& y,
+                                  const Evaluation& ev,
+                                  const Eigen::FullPivLU<Mat>& lu) {
+    std::ostringstream out;
+    Mat scaled = ev.jac;
+    for (int i=0; i<scaled.rows(); ++i)
+        scaled.row(i) /= std::max(1e-12,scaled.row(i).cwiseAbs().maxCoeff());
+    for (int j=0; j<scaled.cols(); ++j)
+        scaled.col(j) /= std::max(1.,scaled.col(j).norm());
+    const auto eq = scaled.fullPivLu();
+    out << " n=" << y.size() << " rank=" << lu.rank()
+        << " rcond=" << lu.rcond() << " eqRank=" << eq.rank()
+        << " eqRcond=" << eq.rcond() << " mass=" << ev.mass
+        << " heat=" << ev.heat << " outlets=" << model.outlets.size();
+    if (lu.isInvertible() && model.nt > 0) {
+        const Vec step = lu.solve(-ev.residual);
+        const Vec proposed = y + step;
+        const auto currentT = y.segment(model.np,model.nt);
+        const auto proposedT = proposed.segment(model.np,model.nt);
+        out << " dpNorm=" << step.head(model.np).norm()
+            << " dTNorm=" << step.segment(model.np,model.nt).norm()
+            << " currentTrange=" << currentT.minCoeff() << "," << currentT.maxCoeff()
+            << " predictedTrange=" << proposedT.minCoeff() << "," << proposedT.maxCoeff()
+            << " linearResidual=" << (ev.jac*step+ev.residual).norm();
+        for (int i : model.outlets)
+            out << " outlet=" << model.tg[model.retained[i]].key
+                << ":" << y[model.np+i] << "->" << proposed[model.np+i];
+    }
+    return out.str();
+}
+
 // A setpoint can demand an impossible lift at the current airflow.
 // Only the sensible demand goes to the controller, never the trial state.
 void estimateFanLoads(const Model& model, const Vec& y, const Evaluation& ev, Result& result) {
     const auto lu = ev.jac.fullPivLu();
+    const char* trace = std::getenv("VTSIMNX_PTX_REJECTION_DIAGNOSTIC");
+    if (trace && std::string_view(trace) == "1")
+        result.rejectedLinearization = rejectedLinearization(model,y,ev,lu);
     if (!lu.isInvertible() || model.outlets.empty()) return;
     const Vec proposed = y + lu.solve(-ev.residual);
     for (int i : model.outlets) {
@@ -2419,6 +2457,8 @@ bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
              << " mass=" << result.massResidual << " heat=" << result.heatResidual
              << " fullHeat=" << result.fullHeatResidual << " direct=" << (direct && result.accepted)
              << " stalledRow=" << result.stalledRow << " stalledResidual=" << result.stalledResidual << '\n';
+    if (constants.logVerbosity > 0 && !result.rejectedLinearization.empty())
+        logs << "[PTX rejection linearization]" << result.rejectedLinearization << '\n';
     return direct && result.accepted;
 }
 } // namespace beta_coupling

@@ -59,6 +59,7 @@ struct Result {
     double fullHeatResidual = 0.0;
     double massResidual = 0.0;
     double heatResidual = 0.0;
+    std::string rejectedLinearization; // diagnostic only, never used for control
     std::string stalledRow;
     double stalledResidual = 0.0;
 };
