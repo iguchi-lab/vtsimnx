@@ -242,7 +242,7 @@ struct Model {
     std::vector<int> outlets;
     struct CoolingRow { int outlet, inlet; };
     std::vector<CoolingRow> reducedCooling;
-    std::vector<int> idleAircon;
+    std::vector<std::pair<int,double>> idleAircon;
     std::vector<double> x;
     struct Transport { Edge edge; double volume, ratio; };
     std::vector<Transport> stagedFlows;
@@ -343,6 +343,7 @@ struct Model {
         }
         auto& ctx = net.directTContext();
         ThermalSolverLinearDirect::detail::ensureThermalTopology(net,ctx);
+        if (!constants.moistEnthalpyEnabled) return true;
         const auto* xn = net.moistEnthalpyHumidityXn();
         const auto& airOnly = ctx.topology.vapourOnlyVertices;
         if (!airOnly.empty() && (!xn || xn->size() < boost::num_vertices(tg) ||
@@ -381,6 +382,7 @@ struct Model {
             water->base[v]=tg[v].current_x;
             if (!std::isfinite((*history)[v]) || (*history)[v]<0.) return false;
         }
+        if (!moist.enabled) return true;
         const auto& topo=net.directTContext().topology;
         for (Vertex v : topo.vapourOnlyVertices) {
             water->storage[v]+=tg[v].effectiveMoistureCapacity()/water->dt;
@@ -434,6 +436,7 @@ struct Model {
 
     bool recoveryPhaseSet(const Vec& y, const Evaluation& ev, std::vector<bool>& wet) const {
         wet.assign(recovery.size(),false);
+        if (!moist.enabled) return true;
         const auto temperature=[&](Vertex v){return recoveryTemperatureAt(y,v);};
         for (std::size_t k=0;k<recovery.size();++k) {
             const auto& r=recovery[k];
@@ -548,11 +551,8 @@ struct Model {
             flow.push_back({f.volume,ratio});
         }
         water->network.buildTerms(water->view,vent,water->terms,&flow);
-        if (water->densityDependent) {
-            for (Vertex v : water->terms.updateVertices)
-                if (!(tg[v].moisture_capacity>0. || tg[v].v>0. || water->terms.outSum[v]>0.))
-                    return false;
-        }
+        // The common water matrix also handles stagnant rows (X = X_n)
+        // and massless nodes connected by moisture conductance.
         if (!addRecoveryHumidityRows(out)) return false;
         for (const auto& row : reducedCooling)
             if (!prepareCoolingWaterRow(row)) return false;
@@ -590,7 +590,7 @@ struct Model {
                 for (const auto& [i,j] : reducedCooling)
                     units.push_back({retained[i],retained[j],y[np+j],y[np+i],
                                      water->terms.inflow[retained[i]].front().second,np+j,np+i,
-                                      aircon::airflow::isDuctCentralModel(tg[retained[i]])});
+                                      aircon::airflow::isDuctCentralModel(tg[retained[i]]),moist.enabled});
                 cooling=core::humidity::reduceCoolingFleet(tg,ctx,units,water->tolerance,out.humidity);
                 if (!cooling) return false;
                 out.reducedCoolingLoads=cooling->loads;
@@ -923,6 +923,8 @@ struct Model {
 
     bool moistAirconTopology(Vertex coil) const {
         if (!sourceFreeCoil(coil)) return false;
+        // Inactive coils have only transport rows, no controlled outlet.
+        if (!tg[coil].on) return true;
         return aircon::airflow::isDuctCentralModel(tg[coil])
             ? fixedDuctSetting(coil) : fixedDirectCirculation(coil);
     }
@@ -985,7 +987,8 @@ struct Model {
             const auto& ac = tg[retained[i]];
             if (ac.type != "aircon") continue;
             if (!ac.on) {
-                if (coupled && full.A[i].empty() && full.b[i]==0.) idleAircon.push_back(i);
+                if (coupled && full.A[i].empty() && full.b[i]==0.)
+                    idleAircon.emplace_back(i,net.directTContext().unconstrainedTemperature(tg,retained[i]));
                 continue;
             }
             if (ac.heat_source != 0.) return false;
@@ -1221,7 +1224,7 @@ struct Model {
         const double own = mass(r.own,ev), other = mass(r.opposite,ev);
         const auto fraction = hrv::recoveryFraction(own,other,r.eta);
         RecoveryTemperature result;
-        if (water && r.exhaust && own > 0. && other > 0.) {
+        if (moist.enabled && r.exhaust && own > 0. && other > 0.) {
             const auto xe = hrv::recoveryFraction(own,other,r.etaX);
             const hrv::AirState oa{temperature(r.other),ev.humidity[r.other]};
             const hrv::AirState ra{temperature(r.inlet),ev.humidity[r.inlet]};
@@ -1313,14 +1316,13 @@ struct Model {
     }
 
     void applyEquipmentRows(const Vec& y, Evaluation& out) const {
-        // A stopped coil with no incident heat or advective transport has no
-        // temperature equation. Only pin an entirely unused unknown, never an
-        // active room or a row with an unmatched source. Recheck every trial.
-        for (int i : idleAircon) {
+        // As in DirectT, hold the start-of-step value only while both
+        // row and column are unused. Recheck after every flow change.
+        for (const auto& [i,reference] : idleAircon) {
             if (out.frozen.row(i).isZero(0.) && out.frozen.col(i).isZero(0.) &&
                 out.jac.row(np+i).isZero(0.) && out.residual[np+i]==0.) {
                 out.frozen(i,i) = 1.;
-                out.residual[np+i] = y[np+i]-tg[retained[i]].current_t;
+                out.residual[np+i] = y[np+i]-reference;
             }
         }
         out.jac.block(np,np,nt,nt) += out.frozen;
@@ -1626,14 +1628,15 @@ struct TrialCandidate {
         return false;
     }
 
-    double directInletFlow(const VertexProperties& ac) const {
+    double directInletFlow(const VertexProperties& ac, bool equivalent) const {
         const auto& graph = model.vg;
         double flow = 0.;
         for (const auto& f : model.stagedFlows) {
             const auto& a = graph[boost::source(f.edge,graph)].key;
             const auto& b = graph[boost::target(f.edge,graph)].key;
-            if (a==ac.in_node && b==ac.key && f.volume>0.) flow += f.volume*f.ratio;
-            if (b==ac.in_node && a==ac.key && f.volume<0.) flow -= f.volume*f.ratio;
+            const double q=thermal_moist_air::coilDutyFlow(f.volume,f.ratio,equivalent);
+            if (a==ac.in_node && b==ac.key && f.volume>0.) flow += q;
+            if (b==ac.in_node && a==ac.key && f.volume<0.) flow -= q;
         }
         return flow;
     }
@@ -1683,7 +1686,7 @@ struct TrialCandidate {
                 ac.control_mode!=AirconControlMode::TemperaturePriority)) continue;
             // The constraint column names the solved inlet, not the previous state.
             const int room = model.full.colIndices[i].front();
-            const double flow = directInletFlow(ac);
+            const double flow = directInletFlow(ac,true);
             if (model.water) {
                 if (!verifyMoistAircon(i,room,flow)) return false;
                 continue;
@@ -1730,12 +1733,14 @@ struct TrialCandidate {
         for (int i : model.outlets) {
             auto& ac = tg[model.retained[i]];
             const int inlet = model.airconInlet(i,model.full.colIndices[i].front());
-            const auto heat = aircon::airflow::isDuctCentralModel(ac)
+            const bool duct = aircon::airflow::isDuctCentralModel(ac);
+            const auto heat = duct
                 ? thermal_moist_air::signedSensibleHeatW : thermal_moist_air::signedProcessedHeatW;
             ac.required_heat_w = heat(
                 model.x[inlet],model.humidityAt(ev,model.retained[inlet]),
                 model.x[i],model.humidityAt(ev,model.retained[i]),
-                directInletFlow(ac),true);
+                directInletFlow(ac,model.moist.enabled || !duct),
+                model.moist.enabled);
         }
     }
 
@@ -1840,7 +1845,7 @@ static bool isDirectMethod(Method method) {
 }
 
 static bool supportsTrial(const SimulationConstants& c, Method method, bool duct) {
-    if (c.moistEnthalpyEnabled)
+    if (c.needsCoupledHumidity())
         return method == Method::CoupledNewton && !duct && supportsWaterElimination(c);
     return c.pressureCalc && c.temperatureCalc && (!c.humidityCalc || method == Method::CoupledNewton);
 }
@@ -1856,8 +1861,8 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
     };
     const bool coupled = method == Method::CoupledNewton;
     // For sensible heat with fixed density the X block is downstream of P,T.
-    // Only eliminate X inside Newton when the heat balance depends on it.
-    const bool eliminateWater = constants.moistEnthalpyEnabled;
+    // Eliminate X inside Newton whenever pressure or heat depends on it.
+    const bool eliminateWater = constants.needsCoupledHumidity();
     if (!supportsTrial(constants,method,solveDuct)) return reject("unsupported_mode");
     auto& graph = vent.getGraph();
     const bool direct = isDirectMethod(method);
@@ -1941,20 +1946,20 @@ bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
                    const std::vector<double>* appliedPhaseHeat) {
     const auto method = mode.method();
     if (!method) return false;
-    const bool sensible = *method == Method::CoupledNewton && !constants.moistEnthalpyEnabled;
+    const bool downstreamHumidity = *method == Method::CoupledNewton && !constants.needsCoupledHumidity();
     const bool direct = isDirectMethod(*method);
     std::optional<NewtonProfile> profile;
     const char* flag = std::getenv("VTSIMNX_NEWTON_PROFILE");
     if (flag && std::string_view(flag)=="1") profile.emplace();
     Result result;
-    if (mode.moist() != constants.moistEnthalpyEnabled)
+    if (mode.moist() != constants.needsCoupledHumidity())
         result.rejection = "unsupported_mode";
     else
         result = solveTrial(vent, thermal, constants, *method,
                                    profile ? &*profile : nullptr, solveDuct,
                                    refreshLimit && *refreshLimit, humidity, appliedPhaseHeat);
     if (profile) profile->enter(NewtonProfile::Control);
-    if (sensible && result.accepted) {
+    if (downstreamHumidity && result.accepted) {
         // Update latent boundaries with the same eta_x and recovery mode as
         // the sequential path, then compute load before any fan/control trial.
         hrv::updateSupplyBoundaries(thermal,vent,false,logs,constants.logVerbosity,false,true);

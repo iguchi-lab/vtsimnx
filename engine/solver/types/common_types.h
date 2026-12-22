@@ -111,6 +111,10 @@ struct SimulationConstants {
     bool pressureCalc;
     bool temperatureCalc;
     bool humidityCalc = false;
+    // X feeds back into heat through enthalpy or into pressure through density.
+    bool needsCoupledHumidity() const {
+        return moistEnthalpyEnabled || (humidityCalc && ventilationMoistDensity);
+    }
     bool concentrationCalc = false;
     bool concentrationMixingRatio = false; // per_volume (default) / mixing_ratio (#332)
     // 追加: ログ・出力制御

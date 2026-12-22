@@ -309,6 +309,11 @@ struct DirectTSolverContext {
     std::vector<double> temperaturesBuffer;
     std::vector<double> unconstrainedTemperatureReference;
     const Graph* temperatureReferenceGraph = nullptr;
+
+    double unconstrainedTemperature(const Graph& graph, Vertex v) const {
+        return temperatureReferenceGraph == &graph && v < unconstrainedTemperatureReference.size()
+            ? unconstrainedTemperatureReference[v] : graph[v].current_t;
+    }
     Eigen::VectorXd rhsBuffer;
     std::uint64_t cachedResidualCheckCounter = 0;
     int luBackendState = -1; // -1: unresolved, 0: Eigen, 1: KLU

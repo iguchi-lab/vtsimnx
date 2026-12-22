@@ -550,9 +550,7 @@ std::optional<double> fillUnconstrainedRows(detail::LinearSystem& system, const 
         const double source = std::abs(system.b[i]);
         if (source > 1e-12) return source;
         const auto v = ctx.topology.parameterIndexToVertex[i];
-        system.b[i] = ctx.temperatureReferenceGraph == &graph &&
-            v < ctx.unconstrainedTemperatureReference.size()
-            ? ctx.unconstrainedTemperatureReference[v] : graph[v].current_t;
+        system.b[i] = ctx.unconstrainedTemperature(graph,v);
     }
     return {};
 }

@@ -8,7 +8,7 @@ namespace core::humidity {
 
 inline aircon::latent::LatentProcessResult evaluateReducedCoil(
         const VertexProperties& node, double inlet, double outlet,
-        double x, double mass) {
+        double x, double mass, bool enthalpy=true) {
     AirconValidationData data{};
     data.indoorTemp = inlet;
     data.airconTemp = outlet;
@@ -17,7 +17,7 @@ inline aircon::latent::LatentProcessResult evaluateReducedCoil(
     // Same sensible input to the forward coil as calculateHeatCapacity.
     const double sensible = mass * archenv::SPECIFIC_HEAT_AIR * std::max(0.,inlet-outlet);
     return aircon::latent::estimateLatentProcess(data,OperationMode::Cooling,sensible,
-                        mass/archenv::DENSITY_DRY_AIR,node,true);
+                        mass/archenv::DENSITY_DRY_AIR,node,enthalpy);
 }
 
 struct CoilPartials {
@@ -27,21 +27,21 @@ struct CoilPartials {
 // The local condensate iteration needs only the inlet humidity derivative.
 // Temperature and mass derivatives are required once, at its accepted root.
 inline bool coilHumidityPartial(CoilPartials& result, const VertexProperties& node,
-        double inlet, double outlet, double x, double mass) {
+        double inlet, double outlet, double x, double mass, bool enthalpy=true) {
     const double hX = std::min(1e-8,.25*x);
     if (!(hX>0.)) return false;
-    result.dInX=(evaluateReducedCoil(node,inlet,outlet,x+hX,mass).supplyX-
-                 evaluateReducedCoil(node,inlet,outlet,x-hX,mass).supplyX)/(2*hX);
+    result.dInX=(evaluateReducedCoil(node,inlet,outlet,x+hX,mass,enthalpy).supplyX-
+                 evaluateReducedCoil(node,inlet,outlet,x-hX,mass,enthalpy).supplyX)/(2*hX);
     return std::isfinite(result.dInX);
 }
 
 inline bool coilThermalMassPartials(CoilPartials& result, const VertexProperties& node,
-        double inlet, double outlet, double x, double mass, bool variableMass) {
+        double inlet, double outlet, double x, double mass, bool variableMass, bool enthalpy=true) {
     // Differentiate the same forward equipment model, including its actual
     // saturation/coil laws. Do not duplicate the physical coil equations.
     constexpr double hT = 1e-5;
     auto supply = [&](double ti,double to,double m) {
-        return evaluateReducedCoil(node,ti,to,x,m).supplyX;
+        return evaluateReducedCoil(node,ti,to,x,m,enthalpy).supplyX;
     };
     result.dInT=(supply(inlet+hT,outlet,mass)-supply(inlet-hT,outlet,mass))/(2*hT);
     result.dOutT=(supply(inlet,outlet+hT,mass)-supply(inlet,outlet-hT,mass))/(2*hT);
@@ -62,6 +62,7 @@ struct CoolingWaterUnit {
     double ti, to, mass;
     int tiColumn, toColumn;
     bool variableMass=false;
+    bool enthalpy=true;
 };
 
 struct ReducedFleetWater {
@@ -88,10 +89,10 @@ inline bool evaluateFleetWater(const Graph& graph, const HumiditySolverContext& 
         const auto& node=graph[unit.unit];
         auto& loads=fleet.loads[k];
         auto& d=fleet.partials[k];
-        loads=evaluateReducedCoil(node,unit.ti,unit.to,x[row],unit.mass);
+        loads=evaluateReducedCoil(node,unit.ti,unit.to,x[row],unit.mass,unit.enthalpy);
         d=CoilPartials{};
         if (loads.condensationRateKgPerS>0. &&
-            !coilHumidityPartial(d,node,unit.ti,unit.to,x[row],unit.mass)) return false;
+            !coilHumidityPartial(d,node,unit.ti,unit.to,x[row],unit.mass,unit.enthalpy)) return false;
         if (!std::isfinite(loads.condensationRateKgPerS) || loads.condensationRateKgPerS<0.) return false;
         residual[k]-=loads.condensationRateKgPerS;
         fleet.jacobian.row(k)+=unit.mass*(1.-d.dInX)*fleet.response.row(row);
@@ -152,7 +153,7 @@ inline std::optional<ReducedFleetWater> reduceCoolingFleet(
                 if (fleet.loads[k].condensationRateKgPerS>0. &&
                     !coilThermalMassPartials(fleet.partials[k],graph[unit.unit],
                         unit.ti,unit.to,x[ctx.rowByVertex.at(unit.inlet)],unit.mass,
-                        unit.variableMass)) return {};
+                        unit.variableMass,unit.enthalpy)) return {};
             }
             for (Vertex v : ctx.updateVertices) humidity[v]=x[ctx.rowByVertex.at(v)];
             return fleet;

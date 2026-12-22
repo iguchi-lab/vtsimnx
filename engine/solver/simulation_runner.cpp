@@ -414,7 +414,7 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
         captureTimestepInitialState(ctx.thermal, ctx.constants.humidityCalc);
     ThermalSolverLinearDirect::captureUnconstrainedTemperatureReference(ctx.thermal);
 
-    if (ctx.constants.moistEnthalpyEnabled && ctx.constants.humidityCalc) {
+    if (ctx.constants.needsCoupledHumidity() && ctx.constants.humidityCalc) {
         ctx.thermal.setMoistEnthalpyHumidityXn(initial.humidityX);
     } else {
         ctx.thermal.clearMoistEnthalpyHumidityXn();

@@ -186,10 +186,11 @@ def test_reduced_ptx_keeps_surface_drain(solver_workdir, monkeypatch, dt, balanc
 
 
 @pytest.mark.parametrize("dt", [60, 300, 600, 3600])
-@pytest.mark.parametrize("source", [None, "vapor_injection"])
+@pytest.mark.parametrize("enthalpy,source", [(True,None), (True,"vapor_injection"),
+                                             (False,None), (False,"room_evaporation")])
 @pytest.mark.parametrize("buffer_initial", [None, .008])
-def test_reduced_ptx_moist_density(solver_workdir, monkeypatch, dt, source, buffer_initial):
-    _check_non_hvac(solver_workdir, monkeypatch, dt, "mass", humidity=True, enthalpy=True,
+def test_reduced_ptx_moist_density(solver_workdir, monkeypatch, dt, enthalpy, source, buffer_initial):
+    _check_non_hvac(solver_workdir, monkeypatch, dt, "mass", humidity=True, enthalpy=enthalpy,
                     moist_trial="newton_moist_coupled", buffer_initial=buffer_initial,
                     source=source, moist_density=True)
 
@@ -419,16 +420,21 @@ def _check_non_hvac(solver_workdir, monkeypatch, dt, balance, humidity, enthalpy
             prev_xa, prev_xb = xa[k], xb[k]
 
 
-@pytest.mark.parametrize("excluded", ["uncoupled", "relaxation", "source", "condensation", "enthalpy", "humidity_relaxation"])
+@pytest.mark.parametrize("dt", [60, 3600])
+@pytest.mark.parametrize("initial", [None, .002, .008])
+def test_sensible_transport_with_generation(solver_workdir, monkeypatch, dt, initial):
+    _check_non_hvac(solver_workdir, monkeypatch, dt, "mass", humidity=True,
+                    source="room_evaporation", buffer_initial=initial)
+
+
+@pytest.mark.parametrize("excluded", ["uncoupled", "relaxation", "condensation", "enthalpy", "humidity_relaxation"])
 def test_dry_default_only_applies_to_supported_inputs(solver_workdir, monkeypatch, excluded):
     monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
     raw = _raw_two_room_opening_case()
     if excluded != "relaxation":
         coupling = {"moisture_enabled": excluded != "uncoupled"}
         raw["simulation"]["coupling"] = coupling
-        if excluded == "source":
-            raw["ventilation_branches"][0]["humidity_generation"] = [1e-6] * 6
-        elif excluded == "condensation":
+        if excluded == "condensation":
             monkeypatch.setenv("VTSIMNX_BETA_ROOM_CONDENSATION", "1")
         elif excluded == "enthalpy":
             coupling["moist_enthalpy_enabled"] = True
@@ -452,20 +458,20 @@ def test_dry_default_only_applies_to_supported_inputs(solver_workdir, monkeypatc
         assert "[beta-coupling]" not in log
 
 
-@pytest.mark.parametrize("unsupported", ["moist_density_isolated", "relaxed", "disabled"])
-def test_moist_newton_fallback_is_sequential(solver_workdir, monkeypatch, unsupported):
+@pytest.mark.parametrize("case", ["moist_density_isolated", "relaxed", "disabled"])
+def test_moist_newton_stagnant_and_unsupported_rows(solver_workdir, monkeypatch, case):
     raw = _raw_two_room_opening_case()
     sim = raw["simulation"]
     sim["calc_flag"]["x"] = True
-    sim["coupling"] = {"moisture_enabled": True, "moist_enthalpy_enabled": unsupported != "disabled"}
-    if unsupported == "moist_density_isolated":
+    sim["coupling"] = {"moisture_enabled": True, "moist_enthalpy_enabled": case != "disabled"}
+    if case == "moist_density_isolated":
         sim["ventilation_density"] = "moist"
         sim["ventilation_balance"] = "mass"
         raw["nodes"].append(dict(key="isolated", v=0., t=20., x=.004, calc_x=True,
                                  calc_t=False, calc_p=False))
         # Keep the stagnant node in the input graph with a stopped flow.
         raw["ventilation_branches"].append(dict(key="out_h->isolated", vol=0.))
-    elif unsupported == "relaxed":
+    elif case == "relaxed":
         sim["coupling"]["temperature_relaxation"] = 0.5
     for node, x in zip(raw["nodes"], (.006, .003, .004, .005)):
         node.update(x=x, calc_x=node["key"].startswith("room_"))
@@ -475,12 +481,21 @@ def test_moist_newton_fallback_is_sequential(solver_workdir, monkeypatch, unsupp
         out, path = run_from_raw(raw_config=deepcopy(raw), run_id=f"fallback_{mode}",
                                  tmp_base_dir=solver_workdir, add_surface=False,
                                  add_moisture_capacity=False)
+        if case == "moist_density_isolated":
+            x = read_series(path, out, "humidity_x", "isolated")
+            assert len(x) == 6 and all(abs(value - .004) < 1e-9 for value in x)
+            return [read_series(path, out, "humidity_x", room) for room in ("room_a", "room_b")], read_solver_log(path, out)
         data = {p.name: p.read_bytes() for p in path.glob("*.f32.bin")}
         assert data
         return data, read_solver_log(path, out)
 
     ref, _ = run("0")
     trial, log = run("newton_moist_repeat")
+    if case == "moist_density_isolated":
+        assert "[beta-coupling] newton_moist_coupled accepted=1" in log
+        for actual, expected in zip(trial, ref):
+            assert list(actual) == pytest.approx(list(expected), abs=1e-7)
+        return
     assert "[beta-coupling] newton_moist_coupled accepted=0" in log
     assert "[beta-coupling] newton_moist_coupled accepted=1" not in log
     assert trial == ref

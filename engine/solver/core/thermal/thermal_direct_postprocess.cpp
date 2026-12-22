@@ -55,7 +55,7 @@ double coilSignedSensibleHeatW(const Graph& graph,
             const auto& ep = graph[e];
             if (ep.getTypeCode() == EdgeProperties::TypeCode::Advection &&
                 boost::target(e, graph) == to) {
-                flow += ep.flow_rate * (moistEnthalpy ? ep.advection_density_ratio : 1.0);
+                flow += thermal_moist_air::coilDutyFlow(ep.flow_rate,ep.advection_density_ratio,moistEnthalpy);
             }
         }
         return std::abs(flow);
