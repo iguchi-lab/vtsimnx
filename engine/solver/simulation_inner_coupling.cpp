@@ -421,7 +421,7 @@ bool solvePtx(InnerCouplingContext& ctx, beta_coupling::TrialMode mode,
         controlOnly = false;
         return beta_coupling::tryPrediction(
             ctx.ventilation, ctx.thermal, ctx.constants, ctx.logs, mode, &rejection,
-            false, nullptr, &ctx.humidity, &heatSources.humidityLatent, &controlOnly, &loads);
+            false, &ctx.refreshDuctLimit, &ctx.humidity, &heatSources.humidityLatent, &controlOnly, &loads);
     };
     if (solve()) return true;
     bool changed = false;

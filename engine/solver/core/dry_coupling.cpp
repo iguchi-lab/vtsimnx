@@ -1350,7 +1350,7 @@ struct Model {
             if (!rating || !(*rating > 0.01)) continue;
             const bool enthalpy = c.humidityCalc && (inlet != room || c.moistEnthalpyEnabled ||
                 aircon::capacity::usesRoomEnthalpy(ac));
-            const double margin = inlet != room ? 0.0005 : (enthalpy ? 0.01 : 0.);
+            const double margin = inlet != room ? 0.0005 : (enthalpy ? 0.01 : 0.0005);
             const double target = ac.aircon_control_state == AirconControlState::CapacityLimited ?
                 ac.current_requested_pre_temp : ac.current_pre_temp;
             controls.push_back({i,room,inlet,recoveryTerms(ac.in_node,ac.key),
@@ -1679,7 +1679,7 @@ bool seedPressure(const Model& model, Vec& y, Evaluation& ev, Result& result) {
 
 Evaluation initialEvaluation(const Model& model, Vec& y, Result& result) {
     auto ev = model.evaluate(y,result);
-    if (!std::isfinite(ev.norm())) seedPressure(model,y,ev,result);
+    if (ev.mass > massTol || !std::isfinite(ev.norm())) seedPressure(model,y,ev,result);
     return ev;
 }
 
@@ -1961,7 +1961,7 @@ struct TrialCandidate {
             ac.aircon_control_state = AirconControlState::CapacityLimited;
             result.ductHeatingLimited = model.duct->sign > 0.;
             result.ductCoolingLimited = model.duct->sign < 0.;
-        } else if (refresh) {
+        } else if (solveDuct && refresh) {
             auto& ac = tg[model.retained[model.outlets.front()]];
             ac.current_pre_temp = ac.current_requested_pre_temp;
             ac.aircon_control_state = AirconControlState::SetpointControlled;
