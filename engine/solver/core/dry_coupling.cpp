@@ -1652,37 +1652,35 @@ void estimateFanLoads(const Model& model, const Vec& y, const Evaluation& ev, Re
     }
 }
 
-// LM on the same PTX equations from the first iteration. Row scaling uses
-// the existing mass/heat acceptance tolerances; it changes the objective,
-// not the final physical balance tests. Scale columns before damping so
-// pressure, temperature and equipment unknowns have comparable steps.
+// LM on the same PTX equations from the first iteration. Equilibrate
+// Jacobian rows and columns for the linearized least-squares step. Do not
+// use nonlinear acceptance tolerances as linear-system conditioning scales:
+// stiff mass and heat rows can differ by many orders of magnitude.
 bool improve(const Model& model, Vec& y, Evaluation& ev, int size, Result& result, double& damping) {
     const bool coupled = size == y.size();
     Vec r = ev.residual.head(size);
     Mat jac = ev.jac.topLeftCorner(size,size);
-    const int massRows = std::min(model.np,size);
-    r.head(massRows) /= massTol;
-    jac.topRows(massRows) /= massTol;
-    r.tail(size-massRows) /= heatTol;
-    jac.bottomRows(size-massRows) /= heatTol;
     if (!r.allFinite() || !jac.allFinite()) return false;
+    for (int i=0; i<size; ++i) {
+        const double scale = std::max(1e-12,jac.row(i).cwiseAbs().maxCoeff());
+        r[i] /= scale;
+        jac.row(i) /= scale;
+    }
     Vec scales(size);
     for (int j=0; j<size; ++j) {
         scales[j] = std::max(jac.col(j).norm(),1.);
         jac.col(j) /= scales[j];
     }
-    const double beforeCost = r.squaredNorm();
     const double before = coupled ? ev.norm() : ev.mass / massTol;
-    if (!std::isfinite(beforeCost) || !(beforeCost > 0.)) return false;
-    // Solve only damped augmented systems (including the first trial).
-    // Mild initial damping preserves the useful Newton-limit direction
-    // on ordinary flow networks. Backtracking handles finite changes of
-    // active flow/equipment states without requiring excessive damping.
+    if (!r.allFinite() || !std::isfinite(before) || !(before > 0.)) return false;
+    // Positive damping from the first solve; augmented QR avoids J^T J.
+    // The maximum normalized physical residual remains the line-search
+    // merit; only the linear-system equilibration changes.
     Mat augmented = Mat::Zero(2*size,size);
     augmented.topRows(size) = jac;
     Vec rhs = Vec::Zero(2*size);
     rhs.head(size) = -r;
-    for (int attempt=0; attempt<12; ++attempt) {
+    for (int attempt=0; attempt<16; ++attempt) {
         augmented.bottomRows(size).diagonal().setConstant(std::sqrt(damping));
         const Vec step = augmented.colPivHouseholderQr().solve(rhs).cwiseQuotient(scales);
         for (double scale=1.; scale>=1./65536; scale*=.5) {
@@ -1693,19 +1691,10 @@ bool improve(const Model& model, Vec& y, Evaluation& ev, int size, Result& resul
             if (!valid(candidate,model.nt,model.duct.has_value())) continue;
             auto trial = model.evaluate(candidate,result,!coupled);
             const double after = coupled ? trial.norm() : trial.mass / massTol;
-            if (!std::isfinite(after) || after > before) continue;
-            Vec next = trial.residual.head(size);
-            next.head(massRows) /= massTol;
-            next.tail(size-massRows) /= heatTol;
-            // The same maximum normalized residual as the convergence
-            // test must not grow; the squared residual breaks ties.
-            if (after < (1.-.1*scale)*before ||
-                next.squaredNorm() < (1.-.05*scale)*beforeCost) {
+            if (after < (1.-.1*scale)*before) {
                 y.swap(candidate);
                 ev = std::move(trial);
-                // Do not carry excessively strong damping into the next
-                // iterate. Recompute it when the local direction needs it.
-                damping = std::max(1e-20,std::min(1e-12,damping*.1));
+                damping = std::max(1e-28,std::min(1e-16,damping*.01));
                 return true;
             }
         }
@@ -1722,7 +1711,7 @@ bool seedPressure(const Model& model, Vec& y, Evaluation& ev, Result& result) {
     Vec seed = y;
     auto mass = model.evaluate(seed,result,true);
     if (!std::isfinite(mass.mass) || mass.mass <= massTol) return false;
-    double damping = 1e-14;
+    double damping = 1e-20;
     for (int k=0; k<32 && mass.mass>massTol; ++k)
         if (!improve(model,seed,mass,model.np,result,damping)) break;
     auto trial = model.evaluate(seed,result);
@@ -2177,7 +2166,7 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
     if (!valid(y,n,solveDuct)) return reject("initial_state");
     ductTrial.warmStart();
     auto ev = initialEvaluation(model,y,result);
-    double damping = 1e-14;
+    double damping = 1e-20;
     for (int it=0; it<=100; ++it) {
         result.iterations = it;
         result.massResidual = ev.mass;
@@ -2189,7 +2178,7 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
             if (polish == PolishAction::Invalid) return reject("full_balance");
             if (profile) profile->enter(NewtonProfile::Verify);
             if (solveDuct) {
-                damping = 1e-14;
+                damping = 1e-20;
                 const auto action = ductTrial.check(ev);
                 if (action == DuctTrial::Action::Reevaluate) continue;
                 if (action == DuctTrial::Action::Reject) return result;
@@ -2206,7 +2195,7 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
         }
         if (it == 100) break;
         if (!improve(model,y,ev,y.size(),result,damping)) {
-            damping = 1e-14;
+            damping = 1e-20;
             if (ev.mass > massTol && seedPressure(model,y,ev,result)) continue;
             // An infeasible setpoint may require an invalid outlet
             // temperature. A bounded trial must still prove unmet demand.
