@@ -1,7 +1,7 @@
 name: PTX fixed V31 duct operating point independent attribution
 on:
   push:
-    branches: [ptx-v31-duct-operating-point-attribution]
+    branches: [ptx-v31-duct-point-volume-mass-attribution]
 permissions:
   actions: read
   contents: read
@@ -20,7 +20,7 @@ jobs:
           ref: e3bcabed1f06081f577b5d58fad9b1c5b6d335db
       - uses: actions/checkout@v4
         with:
-          ref: 202d657c731685ed06d475ffdaba866a4b27507b
+          ref: b4c7c667d80082f4348ff1f54d3709505c907f42
           path: audit-source
           sparse-checkout: |
             scripts/ptx_manifest_attribution.py
