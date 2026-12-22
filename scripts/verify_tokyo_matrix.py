@@ -60,7 +60,31 @@ def prepare(weather, system, grade, scale):
     return build_config(raw, output_path=None)
 
 
-def audit(model, output):
+def require_direct_ptx_steps(log, expected):
+    """Prove every completed step ended in a physical PTX root and balance gate."""
+    steps = 0
+    last = ""
+    final_balance = False
+    markers = (" accepted=1 ", " direct=1 ", " controlOnly=0 ", " provisional=none ")
+    with log.open() as lines:
+        for line in lines:
+            if "[beta-coupling]" in line:
+                last = line
+                final_balance = False
+            if "最終状態整合" in line:
+                final_balance = True
+            if "タイムステップ終了" in line:
+                if not final_balance or not all(marker in last for marker in markers):
+                    raise ValueError(f"PTX final acceptance missing at step {steps+1}: {last}")
+                steps += 1
+                last = ""
+                final_balance = False
+    if steps != expected:
+        raise ValueError(f"PTX completed log steps {steps}, expected {expected}")
+    print("PTX_DIRECT_LOG_AUDIT", steps, flush=True)
+
+
+def audit(model, output, *, require_direct_ptx=False):
     meta = json.loads(output.read_bytes())
     metrics = meta["metrics"]
     start = model["simulation"]["warmup"]["steps"]
@@ -89,7 +113,12 @@ def audit(model, output):
     # Keep mandatory metrics for the default matrix, and never report missing counts as zero.
     # Older outputs used the sensible default when the input omitted the key.
     moist = artifact.get("moist_enthalpy_enabled", sim.get("coupling", {}).get("moist_enthalpy_enabled", False))
-    auto = metrics.get("auto_hvac") if moist else metrics["auto_hvac"]
+    # Strict PTX explicitly verifies the direct method for every completed
+    # step. Its automatic/legacy selector counter can legitimately be absent;
+    # keep it absent, not a fabricated zero. Default legacy audit is unchanged.
+    if require_direct_ptx:
+        require_direct_ptx_steps(root / "solver.log", metrics["solve_timesteps"])
+    auto = metrics.get("auto_hvac") if moist or require_direct_ptx else metrics["auto_hvac"]
     balances = list(audit_standard_rooms.audit(model, output, rooms))
     heat = np.stack([v[0] for _, v in balances])
     bulk = audit_room_condensation.audit(model, output)
