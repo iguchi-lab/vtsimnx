@@ -1,7 +1,7 @@
-name: PTX V31 remaining 74 annual conditions fixed SHA
+name: PTX V31 single annual physical audit metrics correction
 on:
   push:
-    branches: [ptx-v31-remaining-annual-validation]
+    branches: [ptx-v31-single-annual-audit-metrics-correction]
 permissions:
   actions: read
   contents: read
@@ -9,19 +9,6 @@ jobs:
   survey:
     runs-on: ubuntu-24.04
     timeout-minutes: 100
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - {system: 05p, gap: 0.5}
-          - {system: 05p, gap: 1}
-          - {system: 05p, gap: 2}
-          - {system: 05p, gap: 4}
-          - {system: ac4, gap: 0}
-          - {system: ac4, gap: 0.5}
-          - {system: ac4, gap: 1}
-          - {system: ac4, gap: 2}
-          - {system: ac4, gap: 4}
     env:
       PYTHONPATH: ".:engine"
       VTSIMNX_PTX_REJECTION_DIAGNOSTIC: "1"
@@ -63,10 +50,24 @@ jobs:
           strings strict/vtsimnx_solver | grep PTX_ONLY
           cp pinned-probe/scripts/ptx_strict_probe.py scripts/ptx_strict_probe.py
           test "$(git hash-object scripts/ptx_strict_probe.py)" = "34ada6e171f7331774e768482be79dd5dbcbfce9"
-      - name: Independent annual inventory (nonoverlapping with previously launched 30)
+      - name: Reaudit only prior completed moist G7 sensible
         run: |
           sed -i 's/\[PTX demand\]/[PTX numerical retry]/g' scripts/ptx_strict_probe.py
-          python -m scripts.ptx_strict_probe ${{ matrix.system }} ${{ matrix.gap }}
+          python - <<'PY'
+          from pathlib import Path
+          p=Path("scripts/verify_tokyo_matrix.py")
+          a=p.read_text()
+          old='    auto = metrics.get("auto_hvac") if moist else metrics["auto_hvac"]'
+          new='    auto = metrics.get("auto_hvac")\n    if auto is None:\n        n=0\n        last=""\n        final=False\n        for line in (root/"solver.log").open():\n            if "[beta-coupling]" in line:\n                last=line\n                final=False\n            if "最終状態整合" in line:\n                final=True\n            if "タイムステップ終了" in line:\n                assert final and all(marker in last for marker in (" accepted=1 ", " direct=1 ", " controlOnly=0 ", " provisional=none ")), (n,last)\n                n+=1\n                last=""\n                final=False\n        assert n==metrics["solve_timesteps"]==9168, n\n        print("PTX_DIRECT_LOG_AUDIT",n,flush=True)'
+          assert old in a
+          p.write_text(a.replace(old,new))
+          q=Path("scripts/ptx_strict_probe.py")
+          b=q.read_text()
+          assert 'for density in ("dry", "moist"):' in b and 'for method in ("sensible","enthalpy"):' in b
+          q.write_text(b.replace('for density in ("dry", "moist"):','for density in ("moist",):').replace('for method in ("sensible","enthalpy"):','for method in ("sensible",):'))
+          PY
+          python -m py_compile scripts/verify_tokyo_matrix.py scripts/ptx_strict_probe.py
+          python -m scripts.ptx_strict_probe ac4 0
       - name: Require each annual condition present and physical
         if: always()
         run: |
@@ -76,7 +77,8 @@ jobs:
           rows=[json.loads(x) for x in Path("results.jsonl").read_text().splitlines() if x]
           identities={(x["system"],x["gap"],x["grade"],x["density"],x["method"]) for x in rows}
           assert len(identities)==len(rows)
-          expected=10 if "${{ matrix.gap }}" == "0" else 8
+          expected=1
+          assert identities=={("ac4",0.0,7,"moist","sensible")}
           counts={"rows":len(rows),"expected":expected,"ok":sum(x["ok"]==True for x in rows),"physical":sum(x["ok"]==True and x["physical"]==True for x in rows)}
           print("ANNUAL_AUDIT",json.dumps(counts),flush=True)
           assert counts["rows"]==expected
@@ -85,6 +87,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: strict-${{ matrix.system }}-${{ matrix.gap }}
+          name: strict-ac4-gap0-moist-g7-sensible-audit
           path: results.jsonl
           if-no-files-found: error
