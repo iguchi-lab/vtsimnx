@@ -1498,6 +1498,26 @@ bool valid(const Vec& y, int nt, bool duct = false) {
     return y.allFinite() && t.minCoeff() > -80 && t.maxCoeff() < 120;
 }
 
+// A setpoint can demand an impossible lift at the current airflow.
+// Only the sensible demand goes to the controller, never the trial state.
+void estimateFanLoads(const Model& model, const Vec& y, const Evaluation& ev, Result& result) {
+    const auto lu = ev.jac.fullPivLu();
+    if (!lu.isInvertible() || model.outlets.empty()) return;
+    const Vec proposed = y + lu.solve(-ev.residual);
+    for (int i : model.outlets) {
+        const auto v = model.retained[i];
+        const auto& ac = model.tg[v];
+        if (!aircon::airflow::isDuctCentralModel(ac)) continue;
+        for (size_t k=0; k<ev.flows.size(); ++k) {
+            const auto [a,b] = model.plan.ventilationLinks[k];
+            if (model.vg[a].key != ac.in_node || model.vg[b].key != ac.key) continue;
+            const double lift = proposed[model.np+i] - model.ventilationTemperature(proposed,a);
+            const double q = ev.flows[k].mass * archenv::SPECIFIC_HEAT_AIR * lift;
+            if (ev.flows[k].mass > 0. && std::isfinite(q)) result.fanLoads.emplace_back(v,q);
+        }
+    }
+}
+
 bool improve(const Model& model, Vec& y, Evaluation& ev, int size, Result& result) {
     Eigen::FullPivLU<Mat> lu(ev.jac.topLeftCorner(size,size));
     if (!lu.isInvertible()) return false;
@@ -1512,7 +1532,10 @@ bool improve(const Model& model, Vec& y, Evaluation& ev, int size, Result& resul
             candidate[model.np+model.nt+1] = std::min(candidate[model.np+model.nt+1],1.);
         if (!valid(candidate, model.nt, model.duct.has_value())) continue;
         auto trial = model.evaluate(candidate,result,!coupled);
-        if (coupled ? trial.norm() < ev.norm() : trial.mass < ev.mass) {
+        const double before = coupled ? ev.norm() : ev.mass;
+        const double after = coupled ? trial.norm() : trial.mass;
+        // Require sufficient decrease to damp flow reversals near zero pressure.
+        if (after < (1. - 0.1*scale)*before) {
             y.swap(candidate);
             ev = std::move(trial);
             return true;
@@ -1935,16 +1958,11 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
             // temperature. A bounded trial must still prove unmet demand.
             ductTrial.failedSetpoint = true;
             if (ductTrial.tryLimit(ev)) continue;
-            const auto factor = ev.jac.fullPivLu();
-            result.rankDefect = y.size() - factor.rank();
-            if (!result.rankDefect) {
-                const Vec proposed = y + factor.solve(-ev.residual);
-                result.minTrial = proposed.segment(model.np,model.nt).minCoeff();
-                result.maxTrial = proposed.segment(model.np,model.nt).maxCoeff();
-            }
+            estimateFanLoads(model,y,ev,result);
             return reject("newton_step");
         }
     }
+    estimateFanLoads(model,y,ev,result);
     return reject("iteration_limit");
 }
 
@@ -1961,10 +1979,31 @@ std::optional<Method> TrialMode::method() const {
     return std::nullopt;
 }
 
+static void finalizeDryTransport(ThermalNetwork& thermal, VentilationNetwork& vent,
+                                 const SimulationConstants& constants, std::ostream& logs, Result& result) {
+    // Update latent boundaries with the same eta_x and recovery mode as
+    // the sequential path, then compute load before any fan/control trial.
+    hrv::updateSupplyBoundaries(thermal,vent,false,logs,constants.logVerbosity,false,true);
+    auto& ctx = thermal.directTContext();
+    const auto& plan = *ctx.dryAssembly;
+    auto& vg = vent.getGraph();
+    const auto& tg = thermal.getGraph();
+    for (auto v : boost::make_iterator_range(boost::vertices(vg)))
+        vg[v].current_t = tg[plan.thermalIndex[v]].current_t;
+    ThermalSolverLinearDirect::detail::postprocessAndReport(
+        thermal,thermal.getGraph(),ctx.topology,boost::num_vertices(thermal.getGraph()),
+        ctx.topology.parameterIndexToVertex.size(),constants,"HVAC-Newton",logs,
+        std::chrono::high_resolution_clock::now(),ctx.stats,nullptr,false,&plan.full.constantRows);
+    if (!thermal.getLastThermalConverged()) {
+        result.accepted = false;
+        result.rejection = "thermal_postprocess";
+    }
+}
+
 bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
                    const SimulationConstants& constants, std::ostream& logs, TrialMode mode,
                    const char** rejection, bool solveDuct, bool* refreshLimit, HumidityNetwork* humidity,
-                   const std::vector<double>* appliedPhaseHeat, bool* controlOnly) {
+                   const std::vector<double>* appliedPhaseHeat, bool* controlOnly, TrialLoads* fanLoads) {
     const auto method = mode.method();
     if (!method) return false;
     const bool downstreamHumidity = *method == Method::CoupledNewton && !constants.needsCoupledHumidity();
@@ -1980,25 +2019,9 @@ bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
                                    profile ? &*profile : nullptr, solveDuct,
                                    refreshLimit && *refreshLimit, humidity, appliedPhaseHeat, controlOnly);
     if (profile) profile->enter(NewtonProfile::Control);
-    if (downstreamHumidity && result.accepted) {
-        // Update latent boundaries with the same eta_x and recovery mode as
-        // the sequential path, then compute load before any fan/control trial.
-        hrv::updateSupplyBoundaries(thermal,vent,false,logs,constants.logVerbosity,false,true);
-        auto& ctx = thermal.directTContext();
-        const auto& plan = *ctx.dryAssembly;
-        auto& vg = vent.getGraph();
-        const auto& tg = thermal.getGraph();
-        for (auto v : boost::make_iterator_range(boost::vertices(vg)))
-            vg[v].current_t = tg[plan.thermalIndex[v]].current_t;
-        ThermalSolverLinearDirect::detail::postprocessAndReport(
-            thermal,thermal.getGraph(),ctx.topology,boost::num_vertices(thermal.getGraph()),
-            ctx.topology.parameterIndexToVertex.size(),constants,"HVAC-Newton",logs,
-            std::chrono::high_resolution_clock::now(),ctx.stats,nullptr,false,&plan.full.constantRows);
-        if (!thermal.getLastThermalConverged()) {
-            result.accepted = false;
-            result.rejection = "thermal_postprocess";
-        }
-    }
+    if (downstreamHumidity && result.accepted)
+        finalizeDryTransport(thermal,vent,constants,logs,result);
+    if (fanLoads) *fanLoads = std::move(result.fanLoads);
     if (rejection) *rejection = result.rejection;
     if (refreshLimit) *refreshLimit = result.accepted &&
         (result.ductCoolingLimited || (result.ductHeatingLimited && constants.humidityCalc));
@@ -2017,7 +2040,6 @@ bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
              << " wetRecoveryRows=" << result.wetRecoveryRows
              << " controlOnly=" << (controlOnly && *controlOnly && result.accepted)
              << " mass=" << result.massResidual << " heat=" << result.heatResidual
-             << " rankDefect=" << result.rankDefect << " trialT=" << result.minTrial << "," << result.maxTrial
              << " fullHeat=" << result.fullHeatResidual << " direct=" << (direct && result.accepted) << '\n';
     return direct && result.accepted;
 }

@@ -36,13 +36,14 @@ struct Flow {
 Flow branchFlow(const EdgeProperties& edge, double ps, double pt, double ts, double tt,
                 double xs = 0., double xt = 0.);
 
+using TrialLoads = std::vector<std::pair<Vertex,double>>;
+
 struct Result {
     bool accepted = false;
     bool ductHeatingLimited = false;
     bool ductCoolingLimited = false;
     const char* rejection = nullptr;
-    int rankDefect = 0;
-    double minTrial = 0., maxTrial = 0.;
+    TrialLoads fanLoads;
     int iterations = 0;
     int evaluations = 0;
     int setpoints = 0, recoveryRows = 0, wetRecoveryRows = 0;
@@ -74,6 +75,7 @@ bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
                    const SimulationConstants& constants, std::ostream& logs, TrialMode mode,
                    const char** rejection = nullptr, bool solveDuct = false,
                    bool* refreshLimit = nullptr, HumidityNetwork* humidity = nullptr,
-                   const std::vector<double>* appliedPhaseHeat = nullptr, bool* controlOnly = nullptr);
+                   const std::vector<double>* appliedPhaseHeat = nullptr, bool* controlOnly = nullptr,
+                   TrialLoads* fanLoads = nullptr);
 
 } // namespace beta_coupling

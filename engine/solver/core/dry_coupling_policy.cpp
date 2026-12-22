@@ -38,7 +38,8 @@ bool eligibleMoistAircon(const VertexProperties& node) {
     const bool cooling = node.current_mode == AirconRequestedMode::Cooling;
     const bool requested = cooling || node.current_mode == AirconRequestedMode::Heating;
     if (node.on) {
-        if (!requested || node.aircon_control_state != AirconControlState::SetpointControlled)
+        // The capacity controller adjusts the same setpoint row between trials.
+        if (!requested || node.aircon_control_state == AirconControlState::Off)
             return false;
     } else if (node.aircon_control_state != AirconControlState::Off ||
                (!requested && node.current_mode != AirconRequestedMode::Off)) return false;
@@ -46,8 +47,7 @@ bool eligibleMoistAircon(const VertexProperties& node) {
 
     // A duct needs an established fan setting. A direct unit has fixed flow.
     if (aircon::airflow::isDuctCentralModel(node))
-        return node.calc_p && node.in_node != node.set_node &&
-               (!node.on || node.current_pre_temp == node.current_requested_pre_temp);
+        return node.calc_p && node.in_node != node.set_node;
     return !node.calc_p && node.in_node == node.set_node &&
            (node.model == "RAC" || node.model == "CRIEPI");
 }

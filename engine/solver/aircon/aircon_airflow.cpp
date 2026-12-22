@@ -464,6 +464,74 @@ bool HeatSpeedTrial::correct(VentilationNetwork& ventilation, const Graph& therm
     return true;
 }
 
+bool increaseAirflowForDemand(VentilationNetwork& ventNetwork, const VertexProperties& node,
+                              double demand, std::ostream& logs, bool logEnabled,
+                              HeatingFanSpeedSearch* search) {
+    if (node.getTypeCode() != VertexProperties::TypeCode::Aircon || !node.on ||
+        !isDuctCentralModel(node) || node.current_mode == AirconRequestedMode::Off ||
+        node.set_node.empty() ||
+        node.aircon_control_state == AirconControlState::CapacityLimited ||
+        !std::isfinite(demand) || demand == 0.0) {
+        return false;
+    }
+    if (search && node.current_mode == AirconRequestedMode::Heating && search->ownsSpeed()) {
+        return false;
+    }
+    const OperationMode mode =
+        node.current_mode == AirconRequestedMode::Auto
+            ? (demand > 0.0 ? OperationMode::Heating : OperationMode::Cooling)
+            : operationModeFromRequested(node.current_mode);
+    // Humidistat modes alter cooling only; heating still needs the same
+    // airflow recovery when its load rises from a low-speed state.
+    // ideal_room_load は機器風量を使わないので冷暖とも除外する。
+    if (idealRoomLoadControlMode(node.control_mode)) return false;
+    const bool humidityControl = humidityControlMode(node.control_mode);
+    if (!isHeating(mode) && humidityControl) return false;
+    if ((isHeating(mode) && demand < 0.0) ||
+        (!isHeating(mode) && demand > 0.0)) return false;
+    // 設定維持負荷と能力上限は通常の外側風量制御と同じ定義を使う。
+    const auto basis = selectFlowHeatBasis(node, mode,
+                                           std::abs(demand),
+                                           node.current_requested_pre_temp);
+    const double minProcessW = minimumProcessHeatW(node, mode);
+    const auto target = computeTargetFlowFromProcessedHeat(
+        node, mode, basis.heatW, node.vol_zero, minProcessW);
+    if (!target || !std::isfinite(*target)) return false;
+    double currentFlow = 0.0;
+    if (!node.in_node.empty()) {
+        const auto& vg = ventNetwork.getGraph();
+        for (auto e : boost::make_iterator_range(boost::edges(vg))) {
+            const auto& source = vg[boost::source(e, vg)].key;
+            const auto& dest = vg[boost::target(e, vg)].key;
+            if (vg[e].type == "fixed_flow" &&
+                ((source == node.in_node && dest == node.key) ||
+                 (source == node.key && dest == node.in_node))) {
+                currentFlow = std::max(currentFlow, std::abs(vg[e].current_vol));
+            }
+        }
+    }
+    bool fanPresent = false;
+    DuctCentralFlowWrite write;
+    write.ratioTol = kFanTrialRatioTol;
+    write.fixedFlowTolM3s = std::max(kMinCircuitFlowTolM3s, kFanTrialRatioTol * std::max(currentFlow, *target));
+    write.fanUpdate = FanSpeedUpdate::IncreaseOnly;
+    write.fanPresent = &fanPresent;
+    write.requireIntakeForFixedFlow = true;
+    write.increaseFixedFlowAbove = currentFlow;
+    bool changed = applyDuctCentralTargetFlow(ventNetwork, node, mode, *target, write);
+    if (!changed) return false;
+    if (fanPresent && search && node.current_mode == AirconRequestedMode::Heating) {
+        search->recordPredictorIncrease();
+    }
+    if (logEnabled) {
+        writeDomainLog(logs, "空調", node.key +
+            " 空調風量先行補正: Qreq=" + std::to_string(demand) +
+            " W, target=" + std::to_string(*target) +
+            " m3/s; 温度候補を破棄して圧力・温度を再計算");
+    }
+    return true;
+}
+
 bool increaseAirflowForCoupledSolve(VentilationNetwork& ventNetwork,
                                        const Graph& thermalGraph,
                                        std::ostream& logs,
@@ -471,69 +539,7 @@ bool increaseAirflowForCoupledSolve(VentilationNetwork& ventNetwork,
     bool updated = false;
     for (auto v : boost::make_iterator_range(boost::vertices(thermalGraph))) {
         const auto& node = thermalGraph[v];
-        if (node.getTypeCode() != VertexProperties::TypeCode::Aircon || !node.on ||
-            !isDuctCentralModel(node) || node.current_mode == AirconRequestedMode::Off ||
-            node.set_node.empty() ||
-            node.aircon_control_state == AirconControlState::CapacityLimited ||
-            !std::isfinite(node.required_heat_w) || node.required_heat_w == 0.0) {
-            continue;
-        }
-        if (search && node.current_mode == AirconRequestedMode::Heating && search->ownsSpeed()) {
-            continue;
-        }
-        const OperationMode mode =
-            node.current_mode == AirconRequestedMode::Auto
-                ? (node.required_heat_w > 0.0 ? OperationMode::Heating : OperationMode::Cooling)
-                : operationModeFromRequested(node.current_mode);
-        // Humidistat modes alter cooling only; heating still needs the same
-        // airflow recovery when its load rises from a low-speed state.
-        // ideal_room_load は機器風量を使わないので冷暖とも除外する。
-        if (idealRoomLoadControlMode(node.control_mode)) continue;
-        const bool humidityControl = humidityControlMode(node.control_mode);
-        if (!isHeating(mode) && humidityControl) continue;
-        if ((isHeating(mode) && node.required_heat_w < 0.0) ||
-            (!isHeating(mode) && node.required_heat_w > 0.0)) continue;
-        // 設定維持負荷と能力上限は通常の外側風量制御と同じ定義を使う。
-        const auto basis = selectFlowHeatBasis(node, mode,
-                                               std::abs(node.required_heat_w),
-                                               node.current_requested_pre_temp);
-        const double minProcessW = minimumProcessHeatW(node, mode);
-        const auto target = computeTargetFlowFromProcessedHeat(
-            node, mode, basis.heatW, node.vol_zero, minProcessW);
-        if (!target || !std::isfinite(*target)) continue;
-        double currentFlow = 0.0;
-        if (!node.in_node.empty()) {
-            const auto& vg = ventNetwork.getGraph();
-            for (auto e : boost::make_iterator_range(boost::edges(vg))) {
-                const auto& source = vg[boost::source(e, vg)].key;
-                const auto& dest = vg[boost::target(e, vg)].key;
-                if (vg[e].type == "fixed_flow" &&
-                    ((source == node.in_node && dest == node.key) ||
-                     (source == node.key && dest == node.in_node))) {
-                    currentFlow = std::max(currentFlow, std::abs(vg[e].current_vol));
-                }
-            }
-        }
-        bool fanPresent = false;
-        DuctCentralFlowWrite write;
-        write.ratioTol = kFanTrialRatioTol;
-        write.fixedFlowTolM3s = std::max(kMinCircuitFlowTolM3s, kFanTrialRatioTol * std::max(currentFlow, *target));
-        write.fanUpdate = FanSpeedUpdate::IncreaseOnly;
-        write.fanPresent = &fanPresent;
-        write.requireIntakeForFixedFlow = true;
-        write.increaseFixedFlowAbove = currentFlow;
-        bool changed = applyDuctCentralTargetFlow(ventNetwork, node, mode, *target, write);
-        if (!changed) continue;
-        if (fanPresent && search && node.current_mode == AirconRequestedMode::Heating) {
-            search->recordPredictorIncrease();
-        }
-        updated = true;
-        if (logEnabled) {
-            writeDomainLog(logs, "空調", node.key +
-                " 空調風量先行補正: Qreq=" + std::to_string(node.required_heat_w) +
-                " W, target=" + std::to_string(*target) +
-                " m3/s; 温度候補を破棄して圧力・温度を再計算");
-        }
+        updated |= increaseAirflowForDemand(ventNetwork,node,node.required_heat_w,logs,logEnabled,search);
     }
     return updated;
 }

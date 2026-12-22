@@ -414,6 +414,24 @@ bool recoveryBoundarySettled(InnerCouplingContext& ctx,
 }
 
 
+bool solvePtx(InnerCouplingContext& ctx, beta_coupling::TrialMode mode,
+              const SeparatedHeatSources& heatSources, bool& controlOnly, const char*& rejection) {
+    beta_coupling::TrialLoads loads;
+    const auto solve = [&] {
+        controlOnly = false;
+        return beta_coupling::tryPrediction(
+            ctx.ventilation, ctx.thermal, ctx.constants, ctx.logs, mode, &rejection,
+            false, nullptr, &ctx.humidity, &heatSources.humidityLatent, &controlOnly, &loads);
+    };
+    if (solve()) return true;
+    if (ctx.holdFanSpeed) return false;
+    bool changed = false;
+    for (const auto& [v,q] : loads)
+        changed |= aircon::airflow::increaseAirflowForDemand(ctx.ventilation,
+            ctx.thermal.getGraph()[v],q,ctx.logs,ctx.constants.logVerbosity>0,ctx.fanSearch);
+    return changed && solve();
+}
+
 bool solveCoupledTrial(InnerCouplingContext& ctx, detail::InnerCouplingState& state,
                        detail::CouplingObserver& observer, CoupledStepData& step,
                        const std::string& loopMeta, beta_coupling::TrialMode mode, bool attempt,
@@ -422,9 +440,7 @@ bool solveCoupledTrial(InnerCouplingContext& ctx, detail::InnerCouplingState& st
     bool controlOnly = false;
     const char* rejection = nullptr;
     const bool hvacSolved = attempt && !state.history.reuseDryState;
-    if (hvacSolved && !beta_coupling::tryPrediction(
-            ctx.ventilation, ctx.thermal, ctx.constants, ctx.logs, mode, &rejection,
-            false, nullptr, &ctx.humidity, &heatSources.humidityLatent, &controlOnly)) {
+    if (hvacSolved && !solvePtx(ctx,mode,heatSources,controlOnly,rejection)) {
         throw std::runtime_error(std::string("PTX_ONLY reason=") +
             (rejection ? rejection : "unknown") + " " + loopMeta);
     }
