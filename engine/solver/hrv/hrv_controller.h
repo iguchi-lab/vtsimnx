@@ -86,7 +86,8 @@ struct DryOutletRow {
 };
 struct DryRecoveryRows { DryOutletRow supply, exhaust; };
 DryRecoveryRows dryRecoveryRows(AirState outdoor, AirState room,
-                                double ms, double me, double etaT, double etaX);
+                                double ms, double me, double etaT, double etaX,
+                                bool moistEnthalpy = true);
 
 // Shared four-port forward-flow boundary for the sequential update and
 // future condensed PTX rows. The exhaust exchange must be calculated with
@@ -109,10 +110,11 @@ void updateSupplyBoundaries(ThermalNetwork& thermalNetwork,
                                      std::ostream& logs,
                                      int logVerbosity,
                                      bool updateTemperature = true,
-                                     bool updateHumidity = true);
+                                     bool updateHumidity = true, bool sensibleLiquidRecovery = false);
 BoundaryError boundaryError(const ThermalNetwork& thermalNetwork,
                             const VentilationNetwork& ventilation,
-                            bool moistEnthalpy, std::ostream* diagnostics = nullptr);
+                            bool moistEnthalpy, std::ostream* diagnostics = nullptr,
+                            bool sensibleLiquidRecovery = false);
 bool hasRecovery(const ThermalNetwork& thermalNetwork);
 
 const std::vector<std::string>& orderedKeys(const ThermalNetwork& thermalNetwork);

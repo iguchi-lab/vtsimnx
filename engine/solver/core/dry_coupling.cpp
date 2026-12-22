@@ -179,6 +179,7 @@ struct Model {
     };
     std::unique_ptr<ReducedHumidity> water;
     thermal_moist_air::MoistAssembleContext moist;
+    bool sensibleLiquidRecovery = false;
     Assembly& plan;
     std::vector<int>& pi;
     std::vector<int>& ti;  // ventilation vertex -> independent pressure and temperature slots
@@ -452,13 +453,13 @@ struct Model {
         const double own=mass(r.own,ev), other=mass(r.opposite,ev);
         const auto rows=hrv::dryRecoveryRows({temperature(oa),ev.humidity[oa]},
             {temperature(ra),ev.humidity[ra]},r.exhaust ? other : own,
-            r.exhaust ? own : other,r.eta,r.etaX);
+            r.exhaust ? own : other,r.eta,r.etaX,moist.enabled);
         return r.exhaust ? rows.exhaust : rows.supply;
     }
 
     bool recoveryPhaseSet(const Vec& y, const Evaluation& ev, std::vector<bool>& wet) const {
         wet.assign(recovery.size(),false);
-        if (!moist.enabled) return true;
+        if (!moist.enabled && !sensibleLiquidRecovery) return true;
         const auto temperature=[&](Vertex v){return recoveryTemperatureAt(y,v);};
         for (std::size_t k=0;k<recovery.size();++k) {
             const auto& r=recovery[k];
@@ -2182,6 +2183,7 @@ static bool eliminateWaterForTrial(const SimulationConstants& c, const ThermalNe
     if (c.needsCoupledHumidity()) return true;
     if (!controls || duct || method!=Method::CoupledNewton || !c.humidityCalc ||
         !reducedMoistTopology(thermal)) return false;
+    if (c.moistureCouplingEnabled && hrv::hasRecovery(thermal)) return true;
     const auto& g=thermal.getGraph();
     for (auto v : boost::make_iterator_range(boost::vertices(g))) {
         const auto& ac=g[v];
@@ -2240,6 +2242,11 @@ PolishAction polishAccepted(const Model& model, Vec& y, Evaluation& ev, Result& 
     return acceptableResidual(ev,c,direct) ? PolishAction::Keep : PolishAction::Invalid;
 }
 
+static bool sensibleLiquidRecoveryEnabled(bool eliminateWater, const bool* controlOnly,
+                                           const SimulationConstants& c) {
+    return eliminateWater && controlOnly && c.humidityCalc && c.moistureCouplingEnabled;
+}
+
 static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
                const SimulationConstants& constants, Method method, NewtonProfile* profile, bool solveDuct = false,
                bool refresh = false, HumidityNetwork* humidity = nullptr,
@@ -2260,6 +2267,7 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
     std::optional<ventilation::PassiveDeadEndReduction> reduction;
     if (controlOnly) reduction.emplace(graph,true);
     Model model(vent,thermal,eliminateWater);
+    model.sensibleLiquidRecovery = sensibleLiquidRecoveryEnabled(eliminateWater,controlOnly,constants);
     const double recoveryTemperatureTolerance = simulation::detail::couplingTemperatureTol(constants);
     if (recoveryTemperatureTolerance > 0.)
         model.recoveryTol = std::min(heatTol,recoveryTemperatureTolerance);

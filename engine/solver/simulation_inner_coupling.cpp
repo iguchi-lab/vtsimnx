@@ -142,6 +142,12 @@ double hrvHumidityTolerance(const SimulationConstants& constants) {
     return std::min(detail::couplingHumidityTol(constants), 1e-8);
 }
 
+// Liquid equilibrium is a local HRV boundary equation in coupled P/T/X,
+// independent of the room's sensible or moist heat-transport selection.
+bool sensibleRecoveryPhaseActive(const SimulationConstants& c) {
+    return c.pressureCalc && c.temperatureCalc && humidityCouplingActive(c);
+}
+
 // Revisit the same state only on failure, without updating either graph.
 std::string hrvFailure(InnerCouplingContext& ctx, const std::string& meta,
                        bool checkTemperature, bool checkHumidity, bool pressureBoundarySettled,
@@ -155,7 +161,8 @@ std::string hrvFailure(InnerCouplingContext& ctx, const std::string& meta,
     if (checkTemperature) message << " tol_T_K=" << detail::couplingTemperatureTol(ctx.constants);
     if (checkHumidity) message << " tol_x_kg_kg=" << hrvHumidityTolerance(ctx.constants);
     hrv::boundaryError(ctx.thermal, ctx.ventilation,
-                       !humidityPass && ctx.constants.moistEnthalpyEnabled, &message);
+                       !humidityPass && ctx.constants.moistEnthalpyEnabled, &message,
+                        !humidityPass && sensibleRecoveryPhaseActive(ctx.constants));
     return message.str();
 }
 
@@ -389,7 +396,8 @@ bool recoveryBoundarySettled(InnerCouplingContext& ctx,
     // HRV is an internal boundary, including in a temperature- or
     // humidity-only solve. Do not accept a state with lagged recovery.
     const auto hrvError = hasRecovery
-        ? hrv::boundaryError(ctx.thermal,ctx.ventilation,ctx.constants.moistEnthalpyEnabled)
+        ? hrv::boundaryError(ctx.thermal,ctx.ventilation,ctx.constants.moistEnthalpyEnabled,
+                              nullptr,sensibleRecoveryPhaseActive(ctx.constants))
         : hrv::BoundaryError{};
     // A recovery outlet can still oscillate below the general room
     // tolerance. Retain its reversal history until its own check passes.
@@ -827,6 +835,9 @@ std::optional<PtxControlDemand> runInnerCoupling(InnerCouplingContext& ctx,
         // moist enthalpy. Even a tiny change to latent forcing requires a solve.
         history.reuseDryState = !ctx.constants.ventilationMoistDensity && (hvacSolved || history.reuseDryState) && humidityActive &&
             !ctx.constants.moistEnthalpyEnabled && latentPrev == heatSources.humidityLatent;
+        // A wet HRV's local outlet temperature depends on X even in
+        // sensible room-heat mode. Never reuse a lagged dry PTX state.
+        if (hasRecovery && sensibleRecoveryPhaseActive(ctx.constants)) history.reuseDryState = false;
         if (humidityDependentCapacity && rawHumidityChange > 1e-10) history.reuseDryState = false;
         // An active duct limit depends on return humidity in both modes.
         if (ctx.refreshDuctLimit && (rawHumidityChange > 1e-10 || !history.reuseDryState)) {
