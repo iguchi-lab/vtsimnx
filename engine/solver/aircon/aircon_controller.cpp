@@ -502,9 +502,12 @@ bool AirconController::controlAllAircons(ThermalNetwork& thermalNetwork,
             const bool reverse = (nodeProps.current_mode == AirconRequestedMode::Heating && q < 0.) ||
                                  (nodeProps.current_mode == AirconRequestedMode::Cooling && q > 0.);
             const auto held = aircon::onoff::holdOscillatingOnOff(
-                result.on, wasOn, timestep_.onOffHold[airconKey], result.on || !useRequiredHeat || !reverse);
+                result.on, wasOn, timestep_.onOffHold[airconKey],
+                result.on || !useRequiredHeat || !reverse, provisionalSwitch);
             result.on = held.shouldBeOn;
             result.stateChanged = result.on != wasOn;
+            if (provisionalSwitch && result.stateChanged && !held.held)
+                result.logMessage += " (provisional_duct_switch)";
             if (held.held) {
                 result.logMessage += " (onoff_hold)";
                 // #404. Keep the compressor locked OFF. Compare a solved
