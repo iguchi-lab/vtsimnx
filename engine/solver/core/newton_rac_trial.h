@@ -28,7 +28,7 @@ inline std::optional<double> racOutletLimit(double inlet, double xIn, double xOu
 // The existing controller remains responsible for re-solving a limited state.
 inline bool feasibleRacTrial(const VertexProperties& ac, double inlet, double xIn,
                              double outlet, double flow, bool humidity,
-                             const char** rejection = nullptr) {
+                             const char** rejection = nullptr, bool* controlOnly = nullptr) {
     const auto reject = [rejection](const char* reason) {
         if (rejection) *rejection = reason;
         return false;
@@ -41,7 +41,13 @@ inline bool feasibleRacTrial(const VertexProperties& ac, double inlet, double xI
     // Keep #286 as a separate numerical guard, not an equipment rating.
     if ((heating && outlet>60.) || (!heating && outlet<5.)) return reject("rac_temperature_guard");
     const double lift = heating ? outlet-inlet : inlet-outlet;
-    if (lift < 0.) return reject("rac_opposite_load");
+    // A setpoint equation can request the opposite operation. Only the
+    // controller may use that solution, never a standalone prediction.
+    if (lift < 0.) {
+        if (!controlOnly) return reject("rac_opposite_load");
+        *controlOnly = true;
+        return true;
+    }
     std::string source;
     const auto limit = aircon::capacity::resolveMaxHeatCapacity(ac,mode,source);
     if (!limit || !std::isfinite(*limit) || *limit<=0.) return reject("rac_missing_limit");

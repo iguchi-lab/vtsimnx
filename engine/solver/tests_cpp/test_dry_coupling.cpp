@@ -459,6 +459,9 @@ void hvac(SimulationConstants c) {
     const char* reason = nullptr;
     check(!feasibleRacTrial(ac,20,.008,19,.1,true,&reason) &&
           reason && std::string(reason)=="rac_opposite_load","reject opposite heating load");
+    bool controlOnly=false;
+    check(feasibleRacTrial(ac,20,.008,19,.1,true,nullptr,&controlOnly) && controlOnly,
+          "opposite heating load is provisional for ON/OFF");
     check(!feasibleRacTrial(ac,20,.008,30,.2,true,&reason) &&
           reason && std::string(reason)=="rac_capacity","reject excessive enthalpy lift");
     check(!feasibleRacTrial(ac,20,.008,61,.01,true,&reason) &&
@@ -475,6 +478,9 @@ void hvac(SimulationConstants c) {
           20.,.008,30.,.008,.1,true))<1e-8,"RAC reporting basis");
     ac.aircon_step.rac_enthalpy_load=false;
     ac.current_mode=AirconRequestedMode::Cooling;
+    controlOnly=false;
+    check(feasibleRacTrial(ac,27,.008,28,.1,true,nullptr,&controlOnly) && controlOnly &&
+          !feasibleRacTrial(ac,27,.008,28,.1,true), "opposite cooling load requires control");
     check(feasibleRacTrial(ac,27,.018,15,.1,false) &&
           !feasibleRacTrial(ac,27,.018,15,.1,true) &&
           !feasibleRacTrial(ac,27,.008,4,.01,false),"latent cooling and safety limits");
