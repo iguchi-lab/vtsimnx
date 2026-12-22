@@ -1,0 +1,72 @@
+name: PTX synthetic summer control attribution
+on:
+  push:
+    branches: [ptx-outer-command-house-diagnostic]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  diagnostic:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      PYTHONPATH: ".:engine"
+      VTSIMNX_AIRCON_PROFILE: "1"
+      PYTHONHASHSEED: "0"
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 065fe528ea3e9ac6ef7b2f269a3463f8d3e83a83
+      - uses: actions/checkout@v4
+        with:
+          ref: b1a2f10aaab39b1ff70dc5dc7f3908b8fe6de86b
+          path: pinned-probe
+          sparse-checkout: engine/tools/compare_solvers.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@v4
+        with:
+          ref: b4c7c667d80082f4348ff1f54d3709505c907f42
+          path: pinned-attribution
+          sparse-checkout: scripts/ptx_manifest_attribution.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50969988116
+          name: solver-release
+          path: base
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 51168436171
+          name: strict-binary
+          path: parent
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 51177557450
+          name: strict-binary
+          path: first
+      - run: |
+          bash engine/scripts/install_solver_apt_deps.sh
+          python -m pip install ".[dev,engine]"
+          chmod +x base/vtsimnx_solver parent/vtsimnx_solver first/vtsimnx_solver
+          sha256sum base/vtsimnx_solver parent/vtsimnx_solver first/vtsimnx_solver
+          cp pinned-probe/engine/tools/compare_solvers.py engine/tools/compare_solvers.py
+          test "$(git hash-object engine/tools/compare_solvers.py)" = "13da530aeaea3a3d4c4d10634d083a97c4f6f81f"
+          cp pinned-attribution/scripts/ptx_manifest_attribution.py scripts/ptx_manifest_attribution.py
+          test "$(git hash-object scripts/ptx_manifest_attribution.py)" = "3d3605b7acc79588a2eefacb205a193079f294d5"
+          python -m py_compile scripts/ptx_outer_house_attribution.py
+          python engine/tools/compare_solvers.py houses --cases "$PWD/cases"
+          python -m scripts.ptx_outer_house_attribution
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: outer-house-attribution
+          path: outer-house-attribution.json
+          if-no-files-found: error
