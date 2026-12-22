@@ -20,7 +20,7 @@ def regression():
                       Path("strict/vtsimnx_solver").resolve(), 4)
     for r in rows:
         record(dict(key=r.input_id, name=r.name, base=r.base.ok, ok=r.head.ok,
-                    error=r.head.error, base_error=r.base.error,
+                    error=r.head.error, base_error=r.base.error, diagnostic=r.head.diagnostic,
                     changed=bool(r.changed), differences={k:v if math.isfinite(v) else "inf" for k,v in r.differences.items()}))
     print("COUNT", len(rows))
 

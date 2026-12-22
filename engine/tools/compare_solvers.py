@@ -288,6 +288,7 @@ class Run:
     seconds: float = 0.0
     iterations: int | None = None
     series: dict[str, np.ndarray] = field(default_factory=dict)
+    diagnostic: str = ""
 
 
 @dataclass
@@ -323,7 +324,15 @@ def run_solver(solver: Path, case: Path, env: dict[str, str] | None = None) -> R
         except (OSError, ValueError):
             return Run(False, f"出力なし（終了コード {done.returncode}）", seconds)
         if output.get("status") != "ok":
-            return Run(False, str(output.get("error") or output.get("error_code") or "error")[:300], seconds)
+            last = {}
+            for log in work.rglob("solver.log"):
+                with log.open(errors="replace") as lines:
+                    for line in lines:
+                        for tag in ("[beta-coupling]", "[受入検査]", "Qreq=", "onoff_hold"):
+                            if tag in line:
+                                last[tag] = line.strip()[-360:]
+            return Run(False, str(output.get("error") or output.get("error_code") or "error")[:300],
+                       seconds, diagnostic=" | ".join(last.values()))
         series = {p.name.removesuffix(".f32.bin"): np.fromfile(p, dtype="<f4").astype(float)
                   for p in work.rglob("*.f32.bin")}
         return Run(True, "", seconds, (output.get("metrics") or {}).get("coupled_iterations"), series)
