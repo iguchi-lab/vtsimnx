@@ -1,0 +1,79 @@
+name: PTX fixed V31 duct operating point independent attribution
+on:
+  push:
+    branches: [ptx-v31-duct-operating-point-attribution]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  diagnose:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      PYTHONPATH: ".:engine"
+      PYTHONHASHSEED: "0"
+      OMP_NUM_THREADS: "1"
+      OPENBLAS_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: e3bcabed1f06081f577b5d58fad9b1c5b6d335db
+      - uses: actions/checkout@v4
+        with:
+          ref: 202d657c731685ed06d475ffdaba866a4b27507b
+          path: audit-source
+          sparse-checkout: |
+            scripts/ptx_manifest_attribution.py
+            scripts/ptx_duct_operating_point_audit.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50969988116
+          name: solver-release
+          path: base
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 51153188135
+          name: strict-binary
+          path: strict
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 51153188135
+          name: strict-regression-0
+          path: inventory
+      - name: Verify pinned solver and audit source
+        run: |
+          test "$(git rev-parse HEAD)" = "e3bcabed1f06081f577b5d58fad9b1c5b6d335db"
+          bash engine/scripts/install_solver_apt_deps.sh
+          python -m pip install ".[dev,engine]"
+          chmod +x base/vtsimnx_solver strict/vtsimnx_solver
+          sha256sum base/vtsimnx_solver strict/vtsimnx_solver
+          strings strict/vtsimnx_solver | grep PTX_ONLY
+          cp audit-source/scripts/ptx_manifest_attribution.py scripts/
+          cp audit-source/scripts/ptx_duct_operating_point_audit.py scripts/
+          python -m py_compile scripts/ptx_duct_operating_point_audit.py
+      - name: Record unchanged baseline test inputs
+        run: |
+          mkdir -p engine/build
+          cp base/vtsimnx_solver engine/build/vtsimnx_solver
+          python engine/tools/compare_solvers.py record --solver engine/build/vtsimnx_solver --cases "$PWD/cases"
+          status=0
+          (cd engine && python -m pytest tests_py/test_duct_operating_point.py -q --tb=line) || status=$?
+          echo "BASE_ASSERTIONS $status"
+          python engine/tools/compare_solvers.py restore --solver engine/build/vtsimnx_solver
+      - name: Independently replay all fixed changed duct operating points
+        env:
+          VTSIMNX_AIRCON_PROFILE: "1"
+        run: python -m scripts.ptx_duct_operating_point_audit
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: v31-duct-point-attribution
+          path: duct-point-attribution.jsonl
+          if-no-files-found: error
