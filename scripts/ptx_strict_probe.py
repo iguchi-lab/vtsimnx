@@ -56,14 +56,16 @@ def tokyo():
                     if meta.get("status")!="ok":
                         err=meta.get("error") or p.stderr.decode(errors="replace")[-400:] or str(p.returncode)
                         last=trial=check=fan=cap=""
+                        rejected=[]
                         for log in root.rglob("solver.log"):
                             for line in log.open(errors="replace"):
                                 if "[ts=" in line: last=line
                                 if "[beta-coupling]" in line: trial=line.strip()
                                 if "受入検査" in line: check=line.strip()
                                 if "[PTX demand]" in line: fan=line.strip()
+                                if "[PTX rejection linearization]" in line: rejected.append(line.strip())
                                 if "最大処理熱量=" in line: cap=line.strip()
-                        record(dict(row,ok=False,physical=False,error=err,last=last[:220],trial=trial[-460:],check=check[-240:],fan=fan[-220:],cap=cap[-250:]))
+                        record(dict(row,ok=False,physical=False,error=err,last=last[:220],trial=trial[-460:],check=check[-240:],fan=fan[-220:],cap=cap[-250:],linearization_events=len(rejected),linearization=rejected[-10:]))
                         continue
                     try:
                         a=audit(model,out)

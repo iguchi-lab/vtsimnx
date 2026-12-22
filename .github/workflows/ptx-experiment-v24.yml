@@ -1,0 +1,94 @@
+name: PTX experiment V24 high-gap rejected linearization diagnostics
+on:
+  push:
+    branches: [ptx-experiment-v24-validation]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    outputs:
+      binary_ready: ${{ steps.ready.outputs.binary_ready }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: e730089292b1e94ff5c304318680e14f5dc732d8
+      - run: |
+          bash engine/scripts/install_solver_apt_deps.sh
+          cmake -S engine/solver -B engine/build-solver -DCMAKE_BUILD_TYPE=Release -DVTSIMNX_BUILD_CPP_TESTS=ON
+          cmake --build engine/build-solver -j"$(nproc)"
+          git rev-parse HEAD
+          strings engine/build/vtsimnx_solver | grep PTX_ONLY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: strict-binary
+          path: engine/build/vtsimnx_solver
+          if-no-files-found: error
+      - id: ready
+        run: echo "binary_ready=true" >> "$GITHUB_OUTPUT"
+      - name: C++ regression
+        run: ctest --test-dir engine/build-solver --output-on-failure
+  survey:
+    needs: build
+    if: ${{ always() && needs.build.outputs.binary_ready == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [05p]
+        gap: [8]
+    env:
+      PYTHONPATH: ".:engine"
+      VTSIMNX_PTX_REJECTION_DIAGNOSTIC: "1"
+      PYTHONHASHSEED: "0"
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          name: strict-binary
+          path: strict
+      - uses: actions/download-artifact@v4
+        if: matrix.system == 'regression'
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50969988116
+          name: solver-release
+          path: base
+      - uses: actions/download-artifact@v4
+        if: matrix.system != 'regression'
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50784201444
+          name: pinned-tokyo-weather
+          path: .
+      - name: Install dependencies
+        run: |
+          bash engine/scripts/install_solver_apt_deps.sh
+          python -m pip install ".[dev,engine]"
+          chmod +x strict/vtsimnx_solver
+          sha256sum strict/vtsimnx_solver
+      - name: Record every input using the merged solver
+        if: matrix.system == 'regression'
+        run: |
+          mkdir -p engine/build
+          chmod +x base/vtsimnx_solver
+          cp base/vtsimnx_solver engine/build/
+          python engine/tools/compare_solvers.py record --solver engine/build/vtsimnx_solver --cases "$PWD/cases"
+          (cd engine && python -m pytest tests_py -q -m "not perf" -n logical --dist worksteal) || echo '::warning::Check collected count'
+          python engine/tools/compare_solvers.py restore --solver engine/build/vtsimnx_solver
+          python engine/tools/compare_solvers.py houses --cases "$PWD/cases"
+      - name: Inventory every outcome
+        run: python -m scripts.ptx_strict_probe ${{ matrix.system }} ${{ matrix.gap }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: strict-${{ matrix.system }}-${{ matrix.gap }}
+          path: results.jsonl
+          if-no-files-found: error
