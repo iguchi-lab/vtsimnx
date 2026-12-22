@@ -1642,28 +1642,59 @@ void estimateFanLoads(const Model& model, const Vec& y, const Evaluation& ev, Re
     }
 }
 
-bool improve(const Model& model, Vec& y, Evaluation& ev, int size, Result& result) {
-    Eigen::FullPivLU<Mat> lu(ev.jac.topLeftCorner(size,size));
-    if (!lu.isInvertible()) return false;
-    const Vec d = lu.solve(-ev.residual.head(size));
+// LM on the same PTX equations from the first iteration. Row scaling uses
+// the existing mass/heat acceptance tolerances; it changes the objective,
+// not the final physical balance tests. Scale columns before damping so
+// pressure, temperature and equipment unknowns have comparable steps.
+bool improve(const Model& model, Vec& y, Evaluation& ev, int size, Result& result, double& damping) {
     const bool coupled = size == y.size();
-    for (double scale = 1.; scale >= 1./65536; scale *= 0.5) {
+    Vec r = ev.residual.head(size);
+    Mat jac = ev.jac.topLeftCorner(size,size);
+    const int massRows = std::min(model.np,size);
+    r.head(massRows) /= massTol;
+    jac.topRows(massRows) /= massTol;
+    r.tail(size-massRows) /= heatTol;
+    jac.bottomRows(size-massRows) /= heatTol;
+    if (!r.allFinite() || !jac.allFinite()) return false;
+    Vec scales(size);
+    for (int j=0; j<size; ++j) {
+        scales[j] = std::max(jac.col(j).norm(),1.);
+        jac.col(j) /= scales[j];
+    }
+    const double before = r.squaredNorm();
+    if (!std::isfinite(before) || !(before > 0.)) return false;
+    // Solve the augmented least-squares system, not J^T J, which squares
+    // the condition number. Damping remains positive even near the root.
+    Mat augmented = Mat::Zero(2*size,size);
+    augmented.topRows(size) = jac;
+    Vec rhs = Vec::Zero(2*size);
+    rhs.head(size) = -r;
+    for (int attempt=0; attempt<18; ++attempt) {
+        augmented.bottomRows(size).diagonal().setConstant(std::sqrt(damping));
+        const Vec step = augmented.colPivHouseholderQr().solve(rhs);
         Vec candidate = y;
-        candidate.head(size) += scale*d;
-        // The unconstrained setpoint trial can request more than rated
-        // airflow. Stay on the fan curve while evaluating the required load.
+        candidate.head(size) += step.cwiseQuotient(scales);
         if (model.duct && model.duct->useLimitStartup())
             candidate[model.np+model.nt+1] = std::min(candidate[model.np+model.nt+1],1.);
-        if (!valid(candidate, model.nt, model.duct.has_value())) continue;
-        auto trial = model.evaluate(candidate,result,!coupled);
-        const double before = coupled ? ev.norm() : ev.mass;
-        const double after = coupled ? trial.norm() : trial.mass;
-        // Require sufficient decrease to damp flow reversals near zero pressure.
-        if (after < (1. - 0.1*scale)*before) {
-            y.swap(candidate);
-            ev = std::move(trial);
-            return true;
+        if (valid(candidate,model.nt,model.duct.has_value())) {
+            auto trial = model.evaluate(candidate,result,!coupled);
+            Vec next = trial.residual.head(size);
+            next.head(massRows) /= massTol;
+            next.tail(size-massRows) /= heatTol;
+            const double after = next.squaredNorm();
+            const bool finite = coupled ? std::isfinite(trial.norm()) : std::isfinite(trial.mass);
+            if (finite && std::isfinite(after) && after < before) {
+                const Vec actualStep = (candidate.head(size)-y.head(size)).cwiseProduct(scales);
+                const double predicted = before-(r+jac*actualStep).squaredNorm();
+                const double ratio = predicted>0. ? (before-after)/predicted : 0.;
+                if (ratio > .75) damping = std::max(1e-14,damping*.2);
+                else if (ratio < .25) damping = std::min(1e12,damping*4.);
+                y.swap(candidate);
+                ev = std::move(trial);
+                return true;
+            }
         }
+        damping = std::min(1e12,damping*10.);
     }
     return false;
 }
@@ -1676,8 +1707,9 @@ bool seedPressure(const Model& model, Vec& y, Evaluation& ev, Result& result) {
     Vec seed = y;
     auto mass = model.evaluate(seed,result,true);
     if (!std::isfinite(mass.mass) || mass.mass <= massTol) return false;
+    double damping = 1e-6;
     for (int k=0; k<32 && mass.mass>massTol; ++k)
-        if (!improve(model,seed,mass,model.np,result)) break;
+        if (!improve(model,seed,mass,model.np,result,damping)) break;
     auto trial = model.evaluate(seed,result);
     if (!std::isfinite(trial.norm()) || !(trial.mass < ev.mass)) return false;
     y.swap(seed);
@@ -2087,6 +2119,7 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
     if (!valid(y,n,solveDuct)) return reject("initial_state");
     ductTrial.warmStart();
     auto ev = initialEvaluation(model,y,result);
+    double damping = 1e-6;
     for (int it=0; it<=100; ++it) {
         result.iterations = it;
         result.massResidual = ev.mass;
@@ -2099,7 +2132,7 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
             if (profile) profile->enter(NewtonProfile::Verify);
             if (solveDuct) {
                 const auto action = ductTrial.check(ev);
-                if (action == DuctTrial::Action::Reevaluate) continue;
+                if (action == DuctTrial::Action::Reevaluate) { damping = 1e-6; continue; }
                 if (action == DuctTrial::Action::Reject) return result;
             }
             if (!model.checkFull(y,ev,result,direct)) return reject("full_balance");
@@ -2113,12 +2146,12 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
             return result;
         }
         if (it == 100) break;
-        if (!improve(model,y,ev,y.size(),result)) {
-            if (ev.mass > massTol && seedPressure(model,y,ev,result)) continue;
+        if (!improve(model,y,ev,y.size(),result,damping)) {
+            if (ev.mass > massTol && seedPressure(model,y,ev,result)) { damping = 1e-6; continue; }
             // An infeasible setpoint may require an invalid outlet
             // temperature. A bounded trial must still prove unmet demand.
             ductTrial.failedSetpoint = true;
-            if (ductTrial.tryLimit(ev)) continue;
+            if (ductTrial.tryLimit(ev)) { damping = 1e-6; continue; }
             estimateFanLoads(model,y,ev,result);
             return reject("newton_step");
         }
