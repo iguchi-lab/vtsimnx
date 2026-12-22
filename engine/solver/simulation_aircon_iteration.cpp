@@ -2,6 +2,9 @@
 #include "simulation_aircon_iteration.h"
 
 #include "aircon/aircon_controller.h"
+#include "aircon/aircon_airflow.h"
+#include "simulation_inner_coupling.h"
+#include "simulation_error.h"
 #include "aircon/duct_operating_point.h"
 #include "network/thermal_network.h"
 #include "network/ventilation_network.h"
@@ -15,6 +18,37 @@
 #include <vector>
 
 namespace simulation {
+
+bool advancePtxDemand(AirconIterationContext& ctx, const PtxControlDemand& demand,
+                      bool holdFanSpeed, std::size_t candidate) {
+    const auto& graph = ctx.thermal.getGraph();
+    // Screen every unit before applying any command: no partial update
+    // when a reverse-mode outlet requires the existing ON/OFF retry.
+    for (const auto& [v,q,outlet] : demand.loads) {
+        const auto& unit = graph[v];
+        if (ctx.constants.logVerbosity > 0)
+            ctx.logs << "[PTX demand] owner=outer " << unit.key << " W=" << q
+                     << " outlet=" << outlet << " hold=" << holdFanSpeed
+                     << " candidate=" << candidate << "\n";
+        if (aircon::airflow::oppositeModeOutlet(unit,outlet,detail::kCouplingTemperatureAbsMin,
+                                               detail::kCouplingTemperatureAbsMax))
+            throw OppositeModeOutletTemperatureError("PTX opposite outlet demand",unit.key);
+    }
+    if (holdFanSpeed) return false;
+
+    bool changed = false;
+    for (const auto& [v,q,outlet] : demand.loads)
+        changed |= aircon::airflow::increaseAirflowForDemand(ctx.ventilation,
+            graph[v],q,ctx.logs,ctx.constants.logVerbosity>0,ctx.fanSearch);
+    if (changed) {
+        recordAirconRecomputeMetrics(ctx.metrics, AirconRecomputeReason::AirflowChanged);
+        if (ctx.metrics && ctx.metrics->airconProfile) {
+            ++ctx.metrics->airconProfile->boosts;
+            ctx.metrics->airconProfile->reasons = static_cast<unsigned>(AirconRecomputeReason::AirflowChanged);
+        }
+    }
+    return changed;
+}
 
 AirconIterationAction runAirconIteration(AirconIterationContext& ctx,
                                          const FlowRateMap& flowRates,

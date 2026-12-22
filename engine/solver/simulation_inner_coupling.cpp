@@ -31,6 +31,7 @@
 #include <sstream>
 #include <string>
 #include <vector>
+#include <utility>
 
 #include <boost/range/iterator_range.hpp>
 
@@ -414,44 +415,25 @@ bool recoveryBoundarySettled(InnerCouplingContext& ctx,
 }
 
 
-bool solvePtx(InnerCouplingContext& ctx, beta_coupling::TrialMode mode,
-              const SeparatedHeatSources& heatSources, bool& controlOnly, const char*& rejection) {
-    for (int pass=0; pass<detail::effectiveMaxCouplingIterations(ctx.constants); ++pass) {
-        beta_coupling::TrialLoads loads;
-        controlOnly = false;
-        if (beta_coupling::tryPrediction(
-                ctx.ventilation, ctx.thermal, ctx.constants, ctx.logs, mode, &rejection,
-                false, &ctx.refreshDuctLimit, &ctx.humidity, &heatSources.humidityLatent, &controlOnly, &loads))
-            return true;
-        bool changed = false;
-        for (const auto& [v,q,outlet] : loads) {
-            const auto& unit = ctx.thermal.getGraph()[v];
-            if (ctx.constants.logVerbosity > 0)
-                ctx.logs << "[PTX demand] " << unit.key << " W=" << q << " outlet=" << outlet
-                         << " hold=" << ctx.holdFanSpeed << " pass=" << pass << "\n";
-            if (aircon::airflow::oppositeModeOutlet(unit,outlet,detail::kCouplingTemperatureAbsMin,
-                                                   detail::kCouplingTemperatureAbsMax))
-                throw OppositeModeOutletTemperatureError("PTX opposite outlet demand",unit.key);
-            if (!ctx.holdFanSpeed)
-                changed |= aircon::airflow::increaseAirflowForDemand(ctx.ventilation,
-                    unit,q,ctx.logs,ctx.constants.logVerbosity>0,ctx.fanSearch);
-        }
-        if (!changed) break;
-    }
-    return false;
-}
-
 bool solveCoupledTrial(InnerCouplingContext& ctx, detail::InnerCouplingState& state,
                        detail::CouplingObserver& observer, CoupledStepData& step,
                        const std::string& loopMeta, beta_coupling::TrialMode mode, bool attempt,
-                       const SeparatedHeatSources& heatSources) {
+                       const SeparatedHeatSources& heatSources,
+                       std::optional<PtxControlDemand>& demand) {
     auto* metrics = ctx.metrics;
     bool controlOnly = false;
     const char* rejection = nullptr;
+    beta_coupling::TrialLoads loads;
     const bool hvacSolved = attempt && !state.history.reuseDryState;
-    if (hvacSolved && !solvePtx(ctx,mode,heatSources,controlOnly,rejection)) {
-        throw std::runtime_error(std::string("PTX_ONLY reason=") +
-            (rejection ? rejection : "unknown") + " " + loopMeta);
+    if (hvacSolved && !beta_coupling::tryPrediction(
+            ctx.ventilation, ctx.thermal, ctx.constants, ctx.logs, mode, &rejection,
+            false, &ctx.refreshDuctLimit, &ctx.humidity, &heatSources.humidityLatent, &controlOnly, &loads)) {
+        std::string failure = std::string("PTX_ONLY reason=") +
+            (rejection ? rejection : "unknown") + " " + loopMeta;
+        if (loads.empty()) throw std::runtime_error(failure);
+        // Only the outer control owner may change airflow and restart.
+        demand = PtxControlDemand{std::move(loads), std::move(failure)};
+        return false;
     }
     if (state.history.reuseDryState) {
         // Humidity still evolves. Refresh HRV return/supply humidity before
@@ -744,7 +726,7 @@ void runDecoupledHumidityStep(InnerCouplingContext& ctx,
     }
 }
 
-void runInnerCoupling(InnerCouplingContext& ctx,
+std::optional<PtxControlDemand> runInnerCoupling(InnerCouplingContext& ctx,
                       bool logEnabled,
                       std::size_t outerIteration,
                       const detail::TimestepInitialState& initial,
@@ -815,14 +797,16 @@ void runInnerCoupling(InnerCouplingContext& ctx,
         observer.begin(ctx.ventilation.getGraph());
         const std::string loopMeta =
             appendLoopMeta(meta, outerLogIndex, static_cast<int>(coupledIter));
+        std::optional<PtxControlDemand> demand;
         const bool hvacSolved = solveCoupledTrial(ctx, state, observer, step, loopMeta,
-                                                  mode, coupled, heatSources);
+                                                  mode, coupled, heatSources, demand);
+        if (demand) return demand;
 
         auto trial = evaluateFanTrial(ctx, state, observer, fanPolicy, hvacSolved, logEnabled);
         if (!trial) continue;
         if (outerIteration == 0 && coupledIter == 1 && !trial->unphysicalTemperature &&
-            ctx.tryEarlyStop && ctx.tryEarlyStop()) return;
-        if (hvacSolved && !trial->unphysicalTemperature && !humidityActive && !latentActive) return;
+            ctx.tryEarlyStop && ctx.tryEarlyStop()) return std::nullopt;
+        if (hvacSolved && !trial->unphysicalTemperature && !humidityActive && !latentActive) return std::nullopt;
         double rawHumidityChange = 0.0;
 
         updateTrialTemperature(ctx, state, *trial, hvacSolved, logEnabled);
@@ -873,6 +857,7 @@ void runInnerCoupling(InnerCouplingContext& ctx,
                                 rawHumidityChange, minCouplingIters, logEnabled)) break;
 
     }
+    return std::nullopt;
 }
 
 } // namespace simulation

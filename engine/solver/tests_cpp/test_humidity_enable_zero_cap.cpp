@@ -599,8 +599,9 @@ int main() {
                 simulation::detail::SeparatedHeatSources heatSources;
                 bool threw = false;
                 try {
-                    simulation::runInnerCoupling(ctx, true, 0, initial, step, totalIterations,
+                    const auto demand = simulation::runInnerCoupling(ctx, true, 0, initial, step, totalIterations,
                                                  heatSources, /*forceMinTwo=*/true);
+                    expectTrue(!demand, "passive humidity failure must not request HVAC control");
                 } catch (const simulation::Error& e) {
                     threw = true;
                     expectTrue(e.code() == simulation::ErrorCode::HumidityNotConverged,

@@ -152,6 +152,11 @@ struct ScopedAirconIterationOverride {
 
 } // namespace test_hooks
 
+struct PtxControlDemand;
+// Handle only provisional demand, not a physical candidate or normal control acceptance.
+bool advancePtxDemand(AirconIterationContext& ctx, const PtxControlDemand& demand,
+                      bool holdFanSpeed, std::size_t candidate);
+
 // totalIterations: 内側連成の累積回数（空調容量調整 API 互換のため参照渡し）。
 AirconIterationAction runAirconIteration(AirconIterationContext& ctx,
                                          const FlowRateMap& flowRates,

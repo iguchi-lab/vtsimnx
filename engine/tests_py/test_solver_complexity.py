@@ -38,7 +38,7 @@ LIMITS = [
     ("parser/sim_constants_parser.cpp", "SimulationConstants parseSimulationConstants", 5, 2),
     ("parser/nodes_parser.cpp", "std::vector<VertexProperties> parseNodes", 5, 3),
     ("core/humidity/humidity_coupling.cpp", "SolveStats solveHumidityImplicitStep", 46, 7),
-    (INNER, "void runInnerCoupling", 49, 5),
+    (INNER, "std::optional<PtxControlDemand> runInnerCoupling", 49, 5),
     (INNER, "bool solveCoupledTrial", 10, 3),
     (INNER, "LatentUpdate updateTrialLatent", 3, 3),
     (INNER, "CoupledDelta measureTrialChanges", 12, 3),

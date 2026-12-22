@@ -1,12 +1,15 @@
 #pragma once
 
 #include "simulation_context.h"
+#include "core/dry_coupling.h"
 #include "simulation_coupled_step.h"
 #include "simulation_timestep_state.h"
 #include "vtsimnx_solver_timing.h"
 
 #include <cstddef>
 #include <stdexcept>
+#include <optional>
+#include <string>
 
 namespace simulation {
 
@@ -34,7 +37,13 @@ inline bool latentCouplingActive(const SimulationConstants& c) {
     return latentCouplingModeFromConstants(c) == LatentCouplingMode::FromPhaseChange;
 }
 
-void runInnerCoupling(InnerCouplingContext& ctx,
+// A failed physical candidate can report a load estimate, never a solved state.
+struct PtxControlDemand {
+    beta_coupling::TrialLoads loads;
+    std::string failure;
+};
+
+[[nodiscard]] std::optional<PtxControlDemand> runInnerCoupling(InnerCouplingContext& ctx,
                       bool logEnabled,
                       std::size_t outerIteration,
                       const detail::TimestepInitialState& initial,
