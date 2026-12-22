@@ -78,6 +78,40 @@ def test_duct_heating_limit(balance, dt, maximum, variable, standard, tmp_path, 
     np.testing.assert_allclose(xs[limited], xi[limited], rtol=0, atol=1e-8)
     air_side = mdot*(1006. + 1846.*xi)*lift
     np.testing.assert_allclose(air_side, heat, rtol=0, atol=.02)
-    assert out["metrics"]["aircon_capacity_recalc"] == 0
-    assert out["metrics"]["auto_hvac"]["by_state"]["duct"]["accepted"] > 0
-    assert "ductHeatingLimited=1" in (art / "solver.log").read_text()
+    # The old zero capacity-recalc and auto_hvac dispatch counters
+    # described a now removed solver. Test the binding capacity and
+    # complete accepted PTX state instead, without changing any of the
+    # independent temperature, moisture, flow or energy tolerances above.
+    actual_heat = series("aircon_sensible_heat", "AC")
+    actual_unmet = series("aircon_temperature_unmet", "AC")
+    heating = modes == "HEATING"
+    np.testing.assert_allclose(actual_heat[limited], rating, rtol=0, atol=.01)
+    assert np.all(actual_heat <= rating + .01)
+    assert np.all(actual_heat >= -.01)
+    assert np.all(np.abs(actual_heat[~heating]) <= .01)
+    under_target = heating & (actual_unmet > 1e-4)
+    np.testing.assert_allclose(actual_heat[under_target], rating, rtol=0, atol=.01)
+    active = actual_heat > .01
+    assert np.all(mdot[active] > 0.) and np.all(lift[active] > 0.)
+
+    # Every output timestep must have a direct, accepted PTX trial AND
+    # the ordinary independent state-acceptance check. Provisional or
+    # rejected trials, including capacity searches, do not count.
+    completed = []
+    accepted = []
+    state_checked = False
+    for line in (art / "solver.log").read_text().splitlines():
+        if "[beta-coupling]" in line and "accepted=1" in line:
+            assert "direct=1" in line
+            assert " newton_hvac " in line or " newton_moist_coupled " in line
+            if "controlOnly=0" in line and "provisional=none" in line:
+                accepted.append(line)
+        if "[受入検査]" in line and "最終状態整合:" in line:
+            state_checked = True
+        if "タイムステップ終了" in line:
+            assert accepted and state_checked, line
+            completed.append(any("ductHeatingLimited=1" in trial for trial in accepted))
+            accepted = []
+            state_checked = False
+    assert len(completed) == len(outside)
+    assert any(completed), "no accepted binding duct heating constraint"
