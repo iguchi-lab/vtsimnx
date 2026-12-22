@@ -326,9 +326,9 @@ struct Model {
     ThermalSolverLinearDirect::detail::LinearSystem& full;
     std::shared_ptr<ThermalSolverLinearDirect::detail::DryWallCache> cache;
 
-    Model(const VentilationNetwork& ventilation, ThermalNetwork& thermal, Method method)
+    Model(const VentilationNetwork& ventilation, ThermalNetwork& thermal, bool eliminateWater)
         : vent(ventilation), vg(ventilation.getGraph()), tg(thermal.getGraph()),
-          scratch(method == Method::MoistReducedNewton
+          scratch(eliminateWater
                   ? std::make_unique<Assembly>() : nullptr),
           plan(scratch ? *scratch : workspace(thermal)),
           pi(plan.pi), ti(plan.ti), retained(plan.retained), walls(plan.walls), full(plan.full) {}
@@ -934,7 +934,7 @@ struct Model {
         return -1;
     }
 
-    bool build(ThermalNetwork& net, Result& result, bool hvac, NewtonProfile* profile) {
+    bool build(ThermalNetwork& net, Result& result, bool coupled, NewtonProfile* profile) {
         for (auto e : boost::make_iterator_range(boost::edges(vg)))
             if (FlowCalculation::resolveFlowLaw(vg[e]) == FlowCalculation::FlowLaw::Unknown) return false;
         const auto& keys = net.getKeyToVertex();
@@ -942,9 +942,9 @@ struct Model {
         for (auto v : boost::make_iterator_range(boost::vertices(tg))) {
             const auto& unit = tg[v];
             if (unit.type == "aircon" &&
-                (!unit.calc_t || (!hvac && (!water || !moistAirconTopology(v))))) return false;
+                (!unit.calc_t || !coupled || (water && !moistAirconTopology(v)))) return false;
             if (unit.type != "hrv") continue;
-            if ((!hvac && !water) || unit.calc_t || extra[v]) return false;
+            if (!coupled || unit.calc_t || extra[v]) return false;
             auto oa = keys.find(unit.outside_node), ra = keys.find(unit.in_node);
             if (oa == keys.end() || ra == keys.end()) return false;
             const auto params = hrv::readParams(unit);
@@ -984,7 +984,7 @@ struct Model {
             const auto& ac = tg[retained[i]];
             if (ac.type != "aircon") continue;
             if (!ac.on) {
-                if ((hvac || water) && full.A[i].empty() && full.b[i]==0.) idleAircon.push_back(i);
+                if (coupled && full.A[i].empty() && full.b[i]==0.) idleAircon.push_back(i);
                 continue;
             }
             if (ac.heat_source != 0.) return false;
@@ -1703,13 +1703,13 @@ struct TrialCandidate {
         return true;
     }
 
-    void prepareCommittedTopology(ThermalNetwork& thermal, bool hvac) const {
+    void prepareCommittedTopology(ThermalNetwork& thermal, bool coupled) const {
         auto& ctx = thermal.directTContext();
         if (model.moist.enabled) {
             ctx.topology.moist = model.moist;
             ctx.topology.rhsCoeffSig = 0;
         } else ctx.topology.moist.enabled = false;
-        if (hvac || model.water) {
+        if (coupled) {
             ctx.topology.rhsCoeffSig = 0;
             ThermalSolverLinearDirect::detail::fillFixedRowAirconVertex(
                 thermal.getGraph(),ctx.topology);
@@ -1734,7 +1734,7 @@ struct TrialCandidate {
         }
     }
 
-    bool commitDirect(ThermalNetwork& thermal, Graph& graph, bool hvac, bool solveDuct, bool refresh) const {
+    bool commitDirect(ThermalNetwork& thermal, Graph& graph, bool coupled, bool solveDuct, bool refresh) const {
         const int n = model.nt, np = model.np;
         auto& ctx = thermal.directTContext();
         ThermalSolverLinearDirect::detail::ensureThermalTopology(thermal,ctx);
@@ -1753,7 +1753,7 @@ struct TrialCandidate {
         }
         ctx.solutionReuse.valid = false;
         ctx.postprocessReuse.valid = false;
-        prepareCommittedTopology(thermal,hvac);
+        prepareCommittedTopology(thermal,coupled);
         auto& tg = thermal.getGraph();
         for (int i=0; i<n; ++i) tg[model.retained[i]].current_t = model.x[i];
         for (std::size_t i=0; i<model.walls.size(); ++i)
@@ -1831,16 +1831,15 @@ struct TrialCandidate {
 } // namespace
 
 static bool isDirectMethod(Method method) {
-    return method == Method::HvacNewton || method == Method::DirectNewton ||
-           method == Method::MoistReducedNewton;
+    return method != Method::Newton;
 }
 
 static bool supportsTrial(const SimulationConstants& c, Method method, bool duct) {
     if (!c.pressureCalc || !c.temperatureCalc) return false;
-    if (method == Method::MoistReducedNewton)
-        return c.humidityCalc && c.moistEnthalpyEnabled && c.moistureCouplingEnabled &&
+    if (c.moistEnthalpyEnabled)
+        return method == Method::CoupledNewton && c.humidityCalc && c.moistureCouplingEnabled &&
                c.temperatureRelaxation == 1. && c.humidityRelaxation == 1. && !duct;
-    return !c.moistEnthalpyEnabled && (!c.humidityCalc || method == Method::HvacNewton);
+    return !c.humidityCalc || method == Method::CoupledNewton;
 }
 
 static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
@@ -1852,22 +1851,24 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
         result.rejection = reason;
         return result;
     };
-    const bool hvac = method == Method::HvacNewton;
-    const bool moistTrial = method == Method::MoistReducedNewton;
+    const bool coupled = method == Method::CoupledNewton;
+    // For sensible heat with fixed density the X block is downstream of P,T.
+    // Only eliminate X inside Newton when the heat balance depends on it.
+    const bool eliminateWater = constants.moistEnthalpyEnabled;
     if (!supportsTrial(constants,method,solveDuct)) return reject("unsupported_mode");
     auto& graph = vent.getGraph();
     const bool direct = isDirectMethod(method);
     if (direct && (!(constants.ventilationTolerance > 0) ||
                    !(effectiveThermalBalanceToleranceW(constants) > 0))) return reject("invalid_tolerance");
     ventilation::flow_curve::applySimulationTuning(constants);
-    Model model(vent,thermal,method);
-    if (moistTrial && !model.prepareMoist(thermal,constants)) return reject("moist_ineligible");
-    if (moistTrial && !model.prepareReducedHumidity(thermal,constants,humidity,appliedPhaseHeat))
+    Model model(vent,thermal,eliminateWater);
+    if (eliminateWater && !model.prepareMoist(thermal,constants)) return reject("moist_ineligible");
+    if (eliminateWater && !model.prepareReducedHumidity(thermal,constants,humidity,appliedPhaseHeat))
         return reject("humidity_elimination_ineligible");
-    if (!model.build(thermal,result,hvac,profile)) return reject("model_build");
+    if (!model.build(thermal,result,coupled,profile)) return reject("model_build");
     if (profile) profile->enter(NewtonProfile::Iteration);
     const int n = model.nt, np = model.np;
-    if (solveDuct && (!hvac || !model.bindDuct(refresh,constants.humidityCalc))) return reject("duct_ineligible");
+    if (solveDuct && (!coupled || !model.bindDuct(refresh,constants.humidityCalc))) return reject("duct_ineligible");
     Vec y(np+n+(solveDuct ? 2 : 0));
     if (solveDuct) {
         const auto& d = *model.duct;
@@ -1901,7 +1902,7 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
             if (direct) {
                 if (!candidate.verifyDirect(constants)) return result;
                 if (profile) profile->enter(NewtonProfile::Commit);
-                if (!candidate.commitDirect(thermal, graph, hvac, solveDuct, refresh)) return result;
+                if (!candidate.commitDirect(thermal, graph, coupled, solveDuct, refresh)) return result;
             }
             candidate.finish(vent, thermal, constants, direct);
             return result;
@@ -1925,10 +1926,12 @@ Result predict(VentilationNetwork& vent, ThermalNetwork& thermal,
 
 namespace {
 
-std::optional<Method> predictionMethod(std::string_view mode) {
-    if (mode == "auto_hvac" || mode == "newton_hvac") return Method::HvacNewton;
+std::optional<Method> predictionMethod(const char* raw, bool enthalpy) {
+    if (!raw) return std::nullopt;
+    const std::string_view mode(raw);
+    if ((mode == "newton_moist_coupled") != enthalpy) return std::nullopt;
+    if (enthalpy || mode == "auto_hvac" || mode == "newton_hvac") return Method::CoupledNewton;
     if (mode == "newton_direct") return Method::DirectNewton;
-    if (mode == "newton_moist_coupled") return Method::MoistReducedNewton;
     // Historical comparison-mode names are accepted as warm-start aliases.
     if (mode == "newton" || mode == "anderson" || mode == "picard") return Method::Newton;
     return std::nullopt;
@@ -1937,15 +1940,13 @@ std::optional<Method> predictionMethod(std::string_view mode) {
 } // namespace
 
 bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
-                   const SimulationConstants& constants, std::ostream& logs,
+                   const SimulationConstants& constants, std::ostream& logs, const char* raw,
                    const char** rejection, bool solveDuct, bool* refreshLimit, HumidityNetwork* humidity,
                    const std::vector<double>* appliedPhaseHeat) {
-    const char* raw = selectedMode(vent, thermal, constants);
-    if (!raw) return false;
-    const std::string_view mode(raw);
-    const auto method = predictionMethod(mode);
+    const auto method = predictionMethod(raw, constants.moistEnthalpyEnabled);
     if (!method) return false;
-    const bool hvac = *method == Method::HvacNewton;
+    const std::string_view mode(raw);
+    const bool sensible = *method == Method::CoupledNewton && !constants.moistEnthalpyEnabled;
     const bool direct = isDirectMethod(*method);
     std::optional<NewtonProfile> profile;
     const char* flag = std::getenv("VTSIMNX_NEWTON_PROFILE");
@@ -1956,7 +1957,7 @@ bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
     if (refreshLimit) *refreshLimit = false;
     if (rejection) *rejection = result.rejection;
     if (profile) profile->enter(NewtonProfile::Control);
-    if (hvac && result.accepted) {
+    if (sensible && result.accepted) {
         // Update latent boundaries with the same eta_x and recovery mode as
         // the sequential path, then compute load before any fan/control trial.
         hrv::updateSupplyBoundaries(thermal,vent,false,logs,constants.logVerbosity,false,true);

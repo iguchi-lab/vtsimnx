@@ -412,16 +412,16 @@ bool recoveryBoundarySettled(InnerCouplingContext& ctx,
 
 bool solveCoupledTrial(InnerCouplingContext& ctx, detail::InnerCouplingState& state,
                        detail::CouplingObserver& observer, CoupledStepData& step,
-                       const std::string& loopMeta, bool hvacTrial, bool automatic,
+                       const std::string& loopMeta, const char* trialMode, bool automatic,
                        const SeparatedHeatSources& heatSources) {
     auto* metrics = ctx.metrics;
     // Unlike a dry shortcut this trial must pass through the fan search,
     // humidity/latent iteration and outer controls. Snapshot before solving.
-    const bool hvacSolved = hvacTrial &&
-        beta_coupling::tryPrediction(ctx.ventilation, ctx.thermal, ctx.constants, ctx.logs,
+    const bool hvacSolved = trialMode &&
+        beta_coupling::tryPrediction(ctx.ventilation, ctx.thermal, ctx.constants, ctx.logs, trialMode,
                                      automatic && metrics ? &metrics->autoRejection : nullptr, state.solveDuct,
                                      &ctx.refreshDuctLimit, &ctx.humidity, &heatSources.humidityLatent);
-    if (automatic && hvacTrial && metrics) {
+    if (automatic && trialMode && metrics) {
         metrics->autoAttempted = true;
         metrics->autoSolved = hvacSolved;
     }
@@ -825,7 +825,7 @@ void runInnerCoupling(InnerCouplingContext& ctx,
         const bool hvacTrial = state.pendingNewton && !state.waitingForAirflow;
         if (hvacTrial) state.pendingNewton = false;
         if (coupledIter == 1 && mode && !hvacMode &&
-            beta_coupling::tryPrediction(ctx.ventilation, ctx.thermal, ctx.constants, ctx.logs)) {
+            beta_coupling::tryPrediction(ctx.ventilation, ctx.thermal, ctx.constants, ctx.logs, mode)) {
             step = CoupledStepData{};
             step.flowRates = ctx.ventilation.collectFlowRateMap();
             return;
@@ -859,7 +859,7 @@ void runInnerCoupling(InnerCouplingContext& ctx,
         const std::string loopMeta =
             appendLoopMeta(meta, outerLogIndex, static_cast<int>(coupledIter));
         const bool hvacSolved = solveCoupledTrial(ctx, state, observer, step, loopMeta,
-                                                  hvacTrial, automatic, heatSources);
+                                                  hvacTrial ? mode : nullptr, automatic, heatSources);
 
         auto trial = evaluateFanTrial(ctx, state, observer, fanPolicy, hvacSolved, logEnabled);
         if (!trial) continue;
