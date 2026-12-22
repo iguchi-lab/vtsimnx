@@ -1,0 +1,107 @@
+name: PTX V23 independent reference regression diagnostic
+on:
+  push:
+    branches: [ptx-reference-regression-diagnostic]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  diagnose:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      PYTHONPATH: ".:engine"
+      PYTHONHASHSEED: "0"
+      OMP_NUM_THREADS: "1"
+      OPENBLAS_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 416a360c8e578074e3f30039c170ba958e2169f6
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 51106169552
+          name: strict-binary
+          path: engine/build
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50969988116
+          name: solver-release
+          path: reference-main
+      - name: Install dependencies and verify pinned binaries
+        run: |
+          bash engine/scripts/install_solver_apt_deps.sh
+          python -m pip install ".[dev,engine]"
+          chmod +x engine/build/vtsimnx_solver reference-main/vtsimnx_solver
+          git rev-parse HEAD
+          sha256sum engine/build/vtsimnx_solver reference-main/vtsimnx_solver
+          strings engine/build/vtsimnx_solver | grep PTX_ONLY
+          echo "PTX_DIAGNOSTIC_REFERENCE_EXE=$PWD/reference-main/vtsimnx_solver" >> "$GITHUB_ENV"
+      - name: Diagnostic-only adaptation of two-executable harness
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import hashlib
+          p=Path("engine/tests_py/physics/test_dry_coupling_default.py")
+          source=p.read_text()
+          assert source.count("    ref = solve(None if moist_trial else \"0\")")==1
+          assert source.count("    elif seed_mode:\n        trials = [line for line in new[-1].splitlines() if f\"[beta-coupling] {seed_mode} \" in line]")==1
+          start=source.index("    elif seed_mode:\n        trials = [line for line in new[-1].splitlines() if f\"[beta-coupling] {seed_mode} \" in line]")
+          end=source.index("    for derived, atol in ",start)
+          compare_end=source.index("    ta, tb = new[0][:2]",end)
+          physical_end=source.index("\n\n@pytest.mark.parametrize",compare_end)
+          compare=source[end:compare_end]
+          edited=source[:start]+"    else:\n        # PTX-only removes the legacy warm-start/direct/disabled alternatives.\n        # Insist on accepted direct PTX for each of the fixture's six steps.\n        trials = [line for line in new[-1].splitlines() if \"[beta-coupling]\" in line\n                  and (\" newton_hvac \" in line or \" newton_moist_coupled \" in line)]\n        accepted = [line for line in trials if \"accepted=1\" in line]\n        assert len(accepted) >= 6, trials\n        assert all(\"direct=1\" in line for line in accepted), trials\n"+source[compare_end:physical_end]+'\n    print("REFERENCE_PROBE physical_pass", flush=True)\n'+compare+'    print("REFERENCE_PROBE reference_pass", flush=True)\n'+source[physical_end:]
+          edited=edited.replace("    ref = solve(None if moist_trial else \"0\")","    # Diagnostic only: independently run the tree-identical main binary as the\n    # reference executable. Candidate never invokes it as a fallback.\n    import os\n    from pathlib import Path\n    import app.solver_runner as sr\n    candidate_exe = Path(sr.SOLVER_EXE).resolve()\n    reference_exe = Path(os.environ[\"PTX_DIAGNOSTIC_REFERENCE_EXE\"]).resolve(strict=True)\n    assert candidate_exe != reference_exe\n    with monkeypatch.context() as scoped:\n        scoped.setattr(sr, \"SOLVER_EXE\", reference_exe)\n        ref = solve(None if moist_trial else \"0\")\n    assert Path(sr.SOLVER_EXE).resolve() == candidate_exe")
+          compile(edited,str(p),"exec")
+          p.write_text(edited)
+          print("REFERENCE_PROBE diagnostic source", hashlib.sha256(source.encode()).hexdigest())
+          PY
+          git diff --stat
+      - name: Run all fixture variants without skipping physical or numeric comparisons
+        working-directory: engine
+        run: |
+          status=0
+          python -m pytest -q -n logical --dist worksteal --tb=line --junitxml=reference-probe.xml -o junit_logging=all tests_py/physics/test_dry_coupling_default.py::test_dry_default_newton_vs_sequential tests_py/physics/test_dry_coupling_default.py::test_legacy_warm_start_aliases tests_py/physics/test_dry_coupling_default.py::test_humidity_solver_selection tests_py/physics/test_dry_coupling_default.py::test_moist_newton_vs_sequential tests_py/physics/test_dry_coupling_default.py::test_moist_newton_sources tests_py/physics/test_dry_coupling_default.py::test_moist_newton_buffer tests_py/physics/test_dry_coupling_default.py::test_reduced_ptx_real_network tests_py/physics/test_dry_coupling_default.py::test_reduced_ptx_dry_wall tests_py/physics/test_dry_coupling_default.py::test_reduced_ptx_large_wall tests_py/physics/test_dry_coupling_default.py::test_reduced_ptx_moist_density tests_py/physics/test_dry_coupling_default.py::test_moist_density_mixing_row tests_py/physics/test_dry_coupling_default.py::test_sensible_transport_with_generation tests_py/physics/test_ptx_concentration.py > reference-probe.log 2>&1 || status=$?
+          tail -n 90 reference-probe.log | cut -c1-500
+          exit "$status"
+      - name: Record result groups and reached audits
+        if: always()
+        working-directory: engine
+        run: |
+          python - <<'PY'
+          import collections, json, xml.etree.ElementTree as ET
+          from pathlib import Path
+          f=Path("reference-probe.xml")
+          if f.exists():
+              tests=list(ET.parse(f).getroot().iter("testcase"))
+              counts=collections.Counter()
+              for t in tests:
+                  fail=t.find("failure")
+                  err=t.find("error")
+                  skip=t.find("skipped")
+                  log=t.findtext("system-out", "")
+                  status="failure" if fail is not None else "error" if err is not None else "skip" if skip is not None else "pass"
+                  counts[status]+=1
+                  if "REFERENCE_PROBE physical_pass" in log:
+                      counts["physical_pass"]+=1
+                  if "REFERENCE_PROBE reference_pass" in log:
+                      counts["reference_pass"]+=1
+                  if status!="pass":
+                      d=fail if fail is not None else err if err is not None else skip
+                      print("REFERENCE_PROBE_FAILURE",json.dumps({"name":t.get("name"),"status":status,"physical_pass":"REFERENCE_PROBE physical_pass" in log,"message":(d.get("message") or "")[:600]},ensure_ascii=False))
+              print("REFERENCE_PROBE_COUNTS",json.dumps(dict(counts)))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: reference-probe
+          path: |
+            engine/reference-probe.xml
+            engine/reference-probe.log
+          if-no-files-found: error
