@@ -51,6 +51,19 @@ def tokyo():
                     except subprocess.TimeoutExpired:
                         record(dict(row,ok=False,physical=False,error="timeout"))
                         continue
+                    # Separate diagnostic only: count numerical retries
+                    # and observe subsequent outer commands; no audit changes.
+                    from collections import deque
+                    events=deque(maxlen=20)
+                    continuation=0
+                    for log in root.rglob("solver.log"):
+                        for line in log.open(errors="replace"):
+                            if "PTX numerical fan continuation:" in line:
+                                continuation += 1
+                                events.append(line.strip())
+                            elif continuation and ("DUCT_CENTRAL風量補正" in line or "[PTX numerical retry]" in line):
+                                events.append(line.strip())
+                    print("PTX_FAN_TRACE",json.dumps(dict(row,retries=continuation,events=list(events)),ensure_ascii=False),flush=True)
                     out=root/"output.json"
                     meta=json.loads(out.read_bytes()) if out.exists() else {}
                     if meta.get("status")!="ok":
