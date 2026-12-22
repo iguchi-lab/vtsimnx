@@ -328,7 +328,7 @@ def run_solver(solver: Path, case: Path, env: dict[str, str] | None = None) -> R
             for log in work.rglob("solver.log"):
                 with log.open(errors="replace") as lines:
                     for line in lines:
-                        for tag in ("[beta-coupling]", "[受入検査]", "Qreq=", "onoff_hold"):
+                        for tag in ("[beta-coupling]", "[受入検査]", "Qreq=", "onoff_hold", "最大処理熱量=", "風量先行補正"):
                             if tag in line:
                                 last[tag] = line.strip()[-360:]
             return Run(False, str(output.get("error") or output.get("error_code") or "error")[:300],

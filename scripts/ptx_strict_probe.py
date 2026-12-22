@@ -55,13 +55,15 @@ def tokyo():
                     meta=json.loads(out.read_bytes()) if out.exists() else {}
                     if meta.get("status")!="ok":
                         err=meta.get("error") or p.stderr.decode(errors="replace")[-400:] or str(p.returncode)
-                        last=trial=check=""
+                        last=trial=check=fan=cap=""
                         for log in root.rglob("solver.log"):
                             for line in log.open(errors="replace"):
                                 if "[ts=" in line: last=line
                                 if "[beta-coupling]" in line: trial=line.strip()
                                 if "受入検査" in line: check=line.strip()
-                        record(dict(row,ok=False,error=err,last=last[:220],trial=trial[-460:],check=check[-240:]))
+                                if "風量先行補正" in line: fan=line.strip()
+                                if "最大処理熱量=" in line: cap=line.strip()
+                        record(dict(row,ok=False,error=err,last=last[:220],trial=trial[-460:],check=check[-240:],fan=fan[-220:],cap=cap[-250:]))
                         continue
                     a=audit(model,out)
                     over=sum(v[m]["above_rating_plus_1mW_h"] for v in a["hvac"]["equipment"].values()
