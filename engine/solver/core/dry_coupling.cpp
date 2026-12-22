@@ -2405,6 +2405,30 @@ static void finalizeDryTransport(ThermalNetwork& thermal, VentilationNetwork& ve
     }
 }
 
+// Reporting is independent of trial selection, physical acceptance and control.
+static void logTrialResult(std::ostream& logs, TrialMode mode, Method method,
+                           const Result& result, bool solveDuct, bool direct,
+                           const bool* controlOnly) {
+    logs << "[beta-coupling] " << mode.name << " accepted=" << result.accepted
+             << " duct=" << solveDuct << " ductHeatingLimited=" << result.ductHeatingLimited
+             << " ductCoolingLimited=" << result.ductCoolingLimited
+             << " rejection=" << (result.rejection ? result.rejection : "none")
+             << " iterations=" << result.iterations << " evaluations=" << result.evaluations
+             << " method=" << (method == Method::Newton ? std::string_view("newton") : mode.name)
+             << " p=" << result.pressures << " t=" << result.temperatures
+             << " xEliminated=" << result.humidities
+             << " walls=" << result.walls << " reused=" << result.reusedWallFactor
+             << " setpoints=" << result.setpoints << " recoveryRows=" << result.recoveryRows
+             << " wetRecoveryRows=" << result.wetRecoveryRows
+             << " controlOnly=" << (controlOnly && *controlOnly && result.accepted)
+             << " provisional=" << (result.provisional ? result.provisional : "none")
+             << " mass=" << result.massResidual << " heat=" << result.heatResidual
+             << " fullHeat=" << result.fullHeatResidual << " direct=" << (direct && result.accepted)
+             << " stalledRow=" << result.stalledRow << " stalledResidual=" << result.stalledResidual << '\n';
+    if (!result.rejectedLinearization.empty())
+        logs << "[PTX rejection linearization]" << result.rejectedLinearization << '\n';
+}
+ 
 bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
                    const SimulationConstants& constants, std::ostream& logs, TrialMode mode,
                    const char** rejection, bool solveDuct, bool* refreshLimit, HumidityNetwork* humidity,
@@ -2432,24 +2456,7 @@ bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
         (result.ductCoolingLimited || (result.ductHeatingLimited && constants.humidityCalc));
     if (profile) profile->report(result,result.accepted);
     if (constants.logVerbosity > 0)
-        logs << "[beta-coupling] " << mode.name << " accepted=" << result.accepted
-             << " duct=" << solveDuct << " ductHeatingLimited=" << result.ductHeatingLimited
-             << " ductCoolingLimited=" << result.ductCoolingLimited
-             << " rejection=" << (result.rejection ? result.rejection : "none")
-             << " iterations=" << result.iterations << " evaluations=" << result.evaluations
-             << " method=" << (*method == Method::Newton ? std::string_view("newton") : mode.name)
-             << " p=" << result.pressures << " t=" << result.temperatures
-             << " xEliminated=" << result.humidities
-             << " walls=" << result.walls << " reused=" << result.reusedWallFactor
-             << " setpoints=" << result.setpoints << " recoveryRows=" << result.recoveryRows
-             << " wetRecoveryRows=" << result.wetRecoveryRows
-             << " controlOnly=" << (controlOnly && *controlOnly && result.accepted)
-             << " provisional=" << (result.provisional ? result.provisional : "none")
-             << " mass=" << result.massResidual << " heat=" << result.heatResidual
-             << " fullHeat=" << result.fullHeatResidual << " direct=" << (direct && result.accepted)
-             << " stalledRow=" << result.stalledRow << " stalledResidual=" << result.stalledResidual << '\n';
-    if (constants.logVerbosity > 0 && !result.rejectedLinearization.empty())
-        logs << "[PTX rejection linearization]" << result.rejectedLinearization << '\n';
+        logTrialResult(logs, mode, *method, result, solveDuct, direct, controlOnly);
     return direct && result.accepted;
 }
 } // namespace beta_coupling
