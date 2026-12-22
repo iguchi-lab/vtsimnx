@@ -36,7 +36,8 @@ struct Flow {
 Flow branchFlow(const EdgeProperties& edge, double ps, double pt, double ts, double tt,
                 double xs = 0., double xt = 0.);
 
-using TrialLoads = std::vector<std::pair<Vertex,double>>;
+struct TrialLoad { Vertex unit; double sensibleW, outlet; };
+using TrialLoads = std::vector<TrialLoad>;
 
 struct Result {
     bool accepted = false;

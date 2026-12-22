@@ -1602,7 +1602,7 @@ void estimateFanLoads(const Model& model, const Vec& y, const Evaluation& ev, Re
             if (model.vg[a].key != ac.in_node || model.vg[b].key != ac.key) continue;
             const double lift = proposed[model.np+i] - model.ventilationTemperature(proposed,a);
             const double q = ev.flows[k].mass * archenv::SPECIFIC_HEAT_AIR * lift;
-            if (ev.flows[k].mass > 0. && std::isfinite(q)) result.fanLoads.emplace_back(v,q);
+            if (ev.flows[k].mass > 0. && std::isfinite(q)) result.fanLoads.push_back({v,q,proposed[model.np+i]});
         }
     }
 }

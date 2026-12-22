@@ -577,6 +577,9 @@ int main() {
         expectTrue(hold.frozen && hold.frozenOn, "hold records frozen ON");
         const auto stayed = holdOscillatingOnOff(false, true, hold);
         expectTrue(stayed.shouldBeOn && stayed.held, "frozen state is kept");
+        const auto reverseDemand = holdOscillatingOnOff(false,true,hold,false);
+        expectTrue(reverseDemand.held && !reverseDemand.shouldBeOn, "reverse duty releases ON hold");
+        expectTrue(!holdOscillatingOnOff(true,false,hold).shouldBeOn, "OFF survives repeated demand");
     }
 
     {

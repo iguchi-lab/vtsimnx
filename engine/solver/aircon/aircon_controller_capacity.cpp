@@ -523,12 +523,10 @@ bool AirconController::checkAndAdjustCapacity(ThermalNetwork& thermalNetwork,
         candidates.push_back({airconKey, context, loads});
     }
     bool boundariesChanged = false;
-    const bool preciseBoundary = ductCapacityLimited || (point && point->ownsSpeed());
-    const double boundaryTol = preciseBoundary ? std::min(xTol, aircon::tol::kSupplyX) : xTol;
     for (const auto& candidate : candidates) {
         if (applySupplyHumidityBoundary(thermalNetwork, candidate.key,
                                         thermalNetwork.getNode(candidate.key),
-                                        candidate.context, candidate.loads, boundaryTol, logs,
+                                        candidate.context, candidate.loads, xTol, logs,
                                         supplyHumidityChanged, outProposals, ductCapacityLimited))
             boundariesChanged = true;
     }

@@ -69,22 +69,16 @@ struct HeldOnOff {
     bool held = false;
 };
 
-inline HeldOnOff holdOscillatingOnOff(bool proposedOn, bool currentlyOn, OnOffHoldState& hold) {
-    HeldOnOff out;
-    if (hold.frozen) {
-        out.shouldBeOn = hold.frozenOn;
-        out.held = true;
-        return out;
-    }
-    if (hold.flippedThisTimestep && proposedOn != currentlyOn) {
+inline HeldOnOff holdOscillatingOnOff(bool proposedOn, bool currentlyOn, OnOffHoldState& hold,
+                                      bool canHoldOn = true) {
+    if (!hold.frozen && hold.flippedThisTimestep && proposedOn != currentlyOn) {
         hold.frozen = true;
         hold.frozenOn = currentlyOn;
-        out.shouldBeOn = currentlyOn;
-        out.held = true;
-        return out;
     }
-    out.shouldBeOn = proposedOn;
-    return out;
+    if (!hold.frozen) return {proposedOn,false};
+    // A compressor cannot be held ON to supply the opposite signed duty.
+    hold.frozenOn &= canHoldOn;
+    return {hold.frozenOn,true};
 }
 
 inline void commitOnOffHold(bool wasOn, bool nowOn, OnOffHoldState& hold) {

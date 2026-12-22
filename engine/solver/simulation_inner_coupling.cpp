@@ -424,11 +424,16 @@ bool solvePtx(InnerCouplingContext& ctx, beta_coupling::TrialMode mode,
             false, nullptr, &ctx.humidity, &heatSources.humidityLatent, &controlOnly, &loads);
     };
     if (solve()) return true;
-    if (ctx.holdFanSpeed) return false;
     bool changed = false;
-    for (const auto& [v,q] : loads)
-        changed |= aircon::airflow::increaseAirflowForDemand(ctx.ventilation,
-            ctx.thermal.getGraph()[v],q,ctx.logs,ctx.constants.logVerbosity>0,ctx.fanSearch);
+    for (const auto& [v,q,outlet] : loads) {
+        const auto& unit = ctx.thermal.getGraph()[v];
+        if (aircon::airflow::oppositeModeOutlet(unit,outlet,detail::kCouplingTemperatureAbsMin,
+                                               detail::kCouplingTemperatureAbsMax))
+            throw OppositeModeOutletTemperatureError("PTX opposite outlet demand",unit.key);
+        if (!ctx.holdFanSpeed)
+            changed |= aircon::airflow::increaseAirflowForDemand(ctx.ventilation,
+                unit,q,ctx.logs,ctx.constants.logVerbosity>0,ctx.fanSearch);
+    }
     return changed && solve();
 }
 

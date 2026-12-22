@@ -498,8 +498,11 @@ bool AirconController::controlAllAircons(ThermalNetwork& thermalNetwork,
         // onoff_hold で上書きすると、停止判定やドライ還気混合が崩れる。
         if (!humidityEnabled && nodeProps.current_mode != AirconRequestedMode::Off) {
             const bool restart = result.on && !wasOn;
+            const double q = nodeProps.required_heat_w;
+            const bool reverse = (nodeProps.current_mode == AirconRequestedMode::Heating && q < 0.) ||
+                                 (nodeProps.current_mode == AirconRequestedMode::Cooling && q > 0.);
             const auto held = aircon::onoff::holdOscillatingOnOff(
-                result.on, wasOn, timestep_.onOffHold[airconKey]);
+                result.on, wasOn, timestep_.onOffHold[airconKey], result.on || !useRequiredHeat || !reverse);
             result.on = held.shouldBeOn;
             result.stateChanged = result.on != wasOn;
             if (held.held) {

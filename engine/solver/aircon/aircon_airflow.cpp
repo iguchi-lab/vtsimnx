@@ -336,6 +336,14 @@ bool retryHeatingFan(VentilationNetwork& ventNetwork,
     return false;
 }
 
+bool oppositeModeOutlet(const VertexProperties& unit, double t, double low, double high) {
+    if (!unit.on || !std::isfinite(t) || unit.control_mode != AirconControlMode::TemperaturePriority ||
+        unit.aircon_control_state != AirconControlState::SetpointControlled || !isDuctCentralModel(unit))
+        return false;
+    return (unit.current_mode == AirconRequestedMode::Heating && t < low) ||
+           (unit.current_mode == AirconRequestedMode::Cooling && t > high);
+}
+
 std::string oppositeModeOutletAircon(const ThermalNetwork& thermal,
                                      const VentilationNetwork& ventilation,
                                      double temperatureAbsMin,
@@ -344,16 +352,9 @@ std::string oppositeModeOutletAircon(const ThermalNetwork& thermal,
     const auto& ducts = ventilation.getGraph();
     for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
         const auto& unit = graph[v];
-        if (unit.getTypeCode() != VertexProperties::TypeCode::Aircon || !unit.on ||
-            (unit.current_mode != AirconRequestedMode::Heating &&
-             unit.current_mode != AirconRequestedMode::Cooling) ||
-            unit.control_mode != AirconControlMode::TemperaturePriority || !isDuctCentralModel(unit) ||
-            unit.aircon_control_state != AirconControlState::SetpointControlled) continue;
+        if (unit.getTypeCode() != VertexProperties::TypeCode::Aircon || !unit.on) continue;
         const auto oppositeExtreme = [&](const auto& node) {
-            return node.calc_t && std::isfinite(node.current_t) &&
-                (unit.current_mode == AirconRequestedMode::Heating
-                    ? node.current_t < temperatureAbsMin
-                    : node.current_t > temperatureAbsMax);
+            return node.calc_t && oppositeModeOutlet(unit,node.current_t,temperatureAbsMin,temperatureAbsMax);
         };
         if (oppositeExtreme(unit)) return unit.key;
 
