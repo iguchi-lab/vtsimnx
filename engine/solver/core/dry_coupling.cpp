@@ -3,6 +3,7 @@
 #include "aircon/aircon_latent.h"
 #include "aircon/aircon_airflow.h"
 #include "core/dry_coupling.h"
+#include "simulation_runner_helpers.h"
 #include "core/dry_assembly.h"
 #include "core/humidity/humidity_coupling.h"
 #include "core/humidity/material_phase.h"
@@ -239,6 +240,7 @@ struct Model {
     }
 
     std::vector<Recovery> recovery;
+    double recoveryTol = heatTol;
     std::vector<bool> boundary;
     std::vector<int> outlets;
     struct EquipmentControl {
@@ -1483,6 +1485,19 @@ struct Model {
         return true;
     }
 
+    // Recovery boundary equations are temperatures (or moist energy
+    // normalized to K), not room energy balances in W. Apply the already
+    // required outer temperature tolerance within the coupled root solve
+    // as well, so a PTX-accepted state cannot repeatedly miss that test.
+    void scaleRecoveryRows(Evaluation& out) const {
+        const double factor = heatTol/recoveryTol;
+        for (const auto& r : recovery) {
+            const int row = np + plan.row[r.target];
+            out.residual[row] *= factor;
+            out.jac.row(row) *= factor;
+        }
+    }
+
     Evaluation evaluate(const Vec& y, Result& result, bool seed = false) const {
         ++result.evaluations;
         const int size = np+nt + (duct ? 2 : 0);
@@ -1519,6 +1534,7 @@ struct Model {
             return out;
         }
         applyEquipmentRows(y, out, sensitivity);
+        scaleRecoveryRows(out);
         out.mass = np ? out.residual.head(np).lpNorm<Eigen::Infinity>() : 0.;
         out.heat = out.residual.tail(size-np).lpNorm<Eigen::Infinity>();
         if (!out.residual.allFinite() || !out.jac.allFinite())
@@ -1610,11 +1626,12 @@ struct Model {
                 // phase mismatch, negative drain or unsupported frost.
                 if (eq.unsupportedFrozen || (eq.liquid>0.)!=wet ||
                     (wet && (!(outlet.t>0.) || dry.state.x<outlet.x)) ||
-                    std::abs(outlet.t-eq.air.t)>heatTol ||
+                    std::abs(outlet.t-eq.air.t)>recoveryTol ||
                     std::abs(outlet.x-eq.air.x)>water->tolerance) return false;
                 residual[i]+=wetEquation(dry.state,outlet,wet).residual-outlet.t;
                 result.wetRecoveryRows+=static_cast<int>(wet);
             } else residual[i]-=recoveryTemperature(r,ev,temperature).value;
+            residual[i] *= heatTol/recoveryTol;
             if (water && !aircon::latent::unsaturatedBeforeAndAfterSerialization(
                     temperature(r.target),ev.humidity[r.target])) return false;
         }
@@ -1652,14 +1669,42 @@ void estimateFanLoads(const Model& model, const Vec& y, const Evaluation& ev, Re
     }
 }
 
+// Rebuild the local linearization from the exact same residual function
+// when the analytic model no longer predicts useful progress. All probes
+// are provisional P/T(/eliminated-X) states and use no other solver.
+Mat numericalJacobian(const Model& model, const Vec& y, const Evaluation& ev, int size, Result& result) {
+    Mat jac = ev.jac.topLeftCorner(size,size);
+    const bool coupled = size == y.size();
+    for (int j=0; j<size; ++j) {
+        const double h = 1e-6 * std::max(1.,std::abs(y[j]));
+        auto probe = [&](double delta) -> std::optional<Vec> {
+            Vec trial = y;
+            trial[j] += delta;
+            if (!valid(trial,model.nt,model.duct.has_value())) return std::nullopt;
+            auto e = model.evaluate(trial,result,!coupled);
+            if (!(coupled ? std::isfinite(e.norm()) : std::isfinite(e.mass))) return std::nullopt;
+            Vec r = e.residual.head(size);
+            if (!r.allFinite()) return std::nullopt;
+            return r;
+        };
+        const auto plus=probe(h), minus=probe(-h);
+        if (plus && minus) jac.col(j) = (*plus-*minus)/(2*h);
+        else if (plus) jac.col(j) = (*plus-ev.residual.head(size))/h;
+        else if (minus) jac.col(j) = (ev.residual.head(size)-*minus)/h;
+    }
+    return jac;
+}
+
 // LM on the same PTX equations from the first iteration. Equilibrate
 // Jacobian rows and columns for the linearized least-squares step. Do not
 // use nonlinear acceptance tolerances as linear-system conditioning scales:
 // stiff mass and heat rows can differ by many orders of magnitude.
-bool improve(const Model& model, Vec& y, Evaluation& ev, int size, Result& result, double& damping) {
+bool improve(const Model& model, Vec& y, Evaluation& ev, int size, Result& result, double& damping,
+             bool numerical = false) {
     const bool coupled = size == y.size();
     Vec r = ev.residual.head(size);
-    Mat jac = ev.jac.topLeftCorner(size,size);
+    Mat jac = numerical ? numericalJacobian(model,y,ev,size,result) :
+        Mat(ev.jac.topLeftCorner(size,size));
     if (!r.allFinite() || !jac.allFinite()) return false;
     for (int i=0; i<size; ++i) {
         const double scale = std::max(1e-12,jac.row(i).cwiseAbs().maxCoeff());
@@ -1703,6 +1748,28 @@ bool improve(const Model& model, Vec& y, Evaluation& ev, int size, Result& resul
     return false;
 }
 
+// A few very small accepted steps indicate that the linearization may
+// be inaccurate across a flow reversal or complementarity switch. Refresh
+// the Jacobian, not the physical equations or their stopping tolerances.
+struct LmProgress {
+    double damping = 1e-20;
+    int slow = 0;
+};
+
+bool updateLm(const Model& model, Vec& y, Evaluation& ev, int size, Result& result, LmProgress& state) {
+    const bool coupled = size==y.size();
+    const double before = coupled ? ev.norm() : ev.mass;
+    const bool refresh = state.slow >= 3;
+    if (refresh) state.damping = 1e-20;
+    if (!improve(model,y,ev,size,result,state.damping,refresh)) {
+        state.damping = 1e-20;
+        if (!improve(model,y,ev,size,result,state.damping,!refresh)) return false;
+    }
+    const double after = coupled ? ev.norm() : ev.mass;
+    state.slow = after > .95*before ? state.slow+1 : 0;
+    return true;
+}
+
 // At stagnant or reversed initial flows a mixing or transport row may not
 // exist yet. Seed only P using the same PTX mass rows at the current T,X.
 // Neither this iterate nor its residual can be committed as a solution.
@@ -1711,9 +1778,9 @@ bool seedPressure(const Model& model, Vec& y, Evaluation& ev, Result& result) {
     Vec seed = y;
     auto mass = model.evaluate(seed,result,true);
     if (!std::isfinite(mass.mass) || mass.mass <= massTol) return false;
-    double damping = 1e-20;
+    LmProgress progress;
     for (int k=0; k<32 && mass.mass>massTol; ++k)
-        if (!improve(model,seed,mass,model.np,result,damping)) break;
+        if (!updateLm(model,seed,mass,model.np,result,progress)) break;
     auto trial = model.evaluate(seed,result);
     if (!std::isfinite(trial.norm()) || !(trial.mass < ev.mass)) return false;
     y.swap(seed);
@@ -2109,10 +2176,10 @@ bool acceptableResidual(const Evaluation& ev, const SimulationConstants& c, bool
 enum class PolishAction { Keep, Refined, Invalid };
 
 PolishAction polishAccepted(const Model& model, Vec& y, Evaluation& ev, Result& result,
-                            double& damping, const SimulationConstants& c, bool direct, int iteration) {
+                            LmProgress& progress, const SimulationConstants& c, bool direct, int iteration) {
     if (iteration >= 100 || ev.norm() <= 1e-3) return PolishAction::Keep;
     const Vec accepted = y;
-    if (improve(model,y,ev,y.size(),result,damping) && acceptableResidual(ev,c,direct))
+    if (updateLm(model,y,ev,y.size(),result,progress) && acceptableResidual(ev,c,direct))
         return PolishAction::Refined;
     // Failed polishing may change humidity scratch or the active set.
     // Restore and re-evaluate the accepted vector before the full audit.
@@ -2145,6 +2212,9 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
     std::optional<ventilation::PassiveDeadEndReduction> reduction;
     if (controlOnly) reduction.emplace(graph,true);
     Model model(vent,thermal,eliminateWater);
+    const double recoveryTemperatureTolerance = simulation::detail::couplingTemperatureTol(constants);
+    if (recoveryTemperatureTolerance > 0.)
+        model.recoveryTol = std::min(heatTol,recoveryTemperatureTolerance);
     if (eliminateWater && !model.prepareMoist(thermal,constants)) return reject("moist_ineligible");
     if (eliminateWater && !model.prepareReducedHumidity(thermal,constants,humidity,appliedPhaseHeat))
         return reject("humidity_elimination_ineligible");
@@ -2166,19 +2236,19 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
     if (!valid(y,n,solveDuct)) return reject("initial_state");
     ductTrial.warmStart();
     auto ev = initialEvaluation(model,y,result);
-    double damping = 1e-20;
+    LmProgress progress;
     for (int it=0; it<=100; ++it) {
         result.iterations = it;
         result.massResidual = ev.mass;
         result.heatResidual = ev.heat;
         if (!std::isfinite(ev.norm())) return reject("nonfinite_residual");
         if (acceptableResidual(ev,constants,direct)) {
-            const auto polish = polishAccepted(model,y,ev,result,damping,constants,direct,it);
+            const auto polish = polishAccepted(model,y,ev,result,progress,constants,direct,it);
             if (polish == PolishAction::Refined) continue;
             if (polish == PolishAction::Invalid) return reject("full_balance");
             if (profile) profile->enter(NewtonProfile::Verify);
             if (solveDuct) {
-                damping = 1e-20;
+                progress = LmProgress();
                 const auto action = ductTrial.check(ev);
                 if (action == DuctTrial::Action::Reevaluate) continue;
                 if (action == DuctTrial::Action::Reject) return result;
@@ -2194,8 +2264,8 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
             return result;
         }
         if (it == 100) break;
-        if (!improve(model,y,ev,y.size(),result,damping)) {
-            damping = 1e-20;
+        if (!updateLm(model,y,ev,y.size(),result,progress)) {
+            progress = LmProgress();
             if (ev.mass > massTol && seedPressure(model,y,ev,result)) continue;
             // An infeasible setpoint may require an invalid outlet
             // temperature. A bounded trial must still prove unmet demand.
