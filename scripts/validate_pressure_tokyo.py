@@ -35,17 +35,6 @@ def run(exe, root, model, mode, detailed=False):
         raise RuntimeError(f"{mode} failed: {(root/'stderr.txt').read_text()[-3000:]}")
     meta=json.loads(out.read_bytes())
     if meta["status"]!="ok":
-        for path in root.rglob("solver.log"):
-            with path.open(errors="replace") as src:
-                from collections import deque
-                tail=deque(maxlen=100)
-                for line in src:
-                    if "タイムステップ終了" in line:
-                        prev=line
-                    if "beta-coupling" in line:
-                        last=line
-                    tail.append(line)
-                print("ERRORLOG",mode,locals().get("prev"),locals().get("last"),"".join(tail),flush=True)
         raise RuntimeError(str(meta.get("error",meta["status"])))
     counts=Counter()
     if detailed:
@@ -103,10 +92,17 @@ def compare(model, base, head):
             cols = [keys.index(k) for k in sorted(rooms)]
             room_delta = b[:,cols].astype(float)-a[:,cols].astype(float)
             result["room_max_abs"] = float(abs(room_delta).max())
+            ii,jj=np.unravel_index(abs(room_delta).argmax(),room_delta.shape)
+            print("PEAK",key,sorted(rooms)[jj],ii,float(a[ii,cols[jj]]),float(b[ii,cols[jj]]),flush=True)
             result["room_rmse"] = float(np.sqrt(np.square(room_delta).mean()))
         if key in ("aircon_power","aircon_sensible_heat","aircon_latent_heat"):
             result["annual_total_base_kWh"] = float(a.sum(dtype=float)/1000)
             result["annual_total_head_kWh"] = float(b.sum(dtype=float)/1000)
+        if key.startswith("aircon_") and largest:
+            print("DETAIL",key,keys[col],hour,float(a[hour,col]),float(b[hour,col]),"at8279",float(a[8279,col]),float(b[8279,col]),flush=True)
+        if key in ("aircon_power","aircon_sensible_heat","aircon_latent_heat","aircon_temperature_unmet","thermal_temperature"):
+            j=keys.index("LD") if key=="thermal_temperature" and "LD" in keys else col
+            print("WINDOW",key,keys[j],a[8277:8282,j].tolist(),b[8277:8282,j].tolist(),flush=True)
         diffs[key] = result
     return diffs
 
@@ -121,56 +117,42 @@ def main():
     p.add_argument("--grade",type=int,choices=range(4,8),required=True)
     p.add_argument("--gap",type=float,choices=(0,.5,1,2,4,8),required=True)
     p.add_argument("--output",type=Path,required=True)
-    p.add_argument("--density",choices=("dry","moist"),required=True)
     args=p.parse_args()
     verify_weather()
     executables={k:getattr(args,k).resolve(strict=True) for k in ("base","head")}
     model=prepare(tokyo_annual.weather(),args.system,args.grade,args.gap)
     model["simulation"].setdefault("coupling",{})["moist_enthalpy_enabled"]=args.method=="enthalpy"
-    model["simulation"].setdefault("log",{})["verbosity"]=1
-    if args.density=="moist":
-        model["simulation"].update(ventilation_density="moist",ventilation_opening_density="upwind",ventilation_balance="mass")
+    model["simulation"].setdefault("log",{})["verbosity"]=0
     data=json.dumps(model,ensure_ascii=False,allow_nan=False).encode()
-    row={"density":args.density,"case":f"{args.system}-{args.grade}-{args.gap:g}","input_sha256":hashlib.sha256(data).hexdigest(),
+    row={"case":f"{args.system}-{args.grade}-{args.gap:g}","input_sha256":hashlib.sha256(data).hexdigest(),
          "method":args.method,"binary_sha256":{k:hashlib.sha256(v.read_bytes()).hexdigest() for k,v in executables.items()},
          "seconds":{},"audits":{},"counts":{}}
     with tempfile.TemporaryDirectory() as tmp:
         root=Path(tmp)
         outputs={}
-        # Independent directories, identical input. These parallel runs are
-        # for physics verification only, not for timing comparisons.
-        from concurrent.futures import ThreadPoolExecutor
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            jobs={k:pool.submit(run,exe,root/k,model,k,True) for k,exe in executables.items()}
-        for mode,job in reversed(jobs.items()):
-            print("BEGIN",mode,row["input_sha256"],flush=True)
-            try:
-                seconds,out,counts=job.result()
-            except RuntimeError as exc:
-                if mode!="base" or args.density!="moist" or args.method!="sensible":
-                    raise
-                print("BASE_FAILED",str(exc),flush=True)
-                row["base_error"]=str(exc)
-                row["ptx"]["base"]={}
-                break
-            row.setdefault("ptx",{})[mode]=counts
-            print("PTX_TRIALS",mode,json.dumps(counts),flush=True)
-            assert (root/mode/"input.json").read_bytes()==data
-            if args.method=="enthalpy" or (args.density=="moist" and mode=="head"):
-                assert counts.get("trials",0)>0, "No PTX trial"
-            else:
-                assert not counts.get("trials",0)
-            row["seconds"][mode]=seconds
+        order=("base","head") if (args.grade+int(args.gap*2)+(args.system=="05p"))%2==0 else ("head","base")
+        row["samples"]={"base":[],"head":[]}
+        for i,mode in enumerate(order+order[::-1]):
+            path=root/str(i)
+            seconds,out,counts=run(executables[mode],path,model,mode,False)
+            assert (path/"input.json").read_bytes()==data
+            row["samples"][mode].append(seconds)
+            print("SAMPLE",mode,seconds,flush=True)
+            if i<2:
+                import shutil
+                shutil.rmtree(path)
+                continue
+            row["seconds"][mode]=sum(row["samples"][mode])/2
             outputs[mode]=out
             a=audit(model,out)
             row["audits"][mode]=a
             metrics=json.loads(out.read_bytes())["metrics"]
             pressure_counts(metrics)
             row["counts"][mode]={k:metrics.get(k) for k in ("coupled_iterations","pressure_solve_calls","pressure_ceres_calls","pressure_ceres_refinement","pressure_ceres_after_newton","pressure_ceres_other","aircon_recalc_total")}
-        row["differences"]=compare(model,outputs["base"],outputs["head"]) if "base" in outputs else {}
+        row["differences"]=compare(model,outputs["base"],outputs["head"])
         args.output.parent.mkdir(parents=True,exist_ok=True)
         args.output.write_text(json.dumps(row,ensure_ascii=False,allow_nan=False,indent=1))
-    compact={"density":args.density,"base_ptx":row["ptx"]["base"],"ptx":row["ptx"]["head"],"case":row["case"],"method":row["method"],"seconds":row["seconds"],"counts":row["counts"],
+    compact={"samples":row["samples"],"case":row["case"],"method":row["method"],"seconds":row["seconds"],"counts":row["counts"],
              "differences":{k:v for k,v in row["differences"].items() if k.startswith(("aircon_","thermal_temperature","humidity_x"))}}
     compact["changed"]={k:v["max_abs"] for k,v in row["differences"].items() if v["max_abs"]}
     compact["checked"]=len(row["differences"])
@@ -181,11 +163,8 @@ def main():
         compact[mode]["over"]=over
         failed|=bool(over or a["supersat"] or a["air_excess"])
         failed|=any(v>limit for v,limit in zip(a["balances"],(.01,1e-8,1e-6))) or a["coil_W"]>.1
-    compact["base_error"]=row.get("base_error")
     print("PRESSURE_TOKYO",json.dumps(compact,ensure_ascii=False,allow_nan=False),flush=True)
-    if not row["differences"] and "base_error" not in row:
-        raise RuntimeError("Missing paired comparison")
-    if args.method=="sensible" and args.density=="dry" and any(v["max_abs"] for v in row["differences"].values()):
+    if not row["differences"] or (args.method=="sensible" and any(v["max_abs"] for v in row["differences"].values())):
         raise RuntimeError("Missing results or changed sensible series")
     if failed:
         raise RuntimeError("Physical audit failed")

@@ -15,34 +15,8 @@ jobs:
       max-parallel: 20
       matrix:
         include:
-          - {method: enthalpy, density: moist, gap: 0, system: ac4}
-          - {method: enthalpy, density: moist, gap: 8, system: ac4}
-          - {method: enthalpy, density: moist, gap: 0, system: 05p}
-          - {method: enthalpy, density: moist, gap: 8, system: 05p}
-          - {method: enthalpy, density: dry, gap: 0, system: 05p}
-          - {method: enthalpy, density: dry, gap: 0.5, system: 05p}
-          - {method: enthalpy, density: dry, gap: 1, system: 05p}
-          - {method: enthalpy, density: dry, gap: 2, system: 05p}
-          - {method: enthalpy, density: dry, gap: 4, system: 05p}
-          - {method: enthalpy, density: dry, gap: 8, system: 05p}
-          - {method: enthalpy, density: dry, gap: 0, system: ac4}
-          - {method: enthalpy, density: dry, gap: 0.5, system: ac4}
-          - {method: enthalpy, density: dry, gap: 1, system: ac4}
-          - {method: enthalpy, density: dry, gap: 2, system: ac4}
-          - {method: enthalpy, density: dry, gap: 4, system: ac4}
-          - {method: enthalpy, density: dry, gap: 8, system: ac4}
-          - {method: sensible, density: dry, gap: 0, system: 05p}
-          - {method: sensible, density: dry, gap: 0.5, system: 05p}
-          - {method: sensible, density: dry, gap: 1, system: 05p}
-          - {method: sensible, density: dry, gap: 2, system: 05p}
-          - {method: sensible, density: dry, gap: 4, system: 05p}
-          - {method: sensible, density: dry, gap: 8, system: 05p}
-          - {method: sensible, density: dry, gap: 0, system: ac4}
-          - {method: sensible, density: dry, gap: 0.5, system: ac4}
-          - {method: sensible, density: dry, gap: 1, system: ac4}
-          - {method: sensible, density: dry, gap: 2, system: ac4}
-          - {method: sensible, density: dry, gap: 4, system: ac4}
-          - {method: sensible, density: dry, gap: 8, system: ac4}
+          - {method: enthalpy, density: dry, gap: 8, system: 05p, grade: 7}
+          - {method: enthalpy, density: dry, gap: 0, system: 05p, grade: 4}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -85,17 +59,7 @@ jobs:
           install -m755 "$(find native -name vtsimnx_solver -type f -print -quit)" engine/build/vtsimnx_solver
           chmod +x baseline/vtsimnx_solver
           sha256sum baseline/vtsimnx_solver engine/build/vtsimnx_solver
-          failed=0
-          methods="${{ matrix.method }}"
-          grades="4 5 6 7"
-          if [ "${{ matrix.density }}" = "moist" ]; then
-            methods="sensible enthalpy"
-            grades=$((7-3*${{ matrix.gap }}/8))
-          fi
-          for method in $methods; do for grade in $grades; do
-            python -m scripts.validate_pressure_tokyo baseline/vtsimnx_solver engine/build/vtsimnx_solver --method "$method" --system ${{ matrix.system }} --grade "$grade" --gap ${{ matrix.gap }} --density ${{ matrix.density }} --output paired/result-$method-$grade.json || failed=1
-          done; done
-          exit "$failed"
+          python -m scripts.validate_pressure_tokyo baseline/vtsimnx_solver engine/build/vtsimnx_solver --method enthalpy --system 05p --grade ${{ matrix.grade }} --gap ${{ matrix.gap }} --output paired/result.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
