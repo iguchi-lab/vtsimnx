@@ -1,0 +1,100 @@
+name: PTX heating budget and fan closure independent diagnostic
+on:
+  push:
+    branches: [ptx-heating-budget-fan-closure-diagnostic]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  diagnose:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      PYTHONPATH: ".:engine"
+      PYTHONHASHSEED: "0"
+      OMP_NUM_THREADS: "1"
+      OPENBLAS_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: e3bcabed1f06081f577b5d58fad9b1c5b6d335db
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 51153188135
+          name: strict-binary
+          path: engine/build
+      - run: |
+          bash engine/scripts/install_solver_apt_deps.sh
+          python -m pip install ".[dev,engine]"
+          chmod +x engine/build/vtsimnx_solver
+          sha256sum engine/build/vtsimnx_solver
+          strings engine/build/vtsimnx_solver | grep PTX_ONLY
+      - name: Reproduce the unmodified strict checks with extra diagnostics
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          p=Path("engine/tests_py/test_duct_heat_fan.py")
+          s=p.read_text()
+          s=s.replace("        np.testing.assert_allclose(flow[1:-1], expected[1:], rtol=2e-6, atol=1e-7)",'''        import json
+                  from tests_py.physics.helpers import read_solver_log
+                  # Infer the actual curve speed from q=s*qmax - C*rise/s.
+                  c=(0.5222222222-0.3777777778)/200.
+                  inferred=(flow[:-1]+np.sqrt(flow[:-1]**2+4*0.5222222222*c*rise))/(2*0.5222222222)
+                  print("FAN_CLOSURE",json.dumps({"heat":heat.tolist(),"want_speed":speed.tolist(),"inferred_speed":inferred.tolist(),"flow":flow[:-1].tolist(),"expected":expected.tolist(),"rise":rise.tolist(),"return":series("thermal_temperature","return")[:-1].tolist()}),flush=True)
+                  log=read_solver_log(art,out)
+                  for line in log.splitlines():
+                      if any(x in line for x in ("風量補正","[beta-coupling]","最終状態整合","タイムステップ終了")):
+                          print("FAN_DIAG",line.strip()[-900:],flush=True)
+                  np.testing.assert_allclose(flow[1:-1], expected[1:], rtol=2e-6, atol=1e-7)'''.replace("\n                  ","\n        "))
+          compile(s,str(p),"exec")
+          p.write_text(s)
+          p=Path("engine/tests_py/test_heating_fan_coupling.py")
+          s=p.read_text()+'''
+          
+          def test_ptx_budget_probe(heating_solver):
+              import re, json
+              for limit in (1,2,3):
+                  raw=heating_fan_case()
+                  built=build_config(raw, output_path=None, add_surface=False, add_aircon=True,
+                                     add_capacity=False, add_moisture_capacity=False)
+                  built["simulation"]["iteration"]={"max_coupling":limit}
+                  out=sr.run_solver(built)
+                  art=sr.resolve_artifact_path(out["artifact_dir"])
+                  log=(art/"solver.log").read_text()
+                  inner=list(map(int,re.findall(r"空気-熱-湿気 連成反復 (\d+):",log)))
+                  print("BUDGET_RESULT",json.dumps({"limit":limit,"status":out["status"],"error_code":out.get("error_code"),"error":out.get("error","")[:1000],"max_inner":max(inner,default=0),"steps":log.count("タイムステップ終了")},ensure_ascii=False),flush=True)
+                  for line in log.splitlines():
+                      if any(x in line for x in ("風量補正","[beta-coupling]","最終状態整合","タイムステップ終了","[PTX numerical retry]")):
+                          print("BUDGET_DIAG",limit,line.strip()[-900:],flush=True)
+                  if out["status"]=="ok":
+                      room=read_series(art,out,"thermal_temperature","room")
+                      supply=read_series(art,out,"thermal_temperature","AC")
+                      heat=read_series(art,out,"aircon_sensible_heat","AC")
+                      assert room[-1]==pytest.approx(20.,abs=1e-3)
+                      assert heat[-1]==pytest.approx(7000.,abs=2.)
+                      assert_load_jump_physics(art,out,raw,room,supply,heat)
+                      assert_final_ptx_steps(log,2)
+                  else:
+                      assert out["error_code"]=="coupling_max_iterations"
+          '''
+          compile(s,str(p),"exec")
+          p.write_text(s)
+          PY
+      - name: Diagnose exact fan closure and strict coupling budgets
+        working-directory: engine
+        run: |
+          status=0
+          python -m pytest -q -s --tb=line --junitxml=fan-diag.xml 'tests_py/test_duct_heat_fan.py::test_heat_driven_fan[auto_hvac-True-True-False]' tests_py/test_heating_fan_coupling.py::test_ptx_budget_probe > fan-diag.log 2>&1 || status=$?
+          grep -E 'FAN_CLOSURE|BUDGET_RESULT|FAN_DIAG|BUDGET_DIAG|failed|passed' fan-diag.log | tail -n 150 | cut -c1-2000
+          exit "$status"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fan-budget-diag
+          path: |
+            engine/fan-diag.xml
+            engine/fan-diag.log
