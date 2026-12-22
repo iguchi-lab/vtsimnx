@@ -530,15 +530,17 @@ bool AirconController::checkAndAdjustCapacity(ThermalNetwork& thermalNetwork,
             return false;
         }
     } else if (point && point->ownsSpeed()) point->cancel();
-    // In decoupled humidity mode the return can change after Newton,
-    // even when the supply boundary is already exact (e.g. RH95).
-    // Refresh the same power constraint before starting a capacity bracket.
+    // In decoupled humidity mode the return can change after the coupled
+    // solve. Refresh a violated equipment ceiling before starting a new
+    // capacity bracket. An active equipment constraint need not saturate
+    // the nameplate rating: the minimum coil temperature may bind first.
+    // The shared capacity/coil checks below still verify that constraint.
     if (ductCapacityLimited && candidates.size() == 1 && supplyHumidityChanged) {
         const auto& c = candidates.front();
         std::string source;
         const auto maximum = aircon::capacity::resolveMaxHeatCapacity(
             thermalNetwork.getNode(c.key), c.context.operationMode, source);
-        if (maximum && std::abs(aircon::latent::totalHeatCapacity(c.loads) - *maximum) > 0.001) {
+        if (maximum && aircon::latent::totalHeatCapacity(c.loads) > *maximum + 0.001) {
             *supplyHumidityChanged = true;
             return false;
         }
