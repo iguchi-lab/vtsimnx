@@ -200,12 +200,18 @@ std::optional<TemperatureTrial> evaluateFanTrial(
     const auto& snap = state.snap;
     const auto coupledIter = state.coupledIter;
     auto* metrics = ctx.metrics;
+    // A PTX call solves the network at an externally supplied fan command.
+    // Even a successfully converged setpoint trial must not mutate that command
+    // here. The outer controller evaluates capacity, signed sensible demand,
+    // and the fan operating point, then solves again if its command changes.
+    // This also covers a reused PTX state, not only a fresh Newton solve.
+    const bool ptxCommandOwnedOutside = ctx.constants.pressureCalc && ctx.constants.temperatureCalc;
     // 冷暖房の必要負荷が増えたとき、古い小風量のまま設定温度拘束を
     // 収束させようとしない。候補は採用せず、増やした風量で解き直す。
     // 能力探索中は対象外。減速などの最終制御は内側収束後に行う。
     const bool unphysicalTemperature = ctx.constants.temperatureCalc &&
         anyUnphysicalCalcTemperature(ctx.thermal.getGraph());
-    const bool airflowChanged = ctx.constants.temperatureCalc &&
+    const bool airflowChanged = !ptxCommandOwnedOutside && ctx.constants.temperatureCalc &&
         !fanCommandHeld(ctx) &&
         aircon::airflow::increaseAirflowForCoupledSolve(
             ctx.ventilation, ctx.thermal.getGraph(), ctx.logs, logEnabled, ctx.fanSearch);
@@ -221,12 +227,12 @@ std::optional<TemperatureTrial> evaluateFanTrial(
     state.heatSpeed.lateCorrection = coupledIter != state.heatSpeed.passes + 1;
     const bool retryFan = policy.coupledFan && !history.reuseDryState && rawTemperatureChange < kFanTrialChangeK;
     if (retryFan && state.heatSpeed.lateCorrection) state.heatSpeed.root = {};
-    const bool corrected = policy.tryHeatSpeed && !unphysicalTemperature && !airflowChanged &&
+    const bool corrected = !ptxCommandOwnedOutside && policy.tryHeatSpeed && !unphysicalTemperature && !airflowChanged &&
         (!state.heatSpeed.lateCorrection || retryFan) &&
         coupledIter + 3 < detail::effectiveMaxCouplingIterations(ctx.constants) &&
         state.heatSpeed.correct(ctx.ventilation, ctx.thermal.getGraph(), ctx.fanSearch);
     bool heatingTrialRejected = false;
-    if (!airflowChanged && !corrected && ctx.constants.pressureCalc &&
+    if (!ptxCommandOwnedOutside && !airflowChanged && !corrected && ctx.constants.pressureCalc &&
         ctx.fanSearch && ctx.fanSearch->ownsSpeed() && !ctx.fanSearch->numericalRecoveryActive()) {
         const bool drifting = !unphysicalTemperature && !hvacSolved && !history.reuseDryState &&
             !ctx.holdFanSpeed && history.outletDrift.update(coupledIter, dominant, signedChange,
