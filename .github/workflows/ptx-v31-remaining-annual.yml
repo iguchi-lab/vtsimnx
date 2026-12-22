@@ -47,6 +47,12 @@ jobs:
           run-id: 50784201444
           name: pinned-tokyo-weather
           path: .
+      - uses: actions/checkout@v4
+        with:
+          ref: b1a2f10aaab39b1ff70dc5dc7f3908b8fe6de86b
+          path: pinned-probe
+          sparse-checkout: scripts/ptx_strict_probe.py
+          sparse-checkout-cone-mode: false
       - name: Verify fixed V31 source and solver
         run: |
           test "$(git rev-parse HEAD)" = "e3bcabed1f06081f577b5d58fad9b1c5b6d335db"
@@ -55,6 +61,8 @@ jobs:
           chmod +x strict/vtsimnx_solver
           sha256sum strict/vtsimnx_solver
           strings strict/vtsimnx_solver | grep PTX_ONLY
+          cp pinned-probe/scripts/ptx_strict_probe.py scripts/ptx_strict_probe.py
+          test "$(git hash-object scripts/ptx_strict_probe.py)" = "34ada6e171f7331774e768482be79dd5dbcbfce9"
       - name: Independent annual inventory (nonoverlapping with previously launched 30)
         run: |
           sed -i 's/\[PTX demand\]/[PTX numerical retry]/g' scripts/ptx_strict_probe.py
