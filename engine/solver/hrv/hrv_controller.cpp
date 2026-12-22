@@ -65,12 +65,23 @@ MoistExhaust moistExhaustTemperature(AirState oa, AirState ra, double supplyT,
 }
 
 DryRecoveryRows dryRecoveryRows(AirState oa, AirState ra,
-                                double ms, double me, double etaT, double etaX) {
+                                double ms, double me, double etaT, double etaX, bool moistEnthalpy) {
     const auto ts = recoveryBlend(oa.t,ra.t,recoveryFraction(ms,me,etaT));
     const auto xs = recoveryBlend(oa.x,ra.x,recoveryFraction(ms,me,etaX));
     const auto te = recoveryFraction(me,ms,etaT);
     const auto xe = recoveryFraction(me,ms,etaX);
     const auto ex = recoveryBlend(ra.x,oa.x,xe);
+    if (!moistEnthalpy) {
+        const auto et=recoveryBlend(ra.t,oa.t,te);
+        return {
+            {{ts.value,xs.value}, {ts.dInlet,0.}, {0.,xs.dInlet},
+                {ts.dOther,0.}, {0.,xs.dOther},
+                {ts.dOwnMass,xs.dOwnMass}, {ts.dOtherMass,xs.dOtherMass}},
+            {{et.value,ex.value}, {et.dOther,0.}, {0.,ex.dOther},
+                {et.dInlet,0.}, {0.,ex.dInlet},
+                {et.dOtherMass,ex.dOtherMass}, {et.dOwnMass,ex.dOwnMass}}
+        };
+    }
     const auto et = moistExhaustTemperature(oa,ra,ts.value,ex.value,te,xe);
     return {
         {{ts.value,xs.value}, {ts.dInlet,0.}, {0.,xs.dInlet},
@@ -189,7 +200,7 @@ AirState state(const VertexProperties& node) { return {node.current_t, node.curr
 
 Boundaries calculate(const VertexProperties& node, const HrvParams& p,
                      const ThermalNetwork& thermal, const VentilationNetwork& vent,
-                     bool moistEnthalpy) {
+                     bool moistEnthalpy, bool sensibleLiquidRecovery) {
     const auto& g = thermal.getGraph();
     const auto& keys = thermal.getKeyToVertex();
     auto get = [&](const std::string& key, AirState fallback) {
@@ -210,8 +221,12 @@ Boundaries calculate(const VertexProperties& node, const HrvParams& p,
     if (me < 0.) b.exhaust = get(p.exhaust_out,oa);
     // In enthalpy mode use the same h(T,x) as air transport. Derive exhaust
     // temperature from the opposing enthalpy transfer and water transfer.
-    if (moistEnthalpy && ms > 0. && me > 0.) {
-        const auto wet = equilibrateMoistRecovery(oa,ra,b.supply,b.exhaust,te,xe);
+    if ((moistEnthalpy || sensibleLiquidRecovery) && ms > 0. && me > 0.) {
+        // In sensible mode keep the specified T/X exchange law. Only
+        // the subsequent local liquid equilibrium uses air + drain enthalpy.
+        const auto wet = moistEnthalpy
+            ? equilibrateMoistRecovery(oa,ra,b.supply,b.exhaust,te,xe)
+            : MoistRecoveryEquilibrium{equilibrateLiquid(b.supply),equilibrateLiquid(b.exhaust)};
         b.supply = wet.supply.air;
         b.exhaust = wet.exhaust.air;
         b.supplyLiquid = ms * wet.supply.liquid;
@@ -224,14 +239,14 @@ Boundaries calculate(const VertexProperties& node, const HrvParams& p,
 // A visitor lets both the residual check and boundary update use the same law.
 template<class Visit>
 void forEachBoundary(const ThermalNetwork& thermal, const VentilationNetwork& vent,
-                     bool moistEnthalpy, Visit visit) {
+                     bool moistEnthalpy, bool sensibleLiquidRecovery, Visit visit) {
     const auto& g = thermal.getGraph();
     const auto& keys = thermal.getKeyToVertex();
     for (auto v : boost::make_iterator_range(boost::vertices(g))) {
         const auto& node = g[v];
         if (node.type != "hrv" || !keys.count(node.outside_node) || !keys.count(node.in_node)) continue;
         const auto p = readParams(node);
-        const auto b = calculate(node,p,thermal,vent,moistEnthalpy);
+        const auto b = calculate(node,p,thermal,vent,moistEnthalpy,sensibleLiquidRecovery);
         visit(v,b.supply,b);
         const auto ea = keys.find(p.exhaust_node);
         if (ea != keys.end()) visit(ea->second,b.exhaust,b);
@@ -244,9 +259,9 @@ void updateSupplyBoundaries(ThermalNetwork& thermal,
                                      const VentilationNetwork& vent,
                                      bool moistEnthalpy,
                                      std::ostream& logs, int logVerbosity,
-                                     bool updateTemperature, bool updateHumidity) {
+                                     bool updateTemperature, bool updateHumidity, bool sensibleLiquidRecovery) {
     auto& g = thermal.getGraph();
-    forEachBoundary(thermal,vent,moistEnthalpy,[&](Vertex v, AirState next, const Boundaries& b) {
+    forEachBoundary(thermal,vent,moistEnthalpy,sensibleLiquidRecovery,[&](Vertex v, AirState next, const Boundaries& b) {
         auto& node = g[v];
         if (updateTemperature) node.current_t = next.t;
         if (updateHumidity) node.current_x = next.x;
@@ -261,10 +276,10 @@ void updateSupplyBoundaries(ThermalNetwork& thermal,
 }
 
 BoundaryError boundaryError(const ThermalNetwork& thermal, const VentilationNetwork& vent,
-                            bool moistEnthalpy, std::ostream* diagnostics) {
+                            bool moistEnthalpy, std::ostream* diagnostics, bool sensibleLiquidRecovery) {
     BoundaryError error;
     const auto& g = thermal.getGraph();
-    forEachBoundary(thermal,vent,moistEnthalpy,[&](Vertex v, AirState next, const Boundaries& b) {
+    forEachBoundary(thermal,vent,moistEnthalpy,sensibleLiquidRecovery,[&](Vertex v, AirState next, const Boundaries& b) {
         const double dt = next.t-g[v].current_t;
         const double dx = next.x-g[v].current_x;
         error.temperature = std::max(error.temperature,std::abs(dt));

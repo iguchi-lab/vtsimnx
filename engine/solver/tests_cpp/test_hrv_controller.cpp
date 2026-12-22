@@ -542,6 +542,22 @@ int main() {
     const auto es = boost::edge(vent.getKeyToVertex().at("OA"),
                                 vent.getKeyToVertex().at("HRV1"),vent.getGraph()).first;
     auto& supplyFlow = vent.getGraph()[es];
+    // In a sensible room calculation the dry exchange is unchanged,
+    // but a wet outlet must conserve local air + liquid enthalpy.
+    const auto dry=hrv::dryRecoveryRows({5.,.003},{20.,.012},ms,me,.8,0.,false);
+    expectNear(dry.supply.state.t,11.,1e-12,"sensible dry supply");
+    expectNear(dry.exhaust.state.t,8.,1e-12,"sensible dry exhaust");
+    const auto local=hrv::equilibrateLiquid(dry.exhaust.state);
+    hrv::updateSupplyBoundaries(thermal,vent,false,logs,2,true,true,true);
+    expectNear(ea.current_t,local.air.t,1e-9,"sensible local liquid T");
+    expectNear(ea.current_x,local.air.x,1e-12,"sensible local liquid X");
+    expectTrue(local.liquid>0. && local.air.t>dry.exhaust.state.t,"positive liquid and latent warming");
+    expectNear(hrv::liquidEnergyRow(dry.exhaust.state,{ea.current_t,ea.current_x}).residual,
+               0.,1e-7,"local energy including drain");
+    const auto localError=hrv::boundaryError(thermal,vent,false,nullptr,true);
+    expectNear(localError.temperature,0.,1e-12,"same local boundary T");
+    expectNear(localError.humidity,0.,1e-12,"same local boundary X");
+
     hrv::updateSupplyBoundaries(thermal,vent,true,logs,2);
     const double wetT=ea.current_t, wetX=ea.current_x;
     expectTrue(wetT>0. && wetX>0. && wetX<.012,"nonfrozen wet exhaust");
