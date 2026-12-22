@@ -1,0 +1,75 @@
+name: PTX retained observation fixed SHA all-main-input verification
+on:
+  push:
+    branches: [ptx-direct-observation-all-input-validation]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  survey:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      PYTHONPATH: ".:engine"
+      VTSIMNX_PTX_REJECTION_DIAGNOSTIC: "1"
+      PYTHONHASHSEED: "0"
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 237cf78eac3883ab478d819b1da254e9a48342fe
+      - uses: actions/checkout@v4
+        with:
+          ref: b1a2f10aaab39b1ff70dc5dc7f3908b8fe6de86b
+          path: pinned-probe
+          sparse-checkout: scripts/ptx_strict_probe.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 51168436171
+          name: strict-binary
+          path: strict
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50969988116
+          name: solver-release
+          path: base
+      - run: |
+          test "$(git rev-parse HEAD)" = "237cf78eac3883ab478d819b1da254e9a48342fe"
+          bash engine/scripts/install_solver_apt_deps.sh
+          python -m pip install ".[dev,engine]"
+          chmod +x strict/vtsimnx_solver base/vtsimnx_solver
+          sha256sum strict/vtsimnx_solver base/vtsimnx_solver
+          cp pinned-probe/scripts/ptx_strict_probe.py scripts/ptx_strict_probe.py
+          test "$(git hash-object scripts/ptx_strict_probe.py)" = "34ada6e171f7331774e768482be79dd5dbcbfce9"
+      - name: Record every main input using the pinned main solver
+        run: |
+          mkdir -p engine/build
+          cp base/vtsimnx_solver engine/build/
+          python engine/tools/compare_solvers.py record --solver engine/build/vtsimnx_solver --cases "$PWD/cases"
+          (cd engine && python -m pytest tests_py -q -m "not perf" -n logical --dist worksteal) || echo '::warning::Check collected count'
+          python engine/tools/compare_solvers.py restore --solver engine/build/vtsimnx_solver
+          python engine/tools/compare_solvers.py houses --cases "$PWD/cases"
+      - name: Inventory all outcomes and require the unchanged main-success count
+        run: |
+          sed -i 's/\[PTX demand\]/[PTX numerical retry]/g' scripts/ptx_strict_probe.py
+          python -m scripts.ptx_strict_probe regression 0
+          python - <<'PY'
+          import json
+          rows=[json.loads(l) for l in open("results.jsonl") if l.strip()]
+          base=[r for r in rows if r["base"]]
+          print("INPUT_AUDIT",{"all":len(rows),"base":len(base),"ok":sum(r["ok"] for r in base),"changed":sum(r.get("changed",False) for r in base)})
+          assert len(rows)==2365 and len(base)==2338 and all(r["ok"] for r in base)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: strict-regression-0
+          path: results.jsonl
+          if-no-files-found: error
