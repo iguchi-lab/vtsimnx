@@ -1,0 +1,195 @@
+diff --git a/engine/solver/core/dry_coupling.cpp b/engine/solver/core/dry_coupling.cpp
+index 93251c4..f11cfe2 100644
+--- a/engine/solver/core/dry_coupling.cpp
++++ b/engine/solver/core/dry_coupling.cpp
+@@ -383,10 +383,7 @@ struct Model {
+         }
+         const auto& topo=net.directTContext().topology;
+         for (Vertex v : topo.vapourOnlyVertices) {
+-            const auto& node=tg[v];
+-            const double mass=node.moisture_capacity>0. ? node.moisture_capacity :
+-                archenv::DENSITY_DRY_AIR*node.v;
+-            water->storage[v]+=mass/water->dt;
++            water->storage[v]+=tg[v].effectiveMoistureCapacity()/water->dt;
+         }
+         // Use exactly the same storage coefficient and duplicate-capacity
+         // suppression as the common DirectT assembly.
+@@ -527,9 +524,7 @@ struct Model {
+     // Match the production water equation: storage rows use dt/C,
+     // algebraic mixing rows remain in kg/s.
+     double waterRowScale(Vertex v) const {
+-        const auto& node=tg[v];
+-        const double capacity=node.moisture_capacity>0. ? node.moisture_capacity :
+-            archenv::DENSITY_DRY_AIR*node.v;
++        const double capacity=tg[v].effectiveMoistureCapacity();
+         return capacity>0. ? water->dt/capacity : 1.;
+     }
+ 
+@@ -607,27 +602,44 @@ struct Model {
+                 out.wetRecovery=std::move(desired);
+                 continue;
+             }
+-            if (density) {
+-                Vec x(result.humidities);
+-                double change=0.;
+-                for (Vertex v : ctx.updateVertices) {
+-                    x[ctx.rowByVertex.at(v)]=sampled[v];
+-                    change=std::max(change,std::abs(sampled[v]-out.humidity[v]));
+-                }
+-                if (change>std::min(1e-13,tol)) continue;
++            if (!waterResponse(y,out,cooling,sensitivity)) return false;
++            if (!density) return true;
++            const int n=result.humidities;
++            Vec x(n), residual(n);
++            for (Vertex v : ctx.updateVertices) {
++                const int r=ctx.rowByVertex.at(v);
++                x[r]=sampled[v];
++                residual[r]=out.humidity[v]-x[r];
++            }
++            // Use the same implicit derivative for the nonlinear water
++            // correction and for elimination into the P,T Jacobian.
++            const Mat lhs=Mat::Identity(n,n)-sensitivity.rightCols(n);
++            const auto lu=lhs.fullPivLu();
++            if (!lu.isInvertible()) return false;
++            if (residual.lpNorm<Eigen::Infinity>()<=std::min(1e-13,tol)) {
+                 Vec defect=ctx.matrix*x-ctx.rhs;
+                 if (cooling) for (std::size_t k=0;k<cooling->units.size();++k)
+                     defect[ctx.rowByVertex.at(cooling->units[k].unit)]+=cooling->loads[k].condensationRateKgPerS;
+                 const double norm=ctx.rhs.norm(), err=defect.norm();
+-                if (!std::isfinite(err) || err>(norm>0. ? tol*norm : tol)) continue;
++                if (!std::isfinite(err) || err>(norm>0. ? tol*norm : tol)) return false;
+                 out.humidity.swap(sampled);
++                const Mat direct=sensitivity.leftCols(np+nt);
++                sensitivity=lu.solve(direct);
++                const double error=(lhs*sensitivity-direct).norm(), scale=direct.norm();
++                return sensitivity.allFinite() && std::isfinite(error) && error<=(scale>0. ? tol*scale : tol);
++            }
++            const Vec delta=lu.solve(residual);
++            if (!delta.allFinite()) return false;
++            for (Vertex v : ctx.updateVertices) {
++                const int r=ctx.rowByVertex.at(v);
++                out.humidity[v]=std::max(0.,x[r]+delta[r]);
+             }
+-            return waterSensitivity(y,out,cooling,sensitivity);
+         }
+         return false;
+     }
+ 
+-    bool waterSensitivity(const Vec& y, const Evaluation& out,
++    // Compute F_PT and (for variable density) F_X of X = F(P,T,X).
++    bool waterResponse(const Vec& y, const Evaluation& out,
+             const std::optional<core::humidity::ReducedFleetWater>& cooling, Mat& sensitivity) const {
+         auto& ctx=water->network.humiditySolverContext();
+         const int n=static_cast<int>(ctx.updateVertices.size());
+@@ -676,16 +688,7 @@ struct Model {
+         if (!std::isfinite(err) || err>(norm>0. ? tol*norm : tol)) return false;
+         if (cooling && !core::humidity::applyReducedFleetSensitivity(*cooling,ctx,sensitivity,&massDerivative))
+             return false;
+-        if (!water->densityDependent) return true;
+-        // X = F(P,T,X). The columns above include both coil and HRV
+-        // responses. Solve (I - F_X) dX = F_PT without a second coil law.
+-        const Mat lhs=Mat::Identity(n,n)-sensitivity.rightCols(n);
+-        const Mat direct=sensitivity.leftCols(np+nt);
+-        const auto lu=lhs.fullPivLu();
+-        if (!lu.isInvertible()) return false;
+-        sensitivity=lu.solve(direct);
+-        const double error=(lhs*sensitivity-direct).norm(), scale=direct.norm();
+-        return sensitivity.allFinite() && std::isfinite(error) && error<=(scale>0. ? tol*scale : tol);
++        return true;
+     }
+ 
+     double humidityAt(const Evaluation& ev, Vertex v) const {
+diff --git a/engine/solver/core/humidity/coil_boundary.h b/engine/solver/core/humidity/coil_boundary.h
+index 8a39d63..babfa77 100644
+--- a/engine/solver/core/humidity/coil_boundary.h
++++ b/engine/solver/core/humidity/coil_boundary.h
+@@ -75,8 +75,7 @@ inline std::optional<CoilWaterResponse> coilWaterResponse(
+     } else {
+         // A known supply appears in the RHS of all downstream rows.
+         for (auto v : ctx.updateVertices) {
+-            const double cap = graph[v].moisture_capacity > 0 ? graph[v].moisture_capacity
+-                : graph[v].v * PhysicalConstants::DENSITY_DRY_AIR;
++            const double cap = graph[v].effectiveMoistureCapacity();
+             for (const auto& [src, rate] : terms.inflow[v])
+                 if (src == ac) rhs[ctx.rowByVertex.at(v)] += rate * (cap > 0 ? dt / cap : 1.);
+         }
+diff --git a/engine/solver/core/humidity/humidity_coupling.cpp b/engine/solver/core/humidity/humidity_coupling.cpp
+index 0fd49ea..470df11 100644
+--- a/engine/solver/core/humidity/humidity_coupling.cpp
++++ b/engine/solver/core/humidity/humidity_coupling.cpp
+@@ -112,7 +112,7 @@ struct MoistureRow {
+ MoistureRow moistureRow(const Graph& graph, const HumidityNetworkTerms& terms, Vertex v) {
+     const auto& node = graph[v];
+     const auto it = terms.genByVertex.find(v);
+-    return {node.moisture_capacity > 0.0 ? node.moisture_capacity : PhysicalConstants::DENSITY_DRY_AIR * node.v,
++    return {node.effectiveMoistureCapacity(),
+             it == terms.genByVertex.end() ? 0.0 : it->second};
+ }
+ 
+diff --git a/engine/solver/core/humidity/room_condensation.h b/engine/solver/core/humidity/room_condensation.h
+index 67c7972..c1d9411 100644
+--- a/engine/solver/core/humidity/room_condensation.h
++++ b/engine/solver/core/humidity/room_condensation.h
+@@ -115,8 +115,7 @@ public:
+             for (Eigen::Index j = 0; j < size; ++j) {
+                 const auto& d = *active[j];
+                 const auto& n = graph[d.air];
+-                const double cap = n.moisture_capacity > 0 ? n.moisture_capacity
+-                    : PhysicalConstants::DENSITY_DRY_AIR * n.v;
++                const double cap = n.effectiveMoistureCapacity();
+                 Eigen::VectorXd rhs = Eigen::VectorXd::Zero(linear.rhs.size());
+                 if (!linear.fixedHumidityVertices.count(d.air))
+                     rhs[linear.rowByVertex.at(d.air)] = dt / cap;
+diff --git a/engine/solver/core/thermal/thermal_solver_linear_direct.cpp b/engine/solver/core/thermal/thermal_solver_linear_direct.cpp
+index 41c4a92..3e6be75 100644
+--- a/engine/solver/core/thermal/thermal_solver_linear_direct.cpp
++++ b/engine/solver/core/thermal/thermal_solver_linear_direct.cpp
+@@ -514,8 +514,7 @@ void prepareMoistStorage(ThermalNetwork& network, const SimulationConstants& con
+         !ctx.topology.vapourOnlyVertices.empty() && constants.timestep > 0) {
+         vapour.resize(curV);
+         for (Vertex v : ctx.topology.vapourOnlyVertices) {
+-            const double mass = graph[v].moisture_capacity > 0. ? graph[v].moisture_capacity
+-                : archenv::DENSITY_DRY_AIR * graph[v].v;
++            const double mass = graph[v].effectiveMoistureCapacity();
+             const double rate = mass / constants.timestep;
+             const double x0 = xn->at(v), x = graph[v].current_x;
+             const double t0 = ctx.unconstrainedTemperatureReference.at(v);
+diff --git a/engine/solver/simulation_runner.cpp b/engine/solver/simulation_runner.cpp
+index 6fda1e1..6c724ed 100644
+--- a/engine/solver/simulation_runner.cpp
++++ b/engine/solver/simulation_runner.cpp
+@@ -131,8 +131,7 @@ bool acceptedStateConverged(simulation::Context& ctx,
+         for (auto v : terms.updateVertices) {
+             if (couplingHumidityUnphysical(graph[v].current_x)) return false;
+             const size_t i = static_cast<size_t>(v);
+-            const double capacity = graph[v].moisture_capacity > 0.0
+-                ? graph[v].moisture_capacity : PhysicalConstants::DENSITY_DRY_AIR * graph[v].v;
++            const double capacity = graph[v].effectiveMoistureCapacity();
+             double diagonal = capacity / ctx.constants.timestep + terms.outSum[i];
+             for (const auto& link : terms.moistureLinks[i]) diagonal += link.second;
+             const double explained = water.residual[i] + idealRemovalAt(v);
+diff --git a/engine/solver/types/graph_types.h b/engine/solver/types/graph_types.h
+index 26e5e42..0706b6f 100644
+--- a/engine/solver/types/graph_types.h
++++ b/engine/solver/types/graph_types.h
+@@ -10,6 +10,7 @@
+ #include <boost/graph/adjacency_list.hpp>
+ #include <nlohmann/json.hpp>
+ 
++#include "types/common_types.h"
+ #include "types/aircon_types.h"
+ #include "types/aircon_control_state.h"
+ #include "types/aircon_mode_enums.h"
+@@ -74,8 +75,11 @@ struct VertexProperties {
+     // 材料側などの含湿状態（Phase1 湿気回路網）
+     std::vector<double> w;
+     double current_w = 0.0;
+-    // 湿気容量 [kg/(kg/kg)]（0以下は容量なしとして扱う）
++    // 湿気容量 [kg/(kg/kg)]。正の指定値がなければ室容積から求める。
+     double moisture_capacity = 0.0;
++    double effectiveMoistureCapacity() const {
++        return moisture_capacity > 0.0 ? moisture_capacity : PhysicalConstants::DENSITY_DRY_AIR * v;
++    }
+     std::vector<double> c;
+     double current_c = 0.0;
+     // 濃度の沈着率 [1/s]（濃度計算用）

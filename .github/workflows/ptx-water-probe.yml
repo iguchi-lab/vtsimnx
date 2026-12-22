@@ -24,7 +24,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: 5e6950fa4e8facc7ee2d1374f0848ae841dae2ca
+          ref: 95f8a7a1dcd030240f29278cc25f7de674a65cbd
           path: candidate
           persist-credentials: false
       - uses: actions/setup-python@v5
@@ -48,6 +48,7 @@ jobs:
           python -m scripts.paired_tokyo --verify-weather
       - name: Instrument the candidate copy
         run: |
+          git -C candidate apply ../scripts/ptx_water.patch
           python -m scripts.ptx_water_probe instrument
           cd candidate/engine
           cmake -S solver -B build-solver -DCMAKE_BUILD_TYPE=Release -DVTSIMNX_BUILD_CPP_TESTS=ON -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
