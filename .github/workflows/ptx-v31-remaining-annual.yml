@@ -1,0 +1,82 @@
+name: PTX V31 remaining 74 annual conditions fixed SHA
+on:
+  push:
+    branches: [ptx-v31-remaining-annual-validation]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  survey:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {system: 05p, gap: 0.5}
+          - {system: 05p, gap: 1}
+          - {system: 05p, gap: 2}
+          - {system: 05p, gap: 4}
+          - {system: ac4, gap: 0}
+          - {system: ac4, gap: 0.5}
+          - {system: ac4, gap: 1}
+          - {system: ac4, gap: 2}
+          - {system: ac4, gap: 4}
+    env:
+      PYTHONPATH: ".:engine"
+      VTSIMNX_PTX_REJECTION_DIAGNOSTIC: "1"
+      PYTHONHASHSEED: "0"
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: e3bcabed1f06081f577b5d58fad9b1c5b6d335db
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 51153188135
+          name: strict-binary
+          path: strict
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50784201444
+          name: pinned-tokyo-weather
+          path: .
+      - name: Verify fixed V31 source and solver
+        run: |
+          test "$(git rev-parse HEAD)" = "e3bcabed1f06081f577b5d58fad9b1c5b6d335db"
+          bash engine/scripts/install_solver_apt_deps.sh
+          python -m pip install ".[dev,engine]"
+          chmod +x strict/vtsimnx_solver
+          sha256sum strict/vtsimnx_solver
+          strings strict/vtsimnx_solver | grep PTX_ONLY
+      - name: Independent annual inventory (nonoverlapping with previously launched 30)
+        run: |
+          sed -i 's/\[PTX demand\]/[PTX numerical retry]/g' scripts/ptx_strict_probe.py
+          python -m scripts.ptx_strict_probe ${{ matrix.system }} ${{ matrix.gap }}
+      - name: Require each annual condition present and physical
+        if: always()
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          rows=[json.loads(x) for x in Path("results.jsonl").read_text().splitlines() if x]
+          identities={(x["system"],x["gap"],x["grade"],x["density"],x["method"]) for x in rows}
+          assert len(identities)==len(rows)
+          expected=10 if "${{ matrix.gap }}" == "0" else 8
+          counts={"rows":len(rows),"expected":expected,"ok":sum(x["ok"]==True for x in rows),"physical":sum(x["ok"]==True and x["physical"]==True for x in rows)}
+          print("ANNUAL_AUDIT",json.dumps(counts),flush=True)
+          assert counts["rows"]==expected
+          assert counts["physical"]==expected
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: strict-${{ matrix.system }}-${{ matrix.gap }}
+          path: results.jsonl
+          if-no-files-found: error
