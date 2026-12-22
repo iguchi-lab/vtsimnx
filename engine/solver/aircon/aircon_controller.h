@@ -201,6 +201,7 @@ private:
         const RuntimeContext& context,
         const aircon::latent::LatentProcessResult& loads,
         bool serializeCapacitySearch, std::size_t runningUnits,
+        bool ptxCapacityLimited,
         std::string& capacitySearchKey,
         std::optional<double>& pendingRecovery,
         std::ostream& logs,

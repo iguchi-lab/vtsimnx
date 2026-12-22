@@ -130,6 +130,18 @@ struct CapacityTrial {
     const aircon::capacity::CapacityBracketMap& brackets;
     const std::string& airconKey;
 
+    bool ptxLimited(bool constrained) const {
+        return constrained && nodeProps.aircon_control_state == AirconControlState::CapacityLimited;
+    }
+
+    bool canBoost(bool exceeded, bool constrained) const {
+        // PTX satisfies a binding rating at a floating room temperature.
+        // It no longer overshoots the rating to signal insufficient airflow.
+        return (exceeded || ptxLimited(constrained)) &&
+            !aircon::humidity_control::enabled(nodeProps) &&
+            aircon::airflow::isDuctCentralModel(nodeProps);
+    }
+
     bool needsDuctFallback(double current, double rating, bool humidityCalc) const {
         // After releasing the active limit, a slower fan and new return
         // humidity can put a setpoint solution just above the rating. Keep
@@ -254,6 +266,7 @@ AirconController::CapacityUnitOutcome AirconController::advanceCapacityLimitSear
     const RuntimeContext& context,
     const aircon::latent::LatentProcessResult& loads,
     bool serializeCapacitySearch, std::size_t runningUnits,
+    bool ptxCapacityLimited,
     std::string& capacitySearchKey,
     std::optional<double>& pendingRecovery,
     std::ostream& logs,
@@ -303,27 +316,29 @@ AirconController::CapacityUnitOutcome AirconController::advanceCapacityLimitSear
     if (nodeProps.aircon_step.humidity_overcool_hold && timestep_.capacityLimitBracket.count(airconKey))
         timestep_.capacityLimitBracket.at(airconKey).interpolate = true;
     bool unitAdjusted = false;
-    if (exceeded) {
-        // Moisture can push a previously feasible Newton trial over capacity.
-        // Let the direct constraint solve run before changing the setpoint.
-        if (thermalNetwork.getLastThermalMethod() == "HVAC-Newton" &&
-            ThermalSolverLinearDirect::usesCoolingConstraint(thermalNetwork, airconKey, constants))
-            return CapacityUnitOutcome::Adjusted;
-        if (!aircon::humidity_control::enabled(nodeProps) &&
-            aircon::airflow::isDuctCentralModel(nodeProps) && equipmentMaxHeatCapacity &&
-            timestep_.capacityFlowBoost.insert(airconKey).second &&
-            tryCapacityFlowBoost(ventNetwork, nodeProps, context.operationMode, *equipmentMaxHeatCapacity,
-                                 context.fanFlowRate, ductCoolingFallback)) {
-            timestep_.capacityLimitBracket.erase(airconKey);
-            nodeProps.current_pre_temp = nodeProps.current_requested_pre_temp;
-            if (outProposals) {
-                auto proposal = makeAirconStateProposalBase(airconKey, nodeProps);
-                proposal.reasons = AirconRecomputeReason::AirflowChanged;
-                outProposals->push_back(std::move(proposal));
-            }
-            writeDomainLog(logs, "空調", "能力判定: 最大側風量で要求設定を再評価 " + airconKey);
-            return CapacityUnitOutcome::FlowBoosted;
+    // An exact PTX capacity point is already below the physical rating.
+    // If no bounded variable-speed search owns the fan, retain the same
+    // max-side retry used by the controller for an over-capacity trial.
+    // The latch survives until the next timestep, including the trial
+    // where the increased airflow restores the requested room temperature.
+    if (exceeded && thermalNetwork.getLastThermalMethod() == "HVAC-Newton" &&
+        ThermalSolverLinearDirect::usesCoolingConstraint(thermalNetwork, airconKey, constants))
+        return CapacityUnitOutcome::Adjusted;
+    if (policy.canBoost(exceeded, ptxCapacityLimited) && equipmentMaxHeatCapacity &&
+        timestep_.capacityFlowBoost.insert(airconKey).second &&
+        tryCapacityFlowBoost(ventNetwork, nodeProps, context.operationMode, *equipmentMaxHeatCapacity,
+                             context.fanFlowRate, ductCoolingFallback || policy.ptxLimited(ptxCapacityLimited))) {
+        timestep_.capacityLimitBracket.erase(airconKey);
+        nodeProps.current_pre_temp = nodeProps.current_requested_pre_temp;
+        if (outProposals) {
+            auto proposal = makeAirconStateProposalBase(airconKey, nodeProps);
+            proposal.reasons = AirconRecomputeReason::AirflowChanged;
+            outProposals->push_back(std::move(proposal));
         }
+        writeDomainLog(logs, "空調", "能力判定: 最大側風量で要求設定を再評価 " + airconKey);
+        return CapacityUnitOutcome::FlowBoosted;
+    }
+    if (exceeded) {
         if (aircon::humidity_control::enabled(nodeProps) &&
             !timestep_.capacityLimitBracket.count(airconKey)) {
             timestep_.capacityLimitBracket[airconKey] = humidityCapacityBracket(
@@ -566,7 +581,8 @@ bool AirconController::checkAndAdjustCapacity(ThermalNetwork& thermalNetwork,
         std::optional<double> pendingRecovery;
         const auto outcome = advanceCapacityLimitSearch(
             thermalNetwork, constants, ventNetwork, airconKey, nodeProps, context, candidate.loads,
-            serializeCapacitySearch, runningUnits, capacitySearchKey, pendingRecovery, logs, outProposals);
+            serializeCapacitySearch, runningUnits, ductCapacityLimited && (!point || !point->ownsSpeed()),
+            capacitySearchKey, pendingRecovery, logs, outProposals);
         if (pendingRecovery) pendingHumidityCapacityRecovery[airconKey] = *pendingRecovery;
         if (outcome == CapacityUnitOutcome::FlowBoosted || outcome == CapacityUnitOutcome::Adjusted)
             adjustmentMade = true;
