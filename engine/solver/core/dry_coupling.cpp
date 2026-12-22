@@ -2141,6 +2141,25 @@ static bool isDirectMethod(Method method) {
     return method != Method::Newton;
 }
 
+// X is downstream only if neither transport nor an active equipment
+// constraint depends on it. A sensible room heat balance does not make
+// the coil's return humidity and capacity independent. Use the existing
+// exact water-block elimination wherever the topology supports it, even
+// if the independent room heat equation uses dry specific heat.
+static bool eliminateWaterForTrial(const SimulationConstants& c, const ThermalNetwork& thermal,
+                                   Method method, bool duct, bool controls) {
+    if (c.needsCoupledHumidity()) return true;
+    if (!controls || duct || method!=Method::CoupledNewton || !c.humidityCalc ||
+        !reducedMoistTopology(thermal)) return false;
+    const auto& g=thermal.getGraph();
+    for (auto v : boost::make_iterator_range(boost::vertices(g))) {
+        const auto& ac=g[v];
+        if (ac.type=="aircon" && ac.on &&
+            (ac.in_node!=ac.set_node || aircon::capacity::usesRoomEnthalpy(ac))) return true;
+    }
+    return false;
+}
+
 static bool supportsTrial(const SimulationConstants& c, Method method, bool duct) {
     if (c.needsCoupledHumidity())
         return method == Method::CoupledNewton && !duct && supportsWaterElimination(c);
@@ -2200,9 +2219,7 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
         return result;
     };
     const bool coupled = method == Method::CoupledNewton;
-    // For sensible heat with fixed density the X block is downstream of P,T.
-    // Eliminate X inside Newton whenever pressure or heat depends on it.
-    const bool eliminateWater = constants.needsCoupledHumidity();
+    const bool eliminateWater = eliminateWaterForTrial(constants,thermal,method,solveDuct,controlOnly != nullptr);
     if (!supportsTrial(constants,method,solveDuct)) return reject("unsupported_mode");
     auto& graph = vent.getGraph();
     const bool direct = isDirectMethod(method);
@@ -2334,7 +2351,9 @@ bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
                                    profile ? &*profile : nullptr, solveDuct,
                                    refreshLimit && *refreshLimit, humidity, appliedPhaseHeat, controlOnly);
     if (profile) profile->enter(NewtonProfile::Control);
-    if (downstreamHumidity && result.accepted)
+    // Reduced sensible-equipment trials already committed their recovered
+    // boundaries and duty. Do not overwrite them with the lagged dry path.
+    if (downstreamHumidity && result.accepted && result.humidities==0)
         finalizeDryTransport(thermal,vent,constants,logs,result);
     if (fanLoads) *fanLoads = std::move(result.fanLoads);
     if (rejection) *rejection = result.rejection;

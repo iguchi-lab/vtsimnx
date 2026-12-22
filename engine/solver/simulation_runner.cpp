@@ -404,7 +404,9 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
         captureTimestepInitialState(ctx.thermal, ctx.constants.humidityCalc);
     ThermalSolverLinearDirect::captureUnconstrainedTemperatureReference(ctx.thermal);
 
-    if (ctx.constants.needsCoupledHumidity() && ctx.constants.humidityCalc) {
+    // The same X_n is required by any exact water-block reduction,
+    // including sensible heat with humidity-dependent equipment.
+    if (ctx.constants.humidityCalc) {
         ctx.thermal.setMoistEnthalpyHumidityXn(initial.humidityX);
     } else {
         ctx.thermal.clearMoistEnthalpyHumidityXn();
