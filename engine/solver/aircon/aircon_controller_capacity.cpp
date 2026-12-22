@@ -115,11 +115,20 @@ bool usesDuctEnthalpy(const VertexProperties& unit) {
          (unit.current_mode == AirconRequestedMode::Cooling && aircon::airflow::ductCoolingLimitEnabled()));
 }
 
+bool outerHumiditySearchOwned(const VertexProperties& unit) {
+    return unit.aircon_step.humidity_overcool_hold &&
+           !aircon::capacity::ptxHumidityCapacityRequested(unit);
+}
+
+bool usesEquipmentEnthalpy(const VertexProperties& unit) {
+    return aircon::capacity::usesRoomEnthalpy(unit) ||
+           aircon::capacity::ptxHumidityCapacityRequested(unit);
+}
+
 bool canReopenHumiditySearch(const VertexProperties& unit, double flow,
                              const aircon::capacity::CapacityBracketMap& brackets,
                              const std::string& key) {
-    return unit.aircon_step.humidity_overcool_hold &&
-           !aircon::capacity::ptxHumidityCapacityRequested(unit) &&
+    return outerHumiditySearchOwned(unit) &&
            unit.aircon_control_state == AirconControlState::CapacityLimited &&
            !brackets.count(key) && flow > aircon::tol::kHasFlowM3s;
 }
@@ -570,8 +579,7 @@ bool AirconController::checkAndAdjustCapacity(ThermalNetwork& thermalNetwork,
         // after an ordinary fallback or a fan correction. The existing bracket
         // re-solves the network at a relaxed setpoint instead of clipping T.
         nodeProps.aircon_step.rac_enthalpy_load = checkEnthalpy &&
-            (aircon::capacity::usesRoomEnthalpy(nodeProps) ||
-             aircon::capacity::ptxHumidityCapacityRequested(nodeProps)) &&
+            usesEquipmentEnthalpy(nodeProps) &&
             context.airFlowRate > aircon::tol::kHasFlowM3s;
         const bool ductEnthalpy = usesDuctEnthalpy(nodeProps);
         if ((constants.humidityCalc && (aircon::capacity::heatingConstraintEnabled(nodeProps) || ductEnthalpy)) ||
