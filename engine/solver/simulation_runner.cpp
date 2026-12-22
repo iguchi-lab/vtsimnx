@@ -483,7 +483,8 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
     const bool tryRestart = airconCount == 1 && ctx.constants.temperatureCalc &&
         ctx.constants.pressureCalc && ctx.constants.humidityCalc &&
         aircon::airflow::DuctOperatingPoint::enabled(ctx.constants.moistEnthalpyEnabled);
-    const bool findSpeed = tryRestart && !ctx.constants.moistEnthalpyEnabled;
+    const bool findSpeed = tryRestart && !ctx.constants.moistEnthalpyEnabled &&
+        aircon::airflow::DuctOperatingPoint::optionalCapacitySearchEnabled(ctx.constants.moistEnthalpyEnabled);
     if (airconCount && simulation::AirconProfile::enabled()) metrics->airconProfile.emplace();
     auto* trace = metrics->airconProfile ? &*metrics->airconProfile : nullptr;
     if (airconCount == 1) {
