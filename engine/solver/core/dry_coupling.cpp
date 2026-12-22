@@ -1768,18 +1768,32 @@ Mat numericalJacobian(const Model& model, const Vec& y, const Evaluation& ev, in
 }
 
 // LM on the same PTX equations from the first iteration. Equilibrate
-// Jacobian rows and columns for the linearized least-squares step. Do not
-// use nonlinear acceptance tolerances as linear-system conditioning scales:
-// stiff mass and heat rows can differ by many orders of magnitude.
+// Jacobian rows and columns for the normal linearized least-squares step.
+// The alternate globalization uses the existing physical residual scales
+// for both the least-squares model and its nonlinear merit. This is a
+// search metric only: acceptableResidual/checkFull are unchanged.
+double lmRowScale(const Mat& jac, int row, int np, bool physicalMerit) {
+    if (physicalMerit) return row < np ? massTol : heatTol;
+    return std::max(1e-12,jac.row(row).cwiseAbs().maxCoeff());
+}
+
+double lmMerit(const Model& model, const Evaluation& ev, int size, bool physicalMerit) {
+    if (size != ev.residual.size()) return ev.mass / massTol;
+    if (!physicalMerit) return ev.norm();
+    if (!std::isfinite(ev.norm())) return INFINITY;
+    return std::hypot(ev.residual.head(model.np).norm()/massTol,
+                     ev.residual.tail(size-model.np).norm()/heatTol);
+}
+
 bool improve(const Model& model, Vec& y, Evaluation& ev, int size, Result& result, double& damping,
-             bool numerical = false) {
+             bool numerical = false, bool physicalMerit = false) {
     const bool coupled = size == y.size();
     Vec r = ev.residual.head(size);
     Mat jac = numerical ? numericalJacobian(model,y,ev,size,result) :
         Mat(ev.jac.topLeftCorner(size,size));
     if (!r.allFinite() || !jac.allFinite()) return false;
     for (int i=0; i<size; ++i) {
-        const double scale = std::max(1e-12,jac.row(i).cwiseAbs().maxCoeff());
+        const double scale = lmRowScale(jac,i,model.np,physicalMerit);
         r[i] /= scale;
         jac.row(i) /= scale;
     }
@@ -1788,11 +1802,11 @@ bool improve(const Model& model, Vec& y, Evaluation& ev, int size, Result& resul
         scales[j] = std::max(jac.col(j).norm(),1.);
         jac.col(j) /= scales[j];
     }
-    const double before = coupled ? ev.norm() : ev.mass / massTol;
+    const double before = lmMerit(model,ev,size,physicalMerit);
     if (!r.allFinite() || !std::isfinite(before) || !(before > 0.)) return false;
     // Positive damping from the first solve; augmented QR avoids J^T J.
-    // The maximum normalized physical residual remains the line-search
-    // merit; only the linear-system equilibration changes.
+    // The alternate merit changes globalization, never the final acceptance
+    // norm or any physical residual.
     Mat augmented = Mat::Zero(2*size,size);
     augmented.topRows(size) = jac;
     Vec rhs = Vec::Zero(2*size);
@@ -1807,11 +1821,15 @@ bool improve(const Model& model, Vec& y, Evaluation& ev, int size, Result& resul
                 candidate[model.np+model.nt+1] = std::min(candidate[model.np+model.nt+1],1.);
             if (!valid(candidate,model.nt,model.duct.has_value())) continue;
             auto trial = model.evaluate(candidate,result,!coupled);
-            const double after = coupled ? trial.norm() : trial.mass / massTol;
-            if (after < (1.-.1*scale)*before) {
+            const double after = lmMerit(model,trial,size,physicalMerit);
+            const double limit = physicalMerit
+                ? before-.1*std::max(0.,before-(r+jac*(scale*step.cwiseProduct(scales))).norm())
+                : (1.-.1*scale)*before;
+            if (after < limit) {
                 y.swap(candidate);
                 ev = std::move(trial);
-                damping = std::max(1e-28,std::min(1e-16,damping*.01));
+                damping = physicalMerit ? std::max(1e-28,damping*.1) :
+                    std::max(1e-28,std::min(1e-16,damping*.01));
                 return true;
             }
         }
@@ -1826,18 +1844,27 @@ bool improve(const Model& model, Vec& y, Evaluation& ev, int size, Result& resul
 struct LmProgress {
     double damping = 1e-20;
     int slow = 0;
+    bool physicalMerit = false;
 };
 
 bool updateLm(const Model& model, Vec& y, Evaluation& ev, int size, Result& result, LmProgress& state) {
     const bool coupled = size==y.size();
-    const double before = coupled ? ev.norm() : ev.mass;
     const bool refresh = state.slow >= 3;
-    if (refresh) state.damping = 1e-20;
-    if (!improve(model,y,ev,size,result,state.damping,refresh)) {
-        state.damping = 1e-20;
-        if (!improve(model,y,ev,size,result,state.damping,!refresh)) return false;
+    if (coupled && refresh && !state.physicalMerit) {
+        // The row-equilibrated Newton model can stagnate when its descent
+        // direction conflicts with the physical max-residual merit.
+        // Keep one consistent weighted merit after switching, rather
+        // than oscillating between two different nonlinear objectives.
+        state.physicalMerit = true;
+        state.damping = 1e-8;
     }
-    const double after = coupled ? ev.norm() : ev.mass;
+    if (refresh && !state.physicalMerit) state.damping = 1e-20;
+    const double before = lmMerit(model,ev,size,state.physicalMerit);
+    if (!improve(model,y,ev,size,result,state.damping,refresh,state.physicalMerit)) {
+        state.damping = state.physicalMerit ? 1e-8 : 1e-20;
+        if (!improve(model,y,ev,size,result,state.damping,!refresh,state.physicalMerit)) return false;
+    }
+    const double after = lmMerit(model,ev,size,state.physicalMerit);
     state.slow = after > .95*before ? state.slow+1 : 0;
     return true;
 }
