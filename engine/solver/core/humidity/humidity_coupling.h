@@ -38,6 +38,7 @@ struct HumiditySolverContext {
     std::size_t rhsOnlySolves = 0;
     std::size_t solutionReuse = 0;
     double lastRelativeResidual = 0.0;
+    bool roomCondensationActive = false; // the outer phase solver owns the saturation check
     std::unordered_map<Vertex, double> roomCondensation; // total drains by air vertex [kg/s], current attempt only
     std::unordered_set<Vertex> fixedHumidityVertices; // rows with prescribed humidity, zero drain sensitivity
 

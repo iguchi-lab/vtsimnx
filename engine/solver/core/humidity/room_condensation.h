@@ -91,8 +91,12 @@ public:
                 !explicitTransfer.count(std::minmax(a, s)))
                 drains.push_back({a, s, b.conductance / archenv::SPECIFIC_HEAT_AIR, b.unique_id});
         }
+        linear.roomCondensationActive = true;
     }
-    ~RoomCondensation() { linear.roomCondensation.clear(); }
+    ~RoomCondensation() {
+        linear.roomCondensationActive = false;
+        linear.roomCondensation.clear();
+    }
 
     bool advance(const Graph& graph, double dt, std::vector<double>& scheduled) {
         // All drains sharing a moisture network use the same isothermal

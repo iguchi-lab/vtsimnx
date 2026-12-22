@@ -278,8 +278,14 @@ double trialTemperatureRelaxation(const InnerCouplingContext& ctx,
     // gain near -1 at alpha=0.5, halving alpha gives gain near 0.
     // Require repeated same-node reversals and unresolved moisture.
     // Acceptance still tests the unrelaxed temperature and humidity.
-    if (history.humidityPending && history.oscillation.persistentCycle() &&
-        coupledIter > detail::effectiveMaxCouplingIterations(ctx.constants) / 2) {
+    // A density feedback loop can stall even when the room humidity
+    // change is below its own tolerance. Keep the coupled damping after a
+    // stall instead of alternating full and half updates.
+    const bool densityStall = ctx.constants.ventilationMoistDensity && ctx.constants.pressureCalc &&
+        coupledIter > 1 && rawTemperatureChange >= history.prevRawTemperatureChange &&
+        rawTemperatureChange > tol;
+    if (densityStall || (history.humidityPending && history.oscillation.persistentCycle() &&
+        coupledIter > detail::effectiveMaxCouplingIterations(ctx.constants) / 2)) {
         // Keep the step while the dominant node switches between
         // the room and the recovery outlet. Reset on a fan change.
         history.dampMoistureCycle = true;

@@ -1419,9 +1419,13 @@ struct Model {
             for (int i=0;i<nt;++i) {
                 const Vertex v=retained[i];
                 residual[i]+=storageCorrection(v,x[i],ev);
+                // A fixed-drain trial can cross the dew point. The active
+                // phase solve must see it before checking the final state.
                 if (tg[v].calc_x && tg[v].type=="normal" && tg[v].v>0. &&
-                    !aircon::latent::unsaturatedBeforeAndAfterSerialization(x[i],ev.humidity[v]))
-                    return false;
+                    !aircon::latent::unsaturatedBeforeAndAfterSerialization(x[i],ev.humidity[v])) {
+                    const auto& ctx=water->network.humiditySolverContext();
+                    if (!ctx.roomCondensationActive || !tg[v].calc_t || !ctx.rowByVertex.count(v)) return false;
+                }
             }
         }
         if (duct && duct->limited) {
