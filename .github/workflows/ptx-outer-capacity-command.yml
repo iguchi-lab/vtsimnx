@@ -1,0 +1,184 @@
+name: PTX outer bounded capacity command regression
+on:
+  push:
+    branches: [ptx-outer-capacity-command-validation]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    outputs:
+      binary_ready: ${{ steps.ready.outputs.binary_ready }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 6676876ffc50e90e00d839f3c04f6ffae6c8b05c
+      - run: |
+          bash engine/scripts/install_solver_apt_deps.sh
+          cmake -S engine/solver -B engine/build-solver -DCMAKE_BUILD_TYPE=Release -DVTSIMNX_BUILD_CPP_TESTS=ON
+          cmake --build engine/build-solver -j"$(nproc)"
+          git rev-parse HEAD
+          strings engine/build/vtsimnx_solver | grep PTX_ONLY
+          stat -c 'SOLVER_BYTES %s' engine/build/vtsimnx_solver
+          ldd engine/build/vtsimnx_solver | tee solver-linkage.txt
+          if grep -i ceres solver-linkage.txt; then exit 1; fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: strict-binary
+          path: engine/build/vtsimnx_solver
+          if-no-files-found: error
+      - id: ready
+        run: echo "binary_ready=true" >> "$GITHUB_OUTPUT"
+      - name: C++ regression
+        run: ctest --test-dir engine/build-solver --output-on-failure
+  formal:
+    needs: build
+    if: ${{ always() && needs.build.outputs.binary_ready == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      PYTHONPATH: ".:engine"
+      PYTHONHASHSEED: "0"
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 6676876ffc50e90e00d839f3c04f6ffae6c8b05c
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          name: strict-binary
+          path: engine/build
+      - name: Install dependencies
+        run: |
+          bash engine/scripts/install_solver_apt_deps.sh
+          python -m pip install ".[dev,engine]"
+          chmod +x engine/build/vtsimnx_solver
+      - name: Default outer HVAC control physical regression (5 separate cases)
+        working-directory: engine
+        run: |
+          test -x build/vtsimnx_solver
+          python -m pytest tools/ptx_outer_control_check.py -v --junitxml=ptx-outer-control.xml
+      - name: Formal complete candidate regression
+        if: always()
+        working-directory: engine
+        run: |
+          status=0
+          python -m pytest tests_py -q -m "not perf" -n logical --dist worksteal --tb=line --basetemp=/tmp/ptx-focus --junitxml=ptx-focus.xml > ptx-formal.log 2>&1 || status=$?
+          tail -n 60 ptx-formal.log | cut -c1-800
+          exit "$status"
+      - name: Report formal full counts
+        if: always()
+        run: |
+          python - <<'PY'
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+          f = Path('engine/ptx-focus.xml')
+          if f.exists():
+              root=ET.parse(f).getroot()
+              cases=list(root.iter('testcase'))
+              for t in cases:
+                  for k in ('failure','error','skipped'):
+                      e=t.find(k)
+                      if e is not None:
+                          print('FORMAL_RESULT',t.get('classname'),t.get('name'),k,str(e.get('message'))[:500])
+              for suite in ET.parse(f).getroot().iter('testsuite'):
+                  print('FORMAL_COUNTS', {k:suite.get(k) for k in ('tests','failures','errors','skipped')})
+              startup = [t for t in ET.parse(f).getroot().iter('testcase') if 'test_duct_startup_retry' in t.get('classname','')]
+              print('STARTUP_COUNTS', {'tests':len(startup), 'passed':sum(not any(t.find(k) is not None for k in ('failure','error','skipped')) for t in startup)})
+              for t in startup:
+                  print('STARTUP_RESULT', t.get('name'), 'pass' if not any(t.find(k) is not None for k in ('failure','error','skipped')) else 'fail')
+              assert len(cases)==2276 and all(t.find(k) is None for t in cases for k in ('failure','error','skipped'))
+          else:
+              raise AssertionError('formal XML missing')
+          PY
+      - name: Audit strict original fan law comparison
+        if: always()
+        run: |
+          python - <<'PY'
+          import xml.etree.ElementTree as ET
+          selected = [t for t in ET.parse('engine/ptx-focus.xml').getroot().iter('testcase')
+                      if t.get('name') == 'test_heat_driven_fan[auto_hvac-True-True-False]']
+          assert len(selected)==1
+          ok=not any(selected[0].find(k) is not None for k in ('failure','error','skipped'))
+          print('STRICT_FAN_CLOSURE_RESULT',ok)
+          assert ok
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: experiment-formal
+          path: |
+            engine/ptx-focus.xml
+            engine/ptx-formal.log
+            engine/ptx-outer-control.xml
+          if-no-files-found: warn
+
+
+  diagnostic:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      PYTHONPATH: ".:engine"
+      VTSIMNX_AIRCON_PROFILE: "1"
+      PYTHONHASHSEED: "0"
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: fdbc8d12d53d3e10eea939740c8da152de708c4e
+      - uses: actions/checkout@v4
+        with:
+          ref: b1a2f10aaab39b1ff70dc5dc7f3908b8fe6de86b
+          path: pinned-probe
+          sparse-checkout: engine/tools/compare_solvers.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@v4
+        with:
+          ref: b4c7c667d80082f4348ff1f54d3709505c907f42
+          path: pinned-attribution
+          sparse-checkout: scripts/ptx_manifest_attribution.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50969988116
+          name: solver-release
+          path: base
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 51168436171
+          name: strict-binary
+          path: parent
+      - uses: actions/download-artifact@v4
+        with:
+          name: strict-binary
+          path: candidate
+      - run: |
+          bash engine/scripts/install_solver_apt_deps.sh
+          python -m pip install ".[dev,engine]"
+          chmod +x base/vtsimnx_solver parent/vtsimnx_solver candidate/vtsimnx_solver
+          sha256sum base/vtsimnx_solver parent/vtsimnx_solver candidate/vtsimnx_solver
+          cp pinned-probe/engine/tools/compare_solvers.py engine/tools/compare_solvers.py
+          test "$(git hash-object engine/tools/compare_solvers.py)" = "13da530aeaea3a3d4c4d10634d083a97c4f6f81f"
+          cp pinned-attribution/scripts/ptx_manifest_attribution.py scripts/ptx_manifest_attribution.py
+          test "$(git hash-object scripts/ptx_manifest_attribution.py)" = "3d3605b7acc79588a2eefacb205a193079f294d5"
+          python -m py_compile scripts/ptx_outer_house_policy.py
+          python engine/tools/compare_solvers.py houses --cases "$PWD/cases"
+          python -m scripts.ptx_outer_house_policy
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: outer-house-policy
+          path: outer-house-policy.json
+          if-no-files-found: error
