@@ -1661,40 +1661,45 @@ bool improve(const Model& model, Vec& y, Evaluation& ev, int size, Result& resul
         scales[j] = std::max(jac.col(j).norm(),1.);
         jac.col(j) /= scales[j];
     }
-    const double before = r.squaredNorm();
-    if (!std::isfinite(before) || !(before > 0.)) return false;
-    // Solve the augmented least-squares system, not J^T J, which squares
-    // the condition number. Damping remains positive even near the root.
+    const double beforeCost = r.squaredNorm();
+    const double before = coupled ? ev.norm() : ev.mass / massTol;
+    if (!std::isfinite(beforeCost) || !(beforeCost > 0.)) return false;
+    // Solve only damped augmented systems (including the first trial).
+    // Mild initial damping preserves the useful Newton-limit direction
+    // on ordinary flow networks. Backtracking handles finite changes of
+    // active flow/equipment states without requiring excessive damping.
     Mat augmented = Mat::Zero(2*size,size);
     augmented.topRows(size) = jac;
     Vec rhs = Vec::Zero(2*size);
     rhs.head(size) = -r;
-    for (int attempt=0; attempt<18; ++attempt) {
+    for (int attempt=0; attempt<12; ++attempt) {
         augmented.bottomRows(size).diagonal().setConstant(std::sqrt(damping));
-        const Vec step = augmented.colPivHouseholderQr().solve(rhs);
-        Vec candidate = y;
-        candidate.head(size) += step.cwiseQuotient(scales);
-        if (model.duct && model.duct->useLimitStartup())
-            candidate[model.np+model.nt+1] = std::min(candidate[model.np+model.nt+1],1.);
-        if (valid(candidate,model.nt,model.duct.has_value())) {
+        const Vec step = augmented.colPivHouseholderQr().solve(rhs).cwiseQuotient(scales);
+        for (double scale=1.; scale>=1./65536; scale*=.5) {
+            Vec candidate = y;
+            candidate.head(size) += scale*step;
+            if (model.duct && model.duct->useLimitStartup())
+                candidate[model.np+model.nt+1] = std::min(candidate[model.np+model.nt+1],1.);
+            if (!valid(candidate,model.nt,model.duct.has_value())) continue;
             auto trial = model.evaluate(candidate,result,!coupled);
+            const double after = coupled ? trial.norm() : trial.mass / massTol;
+            if (!std::isfinite(after) || after > before) continue;
             Vec next = trial.residual.head(size);
             next.head(massRows) /= massTol;
             next.tail(size-massRows) /= heatTol;
-            const double after = next.squaredNorm();
-            const bool finite = coupled ? std::isfinite(trial.norm()) : std::isfinite(trial.mass);
-            if (finite && std::isfinite(after) && after < before) {
-                const Vec actualStep = (candidate.head(size)-y.head(size)).cwiseProduct(scales);
-                const double predicted = before-(r+jac*actualStep).squaredNorm();
-                const double ratio = predicted>0. ? (before-after)/predicted : 0.;
-                if (ratio > .75) damping = std::max(1e-14,damping*.2);
-                else if (ratio < .25) damping = std::min(1e12,damping*4.);
+            // The same maximum normalized residual as the convergence
+            // test must not grow; the squared residual breaks ties.
+            if (after < (1.-.1*scale)*before ||
+                next.squaredNorm() < (1.-.05*scale)*beforeCost) {
                 y.swap(candidate);
                 ev = std::move(trial);
+                // Do not carry excessively strong damping into the next
+                // iterate. Recompute it when the local direction needs it.
+                damping = std::max(1e-20,std::min(1e-12,damping*.1));
                 return true;
             }
         }
-        damping = std::min(1e12,damping*10.);
+        damping = std::min(1e12,damping*100.);
     }
     return false;
 }
@@ -1707,7 +1712,7 @@ bool seedPressure(const Model& model, Vec& y, Evaluation& ev, Result& result) {
     Vec seed = y;
     auto mass = model.evaluate(seed,result,true);
     if (!std::isfinite(mass.mass) || mass.mass <= massTol) return false;
-    double damping = 1e-6;
+    double damping = 1e-14;
     for (int k=0; k<32 && mass.mass>massTol; ++k)
         if (!improve(model,seed,mass,model.np,result,damping)) break;
     auto trial = model.evaluate(seed,result);
@@ -2144,7 +2149,7 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
     if (!valid(y,n,solveDuct)) return reject("initial_state");
     ductTrial.warmStart();
     auto ev = initialEvaluation(model,y,result);
-    double damping = 1e-6;
+    double damping = 1e-14;
     for (int it=0; it<=100; ++it) {
         result.iterations = it;
         result.massResidual = ev.mass;
@@ -2156,7 +2161,7 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
             if (polish == PolishAction::Invalid) return reject("full_balance");
             if (profile) profile->enter(NewtonProfile::Verify);
             if (solveDuct) {
-                damping = 1e-6;
+                damping = 1e-14;
                 const auto action = ductTrial.check(ev);
                 if (action == DuctTrial::Action::Reevaluate) continue;
                 if (action == DuctTrial::Action::Reject) return result;
@@ -2173,7 +2178,7 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
         }
         if (it == 100) break;
         if (!improve(model,y,ev,y.size(),result,damping)) {
-            damping = 1e-6;
+            damping = 1e-14;
             if (ev.mass > massTol && seedPressure(model,y,ev,result)) continue;
             // An infeasible setpoint may require an invalid outlet
             // temperature. A bounded trial must still prove unmet demand.
