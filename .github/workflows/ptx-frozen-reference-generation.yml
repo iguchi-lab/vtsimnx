@@ -1,0 +1,111 @@
+name: PTX immutable main reference corpus generation
+on:
+  push:
+    branches: [ptx-frozen-reference-generation]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  diagnose:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      PYTHONPATH: ".:engine"
+      PYTHONHASHSEED: "0"
+      OMP_NUM_THREADS: "1"
+      OPENBLAS_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 112921a2809b9e65d569dc624a6570bd8fc13a67
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 51126166864
+          name: strict-binary
+          path: engine/build
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50969988116
+          name: solver-release
+          path: reference-main
+      - name: Install dependencies and verify pinned binaries
+        run: |
+          bash engine/scripts/install_solver_apt_deps.sh
+          python -m pip install ".[dev,engine]"
+          chmod +x engine/build/vtsimnx_solver reference-main/vtsimnx_solver
+          git rev-parse HEAD
+          sha256sum engine/build/vtsimnx_solver reference-main/vtsimnx_solver
+          strings engine/build/vtsimnx_solver | grep PTX_ONLY
+          echo "PTX_DIAGNOSTIC_REFERENCE_EXE=$PWD/reference-main/vtsimnx_solver" >> "$GITHUB_ENV"
+      - name: Generate reference only with pinned main executable
+        run: |
+          echo "d348d40d7cf82bcbcfd47771b15b0727bd4c4ab5b760d601d59d3575183572fb  reference-main/vtsimnx_solver" | sha256sum -c -
+          echo "PTX_REFERENCE_OUTPUT=$PWD/ptx-reference-rows" >> "$GITHUB_ENV"
+          python - <<'PY'
+          from pathlib import Path
+          p = Path("engine/tests_py/physics/test_dry_coupling_default.py")
+          source = p.read_text(encoding="utf-8")
+          original = "    reference_mode = None if moist_trial else \"0\"\n    reference_key = _non_hvac_reference_key(raw, dry_storage, buffer_initial, reference_mode)\n    frozen = _non_hvac_reference_cases()[reference_key]\n    ref = frozen[\"series\"]\n    if concentration_basis:\n        tracers.append(frozen[\"tracers\"])\n    elif frozen[\"tracers\"]:\n        raise AssertionError(\"Unexpected concentration reference\")\n"
+          replacement = "    reference_mode = None if moist_trial else \"0\"\n    reference_key = _non_hvac_reference_key(raw, dry_storage, buffer_initial, reference_mode)\n    import os\n    import app.solver_runner as sr\n    candidate_exe = Path(sr.SOLVER_EXE).resolve()\n    reference_exe = Path(os.environ[\"PTX_DIAGNOSTIC_REFERENCE_EXE\"]).resolve(strict=True)\n    assert candidate_exe != reference_exe\n    with monkeypatch.context() as scoped:\n        scoped.setattr(sr, \"SOLVER_EXE\", reference_exe)\n        reference = solve(reference_mode)\n    assert Path(sr.SOLVER_EXE).resolve() == candidate_exe\n    assert \"[beta-coupling]\" not in reference[-1]\n    ref = reference[:-1]\n    nodeid = os.environ[\"PYTEST_CURRENT_TEST\"]\n    corpus = Path(os.environ[\"PTX_REFERENCE_OUTPUT\"])\n    corpus.mkdir(parents=True, exist_ok=True)\n    record = {\"key\": reference_key, \"test\": nodeid,\n              \"series\": ref, \"tracers\": tracers[0] if concentration_basis else []}\n    destination = corpus / (hashlib.sha256(nodeid.encode()).hexdigest() + \".json\")\n    destination.write_text(json.dumps(record, allow_nan=False), encoding=\"utf-8\")\n"
+          assert source.count(original) == 1
+          edited = source.replace(original, replacement)
+          compile(edited, str(p), "exec")
+          p.write_text(edited, encoding="utf-8")
+          PY
+      - name: Run all fixture variants without skipping physical or numeric comparisons
+        working-directory: engine
+        run: |
+          status=0
+          python -m pytest -q -n logical --dist worksteal --tb=line --junitxml=reference-probe.xml -o junit_logging=all tests_py/physics/test_dry_coupling_default.py::test_dry_default_newton_vs_sequential tests_py/physics/test_dry_coupling_default.py::test_legacy_warm_start_aliases tests_py/physics/test_dry_coupling_default.py::test_humidity_solver_selection tests_py/physics/test_dry_coupling_default.py::test_moist_newton_vs_sequential tests_py/physics/test_dry_coupling_default.py::test_moist_newton_sources tests_py/physics/test_dry_coupling_default.py::test_moist_newton_buffer tests_py/physics/test_dry_coupling_default.py::test_reduced_ptx_real_network tests_py/physics/test_dry_coupling_default.py::test_reduced_ptx_dry_wall tests_py/physics/test_dry_coupling_default.py::test_reduced_ptx_large_wall tests_py/physics/test_dry_coupling_default.py::test_reduced_ptx_moist_density tests_py/physics/test_dry_coupling_default.py::test_moist_density_mixing_row tests_py/physics/test_dry_coupling_default.py::test_sensible_transport_with_generation tests_py/physics/test_ptx_concentration.py > reference-probe.log 2>&1 || status=$?
+          tail -n 90 reference-probe.log | cut -c1-500
+          exit "$status"
+      - name: Validate and consolidate all reference rows
+        run: |
+          python - <<'PY'
+          import json, os, xml.etree.ElementTree as ET
+          from pathlib import Path
+          cases = list(ET.parse("engine/reference-probe.xml").getroot().iter("testcase"))
+          assert len(cases) == 178
+          assert all(c.find("failure") is None and c.find("error") is None and c.find("skipped") is None for c in cases)
+          files = sorted(Path(os.environ["PTX_REFERENCE_OUTPUT"]).glob("*.json"))
+          assert len(files) == 178
+          records = {}
+          evidence = {}
+          tests = set()
+          for f in files:
+              row = json.loads(f.read_text())
+              key = row["key"]
+              nodeid = row["test"]
+              assert nodeid not in tests
+              tests.add(nodeid)
+              assert len(row["series"]) == 5
+              value = {"series": row["series"], "tracers": row["tracers"]}
+              if key in records:
+                  assert records[key] == value, (key, nodeid, evidence[key])
+              records[key] = value
+              evidence.setdefault(key, []).append(nodeid)
+          doc = {"format": 1,
+                 "main_sha": "05a63fb624a8b397c56d131085a7ca8193f56b19",
+                 "main_tree": "e8ea4c93216ed12fb0c2fd829f2c8549320b2546",
+                 "reference_binary_sha256": "d348d40d7cf82bcbcfd47771b15b0727bd4c4ab5b760d601d59d3575183572fb",
+                 "reference_tests": 178,
+                 "cases": records}
+          Path("ptx_non_hvac_main.json").write_text(json.dumps(doc, sort_keys=True, separators=(",", ":"), allow_nan=False)+"\n")
+          Path("ptx_reference_index.json").write_text(json.dumps(evidence, indent=2, sort_keys=True)+"\n")
+          print("FROZEN_REFERENCE_COUNTS",json.dumps({"tests":len(tests),"unique":len(records),"duplicates":len(tests)-len(records)}))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: immutable-ptx-reference
+          path: |
+            ptx_non_hvac_main.json
+            ptx_reference_index.json
+            engine/reference-probe.xml
+            engine/reference-probe.log
+          if-no-files-found: error
