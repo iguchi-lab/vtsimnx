@@ -132,6 +132,8 @@ struct Evaluation {
     std::vector<double> humidity; // local, never committed during line search
     std::vector<bool> wetRecovery; // phase set local to this candidate
     std::vector<aircon::latent::LatentProcessResult> reducedCoolingLoads;
+    struct MixingDirection { int row; double residual; Eigen::RowVectorXd tangent; };
+    std::vector<MixingDirection> dryMixingDirections;
     double norm() const { return std::max(mass / massTol, heat / heatTol); }
 };
 
@@ -1589,6 +1591,47 @@ struct Model {
         return out.residual.allFinite() && (out.deferredTangent || out.jac.allFinite());
     }
 
+    bool passiveWaterMix(Vertex v) const {
+        auto& terms=water->terms;
+        const auto& node=tg[v];
+        return node.type=="normal" && node.calc_x && node.v==0. &&
+            node.effectiveMoistureCapacity()==0. && water->storage[v]==0. &&
+            terms.genByVertex.count(v)==0 && terms.boundaryMix.count(v)==0 &&
+            terms.moistureLinks[v].empty() && terms.phaseChangeLinks[v].empty() &&
+            !terms.inflow[v].empty() && terms.outSum[v]>0.;
+    }
+
+    // At an ordinary zero-storage mixing vertex, exact water balance gives
+    // sum_in m(X-X_up) = -X R_p (R_p = sum_out m - sum_in m).
+    // Transform the enthalpy direction row by adding (L+cpv*T)*X R_p.
+    // This cancels the latent imbalance from a temporary mass defect when
+    // the transport sums match. The common roots are unchanged even if
+    // a tiny branch is omitted from heat transport. Differentiate the
+    // state-dependent multiplier including the exact reduced water response.
+    // The original residual/Jacobian, merit and full check are untouched.
+    void buildDryMixingDirections(const Vec& y, Evaluation& out, const Mat& sensitivity) const {
+        if (!moist.enabled || !water || water->densityDependent || duct || !outlets.empty()) return;
+        const auto& keys=vent.getKeyToVertex();
+        const auto& rows=water->network.humiditySolverContext().rowByVertex;
+        for (const auto& [i,reference] : idleRows) {
+            const auto v=retained[i];
+            if (boundary[i] || out.frozen(i,i)<=0. || !passiveWaterMix(v)) continue;
+            const auto key=keys.find(tg[v].key);
+            const auto w=rows.find(v);
+            if (key==keys.end() || w==rows.end()) continue;
+            const int p=pi[key->second], t=np+i;
+            if (p<0 || ti[key->second]!=i) continue;
+            const double x=out.humidity[v];
+            const double cpv=archenv::SPECIFIC_HEAT_WATER_VAPOR;
+            const double hx=archenv::LATENT_HEAT_VAPORIZATION+cpv*y[t];
+            const double c=hx*x, rp=out.residual[p];
+            Eigen::RowVectorXd jac=out.jac.row(t)+c*out.jac.row(p)+
+                (rp*hx)*sensitivity.row(w->second);
+            jac[t]+=rp*cpv*x;
+            out.dryMixingDirections.push_back({t,out.residual[t]+c*rp,std::move(jac)});
+        }
+    }
+
     Evaluation evaluate(const Vec& y, Result& result, bool seed = false,
                         const std::vector<double>* humiditySeed = nullptr,
                         bool deferTangent = false) const {
@@ -1630,6 +1673,7 @@ struct Model {
         }
         applyEquipmentRows(y, out, sensitivity);
         scaleRecoveryRows(out);
+        buildDryMixingDirections(y,out,sensitivity);
         out.mass = np ? out.residual.head(np).lpNorm<Eigen::Infinity>() : 0.;
         out.heat = out.residual.tail(size-np).lpNorm<Eigen::Infinity>();
         if (!finiteEvaluation(out))
@@ -1842,10 +1886,14 @@ void passiveEnthalpyDirectionRows(const Model& model, const Vec& y,
 }
 
 void passiveMixingDirectionRows(const Model& model, const Vec& y,
-                                const Evaluation& ev, Mat& jac) {
+                                const Evaluation& ev, Vec& r, Mat& jac) {
     if (model.duct || !model.outlets.empty()) return;
     if (model.moist.enabled) {
         passiveEnthalpyDirectionRows(model,y,ev,jac);
+        for (const auto& direction : ev.dryMixingDirections) {
+            r[direction.row]=direction.residual;
+            jac.row(direction.row)=direction.tangent;
+        }
         return;
     }
     // Keep the full water-response chain for moist-density sensible transport.
@@ -1882,7 +1930,7 @@ bool improve(const Model& model, Vec& y, Evaluation& ev, int size, Result& resul
     Vec r = ev.residual.head(size);
     Mat jac = ev.jac.topLeftCorner(size,size);
     if (!r.allFinite() || !jac.allFinite()) return false;
-    if (coupled) passiveMixingDirectionRows(model,y,ev,jac);
+    if (coupled) passiveMixingDirectionRows(model,y,ev,r,jac);
     for (int i=0; i<size; ++i) {
         const double scale = std::max(1e-12,jac.row(i).cwiseAbs().maxCoeff());
         r[i] /= scale;
