@@ -1758,20 +1758,53 @@ void recordNumericalRetry(const Model& model, const Vec& y, const Evaluation& ev
     }
 }
 
-// For a passive, zero-storage mixing node, the current incoming transport
-// gives a bounded thermal direction even near a flow reversal. Freeze only
-// its direction row, not the nonlinear residual or the evaluated Jacobian.
-// Enthalpy rows retain the full reduced humidity response; freezing
-// that response loses essential latent transport derivatives.
-// All other coupled rows retain their full P/T/X derivatives.
-void passiveMixingDirectionRows(const Model& model, const Evaluation& ev, Mat& jac) {
-    // Keep the full water-response chain for enthalpy and moist-density transport.
-    if (model.moist.enabled || ventilation::flow_curve::runtimeTuning().moistDensity ||
-        model.duct || !model.outlets.empty()) return;
+// Only ordinary zero-storage mixing rows, never a controlled or recovery row.
+bool passiveMixingRow(const Model& model, const Evaluation& ev, int i) {
+    const auto& node = model.tg[model.retained[i]];
+    return node.type=="normal" && node.v==0. && ev.frozen(i,i)>0.;
+}
+
+// In an enthalpy row, retain the entire reduced water response (including
+// the density chain). Remove only the explicit fixed-X mass-flow derivative
+// already added by addTransport. No residual or evaluated Jacobian changes.
+void passiveEnthalpyDirectionRows(const Model& model, const Vec& y,
+                                  const Evaluation& ev, Mat& jac) {
+    if (!model.water || ev.flows.size()!=model.plan.ventilationLinks.size()) return;
+    std::vector<bool> eligible(model.nt,false);
+    for (const auto& [i,reference] : model.idleRows)
+        eligible[i] = passiveMixingRow(model,ev,i);
+    for (std::size_t k=0; k<ev.flows.size(); ++k) {
+        const auto [a,b] = model.plan.ventilationLinks[k];
+        const auto& f = ev.flows[k];
+        const int to = f.volume>0. ? model.ti[b] : model.ti[a];
+        if (to<0 || !eligible[to] || model.boundary[to] ||
+            !(std::abs(f.volume)>=archenv::FLOW_RATE_MIN)) continue;
+        const auto heat = thermal_moist_air::linearizeTransport(
+            model.ventilationTemperature(y,a),model.humidityAt(ev,model.plan.thermalIndex[a]),
+            model.ventilationTemperature(y,b),model.humidityAt(ev,model.plan.thermalIndex[b]),
+            f.mass,true);
+        const int row = model.np+to;
+        auto remove = [&](Vertex v, double sign, double derivative) {
+            if (model.pi[v]>=0) jac(row,model.pi[v]) -= heat.dMass*sign*f.dp;
+            if (model.ti[v]>=0) jac(row,model.np+model.ti[v]) -= heat.dMass*derivative;
+        };
+        remove(a,1.,f.ts);
+        remove(b,-1.,f.tt);
+    }
+}
+
+void passiveMixingDirectionRows(const Model& model, const Vec& y,
+                                const Evaluation& ev, Mat& jac) {
+    if (model.duct || !model.outlets.empty()) return;
+    if (model.moist.enabled) {
+        passiveEnthalpyDirectionRows(model,y,ev,jac);
+        return;
+    }
+    // Keep the full water-response chain for moist-density sensible transport.
+    if (ventilation::flow_curve::runtimeTuning().moistDensity) return;
     for (const auto& entry : model.idleRows) {
         const int i = entry.first;
-        const auto& node = model.tg[model.retained[i]];
-        if (node.type!="normal" || node.v!=0. || !(ev.frozen(i,i)>0.)) continue;
+        if (!passiveMixingRow(model,ev,i)) continue;
         const int row = model.np+i;
         jac.row(row).setZero();
         jac.block(row,model.np,1,model.nt) = ev.frozen.row(i);
@@ -1787,7 +1820,7 @@ bool improve(const Model& model, Vec& y, Evaluation& ev, int size, Result& resul
     Vec r = ev.residual.head(size);
     Mat jac = ev.jac.topLeftCorner(size,size);
     if (!r.allFinite() || !jac.allFinite()) return false;
-    if (coupled) passiveMixingDirectionRows(model,ev,jac);
+    if (coupled) passiveMixingDirectionRows(model,y,ev,jac);
     for (int i=0; i<size; ++i) {
         const double scale = std::max(1e-12,jac.row(i).cwiseAbs().maxCoeff());
         r[i] /= scale;
