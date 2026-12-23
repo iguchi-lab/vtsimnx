@@ -1710,6 +1710,74 @@ bool valid(const Vec& y, int nt, bool duct = false) {
     return y.allFinite() && t.minCoeff() > -80 && t.maxCoeff() < 120;
 }
 
+// Diagnostic only: at a rejected fixed-command state evaluate the same
+// branch law at nearby points, without touching the reduced-water workspace.
+// Distinguish a large true slope near zero head from a derivative mismatch
+// or a crossed flow-law/upwind kink. Never use probes as a solver step.
+struct FlowProbePoint {
+    double ps, pt, ts, tt, xs, xt;
+};
+double probeHead(const FlowProbePoint& p, const EdgeProperties& edge) {
+    const double rs=ventilation::pressureDensity(p.ts,p.xs);
+    const double rt=ventilation::pressureDensity(p.tt,p.xt);
+    return ventilation::flow_curve::runtimeTuning().moistDensity ?
+        static_cast<double>(moistPressureHead(p.ps,p.ts,p.xs,edge.h_from)-
+                            moistPressureHead(p.pt,p.tt,p.xt,edge.h_to)) :
+        (p.ps-rs*archenv::GRAVITY*edge.h_from)-(p.pt-rt*archenv::GRAVITY*edge.h_to);
+}
+void probeBranchColumn(std::ostringstream& out, const EdgeProperties& edge,
+        const FlowProbePoint& point, double FlowProbePoint::* column,
+        double analytical, const char* label, double h) {
+    auto plus=point, minus=point;
+    plus.*column+=h;
+    minus.*column-=h;
+    double r0,rp,rm;
+    const auto f0=evaluateFlow(edge,point.ps,point.pt,point.ts,point.tt,r0,point.xs,point.xt);
+    const auto fp=evaluateFlow(edge,plus.ps,plus.pt,plus.ts,plus.tt,rp,plus.xs,plus.xt);
+    const auto fm=evaluateFlow(edge,minus.ps,minus.pt,minus.ts,minus.tt,rm,minus.xs,minus.xt);
+    out << " " << label << "(h,analytic,plus,minus,headPlus,headMinus)="
+        << h << "," << analytical << "," << (fp.mass-f0.mass)/(plus.*column-point.*column)
+        << "," << (f0.mass-fm.mass)/(point.*column-minus.*column)
+        << "," << probeHead(plus,edge) << "," << probeHead(minus,edge);
+}
+void probeIncidentBranch(std::ostringstream& out, const Model& model, const Vec& y,
+        const Evaluation& ev, Edge edge, std::size_t k) {
+    const auto a=boost::source(edge,model.vg), b=boost::target(edge,model.vg);
+    const auto p=[&](Vertex v){ return model.pi[v]>=0 ? y[model.pi[v]] : model.vg[v].current_p; };
+    const auto x=[&](Vertex v){ return ev.humidity.empty() ? model.vg[v].current_x :
+        ev.humidity[model.plan.thermalIndex[v]]; };
+    const FlowProbePoint q{p(a),p(b),model.ventilationTemperature(y,a),
+        model.ventilationTemperature(y,b),x(a),x(b)};
+    const auto& e=model.vg[edge];
+    const auto& f=ev.flows[k];
+    out << " branch=" << model.vg[a].key << "->" << model.vg[b].key
+        << ",law=" << static_cast<int>(FlowCalculation::resolveFlowLaw(e))
+        << ",head=" << probeHead(q,e) << ",linearLimit="
+        << ventilation::flow_curve::pressureLinearLimitPa()
+        << ",mass=" << f.mass << ",flow=" << f.volume;
+    for (double h : {1e-5,1e-7}) {
+        probeBranchColumn(out,e,q,&FlowProbePoint::ps,f.dp,"P",h);
+        probeBranchColumn(out,e,q,&FlowProbePoint::ts,f.ts,"Ts",h);
+        probeBranchColumn(out,e,q,&FlowProbePoint::tt,f.tt,"Tt",h);
+    }
+}
+void probeIncidentFlow(std::ostringstream& out, const Model& model, const Vec& y,
+        const Evaluation& ev, const Vec& step) {
+    if (!model.outlets.empty() || model.duct || model.nt==0 ||
+        ev.flows.size()!=boost::num_edges(model.vg)) return;
+    Eigen::Index i;
+    step.segment(model.np,model.nt).cwiseAbs().maxCoeff(&i);
+    const auto v=model.retained[i];
+    out << " passiveProbe=" << model.tg[v].key << " T=" << y[model.np+i];
+    std::size_t k=0;
+    for (auto edge : boost::make_iterator_range(boost::edges(model.vg))) {
+        const auto a=boost::source(edge,model.vg), b=boost::target(edge,model.vg);
+        if (model.plan.thermalIndex[a]==v || model.plan.thermalIndex[b]==v)
+            probeIncidentBranch(out,model,y,ev,edge,k);
+        ++k;
+    }
+}
+
 // Inspect the rejected linearization without changing the iterate, physical
 // residual, fan demand, or control state. Equilibration uses the same linear
 // scales as improve(). The raw Newton step is a diagnostic, never a solution.
@@ -1737,6 +1805,7 @@ std::string rejectedLinearization(const Model& model, const Vec& y,
             << " currentTrange=" << currentT.minCoeff() << "," << currentT.maxCoeff()
             << " predictedTrange=" << proposedT.minCoeff() << "," << proposedT.maxCoeff()
             << " linearResidual=" << (ev.jac*step+ev.residual).norm();
+        probeIncidentFlow(out,model,y,ev,step);
         for (int i : model.outlets)
             out << " outlet=" << model.tg[model.retained[i]].key
                 << ":" << y[model.np+i] << "->" << proposed[model.np+i];
