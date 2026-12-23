@@ -1,7 +1,7 @@
-name: PTX fan transient rejection experiment
+name: PTX fan one-shot rejection experiment
 on:
   push:
-    branches: [ptx-fan-transient-rejection-validation]
+    branches: [ptx-fan-one-shot-rejection-validation]
 permissions:
   contents: read
   actions: read
@@ -11,34 +11,45 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 0a754b0e5cf0a24be5c0d9b82475e26e3d67f0ad
+          ref: 6efc0fa5839348065f3503ee12acffa05b928657
       - run: |
-          cat > /tmp/fan_transient.cpp <<'CPP'
+          cat > /tmp/fan_one_shot.cpp <<'CPP'
           #include "aircon/heating_fan_speed_search.h"
           #include <cassert>
           #include <cmath>
           int main() {
-              aircon::airflow::FanCommandContinuation search;
+              using aircon::airflow::FanCommandContinuation;
+              constexpr double tolerance = 1e-5;
+              FanCommandContinuation initial;
+              assert(initial.reject(.1).value() == 1.);
+              assert(initial.propose(1.,.1,tolerance) == .55);
+              assert(initial.propose(.55,.1,tolerance) == .1);
+              FanCommandContinuation bracket;
+              assert(bracket.reject(.1).value() == 1.);
+              assert(bracket.propose(1.,.1,tolerance) == .55);
+              assert(bracket.reject(.55).value() == .775);
+              assert(std::abs(bracket.propose(.775,.9,tolerance)-.8875)<1e-12);
+              assert(bracket.propose(.8875,.8875,tolerance) == .8875);
+              FanCommandContinuation trace;
               constexpr double rejected = 0.55706085274274975;
               constexpr double accepted = 0.55706085274274986;
               constexpr double requested = 0.54176281157486961;
-              constexpr double tolerance = 1e-5;
-              assert(search.reject(rejected).value() == 1.);
-              assert(search.propose(accepted, requested, tolerance) == requested);
-              const auto retry = search.reject(requested);
-              assert(retry && *retry > requested && *retry < accepted);
-              assert(search.propose(*retry, requested, tolerance) == requested);
-              assert(search.propose(0.53, 0.55, tolerance) == (0.53 + *retry) / 2.);
-              assert(search.propose(0.54, 0.54, tolerance) == 0.54);
+              assert(trace.reject(rejected).value() == 1.);
+              assert(trace.propose(accepted, requested, tolerance) == requested);
+              const double retry = trace.reject(requested).value();
+              assert(retry > requested && retry < accepted);
+              const double damped = trace.propose(retry, requested, tolerance);
+              assert(damped > requested && damped < retry);
+              assert(trace.propose(damped, requested, tolerance) == requested);
           }
           CPP
-          c++ -std=c++17 -Iengine/solver /tmp/fan_transient.cpp -o /tmp/fan_transient
-          /tmp/fan_transient
-          echo 'FAN_TRANSIENT_REJECTION_TEST passed'
+          c++ -std=c++17 -Iengine/solver /tmp/fan_one_shot.cpp -o /tmp/fan_one_shot
+          /tmp/fan_one_shot
+          echo 'FAN_ONE_SHOT_REJECTION_TEST passed'
           bash engine/scripts/install_solver_apt_deps.sh
           cmake -S engine/solver -B engine/build-solver -DCMAKE_BUILD_TYPE=Release -DVTSIMNX_BUILD_CPP_TESTS=ON
           cmake --build engine/build-solver -j"$(nproc)"
-          test "$(git rev-parse HEAD)" = 0a754b0e5cf0a24be5c0d9b82475e26e3d67f0ad
+          test "$(git rev-parse HEAD)" = 6efc0fa5839348065f3503ee12acffa05b928657
           strings engine/build/vtsimnx_solver | grep PTX_ONLY
           ldd engine/build/vtsimnx_solver | tee solver-linkage.txt
           if grep -Ei 'libceres|not found' solver-linkage.txt; then exit 1; fi
@@ -53,7 +64,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 0a754b0e5cf0a24be5c0d9b82475e26e3d67f0ad
+          ref: 6efc0fa5839348065f3503ee12acffa05b928657
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
@@ -171,7 +182,7 @@ jobs:
         run: |
           mkdir strict
           cp precision/vtsimnx_solver strict/vtsimnx_solver
-          python -m scripts.ptx_strict_probe ${{ matrix.system }} ${{ matrix.gap }} ${{ matrix.grade }} ${{ matrix.density }} ${{ matrix.method }} fan-transient
+          python -m scripts.ptx_strict_probe ${{ matrix.system }} ${{ matrix.gap }} ${{ matrix.grade }} ${{ matrix.density }} ${{ matrix.method }} fan-one-shot
           sha256sum fixed-input.json
       - name: Verify archived baseline and new result records
         if: always()
@@ -181,7 +192,7 @@ jobs:
           from pathlib import Path
           baseline=json.loads(Path("baseline-result.json").read_text())
           candidate,=[json.loads(line) for line in Path("results.jsonl").read_text().splitlines()]
-          assert candidate["variant"]=="fan-transient"
+          assert candidate["variant"]=="fan-one-shot"
           digest=hashlib.sha256(Path("fixed-input.json").read_bytes()).hexdigest()
           assert baseline["input_sha256"]==candidate["input_sha256"]==digest=="${{ matrix.reference }}"
           print("PAIRED_COUNTS", {r["variant"]:[r["ok"],r["physical"]] for r in (baseline,candidate)})
@@ -190,7 +201,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: fan-transient-${{ matrix.system }}-${{ matrix.gap }}-${{ matrix.grade }}-${{ matrix.density }}-${{ matrix.method }}
+          name: fan-one-shot-${{ matrix.system }}-${{ matrix.gap }}-${{ matrix.grade }}-${{ matrix.density }}-${{ matrix.method }}
           path: |
             results.jsonl
             fixed-input.json
