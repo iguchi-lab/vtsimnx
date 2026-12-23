@@ -1,4 +1,4 @@
-name: PTX passive enthalpy mass direction normal CI and strict 104 annual
+name: PTX local water iterate normal CI and strict 104 annual
 
 # ubuntu-latest は 26.04 になり、一部ランナーで ubuntu.sources が空のため
 # apt が Microsoft リポジトリだけを読み、build-essential 等が入らない。
@@ -6,7 +6,7 @@ name: PTX passive enthalpy mass direction normal CI and strict 104 annual
 # ubuntu-24.04 でも packages.microsoft.com が 403 になると apt-get update 全体が失敗する。
 on:
   push:
-    branches: ["ptx-enthalpy-mass-direction-full-validation"]
+    branches: ["ptx-local-water-iterate-full-validation"]
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
@@ -31,7 +31,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          ref: 6f7ba54e63cd757d0a6ba6f2509ec1a72f7ed2a3
+          ref: c9b17e19d193ead5e4470ea33e9e31c50a5e8291
           fetch-depth: 2
 
       - name: Compare with base
@@ -62,7 +62,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          ref: 6f7ba54e63cd757d0a6ba6f2509ec1a72f7ed2a3
+          ref: c9b17e19d193ead5e4470ea33e9e31c50a5e8291
 
       - name: Setup Python
         uses: actions/setup-python@v5
@@ -92,7 +92,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          ref: 6f7ba54e63cd757d0a6ba6f2509ec1a72f7ed2a3
+          ref: c9b17e19d193ead5e4470ea33e9e31c50a5e8291
 
       - name: Setup Python
         uses: actions/setup-python@v5
@@ -122,7 +122,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          ref: 6f7ba54e63cd757d0a6ba6f2509ec1a72f7ed2a3
+          ref: c9b17e19d193ead5e4470ea33e9e31c50a5e8291
 
       - name: Setup Python
         uses: actions/setup-python@v5
@@ -165,7 +165,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          ref: 6f7ba54e63cd757d0a6ba6f2509ec1a72f7ed2a3
+          ref: c9b17e19d193ead5e4470ea33e9e31c50a5e8291
 
       - name: Setup Python
         uses: actions/setup-python@v5
@@ -214,7 +214,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          ref: 6f7ba54e63cd757d0a6ba6f2509ec1a72f7ed2a3
+          ref: c9b17e19d193ead5e4470ea33e9e31c50a5e8291
 
       - name: Setup Python
         uses: actions/setup-python@v5
@@ -262,7 +262,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          ref: 6f7ba54e63cd757d0a6ba6f2509ec1a72f7ed2a3
+          ref: c9b17e19d193ead5e4470ea33e9e31c50a5e8291
 
       - name: Install build deps
         run: |
@@ -319,7 +319,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          ref: 6f7ba54e63cd757d0a6ba6f2509ec1a72f7ed2a3
+          ref: c9b17e19d193ead5e4470ea33e9e31c50a5e8291
           fetch-depth: 2
 
       - name: Setup Python
@@ -423,7 +423,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          ref: 6f7ba54e63cd757d0a6ba6f2509ec1a72f7ed2a3
+          ref: c9b17e19d193ead5e4470ea33e9e31c50a5e8291
 
       - name: Setup Python
         uses: actions/setup-python@v5
@@ -452,7 +452,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          ref: 6f7ba54e63cd757d0a6ba6f2509ec1a72f7ed2a3
+          ref: c9b17e19d193ead5e4470ea33e9e31c50a5e8291
 
       - name: Setup Python
         uses: actions/setup-python@v5
@@ -506,7 +506,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 6f7ba54e63cd757d0a6ba6f2509ec1a72f7ed2a3
+          ref: c9b17e19d193ead5e4470ea33e9e31c50a5e8291
       - name: Install build dependencies
         run: |
           VTSIMNX_APT_CLEAN=0 bash engine/scripts/install_solver_apt_deps.sh
@@ -541,7 +541,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 6f7ba54e63cd757d0a6ba6f2509ec1a72f7ed2a3
+          ref: c9b17e19d193ead5e4470ea33e9e31c50a5e8291
       - name: Setup Python
         uses: actions/setup-python@v5
         with:
@@ -641,7 +641,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ matrix.system == 'regression' && 'e3bcabed1f06081f577b5d58fad9b1c5b6d335db' || '6f7ba54e63cd757d0a6ba6f2509ec1a72f7ed2a3' }}
+          ref: ${{ matrix.system == 'regression' && 'e3bcabed1f06081f577b5d58fad9b1c5b6d335db' || 'c9b17e19d193ead5e4470ea33e9e31c50a5e8291' }}
       - uses: actions/checkout@v4
         with:
           ref: b1a2f10aaab39b1ff70dc5dc7f3908b8fe6de86b
@@ -678,7 +678,7 @@ jobs:
           chmod +x strict/vtsimnx_solver
           sha256sum strict/vtsimnx_solver
           strings strict/vtsimnx_solver | grep PTX_ONLY
-          test "$(git rev-parse HEAD)" = "${{ matrix.system == 'regression' && 'e3bcabed1f06081f577b5d58fad9b1c5b6d335db' || '6f7ba54e63cd757d0a6ba6f2509ec1a72f7ed2a3' }}"
+          test "$(git rev-parse HEAD)" = "${{ matrix.system == 'regression' && 'e3bcabed1f06081f577b5d58fad9b1c5b6d335db' || 'c9b17e19d193ead5e4470ea33e9e31c50a5e8291' }}"
           cp pinned-probe/scripts/ptx_strict_probe.py scripts/ptx_strict_probe.py
           test "$(git hash-object scripts/ptx_strict_probe.py)" = "34ada6e171f7331774e768482be79dd5dbcbfce9"
           cp pinned-probe/engine/tools/compare_solvers.py engine/tools/compare_solvers.py
