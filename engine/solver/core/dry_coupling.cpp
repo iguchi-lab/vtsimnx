@@ -584,6 +584,32 @@ struct Model {
                water->terms.updateVertices.size()<=kReducedUnknownLimit;
     }
 
+    // Diagnostic-only trace of the nested water iteration. Record the
+    // last four attempted Newton updates and the phase transitions.
+    struct WaterIterationTrace {
+        struct Sample { double residual=0., delta=0., minProposal=0.; int clamped=0; };
+        std::array<Sample,4> tail{};
+        int phaseChanges=0, updates=0;
+        void add(const Vec& x, const Vec& residual, const Vec& delta) {
+            const Vec proposal=x+delta;
+            tail[updates%tail.size()]={residual.lpNorm<Eigen::Infinity>(),
+                delta.lpNorm<Eigen::Infinity>(),proposal.minCoeff(),
+                static_cast<int>((proposal.array()<0.).count())};
+            ++updates;
+        }
+        std::string describe() const {
+            std::ostringstream os;
+            os << "water:density_or_phase_iteration_limit:phase=" << phaseChanges
+               << ":density=" << updates;
+            for (int i=std::max(0,updates-4);i<updates;++i) {
+                const auto& s=tail[i%tail.size()];
+                os << ":k" << i << "(r=" << s.residual << ",d=" << s.delta
+                   << ",min=" << s.minProposal << ",clamp=" << s.clamped << ")";
+            }
+            return os.str();
+        }
+    };
+
     bool restoreReducedHumidity(const Vec& y, Evaluation& out, Mat& sensitivity, Result& result) const {
         // Diagnostic only: preserve the exact failure stage of a rejected water block.
         const auto fail = [&](const char* stage) {
@@ -598,6 +624,7 @@ struct Model {
         std::optional<core::humidity::ReducedFleetWater> cooling;
         out.wetRecovery.assign(recovery.size(),false);
         std::unordered_map<Vertex,double> fixed;
+        WaterIterationTrace trace;
         // At fixed P/T solve the same water and condensate equations for
         // each density iterate. Never commit a lagged flow or phase.
         for (int iter=0;iter<(density ? 32 : 8);++iter) {
@@ -629,6 +656,7 @@ struct Model {
             std::vector<bool> desired;
             if (!recoveryPhaseSet(y,out,desired)) return fail("updated_recovery_phase");
             if (desired!=out.wetRecovery) {
+                ++trace.phaseChanges;
                 out.wetRecovery=std::move(desired);
                 continue;
             }
@@ -661,12 +689,14 @@ struct Model {
             }
             const Vec delta=lu.solve(residual);
             if (!delta.allFinite()) return fail("density_response_nonfinite");
+            trace.add(x,residual,delta);
             for (Vertex v : ctx.updateVertices) {
                 const int r=ctx.rowByVertex.at(v);
                 out.humidity[v]=std::max(0.,x[r]+delta[r]);
             }
         }
-        return fail("density_or_phase_iteration_limit");
+        result.stalledRow=trace.describe();
+        return false;
     }
 
     // Compute F_PT and (for variable density) F_X of X = F(P,T,X).
@@ -1525,13 +1555,17 @@ struct Model {
         }
     }
 
-    Evaluation evaluate(const Vec& y, Result& result, bool seed = false) const {
-        ++result.evaluations;
+    static void resetEvaluationDiagnostic(Result& result, bool seed) {
         // Do not report a rejected intermediate probe as the final failure.
         if (!seed) {
             result.stalledRow.clear();
             result.stalledResidual = 0.;
         }
+    }
+
+    Evaluation evaluate(const Vec& y, Result& result, bool seed = false) const {
+        ++result.evaluations;
+        resetEvaluationDiagnostic(result,seed);
         const int size = np+nt + (duct ? 2 : 0);
         Evaluation out{Vec::Zero(size), Mat::Zero(size,size), conductance, {}, 0, 0};
         out.flows.reserve(boost::num_edges(vg));
