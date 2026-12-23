@@ -1813,25 +1813,26 @@ Mat numericalJacobian(const Model& model, const Vec& y, const Evaluation& ev, in
     return jac;
 }
 
-// Exact equation-row preconditioning for an algebraic wet air junction.
-// The heat equation contains the local moist-air enthalpy times the same
-// dry-air mass imbalance as the pressure row. Subtracting that imbalance
-// from the linearized heat row removes the dominant pressure component at
-// weak, reversing flows. This unit-triangular row operation changes only
-// the LM linear system; nonlinear residuals, acceptance and full checks
-// remain the original PTX equations.
+// Exact equation-row preconditioning for a zero-capacity air junction.
+// Its heat row contains the local specific enthalpy times the same dry-air
+// mass imbalance as the pressure row. Eliminate that common component even
+// when humidity is prescribed (for example an inactive supply node):
+// requiring calc_x would leave the most ill-conditioned outlet untreated.
+// This unit-triangular row operation changes only the LM linear system;
+// nonlinear residuals, acceptance and full checks remain the PTX equations.
 void centerAlgebraicMixingRows(const Model& model, const Vec& y, const Evaluation& ev,
                                Vec& residual, Mat& jac) {
-    if (!model.water || !model.moist.enabled || residual.size()!=y.size()) return;
+    if (residual.size()!=y.size()) return;
     for (auto v : boost::make_iterator_range(boost::vertices(model.vg))) {
         const int p = model.pi[v], t = model.ti[v];
         if (p<0 || t<0 || model.boundary[t]) continue;
         const auto tv = model.plan.thermalIndex[v];
         const auto& node = model.tg[tv];
-        if (node.type!="normal" || !node.calc_x || node.effectiveMoistureCapacity()!=0.) continue;
-        const double x = model.humidityAt(ev,tv);
-        const double coefficient =
-            archenv::total_enthalpy_from_x(y[model.np+t],x);
+        if (node.type!="normal" || node.effectiveMoistureCapacity()!=0.) continue;
+        const double temperature = y[model.np+t];
+        const double coefficient = model.moist.enabled
+            ? archenv::total_enthalpy_from_x(temperature,model.humidityAt(ev,tv))
+            : archenv::SPECIFIC_HEAT_AIR*temperature;
         const int row = model.np+t;
         residual[row] += coefficient*residual[p];
         jac.row(row) += coefficient*jac.row(p);
