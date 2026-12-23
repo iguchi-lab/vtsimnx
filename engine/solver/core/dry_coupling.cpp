@@ -1830,7 +1830,16 @@ struct LmProgress {
     int slow = 0;
 };
 
+// Isolated ablation: vary numerical aids, never the residual or acceptance.
+std::string_view solverAblationMode() {
+    const char* mode = std::getenv("VTSIMNX_PTX_ABLATION");
+    return mode ? std::string_view(mode) : std::string_view{};
+}
+
 bool updateLm(const Model& model, Vec& y, Evaluation& ev, int size, Result& result, LmProgress& state) {
+    const auto mode = solverAblationMode();
+    if (mode == "minimal" || mode == "seed-only")
+        return improve(model,y,ev,size,result,state.damping,false);
     const bool coupled = size==y.size();
     const double before = coupled ? ev.norm() : ev.mass;
     const bool refresh = state.slow >= 3;
@@ -1848,6 +1857,8 @@ bool updateLm(const Model& model, Vec& y, Evaluation& ev, int size, Result& resu
 // exist yet. Seed only P using the same PTX mass rows at the current T,X.
 // Neither this iterate nor its residual can be committed as a solution.
 bool seedPressure(const Model& model, Vec& y, Evaluation& ev, Result& result) {
+    const auto mode = solverAblationMode();
+    if (mode == "minimal" || mode == "fd-only") return false;
     if (!model.np) return false;
     Vec seed = y;
     auto mass = model.evaluate(seed,result,true);
