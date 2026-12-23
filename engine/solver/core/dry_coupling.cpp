@@ -22,6 +22,7 @@
 #include <chrono>
 #include <cstdio>
 #include <optional>
+#include <limits>
 #include <cmath>
 #include <cstdlib>
 #include <string_view>
@@ -131,6 +132,9 @@ struct Evaluation {
     std::vector<double> humidity; // local, never committed during line search
     std::vector<bool> wetRecovery; // phase set local to this candidate
     std::vector<aircon::latent::LatentProcessResult> reducedCoolingLoads;
+    // Original outflow coefficients for root-equivalent passive water rows.
+    std::vector<std::pair<Vertex,double>> passiveWaterOutflow;
+    double originalWaterResidual = 0.;
     double norm() const { return std::max(mass / massTol, heat / heatTol); }
 };
 
@@ -276,6 +280,7 @@ struct Model {
     struct CoolingRow { int outlet; Vertex inlet; };
     std::vector<CoolingRow> reducedCooling;
     std::vector<std::pair<int,double>> idleRows;
+    std::vector<std::pair<Vertex,Recovery::Terms>> passiveWaterNodes;
     std::vector<double> x;
     struct Transport { Edge edge; double volume, ratio; };
     std::vector<Transport> stagedFlows;
@@ -566,6 +571,99 @@ struct Model {
         return capacity>0. ? water->dt/capacity : 1.;
     }
 
+    // The mass equation already requires m_out = m_in. At a source-free,
+    // storage-free ordinary mixing node subtract X * R_mass from R_water:
+    //     m_out*X - sum(m_in*X_up) = 0
+    // becomes sum(m_in*(X-X_up)) = 0. Keep both conserved quantities at
+    // the common root. Do not change the flow law or introduce a lagged X.
+    void preparePassiveWaterNodes() {
+        if (!water || !moist.enabled || duct || !outlets.empty()) return;
+        using FlowCalculation::FlowLaw;
+        const auto& ventKeys=vent.getKeyToVertex();
+        for (const auto& entry : idleRows) {
+            const Vertex v=retained[entry.first];
+            const auto& n=tg[v];
+            if (n.type!="normal" || !n.calc_x || n.v!=0. ||
+                n.effectiveMoistureCapacity()!=0. || water->storage[v]!=0.) continue;
+            const auto pos=ventKeys.find(n.key);
+            if (pos==ventKeys.end() || pi[pos->second]<0) continue;
+            Recovery::Terms links;
+            bool eligible=true;
+            std::size_t k=0;
+            for (auto e : boost::make_iterator_range(boost::edges(vg))) {
+                const auto a=boost::source(e,vg), b=boost::target(e,vg);
+                const auto index=k++;
+                if (a!=pos->second && b!=pos->second) continue;
+                const auto& edge=vg[e];
+                const auto law=FlowCalculation::resolveFlowLaw(edge);
+                if (law==FlowLaw::Disabled) continue;
+                if (a==b || edge.h_from!=0. || edge.h_to!=0. ||
+                    (law!=FlowLaw::SimpleOpening && law!=FlowLaw::PressureLoss)) {
+                    eligible=false;
+                    break;
+                }
+                links.emplace_back(index,a==pos->second ? 1. : -1.);
+            }
+            if (eligible && !links.empty()) passiveWaterNodes.emplace_back(v,std::move(links));
+        }
+    }
+
+    static bool sameWaterMass(double a,double b) {
+        // Eligibility only: exclude graph terms changed by roundoff pruning,
+        // allowing only ordinary floating-point summation order differences.
+        return std::abs(a-b)<=32.*std::numeric_limits<double>::epsilon()*std::max(a,b);
+    }
+
+    void preparePassiveWaterRows(Evaluation& out) const {
+        out.passiveWaterOutflow.clear();
+        auto& terms=water->terms;
+        for (const auto& [v,links] : passiveWaterNodes) {
+            if (terms.genByVertex.count(v) || terms.boundaryMix.count(v) ||
+                !terms.moistureLinks[v].empty() || !terms.phaseChangeLinks[v].empty() ||
+                std::find(terms.updateVertices.begin(),terms.updateVertices.end(),v)==terms.updateVertices.end())
+                continue;
+            double incoming=0., outgoing=0., builtIncoming=0.;
+            for (const auto& [k,sign] : links) {
+                const auto& f=out.flows[k];
+                const double signedMass=sign*f.volume*archenv::DENSITY_DRY_AIR*f.ratio;
+                incoming+=std::max(0.,-signedMass);
+                outgoing+=std::max(0.,signedMass);
+            }
+            for (const auto& link : terms.inflow[v]) builtIncoming+=link.second;
+            if (!(incoming>0. && outgoing>0.) ||
+                !sameWaterMass(incoming,builtIncoming) || !sameWaterMass(outgoing,terms.outSum[v]))
+                continue;
+            out.passiveWaterOutflow.emplace_back(v,terms.outSum[v]);
+            terms.outSum[v]=builtIncoming;
+        }
+    }
+
+    double waterTransportFactor(Vertex v,double sign,double mass,double up,
+                                const Evaluation& out) const {
+        const auto it=std::find_if(out.passiveWaterOutflow.begin(),out.passiveWaterOutflow.end(),
+                                   [v](const auto& row){return row.first==v;});
+        if (it!=out.passiveWaterOutflow.end()) {
+            if (sign*mass>0.) return 0.;
+            up-=out.humidity[v]; // derivative of the new incoming diagonal
+        }
+        return -sign*waterRowScale(v)*up;
+    }
+
+    // Preserve the original full-water residual at the same candidate
+    // BEFORE the mutable factorization workspace can be reused by a probe.
+    // This path has no active equipment water row.
+    void recordOriginalWaterResidual(Evaluation& out) const {
+        if (out.passiveWaterOutflow.empty()) return;
+        const auto& ctx=water->network.humiditySolverContext();
+        Vec state(ctx.updateVertices.size());
+        for (Vertex v : ctx.updateVertices) state[ctx.rowByVertex.at(v)]=out.humidity[v];
+        Vec defect=ctx.matrix*state-ctx.rhs;
+        for (const auto& [v,oldOut] : out.passiveWaterOutflow)
+            defect[ctx.rowByVertex.at(v)]+=(oldOut-water->terms.outSum[v])*out.humidity[v];
+        const double scale=ctx.rhs.norm();
+        out.originalWaterResidual=scale>0. ? defect.norm()/scale : defect.norm();
+    }
+
     bool prepareWaterRows(const Vec& y, Evaluation& out) const {
         std::vector<HumidityBranchFlow> flow;
         flow.reserve(boost::num_edges(vg));
@@ -591,6 +689,7 @@ struct Model {
         if (!addRecoveryHumidityRows(out)) return false;
         for (const auto& row : reducedCooling)
             if (!prepareCoolingWaterRow(row)) return false;
+        preparePassiveWaterRows(out);
         return !water->terms.updateVertices.empty() &&
                water->terms.updateVertices.size()<=kReducedUnknownLimit;
     }
@@ -644,7 +743,10 @@ struct Model {
                 continue;
             }
             if (!waterResponse(y,out,cooling,sensitivity)) return fail("implicit_water_response");
-            if (!density) return true;
+            if (!density) {
+                recordOriginalWaterResidual(out);
+                return true;
+            }
             const int n=result.humidities;
             Vec x(n), residual(n);
             for (Vertex v : ctx.updateVertices) {
@@ -664,6 +766,7 @@ struct Model {
                 const double norm=ctx.rhs.norm(), err=defect.norm();
                 if (!std::isfinite(err) || err>(norm>0. ? tol*norm : tol)) return fail("density_water_defect");
                 out.humidity.swap(sampled);
+                recordOriginalWaterResidual(out);
                 const Mat direct=sensitivity.leftCols(np+nt);
                 sensitivity=lu.solve(direct);
                 const double error=(lhs*sensitivity-direct).norm(), scale=direct.norm();
@@ -714,7 +817,7 @@ struct Model {
             auto add=[&](Vertex v,double sign) {
                 const int r=row(v);
                 if (r<0 || inletMassRow[r] || water->terms.boundaryMix.count(v)) return;
-                const double factor=-sign*waterRowScale(v)*up;
+                const double factor=waterTransportFactor(v,sign,f.mass,up,out);
                 addFlowColumns(rhs,r,branch,factor,out);
             };
             add(av,1.);
@@ -1597,6 +1700,11 @@ struct Model {
             result.stalledResidual = defect;
             return false;
         };
+        if (!ev.passiveWaterOutflow.empty()) {
+            const double tol=water->tolerance>0. ? water->tolerance : 1e-9;
+            if (!(ev.originalWaterResidual<=tol))
+                return failure("original_water_residual",ev.originalWaterResidual);
+        }
         if (direct) stagedFlows.reserve(boost::num_edges(vg));
         if (cache) {
             if (!cache->schur.expand(y.segment(np,nt),x)) return failure("wall_recovery");
@@ -2346,6 +2454,7 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
         return reject("humidity_elimination_ineligible");
     if (!model.build(thermal,result,coupled,profile)) return reject("model_build");
     model.prepareControls(constants,controlOnly != nullptr);
+    model.preparePassiveWaterNodes();
     if (profile) profile->enter(NewtonProfile::Iteration);
     const int n = model.nt, np = model.np;
     if (solveDuct && (!coupled || !model.bindDuct(refresh,constants.humidityCalc))) return reject("duct_ineligible");
