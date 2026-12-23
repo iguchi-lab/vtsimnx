@@ -1710,6 +1710,52 @@ bool valid(const Vec& y, int nt, bool duct = false) {
     return y.allFinite() && t.minCoeff() > -80 && t.maxCoeff() < 120;
 }
 
+// Opt-in rejection diagnostic: observe the actual upwind topology of each
+// ordinary zero-capacity mixing row. This never evaluates a new trial.
+void appendPassiveMixingTopology(std::ostream& out, const Model& model,
+                                 const Vec& y, const Evaluation& ev, int i) {
+    const auto v=model.retained[i];
+    const auto& node=model.tg[v];
+    if (node.type!="normal" || node.v!=0. || model.boundary[i]) return;
+    int incoming=0, outgoing=0, inactive=0;
+    double mIn=0., mOut=0.;
+    out << " mix=" << node.key << ":T=" << y[model.np+i]
+        << ":X=" << model.humidityAt(ev,v)
+        << ":R=" << ev.residual[model.np+i]
+        << ":diag=" << ev.frozen(i,i);
+    for (std::size_t k=0; k<ev.flows.size(); ++k) {
+        const auto [a,b]=model.plan.ventilationLinks[k];
+        const bool atA=model.ti[a]==i, atB=model.ti[b]==i;
+        if (atA==atB) continue;
+        const auto& f=ev.flows[k];
+        if (!(std::abs(f.volume)>=archenv::FLOW_RATE_MIN)) { ++inactive; continue; }
+        const double signedIn=atA ? -f.mass : f.mass;
+        if (signedIn>0.) {
+            ++incoming;
+            mIn+=signedIn;
+            const auto upstream=atA ? b : a;
+            out << ":in(" << model.vg[upstream].key << "," << signedIn
+                << "," << model.ventilationTemperature(y,upstream)
+                << "," << model.humidityAt(ev,model.plan.thermalIndex[upstream])
+                << ",dmLocalT=" << (atA ? -f.ts : f.tt)
+                << ",dmLocalX=" << (atA ? -f.xs : f.xt) << ")";
+        } else {
+            ++outgoing;
+            mOut-=signedIn;
+        }
+    }
+    out << ":counts=" << incoming << "," << outgoing << "," << inactive
+        << ":mass=" << mIn << "," << mOut;
+}
+
+void appendPassiveTopology(std::ostream& out, const Model& model,
+                           const Vec& y, const Evaluation& ev) {
+    if (ev.flows.size()!=model.plan.ventilationLinks.size() ||
+        ev.frozen.rows()!=model.nt || !ev.residual.allFinite()) return;
+    for (const auto& entry : model.idleRows)
+        appendPassiveMixingTopology(out,model,y,ev,entry.first);
+}
+
 // Inspect the rejected linearization without changing the iterate, physical
 // residual, fan demand, or control state. Equilibration uses the same linear
 // scales as improve(). The raw Newton step is a diagnostic, never a solution.
@@ -1741,6 +1787,7 @@ std::string rejectedLinearization(const Model& model, const Vec& y,
             out << " outlet=" << model.tg[model.retained[i]].key
                 << ":" << y[model.np+i] << "->" << proposed[model.np+i];
     }
+    appendPassiveTopology(out,model,y,ev);
     return out.str();
 }
 
