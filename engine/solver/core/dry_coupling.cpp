@@ -132,9 +132,8 @@ struct Evaluation {
     std::vector<double> humidity; // local, never committed during line search
     std::vector<bool> wetRecovery; // phase set local to this candidate
     std::vector<aircon::latent::LatentProcessResult> reducedCoolingLoads;
-    // Original outflow coefficients for root-equivalent passive water rows.
-    std::vector<std::pair<Vertex,double>> passiveWaterOutflow;
-    double originalWaterResidual = 0.;
+    // Passive water rows transformed only during exploratory PTX evaluation.
+    std::vector<Vertex> passiveWaterRows;
     double norm() const { return std::max(mass / massTol, heat / heatTol); }
 };
 
@@ -615,7 +614,7 @@ struct Model {
     }
 
     void preparePassiveWaterRows(Evaluation& out) const {
-        out.passiveWaterOutflow.clear();
+        out.passiveWaterRows.clear();
         auto& terms=water->terms;
         for (const auto& [v,links] : passiveWaterNodes) {
             if (terms.genByVertex.count(v) || terms.boundaryMix.count(v) ||
@@ -633,35 +632,18 @@ struct Model {
             if (!(incoming>0. && outgoing>0.) ||
                 !sameWaterMass(incoming,builtIncoming) || !sameWaterMass(outgoing,terms.outSum[v]))
                 continue;
-            out.passiveWaterOutflow.emplace_back(v,terms.outSum[v]);
+            out.passiveWaterRows.push_back(v);
             terms.outSum[v]=builtIncoming;
         }
     }
 
     double waterTransportFactor(Vertex v,double sign,double mass,double up,
                                 const Evaluation& out) const {
-        const auto it=std::find_if(out.passiveWaterOutflow.begin(),out.passiveWaterOutflow.end(),
-                                   [v](const auto& row){return row.first==v;});
-        if (it!=out.passiveWaterOutflow.end()) {
+        if (std::find(out.passiveWaterRows.begin(),out.passiveWaterRows.end(),v)!=out.passiveWaterRows.end()) {
             if (sign*mass>0.) return 0.;
             up-=out.humidity[v]; // derivative of the new incoming diagonal
         }
         return -sign*waterRowScale(v)*up;
-    }
-
-    // Preserve the original full-water residual at the same candidate
-    // BEFORE the mutable factorization workspace can be reused by a probe.
-    // This path has no active equipment water row.
-    void recordOriginalWaterResidual(Evaluation& out) const {
-        if (out.passiveWaterOutflow.empty()) return;
-        const auto& ctx=water->network.humiditySolverContext();
-        Vec state(ctx.updateVertices.size());
-        for (Vertex v : ctx.updateVertices) state[ctx.rowByVertex.at(v)]=out.humidity[v];
-        Vec defect=ctx.matrix*state-ctx.rhs;
-        for (const auto& [v,oldOut] : out.passiveWaterOutflow)
-            defect[ctx.rowByVertex.at(v)]+=(oldOut-water->terms.outSum[v])*out.humidity[v];
-        const double scale=ctx.rhs.norm();
-        out.originalWaterResidual=scale>0. ? defect.norm()/scale : defect.norm();
     }
 
     bool prepareWaterRows(const Vec& y, Evaluation& out) const {
@@ -743,10 +725,7 @@ struct Model {
                 continue;
             }
             if (!waterResponse(y,out,cooling,sensitivity)) return fail("implicit_water_response");
-            if (!density) {
-                recordOriginalWaterResidual(out);
-                return true;
-            }
+            if (!density) return true;
             const int n=result.humidities;
             Vec x(n), residual(n);
             for (Vertex v : ctx.updateVertices) {
@@ -766,7 +745,6 @@ struct Model {
                 const double norm=ctx.rhs.norm(), err=defect.norm();
                 if (!std::isfinite(err) || err>(norm>0. ? tol*norm : tol)) return fail("density_water_defect");
                 out.humidity.swap(sampled);
-                recordOriginalWaterResidual(out);
                 const Mat direct=sensitivity.leftCols(np+nt);
                 sensitivity=lu.solve(direct);
                 const double error=(lhs*sensitivity-direct).norm(), scale=direct.norm();
@@ -1700,11 +1678,6 @@ struct Model {
             result.stalledResidual = defect;
             return false;
         };
-        if (!ev.passiveWaterOutflow.empty()) {
-            const double tol=water->tolerance>0. ? water->tolerance : 1e-9;
-            if (!(ev.originalWaterResidual<=tol))
-                return failure("original_water_residual",ev.originalWaterResidual);
-        }
         if (direct) stagedFlows.reserve(boost::num_edges(vg));
         if (cache) {
             if (!cache->schur.expand(y.segment(np,nt),x)) return failure("wall_recovery");
@@ -2405,8 +2378,21 @@ bool acceptableResidual(const Evaluation& ev, const SimulationConstants& c, bool
 
 enum class PolishAction { Keep, Refined, Invalid };
 
-PolishAction polishAccepted(const Model& model, Vec& y, Evaluation& ev, Result& result,
+PolishAction polishAccepted(Model& model, Vec& y, Evaluation& ev, Result& result,
                             LmProgress& progress, const SimulationConstants& c, bool direct, int iteration) {
+    // A root of the exploratory passive water rows is not yet an accepted
+    // physical state. Restore the original water matrix at the same P,T,
+    // including its exact solution cache and coupled residual. Any further
+    // correction remains in the original PTX equations and existing budget.
+    if (!model.passiveWaterNodes.empty()) {
+        model.passiveWaterNodes.clear();
+        progress = LmProgress();
+        ev = model.evaluate(y,result);
+        result.massResidual = ev.mass;
+        result.heatResidual = ev.heat;
+        if (!acceptableResidual(ev,c,direct))
+            return iteration < 100 && std::isfinite(ev.norm()) ? PolishAction::Refined : PolishAction::Invalid;
+    }
     if (iteration >= 100 || ev.norm() <= 1e-3) return PolishAction::Keep;
     const Vec accepted = y;
     if (updateLm(model,y,ev,y.size(),result,progress) && acceptableResidual(ev,c,direct))
