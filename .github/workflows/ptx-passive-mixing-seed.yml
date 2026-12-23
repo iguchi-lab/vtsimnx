@@ -1,7 +1,7 @@
-name: PTX passive mixing direction experiment
+name: PTX passive enthalpy mass direction experiment
 on:
   push:
-    branches: [ptx-passive-mixing-direction-validation]
+    branches: [ptx-enthalpy-mass-direction-validation]
 permissions:
   contents: read
   actions: read
@@ -11,12 +11,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ab3edc5fe6cfc71486754716ce9f39dc76ae76df
+          ref: 6f7ba54e63cd757d0a6ba6f2509ec1a72f7ed2a3
       - run: |
           bash engine/scripts/install_solver_apt_deps.sh
           cmake -S engine/solver -B engine/build-solver -DCMAKE_BUILD_TYPE=Release -DVTSIMNX_BUILD_CPP_TESTS=ON
           cmake --build engine/build-solver -j"$(nproc)"
-          test "$(git rev-parse HEAD)" = ab3edc5fe6cfc71486754716ce9f39dc76ae76df
+          test "$(git rev-parse HEAD)" = 6f7ba54e63cd757d0a6ba6f2509ec1a72f7ed2a3
           strings engine/build/vtsimnx_solver | grep PTX_ONLY
           ldd engine/build/vtsimnx_solver | tee solver-linkage.txt
           if grep -Ei 'libceres|not found' solver-linkage.txt; then exit 1; fi
@@ -31,7 +31,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ab3edc5fe6cfc71486754716ce9f39dc76ae76df
+          ref: 6f7ba54e63cd757d0a6ba6f2509ec1a72f7ed2a3
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
@@ -48,7 +48,6 @@ jobs:
       matrix:
         include:
           - {system: '05p', gap: 4, grade: 7, density: dry, method: enthalpy, previous_run: '51253009774', previous_name: 'mixseed-05p-4-7-enthalpy', reference: 'd007940e4e7281eab3730689d4ca15b58000cb72389c27df44f3139afde200b2'}
-          - {system: '05p', gap: 8, grade: 6, density: dry, method: sensible, previous_run: '51253009774', previous_name: 'mixseed-05p-8-6-sensible', reference: '6b834ed8c38aac8216fac1ff39e69e810ce10e28b1abe073e9f146df3f17a5f4'}
           - {system: '05p', gap: 0, grade: 4, density: dry, method: enthalpy, previous_run: '51253009774', previous_name: 'mixseed-05p-0-4-enthalpy', reference: '4a95731027581dfa5e466577bb076096a6658ded15d1eed5ce60dc847c2951e1'}
           - {system: 'ac4', gap: 8, grade: 4, density: dry, method: sensible, previous_run: '51253009774', previous_name: 'mixseed-ac4-8-4-sensible', reference: 'e2532edbc9556643cb43805778909ad8c437b848f1e6d6419d7f480ffca94fcd'}
           - {system: '05p', gap: 8, grade: 4, density: moist, method: enthalpy, previous_run: '51252299231', previous_name: 'paired-isolation-05p-8-4-enthalpy', reference: '8c014a43159066eaf7aa8b237c567d575de5396ef46a682bf6908d699731ed57'}
