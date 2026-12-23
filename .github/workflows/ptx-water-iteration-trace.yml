@@ -1,0 +1,143 @@
+name: PTX nested water rejection trace
+on:
+  push:
+    branches: [ptx-water-iteration-trace-validation]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 7de607f1d936c051a19213dccca4b8c9345c13e7
+      - run: |
+          bash engine/scripts/install_solver_apt_deps.sh
+          cmake -S engine/solver -B engine/build-solver -DCMAKE_BUILD_TYPE=Release -DVTSIMNX_BUILD_CPP_TESTS=ON
+          cmake --build engine/build-solver -j"$(nproc)"
+          test "$(git rev-parse HEAD)" = 7de607f1d936c051a19213dccca4b8c9345c13e7
+          strings engine/build/vtsimnx_solver | grep PTX_ONLY
+          ldd engine/build/vtsimnx_solver | tee solver-linkage.txt
+          if grep -Ei 'libceres|not found' solver-linkage.txt; then exit 1; fi
+          ctest --test-dir engine/build-solver --output-on-failure --timeout 300
+      - uses: actions/upload-artifact@v4
+        with:
+          name: strict-binary
+          path: engine/build/vtsimnx_solver
+          if-no-files-found: error
+  complexity:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 7de607f1d936c051a19213dccca4b8c9345c13e7
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: |
+          python -m pip install ".[dev,engine]"
+          cd engine
+          python -m pytest tests_py/test_solver_complexity.py -q
+  focus:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {system: '05p', gap: 8, grade: 4, density: moist, method: sensible, sha256: 'c30e9b368dac6d813294fb89046e50e409f7b218344e9057643926a244100f71'}
+          - {system: '05p', gap: 8, grade: 4, density: moist, method: enthalpy, sha256: '8c014a43159066eaf7aa8b237c567d575de5396ef46a682bf6908d699731ed57'}
+          - {system: 'ac4', gap: 8, grade: 4, density: moist, method: sensible, sha256: 'a2f9ec0da49fb36da96b8f87f1b9ccedadcf543c7568d60075053b716c4fa60b'}
+    env:
+      PYTHONPATH: ".:engine"
+      PYTHONHASHSEED: "0"
+      VTSIMNX_PTX_REJECTION_DIAGNOSTIC: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 0578baed6634bde291fe3a85aa99a5d80ded8a57
+      - uses: actions/checkout@v4
+        with:
+          ref: b1a2f10aaab39b1ff70dc5dc7f3908b8fe6de86b
+          path: pinned-probe
+          sparse-checkout: scripts/ptx_strict_probe.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          name: strict-binary
+          path: candidate
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50784201444
+          name: pinned-tokyo-weather
+          path: .
+      - name: Prepare same fixed annual generator and audit
+        run: |
+          bash engine/scripts/install_solver_apt_deps.sh
+          python -m pip install ".[dev,engine]"
+          test "$(git rev-parse HEAD)" = 0578baed6634bde291fe3a85aa99a5d80ded8a57
+          test "$(git hash-object scripts/verify_tokyo_matrix.py)" = "f3ec6efc12c9e19e76da156cf35d7a7931ba49b5"
+          cp pinned-probe/scripts/ptx_strict_probe.py scripts/ptx_strict_probe.py
+          test "$(git hash-object scripts/ptx_strict_probe.py)" = "34ada6e171f7331774e768482be79dd5dbcbfce9"
+          chmod +x candidate/vtsimnx_solver
+          sha256sum candidate/vtsimnx_solver
+          python - <<'PY'
+          from pathlib import Path
+          p=Path("scripts/ptx_strict_probe.py")
+          s=p.read_text()
+          def replace(old,new):
+              global s
+              assert s.count(old)==1,old
+              s=s.replace(old,new)
+          replace("import tempfile","import tempfile, hashlib, time")
+          replace('                model=prepare(weather,system,grade,gap)', '''                if (grade,density,method)!=(int(sys.argv[3]),sys.argv[4],sys.argv[5]):
+                              continue
+                          model=prepare(weather,system,grade,gap)''')
+          replace('                    (root/"input.json").write_text(json.dumps(model,ensure_ascii=False,allow_nan=False))','''                    input_bytes=json.dumps(model,ensure_ascii=False,allow_nan=False).encode("utf-8")
+                              row.update(input_sha256=hashlib.sha256(input_bytes).hexdigest(),variant=sys.argv[6])
+                              assert row["input_sha256"]==sys.argv[7], ("input differs from fixed baseline",row["input_sha256"],sys.argv[7])
+                              input_copy=Path("fixed-input.json")
+                              if input_copy.exists():
+                                  assert input_copy.read_bytes()==input_bytes
+                              else:
+                                  input_copy.write_bytes(input_bytes)
+                              (root/"input.json").write_bytes(input_copy.read_bytes())
+                              started=time.monotonic()''')
+          replace('                        record(dict(row,ok=False,physical=False,error="timeout"))','                        record(dict(row,ok=False,physical=False,error="timeout",elapsed=time.monotonic()-started))')
+          replace('                    # Separate diagnostic only: count numerical retries','                    row["elapsed"]=time.monotonic()-started\n                    # Separate diagnostic only: count numerical retries')
+          replace("a=audit(model,out)","a=audit(model,out,require_direct_ptx=True)")
+          replace('[PTX demand]','[PTX numerical retry]')
+          p.write_text(s)
+          PY
+          python -m py_compile scripts/ptx_strict_probe.py
+      - name: Physical audit on previously verified baseline input digest
+        run: |
+          mkdir strict
+          cp candidate/vtsimnx_solver strict/vtsimnx_solver
+          python -m scripts.ptx_strict_probe ${{ matrix.system }} ${{ matrix.gap }} ${{ matrix.grade }} ${{ matrix.density }} ${{ matrix.method }} candidate "${{ matrix.sha256 }}"
+      - name: Verify fixed input result record
+        if: always()
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          rows=[json.loads(line) for line in Path("results.jsonl").read_text().splitlines()]
+          assert len(rows)==1 and rows[0]["variant"]=="candidate"
+          assert rows[0]["input_sha256"]=="${{ matrix.sha256 }}"
+          print("WATER_TRACE_COUNTS",len(rows),sum(r["ok"] for r in rows),sum(r["ok"] and r["physical"] for r in rows))
+          assert all(r["ok"] is True and r["physical"] is True for r in rows if r["variant"]=="candidate")
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: water-trace-${{ matrix.system }}-${{ matrix.gap }}-${{ matrix.grade }}-${{ matrix.method }}
+          path: results.jsonl
+          if-no-files-found: error
