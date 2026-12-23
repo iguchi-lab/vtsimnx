@@ -1761,9 +1761,11 @@ void recordNumericalRetry(const Model& model, const Vec& y, const Evaluation& ev
 // For a passive, zero-storage mixing node, the current incoming transport
 // gives a bounded thermal direction even near a flow reversal. Freeze only
 // its direction row, not the nonlinear residual or the evaluated Jacobian.
+// Enthalpy rows retain the full reduced humidity response; freezing
+// that response loses essential latent transport derivatives.
 // All other coupled rows retain their full P/T/X derivatives.
 void passiveMixingDirectionRows(const Model& model, const Evaluation& ev, Mat& jac) {
-    if (model.duct || !model.outlets.empty()) return;
+    if (model.moist.enabled || model.duct || !model.outlets.empty()) return;
     for (const auto& entry : model.idleRows) {
         const int i = entry.first;
         const auto& node = model.tg[model.retained[i]];
