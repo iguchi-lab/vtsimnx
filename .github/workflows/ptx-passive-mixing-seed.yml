@@ -1,7 +1,7 @@
-name: PTX evaluated flow mixing seed isolation
+name: PTX passive branch slope diagnostic
 on:
   push:
-    branches: [ptx-flow-mixing-seed-validation]
+    branches: [ptx-passive-branch-slope-validation]
 permissions:
   contents: read
   actions: read
@@ -11,12 +11,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 1dafdc50996dcf4a979040f4a086ebf94bda76f8
+          ref: 21e961c8461a34839b3703a484e2b407eccc07df
       - run: |
           bash engine/scripts/install_solver_apt_deps.sh
           cmake -S engine/solver -B engine/build-solver -DCMAKE_BUILD_TYPE=Release -DVTSIMNX_BUILD_CPP_TESTS=ON
           cmake --build engine/build-solver -j"$(nproc)"
-          test "$(git rev-parse HEAD)" = 1dafdc50996dcf4a979040f4a086ebf94bda76f8
+          test "$(git rev-parse HEAD)" = 21e961c8461a34839b3703a484e2b407eccc07df
           strings engine/build/vtsimnx_solver | grep PTX_ONLY
           ldd engine/build/vtsimnx_solver | tee solver-linkage.txt
           if grep -Ei 'libceres|not found' solver-linkage.txt; then exit 1; fi
@@ -31,7 +31,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 1dafdc50996dcf4a979040f4a086ebf94bda76f8
+          ref: 21e961c8461a34839b3703a484e2b407eccc07df
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
@@ -75,7 +75,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: strict-binary
-          path: flowseed
+          path: slopeprobe
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
@@ -96,8 +96,8 @@ jobs:
           test "$(git hash-object scripts/verify_tokyo_matrix.py)" = "f3ec6efc12c9e19e76da156cf35d7a7931ba49b5"
           cp pinned-probe/scripts/ptx_strict_probe.py scripts/ptx_strict_probe.py
           test "$(git hash-object scripts/ptx_strict_probe.py)" = "34ada6e171f7331774e768482be79dd5dbcbfce9"
-          chmod +x flowseed/vtsimnx_solver
-          sha256sum flowseed/vtsimnx_solver
+          chmod +x slopeprobe/vtsimnx_solver
+          sha256sum slopeprobe/vtsimnx_solver
           cp previous/fixed-input.json fixed-input.json
           python - <<'PY'
           import hashlib, json
@@ -149,8 +149,8 @@ jobs:
       - name: Physical audit on archived identical input bytes
         run: |
           mkdir strict
-          cp flowseed/vtsimnx_solver strict/vtsimnx_solver
-          python -m scripts.ptx_strict_probe ${{ matrix.system }} ${{ matrix.gap }} ${{ matrix.grade }} ${{ matrix.density }} ${{ matrix.method }} flowseed
+          cp slopeprobe/vtsimnx_solver strict/vtsimnx_solver
+          python -m scripts.ptx_strict_probe ${{ matrix.system }} ${{ matrix.gap }} ${{ matrix.grade }} ${{ matrix.density }} ${{ matrix.method }} slopeprobe
           sha256sum fixed-input.json
       - name: Verify archived baseline and new result records
         if: always()
@@ -160,7 +160,7 @@ jobs:
           from pathlib import Path
           baseline=json.loads(Path("baseline-result.json").read_text())
           candidate,=[json.loads(line) for line in Path("results.jsonl").read_text().splitlines()]
-          assert candidate["variant"]=="flowseed"
+          assert candidate["variant"]=="slopeprobe"
           digest=hashlib.sha256(Path("fixed-input.json").read_bytes()).hexdigest()
           assert baseline["input_sha256"]==candidate["input_sha256"]==digest=="${{ matrix.reference }}"
           print("PAIRED_COUNTS", {r["variant"]:[r["ok"],r["physical"]] for r in (baseline,candidate)})
@@ -169,7 +169,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: flowseed-${{ matrix.system }}-${{ matrix.gap }}-${{ matrix.grade }}-${{ matrix.density }}-${{ matrix.method }}
+          name: slopeprobe-${{ matrix.system }}-${{ matrix.gap }}-${{ matrix.grade }}-${{ matrix.density }}-${{ matrix.method }}
           path: |
             results.jsonl
             fixed-input.json
