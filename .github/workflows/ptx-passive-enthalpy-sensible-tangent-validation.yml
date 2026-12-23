@@ -1,0 +1,169 @@
+name: PTX passive enthalpy sensible tangent validation
+on:
+  push:
+    branches: [ptx-passive-enthalpy-sensible-tangent-validation]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ac28775f053b2e08fbb665562be70a28bd455b10
+      - run: |
+          bash engine/scripts/install_solver_apt_deps.sh
+          cmake -S engine/solver -B engine/build-solver -DCMAKE_BUILD_TYPE=Release -DVTSIMNX_BUILD_CPP_TESTS=ON
+          cmake --build engine/build-solver -j"$(nproc)"
+          test "$(git rev-parse HEAD)" = ac28775f053b2e08fbb665562be70a28bd455b10
+          strings engine/build/vtsimnx_solver | grep PTX_ONLY
+          ldd engine/build/vtsimnx_solver | tee solver-linkage.txt
+          if grep -Ei 'libceres|not found' solver-linkage.txt; then exit 1; fi
+          ctest --test-dir engine/build-solver --output-on-failure --timeout 300
+      - uses: actions/upload-artifact@v4
+        with:
+          name: strict-binary
+          path: engine/build/vtsimnx_solver
+          if-no-files-found: error
+  complexity:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ac28775f053b2e08fbb665562be70a28bd455b10
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: |
+          python -m pip install ".[dev,engine]"
+          cd engine
+          python -m pytest tests_py/test_solver_complexity.py -q
+  focus:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 65
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {system: '05p', gap: 2, grade: 4, density: dry, method: enthalpy, name: watermix-05p-2-4-dry-enthalpy, sha: dd9c9ed906155c9e29b84623e6189bf279d1047bb0d572d52001b15a9e40e555}
+          - {system: '05p', gap: 4, grade: 7, density: dry, method: enthalpy, name: watermix-05p-4-7-dry-enthalpy, sha: ef6c13072ad9bef5ba9baf74a7710d6745bf4f40466ce51b67478f273db18d10}
+          - {system: '05p', gap: 0, grade: 4, density: dry, method: enthalpy, name: watermix-05p-0-4-dry-enthalpy, sha: 4a95731027581dfa5e466577bb076096a6658ded15d1eed5ce60dc847c2951e1}
+    env:
+      PYTHONPATH: ".:engine"
+      PYTHONHASHSEED: "0"
+      VTSIMNX_PTX_REJECTION_DIAGNOSTIC: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 6f7ba54e63cd757d0a6ba6f2509ec1a72f7ed2a3
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          name: strict-binary
+          path: strict
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 51352362607
+          name: ${{ matrix.name }}
+          path: fixed
+      - name: Confirm exact input and audit source
+        run: |
+          bash engine/scripts/install_solver_apt_deps.sh
+          python -m pip install ".[dev,engine]"
+          test "$(git rev-parse HEAD)" = 6f7ba54e63cd757d0a6ba6f2509ec1a72f7ed2a3
+          test "$(git hash-object scripts/verify_tokyo_matrix.py)" = "f3ec6efc12c9e19e76da156cf35d7a7931ba49b5"
+          echo "${{ matrix.sha }}  fixed/fixed-input.json" | sha256sum -c -
+          chmod +x strict/vtsimnx_solver
+          strings strict/vtsimnx_solver | grep PTX_ONLY
+      - name: Strict physical check on fixed dry enthalpy inputs
+        run: |
+          python - <<'PY'
+          import hashlib, json, re, shutil, subprocess, tempfile, time
+          from pathlib import Path
+          from collections import defaultdict, deque
+          from scripts.verify_tokyo_matrix import audit
+
+          raw=Path("fixed/fixed-input.json").read_bytes()
+          digest=hashlib.sha256(raw).hexdigest()
+          assert digest=="${{ matrix.sha }}"
+          model=json.loads(raw)
+          row=dict(system="${{ matrix.system }}",gap=${{ matrix.gap }},grade=${{ matrix.grade }},density="${{ matrix.density }}",method="${{ matrix.method }}",input_sha256=digest)
+          exe=Path("strict/vtsimnx_solver").resolve()
+          started=time.monotonic()
+          def analyze(root):
+              by_step=defaultdict(lambda: [0,0,0])
+              step=-1
+              completed=-1
+              last=trial=""
+              rejected=deque(maxlen=100)
+              rejected_count=0
+              for log in root.rglob("solver.log"):
+                  for line in log.open(errors="replace"):
+                      m=re.search(r"\[ts=(\d+)\]",line)
+                      if m:
+                          step=int(m.group(1))
+                          last=line.strip()
+                          if "タイムステップ終了" in line: completed=step
+                      if "[beta-coupling]" in line:
+                          trial=line.strip()
+                          m=re.search(r"\bevaluations=(\d+)",line)
+                          slot=by_step[step]
+                          slot[0]+=1
+                          slot[1]+=int(m.group(1)) if m else 0
+                          slot[2]+=int("accepted=0" in line)
+                      if "[PTX rejection linearization]" in line:
+                          rejected_count+=1
+                          rejected.append(line.strip())
+              counts=dict(timesteps=len(by_step),trials=sum(x[0] for x in by_step.values()),evaluations=sum(x[1] for x in by_step.values()),rejected_trials=sum(x[2] for x in by_step.values()),
+                  last_observed_step=step,last_completed_step=completed,last=last,last_trial=trial,rejected_linearizations=rejected_count,
+                  top_eval_steps=sorted(by_step.items(),key=lambda i:i[1][1],reverse=True)[:20])
+              Path("mix-profile.json").write_text(json.dumps(counts,ensure_ascii=False,indent=2))
+              Path("mix-rejections.txt").write_text("\n".join(rejected))
+              print("PTX_MIX_PROFILE",json.dumps(counts,ensure_ascii=False),flush=True)
+              if rejected: print("PTX_MIX_LAST_REJECTION",rejected[-1],flush=True)
+              return counts
+          with tempfile.TemporaryDirectory() as tmp:
+              root=Path(tmp)
+              (root/"input.json").write_bytes(raw)
+              timed_out=False
+              try:
+                  p=subprocess.run([exe,"input.json","output.json"],cwd=root,capture_output=True,timeout=900)
+              except subprocess.TimeoutExpired:
+                  timed_out=True
+              out=root/"output.json"
+              meta=json.loads(out.read_bytes()) if out.exists() else {}
+              summary=analyze(root)
+              row["elapsed"]=time.monotonic()-started
+              if timed_out:
+                  row.update(ok=False,physical=False,error="timeout")
+              elif meta.get("status")!="ok":
+                  row.update(ok=False,physical=False,error=meta.get("error") or p.stderr.decode(errors="replace")[-400:] or str(p.returncode))
+              else:
+                  try:
+                      a=audit(model,out,require_direct_ptx=True)
+                      over=sum(v[m]["above_rating_plus_1mW_h"] for v in a["hvac"]["equipment"].values() for m in ("heating","cooling"))
+                      valid=not (over or a["supersat"] or a["air_excess"] or a["coil_W"]>.1 or any(v>t for v,t in zip(a["balances"],(.01,1e-8,1e-6))))
+                      row.update(ok=True,physical=valid,balances=a["balances"],coil=a["coil_W"],over=over)
+                  except Exception as exc:
+                      row.update(ok=True,physical=False,audit_error=f"{type(exc).__name__}: {exc}")
+              line=json.dumps(row,ensure_ascii=False,allow_nan=False)
+              Path("results.jsonl").write_text(line+"\n")
+              print("PTX_RESULT",line,flush=True)
+          assert row["ok"] is True and row["physical"] is True
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mixdiag-${{ matrix.name }}
+          path: |
+            results.jsonl
+            mix-profile.json
+            mix-rejections.txt
+          if-no-files-found: error
