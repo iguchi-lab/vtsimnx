@@ -1765,7 +1765,9 @@ void recordNumericalRetry(const Model& model, const Vec& y, const Evaluation& ev
 // that response loses essential latent transport derivatives.
 // All other coupled rows retain their full P/T/X derivatives.
 void passiveMixingDirectionRows(const Model& model, const Evaluation& ev, Mat& jac) {
-    if (model.moist.enabled || model.duct || !model.outlets.empty()) return;
+    // Keep the full water-response chain for enthalpy and moist-density transport.
+    if (model.moist.enabled || ventilation::flow_curve::runtimeTuning().moistDensity ||
+        model.duct || !model.outlets.empty()) return;
     for (const auto& entry : model.idleRows) {
         const int i = entry.first;
         const auto& node = model.tg[model.retained[i]];
