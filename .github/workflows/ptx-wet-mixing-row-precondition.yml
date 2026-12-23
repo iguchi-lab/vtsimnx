@@ -1,7 +1,7 @@
-name: PTX full enthalpy mixing row preconditioning
+name: PTX algebraic mixing row preconditioning
 on:
   push:
-    branches: [ptx-full-enthalpy-mixing-row-precondition-validation]
+    branches: [ptx-algebraic-mixing-row-precondition-validation]
 permissions:
   actions: read
   contents: read
@@ -13,7 +13,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 1afd52e070618a099fda812b27a2b6105c251943
+          ref: 791a564248b94f01425bb780cd47bc1756ff4c38
       - run: |
           bash engine/scripts/install_solver_apt_deps.sh
           cmake -S engine/solver -B engine/build-solver -DCMAKE_BUILD_TYPE=Release -DVTSIMNX_BUILD_CPP_TESTS=ON
@@ -44,6 +44,7 @@ jobs:
           - {system: 05p, gap: 0, grade: 4, density: dry, method: enthalpy}
           - {system: 05p, gap: 0, grade: 5, density: dry, method: enthalpy}
           - {system: 05p, gap: 8, grade: 4, density: moist, method: enthalpy}
+          - {system: 05p, gap: 8, grade: 6, density: dry, method: sensible}
     env:
       PYTHONPATH: ".:engine"
       VTSIMNX_PTX_REJECTION_DIAGNOSTIC: "1"
