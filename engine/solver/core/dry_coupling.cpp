@@ -1525,13 +1525,17 @@ struct Model {
         }
     }
 
-    Evaluation evaluate(const Vec& y, Result& result, bool seed = false) const {
-        ++result.evaluations;
+    static void resetEvaluationDiagnostic(Result& result, bool seed) {
         // Do not report a rejected intermediate probe as the final failure.
         if (!seed) {
             result.stalledRow.clear();
             result.stalledResidual = 0.;
         }
+    }
+
+    Evaluation evaluate(const Vec& y, Result& result, bool seed = false) const {
+        ++result.evaluations;
+        resetEvaluationDiagnostic(result,seed);
         const int size = np+nt + (duct ? 2 : 0);
         Evaluation out{Vec::Zero(size), Mat::Zero(size,size), conductance, {}, 0, 0};
         out.flows.reserve(boost::num_edges(vg));
@@ -1794,12 +1798,11 @@ bool improve(const Model& model, Vec& y, Evaluation& ev, int size, Result& resul
     return false;
 }
 
-struct LmProgress {
+// Restart the damping seed at each full PTX linearization, keeping the
+// same search budget. Pressure-only seed retains its original history.
+bool improveCoupled(const Model& model, Vec& y, Evaluation& ev, Result& result) {
     double damping = 1e-20;
-};
-
-bool updateLm(const Model& model, Vec& y, Evaluation& ev, int size, Result& result, LmProgress& state) {
-    return improve(model,y,ev,size,result,state.damping);
+    return improve(model,y,ev,y.size(),result,damping);
 }
 
 // At stagnant or reversed initial flows a mixing or transport row may not
@@ -1810,9 +1813,9 @@ bool seedPressure(const Model& model, Vec& y, Evaluation& ev, Result& result) {
     Vec seed = y;
     auto mass = model.evaluate(seed,result,true);
     if (!std::isfinite(mass.mass) || mass.mass <= massTol) return false;
-    LmProgress progress;
+    double damping = 1e-20;
     for (int k=0; k<32 && mass.mass>massTol; ++k)
-        if (!updateLm(model,seed,mass,model.np,result,progress)) break;
+        if (!improve(model,seed,mass,model.np,result,damping)) break;
     auto trial = model.evaluate(seed,result);
     if (!std::isfinite(trial.norm()) || !(trial.mass < ev.mass)) return false;
     y.swap(seed);
@@ -2229,10 +2232,10 @@ bool acceptableResidual(const Evaluation& ev, const SimulationConstants& c, bool
 enum class PolishAction { Keep, Refined, Invalid };
 
 PolishAction polishAccepted(const Model& model, Vec& y, Evaluation& ev, Result& result,
-                            LmProgress& progress, const SimulationConstants& c, bool direct, int iteration) {
+                            const SimulationConstants& c, bool direct, int iteration) {
     if (iteration >= 100 || ev.norm() <= 1e-3) return PolishAction::Keep;
     const Vec accepted = y;
-    if (updateLm(model,y,ev,y.size(),result,progress) && acceptableResidual(ev,c,direct))
+    if (improveCoupled(model,y,ev,result) && acceptableResidual(ev,c,direct))
         return PolishAction::Refined;
     // Failed polishing may change humidity scratch or the active set.
     // Restore and re-evaluate the accepted vector before the full audit.
@@ -2293,19 +2296,17 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
     if (!valid(y,n,solveDuct)) return reject("initial_state");
     ductTrial.warmStart();
     auto ev = initialEvaluation(model,y,result);
-    LmProgress progress;
     for (int it=0; it<=100; ++it) {
         result.iterations = it;
         result.massResidual = ev.mass;
         result.heatResidual = ev.heat;
         if (!std::isfinite(ev.norm())) return reject("nonfinite_residual");
         if (acceptableResidual(ev,constants,direct)) {
-            const auto polish = polishAccepted(model,y,ev,result,progress,constants,direct,it);
+            const auto polish = polishAccepted(model,y,ev,result,constants,direct,it);
             if (polish == PolishAction::Refined) continue;
             if (polish == PolishAction::Invalid) return reject("full_balance");
             if (profile) profile->enter(NewtonProfile::Verify);
             if (solveDuct) {
-                progress = LmProgress();
                 const auto action = ductTrial.check(ev);
                 if (action == DuctTrial::Action::Reevaluate) continue;
                 if (action == DuctTrial::Action::Reject) return result;
@@ -2321,8 +2322,7 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
             return result;
         }
         if (it == 100) break;
-        if (!updateLm(model,y,ev,y.size(),result,progress)) {
-            progress = LmProgress();
+        if (!improveCoupled(model,y,ev,result)) {
             if (ev.mass > massTol && seedPressure(model,y,ev,result)) continue;
             // An infeasible setpoint may require an invalid outlet
             // temperature. A bounded trial must still prove unmet demand.
