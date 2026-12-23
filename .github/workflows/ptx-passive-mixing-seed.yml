@@ -1,7 +1,7 @@
-name: PTX passive enthalpy mass direction experiment
+name: PTX passive water mixing experiment
 on:
   push:
-    branches: [ptx-enthalpy-mass-direction-validation]
+    branches: [ptx-passive-water-mixing-validation]
 permissions:
   contents: read
   actions: read
@@ -11,12 +11,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 6f7ba54e63cd757d0a6ba6f2509ec1a72f7ed2a3
+          ref: f7752544a44effd45bbc4b3145b0ea5ca988dad9
       - run: |
           bash engine/scripts/install_solver_apt_deps.sh
           cmake -S engine/solver -B engine/build-solver -DCMAKE_BUILD_TYPE=Release -DVTSIMNX_BUILD_CPP_TESTS=ON
           cmake --build engine/build-solver -j"$(nproc)"
-          test "$(git rev-parse HEAD)" = 6f7ba54e63cd757d0a6ba6f2509ec1a72f7ed2a3
+          test "$(git rev-parse HEAD)" = f7752544a44effd45bbc4b3145b0ea5ca988dad9
           strings engine/build/vtsimnx_solver | grep PTX_ONLY
           ldd engine/build/vtsimnx_solver | tee solver-linkage.txt
           if grep -Ei 'libceres|not found' solver-linkage.txt; then exit 1; fi
@@ -31,7 +31,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 6f7ba54e63cd757d0a6ba6f2509ec1a72f7ed2a3
+          ref: f7752544a44effd45bbc4b3145b0ea5ca988dad9
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
@@ -47,11 +47,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {system: '05p', gap: 4, grade: 7, density: dry, method: enthalpy, previous_run: '51253009774', previous_name: 'mixseed-05p-4-7-enthalpy', reference: 'd007940e4e7281eab3730689d4ca15b58000cb72389c27df44f3139afde200b2'}
-          - {system: '05p', gap: 0, grade: 4, density: dry, method: enthalpy, previous_run: '51253009774', previous_name: 'mixseed-05p-0-4-enthalpy', reference: '4a95731027581dfa5e466577bb076096a6658ded15d1eed5ce60dc847c2951e1'}
-          - {system: 'ac4', gap: 8, grade: 4, density: dry, method: sensible, previous_run: '51253009774', previous_name: 'mixseed-ac4-8-4-sensible', reference: 'e2532edbc9556643cb43805778909ad8c437b848f1e6d6419d7f480ffca94fcd'}
-          - {system: '05p', gap: 8, grade: 4, density: moist, method: enthalpy, previous_run: '51252299231', previous_name: 'paired-isolation-05p-8-4-enthalpy', reference: '8c014a43159066eaf7aa8b237c567d575de5396ef46a682bf6908d699731ed57'}
-          - {system: 'ac4', gap: 8, grade: 4, density: moist, method: sensible, previous_run: '51252299231', previous_name: 'paired-isolation-ac4-8-4-sensible', reference: '5c27d791773a2929fd1e4d5b0985d6e949d50cd1f8516ed8b546b645d81e4815'}
+          - {system: '05p', gap: 2, grade: 4, density: dry, method: enthalpy, reference: ''}
+          - {system: '05p', gap: 0, grade: 7, density: moist, method: enthalpy, reference: ''}
+          - {system: '05p', gap: 0, grade: 4, density: dry, method: enthalpy, reference: '4a95731027581dfa5e466577bb076096a6658ded15d1eed5ce60dc847c2951e1'}
+          - {system: '05p', gap: 4, grade: 7, density: dry, method: enthalpy, reference: 'd007940e4e7281eab3730689d4ca15b58000cb72389c27df44f3139afde200b2'}
+          - {system: '05p', gap: 8, grade: 4, density: moist, method: enthalpy, reference: '8c014a43159066eaf7aa8b237c567d575de5396ef46a682bf6908d699731ed57'}
+          - {system: 'ac4', gap: 8, grade: 4, density: moist, method: enthalpy, reference: ''}
+          - {system: '05p', gap: 0, grade: 7, density: moist, method: sensible, reference: ''}
     env:
       PYTHONPATH: ".:engine"
       PYTHONHASHSEED: "0"
@@ -61,7 +63,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 0578baed6634bde291fe3a85aa99a5d80ded8a57
+          ref: 6f7ba54e63cd757d0a6ba6f2509ec1a72f7ed2a3
       - uses: actions/checkout@v4
         with:
           ref: b1a2f10aaab39b1ff70dc5dc7f3908b8fe6de86b
@@ -74,42 +76,24 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: strict-binary
-          path: mixdirection
-      - uses: actions/download-artifact@v4
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          run-id: ${{ matrix.previous_run }}
-          name: ${{ matrix.previous_name }}
-          path: previous
+          path: strict
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           run-id: 50784201444
           name: pinned-tokyo-weather
           path: .
-      - name: Prepare same fixed annual generator and audit
+      - name: Prepare fixed annual generator and independent audit
         run: |
           bash engine/scripts/install_solver_apt_deps.sh
           python -m pip install ".[dev,engine]"
-          test "$(git rev-parse HEAD)" = 0578baed6634bde291fe3a85aa99a5d80ded8a57
+          test "$(git rev-parse HEAD)" = 6f7ba54e63cd757d0a6ba6f2509ec1a72f7ed2a3
           test "$(git hash-object scripts/verify_tokyo_matrix.py)" = "f3ec6efc12c9e19e76da156cf35d7a7931ba49b5"
           cp pinned-probe/scripts/ptx_strict_probe.py scripts/ptx_strict_probe.py
           test "$(git hash-object scripts/ptx_strict_probe.py)" = "34ada6e171f7331774e768482be79dd5dbcbfce9"
-          chmod +x mixdirection/vtsimnx_solver
-          sha256sum mixdirection/vtsimnx_solver
-          cp previous/fixed-input.json fixed-input.json
-          python - <<'PY'
-          import hashlib, json
-          from pathlib import Path
-          digest=hashlib.sha256(Path("fixed-input.json").read_bytes()).hexdigest()
-          assert digest=="${{ matrix.reference }}", digest
-          rows=[json.loads(line) for line in Path("previous/results.jsonl").read_text().splitlines()]
-          baseline,=[r for r in rows if r["variant"]=="baseline"]
-          assert baseline["input_sha256"]==digest
-          assert (baseline["system"],baseline["gap"],baseline["grade"],baseline["density"],baseline["method"])==("${{ matrix.system }}",${{ matrix.gap }},${{ matrix.grade }},"${{ matrix.density }}","${{ matrix.method }}")
-          Path("baseline-result.json").write_text(json.dumps(baseline))
-          print("REUSED_BASELINE_RESULT",json.dumps(baseline,ensure_ascii=False))
-          PY
+          chmod +x strict/vtsimnx_solver
+          sha256sum strict/vtsimnx_solver
+          strings strict/vtsimnx_solver | grep PTX_ONLY
           python - <<'PY'
           from pathlib import Path
           p=Path("scripts/ptx_strict_probe.py")
@@ -119,58 +103,54 @@ jobs:
               assert s.count(old)==1,old
               s=s.replace(old,new)
           replace("import tempfile","import tempfile, hashlib, time")
-          replace("    verify_weather()\n    weather = tokyo_annual.weather()", '''    fixed_input = Path("fixed-input.json")
-              verify_weather()
-              weather = None if fixed_input.exists() else tokyo_annual.weather()''')
           replace('                model=prepare(weather,system,grade,gap)', '''                if (grade,density,method)!=(int(sys.argv[3]),sys.argv[4],sys.argv[5]):
                               continue
                           model=prepare(weather,system,grade,gap)''')
-          begin=s.index('                model=prepare(weather,system,grade,gap)')
-          end=s.index('                row=dict(',begin)
-          block=s[begin:end]
-          s=s[:begin]+'                if fixed_input.exists():\n                    model=json.loads(fixed_input.read_bytes())\n                else:\n'+''.join('    '+line for line in block.splitlines(keepends=True))+s[end:]
-          replace('                    (root/"input.json").write_text(json.dumps(model,ensure_ascii=False,allow_nan=False))','''                    input_bytes=(fixed_input.read_bytes() if fixed_input.exists() else json.dumps(model,ensure_ascii=False,allow_nan=False).encode("utf-8"))
-                              row.update(input_sha256=hashlib.sha256(input_bytes).hexdigest(),variant=sys.argv[6])
-                              input_copy=Path("fixed-input.json")
-                              if input_copy.exists():
-                                  assert input_copy.read_bytes()==input_bytes
-                              else:
-                                  input_copy.write_bytes(input_bytes)
-                              (root/"input.json").write_bytes(input_copy.read_bytes())
+          replace('                    (root/"input.json").write_text(json.dumps(model,ensure_ascii=False,allow_nan=False))','''                    input_bytes=json.dumps(model,ensure_ascii=False,allow_nan=False).encode("utf-8")
+                              row["input_sha256"]=hashlib.sha256(input_bytes).hexdigest()
+                              Path("fixed-input.json").write_bytes(input_bytes)
+                              (root/"input.json").write_bytes(input_bytes)
                               started=time.monotonic()''')
-          replace('                        record(dict(row,ok=False,physical=False,error="timeout"))','                        record(dict(row,ok=False,physical=False,error="timeout",elapsed=time.monotonic()-started))')
+          replace('                        record(dict(row,ok=False,physical=False,error="timeout"))','''                        from collections import deque
+                                  last=trial=""
+                                  events=deque(maxlen=10)
+                                  for log in root.rglob("solver.log"):
+                                      for line in log.open(errors="replace"):
+                                          if "[ts=" in line: last=line.strip()
+                                          if "[beta-coupling]" in line: trial=line.strip()
+                                          if "[PTX rejection linearization]" in line: events.append(line.strip())
+                                  record(dict(row,ok=False,physical=False,error="timeout",elapsed=time.monotonic()-started,last=last[:220],trial=trial[-460:],linearization=list(events)))''')
           replace('                    # Separate diagnostic only: count numerical retries','                    row["elapsed"]=time.monotonic()-started\n                    # Separate diagnostic only: count numerical retries')
           replace("a=audit(model,out)","a=audit(model,out,require_direct_ptx=True)")
-          replace('[PTX demand]','[PTX numerical retry]')
+          s=s.replace("[PTX demand]","[PTX numerical retry]")
+          compile(s,str(p),"exec")
           p.write_text(s)
           PY
           python -m py_compile scripts/ptx_strict_probe.py
-      - name: Physical audit on archived identical input bytes
+      - name: Strict inventory on the selected annual input
         run: |
-          mkdir strict
-          cp mixdirection/vtsimnx_solver strict/vtsimnx_solver
-          python -m scripts.ptx_strict_probe ${{ matrix.system }} ${{ matrix.gap }} ${{ matrix.grade }} ${{ matrix.density }} ${{ matrix.method }} mixdirection
+          python -m scripts.ptx_strict_probe ${{ matrix.system }} ${{ matrix.gap }} ${{ matrix.grade }} ${{ matrix.density }} ${{ matrix.method }}
           sha256sum fixed-input.json
-      - name: Verify archived baseline and new result records
+      - name: Check the complete result
         if: always()
         run: |
           python - <<'PY'
-          import hashlib, json
+          import json, hashlib
           from pathlib import Path
-          baseline=json.loads(Path("baseline-result.json").read_text())
-          candidate,=[json.loads(line) for line in Path("results.jsonl").read_text().splitlines()]
-          assert candidate["variant"]=="mixdirection"
+          row,=[json.loads(line) for line in Path("results.jsonl").read_text().splitlines()]
           digest=hashlib.sha256(Path("fixed-input.json").read_bytes()).hexdigest()
-          assert baseline["input_sha256"]==candidate["input_sha256"]==digest=="${{ matrix.reference }}"
-          print("PAIRED_COUNTS", {r["variant"]:[r["ok"],r["physical"]] for r in (baseline,candidate)})
-          assert candidate["ok"] is True and candidate["physical"] is True
+          assert row["input_sha256"]==digest
+          reference="${{ matrix.reference }}"
+          assert not reference or reference==digest, (reference,digest)
+          assert (row["system"],row["gap"],row["grade"],row["density"],row["method"])==("${{ matrix.system }}",${{ matrix.gap }},${{ matrix.grade }},"${{ matrix.density }}","${{ matrix.method }}")
+          print("PTX_FOCUS_COUNT",1,int(row["ok"]),int(row["ok"] and row["physical"]))
+          assert row["ok"] is True and row["physical"] is True
           PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: mixdirection-${{ matrix.system }}-${{ matrix.gap }}-${{ matrix.grade }}-${{ matrix.density }}-${{ matrix.method }}
+          name: watermix-${{ matrix.system }}-${{ matrix.gap }}-${{ matrix.grade }}-${{ matrix.density }}-${{ matrix.method }}
           path: |
             results.jsonl
             fixed-input.json
-            baseline-result.json
           if-no-files-found: error
