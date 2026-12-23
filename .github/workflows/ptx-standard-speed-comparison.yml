@@ -1,0 +1,152 @@
+name: Main versus strict PTX paired annual solver timing
+on:
+  push:
+    branches: [ptx-standard-speed-comparison-validation]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build-main:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 05a63fb624a8b397c56d131085a7ca8193f56b19
+      - run: |
+          test "$(git rev-parse HEAD)" = 05a63fb624a8b397c56d131085a7ca8193f56b19
+          bash engine/scripts/install_solver_apt_deps.sh
+          cmake -S engine/solver -B engine/build-solver -DCMAKE_BUILD_TYPE=Release -DVTSIMNX_BUILD_CPP_TESTS=ON
+          cmake --build engine/build-solver -j"$(nproc)" --target vtsimnx_solver
+          sha256sum engine/build/vtsimnx_solver
+      - uses: actions/upload-artifact@v4
+        with:
+          name: exact-main-binary
+          path: engine/build/vtsimnx_solver
+          if-no-files-found: error
+  paired:
+    needs: build-main
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: ac4-8-4-dry-sensible, run: 51284605579, artifact: slopeprobe-ac4-8-4-dry-sensible, sha: e2532edbc9556643cb43805778909ad8c437b848f1e6d6419d7f480ffca94fcd}
+          - {name: 05p-8-6-dry-sensible, run: 51284605579, artifact: slopeprobe-05p-8-6-dry-sensible, sha: 6b834ed8c38aac8216fac1ff39e69e810ce10e28b1abe073e9f146df3f17a5f4}
+          - {name: ac4-8-4-moist-enthalpy, run: 51352362607, artifact: watermix-ac4-8-4-moist-enthalpy, sha: 37aaa1239df34667d3beb768133a5bdcbd0a263bf66680f24dd64a64f7cf76d2}
+          - {name: 05p-0-7-moist-enthalpy, run: 51352362607, artifact: watermix-05p-0-7-moist-enthalpy, sha: dad638afaf3acd1d0f3823b98fe84ef820a3acc010ced9df952fbc13168d7402}
+    env:
+      PYTHONPATH: ".:engine"
+      PYTHONHASHSEED: "0"
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 5395033f19455a331e8051bfd8736955c1cd91fe
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          name: exact-main-binary
+          path: base
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 51438687447
+          name: solver-release
+          path: strict
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: ${{ matrix.run }}
+          name: ${{ matrix.artifact }}
+          path: fixed
+      - name: Install and identify inputs
+        run: |
+          test "$(git rev-parse HEAD)" = 5395033f19455a331e8051bfd8736955c1cd91fe
+          bash engine/scripts/install_solver_apt_deps.sh
+          python -m pip install ".[dev,engine]"
+          echo "${{ matrix.sha }}  fixed/fixed-input.json" | sha256sum -c -
+          chmod +x base/vtsimnx_solver strict/vtsimnx_solver
+          sha256sum base/vtsimnx_solver strict/vtsimnx_solver
+          strings strict/vtsimnx_solver | grep PTX_ONLY
+          lscpu
+      - name: Paired timing, two repeats per solver (ABBA)
+        run: |
+          python - <<'PY'
+          import collections, hashlib, json, os, re, resource, statistics, subprocess, tempfile, time
+          from pathlib import Path
+          from scripts.verify_tokyo_matrix import audit
+          raw=Path("fixed/fixed-input.json").read_bytes()
+          digest=hashlib.sha256(raw).hexdigest()
+          assert digest=="${{ matrix.sha }}"
+          model=json.loads(raw)
+          env={k:v for k,v in os.environ.items() if not k.startswith("VTSIMNX_")}
+          binpaths={k:Path(d,"vtsimnx_solver").resolve(strict=True) for k,d in (("main","base"),("ptx","strict"))}
+          shas={k:hashlib.sha256(p.read_bytes()).hexdigest() for k,p in binpaths.items()}
+          source={"main":"05a63fb624a8b397c56d131085a7ca8193f56b19","ptx":"5395033f19455a331e8051bfd8736955c1cd91fe"}
+          rows=[]
+          for rep, mode in enumerate(("main","ptx","ptx","main"),1):
+              row=dict(case="${{ matrix.name }}",order=rep,mode=mode,source_sha=source[mode],input_sha256=digest,binary_sha256=shas[mode],ok=False,physical=False)
+              with tempfile.TemporaryDirectory() as tmp:
+                  root=Path(tmp)
+                  (root/"input.json").write_bytes(raw)
+                  cpu0=resource.getrusage(resource.RUSAGE_CHILDREN)
+                  wall=time.monotonic()
+                  p=None
+                  try:
+                      p=subprocess.run([binpaths[mode],"input.json","output.json"],cwd=root,env=env,capture_output=True,timeout=900)
+                  except subprocess.TimeoutExpired:
+                      row["error"]="timeout"
+                  cpu1=resource.getrusage(resource.RUSAGE_CHILDREN)
+                  row.update(wall_seconds=time.monotonic()-wall,cpu_seconds=cpu1.ru_utime+cpu1.ru_stime-cpu0.ru_utime-cpu0.ru_stime)
+                  out=root/"output.json"
+                  try:
+                      meta=json.loads(out.read_bytes()) if out.exists() else {}
+                      m=meta.get("metrics",{})
+                      row["steps"]=m.get("solve_timesteps")
+                      row["counts"]={k:m.get(k) for k in ("coupled_iterations","aircon_recalc_total","auto_hvac")}
+                      methods=collections.Counter()
+                      for log in root.rglob("solver.log"):
+                          for line in log.open(errors="replace"):
+                              if "[beta-coupling]" in line:
+                                  match=re.search(r"\bmethod=(\S+)",line)
+                                  if match: methods[match.group(1)]+=1
+                      row["logged_trial_methods"]=dict(methods)
+                      if p is not None:
+                          row["ok"]=p.returncode==0 and meta.get("status")=="ok" and row["steps"]==9168
+                          if not row["ok"]: row["error"]=meta.get("error") or p.stderr.decode(errors="replace")[-400:] or str(p.returncode)
+                      if row["ok"]:
+                          a=audit(model,out,require_direct_ptx=mode=="ptx")
+                          over=sum(v[m]["above_rating_plus_1mW_h"] for v in a["hvac"]["equipment"].values() for m in ("heating","cooling"))
+                          physical=not (over or a["supersat"] or a["air_excess"] or a["coil_W"]>.1 or any(v>t for v,t in zip(a["balances"],(.01,1e-8,1e-6))))
+                          row.update(physical=physical,balances=a["balances"],coil=a["coil_W"],over=over,supersat=a["supersat"],air_excess=a["air_excess"])
+                  except Exception as exc:
+                      row["audit_error"]=f"{type(exc).__name__}: {exc}"
+              rows.append(row)
+              line=json.dumps(row,ensure_ascii=False,allow_nan=False)
+              with Path("paired.jsonl").open("a") as f: f.write(line+"\n")
+              print("PTX_SPEED_RESULT",line,flush=True)
+          med={}
+          for mode in binpaths:
+              group=[r for r in rows if r["mode"]==mode]
+              if len(group)==2 and all(r["ok"] for r in group):
+                  med[mode]={k:statistics.median(r[k] for r in group) for k in ("wall_seconds","cpu_seconds")}
+          paired=dict(case="${{ matrix.name }}",input_sha256=digest,medians=med,both_physical=len(rows)==4 and all(r["ok"] and r["physical"] for r in rows))
+          if len(med)==2:
+              paired["wall_ratio_ptx_over_main"]=med["ptx"]["wall_seconds"]/med["main"]["wall_seconds"]
+              paired["cpu_ratio_ptx_over_main"]=med["ptx"]["cpu_seconds"]/med["main"]["cpu_seconds"]
+          print("PTX_SPEED_PAIR",json.dumps(paired,allow_nan=False),flush=True)
+          Path("paired-summary.json").write_text(json.dumps(paired,indent=2))
+          assert len(rows)==4 and all(r["ok"] and r["physical"] for r in rows)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: paired-${{ matrix.name }}
+          path: |
+            paired.jsonl
+            paired-summary.json
+          if-no-files-found: error
