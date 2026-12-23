@@ -1758,6 +1758,22 @@ void recordNumericalRetry(const Model& model, const Vec& y, const Evaluation& ev
     }
 }
 
+// For a passive, zero-storage mixing node, the current incoming transport
+// gives a bounded thermal direction even near a flow reversal. Freeze only
+// its direction row, not the nonlinear residual or the evaluated Jacobian.
+// All other coupled rows retain their full P/T/X derivatives.
+void passiveMixingDirectionRows(const Model& model, const Evaluation& ev, Mat& jac) {
+    if (model.duct || !model.outlets.empty()) return;
+    for (const auto& entry : model.idleRows) {
+        const int i = entry.first;
+        const auto& node = model.tg[model.retained[i]];
+        if (node.type!="normal" || node.v!=0. || !(ev.frozen(i,i)>0.)) continue;
+        const int row = model.np+i;
+        jac.row(row).setZero();
+        jac.block(row,model.np,1,model.nt) = ev.frozen.row(i);
+    }
+}
+
 // LM on the same PTX equations from the first iteration. Equilibrate
 // Jacobian rows and columns for the linearized least-squares step. Do not
 // use nonlinear acceptance tolerances as linear-system conditioning scales:
@@ -1767,6 +1783,7 @@ bool improve(const Model& model, Vec& y, Evaluation& ev, int size, Result& resul
     Vec r = ev.residual.head(size);
     Mat jac = ev.jac.topLeftCorner(size,size);
     if (!r.allFinite() || !jac.allFinite()) return false;
+    if (coupled) passiveMixingDirectionRows(model,ev,jac);
     for (int i=0; i<size; ++i) {
         const double scale = std::max(1e-12,jac.row(i).cwiseAbs().maxCoeff());
         r[i] /= scale;
