@@ -1,0 +1,224 @@
+name: PTX auxiliary solver ablation
+on:
+  push:
+    branches: [ptx-solver-ablation-validation]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    outputs:
+      binary_ready: ${{ steps.ready.outputs.binary_ready }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 935b6a03d16e1b08ca0a2bd2ffadf435f19dd9ec
+      - run: |
+          bash engine/scripts/install_solver_apt_deps.sh
+          cmake -S engine/solver -B engine/build-solver -DCMAKE_BUILD_TYPE=Release -DVTSIMNX_BUILD_CPP_TESTS=ON
+          cmake --build engine/build-solver -j"$(nproc)"
+          git rev-parse HEAD
+          test "$(git rev-parse HEAD)" = 935b6a03d16e1b08ca0a2bd2ffadf435f19dd9ec
+          strings engine/build/vtsimnx_solver | grep PTX_ONLY
+          stat -c 'SOLVER_BYTES %s' engine/build/vtsimnx_solver
+          ldd engine/build/vtsimnx_solver | tee solver-linkage.txt
+          if grep -i ceres solver-linkage.txt; then exit 1; fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: strict-binary
+          path: engine/build/vtsimnx_solver
+          if-no-files-found: error
+      - id: ready
+        run: echo "binary_ready=true" >> "$GITHUB_OUTPUT"
+      - name: C++ regression baseline
+        run: ctest --test-dir engine/build-solver --output-on-failure
+      - name: C++ regression minimal
+        if: always() && steps.ready.outputs.binary_ready == 'true'
+        env:
+          VTSIMNX_PTX_ABLATION: minimal
+        run: ctest --test-dir engine/build-solver --output-on-failure
+  focus:
+    needs: build
+    if: ${{ always() && needs.build.outputs.binary_ready == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {system: '05p', gap: 8, grade: 4, density: moist, method: sensible}
+          - {system: '05p', gap: 0, grade: 4, density: dry, method: enthalpy}
+          - {system: '05p', gap: 0, grade: 7, density: moist, method: sensible}
+          - {system: 'ac4', gap: 8, grade: 4, density: dry, method: sensible}
+    env:
+      PYTHONPATH: ".:engine"
+      VTSIMNX_PTX_REJECTION_DIAGNOSTIC: "1"
+      PYTHONHASHSEED: "0"
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 06bc58c43b0bdfab4e4530b9cecd8c70a133e34c
+      - uses: actions/checkout@v4
+        with:
+          ref: 82c22dbc68012113e4d9235e9af08d0a50bf4e52
+          path: pinned-probe
+          sparse-checkout: scripts/ptx_lm_merit_probe.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          name: strict-binary
+          path: strict
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50784201444
+          name: pinned-tokyo-weather
+          path: .
+      - name: Verify and install
+        run: |
+          bash engine/scripts/install_solver_apt_deps.sh
+          python -m pip install ".[dev,engine]"
+          chmod +x strict/vtsimnx_solver
+          sha256sum strict/vtsimnx_solver
+          test "$(git rev-parse HEAD)" = 06bc58c43b0bdfab4e4530b9cecd8c70a133e34c
+          test "$(git hash-object scripts/verify_tokyo_matrix.py)" = "f3ec6efc12c9e19e76da156cf35d7a7931ba49b5"
+          cp pinned-probe/scripts/ptx_lm_merit_probe.py scripts/ptx_lm_merit_probe.py
+          test "$(git hash-object scripts/ptx_lm_merit_probe.py)" = "2b2fa921e45a2401a85c81df552ed49dc6c14516"
+          cat > scripts/ptx_lm_merit_probe.py <<'PY'
+          """Fixed annual subset for comparing PTX numerical merit work, not a merge gate."""
+          import collections
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import re
+          import subprocess
+          import sys
+          import tempfile
+          import time
+          
+          from scripts.verify_tokyo_matrix import audit, prepare, tokyo_annual
+          from scripts.paired_tokyo import verify_weather
+          
+          
+          def summarize(log):
+              totals = collections.Counter()
+              maxima = collections.Counter()
+              rejections = collections.Counter()
+              last = trial = ""
+              recent = collections.deque(maxlen=5)
+              fields = ("iterations", "evaluations", "physicalMeritSteps", "fdJacobianBuilds", "analyticMeritSteps")
+              for line in log.open(errors="replace"):
+                  if "[ts=" in line:
+                      last = line.strip()
+                  if "[PTX rejection linearization]" in line:
+                      recent.append(line.strip())
+                  if "[beta-coupling]" not in line:
+                      continue
+                  trial = line.strip()
+                  totals["trials"] += 1
+                  for field in fields:
+                      hit = re.search(r"\b" + field + r"=(\d+)\b", line)
+                      if hit:
+                          value = int(hit.group(1))
+                          totals[field] += value
+                          maxima[field] = max(maxima[field], value)
+                  if "accepted=0" in line:
+                      reason = re.search(r"\brejection=(\S+)", line)
+                      rejections[reason.group(1) if reason else "unknown"] += 1
+              return dict(totals=dict(totals), maxima=dict(maxima), rejections=dict(rejections),
+                          last=last, trial=trial, linearization=list(recent))
+          
+          
+          def main():
+              system, gap_text, grade_text, density, method = sys.argv[1:]
+              gap, grade = float(gap_text), int(grade_text)
+              verify_weather()
+              input_path = Path("ablation-input.json")
+              if not input_path.exists():
+                  model = prepare(tokyo_annual.weather(), system, grade, gap)
+                  sim = model["simulation"]
+                  sim.setdefault("coupling", {})["moist_enthalpy_enabled"] = method == "enthalpy"
+                  sim.setdefault("log", {})["verbosity"] = 1
+                  if density == "moist":
+                      sim.update(ventilation_density="moist", ventilation_opening_density="upwind", ventilation_balance="mass")
+                  input_path.write_bytes(json.dumps(model, ensure_ascii=False, allow_nan=False).encode())
+              data = input_path.read_bytes()
+              model = json.loads(data)
+              mode = os.environ["VTSIMNX_PTX_ABLATION"]
+              assert mode in ("baseline", "minimal", "seed-only", "fd-only")
+              binary = Path("strict/vtsimnx_solver").resolve()
+              row = dict(system=system, gap=gap, grade=grade, density=density, method=method, ablation=mode)
+              with tempfile.TemporaryDirectory() as tmp:
+                  root = Path(tmp)
+                  row["input_sha256"] = hashlib.sha256(data).hexdigest()
+                  (root/"input.json").write_bytes(data)
+                  started = time.perf_counter()
+                  try:
+                      result = subprocess.run([binary, "input.json", "output.json"], cwd=root, capture_output=True, timeout=900)
+                  except subprocess.TimeoutExpired:
+                      result = None
+                  row["elapsed_s"] = time.perf_counter() - started
+                  logs = list(root.rglob("solver.log"))
+                  if len(logs) == 1:
+                      row["work"] = summarize(logs[0])
+                  else:
+                      row["work"] = {"log_count": len(logs)}
+                  out = root/"output.json"
+                  meta = json.loads(out.read_bytes()) if out.is_file() else {}
+                  if result is None:
+                      row.update(ok=False, physical=False, error="timeout")
+                  elif meta.get("status") != "ok":
+                      row.update(ok=False, physical=False, error=meta.get("error") or result.stderr.decode(errors="replace")[-400:] or str(result.returncode))
+                  else:
+                      try:
+                          a = audit(model, out, require_direct_ptx=True)
+                          over = sum(v[m]["above_rating_plus_1mW_h"] for v in a["hvac"]["equipment"].values() for m in ("heating","cooling"))
+                          valid = not (over or a["supersat"] or a["air_excess"] or a["coil_W"] > .1 or
+                                       any(v > t for v, t in zip(a["balances"], (.01, 1e-8, 1e-6))))
+                          row.update(ok=True, physical=valid, balances=a["balances"], coil=a["coil_W"], over=over,
+                                     supersat=a["supersat"], air_excess=a["air_excess"])
+                      except Exception as exc:
+                          row.update(ok=True, physical=False, audit_error=f"{type(exc).__name__}: {exc}")
+              line = json.dumps(row, ensure_ascii=False, allow_nan=False)
+              print("PTX_RESULT", line, flush=True)
+              with Path("results.jsonl").open("a") as f:
+                  f.write(line+"\n")
+              assert row["ok"] is True and row["physical"] is True
+          
+          
+          if __name__ == "__main__":
+              main()
+          PY
+          python -m py_compile scripts/ptx_lm_merit_probe.py
+      - name: Compare all four modes on identical input
+        run: |
+          rc=0
+          for mode in baseline minimal seed-only fd-only; do
+            echo "ABLATION_MODE $mode"
+            VTSIMNX_PTX_ABLATION="$mode" python -m scripts.ptx_lm_merit_probe ${{ matrix.system }} ${{ matrix.gap }} ${{ matrix.grade }} ${{ matrix.density }} ${{ matrix.method }} || rc=1
+          done
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          rows=[json.loads(x) for x in Path("results.jsonl").read_text().splitlines()]
+          assert len(rows)==4
+          assert {r["ablation"] for r in rows}=={"baseline","minimal","seed-only","fd-only"}
+          assert len({r["input_sha256"] for r in rows})==1
+          print("ABLATION_COUNTS",json.dumps(dict(rows=len(rows),input_sha256=rows[0]["input_sha256"],ok=sum(r["ok"] for r in rows),physical=sum(r["ok"] and r["physical"] for r in rows))))
+          PY
+          exit "$rc"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ablation-${{ matrix.system }}-${{ matrix.gap }}-${{ matrix.grade }}-${{ matrix.density }}-${{ matrix.method }}
+          path: |
+            results.jsonl
+            ablation-input.json
+          if-no-files-found: error
