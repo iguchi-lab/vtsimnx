@@ -604,7 +604,9 @@ struct Model {
         auto& ctx=water->network.humiditySolverContext();
         const bool density=water->densityDependent;
         const double tol=water->tolerance>0. ? water->tolerance : 1e-9;
-        out.humidity=water->base;
+        // The previous merit-accepted P/T iterate may provide a local X seed.
+        // Keep the physical time-step history (water->base) separate.
+        if (out.humidity.empty()) out.humidity=water->base;
         std::vector<double> sampled;
         std::optional<core::humidity::ReducedFleetWater> cooling;
         out.wetRecovery.assign(recovery.size(),false);
@@ -1544,7 +1546,15 @@ struct Model {
         }
     }
 
-    Evaluation evaluate(const Vec& y, Result& result, bool seed = false) const {
+    void seedLocalHumidity(Evaluation& out, const std::vector<double>* seed) const {
+        // Reuse only the local merit-accepted iterate; rebuild every water
+        // equation, phase test and sensitivity at the new P/T.
+        if (water && water->densityDependent && seed &&
+            seed->size()==water->base.size()) out.humidity=*seed;
+    }
+
+    Evaluation evaluate(const Vec& y, Result& result, bool seed = false,
+                        const std::vector<double>* humiditySeed = nullptr) const {
         ++result.evaluations;
         resetEvaluationDiagnostic(result,seed);
         const int size = np+nt + (duct ? 2 : 0);
@@ -1575,6 +1585,7 @@ struct Model {
             out.mass = out.residual.head(np).lpNorm<Eigen::Infinity>();
             return out;
         }
+        seedLocalHumidity(out,humiditySeed);
         Mat sensitivity;
         if (!addReducedTransport(y,out,result,sensitivity)) {
             out.mass=out.heat=INFINITY;
@@ -1849,7 +1860,7 @@ bool improve(const Model& model, Vec& y, Evaluation& ev, int size, Result& resul
             if (model.duct && model.duct->useLimitStartup())
                 candidate[model.np+model.nt+1] = std::min(candidate[model.np+model.nt+1],1.);
             if (!valid(candidate,model.nt,model.duct.has_value())) continue;
-            auto trial = model.evaluate(candidate,result,!coupled);
+            auto trial = model.evaluate(candidate,result,!coupled,coupled ? &ev.humidity : nullptr);
             const double after = coupled ? trial.norm() : trial.mass / massTol;
             if (after < (1.-.1*scale)*before) {
                 y.swap(candidate);
