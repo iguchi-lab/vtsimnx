@@ -1743,42 +1743,14 @@ void recordNumericalRetry(const Model& model, const Vec& y, const Evaluation& ev
     }
 }
 
-// Rebuild the local linearization from the exact same residual function
-// when the analytic model no longer predicts useful progress. All probes
-// are provisional P/T(/eliminated-X) states and use no other solver.
-Mat numericalJacobian(const Model& model, const Vec& y, const Evaluation& ev, int size, Result& result) {
-    Mat jac = ev.jac.topLeftCorner(size,size);
-    const bool coupled = size == y.size();
-    for (int j=0; j<size; ++j) {
-        const double h = 1e-6 * std::max(1.,std::abs(y[j]));
-        auto probe = [&](double delta) -> std::optional<Vec> {
-            Vec trial = y;
-            trial[j] += delta;
-            if (!valid(trial,model.nt,model.duct.has_value())) return std::nullopt;
-            auto e = model.evaluate(trial,result,!coupled);
-            if (!(coupled ? std::isfinite(e.norm()) : std::isfinite(e.mass))) return std::nullopt;
-            Vec r = e.residual.head(size);
-            if (!r.allFinite()) return std::nullopt;
-            return r;
-        };
-        const auto plus=probe(h), minus=probe(-h);
-        if (plus && minus) jac.col(j) = (*plus-*minus)/(2*h);
-        else if (plus) jac.col(j) = (*plus-ev.residual.head(size))/h;
-        else if (minus) jac.col(j) = (ev.residual.head(size)-*minus)/h;
-    }
-    return jac;
-}
-
 // LM on the same PTX equations from the first iteration. Equilibrate
 // Jacobian rows and columns for the linearized least-squares step. Do not
 // use nonlinear acceptance tolerances as linear-system conditioning scales:
 // stiff mass and heat rows can differ by many orders of magnitude.
-bool improve(const Model& model, Vec& y, Evaluation& ev, int size, Result& result, double& damping,
-             bool numerical = false) {
+bool improve(const Model& model, Vec& y, Evaluation& ev, int size, Result& result, double& damping) {
     const bool coupled = size == y.size();
     Vec r = ev.residual.head(size);
-    Mat jac = numerical ? numericalJacobian(model,y,ev,size,result) :
-        Mat(ev.jac.topLeftCorner(size,size));
+    Mat jac = ev.jac.topLeftCorner(size,size);
     if (!r.allFinite() || !jac.allFinite()) return false;
     for (int i=0; i<size; ++i) {
         const double scale = std::max(1e-12,jac.row(i).cwiseAbs().maxCoeff());
@@ -1822,43 +1794,18 @@ bool improve(const Model& model, Vec& y, Evaluation& ev, int size, Result& resul
     return false;
 }
 
-// A few very small accepted steps indicate that the linearization may
-// be inaccurate across a flow reversal or complementarity switch. Refresh
-// the Jacobian, not the physical equations or their stopping tolerances.
 struct LmProgress {
     double damping = 1e-20;
-    int slow = 0;
 };
 
-// Isolated ablation: vary numerical aids, never the residual or acceptance.
-std::string_view solverAblationMode() {
-    const char* mode = std::getenv("VTSIMNX_PTX_ABLATION");
-    return mode ? std::string_view(mode) : std::string_view{};
-}
-
 bool updateLm(const Model& model, Vec& y, Evaluation& ev, int size, Result& result, LmProgress& state) {
-    const auto mode = solverAblationMode();
-    if (mode == "minimal" || mode == "seed-only")
-        return improve(model,y,ev,size,result,state.damping,false);
-    const bool coupled = size==y.size();
-    const double before = coupled ? ev.norm() : ev.mass;
-    const bool refresh = state.slow >= 3;
-    if (refresh) state.damping = 1e-20;
-    if (!improve(model,y,ev,size,result,state.damping,refresh)) {
-        state.damping = 1e-20;
-        if (!improve(model,y,ev,size,result,state.damping,!refresh)) return false;
-    }
-    const double after = coupled ? ev.norm() : ev.mass;
-    state.slow = after > .95*before ? state.slow+1 : 0;
-    return true;
+    return improve(model,y,ev,size,result,state.damping);
 }
 
 // At stagnant or reversed initial flows a mixing or transport row may not
 // exist yet. Seed only P using the same PTX mass rows at the current T,X.
 // Neither this iterate nor its residual can be committed as a solution.
 bool seedPressure(const Model& model, Vec& y, Evaluation& ev, Result& result) {
-    const auto mode = solverAblationMode();
-    if (mode == "minimal" || mode == "fd-only") return false;
     if (!model.np) return false;
     Vec seed = y;
     auto mass = model.evaluate(seed,result,true);
