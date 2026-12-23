@@ -1,0 +1,135 @@
+name: PTX integrated initial water rejection and control attribution
+on:
+  push:
+    branches: [ptx-integrated-initial-water-validation]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    outputs:
+      binary_ready: ${{ steps.ready.outputs.binary_ready }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 18b194783e7300281f970797c2c1c84bd08b91dd
+      - run: |
+          bash engine/scripts/install_solver_apt_deps.sh
+          cmake -S engine/solver -B engine/build-solver -DCMAKE_BUILD_TYPE=Release -DVTSIMNX_BUILD_CPP_TESTS=ON
+          cmake --build engine/build-solver -j"$(nproc)"
+          git rev-parse HEAD
+          strings engine/build/vtsimnx_solver | grep PTX_ONLY
+          stat -c 'SOLVER_BYTES %s' engine/build/vtsimnx_solver
+          ldd engine/build/vtsimnx_solver | tee solver-linkage.txt
+          if grep -i ceres solver-linkage.txt; then exit 1; fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: strict-binary
+          path: engine/build/vtsimnx_solver
+          if-no-files-found: error
+      - id: ready
+        run: echo "binary_ready=true" >> "$GITHUB_OUTPUT"
+      - name: C++ regression
+        run: ctest --test-dir engine/build-solver --output-on-failure
+  focus:
+    needs: build
+    if: ${{ always() && needs.build.outputs.binary_ready == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {kind: integrated, system: '05p', gap: 8, grade: 4, density: moist, method: sensible, target: 5466}
+          - {kind: integrated, system: '05p', gap: 8, grade: 6, density: dry, method: sensible, target: 7785}
+          - {kind: floor-only, system: '05p', gap: 8, grade: 4, density: moist, method: sensible, target: 5466}
+          - {kind: floor-only, system: '05p', gap: 8, grade: 6, density: dry, method: sensible, target: 7785}
+    env:
+      PYTHONPATH: ".:engine"
+      VTSIMNX_PTX_REJECTION_DIAGNOSTIC: "1"
+      PYTHONHASHSEED: "0"
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 06bc58c43b0bdfab4e4530b9cecd8c70a133e34c
+      - uses: actions/checkout@v4
+        with:
+          ref: 82c22dbc68012113e4d9235e9af08d0a50bf4e52
+          path: pinned-probe
+          sparse-checkout: scripts/ptx_lm_merit_probe.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        if: matrix.kind == 'integrated'
+        with:
+          name: strict-binary
+          path: strict
+      - uses: actions/download-artifact@v4
+        if: matrix.kind == 'floor-only'
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 51192418128
+          name: strict-binary
+          path: strict
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50784201444
+          name: pinned-tokyo-weather
+          path: .
+      - name: Verify and install
+        run: |
+          bash engine/scripts/install_solver_apt_deps.sh
+          python -m pip install ".[dev,engine]"
+          chmod +x strict/vtsimnx_solver
+          sha256sum strict/vtsimnx_solver
+          test "$(git rev-parse HEAD)" = 06bc58c43b0bdfab4e4530b9cecd8c70a133e34c
+          if [ "${{ matrix.kind }}" = floor-only ]; then
+            echo 'e8d18401c64c1666bc7229b86e1d5ac0b7fa65454c5b34d14f11346f1c21ecec  strict/vtsimnx_solver' | sha256sum -c -
+          fi
+          test "$(git hash-object scripts/verify_tokyo_matrix.py)" = "f3ec6efc12c9e19e76da156cf35d7a7931ba49b5"
+          cp pinned-probe/scripts/ptx_lm_merit_probe.py scripts/ptx_lm_merit_probe.py
+          test "$(git hash-object scripts/ptx_lm_merit_probe.py)" = "2b2fa921e45a2401a85c81df552ed49dc6c14516"
+          python - <<'PY'
+          from pathlib import Path
+          p=Path("scripts/ptx_lm_merit_probe.py")
+          s=p.read_text()
+          old='            row["work"] = summarize(logs[0])'
+          assert s.count(old)==1
+          extra='''
+                      target = ${{ matrix.target }}
+                      ts = None
+                      events = 0
+                      seen = set()
+                      with logs[0].open(errors="replace") as src, Path("control-window.log").open("w") as dst:
+                          for entry in src:
+                              hit = re.search(r"\\[ts=(\\d+)\\]", entry)
+                              if hit:
+                                  ts = int(hit.group(1))
+                              if ts is not None and abs(ts-target)<=1:
+                                  seen.add(ts)
+                                  if any(marker in entry for marker in ("[beta-coupling]", "[PTX", "[duct-", "[空調]", "[受入検査]", "[連成]")):
+                                      dst.write(entry)
+                                      events += 1
+                      row["control_window"] = dict(target=target, seen=sorted(seen), events=events)
+          '''
+          import textwrap
+          s=s.replace(old,old+"\n"+textwrap.indent(textwrap.dedent(extra).strip("\n"),"            "))
+          p.write_text(s)
+          PY
+          python -m py_compile scripts/ptx_lm_merit_probe.py
+      - name: Fixed condition physical and numerical evaluation audit
+        run: python -m scripts.ptx_lm_merit_probe ${{ matrix.system }} ${{ matrix.gap }} ${{ matrix.grade }} ${{ matrix.density }} ${{ matrix.method }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: focus-${{ matrix.kind }}-${{ matrix.system }}-${{ matrix.gap }}-${{ matrix.grade }}-${{ matrix.density }}-${{ matrix.method }}
+          path: |
+            results.jsonl
+            control-window.log
+          if-no-files-found: error
