@@ -585,6 +585,11 @@ struct Model {
     }
 
     bool restoreReducedHumidity(const Vec& y, Evaluation& out, Mat& sensitivity, Result& result) const {
+        // Diagnostic only: preserve the exact failure stage of a rejected water block.
+        const auto fail = [&](const char* stage) {
+            result.stalledRow = std::string("water:")+stage;
+            return false;
+        };
         auto& ctx=water->network.humiditySolverContext();
         const bool density=water->densityDependent;
         const double tol=water->tolerance>0. ? water->tolerance : 1e-9;
@@ -596,16 +601,16 @@ struct Model {
         // At fixed P/T solve the same water and condensate equations for
         // each density iterate. Never commit a lagged flow or phase.
         for (int iter=0;iter<(density ? 32 : 8);++iter) {
-            if ((density || iter==0) && !prepareWaterRows(y,out)) return false;
+            if ((density || iter==0) && !prepareWaterRows(y,out)) return fail("prepare_rows");
             if (density) {
                 sampled=out.humidity;
-                if (!recoveryPhaseSet(y,out,out.wetRecovery)) return false;
+                if (!recoveryPhaseSet(y,out,out.wetRecovery)) return fail("initial_recovery_phase");
             }
-            if (!recoveryFixedHumidity(y,out,fixed)) return false;
+            if (!recoveryFixedHumidity(y,out,fixed)) return fail("fixed_recovery_boundary");
             ctx.xIterate=water->base; // fixed boundaries and the accepted history
             const auto stats=core::humidity::solveHumidityImplicitStep(
                 tg,water->terms,water->dt,water->tolerance,ctx,fixed.empty() ? nullptr : &fixed);
-            if (!stats.converged || !ctx.solver) return false;
+            if (!stats.converged || !ctx.solver) return fail("implicit_water_solve");
             result.humidities=static_cast<int>(water->terms.updateVertices.size());
             out.humidity=water->base;
             for (auto v : water->terms.updateVertices) out.humidity[v]=ctx.xSolved[v];
@@ -618,16 +623,16 @@ struct Model {
                                       aircon::airflow::isDuctCentralModel(tg[retained[i]]),moist.enabled});
                 }
                 cooling=core::humidity::reduceCoolingFleet(tg,ctx,units,water->tolerance,out.humidity);
-                if (!cooling) return false;
+                if (!cooling) return fail("coil_water_root");
                 out.reducedCoolingLoads=cooling->loads;
             }
             std::vector<bool> desired;
-            if (!recoveryPhaseSet(y,out,desired)) return false;
+            if (!recoveryPhaseSet(y,out,desired)) return fail("updated_recovery_phase");
             if (desired!=out.wetRecovery) {
                 out.wetRecovery=std::move(desired);
                 continue;
             }
-            if (!waterResponse(y,out,cooling,sensitivity)) return false;
+            if (!waterResponse(y,out,cooling,sensitivity)) return fail("implicit_water_response");
             if (!density) return true;
             const int n=result.humidities;
             Vec x(n), residual(n);
@@ -640,27 +645,28 @@ struct Model {
             // correction and for elimination into the P,T Jacobian.
             const Mat lhs=Mat::Identity(n,n)-sensitivity.rightCols(n);
             const auto lu=lhs.fullPivLu();
-            if (!lu.isInvertible()) return false;
+            if (!lu.isInvertible()) return fail("density_response_singular");
             if (residual.lpNorm<Eigen::Infinity>()<=std::min(1e-13,tol)) {
                 Vec defect=ctx.matrix*x-ctx.rhs;
                 if (cooling) for (std::size_t k=0;k<cooling->units.size();++k)
                     defect[ctx.rowByVertex.at(cooling->units[k].unit)]+=cooling->loads[k].condensationRateKgPerS;
                 const double norm=ctx.rhs.norm(), err=defect.norm();
-                if (!std::isfinite(err) || err>(norm>0. ? tol*norm : tol)) return false;
+                if (!std::isfinite(err) || err>(norm>0. ? tol*norm : tol)) return fail("density_water_defect");
                 out.humidity.swap(sampled);
                 const Mat direct=sensitivity.leftCols(np+nt);
                 sensitivity=lu.solve(direct);
                 const double error=(lhs*sensitivity-direct).norm(), scale=direct.norm();
-                return sensitivity.allFinite() && std::isfinite(error) && error<=(scale>0. ? tol*scale : tol);
+                return (sensitivity.allFinite() && std::isfinite(error) && error<=(scale>0. ? tol*scale : tol)) ||
+                    fail("density_sensitivity_defect");
             }
             const Vec delta=lu.solve(residual);
-            if (!delta.allFinite()) return false;
+            if (!delta.allFinite()) return fail("density_response_nonfinite");
             for (Vertex v : ctx.updateVertices) {
                 const int r=ctx.rowByVertex.at(v);
                 out.humidity[v]=std::max(0.,x[r]+delta[r]);
             }
         }
-        return false;
+        return fail("density_or_phase_iteration_limit");
     }
 
     // Compute F_PT and (for variable density) F_X of X = F(P,T,X).
@@ -1521,6 +1527,9 @@ struct Model {
 
     Evaluation evaluate(const Vec& y, Result& result, bool seed = false) const {
         ++result.evaluations;
+        // Do not report a rejected intermediate probe as the final failure.
+        result.stalledRow.clear();
+        result.stalledResidual = 0.;
         const int size = np+nt + (duct ? 2 : 0);
         Evaluation out{Vec::Zero(size), Mat::Zero(size,size), conductance, {}, 0, 0};
         out.flows.reserve(boost::num_edges(vg));
