@@ -1,7 +1,7 @@
-name: PTX passive enthalpy sensible tangent validation
+name: PTX passive mixing hull direction validation
 on:
   push:
-    branches: [ptx-passive-enthalpy-sensible-tangent-validation]
+    branches: [ptx-passive-mixing-hull-direction-validation]
 permissions:
   contents: read
   actions: read
@@ -11,12 +11,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ac28775f053b2e08fbb665562be70a28bd455b10
+          ref: 2eaebe0e774364359e0f5425e210ee756a8bfa7d
       - run: |
           bash engine/scripts/install_solver_apt_deps.sh
           cmake -S engine/solver -B engine/build-solver -DCMAKE_BUILD_TYPE=Release -DVTSIMNX_BUILD_CPP_TESTS=ON
           cmake --build engine/build-solver -j"$(nproc)"
-          test "$(git rev-parse HEAD)" = ac28775f053b2e08fbb665562be70a28bd455b10
+          test "$(git rev-parse HEAD)" = 2eaebe0e774364359e0f5425e210ee756a8bfa7d
           strings engine/build/vtsimnx_solver | grep PTX_ONLY
           ldd engine/build/vtsimnx_solver | tee solver-linkage.txt
           if grep -Ei 'libceres|not found' solver-linkage.txt; then exit 1; fi
@@ -31,7 +31,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ac28775f053b2e08fbb665562be70a28bd455b10
+          ref: 2eaebe0e774364359e0f5425e210ee756a8bfa7d
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
