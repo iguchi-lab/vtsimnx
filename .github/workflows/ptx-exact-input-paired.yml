@@ -1,0 +1,153 @@
+name: PTX exact-input paired repair of prior diagnostic runs
+on:
+  push:
+    branches: [ptx-exact-input-paired-validation]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  focus:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 65
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {system: '05p', gap: 4, grade: 7, density: dry, method: enthalpy, variants: 'polish', reference: 'ef6c13072ad9bef5ba9baf74a7710d6745bf4f40466ce51b67478f273db18d10'}
+          - {system: '05p', gap: 8, grade: 4, density: moist, method: enthalpy, variants: 'water', reference: '8c014a43159066eaf7aa8b237c567d575de5396ef46a682bf6908d699731ed57'}
+          - {system: 'ac4', gap: 8, grade: 4, density: moist, method: sensible, variants: 'water', reference: 'a2f9ec0da49fb36da96b8f87f1b9ccedadcf543c7568d60075053b716c4fa60b'}
+          - {system: '05p', gap: 0, grade: 4, density: dry, method: enthalpy, variants: 'row', reference: '4a95731027581dfa5e466577bb076096a6658ded15d1eed5ce60dc847c2951e1'}
+    env:
+      PYTHONPATH: ".:engine"
+      PYTHONHASHSEED: "0"
+      VTSIMNX_PTX_REJECTION_DIAGNOSTIC: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 0578baed6634bde291fe3a85aa99a5d80ded8a57
+      - uses: actions/checkout@v4
+        with:
+          ref: b1a2f10aaab39b1ff70dc5dc7f3908b8fe6de86b
+          path: pinned-probe
+          sparse-checkout: scripts/ptx_strict_probe.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        if: contains(matrix.variants, 'polish')
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 51250714820
+          name: strict-binary
+          path: polish
+      - uses: actions/download-artifact@v4
+        if: contains(matrix.variants, 'water')
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 51250722447
+          name: strict-binary
+          path: water
+      - uses: actions/download-artifact@v4
+        if: contains(matrix.variants, 'row')
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 51251143895
+          name: strict-binary
+          path: row
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 51232542554
+          name: solver-release
+          path: baseline
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50784201444
+          name: pinned-tokyo-weather
+          path: .
+      - name: Prepare same fixed annual generator and audit
+        run: |
+          bash engine/scripts/install_solver_apt_deps.sh
+          python -m pip install ".[dev,engine]"
+          test "$(git rev-parse HEAD)" = 0578baed6634bde291fe3a85aa99a5d80ded8a57
+          test "$(git hash-object scripts/verify_tokyo_matrix.py)" = "f3ec6efc12c9e19e76da156cf35d7a7931ba49b5"
+          cp pinned-probe/scripts/ptx_strict_probe.py scripts/ptx_strict_probe.py
+          test "$(git hash-object scripts/ptx_strict_probe.py)" = "34ada6e171f7331774e768482be79dd5dbcbfce9"
+          for variant in baseline ${{ matrix.variants }}; do
+            chmod +x "$variant/vtsimnx_solver"
+            sha256sum "$variant/vtsimnx_solver"
+          done
+          python - <<'PY'
+          from pathlib import Path
+          p=Path("scripts/ptx_strict_probe.py")
+          s=p.read_text()
+          def replace(old,new):
+              global s
+              assert s.count(old)==1,old
+              s=s.replace(old,new)
+          replace("import tempfile","import tempfile, hashlib, time")
+          replace("    verify_weather()\n    weather = tokyo_annual.weather()", '''    fixed_input = Path("fixed-input.json")
+              verify_weather()
+              weather = None if fixed_input.exists() else tokyo_annual.weather()''')
+          replace('                model=prepare(weather,system,grade,gap)', '''                if (grade,density,method)!=(int(sys.argv[3]),sys.argv[4],sys.argv[5]):
+                              continue
+                          model=prepare(weather,system,grade,gap)''')
+          begin=s.index('                model=prepare(weather,system,grade,gap)')
+          end=s.index('                row=dict(',begin)
+          block=s[begin:end]
+          s=s[:begin]+'                if fixed_input.exists():\n                    model=json.loads(fixed_input.read_bytes())\n                else:\n'+''.join('    '+line for line in block.splitlines(keepends=True))+s[end:]
+          replace('                    (root/"input.json").write_text(json.dumps(model,ensure_ascii=False,allow_nan=False))','''                    input_bytes=(fixed_input.read_bytes() if fixed_input.exists() else json.dumps(model,ensure_ascii=False,allow_nan=False).encode("utf-8"))
+                              row.update(input_sha256=hashlib.sha256(input_bytes).hexdigest(),variant=sys.argv[6])
+                              input_copy=Path("fixed-input.json")
+                              if input_copy.exists():
+                                  assert input_copy.read_bytes()==input_bytes
+                              else:
+                                  input_copy.write_bytes(input_bytes)
+                              (root/"input.json").write_bytes(input_copy.read_bytes())
+                              started=time.monotonic()''')
+          replace('                        record(dict(row,ok=False,physical=False,error="timeout"))','                        record(dict(row,ok=False,physical=False,error="timeout",elapsed=time.monotonic()-started))')
+          replace('                    # Separate diagnostic only: count numerical retries','                    row["elapsed"]=time.monotonic()-started\n                    # Separate diagnostic only: count numerical retries')
+          replace("a=audit(model,out)","a=audit(model,out,require_direct_ptx=True)")
+          replace('[PTX demand]','[PTX numerical retry]')
+          p.write_text(s)
+          PY
+          python -m py_compile scripts/ptx_strict_probe.py
+      - name: Paired physical audit on identical input bytes
+        run: |
+          mkdir strict
+          for variant in baseline ${{ matrix.variants }}; do
+            cp "$variant/vtsimnx_solver" strict/vtsimnx_solver
+            python -m scripts.ptx_strict_probe ${{ matrix.system }} ${{ matrix.gap }} ${{ matrix.grade }} ${{ matrix.density }} ${{ matrix.method }} "$variant"
+          done
+          sha256sum fixed-input.json
+          echo "ORIGINAL_REFERENCE ${{ matrix.reference }}"
+      - name: Verify paired result records
+        if: always()
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          rows=[json.loads(line) for line in Path("results.jsonl").read_text().splitlines()]
+          expected={"baseline",*"${{ matrix.variants }}".split()}
+          assert len(rows)==len(expected) and {r["variant"] for r in rows}==expected
+          assert len({r["input_sha256"] for r in rows})==1
+          import hashlib
+          assert {r["input_sha256"] for r in rows}=={hashlib.sha256(Path("fixed-input.json").read_bytes()).hexdigest()}
+          actual=rows[0]["input_sha256"]
+          original="${{ matrix.reference }}"
+          print("REFERENCE_DIGEST",original,actual,"identical",original==actual)
+          print("PAIRED_COUNTS", {v: [r["ok"],r["physical"]] for v in sorted(expected) for r in rows if r["variant"]==v})
+          assert all(r["ok"] is True and r["physical"] is True for r in rows if r["variant"]!="baseline")
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: paired-isolation-${{ matrix.system }}-${{ matrix.gap }}-${{ matrix.grade }}-${{ matrix.method }}
+          path: |
+            results.jsonl
+            fixed-input.json
+          if-no-files-found: error
