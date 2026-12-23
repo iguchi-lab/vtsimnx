@@ -127,6 +127,7 @@ struct Evaluation {
     double mass, heat;
     double coilHeat = 0.;
     bool coolingFeasible = true;
+    bool deferredTangent = false; // merit lower bound only; never commit
     aircon::latent::LatentProcessResult coolingLoads{};
     std::vector<double> humidity; // local, never committed during line search
     std::vector<bool> wetRecovery; // phase set local to this candidate
@@ -595,7 +596,29 @@ struct Model {
                water->terms.updateVertices.size()<=kReducedUnknownLimit;
     }
 
-    bool restoreReducedHumidity(const Vec& y, Evaluation& out, Mat& sensitivity, Result& result) const {
+    bool densityWaterDefect(const Vec& x,
+            const std::optional<core::humidity::ReducedFleetWater>& cooling, double tol) const {
+        const auto& ctx=water->network.humiditySolverContext();
+        Vec defect=ctx.matrix*x-ctx.rhs;
+        if (cooling) for (std::size_t k=0;k<cooling->units.size();++k)
+            defect[ctx.rowByVertex.at(cooling->units[k].unit)]+=cooling->loads[k].condensationRateKgPerS;
+        const double norm=ctx.rhs.norm(), err=defect.norm();
+        return std::isfinite(err) && !(err>(norm>0. ? tol*norm : tol));
+    }
+
+    bool deferConvergedDensityTangent(const Vec& x, Evaluation& out, Mat& sensitivity,
+            std::vector<double>& sampled, double tol) const {
+        // This path has no reduced cooling rows. Check the original water
+        // equation before constructing a residual-only merit lower bound.
+        if (!densityWaterDefect(x,std::nullopt,tol)) return false;
+        out.humidity.swap(sampled);
+        sensitivity=Mat::Zero(x.size(),np+nt);
+        out.deferredTangent=true;
+        return true;
+    }
+
+    bool restoreReducedHumidity(const Vec& y, Evaluation& out, Mat& sensitivity, Result& result,
+                                bool deferTangent) const {
         // Diagnostic only: preserve the exact failure stage of a rejected water block.
         const auto fail = [&](const char* stage) {
             result.stalledRow = std::string("water:")+stage;
@@ -645,8 +668,8 @@ struct Model {
                 out.wetRecovery=std::move(desired);
                 continue;
             }
-            if (!waterResponse(y,out,cooling,sensitivity)) return fail("implicit_water_response");
-            if (!density) return true;
+            if (!density)
+                return waterResponse(y,out,cooling,sensitivity) || fail("implicit_water_response");
             const int n=result.humidities;
             Vec x(n), residual(n);
             for (Vertex v : ctx.updateVertices) {
@@ -654,17 +677,18 @@ struct Model {
                 x[r]=sampled[v];
                 residual[r]=out.humidity[v]-x[r];
             }
+            const bool converged=residual.lpNorm<Eigen::Infinity>()<=std::min(1e-13,tol);
+            if (deferTangent && converged)
+                return deferConvergedDensityTangent(x,out,sensitivity,sampled,tol) ||
+                    fail("density_water_defect");
+            if (!waterResponse(y,out,cooling,sensitivity)) return fail("implicit_water_response");
             // Use the same implicit derivative for the nonlinear water
             // correction and for elimination into the P,T Jacobian.
             const Mat lhs=Mat::Identity(n,n)-sensitivity.rightCols(n);
             const auto lu=lhs.fullPivLu();
             if (!lu.isInvertible()) return fail("density_response_singular");
-            if (residual.lpNorm<Eigen::Infinity>()<=std::min(1e-13,tol)) {
-                Vec defect=ctx.matrix*x-ctx.rhs;
-                if (cooling) for (std::size_t k=0;k<cooling->units.size();++k)
-                    defect[ctx.rowByVertex.at(cooling->units[k].unit)]+=cooling->loads[k].condensationRateKgPerS;
-                const double norm=ctx.rhs.norm(), err=defect.norm();
-                if (!std::isfinite(err) || err>(norm>0. ? tol*norm : tol)) return fail("density_water_defect");
+            if (converged) {
+                if (!densityWaterDefect(x,cooling,tol)) return fail("density_water_defect");
                 out.humidity.swap(sampled);
                 const Mat direct=sensitivity.leftCols(np+nt);
                 sensitivity=lu.solve(direct);
@@ -1485,7 +1509,10 @@ struct Model {
     void applyEquipmentRows(const Vec& y, Evaluation& out, const Mat& sensitivity) const {
         // As in DirectT, hold the start-of-step value only while both
         // row and column are unused. Recheck after every flow change.
-        for (const auto& [i,reference] : idleRows) {
+        // An idle hold can only add a nonzero residual to a zero row.
+        // Omitting it in a deferred probe makes its merit a lower bound;
+        // the full evaluation always restores the original hold test.
+        if (!out.deferredTangent) for (const auto& [i,reference] : idleRows) {
             if (out.frozen.row(i).isZero(0.) && out.frozen.col(i).isZero(0.) &&
                 out.jac.row(np+i).isZero(0.) && out.residual[np+i]==0.) {
                 out.frozen(i,i) = 1.;
@@ -1507,12 +1534,13 @@ struct Model {
         return ti[v]>=0 ? y[np+ti[v]] : vg[v].current_t;
     }
 
-    bool addReducedTransport(const Vec& y, Evaluation& out, Result& result, Mat& sensitivity) const {
+    bool addReducedTransport(const Vec& y, Evaluation& out, Result& result, Mat& sensitivity,
+                             bool deferTangent) const {
         if (!water) {
             addRecoveryRows(y,out);
             return true;
         }
-        if (!restoreReducedHumidity(y,out,sensitivity,result)) return false;
+        if (!restoreReducedHumidity(y,out,sensitivity,result,deferTangent)) return false;
         addReducedStorage(y,out,sensitivity);
         if (water->appliedPhaseHeat) addPhaseRows(y,out,sensitivity);
         size_t k=0;
@@ -1553,8 +1581,17 @@ struct Model {
             seed->size()==water->base.size()) out.humidity=*seed;
     }
 
+    bool canDeferMeritTangent() const {
+        return water && water->densityDependent && reducedCooling.empty() && !duct;
+    }
+
+    static bool finiteEvaluation(const Evaluation& out) {
+        return out.residual.allFinite() && (out.deferredTangent || out.jac.allFinite());
+    }
+
     Evaluation evaluate(const Vec& y, Result& result, bool seed = false,
-                        const std::vector<double>* humiditySeed = nullptr) const {
+                        const std::vector<double>* humiditySeed = nullptr,
+                        bool deferTangent = false) const {
         ++result.evaluations;
         resetEvaluationDiagnostic(result,seed);
         const int size = np+nt + (duct ? 2 : 0);
@@ -1587,7 +1624,7 @@ struct Model {
         }
         seedLocalHumidity(out,humiditySeed);
         Mat sensitivity;
-        if (!addReducedTransport(y,out,result,sensitivity)) {
+        if (!addReducedTransport(y,out,result,sensitivity,deferTangent)) {
             out.mass=out.heat=INFINITY;
             return out;
         }
@@ -1595,7 +1632,7 @@ struct Model {
         scaleRecoveryRows(out);
         out.mass = np ? out.residual.head(np).lpNorm<Eigen::Infinity>() : 0.;
         out.heat = out.residual.tail(size-np).lpNorm<Eigen::Infinity>();
-        if (!out.residual.allFinite() || !out.jac.allFinite())
+        if (!finiteEvaluation(out))
             out.mass = out.heat = INFINITY;
         return out;
     }
@@ -1822,6 +1859,20 @@ void passiveMixingDirectionRows(const Model& model, const Vec& y,
     }
 }
 
+// A rejected merit lower bound cannot improve after the exact idle hold
+// and full tangent checks. A possible improvement must be re-evaluated
+// from the original merit-accepted X seed, not from the deferred probe.
+Evaluation evaluateMeritTrial(const Model& model, const Vec& candidate,
+                              const Evaluation& ev, bool coupled,
+                              double target, Result& result) {
+    const auto* humiditySeed=coupled ? &ev.humidity : nullptr;
+    auto trial=model.evaluate(candidate,result,!coupled,humiditySeed,
+                              coupled && model.canDeferMeritTangent());
+    if (trial.deferredTangent && trial.norm()<target)
+        return model.evaluate(candidate,result,!coupled,humiditySeed);
+    return trial;
+}
+
 // LM on the same PTX equations from the first iteration. Equilibrate
 // Jacobian rows and columns for the linearized least-squares step. Do not
 // use nonlinear acceptance tolerances as linear-system conditioning scales:
@@ -1860,9 +1911,10 @@ bool improve(const Model& model, Vec& y, Evaluation& ev, int size, Result& resul
             if (model.duct && model.duct->useLimitStartup())
                 candidate[model.np+model.nt+1] = std::min(candidate[model.np+model.nt+1],1.);
             if (!valid(candidate,model.nt,model.duct.has_value())) continue;
-            auto trial = model.evaluate(candidate,result,!coupled,coupled ? &ev.humidity : nullptr);
+            const double target=(1.-.1*scale)*before;
+            auto trial = evaluateMeritTrial(model,candidate,ev,coupled,target,result);
             const double after = coupled ? trial.norm() : trial.mass / massTol;
-            if (after < (1.-.1*scale)*before) {
+            if (after < target && !trial.deferredTangent) {
                 y.swap(candidate);
                 ev = std::move(trial);
                 damping = std::max(1e-28,std::min(1e-16,damping*.01));
