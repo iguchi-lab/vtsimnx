@@ -598,6 +598,7 @@ struct Model {
         std::optional<core::humidity::ReducedFleetWater> cooling;
         out.wetRecovery.assign(recovery.size(),false);
         std::unordered_map<Vertex,double> fixed;
+        int phaseChanges=0, densityUpdates=0;
         // At fixed P/T solve the same water and condensate equations for
         // each density iterate. Never commit a lagged flow or phase.
         for (int iter=0;iter<(density ? 32 : 8);++iter) {
@@ -629,11 +630,11 @@ struct Model {
             std::vector<bool> desired;
             if (!recoveryPhaseSet(y,out,desired)) return fail("updated_recovery_phase");
             if (desired!=out.wetRecovery) {
+                ++phaseChanges;
                 out.wetRecovery=std::move(desired);
                 continue;
             }
-            if (!waterResponse(y,out,cooling,sensitivity)) return fail("implicit_water_response");
-            if (!density) return true;
+            if (!density) return waterResponse(y,out,cooling,sensitivity) || fail("implicit_water_response");
             const int n=result.humidities;
             Vec x(n), residual(n);
             for (Vertex v : ctx.updateVertices) {
@@ -641,12 +642,19 @@ struct Model {
                 x[r]=sampled[v];
                 residual[r]=out.humidity[v]-x[r];
             }
-            // Use the same implicit derivative for the nonlinear water
-            // correction and for elimination into the P,T Jacobian.
+            // Isolated simplification: use F(P,T,X) directly for the next
+            // density sample, rather than an inner Newton correction.
+            // The exact implicit sensitivity is still required at the root.
+            if (!residual.allFinite()) return fail("density_response_nonfinite");
+            if (!(residual.lpNorm<Eigen::Infinity>()<=std::min(1e-13,tol))) {
+                ++densityUpdates;
+                continue;
+            }
+            if (!waterResponse(y,out,cooling,sensitivity)) return fail("implicit_water_response");
             const Mat lhs=Mat::Identity(n,n)-sensitivity.rightCols(n);
             const auto lu=lhs.fullPivLu();
             if (!lu.isInvertible()) return fail("density_response_singular");
-            if (residual.lpNorm<Eigen::Infinity>()<=std::min(1e-13,tol)) {
+            {
                 Vec defect=ctx.matrix*x-ctx.rhs;
                 if (cooling) for (std::size_t k=0;k<cooling->units.size();++k)
                     defect[ctx.rowByVertex.at(cooling->units[k].unit)]+=cooling->loads[k].condensationRateKgPerS;
@@ -659,14 +667,10 @@ struct Model {
                 return (sensitivity.allFinite() && std::isfinite(error) && error<=(scale>0. ? tol*scale : tol)) ||
                     fail("density_sensitivity_defect");
             }
-            const Vec delta=lu.solve(residual);
-            if (!delta.allFinite()) return fail("density_response_nonfinite");
-            for (Vertex v : ctx.updateVertices) {
-                const int r=ctx.rowByVertex.at(v);
-                out.humidity[v]=std::max(0.,x[r]+delta[r]);
-            }
         }
-        return fail("density_or_phase_iteration_limit");
+        result.stalledRow = "water:density_or_phase_iteration_limit:phase=" + std::to_string(phaseChanges) +
+                            ":density=" + std::to_string(densityUpdates);
+        return false;
     }
 
     // Compute F_PT and (for variable density) F_X of X = F(P,T,X).
@@ -1525,13 +1529,17 @@ struct Model {
         }
     }
 
-    Evaluation evaluate(const Vec& y, Result& result, bool seed = false) const {
-        ++result.evaluations;
+    static void resetEvaluationDiagnostic(Result& result, bool seed) {
         // Do not report a rejected intermediate probe as the final failure.
         if (!seed) {
             result.stalledRow.clear();
             result.stalledResidual = 0.;
         }
+    }
+
+    Evaluation evaluate(const Vec& y, Result& result, bool seed = false) const {
+        ++result.evaluations;
+        resetEvaluationDiagnostic(result,seed);
         const int size = np+nt + (duct ? 2 : 0);
         Evaluation out{Vec::Zero(size), Mat::Zero(size,size), conductance, {}, 0, 0};
         out.flows.reserve(boost::num_edges(vg));
