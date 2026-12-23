@@ -1762,11 +1762,34 @@ void recordNumericalRetry(const Model& model, const Vec& y, const Evaluation& ev
 // Jacobian rows and columns for the linearized least-squares step. Do not
 // use nonlinear acceptance tolerances as linear-system conditioning scales:
 // stiff mass and heat rows can differ by many orders of magnitude.
+// At a passive (no setpoint) network, the pressure rows can be used to
+// eliminate the pressure columns from the linearized thermal rows.
+// This is a block row operation, not a separate pressure/thermal solve:
+// every trial still evaluates the original coupled P/T/X residual and
+// the original independent physical acceptance. Keep an unreduced
+// linearization if the pressure block is singular.
+void passivePressureRowElimination(const Model& model, Vec& r, Mat& jac, int size) {
+    const int np = model.np;
+    if (size != np+model.nt || np == 0 || !model.outlets.empty() || model.duct || model.idleRows.empty()) return;
+    const int nt = size-np;
+    const Mat pressure = jac.topLeftCorner(np,np);
+    Eigen::FullPivLU<Mat> factor(pressure.transpose());
+    if (!factor.isInvertible()) return;
+    const Mat weights = factor.solve(jac.bottomLeftCorner(nt,np).transpose()).transpose();
+    if (!weights.allFinite()) return;
+    const Vec thermalR = r.tail(nt) - weights*r.head(np);
+    const Mat thermalJ = jac.bottomRows(nt) - weights*jac.topRows(np);
+    if (!thermalR.allFinite() || !thermalJ.allFinite()) return;
+    r.tail(nt) = thermalR;
+    jac.bottomRows(nt) = thermalJ;
+}
+
 bool improve(const Model& model, Vec& y, Evaluation& ev, int size, Result& result, double& damping) {
     const bool coupled = size == y.size();
     Vec r = ev.residual.head(size);
     Mat jac = ev.jac.topLeftCorner(size,size);
     if (!r.allFinite() || !jac.allFinite()) return false;
+    passivePressureRowElimination(model,r,jac,size);
     for (int i=0; i<size; ++i) {
         const double scale = std::max(1e-12,jac.row(i).cwiseAbs().maxCoeff());
         r[i] /= scale;
