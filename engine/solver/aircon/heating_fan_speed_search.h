@@ -56,7 +56,9 @@ public:
 
     double propose(double speed, double requested, double tolerance) {
         accepted_ = speed;
-        if (rejected_ && speed == *rejected_) rejected_.reset();
+        // Consume a numerical rejection at the next accepted sample only.
+        const auto rejected = rejected_;
+        rejected_.reset();
         const double residual = requested - speed;
         if (std::abs(residual) <= tolerance &&
             std::abs(requested*requested - speed*speed) <= tolerance) return speed;
@@ -65,11 +67,13 @@ public:
         double next = requested;
         if (positive_ && negative_)
             next = (*positive_ + *negative_) / 2.;
-        // A failed sample is not a physical bound. Approach it from the
-        // last accepted solution rather than repeating a discontinuous jump.
-        if (rejected_ && (*rejected_-speed)*(next-*rejected_) >= 0. &&
-            (next-speed)*(*rejected_-speed) > 0.)
-            next = (speed + *rejected_) / 2.;
+        // Dampen the first jump towards a freshly rejected sample only.
+        // Do not retain a numerical rejection as a physical bound.
+        if (rejected && (*rejected-speed)*(next-*rejected) >= 0. &&
+            (next-speed)*(*rejected-speed) > 0.) {
+            const double midpoint = (speed + *rejected) / 2.;
+            if (midpoint != speed && midpoint != *rejected) next = midpoint;
+        }
         if (next == speed)
             throw simulation::Error(simulation::ErrorCode::AirconMaxIterations,
                 "Fan command continuation stalled with nonzero sensible-load residual");
