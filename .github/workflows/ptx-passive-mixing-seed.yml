@@ -1,7 +1,7 @@
-name: PTX passive water mixing experiment
+name: PTX passive water original acceptance experiment
 on:
   push:
-    branches: [ptx-passive-water-mixing-validation]
+    branches: [ptx-passive-water-original-acceptance-validation]
 permissions:
   contents: read
   actions: read
@@ -11,12 +11,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: f7752544a44effd45bbc4b3145b0ea5ca988dad9
+          ref: ef29e33a189ea373599c984ec5e7947749e32924
       - run: |
           bash engine/scripts/install_solver_apt_deps.sh
           cmake -S engine/solver -B engine/build-solver -DCMAKE_BUILD_TYPE=Release -DVTSIMNX_BUILD_CPP_TESTS=ON
           cmake --build engine/build-solver -j"$(nproc)"
-          test "$(git rev-parse HEAD)" = f7752544a44effd45bbc4b3145b0ea5ca988dad9
+          test "$(git rev-parse HEAD)" = ef29e33a189ea373599c984ec5e7947749e32924
           strings engine/build/vtsimnx_solver | grep PTX_ONLY
           ldd engine/build/vtsimnx_solver | tee solver-linkage.txt
           if grep -Ei 'libceres|not found' solver-linkage.txt; then exit 1; fi
@@ -31,7 +31,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: f7752544a44effd45bbc4b3145b0ea5ca988dad9
+          ref: ef29e33a189ea373599c984ec5e7947749e32924
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
