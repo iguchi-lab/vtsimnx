@@ -42,7 +42,6 @@ public:
 
     std::optional<double> reject(double speed) {
         if (!std::isfinite(speed) || speed < 0. || speed > 1.) return std::nullopt;
-        rejected_ = speed;
         if (!active_) {
             if (speed >= 1.) return std::nullopt;
             active_ = true;
@@ -56,7 +55,6 @@ public:
 
     double propose(double speed, double requested, double tolerance) {
         accepted_ = speed;
-        if (rejected_ && speed == *rejected_) rejected_.reset();
         const double residual = requested - speed;
         if (std::abs(residual) <= tolerance &&
             std::abs(requested*requested - speed*speed) <= tolerance) return speed;
@@ -65,11 +63,8 @@ public:
         double next = requested;
         if (positive_ && negative_)
             next = (*positive_ + *negative_) / 2.;
-        // A failed sample is not a physical bound. Approach it from the
-        // last accepted solution rather than repeating a discontinuous jump.
-        if (rejected_ && (*rejected_-speed)*(next-*rejected_) >= 0. &&
-            (next-speed)*(*rejected_-speed) > 0.)
-            next = (speed + *rejected_) / 2.;
+        // A numerical rejection only selects the immediate retry in reject().
+        // Do not retain it as a bound for later physical load observations.
         if (next == speed)
             throw simulation::Error(simulation::ErrorCode::AirconMaxIterations,
                 "Fan command continuation stalled with nonzero sensible-load residual");
@@ -78,7 +73,7 @@ public:
 
 private:
     bool active_ = false;
-    std::optional<double> accepted_, rejected_, positive_, negative_;
+    std::optional<double> accepted_, positive_, negative_;
 };
 
 // One timestep, one heating fan. Transfer control to the outer solve when
