@@ -23,6 +23,7 @@
 #include <cstdio>
 #include <optional>
 #include <cmath>
+#include <limits>
 #include <cstdlib>
 #include <string_view>
 #include <sstream>
@@ -1525,13 +1526,17 @@ struct Model {
         }
     }
 
-    Evaluation evaluate(const Vec& y, Result& result, bool seed = false) const {
-        ++result.evaluations;
+    static void resetEvaluationDiagnostic(Result& result, bool seed) {
         // Do not report a rejected intermediate probe as the final failure.
         if (!seed) {
             result.stalledRow.clear();
             result.stalledResidual = 0.;
         }
+    }
+
+    Evaluation evaluate(const Vec& y, Result& result, bool seed = false) const {
+        ++result.evaluations;
+        resetEvaluationDiagnostic(result,seed);
         const int size = np+nt + (duct ? 2 : 0);
         Evaluation out{Vec::Zero(size), Mat::Zero(size,size), conductance, {}, 0, 0};
         out.flows.reserve(boost::num_edges(vg));
@@ -1820,7 +1825,35 @@ bool seedPressure(const Model& model, Vec& y, Evaluation& ev, Result& result) {
     return true;
 }
 
+// An algebraic transport junction has no thermal history. With all
+// equipment setpoints absent, don't carry an extreme previous junction
+// temperature into the pressure seed when adjacent room temperatures
+// give a better initial value. This touches only the local trial vector,
+// never the physical equation, accepted history or admissibility checks.
+void seedPassiveMixingTemperature(const Model& model, Vec& y) {
+    if (!model.outlets.empty()) return;
+    for (const auto& item : model.idleRows) {
+        const int i = item.first;
+        const auto v = model.retained[i];
+        if (model.tg[v].type != "normal") continue;
+        double lo = std::numeric_limits<double>::infinity(), hi = -lo;
+        for (const auto& [a,b] : model.plan.ventilationLinks) {
+            const auto av = model.plan.thermalIndex[a], bv = model.plan.thermalIndex[b];
+            if (av != v && bv != v) continue;
+            const auto& neighbor = model.tg[av == v ? bv : av];
+            if (neighbor.type != "normal" || !(neighbor.v > 0.) ||
+                !std::isfinite(neighbor.current_t)) continue;
+            lo = std::min(lo,neighbor.current_t);
+            hi = std::max(hi,neighbor.current_t);
+        }
+        const int row = model.np+i;
+        if (lo <= hi && (y[row] < lo || y[row] > hi))
+            y[row] = .5*(lo+hi);
+    }
+}
+
 Evaluation initialEvaluation(const Model& model, Vec& y, Result& result) {
+    seedPassiveMixingTemperature(model,y);
     auto ev = model.evaluate(y,result);
     if (ev.mass > massTol || !std::isfinite(ev.norm())) seedPressure(model,y,ev,result);
     return ev;
