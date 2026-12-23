@@ -1525,13 +1525,17 @@ struct Model {
         }
     }
 
-    Evaluation evaluate(const Vec& y, Result& result, bool seed = false) const {
-        ++result.evaluations;
+    static void resetEvaluationDiagnostic(Result& result, bool seed) {
         // Do not report a rejected intermediate probe as the final failure.
         if (!seed) {
             result.stalledRow.clear();
             result.stalledResidual = 0.;
         }
+    }
+
+    Evaluation evaluate(const Vec& y, Result& result, bool seed = false) const {
+        ++result.evaluations;
+        resetEvaluationDiagnostic(result,seed);
         const int size = np+nt + (duct ? 2 : 0);
         Evaluation out{Vec::Zero(size), Mat::Zero(size,size), conductance, {}, 0, 0};
         out.flows.reserve(boost::num_edges(vg));
@@ -2226,23 +2230,6 @@ bool acceptableResidual(const Evaluation& ev, const SimulationConstants& c, bool
          ev.heat <= effectiveThermalBalanceToleranceW(c)));
 }
 
-enum class PolishAction { Keep, Refined, Invalid };
-
-PolishAction polishAccepted(const Model& model, Vec& y, Evaluation& ev, Result& result,
-                            LmProgress& progress, const SimulationConstants& c, bool direct, int iteration) {
-    if (iteration >= 100 || ev.norm() <= 1e-3) return PolishAction::Keep;
-    const Vec accepted = y;
-    if (updateLm(model,y,ev,y.size(),result,progress) && acceptableResidual(ev,c,direct))
-        return PolishAction::Refined;
-    // Failed polishing may change humidity scratch or the active set.
-    // Restore and re-evaluate the accepted vector before the full audit.
-    y = accepted;
-    ev = model.evaluate(y,result);
-    result.massResidual = ev.mass;
-    result.heatResidual = ev.heat;
-    return acceptableResidual(ev,c,direct) ? PolishAction::Keep : PolishAction::Invalid;
-}
-
 static bool sensibleLiquidRecoveryEnabled(bool eliminateWater, const bool* controlOnly,
                                            const SimulationConstants& c) {
     return eliminateWater && controlOnly && c.humidityCalc && c.moistureCouplingEnabled;
@@ -2300,9 +2287,6 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
         result.heatResidual = ev.heat;
         if (!std::isfinite(ev.norm())) return reject("nonfinite_residual");
         if (acceptableResidual(ev,constants,direct)) {
-            const auto polish = polishAccepted(model,y,ev,result,progress,constants,direct,it);
-            if (polish == PolishAction::Refined) continue;
-            if (polish == PolishAction::Invalid) return reject("full_balance");
             if (profile) profile->enter(NewtonProfile::Verify);
             if (solveDuct) {
                 progress = LmProgress();
