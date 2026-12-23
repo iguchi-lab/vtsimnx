@@ -1856,29 +1856,36 @@ bool passiveMixingRow(const Model& model, const Evaluation& ev, int i) {
     return node.type=="normal" && node.v==0. && ev.frozen(i,i)>0.;
 }
 
-// In an enthalpy row, retain the entire reduced water response (including
-// the density chain). Remove only the explicit fixed-X mass-flow derivative
-// already added by addTransport. No residual or evaluated Jacobian changes.
+// Retain the reduced water response. On ordinary enthalpy direction rows,
+// freeze only direct mass variation; on a mass-balanced mixing row the
+// corresponding transported factor is cp(X_up)*(T_target-T_source).
+// Indeed F_T + h_X(T)*X*R_p = sum_in m*cp(X_up)*(T-T_up) when the
+// local water equation and the transport sums agree. This is only a
+// direction approximation; the original physical merit is evaluated below.
 void passiveEnthalpyDirectionRows(const Model& model, const Vec& y,
                                   const Evaluation& ev, Mat& jac) {
     if (!model.water || ev.flows.size()!=model.plan.ventilationLinks.size()) return;
-    std::vector<bool> eligible(model.nt,false);
+    std::vector<bool> eligible(model.nt,false), massBalanced(model.nt,false);
     for (const auto& [i,reference] : model.idleRows)
         eligible[i] = passiveMixingRow(model,ev,i);
+    for (const auto& direction : ev.dryMixingDirections)
+        massBalanced[direction.row-model.np] = true;
     for (std::size_t k=0; k<ev.flows.size(); ++k) {
         const auto [a,b] = model.plan.ventilationLinks[k];
         const auto& f = ev.flows[k];
         const int to = f.volume>0. ? model.ti[b] : model.ti[a];
         if (to<0 || !eligible[to] || model.boundary[to] ||
             !(std::abs(f.volume)>=archenv::FLOW_RATE_MIN)) continue;
-        const auto heat = thermal_moist_air::linearizeTransport(
-            model.ventilationTemperature(y,a),model.humidityAt(ev,model.plan.thermalIndex[a]),
-            model.ventilationTemperature(y,b),model.humidityAt(ev,model.plan.thermalIndex[b]),
-            f.mass,true);
+        const double ta=model.ventilationTemperature(y,a), tb=model.ventilationTemperature(y,b);
+        const double xa=model.humidityAt(ev,model.plan.thermalIndex[a]);
+        const double xb=model.humidityAt(ev,model.plan.thermalIndex[b]);
+        const double factor=massBalanced[to]
+            ? thermal_moist_air::moistAirCp(f.volume>0. ? xa : xb)*(tb-ta)
+            : thermal_moist_air::linearizeTransport(ta,xa,tb,xb,f.mass,true).dMass;
         const int row = model.np+to;
         auto remove = [&](Vertex v, double sign, double derivative) {
-            if (model.pi[v]>=0) jac(row,model.pi[v]) -= heat.dMass*sign*f.dp;
-            if (model.ti[v]>=0) jac(row,model.np+model.ti[v]) -= heat.dMass*derivative;
+            if (model.pi[v]>=0) jac(row,model.pi[v]) -= factor*sign*f.dp;
+            if (model.ti[v]>=0) jac(row,model.np+model.ti[v]) -= factor*derivative;
         };
         remove(a,1.,f.ts);
         remove(b,-1.,f.tt);
@@ -1889,11 +1896,11 @@ void passiveMixingDirectionRows(const Model& model, const Vec& y,
                                 const Evaluation& ev, Vec& r, Mat& jac) {
     if (model.duct || !model.outlets.empty()) return;
     if (model.moist.enabled) {
-        passiveEnthalpyDirectionRows(model,y,ev,jac);
         for (const auto& direction : ev.dryMixingDirections) {
             r[direction.row]=direction.residual;
             jac.row(direction.row)=direction.tangent;
         }
+        passiveEnthalpyDirectionRows(model,y,ev,jac);
         return;
     }
     // Keep the full water-response chain for moist-density sensible transport.
