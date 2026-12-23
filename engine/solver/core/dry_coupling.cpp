@@ -23,6 +23,7 @@
 #include <cstdio>
 #include <optional>
 #include <cmath>
+#include <limits>
 #include <cstdlib>
 #include <string_view>
 #include <sstream>
@@ -1525,13 +1526,17 @@ struct Model {
         }
     }
 
-    Evaluation evaluate(const Vec& y, Result& result, bool seed = false) const {
-        ++result.evaluations;
+    static void resetEvaluationDiagnostic(Result& result, bool seed) {
         // Do not report a rejected intermediate probe as the final failure.
         if (!seed) {
             result.stalledRow.clear();
             result.stalledResidual = 0.;
         }
+    }
+
+    Evaluation evaluate(const Vec& y, Result& result, bool seed = false) const {
+        ++result.evaluations;
+        resetEvaluationDiagnostic(result,seed);
         const int size = np+nt + (duct ? 2 : 0);
         Evaluation out{Vec::Zero(size), Mat::Zero(size,size), conductance, {}, 0, 0};
         out.flows.reserve(boost::num_edges(vg));
@@ -1820,8 +1825,57 @@ bool seedPressure(const Model& model, Vec& y, Evaluation& ev, Result& result) {
     return true;
 }
 
+// Use only the evaluated incoming transport directions. A stagnant
+// algebraic row has no inflow and receives no new seed.
+std::pair<double,double> incomingTemperatureRange(const Model& model, const Vec& y,
+                                                 const Evaluation& ev, int i) {
+    double lo = std::numeric_limits<double>::infinity(), hi = -lo;
+    for (std::size_t k=0; k<model.plan.ventilationLinks.size(); ++k) {
+        const auto& f = ev.flows[k];
+        if (std::abs(f.volume)<archenv::FLOW_RATE_MIN) continue;
+        const auto [a,b] = model.plan.ventilationLinks[k];
+        const auto from = f.volume>0. ? a : b;
+        const auto to = f.volume>0. ? b : a;
+        if (model.ti[to]!=i || model.ti[from]==i) continue;
+        const double t = model.ventilationTemperature(y,from);
+        lo = std::min(lo,t);
+        hi = std::max(hi,t);
+    }
+    return {lo,hi};
+}
+
+// Initial correction only: the existing thermal residual and its frozen
+// transport diagonal give the local heat-balance root at sampled P,X
+// and incoming flows. No midpoint, no new heat law, no accepted-state
+// assignment. The complete PTX model is evaluated again before solving.
+void seedFlowMixingTemperature(const Model& model, Vec& y, Evaluation& ev, Result& result) {
+    if (!model.outlets.empty() || !std::isfinite(ev.norm()) || ev.norm()<=1.) return;
+    if (ev.flows.size()!=model.plan.ventilationLinks.size()) return;
+    Vec trial = y;
+    for (const auto& [i,reference] : model.idleRows) {
+        const auto& node = model.tg[model.retained[i]];
+        if (node.type!="normal" || node.v!=0.) continue;
+        const auto [lo,hi] = incomingTemperatureRange(model,y,ev,i);
+        const int row = model.np+i;
+        if (lo>hi || (y[row]>=lo && y[row]<=hi)) continue;
+        const double diagonal = ev.frozen(i,i);
+        if (!(diagonal>0.)) continue;
+        const double seed = y[row]-ev.residual[row]/diagonal;
+        if (std::isfinite(seed) && seed>-80. && seed<120.) trial[row] = seed;
+    }
+    if ((trial.array()==y.array()).all()) return;
+    auto corrected = model.evaluate(trial,result);
+    if (!std::isfinite(corrected.norm())) {
+        ev = model.evaluate(y,result);
+        return;
+    }
+    y.swap(trial);
+    ev = std::move(corrected);
+}
+
 Evaluation initialEvaluation(const Model& model, Vec& y, Result& result) {
     auto ev = model.evaluate(y,result);
+    seedFlowMixingTemperature(model,y,ev,result);
     if (ev.mass > massTol || !std::isfinite(ev.norm())) seedPressure(model,y,ev,result);
     return ev;
 }
