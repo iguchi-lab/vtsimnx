@@ -45,15 +45,26 @@ struct DryWallCache {
 
 namespace beta_coupling {
 
+// Evaluate the same moist hydrostatic head without intermediate double
+// rounding before subtracting nearly equal pressures. No change to the
+// density law, physical balances, or acceptance tolerances.
+static long double moistPressureHead(double p, double t, double x, double h) {
+    const long double rhoDry=static_cast<long double>(archenv::STANDARD_ATMOSPHERIC_PRESSURE)/
+        (static_cast<long double>(archenv::GAS_CONSTANT_DRY_AIR)*(static_cast<long double>(t)+273.15));
+    const long double rhoAir=rhoDry/(1.L+static_cast<long double>(x)/static_cast<long double>(0.622))*(1.L+x);
+    return static_cast<long double>(p)-rhoAir*static_cast<long double>(archenv::GRAVITY)*h;
+}
+
 static Flow evaluateFlow(const EdgeProperties& e, double ps, double pt, double ts, double tt, double& ratio, double xs = 0., double xt = 0.) {
     using FlowCalculation::FlowLaw;
     const auto law = FlowCalculation::resolveFlowLaw(e);
     const double rs = ventilation::pressureDensity(ts,xs), rt = ventilation::pressureDensity(tt,xt);
     const double rds = ventilation::dryFromPressureDensity(rs,xs), rdt = ventilation::dryFromPressureDensity(rt,xt);
     const double ds = -rs / (ts + 273.15), dt = -rt / (tt + 273.15);
-    const double z = (ps - rs * archenv::GRAVITY * e.h_from)
-                   - (pt - rt * archenv::GRAVITY * e.h_to);
     const auto& tuning = ventilation::flow_curve::runtimeTuning();
+    const double z = tuning.moistDensity ? static_cast<double>(
+        moistPressureHead(ps,ts,xs,e.h_from)-moistPressureHead(pt,tt,xt,e.h_to)) :
+        (ps - rs * archenv::GRAVITY * e.h_from) - (pt - rt * archenv::GRAVITY * e.h_to);
     const double rk = ventilation::coefficientDensity(z, rs, rt);
     const double q = FlowCalculation::calculateUnifiedFlow(z, e, law, rk);
     const double slope = FlowJacobianCommon::calculateJacobian(z, e, law, rk);
@@ -1525,13 +1536,17 @@ struct Model {
         }
     }
 
-    Evaluation evaluate(const Vec& y, Result& result, bool seed = false) const {
-        ++result.evaluations;
+    static void resetEvaluationDiagnostic(Result& result, bool seed) {
         // Do not report a rejected intermediate probe as the final failure.
         if (!seed) {
             result.stalledRow.clear();
             result.stalledResidual = 0.;
         }
+    }
+
+    Evaluation evaluate(const Vec& y, Result& result, bool seed = false) const {
+        ++result.evaluations;
+        resetEvaluationDiagnostic(result,seed);
         const int size = np+nt + (duct ? 2 : 0);
         Evaluation out{Vec::Zero(size), Mat::Zero(size,size), conductance, {}, 0, 0};
         out.flows.reserve(boost::num_edges(vg));
