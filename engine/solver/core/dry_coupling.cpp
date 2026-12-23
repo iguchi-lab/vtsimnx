@@ -1601,6 +1601,24 @@ struct Model {
             !terms.inflow[v].empty() && terms.outSum[v]>0.;
     }
 
+    // A passive mixer at a physical root has a temperature inside the
+    // inflow temperature interval. Use the transformed direction only
+    // for an iterate outside that interval, never as a physical gate.
+    bool outsideInflowTemperatures(const Vec& y, const Evaluation& out, Vertex v) const {
+        double lo=INFINITY, hi=-INFINITY;
+        for (std::size_t k=0; k<out.flows.size(); ++k) {
+            const auto [a,b]=plan.ventilationLinks[k];
+            const auto& f=out.flows[k];
+            if (!(std::abs(f.volume)>=archenv::FLOW_RATE_MIN) ||
+                (f.volume>0. ? b : a)!=v) continue;
+            const double t=ventilationTemperature(y,f.volume>0. ? a : b);
+            lo=std::min(lo,t);
+            hi=std::max(hi,t);
+        }
+        const double t=ventilationTemperature(y,v);
+        return lo<=hi && (t<lo || t>hi);
+    }
+
     // At an ordinary zero-storage mixing vertex, exact water balance gives
     // sum_in m(X-X_up) = -X R_p (R_p = sum_out m - sum_in m).
     // Transform the enthalpy direction row by adding (L+cpv*T)*X R_p.
@@ -1611,6 +1629,7 @@ struct Model {
     // The original residual/Jacobian, merit and full check are untouched.
     void buildDryMixingDirections(const Vec& y, Evaluation& out, const Mat& sensitivity) const {
         if (!moist.enabled || !water || water->densityDependent || duct || !outlets.empty()) return;
+        if (out.flows.size()!=plan.ventilationLinks.size()) return;
         const auto& keys=vent.getKeyToVertex();
         const auto& rows=water->network.humiditySolverContext().rowByVertex;
         for (const auto& [i,reference] : idleRows) {
@@ -1620,7 +1639,8 @@ struct Model {
             const auto w=rows.find(v);
             if (key==keys.end() || w==rows.end()) continue;
             const int p=pi[key->second], t=np+i;
-            if (p<0 || ti[key->second]!=i) continue;
+            if (p<0 || ti[key->second]!=i ||
+                !outsideInflowTemperatures(y,out,key->second)) continue;
             const double x=out.humidity[v];
             const double cpv=archenv::SPECIFIC_HEAT_WATER_VAPOR;
             const double hx=archenv::LATENT_HEAT_VAPORIZATION+cpv*y[t];
