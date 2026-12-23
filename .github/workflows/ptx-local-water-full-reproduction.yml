@@ -1,0 +1,168 @@
+name: PTX full annual timeout reproduction diagnostic
+on:
+  push:
+    branches: [ptx-local-water-full-reproduction-diagnostic]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  reproduce:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      PYTHONPATH: ".:engine"
+      PYTHONHASHSEED: "0"
+      VTSIMNX_PTX_REJECTION_DIAGNOSTIC: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: c9b17e19d193ead5e4470ea33e9e31c50a5e8291
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 51390465126
+          name: solver-release
+          path: strict
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 51378078603
+          name: strict-binary
+          path: focused
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 51352362607
+          name: watermix-05p-0-7-moist-enthalpy
+          path: fixed
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50784201444
+          name: pinned-tokyo-weather
+          path: .
+      - name: Verify fixed source and run environment
+        run: |
+          bash engine/scripts/install_solver_apt_deps.sh
+          python -m pip install ".[dev,engine]"
+          test "$(git rev-parse HEAD)" = c9b17e19d193ead5e4470ea33e9e31c50a5e8291
+          test "$(git hash-object scripts/verify_tokyo_matrix.py)" = "f3ec6efc12c9e19e76da156cf35d7a7931ba49b5"
+          chmod +x strict/vtsimnx_solver
+          strings strict/vtsimnx_solver | grep PTX_ONLY
+          ldd strict/vtsimnx_solver | tee solver-linkage.txt
+          if grep -Ei 'libceres|not found' solver-linkage.txt; then exit 1; fi
+          lscpu
+          df -h .
+      - name: Regenerate exact full inventory input and diagnose timeout
+        run: |
+          python - <<'PY'
+          import hashlib, json, os, re, resource, shutil, subprocess, tempfile, time
+          from pathlib import Path
+          from collections import defaultdict, deque
+          from scripts.verify_tokyo_matrix import audit, prepare, tokyo_annual
+          from scripts.paired_tokyo import verify_weather
+
+          fixed=Path("fixed/fixed-input.json").read_bytes()
+          assert hashlib.sha256(fixed).hexdigest()=="dad638afaf3acd1d0f3823b98fe84ef820a3acc010ced9df952fbc13168d7402"
+          verify_weather()
+          model=prepare(tokyo_annual.weather(),"05p",7,0.)
+          sim=model["simulation"]
+          sim.setdefault("coupling",{})["moist_enthalpy_enabled"]=True
+          sim.setdefault("log",{})["verbosity"]=1
+          sim.update(ventilation_density="moist",ventilation_opening_density="upwind",ventilation_balance="mass")
+          raw=json.dumps(model,ensure_ascii=False,allow_nan=False).encode("utf-8")
+          digest=hashlib.sha256(raw).hexdigest()
+          Path("full-generated-input.json").write_bytes(raw)
+          fixed_model=json.loads(fixed)
+          full_hash=hashlib.sha256(Path("strict/vtsimnx_solver").read_bytes()).hexdigest()
+          focus_hash=hashlib.sha256(Path("focused/vtsimnx_solver").read_bytes()).hexdigest()
+          identity=dict(fixed_sha256=hashlib.sha256(fixed).hexdigest(), full_input_sha256=digest,
+              exact_input_equal=raw==fixed, parsed_input_equal=model==fixed_model,
+              full_binary_sha256=full_hash, focus_binary_sha256=focus_hash, binary_equal=full_hash==focus_hash,
+              changed_top_level=[k for k in sorted(set(model)|set(fixed_model)) if model.get(k)!=fixed_model.get(k)])
+          print("PTX_REPRO_IDENTITY",json.dumps(identity,ensure_ascii=False),flush=True)
+          Path("identity.json").write_text(json.dumps(identity,ensure_ascii=False,indent=2))
+          row=dict(system="05p",gap=0.,grade=7,density="moist",method="enthalpy",input_sha256=digest)
+          exe=Path("strict/vtsimnx_solver").resolve()
+          started=time.monotonic()
+          def analyze(root):
+              by_step=defaultdict(lambda: [0,0,0])
+              step=-1
+              completed=-1
+              last=trial=""
+              rejected=deque(maxlen=100)
+              rejected_count=0
+              for log in root.rglob("solver.log"):
+                  for line in log.open(errors="replace"):
+                      m=re.search(r"\[ts=(\d+)\]",line)
+                      if m:
+                          step=int(m.group(1))
+                          last=line.strip()
+                          if "タイムステップ終了" in line: completed=step
+                      if "[beta-coupling]" in line:
+                          trial=line.strip()
+                          m=re.search(r"\bevaluations=(\d+)",line)
+                          slot=by_step[step]
+                          slot[0]+=1
+                          slot[1]+=int(m.group(1)) if m else 0
+                          slot[2]+=int("accepted=0" in line)
+                      if "[PTX rejection linearization]" in line:
+                          rejected_count+=1
+                          rejected.append(line.strip())
+              counts=dict(timesteps=len(by_step),trials=sum(x[0] for x in by_step.values()),evaluations=sum(x[1] for x in by_step.values()),rejected_trials=sum(x[2] for x in by_step.values()),
+                  last_observed_step=step,last_completed_step=completed,last=last,last_trial=trial,rejected_linearizations=rejected_count,
+                  top_eval_steps=sorted(by_step.items(),key=lambda i:i[1][1],reverse=True)[:20])
+              Path("mix-profile.json").write_text(json.dumps(counts,ensure_ascii=False,indent=2))
+              Path("mix-rejections.txt").write_text("\n".join(rejected))
+              print("PTX_MIX_PROFILE",json.dumps(counts,ensure_ascii=False),flush=True)
+              if rejected: print("PTX_MIX_LAST_REJECTION",rejected[-1],flush=True)
+              return counts
+          with tempfile.TemporaryDirectory() as tmp:
+              root=Path(tmp)
+              (root/"input.json").write_bytes(raw)
+              cpu0=resource.getrusage(resource.RUSAGE_CHILDREN)
+              wall0=time.monotonic()
+              timed_out=False
+              try:
+                  p=subprocess.run([exe,"input.json","output.json"],cwd=root,capture_output=True,timeout=900)
+              except subprocess.TimeoutExpired:
+                  timed_out=True
+              cpu1=resource.getrusage(resource.RUSAGE_CHILDREN)
+              print("PTX_REPRO_TIMING",json.dumps(dict(wall_seconds=time.monotonic()-wall0, child_cpu_seconds=cpu1.ru_utime+cpu1.ru_stime-cpu0.ru_utime-cpu0.ru_stime, max_rss_kib=cpu1.ru_maxrss)),flush=True)
+              out=root/"output.json"
+              meta=json.loads(out.read_bytes()) if out.exists() and not timed_out else {}
+              summary=analyze(root)
+              row["elapsed"]=time.monotonic()-started
+              if timed_out:
+                  row.update(ok=False,physical=False,error="timeout")
+              elif meta.get("status")!="ok":
+                  row.update(ok=False,physical=False,error=meta.get("error") or p.stderr.decode(errors="replace")[-400:] or str(p.returncode))
+              else:
+                  try:
+                      a=audit(model,out,require_direct_ptx=True)
+                      over=sum(v[m]["above_rating_plus_1mW_h"] for v in a["hvac"]["equipment"].values() for m in ("heating","cooling"))
+                      valid=not (over or a["supersat"] or a["air_excess"] or a["coil_W"]>.1 or any(v>t for v,t in zip(a["balances"],(.01,1e-8,1e-6))))
+                      row.update(ok=True,physical=valid,balances=a["balances"],coil=a["coil_W"],over=over)
+                  except Exception as exc:
+                      row.update(ok=True,physical=False,audit_error=f"{type(exc).__name__}: {exc}")
+              line=json.dumps(row,ensure_ascii=False,allow_nan=False)
+              Path("results.jsonl").write_text(line+"\n")
+              print("PTX_RESULT",line,flush=True)
+          assert row["ok"] is True and row["physical"] is True
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: full-timeout-reproduction
+          path: |
+            full-generated-input.json
+            identity.json
+            results.jsonl
+            mix-profile.json
+            mix-rejections.txt
+          if-no-files-found: error
