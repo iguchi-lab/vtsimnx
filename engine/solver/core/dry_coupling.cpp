@@ -1528,8 +1528,10 @@ struct Model {
     Evaluation evaluate(const Vec& y, Result& result, bool seed = false) const {
         ++result.evaluations;
         // Do not report a rejected intermediate probe as the final failure.
-        result.stalledRow.clear();
-        result.stalledResidual = 0.;
+        if (!seed) {
+            result.stalledRow.clear();
+            result.stalledResidual = 0.;
+        }
         const int size = np+nt + (duct ? 2 : 0);
         Evaluation out{Vec::Zero(size), Mat::Zero(size,size), conductance, {}, 0, 0};
         out.flows.reserve(boost::num_edges(vg));
