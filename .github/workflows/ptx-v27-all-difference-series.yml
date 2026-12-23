@@ -1,10 +1,10 @@
-name: PTX V27 all changed inputs manifest series attribution
+name: PTX latest large differences manifest and control diagnostic
 on:
   push:
-    branches: [ptx-v27-all-difference-series-diagnostic]
+    branches: [ptx-final-large-difference-diagnostic]
 permissions:
-  actions: read
   contents: read
+  actions: read
 jobs:
   attribution:
     runs-on: ubuntu-24.04
@@ -16,6 +16,20 @@ jobs:
       OMP_NUM_THREADS: "1"
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: e3bcabed1f06081f577b5d58fad9b1c5b6d335db
+      - uses: actions/checkout@v4
+        with:
+          ref: b1a2f10aaab39b1ff70dc5dc7f3908b8fe6de86b
+          path: pinned-probe
+          sparse-checkout: engine/tools/compare_solvers.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 981adce151a2267ffb715955a8d20c2bd584c106
+          path: pinned-series
+          sparse-checkout: scripts/ptx_manifest_attribution.py
+          sparse-checkout-cone-mode: false
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
@@ -28,38 +42,170 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
-          run-id: 51126166864
-          name: strict-binary
+          run-id: 51334018105
+          name: solver-release
           path: strict
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
-          run-id: 51126166864
+          run-id: 51328960493
           name: strict-regression-0
-          path: old
-      - name: Install and identify fixed binaries
+          path: parent
+      - name: Install and identify fixed binaries and diagnostic code
         run: |
           bash engine/scripts/install_solver_apt_deps.sh
           python -m pip install ".[dev,engine]"
+          test "$(git rev-parse HEAD)" = e3bcabed1f06081f577b5d58fad9b1c5b6d335db
+          cp pinned-probe/engine/tools/compare_solvers.py engine/tools/compare_solvers.py
+          test "$(git hash-object engine/tools/compare_solvers.py)" = 13da530aeaea3a3d4c4d10634d083a97c4f6f81f
+          cp pinned-series/scripts/ptx_manifest_attribution.py scripts/ptx_manifest_attribution.py
+          test "$(git hash-object scripts/ptx_manifest_attribution.py)" = 3d3605b7acc79588a2eefacb205a193079f294d5
           chmod +x base/vtsimnx_solver strict/vtsimnx_solver
           sha256sum base/vtsimnx_solver strict/vtsimnx_solver
           strings strict/vtsimnx_solver | grep PTX_ONLY
-          git rev-parse HEAD
-      - name: Reproduce input corpus using the original merged solver
+      - name: Record original test and house inputs using reference binary
         run: |
           mkdir -p engine/build
           cp base/vtsimnx_solver engine/build/
           python engine/tools/compare_solvers.py record --solver engine/build/vtsimnx_solver --cases "$PWD/cases"
-          (cd engine && python -m pytest tests_py -q -m "not perf" -n logical --dist worksteal) || echo '::warning::Check recorded identities'
+          (cd engine && python -m pytest -q -m "not perf" -n logical --dist worksteal tests_py/test_duct_operating_point.py tests_py/test_room_humidity_control.py tests_py/test_duct_cooling_limit.py tests_py/test_reheat_constraint.py tests_py/test_humidistat_fan_network.py tests_py/test_coil_boundary.py tests_py/physics/test_annual_hvac_modes.py tests_py/physics/test_hrv_05p_winter.py) || echo '::warning::Check recorded identities'
           python engine/tools/compare_solvers.py restore --solver engine/build/vtsimnx_solver
           python engine/tools/compare_solvers.py houses --cases "$PWD/cases"
-      - name: Replay only the 1083 changed identities and audit exact manifest columns
-        run: python scripts/ptx_manifest_attribution.py
+      - name: Attribute 55 larger parent difference identities using latest fixed binary
+        env:
+          VTSIMNX_AIRCON_PROFILE: "1"
+        run: |
+          python - <<'PY'
+          import json
+          import tempfile
+          from pathlib import Path
+          import numpy as np
+          from scripts.ptx_manifest_attribution import execute, compare_field, row_identity, case_identity
+          from engine.tools import compare_solvers as cs
+          
+          LIMITS={"温度 [K]":.1,"熱量・電力 [W]":10.,"風量 [m³/s]":.0001,"その他":.1}
+          FIELDS=("thermal_temperature","humidity_x","vent_flow_rate","vent_mass_flow_rate",
+                  "aircon_operating_mode","aircon_sensible_heat","aircon_latent_heat",
+                  "aircon_power","aircon_cop","aircon_temperature_unmet","aircon_humidity_unmet")
+          MARKERS=("能力判定:", "duct-min-speed", "duct-capacity-recovery", "PTX numerical",
+                   "最大処理熱量=", "duct-fan-only", "最終状態整合", "発停", "再起動", "運転状態")
+          
+          def safe(x):
+              if isinstance(x,dict): return {k:safe(v) for k,v in x.items()}
+              if isinstance(x,list): return [safe(v) for v in x]
+              if isinstance(x,float) and not np.isfinite(x): return None
+              return x
+          
+          def snapshot(root, data, steps, named):
+              meta=json.loads((root/"output.json").read_bytes())
+              art=root/meta["artifact_dir"]
+              profile=meta.get("metrics",{}).get("aircon_profile")
+              trials=[]
+              if profile:
+                  for row in profile["rows"]:
+                      v=dict(zip(profile["columns"],row))
+                      if v.get("step_1based") in steps:
+                          units=[dict(zip(profile["unit_columns"],u)) for u in v.get("units",[])]
+                          trials.append({k:v.get(k) for k in ("step_1based","outer","exit","reason_mask","boosts")} |
+                                        {"units":[{k:u.get(k) for k in ("key","mode","state_before","required_W","state_after","processed_W","max_W","fan_m3_s","target_m3_s")} for u in units]})
+              events=[]
+              step=1
+              logfile=art/"solver.log"
+              if logfile.exists():
+                  with logfile.open(errors="replace") as f:
+                      for line in f:
+                          if step in steps and any(x in line for x in MARKERS):
+                              events.append({"step":step,"line":line.strip()})
+                          if "タイムステップ終了" in line: step+=1
+              values={}
+              for field in FIELDS:
+                  if field not in data: continue
+                  keys, arr, _=data[field]
+                  if field in ("thermal_temperature","humidity_x"):
+                      chosen=[j for j,k in enumerate(keys) if k in named]
+                  else:
+                      chosen=list(range(len(keys)))
+                  values[field]={str(i):{keys[j]:float(arr[i-1,j]) for j in chosen} for i in steps}
+              return safe({"profile_available":bool(profile),"profile_omitted":profile.get("omitted",0) if profile else None,
+                           "solver_log_available":logfile.exists(),"trials":trials,"events":events,"values":values})
+          
+          def replay(key,row,path):
+              flags=path.read_text().splitlines() if path.suffix==".mode" else []
+              inp=path.with_name(key[0]+".json")
+              with tempfile.TemporaryDirectory(prefix="ptx-final-difference-") as d:
+                  root=Path(d)
+                  a=execute(Path("base/vtsimnx_solver").resolve(),inp,root/"base",flags)
+                  b=execute(Path("strict/vtsimnx_solver").resolve(),inp,root/"strict",flags)
+                  if a.keys()!=b.keys(): raise ValueError("manifest field mismatch")
+                  details=[compare_field(k,a[k],b[k]) for k in sorted(a)]
+                  assert not any(x["nonfinite_mismatch"] for x in details)
+                  groups={}
+                  for x in details:
+                      if x["max"] is not None:
+                          g=cs.group_of(x["file"].removesuffix(".f32.bin"))
+                          groups[g]=max(groups.get(g,0.),x["max"]["delta"])
+                  steps=set()
+                  named=set()
+                  model=json.loads(inp.read_bytes())
+                  for n in model.get("nodes",[]):
+                      if n.get("type") in ("normal","aircon","hrv"):
+                          named.add(n["key"])
+                  for x in details:
+                      if x["max"] is None: continue
+                      named.add(x["max"]["column"])
+                      g=cs.group_of(x["file"].removesuffix(".f32.bin"))
+                      if x["max"]["delta"]==groups[g]:
+                          i=x["max"]["step"]
+                          steps.update((i-1,i,i+1))
+                  length=len(next(iter(b.values()))[1])
+                  steps=sorted(i for i in steps if 0<i<=length)
+                  snapshots={"base":snapshot(root/"base",a,steps,named),
+                             "strict":snapshot(root/"strict",b,steps,named)}
+                  return {"key":key[0],"flags":key[1],"name":row["name"],"parent_groups":row["differences"],
+                          "groups":groups,"parent_group_match":groups==row["differences"],
+                          "fields":[x for x in details if x["max"] is not None or x["both_nonfinite"]],
+                          "steps":steps,"snapshot":snapshots}
+          
+          rows=[json.loads(l) for l in Path("parent/results.jsonl").read_text().splitlines()]
+          assert len(rows)==2365 and sum(r["base"] for r in rows)==2338
+          changed=[r for r in rows if r["base"] and r["ok"] and r["changed"]]
+          assert len(changed)==1066
+          large=[r for r in changed if any(v>LIMITS[k] for k,v in r["differences"].items())]
+          assert len(large)==55 and len({r["key"] for r in large})==32
+          inventory={row_identity(r):r for r in large}
+          assert len(inventory)==55
+          paths=sorted(Path("cases").glob("*.json"))+sorted(Path("cases").glob("*.mode"))
+          found={case_identity(p):p for p in paths}
+          assert len(found)==len(paths)
+          results=[]
+          with Path("large-difference-results.jsonl").open("w") as f:
+              for key,row in inventory.items():
+                  try:
+                      if key not in found: raise ValueError("recorded identity missing")
+                      result=replay(key,row,found[key])
+                  except Exception as exc:
+                      result={"key":key[0],"flags":key[1],"name":row["name"],"error":f"{type(exc).__name__}: {exc}"}
+                  results.append(result)
+                  f.write(json.dumps(result,ensure_ascii=False,allow_nan=False)+"\n")
+                  f.flush()
+                  brief={k:result.get(k) for k in ("key","flags","name","parent_group_match","groups","steps","error")}
+                  brief["maxima"]={x["field"]:x["max"] for x in result.get("fields",[]) if x["max"] and x["field"] in FIELDS}
+                  brief["profile"]={k:(v["profile_available"],v["profile_omitted"]) for k,v in result.get("snapshot",{}).items()}
+                  print("LARGE_DIFF",json.dumps(brief,ensure_ascii=False,allow_nan=False),flush=True)
+          summary={"expected":55,"reported":len(results),"errors":sum("error" in r for r in results),
+                   "parent_group_matches":sum(r.get("parent_group_match",False) for r in results),
+                   "complete_profiles":sum(all(x["profile_available"] and x["profile_omitted"]==0 for x in r.get("snapshot",{}).values()) and "snapshot" in r for r in results)}
+          Path("large-difference-summary.json").write_text(json.dumps(summary,ensure_ascii=False))
+          print("LARGE_DIFF_COUNTS",json.dumps(summary,ensure_ascii=False),flush=True)
+          assert len(results)==55 and not summary["errors"]
+          # Parent group mismatch is diagnostic evidence, not a pass/fail assertion about the new solver.
+          
+          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: series-attribution
+          name: large-difference-attribution
           path: |
-            series-attribution.jsonl
-            series-attribution-summary.json
+            large-difference-results.jsonl
+            large-difference-summary.json
           if-no-files-found: error
