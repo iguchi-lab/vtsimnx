@@ -6,6 +6,10 @@
 #include <cmath>
 #include <cstddef>
 #include <optional>
+#include <array>
+#include <sstream>
+#include <iomanip>
+#include <limits>
 
 namespace aircon::airflow {
 
@@ -42,6 +46,7 @@ public:
 
     std::optional<double> reject(double speed) {
         if (!std::isfinite(speed) || speed < 0. || speed > 1.) return std::nullopt;
+        trace('R', speed, std::numeric_limits<double>::quiet_NaN());
         rejected_ = speed;
         if (!active_) {
             if (speed >= 1.) return std::nullopt;
@@ -55,6 +60,7 @@ public:
     }
 
     double propose(double speed, double requested, double tolerance) {
+        trace('A', speed, requested);
         accepted_ = speed;
         if (rejected_ && speed == *rejected_) rejected_.reset();
         const double residual = requested - speed;
@@ -72,11 +78,37 @@ public:
             next = (speed + *rejected_) / 2.;
         if (next == speed)
             throw simulation::Error(simulation::ErrorCode::AirconMaxIterations,
-                "Fan command continuation stalled with nonzero sensible-load residual");
+                stalledMessage(speed, requested, tolerance));
         return next;
     }
 
 private:
+    // Diagnostic-only ring of accepted command requests and numerical
+    // rejections. The search uses none of these observations for decisions.
+    struct TracePoint { char kind = '?'; double speed = 0., requested = 0.; };
+    std::array<TracePoint,12> history_{};
+    std::size_t historyCount_ = 0;
+    void trace(char kind, double speed, double requested) {
+        history_[historyCount_ % history_.size()] = {kind,speed,requested};
+        ++historyCount_;
+    }
+    std::string stalledMessage(double speed, double requested, double tolerance) const {
+        const auto value = [](const std::optional<double>& point) {
+            return point.value_or(std::numeric_limits<double>::quiet_NaN());
+        };
+        std::ostringstream os;
+        os << std::setprecision(std::numeric_limits<double>::max_digits10)
+           << "Fan command continuation stalled with nonzero sensible-load residual"
+           << " speed=" << speed << " requested=" << requested
+           << " residual=" << requested-speed << " tolerance=" << tolerance
+           << " positive=" << value(positive_) << " negative=" << value(negative_)
+           << " rejected=" << value(rejected_) << " history=";
+        for (std::size_t i=historyCount_-std::min(historyCount_,history_.size());i<historyCount_;++i) {
+            const auto& p=history_[i % history_.size()];
+            os << p.kind << '(' << p.speed << ',' << p.requested << ");";
+        }
+        return os.str();
+    }
     bool active_ = false;
     std::optional<double> accepted_, rejected_, positive_, negative_;
 };
