@@ -1,0 +1,735 @@
+name: PTX analytic-only normal CI and strict 104 annual
+
+# ubuntu-latest は 26.04 になり、一部ランナーで ubuntu.sources が空のため
+# apt が Microsoft リポジトリだけを読み、build-essential 等が入らない。
+# https://github.com/actions/runner-images/issues/15501
+# ubuntu-24.04 でも packages.microsoft.com が 403 になると apt-get update 全体が失敗する。
+on:
+  push:
+    branches: ["ptx-analytic-only-validation"]
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# C++ のビルド結果は ccache に残し、変わった翻訳単位だけをコンパイルする。
+env:
+  CCACHE_DIR: ${{ github.workspace }}/.ccache
+  CCACHE_MAXSIZE: 500M
+  CCACHE_COMPILERCHECK: content
+
+jobs:
+  # 時間のかかる C++ の検査を PR で走らせるかを決める。main への push では必ず全部走る。
+  changes:
+    name: Detect C++ changes
+    runs-on: ubuntu-24.04
+    outputs:
+      cpp: ${{ steps.diff.outputs.cpp }}
+      coverage: ${{ steps.diff.outputs.coverage }}
+      compare: ${{ steps.diff.outputs.compare }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: 0578baed6634bde291fe3a85aa99a5d80ded8a57
+          fetch-depth: 2
+
+      - name: Compare with base
+        id: diff
+        run: |
+          set -euo pipefail
+          cpp=true
+          coverage=true
+          compare=false
+          if [[ "${{ github.event_name }}" == "pull_request" ]]; then
+            # PR の checkout はマージコミットなので、第1親との差が PR の変更になる。
+            files="$(git diff --name-only HEAD^1 HEAD)"
+            echo "$files"
+            grep -qE '^(engine/(solver|acmodel|archenv)/|engine/scripts/|\.github/workflows/ci\.yml$)' <<<"$files" || cpp=false
+            # 網羅計測は main で行う。PR では計測の手順そのものを変えたときだけ確かめる。
+            grep -qE '^(engine/scripts/|\.github/workflows/ci\.yml$)' <<<"$files" || coverage=false
+            # 変更前後の計算結果の比較は PR だけで行う。
+            if [[ "$cpp" == true ]] || grep -qx 'engine/tools/compare_solvers.py' <<<"$files"; then compare=true; fi
+          fi
+          echo "cpp=$cpp" >>"$GITHUB_OUTPUT"
+          echo "coverage=$coverage" >>"$GITHUB_OUTPUT"
+          echo "compare=$compare" >>"$GITHUB_OUTPUT"
+
+  lint:
+    name: lint / typecheck
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: 0578baed6634bde291fe3a85aa99a5d80ded8a57
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install lint tools
+        run: |
+          python -m pip install --upgrade pip setuptools wheel
+          python -m pip install ".[dev]"
+
+      - name: Ruff
+        run: python -m ruff check vtsimnx engine/app examples
+
+      - name: MyPy
+        run: python -m mypy vtsimnx engine/app
+
+  python-client:
+    name: Python client tests (py${{ matrix.python-version }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        # 宣言している Python 3.10〜3.13 を全て検証
+        python-version: ["3.10", "3.11", "3.12", "3.13"]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: 0578baed6634bde291fe3a85aa99a5d80ded8a57
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install package
+        run: |
+          python -m pip install --upgrade pip setuptools wheel
+          python -m pip install ".[dev,astro]"
+
+      - name: Check two-zone coupling residuals and Jacobian
+        run: python engine/experiments/two_zone.py
+
+      - name: Pytest (vtsimnx/tests)
+        run: python -m pytest vtsimnx/tests
+
+  engine-python:
+    needs: cpp-solver
+    name: Engine / builder tests (py${{ matrix.python-version }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.11", "3.12", "3.13"]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: 0578baed6634bde291fe3a85aa99a5d80ded8a57
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install engine Python deps
+        run: |
+          python -m pip install --upgrade pip setuptools wheel
+          python -m pip install ".[dev,engine]"
+
+      - name: Install solver build deps
+        run: bash engine/scripts/install_solver_apt_deps.sh
+
+      - name: Download tested solver
+        uses: actions/download-artifact@v4
+        with:
+          name: solver-release
+          path: engine/build
+
+      - name: Make solver executable
+        run: chmod +x engine/build/vtsimnx_solver
+
+      # 時間を測る perf-history と、住宅の版間比較は並列にしない。
+      - name: Pytest (engine/tests_py)
+        working-directory: engine
+        run: python -m pytest tests_py -m "not physics and not perf" -n logical --dist worksteal --junitxml=ptx-engine.xml
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: formal-engine-${{ matrix.python-version }}
+          path: engine/ptx-engine.xml
+          if-no-files-found: error
+
+  physics-regression:
+    needs: cpp-solver
+    name: Physics baseline regression (py3.11)
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: 0578baed6634bde291fe3a85aa99a5d80ded8a57
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install engine Python deps
+        run: |
+          python -m pip install --upgrade pip setuptools wheel
+          python -m pip install ".[dev,engine]"
+
+      - name: Install solver build deps
+        run: bash engine/scripts/install_solver_apt_deps.sh
+
+      - name: Download tested solver
+        uses: actions/download-artifact@v4
+        with:
+          name: solver-release
+          path: engine/build
+
+      - name: Make solver executable
+        run: chmod +x engine/build/vtsimnx_solver
+
+      - name: Pytest physics baselines
+        working-directory: engine
+        run: python -m pytest tests_py -m physics -n logical --dist worksteal --junitxml=ptx-physics.xml
+      - name: Additional standard outer physical regression
+        if: always()
+        working-directory: engine
+        run: python -m pytest tools/ptx_outer_control_check.py -v --junitxml=ptx-outer-control.xml
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: formal-physics
+          path: |
+            engine/ptx-physics.xml
+            engine/ptx-outer-control.xml
+          if-no-files-found: error
+
+  perf-history:
+    needs: cpp-solver
+    name: Performance history (py3.11)
+    runs-on: ubuntu-24.04
+    # 壁時計は WARNING のみ。LU 再構築回数と空調再計算回数の退行は合否にする。
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: 0578baed6634bde291fe3a85aa99a5d80ded8a57
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install engine Python deps
+        run: |
+          python -m pip install --upgrade pip setuptools wheel
+          python -m pip install ".[dev,engine]"
+
+      - name: Install solver build deps
+        run: bash engine/scripts/install_solver_apt_deps.sh
+
+      - name: Download tested solver
+        uses: actions/download-artifact@v4
+        with:
+          name: solver-release
+          path: engine/build
+
+      - name: Make solver executable
+        run: chmod +x engine/build/vtsimnx_solver
+
+      - name: Run performance benches
+        working-directory: engine
+        env:
+          VTSIMNX_TIMINGS: "1"
+        run: |
+          mkdir -p perf-artifacts
+          python tests_py/perf/run_bench.py --output perf-artifacts/perf_report.json
+          python -m pytest tests_py -m perf -v
+
+      - name: Upload perf report
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: perf-history-report
+          path: engine/perf-artifacts/perf_report.json
+          if-no-files-found: warn
+
+  cpp-solver:
+    name: C++ solver build + CTest
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: 0578baed6634bde291fe3a85aa99a5d80ded8a57
+
+      - name: Install build deps
+        run: |
+          VTSIMNX_APT_CLEAN=0 bash engine/scripts/install_solver_apt_deps.sh
+          sudo apt-get install -y --no-install-recommends ccache
+
+      - name: Restore compiler cache
+        uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: ccache-release-${{ hashFiles('engine/solver/**', 'engine/acmodel/**', 'engine/archenv/**') }}
+          restore-keys: ccache-release-
+
+      - name: Configure
+        working-directory: engine
+        env:
+          CMAKE_C_COMPILER_LAUNCHER: ccache
+          CMAKE_CXX_COMPILER_LAUNCHER: ccache
+        run: |
+          cmake -S solver -B build-solver \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DVTSIMNX_BUILD_CPP_TESTS=ON
+
+      - name: Build
+        working-directory: engine
+        run: |
+          cmake --build build-solver -j"$(nproc)"
+          ldd build/vtsimnx_solver | tee build/linked-libraries.txt
+          if grep -Ei 'libceres|not found' build/linked-libraries.txt; then exit 1; fi
+          ccache --show-stats
+
+      - name: CTest
+        working-directory: engine
+        run: ctest --test-dir build-solver --output-on-failure --timeout 300
+
+      - name: Upload tested solver
+        uses: actions/upload-artifact@v4
+        with:
+          name: solver-release
+          path: engine/build/vtsimnx_solver
+          if-no-files-found: error
+
+  # PR の前後のソルバに同じ入力を渡し、計算結果の違いを PR のコメントと実行結果の要約に出す。
+  # 計算できていたものが計算できなくなった場合だけ失敗にする。結果の違いは合否にしない。
+  compare-results:
+    needs: [changes, cpp-solver]
+    if: needs.changes.outputs.compare == 'true'
+    name: Compare results with base
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: 0578baed6634bde291fe3a85aa99a5d80ded8a57
+          fetch-depth: 2
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install engine Python deps
+        run: |
+          python -m pip install --upgrade pip setuptools wheel
+          python -m pip install ".[dev,engine]"
+
+      - name: Install build deps
+        run: |
+          VTSIMNX_APT_CLEAN=0 bash engine/scripts/install_solver_apt_deps.sh
+          sudo apt-get install -y --no-install-recommends ccache
+
+      - name: Restore compiler cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .ccache
+          key: ccache-release-base-${{ github.event.pull_request.base.sha }}
+          restore-keys: ccache-release-
+
+      # ccache が効くよう、cpp-solver と同じ場所・同じ設定でビルドする。
+      - name: Build base solver
+        env:
+          CMAKE_C_COMPILER_LAUNCHER: ccache
+          CMAKE_CXX_COMPILER_LAUNCHER: ccache
+        run: |
+          set -euo pipefail
+          merged="$(git rev-parse HEAD)"
+          git checkout --quiet --detach HEAD^1
+          # Only historical comparison bases may need extra build dependencies.
+          if grep -q 'find_package(Ceres REQUIRED)' engine/solver/CMakeLists.txt; then
+            bash engine/scripts/install_solver_apt_deps.sh
+          fi
+          (
+            cd engine
+            cmake -S solver -B build-solver -DCMAKE_BUILD_TYPE=Release -DVTSIMNX_BUILD_CPP_TESTS=ON
+            cmake --build build-solver -j"$(nproc)" --target vtsimnx_solver
+          )
+          mv engine/build/vtsimnx_solver "$RUNNER_TEMP/solver-base"
+          git checkout --quiet --detach "$merged"
+          ccache --show-stats
+
+      - name: Download tested solver
+        uses: actions/download-artifact@v4
+        with:
+          name: solver-release
+          path: engine/build
+
+      # テストの合否は engine-python と physics-regression で見る。ここでは入力を控えるだけ。
+      - name: Collect inputs
+        run: |
+          chmod +x engine/build/vtsimnx_solver
+          cp engine/build/vtsimnx_solver "$RUNNER_TEMP/solver-head"
+          python engine/tools/compare_solvers.py record --solver engine/build/vtsimnx_solver --cases "$RUNNER_TEMP/cases"
+          (cd engine && python -m pytest tests_py -q -m "not perf" -n logical --dist worksteal) || echo "::notice::一部のテストが失敗したため、入力がそろっていない可能性があります。"
+          python engine/tools/compare_solvers.py restore --solver engine/build/vtsimnx_solver
+          python engine/tools/compare_solvers.py houses --cases "$RUNNER_TEMP/cases"
+
+      - name: Compare
+        run: |
+          python engine/tools/compare_solvers.py compare --cases "$RUNNER_TEMP/cases" \
+            --base "$RUNNER_TEMP/solver-base" --head "$RUNNER_TEMP/solver-head" \
+            --report "$RUNNER_TEMP/report.md"
+
+      - name: Report
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          [[ -f "$RUNNER_TEMP/report.md" ]] || exit 0
+          mark='<!-- compare-results -->'
+          {
+            echo "$mark"
+            cat "$RUNNER_TEMP/report.md"
+            echo "<sub>${BASE_SHA:0:7} → ${HEAD_SHA:0:7}。PR を更新するとこのコメントも書き換わります。</sub>"
+          } >"$RUNNER_TEMP/comment.md"
+          cat "$RUNNER_TEMP/comment.md" >>"$GITHUB_STEP_SUMMARY"
+          # フォークからの PR は書き込み権限がないので、要約だけにする。
+          id="$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --paginate \
+            --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$mark\"))) | .id" | head -n 1)"
+          if [[ -n "$id" ]]; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -F body=@"$RUNNER_TEMP/comment.md" --silent \
+              || echo "::notice::PR のコメントを更新できませんでした。実行結果の要約を見てください。"
+          else
+            gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" -F body=@"$RUNNER_TEMP/comment.md" --silent \
+              || echo "::notice::PR にコメントできませんでした。実行結果の要約を見てください。"
+          fi
+
+  package:
+    name: Package wheel
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: 0578baed6634bde291fe3a85aa99a5d80ded8a57
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Build wheel
+        run: |
+          python -m pip install --upgrade pip build
+          python -m pip install .
+          python scripts/check_wheel.py --write-materials /tmp/source-materials.json
+          python -m build --wheel
+
+      - name: Install wheel in clean venv and import
+        run: |
+          python -m venv /tmp/vtsimnx-wheel-venv
+          /tmp/vtsimnx-wheel-venv/bin/python -m pip install --upgrade pip
+          /tmp/vtsimnx-wheel-venv/bin/python -m pip install dist/vtsimnx-*.whl
+          /tmp/vtsimnx-wheel-venv/bin/python -I scripts/check_wheel.py --expected-materials /tmp/source-materials.json --wheel dist/vtsimnx-*.whl
+
+  example:
+    needs: cpp-solver
+    name: Example smoke (run_calc_minimal)
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: 0578baed6634bde291fe3a85aa99a5d80ded8a57
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install solver build deps
+        run: bash engine/scripts/install_solver_apt_deps.sh
+
+      - name: Download tested solver
+        uses: actions/download-artifact@v4
+        with:
+          name: solver-release
+          path: engine/build
+
+      - name: Make solver executable
+        run: chmod +x engine/build/vtsimnx_solver
+
+      - name: Install Python deps
+        run: |
+          python -m pip install --upgrade pip setuptools wheel
+          python -m pip install ".[engine]"
+
+      - name: Start API and run minimal example
+        run: |
+          set -euo pipefail
+          (
+            cd engine
+            python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+          ) &
+          API_PID=$!
+          cleanup() { kill "$API_PID" 2>/dev/null || true; }
+          trap cleanup EXIT
+
+          for _ in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:8000/ping >/dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8000/ping
+
+          export VTSIMNX_API_URL=http://127.0.0.1:8000
+          python examples/run_calc_minimal.py --request-json /tmp/result_request_minimal.json
+
+  cpp-sanitizers:
+    needs: changes
+    if: needs.changes.outputs.cpp == 'true'
+    name: C++ address / undefined sanitizers
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 0578baed6634bde291fe3a85aa99a5d80ded8a57
+      - name: Install build dependencies
+        run: |
+          VTSIMNX_APT_CLEAN=0 bash engine/scripts/install_solver_apt_deps.sh
+          sudo apt-get install -y --no-install-recommends ccache
+
+      - name: Restore compiler cache
+        uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: ccache-sanitized-${{ hashFiles('engine/solver/**', 'engine/acmodel/**', 'engine/archenv/**') }}
+          restore-keys: ccache-sanitized-
+
+      - name: Build and test
+        env:
+          CMAKE_C_COMPILER_LAUNCHER: ccache
+          CMAKE_CXX_COMPILER_LAUNCHER: ccache
+          ASAN_OPTIONS: detect_leaks=1
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+        run: |
+          cmake -S engine/solver -B engine/build-sanitized -DCMAKE_BUILD_TYPE=Debug -DVTSIMNX_BUILD_CPP_TESTS=ON -DVTSIMNX_ENABLE_SANITIZERS=ON
+          cmake --build engine/build-sanitized -j"$(nproc)"
+          ccache --show-stats
+          ctest --test-dir engine/build-sanitized --output-on-failure --timeout 300
+
+  cpp-focus-coverage:
+    needs: changes
+    if: needs.changes.outputs.coverage == 'true'
+    name: C++ focus coverage (fallback / capacity)
+    runs-on: ubuntu-24.04
+    # 圧力フォールバック・空調能力制限・LU fallback など分岐の多い箇所が
+    # フォーカス CTest で通過していることを計測する（Issue #171）。
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 0578baed6634bde291fe3a85aa99a5d80ded8a57
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install build dependencies
+        run: |
+          VTSIMNX_APT_CLEAN=0 bash engine/scripts/install_solver_apt_deps.sh
+          sudo apt-get install -y --no-install-recommends ccache
+
+      - name: Restore compiler cache
+        uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: ccache-coverage-${{ hashFiles('engine/solver/**', 'engine/acmodel/**', 'engine/archenv/**') }}
+          restore-keys: ccache-coverage-
+
+      - name: Measure focus coverage
+        env:
+          CMAKE_C_COMPILER_LAUNCHER: ccache
+          CMAKE_CXX_COMPILER_LAUNCHER: ccache
+        run: bash engine/scripts/measure_focus_coverage.sh --out engine/coverage-focus
+      - name: Upload focus coverage report
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cpp-focus-coverage
+          path: engine/coverage-focus/
+          if-no-files-found: warn
+
+  formal-counts:
+    needs: [engine-python, physics-regression]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: formal-engine-3.11
+          path: formal-engine
+      - uses: actions/download-artifact@v4
+        with:
+          name: formal-physics
+          path: formal-physics
+      - name: Audit all independent formal outcomes
+        run: |
+          python - <<'PY'
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+          def read(path):
+              return list(ET.parse(path).getroot().iter("testcase"))
+          def ok(t):
+              return all(t.find(k) is None for k in ("failure","error","skipped"))
+          main=read("formal-engine/ptx-engine.xml")+read("formal-physics/ptx-physics.xml")
+          additional=read("formal-physics/ptx-outer-control.xml")
+          keys={(t.get("classname"),t.get("name")) for t in main}
+          print("FORMAL_COUNTS", len(main), len(keys), sum(ok(t) for t in main))
+          print("ADDITIONAL_PHYSICAL_COUNTS", len(additional), sum(ok(t) for t in additional))
+          for t in main+additional:
+              if not ok(t): print("FORMAL_RESULT", t.get("classname"),t.get("name"))
+          startup=[t for t in main if "test_duct_startup_retry" in t.get("classname","")]
+          fan=[t for t in main if t.get("name")=="test_heat_driven_fan[auto_hvac-True-True-False]"]
+          print("STARTUP_COUNTS", len(startup),sum(ok(t) for t in startup))
+          print("STRICT_FAN_CLOSURE_RESULT",len(fan)==1 and ok(fan[0]))
+          assert len(main)==len(keys)==2276 and all(map(ok,main))
+          assert len(additional)==5 and all(map(ok,additional))
+          assert len(startup)==8 and all(map(ok,startup))
+          assert len(fan)==1 and ok(fan[0])
+          PY
+
+  survey:
+    needs: cpp-solver
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        include:
+          - {system: regression, gap: 0}
+          - {system: ac4, gap: 8}
+          - {system: 05p, gap: 8}
+          - {system: 05p, gap: 0}
+          - {system: 05p, gap: 0.5}
+          - {system: 05p, gap: 1}
+          - {system: 05p, gap: 2}
+          - {system: 05p, gap: 4}
+          - {system: ac4, gap: 0}
+          - {system: ac4, gap: 0.5}
+          - {system: ac4, gap: 1}
+          - {system: ac4, gap: 2}
+          - {system: ac4, gap: 4}
+    env:
+      PYTHONPATH: ".:engine"
+      VTSIMNX_PTX_REJECTION_DIAGNOSTIC: "1"
+      PYTHONHASHSEED: "0"
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.system == 'regression' && 'e3bcabed1f06081f577b5d58fad9b1c5b6d335db' || '0578baed6634bde291fe3a85aa99a5d80ded8a57' }}
+      - uses: actions/checkout@v4
+        with:
+          ref: b1a2f10aaab39b1ff70dc5dc7f3908b8fe6de86b
+          path: pinned-probe
+          sparse-checkout: |
+            scripts/ptx_strict_probe.py
+            engine/tools/compare_solvers.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          name: solver-release
+          path: strict
+      - uses: actions/download-artifact@v4
+        if: matrix.system == 'regression'
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50969988116
+          name: solver-release
+          path: base
+      - uses: actions/download-artifact@v4
+        if: matrix.system != 'regression'
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50784201444
+          name: pinned-tokyo-weather
+          path: .
+      - name: Install dependencies
+        run: |
+          bash engine/scripts/install_solver_apt_deps.sh
+          python -m pip install ".[dev,engine]"
+          chmod +x strict/vtsimnx_solver
+          sha256sum strict/vtsimnx_solver
+          strings strict/vtsimnx_solver | grep PTX_ONLY
+          test "$(git rev-parse HEAD)" = "${{ matrix.system == 'regression' && 'e3bcabed1f06081f577b5d58fad9b1c5b6d335db' || '0578baed6634bde291fe3a85aa99a5d80ded8a57' }}"
+          cp pinned-probe/scripts/ptx_strict_probe.py scripts/ptx_strict_probe.py
+          test "$(git hash-object scripts/ptx_strict_probe.py)" = "34ada6e171f7331774e768482be79dd5dbcbfce9"
+          cp pinned-probe/engine/tools/compare_solvers.py engine/tools/compare_solvers.py
+          test "$(git hash-object engine/tools/compare_solvers.py)" = "13da530aeaea3a3d4c4d10634d083a97c4f6f81f"
+      - name: Record every input using the merged solver
+        if: matrix.system == 'regression'
+        run: |
+          mkdir -p engine/build
+          chmod +x base/vtsimnx_solver
+          cp base/vtsimnx_solver engine/build/
+          python engine/tools/compare_solvers.py record --solver engine/build/vtsimnx_solver --cases "$PWD/cases"
+          (cd engine && python -m pytest tests_py -q -m "not perf" -n logical --dist worksteal) || echo '::warning::Check collected count'
+          python engine/tools/compare_solvers.py restore --solver engine/build/vtsimnx_solver
+          python engine/tools/compare_solvers.py houses --cases "$PWD/cases"
+      - name: Inventory every outcome
+        run: |
+          sed -i 's/\[PTX demand\]/[PTX numerical retry]/g' scripts/ptx_strict_probe.py
+          if [ "${{ matrix.system }}" != regression ]; then
+            python - <<'PY'
+          from pathlib import Path
+          p=Path("scripts/ptx_strict_probe.py")
+          s=p.read_text()
+          old="a=audit(model,out)"
+          assert s.count(old)==1
+          p.write_text(s.replace(old,"a=audit(model,out,require_direct_ptx=True)"))
+          PY
+          fi
+          python -m scripts.ptx_strict_probe ${{ matrix.system }} ${{ matrix.gap }}
+      - name: Check each inventory or annual result
+        if: always()
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          rows = [json.loads(l) for l in Path('results.jsonl').read_text().splitlines()]
+          if '${{ matrix.system }}' == 'regression':
+              base = [r for r in rows if r['base']]
+              print('PTX_INVENTORY', len(rows), len(base), sum(r['ok'] for r in base), sum(r['changed'] for r in base))
+              assert len(rows)==2365 and len(base)==2338 and all(r['ok'] for r in base)
+          else:
+              print('PTX_ANNUAL', len(rows), sum(r['ok'] for r in rows), sum(r['ok'] and r['physical'] for r in rows))
+              keys={(r['system'],r['gap'],r['grade'],r['density'],r['method']) for r in rows}
+              system='${{ matrix.system }}'
+              gap=float('${{ matrix.gap }}')
+              expected={(system,gap,g,'dry',m) for g in range(4,8) for m in ('sensible','enthalpy')}
+              expected |= {(system,gap,g,'moist',m) for g in {0:[7],8:[4]}.get(gap,[]) for m in ('sensible','enthalpy')}
+              assert len(keys)==len(rows) and keys==expected and all(r['ok'] is True and r['physical'] is True for r in rows)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: strict-${{ matrix.system }}-${{ matrix.gap }}
+          path: results.jsonl
+          if-no-files-found: error
