@@ -26,6 +26,7 @@
 #include <cstdlib>
 #include <string_view>
 #include <sstream>
+#include <iomanip>
 
 #include "core/thermal/thermal_direct_internal.h"
 #include "core/thermal/thermal_schur.h"
@@ -584,6 +585,48 @@ struct Model {
                water->terms.updateVertices.size()<=kReducedUnknownLimit;
     }
 
+    // Diagnostic only at the existing density-iteration limit. At fixed
+    // sampled density and the restored coil drain, A(F-X)=b-drain-A X.
+    // Accumulate the latter directly in extended precision to distinguish
+    // linear solve error from cancellation in F-X. Never use it for acceptance.
+    std::string densityPrecisionTrace(const Vec& x, const Vec& residual, const Vec& delta,
+            const Mat& lhs, const Eigen::FullPivLU<Mat>& lu,
+            const std::optional<core::humidity::ReducedFleetWater>& cooling) const {
+        auto& ctx=water->network.humiditySolverContext();
+        using LongVec=Eigen::Matrix<long double,Eigen::Dynamic,1>;
+        LongVec balance=ctx.rhs.cast<long double>();
+        for (int k=0;k<ctx.matrix.outerSize();++k)
+            for (Eigen::SparseMatrix<double>::InnerIterator it(ctx.matrix,k);it;++it)
+                balance[it.row()]-=static_cast<long double>(it.value())*x[it.col()];
+        if (cooling) for (std::size_t k=0;k<cooling->units.size();++k)
+            balance[ctx.rowByVertex.at(cooling->units[k].unit)]-=cooling->loads[k].condensationRateKgPerS;
+        const Vec directRhs=balance.cast<double>();
+        const Vec reconstructed=ctx.solver->solve(directRhs);
+        const Vec reconstructedDelta=lu.solve(reconstructed);
+        Eigen::Index i=0;
+        residual.cwiseAbs().maxCoeff(&i);
+        Eigen::Index j=0;
+        directRhs.cwiseAbs().maxCoeff(&j);
+        const auto node=ctx.updateVertices[static_cast<std::size_t>(i)];
+        const auto physicalNode=ctx.updateVertices[static_cast<std::size_t>(j)];
+        double massIn=0.;
+        for (const auto& [from,m] : water->terms.inflow[node]) massIn+=m;
+        std::ostringstream os;
+        os << std::setprecision(17) << "water:density_or_phase_iteration_limit:precision"
+           << ":node=" << tg[node].key << ":X=" << x[i] << ":FminusX=" << residual[i]
+           << ":delta=" << delta[i] << ":massIn=" << massIn
+           << ":massOut=" << water->terms.outSum[node]
+           << ":Aii=" << ctx.matrix.coeff(i,i) << ":lhsRcond=" << lu.rcond()
+           << ":lhsNorm=" << lhs.norm() << ":defectNode=" << tg[physicalNode].key
+           << ":defectMax=" << directRhs.lpNorm<Eigen::Infinity>()
+           << ":directR=" << reconstructed.lpNorm<Eigen::Infinity>()
+           << ":directDelta=" << reconstructedDelta.lpNorm<Eigen::Infinity>()
+           << ":residualDifference=" << (reconstructed-residual).lpNorm<Eigen::Infinity>()
+           << ":linearDefect=" << (ctx.matrix*reconstructed-directRhs).norm()
+           << ":rhsNorm=" << ctx.rhs.norm() << ":cooling=" << bool(cooling);
+        return os.str();
+    }
+
     bool restoreReducedHumidity(const Vec& y, Evaluation& out, Mat& sensitivity, Result& result) const {
         // Diagnostic only: preserve the exact failure stage of a rejected water block.
         const auto fail = [&](const char* stage) {
@@ -598,6 +641,7 @@ struct Model {
         std::optional<core::humidity::ReducedFleetWater> cooling;
         out.wetRecovery.assign(recovery.size(),false);
         std::unordered_map<Vertex,double> fixed;
+        std::string finalPrecisionTrace;
         // At fixed P/T solve the same water and condensate equations for
         // each density iterate. Never commit a lagged flow or phase.
         for (int iter=0;iter<(density ? 32 : 8);++iter) {
@@ -661,12 +705,16 @@ struct Model {
             }
             const Vec delta=lu.solve(residual);
             if (!delta.allFinite()) return fail("density_response_nonfinite");
+            if (iter==31)
+                finalPrecisionTrace=densityPrecisionTrace(x,residual,delta,lhs,lu,cooling);
             for (Vertex v : ctx.updateVertices) {
                 const int r=ctx.rowByVertex.at(v);
                 out.humidity[v]=std::max(0.,x[r]+delta[r]);
             }
         }
-        return fail("density_or_phase_iteration_limit");
+        if (finalPrecisionTrace.empty()) return fail("density_or_phase_iteration_limit");
+        result.stalledRow=std::move(finalPrecisionTrace);
+        return false;
     }
 
     // Compute F_PT and (for variable density) F_X of X = F(P,T,X).
@@ -1525,13 +1573,17 @@ struct Model {
         }
     }
 
-    Evaluation evaluate(const Vec& y, Result& result, bool seed = false) const {
-        ++result.evaluations;
+    static void resetEvaluationDiagnostic(Result& result, bool seed) {
         // Do not report a rejected intermediate probe as the final failure.
         if (!seed) {
             result.stalledRow.clear();
             result.stalledResidual = 0.;
         }
+    }
+
+    Evaluation evaluate(const Vec& y, Result& result, bool seed = false) const {
+        ++result.evaluations;
+        resetEvaluationDiagnostic(result,seed);
         const int size = np+nt + (duct ? 2 : 0);
         Evaluation out{Vec::Zero(size), Mat::Zero(size,size), conductance, {}, 0, 0};
         out.flows.reserve(boost::num_edges(vg));
