@@ -1,7 +1,7 @@
-name: PTX evaluated flow mixing seed isolation
+name: PTX water residual precision diagnosis
 on:
   push:
-    branches: [ptx-flow-mixing-seed-validation]
+    branches: [ptx-water-residual-precision-validation]
 permissions:
   contents: read
   actions: read
@@ -11,12 +11,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 1dafdc50996dcf4a979040f4a086ebf94bda76f8
+          ref: 6bb8fcfc8647c47de115e228fc9847ead26cd7f1
       - run: |
           bash engine/scripts/install_solver_apt_deps.sh
           cmake -S engine/solver -B engine/build-solver -DCMAKE_BUILD_TYPE=Release -DVTSIMNX_BUILD_CPP_TESTS=ON
           cmake --build engine/build-solver -j"$(nproc)"
-          test "$(git rev-parse HEAD)" = 1dafdc50996dcf4a979040f4a086ebf94bda76f8
+          test "$(git rev-parse HEAD)" = 6bb8fcfc8647c47de115e228fc9847ead26cd7f1
           strings engine/build/vtsimnx_solver | grep PTX_ONLY
           ldd engine/build/vtsimnx_solver | tee solver-linkage.txt
           if grep -Ei 'libceres|not found' solver-linkage.txt; then exit 1; fi
@@ -31,7 +31,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 1dafdc50996dcf4a979040f4a086ebf94bda76f8
+          ref: 6bb8fcfc8647c47de115e228fc9847ead26cd7f1
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
@@ -47,12 +47,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {system: '05p', gap: 4, grade: 7, density: dry, method: enthalpy, previous_run: '51253009774', previous_name: 'mixseed-05p-4-7-enthalpy', reference: 'd007940e4e7281eab3730689d4ca15b58000cb72389c27df44f3139afde200b2'}
-          - {system: '05p', gap: 8, grade: 6, density: dry, method: sensible, previous_run: '51253009774', previous_name: 'mixseed-05p-8-6-sensible', reference: '6b834ed8c38aac8216fac1ff39e69e810ce10e28b1abe073e9f146df3f17a5f4'}
-          - {system: '05p', gap: 0, grade: 4, density: dry, method: enthalpy, previous_run: '51253009774', previous_name: 'mixseed-05p-0-4-enthalpy', reference: '4a95731027581dfa5e466577bb076096a6658ded15d1eed5ce60dc847c2951e1'}
-          - {system: 'ac4', gap: 8, grade: 4, density: dry, method: sensible, previous_run: '51253009774', previous_name: 'mixseed-ac4-8-4-sensible', reference: 'e2532edbc9556643cb43805778909ad8c437b848f1e6d6419d7f480ffca94fcd'}
-          - {system: '05p', gap: 8, grade: 4, density: moist, method: enthalpy, previous_run: '51252299231', previous_name: 'paired-isolation-05p-8-4-enthalpy', reference: '8c014a43159066eaf7aa8b237c567d575de5396ef46a682bf6908d699731ed57'}
-          - {system: 'ac4', gap: 8, grade: 4, density: moist, method: sensible, previous_run: '51252299231', previous_name: 'paired-isolation-ac4-8-4-sensible', reference: '5c27d791773a2929fd1e4d5b0985d6e949d50cd1f8516ed8b546b645d81e4815'}
+          - {system: '05p', gap: 8, grade: 4, density: moist, method: sensible, previous_run: '51225543892', previous_name: 'ablation-05p-8-4-moist-sensible', input_file: 'ablation-input.json', baseline_kind: 'seed-only', reference: 'c30e9b368dac6d813294fb89046e50e409f7b218344e9057643926a244100f71'}
+          - {system: 'ac4', gap: 8, grade: 4, density: moist, method: sensible, previous_run: '51252299231', previous_name: 'paired-isolation-ac4-8-4-sensible', input_file: 'fixed-input.json', baseline_kind: 'baseline', reference: '5c27d791773a2929fd1e4d5b0985d6e949d50cd1f8516ed8b546b645d81e4815'}
     env:
       PYTHONPATH: ".:engine"
       PYTHONHASHSEED: "0"
@@ -75,7 +71,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: strict-binary
-          path: flowseed
+          path: precision
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
@@ -96,16 +92,19 @@ jobs:
           test "$(git hash-object scripts/verify_tokyo_matrix.py)" = "f3ec6efc12c9e19e76da156cf35d7a7931ba49b5"
           cp pinned-probe/scripts/ptx_strict_probe.py scripts/ptx_strict_probe.py
           test "$(git hash-object scripts/ptx_strict_probe.py)" = "34ada6e171f7331774e768482be79dd5dbcbfce9"
-          chmod +x flowseed/vtsimnx_solver
-          sha256sum flowseed/vtsimnx_solver
-          cp previous/fixed-input.json fixed-input.json
+          chmod +x precision/vtsimnx_solver
+          sha256sum precision/vtsimnx_solver
+          cp previous/${{ matrix.input_file }} fixed-input.json
           python - <<'PY'
           import hashlib, json
           from pathlib import Path
           digest=hashlib.sha256(Path("fixed-input.json").read_bytes()).hexdigest()
           assert digest=="${{ matrix.reference }}", digest
           rows=[json.loads(line) for line in Path("previous/results.jsonl").read_text().splitlines()]
-          baseline,=[r for r in rows if r["variant"]=="baseline"]
+          baseline,=[r for r in rows if r.get("variant",r.get("ablation"))=="${{ matrix.baseline_kind }}"]
+          baseline["variant"]="baseline"
+          baseline["reused_run"]="${{ matrix.previous_run }}"
+          baseline["reused_kind"]="${{ matrix.baseline_kind }}"
           assert baseline["input_sha256"]==digest
           assert (baseline["system"],baseline["gap"],baseline["grade"],baseline["density"],baseline["method"])==("${{ matrix.system }}",${{ matrix.gap }},${{ matrix.grade }},"${{ matrix.density }}","${{ matrix.method }}")
           Path("baseline-result.json").write_text(json.dumps(baseline))
@@ -149,8 +148,8 @@ jobs:
       - name: Physical audit on archived identical input bytes
         run: |
           mkdir strict
-          cp flowseed/vtsimnx_solver strict/vtsimnx_solver
-          python -m scripts.ptx_strict_probe ${{ matrix.system }} ${{ matrix.gap }} ${{ matrix.grade }} ${{ matrix.density }} ${{ matrix.method }} flowseed
+          cp precision/vtsimnx_solver strict/vtsimnx_solver
+          python -m scripts.ptx_strict_probe ${{ matrix.system }} ${{ matrix.gap }} ${{ matrix.grade }} ${{ matrix.density }} ${{ matrix.method }} precision
           sha256sum fixed-input.json
       - name: Verify archived baseline and new result records
         if: always()
@@ -160,7 +159,7 @@ jobs:
           from pathlib import Path
           baseline=json.loads(Path("baseline-result.json").read_text())
           candidate,=[json.loads(line) for line in Path("results.jsonl").read_text().splitlines()]
-          assert candidate["variant"]=="flowseed"
+          assert candidate["variant"]=="precision"
           digest=hashlib.sha256(Path("fixed-input.json").read_bytes()).hexdigest()
           assert baseline["input_sha256"]==candidate["input_sha256"]==digest=="${{ matrix.reference }}"
           print("PAIRED_COUNTS", {r["variant"]:[r["ok"],r["physical"]] for r in (baseline,candidate)})
@@ -169,7 +168,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: flowseed-${{ matrix.system }}-${{ matrix.gap }}-${{ matrix.grade }}-${{ matrix.density }}-${{ matrix.method }}
+          name: precision-${{ matrix.system }}-${{ matrix.gap }}-${{ matrix.grade }}-${{ matrix.density }}-${{ matrix.method }}
           path: |
             results.jsonl
             fixed-input.json
