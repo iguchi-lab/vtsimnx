@@ -1,7 +1,7 @@
-name: PTX water residual precision diagnosis
+name: PTX moist hydrostatic head precision experiment
 on:
   push:
-    branches: [ptx-water-residual-precision-validation]
+    branches: [ptx-moist-head-precision-validation]
 permissions:
   contents: read
   actions: read
@@ -11,12 +11,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 6bb8fcfc8647c47de115e228fc9847ead26cd7f1
+          ref: b20d38811fe0b84e815c946bf5948194557a0c09
       - run: |
           bash engine/scripts/install_solver_apt_deps.sh
           cmake -S engine/solver -B engine/build-solver -DCMAKE_BUILD_TYPE=Release -DVTSIMNX_BUILD_CPP_TESTS=ON
           cmake --build engine/build-solver -j"$(nproc)"
-          test "$(git rev-parse HEAD)" = 6bb8fcfc8647c47de115e228fc9847ead26cd7f1
+          test "$(git rev-parse HEAD)" = b20d38811fe0b84e815c946bf5948194557a0c09
           strings engine/build/vtsimnx_solver | grep PTX_ONLY
           ldd engine/build/vtsimnx_solver | tee solver-linkage.txt
           if grep -Ei 'libceres|not found' solver-linkage.txt; then exit 1; fi
@@ -31,7 +31,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 6bb8fcfc8647c47de115e228fc9847ead26cd7f1
+          ref: b20d38811fe0b84e815c946bf5948194557a0c09
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
@@ -49,6 +49,7 @@ jobs:
         include:
           - {system: '05p', gap: 8, grade: 4, density: moist, method: sensible, previous_run: '51225543892', previous_name: 'ablation-05p-8-4-moist-sensible', input_file: 'ablation-input.json', baseline_kind: 'seed-only', reference: 'c30e9b368dac6d813294fb89046e50e409f7b218344e9057643926a244100f71'}
           - {system: 'ac4', gap: 8, grade: 4, density: moist, method: sensible, previous_run: '51252299231', previous_name: 'paired-isolation-ac4-8-4-sensible', input_file: 'fixed-input.json', baseline_kind: 'baseline', reference: '5c27d791773a2929fd1e4d5b0985d6e949d50cd1f8516ed8b546b645d81e4815'}
+          - {system: '05p', gap: 8, grade: 4, density: moist, method: enthalpy, previous_run: '51252299231', previous_name: 'paired-isolation-05p-8-4-enthalpy', input_file: 'fixed-input.json', baseline_kind: 'baseline', reference: '8c014a43159066eaf7aa8b237c567d575de5396ef46a682bf6908d699731ed57'}
     env:
       PYTHONPATH: ".:engine"
       PYTHONHASHSEED: "0"
@@ -149,7 +150,7 @@ jobs:
         run: |
           mkdir strict
           cp precision/vtsimnx_solver strict/vtsimnx_solver
-          python -m scripts.ptx_strict_probe ${{ matrix.system }} ${{ matrix.gap }} ${{ matrix.grade }} ${{ matrix.density }} ${{ matrix.method }} precision
+          python -m scripts.ptx_strict_probe ${{ matrix.system }} ${{ matrix.gap }} ${{ matrix.grade }} ${{ matrix.density }} ${{ matrix.method }} head-precision
           sha256sum fixed-input.json
       - name: Verify archived baseline and new result records
         if: always()
@@ -159,7 +160,7 @@ jobs:
           from pathlib import Path
           baseline=json.loads(Path("baseline-result.json").read_text())
           candidate,=[json.loads(line) for line in Path("results.jsonl").read_text().splitlines()]
-          assert candidate["variant"]=="precision"
+          assert candidate["variant"]=="head-precision"
           digest=hashlib.sha256(Path("fixed-input.json").read_bytes()).hexdigest()
           assert baseline["input_sha256"]==candidate["input_sha256"]==digest=="${{ matrix.reference }}"
           print("PAIRED_COUNTS", {r["variant"]:[r["ok"],r["physical"]] for r in (baseline,candidate)})
@@ -168,7 +169,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: precision-${{ matrix.system }}-${{ matrix.gap }}-${{ matrix.grade }}-${{ matrix.density }}-${{ matrix.method }}
+          name: head-precision-${{ matrix.system }}-${{ matrix.gap }}-${{ matrix.grade }}-${{ matrix.density }}-${{ matrix.method }}
           path: |
             results.jsonl
             fixed-input.json
