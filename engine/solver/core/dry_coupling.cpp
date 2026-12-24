@@ -1842,8 +1842,8 @@ bool improve(const Model& model, Vec& y, Evaluation& ev, int size, Result& resul
     const double before = coupled ? ev.norm() : ev.mass / massTol;
     if (!r.allFinite() || !std::isfinite(before) || !(before > 0.)) return false;
     // Positive damping from the first solve; augmented QR avoids J^T J.
-    // The maximum normalized physical residual remains the line-search
-    // merit; only the linear-system equilibration changes.
+    // Use one globalization mechanism: full LM steps with adaptive damping.
+    // Keep the original full-step decrease test on the physical residual.
     Mat augmented = Mat::Zero(2*size,size);
     augmented.topRows(size) = jac;
     Vec rhs = Vec::Zero(2*size);
@@ -1851,19 +1851,18 @@ bool improve(const Model& model, Vec& y, Evaluation& ev, int size, Result& resul
     for (int attempt=0; attempt<16; ++attempt) {
         augmented.bottomRows(size).diagonal().setConstant(std::sqrt(damping));
         const Vec step = augmented.colPivHouseholderQr().solve(rhs).cwiseQuotient(scales);
-        for (double scale=1.; scale>=1./65536; scale*=.5) {
-            Vec candidate = y;
-            candidate.head(size) += scale*step;
-            if (model.duct && model.duct->useLimitStartup())
-                candidate[model.np+model.nt+1] = std::min(candidate[model.np+model.nt+1],1.);
-            if (!valid(candidate,model.nt,model.duct.has_value())) continue;
-            const double target=(1.-.1*scale)*before;
+        Vec candidate = y;
+        candidate.head(size) += step;
+        if (model.duct && model.duct->useLimitStartup())
+            candidate[model.np+model.nt+1] = std::min(candidate[model.np+model.nt+1],1.);
+        if (valid(candidate,model.nt,model.duct.has_value())) {
+            const double target=(1.-.1)*before;
             auto trial = evaluateMeritTrial(model,candidate,ev,coupled,target,result);
             const double after = coupled ? trial.norm() : trial.mass / massTol;
             if (after < target && !trial.deferredTangent) {
                 y.swap(candidate);
                 ev = std::move(trial);
-                damping = std::max(1e-28,std::min(1e-16,damping*.01));
+                damping = std::max(1e-28,damping*.01);
                 return true;
             }
         }
