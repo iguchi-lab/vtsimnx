@@ -1,5 +1,6 @@
 // 空調の能力上限: 設定温度の補正と能力 bracket 探索
 #include "aircon_test_support.h"
+#include <cstdlib>
 
 using namespace aircon_test;
 
@@ -436,6 +437,56 @@ int main() {
         expectTrue(adjustmentMade, "physical over-capacity still searches setpoint");
         expectTrue(node.current_pre_temp < 20.0,
                    "physical over-capacity lowers heating setpoint");
+    }
+
+    // A remote duct coil must use its air-side enthalpy difference even
+    // when the sequential solver disables the active duct constraints.
+    {
+        const char* previous = std::getenv("VTSIMNX_BETA_COUPLING");
+        const std::string previousValue = previous ? previous : "";
+        const bool hadPrevious = previous != nullptr;
+        for (const char* solver : {"auto", "0"}) {
+            if (std::string(solver) == "auto") unsetenv("VTSIMNX_BETA_COUPLING");
+            else setenv("VTSIMNX_BETA_COUPLING", solver, 1);
+            for (const bool heating : {false, true}) {
+                TwoAirconFixture duct;
+                duct.thermal.addNode(makeNode("SET", "normal", 24.0));
+                auto& in = duct.thermal.getNode("IN");
+                auto& unit = duct.thermal.getNode("B");
+                in.current_t = 27.55664253;
+                in.current_x = 0.01699649356;
+                unit.current_t = heating ? 40.0 : 14.63604641;
+                unit.current_x = heating ? in.current_x :
+                    std::min(in.current_x, archenv::absolute_humidity(unit.current_t, 95.0));
+                unit.model = "DUCT_CENTRAL";
+                unit.set_node = "SET";
+                unit.control_mode = AirconControlMode::TemperaturePriority;
+                unit.current_mode = heating ? AirconRequestedMode::Heating : AirconRequestedMode::Cooling;
+                unit.ac_spec = makeAcSpecWithMax(100.0, 100.0);
+                unit.ac_spec["latent_method"] = "rh95";
+                unit.initializeAirconSpec();
+                duct.flowRates[{"IN", "B"}] = 0.2;
+                SimulationConstants constants{};
+                constants.temperatureCalc = true;
+                constants.humidityCalc = true;
+                constants.moistEnthalpyEnabled = false;
+                VentilationNetwork vent;
+                std::ostringstream logs;
+                int iterations = 0;
+                duct.controller.checkAndAdjustCapacity(
+                    duct.thermal, vent, constants, duct.flowRates, logs, iterations);
+                expectTrue(unit.aircon_step.rac_enthalpy_load,
+                           "duct coil enthalpy must not depend on solver choice");
+                const auto heat = duct.controller.collectHeatOutputs(duct.thermal, duct.flowRates);
+                const double expected = archenv::DENSITY_DRY_AIR * 0.2 *
+                    std::abs(archenv::total_enthalpy_from_x(unit.current_t, unit.current_x) -
+                             archenv::total_enthalpy_from_x(in.current_t, in.current_x));
+                expectNear(heat.sensible.at(1) + heat.latent.at(1), expected, 1e-6,
+                           "reported duct coil duty equals the air-side enthalpy difference");
+            }
+        }
+        if (hadPrevious) setenv("VTSIMNX_BETA_COUPLING", previousValue.c_str(), 1);
+        else unsetenv("VTSIMNX_BETA_COUPLING");
     }
 
     return finish();
