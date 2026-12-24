@@ -91,7 +91,7 @@ def artifact_dir_for_manifest_write(artifact_dir: str) -> Path | None:
 
 def cleanup_work_ephemera(*, now: float | None = None) -> dict[str, int]:
     """
-    replay / 入力キャッシュの TTL 掃除と、空になった work/runs/<id>/ の削除。
+    replay / 入力キャッシュの TTL 掃除。run のディレクトリ削除は所有側に任せる。
 
     TTL は `app.settings`（VTSIMNX_REPLAY_TTL_SEC / INPUT_CACHE_TTL_SEC）を参照。
     """
@@ -104,6 +104,7 @@ def cleanup_work_ephemera(*, now: float | None = None) -> dict[str, int]:
     work = _base_dir() / "work"
     deleted_replay = 0
     deleted_cache = 0
+    # Keep the statistics key for compatibility; global empty-run sweeping is unsafe.
     deleted_empty_runs = 0
 
     runs_root = work / "runs"
@@ -123,24 +124,9 @@ def cleanup_work_ephemera(*, now: float | None = None) -> dict[str, int]:
                 if now_ts - mtime > replay_ttl:
                     shutil.rmtree(replay, ignore_errors=True)
                     deleted_replay += 1
-            try:
-                if run_dir.exists() and not any(run_dir.rglob("*")):
-                    run_dir.rmdir()
-                    deleted_empty_runs += 1
-                elif run_dir.exists():
-                    for path in sorted(run_dir.rglob("*"), reverse=True):
-                        if path.is_dir():
-                            try:
-                                path.rmdir()
-                            except OSError:
-                                pass
-                    try:
-                        run_dir.rmdir()
-                        deleted_empty_runs += 1
-                    except OSError:
-                        pass
-            except OSError:
-                pass
+            # Do not sweep arbitrary empty directories. A different process
+            # may have created one for a run whose first file is not open yet.
+            # The owning run removes its own empty directory on completion.
 
     cache_dir = work / "cache_inputs"
     if cache_dir.is_dir() and cache_ttl > 0:
@@ -198,6 +184,12 @@ def cleanup_run_workdir(run_id: str, *, keep_artifacts: bool = True) -> None:
                         p.unlink(missing_ok=True)
                 except Exception:
                     pass
+        # The owner has finished, so removing its own empty root is safe.
+        # rmdir preserves any retained replay or artifact.
+        try:
+            run_dir.rmdir()
+        except OSError:
+            pass
     except Exception:
         pass
 
