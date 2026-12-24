@@ -1,0 +1,282 @@
+name: Sequential duct coil enthalpy validation
+on:
+  push:
+    branches: ["sequential-duct-coil-enthalpy-validation"]
+permissions:
+  contents: read
+  actions: read
+env:
+  CCACHE_DIR: ${{ github.workspace }}/.ccache
+  CCACHE_MAXSIZE: 500M
+  CCACHE_COMPILERCHECK: content
+jobs:
+  cpp-solver:
+    name: Build fixed solver and related CTests
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: 67240cd36e89d495c21d7ecbe63931f41256399f
+
+      - name: Verify source identity
+        run: test "$(git rev-parse HEAD)" = "67240cd36e89d495c21d7ecbe63931f41256399f"
+
+      - name: Install build deps
+        run: |
+          VTSIMNX_APT_CLEAN=0 bash engine/scripts/install_solver_apt_deps.sh
+          sudo apt-get install -y --no-install-recommends ccache
+
+      - name: Restore compiler cache
+        uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: ccache-release-${{ hashFiles('engine/solver/**', 'engine/acmodel/**', 'engine/archenv/**') }}
+          restore-keys: ccache-release-
+
+      - name: Configure
+        working-directory: engine
+        env:
+          CMAKE_C_COMPILER_LAUNCHER: ccache
+          CMAKE_CXX_COMPILER_LAUNCHER: ccache
+        run: |
+          cmake -S solver -B build-solver \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DVTSIMNX_BUILD_CPP_TESTS=ON
+
+      - name: Build
+        working-directory: engine
+        run: |
+          cmake --build build-solver -j"$(nproc)" --target vtsimnx_solver \
+            vtsimnx_solver_cpp_test_aircon_capacity vtsimnx_solver_cpp_test_aircon_controller \
+            vtsimnx_solver_cpp_test_aircon_airflow vtsimnx_solver_cpp_test_aircon_latent \
+            vtsimnx_solver_cpp_test_aircon_power vtsimnx_solver_cpp_test_aircon_mass_flow
+          ldd build/vtsimnx_solver | tee build/linked-libraries.txt
+          if grep -Ei 'libceres|not found' build/linked-libraries.txt; then exit 1; fi
+          ccache --show-stats
+
+      - name: CTest (six aircon tests, screening only)
+        working-directory: engine
+        run: ctest --test-dir build-solver --output-on-failure --timeout 300 --no-tests=error -R '^vtsimnx_solver_cpp_test_(aircon_capacity|aircon_controller|aircon_airflow|aircon_latent|aircon_power|aircon_mass_flow)$'
+
+      - name: Upload tested solver
+        uses: actions/upload-artifact@v4
+        with:
+          name: solver-candidate
+          path: engine/build/vtsimnx_solver
+          if-no-files-found: error
+
+  diagnostic:
+    needs: cpp-solver
+    name: Coil comparison 05p ${{ matrix.gap }} G${{ matrix.grade }} ${{ matrix.density }} ${{ matrix.method }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include:
+          - {gap: "0", grade: 4, density: dry, method: enthalpy}
+          - {gap: "4", grade: 7, density: dry, method: enthalpy}
+          - {gap: "8", grade: 6, density: dry, method: sensible}
+          - {gap: "2", grade: 4, density: dry, method: enthalpy}
+    env:
+      HOUSE_SYSTEM: "05p"
+      GAP_SCALE: ${{ matrix.gap }}
+      GRADE: ${{ matrix.grade }}
+      DENSITY: ${{ matrix.density }}
+      HEAT_METHOD: ${{ matrix.method }}
+      PYTHONPATH: ".:engine"
+      PYTHONHASHSEED: "0"
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 5395033f19455a331e8051bfd8736955c1cd91fe
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          name: solver-candidate
+          path: candidate
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 51582197549
+          name: solver-main
+          path: main-solver
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 51498320923
+          name: lm-trace-${{ matrix.gap }}-${{ matrix.grade }}-${{ matrix.density }}-${{ matrix.method }}
+          path: fixed
+      - name: Install deps and verify frozen input and solver
+        run: |
+          test "$(git rev-parse HEAD)" = 5395033f19455a331e8051bfd8736955c1cd91fe
+          bash engine/scripts/install_solver_apt_deps.sh
+          python -m pip install ".[dev,engine]"
+          chmod +x candidate/vtsimnx_solver main-solver/vtsimnx_solver
+          sha256sum candidate/vtsimnx_solver main-solver/vtsimnx_solver
+          echo 'c38c3fe8fe1ccd40e2278470c0b3dbb80f6e5a9d936a54e376f19c829382a822  main-solver/vtsimnx_solver' | sha256sum -c -
+      - name: Compare frozen main and candidate on the same runner and input
+        run: |
+          python - <<'PY'
+          import hashlib, json, math, os, re, resource, subprocess, tempfile, time
+          from collections import Counter
+          from pathlib import Path
+          import numpy as np
+          # Explicit selector comparisons can legitimately omit auto_hvac counters.
+          # The independent physical audit and its thresholds are unchanged.
+          path=Path("scripts/verify_tokyo_matrix.py")
+          src=path.read_text()
+          old='auto = metrics.get("auto_hvac") if moist or require_direct_ptx else metrics["auto_hvac"]'
+          assert src.count(old)==1
+          path.write_text(src.replace(old,'auto = metrics.get("auto_hvac")'))
+          from scripts.verify_tokyo_matrix import audit
+          key=dict(system=os.environ["HOUSE_SYSTEM"],gap=float(os.environ["GAP_SCALE"]),
+                   grade=int(os.environ["GRADE"]),density=os.environ["DENSITY"],method=os.environ["HEAT_METHOD"])
+          data=Path("fixed/input.json").read_bytes()
+          model=json.loads(data)
+          expected={
+              (0,4,"dry","enthalpy"):"4a95731027581dfa5e466577bb076096a6658ded15d1eed5ce60dc847c2951e1",
+              (2,4,"dry","enthalpy"):"31374056d6fda64632ad021f820930e068ff2c3dda318a92c250a95ff5e62737",
+              (4,7,"dry","enthalpy"):"ef6c13072ad9bef5ba9baf74a7710d6745bf4f40466ce51b67478f273db18d10",
+              (8,6,"dry","sensible"):"6b834ed8c38aac8216fac1ff39e69e810ce10e28b1abe073e9f146df3f17a5f4",
+          }[(key["gap"],key["grade"],key["density"],key["method"])]
+          digest=hashlib.sha256(data).hexdigest()
+          assert digest==expected
+          sources={"main":("05a63fb624a8b397c56d131085a7ca8193f56b19",Path("main-solver/vtsimnx_solver").resolve()),
+                   "candidate":("67240cd36e89d495c21d7ecbe63931f41256399f",Path("candidate/vtsimnx_solver").resolve())}
+          def cpu():
+              r=resource.getrusage(resource.RUSAGE_CHILDREN)
+              return r.ru_utime+r.ru_stime
+          selectors={"main_auto":("main",None),"auto":("candidate",None),
+                     "main_sequential":("main","0"),"sequential":("candidate","0")}
+          order=("main_auto","auto","main_sequential","sequential") if key["gap"]==8 else ("main_auto","auto","sequential")
+          results={}
+          for strategy in order:
+              env=os.environ.copy()
+              for k in ("VTSIMNX_BETA_COUPLING","VTSIMNX_BETA_MOIST_PT"):
+                  env.pop(k,None)
+              variant,selector=selectors[strategy]
+              source,exe=sources[variant]
+              if selector is not None:
+                  env["VTSIMNX_BETA_COUPLING"]=selector
+              row=dict(key,strategy=strategy,source_sha=source,binary_sha256=hashlib.sha256(exe.read_bytes()).hexdigest(),
+                       input_sha256=digest,expected_input_sha256=expected,ok=False,physical=False)
+              with tempfile.TemporaryDirectory() as tmp:
+                  root=Path(tmp)
+                  (root/"input.json").write_bytes(data)
+                  start,start_cpu=time.perf_counter(),cpu()
+                  proc=None
+                  try:
+                      proc=subprocess.run([str(exe),"input.json","output.json"],cwd=root,env=env,
+                                          capture_output=True,timeout=900)
+                  except subprocess.TimeoutExpired:
+                      row["error"]="timeout"
+                  except OSError as exc:
+                      row["error"]=str(exc)
+                  row.update(elapsed_s=time.perf_counter()-start,cpu_s=cpu()-start_cpu)
+                  if proc is not None:
+                      try:
+                          out=root/"output.json"
+                          meta=json.loads(out.read_bytes())
+                          row["ok"]=proc.returncode==0 and meta.get("status")=="ok"
+                          if not row["ok"]:
+                              row["error"]=str(meta.get("error") or proc.stderr.decode(errors="replace")[-500:] or proc.returncode)
+                          else:
+                              a=audit(model,out,require_direct_ptx=False)
+                              over=sum(v[m]["above_rating_plus_1mW_h"] for v in a["hvac"]["equipment"].values()
+                                       for m in ("heating","cooling"))
+                              b,coil,ss,ae=a["balances"],a["coil_W"],a["supersat"],a["air_excess"]
+                              if not all(math.isfinite(v) for v in [*b,coil,over,ss,ae]):
+                                  raise ValueError("Nonfinite audit")
+                              row.update(physical=bool(not(over or ss or ae or coil>.1 or
+                                         any(v>t for v,t in zip(b,(.01,1e-8,1e-6))))),
+                                         steps=meta["metrics"]["solve_timesteps"],balances=b,coil=coil,
+                                         over=int(over),supersat=int(ss),air_excess=int(ae))
+                              artifact=root/meta["artifact_dir"]
+                              fs=sorted(artifact.glob("*.f32.bin"))
+                              if not fs: raise ValueError("Missing physical series")
+                              hashes={p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in fs}
+                              schema=json.loads((artifact/"schema.json").read_bytes())["series"]
+                              # Localize a reported coil discrepancy without changing the audit.
+                              if coil > .1 or ae:
+                                  warmup=model["simulation"]["warmup"]["steps"]
+                                  def read(name,key):
+                                      cols=schema[name.replace(".","_")]["keys"]
+                                      return np.memmap(artifact/(name+".f32.bin"),"<f4","r").reshape(-1,len(cols))[warmup:,cols.index(key)].astype(float)
+                                  details=[]
+                                  for unit in (n for n in model["nodes"] if n["type"]=="aircon"):
+                                      node=unit["key"]
+                                      edge,=[e for e in schema["vent_mass_flow_rate"]["keys"] if e.endswith("->"+node)]
+                                      inlet=edge.split("->")[0]
+                                      ti,to=read("thermal.temperature",inlet),read("thermal.temperature",node)
+                                      xi,xo=read("humidity.x",inlet),read("humidity.x",node)
+                                      m=read("vent.mass_flow_rate",edge)
+                                      sensible=read("aircon.sensible_heat",node)
+                                      latent=read("aircon.latent_heat",node)
+                                      q=sensible+latent
+                                      air=m*abs(1006*(to-ti)+(2500800+1846*to)*xo-(2500800+1846*ti)*xi)
+                                      err=np.where(q>0,abs(air-q),0.)
+                                      i=int(np.argmax(err))
+                                      details.append(dict(unit=node,inlet=inlet,step=warmup+i+1,year_hour=i+1,
+                                          error_W=float(err[i]),air_W=float(air[i]),sensible_W=float(sensible[i]),
+                                          latent_W=float(latent[i]),mass_kg_s=float(m[i]),T_in=float(ti[i]),T_out=float(to[i]),
+                                          X_in=float(xi[i]),X_out=float(xo[i])))
+                                  row["coil_diagnostic"]=details
+                              row.update(series_count=len(fs),series_sha256=hashlib.sha256(
+                                  json.dumps([hashes,schema],sort_keys=True,ensure_ascii=False).encode()).hexdigest())
+                      except Exception as exc:
+                          row["error"]=f"{type(exc).__name__}: {exc}"
+                  last=trial=""
+                  counts=Counter()
+                  reasons=Counter()
+                  steps=0
+                  for log in root.rglob("solver.log"):
+                      with log.open(errors="replace") as stream:
+                          for line in stream:
+                              if "[ts=" in line: last=line.strip()[-400:]
+                              if "タイムステップ終了" in line: steps+=1
+                              if "[beta-coupling] sequential pass" in line: counts["sequential_pass"]+=1
+                              if "[beta-coupling] sequential fallback" in line: counts["sequential_fallback"]+=1
+                              m=re.search(r"\[beta-coupling\] (\S+) accepted=(\d).*?rejection=(\S+).*?direct=(\d)",line)
+                              if m:
+                                  mode,accepted,reason,direct=m.groups()
+                                  counts[mode+"_attempt"]+=1
+                                  if accepted=="1" and direct=="1": counts[mode+"_accepted"]+=1
+                                  if accepted=="0": reasons[mode+":"+reason]+=1
+                                  trial=line.strip()[-1000:]
+                  row.update(logged_steps=steps,last=last,trial=trial,solver_trial_counts=dict(counts),rejection_counts=dict(reasons))
+              results[strategy]=row
+              Path(f"results-{strategy}.jsonl").write_text(json.dumps(row,ensure_ascii=False,allow_nan=False)+"\n")
+              print("STRATEGY_RESULT",json.dumps(row,ensure_ascii=False,allow_nan=False),flush=True)
+          def valid(r):
+              return r["ok"] and r["physical"] and r.get("steps")==r.get("logged_steps")==9168
+          summary=dict(key,results={k:valid(v) for k,v in results.items()},wall_s={k:v["elapsed_s"] for k,v in results.items()})
+          for k in ("auto","sequential"):
+              a,b=results[k],results["main_auto"]
+              summary[k+"_wall_ratio"]=a["elapsed_s"]/b["elapsed_s"] if valid(a) and valid(b) else None
+              summary[k+"_cpu_ratio"]=a["cpu_s"]/b["cpu_s"] if valid(a) and valid(b) and b["cpu_s"] else None
+              summary[k+"_series_equal"]=a.get("series_sha256")==b.get("series_sha256") if valid(a) and valid(b) else None
+          Path("comparison.json").write_text(json.dumps(summary)+"\n")
+          print("STRATEGY_COMPARE",json.dumps(summary),flush=True)
+          assert valid(results["main_auto"])
+          assert valid(results["auto"]) and valid(results["sequential"])
+          assert summary["auto_series_equal"], "default auto must remain unchanged"
+          if "main_sequential" in results:
+              old=results["main_sequential"]
+              assert old["ok"] and old["steps"]==9168 and old["coil"]>.1, "reproduce known baseline defect"
+              assert results["sequential"]["coil"]<=.1 and results["sequential"]["air_excess"]==0
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: coil-${{ matrix.gap }}-${{ matrix.grade }}-${{ matrix.density }}-${{ matrix.method }}
+          path: |
+            results-*.jsonl
+            comparison.json
+          if-no-files-found: error
