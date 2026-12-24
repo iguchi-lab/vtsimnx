@@ -8,6 +8,7 @@ from app.schemas.config import prepare_raw_config
 from tests_py.physics.helpers import read_series, run_from_raw
 from tests_py.physics.test_coil_latent_continuity import _raw_coil_case
 from tests_py.test_aircon_saturation import isolated_solver, run  # noqa: F401
+from tests_py.test_rac_enthalpy_capacity import _configure_room, _run, case
 
 
 def dual_case():
@@ -57,6 +58,33 @@ def test_dual_history_matches_explicit_replay(tmp_path):
     replay = solve("explicit")
     for field in trial:
         np.testing.assert_allclose(trial[field], replay[field], atol=1e-5, rtol=1e-5)
+
+
+@pytest.mark.parametrize("ambient, target, mode", [(12., 20., 1), (34., 27., 2)])
+def test_stop_trial_keeps_newton_available(ambient, target, mode, tmp_path, monkeypatch):
+    """A successful stop trial must not count as a retry of the main solve (#748)."""
+    steps = 12
+    raw = case("temperature_priority", count=steps, x=.005, outside_t=ambient, moist=False)
+    _configure_room(raw, 3600, True, target, .005, 50., .2, target, [mode] * steps, "rh95")
+    unit = raw["aircon"][0]
+
+    def solve(name):
+        out, art = _run(raw, None, tmp_path / name, monkeypatch)
+        stats = out["metrics"]["auto_hvac"]
+        assert stats["steps"] == steps
+        rejected = {k for state in stats["by_state"].values() for k in state}
+        assert not rejected & {"timestep_retry", "cooldown"}, stats
+        assert stats["newton_accepted"] == steps, stats
+        return {field: read_series(art, out, field, key) for field, key in [
+            ("thermal_temperature", "room"), ("aircon_operating_mode", "AC"), ("aircon_power", "AC")]}
+
+    explicit = solve("explicit")
+    del unit["pre_temp"]
+    unit.update(mode="AUTO", heating_setpoint=20., cooling_setpoint=27.)
+    actual = solve("auto")
+    np.testing.assert_array_equal(actual["aircon_operating_mode"], [mode] * steps)
+    for field in explicit:
+        np.testing.assert_allclose(actual[field], explicit[field], atol=1e-3, rtol=1e-5)
 
 
 def test_legacy_single_setpoint_auto():

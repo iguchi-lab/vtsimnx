@@ -698,6 +698,7 @@ void simulation::detail::solveIntoScratch(simulation::Context& ctx, TimestepResu
         }
         // 停止試算は発停だけを変え、熱回路網の節点・枝の構成は変えない。
         // 記号解析は残し、因子は捨てる。疎パターンが変われば patternHash の照合で再解析される。
+        const bool selected = metrics->autoNewton;
         thermalNetwork.notifyChanged(ThermalChange::Values);
         try {
             runTimestepAttempt(ctx, timestepResultOut, std::nullopt, nullptr, false, true);
@@ -713,6 +714,10 @@ void simulation::detail::solveIntoScratch(simulation::Context& ctx, TimestepResu
             throw;
         }
         start.restore(ctx, ThermalChange::Values);
+        // 停止試算は時刻の再試行ではない。本計算の解法選択と採否の集計へ持ち越さない。
+        metrics->autoNewton = selected;
+        metrics->autoAttempted = false;
+        metrics->autoRejection = nullptr;
         for (const auto& [key, mode] : choices) {
             auto& unit = thermalNetwork.getNode(key);
             unit.current_mode = mode;

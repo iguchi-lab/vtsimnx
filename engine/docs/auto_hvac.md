@@ -112,6 +112,8 @@ Picard・Anderson の専用P/T初期値予測は廃止し、`VTSIMNX_BETA_COUPLI
 
 `rac_opposite_start` は試行前の予測、`rac_opposite_load` は求解した候補の判定である。両者を合算してNewton不採用率を求めない。自動選択は最短時間を保証しない。
 
+冷暖房2設定の `AUTO` で運転モードを決める停止試算は、時刻の再試行として扱わない。解法の選択と上記の集計は、モード決定後の本計算だけを対象とする。
+
 [空調能力・全熱交換換気・表面結露の検証と再実行手順（2026年12月18日）](../../docs/records/hvac_validation_2026-12-18.md)
 
 [個別空調4台の年間比較と適用範囲（2026年12月18日）](../../docs/records/ac4_annual_modes_2026-12-18.md)
