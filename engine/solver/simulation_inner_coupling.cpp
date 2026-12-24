@@ -286,9 +286,9 @@ double trialTemperatureRelaxation(const InnerCouplingContext& ctx,
         temperatureAlpha = std::min(temperatureAlpha,
             0.5 * detail::kCouplingTemperatureStallRelaxation);
     }
-    // Once the unrelaxed correction satisfies the temperature tolerance,
-    // retain the actual implicit heat solution instead of a damped state.
-    return rawTemperatureChange <= tol ? 1.0 : temperatureAlpha;
+    // Retain the full heat solution at convergence, but do not release
+    // damping while the previous moisture/recovery trial is still pending.
+    return rawTemperatureChange <= tol && !history.humidityPending ? 1.0 : temperatureAlpha;
 }
 
 void updateTrialTemperature(InnerCouplingContext& ctx, detail::InnerCouplingState& state,
