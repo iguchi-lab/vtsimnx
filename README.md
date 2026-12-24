@@ -13,7 +13,7 @@ v2.2.1 から移行する場合は[東京の年間48条件による比較](docs/
 
 最新リリース: [GitHub Releases](https://github.com/iguchi-lab/vtsimnx/releases/latest)
 
-最新安定版は [v2.3.0（空調能力制約・結露計算・連成解法の更新）](docs/releases/v2.3.0.md) です。v2.0.0 で、v1.11.0 から入力の互換性が変わっています（[移行の注意](docs/releases/v2.0.0.md#移行の注意)）。
+最新安定版は [v2.4.0（連成解法の効率化・収束性改善・Ceres撤去）](docs/releases/v2.4.0.md) です。v2.3.0 からの更新では、湿り空気方式などの計算結果が変わる場合があります。v2.0.0 で、v1.11.0 から入力の互換性が変わっています（[移行の注意](docs/releases/v2.0.0.md#移行の注意)）。
 
 バージョン正本は `pyproject.toml`（API / `get_version()` / tag が参照）。運用: `docs/release_policy.md`  
 公開 API の安定性: `docs/public_api.md`　単位系: `docs/units.md`
