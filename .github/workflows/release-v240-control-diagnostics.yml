@@ -47,7 +47,7 @@ jobs:
           run-id: 50784201444
           name: pinned-tokyo-weather
           path: .
-      - name: Inspect operating-mode and load differences without changing the solver or audit
+      - name: Inspect power-on/off proxy and load differences without changing the solver or audit
         run: |
           set -euo pipefail
           git diff --exit-code 3289ba2f3e0b0f25c16deb8ff6265a5015b1ccaf HEAD -- engine vtsimnx examples pyproject.toml
@@ -65,15 +65,12 @@ jobs:
           old = 'gaps = ([8] if grade==4 else [0]) if density=="moist" else [0,.5,1,2,4,8]'
           assert s.count(old) == 1
           s = s.replace(old, 'gaps = [int(os.environ["GAP"])]')
-          old = '("aircon.latent_heat",units)):'
-          assert s.count(old) == 1
-          s = s.replace(old, '("aircon.latent_heat",units),("aircon.operating_mode",units)):')
           old = '    line=json.dumps(row,ensure_ascii=False,allow_nan=False)'
           assert s.count(old) == 1
           extra = '''
               if "differences" in row:
                   b,h = values["base"],values["head"]
-                  bm,hm = b["aircon.operating_mode"],h["aircon.operating_mode"]
+                  bm,hm = (b["aircon.power"]>0.001).astype(int),(h["aircon.power"]>0.001).astype(int)
                   changed=np.any(bm!=hm,axis=1)
                   indices=np.flatnonzero(changed)
                   def counts(a):
@@ -85,15 +82,15 @@ jobs:
                       hour,col=np.unravel_index(np.argmax(diff),diff.shape)
                       lo,hi=max(0,hour-1),min(8760,hour+2)
                       peaks[key]={"hour_index_0based":int(hour),"max_abs":float(diff[hour,col]),
-                                  "nearest_mode_difference_hours":int(np.min(np.abs(indices-hour))) if indices.size else None,
-                                  "mode_base":bm[lo:hi].tolist(),"mode_head":hm[lo:hi].tolist(),
+                                  "nearest_power_onoff_difference_hours":int(np.min(np.abs(indices-hour))) if indices.size else None,
+                                  "power_onoff_base":bm[lo:hi].tolist(),"power_onoff_head":hm[lo:hi].tolist(),
                                   "sensible_base_W":b["aircon.sensible_heat"][lo:hi].tolist(),
                                   "sensible_head_W":h["aircon.sensible_heat"][lo:hi].tolist(),
                                   "latent_base_W":b["aircon.latent_heat"][lo:hi].tolist(),
                                   "latent_head_W":h["aircon.latent_heat"][lo:hi].tolist(),
                                   "power_base_W":b["aircon.power"][lo:hi].tolist(),
                                   "power_head_W":h["aircon.power"][lo:hi].tolist()}
-                  print("CONTROL_DIAGNOSTIC",json.dumps({"input_sha256":row["input_sha256"],"grade":grade,"gap":gap,"method":method,"density":density,"mode_diff_hours":int(changed.sum()),"mode_base_counts":counts(bm),"mode_head_counts":counts(hm),"peaks":peaks},allow_nan=False),flush=True)
+                  print("CONTROL_DIAGNOSTIC",json.dumps({"input_sha256":row["input_sha256"],"grade":grade,"gap":gap,"method":method,"density":density,"power_onoff_diff_hours":int(changed.sum()),"power_onoff_base_counts":counts(bm),"power_onoff_head_counts":counts(hm),"peaks":peaks},allow_nan=False),flush=True)
           '''
           p.write_text(s.replace(old, extra+old))
           PY
