@@ -1,0 +1,259 @@
+name: PTX uniform analytic direction ablation and frozen holdout
+on:
+  push:
+    branches: ["ptx-uniform-analytic-holdout-validation"]
+permissions:
+  contents: read
+  actions: read
+env:
+  CCACHE_DIR: ${{ github.workspace }}/.ccache
+  CCACHE_MAXSIZE: 500M
+  CCACHE_COMPILERCHECK: content
+jobs:
+  cpp-solver:
+    name: C++ solver build + CTest
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: 964d6e7ef2ae2a108575f5f74551c28594110d67
+
+      - name: Verify source identity
+        run: test "$(git rev-parse HEAD)" = 964d6e7ef2ae2a108575f5f74551c28594110d67
+
+      - name: Install build deps
+        run: |
+          VTSIMNX_APT_CLEAN=0 bash engine/scripts/install_solver_apt_deps.sh
+          sudo apt-get install -y --no-install-recommends ccache
+
+      - name: Restore compiler cache
+        uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: ccache-release-${{ hashFiles('engine/solver/**', 'engine/acmodel/**', 'engine/archenv/**') }}
+          restore-keys: ccache-release-
+
+      - name: Configure
+        working-directory: engine
+        env:
+          CMAKE_C_COMPILER_LAUNCHER: ccache
+          CMAKE_CXX_COMPILER_LAUNCHER: ccache
+        run: |
+          cmake -S solver -B build-solver \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DVTSIMNX_BUILD_CPP_TESTS=ON
+
+      - name: Build
+        working-directory: engine
+        run: |
+          cmake --build build-solver -j"$(nproc)"
+          ldd build/vtsimnx_solver | tee build/linked-libraries.txt
+          if grep -Ei 'libceres|not found' build/linked-libraries.txt; then exit 1; fi
+          ccache --show-stats
+
+      - name: CTest
+        working-directory: engine
+        run: ctest --test-dir build-solver --output-on-failure --timeout 300
+
+      - name: Upload tested solver
+        uses: actions/upload-artifact@v4
+        with:
+          name: solver-release
+          path: engine/build/vtsimnx_solver
+          if-no-files-found: error
+
+  holdout:
+    needs: cpp-solver
+    name: Holdout ${{ matrix.system }} gap ${{ matrix.gap }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        system: ["ac4", "05p"]
+        gap: ["0.25", "1.5", "6"]
+    env:
+      HOUSE_SYSTEM: ${{ matrix.system }}
+      GAP_SCALE: ${{ matrix.gap }}
+      PYTHONPATH: ".:engine"
+      VTSIMNX_PTX_REJECTION_DIAGNOSTIC: "1"
+      PYTHONHASHSEED: "0"
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 5395033f19455a331e8051bfd8736955c1cd91fe
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          name: solver-release
+          path: candidate
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 51438687447
+          name: solver-release
+          path: baseline
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50784201444
+          name: pinned-tokyo-weather
+          path: .
+      - name: Install dependencies and verify source
+        run: |
+          test "$(git rev-parse HEAD)" = 5395033f19455a331e8051bfd8736955c1cd91fe
+          bash engine/scripts/install_solver_apt_deps.sh
+          python -m pip install ".[dev,engine]"
+          chmod +x baseline/vtsimnx_solver candidate/vtsimnx_solver
+          sha256sum baseline/vtsimnx_solver candidate/vtsimnx_solver
+          strings baseline/vtsimnx_solver | grep PTX_ONLY
+          strings candidate/vtsimnx_solver | grep PTX_ONLY
+      - name: Run same-input paired held-out annual physical audit
+        run: |
+          python - <<'PY'
+          import hashlib
+          import json
+          import math
+          import os
+          from pathlib import Path
+          import resource
+          import subprocess
+          import tempfile
+          import time
+          
+          from scripts.verify_tokyo_matrix import audit, prepare, tokyo_annual
+          from scripts.paired_tokyo import verify_weather
+          
+          system = os.environ["HOUSE_SYSTEM"]
+          gap = float(os.environ["GAP_SCALE"])
+          gap_index = (0.25, 1.5, 6.0).index(gap)
+          binaries = {name: Path(name, "vtsimnx_solver").resolve() for name in ("baseline", "candidate")}
+          sources = {"baseline": "5395033f19455a331e8051bfd8736955c1cd91fe", "candidate": "964d6e7ef2ae2a108575f5f74551c28594110d67"}
+          binary_hashes = {name: hashlib.sha256(exe.read_bytes()).hexdigest() for name, exe in binaries.items()}
+          verify_weather()
+          weather = tokyo_annual.weather()
+          rows = []
+          pairs = []
+          
+          def emit(kind, row, filename):
+              line = json.dumps(row, ensure_ascii=False, allow_nan=False)
+              print(kind, line, flush=True)
+              with open(filename, "a", encoding="utf8") as f:
+                  f.write(line + "\n")
+          
+          def child_cpu():
+              r = resource.getrusage(resource.RUSAGE_CHILDREN)
+              return r.ru_utime + r.ru_stime
+          
+          def diagnosis(root):
+              last = trial = rejection = ""
+              steps = 0
+              for log in root.rglob("solver.log"):
+                  with log.open(errors="replace") as stream:
+                      for line in stream:
+                          if "[ts=" in line:
+                              last = line.strip()[-400:]
+                          if "[beta-coupling]" in line:
+                              trial = line.strip()[-1000:]
+                          if "[PTX rejection linearization]" in line:
+                              rejection = line.strip()[-1600:]
+                          if "タイムステップ終了" in line:
+                              steps += 1
+              return dict(last=last, trial=trial, rejection=rejection, logged_steps=steps)
+          
+          def run_one(model, data, key, name):
+              row = dict(key, variant=name, source_sha=sources[name],
+                         input_sha256=hashlib.sha256(data).hexdigest(),
+                         binary_sha256=binary_hashes[name], ok=False, physical=False)
+              with tempfile.TemporaryDirectory() as tmp:
+                  root = Path(tmp)
+                  (root / "input.json").write_bytes(data)
+                  started, cpu = time.perf_counter(), child_cpu()
+                  p = None
+                  try:
+                      p = subprocess.run([str(binaries[name]), "input.json", "output.json"],
+                                         cwd=root, capture_output=True, timeout=900)
+                  except subprocess.TimeoutExpired:
+                      row["error"] = "timeout"
+                  except OSError as exc:
+                      row["error"] = str(exc)
+                  row.update(elapsed_s=time.perf_counter()-started, cpu_s=child_cpu()-cpu)
+                  if p is not None:
+                      try:
+                          out = root / "output.json"
+                          meta = json.loads(out.read_bytes())
+                          row["ok"] = p.returncode == 0 and meta.get("status") == "ok"
+                          if not row["ok"]:
+                              row["error"] = str(meta.get("error") or p.stderr.decode(errors="replace")[-500:] or p.returncode)
+                          else:
+                              a = audit(model, out, require_direct_ptx=True)
+                              over = sum(v[m]["above_rating_plus_1mW_h"]
+                                         for v in a["hvac"]["equipment"].values() for m in ("heating", "cooling"))
+                              balances, coil, supersat, air_excess = a["balances"], a["coil_W"], a["supersat"], a["air_excess"]
+                              finite = all(math.isfinite(v) for v in [*balances, coil, over, supersat, air_excess])
+                              if not finite:
+                                  raise ValueError("Nonfinite audit result")
+                              valid = not (over or supersat or air_excess or coil > .1 or
+                                           any(v > t for v, t in zip(balances, (.01, 1e-8, 1e-6))))
+                              row.update(physical=bool(valid), steps=meta["metrics"]["solve_timesteps"],
+                                         balances=balances, coil=coil, over=int(over),
+                                         supersat=int(supersat), air_excess=int(air_excess))
+                      except Exception as exc:
+                          row["error"] = f"{type(exc).__name__}: {exc}"
+                  if not row["ok"] or not row["physical"]:
+                      row.update(diagnosis(root))
+              rows.append(row)
+              emit("PTX_RESULT", row, "results.jsonl")
+              return row
+          
+          # Frozen held-out parametric design: no previously tuned gap values.
+          # Four density/heat-method pairs in each system/gap, alternating envelope grades.
+          for i, (density, method) in enumerate((("dry", "sensible"), ("dry", "enthalpy"),
+                                                 ("moist", "sensible"), ("moist", "enthalpy"))):
+              grade = 5 + ((gap_index + i + (system == "05p")) % 2)
+              model = prepare(weather, system, grade, gap)
+              sim = model["simulation"]
+              sim.setdefault("coupling", {})["moist_enthalpy_enabled"] = method == "enthalpy"
+              sim.setdefault("log", {})["verbosity"] = 1
+              if density == "moist":
+                  sim.update(ventilation_density="moist", ventilation_opening_density="upwind",
+                             ventilation_balance="mass")
+              key = dict(system=system, gap=gap, grade=grade, density=density, method=method)
+              data = json.dumps(model, ensure_ascii=False, allow_nan=False).encode("utf8")
+              order = ("baseline", "candidate") if (gap_index+i) % 2 == 0 else ("candidate", "baseline")
+              result = {name: run_one(model, data, key, name) for name in order}
+              base, cand = result["baseline"], result["candidate"]
+              assert base["input_sha256"] == cand["input_sha256"]
+              both = all(r["ok"] and r["physical"] for r in result.values())
+              pair = dict(key, input_sha256=base["input_sha256"], baseline_ok=base["ok"],
+                          baseline_physical=base["physical"], candidate_ok=cand["ok"],
+                          candidate_physical=cand["physical"], both_physical=both)
+              if both:
+                  pair.update(elapsed_ratio=cand["elapsed_s"]/base["elapsed_s"],
+                              cpu_ratio=cand["cpu_s"]/base["cpu_s"])
+              pairs.append(pair)
+              emit("PTX_HOLDOUT_PAIR", pair, "pairs.jsonl")
+          
+          assert len(rows) == 8 and len(pairs) == 4
+          assert len({(r["density"],r["method"],r["variant"]) for r in rows}) == 8
+          print("PTX_HOLDOUT_COUNTS", json.dumps({
+              name: {"total": sum(r["variant"] == name for r in rows),
+                     "ok": sum(r["variant"] == name and r["ok"] for r in rows),
+                     "physical": sum(r["variant"] == name and r["ok"] and r["physical"] for r in rows)}
+              for name in binaries}), flush=True)
+          assert all(r["ok"] and r["physical"] for r in rows if r["variant"] == "candidate")
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: holdout-${{ matrix.system }}-${{ matrix.gap }}
+          path: |
+            results.jsonl
+            pairs.jsonl
+          if-no-files-found: error
