@@ -1859,6 +1859,169 @@ void passiveMixingDirectionRows(const Model& model, const Vec& y,
     }
 }
 
+// Eliminate non-adjacent algebraic passive pressure rows at fixed other P/T.
+// Keep the full vector and full physical evaluation for the independent
+// acceptance/commit paths; only the coupled LM unknowns and rows are reduced.
+// Dry density makes each of these scalar mass roots independent of X.
+// No projection of controlled outlets, humidity, or temperatures.
+struct LocalPressureReduction {
+    struct Row {
+        Vertex vertex;
+        int slot;
+        std::vector<Edge> edges;
+    };
+    const Model& model;
+    std::vector<Row> rows;
+    std::vector<int> kept;
+
+    LocalPressureReduction(const Model& m, bool enabled) : model(m) {
+        using FlowCalculation::FlowLaw;
+        using namespace ventilation::flow_curve;
+        if (!enabled || model.duct || runtimeTuning().moistDensity) return;
+        const auto& graph=model.vg;
+        std::vector<std::vector<Edge>> incident(boost::num_vertices(graph));
+        for (auto e : boost::make_iterator_range(boost::edges(graph))) {
+            if (FlowCalculation::resolveFlowLaw(graph[e])==FlowLaw::Disabled) continue;
+            incident[boost::source(e,graph)].push_back(e);
+            incident[boost::target(e,graph)].push_back(e);
+        }
+        std::vector<bool> blocked(incident.size(),false), eliminated(model.np,false);
+        for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
+            const int i=model.pi[v];
+            const auto& node=model.tg[model.plan.thermalIndex[v]];
+            if (i<0 || blocked[v] || node.type!="normal" || node.v!=0. ||
+                incident[v].size()<2) continue;
+            bool eligible=true;
+            for (auto e : incident[v]) {
+                const auto& branch=graph[e];
+                const auto a=boost::source(e,graph), b=boost::target(e,graph);
+                if (a==b || branch.h_from!=0. || branch.h_to!=0.) { eligible=false; break; }
+                const auto law=FlowCalculation::resolveFlowLaw(branch);
+                double coefficient=0.;
+                if (law==FlowLaw::PressureLoss) coefficient=pressureLossCoefficient(branch).value_or(0.);
+                else if (law==FlowLaw::SimpleOpening) coefficient=openingCoefficient(branch);
+                else if (law==FlowLaw::Gap && std::isfinite(branch.n) && branch.n>=0.) coefficient=branch.a;
+                if (!(coefficient>0.) || !std::isfinite(coefficient)) { eligible=false; break; }
+            }
+            if (!eligible) continue;
+            rows.push_back({v,i,std::move(incident[v])});
+            eliminated[i]=true;
+            // Select an independent set: no local root depends on another
+            // eliminated pressure. The original topology and edges remain.
+            for (auto e : rows.back().edges) {
+                blocked[boost::source(e,graph)]=true;
+                blocked[boost::target(e,graph)]=true;
+            }
+        }
+        if (rows.empty()) return;
+        for (int i=0;i<model.np+model.nt;++i)
+            if (i>=model.np || !eliminated[i]) kept.push_back(i);
+    }
+
+    bool project(Vec& y, Result& result) const {
+        for (const auto& row : rows)
+            if (!root(row,y,result)) return false;
+        return true;
+    }
+
+    bool root(const Row& row, Vec& y, Result& result) const {
+        const auto& graph=model.vg;
+        const auto pressure=[&](Vertex v) {
+            return model.pi[v]>=0 ? y[model.pi[v]] : graph[v].current_p;
+        };
+        const auto evaluate=[&](double p) {
+            ++result.pressureRootEvaluations;
+            double residual=0., slope=0.;
+            for (auto e : row.edges) {
+                const auto a=boost::source(e,graph), b=boost::target(e,graph);
+                double ratio;
+                const auto f=evaluateFlow(graph[e],a==row.vertex ? p : pressure(a),
+                    b==row.vertex ? p : pressure(b),model.ventilationTemperature(y,a),
+                    model.ventilationTemperature(y,b),ratio,0.,0.);
+                if (!std::isfinite(f.mass) || !std::isfinite(f.dp) || !(f.dp>0.))
+                    return std::pair<double,double>{INFINITY,0.};
+                residual+=(a==row.vertex ? 1. : -1.)*f.mass;
+                slope+=f.dp;
+            }
+            return std::pair<double,double>{residual,slope};
+        };
+        double lo=INFINITY, hi=-INFINITY;
+        for (auto e : row.edges) {
+            const auto a=boost::source(e,graph), b=boost::target(e,graph);
+            const double p=pressure(a==row.vertex ? b : a);
+            if (!std::isfinite(p)) return false;
+            lo=std::min(lo,p); hi=std::max(hi,p);
+        }
+        const auto finite=[](const auto& f) {
+            return std::isfinite(f.first) && std::isfinite(f.second) && f.second>0.;
+        };
+        const auto left=evaluate(lo), right=evaluate(hi);
+        if (!finite(left) || !finite(right) || left.first>0. || right.first<0.) return false;
+        double best=std::abs(left.first)<=std::abs(right.first) ? lo : hi;
+        double defect=std::min(std::abs(left.first),std::abs(right.first));
+        double p=std::clamp(y[row.slot],lo,hi);
+        // Monotone scalar root with the original branch law. Start from the
+        // current projection, safeguard Newton by bisection, and converge
+        // to representable precision. The original full mass tolerance is
+        // mandatory; the 64-step bound is only for this eliminated scalar.
+        for (int k=0;k<64 && defect!=0.;++k) {
+            const auto f=evaluate(p);
+            if (!finite(f)) return false;
+            if (std::abs(f.first)<defect) { best=p; defect=std::abs(f.first); }
+            if (defect==0.) break;
+            if (f.first<0.) lo=p; else hi=p;
+            if (!(lo<hi) || std::nextafter(lo,hi)==hi) break;
+            double next=p-f.first/f.second;
+            if (next==p && std::abs(f.first)<=massTol) {
+                // Newton's correction is below the representable pressure.
+                break;
+            }
+            if (!(next>lo && next<hi) || !std::isfinite(next))
+                next=lo+(hi-lo)*.5;
+            if (next==lo || next==hi) break;
+            p=next;
+        }
+        if (defect>massTol) return false;
+        y[row.slot]=best;
+        return true;
+    }
+
+    // R(z,p(z)) has derivative R_z-R_p F_p^{-1} F_z. F_p is
+    // diagonal by construction, and the exact full physical mass rows
+    // supply F_z (including the dry density T derivative).
+    bool reduce(Vec& r, Mat& jac, const Evaluation& ev) const {
+        if (rows.empty()) return true;
+        const int n=static_cast<int>(kept.size());
+        Vec reducedResidual(n);
+        Mat reducedJac(n,n);
+        for (const auto& row : rows) {
+            const double diagonal=ev.jac(row.slot,row.slot);
+            if (!(diagonal>0.) || !std::isfinite(diagonal) ||
+                std::abs(ev.residual[row.slot])>massTol) return false;
+            for (const auto& other : rows)
+                if (other.slot!=row.slot && ev.jac(row.slot,other.slot)!=0.) return false;
+        }
+        for (int i=0;i<n;++i) {
+            const int a=kept[i];
+            reducedResidual[i]=r[a];
+            for (int j=0;j<n;++j)
+                reducedJac(i,j)=jac(a,kept[j]);
+        }
+        Vec column(n), tangent(n);
+        for (const auto& row : rows) {
+            const double diagonal=ev.jac(row.slot,row.slot);
+            for (int i=0;i<n;++i) {
+                column[i]=jac(kept[i],row.slot);
+                tangent[i]=ev.jac(row.slot,kept[i])/diagonal;
+            }
+            reducedJac.noalias()-=column*tangent.transpose();
+        }
+        r.swap(reducedResidual);
+        jac.swap(reducedJac);
+        return r.allFinite() && jac.allFinite();
+    }
+};
+
 // A rejected merit lower bound cannot improve after the exact idle hold
 // and full tangent checks. A possible improvement must be re-evaluated
 // from the original merit-accepted X seed, not from the deferred probe.
@@ -1877,12 +2040,18 @@ Evaluation evaluateMeritTrial(const Model& model, const Vec& candidate,
 // Jacobian rows and columns for the linearized least-squares step. Do not
 // use nonlinear acceptance tolerances as linear-system conditioning scales:
 // stiff mass and heat rows can differ by many orders of magnitude.
-bool improve(const Model& model, Vec& y, Evaluation& ev, int size, Result& result, double& damping) {
+bool improve(const Model& model, Vec& y, Evaluation& ev, int size, Result& result, double& damping,
+             const LocalPressureReduction* local = nullptr) {
     const bool coupled = size == y.size();
     Vec r = ev.residual.head(size);
     Mat jac = ev.jac.topLeftCorner(size,size);
     if (!r.allFinite() || !jac.allFinite()) return false;
     if (coupled) passiveMixingDirectionRows(model,y,ev,jac);
+    const bool reduced=coupled && local && !local->rows.empty();
+    if (reduced) {
+        if (!local->reduce(r,jac,ev)) return false;
+        size=static_cast<int>(r.size());
+    }
     for (int i=0; i<size; ++i) {
         const double scale = std::max(1e-12,jac.row(i).cwiseAbs().maxCoeff());
         r[i] /= scale;
@@ -1907,10 +2076,13 @@ bool improve(const Model& model, Vec& y, Evaluation& ev, int size, Result& resul
         const Vec step = augmented.colPivHouseholderQr().solve(rhs).cwiseQuotient(scales);
         for (double scale=1.; scale>=1./65536; scale*=.5) {
             Vec candidate = y;
-            candidate.head(size) += scale*step;
+            if (reduced) {
+                for (int i=0;i<size;++i) candidate[local->kept[i]]+=scale*step[i];
+            } else candidate.head(size) += scale*step;
             if (model.duct && model.duct->useLimitStartup())
                 candidate[model.np+model.nt+1] = std::min(candidate[model.np+model.nt+1],1.);
             if (!valid(candidate,model.nt,model.duct.has_value())) continue;
+            if (reduced && !local->project(candidate,result)) continue;
             const double target=(1.-.1*scale)*before;
             auto trial = evaluateMeritTrial(model,candidate,ev,coupled,target,result);
             const double after = coupled ? trial.norm() : trial.mass / massTol;
@@ -1930,14 +2102,16 @@ struct LmProgress {
     double damping = 1e-20;
 };
 
-bool updateLm(const Model& model, Vec& y, Evaluation& ev, int size, Result& result, LmProgress& state) {
-    return improve(model,y,ev,size,result,state.damping);
+bool updateLm(const Model& model, Vec& y, Evaluation& ev, int size, Result& result, LmProgress& state,
+              const LocalPressureReduction* local = nullptr) {
+    return improve(model,y,ev,size,result,state.damping,local);
 }
 
 // At stagnant or reversed initial flows a mixing or transport row may not
 // exist yet. Seed only P using the same PTX mass rows at the current T,X.
 // Neither this iterate nor its residual can be committed as a solution.
-bool seedPressure(const Model& model, Vec& y, Evaluation& ev, Result& result) {
+bool seedPressure(const Model& model, Vec& y, Evaluation& ev, Result& result,
+                  const LocalPressureReduction& local) {
     if (!model.np) return false;
     Vec seed = y;
     auto mass = model.evaluate(seed,result,true);
@@ -1945,6 +2119,7 @@ bool seedPressure(const Model& model, Vec& y, Evaluation& ev, Result& result) {
     LmProgress progress;
     for (int k=0; k<32 && mass.mass>massTol; ++k)
         if (!updateLm(model,seed,mass,model.np,result,progress)) break;
+    if (!local.project(seed,result)) return false;
     auto trial = model.evaluate(seed,result);
     if (!std::isfinite(trial.norm()) || !(trial.mass < ev.mass)) return false;
     y.swap(seed);
@@ -1952,9 +2127,10 @@ bool seedPressure(const Model& model, Vec& y, Evaluation& ev, Result& result) {
     return true;
 }
 
-Evaluation initialEvaluation(const Model& model, Vec& y, Result& result) {
+Evaluation initialEvaluation(const Model& model, Vec& y, Result& result,
+                             const LocalPressureReduction& local) {
     auto ev = model.evaluate(y,result);
-    if (ev.mass > massTol || !std::isfinite(ev.norm())) seedPressure(model,y,ev,result);
+    if (ev.mass > massTol || !std::isfinite(ev.norm())) seedPressure(model,y,ev,result,local);
     return ev;
 }
 
@@ -2361,10 +2537,11 @@ bool acceptableResidual(const Evaluation& ev, const SimulationConstants& c, bool
 enum class PolishAction { Keep, Refined, Invalid };
 
 PolishAction polishAccepted(const Model& model, Vec& y, Evaluation& ev, Result& result,
-                            LmProgress& progress, const SimulationConstants& c, bool direct, int iteration) {
+                            LmProgress& progress, const SimulationConstants& c, bool direct, int iteration,
+                            const LocalPressureReduction& local) {
     if (iteration >= 100 || ev.norm() <= 1e-3) return PolishAction::Keep;
     const Vec accepted = y;
-    if (updateLm(model,y,ev,y.size(),result,progress) && acceptableResidual(ev,c,direct))
+    if (updateLm(model,y,ev,y.size(),result,progress,&local) && acceptableResidual(ev,c,direct))
         return PolishAction::Refined;
     // Failed polishing may change humidity scratch or the active set.
     // Restore and re-evaluate the accepted vector before the full audit.
@@ -2424,7 +2601,10 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
     ductTrial.restoreNetwork();
     if (!valid(y,n,solveDuct)) return reject("initial_state");
     ductTrial.warmStart();
-    auto ev = initialEvaluation(model,y,result);
+    LocalPressureReduction local(model,coupled && controlOnly != nullptr);
+    result.pressureEliminated=static_cast<int>(local.rows.size());
+    if (!local.project(y,result)) return reject("passive_pressure_root");
+    auto ev = initialEvaluation(model,y,result,local);
     LmProgress progress;
     for (int it=0; it<=100; ++it) {
         result.iterations = it;
@@ -2432,7 +2612,7 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
         result.heatResidual = ev.heat;
         if (!std::isfinite(ev.norm())) return reject("nonfinite_residual");
         if (acceptableResidual(ev,constants,direct)) {
-            const auto polish = polishAccepted(model,y,ev,result,progress,constants,direct,it);
+            const auto polish = polishAccepted(model,y,ev,result,progress,constants,direct,it,local);
             if (polish == PolishAction::Refined) continue;
             if (polish == PolishAction::Invalid) return reject("full_balance");
             if (profile) profile->enter(NewtonProfile::Verify);
@@ -2453,9 +2633,9 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
             return result;
         }
         if (it == 100) break;
-        if (!updateLm(model,y,ev,y.size(),result,progress)) {
+        if (!updateLm(model,y,ev,y.size(),result,progress,&local)) {
             progress = LmProgress();
-            if (ev.mass > massTol && seedPressure(model,y,ev,result)) continue;
+            if (ev.mass > massTol && seedPressure(model,y,ev,result,local)) continue;
             // An infeasible setpoint may require an invalid outlet
             // temperature. A bounded trial must still prove unmet demand.
             ductTrial.failedSetpoint = true;
@@ -2525,7 +2705,9 @@ static void logTrialResult(std::ostream& logs, TrialMode mode, Method method,
              << " provisional=" << (result.provisional ? result.provisional : "none")
              << " mass=" << result.massResidual << " heat=" << result.heatResidual
              << " fullHeat=" << result.fullHeatResidual << " direct=" << (direct && result.accepted)
-             << " stalledRow=" << result.stalledRow << " stalledResidual=" << result.stalledResidual << '\n';
+             << " stalledRow=" << result.stalledRow << " stalledResidual=" << result.stalledResidual
+             << " pEliminated=" << result.pressureEliminated
+             << " pressureRootEvals=" << result.pressureRootEvaluations << '\n';
     if (!result.rejectedLinearization.empty())
         logs << "[PTX rejection linearization]" << result.rejectedLinearization << '\n';
 }
