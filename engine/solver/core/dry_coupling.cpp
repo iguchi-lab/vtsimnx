@@ -1792,13 +1792,145 @@ std::string rejectedLinearization(const Model& model, const Vec& y,
     return out.str();
 }
 
+// Diagnostic only: a head-free passive mass row is monotone in its
+// own pressure at fixed other P/T, with dry density. Examine a local
+// scalar root using the *original* branch law, not a trial replacement.
+// Never change y, the graph, the residual, or the acceptance decision.
+std::string passivePressureRoots(const Model& model, const Vec& y, const Evaluation& ev) {
+    using FlowCalculation::FlowLaw;
+    using namespace ventilation::flow_curve;
+    if (runtimeTuning().moistDensity || !y.allFinite() ||
+        ev.flows.size()!=boost::num_edges(model.vg) || !ev.residual.allFinite() ||
+        !ev.jac.allFinite()) return " passivePressureRoots=unavailable";
+    std::ostringstream out;
+    out.precision(17);
+    std::size_t count=0;
+    const auto pressure=[&](Vertex v) {
+        return model.pi[v]>=0 ? y[model.pi[v]] : model.vg[v].current_p;
+    };
+    for (auto v : boost::make_iterator_range(boost::vertices(model.vg))) {
+        const int slot=model.pi[v];
+        const auto& node=model.tg[model.plan.thermalIndex[v]];
+        if (slot<0 || node.type!="normal" || node.v!=0.) continue;
+        std::vector<std::pair<Edge,std::size_t>> incident;
+        bool eligible=true;
+        double low=INFINITY, high=-INFINITY;
+        std::size_t index=0;
+        for (auto e : boost::make_iterator_range(boost::edges(model.vg))) {
+            const auto a=boost::source(e,model.vg), b=boost::target(e,model.vg);
+            const auto k=index++;
+            if (a!=v && b!=v) continue;
+            const auto& branch=model.vg[e];
+            const auto law=FlowCalculation::resolveFlowLaw(branch);
+            if (model.duct && e==model.duct->fan) { eligible=false; break; }
+            if (law==FlowLaw::Disabled && ev.flows[k].mass==0.) continue;
+            if (a==b || branch.h_from!=0. || branch.h_to!=0.) { eligible=false; break; }
+            double coefficient=0.;
+            if (law==FlowLaw::PressureLoss) coefficient=pressureLossCoefficient(branch).value_or(0.);
+            else if (law==FlowLaw::SimpleOpening) coefficient=openingCoefficient(branch);
+            else if (law==FlowLaw::Gap && std::isfinite(branch.n) && branch.n>=0.) coefficient=branch.a;
+            if (!(coefficient>0.) || !std::isfinite(coefficient)) { eligible=false; break; }
+            const double p=pressure(a==v ? b : a);
+            if (!std::isfinite(p)) { eligible=false; break; }
+            low=std::min(low,p);
+            high=std::max(high,p);
+            incident.emplace_back(e,k);
+        }
+        if (!eligible || incident.size()<2) continue;
+        ++count;
+        struct Local {
+            double residual=0., diagonal=0., temperatureGradientNorm=0.;
+            double nearestSwitch=INFINITY;
+            int reversed=0, zero=0, linearLimit=0;
+            bool valid=true;
+        };
+        const auto evaluate=[&](double p, Vec* gradient) {
+            Local local;
+            if (gradient) gradient->setZero(y.size());
+            for (const auto& [e,k] : incident) {
+                const auto a=boost::source(e,model.vg), b=boost::target(e,model.vg);
+                const double pa=a==v ? p : pressure(a), pb=b==v ? p : pressure(b);
+                const double sign=a==v ? 1. : -1.;
+                double ratio;
+                const auto f=evaluateFlow(model.vg[e],pa,pb,model.ventilationTemperature(y,a),
+                    model.ventilationTemperature(y,b),ratio,
+                    model.humidityAt(ev,model.plan.thermalIndex[a]),
+                    model.humidityAt(ev,model.plan.thermalIndex[b]));
+                if (!std::isfinite(f.mass) || !(f.dp>0.) || !std::isfinite(f.dp) ||
+                    !std::isfinite(f.ts) || !std::isfinite(f.tt)) {
+                    local.valid=false;
+                    return local;
+                }
+                local.residual+=sign*f.mass;
+                local.diagonal+=f.dp;
+                local.reversed+=(f.mass>0. && ev.flows[k].mass<0.) ||
+                                (f.mass<0. && ev.flows[k].mass>0.);
+                local.zero+=pa==pb;
+                local.linearLimit+=std::abs(pa-pb)==pressureLinearLimitPa();
+                local.nearestSwitch=std::min(local.nearestSwitch,
+                    std::min(std::abs(pa-pb),std::abs(std::abs(pa-pb)-pressureLinearLimitPa())));
+                if (!gradient) continue;
+                if (model.pi[a]>=0) (*gradient)[model.pi[a]]+=sign*f.dp;
+                if (model.pi[b]>=0) (*gradient)[model.pi[b]]-=sign*f.dp;
+                if (model.ti[a]>=0) (*gradient)[model.np+model.ti[a]]+=sign*f.ts;
+                if (model.ti[b]>=0) (*gradient)[model.np+model.ti[b]]+=sign*f.tt;
+            }
+            local.valid=std::isfinite(local.residual) && std::isfinite(local.diagonal) &&
+                        local.diagonal>0.;
+            if (gradient) local.temperatureGradientNorm=
+                gradient->segment(model.np,model.nt).norm();
+            return local;
+        };
+        Vec currentGradient, rootGradient;
+        const auto current=evaluate(pressure(v),&currentGradient);
+        auto left=evaluate(low,nullptr), right=evaluate(high,nullptr);
+        out << " passivePressureRoot={node:" << node.key << ",edges:" << incident.size()
+            << ",p:" << pressure(v) << ",lo:" << low << ",hi:" << high
+            << ",currentResidual:" << current.residual << ",originalRow:" << ev.residual[slot];
+        if (!current.valid || !left.valid || !right.valid || left.residual>0. || right.residual<0.) {
+            out << ",status:invalid_bracket}";
+            continue;
+        }
+        const double currentJdiff=(currentGradient.transpose()-ev.jac.row(slot)).cwiseAbs().maxCoeff();
+        double root=std::abs(left.residual)<=std::abs(right.residual) ? low : high;
+        double best=std::min(std::abs(left.residual),std::abs(right.residual));
+        int evaluations=0;
+        // Fixed cap bounds diagnostic work only. No physical solver budget
+        // or tolerance changes; report whether the original massTol is met.
+        for (; evaluations<64 && best!=0.; ++evaluations) {
+            const double mid=low+(high-low)*.5;
+            if (mid==low || mid==high || !std::isfinite(mid)) break;
+            const auto middle=evaluate(mid,nullptr);
+            if (!middle.valid) break;
+            if (std::abs(middle.residual)<best) { root=mid; best=std::abs(middle.residual); }
+            if (middle.residual<0.) low=mid;
+            else high=mid;
+        }
+        const auto local=evaluate(root,&rootGradient);
+        const double localPgradient=local.valid ? rootGradient[slot] : 0.;
+        // The implicit pressure response is -F_z/F_p. At exact flow/head
+        // breakpoints this is only the branch-law-selected one-sided tangent.
+        out << ",status:" << (local.valid && std::abs(local.residual)<=massTol ? "root" : "unresolved")
+            << ",currentJdiff:" << currentJdiff << ",root:" << root
+            << ",rootResidual:" << local.residual << ",rootDp:" << local.diagonal
+            << ",rootGradientDp:" << localPgradient
+            << ",dpdTnorm:" << (local.valid ? local.temperatureGradientNorm/local.diagonal : 0.)
+            << ",reversed:" << local.reversed << ",zeroHead:" << local.zero
+            << ",linearLimit:" << local.linearLimit << ",nearestSwitchPa:" << local.nearestSwitch
+            << ",bisect:" << evaluations << '}';
+    }
+    out << " passivePressureRootCount=" << count;
+    return out.str();
+}
+
 // A rejected PTX iterate has no physical signed load. Report only the
 // affected controlled units; the outer controller may choose a bounded
 // numerical fan probe, or reject if its search already owns the command.
 void recordNumericalRetry(const Model& model, const Vec& y, const Evaluation& ev, Result& result) {
     const char* trace = std::getenv("VTSIMNX_PTX_REJECTION_DIAGNOSTIC");
     if (trace && std::string_view(trace) == "1")
-        result.rejectedLinearization = rejectedLinearization(model,y,ev,ev.jac.fullPivLu());
+        result.rejectedLinearization = rejectedLinearization(model,y,ev,ev.jac.fullPivLu()) +
+            passivePressureRoots(model,y,ev);
     for (int i : model.outlets) {
         const auto v = model.retained[i];
         if (aircon::airflow::isDuctCentralModel(model.tg[v]))
