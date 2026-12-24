@@ -60,8 +60,10 @@ const char* moistPtMode(const SimulationConstants& c) {
     // The energy equation is selected by input. Only the numerical method
     // defaults to PTX. An explicit 0 retains a sequential reference.
     const char* mode = canonicalMode(std::getenv("VTSIMNX_BETA_MOIST_PT"));
+    if (!supportsWaterElimination(c)) return nullptr;
+    if (mode && std::string_view(mode) == "newton_pt") return mode;
     if (mode && std::string_view(mode) != "newton_moist_coupled") return nullptr;
-    return supportsWaterElimination(c) ? "newton_moist_coupled" : nullptr;
+    return "newton_moist_coupled";
 }
 
 } // namespace

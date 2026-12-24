@@ -1851,10 +1851,23 @@ static bool supportsTrial(const SimulationConstants& c, Method method, bool duct
     return c.pressureCalc && c.temperatureCalc && (!c.humidityCalc || method == Method::CoupledNewton);
 }
 
+// Keep the proven #418 fixed-X scope. Other moist topologies use the
+// ordinary coupled iteration rather than a second equipment/HRV model.
+static bool supportsFixedHumidity(const SimulationConstants& c, const ThermalNetwork& thermal) {
+    if (!supportsWaterElimination(c) || !c.moistEnthalpyEnabled ||
+        c.ventilationMoistDensity || c.concentrationCalc) return false;
+    const auto& g = thermal.getGraph();
+    if (boost::num_vertices(g) > kReducedUnknownLimit) return false;
+    for (auto v : boost::make_iterator_range(boost::vertices(g)))
+        if (g[v].type == "aircon" || g[v].type == "hrv" || g[v].type == "layer") return false;
+    return true;
+}
+
 static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
                const SimulationConstants& constants, Method method, NewtonProfile* profile, bool solveDuct = false,
                bool refresh = false, HumidityNetwork* humidity = nullptr,
-               const std::vector<double>* appliedPhaseHeat = nullptr, bool* controlOnly = nullptr) {
+               const std::vector<double>* appliedPhaseHeat = nullptr, bool* controlOnly = nullptr,
+               bool fixedHumidity = false) {
     Result result;
     const auto reject = [&](const char* reason) {
         result.rejection = reason;
@@ -1863,15 +1876,17 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
     const bool coupled = method == Method::CoupledNewton;
     // For sensible heat with fixed density the X block is downstream of P,T.
     // Eliminate X inside Newton whenever pressure or heat depends on it.
-    const bool eliminateWater = constants.needsCoupledHumidity();
+    const bool fixedMoist = fixedHumidity && constants.needsCoupledHumidity();
+    const bool eliminateWater = constants.needsCoupledHumidity() && !fixedMoist;
     if (!supportsTrial(constants,method,solveDuct)) return reject("unsupported_mode");
+    if (fixedMoist && !supportsFixedHumidity(constants,thermal)) return reject("pt_ineligible");
     auto& graph = vent.getGraph();
     const bool direct = isDirectMethod(method);
     if (direct && (!(constants.ventilationTolerance > 0) ||
                    !(effectiveThermalBalanceToleranceW(constants) > 0))) return reject("invalid_tolerance");
     ventilation::flow_curve::applySimulationTuning(constants);
-    Model model(vent,thermal,eliminateWater);
-    if (eliminateWater && !model.prepareMoist(thermal,constants)) return reject("moist_ineligible");
+    Model model(vent,thermal,eliminateWater || fixedMoist);
+    if ((eliminateWater || fixedMoist) && !model.prepareMoist(thermal,constants)) return reject("moist_ineligible");
     if (eliminateWater && !model.prepareReducedHumidity(thermal,constants,humidity,appliedPhaseHeat))
         return reject("humidity_elimination_ineligible");
     if (!model.build(thermal,result,coupled,profile)) return reject("model_build");
@@ -1953,12 +1968,12 @@ bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
     const char* flag = std::getenv("VTSIMNX_NEWTON_PROFILE");
     if (flag && std::string_view(flag)=="1") profile.emplace();
     Result result;
-    if (mode.moist() != constants.needsCoupledHumidity())
+    if (!mode.fixedHumidity() && mode.moist() != constants.needsCoupledHumidity())
         result.rejection = "unsupported_mode";
     else
         result = solveTrial(vent, thermal, constants, *method,
                                    profile ? &*profile : nullptr, solveDuct,
-                                   refreshLimit && *refreshLimit, humidity, appliedPhaseHeat, controlOnly);
+                                   refreshLimit && *refreshLimit, humidity, appliedPhaseHeat, controlOnly, mode.fixedHumidity());
     if (profile) profile->enter(NewtonProfile::Control);
     if (downstreamHumidity && result.accepted) {
         // Update latent boundaries with the same eta_x and recovery mode as

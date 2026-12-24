@@ -587,6 +587,19 @@ void moistDirect(SimulationConstants c) {
     for (auto v : boost::make_iterator_range(boost::vertices(thermal.getGraph())))
         history[v]=thermal.getGraph()[v].current_x;
     thermal.setMoistEnthalpyHumidityXn(history);
+    setenv("VTSIMNX_BETA_MOIST_PT","newton_pt",1);
+    check(std::string(selectedMode(vent,thermal,c)) == "newton_pt", "explicit fixed-X PT");
+    const char* ptRejection = nullptr;
+    check(!tryPrediction(vent,thermal,unsupported,logs,TrialMode("newton_pt"),&ptRejection) &&
+          ptRejection && std::string(ptRejection)=="pt_ineligible" && a.current_p==3.,
+          "unsupported fixed-X PT rejects without committing pressure");
+    check(tryPrediction(vent,thermal,c,logs,TrialMode(selectedMode(vent,thermal,c))),
+          "fixed-X PT uses the same enthalpy balance");
+    check(std::abs(a.current_p-4.)<1e-6 &&
+          std::abs(archenv::total_enthalpy_from_x(room.current_t,room.current_x) -
+                   archenv::total_enthalpy_from_x(24.,.010))<1e-4 &&
+          room.current_x==.008 && a.current_x==.008, "PT solves P/T without changing X");
+    unsetenv("VTSIMNX_BETA_MOIST_PT");
     const auto coupled=predict(vent,thermal,c,Method::CoupledNewton);
     check(coupled.accepted && coupled.humidities==1 && coupled.fullHeatResidual<1e-5,
           "actual reduced P/T/X solve");

@@ -19,7 +19,8 @@ struct TrialMode {
     explicit TrialMode(const char* raw = nullptr) : name(raw ? raw : "") {}
     bool automatic() const { return name == "auto_hvac"; }
     bool moist() const { return name == "newton_moist_coupled"; }
-    bool coupled() const { return automatic() || moist() || name == "newton_hvac"; }
+    bool fixedHumidity() const { return name == "newton_pt"; }
+    bool coupled() const { return automatic() || moist() || fixedHumidity() || name == "newton_hvac"; }
     std::optional<Method> method() const;
 };
 
