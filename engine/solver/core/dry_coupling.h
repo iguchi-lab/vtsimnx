@@ -62,6 +62,8 @@ struct Result {
     std::string rejectedLinearization; // diagnostic only, never used for control
     std::string stalledRow;
     double stalledResidual = 0.0;
+    int pressureEliminated = 0;
+    int pressureRootEvaluations = 0;
 };
 
 // Warm starts only seed ventilation. DirectNewton and CoupledNewton also commit thermal unknowns
