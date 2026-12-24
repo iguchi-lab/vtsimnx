@@ -58,6 +58,11 @@ void accumulateTimestepMetrics(TimestepSolveMetrics& runMetrics, const TimestepS
     runMetrics.solveTimesteps += stepMetrics.solveTimesteps;
     runMetrics.outerIterationsGe3 += stepMetrics.outerIterationsGe3;
     runMetrics.coupledIterations += stepMetrics.coupledIterations;
+    runMetrics.stopTrialSteps += stepMetrics.stopTrialSteps;
+    runMetrics.stopTrialIterations += stepMetrics.stopTrialIterations;
+    runMetrics.stopTrialMainIterations += stepMetrics.stopTrialMainIterations;
+    runMetrics.stopTrialMs += stepMetrics.stopTrialMs;
+    runMetrics.stopTrialMainMs += stepMetrics.stopTrialMainMs;
     runMetrics.pressureSolveCalls += stepMetrics.pressureSolveCalls;
     runMetrics.pressureCeresIterations += stepMetrics.pressureCeresIterations;
     runMetrics.pressureFallbackCount += stepMetrics.pressureFallbackCount;

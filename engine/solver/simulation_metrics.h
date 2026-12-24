@@ -96,6 +96,9 @@ struct TimestepSolveMetrics {
     double thermalMs = 0.0;
     double humidityMs = 0.0;
     double airconMs = 0.0;
+    // Only steps with a dual-setpoint AUTO stop trial. Main iterations include retries.
+    std::size_t stopTrialSteps = 0, stopTrialIterations = 0, stopTrialMainIterations = 0;
+    double stopTrialMs = 0.0, stopTrialMainMs = 0.0;
 
     const char* autoRejection = nullptr;
     nlohmann::json autoBreakdown;
@@ -163,6 +166,12 @@ struct TimestepSolveMetrics {
             {"off_outlet_retry_accepted", offOutletRetryAccepted},
             {"off_outlet_retry_rejected", offOutletRetryRejected},
         };
+        if (stopTrialSteps) {
+            j["auto_stop_trial"] = {{"steps", stopTrialSteps}, {"trial_ms", stopTrialMs},
+                                    {"trial_coupled_iterations", stopTrialIterations},
+                                    {"main_ms", stopTrialMainMs},
+                                    {"main_coupled_iterations", stopTrialMainIterations}};
+        }
         if (autoSteps) {
             j["auto_hvac"] = {{"steps", autoSteps}, {"sequential", autoSteps-autoSelected},
                               {"newton_selected", autoSelected}, {"newton_attempted", autoTrials},

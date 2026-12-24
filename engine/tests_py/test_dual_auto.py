@@ -75,6 +75,15 @@ def test_stop_trial_keeps_newton_available(ambient, target, mode, tmp_path, monk
         rejected = {k for state in stats["by_state"].values() for k in state}
         assert not rejected & {"timestep_retry", "cooldown"}, stats
         assert stats["newton_accepted"] == steps, stats
+        profile = out["metrics"].get("auto_stop_trial")
+        if name == "auto":
+            assert profile["steps"] == steps
+            assert profile["trial_coupled_iterations"] > 0
+            assert profile["main_coupled_iterations"] == out["metrics"]["coupled_iterations"]
+            assert np.isfinite(profile["trial_ms"]) and profile["trial_ms"] > 0
+            assert np.isfinite(profile["main_ms"]) and profile["main_ms"] > 0
+        else:
+            assert profile is None
         return {field: read_series(art, out, field, key) for field, key in [
             ("thermal_temperature", "room"), ("aircon_operating_mode", "AC"), ("aircon_power", "AC")]}
 
