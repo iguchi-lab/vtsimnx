@@ -68,7 +68,12 @@ def test_heat_driven_fan(solver, joint, reference, cooling, tmp_path, monkeypatc
     if return_loss:
         heat += 40. * (series("thermal_temperature", "return")[:-1] - np.asarray(ambient[:-1]))
     np.testing.assert_allclose(series("thermal_temperature", "room")[:-1], 27., atol=1e-4)
-    np.testing.assert_allclose(series("aircon_sensible_heat", "AC")[:-1], heat, atol=0.01)
+    # The room uses dry sensible heat, while the actual coil uses moist-air
+    # enthalpy. All nodes have X=0.005, so the coil is purely sensible, with
+    # cp_moist = cp_dry + cp_v * X. Keep the fan law on the room heat demand.
+    coil_heat = heat * (1006. + 1846. * 0.005) / 1006.
+    np.testing.assert_allclose(series("aircon_sensible_heat", "AC")[:-1], coil_heat, atol=0.01)
+    np.testing.assert_allclose(series("aircon_latent_heat", "AC")[:-1], 0., rtol=0., atol=0.01)
     speed = heat / (7664.646 if cooling else 7733.992)
     rise = (series("vent_pressure", "AC") - series("vent_pressure", "return"))[:-1]
     # Independent low-pressure segment of the scaled fan curve.
@@ -85,4 +90,14 @@ def test_heat_driven_fan(solver, joint, reference, cooling, tmp_path, monkeypatc
         ret = series("thermal_temperature", "return")[:-1]
         np.testing.assert_allclose(1.2 * 1006. * flow[:-1] * (supply - ret),
                                    -heat if cooling else heat, atol=0.01)
+    # Independent coil ledger for every numerical route. Check actual
+    # inlet/outlet states rather than using the controller's reported duty.
+    ti = series("thermal_temperature", "return")[:-1]
+    to = series("thermal_temperature", "AC")[:-1]
+    xi = series("humidity_x", "return")[:-1]
+    xo = series("humidity_x", "AC")[:-1]
+    mass = series("vent_mass_flow_rate", "return->AC")[:-1]
+    hi = 1006. * ti + (2500800. + 1846. * ti) * xi
+    ho = 1006. * to + (2500800. + 1846. * to) * xo
+    np.testing.assert_allclose(mass * np.abs(ho-hi), coil_heat, atol=0.01)
     assert abs(flow[-1]) < 1e-4
