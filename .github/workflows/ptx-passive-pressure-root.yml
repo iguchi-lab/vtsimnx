@@ -1,0 +1,219 @@
+name: PTX passive pressure root diagnostic
+on:
+  push:
+    branches: ["ptx-passive-pressure-root-validation"]
+permissions:
+  contents: read
+  actions: read
+env:
+  CCACHE_DIR: ${{ github.workspace }}/.ccache
+  CCACHE_MAXSIZE: 500M
+  CCACHE_COMPILERCHECK: content
+jobs:
+  cpp-solver:
+    name: C++ solver build + CTest
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: e3e9808581e0de6062c6b3daba08edf1c437e1c7
+
+      - name: Verify source identity
+        run: test "$(git rev-parse HEAD)" = e3e9808581e0de6062c6b3daba08edf1c437e1c7
+
+      - name: Install build deps
+        run: |
+          VTSIMNX_APT_CLEAN=0 bash engine/scripts/install_solver_apt_deps.sh
+          sudo apt-get install -y --no-install-recommends ccache
+
+      - name: Restore compiler cache
+        uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: ccache-release-${{ hashFiles('engine/solver/**', 'engine/acmodel/**', 'engine/archenv/**') }}
+          restore-keys: ccache-release-
+
+      - name: Configure
+        working-directory: engine
+        env:
+          CMAKE_C_COMPILER_LAUNCHER: ccache
+          CMAKE_CXX_COMPILER_LAUNCHER: ccache
+        run: |
+          cmake -S solver -B build-solver \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DVTSIMNX_BUILD_CPP_TESTS=ON
+
+      - name: Build
+        working-directory: engine
+        run: |
+          cmake --build build-solver -j"$(nproc)"
+          ldd build/vtsimnx_solver | tee build/linked-libraries.txt
+          if grep -Ei 'libceres|not found' build/linked-libraries.txt; then exit 1; fi
+          ccache --show-stats
+
+      - name: CTest
+        working-directory: engine
+        run: ctest --test-dir build-solver --output-on-failure --timeout 300
+
+      - name: Upload tested solver
+        uses: actions/upload-artifact@v4
+        with:
+          name: solver-release
+          path: engine/build/vtsimnx_solver
+          if-no-files-found: error
+
+  diagnostic:
+    needs: cpp-solver
+    name: Passive pressure root 05p ${{ matrix.gap }} G${{ matrix.grade }} ${{ matrix.density }} ${{ matrix.method }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include:
+          - {gap: "2", grade: 4, density: dry, method: enthalpy}
+    env:
+      HOUSE_SYSTEM: "05p"
+      GAP_SCALE: ${{ matrix.gap }}
+      GRADE: ${{ matrix.grade }}
+      DENSITY: ${{ matrix.density }}
+      HEAT_METHOD: ${{ matrix.method }}
+      PYTHONPATH: ".:engine"
+      VTSIMNX_PTX_REJECTION_DIAGNOSTIC: "1"
+      PYTHONHASHSEED: "0"
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 5395033f19455a331e8051bfd8736955c1cd91fe
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          name: solver-release
+          path: candidate
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 51498320923
+          name: lm-trace-${{ matrix.gap }}-${{ matrix.grade }}-${{ matrix.density }}-${{ matrix.method }}
+          path: fixed
+      - name: Install dependencies and check identities
+        run: |
+          test "$(git rev-parse HEAD)" = 5395033f19455a331e8051bfd8736955c1cd91fe
+          bash engine/scripts/install_solver_apt_deps.sh
+          python -m pip install ".[dev,engine]"
+          chmod +x candidate/vtsimnx_solver
+          sha256sum candidate/vtsimnx_solver
+          strings candidate/vtsimnx_solver | grep PTX_ONLY
+      - name: Verify fixed input and audit original PTX physics
+        run: |
+          python - <<'PY'
+          import hashlib
+          import json
+          import math
+          import os
+          from pathlib import Path
+          import resource
+          import subprocess
+          import tempfile
+          import time
+          from scripts.verify_tokyo_matrix import audit
+
+          key = dict(system=os.environ["HOUSE_SYSTEM"], gap=float(os.environ["GAP_SCALE"]),
+                     grade=int(os.environ["GRADE"]), density=os.environ["DENSITY"],
+                     method=os.environ["HEAT_METHOD"])
+          data = Path("fixed/input.json").read_bytes()
+          model = json.loads(data)
+          exe = Path("candidate/vtsimnx_solver").resolve()
+          row = dict(key, source_sha="e3e9808581e0de6062c6b3daba08edf1c437e1c7",
+                     binary_sha256=hashlib.sha256(exe.read_bytes()).hexdigest(),
+                     input_sha256=hashlib.sha256(data).hexdigest(), ok=False, physical=False)
+          Path("input.json").write_bytes(data)
+          expected = {
+              (1.5, 6, "moist", "enthalpy"): "37b8859162a6b68baad1420fba4cebfef03dd8ba61ad1d00414337c8ed5d2149",
+              (4, 7, "dry", "enthalpy"): "ef6c13072ad9bef5ba9baf74a7710d6745bf4f40466ce51b67478f273db18d10",
+              (2, 4, "dry", "enthalpy"): "31374056d6fda64632ad021f820930e068ff2c3dda318a92c250a95ff5e62737",
+              (8, 4, "moist", "enthalpy"): "8c014a43159066eaf7aa8b237c567d575de5396ef46a682bf6908d699731ed57",
+              (0, 4, "dry", "enthalpy"): "4a95731027581dfa5e466577bb076096a6658ded15d1eed5ce60dc847c2951e1",
+              (8, 6, "dry", "sensible"): "6b834ed8c38aac8216fac1ff39e69e810ce10e28b1abe073e9f146df3f17a5f4",
+          }[(key["gap"],key["grade"],key["density"],key["method"])]
+          row["expected_input_sha256"] = expected
+          if row["input_sha256"] != expected:
+              row["error"] = "fixed input SHA mismatch"
+              result=json.dumps(row,ensure_ascii=False,allow_nan=False)
+              Path("results.jsonl").write_text(result+"\n")
+              print("PTX_RESULT",result,flush=True)
+              raise ValueError(row["error"])
+          def cpu():
+              r=resource.getrusage(resource.RUSAGE_CHILDREN)
+              return r.ru_utime+r.ru_stime
+          with tempfile.TemporaryDirectory() as tmp:
+              root=Path(tmp)
+              (root/"input.json").write_bytes(data)
+              start, start_cpu=time.perf_counter(), cpu()
+              p=None
+              try:
+                  p=subprocess.run([str(exe),"input.json","output.json"],cwd=root,
+                                   capture_output=True,timeout=900)
+              except subprocess.TimeoutExpired:
+                  row["error"]="timeout"
+              except OSError as exc:
+                  row["error"]=str(exc)
+              row.update(elapsed_s=time.perf_counter()-start,cpu_s=cpu()-start_cpu)
+              if p is not None:
+                  try:
+                      out=root/"output.json"
+                      meta=json.loads(out.read_bytes())
+                      row["ok"]=p.returncode==0 and meta.get("status")=="ok"
+                      if not row["ok"]:
+                          row["error"]=str(meta.get("error") or p.stderr.decode(errors="replace")[-500:] or p.returncode)
+                      else:
+                          a=audit(model,out,require_direct_ptx=True)
+                          over=sum(v[m]["above_rating_plus_1mW_h"] for v in a["hvac"]["equipment"].values()
+                                   for m in ("heating","cooling"))
+                          b,coil,ss,ae=a["balances"],a["coil_W"],a["supersat"],a["air_excess"]
+                          if not all(math.isfinite(v) for v in [*b,coil,over,ss,ae]):
+                              raise ValueError("Nonfinite audit")
+                          row.update(physical=bool(not(over or ss or ae or coil>.1 or
+                                     any(v>t for v,t in zip(b,(.01,1e-8,1e-6))))),
+                                     steps=meta["metrics"]["solve_timesteps"],balances=b,coil=coil,
+                                     over=int(over),supersat=int(ss),air_excess=int(ae))
+                  except Exception as exc:
+                      row["error"]=f"{type(exc).__name__}: {exc}"
+              last=trial=linear=""
+              steps=0
+              root_traces=[]
+              for log in root.rglob("solver.log"):
+                  with log.open(errors="replace") as stream:
+                      for line in stream:
+                          if "[ts=" in line:
+                              last=line.strip()[-400:]
+                          if "[beta-coupling]" in line:
+                              trial=line.strip()[-1000:]
+                          if "[PTX rejection linearization]" in line:
+                              linear=line.strip()
+                              if "passivePressureRoot" in line:
+                                  root_traces.append(line.strip())
+                          if "タイムステップ終了" in line:
+                              steps+=1
+              Path("pressure-roots.log").write_text("\n".join(root_traces)+"\n" if root_traces else "")
+              row.update(logged_steps=steps,last=last,trial=trial,linear=linear,root_trace_count=len(root_traces))
+          result=json.dumps(row,ensure_ascii=False,allow_nan=False)
+          Path("results.jsonl").write_text(result+"\n")
+          print("PTX_RESULT",result,flush=True)
+          assert row["ok"] and row["physical"] and row["steps"] == 9168 and row["logged_steps"] == 9168
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: passive-pressure-root-${{ matrix.gap }}-${{ matrix.grade }}-${{ matrix.density }}-${{ matrix.method }}
+          path: |
+            results.jsonl
+            input.json
+            pressure-roots.log
+          if-no-files-found: error
