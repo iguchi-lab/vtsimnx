@@ -1,7 +1,6 @@
 """builder 前後でもキャンセルを受理する。"""
 from __future__ import annotations
 
-import os
 from pathlib import Path
 import subprocess
 import sys
@@ -53,31 +52,38 @@ def test_cleanup_in_another_process_during_builder_log_mkdir(tmp_path, monkeypat
     rid = "cancel-race"
     run_dir = tmp_path / "work" / "runs" / rid
     cancel = threading.Event()
-    mkdir = os.mkdir
+    mkdir = Path.mkdir
+    is_dir = Path.is_dir
+    checking = False
     cleaned = False
 
     def mkdir_with_foreign_cleanup(path, *args, **kwargs):
-        nonlocal cleaned
+        nonlocal checking
+        previous = checking
+        checking = path == run_dir and path.exists()
         try:
             return mkdir(path, *args, **kwargs)
-        except FileExistsError:
-            if Path(path) == run_dir and not cleaned:
-                # pathlib checks is_dir() after catching this exception.
-                # Make the cleaner run in that precise window, with its own
-                # process-local _active_runs registry.
-                cleaned = True
-                subprocess.run(
-                    [
-                        sys.executable, "-c",
-                        "import sys; from pathlib import Path; "
-                        "sys.path.insert(0, sys.argv[1]); "
-                        "from app import solver_runner as sr; "
-                        "sr.BASE_DIR = Path(sys.argv[2]); sr.cleanup_work_ephemera()",
-                        str(Path(sr.__file__).resolve().parents[1]), str(tmp_path),
-                    ],
-                    cwd=tmp_path, check=True, capture_output=True, text=True, timeout=30,
-                )
-            raise
+        finally:
+            checking = previous
+
+    def is_dir_with_foreign_cleanup(path):
+        nonlocal cleaned
+        # Python 3.10 caches the os.mkdir accessor; hook the subsequent
+        # pathlib is_dir() check in all supported Python versions instead.
+        if checking and path == run_dir and not cleaned:
+            cleaned = True
+            subprocess.run(
+                [
+                    sys.executable, "-c",
+                    "import sys; from pathlib import Path; "
+                    "sys.path.insert(0, sys.argv[1]); "
+                    "from app import solver_runner as sr; "
+                    "sr.BASE_DIR = Path(sys.argv[2]); sr.cleanup_work_ephemera()",
+                    str(Path(sr.__file__).resolve().parents[1]), str(tmp_path),
+                ],
+                cwd=tmp_path, check=True, capture_output=True, text=True, timeout=30,
+            )
+        return is_dir(path)
 
     def fake_build(*args, **kwargs):
         cancel.set()
@@ -86,7 +92,8 @@ def test_cleanup_in_another_process_during_builder_log_mkdir(tmp_path, monkeypat
     def fake_solver(*args, **kwargs):
         raise AssertionError("solver must not run")
 
-    monkeypatch.setattr(os, "mkdir", mkdir_with_foreign_cleanup)
+    monkeypatch.setattr(Path, "mkdir", mkdir_with_foreign_cleanup)
+    monkeypatch.setattr(Path, "is_dir", is_dir_with_foreign_cleanup)
     monkeypatch.setattr(sim_svc, "build_config_with_warning_details", fake_build)
     monkeypatch.setattr(sim_svc, "run_solver", fake_solver)
     with pytest.raises(SimulationCancelled, match="builder"):
