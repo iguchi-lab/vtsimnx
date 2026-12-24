@@ -2,7 +2,7 @@ name: HRV 743 focused undamped temperature correction
 on:
   push:
     branches: ["hrv-boundary-pressure-refinement-743"]
-    paths: ["engine/solver/**"]
+    paths: [".github/workflows/hrv-743-focused.yml", "engine/solver/**"]
 permissions:
   contents: read
   actions: read
@@ -36,7 +36,11 @@ jobs:
           name: hrv-743-focused-repro
           path: saved
       - name: Install dependencies
+        timeout-minutes: 5
         run: |
+          # Avoid the runner's stalled mirror+file Azure HTTP endpoint.
+          sudo sed -i -E 's#^URIs:.*#URIs: https://archive.ubuntu.com/ubuntu#' /etc/apt/sources.list.d/ubuntu.sources
+          printf '%s\n' 'Acquire::http::Timeout "25";' 'Acquire::https::Timeout "25";' 'Acquire::Retries "1";' | sudo tee /etc/apt/apt.conf.d/99vtsimnx-timeout
           VTSIMNX_APT_CLEAN=0 bash engine/scripts/install_solver_apt_deps.sh
           sudo apt-get install -y --no-install-recommends ccache
           python -m pip install ".[dev,engine]"
