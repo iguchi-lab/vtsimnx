@@ -369,16 +369,10 @@ static void resetAttemptMetrics(simulation::TimestepSolveMetrics& metrics) {
     const bool selected = metrics.autoNewton && !metrics.autoAttempted;
     const bool attempted = metrics.autoAttempted;
     const char* rejection = metrics.autoRejection;
-    const auto stopTrialSteps = metrics.stopTrialSteps;
-    const auto stopTrialIterations = metrics.stopTrialIterations;
-    const auto stopTrialMainIterations = metrics.stopTrialMainIterations +
-        (stopTrialSteps ? metrics.coupledIterations : 0);
-    const auto stopTrialMs = metrics.stopTrialMs;
+    auto stopTrial = metrics.stopTrial;
+    stopTrial.recordMainAttempt(metrics.coupledIterations);
     metrics.reset();
-    metrics.stopTrialSteps = stopTrialSteps;
-    metrics.stopTrialIterations = stopTrialIterations;
-    metrics.stopTrialMainIterations = stopTrialMainIterations;
-    metrics.stopTrialMs = stopTrialMs;
+    metrics.stopTrial = stopTrial;
     metrics.autoNewton = selected;
     metrics.autoAttempted = attempted;
     metrics.autoRejection = attempted && !rejection ? "timestep_retry" : rejection;
@@ -663,11 +657,11 @@ void simulation::detail::solveIntoScratch(simulation::Context& ctx, TimestepResu
     metrics->offOutletRetryRejected = 0;
     const auto begin = std::chrono::steady_clock::now();
     const auto finalizeStopTrialMain = [&] {
-        if (!metrics->stopTrialSteps) return;
+        if (!metrics->stopTrial.steps) return;
         const auto totalMs = std::chrono::duration<double, std::milli>(
             std::chrono::steady_clock::now() - begin).count();
-        metrics->stopTrialMainMs = totalMs - metrics->stopTrialMs;
-        metrics->stopTrialMainIterations += metrics->coupledIterations;
+        metrics->stopTrial.mainMs = totalMs - metrics->stopTrial.trialMs;
+        metrics->stopTrial.recordMainAttempt(metrics->coupledIterations);
     };
     struct TimestepAttemptStart {
         CoupledNetworkRuntimeState& network;  // 毎ステップ確保し直さず使い回す
@@ -744,9 +738,9 @@ void simulation::detail::solveIntoScratch(simulation::Context& ctx, TimestepResu
             unit.current_pre_temp = unit.current_requested_pre_temp = mode == Mode::Cooling ? cool : heat;
             if (mode == Mode::Off) unit.on = false;
         }
-        metrics->stopTrialSteps = 1;
-        metrics->stopTrialIterations = metrics->coupledIterations;
-        metrics->stopTrialMs = std::chrono::duration<double, std::milli>(
+        metrics->stopTrial.steps = 1;
+        metrics->stopTrial.trialIterations = metrics->coupledIterations;
+        metrics->stopTrial.trialMs = std::chrono::duration<double, std::milli>(
             std::chrono::steady_clock::now() - trialBegin).count();
         // The next attempt starts the main iteration tally, not a retry of the trial.
         metrics->coupledIterations = 0;
