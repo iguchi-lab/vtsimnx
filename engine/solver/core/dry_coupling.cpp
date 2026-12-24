@@ -1955,7 +1955,12 @@ struct LocalPressureReduction {
         const auto finite=[](const auto& f) {
             return std::isfinite(f.first) && std::isfinite(f.second) && f.second>0.;
         };
-        const auto left=evaluate(lo), right=evaluate(hi);
+        // Reuse a bracket evaluation only at exactly the same pressure,
+        // including its zero sign. No root tolerance or trajectory changes.
+        const auto samePressure=[](double a, double b) {
+            return a==b && std::signbit(a)==std::signbit(b);
+        };
+        const auto left=evaluate(lo), right=samePressure(lo,hi) ? left : evaluate(hi);
         if (!finite(left) || !finite(right) || left.first>0. || right.first<0.) return false;
         double best=std::abs(left.first)<=std::abs(right.first) ? lo : hi;
         double defect=std::min(std::abs(left.first),std::abs(right.first));
@@ -1968,7 +1973,8 @@ struct LocalPressureReduction {
         // near zero pressure difference, so bisect unless |F| halves.
         double previous=INFINITY;
         for (int k=0;k<200 && defect!=0.;++k) {
-            const auto f=evaluate(p);
+            const auto f=k==0 && samePressure(p,lo) ? left :
+                         k==0 && samePressure(p,hi) ? right : evaluate(p);
             if (!finite(f)) return false;
             if (std::abs(f.first)<defect) { best=p; defect=std::abs(f.first); }
             if (defect==0.) break;
