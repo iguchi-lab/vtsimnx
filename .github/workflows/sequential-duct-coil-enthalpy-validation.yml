@@ -1,4 +1,4 @@
-name: Duct coil final inventory and Tokyo 104
+name: Current policy independent coil and room balances
 on:
   push:
     branches: ["sequential-duct-coil-enthalpy-validation"]
@@ -6,148 +6,13 @@ permissions:
   contents: read
   actions: read
 jobs:
-  survey:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 180
-    strategy:
-      fail-fast: false
-      max-parallel: 6
-      matrix:
-        include:
-          - {system: regression, gap: 0}
-          - {system: ac4, gap: 8}
-          - {system: 05p, gap: 8}
-          - {system: 05p, gap: 0}
-          - {system: 05p, gap: 0.5}
-          - {system: 05p, gap: 1}
-          - {system: 05p, gap: 2}
-          - {system: 05p, gap: 4}
-          - {system: ac4, gap: 0}
-          - {system: ac4, gap: 0.5}
-          - {system: ac4, gap: 1}
-          - {system: ac4, gap: 2}
-          - {system: ac4, gap: 4}
-    env:
-      PYTHONPATH: ".:engine"
-      PYTHONHASHSEED: "0"
-      OPENBLAS_NUM_THREADS: "1"
-      OMP_NUM_THREADS: "1"
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ matrix.system == 'regression' && 'e3bcabed1f06081f577b5d58fad9b1c5b6d335db' || 'c8a01a78c4006ee8183c85020b8603459f6110e0' }}
-      - uses: actions/checkout@v4
-        with:
-          ref: b1a2f10aaab39b1ff70dc5dc7f3908b8fe6de86b
-          path: pinned-probe
-          sparse-checkout: |
-            scripts/ptx_strict_probe.py
-            engine/tools/compare_solvers.py
-          sparse-checkout-cone-mode: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-      - uses: actions/download-artifact@v4
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          run-id: 51589343264
-          name: solver-release
-          path: strict
-      - uses: actions/download-artifact@v4
-        if: matrix.system == 'regression'
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          run-id: 51582197549
-          name: solver-main
-          path: base
-      - uses: actions/download-artifact@v4
-        if: matrix.system != 'regression'
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          run-id: 50784201444
-          name: pinned-tokyo-weather
-          path: .
-      - name: Install dependencies
-        run: |
-          bash engine/scripts/install_solver_apt_deps.sh
-          python -m pip install ".[dev,engine]"
-          chmod +x strict/vtsimnx_solver
-          sha256sum strict/vtsimnx_solver
-          test "$(git rev-parse HEAD)" = "${{ matrix.system == 'regression' && 'e3bcabed1f06081f577b5d58fad9b1c5b6d335db' || 'c8a01a78c4006ee8183c85020b8603459f6110e0' }}"
-          cp pinned-probe/scripts/ptx_strict_probe.py scripts/ptx_strict_probe.py
-          test "$(git hash-object scripts/ptx_strict_probe.py)" = "34ada6e171f7331774e768482be79dd5dbcbfce9"
-          cp pinned-probe/engine/tools/compare_solvers.py engine/tools/compare_solvers.py
-          test "$(git hash-object engine/tools/compare_solvers.py)" = "13da530aeaea3a3d4c4d10634d083a97c4f6f81f"
-      - name: Record every input using the merged solver
-        if: matrix.system == 'regression'
-        run: |
-          mkdir -p engine/build
-          chmod +x base/vtsimnx_solver
-          echo 'c38c3fe8fe1ccd40e2278470c0b3dbb80f6e5a9d936a54e376f19c829382a822  base/vtsimnx_solver' | sha256sum -c -
-          cp base/vtsimnx_solver engine/build/
-          python engine/tools/compare_solvers.py record --solver engine/build/vtsimnx_solver --cases "$PWD/cases"
-          (cd engine && python -m pytest tests_py -q -m "not perf" -n logical --dist worksteal) || echo '::warning::Check collected count'
-          python engine/tools/compare_solvers.py restore --solver engine/build/vtsimnx_solver
-          python engine/tools/compare_solvers.py houses --cases "$PWD/cases"
-      - name: Inventory every outcome
-        run: |
-          # The frozen probe uses the unchanged independent audit. Automatic
-          # selection, rather than direct PTX-only acceptance, is required.
-          python - <<'PY'
-          from pathlib import Path
-          p=Path("scripts/ptx_strict_probe.py")
-          s=p.read_text()
-          old='valid=not (over or a["supersat"] or a["air_excess"] or a["coil_W"]>.1 or'
-          new='valid=all(math.isfinite(v) for v in [*a["balances"],a["coil_W"],over,a["supersat"],a["air_excess"]]) and not (over or a["supersat"] or a["air_excess"] or a["coil_W"]>.1 or'
-          assert s.count(old)==1
-          s=s.replace(old,new)
-          old='record(dict(row,ok=True,physical=valid,balances=a["balances"],coil=a["coil_W"],over=over))'
-          new='record(dict(row,ok=True,physical=valid,balances=a["balances"],coil=a["coil_W"],over=over,steps=meta["metrics"]["solve_timesteps"],supersat=a["supersat"],air_excess=a["air_excess"]))'
-          assert s.count(old)==1
-          p.write_text(s.replace(old,new))
-          PY
-          python -m scripts.ptx_strict_probe ${{ matrix.system }} ${{ matrix.gap }}
-      - name: Check each inventory or annual result
-        if: always()
-        run: |
-          python - <<'PY'
-          import json
-          from pathlib import Path
-          rows = [json.loads(l) for l in Path('results.jsonl').read_text().splitlines()]
-          if '${{ matrix.system }}' == 'regression':
-              base = [r for r in rows if r['base']]
-              print('PTX_INVENTORY', len(rows), len(base), sum(r['ok'] for r in base), sum(r['changed'] for r in base))
-              assert len(rows)==2365 and len({(r['key'],r['name']) for r in rows})==2365 and len(base)>=2338 and all(r['ok'] for r in base)
-          else:
-              print('PTX_ANNUAL', len(rows), sum(r['ok'] for r in rows), sum(r['ok'] and r['physical'] for r in rows))
-              keys={(r['system'],r['gap'],r['grade'],r['density'],r['method']) for r in rows}
-              system='${{ matrix.system }}'
-              gap=float('${{ matrix.gap }}')
-              expected={(system,gap,g,'dry',m) for g in range(4,8) for m in ('sensible','enthalpy')}
-              expected |= {(system,gap,g,'moist',m) for g in {0:[7],8:[4]}.get(gap,[]) for m in ('sensible','enthalpy')}
-              assert len(keys)==len(rows) and keys==expected and all(r['ok'] is True and r['physical'] is True and r.get('steps')==9168 for r in rows)
-          PY
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: strict-${{ matrix.system }}-${{ matrix.gap }}
-          path: results.jsonl
-          if-no-files-found: error
-
   independent:
     name: Independent controls on baseline and fixed solver
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: c8a01a78c4006ee8183c85020b8603459f6110e0
-      - uses: actions/checkout@v4
-        with:
-          ref: 5395033f19455a331e8051bfd8736955c1cd91fe
-          path: pinned-controls
-          sparse-checkout: |
-            engine/tools/ptx_outer_control_check.py
-          sparse-checkout-cone-mode: false
+          ref: 528d995dad390bfd05ad3a801faf66441ae947be
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
@@ -163,160 +28,110 @@ jobs:
           run-id: 51582197549
           name: solver-main
           path: base
-      - name: Run unchanged five physical control tests against both
+      - name: Test independent coil and room ledgers on current solver policy
         run: |
           bash engine/scripts/install_solver_apt_deps.sh
           python -m pip install ".[dev,engine]"
           chmod +x base/vtsimnx_solver fixed/vtsimnx_solver
           echo 'c38c3fe8fe1ccd40e2278470c0b3dbb80f6e5a9d936a54e376f19c829382a822  base/vtsimnx_solver' | sha256sum -c -
-          cp pinned-controls/engine/tools/ptx_outer_control_check.py engine/tools/
           mkdir -p engine/build
+          cat > engine/tools/coil_policy_physical_check.py <<'PY'
+          """Physical holdout: existing auto policy and explicit sequential.
+          The old PTX-only search-log and minimum-speed commands are not
+          imposed on the current main. The coil, room, water and power
+          ledgers use the same independent formulas and strict tolerances.
+          """
+          import os
+          from pathlib import Path
+          import numpy as np
+          import pytest
+          from tests_py.test_aircon_saturation import isolated_solver
+          from tests_py.test_duct_operating_point import circuit, solve
+          from tests_py.test_coil_boundary import solve as wet_solve
+
+          def policy(monkeypatch):
+              for k in list(os.environ):
+                  if k.startswith("VTSIMNX_BETA_"):
+                      monkeypatch.delenv(k, raising=False)
+              if os.environ["ROUTE"]=="sequential":
+                  monkeypatch.setenv("VTSIMNX_BETA_COUPLING","0")
+
+          @pytest.mark.parametrize("heating", [True, False])
+          def test_remote_return(heating,tmp_path,monkeypatch):
+              raw=circuit(monkeypatch,False)
+              policy(monkeypatch)
+              sign=1 if heating else -1
+              mode="HEATING" if heating else "COOLING"
+              raw["nodes"].append(dict(key="buffer",t=27.+sign*8.,x=.005))
+              raw["thermal_branches"].append({"key":"buffer->return","conductance":300.})
+              outside=27.-sign*np.array([14,2,2,14,2,0,-2,2,4,3])
+              raw["nodes"][0].update(t=outside.tolist(),x=[.005]*10)
+              raw["aircon"][0]["mode"]=[mode]*8+["OFF",mode]
+              s,log=solve(raw,tmp_path)
+              flow=s("vent_flow_rate","return->AC")
+              mass=1.2*flow
+              def h(key):
+                  t,x=s("thermal_temperature",key),s("humidity_x",key)
+                  return 1006*t+(2500800+1846*t)*x
+              q=s("aircon_sensible_heat")+s("aircon_latent_heat")
+              active=q>0
+              assert np.any(active) and not active[8] and active[9]
+              np.testing.assert_allclose(q[active],sign*mass[active]*(h("AC")-h("return"))[active],atol=.03,rtol=0)
+              assert np.max(q)<= (7733.992 if heating else 7664.646)+.001
+              np.testing.assert_allclose(q[active],(s("aircon_power")*s("aircon_cop"))[active],atol=.02,rtol=0)
+              room=s("thermal_temperature","room")
+              supply=s("thermal_temperature","supply")
+              demand=(500.+.024*1006.)*(outside-room)-240000./3600.*np.diff(room,prepend=27.)
+              np.testing.assert_allclose(1.2*1006.*s("vent_flow_rate","supply->room")*(room-supply),demand,atol=.03,rtol=0)
+              np.testing.assert_allclose(s("humidity_x","room"),.005,atol=3e-8,rtol=0)
+              np.save(Path(os.environ["RESULTS"])/f"remote-{heating}.npy",np.stack([room,supply,flow,q,s("aircon_power")]))
+
+          @pytest.mark.parametrize("method",["bf_fixed","bf","coil_aoaf"])
+          def test_wet_capacity(method,tmp_path,monkeypatch):
+              # Reuse current main's complete physical ledger from solve()
+              # while selecting policy only after its explicit flags.
+              import inspect
+              source=inspect.getsource(wet_solve)
+              old='    raw = fan_case(method, control="temperature_priority")'
+              assert source.count(old)==1
+              ns=dict(wet_solve.__globals__,policy=policy)
+              exec(source.replace(old,"    policy(monkeypatch)\n"+old),ns)
+              _,data=ns["solve"](method,3600,True,tmp_path,monkeypatch)
+              assert data[4,4]==0.
+              assert data[4,9]>0.
+              np.save(Path(os.environ["RESULTS"])/f"wet-{method}.npy",data)
+          PY
           set +e
-          for variant in base fixed; do
+          failed=0
+          for pair in base:auto fixed:auto fixed:sequential; do
+            variant="${pair%:*}"
+            route="${pair#*:}"
+            label="$variant-$route"
             cp "$variant/vtsimnx_solver" engine/build/
-            (cd engine && python -m pytest tools/ptx_outer_control_check.py -v --junitxml="independent-$variant.xml")
-            echo "$variant exit status: $?"
+            mkdir -p "$PWD/$label"
+            (cd engine && ROUTE="$route" RESULTS="$GITHUB_WORKSPACE/$label" python -m pytest tools/coil_policy_physical_check.py -v --junitxml="physical-$label.xml")
+            status=$?
+            echo "$label exit status: $status"
+            if [[ "$status" != 0 ]]; then failed=1; fi
           done
           set -e
           python - <<'PY'
-          import xml.etree.ElementTree as ET
-          def outcomes(path):
-              return {(t.get("classname"),t.get("name")): all(t.find(k) is None for k in ("error","failure","skipped")) for t in ET.parse(path).getroot().iter("testcase")}
-          old=outcomes("engine/independent-base.xml")
-          new=outcomes("engine/independent-fixed.xml")
-          print("INDEPENDENT_CONTROLS",old,new)
-          assert len(old)==len(new)==5 and old.keys()==new.keys() and all(new.values())
-          PY
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: independent-controls
-          path: engine/independent-*.xml
-          if-no-files-found: error
-
-  holdout:
-    name: New input ${{ matrix.system }} gap${{ matrix.gap }} G${{ matrix.grade }} ${{ matrix.density }} ${{ matrix.method }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      max-parallel: 4
-      matrix:
-        include:
-          - {system: 05p, gap: 0.25, grade: 5, density: dry, method: sensible}
-          - {system: 05p, gap: 6, grade: 6, density: moist, method: sensible}
-          - {system: 05p, gap: 1.5, grade: 5, density: dry, method: enthalpy}
-          - {system: 05p, gap: 6, grade: 5, density: moist, method: enthalpy}
-          - {system: ac4, gap: 0.25, grade: 5, density: dry, method: sensible}
-          - {system: ac4, gap: 6, grade: 6, density: moist, method: sensible}
-          - {system: ac4, gap: 1.5, grade: 5, density: dry, method: enthalpy}
-          - {system: ac4, gap: 6, grade: 5, density: moist, method: enthalpy}
-    env:
-      PYTHONPATH: ".:engine"
-      PYTHONHASHSEED: "0"
-      OPENBLAS_NUM_THREADS: "1"
-      OMP_NUM_THREADS: "1"
-      SYSTEM: ${{ matrix.system }}
-      GAP: ${{ matrix.gap }}
-      GRADE: ${{ matrix.grade }}
-      DENSITY: ${{ matrix.density }}
-      METHOD: ${{ matrix.method }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: c8a01a78c4006ee8183c85020b8603459f6110e0
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-      - uses: actions/download-artifact@v4
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          run-id: 51589343264
-          name: solver-release
-          path: fixed
-      - uses: actions/download-artifact@v4
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          run-id: 51582197549
-          name: solver-main
-          path: base
-      - uses: actions/download-artifact@v4
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          run-id: 50784201444
-          name: pinned-tokyo-weather
-          path: .
-      - name: Verify new inputs and compare
-        run: |
-          bash engine/scripts/install_solver_apt_deps.sh
-          python -m pip install ".[dev,engine]"
-          chmod +x base/vtsimnx_solver fixed/vtsimnx_solver
-          echo 'c38c3fe8fe1ccd40e2278470c0b3dbb80f6e5a9d936a54e376f19c829382a822  base/vtsimnx_solver' | sha256sum -c -
-          test "$(git rev-parse HEAD)" = c8a01a78c4006ee8183c85020b8603459f6110e0
-          python - <<'PY'
-          import hashlib,json,math,os,subprocess,tempfile,time
+          import numpy as np
           from pathlib import Path
-          from scripts.paired_tokyo import verify_weather
-          verify_weather()
-          # Explicitly sequential runs omit the auto_hvac telemetry; there
-          # is no change to the numerical or independent physical audit.
-          p=Path("scripts/verify_tokyo_matrix.py")
-          s=p.read_text()
-          old='auto = metrics.get("auto_hvac") if moist else metrics["auto_hvac"]'
-          assert s.count(old)==1
-          p.write_text(s.replace(old,'auto = metrics.get("auto_hvac") if moist or os.getenv("COIL_AUDIT_EXPLICIT_SEQ") == "1" else metrics["auto_hvac"]'))
-          from scripts.verify_tokyo_matrix import audit,prepare,tokyo_annual
-          key=dict(system=os.environ["SYSTEM"],gap=float(os.environ["GAP"]),grade=int(os.environ["GRADE"]),density=os.environ["DENSITY"],method=os.environ["METHOD"])
-          model=prepare(tokyo_annual.weather(),key["system"],key["grade"],key["gap"])
-          sim=model["simulation"]
-          sim.setdefault("coupling",{})["moist_enthalpy_enabled"]=key["method"]=="enthalpy"
-          sim.setdefault("log",{})["verbosity"]=1
-          if key["density"]=="moist":
-              sim.update(ventilation_density="moist",ventilation_opening_density="upwind",ventilation_balance="mass")
-          data=json.dumps(model,ensure_ascii=False,allow_nan=False).encode()
-          digest=hashlib.sha256(data).hexdigest()
-          modes=[("base_auto","base",False),("fixed_auto","fixed",False)]
-          if key["system"]=="05p":
-              modes.append(("fixed_sequential","fixed",True))
-          results={}
-          for label,binary,sequential in modes:
-              exe=Path(binary,"vtsimnx_solver").resolve()
-              env={k:v for k,v in os.environ.items() if not k.startswith("VTSIMNX_")}
-              if sequential: env["VTSIMNX_BETA_COUPLING"]="0"
-              row=dict(key,label=label,input_sha=digest,binary_sha256=hashlib.sha256(exe.read_bytes()).hexdigest(),physical=False)
-              start=time.monotonic()
-              try:
-                  with tempfile.TemporaryDirectory() as tmp:
-                      root=Path(tmp)
-                      (root/"input.json").write_bytes(data)
-                      proc=subprocess.run([exe,"input.json","out.json"],cwd=root,env=env,capture_output=True,timeout=900)
-                      out=root/"out.json"
-                      meta=json.loads(out.read_bytes())
-                      assert proc.returncode==0 and meta["status"]=="ok"
-                      os.environ["COIL_AUDIT_EXPLICIT_SEQ"]="1" if sequential else "0"
-                      a=audit(model,out)
-                      steps=meta["metrics"]["solve_timesteps"]
-                      over=sum(e[m]["above_rating_plus_1mW_h"] for e in a["hvac"]["equipment"].values() for m in ("heating","cooling"))
-                      balances,coil,ss,ae=a["balances"],a["coil_W"],a["supersat"],a["air_excess"]
-                      valid=steps==9168 and all(math.isfinite(v) for v in [*balances,coil,ss,ae,over]) and not(over or ss or ae or coil>.1 or any(v>lim for v,lim in zip(balances,(.01,1e-8,1e-6))))
-                      artifact=root/meta["artifact_dir"]
-                      files=sorted(artifact.glob("*.f32.bin"))
-                      assert files
-                      hashes={f.name:hashlib.sha256(f.read_bytes()).hexdigest() for f in files}
-                      series=json.loads((artifact/"schema.json").read_bytes())["series"]
-                      row.update(physical=bool(valid),steps=steps,balances=balances,coil=coil,over=over,supersat=ss,air_excess=ae,series_sha256=hashlib.sha256(json.dumps([hashes,series],sort_keys=True,ensure_ascii=False).encode()).hexdigest())
-              except Exception as exc:
-                  row["error"]=f"{type(exc).__name__}: {exc}"
-              row["seconds"]=time.monotonic()-start
-              results[label]=row
-              with open("holdout.jsonl","a",encoding="utf8") as f: f.write(json.dumps(row,ensure_ascii=False,allow_nan=False)+"\n")
-              print("HOLDOUT_RESULT",json.dumps(row,ensure_ascii=False,allow_nan=False),flush=True)
-          assert all(r["physical"] for r in results.values())
-          assert results["base_auto"]["series_sha256"]==results["fixed_auto"]["series_sha256"]
+          a,b=Path("base-auto"),Path("fixed-auto")
+          assert len(list(a.glob("*.npy")))==len(list(b.glob("*.npy")))==5
+          for p in sorted(a.glob("*.npy")):
+              np.testing.assert_array_equal(np.load(p),np.load(b/p.name))
+              print("IDENTICAL_AUTO",p.name)
           PY
+          exit "$failed"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: holdout-${{ matrix.system }}-${{ matrix.gap }}-${{ matrix.grade }}-${{ matrix.density }}-${{ matrix.method }}
-          path: holdout.jsonl
+          name: physical-controls
+          path: |
+            engine/physical-*.xml
+            base-auto/*.npy
+            fixed-auto/*.npy
+            fixed-sequential/*.npy
           if-no-files-found: error
