@@ -1851,7 +1851,8 @@ bool improve(const Model& model, Vec& y, Evaluation& ev, int size, Result& resul
     for (int attempt=0; attempt<16; ++attempt) {
         augmented.bottomRows(size).diagonal().setConstant(std::sqrt(damping));
         const Vec step = augmented.colPivHouseholderQr().solve(rhs).cwiseQuotient(scales);
-        for (double scale=1.; scale>=1./65536; scale*=.5) {
+        // Preserve the original pressure seed search; test full steps only in the coupled solve.
+        for (double scale=1.; scale >= (coupled ? 1. : 1./65536); scale*=.5) {
             Vec candidate = y;
             candidate.head(size) += scale*step;
             if (model.duct && model.duct->useLimitStartup())
@@ -1863,7 +1864,7 @@ bool improve(const Model& model, Vec& y, Evaluation& ev, int size, Result& resul
             if (after < target && !trial.deferredTangent) {
                 y.swap(candidate);
                 ev = std::move(trial);
-                damping = std::max(1e-28,std::min(1e-16,damping*.01));
+                damping = std::max(1e-28,coupled ? damping*.01 : std::min(1e-16,damping*.01));
                 return true;
             }
         }
