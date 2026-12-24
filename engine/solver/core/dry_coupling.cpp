@@ -1963,8 +1963,11 @@ struct LocalPressureReduction {
         // Monotone scalar root with the original branch law. Start from the
         // current projection, safeguard Newton by bisection, and converge
         // to representable precision. The original full mass tolerance is
-        // mandatory; the 64-step bound is only for this eliminated scalar.
-        for (int k=0;k<64 && defect!=0.;++k) {
+        // mandatory; the 200-step bound is only for this eliminated scalar.
+        // Plain Newton cycles between both sides of a square-root flow law
+        // near zero pressure difference, so bisect unless |F| halves.
+        double previous=INFINITY;
+        for (int k=0;k<200 && defect!=0.;++k) {
             const auto f=evaluate(p);
             if (!finite(f)) return false;
             if (std::abs(f.first)<defect) { best=p; defect=std::abs(f.first); }
@@ -1976,7 +1979,9 @@ struct LocalPressureReduction {
                 // Newton's correction is below the representable pressure.
                 break;
             }
-            if (!(next>lo && next<hi) || !std::isfinite(next))
+            const bool slow=std::abs(f.first)>.5*previous;
+            previous=std::abs(f.first);
+            if (slow || !(next>lo && next<hi) || !std::isfinite(next))
                 next=lo+(hi-lo)*.5;
             if (next==lo || next==hi) break;
             p=next;
