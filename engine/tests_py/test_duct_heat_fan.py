@@ -96,7 +96,8 @@ def test_heat_driven_fan(solver, joint, reference, cooling, tmp_path, monkeypatc
     to = series("thermal_temperature", "AC")[:-1]
     xi = series("humidity_x", "return")[:-1]
     xo = series("humidity_x", "AC")[:-1]
-    mass = series("vent_mass_flow_rate", "return->AC")[:-1]
+    # fan_case explicitly selects volume balance at standard density.
+    mass = 1.2 * flow[:-1]
     hi = 1006. * ti + (2500800. + 1846. * ti) * xi
     ho = 1006. * to + (2500800. + 1846. * to) * xo
     np.testing.assert_allclose(mass * np.abs(ho-hi), coil_heat, atol=0.01)
