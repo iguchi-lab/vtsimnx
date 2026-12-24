@@ -83,8 +83,13 @@ jobs:
               supply=s("thermal_temperature","supply")
               demand=(500.+.024*1006.)*(outside-room)-240000./3600.*np.diff(room,prepend=27.)
               np.testing.assert_allclose(1.2*1006.*s("vent_flow_rate","supply->room")*(room-supply),demand,atol=.03,rtol=0)
-              np.testing.assert_allclose(s("humidity_x","room"),.005,atol=3e-8,rtol=0)
-              np.save(Path(os.environ["RESULTS"])/f"remote-{heating}.npy",np.stack([room,supply,flow,q,s("aircon_power")]))
+              # The cooling coil can condense even at X=.005. Use the
+              # actual water inventory, not a constant-humidity assumption.
+              xr=s("humidity_x","room")
+              xs=s("humidity_x","supply")
+              water=1.2*raw["nodes"][1]["v"]/3600.*np.diff(xr,prepend=.005)-1.2*(.02*(.005-xr)+s("vent_flow_rate","supply->room")*xs-s("vent_flow_rate","room->return")*xr)
+              np.testing.assert_allclose(water,0.,atol=3e-8,rtol=0)
+              np.save(Path(os.environ["RESULTS"])/f"remote-{heating}.npy",np.stack([room,supply,xr,xs,flow,q,s("aircon_power")]))
 
           @pytest.mark.parametrize("method",["bf_fixed","bf","coil_aoaf"])
           def test_wet_capacity(method,tmp_path,monkeypatch):
