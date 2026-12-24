@@ -1820,11 +1820,64 @@ Evaluation evaluateMeritTrial(const Model& model, const Vec& candidate,
     return trial;
 }
 
+// Diagnostic-only statistics for accepted LM steps. No trial evaluations,
+// changes to the search direction, or changes to acceptance.
+struct LmProgress {
+    struct Point {
+        double before, predicted, after, scale, damping;
+        int attempt, reversals;
+    };
+    double damping = 1e-20;
+    bool observe = [] {
+        const char* flag=std::getenv("VTSIMNX_PTX_LM_PROGRESS");
+        return flag && std::string_view(flag)=="1";
+    }();
+    std::array<Point,8> last{};
+    Point first{};
+    int accepted=0, predictedInsufficient=0, reversed=0;
+
+    void record(const Evaluation& ev, const Evaluation& trial, const Vec& delta,
+                int np, double scale, int attempt) {
+        Vec prediction=ev.residual+ev.jac*delta;
+        const double pm=np ? prediction.head(np).lpNorm<Eigen::Infinity>()/massTol : 0.;
+        const double pt=prediction.tail(prediction.size()-np).lpNorm<Eigen::Infinity>()/heatTol;
+        int reversals=0;
+        for (std::size_t i=0;i<ev.flows.size();++i)
+            if ((ev.flows[i].mass>0. && trial.flows[i].mass<0.) ||
+                (ev.flows[i].mass<0. && trial.flows[i].mass>0.)) ++reversals;
+        const Point point{ev.norm(),std::max(pm,pt),trial.norm(),scale,damping,attempt,reversals};
+        if (accepted==0) first=point;
+        last[accepted%last.size()]=point;
+        ++accepted;
+        if (!(point.predicted < (1.-.1*scale)*point.before)) ++predictedInsufficient;
+        if (reversals) ++reversed;
+    }
+
+    void report(Result& result) const {
+        if (!observe || !accepted) return;
+        std::ostringstream out;
+        out << "\n[PTX LM progress] accepted=" << accepted
+            << " predictedInsufficient=" << predictedInsufficient << " reversedSteps=" << reversed;
+        auto write=[&](const Point& p) {
+            out << " (" << p.before << "," << p.predicted << "," << p.after
+                << "," << p.scale << "," << p.damping << "," << p.attempt
+                << "," << p.reversals << ")";
+        };
+        out << " first(before,predicted,after,scale,damping,attempt,reversals)=";
+        write(first);
+        out << " tail=";
+        for (int i=std::max(0,accepted-static_cast<int>(last.size()));i<accepted;++i)
+            write(last[i%last.size()]);
+        result.rejectedLinearization += out.str();
+    }
+};
+
 // LM on the same PTX equations from the first iteration. Equilibrate
 // Jacobian rows and columns for the linearized least-squares step. Do not
 // use nonlinear acceptance tolerances as linear-system conditioning scales:
 // stiff mass and heat rows can differ by many orders of magnitude.
-bool improve(const Model& model, Vec& y, Evaluation& ev, int size, Result& result, double& damping) {
+bool improve(const Model& model, Vec& y, Evaluation& ev, int size, Result& result, LmProgress& progress) {
+    double& damping=progress.damping;
     const bool coupled = size == y.size();
     Vec r = ev.residual.head(size);
     Mat jac = ev.jac.topLeftCorner(size,size);
@@ -1861,6 +1914,8 @@ bool improve(const Model& model, Vec& y, Evaluation& ev, int size, Result& resul
             auto trial = evaluateMeritTrial(model,candidate,ev,coupled,target,result);
             const double after = coupled ? trial.norm() : trial.mass / massTol;
             if (after < target && !trial.deferredTangent) {
+                if (progress.observe && coupled)
+                    progress.record(ev,trial,candidate-y,model.np,scale,attempt);
                 y.swap(candidate);
                 ev = std::move(trial);
                 damping = std::max(1e-28,std::min(1e-16,damping*.01));
@@ -1872,12 +1927,8 @@ bool improve(const Model& model, Vec& y, Evaluation& ev, int size, Result& resul
     return false;
 }
 
-struct LmProgress {
-    double damping = 1e-20;
-};
-
 bool updateLm(const Model& model, Vec& y, Evaluation& ev, int size, Result& result, LmProgress& state) {
-    return improve(model,y,ev,size,result,state.damping);
+    return improve(model,y,ev,size,result,state);
 }
 
 // At stagnant or reversed initial flows a mixing or transport row may not
@@ -2413,6 +2464,7 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
     }
     recordStalledRow(model,ev,result);
     recordNumericalRetry(model,y,ev,result);
+    progress.report(result);
     return reject("iteration_limit");
 }
 
