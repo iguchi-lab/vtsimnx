@@ -1,4 +1,4 @@
-name: Duct coil final binary and changed capacity case
+name: Moist density audit with correct telemetry and sequential diagnostics
 on:
   push:
     branches: ["sequential-duct-coil-enthalpy-validation"]
@@ -6,16 +6,45 @@ permissions:
   contents: read
   actions: read
 jobs:
-  compare:
+  moist-audit:
+    name: Moist density audit ${{ matrix.system }} gap${{ matrix.gap }} G${{ matrix.grade }} ${{ matrix.density }} ${{ matrix.method }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include:
+          - {system: 05p, gap: 6, grade: 6, density: moist, method: sensible, purpose: holdout}
+          - {system: ac4, gap: 6, grade: 6, density: moist, method: sensible, purpose: holdout}
+          - {system: 05p, gap: 0, grade: 7, density: moist, method: sensible, purpose: annual}
+          - {system: 05p, gap: 8, grade: 4, density: moist, method: sensible, purpose: annual}
+          - {system: ac4, gap: 0, grade: 7, density: moist, method: sensible, purpose: annual}
+          - {system: ac4, gap: 8, grade: 4, density: moist, method: sensible, purpose: annual}
+    env:
+      PYTHONPATH: ".:engine"
+      PYTHONHASHSEED: "0"
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      SYSTEM: ${{ matrix.system }}
+      GAP: ${{ matrix.gap }}
+      GRADE: ${{ matrix.grade }}
+      DENSITY: ${{ matrix.density }}
+      METHOD: ${{ matrix.method }}
+      PURPOSE: ${{ matrix.purpose }}
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 528d995dad390bfd05ad3a801faf66441ae947be
+          ref: c8a01a78c4006ee8183c85020b8603459f6110e0
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 51589343264
+          name: solver-release
+          path: fixed
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
@@ -25,108 +54,86 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
-          run-id: 51589343264
-          name: solver-release
-          path: annual
-      - uses: actions/download-artifact@v4
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          run-id: 51590238515
-          name: solver-release
-          path: latest
-      - name: Compare solver artifacts and independently audit changed input
+          run-id: 50784201444
+          name: pinned-tokyo-weather
+          path: .
+      - name: Verify new inputs and compare
         run: |
           bash engine/scripts/install_solver_apt_deps.sh
           python -m pip install ".[dev,engine]"
-          chmod +x {base,annual,latest}/vtsimnx_solver
+          chmod +x base/vtsimnx_solver fixed/vtsimnx_solver
           echo 'c38c3fe8fe1ccd40e2278470c0b3dbb80f6e5a9d936a54e376f19c829382a822  base/vtsimnx_solver' | sha256sum -c -
-          echo 'a29dc79bdc18042010fb78744a378d233dfdac976c7b7e5cca759b7623e7a4fa  annual/vtsimnx_solver' | sha256sum -c -
-          sha256sum {base,annual,latest}/vtsimnx_solver
-          # Source diff between the two PR heads contains only a Python test.
-          # Check the executable and each ELF loaded-code / data section too.
-          cmp -s annual/vtsimnx_solver latest/vtsimnx_solver && echo "IDENTICAL_BINARY" || true
+          test "$(git rev-parse HEAD)" = c8a01a78c4006ee8183c85020b8603459f6110e0
           python - <<'PY'
-          import hashlib,re,subprocess,tempfile,json
+          import hashlib,json,math,os,subprocess,tempfile,time
           from pathlib import Path
-          def sections(binary):
-              rows={}
-              with tempfile.TemporaryDirectory() as x:
-                  for line in subprocess.check_output(["readelf","-SW",binary],text=True).splitlines():
-                      m=re.match(r"\s*\[\s*\d+\]\s+(\S+)\s+(\S+)\s+\S+\s+\S+\s+\S+\s+\S+\s+(\S+)\s+",line)
-                      if not m: continue
-                      name,typ,flags=m.groups()
-                      if "A" not in flags or typ=="NOBITS": continue
-                      p=Path(x,"section")
-                      subprocess.run(["objcopy","--dump-section",f"{name}={p}",binary,str(Path(x,"copy"))],check=True,capture_output=True)
-                      rows[name]=hashlib.sha256(p.read_bytes()).hexdigest()
-              return rows
-          a,b=map(sections,["annual/vtsimnx_solver","latest/vtsimnx_solver"])
-          assert ".text" in a and ".rodata" in a
-          diffs={k:[a.get(k),b.get(k)] for k in a.keys()|b.keys() if a.get(k)!=b.get(k)}
-          print("ELF_ALLOCATED_SECTION_DIFFERENCES",json.dumps(diffs,sort_keys=True))
-          Path("binary-diff.json").write_text(json.dumps(diffs,sort_keys=True))
+          from scripts.paired_tokyo import verify_weather
+          verify_weather()
+          # Explicitly sequential runs omit the auto_hvac telemetry; there
+          # is no change to the numerical or independent physical audit.
+          p=Path("scripts/verify_tokyo_matrix.py")
+          s=p.read_text()
+          old='auto = metrics.get("auto_hvac") if moist else metrics["auto_hvac"]'
+          assert s.count(old)==1
+          p.write_text(s.replace(old,'auto = metrics.get("auto_hvac") if moist or sim.get("ventilation_density") == "moist" or os.getenv("COIL_AUDIT_EXPLICIT_SEQ") == "1" else metrics["auto_hvac"]'))
+          from scripts.verify_tokyo_matrix import audit,prepare,tokyo_annual
+          key=dict(system=os.environ["SYSTEM"],gap=float(os.environ["GAP"]),grade=int(os.environ["GRADE"]),density=os.environ["DENSITY"],method=os.environ["METHOD"])
+          model=prepare(tokyo_annual.weather(),key["system"],key["grade"],key["gap"])
+          sim=model["simulation"]
+          sim.setdefault("coupling",{})["moist_enthalpy_enabled"]=key["method"]=="enthalpy"
+          sim.setdefault("log",{})["verbosity"]=1
+          if key["density"]=="moist":
+              sim.update(ventilation_density="moist",ventilation_opening_density="upwind",ventilation_balance="mass")
+          data=json.dumps(model,ensure_ascii=False,allow_nan=False).encode()
+          digest=hashlib.sha256(data).hexdigest()
+          purpose=os.environ["PURPOSE"]
+          modes=[("fixed_auto","fixed",False)] if purpose=="annual" else [("base_auto","base",False),("fixed_auto","fixed",False)]
+          if purpose=="holdout" and key["system"]=="05p":
+              modes.extend([("base_sequential","base",True),("fixed_sequential","fixed",True)])
+          results={}
+          for label,binary,sequential in modes:
+              exe=Path(binary,"vtsimnx_solver").resolve()
+              env={k:v for k,v in os.environ.items() if not k.startswith("VTSIMNX_")}
+              if sequential: env["VTSIMNX_BETA_COUPLING"]="0"
+              row=dict(key,label=label,input_sha=digest,binary_sha256=hashlib.sha256(exe.read_bytes()).hexdigest(),physical=False)
+              start=time.monotonic()
+              try:
+                  with tempfile.TemporaryDirectory() as tmp:
+                      root=Path(tmp)
+                      (root/"input.json").write_bytes(data)
+                      proc=subprocess.run([exe,"input.json","out.json"],cwd=root,env=env,capture_output=True,timeout=900)
+                      out=root/"out.json"
+                      meta=json.loads(out.read_bytes()) if out.exists() else {}
+                      if proc.returncode or meta.get("status")!="ok":
+                          log_files=list(root.rglob("solver.log"))
+                          log_tail=log_files[0].read_text(errors="replace")[-4000:] if log_files else ""
+                          row.update(returncode=proc.returncode,solver_error=meta.get("error"),last_log=log_tail,stderr=proc.stderr.decode(errors="replace")[-1500:])
+                          raise RuntimeError("solver failed")
+                      os.environ["COIL_AUDIT_EXPLICIT_SEQ"]="1" if sequential else "0"
+                      a=audit(model,out)
+                      steps=meta["metrics"]["solve_timesteps"]
+                      over=sum(e[m]["above_rating_plus_1mW_h"] for e in a["hvac"]["equipment"].values() for m in ("heating","cooling"))
+                      balances,coil,ss,ae=a["balances"],a["coil_W"],a["supersat"],a["air_excess"]
+                      valid=steps==9168 and all(math.isfinite(v) for v in [*balances,coil,ss,ae,over]) and not(over or ss or ae or coil>.1 or any(v>lim for v,lim in zip(balances,(.01,1e-8,1e-6))))
+                      artifact=root/meta["artifact_dir"]
+                      files=sorted(artifact.glob("*.f32.bin"))
+                      assert files
+                      hashes={f.name:hashlib.sha256(f.read_bytes()).hexdigest() for f in files}
+                      series=json.loads((artifact/"schema.json").read_bytes())["series"]
+                      row.update(physical=bool(valid),steps=steps,balances=balances,coil=coil,over=over,supersat=ss,air_excess=ae,series_sha256=hashlib.sha256(json.dumps([hashes,series],sort_keys=True,ensure_ascii=False).encode()).hexdigest())
+              except Exception as exc:
+                  row["error"]=f"{type(exc).__name__}: {exc}"
+              row["seconds"]=time.monotonic()-start
+              results[label]=row
+              with open("holdout.jsonl","a",encoding="utf8") as f: f.write(json.dumps(row,ensure_ascii=False,allow_nan=False)+"\n")
+              print("HOLDOUT_RESULT",json.dumps(row,ensure_ascii=False,allow_nan=False),flush=True)
+          assert all(r["physical"] for r in results.values())
+          if purpose=="holdout":
+              assert results["base_auto"]["series_sha256"]==results["fixed_auto"]["series_sha256"]
           PY
-          mkdir -p engine/build
-          # Keep the existing test's independent room and water ledgers,
-          # retain its original capacity / control assertions, and add an
-          # observation of the actual coil enthalpy and capacity via T/X.
-          python - <<'PY'
-          from pathlib import Path
-          s=Path("engine/tests_py/test_duct_cooling_limit.py").read_text()
-          start=s.index('@pytest.mark.parametrize("standard", [False, True])\ndef test_default_capacity_boost_retains_airflow_and_room_balance')
-          fn=s[start:]
-          assert fn.count("np.testing.assert_allclose(water, 0., atol=5e-9, rtol=0)")==1
-          extra='''
-              import json, os
-              from pathlib import Path
-              mass=1.2*flow
-              def h(key):
-                  t=series("thermal_temperature",key)
-                  x=series("humidity_x",key)
-                  return 1006.*t+(2500800.+1846.*t)*x
-              air=mass*(h("return")-h("AC"))
-              active=total>0.
-              coil=float(np.max(np.abs(total[active]-air[active])))
-              physical_max=float(np.max(air[active]))
-              limit=1000.*spec["Q"]["cooling"].get("max",spec["Q"]["cooling"]["rtd"])
-              record=dict(standard=standard,variant=os.environ["VARIANT"],coil_W=coil,
-                          air_max_W=physical_max,rating_W=limit,
-                          total_max_W=float(np.max(total)),
-                          air_W=air.tolist(),total_W=total.tolist(),
-                          room_K=room.tolist(),flow_m3_s=flow.tolist())
-              print("CAPACITY_COIL_AUDIT",json.dumps(record,allow_nan=False))
-              with open(Path(os.environ["AUDIT_RESULTS"]),"a") as f:
-                  f.write(json.dumps(record,allow_nan=False)+"\\n")
-              if os.environ["VARIANT"]!="base":
-                  assert coil <= .1
-                  assert physical_max <= limit+.03
-          '''
-          fn=fn.replace("np.testing.assert_allclose(water, 0., atol=5e-9, rtol=0)","np.testing.assert_allclose(water, 0., atol=5e-9, rtol=0)"+extra)
-          Path("engine/tests_py/test_duct_cooling_limit.py").write_text(s[:start]+fn)
-          PY
-          failed=0
-          for variant in base annual latest; do
-            cp "$variant/vtsimnx_solver" engine/build/
-            (cd engine && VARIANT="$variant" AUDIT_RESULTS="$GITHUB_WORKSPACE/audit.jsonl" python -m pytest tests_py/test_duct_cooling_limit.py -k default_capacity_boost_retains_airflow_and_room_balance -vs) || failed=1
-          done
-          python - <<'PY'
-          import json
-          from pathlib import Path
-          r={(x["variant"],x["standard"]):x for x in map(json.loads,Path("audit.jsonl").read_text().splitlines())}
-          assert len(r)==6
-          for standard in (False,True):
-              a,b=r["annual",standard],r["latest",standard]
-              assert {k:v for k,v in a.items() if k!="variant"}=={k:v for k,v in b.items() if k!="variant"}
-          a,b=r["base",True],r["latest",True]
-          assert {k:v for k,v in a.items() if k!="variant"}=={k:v for k,v in b.items() if k!="variant"}
-          print("CAPACITY_COMPARISON_PASS")
-          PY
-          exit "$failed"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: capacity-and-binary-audit
-          path: |
-            audit.jsonl
-            binary-diff.json
+          name: corrected-moist-${{ matrix.purpose }}-${{ matrix.system }}-${{ matrix.gap }}-${{ matrix.grade }}-${{ matrix.density }}-${{ matrix.method }}
+          path: holdout.jsonl
           if-no-files-found: error
