@@ -1,4 +1,4 @@
-name: Current policy independent coil and room balances
+name: Duct coil final binary and changed capacity case
 on:
   push:
     branches: ["sequential-duct-coil-enthalpy-validation"]
@@ -6,9 +6,9 @@ permissions:
   contents: read
   actions: read
 jobs:
-  independent:
-    name: Independent controls on baseline and fixed solver
+  compare:
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
@@ -19,124 +19,114 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
-          run-id: 51589343264
-          name: solver-release
-          path: fixed
-      - uses: actions/download-artifact@v4
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
           run-id: 51582197549
           name: solver-main
           path: base
-      - name: Test independent coil and room ledgers on current solver policy
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 51589343264
+          name: solver-release
+          path: annual
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 51590238515
+          name: solver-release
+          path: latest
+      - name: Compare solver artifacts and independently audit changed input
         run: |
           bash engine/scripts/install_solver_apt_deps.sh
           python -m pip install ".[dev,engine]"
-          chmod +x base/vtsimnx_solver fixed/vtsimnx_solver
+          chmod +x {base,annual,latest}/vtsimnx_solver
           echo 'c38c3fe8fe1ccd40e2278470c0b3dbb80f6e5a9d936a54e376f19c829382a822  base/vtsimnx_solver' | sha256sum -c -
-          mkdir -p engine/build
-          cat > engine/tools/coil_policy_physical_check.py <<'PY'
-          """Physical holdout: existing auto policy and explicit sequential.
-          The old PTX-only search-log and minimum-speed commands are not
-          imposed on the current main. The coil, room, water and power
-          ledgers use the same independent formulas and strict tolerances.
-          """
-          import os
+          echo 'a29dc79bdc18042010fb78744a378d233dfdac976c7b7e5cca759b7623e7a4fa  annual/vtsimnx_solver' | sha256sum -c -
+          sha256sum {base,annual,latest}/vtsimnx_solver
+          # Source diff between the two PR heads contains only a Python test.
+          # Check the executable and each ELF loaded-code / data section too.
+          cmp -s annual/vtsimnx_solver latest/vtsimnx_solver && echo "IDENTICAL_BINARY" || true
+          python - <<'PY'
+          import hashlib,re,subprocess,tempfile,json
           from pathlib import Path
-          import numpy as np
-          import pytest
-          from tests_py.test_aircon_saturation import isolated_solver
-          from tests_py.test_duct_operating_point import circuit, solve
-          from tests_py.test_coil_boundary import solve as wet_solve
-
-          def policy(monkeypatch):
-              for k in list(os.environ):
-                  if k.startswith("VTSIMNX_BETA_"):
-                      monkeypatch.delenv(k, raising=False)
-              if os.environ["ROUTE"]=="sequential":
-                  monkeypatch.setenv("VTSIMNX_BETA_COUPLING","0")
-
-          @pytest.mark.parametrize("heating", [True, False])
-          def test_remote_return(heating,tmp_path,monkeypatch):
-              raw=circuit(monkeypatch,False)
-              policy(monkeypatch)
-              sign=1 if heating else -1
-              mode="HEATING" if heating else "COOLING"
-              raw["nodes"].append(dict(key="buffer",t=27.+sign*8.,x=.005))
-              raw["thermal_branches"].append({"key":"buffer->return","conductance":300.})
-              outside=27.-sign*np.array([14,2,2,14,2,0,-2,2,4,3])
-              raw["nodes"][0].update(t=outside.tolist(),x=[.005]*10)
-              raw["aircon"][0]["mode"]=[mode]*8+["OFF",mode]
-              s,log=solve(raw,tmp_path)
-              flow=s("vent_flow_rate","return->AC")
+          def sections(binary):
+              rows={}
+              with tempfile.TemporaryDirectory() as x:
+                  for line in subprocess.check_output(["readelf","-SW",binary],text=True).splitlines():
+                      m=re.match(r"\s*\[\s*\d+\]\s+(\S+)\s+(\S+)\s+\S+\s+\S+\s+\S+\s+\S+\s+(\S+)\s+",line)
+                      if not m: continue
+                      name,typ,flags=m.groups()
+                      if "A" not in flags or typ=="NOBITS": continue
+                      p=Path(x,"section")
+                      subprocess.run(["objcopy","--dump-section",f"{name}={p}",binary,str(Path(x,"copy"))],check=True,capture_output=True)
+                      rows[name]=hashlib.sha256(p.read_bytes()).hexdigest()
+              return rows
+          a,b=map(sections,["annual/vtsimnx_solver","latest/vtsimnx_solver"])
+          assert ".text" in a and ".rodata" in a
+          diffs={k:[a.get(k),b.get(k)] for k in a.keys()|b.keys() if a.get(k)!=b.get(k)}
+          print("ELF_ALLOCATED_SECTION_DIFFERENCES",json.dumps(diffs,sort_keys=True))
+          Path("binary-diff.json").write_text(json.dumps(diffs,sort_keys=True))
+          PY
+          mkdir -p engine/build
+          # Keep the existing test's independent room and water ledgers,
+          # retain its original capacity / control assertions, and add an
+          # observation of the actual coil enthalpy and capacity via T/X.
+          python - <<'PY'
+          from pathlib import Path
+          s=Path("engine/tests_py/test_duct_cooling_limit.py").read_text()
+          start=s.index('@pytest.mark.parametrize("standard", [False, True])\ndef test_default_capacity_boost_retains_airflow_and_room_balance')
+          fn=s[start:]
+          assert fn.count("np.testing.assert_allclose(water, 0., atol=5e-9, rtol=0)")==1
+          extra='''
+              import json, os
+              from pathlib import Path
               mass=1.2*flow
               def h(key):
-                  t,x=s("thermal_temperature",key),s("humidity_x",key)
-                  return 1006*t+(2500800+1846*t)*x
-              q=s("aircon_sensible_heat")+s("aircon_latent_heat")
-              active=q>0
-              assert np.any(active) and not active[8] and active[9]
-              np.testing.assert_allclose(q[active],sign*mass[active]*(h("AC")-h("return"))[active],atol=.03,rtol=0)
-              assert np.max(q)<= (7733.992 if heating else 7664.646)+.001
-              np.testing.assert_allclose(q[active],(s("aircon_power")*s("aircon_cop"))[active],atol=.02,rtol=0)
-              room=s("thermal_temperature","room")
-              supply=s("thermal_temperature","supply")
-              demand=(500.+.024*1006.)*(outside-room)-240000./3600.*np.diff(room,prepend=27.)
-              np.testing.assert_allclose(1.2*1006.*s("vent_flow_rate","supply->room")*(room-supply),demand,atol=.03,rtol=0)
-              # The cooling coil can condense even at X=.005. Use the
-              # actual water inventory, not a constant-humidity assumption.
-              xr=s("humidity_x","room")
-              xs=s("humidity_x","supply")
-              water=1.2*raw["nodes"][1]["v"]/3600.*np.diff(xr,prepend=.005)-1.2*(.02*(.005-xr)+s("vent_flow_rate","supply->room")*xs-s("vent_flow_rate","room->return")*xr)
-              np.testing.assert_allclose(water,0.,atol=3e-8,rtol=0)
-              np.save(Path(os.environ["RESULTS"])/f"remote-{heating}.npy",np.stack([room,supply,xr,xs,flow,q,s("aircon_power")]))
-
-          @pytest.mark.parametrize("method",["bf_fixed","bf","coil_aoaf"])
-          def test_wet_capacity(method,tmp_path,monkeypatch):
-              # Reuse current main's complete physical ledger from solve()
-              # while selecting policy only after its explicit flags.
-              import inspect
-              source=inspect.getsource(wet_solve)
-              old='    raw = fan_case(method, control="temperature_priority")'
-              assert source.count(old)==1
-              ns=dict(wet_solve.__globals__,policy=policy)
-              exec(source.replace(old,"    policy(monkeypatch)\n"+old),ns)
-              _,data=ns["solve"](method,3600,True,tmp_path,monkeypatch)
-              assert data[4,4]==0.
-              assert data[4,9]>0.
-              np.save(Path(os.environ["RESULTS"])/f"wet-{method}.npy",data)
+                  t=series("thermal_temperature",key)
+                  x=series("humidity_x",key)
+                  return 1006.*t+(2500800.+1846.*t)*x
+              air=mass*(h("return")-h("AC"))
+              active=total>0.
+              coil=float(np.max(np.abs(total[active]-air[active])))
+              physical_max=float(np.max(air[active]))
+              limit=1000.*spec["Q"]["cooling"].get("max",spec["Q"]["cooling"]["rtd"])
+              record=dict(standard=standard,variant=os.environ["VARIANT"],coil_W=coil,
+                          air_max_W=physical_max,rating_W=limit,
+                          total_max_W=float(np.max(total)),
+                          air_W=air.tolist(),total_W=total.tolist(),
+                          room_K=room.tolist(),flow_m3_s=flow.tolist())
+              print("CAPACITY_COIL_AUDIT",json.dumps(record,allow_nan=False))
+              with open(Path(os.environ["AUDIT_RESULTS"]),"a") as f:
+                  f.write(json.dumps(record,allow_nan=False)+"\\n")
+              if os.environ["VARIANT"]!="base":
+                  assert coil <= .1
+                  assert physical_max <= limit+.03
+          '''
+          fn=fn.replace("np.testing.assert_allclose(water, 0., atol=5e-9, rtol=0)","np.testing.assert_allclose(water, 0., atol=5e-9, rtol=0)"+extra)
+          Path("engine/tests_py/test_duct_cooling_limit.py").write_text(s[:start]+fn)
           PY
-          set +e
           failed=0
-          for pair in base:auto fixed:auto fixed:sequential; do
-            variant="${pair%:*}"
-            route="${pair#*:}"
-            label="$variant-$route"
+          for variant in base annual latest; do
             cp "$variant/vtsimnx_solver" engine/build/
-            mkdir -p "$PWD/$label"
-            (cd engine && ROUTE="$route" RESULTS="$GITHUB_WORKSPACE/$label" python -m pytest tools/coil_policy_physical_check.py -v --junitxml="physical-$label.xml")
-            status=$?
-            echo "$label exit status: $status"
-            if [[ "$status" != 0 ]]; then failed=1; fi
+            (cd engine && VARIANT="$variant" AUDIT_RESULTS="$GITHUB_WORKSPACE/audit.jsonl" python -m pytest tests_py/test_duct_cooling_limit.py -k default_capacity_boost_retains_airflow_and_room_balance -vs) || failed=1
           done
-          set -e
           python - <<'PY'
-          import numpy as np
+          import json
           from pathlib import Path
-          a,b=Path("base-auto"),Path("fixed-auto")
-          assert len(list(a.glob("*.npy")))==len(list(b.glob("*.npy")))==5
-          for p in sorted(a.glob("*.npy")):
-              np.testing.assert_array_equal(np.load(p),np.load(b/p.name))
-              print("IDENTICAL_AUTO",p.name)
+          r={(x["variant"],x["standard"]):x for x in map(json.loads,Path("audit.jsonl").read_text().splitlines())}
+          assert len(r)==6
+          for standard in (False,True):
+              a,b=r["annual",standard],r["latest",standard]
+              assert {k:v for k,v in a.items() if k!="variant"}=={k:v for k,v in b.items() if k!="variant"}
+          a,b=r["base",True],r["latest",True]
+          assert {k:v for k,v in a.items() if k!="variant"}=={k:v for k,v in b.items() if k!="variant"}
+          print("CAPACITY_COMPARISON_PASS")
           PY
           exit "$failed"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: physical-controls
+          name: capacity-and-binary-audit
           path: |
-            engine/physical-*.xml
-            base-auto/*.npy
-            fixed-auto/*.npy
-            fixed-sequential/*.npy
+            audit.jsonl
+            binary-diff.json
           if-no-files-found: error
