@@ -1,0 +1,145 @@
+name: HRV 743 focused pressure refinement
+on:
+  push:
+    branches: ["hrv-boundary-pressure-refinement-743"]
+    paths: [".github/workflows/hrv-743-focused.yml", "engine/solver/**"]
+permissions:
+  contents: read
+  actions: read
+env:
+  PYTHONPATH: ".:engine"
+  PYTHONHASHSEED: "0"
+  OPENBLAS_NUM_THREADS: "1"
+  OMP_NUM_THREADS: "1"
+  CCACHE_DIR: ${{ github.workspace }}/.ccache
+  CCACHE_MAXSIZE: 500M
+  CCACHE_COMPILERCHECK: content
+jobs:
+  reproduce:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      SYSTEM: 05p
+      GAP: 6
+      GRADE: 6
+      DENSITY: moist
+      METHOD: sensible
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 51595996188
+          name: solver-release
+          path: base
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50784201444
+          name: pinned-tokyo-weather
+          path: .
+      - name: Install dependencies
+        run: |
+          VTSIMNX_APT_CLEAN=0 bash engine/scripts/install_solver_apt_deps.sh
+          sudo apt-get install -y --no-install-recommends ccache
+          python -m pip install ".[dev,engine]"
+      - uses: actions/cache/restore@v4
+        with:
+          path: .ccache
+          key: ccache-release-${{ hashFiles('engine/solver/**', 'engine/acmodel/**', 'engine/archenv/**') }}
+          restore-keys: ccache-release-
+      - name: Build candidate
+        working-directory: engine
+        env:
+          CMAKE_C_COMPILER_LAUNCHER: ccache
+          CMAKE_CXX_COMPILER_LAUNCHER: ccache
+        run: |
+          cmake -S solver -B build-solver -DCMAKE_BUILD_TYPE=Release -DVTSIMNX_BUILD_CPP_TESTS=ON
+          cmake --build build-solver -j"$(nproc)" --target vtsimnx_solver
+          ccache --show-stats
+      - name: Same-input baseline and candidate audit
+        run: |
+          mkdir -p fixed
+          cp engine/build/vtsimnx_solver fixed/
+          chmod +x base/vtsimnx_solver fixed/vtsimnx_solver
+          git rev-parse HEAD
+          sha256sum base/vtsimnx_solver fixed/vtsimnx_solver
+          python - <<'PY'
+          import hashlib,json,math,os,re,subprocess,tempfile,time
+          from pathlib import Path
+          from scripts.paired_tokyo import verify_weather
+          verify_weather()
+          # Explicitly sequential runs omit the auto_hvac telemetry; there
+          # is no change to the numerical or independent physical audit.
+          p=Path("scripts/verify_tokyo_matrix.py")
+          s=p.read_text()
+          old='auto = metrics.get("auto_hvac") if moist else metrics["auto_hvac"]'
+          assert s.count(old)==1
+          p.write_text(s.replace(old,'auto = metrics.get("auto_hvac") if moist or sim.get("ventilation_density") == "moist" or os.getenv("COIL_AUDIT_EXPLICIT_SEQ") == "1" else metrics["auto_hvac"]'))
+          from scripts.verify_tokyo_matrix import audit,prepare,tokyo_annual
+          key=dict(system=os.environ["SYSTEM"],gap=float(os.environ["GAP"]),grade=int(os.environ["GRADE"]),density=os.environ["DENSITY"],method=os.environ["METHOD"])
+          model=prepare(tokyo_annual.weather(),key["system"],key["grade"],key["gap"])
+          sim=model["simulation"]
+          sim.setdefault("coupling",{})["moist_enthalpy_enabled"]=key["method"]=="enthalpy"
+          sim.setdefault("log",{})["verbosity"]=1
+          if key["density"]=="moist":
+              sim.update(ventilation_density="moist",ventilation_opening_density="upwind",ventilation_balance="mass")
+          data=json.dumps(model,ensure_ascii=False,allow_nan=False).encode()
+          digest=hashlib.sha256(data).hexdigest()
+          Path("repro-input.json").write_bytes(data)
+          modes=[("base_sequential","base",True),("fixed_sequential","fixed",True),("base_auto","base",False),("fixed_auto","fixed",False)]
+          results={}
+          for label,binary,sequential in modes:
+              exe=Path(binary,"vtsimnx_solver").resolve()
+              env={k:v for k,v in os.environ.items() if not k.startswith("VTSIMNX_")}
+              if sequential: env["VTSIMNX_BETA_COUPLING"]="0"
+              row=dict(key,label=label,input_sha=digest,binary_sha256=hashlib.sha256(exe.read_bytes()).hexdigest(),physical=False)
+              start=time.monotonic()
+              try:
+                  with tempfile.TemporaryDirectory() as tmp:
+                      root=Path(tmp)
+                      (root/"input.json").write_bytes(data)
+                      proc=subprocess.run([exe,"input.json","out.json"],cwd=root,env=env,capture_output=True,timeout=900)
+                      out=root/"out.json"
+                      meta=json.loads(out.read_bytes()) if out.exists() else {}
+                      if proc.returncode or meta.get("status")!="ok":
+                          log_files=list(root.rglob("solver.log"))
+                          log_text=log_files[0].read_text(errors="replace") if log_files else ""
+                          log_tail=log_text[-10000:]
+                          markers=[line for line in log_text.splitlines() if re.search(r"時刻|ステップ|timestep|time step",line,re.I)]
+                          row.update(returncode=proc.returncode,solver_error=meta.get("error"),last_time_markers=markers[-12:],last_log=log_tail,stderr=proc.stderr.decode(errors="replace")[-1500:])
+                          raise RuntimeError("solver failed")
+                      os.environ["COIL_AUDIT_EXPLICIT_SEQ"]="1" if sequential else "0"
+                      a=audit(model,out)
+                      steps=meta["metrics"]["solve_timesteps"]
+                      over=sum(e[m]["above_rating_plus_1mW_h"] for e in a["hvac"]["equipment"].values() for m in ("heating","cooling"))
+                      balances,coil,ss,ae=a["balances"],a["coil_W"],a["supersat"],a["air_excess"]
+                      valid=steps==9168 and all(math.isfinite(v) for v in [*balances,coil,ss,ae,over]) and not(over or ss or ae or coil>.1 or any(v>lim for v,lim in zip(balances,(.01,1e-8,1e-6))))
+                      artifact=root/meta["artifact_dir"]
+                      files=sorted(artifact.glob("*.f32.bin"))
+                      assert files
+                      hashes={f.name:hashlib.sha256(f.read_bytes()).hexdigest() for f in files}
+                      series=json.loads((artifact/"schema.json").read_bytes())["series"]
+                      row.update(physical=bool(valid),steps=steps,balances=balances,coil=coil,over=over,supersat=ss,air_excess=ae,series_sha256=hashlib.sha256(json.dumps([hashes,series],sort_keys=True,ensure_ascii=False).encode()).hexdigest())
+              except Exception as exc:
+                  row["error"]=f"{type(exc).__name__}: {exc}"
+              row["seconds"]=time.monotonic()-start
+              results[label]=row
+              with open("holdout.jsonl","a",encoding="utf8") as f: f.write(json.dumps(row,ensure_ascii=False,allow_nan=False)+"\n")
+              print("HOLDOUT_RESULT",json.dumps(row,ensure_ascii=False,allow_nan=False),flush=True)
+          assert not results["base_sequential"]["physical"] and "HRV recovery boundaries did not converge" in (results["base_sequential"].get("solver_error") or ""), "baseline reproduction failed"
+          assert all(results[label]["physical"] for label in ("fixed_sequential","base_auto","fixed_auto")), "candidate physical failure"
+          print("AUTO_SERIES_IDENTICAL",results["base_auto"]["series_sha256"]==results["fixed_auto"]["series_sha256"],flush=True)
+          assert results["base_auto"]["series_sha256"]==results["fixed_auto"]["series_sha256"], "automatic series changed; inspect before adopting"
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hrv-743-focused-repro
+          path: |
+            holdout.jsonl
+            repro-input.json
+          if-no-files-found: warn
