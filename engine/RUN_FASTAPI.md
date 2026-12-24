@@ -62,7 +62,9 @@ curl -sS -o /dev/null -w "%{http_code}\n" http://127.0.0.1:8000/runs
 ```
 
 公開運用では **TLS 終端（リバースプロキシ等）を前提**とし、`X-API-Key` を平文 HTTP で送らないでください。  
-成果物の TTL / 容量は `VTSIMNX_ARTIFACT_TTL_SEC` 等で制御します（詳細は `docs/api_reference.md`）。  
+成果物の TTL / 容量は `VTSIMNX_ARTIFACT_TTL_SEC` 等で制御します（詳細は `docs/api_reference.md`）。
+
+動作中の別runを保護するため、通常のTTL掃除はreplay・キャッシュ等の期限切れデータを対象とし、空のrunディレクトリを一括削除しません。当該runの終了時に自身の空ディレクトリを削除します。異常終了や期限切れ成果物の削除後に残った空ディレクトリは、全worker停止中に必要に応じて整理してください。  
 ジョブレコードは `VTSIMNX_JOB_TTL_SEC`（既定 24h）と `VTSIMNX_MAX_JOB_RECORDS`（既定 1000）でメモリから prune されます。  
 ジョブ TTL（24h）と成果物 TTL（7日）は別です。ジョブ記録が消えると `wait_for_run` では成果物が残っていても再開できません。
 
