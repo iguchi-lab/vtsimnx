@@ -403,10 +403,16 @@ void hvac(SimulationConstants c) {
         else
             check(!selected, "outside automatic HVAC time range");
     }
+    setenv("VTSIMNX_BETA_COUPLING","newton_pt",1);
+    check(std::string(selectedMode(vent,thermal,c)) == "auto_hvac", "sensible PT preserves validated HVAC policy");
+    unsetenv("VTSIMNX_BETA_COUPLING");
     policy = c;
     policy.moistEnthalpyEnabled = true;
     const char* moistDefault = selectedMode(vent, thermal, policy);
     check(moistDefault && std::string(moistDefault) == "newton_moist_coupled", "explicit enthalpy selects PTX");
+    setenv("VTSIMNX_BETA_COUPLING","newton_pt",1);
+    check(!selectedMode(vent,thermal,policy), "unsupported moist HVAC goes directly to sequential");
+    unsetenv("VTSIMNX_BETA_COUPLING");
     for (const char* name : {"", "0", "sequential_hvac", "unknown"}) {
         setenv("VTSIMNX_BETA_COUPLING", name, 1);
         const char* selected = selectedMode(vent, thermal, policy);
@@ -589,6 +595,7 @@ void moistDirect(SimulationConstants c) {
     thermal.setMoistEnthalpyHumidityXn(history);
     setenv("VTSIMNX_BETA_MOIST_PT","newton_pt",1);
     check(std::string(selectedMode(vent,thermal,c)) == "newton_pt", "explicit fixed-X PT");
+    check(!selectedMode(vent,thermal,unsupported), "unsupported density goes directly to sequential");
     const char* ptRejection = nullptr;
     check(!tryPrediction(vent,thermal,unsupported,logs,TrialMode("newton_pt"),&ptRejection) &&
           ptRejection && std::string(ptRejection)=="pt_ineligible" && a.current_p==3.,

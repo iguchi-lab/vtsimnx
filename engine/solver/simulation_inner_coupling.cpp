@@ -428,7 +428,8 @@ bool solveCoupledTrial(InnerCouplingContext& ctx, detail::InnerCouplingState& st
                                      &ctx.refreshDuctLimit, &ctx.humidity, &heatSources.humidityLatent, &controlOnly);
     };
     bool hvacSolved = attempt && predict();
-    if (attempt && !hvacSolved && mode.moist()) {
+    if (attempt && !hvacSolved && mode.moist() &&
+        beta_coupling::supportsFixedHumidity(ctx.constants,ctx.thermal)) {
         // A rejected PTX candidate has not committed P/T. Keep the same
         // physical model and try fixed-X PT once, then the existing path.
         mode = beta_coupling::TrialMode("newton_pt");

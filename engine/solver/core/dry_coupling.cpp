@@ -1851,18 +1851,6 @@ static bool supportsTrial(const SimulationConstants& c, Method method, bool duct
     return c.pressureCalc && c.temperatureCalc && (!c.humidityCalc || method == Method::CoupledNewton);
 }
 
-// Keep the proven #418 fixed-X scope. Other moist topologies use the
-// ordinary coupled iteration rather than a second equipment/HRV model.
-static bool supportsFixedHumidity(const SimulationConstants& c, const ThermalNetwork& thermal) {
-    if (!supportsWaterElimination(c) || !c.moistEnthalpyEnabled ||
-        c.ventilationMoistDensity || c.concentrationCalc) return false;
-    const auto& g = thermal.getGraph();
-    if (boost::num_vertices(g) > kReducedUnknownLimit) return false;
-    for (auto v : boost::make_iterator_range(boost::vertices(g)))
-        if (g[v].type == "aircon" || g[v].type == "hrv" || g[v].type == "layer") return false;
-    return true;
-}
-
 static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
                const SimulationConstants& constants, Method method, NewtonProfile* profile, bool solveDuct = false,
                bool refresh = false, HumidityNetwork* humidity = nullptr,
@@ -1879,7 +1867,7 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
     const bool fixedMoist = fixedHumidity && constants.needsCoupledHumidity();
     const bool eliminateWater = constants.needsCoupledHumidity() && !fixedMoist;
     if (!supportsTrial(constants,method,solveDuct)) return reject("unsupported_mode");
-    if (fixedMoist && !supportsFixedHumidity(constants,thermal)) return reject("pt_ineligible");
+    if (fixedHumidity && !supportsFixedHumidity(constants,thermal)) return reject("pt_ineligible");
     auto& graph = vent.getGraph();
     const bool direct = isDirectMethod(method);
     if (direct && (!(constants.ventilationTolerance > 0) ||

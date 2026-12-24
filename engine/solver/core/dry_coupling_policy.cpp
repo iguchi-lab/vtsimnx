@@ -56,12 +56,13 @@ const char* canonicalMode(const char* mode) {
     return mode && std::string_view(mode) == "newton_moist_repeat" ? "newton_moist_coupled" : mode;
 }
 
-const char* moistPtMode(const SimulationConstants& c) {
+const char* moistPtMode(const SimulationConstants& c, const ThermalNetwork& thermal) {
     // The energy equation is selected by input. Only the numerical method
     // defaults to PTX. An explicit 0 retains a sequential reference.
     const char* mode = canonicalMode(std::getenv("VTSIMNX_BETA_MOIST_PT"));
     if (!supportsWaterElimination(c)) return nullptr;
-    if (mode && std::string_view(mode) == "newton_pt") return mode;
+    if (mode && std::string_view(mode) == "newton_pt")
+        return supportsFixedHumidity(c,thermal) ? mode : nullptr;
     if (mode && std::string_view(mode) != "newton_moist_coupled") return nullptr;
     return "newton_moist_coupled";
 }
@@ -71,6 +72,18 @@ const char* moistPtMode(const SimulationConstants& c) {
 bool supportsWaterElimination(const SimulationConstants& c) {
     return c.pressureCalc && c.temperatureCalc && c.humidityCalc && c.moistureCouplingEnabled &&
            c.temperatureRelaxation == 1. && c.humidityRelaxation == 1.;
+}
+
+// Keep the proven #418 fixed-X scope. Other moist topologies use the
+// ordinary coupled iteration rather than a second equipment/HRV model.
+bool supportsFixedHumidity(const SimulationConstants& c, const ThermalNetwork& thermal) {
+    if (!supportsWaterElimination(c) || !c.moistEnthalpyEnabled ||
+        c.ventilationMoistDensity || c.concentrationCalc) return false;
+    const auto& g = thermal.getGraph();
+    if (boost::num_vertices(g) > kReducedUnknownLimit) return false;
+    for (auto v : boost::make_iterator_range(boost::vertices(g)))
+        if (g[v].type == "aircon" || g[v].type == "hrv" || g[v].type == "layer") return false;
+    return true;
 }
 
 bool reducedMoistTopology(const ThermalNetwork& thermal) {
@@ -88,8 +101,14 @@ bool reducedMoistTopology(const ThermalNetwork& thermal) {
 
 const char* selectedMode(const VentilationNetwork& vent, const ThermalNetwork& thermal,
                          const SimulationConstants& constants) {
-    if (const char* mode = canonicalMode(coupling_options::requestedMode())) return mode;
-    if (constants.needsCoupledHumidity()) return moistPtMode(constants);
+    if (const char* mode = canonicalMode(coupling_options::requestedMode())) {
+        if (std::string_view(mode) != "newton_pt") return mode;
+        if (constants.needsCoupledHumidity())
+            return supportsFixedHumidity(constants,thermal) ? mode : nullptr;
+        // Sensible PT already has a validated numerical policy, including duct
+        // fan selection. Do not bypass it by forcing a different coupled mode.
+    }
+    if (constants.needsCoupledHumidity()) return moistPtMode(constants,thermal);
     if (!constants.pressureCalc || !constants.temperatureCalc ||
         constants.concentrationCalc ||
         constants.ventilationMoistDensity || constants.temperatureRelaxation != 1.0)

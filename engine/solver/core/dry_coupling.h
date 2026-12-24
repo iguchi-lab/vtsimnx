@@ -61,6 +61,7 @@ struct Result {
 Result predict(VentilationNetwork& vent, ThermalNetwork& thermal,
                const SimulationConstants& constants, Method method);
 bool supportsWaterElimination(const SimulationConstants& constants);
+bool supportsFixedHumidity(const SimulationConstants& constants, const ThermalNetwork& thermal);
 bool reducedMoistTopology(const ThermalNetwork& thermal);
 
 // Numerical policy only: small passive networks or eligible temperature-controlled HVAC.
