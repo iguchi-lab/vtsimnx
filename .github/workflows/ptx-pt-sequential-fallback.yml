@@ -1,4 +1,4 @@
-name: PTX PT sequential strategy screening
+name: PTX PT eligibility and main comparison
 on:
   push:
     branches: ["ptx-pt-sequential-fallback-validation"]
@@ -11,16 +11,22 @@ env:
   CCACHE_COMPILERCHECK: content
 jobs:
   cpp-solver:
-    name: Build candidate solver and focused CTests
+    name: Build ${{ matrix.variant }} solver
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {variant: candidate, ref: e24dbc961f428b8184f34b12a34517c1867f03da}
+          - {variant: main, ref: 05a63fb624a8b397c56d131085a7ca8193f56b19}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          ref: 672c1633049827c1de834dcb69b1df69dcb6259b
+          ref: ${{ matrix.ref }}
 
       - name: Verify source identity
-        run: test "$(git rev-parse HEAD)" = 672c1633049827c1de834dcb69b1df69dcb6259b
+        run: test "$(git rev-parse HEAD)" = "${{ matrix.ref }}"
 
       - name: Install build deps
         run: |
@@ -47,22 +53,26 @@ jobs:
       - name: Build
         working-directory: engine
         run: |
-          cmake --build build-solver -j"$(nproc)" --target vtsimnx_solver \
-            vtsimnx_solver_cpp_test_dry_coupling vtsimnx_solver_cpp_test_flow_math \
-            vtsimnx_solver_cpp_test_pressure_acceptance_coupling vtsimnx_solver_cpp_test_moist_transport_jacobian \
-            vtsimnx_solver_cpp_test_moist_pt_balance vtsimnx_solver_cpp_test_core_physics_known_solutions
+          targets=(vtsimnx_solver)
+          if [[ "${{ matrix.variant }}" == candidate ]]; then
+            targets+=(vtsimnx_solver_cpp_test_dry_coupling vtsimnx_solver_cpp_test_flow_math
+              vtsimnx_solver_cpp_test_pressure_acceptance_coupling vtsimnx_solver_cpp_test_moist_transport_jacobian
+              vtsimnx_solver_cpp_test_moist_pt_balance vtsimnx_solver_cpp_test_core_physics_known_solutions)
+          fi
+          cmake --build build-solver -j"$(nproc)" --target "${targets[@]}"
           ldd build/vtsimnx_solver | tee build/linked-libraries.txt
           if grep -Ei 'libceres|not found' build/linked-libraries.txt; then exit 1; fi
           ccache --show-stats
 
       - name: CTest (six related tests, screening only)
+        if: matrix.variant == 'candidate'
         working-directory: engine
         run: ctest --test-dir build-solver --output-on-failure --timeout 300 --no-tests=error -R '^vtsimnx_solver_cpp_test_(dry_coupling|flow_math|pressure_acceptance_coupling|moist_transport_jacobian|moist_pt_balance|core_physics_known_solutions)$'
 
       - name: Upload tested solver
         uses: actions/upload-artifact@v4
         with:
-          name: solver-candidate
+          name: solver-${{ matrix.variant }}
           path: engine/build/vtsimnx_solver
           if-no-files-found: error
 
@@ -103,6 +113,10 @@ jobs:
           path: candidate
       - uses: actions/download-artifact@v4
         with:
+          name: solver-main
+          path: main-solver
+      - uses: actions/download-artifact@v4
+        with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           run-id: 51498320923
           name: lm-trace-${{ matrix.gap }}-${{ matrix.grade }}-${{ matrix.density }}-${{ matrix.method }}
@@ -112,14 +126,15 @@ jobs:
           test "$(git rev-parse HEAD)" = 5395033f19455a331e8051bfd8736955c1cd91fe
           bash engine/scripts/install_solver_apt_deps.sh
           python -m pip install ".[dev,engine]"
-          chmod +x candidate/vtsimnx_solver
-          sha256sum candidate/vtsimnx_solver
-      - name: Compare three strategies using the same binary and input
+          chmod +x candidate/vtsimnx_solver main-solver/vtsimnx_solver
+          sha256sum candidate/vtsimnx_solver main-solver/vtsimnx_solver
+      - name: Compare frozen main and candidate on the same runner and input
         run: |
           python - <<'PY'
           import hashlib, json, math, os, re, resource, subprocess, tempfile, time
           from collections import Counter
           from pathlib import Path
+          import numpy as np
           # Explicit selector comparisons can legitimately omit auto_hvac counters.
           # The independent physical audit and its thresholds are unchanged.
           path=Path("scripts/verify_tokyo_matrix.py")
@@ -140,22 +155,26 @@ jobs:
           }[(key["gap"],key["grade"],key["density"],key["method"])]
           digest=hashlib.sha256(data).hexdigest()
           assert digest==expected
-          exe=Path("candidate/vtsimnx_solver").resolve()
-          binary=hashlib.sha256(exe.read_bytes()).hexdigest()
+          sources={"main":("05a63fb624a8b397c56d131085a7ca8193f56b19",Path("main-solver/vtsimnx_solver").resolve()),
+                   "candidate":("e24dbc961f428b8184f34b12a34517c1867f03da",Path("candidate/vtsimnx_solver").resolve())}
           def cpu():
               r=resource.getrusage(resource.RUSAGE_CHILDREN)
               return r.ru_utime+r.ru_stime
-          selectors={"auto":None,"pt":"newton_pt","sequential":"0"}
-          order={0:("auto","pt","sequential"),2:("pt","sequential","auto"),
-                 4:("sequential","auto","pt"),8:("pt","auto","sequential")}[key["gap"]]
+          selectors={"main_auto":("main",None),"auto":("candidate",None),
+                     "pt":("candidate","newton_pt"),"main_sequential":("main","0"),
+                     "sequential":("candidate","0")}
+          order={0:("auto","pt","main_auto"),2:("pt","main_auto","auto"),
+                 4:("main_auto","auto","pt"),8:("main_auto","pt","auto","main_sequential","sequential")}[key["gap"]]
           results={}
           for strategy in order:
               env=os.environ.copy()
               for k in ("VTSIMNX_BETA_COUPLING","VTSIMNX_BETA_MOIST_PT"):
                   env.pop(k,None)
-              if selectors[strategy] is not None:
-                  env["VTSIMNX_BETA_COUPLING"]=selectors[strategy]
-              row=dict(key,strategy=strategy,source_sha="672c1633049827c1de834dcb69b1df69dcb6259b",binary_sha256=binary,
+              variant,selector=selectors[strategy]
+              source,exe=sources[variant]
+              if selector is not None:
+                  env["VTSIMNX_BETA_COUPLING"]=selector
+              row=dict(key,strategy=strategy,source_sha=source,binary_sha256=hashlib.sha256(exe.read_bytes()).hexdigest(),
                        input_sha256=digest,expected_input_sha256=expected,ok=False,physical=False)
               with tempfile.TemporaryDirectory() as tmp:
                   root=Path(tmp)
@@ -193,6 +212,31 @@ jobs:
                               if not fs: raise ValueError("Missing physical series")
                               hashes={p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in fs}
                               schema=json.loads((artifact/"schema.json").read_bytes())["series"]
+                              # Localize a reported coil discrepancy without changing the audit.
+                              if coil > .1 or ae:
+                                  warmup=model["simulation"]["warmup"]["steps"]
+                                  def read(name,key):
+                                      cols=schema[name.replace(".","_")]["keys"]
+                                      return np.memmap(artifact/(name+".f32.bin"),"<f4","r").reshape(-1,len(cols))[warmup:,cols.index(key)].astype(float)
+                                  details=[]
+                                  for unit in (n for n in model["nodes"] if n["type"]=="aircon"):
+                                      node=unit["key"]
+                                      edge,=[e for e in schema["vent_mass_flow_rate"]["keys"] if e.endswith("->"+node)]
+                                      inlet=edge.split("->")[0]
+                                      ti,to=read("thermal.temperature",inlet),read("thermal.temperature",node)
+                                      xi,xo=read("humidity.x",inlet),read("humidity.x",node)
+                                      m=read("vent.mass_flow_rate",edge)
+                                      sensible=read("aircon.sensible_heat",node)
+                                      latent=read("aircon.latent_heat",node)
+                                      q=sensible+latent
+                                      air=m*abs(1006*(to-ti)+(2500800+1846*to)*xo-(2500800+1846*ti)*xi)
+                                      err=np.where(q>0,abs(air-q),0.)
+                                      i=int(np.argmax(err))
+                                      details.append(dict(unit=node,inlet=inlet,step=warmup+i+1,year_hour=i+1,
+                                          error_W=float(err[i]),air_W=float(air[i]),sensible_W=float(sensible[i]),
+                                          latent_W=float(latent[i]),mass_kg_s=float(m[i]),T_in=float(ti[i]),T_out=float(to[i]),
+                                          X_in=float(xi[i]),X_out=float(xo[i])))
+                                  row["coil_diagnostic"]=details
                               row.update(series_count=len(fs),series_sha256=hashlib.sha256(
                                   json.dumps([hashes,schema],sort_keys=True,ensure_ascii=False).encode()).hexdigest())
                       except Exception as exc:
@@ -223,18 +267,18 @@ jobs:
               return r["ok"] and r["physical"] and r.get("steps")==r.get("logged_steps")==9168
           summary=dict(key,results={k:valid(v) for k,v in results.items()},wall_s={k:v["elapsed_s"] for k,v in results.items()})
           for k in ("auto","pt"):
-              a,b=results[k],results["sequential"]
+              a,b=results[k],results["main_auto"]
               summary[k+"_wall_ratio"]=a["elapsed_s"]/b["elapsed_s"] if valid(a) and valid(b) else None
               summary[k+"_cpu_ratio"]=a["cpu_s"]/b["cpu_s"] if valid(a) and valid(b) and b["cpu_s"] else None
               summary[k+"_series_equal"]=a.get("series_sha256")==b.get("series_sha256") if valid(a) and valid(b) else None
           Path("comparison.json").write_text(json.dumps(summary)+"\n")
           print("STRATEGY_COMPARE",json.dumps(summary),flush=True)
-          assert all(valid(r) for r in results.values())
+          assert all(valid(r) for r in results.values())  # Any diagnostic physical failure remains a failure.
           PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: three-strategy-${{ matrix.gap }}-${{ matrix.grade }}-${{ matrix.density }}-${{ matrix.method }}
+          name: main-strategy-${{ matrix.gap }}-${{ matrix.grade }}-${{ matrix.density }}-${{ matrix.method }}
           path: |
             results-*.jsonl
             comparison.json
