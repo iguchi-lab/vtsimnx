@@ -544,7 +544,12 @@ bool finishCouplingTrial(InnerCouplingContext& ctx, detail::InnerCouplingState& 
     logInnerCouplingDelta(ctx.logs, logEnabled, delta, state.lastLatentAppliedW, state.lastHumiditySolveStats);
 
     if (eval.action == InnerCouplingAction::BreakConverged) {
-        if (!hrvSettled) return false;
+        if (!hrvSettled) {
+            // Recovery can remain unsettled after the room tolerances pass:
+            // refine the pressure solution before repeating moist-density transport.
+            state.refinePressure |= ctx.constants.pressureCalc && ctx.constants.ventilationMoistDensity;
+            return false;
+        }
         if (ctx.constants.ventilationMoistDensity && ctx.constants.pressureCalc && humidityActive) {
             // The humidity update changes buoyancy and dry-air density.
             // Recheck pressure at the final state, including after Newton.
