@@ -1877,12 +1877,93 @@ Evaluation evaluateMeritTrial(const Model& model, const Vec& candidate,
 // Jacobian rows and columns for the linearized least-squares step. Do not
 // use nonlinear acceptance tolerances as linear-system conditioning scales:
 // stiff mass and heat rows can differ by many orders of magnitude.
-bool improve(const Model& model, Vec& y, Evaluation& ev, int size, Result& result, double& damping) {
+// Diagnostic only: compare the physical analytic tangent and the existing
+// search tangent with actual, already evaluated LM trials. No extra residual
+// evaluations, numerical Jacobian, control change or trial selection.
+struct TangentTrialProbe {
+    bool enabled;
+    Mat direction;
+    double nearest=INFINITY, nearestStable=INFINITY;
+    std::string sample, stableSample;
+    int finite=0, nonfinite=0, reversed=0;
+    explicit TangentTrialProbe(bool collect): enabled(collect) {}
+
+    static Vec normalized(Vec v, int np) {
+        v.head(np)/=massTol;
+        v.tail(v.size()-np)/=heatTol;
+        return v;
+    }
+    static std::string rowName(const Model& model, Eigen::Index row) {
+        if (row<model.np) {
+            for (auto v : boost::make_iterator_range(boost::vertices(model.vg)))
+                if (model.pi[v]==row) return "P:"+model.vg[v].key;
+        } else if (row<model.np+model.nt)
+            return "T:"+model.tg[model.retained[row-model.np]].key;
+        return "equipment";
+    }
+
+    void observe(const Model& model, const Vec& y, const Evaluation& ev,
+                 const Vec& candidate, const Evaluation& trial,
+                 double scale, double damping, int attempt, bool accepted) {
+        if (!enabled) return;
+        if (!std::isfinite(trial.norm()) || trial.deferredTangent ||
+            trial.flows.size()!=ev.flows.size()) { ++nonfinite; return; }
+        ++finite;
+        const Vec delta=candidate-y;
+        const double distance=delta.lpNorm<Eigen::Infinity>();
+        if (!(distance>0.) || !std::isfinite(distance)) return;
+        int switches=0;
+        const auto sign=[](double v){return (v>0.)-(v<0.);};
+        for (std::size_t k=0;k<trial.flows.size();++k)
+            if (sign(trial.flows[k].volume)!=sign(ev.flows[k].volume)) ++switches;
+        const bool phaseChanged=trial.wetRecovery!=ev.wetRecovery;
+        if (switches) ++reversed;
+        const bool stable=!switches && !phaseChanged;
+        if (distance>=nearest && (!stable || distance>=nearestStable)) return;
+        const Vec base=normalized(ev.residual,model.np);
+        const Vec actual=normalized(trial.residual-ev.residual,model.np);
+        const Vec raw=normalized(ev.jac*delta,model.np);
+        const Vec search=normalized(direction*delta,model.np);
+        const Vec error=actual-raw;
+        Eigen::Index worst=0, active=0;
+        const double errorNorm=error.cwiseAbs().maxCoeff(&worst);
+        base.cwiseAbs().maxCoeff(&active);
+        const auto norm=[](const Vec& v){return v.lpNorm<Eigen::Infinity>();};
+        std::ostringstream out;
+        out.precision(17);
+        out<<" scale="<<scale<<" attempt="<<attempt<<" lambda="<<damping
+            <<" accepted="<<accepted<<" switches="<<switches<<" wetRecoveryChanged="<<phaseChanged
+            <<" dp="<<norm(delta.head(model.np))<<" dT="<<norm(delta.tail(model.nt))
+            <<" before="<<ev.norm()<<" after="<<trial.norm()
+            <<" rawPredicted="<<norm(base+raw)<<" searchPredicted="<<norm(base+search)
+            <<" actualDelta="<<norm(actual)<<" rawDelta="<<norm(raw)
+            <<" rawError="<<errorNorm<<" searchError="<<norm(actual-search)
+            <<" rawErrorRow="<<rowName(model,worst)<<" errorRowActual="<<actual[worst]
+            <<" errorRowRaw="<<raw[worst]<<" errorRowSearch="<<search[worst]
+            <<" activeRow="<<rowName(model,active)<<" activeActual="<<actual[active]
+            <<" activeRaw="<<raw[active]<<" activeSearch="<<search[active];
+        if (distance<nearest) { nearest=distance; sample=out.str(); }
+        if (stable && distance<nearestStable) { nearestStable=distance; stableSample=out.str(); }
+    }
+
+    void finish(std::vector<std::string>* trace) const {
+        if (!enabled || !trace) return;
+        std::ostringstream out;
+        out<<" {finite="<<finite<<" nonfinite="<<nonfinite<<" switched="<<reversed
+            <<" nearest=["<<sample<<"] stable=["<<stableSample<<"]}";
+        if (trace->size()==4) trace->erase(trace->begin());
+        trace->push_back(out.str());
+    }
+};
+
+bool improve(const Model& model, Vec& y, Evaluation& ev, int size, Result& result, double& damping, std::vector<std::string>* trace) {
     const bool coupled = size == y.size();
     Vec r = ev.residual.head(size);
     Mat jac = ev.jac.topLeftCorner(size,size);
     if (!r.allFinite() || !jac.allFinite()) return false;
     if (coupled) passiveMixingDirectionRows(model,y,ev,jac);
+    TangentTrialProbe probe{trace!=nullptr && coupled && !model.duct && model.np>0 && model.nt>0};
+    if (probe.enabled) probe.direction=jac;
     for (int i=0; i<size; ++i) {
         const double scale = std::max(1e-12,jac.row(i).cwiseAbs().maxCoeff());
         r[i] /= scale;
@@ -1914,7 +1995,10 @@ bool improve(const Model& model, Vec& y, Evaluation& ev, int size, Result& resul
             const double target=(1.-.1*scale)*before;
             auto trial = evaluateMeritTrial(model,candidate,ev,coupled,target,result);
             const double after = coupled ? trial.norm() : trial.mass / massTol;
-            if (after < target && !trial.deferredTangent) {
+            const bool accepted=after < target && !trial.deferredTangent;
+            probe.observe(model,y,ev,candidate,trial,scale,damping,attempt,accepted);
+            if (accepted) {
+                probe.finish(trace);
                 y.swap(candidate);
                 ev = std::move(trial);
                 damping = std::max(1e-28,std::min(1e-16,damping*.01));
@@ -1923,15 +2007,26 @@ bool improve(const Model& model, Vec& y, Evaluation& ev, int size, Result& resul
         }
         damping = std::min(1e12,damping*100.);
     }
+    probe.finish(trace);
     return false;
 }
 
 struct LmProgress {
     double damping = 1e-20;
+    std::vector<std::string> tangentTrace;
 };
 
+void appendTangentTrace(Result& result, const std::vector<std::string>& trace) {
+    if (trace.empty() || result.rejectedLinearization.empty()) return;
+    result.rejectedLinearization += " [PTX tangent secants]";
+    for (const auto& sample : trace) result.rejectedLinearization += sample;
+}
+
 bool updateLm(const Model& model, Vec& y, Evaluation& ev, int size, Result& result, LmProgress& state) {
-    return improve(model,y,ev,size,result,state.damping);
+    const char* diagnostic=std::getenv("VTSIMNX_PTX_REJECTION_DIAGNOSTIC");
+    const bool collect=diagnostic && std::string_view(diagnostic)=="1" &&
+        !ventilation::flow_curve::runtimeTuning().moistDensity;
+    return improve(model,y,ev,size,result,state.damping,collect ? &state.tangentTrace : nullptr);
 }
 
 // At stagnant or reversed initial flows a mixing or transport row may not
@@ -2454,6 +2549,7 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
         }
         if (it == 100) break;
         if (!updateLm(model,y,ev,y.size(),result,progress)) {
+            const auto trace=std::move(progress.tangentTrace);
             progress = LmProgress();
             if (ev.mass > massTol && seedPressure(model,y,ev,result)) continue;
             // An infeasible setpoint may require an invalid outlet
@@ -2462,11 +2558,13 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
             if (ductTrial.tryLimit(ev)) continue;
             recordStalledRow(model,ev,result);
             recordNumericalRetry(model,y,ev,result);
+            appendTangentTrace(result,trace);
             return reject("newton_step");
         }
     }
     recordStalledRow(model,ev,result);
     recordNumericalRetry(model,y,ev,result);
+    appendTangentTrace(result,progress.tangentTrace);
     return reject("iteration_limit");
 }
 
