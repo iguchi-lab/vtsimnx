@@ -1,0 +1,248 @@
+name: Archive and prune approved obsolete branches
+on:
+  push:
+    branches: ["maintenance/branch-cleanup-20261224"]
+permissions:
+  contents: write
+  pull-requests: read
+  actions: read
+concurrency:
+  group: branch-cleanup-20261224
+  cancel-in-progress: false
+jobs:
+  cleanup:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Checkout complete commit graph
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: true
+      - name: Archive, verify, then prune exact approved refs
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch --prune origin '+refs/heads/*:refs/remotes/origin/*'
+          python3 - <<'PY'
+          import json, os, subprocess, time
+          from pathlib import Path
+          
+          REPO = "iguchi-lab/vtsimnx"
+          MAINT = "maintenance/branch-cleanup-20261224"
+          ARCHIVE = "archive/obsolete-branches-20261224"
+          EXPLICIT = "ptx-local-pressure-root-fix-validation"
+          SNAPSHOT = set(["annual-multi-duct-bf-12","audit-coupled-newton-moist-416","audit-ptx-final-416","audit-ptx-integration-96-416","audit-ptx-times-416","audit-supply-step-416","beta/next-solver","compare-tokyo-serialization","coupled-newton-416","diagnose-density-ptx-annual","diagnose-duct-iteration-reasons","diagnose-ptx-summer-control","diagnose-water-feedback-416","experiment/416-cooling-fleet-water","experiment/416-duct-cooling-annual","experiment/416-duct-heating-annual","experiment/416-duct-hrv-tokyo-annual","experiment/416-hrv-annual","experiment/416-one-pass-wall-annual","experiment/416-passive-annual","experiment/416-tokyo-heating-ptx","experiment/416-tokyo-integrated-fleet","experiment/416-wall-annual-scale","experiment/418-direct-compare","experiment/418-moist-annual-grid-05p","experiment/418-moist-annual-grid-ac4","experiment/418-moist-annual-preflight","experiment/418-moist-cooling-benchmark","experiment/418-moist-direct-return-cooling","experiment/418-moist-direct-return-heating","experiment/418-moist-duct-cool","experiment/418-moist-duct-heat","experiment/418-moist-hrv","experiment/418-moist-layout-cache","experiment/418-moist-pressure-seed","experiment/418-moist-rac-benchmark","experiment/418-moist-rac-mixed","experiment/418-moist-rac-multi","experiment/418-moist-tokyo-cache","experiment/418-moist-tokyo-pilot","experiment/418-moist-unified","experiment/418-moist-unified-cache","experiment/418-moist-wall-schur","experiment/418-passive-extended","experiment/418-repeat-compare","experiment/418-seed-compare","experiment/418-transport-jacobian","experiment/460-pressure-fallback-diagnosis","experiment/460-pressure-tokyo-annual","experiment/460-pressure-ulp-refinement","experiment/460-roundoff-physical-fallback","experiment/594-hrv-condensation-annual","experiment-refinement-lm-physical-parity","fix/moist-boundary-trial","fix/461-pressure-index","fix/461-pressure-order","fix-refinement-lm-physical-parity","hrv-wet-reduced-ptx-tokyo-verify","hrv-wet-row-annual-verify","main","material-phase-reduced-ptx","moist-density-hrv-ptx","moist-density-mixing-heating","multi-duct-established-fan-ptx","multi-duct-fixed-fan-annual-verify","native-cli-pressure-validation","native-fallback-rows","native-mixed-passive-pressure-verify","native-pressure-cli-trial","native-pressure-remove-adapters","paired-material-vapor-energy","perf/coupling-state-282","perf/duct-transition-trials","perf/thermal-row-plan-282","perf/420-459-profile-both","pressure-clean-final-validation","pressure-dispatch-recorded-input-census","pressure-early-polish-recorded-input-census","pressure-early-polish-tokyo96-validation","pressure-lm-ordinary-early-polish-refinement-parity","pressure-manufactured-root-stress","pressure-mixed-gap-native-experiment","pressure-mixed-law-fan-coverage","pressure-ordinary-fallback-trace","pressure-selective-polish-stress-census","pressure-selective-polish-tokyo-target","ptx-734-tokyo-104","ptx-736-tokyo","ptx-accepted-free-temperature-control-experiment","ptx-algebraic-mixing-row-precondition-experiment","ptx-algebraic-mixing-row-precondition-validation","ptx-analytic-damping-isolation-experiment","ptx-analytic-damping-isolation-validation","ptx-analytic-merit-cache-experiment","ptx-analytic-merit-cache-validation","ptx-analytic-only-experiment","ptx-analytic-only-validation","ptx-analytic-rejected-row-isolation-experiment","ptx-analytic-rejected-row-isolation-validation","ptx-control-ownership-experiment","ptx-cooling-capacity-speed-search-experiment","ptx-cooling-sensible-command-recovery-experiment","ptx-deferred-water-tangent-experiment","ptx-deferred-water-tangent-full-validation","ptx-deferred-water-tangent-validation","ptx-demand-outer-control-experiment","ptx-density-fixed-point-experiment","ptx-density-fixed-point-validation","ptx-density-response-columns-experiment","ptx-density-response-columns-validation","ptx-direct-observation-all-input-validation","ptx-direct-observation-simplification-experiment","ptx-direct-observation-validation","ptx-dry-sensible-passive-mixing-experiment","ptx-dry-sensible-passive-mixing-full-validation","ptx-duct-heating-physical-regression-experiment","ptx-enthalpy-mass-direction-experiment","ptx-enthalpy-mass-direction-full-validation","ptx-enthalpy-mass-direction-validation","ptx-equilibrated-merit-experiment","ptx-equipment-water-experiment","ptx-exact-input-paired-validation","ptx-experiment-lm-validation","ptx-experiment-v13-validation","ptx-experiment-v14-validation","ptx-experiment-v15-validation","ptx-experiment-v16-validation","ptx-experiment-v17-validation","ptx-experiment-v18-validation","ptx-experiment-v19-validation","ptx-experiment-v20-validation","ptx-experiment-v21-validation","ptx-experiment-v22-validation","ptx-experiment-v23-validation","ptx-experiment-v24-validation","ptx-experiment-v25-validation","ptx-experiment-v26-validation","ptx-experiment-v27-validation","ptx-experiment-v28-validation","ptx-experiment-v29-validation","ptx-experiment-v30-validation","ptx-experiment-v30b-validation","ptx-experiment-v31-validation","ptx-experiment-v32-validation","ptx-experiment-v33-validation","ptx-experiment-validation","ptx-fan-continuation-trace-experiment","ptx-fan-continuation-trace-validation","ptx-fan-one-shot-full-validation","ptx-fan-one-shot-rejection-experiment","ptx-fan-one-shot-rejection-validation","ptx-fan-transient-rejection-experiment","ptx-fan-transient-rejection-validation","ptx-final-hrv-difference-diagnostic","ptx-final-large-difference-diagnostic","ptx-fixed-return-experiment","ptx-flow-mixing-seed-experiment","ptx-flow-mixing-seed-validation","ptx-frozen-reference-formal-validation","ptx-frozen-reference-generation","ptx-frozen-reference-regression-experiment","ptx-frozen-surface-reference-generation","ptx-full-enthalpy-mixing-row-precondition-experiment","ptx-full-enthalpy-mixing-row-precondition-validation","ptx-heating-budget-fan-closure-diagnostic","ptx-high-gap-rejection-diagnostic","ptx-hrv-fixed-return-experiment","ptx-hrv-liquid-sensible-experiment","ptx-humidistat-capacity-experiment","ptx-humidistat-capacity-gate-experiment","ptx-humidistat-hrv-integrated-experiment","ptx-humidity-priority-water-experiment","ptx-init-survey-record-740","ptx-integrated-initial-water-diagnostic","ptx-integrated-initial-water-validation","ptx-integrated-summer-control-attribution","ptx-legacy-input-formal-validation","ptx-legacy-input-physical-regression-experiment","ptx-lm-adaptive-experiment","ptx-lm-tangent-secant-diagnostic","ptx-lm-tangent-secant-validation","ptx-load-jump-annual-physical-regression-experiment","ptx-local-pressure-elimination-experiment","ptx-local-pressure-elimination-validation","ptx-local-pressure-root-fix-validation","ptx-local-pressure-safeguarded-root-experiment","ptx-local-pressure-safeguarded-root-validation","ptx-local-water-full-reproduction-diagnostic","ptx-local-water-iterate-experiment","ptx-local-water-iterate-full-validation","ptx-local-water-iterate-validation","ptx-material-equipment-shared-rows","ptx-moist-head-precision-experiment","ptx-moist-head-precision-validation","ptx-numerical-retry-control-experiment","ptx-only-control-demand","ptx-only-full-survey","ptx-only-initial-pressure","ptx-only-no-recovery","ptx-only-survey-record-738","ptx-optional-polishing-ablation-experiment","ptx-optional-polishing-ablation-validation","ptx-outer-capacity-command-experiment","ptx-outer-capacity-command-validation","ptx-outer-capacity-full-validation","ptx-outer-command-compatibility-experiment","ptx-outer-command-compatibility-validation","ptx-outer-command-house-diagnostic","ptx-outer-command-ownership-experiment","ptx-outer-command-ownership-validation","ptx-outer-command-policy-experiment","ptx-outer-command-policy-validation","ptx-outer-fan-command-continuation-experiment","ptx-outer-integrated-control-experiment","ptx-outer-integrated-control-validation","ptx-outer-provisional-inventory-validation","ptx-outer-provisional-onoff-experiment","ptx-outer-provisional-onoff-validation","ptx-outer-sensible-recovery-experiment","ptx-outer-sensible-recovery-validation","ptx-outer-summer-physical-audit","ptx-outer-wet-coil-attribution","ptx-passive-branch-slope-diagnostic","ptx-passive-branch-slope-validation","ptx-passive-enthalpy-mass-balance-experiment","ptx-passive-enthalpy-mass-balance-validation","ptx-passive-enthalpy-sensible-tangent-experiment","ptx-passive-enthalpy-sensible-tangent-validation","ptx-passive-mixing-direction-experiment","ptx-passive-mixing-direction-validation","ptx-passive-mixing-hull-direction-experiment","ptx-passive-mixing-hull-direction-full-validation","ptx-passive-mixing-hull-direction-validation","ptx-passive-mixing-seed-experiment","ptx-passive-mixing-seed-validation","ptx-passive-pressure-block-experiment","ptx-passive-pressure-block-validation","ptx-passive-pressure-root-diagnostic","ptx-passive-pressure-root-validation","ptx-passive-temperature-elimination-diagnostic","ptx-passive-temperature-elimination-validation","ptx-passive-water-mixing-experiment","ptx-passive-water-mixing-validation","ptx-passive-water-original-acceptance-experiment","ptx-passive-water-original-acceptance-validation","ptx-physical-merit-lm-experiment","ptx-physical-merit-trust-experiment","ptx-physical-regression-v29-v32-validation","ptx-physical-regression-v29-v32","ptx-reference-regression-diagnostic","ptx-rejected-transport-row-diagnostic","ptx-rejected-transport-row-validation","ptx-relative-fan-command-closure-experiment","ptx-relative-fan-command-closure-validation","ptx-relative-fan-final-all-input-validation","ptx-relative-fan-final-precision-experiment","ptx-relative-fan-final-precision-validation","ptx-sensible-passive-mixing-experiment","ptx-sensible-passive-mixing-full-validation","ptx-solved-demand-outer-experiment","ptx-solver-ablation-experiment","ptx-solver-ablation-validation","ptx-standard-speed-comparison-validation","ptx-surface-phase-formal-validation","ptx-surface-phase-physical-regression-experiment","ptx-unified-survey-record-741","ptx-uniform-analytic-ablation-experiment","ptx-uniform-analytic-full-validation","ptx-uniform-analytic-holdout-validation","ptx-uniform-full-step-lm-experiment","ptx-uniform-full-step-lm-validation","ptx-uniform-lm-progress-diagnostic","ptx-uniform-lm-progress-validation","ptx-uniform-seed-preserved-experiment","ptx-uniform-seed-preserved-validation","ptx-v23-difference-attribution","ptx-v23-difference-manifest-diagnostic","ptx-v27-all-difference-series-diagnostic","ptx-v27-condensation-reference-diagnostic","ptx-v27-wet-coil-airflow-diagnostic","ptx-v30-cooling-command-diagnostic","ptx-v30b-cooling-command-diagnostic","ptx-v31-duct-operating-point-attribution","ptx-v31-duct-point-volume-mass-attribution","ptx-v31-fan-budget-formal-validation","ptx-v31-fan-budget-physical-regression-experiment","ptx-v31-formal-observation-integration-experiment","ptx-v31-formal-observation-integration-validation","ptx-v31-formal-physical-integration-experiment","ptx-v31-formal-physical-integration-validation","ptx-v31-remaining-annual-validation","ptx-v31-single-annual-audit-metrics-correction","ptx-water-iteration-trace-experiment","ptx-water-iteration-trace-validation","ptx-water-residual-precision-experiment","ptx-water-residual-precision-validation","ptx-wet-mixing-row-precondition-experiment","ptx-wet-mixing-row-precondition-validation","refactor/420-","refactor/420-capacity-history","refactor/420-history-check","refactor/420-moisture-endpoints","refactor/420-selected-grid","refactor/461-allocator-cross","refactor/461-annual-g5","refactor/461-annual-trace","refactor/461-binary-recheck","refactor/461-build-cross","refactor/461-first-divergence","refactor/461-grid-final","refactor/461-grid-five","refactor/461-grid-inner","refactor/461-grid-pressure","refactor/461-index-grid","refactor/461-inner-order","refactor/461-lifetime-check","refactor/461-lm-isolate","refactor/461-lm-probe","refactor/461-main-grid","refactor/461-order-control","refactor/461-order-grid","refactor/461-path-check","refactor/461-path-cross","refactor/461-pressure-detail","refactor/461-same-binary","refactor/461-source-check","refactor/461-supernode-check","refactor/461-validation-removals","trial/split-ledger","unify-water-density-416","validate-416-integrated-96","validate-bf-contracting","validate-native-duct-hrv","validate-native-ptx-default","validation/461-parser-grid","validation-623-pressure-final-polish","validation-626-control-difference","validation-626-duct-cooling-hrv","validation-629-newton-interface","validation-633-pressure-result","validation-636-concentration","validation-636-concentration-event","validation-640-summary","validation-643-mixed","validation-hrv-equilibrium-boundary","validation-lm-convergence","validation-lm-corpus","validation-lm-physical","validation-lm-tokyo96","validation-lm-warmstart-tokyo96","validation-refinement-lm-physical-parity-tokyo96","validation-strict-lm-warmstart","verify-anchored-passive-last-shard","verify-floating-gauge-native-fallback","verify-floating-pressure-gauge-components","verify-implicit-water-final-416","verify-multi-duct-half-year-latest","verify-native-fan-coordinate-tokyo96","verify-native-primary-difference-magnitude","verify-native-primary-lazy-ceres","verify-passive-moist-density-annual","verify-tokyo-96-last-two"])
+          KEPT = set(["main","ptx-only-control-demand","ptx-local-pressure-safeguarded-root-experiment","ptx-local-pressure-safeguarded-root-validation","ptx-deferred-water-tangent-experiment","ptx-deferred-water-tangent-full-validation","ptx-deferred-water-tangent-validation","ptx-uniform-analytic-ablation-experiment","ptx-uniform-analytic-full-validation","ptx-uniform-analytic-holdout-validation","ptx-uniform-lm-progress-diagnostic","ptx-uniform-lm-progress-validation","ptx-local-pressure-elimination-experiment","ptx-local-pressure-elimination-validation","ptx-lm-tangent-secant-diagnostic","ptx-lm-tangent-secant-validation","ptx-passive-pressure-root-diagnostic","ptx-passive-pressure-root-validation","ptx-standard-speed-comparison-validation","ptx-final-large-difference-diagnostic","ptx-final-hrv-difference-diagnostic","ptx-v27-all-difference-series-diagnostic"])
+          RECENT_SECONDS = 6 * 3600
+          
+          def cmd(*args, check=True, input_data=None):
+              return subprocess.run(list(args), check=check, text=True, input=input_data,
+                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+          def out(*args):
+              return cmd(*args).stdout.strip()
+          def pages(path):
+              result = json.loads(out("gh", "api", "--paginate", "--slurp", path))
+              if not isinstance(result, list):
+                  raise RuntimeError("invalid paginated response")
+              return result
+          def remote_heads():
+              refs = {}
+              for line in out("git", "ls-remote", "--heads", "origin").splitlines():
+                  sha, ref = line.split("\t", 1)
+                  if ref.startswith("refs/heads/"):
+                      refs[ref[len("refs/heads/"):]] = sha
+              return refs
+          def branch_info():
+              return {branch["name"]: branch for page in pages(f"repos/{REPO}/branches?per_page=100") for branch in page}
+          def live_refs():
+              live = set()
+              for page in pages(f"repos/{REPO}/pulls?state=open&per_page=100"):
+                  for pr in page:
+                      for side in ("head", "base"):
+                          v = pr[side]
+                          if (v.get("repo") or {}).get("full_name") == REPO:
+                              live.add(v["ref"])
+              for status in ("queued", "in_progress", "requested", "waiting", "pending"):
+                  for page in pages(f"repos/{REPO}/actions/runs?status={status}&per_page=100"):
+                      for run in page["workflow_runs"]:
+                          if run.get("head_branch"):
+                              live.add(run["head_branch"])
+              return live
+          def note(*a):
+              print(*a, flush=True)
+          def assert_archive(expected):
+              remote = remote_heads()
+              if remote.get(ARCHIVE) != expected:
+                  raise RuntimeError("Remote archive unavailable or changed; stopping before deletion")
+              return remote
+          
+          if os.environ.get("GITHUB_REPOSITORY") != REPO or os.environ.get("GITHUB_REF_NAME") != MAINT:
+              raise RuntimeError("unexpected repository/ref")
+          repo = json.loads(out("gh", "api", f"repos/{REPO}"))
+          default = repo["default_branch"]
+          if default != "main":
+              raise RuntimeError("unexpected default branch")
+          initial = remote_heads()
+          if ARCHIVE in initial:
+              raise RuntimeError("archive already exists: do not overwrite")
+          if initial.get(MAINT) != os.environ["GITHUB_SHA"]:
+              raise RuntimeError("maintenance branch changed")
+          meta = branch_info()
+          live = live_refs()
+          history_protected = {default, "main", "master", MAINT, ARCHIVE} | KEPT
+          current = set(initial)
+          candidate = {}
+          retained = {}
+          now = int(time.time())
+          for name in sorted(current):
+              sha = initial[name]
+              details = meta.get(name)
+              if name in history_protected or name.startswith(("archive/", "release/")):
+                  retained[name] = "explicitly retained"
+              elif name not in SNAPSHOT:
+                  retained[name] = "not in reviewed snapshot"
+              elif name in live:
+                  retained[name] = "open PR or active workflow"
+              elif name == EXPLICIT and sha != "a7c8fad2b9213364b3e84b6f04ae1bc2b00401a9":
+                  retained[name] = "explicit branch changed since verification"
+              elif not details or details.get("protected") or details.get("commit", {}).get("sha") != sha:
+                  retained[name] = "protected or branch metadata changed"
+              else:
+                  cmd("git", "cat-file", "-e", f"{sha}^{{commit}}")
+                  timestamp = int(out("git", "show", "-s", "--format=%ct", sha))
+                  if name != EXPLICIT and now - timestamp < RECENT_SECONDS:
+                      retained[name] = "recently updated (6h safety window)"
+                  else:
+                      candidate[name] = sha
+          note("CLEANUP_PLAN", json.dumps({"initial": len(initial), "candidate": len(candidate), "retained": len(retained), "explicit_branch": EXPLICIT, "explicit_eligible": EXPLICIT in candidate}, ensure_ascii=False))
+          if EXPLICIT in initial and EXPLICIT not in candidate:
+              note("EXPLICIT_DEFERRED", retained.get(EXPLICIT))
+          if not candidate:
+              raise RuntimeError("no eligible branches; nothing changed")
+          
+          # Build a single remote archive. Its Git history references every original
+          # commit, but its working tree is main plus a restore manifest only.
+          # Include the temporary workflow itself, so it can safely delete its own ref.
+          archived = dict(candidate)
+          archived[MAINT] = initial[MAINT]
+          cmd("git", "config", "user.name", "github-actions[bot]")
+          cmd("git", "config", "user.email", "41898282+github-actions[bot]@users.noreply.github.com")
+          cmd("git", "checkout", "--detach", initial[default])
+          manifest_name = "branch-archive-20261224.tsv"
+          readme_name = "BRANCH_ARCHIVE_20261224.md"
+          Path(manifest_name).write_text("branch\tcommit_sha\n" + "".join(f"{name}\t{sha}\n" for name,sha in sorted(archived.items())), encoding="utf-8")
+          Path(readme_name).write_text(
+              "# Obsolete branch archive (2026-12-24)\n\n"
+              "This branch preserves the original Git commit graph of the obsolete refs "
+              "listed in branch-archive-20261224.tsv. It is not a solver candidate.\n\n"
+              "Restore a branch using its exact original SHA: git branch <original-name> <commit-sha> "
+              "and git push origin <original-name>. First fetch this archive branch.\n\n"
+              "Do not merge this archive into main. Keep it as the recovery anchor.\n",
+              encoding="utf-8")
+          cmd("git", "add", "-f", manifest_name, readme_name)
+          tree = out("git", "write-tree")
+          archive = out("git", "commit-tree", tree, "-p", initial[default], "-m", "Record original branch names and commit addresses")
+          heads = list(dict.fromkeys(archived.values()))
+          for i in range(0, len(heads), 24):
+              args = ["git", "commit-tree", tree, "-p", archive]
+              for sha in heads[i:i+24]:
+                  if sha != archive:
+                      args.extend(["-p", sha])
+              args.extend(["-m", f"Preserve original branch commits {i+1}-{min(i+24,len(heads))}"])
+              archive = out(*args)
+          for name, sha in archived.items():
+              if cmd("git", "merge-base", "--is-ancestor", sha, archive, check=False).returncode != 0:
+                  raise RuntimeError(f"Archive does not contain {name} at {sha}")
+          if ARCHIVE in remote_heads():
+              raise RuntimeError("Archive branch appeared; refusing overwrite")
+          cmd("git", "push", f"--force-with-lease=refs/heads/{ARCHIVE}:", "origin", f"{archive}:refs/heads/{ARCHIVE}")
+          assert_archive(archive)
+          # Verify the pushed commit and exact manifest using the remote ref.
+          cmd("git", "fetch", "origin", f"refs/heads/{ARCHIVE}")
+          if out("git", "rev-parse", "FETCH_HEAD") != archive:
+              raise RuntimeError("remote archive identity mismatch")
+          remote_manifest = out("git", "show", f"FETCH_HEAD:{manifest_name}")
+          expected_manifest = Path(manifest_name).read_text(encoding="utf-8").strip()
+          if remote_manifest != expected_manifest:
+              raise RuntimeError("remote manifest mismatch")
+          note("ARCHIVE_VERIFIED", json.dumps({"branch": ARCHIVE, "commit": archive, "archived": len(archived)}))
+          
+          # Archive already verified. Delete only exact old refs, never a moving head.
+          # Re-check open PRs, pending/running jobs and remote SHA before each batch.
+          deleted = []
+          deferred = {}
+          failed = []
+          names = sorted(candidate, key=lambda name: (name != EXPLICIT, name))
+          for i in range(0, len(names), 20):
+              batch = names[i:i+20]
+              current_heads = assert_archive(archive)
+              current_live = live_refs()
+              before = branch_info()
+              ready = []
+              for name in batch:
+                  if name in history_protected or name in current_live:
+                      deferred[name] = "new active PR/workflow or retained"
+                  elif current_heads.get(name) != candidate[name]:
+                      deferred[name] = "head changed/disappeared"
+                  elif (name not in before or before[name].get("protected") or
+                        before[name].get("commit", {}).get("sha") != candidate[name]):
+                      deferred[name] = "protected or ref metadata changed"
+                  else:
+                      ready.append(name)
+              if not ready:
+                  continue
+              push = ["git", "push", "--atomic", "--porcelain"]
+              push.extend(f"--force-with-lease=refs/heads/{name}:{candidate[name]}" for name in ready)
+              push.append("origin")
+              push.extend(f":refs/heads/{name}" for name in ready)
+              result = cmd(*push, check=False)
+              remaining = assert_archive(archive)
+              for name in ready:
+                  if name not in remaining:
+                      deleted.append(name)
+                  else:
+                      failed.append(name)
+              note("DELETE_BATCH", json.dumps({"requested": len(ready), "deleted": sum(name not in remaining for name in ready), "returncode": result.returncode, "remaining_total": len(remaining)}))
+              if result.returncode != 0:
+                  note("BATCH_REJECTED", result.stderr[-1200:])
+                  break
+          
+          # Recheck and delete only our temporary workflow branch once all approved
+          # deletions are accounted for; on a partial failure leave it for diagnosis.
+          unprocessed = sorted(set(candidate) - set(deleted) - set(deferred) - set(failed))
+          before_self = assert_archive(archive)
+          self_deleted = False
+          if not failed and not unprocessed and before_self.get(MAINT) == initial[MAINT]:
+              result = cmd("git", "push", f"--force-with-lease=refs/heads/{MAINT}:{initial[MAINT]}", "origin", f":refs/heads/{MAINT}", check=False)
+              after_self = assert_archive(archive)
+              self_deleted = MAINT not in after_self
+          else:
+              after_self = before_self
+          if after_self.get(default) != initial[default]:
+              note("DEFAULT_CHANGED_CONCURRENTLY", default)
+          report = dict(initial=len(initial), snapshot=len(SNAPSHOT), approved_candidates=len(candidate),
+                        archive_ref=ARCHIVE, archive_sha=archive, archived_count=len(archived),
+                        deleted_count=len(deleted), deleted=deleted, deferred=deferred,
+                        failed=failed, unprocessed=unprocessed, initial_retained=retained,
+                        remaining_count=len(after_self), remaining=sorted(after_self),
+                        maintenance_self_deleted=self_deleted,
+                        explicit_deleted=EXPLICIT in deleted, default_branch_exists=default in after_self)
+          Path(os.environ["RUNNER_TEMP"], "branch-cleanup-report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+          note("CLEANUP_SUMMARY", json.dumps({k:v for k,v in report.items() if k not in ("deleted","deferred","failed","unprocessed","initial_retained","remaining")}, ensure_ascii=False))
+          with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as f:
+              f.write(f"### Branch cleanup\n\nArchived {len(archived)} original references; deleted {len(deleted)} obsolete refs.\n\n"
+                      f"Recovery anchor: `{ARCHIVE}` at `{archive}`.\n\n"
+                      f"Remaining branches: {len(after_self)}; deferred: {len(deferred)}; failed: {len(failed)}; unprocessed: {len(unprocessed)}.\n")
+          if not report["default_branch_exists"] or failed or unprocessed or not self_deleted:
+              raise RuntimeError("Cleanup partially completed; inspect report before retry")
+          PY
+      - name: Upload cleanup report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: branch-cleanup-report
+          path: ${{ runner.temp }}/branch-cleanup-report.json
+          if-no-files-found: warn
