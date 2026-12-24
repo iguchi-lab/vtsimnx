@@ -286,7 +286,9 @@ double trialTemperatureRelaxation(const InnerCouplingContext& ctx,
         temperatureAlpha = std::min(temperatureAlpha,
             0.5 * detail::kCouplingTemperatureStallRelaxation);
     }
-    return temperatureAlpha;
+    // Retain the full heat solution at convergence, but do not release
+    // damping while the previous moisture/recovery trial is still pending.
+    return rawTemperatureChange <= tol && !history.humidityPending ? 1.0 : temperatureAlpha;
 }
 
 void updateTrialTemperature(InnerCouplingContext& ctx, detail::InnerCouplingState& state,
@@ -544,8 +546,14 @@ bool finishCouplingTrial(InnerCouplingContext& ctx, detail::InnerCouplingState& 
     logInnerCouplingDelta(ctx.logs, logEnabled, delta, state.lastLatentAppliedW, state.lastHumiditySolveStats);
 
     if (eval.action == InnerCouplingAction::BreakConverged) {
-        if (!hrvSettled) return false;
-        if (ctx.constants.ventilationMoistDensity && ctx.constants.pressureCalc && humidityActive) {
+        const bool moistDensityPressure = ctx.constants.ventilationMoistDensity && ctx.constants.pressureCalc;
+        if (!hrvSettled) {
+            // Recovery can remain unsettled after the room tolerances pass:
+            // refine the pressure solution before repeating moist-density transport.
+            state.refinePressure |= moistDensityPressure;
+            return false;
+        }
+        if (moistDensityPressure && humidityActive) {
             // The humidity update changes buoyancy and dry-air density.
             // Recheck pressure at the final state, including after Newton.
             ctx.ventilation.syncTransportState(static_cast<const ThermalNetwork&>(ctx.thermal).nodeStateView());

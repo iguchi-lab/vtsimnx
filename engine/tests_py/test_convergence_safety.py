@@ -87,6 +87,19 @@ def test_tiny_relaxation_does_not_hide_large_defect(isolated_solver, field):
     assert out["error_code"] == "coupling_max_iterations", out
 
 
+def test_sub_tolerance_temperature_keeps_full_heat_solution(isolated_solver, monkeypatch):
+    from tests_py.physics.helpers import read_series
+
+    monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "0")
+    # Without heat storage or generation the room equilibrates to the
+    # common boundary temperature. A damped accepted state violates heat balance.
+    out = run_case(source_temp=20.0005, temperature_alpha=0.25, enthalpy=False)
+    assert out["status"] == "ok", out
+    art = sr.resolve_artifact_path(out["artifact_dir"])
+    temperature = read_series(art, out, "thermal_temperature", "room")[0]
+    assert temperature == pytest.approx(20.0005, abs=2e-6, rel=0)
+
+
 def test_physical_equilibrium_still_succeeds(isolated_solver):
     out = run_case(source_temp=20.0)
     assert out["status"] == "ok", out
