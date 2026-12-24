@@ -109,10 +109,12 @@ void startNeutralBracket(ThermalNetwork& thermalNetwork, const SimulationConstan
 }
 
 bool usesDuctEnthalpy(const VertexProperties& unit) {
+    // The coil heat is an air-side enthalpy balance, independent of the
+    // solver and optional active capacity constraints.
     return unit.control_mode == AirconControlMode::TemperaturePriority &&
         unit.in_node != unit.set_node && aircon::airflow::isDuctCentralModel(unit) &&
-        ((unit.current_mode == AirconRequestedMode::Heating && aircon::airflow::ductHeatingLimitEnabled()) ||
-         (unit.current_mode == AirconRequestedMode::Cooling && aircon::airflow::ductCoolingLimitEnabled()));
+        (unit.current_mode == AirconRequestedMode::Heating ||
+         unit.current_mode == AirconRequestedMode::Cooling);
 }
 
 bool usesRoomEnthalpy(const VertexProperties& nodeProps, bool standardLoads,
