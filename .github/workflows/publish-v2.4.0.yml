@@ -1,0 +1,80 @@
+name: Publish validated v2.4.0 release
+on:
+  push:
+    branches: ["release/publish-v2.4.0-b10fdb0"]
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: publish-vtsimnx-v2.4.0
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    env:
+      GH_TOKEN: ${{ github.token }}
+      EXPECTED_SHA: "b10fdb002c4887cc55853ef16f10b0988f51c0b7"
+      EXPECTED_CI_RUN: "51677114688"
+      FIXED_CALC_SHA: "3289ba2f3e0b0f25c16deb8ff6265a5015b1ccaf"
+      TAG: "v2.4.0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: "b10fdb002c4887cc55853ef16f10b0988f51c0b7"
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Wait for and verify CI of the merged main commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          endpoint="repos/$GITHUB_REPOSITORY/actions/runs/$EXPECTED_CI_RUN"
+          for i in $(seq 1 90); do
+            result=$(gh api "$endpoint")
+            jq -e --arg sha "$EXPECTED_SHA" --argjson id "$EXPECTED_CI_RUN" '.id == $id and .head_sha == $sha and .head_branch == "main" and .event == "push" and .name == "CI"' <<<"$result" >/dev/null
+            status=$(jq -r .status <<<"$result")
+            echo "main CI $EXPECTED_CI_RUN status: $status"
+            if [ "$status" = completed ]; then
+              jq -e '.conclusion == "success"' <<<"$result" >/dev/null
+              exit 0
+            fi
+            sleep 30
+          done
+          echo "Timed out waiting for main CI, nothing published" >&2
+          exit 1
+      - name: Publish only the verified version and immutable SHA
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$EXPECTED_SHA"
+          git diff --exit-code "$FIXED_CALC_SHA" HEAD -- engine vtsimnx examples
+          grep -Fx 'version = "2.4.0"' pyproject.toml
+          grep -Fx 'date-released: 2026-12-25' CITATION.cff
+          test "$(TZ=Asia/Tokyo date +%F)" = "2026-12-25"
+          refs=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$TAG")
+          count=$(jq -r --arg ref "refs/tags/$TAG" '[.[] | select(.ref == $ref)] | length' <<<"$refs")
+          if [ "$count" != 0 ]; then
+            # An existing tag is never moved or replaced. Accept only an already-published matching release.
+            jq -e --arg sha "$EXPECTED_SHA" --arg ref "refs/tags/$TAG" '[.[] | select(.ref == $ref)] | length == 1 and .[0].object.type == "commit" and .[0].object.sha == $sha' <<<"$refs" >/dev/null
+            gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json tagName,isDraft,isPrerelease,url | jq -e --arg tag "$TAG" '.tagName == $tag and .isDraft == false and .isPrerelease == false'
+            exit 0
+          fi
+          python - <<'PY'
+          import os, posixpath, re
+          from pathlib import Path
+          source = Path("docs/releases/v2.4.0.md")
+          url = "https://github.com/" + os.environ["GITHUB_REPOSITORY"] + "/blob/v2.4.0/"
+          def absolute(match):
+              dest = match.group(1)
+              if dest.startswith(("#", "http://", "https://", "mailto:")):
+                  return match.group(0)
+              path, sep, anchor = dest.partition("#")
+              return "](" + url + posixpath.normpath(posixpath.join("docs/releases", path)) + sep + anchor + ")"
+          notes = re.sub(r"\]\(([^)]+)\)", absolute, source.read_text())
+          Path(os.environ["RUNNER_TEMP"], "v240-release.md").write_text(notes)
+          PY
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$EXPECTED_SHA"
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$EXPECTED_SHA" --title "v2.4.0 — 連成解法の効率化・収束性改善・Ceres撤去" --notes-file "$RUNNER_TEMP/v240-release.md"
+          gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" | jq -e --arg sha "$EXPECTED_SHA" '.object.type == "commit" and .object.sha == $sha'
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json tagName,isDraft,isPrerelease,url | jq -e --arg tag "$TAG" '.tagName == $tag and .isDraft == false and .isPrerelease == false'
