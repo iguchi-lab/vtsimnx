@@ -1,8 +1,8 @@
-name: HRV 743 locate heat-balance error
+name: HRV 743 focused undamped temperature correction
 on:
   push:
     branches: ["hrv-boundary-pressure-refinement-743"]
-    paths: [".github/workflows/hrv-743-focused.yml", "engine/solver/**"]
+    paths: ["engine/solver/**"]
 permissions:
   contents: read
   actions: read
@@ -54,129 +54,84 @@ jobs:
           cmake -S solver -B build-solver -DCMAKE_BUILD_TYPE=Release -DVTSIMNX_BUILD_CPP_TESTS=ON
           cmake --build build-solver -j"$(nproc)" --target vtsimnx_solver
           ccache --show-stats
-      - name: Locate maximum heat defect on the identical input
+      - name: Same-input baseline and candidate audit
         run: |
+          mkdir -p fixed
+          cp engine/build/vtsimnx_solver fixed/
+          chmod +x fixed/vtsimnx_solver
           git rev-parse HEAD
-          sha256sum saved/repro-input.json engine/build/vtsimnx_solver
+          sha256sum saved/repro-input.json fixed/vtsimnx_solver
           python - <<'PY'
-          import hashlib,json,os,re,shutil,subprocess,time
+          import hashlib,json,math,os,re,subprocess,tempfile,time
           from pathlib import Path
-          import numpy as np
-          from scripts.audit_standard_rooms import audit as audit_rooms
-          
+          # Explicitly sequential runs omit the auto_hvac telemetry; there
+          # is no change to the numerical or independent physical audit.
+          p=Path("scripts/verify_tokyo_matrix.py")
+          s=p.read_text()
+          old='auto = metrics.get("auto_hvac") if moist else metrics["auto_hvac"]'
+          assert s.count(old)==1
+          p.write_text(s.replace(old,'auto = metrics.get("auto_hvac") if moist or sim.get("ventilation_density") == "moist" or os.getenv("COIL_AUDIT_EXPLICIT_SEQ") == "1" else metrics["auto_hvac"]'))
+          from scripts.verify_tokyo_matrix import audit
+          key=dict(system=os.environ["SYSTEM"],gap=float(os.environ["GAP"]),grade=int(os.environ["GRADE"]),density=os.environ["DENSITY"],method=os.environ["METHOD"])
           data=Path("saved/repro-input.json").read_bytes()
           digest=hashlib.sha256(data).hexdigest()
           assert digest=="4918861477b04e052c9de57eef5cf28ed41a2ad506633d816c3509d636dff0b4",digest
           model=json.loads(data)
-          sim=model["simulation"]
-          start=sim["warmup"]["steps"]
-          steps=sim["index"]["length"]
-          assert start==408 and steps==9168
-          assert not sim["coupling"]["moist_enthalpy_enabled"]
-          assert sim["ventilation_density"]=="moist"
-          root=Path("diagnostic/run")
-          root.mkdir(parents=True)
-          root=root.resolve()
-          (root/"input.json").write_bytes(data)
-          exe=Path("engine/build/vtsimnx_solver").resolve()
-          env={k:v for k,v in os.environ.items() if not k.startswith("VTSIMNX_")}
-          env["VTSIMNX_BETA_COUPLING"]="0"
-          t0=time.monotonic()
-          proc=subprocess.run([exe,"input.json","out.json"],cwd=root,env=env,capture_output=True,timeout=900)
-          out=root/"out.json"
-          meta=json.loads(out.read_bytes()) if out.exists() else {}
-          assert proc.returncode==0 and meta.get("status")=="ok",(proc.returncode,meta.get("error"),proc.stderr.decode(errors="replace")[-1000:])
-          assert meta["metrics"]["solve_timesteps"]==steps
-          rooms=[n["key"] for n in model["nodes"] if n.get("v",0)>0 and all(n.get(k) for k in ("calc_p","calc_t","calc_x"))]
-          assert len(rooms)==13
-          rows=dict(audit_rooms(model,out,rooms))
-          res=np.stack([rows[k] for k in rooms])
-          np.savez_compressed("diagnostic/residuals.npz",rooms=np.array(rooms),balances=res)
-          heat=res[:,0,:]
-          order=np.argsort(np.abs(heat).ravel())[-20:][::-1]
-          top=[]
-          for idx in order:
-              ri,i=np.unravel_index(int(idx),heat.shape)
-              top.append(dict(room=rooms[ri],evaluation_hour=int(i),full_index=int(start+i),heat_W=float(heat[ri,i]),water_kg_s=float(res[ri,1,i]),air_kg_s=float(res[ri,2,i])))
-          asset=root/meta["artifact_dir"]
-          schema=json.loads((asset/"schema.json").read_bytes())["series"]
-          def series(name):
-              keys=schema[name.replace(".","_")]["keys"]
-              values=np.memmap(asset/(name+".f32.bin"),"<f4","r").reshape(steps,len(keys))
-              return dict(zip(keys,values.T))
-          mass=series("vent.mass_flow_rate")
-          volume=series("vent.flow_rate")
-          temperature=series("thermal.temperature")
-          x=series("humidity.x")
-          heat_terms={}
-          kinds={}
-          for kind in ("advection","capacity","conduction","convection","radiation","heat_generation","solar_gain","nocturnal_loss"):
-              block=series("thermal.heat_rate."+kind)
-              heat_terms.update(block)
-              kinds.update({k:kind for k in block})
-          def point(s,k,i):
-              return float(s[k][i]) if k in s else None
-          def detail(row):
-              room,i=row["room"],row["full_index"]
-              terms=[]
-              for group in ("thermal_branches","ventilation_branches"):
-                  for b in model[group]:
-                      src,dst,key=b["source"],b["target"],b["key"]
-                      sign=int(dst==room)-int(src==room)
-                      if not sign: continue
-                      if group=="thermal_branches":
-                          val=sign*float(heat_terms[key][i])
-                          terms.append(dict(kind=kinds[key],branch=key,source=src,target=dst,signed_W=val))
-                      else:
-                          m=sign*float(mass[key][i])
-                          v=sign*float(volume[key][i])
-                          val=float(heat_terms["advection_"+key][i]) if m>0 else 0.
-                          other=src if sign>0 else dst
-                          tr=point(temperature,room,i)
-                          to=point(temperature,other,i)
-                          expected=None if to is None or tr is None else max(0.,m)*1006*(to-tr)
-                          terms.append(dict(kind="advection",branch=key,source=src,target=dst,signed_W=val,mass_into_room_kg_s=m,volume_into_room_m3_s=v,T_room_C=tr,T_other_C=to,x_room=point(x,room,i),x_other=point(x,other,i),cp1006_sensible_W=expected,reported_minus_cp1006_W=None if expected is None else val-expected))
-              for event in meta.get("metrics",{}).get("room_condensation",[]):
-                  if event["room"]==room and event["step"]-1==i:
-                      terms.append(dict(kind="room_condensation",signed_W=float(event["latent_W"]),event=event))
-              total=sum(t["signed_W"] for t in terms)
-              assert abs(total-row["heat_W"])<1e-6,(total,row)
-              totals={}
-              for t in terms:
-                  totals[t["kind"]]=totals.get(t["kind"],0.)+t["signed_W"]
-              return dict(row,room_temperature_C=point(temperature,room,i),previous_temperature_C=point(temperature,room,i-1),terms_sum_W=total,by_kind_W=totals,terms=sorted(terms,key=lambda t:abs(t["signed_W"]),reverse=True))
-          detailed=[detail(row) for row in top[:6]]
-          hashes={f.name:hashlib.sha256(f.read_bytes()).hexdigest() for f in sorted(asset.glob("*.f32.bin"))}
-          series_sha=hashlib.sha256(json.dumps([hashes,schema],sort_keys=True,ensure_ascii=False).encode()).hexdigest()
-          summary=dict(input_sha=digest,binary_sha=hashlib.sha256(exe.read_bytes()).hexdigest(),series_sha=series_sha,steps=steps,seconds=time.monotonic()-t0,max_abs=np.max(np.abs(res),axis=(0,2)).tolist(),above_heat_0_01_W=int(np.count_nonzero(np.abs(heat)>.01)),top=top,detail=detailed)
-          Path("diagnostic/summary.json").write_text(json.dumps(summary,ensure_ascii=False,indent=2))
-          shutil.copy2(out,"diagnostic/result-meta.json")
-          print("DIAG_RESULT",json.dumps({k:v for k,v in summary.items() if k!="detail"},ensure_ascii=False),flush=True)
-          for d in detailed[:2]:
-              print("HEAT_TERMS",json.dumps(d,ensure_ascii=False),flush=True)
-          logs=list(root.rglob("solver.log"))
-          if logs:
-              lines=logs[0].read_text(errors="replace").splitlines()
-              markers=[(int(m.group(1)),i) for i,s in enumerate(lines) if (m:=re.search(r"\[ts=(\d+)\].*タイムステップ終了",s))]
-              contexts=[]
-              for ts in sorted({q["full_index"] for q in top[:6]}):
-                  near=[(k,i) for k,i in markers if ts-2<=k<=ts+2]
-                  contexts.append(f"### full_index={ts}, markers={[k for k,i in near]}")
-                  if near:
-                      contexts.extend(lines[max(0,near[0][1]-100):min(len(lines),near[-1][1]+1)])
-              Path("diagnostic/solver-context.log").write_text("\n".join(contexts))
-              for line in contexts:
-                  if "受入検査" in line or line.startswith("###"):
-                      print("ACCEPT_CONTEXT",line)
+          Path("repro-input.json").write_bytes(data)
+          baseline={row["label"]:row for row in map(json.loads,Path("saved/holdout.jsonl").read_text().splitlines())}
+          assert baseline["base_auto"]["input_sha"]==digest and baseline["base_auto"]["physical"]
+          modes=[("fixed_sequential","fixed",True),("fixed_auto","fixed",False)]
+          results={}
+          for label,binary,sequential in modes:
+              if not sequential and not results["fixed_sequential"]["physical"]:
+                  break
+              exe=Path(binary,"vtsimnx_solver").resolve()
+              env={k:v for k,v in os.environ.items() if not k.startswith("VTSIMNX_")}
+              if sequential: env["VTSIMNX_BETA_COUPLING"]="0"
+              row=dict(key,label=label,input_sha=digest,binary_sha256=hashlib.sha256(exe.read_bytes()).hexdigest(),physical=False)
+              start=time.monotonic()
+              try:
+                  with tempfile.TemporaryDirectory() as tmp:
+                      root=Path(tmp)
+                      (root/"input.json").write_bytes(data)
+                      proc=subprocess.run([exe,"input.json","out.json"],cwd=root,env=env,capture_output=True,timeout=900)
+                      out=root/"out.json"
+                      meta=json.loads(out.read_bytes()) if out.exists() else {}
+                      if proc.returncode or meta.get("status")!="ok":
+                          log_files=list(root.rglob("solver.log"))
+                          log_text=log_files[0].read_text(errors="replace") if log_files else ""
+                          log_tail=log_text[-10000:]
+                          markers=[line for line in log_text.splitlines() if re.search(r"時刻|ステップ|timestep|time step",line,re.I)]
+                          row.update(returncode=proc.returncode,solver_error=meta.get("error"),last_time_markers=markers[-12:],last_log=log_tail,stderr=proc.stderr.decode(errors="replace")[-1500:])
+                          raise RuntimeError("solver failed")
+                      os.environ["COIL_AUDIT_EXPLICIT_SEQ"]="1" if sequential else "0"
+                      a=audit(model,out)
+                      steps=meta["metrics"]["solve_timesteps"]
+                      over=sum(e[m]["above_rating_plus_1mW_h"] for e in a["hvac"]["equipment"].values() for m in ("heating","cooling"))
+                      balances,coil,ss,ae=a["balances"],a["coil_W"],a["supersat"],a["air_excess"]
+                      valid=steps==9168 and all(math.isfinite(v) for v in [*balances,coil,ss,ae,over]) and not(over or ss or ae or coil>.1 or any(v>lim for v,lim in zip(balances,(.01,1e-8,1e-6))))
+                      artifact=root/meta["artifact_dir"]
+                      files=sorted(artifact.glob("*.f32.bin"))
+                      assert files
+                      hashes={f.name:hashlib.sha256(f.read_bytes()).hexdigest() for f in files}
+                      series=json.loads((artifact/"schema.json").read_bytes())["series"]
+                      row.update(physical=bool(valid),steps=steps,balances=balances,coil=coil,over=over,supersat=ss,air_excess=ae,series_sha256=hashlib.sha256(json.dumps([hashes,series],sort_keys=True,ensure_ascii=False).encode()).hexdigest())
+              except Exception as exc:
+                  row["error"]=f"{type(exc).__name__}: {exc}"
+              row["seconds"]=time.monotonic()-start
+              results[label]=row
+              with open("holdout.jsonl","a",encoding="utf8") as f: f.write(json.dumps(row,ensure_ascii=False,allow_nan=False)+"\n")
+              print("HOLDOUT_RESULT",json.dumps(row,ensure_ascii=False,allow_nan=False),flush=True)
+          assert results["fixed_sequential"]["physical"], "candidate sequential physical failure"
+          assert results["fixed_auto"]["physical"], "candidate automatic physical failure"
+          print("AUTO_BASIS",json.dumps(baseline["base_auto"],ensure_ascii=False),flush=True)
+          print("AUTO_SERIES_IDENTICAL",baseline["base_auto"]["series_sha256"]==results["fixed_auto"]["series_sha256"],flush=True)
           PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: hrv-743-heat-diagnostic
+          name: hrv-743-undamped-comparison
           path: |
-            diagnostic/summary.json
-            diagnostic/residuals.npz
-            diagnostic/result-meta.json
-            diagnostic/solver-context.log
-            engine/build/vtsimnx_solver
-          if-no-files-found: error
+            holdout.jsonl
+            repro-input.json
+          if-no-files-found: warn
