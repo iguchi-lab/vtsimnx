@@ -1,0 +1,136 @@
+name: Archive and delete completed branches
+on:
+  push:
+    branches: ["maintenance/archive-obsolete-branches-20261225"]
+permissions:
+  contents: write
+  pull-requests: read
+  actions: read
+concurrency:
+  group: archive-obsolete-branches-20261225
+  cancel-in-progress: false
+jobs:
+  archive:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ARCHIVE: "archive/obsolete-branches-20261224"
+      EXPECTED_ARCHIVE: "14bc9c58b05060717aab62643828ce23555ecc2f"
+      RELEASE_SHA: "b10fdb002c4887cc55853ef16f10b0988f51c0b7"
+      MAINTENANCE: "maintenance/archive-obsolete-branches-20261225"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Guard and archive exact completed branch heads
+        shell: bash
+        run: |
+          set -euo pipefail
+          manifest="$RUNNER_TEMP/obsolete-branches.tsv"
+          cat > "$manifest" <<'TSV'
+          ptx-deferred-water-tangent-experiment	5395033f19455a331e8051bfd8736955c1cd91fe
+          ptx-deferred-water-tangent-full-validation	b7f64c08d2043d93aec9b049c63288221603b8f6
+          ptx-deferred-water-tangent-validation	c2a8a0500de8798f00dcdc1485e73c5aee3cf182
+          ptx-final-hrv-difference-diagnostic	96af7f7850412a8e7743023182bdffd223b14a57
+          ptx-final-large-difference-diagnostic	25a25cdfd1e34ce66eafe7f0df91a8441198ca8a
+          ptx-lm-tangent-secant-diagnostic	9ad4de25f4ba62b418b0b55c7fe00a331802813f
+          ptx-lm-tangent-secant-validation	3ee1bc6747c52f3a599d65d1c45208a20b127734
+          ptx-local-pressure-elimination-experiment	ed881902a4550ef269327fae2782ec2cd350bdec
+          ptx-local-pressure-elimination-validation	a8c06a1dd5a7b6e813d2e1f98469db314f2373e1
+          ptx-local-pressure-endpoint-reuse-experiment	a0988164744ede859615197004083c88f0ef59dd
+          ptx-local-pressure-endpoint-reuse-validation	25bcd8bd2049ebd75df3b25e4273828492e18414
+          ptx-local-pressure-safeguarded-root-experiment	fef175d294795a557b5b3746a21a9d455ab0729c
+          ptx-local-pressure-safeguarded-root-validation	292497a1ee98ef4b2d9512fb3538e619c448e9df
+          ptx-only-control-demand	8bf933499e85d104e1c524557377bdf0e77eaf89
+          ptx-passive-pressure-root-diagnostic	e3e9808581e0de6062c6b3daba08edf1c437e1c7
+          ptx-passive-pressure-root-validation	c8cc3445d4dafd891f8429f13b26e10a7615b7ae
+          ptx-pt-sequential-fallback-experiment	e24dbc961f428b8184f34b12a34517c1867f03da
+          ptx-pt-sequential-fallback-validation	67be4f097827f1bf16bfe25beb423062abe43aaa
+          ptx-standard-speed-comparison-validation	141a99a2862bfaedd5807d16e2d89b4dea6e75bc
+          ptx-uniform-analytic-ablation-experiment	964d6e7ef2ae2a108575f5f74551c28594110d67
+          ptx-uniform-analytic-full-validation	d1dca4635c06584196f1d32b13ac8bfb0be135cb
+          ptx-uniform-analytic-holdout-validation	208f7316a1100b1d285203978ac2a1c50358cccf
+          ptx-uniform-lm-progress-diagnostic	91d0649d7a3e9e2031af6a5275a33959c2d77c71
+          ptx-uniform-lm-progress-validation	47331d22a378ed927af2a72c15f16edb97050028
+          ptx-uniform-seed-preserved-experiment	5a87a1211fb813b8f108cf1e616e84d9b8fe87af
+          ptx-uniform-seed-preserved-validation	1b5350415fd4acd25d9bf0d8936d02f134c1cf32
+          ptx-v27-all-difference-series-diagnostic	981adce151a2267ffb715955a8d20c2bd584c106
+          release/publish-v2.4.0-b10fdb0	c9e58e8f45b1397d8869f46330651cae3223cb53
+          sequential-duct-coil-enthalpy-validation	ba0eb42207a6f1ee8599a37d2e6c36a7541821de
+          validation/v2.4.0-control-diagnostics	67cf3641fdf172cb963da048c8e9b2a466eafd54
+          validation/v2.4.0-tokyo-final	c1ef8be000f96f1ca606eca4b7aac95a34b4d7a8
+          TSV
+          test "$(wc -l < "$manifest")" = 31
+          git fetch --no-tags origin '+refs/heads/*:refs/remotes/origin/*'
+          test "$(git rev-parse "refs/remotes/origin/$ARCHIVE")" = "$EXPECTED_ARCHIVE"
+          test "$(git rev-parse "refs/remotes/origin/$MAINTENANCE")" = "$GITHUB_SHA"
+          test "$(git ls-remote origin refs/tags/v2.4.0 | cut -f1)" = "$RELEASE_SHA"
+          gh api --paginate "repos/$GITHUB_REPOSITORY/pulls?state=open&per_page=100" | jq -s 'add // []' > "$RUNNER_TEMP/open-prs.json"
+          jq -e 'type == "array"' "$RUNNER_TEMP/open-prs.json" >/dev/null
+          parents=(-p "$EXPECTED_ARCHIVE")
+          while IFS=$'\t' read -r name expected; do
+            case "$name" in
+              ptx-*|sequential-duct-coil-enthalpy-validation|release/publish-v2.4.0-b10fdb0|validation/v2.4.0-*) ;;
+              *) echo "Unexpected branch: $name" >&2; exit 1 ;;
+            esac
+            test "$(git rev-parse "refs/remotes/origin/$name")" = "$expected"
+            if jq -e --arg b "$name" 'any(.[]; .head.ref == $b or .base.ref == $b)' "$RUNNER_TEMP/open-prs.json" >/dev/null; then
+              echo "Open PR references $name; stop without deleting" >&2
+              exit 1
+            fi
+            active=$(gh api --method GET --paginate "repos/$GITHUB_REPOSITORY/actions/runs" -f branch="$name" -f per_page=100 | jq -s '[.[].workflow_runs[] | select(.status != "completed")] | length')
+            test "$active" = 0
+            if ! git merge-base --is-ancestor "$expected" "$EXPECTED_ARCHIVE"; then
+              parents+=(-p "$expected")
+            fi
+          done < "$manifest"
+          printf '%s\t%s\n' "$MAINTENANCE" "$GITHUB_SHA" >> "$manifest"
+          parents+=(-p "$GITHUB_SHA")
+          # Keep the previous archive tree, plus a manifest of exact names and heads.
+          # Parents retain all source/validation histories without merging them into main.
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          export GIT_INDEX_FILE="$RUNNER_TEMP/archive-index"
+          git read-tree "$EXPECTED_ARCHIVE"
+          blob=$(git hash-object -w "$manifest")
+          git update-index --add --cacheinfo "100644,$blob,branch-archive-20261225.tsv"
+          tree=$(git write-tree)
+          new_archive=$(git commit-tree "$tree" "${parents[@]}" -m "Archive exact heads of 31 completed development branches and cleanup workflow (2026-12-25)")
+          unset GIT_INDEX_FILE
+          while IFS=$'\t' read -r name expected; do
+            git merge-base --is-ancestor "$expected" "$new_archive"
+          done < "$manifest"
+          git push origin "$new_archive:refs/heads/$ARCHIVE"
+          test "$(git ls-remote origin "refs/heads/$ARCHIVE" | cut -f1)" = "$new_archive"
+          echo "ARCHIVE_COMMIT $new_archive"
+          echo "NEW_ARCHIVE=$new_archive" >> "$GITHUB_ENV"
+      - name: Delete only archived refs with exact-head leases
+        shell: bash
+        run: |
+          set -euo pipefail
+          manifest="$RUNNER_TEMP/obsolete-branches.tsv"
+          test "$(git ls-remote origin "refs/heads/$ARCHIVE" | cut -f1)" = "$NEW_ARCHIVE"
+          gh api --paginate "repos/$GITHUB_REPOSITORY/pulls?state=open&per_page=100" | jq -s 'add // []' > "$RUNNER_TEMP/open-prs.json"
+          jq -e 'type == "array"' "$RUNNER_TEMP/open-prs.json" >/dev/null
+          leases=()
+          deletions=()
+          while IFS=$'\t' read -r name expected; do
+            git merge-base --is-ancestor "$expected" "$NEW_ARCHIVE"
+            if jq -e --arg b "$name" 'any(.[]; .head.ref == $b or .base.ref == $b)' "$RUNNER_TEMP/open-prs.json" >/dev/null; then
+              echo "Open PR references $name; stop without deleting" >&2
+              exit 1
+            fi
+            leases+=("--force-with-lease=refs/heads/$name:$expected")
+            deletions+=(":refs/heads/$name")
+          done < "$manifest"
+          test "${#deletions[@]}" = 32
+          # Atomic push plus per-ref leases: if any head changed, delete none.
+          git push --atomic "${leases[@]}" origin "${deletions[@]}"
+          while IFS=$'\t' read -r name expected; do
+            test -z "$(git ls-remote origin "refs/heads/$name")"
+            echo "DELETED_ARCHIVED_BRANCH $name $expected"
+          done < "$manifest"
+          test "$(git ls-remote origin refs/tags/v2.4.0 | cut -f1)" = "$RELEASE_SHA"
+          git ls-remote --heads origin
+          echo "Deleted 31 completed branches and the maintenance branch; archive preserved."
