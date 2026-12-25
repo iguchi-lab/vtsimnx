@@ -6,26 +6,18 @@ permissions:
   contents: read
   actions: read
 jobs:
-  build:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-      - run: VTSIMNX_APT_CLEAN=0 bash engine/scripts/install_solver_apt_deps.sh
-      - run: |
-          cmake -S engine/solver -B engine/build-solver -DCMAKE_BUILD_TYPE=Release -DVTSIMNX_BUILD_CPP_TESTS=OFF
-          cmake --build engine/build-solver -j2 --target vtsimnx_solver
-      - uses: actions/upload-artifact@v4
-        with:
-          name: profiled-solver
-          path: engine/build/vtsimnx_solver
   annual:
-    needs: build
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
         grade: [4, 6]
     env:
+      PYTHONPATH: .:engine
+      PYTHONHASHSEED: 0
+      OMP_NUM_THREADS: 1
+      OPENBLAS_NUM_THREADS: 1
+      MKL_NUM_THREADS: 1
       SYSTEM: 05p
       METHOD: enthalpy
       GAP: 1
@@ -45,6 +37,8 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: profiled-solver
+          run-id: 51843989326
+          github-token: ${{ github.token }}
           path: binaries/head
       - uses: actions/download-artifact@v4
         with:
