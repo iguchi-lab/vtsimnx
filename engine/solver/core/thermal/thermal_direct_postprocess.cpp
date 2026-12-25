@@ -70,25 +70,10 @@ double coilSignedSensibleHeatW(const Graph& graph,
         moistEnthalpy);
 }
 
-} // namespace
 
-void postprocessAndReport(ThermalNetwork& network,
-                          Graph& graph,
-                          const TopologyCache& topo,
-                          size_t curV,
-                          size_t n,
-                          const SimulationConstants& constants,
-                          const std::string& method,
-                          std::ostream& logFile,
-                          std::chrono::high_resolution_clock::time_point startTime,
-                          DirectTStats& stats,
-                          AcceptanceDefect* acceptance,
-                          bool storeBreakdown,
-                          const ConstantRowPlan* balancePlan) {
-    // 採用状態の検査では必ず内訳（出力する heat_rate）を確定する。
-    // 反復中は受理判定・空調制御に使う熱収支と required_heat_w だけを求める。
-    if (acceptance) storeBreakdown = true;
-    std::vector<double> heatBalance(curV, 0.0);
+void accumulateEdgeBalances(Graph& graph, const TopologyCache& topo, size_t curV,
+                            bool storeBreakdown, const ConstantRowPlan* balancePlan,
+                            std::vector<double>& heatBalance) {
     if (storeBreakdown) {
         for (auto e : boost::make_iterator_range(boost::edges(graph))) {
             thermal_edge_physics::accumulatePostprocess(graph, e, heatBalance, &topo.moist);
@@ -114,6 +99,10 @@ void postprocessAndReport(ThermalNetwork& network,
         }
     }
 
+}
+
+void addNodeSources(Graph& graph, const TopologyCache& topo, size_t curV,
+                    std::vector<double>& heatBalance) {
     // 1パス目: heat_source 加算と required_heat_w の初期化
     for (size_t i = 0; i < curV; ++i) {
         heatBalance[i] += graph[i].heat_source;
@@ -126,6 +115,35 @@ void postprocessAndReport(ThermalNetwork& network,
         }
     }
 
+}
+
+double requiredSensibleLoad(const Graph& graph, const ThermalNetwork& network,
+                            const TopologyCache& topo, Vertex acV, Vertex setV,
+                            double setBalance, bool storeBreakdown) {
+    if (topo.moist.enabled && aircon::airflow::isDuctCentralModel(graph[acV]))
+        return coilSignedSensibleHeatW(graph, network, acV, topo.moist.enabled);
+    double qAcIntoSet = 0.0;
+    bool hasDirectAcSetEdge = false;
+    for (auto e : topo.incidentEdges[static_cast<size_t>(setV)]) {
+        if (!edgeTouchesVertex(graph, e, acV)) continue;
+        hasDirectAcSetEdge = true;
+        const double heatRate = storeBreakdown
+            ? graph[e].heat_rate
+            : thermal_edge_physics::evaluatePostprocess(graph, e, &topo.moist).heatRate;
+        qAcIntoSet += edgeHeatIntoVertex(graph, e, setV, heatRate);
+    }
+
+    if (hasDirectAcSetEdge) {
+        const double qOther = setBalance - qAcIntoSet;
+        // qOther>0 = AC以外が室を加熱 → 設定維持には除熱が必要 → Qrequired<0
+        return -qOther;
+    }
+    return coilSignedSensibleHeatW(graph, network, acV, topo.moist.enabled);
+}
+
+void updateAirconLoads(const ThermalNetwork& network, Graph& graph,
+                       const TopologyCache& topo, bool storeBreakdown,
+                       std::vector<double>& heatBalance) {
     // 2パス目: 設定温度維持に必要な符号付き負荷
     // - 還気/吹出が set_node に直結: set 熱収支から AC 寄与を除いた符号反転（正本）
     // - set と AC が非直結（例: set=LDK, in/out=階間）: dual-row 後の set 収支は ≈0 になり
@@ -138,34 +156,41 @@ void postprocessAndReport(ThermalNetwork& network,
         if (setV == std::numeric_limits<Vertex>::max()) continue;
 
         const size_t setIdx = static_cast<size_t>(setV);
-        double qAcIntoSet = 0.0;
-        bool hasDirectAcSetEdge = false;
-        for (auto e : topo.incidentEdges[setIdx]) {
-            if (!edgeTouchesVertex(graph, e, acV)) continue;
-            hasDirectAcSetEdge = true;
-            const double heatRate = storeBreakdown
-                ? graph[e].heat_rate
-                : thermal_edge_physics::evaluatePostprocess(graph, e, &topo.moist).heatRate;
-            qAcIntoSet += edgeHeatIntoVertex(graph, e, setV, heatRate);
-        }
-
-        // In moist mode the direct room residual also contains vapour
-        // transport. A variable-flow duct needs the coil sensible duty even
-        // when its outlet connects directly to the controlled room.
-        const bool moistDuct = topo.moist.enabled && aircon::airflow::isDuctCentralModel(graph[i]);
-        if (hasDirectAcSetEdge && !moistDuct) {
-            const double qOther = heatBalance[setIdx] - qAcIntoSet;
-            // qOther>0 = AC以外が室を加熱 → 設定維持には除熱が必要 → Qrequired<0
-            graph[i].required_heat_w = -qOther;
-        } else {
-            graph[i].required_heat_w = coilSignedSensibleHeatW(
-                graph, network, acV, topo.moist.enabled);
-        }
+        // Moist variable-flow ducts require the coil sensible duty, not
+        // the room residual with vapour transport. Other units use the
+        // direct setpoint heat contribution when the branch exists.
+        graph[i].required_heat_w = requiredSensibleLoad(
+            graph, network, topo, acV, setV, heatBalance[setIdx], storeBreakdown);
 
         // RMSE 用: 固定温度行の残差は空調側へ移す（必要負荷とは別）
         heatBalance[i] = heatBalance[setIdx];
         heatBalance[setIdx] = 0.0;
     }
+
+}
+
+} // namespace
+
+void postprocessAndReport(ThermalNetwork& network,
+                          Graph& graph,
+                          const TopologyCache& topo,
+                          size_t curV,
+                          size_t n,
+                          const SimulationConstants& constants,
+                          const std::string& method,
+                          std::ostream& logFile,
+                          std::chrono::high_resolution_clock::time_point startTime,
+                          DirectTStats& stats,
+                          AcceptanceDefect* acceptance,
+                          bool storeBreakdown,
+                          const ConstantRowPlan* balancePlan) {
+    // 採用状態の検査では必ず内訳（出力する heat_rate）を確定する。
+    // 反復中は受理判定・空調制御に使う熱収支と required_heat_w だけを求める。
+    if (acceptance) storeBreakdown = true;
+    std::vector<double> heatBalance(curV, 0.0);
+    accumulateEdgeBalances(graph, topo, curV, storeBreakdown, balancePlan, heatBalance);
+    addNodeSources(graph, topo, curV, heatBalance);
+    updateAirconLoads(network, graph, topo, storeBreakdown, heatBalance);
 
     double maxB = 0.0, rmseB = 0.0;
     for (auto v : topo.parameterIndexToVertex) {

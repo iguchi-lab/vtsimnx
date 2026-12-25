@@ -101,105 +101,122 @@ public:
         linear.roomCondensation.clear();
     }
 
-    bool advance(const Graph& graph, double dt, std::vector<double>& scheduled) {
+private:
+    std::vector<Drain*> collectActiveDrains(const Graph& graph, bool& moistureChanged) {
         // All drains sharing a moisture network use the same isothermal
         // response; surface rows add the finite film resistance 1/G.
         std::vector<Drain*> active;
-        bool moistureChanged = false;
         for (auto& d : drains) {
             if (!linear.rowByVertex.count(d.air)) continue;
             const double e = error(graph, d);
-            if (d.rate > 0 || !balanced(graph, d, e)) active.push_back(&d);
-            moistureChanged |= !balanced(graph, d, e);
+            const bool needsCorrection = !balanced(graph, d, e);
+            if (d.rate > 0 || needsCorrection) active.push_back(&d);
+            moistureChanged |= needsCorrection;
         }
-        if (active.empty()) return false;
+        return active;
+    }
+
+    static double singleDrainStep(const Drain& d, double response, double e) {
+        // Same bounded secant as the single-room correction; the
+        // accepted state includes thermal feedback at the drain site.
+        if (!(response > 0))
+            throw simulation::Error(simulation::ErrorCode::HumidityNotConverged, "Invalid condensation moisture response");
+        const double limit = e / response;
+        double step = 0.5 * limit;
+        const double dr = d.rate - d.previousRate, de = e - d.previousError;
+        if (dr * de < 0) {
+            const double secant = -e * dr / de;
+            if (std::abs(secant) <= std::abs(limit)) step = secant;
+        }
+        return step;
+    }
+
+    double responseRelaxation(const std::vector<Drain*>& active, const Eigen::MatrixXd& jac,
+                              const Eigen::VectorXd& errors, const std::vector<bool>& fixed) const {
         const auto size = static_cast<Eigen::Index>(active.size());
-        Eigen::VectorXd delta = Eigen::VectorXd::Zero(size);
-        if (moistureChanged) {
-            Eigen::MatrixXd jac(size, size);
-            Eigen::VectorXd errors(size), rates(size);
-            std::vector<bool> fixed(active.size(), false);
+        // Estimate one relaxation factor from the previous actual
+        // coupled response (including surface warming). Keep the
+        // original half step for an active-set change, a non-improving
+        // residual, or the slow-solve checkpoint.
+        double relaxation = 0.5;
+        if (corrections < firstBudget && previousActiveSize == size &&
+            std::none_of(fixed.begin(), fixed.end(), [](bool f) { return f; })) {
+            Eigen::VectorXd dr(size), de(size);
+            bool sameWetSet = true;
             for (Eigen::Index j = 0; j < size; ++j) {
                 const auto& d = *active[j];
-                const auto& n = graph[d.air];
-                const double cap = n.effectiveMoistureCapacity();
-                Eigen::VectorXd rhs = Eigen::VectorXd::Zero(linear.rhs.size());
-                if (!linear.fixedHumidityVertices.count(d.air))
-                    rhs[linear.rowByVertex.at(d.air)] = dt / cap;
-                const Eigen::VectorXd response = linear.solver->solve(rhs);
-                for (Eigen::Index i = 0; i < size; ++i)
-                    jac(i,j) = response[linear.rowByVertex.at(active[i]->air)];
-                if (d.surface()) jac(j,j) += 1 / d.transfer;
-                errors[j] = error(graph, d);
-                rates[j] = d.rate;
+                sameWetSet &= d.rate > 0. && d.previousRate > 0.;
+                dr[j] = d.rate - d.previousRate;
+                de[j] = d.previousError - errors[j];
             }
-            auto constrain = [&](Eigen::Index j) {
-                fixed[j] = true;
-                jac.row(j).setZero();
-                jac(j,j) = 1.;
-                errors[j] = -rates[j];
-            };
-            for (Eigen::Index j = 0; j < size; ++j)
-                if (frozen(graph, *active[j])) constrain(j);
-            if (!jac.allFinite() || !errors.allFinite())
-                throw simulation::Error(simulation::ErrorCode::HumidityNotConverged, "Invalid condensation moisture response");
-            if (size == 1 && !fixed[0]) {
-                // Same bounded secant as the single-room correction; the
-                // accepted state includes thermal feedback at the drain site.
-                if (!(jac(0,0) > 0))
-                    throw simulation::Error(simulation::ErrorCode::HumidityNotConverged, "Invalid condensation moisture response");
-                const auto& d = *active[0];
-                const double limit = errors[0] / jac(0,0);
-                delta[0] = 0.5 * limit;
-                const double dr = d.rate - d.previousRate, de = errors[0] - d.previousError;
-                if (dr * de < 0) {
-                    const double secant = -errors[0] * dr / de;
-                    if (std::abs(secant) <= std::abs(limit)) delta[0] = secant;
-                }
-            } else {
-                // Nonnegative rates: remove negative trial drains from the
-                // active set and re-solve the remaining equations.
-                for (Eigen::Index iteration = 0; iteration <= size; ++iteration) {
-                    Eigen::FullPivLU<Eigen::MatrixXd> lu(jac);
-                    if (!lu.isInvertible())
-                        throw simulation::Error(simulation::ErrorCode::HumidityNotConverged, "Singular condensation moisture response");
-                    delta = lu.solve(errors);
-                    if (!delta.allFinite())
-                        throw simulation::Error(simulation::ErrorCode::HumidityNotConverged, "Invalid condensation trial");
-                    bool constrained = false;
-                    for (Eigen::Index j = 0; j < size; ++j) {
-                        if (!fixed[j] && rates[j] + delta[j] < -1e-15) {
-                            constrain(j);
-                            constrained = true;
-                        }
-                    }
-                    if (!constrained) break;
-                }
-                // Estimate one relaxation factor from the previous actual
-                // coupled response (including surface warming). Keep the
-                // original half step for an active-set change, a non-improving
-                // residual, or the slow-solve checkpoint.
-                double relaxation = 0.5;
-                if (corrections < firstBudget && previousActiveSize == size &&
-                    std::none_of(fixed.begin(), fixed.end(), [](bool f) { return f; })) {
-                    Eigen::VectorXd dr(size), de(size);
-                    bool sameWetSet = true;
-                    for (Eigen::Index j = 0; j < size; ++j) {
-                        const auto& d = *active[j];
-                        sameWetSet &= d.rate > 0. && d.previousRate > 0.;
-                        dr[j] = d.rate - d.previousRate;
-                        de[j] = d.previousError - errors[j];
-                    }
-                    if (sameWetSet && errors.squaredNorm() < (errors + de).squaredNorm() &&
-                        de.squaredNorm() > 0.) {
-                        const double scale = (jac * dr).dot(de) / de.squaredNorm();
-                        if (std::isfinite(scale)) relaxation = std::clamp(scale, 0.5, 1.);
-                    }
-                }
-                delta *= relaxation;
+            if (sameWetSet && errors.squaredNorm() < (errors + de).squaredNorm() &&
+                de.squaredNorm() > 0.) {
+                const double scale = (jac * dr).dot(de) / de.squaredNorm();
+                if (std::isfinite(scale)) relaxation = std::clamp(scale, 0.5, 1.);
             }
         }
+        return relaxation;
+    }
 
+    void solveDrainResponse(const Graph& graph, double dt,
+                            const std::vector<Drain*>& active, Eigen::VectorXd& delta) const {
+        const auto size = static_cast<Eigen::Index>(active.size());
+        Eigen::MatrixXd jac(size, size);
+        Eigen::VectorXd errors(size), rates(size);
+        std::vector<bool> fixed(active.size(), false);
+        for (Eigen::Index j = 0; j < size; ++j) {
+            const auto& d = *active[j];
+            const auto& n = graph[d.air];
+            const double cap = n.effectiveMoistureCapacity();
+            Eigen::VectorXd rhs = Eigen::VectorXd::Zero(linear.rhs.size());
+            if (!linear.fixedHumidityVertices.count(d.air))
+                rhs[linear.rowByVertex.at(d.air)] = dt / cap;
+            const Eigen::VectorXd response = linear.solver->solve(rhs);
+            for (Eigen::Index i = 0; i < size; ++i)
+                jac(i,j) = response[linear.rowByVertex.at(active[i]->air)];
+            if (d.surface()) jac(j,j) += 1 / d.transfer;
+            errors[j] = error(graph, d);
+            rates[j] = d.rate;
+        }
+        auto constrain = [&](Eigen::Index j) {
+            fixed[j] = true;
+            jac.row(j).setZero();
+            jac(j,j) = 1.;
+            errors[j] = -rates[j];
+        };
+        for (Eigen::Index j = 0; j < size; ++j)
+            if (frozen(graph, *active[j])) constrain(j);
+        if (!jac.allFinite() || !errors.allFinite())
+            throw simulation::Error(simulation::ErrorCode::HumidityNotConverged, "Invalid condensation moisture response");
+        if (size == 1 && !fixed[0]) {
+            delta[0] = singleDrainStep(*active[0], jac(0,0), errors[0]);
+            return;
+        }
+        // Nonnegative rates: remove negative trial drains from the
+        // active set and re-solve the remaining equations.
+        for (Eigen::Index iteration = 0; iteration <= size; ++iteration) {
+            Eigen::FullPivLU<Eigen::MatrixXd> lu(jac);
+            if (!lu.isInvertible())
+                throw simulation::Error(simulation::ErrorCode::HumidityNotConverged, "Singular condensation moisture response");
+            delta = lu.solve(errors);
+            if (!delta.allFinite())
+                throw simulation::Error(simulation::ErrorCode::HumidityNotConverged, "Invalid condensation trial");
+            bool constrained = false;
+            for (Eigen::Index j = 0; j < size; ++j) {
+                if (!fixed[j] && rates[j] + delta[j] < -1e-15) {
+                    constrain(j);
+                    constrained = true;
+                }
+            }
+            if (!constrained) break;
+        }
+        delta *= responseRelaxation(active, jac, errors, fixed);
+    }
+
+    bool applyDrainSteps(const Graph& graph, const std::vector<Drain*>& active,
+                         const Eigen::VectorXd& delta, bool moistureChanged,
+                         std::vector<double>& scheduled) {
+        const auto size = static_cast<Eigen::Index>(active.size());
         bool changed = false;
         for (Eigen::Index j = 0; j < size; ++j) {
             auto& d = *active[j];
@@ -237,14 +254,28 @@ public:
             d.heat = heat;
             changed = true;
         }
-        if (changed) {
-            previousActiveSize = size;
-            linear.roomCondensation.clear();
-            for (const auto& d : drains)
-                if (d.rate > 0) linear.roomCondensation[d.air] += d.rate;
-            if (++corrections > maxCorrections)
-                throw simulation::Error(simulation::ErrorCode::HumidityNotConverged, "Condensation did not converge");
-        }
+        return changed;
+    }
+
+    void publishDrains(Eigen::Index size) {
+        previousActiveSize = size;
+        linear.roomCondensation.clear();
+        for (const auto& d : drains)
+            if (d.rate > 0) linear.roomCondensation[d.air] += d.rate;
+        if (++corrections > maxCorrections)
+            throw simulation::Error(simulation::ErrorCode::HumidityNotConverged, "Condensation did not converge");
+    }
+
+public:
+    bool advance(const Graph& graph, double dt, std::vector<double>& scheduled) {
+        bool moistureChanged = false;
+        const auto active = collectActiveDrains(graph, moistureChanged);
+        if (active.empty()) return false;
+        const auto size = static_cast<Eigen::Index>(active.size());
+        Eigen::VectorXd delta = Eigen::VectorXd::Zero(size);
+        if (moistureChanged) solveDrainResponse(graph, dt, active, delta);
+        const bool changed = applyDrainSteps(graph, active, delta, moistureChanged, scheduled);
+        if (changed) publishDrains(size);
         return changed;
     }
 

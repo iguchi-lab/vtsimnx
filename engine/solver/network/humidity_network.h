@@ -139,6 +139,14 @@ public:
 private:
     void ensureNodeIndex(ConstNodeStateView nodeState) const;
     void rebuildMoistureNodes(const Graph& nodes, const Graph& vent) const;
+    void collectGenerationAndRefreshNodes(const Graph& tGraph, const Graph& vGraph,
+                                          HumidityNetworkTerms& terms) const;
+    void resetTransportTerms(HumidityNetworkTerms& terms, size_t nV) const;
+    void assembleVentilationTerms(const Graph& vGraph, HumidityNetworkTerms& terms, size_t nV,
+                                  const std::vector<HumidityBranchFlow>* trialFlows) const;
+    void assembleMaterialTerms(const Graph& tGraph, HumidityNetworkTerms& terms) const;
+    void selectHumidityRows(const Graph& tGraph, const Graph& vGraph, HumidityNetworkTerms& terms,
+                            const std::vector<HumidityBranchFlow>* trialFlows) const;
 
     mutable bool nodeIndexInitialized = false;
     mutable const Graph* cachedGraphPtr_ = nullptr;
