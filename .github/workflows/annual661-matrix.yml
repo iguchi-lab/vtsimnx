@@ -1,0 +1,61 @@
+name: Solver-only tested runtime 96 annual matrix
+on:
+  push:
+    branches: [validation/661-runtime-matrix]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  annual:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        grade: [4, 5, 6, 7]
+        gap: [0, 0.5, 1, 2, 4, 8]
+    env:
+      PYTHONPATH: .:engine
+      PYTHONHASHSEED: 0
+      OMP_NUM_THREADS: 1
+      OPENBLAS_NUM_THREADS: 1
+      MKL_NUM_THREADS: 1
+      GRADE: ${{ matrix.grade }}
+      GAP: ${{ matrix.gap }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/download-artifact@v4
+        with:
+          name: solver-release
+          run-id: 51841282359
+          github-token: ${{ github.token }}
+          path: binary-base
+      - uses: actions/download-artifact@v4
+        with:
+          name: solver-only-linux-x86_64
+          run-id: 51841282359
+          github-token: ${{ github.token }}
+          path: runtime-bundle
+      - uses: actions/download-artifact@v4
+        with:
+          name: pinned-tokyo-weather
+          run-id: 50784201444
+          github-token: ${{ github.token }}
+          path: .
+      - run: |
+          set -euo pipefail
+          mkdir -p binaries/head
+          tar -xzf runtime-bundle/solver-only.tar.gz -C binaries/head
+          (cd binaries/head && sha256sum -c SHA256SUMS)
+          cmp binary-base/vtsimnx_solver binaries/head/vtsimnx_solver
+          chmod +x binaries/head/vtsimnx_solver
+          python -m pip install '.[dev,engine]'
+          python -m scripts.validate_bundle661_matrix
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bundle661-matrix-${{ matrix.grade }}-${{ matrix.gap }}
+          path: results.json
