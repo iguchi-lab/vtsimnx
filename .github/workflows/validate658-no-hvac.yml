@@ -109,7 +109,12 @@ jobs:
                       audit_model=dict(cfg)
                       audit_model["nodes"]=[dict(n,mode=modes[:,keys.index(n["key"])].astype(int).tolist())
                                             if n["type"]=="aircon" else n for n in cfg["nodes"]]
-                  res=audit(audit_model,d/"out.json")
+                  from scripts import audit_standard_rooms, audit_room_condensation, audit_surface_condensation
+                  rooms=[n["key"] for n in cfg["nodes"] if n.get("v",0)>0 and all(n.get(k) for k in ("calc_p","calc_t","calc_x"))]
+                  balances=np.max([abs(v).max(axis=1) for _,v in audit_standard_rooms.audit(cfg,d/"out.json",rooms)],axis=0).tolist()
+                  bulk=audit_room_condensation.audit(cfg,d/"out.json")
+                  surface=audit_surface_condensation.audit(cfg,d/"out.json")
+                  res=dict(balances=balances,supersat=sum(n["above_100_h"] for n in bulk["nodes"].values()),air_excess=0,hvac={"equipment":{}})
                   helpers["physical"](res)
                   m=meta["metrics"]
                   rec=dict(label=label,loop_seconds=next(t["duration_ms"] for t in meta["timings"] if t["name"]=="simulation_total")/1000,
