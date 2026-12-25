@@ -327,8 +327,9 @@ builder 入力 (`config`) を受け取り、solver 実行結果を**同期**で�
 | `pressure_ms`、`thermal_ms`、`humidity_ms`、`aircon_ms` | 処理別の時間 [ms]。同時求解、状態の保存・復元、出力の時間を含まないので、合計は全体の計算時間より小さい |
 | `auto_hvac`、`auto_band` | 解法の自動選択と温度境界候補の集計（[解法の自動選択](auto_hvac.md#出力)） |
 | `room_condensation`、`surface_condensation`、`surface_frost_unmodeled`、`room_condensation_corrections` | 凝縮・結露の発生記録と補正回数（[機器制約](hvac_constraints.md)） |
+| `rac_rated_cop_estimates` | RAC の冷房電力式が0以下となり、圧縮機電力を定格COPで推定した記録（[仕様 第十二章 §3.2](../../docs/specification/12_power.md#32-低外気温で電力式が0以下となる場合)）。時刻（助走を含む1始まりの `step`）、機器、電力 W、電力量 kWh |
 
-対象の計算がないとき、`auto_hvac`、`auto_band`、凝縮の項目は省略します。所要時間の区間は `result.timings`、版と環境変数の記録は `result.solver_provenance`、過飽和の記録は `result.supersaturation` です。
+対象の計算がないとき、`auto_hvac`、`auto_band`、凝縮、`rac_rated_cop_estimates` の項目は省略します。所要時間の区間は `result.timings`、版と環境変数の記録は `result.solver_provenance`、過飽和の記録は `result.supersaturation` です。
 
 ### Error Response
 

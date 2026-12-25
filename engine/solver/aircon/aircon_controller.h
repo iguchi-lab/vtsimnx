@@ -158,7 +158,8 @@ private:
                                                            const VertexProperties& nodeProps,
                                                            const FlowRateMap& flowRates,
                                                            std::ostream& logs,
-                                                           bool logDetail) const;
+                                                           bool logDetail,
+                                                           double* ratedCopEstimateW = nullptr) const;
 
     // 吹出湿度の固定境界。割線加速と緩和は現状維持。境界が動いたら true。
     bool applySupplyHumidityBoundary(ThermalNetwork& thermalNetwork,
@@ -389,6 +390,8 @@ public:
 
     struct PowerOutputs {
         std::vector<double> powerW, cop;
+        // 原典式が無効で定格COPから推定した圧縮機電力[W]。該当しない機器は 0。
+        std::vector<double> ratedCopEstimateW;
     };
 
     PowerOutputs collectPowerOutputs(ThermalNetwork& network, const FlowRateMap& flows,

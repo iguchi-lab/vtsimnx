@@ -62,6 +62,26 @@ def _call_run_solver(built_config: dict[str, Any], *, run_id: str, cancel_event:
     )
 
 
+def _rated_cop_estimate_warning(output: dict[str, Any], warmup_steps: int) -> dict[str, Any] | None:
+    """RAC の冷房電力を定格COPで推定した時刻があれば、助走を除いて機器ごとに集計した警告を返す。"""
+    totals: dict[str, list[float]] = {}
+    for event in (output.get("metrics") or {}).get("rac_rated_cop_estimates") or []:
+        if event["step"] > warmup_steps:
+            unit = totals.setdefault(event["key"], [0, 0.0])
+            unit[0] += 1
+            unit[1] += event["energy_kwh"]
+    if not totals:
+        return None
+    detail = "、".join(f"{key} {count}時刻 {energy:.3g} kWh" for key, (count, energy) in totals.items())
+    return {
+        "code": "rac_cooling_power_rated_cop_estimate",
+        "message": f"RAC の冷房電力式が0以下となった時刻の圧縮機電力を、定格COPで推定しました（{detail}）。"
+                   "機器の実測に基づく値ではありません。",
+        "section": "aircon",
+        "field": "power",
+    }
+
+
 def execute_simulation(
     raw_config: dict[str, Any],
     *,
@@ -140,6 +160,10 @@ def execute_simulation(
         if isinstance(sim.get("warmup"), dict) and sim["warmup"].get("steps"):
             output["warmup"] = sim["warmup"]
             output.setdefault("index", sim["index"])
+        estimate = _rated_cop_estimate_warning(output, int((output.get("warmup") or {}).get("steps") or 0))
+        if estimate:
+            warnings = [*warnings, estimate["message"]]
+            warning_details = [*warning_details, estimate]
 
         _progress("postprocess", "attaching artifacts")
         artifact_t0 = time.perf_counter()

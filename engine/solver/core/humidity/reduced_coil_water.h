@@ -85,7 +85,7 @@ inline bool evaluateFleetWater(const Graph& graph, const HumiditySolverContext& 
     residual=drain;
     for (int k=0;k<n;++k) {
         const auto& unit=fleet.units[k];
-        const int row=ctx.rowByVertex.at(unit.inlet);
+        const int row=ctx.rowAt(unit.inlet);
         const auto& node=graph[unit.unit];
         auto& loads=fleet.loads[k];
         auto& d=fleet.partials[k];
@@ -106,7 +106,7 @@ inline bool acceptedFleetWater(const HumiditySolverContext& ctx, const ReducedFl
     for (std::size_t k=0;k<fleet.units.size();++k) {
         const auto& unit=fleet.units[k];
         const auto& loads=fleet.loads[k];
-        const int row=ctx.rowByVertex.at(unit.unit);
+        const int row=ctx.rowAt(unit.unit);
         if (std::abs(x[row]-loads.supplyX)>aircon::tol::kSupplyX ||
             !aircon::latent::unsaturatedBeforeAndAfterSerialization(unit.to,x[row])) return false;
         residual[row]+=loads.condensationRateKgPerS;
@@ -129,10 +129,10 @@ inline std::optional<ReducedFleetWater> reduceCoolingFleet(
     Eigen::MatrixXd impulses=Eigen::MatrixXd::Zero(ctx.solution.size(),n);
     for (int k=0;k<n;++k) {
         const auto& u=units[k];
-        if (!(u.mass>1e-8) || !ctx.rowByVertex.count(u.unit) ||
-            !ctx.rowByVertex.count(u.inlet) || u.inlet==u.unit ||
+        if (!(u.mass>1e-8) || ctx.rowIndex(u.unit)<0 ||
+            ctx.rowIndex(u.inlet)<0 || u.inlet==u.unit ||
             graph[u.unit].v!=0. || graph[u.unit].moisture_capacity!=0.) return {};
-        const int row=ctx.rowByVertex.at(u.unit);
+        const int row=ctx.rowAt(u.unit);
         if (impulses.row(row).sum()!=0.) return {};
         impulses(row,k)=1.;
     }
@@ -152,10 +152,10 @@ inline std::optional<ReducedFleetWater> reduceCoolingFleet(
                 const auto& unit=units[k];
                 if (fleet.loads[k].condensationRateKgPerS>0. &&
                     !coilThermalMassPartials(fleet.partials[k],graph[unit.unit],
-                        unit.ti,unit.to,x[ctx.rowByVertex.at(unit.inlet)],unit.mass,
+                        unit.ti,unit.to,x[ctx.rowAt(unit.inlet)],unit.mass,
                         unit.variableMass,unit.enthalpy)) return {};
             }
-            for (Vertex v : ctx.updateVertices) humidity[v]=x[ctx.rowByVertex.at(v)];
+            for (Vertex v : ctx.updateVertices) humidity[v]=x[ctx.rowAt(v)];
             return fleet;
         }
         Eigen::FullPivLU<Eigen::MatrixXd> lu(fleet.jacobian);
@@ -188,7 +188,7 @@ inline bool applyReducedFleetSensitivity(const ReducedFleetWater& fleet,
     for (int k=0;k<n;++k) {
         const auto& unit=fleet.units[k];
         const auto& d=fleet.partials[k];
-        rhs.row(k)=unit.mass*(1.-d.dInX)*sensitivity.row(ctx.rowByVertex.at(unit.inlet));
+        rhs.row(k)=unit.mass*(1.-d.dInX)*sensitivity.row(ctx.rowAt(unit.inlet));
         if (unit.tiColumn>=0) rhs(k,unit.tiColumn)-=unit.mass*d.dInT;
         if (unit.toColumn>=0) rhs(k,unit.toColumn)-=unit.mass*d.dOutT;
         if (unit.variableMass) {

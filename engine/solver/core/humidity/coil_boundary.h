@@ -41,7 +41,7 @@ inline bool validWetCoilOutlets(const Graph& graph, const HumidityNetworkTerms& 
     // Leave a binding discharge-plenum limit to the ordinary controller.
     // Do not reinstall an unconstrained wet boundary on every retry.
     for (auto v : ctx.updateVertices) {
-        const double predicted = ctx.xSolved[v] + supplyChange * response[ctx.rowByVertex.at(v)] / scale;
+        const double predicted = ctx.xSolved[v] + supplyChange * response[ctx.rowAt(v)] / scale;
         if (!std::isfinite(predicted) || predicted < 0) return false;
         const auto& outlet = graph[v];
         if (outlet.type != "normal" || outlet.v > 0 || outlet.moisture_capacity > 0 ||
@@ -67,23 +67,23 @@ inline std::optional<CoilWaterResponse> coilWaterResponse(
         const HumiditySolverContext& ctx, Vertex ac, Vertex inlet,
         double dt, bool& backsolve) {
     Eigen::VectorXd rhs = Eigen::VectorXd::Zero(ctx.rhs.size());
-    const bool dry = ctx.rowByVertex.count(ac);
+    const bool dry = ctx.rowIndex(ac) >= 0;
     if (dry) {
         // Perturb the mixing row, then normalize by the resulting supply change.
-        rhs[ctx.rowByVertex.at(ac)] = 1;
+        rhs[ctx.rowAt(ac)] = 1;
     } else {
         // A known supply appears in the RHS of all downstream rows.
         for (auto v : ctx.updateVertices) {
             const double cap = graph[v].effectiveMoistureCapacity();
             for (const auto& [src, rate] : terms.inflow[v])
-                if (src == ac) rhs[ctx.rowByVertex.at(v)] += rate * (cap > 0 ? dt / cap : 1.);
+                if (src == ac) rhs[ctx.rowAt(v)] += rate * (cap > 0 ? dt / cap : 1.);
         }
     }
     backsolve = true;
     Eigen::VectorXd response = ctx.solver->solve(rhs);
-    const double scale = dry ? response[ctx.rowByVertex.at(ac)] : 1.;
+    const double scale = dry ? response[ctx.rowAt(ac)] : 1.;
     if (!(scale > 0) || !std::isfinite(scale) || !response.allFinite()) return {};
-    const double gain = response[ctx.rowByVertex.at(inlet)] / scale;
+    const double gain = response[ctx.rowAt(inlet)] / scale;
     if (!(gain >= 0 && gain < 1)) return {};
     return CoilWaterResponse{std::move(response), scale, gain};
 }
@@ -126,7 +126,7 @@ inline std::optional<CoilBoundary> wetCoilBoundary(
     const auto& n = graph[ac];
     const auto [inlet, mass] = terms.inflow[ac].front();
     if (graph[inlet].key != n.in_node || !(mass > 1e-8) ||
-        std::abs(terms.outSum[ac] - mass) > 1e-7 || !ctx.rowByVertex.count(inlet)) return {};
+        std::abs(terms.outSum[ac] - mass) > 1e-7 || ctx.rowIndex(inlet) < 0) return {};
     AirconValidationData data{};
     data.indoorTemp = graph[inlet].current_t;
     data.airconTemp = n.current_t;

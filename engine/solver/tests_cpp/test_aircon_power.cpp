@@ -359,11 +359,14 @@ int main() {
             const auto result = sample.controller.collectPowerOutputs(net, sample.flowRates, warnings);
             expectNear(result.powerW[1], point[1] / ratedCOP, 1e-6, "invalid RAC point uses rated COP");
             expectNear(result.cop[1], ratedCOP, 1e-12, "marked estimated COP");
+            expectNear(result.ratedCopEstimateW[1], result.powerW[1], 1e-12, "estimated power is reported");
+            expectTrue(result.ratedCopEstimateW[0] == 0., "other unit is not reported as estimated");
             expectTrue(warnings.str().find("rac_cooling_power_rated_cop_estimate unit=B") != std::string::npos,
                        "fallback is explicitly logged including at verbosity zero");
             out.current_t = 35.;
             std::ostringstream normalLog;
             const auto regular = sample.controller.collectPowerOutputs(net, sample.flowRates, normalLog);
+            expectTrue(regular.ratedCopEstimateW[1] == 0., "ordinary cooling is not reported as estimated");
             expectTrue(regular.powerW[1] > 0. && normalLog.str().find("rated_cop_estimate") == std::string::npos,
                        "ordinary cooling never uses estimate");
         }
