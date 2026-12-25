@@ -551,6 +551,7 @@ void moistWorkspaceReuse(SimulationConstants c) {
         v.current_p = name == "L" ? 8. : 0.;
         nodes.push_back(v);
     }
+    nodes[1].current_p = 3.; // Start inside the nonzero throughflow regime.
     auto conduction = edge("conductance","A","R",0.);
     conduction.conductance = 10.;
     const std::vector<EdgeProperties> flows = {
@@ -584,7 +585,9 @@ void moistWorkspaceReuse(SimulationConstants c) {
         const auto reference = advance(freshVent,freshThermal);
         const auto actual = advance(vent,thermal);
         check(reference.accepted && actual.accepted && !actual.reusedAssembly,
-              "wet coefficients always rebuilt");
+              "wet coefficients always rebuilt, step " + std::to_string(step) +
+              ", fresh=" + (reference.rejection ? reference.rejection : "accepted") +
+              ", retained=" + (actual.rejection ? actual.rejection : "accepted"));
         check(thermal.getNode("A").current_t == freshThermal.getNode("A").current_t &&
               vent.getNode("A").current_p == freshVent.getNode("A").current_p &&
               actual.fullHeatResidual == reference.fullHeatResidual &&
