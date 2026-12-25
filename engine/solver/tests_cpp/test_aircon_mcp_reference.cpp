@@ -1,6 +1,8 @@
 // #769 verification only: no changes to production solver or defaults.
 #include "aircon/aircon_mcp_reference.h"
 #include "aircon/aircon_mcp_thermal.h"
+#include "aircon/heating_constraint.h"
+#include "aircon/aircon_latent.h"
 #include "core/thermal/thermal_direct_internal.h"
 #include "core/thermal/thermal_solver_linear_direct.h"
 #include "network/thermal_network.h"
@@ -168,7 +170,8 @@ void assembledNetwork() {
     const VectorXd th=VectorXd::Constant(2,20.), tc=VectorXd::Constant(2,27.);
     VectorXd h(2),c(2); h<<1200.,1500.; c<<800.,1100.;
     std::array<int,5> states{};
-    int cases=0;
+    int cases=0, catalogueCases=0, catalogueLimited=0, cataloguePartial=0;
+    double catalogueT=0.,catalogueQ=0.;
     double maxBalance=0.,maxT=0.,maxQ=0.;
     double newtonMs=0., coordinateMs=0., directMs=0.;
     int thermalRhs=0;
@@ -331,14 +334,128 @@ void assembledNetwork() {
                 }
                 ++cases;
             }
+            // Compare the real CRIEPI direct-return capacity limiter with
+            // the ideal MCP where the two are physically identical:
+            // fixed density/circulation, no moisture, heating only.
+            // Restore requested setpoints; do NOT pre-impose the MCP's
+            // capacity-limited effective temperatures on the reference.
+            if (q.minCoeff()>=-1e-6 && q.maxCoeff()>1e-6) {
+                auto heatingControls=controls;
+                for(int i=0;i<2;++i) {
+                    auto& ac=net.getNode("AC"+std::to_string(i));
+                    ac.model="CRIEPI";
+                    auto& spec=ac.ac_spec["Q"]["heating"];
+                    const int ratingKind=(cases/2+i)%3;
+                    const char* key=ratingKind==0?"max":ratingKind==1?"rtd":"mid";
+                    spec[key]=h[i]/1000.;
+                    if(ratingKind==0) spec["rtd"]=h[i]/2000.;
+                    if(ratingKind!=2) spec["mid"]=h[i]/4000.;
+                    ac.initializeAirconSpec();
+                    std::string source;
+                    const auto rating=aircon::capacity::resolveMaxHeatCapacity(ac,OperationMode::Heating,source);
+                    require(rating && std::abs(*rating-h[i])<1e-8 &&
+                            source==std::string("Q.heating.")+key,"catalogue capacity priority");
+                    heatingControls[i].heatMax=*rating;
+                    heatingControls[i].coolMax=0.;
+                }
+                DirectTSolverContext mcpFactor;
+                std::ostringstream mcpLog;
+                const auto heatingMcp=AirconMcpReference::solveThermal(ctx.system,mcpFactor,heatingControls,
+                    AirconMcpReference::Method::Coordinate,constants,mcpLog);
+                require(heatingMcp.converged,"catalogue heating MCP");
+                require(maxAbs(heatingMcp.control.loadW-q)<1e-5,"heating-only capacity matches signed MCP");
+                for(bool condensed:{false,true}) {
+                    for(int i=0;i<2;++i) {
+                        auto& ac=net.getNode("AC"+std::to_string(i));
+                        ac.on=heatingMcp.control.loadW[i]>1e-6;
+                        ac.current_mode=ac.on?AirconRequestedMode::Heating:AirconRequestedMode::Off;
+                        ac.current_requested_pre_temp=ac.current_pre_temp=th[i];
+                        ac.aircon_control_state=ac.on?AirconControlState::SetpointControlled:AirconControlState::Off;
+                        ac.heat_source=0.;
+                        if(ac.on) require(aircon::capacity::heatingConstraintEnabled(ac),
+                                          "production heating capacity path enabled");
+                    }
+                    constants.useCondensedThermal=condensed;
+                    DirectTSolverContext reference;
+                    std::ostringstream log;
+                    ThermalSolverLinearDirect::solveTemperaturesLinearDirect(net,constants,log,reference);
+                    require(net.getLastThermalConverged(),"catalogue heating direct heat balance");
+                    for(int i=0;i<n;++i) {
+                        const double diff=std::abs(graph[ctx.topology.parameterIndexToVertex[i]].current_t-
+                                                   heatingMcp.temperatures[i]);
+                        catalogueT=std::max(catalogueT,diff);
+                        require(diff<1e-8,"catalogue heating MCP vs actual direct solver temperature");
+                    }
+                    for(int i=0;i<2;++i) {
+                        const auto& ac=net.getNode("AC"+std::to_string(i));
+                        if(!ac.on) continue;
+                        const double load=heatingMcp.control.loadW[i];
+                        const double diff=std::abs(ac.required_heat_w-load);
+                        catalogueQ=std::max(catalogueQ,diff);
+                        require(diff<1e-5,"catalogue heating MCP vs actual direct solver load");
+                        if(net.getNode("R"+std::to_string(i)).current_t<th[i]-1e-8) {
+                            require(ac.aircon_control_state==AirconControlState::CapacityLimited,
+                                    "actual capacity-limited state");
+                            ++catalogueLimited;
+                        } else {
+                            require(ac.aircon_control_state==AirconControlState::SetpointControlled,
+                                    "actual partial heating state");
+                            ++cataloguePartial;
+                        }
+                    }
+                    ++catalogueCases;
+                }
+            }
         }
     }
+    require(catalogueCases>0 && catalogueLimited>0 && cataloguePartial>0,
+            "catalogue heating must exercise real partial and limited states");
+    std::cout<<"catalogue_heating_cases="<<catalogueCases<<" limited="<<catalogueLimited
+             <<" partial="<<cataloguePartial<<" max_T_diff_K="<<catalogueT
+             <<" max_load_diff_W="<<catalogueQ<<"\\n";
     require(std::all_of(states.begin(),states.end(),[](int n){return n>0;}),"all five MCP states exercised");
     std::cout<<"assembled_cases="<<cases<<" max_balance_W="<<maxBalance
              <<" max_T_diff_K="<<maxT<<" max_load_diff_W="<<maxQ<<" states=";
     for(int count:states) std::cout<<count<<",";
     std::cout<<" thermal_rhs="<<thermalRhs<<" newton_total_ms="<<newtonMs
              <<" coordinate_total_ms="<<coordinateMs<<" existing_row_solve_total_ms="<<directMs<<"\n";
+}
+
+
+// Check the physical distinction at the same sensible load. A fixed
+// catalogue watt value cannot serve as the sensible MCP cooling bound.
+void wetCapacityCounterexample() {
+    VertexProperties unit{};
+    unit.type="aircon"; unit.model="CRIEPI";
+    unit.ac_spec["Q"]["cooling"]["max"]=1.2;
+    unit.ac_spec["latent_method"]="rh95";
+    unit.initializeAirconSpec();
+    std::string source;
+    const auto rating=aircon::capacity::resolveMaxHeatCapacity(unit,OperationMode::Cooling,source);
+    require(rating && *rating==1200., "wet cooling catalogue limit");
+    const double flow=.12;
+    const double mass=archenv::DENSITY_DRY_AIR*flow;
+    AirconValidationData data{};
+    data.indoorTemp=27.;
+    constexpr double sensible=900.;
+    data.airconTemp=data.indoorTemp-sensible/(mass*archenv::SPECIFIC_HEAT_AIR);
+    auto total=[&](double x) {
+        data.indoorX=x;
+        const auto coil=aircon::latent::estimateLatentProcess(data,OperationMode::Cooling,
+            sensible,flow,unit,true);
+        const double watts=aircon::latent::totalHeatCapacity(coil);
+        const double independent=mass*(archenv::total_enthalpy_from_x(data.indoorTemp,x)-
+                                       archenv::total_enthalpy_from_x(data.airconTemp,coil.supplyX));
+        require(std::abs(watts-independent)<1e-6,"wet coil independent energy balance");
+        require(std::abs(coil.condensationRateKgPerS-mass*(x-coil.supplyX))<1e-12,
+                "wet coil independent water balance");
+        return watts;
+    };
+    const double dry=total(.002), wet=total(.018);
+    require(dry<*rating && wet>*rating && sensible<*rating,
+            "fixed sensible capacity must not substitute for wet catalogue limit");
+    std::cout<<"cooling_capacity_counterexample_sensible_W="<<sensible
+             <<" dry_total_W="<<dry<<" wet_total_W="<<wet<<" rating_W="<<*rating<<"\\n";
 }
 
 // 13 rooms / 78 wall layers / four non-collocated coils, with balanced
@@ -577,6 +694,7 @@ int main() {
                  <<" coordinate_nonconverged="<<s.coordinateNonconverged
                  <<" coordinate_max_iterations="<<s.coordinateIterations<<"\n";
         assembledNetwork();
+        wetCapacityCounterexample();
         annual();
         fixedNetworkAnnual();
     } catch(const std::exception& e) {
