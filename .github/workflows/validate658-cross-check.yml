@@ -1,0 +1,104 @@
+name: Eigen removal exact and roundoff cross-check
+on:
+  push:
+    branches: ["validation/658-cross-check"]
+    paths: [".github/validation/658-cross-check.start"]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  manifest:
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.cross.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 51774372301
+          pattern: klu658-fixed-*
+          path: initial/fixed
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 51774372301
+          pattern: klu658-auto-*
+          path: initial/auto
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 51775348931
+          pattern: removal658-fixed-*
+          path: removal/fixed
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 51775348931
+          pattern: removal658-auto-*
+          path: removal/auto
+      - name: Exact comparison between old Eigen and removal
+        id: cross
+        run: python .github/validation/658-cross-check.py manifest
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cross658-summary
+          path: cross-summary.json
+          if-no-files-found: warn
+  recheck:
+    needs: manifest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.manifest.outputs.matrix) }}
+    env:
+      PYTHONPATH: ".:engine"
+      PYTHONHASHSEED: "0"
+      OMP_NUM_THREADS: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+      CASE: ${{ toJSON(matrix) }}
+    name: recheck (${{ matrix.mode }}, ${{ matrix.system }}, ${{ matrix.method }}, G${{ matrix.grade }}, gap${{ matrix.gap }})
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 51775348931
+          name: removal658-binaries
+          path: binaries
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50784201444
+          name: pinned-tokyo-weather
+          path: .
+      - name: Setup runtime
+        run: |
+          set -euo pipefail
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources || true
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libklu2 time
+          python -m pip install ".[dev,engine]"
+          chmod +x binaries/*/vtsimnx_solver
+          sha256sum binaries/*/vtsimnx_solver
+      - name: Quantify numerical differences; repeat timing on representative and anomalously slow cases
+        run: python .github/validation/658-cross-check.py recheck
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cross658-recheck-${{ matrix.mode }}-${{ matrix.system }}-${{ matrix.method }}-G${{ matrix.grade }}-gap${{ matrix.gap }}
+          path: recheck.json
+          if-no-files-found: warn
