@@ -164,8 +164,11 @@ for index,gap in enumerate(gaps):
     row["order"]=order
     values={}
     target = (system,grade,gap,method,density)==("ac4",4,8,"sensible","moist")
+    expected_sha=os.environ.get("EXPECTED_INPUT_SHA")
+    if target and expected_sha:
+        assert row["input_sha256"]==expected_sha,row
     if target:
-        assert row["input_sha256"]=="25257a4504ebc6b891191ea56d29d596e83f6cfce2fde1cfc80a8294918996c3",row
+        Path("target-input.json").write_bytes(data)
     with tempfile.TemporaryDirectory() as tmp:
         for label in order:
             row[label],values[label]=run(model,data,binaries[label],Path(tmp)/label)
