@@ -57,9 +57,10 @@ struct InnerCouplingContext {
     std::string_view changedBoundary{};
 
     void refineCondensationFlow() {
-        if (!constants.pressureCalc || !constants.moistEnthalpyEnabled) return;
+        if (!constants.pressureCalc || !constants.needsCoupledHumidity()) return;
         // At x=0.01, 1.2 kg/m3 * 5e-9 m3/s * x is 0.216 mg/h.
-        // This sets the flow scale only. Each film still has to pass its own residual check.
+        // X also feeds back into pressure in sensible mode with moist density.
+        // Each film still has to pass its own residual check.
         constants.ventilationTolerance = std::min(constants.ventilationTolerance, 5e-9);
         changedBoundary = "condensation";
     }
