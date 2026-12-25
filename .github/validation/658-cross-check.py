@@ -219,7 +219,9 @@ def recheck():
             physical(res)
             loop=next(t["duration_ms"] for t in meta["timings"] if t["name"]=="simulation_total")/1000
             row["runs"].append(dict(label=label,seconds=elapsed,loop_seconds=loop,
-                                rss_kib=int((root/"rss.txt").read_text().strip()),balances=res["balances"]))
+                                rss_kib=int((root/"rss.txt").read_text().strip()),balances=res["balances"],
+                                phases_ms={k:meta["metrics"].get(k) for k in ("pressure_ms","thermal_ms","humidity_ms","aircon_ms")},
+                                direct_counts={k:v for k,v in meta["metrics"].items() if k.startswith("thermal_") and isinstance(v, (int,float))}))
             paths[label]=art
         row["differences"], row["max_annual_unit_mode_energy_delta_kWh"]=compare_series(paths["base"],paths["head"])
         row["means"]={label:statistics.mean([r["loop_seconds"] for r in row["runs"] if r["label"]==label])
