@@ -109,6 +109,8 @@ solver が `status=error` / `error` を返した場合、ジョブ API 上は **
 
 ## GET /version
 
+`input_features` は、このサーバーが読める入力の追加機能の一覧です。`series_refs` があれば、時系列の共有（[仕様 第三章 §6.1](../../docs/specification/03_raw_json.md#61-時系列の共有)）を使えます。
+
 `api_version` / `client_version` は `pyproject.toml` の `project.version` を正本とします（`engine/app/versioning.py`）。
 
 ```json

@@ -58,3 +58,20 @@ def test_missing_datetime_in_payload():
         "index": expected,
         "data": {"t": expected},
     }
+
+
+def test_to_jsonable_float_lists_match_elementwise_conversion():
+    values = [0.1, -0.0, 1e300, 1e300, 5e-324]
+    for source in (values, pd.Series(values), pd.Index(values), np.array(values)):
+        out = to_jsonable({"a": source})["a"]
+        assert out == values
+        assert all(type(v) is float for v in out)
+        assert str(out[1]) == "-0.0"
+    # A finite list must be copied, not shared with the caller.
+    assert to_jsonable(values) is not values
+    # Lists that are not all finite floats keep their element types and gaps.
+    assert to_jsonable([1.0, float("nan"), float("inf"), float("-inf")]) == [1.0, None, None, None]
+    mixed = to_jsonable([1, 2.0, True, None])
+    assert [type(v) for v in mixed] == [int, float, bool, type(None)]
+    # The sum of these finite values overflows. They must still be kept as they are.
+    assert to_jsonable([1.7e308, 1.7e308]) == [1.7e308, 1.7e308]

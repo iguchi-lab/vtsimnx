@@ -7,6 +7,7 @@ from pathlib import Path
 
 from fastapi import APIRouter
 
+from app.schemas.series_refs import SERIES_REF_FEATURE
 from app.solver_runner import BASE_DIR, SOLVER_EXE
 from app.versioning import SCHEMA_FORMAT_VERSION, get_package_version
 
@@ -88,4 +89,5 @@ def version():
             "present": solver_path.is_file(),
         },
         "schema_format_version": SCHEMA_FORMAT_VERSION,
+        "input_features": [SERIES_REF_FEATURE],
     }

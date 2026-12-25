@@ -170,3 +170,38 @@ def test_run_calc_poll_timeout():
         assert "timed out" in str(e.value)
     finally:
         server.shutdown()
+
+
+def test_poll_interval_is_an_upper_bound(monkeypatch):
+    """Short runs are polled often. Long runs settle at poll_interval."""
+    from vtsimnx.run_calc import _http
+
+    clock = {"now": 100.0}
+    sleeps = []
+
+    class Response:
+        status_code = 200
+        content = b"{}"
+
+        def __init__(self, body):
+            self._body = body
+
+        def json(self):
+            return self._body
+
+    def sleep(seconds):
+        sleeps.append(seconds)
+        clock["now"] += seconds
+
+    def get(session, url, **kwargs):
+        if url.endswith("/result"):
+            return Response({"result": {}})
+        return Response({"status": "succeeded" if clock["now"] >= 220.0 else "running"})
+
+    monkeypatch.setattr(_http.time, "perf_counter", lambda: clock["now"])
+    monkeypatch.setattr(_http.time, "sleep", sleep)
+    monkeypatch.setattr(_http, "_get_with_retry", get)
+    _http.wait_for_run("http://server", "run1", poll_interval=1.0)
+    assert sleeps[0] == pytest.approx(0.1)
+    assert sleeps == sorted(sleeps)
+    assert sleeps[-1] == pytest.approx(1.0)

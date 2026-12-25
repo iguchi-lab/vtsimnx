@@ -22,6 +22,7 @@
 | `heat_recovery_vent` | [heat_recovery_vent[]](#heatrecoveryventmodel)[] |  |  |  |  | 熱交換換気。builder が4ポートの枝へ展開 |
 | `heat_source` | [heat_source[]](#heatsourcemodel)[] |  |  |  |  | 発熱（人体・機器等の顕熱）。builder が thermal_branches の heat_generation に変換。heat_sources も可 |
 | `humidity_source` | [humidity_source[]](#humiditysourcemodel)[] |  |  |  |  | 発湿源。builder が ventilation_branches の humidity_generation に変換。humidity_sources も可 |
+| `series` | object |  |  |  |  | 名前を付けて共有する時系列。時系列を書ける場所に `{"$series": "名前"}` と書くと、その配列に置き換える |
 
 互換のため、[builder](#builderoptions) の各キー（`surface_layer_method`, `add_surface`, `add_aircon`, `add_heat_recovery_vent`, `add_capacity`, `add_moisture_capacity`, `add_surface_solar`, `add_surface_nocturnal`, `add_surface_radiation`, `add_surface_radiation_exclude_glass`）はトップレベルにも書けます。
 

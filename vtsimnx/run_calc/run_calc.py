@@ -24,6 +24,7 @@ from vtsimnx.run_calc._index import (
 )
 from vtsimnx.run_calc._io import _write_json
 from vtsimnx.run_calc._response import _output_block
+from vtsimnx.run_calc._series_refs import server_accepts_series_refs, share_repeated_series
 from vtsimnx.utils.jsonable import to_jsonable
 
 __all__ = ["CalcRunResult", "RunCalcAPIError", "run_calc", "wait_for_run"]
@@ -428,7 +429,11 @@ def run_calc(
 
     if unknown_keys not in ("strip", "error"):
         raise ValueError(f"unknown_keys must be 'strip' or 'error', got {unknown_keys!r}")
-    payload = {"config": config_json, "unknown_keys": unknown_keys}
+    # 同じ時系列（方位ごとの日射など）は一度だけ送る。読めないサーバーには従来の形で送る
+    shared = share_repeated_series(config_json)
+    if shared is not None and not server_accepts_series_refs(base_url, api_key):
+        shared = None
+    payload = {"config": config_json if shared is None else shared, "unknown_keys": unknown_keys}
 
     # デバッグ/監査用途: 送信するリクエストJSONを保存（必要な場合のみ）
     if request_output_path is not None:

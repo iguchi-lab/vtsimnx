@@ -19,7 +19,7 @@ C++ソルバの計算・診断用環境変数は [ソルバ環境変数一覧](s
 | `VTSIMNX_KEEP_RUN_FILES` | (unset) | flag | run 入出力を残す |
 | `VTSIMNX_PRETTY_INPUT` | (unset) | flag | 入力 JSON を pretty 書き出し |
 | `VTSIMNX_INPUT_CACHE` | (unset) | flag | 入力 JSON キャッシュを使う |
-| `VTSIMNX_INPUT_SERIES` | json | str | 入力時系列の渡し方（json / binary: float64 別ファイル、Issue #203） |
+| `VTSIMNX_INPUT_SERIES` | binary | str | ソルバへの入力時系列の渡し方（binary: float64 別ファイル / json: 全て JSON、Issue #203） |
 | `VTSIMNX_SOLVER_TIMEOUT` | (unset) | int? | ソルバ subprocess タイムアウト秒（未設定/0 で無制限） |
 | `VTSIMNX_API_KEY` |  | str | 単一 API キー（後方互換） |
 | `VTSIMNX_API_KEYS` |  | str | 複数 API キー（カンマ/改行） |

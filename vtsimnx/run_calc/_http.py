@@ -9,6 +9,12 @@ import requests
 
 from vtsimnx._http_auth import API_KEY_HEADER, api_key_headers as _api_key_headers
 
+# 標準の9と比べ、年間入力では圧縮後の大きさがほぼ同じで、時間は半分以下になる
+_GZIP_LEVEL = 6
+# 照会間隔の下限 [s] と、経過時間に対する割合。poll_interval が上限になる
+_MIN_POLL_INTERVAL = 0.1
+_POLL_ELAPSED_RATIO = 0.02
+
 
 class RunCalcAPIError(RuntimeError):
     """
@@ -105,7 +111,7 @@ def _post_json(
         t0 = time.perf_counter()
         req_raw = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         t1 = time.perf_counter()
-        req_gz = gzip.compress(req_raw)
+        req_gz = gzip.compress(req_raw, compresslevel=_GZIP_LEVEL)
         t2 = time.perf_counter()
         t_serialize_ms = (t1 - t0) * 1000.0
         t_gzip_ms = (t2 - t1) * 1000.0
@@ -278,6 +284,7 @@ def wait_for_run(base_url: str, run_id: str, *, timeout: float = 3600.0,
 def _wait_for_run(root, run_id, *, session, auth_headers, deadline, timeout,
                   poll_interval, initial_status, submit_profile, profile_out):
     poll_count = 0
+    started = time.perf_counter()
     status_url = f"{root}/runs/{run_id}"
     result_url = f"{root}/runs/{run_id}/result"
     last_status = initial_status
@@ -351,7 +358,9 @@ def _wait_for_run(root, run_id, *, session, auth_headers, deadline, timeout,
                 detail=status_body,
             )
 
-        sleep_for = min(poll_interval, max(0.0, deadline - time.perf_counter()))
+        now = time.perf_counter()
+        interval = min(poll_interval, max(_MIN_POLL_INTERVAL, _POLL_ELAPSED_RATIO * (now - started)))
+        sleep_for = min(interval, max(0.0, deadline - now))
         if sleep_for <= 0:
             raise RunCalcAPIError(
                 f"/runs polling timed out after {timeout}s (run_id={run_id}, last_status={last_status!r})",
