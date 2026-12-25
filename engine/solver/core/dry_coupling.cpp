@@ -22,6 +22,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <string_view>
+#include <utility>
 
 #include "core/thermal/thermal_direct_internal.h"
 #include "core/thermal/thermal_schur.h"
@@ -109,13 +110,26 @@ struct Evaluation {
     // Keep branch order, including parallel and reverse-flow branches.
     struct Transport { double volume, mass, ratio, dp, ts, tt, xs=0., xt=0.; };
     std::vector<Transport> flows;
-    double mass, heat;
+    double mass = 0., heat = 0.;
     double coilHeat = 0.;
     bool coolingFeasible = true;
     aircon::latent::LatentProcessResult coolingLoads{};
     std::vector<double> humidity; // local, never committed during line search
     std::vector<bool> wetRecovery; // phase set local to this candidate
     std::vector<aircon::latent::LatentProcessResult> reducedCoolingLoads;
+    void reset(int size, const Mat& conductance, std::size_t edgeCount) {
+        residual.setZero(size);
+        jac.setZero(size,size);
+        frozen = conductance;
+        flows.clear();
+        flows.reserve(edgeCount);
+        mass = heat = coilHeat = 0.;
+        coolingFeasible = true;
+        coolingLoads = {};
+        humidity.clear();
+        wetRecovery.clear();
+        reducedCoolingLoads.clear();
+    }
     double norm() const { return std::max(mass / massTol, heat / heatTol); }
 };
 
@@ -1383,11 +1397,10 @@ struct Model {
         return true;
     }
 
-    Evaluation evaluate(const Vec& y, Result& result) const {
+    void evaluate(const Vec& y, Result& result, Evaluation& out) const {
         ++result.evaluations;
         const int size = np+nt + (duct ? 2 : 0);
-        Evaluation out{Vec::Zero(size), Mat::Zero(size,size), conductance, {}, 0, 0};
-        out.flows.reserve(vg.edgeCount());
+        out.reset(size,conductance,vg.edgeCount());
         out.residual.segment(np,nt) = conductance * y.segment(np,nt) - load;
         if (!water) for (auto e : vg.edges()) {
             const auto a = vg.source(e), b = vg.target(e);
@@ -1401,7 +1414,7 @@ struct Model {
             if (duct && e == duct->fan) {
                 if (!evaluateDuctFan({a,b,pa,pb,ta,tb}, y, out, f, ratio)) {
                     out.mass = out.heat = INFINITY;
-                    return out;
+                    return;
                 }
             } else {
                 f = evaluateFlow(vg[e],pa,pb,ta,tb,ratio,vg[a].current_x,vg[b].current_x);
@@ -1411,14 +1424,13 @@ struct Model {
         }
         if (!addReducedTransport(y,out,result)) {
             out.mass=out.heat=INFINITY;
-            return out;
+            return;
         }
         applyEquipmentRows(y, out);
         out.mass = np ? out.residual.head(np).lpNorm<Eigen::Infinity>() : 0.;
         out.heat = out.residual.tail(size-np).lpNorm<Eigen::Infinity>();
         if (!out.residual.allFinite() || !out.jac.allFinite())
             out.mass = out.heat = INFINITY;
-        return out;
     }
 
     bool checkFull(const Vec& y, const Evaluation& ev, Result& result, bool direct) {
@@ -1519,7 +1531,7 @@ bool valid(const Vec& y, int nt, bool duct = false) {
     return y.allFinite() && t.minCoeff() > -80 && t.maxCoeff() < 120;
 }
 
-bool improve(const Model& model, Vec& y, Evaluation& ev, int size, Result& result) {
+bool improve(const Model& model, Vec& y, Evaluation& ev, Evaluation& trial, int size, Result& result) {
     Eigen::FullPivLU<Mat> lu(ev.jac.topLeftCorner(size,size));
     if (!lu.isInvertible()) {
         // At duct startup the supply can have zero flow and no thermal
@@ -1533,10 +1545,10 @@ bool improve(const Model& model, Vec& y, Evaluation& ev, int size, Result& resul
             // One damped pressure step at zero flow can still leave branches
             // reversed. Restore mass balance before updating the temperatures.
             for (int k = 0; k < 32 && ev.mass > massTol; ++k)
-                if (!improve(model,y,ev,model.np,result)) return false;
+                if (!improve(model,y,ev,trial,model.np,result)) return false;
             return ev.mass <= massTol;
         }
-        return improve(model, y, ev, model.np, result);
+        return improve(model, y, ev, trial, model.np, result);
     }
     const Vec d = lu.solve(-ev.residual.head(size));
     const bool coupled = size == y.size();
@@ -1548,10 +1560,10 @@ bool improve(const Model& model, Vec& y, Evaluation& ev, int size, Result& resul
         if (model.duct && model.duct->useLimitStartup())
             candidate[model.np+model.nt+1] = std::min(candidate[model.np+model.nt+1],1.);
         if (!valid(candidate, model.nt, model.duct.has_value())) continue;
-        auto trial = model.evaluate(candidate,result);
+        model.evaluate(candidate,result,trial);
         if (coupled ? trial.norm() < ev.norm() : trial.mass < ev.mass) {
             y.swap(candidate);
-            ev = std::move(trial);
+            std::swap(ev,trial);
             return true;
         }
     }
@@ -1599,7 +1611,7 @@ struct DuctTrial {
         // An infeasible cold outlet may be far from the physical branch.
         if (model.duct->sign < 0.) restoreNetwork();
         startLimit();
-        ev = model.evaluate(y,result);
+        model.evaluate(y,result,ev);
         return true;
     }
 
@@ -1625,7 +1637,7 @@ struct DuctTrial {
                     // Seed the restored Dirichlet row exactly before checking heat residuals.
                     y[model.np+room] = model.full.b[coil];
                 }
-                ev = model.evaluate(y,result);
+                model.evaluate(y,result,ev);
                 return Action::Reevaluate;
             }
         } else if (d.capacityEnabled && ev.coilHeat > d.maximum) {
@@ -1915,7 +1927,9 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
     ductTrial.restoreNetwork();
     if (!valid(y,n,solveDuct)) return reject("initial_state");
     ductTrial.warmStart();
-    auto ev = model.evaluate(y,result);
+    // Keep the accepted evaluation and one scratch candidate for this trial.
+    Evaluation ev, scratch;
+    model.evaluate(y,result,ev);
     for (int it=0; it<=100; ++it) {
         result.iterations = it;
         result.massResidual = ev.mass;
@@ -1942,7 +1956,7 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
             return result;
         }
         if (it == 100) break;
-        if (!improve(model,y,ev,y.size(),result)) {
+        if (!improve(model,y,ev,scratch,y.size(),result)) {
             // An infeasible setpoint may require an invalid outlet
             // temperature. A bounded trial must still prove unmet demand.
             ductTrial.failedSetpoint = true;
