@@ -1,0 +1,80 @@
+name: Direct AUTO change fixed-mode 96 annual regression
+on:
+  push:
+    branches: ["validation/750-fixed-modes"]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        grade: [4, 5, 6, 7]
+        method: [sensible, enthalpy]
+    env:
+      PYTHONPATH: ".:engine"
+      PYTHONHASHSEED: "0"
+      OMP_NUM_THREADS: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+      GRADE: ${{ matrix.grade }}
+      METHOD: ${{ matrix.method }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 51767838645
+          name: direct-auto-band-binaries
+          path: binaries
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50784201444
+          name: pinned-tokyo-weather
+          path: .
+      - name: Setup runtime
+        run: |
+          set -euo pipefail
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources || true
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libklu2 time
+          python -m pip install ".[dev,engine]"
+          chmod +x binaries/*/vtsimnx_solver
+          sha256sum binaries/*/vtsimnx_solver
+      - name: Compare fixed mode annual inputs without AUTO
+        run: |
+          set -euo pipefail
+          flags=()
+          if [ "$METHOD" = sensible ]; then flags+=(--sensible); fi
+          python -m scripts.paired_tokyo binaries/base/vtsimnx_solver binaries/head/vtsimnx_solver \
+            --grade "$GRADE" --require-identical --require-no-ceres "${flags[@]}"
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          paths=list(Path("paired-results").glob("*.json"))
+          assert len(paths)==12,len(paths)
+          for p in paths:
+              row=json.loads(p.read_bytes())
+              assert len(row["head"]["files"])==30 and not row["changed"],p
+              for label in ("base","head"):
+                  data=row[label]["audit"]
+                  assert all(abs(x)<=y for x,y in zip(data["balances"],(.01,1e-8,1e-6))), (p,label,data["balances"])
+                  assert data["supersat"]==0 and data["air_excess"]==0,(p,label)
+                  assert sum(v[m]["above_rating_plus_1mW_h"] for v in data["hvac"]["equipment"].values() for m in ("heating","cooling"))==0,(p,label)
+          print("12 pairs, all 29 output series and independent physics passed")
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fixed-regression-G${{ matrix.grade }}-${{ matrix.method }}
+          path: paired-results/*.json
+          if-no-files-found: warn
