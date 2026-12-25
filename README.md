@@ -13,9 +13,9 @@ APIサーバー実装の正本は `engine/` です。
 
 最新リリース: [GitHub Releases](https://github.com/iguchi-lab/vtsimnx/releases/latest)
 
-最新安定版は [v2.4.0（連成解法の効率化・収束性改善・Ceres撤去）](docs/releases/v2.4.0.md) です。v2.3.0 からの更新では、湿り空気方式などの計算結果が変わる場合があります。v2.0.0 で、v1.11.0 から入力の互換性が変わっています（[移行の注意](docs/releases/v2.0.0.md#移行の注意)）。
+最新安定版は [v2.5.0（通年AUTOの高速化・ソルバ依存の軽量化）](docs/releases/v2.5.0.md) です。v2.4.0 からの更新では、通年AUTOの運転判定、結露・消費電力の修正、Eigenへの統一により計算結果が変わる場合があります。v2.0.0 で、v1.11.0 から入力の互換性が変わっています（[移行の注意](docs/releases/v2.0.0.md#移行の注意)）。
 
-東京年間104条件の新版完走・独立物理監査を確認。[計算時間・温湿度・電力量の比較](docs/releases/v2.4.0.md#最終候補の年間104条件2026-12-25確認)と[条件別CSV](docs/records/tokyo_v2.4.0_comparison.csv)を公開します。標準密度では全館・個別とも顕熱は1分以内、湿り空気方式の平均実行時間は旧版から約37–38%短縮しました。湿潤密度条件では旧版停止や新版の時間増加もあったため、条件別の記録を確認してください。
+Ceres（v2.4.0）に続きBoost.GraphとSuiteSparse/KLUを撤去しました。通年AUTOは毎時刻の停止試算を廃止し、東京年間14比較ペアで総実行時間40.68%短縮（#768時点）。全館湿り空気は引き続き60秒目標の改善対象です。[今回の検証記録](docs/releases/v2.5.0.md#検証記録各改修の同一入力比較)、[v2.4.0 の年間104条件比較](docs/releases/v2.4.0.md#最終候補の年間104条件2026-12-25確認)を参照してください。
 
 バージョン正本は `pyproject.toml`（API / `get_version()` / tag が参照）。運用: `docs/release_policy.md`  
 公開 API の安定性: `docs/public_api.md`　単位系: `docs/units.md`
