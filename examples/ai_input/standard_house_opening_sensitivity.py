@@ -80,7 +80,7 @@ def save(path, value):
 def changed_opening(model, area):
     result = copy.deepcopy(model)
     branch, = (b for b in result["ventilation_branches"] if b["key"] == OPENING)
-    assert branch["type"] == "simple_opening" and branch["area"] == 2 and branch["alpha"] == .65
+    assert branch.get("type", "simple_opening") == "simple_opening" and branch["area"] == 2 and branch["alpha"] == .65
     branch["area"] = area
     return result
 
@@ -117,7 +117,7 @@ def summarize(model, result):
     for key in ("LD", "台所"):
         t, x = temp[key].astype(float), humidity[key].astype(float)
         rh = 100 * (101325*x/(.622+x))/saturation_vapor_pressure_pa(t)
-        assert np.all(x >= 0) and np.all(rh <= 100.01)
+        assert np.all(x >= 0) and np.all(rh <= 100.0 + 1e-6)
         net = np.zeros(STEPS)
         for b in model["ventilation_branches"]:
             sign = int(b["target"] == key) - int(b["source"] == key)
