@@ -2,7 +2,7 @@ name: KLU removal - thermal phase profile
 on:
   push:
     branches: ["validation/658-cross-check"]
-    paths: [".github/workflows/validate658-profile.yml"]
+    paths: [".github/workflows/validate658-profile.yml", ".github/validation/658-profile-patch.py"]
 permissions:
   contents: read
   actions: read

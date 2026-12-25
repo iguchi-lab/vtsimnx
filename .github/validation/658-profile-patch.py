@@ -56,6 +56,7 @@ s = one(s, "double scale = 1., error = 0.;", "ProfileScope residualTimer(Residua
 header.write_text(s)
 
 s = src.read_text()
+s = one(s, "#include <optional>", "#include <optional>\n#include <utility>")
 for name, phase in [("solveHeatingConstraint","Heating"),("solveCoolingConstraint","Cooling"),
                     ("limitRacOutlets","Outlet"),("racNeutralTemperature","Neutral"),("heatingLiftResponse","Lift"),
                     ("solveTemperaturesLinearDirect","Direct")]:
@@ -65,13 +66,13 @@ for name, phase in [("solveHeatingConstraint","Heating"),("solveCoolingConstrain
     s = s[:pos] + f"\n    detail::ProfileScope phaseTimer(detail::{phase});" + s[pos:]
 # Use an instrumented forwarding wrapper; timed only for four scratch calls.
 needle = "namespace {\n"
-s = one(s, needle, needle + """
+s = s.replace(needle, needle + """
 template<class... Args>
 bool profileScratch(Args&&... args) {
     detail::ProfileScope p(detail::Scratch);
     return detail::solveSparseDirect(std::forward<Args>(args)...);
 }
-""")
+""", 1)
 assert s.count("detail::solveSparseDirect(scratch,") == 4
 s = s.replace("detail::solveSparseDirect(scratch,", "profileScratch(scratch,")
 s = one(s, "solved = detail::solveSparseDirect(\n", "detail::ProfileScope fallbackTimer(detail::Fallback);\n        solved = detail::solveSparseDirect(\n")
