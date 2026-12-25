@@ -1,0 +1,53 @@
+name: Publish reviewed v2.5.0 release
+on:
+  push:
+    branches: ["release-publish/v2.5.0"]
+    paths: [".github/workflows/publish-reviewed-v250.yml"]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: iguchi-lab/vtsimnx
+      RELEASE_COMMIT: c616413ad3249977a5d21b743e79541c88e16d3c
+      CI_RUN: "51790493818"
+      TAG: v2.5.0
+      DIRECT_ANNUAL_RUN: "51789265493"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Confirm main CI and reviewed annual validation
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GH_REPO/actions/runs/$CI_RUN" --jq '.head_sha')" = "$RELEASE_COMMIT"
+          test "$(gh api "repos/$GH_REPO/actions/runs/$DIRECT_ANNUAL_RUN" --jq '.conclusion')" = success
+          for i in $(seq 1 180); do
+            state="$(gh api "repos/$GH_REPO/actions/runs/$CI_RUN" --jq '.status')"
+            if [ "$state" = completed ]; then
+              test "$(gh api "repos/$GH_REPO/actions/runs/$CI_RUN" --jq '.conclusion')" = success
+              break
+            fi
+            sleep 10
+          done
+          test "$(gh api "repos/$GH_REPO/actions/runs/$CI_RUN" --jq '.conclusion')" = success
+          test "$(gh api "repos/$GH_REPO/branches/main" --jq '.commit.sha')" = "$RELEASE_COMMIT"
+          test "$(TZ=Asia/Tokyo date +%F)" = 2026-12-25
+          grep -Fx 'version = "2.5.0"' pyproject.toml
+          grep -Fx 'version: "2.5.0"' CITATION.cff
+          grep -Fx 'date-released: 2026-12-25' CITATION.cff
+      - name: Publish exact reviewed release commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
+            echo "Release already exists; refusing duplicate publication"; exit 1
+          fi
+          gh release create "$TAG" --repo "$GH_REPO" --target "$RELEASE_COMMIT" --title "v2.5.0 — 通年AUTOの高速化・ソルバ依存の軽量化" --notes-file .github/release-v250-notes.md --latest
+          test "$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq '.object.sha')" = "$RELEASE_COMMIT"
+          gh release view "$TAG" --repo "$GH_REPO" --json tagName,isDraft,isPrerelease,url
