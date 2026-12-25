@@ -12,7 +12,7 @@ jobs:
           python-version: '3.11'
       - uses: actions/download-artifact@v4
         with:
-          name: condensation764-binary-base
+          name: condensation764-binary-head
           run-id: 51792021339
           github-token: ${{ github.token }}
           path: binary
@@ -21,7 +21,7 @@ jobs:
           python -m venv "$RUNNER_TEMP/local660"
           "$RUNNER_TEMP/local660/bin/python" -m pip install '.[local]'
           mkdir -p engine/build "$RUNNER_TEMP/local660-smoke"
-          install -m 755 binary/base/vtsimnx_solver engine/build/vtsimnx_solver
+          install -m 755 binary/head/vtsimnx_solver engine/build/vtsimnx_solver
       - name: Validate and run without network, server or API credentials
         run: |
           cat > "$RUNNER_TEMP/smoke660.sh" <<'SH'
@@ -63,3 +63,89 @@ jobs:
           SH
           chmod +x "$RUNNER_TEMP/smoke660.sh"
           sudo unshare --net -- runuser -u "$(id -un)" -- env -i HOME="$HOME" PATH=/usr/bin:/bin bash "$RUNNER_TEMP/smoke660.sh" "$GITHUB_WORKSPACE" "$RUNNER_TEMP/local660" "$RUNNER_TEMP/local660-smoke"
+      - name: Standard-house raw and direct comparison (168h synthetic forcing)
+        run: |
+          cat > "$RUNNER_TEMP/house660.sh" <<'SH'
+          set -eu
+          repo="$1"
+          venv="$2"
+          cd "$3"
+          export PYTHONPATH="$repo:$repo/engine"
+          py="$venv/bin/python"
+          test "$(id -u)" != 0
+          "$py" - <<'PY'
+          import json
+          from pathlib import Path
+          from unittest.mock import patch
+          import numpy as np
+          import pandas as pd
+          import vtsimnx as vt
+          from examples import standard_house_05p as house
+          from vtsimnx.utils.jsonable import to_jsonable
+          index=pd.date_range("2026-01-01", periods=8760, freq="h")
+          hour=np.arange(8760)%24
+          weather=pd.DataFrame({
+              "外気温":5+4*np.sin((hour-8)*np.pi/12),
+              "外気絶対湿度":np.full(8760,3.0),
+              "直達日射量":np.maximum(0,300*np.sin((hour-6)*np.pi/12)),
+              "水平面拡散日射量":np.maximum(0,70*np.sin((hour-6)*np.pi/12)),
+              "夜間放射量":np.full(8760,45.0),
+              "風速":np.full(8760,2.0),
+              "風向":np.full(8760,16),
+          },index=index)
+          with patch.object(vt,"read_hasp",return_value=weather.copy()):
+              raw=house.build_input_data(Path("synthetic"))
+          ground=[n for n in raw["nodes"] if n["key"]=="地下1m"]
+          individual=dict(raw)
+          h=vt.standard_house
+          individual["nodes"]=to_jsonable(h.gap_nodes(weather["外気温"],weather["外気絶対湿度"]/1000,house.facade_pressures(weather),central_air=False))+ground
+          individual["ventilation_branches"]=to_jsonable(h.gap_network(1,central_air=False))
+          individual["heat_recovery_vent"]=[]
+          individual["aircon"]=to_jsonable(h.aircon["ac4"])
+          def short(v):
+              if isinstance(v,list):
+                  return [short(x) for x in (v[:168] if len(v)==8760 else v)]
+              if isinstance(v,dict):
+                  return {k:short(x) for k,x in v.items()}
+              return v
+          for name, config in (("ac4",individual),("05p",raw)):
+              config=short(config)
+              config["simulation"].pop("warmup",None)
+              config["simulation"]["index"].update(end="2026-01-07 23:00:00",length=168)
+              Path(name+".raw.json").write_text(json.dumps(config,ensure_ascii=False,allow_nan=False))
+          PY
+          for kind in ac4 05p; do
+            "$py" -m app.cli "$kind.raw.json" --validate-only --output "$kind.checked.json"
+            "$py" -m app.cli "$kind.raw.json" --build-only --output "$kind.expanded.json"
+            "$py" -m app.cli "$kind.raw.json" --output "$kind.local.json"
+            "$py" - "$kind" <<'PY'
+          import json
+          from pathlib import Path
+          import sys
+          k=sys.argv[1]
+          assert json.load(open(k+".checked.json"))["ok"]
+          built=json.load(open(k+".expanded.json"))
+          assert built["ok"]
+          Path(k+".solver-input.json").write_text(json.dumps(built["config"],ensure_ascii=False))
+          PY
+            "$repo/engine/build/vtsimnx_solver" "$kind.solver-input.json" "$kind.direct.json"
+            "$py" - "$kind" <<'PY'
+          import json
+          from pathlib import Path
+          from app.solver_artifacts import resolve_artifact_path
+          import sys
+          k=sys.argv[1]
+          local=json.load(open(k+".local.json"))["result"]
+          direct=json.load(open(k+".direct.json"))
+          assert local["status"]==direct["status"]=="ok"
+          assert int(local["input_length"])==int(direct["input_length"])==168
+          a=resolve_artifact_path(local["artifact_dir"])
+          b=Path(direct["artifact_dir"])
+          files=sorted(p.name for p in a.glob("*.f32.bin"))
+          assert files and all((a/n).read_bytes()==(b/n).read_bytes() for n in files)
+          print("OFFLINE660 HOUSE",k,168,len(files),"exact series")
+          PY
+          done
+          SH
+          chmod +x "$RUNNER_TEMP/house660.sh"
+          sudo unshare --net -- runuser -u "$(id -un)" -- env -i HOME="$HOME" PATH=/usr/bin:/bin bash "$RUNNER_TEMP/house660.sh" "$GITHUB_WORKSPACE" "$RUNNER_TEMP/local660" "$RUNNER_TEMP/local660-smoke"
