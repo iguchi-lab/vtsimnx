@@ -614,7 +614,7 @@ void moistDuctFan(SimulationConstants c) {
     c.temperatureRelaxation=c.humidityRelaxation=1.;
     c.ventilationMoistDensity=c.ventilationMassBalance=false;
     c.latentCouplingMode=0;
-    for (bool heating : {true,false}) for (double x : {.004,.012}) {
+    for (bool heating : {true,false}) for (double x : {.004,heating?.010:.020}) {
         const double set=heating?20.:27., outside=heating?10.:32.;
         std::vector<VertexProperties> nodes;
         for(const std::string key : {"OA","R","RET","AC","S"}) {
@@ -650,7 +650,8 @@ void moistDuctFan(SimulationConstants c) {
         add("gap","R","OA");
         add("pressure_loss","R","RET");
         auto& fan=add("fan","RET","AC");
-        fan.subtype="aircon";fan.q_max=.30;fan.q1=.15;fan.p_max=100.;fan.p1=50.;
+        fan.subtype="aircon";fan.fan_curve_rated=true;
+        fan.q_max_rated=.30;fan.q1_rated=.15;fan.p_max_rated=100.;fan.p1_rated=50.;
         aircon::airflow::applyFanAffinity(fan,.6);
         add("pressure_loss","AC","S");
         add("pressure_loss","S","R");
@@ -677,7 +678,15 @@ void moistDuctFan(SimulationConstants c) {
         check(accepted,std::string("moist duct fan: ")+(reason?reason:"unknown")+" "+logs.str());
         const auto& room=thermal.getNode("R");
         check(std::abs(room.current_t-set)<1e-8,"moist duct controlled room");
+        // A wet-coil trial returns the physical supply boundary, not the
+        // all-dry reference vector stored in the factorization workspace.
+        // Apply the ordinary moisture update, exactly as the caller does.
         auto& water=humidity.humiditySolverContext();
+        auto& terms=humidity.termsBuffer();
+        humidity.buildTerms(static_cast<const ThermalNetwork&>(thermal).nodeStateView(),vent,terms);
+        const auto waterStats=core::humidity::solveHumidityImplicitStep(
+            thermal.getGraph(),terms,c.timestep,c.humiditySolverTolerance,water);
+        check(waterStats.converged,"moist duct ordinary water acceptance");
         const auto coilv=thermal.getKeyToVertex().at("AC"), inv=thermal.getKeyToVertex().at("RET");
         const double xo=water.xSolved[coilv], xi=water.xSolved[inv];
         double mass=0.,outMass=0.,speed=0.;
@@ -702,7 +711,10 @@ void moistDuctFan(SimulationConstants c) {
                                                    archenv::total_enthalpy_from_x(ti,xi));
         check(total>0. && total<=8000.,"moist duct independent equipment capacity");
         if(heating) check(std::abs(xi-xo)<1e-10,"heating coil conserves water");
-        else check(xo<=xi+1e-10,"cooling coil does not add moisture");
+        else {
+            check(xo<=xi+1e-10,"cooling coil does not add moisture");
+            if(x>.015) check(xi-xo>1e-6,"high-humidity cooling must condense");
+        }
         std::cout<<"moist_duct_fan heating="<<heating<<" x="<<x
                  <<" sensible_W="<<sensible<<" total_W="<<total<<" speed="<<speed
                  <<" condensate_kg_s="<<mass*(xi-xo)<<"\\n";
