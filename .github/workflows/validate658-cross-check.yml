@@ -82,6 +82,12 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 51774372301
+          name: klu658-binaries
+          path: old-binaries
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
           run-id: 50784201444
           name: pinned-tokyo-weather
           path: .
@@ -92,7 +98,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libklu2 time
           python -m pip install ".[dev,engine]"
-          chmod +x binaries/*/vtsimnx_solver
+          chmod +x binaries/*/vtsimnx_solver old-binaries/*/vtsimnx_solver
           sha256sum binaries/*/vtsimnx_solver
       - name: Quantify numerical differences; repeat timing on representative and anomalously slow cases
         run: python .github/validation/658-cross-check.py recheck
