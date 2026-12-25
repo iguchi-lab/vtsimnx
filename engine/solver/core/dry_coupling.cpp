@@ -107,7 +107,7 @@ struct Evaluation {
     Mat jac, frozen;
     // Only the evaluation paired with the accepted iterate reaches checkFull.
     // Keep branch order, including parallel and reverse-flow branches.
-    struct Transport { double volume, mass, ratio, dp, ts, tt, xs=0., xt=0.; };
+    struct Transport { double volume, mass, ratio, dp, ts, tt, xs=0., xt=0., speed=0.; };
     std::vector<Transport> flows;
     double mass, heat;
     double coilHeat = 0.;
@@ -213,6 +213,7 @@ struct Model {
         if (pi[b] >= 0) jac(row,pi[b]) -= factor*f.dp;
         if (ti[a] >= 0) jac(row,np+ti[a]) += factor*f.ts;
         if (ti[b] >= 0) jac(row,np+ti[b]) += factor*f.tt;
+        if (duct && f.speed!=0.) jac(row,np+nt+1) += factor*f.speed;
         if (!water || !water->densityDependent) return;
         // Water rows carry independent X columns until elimination. Heat
         // rows use the resulting total derivative dX/d(P,T).
@@ -222,7 +223,7 @@ struct Model {
             if (r<0) return;
             const double d=factor*derivative;
             if (sensitivity) jac.row(row)+=d*sensitivity->row(r);
-            else jac(row,np+nt+r)+=d;
+            else jac(row,np+nt+(duct ? 2 : 0)+r)+=d;
         };
         addX(a,f.xs);
         addX(b,f.xt);
@@ -248,6 +249,7 @@ struct Model {
     // Neither replaces the controlled room's heat balance or its setpoint row.
     struct Duct {
         Edge fan;
+        std::size_t branch;
         double sign, rated, minimum, maximum;
         bool capacityEnabled = false;
         bool humidHeating = false;
@@ -267,8 +269,11 @@ struct Model {
         if (outlets.size() != 1 || !idleAircon.empty()) return false;
         const auto& ac = tg[retained[outlets.front()]];
         const bool heating = ac.current_mode == AirconRequestedMode::Heating;
-        const bool capacityEnabled = heating ? aircon::airflow::ductHeatingLimitEnabled()
-                                             : humidity && aircon::airflow::ductCoolingLimitEnabled();
+        // In this first reduced-moist fan experiment only solve the
+        // setpoint branch. Capacity-limited or humidity-control states
+        // retain the established controller and fixed-fan PTX trial.
+        const bool capacityEnabled = !water && (heating ? aircon::airflow::ductHeatingLimitEnabled()
+                                             : humidity && aircon::airflow::ductCoolingLimitEnabled());
         if (refresh && (!capacityEnabled ||
             ac.aircon_control_state != AirconControlState::CapacityLimited)) return false;
         // applyPreset can start the unit after updateForTimestep has set Off.
@@ -295,7 +300,9 @@ struct Model {
             if ((a == ac.key && b == ac.set_node) || (b == ac.key && a == ac.set_node)) return false;
         }
         int supply = 0;
+        std::size_t branch = 0;
         for (auto e : vg.edges()) {
+            const auto index=branch++;
             auto a = vg.source(e), b = vg.target(e);
             if (vg[a].key == ac.key) {
                 if (vg[e].type == "fan" || vg[b].key == ac.in_node) return false;
@@ -306,7 +313,7 @@ struct Model {
             if (duct || vg[a].key != ac.in_node || ti[a] < 0 || ti[b] != outlets.front() ||
                 fan.type != "fan" || fan.subtype != "aircon" || !fan.fan_curve_rated ||
                 !(fan.q_max_rated > 0 && fan.p_max_rated > 0)) return false;
-            duct = Duct{e, heating ? 1. : -1., rated, minimum, maximum};
+            duct = Duct{e, index, heating ? 1. : -1., rated, minimum, maximum};
         }
         if (!duct || supply != 1) return false;
         duct->humidHeating = heating && humidity && capacityEnabled;
@@ -535,14 +542,18 @@ struct Model {
             const double pa=pi[a]>=0 ? y[pi[a]] : vg[a].current_p;
             const double pb=pi[b]>=0 ? y[pi[b]] : vg[b].current_p;
             double ratio;
-            const auto f=evaluateFlow(vg[e],pa,pb,ventilationTemperature(y,a),
-                ventilationTemperature(y,b),ratio,out.humidity[plan.thermalIndex[a]],
-                out.humidity[plan.thermalIndex[b]]);
+            const double ta=ventilationTemperature(y,a), tb=ventilationTemperature(y,b);
+            const double xa=out.humidity[plan.thermalIndex[a]], xb=out.humidity[plan.thermalIndex[b]];
+            Flow f;
+            if (duct && e==duct->fan) {
+                double dv;
+                if (!sampleDuctFan(y,pa,pb,ta,tb,xa,xb,f,ratio,dv)) return false;
+            } else f=evaluateFlow(vg[e],pa,pb,ta,tb,ratio,xa,xb);
             if (!std::isfinite(f.volume) || !std::isfinite(f.mass) ||
                 !std::isfinite(f.dp) || !std::isfinite(f.ts) || !std::isfinite(f.tt) ||
                 !std::isfinite(f.xs) || !std::isfinite(f.xt) ||
-                !(ratio>0.) || !std::isfinite(ratio)) return false;
-            out.flows.push_back({f.volume,f.mass,ratio,f.dp,f.ts,f.tt,f.xs,f.xt});
+                !(ratio>0.) || !std::isfinite(ratio) || !std::isfinite(f.speed)) return false;
+            out.flows.push_back({f.volume,f.mass,ratio,f.dp,f.ts,f.tt,f.xs,f.xt,f.speed});
             flow.push_back({f.volume,ratio});
         }
         water->network.buildTerms(water->view,vent,water->terms,&flow);
@@ -617,7 +628,7 @@ struct Model {
                 const double norm=ctx.rhs.norm(), err=defect.norm();
                 if (!std::isfinite(err) || err>(norm>0. ? tol*norm : tol)) return false;
                 out.humidity.swap(sampled);
-                const Mat direct=sensitivity.leftCols(np+nt);
+                const Mat direct=sensitivity.leftCols(y.size());
                 sensitivity=lu.solve(direct);
                 const double error=(lhs*sensitivity-direct).norm(), scale=direct.norm();
                 return sensitivity.allFinite() && std::isfinite(error) && error<=(scale>0. ? tol*scale : tol);
@@ -637,7 +648,7 @@ struct Model {
             const std::optional<core::humidity::ReducedFleetWater>& cooling, Mat& sensitivity) const {
         auto& ctx=water->network.humiditySolverContext();
         const int n=static_cast<int>(ctx.updateVertices.size());
-        const int cols=np+nt+(water->densityDependent ? n : 0);
+        const int cols=static_cast<int>(y.size())+(water->densityDependent ? n : 0);
         Mat rhs=Mat::Zero(n,cols);
         Mat massDerivative=Mat::Zero(cooling ? cooling->units.size() : 0,cols);
         std::vector<bool> inletMassRow(n,false);
@@ -1138,30 +1149,45 @@ struct Model {
         return true;
     }
 
+    // Sample the same fan law in both pressure/heat and reduced-water
+    // trials. During line search all fan properties are local copies.
+    bool sampleDuctFan(const Vec& y, double pa, double pb, double ta, double tb,
+                       double xa, double xb, Flow& f, double& ratio, double& dv) const {
+        const int s=np+nt+1;
+        auto fan=vg[duct->fan];
+        auto sample=[&](double speed,double& densityRatio) {
+            aircon::airflow::applyFanAffinity(fan,speed);
+            return evaluateFlow(fan,pa,pb,ta,tb,densityRatio,xa,xb);
+        };
+        f=sample(y[s],ratio);
+        if (!(f.volume>archenv::FLOW_RATE_MIN)) return false;
+        const double lo=std::max(0.,y[s]-1e-6), hi=std::min(1.,y[s]+1e-6);
+        double unused;
+        const double upper=sample(hi,unused).volume, lower=sample(lo,unused).volume;
+        dv=(upper-lower)/(hi-lo);
+        // At a forward-flow fan the upwind density is independent of
+        // speed at fixed P,T,X. Preserve the original volume derivative.
+        f.speed=archenv::DENSITY_DRY_AIR*ratio*dv;
+        return std::isfinite(f.speed);
+    }
+
+    // Projection of the command onto the fan speed range. Both the dry and
+    // water-eliminated trials use the same bounded sensible-load law.
+    void applyDuctSpeedRow(const Vec& y, Evaluation& out) const {
+        const int q=np+nt, s=q+1;
+        out.residual[s]=duct->rated*y[s]-std::clamp(y[q],duct->minimum,duct->rated);
+        out.jac(s,s)=duct->rated;
+        if (y[q]>duct->minimum && y[q]<duct->rated) out.jac(s,q)=-1.;
+    }
+
     bool evaluateDuctFan(const BranchState& state, const Vec& y, Evaluation& out,
                          Flow& f, double& ratio) const {
-        const auto& [a,b,pa,pb,ta,tb] = state;
-        const int i = pi[a], j = pi[b];
-        const int q = np+nt, s = q+1;
-        // Never mutate the graph in a line search. Differentiate the
-        // actual piecewise fan law at fixed pressures and temperatures.
-        auto fan = vg[duct->fan];
-        auto sample = [&](double speed, double& densityRatio) {
-            aircon::airflow::applyFanAffinity(fan,speed);
-            return evaluateFlow(fan,pa,pb,ta,tb,densityRatio,vg[a].current_x,vg[b].current_x);
-        };
-        f = sample(y[s],ratio);
-        if (!(f.volume > archenv::FLOW_RATE_MIN)) {
-            return false;
-        }
-        const double lo = std::max(0.,y[s]-1e-6), hi = std::min(1.,y[s]+1e-6);
-        double unused;
-        const double upper = sample(hi,unused).volume;
-        const double dv = (upper - sample(lo,unused).volume)/(hi-lo);
-        const double rho = archenv::DENSITY_DRY_AIR * ratio;
-        if (i >= 0) out.jac(i,s) += rho*dv;
-        if (j >= 0) out.jac(j,s) -= rho*dv;
-
+        const auto& [a,b,pa,pb,ta,tb]=state;
+        const int i=pi[a], j=pi[b], q=np+nt, s=q+1;
+        const auto& fan=vg[duct->fan];
+        double dv;
+        if (!sampleDuctFan(y,pa,pb,ta,tb,vg[a].current_x,vg[b].current_x,f,ratio,dv)) return false;
+        const double rho=archenv::DENSITY_DRY_AIR*ratio;
         // Match coilSignedSensibleHeatW (reference density times
         // volumetric flow). Network mass transport still uses rho.
         const double cp = duct->sign * archenv::DENSITY_DRY_AIR * archenv::SPECIFIC_HEAT_AIR;
@@ -1177,10 +1203,30 @@ struct Model {
         out.jac(q,np+ti[a]) = cp*f.volume - k*buoyancy(ta,fan.h_from,vg[a].current_x);
         out.jac(q,np+ti[b]) = -cp*f.volume + k*buoyancy(tb,fan.h_to,vg[b].current_x);
         if (!addCoilConstraint(state, f, rho, dv, y, out)) return false;
-        // Scale both additional residuals in watts.
-        out.residual[s] = duct->rated*y[s] - std::clamp(y[q],duct->minimum,duct->rated);
-        out.jac(s,s) = duct->rated;
-        if (y[q] > duct->minimum && y[q] < duct->rated) out.jac(s,q) = -1.;
+        applyDuctSpeedRow(y,out);
+        return true;
+    }
+
+    bool evaluateReducedDuct(const Vec& y, Evaluation& out,const Mat& sensitivity) const {
+        // A moist setpoint trial uses the same sensible duty as the
+        // ordinary controller, not the total coil enthalpy drop.
+        const auto [a,b]=plan.ventilationLinks[duct->branch];
+        const auto av=plan.thermalIndex[a], bv=plan.thermalIndex[b];
+        const double xa=humidityAt(out,av), xb=humidityAt(out,bv);
+        const double ta=ventilationTemperature(y,a), tb=ventilationTemperature(y,b);
+        const double cp=thermal_moist_air::moistAirCp(0.5*(xa+xb));
+        const double k=duct->sign*cp*(tb-ta), mass=out.flows[duct->branch].mass;
+        const int q=np+nt;
+        if (!(mass>0.) || !std::isfinite(k)) return false;
+        out.residual[q]=y[q]-mass*k;
+        out.jac(q,q)=1.;
+        addFlowColumns(out.jac,q,duct->branch,-k,out,&sensitivity);
+        out.jac(q,np+ti[a])+=mass*duct->sign*cp;
+        out.jac(q,np+ti[b])-=mass*duct->sign*cp;
+        const double dx=-mass*duct->sign*0.5*archenv::SPECIFIC_HEAT_WATER_VAPOR*(tb-ta);
+        addReducedHumidityColumn(out,&sensitivity,q,av,dx);
+        addReducedHumidityColumn(out,&sensitivity,q,bv,dx);
+        applyDuctSpeedRow(y,out);
         return true;
     }
 
@@ -1218,6 +1264,12 @@ struct Model {
         };
         add(i, ti[a], 1, f.ts);
         add(j, ti[b], -1, f.tt);
+        if (duct && f.speed!=0.) {
+            const int s=np+nt+1;
+            if (i>=0) out.jac(i,s)+=f.speed;
+            if (j>=0) out.jac(j,s)-=f.speed;
+            if (transport) out.jac(np+to,s)+=heatFactor*f.speed;
+        }
         if (sensitivity && water->densityDependent) {
             const auto av=plan.thermalIndex[a], bv=plan.thermalIndex[b];
             auto chain=[&](int row,double factor) {
@@ -1372,10 +1424,10 @@ struct Model {
         for (const auto& [a,b] : plan.ventilationLinks) {
             const auto& f=out.flows[k++];
             addTransport(a,b,ventilationTemperature(y,a),ventilationTemperature(y,b),
-                         {f.volume,f.mass,f.dp,f.ts,f.tt,f.xs,f.xt},out,&sensitivity);
+                         {f.volume,f.mass,f.dp,f.ts,f.tt,f.xs,f.xt,f.speed},out,&sensitivity);
         }
         addRecoveryRows(y,out,&sensitivity);
-        return true;
+        return !duct || evaluateReducedDuct(y,out,sensitivity);
     }
 
     Evaluation evaluate(const Vec& y, Result& result) const {
@@ -1401,7 +1453,7 @@ struct Model {
             } else {
                 f = evaluateFlow(vg[e],pa,pb,ta,tb,ratio,vg[a].current_x,vg[b].current_x);
             }
-            out.flows.push_back({f.volume,f.mass,ratio,f.dp,f.ts,f.tt,f.xs,f.xt});
+            out.flows.push_back({f.volume,f.mass,ratio,f.dp,f.ts,f.tt,f.xs,f.xt,f.speed});
             addTransport(a, b, ta, tb, f, out);
         }
         if (!addReducedTransport(y,out,result)) {
@@ -1867,7 +1919,7 @@ static bool isDirectMethod(Method method) {
 
 static bool supportsTrial(const SimulationConstants& c, Method method, bool duct) {
     if (c.needsCoupledHumidity())
-        return method == Method::CoupledNewton && !duct && supportsWaterElimination(c);
+        return method == Method::CoupledNewton && (!duct || c.moistEnthalpyEnabled) && supportsWaterElimination(c);
     return c.pressureCalc && c.temperatureCalc && (!c.humidityCalc || method == Method::CoupledNewton);
 }
 
