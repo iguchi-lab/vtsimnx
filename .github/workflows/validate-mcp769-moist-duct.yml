@@ -98,4 +98,6 @@ jobs:
         if: always()
         with:
           name: mcp-paired-${{ matrix.grade }}-${{ matrix.system }}-${{ matrix.method }}
-          path: results.json
+          path: |
+            results.json
+            pair-audits.json

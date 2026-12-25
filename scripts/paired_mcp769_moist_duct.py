@@ -168,8 +168,13 @@ def series_diffs(path_a,path_b):
     assert schema_a==schema_b,"output schema mismatch"
     result={}
     for file in sorted(a.glob("*.f32.bin")):
+        counterpart=b/file.name
+        assert counterpart.is_file() and file.stat().st_size==counterpart.stat().st_size,(file.name,"size")
+        if file.stat().st_size==0:
+            result[file.name]=dict(max_abs=0.,rms=0.,changed=0,finite_mask_mismatch=0)
+            continue
         aa=np.memmap(file,"<f4","r").reshape(9168,-1)[408:]
-        bb=np.memmap(b/file.name,"<f4","r").reshape(9168,-1)[408:]
+        bb=np.memmap(counterpart,"<f4","r").reshape(9168,-1)[408:]
         assert aa.shape==bb.shape,(file.name,"shape")
         finite_a=np.isfinite(aa)
         finite_b=np.isfinite(bb)
@@ -194,6 +199,9 @@ with tempfile.TemporaryDirectory() as tmp:
     order=["base","head"] if (grade==4)==(system=="05p") else ["head","base"]
     for key in order:
         rows[key],_=run(model,data,binaries[key],root/key)
+    # Persist the audit before series comparison, so a comparison script
+    # defect cannot erase the underlying completed runs.
+    Path("pair-audits.json").write_text(json.dumps(rows,ensure_ascii=False,allow_nan=False,indent=2))
     diffs=series_diffs(root/"base",root/"head") if all(r["physical"] for r in rows.values()) else {}
 result=dict(system=system,grade=grade,gap=gap,method=method,operation=operation,order=order,
             input_sha256=hashlib.sha256(data).hexdigest(),results=rows,series_diff=diffs)
