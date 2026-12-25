@@ -1,0 +1,83 @@
+name: Validation only - MCP with partial-pivot LU low load replay
+on:
+  push:
+    branches: ["validation/769-low-load-replay"]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  wait:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - run: |
+          for i in $(seq 1 100); do
+            id=$(gh api repos/${{ github.repository }}/actions/runs/51858130305/artifacts --jq '.artifacts[] | select(.name=="solver-release" and .expired==false) | .id')
+            if [ -n "$id" ]; then echo "Verified solver artifact $id"; exit 0; fi
+            status=$(gh api repos/${{ github.repository }}/actions/runs/51858130305 --jq .status)
+            if [ "$status" = "completed" ]; then echo "CI finished without solver-release"; exit 1; fi
+            sleep 10
+          done
+          exit 1
+  annual:
+    needs: wait
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          name: solver-release
+          run-id: 51857936685
+          github-token: ${{ github.token }}
+          path: binaries/base
+      - uses: actions/download-artifact@v4
+        with:
+          name: solver-release
+          run-id: 51858130305
+          github-token: ${{ github.token }}
+          path: binaries/head
+      - run: |
+          python -m pip install '.[dev,engine]'
+          mkdir -p engine/build
+          chmod +x binaries/*/vtsimnx_solver
+          cp binaries/head/vtsimnx_solver engine/build/
+          python engine/tools/compare_solvers.py record --solver engine/build/vtsimnx_solver --cases "$RUNNER_TEMP/cases"
+          (cd engine && python -m pytest -q 'tests_py/test_duct_operating_point.py::test_off_candidate_then_minimum_speed[False-True-True-True]' 'tests_py/physics/test_hrv_05p_winter.py::test_two_erv_winter_history[enthalpy-8-1416]')
+          python - <<'PY'
+          import numpy as np,json,os,subprocess,tempfile,shutil
+          from pathlib import Path
+          for p in Path(os.environ['RUNNER_TEMP'],'cases').glob('*.json'):
+              for flags in [None,*p.parent.glob(p.stem+'.*.mode')]:
+                  env=os.environ.copy()
+                  if flags:
+                      for line in flags.read_text().splitlines():
+                          k,v=line.split('=')
+                          env['VTSIMNX_BETA_'+k]=v
+                  print('CASE',p.with_suffix('.name').read_text(),flags and flags.read_text())
+                  runs=[]
+                  for version in ('base','head'):
+                      with tempfile.TemporaryDirectory() as tmp:
+                          d=Path(tmp)
+                          for f in p.parent.glob(p.stem+'*'): shutil.copy(f,d)
+                          subprocess.run([str(Path('binaries',version,'vtsimnx_solver').resolve()),p.name,'o.json'],cwd=d,env=env,check=True,stdout=subprocess.DEVNULL)
+                          art=d/json.loads((d/'o.json').read_text())['artifact_dir']
+                          sc=json.loads((art/'schema.json').read_text())['series']
+                          def read(field):
+                              keys=sc[field.replace('.','_')]['keys']
+                              return np.fromfile(art/(field+'.f32.bin'),'<f4').reshape(-1,len(keys)),keys
+                          q,_=read('aircon.sensible_heat')
+                          cols=[q,read('aircon.operating_mode')[0],read('aircon.power')[0]]
+                          for field,keys in [('thermal.temperature',['AC','return','room','LD','全館空調','2階ホール']),('vent.flow_rate',['return->AC','2階ホール->全館空調'])]:
+                              a,ks=read(field)
+                              cols.extend(a[:,[ks.index(k)]] for k in keys if k in ks)
+                          runs.append(np.hstack(cols))
+                  a,b=runs
+                  i=np.argmax(abs(a[:,0]-b[:,0]))
+                  for t in (range(len(a)) if len(a)<=10 else range(max(0,i-1),min(len(a),i+2))):
+                      print('PAIR',t,a[t].tolist(),b[t].tolist())
+          PY
