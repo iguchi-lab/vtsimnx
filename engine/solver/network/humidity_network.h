@@ -103,6 +103,8 @@ public:
 
     // 5) Diagnostics / cache controls
     void invalidateCaches();
+    // Runtime-only rollback: topology and symbolic analysis remain valid.
+    void invalidateTrialValues();
 
     core::humidity::HumiditySolverContext& humiditySolverContext();
     // 湿度更新で毎回作り直す項の置き場。配列の確保を使い回す。
