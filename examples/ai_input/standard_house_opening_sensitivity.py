@@ -1,4 +1,5 @@
 """72-hour synthetic standard-house opening sensitivity (not measured weather).
+Individual AC (default) or central AC with total heat recovery ventilation.
 Run from the repository root with the local extra and solver prepared:
 PYTHONPATH=.:engine python examples/ai_input/standard_house_opening_sensitivity.py output_dir
 """
@@ -8,6 +9,7 @@ import argparse
 import copy
 import hashlib
 import json
+import shutil
 from pathlib import Path
 import subprocess
 import sys
@@ -20,6 +22,7 @@ import vtsimnx as vt
 from app.schemas.config import prepare_raw_config
 from app.solver_artifacts import resolve_artifact_path
 from examples import standard_house_05p as house
+from scripts.audit_standard_rooms import audit as audit_room_balances
 from vtsimnx.archenv.archenv import saturation_vapor_pressure_pa
 from vtsimnx.utils.jsonable import to_jsonable
 
@@ -49,18 +52,21 @@ def truncate(value):
     return value
 
 
-def base_model():
+def base_model(system):
     weather = synthetic_weather()
     h = vt.standard_house
     with patch.object(vt, "read_hasp", return_value=weather.copy()):
         raw = house.build_input_data(Path("synthetic"))
-    ground = [n for n in raw["nodes"] if n["key"] == "地下1m"]
-    raw["nodes"] = to_jsonable(h.gap_nodes(
-        weather["外気温"], weather["外気絶対湿度"]/1000,
-        house.facade_pressures(weather), central_air=False)) + ground
-    raw["ventilation_branches"] = to_jsonable(h.gap_network(1, central_air=False))
-    raw["heat_recovery_vent"] = []
-    raw["aircon"] = to_jsonable(h.aircon["ac4"])
+    if system == "individual":
+        ground = [n for n in raw["nodes"] if n["key"] == "地下1m"]
+        raw["nodes"] = to_jsonable(h.gap_nodes(
+            weather["外気温"], weather["外気絶対湿度"]/1000,
+            house.facade_pressures(weather), central_air=False)) + ground
+        raw["ventilation_branches"] = to_jsonable(h.gap_network(1, central_air=False))
+        raw["heat_recovery_vent"] = []
+        raw["aircon"] = to_jsonable(h.aircon["ac4"])
+    elif system != "central":
+        raise ValueError(f"Unknown system: {system}")
     raw = truncate(raw)
     raw["simulation"].pop("warmup", None)
     raw["simulation"]["index"].update(end="2026-01-03 23:00:00", length=STEPS)
@@ -99,11 +105,15 @@ def run_cli(directory, model):
     result = json.loads((directory/"run.json").read_text())["result"]
     assert checked["ok"] and built["ok"] and result["status"] == "ok"
     assert result["metrics"]["solve_timesteps"] == STEPS
-    return built["config"], result
+    source = resolve_artifact_path(result["artifact_dir"])
+    assert source is not None
+    shutil.copytree(source, directory/"artifact")
+    # Keep a self-contained solver result referring to the copied artifacts.
+    save(directory/"solver_result.json", dict(result, artifact_dir="artifact"))
+    return built["config"]
 
 
-def summarize(model, result):
-    root = resolve_artifact_path(result["artifact_dir"])
+def summarize(model, root):
     schema = json.loads((root/"schema.json").read_text())["series"]
     def series(field):
         keys = schema[field.replace(".", "_")]["keys"]
@@ -114,7 +124,7 @@ def summarize(model, result):
     q = series("vent.flow_rate")[OPENING]
     mass = series("vent.mass_flow_rate")
     rooms = {}
-    for key in ("LD", "台所"):
+    for key in ("LD", "台所", "和室", "寝室", "子供室1", "子供室2"):
         t, x = temp[key].astype(float), humidity[key].astype(float)
         rh = 100 * (101325*x/(.622+x))/saturation_vapor_pressure_pa(t)
         assert np.all(x >= 0) and np.all(rh <= 100.0 + 1e-6)
@@ -126,7 +136,14 @@ def summarize(model, result):
         residual = float(np.max(np.abs(net)))
         assert residual <= 1e-6, (key, residual)
         rooms[key] = {"mean_temperature_C": float(t.mean()), "mean_RH_pct": float(rh.mean()), "mass_residual_kg_s": residual}
+    # The first output has no preceding artifact state. Reuse the same
+    # annual ledger on hours 2–72, without changing the simulation or tolerances.
+    for key, balances in audit_room_balances(model, root.parent/"solver_result.json", rooms, start=1):
+        heat, water, air = np.abs(balances).max(axis=1)
+        assert heat <= .01 and water <= 1e-8 and air <= 1e-6, (key, heat, water, air)
+        rooms[key].update(heat_residual_W=float(heat), water_residual_kg_s=float(water))
     power = series("aircon.power")
+    assert power and all(np.all(v >= 0) for v in power.values())
     return {
         "rooms": rooms,
         "mean_absolute_opening_flow_m3_s": float(np.mean(np.abs(q))),
@@ -139,10 +156,11 @@ def summarize(model, result):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--system", choices=("individual", "central"), default="individual")
     args = parser.parse_args()
     target = args.output.resolve()
     target.mkdir(parents=True, exist_ok=False)
-    base, warnings = base_model()
+    base, warnings = base_model(args.system)
     changed = changed_opening(base, .50)
     # The counterfactual has exactly one changed input field.
     peers = copy.deepcopy(changed)
@@ -150,14 +168,14 @@ def main():
     altered["area"] = 2
     assert peers == base
     save(target/"assumptions.json", {"weather": "synthetic periodic January forcing (not observation)",
-         "duration_h": STEPS, "warmup": False, "opening": OPENING, "catalog_metadata_warnings": warnings})
-    a, ra = run_cli(target/"base", base)
-    b, rb = run_cli(target/"area_050", changed)
+         "duration_h": STEPS, "warmup": False, "system": args.system, "opening": OPENING, "catalog_metadata_warnings": warnings})
+    a = run_cli(target/"base", base)
+    b = run_cli(target/"area_050", changed)
     expanded = copy.deepcopy(b)
     edge, = (v for v in expanded["ventilation_branches"] if v["key"] == OPENING)
     edge["area"] = 2
     assert expanded == a, "Expanded input differs outside intended opening area"
-    summary = {"base": summarize(a,ra), "area_050": summarize(b,rb)}
+    summary = {"base": summarize(a,target/"base"/"artifact"), "area_050": summarize(b,target/"area_050"/"artifact")}
     for key, directory in (("base","base"),("area_050","area_050")):
         summary[key]["input_sha256"] = hashlib.sha256((target/directory/"raw.json").read_bytes()).hexdigest()
     save(target/"summary.json", summary)
