@@ -444,12 +444,6 @@ struct AutoBandControl {
             unit.current_pre_temp = unit.current_requested_pre_temp =
                 mode == Mode::Cooling ? cool : heat;
             if (mode == Mode::Off) unit.on = false;
-            // An active boundary starts with an ON guess when there is no
-            // timing constraint. Its signed load, not the guess, decides ON.
-            else if (!ctx.constants.airconMinOnTimesteps && !ctx.constants.airconMinOffTimesteps &&
-                     ctx.constants.airconControlIntervalTimesteps < 2 &&
-                     !unit.min_on_timesteps.value_or(0) && !unit.min_off_timesteps.value_or(0))
-                unit.on = true;
             unit.aircon_control_state = unit.on
                 ? AirconControlState::SetpointControlled : AirconControlState::Off;
         }
