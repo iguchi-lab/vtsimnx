@@ -1,0 +1,59 @@
+name: Solver-only runtime bundle annual parity
+on:
+  push:
+    branches: [validation/661-bundle-annual]
+jobs:
+  annual:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        grade: [4, 6]
+        system: [ac4, 05p]
+        method: [sensible, enthalpy]
+    env:
+      PYTHONPATH: .:engine
+      PYTHONHASHSEED: 0
+      OMP_NUM_THREADS: 1
+      OPENBLAS_NUM_THREADS: 1
+      MKL_NUM_THREADS: 1
+      GRADE: ${{ matrix.grade }}
+      SYSTEM: ${{ matrix.system }}
+      METHOD: ${{ matrix.method }}
+      GAP: 1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/download-artifact@v4
+        with:
+          name: condensation764-binary-head
+          run-id: 51792021339
+          github-token: ${{ github.token }}
+          path: binary-base
+      - uses: actions/download-artifact@v4
+        with:
+          name: solver-only-linux-x86_64
+          run-id: 51797346388
+          github-token: ${{ github.token }}
+          path: runtime-bundle
+      - uses: actions/download-artifact@v4
+        with:
+          name: pinned-tokyo-weather
+          run-id: 50784201444
+          github-token: ${{ github.token }}
+          path: .
+      - run: |
+          mkdir -p binaries/{base,head}
+          cp binary-base/head/vtsimnx_solver binaries/base/
+          tar -xzf runtime-bundle/solver-only.tar.gz -C binaries/head
+          (cd binaries/head && sha256sum -c SHA256SUMS)
+          chmod +x binaries/{base,head}/vtsimnx_solver
+          python -m pip install '.[dev,engine]'
+          python -m scripts.validate_bundle661
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bundle661-${{ matrix.system }}-${{ matrix.grade }}-${{ matrix.method }}
+          path: results.json
