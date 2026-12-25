@@ -3,6 +3,7 @@
 #include "aircon/aircon_mcp_thermal.h"
 #include "aircon/heating_constraint.h"
 #include "aircon/aircon_latent.h"
+#include "aircon/aircon_onoff.h"
 #include "core/thermal/thermal_direct_internal.h"
 #include "core/thermal/thermal_solver_linear_direct.h"
 #include "network/thermal_network.h"
@@ -463,6 +464,24 @@ void wetCapacityCounterexample() {
  // balance but physical total-capacity bound. The room heat balance is
  // analytic; solve its scalar complementarity condition independently
  // of the production setpoint-response/bracket implementation.
+// Fixed-flow cooling. q >= 0 is sensible power. An active coil must
+// reach either the requested load or the total (wet) capacity first.
+// The existing deadband selects zero demand before projection.
+template<class Total>
+double projectedCooling(double demand, double limit, Total total) {
+    if (demand <= aircon::onoff::kLoadDeadbandW) return 0.;
+    auto residual = [&](double q) {
+        return std::min(q, std::max(q-demand, total(q)-limit));
+    };
+    double lo=0., hi=demand;
+    if (residual(hi)<=0.) return hi;
+    for (int i=0; i<40; ++i) {
+        const double mid=(lo+hi)*.5;
+        if (residual(mid)>0.) hi=mid; else lo=mid;
+    }
+    return lo;
+}
+
 void coolingCatalogueMcp() {
     constexpr double u=100., flow=.12, target=27.;
     const double mass=archenv::DENSITY_DRY_AIR*flow,k=mass*archenv::SPECIFIC_HEAT_AIR;
@@ -514,6 +533,14 @@ void coolingCatalogueMcp() {
                 const auto loads=coil(q);
                 return supply(q)>=5. && aircon::latent::totalHeatCapacity(loads)<=limit;
             };
+            auto totalAt=[&](double q) { return aircon::latent::totalHeatCapacity(coil(q)); };
+            for (double w : {-1.,0.,.999999,1.,1.000001,5.}) {
+                const auto control=aircon::onoff::decide(AirconRequestedMode::Cooling,
+                    true,target,target,1e-6,true,-w);
+                const double trial=projectedCooling(w,limit,totalAt);
+                require((trial>0.)==control.shouldBeOn && trial==(w>1.?w:0.),
+                        "cooling projection vs running-unit stop boundary");
+            }
             double q=demand;
             if(!feasible(q)) {
                 double lo=0.,hi=q;
@@ -526,6 +553,8 @@ void coolingCatalogueMcp() {
                 }
                 q=lo;
             }
+            require(std::abs(projectedCooling(demand,limit,totalAt)-q)<1e-6,
+                    "projected cooling vs independent capacity search");
             const auto loads=coil(q);
             const double total=aircon::latent::totalHeatCapacity(loads);
             const double independent=mass*(archenv::total_enthalpy_from_x(room(q),x)-
