@@ -8,10 +8,11 @@ import numpy as np
 ROOMS = ("LD", "和室", "寝室", "子供室1", "子供室2", "2階ホール", "洗面所", "ホール")
 
 
-def audit(model, result, rooms=ROOMS):
+def audit(model, result, rooms=ROOMS, *, start=None):
     sim = model["simulation"]
     steps = sim["index"]["length"]
-    start = sim["warmup"]["steps"]
+    if start is None:
+        start = sim["warmup"]["steps"]
     dt = sim["index"]["timestep"]
     if not 0 < start < steps:
         raise ValueError("Need the preceding warmup state")

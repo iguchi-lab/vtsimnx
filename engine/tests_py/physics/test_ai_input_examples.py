@@ -63,4 +63,5 @@ def test_standard_house_opening_cli(tmp_path, system):
     for case in ("base", "area_050"):
         assert (target / case / "artifact" / "schema.json").is_file()
         assert summary[case]["electricity_kWh"] > 0
-        assert all(r["mass_residual_kg_s"] <= 1e-6 for r in summary[case]["rooms"].values())
+        assert all(r["mass_residual_kg_s"] <= 1e-6 and r["heat_residual_W"] <= .01
+                   and r["water_residual_kg_s"] <= 1e-8 for r in summary[case]["rooms"].values())

@@ -22,6 +22,7 @@ import vtsimnx as vt
 from app.schemas.config import prepare_raw_config
 from app.solver_artifacts import resolve_artifact_path
 from examples import standard_house_05p as house
+from scripts.audit_standard_rooms import audit as audit_room_balances
 from vtsimnx.archenv.archenv import saturation_vapor_pressure_pa
 from vtsimnx.utils.jsonable import to_jsonable
 
@@ -107,6 +108,8 @@ def run_cli(directory, model):
     source = resolve_artifact_path(result["artifact_dir"])
     assert source is not None
     shutil.copytree(source, directory/"artifact")
+    # Keep a self-contained solver result referring to the copied artifacts.
+    save(directory/"solver_result.json", dict(result, artifact_dir="artifact"))
     return built["config"]
 
 
@@ -133,6 +136,12 @@ def summarize(model, root):
         residual = float(np.max(np.abs(net)))
         assert residual <= 1e-6, (key, residual)
         rooms[key] = {"mean_temperature_C": float(t.mean()), "mean_RH_pct": float(rh.mean()), "mass_residual_kg_s": residual}
+    # The first output has no preceding artifact state. Reuse the same
+    # annual ledger on hours 2–72, without changing the simulation or tolerances.
+    for key, balances in audit_room_balances(model, root.parent/"solver_result.json", rooms, start=1):
+        heat, water, air = np.abs(balances).max(axis=1)
+        assert heat <= .01 and water <= 1e-8 and air <= 1e-6, (key, heat, water, air)
+        rooms[key].update(heat_residual_W=float(heat), water_residual_kg_s=float(water))
     power = series("aircon.power")
     assert power and all(np.all(v >= 0) for v in power.values())
     return {

@@ -79,4 +79,4 @@ PYTHONPATH=.:engine python examples/ai_input/standard_house_opening_sensitivity.
 PYTHONPATH=.:engine python examples/ai_input/standard_house_opening_sensitivity.py opening_central --system central
 ```
 
-入力・仮定・ハッシュ、builder展開結果、計算結果、室温・RH・開口の方向別風量・電力量を残します。LD・台所・和室・寝室・子供室1/2の独立空気質量収支、湿度の有限性等も確認します。各ケースの `artifact/` に solver の時系列・ログ・manifest をコピーします。助走なし短期の比較であり、異なる換気システム間や年間性能の評価には使いません。
+入力・仮定・ハッシュ、builder展開結果、計算結果、室温・RH・開口の方向別風量・電力量を残します。LD・台所・和室・寝室・子供室1/2の独立空気質量収支、湿度の有限性等も確認します。熱・水分収支は既存の独立監査を再利用し、前時刻の出力がある2～72時間目に同じ基準（0.01 W、1e-8 kg/s、1e-6 kg/s）で検査します。各ケースの `artifact/` に solver の時系列・ログ・manifest をコピーします。助走なし短期の比較であり、異なる換気システム間や年間性能の評価には使いません。
