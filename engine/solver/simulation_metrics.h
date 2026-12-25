@@ -48,27 +48,26 @@ struct TimestepDiagnostics {
 
 using PressureDiagnostics = TimestepDiagnostics;
 
-// Only completed steps with a dual-setpoint AUTO stop trial are aggregated.
-struct AutoStopTrialProfile {
-    std::size_t steps = 0, trialIterations = 0, mainIterations = 0;
-    double trialMs = 0.0, mainMs = 0.0;
+// Completed dual-setpoint AUTO steps and discarded active boundaries.
+// Ordinary accepted-step metrics never include discarded candidates.
+struct AutoBandProfile {
+    std::size_t steps = 0, attempts = 0;
+    std::size_t discardedIterations = 0, discardedPressureSolves = 0;
+    double discardedMs = 0.0;
 
-    void recordMainAttempt(std::size_t iterations) {
-        if (steps) mainIterations += iterations;
-    }
-
-    void merge(const AutoStopTrialProfile& other) {
+    void merge(const AutoBandProfile& other) {
         steps += other.steps;
-        trialIterations += other.trialIterations;
-        mainIterations += other.mainIterations;
-        trialMs += other.trialMs;
-        mainMs += other.mainMs;
+        attempts += other.attempts;
+        discardedIterations += other.discardedIterations;
+        discardedPressureSolves += other.discardedPressureSolves;
+        discardedMs += other.discardedMs;
     }
 
     nlohmann::json toJson() const {
-        return {{"steps", steps}, {"trial_ms", trialMs},
-                {"trial_coupled_iterations", trialIterations}, {"main_ms", mainMs},
-                {"main_coupled_iterations", mainIterations}};
+        return {{"steps", steps}, {"attempts", attempts},
+                {"discarded_coupled_iterations", discardedIterations},
+                {"discarded_pressure_solve_calls", discardedPressureSolves},
+                {"discarded_ms", discardedMs}};
     }
 };
 
@@ -121,7 +120,7 @@ struct TimestepSolveMetrics {
     double thermalMs = 0.0;
     double humidityMs = 0.0;
     double airconMs = 0.0;
-    AutoStopTrialProfile stopTrial;
+    AutoBandProfile autoBand;
 
     const char* autoRejection = nullptr;
     nlohmann::json autoBreakdown;
@@ -189,7 +188,7 @@ struct TimestepSolveMetrics {
             {"off_outlet_retry_accepted", offOutletRetryAccepted},
             {"off_outlet_retry_rejected", offOutletRetryRejected},
         };
-        if (stopTrial.steps) j["auto_stop_trial"] = stopTrial.toJson();
+        if (autoBand.steps) j["auto_band"] = autoBand.toJson();
         if (autoSteps) {
             j["auto_hvac"] = {{"steps", autoSteps}, {"sequential", autoSteps-autoSelected},
                               {"newton_selected", autoSelected}, {"newton_attempted", autoTrials},
