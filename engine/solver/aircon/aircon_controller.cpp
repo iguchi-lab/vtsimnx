@@ -730,7 +730,7 @@ void AirconController::beginOnOffDurationTimestep(const ThermalNetwork& thermalN
         const auto& airconKey = keys[unitIndex];
         const auto& nodeProps = thermalNetwork.getGraph()[unitVertex(thermalNetwork, unitIndex)];
         warm_.onOffDurationBeganOn[airconKey] = nodeProps.on;
-        aircon::onoff::beginTimestepDuration(warm_.onOffDuration[airconKey], nodeProps.on);
+        aircon::onoff::beginTimestepDuration(warm_.onOffDuration[airconKey]);
     }
 }
 

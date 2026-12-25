@@ -255,9 +255,7 @@ void testFixedFlowKeepsOutdoorHumidity(bool withGaps) {
 
     const auto view = static_cast<const ThermalNetwork&>(thermal).nodeStateView();
     for (int step = 0; step < 24; ++step) {
-        const FlowRateMap flowRates = vent.collectFlowRateMap();
-        (void)core::humidity::updateHumidityIfEnabled(constants, vent, thermal.getGraph(), view, humidity,
-                                                      flowRates, logs, timings, "test");
+        (void)core::humidity::updateHumidityIfEnabled(constants, vent, thermal.getGraph(), view, humidity, timings, "test");
     }
     const double x = thermal.getGraph()[roomV].current_x;
     expectNear(x, 0.003, 0.003 * 1e-6, label + "no apparent humidification without moisture generation");

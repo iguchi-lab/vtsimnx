@@ -76,5 +76,5 @@ std::optional<PressureSolveResult> PressureMixedOpeningSolver::tryMixedOpeningPr
     network_.setLastPressureConverged(true);
     return makeEvaluatedPressureResult(flowEval_.extractPressures(pressures, setup.nodeNames),
                                       std::move(evaluation),
-                                      "mixed_opening", 0, /*usedFallback=*/true);
+                                      "mixed_opening", /*usedFallback=*/true);
 }

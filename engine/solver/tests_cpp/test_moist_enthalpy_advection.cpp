@@ -702,15 +702,13 @@ void testCoupledOutdoorHumidInflow() {
     }
     thermal.setMoistEnthalpyHumidityXn(xn);
 
-    FlowRateMap flows;
-    flows[{"OUT", "ROOM"}] = 0.05;
     for (int iter = 0; iter < 4; ++iter) {
         ThermalSolverLinearDirect::resetDirectTSolverContext();
         ThermalSolver solver(thermal, logs);
         solver.solveTemperatures(c);
         (void)core::humidity::updateHumidityIfEnabled(
             c, vent, thermal.getGraph(),
-            static_cast<const ThermalNetwork&>(thermal).nodeStateView(), humidity, flows, logs,
+            static_cast<const ThermalNetwork&>(thermal).nodeStateView(), humidity,
             timings, "coup");
     }
 
@@ -776,14 +774,11 @@ void testCoolingSupplyHumiditySameTimestepPropagation() {
     vent.addEdge(ret);
 
     HumidityNetwork humidity;
-    FlowRateMap flows;
-    flows[{"AC", "ROOM"}] = flow;
-    flows[{"ROOM", "AC"}] = flow;
 
     // 1) 旧吹出湿度(=室内)のまま湿度更新 → 室湿度はほぼ不変
     (void)core::humidity::updateHumidityIfEnabled(
         c, vent, thermal.getGraph(),
-        static_cast<const ThermalNetwork&>(thermal).nodeStateView(), humidity, flows, logs,
+        static_cast<const ThermalNetwork&>(thermal).nodeStateView(), humidity,
         timings, "stale");
     const double xAfterStale =
         thermal.getGraph()[thermal.getKeyToVertex().at("ROOM")].current_x;
@@ -804,7 +799,7 @@ void testCoolingSupplyHumiditySameTimestepPropagation() {
     // 3) 再計算相当の湿度更新 → 同一ステップで室湿度が低下
     (void)core::humidity::updateHumidityIfEnabled(
         c, vent, thermal.getGraph(),
-        static_cast<const ThermalNetwork&>(thermal).nodeStateView(), humidity, flows, logs,
+        static_cast<const ThermalNetwork&>(thermal).nodeStateView(), humidity,
         timings, "fresh");
     const double xAfterFresh =
         thermal.getGraph()[thermal.getKeyToVertex().at("ROOM")].current_x;

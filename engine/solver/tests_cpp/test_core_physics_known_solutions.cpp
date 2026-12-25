@@ -304,14 +304,11 @@ int main() {
             thermal.buildFromData(nodes, thEdges, ventEdges, constants, logs);
             vent.updatePropertiesForTimestep(nodes, ventEdges, 0);
 
-            FlowRateMap flowRates = vent.collectFlowRateMap();
             (void)core::humidity::updateHumidityIfEnabled(constants,
                                                           vent,
                                                           thermal.getGraph(),
                                                           static_cast<const ThermalNetwork&>(thermal).nodeStateView(),
                                                           humidity,
-                                                          flowRates,
-                                                          logs,
                                                           timings,
                                                           "known-solution");
 

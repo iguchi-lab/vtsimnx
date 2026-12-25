@@ -17,10 +17,9 @@ struct PressureSolveResult {
     ventilation::BalanceMetrics metrics{};
     // "primary" / "fallback_warmstart" / "mixed_opening" / "fixed_pressure" / ""（未収束など）
     std::string method;
-    // 計測用（Ceres の成功ステップ合計、フォールバック経路を使ったか）
-    int ceresIterations = 0;
-    std::size_t ceresCalls = 0;
-    bool couplingRefinement = false;
+    // Legacy diagnostic names remain readable; Ceres is no longer a solver.
+    static constexpr int ceresIterations = 0;
+    static constexpr std::size_t ceresCalls = 0;
     bool usedFallback = false;
     // 自前 Newton を試したか・それで受理したか・その反復回数
     bool newtonAttempted = false;
@@ -48,7 +47,6 @@ inline PressureSolveResult makePressureSolveResult(
         bool accepted = false,
         ventilation::BalanceMetrics metrics = {},
         std::string method = {},
-        int ceresIterations = 0,
         bool usedFallback = false,
         ventilation::BranchFlowRateMap branchFlows = {}) {
     PressureSolveResult r;
@@ -59,7 +57,6 @@ inline PressureSolveResult makePressureSolveResult(
     r.accepted = accepted;
     r.metrics = metrics;
     r.method = std::move(method);
-    r.ceresIterations = ceresIterations;
     r.usedFallback = usedFallback;
     return r;
 }

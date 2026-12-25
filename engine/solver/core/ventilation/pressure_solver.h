@@ -13,7 +13,7 @@ class VentilationNetwork;
 // 密度計算のヘルパー関数
 double calculateDensity(double temperature);
 
-// 圧力ソルバ（公開 API）。Ceres / fallback 実装詳細は Impl 側。
+// 圧力ソルバ（公開 API）。fallback 実装詳細は Impl 側。
 class PressureSolver {
 public:
     // 既存互換: auto [pressures, flows, balances] = solver.solvePressures(...);

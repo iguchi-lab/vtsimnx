@@ -82,14 +82,15 @@ struct TimestepSolveMetrics {
     std::size_t outerIterationsGe3 = 0;      // outerIterations >= 3 のタイムステップ数
     std::size_t coupledIterations = 0; // 内側連成の累積回数（外側をまたぐ）
     std::size_t pressureSolveCalls = 0;
-    std::size_t pressureCeresCalls = 0;
-    std::size_t pressureCeresRefinement = 0;
-    std::size_t pressureCeresAfterNewton = 0;
-    std::size_t pressureCeresOther = 0;
-    std::size_t pressureCeresIterations = 0;
+    // Retired Ceres counters: keep existing JSON schema without mutable state.
+    static constexpr std::size_t pressureCeresCalls = 0;
+    static constexpr std::size_t pressureCeresRefinement = 0;
+    static constexpr std::size_t pressureCeresAfterNewton = 0;
+    static constexpr std::size_t pressureCeresOther = 0;
+    static constexpr std::size_t pressureCeresIterations = 0;
     std::size_t pressureFallbackCount = 0;
     std::size_t pressureNewtonAccepted = 0;    // 自前 Newton で受理した圧力計算の回数
-    std::size_t pressureNewtonToCeres = 0;     // Newton を試して Ceres に回った回数
+    static constexpr std::size_t pressureNewtonToCeres = 0;
     std::size_t pressureNewtonIterations = 0;
     std::size_t pressureWindContinuationAttempts = 0;
     std::size_t pressureWindContinuationAccepted = 0;

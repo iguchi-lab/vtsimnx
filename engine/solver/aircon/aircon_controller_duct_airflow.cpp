@@ -34,13 +34,9 @@ bool AirconController::checkAndAdjustDuctCentralAirflow(ThermalNetwork& thermalN
                                                         VentilationNetwork& ventNetwork,
                                                         const FlowRateMap& flowRates,
                                                         std::ostream& logs,
-                                                        bool* supplyHumidityChanged,
-                                                        double humidityAbsTol,
                                                         std::vector<AirconStateProposal>* outProposals,
                                                         aircon::airflow::HeatingFanSpeedSearch* search) const {
     bool adjustmentMade = false;
-    (void)supplyHumidityChanged;
-    (void)humidityAbsTol;
 
     for (const auto& airconKey : getAirconKeys()) {
         auto& nodeProps = thermalNetwork.getNode(airconKey);
@@ -75,7 +71,6 @@ bool AirconController::checkAndAdjustDuctCentralAirflow(ThermalNetwork& thermalN
         const auto loads = aircon::latent::estimateLatentProcess(
             context.validData, context.operationMode, context.heatCapacity, context.airFlowRate,
             nodeProps, moistEnthalpyEnabled_);
-        AirconRecomputeReason unitReasons = AirconRecomputeReason::None;
         const double measuredHeatW = aircon::latent::totalHeatCapacity(loads);
 
         double controlledRoomTemp = context.validData.setTemp;
@@ -157,24 +152,9 @@ bool AirconController::checkAndAdjustDuctCentralAirflow(ThermalNetwork& thermalN
             }
         }
 
-        if (!edgeUpdated) {
-            if (outProposals && unitReasons != AirconRecomputeReason::None) {
-                auto proposal = makeAirconStateProposalBase(airconKey, nodeProps);
-                proposal.processedHeatW = measuredHeatW;
-                if (useExogenousHeatForFlow) {
-                    proposal.maxCapacityW = heatForFlowW;
-                    proposal.hasMaxCapacity = true;
-                }
-                proposal.currentFlowRate = context.fanFlowRate;
-                proposal.proposedFlowRate = targetFlow;
-                proposal.reasons = unitReasons;
-                outProposals->push_back(std::move(proposal));
-            }
-            continue;
-        }
+        if (!edgeUpdated) continue;
 
         adjustmentMade = true;
-        unitReasons |= AirconRecomputeReason::AirflowChanged;
         // Re-evaluate the wet boundary only after the network has solved
         // the new fan curve. Keep the heat basis and fan law unchanged.
         if (fanPresent && context.operationMode == OperationMode::Cooling &&
@@ -204,7 +184,7 @@ bool AirconController::checkAndAdjustDuctCentralAirflow(ThermalNetwork& thermalN
             }
             proposal.currentFlowRate = context.fanFlowRate;
             proposal.proposedFlowRate = targetFlow;
-            proposal.reasons = unitReasons;
+            proposal.reasons = AirconRecomputeReason::AirflowChanged;
             outProposals->push_back(std::move(proposal));
         }
     }

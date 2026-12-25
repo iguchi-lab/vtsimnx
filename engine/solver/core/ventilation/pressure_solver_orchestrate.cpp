@@ -42,7 +42,7 @@ PressureSolver::Impl::SolverResult PressureSolver::Impl::solvePressures(
         writeDomainLog(logFile_, "圧力", "固定圧ネットワーク: 流量評価完了（圧力求解スキップ）");
         return makePressureSolveResult(
             pressureMap, eval.flows, eval.allNodeBalances,
-            /*accepted=*/true, eval.solvedNodeMetrics, "fixed_pressure", 0, false,
+            /*accepted=*/true, eval.solvedNodeMetrics, "fixed_pressure", false,
             std::move(eval.branchFlows));
     }
 
@@ -62,7 +62,7 @@ PressureSolver::Impl::SolverResult PressureSolver::Impl::solvePressures(
         const bool accepted = eval.accepted;
         return makePressureSolveResult(flow.extractPressures(pressures, nodeNames),
             std::move(eval.flows), std::move(eval.allNodeBalances), accepted,
-            eval.solvedNodeMetrics, accepted ? "primary" : "", 0, false,
+            eval.solvedNodeMetrics, accepted ? "primary" : "", false,
             std::move(eval.branchFlows));
     }
 
@@ -71,8 +71,6 @@ PressureSolver::Impl::SolverResult PressureSolver::Impl::solvePressures(
         constants, primaryNative_,
         summary, setup, tols.massBalanceMaxAbs, refineForCoupling, primaryNewton_.get());
     auto withNewton = [&](PressureSolveResult r) {
-        r.ceresIterations = 0;
-        r.couplingRefinement = refineForCoupling;
         r.newtonAttempted = setup.newtonAttempted;
         r.newtonAccepted = setup.newtonAccepted && r.accepted && r.method == "primary";
         r.newtonIterations = setup.newtonIterations;
@@ -120,7 +118,7 @@ PressureSolver::Impl::SolverResult PressureSolver::Impl::solvePressures(
                      "物理収支合格 | mass_maxAbs=" + acceptedLog.str() +
                          " | tol=" + std::to_string(tols.massBalanceMaxAbs));
             return withNewton(makeEvaluatedPressureResult(std::move(pressureMap), std::move(eval),
-                                                          "primary", 0));
+                                                          "primary"));
         }
     }
 
@@ -135,5 +133,5 @@ PressureSolver::Impl::SolverResult PressureSolver::Impl::solvePressures(
 
     network_.setLastPressureConverged(false);
     return withNewton(makeEvaluatedPressureResult(std::move(pressureMap), std::move(eval),
-                                                  "primary", 0));
+                                                  "primary"));
 }

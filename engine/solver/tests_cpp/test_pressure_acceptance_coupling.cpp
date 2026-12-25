@@ -177,8 +177,12 @@ void testCouplingRefinesAnAlreadyAcceptedWeakGapSolution() {
     expectTrue(metrics.pressureCeresCalls == 0 && metrics.pressureCeresRefinement == 0 &&
                metrics.pressureCeresAfterNewton == 0 && metrics.pressureCeresOther == 0,
                "weak-gap coupling refinement uses the common Newton path");
-    expectTrue(metrics.toJson().at("pressure_ceres_calls") == metrics.pressureCeresCalls,
-               "Ceres dispatches exported");
+    const auto legacyMetrics = metrics.toJson();
+    for (const char* key : {"pressure_ceres_calls", "pressure_ceres_refinement",
+                            "pressure_ceres_after_newton", "pressure_ceres_other",
+                            "pressure_ceres_iterations", "pressure_newton_to_ceres"}) {
+        expectTrue(legacyMetrics.at(key) == 0, "Retired Ceres metric remains zero");
+    }
     expectNear(refined.pressureMap.at("ROOM"), 5.0, 1e-7,
                "explicit coupling request reaches symmetric known pressure");
     const auto repeat = performCoupledStepCalculation(ventNet, thermal, c, logs, timings,

@@ -27,8 +27,7 @@ OnOffTimingLimits OnOffTimingLimits::fromSimulation(std::uint32_t minOn,
     return limits;
 }
 
-void beginTimestepDuration(OnOffDurationState& state, bool currentlyOn) {
-    (void)currentlyOn;
+void beginTimestepDuration(OnOffDurationState& state) {
     if (!state.primed) {
         state.stepsInCurrentState = kBootstrapDurationSteps;
         state.primed = true;
