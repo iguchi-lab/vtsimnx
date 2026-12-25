@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cmath>
 #include <iostream>
 #include <sstream>
@@ -153,6 +154,59 @@ int main() {
             humidity.buildTerms(view, vent, terms, &invalid);
             throw std::runtime_error("wrong candidate flow count accepted");
         } catch (const std::invalid_argument&) {
+        }
+    }
+    // Direct slot indexing must preserve the exact first-enabled adjacency,
+    // first-nonzero inflow and floating-point addition order, including an
+    // oppositely registered parallel branch and a self-loop.
+    {
+        ThermalNetwork thermal;
+        VentilationNetwork vent;
+        HumidityNetwork humidity;
+        const std::vector<VertexProperties> nodes{makeNode("A"), makeNode("B"), makeNode("C")};
+        for (const auto& n : nodes) thermal.addNode(n);
+        for (auto i = nodes.rbegin(); i != nodes.rend(); ++i) vent.addNode(*i);
+        const std::vector<std::pair<std::string,std::string>> links{
+            {"A","B"},{"A","C"},{"A","B"},{"B","A"},{"B","C"},{"C","A"},{"C","C"},{"C","B"}};
+        for (std::size_t k=0;k<links.size();++k) {
+            const auto& [a,b]=links[k];
+            vent.addEdge(makeFixedFlowEdge(std::to_string(k),a,b,0.));
+        }
+        auto& vg=vent.getGraph();
+        auto view=static_cast<const ThermalNetwork&>(thermal).nodeStateView();
+        HumidityNetworkTerms actual;
+        for (unsigned mask=0;mask<(1u<<links.size());++mask) for (unsigned phase=0;phase<3;++phase) {
+            std::vector<HumidityBranchFlow> trial;
+            std::vector<double> out(3,0.);
+            WeightedVertexLinks inflow(3);
+            std::vector<std::vector<Vertex>> neighbors(3);
+            auto addNeighbor=[&](Vertex a,Vertex b) {
+                if (a!=b && std::find(neighbors[a].begin(),neighbors[a].end(),b)==neighbors[a].end())
+                    neighbors[a].push_back(b);
+            };
+            std::size_t slot=0;
+            for (auto e : vg.edges()) {
+                auto& branch=vg[e];
+                branch.current_enabled=(mask & (1u<<slot))!=0;
+                const double f=(static_cast<int>((slot+phase)%3)-1)*(.03+.007*slot);
+                const double ratio=.9+.02*slot;
+                trial.push_back({f,ratio});
+                ++slot;
+                if (!branch.current_enabled) continue;
+                Vertex a=thermal.getKeyToVertex().at(vg[vg.source(e)].key);
+                Vertex b=thermal.getKeyToVertex().at(vg[vg.target(e)].key);
+                addNeighbor(a,b);addNeighbor(b,a);
+                if (f==0.) continue;
+                double m=f*PhysicalConstants::DENSITY_DRY_AIR*ratio;
+                if (m<0.) {m=-m;std::swap(a,b);}
+                out[a]+=m;
+                auto& ins=inflow[b];
+                auto it=std::find_if(ins.begin(),ins.end(),[&](const auto& in){return in.first==a;});
+                if (it==ins.end()) ins.push_back({a,m});else it->second+=m;
+            }
+            humidity.buildTerms(view,vent,actual,&trial);
+            if (actual.outSum!=out || actual.inflow!=inflow || actual.ventNeighbors!=neighbors)
+                throw std::runtime_error("vent pair slots changed ordered water transport");
         }
     }
     // A passive, zero-volume mixing node must not acquire a zero diagonal
