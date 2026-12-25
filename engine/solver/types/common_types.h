@@ -133,10 +133,11 @@ struct SimulationConstants {
     const ArtifactIO::OutputSelection* outputSelection = nullptr;
 };
 
-// Limit automatic selection to large, layer-dominated air-conditioned networks.
-// Smaller systems benefit from direct factorization reuse. Explicit mode wins.
-inline bool preferThermalCondensation(std::size_t rows, std::size_t layers, bool hasAircon) {
-    return hasAircon && rows >= 1000 && layers >= rows - rows / 10;
+// With Eigen, condensation is useful for layer-dominated networks even
+// without air conditioning (#658). Keep small systems on direct reuse.
+// Explicit mode wins; the size boundary is a measured heuristic.
+inline bool preferThermalCondensation(std::size_t rows, std::size_t layers) {
+    return rows >= 768 && layers >= rows - rows / 10;
 }
 
 // thermalTolerance のみ設定したテスト/旧コード向けの実効値。

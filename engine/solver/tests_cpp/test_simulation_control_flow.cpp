@@ -695,10 +695,11 @@ void testSolverDefaults() {
     auto j = minimalSimJson();
     auto c = parseSimulationConstants(j, logs);
     expectTrue(c.autoCondensedThermal && !c.useCondensedThermal, "select by topology when omitted");
-    expectTrue(preferThermalCondensation(1000, 900, true), "large wall model");
-    expectTrue(!preferThermalCondensation(999, 950, true) &&
-               !preferThermalCondensation(1000, 899, true) &&
-               !preferThermalCondensation(1000, 950, false), "retain direct reuse");
+    expectTrue(preferThermalCondensation(768, 692) &&
+               preferThermalCondensation(1000, 900), "large wall model, independent of HVAC");
+    expectTrue(!preferThermalCondensation(767, 767) &&
+               !preferThermalCondensation(768, 691) &&
+               !preferThermalCondensation(1000, 899), "retain direct reuse");
     for (const auto* mode : {"direct", "condensed"}) {
         j["simulation"]["thermal_solver"] = mode;
         const auto explicitMode = parseSimulationConstants(j, logs);
