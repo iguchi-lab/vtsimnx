@@ -672,7 +672,18 @@ void moistDuctFan(SimulationConstants c) {
         std::vector<double> history(thermal.getGraph().vertexCount());
         for(auto v:thermal.getGraph().vertices()) history[v]=thermal.getGraph()[v].current_x;
         thermal.setMoistEnthalpyHumidityXn(history);
+        // Start from a physically realizable previous fan operating
+        // point, not arbitrary pressures that leave a plenum stagnant.
+        PressureSolver pressure(vent,logs);
+        const auto seed=pressure.solveDetailed(c,true);
+        check(seed.accepted,"moist duct fixture pressure balance");
+        for(const auto& [key,p]:seed.pressures) vent.getNode(key).current_p=p;
+        thermal.syncFlowRatesFromVentilationNetwork(vent);
         const char* reason=nullptr;
+        const bool fixed=tryPrediction(vent,thermal,c,logs,TrialMode("newton_moist_coupled"),
+                                       &reason,false,nullptr,&humidity);
+        check(fixed,std::string("fixture fixed-fan PTX: ")+(reason?reason:"unknown")+" "+logs.str());
+        reason=nullptr;
         const bool accepted=tryPrediction(vent,thermal,c,logs,TrialMode("newton_moist_coupled"),
                                           &reason,true,nullptr,&humidity);
         check(accepted,std::string("moist duct fan: ")+(reason?reason:"unknown")+" "+logs.str());
