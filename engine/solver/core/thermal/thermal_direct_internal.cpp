@@ -78,6 +78,9 @@ void DirectTSolverContext::invalidateFor(ThermalChange change) {
     klu.factorized = false;
 #endif
     lastCoeffSig = 0;
+    // Runtime-only AUTO trial: constant rows exclude controlled/advective
+    // rows; enableSig and moist mode are checked again before reuse.
+    if (change == ThermalChange::AirconValues) return;
     system.constantRows.valid = false;
     if (change == ThermalChange::Values) return;
 
