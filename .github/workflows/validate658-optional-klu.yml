@@ -1,0 +1,85 @@
+name: Optional KLU build and representative annual comparison
+on:
+  push:
+    branches: ["validation/658-optional-klu-post-boost"]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      PYTHONPATH: ".:engine"
+      PYTHONHASHSEED: "0"
+      OMP_NUM_THREADS: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50784201444
+          name: pinned-tokyo-weather
+          path: .
+      - name: Build and test Eigen-only configuration first
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources || true
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential cmake libeigen3-dev time
+          dpkg-query -W build-essential cmake libeigen3-dev > evidence/eigen-package-versions.txt
+          dpkg-query -W 'libboost*' 'libceres*' 'libsuitesparse*' 'libklu*' > evidence/preexisting-packages.txt 2>/dev/null || true
+          cmake -S engine/solver -B build-eigen -DCMAKE_BUILD_TYPE=Release -DVTSIMNX_ENABLE_KLU=OFF -DVTSIMNX_BUILD_CPP_TESTS=ON
+          /usr/bin/time -f 'wall=%e user=%U sys=%S rss_kib=%M' -o evidence/eigen-build.txt cmake --build build-eigen --parallel 3
+          ctest --test-dir build-eigen --output-on-failure -j2 | tee evidence/eigen-ctest.txt
+          ldd build-eigen/vtsimnx_solver | tee evidence/eigen-ldd.txt
+          if grep -Eiq 'lib(klu|amd|colamd|btf|suitesparse|ceres|boost)' evidence/eigen-ldd.txt; then exit 1; fi
+          stat -c '%n %s' build-eigen/vtsimnx_solver > evidence/binary-sizes.txt
+      - name: Build and test KLU-enabled reference on same runner
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y --no-install-recommends libsuitesparse-dev
+          dpkg-query -W libsuitesparse-dev >> evidence/klu-package-versions.txt
+          cmake -S engine/solver -B build-klu -DCMAKE_BUILD_TYPE=Release -DVTSIMNX_ENABLE_KLU=ON -DVTSIMNX_BUILD_CPP_TESTS=ON
+          /usr/bin/time -f 'wall=%e user=%U sys=%S rss_kib=%M' -o evidence/klu-build.txt cmake --build build-klu --parallel 3
+          ctest --test-dir build-klu --output-on-failure -j2 | tee evidence/klu-ctest.txt
+          ldd build-klu/vtsimnx_solver | tee evidence/klu-ldd.txt
+          grep -qi libklu evidence/klu-ldd.txt
+          stat -c '%n %s' build-klu/vtsimnx_solver >> evidence/binary-sizes.txt
+      - name: Compare fixed Tokyo annual pairs, G6 gap multiplier 1
+        run: |
+          set -euo pipefail
+          python -m pip install ".[dev,engine]"
+          python -m scripts.paired_tokyo build-klu/vtsimnx_solver build-eigen/vtsimnx_solver --grade 6 --gap 1 --sensible --require-no-ceres --output evidence/sensible
+          python -m scripts.paired_tokyo build-klu/vtsimnx_solver build-eigen/vtsimnx_solver --grade 6 --gap 1 --reverse --require-no-ceres --output evidence/enthalpy
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          rows = []
+          for path in sorted(Path("evidence").glob("*/*.json")):
+              row = json.loads(path.read_text())
+              for key in ("base","head"):
+                  audit = row[key]["audit"]
+                  assert len(audit["balances"]) == 3
+                  assert all(abs(a) <= b for a,b in zip(audit["balances"], (.01, 1e-8, 1e-6))), (path,key,audit["balances"])
+                  assert audit["supersat"] == 0 and audit["air_excess"] == 0
+                  assert row[key]["pressure"]["pressure_ceres_calls"] == 0
+              rows.append(dict(case=row["case"],method=row["method"],changed=row["changed"],seconds=row["timings"],base_balance=row["base"]["audit"]["balances"],head_balance=row["head"]["audit"]["balances"]))
+          assert len(rows) == 4, len(rows)
+          Path("evidence/summary.json").write_text(json.dumps(rows, ensure_ascii=False, indent=2))
+          print(json.dumps(rows, ensure_ascii=False))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: optional-klu-658-first-pass
+          path: evidence/
+          if-no-files-found: warn
