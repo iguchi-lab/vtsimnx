@@ -1670,6 +1670,21 @@ struct DuctTrial {
         return Action::Reject;
     }
 
+    Action releaseLimit(Evaluation& ev, int coil, int room) {
+        auto& d = *model.duct;
+        if (failedSetpoint && d.sign < 0.) return reject("newton_step");
+        d.limited = false;
+        if (d.sign < 0. && !refresh) {
+            restoreNetwork();
+            y[q] = initialSpeed*d.rated;
+            y[q+1] = initialSpeed;
+        } else {
+            y[model.np+room] = model.full.b[coil];
+        }
+        ev = model.evaluate(y,result);
+        return Action::Reevaluate;
+    }
+
     Action check(Evaluation& ev) {
         auto& d = *model.duct;
         using State = AirconControlState;
@@ -1684,23 +1699,12 @@ struct DuctTrial {
         if (next == State::Off) return reject("duct_load");
         if (!d.limited && d.capacityEnabled && next == State::CapacityLimited)
             return tryLimit(ev) ? Action::Reevaluate : reject("duct_load");
-        if (d.limited && next == State::SetpointControlled) {
-            if (failedSetpoint && d.sign < 0.) return reject("newton_step");
-            d.limited = false;
-            if (d.sign < 0. && !refresh) {
-                restoreNetwork();
-                y[q] = initialSpeed*d.rated;
-                y[q+1] = initialSpeed;
-            } else {
-                y[model.np+room] = model.full.b[coil];
-            }
-            ev = model.evaluate(y,result);
-            return Action::Reevaluate;
-        }
+        if (d.limited && next == State::SetpointControlled)
+            return releaseLimit(ev,coil,room);
         if (!d.limited && d.sign < 0. && !refresh &&
             model.tg[model.retained[coil]].aircon_control_state == State::Off)
             return reject("duct_ineligible");
-        if (!ev.coolingFeasible || (d.limited && !(y[q] > aircon::onoff::kLoadDeadbandW)) ||
+        if (!ev.coolingFeasible || !(y[q] > aircon::onoff::kLoadDeadbandW) ||
             (!d.limited && y[q] > d.maximum)) return reject("duct_load");
         return Action::Verify;
     }
