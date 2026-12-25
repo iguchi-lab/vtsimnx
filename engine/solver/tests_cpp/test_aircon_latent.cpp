@@ -20,7 +20,9 @@ void testHumidityTrialCache() {
         HumidityNetworkTerms terms;
         terms.updateVertices = {room, ac};
         terms.ventNeighbors = {{ac}, {room}};
-        terms.moistureLinks.resize(2);
+        // The same off-diagonal slots receive both ventilation and
+        // material contributions, exercising duplicate coefficient accumulation.
+        terms.moistureLinks = {{{ac,.005}},{{room,.005}}};
         double mass = .24;
         auto flow = [&] {
             terms.outSum = {mass, mass};
@@ -47,6 +49,8 @@ void testHumidityTrialCache() {
                    second.factorizes == 1 && second.solutionReuse == 0, "new values refactorize without analyzing");
         expectNear(ctx.xSolved[room], fresh.xSolved[room], 1e-14, "humidity matches fresh numerical solve");
         expectNear(ctx.xSolved[ac], fresh.xSolved[ac], 1e-14, "mixing matches fresh numerical solve");
+        expectTrue((ctx.matrix-fresh.matrix).norm()==0. && (ctx.rhs-fresh.rhs).norm()==0.,
+                   "numeric-only matrix rebuild must match fresh triplet values exactly");
         network.invalidateTrialValues();
         const std::unordered_map<Vertex, double> fixed{{ac, .009}};
         const auto changed = solve(ctx, &fixed);

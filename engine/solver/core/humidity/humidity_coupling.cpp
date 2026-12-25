@@ -3,6 +3,7 @@
 #include "aircon/aircon_humidity_control.h"
 #include "core/thermal/thermal_linear_utils.h"
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <memory>
@@ -136,10 +137,10 @@ bool algebraicSignature(const HumidityNetworkTerms& terms, const FixedHumidity* 
     return true;
 }
 
-template<class AddColumn>
+template<class WriteCoefficient, class AddColumn>
 bool assembleAlgebraicRow(const HumidityNetworkTerms& terms, const FixedHumidity* fixedHumidity,
-                          Vertex v, int r, std::vector<Eigen::Triplet<double>>* trips,
-                          Eigen::VectorXd& b, AddColumn addColumn) {
+                          Vertex v, int r, Eigen::VectorXd& b,
+                          WriteCoefficient writeCoefficient, AddColumn addColumn) {
     double rhs = 0.;
     if (!fixedXOf(fixedHumidity, v, &rhs)) {
         const auto mix = terms.boundaryMix.find(v);
@@ -147,7 +148,7 @@ bool assembleAlgebraicRow(const HumidityNetworkTerms& terms, const FixedHumidity
         for (const auto& [from, weight] : mix->second)
             addColumn(r, from, -weight, rhs);
     }
-    if (trips) trips->emplace_back(r, r, 1.);
+    writeCoefficient(r,r,1.);
     b[r] = rhs;
     return true;
 }
@@ -297,11 +298,7 @@ SolveStats solveHumidityImplicitStep(const Graph& tGraph,
         return sum;
     };
 
-    auto buildMatrixAndRhs = [&](std::vector<Triplet>* tripsOut, Eigen::VectorXd& bOut) {
-        if (tripsOut) {
-            tripsOut->clear();
-            tripsOut->reserve(static_cast<size_t>(n) * 8);
-        }
+    auto buildMatrixAndRhs = [&](auto writeCoefficient, Eigen::VectorXd& bOut) {
         bOut.resize(n);
         bOut.setZero();
 
@@ -309,7 +306,7 @@ SolveStats solveHumidityImplicitStep(const Graph& tGraph,
         auto addStructural = [&](int row, Vertex colV, double coeff, double& rhsKnown) {
             auto itRow = rowByVertex.find(colV);
             if (itRow != rowByVertex.end()) {
-                if (tripsOut) tripsOut->emplace_back(row, itRow->second, coeff);
+                writeCoefficient(row,itRow->second,coeff);
             } else if (std::abs(coeff) > 0.0) {
                 rhsKnown -= coeff * ctx.xIterate[idxOf(colV)];
             }
@@ -318,14 +315,14 @@ SolveStats solveHumidityImplicitStep(const Graph& tGraph,
         for (int r = 0; r < n; ++r) {
             const Vertex v = updateVertices[static_cast<size_t>(r)];
             const size_t i = idxOf(v);
-            if (assembleAlgebraicRow(terms, fixedHumidity, v, r, tripsOut, bOut, addStructural)) continue;
+            if (assembleAlgebraicRow(terms, fixedHumidity, v, r, bOut, writeCoefficient, addStructural)) continue;
             const auto [cap, g] = moistureRow(tGraph, terms, v);
 
             const bool transient = cap > 0.0;
             if (!transient && holdInitialHumidity(terms, i, g)) {
                 // Keep zero-valued ventilation slots for the fixed sparse pattern.
                 double rhs = 0.0;
-                if (tripsOut) tripsOut->emplace_back(r, r, 1.0);
+                writeCoefficient(r,r,1.);
                 if (i < terms.ventNeighbors.size()) {
                     for (const Vertex nv : terms.ventNeighbors[i]) {
                         addStructural(r, nv, 0.0, rhs);
@@ -351,7 +348,7 @@ SolveStats solveHumidityImplicitStep(const Graph& tGraph,
                 diag += k;
                 addStructural(r, lk.first, -k, rhs);
             }
-            if (tripsOut) tripsOut->emplace_back(r, r, diag);
+            writeCoefficient(r,r,diag);
             bOut[r] = rhs;
         }
     };
@@ -359,7 +356,7 @@ SolveStats solveHumidityImplicitStep(const Graph& tGraph,
     std::uint64_t rhsSig = 0;
     // --- Level 3: coeffs unchanged → RHS only (or solution reuse) ------------
     if (coeffsSame) {
-        buildMatrixAndRhs(nullptr, ctx.rhs);
+        buildMatrixAndRhs([](int,int,double){}, ctx.rhs);
         rhsSig = hashRhsVector(ctx.rhs);
         if (ctx.rhsSignature == rhsSig &&
             ctx.solution.size() == n) {
@@ -379,13 +376,26 @@ SolveStats solveHumidityImplicitStep(const Graph& tGraph,
         ++ctx.rhsOnlySolves;
         stats.rhsOnlySolves = 1;
     } else {
-        // --- Rebuild matrix: pattern same → factorize only; else analyze+factorize ---
-        std::vector<Triplet> trips;
-        buildMatrixAndRhs(&trips, ctx.rhs);
-
-        ctx.matrix.resize(n, n);
-        ctx.matrix.setFromTriplets(trips.begin(), trips.end());
-        ctx.matrix.makeCompressed();
+        // One row assembly, three coefficient sinks. For an unchanged
+        // pattern overwrite the stored numerical values in the same order
+        // as triplet accumulation, leaving the compressed structure intact.
+        if (patternSame) {
+            std::fill_n(ctx.matrix.valuePtr(), ctx.matrix.nonZeros(), 0.);
+            buildMatrixAndRhs([&](int r,int col,double v){ctx.matrix.coeffRef(r,col)+=v;},ctx.rhs);
+            if (!ctx.matrix.isCompressed()) {
+                // A new structural slot contradicts the cached pattern.
+                ctx.analyzed = ctx.factorized = false;
+                failSolve(stats);
+                return stats;
+            }
+        } else {
+            std::vector<Triplet> trips;
+            trips.reserve(static_cast<std::size_t>(n)*8);
+            buildMatrixAndRhs([&](int r,int col,double v){trips.emplace_back(r,col,v);},ctx.rhs);
+            ctx.matrix.resize(n,n);
+            ctx.matrix.setFromTriplets(trips.begin(),trips.end());
+            ctx.matrix.makeCompressed();
+        }
 
         ctx.updateVertices = updateVertices;
         ctx.rowByVertex = std::move(rowByVertex);
