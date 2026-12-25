@@ -245,7 +245,6 @@ bool solveCoolingConstraint(Graph& graph, detail::DirectTSolverContext& ctx,
     const double k = q0 - demand(t[i] + 1., t[j] + slope[j]);
     if (!(k > 0.) || !std::isfinite(k)) return false;
     const double requested = q0 + k * (t[i] - target);
-    if (!(requested > 0.)) return false;
     // q is the cooling contribution to the room heat equation (sensible
     // for dry advection, total for moist). Keep an attainable lower end.
     auto roomAt = [&](double q) { return t[i] + (q0 - q)/k; };
@@ -256,16 +255,7 @@ bool solveCoolingConstraint(Graph& graph, detail::DirectTSolverContext& ctx,
         const double tr = roomAt(q), ts = supplyAt(q);
         return ts > -80. && feasible(tr, ts, coil(tr, ts));
     };
-    double q = std::min(requested, maxQ);
-    if (!allowed(q)) {
-        double lo = 0., hi = q;
-        for (int n = 0; n < 35; ++n) {
-            const double mid = (lo + hi) * .5;
-            if (allowed(mid)) lo = mid;
-            else hi = mid;
-        }
-        q = lo;
-    }
+    const double q = aircon::capacity::projectDuty(requested, maxQ, allowed);
     if (!(q > 0.)) return false;
     const double tr = roomAt(q), ts = supplyAt(q);
     const auto loads = coil(tr, ts);
