@@ -18,18 +18,19 @@ source-bundle.tar.gz を展開し、source.tar.gz を同じ作業場所に展開
 ```bash
 mkdir work && cd work
 tar -xzf ../source-bundle.tar.gz
+sha256sum -c --quiet SHA256SUMS
 tar -xzf source.tar.gz
 cmake -S engine/solver -B build-solver -DCMAKE_BUILD_TYPE=Release \
   -DVTSIMNX_BUILD_CPP_TESTS=OFF \
   -DEigen3_DIR="$PWD/eigen-root/usr/share/eigen3/cmake"
 cmake --build build-solver --parallel 3 --target vtsimnx_solver
 engine/build/vtsimnx_solver minimal_expanded.json output.json
-````
+```
 
-CIではソースと依存を事前に取得し、外部ネットワークを遮断した非root環境で同手順を実行する。ビルド設定だけで物理機能を削除しない。
+CIではソースと依存を事前に取得し、外部ネットワークを遮断した非root環境で同手順を実行し、短期ケースも計算する。`source-commit.txt` はソースの生成元（archive 自体には .git は含まれない）。ビルド設定だけで物理機能を削除しない。
 
 ## ビルド済み実行物
 
-`solver-only.tar.gz` を展開し、同梱の `SHA256SUMS` を確認後、`./vtsimnx_solver minimal_expanded.json output.json` を実行する。Python、管理者権限、EC2/APIキーは不要。 `build-info.txt` はソースcommit、依存版、ファイル容量、動的リンク、要求GLIBC/GLIBCXXを記録する。ログと `output.json` の status、artifact を確認する。配布物はGitHub Actions内で検証する候補であり、正式Release assetに自動公開しない。
+`solver-only.tar.gz` の実行バイナリは、通常CIのC++テストを通過した `solver-release` とバイト単位で同一とする（軽量ソースビルドの実行ファイルに置換しない）。展開し、同梱の `SHA256SUMS` を確認後、`./vtsimnx_solver minimal_expanded.json output.json` を実行する。Python、管理者権限、EC2/APIキーは不要。 `build-info.txt` はソースcommit、依存版、ファイル容量、動的リンク、要求GLIBC/GLIBCXXを記録する。再ビルドではコンパイラやビルド環境により実行速度が異なり得るため、速度基準は通常CIの実行物とする。ログと `output.json` の status、artifact を確認する。配布物はGitHub Actions内で検証する候補であり、正式Release assetに自動公開しない。
 
 raw JSON からモデルを展開する場合は [local CLI](../RUN_FASTAPI.md) を使う。rawと展開済みJSONを混同しない。

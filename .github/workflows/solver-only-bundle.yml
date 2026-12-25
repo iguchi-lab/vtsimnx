@@ -1,11 +1,6 @@
 name: Solver-only offline source/runtime bundle
 on:
-  workflow_dispatch:
-  pull_request:
-    paths:
-      - '.github/workflows/solver-only-bundle.yml'
-      - 'engine/docs/solver_only.md'
-      - 'examples/solver_only/minimal_expanded.json'
+  workflow_call:
 permissions:
   contents: read
 jobs:
@@ -15,6 +10,10 @@ jobs:
       EIGEN_DEB_VERSION: 3.4.0-4build0.1
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: solver-release
+          path: ${{ runner.temp }}/tested-solver
       - name: Stage compiler and CMake on the CI runner (not part of offline build)
         run: sudo apt-get install -y --no-install-recommends build-essential cmake
       - name: Stage explicit source and dependency
@@ -27,7 +26,7 @@ jobs:
           dpkg-deb -x libeigen3-dev_*.deb eigen-root
           sha256sum libeigen3-dev_*.deb > eigen-deb.sha256
           rm libeigen3-dev_*.deb
-          git -C "$GITHUB_WORKSPACE" archive --format=tar.gz -o "$PWD/source.tar.gz" HEAD engine/solver engine/archenv engine/acmodel LICENSE
+          git -C "$GITHUB_WORKSPACE" archive --format=tar.gz -o "$PWD/source.tar.gz" HEAD engine/solver engine/archenv engine/acmodel LICENSE pyproject.toml
           cp "$GITHUB_WORKSPACE/examples/solver_only/minimal_expanded.json" .
           cp "$GITHUB_WORKSPACE/engine/docs/solver_only.md" README.md
           git -C "$GITHUB_WORKSPACE" rev-parse HEAD > source-commit.txt
@@ -39,6 +38,7 @@ jobs:
           cp minimal_expanded.json README.md "$root/runtime/"
           printf 'Eigen package %s\n' "$EIGEN_DEB_VERSION" > "$root/runtime/build-info.txt"
           cat source-commit.txt >> "$root/runtime/build-info.txt"
+          (find eigen-root -type f -print0 | sort -z | xargs -0 sha256sum; sha256sum source.tar.gz source-commit.txt minimal_expanded.json README.md eigen-deb.sha256) > SHA256SUMS
           tar -czf "$root/source-bundle.tar.gz" -C "$root/source" .
       - name: Build from source bundle offline as unprivileged user
         run: |
@@ -49,13 +49,17 @@ jobs:
           set -eu
           cd "$1"
           test "$(id -u)" != 0
+          sha256sum -c --quiet SHA256SUMS
           tar -xzf source.tar.gz
           cmake -S engine/solver -B build-solver -DCMAKE_BUILD_TYPE=Release -DVTSIMNX_BUILD_CPP_TESTS=OFF -DEigen3_DIR:PATH="$PWD/eigen-root/usr/share/eigen3/cmake"
           grep -F "Eigen3_DIR:PATH=$PWD/eigen-root/usr/share/eigen3/cmake" build-solver/CMakeCache.txt
           /usr/bin/time -v -o build-time.txt cmake --build build-solver --parallel 3 --target vtsimnx_solver
           SH
           sudo unshare --net -- runuser -u "$(id -un)" -- env -i HOME="$HOME" PATH=/usr/bin:/bin bash "$root/build.sh" "$root/clean-build"
-          install -m 755 "$root/clean-build/engine/build/vtsimnx_solver" "$root/runtime/vtsimnx_solver"
+          sudo unshare --net -- runuser -u "$(id -un)" -- env -i HOME="$HOME" PATH=/usr/bin:/bin bash -c 'cd "$1"; engine/build/vtsimnx_solver minimal_expanded.json source-output.json' _ "$root/clean-build"
+          # Distribute the exact solver that passed the ordinary C++ test job.
+          install -m 755 "$RUNNER_TEMP/tested-solver/vtsimnx_solver" "$root/runtime/vtsimnx_solver"
+          cmp "$RUNNER_TEMP/tested-solver/vtsimnx_solver" "$root/runtime/vtsimnx_solver"
           {
             uname -sm
             ldd --version | head -n1
@@ -63,6 +67,10 @@ jobs:
             stat -c '%s bytes' "$root/runtime/vtsimnx_solver"
             ldd "$root/runtime/vtsimnx_solver"
             readelf --version-info "$root/runtime/vtsimnx_solver" | grep -oE 'GLIBC(XX)?_[0-9.]+' | sort -Vu
+            echo "Runtime binary: unchanged solver-release artifact from the C++ test job"
+            echo "Separate offline source build:"
+            c++ --version | head -n1
+            cmake --version | head -n1
             cat "$root/clean-build/build-time.txt"
           } >> "$root/runtime/build-info.txt"
           (cd "$root/runtime" && sha256sum vtsimnx_solver minimal_expanded.json build-info.txt > SHA256SUMS)
@@ -77,16 +85,17 @@ jobs:
           cd "$root/clean-run"
           sha256sum -c SHA256SUMS
           sudo unshare --net -- runuser -u "$(id -un)" -- env -i HOME="$HOME" PATH=/usr/bin:/bin ./vtsimnx_solver minimal_expanded.json output.json
-          python3 - <<'PY'
-          import json,struct
+          python3 - "$root/clean-build/source-output.json" <<'PY'
+          import json,struct,sys
           from pathlib import Path
-          o=json.load(open("output.json"))
-          assert o["status"]=="ok" and o["metrics"]["solve_timesteps"]==3
-          a=Path(o["artifact_dir"])
-          s=json.load(open(a/"schema.json"))["series"]["thermal_temperature"]
-          data=(a/"thermal.temperature.f32.bin").read_bytes()
-          values=struct.unpack("<"+"f"*(len(data)//4),data)
-          assert all(values[i*len(s["keys"])+s["keys"].index("room")]==v for i,v in enumerate((10,12,14)))
+          for path in (Path("output.json"), Path(sys.argv[1])):
+              o=json.load(path.open())
+              assert o["status"]=="ok" and o["metrics"]["solve_timesteps"]==3
+              a=path.parent/o["artifact_dir"]
+              s=json.load((a/"schema.json").open())["series"]["thermal_temperature"]
+              data=(a/"thermal.temperature.f32.bin").read_bytes()
+              values=struct.unpack("<"+"f"*(len(data)//4),data)
+              assert all(values[i*len(s["keys"])+s["keys"].index("room")]==v for i,v in enumerate((10,12,14)))
           print("OFFLINE661 build and runtime passed, exact three temperatures")
           PY
       - uses: actions/upload-artifact@v4
