@@ -78,6 +78,7 @@ def test_stop_trial_keeps_newton_available(ambient, target, mode, tmp_path, monk
         profile = out["metrics"].get("auto_stop_trial")
         if name == "auto":
             assert profile["steps"] == steps
+            assert profile["reused_steps"] == 0
             assert profile["trial_coupled_iterations"] > 0
             assert profile["main_coupled_iterations"] == out["metrics"]["coupled_iterations"]
             assert np.isfinite(profile["trial_ms"]) and profile["trial_ms"] > 0
@@ -116,3 +117,44 @@ def test_dual_invalid(changes):
     raw["aircon"][0].update(changes)
     with pytest.raises((ValueError, ValidationError), match="setpoint"):
         build_config(raw, output_path=None, add_surface=False, add_aircon=True)
+
+
+@pytest.mark.parametrize("moist", [False, True])
+@pytest.mark.parametrize("heat", [20., 21.])
+def test_reuse_stopped_trial_matches_off_replay(moist, heat, tmp_path, monkeypatch):
+    steps = 8
+    raw = case("temperature_priority", count=steps, x=.005, outside_t=24., moist=moist)
+    _configure_room(raw, 3600, True, 24., .005, 50., .2, heat, [0] * steps, "rh95")
+    raw["nodes"][0]["t"] = [23., 24., 25., 24., 23., 25., 24., 23.]
+    raw["nodes"][0]["x"] = [.005, .006, .007, .006, .005, .007, .006, .005]
+    unit = raw["aircon"][0]
+
+    def solve(name):
+        out, art = _run(raw, None, tmp_path / name, monkeypatch)
+        assert out["status"] == "ok"
+        result = {field: read_series(art, out, field, key) for field, key in [
+            ("thermal_temperature", "room"), ("humidity_x", "room"),
+            ("vent_pressure", "room"), ("vent_mass_flow_rate", "AC->room"),
+            ("aircon_operating_mode", "AC"), ("aircon_sensible_heat", "AC"),
+            ("aircon_latent_heat", "AC"), ("aircon_power", "AC"),
+        ]}
+        return out["metrics"], result
+
+    _, explicit = solve("off")
+    del unit["pre_temp"]
+    unit.update(mode="AUTO", heating_setpoint=heat, cooling_setpoint=27.)
+    metrics, actual = solve("auto")
+    profile = metrics["auto_stop_trial"]
+    assert profile["steps"] == steps
+    # With a different initial requested setpoint the first prediction is
+    # deliberately discarded. After the OFF step both setpoints agree.
+    assert profile["reused_steps"] == steps - int(heat != 20.), profile
+    assert profile["reused_coupled_iterations"] > 0
+    assert profile["main_coupled_iterations"] + profile["reused_coupled_iterations"] == metrics["coupled_iterations"]
+    assert profile["trial_pressure_solve_calls"] >= profile["reused_pressure_solve_calls"]
+    if heat == 20.:
+        assert profile["main_coupled_iterations"] == 0
+        assert profile["main_ms"] == 0
+    np.testing.assert_array_equal(actual["aircon_operating_mode"], np.zeros(steps))
+    for field in actual:
+        np.testing.assert_allclose(actual[field], explicit[field], atol=1e-6, rtol=1e-6, err_msg=field)
