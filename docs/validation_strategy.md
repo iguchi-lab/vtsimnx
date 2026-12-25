@@ -37,6 +37,13 @@
 | 空調 ON/OFF 境界 | `physics-regression` | `tests_py/physics/test_hvac_onoff.py` |
 | 収束しにくい圧力網 | `physics-regression` | `tests_py/physics/test_stiff_pressure.py` |
 | ゼロ容量・極端抵抗 | `physics-regression` | `tests_py/physics/test_extreme_params.py` |
+| 圧力・温度の同時求解と逐次法の一致、独立の収支 | `physics-regression` | `tests_py/physics/test_dry_coupling_default.py` |
+| 縮約 PTX（ダクト機、複数ダクト、暖冷房の混在、濃度） | `physics-regression` | `tests_py/physics/test_reduced_ptx_duct.py`、`test_reduced_ptx_multi_duct.py`、`test_ptx_mixed_fleet.py`、`test_ptx_concentration.py` |
+| 湿度依存密度と乾き空気の輸送 | `physics-regression` | `tests_py/physics/test_moist_ventilation_density.py` |
+| 質量流量収支と湿気の保存 | `physics-regression` | `tests_py/physics/test_vent_mass_balance.py` |
+| 熱交換換気の熱・水分・質量の収支 | `physics-regression` | `tests_py/physics/test_hrv_mass_recovery.py` |
+| 発湿・材料の吸放湿のエンタルピー | `physics-regression` | `tests_py/physics/test_vapour_source_enthalpy.py`、`test_material_enthalpy.py` |
+| 弱い隙間・多数室の圧力 | `physics-regression` | `tests_py/physics/test_weak_pressure_gradient.py`、`test_sparse_pressure.py` |
 | 時間刻み変更時の収束性 | `physics-regression` | `tests_py/physics/test_timestep_convergence.py` |
 | 換気・熱・湿度の解析解（関数単位） | `cpp-solver` | `vtsimnx_solver_cpp_test_core_physics_known_solutions` |
 
@@ -67,6 +74,17 @@ golden 一致だけでは誤った結果を固定しうるため、テストご�
   `engine/tests_py/physics/test_transport_conservation.py`で総量保存、HRV伝達、除去、刻み細分化を独立に検査する。
 - 熱流出力は枝種別で符号と意味が異なる。とくに移流の温度差由来の出力を伝導と同じ反対称流束として加算しない。
 
+## 年間計算の比較
+
+標準住宅の年間計算を、版の間または解法の間で比べ、完走、室の熱・水分・換気の収支、コイルの収支、能力、飽和を独立に検査しています。新旧の一致と収支の成立は、実測に対する精度を保証しません。
+
+| 対象 | 条件 | 結果 |
+|---|---|---|
+| v2.4.0 と v2.3.0 | 東京2025年、全館・個別、等級4〜7、隙間0〜8倍、顕熱・湿り空気、湿度依存密度8条件を含む計104条件 | [v2.4.0 のリリース記録](releases/v2.4.0.md#最終候補の年間104条件2026-12-25確認)、[条件別CSV](records/tokyo_v2.4.0_comparison.csv) |
+| v2.3.0 と v2.2.1 | 東京2025年、顕熱方式48条件 | [記録](records/tokyo_v2.3.0.md) |
+
+通年 AUTO（暖房・冷房の設定温度を分ける運転）は、東京の標準住宅の個別・全館各1条件でだけ確認しています（[#748](https://github.com/iguchi-lab/vtsimnx/issues/748)）。
+
 ## BF・Ao/Afの熱水分交換（2026-11-15）
 
 基準BF=0.1の風量補正、BF固定、Ao/AfのNTU近似を含む5方式を、全館空調1台の既存比較住宅で年間6条件ずつ検証した。
@@ -92,7 +110,7 @@ KLU / DirectT キャッシュ等の改善を継続監視するため、代表ケ
 - 空調再計算回数（ログ `再計算を実行します`）
 - artifact サイズ
 
-厳密な合否はランナー揺らぎで不安定なため、当初は **履歴 JSON の artifact 保存** と **baseline 比で大幅退行時の WARNING** のみとします（ジョブは計測成功で緑）。
+LU 再構築回数と空調再計算回数が baseline より大幅に増えた場合は不合格にします。壁時計・メモリ・artifact サイズは計算機の混雑で変わるため、大幅な退行でも WARNING だけとします。履歴 JSON は artifact に保存します。
 
 ```bash
 cd engine
@@ -130,7 +148,7 @@ baseline 更新: `tests_py/perf/baselines/representative.json` を意図的な�
 - **比較誤差**: 既存手法との差（時系列・統計指標）
 - **再現性**: 同条件再計算での一致性
 - **収束**: ログ上の収束フラグと反復回数
-- **性能**: baseline 比の大幅退行警告（当初は非 fatal）
+- **性能**: baseline 比の大幅退行（回数は不合格、時間は警告）
 
 しきい値はケース種別ごとに定義し、検証ケース追加時に更新します（`tests_py/physics/tolerances.py`）。
 

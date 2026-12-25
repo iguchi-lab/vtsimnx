@@ -1,6 +1,6 @@
 # 換気の質量流量収支をオプトインで入れる（#155 第3段）
 
-[設計案](vent_mass_flow_design_2026-12-14.md)の §2〜§6 を実装した。`simulation.ventilation_balance: "mass"` で、圧力の残差・受理判定と熱・湿気の移流を同時に質量流量へ切り替える。既定は `"volume"` のままで、既定の切替えと開口係数の密度の既定値は第4段で判断する。現行の仕様は[第七章 §2.2](../specification/07_ventilation.md#22-質量流量収支オプトイン)に従う。
+[設計案](vent_mass_flow_design_2026-12-14.md)の §2〜§6 を実装した。`simulation.ventilation_balance: "mass"` で、圧力の残差・受理判定と熱・湿気の移流を同時に質量流量へ切り替える。既定は `"volume"` のままで、既定の切替えと開口係数の密度の既定値は第4段で判断する。現行の仕様は[第七章 §2.2](../specification/07_ventilation.md#22-質量流量収支)に従う。
 
 ## 実装
 

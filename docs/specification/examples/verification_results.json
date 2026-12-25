@@ -1,9 +1,9 @@
 {
-  "verified_at_utc": "2026-09-16T22:05:41.397169+00:00",
-  "python": "3.12.14",
-  "pandas": "3.0.1",
-  "numpy": "2.3.5",
-  "target_commit": "07a2181cec92029f841c4be63fe5c0932ba95ece",
+  "verified_at_utc": "2026-12-25T01:12:09.146346+00:00",
+  "python": "3.13.18",
+  "pandas": "2.3.3",
+  "numpy": "2.5.3",
+  "target_commit": "c1de9d236332c4d5753252291a7f160b944d9bbd",
   "cpp_solver_executed": false,
   "http_executed": false,
   "checks": [
@@ -47,7 +47,7 @@
       "id": "SPEC-02-001",
       "method": "actual_helper",
       "status": "passed",
-      "details": "Series, DataFrame and non-finite floats"
+      "details": "Series, DataFrame; non-finite array items become null, scalars rejected"
     },
     {
       "id": "SPEC-02-002",
@@ -91,7 +91,8 @@
       "method": "arithmetic_only",
       "status": "passed",
       "details": {
-        "hrv_W_when_exhaust_zero": 1690.0800000000002
+        "hrv_W": 845.04,
+        "hrv_W_when_exhaust_zero": 0.0
       }
     },
     {

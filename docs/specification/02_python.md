@@ -49,7 +49,8 @@ simulation.warmup を指定した計算では、結果系列の先頭の助走�
 | Python の値 | 変換先 |
 |---|---|
 | None、bool、int、str、有限 float | その値 |
-| float の NaN・±Inf | None（JSON の null） |
+| 配列・Series・DataFrame・ndarray の要素である float の NaN・±Inf | None（JSON の null） |
+| 辞書の値など、単独の float の NaN・±Inf | ValueError。キーの位置を示す。未指定と区別できないため null にしない |
 | datetime、date | ISO 文字列 |
 | Path | パス文字列 |
 | Series、Index、ndarray、tuple | 配列（要素を再帰変換） |
@@ -82,3 +83,4 @@ SPEC-02-001：入力のコピーと正規化順。SPEC-02-002：時刻変換。�
 2026-09-17：クライアント契約とモジュールの役割を初稿化。
 2026-12-05（0.3）：外皮性能・標準住宅モジュール、NaT の null 化、助走行の除去を追記。
 2026-12-12（0.4）：対象 commit と照合し、他章の改訂に関係する記述を修正。
+2026-12-25：§3 の非有限値の扱いを、2026-12-13（`d6545fb`）からの現行の動作へ修正。

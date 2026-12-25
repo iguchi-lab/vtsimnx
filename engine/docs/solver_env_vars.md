@@ -41,6 +41,8 @@
 | `VTSIMNX_NEWTON_PROFILE` | 1: Newton試行の内訳 |
 | `VTSIMNX_TIMINGS` | 設定されている場合、計測情報を記録（入力ログ設定からも有効化可能） |
 
+上の表は、出力に記録する環境変数の一覧である。これとは別に、`VTSIMNX_DATA_PROFILE=1` を指定すると、入力更新・状態の保存と復元・求解・収集・書込みなどの処理別の時間を `timings` に加える（[計測の記録](../../docs/records/data_profile_420.md)）。計測だけの設定で結果に影響せず、環境変数の記録には含まれない。
+
 ## 出力への記録
 
 ソルバ出力JSONの `solver_provenance` は成功時・エラー時に追加される。APIの成果物 `manifest.json` にも出力の一部として保存される。
