@@ -89,6 +89,21 @@ def test_fan_only_approach(method, tmp_path, monkeypatch):
         out, art = run_from_raw(raw_config=raw, run_id="fan" + flag, tmp_base_dir=tmp_path,
                                 add_aircon=True, add_capacity=False, add_surface=False,
                                 add_moisture_capacity=False, log_verbosity=0)
+        # A dry coil with only roundoff-sized sensible heat must consume
+        # fan electricity, not the finite compressor-power limit at Q -> 0+.
+        qs = np.asarray(read_series(art, out, "aircon_sensible_heat", "AC"))
+        ql = np.asarray(read_series(art, out, "aircon_latent_heat", "AC"))
+        flow = np.asarray(read_series(art, out, "vent_flow_rate", "return->AC"))
+        mode = np.asarray(read_series(art, out, "aircon_operating_mode", "AC"))
+        power = np.asarray(read_series(art, out, "aircon_power", "AC"))
+        cop = np.asarray(read_series(art, out, "aircon_cop", "AC"))
+        fan_only = (mode == 2) & (flow > 1e-5) & (qs + ql <= 1e-9)
+        if method in ("bf", "coil_aoaf"):
+            assert fan_only.any(), "regression must exercise powered circulation with zero coil heat"
+        spec = raw["aircon"][0]["ac_spec"]
+        expected_fan_w = 1000 * spec["P_fan"]["cooling"]["rtd"] * flow / spec["V_inner"]["cooling"]["dsgn"]
+        np.testing.assert_allclose(power[fan_only], expected_fan_w[fan_only], atol=1e-4, rtol=0.)
+        np.testing.assert_array_equal(cop[fan_only], 0.)
         counts.append(out["metrics"]["aircon_recalc_total"])
         results.append([read_series(art, out, name, key) for name, key in (
             ("thermal_temperature", "room"), ("humidity_x", "room"),

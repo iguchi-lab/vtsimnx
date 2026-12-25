@@ -6,7 +6,7 @@
 #include "core/thermal/thermal_direct_internal.h"
 
 // DirectT: Cholesky の解の残差が大きいとき、最初の求解でもキャッシュ再利用でも
-// LU（KLU 有効時は KLU）へ切り替えて解けること。
+// LUへ切り替えて解けること。
 // Cholesky で解けた行列は LU を分解していないので、キャッシュ側でも分解から行う。
 
 namespace {
@@ -78,7 +78,7 @@ void testCachedCholeskyFallsBackToLu() {
     std::string cachedMethod;
     const bool cachedOk = solveWithCachedFactorization(ctx, b, y, tolerance, log, cachedMethod);
     expectTrue(cachedOk, "cached solve falls back to LU instead of failing (log=" + log.str() + ")");
-    expectTrue(cachedMethod == "LU(cached-fallback)" || cachedMethod == "KLU(cached-fallback)",
+    expectTrue(cachedMethod == "LU(cached-fallback)",
                "cached fallback label (method=" + cachedMethod + ")");
     expectNear(y[0], 1.0, 1e-12, "cached fallback solution x0");
     expectNear(y[1], 1.0, 1e-12, "cached fallback solution x1");
@@ -103,19 +103,16 @@ void testFullCholeskyFallbackStillWorks() {
     std::string method2;
     const bool ok = solveSparseDirect(ctx, system, x2, tolerance, log, method2);
     expectTrue(ok, "full solve falls back to LU (log=" + log.str() + ")");
-    expectTrue(method2 == "LU(fallback)" || method2 == "KLU(fallback)",
+    expectTrue(method2 == "LU(fallback)",
                "full fallback label (method=" + method2 + ")");
     expectNear(x2[0], 1.0, 1e-12, "full fallback solution x0");
     expectNear(x2[1], 1.0, 1e-12, "full fallback solution x1");
 }
 
-#if defined(VTSIMNX_USE_KLU) && (VTSIMNX_USE_KLU)
-// 値だけ変わった行列は前回のピボット順で分解し直す。その順序で条件が悪いときは、
-// ピボット選択からやり直して正しい解を返す。
-void testKluRefactorKeepsAccuracy() {
+// 値だけ変わった非対称行列は記号解析を再利用し、数値分解を更新する。
+void testLuValueUpdatesKeepAccuracy() {
     using namespace ThermalSolverLinearDirect::detail;
     DirectTSolverContext ctx;
-    ctx.luBackendState = 1;
     std::ostringstream log;
     LinearSystem system;
     system.initWithPattern({{0, 1}, {0, 1}});
@@ -131,22 +128,19 @@ void testKluRefactorKeepsAccuracy() {
         expectNear(x[1], 2.0, 1e-12, label + " x1");
     };
     solve(4.0, 1.0, 2.0, 3.0, "first factorization");
-    expectTrue(!ctx.klu.refactored, "first factorization selects pivots");
+    expectTrue(ctx.stats.patternRebuild == 1 && ctx.stats.luFactorize == 1, "first factorization");
     solve(5.0, 1.0, 2.0, 4.0, "well-conditioned update");
-    expectTrue(ctx.klu.refactored, "value-only update reuses the pivot order");
+    expectTrue(ctx.stats.patternRebuild == 1 && ctx.stats.luFactorize == 2, "value-only update reuses symbolic analysis");
     solve(1e-17, 1.0, 2.0, 1.0, "update that makes the old pivot unusable");
-    expectTrue(!ctx.klu.refactored, "unusable pivot order falls back to a fresh factorization");
+    expectTrue(ctx.stats.patternRebuild == 1 && ctx.stats.luFactorize == 3, "near-zero initial pivot is handled");
 }
-#endif
 
 } // namespace
 
 int main() {
     testCachedCholeskyFallsBackToLu();
     testFullCholeskyFallbackStillWorks();
-#if defined(VTSIMNX_USE_KLU) && (VTSIMNX_USE_KLU)
-    testKluRefactorKeepsAccuracy();
-#endif
+    testLuValueUpdatesKeepAccuracy();
     if (g_failures == 0) {
         std::cout << "[OK] test_thermal_direct_lu_fallback\n";
         return 0;

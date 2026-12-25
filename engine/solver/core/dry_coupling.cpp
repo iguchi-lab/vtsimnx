@@ -1781,7 +1781,7 @@ struct TrialCandidate {
         if (plan.valid && (!result.reusedWallFactor ||
             !plan.matches(ctx.topology.parameterIndexToVertex.size(),
                 ThermalSolverLinearDirect::detail::computeCoeffSignatureBreakdown(
-                    thermal.getGraph(),ctx.topology).enableSig,false))) {
+                    thermal.getGraph(),ctx.topology).enableSig,model.moist.enabled))) {
             plan.valid = false;
             ctx.schur.reset();
         }

@@ -436,7 +436,7 @@ void detail::ensureThermalTopology(ThermalNetwork& network, detail::DirectTSolve
             if (graph[v].getTypeCode() == VertexProperties::TypeCode::Layer) ++layers;
         }
         ctx.topology.preferCondensation = preferThermalCondensation(
-            ctx.topology.nodeNames.size(), layers, !ctx.topology.airconVertices.empty());
+            ctx.topology.nodeNames.size(), layers);
     }
 
     const size_t n = ctx.topology.nodeNames.size();

@@ -19,6 +19,11 @@
 #include <stdexcept>
 
 namespace {
+// Roundoff-sized positive coil heat (e.g. from T_in - T_out) must not
+// enter the compressor efficiency curve. This cutoff is only for power
+// reporting at numerical zero; it does not change load, control or balance.
+constexpr double kCompressorNumericalZeroW = 1e-9;
+
 // No default extrapolation. The requested upper bound is a study limit,
 // not a change to the manufacturer's operating domain.
 bool allowHotDuctInlet(double inlet) {
@@ -51,7 +56,7 @@ std::pair<double, double> AirconController::estimatePowerAndCOPForAircon(
     if (!model) throw std::runtime_error("初期化済みモデルがありません");
     // No compressor load: account only for intentional ventilation and reheat.
     const double totalHeatW = aircon::latent::totalHeatCapacity(loads);
-    if (!nodeProps.on || !(totalHeatW > 0.0)) {
+    if (!nodeProps.on || !(totalHeatW > kCompressorNumericalZeroW)) {
         double fanPowerW = 0.0;
         if (auto* duct = dynamic_cast<acmodel::DuctCentralModel*>(model)) {
             // A stopped fan may still admit passive pressure-driven flow.
