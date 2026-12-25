@@ -1514,9 +1514,25 @@ bool valid(const Vec& y, int nt, bool duct = false) {
     return y.allFinite() && t.minCoeff() > -80 && t.maxCoeff() < 120;
 }
 
+// Newton step. An empty vector means a singular Jacobian. Partial pivoting
+// serves the regular case. It does not reveal rank, so a small pivot or a
+// non-finite step is decided by the full-pivoting factorization as before.
+Vec newtonStep(const Evaluation& ev, int size) {
+    const Eigen::PartialPivLU<Mat> partial(ev.jac.topLeftCorner(size,size));
+    const auto pivots = partial.matrixLU().diagonal().cwiseAbs();
+    const double largest = pivots.maxCoeff();
+    if (std::isfinite(largest) && pivots.minCoeff() > 1e-13 * largest) {
+        Vec step = partial.solve(-ev.residual.head(size));
+        if (step.allFinite()) return step;
+    }
+    const Eigen::FullPivLU<Mat> full(ev.jac.topLeftCorner(size,size));
+    if (!full.isInvertible()) return {};
+    return full.solve(-ev.residual.head(size));
+}
+
 bool improve(const Model& model, Vec& y, Evaluation& ev, int size, Result& result) {
-    Eigen::FullPivLU<Mat> lu(ev.jac.topLeftCorner(size,size));
-    if (!lu.isInvertible()) {
+    const Vec d = newtonStep(ev, size);
+    if (!d.size()) {
         // At duct startup the supply can have zero flow and no thermal
         // anchor until a pressure differential is established.
         // A stopped coil may temporarily have outflow but no inflow while
@@ -1533,7 +1549,6 @@ bool improve(const Model& model, Vec& y, Evaluation& ev, int size, Result& resul
         }
         return improve(model, y, ev, model.np, result);
     }
-    const Vec d = lu.solve(-ev.residual.head(size));
     const bool coupled = size == y.size();
     for (double scale = 1.; scale >= 1./65536; scale *= 0.5) {
         Vec candidate = y;
