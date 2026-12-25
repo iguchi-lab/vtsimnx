@@ -43,7 +43,8 @@ std::pair<double, double> AirconController::estimatePowerAndCOPForAircon(
     const VertexProperties& nodeProps,
     const FlowRateMap& flowRates,
     std::ostream& logs,
-    bool logDetail) const {
+    bool logDetail,
+    double* ratedCopEstimateW) const {
     // Ideal room load reports Qs/Ql only; equipment power is out of scope.
     if (aircon::humidity_control::idealRoomLoad(nodeProps)) return {0.0, 0.0};
     auto context = prepareRuntimeContext(airconKey, thermalNetwork, nodeProps, flowRates);
@@ -167,6 +168,7 @@ std::pair<double, double> AirconController::estimatePowerAndCOPForAircon(
                 result.COP = cop;
                 result.power = estimated;
                 result.valid = true;
+                if (ratedCopEstimateW) *ratedCopEstimateW = estimated * 1000.;
             }
         }
     }
@@ -198,7 +200,8 @@ std::pair<double, double> AirconController::estimatePowerAndCOPForAircon(
 AirconController::PowerOutputs AirconController::evaluatePowerOutputs(
     ThermalNetwork& thermalNetwork, const FlowRateMap& flowRates, std::ostream& logs, bool logDetail) const {
     const auto& keys = getAirconKeys();
-    PowerOutputs out{std::vector<double>(keys.size()), std::vector<double>(keys.size())};
+    PowerOutputs out{std::vector<double>(keys.size()), std::vector<double>(keys.size()),
+                     std::vector<double>(keys.size())};
     for (size_t i = 0; i < keys.size(); ++i) {
         const std::string& airconKey = keys[i];
         const auto& nodeProps = thermalNetwork.getGraph()[unitVertex(thermalNetwork, i)];
@@ -207,7 +210,8 @@ AirconController::PowerOutputs AirconController::evaluatePowerOutputs(
         }
         try {
             const auto [powerW, cop] = estimatePowerAndCOPForAircon(
-                airconKey, thermalNetwork, nodeProps, flowRates, logs, logDetail);
+                airconKey, thermalNetwork, nodeProps, flowRates, logs, logDetail,
+                &out.ratedCopEstimateW[i]);
             out.powerW[i] = powerW;
             out.cop[i] = cop;
         } catch (const std::exception& e) {
@@ -222,7 +226,9 @@ AirconController::PowerOutputs AirconController::collectPowerOutputs(
     ThermalNetwork& network, const FlowRateMap& flows, std::ostream& logs) const {
     // 詳細ログは機器モデルが両方の呼出しで出力する。従来の順序と件数を維持する。
     if (logVerbosity_ >= 2) {
-        return {calculatePowerValues(network, flows, logs), calculateCOPValues(network, flows, logs)};
+        auto out = evaluatePowerOutputs(network, flows, logs, true);
+        out.cop = calculateCOPValues(network, flows, logs);
+        return out;
     }
     return evaluatePowerOutputs(network, flows, logs, true);
 }
