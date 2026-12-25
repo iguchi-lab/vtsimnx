@@ -8,6 +8,57 @@ using namespace aircon_test;
 
 namespace {
 
+void testHumidityTrialCache() {
+    using namespace core::humidity;
+    for (bool probe : {false, true}) {
+        HumidityNetwork network;
+        auto& ctx = probe ? network.humidistatSolverContext() : network.humiditySolverContext();
+        Graph graph;
+        const Vertex room = boost::add_vertex(graph), ac = boost::add_vertex(graph);
+        graph[room].type = "normal"; graph[room].v = 50.; graph[room].calc_x = true;
+        graph[ac].type = "aircon";
+        HumidityNetworkTerms terms;
+        terms.updateVertices = {room, ac};
+        terms.ventNeighbors = {{ac}, {room}};
+        terms.moistureLinks.resize(2);
+        double mass = .24;
+        auto flow = [&] {
+            terms.outSum = {mass, mass};
+            terms.inflow = {{{ac, mass}}, {{room, mass}}};
+        };
+        auto initialize = [](HumiditySolverContext& c) {
+            c.xN = c.xIterate = c.xSolved = {.012, .008};
+        };
+        auto solve = [&](HumiditySolverContext& c, const std::unordered_map<Vertex, double>* fixed = nullptr) {
+            initialize(c);
+            return solveHumidityImplicitStep(graph, terms, 3600., 1e-10, c, fixed);
+        };
+        flow();
+        const auto first = solve(ctx);
+        expectTrue(first.converged && first.patternAnalyzes == 1 && first.factorizes == 1, "initial humidity factor");
+        network.invalidateTrialValues();
+        expectTrue(ctx.analyzed && !ctx.factorized && ctx.solution.size() == 0, "rollback keeps symbolic analysis only");
+        mass = .12;
+        flow();
+        const auto second = solve(ctx);
+        HumiditySolverContext fresh;
+        const auto reference = solve(fresh);
+        expectTrue(second.converged && reference.converged && second.patternAnalyzes == 0 &&
+                   second.factorizes == 1 && second.solutionReuse == 0, "new values refactorize without analyzing");
+        expectNear(ctx.xSolved[room], fresh.xSolved[room], 1e-14, "humidity matches fresh numerical solve");
+        expectNear(ctx.xSolved[ac], fresh.xSolved[ac], 1e-14, "mixing matches fresh numerical solve");
+        network.invalidateTrialValues();
+        const std::unordered_map<Vertex, double> fixed{{ac, .009}};
+        const auto changed = solve(ctx, &fixed);
+        expectTrue(changed.converged && changed.patternAnalyzes == 1 && changed.factorizes == 1,
+                   "different prescribed humidity pattern must reanalyze");
+        expectNear(ctx.xSolved[ac], .009, 1e-14, "prescribed boundary after rollback");
+        network.invalidateCaches();
+        expectTrue(!ctx.analyzed && !ctx.factorized, "full invalidation still discards symbolic analysis");
+    }
+}
+
+
 // Use the actual common water matrix and coil law. Independently
 // bisect the scalar water/coil intersection using its two-node balance.
 void testCoilWaterResponseAndRoot() {
@@ -543,6 +594,7 @@ void testHumidityTargetUsesRoomTemperature() {
 int main() {
     testCoilWaterResponseAndRoot();
     testReducedCoilSensitivity();
+    testHumidityTrialCache();
     testReducedCoolingFleetWater();
     testNearlyDryCoilIsExactPassthrough();
     testHumidityTargetUsesRoomTemperature();

@@ -7,6 +7,8 @@ enum class ThermalChange {
     RhsOnly,
     // 疎パターンは不変で行列の値が変わる。
     Values,
+    // 試行の空調・温湿度・流量の状態だけが変わる。壁体の固定係数は不変。
+    AirconValues,
     // 疎パターンが変わりうる、または何が変わったか特定できない（例: 試行の巻き戻し）。
     Pattern,
 };

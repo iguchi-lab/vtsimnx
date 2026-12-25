@@ -48,6 +48,22 @@ std::vector<double> HumidityNetwork::collectOutputValues(ConstNodeStateView node
     return values;
 }
 
+void HumidityNetwork::invalidateTrialValues() {
+    // Do not reuse a discarded trial's numerical factors or solution.
+    // The next solve checks the existing pattern signature and refactorizes.
+    // The graph's static node/output ordering has not changed.
+    for (auto* ctx : {humidistatSolverContext_.get(), humiditySolverContext_.get()}) {
+        if (!ctx) continue;
+        ctx->fixedHumidityVertices.clear();
+        ctx->factorized = false;
+        ctx->coefficientSignature = 0;
+        ctx->rhsSignature = 0;
+        ctx->rhs.resize(0);
+        ctx->solution.resize(0);
+        ctx->lastRelativeResidual = 0.;
+    }
+}
+
 void HumidityNetwork::invalidateCaches() {
     nodeIndexInitialized = false;
     cachedGraphPtr_ = nullptr;
