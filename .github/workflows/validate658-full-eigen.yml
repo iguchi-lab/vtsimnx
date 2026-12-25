@@ -1,0 +1,340 @@
+name: KLU vs Eigen full annual and build comparison
+on:
+  push:
+    branches: ["validation/658-full-eigen-compare"]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      PYTHONPATH: ".:engine"
+      PYTHONHASHSEED: "0"
+      OMP_NUM_THREADS: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Build and test Eigen-only configuration first
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources || true
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential cmake libeigen3-dev time
+          dpkg-query -W build-essential cmake libeigen3-dev > evidence/eigen-package-versions.txt
+          dpkg-query -W 'libboost*' 'libceres*' 'libsuitesparse*' 'libklu*' > evidence/preexisting-packages.txt 2>/dev/null || true
+          cmake -S engine/solver -B build-eigen -DCMAKE_BUILD_TYPE=Release -DVTSIMNX_ENABLE_KLU=OFF -DVTSIMNX_BUILD_CPP_TESTS=ON
+          /usr/bin/time -f 'wall=%e user=%U sys=%S rss_kib=%M' -o evidence/eigen-build.txt cmake --build build-eigen --parallel 3
+          ctest --test-dir build-eigen --output-on-failure -j2 | tee evidence/eigen-ctest.txt
+          cp engine/build/vtsimnx_solver build-eigen/vtsimnx_solver
+          ldd build-eigen/vtsimnx_solver | tee evidence/eigen-ldd.txt
+          if grep -Eiq 'lib(klu|amd|colamd|btf|suitesparse|ceres|boost)' evidence/eigen-ldd.txt; then exit 1; fi
+          stat -c '%n %s' build-eigen/vtsimnx_solver > evidence/binary-sizes.txt
+      - name: Build and test KLU-enabled reference on same runner
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y --no-install-recommends libsuitesparse-dev
+          dpkg-query -W libsuitesparse-dev >> evidence/klu-package-versions.txt
+          cmake -S engine/solver -B build-klu -DCMAKE_BUILD_TYPE=Release -DVTSIMNX_ENABLE_KLU=ON -DVTSIMNX_BUILD_CPP_TESTS=ON
+          /usr/bin/time -f 'wall=%e user=%U sys=%S rss_kib=%M' -o evidence/klu-build.txt cmake --build build-klu --parallel 3
+          ctest --test-dir build-klu --output-on-failure -j2 | tee evidence/klu-ctest.txt
+          cp engine/build/vtsimnx_solver build-klu/vtsimnx_solver
+          ldd build-klu/vtsimnx_solver | tee evidence/klu-ldd.txt
+          grep -qi libklu evidence/klu-ldd.txt
+          stat -c '%n %s' build-klu/vtsimnx_solver >> evidence/binary-sizes.txt
+      - name: Assemble reference and candidate binaries
+        run: |
+          set -euo pipefail
+          mkdir -p binaries/base binaries/head
+          cp build-klu/vtsimnx_solver binaries/base/
+          cp build-eigen/vtsimnx_solver binaries/head/
+          sha256sum binaries/*/vtsimnx_solver | tee evidence/binary-sha.txt
+          cat evidence/*build.txt evidence/binary-sizes.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: klu658-binaries
+          path: binaries/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: klu658-build-evidence
+          path: evidence/
+          if-no-files-found: warn
+  fixed:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        grade: [4, 5, 6, 7]
+        method: [sensible, enthalpy]
+    env:
+      PYTHONPATH: ".:engine"
+      PYTHONHASHSEED: "0"
+      OMP_NUM_THREADS: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+      GRADE: ${{ matrix.grade }}
+      METHOD: ${{ matrix.method }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          name: klu658-binaries
+          path: binaries
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50784201444
+          name: pinned-tokyo-weather
+          path: .
+      - name: Setup runtime
+        run: |
+          set -euo pipefail
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources || true
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libklu2 time
+          python -m pip install ".[dev,engine]"
+          chmod +x binaries/*/vtsimnx_solver
+          sha256sum binaries/*/vtsimnx_solver
+      - name: Compare fixed mode annual inputs without AUTO
+        run: |
+          set -euo pipefail
+          flags=()
+          if [ "$METHOD" = sensible ]; then flags+=(--sensible); fi
+          python -m scripts.paired_tokyo binaries/base/vtsimnx_solver binaries/head/vtsimnx_solver \
+            --grade "$GRADE" --require-no-ceres "${flags[@]}"
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          paths=list(Path("paired-results").glob("*.json"))
+          assert len(paths)==12,len(paths)
+          for p in paths:
+              row=json.loads(p.read_bytes())
+              assert len(row["head"]["files"])==30 and not row["changed"],(p,row["changed"])
+              for label in ("base","head"):
+                  data=row[label]["audit"]
+                  assert all(abs(x)<=y for x,y in zip(data["balances"],(.01,1e-8,1e-6))), (p,label,data["balances"])
+                  assert data["supersat"]==0 and data["air_excess"]==0,(p,label)
+                  assert sum(v[m]["above_rating_plus_1mW_h"] for v in data["hvac"]["equipment"].values() for m in ("heating","cooling"))==0,(p,label)
+          print("12 pairs, all 29 output series and independent physics passed")
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: klu658-fixed-G${{ matrix.grade }}-${{ matrix.method }}
+          path: paired-results/*.json
+          if-no-files-found: warn
+  auto:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [ac4, 05p]
+        method: [sensible, enthalpy]
+        grade: [4, 6, 7]
+        gap: [1]
+        include:
+          - {system: ac4, method: sensible, grade: 6, gap: 0}
+          - {system: ac4, method: enthalpy, grade: 6, gap: 0}
+          - {system: 05p, method: sensible, grade: 6, gap: 0}
+          - {system: 05p, method: enthalpy, grade: 6, gap: 0}
+    env:
+      PYTHONPATH: ".:engine"
+      PYTHONHASHSEED: "0"
+      OMP_NUM_THREADS: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+      SYSTEM: ${{ matrix.system }}
+      METHOD: ${{ matrix.method }}
+      GRADE: ${{ matrix.grade }}
+      GAP: ${{ matrix.gap }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          name: klu658-binaries
+          path: binaries
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50784201444
+          name: pinned-tokyo-weather
+          path: .
+      - name: Setup runtime
+        run: |
+          set -euo pipefail
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources || true
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libklu2 time
+          python -m pip install ".[dev,engine]"
+          chmod +x binaries/*/vtsimnx_solver
+      - name: Compare annual AUTO results and independent physics
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import hashlib,json,os,subprocess,tempfile,time
+          from pathlib import Path
+          import numpy as np
+          from scripts.paired_tokyo import verify_weather,digest,pressure_counts
+          from scripts.verify_tokyo_matrix import prepare,tokyo_annual,audit
+          verify_weather()
+          system=os.environ["SYSTEM"]
+          moist=os.environ["METHOD"]=="enthalpy"
+          grade=int(os.environ['GRADE'])
+          gap=int(os.environ['GAP'])
+          model=prepare(tokyo_annual.weather(),system,grade,gap)
+          sim=model["simulation"]
+          sim.setdefault("coupling",{})["moist_enthalpy_enabled"]=moist
+          sim.setdefault("log",{})["verbosity"]=0
+          for unit in model["nodes"]:
+              if unit["type"]=="aircon":
+                  unit.pop("pre_temp",None)
+                  unit.update(heating_setpoint=20.,cooling_setpoint=27.,mode=[3]*9168,control_mode="temperature_priority")
+          data=json.dumps(model,ensure_ascii=False,allow_nan=False).encode()
+          outpath=Path("annual-comparison.json")
+          row=dict(input_sha256=hashlib.sha256(data).hexdigest(),system=system,grade=grade,gap=gap,method=os.environ["METHOD"])
+          def save():
+              outpath.write_text(json.dumps(row,ensure_ascii=False,indent=2,allow_nan=False))
+          env={k:v for k,v in os.environ.items() if not k.startswith("VTSIMNX_")}
+          with tempfile.TemporaryDirectory() as td:
+              paths={}
+              schemas={}
+              for label in (("head","base") if system=="ac4" else ("base","head")):
+                  root=Path(td,label)
+                  root.mkdir()
+                  exe=Path("binaries",label,"vtsimnx_solver").resolve(strict=True)
+                  (root/"input.json").write_bytes(data)
+                  start=time.monotonic()
+                  with (root/"err.txt").open("wb") as errors:
+                      proc=subprocess.run(["/usr/bin/time","-f","%M","-o","rss.txt",str(exe),"input.json","out.json"],env=env,cwd=root,stdout=subprocess.DEVNULL,stderr=errors,timeout=1200)
+                  elapsed=time.monotonic()-start
+                  meta=json.loads((root/"out.json").read_bytes())
+                  row[label]=dict(seconds=elapsed,returncode=proc.returncode,status=meta.get("status"),error=meta.get("error"),error_code=meta.get("error_code"),metrics=meta.get("metrics",{}),timings={t["name"]:t["duration_ms"] for t in meta.get("timings",[]) if not t.get("meta")})
+                  if (root/"rss.txt").exists():
+                      row[label]["peak_rss_kib"]=int((root/"rss.txt").read_text().splitlines()[-1])
+                  save()
+                  if proc.returncode or meta["status"]!="ok":
+                      row[label]["completed_steps"]=None
+                      try:
+                          art=root/meta["artifact_dir"]
+                          keys=json.loads((art/"schema.json").read_bytes())["series"]["aircon_operating_mode"]["keys"]
+                          row[label]["completed_steps"]=(art/"aircon.operating_mode.f32.bin").stat().st_size//(4*len(keys))
+                      except (KeyError,OSError,ZeroDivisionError):
+                          pass
+                      save()
+                      print("FAILED",label,row[label]["error"],"completed_steps",row[label]["completed_steps"],(root/"err.txt").read_text(errors="replace")[-1500:],flush=True)
+                      if label=="head":
+                          raise RuntimeError("candidate did not converge")
+                      continue
+                  assert meta["metrics"]["solve_timesteps"]==9168
+                  art=root/meta["artifact_dir"]
+                  schema=json.loads((art/"schema.json").read_bytes())["series"]
+                  paths[label]=art
+                  schemas[label]=schema
+                  files={p.name:digest(p) for p in art.glob("*.f32.bin")}
+                  files["schema.json"]=digest(art/"schema.json")
+                  assert len(files)==30
+                  keys=schema["aircon_operating_mode"]["keys"]
+                  modes=np.memmap(art/"aircon.operating_mode.f32.bin",dtype="<f4",mode="r").reshape(9168,len(keys))
+                  assert np.isin(modes,[0,1,2]).all()
+                  audit_model=dict(model)
+                  audit_model["nodes"]=[dict(n,mode=modes[:,keys.index(n["key"])].astype(int).tolist()) if n["type"]=="aircon" else n for n in model["nodes"]]
+                  res=audit(audit_model,root/"out.json")
+                  roomkeys=[n["key"] for n in model["nodes"] if n.get("v",0)>0 and all(n.get(k) for k in ("calc_p","calc_t","calc_x"))]
+                  a= np.memmap(art/"thermal.temperature.f32.bin",dtype="<f4",mode="r").reshape(9168,-1)
+                  cols=schema["thermal_temperature"]["keys"]
+                  temperatures=np.asarray(a[408:,[cols.index(k) for k in roomkeys]],dtype=float)
+                  h=np.memmap(art/"aircon.sensible_heat.f32.bin",dtype="<f4",mode="r").reshape(9168,len(keys))[408:]
+                  latent=np.memmap(art/"aircon.latent_heat.f32.bin",dtype="<f4",mode="r").reshape(9168,len(keys))[408:]
+                  power=np.memmap(art/"aircon.power.f32.bin",dtype="<f4",mode="r").reshape(9168,len(keys))[408:]
+                  row[label].update(files=files,audit=res,pressure=pressure_counts(meta["metrics"],require_no_ceres=True),
+                      mode_hours={str(code):int((modes[408:]==code).sum()) for code in (0,1,2)},
+                      mode_days={str(code):int(np.any((modes[408:]==code).reshape(365,24,-1),axis=(1,2)).sum()) for code in (1,2)},
+                      sensible_heating_kWh=float(h[modes[408:]==1].sum(dtype=float)/1000),
+                      sensible_cooling_kWh=float(h[modes[408:]==2].sum(dtype=float)/1000),
+                      latent_cooling_kWh=float(latent[modes[408:]==2].sum(dtype=float)/1000),
+                      power_kWh=float(power.sum(dtype=float)/1000),
+                      room_temperature_minmax=[float(temperatures.min()),float(temperatures.max())])
+                  # Audit the requested temperature band itself, independent
+                  # of whichever direction is exported as the operating mode.
+                  unit_map={n["key"]:n for n in model["nodes"] if n["type"]=="aircon"}
+                  setcols=[cols.index(unit_map[k]["set_node"]) for k in keys]
+                  controlled=np.asarray(a[408:,setcols],dtype=float)
+                  low=np.maximum(20.-controlled,0.)
+                  high=np.maximum(controlled-27.,0.)
+                  violation=low+high
+                  actual=np.asarray(modes[408:])
+                  worst=[]
+                  for index in np.argsort(violation.ravel())[-12:][::-1]:
+                      i,k=np.unravel_index(index,violation.shape)
+                      if violation[i,k]<=0.:break
+                      worst.append(dict(hour=int(i),unit=keys[k],room=unit_map[keys[k]]["set_node"],temperature=float(controlled[i,k]),previous_temperature=float(controlled[max(0,i-1),k]),mode=int(actual[i,k]),previous_mode=int(actual[max(0,i-1),k]),sensible_W=float(h[i,k]),latent_W=float(latent[i,k]),power_W=float(power[i,k])))
+                  row[label]["band_audit"]=dict(heating_unmet_Kh=float(low.sum()),cooling_unmet_Kh=float(high.sum()),peak_K=float(violation.max()),above_0p1_unit_hours=int((violation>.1).sum()),idle_above_0p1_unit_hours=int(((violation>.1)&(actual==0)).sum()),opposite_active_unit_hours=int((((actual==1)&(high>.1))|((actual==2)&(low>.1))).sum()),worst=worst)
+                  print(label,"band_audit",json.dumps(row[label]["band_audit"],ensure_ascii=False),flush=True)
+                  # Save before assertions so failed physical gates are inspectable.
+                  save()
+                  print(label,json.dumps({k:row[label][k] for k in ("seconds","peak_rss_kib","mode_hours","mode_days","sensible_heating_kWh","sensible_cooling_kWh","latent_cooling_kWh","power_kWh","room_temperature_minmax")}),flush=True)
+                  print(label,"balances",res["balances"],"unmet",res["unmet"],"peak_unmet",res["peak_unmet"],"supersat",res["supersat"],"air_excess",res["air_excess"],flush=True)
+                  print(label,"AUTO",meta["metrics"].get("auto_stop_trial"),meta["metrics"].get("auto_band"),flush=True)
+                  assert all(abs(x)<=y for x,y in zip(res["balances"],(.01,1e-8,1e-6))),res["balances"]
+                  assert res["supersat"]==0 and res["air_excess"]==0
+                  assert sum(v[m]["above_rating_plus_1mW_h"] for v in res["hvac"]["equipment"].values() for m in ("heating","cooling"))==0
+                  if label=="head":
+                      assert "auto_stop_trial" not in meta["metrics"]
+                      assert meta["metrics"]["auto_band"]["steps"]==9168
+              if "base" not in paths:
+                  row["paired_comparison_available"]=False
+                  save()
+                  raise RuntimeError("baseline uncompleted; candidate result recorded independently")
+              row["paired_comparison_available"]=True
+              assert schemas["base"]==schemas["head"]
+              diff={}
+              for f in sorted(paths["base"].glob("*.f32.bin")):
+                  g=paths["head"]/f.name
+                  if f.stat().st_size==0:
+                      assert g.stat().st_size==0
+                      diff[f.name]=dict(same=True,max_abs=0.,mean_abs=0.,nonfinite_mismatch=0)
+                      continue
+                  b=np.memmap(f,dtype="<f4",mode="r")
+                  h=np.memmap(g,dtype="<f4",mode="r")
+                  assert b.shape==h.shape
+                  finite=np.isfinite(b)&np.isfinite(h)
+                  error=np.abs(b[finite].astype(float)-h[finite].astype(float))
+                  diff[f.name]=dict(same=row["base"]["files"][f.name]==row["head"]["files"][f.name],max_abs=float(error.max(initial=0)),mean_abs=float(error.mean()) if error.size else 0.,nonfinite_mismatch=int((np.isfinite(b)!=np.isfinite(h)).sum()))
+              row["series_differences"]=diff
+              modes={label:np.memmap(paths[label]/"aircon.operating_mode.f32.bin",dtype="<f4",mode="r").reshape(9168,-1)[408:] for label in ("base","head")}
+              row["changed_mode_unit_hours"]=int((modes["base"]!=modes["head"]).sum())
+              row["room_temperature_max_abs_K"]=float(max(np.abs(np.asarray(np.memmap(paths["base"]/"thermal.temperature.f32.bin",dtype="<f4",mode="r").reshape(9168,-1)[408:,cols.index(k)],dtype=float)-np.asarray(np.memmap(paths["head"]/"thermal.temperature.f32.bin",dtype="<f4",mode="r").reshape(9168,-1)[408:,cols.index(k)],dtype=float)).max() for k in roomkeys))
+              save()
+              print("comparison",json.dumps({"changed_mode_unit_hours":row["changed_mode_unit_hours"],"room_temperature_max_abs_K":row["room_temperature_max_abs_K"],"series_differences":diff},ensure_ascii=False),flush=True)
+              assert row["base"]["files"]==row["head"]["files"],"KLU/Eigen output changed"
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: klu658-auto-${{ matrix.system }}-${{ matrix.method }}-G${{ matrix.grade }}-gap${{ matrix.gap }}
+          path: annual-comparison.json
+          if-no-files-found: warn
