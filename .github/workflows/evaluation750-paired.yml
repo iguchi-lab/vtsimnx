@@ -1,0 +1,202 @@
+name: Newton evaluation workspace annual comparison
+on:
+  push:
+    branches: ["validation/750-evaluation-workspace-annual"]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 7751cfd352cc84d96928585dec640485216ffbb8
+          path: base
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 6289c258d7a1e082842da366ef4faf5ee26af691
+          path: head
+          persist-credentials: false
+      - name: Build both pinned solvers with identical flags
+        run: |
+          set -euo pipefail
+          bash base/engine/scripts/install_solver_apt_deps.sh
+          mkdir -p binaries/base binaries/head
+          for version in base head; do
+            cmake -S "$version/engine/solver" -B "$version/build-release" -DCMAKE_BUILD_TYPE=Release -DVTSIMNX_BUILD_CPP_TESTS=OFF -DVTSIMNX_ENABLE_KLU=ON
+            cmake --build "$version/build-release" --parallel 3 --target vtsimnx_solver
+            cp "$version/engine/build/vtsimnx_solver" "binaries/$version/"
+            ldd "binaries/$version/vtsimnx_solver"
+            sha256sum "binaries/$version/vtsimnx_solver"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: evaluation-workspace-binaries
+          path: binaries/
+          if-no-files-found: error
+  fixed:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        grade: [6, 7]
+        method: [sensible, enthalpy]
+    env:
+      PYTHONPATH: ".:engine"
+      PYTHONHASHSEED: "0"
+      OMP_NUM_THREADS: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+      GRADE: ${{ matrix.grade }}
+      METHOD: ${{ matrix.method }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          name: evaluation-workspace-binaries
+          path: binaries
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50784201444
+          name: pinned-tokyo-weather
+          path: .
+      - name: Install runtime dependencies
+        run: |
+          set -euo pipefail
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources || true
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libklu2 time
+          python -m pip install ".[dev,engine]"
+          chmod +x binaries/*/vtsimnx_solver
+      - name: Compare fixed Tokyo annual pairs
+        run: |
+          set -euo pipefail
+          args=()
+          gap=1
+          if [[ "$GRADE" == 7 ]]; then gap=8; args+=(--reverse); fi
+          if [[ "$METHOD" == sensible ]]; then args+=(--sensible); fi
+          python -m scripts.paired_tokyo binaries/base/vtsimnx_solver binaries/head/vtsimnx_solver --grade "$GRADE" --gap "$gap" "${args[@]}" --require-identical --require-no-ceres --output results
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          rows=[]
+          for path in sorted(Path("results").glob("*.json")):
+              row=json.loads(path.read_text())
+              assert not row["changed"],row["changed"]
+              for name in ("base","head"):
+                  result=row[name]
+                  audit=result["audit"]
+                  assert all(abs(a)<=b for a,b in zip(audit["balances"],(.01,1e-8,1e-6))),audit["balances"]
+                  assert result["pressure"]["pressure_ceres_calls"]==0
+              rows.append(dict(case=row["case"],method=row["method"],timings=row["timings"],changed=row["changed"],base_balance=row["base"]["audit"]["balances"],head_balance=row["head"]["audit"]["balances"]))
+          assert len(rows)==2
+          print(json.dumps(rows,ensure_ascii=False))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: workspace-g${{ matrix.grade }}-${{ matrix.method }}
+          path: results/
+          if-no-files-found: warn
+  auto:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      PYTHONPATH: ".:engine"
+      PYTHONHASHSEED: "0"
+      OMP_NUM_THREADS: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          name: evaluation-workspace-binaries
+          path: binaries
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50784201444
+          name: pinned-tokyo-weather
+          path: .
+      - name: Install runtime dependencies
+        run: |
+          set -euo pipefail
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources || true
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libklu2 time
+          python -m pip install ".[dev,engine]"
+          chmod +x binaries/*/vtsimnx_solver
+      - name: Compare whole-house AUTO enthalpy annual
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import hashlib,json,os,subprocess,tempfile,time
+          from pathlib import Path
+          import numpy as np
+          from scripts.paired_tokyo import verify_weather,digest,pressure_counts
+          from scripts.verify_tokyo_matrix import prepare,tokyo_annual,audit
+          verify_weather()
+          model=prepare(tokyo_annual.weather(),"05p",6,1)
+          sim=model["simulation"]
+          sim.setdefault("coupling",{})["moist_enthalpy_enabled"]=True
+          sim.setdefault("log",{})["verbosity"]=0
+          for unit in model["nodes"]:
+              if unit["type"]=="aircon":
+                  unit.pop("pre_temp",None)
+                  unit.update(heating_setpoint=20.,cooling_setpoint=27.,mode=[3]*9168,control_mode="temperature_priority")
+          data=json.dumps(model,ensure_ascii=False,allow_nan=False).encode()
+          row=dict(input_sha256=hashlib.sha256(data).hexdigest(),system="05p",grade=6,gap=1,mode="AUTO",method="enthalpy")
+          env={k:v for k,v in os.environ.items() if not k.startswith("VTSIMNX_")}
+          for label in ("base","head"):
+              exe=Path("binaries",label,"vtsimnx_solver").resolve(strict=True)
+              with tempfile.TemporaryDirectory() as td:
+                  root=Path(td)
+                  (root/"input.json").write_bytes(data)
+                  start=time.monotonic()
+                  subprocess.run(["/usr/bin/time","-f","%M","-o","rss.txt",str(exe),"input.json","out.json"],env=env,cwd=root,stdout=subprocess.DEVNULL,check=True,timeout=900)
+                  elapsed=time.monotonic()-start
+                  meta=json.loads((root/"out.json").read_bytes())
+                  assert meta["status"]=="ok" and meta["metrics"]["solve_timesteps"]==9168
+                  art=root/meta["artifact_dir"]
+                  schema=json.loads((art/"schema.json").read_bytes())["series"]
+                  files={p.name:digest(p) for p in art.glob("*.f32.bin")}
+                  files["schema.json"]=digest(art/"schema.json")
+                  assert len(files)==30
+                  keys=schema["aircon_operating_mode"]["keys"]
+                  arr=np.memmap(art/"aircon.operating_mode.f32.bin",dtype="<f4",mode="r").reshape(9168,len(keys))
+                  assert np.isin(arr,[0,1,2]).all()
+                  audit_model=dict(model)
+                  audit_model["nodes"]=[dict(n,mode=arr[:,keys.index(n["key"])].astype(int).tolist()) if n["type"]=="aircon" else n for n in model["nodes"]]
+                  res=audit(audit_model,root/"out.json")
+                  assert all(abs(a)<=b for a,b in zip(res["balances"],(.01,1e-8,1e-6))),res["balances"]
+                  assert res["supersat"]==0 and res["air_excess"]==0
+                  assert sum(v[m]["above_rating_plus_1mW_h"] for v in res["hvac"]["equipment"].values() for m in ("heating","cooling"))==0
+                  row[label]=dict(sha256=digest(exe),files=files,seconds=elapsed,peak_rss_kib=int((root/"rss.txt").read_text()),balances=res["balances"],pressure=pressure_counts(meta["metrics"],require_no_ceres=True),timings={t["name"]:t["duration_ms"] for t in meta["timings"] if not t.get("meta")})
+                  print(label,json.dumps({k:v for k,v in row[label].items() if k!="files"}),flush=True)
+          Path("auto-pair.json").write_text(json.dumps(row,indent=2))
+          assert row["base"]["files"]==row["head"]["files"]
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: workspace-auto-05p-g6-enthalpy
+          path: auto-pair.json
+          if-no-files-found: warn
