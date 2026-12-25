@@ -11,8 +11,6 @@
 #include <utility>
 #include "utils/utils.h"
 
-#include <boost/range/iterator_range.hpp>
-
 #include <chrono>
 #include <iomanip>
 #include <sstream>
@@ -92,12 +90,12 @@ TimestepStateUpdater::TimestepStateUpdater(const ThermalNetwork& thermalNetwork,
     if (!temperatureCalc_) return;
     // string map を避け、vertex index ベースで保持する
     const auto& thermalGraph = thermalNetwork.getGraph();
-    const size_t vCount = static_cast<size_t>(boost::num_vertices(thermalGraph));
+    const size_t vCount = static_cast<size_t>(thermalGraph.vertexCount());
     prevTempByVertex_.assign(vCount, 0.0);
     capacityVertices_.reserve(vCount / 8 + 1);
     capacityRefVertices_.reserve(vCount / 8 + 1);
     const auto& keyToVertex = thermalNetwork.getKeyToVertex();
-    for (auto v : boost::make_iterator_range(boost::vertices(thermalGraph))) {
+    for (auto v : thermalGraph.vertices()) {
         const auto& nd = thermalGraph[v];
         if (nd.getTypeCode() == VertexProperties::TypeCode::Capacity && !nd.ref_node.empty()) {
             auto it = keyToVertex.find(nd.ref_node);

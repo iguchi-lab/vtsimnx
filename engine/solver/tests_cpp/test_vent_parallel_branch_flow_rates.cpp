@@ -116,16 +116,16 @@ void testAcceptedBranchesReachHeatAndHumidity() {
     // Force a recomputation to give a different answer. Commit must still use
     // the evaluated snapshot even if the graph's resistances are edited meanwhile.
     auto& graph = net.getGraph();
-    for (auto edge : boost::make_iterator_range(boost::edges(graph))) graph[edge].a = 0.0;
+    for (auto edge : graph.edges()) graph[edge].a = 0.0;
     net.applySolveResults(result);
     thermal.syncFlowRatesFromVentilationNetwork(net);
     const auto& heatGraph = thermal.getGraph();
-    for (auto edge : boost::make_iterator_range(boost::edges(graph))) {
+    for (auto edge : graph.edges()) {
         const auto& ep = graph[edge];
         expectNear(ep.flow_rate, result.branchFlows.at(ep.unique_id), 0.0, ep.unique_id + " accepted flow");
         const std::string heatId = "advection_" + ep.unique_id;
         bool found = false;
-        for (auto he : boost::make_iterator_range(boost::edges(heatGraph))) {
+        for (auto he : heatGraph.edges()) {
             if (heatGraph[he].unique_id != heatId) continue;
             expectNear(heatGraph[he].flow_rate, ep.flow_rate, 0.0, heatId + " not recomputed");
             found = true;
@@ -173,7 +173,7 @@ void testRestoredDeadEndKeepsEvaluatedZero() {
     expectNear(result.balances.at("END"), 0.0, 0.0, "restored leaf balance");
     net.applySolveResults(result);
     const auto& graph = net.getGraph();
-    const auto edge = *boost::edges(graph).first;
+    const auto edge = *graph.edges().begin();
     expectTrue(graph[edge].current_enabled, "leaf is enabled after restoration");
     expectNear(graph[edge].flow_rate, result.branchFlows.at("leaf"), 0.0, "restored leaf uses the same zero");
 }

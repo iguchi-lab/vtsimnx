@@ -175,10 +175,10 @@ void testOppositeModeOutletAircon() {
     thermal.getNode("OUT").current_t = std::numeric_limits<double>::quiet_NaN();
     expectTrue(detect().empty(), "NaN is left to the generic thermal-domain path");
     thermal.getNode("OUT").current_t = kCouplingTemperatureAbsMax + 1.0;
-    for (auto e : boost::make_iterator_range(boost::edges(ventilation.getGraph())))
+    for (auto e : ventilation.getGraph().edges())
         ventilation.getGraph()[e].current_enabled = false;
     expectTrue(detect().empty(), "a disabled supply branch is ignored");
-    for (auto e : boost::make_iterator_range(boost::edges(ventilation.getGraph())))
+    for (auto e : ventilation.getGraph().edges())
         ventilation.getGraph()[e].current_enabled = true;
     expectTrue(detect() == "AC", "an enabled supply branch is scanned again");
 }
@@ -201,13 +201,13 @@ void testAirflowRestoresControlRegime() {
     ac.initializeAirconSpec();
     thermal.addNode(room); thermal.addNode(ac);
     auto& graph = ventilation.getGraph();
-    const auto r = boost::add_vertex(room, graph), a = boost::add_vertex(ac, graph);
+    const auto r = graph.addVertex(room), a = graph.addVertex(ac);
     EdgeProperties fan;
     fan.type = "fan"; fan.subtype = "aircon"; fan.flow_rate = 0.2;
     fan.fan_curve_rated = true;
     fan.q_max = fan.q_max_rated = 0.2; fan.q1 = fan.q1_rated = 0.1;
     fan.p_max = fan.p_max_rated = 80; fan.p1 = fan.p1_rated = 40;
-    boost::add_edge(r, a, fan, graph);
+    graph.addEdge(r, a, fan);
     TestController controller;
     controller.registerModelForTesting("AC", std::make_unique<FakeAirconModel>(nullptr, nullptr));
     FlowRateMap flows;
@@ -406,8 +406,8 @@ int main() {
         node.initializeAirconSpec();
         thermal.addNode(room); thermal.addNode(node);
         auto& graph = ventilation.getGraph();
-        const auto r = boost::add_vertex(room, graph);
-        const auto a = boost::add_vertex(node, graph);
+        const auto r = graph.addVertex(room);
+        const auto a = graph.addVertex(node);
         EdgeProperties fan;
         fan.type = "fan"; fan.subtype = "aircon";
         fan.flow_rate = 0.02;
@@ -416,7 +416,7 @@ int main() {
         fan.p_max_rated = 80; fan.p1_rated = 40;
         fan.q_max = 0.02; fan.q1 = 0.01;
         fan.p_max = 0.8; fan.p1 = 0.4;
-        const auto edge = boost::add_edge(r, a, fan, graph).first;
+        const auto edge = graph.addEdge(r, a, fan);
         TestController controller;
         controller.registerModelForTesting("AC", std::make_unique<FakeAirconModel>(nullptr, nullptr));
         controller.prepareAirflowForSolve(thermal, ventilation);
@@ -501,8 +501,8 @@ int main() {
 
         VentilationNetwork vent;
         auto& vg = vent.getGraph();
-        const auto vIn = boost::add_vertex(makeNode("IN", "normal", in.current_t), vg);
-        const auto vB = boost::add_vertex(makeNode("B", "aircon", b.current_t), vg);
+        const auto vIn = vg.addVertex(makeNode("IN", "normal", in.current_t));
+        const auto vB = vg.addVertex(makeNode("B", "aircon", b.current_t));
         EdgeProperties e{};
         e.key = "vb_in_b";
         e.unique_id = "vb_in_b";
@@ -511,7 +511,7 @@ int main() {
         e.target = "B";
         e.current_vol = 0.3;
         e.flow_rate = 0.3;
-        (void)boost::add_edge(vIn, vB, e, vg);
+        (void)vg.addEdge(vIn, vB, e);
 
         FlowRateMap ductFlowRates;
         ductFlowRates[{"IN", "B"}] = 0.3;
@@ -522,9 +522,9 @@ int main() {
 
         bool found = false;
         double adjustedFlow = 0.0;
-        for (auto edge : boost::make_iterator_range(boost::edges(vg))) {
-            const auto src = vg[boost::source(edge, vg)].key;
-            const auto dst = vg[boost::target(edge, vg)].key;
+        for (auto edge : vg.edges()) {
+            const auto src = vg[vg.source(edge)].key;
+            const auto dst = vg[vg.target(edge)].key;
             if (src == "IN" && dst == "B") {
                 found = true;
                 adjustedFlow = vg[edge].current_vol;
@@ -562,9 +562,9 @@ int main() {
 
         VentilationNetwork vent;
         auto& vg = vent.getGraph();
-        const auto vIn = boost::add_vertex(makeNode("IN", "normal", in.current_t), vg);
-        const auto vB = boost::add_vertex(makeNode("B", "aircon", b.current_t), vg);
-        const auto vSupply = boost::add_vertex(makeNode("SUPPLY", "normal", 22.0), vg);
+        const auto vIn = vg.addVertex(makeNode("IN", "normal", in.current_t));
+        const auto vB = vg.addVertex(makeNode("B", "aircon", b.current_t));
+        const auto vSupply = vg.addVertex(makeNode("SUPPLY", "normal", 22.0));
 
         auto addFixed = [&](const std::string& key, auto src, auto dst,
                             const std::string& source, const std::string& target, double vol) {
@@ -577,7 +577,7 @@ int main() {
             e.target = target;
             e.current_vol = vol;
             e.flow_rate = vol;
-            (void)boost::add_edge(src, dst, e, vg);
+            (void)vg.addEdge(src, dst, e);
         };
         addFixed("in_b", vIn, vB, "IN", "B", 0.3);
         addFixed("b_supply", vB, vSupply, "B", "SUPPLY", 0.3);
@@ -590,9 +590,9 @@ int main() {
 
         double intake = 0.0;
         double supply = 0.0;
-        for (auto edge : boost::make_iterator_range(boost::edges(vg))) {
-            const auto src = vg[boost::source(edge, vg)].key;
-            const auto dst = vg[boost::target(edge, vg)].key;
+        for (auto edge : vg.edges()) {
+            const auto src = vg[vg.source(edge)].key;
+            const auto dst = vg[vg.target(edge)].key;
             if (src == "IN" && dst == "B") intake = vg[edge].current_vol;
             if (src == "B" && dst == "SUPPLY") supply = vg[edge].current_vol;
         }
@@ -603,8 +603,8 @@ int main() {
         expectNear(supply, intake, 1e-12, "intake and supply share the same signed magnitude");
 
         // 吸込枝は目標のまま、吹出だけ戻しても吹出を再同期する
-        for (auto edge : boost::make_iterator_range(boost::edges(vg))) {
-            if (vg[boost::source(edge, vg)].key == "B" && vg[boost::target(edge, vg)].key == "SUPPLY") {
+        for (auto edge : vg.edges()) {
+            if (vg[vg.source(edge)].key == "B" && vg[vg.target(edge)].key == "SUPPLY") {
                 vg[edge].current_vol = 0.3;
                 vg[edge].flow_rate = 0.3;
             }
@@ -615,9 +615,9 @@ int main() {
                    "stale supply should still be corrected when intake already matches");
         double intakeAfter = 0.0;
         double supplyAfter = 0.0;
-        for (auto edge : boost::make_iterator_range(boost::edges(vg))) {
-            const auto src = vg[boost::source(edge, vg)].key;
-            const auto dst = vg[boost::target(edge, vg)].key;
+        for (auto edge : vg.edges()) {
+            const auto src = vg[vg.source(edge)].key;
+            const auto dst = vg[vg.target(edge)].key;
             if (src == "IN" && dst == "B") intakeAfter = vg[edge].current_vol;
             if (src == "B" && dst == "SUPPLY") supplyAfter = vg[edge].current_vol;
         }
@@ -647,9 +647,9 @@ int main() {
 
         VentilationNetwork vent;
         auto& vg = vent.getGraph();
-        const auto vIn = boost::add_vertex(makeNode("IN", "normal", in.current_t), vg);
-        const auto vB = boost::add_vertex(makeNode("B", "aircon", b.current_t), vg);
-        const auto vSupply = boost::add_vertex(makeNode("SUPPLY", "normal", 22.0), vg);
+        const auto vIn = vg.addVertex(makeNode("IN", "normal", in.current_t));
+        const auto vB = vg.addVertex(makeNode("B", "aircon", b.current_t));
+        const auto vSupply = vg.addVertex(makeNode("SUPPLY", "normal", 22.0));
 
         EdgeProperties fan{};
         fan.key = "in_b";
@@ -667,7 +667,7 @@ int main() {
         fan.p1_rated = 40.0;
         fan.q1_rated = 0.1;
         fan.q_max_rated = 0.2;
-        (void)boost::add_edge(vIn, vB, fan, vg);
+        (void)vg.addEdge(vIn, vB, fan);
 
         EdgeProperties loss{};
         loss.key = "b_supply";
@@ -678,7 +678,7 @@ int main() {
         loss.target = "SUPPLY";
         loss.area = 0.05;
         loss.k_total = 1.0;
-        (void)boost::add_edge(vB, vSupply, loss, vg);
+        (void)vg.addEdge(vB, vSupply, loss);
 
         FlowRateMap flows;
         flows[{"IN", "B"}] = 0.2;
@@ -689,9 +689,9 @@ int main() {
         double qMax = -1.0;
         double pMax = -1.0;
         bool lossUnchanged = false;
-        for (auto edge : boost::make_iterator_range(boost::edges(vg))) {
-            const auto src = vg[boost::source(edge, vg)].key;
-            const auto dst = vg[boost::target(edge, vg)].key;
+        for (auto edge : vg.edges()) {
+            const auto src = vg[vg.source(edge)].key;
+            const auto dst = vg[vg.target(edge)].key;
             if (src == "IN" && dst == "B") {
                 qMax = vg[edge].q_max;
                 pMax = vg[edge].p_max;
@@ -725,7 +725,7 @@ int main() {
     // A provisional heating solve may need more fan speed before inner convergence.
     {
         Graph trial;
-        auto ac = boost::add_vertex(makeNode("AC", "aircon", 150.0), trial);
+        auto ac = trial.addVertex(makeNode("AC", "aircon", 150.0));
         auto& node = trial[ac];
         node.on = true;
         node.model = "DUCT_CENTRAL";
@@ -742,8 +742,8 @@ int main() {
         node.initializeAirconSpec();
         VentilationNetwork vent;
         auto& vg = vent.getGraph();
-        auto room = boost::add_vertex(makeNode("ROOM", "normal", 20.0), vg);
-        auto supply = boost::add_vertex(makeNode("AC", "aircon", 20.0), vg);
+        auto room = vg.addVertex(makeNode("ROOM", "normal", 20.0));
+        auto supply = vg.addVertex(makeNode("AC", "aircon", 20.0));
         EdgeProperties fan{};
         fan.type = "fan";
         fan.subtype = "aircon";
@@ -756,7 +756,7 @@ int main() {
         fan.p1 = 0.4;
         fan.q1 = 0.01;
         fan.q_max = 0.02;
-        const auto edge = boost::add_edge(room, supply, fan, vg).first;
+        const auto edge = vg.addEdge(room, supply, fan);
         std::ostringstream logs;
         const auto update = [&]() {
             return aircon::airflow::increaseAirflowForCoupledSolve(vent, trial, logs, true);
@@ -933,14 +933,14 @@ int main() {
         {
             VentilationNetwork ducts;
             auto& g = ducts.getGraph();
-            auto unit = boost::add_vertex(makeNode("AC", "aircon", 48.32), g);
-            auto out = boost::add_vertex(makeNode("OUT", "normal", 48.32), g);
-            auto inlet = boost::add_vertex(makeNode("IN", "normal", 20.0), g);
-            auto e = boost::add_edge(inlet, unit, vg[edge], g).first;
+            auto unit = g.addVertex(makeNode("AC", "aircon", 48.32));
+            auto out = g.addVertex(makeNode("OUT", "normal", 48.32));
+            auto inlet = g.addVertex(makeNode("IN", "normal", 20.0));
+            auto e = g.addEdge(inlet, unit, vg[edge]);
             EdgeProperties duct{};
             duct.type = "pressure_loss";
             duct.subtype = "aircon";
-            auto link = boost::add_edge(unit, out, duct, g).first;
+            auto link = g.addEdge(unit, out, duct);
             auto owned = search;
             node.current_t = 48.32;
             const auto retryDrift = [&](const std::string& key) {
@@ -1011,8 +1011,8 @@ int main() {
 
         VentilationNetwork vent;
         auto& vg = vent.getGraph();
-        const auto vIn = boost::add_vertex(makeNode("IN", "normal", in.current_t), vg);
-        const auto vB = boost::add_vertex(makeNode("B", "aircon", b.current_t), vg);
+        const auto vIn = vg.addVertex(makeNode("IN", "normal", in.current_t));
+        const auto vB = vg.addVertex(makeNode("B", "aircon", b.current_t));
         EdgeProperties ret{};
         ret.key = "in_b_loop";
         ret.unique_id = "in_b_loop";
@@ -1022,7 +1022,7 @@ int main() {
         ret.target = "B";
         ret.current_vol = 0.3;
         ret.flow_rate = 0.3;
-        (void)boost::add_edge(vIn, vB, ret, vg);
+        (void)vg.addEdge(vIn, vB, ret);
         EdgeProperties sup{};
         sup.key = "b_in_loop";
         sup.unique_id = "b_in_loop";
@@ -1032,7 +1032,7 @@ int main() {
         sup.target = "IN";
         sup.current_vol = 0.3;
         sup.flow_rate = 0.3;
-        (void)boost::add_edge(vB, vIn, sup, vg);
+        (void)vg.addEdge(vB, vIn, sup);
 
         FlowRateMap flows;
         flows[{"IN", "B"}] = 0.3;
@@ -1041,9 +1041,9 @@ int main() {
                    "same-room duct loop should adjust");
         double intake = 0.0;
         double supply = 0.0;
-        for (auto edge : boost::make_iterator_range(boost::edges(vg))) {
-            const auto src = vg[boost::source(edge, vg)].key;
-            const auto dst = vg[boost::target(edge, vg)].key;
+        for (auto edge : vg.edges()) {
+            const auto src = vg[vg.source(edge)].key;
+            const auto dst = vg[vg.target(edge)].key;
             if (src == "IN" && dst == "B") intake = vg[edge].current_vol;
             if (src == "B" && dst == "IN") supply = vg[edge].current_vol;
         }
@@ -1077,8 +1077,8 @@ int main() {
 
         VentilationNetwork vent;
         auto& vg = vent.getGraph();
-        const auto vIn = boost::add_vertex(makeNode("IN", "normal", in.current_t), vg);
-        const auto vB = boost::add_vertex(makeNode("B", "aircon", b.current_t), vg);
+        const auto vIn = vg.addVertex(makeNode("IN", "normal", in.current_t));
+        const auto vB = vg.addVertex(makeNode("B", "aircon", b.current_t));
         EdgeProperties e{};
         e.key = "vb_in_b_cap";
         e.unique_id = "vb_in_b_cap";
@@ -1087,7 +1087,7 @@ int main() {
         e.target = "B";
         e.current_vol = 0.28;
         e.flow_rate = 0.28;
-        (void)boost::add_edge(vIn, vB, e, vg);
+        (void)vg.addEdge(vIn, vB, e);
 
         FlowRateMap ductFlowRates;
         ductFlowRates[{"IN", "B"}] = 0.28;
@@ -1096,8 +1096,8 @@ int main() {
                    "capacity-limited duct flow should adjust once from Q_max");
 
         double flowAfterFirst = 0.0;
-        for (auto edge : boost::make_iterator_range(boost::edges(vg))) {
-            if (vg[boost::source(edge, vg)].key == "IN" && vg[boost::target(edge, vg)].key == "B") {
+        for (auto edge : vg.edges()) {
+            if (vg[vg.source(edge)].key == "IN" && vg[vg.target(edge)].key == "B") {
                 flowAfterFirst = vg[edge].current_vol;
                 break;
             }
@@ -1116,8 +1116,8 @@ int main() {
                    "second duct adjust must not chase measured Q after capacity-limited target is set");
 
         double flowAfterSecond = flowAfterFirst;
-        for (auto edge : boost::make_iterator_range(boost::edges(vg))) {
-            if (vg[boost::source(edge, vg)].key == "IN" && vg[boost::target(edge, vg)].key == "B") {
+        for (auto edge : vg.edges()) {
+            if (vg[vg.source(edge)].key == "IN" && vg[vg.target(edge)].key == "B") {
                 flowAfterSecond = vg[edge].current_vol;
                 break;
             }
@@ -1154,8 +1154,8 @@ int main() {
 
         VentilationNetwork vent;
         auto& vg = vent.getGraph();
-        const auto vIn = boost::add_vertex(makeNode("IN", "normal", in.current_t), vg);
-        const auto vB = boost::add_vertex(makeNode("B", "aircon", b.current_t), vg);
+        const auto vIn = vg.addVertex(makeNode("IN", "normal", in.current_t));
+        const auto vB = vg.addVertex(makeNode("B", "aircon", b.current_t));
         EdgeProperties e{};
         e.key = "vb_unmet";
         e.unique_id = "vb_unmet";
@@ -1164,7 +1164,7 @@ int main() {
         e.target = "B";
         e.current_vol = 0.01;
         e.flow_rate = 0.01;
-        (void)boost::add_edge(vIn, vB, e, vg);
+        (void)vg.addEdge(vIn, vB, e);
 
         FlowRateMap flows;
         flows[{"IN", "B"}] = 0.01;
@@ -1172,8 +1172,8 @@ int main() {
         expectTrue(controller.checkAndAdjustDuctCentralAirflow(thermal, vent, flows, logs),
                    "unmet setpoint should restore duct flow from Q_max");
         double adjustedFlow = 0.0;
-        for (auto edge : boost::make_iterator_range(boost::edges(vg))) {
-            if (vg[boost::source(edge, vg)].key == "IN" && vg[boost::target(edge, vg)].key == "B") {
+        for (auto edge : vg.edges()) {
+            if (vg[vg.source(edge)].key == "IN" && vg[vg.target(edge)].key == "B") {
                 adjustedFlow = vg[edge].current_vol;
                 break;
             }
@@ -1213,8 +1213,8 @@ int main() {
 
         VentilationNetwork vent;
         auto& vg = vent.getGraph();
-        const auto vIn = boost::add_vertex(makeNode("IN", "normal", in.current_t), vg);
-        const auto vB = boost::add_vertex(makeNode("B", "aircon", b.current_t), vg);
+        const auto vIn = vg.addVertex(makeNode("IN", "normal", in.current_t));
+        const auto vB = vg.addVertex(makeNode("B", "aircon", b.current_t));
         EdgeProperties e{};
         e.key = "vb_fixed";
         e.unique_id = "vb_fixed";
@@ -1223,7 +1223,7 @@ int main() {
         e.target = "B";
         e.current_vol = 0.28;
         e.flow_rate = 0.28;
-        (void)boost::add_edge(vIn, vB, e, vg);
+        (void)vg.addEdge(vIn, vB, e);
 
         FlowRateMap flows;
         flows[{"IN", "B"}] = 0.28;
@@ -1231,8 +1231,8 @@ int main() {
         expectTrue(controller.checkAndAdjustDuctCentralAirflow(thermal, vent, flows, logs1),
                    "setpoint-held duct flow should adjust from required heat");
         double flowAfterFirst = 0.0;
-        for (auto edge : boost::make_iterator_range(boost::edges(vg))) {
-            if (vg[boost::source(edge, vg)].key == "IN" && vg[boost::target(edge, vg)].key == "B") {
+        for (auto edge : vg.edges()) {
+            if (vg[vg.source(edge)].key == "IN" && vg[vg.target(edge)].key == "B") {
                 flowAfterFirst = vg[edge].current_vol;
                 break;
             }
@@ -1274,8 +1274,8 @@ int main() {
 
         VentilationNetwork vent;
         auto& vg = vent.getGraph();
-        const auto vIn = boost::add_vertex(makeNode("IN", "normal", in.current_t), vg);
-        const auto vB = boost::add_vertex(makeNode("B", "aircon", b.current_t), vg);
+        const auto vIn = vg.addVertex(makeNode("IN", "normal", in.current_t));
+        const auto vB = vg.addVertex(makeNode("B", "aircon", b.current_t));
         EdgeProperties e{};
         e.key = "vb_fixed_fb";
         e.unique_id = "vb_fixed_fb";
@@ -1284,7 +1284,7 @@ int main() {
         e.target = "B";
         e.current_vol = 0.28;
         e.flow_rate = 0.28;
-        (void)boost::add_edge(vIn, vB, e, vg);
+        (void)vg.addEdge(vIn, vB, e);
 
         FlowRateMap flows;
         flows[{"IN", "B"}] = 0.28;
@@ -1292,8 +1292,8 @@ int main() {
         expectTrue(controller.checkAndAdjustDuctCentralAirflow(thermal, vent, flows, logs),
                    "missing room load should fall back to Q_max");
         double adjustedFlow = 0.0;
-        for (auto edge : boost::make_iterator_range(boost::edges(vg))) {
-            if (vg[boost::source(edge, vg)].key == "IN" && vg[boost::target(edge, vg)].key == "B") {
+        for (auto edge : vg.edges()) {
+            if (vg[vg.source(edge)].key == "IN" && vg[vg.target(edge)].key == "B") {
                 adjustedFlow = vg[edge].current_vol;
                 break;
             }
@@ -1328,9 +1328,9 @@ int main() {
 
         VentilationNetwork vent;
         auto& vg = vent.getGraph();
-        const auto vIn = boost::add_vertex(makeNode("IN", "normal", in.current_t), vg);
-        const auto vB = boost::add_vertex(makeNode("B", "aircon", b.current_t), vg);
-        const auto vSupply = boost::add_vertex(makeNode("SUPPLY_ENDS", "normal", 18.0), vg);
+        const auto vIn = vg.addVertex(makeNode("IN", "normal", in.current_t));
+        const auto vB = vg.addVertex(makeNode("B", "aircon", b.current_t));
+        const auto vSupply = vg.addVertex(makeNode("SUPPLY_ENDS", "normal", 18.0));
         auto addFixed = [&](const std::string& key, auto src, auto dst,
                             const std::string& source, const std::string& target, double vol) {
             EdgeProperties e{};
@@ -1342,7 +1342,7 @@ int main() {
             e.target = target;
             e.current_vol = vol;
             e.flow_rate = vol;
-            (void)boost::add_edge(src, dst, e, vg);
+            (void)vg.addEdge(src, dst, e);
         };
         addFixed("ends_in", vIn, vB, "IN", "B", 0.2);
         addFixed("ends_out", vB, vSupply, "B", "SUPPLY_ENDS", 0.2);
@@ -1350,9 +1350,9 @@ int main() {
         auto readPair = [&](double& intake, double& supply) {
             intake = 0.0;
             supply = 0.0;
-            for (auto edge : boost::make_iterator_range(boost::edges(vg))) {
-                const auto src = vg[boost::source(edge, vg)].key;
-                const auto dst = vg[boost::target(edge, vg)].key;
+            for (auto edge : vg.edges()) {
+                const auto src = vg[vg.source(edge)].key;
+                const auto dst = vg[vg.target(edge)].key;
                 if (src == "IN" && dst == "B") intake = vg[edge].current_vol;
                 if (src == "B" && dst == "SUPPLY_ENDS") supply = vg[edge].current_vol;
             }
@@ -1621,8 +1621,8 @@ int main() {
 
         VentilationNetwork vent;
         auto& vg = vent.getGraph();
-        const auto vIn = boost::add_vertex(makeNode("IN", "normal", in.current_t), vg);
-        const auto vB = boost::add_vertex(makeNode("B", "aircon", b.current_t), vg);
+        const auto vIn = vg.addVertex(makeNode("IN", "normal", in.current_t));
+        const auto vB = vg.addVertex(makeNode("B", "aircon", b.current_t));
         EdgeProperties e{};
         e.key = "vb_tiny";
         e.unique_id = "vb_tiny";
@@ -1631,7 +1631,7 @@ int main() {
         e.target = "B";
         e.current_vol = 5e-5;
         e.flow_rate = 5e-5;
-        (void)boost::add_edge(vIn, vB, e, vg);
+        (void)vg.addEdge(vIn, vB, e);
 
         FlowRateMap flows;
         flows[{"IN", "B"}] = 5e-5;

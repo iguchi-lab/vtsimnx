@@ -116,8 +116,8 @@ void exerciseBranch(const char* kind, double dp) {
 // The moisture history is fixed even when the trial temperatures change.
 void exerciseAssembly(double q, double dt, bool injection, int storage) {
     Graph g;
-    const Vertex a = boost::add_vertex(g), b = boost::add_vertex(g);
-    const Vertex previous = boost::add_vertex(g);
+    const Vertex a = g.addVertex(), b = g.addVertex();
+    const Vertex previous = g.addVertex();
     g[a].current_t = 28.; g[a].current_x = 0.014;
     g[b].current_t = 21.; g[b].current_x = 0.008;
     g[b].v = 42.;
@@ -127,7 +127,7 @@ void exerciseAssembly(double q, double dt, bool injection, int storage) {
     ctx.enabled = true;
     ctx.dt = dt;
     ctx.humidityXnByVertex = &xn;
-    const Edge adv = boost::add_edge(a, b, g).first;
+    const Edge adv = g.addEdge(a, b);
     auto& e = g[adv];
     e.type = "advection";
     e.current_enabled = true;
@@ -138,7 +138,7 @@ void exerciseAssembly(double q, double dt, bool injection, int storage) {
     const double mass = q * archenv::DENSITY_DRY_AIR * e.advection_density_ratio;
     const auto transport = thermal_moist_air::linearizeTransport(
         g[a].current_t, g[a].current_x, g[b].current_t, g[b].current_x, mass);
-    const Edge cap = boost::add_edge(previous, b, g).first;
+    const Edge cap = g.addEdge(previous, b);
     g[cap].type = "conductance";
     g[cap].current_enabled = storage != 0;
     g[cap].subtype = storage == 1 ? "air_capacity" : "capacity";

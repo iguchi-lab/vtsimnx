@@ -5,15 +5,13 @@
 #include <utility>
 #include <vector>
 
-#include <boost/range/iterator_range.hpp>
-
 const std::vector<std::string>& ContaminantNetwork::getOutputKeys(ConstNodeStateView nodeState) const {
     ensureNodeIndex(nodeState);
     if (!outputCacheInitialized) {
         const auto& graph = nodeState.graph;
         std::vector<std::pair<std::string, Vertex>> items;
-        items.reserve(boost::num_vertices(graph) / 4 + 1);
-        for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
+        items.reserve(graph.vertexCount() / 4 + 1);
+        for (auto v : graph.vertices()) {
             const auto& nd = graph[v];
             if (!nd.calc_c) continue;
             items.emplace_back(nd.key, v);

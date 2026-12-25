@@ -15,7 +15,6 @@ fi
 "${SUDO[@]}" apt-get install -y --no-install-recommends \
   build-essential \
   cmake \
-  libboost-dev \
   libeigen3-dev \
   libsuitesparse-dev
 if [[ "${VTSIMNX_APT_CLEAN:-1}" == "1" ]]; then

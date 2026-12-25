@@ -6,15 +6,13 @@
 #include <utility>
 #include <vector>
 
-#include <boost/range/iterator_range.hpp>
-
 const std::vector<std::string>& HumidityNetwork::getOutputKeys(ConstNodeStateView nodeState) const {
     ensureNodeIndex(nodeState);
     if (!outputCacheInitialized) {
         const auto& graph = nodeState.graph;
         std::vector<std::pair<std::string, Vertex>> items;
-        items.reserve(boost::num_vertices(graph) / 4 + 1);
-        for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
+        items.reserve(graph.vertexCount() / 4 + 1);
+        for (auto v : graph.vertices()) {
             const auto& nd = graph[v];
             const bool isCalcX = nd.calc_x;
             const bool isZeroVolume = !(nd.v > 0.0);

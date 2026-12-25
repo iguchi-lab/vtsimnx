@@ -12,8 +12,6 @@
 #include <limits>
 #include <vector>
 
-#include <boost/range/iterator_range.hpp>
-
 namespace transport {
 namespace {
 constexpr double kConcentrationNegEpsilon = 1e-12;
@@ -42,11 +40,11 @@ ConcentrationSolveStats updateConcentrationIfEnabled(const SimulationConstants& 
     if (!(dt > 0.0)) return stats;
 
     auto idxOf = [](Vertex v) -> size_t { return static_cast<size_t>(v); };
-    const size_t nV = static_cast<size_t>(boost::num_vertices(tGraph));
+    const size_t nV = static_cast<size_t>(tGraph.vertexCount());
 
     // c(t) の前値（全ノード）
     std::vector<double> cOld(nV, 0.0);
-    for (auto v : boost::make_iterator_range(boost::vertices(tGraph))) {
+    for (auto v : tGraph.vertices()) {
         cOld[idxOf(v)] = tGraph[v].current_c;
     }
 

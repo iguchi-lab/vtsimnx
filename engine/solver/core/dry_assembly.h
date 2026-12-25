@@ -1,7 +1,6 @@
 #pragma once
 
 #include "core/thermal/thermal_direct_internal.h"
-#include <boost/range/iterator_range.hpp>
 
 namespace ThermalSolverLinearDirect::detail {
 
@@ -32,19 +31,19 @@ struct DryAssembly {
     // Extra HRV rows are resolved from the current configuration by the
     // caller. A different OA/RA or efficiency only changes the control rows.
     bool matchesTopology(const Graph& vg, const Graph& tg, const std::vector<bool>& auxiliary) const {
-        if (!valid || extra != auxiliary || row.size() != boost::num_vertices(tg) ||
-            pi.size() != boost::num_vertices(vg) ||
-            ventilationLinks.size() != boost::num_edges(vg)) return false;
-        for (auto v : boost::make_iterator_range(boost::vertices(vg))) {
+        if (!valid || extra != auxiliary || row.size() != tg.vertexCount() ||
+            pi.size() != vg.vertexCount() ||
+            ventilationLinks.size() != vg.edgeCount()) return false;
+        for (auto v : vg.vertices()) {
             if (vg[v].calc_p != (pi[v] >= 0) || vg[v].key != tg[thermalIndex[v]].key)
                 return false;
         }
         std::size_t k = 0;
-        for (auto e : boost::make_iterator_range(boost::edges(vg))) {
-            if (ventilationLinks[k++] != std::make_pair(boost::source(e,vg),boost::target(e,vg)))
+        for (auto e : vg.edges()) {
+            if (ventilationLinks[k++] != std::make_pair(vg.source(e),vg.target(e)))
                 return false;
         }
-        for (auto v : boost::make_iterator_range(boost::vertices(tg))) {
+        for (auto v : tg.vertices()) {
             if (calculated[v] != tg[v].calc_t || coil[v] != (tg[v].type == "aircon") ||
                 layer[v] != (tg[v].type == "layer"))
                 return false;
@@ -53,7 +52,7 @@ struct DryAssembly {
     }
 
     bool matches(const Graph& vg, const Graph& tg, const std::vector<bool>& auxiliary) const {
-        return links.size() == boost::num_edges(tg) && matchesTopology(vg,tg,auxiliary);
+        return links.size() == tg.edgeCount() && matchesTopology(vg,tg,auxiliary);
     }
 
     // A single ordered pass on hits preserves the original accumulation
@@ -63,13 +62,13 @@ struct DryAssembly {
             full.A[r.index] = r.values;
             full.colIndices[r.index] = r.columns;
         }
-        for (auto v : boost::make_iterator_range(boost::vertices(tg)))
+        for (auto v : tg.vertices())
             if (row[v] >= 0) full.b[row[v]] = tg[v].heat_source;
         std::size_t k = 0;
-        for (auto e : boost::make_iterator_range(boost::edges(tg))) {
+        for (auto e : tg.edges()) {
             const auto& s = links[k++];
             const auto& ep = tg[e];
-            if (s.a != boost::source(e,tg) || s.b != boost::target(e,tg) ||
+            if (s.a != tg.source(e) || s.b != tg.target(e) ||
                 s.type != ep.type) return false;
             auto& balance = full.constantRows.balanceEdges[k-1];
             if (!balance.plainConduction) balance.edge = e;

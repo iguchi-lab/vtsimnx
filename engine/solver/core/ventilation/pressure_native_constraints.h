@@ -8,8 +8,6 @@
 #include "core/ventilation/mass_flow.h"
 #include "utils/utils.h"
 #include "../../vtsim_solver.h"
-
-#include <boost/range/iterator_range.hpp>
 #include <algorithm>
 #include <cmath>
 #include <functional>
@@ -41,8 +39,8 @@ public:
         const std::unordered_set<Vertex> members(vertices.begin(), vertices.end());
         for (auto v : vertices) {
             for (auto edge : incidentEdgesByVertex[static_cast<size_t>(v)]) {
-                const auto s = boost::source(edge, graph);
-                const auto t = boost::target(edge, graph);
+                const auto s = graph.source(edge);
+                const auto t = graph.target(edge);
                 const bool out = members.count(s) != 0;
                 const bool in = members.count(t) != 0;
                 if (!out && !in) continue;
@@ -269,8 +267,8 @@ public:
     OpeningPressureCore(const Graph& graph, Edge edge, bool sourceUnknown, bool targetUnknown)
         : coefficient_(ventilation::flow_curve::openingCoefficient(graph[edge])),
           reverseCoefficient_(coefficient_) {
-        const auto& source = graph[boost::source(edge, graph)];
-        const auto& target = graph[boost::target(edge, graph)];
+        const auto& source = graph[graph.source(edge)];
+        const auto& target = graph[graph.target(edge)];
         fixedSource_ = source.current_p;
         fixedTarget_ = target.current_p;
         const double sourceDensity = ventilation::pressureDensity(source.current_t, source.current_x);
@@ -329,7 +327,7 @@ inline void forEachGaugeAnchor(
     const std::vector<std::vector<Edge>>* incidentEdgesByVertex,
     std::ostream& logFile,
     double anchorWeight) {
-    const size_t vCount = static_cast<size_t>(boost::num_vertices(graph));
+    const size_t vCount = static_cast<size_t>(graph.vertexCount());
     if (vCount == 0 || pressures.empty()) {
         return;
     }
@@ -360,11 +358,11 @@ inline void forEachGaugeAnchor(
         }
     };
 
-    for (auto e : boost::make_iterator_range(boost::edges(graph))) {
+    for (auto e : graph.edges()) {
         if (!isPressureCouplingEdge(graph[e])) {
             continue;
         }
-        unite(static_cast<int>(boost::source(e, graph)), static_cast<int>(boost::target(e, graph)));
+        unite(static_cast<int>(graph.source(e)), static_cast<int>(graph.target(e)));
     }
 
     struct CompInfo {
@@ -378,14 +376,14 @@ inline void forEachGaugeAnchor(
     };
     std::unordered_map<int, CompInfo> comps;
 
-    for (auto e : boost::make_iterator_range(boost::edges(graph))) {
+    for (auto e : graph.edges()) {
         if (!isPressureCouplingEdge(graph[e])) {
             continue;
         }
-        comps[find(static_cast<int>(boost::source(e, graph)))].hasPressureCoupling = true;
+        comps[find(static_cast<int>(graph.source(e)))].hasPressureCoupling = true;
     }
 
-    for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
+    for (auto v : graph.vertices()) {
         const int root = find(static_cast<int>(v));
         auto& info = comps[root];
         const auto& node = graph[v];
@@ -411,7 +409,7 @@ inline void forEachGaugeAnchor(
     }
 
     if (incidentEdgesByVertex != nullptr) {
-        for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
+        for (auto v : graph.vertices()) {
             const auto& node = graph[v];
             if (!node.calc_p) {
                 continue;
@@ -428,7 +426,7 @@ inline void forEachGaugeAnchor(
                     if (!ep.current_enabled || !FlowCalculation::isFixedVolumeFlowEdge(ep)) {
                         continue;
                     }
-                    const Vertex sv = boost::source(e, graph);
+                    const Vertex sv = graph.source(e);
                     const double q = ep.current_vol;
                     bal += (sv == v) ? -q : q;
                 }

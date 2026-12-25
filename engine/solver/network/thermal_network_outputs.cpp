@@ -8,8 +8,6 @@
 #include <utility>
 #include <vector>
 
-#include <boost/range/iterator_range.hpp>
-
 const std::vector<std::string>& ThermalNetwork::getOutputKeys() const {
     return getTemperatureKeys();
 }
@@ -23,10 +21,10 @@ const std::vector<std::string>& ThermalNetwork::getTemperatureKeys() const {
         // directedS のため in_degree が使えない（in-edge リストを持たない）ので、
         // 全エッジを 1 回走査して「接続のある頂点」をマーキングする。
         std::vector<uint8_t> connected;
-        connected.assign(boost::num_vertices(graph), 0);
-        for (auto e : boost::make_iterator_range(boost::edges(graph))) {
-            const Vertex sv = boost::source(e, graph);
-            const Vertex tv = boost::target(e, graph);
+        connected.assign(graph.vertexCount(), 0);
+        for (auto e : graph.edges()) {
+            const Vertex sv = graph.source(e);
+            const Vertex tv = graph.target(e);
             connected[static_cast<size_t>(sv)] = 1;
             connected[static_cast<size_t>(tv)] = 1;
         }
@@ -35,11 +33,11 @@ const std::vector<std::string>& ThermalNetwork::getTemperatureKeys() const {
         std::vector<std::pair<std::string, Vertex>> itemsMain;
         std::vector<std::pair<std::string, Vertex>> itemsCap;
         std::vector<std::pair<std::string, Vertex>> itemsLayer;
-        itemsMain.reserve(boost::num_vertices(graph));
-        itemsCap.reserve(boost::num_vertices(graph) / 8 + 1);
-        itemsLayer.reserve(boost::num_vertices(graph) / 2 + 1);
+        itemsMain.reserve(graph.vertexCount());
+        itemsCap.reserve(graph.vertexCount() / 8 + 1);
+        itemsLayer.reserve(graph.vertexCount() / 2 + 1);
 
-        for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
+        for (auto v : graph.vertices()) {
             const auto& nd = graph[v];
             if (static_cast<size_t>(v) >= connected.size() || connected[static_cast<size_t>(v)] == 0) continue;
 
@@ -177,7 +175,7 @@ static void buildHeatRateCachesIfNeeded(const Graph& graph,
     std::vector<std::pair<std::string, Edge>> itemsRad;
     std::vector<std::pair<std::string, Edge>> itemsCap;
 
-    const size_t eCount = static_cast<size_t>(boost::num_edges(graph));
+    const size_t eCount = static_cast<size_t>(graph.edgeCount());
     itemsAdvection.reserve(eCount / 4 + 1);
     itemsHeatGen.reserve(eCount / 16 + 1);
     itemsSolar.reserve(eCount / 16 + 1);
@@ -187,7 +185,7 @@ static void buildHeatRateCachesIfNeeded(const Graph& graph,
     itemsRad.reserve(eCount / 8 + 1);
     itemsCap.reserve(eCount / 16 + 1);
 
-    for (auto edge : boost::make_iterator_range(boost::edges(graph))) {
+    for (auto edge : graph.edges()) {
         const auto& ep = graph[edge];
         const auto typeCode = ep.getTypeCode();
         const std::string key = heatRateOutputKeyFromUniqueId(ep.unique_id);

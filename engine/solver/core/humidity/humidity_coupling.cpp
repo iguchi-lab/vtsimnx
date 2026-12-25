@@ -10,8 +10,6 @@
 #include <unordered_set>
 #include <vector>
 
-#include <boost/range/iterator_range.hpp>
-
 namespace core::humidity {
 
 namespace {
@@ -67,8 +65,8 @@ bool applyHumiditySolution(HumiditySolverContext& ctx, const Graph& tGraph,
                            const std::vector<Vertex>& updateVertices) {
     const auto& x = ctx.solution;
     const int n = static_cast<int>(updateVertices.size());
-    if (ctx.xSolved.size() < static_cast<size_t>(boost::num_vertices(tGraph))) {
-        ctx.xSolved.resize(static_cast<size_t>(boost::num_vertices(tGraph)));
+    if (ctx.xSolved.size() < static_cast<size_t>(tGraph.vertexCount())) {
+        ctx.xSolved.resize(static_cast<size_t>(tGraph.vertexCount()));
     }
     for (int r = 0; r < n; ++r) {
         const double xi = x[r];
@@ -262,8 +260,8 @@ SolveStats solveHumidityImplicitStep(const Graph& tGraph,
         for (const auto& kv : *fixedHumidity) ctx.fixedHumidityVertices.insert(kv.first);
     if (n <= 0) return stats;
 
-    if (ctx.xN.size() < static_cast<size_t>(boost::num_vertices(tGraph)) ||
-        ctx.xIterate.size() < static_cast<size_t>(boost::num_vertices(tGraph))) {
+    if (ctx.xN.size() < static_cast<size_t>(tGraph.vertexCount()) ||
+        ctx.xIterate.size() < static_cast<size_t>(tGraph.vertexCount())) {
         failSolve(stats);
         return stats;
     }
@@ -434,7 +432,7 @@ void evaluateMoistureBalanceTerms(const Graph& tGraph,
                                   const std::vector<double>& xN,
                                   double dt,
                                   MoistureBalanceTerms& out) {
-    const size_t nV = static_cast<size_t>(boost::num_vertices(tGraph));
+    const size_t nV = static_cast<size_t>(tGraph.vertexCount());
     // 前回と同じ節点集合なら、対象の節点だけを上書きする（ほかは0のまま）。
     if (!(dt > 0.0) || terms.nodes.empty() || out.nodes != terms.nodes || out.residual.size() != nV) {
         for (auto* values : {&out.ventilationTransport, &out.vaporGeneration, &out.materialTransport,
@@ -449,8 +447,8 @@ void evaluateMoistureBalanceTerms(const Graph& tGraph,
 
     std::vector<Vertex> allNodes;
     if (terms.nodes.empty()) {
-        const auto range = boost::vertices(tGraph);
-        allNodes.assign(range.first, range.second);
+        const auto& range = tGraph.vertices();
+        allNodes.assign(range.begin(), range.end());
     }
     const std::vector<Vertex>& nodes = terms.nodes.empty() ? allNodes : terms.nodes;
 

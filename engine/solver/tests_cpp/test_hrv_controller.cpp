@@ -15,9 +15,6 @@
 #include "types/graph_types.h"
 #include "archenv/include/archenv.h"
 
-#include <boost/graph/adjacency_list.hpp>
-#include <boost/range/iterator_range.hpp>
-
 namespace {
 
 int g_failures = 0;
@@ -149,7 +146,7 @@ void checkWaterBlock() {
     for (double ms : {0.,.04,.12,-.03}) {
         for (double me : {0.,.035,.10,-.025}) {
             for (double eta : {0.,.6}) {
-                for (auto e : boost::make_iterator_range(boost::edges(vent.getGraph()))) {
+                for (auto e : vent.getGraph().edges()) {
                     auto& ep=vent.getGraph()[e];
                     const double m=ep.source=="SA" || ep.target=="SA" ? ms :
                                    ep.source=="EA" || ep.target=="EA" ? me : ms-me;
@@ -393,7 +390,7 @@ void checkWetRecoveryWaterBlock() {
             const hrv::AirState dryEA{hrv::recoveryBlend(s.ra.t,s.oa.t,te).value,
                                        hrv::recoveryBlend(s.ra.x,s.oa.x,xe).value};
             const auto wet=hrv::equilibrateMoistRecovery(s.oa,s.ra,drySA,dryEA,te,xe);
-            for (auto e : boost::make_iterator_range(boost::edges(vent.getGraph()))) {
+            for (auto e : vent.getGraph().edges()) {
                 auto& ep=vent.getGraph()[e];
                 const double m=ep.source=="SA" || ep.target=="SA" ? ms :
                                ep.source=="EA" || ep.target=="EA" ? me : ms-me;
@@ -482,8 +479,7 @@ int main() {
     // Equal volumetric flow but unequal mass flow (as with fan PQ).
     branch("OA","HRV1",.1,1.2);
     branch("ROOM","HRV1_exhaust",.1,.6);
-    const auto e = boost::edge(vent.getKeyToVertex().at("ROOM"),
-                               vent.getKeyToVertex().at("HRV1_exhaust"),vent.getGraph()).first;
+    const auto e = vent.getGraph().findEdge(vent.getKeyToVertex().at("ROOM"), vent.getKeyToVertex().at("HRV1_exhaust")).value();
     auto& exhaustFlow = vent.getGraph()[e];
     std::ostringstream logs;
     const auto& sa = thermal.getNode("HRV1");
@@ -539,8 +535,7 @@ int main() {
     thermal.getNode("ROOM").current_t=20.;
     thermal.getNode("ROOM").current_x=.012;
     node.ac_spec["eta_t"]=.8;
-    const auto es = boost::edge(vent.getKeyToVertex().at("OA"),
-                                vent.getKeyToVertex().at("HRV1"),vent.getGraph()).first;
+    const auto es = vent.getGraph().findEdge(vent.getKeyToVertex().at("OA"), vent.getKeyToVertex().at("HRV1")).value();
     auto& supplyFlow = vent.getGraph()[es];
     hrv::updateSupplyBoundaries(thermal,vent,true,logs,2);
     const double wetT=ea.current_t, wetX=ea.current_x;

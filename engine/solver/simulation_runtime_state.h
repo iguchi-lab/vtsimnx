@@ -1,8 +1,6 @@
 #pragma once
 
 #include "types/graph_types.h"
-
-#include <boost/range/iterator_range.hpp>
 #include <vector>
 
 namespace simulation::detail {
@@ -76,27 +74,27 @@ struct CoupledNetworkRuntimeState {
 
     void capture(const Graph& thermal, const Graph& ventilation) {
         const auto captureNodes = [](const Graph& graph, std::vector<NodeRetryState>& nodes) {
-            nodes.resize(boost::num_vertices(graph));
-            for (auto v : boost::make_iterator_range(boost::vertices(graph)))
+            nodes.resize(graph.vertexCount());
+            for (auto v : graph.vertices())
                 copyRuntime(graph[v], nodes[v]);
         };
         captureNodes(thermal, thermalNodes);
         captureNodes(ventilation, ventilationNodes);
-        ventilationEdges.resize(boost::num_edges(ventilation));
+        ventilationEdges.resize(ventilation.edgeCount());
         std::size_t index = 0;
-        for (auto e : boost::make_iterator_range(boost::edges(ventilation)))
+        for (auto e : ventilation.edges())
             copyEdgeValues(ventilation[e], ventilationEdges[index++]);
     }
 
     void restore(Graph& thermal, Graph& ventilation) const {
         const auto restoreNodes = [](Graph& graph, const std::vector<NodeRetryState>& nodes) {
-            for (auto v : boost::make_iterator_range(boost::vertices(graph)))
+            for (auto v : graph.vertices())
                 copyRuntime(nodes[v], graph[v]);
         };
         restoreNodes(thermal, thermalNodes);
         restoreNodes(ventilation, ventilationNodes);
         std::size_t index = 0;
-        for (auto e : boost::make_iterator_range(boost::edges(ventilation)))
+        for (auto e : ventilation.edges())
             copyEdgeValues(ventilationEdges[index++], ventilation[e]);
     }
 };

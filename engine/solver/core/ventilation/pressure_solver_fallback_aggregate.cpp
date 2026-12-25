@@ -42,8 +42,8 @@ PressureFallbackSolver::AggregateSolveResult PressureFallbackSolver::solveAggreg
         constants.maxInnerIterations, result.summary, [] { return true; });
     result.ok = aggregateConverged;
 
-    auto vrA = boost::vertices(g);
-    for (auto v : boost::make_iterator_range(vrA)) {
+    const auto& vrA = g.vertices();
+    for (auto v : vrA) {
         const auto& node = g[v];
         if (node.calc_p) {
             size_t idx = vToParamIdx[v];
@@ -117,7 +117,7 @@ PressureFallbackSolver::AggregateMapping PressureFallbackSolver::buildAggregateM
     }
     mapping.parameterCount = next;
     // Vertex -> param index (vecS前提)
-    mapping.vertexToParamIndexVec.assign(static_cast<size_t>(boost::num_vertices(graph)), -1);
+    mapping.vertexToParamIndexVec.assign(static_cast<size_t>(graph.vertexCount()), -1);
     for (const auto& kv : mapping.vertexToParamIndex) {
         mapping.vertexToParamIndexVec[static_cast<size_t>(kv.first)] = static_cast<int>(kv.second);
     }

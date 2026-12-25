@@ -13,7 +13,6 @@
 
 - `build-essential`
 - `cmake`
-- `libboost-dev`
 - `libeigen3-dev`
 - `libsuitesparse-dev`
 

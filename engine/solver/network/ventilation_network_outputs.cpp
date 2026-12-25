@@ -10,8 +10,6 @@
 #include <utility>
 #include <vector>
 
-#include <boost/range/iterator_range.hpp>
-
 const std::vector<std::string>& VentilationNetwork::getOutputKeys() const {
     return getPressureKeys();
 }
@@ -25,10 +23,10 @@ const std::vector<std::string>& VentilationNetwork::getPressureKeys() const {
         // directedS のため in_degree が使えない（in-edge リストを持たない）ので、
         // 全エッジを 1 回走査して「接続のある頂点」をマーキングする。
         std::vector<uint8_t> connected;
-        connected.assign(boost::num_vertices(graph), 0);
-        for (auto e : boost::make_iterator_range(boost::edges(graph))) {
-            const Vertex sv = boost::source(e, graph);
-            const Vertex tv = boost::target(e, graph);
+        connected.assign(graph.vertexCount(), 0);
+        for (auto e : graph.edges()) {
+            const Vertex sv = graph.source(e);
+            const Vertex tv = graph.target(e);
             connected[static_cast<size_t>(sv)] = 1;
             connected[static_cast<size_t>(tv)] = 1;
         }
@@ -36,8 +34,8 @@ const std::vector<std::string>& VentilationNetwork::getPressureKeys() const {
         // PressureMap は std::map でキーが昇順になるため、同じ順序（key昇順）で固定する。
         // 出力対象は「換気回路網で接続されているノード」のみに限定する（孤立ノードは除外）。
         std::vector<std::pair<std::string, Vertex>> items;
-        items.reserve(boost::num_vertices(graph));
-        for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
+        items.reserve(graph.vertexCount());
+        for (auto v : graph.vertices()) {
             const auto& nd = graph[v];
             // 出力対象は normal + aircon + unknown のみ（capacity/layer は出力しない）
             const auto tc = nd.getTypeCode();
@@ -80,8 +78,8 @@ std::vector<double> VentilationNetwork::collectPressureValues() const {
 const std::vector<std::string>& VentilationNetwork::getFlowRateKeys() const {
     if (!flowRateCacheInitialized) {
         std::vector<std::pair<std::string, Edge>> items;
-        items.reserve(boost::num_edges(graph));
-        for (auto edge : boost::make_iterator_range(boost::edges(graph))) {
+        items.reserve(graph.edgeCount());
+        for (auto edge : graph.edges()) {
             const auto& edgeData = graph[edge];
 
             // 出力用キーから末尾の"_000"を除去（存在する場合のみ）
@@ -127,7 +125,7 @@ std::vector<double> VentilationNetwork::collectFlowRateValues() const {
 }
 
 void VentilationNetwork::syncTransportState(ConstNodeStateView nodeState) {
-    for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
+    for (auto v : graph.vertices()) {
         const auto it = nodeState.keyToVertex.find(graph[v].key);
         if (it == nodeState.keyToVertex.end()) continue;
         const auto& state = nodeState.graph[it->second];
@@ -138,8 +136,8 @@ void VentilationNetwork::syncTransportState(ConstNodeStateView nodeState) {
 
 double VentilationNetwork::humidityFluxAt(std::size_t i) const {
     const Edge e = flowRateEdgesOrdered[i];
-    const Vertex sv = boost::source(e, graph);
-    const Vertex tv = boost::target(e, graph);
+    const Vertex sv = graph.source(e);
+    const Vertex tv = graph.target(e);
     const auto& ep = graph[e];
     const double q = ep.flow_rate; // [m3/s], edge direction signed
     const double mDot = PhysicalConstants::DENSITY_DRY_AIR * q * ep.advection_density_ratio;
@@ -172,8 +170,8 @@ std::vector<double> VentilationNetwork::collectMassFlowRateValues() const {
 
 double VentilationNetwork::concentrationFluxAt(std::size_t i, const SimulationConstants& constants, ConstNodeStateView nodeState) const {
     const Edge e = flowRateEdgesOrdered[i];
-    const Vertex sv = boost::source(e, graph);
-    const Vertex tv = boost::target(e, graph);
+    const Vertex sv = graph.source(e);
+    const Vertex tv = graph.target(e);
     const auto& ep = graph[e];
     if (!ep.current_enabled || ep.flow_rate == 0.0) return 0.0;
     const auto& up = graph[ep.flow_rate >= 0.0 ? sv : tv];
@@ -201,9 +199,9 @@ FlowRateMap VentilationNetwork::collectFlowRateMap() const {
     // 同じ (source, target) ペアに複数のエッジが存在する場合（例: 24h換気と局所換気スケジュールが
     // 同一ノード間に重複するケース）は流量を加算する。`=` による上書きだと、後から処理された
     // エッジの値だけが残り、スケジュール=0 の深夜帯に常時換気流量が消えるバグが生じる。
-    for (auto e : boost::make_iterator_range(boost::edges(graph))) {
-        const Vertex sv = boost::source(e, graph);
-        const Vertex tv = boost::target(e, graph);
+    for (auto e : graph.edges()) {
+        const Vertex sv = graph.source(e);
+        const Vertex tv = graph.target(e);
         const auto& ep = graph[e];
         out[{graph[sv].key, graph[tv].key}] += ep.flow_rate;
     }

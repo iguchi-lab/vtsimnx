@@ -6,8 +6,6 @@
 #include <algorithm>
 #include <unordered_set>
 
-#include <boost/range/iterator_range.hpp>
-
 void ContaminantNetwork::buildTerms(ConstNodeStateView nodeState,
                                     const VentilationNetwork& ventNetwork,
                                     ContaminantNetworkTerms& terms,
@@ -18,12 +16,12 @@ void ContaminantNetwork::buildTerms(ConstNodeStateView nodeState,
     const auto& tKeyToV = nodeKeyToVertex;
 
     const auto idxOf = [](Vertex v) -> size_t { return static_cast<size_t>(v); };
-    const size_t nV = static_cast<size_t>(boost::num_vertices(tGraph));
+    const size_t nV = static_cast<size_t>(tGraph.vertexCount());
 
     // 生成項: dust_generation を target 側へ集計（濃度の基準と流量の単位に従う）
     terms.genByVertex.clear();
-    terms.genByVertex.reserve(boost::num_vertices(tGraph) / 4 + 1);
-    for (auto e : boost::make_iterator_range(boost::edges(vGraph))) {
+    terms.genByVertex.reserve(tGraph.vertexCount() / 4 + 1);
+    for (auto e : vGraph.edges()) {
         const auto& ep = vGraph[e];
         if (!ep.current_enabled) continue;
         const double g = ep.current_dust_generation;
@@ -39,12 +37,12 @@ void ContaminantNetwork::buildTerms(ConstNodeStateView nodeState,
     terms.inflow.assign(nV, {});
     terms.inflow.reserve(nV);
 
-    for (auto e : boost::make_iterator_range(boost::edges(vGraph))) {
+    for (auto e : vGraph.edges()) {
         const auto& ep = vGraph[e];
         if (!ep.current_enabled) continue;
 
-        const Vertex vSv = boost::source(e, vGraph);
-        const Vertex vTv = boost::target(e, vGraph);
+        const Vertex vSv = vGraph.source(e);
+        const Vertex vTv = vGraph.target(e);
 
         if (ep.flow_rate == 0.0) continue;
         const double eta = ep.eta; // 未設定は0
@@ -89,7 +87,7 @@ void ContaminantNetwork::buildTerms(ConstNodeStateView nodeState,
     // HRV内部のゼロ容量節点も連立する。公開出力のcalc_cフラグは変えず、
     // OA→SA / RA→EAを遅れや濃度0の固定境界なしで接続する。
     std::unordered_set<Vertex> hrvVertices;
-    for (auto v : boost::make_iterator_range(boost::vertices(tGraph))) {
+    for (auto v : tGraph.vertices()) {
         const auto& node = tGraph[v];
         if (node.type != "hrv") continue;
         hrvVertices.insert(v);
@@ -103,7 +101,7 @@ void ContaminantNetwork::buildTerms(ConstNodeStateView nodeState,
     // 更新対象をkeyでソートして決定性を確保
     terms.updateVertices.clear();
     terms.updateVertices.reserve(nV / 4 + 1);
-    for (auto v : boost::make_iterator_range(boost::vertices(tGraph))) {
+    for (auto v : tGraph.vertices()) {
         if (tGraph[v].calc_c || hrvVertices.count(v)) terms.updateVertices.push_back(v);
     }
     std::sort(terms.updateVertices.begin(), terms.updateVertices.end(), [&](Vertex a, Vertex b) {
@@ -113,8 +111,8 @@ void ContaminantNetwork::buildTerms(ConstNodeStateView nodeState,
 
 void ContaminantNetwork::ensureNodeIndex(ConstNodeStateView nodeState) const {
     const Graph* ptr = &nodeState.graph;
-    const size_t nV = static_cast<size_t>(boost::num_vertices(nodeState.graph));
-    const size_t nE = static_cast<size_t>(boost::num_edges(nodeState.graph));
+    const size_t nV = static_cast<size_t>(nodeState.graph.vertexCount());
+    const size_t nE = static_cast<size_t>(nodeState.graph.edgeCount());
     if (nodeIndexInitialized &&
         cachedGraphPtr_ == ptr &&
         cachedNumVertices_ == nV &&
@@ -126,7 +124,7 @@ void ContaminantNetwork::ensureNodeIndex(ConstNodeStateView nodeState) const {
     nodeKeyToVertex.clear();
     const auto& graph = nodeState.graph;
     nodeKeyToVertex.reserve(nV);
-    for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
+    for (auto v : graph.vertices()) {
         nodeKeyToVertex.emplace(graph[v].key, v);
     }
     cachedGraphPtr_ = ptr;

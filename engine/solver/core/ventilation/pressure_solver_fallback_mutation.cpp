@@ -32,10 +32,10 @@ PressureFallbackSolver::InterfaceFreezeResult PressureFallbackSolver::freezeInte
     }
     std::map<std::string, double> indivFlows = std::move(*indivOpt);
 
-    auto erInt = boost::edges(g);
-    for (auto e : boost::make_iterator_range(erInt)) {
-        auto sv = boost::source(e, g);
-        auto tv = boost::target(e, g);
+    const auto& erInt = g.edges();
+    for (auto e : erInt) {
+        auto sv = g.source(e);
+        auto tv = g.target(e);
         auto itS = vToParamIdx.find(sv);
         auto itT = vToParamIdx.find(tv);
         if (itS != vToParamIdx.end() && itT != vToParamIdx.end() && itS->second == itT->second) {
@@ -45,10 +45,10 @@ PressureFallbackSolver::InterfaceFreezeResult PressureFallbackSolver::freezeInte
         }
     }
 
-    auto er2 = boost::edges(g);
-    for (auto e : boost::make_iterator_range(er2)) {
-        auto sv = boost::source(e, g);
-        auto tv = boost::target(e, g);
+    const auto& er2 = g.edges();
+    for (auto e : er2) {
+        auto sv = g.source(e);
+        auto tv = g.target(e);
         auto& ep = g[e];
 
         int si = v2i.at(sv);

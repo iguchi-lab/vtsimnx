@@ -44,7 +44,7 @@ void captureConstantRows(const Graph& graph, const TopologyCache& topo, std::uin
                             plan.rhsTerms.push_back({RhsTerm::Kind::KnownTemperature, coeff, col, edge});
                     },
                     &topo.moist);
-                const Vertex sv = boost::source(edge, graph);
+                const Vertex sv = graph.source(edge);
                 if (ep.getTypeCode() == EdgeProperties::TypeCode::HeatGeneration) {
                     plan.rhsTerms.push_back({RhsTerm::Kind::HeatGeneration,
                                              thermal_edge_physics::heatGenerationRhsSignAtNode(v, sv), v, edge});
@@ -54,8 +54,8 @@ void captureConstantRows(const Graph& graph, const TopologyCache& topo, std::uin
         plan.termBegin[i + 1] = plan.rhsTerms.size();
     }
     plan.balanceEdges.clear();
-    plan.balanceEdges.reserve(static_cast<size_t>(boost::num_edges(graph)));
-    for (auto edge : boost::make_iterator_range(boost::edges(graph))) {
+    plan.balanceEdges.reserve(static_cast<size_t>(graph.edgeCount()));
+    for (auto edge : graph.edges()) {
         const auto& ep = graph[edge];
         const auto tc = ep.getTypeCode();
         const bool advection = tc == EdgeProperties::TypeCode::Advection;
@@ -63,8 +63,8 @@ void captureConstantRows(const Graph& graph, const TopologyCache& topo, std::uin
         if (!advection && !thermal_edge_physics::isActive(ep)) continue;
         ConstantRowPlan::BalanceEdge item;
         item.edge = edge;
-        item.source = static_cast<std::uint32_t>(boost::source(edge, graph));
-        item.target = static_cast<std::uint32_t>(boost::target(edge, graph));
+        item.source = static_cast<std::uint32_t>(graph.source(edge));
+        item.target = static_cast<std::uint32_t>(graph.target(edge));
         item.plainConduction = tc == EdgeProperties::TypeCode::Conductance &&
             !(topo.moist.enabled && thermal_edge_physics::isAirCapacityEdge(graph, edge));
         item.conductance = ep.conductance;

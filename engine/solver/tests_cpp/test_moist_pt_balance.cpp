@@ -8,7 +8,6 @@
 #include "core/ventilation/flow_curve_runtime.h"
 
 #include <Eigen/Dense>
-#include <boost/range/iterator_range.hpp>
 #include <algorithm>
 #include <cmath>
 #include <iostream>
@@ -168,7 +167,7 @@ struct WaterStep {
             EdgeProperties link{};
             link.current_enabled=true;
             link.moisture_conductance=c.sorption;
-            boost::add_edge(i,m,link,graph);
+            graph.addEdge(i, m, link);
         }
         // Match actual branch order by a stable fixture index, not the
         // adjacency-list traversal order. Source generation is registered at
@@ -181,7 +180,7 @@ struct WaterStep {
             edge.source=vg[link.a].key;
             edge.target=vg[link.b].key;
             edge.current_humidity_generation=link.b<n ? c.generation : 0.;
-            boost::add_edge(link.a,link.b,edge,vg);
+            vg.addEdge(link.a, link.b, edge);
         }
         ctx.xN=initial.x;
     }
@@ -191,7 +190,7 @@ struct WaterStep {
         const auto& vg=vent.getGraph();
         std::vector<HumidityBranchFlow> trial;
         trial.reserve(values.size());
-        for (auto e : boost::make_iterator_range(boost::edges(vg))) {
+        for (auto e : vg.edges()) {
             const auto& f=values.at(std::stoi(vg[e].key)).f;
             const double ratio=f.mass/(archenv::DENSITY_DRY_AIR*f.volume);
             trial.push_back({f.volume,ratio});

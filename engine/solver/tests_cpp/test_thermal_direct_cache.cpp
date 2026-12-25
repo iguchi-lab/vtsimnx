@@ -25,7 +25,7 @@ void expectEqU64(std::uint64_t actual, std::uint64_t expected, const std::string
 }
 
 EdgeProperties* findEdgeByUniqueId(Graph& g, const std::string& uid) {
-    for (auto e : boost::make_iterator_range(boost::edges(g))) {
+    for (auto e : g.edges()) {
         if (g[e].unique_id == uid) return &g[e];
     }
     return nullptr;
@@ -268,7 +268,7 @@ int main() {
         cross.addEdge(adv);
         auto& ctx = cross.directTContext();
         for (double flow : {.1, -.1, .1}) {
-            for (auto edge : boost::make_iterator_range(boost::edges(cross.getGraph())))
+            for (auto edge : cross.getGraph().edges())
                 cross.getGraph()[edge].flow_rate = flow;
             const auto before = ThermalSolverLinearDirect::getDirectTCacheStats(ctx);
             ThermalSolverLinearDirect::solveTemperaturesLinearDirect(cross, constants, log, ctx);

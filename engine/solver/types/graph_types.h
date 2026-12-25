@@ -6,9 +6,8 @@
 #include <string>
 #include <vector>
 #include <utility>
-
-#include <boost/graph/adjacency_list.hpp>
 #include <nlohmann/json.hpp>
+#include "types/network_graph.h"
 
 #include "types/common_types.h"
 #include "types/aircon_types.h"
@@ -301,9 +300,6 @@ struct EdgeProperties {
     }
 };
 
-// Boost Graphの定義
-using Graph = boost::adjacency_list<boost::vecS, boost::vecS, boost::directedS, VertexProperties, EdgeProperties>;
-using Vertex = boost::graph_traits<Graph>::vertex_descriptor;
-using Edge = boost::graph_traits<Graph>::edge_descriptor;
+using Graph = NetworkGraph<VertexProperties, EdgeProperties>;
 
 

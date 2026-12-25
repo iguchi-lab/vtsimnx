@@ -110,14 +110,14 @@ int main() {
 
             // conductance 無効 → heat_gen のみでは未知温度が決まらないため、
             // 代わりに conductance を残して generation を切る
-            for (auto e : boost::make_iterator_range(boost::edges(thermal.getGraph()))) {
+            for (auto e : thermal.getGraph().edges()) {
                 auto& ep = thermal.getGraph()[e];
                 if (ep.type == "heat_generation") ep.current_enabled = false;
             }
             solver.solveTemperatures(constants);
             expectNear(thermal.getGraph()[kv.at("ROOM")].current_t, 20.0, 1e-8,
                        "heat_generation disabled: room follows wall");
-            for (auto e : boost::make_iterator_range(boost::edges(thermal.getGraph()))) {
+            for (auto e : thermal.getGraph().edges()) {
                 const auto& ep = thermal.getGraph()[e];
                 if (ep.type == "heat_generation") {
                     expectNear(ep.heat_rate, 0.0, 0.0, "disabled heat_generation heat_rate==0");
@@ -127,7 +127,7 @@ int main() {
             // conductance も無効化 → 孤立未知温度（行列が特異になり得る）なので
             // 再度 generation を有効にし conductance を切ると、境界なし発熱のみで失敗しやすい。
             // ここでは conductance を再度有効にし、enable 切替で係数キャッシュが無効化されることだけ確認。
-            for (auto e : boost::make_iterator_range(boost::edges(thermal.getGraph()))) {
+            for (auto e : thermal.getGraph().edges()) {
                 auto& ep = thermal.getGraph()[e];
                 if (ep.type == "heat_generation") ep.current_enabled = true;
                 if (ep.type == "conductance") ep.current_enabled = false;
@@ -136,7 +136,7 @@ int main() {
             // With conductance disabled, only heat_gen: at ROOM (target) b += -q in old,
             // with A empty for ROOM alone... actually ROOM has only heat_gen contribution to b,
             // no temperature coeffs -> singular. Skip singular case.
-            for (auto e : boost::make_iterator_range(boost::edges(thermal.getGraph()))) {
+            for (auto e : thermal.getGraph().edges()) {
                 auto& ep = thermal.getGraph()[e];
                 if (ep.type == "conductance") ep.current_enabled = true;
             }
@@ -282,7 +282,7 @@ int main() {
             expectTrue(tOn > 25.0, "advection enabled: room pulled toward SRC");
 
             auto& gAdv = thermal.getGraph();
-            for (auto e : boost::make_iterator_range(boost::edges(gAdv))) {
+            for (auto e : gAdv.edges()) {
                 if (gAdv[e].getTypeCode() == EdgeProperties::TypeCode::Advection) {
                     gAdv[e].current_enabled = false;
                 }
@@ -297,7 +297,7 @@ int main() {
             // 移流無効後は壁伝導のみ: Troom = Twall = 0
             expectNear(gAdv[kv.at("ROOM")].current_t, 0.0, 1e-8,
                        "advection disabled: room follows WALL only");
-            for (auto e : boost::make_iterator_range(boost::edges(gAdv))) {
+            for (auto e : gAdv.edges()) {
                 if (gAdv[e].getTypeCode() == EdgeProperties::TypeCode::Advection) {
                     expectTrue(!gAdv[e].current_enabled, "advection remains disabled");
                     expectNear(gAdv[e].heat_rate, 0.0, 0.0, "advection disabled: heat_rate==0");

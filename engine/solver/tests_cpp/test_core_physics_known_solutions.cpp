@@ -175,7 +175,7 @@ int main() {
             expectTrue(result2.flows.count({"ROOM", "OUT_L"}) > 0, "disabled opening: outflow key exists");
             vent.applySolveResults(result2);
             bool sawDisabled = false;
-            for (auto e : boost::make_iterator_range(boost::edges(vent.getGraph()))) {
+            for (auto e : vent.getGraph().edges()) {
                 if (vent.getGraph()[e].key == "ROOM->OUT_L(disabled)") {
                     sawDisabled = true;
                     expectNear(vent.getGraph()[e].flow_rate, 0.0, 0.0,

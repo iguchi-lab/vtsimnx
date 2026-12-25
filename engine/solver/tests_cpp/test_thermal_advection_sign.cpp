@@ -67,7 +67,7 @@ double runPostprocessCase(double tempA,
 
     ThermalSolverLinearDirect::detail::TopologyCache topo;
     topo.parameterIndexToVertex = {map.at("A")}; // A のみを収支評価対象にする
-    topo.airconSetVertex.assign(boost::num_vertices(graph), std::numeric_limits<Vertex>::max());
+    topo.airconSetVertex.assign(graph.vertexCount(), std::numeric_limits<Vertex>::max());
 
     SimulationConstants constants{};
     constants.logVerbosity = 0;
@@ -78,7 +78,7 @@ double runPostprocessCase(double tempA,
     std::ostringstream logs;
     ThermalSolverLinearDirect::detail::postprocessAndReport(
         net, graph, topo,
-        static_cast<size_t>(boost::num_vertices(graph)),
+        static_cast<size_t>(graph.vertexCount()),
         topo.parameterIndexToVertex.size(),
         constants,
         "test-postprocess",

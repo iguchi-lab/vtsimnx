@@ -14,8 +14,6 @@
 #include "aircon/aircon_tolerances.h"
 #include "archenv/include/archenv.h"
 #include "types/common_types.h"
-
-#include <boost/range/iterator_range.hpp>
 #include <optional>
 #include <stdexcept>
 #include <unordered_map>
@@ -43,7 +41,7 @@ void clearIdealRoomLoadLatent(Graph& graph, const HumidityNetworkTerms& terms) {
 std::optional<Vertex> findVertexByKey(const Graph& graph, const std::string& key) {
     thread_local const Graph* cachedGraph = nullptr;
     thread_local std::unordered_map<std::string, Vertex> byKey;
-    const size_t n = static_cast<size_t>(boost::num_vertices(graph));
+    const size_t n = static_cast<size_t>(graph.vertexCount());
     auto lookup = [&]() -> std::optional<Vertex> {
         const auto it = byKey.find(key);
         if (it == byKey.end()) return std::nullopt;
@@ -55,7 +53,7 @@ std::optional<Vertex> findVertexByKey(const Graph& graph, const std::string& key
         if (auto v = lookup()) return v;
     }
     byKey.clear();
-    for (auto v : boost::make_iterator_range(boost::vertices(graph))) byKey.emplace(graph[v].key, v);
+    for (auto v : graph.vertices()) byKey.emplace(graph[v].key, v);
     cachedGraph = &graph;
     return lookup();
 }
@@ -306,7 +304,7 @@ HumiditySolveStats updateHumidityIfEnabled(const SimulationConstants& constants,
     if (stats.activeVertices == 0) return stats;
 
     auto& ctx = humidityNetwork.humiditySolverContext();
-    const size_t nV = static_cast<size_t>(boost::num_vertices(tGraph));
+    const size_t nV = static_cast<size_t>(tGraph.vertexCount());
     ctx.xIterate.resize(nV);
     ctx.xN.resize(nV);
     ctx.xSolved.resize(nV);

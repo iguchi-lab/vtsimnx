@@ -4,8 +4,6 @@
 #include "core/ventilation/pressure_native_constraints.h"
 #include "network/ventilation_network.h"
 #include "utils/utils.h"
-
-#include <boost/range/iterator_range.hpp>
 #include <cmath>
 #include <utility>
 #include <vector>
@@ -20,9 +18,9 @@ std::optional<PressureSolveResult> PressureMixedOpeningSolver::tryMixedOpeningPr
     const auto& indices = setup.vertexToParameterIndexVec;
     std::vector<Edge> openings;
     std::vector<double> flows;
-    for (auto edge : boost::make_iterator_range(boost::edges(graph))) {
-        const Vertex source = boost::source(edge, graph);
-        const Vertex target = boost::target(edge, graph);
+    for (auto edge : graph.edges()) {
+        const Vertex source = graph.source(edge);
+        const Vertex target = graph.target(edge);
         const auto& properties = graph[edge];
         if (source == target || (indices[source] < 0 && indices[target] < 0) ||
             FlowCalculation::resolveFlowLaw(properties) != FlowCalculation::FlowLaw::SimpleOpening) {
@@ -53,8 +51,8 @@ std::optional<PressureSolveResult> PressureMixedOpeningSolver::tryMixedOpeningPr
     };
     for (size_t i = 0; i < openings.size(); ++i) {
         const Edge edge = openings[i];
-        builder.addOpeningPressure(graph, edge, pressureAt(boost::source(edge, graph)),
-            pressureAt(boost::target(edge, graph)), flows[i]);
+        builder.addOpeningPressure(graph, edge, pressureAt(graph.source(edge)),
+            pressureAt(graph.target(edge)), flows[i]);
     }
     builder.addGaugeAnchors(graph, indices, pressures, &setup.incidentEdgesByVertex, logFile_, 1.0);
 

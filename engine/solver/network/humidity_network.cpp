@@ -9,8 +9,6 @@
 #include <stdexcept>
 #include <unordered_map>
 
-#include <boost/range/iterator_range.hpp>
-
 namespace {
 constexpr double roundoffKgS = 1e-14;
 
@@ -20,13 +18,13 @@ bool pressureOutletOnly(const Graph& graph, const std::string& key,
                         const std::vector<HumidityBranchFlow>* trialFlows) {
     bool outgoing = false;
     size_t slot = 0;
-    for (auto e : boost::make_iterator_range(boost::edges(graph))) {
+    for (auto e : graph.edges()) {
         const auto& branch = graph[e];
         const double volume = trialFlows ? (*trialFlows)[slot].volume : branch.flow_rate;
         ++slot;
         if (!branch.current_enabled || volume == 0.) continue;
-        auto from = boost::source(e, graph);
-        auto to = boost::target(e, graph);
+        auto from = graph.source(e);
+        auto to = graph.target(e);
         if (volume < 0.) std::swap(from, to);
         if (graph[to].key == key) return false;
         if (graph[from].key != key) continue;
@@ -97,10 +95,10 @@ void HumidityNetwork::buildTerms(ConstNodeStateView nodeState,
     ensureNodeIndex(nodeState);
     const auto& tGraph = nodeState.graph;
     const auto& vGraph = ventNetwork.getGraph();
-    if (trialFlows && trialFlows->size() != boost::num_edges(vGraph))
+    if (trialFlows && trialFlows->size() != vGraph.edgeCount())
         throw std::invalid_argument("humidity trial flow count does not match ventilation graph");
     collectGenerationAndRefreshNodes(tGraph, vGraph, terms);
-    const size_t nV = boost::num_vertices(tGraph);
+    const size_t nV = tGraph.vertexCount();
     resetTransportTerms(terms, nV);
     // Apply the same drain to the implicit solve and the independent acceptance check.
     for (const auto& [v, rate] : humiditySolverContext_->roomCondensation)
@@ -114,18 +112,18 @@ void HumidityNetwork::buildTerms(ConstNodeStateView nodeState,
 void HumidityNetwork::collectGenerationAndRefreshNodes(const Graph& tGraph, const Graph& vGraph,
                                                        HumidityNetworkTerms& terms) const {
     const auto& tKeyToV = nodeKeyToVertex;
-    const size_t nV = static_cast<size_t>(boost::num_vertices(tGraph));
+    const size_t nV = static_cast<size_t>(tGraph.vertexCount());
     // Validate the cached endpoints during the existing generation pass. Even
     // disabled branches participate: a same-size rebuild can change their endpoints.
-    bool rebuild = moistureNodes_.empty() || ventEndpoints_.size() != boost::num_edges(vGraph);
+    bool rebuild = moistureNodes_.empty() || ventEndpoints_.size() != vGraph.edgeCount();
     terms.genByVertex.clear();
     size_t slot = 0;
-    for (auto e : boost::make_iterator_range(boost::edges(vGraph))) {
+    for (auto e : vGraph.edges()) {
         if (!rebuild) {
             const auto& endpoints = ventEndpoints_[slot++];
             rebuild = endpoints.from >= nV || endpoints.to >= nV ||
-                tGraph[endpoints.from].key != vGraph[boost::source(e, vGraph)].key ||
-                tGraph[endpoints.to].key != vGraph[boost::target(e, vGraph)].key;
+                tGraph[endpoints.from].key != vGraph[vGraph.source(e)].key ||
+                tGraph[endpoints.to].key != vGraph[vGraph.target(e)].key;
         }
         const auto& ep = vGraph[e];
         if (!ep.current_enabled) continue;
@@ -181,7 +179,7 @@ void HumidityNetwork::assembleVentilationTerms(const Graph& vGraph, HumidityNetw
 
     // 換気枝から inflow/outflow を構築し、有効枝は流量ゼロでも無向隣接を登録
     size_t slot = 0;
-    for (auto e : boost::make_iterator_range(boost::edges(vGraph))) {
+    for (auto e : vGraph.edges()) {
         const auto [from, to] = ventEndpoints_[slot];
         const auto& ep = vGraph[e];
         const auto flow = trialFlows ? (*trialFlows)[slot] :
@@ -228,8 +226,8 @@ void HumidityNetwork::assembleMaterialTerms(const Graph& tGraph, HumidityNetwork
         const auto& ep = tGraph[e];
         if (!ep.current_enabled) continue;
         const double k = ep.moisture_conductance;
-        const Vertex sv = boost::source(e, tGraph);
-        const Vertex tv = boost::target(e, tGraph);
+        const Vertex sv = tGraph.source(e);
+        const Vertex tv = tGraph.target(e);
         terms.moistureLinks[sv].push_back({tv, k});
         terms.moistureLinks[tv].push_back({sv, k});
         // 潜熱・相変化診断は phase_change のみ（未指定は既定 phase_change）
@@ -257,8 +255,8 @@ void HumidityNetwork::selectHumidityRows(const Graph& tGraph, const Graph& vGrap
 
 void HumidityNetwork::ensureNodeIndex(ConstNodeStateView nodeState) const {
     const Graph* ptr = &nodeState.graph;
-    const size_t nV = static_cast<size_t>(boost::num_vertices(nodeState.graph));
-    const size_t nE = static_cast<size_t>(boost::num_edges(nodeState.graph));
+    const size_t nV = static_cast<size_t>(nodeState.graph.vertexCount());
+    const size_t nE = static_cast<size_t>(nodeState.graph.edgeCount());
     if (nodeIndexInitialized &&
         cachedGraphPtr_ == ptr &&
         cachedNumVertices_ == nV &&
@@ -272,15 +270,15 @@ void HumidityNetwork::ensureNodeIndex(ConstNodeStateView nodeState) const {
     nodeKeyToVertex.reserve(nV);
     condensationCandidates_.rooms.clear();
     condensationCandidates_.airSurfaceEdges.clear();
-    for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
+    for (auto v : graph.vertices()) {
         nodeKeyToVertex.emplace(graph[v].key, v);
         if (graph[v].type == "normal") condensationCandidates_.rooms.push_back(v);
     }
     moistureEdges_.clear();
-    for (auto e : boost::make_iterator_range(boost::edges(graph))) {
+    for (auto e : graph.edges()) {
         if (graph[e].moisture_conductance > 0.0) moistureEdges_.push_back(e);
-        const auto& a = graph[boost::source(e, graph)].type;
-        const auto& b = graph[boost::target(e, graph)].type;
+        const auto& a = graph[graph.source(e)].type;
+        const auto& b = graph[graph.target(e)].type;
         // Include ALL parallel air/surface edges: an explicit vapour link
         // of any branch type can suppress the implicit convection film.
         if ((a == "normal" && b == "layer") || (a == "layer" && b == "normal"))
@@ -301,7 +299,7 @@ void HumidityNetwork::ensureNodeIndex(ConstNodeStateView nodeState) const {
 // 壁の内部など、水分の出入りも貯留もない節点では全ての項が0になる。
 // 条件はどれも計算中に変わらないので、グラフが変わったときだけ集め直す。
 void HumidityNetwork::rebuildMoistureNodes(const Graph& nodes, const Graph& vent) const {
-    const auto count = boost::num_vertices(nodes);
+    const auto count = nodes.vertexCount();
     std::vector<char> used(count, 0);
     const auto mark = [&](const std::string& key) -> Vertex {
         const auto it = nodeKeyToVertex.find(key);
@@ -310,14 +308,14 @@ void HumidityNetwork::rebuildMoistureNodes(const Graph& nodes, const Graph& vent
         return it->second;
     };
     ventEndpoints_.clear();
-    ventEndpoints_.reserve(boost::num_edges(vent));
-    for (auto e : boost::make_iterator_range(boost::edges(vent))) {
-        ventEndpoints_.push_back({mark(vent[boost::source(e, vent)].key),
-                                  mark(vent[boost::target(e, vent)].key)});
+    ventEndpoints_.reserve(vent.edgeCount());
+    for (auto e : vent.edges()) {
+        ventEndpoints_.push_back({mark(vent[vent.source(e)].key),
+                                  mark(vent[vent.target(e)].key)});
     }
     for (const auto& e : moistureEdges_)
-        used[boost::source(e, nodes)] = used[boost::target(e, nodes)] = 1;
-    for (auto v : boost::make_iterator_range(boost::vertices(nodes))) {
+        used[nodes.source(e)] = used[nodes.target(e)] = 1;
+    for (auto v : nodes.vertices()) {
         const auto& n = nodes[v];
         if (n.calc_x || n.v != 0.0 || n.moisture_capacity != 0.0) used[v] = 1;
         if (n.type == "aircon") {

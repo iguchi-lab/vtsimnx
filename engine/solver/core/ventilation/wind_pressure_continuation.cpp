@@ -12,21 +12,19 @@
 #include <sstream>
 #include <utility>
 
-#include <boost/range/iterator_range.hpp>
-
 namespace ventilation {
 namespace {
 
 VertexPressures snapshotPressures(const Graph& graph) {
-    VertexPressures out(boost::num_vertices(graph));
-    for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
+    VertexPressures out(graph.vertexCount());
+    for (auto v : graph.vertices()) {
         out[v] = graph[v].current_p;
     }
     return out;
 }
 
 void restorePressures(Graph& graph, const VertexPressures& snapshot) {
-    for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
+    for (auto v : graph.vertices()) {
         if (v < snapshot.size()) graph[v].current_p = snapshot[v];
     }
 }
@@ -135,9 +133,9 @@ void logWorstUnknownResidual(const Graph& graph,
         const double p = (pIt == result.pressures.end()) ? node.current_p : pIt->second;
         return p - ventilation::pressureDensity(node.current_t, node.current_x) * archenv::GRAVITY * height;
     };
-    for (auto e : boost::make_iterator_range(boost::edges(graph))) {
-        const Vertex a = boost::source(e, graph);
-        const Vertex b = boost::target(e, graph);
+    for (auto e : graph.edges()) {
+        const Vertex a = graph.source(e);
+        const Vertex b = graph.target(e);
         if (a != vertex && b != vertex) continue;
         const auto& branch = graph[e];
         const double dp = totalPressure(a, branch.h_from) - totalPressure(b, branch.h_to);
@@ -225,7 +223,7 @@ std::vector<std::string> identifyWindPressureNodes(
     if (configured.has_value()) {
         for (const auto& key : *configured) {
             bool found = false;
-            for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
+            for (auto v : graph.vertices()) {
                 if (graph[v].key != key) continue;
                 found = true;
                 if (!graph[v].calc_p) {
@@ -245,7 +243,7 @@ std::vector<std::string> identifyWindPressureNodes(
         }
         return keys;
     }
-    for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
+    for (auto v : graph.vertices()) {
         if (!graph[v].calc_p) {
             keys.push_back(graph[v].key);
         }

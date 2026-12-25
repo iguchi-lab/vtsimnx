@@ -18,11 +18,11 @@ double designFlow(const VertexProperties& node) {
 double currentRatio(const VentilationNetwork& network, const VertexProperties& node,
                     double actualFlow, double design) {
     const auto& graph = network.getGraph();
-    for (auto e : boost::make_iterator_range(boost::edges(graph))) {
+    for (auto e : graph.edges()) {
         const auto& edge = graph[e];
         if (edge.type == "fan" && edge.subtype == "aircon" &&
-            (graph[boost::source(e, graph)].key == node.key ||
-             graph[boost::target(e, graph)].key == node.key)) {
+            (graph[graph.source(e)].key == node.key ||
+             graph[graph.target(e)].key == node.key)) {
             const double rated = edge.fan_curve_rated ? edge.q_max_rated : edge.q_max;
             return rated > 0.0 ? std::clamp(edge.q_max/rated, 0.0, 1.0) : 0.0;
         }
@@ -43,7 +43,7 @@ void AirconController::captureAirflowCandidate(ThermalNetwork& thermal,
 bool AirconController::rejectHumidityAirflowCandidate(ThermalNetwork& thermal,
         VentilationNetwork& ventilation, std::ostream& logs, const std::string& detail) const {
     if (!airflowCandidateSnapshot_) return false;
-    for (auto v:boost::make_iterator_range(boost::vertices(thermal.getGraph())))
+    for (auto v:thermal.getGraph().vertices())
         if (!std::isfinite(thermal.getGraph()[v].current_t)) return false;
     auto& snap=*airflowCandidateSnapshot_;
     if (!snap.initialWarmStart) {

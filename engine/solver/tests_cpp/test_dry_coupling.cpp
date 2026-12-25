@@ -1,4 +1,3 @@
-#include <boost/range/iterator_range.hpp>
 #include "core/dry_coupling.h"
 #include "core/dry_assembly.h"
 #include "core/humidity/humidity_coupling.h"
@@ -242,9 +241,9 @@ std::array<double,4> run(SimulationConstants c, Method method, double wind, bool
     check(r.accepted && r.massResidual <= 1e-9 && r.heatResidual <= 1e-5, "joint balance");
     if (method == Method::DirectNewton) {
         const auto& graph = vent.getGraph();
-        for (auto e : boost::make_iterator_range(boost::edges(graph))) {
-            const auto& a = graph[boost::source(e,graph)];
-            const auto& b = graph[boost::target(e,graph)];
+        for (auto e : graph.edges()) {
+            const auto& a = graph[graph.source(e)];
+            const auto& b = graph[graph.target(e)];
             const auto f = branchFlow(graph[e],a.current_p,b.current_p,a.current_t,b.current_t);
             check(graph[e].flow_rate == f.volume &&
                   std::abs(archenv::DENSITY_DRY_AIR * graph[e].advection_density_ratio *
@@ -305,8 +304,8 @@ std::array<double,4> mixed(SimulationConstants c, Method method, bool condense) 
     const double changed = solve(condense,true);
     check(changed > start,"wall load not refreshed");
     auto& g = thermal.getGraph();
-    auto edges = boost::edges(g);
-    for (auto it=edges.first; it!=edges.second; ++it)
+    const auto& edges = g.edges();
+    for (auto it=edges.begin(); it!=edges.end(); ++it)
         if (g[*it].type=="conductance") g[*it].conductance *= 1.5;
     const double finalT = solve(false);
     check(finalT < changed,"conductance not refreshed");
@@ -442,8 +441,8 @@ void hvac(SimulationConstants c) {
           ac.required_heat_w == load && thermal.getLastThermalMaxBalance() == balance,
           "Newton handoff agrees with independent thermal postprocessing");
     auto& g = thermal.getGraph();
-    auto e = *boost::edges(g).first;
-    for (auto branch : boost::make_iterator_range(boost::edges(g)))
+    auto e = *g.edges().begin();
+    for (auto branch : g.edges())
         if (g[branch].type=="conductance") e=branch;
     const double active = ac.current_t;
     g[e].current_enabled = false;
@@ -490,15 +489,15 @@ void hvac(SimulationConstants c) {
     auto snapshot = [&]() {
         std::vector<double> state;
         const auto& vg = vent.getGraph();
-        for (auto v : boost::make_iterator_range(boost::vertices(vg))) {
+        for (auto v : vg.vertices()) {
             state.push_back(vg[v].current_p);
             state.push_back(vg[v].current_t);
         }
-        for (auto e : boost::make_iterator_range(boost::edges(vg))) {
+        for (auto e : vg.edges()) {
             state.push_back(vg[e].flow_rate);
             state.push_back(vg[e].advection_density_ratio);
         }
-        for (auto v : boost::make_iterator_range(boost::vertices(g)))
+        for (auto v : g.vertices())
             state.push_back(g[v].current_t);
         return state;
     };
@@ -524,8 +523,8 @@ void hvac(SimulationConstants c) {
     ac.on=false;
     ac.current_mode=AirconRequestedMode::Off;
     auto& graph=vent.getGraph();
-    auto edges=boost::edges(graph);
-    for (auto it=edges.first;it!=edges.second;++it) {
+    const auto& edges = graph.edges();
+    for (auto it=edges.begin();it!=edges.end();++it) {
         auto& e=graph[*it];
         if (e.source=="AC" || e.target=="AC") e.current_enabled=false;
     }
@@ -562,8 +561,8 @@ void moistWorkspaceReuse(SimulationConstants c) {
     const auto setup = [&](VentilationNetwork& v, ThermalNetwork& t) {
         v.buildFromData(nodes,flows,c,logs);
         t.buildFromData(nodes,{conduction},flows,c,logs);
-        std::vector<double> history(boost::num_vertices(t.getGraph()));
-        for (auto i : boost::make_iterator_range(boost::vertices(t.getGraph())))
+        std::vector<double> history(t.getGraph().vertexCount());
+        for (auto i : t.getGraph().vertices())
             history[i]=t.getGraph()[i].current_x;
         t.setMoistEnthalpyHumidityXn(history);
     };
@@ -573,7 +572,7 @@ void moistWorkspaceReuse(SimulationConstants c) {
     for (int step=0; step<4; ++step) {
         const auto advance = [&](VentilationNetwork& v, ThermalNetwork& t) {
             v.getNode("L").current_t = t.getNode("L").current_t = 24.+step;
-            for (auto e : boost::make_iterator_range(boost::edges(t.getGraph()))) {
+            for (auto e : t.getGraph().edges()) {
                 auto& ep = t.getGraph()[e];
                 if (ep.type != "conductance") continue;
                 ep.conductance = 10.+step*5.;
@@ -656,8 +655,8 @@ void moistDirect(SimulationConstants c) {
     // Without timestep history, a reduced water solve cannot be attempted.
     check(!predict(vent,thermal,c,Method::CoupledNewton).accepted,
           "missing water history rejects reduced PT");
-    std::vector<double> history(boost::num_vertices(thermal.getGraph()));
-    for (auto v : boost::make_iterator_range(boost::vertices(thermal.getGraph())))
+    std::vector<double> history(thermal.getGraph().vertexCount());
+    for (auto v : thermal.getGraph().vertices())
         history[v]=thermal.getGraph()[v].current_x;
     thermal.setMoistEnthalpyHumidityXn(history);
     const auto coupled=predict(vent,thermal,c,Method::CoupledNewton);
@@ -686,8 +685,8 @@ void moistDirect(SimulationConstants c) {
     // The ordinary phase solver, not the Newton trial, updates that rate.
     auto inletMass = [&]() {
         const auto& g = vent.getGraph();
-        for (auto e : boost::make_iterator_range(boost::edges(g))) {
-            if (g[boost::source(e,g)].key=="L" && g[boost::target(e,g)].key=="A")
+        for (auto e : g.edges()) {
+            if (g[g.source(e)].key=="L" && g[g.target(e)].key=="A")
                 return archenv::DENSITY_DRY_AIR*g[e].advection_density_ratio*g[e].flow_rate;
         }
         return 0.;

@@ -6,8 +6,6 @@
 #include <string>
 #include <vector>
 
-#include <boost/range/iterator_range.hpp>
-
 #include "core/humidity/humidity_solver.h"
 #include "core/humidity/supersaturation_diagnostics.h"
 #include "aircon/aircon_humidity_control.h"
@@ -138,7 +136,7 @@ void testHumidityObservationNodes() {
         }
         std::vector<Vertex> air;
         double full = 0.;
-        for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
+        for (auto v : graph.vertices()) {
             const auto& n = graph[v];
             if (n.type == "normal" || n.type == "aircon" || n.type == "hrv") air.push_back(v);
             if (aircon::humidity_control::idealRoomLoadHumidityActive(n) && n.set_node == "room" &&
@@ -211,7 +209,7 @@ int main() {
             humidity.invalidateCaches();
 
             // enable=false の枝でも flow/gen を明示
-            for (auto e : boost::make_iterator_range(boost::edges(ventNet.getGraph()))) {
+            for (auto e : ventNet.getGraph().edges()) {
                 ventNet.getGraph()[e].current_enabled = false;
                 ventNet.getGraph()[e].current_humidity_generation = 1.0e-4;
                 ventNet.getGraph()[e].flow_rate = 0.0;
@@ -252,7 +250,7 @@ int main() {
             ventNet.buildFromData(nodes, vent, c, logs);
             thermal.buildFromData(nodes, th, vent, c, logs);
             humidity.invalidateCaches();
-            for (auto e : boost::make_iterator_range(boost::edges(thermal.getGraph()))) {
+            for (auto e : thermal.getGraph().edges()) {
                 thermal.getGraph()[e].current_enabled = false;
                 thermal.getGraph()[e].moisture_conductance = 0.05;
             }
@@ -330,7 +328,7 @@ int main() {
             ventNet.buildFromData(nodes, vent, c, logs);
             thermal.buildFromData(nodes, th, vent, c, logs);
             humidity.invalidateCaches();
-            for (auto e : boost::make_iterator_range(boost::edges(ventNet.getGraph()))) {
+            for (auto e : ventNet.getGraph().edges()) {
                 auto& ep = ventNet.getGraph()[e];
                 if (ep.key.find("VOID") != std::string::npos) {
                     ep.flow_rate = 0.0;
@@ -371,7 +369,7 @@ int main() {
             ventNet.buildFromData(nodes, vent, constants, logs);
             thermal.buildFromData(nodes, th, vent, constants, logs);
             humidity.invalidateCaches();
-            for (auto e : boost::make_iterator_range(boost::edges(ventNet.getGraph()))) {
+            for (auto e : ventNet.getGraph().edges()) {
                 ventNet.getGraph()[e].flow_rate = 0.1;
                 ventNet.getGraph()[e].current_enabled = true;
             }
@@ -406,7 +404,7 @@ int main() {
             ventNet.buildFromData(nodes, vent, constants, logs);
             thermal.buildFromData(nodes, th, vent, constants, logs);
             humidity.invalidateCaches();
-            for (auto e : boost::make_iterator_range(boost::edges(ventNet.getGraph()))) {
+            for (auto e : ventNet.getGraph().edges()) {
                 ventNet.getGraph()[e].flow_rate = 0.0;
                 ventNet.getGraph()[e].current_humidity_generation = g;
                 ventNet.getGraph()[e].current_enabled = true;
@@ -497,7 +495,7 @@ int main() {
             ventNet.buildFromData(nodes, vent, constants, logs);
             thermal.buildFromData(nodes, th, vent, constants, logs);
             humidity.invalidateCaches();
-            for (auto e : boost::make_iterator_range(boost::edges(ventNet.getGraph()))) {
+            for (auto e : ventNet.getGraph().edges()) {
                 auto& ep = ventNet.getGraph()[e];
                 if (ep.key.find("SRC") != std::string::npos) ep.flow_rate = -0.1;
                 else ep.flow_rate = 0.1;
@@ -533,7 +531,7 @@ int main() {
                 ventNet.buildFromData(nodes, vent, c, logs);
                 thermal.buildFromData(nodes, th, vent, c, logs);
                 humidity.invalidateCaches();
-                for (auto e : boost::make_iterator_range(boost::edges(ventNet.getGraph()))) {
+                for (auto e : ventNet.getGraph().edges()) {
                     ventNet.getGraph()[e].flow_rate = 0.0;
                     ventNet.getGraph()[e].current_humidity_generation = g;
                     ventNet.getGraph()[e].current_enabled = true;
@@ -638,7 +636,7 @@ int main() {
             auto& tG = thermal.getGraph();
             const auto vRoom = thermal.getKeyToVertex().at("ROOM");
             const auto vAc = thermal.getKeyToVertex().at("AC");
-            const size_t nV = static_cast<size_t>(boost::num_vertices(tG));
+            const size_t nV = static_cast<size_t>(tG.vertexCount());
             std::vector<double> xPrev(nV, 0.0);
             xPrev[static_cast<size_t>(vRoom)] = 0.010;
             xPrev[static_cast<size_t>(vAc)] = 0.010;
@@ -769,8 +767,8 @@ int main() {
             humidity.invalidateCaches();
 
             const auto vRoom = thermal.getKeyToVertex().at("ROOM");
-            std::vector<double> xN(static_cast<size_t>(boost::num_vertices(thermal.getGraph())), 0.0);
-            for (auto v : boost::make_iterator_range(boost::vertices(thermal.getGraph()))) {
+            std::vector<double> xN(static_cast<size_t>(thermal.getGraph().vertexCount()), 0.0);
+            for (auto v : thermal.getGraph().vertices()) {
                 xN[static_cast<size_t>(v)] = thermal.getGraph()[v].current_x;
             }
 
@@ -890,8 +888,8 @@ int main() {
             const auto vLd = thermal.getKeyToVertex().at("LD");
             double xLd = 0.0;
             for (int step = 0; step < 48; ++step) {
-                std::vector<double> xN(static_cast<size_t>(boost::num_vertices(thermal.getGraph())), 0.0);
-                for (auto v : boost::make_iterator_range(boost::vertices(thermal.getGraph()))) {
+                std::vector<double> xN(static_cast<size_t>(thermal.getGraph().vertexCount()), 0.0);
+                for (auto v : thermal.getGraph().vertices()) {
                     xN[static_cast<size_t>(v)] = thermal.getGraph()[v].current_x;
                 }
                 const auto stats = core::humidity::updateHumidityIfEnabled(

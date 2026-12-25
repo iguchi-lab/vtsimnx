@@ -101,7 +101,7 @@ void testFanSmoothingWidthKnob() {
 void testVentilationRelativeAcceptance() {
     FlowBalanceMap balance{{"ROOM", 2e-5}};
     Graph graph;
-    const auto room = boost::add_vertex(graph);
+    const auto room = graph.addVertex();
     graph[room].key = "ROOM";
     graph[room].calc_p = true;
 

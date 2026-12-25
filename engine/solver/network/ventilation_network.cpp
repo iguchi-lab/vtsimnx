@@ -17,9 +17,6 @@
 #include <cstdint>
 #include <functional>
 
-#include <boost/graph/adjacency_list.hpp>
-#include <boost/range/iterator_range.hpp>
-
 VentilationNetwork::VentilationNetwork() = default;
 VentilationNetwork::~VentilationNetwork() = default;
 VentilationNetwork::VentilationNetwork(VentilationNetwork&&) noexcept = default;
@@ -38,7 +35,7 @@ Vertex VentilationNetwork::addNode(const VertexProperties& node) {
     VertexProperties props = node;
     props.name = node.key;  // nameフィールドにkeyの値を設定
 
-    Vertex v = boost::add_vertex(props, graph);
+    Vertex v = graph.addVertex(props);
     keyToVertex[node.key] = v;
     return v;
 }
@@ -64,18 +61,18 @@ void VentilationNetwork::addEdge(const EdgeProperties& edge) {
         }
         throw std::runtime_error(message);
     }
-    boost::add_edge(sourceIt->second, targetIt->second, edge, graph);
+    graph.addEdge(sourceIt->second, targetIt->second, edge);
     timestepUpdateCacheInitialized = false;
 }
 
 // ノード数を取得
 int VentilationNetwork::getNodeCount() const {
-    return static_cast<int>(boost::num_vertices(graph));
+    return static_cast<int>(graph.vertexCount());
 }
 
 // エッジ数を取得
 int VentilationNetwork::getEdgeCount() const {
-    return static_cast<int>(boost::num_edges(graph));
+    return static_cast<int>(graph.edgeCount());
 }
 
 // キーによるノードアクセス
@@ -104,7 +101,7 @@ const std::vector<double>* VentilationNetwork::densityCache() const {
 }
 
 void VentilationNetwork::refreshDensityCache() {
-    const size_t n = static_cast<size_t>(boost::num_vertices(graph));
+    const size_t n = static_cast<size_t>(graph.vertexCount());
     densityByVertex_.resize(n);
     for (size_t i = 0; i < n; ++i) {
         densityByVertex_[i] = ventilation::pressureDensity(graph[static_cast<Vertex>(i)].current_t, graph[static_cast<Vertex>(i)].current_x);
@@ -113,19 +110,19 @@ void VentilationNetwork::refreshDensityCache() {
 
 std::uint64_t VentilationNetwork::pressureStructureSignature() const {
     std::uint64_t h = 0;
-    hashCombine(h, static_cast<std::uint64_t>(boost::num_vertices(graph)));
-    hashCombine(h, static_cast<std::uint64_t>(boost::num_edges(graph)));
+    hashCombine(h, static_cast<std::uint64_t>(graph.vertexCount()));
+    hashCombine(h, static_cast<std::uint64_t>(graph.edgeCount()));
 
-    for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
+    for (auto v : graph.vertices()) {
         hashCombine(h, graph[v].calc_p ? 1ULL : 0ULL);
     }
 
-    for (auto e : boost::make_iterator_range(boost::edges(graph))) {
+    for (auto e : graph.edges()) {
         const auto& ep = graph[e];
         hashCombine(h, ep.current_enabled ? 1ULL : 0ULL);
         hashCombine(h, static_cast<std::uint64_t>(std::hash<std::string>{}(ep.type)));
-        hashCombine(h, static_cast<std::uint64_t>(boost::source(e, graph)));
-        hashCombine(h, static_cast<std::uint64_t>(boost::target(e, graph)));
+        hashCombine(h, static_cast<std::uint64_t>(graph.source(e)));
+        hashCombine(h, static_cast<std::uint64_t>(graph.target(e)));
     }
     // 残差の構成（キャッシュした primary Problem）が収支の設定に依存する。
     if (massBalance_) {
@@ -193,7 +190,7 @@ void VentilationNetwork::buildFromData(const std::vector<VertexProperties>& allN
         // - type 未指定でも vol が与えられている枝（例: builder が出す「換気量固定」や aircon の送風）も
         //   「固定流量」とみなし、flow_rate を vol から設定する
         if (!simConstants.pressureCalc) {
-            for (auto e : boost::make_iterator_range(boost::edges(graph))) {
+            for (auto e : graph.edges()) {
                 auto& ep = graph[e];
                 if (FlowCalculation::isFixedVolumeFlowEdge(ep)) {
                     ep.flow_rate = FlowCalculation::calculateUnifiedFlow(/*dp=*/0.0, ep);
@@ -224,7 +221,7 @@ void VentilationNetwork::updateNodePressures(const PressureMap& pressureMap) {
 void VentilationNetwork::syncTemperaturesFromThermalNetwork(const ThermalNetwork& thermalNetwork) {
     const auto& tKeyToV = thermalNetwork.getKeyToVertex();
     const auto& tGraph = thermalNetwork.getGraph();
-    for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
+    for (auto v : graph.vertices()) {
         const std::string& key = graph[v].key;
         auto it = tKeyToV.find(key);
         if (it != tKeyToV.end()) {
@@ -253,12 +250,12 @@ PressureSolveResult VentilationNetwork::solvePressureDetailed(const SimulationCo
 // Commit only a complete, evaluated solution. The node-pair totals remain
 // available for API compatibility; transport uses signed per-branch values.
 void VentilationNetwork::applySolveResults(const PressureSolveResult& result) {
-    if (!result.accepted || result.branchFlows.size() != boost::num_edges(graph)) {
+    if (!result.accepted || result.branchFlows.size() != graph.edgeCount()) {
         throw std::invalid_argument("Cannot apply a rejected or incomplete pressure solution");
     }
     std::vector<std::pair<Edge, double>> flows;
     flows.reserve(result.branchFlows.size());
-    for (auto edge : boost::make_iterator_range(boost::edges(graph))) {
+    for (auto edge : graph.edges()) {
         const auto it = result.branchFlows.find(graph[edge].unique_id);
         if (it == result.branchFlows.end() || !std::isfinite(it->second)) {
             throw std::invalid_argument("Missing or non-finite flow for ventilation branch: "
@@ -271,8 +268,8 @@ void VentilationNetwork::applySolveResults(const PressureSolveResult& result) {
     if (!massBalance_) return;
     // 受理解の ṁ を一度だけ確定する。ρ は圧力求解の開始時の値（熱の反復中に評価し直さない）。
     for (const auto& [edge, flow] : flows) {
-        const auto sv = boost::source(edge, graph);
-        const auto tv = boost::target(edge, graph);
+        const auto sv = graph.source(edge);
+        const auto tv = graph.target(edge);
         auto densityOf = [&](Vertex v) {
             return static_cast<size_t>(v) < densityByVertex_.size()
                        ? ventilation::dryFromPressureDensity(densityByVertex_[static_cast<size_t>(v)], graph[v].current_x)
@@ -290,10 +287,10 @@ void VentilationNetwork::updatePropertiesForTimestep(long timestep) {
     if (!timestepUpdateCacheInitialized) {
         timestepUpdateVertices.clear();
         timestepUpdateEdges.clear();
-        for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
+        for (auto v : graph.vertices()) {
             if (graph[v].needsTimestepUpdate()) timestepUpdateVertices.push_back(v);
         }
-        for (auto e : boost::make_iterator_range(boost::edges(graph))) {
+        for (auto e : graph.edges()) {
             const auto& ep = graph[e];
             if (ep.hasTimeSeries() || FlowCalculation::isFixedVolumeFlowEdge(ep)) timestepUpdateEdges.push_back(e);
         }

@@ -3,7 +3,6 @@
 #include "core/coupling_options.h"
 #include "aircon/aircon_airflow.h"
 #include "types/aircon_control_state.h"
-#include <boost/range/iterator_range.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -28,9 +27,9 @@ class DuctOperatingPoint {
     static EdgeProperties* findFan(VentilationNetwork& ventilation, const VertexProperties& ac) {
         auto& g = ventilation.getGraph();
         EdgeProperties* fan = nullptr;
-        for (auto e : boost::make_iterator_range(boost::edges(g))) {
-            if (g[boost::target(e,g)].key != ac.key) continue;
-            if (fan || g[boost::source(e,g)].key != ac.in_node || g[e].type != "fan" ||
+        for (auto e : g.edges()) {
+            if (g[g.target(e)].key != ac.key) continue;
+            if (fan || g[g.source(e)].key != ac.in_node || g[e].type != "fan" ||
                 g[e].subtype != "aircon" || !g[e].fan_curve_rated ||
                 !(g[e].q_max_rated > 0. && g[e].p_max_rated > 0.)) return nullptr;
             fan = &g[e];

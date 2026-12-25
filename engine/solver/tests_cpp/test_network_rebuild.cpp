@@ -99,7 +99,7 @@ int main() {
         auto& vg = vent.getGraph();
         tg[0].current_t = 23.123456789;
         vg[0].current_p = -0.123456789;
-        vg[*boost::edges(vg).first].flow_rate = -0.123456789;
+        vg[*vg.edges().begin()].flow_rate = -0.123456789;
         TimestepResult out;
         thermal.collectThermalSeries(out);
         vent.collectVentilationSeries(out, true, true);
@@ -174,7 +174,7 @@ int main() {
         thermalNet.syncFlowRatesFromVentilationNetwork(ventNet);
 
         std::vector<double> duplicatedPairFlows;
-        for (auto e : boost::make_iterator_range(boost::edges(thermalNet.getGraph()))) {
+        for (auto e : thermalNet.getGraph().edges()) {
             const auto& ep = thermalNet.getGraph()[e];
             if (ep.getTypeCode() != EdgeProperties::TypeCode::Advection) continue;
             if (ep.source == "A" && ep.target == "B") {
@@ -190,7 +190,7 @@ int main() {
                    "thermal: second duplicate A->B advection edge should keep its own flow_rate");
 
         const auto checkTransfer = [&](double scale) {
-            for (auto e : boost::make_iterator_range(boost::edges(ventNet.getGraph()))) {
+            for (auto e : ventNet.getGraph().edges()) {
                 auto& ep = ventNet.getGraph()[e];
                 const bool first = ep.unique_id == ventEdgesDup[0].unique_id;
                 ep.flow_rate = first ? -scale : scale;
@@ -200,7 +200,7 @@ int main() {
             }
             thermalNet.syncFlowRatesFromVentilationNetwork(ventNet);
             int checked = 0;
-            for (auto e : boost::make_iterator_range(boost::edges(thermalNet.getGraph()))) {
+            for (auto e : thermalNet.getGraph().edges()) {
                 const auto& ep = thermalNet.getGraph()[e];
                 if (ep.getTypeCode() != EdgeProperties::TypeCode::Advection) continue;
                 const bool first = ep.unique_id == "advection_" + ventEdgesDup[0].unique_id;

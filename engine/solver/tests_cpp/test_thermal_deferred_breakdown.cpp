@@ -1,5 +1,3 @@
-#include <boost/graph/adjacency_list.hpp>
-#include <boost/range/iterator_range.hpp>
 
 #include <cmath>
 #include <cstring>
@@ -138,7 +136,7 @@ void buildNetwork(ThermalNetwork& net) {
     net.addEdge(wallRoom);
 
     auto& g = net.getGraph();
-    for (auto e : boost::make_iterator_range(boost::edges(g))) {
+    for (auto e : g.edges()) {
         auto& ep = g[e];
         ep.heat_rate = kSentinel;
     }
@@ -160,12 +158,12 @@ SimulationConstants makeConstants() {
 void checkEdgesEqual(const ThermalNetwork& a, const ThermalNetwork& b, const std::string& tag) {
     const auto& ga = a.getGraph();
     const auto& gb = b.getGraph();
-    expectTrue(boost::num_edges(ga) == boost::num_edges(gb), tag + ": edge count");
-    auto ea = boost::edges(ga);
-    auto eb = boost::edges(gb);
-    for (; ea.first != ea.second && eb.first != eb.second; ++ea.first, ++eb.first) {
-        const auto& pa = ga[*ea.first];
-        const auto& pb = gb[*eb.first];
+    expectTrue(ga.edgeCount() == gb.edgeCount(), tag + ": edge count");
+    const auto& ea = ga.edges();
+    const auto& eb = gb.edges();
+    for (std::size_t i = 0; i < ea.size(); ++i) {
+        const auto& pa = ga[ea[i]];
+        const auto& pb = gb[eb[i]];
         expectBitEqual(pb.heat_rate, pa.heat_rate, tag + ": heat_rate " + pa.key);
     }
 }
@@ -208,7 +206,7 @@ int main() {
     // 反復中は内訳に触れない。
     {
         const auto& g = lazy.getGraph();
-        for (auto e : boost::make_iterator_range(boost::edges(g))) {
+        for (auto e : g.edges()) {
             expectBitEqual(g[e].heat_rate, kSentinel, "deferred: heat_rate untouched " + g[e].key);
         }
     }
@@ -226,7 +224,7 @@ int main() {
     {
         const auto& g = lazy.getGraph();
         bool anyNonZero = false;
-        for (auto e : boost::make_iterator_range(boost::edges(g))) {
+        for (auto e : g.edges()) {
             expectTrue(g[e].heat_rate != kSentinel, "accepted: heat_rate written " + g[e].key);
             anyNonZero = anyNonZero || g[e].heat_rate != 0.0;
         }

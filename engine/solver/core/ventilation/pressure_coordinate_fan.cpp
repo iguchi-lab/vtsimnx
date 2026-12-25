@@ -5,8 +5,6 @@
 #include "core/ventilation/pressure_flow_eval.h"
 #include "network/ventilation_network.h"
 #include "utils/utils.h"
-
-#include <boost/range/iterator_range.hpp>
 #include <algorithm>
 #include <cmath>
 #include <queue>
@@ -44,7 +42,7 @@ std::optional<CoordinateModel> makeCoordinateModel(
         const VentilationNetwork& network, PressureFlowEval& flow,
         const PressureSolverSetup& setup) {
     const auto& g=network.getGraph();
-    const auto n=boost::num_vertices(g);
+    const auto n=g.vertexCount();
     if (setup.vertexToParameterIndexVec.size()!=n) return std::nullopt;
     CoordinateModel model{flow.extractVertexPressures(setup.pressures,setup.vertexToParameterIndexVec),
                           std::vector<bool>(n), std::vector<std::vector<Incident>>(n)};
@@ -62,8 +60,8 @@ std::optional<CoordinateModel> makeCoordinateModel(
         if (!positive(dry[i])) return std::nullopt;
     }
     bool fan=false;
-    for (auto e:boost::make_iterator_range(boost::edges(g))) {
-        const auto a=boost::source(e,g), b=boost::target(e,g);
+    for (auto e:g.edges()) {
+        const auto a=g.source(e), b=g.target(e);
         if (a==b || (model.fixed[a] && model.fixed[b])) continue;
         const auto law=FlowCalculation::resolveFlowLaw(g[e]);
         if (law==FlowLaw::Disabled) continue;

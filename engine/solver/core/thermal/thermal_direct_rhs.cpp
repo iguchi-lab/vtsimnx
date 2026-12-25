@@ -16,8 +16,8 @@ CoeffSignatureBreakdown computeCoeffSignatureBreakdown(const Graph& graph, const
     CoeffSignatureBreakdown s{};
     for (auto e : topo.advectionEdges) {
         const auto& ep = graph[e];
-        Vertex sv = boost::source(e, graph);
-        Vertex tv = boost::target(e, graph);
+        Vertex sv = graph.source(e);
+        Vertex tv = graph.target(e);
         s.flowSig = fnv1a64_update(
             s.flowSig,
             (static_cast<std::uint64_t>(static_cast<std::uint32_t>(sv)) << 32) ^
@@ -73,8 +73,8 @@ CoeffSignatureBreakdown computeCoeffSignatureBreakdown(const Graph& graph, const
     if (topo.moist.enabled) {
         s.humidityXSig = fnv1a64_update(s.humidityXSig, topo.moist.dedicatedStorage.empty() ? 1u : 2u);
         for (auto e : topo.advectionEdges) {
-            const Vertex sv = boost::source(e, graph);
-            const Vertex tv = boost::target(e, graph);
+            const Vertex sv = graph.source(e);
+            const Vertex tv = graph.target(e);
             s.humidityXSig = hashDoubleBits(s.humidityXSig, graph[sv].current_x);
             s.humidityXSig = hashDoubleBits(s.humidityXSig, graph[tv].current_x);
             s.humidityXSig = hashDoubleBits(s.humidityXSig, thermal_edge_physics::vapourInjectionRate(graph[e]));
@@ -141,7 +141,7 @@ void rebuildRhsPrecomputeForCoeffSig(const Graph& graph, TopologyCache& topo, st
             const auto& ep = graph[edge];
             if (!thermal_edge_physics::isActive(ep)) continue;
 
-            const Vertex sv = boost::source(edge, graph);
+            const Vertex sv = graph.source(edge);
             thermal_edge_physics::assembleTemperatureCoeffsAtNode(
                 graph,
                 edge,
