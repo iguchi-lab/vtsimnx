@@ -1,4 +1,4 @@
-name: Solver-only runtime bundle annual parity
+name: Solver-only same-source elapsed-time comparison
 on:
   push:
     branches: [validation/661-bundle-annual]
@@ -9,7 +9,7 @@ jobs:
       fail-fast: false
       matrix:
         grade: [4, 6]
-        system: [ac4, 05p]
+        system: [05p]
         method: [sensible, enthalpy]
     env:
       PYTHONPATH: .:engine
@@ -28,8 +28,8 @@ jobs:
           python-version: '3.11'
       - uses: actions/download-artifact@v4
         with:
-          name: condensation764-binary-head
-          run-id: 51792021339
+          name: solver-release
+          run-id: 51797346391
           github-token: ${{ github.token }}
           path: binary-base
       - uses: actions/download-artifact@v4
@@ -46,7 +46,7 @@ jobs:
           path: .
       - run: |
           mkdir -p binaries/{base,head}
-          cp binary-base/head/vtsimnx_solver binaries/base/
+          cp binary-base/vtsimnx_solver binaries/base/
           tar -xzf runtime-bundle/solver-only.tar.gz -C binaries/head
           (cd binaries/head && sha256sum -c SHA256SUMS)
           chmod +x binaries/{base,head}/vtsimnx_solver
