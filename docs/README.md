@@ -1,6 +1,7 @@
 # ドキュメント案内
 
 **対象版: v2.4.0**　旧版から移る場合は[変更点と移行](releases/v2.4.0.md)を、main を使う場合は[次回リリースの変更点](releases/unreleased.md)も読んでください。技術解説書 v3.5 は改訂時点の資料です。空調制御と凝縮の現行条件は[規範仕様](specification/README.md)で確認してください。
+技術解説書の[改訂原稿 v3.6案と章節別改訂一覧](technical-guide-revision-20261225/README.md)を追加しました。v2.4.0 と公開後 main `7751cfd352`（#763まで）を区別した固定時点の原稿です。公開済みの規範仕様を置き換えるものではありません。
 
 文書は役割ごとに分かれています。上の層から読んでください。下の層は契約と根拠であり、最初の説明ではありません。
 
@@ -37,7 +38,7 @@
 | 未収束の原因を調べ、保存した入力を再実行する | [収束診断手順](../engine/docs/convergence_diagnostics.md) |
 | HTTP の要求と応答を確認する | [API 契約](../engine/docs/api_reference.md) |
 | 式と計算手順の規範を読む | [仕様書](specification/README.md) |
-| モデルの解説を通読する | [技術解説書 v3.5（PDF）](vtsimnx_calculation_model_and_implementation_flow_ja_v3.5.pdf) |
+| モデルの解説を通読する | [改訂原稿 v3.6案・章節別一覧](technical-guide-revision-20261225/README.md) / [旧 v3.5（PDF）](vtsimnx_calculation_model_and_implementation_flow_ja_v3.5.pdf) |
 
 ## 最短の読み順
 
@@ -94,6 +95,7 @@
 ## 規範仕様・解説書・記録
 
 - 仕様本文: [`specification/README.md`](specification/README.md)。章立ての契約であり、チュートリアルではありません。
+- 技術解説書の改訂原稿 v3.6案: [案内・版別範囲・章節別一覧](technical-guide-revision-20261225/README.md)。Word原稿35ページと改訂一覧39項目をDOCX/PDFで収録。PTX/PT/逐次法、空調制御、室内・表面凝縮、HRV凝縮、最終収支受理を反映しています。本文は `7751cfd352` までを対象とし、それ以降のmainの変更を含みません。
 - 技術解説書 v3.5: [PDF](vtsimnx_calculation_model_and_implementation_flow_ja_v3.5.pdf) / [DOCX](vtsimnx_calculation_model_and_implementation_flow_ja_v3.5.docx)。2026-12-12 の main（v1.11.0、commit `7441546`）時点の説明です。規範の詳細は仕様書（0.4）が正です。第1章に既存の計算手法（VentSim、CONTAM、NETS、SMASH、SimHeat、EESLISM、HASP・BEST・BEST-H、THERB for HAM、WEBプログラム、基整促E7・E17、電中研モデル、TRNSYS、ESP-r、EnergyPlus）との関係を記載しています。文書版とソフトウェア版は別です。旧版 PDF/DOCX は [Release `technical-guides-archive`](https://github.com/iguchi-lab/vtsimnx/releases/tag/technical-guides-archive) にあり、案内は [`archive/`](archive/README.md) です。
 - 変更・検証と文書点検の記録: [`records/`](records/README.md)。ある時点の記録であり、現行の説明ではありません。開発時の検証メモ [`schur_05p.md`](schur_05p.md)（壁体の縮約）と [`next_solver_balance_audit.md`](next_solver_balance_audit.md)（全館空調の収支）も同じ扱いです。
 
@@ -101,3 +103,4 @@
 
 - リポジトリ入口: [`../README.md`](../README.md)
 - engine の起動: [`../engine/README.md`](../engine/README.md) / [`../engine/RUN_FASTAPI.md`](../engine/RUN_FASTAPI.md)
+
