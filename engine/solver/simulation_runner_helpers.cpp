@@ -138,6 +138,27 @@ double maxAbsLatentHeatChange(const std::vector<double>& prev, const std::vector
     return calculateMaxAbsDiff(prev, curr);
 }
 
+void evaluatePhaseChangeHeat(const Graph& graph, const MoistureBalanceTerms& bal,
+                             std::vector<double>& heat,
+                             const HumidityNetworkTerms* moistTerms) {
+    heat.assign(boost::num_vertices(graph), 0.0);
+    if (moistTerms) {
+        core::humidity::forEachPhaseHeat(graph, *moistTerms,
+            [&](Vertex v){ return graph[v].current_t; },
+            [&](Vertex v){ return graph[v].current_x; },
+            [&](Vertex a, Vertex m, const auto& q){ heat[a] -= q.watts; heat[m] += q.watts; });
+        return;
+    }
+    // 材料ノードのみ: m_phase = -materialPhaseChange（正=蒸発）, Q = -L * m_phase
+    const double L = PhysicalConstants::LATENT_HEAT_VAPORIZATION;
+    for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
+        if (graph[v].moisture_capacity > 0.0 && v < bal.materialPhaseChange.size()) {
+            const double mPhase = -bal.materialPhaseChange[v];
+            heat[v] = -L * mPhase;
+        }
+    }
+}
+
 void updateLatentFromPhaseChange(const Graph& graph,
                                  const MoistureBalanceTerms& bal,
                                  double relaxation,
@@ -150,29 +171,15 @@ void updateLatentFromPhaseChange(const Graph& graph,
     }
     const std::vector<double> prev = humidityLatentInOut;
     double alpha = std::min(1.0, std::max(0.0, relaxation));
-    const double L = PhysicalConstants::LATENT_HEAT_VAPORIZATION;
-
-    std::vector<double> qRaw(nV, 0.0);
-    if (moistTerms) core::humidity::forEachPhaseHeat(graph, *moistTerms,
-        [&](Vertex v){ return graph[v].current_t; },
-        [&](Vertex v){ return graph[v].current_x; },
-        [&](Vertex a, Vertex m, const auto& q){ qRaw[a] -= q.watts; qRaw[m] += q.watts; });
-    bool oscillating = false;
-    for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
-        const size_t i = static_cast<size_t>(v);
-        // 材料ノードのみ: m_phase = -materialPhaseChange（正=蒸発）, Q = -L * m_phase
-        if (!moistTerms && graph[v].moisture_capacity > 0.0 && i < bal.materialPhaseChange.size()) {
-            const double mPhase = -bal.materialPhaseChange[i];
-            qRaw[i] = -L * mPhase;
-        }
+    std::vector<double> qRaw;
+    evaluatePhaseChangeHeat(graph, bal, qRaw, moistTerms);
+    for (size_t i = 0; i < nV; ++i) {
         if (prev[i] != 0.0 && qRaw[i] != 0.0 && qRaw[i] * prev[i] < 0.0) {
-            oscillating = true;
+            alpha = std::min(alpha, 0.5);
+            break;
         }
     }
     if (rawOut) *rawOut = qRaw;
-    if (oscillating) {
-        alpha = std::min(alpha, 0.5);
-    }
     for (size_t i = 0; i < nV; ++i) {
         humidityLatentInOut[i] = (1.0 - alpha) * prev[i] + alpha * qRaw[i];
     }

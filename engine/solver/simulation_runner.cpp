@@ -76,6 +76,93 @@ void logAcceptedStateSummary(simulation::Context& ctx, const AcceptedStateSummar
     writeDomainLog(ctx.logs, "受入検査", message.str());
 }
 
+// Reassemble transport from the accepted graph, independent of solver scratch.
+bool acceptedHumidityConverged(simulation::Context& ctx, const TimestepInitialState& initial,
+                               AcceptedStateSummary& summary) {
+    const auto& graph = ctx.thermal.getGraph();
+    auto& workspace = ctx.humidity.evaluationWorkspace();
+    auto& terms = workspace.terms;
+    auto& water = workspace.balance;
+    double& waterDefect = summary.humidityDefectKgKg;
+    double& waterRelativeResidual = summary.humidityRelativeResidual;
+    ctx.humidity.buildTerms(static_cast<const ThermalNetwork&>(ctx.thermal).nodeStateView(),
+                            ctx.ventilation, terms);
+    core::humidity::evaluateMoistureBalanceTerms(
+        graph, terms, initial.humidityX, ctx.constants.timestep, water);
+    const auto& linear = ctx.humidity.humiditySolverContext();
+    if (!terms.updateVertices.empty() &&
+        (!linear.factorized || terms.updateVertices != linear.updateVertices)) return false;
+    // Ideal-room-load set nodes carry a moisture residual equal to the
+    // ideal AC sink S_ac = -required_moisture_kg_s. Explain it before
+    // accepting the coupled state. Collect once; a nested vertex scan is N².
+    const auto idealRemovalBySetKey = aircon::humidity_control::idealRemovalByRoom(
+        graph, ctx.thermal.humidityObservationNodes().idealUnits);
+    auto idealRemovalAt = [&](Vertex roomV) -> double {
+        if (idealRemovalBySetKey.empty()) return 0.0;
+        auto it = idealRemovalBySetKey.find(graph[roomV].key);
+        return it == idealRemovalBySetKey.end() ? 0.0 : it->second;
+    };
+
+    double residualSquared = 0.0;
+    for (auto v : terms.updateVertices) {
+        if (couplingHumidityUnphysical(graph[v].current_x)) return false;
+        const size_t i = static_cast<size_t>(v);
+        const double capacity = graph[v].effectiveMoistureCapacity();
+        double diagonal = capacity / ctx.constants.timestep + terms.outSum[i];
+        for (const auto& link : terms.moistureLinks[i]) diagonal += link.second;
+        const double explained = water.residual[i] + idealRemovalAt(v);
+        const double defect = std::abs(explained) / std::max(diagonal, 1e-30);
+        if (!std::isfinite(defect)) return false;
+        waterDefect = std::max(waterDefect, defect);
+        // Match the humidity solver's row scaling: inventory rows use
+        // dt/C, algebraic rows remain in kg/s. Evaluate the current state,
+        // not the pre-relaxation vector that the linear solver checked.
+        const double scaled = explained *
+            (capacity > 0.0 ? ctx.constants.timestep / capacity : 1.0);
+        residualSquared += scaled * scaled;
+    }
+    ctx.humidity.setLastMoistureBalance(water);
+    // This is an absolute humidity defect; the linear solver tolerance is
+    // a dimensionless relative residual and must not be mixed with it.
+    const double tolerance = couplingHumidityTol(ctx.constants);
+    if (waterDefect > tolerance) {
+        writeDomainLog(ctx.logs, "受入検査", "水分収支未達: normalized=" + std::to_string(waterDefect));
+        return false;
+    }
+    if (!terms.updateVertices.empty()) {
+        const double rhsNorm = linear.rhs.norm();
+        waterRelativeResidual = std::sqrt(residualSquared);
+        if (rhsNorm > 0.0) waterRelativeResidual /= rhsNorm;
+        const double linearTolerance = ctx.constants.humiditySolverTolerance > 0.0
+            ? ctx.constants.humiditySolverTolerance : 1e-9;
+        if (!std::isfinite(waterRelativeResidual) || waterRelativeResidual > linearTolerance) {
+            std::ostringstream message;
+            message << "最終水分収支未達: relative=" << waterRelativeResidual
+                    << ", tolerance=" << linearTolerance;
+            writeDomainLog(ctx.logs, "受入検査", message.str());
+            return false;
+        }
+    }
+    return true;
+}
+
+bool acceptedLatentConverged(simulation::Context& ctx, const SeparatedHeatSources& heatSources,
+                             AcceptedStateSummary& summary) {
+    auto& workspace = ctx.humidity.evaluationWorkspace();
+    auto& raw = workspace.latentHeat;
+    double& latentDefect = summary.latentDefectW;
+    evaluatePhaseChangeHeat(ctx.thermal.getGraph(), workspace.balance, raw,
+                            ctx.constants.moistEnthalpyEnabled ? &workspace.terms : nullptr);
+    for (size_t i = 0; i < raw.size(); ++i) {
+        const double defect = std::abs(raw[i] - heatSources.humidityLatent[i]);
+        const double tolerance = simulation::detail::couplingLatentTolW(
+            ctx.constants, std::max(std::abs(raw[i]), std::abs(heatSources.humidityLatent[i])));
+        if (!std::isfinite(defect) || defect > tolerance) return false;
+        latentDefect = std::max(latentDefect, defect);
+    }
+    return true;
+}
+
 // One acceptance gate for the state that will be exported. A small update or
 // an earlier successful sub-solve is not a substitute for these residuals.
 // 合格時のみ summaryOut に欠損量を書く（ログ出力は logAcceptedStateSummary で行う）。
@@ -107,93 +194,17 @@ bool acceptedStateConverged(simulation::Context& ctx,
             return false;
         }
     }
-    double waterDefect = 0.0;
-    double waterRelativeResidual = 0.0;
-    MoistureBalanceTerms water;
-    HumidityNetworkTerms terms;
-    if (ctx.constants.humidityCalc) {
-        ctx.humidity.buildTerms(static_cast<const ThermalNetwork&>(ctx.thermal).nodeStateView(),
-                                ctx.ventilation, terms);
-        core::humidity::evaluateMoistureBalanceTerms(
-            graph, terms, initial.humidityX, ctx.constants.timestep, water);
-        const auto& linear = ctx.humidity.humiditySolverContext();
-        if (!terms.updateVertices.empty() &&
-            (!linear.factorized || terms.updateVertices != linear.updateVertices)) return false;
-        // Ideal-room-load set nodes carry a moisture residual equal to the
-        // ideal AC sink S_ac = -required_moisture_kg_s. Explain it before
-        // accepting the coupled state. Collect once; a nested vertex scan is N².
-        const auto idealRemovalBySetKey = aircon::humidity_control::idealRemovalByRoom(
-            graph, ctx.thermal.humidityObservationNodes().idealUnits);
-        auto idealRemovalAt = [&](Vertex roomV) -> double {
-            if (idealRemovalBySetKey.empty()) return 0.0;
-            auto it = idealRemovalBySetKey.find(graph[roomV].key);
-            return it == idealRemovalBySetKey.end() ? 0.0 : it->second;
-        };
-
-        double residualSquared = 0.0;
-        for (auto v : terms.updateVertices) {
-            if (couplingHumidityUnphysical(graph[v].current_x)) return false;
-            const size_t i = static_cast<size_t>(v);
-            const double capacity = graph[v].effectiveMoistureCapacity();
-            double diagonal = capacity / ctx.constants.timestep + terms.outSum[i];
-            for (const auto& link : terms.moistureLinks[i]) diagonal += link.second;
-            const double explained = water.residual[i] + idealRemovalAt(v);
-            const double defect = std::abs(explained) / std::max(diagonal, 1e-30);
-            if (!std::isfinite(defect)) return false;
-            waterDefect = std::max(waterDefect, defect);
-            // Match the humidity solver's row scaling: inventory rows use
-            // dt/C, algebraic rows remain in kg/s. Evaluate the current state,
-            // not the pre-relaxation vector that the linear solver checked.
-            const double scaled = explained *
-                (capacity > 0.0 ? ctx.constants.timestep / capacity : 1.0);
-            residualSquared += scaled * scaled;
-        }
-        ctx.humidity.setLastMoistureBalance(water);
-        // This is an absolute humidity defect; the linear solver tolerance is
-        // a dimensionless relative residual and must not be mixed with it.
-        const double tolerance = couplingHumidityTol(ctx.constants);
-        if (waterDefect > tolerance) {
-            writeDomainLog(ctx.logs, "受入検査", "水分収支未達: normalized=" + std::to_string(waterDefect));
-            return false;
-        }
-        if (!terms.updateVertices.empty()) {
-            const double rhsNorm = linear.rhs.norm();
-            waterRelativeResidual = std::sqrt(residualSquared);
-            if (rhsNorm > 0.0) waterRelativeResidual /= rhsNorm;
-            const double linearTolerance = ctx.constants.humiditySolverTolerance > 0.0
-                ? ctx.constants.humiditySolverTolerance : 1e-9;
-            if (!std::isfinite(waterRelativeResidual) || waterRelativeResidual > linearTolerance) {
-                std::ostringstream message;
-                message << "最終水分収支未達: relative=" << waterRelativeResidual
-                        << ", tolerance=" << linearTolerance;
-                writeDomainLog(ctx.logs, "受入検査", message.str());
-                return false;
-            }
-        }
-    }
-    double latentDefect = 0.0;
-    if (simulation::latentCouplingActive(ctx.constants)) {
-        auto mixed = heatSources.humidityLatent;
-        std::vector<double> raw;
-        updateLatentFromPhaseChange(graph, water, 1.0, mixed, &raw,
-                                    ctx.constants.moistEnthalpyEnabled ? &terms : nullptr);
-        for (size_t i = 0; i < raw.size(); ++i) {
-            const double defect = std::abs(raw[i] - heatSources.humidityLatent[i]);
-            const double tolerance = simulation::detail::couplingLatentTolW(
-                ctx.constants, std::max(std::abs(raw[i]), std::abs(heatSources.humidityLatent[i])));
-            if (!std::isfinite(defect) || defect > tolerance) return false;
-            latentDefect = std::max(latentDefect, defect);
-        }
-    }
+    AcceptedStateSummary summary;
+    if (ctx.constants.humidityCalc && !acceptedHumidityConverged(ctx, initial, summary)) return false;
+    if (simulation::latentCouplingActive(ctx.constants) &&
+        !acceptedLatentConverged(ctx, heatSources, summary)) return false;
     if (ctx.constants.temperatureCalc && ctx.constants.humidityCalc &&
         !ctx.aircon.acceptedHumidityConverged(ctx.thermal, flows, couplingHumidityTol(ctx.constants), ctx.logs)) return false;
     if (ctx.constants.temperatureCalc) ctx.aircon.validateAcceptedCapacity(ctx.thermal, flows);
     if (summaryOut) {
-        summaryOut->thermalMaxW = ctx.thermal.getLastThermalMaxBalance();
-        summaryOut->thermalDefectK = thermalDefectK;
-        summaryOut->humidityDefectKgKg = waterDefect;
-        summaryOut->latentDefectW = latentDefect;
-        summaryOut->humidityRelativeResidual = waterRelativeResidual;
+        summary.thermalMaxW = ctx.thermal.getLastThermalMaxBalance();
+        summary.thermalDefectK = thermalDefectK;
+        *summaryOut = summary;
     }
     return true;
 }
@@ -432,7 +443,8 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
     // Moist balances subtract the drained vapour enthalpy as well as releasing latent heat.
     if (ctx.constants.temperatureCalc && ctx.constants.humidityCalc &&
         coupling_options::condensation().enabled(true)) {
-        condensation.emplace(ctx.humidity.humiditySolverContext(), ctx.thermal.getGraph(), ctx.constants.moistEnthalpyEnabled);
+        condensation.emplace(ctx.humidity, static_cast<const ThermalNetwork&>(ctx.thermal).nodeStateView(),
+                             ctx.constants.moistEnthalpyEnabled);
     }
     SeparatedHeatSources heatSources;
     initializeAttemptHeatSources(ctx, heatSources);

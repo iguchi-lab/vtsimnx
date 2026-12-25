@@ -436,7 +436,7 @@ void evaluateMoistureBalanceTerms(const Graph& tGraph,
                                   MoistureBalanceTerms& out) {
     const size_t nV = static_cast<size_t>(boost::num_vertices(tGraph));
     // 前回と同じ節点集合なら、対象の節点だけを上書きする（ほかは0のまま）。
-    if (terms.nodes.empty() || out.nodes != terms.nodes || out.residual.size() != nV) {
+    if (!(dt > 0.0) || terms.nodes.empty() || out.nodes != terms.nodes || out.residual.size() != nV) {
         for (auto* values : {&out.ventilationTransport, &out.vaporGeneration, &out.materialTransport,
                              &out.materialPhaseChange, &out.airconCondensation, &out.storage, &out.residual})
             values->assign(nV, 0.0);
@@ -510,9 +510,8 @@ void evaluateMoistureBalanceTerms(const Graph& tGraph,
         out.materialPhaseChange[i] = matPhase;
 
         // 診断専用: 吹出境界に織込み済みのため残差には入れない
-        if (tGraph[v].getTypeCode() == VertexProperties::TypeCode::Aircon) {
-            out.airconCondensation[i] = -std::max(0.0, tGraph[v].aircon_moisture_removal_kg_s);
-        }
+        out.airconCondensation[i] = tGraph[v].getTypeCode() == VertexProperties::TypeCode::Aircon
+            ? -std::max(0.0, tGraph[v].aircon_moisture_removal_kg_s) : 0.0;
 
         if (cap > 0.0 && i < xN.size()) {
             out.storage[i] = cap * (xi - xN[i]) / dt;
