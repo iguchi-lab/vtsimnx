@@ -1,0 +1,70 @@
+name: Condensation 764 exact prior and current inputs
+on:
+  push:
+    branches: ["validation/764-pinned-input"]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  reproduce:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {builder: prior, ref: "bc39b933b71d68de05cc8fb77b8def5e069de1dc", sha: "25257a4504ebc6b891191ea56d29d596e83f6cfce2fde1cfc80a8294918996c3"}
+          - {builder: current, ref: "c616413ad3249977a5d21b743e79541c88e16d3c", sha: "f68cd0566ffef8269a55e2ff4784cf2442cacc03e26cf53b0caf555c40c25d07"}
+    env:
+      PYTHONHASHSEED: "0"
+      OMP_NUM_THREADS: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+      GRADE: "4"
+      SYSTEM: ac4
+      METHOD: sensible
+      DENSITY: moist
+      PART: "0"
+      EXPECTED_INPUT_SHA: ${{ matrix.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.ref }}
+          path: source
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 51792021339
+          pattern: condensation764-binary-*
+          path: source/binaries
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50784201444
+          name: pinned-tokyo-weather
+          path: source
+      - name: Reconstruct pinned input and compare
+        run: |
+          set -euo pipefail
+          cp scripts/validate_condensation764.py source/scripts/
+          cd source
+          python -m pip install ".[dev,engine]"
+          chmod +x binaries/*/vtsimnx_solver
+          export PYTHONPATH=.:engine
+          python -m scripts.validate_condensation764
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: condensation764-target-${{ matrix.builder }}
+          path: |
+            source/results.jsonl
+            source/target-input.json
+          if-no-files-found: warn
