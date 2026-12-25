@@ -29,6 +29,7 @@ jobs:
       cpp: ${{ steps.diff.outputs.cpp }}
       coverage: ${{ steps.diff.outputs.coverage }}
       compare: ${{ steps.diff.outputs.compare }}
+      bundle: ${{ steps.diff.outputs.bundle }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -42,6 +43,7 @@ jobs:
           cpp=true
           coverage=true
           compare=false
+          bundle=true
           if [[ "${{ github.event_name }}" == "pull_request" ]]; then
             # PR の checkout はマージコミットなので、第1親との差が PR の変更になる。
             files="$(git diff --name-only HEAD^1 HEAD)"
@@ -51,10 +53,12 @@ jobs:
             grep -qE '^(engine/scripts/|\.github/workflows/ci\.yml$)' <<<"$files" || coverage=false
             # 変更前後の計算結果の比較は PR だけで行う。
             if [[ "$cpp" == true ]] || grep -qx 'engine/tools/compare_solvers.py' <<<"$files"; then compare=true; fi
+            if [[ "$cpp" != true ]] && ! grep -qE '^(\.github/workflows/solver-only-bundle\.yml|engine/docs/solver_only\.md|examples/solver_only/)' <<<"$files"; then bundle=false; fi
           fi
           echo "cpp=$cpp" >>"$GITHUB_OUTPUT"
           echo "coverage=$coverage" >>"$GITHUB_OUTPUT"
           echo "compare=$compare" >>"$GITHUB_OUTPUT"
+          echo "bundle=$bundle" >>"$GITHUB_OUTPUT"
 
   lint:
     name: lint / typecheck
@@ -275,6 +279,13 @@ jobs:
           name: solver-release
           path: engine/build/vtsimnx_solver
           if-no-files-found: error
+
+  solver-only-bundle:
+    needs: [changes, cpp-solver]
+    if: needs.changes.outputs.bundle == 'true'
+    uses: ./.github/workflows/solver-only-bundle.yml
+    permissions:
+      contents: read
 
   # PR の前後のソルバに同じ入力を渡し、計算結果の違いを PR のコメントと実行結果の要約に出す。
   # 計算できていたものが計算できなくなった場合だけ失敗にする。結果の違いは合否にしない。
