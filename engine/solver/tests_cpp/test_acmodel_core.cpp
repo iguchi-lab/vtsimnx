@@ -1,3 +1,4 @@
+#include <array>
 #include <iostream>
 #include <cstdlib>
 #include <limits>
@@ -540,6 +541,35 @@ int main() {
     }
 
     // -----------------------------
+    // #759: the pinned source relation itself returns negative power.
+    // Its invalid result must remain invalid; the solver layer owns any estimate.
+    {
+        const nlohmann::json spec = {
+            {"Q", {{"cooling", {{"rtd", 5.6}, {"max", 5.94462}}},
+                   {"heating", {{"rtd", 6.68530}, {"max", 10.04705}}}}},
+            {"P", {{"cooling", {{"rtd", 1.7266896891958559}}},
+                   {"heating", {{"rtd", 1.6080869795299833}}}}},
+            {"dualcompressor", false}
+        };
+        auto model = AirconModelFactory::createModel("RAC", spec);
+        for (const auto& point : {std::array<double, 3>{7.9, 475.025725, -1.5505591200932578},
+                                  std::array<double, 3>{8.4, 562.186001, -0.7385939023203097}}) {
+            InputData in{};
+            in.T_in = 27.; in.T_ex = point[0]; in.Q_S = in.Q = point[1];
+            in.X_in = .006; in.X_ex = .004; in.V_inner = .277778;
+            const auto raw = model->estimateCOP("cooling", in);
+            expectTrue(!raw.valid && raw.nonPositiveRacCoolingPowerKw.has_value(),
+                       "RAC low temperature source result is invalid, not silently replaced");
+            if (raw.nonPositiveRacCoolingPowerKw)
+                expectNear(*raw.nonPositiveRacCoolingPowerKw * 1000., point[2], 1e-6,
+                           "RAC negative power agrees with independent pinned pyhees");
+            in.T_ex = 35.;
+            const auto normal = model->estimateCOP("cooling", in);
+            expectTrue(normal.valid && normal.power > 0. && !normal.nonPositiveRacCoolingPowerKw,
+                       "RAC regular cooling remains unmodified");
+        }
+    }
+
     // RAC: 冷房の部分負荷比 x>1 領域の回帰
     // （f_C_Theta の上限クリップを掛けない実装と整合）
     // -----------------------------

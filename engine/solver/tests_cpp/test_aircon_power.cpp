@@ -1,3 +1,4 @@
+#include <array>
 // 空調の電力・COP と処理熱量
 #include "aircon_test_support.h"
 #include <cstdlib>
@@ -323,6 +324,59 @@ int main() {
         expectTrue(calls == 1, "AUTO mode (heating path): estimateCOP called");
         expectTrue(!history.empty() && history.back().mode == "heating",
                    "AUTO mode (heating path): mode should be heating");
+    }
+
+    // #759: power output alone uses a marked rated-COP estimate for
+    // the two invalid low-outdoor-temperature source-model points.
+    {
+        TwoAirconFixture sample;
+        auto& net = sample.thermal;
+        auto& unit = net.getNode("B");
+        unit.model = "RAC";
+        unit.current_mode = AirconRequestedMode::Cooling;
+        unit.ac_spec = {
+            {"Q", {{"cooling", {{"rtd", 5.6}, {"max", 5.94462}}},
+                   {"heating", {{"rtd", 6.68530}, {"max", 10.04705}}}}},
+            {"P", {{"cooling", {{"rtd", 1.7266896891958559}}},
+                   {"heating", {{"rtd", 1.6080869795299833}}}}},
+            {"dualcompressor", false}
+        };
+        sample.controller.registerModelForTesting("B",
+            acmodel::AirconModelFactory::createModel("RAC", unit.ac_spec));
+        auto& in = net.getNode("IN");
+        auto& out = net.getNode("OUT");
+        in.current_t = 27.; in.current_x = .006;
+        out.current_x = .004; unit.current_x = in.current_x;
+        constexpr double flow = .277778;
+        sample.flowRates[{"IN", "B"}] = flow;
+        const double ratedCOP = 5.6 / 1.7266896891958559;
+        for (const auto& point : {std::array<double, 2>{7.9, 475.025725},
+                                  std::array<double, 2>{8.4, 562.186001}}) {
+            out.current_t = point[0];
+            unit.current_t = in.current_t -
+                point[1] / (archenv::DENSITY_DRY_AIR * archenv::SPECIFIC_HEAT_AIR * flow);
+            std::ostringstream warnings;
+            const auto result = sample.controller.collectPowerOutputs(net, sample.flowRates, warnings);
+            expectNear(result.powerW[1], point[1] / ratedCOP, 1e-6, "invalid RAC point uses rated COP");
+            expectNear(result.cop[1], ratedCOP, 1e-12, "marked estimated COP");
+            expectTrue(warnings.str().find("rac_cooling_power_rated_cop_estimate unit=B") != std::string::npos,
+                       "fallback is explicitly logged including at verbosity zero");
+            out.current_t = 35.;
+            std::ostringstream normalLog;
+            const auto regular = sample.controller.collectPowerOutputs(net, sample.flowRates, normalLog);
+            expectTrue(regular.powerW[1] > 0. && normalLog.str().find("rated_cop_estimate") == std::string::npos,
+                       "ordinary cooling never uses estimate");
+        }
+        // The pre-existing temperature domain guard is not bypassed.
+        out.current_t = -25.;
+        bool failed = false;
+        try {
+            std::ostringstream logs;
+            (void)sample.controller.collectPowerOutputs(net, sample.flowRates, logs);
+        } catch (const simulation::Error& e) {
+            failed = e.code() == simulation::ErrorCode::AirconPowerFailed;
+        }
+        expectTrue(failed, "RAC out-of-range temperature remains an error");
     }
 
     // 異常系: in_node が不正なら電力評価エラーとして停止すること
