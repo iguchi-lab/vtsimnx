@@ -483,6 +483,19 @@ double projectedCooling(double demand, double limit, Total total) {
 }
 
 void coolingCatalogueMcp() {
+    using State = AirconControlState;
+    using aircon::capacity::dutyState;
+    require(dutyState(1.,1.,10.,100.)==State::Off,"lower bound equality");
+    require(dutyState(80.,1.,100.,100.)==State::SetpointControlled,"upper equality");
+    require(dutyState(80.,1.,101.,100.)==State::CapacityLimited,"latent binds first");
+    for (double sign : {-1.,1.}) {
+        for (double delta : {-.1,0.,.1}) {
+            const double unmet=sign*delta;
+            require(dutyState(100.,1.,100.,100.,unmet)==
+                    (unmet>0.?State::CapacityLimited:State::SetpointControlled),
+                    "release capacity on reaching setpoint");
+        }
+    }
     constexpr double u=100., flow=.12, target=27.;
     for (double w : {-1.,0.,1.,499.,500.,501.,1200.}) {
         const double q=aircon::capacity::projectDuty(w,1000.,[](double x){return x<=500.;});
@@ -541,7 +554,7 @@ void coolingCatalogueMcp() {
             for (double w : {-1.,0.,.999999,1.,1.000001,5.}) {
                 const auto control=aircon::onoff::decide(AirconRequestedMode::Cooling,
                     true,target,target,1e-6,true,-w);
-                const double trial=aircon::capacity::projectDuty(control.shouldBeOn?w:0.,limit,feasible);
+                const double trial=aircon::capacity::projectDuty(w,limit,feasible,aircon::onoff::kLoadDeadbandW);
                 require(trial==projectedCooling(w,limit,totalAt),"stop projection vs MCP");
                 require((trial>0.)==control.shouldBeOn && trial==(w>1.?w:0.),
                         "cooling projection vs running-unit stop boundary");

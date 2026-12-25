@@ -1670,32 +1670,40 @@ struct DuctTrial {
         return Action::Reject;
     }
 
+    Action releaseLimit(Evaluation& ev, int coil, int room) {
+        auto& d = *model.duct;
+        if (failedSetpoint && d.sign < 0.) return reject("newton_step");
+        d.limited = false;
+        if (d.sign < 0. && !refresh) {
+            restoreNetwork();
+            y[q] = initialSpeed*d.rated;
+            y[q+1] = initialSpeed;
+        } else {
+            y[model.np+room] = model.full.b[coil];
+        }
+        ev = model.evaluate(y,result);
+        return Action::Reevaluate;
+    }
+
     Action check(Evaluation& ev) {
         auto& d = *model.duct;
-        if (d.limited) {
-            const int coil = model.outlets.front();
-            const int room = model.full.colIndices[coil].front();
-            if (d.sign*(y[model.np+room]-model.full.b[coil]) >= 0.) {
-                if (failedSetpoint && d.sign < 0.) return reject("newton_step");
-                d.limited = false;
-                if (d.sign < 0. && !refresh) {
-                    // A wet start does not prove capacity is binding.
-                    restoreNetwork();
-                    y[q] = initialSpeed*d.rated;
-                    y[q+1] = initialSpeed;
-                } else {
-                    // Seed the restored Dirichlet row exactly before checking heat residuals.
-                    y[model.np+room] = model.full.b[coil];
-                }
-                ev = model.evaluate(y,result);
-                return Action::Reevaluate;
-            }
-        } else if (d.capacityEnabled && ev.coilHeat > d.maximum) {
+        using State = AirconControlState;
+        const int coil = model.outlets.front();
+        const int room = model.full.colIndices[coil].front();
+        const double unmet = d.sign*(model.full.b[coil]-y[model.np+room]);
+        // Reduced-water trials leave the total limit to the outer controller.
+        const auto next = aircon::capacity::dutyState(
+            y[q], aircon::onoff::kLoadDeadbandW, ev.coilHeat, d.maximum,
+            d.limited ? std::optional<double>(unmet) : std::nullopt);
+        // Only the controller may commit OFF (duration and airflow guards).
+        if (next == State::Off) return reject("duct_load");
+        if (!d.limited && d.capacityEnabled && next == State::CapacityLimited)
             return tryLimit(ev) ? Action::Reevaluate : reject("duct_load");
-        }
+        if (d.limited && next == State::SetpointControlled)
+            return releaseLimit(ev,coil,room);
         if (!d.limited && d.sign < 0. && !refresh &&
-            model.tg[model.retained[model.outlets.front()]].aircon_control_state ==
-                AirconControlState::Off) return reject("duct_ineligible");
+            model.tg[model.retained[coil]].aircon_control_state == State::Off)
+            return reject("duct_ineligible");
         if (!ev.coolingFeasible || !(y[q] > aircon::onoff::kLoadDeadbandW) ||
             (!d.limited && y[q] > d.maximum)) return reject("duct_load");
         return Action::Verify;
