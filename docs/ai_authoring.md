@@ -62,7 +62,7 @@ python -c 'import json; from app.schemas.config import RawSimConfig; print(json.
 python -m app.cli examples/ai_input/two_room_pressure_co2.json --validate-only --unknown-keys error --output checked.json
 python -m app.cli examples/ai_input/two_room_pressure_co2.json --build-only --unknown-keys error --output built.json
 python -m app.cli examples/ai_input/two_room_pressure_co2.json --unknown-keys error --output result.json
-````
+```
 
 JSON Schema は型・単位（拡張属性）・既定・説明を含みますが、未知キーの扱いや参照・時系列長・物理条件の全てを保証するものではありません。先に厳密な検査を行い、`checked.json` の `ok`、`built.json` の `ok` と `config` を確認します。既存モデル由来の警告も黙って削除せず、キーの用途を確認してください。
 
@@ -72,10 +72,11 @@ JSON Schema は型・単位（拡張属性）・既定・説明を含みます�
 
 ## 6. 標準住宅の変更を一条件に限定して比較する
 
-[室間開口の感度例](../examples/ai_input/standard_house_opening_sensitivity.py) は、既存 `vt.standard_house` の個別空調モデルを再利用し、LD→台所の開口面積だけを 2.00→0.50 m²（α=0.65）に変えます。気象は合成の冬期72時間で、実測・実建具条件ではありません。既存カタログ由来の層ラベルは警告とともに別保存し、厳密検査を行い、rawおよび展開後の差分が対象開口面積だけであることを確認します。
+[室間開口の感度例](../examples/ai_input/standard_house_opening_sensitivity.py) は、既存 `vt.standard_house` の個別空調（AC4台）または全館空調・全熱交換換気（⑤P）のモデルを再利用し、LD→台所の開口面積だけを 2.00→0.50 m²（α=0.65）に変えます。気象は合成の冬期72時間で、実測・実建具条件ではありません。既存カタログ由来の層ラベルは警告とともに別保存し、厳密検査を行い、rawおよび展開後の差分が対象開口面積だけであることを確認します。
 
 ```bash
-PYTHONPATH=.:engine python examples/ai_input/standard_house_opening_sensitivity.py opening_sensitivity
+PYTHONPATH=.:engine python examples/ai_input/standard_house_opening_sensitivity.py opening_individual --system individual
+PYTHONPATH=.:engine python examples/ai_input/standard_house_opening_sensitivity.py opening_central --system central
 ```
 
-入力・仮定・ハッシュ、builder展開結果、計算結果、室温・RH・開口の方向別風量・電力量を残します。LDと台所の独立空気質量収支、湿度の有限性等も確認します。助走なし短期の比較であり、年間性能の評価には使いません。
+入力・仮定・ハッシュ、builder展開結果、計算結果、室温・RH・開口の方向別風量・電力量を残します。LD・台所・和室・寝室・子供室1/2の独立空気質量収支、湿度の有限性等も確認します。各ケースの `artifact/` に solver の時系列・ログ・manifest をコピーします。助走なし短期の比較であり、異なる換気システム間や年間性能の評価には使いません。
