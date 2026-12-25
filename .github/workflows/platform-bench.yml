@@ -1,0 +1,64 @@
+name: Tokyo EC2 and Actions timing comparison
+on:
+  push:
+    branches: [validation/ec2-actions-e62c105]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  benchmark:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: e62c105028590f4ecfe4ba1ff95c7ddfa4cb5f51
+          path: source
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50784201444
+          name: pinned-tokyo-weather
+          path: bench
+      - name: Prepare the public verification inputs
+        run: |
+          python -m pip install "./source[dev,engine]"
+          cd bench
+          PYTHONPATH=../source:../source/engine PYTHONHASHSEED=0 python ../scripts/platform_models.py
+          cp ../scripts/platform_bench.py .
+      - name: Build an Ubuntu 22.04 binary compatible with the comparison host
+        run: |
+          docker build -t bench-jammy - <<'EOF'
+          FROM ubuntu:22.04
+          RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends build-essential cmake git libboost-dev libeigen3-dev libsuitesparse-dev python3
+          EOF
+          docker run --rm -v "$PWD/source:/src" -w /src bench-jammy bash -ec '
+            git config --global --add safe.directory /src
+            cmake -S engine/solver -B /tmp/build -DCMAKE_BUILD_TYPE=Release -DVTSIMNX_BUILD_CPP_TESTS=OFF -DVTSIMNX_ENABLE_KLU=ON
+            cmake --build /tmp/build --target vtsimnx_solver -j3
+            cat /tmp/build/solver_build_info.h'
+          cp source/engine/build/vtsimnx_solver bench/
+          cd bench
+          sha256sum vtsimnx_solver platform_bench.py ac4-*.json 05p-*.json > files.sha256
+          tar -czf ../platform.tar.gz vtsimnx_solver platform_bench.py ac4-*.json 05p-*.json files.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: public-tokyo-platform
+          path: platform.tar.gz
+          retention-days: 2
+      - name: Time the same cases in two orders
+        run: |
+          lscpu
+          docker run --rm --network none -v "$PWD/bench:/bench" -w /bench bench-jammy python3 platform_bench.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: platform-timings
+          path: bench/report.json
