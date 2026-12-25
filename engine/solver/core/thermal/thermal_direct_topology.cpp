@@ -39,6 +39,12 @@ void rebuildTopologyCache(ThermalNetwork& network,
     for (auto e : graph.edges()) {
         auto tc = graph[e].getTypeCode();
         if (tc == EdgeProperties::TypeCode::Advection) topo.advectionEdges.push_back(e);
+        if (thermal_edge_physics::isAirCapacityEdge(graph, e)) {
+            const auto air = thermal_edge_physics::airVertexOfCapacityEdge(graph, e);
+            topo.moistCapacityEdges.emplace_back(air, e);
+            if (thermal_edge_physics::isDedicatedAirCapacityEdge(graph[e]))
+                topo.dedicatedAirEdges.emplace_back(air, e);
+        }
     }
     for (auto v : graph.vertices()) {
         if (graph[v].getTypeCode() == VertexProperties::TypeCode::Aircon) topo.airconVertices.push_back(v);
@@ -116,18 +122,11 @@ void rebuildTopologyCache(ThermalNetwork& network,
     // 係数署名の固定部分（#234）。順序は computeCoeffSignatureBreakdown と同じく
     // 始点の頂点順・接続枝の登録順。
     topo.enableSigEdges.clear();
-    topo.moistCapacityAirVertices.clear();
     topo.enableSigStatic = 0;
     for (size_t vi = 0; vi < topo.incidentEdges.size(); ++vi) {
         for (auto e : topo.incidentEdges[vi]) {
             if (graph.source(e) != static_cast<Vertex>(vi)) continue;
             const auto& ep = graph[e];
-            if (thermal_edge_physics::isAirCapacityEdge(graph, e)) {
-                const auto air = thermal_edge_physics::airVertexOfCapacityEdge(graph, e);
-                topo.moistCapacityAirVertices.push_back(air);
-                if (thermal_edge_physics::isDedicatedAirCapacityEdge(ep))
-                    topo.dedicatedAirEdges.emplace_back(air, e);
-            }
             if (ep.getTypeCode() == EdgeProperties::TypeCode::Advection) continue;
             topo.enableSigEdges.push_back(e);
             topo.enableSigStatic = thermal_linear_utils::fnv1a64_update(

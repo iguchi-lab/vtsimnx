@@ -344,9 +344,8 @@ struct Model {
         if (!airOnly.empty() && (!xn || xn->size() < tg.vertexCount() ||
             ctx.temperatureReferenceGraph != &tg ||
             ctx.unconstrainedTemperatureReference.size() < tg.vertexCount())) return false;
-        for (auto edge : tg.edges()) {
-            if (!tg[edge].current_enabled || !thermal_edge_physics::isAirCapacityEdge(tg,edge)) continue;
-            const auto air = thermal_edge_physics::airVertexOfCapacityEdge(tg,edge);
+        for (const auto& [air, edge] : ctx.topology.moistCapacityEdges) {
+            if (!tg[edge].current_enabled) continue;
             const auto cap = thermal_edge_physics::capacityRefVertexOfEdge(tg,edge);
             if (tg[cap].calc_t || !xn || air >= xn->size()) return false;
         }
@@ -384,11 +383,9 @@ struct Model {
         }
         // Use exactly the same storage coefficient and duplicate-capacity
         // suppression as the common DirectT assembly.
-        for (auto e : tg.edges()) {
-            if (!tg[e].current_enabled || !thermal_edge_physics::isAirCapacityEdge(tg,e)) continue;
-            const auto air=thermal_edge_physics::airVertexOfCapacityEdge(tg,e);
-            water->storage[air]+=thermal_edge_physics::airRhoVOverDt(tg,e,moist);
-        }
+        for (const auto& [air, e] : topo.moistCapacityEdges)
+            if (tg[e].current_enabled)
+                water->storage[air]+=thermal_edge_physics::airRhoVOverDt(tg,e,moist);
         for (auto v : tg.vertices())
             if (tg[v].type == "layer" && water->storage[v] != 0.) return false;
         return true;
@@ -834,7 +831,8 @@ struct Model {
             const auto a = tg.source(e), b = tg.target(e);
             // Wet trials never consume the dry RHS/postprocess cache.
             if (!water) rememberDryHeatEdge(e,a,b,ep);
-            if (ep.type == "advection" || !ep.current_enabled) continue;
+            const auto type = ep.getTypeCode();
+            if (type == EdgeProperties::TypeCode::Advection || !ep.current_enabled) continue;
             if (moist.enabled && thermal_edge_physics::isAirCapacityEdge(tg,e)) {
                 const Vertex air = thermal_edge_physics::airVertexOfCapacityEdge(tg,e);
                 const int i = row[air];
@@ -847,10 +845,10 @@ struct Model {
                             full.colIndices[i].push_back(row[v]);
                         }
                     }, [&](double rhs) { full.b[i] += rhs; }, &moist);
-            } else if (ep.type == "heat_generation") {
+            } else if (type == EdgeProperties::TypeCode::HeatGeneration) {
                 if (row[a] >= 0) full.b[row[a]] -= ep.current_heat_generation;
                 if (row[b] >= 0) full.b[row[b]] += ep.current_heat_generation;
-            } else if (ep.type == "conductance") {
+            } else if (type == EdgeProperties::TypeCode::Conductance) {
                 for (Vertex v : {a,b}) {
                     const int i = row[v];
                     if (i < 0) continue;
