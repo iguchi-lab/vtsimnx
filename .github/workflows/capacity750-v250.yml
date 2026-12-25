@@ -1,0 +1,85 @@
+name: Capacity edge 750 v2.5.0 paired annual timing
+on:
+  push:
+    branches: ["validation/750-capacity-edges-v250"]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: "4cd002e27bfdd5bd11a21c2c2582c4e40bf1cf5d"
+          persist-credentials: false
+      - name: Build pinned candidate
+        run: |
+          set -euo pipefail
+          bash engine/scripts/install_solver_apt_deps.sh
+          cmake -S engine/solver -B build-release -DCMAKE_BUILD_TYPE=Release -DVTSIMNX_BUILD_CPP_TESTS=OFF
+          cmake --build build-release --parallel 3 --target vtsimnx_solver
+          mkdir -p binaries/head
+          cp engine/build/vtsimnx_solver binaries/head/
+          sha256sum binaries/head/vtsimnx_solver
+      - uses: actions/upload-artifact@v4
+        with:
+          name: capacity750-binary-head
+          path: binaries/
+          if-no-files-found: error
+  annual:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        grade: [4, 6]
+        system: ["ac4", "05p"]
+        method: [sensible, enthalpy]
+    env:
+      PYTHONPATH: ".:engine"
+      PYTHONHASHSEED: "0"
+      OMP_NUM_THREADS: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+      GRADE: ${{ matrix.grade }}
+      SYSTEM: ${{ matrix.system }}
+      METHOD: ${{ matrix.method }}
+      GAP: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          name: capacity750-binary-head
+          path: binaries
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 51792021339
+          name: condensation764-binary-base
+          path: binaries
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50784201444
+          name: pinned-tokyo-weather
+          path: .
+      - name: Three alternating paired annual comparisons
+        run: |
+          set -euo pipefail
+          python -m pip install ".[dev,engine]"
+          chmod +x binaries/*/vtsimnx_solver
+          python -m scripts.validate_capacity750
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: capacity750-${{ matrix.system }}-${{ matrix.grade }}-${{ matrix.method }}
+          path: results.json
+          if-no-files-found: warn
