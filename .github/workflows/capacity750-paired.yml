@@ -1,0 +1,120 @@
+name: Moist capacity edge topology paired annual screening
+on:
+  push:
+    branches: ["validation/750-moist-capacity-edges"]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  paired:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [auto, fixed]
+        system: [05p, ac4]
+    env:
+      PYTHONPATH: ".:engine"
+      PYTHONHASHSEED: "0"
+      OMP_NUM_THREADS: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+      MODE: ${{ matrix.mode }}
+      SYSTEM: ${{ matrix.system }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 51767838645
+          name: direct-auto-band-binaries
+          path: binaries
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50784201444
+          name: pinned-tokyo-weather
+          path: .
+      - name: Setup runtime
+        run: |
+          set -euo pipefail
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources || true
+          sudo apt-get update
+          bash engine/scripts/install_solver_apt_deps.sh
+          sudo apt-get install -y --no-install-recommends libklu2 time
+          cmake -S engine/solver -B build-release -DCMAKE_BUILD_TYPE=Release -DVTSIMNX_BUILD_CPP_TESTS=OFF -DVTSIMNX_ENABLE_KLU=ON
+          cmake --build build-release --parallel 3 --target vtsimnx_solver
+          python -m pip install ".[dev,engine]"
+          chmod +x binaries/head/vtsimnx_solver
+          sha256sum binaries/head/vtsimnx_solver
+      - name: Paired annual runs (ABBA) and independent physics
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import hashlib,json,os,subprocess,tempfile,time
+          from pathlib import Path
+          import numpy as np
+          from scripts.paired_tokyo import verify_weather,digest,pressure_counts
+          from scripts.verify_tokyo_matrix import prepare,tokyo_annual,audit
+          verify_weather()
+          mode=os.environ["MODE"]
+          system=os.environ["SYSTEM"]
+          model=prepare(tokyo_annual.weather(),system,4 if system=="ac4" else 6,1)
+          model["simulation"].setdefault("coupling",{})["moist_enthalpy_enabled"]=True
+          model["simulation"].setdefault("log",{})["verbosity"]=0
+          if mode=="auto":
+              for unit in model["nodes"]:
+                  if unit["type"]=="aircon":
+                      unit.pop("pre_temp",None)
+                      unit.update(heating_setpoint=20.,cooling_setpoint=27.,mode=[3]*9168,control_mode="temperature_priority")
+          data=json.dumps(model,ensure_ascii=False,allow_nan=False).encode()
+          exe=Path("binaries/head/vtsimnx_solver").resolve(strict=True)
+          result=dict(mode=mode,system=system,input_sha256=hashlib.sha256(data).hexdigest(),reference_sha="5caa0e1afb1d8e3e2e908c78de5e5529f1f304d5",reference_merged_sha="57cac18c91e2dc54fee4379caa90d4ca9dcd32f2",candidate_sha="17947c30adea2de72b052574c33dacc645b39d3a",binary_source_run=51767838645, runs=[])
+          clean={k:v for k,v in os.environ.items() if not k.startswith("VTSIMNX_")}
+          candidate=Path("engine/build/vtsimnx_solver").resolve(strict=True)
+          for label in ("base","head","head","base"):
+              current=candidate if label=="head" else exe
+              with tempfile.TemporaryDirectory() as td:
+                  root=Path(td)
+                  (root/"input.json").write_bytes(data)
+                  start=time.monotonic()
+                  proc=subprocess.run([str(current),"input.json","out.json"],env=clean,cwd=root,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,timeout=1200)
+                  elapsed=time.monotonic()-start
+                  meta=json.loads((root/"out.json").read_bytes())
+                  assert proc.returncode==0 and meta["status"]=="ok",meta.get("error")
+                  assert meta["metrics"]["solve_timesteps"]==9168
+                  art=root/meta["artifact_dir"]
+                  schema=json.loads((art/"schema.json").read_bytes())["series"]
+                  keys=schema["aircon_operating_mode"]["keys"]
+                  modes=np.memmap(art/"aircon.operating_mode.f32.bin",dtype="<f4",mode="r").reshape(9168,len(keys))
+                  audit_model=dict(model)
+                  audit_model["nodes"]=[dict(n,mode=modes[:,keys.index(n["key"])].astype(int).tolist()) if n["type"]=="aircon" else n for n in model["nodes"]]
+                  res=audit(audit_model,root/"out.json")
+                  assert all(abs(x)<=y for x,y in zip(res["balances"],(.01,1e-8,1e-6))),res["balances"]
+                  assert res["supersat"]==0 and res["air_excess"]==0
+                  assert sum(v[m]["above_rating_plus_1mW_h"] for v in res["hvac"]["equipment"].values() for m in ("heating","cooling"))==0
+                  files={p.name:digest(p) for p in art.glob("*.f32.bin")}
+                  files["schema.json"]=digest(art/"schema.json")
+                  assert len(files)==30
+                  loop=next(t["duration_ms"]/1000 for t in meta["timings"] if t["name"]=="runSimulationLoop")
+                  pressure=pressure_counts(meta["metrics"],require_no_ceres=True)
+                  assert not result["runs"] or files==result["runs"][0]["files"],"capacity edge change altered outputs"
+                  result["runs"].append(dict(label=label,solver_sha256=digest(current),seconds=elapsed,loop_seconds=loop,files=files,audit=res,pressure=pressure))
+                  print("PAIR",label,"elapsed",elapsed,"loop",loop,"balances",res["balances"],flush=True)
+                  Path("profile.json").write_text(json.dumps(result,ensure_ascii=False,indent=2,allow_nan=False))
+          means={key:sum(r["loop_seconds"] for r in result["runs"] if r["label"]==key)/2 for key in ("base","head")}
+          print("PAIRED_SUMMARY",json.dumps(dict(mode=mode,system=system,means=means,shorter_pct=100*(1-means["head"]/means["base"]))),flush=True)
+          print("all 29 output series and schema identical in all four runs")
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: capacity750-${{ matrix.system }}-${{ matrix.mode }}
+          path: profile.json
+          if-no-files-found: warn
