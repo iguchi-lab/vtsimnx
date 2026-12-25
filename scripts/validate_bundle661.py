@@ -148,7 +148,7 @@ data=json.dumps(model,ensure_ascii=False,allow_nan=False).encode()
 result=dict(system=system,grade=grade,gap=gap,method=method,input_sha256=hashlib.sha256(data).hexdigest(),pairs=[])
 first = ["base","head"] if (grade+(system=="ac4")+(method=="enthalpy"))%2==0 else ["head","base"]
 all_pass=True
-for i in range(1):
+for i in range(3):
     order=first if i%2==0 else first[::-1]
     row={"order":order}
     values={}
