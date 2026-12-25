@@ -357,5 +357,12 @@ def test_two_fixed_films_wet_dry_rewet(dt, tmp_path):
                                    rate*(2500800.-2366.8*temp), atol=1e-5, rtol=0)
         assert np.all(rate[2:4] == 0.)
         total += rate
-    np.testing.assert_allclose(36*np.diff(x, prepend=X_IN)/dt, M*(X_IN-x)-total,
-                               atol=1e-10, rtol=0)
+    # Check the independent (unrounded) solution against the actual drain
+    # events, then account for only the float32 output quantization in storage.
+    expected = np.asarray(expected)
+    np.testing.assert_allclose(36*np.diff(expected, prepend=X_IN)/dt,
+                               M*(X_IN-expected)-total, atol=1e-10, rtol=0)
+    half_ulp = np.abs(np.spacing(x.astype(np.float32))).astype(float)/2
+    bound = 1e-10 + 36/dt*(half_ulp + np.r_[0., half_ulp[:-1]]) + M*half_ulp
+    residual = 36*np.diff(x, prepend=X_IN)/dt - M*(X_IN-x) + total
+    assert np.all(np.abs(residual) <= bound)
