@@ -29,9 +29,11 @@
 #include "utils/utils.h"
 
 #include <boost/range/iterator_range.hpp>
+#include <algorithm>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -406,9 +408,15 @@ struct AirconPassRecorder {
 };
 } // namespace
 
+// A stop prediction may become the accepted step only before history is committed.
+static bool shouldCommitAttempt(const std::function<bool()>& acceptPrediction) {
+    return !acceptPrediction || acceptPrediction();
+}
+
 static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timestepResultOut,
                                std::optional<double> heatingRestartBandK, bool* earlyTrial = nullptr,
-                               bool dampDuctRetry = false, bool predictOnly = false) {
+                               bool dampDuctRetry = false,
+                               const std::function<bool()>& acceptPrediction = nullptr) {
     auto* metrics = ctx.metrics;
     resetAttemptMetrics(*metrics);
 
@@ -615,8 +623,8 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
             "Final coupled state did not satisfy thermal/moisture/latent acceptance criteria within the iteration limit");
     }
     ensureOuterAirconLoopConverged(outerLoopConverged);
-    // Discard a free-temperature prediction before committing any history or output.
-    if (predictOnly) return;
+    // Do not commit a discarded free-temperature prediction.
+    if (!shouldCommitAttempt(acceptPrediction)) return;
 
     commitAttemptResult(ctx, step, heatSources, timestepResultOut);
 
@@ -645,6 +653,38 @@ void runSimulation(VentilationNetwork& ventNetwork,
     TimestepResult scratch;
     simulation::detail::solveIntoScratch(ctx, scratch);
     timestepResultOut = std::move(scratch);
+}
+
+using AutoChoices = std::vector<std::pair<std::string, AirconRequestedMode>>;
+
+// The ordinary OFF main attempt uses the heating setpoint even though the
+// compressor is off. Do not reuse a prediction with different input state
+// (e.g. the first OFF step after cooling) or any other running equipment.
+static bool sameStoppedInputs(const simulation::Context& ctx, const AutoChoices& choices) {
+    for (const auto& choice : choices) {
+        const auto& unit = ctx.thermal.getNode(choice.first);
+        const double heat = unit.auto_setpoints->first;
+        if (unit.current_pre_temp != heat || unit.current_requested_pre_temp != heat) return false;
+    }
+    const auto& keys = ctx.aircon.getAirconKeys();
+    return std::all_of(keys.begin(), keys.end(), [&](const auto& key) {
+        const auto& unit = ctx.thermal.getNode(key);
+        return unit.current_mode == AirconRequestedMode::Off && !unit.on;
+    });
+}
+
+static bool resolveAutoChoices(const simulation::Context& ctx, AutoChoices& choices) {
+    using Mode = AirconRequestedMode;
+    bool allOff = true;
+    for (auto& [key, mode] : choices) {
+        const auto& unit = ctx.thermal.getNode(key);
+        const double t = ctx.thermal.getNode(unit.set_node).current_t;
+        const auto [heat, cool] = *unit.auto_setpoints;
+        if (t < heat) mode = Mode::Heating;
+        if (t > cool) mode = Mode::Cooling;
+        allOff &= mode == Mode::Off;
+    }
+    return allOff;
 }
 
 void simulation::detail::solveIntoScratch(simulation::Context& ctx, TimestepResult& timestepResultOut) {
@@ -693,7 +733,7 @@ void simulation::detail::solveIntoScratch(simulation::Context& ctx, TimestepResu
     TimestepAttemptStart start(ctx.aircon.attemptStateBuffer());
     // Resolve all enabled units together using the same free temperatures.
     using Mode = AirconRequestedMode;
-    std::vector<std::pair<std::string, Mode>> choices;
+    AutoChoices choices;
     if (constants.temperatureCalc) {
         for (const auto& key : airconController.getAirconKeys()) {
             const auto& unit = thermalNetwork.getNode(key);
@@ -713,18 +753,25 @@ void simulation::detail::solveIntoScratch(simulation::Context& ctx, TimestepResu
         // 記号解析は残し、因子は捨てる。疎パターンが変われば patternHash の照合で再解析される。
         const bool selected = metrics->autoNewton;
         thermalNetwork.notifyChanged(ThermalChange::Values);
+        const bool identicalOff = sameStoppedInputs(ctx, choices);
+        bool reused = false;
         try {
-            runTimestepAttempt(ctx, timestepResultOut, std::nullopt, nullptr, false, true);
-            for (auto& [key, mode] : choices) {
-                const auto& unit = thermalNetwork.getNode(key);
-                const double t = thermalNetwork.getNode(unit.set_node).current_t;
-                const auto [heat, cool] = *unit.auto_setpoints;
-                if (t < heat) mode = Mode::Heating;
-                if (t > cool) mode = Mode::Cooling;
-            }
+            runTimestepAttempt(ctx, timestepResultOut, std::nullopt, nullptr, false, [&] {
+                const bool allOff = resolveAutoChoices(ctx, choices);
+                reused = identicalOff && allOff;
+                return reused;
+            });
         } catch (...) {
             start.restore(ctx, ThermalChange::Values);
             throw;
+        }
+        // A reused prediction has already passed the ordinary acceptance gate
+        // and committed concentration, heat, condensate and output exactly once.
+        if (reused) {
+            metrics->stopTrial.recordTrial(metrics->coupledIterations, metrics->pressureSolveCalls,
+                std::chrono::duration<double, std::milli>(
+                    std::chrono::steady_clock::now() - trialBegin).count(), true);
+            return;
         }
         start.restore(ctx, ThermalChange::Values);
         // 停止試算は時刻の再試行ではない。本計算の解法選択と採否の集計へ持ち越さない。
@@ -738,10 +785,9 @@ void simulation::detail::solveIntoScratch(simulation::Context& ctx, TimestepResu
             unit.current_pre_temp = unit.current_requested_pre_temp = mode == Mode::Cooling ? cool : heat;
             if (mode == Mode::Off) unit.on = false;
         }
-        metrics->stopTrial.steps = 1;
-        metrics->stopTrial.trialIterations = metrics->coupledIterations;
-        metrics->stopTrial.trialMs = std::chrono::duration<double, std::milli>(
-            std::chrono::steady_clock::now() - trialBegin).count();
+        metrics->stopTrial.recordTrial(metrics->coupledIterations, metrics->pressureSolveCalls,
+            std::chrono::duration<double, std::milli>(
+                std::chrono::steady_clock::now() - trialBegin).count(), false);
         // The next attempt starts the main iteration tally, not a retry of the trial.
         metrics->coupledIterations = 0;
     }
