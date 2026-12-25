@@ -4,7 +4,7 @@
 float64 リトルエンディアンの連続配列ファイルへ移し、JSON には
 `{"$series": k}` というプレースホルダとメタデータ（`input_series`）だけを残す。
 
-- 既定の全 JSON 入力は変わらない（この形式は opt-in）。
+- 既定の形式。`VTSIMNX_INPUT_SERIES=json` で全 JSON 入力に戻せる。
 - 値は Python の float をそのまま float64 で書くので、JSON 経由（repr → strtod）と
   ビット単位で同じ値がソルバに渡る。
 - JSON のままだとソルバがエラーにする配列（bool・非有限値・数値以外を含む）は

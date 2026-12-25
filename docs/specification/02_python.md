@@ -34,11 +34,11 @@ Python モジュールは入力データの作成、環境条件の補助計算�
 | timeout | 600.0 s | 通信・非同期完了待ちの上限 |
 | api_key | None | 認証キー。None なら環境変数 VTSIMNX_API_KEY（空なら認証なし）。結果コンテナの系列取得にも用いる |
 | use_legacy_run | False | False：/runs、True：/run |
-| poll_interval | 1.0 s | 非同期実行の照会間隔 |
+| poll_interval | 1.0 s | 非同期実行の照会間隔の上限。間隔は経過時間の2%（下限0.1 s）とし、短い計算の待ち時間を減らす |
 | request_output_path | None | 指定時、送信前の正規化済み config を保存 |
 | output_path | None | 指定時、API レスポンスを保存 |
 
-入力辞書を deepcopy し、時刻正規化、JSON 互換化の順に処理する。送信 payload は {"config": 正規化済み辞書} とする。request_output_path に保存するのは外側の config 包装を含まない辞書である。
+入力辞書を deepcopy し、時刻正規化、JSON 互換化の順に処理する。送信 payload は {"config": 正規化済み辞書} とする。同じ時系列が2回以上現れ、接続先の GET /version の input_features に series_refs があるときは、[第三章 §6.1](03_raw_json.md#61-時系列の共有) の形にまとめて送る。確認できない接続先には、まとめずに送る。request_output_path に保存するのは外側の config 包装を含まない辞書である。
 
 timeout は物理計算の Δt 又は反復上限を変更しない。
 
@@ -84,3 +84,4 @@ SPEC-02-001：入力のコピーと正規化順。SPEC-02-002：時刻変換。�
 2026-12-05（0.3）：外皮性能・標準住宅モジュール、NaT の null 化、助走行の除去を追記。
 2026-12-12（0.4）：対象 commit と照合し、他章の改訂に関係する記述を修正。
 2026-12-25：§3 の非有限値の扱いを、2026-12-13（`d6545fb`）からの現行の動作へ修正。
+2026-12-26：poll_interval を固定間隔から上限へ変更。繰り返し現れる時系列をまとめて送る処理を追加。

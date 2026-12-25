@@ -10,6 +10,7 @@ from typing import Any, Literal, Sequence, Union
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.wall_model import check_wall_fields
+from app.schemas.series_refs import resolve_series_refs
 from app.schemas.units import (
     AREA_M2,
     CONCENTRATION,
@@ -788,6 +789,10 @@ class RawSimConfig(_WallInput):
     heat_recovery_vent: list[HeatRecoveryVentModel] | None = Field(default=None, description="熱交換換気。builder が4ポートの枝へ展開")
     heat_source: list[HeatSourceModel] | None = Field(default=None, description="発熱（人体・機器等の顕熱）。builder が thermal_branches の heat_generation に変換。heat_sources も可")
     humidity_source: list[HumiditySourceModel] | None = Field(default=None, description="発湿源。builder が ventilation_branches の humidity_generation に変換。humidity_sources も可")
+    series: dict[str, list[Any]] | None = Field(
+        default=None,
+        description='名前を付けて共有する時系列。時系列を書ける場所に `{"$series": "名前"}` と書くと、その配列に置き換える',
+    )
     # 互換トップレベル builder オプション
     surface_layer_method: str | None = None
     add_surface: bool | None = None
@@ -805,7 +810,7 @@ class RawSimConfig(_WallInput):
     def _normalize_source_aliases(cls, data: Any) -> Any:
         if not isinstance(data, dict):
             return data
-        data = dict(data)
+        data = dict(resolve_series_refs(data))
         if "heat_source" not in data and "heat_sources" in data:
             data["heat_source"] = data.pop("heat_sources")
         else:

@@ -52,7 +52,8 @@ def write_input_json(
         if pretty:
             json.dump(input_data, f, ensure_ascii=False, indent=2, sort_keys=sort_keys)
         else:
-            json.dump(input_data, f, ensure_ascii=False, separators=(",", ":"), sort_keys=sort_keys)
+            # json.dump は Python 実装で1要素ずつ書くため、大きな入力では dumps より数倍遅い
+            f.write(json.dumps(input_data, ensure_ascii=False, separators=(",", ":"), sort_keys=sort_keys))
 
 
 def get_cached_input_path(

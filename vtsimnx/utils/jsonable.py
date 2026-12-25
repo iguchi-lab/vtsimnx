@@ -27,6 +27,12 @@ def _float_to_jsonable(value: float, path: str, *, allow_nan_as_none: bool) -> A
     raise ValueError(f"to_jsonable: {kind} は許可されていません: {path}")
 
 
+def _is_finite_float_list(values: list[Any]) -> bool:
+    """要素がすべて Python の有限な float なら True。年間の時系列を1要素ずつ変換しないための判定。"""
+    # 有限値の和が溢れたときも False になるが、通常の変換へ回るだけで結果は変わらない。
+    return set(map(type, values)) == {float} and math.isfinite(sum(values))
+
+
 def to_jsonable(obj: Any, *, _path: str = "$", _allow_nan_as_none: bool = False) -> Any:
     """
     JSON化できない型（pandas/numpy 等）を、JSON互換の型へ再帰変換する。
@@ -58,17 +64,8 @@ def to_jsonable(obj: Any, *, _path: str = "$", _allow_nan_as_none: bool = False)
         return str(obj)
 
     # pandas
-    if isinstance(obj, pd.Series):
-        return [
-            to_jsonable(v, _path=f"{_path}[{i}]", _allow_nan_as_none=True)
-            for i, v in enumerate(obj.tolist())
-        ]
-
-    if isinstance(obj, pd.Index):
-        return [
-            to_jsonable(v, _path=f"{_path}[{i}]", _allow_nan_as_none=True)
-            for i, v in enumerate(obj.tolist())
-        ]
+    if isinstance(obj, (pd.Series, pd.Index)):
+        return to_jsonable(obj.tolist(), _path=_path, _allow_nan_as_none=True)
 
     if isinstance(obj, pd.DataFrame):
         # orient="list" で列->配列の形にしてから再帰変換
@@ -77,10 +74,7 @@ def to_jsonable(obj: Any, *, _path: str = "$", _allow_nan_as_none: bool = False)
         for k, vals in as_dict.items():
             key = str(k)
             col_path = f"{_path}.{key}"
-            out_df[key] = [
-                to_jsonable(v, _path=f"{col_path}[{i}]", _allow_nan_as_none=True)
-                for i, v in enumerate(vals)
-            ]
+            out_df[key] = to_jsonable(vals, _path=col_path, _allow_nan_as_none=True)
         return out_df
 
     # numpy（依存は環境によっては optional の可能性があるので遅延import）
@@ -105,6 +99,8 @@ def to_jsonable(obj: Any, *, _path: str = "$", _allow_nan_as_none: bool = False)
         return out
 
     if isinstance(obj, (list, tuple)):
+        if type(obj) is list and _is_finite_float_list(obj):
+            return obj.copy()
         return [
             to_jsonable(v, _path=f"{_path}[{i}]", _allow_nan_as_none=True)
             for i, v in enumerate(obj)

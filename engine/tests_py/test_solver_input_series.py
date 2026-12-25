@@ -86,7 +86,7 @@ def test_split_rejects_input_that_already_has_series_metadata():
 
 @pytest.mark.parametrize(
     ("raw", "expected"),
-    [("", "json"), ("json", "json"), ("binary", "binary"), (" Binary ", "binary"), ("msgpack", "json")],
+    [("", "binary"), ("json", "json"), (" JSON ", "json"), ("binary", "binary"), ("msgpack", "binary")],
 )
 def test_input_series_setting(raw, expected):
     env = {"VTSIMNX_INPUT_SERIES": raw} if raw else {}
