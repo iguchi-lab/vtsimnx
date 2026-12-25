@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <stdexcept>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -20,7 +21,17 @@ namespace core::humidity {
 // 湿度疎直接法の 3 段キャッシュ（pattern / factorize / RHS）と x_n / x_k 作業バッファ。
 struct HumiditySolverContext {
     std::vector<Vertex> updateVertices;
-    std::unordered_map<Vertex, int> rowByVertex;
+    std::vector<int> rowByVertex; // graph vertex ID -> equation row; -1 for a known boundary
+    int rowIndex(Vertex v) const {
+        return v < rowByVertex.size() ? rowByVertex[v] : -1;
+    }
+    int rowAt(Vertex v) const {
+        const int r = rowIndex(v);
+        if (r < 0) throw std::out_of_range("humidity vertex has no equation row");
+        return r;
+    }
+    // Reuse storage and only clear formerly active vertices when rows change.
+    bool prepareRowIndex(const std::vector<Vertex>& rows, std::size_t vertexCount);
     Eigen::SparseMatrix<double> matrix;
     std::unique_ptr<Eigen::SparseLU<Eigen::SparseMatrix<double>>> solver;
     Eigen::VectorXd rhs;

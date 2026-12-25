@@ -53,8 +53,22 @@ void testHumidityTrialCache() {
         expectTrue(changed.converged && changed.patternAnalyzes == 1 && changed.factorizes == 1,
                    "different prescribed humidity pattern must reanalyze");
         expectNear(ctx.xSolved[ac], .009, 1e-14, "prescribed boundary after rollback");
+        // Alternate exact row order and membership, without changing graph size.
+        for (const auto& rows : {std::vector<Vertex>{ac,room}, {room}, {room,ac}, {room,ac}}) {
+            terms.updateVertices=rows;
+            const auto result=solve(ctx);
+            HumiditySolverContext freshRows;
+            expectTrue(result.converged && solve(freshRows).converged, "changed humidity row set solves");
+            for (Vertex v : {room,ac}) {
+                const auto it=std::find(rows.begin(),rows.end(),v);
+                const int expected=it==rows.end() ? -1 : static_cast<int>(it-rows.begin());
+                expectTrue(ctx.rowIndex(v)==expected, "old row indices cannot survive membership/order changes");
+                if (expected>=0) expectNear(ctx.xSolved[v],freshRows.xSolved[v],1e-14,"fresh row order result");
+            }
+        }
         network.invalidateCaches();
-        expectTrue(!ctx.analyzed && !ctx.factorized, "full invalidation still discards symbolic analysis");
+        expectTrue(!ctx.analyzed && !ctx.factorized && ctx.rowIndex(room)<0,
+                   "full invalidation still discards symbolic analysis and row IDs");
     }
 }
 
@@ -168,8 +182,8 @@ void testReducedCoilSensitivity() {
             sensitivity.col(2).setOnes();
             // Differentiate A(m)X=b-d at the wet, accepted state.
             Eigen::VectorXd massRhs=Eigen::VectorXd::Zero(2);
-            massRhs[ctx.rowByVertex.at(room)]=-dt/capacity*(humidity[room]-humidity[ac]);
-            massRhs[ctx.rowByVertex.at(ac)]=humidity[room]-humidity[ac];
+            massRhs[ctx.rowAt(room)]=-dt/capacity*(humidity[room]-humidity[ac]);
+            massRhs[ctx.rowAt(ac)]=humidity[room]-humidity[ac];
             sensitivity.col(3)=ctx.solver->solve(massRhs);
             Eigen::MatrixXd dm=Eigen::MatrixXd::Zero(1,4);
             dm(0,3)=1.;
@@ -249,8 +263,8 @@ void testReducedCoolingFleetWater() {
             }
             Eigen::VectorXd answer(2*n);
             for (int k=0;k<n;++k) {
-                answer[ctx.rowByVertex.at(static_cast<Vertex>(k))]=room[k];
-                answer[ctx.rowByVertex.at(static_cast<Vertex>(n+k))]=
+                answer[ctx.rowAt(static_cast<Vertex>(k))]=room[k];
+                answer[ctx.rowAt(static_cast<Vertex>(n+k))]=
                     evaluateReducedCoil(graph[n+k],ti[k],to[k],room[k],mass).supplyX;
             }
             return answer;
@@ -258,12 +272,12 @@ void testReducedCoolingFleetWater() {
         const auto ref=reference(inlet,outlet,initial);
         for (int k=0;k<n;++k) {
             const auto r=static_cast<Vertex>(k), a=static_cast<Vertex>(n+k);
-            expectNear(humidity[r],ref[ctx.rowByVertex.at(r)],2e-12,"fleet independently balanced return");
-            expectNear(humidity[a],ref[ctx.rowByVertex.at(a)],2e-12,"fleet independently balanced supply");
+            expectNear(humidity[r],ref[ctx.rowAt(r)],2e-12,"fleet independently balanced return");
+            expectNear(humidity[a],ref[ctx.rowAt(a)],2e-12,"fleet independently balanced supply");
             expectNear(fleet->loads[k].condensationRateKgPerS,mass*(humidity[r]-humidity[a]),1e-12,"fleet water drain");
         }
         Eigen::MatrixXd rhs=Eigen::MatrixXd::Zero(2*n,3*n);
-        for (int k=0;k<n;++k) rhs(ctx.rowByVertex.at(static_cast<Vertex>(k)),2*n+k)=1.;
+        for (int k=0;k<n;++k) rhs(ctx.rowAt(static_cast<Vertex>(k)),2*n+k)=1.;
         Eigen::MatrixXd sensitivity=ctx.solver->solve(rhs);
         expectTrue(applyReducedFleetSensitivity(*fleet,ctx,sensitivity),"fleet implicit derivatives");
         Eigen::MatrixXd fd(2*n,3*n);

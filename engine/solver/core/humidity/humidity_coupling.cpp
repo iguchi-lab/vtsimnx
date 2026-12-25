@@ -159,7 +159,7 @@ struct HumiditySignatures {
 
 HumiditySignatures humiditySignatures(const Graph& tGraph, const HumidityNetworkTerms& terms,
                                       const std::vector<Vertex>& updateVertices,
-                                      const std::unordered_map<Vertex, int>& rowByVertex,
+                                      const HumiditySolverContext& ctx,
                                       const FixedHumidity* fixedHumidity, double dt) {
     const int n = static_cast<int>(updateVertices.size());
     std::uint64_t patternSig = 0;
@@ -175,10 +175,10 @@ HumiditySignatures humiditySignatures(const Graph& tGraph, const HumidityNetwork
     }
 
     auto addColumn = [&](int row, Vertex v) {
-        const auto col = rowByVertex.find(v);
-        if (col != rowByVertex.end()) {
+        const int col = ctx.rowIndex(v);
+        if (col >= 0) {
             patternSig = fnv1a64_update(patternSig, (static_cast<std::uint64_t>(row) << 32) ^
-                                                    static_cast<std::uint64_t>(col->second));
+                                                    static_cast<std::uint64_t>(col));
         }
     };
     for (int r = 0; r < n; ++r) {
@@ -224,6 +224,16 @@ HumiditySignatures humiditySignatures(const Graph& tGraph, const HumidityNetwork
 }
 } // namespace
 
+bool HumiditySolverContext::prepareRowIndex(const std::vector<Vertex>& rows, std::size_t vertexCount) {
+    if (rowByVertex.size() != vertexCount) rowByVertex.assign(vertexCount, -1);
+    else {
+        if (updateVertices == rows) return true;
+        for (Vertex v : updateVertices) rowByVertex.at(v) = -1;
+    }
+    for (std::size_t r = 0; r < rows.size(); ++r) rowByVertex.at(rows[r]) = static_cast<int>(r);
+    return false;
+}
+
 void HumiditySolverContext::invalidate() {
     updateVertices.clear();
     rowByVertex.clear();
@@ -267,20 +277,14 @@ SolveStats solveHumidityImplicitStep(const Graph& tGraph,
     }
 
     // --- row map / signatures -------------------------------------------------
-    std::unordered_map<Vertex, int> rowByVertex;
-    rowByVertex.reserve(static_cast<size_t>(n) * 2);
-    for (int r = 0; r < n; ++r) {
-        rowByVertex[updateVertices[static_cast<size_t>(r)]] = r;
-    }
-
+    const bool sameRows = ctx.prepareRowIndex(updateVertices, tGraph.vertexCount());
     const auto [patternSig, coeffSig] =
-        humiditySignatures(tGraph, terms, updateVertices, rowByVertex, fixedHumidity, dt);
+        humiditySignatures(tGraph, terms, updateVertices, ctx, fixedHumidity, dt);
 
     const bool patternSame =
         ctx.analyzed &&
         ctx.solver &&
-        ctx.patternSignature == patternSig &&
-        static_cast<int>(ctx.updateVertices.size()) == n;
+        ctx.patternSignature == patternSig && sameRows;
     const bool coeffsSame =
         patternSame &&
         ctx.factorized &&
@@ -307,9 +311,9 @@ SolveStats solveHumidityImplicitStep(const Graph& tGraph,
 
         // 構造スロットは係数0でも残す（SparseLU の pattern 固定用）
         auto addStructural = [&](int row, Vertex colV, double coeff, double& rhsKnown) {
-            auto itRow = rowByVertex.find(colV);
-            if (itRow != rowByVertex.end()) {
-                if (tripsOut) tripsOut->emplace_back(row, itRow->second, coeff);
+            const int col = ctx.rowIndex(colV);
+            if (col >= 0) {
+                if (tripsOut) tripsOut->emplace_back(row, col, coeff);
             } else if (std::abs(coeff) > 0.0) {
                 rhsKnown -= coeff * ctx.xIterate[idxOf(colV)];
             }
@@ -388,7 +392,6 @@ SolveStats solveHumidityImplicitStep(const Graph& tGraph,
         ctx.matrix.makeCompressed();
 
         ctx.updateVertices = updateVertices;
-        ctx.rowByVertex = std::move(rowByVertex);
         ctx.patternSignature = patternSig;
         ctx.coefficientSignature = coeffSig;
         ctx.rhsSignature = 0; // invalidate until successful solve
