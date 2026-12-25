@@ -1,0 +1,76 @@
+name: Boost.Graph isolated checkout recovery
+on:
+  push:
+    branches: ["validation/659-checkout-recovery"]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  annual:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 80
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {grade: 5, system: "05p", method: enthalpy, density: standard, part: 1}
+    env:
+      PYTHONPATH: ".:engine"
+      PYTHONHASHSEED: "0"
+      OMP_NUM_THREADS: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+      GRADE: ${{ matrix.grade }}
+      SYSTEM: ${{ matrix.system }}
+      METHOD: ${{ matrix.method }}
+      DENSITY: ${{ matrix.density }}
+      PART: ${{ matrix.part }}
+    steps:
+      - uses: actions/checkout@v4
+        timeout-minutes: 3
+        with:
+          ref: bed1d8df2182f4dcf14fcf2412b6e143c42d1510
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 51747849877
+          name: graph659-binaries
+          path: binaries
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50784201444
+          name: pinned-tokyo-weather
+          path: .
+      - name: Compare and independently audit same annual inputs
+        run: |
+          set -euo pipefail
+          git diff --exit-code d8a33f38996d6ed919ab4260c17e6a41840a8bb1 HEAD -- engine vtsimnx examples pyproject.toml
+          # Only the runtime dependency is required for the already-built binaries.
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources || true
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libklu2 time
+          python -m pip install ".[dev,engine]"
+          chmod +x binaries/*/vtsimnx_solver
+          sha256sum binaries/*/vtsimnx_solver
+          ldd binaries/base/vtsimnx_solver | tee base-ldd.txt
+          ldd binaries/head/vtsimnx_solver | tee head-ldd.txt
+          if grep -Ei 'not found|ceres|boost' base-ldd.txt head-ldd.txt; then exit 1; fi
+          lscpu > runner.txt
+          python -m scripts.validate_graph659
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: graph659-${{ matrix.density }}-${{ matrix.system }}-${{ matrix.grade }}-${{ matrix.method }}-${{ matrix.part }}
+          path: |
+            results.jsonl
+            runner.txt
+            binaries/build-info.txt
+            binaries/base-build.txt
+            binaries/head-build.txt
+          if-no-files-found: error
