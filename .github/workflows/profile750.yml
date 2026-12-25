@@ -1,0 +1,91 @@
+name: Profile annual AUTO humidity bottleneck
+on:
+  push:
+    branches: [validation/750-v250-profile]
+jobs:
+  profile:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        method: [sensible, enthalpy]
+    env:
+      PYTHONPATH: .:engine
+      PYTHONHASHSEED: 0
+      OMP_NUM_THREADS: 1
+      OPENBLAS_NUM_THREADS: 1
+      METHOD: ${{ matrix.method }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/download-artifact@v4
+        with:
+          name: condensation764-binary-head
+          run-id: 51792021339
+          github-token: ${{ github.token }}
+          path: binary
+      - uses: actions/download-artifact@v4
+        with:
+          name: pinned-tokyo-weather
+          run-id: 50784201444
+          github-token: ${{ github.token }}
+          path: .
+      - name: Prepare exact annual conditions
+        run: |
+          python -m pip install '.[local]'
+          chmod +x binary/head/vtsimnx_solver
+          mkdir -p profile
+          python - <<'PY'
+          from scripts.paired_tokyo import verify_weather
+          from scripts.verify_tokyo_matrix import prepare,tokyo_annual
+          import json,os,hashlib
+          from pathlib import Path
+          verify_weather()
+          m=prepare(tokyo_annual.weather(),"05p",4,1)
+          m["simulation"].setdefault("coupling",{})["moist_enthalpy_enabled"]=os.environ["METHOD"]=="enthalpy"
+          m["simulation"].setdefault("log",{})["verbosity"]=0
+          data=json.dumps(m,ensure_ascii=False,allow_nan=False).encode()
+          Path("profile/input.json").write_bytes(data)
+          print("PROFILE750 INPUT",hashlib.sha256(data).hexdigest())
+          PY
+      - name: Built-in Newton profile and optional sampling
+        run: |
+          cd profile
+          exe=../binary/head/vtsimnx_solver
+          if command -v perf >/dev/null && perf stat -e task-clock -- true > perf_probe.txt 2>&1; then
+            VTSIMNX_NEWTON_PROFILE=1 perf record -e cpu-clock:u -F 97 -o perf.data -- "$exe" input.json out.json > solver.stdout 2> solver.stderr
+            perf report -i perf.data --stdio --no-children --sort symbol --percent-limit 0.3 > perf_report.txt
+            rm -f perf.data
+          else
+            echo "perf sampling unavailable; built-in profile only" > perf_report.txt
+            VTSIMNX_NEWTON_PROFILE=1 "$exe" input.json out.json > solver.stdout 2> solver.stderr
+          fi
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          from collections import defaultdict
+          data=json.load(open("out.json"))
+          assert data["status"]=="ok" and data["metrics"]["solve_timesteps"]==9168
+          totals=defaultdict(float)
+          calls=0
+          for line in Path("solver.stderr").read_text().splitlines():
+              if not line.startswith("nxprof "):continue
+              calls+=1
+              for token in line.split()[1:]:
+                  k,v=token.split("=")
+                  totals[k]+=float(v)
+          info={"calls":calls,"newton_sums":dict(totals),"timings":data["timings"],"metrics":data["metrics"]}
+          Path("profile_summary.json").write_text(json.dumps(info,indent=2,ensure_ascii=False))
+          print("PROFILE750 SUMMARY",json.dumps({"calls":calls,"newton_sums":dict(totals),"timings":data["timings"]}))
+          print(Path("perf_report.txt").read_text()[:18000])
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: profile750-${{ matrix.method }}
+          path: |
+            profile/profile_summary.json
+            profile/perf_report.txt
+            profile/perf_probe.txt
