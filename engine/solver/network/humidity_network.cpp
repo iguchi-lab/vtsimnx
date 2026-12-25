@@ -242,12 +242,21 @@ void HumidityNetwork::ensureNodeIndex(ConstNodeStateView nodeState) const {
     nodeKeyToVertex.clear();
     const auto& graph = nodeState.graph;
     nodeKeyToVertex.reserve(nV);
+    condensationCandidates_.rooms.clear();
+    condensationCandidates_.airSurfaceEdges.clear();
     for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
         nodeKeyToVertex.emplace(graph[v].key, v);
+        if (graph[v].type == "normal") condensationCandidates_.rooms.push_back(v);
     }
     moistureEdges_.clear();
     for (auto e : boost::make_iterator_range(boost::edges(graph))) {
         if (graph[e].moisture_conductance > 0.0) moistureEdges_.push_back(e);
+        const auto& a = graph[boost::source(e, graph)].type;
+        const auto& b = graph[boost::target(e, graph)].type;
+        // Include ALL parallel air/surface edges: an explicit vapour link
+        // of any branch type can suppress the implicit convection film.
+        if ((a == "normal" && b == "layer") || (a == "layer" && b == "normal"))
+            condensationCandidates_.airSurfaceEdges.push_back(e);
     }
     cachedGraphPtr_ = ptr;
     cachedNumVertices_ = nV;

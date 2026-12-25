@@ -8,7 +8,6 @@
 #include <cmath>
 #include <Eigen/LU>
 #include <set>
-#include <boost/range/iterator_range.hpp>
 
 namespace core::humidity {
 
@@ -69,20 +68,23 @@ class RoomCondensation {
     }
 
 public:
-    explicit RoomCondensation(HumiditySolverContext& ctx, const Graph& graph, bool moist = false) : linear(ctx), enthalpy(moist) {
+    explicit RoomCondensation(HumidityNetwork& humidity, ConstNodeStateView nodes, bool moist = false)
+        : linear(humidity.humiditySolverContext()), enthalpy(moist) {
+        const auto& graph = nodes.graph;
+        const auto& candidates = humidity.condensationCandidates(nodes);
         linear.roomCondensation.clear();
-        for (Vertex v : boost::make_iterator_range(vertices(graph))) {
+        for (Vertex v : candidates.rooms) {
             if (room(graph[v]) && graph[v].calc_t) drains.push_back({v, v, 0., {}});
         }
         // Convection branches identify a physical air/surface pair. Radiation,
         // conduction, air/air links and explicit vapour-transfer links do not.
         std::set<std::pair<Vertex, Vertex>> explicitTransfer;
-        for (auto edge : boost::make_iterator_range(edges(graph))) {
+        for (auto edge : candidates.airSurfaceEdges) {
             const auto& b = graph[edge];
             if (b.current_enabled && b.moisture_conductance > 0)
                 explicitTransfer.insert(std::minmax(source(edge, graph), target(edge, graph)));
         }
-        for (auto edge : boost::make_iterator_range(edges(graph))) {
+        for (auto edge : candidates.airSurfaceEdges) {
             const auto& b = graph[edge];
             if (b.type != "conductance" || b.subtype != "convection" ||
                 !b.current_enabled || !(b.conductance > 0) || b.moisture_conductance > 0) continue;

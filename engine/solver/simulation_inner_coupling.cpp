@@ -121,8 +121,9 @@ double applyLatentHeatSources(LatentCouplingMode mode,
         composeHeatSourcesIntoGraph(ctx.thermal.getGraph(), heatSources);
         return 0.0;
     }
-    HumidityNetworkTerms terms;
-    MoistureBalanceTerms bal;
+    auto& workspace = ctx.humidity.evaluationWorkspace();
+    auto& terms = workspace.terms;
+    auto& bal = workspace.balance;
     const auto shared = makeSharedNodeStateArgs(ctx.thermal);
     ctx.humidity.buildTerms(shared.nodeState, ctx.ventilation, terms);
     core::humidity::evaluateMoistureBalanceTerms(

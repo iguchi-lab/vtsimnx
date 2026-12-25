@@ -71,6 +71,7 @@ void HumidityNetwork::invalidateCaches() {
     cachedNumEdges_ = 0;
     cachedTopologyRevision_ = 0;
     nodeKeyToVertex.clear();
+    condensationCandidates_ = {};
     outputCacheInitialized = false;
     outputVerticesOrdered.clear();
     outputKeysOrdered.clear();

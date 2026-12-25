@@ -125,6 +125,9 @@ double maxAbsLatentHeatChange(const std::vector<double>& prev,
                               const std::vector<double>& curr);
 
 // Sensible mode heats only the material. Moist mode pairs both endpoints.
+void evaluatePhaseChangeHeat(const Graph& graph, const MoistureBalanceTerms& bal,
+                             std::vector<double>& heat,
+                             const HumidityNetworkTerms* moistTerms = nullptr);
 void updateLatentFromPhaseChange(const Graph& graph,
                                  const MoistureBalanceTerms& bal,
                                  double relaxation,

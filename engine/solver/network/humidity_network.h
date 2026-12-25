@@ -76,6 +76,20 @@ struct MoistureBalanceTerms {
     std::vector<Vertex> nodes;               // 値を書いた節点。ほかは常に0
 };
 
+// Only topology is retained. Enable flags, transfer coefficients, and
+// condensation rates are evaluated for each attempt.
+struct CondensationCandidates {
+    std::vector<Vertex> rooms;
+    std::vector<Edge> airSurfaceEdges;
+};
+
+// Independent evaluation of the current state, not the solver's termsBuffer().
+struct MoistureEvaluationWorkspace {
+    HumidityNetworkTerms terms;
+    MoistureBalanceTerms balance;
+    std::vector<double> latentHeat;
+};
+
 // 湿気ネットワーク固有の組み立て責務を集約するヘルパー。
 // ノード状態は呼び出し元（現状: ThermalNetwork）が保持し、ここでは参照のみ行う。
 class HumidityNetwork {
@@ -111,10 +125,15 @@ public:
     HumidityNetworkTerms& termsBuffer() { return termsBuffer_; }
     core::humidity::HumiditySolverContext& humidistatSolverContext();
 
+    const CondensationCandidates& condensationCandidates(ConstNodeStateView nodeState) const {
+        ensureNodeIndex(nodeState);
+        return condensationCandidates_;
+    }
+    MoistureEvaluationWorkspace& evaluationWorkspace() { return evaluationWorkspace_; }
     const MoistureBalanceTerms& lastMoistureBalance() const { return lastMoistureBalance_; }
     MoistureBalanceTerms& moistureBalanceBuffer() { return lastMoistureBalance_; }
-    void setLastMoistureBalance(MoistureBalanceTerms bal) {
-        lastMoistureBalance_ = std::move(bal);
+    void setLastMoistureBalance(const MoistureBalanceTerms& bal) {
+        lastMoistureBalance_ = bal;
     }
 
 private:
@@ -129,6 +148,7 @@ private:
     mutable std::unordered_map<std::string, Vertex> nodeKeyToVertex;
     // moisture_conductance を持つ熱側の枝（登録順）。計算中に変わらないので一度だけ集める。
     mutable std::vector<Edge> moistureEdges_;
+    mutable CondensationCandidates condensationCandidates_;
     mutable std::vector<Vertex> moistureNodes_;
     // Thermal vertex indices in ventilation edge order. No flow or enabled state is cached.
     struct VentEndpoints { Vertex from, to; };
@@ -141,4 +161,5 @@ private:
     std::unique_ptr<core::humidity::HumiditySolverContext> humidistatSolverContext_;
     MoistureBalanceTerms lastMoistureBalance_;
     HumidityNetworkTerms termsBuffer_;
+    MoistureEvaluationWorkspace evaluationWorkspace_;
 };

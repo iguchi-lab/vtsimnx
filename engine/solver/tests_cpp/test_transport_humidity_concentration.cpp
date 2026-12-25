@@ -13,6 +13,7 @@
 #include "network/contaminant_network.h"
 #include "core/humidity/humidity_solver.h"
 #include "core/humidity/humidity_coupling.h"
+#include "core/humidity/room_condensation.h"
 #include "simulation_runner_helpers.h"
 #include "transport/concentration_solver.h"
 
@@ -257,6 +258,97 @@ int main() {
         check(2e-16, true);
     }
 
+    // Cached condensation candidates preserve branch ordering and parallel
+    // explicit transfer suppression, including reversed convection endpoints.
+    // No attempt may retain another attempt's enable, coefficient, or eligibility.
+    {
+        auto room = makeNode("room");
+        room.calc_t = room.calc_x = true;
+        room.current_x = .012;
+        auto wall = makeNode("wall");
+        wall.type = "layer";
+        wall.v = 0.;
+        wall.current_t = -2.;
+        auto other = wall;
+        other.key = "other";
+        std::vector<VertexProperties> nodes{room, wall, other};
+        const auto branch = [](const std::string& key, const std::string& from,
+                               const std::string& to, const std::string& subtype) {
+            EdgeProperties e{};
+            e.key = e.unique_id = key;
+            e.source = from;
+            e.target = to;
+            e.type = "conductance";
+            e.subtype = subtype;
+            e.conductance = 5.;
+            return e;
+        };
+        ThermalNetwork thermal;
+        HumidityNetwork humidity;
+        const auto rebuild = [&](const std::string& site) {
+            thermal.buildFromData(nodes,
+                {branch("forward", "room", site, "convection"),
+                 branch("reverse", site, "room", "convection"),
+                 branch("explicit", "room", site, "radiation"),
+                 branch("wall-only", "wall", "other", "conduction")},
+                {}, constants, logs);
+        };
+        const auto check = [&](const std::string& site, const std::vector<std::string>& expected) {
+            simulation::TimestepSolveMetrics metrics;
+            {
+                core::humidity::RoomCondensation condensation(
+                    humidity, static_cast<const ThermalNetwork&>(thermal).nodeStateView());
+                condensation.finish(thermal.getGraph(), &metrics);
+                if (!humidity.humiditySolverContext().roomCondensationActive)
+                    throw std::runtime_error("condensation attempt inactive");
+            }
+            if (humidity.humiditySolverContext().roomCondensationActive ||
+                !humidity.humiditySolverContext().roomCondensation.empty())
+                throw std::runtime_error("condensation attempt state leaked");
+            std::vector<std::string> actual;
+            for (const auto& event : metrics.surfaceFrostUnmodeled) {
+                if (event.at("surface") != site || event.at("room") != "room")
+                    throw std::runtime_error("stale condensation endpoints");
+                actual.push_back(event.at("branch").get<std::string>());
+            }
+            if (actual != expected) throw std::runtime_error("condensation candidate order or filter differs");
+        };
+        rebuild("wall");
+        check("wall", {"forward", "reverse"});
+        auto& graph = thermal.getGraph();
+        const auto setBranch = [&](const std::string& key, bool enabled, double g, double k) {
+            for (auto e : boost::make_iterator_range(boost::edges(graph))) {
+                if (graph[e].key != key) continue;
+                graph[e].current_enabled = enabled;
+                graph[e].conductance = g;
+                graph[e].moisture_conductance = k;
+            }
+        };
+        setBranch("explicit", true, 5., .01);
+        check("wall", {});
+        setBranch("explicit", false, 5., .01);
+        setBranch("forward", false, 5., 0.);
+        check("wall", {"reverse"});
+        setBranch("reverse", true, 0., 0.);
+        check("wall", {});
+        setBranch("forward", true, 5., 0.);
+        setBranch("reverse", true, 5., 0.);
+        thermal.getNode("room").calc_x = false;
+        check("wall", {});
+        thermal.getNode("room").calc_x = true;
+        thermal.getNode("wall").calc_x = true;
+        check("wall", {});
+        thermal.getNode("wall").calc_x = false;
+        check("wall", {"forward", "reverse"});
+        // Same graph address and counts, different endpoints/descriptors.
+        rebuild("other");
+        check("other", {"forward", "reverse"});
+        humidity.invalidateTrialValues();
+        check("other", {"forward", "reverse"});
+        humidity.invalidateCaches();
+        check("other", {"forward", "reverse"});
+    }
+
     // 湿気に関わらない節点を省いても、全節点を対象にした収支と一致する。
     // 項と収支の置き場を使い回しても、前回の流量・発湿が残らない。
     {
@@ -305,15 +397,30 @@ int main() {
         const auto& index = thermal.getKeyToVertex();
         const auto view = static_cast<const ThermalNetwork&>(thermal).nodeStateView();
         const std::vector<double> xN(nodes.size(), .005);
-        HumidityNetworkTerms terms;
-        MoistureBalanceTerms reused;
+        auto& workspace = humidity.evaluationWorkspace();
+        auto& terms = workspace.terms;
+        auto& reused = workspace.balance;
         for (double scale : {1., 0., 2.}) {
             auto& ventGraph = vent.getGraph();
             for (auto e : boost::make_iterator_range(boost::edges(ventGraph))) {
                 ventGraph[e].flow_rate = .02 * scale;
                 if (ventGraph[e].key == "outside->room") ventGraph[e].current_humidity_generation = 1e-5 * scale;
             }
+            for (auto e : boost::make_iterator_range(boost::edges(graph))) {
+                if (graph[e].key == "room->material") {
+                    graph[e].current_enabled = scale != 0.;
+                    graph[e].moisture_conductance = .003 * scale;
+                }
+            }
             humidity.buildTerms(view, vent, terms);
+            HumidityNetworkTerms fresh;
+            humidity.buildTerms(view, vent, fresh);
+            if (terms.nodes != fresh.nodes || terms.genByVertex != fresh.genByVertex ||
+                terms.outSum != fresh.outSum || terms.inflow != fresh.inflow ||
+                terms.moistureLinks != fresh.moistureLinks || terms.phaseChangeLinks != fresh.phaseChangeLinks ||
+                terms.ventNeighbors != fresh.ventNeighbors || terms.updateVertices != fresh.updateVertices ||
+                terms.boundaryMix != fresh.boundaryMix)
+                throw std::runtime_error("evaluation workspace differs from fresh terms");
             if (terms.nodes.size() != 4) throw std::runtime_error("moisture nodes must omit only the wall");
             for (Vertex v : terms.nodes)
                 if (v == index.at("wall")) throw std::runtime_error("wall has no moisture role");
@@ -334,7 +441,32 @@ int main() {
             expectNear(terms.outSum[roomV], .02 * scale * 1.2, 1e-15, "room outflow is rebuilt");
             expectNear(reused.vaporGeneration[roomV], 1e-5 * scale, 1e-18, "room generation is rebuilt");
             if (reused.storage[index.at("store")] == 0.) throw std::runtime_error("stored moisture was omitted");
+            humidity.setLastMoistureBalance(reused);
+            const auto lastResidual = humidity.lastMoistureBalance().residual;
+            core::humidity::evaluateMoistureBalanceTerms(graph, terms, xN, 0., reused);
+            if (reused.residual != std::vector<double>(nodes.size(), 0.) ||
+                humidity.lastMoistureBalance().residual != lastResidual)
+                throw std::runtime_error("evaluation workspace leaked into last balance");
         }
+    }
+
+    // A same-size rebuild can replace an AC vertex with an ordinary vertex.
+    // Reused diagnostic arrays must not retain the previous AC removal.
+    {
+        Graph graph;
+        auto ac = makeNode("ac");
+        ac.type = "aircon";
+        ac.aircon_moisture_removal_kg_s = .001;
+        const Vertex v = boost::add_vertex(ac, graph);
+        HumidityNetworkTerms terms;
+        terms.nodes = {v};
+        MoistureBalanceTerms balance;
+        core::humidity::evaluateMoistureBalanceTerms(graph, terms, {.005}, 3600., balance);
+        expectNear(balance.airconCondensation[v], -.001, 0., "initial AC removal");
+        graph = Graph{};
+        boost::add_vertex(makeNode("room"), graph);
+        core::humidity::evaluateMoistureBalanceTerms(graph, terms, {.005}, 3600., balance);
+        expectNear(balance.airconCondensation[v], 0., 0., "rebuilt room has no AC removal");
     }
 
     // ------------------------------------------------------------------
@@ -719,7 +851,10 @@ int main() {
 
         // from_phase_change: 材料ノードのみ潜熱（凝縮で発熱）
         std::vector<double> latent(static_cast<size_t>(boost::num_vertices(tG)), 0.0);
+        auto& raw = humidity.evaluationWorkspace().latentHeat;
+        simulation::detail::evaluatePhaseChangeHeat(tG, bal, raw);
         simulation::detail::updateLatentFromPhaseChange(tG, bal, 1.0, latent);
+        if (raw != latent) throw std::runtime_error("raw phase-change heat differs");
         expectNear(latent[iRoom], 0.0, 0.0, "air node gets no phase-change latent");
         const double mPhaseMat = -bal.materialPhaseChange[iMat];
         const double qExpected =
