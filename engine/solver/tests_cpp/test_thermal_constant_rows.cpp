@@ -129,22 +129,29 @@ void run(bool moist, bool condensed = false) {
         {"flow after disabling", [&] { edgeById(net, "a1").flow_rate = 0.017; }},
         {"advection edge disabled", [&] { edgeById(net, "a2").current_enabled = false; }},
         {"conduction edge enabled again", [&] { edgeById(net, "W2-W3").current_enabled = true; }},
-        {"aircon off", [&] { node("AC").on = false; }},
+        {"aircon off", [&] { node("AC").on = false;
+            reused.invalidateFor(ThermalChange::AirconValues); }},
         {"advection edge enabled, humidity", [&] {
             edgeById(net, "a2").current_enabled = true;
             node("R1").current_x = 0.011; }},
-        {"aircon on", [&] { node("AC").on = true; }},
+        {"aircon on", [&] { node("AC").on = true;
+            reused.invalidateFor(ThermalChange::AirconValues); }},
         {"conductance changed with notice", [&] {
             edgeById(net, "W1-W2").conductance = 4.0;
             reused.invalidateFor(ThermalChange::Values); }},
     };
     for (const auto& [label, change] : steps) {
+        const auto oldSchur = reused.schur;
         change();
         constants.useCondensedThermal = condensed;
         std::vector<double> before;
         for (auto v : boost::make_iterator_range(boost::vertices(g))) before.push_back(g[v].current_t);
         ThermalSolverLinearDirect::solveTemperaturesLinearDirect(net, constants, log, reused);
         expectTrue((net.getLastThermalMethod() == "Schur") == condensed, mode + label + ": method");
+        if (condensed && (label == "aircon off" || label == "aircon on"))
+            expectTrue(oldSchur && reused.schur == oldSchur, mode + label + ": wall factors retained");
+        if (condensed && label == "conductance changed with notice")
+            expectTrue(oldSchur && reused.schur != oldSchur, mode + label + ": wall factors rebuilt");
         constants.useCondensedThermal = false;
         std::vector<double> t;
         for (auto v : boost::make_iterator_range(boost::vertices(g))) t.push_back(g[v].current_t);
