@@ -105,12 +105,12 @@
   - 合格基準: 統計カウンタ遷移が期待どおり
 
 - `vtsimnx_solver_cpp_test_thermal_direct_lu_fallback`
-  - 検証内容: Cholesky 解の残差が大きいときの LU（KLU）への切り替え
+  - 検証内容: Cholesky 解の残差が大きいときの Eigen::SparseLUへの切り替え
   - 具体例:
     - Cholesky で解けた直後（LU 未分解）に、キャッシュ再利用の Cholesky 解が大残差 → LU をその場で分解して解く
     - 最初の求解経路の同じ切り替え
-    - 値だけ変わった行列は前回のピボット順で分解し直し、その順序で条件が悪いときはピボット選択からやり直す（KLU）
-  - 合格基準: 失敗せず `LU(cached-fallback)` / `LU(fallback)`（KLU 有効時は `KLU(...)`）、解が厳密解と一致
+    - 値だけ変わった非対称行列の数値分解更新と、記号解析の再利用（先頭ピボットが微小な場合も含む）
+  - 合格基準: 失敗せず `LU(cached-fallback)` / `LU(fallback)`、解が厳密解と一致
 
 - `vtsimnx_solver_cpp_test_thermal_constant_rows`
   - 検証内容: 係数が一定の行（壁体内部など）の組立を省いても、全行を組み立てた場合と同じになること

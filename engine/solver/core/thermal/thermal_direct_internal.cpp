@@ -6,7 +6,6 @@ namespace {
 
 void resetSparseLuCache(SparseLUCache& cache) {
     cache.analyzed = false;
-    cache.eigenAnalyzed = false;
     cache.factorized = false;
     cache.n = 0;
     cache.nnz = 0;
@@ -35,15 +34,12 @@ void resetCholCache(SparseCholeskyCache& cache) {
 
 } // namespace
 
-DirectTSolverContext::~DirectTSolverContext() {
-    resetOptionalDirectSolverCaches(*this);
-}
+DirectTSolverContext::~DirectTSolverContext() = default;
 
 void DirectTSolverContext::reset() {
     topology = TopologyCache{};
     resetSparseLuCache(sparseLu);
     resetCholCache(chol);
-    resetOptionalDirectSolverCaches(*this);
     stats = DirectTStats{};
     lastCoeffSig = 0;
     lastCoeffSigBreakdown = CoeffSignatureBreakdown{};
@@ -62,7 +58,6 @@ void DirectTSolverContext::reset() {
     temperatureReferenceGraph = nullptr;
     rhsBuffer.resize(0);
     cachedResidualCheckCounter = 0;
-    luBackendState = -1;
 }
 
 void DirectTSolverContext::invalidateFor(ThermalChange change) {
@@ -75,9 +70,6 @@ void DirectTSolverContext::invalidateFor(ThermalChange change) {
 
     sparseLu.factorized = false;
     chol.factorized = false;
-#if defined(VTSIMNX_USE_KLU) && (VTSIMNX_USE_KLU)
-    klu.factorized = false;
-#endif
     lastCoeffSig = 0;
     // Runtime-only AUTO trial: constant rows exclude controlled/advective
     // rows; enableSig and moist mode are checked again before reuse.
@@ -86,9 +78,7 @@ void DirectTSolverContext::invalidateFor(ThermalChange change) {
     if (change == ThermalChange::Values) return;
 
     sparseLu.analyzed = false;
-    sparseLu.eigenAnalyzed = false;
     chol.analyzed = false;
-    resetOptionalDirectSolverCaches(*this);
 }
 
 DirectTSolverContext& defaultDirectTContext() {

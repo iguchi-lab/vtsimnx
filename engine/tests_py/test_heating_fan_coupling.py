@@ -52,9 +52,7 @@ def heating_fan_case(restart=False):
 
 
 @pytest.mark.parametrize("restart", [False, True])
-@pytest.mark.parametrize("backend", ["klu", "eigen"])
-def test_heating_load_increase_from_minimum_fan(heating_solver, monkeypatch, restart, backend):
-    monkeypatch.setenv("VTSIMNX_THERMAL_DIRECT_LU", backend)
+def test_heating_load_increase_from_minimum_fan(heating_solver, restart):
     raw = heating_fan_case(restart)
     built = build_config(raw, output_path=None, add_surface=False, add_aircon=True,
                          add_capacity=False, add_moisture_capacity=False)
@@ -85,9 +83,8 @@ def test_fan_retry_respects_coupling_limit(heating_solver):
     assert "空調風量先行補正" in (art / "solver.log").read_text()
 
 
-@pytest.mark.parametrize("backend", ["klu", "eigen"])
 @pytest.mark.parametrize("return_conductance", [40.0, 200.0])
-def test_minimum_fan_does_not_freeze_a_growing_distribution_load(heating_solver, monkeypatch, backend, return_conductance):
+def test_minimum_fan_does_not_freeze_a_growing_distribution_load(heating_solver, return_conductance):
     # An intentionally uneven distribution exposes the minimum-flow latch:
     # lowering the fan increases supply temperature and the return-zone load.
     raw = heating_fan_case()
@@ -108,7 +105,6 @@ def test_minimum_fan_does_not_freeze_a_growing_distribution_load(heating_solver,
         {"key": "supply->return", "alpha": 0.65, "area": 0.25},
     ]
     raw["aircon"][0].update({"in": "return", "out": "supply", "mode": "HEATING"})
-    monkeypatch.setenv("VTSIMNX_THERMAL_DIRECT_LU", backend)
     built = build_config(raw, output_path=None, add_surface=False, add_aircon=True,
                          add_capacity=False, add_moisture_capacity=False)
     out = sr.run_solver(built)

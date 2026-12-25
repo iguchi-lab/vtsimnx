@@ -61,7 +61,6 @@ set(CORE_SOURCES
     core/thermal/thermal_direct_rhs.cpp
     core/thermal/thermal_direct_build.cpp
     core/thermal/thermal_direct_solve.cpp
-    core/thermal/thermal_sparse_lu_backend.cpp
     core/thermal/thermal_direct_postprocess.cpp
     core/humidity/humidity_coupling.cpp
     core/humidity/humidity_solver.cpp
@@ -133,7 +132,6 @@ set(ALL_SOURCES
 # Compile numerical code once, and share it with the CLI and every C++ test.
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR}/../build)
 find_package(Eigen3 REQUIRED)
-option(VTSIMNX_ENABLE_KLU "Enable KLU backend for thermal direct solver" ON)
 option(VTSIMNX_ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
 option(VTSIMNX_ENABLE_COVERAGE "Enable GCC/Clang --coverage instrumentation" OFF)
 option(VTSIMNX_BUILD_CPP_TESTS "Build C++ unit tests for solver" ON)
@@ -152,23 +150,6 @@ target_include_directories(vtsimnx_core PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 
 target_link_libraries(vtsimnx_core PUBLIC Eigen3::Eigen)
 target_compile_options(vtsimnx_core PRIVATE -Wall -Wextra)
-if(VTSIMNX_ENABLE_KLU)
-    find_path(KLU_INCLUDE_DIR NAMES klu.h PATH_SUFFIXES suitesparse)
-    find_library(KLU_LIBRARY NAMES klu)
-    if(KLU_INCLUDE_DIR AND KLU_LIBRARY)
-        target_include_directories(vtsimnx_core PUBLIC ${KLU_INCLUDE_DIR})
-        target_compile_definitions(vtsimnx_core PUBLIC VTSIMNX_USE_KLU=1)
-        target_link_libraries(vtsimnx_core PUBLIC ${KLU_LIBRARY})
-        foreach(dependency suitesparseconfig amd colamd btf)
-            find_library(${dependency}_LIBRARY NAMES ${dependency})
-            if(${dependency}_LIBRARY)
-                target_link_libraries(vtsimnx_core PUBLIC ${${dependency}_LIBRARY})
-            endif()
-        endforeach()
-    else()
-        message(STATUS "KLU not found; using Eigen::SparseLU")
-    endif()
-endif()
 if(VTSIMNX_ENABLE_SANITIZERS)
     if(NOT CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
         message(FATAL_ERROR "Sanitizers require GCC or Clang")

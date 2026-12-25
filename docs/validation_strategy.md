@@ -102,7 +102,7 @@ BF・Ao/Afは回路網の実風量からコイル状態を再構成し、表面�
 
 ## 性能履歴（CI: `perf-history`）
 
-KLU / DirectT キャッシュ等の改善を継続監視するため、代表ケースで次を記録します。
+DirectT キャッシュ等の改善を継続監視するため、代表ケースで次を記録します。
 
 - builder 時間 / solver 時間（wall + `timings.simulation_total`）
 - 最大メモリ（子プロセス `ru_maxrss`）
