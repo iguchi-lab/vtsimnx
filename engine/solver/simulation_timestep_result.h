@@ -9,6 +9,7 @@ class ThermalNetwork;
 class HumidityNetwork;
 class ContaminantNetwork;
 class AirconController;
+namespace simulation { struct TimestepSolveMetrics; }
 
 void buildTimestepResult(const SimulationConstants& constants,
                          VentilationNetwork& ventNetwork,
@@ -19,4 +20,5 @@ void buildTimestepResult(const SimulationConstants& constants,
                          const FlowRateMap& flowRates,
                          std::ostream& logs,
                          TimestepResult& timestepResultOut,
-                         long stepIndex);
+                         long stepIndex,
+                         simulation::TimestepSolveMetrics* metrics = nullptr);
