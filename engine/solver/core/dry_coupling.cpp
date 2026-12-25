@@ -161,6 +161,10 @@ struct Model {
         HumidityNetwork& network;
         HumidityNetworkTerms& terms;
         std::vector<double> base, storage;
+        // Reuse only storage within this trial. Every derivative and row mask
+        // is reset at each evaluation; no candidate values survive.
+        Mat responseRhs, massDerivative, sensitivity;
+        std::vector<bool> inletMassRow;
         double dt, tolerance;
         bool densityDependent;
         const std::vector<double>* appliedPhaseHeat = nullptr;
@@ -638,9 +642,12 @@ struct Model {
         auto& ctx=water->network.humiditySolverContext();
         const int n=static_cast<int>(ctx.updateVertices.size());
         const int cols=np+nt+(water->densityDependent ? n : 0);
-        Mat rhs=Mat::Zero(n,cols);
-        Mat massDerivative=Mat::Zero(cooling ? cooling->units.size() : 0,cols);
-        std::vector<bool> inletMassRow(n,false);
+        auto& rhs=water->responseRhs;
+        auto& massDerivative=water->massDerivative;
+        auto& inletMassRow=water->inletMassRow;
+        rhs.setZero(n,cols);
+        massDerivative.setZero(cooling ? cooling->units.size() : 0,cols);
+        inletMassRow.assign(n,false);
         auto row=[&](Vertex v) -> int {
             const auto it=ctx.rowByVertex.find(v);
             return it==ctx.rowByVertex.end() ? -1 : it->second;
@@ -1369,7 +1376,7 @@ struct Model {
             addRecoveryRows(y,out);
             return true;
         }
-        Mat sensitivity;
+        auto& sensitivity=water->sensitivity;
         if (!restoreReducedHumidity(y,out,sensitivity,result)) return false;
         addReducedStorage(y,out,sensitivity);
         if (water->appliedPhaseHeat) addPhaseRows(y,out,sensitivity);
