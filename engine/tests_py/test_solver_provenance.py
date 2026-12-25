@@ -32,7 +32,7 @@ def test_solver_provenance(isolated_solver, monkeypatch, source_temp, expected):
     assert retired.isdisjoint(meta["environment"])
     assert meta["environment"]["VTSIMNX_AIRCON_PROFILE"] == ""
     assert 0 < meta["fan_ratio_tolerance"] <= meta["fan_trial_ratio_tolerance"]
-    assert isinstance(meta["klu_available"], bool)
+    assert meta["klu_available"] is False
     assert meta["git_revision"] is None or re.fullmatch(r"[0-9a-f]{40,64}", meta["git_revision"])
     assert meta["git_tracked_dirty"] in (True, False, None)
     assert "VTSIMNX_API_KEY" not in meta["environment"]

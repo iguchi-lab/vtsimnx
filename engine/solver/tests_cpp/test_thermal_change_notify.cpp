@@ -211,7 +211,6 @@ int main() {
     net.notifyChanged(ThermalChange::Pattern);
     expectTrue(!ctx.solutionReuse.valid, "Pattern drops solution reuse");
     expectTrue(!ctx.sparseLu.analyzed, "Pattern drops the symbolic analysis");
-    expectTrue(!ctx.sparseLu.eigenAnalyzed, "Pattern drops the Eigen symbolic analysis");
     expectTrue(!ctx.chol.analyzed, "Pattern drops the Cholesky analysis");
     expectTrue(!ctx.sparseLu.factorized && !ctx.chol.factorized, "Pattern drops the factors");
     expectTrue(ctx.topology.initialized, "Pattern keeps the topology cache");

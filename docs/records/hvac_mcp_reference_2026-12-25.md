@@ -24,7 +24,7 @@ OFFはH=C=0。設定帯ごとに停止/暖房部分負荷/暖房上限/冷房部
 
 再現（通常CTestに登録）:
 ```sh
-cmake -S engine/solver -B build-solver -DCMAKE_BUILD_TYPE=Release -DVTSIMNX_ENABLE_KLU=OFF
+cmake -S engine/solver -B build-solver -DCMAKE_BUILD_TYPE=Release
 cmake --build build-solver --target vtsimnx_solver_cpp_test_aircon_mcp_reference
 ctest --test-dir build-solver -R aircon_mcp_reference --output-on-failure
 ```
@@ -32,3 +32,5 @@ ctest --test-dir build-solver -R aircon_mcp_reference --output-on-failure
 ## 次段階の設計・未検証
 現行の `buildLinearSystemAbsoluteFast` は空調の設定温度行を作り、`postprocessAndReport` が required_heat_w を評価する。#768 は外側で温度帯の候補を解き直し、空調能力と風量の探索は従来経路。
 次は固定流量・顕熱・直接温度制御に限定し、設定温度行を置換する前の保存式と同じ熱因子から制御応答を得る設計を検討する。製品の線形行列が移流で非対称となること、B は実際のコイルへの熱投入、S は制御室選択であり通常は B=S^T とは限らないことに注意する。能力上限は既存の吹出温度・顕熱/潜熱・全熱カタログモデルから物理的に一致する範囲に限る。最初は既定OFF、受理条件と監査を維持。製品の東京年間比較は統合候補が成立してから行い、#768後のmainを比較基準に固定する。
+
+2026-12-25: v2.5.0 main `c616413` に同期。KLU撤去後のEigenのみの CMake に試験を追加する構成とした。上記計時は同期前の参照実験であり、製品への統合・高速化の根拠ではない。

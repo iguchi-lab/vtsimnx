@@ -176,8 +176,6 @@ struct LinearSystem {
 
 struct SparseLUCache {
     bool analyzed = false;
-    /** Eigen::SparseLU に analyzePattern 済みか（KLU 専用 analyze とは別） */
-    bool eigenAnalyzed = false;
     int n = 0;
     size_t nnz = 0;
     std::uint64_t patternHash = 0;
@@ -264,21 +262,6 @@ struct CachedPostprocessReuse {
     std::string method;
 };
 
-#if defined(VTSIMNX_USE_KLU) && (VTSIMNX_USE_KLU)
-#include <klu.h>
-struct KluCache {
-    bool analyzed = false;
-    bool factorized = false;
-    bool refactored = false;  // numeric が klu_refactor（前回のピボット順）によるもの
-    int n = 0;
-    size_t nnz = 0;
-    std::uint64_t patternHash = 0;
-    std::uint64_t valueHash = 0;
-    klu_symbolic* symbolic = nullptr;
-    klu_numeric* numeric = nullptr;
-    klu_common common{};
-};
-#endif
 
 // DirectT の LU/トポロジ/統計/再利用キャッシュをまとめた実行コンテキスト。
 // プロセス既定インスタンスは defaultDirectTContext()。並列化時は呼び出し側で個別に保持する。
@@ -297,9 +280,6 @@ struct DirectTSolverContext {
     TopologyCache topology;
     SparseLUCache sparseLu;
     SparseCholeskyCache chol;
-#if defined(VTSIMNX_USE_KLU) && (VTSIMNX_USE_KLU)
-    KluCache klu;
-#endif
     DirectTStats stats;
     std::uint64_t lastCoeffSig = 0;
     CoeffSignatureBreakdown lastCoeffSigBreakdown;
@@ -318,7 +298,6 @@ struct DirectTSolverContext {
     }
     Eigen::VectorXd rhsBuffer;
     std::uint64_t cachedResidualCheckCounter = 0;
-    int luBackendState = -1; // -1: unresolved, 0: Eigen, 1: KLU
 
     DirectTSolverContext() = default;
     ~DirectTSolverContext();
@@ -361,7 +340,6 @@ bool solveWithCachedFactorization(DirectTSolverContext& ctx,
                                  std::ostream& logFile,
                                  std::string& methodLabel);
 
-void resetOptionalDirectSolverCaches(DirectTSolverContext& ctx);
 
 // 採用状態の検査（validateCurrentState）で渡す。null なら通常の熱計算として
 // RMSE ≤ thermal_balance で収束を判定する。非 null なら温度欠損で合否を決める。

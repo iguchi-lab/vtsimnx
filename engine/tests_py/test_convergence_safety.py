@@ -136,9 +136,7 @@ def test_saved_failure_replays_with_same_error(isolated_solver):
     assert replayed["error"] == out["error"]
 
 
-@pytest.mark.parametrize("backend", ["klu", "eigen"])
-def test_cooling_setpoint_does_not_cycle(isolated_solver, monkeypatch, backend):
-    monkeypatch.setenv("VTSIMNX_THERMAL_DIRECT_LU", backend)
+def test_cooling_setpoint_does_not_cycle(isolated_solver):
     from tests_py.physics.test_hvac_onoff import _raw_hvac_onoff_case
     raw = _raw_hvac_onoff_case()
     raw["nodes"][0]["t"] = 32.0

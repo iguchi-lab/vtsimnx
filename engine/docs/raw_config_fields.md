@@ -38,7 +38,7 @@
 | `iteration` | [simulation.iteration](#simulationiteration) |  |  |  |  | 反復上限 |
 | `coupling` | [simulation.coupling](#simulationcoupling) |  |  |  |  | 連成の設定 |
 | `control` | [SimulationControl](#simulationcontrol) |  |  |  |  | 空調 ON/OFF の最小継続時間と制御間引き（既定はすべて無効） |
-| `thermal_solver` | `"direct"` / `"condensed"` |  |  |  |  | 熱の解法。省略時は空調機を含み温度未知数が1000以上で壁体層が90%以上なら condensed、それ以外は direct。明示指定を優先 |
+| `thermal_solver` | `"direct"` / `"condensed"` |  |  |  |  | 熱の解法。省略時は空調機の有無によらず温度未知数が768以上で壁体層が90%以上なら condensed、それ以外は direct。明示指定を優先 |
 | `warmup` | [simulation.warmup](#simulationwarmup) |  |  |  |  | 助走。文字列 'MM-DD' は start の短縮形 |
 | `max_inner_iteration` | integer |  |  | > 0 |  | 旧形式。iteration があれば max_inner は iteration を優先 |
 | `max_coupling_iteration` | integer |  |  | > 0 |  | 旧形式。iteration の同名値より後に読まれ上書きする |
