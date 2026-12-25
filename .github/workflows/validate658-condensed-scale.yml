@@ -1,0 +1,159 @@
+name: Condensed thermal cutoff - independent coarse wall benchmarks
+on:
+  push:
+    branches: ["validation/658-cross-check"]
+    paths: [".github/workflows/validate658-condensed-scale.yml"]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [ac4, 05p]
+        method: [sensible]
+        mode: [auto]
+        merge: [2, 4, 16]
+    name: coarse (${{ matrix.system }}, merge ${{ matrix.merge }})
+    env:
+      PYTHONPATH: ".:engine"
+      PYTHONHASHSEED: "0"
+      OMP_NUM_THREADS: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+      CASE: ${{ toJSON(matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 51774372301
+          name: klu658-binaries
+          path: binaries
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50784201444
+          name: pinned-tokyo-weather
+          path: .
+      - name: Setup
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources || true
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libklu2 time
+          python -m pip install ".[dev,engine]"
+          chmod +x binaries/*/vtsimnx_solver
+      - name: Compare existing automatic and condensed routes without changing tolerances
+        run: |
+          python - <<'PY'
+          import copy, json, os, runpy, subprocess, tempfile, statistics
+          from pathlib import Path
+          import numpy as np
+          from scripts.paired_tokyo import verify_weather, pressure_counts
+          from scripts.verify_tokyo_matrix import prepare, tokyo_annual, audit
+          helpers=runpy.run_path(".github/validation/658-cross-check.py")
+          verify_weather()
+          c=json.loads(os.environ["CASE"])
+          # Synthetic coarse meshes for cutoff sensitivity only. Match the
+          # static thermal resistance and heat capacity of each merged solid
+          # group, retain special/air layers. Same input for all three solvers.
+          from unittest.mock import patch
+          import vtsimnx as vt
+          h=vt.standard_house
+          stacks=h.layers["foundation4"]
+          def merge_solid(stack,limit):
+              result=[]
+              group=[]
+              def flush():
+                  if not group: return
+                  t=sum(x["t"] for x in group)
+                  R=sum(x["t"]/x["lambda"] for x in group)
+                  C=sum(x["t"]*x["v_capa"] for x in group)
+                  result.append(dict(group[0],key="coarse-solid",t=t,**{"lambda":t/R,"v_capa":C/t}))
+                  group.clear()
+              for x in stack:
+                  if all(isinstance(x.get(k),(int,float)) for k in ("t","lambda","v_capa")) and x["t"]>0 and x["lambda"]>0 and not any(x.get(k) for k in ("ventilated","air_layer","hollow","ventilated_layer","hollow_layer","thermal_resistance")):
+                      group.append(x)
+                      if len(group)>=limit: flush()
+                  else:
+                      flush()
+                      result.append(copy.deepcopy(x))
+              flush()
+              return result
+          coarse={k:merge_solid(v,c["merge"]) for k,v in stacks.items()}
+          with patch.object(h,"layers",{"foundation4":coarse}):
+              model=prepare(tokyo_annual.weather(),c["system"],4,1)
+          model["simulation"].setdefault("coupling",{})["moist_enthalpy_enabled"]=c["method"]=="enthalpy"
+          model["simulation"].setdefault("log",{})["verbosity"]=0
+          if c["mode"]=="auto":
+              for n in model["nodes"]:
+                  if n["type"]=="aircon":
+                      n.pop("pre_temp",None)
+                      n.update(heating_setpoint=20.,cooling_setpoint=27.,mode=[3]*9168,control_mode="temperature_priority")
+          verts=[n for n in model["nodes"] if n.get("calc_t",False)]
+          print("MODEL",len(verts),sum(n.get("type")=="layer" for n in verts),model["simulation"].get("thermal_solver"),flush=True)
+          env={k:v for k,v in os.environ.items() if not k.startswith("VTSIMNX_")}
+          runs=[]
+          paths={}
+          with tempfile.TemporaryDirectory() as tmp:
+              order=["klu","eigen","condensed","condensed","eigen","klu"]
+              if c["system"]=="ac4":
+                  order.reverse()
+              for i,label in enumerate(order):
+                  d=Path(tmp,str(i))
+                  d.mkdir()
+                  cfg=copy.deepcopy(model)
+                  if label=="condensed":
+                      cfg["simulation"]["thermal_solver"]="condensed"
+                  exe=Path("binaries","base" if label=="klu" else "head","vtsimnx_solver").resolve(strict=True)
+                  (d/"input.json").write_text(json.dumps(cfg,ensure_ascii=False,allow_nan=False))
+                  with (d/"log.txt").open("wb") as log:
+                      p=subprocess.run([str(exe),"input.json","out.json"],cwd=d,env=env,stdout=log,stderr=log,timeout=300)
+                  if p.returncode:
+                      print("FAILED",label,(d/"log.txt").read_text(errors="replace")[-3000:],flush=True)
+                      raise RuntimeError(f"{label} failed: {p.returncode}")
+                  meta=json.loads((d/"out.json").read_bytes())
+                  assert meta["status"]=="ok" and meta["metrics"]["solve_timesteps"]==9168,meta["status"]
+                  pressure_counts(meta["metrics"],require_no_ceres=True)
+                  art=d/meta["artifact_dir"]
+                  audit_model=cfg
+                  if c["mode"]=="auto":
+                      schema=json.loads((art/"schema.json").read_bytes())["series"]
+                      keys=schema["aircon_operating_mode"]["keys"]
+                      modes=np.memmap(art/"aircon.operating_mode.f32.bin",dtype="<f4",mode="r").reshape(9168,len(keys))
+                      assert np.isin(modes,[0,1,2]).all()
+                      audit_model=dict(cfg)
+                      audit_model["nodes"]=[dict(n,mode=modes[:,keys.index(n["key"])].astype(int).tolist())
+                                            if n["type"]=="aircon" else n for n in cfg["nodes"]]
+                  res=audit(audit_model,d/"out.json")
+                  helpers["physical"](res)
+                  m=meta["metrics"]
+                  rec=dict(label=label,loop_seconds=next(t["duration_ms"] for t in meta["timings"] if t["name"]=="simulation_total")/1000,
+                           balances=res["balances"],metrics={k:v for k,v in m.items() if isinstance(v,(int,float)) and (k.startswith("thermal_") or k.endswith("_ms") or k in ("coupled_iterations","aircon_recalc_total"))})
+                  runs.append(rec)
+                  paths[label]=art
+                  print("CONDENSED_RUN",json.dumps(rec),flush=True)
+              result=dict(case=c,runs=runs,means={label:statistics.mean(r["loop_seconds"] for r in runs if r["label"]==label) for label in paths})
+              for label in ("eigen","condensed"):
+                  try:
+                      diff,energy=helpers["compare_series"](paths["klu"],paths[label])
+                      result[label]=dict(series=diff,max_annual_unit_mode_energy_delta_kWh=energy,roundoff_check=all(v["max_bound_ratio"]<=1 for v in diff.values()) and energy<=.001)
+                  except AssertionError as e:
+                      result[label]=dict(comparison_failure=str(e))
+              Path("condensed-result.json").write_text(json.dumps(result,indent=2))
+              print("CONDENSED_SUMMARY",json.dumps(result,ensure_ascii=False),flush=True)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: condensed658-scale-${{ matrix.system }}-merge${{ matrix.merge }}
+          path: condensed-result.json
+          if-no-files-found: warn
