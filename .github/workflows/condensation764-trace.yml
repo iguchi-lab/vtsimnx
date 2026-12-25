@@ -1,0 +1,112 @@
+name: Condensation convergence trace 764
+on:
+  push:
+    branches: ["validation/764-condensation-trace"]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  reproduce:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      PYTHONPATH: ".:engine"
+      PYTHONHASHSEED: "0"
+      OMP_NUM_THREADS: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50784201444
+          name: pinned-tokyo-weather
+          path: .
+      - name: Instrument unsuccessful condensation attempts only (validation checkout)
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          from pathlib import Path
+          p=Path("engine/solver/core/humidity/room_condensation.h")
+          s=p.read_text()
+          def replace_once(a,b):
+              global s
+              assert s.count(a)==1, a
+              s=s.replace(a,b)
+          replace_once("#include <set>", "#include <set>\n#include <sstream>\n#include <iostream>\n#include <iomanip>")
+          replace_once("unsigned corrections = 0;", "unsigned corrections = 0;\n    std::ostringstream diagnostic;")
+          replace_once("        const bool changed = applyDrainSteps(graph, active, delta, moistureChanged, scheduled);", """        diagnostic << std::setprecision(17) << "correction " << corrections << " active " << size
+                     << " moistureChanged " << moistureChanged << '\\n';
+                  for (Eigen::Index j = 0; j < size; ++j) {
+                      const auto& d = *active[j];
+                      diagnostic << "room=" << graph[d.air].key << " site=" << graph[d.site].key
+                          << " airT=" << graph[d.air].current_t << " siteT=" << graph[d.site].current_t
+                          << " x=" << graph[d.air].current_x << " bound=" << boundary(graph,d)
+                          << " rate=" << d.rate << " transfer=" << d.transfer << " error=" << error(graph,d)
+                          << " delta=" << delta[j] << " heat=" << d.heat
+                          << " balanced=" << balanced(graph,d,error(graph,d)) << '\\n';
+                  }
+                  const bool changed = applyDrainSteps(graph, active, delta, moistureChanged, scheduled);
+                  if (changed && corrections == maxCorrections) {
+                      std::cerr << "CONDENSATION_TRACE_BEGIN\\n" << diagnostic.str() << "CONDENSATION_TRACE_END\\n";
+                  }""")
+          p.write_text(s)
+          PY
+          git diff --stat
+      - name: Build instrumented main
+        run: |
+          set -euo pipefail
+          bash engine/scripts/install_solver_apt_deps.sh
+          cmake -S engine/solver -B build-release -DCMAKE_BUILD_TYPE=Release -DVTSIMNX_BUILD_CPP_TESTS=OFF -DVTSIMNX_ENABLE_KLU=ON
+          cmake --build build-release --parallel 3 --target vtsimnx_solver
+          python -m pip install ".[dev,engine]"
+      - name: Reproduce pinned stop and save residual trace
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import hashlib,json,os,subprocess,tempfile
+          from pathlib import Path
+          from scripts.paired_tokyo import verify_weather
+          from scripts.verify_tokyo_matrix import prepare,tokyo_annual
+          verify_weather()
+          model=prepare(tokyo_annual.weather(),"ac4",4,8)
+          sim=model["simulation"]
+          sim.setdefault("coupling",{})["moist_enthalpy_enabled"]=False
+          sim.setdefault("log",{})["verbosity"]=0
+          sim.update(ventilation_density="moist",ventilation_opening_density="upwind",ventilation_balance="mass")
+          data=json.dumps(model,ensure_ascii=False,allow_nan=False).encode()
+          sha=hashlib.sha256(data).hexdigest()
+          assert sha=="25257a4504ebc6b891191ea56d29d596e83f6cfce2fde1cfc80a8294918996c3",sha
+          exe=Path("engine/build/vtsimnx_solver").resolve(strict=True)
+          with tempfile.TemporaryDirectory() as td:
+              root=Path(td)
+              (root/"input.json").write_bytes(data)
+              with Path("condensation-trace.txt").open("wb") as trace:
+                  p=subprocess.run([str(exe),"input.json","out.json"],cwd=root,stdout=subprocess.DEVNULL,stderr=trace,timeout=1200,env={k:v for k,v in os.environ.items() if not k.startswith("VTSIMNX_")})
+              out=json.loads((root/"out.json").read_bytes())
+              a=root/out["artifact_dir"]
+              schema=json.loads((a/"schema.json").read_bytes())
+              steps=(a/"aircon.power.f32.bin").stat().st_size//(4*len(schema["series"]["aircon_power"]["keys"]))
+              meta={k:out[k] for k in ("status","error","error_code","index","timestep_retry_diagnostics") if k in out}
+              result=dict(input_sha256=sha,returncode=p.returncode,completed_steps=steps,metadata=meta)
+              Path("condensation-diag.json").write_text(json.dumps(result,ensure_ascii=False,indent=2))
+              print(json.dumps(result,ensure_ascii=False),flush=True)
+          trace=Path("condensation-trace.txt").read_text(errors="replace")
+          assert "CONDENSATION_TRACE_BEGIN" in trace
+          print(trace[-35000:],flush=True)
+          assert out["status"]=="error" and "Condensation did not converge" in out["error"] and steps==6358
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: condensation764-trace
+          path: |
+            condensation-trace.txt
+            condensation-diag.json
+          if-no-files-found: warn
