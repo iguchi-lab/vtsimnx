@@ -239,7 +239,7 @@ struct Model {
     std::vector<CoolingRow> reducedCooling;
     std::vector<std::pair<int,double>> idleAircon;
     std::vector<double> x;
-    struct Transport { Edge edge; double volume, ratio; };
+    struct Transport { Edge edge; double volume, densityRatio; };
     std::vector<Transport> stagedFlows;
     int np = 0, nt = 0;
     // Two additional unknowns, after p and T: load magnitude [W] and speed.
@@ -1803,7 +1803,7 @@ struct TrialCandidate {
             aircon::airflow::applyFanAffinity(graph[model.duct->fan],y[np+n+1]);
         for (const auto& f : model.stagedFlows) {
             graph[f.edge].flow_rate = f.volume;
-            graph[f.edge].advection_density_ratio = f.ratio;
+            graph[f.edge].advection_density_ratio = f.densityRatio;
         }
         return true;
     }
