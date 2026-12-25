@@ -61,8 +61,8 @@ def test_dual_history_matches_explicit_replay(tmp_path):
 
 
 @pytest.mark.parametrize("ambient, target, mode", [(12., 20., 1), (34., 27., 2)])
-def test_stop_trial_keeps_newton_available(ambient, target, mode, tmp_path, monkeypatch):
-    """A successful stop trial must not count as a retry of the main solve (#748)."""
+def test_direct_auto_keeps_newton_available(ambient, target, mode, tmp_path, monkeypatch):
+    """An active-boundary correction must not suppress the accepted-step Newton solve."""
     steps = 12
     raw = case("temperature_priority", count=steps, x=.005, outside_t=ambient, moist=False)
     _configure_room(raw, 3600, True, target, .005, 50., .2, target, [mode] * steps, "rh95")
@@ -75,13 +75,12 @@ def test_stop_trial_keeps_newton_available(ambient, target, mode, tmp_path, monk
         rejected = {k for state in stats["by_state"].values() for k in state}
         assert not rejected & {"timestep_retry", "cooldown"}, stats
         assert stats["newton_accepted"] == steps, stats
-        profile = out["metrics"].get("auto_stop_trial")
+        assert "auto_stop_trial" not in out["metrics"]
+        profile = out["metrics"].get("auto_band")
         if name == "auto":
             assert profile["steps"] == steps
-            assert profile["trial_coupled_iterations"] > 0
-            assert profile["main_coupled_iterations"] == out["metrics"]["coupled_iterations"]
-            assert np.isfinite(profile["trial_ms"]) and profile["trial_ms"] > 0
-            assert np.isfinite(profile["main_ms"]) and profile["main_ms"] > 0
+            assert profile["attempts"] >= steps
+            assert np.isfinite(profile["discarded_ms"])
         else:
             assert profile is None
         return {field: read_series(art, out, field, key) for field, key in [
@@ -116,3 +115,38 @@ def test_dual_invalid(changes):
     raw["aircon"][0].update(changes)
     with pytest.raises((ValueError, ValidationError), match="setpoint"):
         build_config(raw, output_path=None, add_surface=False, add_aircon=True)
+
+
+@pytest.mark.parametrize("moist", [False, True])
+def test_dual_auto_no_load_one_accepted_candidate(moist, tmp_path, monkeypatch):
+    """A room within the band needs neither an active boundary nor a second solve."""
+    steps = 8
+    raw = case("temperature_priority", count=steps, x=.005, outside_t=24., moist=moist)
+    _configure_room(raw, 3600, True, 24., .005, 50., .2, 20., [0] * steps, "rh95")
+    raw["nodes"][0]["t"] = [23., 24., 25., 24., 23., 25., 24., 23.]
+    raw["nodes"][0]["x"] = [.005, .006, .007, .006, .005, .007, .006, .005]
+    unit = raw["aircon"][0]
+
+    def solve(name):
+        meta, art = _run(raw, None, tmp_path / name, monkeypatch)
+        assert meta["status"] == "ok"
+        fields = {field: read_series(art, meta, field, key) for field, key in [
+            ("thermal_temperature", "room"), ("humidity_x", "room"),
+            ("vent_pressure", "room"), ("vent_mass_flow_rate", "AC->room"),
+            ("aircon_operating_mode", "AC"), ("aircon_sensible_heat", "AC"),
+            ("aircon_latent_heat", "AC"), ("aircon_power", "AC"),
+        ]}
+        return meta["metrics"], fields
+
+    _, explicit = solve("off")
+    del unit["pre_temp"]
+    unit.update(mode="AUTO", heating_setpoint=20., cooling_setpoint=27.)
+    metrics, actual = solve("auto")
+    profile = metrics["auto_band"]
+    assert profile["steps"] == profile["attempts"] == steps
+    assert profile["discarded_coupled_iterations"] == 0
+    assert profile["discarded_pressure_solve_calls"] == 0
+    assert "auto_stop_trial" not in metrics
+    np.testing.assert_array_equal(actual["aircon_operating_mode"], np.zeros(steps))
+    for field in actual:
+        np.testing.assert_allclose(actual[field], explicit[field], atol=1e-6, rtol=1e-6, err_msg=field)
