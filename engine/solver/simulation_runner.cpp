@@ -686,7 +686,8 @@ void simulation::detail::solveIntoScratch(simulation::Context& ctx, TimestepResu
             ctx.ventilation.invalidatePressureSolverContext();
             ctx.thermal.notifyChanged(change);
             ctx.thermal.syncFlowRatesFromVentilationNetwork(ctx.ventilation);
-            ctx.humidity.invalidateCaches();
+            if (change == ThermalChange::AirconValues) ctx.humidity.invalidateTrialValues();
+            else ctx.humidity.invalidateCaches();
             ctx.aircon.restoreAttemptWarmState(airconWarm);
         }
     };
@@ -712,7 +713,7 @@ void simulation::detail::solveIntoScratch(simulation::Context& ctx, TimestepResu
         // 停止試算は発停だけを変え、熱回路網の節点・枝の構成は変えない。
         // 記号解析は残し、因子は捨てる。疎パターンが変われば patternHash の照合で再解析される。
         const bool selected = metrics->autoNewton;
-        thermalNetwork.notifyChanged(ThermalChange::Values);
+        thermalNetwork.notifyChanged(ThermalChange::AirconValues);
         try {
             runTimestepAttempt(ctx, timestepResultOut, std::nullopt, nullptr, false, true);
             for (auto& [key, mode] : choices) {
@@ -723,10 +724,10 @@ void simulation::detail::solveIntoScratch(simulation::Context& ctx, TimestepResu
                 if (t > cool) mode = Mode::Cooling;
             }
         } catch (...) {
-            start.restore(ctx, ThermalChange::Values);
+            start.restore(ctx, ThermalChange::AirconValues);
             throw;
         }
-        start.restore(ctx, ThermalChange::Values);
+        start.restore(ctx, ThermalChange::AirconValues);
         // 停止試算は時刻の再試行ではない。本計算の解法選択と採否の集計へ持ち越さない。
         metrics->autoNewton = selected;
         metrics->autoAttempted = false;
