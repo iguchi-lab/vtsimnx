@@ -166,18 +166,27 @@ private:
         std::vector<bool> fixed(active.size(), false);
         for (Eigen::Index j = 0; j < size; ++j) {
             const auto& d = *active[j];
-            const auto& n = graph[d.air];
-            const double cap = n.effectiveMoistureCapacity();
-            Eigen::VectorXd rhs = Eigen::VectorXd::Zero(linear.rhs.size());
-            if (!linear.fixedHumidityVertices.count(d.air))
-                rhs[linear.rowByVertex.at(d.air)] = dt / cap;
-            const Eigen::VectorXd response = linear.solver->solve(rhs);
-            for (Eigen::Index i = 0; i < size; ++i)
-                jac(i,j) = response[linear.rowByVertex.at(active[i]->air)];
-            if (d.surface()) jac(j,j) += 1 / d.transfer;
+            // Drains at the same air node have identical isothermal RHS.
+            // Copy that response before adding each drain's film resistance.
+            const auto previous = std::find_if(active.begin(), active.begin() + j,
+                [&](const Drain* other) { return other->air == d.air; });
+            if (previous != active.begin() + j) {
+                jac.col(j) = jac.col(previous - active.begin());
+            } else {
+                const auto& n = graph[d.air];
+                const double cap = n.effectiveMoistureCapacity();
+                Eigen::VectorXd rhs = Eigen::VectorXd::Zero(linear.rhs.size());
+                if (!linear.fixedHumidityVertices.count(d.air))
+                    rhs[linear.rowByVertex.at(d.air)] = dt / cap;
+                const Eigen::VectorXd response = linear.solver->solve(rhs);
+                for (Eigen::Index i = 0; i < size; ++i)
+                    jac(i,j) = response[linear.rowByVertex.at(active[i]->air)];
+            }
             errors[j] = error(graph, d);
             rates[j] = d.rate;
         }
+        for (Eigen::Index j = 0; j < size; ++j)
+            if (active[j]->surface()) jac(j,j) += 1 / active[j]->transfer;
         auto constrain = [&](Eigen::Index j) {
             fixed[j] = true;
             jac.row(j).setZero();
