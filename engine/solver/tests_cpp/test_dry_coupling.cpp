@@ -1,4 +1,5 @@
 #include "core/dry_coupling.h"
+#include "aircon/aircon_airflow.h"
 #include "core/dry_assembly.h"
 #include "core/humidity/humidity_coupling.h"
 #include "core/ventilation/flow_curve_runtime.h"
@@ -605,6 +606,109 @@ void moistWorkspaceReuse(SimulationConstants c) {
     }
 }
 
+// Real pressure, heat and reduced-water solver with the fan speed as
+// another unknown. Compare its accepted load/speed to the common outer
+// controller law and audit the room and coil balances independently.
+void moistDuctFan(SimulationConstants c) {
+    c.humidityCalc=c.moistEnthalpyEnabled=c.moistureCouplingEnabled=true;
+    c.temperatureRelaxation=c.humidityRelaxation=1.;
+    c.ventilationMoistDensity=c.ventilationMassBalance=false;
+    c.latentCouplingMode=0;
+    for (bool heating : {true,false}) for (double x : {.004,.012}) {
+        const double set=heating?20.:27., outside=heating?10.:32.;
+        std::vector<VertexProperties> nodes;
+        for(const std::string key : {"OA","R","RET","AC","S"}) {
+            VertexProperties v{};
+            v.key=key;v.type=key=="AC"?"aircon":"normal";
+            v.calc_p=v.calc_t=v.calc_x=key!="OA";
+            v.current_t=key=="OA"?outside:set;
+            v.current_x=x;
+            v.current_p=key=="RET"?-1.:key=="AC"?1.:0.;
+            if(key=="R") v.v=50.;
+            if(key=="AC") {
+                v.model="DUCT_CENTRAL";v.on=true;
+                v.in_node="RET";v.set_node="R";v.outside_node="OA";
+                v.current_mode=heating?AirconRequestedMode::Heating:AirconRequestedMode::Cooling;
+                v.current_pre_temp=v.current_requested_pre_temp=set;
+                v.aircon_control_state=AirconControlState::SetpointControlled;
+                v.ac_spec=nlohmann::json::parse(R"({"Q":{"heating":{"rtd":1.5,"max":8.0},"cooling":{"rtd":1.5,"max":8.0}},"min_process":{"heating":0.2,"cooling":0.2},"V_inner":{"heating":{"dsgn":0.30},"cooling":{"dsgn":0.30}},"latent_method":"rh95"})");
+                v.initializeAirconSpec();
+            }
+            nodes.push_back(std::move(v));
+        }
+        std::vector<EdgeProperties> flows;
+        auto add=[&](const char* kind,const char* a,const char* b) -> EdgeProperties& {
+            auto item=edge(kind,a,b,0.);
+            item.area=.10;
+            flows.push_back(std::move(item));
+            return flows.back();
+        };
+        for (const auto& p : {std::pair<const char*,const char*>{"OA","R"},{"R","OA"}}) {
+            auto& f=add("fixed_flow",p.first,p.second);
+            f.has_prescribed_vol=true;f.current_vol=.02;
+        }
+        add("gap","R","OA");
+        add("pressure_loss","R","RET");
+        auto& fan=add("fan","RET","AC");
+        fan.subtype="aircon";fan.q_max=.30;fan.q1=.15;fan.p_max=100.;fan.p1=50.;
+        aircon::airflow::applyFanAffinity(fan,.6);
+        add("pressure_loss","AC","S");
+        add("pressure_loss","S","R");
+        auto wall=edge("conductance","R","OA",0.);
+        wall.conductance=100.;
+        VentilationNetwork vent;ThermalNetwork thermal;HumidityNetwork humidity;
+        std::ostringstream logs;
+        vent.buildFromData(nodes,flows,c,logs);
+        thermal.buildFromData(nodes,{wall},flows,c,logs);
+        // The builder may leave equipment input state to updateForTimestep.
+        auto& ac=thermal.getNode("AC");
+        ac.model="DUCT_CENTRAL";ac.on=true;
+        ac.current_mode=heating?AirconRequestedMode::Heating:AirconRequestedMode::Cooling;
+        ac.aircon_control_state=AirconControlState::SetpointControlled;
+        ac.current_pre_temp=ac.current_requested_pre_temp=set;
+        ac.initializeAirconSpec();
+        ThermalSolverLinearDirect::captureUnconstrainedTemperatureReference(thermal);
+        std::vector<double> history(thermal.getGraph().vertexCount());
+        for(auto v:thermal.getGraph().vertices()) history[v]=thermal.getGraph()[v].current_x;
+        thermal.setMoistEnthalpyHumidityXn(history);
+        const char* reason=nullptr;
+        const bool accepted=tryPrediction(vent,thermal,c,logs,TrialMode("newton_moist_coupled"),
+                                          &reason,true,nullptr,&humidity);
+        check(accepted,std::string("moist duct fan: ")+(reason?reason:"unknown")+" "+logs.str());
+        const auto& room=thermal.getNode("R");
+        check(std::abs(room.current_t-set)<1e-8,"moist duct controlled room");
+        auto& water=humidity.humiditySolverContext();
+        const auto coilv=thermal.getKeyToVertex().at("AC"), inv=thermal.getKeyToVertex().at("RET");
+        const double xo=water.xSolved[coilv], xi=water.xSolved[inv];
+        double mass=0.,outMass=0.,speed=0.;
+        for(auto e:vent.getGraph().edges()) {
+            const auto& g=vent.getGraph();
+            if(g[e].type=="fan") {
+                mass=g[e].flow_rate*g[e].advection_density_ratio*archenv::DENSITY_DRY_AIR;
+                speed=g[e].q_max/g[e].q_max_rated;
+            }
+            if(g[g.source(e)].key=="AC")
+                outMass+=g[e].flow_rate*g[e].advection_density_ratio*archenv::DENSITY_DRY_AIR;
+        }
+        check(mass>0. && std::abs(mass-outMass)<1e-9,"moist fan independent mass balance");
+        const double ti=thermal.getNode("RET").current_t, to=ac.current_t;
+        const double sensible=(heating?1.:-1.)*mass*archenv::air_specific_heat(.5*(xi+xo))*(to-ti);
+        check(sensible>0. && std::abs(std::abs(ac.required_heat_w)-sensible)<1e-6,
+              "moist fan independent sensible load");
+        const auto mode=heating?OperationMode::Heating:OperationMode::Cooling;
+        const auto flow=aircon::airflow::computeTargetFlowFromProcessedHeat(ac,mode,sensible,0.,200.);
+        check(flow && std::abs(speed-*flow/.30)<1e-8,"moist fan projection matches ordinary controller");
+        const double total=(heating?1.:-1.)*mass*(archenv::total_enthalpy_from_x(to,xo)-
+                                                   archenv::total_enthalpy_from_x(ti,xi));
+        check(total>0. && total<=8000.,"moist duct independent equipment capacity");
+        if(heating) check(std::abs(xi-xo)<1e-10,"heating coil conserves water");
+        else check(xo<=xi+1e-10,"cooling coil does not add moisture");
+        std::cout<<"moist_duct_fan heating="<<heating<<" x="<<x
+                 <<" sensible_W="<<sensible<<" total_W="<<total<<" speed="<<speed
+                 <<" condensate_kg_s="<<mass*(xi-xo)<<"\\n";
+    }
+}
+
 void moistDirect(SimulationConstants c) {
     c.humidityCalc = c.moistEnthalpyEnabled = c.moistureCouplingEnabled = true;
     c.temperatureRelaxation = c.humidityRelaxation = 1.;
@@ -735,7 +839,7 @@ int main() {
         c.timestep = 3600;
         c.logVerbosity = 0;
         ventilation::flow_curve::applySimulationTuning(c);
-        if (mode == 0) { moistDirect(c); moistWorkspaceReuse(c); }
+        if (mode == 0) { moistDirect(c); moistWorkspaceReuse(c); moistDuctFan(c); }
         ventilation::flow_curve::applySimulationTuning(c);
         derivatives();
         hvac(c);

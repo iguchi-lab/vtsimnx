@@ -31,6 +31,7 @@ struct Flow {
     double tt;
     double xs = 0.; // derivative of dry-air mass wrt source humidity ratio [kg/s per kg/kgDA]
     double xt = 0.;
+    double speed = 0.; // derivative of mass flow wrt active fan speed ratio
 };
 
 Flow branchFlow(const EdgeProperties& edge, double ps, double pt, double ts, double tt,
