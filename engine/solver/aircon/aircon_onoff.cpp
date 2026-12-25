@@ -6,6 +6,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 
 namespace aircon::onoff {
 
@@ -93,12 +94,21 @@ double restartBandK(double tolerance, double floorK) {
 
 namespace {
 
+// 暖房を正、冷房を負とする需要を運転可能な向きにそろえる。
+double directionalDemand(AirconRequestedMode mode, double demand) {
+    switch (mode) {
+        case AirconRequestedMode::Heating: return demand;
+        case AirconRequestedMode::Cooling: return -demand;
+        case AirconRequestedMode::Auto: return std::abs(demand);
+        default:
+            throw std::runtime_error(std::string("エアコンのモードが不正です: ") + toWireString(mode));
+    }
+}
+
 // 幅内では現在の発停を保持する。停止からの再起動判定では false を渡す。
 bool temperatureDemand(AirconRequestedMode mode, double diff, double bandK, bool currentlyOn) {
     if (std::abs(diff) <= bandK) return currentlyOn;
-    if (mode == AirconRequestedMode::Cooling) return diff > 0.0;
-    if (mode == AirconRequestedMode::Auto) return true;
-    return diff < 0.0;
+    return directionalDemand(mode, -diff) > 0.;
 }
 
 } // namespace
@@ -160,21 +170,14 @@ bool inMinProcessHoldBand(const char* minModeKey,
     if (!std::isfinite(requiredHeatW) || !std::isfinite(minProcessHeatW)) return false;
     const double qTol = std::max(0.0, deadbandW);
     if (!(minProcessHeatW > qTol)) return false;
-    const bool cooling = (minModeKey != nullptr && std::string(minModeKey) == "cooling");
-    // 一度入ったら、同符号でデッドバンド超ならステップ内は出ない。
-    // 風量を落とすと Qreq が増えるため、倍率の出口は固定点にならない。
-    if (previouslyHeld) {
-        return cooling ? (requiredHeatW < -qTol) : (requiredHeatW > qTol);
-    }
-    const double holdCeil = minProcessHoldCeilingW(minProcessHeatW);
-    if (cooling) {
-        return requiredHeatW < -qTol && requiredHeatW >= -holdCeil;
-    }
-    return requiredHeatW > qTol && requiredHeatW <= holdCeil;
+    // 運転方向を正にそろえる。保持後は風量低下で Qreq が増えても
+    // 同符号でデッドバンドを超えている限りステップ内は解除しない。
+    const double demand = signedMinProcessHeatW(minModeKey, requiredHeatW);
+    return demand > qTol && (previouslyHeld || demand <= minProcessHoldCeilingW(minProcessHeatW));
 }
 
 double signedMinProcessHeatW(const char* minModeKey, double minProcessHeatW) {
-    const bool cooling = (minModeKey != nullptr && std::string(minModeKey) == "cooling");
+    const bool cooling = (minModeKey != nullptr && std::string_view(minModeKey) == "cooling");
     return cooling ? -minProcessHeatW : minProcessHeatW;
 }
 
@@ -217,28 +220,12 @@ bool shouldOverwriteRequiredHeat(const OnOffPolicy& policy,
 
 namespace {
 
-bool demandKeepsOn(AirconRequestedMode mode,
-                   double requiredHeatW,
-                   double qOn) {
-    switch (mode) {
-        case AirconRequestedMode::Heating:
-            return requiredHeatW > qOn;
-        case AirconRequestedMode::Cooling:
-            return requiredHeatW < -qOn;
-        case AirconRequestedMode::Auto:
-            return std::abs(requiredHeatW) > qOn;
-        case AirconRequestedMode::Off:
-        default:
-            throw std::runtime_error(std::string("エアコンのモードが不正です: ") + toWireString(mode));
-    }
-}
-
 Decision decideFromRequiredHeat(AirconRequestedMode mode,
                                 double requiredHeatW,
                                 double loadDeadbandW) {
     const double qTol = std::max(0.0, loadDeadbandW);
     Decision decision;
-    decision.shouldBeOn = demandKeepsOn(mode, requiredHeatW, qTol);
+    decision.shouldBeOn = directionalDemand(mode, requiredHeatW) > qTol;
     std::ostringstream detail;
     detail << "Qreq=" << requiredHeatW << "W";
     decision.detail = detail.str();
