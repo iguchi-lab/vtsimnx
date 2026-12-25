@@ -753,7 +753,7 @@ static void solveSelectedModes(simulation::Context& ctx, TimestepResult& timeste
     auto* metrics = ctx.metrics;
     const auto restoreSelected = [&] {
         start.restore(ctx);
-        if (bandPtr) band.apply(ctx);
+        if (bandPtr) bandPtr->apply(ctx);
     };
     bool ordinaryHeating = false;
     bool canRetryOppositeOutlet = false;
