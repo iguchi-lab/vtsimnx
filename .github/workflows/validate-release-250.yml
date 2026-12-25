@@ -1,0 +1,70 @@
+name: v2.5.0 release paired annual validation
+on:
+  push:
+    branches: ["validation/v2.5.0-release"]
+    paths: [".github/workflows/validate-release-250.yml"]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  annual:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [fixed, auto]
+        system: [ac4, 05p]
+        method: [sensible, enthalpy]
+        grade: [4, 6]
+        gap: [1]
+    env:
+      PYTHONPATH: ".:engine"
+      PYTHONHASHSEED: "0"
+      OMP_NUM_THREADS: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+      CASE: ${{ toJSON(matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          name: solver-release
+          run-id: 51677114688
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: binaries/base
+      - uses: actions/download-artifact@v4
+        with:
+          name: solver-release
+          run-id: 51787593564
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: binaries/head
+      - uses: actions/download-artifact@v4
+        with:
+          name: pinned-tokyo-weather
+          run-id: 50784201444
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: .
+      - name: Setup
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources || true
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libklu2
+          python -m pip install ".[dev,engine]"
+          chmod +x binaries/*/vtsimnx_solver
+          ldd binaries/base/vtsimnx_solver
+          ldd binaries/head/vtsimnx_solver
+          sha256sum binaries/*/vtsimnx_solver
+      - name: Paired annual and independent balances
+        run: python .github/validation/release-250.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: release-250-${{ matrix.mode }}-${{ matrix.system }}-${{ matrix.method }}-G${{ matrix.grade }}
+          path: release-pair.json
+          if-no-files-found: warn
