@@ -305,6 +305,22 @@ void testReportAoAfReferenceValues() {
     }
 }
 
+// Check the former inverse comparison on each side of the same conservative
+// saturation curve, including subfreezing conditions and its clipped domain.
+void testDirectDewPointComparison() {
+    using namespace aircon::humidity_control;
+    for (int k = -810; k <= 810; ++k) {
+        const double t = k / 10.0;
+        const double bound = aircon::latent::saturationHumidityUpperBound(t);
+        for (double x : {0.0, bound * (1.0 - 1e-8), bound * (1.0 + 1e-8), 0.03}) {
+            expectTrue(dewPointAbove(x, t) == (dewPoint(x) > t),
+                       "direct saturation comparison matches inverse away from roundoff");
+        }
+        if (t >= -80.0 && t < 80.0)
+            expectTrue(!dewPointAbove(bound, t), "equality is not below the dew point");
+    }
+}
+
 void testCoilDewPointContinuity() {
     struct CoilCase { double t, sensible, flow, faceArea, surfaceArea; };
     const std::vector<CoilCase> cases = {
@@ -711,6 +727,7 @@ int main() {
     expectNear(archenv::saturation_vapor_pressure(-20.0), 103.07, 0.1,
                "saturation over ice at -20 C (Goff-Gratch)");
     testReportAoAfReferenceValues();
+    testDirectDewPointComparison();
     testCoilDewPointContinuity();
     TwoAirconFixture fixture;
     auto& thermal = fixture.thermal;

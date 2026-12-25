@@ -61,6 +61,7 @@ inline std::unordered_map<std::string, double> idealRemovalByRoom(
 }
 
 // Invert the SAME saturation bound used for serialized outlet acceptance.
+// Only use the inverse when its temperature is needed.
 inline double dewPoint(double x) {
     double lo = -80.0, hi = 80.0;
     for (int i = 0; i < 60; ++i) {
@@ -69,6 +70,14 @@ inline double dewPoint(double x) {
         else hi = mid;
     }
     return hi;
+}
+
+// For a comparison only, invert the inequality rather than the saturation
+// curve. Preserve the inverse's [-80,80] C domain and the same conservative
+// saturation bound; no new condensation or convergence tolerance.
+inline bool dewPointAbove(double x, double temperature) {
+    return temperature < -80.0 ||
+           (temperature < 80.0 && x > latent::saturationHumidityUpperBound(temperature));
 }
 
 } // namespace aircon::humidity_control

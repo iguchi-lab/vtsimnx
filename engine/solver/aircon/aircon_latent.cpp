@@ -317,7 +317,7 @@ LatentProcessResult estimateLatentProcess(const AirconValidationData& validData,
         if (alpha > 0.0 && hs > 0.0) {
             result.coilTemp = ts - hs / (alpha * readCoilSurfaceArea(nodeProps));
             result.coilX = archenv::absolute_humidity(std::max(-80.0, result.coilTemp), 100.0);
-            if (aircon::humidity_control::dewPoint(xIn) > result.coilTemp) {
+            if (aircon::humidity_control::dewPointAbove(xIn, result.coilTemp)) {
                 const double hr = std::max(0.0, (archenv::LATENT_HEAT_VAPORIZATION +
                     archenv::SPECIFIC_HEAT_WATER_VAPOR * result.coilTemp) *
                     kx * (xs-result.coilX) * readCoilSurfaceArea(nodeProps));
