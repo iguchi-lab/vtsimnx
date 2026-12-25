@@ -1,0 +1,129 @@
+name: Local CLI annual and HTTP parity
+on:
+  push:
+    branches: [validation/660-annual-http]
+jobs:
+  parity:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [ac4, 05p]
+        method: [sensible, enthalpy]
+    env:
+      PYTHONPATH: .:engine
+      PYTHONHASHSEED: 0
+      OMP_NUM_THREADS: 1
+      OPENBLAS_NUM_THREADS: 1
+      SYSTEM: ${{ matrix.system }}
+      METHOD: ${{ matrix.method }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/download-artifact@v4
+        with:
+          name: condensation764-binary-head
+          run-id: 51792021339
+          github-token: ${{ github.token }}
+          path: binary
+      - uses: actions/download-artifact@v4
+        with:
+          name: pinned-tokyo-weather
+          run-id: 50784201444
+          github-token: ${{ github.token }}
+          path: .
+      - name: Prepare local and server environments
+        run: |
+          python -m venv "$RUNNER_TEMP/local660"
+          "$RUNNER_TEMP/local660/bin/python" -m pip install '.[local]'
+          python -m venv "$RUNNER_TEMP/server660"
+          "$RUNNER_TEMP/server660/bin/python" -m pip install '.[engine]'
+          mkdir -p engine/build "$RUNNER_TEMP/parity660"
+          install -m 755 binary/head/vtsimnx_solver engine/build/vtsimnx_solver
+          "$RUNNER_TEMP/local660/bin/python" - "$RUNNER_TEMP/parity660" <<'PY'
+          import sys,os,json
+          from pathlib import Path
+          from unittest.mock import patch
+          from scripts.tokyo_annual import weather
+          import vtsimnx as vt
+          from examples import standard_house_05p as house
+          from vtsimnx.utils.jsonable import to_jsonable
+          w=weather()
+          with patch.object(vt,"read_hasp",return_value=w.copy()):
+              raw=house.build_input_data(Path("Tokyo"))
+          raw["simulation"]["index"].update(start="2025-01-01 00:00:00",end="2025-12-31 23:00:00")
+          if os.environ["SYSTEM"]=="ac4":
+              h=vt.standard_house
+              ground=[n for n in raw["nodes"] if n["key"]=="地下1m"]
+              raw["nodes"]=to_jsonable(h.gap_nodes(w["外気温"],w["外気絶対湿度"]/1000,house.facade_pressures(w),central_air=False))+ground
+              raw["ventilation_branches"]=to_jsonable(h.gap_network(1,central_air=False))
+              raw["heat_recovery_vent"]=[]
+              raw["aircon"]=to_jsonable(h.aircon["ac4"])
+          raw["simulation"].setdefault("coupling",{})["moist_enthalpy_enabled"]=os.environ["METHOD"]=="enthalpy"
+          Path(sys.argv[1],"raw.json").write_text(json.dumps(raw,ensure_ascii=False,allow_nan=False))
+          PY
+      - name: Compare offline annual CLI with direct and HTTP API paths
+        run: |
+          cat > "$RUNNER_TEMP/annual660.sh" <<'SH'
+          set -eu
+          repo="$1"
+          local_py="$2/bin/python"
+          server_py="$3/bin/python"
+          cd "$4"
+          export PYTHONPATH="$repo:$repo/engine"
+          test "$(id -u)" != 0
+          "$local_py" -c 'import importlib.util as u; assert all(u.find_spec(m) is None for m in ("fastapi","starlette","uvicorn","httpx"))'
+          "$local_py" -m app.cli raw.json --validate-only --output checked.json 2> validate.log
+          "$local_py" -m app.cli raw.json --build-only --output expanded.json 2> build.log
+          "$local_py" -m app.cli raw.json --output local.json 2> local.log
+          "$local_py" - <<'PY'
+          import json
+          from pathlib import Path
+          assert json.load(open("checked.json"))["ok"]
+          built=json.load(open("expanded.json"))
+          assert built["ok"]
+          Path("solver-input.json").write_text(json.dumps(built["config"],ensure_ascii=False))
+          PY
+          "$repo/engine/build/vtsimnx_solver" solver-input.json direct.json > direct.log 2>&1
+          "$server_py" - <<'PY'
+          import json
+          from pathlib import Path
+          from fastapi.testclient import TestClient
+          from app.main import app
+          with TestClient(app) as client:
+              r=client.post("/run",json={"config":json.load(open("raw.json"))})
+              assert r.status_code==200,(r.status_code,r.text[:2000])
+              Path("http.json").write_text(r.text)
+          PY
+          "$local_py" - <<'PY'
+          import json,hashlib
+          from pathlib import Path
+          from app.solver_artifacts import resolve_artifact_path
+          local=json.load(open("local.json"))["result"]
+          direct=json.load(open("direct.json"))
+          http=json.load(open("http.json"))["result"]
+          assert all(m["status"]=="ok" and m["metrics"]["solve_timesteps"]==9168 for m in (local,direct,http)),[(m.get("status"),m.get("error")) for m in (local,direct,http)]
+          a=resolve_artifact_path(local["artifact_dir"])
+          b=Path(direct["artifact_dir"])
+          c=resolve_artifact_path(http["artifact_dir"])
+          assert a and b.is_dir() and c
+          def hashes(p):
+              return {f.name:hashlib.file_digest(f.open("rb"),"sha256").hexdigest() for f in p.glob("*.f32.bin")}
+          ah,bh,ch=hashes(a),hashes(b),hashes(c)
+          assert ah and ah==bh==ch
+          loop=[next(t["duration_ms"]/1000 for t in m["timings"] if t["name"]=="runSimulationLoop") for m in (local,direct,http)]
+          print("ANNUAL660 PARITY",9168,len(ah),loop)
+          PY
+          SH
+          chmod +x "$RUNNER_TEMP/annual660.sh"
+          sudo unshare --net -- runuser -u "$(id -un)" -- env -i HOME="$HOME" PATH=/usr/bin:/bin bash "$RUNNER_TEMP/annual660.sh" "$GITHUB_WORKSPACE" "$RUNNER_TEMP/local660" "$RUNNER_TEMP/server660" "$RUNNER_TEMP/parity660"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: parity660-${{ matrix.system }}-${{ matrix.method }}
+          path: |
+            ${{ runner.temp }}/parity660/checked.json
+            ${{ runner.temp }}/parity660/local.log
+            ${{ runner.temp }}/parity660/direct.log
