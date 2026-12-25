@@ -47,7 +47,7 @@
 3. [ノード／枝の早見表](node_branch_schema.md) — キー一覧
 4. 必要になった機能だけ、下のガイドへ
 
-機械可読な型は `GET /openapi.json` の `RawSimConfig` です。本計算の前に `POST /validate` と `POST /build` で直せます。
+機械可読な型は `RawSimConfig` から生成できます。APIでは `GET /openapi.json`、ローカルでは [AI向け入口](ai_authoring.md#5-apiなしでモデルを検査実行する) の手順を使用します。本計算前に同じ検査・展開処理を実行してください。
 
 ## 機能ガイド
 

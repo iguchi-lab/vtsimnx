@@ -4,11 +4,14 @@
 
 このページを先に読んでから、入力を書いてください。展開済みの巨大 JSON を一枚で書かないでください。
 
+**対象版:** 利用している checkout の `pyproject.toml` と `git rev-parse HEAD`（または配布物の版・commit）。入力項目は [生成項目表](../engine/docs/raw_config_fields.md)、計算条件は [規範仕様](specification/README.md) が正本です。過去のPDFと現行コードを混同しないでください。
+
 ## 1. どの例を真似るか
 
 | 頼まれたもの | 真似る場所 | 出力の形 |
 |---|---|---|
 | 一室、発熱、発湿、壁1面、RAC 1台 | [`examples/ai_input/`](../examples/ai_input/) | 短い JSON（または同じ内容の `dict`） |
+| 二室の圧力差換気と濃度移流 | [`two_room_pressure_co2.json`](../examples/ai_input/two_room_pressure_co2.json) | 合成境界・短期JSON（下記） |
 | 複数室の住宅、外皮、日射、スケジュール | `vt.standard_house` の部品と [`examples/vs_simheat_sample.py`](../examples/vs_simheat_sample.py) | 部品を選んで組み立てた Python |
 | `vt.run_calc` の呼び方 | [`examples/run_calc_minimal.py`](../examples/run_calc_minimal.py) | 実行コード |
 
@@ -48,3 +51,21 @@ h.WARMUP_START           simulation.warmup.start に渡す（12-15）
 API に届くときは、本計算の前に `POST /validate`（`unknown_keys=error`）と `POST /build` で直します。手順は [入力JSONの組み立て](ai_input_guide.md) の「本計算の前に検査する」です。気象ファイルや Colab 専用のセルは、検査用 JSON には入れません。
 
 `vs_simheat_sample.py` は HASP 気象と pandas の時系列をその場で作ります。このファイルを `/validate` に貼ることはできません。検査するなら、短い期間に切った `input_data` を JSON 互換にして送ります。
+
+## 5. APIなしでモデルを検査・実行する
+
+リポジトリのルートから実行します。Python環境に `.[local]` の依存を用意し、同じ版の `engine/build/vtsimnx_solver` を配置してください（[準備手順](../engine/RUN_FASTAPI.md)）。依存が配置済みなら、サーバー・APIキー・外部ネットワークは実行に不要です。機械可読仕様はサーバーを起動せず、実際に使用する Pydantic の型から生成します。
+
+```bash
+export PYTHONPATH="$PWD/engine"
+python -c 'import json; from app.schemas.config import RawSimConfig; print(json.dumps(RawSimConfig.model_json_schema(), ensure_ascii=False, indent=2))' > raw-schema.json
+python -m app.cli examples/ai_input/two_room_pressure_co2.json --validate-only --unknown-keys error --output checked.json
+python -m app.cli examples/ai_input/two_room_pressure_co2.json --build-only --unknown-keys error --output built.json
+python -m app.cli examples/ai_input/two_room_pressure_co2.json --unknown-keys error --output result.json
+````
+
+JSON Schema は型・単位（拡張属性）・既定・説明を含みますが、未知キーの扱いや参照・時系列長・物理条件の全てを保証するものではありません。先に厳密な検査を行い、`checked.json` の `ok`、`built.json` の `ok` と `config` を確認します。既存モデル由来の警告も黙って削除せず、キーの用途を確認してください。
+
+二室の例は外部2 Pa/0 Pa、同温、室内AのCO₂初期1000 ppm・他420 ppmという**合成条件**です。外部からA、Bを経て外部へ流れ、各室の流入と流出が一致し、Aは徐々に希釈され、Bには濃度が移流します。実住宅の開口や実測結果ではありません。開口面積を変える場合は入力差分・流向・収支・濃度の傾向を確認します。
+
+本計算の前に、入力条件、仮定・単位・境界、モデル部品、変更差分を提示し、短期計算の収支と異常値を確認します。結果の `result.status` と終了コード、`warnings`、`result.artifact_dir` のログ・schema・時系列を保存します。未収束や不合格を成功と報告せず、許容値・反復上限を変更して隠さないでください。年間計算では評価期間と助走期間を区別し、顕熱方式を既定とし、湿り空気エンタルピー方式は指定されたときだけ有効にします。
