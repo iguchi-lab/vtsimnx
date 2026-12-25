@@ -17,7 +17,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: 1a3e1c2161500d8f0df726781191b1728e417c28
+          ref: 13475101f8a87c9e334e752d8e6d8a09499c0a9c
           path: head
           persist-credentials: false
       - name: Build pinned solvers
