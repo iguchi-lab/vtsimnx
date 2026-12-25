@@ -484,6 +484,10 @@ double projectedCooling(double demand, double limit, Total total) {
 
 void coolingCatalogueMcp() {
     constexpr double u=100., flow=.12, target=27.;
+    for (double w : {-1.,0.,1.,499.,500.,501.,1200.}) {
+        const double q=aircon::capacity::projectDuty(w,1000.,[](double x){return x<=500.;});
+        require(std::abs(q-std::clamp(w,0.,500.))<1e-7,"projected outlet constraint");
+    }
     const double mass=archenv::DENSITY_DRY_AIR*flow,k=mass*archenv::SPECIFIC_HEAT_AIR;
     int cases=0, capped=0, partial=0, wet=0;
     double maxT=0.,maxQ=0.,maxEnergy=0.,maxWater=0.;
@@ -537,22 +541,13 @@ void coolingCatalogueMcp() {
             for (double w : {-1.,0.,.999999,1.,1.000001,5.}) {
                 const auto control=aircon::onoff::decide(AirconRequestedMode::Cooling,
                     true,target,target,1e-6,true,-w);
-                const double trial=projectedCooling(w,limit,totalAt);
+                const double trial=aircon::capacity::projectDuty(control.shouldBeOn?w:0.,limit,feasible);
+                require(trial==projectedCooling(w,limit,totalAt),"stop projection vs MCP");
                 require((trial>0.)==control.shouldBeOn && trial==(w>1.?w:0.),
                         "cooling projection vs running-unit stop boundary");
             }
-            double q=demand;
-            if(!feasible(q)) {
-                double lo=0.,hi=q;
-                require(feasible(lo),"feasible zero cooling");
-                // Solve max feasible cooling subject to unmet setpoint;
-                // this scalar active-set projection is the MCP.
-                for(int i=0;i<40;++i) {
-                    const double mid=(lo+hi)*.5;
-                    if(feasible(mid)) lo=mid; else hi=mid;
-                }
-                q=lo;
-            }
+            require(feasible(0.),"feasible zero cooling");
+            const double q=aircon::capacity::projectDuty(demand,limit,feasible);
             require(std::abs(projectedCooling(demand,limit,totalAt)-q)<1e-6,
                     "projected cooling vs independent capacity search");
             const auto loads=coil(q);
