@@ -190,12 +190,14 @@ void HumidityNetwork::assembleVentilationTerms(const Graph& vGraph, HumidityNetw
         // 異室回路で水分が保存されない。
         addVentNeighbor(from, to);
 
-        const double f = trialFlows ? (*trialFlows)[flowSlot].volume : ep.flow_rate; // [m3/s]
+        const TrialVentilationFlow flow = trialFlows ? (*trialFlows)[flowSlot]
+            : TrialVentilationFlow{ep.flow_rate, ep.advection_density_ratio};
+        const double f = flow.volume; // [m3/s]
         if (f == 0.0) continue;
 
         Vertex src = from;
         Vertex dst = to;
-        const double ratio = trialFlows ? (*trialFlows)[flowSlot].densityRatio : ep.advection_density_ratio;
+        const double ratio = flow.densityRatio;
         double mDot = f * PhysicalConstants::DENSITY_DRY_AIR * ratio; // [kg/s]
         if (mDot < 0.0) {
             mDot = -mDot;
