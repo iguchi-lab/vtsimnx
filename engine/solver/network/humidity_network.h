@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdint>
 #include <memory>
+#include <limits>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -159,8 +160,16 @@ private:
     mutable CondensationCandidates condensationCandidates_;
     mutable std::vector<Vertex> moistureNodes_;
     // Thermal vertex indices in ventilation edge order. No flow or enabled state is cached.
-    struct VentEndpoints { Vertex from, to; };
+    struct VentEndpoints { Vertex from, to; std::size_t pair; };
+    // Each unordered pair has one adjacency slot and two directed inflow
+    // slots. Slot contents are cleared at every assembly, never cached flows.
+    struct VentPairSlots {
+        static constexpr std::size_t missing = std::numeric_limits<std::size_t>::max();
+        std::size_t ascending = missing, descending = missing;
+        bool connected = false;
+    };
     mutable std::vector<VentEndpoints> ventEndpoints_;
+    mutable std::vector<VentPairSlots> ventPairSlots_;
     mutable bool outputCacheInitialized = false;
     mutable std::vector<Vertex> outputVerticesOrdered;
     mutable std::vector<std::string> outputKeysOrdered;
