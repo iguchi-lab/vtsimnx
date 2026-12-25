@@ -32,6 +32,8 @@ struct COPResult {
     double power;                // 消費電力 [kW]
     bool valid;                  // 計算が有効かどうか
     std::vector<std::string> logMessages;  // ログメッセージ
+    // Diagnostic only: the unmodified RAC cooling relation returned finite nonpositive power.
+    std::optional<double> nonPositiveRacCoolingPowerKw;
     
     COPResult() : COP(0.0), power(0.0), valid(false) {}
     COPResult(double cop, double pwr) : COP(cop), power(pwr), valid(true) {}
