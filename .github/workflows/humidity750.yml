@@ -1,0 +1,70 @@
+name: Annual humidity symbolic alternate comparison
+on:
+  push:
+    branches: [validation/750-humidity-alternate]
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash engine/scripts/install_solver_apt_deps.sh
+      - run: |
+          cmake -S engine/solver -B build-release -DCMAKE_BUILD_TYPE=Release -DVTSIMNX_BUILD_CPP_TESTS=OFF
+          cmake --build build-release --parallel 3 --target vtsimnx_solver
+          mkdir -p binaries/head
+          cp engine/build/vtsimnx_solver binaries/head/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: humidity750-head
+          path: binaries/head/vtsimnx_solver
+  annual:
+    runs-on: ubuntu-24.04
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        grade: [4, 6]
+        system: [ac4, 05p]
+        method: [sensible, enthalpy]
+    env:
+      PYTHONPATH: .:engine
+      PYTHONHASHSEED: 0
+      OMP_NUM_THREADS: 1
+      OPENBLAS_NUM_THREADS: 1
+      MKL_NUM_THREADS: 1
+      GRADE: ${{ matrix.grade }}
+      SYSTEM: ${{ matrix.system }}
+      METHOD: ${{ matrix.method }}
+      GAP: 1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/download-artifact@v4
+        with:
+          name: humidity750-head
+          path: binaries/head
+      - uses: actions/download-artifact@v4
+        with:
+          name: condensation764-binary-head
+          run-id: 51792021339
+          github-token: ${{ github.token }}
+          path: binary-base
+      - uses: actions/download-artifact@v4
+        with:
+          name: pinned-tokyo-weather
+          run-id: 50784201444
+          github-token: ${{ github.token }}
+          path: .
+      - run: |
+          mkdir -p binaries/base
+          cp binary-base/head/vtsimnx_solver binaries/base/
+          chmod +x binaries/{base,head}/vtsimnx_solver
+          python -m pip install '.[dev,engine]'
+          python -m scripts.validate_humidity750
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: humidity750-${{ matrix.system }}-${{ matrix.grade }}-${{ matrix.method }}
+          path: results.json
