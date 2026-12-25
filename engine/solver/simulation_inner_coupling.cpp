@@ -413,6 +413,24 @@ bool recoveryBoundarySettled(InnerCouplingContext& ctx,
 }
 
 
+// A rejected variable-fan PTX trial has not committed state;
+// retain the existing fixed-fan candidate before sequential fallback.
+bool tryCoupledPrediction(InnerCouplingContext& ctx, detail::InnerCouplingState& state,
+                          beta_coupling::TrialMode mode, const SeparatedHeatSources& heatSources,
+                          bool& controlOnly) {
+    auto* metrics = ctx.metrics;
+    const auto tryNewton = [&] {
+        return beta_coupling::tryPrediction(ctx.ventilation, ctx.thermal, ctx.constants, ctx.logs, mode,
+                                     mode.automatic() && metrics ? &metrics->autoRejection : nullptr, state.solveDuct,
+                                     &ctx.refreshDuctLimit, &ctx.humidity, &heatSources.humidityLatent, &controlOnly);
+    };
+    if (tryNewton()) return true;
+    if (!state.solveDuct || !mode.moist()) return false;
+    state.solveDuct = false;
+    controlOnly = false;
+    return tryNewton();
+}
+
 bool solveCoupledTrial(InnerCouplingContext& ctx, detail::InnerCouplingState& state,
                        detail::CouplingObserver& observer, CoupledStepData& step,
                        const std::string& loopMeta, beta_coupling::TrialMode mode, bool attempt,
@@ -421,10 +439,7 @@ bool solveCoupledTrial(InnerCouplingContext& ctx, detail::InnerCouplingState& st
     // Unlike a dry shortcut this trial must pass through the fan search,
     // humidity/latent iteration and outer controls. Snapshot before solving.
     bool controlOnly = false;
-    const bool hvacSolved = attempt &&
-        beta_coupling::tryPrediction(ctx.ventilation, ctx.thermal, ctx.constants, ctx.logs, mode,
-                                     mode.automatic() && metrics ? &metrics->autoRejection : nullptr, state.solveDuct,
-                                     &ctx.refreshDuctLimit, &ctx.humidity, &heatSources.humidityLatent, &controlOnly);
+    const bool hvacSolved = attempt && tryCoupledPrediction(ctx, state, mode, heatSources, controlOnly);
     if (mode.automatic() && attempt && metrics) {
         metrics->autoAttempted = true;
         metrics->autoSolved = hvacSolved;
@@ -638,19 +653,20 @@ void initializeNewtonTrial(InnerCouplingContext& ctx, detail::InnerCouplingState
                            beta_coupling::TrialMode mode) {
     auto* metrics = ctx.metrics;
     state.pendingNewton = mode.coupled() && (!mode.automatic() || (metrics && metrics->autoNewton));
-    if (state.pendingNewton && !mode.moist()) {
-        // Ducted units select flow from a provisional load. Preserve those
-        // sequential trials before solving for a fixed fan setting.
-        state.waitingForAirflow=hasActiveDuct(ctx.thermal.getGraph());
-        if (state.waitingForAirflow && aircon::airflow::ductNewtonEnabled()) {
+    if (state.pendingNewton &&
+        (!mode.moist() || (ctx.constants.moistEnthalpyEnabled && !ctx.holdFanSpeed))) {
+        // Respect an active fixed-speed boundary search. Otherwise the
+        // same bounded fan-load row can participate in both PT and PTX.
+        const bool activeDuct=hasActiveDuct(ctx.thermal.getGraph());
+        state.waitingForAirflow=!mode.moist() && activeDuct;
+        if (activeDuct && aircon::airflow::ductNewtonEnabled()) {
             state.solveDuct = !ctx.fanSearch || !ctx.fanSearch->ownsSpeed();
             state.waitingForAirflow = false;
-            if (!state.solveDuct) state.pendingNewton = false;
+            state.pendingNewton = state.solveDuct || mode.moist();
         }
     }
 
-    // Reduced PTX keeps the current fan curve and uses the established
-    // outer sensible-load airflow controller, not the dry speed unknown.
+    // Fixed-fan and sequential trials retain the common outer controller.
     if (!state.solveDuct) ctx.refreshDuctLimit = false;
 }
 
