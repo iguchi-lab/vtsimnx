@@ -238,19 +238,26 @@ void HumidityNetwork::assembleMaterialTerms(const Graph& tGraph, HumidityNetwork
     }
 }
 
+void HumidityNetwork::applyAirconRoundoff(const Graph& tGraph, const Graph& vGraph,
+                                           HumidityNetworkTerms& terms,
+                                           const std::vector<HumidityBranchFlow>* trialFlows) const {
+    // Preserve the original graph-order pair corrections; these can update
+    // the neighboring balance, and are not equation-order dependent.
+    for (Vertex v : moistureNodes_) {
+        if (airconHumidityPassthrough(tGraph[v]))
+            removeAirconPressureRoundoff(tGraph[v], vGraph, v, terms, trialFlows);
+    }
+}
+
 void HumidityNetwork::selectHumidityRows(const Graph& tGraph, const Graph& vGraph,
                                          HumidityNetworkTerms& terms,
                                          const std::vector<HumidityBranchFlow>* trialFlows) const {
     // 除湿時だけ supplyX を固定。暖房・停止・乾きコイルは同じ線形系で
     // 混合湿度を解き、還気循環による水分の消失を防ぐ。
-    for (Vertex v : moistureNodes_) {
-        if (!humiditySolveNode(tGraph[v])) continue;
-        removeAirconPressureRoundoff(tGraph[v], vGraph, v, terms, trialFlows);
-        terms.updateVertices.push_back(v);
+    applyAirconRoundoff(tGraph, vGraph, terms, trialFlows);
+    for (Vertex v : orderedMoistureNodes_) {
+        if (humiditySolveNode(tGraph[v])) terms.updateVertices.push_back(v);
     }
-    std::sort(terms.updateVertices.begin(), terms.updateVertices.end(), [&](Vertex a, Vertex b) {
-        return tGraph[a].key < tGraph[b].key;
-    });
 }
 
 void HumidityNetwork::ensureNodeIndex(ConstNodeStateView nodeState) const {
@@ -326,4 +333,8 @@ void HumidityNetwork::rebuildMoistureNodes(const Graph& nodes, const Graph& vent
     }
     moistureNodes_.clear();
     for (size_t v = 0; v < used.size(); ++v) if (used[v]) moistureNodes_.push_back(static_cast<Vertex>(v));
+    orderedMoistureNodes_ = moistureNodes_;
+    std::sort(orderedMoistureNodes_.begin(), orderedMoistureNodes_.end(), [&](Vertex a, Vertex b) {
+        return nodes[a].key < nodes[b].key;
+    });
 }

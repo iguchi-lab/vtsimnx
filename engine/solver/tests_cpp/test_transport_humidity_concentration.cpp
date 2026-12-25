@@ -256,6 +256,34 @@ int main() {
         check(2e-16, true);
     }
 
+    // Row keys are independent of insertion order, and selection must still
+    // track dynamic calc_x and active dehumidification rather than cached roles.
+    {
+        ThermalNetwork thermal;
+        VentilationNetwork vent;
+        HumidityNetwork humidity;
+        const auto z=thermal.addNode(makeNode("Z"));
+        const auto a=thermal.addNode(makeNode("A"));
+        const auto m=thermal.addNode(makeNode("M"));
+        for (const auto& key : {"M","Z","A"}) vent.addNode(makeNode(key));
+        auto& graph=thermal.getGraph();
+        graph[m].type="aircon";
+        graph[m].current_mode=AirconRequestedMode::Cooling;
+        graph[m].aircon_moisture_removal_kg_s=.001;
+        HumidityNetworkTerms terms;
+        for (unsigned mask=0;mask<8;++mask) {
+            graph[z].calc_x=(mask&1)!=0;
+            graph[a].calc_x=(mask&2)!=0;
+            graph[m].on=(mask&4)!=0;
+            humidity.buildTerms(static_cast<const ThermalNetwork&>(thermal).nodeStateView(),vent,terms);
+            std::vector<Vertex> expected;
+            if (graph[a].calc_x) expected.push_back(a);
+            if (!graph[m].on) expected.push_back(m);
+            if (graph[z].calc_x) expected.push_back(z);
+            if (terms.updateVertices!=expected)
+                throw std::runtime_error("cached equation order changed dynamic humidity row selection");
+        }
+    }
     // Cached condensation candidates preserve branch ordering and parallel
     // explicit transfer suppression, including reversed convection endpoints.
     // No attempt may retain another attempt's enable, coefficient, or eligibility.

@@ -145,6 +145,8 @@ private:
     void assembleVentilationTerms(const Graph& vGraph, HumidityNetworkTerms& terms, size_t nV,
                                   const std::vector<HumidityBranchFlow>* trialFlows) const;
     void assembleMaterialTerms(const Graph& tGraph, HumidityNetworkTerms& terms) const;
+    void applyAirconRoundoff(const Graph& tGraph, const Graph& vGraph, HumidityNetworkTerms& terms,
+                             const std::vector<HumidityBranchFlow>* trialFlows) const;
     void selectHumidityRows(const Graph& tGraph, const Graph& vGraph, HumidityNetworkTerms& terms,
                             const std::vector<HumidityBranchFlow>* trialFlows) const;
 
@@ -158,6 +160,9 @@ private:
     mutable std::vector<Edge> moistureEdges_;
     mutable CondensationCandidates condensationCandidates_;
     mutable std::vector<Vertex> moistureNodes_;
+    // Same topology candidates in equation order, independent of runtime
+    // on/off, condensation and calc_x selection.
+    mutable std::vector<Vertex> orderedMoistureNodes_;
     // Thermal vertex indices in ventilation edge order. No flow or enabled state is cached.
     struct VentEndpoints { Vertex from, to; };
     mutable std::vector<VentEndpoints> ventEndpoints_;
