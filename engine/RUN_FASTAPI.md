@@ -187,11 +187,16 @@ python3 -m uvicorn app.main:app --host 0.0.0.0 --port 8000
 
 ## 7. CLI 単発実行（/run と同経路）
 
+HTTP サーバーを起動しない単発計算には、リポジトリルートで `python -m pip install ".[local]"` を使用し、従来どおりソルバーを `engine/build/vtsimnx_solver` に用意する。`local` はPydanticを明示し、FastAPI/uvicorn/httpxを必要としない。クライアントの互換性のためnumpy/pandas/requestsは基礎依存のまま維持する。任意の作業ディレクトリでは `PYTHONPATH` にソースの `engine` の絶対パスを指定する。
+
 ```bash
-python3 -m app.main input.json --quiet
-python3 -m app.main input.json --debug --debug-verbosity 2
-python3 -m app.main input.json --verbosity 1
+# リポジトリルートから例を検査・展開・実行
+PYTHONPATH="$PWD/engine" python -m app.cli examples/ai_input/minimal_room.json --validate-only --unknown-keys error
+PYTHONPATH="$PWD/engine" python -m app.cli examples/ai_input/minimal_room.json --build-only --output built-response.json
+PYTHONPATH="$PWD/engine" python -m app.cli examples/ai_input/minimal_room.json --quiet --output result.json
 ```
+
+`--build-only` は `/build` と同じ検査付きレスポンス（`config` が展開済みJSON）を返す。C++直接実行には `config` の中身をJSON保存して `vtsimnx_solver input.json output.json` と指定する。CLI単発計算結果は `/run` と同じ `result`・`warnings`・artifact 契約を維持する。終了コードは成功0、計算エラー1、入力/検査エラー2。従来の `python -m app.main input.json --quiet` もサーバー構成では利用できる。
 
 ## 8. 参考
 
