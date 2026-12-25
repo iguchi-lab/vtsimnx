@@ -14,14 +14,16 @@ enum class Phase : std::size_t {
     Other, Initialization, SeriesUpdate, RetryCapture, RetryRestore,
     StateCapture, StateRestore, PressureThermal, Humidity, Concentration,
     AirconControl, Convergence, Collect, Convert, Diagnostics, Write,
-    CloseFiles, Count
+    CloseFiles, NewtonTrial, NewtonEval, NewtonWater, NewtonWaterTerms,
+    NewtonSensitivity, NewtonCoilWater, NewtonStep, Count
 };
 
 inline constexpr std::array<const char*, static_cast<std::size_t>(Phase::Count)> names{
     "other", "initialization", "series_update", "retry_capture", "retry_restore",
     "state_capture", "state_restore", "pressure_thermal", "humidity", "concentration",
     "aircon_control", "convergence", "collect", "convert", "diagnostics", "write",
-    "close_files"
+    "close_files", "newton_trial", "newton_eval", "newton_water", "newton_water_terms",
+    "newton_sensitivity", "newton_coil_water", "newton_step"
 };
 
 class Timer;

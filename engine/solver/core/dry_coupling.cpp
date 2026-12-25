@@ -3,6 +3,7 @@
 #include "aircon/aircon_latent.h"
 #include "aircon/aircon_airflow.h"
 #include "core/dry_coupling.h"
+#include "simulation_data_profile.h"
 #include "core/dry_assembly.h"
 #include "core/humidity/humidity_coupling.h"
 #include "core/humidity/material_phase.h"
@@ -527,6 +528,7 @@ struct Model {
     }
 
     bool prepareWaterRows(const Vec& y, Evaluation& out) const {
+        simulation::data_profile::Timer timing(simulation::data_profile::Phase::NewtonWaterTerms);
         std::vector<HumidityBranchFlow> flow;
         flow.reserve(vg.edgeCount());
         out.flows.clear();
@@ -556,6 +558,7 @@ struct Model {
     }
 
     bool restoreReducedHumidity(const Vec& y, Evaluation& out, Mat& sensitivity, Result& result) const {
+        simulation::data_profile::Timer timing(simulation::data_profile::Phase::NewtonWater);
         auto& ctx=water->network.humiditySolverContext();
         const bool density=water->densityDependent;
         const double tol=water->tolerance>0. ? water->tolerance : 1e-9;
@@ -581,6 +584,7 @@ struct Model {
             out.humidity=water->base;
             for (auto v : water->terms.updateVertices) out.humidity[v]=ctx.xSolved[v];
             if (!reducedCooling.empty()) {
+                simulation::data_profile::Timer timing(simulation::data_profile::Phase::NewtonCoilWater);
                 std::vector<core::humidity::CoolingWaterUnit> units;
                 for (const auto& [i,j] : reducedCooling)
                     units.push_back({retained[i],retained[j],y[np+j],y[np+i],
@@ -635,6 +639,7 @@ struct Model {
     // Compute F_PT and (for variable density) F_X of X = F(P,T,X).
     bool waterResponse(const Vec& y, const Evaluation& out,
             const std::optional<core::humidity::ReducedFleetWater>& cooling, Mat& sensitivity) const {
+        simulation::data_profile::Timer timing(simulation::data_profile::Phase::NewtonSensitivity);
         auto& ctx=water->network.humiditySolverContext();
         const int n=static_cast<int>(ctx.updateVertices.size());
         const int cols=np+nt+(water->densityDependent ? n : 0);
@@ -1384,6 +1389,7 @@ struct Model {
     }
 
     Evaluation evaluate(const Vec& y, Result& result) const {
+        simulation::data_profile::Timer timing(simulation::data_profile::Phase::NewtonEval);
         ++result.evaluations;
         const int size = np+nt + (duct ? 2 : 0);
         Evaluation out{Vec::Zero(size), Mat::Zero(size,size), conductance, {}, 0, 0};
@@ -1520,6 +1526,7 @@ bool valid(const Vec& y, int nt, bool duct = false) {
 }
 
 bool improve(const Model& model, Vec& y, Evaluation& ev, int size, Result& result) {
+    simulation::data_profile::Timer timing(simulation::data_profile::Phase::NewtonStep);
     Eigen::FullPivLU<Mat> lu(ev.jac.topLeftCorner(size,size));
     if (!lu.isInvertible()) {
         // At duct startup the supply can have zero flow and no thermal
@@ -1970,6 +1977,7 @@ bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
                    const SimulationConstants& constants, std::ostream& logs, TrialMode mode,
                    const char** rejection, bool solveDuct, bool* refreshLimit, HumidityNetwork* humidity,
                    const std::vector<double>* appliedPhaseHeat, bool* controlOnly) {
+    simulation::data_profile::Timer timing(simulation::data_profile::Phase::NewtonTrial);
     const auto method = mode.method();
     if (!method) return false;
     const bool downstreamHumidity = *method == Method::CoupledNewton && !constants.needsCoupledHumidity();
