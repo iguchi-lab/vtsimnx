@@ -102,6 +102,23 @@ jobs:
                   print(label,"seconds",elapsed,"balances",res["balances"],flush=True)
                   print(label,"timings",json.dumps(meta["timings"],ensure_ascii=False),flush=True)
                   print(label,"metrics",json.dumps(meta["metrics"],ensure_ascii=False),flush=True)
+                  if label=="profile":
+                      # Existing Newton instrument writes a single record per
+                      # trial to stderr; aggregate instead of retaining logs.
+                      totals={}
+                      by_outcome={}
+                      for line in proc.stderr.decode(errors="replace").splitlines():
+                          if not line.startswith("nxprof "):
+                              continue
+                          entry={k:float(v) for k,v in (token.split("=",1) for token in line.split()[1:])}
+                          outcome="accepted" if entry["ok"] else "rejected"
+                          for target in (totals,by_outcome.setdefault(outcome,{})):
+                              target["trials"]=target.get("trials",0)+1
+                              for k,v in entry.items():
+                                  target[k]=target.get(k,0.)+v
+                      assert totals.get("trials",0)>0,"no Newton profiling samples"
+                      result[label]["newton_profile"]={"totals":totals,"by_outcome":by_outcome}
+                      print("NEWTON_SUMMARY",json.dumps(result[label]["newton_profile"],allow_nan=False),flush=True)
                   Path("profile.json").write_text(json.dumps(result,ensure_ascii=False,indent=2,allow_nan=False))
           assert result["ordinary"]["files"]==result["profile"]["files"],"profiling changed output"
           print("all 29 output series and schema identical")
