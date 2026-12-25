@@ -216,13 +216,13 @@ struct Model {
         if (!water || !water->densityDependent) return;
         // Water rows carry independent X columns until elimination. Heat
         // rows use the resulting total derivative dX/d(P,T).
-        const auto& rows=water->network.humiditySolverContext().rowByVertex;
+        const auto& ctx=water->network.humiditySolverContext();
         auto addX=[&](Vertex v,double derivative) {
-            const auto it=rows.find(plan.thermalIndex[v]);
-            if (it==rows.end()) return;
+            const int r=ctx.rowIndex(plan.thermalIndex[v]);
+            if (r<0) return;
             const double d=factor*derivative;
-            if (sensitivity) jac.row(row)+=d*sensitivity->row(it->second);
-            else jac(row,np+nt+it->second)+=d;
+            if (sensitivity) jac.row(row)+=d*sensitivity->row(r);
+            else jac(row,np+nt+r)+=d;
         };
         addX(a,f.xs);
         addX(b,f.xt);
@@ -466,11 +466,11 @@ struct Model {
     }
 
     bool addRecoveryHumiditySensitivity(const Vec& y, const Evaluation& ev, Mat& rhs) const {
-        const auto& rows = water->network.humiditySolverContext().rowByVertex;
+        const auto& ctx = water->network.humiditySolverContext();
         for (std::size_t k=0;k<recovery.size();++k) {
             const auto& r=recovery[k];
             if (ev.wetRecovery[k]) {
-                const int i=rows.at(r.target);
+                const int i=ctx.rowAt(r.target);
                 const int t=plan.row[r.target];
                 const double temp=y[np+t], h=std::min(1e-5,0.25*temp);
                 if (!(h>0.)) return false;
@@ -486,7 +486,7 @@ struct Model {
             const auto fraction = hrv::recoveryFraction(own,other,r.etaX);
             const Vertex inlet = own < 0. ? r.reverseInlet : r.inlet;
             const auto blend = hrv::recoveryBlend(ev.humidity[inlet],ev.humidity[r.other],fraction);
-            const int i = rows.at(r.target);
+            const int i = ctx.rowAt(r.target);
             addMassColumns(rhs,i,r.own,blend.dOwnMass,ev);
             addMassColumns(rhs,i,r.opposite,blend.dOtherMass,ev);
         }
@@ -601,7 +601,7 @@ struct Model {
             const int n=result.humidities;
             Vec x(n), residual(n);
             for (Vertex v : ctx.updateVertices) {
-                const int r=ctx.rowByVertex.at(v);
+                const int r=ctx.rowAt(v);
                 x[r]=sampled[v];
                 residual[r]=out.humidity[v]-x[r];
             }
@@ -613,7 +613,7 @@ struct Model {
             if (residual.lpNorm<Eigen::Infinity>()<=std::min(1e-13,tol)) {
                 Vec defect=ctx.matrix*x-ctx.rhs;
                 if (cooling) for (std::size_t k=0;k<cooling->units.size();++k)
-                    defect[ctx.rowByVertex.at(cooling->units[k].unit)]+=cooling->loads[k].condensationRateKgPerS;
+                    defect[ctx.rowAt(cooling->units[k].unit)]+=cooling->loads[k].condensationRateKgPerS;
                 const double norm=ctx.rhs.norm(), err=defect.norm();
                 if (!std::isfinite(err) || err>(norm>0. ? tol*norm : tol)) return false;
                 out.humidity.swap(sampled);
@@ -625,7 +625,7 @@ struct Model {
             const Vec delta=lu.solve(residual);
             if (!delta.allFinite()) return false;
             for (Vertex v : ctx.updateVertices) {
-                const int r=ctx.rowByVertex.at(v);
+                const int r=ctx.rowAt(v);
                 out.humidity[v]=std::max(0.,x[r]+delta[r]);
             }
         }
@@ -641,18 +641,14 @@ struct Model {
         Mat rhs=Mat::Zero(n,cols);
         Mat massDerivative=Mat::Zero(cooling ? cooling->units.size() : 0,cols);
         std::vector<bool> inletMassRow(n,false);
-        auto row=[&](Vertex v) -> int {
-            const auto it=ctx.rowByVertex.find(v);
-            return it==ctx.rowByVertex.end() ? -1 : it->second;
-        };
         if (cooling) for (std::size_t k=0;k<cooling->units.size();++k) {
             const auto& unit=cooling->units[k];
             if (!unit.variableMass) continue;
             const auto terms=recoveryTerms(tg[unit.inlet].key,tg[unit.unit].key);
             if (std::abs(mass(terms,out)-unit.mass)>massTol) return false;
             addMassColumns(massDerivative,static_cast<int>(k),terms,1.,out);
-            inletMassRow[row(unit.unit)]=true;
-            rhs.row(row(unit.unit))+=(out.humidity[unit.inlet]-out.humidity[unit.unit])*massDerivative.row(k);
+            inletMassRow[ctx.rowAt(unit.unit)]=true;
+            rhs.row(ctx.rowAt(unit.unit))+=(out.humidity[unit.inlet]-out.humidity[unit.unit])*massDerivative.row(k);
         }
         for (std::size_t branch=0;branch<out.flows.size();++branch) {
             const auto& f=out.flows[branch];
@@ -664,7 +660,7 @@ struct Model {
             if (f.mass==0.) continue;
             const double up=out.humidity[f.mass>0. ? av : bv];
             auto add=[&](Vertex v,double sign) {
-                const int r=row(v);
+                const int r=ctx.rowIndex(v);
                 if (r<0 || inletMassRow[r] || water->terms.boundaryMix.count(v)) return;
                 const double factor=-sign*waterRowScale(v)*up;
                 addFlowColumns(rhs,r,branch,factor,out);
@@ -691,9 +687,8 @@ struct Model {
     void addReducedHumidityColumn(Evaluation& ev, const Mat* sensitivity,
                                   int row, Vertex v, double coeff) const {
         if (!sensitivity || coeff==0.) return;
-        const auto& map=water->network.humiditySolverContext().rowByVertex;
-        auto it=map.find(v);
-        if (it!=map.end()) ev.jac.row(row)+=coeff*sensitivity->row(it->second);
+        const int r=water->network.humiditySolverContext().rowIndex(v);
+        if (r>=0) ev.jac.row(row)+=coeff*sensitivity->row(r);
     }
 
     double storageCorrection(Vertex v, double t, const Evaluation& ev) const {
@@ -1449,7 +1444,7 @@ struct Model {
                 if (tg[v].calc_x && tg[v].type=="normal" && tg[v].v>0. &&
                     !aircon::latent::unsaturatedBeforeAndAfterSerialization(x[i],ev.humidity[v])) {
                     const auto& ctx=water->network.humiditySolverContext();
-                    if (!ctx.roomCondensationActive || !tg[v].calc_t || !ctx.rowByVertex.count(v)) return false;
+                    if (!ctx.roomCondensationActive || !tg[v].calc_t || ctx.rowIndex(v)<0) return false;
                 }
             }
         }
