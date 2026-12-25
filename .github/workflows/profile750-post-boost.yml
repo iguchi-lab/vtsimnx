@@ -1,0 +1,94 @@
+name: Post-Boost full-house exclusive time profile
+on:
+  push:
+    branches: ["validation/750-post-boost-profile"]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  profile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        grade: [6, 7]
+        method: [sensible, enthalpy]
+    env:
+      PYTHONPATH: ".:engine"
+      PYTHONHASHSEED: "0"
+      OMP_NUM_THREADS: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+      GRADE: ${{ matrix.grade }}
+      METHOD: ${{ matrix.method }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 51752110578
+          name: solver-release
+          path: binaries
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50784201444
+          name: pinned-tokyo-weather
+          path: .
+      - name: Install runtime dependencies
+        run: |
+          set -euo pipefail
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources || true
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libklu2 time
+          python -m pip install ".[dev,engine]"
+          chmod +x binaries/vtsimnx_solver
+          ldd binaries/vtsimnx_solver
+      - name: Reproduce standard annual run and profile separately
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import hashlib, json, os
+          from pathlib import Path
+          from scripts.paired_tokyo import verify_weather, solve, digest
+          from scripts.verify_tokyo_matrix import prepare, tokyo_annual
+
+          verify_weather()
+          grade = int(os.environ["GRADE"])
+          method = os.environ["METHOD"]
+          gap = 1 if grade == 6 else 8
+          model = prepare(tokyo_annual.weather(), "05p", grade, gap)
+          model["simulation"].setdefault("coupling", {})["moist_enthalpy_enabled"] = method == "enthalpy"
+          model["simulation"].setdefault("log", {})["verbosity"] = 0
+          data = json.dumps(model, ensure_ascii=False, allow_nan=False).encode()
+          exe = Path("binaries/vtsimnx_solver").resolve(strict=True)
+          row = dict(source="7751cfd352cc84d96928585dec640485216ffbb8",
+                     input_sha256=hashlib.sha256(data).hexdigest(), binary_sha256=digest(exe),
+                     grade=grade, gap=gap, method=method, system="05p")
+          row["ordinary"] = solve(exe, model, data, require_no_ceres=True)
+          row["profile"] = solve(exe, model, data, profile=True, require_no_ceres=True)
+          Path("profile-result.json").write_text(json.dumps(row, ensure_ascii=False, allow_nan=False, indent=2))
+          assert row["ordinary"]["files"] == row["profile"]["files"], "profiling changed physical series"
+          for result in (row["ordinary"], row["profile"]):
+              audit = result["audit"]
+              assert len(audit["balances"]) == 3
+              assert all(abs(a) <= b for a,b in zip(audit["balances"], (.01, 1e-8, 1e-6))), audit["balances"]
+              assert audit["supersat"] == 0 and audit["air_excess"] == 0
+              assert sum(v[m]["above_rating_plus_1mW_h"] for v in audit["hvac"]["equipment"].values() for m in ("heating","cooling")) == 0
+          print(json.dumps({k:v for k,v in row.items() if k not in ("ordinary","profile")}))
+          for label in ("ordinary","profile"):
+              result = row[label]
+              print(label, json.dumps({k:v for k,v in result.items() if k not in ("files","audit")}, allow_nan=False))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: profile-05p-g${{ matrix.grade }}-${{ matrix.method }}
+          path: profile-result.json
+          if-no-files-found: warn
