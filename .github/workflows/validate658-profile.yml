@@ -1,0 +1,112 @@
+name: KLU removal - thermal phase profile
+on:
+  push:
+    branches: ["validation/658-cross-check"]
+    paths: [".github/workflows/validate658-profile.yml"]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 48fa02c0be85ea589a7f6709037a0549d108b8ac
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: validation/658-cross-check
+          path: validation-tools
+          persist-credentials: false
+      - name: Instrument candidate only
+        run: python validation-tools/.github/validation/658-profile-patch.py
+      - name: Lightweight Eigen-only build
+        run: |
+          set -euo pipefail
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources || true
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential cmake libeigen3-dev time
+          mkdir -p evidence binaries/head
+          if git grep -nE 'VTSIMNX_USE_KLU|VTSIMNX_ENABLE_KLU|#include <klu.h>|klu_factor\(' -- engine/solver; then exit 1; fi
+          cmake -S engine/solver -B build-eigen -DCMAKE_BUILD_TYPE=Release -DVTSIMNX_BUILD_CPP_TESTS=OFF
+          /usr/bin/time -f 'wall=%e user=%U sys=%S rss_kib=%M' -o evidence/build.txt cmake --build build-eigen --parallel 3
+          cp engine/build/vtsimnx_solver binaries/head/vtsimnx_solver
+          ldd binaries/head/vtsimnx_solver | tee evidence/ldd.txt
+          if grep -Eiq 'lib(klu|amd|colamd|btf|suitesparse|ceres|boost)' evidence/ldd.txt; then exit 1; fi
+          stat -c '%n %s' binaries/head/vtsimnx_solver
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 51777246178
+          name: solver-release
+          path: binaries/base
+      - name: Evidence
+        run: |
+          chmod +x binaries/*/vtsimnx_solver
+          sha256sum binaries/*/vtsimnx_solver | tee evidence/binary-sha.txt
+          cat evidence/build.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: profile658-binaries
+          path: binaries/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: profile658-build-evidence
+          path: evidence/
+  annual:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {"mode":"fixed","method":"enthalpy","grade":4,"system":"05p","gap":1}
+          - {"mode":"auto","method":"enthalpy","grade":4,"system":"05p","gap":1}
+          - {"mode":"fixed","method":"sensible","grade":4,"system":"05p","gap":1}
+          - {"mode":"auto","method":"enthalpy","grade":6,"system":"05p","gap":1}
+    name: ${{ matrix.mode }} G${{ matrix.grade }} ${{ matrix.system }} ${{ matrix.method }} gap${{ matrix.gap }}
+    env:
+      PYTHONPATH: ".:engine"
+      PYTHONHASHSEED: "0"
+      OMP_NUM_THREADS: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+      CASE: ${{ toJSON(matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          name: profile658-binaries
+          path: binaries
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50784201444
+          name: pinned-tokyo-weather
+          path: .
+      - name: Setup
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources || true
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libklu2
+          python -m pip install ".[dev,engine]"
+          chmod +x binaries/*/vtsimnx_solver
+          ldd binaries/base/vtsimnx_solver | grep libklu
+          sha256sum binaries/*/vtsimnx_solver
+      - name: Compare all annual outputs and independent physical balances
+        run: python .github/validation/658-profile-annual.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: profile658-${{ matrix.mode }}-G${{ matrix.grade }}-${{ matrix.system }}-${{ matrix.method }}-gap${{ matrix.gap }}
+          path: final658.json
+          if-no-files-found: warn
