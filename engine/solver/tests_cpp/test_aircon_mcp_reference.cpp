@@ -412,7 +412,7 @@ void assembledNetwork() {
             "catalogue heating must exercise real partial and limited states");
     std::cout<<"catalogue_heating_cases="<<catalogueCases<<" limited="<<catalogueLimited
              <<" partial="<<cataloguePartial<<" max_T_diff_K="<<catalogueT
-             <<" max_load_diff_W="<<catalogueQ<<"\\n";
+             <<" max_load_diff_W="<<catalogueQ<<"\n";
     require(std::all_of(states.begin(),states.end(),[](int n){return n>0;}),"all five MCP states exercised");
     std::cout<<"assembled_cases="<<cases<<" max_balance_W="<<maxBalance
              <<" max_T_diff_K="<<maxT<<" max_load_diff_W="<<maxQ<<" states=";
@@ -455,7 +455,116 @@ void wetCapacityCounterexample() {
     require(dry<*rating && wet>*rating && sensible<*rating,
             "fixed sensible capacity must not substitute for wet catalogue limit");
     std::cout<<"cooling_capacity_counterexample_sensible_W="<<sensible
-             <<" dry_total_W="<<dry<<" wet_total_W="<<wet<<" rating_W="<<*rating<<"\\n";
+             <<" dry_total_W="<<dry<<" wet_total_W="<<wet<<" rating_W="<<*rating<<"\n";
+}
+
+
+ // Single active direct-return cooling coil, with sensible thermal
+ // balance but physical total-capacity bound. The room heat balance is
+ // analytic; solve its scalar complementarity condition independently
+ // of the production setpoint-response/bracket implementation.
+void coolingCatalogueMcp() {
+    constexpr double u=100., flow=.12, target=27.;
+    const double mass=archenv::DENSITY_DRY_AIR*flow,k=mass*archenv::SPECIFIC_HEAT_AIR;
+    int cases=0, capped=0, partial=0, wet=0;
+    double maxT=0.,maxQ=0.,maxEnergy=0.,maxWater=0.;
+    for(const std::string model:{"CRIEPI","RAC"})
+        for(double outdoor:{30.,34.}) for(double gain:{0.,500.})
+        for(double x:{.002,.010,.018}) {
+            ThermalNetwork net;
+            auto add=[&](const char* key,const char* type,double t,bool calc) {
+                VertexProperties v{};v.key=key;v.type=type;v.current_t=t;v.calc_t=calc;
+                v.current_x=x;net.addNode(v);
+            };
+            add("out","normal",outdoor,false);add("R","normal",target,true);
+            add("AC","aircon",target,true);
+            net.getNode("R").heat_source=gain;
+            auto& ac=net.getNode("AC");
+            ac.model=model;ac.in_node=ac.set_node="R";ac.on=true;
+            ac.current_mode=AirconRequestedMode::Cooling;
+            ac.current_requested_pre_temp=ac.current_pre_temp=target;
+            ac.aircon_control_state=AirconControlState::SetpointControlled;
+            ac.ac_spec["Q"]["cooling"]["max"]=1.2;
+            ac.ac_spec["latent_method"]="rh95";
+            ac.initializeAirconSpec();
+            auto edge=[&](const char* from,const char* to,bool adv,bool inlet=false) {
+                EdgeProperties e{};e.key=e.unique_id=std::string(from)+"->"+to;
+                e.source=from;e.target=to;e.type=adv?"advection":"conductance";
+                e.current_enabled=true;
+                if(adv) {e.flow_rate=flow;e.advection_density_ratio=1.;e.is_aircon_inflow=inlet;}
+                else {e.conductance=u;e.subtype="conduction";}
+                net.addEdge(e);
+            };
+            edge("out","R",false);edge("R","AC",true,true);edge("AC","R",true);
+            std::string source;
+            const auto rating=aircon::capacity::resolveMaxHeatCapacity(ac,OperationMode::Cooling,source);
+            require(rating && *rating==1200.,"catalogue cooling bound");
+            const double freeT=outdoor+gain/u, demand=u*(freeT-target);
+            // Retain the existing direct cooling safety allowance, not a
+            // new equipment rating or a relaxed physical threshold.
+            const double limit=*rating-.01;
+            auto room=[&](double q){return freeT-q/u;};
+            auto supply=[&](double q){return room(q)-q/k;};
+            auto coil=[&](double q) {
+                AirconValidationData data{};
+                data.indoorTemp=room(q);data.airconTemp=supply(q);data.indoorX=x;
+                return aircon::latent::estimateLatentProcess(data,OperationMode::Cooling,q,flow,ac,true);
+            };
+            auto feasible=[&](double q) {
+                const auto loads=coil(q);
+                return supply(q)>=5. && aircon::latent::totalHeatCapacity(loads)<=limit;
+            };
+            double q=demand;
+            if(!feasible(q)) {
+                double lo=0.,hi=q;
+                require(feasible(lo),"feasible zero cooling");
+                // Solve max feasible cooling subject to unmet setpoint;
+                // this scalar active-set projection is the MCP.
+                for(int i=0;i<40;++i) {
+                    const double mid=(lo+hi)*.5;
+                    if(feasible(mid)) lo=mid; else hi=mid;
+                }
+                q=lo;
+            }
+            const auto loads=coil(q);
+            const double total=aircon::latent::totalHeatCapacity(loads);
+            const double independent=mass*(archenv::total_enthalpy_from_x(room(q),x)-
+                archenv::total_enthalpy_from_x(supply(q),loads.supplyX));
+            maxEnergy=std::max(maxEnergy,std::abs(independent-total));
+            maxWater=std::max(maxWater,std::abs(loads.condensationRateKgPerS-mass*(x-loads.supplyX)));
+            require(std::abs(independent-total)<1e-6 &&
+                    std::abs(loads.condensationRateKgPerS-mass*(x-loads.supplyX))<1e-12,
+                    "independent wet coil energy and water");
+            require(std::abs(gain+u*(outdoor-room(q))+k*(supply(q)-room(q)))<1e-6,
+                    "independent sensible room heat balance");
+            if(q<demand-1e-6) {require(std::abs(total-limit)<1e-6,"MCP bound binding");++capped;}
+            else {require(std::abs(room(q)-target)<1e-8,"MCP setpoint holding");++partial;}
+            if(loads.condensationRateKgPerS>1e-8) ++wet;
+            for(bool condensed:{false,true}) {
+                ac.current_requested_pre_temp=ac.current_pre_temp=target;
+                ac.aircon_control_state=AirconControlState::SetpointControlled;
+                ac.current_x=x;
+                SimulationConstants c{};c.temperatureCalc=c.humidityCalc=c.moistureCouplingEnabled=true;
+                c.timestep=3600;c.thermalTolerance=1e-6;c.useCondensedThermal=condensed;
+                ThermalSolverLinearDirect::detail::DirectTSolverContext ctx;
+                std::ostringstream logs;
+                ThermalSolverLinearDirect::solveTemperaturesLinearDirect(net,c,logs,ctx);
+                require(net.getLastThermalConverged(),"actual direct cooling capacity heat balance");
+                const double dT=std::max(std::abs(net.getNode("R").current_t-room(q)),
+                                          std::abs(ac.current_t-supply(q)));
+                const double dQ=std::abs(ac.required_heat_w+q);
+                maxT=std::max(maxT,dT);maxQ=std::max(maxQ,dQ);
+                require(dT<1e-8 && dQ<1e-5,"actual direct cooling vs scalar total-capacity MCP");
+                require(ac.aircon_control_state==(q<demand-1e-6?
+                    AirconControlState::CapacityLimited:AirconControlState::SetpointControlled),
+                    "actual cooling control state");
+                ++cases;
+            }
+        }
+    require(capped>0 && partial>0 && wet>0,"actual cooling states exercised");
+    std::cout<<"catalogue_cooling_cases="<<cases<<" capped="<<capped<<" partial="<<partial
+             <<" wet="<<wet<<" max_T_diff_K="<<maxT<<" max_load_diff_W="<<maxQ
+             <<" max_coil_balance_W="<<maxEnergy<<" max_water_balance_kg_s="<<maxWater<<"\n";
 }
 
 // 13 rooms / 78 wall layers / four non-collocated coils, with balanced
@@ -695,6 +804,7 @@ int main() {
                  <<" coordinate_max_iterations="<<s.coordinateIterations<<"\n";
         assembledNetwork();
         wetCapacityCounterexample();
+        coolingCatalogueMcp();
         annual();
         fixedNetworkAnnual();
     } catch(const std::exception& e) {
