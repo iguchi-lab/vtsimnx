@@ -323,8 +323,9 @@ jobs:
           set -euo pipefail
           merged="$(git rev-parse HEAD)"
           git checkout --quiet --detach HEAD^1
-          # Only historical comparison bases may need extra build dependencies.
-          if grep -q 'find_package(Ceres REQUIRED)' engine/solver/CMakeLists.txt; then
+          # The candidate dependency set may omit libraries needed by its base.
+          # Install the base's declared dependencies only when that script differs.
+          if ! git diff --quiet HEAD "$merged" -- engine/scripts/install_solver_apt_deps.sh; then
             bash engine/scripts/install_solver_apt_deps.sh
           fi
           (
