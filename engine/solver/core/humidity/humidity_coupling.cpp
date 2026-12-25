@@ -1,4 +1,5 @@
 #include "core/humidity/humidity_coupling.h"
+#include "core/humidity/humidity_phase_profile750.h"
 
 #include "aircon/aircon_humidity_control.h"
 #include "core/thermal/thermal_linear_utils.h"
@@ -43,11 +44,11 @@ bool holdInitialHumidity(const HumidityNetworkTerms& terms, size_t i, double gen
 bool factorizeHumidityMatrix(HumiditySolverContext& ctx, SolveStats& stats, bool patternSame) {
     if (!patternSame) {
         ctx.solver = std::make_unique<Eigen::SparseLU<Eigen::SparseMatrix<double>>>();
-        ctx.solver->analyzePattern(ctx.matrix);
+        hp750::measure(hp750::Analyze,[&]{ctx.solver->analyzePattern(ctx.matrix);});
         ++ctx.patternAnalyzes;
         stats.patternAnalyzes = 1;
     }
-    ctx.solver->factorize(ctx.matrix);
+    hp750::measure(hp750::Factor,[&]{ctx.solver->factorize(ctx.matrix);});
     if (ctx.solver->info() != Eigen::Success) {
         ctx.analyzed = false;
         ctx.factorized = false;
@@ -248,6 +249,7 @@ SolveStats solveHumidityImplicitStep(const Graph& tGraph,
                                      HumiditySolverContext& ctx,
                                      const std::unordered_map<Vertex, double>* fixedHumidity,
                                      const std::vector<Vertex>* updateVerticesOverride) {
+    hp750::Scope total(hp750::Implicit);
     // 応答計算（updateHumidistatRequests）は空調ノードを未知数から外して解く。
     // 項全体を複製せず、未知数の並びだけ差し替える（#233）。
     const std::vector<Vertex>& updateVertices =
@@ -266,6 +268,7 @@ SolveStats solveHumidityImplicitStep(const Graph& tGraph,
         return stats;
     }
 
+    hp750::Scope signatures(hp750::Signature);
     // --- row map / signatures -------------------------------------------------
     std::unordered_map<Vertex, int> rowByVertex;
     rowByVertex.reserve(static_cast<size_t>(n) * 2);
@@ -276,6 +279,7 @@ SolveStats solveHumidityImplicitStep(const Graph& tGraph,
     const auto [patternSig, coeffSig] =
         humiditySignatures(tGraph, terms, updateVertices, rowByVertex, fixedHumidity, dt);
 
+    signatures.end();
     const bool patternSame =
         ctx.analyzed &&
         ctx.solver &&
@@ -298,6 +302,7 @@ SolveStats solveHumidityImplicitStep(const Graph& tGraph,
     };
 
     auto buildMatrixAndRhs = [&](std::vector<Triplet>* tripsOut, Eigen::VectorXd& bOut) {
+        hp750::Scope assembly(hp750::Assemble);
         if (tripsOut) {
             tripsOut->clear();
             tripsOut->reserve(static_cast<size_t>(n) * 8);
@@ -383,9 +388,11 @@ SolveStats solveHumidityImplicitStep(const Graph& tGraph,
         std::vector<Triplet> trips;
         buildMatrixAndRhs(&trips, ctx.rhs);
 
-        ctx.matrix.resize(n, n);
-        ctx.matrix.setFromTriplets(trips.begin(), trips.end());
-        ctx.matrix.makeCompressed();
+        hp750::measure(hp750::Compress,[&]{
+            ctx.matrix.resize(n, n);
+            ctx.matrix.setFromTriplets(trips.begin(), trips.end());
+            ctx.matrix.makeCompressed();
+        });
 
         ctx.updateVertices = updateVertices;
         ctx.rowByVertex = std::move(rowByVertex);
@@ -395,7 +402,7 @@ SolveStats solveHumidityImplicitStep(const Graph& tGraph,
         if (!factorizeHumidityMatrix(ctx, stats, patternSame)) return stats;
     }
 
-    ctx.solution = ctx.solver->solve(ctx.rhs);
+    hp750::measure(hp750::Solve,[&]{ctx.solution = ctx.solver->solve(ctx.rhs);});
     stats.iterations = 1;
     stats.converged = (ctx.solver->info() == Eigen::Success);
     if (!stats.converged || ctx.solution.size() != n) {

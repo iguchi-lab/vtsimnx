@@ -1,3 +1,4 @@
+#include "core/humidity/humidity_phase_profile750.h"
 #include "core/ventilation/air_density.h"
 #include "aircon/heating_constraint.h"
 #include "aircon/aircon_latent.h"
@@ -556,6 +557,7 @@ struct Model {
     }
 
     bool restoreReducedHumidity(const Vec& y, Evaluation& out, Mat& sensitivity, Result& result) const {
+        hp750::Scope total(hp750::Reduced);
         auto& ctx=water->network.humiditySolverContext();
         const bool density=water->densityDependent;
         const double tol=water->tolerance>0. ? water->tolerance : 1e-9;
@@ -567,7 +569,7 @@ struct Model {
         // At fixed P/T solve the same water and condensate equations for
         // each density iterate. Never commit a lagged flow or phase.
         for (int iter=0;iter<(density ? 32 : 8);++iter) {
-            if ((density || iter==0) && !prepareWaterRows(y,out)) return false;
+            if ((density || iter==0) && !hp750::measure(hp750::Rows,[&]{return prepareWaterRows(y,out);})) return false;
             if (density) {
                 sampled=out.humidity;
                 if (!recoveryPhaseSet(y,out,out.wetRecovery)) return false;
@@ -586,7 +588,7 @@ struct Model {
                     units.push_back({retained[i],retained[j],y[np+j],y[np+i],
                                      water->terms.inflow[retained[i]].front().second,np+j,np+i,
                                       aircon::airflow::isDuctCentralModel(tg[retained[i]]),moist.enabled});
-                cooling=core::humidity::reduceCoolingFleet(tg,ctx,units,water->tolerance,out.humidity);
+                cooling=hp750::measure(hp750::Cooling,[&]{return core::humidity::reduceCoolingFleet(tg,ctx,units,water->tolerance,out.humidity);});
                 if (!cooling) return false;
                 out.reducedCoolingLoads=cooling->loads;
             }
@@ -635,6 +637,7 @@ struct Model {
     // Compute F_PT and (for variable density) F_X of X = F(P,T,X).
     bool waterResponse(const Vec& y, const Evaluation& out,
             const std::optional<core::humidity::ReducedFleetWater>& cooling, Mat& sensitivity) const {
+        hp750::Scope total(hp750::Sensitivity);
         auto& ctx=water->network.humiditySolverContext();
         const int n=static_cast<int>(ctx.updateVertices.size());
         const int cols=np+nt+(water->densityDependent ? n : 0);
@@ -673,7 +676,7 @@ struct Model {
             add(bv,-1.);
         }
         if (!addRecoveryHumiditySensitivity(y,out,rhs)) return false;
-        sensitivity=ctx.solver->solve(rhs);
+        hp750::measure(hp750::SensitivitySolve,[&]{sensitivity=ctx.solver->solve(rhs);});
         if (ctx.solver->info()!=Eigen::Success || !sensitivity.allFinite()) return false;
         const double norm=rhs.norm();
         const double err=(ctx.matrix*sensitivity-rhs).norm();
