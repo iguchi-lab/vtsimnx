@@ -32,14 +32,7 @@ jobs:
         working-directory: engine
         run: |
           set -o pipefail
-          ctest --test-dir build-solver -V --timeout 300 -R '^vtsimnx_solver_cpp_test_(aircon_mcp_reference|dry_coupling) | tee mcp-moist-duct.txt
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: mcp-moist-duct-log
-          path: engine/mcp-moist-duct.txt
-          if-no-files-found: warn
- | tee mcp-moist-duct.txt
+          ctest --test-dir build-solver -V --timeout 300 -R '^vtsimnx_solver_cpp_test_(aircon_mcp_reference|dry_coupling)$' | tee mcp-moist-duct.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:
