@@ -1,0 +1,41 @@
+name: Validation only - HVAC MCP sparse benchmark
+on:
+  push:
+    branches: ["validation/769-mcp-sparse-benchmark"]
+permissions:
+  contents: read
+jobs:
+  benchmark:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build deps
+        run: |
+          VTSIMNX_APT_CLEAN=0 bash engine/scripts/install_solver_apt_deps.sh
+          sudo apt-get install -y --no-install-recommends ccache
+      - uses: actions/cache/restore@v4
+        with:
+          path: .ccache
+          key: ccache-release-${{ hashFiles('engine/solver/**', 'engine/acmodel/**', 'engine/archenv/**') }}
+          restore-keys: ccache-release-
+      - name: Configure
+        working-directory: engine
+        env:
+          CMAKE_C_COMPILER_LAUNCHER: ccache
+          CMAKE_CXX_COMPILER_LAUNCHER: ccache
+        run: cmake -S solver -B build-solver -DCMAKE_BUILD_TYPE=Release -DVTSIMNX_BUILD_CPP_TESTS=ON
+      - name: Build focused test
+        working-directory: engine
+        run: cmake --build build-solver --target vtsimnx_solver_cpp_test_aircon_mcp_reference -j"$(nproc)"
+      - name: Five repetitions of independent checks and paired benchmark
+        working-directory: engine
+        run: |
+          set -o pipefail
+          ctest --test-dir build-solver -V --timeout 300 -R '^vtsimnx_solver_cpp_test_aircon_mcp_reference$' --repeat until-fail:5 | tee mcp-benchmark.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mcp-benchmark-log
+          path: engine/mcp-benchmark.txt
+          if-no-files-found: warn
