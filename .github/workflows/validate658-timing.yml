@@ -1,0 +1,82 @@
+name: KLU Eigen paired phase timing early check
+on:
+  push:
+    branches: ["validation/658-cross-check"]
+    paths: [".github/workflows/validate658-timing.yml"]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  recheck:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [ac4, 05p]
+        grade: [4, 6]
+        mode: [fixed]
+        method: [sensible]
+        gap: [1]
+    env:
+      PYTHONPATH: ".:engine"
+      PYTHONHASHSEED: "0"
+      OMP_NUM_THREADS: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+      CASE: ${{ toJSON(matrix) }}
+    name: recheck (${{ matrix.mode }}, ${{ matrix.system }}, ${{ matrix.method }}, G${{ matrix.grade }}, gap${{ matrix.gap }})
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 51774372301
+          name: klu658-binaries
+          path: binaries
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50784201444
+          name: pinned-tokyo-weather
+          path: .
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 51774372301
+          name: klu658-fixed-G${{ matrix.grade }}-sensible
+          path: baseline
+      - name: Setup runtime
+        run: |
+          set -euo pipefail
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources || true
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libklu2 time
+          python -m pip install ".[dev,engine]"
+          chmod +x binaries/*/vtsimnx_solver
+          sha256sum binaries/*/vtsimnx_solver
+      - name: Quantify numerical differences; repeat timing on representative and anomalously slow cases
+        run: |
+          python - <<'PY' > case.json
+          import hashlib, json, os
+          from pathlib import Path
+          c=json.loads(os.environ["CASE"])
+          p=Path("baseline", f'{c["system"]}-{c["grade"]}-{c["gap"]}.json')
+          row=json.loads(p.read_bytes())
+          def digest(obj):
+              return hashlib.sha256(json.dumps(obj,sort_keys=True,separators=(",",":")).encode()).hexdigest()
+          c.update(input_hash=row["input"],base_hash=digest(row["base"]["files"]),head_hash=digest(row["head"]["files"]),repeat=True)
+          print(json.dumps(c))
+          PY
+          CASE="$(cat case.json)" python .github/validation/658-cross-check.py recheck
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: timing658-${{ matrix.mode }}-${{ matrix.system }}-${{ matrix.method }}-G${{ matrix.grade }}-gap${{ matrix.gap }}
+          path: recheck.json
+          if-no-files-found: warn
