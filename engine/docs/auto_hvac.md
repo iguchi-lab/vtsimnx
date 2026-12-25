@@ -114,8 +114,8 @@ Picard・Anderson の専用P/T初期値予測は廃止し、`VTSIMNX_BETA_COUPLI
 
 `rac_opposite_start` は試行前の予測、`rac_opposite_load` は求解した候補の判定である。両者を合算してNewton不採用率を求めない。自動選択は最短時間を保証しない。
 
-冷暖房2設定の `AUTO` で運転モードを決める停止試算は、時刻の再試行として扱わない。解法の選択と上記の集計は、モード決定後の本計算だけを対象とする。
-`metrics.auto_stop_trial` は停止試算を実行した完了時刻だけを集計する。`steps` はその時刻数、`trial_ms` は状態保存・停止試算・復元・モード決定を含む経過時間、`main_ms` は同じ時刻の `solveIntoScratch` 全体から試算時間を除いた経過時間である。`trial_coupled_iterations` と `main_coupled_iterations` は試算・本計算の内側連成反復回数を別々に示し、本計算の回数には棄却した再試行も含む。停止試算がない場合は出力しない。
+冷暖房2設定の `AUTO` では毎時刻の停止試算に代えて、前時刻から温度境界の候補を選び、連成求解と必要負荷による空調制御を行う。別の境界が必要で棄却した候補の解法選択は、採用時刻の自動選択集計には持ち越さない。
+`metrics.auto_band` は温度境界制御を実行した完了時刻だけを集計する。`steps` はその時刻数、`attempts` は温度境界候補の求解回数（採用分を含む）、`discarded_coupled_iterations`、`discarded_pressure_solve_calls`、`discarded_ms` は棄却候補の連成反復・圧力求解回数・求解時間である。対象時刻がない場合は出力しない。旧 `auto_stop_trial` は廃止した。
 
 [空調能力・全熱交換換気・表面結露の検証と再実行手順（2026年12月18日）](../../docs/records/hvac_validation_2026-12-18.md)
 

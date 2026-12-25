@@ -1,4 +1,4 @@
-"""Dual AUTO uses the free temperature of this step, including after a mode change."""
+"""Dual AUTO selects temperature boundaries from converged loads and temperatures."""
 import numpy as np
 import pytest
 
