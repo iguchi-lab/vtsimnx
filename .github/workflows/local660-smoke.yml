@@ -1,0 +1,65 @@
+name: Local CLI offline validation 660
+on:
+  push:
+    branches: [validation/660-local-offline]
+jobs:
+  offline-local:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/download-artifact@v4
+        with:
+          name: condensation764-binary-base
+          run-id: 51792021339
+          github-token: ${{ github.token }}
+          path: binary
+      - name: Prepare isolated local environment
+        run: |
+          python -m venv "$RUNNER_TEMP/local660"
+          "$RUNNER_TEMP/local660/bin/python" -m pip install '.[local]'
+          mkdir -p engine/build "$RUNNER_TEMP/local660-smoke"
+          install -m 755 binary/base/vtsimnx_solver engine/build/vtsimnx_solver
+      - name: Validate and run without network, server or API credentials
+        run: |
+          cat > "$RUNNER_TEMP/smoke660.sh" <<'SH'
+          set -eu
+          repo="$1"
+          venv="$2"
+          cd "$3"
+          export PYTHONPATH="$repo/engine"
+          py="$venv/bin/python"
+          test "$(id -u)" != 0
+          "$py" -c 'import importlib.util as u; assert all(u.find_spec(m) is None for m in ("fastapi","starlette","uvicorn","httpx"))'
+          raw="$repo/examples/ai_input/minimal_room.json"
+          "$py" -m app.cli "$raw" --validate-only --output checked.json
+          "$py" -m app.cli "$raw" --build-only --output expanded.json
+          "$py" -m app.cli "$raw" --output local.json
+          "$py" - <<'PY'
+          import json
+          from pathlib import Path
+          assert json.load(open("checked.json"))["ok"]
+          built=json.load(open("expanded.json"))
+          assert built["ok"]
+          Path("solver-input.json").write_text(json.dumps(built["config"], ensure_ascii=False))
+          PY
+          "$repo/engine/build/vtsimnx_solver" solver-input.json direct.json
+          "$py" - <<'PY'
+          import json
+          from pathlib import Path
+          from app.solver_artifacts import resolve_artifact_path
+          local=json.load(open("local.json"))["result"]
+          direct=json.load(open("direct.json"))
+          assert local["status"] == direct["status"] == "ok", (local.get("status"),direct.get("status"))
+          a=resolve_artifact_path(local["artifact_dir"])
+          b=Path(direct["artifact_dir"])
+          assert a and a.is_dir() and b.is_dir()
+          files=sorted(p.name for p in a.glob("*.f32.bin"))
+          assert files and all((a/n).read_bytes()==(b/n).read_bytes() for n in files)
+          print("OFFLINE660 success",len(files),"exact series files; local and direct solver equal")
+          PY
+          SH
+          chmod +x "$RUNNER_TEMP/smoke660.sh"
+          sudo unshare --net -- runuser -u "$(id -un)" -- env -i HOME="$HOME" PATH=/usr/bin:/bin bash "$RUNNER_TEMP/smoke660.sh" "$GITHUB_WORKSPACE" "$RUNNER_TEMP/local660" "$RUNNER_TEMP/local660-smoke"
