@@ -1,0 +1,129 @@
+name: Diagnose KLU vs Eigen fan-only regression
+on:
+  push:
+    branches: ["validation/658-cross-check"]
+    paths: [".github/workflows/validate658-fan-only.yml"]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  reproduce:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      PYTHONPATH: ".:engine"
+      PYTHONHASHSEED: "0"
+      OMP_NUM_THREADS: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 51774372301
+          name: klu658-binaries
+          path: binaries
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 51775254876
+          name: solver-release
+          path: binaries/removed
+      - name: Setup
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources || true
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libklu2
+          python -m pip install ".[dev,engine]"
+          chmod +x binaries/*/vtsimnx_solver
+          sha256sum binaries/*/vtsimnx_solver
+      - name: Reproduce the fan-only 600 minute test with three binaries
+        run: |
+          python - <<'PY'
+          import json,os,subprocess,hashlib
+          from pathlib import Path
+          import numpy as np
+          from app.builder import build_config
+          from tests_py.test_humidistat_fan_network import fan_case
+          from tests_py.physics.helpers import read_series
+          root=Path("fan-evidence")
+          root.mkdir()
+          evidence=[]
+          env={k:v for k,v in os.environ.items() if not k.startswith("VTSIMNX_")}
+          env.update(VTSIMNX_BETA_COUPLING="auto_hvac",VTSIMNX_BETA_HVAC_CONSTRAINTS="1")
+          for method in ("rh95","bf","coil_aoaf"):
+              raw=fan_case(method)
+              raw["simulation"]["index"].update(length=600,timestep=60,end="2000-01-01T09:59:00")
+              for item in (raw["nodes"][0],raw["aircon"][0]):
+                  for key,value in item.items():
+                      if isinstance(value,list):
+                          item[key]=np.repeat(value,60).tolist()
+              cfg=build_config(raw,output_path=None,add_aircon=True,add_capacity=False,add_surface=False,add_moisture_capacity=False)
+              cfg.setdefault("simulation",{}).setdefault("log",{})["verbosity"]=0
+              data=json.dumps(cfg,ensure_ascii=False,allow_nan=False).encode()
+              fields=[("aircon_power","AC"),("aircon_sensible_heat","AC"),("aircon_latent_heat","AC"),
+                      ("aircon_cop","AC"),("aircon_operating_mode","AC"),("aircon_reheat","AC"),
+                      ("thermal_temperature","room"),("thermal_temperature","return"),("thermal_temperature","supply"),
+                      ("thermal_temperature","AC"),("humidity_x","room"),("humidity_x","return"),
+                      ("humidity_x","supply"),("humidity_x","AC"),("vent_flow_rate","return->AC"),
+                      ("vent_flow_rate","supply->room"),("vent_flow_rate","room->return")]
+              results={}
+              for label in ("base","head","removed"):
+                  d=root/method/label
+                  d.mkdir(parents=True)
+                  exe=Path("binaries",label,"vtsimnx_solver").resolve(strict=True)
+                  (d/"input.json").write_bytes(data)
+                  with (d/"stdout.log").open("wb") as log:
+                      subprocess.run([str(exe),"input.json","out.json"],cwd=d,env=env,stdout=log,stderr=log,check=True,timeout=60)
+                  meta=json.loads((d/"out.json").read_bytes())
+                  assert meta["status"]=="ok",meta
+                  art=d/meta["artifact_dir"]
+                  results[label]={"series":{name+"/"+key:read_series(art,meta,name,key) for name,key in fields},
+                                  "files":{p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in art.glob("*.f32.bin")}}
+              power={label:np.array(v["series"]["aircon_power/AC"]) for label,v in results.items()}
+              print(method,"old Eigen vs removal exact",results["head"]["files"]==results["removed"]["files"],flush=True)
+              delta=abs(power["head"]-power["base"])
+              points=[]
+              for i in np.flatnonzero(delta>0.01):
+                  points.append({"step":int(i),"base":{k:v[i] for k,v in results["base"]["series"].items()},
+                                 "eigen":{k:v[i] for k,v in results["head"]["series"].items()},
+                                 "removed":{k:v[i] for k,v in results["removed"]["series"].items()}})
+              rec=dict(method=method,old_eigen_removed_exact=results["head"]["files"]==results["removed"]["files"],
+                       max_power_delta_W=float(delta.max()),differing_steps=len(points),points=points)
+              evidence.append(rec)
+              print("FAN_DIAG",json.dumps(dict(rec,points=points[:12]),ensure_ascii=False),flush=True)
+              assert rec["old_eigen_removed_exact"], "removal itself changed output"
+              # Verbose rerun for the two backends only where the power differs.
+              if points:
+                  cfg["simulation"]["log"]["verbosity"]=2
+                  for label in ("base","head"):
+                      d=root/method/(label+"-trace")
+                      d.mkdir(parents=True)
+                      exe=Path("binaries",label,"vtsimnx_solver").resolve(strict=True)
+                      (d/"input.json").write_text(json.dumps(cfg,ensure_ascii=False,allow_nan=False))
+                      with (d/"stdout.log").open("wb") as log:
+                          subprocess.run([str(exe),"input.json","out.json"],cwd=d,env=env,stdout=log,stderr=log,check=True,timeout=60)
+                      meta=json.loads((d/"out.json").read_bytes())
+                      art=d/meta["artifact_dir"]
+                      logs=(art/"solver.log").read_text(errors="replace").splitlines()
+                      # Preserve full traces in artifact; print matching power lines for the discrepant indices.
+                      powerlogs=[l for l in logs if "エアコン電力計算:" in l]
+                      print("TRACE",method,label,"power lines",len(powerlogs),flush=True)
+                      for point in points[:12]:
+                          i=point["step"]
+                          for l in powerlogs[max(0,i-1)*2:(i+2)*2]:
+                              print(i,l,flush=True)
+          (root/"summary.json").write_text(json.dumps(evidence,ensure_ascii=False,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: klu658-fan-diagnostic
+          path: fan-evidence/
+          if-no-files-found: warn
