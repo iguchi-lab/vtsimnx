@@ -23,15 +23,7 @@ struct TrialMode {
     std::optional<Method> method() const;
 };
 
-struct Flow {
-    double volume; // m3/s
-    double mass;   // kg/s, signed in branch direction
-    double dp;     // derivative of mass wrt source minus target pressure [kg/(s Pa)]
-    double ts;     // derivatives including buoyancy [kg/(s K)]
-    double tt;
-    double xs = 0.; // derivative of dry-air mass wrt source humidity ratio [kg/s per kg/kgDA]
-    double xt = 0.;
-};
+using Flow = TrialVentilationFlow;
 
 Flow branchFlow(const EdgeProperties& edge, double ps, double pt, double ts, double tt,
                 double xs = 0., double xt = 0.);

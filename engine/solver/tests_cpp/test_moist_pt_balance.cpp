@@ -188,7 +188,7 @@ struct WaterStep {
     void restoreFrozen(const Case& c, State& s) {
         const auto values=flows(c,s);
         const auto& vg=vent.getGraph();
-        std::vector<HumidityBranchFlow> trial;
+        std::vector<TrialVentilationFlow> trial;
         trial.reserve(values.size());
         for (auto e : vg.edges()) {
             const auto& f=values.at(std::stoi(vg[e].key)).f;

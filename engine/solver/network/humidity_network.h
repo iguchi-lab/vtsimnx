@@ -36,11 +36,6 @@ struct HumiditySolverContext;
 using WeightedVertexLinks = std::vector<std::vector<std::pair<Vertex, double>>>;
 
 // A trial can supply candidate transport without changing accepted graph state.
-// Entries follow ventilation graph edge order, including disabled edges.
-struct HumidityBranchFlow {
-    double volume;       // signed m3/s
-    double densityRatio; // dry-air mass conversion relative to reference density
-};
 
 struct HumidityNetworkTerms {
     std::unordered_map<Vertex, double> genByVertex;
@@ -105,7 +100,7 @@ public:
     void buildTerms(ConstNodeStateView nodeState,
                     const VentilationNetwork& ventNetwork,
                     HumidityNetworkTerms& terms,
-                    const std::vector<HumidityBranchFlow>* trialFlows = nullptr) const;
+                    const std::vector<TrialVentilationFlow>* trialFlows = nullptr) const;
 
     // 4) Output APIs
     const std::vector<std::string>& getOutputKeys(ConstNodeStateView nodeState) const;
@@ -143,10 +138,10 @@ private:
                                           HumidityNetworkTerms& terms) const;
     void resetTransportTerms(HumidityNetworkTerms& terms, size_t nV) const;
     void assembleVentilationTerms(const Graph& vGraph, HumidityNetworkTerms& terms, size_t nV,
-                                  const std::vector<HumidityBranchFlow>* trialFlows) const;
+                                  const std::vector<TrialVentilationFlow>* trialFlows) const;
     void assembleMaterialTerms(const Graph& tGraph, HumidityNetworkTerms& terms) const;
     void selectHumidityRows(const Graph& tGraph, const Graph& vGraph, HumidityNetworkTerms& terms,
-                            const std::vector<HumidityBranchFlow>* trialFlows) const;
+                            const std::vector<TrialVentilationFlow>* trialFlows) const;
 
     mutable bool nodeIndexInitialized = false;
     mutable const Graph* cachedGraphPtr_ = nullptr;

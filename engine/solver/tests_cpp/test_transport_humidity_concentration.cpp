@@ -115,7 +115,7 @@ int main() {
         // flow, and keep an enabled zero-flow slot.
         for (bool enabled : {false, true}) {
             for (double first : {-.15, 0., .15}) {
-                std::vector<HumidityBranchFlow> trial;
+                std::vector<TrialVentilationFlow> trial;
                 for (auto edge : graph.edges()) {
                     const bool one = graph[edge].key == "one";
                     graph[edge].current_enabled = one || enabled;
@@ -149,7 +149,7 @@ int main() {
             }
         }
         try {
-            const std::vector<HumidityBranchFlow> invalid;
+            const std::vector<TrialVentilationFlow> invalid;
             humidity.buildTerms(view, vent, terms, &invalid);
             throw std::runtime_error("wrong candidate flow count accepted");
         } catch (const std::invalid_argument&) {
@@ -228,7 +228,7 @@ int main() {
             branch.flow_rate = reverse ? -q : q;
             humidity.buildTerms(static_cast<const ThermalNetwork&>(thermal).nodeStateView(), vent, terms);
             HumidityNetworkTerms candidate;
-            const std::vector<HumidityBranchFlow> trial{{branch.flow_rate, branch.advection_density_ratio}};
+            const std::vector<TrialVentilationFlow> trial{{branch.flow_rate, branch.advection_density_ratio}};
             const double accepted = branch.flow_rate;
             branch.flow_rate = 0.; // deliberately different from the trial
             humidity.buildTerms(static_cast<const ThermalNetwork&>(thermal).nodeStateView(), vent, candidate, &trial);

@@ -41,7 +41,7 @@ struct DryWallCache {
 
 namespace beta_coupling {
 
-static Flow evaluateFlow(const EdgeProperties& e, double ps, double pt, double ts, double tt, double& ratio, double xs = 0., double xt = 0.) {
+static Flow evaluateFlow(const EdgeProperties& e, double ps, double pt, double ts, double tt, double xs = 0., double xt = 0.) {
     using FlowCalculation::FlowLaw;
     const auto law = FlowCalculation::resolveFlowLaw(e);
     const double rs = ventilation::pressureDensity(ts,xs), rt = ventilation::pressureDensity(tt,xt);
@@ -53,10 +53,10 @@ static Flow evaluateFlow(const EdgeProperties& e, double ps, double pt, double t
     const double rk = ventilation::coefficientDensity(z, rs, rt);
     const double q = FlowCalculation::calculateUnifiedFlow(z, e, law, rk);
     const double slope = FlowJacobianCommon::calculateJacobian(z, e, law, rk);
-    ratio = tuning.massBalance ? ventilation::massFlowRatio(law,q,rds,rdt) : 1.;
+    const double ratio = tuning.massBalance ? ventilation::massFlowRatio(law,q,rds,rdt) : 1.;
     const double rho = archenv::DENSITY_DRY_AIR * ratio;
     const double m = rho * q, dp = rho * slope;
-    Flow f{q, m, dp, -dp * archenv::GRAVITY * e.h_from * ds,
+    Flow f{q, ratio, m, dp, -dp * archenv::GRAVITY * e.h_from * ds,
                       dp * archenv::GRAVITY * e.h_to * dt};
     if (tuning.massBalance && law != FlowLaw::FixedVolume) {
         // Fan flow can be positive at negative pressure. Advected mass uses sign(q).
@@ -93,8 +93,7 @@ static Flow evaluateFlow(const EdgeProperties& e, double ps, double pt, double t
 
 Flow branchFlow(const EdgeProperties& e, double ps, double pt, double ts, double tt,
                 double xs, double xt) {
-    double ratio;
-    return evaluateFlow(e,ps,pt,ts,tt,ratio,xs,xt);
+    return evaluateFlow(e,ps,pt,ts,tt,xs,xt);
 }
 
 namespace {
@@ -107,8 +106,7 @@ struct Evaluation {
     Mat jac, frozen;
     // Only the evaluation paired with the accepted iterate reaches checkFull.
     // Keep branch order, including parallel and reverse-flow branches.
-    struct Transport { double volume, mass, ratio, dp, ts, tt, xs=0., xt=0.; };
-    std::vector<Transport> flows;
+    std::vector<Flow> flows;
     double mass, heat;
     double coilHeat = 0.;
     bool coolingFeasible = true;
@@ -527,25 +525,21 @@ struct Model {
     }
 
     bool prepareWaterRows(const Vec& y, Evaluation& out) const {
-        std::vector<HumidityBranchFlow> flow;
-        flow.reserve(vg.edgeCount());
         out.flows.clear();
         for (auto e : vg.edges()) {
             const auto a=vg.source(e), b=vg.target(e);
             const double pa=pi[a]>=0 ? y[pi[a]] : vg[a].current_p;
             const double pb=pi[b]>=0 ? y[pi[b]] : vg[b].current_p;
-            double ratio;
             const auto f=evaluateFlow(vg[e],pa,pb,ventilationTemperature(y,a),
-                ventilationTemperature(y,b),ratio,out.humidity[plan.thermalIndex[a]],
+                ventilationTemperature(y,b),out.humidity[plan.thermalIndex[a]],
                 out.humidity[plan.thermalIndex[b]]);
             if (!std::isfinite(f.volume) || !std::isfinite(f.mass) ||
                 !std::isfinite(f.dp) || !std::isfinite(f.ts) || !std::isfinite(f.tt) ||
                 !std::isfinite(f.xs) || !std::isfinite(f.xt) ||
-                !(ratio>0.) || !std::isfinite(ratio)) return false;
-            out.flows.push_back({f.volume,f.mass,ratio,f.dp,f.ts,f.tt,f.xs,f.xt});
-            flow.push_back({f.volume,ratio});
+                !(f.densityRatio>0.) || !std::isfinite(f.densityRatio)) return false;
+            out.flows.push_back(f);
         }
-        water->network.buildTerms(water->view,vent,water->terms,&flow);
+        water->network.buildTerms(water->view,vent,water->terms,&out.flows);
         // The common water matrix also handles stagnant rows (X = X_n)
         // and massless nodes connected by moisture conductance.
         if (!addRecoveryHumidityRows(out)) return false;
@@ -1144,26 +1138,25 @@ struct Model {
     }
 
     bool evaluateDuctFan(const BranchState& state, const Vec& y, Evaluation& out,
-                         Flow& f, double& ratio) const {
+                         Flow& f) const {
         const auto& [a,b,pa,pb,ta,tb] = state;
         const int i = pi[a], j = pi[b];
         const int q = np+nt, s = q+1;
         // Never mutate the graph in a line search. Differentiate the
         // actual piecewise fan law at fixed pressures and temperatures.
         auto fan = vg[duct->fan];
-        auto sample = [&](double speed, double& densityRatio) {
+        auto sample = [&](double speed) {
             aircon::airflow::applyFanAffinity(fan,speed);
-            return evaluateFlow(fan,pa,pb,ta,tb,densityRatio,vg[a].current_x,vg[b].current_x);
+            return evaluateFlow(fan,pa,pb,ta,tb,vg[a].current_x,vg[b].current_x);
         };
-        f = sample(y[s],ratio);
+        f = sample(y[s]);
         if (!(f.volume > archenv::FLOW_RATE_MIN)) {
             return false;
         }
         const double lo = std::max(0.,y[s]-1e-6), hi = std::min(1.,y[s]+1e-6);
-        double unused;
-        const double upper = sample(hi,unused).volume;
-        const double dv = (upper - sample(lo,unused).volume)/(hi-lo);
-        const double rho = archenv::DENSITY_DRY_AIR * ratio;
+        const double upper = sample(hi).volume;
+        const double dv = (upper - sample(lo).volume)/(hi-lo);
+        const double rho = archenv::DENSITY_DRY_AIR * f.densityRatio;
         if (i >= 0) out.jac(i,s) += rho*dv;
         if (j >= 0) out.jac(j,s) -= rho*dv;
 
@@ -1377,7 +1370,7 @@ struct Model {
         for (const auto& [a,b] : plan.ventilationLinks) {
             const auto& f=out.flows[k++];
             addTransport(a,b,ventilationTemperature(y,a),ventilationTemperature(y,b),
-                         {f.volume,f.mass,f.dp,f.ts,f.tt,f.xs,f.xt},out,&sensitivity);
+                         f,out,&sensitivity);
         }
         addRecoveryRows(y,out,&sensitivity);
         return true;
@@ -1394,19 +1387,18 @@ struct Model {
             const int i = pi[a], j = pi[b];
             const double ta = ventilationTemperature(y,a);
             const double tb = ventilationTemperature(y,b);
-            double ratio;
             const double pa = i >= 0 ? y[i] : vg[a].current_p;
             const double pb = j >= 0 ? y[j] : vg[b].current_p;
             Flow f;
             if (duct && e == duct->fan) {
-                if (!evaluateDuctFan({a,b,pa,pb,ta,tb}, y, out, f, ratio)) {
+                if (!evaluateDuctFan({a,b,pa,pb,ta,tb}, y, out, f)) {
                     out.mass = out.heat = INFINITY;
                     return out;
                 }
             } else {
-                f = evaluateFlow(vg[e],pa,pb,ta,tb,ratio,vg[a].current_x,vg[b].current_x);
+                f = evaluateFlow(vg[e],pa,pb,ta,tb,vg[a].current_x,vg[b].current_x);
             }
-            out.flows.push_back({f.volume,f.mass,ratio,f.dp,f.ts,f.tt,f.xs,f.xt});
+            out.flows.push_back(f);
             addTransport(a, b, ta, tb, f, out);
         }
         if (!addReducedTransport(y,out,result)) {
@@ -1470,8 +1462,8 @@ struct Model {
             const auto& f = ev.flows[k++];
             if (!std::isfinite(f.volume) || !std::isfinite(f.mass)) return false;
             if (direct) {
-                if (!std::isfinite(f.ratio)) return false;
-                stagedFlows.push_back({e,f.volume,f.ratio});
+                if (!std::isfinite(f.densityRatio)) return false;
+                stagedFlows.push_back({e,f.volume,f.densityRatio});
             }
             const int to = f.volume > 0 ? ti[b] : ti[a];
             if (to >= 0 && !boundary[to] && std::abs(f.volume) >= archenv::FLOW_RATE_MIN)
@@ -1660,7 +1652,7 @@ struct TrialCandidate {
         for (const auto& f : model.stagedFlows) {
             const auto& a = graph[graph.source(f.edge)].key;
             const auto& b = graph[graph.target(f.edge)].key;
-            const double q=thermal_moist_air::coilDutyFlow(f.volume,f.ratio,equivalent);
+            const double q=thermal_moist_air::coilDutyFlow(f.volume,f.densityRatio,equivalent);
             if (a==ac.in_node && b==ac.key && f.volume>0.) flow += q;
             if (b==ac.in_node && a==ac.key && f.volume<0.) flow -= q;
         }
@@ -1673,7 +1665,7 @@ struct TrialCandidate {
         for (const auto& f : model.stagedFlows) {
             if (graph[graph.source(f.edge)].key!=ac.key) continue;
             if (f.volume<0.) return false;
-            out+=f.volume*f.ratio;
+            out+=f.volume*f.densityRatio;
         }
         return flow>aircon::tol::kHasFlowM3s &&
                std::abs(out-flow)*archenv::DENSITY_DRY_AIR<=massTol;

@@ -34,6 +34,18 @@ using PressureMap    = std::map<std::string, double>;                         //
 using FlowRateMap    = std::map<std::pair<std::string, std::string>, double>; // {source, target} -> [m³/s]
 using FlowBalanceMap = std::map<std::string, double>;                         // {node} -> [m³/s] 体積流量収支（mass では Σṁ/ρ0）
 
+// One trial branch sample, in ventilation edge order. Humidity assembly
+// reads volume/densityRatio; the coupled Newton solver also uses mass and derivatives.
+// Keep volume and densityRatio first for flow-only samples used by tests.
+struct TrialVentilationFlow {
+    double volume = 0.;       // signed m3/s
+    double densityRatio = 1.; // dry-air mass conversion relative to reference density
+    double mass = 0.;         // signed kg/s
+    double dp = 0.;           // mass derivative wrt source minus target pressure [kg/(s Pa)]
+    double ts = 0., tt = 0.;  // temperature derivatives including buoyancy [kg/(s K)]
+    double xs = 0., xt = 0.;  // mass derivatives wrt humidity ratio
+};
+
 // 内部計算用: 頂点番号で引く圧力 [Pa]。値のない頂点は NaN。
 using VertexPressures = std::vector<double>;
 

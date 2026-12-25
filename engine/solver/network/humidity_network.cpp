@@ -15,7 +15,7 @@ constexpr double roundoffKgS = 1e-14;
 // Only called for a stopped, storage-free AC with a tiny net outlet.
 // An intentional prescribed flow, even below roundoff, is not pressure noise.
 bool pressureOutletOnly(const Graph& graph, const std::string& key,
-                        const std::vector<HumidityBranchFlow>* trialFlows) {
+                        const std::vector<TrialVentilationFlow>* trialFlows) {
     bool outgoing = false;
     size_t slot = 0;
     for (auto e : graph.edges()) {
@@ -40,7 +40,7 @@ bool pressureOutletOnly(const Graph& graph, const std::string& key,
 // Any removed transport is removed at both ends, never from just one row.
 void removeAirconPressureRoundoff(const VertexProperties& node, const Graph& vGraph,
                                   Vertex v, HumidityNetworkTerms& terms,
-                                  const std::vector<HumidityBranchFlow>* trialFlows) {
+                                  const std::vector<TrialVentilationFlow>* trialFlows) {
     // A passive aircon with no storage, sink or outflow has no mixing
     // equation. A pressure solve can leave roundoff on its inlet only.
     // Remove that transfer at BOTH ends so the existing isolated-node
@@ -91,7 +91,7 @@ core::humidity::HumiditySolverContext& HumidityNetwork::humidistatSolverContext(
 void HumidityNetwork::buildTerms(ConstNodeStateView nodeState,
                                  const VentilationNetwork& ventNetwork,
                                  HumidityNetworkTerms& terms,
-                                 const std::vector<HumidityBranchFlow>* trialFlows) const {
+                                 const std::vector<TrialVentilationFlow>* trialFlows) const {
     ensureNodeIndex(nodeState);
     const auto& tGraph = nodeState.graph;
     const auto& vGraph = ventNetwork.getGraph();
@@ -164,7 +164,7 @@ void HumidityNetwork::resetTransportTerms(HumidityNetworkTerms& terms, size_t nV
 
 void HumidityNetwork::assembleVentilationTerms(const Graph& vGraph, HumidityNetworkTerms& terms,
                                               size_t nV,
-                                              const std::vector<HumidityBranchFlow>* trialFlows) const {
+                                              const std::vector<TrialVentilationFlow>* trialFlows) const {
     auto addVentNeighbor = [&](Vertex a, Vertex b) {
         if (a == b) return;
         auto& na = terms.ventNeighbors[a];
@@ -182,9 +182,7 @@ void HumidityNetwork::assembleVentilationTerms(const Graph& vGraph, HumidityNetw
     for (auto e : vGraph.edges()) {
         const auto [from, to] = ventEndpoints_[slot];
         const auto& ep = vGraph[e];
-        const auto flow = trialFlows ? (*trialFlows)[slot] :
-            HumidityBranchFlow{ep.flow_rate, ep.advection_density_ratio};
-        ++slot;
+        const std::size_t flowSlot = slot++;
         if (!ep.current_enabled || from >= nV || to >= nV) continue;
 
         // 空調に接する枝も湿気移流に含める。暖房・停止の過乾燥防止は
@@ -192,12 +190,13 @@ void HumidityNetwork::assembleVentilationTerms(const Graph& vGraph, HumidityNetw
         // 異室回路で水分が保存されない。
         addVentNeighbor(from, to);
 
-        const double f = flow.volume; // [m3/s]
+        const double f = trialFlows ? (*trialFlows)[flowSlot].volume : ep.flow_rate; // [m3/s]
         if (f == 0.0) continue;
 
         Vertex src = from;
         Vertex dst = to;
-        double mDot = f * PhysicalConstants::DENSITY_DRY_AIR * flow.densityRatio; // [kg/s]
+        const double ratio = trialFlows ? (*trialFlows)[flowSlot].densityRatio : ep.advection_density_ratio;
+        double mDot = f * PhysicalConstants::DENSITY_DRY_AIR * ratio; // [kg/s]
         if (mDot < 0.0) {
             mDot = -mDot;
             std::swap(src, dst);
@@ -240,7 +239,7 @@ void HumidityNetwork::assembleMaterialTerms(const Graph& tGraph, HumidityNetwork
 
 void HumidityNetwork::selectHumidityRows(const Graph& tGraph, const Graph& vGraph,
                                          HumidityNetworkTerms& terms,
-                                         const std::vector<HumidityBranchFlow>* trialFlows) const {
+                                         const std::vector<TrialVentilationFlow>* trialFlows) const {
     // 除湿時だけ supplyX を固定。暖房・停止・乾きコイルは同じ線形系で
     // 混合湿度を解き、還気循環による水分の消失を防ぐ。
     for (Vertex v : moistureNodes_) {
