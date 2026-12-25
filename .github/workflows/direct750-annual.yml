@@ -1,0 +1,189 @@
+name: Direct AUTO band annual physical comparison
+on:
+  push:
+    branches: ["validation/750-direct-auto-band"]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 517f82fb3f99c0c56f5fbbaaab77e9711e77e8d5
+          path: base
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 1a3e1c2161500d8f0df726781191b1728e417c28
+          path: head
+          persist-credentials: false
+      - name: Build pinned solvers
+        run: |
+          set -euo pipefail
+          bash base/engine/scripts/install_solver_apt_deps.sh
+          for version in base head; do
+            cmake -S "$version/engine/solver" -B "$version/build-release" -DCMAKE_BUILD_TYPE=Release -DVTSIMNX_BUILD_CPP_TESTS=OFF -DVTSIMNX_ENABLE_KLU=ON
+            cmake --build "$version/build-release" --parallel 3 --target vtsimnx_solver
+            mkdir -p "binaries/$version"
+            cp "$version/engine/build/vtsimnx_solver" "binaries/$version/"
+            sha256sum "binaries/$version/vtsimnx_solver"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: direct-auto-band-binaries
+          path: binaries/
+          if-no-files-found: error
+  annual:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [ac4, 05p]
+        method: [sensible, enthalpy]
+    env:
+      PYTHONPATH: ".:engine"
+      PYTHONHASHSEED: "0"
+      OMP_NUM_THREADS: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+      SYSTEM: ${{ matrix.system }}
+      METHOD: ${{ matrix.method }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          name: direct-auto-band-binaries
+          path: binaries
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50784201444
+          name: pinned-tokyo-weather
+          path: .
+      - name: Setup runtime
+        run: |
+          set -euo pipefail
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources || true
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libklu2 time
+          python -m pip install ".[dev,engine]"
+          chmod +x binaries/*/vtsimnx_solver
+      - name: Compare annual AUTO results and independent physics
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import hashlib,json,os,subprocess,tempfile,time
+          from pathlib import Path
+          import numpy as np
+          from scripts.paired_tokyo import verify_weather,digest,pressure_counts
+          from scripts.verify_tokyo_matrix import prepare,tokyo_annual,audit
+          verify_weather()
+          system=os.environ["SYSTEM"]
+          moist=os.environ["METHOD"]=="enthalpy"
+          model=prepare(tokyo_annual.weather(),system,6,1)
+          sim=model["simulation"]
+          sim.setdefault("coupling",{})["moist_enthalpy_enabled"]=moist
+          sim.setdefault("log",{})["verbosity"]=0
+          for unit in model["nodes"]:
+              if unit["type"]=="aircon":
+                  unit.pop("pre_temp",None)
+                  unit.update(heating_setpoint=20.,cooling_setpoint=27.,mode=[3]*9168,control_mode="temperature_priority")
+          data=json.dumps(model,ensure_ascii=False,allow_nan=False).encode()
+          outpath=Path("annual-comparison.json")
+          row=dict(input_sha256=hashlib.sha256(data).hexdigest(),system=system,grade=6,gap=1,method=os.environ["METHOD"])
+          def save():
+              outpath.write_text(json.dumps(row,ensure_ascii=False,indent=2,allow_nan=False))
+          env={k:v for k,v in os.environ.items() if not k.startswith("VTSIMNX_")}
+          with tempfile.TemporaryDirectory() as td:
+              paths={}
+              schemas={}
+              for label in ("base","head"):
+                  root=Path(td,label)
+                  root.mkdir()
+                  exe=Path("binaries",label,"vtsimnx_solver").resolve(strict=True)
+                  (root/"input.json").write_bytes(data)
+                  start=time.monotonic()
+                  with (root/"err.txt").open("wb") as errors:
+                      proc=subprocess.run(["/usr/bin/time","-f","%M","-o","rss.txt",str(exe),"input.json","out.json"],env=env,cwd=root,stdout=subprocess.DEVNULL,stderr=errors,timeout=1200)
+                  elapsed=time.monotonic()-start
+                  meta=json.loads((root/"out.json").read_bytes())
+                  row[label]=dict(seconds=elapsed,returncode=proc.returncode,status=meta.get("status"),error=meta.get("error"),error_code=meta.get("error_code"),metrics=meta.get("metrics",{}),timings={t["name"]:t["duration_ms"] for t in meta.get("timings",[]) if not t.get("meta")})
+                  if (root/"rss.txt").exists():
+                      row[label]["peak_rss_kib"]=int((root/"rss.txt").read_text().splitlines()[-1])
+                  save()
+                  if proc.returncode or meta["status"]!="ok":
+                      print("FAILED",label,row[label]["error"],(root/"err.txt").read_text(errors="replace")[-1500:],flush=True)
+                      raise RuntimeError(f"{label} did not converge")
+                  assert meta["metrics"]["solve_timesteps"]==9168
+                  art=root/meta["artifact_dir"]
+                  schema=json.loads((art/"schema.json").read_bytes())["series"]
+                  paths[label]=art
+                  schemas[label]=schema
+                  files={p.name:digest(p) for p in art.glob("*.f32.bin")}
+                  files["schema.json"]=digest(art/"schema.json")
+                  assert len(files)==30
+                  keys=schema["aircon_operating_mode"]["keys"]
+                  modes=np.memmap(art/"aircon.operating_mode.f32.bin",dtype="<f4",mode="r").reshape(9168,len(keys))
+                  assert np.isin(modes,[0,1,2]).all()
+                  audit_model=dict(model)
+                  audit_model["nodes"]=[dict(n,mode=modes[:,keys.index(n["key"])].astype(int).tolist()) if n["type"]=="aircon" else n for n in model["nodes"]]
+                  res=audit(audit_model,root/"out.json")
+                  roomkeys=[n["key"] for n in model["nodes"] if n.get("v",0)>0 and all(n.get(k) for k in ("calc_p","calc_t","calc_x"))]
+                  a= np.memmap(art/"thermal.temperature.f32.bin",dtype="<f4",mode="r").reshape(9168,-1)
+                  cols=schema["thermal_temperature"]["keys"]
+                  temperatures=np.asarray(a[408:,[cols.index(k) for k in roomkeys]],dtype=float)
+                  h=np.memmap(art/"aircon.sensible_heat.f32.bin",dtype="<f4",mode="r").reshape(9168,len(keys))[408:]
+                  latent=np.memmap(art/"aircon.latent_heat.f32.bin",dtype="<f4",mode="r").reshape(9168,len(keys))[408:]
+                  power=np.memmap(art/"aircon.power.f32.bin",dtype="<f4",mode="r").reshape(9168,len(keys))[408:]
+                  row[label].update(files=files,audit=res,pressure=pressure_counts(meta["metrics"],require_no_ceres=True),
+                      mode_hours={str(code):int((modes[408:]==code).sum()) for code in (0,1,2)},
+                      mode_days={str(code):int(np.any((modes[408:]==code).reshape(365,24,-1),axis=(1,2)).sum()) for code in (1,2)},
+                      sensible_heating_kWh=float(h[modes[408:]==1].sum(dtype=float)/1000),
+                      sensible_cooling_kWh=float(h[modes[408:]==2].sum(dtype=float)/1000),
+                      latent_cooling_kWh=float(latent[modes[408:]==2].sum(dtype=float)/1000),
+                      power_kWh=float(power.sum(dtype=float)/1000),
+                      room_temperature_minmax=[float(temperatures.min()),float(temperatures.max())])
+                  # Save before assertions so failed physical gates are inspectable.
+                  save()
+                  print(label,json.dumps({k:row[label][k] for k in ("seconds","peak_rss_kib","mode_hours","mode_days","sensible_heating_kWh","sensible_cooling_kWh","latent_cooling_kWh","power_kWh","room_temperature_minmax")}),flush=True)
+                  print(label,"balances",res["balances"],"unmet",res["unmet"],"peak_unmet",res["peak_unmet"],"supersat",res["supersat"],"air_excess",res["air_excess"],flush=True)
+                  print(label,"AUTO",meta["metrics"].get("auto_stop_trial"),meta["metrics"].get("auto_band"),flush=True)
+                  assert all(abs(x)<=y for x,y in zip(res["balances"],(.01,1e-8,1e-6))),res["balances"]
+                  assert res["supersat"]==0 and res["air_excess"]==0
+                  assert sum(v[m]["above_rating_plus_1mW_h"] for v in res["hvac"]["equipment"].values() for m in ("heating","cooling"))==0
+                  if label=="head":
+                      assert "auto_stop_trial" not in meta["metrics"]
+                      assert meta["metrics"]["auto_band"]["steps"]==9168
+              assert schemas["base"]==schemas["head"]
+              diff={}
+              for f in sorted(paths["base"].glob("*.f32.bin")):
+                  g=paths["head"]/f.name
+                  b=np.memmap(f,dtype="<f4",mode="r")
+                  h=np.memmap(g,dtype="<f4",mode="r")
+                  assert b.shape==h.shape
+                  finite=np.isfinite(b)&np.isfinite(h)
+                  error=np.abs(b[finite].astype(float)-h[finite].astype(float))
+                  diff[f.name]=dict(same=row["base"]["files"][f.name]==row["head"]["files"][f.name],max_abs=float(error.max(initial=0)),mean_abs=float(error.mean()) if error.size else 0.,nonfinite_mismatch=int((np.isfinite(b)!=np.isfinite(h)).sum()))
+              row["series_differences"]=diff
+              modes={label:np.memmap(paths[label]/"aircon.operating_mode.f32.bin",dtype="<f4",mode="r").reshape(9168,-1)[408:] for label in ("base","head")}
+              row["changed_mode_unit_hours"]=int((modes["base"]!=modes["head"]).sum())
+              row["room_temperature_max_abs_K"]=float(max(np.abs(np.asarray(np.memmap(paths["base"]/"thermal.temperature.f32.bin",dtype="<f4",mode="r").reshape(9168,-1)[408:,cols.index(k)],dtype=float)-np.asarray(np.memmap(paths["head"]/"thermal.temperature.f32.bin",dtype="<f4",mode="r").reshape(9168,-1)[408:,cols.index(k)],dtype=float)).max() for k in roomkeys))
+              save()
+              print("comparison",json.dumps({"changed_mode_unit_hours":row["changed_mode_unit_hours"],"room_temperature_max_abs_K":row["room_temperature_max_abs_K"],"series_differences":diff},ensure_ascii=False),flush=True)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: direct-auto-${{ matrix.system }}-${{ matrix.method }}
+          path: annual-comparison.json
+          if-no-files-found: warn
