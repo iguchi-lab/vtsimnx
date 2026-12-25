@@ -14,9 +14,6 @@
 #include <algorithm>
 #include <cstdint>
 
-#include <boost/graph/adjacency_list.hpp>
-#include <boost/range/iterator_range.hpp>
-
 ThermalNetwork::ThermalNetwork()
     : directTContext_(std::make_unique<ThermalSolverLinearDirect::detail::DirectTSolverContext>()) {}
 
@@ -34,7 +31,7 @@ Vertex ThermalNetwork::addNode(const VertexProperties& node) {
     props.name = node.key;  // nameフィールドにkeyの値を設定
 
     humidityObservationNodes_.reset();
-    Vertex v = boost::add_vertex(props, graph);
+    Vertex v = graph.addVertex(props);
     keyToVertex[node.key] = v;
     return v;
 }
@@ -54,7 +51,7 @@ void ThermalNetwork::addEdge(const EdgeProperties& edge) {
         }
         throw std::runtime_error(message);
     }
-    boost::add_edge(sourceIt->second, targetIt->second, edge, graph);
+    graph.addEdge(sourceIt->second, targetIt->second, edge);
     indexedGraph_ = nullptr;
     advectionIncidentCacheInitialized = false;
     advectionEdgesIncident.clear();
@@ -63,12 +60,12 @@ void ThermalNetwork::addEdge(const EdgeProperties& edge) {
 
 // ノード数を取得
 int ThermalNetwork::getNodeCount() const {
-    return static_cast<int>(boost::num_vertices(graph));
+    return static_cast<int>(graph.vertexCount());
 }
 
 // エッジ数を取得
 int ThermalNetwork::getEdgeCount() const {
-    return static_cast<int>(boost::num_edges(graph));
+    return static_cast<int>(graph.edgeCount());
 }
 
 // キーによるノードアクセス
@@ -83,7 +80,7 @@ const VertexProperties& ThermalNetwork::getNode(const std::string& key) const {
 const HumidityObservationNodes& ThermalNetwork::humidityObservationNodes() const {
     if (!humidityObservationNodes_) {
         HumidityObservationNodes nodes;
-        for (const auto v : boost::make_iterator_range(boost::vertices(graph))) {
+        for (const auto v : graph.vertices()) {
             const auto& n = graph[v];
             if (n.type == "normal" || n.type == "aircon" || n.type == "hrv")
                 nodes.air.push_back(v);
@@ -135,10 +132,10 @@ void ThermalNetwork::invalidateCaches() {
 const std::vector<Edge>& ThermalNetwork::advectionEdgesIncidentTo(Vertex v) const {
     if (!advectionIncidentCacheInitialized) {
         advectionEdgesIncident.clear();
-        for (auto e : boost::make_iterator_range(boost::edges(graph))) {
+        for (auto e : graph.edges()) {
             if (graph[e].getTypeCode() != EdgeProperties::TypeCode::Advection) continue;
-            const Vertex sv = boost::source(e, graph);
-            const Vertex tv = boost::target(e, graph);
+            const Vertex sv = graph.source(e);
+            const Vertex tv = graph.target(e);
             advectionEdgesIncident[sv].push_back(e);
             if (tv != sv) advectionEdgesIncident[tv].push_back(e);
         }
@@ -260,7 +257,7 @@ void ThermalNetwork::ensureTransferIndex() {
     if (indexedGraph_ == &graph) return;
     advectionById_.clear();
     transferSlots_.clear();
-    for (auto e : boost::make_iterator_range(boost::edges(graph))) {
+    for (auto e : graph.edges()) {
         const auto& ep = graph[e];
         if (ep.getTypeCode() == EdgeProperties::TypeCode::Advection) {
             advectionById_[ep.unique_id] = e;
@@ -272,11 +269,11 @@ void ThermalNetwork::ensureTransferIndex() {
 void ThermalNetwork::syncFlowRatesFromVentilationNetwork(const VentilationNetwork& ventNetwork) {
     ensureTransferIndex();
     const auto& ventGraph = ventNetwork.getGraph();
-    const auto count = boost::num_edges(ventGraph);
+    const auto count = ventGraph.edgeCount();
     const bool rebuild = transferSlots_.size() != count;
     if (rebuild) transferSlots_.resize(count);
     std::size_t i = 0;
-    for (auto edge : boost::make_iterator_range(boost::edges(ventGraph))) {
+    for (auto edge : ventGraph.edges()) {
         const auto& src = ventGraph[edge];
         auto& slot = transferSlots_[i++];
         // 換気側だけ同じ枝数で再構築されても、並列枝を取り違えない。
@@ -316,10 +313,10 @@ void ThermalNetwork::updatePropertiesForTimestep(long timestep) {
     if (!timestepUpdateCacheInitialized) {
         timestepUpdateVertices.clear();
         timestepUpdateEdges.clear();
-        for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
+        for (auto v : graph.vertices()) {
             if (graph[v].needsTimestepUpdate()) timestepUpdateVertices.push_back(v);
         }
-        for (auto e : boost::make_iterator_range(boost::edges(graph))) {
+        for (auto e : graph.edges()) {
             const auto& ep = graph[e];
             // 移流エッジは換気同期で flow_rate が入るため時系列更新は不要
             if (ep.getTypeCode() == EdgeProperties::TypeCode::Advection) continue;

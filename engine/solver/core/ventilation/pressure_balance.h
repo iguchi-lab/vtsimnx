@@ -79,7 +79,7 @@ inline BalanceMetrics computePressureUnknownBalanceMetrics(
         (massBalanceRelativeTolerance > 0.0) && (flows != nullptr);
     const auto incidentSums = useRelative ? incidentAbsoluteFlowSums(*flows)
                                           : std::unordered_map<std::string_view, double>{};
-    for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
+    for (auto v : graph.vertices()) {
         if (!graph[v].calc_p) {
             continue;
         }

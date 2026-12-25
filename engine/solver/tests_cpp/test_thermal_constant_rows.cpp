@@ -95,7 +95,7 @@ void build(ThermalNetwork& net) {
 
 EdgeProperties& edgeById(ThermalNetwork& net, const std::string& id) {
     auto& g = net.getGraph();
-    for (auto e : boost::make_iterator_range(boost::edges(g)))
+    for (auto e : g.edges())
         if (g[e].unique_id == id) return g[e];
     throw std::runtime_error("edge not found: " + id);
 }
@@ -145,7 +145,7 @@ void run(bool moist, bool condensed = false) {
         change();
         constants.useCondensedThermal = condensed;
         std::vector<double> before;
-        for (auto v : boost::make_iterator_range(boost::vertices(g))) before.push_back(g[v].current_t);
+        for (auto v : g.vertices()) before.push_back(g[v].current_t);
         ThermalSolverLinearDirect::solveTemperaturesLinearDirect(net, constants, log, reused);
         expectTrue((net.getLastThermalMethod() == "Schur") == condensed, mode + label + ": method");
         if (condensed && (label == "aircon off" || label == "aircon on"))
@@ -154,7 +154,7 @@ void run(bool moist, bool condensed = false) {
             expectTrue(oldSchur && reused.schur != oldSchur, mode + label + ": wall factors rebuilt");
         constants.useCondensedThermal = false;
         std::vector<double> t;
-        for (auto v : boost::make_iterator_range(boost::vertices(g))) t.push_back(g[v].current_t);
+        for (auto v : g.vertices()) t.push_back(g[v].current_t);
         const double required = node("AC").required_heat_w;
         const double maxBalance = net.getLastThermalMaxBalance();
 

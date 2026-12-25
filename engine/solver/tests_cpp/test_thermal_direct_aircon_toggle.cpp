@@ -128,7 +128,7 @@ int main() {
 
     const auto solveFullBeforeFlow = stats.solveFull;
     EdgeProperties* adv = nullptr;
-    for (auto e : boost::make_iterator_range(boost::edges(flowCase.getGraph()))) {
+    for (auto e : flowCase.getGraph().edges()) {
         if (flowCase.getGraph()[e].unique_id == "adv") adv = &flowCase.getGraph()[e];
     }
     expectTrue(adv != nullptr, "advection edge found");

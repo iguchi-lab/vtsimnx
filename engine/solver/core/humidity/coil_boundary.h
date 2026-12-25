@@ -6,7 +6,6 @@
 #include "aircon/aircon_latent.h"
 #include "archenv/include/archenv.h"
 #include "core/humidity/humidity_coupling.h"
-#include <boost/range/iterator_range.hpp>
 #include <cmath>
 #include <optional>
 
@@ -19,7 +18,7 @@ struct CoilBoundary {
 
 inline std::optional<Vertex> singleWetCoilUnit(const Graph& graph, const HumidityNetworkTerms& terms) {
     std::optional<Vertex> unit;
-    for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
+    for (auto v : graph.vertices()) {
         if (graph[v].type != "aircon") continue;
         if (unit) return {};
         unit = v;

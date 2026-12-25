@@ -40,14 +40,14 @@ inline bool isAirCapacityEdge(const Graph& graph, Edge edge) {
     if (ep.getTypeCode() != EdgeProperties::TypeCode::Conductance) return false;
     return ep.subtype == "air_capacity" ||
            (ep.subtype == "capacity" &&
-            (graph[boost::target(edge, graph)].v > 0.0 ||
-             graph[boost::source(edge, graph)].v > 0.0));
+            (graph[graph.target(edge)].v > 0.0 ||
+             graph[graph.source(edge)].v > 0.0));
 }
 
 inline Vertex airVertexOfCapacityEdge(const Graph& graph, Edge edge) {
-    const Vertex tv = boost::target(edge, graph);
+    const Vertex tv = graph.target(edge);
     if (graph[tv].v > 0.0) return tv;
-    const Vertex sv = boost::source(edge, graph);
+    const Vertex sv = graph.source(edge);
     if (graph[sv].v > 0.0) return sv;
     // air_capacity で v 未設定のときは target を空気とみなす
     return tv;
@@ -55,8 +55,8 @@ inline Vertex airVertexOfCapacityEdge(const Graph& graph, Edge edge) {
 
 inline Vertex capacityRefVertexOfEdge(const Graph& graph, Edge edge) {
     const Vertex airV = airVertexOfCapacityEdge(graph, edge);
-    const Vertex sv = boost::source(edge, graph);
-    return (airV == sv) ? boost::target(edge, graph) : sv;
+    const Vertex sv = graph.source(edge);
+    return (airV == sv) ? graph.target(edge) : sv;
 }
 
 inline double airRhoVOverDt(const Graph& graph, Edge edge, const MoistAssembleContext& moist) {
@@ -100,8 +100,8 @@ inline void assembleTemperatureCoeffsAtNode(const Graph& graph,
     const auto& ep = graph[edge];
     if (!isActive(ep)) return;
 
-    const Vertex sv = boost::source(edge, graph);
-    const Vertex tv = boost::target(edge, graph);
+    const Vertex sv = graph.source(edge);
+    const Vertex tv = graph.target(edge);
     const auto tc = ep.getTypeCode();
     const bool moistOn = moist != nullptr && moist->enabled;
 
@@ -186,8 +186,8 @@ inline void assembleMoistConstRhsAtNode(const Graph& graph,
     if (!moist.enabled || !isActive(graph[edge])) return;
 
     const auto& ep = graph[edge];
-    const Vertex sv = boost::source(edge, graph);
-    const Vertex tv = boost::target(edge, graph);
+    const Vertex sv = graph.source(edge);
+    const Vertex tv = graph.target(edge);
     const auto tc = ep.getTypeCode();
     const double Lv = archenv::LATENT_HEAT_VAPORIZATION;
 
@@ -238,7 +238,7 @@ inline void assembleEdgeAtNode(const Graph& graph,
         assembleMoistConstRhsAtNode(graph, edge, v, f, addRhs, *moist);
     }
 
-    const Vertex sv = boost::source(edge, graph);
+    const Vertex sv = graph.source(edge);
     const auto tc = ep.getTypeCode();
     if (tc == EdgeProperties::TypeCode::HeatGeneration) {
         const double q = ep.current_heat_generation;
@@ -262,8 +262,8 @@ inline EdgePostprocessEval evaluatePostprocess(const Graph& graph,
                                                const MoistAssembleContext* moist = nullptr) {
     EdgePostprocessEval r;
     const auto& ep = graph[e];
-    const Vertex sv = boost::source(e, graph);
-    const Vertex tv = boost::target(e, graph);
+    const Vertex sv = graph.source(e);
+    const Vertex tv = graph.target(e);
 
     if (!isActive(ep)) return r;
     r.active = true;
@@ -335,8 +335,8 @@ inline void accumulateBalanceOnly(const Graph& graph,
                                   const MoistAssembleContext* moist = nullptr) {
     const EdgePostprocessEval r = evaluatePostprocess(graph, e, moist);
     if (!r.active) return;
-    heatBalance[static_cast<size_t>(boost::source(e, graph))] += r.addSrc;
-    heatBalance[static_cast<size_t>(boost::target(e, graph))] += r.addTgt;
+    heatBalance[static_cast<size_t>(graph.source(e))] += r.addSrc;
+    heatBalance[static_cast<size_t>(graph.target(e))] += r.addTgt;
 }
 
 // 後処理: heat_rate を更新し、熱収支ベクトルへ流入寄与を加算する。
@@ -347,8 +347,8 @@ inline void accumulatePostprocess(Graph& graph,
     const EdgePostprocessEval r = evaluatePostprocess(graph, e, moist);
     storePostprocessBreakdown(e, graph[e], r);
     if (!r.active) return;
-    heatBalance[static_cast<size_t>(boost::source(e, graph))] += r.addSrc;
-    heatBalance[static_cast<size_t>(boost::target(e, graph))] += r.addTgt;
+    heatBalance[static_cast<size_t>(graph.source(e))] += r.addSrc;
+    heatBalance[static_cast<size_t>(graph.target(e))] += r.addTgt;
 }
 
 } // namespace thermal_edge_physics

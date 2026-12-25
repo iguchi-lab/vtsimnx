@@ -37,8 +37,8 @@ std::optional<DirectReturnCircuit> directReturnCircuit(const Graph& graph,
         if (edge.getTypeCode() != EdgeProperties::TypeCode::Advection) return {};
         const double q = edge.flow_rate * edge.advection_density_ratio;
         if (!(q > 0.) || !std::isfinite(q)) return {};
-        if (boost::source(e, graph) == room) flow += q;
-        else if (boost::target(e, graph) == room) outlet += q;
+        if (graph.source(e) == room) flow += q;
+        else if (graph.target(e) == room) outlet += q;
         else return {};
     }
     if (!(flow > archenv::FLOW_RATE_MIN) || !std::isfinite(flow) || std::abs(flow - outlet) > 1e-9) return {};
@@ -406,8 +406,8 @@ void captureUnconstrainedTemperatureReference(ThermalNetwork& network) {
     auto& ctx = network.directTContext();
     const auto& graph = network.getGraph();
     ctx.temperatureReferenceGraph = &graph;
-    ctx.unconstrainedTemperatureReference.resize(boost::num_vertices(graph));
-    for (auto v : boost::make_iterator_range(boost::vertices(graph)))
+    ctx.unconstrainedTemperatureReference.resize(graph.vertexCount());
+    for (auto v : graph.vertices())
         ctx.unconstrainedTemperatureReference[v] = graph[v].current_t;
 }
 
@@ -418,8 +418,8 @@ void resetDirectTCacheStats() {
 
 void detail::ensureThermalTopology(ThermalNetwork& network, detail::DirectTSolverContext& ctx) {
     auto& graph = network.getGraph();
-    const size_t curV = boost::num_vertices(graph);
-    const size_t curE = boost::num_edges(graph);
+    const size_t curV = graph.vertexCount();
+    const size_t curE = graph.edgeCount();
 
     const bool needRebuildTopo =
         (!ctx.topology.initialized) ||
@@ -469,7 +469,7 @@ bool validateCurrentState(ThermalNetwork& network,
     // 枝の有効・無効は直前の熱計算から変わらないので、そのときの署名で控えの有無を決める。
     if (ctx.system.constantRows.matches(n, ctx.lastCoeffSigBreakdown.enableSig, topo.moist.enabled))
         acceptance.constantRows = &ctx.system.constantRows;
-    detail::postprocessAndReport(network, graph, topo, boost::num_vertices(graph), n,
+    detail::postprocessAndReport(network, graph, topo, graph.vertexCount(), n,
         constants, "accepted-state", logFile, std::chrono::high_resolution_clock::now(), ctx.stats,
         &acceptance);
     if (maxDefectKOut) *maxDefectKOut = acceptance.defectK;
@@ -531,7 +531,7 @@ void prepareMoistStorage(ThermalNetwork& network, const SimulationConstants& con
         // A dedicated air-storage edge already carries the full vapour term.
         // Do not add it again to the parallel lumped dry heat capacity.
         if (aircon::capacity::directCapacityEnabled()) {
-            storage.assign(boost::num_vertices(graph), false);
+            storage.assign(graph.vertexCount(), false);
             for (const auto& [air, edge] : ctx.topology.dedicatedAirEdges)
                 if (graph[edge].current_enabled) storage[air] = true;
         }
@@ -591,7 +591,7 @@ void solveTemperaturesLinearDirect(ThermalNetwork& network,
     ++ctx.stats.calls;
     auto startTime = std::chrono::high_resolution_clock::now();
     auto& graph = network.getGraph();
-    const size_t curV = boost::num_vertices(graph);
+    const size_t curV = graph.vertexCount();
     detail::ensureThermalTopology(network, ctx);
     const size_t n = ctx.topology.nodeNames.size();
     if (n == 0) {

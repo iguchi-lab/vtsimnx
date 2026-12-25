@@ -132,7 +132,6 @@ set(ALL_SOURCES
 
 # Compile numerical code once, and share it with the CLI and every C++ test.
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR}/../build)
-find_package(Boost REQUIRED)
 find_package(Eigen3 REQUIRED)
 option(VTSIMNX_ENABLE_KLU "Enable KLU backend for thermal direct solver" ON)
 option(VTSIMNX_ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
@@ -151,7 +150,7 @@ add_custom_target(vtsimnx_build_info
 add_dependencies(vtsimnx_core vtsimnx_build_info)
 target_include_directories(vtsimnx_core PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 
-target_link_libraries(vtsimnx_core PUBLIC Boost::boost Eigen3::Eigen)
+target_link_libraries(vtsimnx_core PUBLIC Eigen3::Eigen)
 target_compile_options(vtsimnx_core PRIVATE -Wall -Wextra)
 if(VTSIMNX_ENABLE_KLU)
     find_path(KLU_INCLUDE_DIR NAMES klu.h PATH_SUFFIXES suitesparse)
@@ -213,7 +212,7 @@ if(VTSIMNX_BUILD_CPP_TESTS)
     add_executable(vtsimnx_solver_cpp_test_pressure_native_assembly
         tests_cpp/test_pressure_native_assembly.cpp
         core/ventilation/pressure_newton.cpp)
-    target_link_libraries(vtsimnx_solver_cpp_test_pressure_native_assembly PRIVATE Boost::boost Eigen3::Eigen)
+    target_link_libraries(vtsimnx_solver_cpp_test_pressure_native_assembly PRIVATE Eigen3::Eigen)
     target_compile_options(vtsimnx_solver_cpp_test_pressure_native_assembly PRIVATE -Wall -Wextra)
     add_test(NAME vtsimnx_solver_cpp_test_pressure_native_assembly
         COMMAND vtsimnx_solver_cpp_test_pressure_native_assembly)
@@ -223,6 +222,7 @@ if(VTSIMNX_BUILD_CPP_TESTS)
     add_test(NAME vtsimnx_solver_cpp_test_pressure_result_standalone
         COMMAND vtsimnx_solver_cpp_test_pressure_result_standalone)
     set(SOLVER_CPP_TESTS
+        network_graph
         flow_math
         dry_coupling
         refrigerant_calculator

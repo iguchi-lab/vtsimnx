@@ -10,8 +10,8 @@ namespace {
 // edge が vertex へ与える流入 [W] を返す
 double edgeHeatIntoVertex(const Graph& graph, Edge e, Vertex v, double heatRate) {
     const auto& ep = graph[e];
-    const Vertex sv = boost::source(e, graph);
-    const Vertex tv = boost::target(e, graph);
+    const Vertex sv = graph.source(e);
+    const Vertex tv = graph.target(e);
     if (ep.getTypeCode() == EdgeProperties::TypeCode::Advection) {
         if (ep.flow_rate > 0.0) {
             return (tv == v) ? heatRate : 0.0;
@@ -28,7 +28,7 @@ double edgeHeatIntoVertex(const Graph& graph, Edge e, Vertex v, double heatRate)
 }
 
 bool edgeTouchesVertex(const Graph& graph, Edge e, Vertex v) {
-    return boost::source(e, graph) == v || boost::target(e, graph) == v;
+    return graph.source(e) == v || graph.target(e) == v;
 }
 
 // 還気→吹出の符号付き顕熱 [W]
@@ -51,10 +51,10 @@ double coilSignedSensibleHeatW(const Graph& graph,
     // equation uses reference density and the uncorrected fan volume.
     const auto processFlow = [&](Vertex from, Vertex to) {
         double flow = 0.0;
-        for (auto e : boost::make_iterator_range(boost::out_edges(from, graph))) {
+        for (auto e : graph.outEdges(from)) {
             const auto& ep = graph[e];
             if (ep.getTypeCode() == EdgeProperties::TypeCode::Advection &&
-                boost::target(e, graph) == to) {
+                graph.target(e) == to) {
                 flow += thermal_moist_air::coilDutyFlow(ep.flow_rate,ep.advection_density_ratio,moistEnthalpy);
             }
         }
@@ -75,7 +75,7 @@ void accumulateEdgeBalances(Graph& graph, const TopologyCache& topo, size_t curV
                             bool storeBreakdown, const ConstantRowPlan* balancePlan,
                             std::vector<double>& heatBalance) {
     if (storeBreakdown) {
-        for (auto e : boost::make_iterator_range(boost::edges(graph))) {
+        for (auto e : graph.edges()) {
             thermal_edge_physics::accumulatePostprocess(graph, e, heatBalance, &topo.moist);
         }
     } else if (balancePlan) {
@@ -94,7 +94,7 @@ void accumulateEdgeBalances(Graph& graph, const TopologyCache& topo, size_t curV
         }
     } else {
         const Graph& constGraph = graph;
-        for (auto e : boost::make_iterator_range(boost::edges(constGraph))) {
+        for (auto e : constGraph.edges()) {
             thermal_edge_physics::accumulateBalanceOnly(constGraph, e, heatBalance, &topo.moist);
         }
     }

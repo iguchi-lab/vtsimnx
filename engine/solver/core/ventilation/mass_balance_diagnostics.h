@@ -6,8 +6,6 @@
 #include "core/ventilation/pressure_balance.h"
 #include "core/ventilation/pressure_solver.h"
 
-#include <boost/range/iterator_range.hpp>
-
 #include <cmath>
 #include <cstddef>
 #include <string>
@@ -38,7 +36,7 @@ inline MassBalanceDiagnostics computeUpwindMassBalanceDiagnostics(
         const BranchFlowRateMap& branchFlows) {
     MassBalanceDiagnostics out;
     std::unordered_map<std::string, double> throughput;
-    for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
+    for (auto v : graph.vertices()) {
         if (!graph[v].calc_p) continue;
         out.volumeBalances[graph[v].key] = 0.0;
         out.massBalances[graph[v].key] = 0.0;
@@ -53,15 +51,15 @@ inline MassBalanceDiagnostics computeUpwindMassBalanceDiagnostics(
         throughput[key] += 0.5 * std::abs(m);
     };
 
-    for (auto e : boost::make_iterator_range(boost::edges(graph))) {
+    for (auto e : graph.edges()) {
         const auto it = branchFlows.find(graph[e].unique_id);
         if (it == branchFlows.end()) {
             out.complete = false;
             continue;
         }
         const double q = it->second;
-        const auto sv = boost::source(e, graph);
-        const auto tv = boost::target(e, graph);
+        const auto sv = graph.source(e);
+        const auto tv = graph.target(e);
         if (!std::isfinite(q)) {
             out.finite = false;
             continue;
@@ -76,7 +74,7 @@ inline MassBalanceDiagnostics computeUpwindMassBalanceDiagnostics(
         accumulate(graph[tv].key, 1.0, q, m);
     }
 
-    for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
+    for (auto v : graph.vertices()) {
         if (!graph[v].calc_p) continue;
         const std::string& key = graph[v].key;
         const double rv = out.volumeBalances[key];

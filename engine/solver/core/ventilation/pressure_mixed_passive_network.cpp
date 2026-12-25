@@ -5,8 +5,6 @@
 #include "core/ventilation/pressure_flow_eval.h"
 #include "network/ventilation_network.h"
 #include "utils/utils.h"
-
-#include <boost/range/iterator_range.hpp>
 #include <algorithm>
 #include <cmath>
 #include <iomanip>
@@ -21,7 +19,7 @@ NativeMixedPassiveTrial tryNativeMixedPassive(
     NativeMixedPassiveTrial trial;
     const auto& graph = network.getGraph();
     const auto& indices = setup.vertexToParameterIndexVec;
-    const auto n = boost::num_vertices(graph);
+    const auto n = graph.vertexCount();
     if (indices.size() != n) return trial;
     MixedPassiveProblem model;
     model.pressures = flow.extractVertexPressures(setup.pressures, indices);
@@ -34,8 +32,8 @@ NativeMixedPassiveTrial tryNativeMixedPassive(
     }
     const bool mass = flow_curve::massBalance();
     using FlowCalculation::FlowLaw;
-    for (auto edge : boost::make_iterator_range(boost::edges(graph))) {
-        const auto s = boost::source(edge, graph), t = boost::target(edge, graph);
+    for (auto edge : graph.edges()) {
+        const auto s = graph.source(edge), t = graph.target(edge);
         if (s == t || (model.fixed[s] && model.fixed[t])) continue;
         const auto& e = graph[edge];
         const auto law = FlowCalculation::resolveFlowLaw(e);

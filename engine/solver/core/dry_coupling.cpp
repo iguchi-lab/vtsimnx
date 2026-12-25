@@ -14,7 +14,6 @@
 #include "core/ventilation/mass_flow.h"
 #include "core/ventilation/pressure_solver.h"
 #include <Eigen/Dense>
-#include <boost/range/iterator_range.hpp>
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -191,9 +190,9 @@ struct Model {
     Recovery::Terms recoveryTerms(const std::string& from, const std::string& to) const {
         Recovery::Terms terms;
         std::size_t k = 0;
-        for (auto e : boost::make_iterator_range(boost::edges(vg))) {
-            const auto& a = vg[boost::source(e,vg)].key;
-            const auto& b = vg[boost::target(e,vg)].key;
+        for (auto e : vg.edges()) {
+            const auto& a = vg[vg.source(e)].key;
+            const auto& b = vg[vg.target(e)].key;
             if (a == from && b == to) terms.emplace_back(k,1.);
             else if (a == to && b == from) terms.emplace_back(k,-1.);
             ++k;
@@ -290,14 +289,14 @@ struct Model {
         if (!(rated > minimum && minimum > 0 && maximum > 0 && design > 0) ||
             !std::isfinite(rated + maximum + design)) return false;
         // Remote setpoint only. Direct connections use a different load definition.
-        for (auto e : boost::make_iterator_range(boost::edges(tg))) {
-            const auto& a = tg[boost::source(e,tg)].key;
-            const auto& b = tg[boost::target(e,tg)].key;
+        for (auto e : tg.edges()) {
+            const auto& a = tg[tg.source(e)].key;
+            const auto& b = tg[tg.target(e)].key;
             if ((a == ac.key && b == ac.set_node) || (b == ac.key && a == ac.set_node)) return false;
         }
         int supply = 0;
-        for (auto e : boost::make_iterator_range(boost::edges(vg))) {
-            auto a = boost::source(e,vg), b = boost::target(e,vg);
+        for (auto e : vg.edges()) {
+            auto a = vg.source(e), b = vg.target(e);
             if (vg[a].key == ac.key) {
                 if (vg[e].type == "fan" || vg[b].key == ac.in_node) return false;
                 ++supply;
@@ -333,7 +332,7 @@ struct Model {
         if (!(constants.timestep > 0) || !reducedMoistTopology(net)) return false;
         if (constants.ventilationMoistDensity &&
             !ventilation::flow_curve::runtimeTuning().massBalance) return false;
-        for (auto v : boost::make_iterator_range(boost::vertices(tg))) {
+        for (auto v : tg.vertices()) {
             const auto& node = tg[v];
             if (!std::isfinite(node.current_x) || node.current_x < 0.) return false;
         }
@@ -342,16 +341,16 @@ struct Model {
         if (!constants.moistEnthalpyEnabled) return true;
         const auto* xn = net.moistEnthalpyHumidityXn();
         const auto& airOnly = ctx.topology.vapourOnlyVertices;
-        if (!airOnly.empty() && (!xn || xn->size() < boost::num_vertices(tg) ||
+        if (!airOnly.empty() && (!xn || xn->size() < tg.vertexCount() ||
             ctx.temperatureReferenceGraph != &tg ||
-            ctx.unconstrainedTemperatureReference.size() < boost::num_vertices(tg))) return false;
-        for (auto edge : boost::make_iterator_range(boost::edges(tg))) {
+            ctx.unconstrainedTemperatureReference.size() < tg.vertexCount())) return false;
+        for (auto edge : tg.edges()) {
             if (!tg[edge].current_enabled || !thermal_edge_physics::isAirCapacityEdge(tg,edge)) continue;
             const auto air = thermal_edge_physics::airVertexOfCapacityEdge(tg,edge);
             const auto cap = thermal_edge_physics::capacityRefVertexOfEdge(tg,edge);
             if (tg[cap].calc_t || !xn || air >= xn->size()) return false;
         }
-        ThermalSolverLinearDirect::detail::prepareMoistStorage(net,constants,ctx,tg,boost::num_vertices(tg));
+        ThermalSolverLinearDirect::detail::prepareMoistStorage(net,constants,ctx,tg,tg.vertexCount());
         moist = ctx.topology.moist;
         return true;
     }
@@ -359,7 +358,7 @@ struct Model {
     bool prepareReducedHumidity(ThermalNetwork& net, const SimulationConstants& constants,
                                 HumidityNetwork* existing, const std::vector<double>* applied) {
         const auto* history=net.moistEnthalpyHumidityXn();
-        const size_t count=boost::num_vertices(tg);
+        const size_t count=tg.vertexCount();
         if (!history || history->size()!=count) return false;
         // Condensation rates and their energy terms are fixed within each
         // outer phase trial; buildTerms includes the same scheduled drain
@@ -374,7 +373,7 @@ struct Model {
         water->storage.assign(count,0.);
         auto& ctx=water->network.humiditySolverContext();
         ctx.xN=*history;
-        for (auto v : boost::make_iterator_range(boost::vertices(tg))) {
+        for (auto v : tg.vertices()) {
             water->base[v]=tg[v].current_x;
             if (!std::isfinite((*history)[v]) || (*history)[v]<0.) return false;
         }
@@ -385,12 +384,12 @@ struct Model {
         }
         // Use exactly the same storage coefficient and duplicate-capacity
         // suppression as the common DirectT assembly.
-        for (auto e : boost::make_iterator_range(boost::edges(tg))) {
+        for (auto e : tg.edges()) {
             if (!tg[e].current_enabled || !thermal_edge_physics::isAirCapacityEdge(tg,e)) continue;
             const auto air=thermal_edge_physics::airVertexOfCapacityEdge(tg,e);
             water->storage[air]+=thermal_edge_physics::airRhoVOverDt(tg,e,moist);
         }
-        for (auto v : boost::make_iterator_range(boost::vertices(tg)))
+        for (auto v : tg.vertices())
             if (tg[v].type == "layer" && water->storage[v] != 0.) return false;
         return true;
     }
@@ -529,10 +528,10 @@ struct Model {
 
     bool prepareWaterRows(const Vec& y, Evaluation& out) const {
         std::vector<HumidityBranchFlow> flow;
-        flow.reserve(boost::num_edges(vg));
+        flow.reserve(vg.edgeCount());
         out.flows.clear();
-        for (auto e : boost::make_iterator_range(boost::edges(vg))) {
-            const auto a=boost::source(e,vg), b=boost::target(e,vg);
+        for (auto e : vg.edges()) {
+            const auto a=vg.source(e), b=vg.target(e);
             const double pa=pi[a]>=0 ? y[pi[a]] : vg[a].current_p;
             const double pb=pi[b]>=0 ? y[pi[b]] : vg[b].current_p;
             double ratio;
@@ -746,10 +745,10 @@ struct Model {
         }
         // Before syncFlowRatesFromVentilationNetwork the schedule on the
         // thermal copy can be stale. Injection stays at the declared target.
-        for (auto edge : boost::make_iterator_range(boost::edges(vg))) {
+        for (auto edge : vg.edges()) {
             const double rate = thermal_edge_physics::vapourInjectionRate(vg[edge]);
             if (rate == 0.) continue;
-            add(plan.thermalIndex[boost::target(edge,vg)],
+            add(plan.thermalIndex[vg.target(edge)],
                 -rate * archenv::SPECIFIC_HEAT_WATER_VAPOR,
                 rate * archenv::LATENT_HEAT_VAPORIZATION);
         }
@@ -761,22 +760,22 @@ struct Model {
                        std::vector<bool>& touchesVent) {
         plan.extra = extra;
         plan.row.assign(extra.size(),-1);
-        pi.assign(boost::num_vertices(vg),-1);
+        pi.assign(vg.vertexCount(),-1);
         ti = pi;
         np = 0;
         const auto& keys = net.getKeyToVertex();
-        for (auto v : boost::make_iterator_range(boost::vertices(vg))) {
+        for (auto v : vg.vertices()) {
             auto it = keys.find(vg[v].key);
             if (it == keys.end()) return false;
             plan.thermalIndex.push_back(it->second);
             if (vg[v].calc_p) pi[v] = np++;
         }
-        for (auto e : boost::make_iterator_range(boost::edges(vg))) {
-            touchesVent[plan.thermalIndex[boost::source(e,vg)]] = true;
-            touchesVent[plan.thermalIndex[boost::target(e,vg)]] = true;
-            plan.ventilationLinks.emplace_back(boost::source(e,vg),boost::target(e,vg));
+        for (auto e : vg.edges()) {
+            touchesVent[plan.thermalIndex[vg.source(e)]] = true;
+            touchesVent[plan.thermalIndex[vg.target(e)]] = true;
+            plan.ventilationLinks.emplace_back(vg.source(e),vg.target(e));
         }
-        for (auto v : boost::make_iterator_range(boost::vertices(tg))) {
+        for (auto v : tg.vertices()) {
             plan.calculated.push_back(tg[v].calc_t);
             plan.layer.push_back(tg[v].type == "layer");
             plan.coil.push_back(tg[v].type == "aircon");
@@ -808,7 +807,7 @@ struct Model {
             // Replace the lagged source exactly once in this private trial.
             if (water && water->appliedPhaseHeat) full.b[i] -= water->appliedPhaseHeat->at(v);
         }
-        for (auto v : boost::make_iterator_range(boost::vertices(vg))) {
+        for (auto v : vg.vertices()) {
             const auto thermal = plan.thermalIndex[v];
             if (touchesVent[thermal]) ti[v] = row[thermal];
         }
@@ -830,9 +829,9 @@ struct Model {
     bool assembleHeatEdges() {
         const auto& row = plan.row;
         // Each parallel edge contributes separately; prepare() sums duplicate entries.
-        for (auto e : boost::make_iterator_range(boost::edges(tg))) {
+        for (auto e : tg.edges()) {
             const auto& ep = tg[e];
-            const auto a = boost::source(e,tg), b = boost::target(e,tg);
+            const auto a = tg.source(e), b = tg.target(e);
             // Wet trials never consume the dry RHS/postprocess cache.
             if (!water) rememberDryHeatEdge(e,a,b,ep);
             if (ep.type == "advection" || !ep.current_enabled) continue;
@@ -902,9 +901,9 @@ struct Model {
         const auto& ac = tg[coil];
         double inlet = 0., supply = 0.;
         unsigned inCount = 0, outCount = 0;
-        for (auto e : boost::make_iterator_range(boost::edges(vg))) {
-            const auto& a = vg[boost::source(e,vg)].key;
-            const auto& b = vg[boost::target(e,vg)].key;
+        for (auto e : vg.edges()) {
+            const auto& a = vg[vg.source(e)].key;
+            const auto& b = vg[vg.target(e)].key;
             if (a != ac.key && b != ac.key) continue;
             const auto& branch = vg[e];
             const double flow = branch.current_enabled ? branch.current_vol : 0.;
@@ -932,9 +931,9 @@ struct Model {
     bool fixedDuctSetting(Vertex coil) const {
         const auto& ac=tg[coil];
         int fans=0, outlets=0;
-        for (auto e : boost::make_iterator_range(boost::edges(vg))) {
-            const auto& a=vg[boost::source(e,vg)].key;
-            const auto& b=vg[boost::target(e,vg)].key;
+        for (auto e : vg.edges()) {
+            const auto& a=vg[vg.source(e)].key;
+            const auto& b=vg[vg.target(e)].key;
             if (a!=ac.key && b!=ac.key) continue;
             const auto& branch=vg[e];
             if (!branch.current_enabled || branch.current_humidity_generation!=0.) return false;
@@ -963,11 +962,11 @@ struct Model {
     }
 
     bool build(ThermalNetwork& net, Result& result, bool coupled, NewtonProfile* profile) {
-        for (auto e : boost::make_iterator_range(boost::edges(vg)))
+        for (auto e : vg.edges())
             if (FlowCalculation::resolveFlowLaw(vg[e]) == FlowCalculation::FlowLaw::Unknown) return false;
         const auto& keys = net.getKeyToVertex();
-        std::vector<bool> extra(boost::num_vertices(tg),false);
-        for (auto v : boost::make_iterator_range(boost::vertices(tg))) {
+        std::vector<bool> extra(tg.vertexCount(),false);
+        for (auto v : tg.vertices()) {
             const auto& unit = tg[v];
             if (unit.type == "aircon" &&
                 (!unit.calc_t || !coupled || (water &&
@@ -1388,10 +1387,10 @@ struct Model {
         ++result.evaluations;
         const int size = np+nt + (duct ? 2 : 0);
         Evaluation out{Vec::Zero(size), Mat::Zero(size,size), conductance, {}, 0, 0};
-        out.flows.reserve(boost::num_edges(vg));
+        out.flows.reserve(vg.edgeCount());
         out.residual.segment(np,nt) = conductance * y.segment(np,nt) - load;
-        if (!water) for (auto e : boost::make_iterator_range(boost::edges(vg))) {
-            const auto a = boost::source(e,vg), b = boost::target(e,vg);
+        if (!water) for (auto e : vg.edges()) {
+            const auto a = vg.source(e), b = vg.target(e);
             const int i = pi[a], j = pi[b];
             const double ta = ventilationTemperature(y,a);
             const double tb = ventilationTemperature(y,b);
@@ -1423,7 +1422,7 @@ struct Model {
     }
 
     bool checkFull(const Vec& y, const Evaluation& ev, Result& result, bool direct) {
-        if (direct) stagedFlows.reserve(boost::num_edges(vg));
+        if (direct) stagedFlows.reserve(vg.edgeCount());
         if (cache) {
             if (!cache->schur.expand(y.segment(np,nt),x)) return false;
         } else x.assign(y.data()+np, y.data()+np+nt);
@@ -1462,10 +1461,10 @@ struct Model {
         }
         // Wall recovery only fills eliminated temperatures. No ventilation
         // endpoint is eliminated, so its mass flow is exactly the evaluated one.
-        if (ev.flows.size() != boost::num_edges(vg)) return false;
+        if (ev.flows.size() != vg.edgeCount()) return false;
         std::size_t k = 0;
-        for (auto e : boost::make_iterator_range(boost::edges(vg))) {
-            const auto a = boost::source(e,vg), b = boost::target(e,vg);
+        for (auto e : vg.edges()) {
+            const auto a = vg.source(e), b = vg.target(e);
             const double ta = ti[a] >= 0 ? x[ti[a]] : vg[a].current_t;
             const double tb = ti[b] >= 0 ? x[ti[b]] : vg[b].current_t;
             const auto& f = ev.flows[k++];
@@ -1573,7 +1572,7 @@ struct DuctTrial {
     bool failedSetpoint = false;
 
     void restoreNetwork() {
-        for (auto v : boost::make_iterator_range(boost::vertices(model.vg)))
+        for (auto v : model.vg.vertices())
             if (model.pi[v] >= 0) y[model.pi[v]] = model.vg[v].current_p;
         for (int i=0; i<model.nt; ++i)
             y[model.np+i] = model.tg[model.retained[i]].current_t;
@@ -1659,8 +1658,8 @@ struct TrialCandidate {
         const auto& graph = model.vg;
         double flow = 0.;
         for (const auto& f : model.stagedFlows) {
-            const auto& a = graph[boost::source(f.edge,graph)].key;
-            const auto& b = graph[boost::target(f.edge,graph)].key;
+            const auto& a = graph[graph.source(f.edge)].key;
+            const auto& b = graph[graph.target(f.edge)].key;
             const double q=thermal_moist_air::coilDutyFlow(f.volume,f.ratio,equivalent);
             if (a==ac.in_node && b==ac.key && f.volume>0.) flow += q;
             if (b==ac.in_node && a==ac.key && f.volume<0.) flow -= q;
@@ -1672,7 +1671,7 @@ struct TrialCandidate {
         double out=0.;
         const auto& graph=model.vg;
         for (const auto& f : model.stagedFlows) {
-            if (graph[boost::source(f.edge,graph)].key!=ac.key) continue;
+            if (graph[graph.source(f.edge)].key!=ac.key) continue;
             if (f.volume<0.) return false;
             out+=f.volume*f.ratio;
         }
@@ -1833,7 +1832,7 @@ struct TrialCandidate {
                 const SimulationConstants& constants, bool direct) const {
         auto& graph = vent.getGraph();
         const int np = model.np;
-        for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
+        for (auto v : graph.vertices()) {
             if (model.pi[v]>=0) graph[v].current_p=y[model.pi[v]];
             if (model.ti[v]>=0) graph[v].current_t=y[np+model.ti[v]];
         }
@@ -1994,10 +1993,10 @@ bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
         const auto& plan = *ctx.dryAssembly;
         auto& vg = vent.getGraph();
         const auto& tg = thermal.getGraph();
-        for (auto v : boost::make_iterator_range(boost::vertices(vg)))
+        for (auto v : vg.vertices())
             vg[v].current_t = tg[plan.thermalIndex[v]].current_t;
         ThermalSolverLinearDirect::detail::postprocessAndReport(
-            thermal,thermal.getGraph(),ctx.topology,boost::num_vertices(thermal.getGraph()),
+            thermal,thermal.getGraph(),ctx.topology,thermal.getGraph().vertexCount(),
             ctx.topology.parameterIndexToVertex.size(),constants,"HVAC-Newton",logs,
             std::chrono::high_resolution_clock::now(),ctx.stats,nullptr,false,&plan.full.constantRows);
         if (!thermal.getLastThermalConverged()) {

@@ -4,8 +4,6 @@
 #include "simulation_coupling_control.h"
 #include "simulation_metrics.h"
 #include "simulation_timestep_state.h"
-
-#include <boost/range/iterator_range.hpp>
 #include <algorithm>
 #include <cmath>
 #include <optional>
@@ -28,16 +26,16 @@ struct PressureObservation {
     PressureObservation(CouplingProfile& p, const TimestepSolveMetrics& m, const Graph& g)
         : profile(p), pressureStart(m.pressureMs), thermalStart(m.thermalMs) {
         std::vector<double> temp, fixed, controls, seed;
-        for (auto v : boost::make_iterator_range(boost::vertices(g))) {
+        for (auto v : g.vertices()) {
             seed.push_back(g[v].current_p);
             if (!g[v].calc_p) fixed.push_back(g[v].current_p);
         }
-        for (auto e : boost::make_iterator_range(boost::edges(g))) {
+        for (auto e : g.edges()) {
             const auto& b = g[e];
             controls.push_back(b.current_enabled ? 1.0 : 0.0);
             if (!b.current_enabled) continue;
-            temp.push_back(g[boost::source(e,g)].current_t);
-            temp.push_back(g[boost::target(e,g)].current_t);
+            temp.push_back(g[g.source(e)].current_t);
+            temp.push_back(g[g.target(e)].current_t);
             controls.insert(controls.end(), {b.current_vol, b.p_max, b.p1, b.q_max, b.q1,
                 b.alpha, b.area, b.a, b.n, b.h_from, b.h_to, b.k_total, b.friction_factor,
                 b.length, b.diameter, b.zeta_total});
@@ -71,8 +69,8 @@ struct PressureObservation {
         if (refine) add("refined");
         if (!temperatureBand.empty()) add("deltaT/" + temperatureBand);
         std::vector<double> pressures, flows;
-        for (auto v : boost::make_iterator_range(boost::vertices(g))) pressures.push_back(g[v].current_p);
-        for (auto e : boost::make_iterator_range(boost::edges(g))) {
+        for (auto v : g.vertices()) pressures.push_back(g[v].current_p);
+        for (auto e : g.edges()) {
             flows.push_back(g[e].flow_rate);
             flows.push_back(g[e].advection_density_ratio);
         }
@@ -110,12 +108,12 @@ inline void traceCoupling(PressureObservation& observation, const VentilationNet
 
     const auto& g = vent.getGraph();
     const auto& prev = observation.previousFlows;
-    const bool comparable = inner > 1 && prev.size() == 2 * boost::num_edges(g);
+    const bool comparable = inner > 1 && prev.size() == 2 * g.edgeCount();
     if (comparable) {
         size_t i = 0;
-        for (auto e : boost::make_iterator_range(boost::edges(g))) {
-            const auto& a = g[boost::source(e, g)].key;
-            const auto& b = g[boost::target(e, g)].key;
+        for (auto e : g.edges()) {
+            const auto& a = g[g.source(e)].key;
+            const auto& b = g[g.target(e)].key;
             const auto& edge = g[e];
             const double change = edge.flow_rate - prev[i];
             i += 2;

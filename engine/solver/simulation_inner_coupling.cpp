@@ -32,8 +32,6 @@
 #include <string>
 #include <vector>
 
-#include <boost/range/iterator_range.hpp>
-
 namespace simulation {
 namespace {
 
@@ -82,7 +80,7 @@ using detail::updateLatentFromPhaseChange;
 using detail::CoupledDelta;
 
 std::string invalidStateDetail(const Graph& graph, bool temperature) {
-    for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
+    for (auto v : graph.vertices()) {
         const auto& node = graph[v];
         const double value = temperature ? node.current_t : node.current_x;
         if ((temperature ? node.calc_t : humiditySolveNode(node)) &&
@@ -510,7 +508,7 @@ CoupledDelta measureTrialChanges(InnerCouplingContext& ctx, detail::InnerCouplin
         if (ctx.constants.ventilationMoistDensity && ctx.constants.pressureCalc) {
             // HRV and supply nodes may have prescribed x, not calc_x.
             const auto& g = ctx.thermal.getGraph();
-            for (auto v : boost::make_iterator_range(boost::vertices(g)))
+            for (auto v : g.vertices())
                 delta.humidityChange = std::max(delta.humidityChange,
                     std::abs(g[v].current_x - snap.humidity[v]));
         }
@@ -558,8 +556,8 @@ bool finishCouplingTrial(InnerCouplingContext& ctx, detail::InnerCouplingState& 
             ctx.ventilation.syncTransportState(static_cast<const ThermalNetwork&>(ctx.thermal).nodeStateView());
             ventilation::flow_curve::applySimulationTuning(ctx.constants);
             const auto& g = ctx.ventilation.getGraph();
-            VertexPressures pressures(boost::num_vertices(g));
-            for (auto v : boost::make_iterator_range(boost::vertices(g))) pressures[v] = g[v].current_p;
+            VertexPressures pressures(g.vertexCount());
+            for (auto v : g.vertices()) pressures[v] = g[v].current_p;
             PressureFlowEval check(ctx.ventilation, ctx.logs);
             const auto accepted = check.evaluatePressureSolution(
                 pressures, ctx.constants.ventilationTolerance, false,
@@ -599,7 +597,7 @@ bool finishCouplingTrial(InnerCouplingContext& ctx, detail::InnerCouplingState& 
 bool capacityDependsOnHumidity(InnerCouplingContext& ctx) {
     if (!ctx.constants.humidityCalc || !aircon::capacity::directCapacityEnabled()) return false;
     const auto& g = ctx.thermal.getGraph();
-    for (auto v : boost::make_iterator_range(boost::vertices(g)))
+    for (auto v : g.vertices())
         if (g[v].type == "aircon" && g[v].on) {
             const auto& unit = g[v];
             if (aircon::capacity::heatingConstraintEligible(unit)) return true;
@@ -630,7 +628,7 @@ beta_coupling::TrialMode selectInnerTrialMode(InnerCouplingContext& ctx, std::si
 }
 
 bool hasActiveDuct(const Graph& graph) {
-    for (auto v : boost::make_iterator_range(boost::vertices(graph)))
+    for (auto v : graph.vertices())
         if (graph[v].type=="aircon" && graph[v].on && aircon::airflow::isDuctCentralModel(graph[v]))
             return true;
     return false;
@@ -756,7 +754,7 @@ void runDecoupledHumidityStep(InnerCouplingContext& ctx,
                         hrvFailure(ctx, humMeta, false, true, true, pass + 1));
     }
     if (heatSources != nullptr && latentCouplingActive(ctx.constants)) {
-        const size_t nV = static_cast<size_t>(boost::num_vertices(ctx.thermal.getGraph()));
+        const size_t nV = static_cast<size_t>(ctx.thermal.getGraph().vertexCount());
         detail::ensureHeatSourceVectors(*heatSources, nV);
         applyLatentHeatSources(
             latentCouplingModeFromConstants(ctx.constants),
@@ -790,7 +788,7 @@ void runInnerCoupling(InnerCouplingContext& ctx,
     const std::size_t minCouplingIters = forceMinTwoCouplingIters ? 2 : 1;
     const double dt = static_cast<double>(ctx.constants.timestep);
 
-    const size_t nV = static_cast<size_t>(boost::num_vertices(ctx.thermal.getGraph()));
+    const size_t nV = static_cast<size_t>(ctx.thermal.getGraph().vertexCount());
     detail::ensureHeatSourceVectors(heatSources, nV);
     state.heatSpeed.startup = ctx.startedOff && outerIteration == 1;
     const FanRetryPolicy fanPolicy(ctx);

@@ -117,9 +117,9 @@ PressureFallbackSolver::FallbackOuterAction PressureFallbackSolver::evaluateFall
         }
     }
 
-    VertexPressures restoredPressures(boost::num_vertices(g));
-    auto vr = boost::vertices(g);
-    for (auto v : boost::make_iterator_range(vr)) {
+    VertexPressures restoredPressures(g.vertexCount());
+    const auto& vr = g.vertices();
+    for (auto v : vr) {
         const auto& node = g[v];
         if (node.calc_p) {
             size_t idx = vToParamIdxFull[v];
@@ -197,8 +197,8 @@ PressureFallbackSolver::FallbackOuterAction PressureFallbackSolver::evaluateFall
     }
 
     state.prevPressureMap.clear();
-    auto vrB2 = boost::vertices(g);
-    for (auto v : boost::make_iterator_range(vrB2)) {
+    const auto& vrB2 = g.vertices();
+    for (auto v : vrB2) {
         const auto& node = g[v];
         if (node.calc_p) {
             size_t idx = vToParamIdxFull[v];

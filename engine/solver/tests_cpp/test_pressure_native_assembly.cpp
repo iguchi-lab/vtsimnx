@@ -22,7 +22,7 @@ int main() {
         ventilation::flow_curve::resetRuntimeTuningToDefaults();
         runtimeTuning().massBalance=mass; runtimeTuning().moistDensity=moist;
         Graph graph;
-        const Vertex a=boost::add_vertex(graph), b=boost::add_vertex(graph);
+        const Vertex a=graph.addVertex(), b=graph.addVertex();
         graph[a].key="a"; graph[b].key="b";
         graph[a].calc_p=true; graph[b].calc_p=floating;
         graph[a].current_t=20.; graph[b].current_t=30.;
@@ -34,7 +34,7 @@ int main() {
         std::vector<std::vector<Edge>> incident(2);
         auto add=[&](Vertex source,Vertex target,EdgeProperties ep) {
             ep.current_enabled=true;
-            auto e=boost::add_edge(source,target,ep,graph).first;
+            auto e=graph.addEdge(source, target, ep);
             incident[source].push_back(e); incident[target].push_back(e);
         };
         EdgeProperties gap{}; gap.type="gap"; gap.a=.002; gap.n=2.;

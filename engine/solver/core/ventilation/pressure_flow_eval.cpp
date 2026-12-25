@@ -6,8 +6,6 @@
 #include "network/ventilation_network.h"
 #include "utils/utils.h"
 #include "../archenv/include/archenv.h"
-
-#include <boost/range/iterator_range.hpp>
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -33,8 +31,8 @@ PressureMap PressureFlowEval::extractPressures(const std::vector<double>& pressu
     }
 
     const auto& graph = network_.getGraph();
-    auto vertex_range = boost::vertices(graph);
-    for (auto vertex : boost::make_iterator_range(vertex_range)) {
+    const auto& vertex_range = graph.vertices();
+    for (auto vertex : vertex_range) {
         const auto& properties = graph[vertex];
         if (!properties.calc_p) {
             pressureMap[properties.key] = properties.current_p;
@@ -47,8 +45,8 @@ VertexPressures PressureFlowEval::extractVertexPressures(
         const std::vector<double>& pressures,
         const std::vector<int>& vertexToParameterIndex) const {
     const auto& graph = network_.getGraph();
-    VertexPressures out(boost::num_vertices(graph), std::numeric_limits<double>::quiet_NaN());
-    for (auto vertex : boost::make_iterator_range(boost::vertices(graph))) {
+    VertexPressures out(graph.vertexCount(), std::numeric_limits<double>::quiet_NaN());
+    for (auto vertex : graph.vertices()) {
         const auto& properties = graph[vertex];
         if (!properties.calc_p) {
             out[vertex] = properties.current_p;
@@ -64,8 +62,8 @@ VertexPressures PressureFlowEval::extractVertexPressures(
 
 VertexPressures PressureFlowEval::vertexPressuresFromMap(const PressureMap& pressureMap) const {
     const auto& graph = network_.getGraph();
-    VertexPressures out(boost::num_vertices(graph), std::numeric_limits<double>::quiet_NaN());
-    for (auto vertex : boost::make_iterator_range(boost::vertices(graph))) {
+    VertexPressures out(graph.vertexCount(), std::numeric_limits<double>::quiet_NaN());
+    for (auto vertex : graph.vertices()) {
         const auto it = pressureMap.find(graph[vertex].key);
         if (it != pressureMap.end()) out[vertex] = it->second;
     }
@@ -75,7 +73,7 @@ VertexPressures PressureFlowEval::vertexPressuresFromMap(const PressureMap& pres
 PressureMap PressureFlowEval::toPressureMap(const VertexPressures& pressures) const {
     const auto& graph = network_.getGraph();
     PressureMap out;
-    for (auto vertex : boost::make_iterator_range(boost::vertices(graph))) {
+    for (auto vertex : graph.vertices()) {
         if (vertex < pressures.size()) out[graph[vertex].key] = pressures[vertex];
     }
     return out;
@@ -83,8 +81,8 @@ PressureMap PressureFlowEval::toPressureMap(const VertexPressures& pressures) co
 
 std::optional<double> PressureFlowEval::calculateFlowForEdge(const VertexPressures& pressures, Edge edge) const {
     const auto& graph = network_.getGraph();
-    auto sv = boost::source(edge, graph);
-    auto tv = boost::target(edge, graph);
+    auto sv = graph.source(edge);
+    auto tv = graph.target(edge);
     if (sv >= pressures.size() || tv >= pressures.size()) {
         return std::nullopt;
     }
@@ -117,19 +115,19 @@ PressureFlowEval::FlowComputationResult PressureFlowEval::calculateFlowRates(
 
     const auto& graph = network_.getGraph();
     const bool mass = ventilation::flow_curve::massBalance();
-    if (keepBranchFlows) result.branchFlows.reserve(boost::num_edges(graph));
+    if (keepBranchFlows) result.branchFlows.reserve(graph.edgeCount());
     auto& sums = network_.flowAggregation_;
-    sums.begin(boost::num_vertices(graph), boost::num_edges(graph));
-    for (auto v : boost::make_iterator_range(boost::vertices(graph))) sums.node(v, graph[v].key);
+    sums.begin(graph.vertexCount(), graph.edgeCount());
+    for (auto v : graph.vertices()) sums.node(v, graph[v].key);
     std::size_t index = 0;
-    for (auto e : boost::make_iterator_range(boost::edges(graph))) {
-        sums.edge(index++, boost::source(e, graph), boost::target(e, graph));
+    for (auto e : graph.edges()) {
+        sums.edge(index++, graph.source(e), graph.target(e));
     }
     sums.reset();
     index = 0;
-    for (auto edge : boost::make_iterator_range(boost::edges(graph))) {
-        const auto& sourceNode = graph[boost::source(edge, graph)];
-        const auto& targetNode = graph[boost::target(edge, graph)];
+    for (auto edge : graph.edges()) {
+        const auto& sourceNode = graph[graph.source(edge)];
+        const auto& targetNode = graph[graph.target(edge)];
         auto flowOpt = calculateFlowForEdge(pressures, edge);
         if (!flowOpt) {
             result.ok = false;
@@ -210,14 +208,14 @@ std::optional<std::map<std::string, double>> PressureFlowEval::calculateIndividu
     std::map<std::string, double> individualFlowRates;
 
     const auto& graph = network_.getGraph();
-    auto edge_range = boost::edges(graph);
+    const auto& edge_range = graph.edges();
 
-    for (auto edge : boost::make_iterator_range(edge_range)) {
+    for (auto edge : edge_range) {
         const auto& edgeData = graph[edge];
         auto flowOpt = calculateFlowForEdge(pressures, edge);
         if (!flowOpt) {
-            auto sourceVertex = boost::source(edge, graph);
-            auto targetVertex = boost::target(edge, graph);
+            auto sourceVertex = graph.source(edge);
+            auto targetVertex = graph.target(edge);
             writeDomainLog(logFile_, "圧力", "[ERROR] 個別風量評価失敗 - " + edgeData.unique_id +
                      " (" + graph[sourceVertex].key + " → " + graph[targetVertex].key + ")");
             return std::nullopt;

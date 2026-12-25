@@ -27,8 +27,6 @@
 #include "simulation_timestep_state.h"
 #include "transport/concentration_solver.h"
 #include "utils/utils.h"
-
-#include <boost/range/iterator_range.hpp>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -44,7 +42,7 @@ std::uint64_t airconStateSignature(const ThermalNetwork& thermal) {
     using thermal_linear_utils::fnv1a64_update;
     std::uint64_t h = 0;
     const auto& g = thermal.getGraph();
-    for (auto v : boost::make_iterator_range(boost::vertices(g))) {
+    for (auto v : g.vertices()) {
         const auto& n = g[v];
         if (n.getTypeCode() != VertexProperties::TypeCode::Aircon) continue;
         h = fnv1a64_update(h, static_cast<std::uint64_t>(static_cast<std::uint32_t>(v)));
@@ -214,7 +212,7 @@ namespace { struct RetryWithoutEarlyStop {}; }
 
 static void initializeAttemptHeatSources(simulation::Context& ctx, SeparatedHeatSources& heatSources) {
     ensureHeatSourceVectors(heatSources,
-                            static_cast<size_t>(boost::num_vertices(ctx.thermal.getGraph())));
+                            static_cast<size_t>(ctx.thermal.getGraph().vertexCount()));
     // タイムステップ開始時の heat_source を scheduled として保持
     captureScheduledHeatSources(ctx.thermal.getGraph(), heatSources);
     std::fill(heatSources.airconSensible.begin(), heatSources.airconSensible.end(), 0.0);
@@ -235,7 +233,7 @@ static void commitHeatSources(simulation::Context& ctx, const SeparatedHeatSourc
     if (simulation::latentCouplingActive(ctx.constants)) {
         ctx.thermal.setCarriedHumidityLatent(heatSources.humidityLatent);
         auto& graph = ctx.thermal.getGraph();
-        for (auto v : boost::make_iterator_range(boost::vertices(graph)))
+        for (auto v : graph.vertices())
             graph[v].heat_source = heatSources.scheduled[v];
     } else {
         ctx.thermal.clearCarriedHumidityLatent();

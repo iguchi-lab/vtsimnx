@@ -14,7 +14,7 @@ void testHumidityTrialCache() {
         HumidityNetwork network;
         auto& ctx = probe ? network.humidistatSolverContext() : network.humiditySolverContext();
         Graph graph;
-        const Vertex room = boost::add_vertex(graph), ac = boost::add_vertex(graph);
+        const Vertex room = graph.addVertex(), ac = graph.addVertex();
         graph[room].type = "normal"; graph[room].v = 50.; graph[room].calc_x = true;
         graph[ac].type = "aircon";
         HumidityNetworkTerms terms;
@@ -66,7 +66,7 @@ void testCoilWaterResponseAndRoot() {
     const double mass = .24, capacity = 60., xn = .018;
     for (double dt : {60., 300.}) for (bool dry : {false,true}) {
         Graph graph;
-        const Vertex room = boost::add_vertex(graph), ac = boost::add_vertex(graph);
+        const Vertex room = graph.addVertex(), ac = graph.addVertex();
         graph[room].type="normal"; graph[room].v=50.; graph[room].calc_x=true;
         graph[ac].type="aircon"; graph[ac].on=true;
         graph[ac].current_mode=AirconRequestedMode::Cooling;
@@ -131,7 +131,7 @@ void testReducedCoilSensitivity() {
     for (double dt : {60.,300.,3600.}) for (const std::string method : {"rh95","bf","coil_aoaf"})
         for (double xn : {.004,.018}) {
             Graph graph;
-            const Vertex room=boost::add_vertex(graph), ac=boost::add_vertex(graph);
+            const Vertex room=graph.addVertex(), ac=graph.addVertex();
             graph[room].type="normal"; graph[room].v=50.; graph[room].calc_x=true;
             auto& coil=graph[ac];
             coil.type="aircon"; coil.on=true; coil.current_mode=AirconRequestedMode::Cooling;
@@ -194,7 +194,7 @@ void testReducedCoolingFleetWater() {
         for (const std::string method : {"rh95","bf","coil_aoaf"})
             for (bool mixed : {false,true}) {
         Graph graph;
-        for (int i=0;i<2*n;++i) boost::add_vertex(graph);
+        for (int i=0;i<2*n;++i) graph.addVertex();
         HumidityNetworkTerms terms;
         terms.outSum.resize(2*n);
         terms.inflow.resize(2*n);

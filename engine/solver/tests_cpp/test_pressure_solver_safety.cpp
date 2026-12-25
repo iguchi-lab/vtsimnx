@@ -53,8 +53,8 @@ void testAcceptMassBalanceBoundary() {
 
 void testEdgeMutationGuardRestoreNormalAndException() {
     Graph g;
-    Vertex a = boost::add_vertex(g);
-    Vertex b = boost::add_vertex(g);
+    Vertex a = g.addVertex();
+    Vertex b = g.addVertex();
     g[a].key = "A";
     g[b].key = "B";
     EdgeProperties ep{};
@@ -62,10 +62,7 @@ void testEdgeMutationGuardRestoreNormalAndException() {
     ep.unique_id = "e1";
     ep.current_vol = 1.25;
     ep.current_enabled = false;
-    bool ok = false;
-    Edge e;
-    boost::tie(e, ok) = boost::add_edge(a, b, ep, g);
-    expectTrue(ok, "add_edge");
+    const Edge e = g.addEdge(a, b, ep);
 
     {
         ventilation::EdgeMutationGuard guard(g);
@@ -96,9 +93,9 @@ void testFixedPressureBoundaryExcludedFromAcceptance() {
     // room balance = 0, outside balances = ±q. 全ノード maxAbs は |q| だが
     // 計算ノードのみなら合格する。
     Graph g;
-    Vertex out1 = boost::add_vertex(g);
-    Vertex room = boost::add_vertex(g);
-    Vertex out2 = boost::add_vertex(g);
+    Vertex out1 = g.addVertex();
+    Vertex room = g.addVertex();
+    Vertex out2 = g.addVertex();
     g[out1].key = "outside";
     g[out1].calc_p = false;
     g[room].key = "room";
@@ -124,8 +121,8 @@ void testFixedPressureBoundaryExcludedFromAcceptance() {
 
 void testMissingCalcPBalanceRejected() {
     Graph g;
-    Vertex room = boost::add_vertex(g);
-    Vertex out = boost::add_vertex(g);
+    Vertex room = g.addVertex();
+    Vertex out = g.addVertex();
     g[room].key = "room";
     g[room].calc_p = true;
     g[out].key = "outside";
@@ -141,7 +138,7 @@ void testMissingCalcPBalanceRejected() {
 
 void testNonFiniteBalanceRejected() {
     Graph g;
-    Vertex room = boost::add_vertex(g);
+    Vertex room = g.addVertex();
     g[room].key = "room";
     g[room].calc_p = true;
 

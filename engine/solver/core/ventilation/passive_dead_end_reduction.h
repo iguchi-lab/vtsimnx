@@ -31,10 +31,10 @@ class PassiveDeadEndReduction {
 public:
     explicit PassiveDeadEndReduction(Graph& graph) : graph_(graph) {
         std::vector<Edge> activeEdges;
-        std::vector<std::vector<std::size_t>> incident(boost::num_vertices(graph));
+        std::vector<std::vector<std::size_t>> incident(graph.vertexCount());
         std::vector<std::size_t> degree(incident.size(), 0);
         std::vector<Vertex> pending;
-        for (auto e : boost::make_iterator_range(boost::edges(graph))) {
+        for (auto e : graph.edges()) {
             const auto& edge = graph[e];
             if (!edge.current_enabled ||
                 (FlowCalculation::isFixedVolumeFlowEdge(edge) && edge.current_vol == 0.0) ||
@@ -42,13 +42,13 @@ public:
                  edge.q_max == 0.0 && edge.q1 == 0.0)) continue;
             const auto index = activeEdges.size();
             activeEdges.push_back(e);
-            for (auto v : {boost::source(e, graph), boost::target(e, graph)}) {
+            for (auto v : {graph.source(e), graph.target(e)}) {
                 incident[v].push_back(index);
                 ++degree[v];
             }
         }
         std::vector<bool> removed(activeEdges.size(), false);
-        for (auto v : boost::make_iterator_range(boost::vertices(graph)))
+        for (auto v : graph.vertices())
             if (degree[v] == 1) pending.push_back(v);
         for (std::size_t i = 0; i < pending.size(); ++i) {
             const auto v = pending[i];
@@ -60,8 +60,8 @@ public:
                 if (FlowCalculation::isFixedVolumeFlowEdge(edge) ||
                     (edge.type != "simple_opening" && edge.type != "gap" &&
                      edge.type != "pressure_loss")) continue;
-                const auto source = boost::source(e, graph);
-                const auto target = boost::target(e, graph);
+                const auto source = graph.source(e);
+                const auto target = graph.target(e);
                 leaves_.push_back({v, source == v ? target : source, e});
                 removed[index] = true;
                 for (auto endpoint : {source, target})
@@ -72,9 +72,9 @@ public:
         // connected components. Fixed nodes are terminals, not bridges.
         // This deliberately excludes any prescribed nonzero transfer,
         // fan, elevation head, or second fixed pressure boundary.
-        const Vertex noAnchor=boost::num_vertices(graph);
+        const Vertex noAnchor=graph.vertexCount();
         std::vector<bool> seen(incident.size(),false), edgeSeen(activeEdges.size(),false);
-        for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
+        for (auto v : graph.vertices()) {
             if (!graph[v].calc_p || !degree[v] || seen[v]) continue;
             FlatComponent component{noAnchor, {v}, {}};
             bool eligible=true;
@@ -90,7 +90,7 @@ public:
                         (edge.type!="simple_opening" && edge.type!="gap" && edge.type!="pressure_loss") ||
                         edge.h_from!=0. || edge.h_to!=0.) eligible=false;
                     component.edges.push_back(e);
-                    const auto a=boost::source(e,graph), b=boost::target(e,graph);
+                    const auto a=graph.source(e), b=graph.target(e);
                     const auto other=a==u ? b : a;
                     if (graph[other].calc_p) {
                         if (!seen[other]) {
@@ -148,7 +148,7 @@ public:
         }
         for (auto it = leaves_.rbegin(); it != leaves_.rend(); ++it) {
             const auto& edge = graph_[it->edge];
-            const bool isSource = boost::source(it->edge, graph_) == it->vertex;
+            const bool isSource = graph_.source(it->edge) == it->vertex;
             const double leafHead = ventilation::pressureDensity(graph_[it->vertex].current_t, graph_[it->vertex].current_x) *
                 archenv::GRAVITY * (isSource ? edge.h_from : edge.h_to);
             const double parentHead = ventilation::pressureDensity(graph_[it->parent].current_t, graph_[it->parent].current_x) *

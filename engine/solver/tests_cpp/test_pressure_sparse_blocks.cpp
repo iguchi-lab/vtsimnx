@@ -33,7 +33,7 @@ struct Network {
     std::vector<double> density;
     explicit Network(int n) : indices(n), incident(n), pressures(n), density(n) {
         for (int i = 0; i < n; ++i) {
-            auto v = boost::add_vertex(graph);
+            auto v = graph.addVertex();
             indices[i] = i;
             pressures[i] = 20.0 - i * 0.1;
             graph[v].current_p = pressures[i];
@@ -46,7 +46,7 @@ struct Network {
         ep.type = fixed ? "fixed_flow" : "gap";
         ep.a = .002; ep.n = 2.0; ep.current_vol = .03;
         ep.h_from = ep.h_to = .5;
-        auto e = boost::add_edge(s, t, ep, graph).first;
+        auto e = graph.addEdge(s, t, ep);
         incident[s].push_back(e); incident[t].push_back(e);
         return e;
     }

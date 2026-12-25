@@ -57,18 +57,18 @@ bool updateDuctCentralCircuitFixedFlows(VentilationNetwork& ventNetwork,
     // 目標 0 への極小残差は更新しない（0.00→0.00 の再計算ループ防止）。
 
     struct Cand {
-        Graph::edge_descriptor edge;
+        Edge edge;
         std::string source;
         std::string target;
         std::string subtype;
     };
     std::vector<Cand> cands;
     bool anyAirconSubtype = false;
-    for (auto e : boost::make_iterator_range(boost::edges(graph))) {
+    for (auto e : graph.edges()) {
         auto& edge = graph[e];
         if (edge.type != "fixed_flow") continue;
-        const std::string source = graph[boost::source(e, graph)].key;
-        const std::string target = graph[boost::target(e, graph)].key;
+        const std::string source = graph[graph.source(e)].key;
+        const std::string target = graph[graph.target(e)].key;
         if (source != airconNode && target != airconNode) continue;
         Cand c;
         c.edge = e;
@@ -182,12 +182,12 @@ bool updateDuctCentralFanAffinity(VentilationNetwork& ventNetwork,
     if (airconNode.empty()) return false;
 
     auto& graph = ventNetwork.getGraph();
-    std::vector<Graph::edge_descriptor> fans;
-    for (auto e : boost::make_iterator_range(boost::edges(graph))) {
+    std::vector<Edge> fans;
+    for (auto e : graph.edges()) {
         auto& edge = graph[e];
         if (edge.type != "fan" || edge.subtype != "aircon") continue;
-        const std::string source = graph[boost::source(e, graph)].key;
-        const std::string target = graph[boost::target(e, graph)].key;
+        const std::string source = graph[graph.source(e)].key;
+        const std::string target = graph[graph.target(e)].key;
         if (source != airconNode && target != airconNode) continue;
         fans.push_back(e);
     }
@@ -293,7 +293,7 @@ bool retryHeatingFan(VentilationNetwork& ventNetwork,
                      const std::string* driftingOutlet) {
     if (!search.ownsSpeed()) return false;
     auto& ventGraph = ventNetwork.getGraph();
-    for (auto v : boost::make_iterator_range(boost::vertices(thermalGraph))) {
+    for (auto v : thermalGraph.vertices()) {
         const auto& node = thermalGraph[v];
         if (node.getTypeCode() != VertexProperties::TypeCode::Aircon ||
             !isDuctCentralModel(node) || !node.on ||
@@ -302,22 +302,22 @@ bool retryHeatingFan(VentilationNetwork& ventNetwork,
             !std::isfinite(node.current_t) || (!driftingOutlet && node.current_t <= maximumTemperature) ||
             !std::isfinite(node.required_heat_w) || node.required_heat_w <= 0.0) continue;
 
-        for (auto e : boost::make_iterator_range(boost::edges(ventGraph))) {
+        for (auto e : ventGraph.edges()) {
             auto& fan = ventGraph[e];
             if (fan.type != "fan" || fan.subtype != "aircon" ||
                 !fan.fan_curve_rated || !(fan.q_max_rated > 0.0)) continue;
-            if (ventGraph[boost::source(e, ventGraph)].key != node.key &&
-                ventGraph[boost::target(e, ventGraph)].key != node.key) continue;
+            if (ventGraph[ventGraph.source(e)].key != node.key &&
+                ventGraph[ventGraph.target(e)].key != node.key) continue;
 
             // The fan can be on the return side, with a separate pressure
             // loss branch from the unit to its supply outlet.
             if (driftingOutlet) {
                 if (!fan.current_enabled) continue;
-                const auto edges = boost::make_iterator_range(boost::edges(ventGraph));
+                const auto& edges = ventGraph.edges();
                 const bool outletMatches = std::any_of(edges.begin(), edges.end(), [&](auto duct) {
                     return ventGraph[duct].subtype == "aircon" && ventGraph[duct].current_enabled &&
-                        ventGraph[boost::source(duct, ventGraph)].key == node.key &&
-                        ventGraph[boost::target(duct, ventGraph)].key == *driftingOutlet;
+                        ventGraph[ventGraph.source(duct)].key == node.key &&
+                        ventGraph[ventGraph.target(duct)].key == *driftingOutlet;
                 });
                 if (!outletMatches) continue;
             }
@@ -342,7 +342,7 @@ std::string oppositeModeOutletAircon(const ThermalNetwork& thermal,
                                      double temperatureAbsMax) {
     const auto& graph = thermal.getGraph();
     const auto& ducts = ventilation.getGraph();
-    for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
+    for (auto v : graph.vertices()) {
         const auto& unit = graph[v];
         if (unit.getTypeCode() != VertexProperties::TypeCode::Aircon || !unit.on ||
             (unit.current_mode != AirconRequestedMode::Heating &&
@@ -359,9 +359,9 @@ std::string oppositeModeOutletAircon(const ThermalNetwork& thermal,
 
         const auto source = ventilation.getKeyToVertex().find(unit.key);
         if (source == ventilation.getKeyToVertex().end()) continue;
-        for (auto edge : boost::make_iterator_range(boost::out_edges(source->second, ducts))) {
+        for (auto edge : ducts.outEdges(source->second)) {
             if (ducts[edge].subtype != "aircon" || !ducts[edge].current_enabled) continue;
-            const auto outlet = thermal.getKeyToVertex().find(ducts[boost::target(edge, ducts)].key);
+            const auto outlet = thermal.getKeyToVertex().find(ducts[ducts.target(edge)].key);
             if (outlet != thermal.getKeyToVertex().end() && oppositeExtreme(graph[outlet->second]))
                 return unit.key;
         }
@@ -376,7 +376,7 @@ bool HeatSpeedTrial::coupledFanEnabled() {
 namespace {
 const VertexProperties* singleSpeedTrialUnit(const Graph& thermal) {
     const VertexProperties* unit = nullptr;
-    for (auto v : boost::make_iterator_range(boost::vertices(thermal))) {
+    for (auto v : thermal.vertices()) {
         if (thermal[v].getTypeCode() != VertexProperties::TypeCode::Aircon) continue;
         if (unit) return nullptr;
         unit = &thermal[v];
@@ -392,9 +392,9 @@ const VertexProperties* singleSpeedTrialUnit(const Graph& thermal) {
 
 EdgeProperties* singleSpeedTrialFan(Graph& g, const VertexProperties& n) {
     EdgeProperties* fan = nullptr;
-    for (auto e : boost::make_iterator_range(boost::edges(g))) {
+    for (auto e : g.edges()) {
         if (g[e].type != "fan" || g[e].subtype != "aircon") continue;
-        if (g[boost::source(e,g)].key != n.key && g[boost::target(e,g)].key != n.key) continue;
+        if (g[g.source(e)].key != n.key && g[g.target(e)].key != n.key) continue;
         if (fan) return nullptr;
         fan = &g[e];
     }
@@ -469,7 +469,7 @@ bool increaseAirflowForCoupledSolve(VentilationNetwork& ventNetwork,
                                        std::ostream& logs,
                                        bool logEnabled, HeatingFanSpeedSearch* search) {
     bool updated = false;
-    for (auto v : boost::make_iterator_range(boost::vertices(thermalGraph))) {
+    for (auto v : thermalGraph.vertices()) {
         const auto& node = thermalGraph[v];
         if (node.getTypeCode() != VertexProperties::TypeCode::Aircon || !node.on ||
             !isDuctCentralModel(node) || node.current_mode == AirconRequestedMode::Off ||
@@ -504,9 +504,9 @@ bool increaseAirflowForCoupledSolve(VentilationNetwork& ventNetwork,
         double currentFlow = 0.0;
         if (!node.in_node.empty()) {
             const auto& vg = ventNetwork.getGraph();
-            for (auto e : boost::make_iterator_range(boost::edges(vg))) {
-                const auto& source = vg[boost::source(e, vg)].key;
-                const auto& dest = vg[boost::target(e, vg)].key;
+            for (auto e : vg.edges()) {
+                const auto& source = vg[vg.source(e)].key;
+                const auto& dest = vg[vg.target(e)].key;
                 if (vg[e].type == "fixed_flow" &&
                     ((source == node.in_node && dest == node.key) ||
                      (source == node.key && dest == node.in_node))) {

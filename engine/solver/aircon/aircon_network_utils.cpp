@@ -1,7 +1,6 @@
 #include "aircon/aircon_network_utils.h"
 
 #include "aircon/aircon_saturation.h"
-#include <boost/range/iterator_range.hpp>
 #include <algorithm>
 #include <limits>
 #include <cmath>
@@ -32,7 +31,7 @@ std::vector<std::string> supplyOutletKeys(
         const auto& edge = graph[e];
         if (!edge.current_enabled || edge.getTypeCode() != EdgeProperties::TypeCode::Advection ||
             edge.flow_rate == 0.0) continue;
-        Vertex source = boost::source(e, graph), target = boost::target(e, graph);
+        Vertex source = graph.source(e), target = graph.target(e);
         if (edge.flow_rate < 0.0) std::swap(source, target);
         if (source != av || target == av) continue;
         const auto& node = graph[target];
@@ -56,9 +55,9 @@ std::vector<PassiveSupplyOutletConstraint> passiveSupplyOutletConstraints(
         const Vertex outlet = network.getKeyToVertex().at(key);
         double inflow = 0.0, outflow = 0.0;
         bool passive = true;
-        for (auto e : boost::make_iterator_range(boost::edges(graph))) {
+        for (auto e : graph.edges()) {
             // 大半の枝は無関係なので、枝の属性を読む前に両端だけで除く。
-            Vertex source = boost::source(e, graph), target = boost::target(e, graph);
+            Vertex source = graph.source(e), target = graph.target(e);
             if (source != outlet && target != outlet) continue;
             const auto& edge = graph[e];
             if (!edge.current_enabled) continue;
@@ -128,9 +127,9 @@ double getAirconProcessMassFlowRatio(const ThermalNetwork& thermalNetwork,
     auto ratioOf = [&](Vertex source, Vertex target, double& out) {
         bool found = false;
         double flow = 0.0, mass = 0.0;
-        for (auto e : boost::make_iterator_range(boost::out_edges(source, graph))) {
+        for (auto e : graph.outEdges(source)) {
             const auto& edge = graph[e];
-            if (boost::target(e, graph) != target ||
+            if (graph.target(e) != target ||
                 edge.getTypeCode() != EdgeProperties::TypeCode::Advection) continue;
             found = true;
             flow += edge.flow_rate;

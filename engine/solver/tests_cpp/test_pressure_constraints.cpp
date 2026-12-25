@@ -46,7 +46,6 @@ struct TwoNodeOneEdgeFixture {
     Vertex vA{};
     Vertex vB{};
     Edge eAB{};
-    bool okEdge = false;
 
     std::unordered_map<std::string, Vertex> nodeKeyToVertex;
     std::vector<int> vertexToParameterIndexVec;
@@ -54,8 +53,8 @@ struct TwoNodeOneEdgeFixture {
     std::ostringstream log;
 
     TwoNodeOneEdgeFixture() {
-        vA = boost::add_vertex(g);
-        vB = boost::add_vertex(g);
+        vA = g.addVertex();
+        vB = g.addVertex();
 
         g[vA].key = "A";
         g[vB].key = "B";
@@ -71,13 +70,12 @@ struct TwoNodeOneEdgeFixture {
         ep.h_from = 0.0;
         ep.h_to = 0.0;
 
-        boost::tie(eAB, okEdge) = boost::add_edge(vA, vB, ep, g);
-        expectTrue(okEdge, "fixture: add_edge succeeded");
+        eAB = g.addEdge(vA, vB, ep);
 
         nodeKeyToVertex.emplace("A", vA);
         nodeKeyToVertex.emplace("B", vB);
 
-        const size_t nV = boost::num_vertices(g);
+        const size_t nV = g.vertexCount();
         vertexToParameterIndexVec.assign(nV, -1);
         vertexToParameterIndexVec[static_cast<size_t>(vA)] = 0;
         vertexToParameterIndexVec[static_cast<size_t>(vB)] = 1;
@@ -106,15 +104,14 @@ void testMixedOpeningWithDuct() {
         fx.g[fx.eAB].area = 2.0;
         fx.g[fx.eAB].alpha = 0.65;
         fx.g[fx.eAB].current_enabled = true;
-        const Vertex outdoors = boost::add_vertex(fx.g);
+        const Vertex outdoors = fx.g.addVertex();
         fx.g[outdoors].current_p = -35.8;
         fx.g[outdoors].current_t = 20.0;
         fx.vertexToParameterIndexVec.push_back(-1);
         fx.incidentEdgesByVertex.resize(3);
         auto addEdge = [&](Vertex source, Vertex target, EdgeProperties properties) {
             properties.current_enabled = true;
-            const auto [edge, added] = boost::add_edge(source, target, properties, fx.g);
-            expectTrue(added, "mixed fixture edge");
+            const auto edge = fx.g.addEdge(source, target, properties);
             fx.incidentEdgesByVertex[source].push_back(edge);
             fx.incidentEdgesByVertex[target].push_back(edge);
         };

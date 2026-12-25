@@ -28,7 +28,6 @@
 #include "simulation_runner_helpers.h"
 
 #include <sstream>
-#include <boost/range/iterator_range.hpp>
 
 #include <unordered_map>
 #include <utility>

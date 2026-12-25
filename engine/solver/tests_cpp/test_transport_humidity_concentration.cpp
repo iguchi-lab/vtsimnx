@@ -5,8 +5,6 @@
 #include <string>
 #include <vector>
 
-#include <boost/range/iterator_range.hpp>
-
 #include "network/thermal_network.h"
 #include "network/ventilation_network.h"
 #include "network/humidity_network.h"
@@ -99,14 +97,14 @@ int main() {
         expectNear(terms.outSum[a], .3 * rho, 1e-14, "parallel edges");
         expectNear(terms.inflow[b].at(0).second, .3 * rho, 1e-14, "merged inflow");
         auto& graph = vent.getGraph();
-        for (auto edge : boost::make_iterator_range(boost::edges(graph))) {
+        for (auto edge : graph.edges()) {
             graph[edge].current_enabled = graph[edge].key == "two";
             graph[edge].flow_rate = -.2;
         }
         humidity.buildTerms(view, vent, terms);
         expectNear(terms.outSum[b], .2 * rho, 1e-14, "reverse after stop");
         expectNear(terms.inflow[a].at(0).second, .2 * rho, 1e-14, "reverse mass balance");
-        for (auto edge : boost::make_iterator_range(boost::edges(graph))) graph[edge].current_enabled = true;
+        for (auto edge : graph.edges()) graph[edge].current_enabled = true;
         humidity.buildTerms(view, vent, terms);
         expectNear(terms.outSum[b], .4 * rho, 1e-14, "restart");
         rebuild("C");
@@ -118,7 +116,7 @@ int main() {
         for (bool enabled : {false, true}) {
             for (double first : {-.15, 0., .15}) {
                 std::vector<HumidityBranchFlow> trial;
-                for (auto edge : boost::make_iterator_range(boost::edges(graph))) {
+                for (auto edge : graph.edges()) {
                     const bool one = graph[edge].key == "one";
                     graph[edge].current_enabled = one || enabled;
                     graph[edge].flow_rate = one ? .1 : .2;
@@ -128,13 +126,13 @@ int main() {
                 HumidityNetworkTerms candidate;
                 humidity.buildTerms(view, vent, candidate, &trial);
                 // Do not change the graph before assembling the trial.
-                for (auto edge : boost::make_iterator_range(boost::edges(graph))) {
+                for (auto edge : graph.edges()) {
                     const bool one = graph[edge].key == "one";
                     expectNear(graph[edge].flow_rate, one ? .1 : .2, 1e-14, "trial leaves graph flow");
                     expectNear(graph[edge].advection_density_ratio, 1., 1e-14, "trial leaves graph density");
                 }
                 size_t slot = 0;
-                for (auto edge : boost::make_iterator_range(boost::edges(graph))) {
+                for (auto edge : graph.edges()) {
                     graph[edge].flow_rate = trial[slot].volume;
                     graph[edge].advection_density_ratio = trial[slot++].densityRatio;
                 }
@@ -144,7 +142,7 @@ int main() {
                     candidate.updateVertices != terms.updateVertices)
                     throw std::runtime_error("candidate and committed humidity terms differ");
                 // Restore original flows for the next trial.
-                for (auto edge : boost::make_iterator_range(boost::edges(graph))) {
+                for (auto edge : graph.edges()) {
                     graph[edge].flow_rate = graph[edge].key == "one" ? .1 : .2;
                     graph[edge].advection_density_ratio = 1.;
                 }
@@ -221,7 +219,7 @@ int main() {
         const auto v = thermal.getKeyToVertex().at("ac");
         const auto dst = thermal.getKeyToVertex().at("room");
         graph[v].type = "aircon";
-        auto& branch = vent.getGraph()[*boost::edges(vent.getGraph()).first];
+        auto& branch = vent.getGraph()[*vent.getGraph().edges().begin()];
         HumidityNetworkTerms terms;
         auto& ctx = humidity.humiditySolverContext();
         ctx.xN.assign(2, .0104);
@@ -317,7 +315,7 @@ int main() {
         check("wall", {"forward", "reverse"});
         auto& graph = thermal.getGraph();
         const auto setBranch = [&](const std::string& key, bool enabled, double g, double k) {
-            for (auto e : boost::make_iterator_range(boost::edges(graph))) {
+            for (auto e : graph.edges()) {
                 if (graph[e].key != key) continue;
                 graph[e].current_enabled = enabled;
                 graph[e].conductance = g;
@@ -402,11 +400,11 @@ int main() {
         auto& reused = workspace.balance;
         for (double scale : {1., 0., 2.}) {
             auto& ventGraph = vent.getGraph();
-            for (auto e : boost::make_iterator_range(boost::edges(ventGraph))) {
+            for (auto e : ventGraph.edges()) {
                 ventGraph[e].flow_rate = .02 * scale;
                 if (ventGraph[e].key == "outside->room") ventGraph[e].current_humidity_generation = 1e-5 * scale;
             }
-            for (auto e : boost::make_iterator_range(boost::edges(graph))) {
+            for (auto e : graph.edges()) {
                 if (graph[e].key == "room->material") {
                     graph[e].current_enabled = scale != 0.;
                     graph[e].moisture_conductance = .003 * scale;
@@ -457,14 +455,14 @@ int main() {
         auto ac = makeNode("ac");
         ac.type = "aircon";
         ac.aircon_moisture_removal_kg_s = .001;
-        const Vertex v = boost::add_vertex(ac, graph);
+        const Vertex v = graph.addVertex(ac);
         HumidityNetworkTerms terms;
         terms.nodes = {v};
         MoistureBalanceTerms balance;
         core::humidity::evaluateMoistureBalanceTerms(graph, terms, {.005}, 3600., balance);
         expectNear(balance.airconCondensation[v], -.001, 0., "initial AC removal");
         graph = Graph{};
-        boost::add_vertex(makeNode("room"), graph);
+        graph.addVertex(makeNode("room"));
         core::humidity::evaluateMoistureBalanceTerms(graph, terms, {.005}, 3600., balance);
         expectNear(balance.airconCondensation[v], 0., 0., "rebuilt room has no AC removal");
     }
@@ -842,7 +840,7 @@ int main() {
         }
 
         // from_phase_change: 材料ノードのみ潜熱（凝縮で発熱）
-        std::vector<double> latent(static_cast<size_t>(boost::num_vertices(tG)), 0.0);
+        std::vector<double> latent(static_cast<size_t>(tG.vertexCount()), 0.0);
         auto& raw = humidity.evaluationWorkspace().latentHeat;
         simulation::detail::evaluatePhaseChangeHeat(tG, bal, raw);
         simulation::detail::updateLatentFromPhaseChange(tG, bal, 1.0, latent);
@@ -901,7 +899,7 @@ int main() {
         if (!(bal.materialPhaseChange[iMat] < 0.0)) {
             throw std::runtime_error("MAT should lose vapor (evaporation)");
         }
-        std::vector<double> latent(static_cast<size_t>(boost::num_vertices(tG)), 0.0);
+        std::vector<double> latent(static_cast<size_t>(tG.vertexCount()), 0.0);
         simulation::detail::updateLatentFromPhaseChange(tG, bal, 1.0, latent);
         expectNear(latent[iRoom], 0.0, 0.0, "air node no phase latent");
         const double mPhaseMat = -bal.materialPhaseChange[iMat];
@@ -962,7 +960,7 @@ int main() {
             throw std::runtime_error("wet inflow moisture residual too large");
         }
 
-        std::vector<double> latent(static_cast<size_t>(boost::num_vertices(tG)), 123.0);
+        std::vector<double> latent(static_cast<size_t>(tG.vertexCount()), 123.0);
         simulation::detail::updateLatentFromPhaseChange(tG, bal, 1.0, latent);
         for (double q : latent) {
             expectNear(q, 0.0, 0.0, "phase-change latent must be zero without materials");
@@ -1211,7 +1209,7 @@ int main() {
         vent.buildFromData(nodes, ventEdges, constants, logs);
         thermal.buildFromData(nodes, thEdges, ventEdges, constants, logs);
         // 無効化後も flow_rate / dust が残っていても加算されないこと
-        for (auto e : boost::make_iterator_range(boost::edges(vent.getGraph()))) {
+        for (auto e : vent.getGraph().edges()) {
             vent.getGraph()[e].current_enabled = false;
             vent.getGraph()[e].current_dust_generation = 1000.0;
             vent.getGraph()[e].flow_rate = 0.5;
@@ -1292,7 +1290,7 @@ int main() {
         ventEdges[0].vol = {0.2};
         vent.updatePropertiesForTimestep(nodes, ventEdges, 0);
         // fixed_flow の flow_rate を明示更新
-        for (auto e : boost::make_iterator_range(boost::edges(vent.getGraph()))) {
+        for (auto e : vent.getGraph().edges()) {
             auto& ep = vent.getGraph()[e];
             if (ep.key == "A->B") ep.flow_rate = 0.2;
         }

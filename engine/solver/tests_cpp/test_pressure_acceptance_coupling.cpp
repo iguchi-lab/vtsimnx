@@ -8,8 +8,6 @@
 #include <streambuf>
 #include <vector>
 
-#include <boost/range/iterator_range.hpp>
-
 #include "core/thermal/thermal_solver.h"
 #include "core/thermal/thermal_solver_linear_direct.h"
 #include "core/ventilation/pressure_solver.h"
@@ -203,7 +201,7 @@ void testFixedPressureOnlyAccepted() {
 
     VentilationNetwork ventNet;
     ventNet.buildFromData(nodes, vent, constants, logs);
-    for (auto e : boost::make_iterator_range(boost::edges(ventNet.getGraph()))) {
+    for (auto e : ventNet.getGraph().edges()) {
         ventNet.getGraph()[e].current_vol = 0.25;
         ventNet.getGraph()[e].type = "fixed_flow";
         ventNet.getGraph()[e].current_enabled = true;
@@ -310,7 +308,7 @@ void testDeadEndRoundoffAndSmallPrescribedFlow() {
         auto step = performCoupledStepCalculation(vent, thermal, constants, logs, timings, "zero-flow");
         const double expected = prescribed ? 1e-13 : 0.0;
         expectNear(step.flowRates.at({"EXT", "END"}), expected, 0.0, "consistent transport flow");
-        for (auto e : boost::make_iterator_range(boost::edges(vent.getGraph())))
+        for (auto e : vent.getGraph().edges())
             expectNear(vent.getGraph()[e].flow_rate, expected, 0.0, "authoritative branch flow");
     }
 }
@@ -347,10 +345,10 @@ void testDeadEndTreeHydrostaticsAndFanRestart() {
     auto step = performCoupledStepCalculation(vent, thermal, constants, logs, timings, "tree");
     expectNear(step.pressureMap.at("ROOM"), 50.0, 1e-6, "remaining network solution");
     auto& graph = vent.getGraph();
-    for (auto e : boost::make_iterator_range(boost::edges(graph))) {
+    for (auto e : graph.edges()) {
         if (graph[e].key != first.key && graph[e].key != last.key) continue;
-        const auto& s = graph[boost::source(e, graph)];
-        const auto& t = graph[boost::target(e, graph)];
+        const auto& s = graph[graph.source(e)];
+        const auto& t = graph[graph.target(e)];
         const double ps = s.current_p - calculateDensity(s.current_t) * archenv::GRAVITY * graph[e].h_from;
         const double pt = t.current_p - calculateDensity(t.current_t) * archenv::GRAVITY * graph[e].h_to;
         expectNear(ps, pt, 1e-12, "recovered hydrostatic pressure");
@@ -359,7 +357,7 @@ void testDeadEndTreeHydrostaticsAndFanRestart() {
     }
     // The next solve must see a newly active prescribed fan and retain both
     // passive branches. No persistent zero-flow mask may suppress circulation.
-    for (auto e : boost::make_iterator_range(boost::edges(graph)))
+    for (auto e : graph.edges())
         if (graph[e].key == "LOW->END") graph[e].current_vol = 0.02;
     step = performCoupledStepCalculation(vent, thermal, constants, logs, timings, "restart");
     expectNear(step.flowRates.at({"END", "DUCT"}), 0.02, constants.ventilationTolerance, "fan restart end");
@@ -394,7 +392,7 @@ void testStoppedFanPassiveCycleAndRestart() {
         expectTrue(vent.getNode(key).calc_p,"pressure unknown restored");
     }
     auto& graph=vent.getGraph();
-    for (auto e : boost::make_iterator_range(boost::edges(graph))) {
+    for (auto e : graph.edges()) {
         expectNear(graph[e].flow_rate,0.,0.,"zero flow in head-free loop");
         expectTrue(graph[e].current_enabled,"edge restored");
         if (graph[e].key==fan.key) graph[e].current_vol=.02;
@@ -406,7 +404,7 @@ void testStoppedFanPassiveCycleAndRestart() {
     expectTrue(step.flowRates.at({"SUPPLY","R2"})>0.,"restored parallel loop");
 
     // A nonzero elevation head can drive flow even with the fan off.
-    for (auto e : boost::make_iterator_range(boost::edges(graph))) {
+    for (auto e : graph.edges()) {
         if (graph[e].key==fan.key) graph[e].current_vol=0.;
         if (graph[e].key=="SUPPLY->R2") graph[e].h_to=1.;
     }
@@ -440,7 +438,7 @@ void testFailedReducedSolveRestoresTopologyAndState() {
     expectNear(vent.getNode("ROOM").current_p, 1.0, 0.0, "rejected room pressure unchanged");
     expectNear(vent.getNode("END").current_p, 123.0, 0.0, "rejected leaf pressure unchanged");
     expectTrue(vent.getNode("END").calc_p, "rejected leaf flag restored");
-    for (auto e : boost::make_iterator_range(boost::edges(vent.getGraph())))
+    for (auto e : vent.getGraph().edges())
         expectTrue(vent.getGraph()[e].current_enabled, "rejected edge flag restored");
 }
 
@@ -502,7 +500,7 @@ void testPressureIndependentBalance() {
                        makeFixedFlow("out", "ROOM", "LOW", 0.1)}, c, logs);
     for (bool refine : {false, true}) {
         for (bool balanced : {true, false, true}) {
-            for (auto edge : boost::make_iterator_range(boost::edges(net.getGraph()))) {
+            for (auto edge : net.getGraph().edges()) {
                 auto& branch = net.getGraph()[edge];
                 branch.current_vol = branch.key == "out" && !balanced ? 0.0 : 0.1;
             }
@@ -607,7 +605,7 @@ void testSupernodeRestoresEdgesAtEachStage() {
         std::map<std::string, EdgeProperties> original;
         auto checkEdges = [&](bool frozen) {
             std::size_t changed = 0;
-            for (auto e : boost::make_iterator_range(boost::edges(graph))) {
+            for (auto e : graph.edges()) {
                 const auto& branch = graph[e];
                 const auto& old = original.at(branch.unique_id);
                 expectTrue(branch.current_enabled == old.current_enabled,
@@ -661,7 +659,7 @@ void testSupernodeRestoresEdgesAtEachStage() {
                            gap("to-exterior", "C", "EXT", 0.01),
                            gap("boundary", "A", "EXT", 0.01), disabled,
                            makeFixedFlow("prescribed", "A", "B", 0.125)}, c, logs);
-        for (auto e : boost::make_iterator_range(boost::edges(graph))) {
+        for (auto e : graph.edges()) {
             original.emplace(graph[e].unique_id, graph[e]);
         }
         bool interrupted = false;

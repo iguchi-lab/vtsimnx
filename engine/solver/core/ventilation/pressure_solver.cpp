@@ -5,8 +5,6 @@
 #include "utils/utils.h"
 #include "../archenv/include/archenv.h"
 
-#include <boost/range/iterator_range.hpp>
-
 double calculateDensity(double temperature) {
     return archenv::STANDARD_ATMOSPHERIC_PRESSURE / 
            (archenv::GAS_CONSTANT_DRY_AIR * (temperature + 273.15));
@@ -55,12 +53,12 @@ void PressureSolver::Impl::setInitialPressures(std::vector<double>& pressures,
 
 bool PressureSolver::Impl::initializeSolverSetup(PressureSolverSetup& setup) {
     const auto& graph = network_.getGraph();
-    const size_t vCount = static_cast<size_t>(boost::num_vertices(graph));
+    const size_t vCount = static_cast<size_t>(graph.vertexCount());
     setup.vertexToParameterIndexVec.assign(vCount, -1);
 
-    auto vertex_range = boost::vertices(graph);
+    const auto& vertex_range = graph.vertices();
     size_t parameterIndex = 0;
-    for (auto vertex : boost::make_iterator_range(vertex_range)) {
+    for (auto vertex : vertex_range) {
         const auto& nodeData = graph[vertex];
         if (nodeData.calc_p) {
             setup.nodeNames.push_back(nodeData.key);
@@ -79,9 +77,9 @@ bool PressureSolver::Impl::initializeSolverSetup(PressureSolverSetup& setup) {
     setInitialPressures(setup.pressures, setup.nodeNames);
 
     setup.incidentEdgesByVertex.assign(vCount, {});
-    for (auto e : boost::make_iterator_range(boost::edges(graph))) {
-        Vertex sv = boost::source(e, graph);
-        Vertex tv = boost::target(e, graph);
+    for (auto e : graph.edges()) {
+        Vertex sv = graph.source(e);
+        Vertex tv = graph.target(e);
         setup.incidentEdgesByVertex[static_cast<size_t>(sv)].push_back(e);
         setup.incidentEdgesByVertex[static_cast<size_t>(tv)].push_back(e);
     }

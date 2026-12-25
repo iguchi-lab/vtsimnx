@@ -451,12 +451,12 @@ void testUnphysicalTemperatureDetection() {
                "T-bound: Inf is unphysical");
 
     Graph g;
-    const auto room = boost::add_vertex(g);
+    const auto room = g.addVertex();
     g[room].key = "ROOM";
     g[room].type = "normal";
     g[room].calc_t = true;
     g[room].current_t = 18.8;
-    const auto wall = boost::add_vertex(g);
+    const auto wall = g.addVertex();
     g[wall].key = "WALL";
     g[wall].type = "layer";
     g[wall].calc_t = false;
@@ -468,7 +468,7 @@ void testUnphysicalTemperatureDetection() {
     expectTrue(anyUnphysicalCalcTemperature(g),
                "unphysical T: calc_t node at 206C is rejected");
 
-    const auto ac = boost::add_vertex(g);
+    const auto ac = g.addVertex();
     g[ac].key = "AC";
     g[ac].type = "aircon";
     g[ac].required_heat_w = 61198.1;
@@ -503,12 +503,12 @@ void testUnphysicalHumidityDetection() {
                "x-bound: Inf is unphysical");
 
     Graph g;
-    const auto room = boost::add_vertex(g);
+    const auto room = g.addVertex();
     g[room].key = "ROOM";
     g[room].type = "normal";
     g[room].calc_x = true;
     g[room].current_x = 0.008;
-    const auto supply = boost::add_vertex(g);
+    const auto supply = g.addVertex();
     g[supply].key = "AC";
     g[supply].type = "normal";
     g[supply].calc_x = false;

@@ -61,13 +61,13 @@ double singleZoneRelative(double tOut, double tIn) {
 
 void testUpwindDensityPerBranch() {
     Graph graph;
-    const auto out = boost::add_vertex(graph);
-    const auto room = boost::add_vertex(graph);
+    const auto out = graph.addVertex();
+    const auto room = graph.addVertex();
     graph[out] = makeNode("OUT", false, 0.0);
     graph[room] = makeNode("ROOM", true, 40.0);
     // 同じノード対で上下逆向きの並列枝。ノード対の合計で風上を決めると誤る。
-    const auto lowEdge = boost::add_edge(out, room, graph).first;
-    const auto highEdge = boost::add_edge(out, room, graph).first;
+    const auto lowEdge = graph.addEdge(out, room);
+    const auto highEdge = graph.addEdge(out, room);
     graph[lowEdge].unique_id = "low";
     graph[highEdge].unique_id = "high";
 

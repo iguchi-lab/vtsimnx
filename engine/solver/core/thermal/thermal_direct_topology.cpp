@@ -15,14 +15,14 @@ void rebuildTopologyCache(ThermalNetwork& network,
     topo.topologyRevision = network.getTopologyRevision();
 
     topo.incidentEdges.assign(curV, {});
-    for (auto e : boost::make_iterator_range(boost::edges(graph))) {
-        topo.incidentEdges[static_cast<size_t>(boost::source(e, graph))].push_back(e);
-        topo.incidentEdges[static_cast<size_t>(boost::target(e, graph))].push_back(e);
+    for (auto e : graph.edges()) {
+        topo.incidentEdges[static_cast<size_t>(graph.source(e))].push_back(e);
+        topo.incidentEdges[static_cast<size_t>(graph.target(e))].push_back(e);
     }
 
     topo.airconBySetVertex.assign(curV, {});
     topo.airconSetVertex.assign(curV, std::numeric_limits<Vertex>::max());
-    for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
+    for (auto v : graph.vertices()) {
         if (graph[v].getTypeCode() == VertexProperties::TypeCode::Aircon && !graph[v].set_node.empty()) {
             auto it = network.getKeyToVertex().find(graph[v].set_node);
             if (it != network.getKeyToVertex().end()) {
@@ -36,11 +36,11 @@ void rebuildTopologyCache(ThermalNetwork& network,
     topo.airconVertices.clear();
     topo.coeffRelevantAirconVertices.clear();
     topo.coeffRelevantSetVertices.clear();
-    for (auto e : boost::make_iterator_range(boost::edges(graph))) {
+    for (auto e : graph.edges()) {
         auto tc = graph[e].getTypeCode();
         if (tc == EdgeProperties::TypeCode::Advection) topo.advectionEdges.push_back(e);
     }
-    for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
+    for (auto v : graph.vertices()) {
         if (graph[v].getTypeCode() == VertexProperties::TypeCode::Aircon) topo.airconVertices.push_back(v);
     }
 
@@ -48,7 +48,7 @@ void rebuildTopologyCache(ThermalNetwork& network,
     topo.vertexToParameterIndex.assign(curV, -1);
     topo.parameterIndexToVertex.clear();
     size_t pIdx = 0;
-    for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
+    for (auto v : graph.vertices()) {
         if (graph[v].calc_t) {
             topo.nodeNames.push_back(graph[v].key);
             topo.vertexToParameterIndex[static_cast<size_t>(v)] = static_cast<int>(pIdx++);
@@ -65,14 +65,14 @@ void rebuildTopologyCache(ThermalNetwork& network,
             if (idx >= 0) cols.push_back(idx);
         };
         for (auto e : topo.incidentEdges[static_cast<size_t>(v)]) {
-            addV(boost::source(e, graph));
-            addV(boost::target(e, graph));
+            addV(graph.source(e));
+            addV(graph.target(e));
         }
         Vertex setV = topo.airconSetVertex[static_cast<size_t>(v)];
         if (setV != std::numeric_limits<Vertex>::max()) {
             for (auto e : topo.incidentEdges[static_cast<size_t>(setV)]) {
-                addV(boost::source(e, graph));
-                addV(boost::target(e, graph));
+                addV(graph.source(e));
+                addV(graph.target(e));
             }
         }
         std::sort(cols.begin(), cols.end());
@@ -120,7 +120,7 @@ void rebuildTopologyCache(ThermalNetwork& network,
     topo.enableSigStatic = 0;
     for (size_t vi = 0; vi < topo.incidentEdges.size(); ++vi) {
         for (auto e : topo.incidentEdges[vi]) {
-            if (boost::source(e, graph) != static_cast<Vertex>(vi)) continue;
+            if (graph.source(e) != static_cast<Vertex>(vi)) continue;
             const auto& ep = graph[e];
             if (thermal_edge_physics::isAirCapacityEdge(graph, e)) {
                 const auto air = thermal_edge_physics::airVertexOfCapacityEdge(graph, e);
@@ -133,7 +133,7 @@ void rebuildTopologyCache(ThermalNetwork& network,
             topo.enableSigStatic = thermal_linear_utils::fnv1a64_update(
                 topo.enableSigStatic,
                 (static_cast<std::uint64_t>(static_cast<std::uint32_t>(vi)) << 32) ^
-                    static_cast<std::uint64_t>(static_cast<std::uint32_t>(boost::target(e, graph))));
+                    static_cast<std::uint64_t>(static_cast<std::uint32_t>(graph.target(e))));
             topo.enableSigStatic = thermal_linear_utils::fnv1a64_update(
                 topo.enableSigStatic, static_cast<std::uint64_t>(ep.getTypeCode()));
         }

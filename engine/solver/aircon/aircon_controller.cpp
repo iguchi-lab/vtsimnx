@@ -18,9 +18,6 @@
 #include "acmodel/acmodel.h"
 #include "acmodel/duct_central_model.h"
 
-#include <boost/graph/adjacency_list.hpp>
-#include <boost/range/iterator_range.hpp>
-
 #include <algorithm>
 #include <cmath>
 #include <functional>
@@ -87,10 +84,10 @@ void AirconController::initializeModels(ThermalNetwork& thermalNetwork,
     acmodel::setLogVerbosity(logVerbosity_);
 
     const auto& graph = thermalNetwork.getGraph();
-    auto vertices = boost::vertices(graph);
+    const auto& vertices = graph.vertices();
     int initialized = 0;
 
-    for (auto vertex : boost::make_iterator_range(vertices)) {
+    for (auto vertex : vertices) {
         const auto& node = graph[vertex];
         if (node.type != "aircon") {
             continue;
@@ -147,7 +144,7 @@ void AirconController::initializeModels(ThermalNetwork& thermalNetwork,
     // 同一 set_node を複数空調が制御すると fixed-row が頂点順依存になるため禁止する
     {
         std::unordered_map<std::string, std::string> setNodeOwner;
-        for (auto vertex : boost::make_iterator_range(vertices)) {
+        for (auto vertex : vertices) {
             const auto& node = graph[vertex];
             if (node.type != "aircon" || node.set_node.empty()) {
                 continue;
@@ -575,7 +572,7 @@ Vertex AirconController::unitVertex(const ThermalNetwork& network, std::size_t i
     auto& slot = bindings_[index].unit;
     const auto& key = airconKeysOrdered_[index];
     // A different graph may occupy the same address with the same revision.
-    if (!slot || *slot >= boost::num_vertices(network.getGraph()) || network.getGraph()[*slot].key != key)
+    if (!slot || *slot >= network.getGraph().vertexCount() || network.getGraph()[*slot].key != key)
         slot = network.getKeyToVertex().at(key);
     return *slot;
 }
@@ -585,7 +582,7 @@ const VertexProperties& AirconController::controlRoom(const ThermalNetwork& netw
                                                        const std::string& key) const {
     auto& slot = bindings_[index].room;
     const auto& graph = network.getGraph();
-    if (!slot || *slot >= boost::num_vertices(graph) || graph[*slot].key != key)
+    if (!slot || *slot >= graph.vertexCount() || graph[*slot].key != key)
         slot = network.getKeyToVertex().at(key);
     return graph[*slot];
 }

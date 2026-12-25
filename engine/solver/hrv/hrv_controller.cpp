@@ -8,8 +8,6 @@
 #include <cmath>
 #include <tuple>
 
-#include <boost/range/iterator_range.hpp>
-
 namespace hrv {
 namespace {
 
@@ -153,7 +151,7 @@ namespace {
 std::vector<std::string> listHrvKeys(const ThermalNetwork& thermalNetwork) {
     std::vector<std::string> keys;
     const auto& g = thermalNetwork.getGraph();
-    for (auto v : boost::make_iterator_range(boost::vertices(g))) {
+    for (auto v : g.vertices()) {
         if (g[v].type == "hrv") keys.push_back(g[v].key);
     }
     std::sort(keys.begin(), keys.end());
@@ -170,9 +168,9 @@ double directedMass(const VentilationNetwork& vent, const std::string& from, con
     double mass = 0.;
     for (const auto& [src, dst, sign] : {std::tuple<Vertex, Vertex, double>{a->second, b->second, 1.},
                                         {b->second, a->second, -1.}}) {
-        for (auto e : boost::make_iterator_range(boost::out_edges(src, g))) {
+        for (auto e : g.outEdges(src)) {
             const auto& ep = g[e];
-            if (boost::target(e,g) == dst && ep.current_enabled)
+            if (g.target(e) == dst && ep.current_enabled)
                 mass += sign * archenv::DENSITY_DRY_AIR * ep.flow_rate * ep.advection_density_ratio;
         }
     }
@@ -227,7 +225,7 @@ void forEachBoundary(const ThermalNetwork& thermal, const VentilationNetwork& ve
                      bool moistEnthalpy, Visit visit) {
     const auto& g = thermal.getGraph();
     const auto& keys = thermal.getKeyToVertex();
-    for (auto v : boost::make_iterator_range(boost::vertices(g))) {
+    for (auto v : g.vertices()) {
         const auto& node = g[v];
         if (node.type != "hrv" || !keys.count(node.outside_node) || !keys.count(node.in_node)) continue;
         const auto p = readParams(node);
@@ -278,7 +276,7 @@ BoundaryError boundaryError(const ThermalNetwork& thermal, const VentilationNetw
 
 bool hasRecovery(const ThermalNetwork& thermal) {
     const auto& g = thermal.getGraph();
-    for (auto v : boost::make_iterator_range(boost::vertices(g)))
+    for (auto v : g.vertices())
         if (g[v].type == "hrv") return true;
     return false;
 }

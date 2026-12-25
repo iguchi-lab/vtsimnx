@@ -5,8 +5,6 @@
 #include <string>
 #include <vector>
 
-#include <boost/range/iterator_range.hpp>
-
 #include "aircon/aircon_latent.h"
 #include "aircon/aircon_operation_mode.h"
 #include "core/humidity/humidity_coupling.h"
@@ -294,8 +292,8 @@ TwoRoomNet buildTwoRoom(double tA,
 
 void syncXnFromCurrent(ThermalNetwork& net) {
     auto& g = net.getGraph();
-    std::vector<double> xn(boost::num_vertices(g), 0.0);
-    for (auto v : boost::make_iterator_range(boost::vertices(g))) {
+    std::vector<double> xn(g.vertexCount(), 0.0);
+    for (auto v : g.vertices()) {
         xn[static_cast<size_t>(v)] = g[v].current_x;
     }
     net.setMoistEnthalpyHumidityXn(std::move(xn));
@@ -473,7 +471,7 @@ void testFurnitureCapacityDoesNotInflateVaporStorage() {
     ep.conductance = k;
     net.addEdge(ep);
 
-    std::vector<double> xn(boost::num_vertices(net.getGraph()), xN);
+    std::vector<double> xn(net.getGraph().vertexCount(), xN);
     net.setMoistEnthalpyHumidityXn(xn);
 
     auto c = makeThermalConstants(true);
@@ -500,12 +498,12 @@ void testFurnitureCapacityDoesNotInflateVaporStorage() {
     moist.enabled = true;
     moist.dt = dt;
     moist.humidityXnByVertex = net.moistEnthalpyHumidityXn();
-    std::vector<double> bal(boost::num_vertices(g), 0.0);
-    for (auto e : boost::make_iterator_range(boost::edges(g))) {
+    std::vector<double> bal(g.vertexCount(), 0.0);
+    for (auto e : g.edges()) {
         thermal_edge_physics::accumulatePostprocess(g, e, bal, &moist);
     }
     double qCap = 0.0;
-    for (auto e : boost::make_iterator_range(boost::edges(g))) {
+    for (auto e : g.edges()) {
         if (g[e].subtype == "capacity") qCap = g[e].heat_rate;
     }
     const double expectedQ =
@@ -569,8 +567,8 @@ void testMoistureTransferTypePhaseChangeOnly() {
     expectTrue(terms.moistureLinks[iRoom].size() == 2, "both links in humidity solve");
     expectTrue(terms.phaseChangeLinks[iRoom].size() == 1, "only phase_change in latent links");
 
-    std::vector<double> xN(boost::num_vertices(g), 0.0);
-    for (auto v : boost::make_iterator_range(boost::vertices(g))) {
+    std::vector<double> xN(g.vertexCount(), 0.0);
+    for (auto v : g.vertices()) {
         xN[static_cast<size_t>(v)] = g[v].current_x;
     }
     MoistureBalanceTerms bal;
@@ -622,8 +620,8 @@ void testIdealSetNodeExcludedFromMaxAbsResidual() {
     const auto vRoom = thermal.getKeyToVertex().at("ROOM");
     terms.genByVertex[vRoom] = 0.001; // 空調シンクとして残る残差
 
-    std::vector<double> xN(boost::num_vertices(g), 0.0);
-    for (auto v : boost::make_iterator_range(boost::vertices(g))) {
+    std::vector<double> xN(g.vertexCount(), 0.0);
+    for (auto v : g.vertices()) {
         xN[static_cast<size_t>(v)] = g[v].current_x;
     }
     MoistureBalanceTerms bal;
@@ -696,8 +694,8 @@ void testCoupledOutdoorHumidInflow() {
     const double x0 = thermal.getGraph()[vR].current_x;
     const double h0 = thermal_moist_air::moistAirEnthalpy(T, x0);
 
-    std::vector<double> xn(boost::num_vertices(thermal.getGraph()), 0.0);
-    for (auto v : boost::make_iterator_range(boost::vertices(thermal.getGraph()))) {
+    std::vector<double> xn(thermal.getGraph().vertexCount(), 0.0);
+    for (auto v : thermal.getGraph().vertices()) {
         xn[static_cast<size_t>(v)] = thermal.getGraph()[v].current_x;
     }
     thermal.setMoistEnthalpyHumidityXn(xn);
@@ -880,12 +878,12 @@ void testSharedAdvectionDestination() {
                 for (bool targetOn : {false, true}) {
                     for (bool inlet : {false, true}) {
                         Graph g;
-                        const Vertex a=boost::add_vertex(g), b=boost::add_vertex(g);
+                        const Vertex a=g.addVertex(), b=g.addVertex();
                         g[a].type="aircon"; g[a].on=sourceOn;
                         g[b].type="aircon"; g[b].on=targetOn;
                         g[a].current_t=28.; g[b].current_t=16.;
                         g[a].current_x=.013; g[b].current_x=.007;
-                        const Edge e=boost::add_edge(a,b,g).first;
+                        const Edge e=g.addEdge(a, b);
                         g[e].type="advection";
                         g[e].flow_rate=flow; g[e].advection_density_ratio=1.07;
                         g[e].is_aircon_inflow=inlet;

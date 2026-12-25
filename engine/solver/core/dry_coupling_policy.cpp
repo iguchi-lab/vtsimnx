@@ -4,8 +4,6 @@
 #include "hrv/hrv_controller.h"
 #include "network/humidity_network.h"
 
-#include <boost/range/iterator_range.hpp>
-
 namespace beta_coupling {
 namespace {
 
@@ -15,14 +13,14 @@ const char* passiveMode(const VentilationNetwork& vent, const ThermalNetwork& th
     // downstream of P,T even with moisture sources and material storage.
     std::size_t temperatures = 0, pressures = 0;
     bool hasHumidity = false;
-    for (auto v : boost::make_iterator_range(boost::vertices(tg))) {
+    for (auto v : tg.vertices()) {
         if (tg[v].type == "hrv") return nullptr;
         hasHumidity |= tg[v].calc_x;
         if (tg[v].calc_t && ++temperatures > kReducedUnknownLimit) return nullptr;
     }
     if (!temperatures) return nullptr;
     const auto& vg = vent.getGraph();
-    for (auto v : boost::make_iterator_range(boost::vertices(vg))) {
+    for (auto v : vg.vertices()) {
         if (vg[v].calc_p && temperatures + ++pressures > kReducedUnknownLimit) return nullptr;
     }
     if (!pressures) return nullptr;
@@ -73,7 +71,7 @@ bool supportsWaterElimination(const SimulationConstants& c) {
 
 bool reducedMoistTopology(const ThermalNetwork& thermal) {
     const auto& graph = thermal.getGraph();
-    for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
+    for (auto v : graph.vertices()) {
         const auto& node = graph[v];
         if (node.type == "aircon" && !eligibleMoistAircon(node)) return false;
         if (node.type == "hrv" && (node.calc_t || node.calc_x)) return false;
@@ -100,7 +98,7 @@ const char* selectedMode(const VentilationNetwork& vent, const ThermalNetwork& t
     // continue to read the explicit environment setting, never this default.
     const auto& tg = thermal.getGraph();
     unsigned units = 0;
-    for (auto v : boost::make_iterator_range(boost::vertices(tg))) {
+    for (auto v : tg.vertices()) {
         const auto& ac = tg[v];
         if (ac.type != "aircon") continue;
         if (++units > 4 || ac.control_mode != AirconControlMode::TemperaturePriority)

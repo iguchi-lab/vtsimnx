@@ -4,8 +4,6 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
-
-#include <boost/range/iterator_range.hpp>
 #include <nlohmann/json.hpp>
 
 #include "core/ventilation/wind_pressure_continuation.h"
@@ -92,7 +90,7 @@ PressureSolveResult fakeResult(const Graph& graph, bool accepted, double residua
     r.method = accepted ? "primary" : "";
     r.metrics.maxAbs = std::abs(residual);
     r.metrics.nodeCount = 1;
-    for (auto v : boost::make_iterator_range(boost::vertices(graph))) {
+    for (auto v : graph.vertices()) {
         r.pressures[graph[v].key] = graph[v].current_p;
         if (graph[v].calc_p) r.balances[graph[v].key] = residual;
     }
@@ -416,7 +414,7 @@ void testCoupledOrdinaryIdentityAndJumpRestore() {
     expectTrue(metrics.pressureWindContinuationAttempts == 0, "no continuation");
 
     vent.getNode("OUT_H").current_p = 40.0;
-    for (auto e : boost::make_iterator_range(boost::edges(vent.getGraph()))) {
+    for (auto e : vent.getGraph().edges()) {
         auto& ep = vent.getGraph()[e];
         if (ep.key == "OUT_H->ROOM") {
             ep.type = "fixed_flow";

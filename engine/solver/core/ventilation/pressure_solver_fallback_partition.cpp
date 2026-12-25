@@ -17,11 +17,11 @@ PressureFallbackSolver::SupernodePartition PressureFallbackSolver::detectSuperno
     Graph& g = owner_.network_.getGraph();
     SupernodePartition partition;
 
-    const size_t vCount = static_cast<size_t>(boost::num_vertices(g));
+    const size_t vCount = static_cast<size_t>(g.vertexCount());
     partition.incidentEdgesByVertex.assign(vCount, {});
-    for (auto e : boost::make_iterator_range(boost::edges(g))) {
-        Vertex sv = boost::source(e, g);
-        Vertex tv = boost::target(e, g);
+    for (auto e : g.edges()) {
+        Vertex sv = g.source(e);
+        Vertex tv = g.target(e);
         partition.incidentEdgesByVertex[static_cast<size_t>(sv)].push_back(e);
         partition.incidentEdgesByVertex[static_cast<size_t>(tv)].push_back(e);
     }
@@ -29,16 +29,16 @@ PressureFallbackSolver::SupernodePartition PressureFallbackSolver::detectSuperno
     // 室内同士の高コンダクタンスエッジ抽出
     std::vector<Edge> candidateEdges;
     std::vector<double> conductances;
-    candidateEdges.reserve(boost::num_edges(g));
-    conductances.reserve(boost::num_edges(g));
+    candidateEdges.reserve(g.edgeCount());
+    conductances.reserve(g.edgeCount());
 
-    auto erange = boost::edges(g);
-    for (auto e : boost::make_iterator_range(erange)) {
+    const auto& erange = g.edges();
+    for (auto e : erange) {
         const auto& ep = g[e];
         if (!(ep.type == "gap" || ep.type == "simple_opening" || ep.type == "pressure_loss")) continue;
 
-        auto sv = boost::source(e, g);
-        auto tv = boost::target(e, g);
+        auto sv = g.source(e);
+        auto tv = g.target(e);
         const auto& sn = g[sv];
         const auto& tn = g[tv];
 
@@ -62,8 +62,8 @@ PressureFallbackSolver::SupernodePartition PressureFallbackSolver::detectSuperno
         conductances.push_back(G);
     }
 
-    auto vrange = boost::vertices(g);
-    for (auto v : boost::make_iterator_range(vrange)) partition.vertices.push_back(v);
+    const auto& vrange = g.vertices();
+    for (auto v : vrange) partition.vertices.push_back(v);
     for (size_t i = 0; i < partition.vertices.size(); ++i) {
         partition.v2i[partition.vertices[i]] = static_cast<int>(i);
     }
@@ -150,8 +150,8 @@ PressureFallbackSolver::SupernodePartition PressureFallbackSolver::detectSuperno
         size_t selectedCount = 0;
         for (size_t i = 0; i < candidateEdges.size(); ++i) {
             if (!(assign[i] == 1 || logG[i] >= cMid)) continue;
-            int si = partition.v2i[boost::source(candidateEdges[i], g)];
-            int ti = partition.v2i[boost::target(candidateEdges[i], g)];
+            int si = partition.v2i[g.source(candidateEdges[i])];
+            int ti = partition.v2i[g.target(candidateEdges[i])];
             adj[si].push_back(ti);
             adj[ti].push_back(si);
             partition.highEdgeCount++;
@@ -170,8 +170,8 @@ PressureFallbackSolver::SupernodePartition PressureFallbackSolver::detectSuperno
             partition.highEdgeCount = 0;
             for (size_t i = 0; i < candidateEdges.size(); ++i) {
                 if (logG[i] < thrP) continue;
-                int si = partition.v2i[boost::source(candidateEdges[i], g)];
-                int ti = partition.v2i[boost::target(candidateEdges[i], g)];
+                int si = partition.v2i[g.source(candidateEdges[i])];
+                int ti = partition.v2i[g.target(candidateEdges[i])];
                 adj[si].push_back(ti);
                 adj[ti].push_back(si);
                 partition.highEdgeCount++;

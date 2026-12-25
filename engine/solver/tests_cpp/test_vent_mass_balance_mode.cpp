@@ -12,8 +12,6 @@
 
 #include <nlohmann/json.hpp>
 
-#include <boost/range/iterator_range.hpp>
-
 #include "core/humidity/humidity_solver.h"
 #include "core/ventilation/flow_curve_runtime.h"
 #include "core/ventilation/pressure_solver.h"
@@ -235,7 +233,7 @@ void testFixedFlowKeepsOutdoorHumidity(bool withGaps) {
     thermal.syncFlowRatesFromVentilationNetwork(vent);
 
     std::map<std::string, double> ratio;
-    for (auto e : boost::make_iterator_range(boost::edges(vent.getGraph()))) {
+    for (auto e : vent.getGraph().edges()) {
         ratio[vent.getGraph()[e].unique_id] = vent.getGraph()[e].advection_density_ratio;
     }
     expectNear(ratio.at("supply"), 1.0, 0.0, label + "fixed supply counts rho0*vol");
@@ -288,14 +286,14 @@ void testAdvectionMassClosesWithinAcceptance() {
     const auto& tGraph = thermal.getGraph();
     std::map<std::string, double> massBalance;
     std::map<std::string, double> volumeBalance;
-    for (auto e : boost::make_iterator_range(boost::edges(tGraph))) {
+    for (auto e : tGraph.edges()) {
         const auto& ep = tGraph[e];
         if (ep.getTypeCode() != EdgeProperties::TypeCode::Advection) continue;
         const double m = kRho0 * ep.flow_rate * ep.advection_density_ratio;
-        massBalance[tGraph[boost::source(e, tGraph)].key] -= m;
-        massBalance[tGraph[boost::target(e, tGraph)].key] += m;
-        volumeBalance[tGraph[boost::source(e, tGraph)].key] -= ep.flow_rate;
-        volumeBalance[tGraph[boost::target(e, tGraph)].key] += ep.flow_rate;
+        massBalance[tGraph[tGraph.source(e)].key] -= m;
+        massBalance[tGraph[tGraph.target(e)].key] += m;
+        volumeBalance[tGraph[tGraph.source(e)].key] -= ep.flow_rate;
+        volumeBalance[tGraph[tGraph.target(e)].key] += ep.flow_rate;
     }
     for (const char* key : {"A", "B"}) {
         expectTrue(std::abs(massBalance[key]) <= kRho0 * constants.ventilationTolerance * 1.0001,
@@ -318,7 +316,7 @@ void testAdvectionMassClosesWithinAcceptance() {
     const auto resultVolume = ventVolume.solvePressureDetailed(volume, logs);
     expectTrue(resultVolume.accepted, "multi-room volume: accepted");
     ventVolume.applySolveResults(resultVolume);
-    for (auto e : boost::make_iterator_range(boost::edges(ventVolume.getGraph()))) {
+    for (auto e : ventVolume.getGraph().edges()) {
         expectTrue(ventVolume.getGraph()[e].advection_density_ratio == 1.0, "volume keeps ratio 1");
     }
     expectTrue(std::abs(resultVolume.pressures.at("A") - result.pressures.at("A")) > 1e-4,
@@ -330,14 +328,14 @@ void testMassResidualJacobian() {
     Graph g;
     std::unordered_map<std::string, Vertex> keyToVertex;
     auto addNode = [&](const VertexProperties& node) {
-        const auto v = boost::add_vertex(node, g);
+        const auto v = g.addVertex(node);
         keyToVertex[node.key] = v;
         return v;
     };
     const auto out = addNode(makeNode("OUT", false, 0.0));
     const auto a = addNode(makeNode("A", true, 20.0));
     const auto b = addNode(makeNode("B", true, 30.0));
-    auto addEdge = [&](Vertex s, Vertex t, EdgeProperties ep) { boost::add_edge(s, t, ep, g); };
+    auto addEdge = [&](Vertex s, Vertex t, EdgeProperties ep) { g.addEdge(s, t, ep); };
     addEdge(out, a, makeGap("gap_in", "OUT", "A", 0.5));
     addEdge(a, b, makeOpening("door", "A", "B", 1.0));
     addEdge(b, a, makeGap("gap_back", "B", "A", 2.5, 3e-3));
@@ -353,13 +351,13 @@ void testMassResidualJacobian() {
     addEdge(out, b, fan);
     addEdge(out, b, makeFixed("supply", "OUT", "B", 0.01));
 
-    std::vector<int> vToParam(boost::num_vertices(g), -1);
+    std::vector<int> vToParam(g.vertexCount(), -1);
     vToParam[a] = 0;
     vToParam[b] = 1;
-    std::vector<std::vector<Edge>> incident(boost::num_vertices(g));
-    for (auto e : boost::make_iterator_range(boost::edges(g))) {
-        incident[boost::source(e, g)].push_back(e);
-        incident[boost::target(e, g)].push_back(e);
+    std::vector<std::vector<Edge>> incident(g.vertexCount());
+    for (auto e : g.edges()) {
+        incident[g.source(e)].push_back(e);
+        incident[g.target(e)].push_back(e);
     }
     std::ostringstream log;
     for (bool rho0Opening : {false, true}) {

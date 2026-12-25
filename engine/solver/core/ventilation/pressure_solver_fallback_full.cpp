@@ -49,9 +49,9 @@ PressureFallbackSolver::FullNodeSolveResult PressureFallbackSolver::solveFullNet
         ventilation::makePressureSolverTolerances(constants).massBalanceMaxAbs,
         fallbackLog);
 
-    result.pressures.resize(boost::num_vertices(g));
-    auto vrB = boost::vertices(g);
-    for (auto v : boost::make_iterator_range(vrB)) {
+    result.pressures.resize(g.vertexCount());
+    const auto& vrB = g.vertices();
+    for (auto v : vrB) {
         const auto& node = g[v];
         if (node.calc_p) {
             size_t idx = vToParamIdxFull[v];
@@ -69,8 +69,8 @@ PressureFallbackSolver::FullNodeSetup PressureFallbackSolver::buildFullNodeSetup
     const PressureMap& aggregatePressureMap) {
     FullNodeSetup setup;
     size_t nextIndex = 0;
-    auto vr = boost::vertices(graph);
-    for (auto v : boost::make_iterator_range(vr)) {
+    const auto& vr = graph.vertices();
+    for (auto v : vr) {
         const auto& node = graph[v];
         if (!node.calc_p) {
             continue;
@@ -88,7 +88,7 @@ PressureFallbackSolver::FullNodeSetup PressureFallbackSolver::buildFullNodeSetup
                         : node.current_p;
         setup.pressures[idx] = p0;
     }
-    setup.vertexToParamIndexVec.assign(static_cast<size_t>(boost::num_vertices(graph)), -1);
+    setup.vertexToParamIndexVec.assign(static_cast<size_t>(graph.vertexCount()), -1);
     for (const auto& kv : setup.vertexToParamIndex) {
         setup.vertexToParamIndexVec[static_cast<size_t>(kv.first)] = static_cast<int>(kv.second);
     }

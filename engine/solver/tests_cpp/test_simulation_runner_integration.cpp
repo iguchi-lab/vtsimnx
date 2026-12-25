@@ -76,7 +76,7 @@ std::optional<simulation::AirconIterationAction> heatingRetryTrial(simulation::A
     auto& room = ctx.thermal.getNode("ROOM");
     auto& unit = ctx.thermal.getNode("AC");
     auto& duct = ctx.ventilation.getGraph();
-    auto& branch = duct[*boost::edges(duct).first];
+    auto& branch = duct[*duct.edges().begin()];
     expectTrue(room.current_t == 19.8 && room.current_x == 0.005 && room.current_w == 0.4,
                "heating retry restores the room state");
     expectTrue(ctx.ventilation.getNode("ROOM").current_p == 2.0 &&
@@ -102,8 +102,8 @@ std::optional<simulation::AirconIterationAction> heatingRetryTrial(simulation::A
 
 void testRetryStateRoundTrip() {
     Graph thermal(2), ventilation(2);
-    const auto first = boost::add_edge(0, 1, ventilation).first;
-    const auto second = boost::add_edge(1, 0, ventilation).first;
+    const auto first = ventilation.addEdge(0, 1);
+    const auto second = ventilation.addEdge(1, 0);
     simulation::detail::CoupledNetworkRuntimeState saved;
     auto& unit = thermal[1];
     auto& fan = ventilation[first];

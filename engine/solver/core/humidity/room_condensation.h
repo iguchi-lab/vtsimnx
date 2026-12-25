@@ -82,13 +82,13 @@ public:
         for (auto edge : candidates.airSurfaceEdges) {
             const auto& b = graph[edge];
             if (b.current_enabled && b.moisture_conductance > 0)
-                explicitTransfer.insert(std::minmax(source(edge, graph), target(edge, graph)));
+                explicitTransfer.insert(std::minmax(graph.source(edge), graph.target(edge)));
         }
         for (auto edge : candidates.airSurfaceEdges) {
             const auto& b = graph[edge];
             if (b.type != "conductance" || b.subtype != "convection" ||
                 !b.current_enabled || !(b.conductance > 0) || b.moisture_conductance > 0) continue;
-            Vertex a = source(edge, graph), s = target(edge, graph);
+            Vertex a = graph.source(edge), s = graph.target(edge);
             if (graph[a].type == "layer") std::swap(a, s);
             if (room(graph[a]) && graph[s].type == "layer" && !graph[s].calc_x &&
                 !explicitTransfer.count(std::minmax(a, s)))
