@@ -1,4 +1,5 @@
 #include "simulation_data_profile.h"
+#include "simulation_metrics.h"
 #include "simulation_timestep_result.h"
 
 #include "aircon/aircon_controller.h"
@@ -18,7 +19,8 @@ void buildTimestepResult(const SimulationConstants& constants,
                          const FlowRateMap& flowRates,
                          std::ostream& logs,
                          TimestepResult& timestepResult,
-                         long stepIndex) {
+                         long stepIndex,
+                         simulation::TimestepSolveMetrics* metrics) {
     simulation::data_profile::Timer dataTimer(simulation::data_profile::Phase::Collect);
     using simulation::detail::collectSeries;
     using simulation::detail::OutputField;
@@ -78,6 +80,8 @@ void buildTimestepResult(const SimulationConstants& constants,
             const auto power = airconController.collectPowerOutputs(thermalNetwork, flowRates, logs);
             store(&TimestepResult::airconPower, power.powerW);
             store(&TimestepResult::airconCOP, power.cop);
+            if (metrics) metrics->recordRatedCopEstimates(
+                airconController.getAirconKeys(), power.ratedCopEstimateW, constants.timestep);
         }
         if (wants(&TimestepResult::hrvSensibleHeat))
             store(&TimestepResult::hrvSensibleHeat, hrv::collectSensibleRecoveredW(thermalNetwork, ventNetwork));

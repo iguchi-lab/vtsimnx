@@ -8,6 +8,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include <nlohmann/json.hpp>
 
@@ -98,6 +99,7 @@ struct TimestepSolveMetrics {
     nlohmann::json roomCondensation; // sparse accepted drain events, one-based steps
     nlohmann::json surfaceCondensation;
     nlohmann::json surfaceFrostUnmodeled;
+    nlohmann::json ratedCopEstimates; // sparse RAC cooling power estimates, one-based steps
     std::size_t roomCondensationCorrections = 0;
     std::size_t offOutletRetryAccepted = 0;
     std::size_t offOutletRetryRejected = 0;
@@ -129,6 +131,15 @@ struct TimestepSolveMetrics {
         auto& counter = autoBreakdown[state][outcome];
         if (counter.is_null()) counter = std::size_t{0};
         ++counter.get_ref<nlohmann::json::number_unsigned_t&>();
+    }
+
+    void recordRatedCopEstimates(const std::vector<std::string>& keys,
+                                 const std::vector<double>& powerW, double timestepSeconds) {
+        for (std::size_t i = 0; i < powerW.size(); ++i) {
+            if (powerW[i] > 0.0)
+                ratedCopEstimates.push_back({{"key", keys[i]}, {"power_w", powerW[i]},
+                                             {"energy_kwh", powerW[i] * timestepSeconds / 3.6e6}});
+        }
     }
 
     void reset() { *this = TimestepSolveMetrics{}; }
@@ -212,6 +223,7 @@ struct TimestepSolveMetrics {
             j["surface_frost_unmodeled"] = surfaceFrostUnmodeled;
             j["room_condensation_corrections"] = roomCondensationCorrections;
         }
+        if (!ratedCopEstimates.is_null()) j["rac_rated_cop_estimates"] = ratedCopEstimates;
         if (airconProfile) j["aircon_profile"] = airconProfile->json();
         return j;
     }

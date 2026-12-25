@@ -28,14 +28,16 @@ void appendTimestepDiagnostics(TimestepSolveMetrics& runMetrics,
 
 void accumulateTimestepMetrics(TimestepSolveMetrics& runMetrics, const TimestepSolveMetrics& stepMetrics,
                                std::size_t timestep) {
+    const auto append = [timestep](nlohmann::json& run, const nlohmann::json& step) {
+        if (run.is_null()) run = nlohmann::json::array();
+        for (auto event : step) {
+            event["step"] = timestep;
+            run.push_back(std::move(event));
+        }
+    };
+    if (!stepMetrics.ratedCopEstimates.is_null())
+        append(runMetrics.ratedCopEstimates, stepMetrics.ratedCopEstimates);
     if (!stepMetrics.roomCondensation.is_null()) {
-        auto append = [timestep](nlohmann::json& run, const nlohmann::json& step) {
-            if (run.is_null()) run = nlohmann::json::array();
-            for (auto event : step) {
-                event["step"] = timestep;
-                run.push_back(std::move(event));
-            }
-        };
         runMetrics.roomCondensationCorrections += stepMetrics.roomCondensationCorrections;
         append(runMetrics.roomCondensation, stepMetrics.roomCondensation);
         append(runMetrics.surfaceCondensation, stepMetrics.surfaceCondensation);

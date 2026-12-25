@@ -316,7 +316,7 @@ static void commitAttemptResult(simulation::Context& ctx, CoupledStepData& step,
     try {
         buildTimestepResult(ctx.constants, ctx.ventilation, ctx.thermal, ctx.humidity,
                             ctx.contaminant, ctx.aircon, step.flowRates, ctx.logs, timestepResultOut,
-                            ctx.simulationTimestepIndex);
+                            ctx.simulationTimestepIndex, ctx.metrics);
     } catch (const simulation::Error& error) {
         if (error.code() != simulation::ErrorCode::AirconPowerFailed) throw;
         throw simulation::Error(error.code(), std::string(error.what()) +
