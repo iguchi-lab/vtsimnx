@@ -287,14 +287,26 @@ def test_constant_humidity_without_dry_storage(moist, tmp_path):
                                atol=3e-5, rtol=0)
 
 
-@pytest.mark.parametrize("surface_ua", [100., 120.])
-def test_slow_bulk_and_film_convergence(tmp_path, surface_ua):
+@pytest.mark.parametrize("surface_ua,twin", [(100., False), (120., False), (120., True)])
+def test_slow_bulk_and_film_convergence(tmp_path, surface_ua, twin):
     """At 120 W/K the undamped two-film correction exhausted all 64 iterations."""
     raw = surface_case(10., floating=True)
     raw["nodes"][0].update(t=32., x=.024)
     raw["nodes"][1].update(t=25., x=.020, calc_t=True, thermal_mass=1e6)
     raw["nodes"][3]["t"] = 24.
     raw["thermal_branches"][0]["conductance"] = surface_ua
+    surfaces = {"surface": surface_ua, "wall": 10.}
+    if twin:
+        # Two symmetric roof faces share air and a third wet film (#758).
+        raw["simulation"]["index"].update(end="2000-01-01T00:00:00", length=1)
+        raw["nodes"].append(dict(key="north", type="layer", t=10., calc_t=True))
+        raw["thermal_branches"].extend([
+            dict(key="room->north", source="room", target="north", type="conductance",
+                 subtype="convection", conductance=surface_ua),
+            dict(key="north->cold", source="north", target="cold", type="conductance",
+                 subtype="conduction", conductance=10.),
+        ])
+        surfaces["north"] = surface_ua
     raw["nodes"].append(dict(key="wall", type="layer", t=24.95, calc_t=False))
     raw["thermal_branches"].append(dict(key="room->wall", source="room", target="wall",
                                         type="conductance", subtype="convection", conductance=10.))
@@ -303,16 +315,23 @@ def test_slow_bulk_and_film_convergence(tmp_path, surface_ua):
     x = read("humidity_x", "room")
     films = metrics["surface_condensation"]
     bulk = metrics["room_condensation"]
-    assert bulk and {e["surface"] for e in films} == {"surface", "wall"}
+    assert bulk and {e["surface"] for e in films} == set(surfaces)
+    if twin:
+        assert metrics["room_condensation_corrections"] <= 64
+        rates = {e["surface"]: e["kg_s"] for e in films}
+        np.testing.assert_allclose(rates["surface"], rates["north"], rtol=0, atol=1e-12)
     assert np.all(x <= humidity_ratio_from_rh(t, 100))
     drain = event_rates(bulk + films, len(x), "kg_s")
     np.testing.assert_allclose(36 * np.diff(x, prepend=.020) / DT,
                                M * (.024 - x) - drain, atol=3e-9)
-    for key, ua in (("surface", surface_ua), ("wall", 10.)):
+    for key, ua in surfaces.items():
         rate = event_rates([e for e in films if e["surface"] == key], len(x), "kg_s")
         ts = read("thermal_temperature_layer", key)
         predicted = ua / 1006 * np.maximum(0., x - humidity_ratio_from_rh(ts, 100))
         np.testing.assert_allclose(rate, predicted, atol=3e-10)
+        if twin and key != "wall":
+            residual = ua*(t-ts) + 10.*(24.-ts) + rate*(2500800.-2366.8*ts)
+            np.testing.assert_allclose(residual, 0., atol=3e-4)
 
 
 @pytest.mark.parametrize("dt", [60, 3600])
