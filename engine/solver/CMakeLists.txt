@@ -221,6 +221,13 @@ if(VTSIMNX_BUILD_CPP_TESTS)
         tests_cpp/test_pressure_result_standalone.cpp)
     add_test(NAME vtsimnx_solver_cpp_test_pressure_result_standalone
         COMMAND vtsimnx_solver_cpp_test_pressure_result_standalone)
+    # #769: HVAC MCP reference experiment; no production-solver linkage.
+    add_executable(vtsimnx_solver_cpp_test_aircon_mcp_reference
+        tests_cpp/test_aircon_mcp_reference.cpp)
+    target_link_libraries(vtsimnx_solver_cpp_test_aircon_mcp_reference PRIVATE Eigen3::Eigen)
+    target_compile_options(vtsimnx_solver_cpp_test_aircon_mcp_reference PRIVATE -Wall -Wextra)
+    add_test(NAME vtsimnx_solver_cpp_test_aircon_mcp_reference
+        COMMAND vtsimnx_solver_cpp_test_aircon_mcp_reference)
     set(SOLVER_CPP_TESTS
         network_graph
         flow_math
