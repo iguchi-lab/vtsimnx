@@ -1,0 +1,33 @@
+name: Validate AI standard-house opening sensitivity offline
+on:
+  push:
+    branches: [validation/662-opening-sensitivity]
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/download-artifact@v4
+        with:
+          name: solver-only-linux-x86_64
+          run-id: 51797346388
+          github-token: ${{ github.token }}
+          path: bundle
+      - run: |
+          python -m venv "$RUNNER_TEMP/ai662"
+          "$RUNNER_TEMP/ai662/bin/python" -m pip install '.[local]'
+          mkdir -p engine/build
+          tar -xzf bundle/solver-only.tar.gz -C bundle
+          (cd bundle && sha256sum -c SHA256SUMS)
+          install -m 755 bundle/vtsimnx_solver engine/build/vtsimnx_solver
+          sudo unshare --net -- runuser -u "$(id -un)" -- env -i HOME="$HOME" PATH=/usr/bin:/bin PYTHONPATH="$GITHUB_WORKSPACE:$GITHUB_WORKSPACE/engine" "$RUNNER_TEMP/ai662/bin/python" examples/ai_input/standard_house_opening_sensitivity.py opening_sensitivity
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: opening-sensitivity-662
+          path: |
+            opening_sensitivity/summary.json
+            opening_sensitivity/assumptions.json
