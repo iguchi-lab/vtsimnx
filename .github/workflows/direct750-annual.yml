@@ -17,7 +17,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: 13475101f8a87c9e334e752d8e6d8a09499c0a9c
+          ref: 13a71672f76fdbf40455ddcaf7d817b2e36249aa
           path: head
           persist-credentials: false
       - name: Build pinned solvers
@@ -107,7 +107,7 @@ jobs:
           with tempfile.TemporaryDirectory() as td:
               paths={}
               schemas={}
-              for label in ("base","head"):
+              for label in (("head","base") if system=="ac4" else ("base","head")):
                   root=Path(td,label)
                   root.mkdir()
                   exe=Path("binaries",label,"vtsimnx_solver").resolve(strict=True)
@@ -122,8 +122,18 @@ jobs:
                       row[label]["peak_rss_kib"]=int((root/"rss.txt").read_text().splitlines()[-1])
                   save()
                   if proc.returncode or meta["status"]!="ok":
-                      print("FAILED",label,row[label]["error"],(root/"err.txt").read_text(errors="replace")[-1500:],flush=True)
-                      raise RuntimeError(f"{label} did not converge")
+                      row[label]["completed_steps"]=None
+                      try:
+                          art=root/meta["artifact_dir"]
+                          keys=json.loads((art/"schema.json").read_bytes())["series"]["aircon_operating_mode"]["keys"]
+                          row[label]["completed_steps"]=(art/"aircon.operating_mode.f32.bin").stat().st_size//(4*len(keys))
+                      except (KeyError,OSError,ZeroDivisionError):
+                          pass
+                      save()
+                      print("FAILED",label,row[label]["error"],"completed_steps",row[label]["completed_steps"],(root/"err.txt").read_text(errors="replace")[-1500:],flush=True)
+                      if label=="head":
+                          raise RuntimeError("candidate did not converge")
+                      continue
                   assert meta["metrics"]["solve_timesteps"]==9168
                   art=root/meta["artifact_dir"]
                   schema=json.loads((art/"schema.json").read_bytes())["series"]
@@ -153,6 +163,22 @@ jobs:
                       latent_cooling_kWh=float(latent[modes[408:]==2].sum(dtype=float)/1000),
                       power_kWh=float(power.sum(dtype=float)/1000),
                       room_temperature_minmax=[float(temperatures.min()),float(temperatures.max())])
+                  # Audit the requested temperature band itself, independent
+                  # of whichever direction is exported as the operating mode.
+                  unit_map={n["key"]:n for n in model["nodes"] if n["type"]=="aircon"}
+                  setcols=[cols.index(unit_map[k]["set_node"]) for k in keys]
+                  controlled=np.asarray(a[408:,setcols],dtype=float)
+                  low=np.maximum(20.-controlled,0.)
+                  high=np.maximum(controlled-27.,0.)
+                  violation=low+high
+                  actual=np.asarray(modes[408:])
+                  worst=[]
+                  for index in np.argsort(violation.ravel())[-12:][::-1]:
+                      i,k=np.unravel_index(index,violation.shape)
+                      if violation[i,k]<=0.:break
+                      worst.append(dict(hour=int(i),unit=keys[k],room=unit_map[keys[k]]["set_node"],temperature=float(controlled[i,k]),previous_temperature=float(controlled[max(0,i-1),k]),mode=int(actual[i,k]),previous_mode=int(actual[max(0,i-1),k]),sensible_W=float(h[i,k]),latent_W=float(latent[i,k]),power_W=float(power[i,k])))
+                  row[label]["band_audit"]=dict(heating_unmet_Kh=float(low.sum()),cooling_unmet_Kh=float(high.sum()),peak_K=float(violation.max()),above_0p1_unit_hours=int((violation>.1).sum()),idle_above_0p1_unit_hours=int(((violation>.1)&(actual==0)).sum()),opposite_active_unit_hours=int((((actual==1)&(high>.1))|((actual==2)&(low>.1))).sum()),worst=worst)
+                  print(label,"band_audit",json.dumps(row[label]["band_audit"],ensure_ascii=False),flush=True)
                   # Save before assertions so failed physical gates are inspectable.
                   save()
                   print(label,json.dumps({k:row[label][k] for k in ("seconds","peak_rss_kib","mode_hours","mode_days","sensible_heating_kWh","sensible_cooling_kWh","latent_cooling_kWh","power_kWh","room_temperature_minmax")}),flush=True)
@@ -164,10 +190,19 @@ jobs:
                   if label=="head":
                       assert "auto_stop_trial" not in meta["metrics"]
                       assert meta["metrics"]["auto_band"]["steps"]==9168
+              if "base" not in paths:
+                  row["paired_comparison_available"]=False
+                  save()
+                  raise RuntimeError("baseline uncompleted; candidate result recorded independently")
+              row["paired_comparison_available"]=True
               assert schemas["base"]==schemas["head"]
               diff={}
               for f in sorted(paths["base"].glob("*.f32.bin")):
                   g=paths["head"]/f.name
+                  if f.stat().st_size==0:
+                      assert g.stat().st_size==0
+                      diff[f.name]=dict(same=True,max_abs=0.,mean_abs=0.,nonfinite_mismatch=0)
+                      continue
                   b=np.memmap(f,dtype="<f4",mode="r")
                   h=np.memmap(g,dtype="<f4",mode="r")
                   assert b.shape==h.shape
