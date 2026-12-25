@@ -1,6 +1,6 @@
 # 入力 JSON の組み立て
 
-対象版: **v2.4.0**（`GET /version` または `pyproject.toml`）。人間も AI も、入力を書くときはこのページから始めてください。GitHub の URL を渡してモデル作成を頼むときは、先に [モデル作成を AI に頼むとき](ai_authoring.md) を読ませてください。
+対象版: **v2.5.0以降の checkout**（`GET /version` または `pyproject.toml`）。人間も AI も、入力を書くときはこのページから始めてください。GitHub の URL を渡してモデル作成を頼むときは、先に [モデル作成を AI に頼むとき](ai_authoring.md) を読ませてください。
 
 次に読むもの: [クイックスタート](builder_input_quickstart.md)（実行コード）、[早見表](node_branch_schema.md)（キー一覧）、[単位](units.md)。項目の定義が必要なときだけ [builder 入力正本](../engine/docs/builder_json.md) に進みます。
 
@@ -10,7 +10,7 @@
 
 通常は顕熱方式です。湿り空気エンタルピー方式を使う場合だけ、既存の `simulation.coupling` に `"moist_enthalpy_enabled": true` を追加してください。ほかの設定は保持します。計算時間が増える場合があります。[解き方の選択と適用条件](../engine/docs/auto_hvac.md)
 
-v2.4.0 では、壁の応答係数の入力（`response` など）と、潜熱モード `from_humidity_change` は使えません。入力エラーになるので、[移行方法](releases/v2.4.0.md#入力出力の変更と廃止)に従って書き直してください。
+v2.4.0 以降では、壁の応答係数の入力（`response` など）と、潜熱モード `from_humidity_change` は使えません。入力エラーになるので、[移行方法](releases/v2.4.0.md#入力出力の変更と廃止)に従って書き直してください。
 
 ## 1. 何をモデルにするか
 

@@ -1,0 +1,65 @@
+{
+  "simulation": {
+    "index": {
+      "start": "2026-01-01 00:00:00",
+      "end": "2026-01-01 00:40:00",
+      "timestep": 600,
+      "length": 5
+    },
+    "concentration_basis": "mixing_ratio",
+    "ventilation_balance": "mass",
+    "ventilation_opening_density": "rho0"
+  },
+  "nodes": [
+    {
+      "key": "out_high",
+      "p": 2,
+      "t": 20,
+      "c": 420
+    },
+    {
+      "key": "A",
+      "calc_p": true,
+      "p": 1,
+      "t": 20,
+      "calc_c": true,
+      "c": 1000,
+      "v": 30
+    },
+    {
+      "key": "B",
+      "calc_p": true,
+      "p": 1,
+      "t": 20,
+      "calc_c": true,
+      "c": 420,
+      "v": 30
+    },
+    {
+      "key": "out_low",
+      "p": 0,
+      "t": 20,
+      "c": 420
+    }
+  ],
+  "ventilation_branches": [
+    {
+      "key": "out_high->A",
+      "type": "gap",
+      "a": 0.01,
+      "n": 1.5
+    },
+    {
+      "key": "A->B",
+      "type": "simple_opening",
+      "alpha": 0.6,
+      "area": 0.02
+    },
+    {
+      "key": "B->out_low",
+      "type": "gap",
+      "a": 0.01,
+      "n": 1.5
+    }
+  ]
+}
