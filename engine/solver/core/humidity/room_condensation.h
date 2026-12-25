@@ -29,6 +29,7 @@ class RoomCondensation {
     static constexpr unsigned firstBudget = 32;
     static constexpr unsigned maxCorrections = 2 * firstBudget;
     unsigned corrections = 0;
+    Eigen::Index previousActiveSize = 0;
 
     static bool room(const VertexProperties& n) {
         return n.calc_x && n.type == "normal" && n.v > 0;
@@ -172,7 +173,28 @@ public:
                     }
                     if (!constrained) break;
                 }
-                delta *= 0.5;
+                // Estimate one relaxation factor from the previous actual
+                // coupled response (including surface warming). Keep the
+                // original half step for an active-set change, a non-improving
+                // residual, or the slow-solve checkpoint.
+                double relaxation = 0.5;
+                if (corrections < firstBudget && previousActiveSize == size &&
+                    std::none_of(fixed.begin(), fixed.end(), [](bool f) { return f; })) {
+                    Eigen::VectorXd dr(size), de(size);
+                    bool sameWetSet = true;
+                    for (Eigen::Index j = 0; j < size; ++j) {
+                        const auto& d = *active[j];
+                        sameWetSet &= d.rate > 0. && d.previousRate > 0.;
+                        dr[j] = d.rate - d.previousRate;
+                        de[j] = d.previousError - errors[j];
+                    }
+                    if (sameWetSet && errors.squaredNorm() < (errors + de).squaredNorm() &&
+                        de.squaredNorm() > 0.) {
+                        const double scale = (jac * dr).dot(de) / de.squaredNorm();
+                        if (std::isfinite(scale)) relaxation = std::clamp(scale, 0.5, 1.);
+                    }
+                }
+                delta *= relaxation;
             }
         }
 
@@ -214,6 +236,7 @@ public:
             changed = true;
         }
         if (changed) {
+            previousActiveSize = size;
             linear.roomCondensation.clear();
             for (const auto& d : drains)
                 if (d.rate > 0) linear.roomCondensation[d.air] += d.rate;
