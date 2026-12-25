@@ -1,0 +1,136 @@
+name: Post-Boost Newton phase breakdown, fixed and AUTO full-house enthalpy
+on:
+  push:
+    branches: ["validation/750-post-boost-newton-profile"]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  detail:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        operation: [fixed, auto]
+    env:
+      PYTHONPATH: ".:engine"
+      PYTHONHASHSEED: "0"
+      OMP_NUM_THREADS: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+      OPERATION: ${{ matrix.operation }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 51752110578
+          name: solver-release
+          path: binaries
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50784201444
+          name: pinned-tokyo-weather
+          path: .
+      - name: Install runtime dependencies
+        run: |
+          set -euo pipefail
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources || true
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libklu2 time
+          python -m pip install ".[dev,engine]"
+          chmod +x binaries/vtsimnx_solver
+      - name: Profile existing Newton phases separately from normal timing
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import hashlib,json,os,subprocess,tempfile,time
+          from pathlib import Path
+          import numpy as np
+          from scripts.paired_tokyo import verify_weather,digest,pressure_counts
+          from scripts.verify_tokyo_matrix import prepare,tokyo_annual,audit
+
+          verify_weather()
+          operation=os.environ["OPERATION"]
+          model=prepare(tokyo_annual.weather(),"05p",6,1)
+          sim=model["simulation"]
+          sim.setdefault("coupling",{})["moist_enthalpy_enabled"]=True
+          sim.setdefault("log",{})["verbosity"]=0
+          if operation=="auto":
+              for unit in model["nodes"]:
+                  if unit["type"]=="aircon":
+                      unit.pop("pre_temp",None)
+                      unit.update(heating_setpoint=20.,cooling_setpoint=27.,mode=[3]*9168,control_mode="temperature_priority")
+          data=json.dumps(model,ensure_ascii=False,allow_nan=False).encode()
+          exe=Path("binaries/vtsimnx_solver").resolve(strict=True)
+          phases=("nx","assemble","schur","iterate","verify","commit","control")
+          row=dict(source="7751cfd352cc84d96928585dec640485216ffbb8",binary_sha256=digest(exe),
+                   input_sha256=hashlib.sha256(data).hexdigest(),operation=operation,grade=6,gap=1,method="enthalpy")
+          env0={k:v for k,v in os.environ.items() if not k.startswith("VTSIMNX_")}
+          for label in ("normal","newton_profile"):
+              env=env0.copy()
+              if label=="newton_profile":env["VTSIMNX_NEWTON_PROFILE"]="1"
+              with tempfile.TemporaryDirectory() as td:
+                  root=Path(td)
+                  (root/"input.json").write_bytes(data)
+                  start=time.monotonic()
+                  with (root/"solver.stderr").open("wb") as stderr:
+                      proc=subprocess.run([str(exe),"input.json","out.json"],env=env,cwd=root,
+                                           stdout=subprocess.DEVNULL,stderr=stderr,timeout=1000)
+                  seconds=time.monotonic()-start
+                  if proc.returncode:
+                      print((root/"solver.stderr").read_text(errors="replace")[-4000:])
+                      raise RuntimeError(f"solver return code {proc.returncode}")
+                  meta=json.loads((root/"out.json").read_bytes())
+                  assert meta["status"]=="ok",meta.get("error")
+                  assert meta["metrics"]["solve_timesteps"]==9168
+                  art=root/meta["artifact_dir"]
+                  schema=json.loads((art/"schema.json").read_bytes())["series"]
+                  files={p.name:digest(p) for p in art.glob("*.f32.bin")}
+                  files["schema.json"]=digest(art/"schema.json")
+                  assert len(files)==30,len(files)
+                  audit_model=model
+                  if operation=="auto":
+                      # Only the audit schedule uses realized mode; the original
+                      # input and its hash remain untouched. This classifies
+                      # capacity/heat by actual operating direction.
+                      keys=schema["aircon_operating_mode"]["keys"]
+                      arr=np.memmap(art/"aircon.operating_mode.f32.bin",dtype="<f4",mode="r").reshape(9168,len(keys))
+                      assert np.isin(arr,[0,1,2]).all()
+                      audit_model=dict(model)
+                      audit_model["nodes"]=[dict(n,mode=arr[:,keys.index(n["key"])].astype(int).tolist()) if n["type"]=="aircon" else n for n in model["nodes"]]
+                  res=audit(audit_model,root/"out.json")
+                  assert all(abs(a)<=b for a,b in zip(res["balances"],(.01,1e-8,1e-6))),res["balances"]
+                  assert res["supersat"]==0 and res["air_excess"]==0
+                  assert sum(v[m]["above_rating_plus_1mW_h"] for v in res["hvac"]["equipment"].values() for m in ("heating","cooling"))==0
+                  counts=pressure_counts(meta["metrics"],require_no_ceres=True)
+                  rec={k:{**dict.fromkeys(phases,0.),"trials":0,"evals":0,"assembly_hits":0} for k in ("accepted","rejected")}
+                  with (root/"solver.stderr").open(errors="replace") as f:
+                      for line in f:
+                          if not line.startswith("nxprof "):continue
+                          v=dict(item.split("=",1) for item in line.split()[1:])
+                          b=rec["accepted" if v["ok"]=="1" else "rejected"]
+                          for k in phases:b[k]+=float(v[k])
+                          b["trials"]+=1;b["evals"]+=int(v["evals"]);b["assembly_hits"]+=int(v["assembly_hit"])
+                  assert (sum(v["trials"] for v in rec.values())>0)==(label=="newton_profile")
+                  row[label]=dict(seconds=seconds,files=files,balances=res["balances"],pressure=counts,
+                                  timings={t["name"]:t["duration_ms"] for t in meta["timings"] if not t.get("meta")},
+                                  stop_trial={k:v for k,v in meta["metrics"].items() if "stop_trial" in k},
+                                  newton=rec)
+                  print(label,json.dumps({k:v for k,v in row[label].items() if k!="files"},allow_nan=False),flush=True)
+          Path("newton-profile.json").write_text(json.dumps(row,indent=2,allow_nan=False))
+          assert row["normal"]["files"]==row["newton_profile"]["files"],"profile changed results"
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: newton-profile-${{ matrix.operation }}
+          path: newton-profile.json
+          if-no-files-found: warn
