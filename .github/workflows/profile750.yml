@@ -34,7 +34,7 @@ jobs:
           path: .
       - name: Prepare exact annual conditions
         run: |
-          python -m pip install '.[local]'
+          python -m pip install '.[dev,engine]'
           chmod +x binary/head/vtsimnx_solver
           mkdir -p profile
           python - <<'PY'
