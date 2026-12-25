@@ -1,0 +1,97 @@
+name: Solver-only offline source/runtime bundle
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/solver-only-bundle.yml'
+      - 'engine/docs/solver_only.md'
+      - 'examples/solver_only/minimal_expanded.json'
+permissions:
+  contents: read
+jobs:
+  bundle:
+    runs-on: ubuntu-24.04
+    env:
+      EIGEN_DEB_VERSION: 3.4.0-4build0.1
+    steps:
+      - uses: actions/checkout@v4
+      - name: Stage explicit source and dependency
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/bundle661/source/eigen-root" "$RUNNER_TEMP/bundle661/runtime"
+          root="$RUNNER_TEMP/bundle661"
+          cd "$root/source"
+          apt download "libeigen3-dev=$EIGEN_DEB_VERSION"
+          dpkg-deb -x libeigen3-dev_*.deb eigen-root
+          sha256sum libeigen3-dev_*.deb > eigen-deb.sha256
+          rm libeigen3-dev_*.deb
+          git -C "$GITHUB_WORKSPACE" archive --format=tar.gz -o "$PWD/source.tar.gz" HEAD engine/solver engine/archenv engine/acmodel LICENSE
+          cp "$GITHUB_WORKSPACE/examples/solver_only/minimal_expanded.json" .
+          cp "$GITHUB_WORKSPACE/engine/docs/solver_only.md" README.md
+          git -C "$GITHUB_WORKSPACE" rev-parse HEAD > source-commit.txt
+          mkdir -p "$root/runtime/licenses"
+          cp "$GITHUB_WORKSPACE/LICENSE" "$root/runtime/licenses/vtsimnx-MIT.txt"
+          sed 's/Copyright (c) 2026 iguchi-lab/Copyright (c) 2013 - 2025 Niels Lohmann/' "$GITHUB_WORKSPACE/LICENSE" > "$root/runtime/licenses/nlohmann-json-MIT.txt"
+          cp eigen-root/usr/share/doc/libeigen3-dev/copyright "$root/runtime/licenses/Eigen-Debian-copyright.txt"
+          cp -a /usr/share/common-licenses "$root/runtime/licenses/"
+          cp minimal_expanded.json README.md "$root/runtime/"
+          printf 'Eigen package %s\n' "$EIGEN_DEB_VERSION" > "$root/runtime/build-info.txt"
+          cat source-commit.txt >> "$root/runtime/build-info.txt"
+          tar -czf "$root/source-bundle.tar.gz" -C "$root/source" .
+      - name: Build from source bundle offline as unprivileged user
+        run: |
+          root="$RUNNER_TEMP/bundle661"
+          mkdir "$root/clean-build"
+          tar -xzf "$root/source-bundle.tar.gz" -C "$root/clean-build"
+          cat > "$root/build.sh" <<'SH'
+          set -eu
+          cd "$1"
+          test "$(id -u)" != 0
+          tar -xzf source.tar.gz
+          cmake -S engine/solver -B build-solver -DCMAKE_BUILD_TYPE=Release -DVTSIMNX_BUILD_CPP_TESTS=OFF -DEigen3_DIR="$PWD/eigen-root/usr/share/eigen3/cmake"
+          grep -F "Eigen3_DIR:PATH=$PWD/eigen-root/usr/share/eigen3/cmake" build-solver/CMakeCache.txt
+          /usr/bin/time -v -o build-time.txt cmake --build build-solver --parallel 3 --target vtsimnx_solver
+          SH
+          sudo unshare --net -- runuser -u "$(id -un)" -- env -i HOME="$HOME" PATH=/usr/bin:/bin bash "$root/build.sh" "$root/clean-build"
+          install -m 755 "$root/clean-build/engine/build/vtsimnx_solver" "$root/runtime/vtsimnx_solver"
+          {
+            uname -sm
+            ldd --version | head -n1
+            file "$root/runtime/vtsimnx_solver"
+            stat -c '%s bytes' "$root/runtime/vtsimnx_solver"
+            ldd "$root/runtime/vtsimnx_solver"
+            readelf --version-info "$root/runtime/vtsimnx_solver" | grep -oE 'GLIBC(XX)?_[0-9.]+' | sort -Vu
+            cat "$root/clean-build/build-time.txt"
+          } >> "$root/runtime/build-info.txt"
+          (cd "$root/runtime" && sha256sum vtsimnx_solver minimal_expanded.json build-info.txt > SHA256SUMS)
+          tar -czf "$root/solver-only.tar.gz" -C "$root/runtime" .
+          ls -lh "$root/"*.tar.gz
+          cat "$root/runtime/build-info.txt"
+      - name: Test only runtime bundle offline
+        run: |
+          root="$RUNNER_TEMP/bundle661"
+          mkdir "$root/clean-run"
+          tar -xzf "$root/solver-only.tar.gz" -C "$root/clean-run"
+          cd "$root/clean-run"
+          sha256sum -c SHA256SUMS
+          sudo unshare --net -- runuser -u "$(id -un)" -- env -i HOME="$HOME" PATH=/usr/bin:/bin ./vtsimnx_solver minimal_expanded.json output.json
+          python3 - <<'PY'
+          import json,struct
+          from pathlib import Path
+          o=json.load(open("output.json"))
+          assert o["status"]=="ok" and o["metrics"]["solve_timesteps"]==3
+          a=Path(o["artifact_dir"])
+          s=json.load(open(a/"schema.json"))["series"]["thermal_temperature"]
+          data=(a/"thermal.temperature.f32.bin").read_bytes()
+          values=struct.unpack("<"+"f"*(len(data)//4),data)
+          assert all(values[i*len(s["keys"])+s["keys"].index("room")]==v for i,v in enumerate((10,12,14)))
+          print("OFFLINE661 build and runtime passed, exact three temperatures")
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: solver-only-linux-x86_64
+          path: ${{ runner.temp }}/bundle661/solver-only.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: solver-source-with-eigen-linux-x86_64
+          path: ${{ runner.temp }}/bundle661/source-bundle.tar.gz
