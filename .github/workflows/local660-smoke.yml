@@ -138,7 +138,7 @@ jobs:
           local=json.load(open(k+".local.json"))["result"]
           direct=json.load(open(k+".direct.json"))
           assert local["status"]==direct["status"]=="ok"
-          assert int(local["input_length"])==int(direct["input_length"])==168
+          assert local["metrics"]["solve_timesteps"]==direct["metrics"]["solve_timesteps"]==168, (local["index"],direct["index"])
           a=resolve_artifact_path(local["artifact_dir"])
           b=Path(direct["artifact_dir"])
           files=sorted(p.name for p in a.glob("*.f32.bin"))
