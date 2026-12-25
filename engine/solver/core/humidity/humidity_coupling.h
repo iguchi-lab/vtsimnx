@@ -23,6 +23,11 @@ struct HumiditySolverContext {
     std::unordered_map<Vertex, int> rowByVertex;
     Eigen::SparseMatrix<double> matrix;
     std::unique_ptr<Eigen::SparseLU<Eigen::SparseMatrix<double>>> solver;
+    // Keep one recently displaced symbolic analysis for alternating PTX / ordinary patterns.
+    // Always refactorize after switching; no numerical solution is reused across patterns.
+    std::unique_ptr<Eigen::SparseLU<Eigen::SparseMatrix<double>>> alternateSolver;
+    std::uint64_t alternatePatternSignature = 0;
+    int alternatePatternSize = 0;
     Eigen::VectorXd rhs;
     Eigen::VectorXd solution;
     std::vector<double> xN;       // previous timestep

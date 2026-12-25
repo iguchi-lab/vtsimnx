@@ -40,12 +40,25 @@ bool holdInitialHumidity(const HumidityNetworkTerms& terms, size_t i, double gen
            terms.moistureLinks[i].empty() && generation == 0.0;
 }
 
-bool factorizeHumidityMatrix(HumiditySolverContext& ctx, SolveStats& stats, bool patternSame) {
+bool factorizeHumidityMatrix(HumiditySolverContext& ctx, SolveStats& stats, bool patternSame,
+                             std::uint64_t nextSignature) {
     if (!patternSame) {
-        ctx.solver = std::make_unique<Eigen::SparseLU<Eigen::SparseMatrix<double>>>();
-        ctx.solver->analyzePattern(ctx.matrix);
-        ++ctx.patternAnalyzes;
-        stats.patternAnalyzes = 1;
+        const int nextSize = static_cast<int>(ctx.matrix.rows());
+        const bool alternateHit = ctx.alternateSolver &&
+            ctx.alternatePatternSignature == nextSignature && ctx.alternatePatternSize == nextSize;
+        auto next = alternateHit ? std::move(ctx.alternateSolver) : nullptr;
+        if (ctx.analyzed && ctx.solver) {
+            ctx.alternateSolver = std::move(ctx.solver);
+            ctx.alternatePatternSignature = ctx.patternSignature;
+            ctx.alternatePatternSize = static_cast<int>(ctx.updateVertices.size());
+        }
+        ctx.solver = std::move(next);
+        if (!ctx.solver) {
+            ctx.solver = std::make_unique<Eigen::SparseLU<Eigen::SparseMatrix<double>>>();
+            ctx.solver->analyzePattern(ctx.matrix);
+            ++ctx.patternAnalyzes;
+            stats.patternAnalyzes = 1;
+        }
     }
     ctx.solver->factorize(ctx.matrix);
     if (ctx.solver->info() != Eigen::Success) {
@@ -230,6 +243,9 @@ void HumiditySolverContext::invalidate() {
     fixedHumidityVertices.clear();
     matrix.resize(0, 0);
     solver.reset();
+    alternateSolver.reset();
+    alternatePatternSignature = 0;
+    alternatePatternSize = 0;
     rhs.resize(0);
     solution.resize(0);
     patternSignature = 0;
@@ -387,12 +403,13 @@ SolveStats solveHumidityImplicitStep(const Graph& tGraph,
         ctx.matrix.setFromTriplets(trips.begin(), trips.end());
         ctx.matrix.makeCompressed();
 
+        const bool success = factorizeHumidityMatrix(ctx, stats, patternSame, patternSig);
         ctx.updateVertices = updateVertices;
         ctx.rowByVertex = std::move(rowByVertex);
         ctx.patternSignature = patternSig;
         ctx.coefficientSignature = coeffSig;
         ctx.rhsSignature = 0; // invalidate until successful solve
-        if (!factorizeHumidityMatrix(ctx, stats, patternSame)) return stats;
+        if (!success) return stats;
     }
 
     ctx.solution = ctx.solver->solve(ctx.rhs);

@@ -254,6 +254,29 @@ int main() {
         check(2e-16, false);
         graph[v].on = false;
         check(2e-16, true);
+        // Alternate ordinary and imposed-humidity rows; symbolic analysis can
+        // be reused, but every switch must refactorize the current coefficients.
+        const auto initialAnalyses = ctx.patternAnalyzes;
+        for (int k = 0; k < 4; ++k) {
+            const std::unordered_map<Vertex, double> fixed{{v, .008 + k * .0001}};
+            const auto imposed = core::humidity::solveHumidityImplicitStep(
+                graph, terms, constants.timestep, 1e-9, ctx, &fixed);
+            if (!imposed.converged || imposed.factorizes != 1)
+                throw std::runtime_error("alternating imposed humidity factorization");
+            expectNear(ctx.xSolved[v], fixed.at(v), 1e-15, "imposed humidity");
+            const auto ordinary = core::humidity::solveHumidityImplicitStep(
+                graph, terms, constants.timestep, 1e-9, ctx);
+            if (!ordinary.converged || ordinary.factorizes != 1)
+                throw std::runtime_error("alternating ordinary humidity factorization");
+            expectNear(ctx.xSolved[v], .0104, 1e-15, "ordinary humidity after imposed row");
+        }
+        if (ctx.patternAnalyzes != initialAnalyses + 1)
+            throw std::runtime_error("alternating humidity symbolic pattern not reused");
+        ctx.invalidate();
+        const auto rebuilt = core::humidity::solveHumidityImplicitStep(
+            graph, terms, constants.timestep, 1e-9, ctx);
+        if (!rebuilt.converged || rebuilt.patternAnalyzes != 1)
+            throw std::runtime_error("humidity symbolic cache invalidation");
     }
 
     // Cached condensation candidates preserve branch ordering and parallel
