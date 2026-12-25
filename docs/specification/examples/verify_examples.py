@@ -6,6 +6,7 @@ import logging
 import math
 import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 from contextlib import ExitStack
@@ -15,6 +16,10 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 sys.path[:0] = [str(ROOT), str(ROOT / "engine")]
 sys.dont_write_bytecode = True
+
+def target_commit():
+    run = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True)
+    return run.stdout.strip() or None
 
 def main():
     results = []
@@ -107,9 +112,11 @@ def main():
 
         converted = to_jsonable({"series": pd.Series([1, 2]),
                                  "frame": pd.DataFrame({"a": [1, 2]}),
-                                 "nan": float("nan"), "inf": float("inf")})
-        assert converted == {"series": [1, 2], "frame": {"a": [1, 2]}, "nan": None, "inf": None}
-        passed("SPEC-02-001", "actual_helper", "Series, DataFrame and non-finite floats")
+                                 "gaps": [1.0, float("nan"), float("inf")]})
+        assert converted == {"series": [1, 2], "frame": {"a": [1, 2]}, "gaps": [1.0, None, None]}
+        for value in (float("nan"), float("inf")):
+            rejects(lambda value=value: to_jsonable({"scalar": value}), ValueError)
+        passed("SPEC-02-001", "actual_helper", "Series, DataFrame; non-finite array items become null, scalars rejected")
 
         cfg = {"simulation": {"index": pd.date_range("2026-01-01", periods=2, freq="h", tz="Asia/Tokyo").as_unit("ns")}}
         _normalize_simulation_index_inplace(cfg)
@@ -146,9 +153,17 @@ def main():
         c = 100 * math.exp(-0.001 * 60)
         close(c, 94.17645335842487)
         passed("SPEC-10-EXAMPLE", "arithmetic_only", {"c": c})
-        hrv = 1.2 * 1006 * 0.1 * 14
-        close(hrv, 1690.08)
-        passed("SPEC-11-EXAMPLE", "arithmetic_only", {"hrv_W_when_exhaust_zero": hrv})
+        # Chapter 11, section 7: OA 0 C, RA 20 C, eta_t 0.7, supply 0.12 and exhaust 0.06 kg/s.
+        supply, exhaust = 0.12, 0.06
+        effective = min(supply, exhaust)
+        supply_t = 0.7 * effective / supply * 20
+        exhaust_t = 20 - 0.7 * effective / exhaust * 20
+        hrv = supply * 1006 * supply_t
+        close(supply_t, 7)
+        close(exhaust_t, 6)
+        close(hrv, 845.04)
+        close(exhaust * 1006 * (20 - exhaust_t), hrv)
+        passed("SPEC-11-EXAMPLE", "arithmetic_only", {"hrv_W": hrv, "hrv_W_when_exhaust_zero": 0.0})
         energy = sum(p * 1800 / 3600000 for p in [1000, 1000])
         close(energy, 1)
         passed("SPEC-12-EXAMPLE", "arithmetic_only", {"energy_kWh": energy})
@@ -161,7 +176,7 @@ def main():
             "python": sys.version.split()[0],
             "pandas": pd.__version__,
             "numpy": np.__version__,
-            "target_commit": "07a2181cec92029f841c4be63fe5c0932ba95ece",
+            "target_commit": target_commit(),
             "cpp_solver_executed": False,
             "http_executed": False,
             "checks": results,

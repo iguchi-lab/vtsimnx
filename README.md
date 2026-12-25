@@ -9,7 +9,7 @@ Python クライアントで入力を構築し、HTTP engine で計算を実行�
 `vtsimnx/`（Pythonライブラリ）と `engine/`（FastAPI+solver）を同じリポジトリで保守します。
 APIサーバー実装の正本は `engine/` です。
 
-v2.2.1 から移行する場合は[東京の年間48条件による比較](docs/records/tokyo_v2.3.0.md)も確認してください。研究条件を比較する際は、全ケースでソルバの版と設定を揃えてください。
+研究条件を比較する際は、全ケースでソルバの版と設定を揃えてください。
 
 最新リリース: [GitHub Releases](https://github.com/iguchi-lab/vtsimnx/releases/latest)
 
@@ -26,6 +26,7 @@ v2.2.1 から移行する場合は[東京の年間48条件による比較](docs/
 - `surfaces` / `aircon` / `heat_source` を含む入力JSONの組み立て
 - **エアコン未設置空間の温度制御**（`set` と `in`/`out` を分離。例: 階間設置で LDK を制御）
 - [温度優先・湿度優先・温湿度満足の制御](docs/aircon.md)（理想冷却除湿、過冷却制限、再熱と未達量の評価）
+- [暖房と冷房の設定温度を分けた通年の自動運転](docs/aircon.md#暖房冷房の設定温度を分ける通年-auto)
 - artifact（結果ファイル、ログ、スキーマ）取得と比較評価
 - 日射/夜間放射/地盤温度/スケジュール等の補助計算
 
@@ -114,7 +115,8 @@ C++ のコンパイル結果は ccache で次回の実行に引き継ぎます�
 
 対応 Python: **3.10 以上**（`pyproject.toml` の `requires-python`）。lint / package / example は主要版 3.11 固定。
 
-ワークフロー定義: [`.github/workflows/ci.yml`](.github/workflows/ci.yml)
+ワークフロー定義: [`.github/workflows/ci.yml`](.github/workflows/ci.yml)。東京の年間比較は [`tokyo-paired.yml`](.github/workflows/tokyo-paired.yml) を手動で起動します（年間計算に影響する一部の PR では自動）。
+
 ## 検証と保証範囲
 
 本プロジェクトは研究用途のため、検証方針と既知の限界を公開しています。  

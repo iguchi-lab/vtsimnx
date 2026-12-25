@@ -1,6 +1,6 @@
 # ドキュメント案内
 
-**v2.4.0 の変更点**　[旧版からの移行](releases/v2.4.0.md)を参照してください。v2.3.0 の[旧版との年間比較](records/tokyo_v2.3.0.md)も履歴として参照できます。技術解説書 v3.5 は改訂時点の資料です。空調制御と凝縮の現行条件は[規範仕様](specification/README.md)で確認してください。
+**対象版: v2.4.0**　旧版から移る場合は[変更点と移行](releases/v2.4.0.md)を、main を使う場合は[次回リリースの変更点](releases/unreleased.md)も読んでください。技術解説書 v3.5 は改訂時点の資料です。空調制御と凝縮の現行条件は[規範仕様](specification/README.md)で確認してください。
 
 文書は役割ごとに分かれています。上の層から読んでください。下の層は契約と根拠であり、最初の説明ではありません。
 
@@ -22,7 +22,7 @@
 | 使い方、入力例、読み方、注意点 | `docs/` の各ガイド | — |
 | ある時点の検証・点検 | [`records/`](records/README.md) | 現行の説明として引用しない |
 
-仕様書は初稿です。まだ仕様書に移していない規範は、移すまで `engine/docs/` の記述が有効です。記述どうしが食い違う場合はコードが正しく、その記述の置き場所の文書を直します。現行ソフトウェアの版は `pyproject.toml`（v1.11.0）です。解説書 PDF の版番号は別です。
+仕様書は初稿です。まだ仕様書に移していない規範は、移すまで `engine/docs/` の記述が有効です。記述どうしが食い違う場合はコードが正しく、その記述の置き場所の文書を直します。現行ソフトウェアの版は `pyproject.toml` で確認してください。解説書 PDF の版番号は別です。
 
 ## 何をしたいか
 
@@ -85,6 +85,8 @@
 | HTTP API | [`../engine/docs/api_reference.md`](../engine/docs/api_reference.md) |
 | builder 入力の全フィールド | [`../engine/docs/raw_config_fields.md`](../engine/docs/raw_config_fields.md)（自動生成）/ 展開規則は [`builder_json.md`](../engine/docs/builder_json.md) |
 | 計算の順序 | [`../engine/docs/simulation_overview.md`](../engine/docs/simulation_overview.md) |
+| 圧力・温度・湿度の解き方の選択 | [`../engine/docs/auto_hvac.md`](../engine/docs/auto_hvac.md) |
+| 環境変数 | [サーバー](../engine/docs/env_vars.md) / [ソルバ](../engine/docs/solver_env_vars.md) |
 | 空調制御 | [`../engine/docs/aircon_control.md`](../engine/docs/aircon_control.md) |
 | 湿気回路 | [`../engine/docs/moisture_network_phase1.md`](../engine/docs/moisture_network_phase1.md) |
 | 実装仕様の索引 | [`../engine/docs/README.md`](../engine/docs/README.md) |
@@ -93,7 +95,7 @@
 
 - 仕様本文: [`specification/README.md`](specification/README.md)。章立ての契約であり、チュートリアルではありません。
 - 技術解説書 v3.5: [PDF](vtsimnx_calculation_model_and_implementation_flow_ja_v3.5.pdf) / [DOCX](vtsimnx_calculation_model_and_implementation_flow_ja_v3.5.docx)。2026-12-12 の main（v1.11.0、commit `7441546`）時点の説明です。規範の詳細は仕様書（0.4）が正です。第1章に既存の計算手法（VentSim、CONTAM、NETS、SMASH、SimHeat、EESLISM、HASP・BEST・BEST-H、THERB for HAM、WEBプログラム、基整促E7・E17、電中研モデル、TRNSYS、ESP-r、EnergyPlus）との関係を記載しています。文書版とソフトウェア版は別です。旧版 PDF/DOCX は [Release `technical-guides-archive`](https://github.com/iguchi-lab/vtsimnx/releases/tag/technical-guides-archive) にあり、案内は [`archive/`](archive/README.md) です。
-- 変更・検証と文書点検の記録: [`records/`](records/README.md)。ある時点の記録であり、現行の説明ではありません。
+- 変更・検証と文書点検の記録: [`records/`](records/README.md)。ある時点の記録であり、現行の説明ではありません。開発時の検証メモ [`schur_05p.md`](schur_05p.md)（壁体の縮約）と [`next_solver_balance_audit.md`](next_solver_balance_audit.md)（全館空調の収支）も同じ扱いです。
 
 ## 関連
 

@@ -21,7 +21,7 @@
 - 利用者がそのまま実行できる例を置く
 - 1ファイル1テーマ（例: 最小 `run_calc`、`surfaces` 利用、スケジュール利用）
 - ファイル名は内容が分かる名前にする
-  - 例: `run_calc_minimal.py`, `run_calc_with_surfaces.py`
+  - 例: `run_calc_minimal.py`, `run_calc_humidity_moisture_minimal.py`
 
 ## 実行時の前提
 
@@ -47,7 +47,7 @@ python examples/vs_simheat_sample.py
 
 ### 全館空調と全熱交換換気の例（⑤P）
 
-[standard_house_05p.py](standard_house_05p.py) は vtsimNX v2.0.1 の部品から、東京の標準住宅の年間入力を組み立てます。利用条件を確認した東京の2020年版標準気象ファイル `36301120_SE.has` を手元に用意してください。気象データは同梱していません。
+[standard_house_05p.py](standard_house_05p.py) は `vt.standard_house` の部品から、東京の標準住宅の年間入力を組み立てます。利用条件を確認した東京の2020年版標準気象ファイル `36301120_SE.has` を手元に用意してください。気象データは同梱していません。
 
 ```bash
 python examples/standard_house_05p.py /path/to/36301120_SE.has --output house_05p.json

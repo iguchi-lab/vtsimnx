@@ -14,7 +14,8 @@
 | 2 | [`api_reference.md`](api_reference.md) | HTTP（`/validate`・`/build`・`/runs`） |
 | 3 | [`simulation_overview.md`](simulation_overview.md) | builder → solver の計算順 |
 | 4 | [`simulation_loops.md`](simulation_loops.md) | 外側／内側／空調ループの図 |
-| 5 | [`pressure_solve_pipeline.md`](pressure_solve_pipeline.md) | 換気圧力の試行順（通常 → fallback → 開口再試行 → 風圧継続） |
+| 5 | [`auto_hvac.md`](auto_hvac.md) | 圧力・温度・湿度の同時求解と、逐次法への切替 |
+| 6 | [`pressure_solve_pipeline.md`](pressure_solve_pipeline.md) | 換気圧力の試行順（通常 → fallback → 開口再試行 → 風圧継続） |
 
 物理の背景から入る場合は [建築環境工学の基礎](../../docs/building_environment_engineering_basics.md)、改修時の符号・単位の注意は [`physics_math_notes.md`](physics_math_notes.md) です。
 
@@ -29,6 +30,10 @@
 | [`api_reference.md`](api_reference.md) | エンドポイント契約 |
 | [`solver_logging.md`](solver_logging.md) | solver.log の用語 |
 | [`constants_and_spec.md`](constants_and_spec.md) | 定数・材料テーブル |
+| [`env_vars.md`](env_vars.md) | サーバーの環境変数 |
+| [`solver_env_vars.md`](solver_env_vars.md) | ソルバの環境変数と計算条件の記録 |
+| [`server_dependencies.md`](server_dependencies.md) | OS・apt・Python の依存の固定 |
+| [`convergence_diagnostics.md`](convergence_diagnostics.md) | 未収束の調べ方と入力の再実行 |
 
 ## 換気・圧力
 
@@ -55,6 +60,8 @@
 | [`aircon_control.md`](aircon_control.md) | 空調制御の考え方・手順・`ac_spec` キー |
 | [`hvac_constraints.md`](hvac_constraints.md) | β版の暖冷房能力、ファン特性、除湿・再熱、複数台の発停制御 |
 | [`acmodel_overview.md`](acmodel_overview.md) | COP / 電力 |
+| [`aircon_constraint_profile.md`](aircon_constraint_profile.md) | 空調の再計算の原因と時間の計測（検証記録） |
+| [`aircon_performance_summary.md`](aircon_performance_summary.md) | 空調制御の高速化の累積効果（検証記録） |
 | [`duct_central_model_validation.md`](duct_central_model_validation.md) | DUCT_CENTRAL の検証観点 |
 | [`builder_json.md`](builder_json.md) §11.0 | `heat_recovery_vent` 入力 |
 | [`../../docs/heat_recovery_vent.md`](../../docs/heat_recovery_vent.md) | 熱交換換気の利用者ガイド |

@@ -14,7 +14,7 @@ flowchart LR
 
 ## 1. 呼び出しと連成
 
-1 タイムステップの内側反復では `air (pressure) → thermal (temperature) → moisture (x)` の順に解き、有効な状態量の変化（潜熱 ON 時は潜熱変化も）で収束を判定します。反復は有効な状態量が2つ以上のときに働きます。`moisture_enabled=false` では湿気更新は外側ループで1回だけです。ループ全体は [simulation_loops.md](simulation_loops.md) の「内側連成」です。
+逐次法では、1 タイムステップの内側反復で `air (pressure) → thermal (temperature) → moisture (x)` の順に解き、有効な状態量の変化（潜熱 ON 時は潜熱変化も）で収束を判定します。反復は有効な状態量が2つ以上のときに働きます。`moisture_enabled=false` では湿気更新は外側ループで1回だけです。湿り空気方式と湿度依存密度では、先に縮約 PTX（水分収支から x を消去した圧力・温度の同時求解）を試します。水分の行列は `HumidityNetworkTerms` を共用します。条件は [仕様 第六章 §4.4](../../docs/specification/06_coupling.md#44-圧力温度湿度の同時求解)、ループ全体は [simulation_loops.md](simulation_loops.md) の「内側連成」です。
 
 ```mermaid
 flowchart TD

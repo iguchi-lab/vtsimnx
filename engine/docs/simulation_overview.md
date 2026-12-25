@@ -87,6 +87,7 @@ flowchart TB
    - `temperatureCalc=true` のとき、換気流量（移流）も取り込んで温度を解く
 4. **圧力-熱（＋湿気）連成の収束判定**
    - 有効な状態量の変化が許容誤差以下になるまで内側反復
+   - 条件を満たす計算では、2〜3 を順に解く前に、圧力・温度（湿度の影響がある場合は湿度も）を Newton 法で同時に解く。検査に合格しなければ順に解く方法へ戻る（[仕様 第六章 §4.4](../../docs/specification/06_coupling.md#44-圧力温度湿度の同時求解)）
 5. **湿度計算（`x`）**
    - 内側連成 ON なら内側で更新済み。OFF なら外側で換気流量と `humidity_generation` を使って 1 回更新
 6. **エアコン制御**
@@ -116,6 +117,9 @@ flowchart TB
 - `concentration_c`: `calc_c=true` のノードの濃度 \(c\)
 - `concentration_flux`: 各換気ブランチの汚染物質移動量（流量×濃度）
 - `aircon_sensible_heat` / `aircon_latent_heat`: エアコンごとの顕熱/潜熱処理量
+- `aircon_operating_mode`: エアコンごとの運転結果（0 停止、1 暖房、2 冷房）
+
+出力する系列と列は `simulation.output_selection` で絞れます（[output_selection.md](../solver/output/output_selection.md)）。全系列は [仕様 第十三章 §5](../../docs/specification/13_output.md#5-主要出力) にあります。
 
 （系列名・ファイル名は `output.json` の `result_files` でも参照できます）
 

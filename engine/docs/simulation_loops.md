@@ -73,7 +73,7 @@ flowchart TD
     I -->|NG・上限| K["CouplingMaxIterations"]
 ```
 
-`runSimulation()` は、通常暖房の再起動幅再試行（仕様 第十一章 §2.3）と、温度優先 DUCT_CENTRAL の逆モード吹出 OFF 再試行（§2.5）があるとき、時間段階開始状態を保存して `runTimestepAttempt()` を包みます。どちらも無いときは直接 1 回だけ実行します。
+`runSimulation()` は、通常暖房の再起動幅再試行（仕様 第十一章 §2.3）と、温度優先 DUCT_CENTRAL の逆モード吹出 OFF 再試行（§2.5）があるとき、時間段階開始状態を保存して `runTimestepAttempt()` を包みます。どちらも無いときは直接 1 回だけ実行します。暖房・冷房の設定温度を分ける AUTO（仕様 第十一章 §2.6）では、その前に全対象機を止めた試算を 1 回行い、開始状態へ戻してから運転方向を固定して本計算に入ります。
 
 要点:
 
@@ -137,7 +137,7 @@ flowchart LR
 
 ## 5. 内側連成（圧力・熱・湿気）
 
-`runInnerCoupling()` の 1 反復です。
+`runInnerCoupling()` の 1 反復です。下の図は逐次法です。条件を満たすと、図の前に同時求解の候補を試します（§5.0）。
 
 ```mermaid
 flowchart TD
@@ -155,6 +155,28 @@ flowchart TD
     J -->|No・上限未満| S
     J -->|上限| ERR["CouplingMaxIterations"]
 ```
+
+### 5.0 同時求解の候補
+
+適用条件と受理の規範は [仕様 §4.4](../../docs/specification/06_coupling.md#44-圧力温度湿度の同時求解)、環境変数と不採用の理由は [解法の自動選択](auto_hvac.md) です。
+
+```mermaid
+flowchart TD
+    M["selectInnerTrialMode<br/>1周目、または境界が変わった周"] --> Q{"対象の計算か"}
+    Q -->|No| SEQ["逐次法（上の図）"]
+    Q -->|Yes| N["tryPrediction<br/>圧力・温度（湿度は消去）を Newton 法で同時に解く"]
+    N --> V{"全節点の収支検査に合格?"}
+    V -->|Yes| AC["候補を採用し、湿気の更新と収束判定へ"]
+    V -->|No| SEQ
+```
+
+| 段階 | 実装 |
+|---|---|
+| 解法の選択 | `beta_coupling::selectedMode`（`core/dry_coupling_policy.cpp`） |
+| 周ごとの試行の可否 | `selectInnerTrialMode`・`initializeNewtonTrial`（`simulation_inner_coupling.cpp`） |
+| 時刻ごとの試行と休止 | `AutoHvac`（`core/auto_hvac.h`）、`simulation::advanceTimestep` |
+| 求解と候補の検査 | `tryPrediction`（`core/dry_coupling.cpp`） |
+| 集計 | `metrics.auto_hvac`（[計測値の一覧](api_reference.md#計測値-resultmetrics)） |
 
 ### 5.1 何が収束判定に入るか
 
@@ -262,6 +284,7 @@ flowchart TB
 |---|---|
 | タイムステップ全体 | `simulation_runner.cpp` |
 | 内側連成 | `simulation_inner_coupling.cpp` |
+| 圧力・温度・湿度の同時求解 | `core/dry_coupling.cpp`、`core/dry_coupling_policy.cpp` |
 | 圧力+熱 1 回 | `simulation_coupled_step.cpp` |
 | 圧力の試行順 | [`pressure_solve_pipeline.md`](pressure_solve_pipeline.md) |
 | 収束判定 | `simulation_coupling_control.cpp` |

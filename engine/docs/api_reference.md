@@ -303,6 +303,33 @@ builder 入力 (`config`) を受け取り、solver 実行結果を**同期**で�
 }
 ```
 
+#### 計測値 `result.metrics`
+
+ソルバが助走を含む全時刻を通して集計した値です。計算結果の合否や精度を表すものではなく、計算時間の内訳と解法の動作を調べるために使います。項目は互換保証の対象外です。
+
+| 項目 | 内容 |
+|---|---|
+| `solve_timesteps` | 完了した時刻数（助走を含む） |
+| `outer_iterations`、`_mean`、`_max` | 外側反復（空調制御・受理検査・凝縮補正による再求解）の合計、1時刻の平均、最大 |
+| `outer_iterations_ge3`、`_share` | 外側反復が3回以上の時刻数と割合 |
+| `coupled_iterations` | 内側連成反復の合計 |
+| `pressure_solve_calls` | 圧力だけを単独で解いた回数。同時求解の内部の計算は含まない |
+| `pressure_newton_accepted`、`pressure_newton_iterations` | 自作の解法で受理した回数、反復回数 |
+| `pressure_fallback_count` | 集約などの代替解法を使った回数 |
+| `pressure_wind_continuation_attempts`、`_accepted` | 風圧継続の試行と採用の回数 |
+| `pressure_ceres_*`、`pressure_newton_to_ceres` | 旧版との比較用。Ceres を撤去したため常に 0 |
+| `thermal_full_builds`、`thermal_rhs_only_builds` | 熱の行列を組み直した回数、右辺だけを更新した回数 |
+| `humidity_pattern_analyzes`、`humidity_factorizes` | 湿気の行列の構造解析と数値分解の回数 |
+| `humidity_rhs_only_solves`、`humidity_solution_reuse` | 分解を再利用した回数、解をそのまま再利用した回数 |
+| `aircon_on_off_recalc`、`aircon_capacity_recalc`、`aircon_flow_adjust_recalc`、`aircon_supply_humidity_recalc` | 空調が再計算を求めた回数。順に発停、能力、風量、吹出湿度 |
+| `aircon_recalc_total`、`aircon_capacity_recalc_share`、`aircon_recompute_reasons_mask` | 上の4項目の合計、能力の割合、発生した理由のビット和 |
+| `off_outlet_retry_accepted`、`off_outlet_retry_rejected` | 逆モード吹出の OFF 再試行（[仕様 第十一章 §2.5](../../docs/specification/11_equipment.md#25-逆モード吹出の時間段階再試行)）の採用と失敗の回数 |
+| `pressure_ms`、`thermal_ms`、`humidity_ms`、`aircon_ms` | 処理別の時間 [ms]。同時求解、状態の保存・復元、出力の時間を含まないので、合計は全体の計算時間より小さい |
+| `auto_hvac`、`auto_stop_trial` | 解法の自動選択と停止試算の集計（[解法の自動選択](auto_hvac.md#出力)） |
+| `room_condensation`、`surface_condensation`、`surface_frost_unmodeled`、`room_condensation_corrections` | 凝縮・結露の発生記録と補正回数（[機器制約](hvac_constraints.md)） |
+
+対象の計算がないとき、`auto_hvac`、`auto_stop_trial`、凝縮の項目は省略します。所要時間の区間は `result.timings`、版と環境変数の記録は `result.solver_provenance`、過飽和の記録は `result.supersaturation` です。
+
 ### Error Response
 
 すべてのエラーは次の形に統一されます。

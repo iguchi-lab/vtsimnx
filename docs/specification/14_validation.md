@@ -7,7 +7,11 @@
 
 仕様本文は対象 commit の実装を基準とする。既存文書との不一致は実装どおりの本文へ修正し、[付録](appendices.md)に対応を記録する。実装が物理的に理想的でない場合も、実際の処理を改善後の想定へ書き換えない。
 
-### v2.3.0 での確認範囲
+### 版ごとの確認範囲
+
+**v2.4.0**　[東京年間104条件](../releases/v2.4.0.md#最終候補の年間104条件2026-12-25確認)で、全館と個別の標準住宅について、顕熱方式と湿り空気方式の完走、室の熱・水分・換気の収支、コイルの収支、能力、飽和を検査した。うち8条件は湿度依存密度を使う。運転期間を固定した入力だけであり、通年 AUTO（第十一章 §2.6）は含まない。通年 AUTO は、東京の標準住宅の個別・全館各1条件の年間比較で確認した（[#748](https://github.com/iguchi-lab/vtsimnx/issues/748)）。気象・建物・機器が異なる条件への適用性は、別に確認する。
+
+**v2.3.0**
 
 [東京の年間比較](../records/tokyo_v2.3.0.md)では、全館と個別の標準住宅で既定の顕熱方式を検証した。完走、熱収支、飽和、機器能力、設定温度未達を別々に集計する。旧版が停止した条件では停止までの値を年間値として扱わない。新旧での一致や収支の成立だけで機器電力の実測精度を保証することはできない。
 
@@ -39,7 +43,7 @@ python docs/specification/examples/verify_examples.py
 
 | 仕様 ID | 確認条件 | 方法 |
 |---|---|---|
-| SPEC-02-001 | Series・DataFrame・非有限値を JSON 互換にする | to_jsonable を呼出す |
+| SPEC-02-001 | Series・DataFrame を JSON 互換にし、配列内の非有限値は null、単独の非有限値は拒否する | to_jsonable を呼出す |
 | SPEC-02-002 | JST付きindexがUTC相当のnaive時刻へ変わる、不等間隔を拒否 | 正規化関数を呼出す |
 | SPEC-02-PRECISION | ns精度は3600秒、us精度は4秒になる実装上の制約 | 正規化関数を呼出す |
 | SPEC-03-001 | 枝配列省略を空配列として処理 | build_config を呼出す |
@@ -49,11 +53,11 @@ python docs/specification/examples/verify_examples.py
 | SPEC-04-003 | 湿気容量の単位換算・枝係数・無効化 | build_config を呼出す |
 | SPEC-09-001 | 一室の後退差分式の値 | 算術例。SparseLU の実行ではない |
 | SPEC-10-001 | 一室の濃度指数更新値 | 算術例。C++の実行ではない |
-| SPEC-11-002 | 排気0時の回収顕熱例 | 算術例。C++の実行ではない |
+| SPEC-11-002 | 給排気が不均衡な場合の給気・排気温度と回収顕熱（第十一章 §7 の例） | 算術例。C++の実行ではない |
 | SPEC-12-003 | W・秒からkWhへ積算 | 算術例 |
 | SPEC-13-001/002 | f32の並び、空系列、サイズ不正 | decode_f32_series を呼出す |
 
-実行結果と時刻は verification_results.json を参照する。既存 pytest は builder ディレクトリ全体、test_to_jsonable.py、test_artifacts_negative_cases.py、test_run_calc_time_index_from_config.py の計131件を実行し、全件成功した。C++ ビルド・CTest・全体の物理回帰・HTTP 通信も今回の実行対象外である。
+実行結果、時刻、対象 commit は verification_results.json を参照する。2026-12-25 に現行の動作へ合わせてスクリプトを直し、再実行した。以下は初稿時の記録である。既存 pytest は builder ディレクトリ全体、test_to_jsonable.py、test_artifacts_negative_cases.py、test_run_calc_time_index_from_config.py の計131件を実行し、全件成功した。C++ ビルド・CTest・全体の物理回帰・HTTP 通信も今回の実行対象外である。
 
 ## 5. 今後の詳細検証
 

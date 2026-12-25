@@ -14,7 +14,7 @@
 | x | 乾き空気基準の湿度比 kg/kg(DA) |
 | V | 空気体積 m³ |
 | ρ₀ | 固定の乾き空気密度 kg/m³ |
-| Mⱼᵢ = ρ₀ abs(qⱼᵢ) | 実流向 j→i の空気質量流量 kg/s |
+| Mⱼᵢ = ρ₀ abs(qⱼᵢ) rⱼᵢ | 実流向 j→i の乾き空気質量流量 kg/s。r は移流の密度比（[第七章 §2.2](07_ventilation.md#22-質量流量収支)）。体積収支と指定風量の枝では 1 |
 | g_i | humidity_generation の集計 kg/s |
 | K_ij | moisture_conductance、kg/s |
 | C_i | 正の moisture_capacity、なければρ₀V |
@@ -26,7 +26,7 @@ moisture_conductance は表記方向によらず双方向結合である。
 
 add_moisture_capacity（既定 true）の場合、ビルダーは moisture_capacity を持つノード key ごとに、材料ノード `key_mx`（type=capacity、subtype=moisture、calc_x=true、calc_t=false、ref_node=key、初期 x は key の x、既定0）と、湿気伝達枝 `key_mx->key`（conductance=0、moisture_conductance=C_m/Δt）を加え、元ノードの moisture_capacity を除いて calc_x=true とする。C_m は内部単位 kg/(kg/kg) の容量で、moisture_capacity_unit が "J/(kg/kg')"（既定）なら moisture_capacity/2.5×10⁶、"kg/(kg/kg)" ならそのままとする。moisture_capacity は有限かつ正でなければ入力エラーとする。add_moisture_capacity=false の場合は moisture_capacity と moisture_capacity_unit を除き、材料ノードを作らず calc_x も変えない。
 
-発湿源は指定された枝の target に加える。湿気移流の密度は固定定数で、温湿度依存密度へ自動置換しない。
+発湿源は指定された枝の target に加える。湿気移流は、換気計算で受理した質量流量 M を使う。既定の質量流量収支では風上の温度による密度 ρ(T) が反映され、`ventilation_density="moist"` では湿度も反映される。湿気計算の中で密度を評価し直さない。貯湿の ρ₀V は固定の密度を使う。
 
 ### 2.2 材料が水分だけを蓄える場合の熱収支
 
@@ -79,7 +79,7 @@ C_i>0 のとき、ソルバが組み立てる行は式 (9-2) である。
 
 ## 5. 数値解法及び合格条件
 
-現行実装は Eigen::SparseLU による疎行列直接法である。既存資料の Gauss–Seidel という記載は本対象 commit の求解方法に適用しない。構造が同じなら解析結果を、係数も同じなら分解を、右辺も同じなら解を再利用する。
+湿気の求解は Eigen::SparseLU による疎行列直接法である。圧力・温度との同時求解（[第六章 §4.4](06_coupling.md#44-圧力温度湿度の同時求解)）でも、同じ水分収支の行列を使う。既存資料の Gauss–Seidel という記載は本対象 commit の求解方法に適用しない。構造が同じなら解析結果を、係数も同じなら分解を、右辺も同じなら解を再利用する。
 
 r=A_x x−b とし、b のユークリッドノルムが正なら ||r||₂/||b||₂、ゼロなら ||r||₂ を許容値と比較する。tolerance が正でない場合、この関数の代替値は1e-9。非有限の解又は x<−1e-12 は不合格、−1e-12≤x<0 は0へ丸める。未収束の解はグラフへ反映しない。
 
@@ -133,6 +133,7 @@ humidity_x は kg/kg(DA)、humidity_flux は kg/s。収支残差は式 (9-3) と
 SPEC-09-001：SparseLU。SPEC-09-002：負値・非有限判定。SPEC-09-003：無容量分岐。
 2026-09-17：現行の行列・解法・制約を初稿化。検証実行の範囲は第十四章。
 2026-12-12：材料湿気容量の展開（§2.1）、潜熱連成モードと併用条件、収支内訳を実装から記載（`moisture_capacity.py`、`sim_constants_parser.cpp`）。raw から連成設定を渡せないとした記述は誤りのため削除（第五章のとおり引き継がれる）。
+2026-12-25：§2 の移流の質量流量を、v2.0.0 からの既定（質量流量収支）に合わせて修正。固定密度とした記述は体積収支だけに当てはまる。§5 に同時求解との関係を追記。
 
 ### 過飽和状態の診断（#334）
 

@@ -83,6 +83,8 @@ print(vt.get_version())
 
 例: `from vtsimnx.archenv import solar_gain_by_angles`
 
+気象などのファイルを読む `read_json`・`read_csv`・`read_hasp` は `vtsimnx.utils` にあります。
+
 標準住宅は `vt.standard_house`（`vtsimnx.models.standard_house`）。室・層・換気・空調などを名前で選び、気象は呼び出し側で載せる。`h.available()` で登録名を見る。換気は `h.ventilation["24h"]`、空調は `h.aircon["ac4"]` を選んだあとリストを編集して差し替える。助走開始日は `h.WARMUP_START`（`simulation.warmup.start`）。
 
 archenv の DataFrame 列名は英語キーが正本です（`vtsimnx.archenv.columns`）。

@@ -25,9 +25,9 @@
 | 三 | [ビルダー入力](../../engine/docs/builder_json.md) | [parsers](../../engine/app/builder/parsers.py)、[validate](../../engine/app/builder/validate.py) | 必須性、既定値、範囲、時系列条件 |
 | 四 | [ビルダー入力](../../engine/docs/builder_json.md) | [builder](../../engine/app/builder) | 正確な処理順、生成・削除・補正、変換前後の対応 |
 | 五 | [計算概略](../../engine/docs/simulation_overview.md) | [schemas](../../engine/app/schemas)、[C++ parser](../../engine/solver/parser) | 計算用 JSON の独立した項目表と受入条件 |
-| 六 | [計算ループ](../../engine/docs/simulation_loops.md) | [連成制御](../../engine/solver/simulation_coupling_control.cpp) | 時間の二重進行防止、収束、状態確定 |
+| 六 | [計算ループ](../../engine/docs/simulation_loops.md)、[解法の自動選択](../../engine/docs/auto_hvac.md) | [連成制御](../../engine/solver/simulation_coupling_control.cpp)、[同時求解の条件](../../engine/solver/core/dry_coupling_policy.cpp) | 時間の二重進行防止、収束、状態確定 |
 | 七 | [物理基礎](../building_environment_engineering_basics.md) | [換気計算](../../engine/solver/core/ventilation) | 流路別の式、圧力拘束、逆流、解法 |
-| 八 | [surfaces](../surface_usage.md)、[応答係数](../archive/response_factor_method.md) | [熱計算](../../engine/solver/core/thermal) | 離散式、行列、係数生成、履歴、近似 |
+| 八 | [surfaces](../surface_usage.md) | [熱計算](../../engine/solver/core/thermal) | 離散式、行列、壁体の展開、近似 |
 | 九 | [湿気回路網](../../engine/docs/moisture_network_phase1.md) | [湿気計算](../../engine/solver/core/humidity) | 水分の基準、吸放湿・結露の対応範囲、潜熱連成 |
 | 十 | [物理基礎](../building_environment_engineering_basics.md) | [濃度ソルバ](../../engine/solver/transport/concentration_solver.cpp) | 独立した濃度仕様、発生・沈着・除去の単位、離散式 |
 | 十一 | [空調制御](../../engine/docs/aircon_control.md)、[熱交換換気](../heat_recovery_vent.md) | [空調](../../engine/solver/aircon)、[熱交換換気](../../engine/solver/hrv) | 制御対象、処理熱、湿度、四ポート、反復条件 |
@@ -53,7 +53,7 @@
 | 全体目次 | 章・節の構成案を作成 |
 | 共通記述様式 | 初稿を作成 |
 | 既存資料・実装の対応 | 参照先を整理。詳細照合は各章の執筆時に実施 |
-| 第一～十四章の本文、付録 | 本文初稿0.2を作成。詳細化の残作業は第十四章 |
+| 第一～十四章の本文、付録 | 本文初稿0.4と、その後の追補（[第一章](01_general.md#初稿後の追補)）。詳細化の残作業は第十四章 |
 | 数式・変換例の実行検証 | 実装呼出しと算術例を分けて確認。結果は第十四章・examples参照 |
 
 ## 5. 改訂履歴
@@ -62,3 +62,6 @@
 |---|---|---|
 | 2026-09-17 | 構成案 0.1 | 独立した仕様書として目次・執筆要領・整備計画を作成 |
 | 2026-09-17 | 本文初稿 0.2 | 14章・付録・再現例を追加。実装を基準に記述する方針を反映 |
+| 2026-12-05 | 本文初稿 0.3 | v1.10.0 以降の main に合わせて第二・七・八・十一章を追記 |
+| 2026-12-12 | 本文初稿 0.4 | v1.11.0 の main に合わせて第六〜九・十一・十二章を改訂し、engine/docs の規範を移した |
+| 2026-12-25 | 0.4 への追補 | v2.4.0 に合わせて第六・七・九・十一・十四章と付録を更新 |
