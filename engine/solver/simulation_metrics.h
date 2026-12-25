@@ -48,6 +48,30 @@ struct TimestepDiagnostics {
 
 using PressureDiagnostics = TimestepDiagnostics;
 
+// Only completed steps with a dual-setpoint AUTO stop trial are aggregated.
+struct AutoStopTrialProfile {
+    std::size_t steps = 0, trialIterations = 0, mainIterations = 0;
+    double trialMs = 0.0, mainMs = 0.0;
+
+    void recordMainAttempt(std::size_t iterations) {
+        if (steps) mainIterations += iterations;
+    }
+
+    void merge(const AutoStopTrialProfile& other) {
+        steps += other.steps;
+        trialIterations += other.trialIterations;
+        mainIterations += other.mainIterations;
+        trialMs += other.trialMs;
+        mainMs += other.mainMs;
+    }
+
+    nlohmann::json toJson() const {
+        return {{"steps", steps}, {"trial_ms", trialMs},
+                {"trial_coupled_iterations", trialIterations}, {"main_ms", mainMs},
+                {"main_coupled_iterations", mainIterations}};
+    }
+};
+
 // タイムステップ単位の連成・ソルバ計測。
 struct TimestepSolveMetrics {
     std::optional<AirconProfile> airconProfile;
@@ -96,6 +120,7 @@ struct TimestepSolveMetrics {
     double thermalMs = 0.0;
     double humidityMs = 0.0;
     double airconMs = 0.0;
+    AutoStopTrialProfile stopTrial;
 
     const char* autoRejection = nullptr;
     nlohmann::json autoBreakdown;
@@ -163,6 +188,7 @@ struct TimestepSolveMetrics {
             {"off_outlet_retry_accepted", offOutletRetryAccepted},
             {"off_outlet_retry_rejected", offOutletRetryRejected},
         };
+        if (stopTrial.steps) j["auto_stop_trial"] = stopTrial.toJson();
         if (autoSteps) {
             j["auto_hvac"] = {{"steps", autoSteps}, {"sequential", autoSteps-autoSelected},
                               {"newton_selected", autoSelected}, {"newton_attempted", autoTrials},
