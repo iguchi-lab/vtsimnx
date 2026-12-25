@@ -17,7 +17,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: 13a71672f76fdbf40455ddcaf7d817b2e36249aa
+          ref: 832c76a8ba22542dc5eabd6b7ae20e412fad118f
           path: head
           persist-credentials: false
       - name: Build pinned solvers
@@ -45,6 +45,13 @@ jobs:
       matrix:
         system: [ac4, 05p]
         method: [sensible, enthalpy]
+        grade: [4, 6, 7]
+        gap: [1]
+        include:
+          - {system: ac4, method: sensible, grade: 6, gap: 0}
+          - {system: ac4, method: enthalpy, grade: 6, gap: 0}
+          - {system: 05p, method: sensible, grade: 6, gap: 0}
+          - {system: 05p, method: enthalpy, grade: 6, gap: 0}
     env:
       PYTHONPATH: ".:engine"
       PYTHONHASHSEED: "0"
@@ -53,6 +60,8 @@ jobs:
       MKL_NUM_THREADS: "1"
       SYSTEM: ${{ matrix.system }}
       METHOD: ${{ matrix.method }}
+      GRADE: ${{ matrix.grade }}
+      GAP: ${{ matrix.gap }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -90,7 +99,9 @@ jobs:
           verify_weather()
           system=os.environ["SYSTEM"]
           moist=os.environ["METHOD"]=="enthalpy"
-          model=prepare(tokyo_annual.weather(),system,6,1)
+          grade=int(os.environ['GRADE'])
+          gap=int(os.environ['GAP'])
+          model=prepare(tokyo_annual.weather(),system,grade,gap)
           sim=model["simulation"]
           sim.setdefault("coupling",{})["moist_enthalpy_enabled"]=moist
           sim.setdefault("log",{})["verbosity"]=0
@@ -100,7 +111,7 @@ jobs:
                   unit.update(heating_setpoint=20.,cooling_setpoint=27.,mode=[3]*9168,control_mode="temperature_priority")
           data=json.dumps(model,ensure_ascii=False,allow_nan=False).encode()
           outpath=Path("annual-comparison.json")
-          row=dict(input_sha256=hashlib.sha256(data).hexdigest(),system=system,grade=6,gap=1,method=os.environ["METHOD"])
+          row=dict(input_sha256=hashlib.sha256(data).hexdigest(),system=system,grade=grade,gap=gap,method=os.environ["METHOD"])
           def save():
               outpath.write_text(json.dumps(row,ensure_ascii=False,indent=2,allow_nan=False))
           env={k:v for k,v in os.environ.items() if not k.startswith("VTSIMNX_")}
@@ -219,6 +230,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: direct-auto-${{ matrix.system }}-${{ matrix.method }}
+          name: direct-auto-${{ matrix.system }}-${{ matrix.method }}-G${{ matrix.grade }}-gap${{ matrix.gap }}
           path: annual-comparison.json
           if-no-files-found: warn
