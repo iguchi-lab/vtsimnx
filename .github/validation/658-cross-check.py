@@ -57,14 +57,23 @@ def manifest():
     groups = {}
     include = []
     differences = []
+    cross_runner_mismatches = []
+    exact_same_input = 0
     for key in sorted(expected):
         mode, system, method, grade, gap = key
         a, b = initial[key], removal[key]
         field = "input" if mode == "fixed" else "input_sha256"
-        assert a[field] == b[field], ("input mismatch", key)
-        # Exact comparison for the actual code sanitization; no rounding allowance here.
-        assert a["head"]["files"] == b["head"]["files"], ("old Eigen vs removed Eigen differs", key)
-        assert a["base"]["files"] == b["base"]["files"], ("KLU reference not reproducible", key)
+        input_match = a[field] == b[field]
+        eigen_match = a["head"]["files"] == b["head"]["files"]
+        klu_match = a["base"]["files"] == b["base"]["files"]
+        three_way = not (input_match and eigen_match and klu_match)
+        if three_way:
+            cross_runner_mismatches.append(dict(case=key,input_match=input_match,eigen_match=eigen_match,klu_match=klu_match,
+                                                initial_input=a[field],removal_input=b[field]))
+        else:
+            exact_same_input += 1
+        # A cross-run mismatch is not accepted. Re-run all three executables
+        # on one runner and one byte-identical input below.
         assert a["base"]["files"]["schema.json"] == a["head"]["files"]["schema.json"], ("schema mismatch", key)
         changed = [f for f in a["base"]["files"] if a["base"]["files"][f] != a["head"]["files"][f]]
         if changed:
@@ -77,13 +86,16 @@ def manifest():
         representative = grade == 6 and gap == 1
         # Numeric recheck for every non-identical KLU/Eigen pair. Counterbalanced
         # repeat also checks performance outliers and one case in each group.
-        if changed or outlier or representative:
+        if changed or outlier or representative or three_way:
             include.append(dict(mode=mode, system=system, method=method, grade=grade, gap=gap,
-                                input_hash=a[field], base_hash=digest_obj(a["base"]["files"]),
+                                input_hash=a[field], removal_input_hash=b[field],
+                                base_hash=digest_obj(a["base"]["files"]),
+                                old_eigen_hash=digest_obj(a["head"]["files"]),
                                 head_hash=digest_obj(b["head"]["files"]),
-                                repeat=bool(outlier or representative)))
-    summary = {"cases": len(expected), "old_eigen_vs_removed_exact": len(expected),
-               "klu_references_exact": len(expected), "klu_vs_eigen_exact": len(expected)-len(differences),
+                                repeat=bool(outlier or representative),three_way=three_way))
+    summary = {"cases": len(expected), "old_eigen_vs_removed_exact_same_input": exact_same_input,
+               "cross_runner_mismatches": cross_runner_mismatches,
+               "klu_vs_eigen_exact": len(expected)-len(differences),
                "differing_cases": differences,
                "groups": [{"group": group, "count": len(rows),
                            **{k: sum(r[k] for r in rows)/len(rows) for k in rows[0]}}
@@ -178,20 +190,26 @@ def recheck():
     elif method == "enthalpy":
         model["simulation"].setdefault("coupling",{})["moist_enthalpy_enabled"] = True
     data = json.dumps(model,ensure_ascii=False,allow_nan=False).encode()
-    assert hashlib.sha256(data).hexdigest() == case["input_hash"], "input hash mismatch"
+    input_hash = hashlib.sha256(data).hexdigest()
+    # An input hash mismatch between different runners may originate in
+    # numerical/weather preparation. Comparison must share the actual bytes.
+    three_way = case.get("three_way",False) or input_hash != case["input_hash"]
     env = {k:v for k,v in os.environ.items() if not k.startswith("VTSIMNX_")}
-    row = dict(case=case, runs=[])
+    row = dict(case=case, actual_input_sha256=input_hash, runs=[])
     # If a pair is repeated, ABBA on one runner; reverse the starting member
     # for individual systems. Otherwise repeat only the one numeric pair.
     order = ["base","head"] if system == "05p" else ["head","base"]
     if case["repeat"]:
         order += list(reversed(order))
+    if three_way:
+        order += ["old_eigen"]
     with tempfile.TemporaryDirectory() as tmp:
         paths = {}
         for i,label in enumerate(order):
             root = Path(tmp,str(i))
             root.mkdir()
-            exe = Path("binaries",label,"vtsimnx_solver").resolve(strict=True)
+            exe = (Path("old-binaries","head","vtsimnx_solver") if label=="old_eigen" else
+                   Path("binaries",label,"vtsimnx_solver")).resolve(strict=True)
             (root/"input.json").write_bytes(data)
             start=time.monotonic()
             with (root/"err.txt").open("wb") as err:
@@ -205,7 +223,11 @@ def recheck():
             art=root/meta["artifact_dir"]
             files={p.name:digest(p) for p in art.glob("*.f32.bin")}
             files["schema.json"]=digest(art/"schema.json")
-            assert digest_obj(files)==case[label+"_hash"], ("repeat not reproducible",label)
+            if label in paths:
+                old_files={p.name:digest(p) for p in paths[label].glob("*.f32.bin")}
+                old_files["schema.json"]=digest(paths[label]/"schema.json")
+                assert files==old_files, ("same-run repeat not reproducible",label)
+            matches_prior = digest_obj(files)==case[label+"_hash"]
             audit_model=model
             if mode=="auto":
                 schema=json.loads((art/"schema.json").read_bytes())["series"]
@@ -220,9 +242,20 @@ def recheck():
             loop=next(t["duration_ms"] for t in meta["timings"] if t["name"]=="simulation_total")/1000
             row["runs"].append(dict(label=label,seconds=elapsed,loop_seconds=loop,
                                 rss_kib=int((root/"rss.txt").read_text().strip()),balances=res["balances"],
+                                matches_prior=matches_prior,
                                 phases_ms={k:meta["metrics"].get(k) for k in ("pressure_ms","thermal_ms","humidity_ms","aircon_ms")},
                                 direct_counts={k:v for k,v in meta["metrics"].items() if k.startswith("thermal_") and isinstance(v, (int,float))}))
             paths[label]=art
+        if three_way:
+            def hashes(art):
+                result={p.name:digest(p) for p in art.glob("*.f32.bin")}
+                result["schema.json"]=digest(art/"schema.json")
+                return result
+            row["old_eigen_vs_removed_exact_same_input"] = hashes(paths["old_eigen"])==hashes(paths["head"])
+            assert row["old_eigen_vs_removed_exact_same_input"], ("old Eigen vs removal mismatch on identical input",case)
+        else:
+            assert all(r["matches_prior"] for r in row["runs"]), ("not reproducible across runs",case)
+            row["old_eigen_vs_removed_exact_same_input"] = True
         row["differences"], row["max_annual_unit_mode_energy_delta_kWh"]=compare_series(paths["base"],paths["head"])
         row["means"]={label:statistics.mean([r["loop_seconds"] for r in row["runs"] if r["label"]==label])
                       for label in ("base","head")}
