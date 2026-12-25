@@ -418,7 +418,12 @@ struct AirconPassRecorder {
 // Only another violated boundary requires a new coupled candidate.
 struct AutoBandControl {
     using Mode = AirconRequestedMode;
-    std::vector<std::pair<std::string, Mode>> choices;
+    struct Choice {
+        std::string key;
+        Mode mode;
+        bool restart = false;
+    };
+    std::vector<Choice> choices;
     bool changed = false;
 
     explicit AutoBandControl(const simulation::Context& ctx) {
@@ -431,27 +436,44 @@ struct AutoBandControl {
             // Warm-start the active boundary, including an exact setpoint.
             const double guessBand = std::min(effectiveAirconTemperatureToleranceK(ctx.constants),
                                               (cool - heat) / 3.);
-            choices.emplace_back(key, t <= heat + guessBand ? Mode::Heating :
-                                       t >= cool - guessBand ? Mode::Cooling : Mode::Off);
+            choices.push_back({key, t <= heat + guessBand ? Mode::Heating :
+                                       t >= cool - guessBand ? Mode::Cooling : Mode::Off});
         }
     }
 
     void apply(simulation::Context& ctx) const {
-        for (const auto& [key, mode] : choices) {
+        for (const auto& [key, mode, restart] : choices) {
             auto& unit = ctx.thermal.getNode(key);
             const auto [heat, cool] = *unit.auto_setpoints;
             unit.current_mode = mode;
             unit.current_pre_temp = unit.current_requested_pre_temp =
                 mode == Mode::Cooling ? cool : heat;
             if (mode == Mode::Off) unit.on = false;
+            else if (restart) unit.on = true;
             unit.aircon_control_state = unit.on
                 ? AirconControlState::SetpointControlled : AirconControlState::Off;
         }
     }
 
+    // The previous OFF trial already provides the free room temperature.
+    // Only seed an ON trial beyond every applicable restart band. No
+    // flow, thermal history or duration is committed by this prediction.
+    static bool canRestart(const SimulationConstants& c, const VertexProperties& unit,
+                           Mode mode, double t, double target) {
+        if (c.airconControlIntervalTimesteps >= 2 ||
+            unit.min_on_timesteps.value_or(c.airconMinOnTimesteps) ||
+            unit.min_off_timesteps.value_or(c.airconMinOffTimesteps) ||
+            unit.control_mode != AirconControlMode::TemperaturePriority ||
+            aircon::humidity_control::enabled(unit)) return false;
+        const double floor = mode == Mode::Heating && !c.airconRestartBandExplicit
+            ? aircon::onoff::kHeatingRestartBandsK.back() : c.airconRestartBandK;
+        return aircon::onoff::temperatureWouldRestart(mode,t,target,
+            aircon::onoff::restartBandK(effectiveAirconTemperatureToleranceK(c),floor));
+    }
+
     bool reconsider(const simulation::Context& ctx) {
         changed = false;
-        for (auto& [key, mode] : choices) {
+        for (auto& [key, mode, restart] : choices) {
             const auto& unit = ctx.thermal.getNode(key);
             const double t = ctx.thermal.getNode(unit.set_node).current_t;
             const auto [heat, cool] = *unit.auto_setpoints;
@@ -459,6 +481,8 @@ struct AutoBandControl {
             // inactive or opposite boundary must instead be activated.
             const Mode next = t < heat ? Mode::Heating :
                               t > cool ? Mode::Cooling : mode;
+            restart = mode == Mode::Off && next != mode &&
+                canRestart(ctx.constants,unit,next,t,next==Mode::Heating ? heat : cool);
             changed |= next != mode;
             mode = next;
         }
