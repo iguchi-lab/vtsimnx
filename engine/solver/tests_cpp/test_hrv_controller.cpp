@@ -426,12 +426,12 @@ void checkWetRecoveryWaterBlock() {
             expectNear(ctx.xSolved[ea],wet.exhaust.air.x,1e-12,"exhaust wet/dry row");
             for (const auto& [v,value] : fixed) {
                 Eigen::VectorXd rhs=Eigen::VectorXd::Zero(ctx.matrix.rows());
-                rhs[ctx.rowByVertex.at(v)]=1.;
+                rhs[ctx.rowAt(v)]=1.;
                 const Eigen::VectorXd response=ctx.solver->solve(rhs);
                 const double denom=cap/dt+out-(fixed.count(sa)?0.:ms*xs.value);
-                expectNear(response[ctx.rowByVertex.at(r)],v==sa?ms/denom:0.,1e-10,
+                expectNear(response[ctx.rowAt(r)],v==sa?ms/denom:0.,1e-10,
                            "independent room sensitivity to wet boundary");
-                expectNear(response[ctx.rowByVertex.at(v)],1.,1e-12,"wet identity response");
+                expectNear(response[ctx.rowAt(v)],1.,1e-12,"wet identity response");
                 expectTrue((ctx.matrix*response-rhs).norm()<1e-10,"wet sensitivity linear residual");
             }
             expectNear(graph[r].current_x,s.ra.x,0.,"candidate does not commit room humidity");

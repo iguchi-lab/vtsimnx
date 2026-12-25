@@ -107,7 +107,7 @@ private:
         // response; surface rows add the finite film resistance 1/G.
         std::vector<Drain*> active;
         for (auto& d : drains) {
-            if (!linear.rowByVertex.count(d.air)) continue;
+            if (linear.rowIndex(d.air)<0) continue;
             const double e = error(graph, d);
             const bool needsCorrection = !balanced(graph, d, e);
             if (d.rate > 0 || needsCorrection) active.push_back(&d);
@@ -170,10 +170,10 @@ private:
             const double cap = n.effectiveMoistureCapacity();
             Eigen::VectorXd rhs = Eigen::VectorXd::Zero(linear.rhs.size());
             if (!linear.fixedHumidityVertices.count(d.air))
-                rhs[linear.rowByVertex.at(d.air)] = dt / cap;
+                rhs[linear.rowAt(d.air)] = dt / cap;
             const Eigen::VectorXd response = linear.solver->solve(rhs);
             for (Eigen::Index i = 0; i < size; ++i)
-                jac(i,j) = response[linear.rowByVertex.at(active[i]->air)];
+                jac(i,j) = response[linear.rowAt(active[i]->air)];
             if (d.surface()) jac(j,j) += 1 / d.transfer;
             errors[j] = error(graph, d);
             rates[j] = d.rate;

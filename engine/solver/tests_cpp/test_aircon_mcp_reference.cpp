@@ -291,16 +291,22 @@ void assembledNetwork() {
                 if(heat<h[i]-1e-6) require(roomT[i]>=th[i]-1e-8,"heating with spare capacity");
                 if(cool>1e-6) require(roomT[i]>=tc[i]-1e-8,"no reverse cooling");
                 if(cool<c[i]-1e-6) require(roomT[i]<=tc[i]+1e-8,"cooling with spare capacity");
-                // Recreate the state with the existing temperature-row replacement.
-                // For a bounded load, explicitly impose the same ideal sensible
-                // heat on the coil mixing row; this is not a physical RAC limit law.
+                // Map all five MCP states into the actual existing thermal
+                // boundary representation. Even at the ideal capacity limit
+                // the unit stays ON; the accepted room T is the effective
+                // setpoint and the original request is retained. The
+                // production row replacement must recover the same load.
+                const bool active=heat>1e-6||cool>1e-6;
                 const bool partial=(heat>1e-6&&heat<h[i]-1e-6)||(cool>1e-6&&cool<c[i]-1e-6);
                 auto& ac=net.getNode("AC"+std::to_string(i));
-                ac.on=partial;
+                ac.on=active;
                 ac.current_mode=heat>1e-6?AirconRequestedMode::Heating:
                                 cool>1e-6?AirconRequestedMode::Cooling:AirconRequestedMode::Off;
-                ac.current_pre_temp=ac.current_requested_pre_temp=heat>1e-6?th[i]:tc[i];
-                ac.heat_source=partial?0.:q[i];
+                ac.current_requested_pre_temp=cool>1e-6?tc[i]:th[i];
+                ac.current_pre_temp=active&&!partial?roomT[i]:ac.current_requested_pre_temp;
+                ac.aircon_control_state=!active?AirconControlState::Off:
+                    (partial?AirconControlState::SetpointControlled:AirconControlState::CapacityLimited);
+                ac.heat_source=0.;
                 ++states[heat>1e-6?(partial?1:2):cool>1e-6?(partial?3:4):0];
             }
             for(bool condensed:{false,true}) {
