@@ -473,8 +473,8 @@ struct AutoBandControl {
 };
 
 static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timestepResultOut,
-                               std::optional<double> heatingRestartBandK, bool* earlyTrial = nullptr,
-                               bool dampDuctRetry = false, AutoBandControl* band = nullptr) {
+                               std::optional<double> heatingRestartBandK, bool* earlyTrial,
+                               bool dampDuctRetry, AutoBandControl& band) {
     auto* metrics = ctx.metrics;
     resetAttemptMetrics(*metrics);
 
@@ -684,7 +684,7 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
     ensureOuterAirconLoopConverged(outerLoopConverged);
     // A different active temperature boundary must be solved before any
     // timestep history, concentration, condensation events or output commits.
-    if (band && band->reconsider(ctx)) return;
+    if (band.reconsider(ctx)) return;
 
     commitAttemptResult(ctx, step, heatSources, timestepResultOut);
 
@@ -745,7 +745,7 @@ struct TimestepAttemptStart {
 };
 
 static void solveSelectedModes(simulation::Context& ctx, TimestepResult& timestepResultOut,
-                               TimestepAttemptStart& start, AutoBandControl* bandPtr) {
+                               TimestepAttemptStart& start, AutoBandControl& bandControl) {
     const auto& constants = ctx.constants;
     auto& thermalNetwork = ctx.thermal;
     auto& airconController = ctx.aircon;
@@ -753,7 +753,7 @@ static void solveSelectedModes(simulation::Context& ctx, TimestepResult& timeste
     auto* metrics = ctx.metrics;
     const auto restoreSelected = [&] {
         start.restore(ctx);
-        if (bandPtr) bandPtr->apply(ctx);
+        bandControl.apply(ctx);
     };
     bool ordinaryHeating = false;
     bool canRetryOppositeOutlet = false;
@@ -769,11 +769,11 @@ static void solveSelectedModes(simulation::Context& ctx, TimestepResult& timeste
         }
     }
     if (!ordinaryHeating && !canRetryOppositeOutlet) {
-        runTimestepAttempt(ctx, timestepResultOut, std::nullopt, nullptr, false, bandPtr);
+        runTimestepAttempt(ctx, timestepResultOut, std::nullopt, nullptr, false, bandControl);
         return;
     }
 
-    if (!bandPtr) start.capture(ctx);
+    if (bandControl.choices.empty()) start.capture(ctx);
     const auto& bands = aircon::onoff::kHeatingRestartBandsK;
     const auto bandCount = ordinaryHeating ? bands.size() : 1;
     simulation::TimestepDiagnostics retries;
@@ -789,7 +789,7 @@ static void solveSelectedModes(simulation::Context& ctx, TimestepResult& timeste
         bool earlyTrial = false;
         bool damped = false;
         try {
-            runTimestepAttempt(ctx, timestepResultOut, band, &earlyTrial, false, bandPtr);
+            runTimestepAttempt(ctx, timestepResultOut, band, &earlyTrial, false, bandControl);
             return;
         } catch (const RetryWithoutEarlyStop&) {
             // 仮停止を解除して再計算する。
@@ -816,7 +816,7 @@ static void solveSelectedModes(simulation::Context& ctx, TimestepResult& timeste
         metrics->autoNewton = selected;
         metrics->autoAttempted = false;
         attempt.restart();
-        runTimestepAttempt(ctx, timestepResultOut, band, nullptr, damped, bandPtr);
+        runTimestepAttempt(ctx, timestepResultOut, band, nullptr, damped, bandControl);
     };
 
     bool outletRetried = false;
@@ -841,7 +841,7 @@ static void solveSelectedModes(simulation::Context& ctx, TimestepResult& timeste
             event["previous_error"] = error.what();
             attempt.restart();
             try {
-                runTimestepAttempt(ctx, timestepResultOut, band, nullptr, false, bandPtr);
+                runTimestepAttempt(ctx, timestepResultOut, band, nullptr, false, bandControl);
             } catch (...) {
                 unit.current_mode = std::move(scheduledMode);
                 event["accepted"] = false;
@@ -904,10 +904,8 @@ void simulation::detail::solveIntoScratch(simulation::Context& ctx, TimestepResu
     metrics->offOutletRetryRejected = 0;
     TimestepAttemptStart start(ctx.aircon.attemptStateBuffer());
     AutoBandControl band(ctx);
-    auto* bandPtr = band.choices.empty() ? nullptr : &band;
-
-    if (!bandPtr) {
-        solveSelectedModes(ctx, timestepResultOut, start, bandPtr);
+    if (band.choices.empty()) {
+        solveSelectedModes(ctx, timestepResultOut, start, band);
         return;
     }
 
@@ -923,7 +921,7 @@ void simulation::detail::solveIntoScratch(simulation::Context& ctx, TimestepResu
         band.apply(ctx);
         thermalNetwork.notifyChanged(ThermalChange::AirconValues);
         const auto begin = std::chrono::steady_clock::now();
-        solveSelectedModes(ctx, timestepResultOut, start, bandPtr);
+        solveSelectedModes(ctx, timestepResultOut, start, band);
         ++profile.attempts;
         if (!band.changed) {
             metrics->autoBand = profile;
