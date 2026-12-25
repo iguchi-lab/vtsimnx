@@ -1,0 +1,61 @@
+name: Direct dew-point comparison annual paired audit
+on:
+  push:
+    branches: [validation/750-dewpoint-annual]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  annual:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        grade: [4, 6]
+        system: [ac4, 05p]
+        method: [sensible, enthalpy]
+        operation: [fixed, auto]
+    env:
+      PYTHONPATH: .:engine
+      PYTHONHASHSEED: 0
+      OMP_NUM_THREADS: 1
+      OPENBLAS_NUM_THREADS: 1
+      MKL_NUM_THREADS: 1
+      GRADE: ${{ matrix.grade }}
+      SYSTEM: ${{ matrix.system }}
+      METHOD: ${{ matrix.method }}
+      OPERATION: ${{ matrix.operation }}
+      GAP: 1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/download-artifact@v4
+        with:
+          name: solver-release
+          run-id: 51841106843
+          github-token: ${{ github.token }}
+          path: binaries/base
+      - uses: actions/download-artifact@v4
+        with:
+          name: solver-release
+          run-id: 51841748935
+          github-token: ${{ github.token }}
+          path: binaries/head
+      - uses: actions/download-artifact@v4
+        with:
+          name: pinned-tokyo-weather
+          run-id: 50784201444
+          github-token: ${{ github.token }}
+          path: .
+      - run: |
+          chmod +x binaries/{base,head}/vtsimnx_solver
+          python -m pip install '.[dev,engine]'
+          python -m scripts.validate_dewpoint750
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dewpoint750-${{ matrix.system }}-${{ matrix.grade }}-${{ matrix.method }}-${{ matrix.operation }}
+          path: results.json
