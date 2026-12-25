@@ -36,7 +36,6 @@ inline nlohmann::json collect() {
         "VTSIMNX_BETA_ROOM_CONDENSATION",
         "VTSIMNX_BETA_DUCT_EARLY_STOP",
         "VTSIMNX_CRIEPI_LIFT_GUARD",
-        "VTSIMNX_THERMAL_DIRECT_LU",
         "VTSIMNX_AIRCON_PROFILE",
         "VTSIMNX_COUPLING_PROFILE",
         "VTSIMNX_COUPLING_TRACE",
@@ -51,11 +50,7 @@ inline nlohmann::json collect() {
         {"git_revision", *VTSIMNX_BUILD_REVISION ? Json(VTSIMNX_BUILD_REVISION) : Json(nullptr)},
         {"git_tracked_dirty", VTSIMNX_BUILD_TRACKED_DIRTY < 0
             ? Json(nullptr) : Json(VTSIMNX_BUILD_TRACKED_DIRTY != 0)},
-#if defined(VTSIMNX_USE_KLU) && VTSIMNX_USE_KLU
-        {"klu_available", true},
-#else
-        {"klu_available", false},
-#endif
+        {"klu_available", false},  // legacy output field
         {"coupling_default_policy", "newton_small_dry_or_passive_moist"},
         {"fan_ratio_tolerance", aircon::airflow::kFanRatioTol},
         {"fan_trial_ratio_tolerance", aircon::airflow::kFanTrialRatioTol},

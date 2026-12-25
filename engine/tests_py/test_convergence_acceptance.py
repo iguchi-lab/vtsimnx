@@ -126,9 +126,7 @@ def test_final_water_balance_checks_the_relaxed_state(relaxation):
 @pytest.mark.parametrize("mode", ["HEATING", "COOLING"])
 @pytest.mark.parametrize("fixed", [False, True])
 @pytest.mark.parametrize("restart", [False, True])
-@pytest.mark.parametrize("backend", ["klu", "eigen"])
-def test_load_jump_updates_all_airflow_paths(monkeypatch, mode, fixed, restart, backend):
-    monkeypatch.setenv("VTSIMNX_THERMAL_DIRECT_LU", backend)
+def test_load_jump_updates_all_airflow_paths(mode, fixed, restart):
     raw = heating_fan_case(restart)
     ac = raw["aircon"][0]
     target = 20.0
