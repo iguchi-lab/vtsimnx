@@ -652,9 +652,9 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
             if (condensation && condensation->advance(ctx.thermal.getGraph(), ctx.constants.timestep, heatSources.scheduled)) {
                 acceptedCandidateHeatSources = heatSources;
                 innerCtx.refineCondensationFlow();
-                // A 1e-3 room tolerance is too coarse for the saturation
-                // boundary. Refine only this attempt, never the user's input.
-                if (ctx.constants.moistEnthalpyEnabled) {
+                // Resolve feedback through either enthalpy or density at the
+                // saturation boundary. Refine only this attempt.
+                if (ctx.constants.needsCoupledHumidity()) {
                     auto& local = innerCtx.constants;
                     local.couplingHumidityTolerance = std::min(couplingHumidityTol(local), 1e-10);
                     local.couplingTemperatureTolerance = std::min(couplingTemperatureTol(local), 1e-6);
