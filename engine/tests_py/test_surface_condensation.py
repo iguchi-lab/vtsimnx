@@ -313,3 +313,49 @@ def test_slow_bulk_and_film_convergence(tmp_path, surface_ua):
         ts = read("thermal_temperature_layer", key)
         predicted = ua / 1006 * np.maximum(0., x - humidity_ratio_from_rh(ts, 100))
         np.testing.assert_allclose(rate, predicted, atol=3e-10)
+
+
+@pytest.mark.parametrize("dt", [60, 3600])
+def test_two_fixed_films_wet_dry_rewet(dt, tmp_path):
+    """The accelerated multi-film correction retains the exact water balance."""
+    first = np.array([5., 5., 20., 20., 7., 7.])
+    second = np.array([8., 8., 20., 20., 9., 9.])
+    raw = surface_case(first.tolist())
+    raw["simulation"]["index"].update(
+        timestep=dt, end=(datetime(2000, 1, 1) + timedelta(seconds=5*dt)).isoformat())
+    raw["nodes"].append(dict(key="second", type="layer", t=second.tolist(), calc_t=False))
+    raw["thermal_branches"].append(dict(key="room->second", source="room", target="second",
+                                        type="conductance", subtype="convection", conductance=20.))
+    metrics, read = solve(raw, tmp_path)
+    x = read("humidity_x", "room")
+    events = metrics["surface_condensation"]
+    assert not metrics["room_condensation"] and not metrics["surface_frost_unmodeled"]
+    s1, s2 = (humidity_ratio_from_rh(t, 100.) for t in (first, second))
+    g1, g2 = G, 2*G
+    expected = []
+    prev = X_IN
+    # Independent monotone scalar balance; bisection handles any wet set.
+    for a, b in zip(s1, s2):
+        lo, hi = 0., X_IN
+        for _ in range(60):
+            mid = (lo+hi)/2
+            residual = 36/dt*(mid-prev) - M*(X_IN-mid) + g1*max(0., mid-a) + g2*max(0., mid-b)
+            if residual > 0.:
+                hi = mid
+            else:
+                lo = mid
+        prev = (lo+hi)/2
+        expected.append(prev)
+    np.testing.assert_allclose(x, expected, atol=2e-8, rtol=0)
+    total = np.zeros(len(x))
+    for key, g, temp, sat in (("surface", g1, first, s1), ("second", g2, second, s2)):
+        film = [e for e in events if e["surface"] == key]
+        rate = event_rates(film, len(x), "kg_s")
+        np.testing.assert_allclose(rate, g*np.maximum(np.asarray(expected)-sat, 0.),
+                                   atol=1e-10, rtol=0)
+        np.testing.assert_allclose(event_rates(film, len(x), "latent_W"),
+                                   rate*(2500800.-2366.8*temp), atol=1e-5, rtol=0)
+        assert np.all(rate[2:4] == 0.)
+        total += rate
+    np.testing.assert_allclose(36*np.diff(x, prepend=X_IN)/dt, M*(X_IN-x)-total,
+                               atol=1e-10, rtol=0)
