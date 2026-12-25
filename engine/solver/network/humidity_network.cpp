@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <map>
 #include <stdexcept>
 #include <unordered_map>
 
@@ -165,22 +166,12 @@ void HumidityNetwork::resetTransportTerms(HumidityNetworkTerms& terms, size_t nV
 void HumidityNetwork::assembleVentilationTerms(const Graph& vGraph, HumidityNetworkTerms& terms,
                                               size_t nV,
                                               const std::vector<HumidityBranchFlow>* trialFlows) const {
-    auto addVentNeighbor = [&](Vertex a, Vertex b) {
-        if (a == b) return;
-        auto& na = terms.ventNeighbors[a];
-        if (std::find(na.begin(), na.end(), b) == na.end()) {
-            na.push_back(b);
-        }
-        auto& nb = terms.ventNeighbors[b];
-        if (std::find(nb.begin(), nb.end(), a) == nb.end()) {
-            nb.push_back(a);
-        }
-    };
+    std::fill(ventPairSlots_.begin(), ventPairSlots_.end(), VentPairSlots{});
 
     // 換気枝から inflow/outflow を構築し、有効枝は流量ゼロでも無向隣接を登録
     size_t slot = 0;
     for (auto e : vGraph.edges()) {
-        const auto [from, to] = ventEndpoints_[slot];
+        const auto [from, to, pair] = ventEndpoints_[slot];
         const auto& ep = vGraph[e];
         const auto flow = trialFlows ? (*trialFlows)[slot] :
             HumidityBranchFlow{ep.flow_rate, ep.advection_density_ratio};
@@ -190,7 +181,13 @@ void HumidityNetwork::assembleVentilationTerms(const Graph& vGraph, HumidityNetw
         // 空調に接する枝も湿気移流に含める。暖房・停止の過乾燥防止は
         // 求解前の吸込湿度同期（supplyX パススルー）であり、枝を切ると
         // 異室回路で水分が保存されない。
-        addVentNeighbor(from, to);
+        auto& slots = ventPairSlots_[pair];
+        // Preserve the first enabled edge's original adjacency order.
+        if (from != to && !slots.connected) {
+            terms.ventNeighbors[from].push_back(to);
+            terms.ventNeighbors[to].push_back(from);
+            slots.connected = true;
+        }
 
         const double f = flow.volume; // [m3/s]
         if (f == 0.0) continue;
@@ -206,16 +203,12 @@ void HumidityNetwork::assembleVentilationTerms(const Graph& vGraph, HumidityNetw
         terms.outSum[src] += mDot;
         // 同一 source→dst の複数枝は合算（連鎖展開の重複キー対策）
         auto& ins = terms.inflow[dst];
-        bool merged = false;
-        for (auto& in : ins) {
-            if (in.first == src) {
-                in.second += mDot;
-                merged = true;
-                break;
-            }
-        }
-        if (!merged) {
+        auto& index = src <= dst ? slots.ascending : slots.descending;
+        if (index == VentPairSlots::missing) {
+            index = ins.size();
             ins.push_back({src, mDot});
+        } else {
+            ins[index].second += mDot;
         }
     }
 }
@@ -309,10 +302,14 @@ void HumidityNetwork::rebuildMoistureNodes(const Graph& nodes, const Graph& vent
     };
     ventEndpoints_.clear();
     ventEndpoints_.reserve(vent.edgeCount());
+    std::map<std::pair<Vertex, Vertex>, std::size_t> pairIds;
     for (auto e : vent.edges()) {
-        ventEndpoints_.push_back({mark(vent[vent.source(e)].key),
-                                  mark(vent[vent.target(e)].key)});
+        const Vertex from = mark(vent[vent.source(e)].key);
+        const Vertex to = mark(vent[vent.target(e)].key);
+        const auto it = pairIds.try_emplace(std::minmax(from, to), pairIds.size()).first;
+        ventEndpoints_.push_back({from, to, it->second});
     }
+    ventPairSlots_.resize(pairIds.size());
     for (const auto& e : moistureEdges_)
         used[nodes.source(e)] = used[nodes.target(e)] = 1;
     for (auto v : nodes.vertices()) {

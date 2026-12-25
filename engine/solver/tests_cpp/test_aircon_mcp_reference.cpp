@@ -1,5 +1,6 @@
 // #769 verification only: no changes to production solver or defaults.
 #include "aircon/aircon_mcp_reference.h"
+#include "aircon/aircon_mcp_thermal.h"
 #include "core/thermal/thermal_direct_internal.h"
 #include "core/thermal/thermal_solver_linear_direct.h"
 #include "network/thermal_network.h"
@@ -19,6 +20,7 @@ using Eigen::MatrixXd;
 using Eigen::VectorXd;
 using AirconMcpReference::solve;
 using AirconMcpReference::Result;
+using AirconMcpReference::solveCoordinate;
 
 namespace {
 void require(bool ok, const char* message) {
@@ -28,6 +30,7 @@ double maxAbs(const VectorXd& v) { return v.cwiseAbs().maxCoeff(); }
 struct Check {
     double heatW = 0., loadW = 0., temperatureK = 0.;
     int iterations = 0, cases = 0;
+    int coordinateCases = 0, coordinateNonconverged = 0, coordinateIterations = 0;
 };
 // Independent audit: use physical heat balance in original A and signed
 // inequalities, not the solver's projection residual. A capacity of zero
@@ -71,27 +74,18 @@ void known(const MatrixXd& a, const VectorXd& expectedT, const VectorXd& expecte
     stats.temperatureK = std::max(stats.temperatureK, dt);
     stats.iterations = std::max(stats.iterations, result.iterations);
     ++stats.cases;
-}
-// Independently solve each controller's one-dimensional bounded heat-balance
-// equation to convergence, using cyclic coordinate updates. Fixed, passive,
-// collocated thermal response only. This is a reference, not old vtsimNX.
-VectorXd coordinateReference(const VectorXd& freeT, const MatrixXd& m,
-                             const VectorXd& th, const VectorXd& tc,
-                             const VectorXd& hmax, const VectorXd& cmax,
-                             VectorXd q) {
-    q = q.cwiseMax(-cmax).cwiseMin(hmax);
-    for (int k = 0; k < 500; ++k) {
-        const VectorXd old = q;
-        for (Eigen::Index i = 0; i < q.size(); ++i) {
-            const double other = freeT[i] + m.row(i).dot(q) - m(i,i)*q[i];
-            q[i] = other < th[i] ? std::min(hmax[i], (th[i]-other)/m(i,i))
-                 : other > tc[i] ? std::max(-cmax[i], (tc[i]-other)/m(i,i)) : 0.;
-        }
-        if (maxAbs(q-old) <= 1e-9) return q;
+    const Result coordinate = solveCoordinate(freeT, response, th, tc, hmax, cmax, initial);
+    if (!coordinate.converged) {
+        ++stats.coordinateNonconverged;
+        return; // Record nonconvergence; do not extend the iteration limit or accept it.
     }
-    throw std::runtime_error("reference nonconvergence");
+    const VectorXd ct = lu.solve(b + coordinate.loadW);
+    audit(a, b, ct, coordinate.loadW, th, tc, hmax, cmax, stats);
+    require(maxAbs(coordinate.loadW-expectedQ)<1e-5 && maxAbs(ct-expectedT)<1e-8,
+            "coordinate known solution mismatch");
+    ++stats.coordinateCases;
+    stats.coordinateIterations=std::max(stats.coordinateIterations,coordinate.iterations);
 }
-
 void knownCases(Check& stats) {
     // One-room exact five states, boundary and disabled cases.
     const MatrixXd a = MatrixXd::Constant(1, 1, 200.);
@@ -158,6 +152,11 @@ void knownCases(Check& stats) {
     const Result exhausted = solve(VectorXd::Constant(1,18.), MatrixXd::Constant(1,1,.005),
                                    th, tc, h, c, VectorXd::Zero(1),1e-7,0);
     require(!exhausted.converged, "iteration limit accepted");
+    require(!solveCoordinate(th, MatrixXd::Zero(1,1), th, tc, h, c, h).converged,
+            "coordinate invalid response accepted");
+    require(!solveCoordinate(VectorXd::Constant(1,18.), MatrixXd::Constant(1,1,.005),
+                             th,tc,h,c,VectorXd::Zero(1),1e-7,0).converged,
+            "coordinate iteration limit accepted");
 }
 
 // Exercise the actual production thermal assembly with non-collocated
@@ -171,6 +170,8 @@ void assembledNetwork() {
     std::array<int,5> states{};
     int cases=0;
     double maxBalance=0.,maxT=0.,maxQ=0.;
+    double newtonMs=0., coordinateMs=0., directMs=0.;
+    int thermalRhs=0;
     for (double outside : {-15.,0.,15.,22.,32.,45.}) {
         for (const std::array<double,2>& previous : {std::array<double,2>{17.,19.},
                 {20.,28.},{29.,31.}}) for (double gain : {0.,300.,900.}) {
@@ -220,33 +221,57 @@ void assembledNetwork() {
             require(n==5,"expected all-off room, wall and coil rows");
             require(std::none_of(ctx.system.unconstrainedRows.begin(),ctx.system.unconstrainedRows.end(),
                                  [](bool v){return v;}),"fixed flow must anchor every thermal row");
-            std::vector<Eigen::Triplet<double>> values;
-            MatrixXd B=MatrixXd::Zero(n,2);
-            VectorXd b(n);
-            for(int i=0;i<n;++i) {
-                b[i]=-ctx.system.b[i];
-                for(std::size_t k=0;k<ctx.system.A[i].size();++k)
-                    values.emplace_back(i,ctx.system.colIndices[i][k],-ctx.system.A[i][k]);
+            // Non-symmetric physical coefficients from directed advection.
+            const auto coeff=[&](int i,int j) {
+                const auto& cols=ctx.system.colIndices[i];
+                const auto it=std::find(cols.begin(),cols.end(),j);
+                return it==cols.end()?0.:ctx.system.A[i][static_cast<size_t>(it-cols.begin())];
+            };
+            require(std::abs(coeff(index("R0"),index("R1"))-coeff(index("R1"),index("R0")))>1e-8,
+                    "directed physical advection is nonsymmetric");
+            const std::vector<AirconMcpReference::Control> controls{
+                {index("AC0"),index("R0"),th[0],tc[0],h[0],c[0],0.},
+                {index("AC1"),index("R1"),th[1],tc[1],h[1],c[1],0.}};
+            SimulationConstants constants{};constants.timestep=3600;
+            constants.temperatureCalc=true;constants.thermalTolerance=1e-6;
+            if(cases==0) {
+                DirectTSolverContext invalidFactor;
+                std::ostringstream log;
+                auto duplicate=controls;duplicate.push_back(controls.front());
+                require(!AirconMcpReference::solveThermal(ctx.system,invalidFactor,duplicate,
+                    AirconMcpReference::Method::Coordinate,constants,log).converged,
+                    "duplicate controlled row rejected");
+                auto moist=constants;moist.moistEnthalpyEnabled=true;
+                require(!AirconMcpReference::solveThermal(ctx.system,invalidFactor,controls,
+                    AirconMcpReference::Method::Newton,moist,log).converged,
+                    "moist path explicitly excluded");
             }
-            B(index("AC0"),0)=1.;B(index("AC1"),1)=1.;
-            Eigen::SparseMatrix<double> A(n,n);
-            A.setFromTriplets(values.begin(),values.end());
-            Eigen::SparseLU<Eigen::SparseMatrix<double>> lu;
-            lu.compute(A);
-            require(lu.info()==Eigen::Success,"production heat matrix factor");
-            MatrixXd response=lu.solve(B);
-            VectorXd freeAll=lu.solve(b),freeT(2);
-            MatrixXd M(2,2);
-            for(int i=0;i<2;++i) {
-                int room=index("R"+std::to_string(i));
-                M.row(i)=response.row(room);freeT[i]=freeAll[room];
+            AirconMcpReference::ThermalResult result, coordinate;
+            auto trial=[&](AirconMcpReference::Method method, double& elapsed) {
+                DirectTSolverContext factor;
+                std::ostringstream log;
+                const auto begin=std::chrono::steady_clock::now();
+                auto value=AirconMcpReference::solveThermal(ctx.system,factor,controls,method,constants,log);
+                elapsed+=std::chrono::duration<double,std::milli>(
+                    std::chrono::steady_clock::now()-begin).count();
+                require(value.converged,"MCP with existing sparse thermal factorization");
+                require(value.thermalRhs==4,"one base, two response, one final RHS");
+                thermalRhs+=value.thermalRhs;
+                return value;
+            };
+            // Alternate order with separate fresh factorizations.
+            if ((cases/2)%2==0) {
+                result=trial(AirconMcpReference::Method::Newton,newtonMs);
+                coordinate=trial(AirconMcpReference::Method::Coordinate,coordinateMs);
+            } else {
+                coordinate=trial(AirconMcpReference::Method::Coordinate,coordinateMs);
+                result=trial(AirconMcpReference::Method::Newton,newtonMs);
             }
-            require(std::abs(M(0,1)-M(1,0))>1e-8,"directed advection response is nonsymmetric");
-            auto result=solve(freeT,M,th,tc,h,c,VectorXd::Zero(2));
-            require(result.converged,"MCP with production heat matrix");
-            const VectorXd q=result.loadW,T=lu.solve(b+B*q);
-            const VectorXd qr=coordinateReference(freeT,M,th,tc,h,c,VectorXd::Zero(2));
-            require(maxAbs(q-qr)<1e-5,"assembled MCP matches coordinate update");
+            const VectorXd q=result.control.loadW;
+            const Eigen::Map<const VectorXd> T(result.temperatures.data(),n);
+            const Eigen::Map<const VectorXd> Tc(coordinate.temperatures.data(),n);
+            require(maxAbs(q-coordinate.control.loadW)<1e-5 &&
+                    maxAbs(T-Tc)<1e-8,"assembled MCP matches coordinate update");
             const double r0=T[index("R0")],r1=T[index("R1")],w=T[index("W")];
             const double a0=T[index("AC0")],a1=T[index("AC1")];
             // Independently sum physical room, wall and coil heat flows.
@@ -278,13 +303,13 @@ void assembledNetwork() {
                 ac.heat_source=partial?0.:q[i];
                 ++states[heat>1e-6?(partial?1:2):cool>1e-6?(partial?3:4):0];
             }
-            SimulationConstants constants{};constants.timestep=3600;
-            constants.temperatureCalc=true;constants.thermalTolerance=1e-6;
             for(bool condensed:{false,true}) {
                 constants.useCondensedThermal=condensed;
                 DirectTSolverContext reference;
                 std::ostringstream log;
+                const auto begin=std::chrono::steady_clock::now();
                 ThermalSolverLinearDirect::solveTemperaturesLinearDirect(net,constants,log,reference);
+                directMs+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-begin).count();
                 require(net.getLastThermalConverged(),"existing direct/condensed thermal solve");
                 for(int i=0;i<n;++i) {
                     const double delta=std::abs(graph[ctx.topology.parameterIndexToVertex[i]].current_t-T[i]);
@@ -306,7 +331,164 @@ void assembledNetwork() {
     std::cout<<"assembled_cases="<<cases<<" max_balance_W="<<maxBalance
              <<" max_T_diff_K="<<maxT<<" max_load_diff_W="<<maxQ<<" states=";
     for(int count:states) std::cout<<count<<",";
-    std::cout<<"\n";
+    std::cout<<" thermal_rhs="<<thermalRhs<<" newton_total_ms="<<newtonMs
+             <<" coordinate_total_ms="<<coordinateMs<<" existing_row_solve_total_ms="<<directMs<<"\n";
+}
+
+// 13 rooms / 78 wall layers / four non-collocated coils, with balanced
+// fixed circulation and directional ventilation. This is synthetic, NOT the
+// Tokyo standard-house input. Run independent thermal histories, 408+8760
+// steps, with production assembly and cached numerical factors on both paths.
+void fixedNetworkAnnual() {
+    using namespace ThermalSolverLinearDirect::detail;
+    using namespace AirconMcpReference;
+    constexpr int rooms=13, layers=6, units=4, warmup=408, hours=8760;
+    constexpr double cpv=archenv::DENSITY_DRY_AIR*archenv::SPECIFIC_HEAT_AIR;
+    ThermalNetwork net;
+    auto node=[&](const std::string& key,bool calc,const std::string& type="normal") {
+        VertexProperties v{};v.key=key;v.type=type;v.calc_t=calc;v.current_t=23.;
+        net.addNode(v);
+    };
+    auto room=[](int i){return "room"+std::to_string(i);};
+    auto wall=[](int i,int j){return "wall"+std::to_string(i)+"_"+std::to_string(j);};
+    auto coil=[](int i){return "coil"+std::to_string(i);};
+    auto edge=[&](const std::string& from,const std::string& to,double value,bool flow=false,bool inlet=false) {
+        EdgeProperties e{};e.key=e.unique_id=from+"->"+to+(flow?":flow":":heat");
+        e.source=from;e.target=to;e.type=flow?"advection":"conductance";e.current_enabled=true;
+        e.is_aircon_inflow=inlet;
+        if(flow){e.flow_rate=value;e.advection_density_ratio=1.;}
+        else{e.conductance=value;e.subtype="conduction";}
+        net.addEdge(e);
+    };
+    node("out",false);
+    std::vector<std::string> stored;
+    for(int i=0;i<rooms;++i) {
+        node(room(i),true);node("old_"+room(i),false);stored.push_back(room(i));
+        for(int j=0;j<layers;++j) {
+            node(wall(i,j),true,"layer");node("old_"+wall(i,j),false);
+            stored.push_back(wall(i,j));
+        }
+    }
+    for(int i=0;i<units;++i) {
+        node(coil(i),true,"aircon");
+        auto& ac=net.getNode(coil(i));ac.in_node=ac.set_node=room(i*3);ac.on=false;
+    }
+    for(int i=0;i<rooms;++i) {
+        edge("old_"+room(i),room(i),95.+7.*i);
+        edge(room(i),wall(i,0),100.+3.*i);
+        for(int j=0;j<layers;++j) {
+            edge("old_"+wall(i,j),wall(i,j),50.+8.*j);
+            if(j+1<layers)edge(wall(i,j),wall(i,j+1),45.+5.*j);
+        }
+        edge(wall(i,layers-1),"out",80.+2.*i);
+        if(i+1<rooms){edge(room(i),room(i+1),22.);edge(room(i),room(i+1),.018,true);}
+    }
+    edge("out",room(0),.018,true);edge(room(rooms-1),"out",.018,true);
+    for(int i=0;i<units;++i) {
+        const double flow=.12+.015*i;
+        edge(room(i*3),coil(i),flow,true,true);edge(coil(i),room(i*3),flow,true);
+    }
+    auto& graph=net.getGraph();
+    DirectTSolverContext assembly;
+    ensureThermalTopology(net,assembly);
+    fillFixedRowAirconVertex(graph,assembly.topology);
+    assembly.system.initWithPattern(assembly.topology.rowColsPattern);
+    const auto sig=computeCoeffSignatureBreakdown(graph,assembly.topology).enableSig;
+    auto index=[&](const std::string& key){return assembly.topology.vertexToParameterIndex[net.getKeyToVertex().at(key)];};
+    const int n=static_cast<int>(assembly.system.b.size());
+    require(n==rooms*(1+layers)+units,"expected 95 sparse heat rows");
+    struct History {
+        std::vector<double> t;
+        VectorXd q=VectorXd::Zero(4), heat=VectorXd::Zero(4), cool=VectorXd::Zero(4);
+        double ms=0.;
+        int maxIterations=0;
+    };
+    std::array<History,2> history;
+    for(auto& h:history)h.t.assign(n,23.);
+    std::array<DirectTSolverContext,2> factor;
+    const std::array<Method,2> methods{Method::Newton,Method::Coordinate};
+    SimulationConstants constants{};constants.timestep=3600;
+    constants.temperatureCalc=true;constants.thermalTolerance=1e-6;
+    std::ostringstream log;
+    double worstHeat=0.,worstT=0.,worstQ=0.;
+    const double pi=std::acos(-1.);
+    for(int k=-warmup;k<hours;++k) {
+        const double outside=15.+15.*std::sin(2.*pi*(k-2400)/hours)
+                               +4.*std::sin(2.*pi*(k-8)/24.);
+        const double sun=std::max(0.,std::sin(2.*pi*(k-6)/24.));
+        for(int pass=0;pass<2;++pass) {
+            const int m=((k+warmup)%2==0)?pass:1-pass;
+            auto& h=history[m];
+            net.getNode("out").current_t=outside;
+            for(const auto& key:stored)net.getNode("old_"+key).current_t=h.t[index(key)];
+            for(int i=0;i<rooms;++i)net.getNode(room(i)).heat_source=80.+8.*i+(120.+10.*i)*sun;
+            std::vector<Control> controls;
+            for(int i=0;i<units;++i) {
+                const bool off=i==2&&((k%24+24)%24<6);
+                controls.push_back({index(coil(i)),index(room(i*3)),20.,27.,
+                                    off?0.:1200.+100.*i,off?0.:1000.+100.*i,h.q[i]});
+            }
+            log.str("");log.clear();
+            const auto begin=std::chrono::steady_clock::now();
+            buildLinearSystemAbsoluteFast(graph,assembly.topology,sig,assembly.system);
+            const auto result=solveThermal(assembly.system,factor[m],controls,methods[m],constants,log);
+            h.ms+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-begin).count();
+            require(result.converged,"sparse annual MCP nonconvergence");
+            require(result.thermalRhs==units+2,"sparse annual RHS count");
+            h.maxIterations=std::max(h.maxIterations,result.control.iterations);
+            // Sum physical fluxes independently of the matrix, in W. The
+            // advective contribution uses balanced incoming dry-air flows.
+            VectorXd balance=VectorXd::Zero(n);
+            const auto ti=[&](Vertex v) {
+                const int row=assembly.topology.vertexToParameterIndex[v];
+                return row<0?graph[v].current_t:result.temperatures[row];
+            };
+            for(int i=0;i<n;++i)
+                balance[i]=graph[assembly.topology.parameterIndexToVertex[i]].heat_source;
+            for(auto e:graph.edges()) {
+                const Vertex a=graph.source(e),b=graph.target(e);
+                const int ia=assembly.topology.vertexToParameterIndex[a],ib=assembly.topology.vertexToParameterIndex[b];
+                const auto& ep=graph[e];
+                if(ep.type=="advection") {
+                    if(ib>=0)balance[ib]+=cpv*ep.flow_rate*(ti(a)-ti(b));
+                } else {
+                    const double q=ep.conductance*(ti(a)-ti(b));
+                    if(ia>=0)balance[ia]-=q;
+                    if(ib>=0)balance[ib]+=q;
+                }
+            }
+            for(int i=0;i<units;++i) {
+                const auto& u=controls[i];const double q=result.control.loadW[i];
+                balance[u.coilRow]+=q;
+                const double t=result.temperatures[u.roomRow];
+                const double qh=std::max(q,0.),qc=std::max(-q,0.);
+                require(qh<=u.heatMax+1e-6&&qc<=u.coolMax+1e-6,"annual ideal sensible capacity");
+                if(qh>1e-6)require(t<=u.heatSet+1e-8,"annual wrong heating direction");
+                if(qh<u.heatMax-1e-6)require(t>=u.heatSet-1e-8,"annual spare heating");
+                if(qc>1e-6)require(t>=u.coolSet-1e-8,"annual wrong cooling direction");
+                if(qc<u.coolMax-1e-6)require(t<=u.coolSet+1e-8,"annual spare cooling");
+            }
+            worstHeat=std::max(worstHeat,maxAbs(balance));
+            require(maxAbs(balance)<1e-6,"sparse annual independent heat balance");
+            h.t=result.temperatures;h.q=result.control.loadW;
+            if(k>=0){h.heat+=h.q.cwiseMax(0.)/1000.;h.cool+=(-h.q).cwiseMax(0.)/1000.;}
+        }
+        const Eigen::Map<const VectorXd> tn(history[0].t.data(),n),tc(history[1].t.data(),n);
+        worstT=std::max(worstT,maxAbs(tn-tc));worstQ=std::max(worstQ,maxAbs(history[0].q-history[1].q));
+        require(worstT<1e-8&&worstQ<1e-5,"sparse annual method difference");
+    }
+    std::cout<<"sparse_synthetic_annual rooms="<<rooms<<" rows="<<n<<" warmup="<<warmup
+             <<" hours="<<hours<<" max_heat_balance_W="<<worstHeat<<" max_T_diff_K="<<worstT
+             <<" max_load_diff_W="<<worstQ
+             <<" max_annual_load_diff_kWh="<<std::max(maxAbs(history[0].heat-history[1].heat),
+                                                     maxAbs(history[0].cool-history[1].cool))
+             <<" heat_kWh="<<history[0].heat.sum()<<" cool_kWh="<<history[0].cool.sum()
+             <<" newton_assembly_and_solve_ms="<<history[0].ms
+             <<" coordinate_assembly_and_solve_ms="<<history[1].ms
+             <<" newton_max_iterations="<<history[0].maxIterations
+             <<" coordinate_max_iterations="<<history[1].maxIterations
+             <<" newton_pattern_rebuild="<<factor[0].stats.patternRebuild
+             <<" coordinate_pattern_rebuild="<<factor[1].stats.patternRebuild<<"\n";
 }
 
 void annual() {
@@ -343,7 +525,9 @@ void annual() {
         const auto start=std::chrono::steady_clock::now();
         const Result result=solve(freeT,m,th,tc,hc,cc,q);
         const auto mid=std::chrono::steady_clock::now();
-        qr=coordinateReference(freeR,m,th,tc,hc,cc,qr);
+        const Result coordinate=solveCoordinate(freeR,m,th,tc,hc,cc,qr);
+        require(coordinate.converged,"annual coordinate nonconvergence");
+        qr=coordinate.loadW;
         const auto end=std::chrono::steady_clock::now();
         require(result.converged,"annual nonconvergence");
         q=result.loadW;
@@ -382,9 +566,13 @@ int main() {
         knownCases(s);
         std::cout<<"known_cases="<<s.cases<<" max_T_diff_K="<<s.temperatureK
                  <<" max_load_diff_W="<<s.loadW<<" max_heat_balance_W="<<s.heatW
-                 <<" max_iterations="<<s.iterations<<"\n";
+                 <<" max_iterations="<<s.iterations
+                 <<" coordinate_converged="<<s.coordinateCases
+                 <<" coordinate_nonconverged="<<s.coordinateNonconverged
+                 <<" coordinate_max_iterations="<<s.coordinateIterations<<"\n";
         assembledNetwork();
         annual();
+        fixedNetworkAnnual();
     } catch(const std::exception& e) {
         std::cerr<<"MCP reference failure: "<<e.what()<<"\n";
         return 1;

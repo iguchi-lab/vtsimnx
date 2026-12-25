@@ -43,6 +43,28 @@ inline Eigen::VectorXd residual(const Eigen::VectorXd& q,
     return r;
 }
 
+inline bool validProblem(const Eigen::VectorXd& freeT,
+                         const Eigen::MatrixXd& response,
+                         const Eigen::VectorXd& heatSet,
+                         const Eigen::VectorXd& coolSet,
+                         const Eigen::VectorXd& heatMax,
+                         const Eigen::VectorXd& coolMax,
+                         const Eigen::VectorXd& initial,
+                         double toleranceW, int maxIterations) {
+    const Eigen::Index n = freeT.size();
+    if (n == 0 || response.rows() != n || response.cols() != n ||
+        heatSet.size() != n || coolSet.size() != n || heatMax.size() != n ||
+        coolMax.size() != n || initial.size() != n ||
+        !freeT.allFinite() || !response.allFinite() || !heatSet.allFinite() ||
+        !coolSet.allFinite() || !heatMax.allFinite() || !coolMax.allFinite() ||
+        !initial.allFinite() || !(toleranceW > 0.) ||
+        !std::isfinite(toleranceW) || maxIterations < 0 ||
+        (heatSet.array() >= coolSet.array()).any() ||
+        (heatMax.array() < 0.).any() || (coolMax.array() < 0.).any() ||
+        (response.diagonal().array() <= 0.).any()) return false;
+    return true;
+}
+
 // Semismooth active-set Newton with a residual-decreasing backtrack.
 // No acceptance by iteration change alone: check the projected residual.
 // Nonfinite data, singular Jacobian or stalled search returns failure.
@@ -55,18 +77,9 @@ inline Result solve(const Eigen::VectorXd& freeT,
                     const Eigen::VectorXd& initial,
                     double toleranceW = 1e-7,
                     int maxIterations = 40) {
-    const Eigen::Index n = freeT.size();
     Result out;
-    if (n == 0 || response.rows() != n || response.cols() != n ||
-        heatSet.size() != n || coolSet.size() != n || heatMax.size() != n ||
-        coolMax.size() != n || initial.size() != n ||
-        !freeT.allFinite() || !response.allFinite() || !heatSet.allFinite() ||
-        !coolSet.allFinite() || !heatMax.allFinite() || !coolMax.allFinite() ||
-        !initial.allFinite() || !(toleranceW > 0.) ||
-        !std::isfinite(toleranceW) || maxIterations < 0 ||
-        (heatSet.array() >= coolSet.array()).any() ||
-        (heatMax.array() < 0.).any() || (coolMax.array() < 0.).any() ||
-        (response.diagonal().array() <= 0.).any()) return out;
+    if (!validProblem(freeT, response, heatSet, coolSet, heatMax, coolMax, initial,
+                      toleranceW, maxIterations)) return out;
     const Eigen::VectorXd gamma = response.diagonal().cwiseInverse();
     if (!gamma.allFinite()) return out;
     out.loadW = initial.cwiseMax(-coolMax).cwiseMin(heatMax);
@@ -104,4 +117,46 @@ inline Result solve(const Eigen::VectorXd& freeT,
     }
     return out;
 }
+// Cyclic coordinate updates: solve each controller's scalar bounded
+// heat-balance exactly with all other loads fixed. Same bounded problem,
+// residual acceptance and iteration limit as semismooth Newton. This is
+// an alternative numerical method, not a different equipment model.
+inline Result solveCoordinate(const Eigen::VectorXd& freeT,
+                              const Eigen::MatrixXd& response,
+                              const Eigen::VectorXd& heatSet,
+                              const Eigen::VectorXd& coolSet,
+                              const Eigen::VectorXd& heatMax,
+                              const Eigen::VectorXd& coolMax,
+                              const Eigen::VectorXd& initial,
+                              double toleranceW = 1e-7,
+                              int maxIterations = 40) {
+    Result out;
+    if (!validProblem(freeT, response, heatSet, coolSet, heatMax, coolMax, initial,
+                      toleranceW, maxIterations)) return out;
+    const Eigen::VectorXd gamma = response.diagonal().cwiseInverse();
+    if (!gamma.allFinite()) return out;
+    out.loadW = initial.cwiseMax(-coolMax).cwiseMin(heatMax);
+    for (int pass = 0; pass <= maxIterations; ++pass) {
+        out.iterations = pass;
+        const Eigen::VectorXd t = freeT + response * out.loadW;
+        const Eigen::VectorXd r = residual(out.loadW, t, heatSet, coolSet,
+                                          heatMax, coolMax, gamma, response);
+        if (!t.allFinite() || !r.allFinite()) return out;
+        if (r.lpNorm<Eigen::Infinity>() <= toleranceW) {
+            out.converged = true;
+            return out;
+        }
+        if (pass == maxIterations) return out;
+        for (Eigen::Index i = 0; i < out.loadW.size(); ++i) {
+            const double other = freeT[i] + response.row(i).dot(out.loadW)
+                               - response(i,i) * out.loadW[i];
+            if (!std::isfinite(other)) return out;
+            out.loadW[i] = other < heatSet[i] ? std::min(heatMax[i], (heatSet[i]-other)*gamma[i])
+                         : other > coolSet[i] ? std::max(-coolMax[i], (coolSet[i]-other)*gamma[i])
+                         : 0.;
+        }
+    }
+    return out;
+}
+
 } // namespace AirconMcpReference
