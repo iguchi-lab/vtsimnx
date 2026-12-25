@@ -15,6 +15,24 @@
 
 namespace aircon::capacity {
 
+// Scalar MCP for a monotone coil response: project the requested
+// duty onto [0, feasible maximum]. The caller supplies the full coil
+// and outlet constraints, in the same coordinates as the heat row.
+// Zero returns control to the existing stop/duration policy.
+template<class Feasible>
+double projectDuty(double request, double upper, Feasible feasible) {
+    if (!(request > 0.) || !std::isfinite(request) || !(upper > 0.)) return 0.;
+    double hi = std::min(request, upper);
+    if (feasible(hi)) return hi;
+    double lo = 0.;
+    for (int n = 0; n < 35; ++n) {
+        const double mid = (lo + hi) * .5;
+        if (feasible(mid)) lo = mid;
+        else hi = mid;
+    }
+    return lo;
+}
+
 bool unsafeCoolingTrial(double set, double supply, double neutral);
 
 // The scalar response holds the other boundaries fixed. Never use it to
