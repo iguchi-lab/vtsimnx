@@ -759,16 +759,16 @@ struct Model {
         }
     }
 
-    bool rebuild(ThermalNetwork& net, Result& result, const std::vector<bool>& extra) {
-        plan = Assembly{};
+    // Index only the graph structure. Moist trials still own a fresh plan;
+    // neither coefficients nor previously accepted states are reused.
+    bool indexAssembly(ThermalNetwork& net, const std::vector<bool>& extra,
+                       std::vector<bool>& touchesVent) {
         plan.extra = extra;
         plan.row.assign(extra.size(),-1);
-        auto& row = plan.row;
         pi.assign(boost::num_vertices(vg),-1);
         ti = pi;
         np = 0;
         const auto& keys = net.getKeyToVertex();
-        std::vector<bool> touchesVent(row.size(),false);
         for (auto v : boost::make_iterator_range(boost::vertices(vg))) {
             auto it = keys.find(vg[v].key);
             if (it == keys.end()) return false;
@@ -789,6 +789,11 @@ struct Model {
                 walls.push_back(v);
             else retained.push_back(v);
         }
+        return true;
+    }
+
+    bool initializeAssemblyRows(Result& result, const std::vector<bool>& touchesVent) {
+        auto& row = plan.row;
         nt = static_cast<int>(retained.size());
         result.pressures = np;
         result.temperatures = nt;
@@ -812,8 +817,11 @@ struct Model {
             if (touchesVent[thermal]) ti[v] = row[thermal];
         }
 
-        if (moist.enabled) addMoistSources(net);
+        return true;
+    }
 
+    bool assembleHeatEdges() {
+        const auto& row = plan.row;
         // Each parallel edge contributes separately; prepare() sums duplicate entries.
         for (auto e : boost::make_iterator_range(boost::edges(tg))) {
             const auto& ep = tg[e];
@@ -859,6 +867,16 @@ struct Model {
             } else return false;
         }
 
+        return true;
+    }
+
+    bool rebuild(ThermalNetwork& net, Result& result, const std::vector<bool>& extra) {
+        plan = Assembly{};
+        std::vector<bool> touchesVent(extra.size(),false);
+        if (!indexAssembly(net,extra,touchesVent) || !initializeAssemblyRows(result,touchesVent))
+            return false;
+        if (moist.enabled) addMoistSources(net);
+        if (!assembleHeatEdges()) return false;
         for (int i=0; i<nt; ++i) {
             const auto v = retained[i];
             if (plan.coil[v] || extra[v])

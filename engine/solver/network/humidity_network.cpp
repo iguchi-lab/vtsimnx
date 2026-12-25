@@ -37,6 +37,41 @@ bool pressureOutletOnly(const Graph& graph, const std::string& key,
     }
     return outgoing;
 }
+
+// The pressure solver can leave one-sided roundoff at storage-free coils.
+// Any removed transport is removed at both ends, never from just one row.
+void removeAirconPressureRoundoff(const VertexProperties& node, const Graph& vGraph,
+                                  Vertex v, HumidityNetworkTerms& terms,
+                                  const std::vector<HumidityBranchFlow>* trialFlows) {
+    // A passive aircon with no storage, sink or outflow has no mixing
+    // equation. A pressure solve can leave roundoff on its inlet only.
+    // Remove that transfer at BOTH ends so the existing isolated-node
+    // equation retains x_n. Never drop a balanced through-flow.
+    if (node.type != "aircon" || node.v != 0 || node.moisture_capacity != 0) return;
+    if (terms.outSum[v] == 0 && !terms.inflow[v].empty() &&
+        terms.moistureLinks[v].empty() && !terms.genByVertex.count(v)) {
+        double incoming = 0;
+        for (const auto& link : terms.inflow[v]) incoming += link.second;
+        if (incoming <= roundoffKgS) {
+            for (const auto& [src, rate] : terms.inflow[v])
+                terms.outSum[src] = std::max(0.0, terms.outSum[src] - rate);
+            terms.inflow[v].clear();
+        }
+    }
+    // Outlet-only roundoff would otherwise give m*x=0 and erase x_n.
+    // Drop the same transfer from every receiving row, keeping adjacency.
+    if (!node.on &&
+        terms.inflow[v].empty() && terms.outSum[v] > 0 && terms.outSum[v] <= roundoffKgS &&
+        terms.moistureLinks[v].empty() && !terms.genByVertex.count(v) &&
+        pressureOutletOnly(vGraph, node.key, trialFlows)) {
+        for (Vertex dst : terms.ventNeighbors[v]) {
+            auto& links = terms.inflow[dst];
+            links.erase(std::remove_if(links.begin(), links.end(),
+                [v](const auto& link) { return link.first == v; }), links.end());
+        }
+        terms.outSum[v] = 0.;
+    }
+}
 } // namespace
 
 HumidityNetwork::HumidityNetwork()
@@ -64,6 +99,20 @@ void HumidityNetwork::buildTerms(ConstNodeStateView nodeState,
     const auto& vGraph = ventNetwork.getGraph();
     if (trialFlows && trialFlows->size() != boost::num_edges(vGraph))
         throw std::invalid_argument("humidity trial flow count does not match ventilation graph");
+    collectGenerationAndRefreshNodes(tGraph, vGraph, terms);
+    const size_t nV = boost::num_vertices(tGraph);
+    resetTransportTerms(terms, nV);
+    // Apply the same drain to the implicit solve and the independent acceptance check.
+    for (const auto& [v, rate] : humiditySolverContext_->roomCondensation)
+        terms.genByVertex[v] -= rate;
+
+    assembleVentilationTerms(vGraph, terms, nV, trialFlows);
+    assembleMaterialTerms(tGraph, terms);
+    selectHumidityRows(tGraph, vGraph, terms, trialFlows);
+}
+
+void HumidityNetwork::collectGenerationAndRefreshNodes(const Graph& tGraph, const Graph& vGraph,
+                                                       HumidityNetworkTerms& terms) const {
     const auto& tKeyToV = nodeKeyToVertex;
     const size_t nV = static_cast<size_t>(boost::num_vertices(tGraph));
     // Validate the cached endpoints during the existing generation pass. Even
@@ -88,6 +137,9 @@ void HumidityNetwork::buildTerms(ConstNodeStateView nodeState,
     }
 
     if (rebuild) rebuildMoistureNodes(tGraph, vGraph);
+}
+
+void HumidityNetwork::resetTransportTerms(HumidityNetworkTerms& terms, size_t nV) const {
     // 同じ節点集合で使い回す項は、前回書いた節点だけを消せばよい。
     const bool reuse = !terms.nodes.empty() && terms.nodes == moistureNodes_ &&
         terms.outSum.size() == nV && terms.inflow.size() == nV && terms.moistureLinks.size() == nV &&
@@ -110,27 +162,25 @@ void HumidityNetwork::buildTerms(ConstNodeStateView nodeState,
     terms.updateVertices.clear();
     terms.boundaryMix.clear();
     terms.nodes = moistureNodes_;
+}
 
-    auto idxOf = [](Vertex v) { return static_cast<size_t>(v); };
-
+void HumidityNetwork::assembleVentilationTerms(const Graph& vGraph, HumidityNetworkTerms& terms,
+                                              size_t nV,
+                                              const std::vector<HumidityBranchFlow>* trialFlows) const {
     auto addVentNeighbor = [&](Vertex a, Vertex b) {
         if (a == b) return;
-        auto& na = terms.ventNeighbors[idxOf(a)];
+        auto& na = terms.ventNeighbors[a];
         if (std::find(na.begin(), na.end(), b) == na.end()) {
             na.push_back(b);
         }
-        auto& nb = terms.ventNeighbors[idxOf(b)];
+        auto& nb = terms.ventNeighbors[b];
         if (std::find(nb.begin(), nb.end(), a) == nb.end()) {
             nb.push_back(a);
         }
     };
 
-    // Apply the same drain to the implicit solve and the independent acceptance check.
-    for (const auto& [v, rate] : humiditySolverContext_->roomCondensation)
-        terms.genByVertex[v] -= rate;
-
     // 換気枝から inflow/outflow を構築し、有効枝は流量ゼロでも無向隣接を登録
-    slot = 0;
+    size_t slot = 0;
     for (auto e : boost::make_iterator_range(boost::edges(vGraph))) {
         const auto [from, to] = ventEndpoints_[slot];
         const auto& ep = vGraph[e];
@@ -155,9 +205,9 @@ void HumidityNetwork::buildTerms(ConstNodeStateView nodeState,
             std::swap(src, dst);
         }
 
-        terms.outSum[idxOf(src)] += mDot;
+        terms.outSum[src] += mDot;
         // 同一 source→dst の複数枝は合算（連鎖展開の重複キー対策）
-        auto& ins = terms.inflow[idxOf(dst)];
+        auto& ins = terms.inflow[dst];
         bool merged = false;
         for (auto& in : ins) {
             if (in.first == src) {
@@ -170,7 +220,9 @@ void HumidityNetwork::buildTerms(ConstNodeStateView nodeState,
             ins.push_back({src, mDot});
         }
     }
+}
 
+void HumidityNetwork::assembleMaterialTerms(const Graph& tGraph, HumidityNetworkTerms& terms) const {
     // 湿気回路網（双方向）
     for (auto e : moistureEdges_) {
         const auto& ep = tGraph[e];
@@ -178,48 +230,24 @@ void HumidityNetwork::buildTerms(ConstNodeStateView nodeState,
         const double k = ep.moisture_conductance;
         const Vertex sv = boost::source(e, tGraph);
         const Vertex tv = boost::target(e, tGraph);
-        terms.moistureLinks[idxOf(sv)].push_back({tv, k});
-        terms.moistureLinks[idxOf(tv)].push_back({sv, k});
+        terms.moistureLinks[sv].push_back({tv, k});
+        terms.moistureLinks[tv].push_back({sv, k});
         // 潜熱・相変化診断は phase_change のみ（未指定は既定 phase_change）
         if (ep.moisture_transfer_type.empty() || ep.moisture_transfer_type == "phase_change") {
-            terms.phaseChangeLinks[idxOf(sv)].push_back({tv, k});
-            terms.phaseChangeLinks[idxOf(tv)].push_back({sv, k});
+            terms.phaseChangeLinks[sv].push_back({tv, k});
+            terms.phaseChangeLinks[tv].push_back({sv, k});
         }
     }
+}
 
+void HumidityNetwork::selectHumidityRows(const Graph& tGraph, const Graph& vGraph,
+                                         HumidityNetworkTerms& terms,
+                                         const std::vector<HumidityBranchFlow>* trialFlows) const {
     // 除湿時だけ supplyX を固定。暖房・停止・乾きコイルは同じ線形系で
     // 混合湿度を解き、還気循環による水分の消失を防ぐ。
     for (Vertex v : moistureNodes_) {
         if (!humiditySolveNode(tGraph[v])) continue;
-        // A passive aircon with no storage, sink or outflow has no mixing
-        // equation. A pressure solve can leave roundoff on its inlet only.
-        // Remove that transfer at BOTH ends so the existing isolated-node
-        // equation retains x_n. Never drop a balanced through-flow.
-        const auto& node = tGraph[v];
-        if (node.type == "aircon" && node.v == 0 && node.moisture_capacity == 0 &&
-            terms.outSum[v] == 0 && !terms.inflow[v].empty() &&
-            terms.moistureLinks[v].empty() && !terms.genByVertex.count(v)) {
-            double incoming = 0;
-            for (const auto& link : terms.inflow[v]) incoming += link.second;
-            if (incoming <= roundoffKgS) {
-                for (const auto& [src, rate] : terms.inflow[v])
-                    terms.outSum[src] = std::max(0.0, terms.outSum[src] - rate);
-                terms.inflow[v].clear();
-            }
-        }
-        // Outlet-only roundoff would otherwise give m*x=0 and erase x_n.
-        // Drop the same transfer from every receiving row, keeping adjacency.
-        if (node.type == "aircon" && !node.on && node.v == 0 && node.moisture_capacity == 0 &&
-            terms.inflow[v].empty() && terms.outSum[v] > 0 && terms.outSum[v] <= roundoffKgS &&
-            terms.moistureLinks[v].empty() && !terms.genByVertex.count(v) &&
-            pressureOutletOnly(vGraph, node.key, trialFlows)) {
-            for (Vertex dst : terms.ventNeighbors[v]) {
-                auto& links = terms.inflow[dst];
-                links.erase(std::remove_if(links.begin(), links.end(),
-                    [v](const auto& link) { return link.first == v; }), links.end());
-            }
-            terms.outSum[v] = 0.;
-        }
+        removeAirconPressureRoundoff(tGraph[v], vGraph, v, terms, trialFlows);
         terms.updateVertices.push_back(v);
     }
     std::sort(terms.updateVertices.begin(), terms.updateVertices.end(), [&](Vertex a, Vertex b) {
