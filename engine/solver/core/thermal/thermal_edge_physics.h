@@ -35,18 +35,13 @@ inline bool isDedicatedAirCapacityEdge(const EdgeProperties& ep) {
     return ep.getTypeCode() == EdgeProperties::TypeCode::Conductance && ep.subtype == "air_capacity";
 }
 
-inline bool isLegacyMoistCapacityEdge(const Graph& graph, Edge edge) {
+inline bool isAirCapacityEdge(const Graph& graph, Edge edge) {
     const auto& ep = graph[edge];
     if (ep.getTypeCode() != EdgeProperties::TypeCode::Conductance) return false;
-    if (ep.subtype != "capacity") return false;
-    const Vertex tv = boost::target(edge, graph);
-    if (graph[tv].v > 0.0) return true;
-    const Vertex sv = boost::source(edge, graph);
-    return graph[sv].v > 0.0;
-}
-
-inline bool isAirCapacityEdge(const Graph& graph, Edge edge) {
-    return isDedicatedAirCapacityEdge(graph[edge]) || isLegacyMoistCapacityEdge(graph, edge);
+    return ep.subtype == "air_capacity" ||
+           (ep.subtype == "capacity" &&
+            (graph[boost::target(edge, graph)].v > 0.0 ||
+             graph[boost::source(edge, graph)].v > 0.0));
 }
 
 inline Vertex airVertexOfCapacityEdge(const Graph& graph, Edge edge) {
@@ -320,7 +315,7 @@ inline EdgePostprocessEval evaluatePostprocess(const Graph& graph,
         return r;
     }
 
-    const double Q = HeatCalculation::calculateUnifiedHeat(Ts, Tt, ep);
+    const double Q = HeatCalculation::calculateUnifiedHeat(Ts, Tt, ep, tc);
     r.heatRate = Q;
     r.addSrc = -Q;
     r.addTgt = Q;

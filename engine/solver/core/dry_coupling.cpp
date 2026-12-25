@@ -149,14 +149,12 @@ struct Model {
     const Graph& vg;
     const Graph& tg;
     using Assembly = ThermalSolverLinearDirect::detail::DryAssembly;
-    static Assembly& workspace(ThermalNetwork& net) {
-        auto& saved = net.directTContext().dryAssembly;
+    static Assembly& workspace(ThermalNetwork& net, bool wet) {
+        auto& ctx = net.directTContext();
+        auto& saved = wet ? ctx.moistAssembly : ctx.dryAssembly;
         if (!saved) saved = std::make_shared<Assembly>();
         return *saved;
     }
-    // A moist trial changes the assembly at every X iterate. Keep its
-    // coefficients entirely separate from the reusable dry plan.
-    std::unique_ptr<Assembly> scratch;
     // Linear moisture elimination is an optional block of this same Newton
     // model, not an independently assembled heat or pressure solver.
     struct ReducedHumidity {
@@ -328,9 +326,7 @@ struct Model {
 
     Model(const VentilationNetwork& ventilation, ThermalNetwork& thermal, bool eliminateWater)
         : vent(ventilation), vg(ventilation.getGraph()), tg(thermal.getGraph()),
-          scratch(eliminateWater
-                  ? std::make_unique<Assembly>() : nullptr),
-          plan(scratch ? *scratch : workspace(thermal)),
+          plan(workspace(thermal,eliminateWater)),
           pi(plan.pi), ti(plan.ti), retained(plan.retained), walls(plan.walls), full(plan.full) {}
 
     bool prepareMoist(ThermalNetwork& net, const SimulationConstants& constants) {
@@ -759,8 +755,8 @@ struct Model {
         }
     }
 
-    // Index only the graph structure. Moist trials still own a fresh plan;
-    // neither coefficients nor previously accepted states are reused.
+    // Index only the graph structure. Wet trials retain these indices and
+    // row storage, but assemble all numerical terms from the live state.
     bool indexAssembly(ThermalNetwork& net, const std::vector<bool>& extra,
                        std::vector<bool>& touchesVent) {
         plan.extra = extra;
@@ -820,22 +816,25 @@ struct Model {
         return true;
     }
 
+    void rememberDryHeatEdge(Edge e, Vertex a, Vertex b, const EdgeProperties& ep) {
+        plan.links.push_back({a,b,ep.type,ep.conductance,ep.current_enabled});
+        // Dynamic links must be read after the flow and HRV updates.
+        auto& item = full.constantRows.balanceEdges.emplace_back();
+        item.source = a;
+        item.target = b;
+        item.plainConduction = ep.type == "conductance" && ep.current_enabled;
+        if (item.plainConduction) item.conductance = ep.conductance;
+        else item.edge = e;
+    }
+
     bool assembleHeatEdges() {
         const auto& row = plan.row;
         // Each parallel edge contributes separately; prepare() sums duplicate entries.
         for (auto e : boost::make_iterator_range(boost::edges(tg))) {
             const auto& ep = tg[e];
-            plan.links.push_back({boost::source(e,tg),boost::target(e,tg),ep.type,
-                                  ep.conductance,ep.current_enabled});
             const auto a = boost::source(e,tg), b = boost::target(e,tg);
-            // Use the same dry balance path as the sequential thermal solver.
-            // Dynamic links must be read after the flow and HRV updates.
-            auto& item = full.constantRows.balanceEdges.emplace_back();
-            item.source = a;
-            item.target = b;
-            item.plainConduction = ep.type == "conductance" && ep.current_enabled;
-            if (item.plainConduction) item.conductance = ep.conductance;
-            else item.edge = e;
+            // Wet trials never consume the dry RHS/postprocess cache.
+            if (!water) rememberDryHeatEdge(e,a,b,ep);
             if (ep.type == "advection" || !ep.current_enabled) continue;
             if (moist.enabled && thermal_edge_physics::isAirCapacityEdge(tg,e)) {
                 const Vertex air = thermal_edge_physics::airVertexOfCapacityEdge(tg,e);
@@ -870,19 +869,28 @@ struct Model {
         return true;
     }
 
-    bool rebuild(ThermalNetwork& net, Result& result, const std::vector<bool>& extra) {
-        plan = Assembly{};
-        std::vector<bool> touchesVent(extra.size(),false);
-        if (!indexAssembly(net,extra,touchesVent) || !initializeAssemblyRows(result,touchesVent))
-            return false;
-        if (moist.enabled) addMoistSources(net);
-        if (!assembleHeatEdges()) return false;
+    void rememberDryControlRows(const std::vector<bool>& extra) {
         for (int i=0; i<nt; ++i) {
             const auto v = retained[i];
             if (plan.coil[v] || extra[v])
                 plan.controlRows.push_back({i,full.A[i],full.colIndices[i]});
         }
-        plan.np = np;
+    }
+
+    bool rebuild(ThermalNetwork& net, Result& result, const std::vector<bool>& extra) {
+        if (!water || !plan.matchesTopology(vg,tg,extra)) {
+            plan = Assembly{};
+            plan.touchesVent.assign(extra.size(),false);
+            if (!indexAssembly(net,extra,plan.touchesVent)) return false;
+            plan.np = np;
+        }
+        np = plan.np;
+        plan.valid = false;
+        // Clear every numerical row, retaining vector capacity on wet hits.
+        if (!initializeAssemblyRows(result,plan.touchesVent)) return false;
+        if (moist.enabled) addMoistSources(net);
+        if (!assembleHeatEdges()) return false;
+        if (!water) rememberDryControlRows(extra);
         plan.valid = true;
         return true;
     }
@@ -912,10 +920,9 @@ struct Model {
         return inCount == 1 && outCount == 1 && inlet == supply && (!ac.on || inlet > 0.);
     }
 
-    bool sourceFreeCoil(Vertex coil) const {
+    bool sourceFreeCoil(Vertex coil, const std::vector<Edge>& incident) const {
         if (tg[coil].heat_source!=0.) return false;
-        for (auto e : boost::make_iterator_range(boost::edges(tg))) {
-            if (boost::source(e,tg) != coil && boost::target(e,tg) != coil) continue;
+        for (auto e : incident) {
             if (tg[e].current_enabled && (tg[e].type != "advection" ||
                                           tg[e].moisture_conductance != 0.)) return false;
         }
@@ -939,8 +946,8 @@ struct Model {
         return fans==1 && outlets>0;
     }
 
-    bool moistAirconTopology(Vertex coil) const {
-        if (!sourceFreeCoil(coil)) return false;
+    bool moistAirconTopology(Vertex coil, const std::vector<Edge>& incident) const {
+        if (!sourceFreeCoil(coil,incident)) return false;
         // Inactive coils have only transport rows, no controlled outlet.
         if (!tg[coil].on) return true;
         return aircon::airflow::isDuctCentralModel(tg[coil])
@@ -963,7 +970,8 @@ struct Model {
         for (auto v : boost::make_iterator_range(boost::vertices(tg))) {
             const auto& unit = tg[v];
             if (unit.type == "aircon" &&
-                (!unit.calc_t || !coupled || (water && !moistAirconTopology(v)))) return false;
+                (!unit.calc_t || !coupled || (water &&
+                    !moistAirconTopology(v,net.directTContext().topology.incidentEdges[v])))) return false;
             if (unit.type != "hrv") continue;
             if (!coupled || unit.calc_t || extra[v]) return false;
             auto oa = keys.find(unit.outside_node), ra = keys.find(unit.in_node);
@@ -988,7 +996,7 @@ struct Model {
         }
         for (const auto& r : recovery)
             if (extra[r.inlet] || extra[r.other] || extra[r.reverseInlet]) return false;
-        if (plan.matches(vg,tg,extra) && plan.refresh(tg)) {
+        if (!water && plan.matches(vg,tg,extra) && plan.refresh(tg)) {
             result.reusedAssembly = true;
             result.pressures = np = plan.np;
             result.temperatures = nt = static_cast<int>(retained.size());

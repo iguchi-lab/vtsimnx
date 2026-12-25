@@ -25,17 +25,16 @@ struct DryAssembly {
     std::vector<std::pair<Vertex, Vertex>> ventilationLinks;
     std::vector<Link> links;
     std::vector<ControlRow> controlRows;
-    std::vector<bool> extra, calculated, layer, coil;
+    std::vector<bool> extra, calculated, layer, coil, touchesVent;
     int np = 0;
     bool valid = false;
 
     // Extra HRV rows are resolved from the current configuration by the
     // caller. A different OA/RA or efficiency only changes the control rows.
-    bool matches(const Graph& vg, const Graph& tg, const std::vector<bool>& auxiliary) const {
+    bool matchesTopology(const Graph& vg, const Graph& tg, const std::vector<bool>& auxiliary) const {
         if (!valid || extra != auxiliary || row.size() != boost::num_vertices(tg) ||
             pi.size() != boost::num_vertices(vg) ||
-            ventilationLinks.size() != boost::num_edges(vg) ||
-            links.size() != boost::num_edges(tg)) return false;
+            ventilationLinks.size() != boost::num_edges(vg)) return false;
         for (auto v : boost::make_iterator_range(boost::vertices(vg))) {
             if (vg[v].calc_p != (pi[v] >= 0) || vg[v].key != tg[thermalIndex[v]].key)
                 return false;
@@ -51,6 +50,10 @@ struct DryAssembly {
                 return false;
         }
         return true;
+    }
+
+    bool matches(const Graph& vg, const Graph& tg, const std::vector<bool>& auxiliary) const {
+        return links.size() == boost::num_edges(tg) && matchesTopology(vg,tg,auxiliary);
     }
 
     // A single ordered pass on hits preserves the original accumulation
