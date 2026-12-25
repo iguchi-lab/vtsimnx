@@ -49,9 +49,25 @@ struct TimestepDiagnostics {
 using PressureDiagnostics = TimestepDiagnostics;
 
 // Only completed steps with a dual-setpoint AUTO stop trial are aggregated.
+// A reused trial contributes to the accepted step counters, but not to separate
+// main-trial work. Subtract reusedPressureSolves from trialPressureSolves when
+// adding discarded trial calls to the ordinary accepted pressure counter.
 struct AutoStopTrialProfile {
-    std::size_t steps = 0, trialIterations = 0, mainIterations = 0;
+    std::size_t steps = 0, reusedSteps = 0, trialIterations = 0, mainIterations = 0;
+    std::size_t reusedIterations = 0, trialPressureSolves = 0, reusedPressureSolves = 0;
     double trialMs = 0.0, mainMs = 0.0;
+
+    void recordTrial(std::size_t iterations, std::size_t pressureSolves, double ms, bool reused) {
+        steps = 1;
+        trialIterations = iterations;
+        trialPressureSolves = pressureSolves;
+        trialMs = ms;
+        if (reused) {
+            reusedSteps = 1;
+            reusedIterations = iterations;
+            reusedPressureSolves = pressureSolves;
+        }
+    }
 
     void recordMainAttempt(std::size_t iterations) {
         if (steps) mainIterations += iterations;
@@ -59,6 +75,10 @@ struct AutoStopTrialProfile {
 
     void merge(const AutoStopTrialProfile& other) {
         steps += other.steps;
+        reusedSteps += other.reusedSteps;
+        reusedIterations += other.reusedIterations;
+        trialPressureSolves += other.trialPressureSolves;
+        reusedPressureSolves += other.reusedPressureSolves;
         trialIterations += other.trialIterations;
         mainIterations += other.mainIterations;
         trialMs += other.trialMs;
@@ -66,7 +86,10 @@ struct AutoStopTrialProfile {
     }
 
     nlohmann::json toJson() const {
-        return {{"steps", steps}, {"trial_ms", trialMs},
+        return {{"steps", steps}, {"reused_steps", reusedSteps}, {"trial_ms", trialMs},
+                {"reused_coupled_iterations", reusedIterations},
+                {"trial_pressure_solve_calls", trialPressureSolves},
+                {"reused_pressure_solve_calls", reusedPressureSolves},
                 {"trial_coupled_iterations", trialIterations}, {"main_ms", mainMs},
                 {"main_coupled_iterations", mainIterations}};
     }
