@@ -291,6 +291,8 @@ struct DirectTSolverContext {
     // Separate from the full thermal solver: no advection in the predictor's wall block.
     std::shared_ptr<DryWallCache> dryWallCache;
     std::shared_ptr<DryAssembly> dryAssembly;
+    // Wet trials reuse only indexing/storage, never the dry coefficients.
+    std::shared_ptr<DryAssembly> moistAssembly;
     bool condensedMode = false;
     TopologyCache topology;
     SparseLUCache sparseLu;

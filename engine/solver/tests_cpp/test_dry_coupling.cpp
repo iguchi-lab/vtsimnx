@@ -1,5 +1,6 @@
 #include <boost/range/iterator_range.hpp>
 #include "core/dry_coupling.h"
+#include "core/dry_assembly.h"
 #include "core/humidity/humidity_coupling.h"
 #include "core/ventilation/flow_curve_runtime.h"
 #include "core/ventilation/pressure_solver.h"
@@ -533,6 +534,78 @@ void hvac(SimulationConstants c) {
     ac.heat_source=100.;
     check(!predict(vent,thermal,c,Method::CoupledNewton).accepted,"unbalanced idle source");
 }
+// Compare a retained wet workspace to a fresh one through changing
+// coefficients, enable flags, boundary temperatures and a rejected trial.
+void moistWorkspaceReuse(SimulationConstants c) {
+    c.humidityCalc = c.moistEnthalpyEnabled = c.moistureCouplingEnabled = true;
+    c.temperatureRelaxation = c.humidityRelaxation = 1.;
+    c.ventilationMoistDensity = c.ventilationMassBalance = false;
+    std::vector<VertexProperties> nodes;
+    for (std::string name : {"L","A","R"}) {
+        VertexProperties v{};
+        v.key = name;
+        v.type = "normal";
+        v.calc_p = v.calc_t = v.calc_x = name == "A";
+        v.current_t = name == "L" ? 24. : 20.;
+        v.current_x = name == "L" ? .010 : .008;
+        v.current_p = name == "L" ? 8. : 0.;
+        nodes.push_back(v);
+    }
+    nodes[1].current_p = 3.; // Start inside the nonzero throughflow regime.
+    auto conduction = edge("conductance","A","R",0.);
+    conduction.conductance = 10.;
+    const std::vector<EdgeProperties> flows = {
+        edge("simple_opening","L","A",0.),edge("simple_opening","A","R",0.)};
+    VentilationNetwork vent, freshVent;
+    ThermalNetwork thermal, freshThermal;
+    std::ostringstream logs;
+    const auto setup = [&](VentilationNetwork& v, ThermalNetwork& t) {
+        v.buildFromData(nodes,flows,c,logs);
+        t.buildFromData(nodes,{conduction},flows,c,logs);
+        std::vector<double> history(boost::num_vertices(t.getGraph()));
+        for (auto i : boost::make_iterator_range(boost::vertices(t.getGraph())))
+            history[i]=t.getGraph()[i].current_x;
+        t.setMoistEnthalpyHumidityXn(history);
+    };
+    setup(vent,thermal);
+    setup(freshVent,freshThermal);
+    const int* rowStorage = nullptr;
+    for (int step=0; step<4; ++step) {
+        const auto advance = [&](VentilationNetwork& v, ThermalNetwork& t) {
+            v.getNode("L").current_t = t.getNode("L").current_t = 24.+step;
+            for (auto e : boost::make_iterator_range(boost::edges(t.getGraph()))) {
+                auto& ep = t.getGraph()[e];
+                if (ep.type != "conductance") continue;
+                ep.conductance = 10.+step*5.;
+                ep.current_enabled = step!=1;
+            }
+            return predict(v,t,c,Method::CoupledNewton);
+        };
+        freshThermal.directTContext().moistAssembly.reset();
+        const auto reference = advance(freshVent,freshThermal);
+        const auto actual = advance(vent,thermal);
+        check(reference.accepted && actual.accepted && !actual.reusedAssembly,
+              "wet coefficients always rebuilt, step " + std::to_string(step) +
+              ", fresh=" + (reference.rejection ? reference.rejection : "accepted") +
+              ", retained=" + (actual.rejection ? actual.rejection : "accepted"));
+        check(thermal.getNode("A").current_t == freshThermal.getNode("A").current_t &&
+              vent.getNode("A").current_p == freshVent.getNode("A").current_p &&
+              actual.fullHeatResidual == reference.fullHeatResidual &&
+              actual.massResidual == reference.massResidual,"retained and fresh wet results");
+        const auto& workspace = *thermal.directTContext().moistAssembly;
+        check(workspace.links.empty() && workspace.controlRows.empty() &&
+              workspace.full.constantRows.balanceEdges.empty(),
+              "wet trial has no dry coefficient/postprocess cache");
+        if (!rowStorage) rowStorage = workspace.row.data();
+        check(workspace.row.data()==rowStorage,"wet row indices retained");
+        // An unsupported trial cannot publish or poison the next trial.
+        auto phase = c;
+        phase.latentCouplingMode = 2;
+        check(!predict(vent,thermal,phase,Method::CoupledNewton).accepted,
+              "rejected phase trial leaves workspace safe");
+    }
+}
+
 void moistDirect(SimulationConstants c) {
     c.humidityCalc = c.moistEnthalpyEnabled = c.moistureCouplingEnabled = true;
     c.temperatureRelaxation = c.humidityRelaxation = 1.;
@@ -663,7 +736,7 @@ int main() {
         c.timestep = 3600;
         c.logVerbosity = 0;
         ventilation::flow_curve::applySimulationTuning(c);
-        if (mode == 0) moistDirect(c);
+        if (mode == 0) { moistDirect(c); moistWorkspaceReuse(c); }
         ventilation::flow_curve::applySimulationTuning(c);
         derivatives();
         hvac(c);

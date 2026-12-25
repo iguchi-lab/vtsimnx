@@ -48,8 +48,9 @@ inline double calcGenerationHeat(const EdgeProperties& edgeData) {
 }
 
 // 統一熱流量計算インターフェース（ブランチタイプに応じて適切な計算関数を呼び出す）
-inline double calculateUnifiedHeat(double sourceTemp, double targetTemp, const EdgeProperties& edgeData) {
-    switch (edgeData.getTypeCode()) {
+inline double calculateUnifiedHeat(double sourceTemp, double targetTemp, const EdgeProperties& edgeData,
+                                   EdgeProperties::TypeCode type) {
+    switch (type) {
         case EdgeProperties::TypeCode::Advection:
             return calcAdvectionHeat(sourceTemp, targetTemp, edgeData);
         case EdgeProperties::TypeCode::Conductance:
