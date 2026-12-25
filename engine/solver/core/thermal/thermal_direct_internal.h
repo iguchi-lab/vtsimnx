@@ -7,9 +7,9 @@
 #include "utils/utils.h"
 #include "../../network/thermal_network.h"
 
-#include <eigen3/Eigen/Sparse>
-#include <eigen3/Eigen/SparseLU>
-#include <eigen3/Eigen/SparseCholesky>
+#include <Eigen/Sparse>
+#include <Eigen/SparseLU>
+#include <Eigen/SparseCholesky>
 
 #include <algorithm>
 #include <chrono>
