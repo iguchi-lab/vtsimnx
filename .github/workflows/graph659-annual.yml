@@ -1,0 +1,133 @@
+name: Boost.Graph replacement paired annual validation
+on:
+  push:
+    branches: ["validation/659-standard-network-graph"]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: d8a33f38996d6ed919ab4260c17e6a41840a8bb1
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: b4d08008ae98e3364fe38238fa00de776560b39e
+          path: baseline
+          persist-credentials: false
+      - name: Build candidate with no Boost headers
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = d8a33f38996d6ed919ab4260c17e6a41840a8bb1
+          test "$(git -C baseline rev-parse HEAD)" = b4d08008ae98e3364fe38238fa00de776560b39e
+          export VTSIMNX_APT_CLEAN=0
+          bash engine/scripts/install_solver_apt_deps.sh
+          # Only an ephemeral hosted runner; remove preinstalled Boost development headers if present.
+          if test -e /usr/include/boost/graph/adjacency_list.hpp; then
+            sudo apt-get purge -y libboost-dev libboost1.83-dev
+          fi
+          test ! -e /usr/include/boost/graph/adjacency_list.hpp
+          test ! -e /usr/local/include/boost/graph/adjacency_list.hpp
+          if git grep -n -E 'boost::|#include [<"]boost/|find_package\(Boost|Boost::boost|libboost-dev' -- engine/solver engine/scripts/install_solver_apt_deps.sh ':!engine/solver/nlohmann/json.hpp'; then exit 1; fi
+          mkdir -p binaries/{base,head}
+          cmake -S engine/solver -B engine/build-solver -DCMAKE_BUILD_TYPE=Release -DCMAKE_DISABLE_FIND_PACKAGE_Boost=TRUE
+          /usr/bin/time -f '%e %U %S %M' -o binaries/head-build.txt -- cmake --build engine/build-solver --target vtsimnx_solver -j3
+          cp engine/build/vtsimnx_solver binaries/head/
+          ldd binaries/head/vtsimnx_solver | tee binaries/head-ldd.txt
+          if grep -Ei 'boost|ceres|not found' binaries/head-ldd.txt; then exit 1; fi
+      - name: Build baseline with same compiler and release flags
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y --no-install-recommends libboost-dev
+          cmake -S baseline/engine/solver -B baseline/engine/build-solver -DCMAKE_BUILD_TYPE=Release
+          /usr/bin/time -f '%e %U %S %M' -o binaries/base-build.txt -- cmake --build baseline/engine/build-solver --target vtsimnx_solver -j3
+          cp baseline/engine/build/vtsimnx_solver binaries/base/
+          { git -C baseline rev-parse HEAD; git rev-parse HEAD; c++ --version; cmake --version; lscpu; sha256sum binaries/*/vtsimnx_solver; ldd binaries/base/vtsimnx_solver; } > binaries/build-info.txt
+          cat binaries/build-info.txt
+          cat binaries/*-build.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: graph659-binaries
+          path: binaries/
+          if-no-files-found: error
+  annual:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 80
+    strategy:
+      fail-fast: false
+      matrix:
+        grade: [4,5,6,7]
+        system: ["05p","ac4"]
+        method: [sensible,enthalpy]
+        density: [standard]
+        part: [0,1]
+        include:
+          - {grade: 4, system: "05p", method: sensible, density: moist, part: 0}
+          - {grade: 4, system: "05p", method: enthalpy, density: moist, part: 0}
+          - {grade: 4, system: "ac4", method: sensible, density: moist, part: 0}
+          - {grade: 4, system: "ac4", method: enthalpy, density: moist, part: 0}
+          - {grade: 7, system: "05p", method: sensible, density: moist, part: 0}
+          - {grade: 7, system: "05p", method: enthalpy, density: moist, part: 0}
+          - {grade: 7, system: "ac4", method: sensible, density: moist, part: 0}
+          - {grade: 7, system: "ac4", method: enthalpy, density: moist, part: 0}
+    env:
+      PYTHONPATH: ".:engine"
+      PYTHONHASHSEED: "0"
+      OMP_NUM_THREADS: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+      GRADE: ${{ matrix.grade }}
+      SYSTEM: ${{ matrix.system }}
+      METHOD: ${{ matrix.method }}
+      DENSITY: ${{ matrix.density }}
+      PART: ${{ matrix.part }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          name: graph659-binaries
+          path: binaries
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50784201444
+          name: pinned-tokyo-weather
+          path: .
+      - name: Compare and independently audit same annual inputs
+        run: |
+          set -euo pipefail
+          git diff --exit-code d8a33f38996d6ed919ab4260c17e6a41840a8bb1 HEAD -- engine vtsimnx examples pyproject.toml
+          # Only the runtime dependency is required for the already-built binaries.
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources || true
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libklu2 time
+          python -m pip install ".[dev,engine]"
+          chmod +x binaries/*/vtsimnx_solver
+          sha256sum binaries/*/vtsimnx_solver
+          ldd binaries/base/vtsimnx_solver | tee base-ldd.txt
+          ldd binaries/head/vtsimnx_solver | tee head-ldd.txt
+          if grep -Ei 'not found|ceres|boost' base-ldd.txt head-ldd.txt; then exit 1; fi
+          lscpu > runner.txt
+          python -m scripts.validate_graph659
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: graph659-${{ matrix.density }}-${{ matrix.system }}-${{ matrix.grade }}-${{ matrix.method }}-${{ matrix.part }}
+          path: |
+            results.jsonl
+            runner.txt
+            binaries/build-info.txt
+            binaries/base-build.txt
+            binaries/head-build.txt
+          if-no-files-found: error
