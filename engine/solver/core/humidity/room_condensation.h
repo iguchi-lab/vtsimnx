@@ -222,16 +222,18 @@ private:
             auto& d = *active[j];
             const double e = error(graph, d);
             double step = delta[j];
-            // In a slow multi-film solve the isothermal correction can keep
-            // exciting a small cycle across the dew point. After the original
-            // checkpoint, damp wet films before applying the secant bound.
-            if (corrections >= firstBudget && size > 1 && d.surface() &&
+            const bool coupledFilm = size > 1 && d.surface();
+            // In the second budget, damp the coupled wet-film direction
+            // uniformly. Clipping each component to its own secant can
+            // disturb the shared air moisture response (#758). The 0.5
+            // relaxation in solveDrainResponse gives a net step of 0.2.
+            if (corrections >= firstBudget && coupledFilm &&
                 d.rate > 0. && d.rate + step > 0. && !frozen(graph, d))
-                step *= 0.5;
+                step *= 0.4;
             // The isothermal Jacobian omits the warming of a wet surface.
             // When its film residual reverses, bound a further overshoot by
             // the zero crossing between the two actual coupled states.
-            if (size > 1 && d.surface() && e * d.previousError < 0.) {
+            if (corrections < firstBudget && coupledFilm && e * d.previousError < 0.) {
                 const double secant = -e * (d.rate - d.previousRate) / (e - d.previousError);
                 if (step * secant > 0. && std::abs(secant) < std::abs(step))
                     step = secant;

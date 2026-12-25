@@ -137,6 +137,34 @@ std::pair<double, double> AirconController::estimatePowerAndCOPForAircon(
             writeDomainLog(logs, "空調", msg);
         }
     }
+    // The source RAC polynomial is not modified. When it returns finite
+    // nonpositive power during cool-outdoor cooling, use the rated COP as
+    // an explicitly marked estimate, NOT a validated low-temperature model.
+    // Other failures and out-of-range temperatures still stop the run.
+    if (!result.valid && result.nonPositiveRacCoolingPowerKw &&
+        !heating && input.T_ex < input.T_in && nodeProps.model == "RAC") {
+        const double ratedQ = nodeProps.ac_spec.at("Q").at("cooling").at("rtd").get<double>();
+        const double ratedP = nodeProps.ac_spec.at("P").at("cooling").at("rtd").get<double>();
+        if (std::isfinite(ratedQ) && ratedQ > 0. && std::isfinite(ratedP) && ratedP > 0.) {
+            const double cop = ratedQ / ratedP;
+            const double estimated = totalHeatW / (1000. * cop);
+            if (std::isfinite(cop) && cop > 0. && std::isfinite(estimated) && estimated > 0.) {
+                if (logDetail) {
+                    std::ostringstream warning;
+                    warning << "[WARN] rac_cooling_power_rated_cop_estimate unit=" << airconKey
+                            << " T_ex=" << input.T_ex << " T_in=" << input.T_in
+                            << " Q_W=" << totalHeatW
+                            << " raw_W=" << *result.nonPositiveRacCoolingPowerKw * 1000.
+                            << " estimated_W=" << estimated * 1000. << " rated_COP=" << cop << "\n";
+                    logs << warning.str();
+                    if (logVerbosity_ <= 0 && &logs != &std::cerr) std::cerr << warning.str();
+                }
+                result.COP = cop;
+                result.power = estimated;
+                result.valid = true;
+            }
+        }
+    }
     if (!result.valid || !std::isfinite(result.power) || !(result.power > 0.0) ||
         !std::isfinite(result.COP) || result.COP < 0.0) {
         throw std::runtime_error("COP推定に失敗しました: model=" + nodeProps.model +

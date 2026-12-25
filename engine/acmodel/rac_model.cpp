@@ -320,6 +320,11 @@ COPResult RACModel::estimateCoolingCOP(const InputData& in) {
         r.COP = 0.0;
         r.power = 0.0;
         r.valid = false;
+        if (Q_dash_T_C > 0. && std::isfinite(Q_dash_T_C) &&
+            x2 > 0. && std::isfinite(x2) && p_rtd_C > 0. &&
+            std::isfinite(E_E_C_kW) && E_E_C_kW <= 0.) {
+            r.nonPositiveRacCoolingPowerKw = E_E_C_kW;
+        }
         calculationLogs_.push_back("　　　エラー: 消費電力計算が無効です");
     }
     
