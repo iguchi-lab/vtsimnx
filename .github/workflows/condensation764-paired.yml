@@ -1,0 +1,101 @@
+name: Condensation 764 paired annual physical audit
+on:
+  push:
+    branches: ["validation/764-coupled-density"]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {label: base, ref: "c616413ad3249977a5d21b743e79541c88e16d3c"}
+          - {label: head, ref: "c5e2429823cb722cdb07ffccdd875bfbe623dca0"}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.ref }}
+          persist-credentials: false
+      - name: Build pinned release solver
+        run: |
+          set -euo pipefail
+          bash engine/scripts/install_solver_apt_deps.sh
+          cmake -S engine/solver -B build-release -DCMAKE_BUILD_TYPE=Release -DVTSIMNX_BUILD_CPP_TESTS=OFF
+          cmake --build build-release --parallel 3 --target vtsimnx_solver
+          mkdir -p binaries/${{ matrix.label }}
+          cp engine/build/vtsimnx_solver binaries/${{ matrix.label }}/
+          sha256sum binaries/${{ matrix.label }}/vtsimnx_solver
+      - uses: actions/upload-artifact@v4
+        with:
+          name: condensation764-binary-${{ matrix.label }}
+          path: binaries/
+          if-no-files-found: error
+  annual:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {grade: 4, system: "ac4", method: sensible, density: moist}
+          - {grade: 4, system: "ac4", method: enthalpy, density: moist}
+          - {grade: 4, system: "05p", method: sensible, density: moist}
+          - {grade: 4, system: "05p", method: enthalpy, density: moist}
+          - {grade: 7, system: "ac4", method: sensible, density: moist}
+          - {grade: 7, system: "ac4", method: enthalpy, density: moist}
+          - {grade: 7, system: "05p", method: sensible, density: moist}
+          - {grade: 7, system: "05p", method: enthalpy, density: moist}
+          - {grade: 4, system: "ac4", method: sensible, density: standard}
+          - {grade: 4, system: "ac4", method: enthalpy, density: standard}
+          - {grade: 4, system: "05p", method: sensible, density: standard}
+          - {grade: 4, system: "05p", method: enthalpy, density: standard}
+          - {grade: 6, system: "ac4", method: sensible, density: standard}
+          - {grade: 6, system: "ac4", method: enthalpy, density: standard}
+          - {grade: 6, system: "05p", method: sensible, density: standard}
+          - {grade: 6, system: "05p", method: enthalpy, density: standard}
+    env:
+      PYTHONPATH: ".:engine"
+      PYTHONHASHSEED: "0"
+      OMP_NUM_THREADS: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+      GRADE: ${{ matrix.grade }}
+      SYSTEM: ${{ matrix.system }}
+      METHOD: ${{ matrix.method }}
+      DENSITY: ${{ matrix.density }}
+      PART: "0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: condensation764-binary-*
+          path: binaries
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50784201444
+          name: pinned-tokyo-weather
+          path: .
+      - name: Paired annual comparison and independent audit
+        run: |
+          set -euo pipefail
+          python -m pip install ".[dev,engine]"
+          chmod +x binaries/*/vtsimnx_solver
+          python -m scripts.validate_condensation764
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: condensation764-${{ matrix.density }}-${{ matrix.system }}-${{ matrix.grade }}-${{ matrix.method }}
+          path: results.jsonl
+          if-no-files-found: warn
