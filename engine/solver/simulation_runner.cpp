@@ -536,7 +536,7 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
                 recordPass("early_stop");
                 continue;
             }
-            runDecoupledHumidityStep(innerCtx, initial, step, iteration, &heatSources);
+            runDecoupledHumidityStep(innerCtx, initial, iteration, &heatSources);
 
             const std::string airconMeta =
                 simulation::appendLoopMeta(ctx.meta, loopIndex1Based);

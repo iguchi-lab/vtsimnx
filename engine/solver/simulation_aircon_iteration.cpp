@@ -46,6 +46,7 @@ AirconIterationAction runAirconIteration(AirconIterationContext& ctx,
         }
     }
     const auto finish = [&](AirconRecomputeReason reasons) {
+        recordAirconRecomputeMetrics(metrics, reasons);
         if (trace) {
             trace->reasons = static_cast<unsigned>(reasons);
             for (auto& unit : trace->units) {
@@ -104,7 +105,6 @@ AirconIterationAction runAirconIteration(AirconIterationContext& ctx,
         if (ctx.ductPoint && ctx.ductPoint->ownsSpeed()) ctx.ductPoint->cancel();
         const auto reasons = aggregateProposalReasons(proposals) |
                              reasonsFromAirconFlags(false, false, false, supplyHumidityChanged);
-        recordAirconRecomputeMetrics(metrics, reasons);
         return finish(reasons);
     }
 
@@ -127,14 +127,12 @@ AirconIterationAction runAirconIteration(AirconIterationContext& ctx,
         // Hold each candidate until its moisture boundary is settled.
         const auto reasons = aggregateProposalReasons(proposals) |
             reasonsFromAirconFlags(false, true, false, supplyHumidityChanged);
-        recordAirconRecomputeMetrics(metrics, reasons);
         return finish(reasons);
     }
     if (adjustmentMade) {
         if (ctx.ductPoint && ctx.ductPoint->ownsSpeed()) ctx.ductPoint->cancel();
         const auto reasons = aggregateProposalReasons(proposals) |
                              reasonsFromAirconFlags(false, true, adjustmentMade, supplyHumidityChanged);
-        recordAirconRecomputeMetrics(metrics, reasons);
         return finish(reasons);
     }
 
@@ -143,7 +141,6 @@ AirconIterationAction runAirconIteration(AirconIterationContext& ctx,
     if (ctx.constants.moistEnthalpyEnabled && supplyHumidityChanged) {
         const auto reasons = aggregateProposalReasons(proposals) |
                              reasonsFromAirconFlags(false, true, false, true);
-        recordAirconRecomputeMetrics(metrics, reasons);
         return finish(reasons);
     }
 
@@ -153,8 +150,7 @@ AirconIterationAction runAirconIteration(AirconIterationContext& ctx,
         ScopedTimer timer(ctx.timings, "aircon_duct_flow_adjust", meta);
         const auto t0 = std::chrono::steady_clock::now();
         ductFlowAdjusted = ctx.aircon.checkAndAdjustDuctCentralAirflow(
-            ctx.thermal, ctx.ventilation, flowRates, ctx.logs, &supplyHumidityChanged,
-            humidityAbsTol, &proposals, ctx.fanSearch);
+            ctx.thermal, ctx.ventilation, flowRates, ctx.logs, &proposals, ctx.fanSearch);
         if (metrics) {
             const auto elapsed = std::chrono::duration<double, std::milli>(
                 std::chrono::steady_clock::now() - t0).count();
@@ -165,7 +161,6 @@ AirconIterationAction runAirconIteration(AirconIterationContext& ctx,
 
     const auto reasons = aggregateProposalReasons(proposals) |
                          reasonsFromAirconFlags(ductFlowAdjusted, true, false, supplyHumidityChanged);
-    recordAirconRecomputeMetrics(metrics, reasons);
     return finish(reasons);
 }
 

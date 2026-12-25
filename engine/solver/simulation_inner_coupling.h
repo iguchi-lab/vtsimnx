@@ -46,7 +46,6 @@ void runInnerCoupling(InnerCouplingContext& ctx,
 // moistureCouplingEnabled=false 時: 外側ループごとに1回だけ湿気を更新する。
 void runDecoupledHumidityStep(InnerCouplingContext& ctx,
                               const detail::TimestepInitialState& initial,
-                              CoupledStepData& step,
                               std::size_t outerIteration,
                               detail::SeparatedHeatSources* heatSources = nullptr);
 

@@ -220,7 +220,7 @@ int main() {
             const double xBefore = thermal.getGraph()[thermal.getKeyToVertex().at("ROOM")].current_x;
             const auto stats = core::humidity::updateHumidityIfEnabled(
                 constants, ventNet, thermal.getGraph(), static_cast<const ThermalNetwork&>(thermal).nodeStateView(), humidity,
-                {}, logs, timings, "gen-disabled");
+                timings, "gen-disabled");
             expectTrue(stats.converged, "gen-disabled: converged");
             // 発湿なし・換気なし → 湿度はほぼ不変（容量ありで流入なし）
             expectNear(thermal.getGraph()[thermal.getKeyToVertex().at("ROOM")].current_x,
@@ -261,7 +261,7 @@ int main() {
             const double xB0 = thermal.getGraph()[thermal.getKeyToVertex().at("B")].current_x;
             const auto stats = core::humidity::updateHumidityIfEnabled(
                 c, ventNet, thermal.getGraph(), static_cast<const ThermalNetwork&>(thermal).nodeStateView(), humidity,
-                {}, logs, timings, "link-disabled");
+                timings, "link-disabled");
             expectTrue(stats.converged, "link-disabled: converged");
             expectNear(thermal.getGraph()[thermal.getKeyToVertex().at("A")].current_x,
                        xA0, 1e-12, "disabled moisture link: A unchanged");
@@ -294,7 +294,7 @@ int main() {
 
             const auto stats = core::humidity::updateHumidityIfEnabled(
                 c, ventNet, thermal.getGraph(), static_cast<const ThermalNetwork&>(thermal).nodeStateView(), humidity,
-                {}, logs, timings, "zero-cap-link");
+                timings, "zero-cap-link");
             expectTrue(stats.converged && stats.updated, "zero-cap-link: updated");
             expectNear(thermal.getGraph()[thermal.getKeyToVertex().at("A")].current_x,
                        0.005, 1e-10, "zero-cap + link: xA equals fixed xB");
@@ -344,7 +344,7 @@ int main() {
 
             const auto stats = core::humidity::updateHumidityIfEnabled(
                 c, ventNet, thermal.getGraph(), static_cast<const ThermalNetwork&>(thermal).nodeStateView(), humidity,
-                {}, logs, timings, "zero-cap-gen");
+                timings, "zero-cap-gen");
             expectTrue(stats.converged && stats.updated, "zero-cap-gen: updated");
             const double expected = g / (rho * q);
             expectNear(thermal.getGraph()[thermal.getKeyToVertex().at("ROOM")].current_x,
@@ -379,7 +379,7 @@ int main() {
             const double xBefore = thermal.getGraph()[thermal.getKeyToVertex().at("ROOM")].current_x;
             const auto stats = core::humidity::updateHumidityIfEnabled(
                 constants, ventNet, thermal.getGraph(), static_cast<const ThermalNetwork&>(thermal).nodeStateView(), humidity,
-                {}, logs, timings, "singular");
+                timings, "singular");
             expectTrue(!stats.converged, "singular: not converged");
             expectTrue(!stats.updated, "singular: not updated");
             expectNear(thermal.getGraph()[thermal.getKeyToVertex().at("ROOM")].current_x,
@@ -416,7 +416,7 @@ int main() {
             const auto stats = core::humidity::updateHumidityIfEnabled(
                 constants, ventNet, thermal.getGraph(),
                 static_cast<const ThermalNetwork&>(thermal).nodeStateView(), humidity,
-                {}, logs, timings, "zero-cap-gen-only");
+                timings, "zero-cap-gen-only");
             expectTrue(!stats.converged, "zero-cap-gen-only: not converged");
             expectTrue(!stats.updated, "zero-cap-gen-only: not updated");
             expectNear(thermal.getGraph()[thermal.getKeyToVertex().at("ROOM")].current_x,
@@ -448,7 +448,7 @@ int main() {
                 const auto stats = core::humidity::updateHumidityIfEnabled(
                     c, ventNet, thermal.getGraph(),
                     static_cast<const ThermalNetwork&>(thermal).nodeStateView(), humidity,
-                    {}, logs, timings, "cache-rev-1");
+                    timings, "cache-rev-1");
                 expectTrue(stats.converged && stats.updated, "cache-rev-1: updated");
                 expectNear(thermal.getGraph()[thermal.getKeyToVertex().at("A")].current_x,
                            0.005, 1e-10, "cache-rev-1: xA");
@@ -470,7 +470,7 @@ int main() {
                 const auto stats = core::humidity::updateHumidityIfEnabled(
                     c, ventNet, thermal.getGraph(),
                     static_cast<const ThermalNetwork&>(thermal).nodeStateView(), humidity,
-                    {}, logs, timings, "cache-rev-2");
+                    timings, "cache-rev-2");
                 expectTrue(stats.converged && stats.updated, "cache-rev-2: updated");
                 expectNear(thermal.getGraph()[thermal.getKeyToVertex().at("A")].current_x,
                            0.015, 1e-10, "cache-rev-2: uses rebuilt graph, not stale cache");
@@ -506,7 +506,7 @@ int main() {
 
             const auto stats = core::humidity::updateHumidityIfEnabled(
                 constants, ventNet, thermal.getGraph(), static_cast<const ThermalNetwork&>(thermal).nodeStateView(), humidity,
-                {}, logs, timings, "neg-flow");
+                timings, "neg-flow");
             expectTrue(stats.converged && stats.updated, "neg-flow: updated");
             // 1ステップで SRC 湿度側へ寄る（完全平衡ではない）
             expectTrue(thermal.getGraph()[thermal.getKeyToVertex().at("ROOM")].current_x > 0.0,
@@ -558,10 +558,9 @@ int main() {
                     ventNet, thermal, humidity, c, logs, timings, "decoupled-hum-fail"};
                 const auto initial =
                     simulation::detail::captureTimestepInitialState(thermal, c.humidityCalc);
-                CoupledStepData step;
                 bool threw = false;
                 try {
-                    simulation::runDecoupledHumidityStep(ctx, initial, step, 0);
+                    simulation::runDecoupledHumidityStep(ctx, initial, 0);
                 } catch (const simulation::Error& e) {
                     threw = true;
                     expectTrue(e.code() == simulation::ErrorCode::HumidityNotConverged,
@@ -694,7 +693,7 @@ int main() {
 
             const auto stats = core::humidity::updateHumidityIfEnabled(
                 c, ventNet, thermal.getGraph(),
-                static_cast<const ThermalNetwork&>(thermal).nodeStateView(), humidity, {}, logs,
+                static_cast<const ThermalNetwork&>(thermal).nodeStateView(), humidity,
                 timings, "passthrough-ac");
             expectTrue(stats.converged && stats.updated, "passthrough-ac humidity converged");
             const double xRoom =
@@ -733,7 +732,7 @@ int main() {
 
             const auto stats = core::humidity::updateHumidityIfEnabled(
                 c, ventNet, thermal.getGraph(),
-                static_cast<const ThermalNetwork&>(thermal).nodeStateView(), humidity, {}, logs,
+                static_cast<const ThermalNetwork&>(thermal).nodeStateView(), humidity,
                 timings, "dehumid-ac");
             expectTrue(stats.converged && stats.updated, "dehumid-ac humidity converged");
             const double xRoom =
@@ -777,7 +776,7 @@ int main() {
 
             const auto s1 = core::humidity::updateHumidityIfEnabled(
                 c, ventNet, thermal.getGraph(),
-                static_cast<const ThermalNetwork&>(thermal).nodeStateView(), humidity, {}, logs,
+                static_cast<const ThermalNetwork&>(thermal).nodeStateView(), humidity,
                 timings, "heating-no-dry", &xN);
             expectTrue(s1.converged && s1.updated, "heating humidity solve");
             const double xRoom = thermal.getGraph()[vRoom].current_x;
@@ -815,7 +814,7 @@ int main() {
 
             const auto stats = core::humidity::updateHumidityIfEnabled(
                 c, ventNet, thermal.getGraph(),
-                static_cast<const ThermalNetwork&>(thermal).nodeStateView(), humidity, {}, logs,
+                static_cast<const ThermalNetwork&>(thermal).nodeStateView(), humidity,
                 timings, "heating-cross-room");
             expectTrue(stats.converged && stats.updated, "heating cross-room humidity converged");
             const auto& g = thermal.getGraph();
@@ -852,7 +851,7 @@ int main() {
             humidity.invalidateCaches();
             const auto stats = core::humidity::updateHumidityIfEnabled(
                 c, ventNet, thermal.getGraph(),
-                static_cast<const ThermalNetwork&>(thermal).nodeStateView(), humidity, {}, logs,
+                static_cast<const ThermalNetwork&>(thermal).nodeStateView(), humidity,
                 timings, "cooling-dehumid");
             expectTrue(stats.converged && stats.updated, "cooling dehumid humidity converged");
             const double xRoom =
@@ -897,7 +896,7 @@ int main() {
                 }
                 const auto stats = core::humidity::updateHumidityIfEnabled(
                     c, ventNet, thermal.getGraph(),
-                    static_cast<const ThermalNetwork&>(thermal).nodeStateView(), humidity, {}, logs,
+                    static_cast<const ThermalNetwork&>(thermal).nodeStateView(), humidity,
                     timings, "parallel-inflow", &xN);
                 expectTrue(stats.converged && stats.updated, "parallel-inflow humidity solve");
                 xLd = thermal.getGraph()[vLd].current_x;

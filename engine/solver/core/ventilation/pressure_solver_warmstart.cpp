@@ -53,5 +53,5 @@ std::optional<PressureSolveResult> PressureFallbackSolver::tryPrimaryWarmStart(
     owner_.network_.setLastPressureConverged(true);
     return makeEvaluatedPressureResult(flowEval_.extractPressures(setup.pressures, setup.nodeNames),
                                        std::move(eval),
-                                       "fallback_warmstart", 0, /*usedFallback=*/true);
+                                       "fallback_warmstart", /*usedFallback=*/true);
 }

@@ -1244,8 +1244,10 @@ int main() {
         flows[{"IN", "B"}] = flowAfterFirst;
         b.current_t = 20.0 + (21.0 - 20.0) * (flowAfterFirst / 0.28);
         std::ostringstream logs2;
-        expectTrue(!controller.checkAndAdjustDuctCentralAirflow(thermal, vent, flows, logs2),
+        std::vector<AirconStateProposal> proposals;
+        expectTrue(!controller.checkAndAdjustDuctCentralAirflow(thermal, vent, flows, logs2, &proposals),
                    "setpoint-held duct must not chase measured Q on second call");
+        expectTrue(proposals.empty(), "stable duct flow emits no recompute proposal");
     }
 
     // 室負荷が無い設定固定は Q_max に戻し、計測熱では縮小しない

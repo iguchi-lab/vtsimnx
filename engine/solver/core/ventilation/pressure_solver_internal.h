@@ -37,13 +37,11 @@ inline PressureSolveResult makeEvaluatedPressureResult(
         PressureMap pressures,
         ventilation::PressureSolutionEvaluation evaluation,
         const char* method,
-        int successfulSteps,
         bool usedFallback = false) {
     const bool accepted = evaluation.accepted;
     return makePressureSolveResult(
         std::move(pressures), std::move(evaluation.flows),
         std::move(evaluation.allNodeBalances), accepted, evaluation.solvedNodeMetrics,
         accepted ? method : "",
-        accepted ? successfulSteps : 0,
         accepted && usedFallback, std::move(evaluation.branchFlows));
 }

@@ -330,7 +330,6 @@ void updateTrialTemperature(InnerCouplingContext& ctx, detail::InnerCouplingStat
 std::optional<double> updateTrialHumidity(InnerCouplingContext& ctx,
                                           detail::InnerCouplingState& state,
                                           const detail::TimestepInitialState& initial,
-                                          CoupledStepData& step,
                                           const std::string& loopMeta,
                                           bool logEnabled) {
     auto* metrics = ctx.metrics;
@@ -343,8 +342,7 @@ std::optional<double> updateTrialHumidity(InnerCouplingContext& ctx,
         ctx.ventilation,
         sharedNodeState.nodeGraph,
         sharedNodeState.nodeState,
-        ctx.humidity,
-        step.flowRates, ctx.logs, ctx.timings,
+        ctx.humidity, ctx.timings,
         loopMeta,
         &initial.humidityX,
         metrics);
@@ -707,7 +705,6 @@ void updateConvergencePredictors(InnerCouplingContext& ctx, detail::InnerCouplin
 
 void runDecoupledHumidityStep(InnerCouplingContext& ctx,
                               const detail::TimestepInitialState& initial,
-                              CoupledStepData& step,
                               std::size_t outerIteration,
                               detail::SeparatedHeatSources* heatSources) {
     if (!(ctx.constants.humidityCalc && !ctx.constants.moistureCouplingEnabled)) {
@@ -732,8 +729,6 @@ void runDecoupledHumidityStep(InnerCouplingContext& ctx,
             sharedNodeState.nodeGraph,
             sharedNodeState.nodeState,
             ctx.humidity,
-            step.flowRates,
-            ctx.logs,
             ctx.timings,
             humMeta,
             /*xN=*/nullptr,
@@ -866,7 +861,7 @@ void runInnerCoupling(InnerCouplingContext& ctx,
         updateTrialTemperature(ctx, state, *trial, hvacSolved, logEnabled);
 
         if (humidityActive) {
-            const auto change = updateTrialHumidity(ctx, state, initial, step, loopMeta, logEnabled);
+            const auto change = updateTrialHumidity(ctx, state, initial, loopMeta, logEnabled);
             if (!change) continue;
             rawHumidityChange = *change;
         }

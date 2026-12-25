@@ -283,13 +283,10 @@ HumiditySolveStats updateHumidityIfEnabled(const SimulationConstants& constants,
                                            Graph& nodeGraph,
                                            ConstNodeStateView nodeState,
                                            HumidityNetwork& humidityNetwork,
-                                           const FlowRateMap& flowRates,
-                                           std::ostream& logs,
                                            TimingList& timings,
                                            const std::string& meta,
                                            const std::vector<double>* xN,
                                            simulation::TimestepSolveMetrics* metrics) {
-    (void)logs;
     HumiditySolveStats stats{};
     if (!constants.humidityCalc) return stats;
 
@@ -303,7 +300,6 @@ HumiditySolveStats updateHumidityIfEnabled(const SimulationConstants& constants,
     const double dt = static_cast<double>(constants.timestep);
     if (!(dt > 0.0)) return stats;
 
-    (void)flowRates; // エッジ直接走査方式に統一したため FlowRateMap は不使用
     HumidityNetworkTerms& terms = humidityNetwork.termsBuffer();
     humidityNetwork.buildTerms(nodeState, ventNetwork, terms);
     stats.activeVertices = static_cast<int>(terms.updateVertices.size());

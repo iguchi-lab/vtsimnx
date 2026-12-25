@@ -35,8 +35,7 @@ struct HumiditySolveStats {
 
 // 湿度（絶対湿度 x）を 1 タイムステップ分だけ更新する。
 // - constants.humidityCalc=false の場合は何もしない。
-// - flowRates は現状未使用（換気グラフの枝流量を直接参照）だが、runner との
-//   インターフェース互換を保つため受け取る（将来の差分流量連携に備える）。
+// - 換気グラフの枝流量を直接参照する。
 // - xN: タイムステップ初期湿度。nullptr の場合は現グラフを x_n として使う（非連成経路）。
 // - metrics: 任意。与えられた場合はキャッシュ段カウンタを加算する。
 HumiditySolveStats updateHumidityIfEnabled(const SimulationConstants& constants,
@@ -44,8 +43,6 @@ HumiditySolveStats updateHumidityIfEnabled(const SimulationConstants& constants,
                                            Graph& nodeGraph,
                                            ConstNodeStateView nodeState,
                                            HumidityNetwork& humidityNetwork,
-                                           const FlowRateMap& flowRates,
-                                           std::ostream& logs,
                                            TimingList& timings,
                                            const std::string& meta,
                                            const std::vector<double>* xN = nullptr,

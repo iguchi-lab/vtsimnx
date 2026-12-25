@@ -113,7 +113,7 @@ struct OnOffDurationState {
 };
 
 // 時間ステップ開始時（内側反復の前）に 1 回呼ぶ。
-void beginTimestepDuration(OnOffDurationState& state, bool currentlyOn);
+void beginTimestepDuration(OnOffDurationState& state);
 
 // 時間ステップ採用後に 1 回呼ぶ（開始時の ON/OFF と比較して遷移を確定）。
 void endTimestepDuration(OnOffDurationState& state, bool beganOn, bool endedOn);

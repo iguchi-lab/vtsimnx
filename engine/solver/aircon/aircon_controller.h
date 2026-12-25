@@ -353,8 +353,6 @@ public:
                                           VentilationNetwork& ventNetwork,
                                           const FlowRateMap& flowRates,
                                           std::ostream& logs,
-                                          bool* supplyHumidityChanged = nullptr,
-                                          double humidityAbsTol = aircon::tol::kSupplyX,
                                           std::vector<AirconStateProposal>* outProposals = nullptr,
                                           aircon::airflow::HeatingFanSpeedSearch* search = nullptr) const;
 

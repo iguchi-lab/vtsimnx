@@ -496,17 +496,14 @@ int main() {
         vent.buildFromData(nodes, ventEdges, constants, logs);
         thermal.buildFromData(nodes, thEdges, ventEdges, constants, logs);
 
-        // fixed_flow の flow_rate を反映（collectFlowRateMap が使えるように）
+        // fixed_flow の flow_rate を換気グラフへ反映
         vent.updatePropertiesForTimestep(nodes, ventEdges, 0);
 
-        FlowRateMap flowRates = vent.collectFlowRateMap(); // (A,B)->0.1
         (void)core::humidity::updateHumidityIfEnabled(constants,
                                                       vent,
                                                       thermal.getGraph(),
                                                       static_cast<const ThermalNetwork&>(thermal).nodeStateView(),
                                                       humidity,
-                                                      flowRates,
-                                                      logs,
                                                       timings,
                                                       "test");
 
@@ -744,8 +741,6 @@ int main() {
                                                       thermal.getGraph(),
                                                       static_cast<const ThermalNetwork&>(thermal).nodeStateView(),
                                                       humidity,
-                                                      flowRates,
-                                                      logs,
                                                       timings,
                                                       "test");
 
@@ -798,14 +793,11 @@ int main() {
         vent.buildFromData(nodes, ventEdges, constants, logs);
         thermal.buildFromData(nodes, thEdges, ventEdges, constants, logs);
 
-        FlowRateMap emptyFlows;
         (void)core::humidity::updateHumidityIfEnabled(constants,
                                                       vent,
                                                       thermal.getGraph(),
                                                       static_cast<const ThermalNetwork&>(thermal).nodeStateView(),
                                                       humidity,
-                                                      emptyFlows,
-                                                      logs,
                                                       timings,
                                                       "test");
 
@@ -896,7 +888,7 @@ int main() {
         (void)core::humidity::updateHumidityIfEnabled(
             constants, vent, thermal.getGraph(),
             static_cast<const ThermalNetwork&>(thermal).nodeStateView(),
-            humidity, {}, logs, timings, "mat-evap");
+            humidity, timings, "mat-evap");
 
         const auto& tG = thermal.getGraph();
         const auto& tMap = thermal.getKeyToVertex();
@@ -952,7 +944,7 @@ int main() {
         (void)core::humidity::updateHumidityIfEnabled(
             constants, vent, thermal.getGraph(),
             static_cast<const ThermalNetwork&>(thermal).nodeStateView(),
-            humidity, {}, logs, timings, "wet-inflow");
+            humidity, timings, "wet-inflow");
 
         const auto& tG = thermal.getGraph();
         const auto& tMap = thermal.getKeyToVertex();
@@ -1275,7 +1267,7 @@ int main() {
         const auto s1 = core::humidity::updateHumidityIfEnabled(
             constants, vent, thermal.getGraph(),
             static_cast<const ThermalNetwork&>(thermal).nodeStateView(),
-            humidity, {}, logs, timings, "hum-cache-1");
+            humidity, timings, "hum-cache-1");
         const auto analyzes1 = humidity.humiditySolverContext().patternAnalyzes;
         const auto factors1 = humidity.humiditySolverContext().factorizes;
         const auto rhs1 = humidity.humiditySolverContext().rhsOnlySolves;
@@ -1284,7 +1276,7 @@ int main() {
         const auto s2 = core::humidity::updateHumidityIfEnabled(
             constants, vent, thermal.getGraph(),
             static_cast<const ThermalNetwork&>(thermal).nodeStateView(),
-            humidity, {}, logs, timings, "hum-cache-2");
+            humidity, timings, "hum-cache-2");
         if (!(s1.converged && s2.converged)) {
             throw std::runtime_error("humidity cache: both solves converge");
         }
@@ -1309,7 +1301,7 @@ int main() {
         const auto s3 = core::humidity::updateHumidityIfEnabled(
             constants, vent, thermal.getGraph(),
             static_cast<const ThermalNetwork&>(thermal).nodeStateView(),
-            humidity, {}, logs, timings, "hum-cache-3");
+            humidity, timings, "hum-cache-3");
         if (!s3.converged) {
             throw std::runtime_error("humidity cache: flow-change solve should converge");
         }
