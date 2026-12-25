@@ -1,0 +1,53 @@
+name: AI authoring examples via offline local CLI
+on:
+  push:
+    branches: [validation/662-both-systems-offline]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/download-artifact@v4
+        with:
+          name: solver-only-linux-x86_64
+          run-id: 51841282359
+          github-token: ${{ github.token }}
+          path: bundle
+      - run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/ai662"
+          "$RUNNER_TEMP/ai662/bin/python" -m pip install '.[local]'
+          mkdir -p engine/build
+          tar -xzf bundle/solver-only.tar.gz -C bundle
+          (cd bundle && sha256sum -c SHA256SUMS)
+          install -m 755 bundle/vtsimnx_solver engine/build/vtsimnx_solver
+          cat > "$RUNNER_TEMP/authoring.sh" <<'SH'
+          set -euo pipefail
+          test "$(id -u)" != 0
+          python="$1"
+          "$python" -c 'import json; from app.schemas.config import RawSimConfig; print(json.dumps(RawSimConfig.model_json_schema(), ensure_ascii=False, indent=2))' > raw-schema.json
+          "$python" -m app.cli examples/ai_input/two_room_pressure_co2.json --validate-only --unknown-keys error --output two-room-checked.json
+          "$python" -m app.cli examples/ai_input/two_room_pressure_co2.json --build-only --unknown-keys error --output two-room-built.json
+          "$python" -m app.cli examples/ai_input/two_room_pressure_co2.json --unknown-keys error --output two-room-result.json
+          for system in individual central; do
+            "$python" examples/ai_input/standard_house_opening_sensitivity.py "opening_$system" --system "$system"
+          done
+          SH
+          sudo unshare --net -- runuser -u "$(id -un)" -- env -i HOME="$HOME" PATH=/usr/bin:/bin PYTHONPATH="$GITHUB_WORKSPACE:$GITHUB_WORKSPACE/engine" bash "$RUNNER_TEMP/authoring.sh" "$RUNNER_TEMP/ai662/bin/python"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ai662-offline-verified
+          path: |
+            raw-schema.json
+            two-room-checked.json
+            two-room-built.json
+            two-room-result.json
+            opening_*/summary.json
+            opening_*/assumptions.json
