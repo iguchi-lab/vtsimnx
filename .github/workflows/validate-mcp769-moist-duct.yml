@@ -1,11 +1,16 @@
-name: Validation only - HVAC MCP moist fan coupling
+name: Validation only - paired MCP moist duct fan
 on:
   push:
     branches: ["validation/769-moist-duct-mcp"]
 permissions:
   contents: read
+  actions: read
+env:
+  CCACHE_DIR: ${{ github.workspace }}/.ccache
+  CCACHE_MAXSIZE: 500M
+  CCACHE_COMPILERCHECK: content
 jobs:
-  benchmark:
+  build:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -18,7 +23,9 @@ jobs:
         with:
           path: .ccache
           key: ccache-release-${{ hashFiles('engine/solver/**', 'engine/acmodel/**', 'engine/archenv/**') }}
-          restore-keys: ccache-release-
+          restore-keys: |
+            ccache-mcp769-
+            ccache-release-
       - name: Configure
         working-directory: engine
         env:
@@ -27,15 +34,68 @@ jobs:
         run: cmake -S solver -B build-solver -DCMAKE_BUILD_TYPE=Release -DVTSIMNX_BUILD_CPP_TESTS=ON
       - name: Build focused test
         working-directory: engine
-        run: cmake --build build-solver --target vtsimnx_solver_cpp_test_aircon_mcp_reference vtsimnx_solver_cpp_test_dry_coupling -j"$(nproc)"
+        run: cmake --build build-solver --target vtsimnx_solver vtsimnx_solver_cpp_test_aircon_mcp_reference vtsimnx_solver_cpp_test_dry_coupling -j"$(nproc)"
       - name: Run independent physical checks
         working-directory: engine
         run: |
           set -o pipefail
           ctest --test-dir build-solver -V --timeout 300 -R '^vtsimnx_solver_cpp_test_(aircon_mcp_reference|dry_coupling)$' | tee mcp-moist-duct.txt
       - uses: actions/upload-artifact@v4
+        with:
+          name: candidate-solver
+          path: engine/build/vtsimnx_solver
+      - uses: actions/cache/save@v4
+        if: success()
+        with:
+          path: .ccache
+          key: ccache-mcp769-${{ github.sha }}
+  annual:
+    needs: build
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        grade: [4, 6]
+        system: [ac4, 05p]
+        method: [sensible, enthalpy]
+    env:
+      PYTHONPATH: .:engine
+      PYTHONHASHSEED: 0
+      OMP_NUM_THREADS: 1
+      OPENBLAS_NUM_THREADS: 1
+      MKL_NUM_THREADS: 1
+      GRADE: ${{ matrix.grade }}
+      SYSTEM: ${{ matrix.system }}
+      METHOD: ${{ matrix.method }}
+      OPERATION: auto
+      GAP: 1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          name: solver-release
+          run-id: 51850590144
+          github-token: ${{ github.token }}
+          path: binaries/base
+      - uses: actions/download-artifact@v4
+        with:
+          name: candidate-solver
+          path: binaries/head
+      - uses: actions/download-artifact@v4
+        with:
+          name: pinned-tokyo-weather
+          run-id: 50784201444
+          github-token: ${{ github.token }}
+          path: .
+      - run: |
+          chmod +x binaries/{base,head}/vtsimnx_solver
+          python -m pip install '.[dev,engine]'
+          python -m scripts.paired_mcp769_moist_duct
+      - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: mcp-moist-duct-log
-          path: engine/mcp-moist-duct.txt
-          if-no-files-found: warn
+          name: mcp-paired-${{ matrix.grade }}-${{ matrix.system }}-${{ matrix.method }}
+          path: results.json

@@ -683,6 +683,10 @@ void moistDuctFan(SimulationConstants c) {
         // Apply the ordinary moisture update, exactly as the caller does.
         auto& water=humidity.humiditySolverContext();
         auto& terms=humidity.termsBuffer();
+        for(auto v:thermal.getGraph().vertices()) {
+            water.xIterate[v]=thermal.getGraph()[v].current_x;
+            water.xSolved[v]=thermal.getGraph()[v].current_x;
+        }
         humidity.buildTerms(static_cast<const ThermalNetwork&>(thermal).nodeStateView(),vent,terms);
         const auto waterStats=core::humidity::solveHumidityImplicitStep(
             thermal.getGraph(),terms,c.timestep,c.humiditySolverTolerance,water);
@@ -717,7 +721,7 @@ void moistDuctFan(SimulationConstants c) {
         }
         std::cout<<"moist_duct_fan heating="<<heating<<" x="<<x
                  <<" sensible_W="<<sensible<<" total_W="<<total<<" speed="<<speed
-                 <<" condensate_kg_s="<<mass*(xi-xo)<<"\\n";
+                 <<" condensate_kg_s="<<mass*(xi-xo)<<"\n";
     }
 }
 
