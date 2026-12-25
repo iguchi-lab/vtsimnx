@@ -1,0 +1,152 @@
+name: Zero-load compressor power fix annual and backend validation
+on:
+  push:
+    branches: ["validation/658-cross-check"]
+    paths: [".github/workflows/validate658-power-fix.yml"]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [ac4, 05p]
+        method: [sensible, enthalpy]
+        mode: [fixed, auto]
+        grade: [4, 6]
+    name: G${{ matrix.grade }} (${{ matrix.system }}, ${{ matrix.method }}, ${{ matrix.mode }})
+    env:
+      PYTHONPATH: ".:engine"
+      PYTHONHASHSEED: "0"
+      OMP_NUM_THREADS: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+      CASE: ${{ toJSON(matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: bce7daafd5cd701e3737bff6a5de9633b9803767
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 51774372301
+          name: klu658-binaries
+          path: binaries
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 51777246178
+          name: solver-release
+          path: binaries/fix
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50784201444
+          name: pinned-tokyo-weather
+          path: .
+      - name: Setup
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources || true
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libklu2
+          python -m pip install ".[dev,engine]"
+          chmod +x binaries/*/vtsimnx_solver
+          ldd binaries/fix/vtsimnx_solver | grep libklu
+      - name: Annual compare same backend before and after the power fix
+        run: |
+          python - <<'PY'
+          import hashlib, json, os, subprocess, tempfile
+          from pathlib import Path
+          import numpy as np
+          from scripts.paired_tokyo import verify_weather, pressure_counts
+          from scripts.verify_tokyo_matrix import prepare, tokyo_annual, audit
+          verify_weather()
+          c=json.loads(os.environ["CASE"])
+          model=prepare(tokyo_annual.weather(),c["system"],c["grade"],1)
+          model["simulation"].setdefault("coupling",{})["moist_enthalpy_enabled"]=c["method"]=="enthalpy"
+          model["simulation"].setdefault("log",{})["verbosity"]=0
+          if c["mode"]=="auto":
+              for n in model["nodes"]:
+                  if n["type"]=="aircon":
+                      n.pop("pre_temp",None)
+                      n.update(heating_setpoint=20.,cooling_setpoint=27.,mode=[3]*9168,control_mode="temperature_priority")
+          data=json.dumps(model,ensure_ascii=False,allow_nan=False).encode()
+          rows=[]
+          with tempfile.TemporaryDirectory() as tmp:
+              for backend in ("klu","eigen"):
+                  paths={}
+                  timings={}
+                  for label in ("base","fix"):
+                      d=Path(tmp,backend+"-"+label)
+                      d.mkdir()
+                      exe=Path("binaries",label,"vtsimnx_solver").resolve(strict=True)
+                      env={k:v for k,v in os.environ.items() if not k.startswith("VTSIMNX_")}
+                      env["VTSIMNX_THERMAL_DIRECT_LU"]=backend
+                      (d/"input.json").write_bytes(data)
+                      with (d/"log.txt").open("wb") as log:
+                          p=subprocess.run([str(exe),"input.json","out.json"],cwd=d,env=env,stdout=log,stderr=log,timeout=300)
+                      if p.returncode:
+                          print((d/"log.txt").read_text(errors="replace")[-3000:],flush=True)
+                          raise RuntimeError(f"{backend}/{label} failed: {p.returncode}")
+                      meta=json.loads((d/"out.json").read_bytes())
+                      assert meta["status"]=="ok" and meta["metrics"]["solve_timesteps"]==9168
+                      pressure_counts(meta["metrics"],require_no_ceres=True)
+                      art=d/meta["artifact_dir"]
+                      audit_model=model
+                      if c["mode"]=="auto":
+                          schema=json.loads((art/"schema.json").read_bytes())["series"]
+                          keys=schema["aircon_operating_mode"]["keys"]
+                          modes=np.memmap(art/"aircon.operating_mode.f32.bin",dtype="<f4",mode="r").reshape(9168,len(keys))
+                          assert np.isin(modes,[0,1,2]).all()
+                          audit_model=dict(model)
+                          audit_model["nodes"]=[dict(n,mode=modes[:,keys.index(n["key"])].astype(int).tolist())
+                                                if n["type"]=="aircon" else n for n in model["nodes"]]
+                      res=audit(audit_model,d/"out.json")
+                      assert all(abs(x)<=y for x,y in zip(res["balances"],(.01,1e-8,1e-6),strict=True)),res["balances"]
+                      assert res["supersat"]==res["air_excess"]==0
+                      assert sum(v[m]["above_rating_plus_1mW_h"] for v in res["hvac"]["equipment"].values() for m in ("heating","cooling"))==0
+                      paths[label]=art
+                      timings[label]=next(t["duration_ms"] for t in meta["timings"] if t["name"]=="simulation_total")/1000
+                  a,b=paths["base"],paths["fix"]
+                  dg=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()
+                  files={p.name:dg(p) for p in a.glob("*.f32.bin")}
+                  assert len(files)==29
+                  changed=[f for f,h in files.items() if dg(b/f)!=h]
+                  assert dg(a/"schema.json")==dg(b/"schema.json")
+                  assert set(changed)<={"aircon.power.f32.bin","aircon.cop.f32.bin"},changed
+                  schema=json.loads((a/"schema.json").read_bytes())["series"]
+                  keys=schema["aircon_power"]["keys"]
+                  def field(root,name):
+                      ks=schema["aircon_"+name]["keys"]
+                      return np.memmap(root/f"aircon.{name}.f32.bin",dtype="<f4",mode="r").reshape(9168,len(ks))[:,[ks.index(k) for k in keys]].astype(float)
+                  pa,pb=field(a,"power"),field(b,"power")
+                  qa=abs(field(a,"sensible_heat"))+abs(field(a,"latent_heat"))
+                  ch=pa!=pb
+                  cop_ch=field(a,"cop")!=field(b,"cop")
+                  assert np.all(qa[ch|cop_ch]<=1.000001e-9),(qa[ch|cop_ch].max(),changed)
+                  assert np.all(field(b,"cop")[cop_ch]==0)
+                  rec=dict(backend=backend,changed=changed,power_points=int(ch.sum()),max_delta_W=float(abs(pa-pb).max(initial=0.)),annual_delta_kWh=float((pb[408:]-pa[408:]).sum()/1000),timings=timings)
+                  rows.append(rec)
+                  print("POWER_FIX",json.dumps(rec),flush=True)
+          Path("power-fix-result.json").write_text(json.dumps(dict(case=c,rows=rows),indent=2))
+          PY
+      - name: Targeted fan-only regression both backends
+        if: matrix.system == 'ac4' && matrix.grade == 4 && matrix.method == 'sensible' && matrix.mode == 'fixed'
+        run: |
+          mkdir -p engine/build
+          cp binaries/fix/vtsimnx_solver engine/build/vtsimnx_solver
+          VTSIMNX_THERMAL_DIRECT_LU=klu python -m pytest engine/tests_py/test_reheat_constraint.py -k fan_only_approach -q
+          VTSIMNX_THERMAL_DIRECT_LU=eigen python -m pytest engine/tests_py/test_reheat_constraint.py -k fan_only_approach -q
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: power-fix658-G${{ matrix.grade }}-${{ matrix.system }}-${{ matrix.method }}-${{ matrix.mode }}
+          path: power-fix-result.json
+          if-no-files-found: warn
