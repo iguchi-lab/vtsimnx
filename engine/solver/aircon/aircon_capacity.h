@@ -15,14 +15,30 @@
 
 namespace aircon::capacity {
 
+// Active set of the bounded duty MCP. At the setpoint, test the
+// lower bound on sensible demand and the upper bound on full coil
+// duty. On the upper row the multiplier is the unmet temperature
+// in the requested direction. Equality releases the bound.
+inline AirconControlState dutyState(double sensibleW, double deadbandW,
+                                    double totalW, double upperW,
+                                    std::optional<double> limitedUnmetK = {}) {
+    using State = AirconControlState;
+    if (limitedUnmetK)
+        return *limitedUnmetK > 0. ? State::CapacityLimited : State::SetpointControlled;
+    if (!(sensibleW > deadbandW)) return State::Off;
+    return totalW > upperW ? State::CapacityLimited : State::SetpointControlled;
+}
+
 // Scalar MCP for a monotone coil response: project the requested
 // duty onto [0, feasible maximum]. The caller supplies the full coil
 // and outlet constraints, in the same coordinates as the heat row.
 // Zero returns control to the existing stop/duration policy.
 template<class Feasible>
-double projectDuty(double request, double upper, Feasible feasible) {
-    if (!(request > 0.) || !std::isfinite(request) || !(upper > 0.)) return 0.;
-    double hi = std::min(request, upper);
+double projectDuty(double request, double upper, Feasible feasible, double deadbandW = 0.) {
+    if (!std::isfinite(request) || !(upper > 0.)) return 0.;
+    const auto state = dutyState(request, deadbandW, request, upper);
+    if (state == AirconControlState::Off) return 0.;
+    double hi = state == AirconControlState::CapacityLimited ? upper : request;
     if (feasible(hi)) return hi;
     double lo = 0.;
     for (int n = 0; n < 35; ++n) {
