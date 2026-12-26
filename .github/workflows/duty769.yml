@@ -1,0 +1,84 @@
+name: Paired 825f-boundaries
+on:
+  push:
+    branches: ["validation/825f-boundaries"]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  wait:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - run: |
+          for i in $(seq 1 145); do
+            id=$(gh api repos/${{ github.repository }}/actions/runs/51915969596/artifacts --jq '.artifacts[] | select(.name=="solver-release" and .expired==false) | .id')
+            if [ -n "$id" ]; then echo "Verified solver artifact $id"; exit 0; fi
+            status=$(gh api repos/${{ github.repository }}/actions/runs/51915969596 --jq .status)
+            if [ "$status" = "completed" ]; then echo "CI finished without solver-release"; exit 1; fi
+            sleep 10
+          done
+          exit 1
+  annual:
+    needs: wait
+    runs-on: ubuntu-24.04
+    env:
+      PYTHONPATH: .:engine
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          name: solver-release
+          run-id: 51914667386
+          github-token: ${{ github.token }}
+          path: binaries/base
+      - uses: actions/download-artifact@v4
+        with:
+          name: solver-release
+          run-id: 51915969596
+          github-token: ${{ github.token }}
+          path: binaries/head
+      - uses: actions/download-artifact@v4
+        with:
+          name: pinned-tokyo-weather
+          run-id: 50784201444
+          github-token: ${{ github.token }}
+          path: .
+      - run: |
+          chmod +x binaries/{base,head}/vtsimnx_solver
+          python -m pip install '.[dev,engine]'
+          cat > engine/tests_py/test_825_compare.py <<'PY'
+          from tests_py.test_room_humidity_control import connected_two_ac_case
+          from tests_py.test_aircon_saturation import isolated_solver, run
+          from tests_py.test_dual_auto import dual_case
+          import pytest
+          import numpy as np
+          
+          @pytest.mark.parametrize("delta", [0., .05, .15, .6, 1.])
+          @pytest.mark.parametrize("duct", [False, True])
+          def test_boundaries(delta, duct):
+              raw = dual_case() if duct else connected_two_ac_case("temperature_priority", count=8)
+              raw["nodes"][0].update(t=[23.,20.-delta,23.,19.,23.,19.95,23.,20.], x=[.005]*8)
+              for r in raw["nodes"][1:]:
+                  r.update(t=23.,x=.005)
+              for i, ac in enumerate(raw["aircon"]):
+                  if not duct:
+                      ac["ac_spec"]["Q"]["heating"]["max"]=10.0
+                  ac.pop("pre_temp",None)
+                  ac.update(mode="AUTO",heating_setpoint=20.-.2*i,cooling_setpoint=27.)
+              s = run(raw)
+              for ac in raw["aircon"]:
+                  print("CASE825",duct,delta,ac["key"],s("aircon_operating_mode",ac["key"]).tolist(),s("thermal_temperature",ac["set"]).tolist())
+          PY
+          set -eo pipefail
+          for solver in base head; do
+            VTSIMNX_TEST_SOLVER="$PWD/binaries/$solver/vtsimnx_solver" python -m pytest -s -q engine/tests_py/test_825_compare.py | tee "$solver.log"
+            grep CASE825 "$solver.log" | sed 's/^.*CASE825/CASE825/' > "$solver.txt"
+          done
+          test "$(wc -l < base.txt)" -eq 15
+          diff -u base.txt head.txt
