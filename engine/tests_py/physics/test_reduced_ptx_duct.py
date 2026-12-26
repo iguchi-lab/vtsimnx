@@ -122,6 +122,10 @@ def check_duct(dt, balance, recovery, material, monkeypatch, *, mode, method):
     assert any("setpoints=1 " in line and f"xEliminated={nx} " in line and
                (not recovery or "recoveryRows=2 " in line) for line in accepted),"\n".join(attempts[-20:]) or log[-3000:]
     assert "Supersaturation:" not in log
+    if material is None and not moist_density:
+        # The water step reproduces the accepted X although HRV outlets and
+        # coils are boundaries there. Do not solve PTX again to confirm it.
+        assert not [line for line in accepted if "iterations=0 " in line]
     mass_field="vent_mass_flow_rate" if balance=="mass" else "vent_flow_rate"
     rho=1. if balance=="mass" else 1.2
     mi,ma,ms,mr,mo,me=[rho*s(mass_field,k) for k in

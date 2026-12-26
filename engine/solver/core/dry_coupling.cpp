@@ -351,8 +351,8 @@ struct Model {
         if (!airOnly.empty() && (!xn || xn->size() < tg.vertexCount() ||
             ctx.temperatureReferenceGraph != &tg ||
             ctx.unconstrainedTemperatureReference.size() < tg.vertexCount())) return false;
-        for (auto edge : tg.edges()) {
-            if (!tg[edge].current_enabled || !thermal_edge_physics::isAirCapacityEdge(tg,edge)) continue;
+        for (auto edge : plan.airCapacityEdges(tg,net.getTopologyRevision())) {
+            if (!tg[edge].current_enabled) continue;
             const auto air = thermal_edge_physics::airVertexOfCapacityEdge(tg,edge);
             const auto cap = thermal_edge_physics::capacityRefVertexOfEdge(tg,edge);
             if (tg[cap].calc_t || !xn || air >= xn->size()) return false;
@@ -380,6 +380,7 @@ struct Model {
         water->storage.assign(count,0.);
         auto& ctx=water->network.humiditySolverContext();
         ctx.xN=*history;
+        ctx.coupledTrialX.clear();
         for (auto v : tg.vertices()) {
             water->base[v]=tg[v].current_x;
             if (!std::isfinite((*history)[v]) || (*history)[v]<0.) return false;
@@ -391,8 +392,8 @@ struct Model {
         }
         // Use exactly the same storage coefficient and duplicate-capacity
         // suppression as the common DirectT assembly.
-        for (auto e : tg.edges()) {
-            if (!tg[e].current_enabled || !thermal_edge_physics::isAirCapacityEdge(tg,e)) continue;
+        for (auto e : plan.airCapacityEdges(tg,net.getTopologyRevision())) {
+            if (!tg[e].current_enabled) continue;
             const auto air=thermal_edge_physics::airVertexOfCapacityEdge(tg,e);
             water->storage[air]+=thermal_edge_physics::airRhoVOverDt(tg,e,moist);
         }
@@ -825,6 +826,20 @@ struct Model {
         else item.edge = e;
     }
 
+    void addAirCapacity(Edge e, Vertex air) {
+        const auto& row = plan.row;
+        const int i = row[air];
+        if (i < 0) return;
+        thermal_edge_physics::assembleEdgeAtNode(tg,e,air,-1.,
+            [&](Vertex v, double coeff) {
+                if (row[v] < 0) full.b[i] -= coeff * tg[v].current_t;
+                else {
+                    full.A[i].push_back(coeff);
+                    full.colIndices[i].push_back(row[v]);
+                }
+            }, [&](double rhs) { full.b[i] += rhs; }, &moist);
+    }
+
     bool assembleHeatEdges() {
         const auto& row = plan.row;
         // Each parallel edge contributes separately; prepare() sums duplicate entries.
@@ -833,19 +848,12 @@ struct Model {
             const auto a = tg.source(e), b = tg.target(e);
             // Wet trials never consume the dry RHS/postprocess cache.
             if (!water) rememberDryHeatEdge(e,a,b,ep);
+            else plan.wetLinks.push_back({a,b,ep.getTypeCode(),ep.conductance,ep.current_enabled,
+                                          thermal_edge_physics::isAirCapacityEdge(tg,e)});
             if (ep.type == "advection" || !ep.current_enabled) continue;
             if (moist.enabled && thermal_edge_physics::isAirCapacityEdge(tg,e)) {
                 const Vertex air = thermal_edge_physics::airVertexOfCapacityEdge(tg,e);
-                const int i = row[air];
-                if (i < 0) continue;
-                thermal_edge_physics::assembleEdgeAtNode(tg,e,air,-1.,
-                    [&](Vertex v, double coeff) {
-                        if (row[v] < 0) full.b[i] -= coeff * tg[v].current_t;
-                        else {
-                            full.A[i].push_back(coeff);
-                            full.colIndices[i].push_back(row[v]);
-                        }
-                    }, [&](double rhs) { full.b[i] += rhs; }, &moist);
+                addAirCapacity(e,air);
             } else if (ep.type == "heat_generation") {
                 if (row[a] >= 0) full.b[row[a]] -= ep.current_heat_generation;
                 if (row[b] >= 0) full.b[row[b]] += ep.current_heat_generation;
@@ -875,6 +883,69 @@ struct Model {
         }
     }
 
+    // Same accumulation order as a full wet assembly, without the wall rows'
+    // matrix. Any changed link, or a humidity term on a wall row, falls back.
+    bool refreshWet(ThermalNetwork& net) {
+        const auto& row = plan.row;
+        const std::size_t count = tg.edgeCount();
+        if (plan.wetLinks.size() != count || !plan.wetWalls) return false;
+        const auto& topo = net.directTContext().topology;
+        if (moist.enabled) {
+            for (Vertex v : topo.vapourOnlyVertices) if (row[v] >= nt) return false;
+            for (auto e : vg.edges())
+                if (thermal_edge_physics::vapourInjectionRate(vg[e]) != 0. &&
+                    row[plan.thermalIndex[vg.target(e)]] >= nt) return false;
+        }
+        for (int i = 0; i < nt; ++i) {
+            full.A[i].clear();
+            full.colIndices[i].clear();
+        }
+        const auto source = [&](int i, Vertex v) {
+            full.b[i] = tg[v].heat_source;
+            if (water->appliedPhaseHeat) full.b[i] -= water->appliedPhaseHeat->at(v);
+        };
+        for (int i = 0; i < nt; ++i) source(i,retained[i]);
+        for (std::size_t i = 0; i < walls.size(); ++i) source(nt+static_cast<int>(i),walls[i]);
+        if (moist.enabled) addMoistSources(net);
+        using Type = EdgeProperties::TypeCode;
+        std::size_t k = 0;
+        for (auto e : tg.edges()) {
+            const auto& s = plan.wetLinks[k++];
+            const auto& ep = tg[e];
+            if (s.a != tg.source(e) || s.b != tg.target(e) || s.type != ep.getTypeCode() ||
+                s.enabled != ep.current_enabled) return false;
+            if (s.type == Type::Advection || !s.enabled) continue;
+            const int ia = row[s.a], ib = row[s.b];
+            if (s.type == Type::HeatGeneration) {
+                if (ia >= 0) full.b[ia] -= ep.current_heat_generation;
+                if (ib >= 0) full.b[ib] += ep.current_heat_generation;
+                continue;
+            }
+            if (s.coefficient != ep.conductance) return false;
+            if (moist.enabled && s.airCapacity) {
+                const Vertex air = thermal_edge_physics::airVertexOfCapacityEdge(tg,e);
+                if (row[air] >= nt) return false;
+                addAirCapacity(e,air);
+                continue;
+            }
+            const auto side = [&](int i, int j, Vertex other) {
+                if (i < 0) return;
+                if (i < nt) {
+                    full.A[i].push_back(s.coefficient);
+                    full.colIndices[i].push_back(i);
+                    if (j >= 0) {
+                        full.A[i].push_back(-s.coefficient);
+                        full.colIndices[i].push_back(j);
+                    }
+                }
+                if (j < 0) full.b[i] += s.coefficient * tg[other].current_t;
+            };
+            side(ia,ib,s.b);
+            side(ib,ia,s.a);
+        }
+        return true;
+    }
+
     bool rebuild(ThermalNetwork& net, Result& result, const std::vector<bool>& extra) {
         if (!water || !plan.matchesTopology(vg,tg,extra)) {
             plan = Assembly{};
@@ -884,6 +955,8 @@ struct Model {
         }
         np = plan.np;
         plan.valid = false;
+        plan.wetLinks.clear();
+        plan.wetWalls.reset();
         // Clear every numerical row, retaining vector capacity on wet hits.
         if (!initializeAssemblyRows(result,plan.touchesVent)) return false;
         if (moist.enabled) addMoistSources(net);
@@ -994,7 +1067,14 @@ struct Model {
         }
         for (const auto& r : recovery)
             if (extra[r.inlet] || extra[r.other] || extra[r.reverseInlet]) return false;
-        if (!water && plan.matches(vg,tg,extra) && plan.refresh(tg)) {
+        const auto reuse = [&] {
+            if (!water) return plan.matches(vg,tg,extra) && plan.refresh(tg);
+            if (!plan.wetWalls || plan.wetWalls->revision != net.getTopologyRevision() ||
+                !plan.matchesTopology(vg,tg,extra)) return false;
+            nt = static_cast<int>(retained.size());
+            return refreshWet(net);
+        };
+        if (reuse()) {
             result.reusedAssembly = true;
             result.pressures = np = plan.np;
             result.temperatures = nt = static_cast<int>(retained.size());
@@ -1059,7 +1139,9 @@ struct Model {
         auto& saved = net.directTContext().dryWallCache;
         // Check both W and B exactly. Changes to sources and fixed temperatures
         // affect only the RHS, which reduce() reads on every prediction.
-        if (saved && saved->rooms == nt && saved->revision == net.getTopologyRevision() &&
+        if (saved && water && result.reusedAssembly && plan.wetWalls == saved) {
+            result.reusedWallFactor = true;
+        } else if (saved && saved->rooms == nt && saved->revision == net.getTopologyRevision() &&
             std::equal(full.A.begin()+nt, full.A.end(), saved->values.begin(), saved->values.end()) &&
             std::equal(full.colIndices.begin()+nt, full.colIndices.end(),
                        saved->columns.begin(), saved->columns.end())) {
@@ -1074,6 +1156,7 @@ struct Model {
             saved = std::move(fresh);
         }
         cache = saved;
+        if (water) plan.wetWalls = saved;
         return cache->schur.reduce(full,conductance,load);
     }
 
@@ -1923,6 +2006,10 @@ struct TrialCandidate {
             // when signatures match and applies X through its existing
             // state/diagnostic path before acceptance.
             // The outer accepted-state check computes heat rates and thermal diagnostics.
+        }
+        if (direct && model.water) {
+            auto& ctx = model.water->network.humiditySolverContext();
+            for (Vertex v : ctx.updateVertices) ctx.coupledTrialX.emplace_back(v,ev.humidity[v]);
         }
         result.accepted = true;
     }
