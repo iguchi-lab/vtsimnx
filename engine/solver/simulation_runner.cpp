@@ -451,27 +451,30 @@ struct AutoBandControl {
     std::vector<std::pair<std::string, Mode>> choices;
     bool changed = false;
     bool restart = false;
-    bool freeDuct = false;
+    bool freeStart = false;
 
     explicit AutoBandControl(const simulation::Context& ctx) {
         if (!ctx.constants.temperatureCalc) return;
-        for (const auto& key : ctx.aircon.getAirconKeys()) {
+        const auto& keys = ctx.aircon.getAirconKeys();
+        freeStart = !keys.empty();
+        for (const auto& key : keys) {
             const auto& unit = ctx.thermal.getNode(key);
             if (!unit.auto_setpoints || unit.current_mode != Mode::Auto) continue;
             const double t = ctx.thermal.getNode(unit.set_node).current_t;
             const auto [heat, cool] = *unit.auto_setpoints;
-            // Only reuse a free trial if restoring the step would also
-            // start OFF. An ON history has a different restart policy.
-            freeDuct = ctx.aircon.getAirconKeys().size() == 1 && !unit.on &&
-                unit.vol_zero == 0. && aircon::airflow::isDuctCentralModel(unit) &&
-                unit.control_mode == AirconControlMode::TemperaturePriority &&
-                !aircon::humidity_control::enabled(unit);
             // Warm-start the active boundary, including an exact setpoint.
             const double guessBand = std::min(effectiveAirconTemperatureToleranceK(ctx.constants),
                                               (cool - heat) / 3.);
             choices.emplace_back(key, t <= heat + guessBand ? Mode::Heating :
                                        t >= cool - guessBand ? Mode::Cooling : Mode::Off);
+            // Reuse only a genuinely stopped network. A partial switch
+            // would change the other rooms' free response.
+            freeStart = freeStart && choices.back().second == Mode::Off && !unit.on &&
+                unit.vol_zero == 0. && unit.control_mode == AirconControlMode::TemperaturePriority &&
+                !aircon::humidity_control::enabled(unit) &&
+                (aircon::airflow::isDuctCentralModel(unit) ? keys.size() == 1 : unit.in_node == unit.set_node);
         }
+        freeStart = freeStart && choices.size() == keys.size();
     }
 
     void apply(simulation::Context& ctx) const {
@@ -505,13 +508,13 @@ struct AutoBandControl {
             aircon::onoff::restartBandK(effectiveAirconTemperatureToleranceK(c),floor));
     }
 
-    // Select the cooling constraint on the free solution. Keep the
-    // normal OFF-to-ON decision, fan preparation and final checks.
-    void selectCooling(simulation::Context& ctx, std::size_t iteration) {
-        if (iteration != 0 || !freeDuct || choices.front().second != Mode::Off) return;
-        const auto& unit = ctx.thermal.getNode(choices.front().first);
-        if (ctx.thermal.getNode(unit.set_node).current_t > std::get<1>(*unit.auto_setpoints)) {
-            choices.front().second = Mode::Cooling;
+    // Select all violated bounds from one free solution. Leave the actual
+    // OFF-to-ON transitions, timing guards and airflow to normal control.
+    void selectBoundaries(simulation::Context& ctx, std::size_t iteration) {
+        if (iteration || !freeStart) return;
+        freeStart = false;
+        if (reconsider(ctx)) {
+            restart = false;
             apply(ctx);
         }
     }
@@ -661,7 +664,7 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
             }
             runDecoupledHumidityStep(innerCtx, initial, iteration, &heatSources);
 
-            band.selectCooling(ctx, iteration);
+            band.selectBoundaries(ctx, iteration);
             const std::string airconMeta =
                 simulation::appendLoopMeta(ctx.meta, loopIndex1Based);
             auto airconCtx = simulation::makeAirconIterationContext(ctx, airconMeta);
@@ -824,8 +827,8 @@ static void solveSelectedModes(simulation::Context& ctx, TimestepResult& timeste
         start.restore(ctx);
         bandControl.apply(ctx);
     };
-    bool ordinaryHeating = false;
-    bool canRetryOppositeOutlet = bandControl.freeDuct;
+    bool ordinaryHeating = bandControl.freeStart && !constants.airconRestartBandExplicit;
+    bool canRetryOppositeOutlet = bandControl.freeStart && airconController.getAirconKeys().size() == 1;
     if (constants.temperatureCalc) {
         for (const auto& key : airconController.getAirconKeys()) {
             const auto& node = thermalNetwork.getNode(key);
@@ -944,7 +947,9 @@ static void solveSelectedModes(simulation::Context& ctx, TimestepResult& timeste
                 event["retry_error"] = error.what();
                 retries.record(std::move(event));
             }
-            if (error.code() != simulation::ErrorCode::AirconMaxIterations || outletRetried || i + 1 == bandCount) {
+            if (error.code() != simulation::ErrorCode::AirconMaxIterations || outletRetried || i + 1 == bandCount ||
+                std::none_of(airconController.getAirconKeys().begin(), airconController.getAirconKeys().end(),
+                    [&](const auto& key) { return thermalNetwork.getNode(key).current_mode == AirconRequestedMode::Heating; })) {
                 metrics->timestepRetryDiagnostics = std::move(retries);
                 throw;
             }
