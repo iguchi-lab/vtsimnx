@@ -2,6 +2,7 @@
 
 #include "core/coupling_options.h"
 #include "aircon/aircon_airflow.h"
+#include "aircon/aircon_capacity.h"
 #include "types/aircon_control_state.h"
 
 #include <algorithm>
@@ -88,8 +89,9 @@ public:
         const double minimum = spec->getMinProcess(mode).value_or(0.);
         if (!(rated > minimum && minimum > 0.)) return false;
         auto* fan = findFan(ventilation, ac);
-        if (!fan || !(fan->q_max / fan->q_max_rated > minimum/rated + kFanTrialRatioTol)) return false;
-        restartSpeed_ = minimum/rated;
+        const double floor = projectRunningFan(0., minimum, rated).load / rated;
+        if (!fan || !(fan->q_max / fan->q_max_rated > floor + kFanTrialRatioTol)) return false;
+        restartSpeed_ = floor;
         return true;
     }
 
@@ -111,7 +113,7 @@ public:
                  double watts, std::ostream& logs) {
         if (exhausted_) return false;
         if (!setpoint(ac) || ac.current_mode != AirconRequestedMode::Cooling ||
-            !(-ac.required_heat_w > onoff::kLoadDeadbandW) || !std::isfinite(watts)) {
+            !std::isfinite(watts)) {
             if (active_) cancel();
             return false;
         }
@@ -122,12 +124,18 @@ public:
         const double limit = 1000.*spec->getCapacity("cooling","max").value_or(rated/1000.);
         if (!(rated > minimum && minimum > 0. && limit > minimum) ||
             !std::isfinite(rated + minimum + limit)) { cancel(); return false; }
-        if (!active_ && watts <= limit) return false;
+        const double demand = -ac.required_heat_w;
+        const auto state = capacity::dutyState(demand, onoff::kLoadDeadbandW, watts, limit);
+        if (state == AirconControlState::Off) {
+            if (active_) cancel();
+            return false;
+        }
+        if (!active_ && state != AirconControlState::CapacityLimited) return false;
         auto* fan = findFan(ventilation, ac);
         if (!fan) { cancel(); return false; }
         const double speed = fan->q_max / fan->q_max_rated;
-        const double floor = std::clamp(-ac.required_heat_w, minimum, rated)/rated;
-        const double upper = std::min(1., limit/rated);
+        const double floor = projectRunningFan(demand, minimum, rated).load/rated;
+        const double upper = projectRunningFan(limit, minimum, rated).load/rated;
         if (!(speed > 0. && speed <= upper+1e-8) ||
             (active_ && std::abs(speed-requested_) > 1e-7)) {
             cancel();
