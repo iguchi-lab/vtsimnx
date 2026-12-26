@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import gzip
 import json
+import threading
 import time
 from typing import Any
 
@@ -33,6 +34,20 @@ class RunCalcAPIError(RuntimeError):
         self.status_code = status_code
         self.detail = detail
         self.response = response
+
+
+class RunStopped(RunCalcAPIError):
+    """呼び出し側が待つのをやめた。"""
+
+
+def server_info(base_url: str, api_key: str | None) -> dict[str, Any]:
+    """GET /version の内容。古いサーバーなどで読めなければ空の dict。接続できなければ例外。"""
+    resp = requests.get(base_url.rstrip("/") + "/version", headers=_api_key_headers(api_key), timeout=10.0)
+    try:
+        body = resp.json() if resp.status_code == 200 else {}
+    except ValueError:
+        return {}
+    return body if isinstance(body, dict) else {}
 
 
 def _format_http_error(resp: requests.Response, *, endpoint: str = "/runs") -> RunCalcAPIError:
@@ -200,16 +215,19 @@ def _submit_and_wait(
     api_key: str | None = None,
     poll_interval: float = 1.0,
     profile_out: dict[str, Any] | None = None,
+    stop: threading.Event | None = None,
 ) -> dict[str, Any]:
     """
     POST /runs → GET /runs/{id} ポーリング → GET /runs/{id}/result。
-    timeout はポーリング打ち切り時間（秒）。
+    timeout はポーリング打ち切り時間（秒）。stop が立ったら、この呼び出しで作った計算を取り消す。
     """
     root = base_url.rstrip("/")
     auth_headers = _api_key_headers(api_key)
     poll_interval = max(0.05, float(poll_interval))
     deadline = time.perf_counter() + float(timeout)
 
+    if stop is not None and stop.is_set():
+        raise RunStopped("stopped before the run was sent", status_code=None, detail={"code": "stopped"})
     resp, submit_profile = _post_json(
         root + "/runs",
         payload=payload,
@@ -228,10 +246,19 @@ def _submit_and_wait(
         raise TypeError(f"/runs response missing run_id: {submit_body!r}")
 
     with requests.Session() as session:
-        return _wait_for_run(root, run_id, session=session, auth_headers=auth_headers,
-                             deadline=deadline, timeout=timeout, poll_interval=poll_interval,
-                             initial_status=submit_body.get("status"), submit_profile=submit_profile,
-                             profile_out=profile_out)
+        try:
+            return _wait_for_run(root, run_id, session=session, auth_headers=auth_headers,
+                                 deadline=deadline, timeout=timeout, poll_interval=poll_interval,
+                                 initial_status=submit_body.get("status"), submit_profile=submit_profile,
+                                 profile_out=profile_out, stop=stop)
+        except RunStopped:
+            # 200 は、同じ入力の計算がすでにあり、それを待っていたことを示す。ほかの利用者の計算は止めない
+            if resp.status_code == 202:
+                try:
+                    session.delete(f"{root}/runs/{run_id}", headers=auth_headers, timeout=10.0)
+                except requests.RequestException:
+                    pass
+            raise
 
 
 def _run_http_error(resp: requests.Response, *, run_id: str, endpoint: str) -> RunCalcAPIError:
@@ -282,7 +309,7 @@ def wait_for_run(base_url: str, run_id: str, *, timeout: float = 3600.0,
 
 
 def _wait_for_run(root, run_id, *, session, auth_headers, deadline, timeout,
-                  poll_interval, initial_status, submit_profile, profile_out):
+                  poll_interval, initial_status, submit_profile, profile_out, stop=None):
     poll_count = 0
     started = time.perf_counter()
     status_url = f"{root}/runs/{run_id}"
@@ -367,7 +394,11 @@ def _wait_for_run(root, run_id, *, session, auth_headers, deadline, timeout,
                 status_code=None,
                 detail={"code": "timeout", "run_id": run_id, "status": last_status},
             )
-        time.sleep(sleep_for)
+        if stop is None:
+            time.sleep(sleep_for)
+        elif stop.wait(sleep_for):
+            raise RunStopped(f"stopped waiting for run {run_id}", status_code=None,
+                             detail={"code": "stopped", "run_id": run_id})
 
 
 __all__ = [

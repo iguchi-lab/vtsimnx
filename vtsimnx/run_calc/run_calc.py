@@ -1,5 +1,6 @@
 import json
 import os
+import threading
 import time
 import warnings
 from dataclasses import dataclass, field
@@ -399,7 +400,35 @@ def run_calc(
         レスポンスの warnings は ``warnings.warn`` でも通知する。
     """
     return_result = _resolve_as_result(as_result=as_result, with_dataframes=with_dataframes)
+    resp_json, config, client_profile, api_key = _send_and_wait(
+        base_url, config_json, output_path, compress_request=compress_request, timeout=timeout, api_key=api_key,
+        request_output_path=request_output_path, use_legacy_run=use_legacy_run, poll_interval=poll_interval,
+        unknown_keys=unknown_keys,
+    )
+    _emit_response_warnings(resp_json, stacklevel=2)
 
+    if not return_result:
+        return resp_json
+
+    return _make_result(resp_json, base_url=base_url, config=config, api_key=api_key,
+                        raise_on_error=raise_on_error, client_profile=client_profile)
+
+
+def _send_and_wait(
+    base_url: str,
+    config_json: Union[dict[str, Any], str, Path],
+    output_path: str | None = None,
+    *,
+    compress_request: bool = True,
+    timeout: float,
+    api_key: str | None,
+    request_output_path: Union[str, Path] | None = None,
+    use_legacy_run: bool = False,
+    poll_interval: float,
+    unknown_keys: str,
+    stop: threading.Event | None = None,
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], str | None]:
+    """入力を整えて送り、応答を待つ。(応答, 送信した config, 計時, 使った API キー) を返す。"""
     client_profile: dict[str, Any] = {}
     t_total0 = time.perf_counter()
 
@@ -463,6 +492,7 @@ def run_calc(
             api_key=api_key,
             poll_interval=poll_interval,
             profile_out=http_profile,
+            stop=stop,
         )
     t_post1 = time.perf_counter()
     client_profile.update(http_profile)
@@ -473,14 +503,7 @@ def run_calc(
         _write_json(output_path, resp_json)
     t_total1 = time.perf_counter()
     client_profile["run_calc_total_ms"] = (t_total1 - t_total0) * 1000.0
-
-    _emit_response_warnings(resp_json, stacklevel=2)
-
-    if not return_result:
-        return resp_json
-
-    return _make_result(resp_json, base_url=base_url, config=config_json, api_key=api_key,
-                        raise_on_error=raise_on_error, client_profile=client_profile)
+    return resp_json, config_json, client_profile, api_key
 
 
 def wait_for_run(

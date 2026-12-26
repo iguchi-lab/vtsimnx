@@ -78,6 +78,41 @@ print(vt.get_version())
 
 ## experimental
 
+### 複数の条件を並列に計算する（`run_many`）
+
+`run_many` は、条件を並列に計算し、終わったものから順に返す。終わった条件からファイルへ保存しておけば、途中で止めても、済んだ分は残る。
+
+```python
+from pathlib import Path
+import vtsimnx as vt
+
+out = Path("results")
+out.mkdir(exist_ok=True)
+
+def make_case(gap):
+    """必要になったときに入力を作る。"""
+    return lambda: build_input_data(gap_scale=gap)
+
+cases = {f"gap{gap}": make_case(gap) for gap in (0, 0.5, 1, 2, 4, 8)}
+# 保存済みの条件を除くと、続きから再開できる
+todo = {name: case for name, case in cases.items() if not (out / f"{name}.csv").exists()}
+
+for case in vt.run_many(base_url, todo):
+    if not case.ok:
+        print(case.name, "失敗:", case.error)
+        continue
+    case.result.get_series_df("aircon_power").to_csv(out / f"{case.name}.csv")
+    print(case.name, "完了")
+```
+
+- `cases` は `{名前: config}` か `(名前, config)` の並び。config には、`run_calc` と同じ dict・ファイルのほか、config を返す引数なしの関数を渡せる。関数は投入の直前に1件ずつ呼ぶので、条件が多くても、全条件の入力を同時にメモリへ置かずに済む。
+- 失敗した条件は `case.error` に例外が入り、ほかの条件は続ける。ループを途中で抜けると、残りの計算を取り消す。
+- 同時に計算する数は、サーバーの `VTSIMNX_MAX_WORKERS`（既定1）で決まる。計算機のコア数を目安に設定する。`parallel` は同時に投入する件数で、既定は `VTSIMNX_MAX_WORKERS` に、次に始める1件を加えた数。
+- 年間計算の全出力は1条件で約450 MBになる。サーバーは成果物の合計が上限（`VTSIMNX_ARTIFACT_MAX_TOTAL_BYTES`、既定50 GB）を超えると古いものから消すので、条件が多いときは `simulation.output_selection` で系列を絞り、必要な系列はループの中で取得する。
+- `case.result.config` には、日時の復元に使う `simulation` だけを残す。
+
+### その他
+
 日射・快適性・I/O・材料・スケジュールなど。トップレベル再エクスポートは互換のため残していますが、
 本番コードでは可能な限りサブモジュールから import してください。
 
