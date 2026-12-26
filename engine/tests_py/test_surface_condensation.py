@@ -317,7 +317,7 @@ def test_slow_bulk_and_film_convergence(tmp_path, surface_ua, twin):
     bulk = metrics["room_condensation"]
     assert bulk and {e["surface"] for e in films} == set(surfaces)
     if twin:
-        assert metrics["room_condensation_corrections"] <= 64
+        assert metrics["room_condensation_corrections"] < 32
         rates = {e["surface"]: e["kg_s"] for e in films}
         np.testing.assert_allclose(rates["surface"], rates["north"], rtol=0, atol=1e-12)
     assert np.all(x <= humidity_ratio_from_rh(t, 100))

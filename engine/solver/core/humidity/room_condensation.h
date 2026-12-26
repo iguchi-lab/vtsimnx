@@ -233,7 +233,11 @@ private:
             }
             if (!constrained) break;
         }
-        delta *= responseRelaxation(active, jac, errors, fixed);
+        // A constrained drain must reach zero exactly. Damping its rate
+        // would leave a spurious positive bulk drain on unsaturated air.
+        const double alpha = responseRelaxation(active, jac, errors, fixed);
+        for (Eigen::Index j = 0; j < size; ++j)
+            delta[j] = fixed[j] ? -rates[j] : alpha * delta[j];
     }
 
     bool applyDrainSteps(const Graph& graph, const std::vector<Drain*>& active,
