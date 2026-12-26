@@ -1,0 +1,44 @@
+name: Build v260 profiling and compiler variants
+on:
+  push:
+    branches: [validation/823-detail]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [profile]
+    env:
+      KIND: ${{ matrix.kind }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        if: matrix.kind == 'pgo'
+        with:
+          name: pinned-tokyo-weather
+          run-id: 50784201444
+          github-token: ${{ github.token }}
+          path: .
+      - run: bash engine/scripts/install_solver_apt_deps.sh
+      - run: |
+          set -eu
+          build() {
+            cmake -S engine/solver -B build -DCMAKE_BUILD_TYPE=Release -DVTSIMNX_BUILD_CPP_TESTS=OFF "$@"
+            /usr/bin/time -f 'BUILD_TIME %e %M' cmake --build build -j"$(nproc)" --target vtsimnx_solver
+          }
+          cp scripts/detail823.cpp engine/solver/simulation_inner_coupling.cpp
+          build
+          ls -l engine/build/vtsimnx_solver
+      - uses: actions/upload-artifact@v4
+        with:
+          name: solver-${{ matrix.kind }}
+          path: engine/build/vtsimnx_solver
