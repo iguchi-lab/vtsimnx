@@ -218,13 +218,14 @@ void VentilationNetwork::updateNodePressures(const PressureMap& pressureMap) {
     }
 }
 
-void VentilationNetwork::syncTemperaturesFromThermalNetwork(const ThermalNetwork& thermalNetwork) {
+void VentilationNetwork::syncTemperaturesFromThermalNetwork(const ThermalNetwork& thermalNetwork,
+                                                            bool calculatedOnly) {
     const auto& tKeyToV = thermalNetwork.getKeyToVertex();
     const auto& tGraph = thermalNetwork.getGraph();
     for (auto v : graph.vertices()) {
         const std::string& key = graph[v].key;
         auto it = tKeyToV.find(key);
-        if (it != tKeyToV.end()) {
+        if (it != tKeyToV.end() && (!calculatedOnly || tGraph[it->second].calc_t)) {
             graph[v].current_t = tGraph[it->second].current_t;
         }
     }

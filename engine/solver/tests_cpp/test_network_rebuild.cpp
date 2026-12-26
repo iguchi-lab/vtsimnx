@@ -1,3 +1,4 @@
+#include <cmath>
 #include <limits>
 #include <iostream>
 #include <sstream>
@@ -6,6 +7,7 @@
 #include <algorithm>
 #include <vector>
 
+#include "simulation_runner_helpers.h"
 #include "network/thermal_network.h"
 #include "network/ventilation_network.h"
 
@@ -89,6 +91,41 @@ int main() {
     const std::vector<EdgeProperties> thEdges = {makeThermalEdge("T_A->B", "A", "B")};
 
     {
+        // The thermal graph includes a wall and has a different vertex order.
+        ThermalNetwork thermal;
+        VentilationNetwork vent;
+        auto boundary = makeNode("B");
+        boundary.calc_t = false;
+        thermal.buildFromData({boundary, makeNode("wall"), makeNode("A")},
+                              {thEdges.front(), makeThermalEdge("A->wall", "A", "wall")},
+                              ventEdges, constants, logs);
+        vent.buildFromData(nodes, ventEdges, constants, logs);
+        auto& graph = thermal.getGraph();
+        std::vector<double> before;
+        simulation::detail::capturePrevTempsByVertex(graph, before);
+        thermal.getNode("A").current_t = 28.;
+        thermal.getNode("B").current_t = 11.;
+        thermal.getNode("wall").current_t = 24.;
+        auto change = simulation::detail::calculateTemperatureChangeByVertex(graph, before);
+        simulation::detail::relaxTemperatureByVertex(graph, before, .5, change);
+        expectTrue(change.maxChange == 9. && change.signedChange == -9. &&
+                   graph[change.dominant].key == "B", "prescribed boundary remains in convergence");
+        expectTrue(!change.unphysicalTemperature, "valid mixed trial");
+        vent.syncTemperaturesFromThermalNetwork(thermal, true);
+        expectTrue(vent.getNode("A").current_t == 24. && vent.getNode("B").current_t == 20. &&
+                   thermal.getNode("wall").current_t == 22., "only calculated temperatures mixed");
+        thermal.getNode("A").current_t = std::numeric_limits<double>::quiet_NaN();
+        expectTrue(simulation::detail::calculateTemperatureChangeByVertex(graph, before).unphysicalTemperature,
+                   "nonfinite solved temperature rejected");
+        simulation::detail::restoreTemperaturesByVertex(graph, before);
+        vent.syncTemperaturesFromThermalNetwork(thermal, true);
+        expectTrue(vent.getNode("A").current_t == 20. && thermal.getNode("wall").current_t == 20. &&
+                   thermal.getNode("B").current_t == 11., "rollback preserves boundary");
+        vent.syncTemperaturesFromThermalNetwork(thermal);
+        expectTrue(vent.getNode("B").current_t == 11., "full synchronization includes boundary");
+    }
+
+    {
         ThermalNetwork thermal;
         VentilationNetwork vent;
         auto reversedNodes = nodes;
@@ -118,6 +155,15 @@ int main() {
         check(out.heatRateRadiation, thermal.collectHeatRateValuesRadiation());
         check(out.heatRateCapacity, thermal.collectHeatRateValuesCapacity());
         check(out.pressure, vent.collectPressureValues());
+        std::vector<double> snapshot;
+        vent.capturePressureValues(snapshot);
+        expectTrue(snapshot == vent.collectPressureValues(), "pressure snapshot order");
+        vg[0].current_p = 2.;
+        expectTrue(simulation::detail::calculatePressureChange(vent, snapshot) == 2. + 0.123456789,
+                   "ordered pressure change");
+        snapshot.clear();
+        expectTrue(std::isinf(simulation::detail::calculatePressureChange(vent, snapshot)),
+                   "incomplete snapshot cannot converge");
         check(out.flowRate, vent.collectFlowRateValues());
         check(out.massFlowRate, vent.collectMassFlowRateValues());
         vent.collectVentilationSeries(out, false, false);

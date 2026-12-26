@@ -29,38 +29,28 @@ void convertDoublesToF32(std::vector<float>& dst, const std::vector<double>& src
     writeOutputSeries(dst, src.size(), [&](std::size_t i) { return src[i]; });
 }
 
-double calculateMaxAbsDiff(const std::vector<double>& oldValues, const std::vector<double>& newValues) {
+double calculatePressureChange(const VentilationNetwork& vent, const std::vector<double>& previous) {
     simulation::data_profile::Timer dataTimer(simulation::data_profile::Phase::Convergence);
-    const size_t n = std::min(oldValues.size(), newValues.size());
+    const auto& vertices = vent.pressureVerticesInKeyOrder();
+    if (previous.size() != vertices.size()) return std::numeric_limits<double>::infinity();
+    const auto& graph = vent.getGraph();
     double maxChange = 0.0;
-    for (size_t i = 0; i < n; ++i) {
-        maxChange = std::max(maxChange, std::abs(newValues[i] - oldValues[i]));
-    }
-    // サイズ不一致は設計上想定しないが、念のため差分を「大きい」とみなす
-    if (oldValues.size() != newValues.size()) {
-        maxChange = std::max(maxChange, std::numeric_limits<double>::infinity());
-    }
+    for (size_t i = 0; i < vertices.size(); ++i)
+        maxChange = std::max(maxChange, std::abs(graph[vertices[i]].current_p - previous[i]));
     return maxChange;
 }
 
-double calculateTemperatureChangeByVertex(const Graph& graph, const std::vector<double>& prevTemps,
-                                          std::size_t* dominant, double* signedDelta, bool* unphysical) {
-    if (unphysical) *unphysical = false;
+TemperatureChange calculateTemperatureChangeByVertex(const Graph& graph, const std::vector<double>& prevTemps) {
     simulation::data_profile::Timer dataTimer(simulation::data_profile::Phase::Convergence);
-    double maxChange = 0.0;
+    TemperatureChange change;
     for (auto v : graph.vertices()) {
-        const size_t idx = static_cast<size_t>(v);
-        if (idx >= prevTemps.size()) continue;
-        if (unphysical && graph[v].calc_t && couplingTemperatureUnphysical(graph[v].current_t))
-            *unphysical = true;
-        const double delta = graph[v].current_t - prevTemps[idx];
-        if (std::abs(delta) > maxChange) {
-            maxChange = std::abs(delta);
-            if (dominant) *dominant = idx;
-            if (signedDelta) *signedDelta = delta;
-        }
+        if (v >= prevTemps.size()) continue;
+        const auto& node = graph[v];
+        if (node.calc_t && couplingTemperatureUnphysical(node.current_t))
+            change.unphysicalTemperature = true;
+        change.observe(v, node.current_t - prevTemps[v]);
     }
-    return maxChange;
+    return change;
 }
 
 bool humidityCouplingActive(const SimulationConstants& constants) {
@@ -238,22 +228,10 @@ double couplingTemperatureRelaxation(double configured,
     return alpha;
 }
 
-void restoreTemperaturesByVertex(Graph& graph,
-                                 VentilationNetwork& ventNetwork,
-                                 const std::vector<double>& prevTemps) {
+void restoreTemperaturesByVertex(Graph& graph, const std::vector<double>& prevTemps) {
     simulation::data_profile::Timer dataTimer(simulation::data_profile::Phase::StateRestore);
-    const auto& vKeyToV = ventNetwork.getKeyToVertex();
-    auto& vGraph = ventNetwork.getGraph();
-    for (auto v : graph.vertices()) {
-        const size_t idx = static_cast<size_t>(v);
-        if (idx >= prevTemps.size()) continue;
-        if (!graph[v].calc_t) continue;
-        graph[v].current_t = prevTemps[idx];
-        const auto itV = vKeyToV.find(graph[v].key);
-        if (itV != vKeyToV.end()) {
-            vGraph[itV->second].current_t = prevTemps[idx];
-        }
-    }
+    for (auto v : graph.vertices())
+        if (v < prevTemps.size() && graph[v].calc_t) graph[v].current_t = prevTemps[v];
 }
 
 bool anyUnphysicalCalcTemperature(const Graph& graph) {
@@ -281,24 +259,12 @@ void invalidateAirconRequiredHeat(Graph& graph) {
     }
 }
 
-void relaxTemperatureByVertex(Graph& graph,
-                              VentilationNetwork& ventNetwork,
-                              const std::vector<double>& prevTemps,
-                              double relaxation) {
-    if (!(relaxation > 0.0) || relaxation >= 1.0) return;
-    const auto& vKeyToV = ventNetwork.getKeyToVertex();
-    auto& vGraph = ventNetwork.getGraph();
-    const double alpha = std::min(1.0, std::max(0.0, relaxation));
+void relaxTemperatureByVertex(Graph& graph, const std::vector<double>& prevTemps, double alpha,
+                              TemperatureChange& change) {
     for (auto v : graph.vertices()) {
-        const size_t idx = static_cast<size_t>(v);
-        if (idx >= prevTemps.size()) continue;
-        if (!graph[v].calc_t) continue;
-        const double mixed = prevTemps[idx] + alpha * (graph[v].current_t - prevTemps[idx]);
-        graph[v].current_t = mixed;
-        const auto itV = vKeyToV.find(graph[v].key);
-        if (itV != vKeyToV.end()) {
-            vGraph[itV->second].current_t = mixed;
-        }
+        if (v >= prevTemps.size() || !graph[v].calc_t) continue;
+        graph[v].current_t = prevTemps[v] + alpha * (graph[v].current_t - prevTemps[v]);
+        change.observe(v, graph[v].current_t - prevTemps[v]);
     }
 }
 

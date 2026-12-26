@@ -14,10 +14,23 @@ namespace simulation {
 namespace detail {
 
 void convertDoublesToF32(std::vector<float>& dst, const std::vector<double>& src);
-double calculateMaxAbsDiff(const std::vector<double>& oldValues, const std::vector<double>& newValues);
-double calculateTemperatureChangeByVertex(const Graph& graph, const std::vector<double>& prevTemps,
-                                          std::size_t* dominant = nullptr, double* signedDelta = nullptr,
-                                          bool* unphysical = nullptr);
+double calculatePressureChange(const VentilationNetwork& vent, const std::vector<double>& previous);
+
+struct TemperatureChange {
+    bool unphysicalTemperature = false;
+    std::size_t dominant = 0;
+    double signedChange = 0.;
+    double maxChange = 0.;
+
+    void observe(Vertex v, double delta) {
+        if (std::abs(delta) > maxChange) {
+            maxChange = std::abs(delta);
+            dominant = v;
+            signedChange = delta;
+        }
+    }
+};
+TemperatureChange calculateTemperatureChangeByVertex(const Graph& graph, const std::vector<double>& prevTemps);
 
 // 単一空調の連成反復で大きな温度差がゆっくり減衰する二周期を検出する。
 // 許容値付近の振動検出や圧力の精密化とは独立に、次の温度更新だけを緩和する。
@@ -152,13 +165,9 @@ void relaxHumidityByVertex(Graph& graph,
                            VentilationNetwork& ventNetwork,
                            const HumiditySnapshot& samples,
                            double relaxation);
-void relaxTemperatureByVertex(Graph& graph,
-                              VentilationNetwork& ventNetwork,
-                              const std::vector<double>& prevTemps,
-                              double relaxation);
-void restoreTemperaturesByVertex(Graph& graph,
-                                 VentilationNetwork& ventNetwork,
-                                 const std::vector<double>& prevTemps);
+void relaxTemperatureByVertex(Graph& graph, const std::vector<double>& prevTemps, double alpha,
+                              TemperatureChange& change);
+void restoreTemperaturesByVertex(Graph& graph, const std::vector<double>& prevTemps);
 void invalidateAirconRequiredHeat(Graph& graph);
 // 圧力–温度 Picard の温度緩和係数。configured を上限にし、
 // 許容誤差の10倍を超え前反復から減らないとき 0.5、1回の混合変化は 20K まで。
