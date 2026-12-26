@@ -34,6 +34,8 @@
 | 入力 JSON の意味を理解し、組み立てる | [入力JSONの組み立て](ai_input_guide.md) |
 | GitHub の URL を AI に渡してモデルを作らせる | [モデル作成を AI に頼むとき](ai_authoring.md) |
 | Python から最小計算を動かす | [クイックスタート](builder_input_quickstart.md) → [examples](../examples/README.md) |
+| 換気・熱・湿気・空調を例題で学ぶ | [18教材のチュートリアル](../tutorials/README.md) |
+| 標準住宅を計算する | [標準住宅の計算例](vs_simheat_example.md) |
 | キーと単位を確認する | [項目一覧（自動生成）](../engine/docs/raw_config_fields.md) / [ノード／枝の早見表](node_branch_schema.md) / [単位](units.md) |
 | 壁・空調・換気などを足す | 下の機能ガイド |
 | 項目の定義を厳密に確認する | [項目一覧（自動生成）](../engine/docs/raw_config_fields.md) / [builder の展開規則](../engine/docs/builder_json.md) |
@@ -68,7 +70,7 @@
 | [`room_ac_catalog.md`](room_ac_catalog.md) / [`duct_central_catalog.md`](duct_central_catalog.md) / [`erv_catalog.md`](erv_catalog.md) | 匿名化した機器仕様（ルームエアコン・全館空調・熱交換換気） |
 | [`schedule_usage.md`](schedule_usage.md) | 8760 スケジュール |
 | [`archenv_comfort_nocturnal_wind_usage.md`](archenv_comfort_nocturnal_wind_usage.md) | 風圧・夜間放射・地盤・PMV |
-| [`vs_simheat_example.md`](vs_simheat_example.md) | 標準住宅の基本ケース（AC4台）・SimHeat 比較（単室 ideal_room_load 含む） |
+| [`vs_simheat_example.md`](vs_simheat_example.md) | 標準住宅の計算例の一覧、基本ケース（AC4台）の組み立て、SimHeat との比較、単室 ideal_room_load |
 | [`building_environment_engineering_basics.md`](building_environment_engineering_basics.md) | 建築環境の背景 |
 
 ## 方針

@@ -76,6 +76,30 @@ def series_summary_for_log(value: Any) -> str:
     return f"scalar[{value}]"
 
 
+def normalize_number_or_series(value: Any, *, error_prefix: str) -> Any:
+    """
+    number または array<number> に正規化する。
+    numpy/pandas 等は list へ直し、配列要素とスカラーは float にする。
+    """
+    from .validate_common import ConfigFileError
+
+    v = convert_to_json_compatible(value)
+    if isinstance(v, (list, tuple, np.ndarray)):
+        out: list[float] = []
+        for x in list(v):
+            try:
+                out.append(float(x))
+            except Exception as cause:
+                raise ConfigFileError(
+                    f"{error_prefix} must be number or array<number>, got element {x!r}"
+                ) from cause
+        return out
+    try:
+        return float(v)
+    except Exception as cause:
+        raise ConfigFileError(f"{error_prefix} must be number or array<number>, got {value!r}") from cause
+
+
 def convert_numeric_values(
     obj: Any,
     *,

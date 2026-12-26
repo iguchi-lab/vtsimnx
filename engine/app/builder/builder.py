@@ -158,6 +158,37 @@ def _write_output_json_if_needed(validated: dict[str, Any], output_path: str | N
     logger.info(f"設定データを {output_path} に出力しました")
 
 
+def _option_kwargs(
+    *,
+    add_surface: bool | None,
+    add_aircon: bool | None,
+    add_heat_recovery_vent: bool | None,
+    add_capacity: bool | None,
+    add_moisture_capacity: bool | None,
+    add_surface_solar: bool | None,
+    add_surface_nocturnal: bool | None,
+    add_surface_radiation: bool | None,
+    add_surface_radiation_exclude_glass: bool | None,
+    surface_layer_method: str | None,
+    response_method: str | None,
+    response_terms: int | None,
+) -> dict[str, Any]:
+    return {
+        "add_surface": add_surface,
+        "add_aircon": add_aircon,
+        "add_heat_recovery_vent": add_heat_recovery_vent,
+        "add_capacity": add_capacity,
+        "add_moisture_capacity": add_moisture_capacity,
+        "add_surface_solar": add_surface_solar,
+        "add_surface_nocturnal": add_surface_nocturnal,
+        "add_surface_radiation": add_surface_radiation,
+        "add_surface_radiation_exclude_glass": add_surface_radiation_exclude_glass,
+        "surface_layer_method": surface_layer_method,
+        "response_method": response_method,
+        "response_terms": response_terms,
+    }
+
+
 def _build_core(
     raw_config: dict[str, Any],
     *,
@@ -178,7 +209,7 @@ def _build_core(
     build_stats_out: list | None = None,
     unknown_keys: str = "strip",
 ) -> tuple[dict[str, Any], list[str], list[Any] | None]:
-    from app.builder.validate import use_unknown_keys_mode
+    from .validate import use_unknown_keys_mode
 
     start = time.perf_counter()
     build_counts: tuple[int, int, int] | None = None  # (nodes, thermal_branches, ventilation_branches)
@@ -186,18 +217,20 @@ def _build_core(
         raw = fast_deepcopy(raw_config)
         options = BuildOptions.resolve(
             raw,
-            add_surface=add_surface,
-            add_aircon=add_aircon,
-            add_heat_recovery_vent=add_heat_recovery_vent,
-            add_capacity=add_capacity,
-            add_moisture_capacity=add_moisture_capacity,
-            add_surface_solar=add_surface_solar,
-            add_surface_nocturnal=add_surface_nocturnal,
-            add_surface_radiation=add_surface_radiation,
-            add_surface_radiation_exclude_glass=add_surface_radiation_exclude_glass,
-            surface_layer_method=surface_layer_method,
-            response_method=response_method,
-            response_terms=response_terms,
+            **_option_kwargs(
+                add_surface=add_surface,
+                add_aircon=add_aircon,
+                add_heat_recovery_vent=add_heat_recovery_vent,
+                add_capacity=add_capacity,
+                add_moisture_capacity=add_moisture_capacity,
+                add_surface_solar=add_surface_solar,
+                add_surface_nocturnal=add_surface_nocturnal,
+                add_surface_radiation=add_surface_radiation,
+                add_surface_radiation_exclude_glass=add_surface_radiation_exclude_glass,
+                surface_layer_method=surface_layer_method,
+                response_method=response_method,
+                response_terms=response_terms,
+            ),
         )
 
         output_json = _build_output_json(raw, options=options)
@@ -259,18 +292,20 @@ def build_config_with_warnings(
         validated, warnings, _details = _build_core(
             raw_config,
             output_path=output_path,
-            add_surface=add_surface,
-            add_aircon=add_aircon,
-            add_heat_recovery_vent=add_heat_recovery_vent,
-            add_capacity=add_capacity,
-            add_moisture_capacity=add_moisture_capacity,
-            add_surface_solar=add_surface_solar,
-            add_surface_nocturnal=add_surface_nocturnal,
-            add_surface_radiation=add_surface_radiation,
-            add_surface_radiation_exclude_glass=add_surface_radiation_exclude_glass,
-            surface_layer_method=surface_layer_method,
-            response_method=response_method,
-            response_terms=response_terms,
+            **_option_kwargs(
+                add_surface=add_surface,
+                add_aircon=add_aircon,
+                add_heat_recovery_vent=add_heat_recovery_vent,
+                add_capacity=add_capacity,
+                add_moisture_capacity=add_moisture_capacity,
+                add_surface_solar=add_surface_solar,
+                add_surface_nocturnal=add_surface_nocturnal,
+                add_surface_radiation=add_surface_radiation,
+                add_surface_radiation_exclude_glass=add_surface_radiation_exclude_glass,
+                surface_layer_method=surface_layer_method,
+                response_method=response_method,
+                response_terms=response_terms,
+            ),
             with_warning_details=False,
             build_stats_out=build_stats_out,
             unknown_keys=unknown_keys,
@@ -308,18 +343,20 @@ def build_config_with_warning_details(
     validated, warnings, warning_details = _build_core(
         raw_config,
         output_path=output_path,
-        add_surface=add_surface,
-        add_aircon=add_aircon,
-        add_heat_recovery_vent=add_heat_recovery_vent,
-        add_capacity=add_capacity,
-        add_moisture_capacity=add_moisture_capacity,
-        add_surface_solar=add_surface_solar,
-        add_surface_nocturnal=add_surface_nocturnal,
-        add_surface_radiation=add_surface_radiation,
-        add_surface_radiation_exclude_glass=add_surface_radiation_exclude_glass,
-        surface_layer_method=surface_layer_method,
-        response_method=response_method,
-        response_terms=response_terms,
+        **_option_kwargs(
+            add_surface=add_surface,
+            add_aircon=add_aircon,
+            add_heat_recovery_vent=add_heat_recovery_vent,
+            add_capacity=add_capacity,
+            add_moisture_capacity=add_moisture_capacity,
+            add_surface_solar=add_surface_solar,
+            add_surface_nocturnal=add_surface_nocturnal,
+            add_surface_radiation=add_surface_radiation,
+            add_surface_radiation_exclude_glass=add_surface_radiation_exclude_glass,
+            surface_layer_method=surface_layer_method,
+            response_method=response_method,
+            response_terms=response_terms,
+        ),
         with_warning_details=True,
         build_stats_out=build_stats_out,
         unknown_keys=unknown_keys,
@@ -356,17 +393,19 @@ def build_config(
     validated, _warnings = build_config_with_warnings(
         raw_config,
         output_path=output_path,
-        add_surface=add_surface,
-        add_aircon=add_aircon,
-        add_heat_recovery_vent=add_heat_recovery_vent,
-        add_capacity=add_capacity,
-        add_moisture_capacity=add_moisture_capacity,
-        add_surface_solar=add_surface_solar,
-        add_surface_nocturnal=add_surface_nocturnal,
-        add_surface_radiation=add_surface_radiation,
-        add_surface_radiation_exclude_glass=add_surface_radiation_exclude_glass,
-        surface_layer_method=surface_layer_method,
-        response_method=response_method,
-        response_terms=response_terms,
+        **_option_kwargs(
+            add_surface=add_surface,
+            add_aircon=add_aircon,
+            add_heat_recovery_vent=add_heat_recovery_vent,
+            add_capacity=add_capacity,
+            add_moisture_capacity=add_moisture_capacity,
+            add_surface_solar=add_surface_solar,
+            add_surface_nocturnal=add_surface_nocturnal,
+            add_surface_radiation=add_surface_radiation,
+            add_surface_radiation_exclude_glass=add_surface_radiation_exclude_glass,
+            surface_layer_method=surface_layer_method,
+            response_method=response_method,
+            response_terms=response_terms,
+        ),
     )
     return validated

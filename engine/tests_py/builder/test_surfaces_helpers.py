@@ -4,8 +4,8 @@ _apply_*_layer）のユニットテスト。
 """
 import pytest
 
-from app.builder.surfaces import (
-    DEFAULT_AIR_V_CAPA,
+from app.builder.surface_constants import DEFAULT_AIR_V_CAPA
+from app.builder.surface_layers import (
     _get_air_v_capa,
     _build_layer_node_dict,
     _apply_ventilated_layer,

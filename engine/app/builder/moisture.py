@@ -2,35 +2,16 @@ from __future__ import annotations
 
 from typing import Any
 
-import numpy as np
-
 from .logger import get_logger
-from .utils import convert_to_json_compatible, series_summary_for_log
+from .utils import normalize_number_or_series, series_summary_for_log
 from .validate import ConfigFileError
 
 logger = get_logger(__name__)
 
 
 def _normalize_series(value: Any, *, field: str) -> Any:
-    """
-    humidity_generation は number または array<number> を受ける。
-    - numpy/pandas 等は list へ正規化
-    - list/tuple/ndarray は list（中身はfloat化）
-    - scalar は scalar（float）
-    """
-    v = convert_to_json_compatible(value)
-    if isinstance(v, (list, tuple, np.ndarray)):
-        out: list[float] = []
-        for x in list(v):
-            try:
-                out.append(float(x))
-            except Exception as cause:
-                raise ConfigFileError(f"humidity_source.{field} must be number or array<number>, got element {x!r}") from cause
-        return out
-    try:
-        return float(v)
-    except Exception as cause:
-        raise ConfigFileError(f"humidity_source.{field} must be number or array<number>, got {value!r}") from cause
+    """humidity_generation は number または array<number> を受ける。"""
+    return normalize_number_or_series(value, error_prefix=f"humidity_source.{field}")
 
 
 def build_humidity_generation_vents(

@@ -117,7 +117,7 @@ result = vt.run_calc("http://127.0.0.1:8000", input_data)
 
 - `ConnectionError` / `ReadTimeout`
   - APIサーバー未起動、URL誤り、ポート未公開を確認してください。
-  - v1.7.5以降の `run_calc` は既定で10分待ちます。年間計算などがこれを超える場合は、計算条件を確認した上で `timeout=3600` のように秒単位で延長します。
+  - `run_calc` は既定で10分待ちます。年間計算などがこれを超える場合は、計算条件を確認した上で `timeout=3600` のように秒単位で延長します。
 - `source` / `target` の参照エラー
   - `nodes[].key` と完全一致しているかを確認してください（全角半角・大小文字含む）。
 - 時系列長の不一致
@@ -138,13 +138,13 @@ result = vt.run_calc("http://127.0.0.1:8000", input_data)
 
 ### 空調を使う場合
 
-**遠隔 set（特徴）**: `set`（制御対象室）と `in`/`out`（吸込・吹出）は分けられます。例: エアコンは階間、温度制御は LDK。階間→LDK の換気などがあれば未設置室も制御できます。詳細は `../engine/docs/aircon_control.md` 冒頭。
+**遠隔 set（特徴）**: `set`（制御対象室）と `in`/`out`（吸込・吹出）は分けられます。例: エアコンは階間、温度制御は LDK。階間→LDK の換気などがあれば未設置室も制御できます。詳細は[空調のモデルと制御 §1](aircon.md#1-空調機の接続と入力条件)。
 
 #### DUCT_CENTRAL の注意
 
-- v1.7.5ではON/OFF、能力制限、風量の順に判定し、前段が変化するたび換気・熱を解き直します。
+- 発停、能力上限、風量の順に判定し、前の段階が変わるたびに換気・熱・湿気を解き直します。条件を満たす場合は、風量（ファン速度）まで圧力・温度と同時に解きます（[解法の自動選択](../engine/docs/auto_hvac.md)）。
 - 正の `ac_spec.Q.<mode>.rtd` [kW] と `V_inner.<mode>.dsgn` [m³/s] が必要です。制御用最低能力は任意の `ac_spec.min_process`（未指定時は定格の 10%）、負荷0時の風量は任意の `vol_zero` です。詳細は[全館空調の風量制御](duct_central_airflow_control.md)を参照してください。
-- 実装の正本は `../engine/docs/aircon_control.md` と `../engine/docs/aircon_control.md` です。
+- 判定条件の規範は[仕様 第十一章](specification/11_equipment.md)、実装の説明は[空調制御](../engine/docs/aircon_control.md)です。
 
 ### 熱交換換気を使う場合
 
