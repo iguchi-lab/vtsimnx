@@ -178,7 +178,7 @@ def _build_core(
     build_stats_out: list | None = None,
     unknown_keys: str = "strip",
 ) -> tuple[dict[str, Any], list[str], list[Any] | None]:
-    from app.builder.validate import use_unknown_keys_mode
+    from .validate import use_unknown_keys_mode
 
     start = time.perf_counter()
     build_counts: tuple[int, int, int] | None = None  # (nodes, thermal_branches, ventilation_branches)

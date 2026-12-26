@@ -2,12 +2,10 @@ from __future__ import annotations
 
 from typing import Any
 
-import numpy as np
-
 from .logger import get_logger
 from .surface_constants import DEFAULT_ETA_LW
 from .surface_radiation import collect_room_side_surfaces
-from .utils import convert_to_json_compatible, series_summary_for_log
+from .utils import normalize_number_or_series, series_summary_for_log
 from .validate import ConfigFileError
 
 logger = get_logger(__name__)
@@ -48,27 +46,81 @@ def _normalize_fractions(item: dict[str, Any]) -> tuple[float, float]:
 
 
 def _normalize_heat_series(value: Any) -> Any:
-    """
-    solver は heat_generation を number または array<number> として受ける。
-    - numpy/pandas 等は list へ正規化
-    - list/tuple/ndarray は list（中身はfloat化）
-    - scalar は scalar（float）
-    """
-    v = convert_to_json_compatible(value)
-    if isinstance(v, (list, tuple, np.ndarray)):
-        out: list[float] = []
-        for x in list(v):
-            try:
-                out.append(float(x))
-            except Exception as cause:
-                raise ConfigFileError(
-                    f"heat_source.generation_rate must be number or array<number>, got element {x!r}"
-                ) from cause
-        return out
-    try:
-        return float(v)
-    except Exception as cause:
-        raise ConfigFileError(f"heat_source.generation_rate must be number or array<number>, got {value!r}") from cause
+    """solver は heat_generation を number または array<number> として受ける。"""
+    return normalize_number_or_series(value, error_prefix="heat_source.generation_rate")
+
+
+def _scale_series(value: Any, factor: float) -> Any:
+    if isinstance(value, list):
+        return [float(x) * factor for x in value]
+    return float(value) * factor
+
+
+def _series_is_nonzero(value: Any) -> bool:
+    if isinstance(value, list):
+        return any(x != 0.0 for x in value)
+    return value != 0.0
+
+
+def _append_heat_branch(
+    branches: list[dict[str, Any]],
+    *,
+    target: str,
+    generation: Any,
+    subtype: str,
+    comment: str,
+    log_message: str,
+    log_args: tuple[Any, ...],
+) -> None:
+    branch_key = f"void->{target}"
+    logger.info(log_message, branch_key, *log_args)
+    branches.append(
+        {
+            "key": branch_key,
+            "heat_generation": generation,
+            "subtype": subtype,
+            "comment": comment,
+        }
+    )
+
+
+def _append_radiation_branches(
+    branches: list[dict[str, Any]],
+    *,
+    room: str,
+    q_rad: Any,
+    surfaces: list[tuple[str, float, float]],
+    key: Any,
+) -> None:
+    """放射分を対象室の表面へ面積按分する。surfaces が無ければ室へ入れる。"""
+    if not surfaces:
+        _append_heat_branch(
+            branches,
+            target=room,
+            generation=q_rad,
+            subtype="internal_radiation",
+            comment=str(key),
+            log_message="　発熱(放射)熱ブランチ【%s】を追加します: src=void tgt=%s key=%s rate=%s (surfacesなし→室へ集約)",
+            log_args=(room, key, series_summary_for_log(q_rad)),
+        )
+        return
+
+    sum_area = sum(area for _node, area, _eta in surfaces)
+    for surf_node, area, eta_lw in surfaces:
+        frac = area / sum_area
+        q_abs = _scale_series(q_rad, frac * eta_lw)
+        _append_heat_branch(
+            branches,
+            target=surf_node,
+            generation=q_abs,
+            subtype="internal_radiation",
+            comment=f"{key} (area_fraction={frac:.6g}, eta={eta_lw:.6g})",
+            log_message=(
+                "　発熱(放射)熱ブランチ【%s】を追加します: src=void tgt=%s room=%s key=%s "
+                "rate=%s area=%.6g/%.6g frac=%.6g eta=%.6g"
+            ),
+            log_args=(surf_node, room, key, series_summary_for_log(q_abs), area, sum_area, frac, eta_lw),
+        )
 
 
 def _room_surfaces(surface_config: list[dict[str, Any]], room: str) -> list[tuple[str, float, float]]:
@@ -117,84 +169,27 @@ def build_heat_generation_branches(
 
         conv_frac, rad_frac = _normalize_fractions(item)
         q_total = _normalize_heat_series(item.get("generation_rate"))
+        q_conv = _scale_series(q_total, conv_frac)
+        q_rad = _scale_series(q_total, rad_frac)
 
-        # 係数の適用（配列/スカラー両対応）
-        def _scale(v: Any, k: float) -> Any:
-            if isinstance(v, list):
-                return [float(x) * k for x in v]
-            return float(v) * k
-
-        q_conv = _scale(q_total, conv_frac)
-        q_rad = _scale(q_total, rad_frac)
-
-        # 対流分: 室空間（ノード）へ投入
-        if (isinstance(q_conv, list) and any(x != 0.0 for x in q_conv)) or (not isinstance(q_conv, list) and q_conv != 0.0):
-            branch_key = f"void->{room}"
-            logger.info(
-                "　発熱(対流)熱ブランチ【%s】を追加します: src=void tgt=%s key=%s rate=%s",
-                branch_key,
-                room,
-                key,
-                series_summary_for_log(q_conv),
-            )
-            branches.append(
-                {
-                    "key": branch_key,
-                    "heat_generation": q_conv,
-                    "subtype": "internal_convection",
-                    "comment": str(key),
-                }
+        if _series_is_nonzero(q_conv):
+            _append_heat_branch(
+                branches,
+                target=room,
+                generation=q_conv,
+                subtype="internal_convection",
+                comment=str(key),
+                log_message="　発熱(対流)熱ブランチ【%s】を追加します: src=void tgt=%s key=%s rate=%s",
+                log_args=(room, key, series_summary_for_log(q_conv)),
             )
 
-        # 放射分: 対象室の表面へ面積按分（surfaces が無ければ室へ）
         surfaces = _room_surfaces(surface_config, room)
         if surfaces:
             sum_area = sum(a for _k, a, _eta in surfaces)
             if sum_area <= 0.0:
                 surfaces = []
-        if (isinstance(q_rad, list) and any(x != 0.0 for x in q_rad)) or (not isinstance(q_rad, list) and q_rad != 0.0):
-            if not surfaces:
-                branch_key = f"void->{room}"
-                logger.info(
-                    "　発熱(放射)熱ブランチ【%s】を追加します: src=void tgt=%s key=%s rate=%s (surfacesなし→室へ集約)",
-                    branch_key,
-                    room,
-                    key,
-                    series_summary_for_log(q_rad),
-                )
-                branches.append(
-                    {
-                        "key": branch_key,
-                        "heat_generation": q_rad,
-                        "subtype": "internal_radiation",
-                        "comment": str(key),
-                    }
-                )
-            else:
-                for surf_node, area, eta_lw in surfaces:
-                    frac = area / sum_area
-                    branch_key = f"void->{surf_node}"
-                    q_abs = _scale(q_rad, frac * eta_lw)
-                    logger.info(
-                        "　発熱(放射)熱ブランチ【%s】を追加します: src=void tgt=%s room=%s key=%s rate=%s area=%.6g/%.6g frac=%.6g eta=%.6g",
-                        branch_key,
-                        surf_node,
-                        room,
-                        key,
-                        series_summary_for_log(q_abs),
-                        area,
-                        sum_area,
-                        frac,
-                        eta_lw,
-                    )
-                    branches.append(
-                        {
-                            "key": branch_key,
-                            "heat_generation": q_abs,
-                            "subtype": "internal_radiation",
-                            "comment": f"{key} (area_fraction={frac:.6g}, eta={eta_lw:.6g})",
-                        }
-                    )
+        if _series_is_nonzero(q_rad):
+            _append_radiation_branches(branches, room=room, q_rad=q_rad, surfaces=surfaces, key=key)
 
         logger.info("発熱を追加しました: key=%s room=%s (conv=%.3f, rad=%.3f)", key, room, conv_frac, rad_frac)
 

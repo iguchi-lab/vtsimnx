@@ -4,12 +4,12 @@ from typing import Any
 
 from .logger import get_logger
 from .utils import _normalize_timeseries_mapping
+from .ventilation_fan import DEFAULT_CONNECTOR_AREA, DEFAULT_CONNECTOR_K, fan_pq_params
 
 logger = get_logger(__name__)
 
-_FAN_KEYS = ("p_max", "p1", "q1", "q_max")
-_DEFAULT_CONNECTOR_AREA = 0.05
-_DEFAULT_CONNECTOR_K = 1.0
+_DEFAULT_CONNECTOR_AREA = DEFAULT_CONNECTOR_AREA
+_DEFAULT_CONNECTOR_K = DEFAULT_CONNECTOR_K
 _DEFAULT_VOL = 150.0 / 3600.0
 
 
@@ -31,18 +31,7 @@ def parse_heat_recovery_vents(raw: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def _fan_params(block: dict[str, Any] | None, *, label: str) -> dict[str, float] | None:
-    if not isinstance(block, dict):
-        return None
-    present = [key for key in _FAN_KEYS if block.get(key) is not None]
-    if not present:
-        return None
-    missing = [key for key in _FAN_KEYS if block.get(key) is None]
-    if missing:
-        raise ValueError(
-            f"熱交換換気 {label}: PQ を使うときは {_FAN_KEYS} をすべて指定してください"
-            f"（不足: {', '.join(missing)}）"
-        )
-    return {key: float(block[key]) for key in _FAN_KEYS}
+    return fan_pq_params(block, label=f"熱交換換気 {label}")
 
 
 def _recovery_mode(item: dict[str, Any]) -> str:

@@ -1,27 +1,18 @@
 from __future__ import annotations
 
 from .logger import get_logger
+from .ventilation_fan import DEFAULT_CONNECTOR_AREA, DEFAULT_CONNECTOR_K, fan_pq_params
 
 logger = get_logger(__name__)
 
-_FAN_KEYS = ("p_max", "p1", "q1", "q_max")
 # PQ 時の空調→吹出は短いつなぎ。室への分け前は利用者が書く pressure_loss に任せる。
-_DEFAULT_CONNECTOR_AREA = 0.05
-_DEFAULT_CONNECTOR_K = 1.0
+_DEFAULT_CONNECTOR_AREA = DEFAULT_CONNECTOR_AREA
+_DEFAULT_CONNECTOR_K = DEFAULT_CONNECTOR_K
 
 
 def _fan_params(aircon: dict) -> dict | None:
     """定格 PQ が揃っていれば返す。一部だけならエラー。無ければ固定風量。"""
-    present = [key for key in _FAN_KEYS if aircon.get(key) is not None]
-    if not present:
-        return None
-    missing = [key for key in _FAN_KEYS if aircon.get(key) is None]
-    if missing:
-        raise ValueError(
-            f"空調 {aircon.get('key', '?')}: PQ を使うときは {_FAN_KEYS} をすべて指定してください"
-            f"（不足: {', '.join(missing)}）"
-        )
-    return {key: float(aircon[key]) for key in _FAN_KEYS}
+    return fan_pq_params(aircon, label=f"空調 {aircon.get('key', '?')}")
 
 
 def process_aircon(aircon: dict) -> tuple[list, list]:
