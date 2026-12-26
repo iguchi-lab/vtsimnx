@@ -673,6 +673,11 @@ void moistWallReuse(SimulationConstants c) {
         const auto actual = advance(vent,thermal);
         const auto at = ", step " + std::to_string(k);
         check(reference.accepted && actual.accepted && actual.walls==1,"wet wall trial accepted"+at);
+        const auto& plan = *thermal.directTContext().moistAssembly;
+        check(plan.nt == actual.temperatures && plan.wallCount() == 1 &&
+              thermal.getGraph()[plan.vertexAtRow.back()].key == "W", "wall follows reduced rows"+at);
+        for (std::size_t i = 0; i < plan.vertexAtRow.size(); ++i)
+            check(plan.row[plan.vertexAtRow[i]] == static_cast<int>(i), "inverse thermal row map"+at);
         check(!reference.reusedAssembly && actual.reusedAssembly==s.hit,"wet wall row invalidation"+at);
         check(thermal.getNode("A").current_t == freshThermal.getNode("A").current_t &&
               thermal.getNode("W").current_t == freshThermal.getNode("W").current_t &&

@@ -177,8 +177,7 @@ struct Model {
     Assembly& plan;
     std::vector<int>& pi;
     std::vector<int>& ti;  // ventilation vertex -> independent pressure and temperature slots
-    std::vector<Vertex>& retained;
-    std::vector<Vertex>& walls;
+    std::vector<Vertex>& vertexAtRow;
     struct Recovery {
         Vertex target, inlet, other, reverseInlet;
         double eta, etaX;
@@ -267,7 +266,7 @@ struct Model {
 
     bool bindDuct(bool refresh, bool humidity) {
         if (outlets.size() != 1 || !idleAircon.empty()) return false;
-        const auto& ac = tg[retained[outlets.front()]];
+        const auto& ac = tg[vertexAtRow[outlets.front()]];
         const bool heating = ac.current_mode == AirconRequestedMode::Heating;
         // In this first reduced-moist fan experiment only solve the
         // setpoint branch. Capacity-limited or humidity-control states
@@ -333,7 +332,7 @@ struct Model {
     Model(const VentilationNetwork& ventilation, ThermalNetwork& thermal, bool eliminateWater)
         : vent(ventilation), vg(ventilation.getGraph()), tg(thermal.getGraph()),
           plan(workspace(thermal,eliminateWater)),
-          pi(plan.pi), ti(plan.ti), retained(plan.retained), walls(plan.walls), full(plan.full) {}
+          pi(plan.pi), ti(plan.ti), vertexAtRow(plan.vertexAtRow), full(plan.full) {}
 
     bool prepareMoist(ThermalNetwork& net, const SimulationConstants& constants) {
         if (!(constants.timestep > 0) || !reducedMoistTopology(net)) return false;
@@ -498,7 +497,7 @@ struct Model {
     // that solve are also used for the response to every P/T column.
     bool prepareCoolingWaterRow(const CoolingRow& row) const {
         auto& terms=water->terms;
-        const auto coil=retained[row.outlet], inlet=retained[row.inlet];
+        const auto coil=vertexAtRow[row.outlet], inlet=vertexAtRow[row.inlet];
         if (terms.inflow[coil].size()!=1 || terms.inflow[coil].front().first!=inlet ||
             !terms.moistureLinks[coil].empty() || terms.genByVertex.count(coil)) return false;
         const double mass=terms.inflow[coil].front().second;
@@ -588,9 +587,9 @@ struct Model {
             if (!reducedCooling.empty()) {
                 std::vector<core::humidity::CoolingWaterUnit> units;
                 for (const auto& [i,j] : reducedCooling)
-                    units.push_back({retained[i],retained[j],y[np+j],y[np+i],
-                                     water->terms.inflow[retained[i]].front().second,np+j,np+i,
-                                      aircon::airflow::isDuctCentralModel(tg[retained[i]]),moist.enabled});
+                    units.push_back({vertexAtRow[i],vertexAtRow[j],y[np+j],y[np+i],
+                                     water->terms.inflow[vertexAtRow[i]].front().second,np+j,np+i,
+                                      aircon::airflow::isDuctCentralModel(tg[vertexAtRow[i]]),moist.enabled});
                 cooling=core::humidity::reduceCoolingFleet(tg,ctx,units,water->tolerance,out.humidity);
                 if (!cooling) return false;
                 out.reducedCoolingLoads=cooling->loads;
@@ -703,7 +702,7 @@ struct Model {
 
     void addReducedStorage(const Vec& y, Evaluation& ev, const Mat& sensitivity) const {
         for (int i=0;i<nt;++i) {
-            const auto v=retained[i];
+            const auto v=vertexAtRow[i];
             const double rate=water->storage[v];
             if (rate==0.) continue;
             const double t=y[np+i];
@@ -756,8 +755,8 @@ struct Model {
 
     // Index only the graph structure. Wet trials retain these indices and
     // row storage, but assemble all numerical terms from the live state.
-    bool indexAssembly(ThermalNetwork& net, const std::vector<bool>& extra,
-                       std::vector<bool>& touchesVent) {
+    bool indexAssembly(ThermalNetwork& net, const std::vector<bool>& extra) {
+        std::vector<bool> touchesVent(extra.size(), false);
         plan.extra = extra;
         plan.row.assign(extra.size(),-1);
         pi.assign(vg.vertexCount(),-1);
@@ -779,32 +778,26 @@ struct Model {
             plan.calculated.push_back(tg[v].calc_t);
             plan.layer.push_back(tg[v].type == "layer");
             plan.coil.push_back(tg[v].type == "aircon");
-            if (!tg[v].calc_t && !extra[v]) continue;
-            if (!touchesVent[v] && plan.layer[v])
-                walls.push_back(v);
-            else retained.push_back(v);
+            if (tg[v].calc_t || extra[v]) vertexAtRow.push_back(v);
+        }
+        const auto firstWall = std::stable_partition(vertexAtRow.begin(), vertexAtRow.end(),
+            [&](Vertex v) { return touchesVent[v] || !plan.layer[v]; });
+        plan.nt = static_cast<int>(firstWall - vertexAtRow.begin());
+        for (std::size_t i = 0; i < vertexAtRow.size(); ++i)
+            plan.row[vertexAtRow[i]] = static_cast<int>(i);
+        for (auto v : vg.vertices()) {
+            const auto thermal = plan.thermalIndex[v];
+            if (touchesVent[thermal]) ti[v] = plan.row[thermal];
         }
         return true;
     }
 
-    // The expanded system always places retained variables before walls.
-    Vertex thermalVertex(std::size_t i) const {
-        return i < retained.size() ? retained[i] : walls[i - retained.size()];
-    }
-
-    void resetHeatSource(std::size_t i) {
-        const auto v = thermalVertex(i);
-        full.b[i] = tg[v].heat_source;
-        if (water && water->appliedPhaseHeat) full.b[i] -= water->appliedPhaseHeat->at(v);
-    }
-
-    bool initializeAssemblyRows(Result& result, const std::vector<bool>& touchesVent) {
-        auto& row = plan.row;
-        nt = static_cast<int>(retained.size());
+    bool initializeAssemblyRows(Result& result) {
+        nt = plan.nt;
         result.pressures = np;
         result.temperatures = nt;
-        result.walls = static_cast<int>(walls.size());
-        if (!nt || nt > 256 || np > 256 || walls.size() > 8000000u / nt) return false;
+        result.walls = static_cast<int>(plan.wallCount());
+        if (!nt || nt > 256 || np > 256 || plan.wallCount() > 8000000u / nt) return false;
         const int total = nt + result.walls;
         full.A.resize(total);
         full.colIndices.resize(total);
@@ -812,14 +805,8 @@ struct Model {
         for (int i = 0; i < total; ++i) {
             full.A[i].clear();
             full.colIndices[i].clear();
-            row[thermalVertex(i)] = i;
-            resetHeatSource(i);
+            plan.resetHeatSource(tg, i, water ? water->appliedPhaseHeat : nullptr);
         }
-        for (auto v : vg.vertices()) {
-            const auto thermal = plan.thermalIndex[v];
-            if (touchesVent[thermal]) ti[v] = row[thermal];
-        }
-
         return true;
     }
 
@@ -885,7 +872,7 @@ struct Model {
 
     void rememberDryControlRows(const std::vector<bool>& extra) {
         for (int i=0; i<nt; ++i) {
-            const auto v = retained[i];
+            const auto v = vertexAtRow[i];
             if (plan.coil[v] || extra[v])
                 plan.controlRows.push_back({i,full.A[i],full.colIndices[i]});
         }
@@ -908,7 +895,8 @@ struct Model {
             full.A[i].clear();
             full.colIndices[i].clear();
         }
-        for (std::size_t i = 0; i < full.b.size(); ++i) resetHeatSource(i);
+        for (std::size_t i = 0; i < vertexAtRow.size(); ++i)
+            plan.resetHeatSource(tg, i, water->appliedPhaseHeat);
         if (moist.enabled) addMoistSources(net);
         using Type = EdgeProperties::TypeCode;
         std::size_t k = 0;
@@ -952,8 +940,7 @@ struct Model {
     bool rebuild(ThermalNetwork& net, Result& result, const std::vector<bool>& extra) {
         if (!water || !plan.matchesTopology(vg,tg,extra)) {
             plan = Assembly{};
-            plan.touchesVent.assign(extra.size(),false);
-            if (!indexAssembly(net,extra,plan.touchesVent)) return false;
+            if (!indexAssembly(net,extra)) return false;
             plan.np = np;
         }
         np = plan.np;
@@ -961,7 +948,7 @@ struct Model {
         plan.wetLinks.clear();
         plan.wetWalls.reset();
         // Clear every numerical row, retaining vector capacity on wet hits.
-        if (!initializeAssemblyRows(result,plan.touchesVent)) return false;
+        if (!initializeAssemblyRows(result)) return false;
         if (moist.enabled) addMoistSources(net);
         if (!assembleHeatEdges()) return false;
         if (!water) rememberDryControlRows(extra);
@@ -1029,10 +1016,10 @@ struct Model {
     }
 
     int airconInlet(int i, int room) const {
-        const auto& ac=tg[retained[i]];
+        const auto& ac=tg[vertexAtRow[i]];
         if (!aircon::airflow::isDuctCentralModel(ac)) return room;
         for (int j=0;j<nt;++j)
-            if (tg[retained[j]].key==ac.in_node && tg[retained[j]].calc_x) return j;
+            if (tg[vertexAtRow[j]].key==ac.in_node && tg[vertexAtRow[j]].calc_x) return j;
         return -1;
     }
 
@@ -1074,14 +1061,14 @@ struct Model {
             if (!water) return plan.matches(vg,tg,extra) && plan.refresh(tg);
             if (!plan.wetWalls || plan.wetWalls->revision != net.getTopologyRevision() ||
                 !plan.matchesTopology(vg,tg,extra)) return false;
-            nt = static_cast<int>(retained.size());
+            nt = plan.nt;
             return refreshWet(net);
         };
         if (reuse()) {
             result.reusedAssembly = true;
             result.pressures = np = plan.np;
-            result.temperatures = nt = static_cast<int>(retained.size());
-            result.walls = static_cast<int>(walls.size());
+            result.temperatures = nt = plan.nt;
+            result.walls = static_cast<int>(plan.wallCount());
         } else if (!rebuild(net,result,extra)) return false;
         if (water && np+nt > kReducedUnknownLimit) return false;
         const auto& row = plan.row;
@@ -1091,11 +1078,11 @@ struct Model {
         boundary.assign(nt,false);
         std::vector<bool> controlled(nt,false);
         for (int i=0; i<nt; ++i) {
-            const auto& ac = tg[retained[i]];
+            const auto& ac = tg[vertexAtRow[i]];
             if (ac.type != "aircon") continue;
             if (!ac.on) {
                 if (coupled && full.A[i].empty() && full.b[i]==0.)
-                    idleAircon.emplace_back(i,net.directTContext().unconstrainedTemperature(tg,retained[i]));
+                    idleAircon.emplace_back(i,net.directTContext().unconstrainedTemperature(tg,vertexAtRow[i]));
                 continue;
             }
             if (ac.heat_source != 0.) return false;
@@ -1131,7 +1118,7 @@ struct Model {
         result.recoveryRows = static_cast<int>(recovery.size());
 
         if (profile) profile->enter(NewtonProfile::Schur);
-        if (walls.empty()) {
+        if (plan.wallCount() == 0) {
             conductance = Mat::Zero(nt,nt);
             load = Eigen::Map<const Vec>(full.b.data(),nt);
             for (int i=0; i<nt; ++i)
@@ -1179,7 +1166,7 @@ struct Model {
         // The heating coil conserves x. Freeze return humidity for
         // this Jacobian, then refresh the limit after moisture solves.
         const double cpAir = duct->humidHeating
-            ? thermal_moist_air::moistAirCp(tg[retained[ti[a]]].current_x)
+            ? thermal_moist_air::moistAirCp(tg[vertexAtRow[ti[a]]].current_x)
             : duct->sign * archenv::SPECIFIC_HEAT_AIR;
         double dMass = cpAir*(tb-ta);
         double dIn = -cpAir*f.mass, dOut = cpAir*f.mass;
@@ -1187,9 +1174,9 @@ struct Model {
         if (duct->capacityEnabled && duct->sign < 0.) {
             // Eliminate supply humidity and condensate at the current
             // return humidity. The outer moisture solve updates it.
-            const auto& ac = tg[retained[ti[b]]];
+            const auto& ac = tg[vertexAtRow[ti[b]]];
             AirconValidationData data{};
-            data.indoorX = tg[retained[ti[a]]].current_x;
+            data.indoorX = tg[vertexAtRow[ti[a]]].current_x;
             if (!(data.indoorX >= 0.) || !std::isfinite(data.indoorX)) {
                 return false;
             }
@@ -1567,7 +1554,7 @@ struct Model {
                     residual[plan.row[m]]-=q.watts;
                 });
             for (int i=0;i<nt;++i) {
-                const Vertex v=retained[i];
+                const Vertex v=vertexAtRow[i];
                 residual[i]+=storageCorrection(v,x[i],ev);
                 // A fixed-drain trial can cross the dew point. The active
                 // phase solve must see it before checking the final state.
@@ -1715,7 +1702,7 @@ struct DuctTrial {
         for (auto v : model.vg.vertices())
             if (model.pi[v] >= 0) y[model.pi[v]] = model.vg[v].current_p;
         for (int i=0; i<model.nt; ++i)
-            y[model.np+i] = model.tg[model.retained[i]].current_t;
+            y[model.np+i] = model.tg[model.vertexAtRow[i]].current_t;
     }
 
     void startLimit() {
@@ -1780,7 +1767,7 @@ struct DuctTrial {
         if (d.limited && next == State::SetpointControlled)
             return releaseLimit(ev,coil,room);
         if (!d.limited && d.sign < 0. && !refresh &&
-            model.tg[model.retained[coil]].aircon_control_state == State::Off)
+            model.tg[model.vertexAtRow[coil]].aircon_control_state == State::Off)
             return reject("duct_ineligible");
         if (!ev.coolingFeasible || (!d.limited && y[q] > d.maximum)) return reject("duct_load");
         return Action::Verify;
@@ -1827,12 +1814,12 @@ struct TrialCandidate {
     }
 
     bool verifyMoistAircon(int i, int room, double flow) const {
-        const auto& ac = model.tg[model.retained[i]];
+        const auto& ac = model.tg[model.vertexAtRow[i]];
         const int inlet=model.airconInlet(i,room);
         if (inlet<0 || (aircon::airflow::isDuctCentralModel(ac) && !ductOneWay(ac,flow)))
             return reject("duct_transport");
-        const double xi = model.humidityAt(ev,model.retained[inlet]);
-        const double xo = model.humidityAt(ev,model.retained[i]);
+        const double xi = model.humidityAt(ev,model.vertexAtRow[inlet]);
+        const double xo = model.humidityAt(ev,model.vertexAtRow[i]);
         if (ac.current_mode==AirconRequestedMode::Cooling) {
             const auto it=std::find_if(model.reducedCooling.begin(),model.reducedCooling.end(),
                                       [i](const auto& r){return r.outlet==i;});
@@ -1852,7 +1839,7 @@ struct TrialCandidate {
         if (result.fullHeatResidual > effectiveThermalBalanceToleranceW(constants) ||
             !ev.jac.fullPivLu().isInvertible()) return reject("full_jacobian");
         for (int i : model.outlets) {
-            const auto& ac = model.tg[model.retained[i]];
+            const auto& ac = model.tg[model.vertexAtRow[i]];
             const bool constrained = model.outlets.size() == 1 &&
                 aircon::capacity::heatingConstraintEnabled(ac);
             if (!model.water && !constrained && (ac.model!="RAC" || ac.in_node!=ac.set_node ||
@@ -1871,14 +1858,14 @@ struct TrialCandidate {
                 const auto rating = aircon::capacity::resolveMaxHeatCapacity(
                     ac, OperationMode::Heating, source);
                 const double cp = constants.humidityCalc
-                    ? thermal_moist_air::moistAirCp(model.tg[model.retained[room]].current_x)
+                    ? thermal_moist_air::moistAirCp(model.tg[model.vertexAtRow[room]].current_x)
                     : archenv::SPECIFIC_HEAT_AIR;
                 const double load = thermal_moist_air::massFlowKgPerS(flow) *
                     cp * (model.x[i] - model.x[room]);
                 if (rating && load > *rating) return reject("heating_capacity");
                 continue;
             }
-            if (!feasibleRacTrial(ac,model.x[room],model.tg[model.retained[room]].current_x,
+            if (!feasibleRacTrial(ac,model.x[room],model.tg[model.vertexAtRow[room]].current_x,
                                   model.x[i],flow,constants.humidityCalc,&result.rejection,controlOnly)) return false;
         }
         return true;
@@ -1904,14 +1891,14 @@ struct TrialCandidate {
         if (!model.water) return;
         for (Vertex v : aircons) tg[v].required_heat_w = std::numeric_limits<double>::quiet_NaN();
         for (int i : model.outlets) {
-            auto& ac = tg[model.retained[i]];
+            auto& ac = tg[model.vertexAtRow[i]];
             const int inlet = model.airconInlet(i,model.full.colIndices[i].front());
             const bool duct = aircon::airflow::isDuctCentralModel(ac);
             const auto heat = duct
                 ? thermal_moist_air::signedSensibleHeatW : thermal_moist_air::signedProcessedHeatW;
             ac.required_heat_w = heat(
-                model.x[inlet],model.humidityAt(ev,model.retained[inlet]),
-                model.x[i],model.humidityAt(ev,model.retained[i]),
+                model.x[inlet],model.humidityAt(ev,model.vertexAtRow[inlet]),
+                model.x[i],model.humidityAt(ev,model.vertexAtRow[i]),
                 directInletFlow(ac,model.moist.enabled || !duct),
                 model.moist.enabled);
         }
@@ -1939,17 +1926,17 @@ struct TrialCandidate {
         prepareCommittedTopology(thermal,coupled);
         auto& tg = thermal.getGraph();
         for (std::size_t i = 0; i < model.x.size(); ++i)
-            tg[model.thermalVertex(i)].current_t = model.x[i];
+            tg[model.vertexAtRow[i]].current_t = model.x[i];
         commitMoistAirconDuty(tg,ctx.topology.airconVertices);
         if (solveDuct && model.duct->limited) {
             const int coil = model.outlets.front();
-            auto& ac = tg[model.retained[coil]];
+            auto& ac = tg[model.vertexAtRow[coil]];
             ac.current_pre_temp = model.x[model.full.colIndices[coil].front()];
             ac.aircon_control_state = AirconControlState::CapacityLimited;
             result.ductHeatingLimited = model.duct->sign > 0.;
             result.ductCoolingLimited = model.duct->sign < 0.;
         } else if (refresh) {
-            auto& ac = tg[model.retained[model.outlets.front()]];
+            auto& ac = tg[model.vertexAtRow[model.outlets.front()]];
             ac.current_pre_temp = ac.current_requested_pre_temp;
             ac.aircon_control_state = AirconControlState::SetpointControlled;
         }
@@ -1990,14 +1977,14 @@ struct TrialCandidate {
             vent.setLastPressureConverged(true);
             thermal.syncFlowRatesFromVentilationNetwork(vent);
             for (std::size_t k=0;k<model.reducedCooling.size();++k) {
-                const auto& ac=model.tg[model.retained[model.reducedCooling[k].outlet]];
+                const auto& ac=model.tg[model.vertexAtRow[model.reducedCooling[k].outlet]];
                 aircon::latent::applySupplyHumidityToAirconNode(
                     thermal,ac.key,ev.reducedCoolingLoads[k],aircon::tol::kSupplyX,1.);
             }
             if (result.ductCoolingLimited && !constants.moistureCouplingEnabled) {
                 // Feed the solved boundary into the upcoming moisture
                 // solve. The controller checks it again at the new return x.
-                const auto& ac = model.tg[model.retained[model.outlets.front()]];
+                const auto& ac = model.tg[model.vertexAtRow[model.outlets.front()]];
                 aircon::latent::applySupplyHumidityToAirconNode(
                     thermal, ac.key, ev.coolingLoads, aircon::tol::kSupplyX, 1.);
             }

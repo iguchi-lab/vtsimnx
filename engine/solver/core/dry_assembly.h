@@ -25,11 +25,23 @@ struct DryAssembly {
     };
     LinearSystem full;
     std::vector<int> row, pi, ti;
-    std::vector<Vertex> retained, walls, thermalIndex;
+    // Inverse of row. The first nt entries are the reduced temperature
+    // variables, followed by eliminated walls in their original order.
+    std::vector<Vertex> vertexAtRow, thermalIndex;
+    int nt = 0;
+    std::size_t wallCount() const { return vertexAtRow.size() - nt; }
+
+    void resetHeatSource(const Graph& tg, std::size_t i,
+                         const std::vector<double>* appliedPhaseHeat = nullptr) {
+        const auto v = vertexAtRow[i];
+        full.b[i] = tg[v].heat_source;
+        if (appliedPhaseHeat) full.b[i] -= appliedPhaseHeat->at(v);
+    }
+
     std::vector<std::pair<Vertex, Vertex>> ventilationLinks;
     std::vector<Link> links;
     std::vector<ControlRow> controlRows;
-    std::vector<bool> extra, calculated, layer, coil, touchesVent;
+    std::vector<bool> extra, calculated, layer, coil;
     int np = 0;
     bool valid = false;
 
@@ -93,8 +105,7 @@ struct DryAssembly {
             full.A[r.index] = r.values;
             full.colIndices[r.index] = r.columns;
         }
-        for (auto v : tg.vertices())
-            if (row[v] >= 0) full.b[row[v]] = tg[v].heat_source;
+        for (std::size_t i = 0; i < vertexAtRow.size(); ++i) resetHeatSource(tg, i);
         std::size_t k = 0;
         for (auto e : tg.edges()) {
             const auto& s = links[k++];
