@@ -1,4 +1,4 @@
-name: Validation only - duty active set annual 16 paired
+name: Validation only - duty active set AUTO restarts paired repeats
 on:
   push:
     branches: ["validation/769-restart-annual16"]
@@ -28,9 +28,10 @@ jobs:
       fail-fast: false
       matrix:
         grade: [4, 6]
-        system: [ac4, 05p]
+        system: [ac4]
+        repeat: [1, 2, 3]
         method: [sensible, enthalpy]
-        operation: [fixed, auto]
+        operation: [auto]
     env:
       PYTHONPATH: .:engine
       PYTHONHASHSEED: 0
@@ -68,11 +69,12 @@ jobs:
       - run: |
           chmod +x binaries/{base,head}/vtsimnx_solver
           python -m pip install '.[dev,engine]'
+          if [ "${{ matrix.repeat }}" != "2" ]; then sed -i '/^    for key in order:/i\    order.reverse()' scripts/paired_mcp769_moist_duct.py; fi
           python -m scripts.paired_mcp769_moist_duct
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: mcp-final-${{ matrix.grade }}-${{ matrix.system }}-${{ matrix.method }}-${{ matrix.operation }}
+          name: mcp-final-${{ matrix.repeat }}-${{ matrix.grade }}-${{ matrix.system }}-${{ matrix.method }}-${{ matrix.operation }}
           path: |
             results.json
             pair-audits.json
