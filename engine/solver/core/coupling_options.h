@@ -22,10 +22,12 @@ inline Switch constraints() { return Switch("VTSIMNX_BETA_HVAC_CONSTRAINTS"); }
 inline Switch condensation() { return Switch("VTSIMNX_BETA_ROOM_CONDENSATION"); }
 inline bool minimumSpeed(bool moist) { return Switch("VTSIMNX_BETA_DUCT_MIN_SPEED").enabled(moist); }
 
+// Single duct cooling only. Ineligible states keep the outer coil check.
+inline bool wetCoil() { return Switch("VTSIMNX_BETA_COIL_MOISTURE").enabled(true); }
+
 // Experimental controls are opt-in, independent of automatic solver selection.
 inline bool earlyStop() { return Switch("VTSIMNX_BETA_DUCT_EARLY_STOP").enabled(); }
 inline bool heatingRestart() { return Switch("VTSIMNX_BETA_DUCT_HEATING_RESTART").enabled(); }
 inline bool cycling() { return Switch("VTSIMNX_BETA_DUCT_CYCLING").enabled(); }
-inline bool wetCoil() { return Switch("VTSIMNX_BETA_COIL_MOISTURE").enabled(); }
 
 } // namespace coupling_options

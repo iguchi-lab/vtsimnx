@@ -23,7 +23,7 @@ void testCouplingDefaults() {
     }
     expectTrue(condensation().enabled(true) && !condensation().enabled() &&
                minimumSpeed(true) && !minimumSpeed(false) &&
-               !earlyStop() && !heatingRestart() && !cycling() && !wetCoil(), "standard controls");
+               !earlyStop() && !heatingRestart() && !cycling() && wetCoil(), "standard controls");
     for (auto name : names) {
         for (auto value : {"1", "0", "", "true", "01"}) {
             setenv(name, value, 1);
@@ -33,7 +33,7 @@ void testCouplingDefaults() {
                        condensation().enabled(true) == (name != names[0] || on) &&
                        minimumSpeed(false) == enabled(1) && minimumSpeed(true) == (name != names[1] || on) &&
                        earlyStop() == enabled(2) && heatingRestart() == enabled(3) &&
-                       cycling() == enabled(4) && wetCoil() == enabled(5), "independent explicit settings");
+                       cycling() == enabled(4) && wetCoil() == (name != names[5] || on), "independent explicit settings");
         }
         unsetenv(name);
     }
