@@ -53,11 +53,12 @@ struct HumidityNetworkTerms {
     std::vector<std::vector<Vertex>> ventNeighbors;
     std::vector<Vertex> updateVertices;
     // Optional algebraic boundary X_v = sum(w_j*X_j), not a water
-    // flux or capacity. Candidate callers explicitly include v in
-    // updateVertices; ordinary assembly leaves this map empty.
+    // flux or capacity. Only massless, source-free outlets qualify.
     std::unordered_map<Vertex, std::vector<std::pair<Vertex, double>>> boundaryMix;
     // 水分の出入り・貯留・空調に関わる節点（グラフ順）。空なら全節点を対象にする。
     std::vector<Vertex> nodes;
+
+    bool addRecoveryRow(const Graph& graph, Vertex target, Vertex inlet, Vertex other, double fraction);
 };
 
 // 湿気収支の内訳 [kg/s]（診断用。ソルバ数値には影響しない）
@@ -107,6 +108,8 @@ public:
                     const VentilationNetwork& ventNetwork,
                     HumidityNetworkTerms& terms,
                     const std::vector<HumidityBranchFlow>* trialFlows = nullptr) const;
+    void buildStepTerms(ConstNodeStateView nodeState, const VentilationNetwork& ventNetwork,
+                        HumidityNetworkTerms& terms, bool dryRecovery) const;
 
     // 4) Output APIs
     const std::vector<std::string>& getOutputKeys(ConstNodeStateView nodeState) const;

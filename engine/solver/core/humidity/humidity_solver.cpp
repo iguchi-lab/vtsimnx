@@ -298,8 +298,9 @@ HumiditySolveStats updateHumidityIfEnabled(const SimulationConstants& constants,
     const double dt = static_cast<double>(constants.timestep);
     if (!(dt > 0.0)) return stats;
 
+    const bool dryRecovery = useDryRecoveryRows(constants);
     HumidityNetworkTerms& terms = humidityNetwork.termsBuffer();
-    humidityNetwork.buildTerms(nodeState, ventNetwork, terms);
+    humidityNetwork.buildStepTerms(nodeState, ventNetwork, terms, dryRecovery);
     stats.activeVertices = static_cast<int>(terms.updateVertices.size());
     if (stats.activeVertices == 0) return stats;
 
@@ -358,7 +359,7 @@ HumiditySolveStats updateHumidityIfEnabled(const SimulationConstants& constants,
         node.aircon_moisture_removal_kg_s = wet->removal;
         ctx.xIterate[wet->unit] = ctx.xSolved[wet->unit] = wet->supply;
         applyHumidityStateToGraphs(tGraph, vGraph, vKeyToV, {wet->unit}, ctx.xSolved);
-        humidityNetwork.buildTerms(nodeState, ventNetwork, terms);
+        humidityNetwork.buildStepTerms(nodeState, ventNetwork, terms, dryRecovery);
         stats.activeVertices = static_cast<int>(terms.updateVertices.size());
         solve = solveHumidityImplicitStep(tGraph, terms, dt, constants.humiditySolverTolerance, ctx);
         accumulateSolve(solve);

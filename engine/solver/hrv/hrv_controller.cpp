@@ -1,4 +1,5 @@
 #include "hrv/hrv_controller.h"
+#include "network/humidity_network.h"
 
 #include "core/thermal/thermal_moist_air.h"
 #include "aircon/aircon_saturation.h"
@@ -237,6 +238,26 @@ void forEachBoundary(const ThermalNetwork& thermal, const VentilationNetwork& ve
 }
 
 } // namespace
+
+// With fixed forward mass flows the two HRV humidity equations are
+// linear. Reverse flow and non-algebraic outlets retain the boundary loop.
+void addDryHumidityRows(const Graph& graph, const VentilationNetwork& vent,
+                        const std::unordered_map<std::string, Vertex>& keys,
+                        HumidityNetworkTerms& terms) {
+    for (auto v : graph.vertices()) {
+        const auto& node = graph[v];
+        if (node.type != "hrv") continue;
+        const auto p = readParams(node);
+        const auto oa = keys.find(node.outside_node), ra = keys.find(node.in_node);
+        const auto ea = keys.find(p.exhaust_node);
+        if (oa == keys.end() || ra == keys.end() || ea == keys.end()) continue;
+        const double ms = directedMass(vent,node.outside_node,node.key);
+        const double me = directedMass(vent,node.in_node,p.exhaust_node);
+        if (!(ms > 0. && me > 0.)) continue;
+        terms.addRecoveryRow(graph,v,oa->second,ra->second,recoveryFraction(ms,me,p.eta_x).value);
+        terms.addRecoveryRow(graph,ea->second,ra->second,oa->second,recoveryFraction(me,ms,p.eta_x).value);
+    }
+}
 
 void updateSupplyBoundaries(ThermalNetwork& thermal,
                                      const VentilationNetwork& vent,

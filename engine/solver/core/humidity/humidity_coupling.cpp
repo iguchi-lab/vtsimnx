@@ -462,7 +462,7 @@ void evaluateMoistureBalanceTerms(const Graph& tGraph,
     std::unordered_set<Vertex> active;
     active.reserve(terms.updateVertices.size() * 2 + 1);
     for (Vertex v : terms.updateVertices) {
-        active.insert(v);
+        if (!terms.boundaryMix.count(v)) active.insert(v);
     }
 
     // 理想空調の除湿対象は節点ごとではなく、先に一度だけ集める。

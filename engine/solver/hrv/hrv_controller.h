@@ -8,7 +8,15 @@
 #include <string>
 #include <vector>
 
+#include <unordered_map>
+
+struct HumidityNetworkTerms;
+
 namespace hrv {
+
+void addDryHumidityRows(const Graph& graph, const VentilationNetwork& vent,
+                        const std::unordered_map<std::string, Vertex>& keys,
+                        HumidityNetworkTerms& terms);
 
 // Shared by the sequential boundary update and the coupled temperature equations.
 struct HrvParams {

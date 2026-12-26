@@ -156,13 +156,23 @@ void checkWaterBlock() {
                 water.buildTerms(view,vent,terms);
                 expectTrue(terms.boundaryMix.empty(),"ordinary assembly clears boundary rows");
                 expectTrue(terms.updateVertices.size()==1 && terms.updateVertices.front()==r,"room only");
-                terms.genByVertex[r]=gen;
                 const double fs=hrv::recoveryFraction(ms,me,eta).value;
                 const double fe=hrv::recoveryFraction(me,ms,eta).value;
-                terms.boundaryMix[sa]={{ms<0. ? r : oa,1.-fs},{r,fs}};
-                terms.boundaryMix[ea]={{me<0. ? oa : r,1.-fe},{oa,fe}};
-                terms.updateVertices.push_back(sa);
-                terms.updateVertices.push_back(ea);
+                auto& supply=thermal.getGraph()[sa];
+                supply.outside_node="OA";
+                supply.in_node="R";
+                supply.ac_spec={{"recovery",eta>0. ? "total" : "sensible"},{"eta_x",eta},{"exhaust_node","EA"}};
+                water.buildStepTerms(view,vent,terms,true);
+                terms.genByVertex[r]=gen;
+                if (ms>0. && me>0.) {
+                    expectTrue(terms.boundaryMix.size()==2,"forward recovery enters water matrix");
+                } else {
+                    expectTrue(terms.boundaryMix.empty(),"non-forward flow keeps boundary iteration");
+                    terms.boundaryMix[sa]={{ms<0. ? r : oa,1.-fs},{r,fs}};
+                    terms.boundaryMix[ea]={{me<0. ? oa : r,1.-fe},{oa,fe}};
+                    terms.updateVertices.push_back(sa);
+                    terms.updateVertices.push_back(ea);
+                }
                 ctx.xN={xo,xn,.006,.007};
                 ctx.xIterate=ctx.xN;
                 const auto result=core::humidity::solveHumidityImplicitStep(graph,terms,dt,1e-9,ctx);

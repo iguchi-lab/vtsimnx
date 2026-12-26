@@ -702,17 +702,26 @@ bool exactReducedMoistTrial(const InnerCouplingContext& ctx, const detail::Inner
            state.passTemperatureAlpha == 1. && ctx.constants.humidityRelaxation == 1.;
 }
 
+// A converged downstream water solve cannot change a reusable dry PT
+// solution. Keep recovery, duct and final residual checks in the normal path.
+bool pressureSettledForHumidity(const InnerCouplingContext& ctx, const detail::InnerCouplingState& state,
+                               bool accepted, bool hrvSettled) {
+    return !ctx.constants.pressureCalc ||
+           (accepted && state.history.reuseDryState && hrvSettled &&
+            !state.refinePressure && state.lastHumiditySolveStats.updated);
+}
+
 void updateConvergencePredictors(InnerCouplingContext& ctx, detail::InnerCouplingState& state,
                                  CoupledDelta& delta, bool humidityActive, bool latentActive,
-                                 bool humidityDependentCapacity, double rawHumidityChange,
+                                 bool humidityDependentCapacity, bool pressureSettled, double rawHumidityChange,
                                  const std::vector<double>& latentRaw, const SeparatedHeatSources& heatSources) {
     // 熱→湿気の順に1回解いた結果が確定しているか（仕様書 第6章 §4）。
-    // - 圧力を解かない（圧力は温度に依存するため）
+    // - 圧力が固定、または湿度に依存しない圧力・温度の連成解が確定
     // - 温度・湿度とも緩和なし（1回目の解がそのまま採用されている）
     // - 熱計算に効く潜熱が変わらない（latentOk と同じ許容）
     // - 湿り空気比熱を使う場合は湿度も変わらない
     if (state.coupledIter == 1 && humidityActive && ctx.constants.temperatureCalc &&
-        !ctx.constants.pressureCalc && state.passTemperatureAlpha >= 1.0 &&
+        pressureSettled && state.passTemperatureAlpha >= 1.0 &&
         ctx.constants.humidityRelaxation >= 1.0 &&
         (!humidityDependentCapacity || rawHumidityChange <= 1e-10) &&
         (!ctx.constants.moistEnthalpyEnabled ||
@@ -919,8 +928,9 @@ void runInnerCoupling(InnerCouplingContext& ctx,
 
         const bool hrvSettled = recoveryBoundarySettled(ctx, state, hasRecovery, humidityActive, loopMeta);
 
+        const bool pressureSettled = pressureSettledForHumidity(ctx, state, hvacSolved, hrvSettled);
         updateConvergencePredictors(ctx, state, delta, humidityActive, latentActive,
-                                    humidityDependentCapacity, rawHumidityChange, latentRaw, heatSources);
+                                    humidityDependentCapacity, pressureSettled, rawHumidityChange, latentRaw, heatSources);
         delta.firstPassExact |= exactReducedMoistTrial(ctx, state, mode, hvacSolved, humidityActive, latentActive);
 
         const InnerCouplingEval eval = evaluateInnerCoupling(
