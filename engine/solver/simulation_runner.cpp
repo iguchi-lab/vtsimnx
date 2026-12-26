@@ -609,7 +609,9 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
             throw simulation::Error(simulation::ErrorCode::CouplingMaxIterations,
                                     "Humidity airflow candidate limit exceeded");
     };
-    SeparatedHeatSources acceptedCandidateHeatSources = heatSources;
+    // Scheduled sources change only when a condensation correction is
+    // accepted. An airflow candidate can change only the latent feedback.
+    auto acceptedLatent = heatSources.humidityLatent;
     bool outerLoopConverged = false;
     bool stateAcceptanceRejected = false;
     unsigned consecutiveRejections = 0;
@@ -645,7 +647,7 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
                     throw;
                 if (!budget.startNextCandidate()) throw;
                 recordPass("trial_rejected");
-                heatSources = acceptedCandidateHeatSources;
+                heatSources.humidityLatent = acceptedLatent;
                 continue;
             }
 
@@ -702,7 +704,7 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
                     throw simulation::Error(simulation::ErrorCode::CapacityConstraintUnresolved, invalidOutlet);
                 requireNextCandidate();
                 recordPass("invalid_outlet");
-                heatSources = acceptedCandidateHeatSources;
+                heatSources.humidityLatent = acceptedLatent;
                 continue;
             }
             // 同一状態の受理検査は 1 回だけ行う。advanceHumidityAirflowSearch が false の
@@ -720,14 +722,14 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
             if (ctx.constants.humidityCalc && ctx.constants.temperatureCalc &&
                 ctx.aircon.advanceHumidityAirflowSearch(ctx.thermal, ctx.ventilation, step.flowRates, ctx.logs)) {
                 requireNextCandidate();
-                acceptedCandidateHeatSources = heatSources;
+                acceptedLatent = heatSources.humidityLatent;
                 recordPass("humidity_search");
                 continue;
             }
             // 熱の合否は acceptedStateConverged（validateCurrentState）が温度欠損で判定済み。
             // 状態は変わっていないので再検査せず、ログだけ出す。
             if (condensation && condensation->advance(ctx.thermal.getGraph(), ctx.constants.timestep, heatSources.scheduled)) {
-                acceptedCandidateHeatSources = heatSources;
+                acceptedLatent = heatSources.humidityLatent;
                 innerCtx.refineCondensationFlow();
                 // Resolve feedback through either enthalpy or density at the
                 // saturation boundary. Refine only this attempt.
