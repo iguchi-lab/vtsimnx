@@ -55,15 +55,17 @@ flowchart LR
 
 | 用途 | 密度の取り方 | 値・式 | 定義場所 |
 |------|--------------|--------|----------|
-| 換気体積流量・開口係数・隙間 | 固定 ρ₀ | 1.2 kg/m³ | `archenv.h` `DENSITY_DRY_AIR` |
-| 湿気・濃度の移流（ρ·Q） | 固定 ρ₀ | 1.2 kg/m³ | 同上 / `PhysicalConstants` |
-| 顕熱移流 ρ·cp·Q（標準） | 固定 ρ₀·cp | 1.2 × 1006 | 同上 / builder `DRY_AIR_RHO_CP` |
+| 開口・圧損の流量係数 | 温度依存（既定）。`"volume"` か `ventilation_opening_density: "rho0"` なら固定 ρ₀ | 風上の `P/(R·T)` | `core/ventilation/mass_flow.h`、`flow_curve.h` |
+| 隙間・ファン・固定流量の体積流量 | 密度を使わない | — | `flow_calculation.h` |
+| 節点の空気収支、熱・湿気の移流 | 温度依存（既定）。指定風量の枝と `"volume"` では固定 ρ₀ | 風上の `P/(R·T)`。ρ₀=1.2 kg/m³ | `mass_flow.h`、`archenv.h` `DENSITY_DRY_AIR` |
+| 濃度の移流 | `simulation.concentration_basis` による | [仕様 第十章 §1](../../docs/specification/10_concentration.md#1-適用範囲及び単位) | `transport/concentration_flow.h` |
+| 室空気の蓄湿、基準の熱容量 ρ₀·cp | 固定 ρ₀ | 1.2 kg/m³、1.2 × 1006 | `archenv.h`、builder `DRY_AIR_RHO_CP` |
 | 煙突効果・浮力の高さ補正 | 温度依存 | `P/(R·T)` | `archenv::air_density` |
 | 快適性・CRIEPI コイル側質量流量 | 温度依存 | `P/(R·T)` | 同上 |
 | 中空層・通気層の**熱容量**（builder） | 体積熱容量 | 1298 J/(m³·K) | `DEFAULT_AIR_V_CAPA`（SimHeat 準拠。ρ₀·cp とは別） |
 
 - **air_density(θ)**: 理想気体 `P_ATM / (GAS_CONSTANT_DRY_AIR * (θ + 273.15))`（C++/Python 同一）。旧近似 `353.25 / T` は使わない。
-- 体積流量収支と質量流量厳密保存は区別する（仕様 第七章・第九章）。
+- 表の「既定」は質量流量収支（`simulation.ventilation_balance` 省略）の場合。`ventilation_density: "moist"` では湿度も密度に反映する。使い分けの規範は[仕様 第七章 §2](../../docs/specification/07_ventilation.md#21-密度の扱い)。
 
 ### 2.3 材料テーブル（`vtsimnx/materials/table.py`）
 

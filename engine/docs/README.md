@@ -15,7 +15,8 @@
 | 3 | [`simulation_overview.md`](simulation_overview.md) | builder → solver の計算順 |
 | 4 | [`simulation_loops.md`](simulation_loops.md) | 外側／内側／空調ループの図 |
 | 5 | [`auto_hvac.md`](auto_hvac.md) | 圧力・温度・湿度の同時求解と、逐次法への切替 |
-| 6 | [`pressure_solve_pipeline.md`](pressure_solve_pipeline.md) | 換気圧力の試行順（通常 → fallback → 開口再試行 → 風圧継続） |
+| 6 | [数値解法の数学](../../docs/math/README.md) | Newton 法、LM 法、PTX 行列、混合相補性問題、線形方程式 |
+| 7 | [`pressure_solve_pipeline.md`](pressure_solve_pipeline.md) | 換気圧力の試行順（通常 → fallback → 開口再試行 → 風圧継続） |
 
 物理の背景から入る場合は [建築環境工学の基礎](../../docs/building_environment_engineering_basics.md)、改修時の符号・単位の注意は [`physics_math_notes.md`](physics_math_notes.md) です。
 
@@ -40,7 +41,6 @@
 | 文書 | 役割 |
 |---|---|
 | [`pressure_solve_pipeline.md`](pressure_solve_pipeline.md) | 圧力ソルバの試行地図 |
-| [高速化の検証記録](solver_performance.md) | 年間比較、採用判断と残課題 |
 | [`../../docs/specification/07_ventilation.md`](../../docs/specification/07_ventilation.md) | 流量式・合否の規範 |
 
 ## 熱・湿気
@@ -58,13 +58,14 @@
 | 文書 | 役割 |
 |---|---|
 | [`aircon_control.md`](aircon_control.md) | 空調制御の考え方・手順・`ac_spec` キー |
-| [`hvac_constraints.md`](hvac_constraints.md) | β版の暖冷房能力、ファン特性、除湿・再熱、複数台の発停制御 |
+| [`hvac_constraints.md`](hvac_constraints.md) | 能力上限、ファンの動作点、除湿・再熱、凝縮の解き方と、機能ごとの既定値 |
 | [`acmodel_overview.md`](acmodel_overview.md) | COP / 電力 |
-| [`aircon_constraint_profile.md`](aircon_constraint_profile.md) | 空調の再計算の原因と時間の計測（検証記録） |
-| [`aircon_performance_summary.md`](aircon_performance_summary.md) | 空調制御の高速化の累積効果（検証記録） |
+| [`aircon_constraint_profile.md`](aircon_constraint_profile.md) | 空調の再計算の計測方法と、発停の判定・確定の順序 |
 | [`duct_central_model_validation.md`](duct_central_model_validation.md) | DUCT_CENTRAL の検証観点 |
 | [`builder_json.md`](builder_json.md) §11.0 | `heat_recovery_vent` 入力 |
 | [`../../docs/heat_recovery_vent.md`](../../docs/heat_recovery_vent.md) | 熱交換換気の利用者ガイド |
+
+高速化などの検証記録は [`docs/records/`](../../docs/records/README.md) にあります。
 
 ## 仕様の保守
 

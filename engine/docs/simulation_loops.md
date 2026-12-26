@@ -131,7 +131,7 @@ flowchart LR
 | `RecomputeForSupplyHumidity` | 吹出絶対湿度のみ変化 |
 | `Accept` | 上記なし |
 
-メトリクスの読み方は [`aircon_control.md`](aircon_control.md) の「今後の方針」節を参照。
+メトリクスの読み方は [`aircon_control.md` §3.2](aircon_control.md#32-実装の呼出順) と [計測値の一覧](api_reference.md#計測値-resultmetrics) を参照。
 
 ---
 
@@ -164,9 +164,12 @@ flowchart TD
 flowchart TD
     M["selectInnerTrialMode<br/>1周目、または境界が変わった周"] --> Q{"対象の計算か"}
     Q -->|No| SEQ["逐次法（上の図）"]
-    Q -->|Yes| N["tryPrediction<br/>圧力・温度（湿度は消去）を Newton 法で同時に解く"]
+    Q -->|Yes| N["tryPrediction<br/>圧力・温度（湿度は消去）を Newton 法で同時に解く<br/>ダクト機は速度比も含める"]
     N --> V{"全節点の収支検査に合格?"}
     V -->|Yes| AC["候補を採用し、湿気の更新と収束判定へ"]
+    V -->|"No（縮約 PTX で速度比を含めた場合）"| F["速度比を固定して再試行"]
+    F -->|合格| AC
+    F -->|不合格| SEQ
     V -->|No| SEQ
 ```
 
@@ -175,7 +178,9 @@ flowchart TD
 | 解法の選択 | `beta_coupling::selectedMode`（`core/dry_coupling_policy.cpp`） |
 | 周ごとの試行の可否 | `selectInnerTrialMode`・`initializeNewtonTrial`（`simulation_inner_coupling.cpp`） |
 | 時刻ごとの試行と休止 | `AutoHvac`（`core/auto_hvac.h`）、`simulation::advanceTimestep` |
-| 求解と候補の検査 | `tryPrediction`（`core/dry_coupling.cpp`） |
+| 求解と候補の検査 | `tryPrediction`（`core/dry_coupling.cpp`）。数式は [PTX 行列](../../docs/math/03_ptx.md) |
+| 速度固定での再試行 | `tryCoupledPrediction`（`simulation_inner_coupling.cpp`） |
+| 速度比まで解けた候補で先行増風・速度補正を省く | `evaluateFanTrial` の `projectedFan`（`simulation_inner_coupling.cpp`） |
 | 集計 | `metrics.auto_hvac`（[計測値の一覧](api_reference.md#計測値-resultmetrics)） |
 
 ### 5.1 何が収束判定に入るか

@@ -1,6 +1,6 @@
 ### 計算モデルの物理・数学メモ（VTSimNX）
 
-> **実装説明** — 改修時に壊れやすい **符号・単位・離散化・安定性** の注意点です。式と規範は [仕様書](../../docs/specification/README.md)、物理の背景は [建築環境工学の基礎](../../docs/building_environment_engineering_basics.md) です。
+> **実装説明** — 改修時に壊れやすい **符号・単位・離散化・安定性** の注意点です。式と規範は [仕様書](../../docs/specification/README.md)、解き方の数学は [数値解法の数学](../../docs/math/README.md)、物理の背景は [建築環境工学の基礎](../../docs/building_environment_engineering_basics.md) です。
 
 計算ループの位置づけは [`simulation_loops.md`](simulation_loops.md)、壁モデルの規範は [仕様 第八章](../../docs/specification/08_thermal.md) を参照してください。
 
@@ -8,7 +8,7 @@
 
 ### 1. 基本：ネットワークの熱収支
 
-熱ネットワークはノード温度 \(T\) を未知数とし、各ノードで熱収支を組み立てます（内部は \([W]\) ベース）。
+熱ネットワークはノード温度 $T$ を未知数とし、各ノードで熱収支を組み立てます（内部は [W] ベース）。
 
 ```mermaid
 flowchart TB
@@ -18,9 +18,9 @@ flowchart TB
     BAL --> SOL["A T = b"]
 ```
 
-- **伝熱（conductance）**: \(q = G\,(T_s - T_t)\)（\(G\): \([W/K]\)）
-- **発熱（heat_generation）**: \(q\) を外力として加える（\([W]\)、スカラー/時系列）
-- **移流（advection）**: 換気の質量流量により \(q = |\dot m| c_p (T_{up} - T_{down})\)。\(\dot m = \rho_0 \dot V r\) で、r は移流の密度比 `advection_density_ratio`（既定の質量流量収支では風上の \(\rho(T)/\rho_0\)、体積収支と指定風量では 1）
+- **伝熱（conductance）**: $q = G (T_s - T_t)$ （ $G$: [W/K]）
+- **発熱（heat_generation）**: $q$ を外力として加える（[W]、スカラー/時系列）
+- **移流（advection）**: 換気の質量流量により $q = |\dot m| c_p (T_{up} - T_{down})$。 $\dot m = \rho_0 \dot V r$ で、r は移流の密度比 `advection_density_ratio`（既定の質量流量収支では風上の $\rho(T)/\rho_0$、体積収支と指定風量では 1）
 
 どの項が「右辺（既知）」に入り、どの項が「係数行列（未知温度）」に入るかは **calc_t の有無**で変わります。
 
@@ -46,16 +46,16 @@ flowchart LR
 
 - 入力の `vol` / fan の `q_max` / `q1` は **m3/s**（正本: [`../../docs/units.md`](../../docs/units.md)）
 - builder は風量を **換算しない**（そのまま solver JSON へ渡す）
-- 換気回路網の **C++ solver 内部**が扱う風量は常に **体積流量 \(\dot V\) \([m^3/s]\)** です
-  - `ventilation_branches[].vol`（`fixed_flow` / `has_prescribed_vol`）も solver 入力時点では \([m^3/s]\)
-  - `FlowRateMap` は体積流量 [m³/s]。`FlowBalanceMap` と `ventilationTolerance` の単位も [m³/s] だが、既定（`ventilation_balance` 省略＝`"mass"`）の中身は **質量流量の収支を ρ₀ で割った値** \(\Sigma\dot m/\rho_0\) です。`"volume"` のときだけ体積流量の収支になります（[仕様 第七章 §2.2](../../docs/specification/07_ventilation.md#22-質量流量収支)）
+- 換気回路網の **C++ solver 内部**が扱う風量は常に **体積流量 $\dot V$ [m³/s]** です
+  - `ventilation_branches[].vol`（`fixed_flow` / `has_prescribed_vol`）も solver 入力時点では [m³/s]
+  - `FlowRateMap` は体積流量 [m³/s]。`FlowBalanceMap` と `ventilationTolerance` の単位も [m³/s] だが、既定（`ventilation_balance` 省略＝`"mass"`）の中身は **質量流量の収支を ρ₀ で割った値** $\Sigma\dot m/\rho_0$ です。`"volume"` のときだけ体積流量の収支になります（[仕様 第七章 §2.2](../../docs/specification/07_ventilation.md#22-質量流量収支)）
   - Newton 法と減衰 LM の内部残差目標は[換気仕様 §6.3](../../docs/specification/07_ventilation.md#63-通常解法の試行)による。
-  - 物理合否は各 calc_p ノードで \(|balance| \le ventilationTolerance + ventilation\_relative \cdot \sum_j |Q_{ij}|\)（`ventilation_relative` 未指定時は 0、従来どおり絶対値のみ）。規範は[仕様 第七章 §6.1](../../docs/specification/07_ventilation.md#61-物理合否)。未達なら次手法→フォールバックへ進む（最終的に合格すれば計算自体は成功）。ログ規約の正本は [`solver_logging.md`](solver_logging.md)
+  - 物理合否は各 calc_p ノードで `|balance| ≤ ventilationTolerance + ventilation_relative × Σ|Q_ij|` （`ventilation_relative` 未指定時は 0、従来どおり絶対値のみ）。規範は[仕様 第七章 §6.1](../../docs/specification/07_ventilation.md#61-物理合否)。未達なら次手法→フォールバックへ進む（最終的に合格すれば計算自体は成功）。ログ規約の正本は [`solver_logging.md`](solver_logging.md)
   - 任意 `simulation.tolerance.pressure_flow_linear_limit` [Pa]（小差圧の線形化切替、既定 `1e-10`）、`fan_smoothing_width` [Pa]（ファン tanh 幅、既定 `1e-6`）
   - `enable=false` および `fixed_flow` / `vol` 指定枝は、求解時の残差・最終 `flow_rate` とも同一規則で扱う
-- 熱の移流では \(\rho_0 \dot V r c_p\) を使って \([W]\) に変換します
-- 湿度（絶対湿度 \(x\)）の移流では、同じ \(\rho_0 \dot V r\) により **乾き空気の質量流量 \([kg/s]\)** に変換して扱います。熱・湿気・空調の処理熱量で別々に密度を評価しないでください
-- 濃度（\(c\)）の移流は `simulation.concentration_basis` で選びます。省略時の `per_volume` は風上の実体積流量、`mixing_ratio` は \(\dot m/\rho_0\) を使います（[仕様 第十章 §1](../../docs/specification/10_concentration.md#1-適用範囲及び単位)）
+- 熱の移流では $\rho_0 \dot V r c_p$ を使って [W] に変換します
+- 湿度（絶対湿度 $x$）の移流では、同じ $\rho_0 \dot V r$ により **乾き空気の質量流量 [kg/s]** に変換して扱います。熱・湿気・空調の処理熱量で別々に密度を評価しないでください
+- 濃度（ $c$）の移流は `simulation.concentration_basis` で選びます。省略時の `per_volume` は風上の実体積流量、`mixing_ratio` は $\dot m/\rho_0$ を使います（[仕様 第十章 §1](../../docs/specification/10_concentration.md#1-適用範囲及び単位)）
 
 ---
 
@@ -67,16 +67,14 @@ flowchart LR
 
 ---
 
-### 4. ソルバ（線形系）のポイント
+### 4. 線形方程式で壊れやすい点
 
-熱計算は基本的に線形方程式 \(A\,T=b\) を解きます。
+熱計算は、流量と運転状態を固定した線形方程式 $A T=b$ を疎行列の直接法で解きます。分解の選び方と再利用は [線形方程式](../../docs/math/05_linear_algebra.md) です。改修時は次を確認してください。
 
-- **直接法（Sparse）**での解法を採用
-- 性能のため、係数行列のパターン/分解をキャッシュし、必要時に再構築します
-- 改修時に壊れやすいのは以下:
-  - **符号**（枝の向き、熱流の正方向、RHSへ移項する符号）
-  - **単位**（per m² / 面積込み、\[W]と\[W/m²]の混在）
-  - **既知/未知温度の扱い**（calc_t=false の既知温度項は RHS に吸収される）
+- **符号**：枝の向き、熱流の正方向、右辺へ移項する符号。`thermal_direct_build.cpp` の行と、同時求解（`dry_coupling.cpp`）の行では、符号の向きが逆になる項がある
+- **単位**：単位面積あたりと面積込み、[W] と [W/m²] の混在
+- **既知・未知の扱い**：`calc_t=false` の既知温度の項は右辺に入る
+- **対称性**：空調の行を入れた行列は、非ゼロの配置が対称でも値は非対称。配置だけを見て Cholesky 分解を使わない
 
 ---
 

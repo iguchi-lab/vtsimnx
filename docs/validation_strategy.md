@@ -30,7 +30,7 @@
 |----------|-----------|--------|
 | 単室熱収支（RC golden + エネルギー残差 + 収束） | `physics-regression` | `tests_py/physics/test_thermal_balance.py` |
 | RC法のU値指定 | `physics-regression` | 同上 |
-| 複数室＋換気連成（体積流量収支） | `physics-regression` | `tests_py/physics/test_multiroom_vent.py` |
+| 複数室＋換気連成（流量収支） | `physics-regression` | `tests_py/physics/test_multiroom_vent.py` |
 | 日射・夜間放射 | `physics-regression` | `tests_py/physics/test_solar_nocturnal.py` |
 | 湿気応答・非負性・枝流束検査（Phase1） | `physics-regression` | `tests_py/physics/test_humidity_balance.py` |
 | 濃度の非負性・枝流束検査 | `physics-regression` | `tests_py/physics/test_concentration_balance.py` |
@@ -70,7 +70,7 @@ golden 一致だけでは誤った結果を固定しうるため、テストご�
 
 - `test_rc_uvalue_numeric_regression` で、容量なしの壁の室温を従来の基準値と比較する。
 - `test_concentration_mass_balance_nonnegative` は有限性・非負性と、枝流束から作る全節点収支の総和を検査する。各枝を両端で相殺した総和は構成上0になり得るため、蓄積・発生・沈着まで含む独立の物質収支検証にはならない。
-- v1.8.1以降の濃度更新は、結合した未知節点を有限体積の連立陰解法で解く。閉鎖多室のΣV cを保存し、HRV内部のゼロ容量節点も同時に解く。2026-12-13 以降は、有限体積を区間内で係数一定とした連立系の指数積分で進める（刻み幅による誤差なし、つながり方に依存しない）。
+- 濃度は、結合した未知節点の有限体積式を、区間内で係数一定とした連立系の[指数積分](math/07_time_integration.md#2-行列指数濃度)で進める。閉鎖多室のΣV cを保存し、HRV内部のゼロ容量節点も同時に解く。
   `engine/tests_py/physics/test_transport_conservation.py`で総量保存、HRV伝達、除去、刻み細分化を独立に検査する。
 - 熱流出力は枝種別で符号と意味が異なる。とくに移流の温度差由来の出力を伝導と同じ反対称流束として加算しない。
 
