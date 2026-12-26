@@ -1,6 +1,6 @@
 # 入力 JSON の組み立て
 
-対象版: **v2.5.0以降の checkout**（`GET /version` または `pyproject.toml`）。人間も AI も、入力を書くときはこのページから始めてください。GitHub の URL を渡してモデル作成を頼むときは、先に [モデル作成を AI に頼むとき](ai_authoring.md) を読ませてください。
+対象版: **v2.6.0 以降の checkout**（`GET /version` または `pyproject.toml`）。人間も AI も、入力を書くときはこのページから始めてください。GitHub の URL を渡してモデル作成を頼むときは、先に [モデル作成を AI に頼むとき](ai_authoring.md) を読ませてください。
 
 次に読むもの: [クイックスタート](builder_input_quickstart.md)（実行コード）、[早見表](node_branch_schema.md)（キー一覧）、[単位](units.md)。項目の定義が必要なときだけ [builder 入力正本](../engine/docs/builder_json.md) に進みます。
 
@@ -56,9 +56,8 @@ raw 入力（この文書の対象）
 - **給気と排気の両方**を書きます。給気だけだと計算は通ることがありますが、室の空気収支としては不自然です。
 - 室には `v`（気積 m³）と `thermal_mass`（J/K、空気分を含む）を付けます。`v` だけでは家具等の容量にはなりません。
 - 外部は既知温度、室の `t` は初期値です。
-- 同じ時系列を複数の面やノードで使うときは、トップレベルの `series` に名前を付けて一度だけ書き、`{"$series": "名前"}` で参照します（[仕様 第三章 §6.1](specification/03_raw_json.md#61-時系列の共有)、v2.5.0 より後）。
+- 同じ時系列を複数の面やノードで使うときは、トップレベルの `series` に名前を付けて一度だけ書き、`{"$series": "名前"}` で参照します（[仕様 第三章 §6.1](specification/03_raw_json.md#61-時系列の共有)、v2.6.0 以降）。
 - 時系列を使うなら配列長を `simulation.index.length` に合わせます。`end = start + (length-1)*timestep` です。
-- `simulation.coupling` と `simulation.iteration` は v1.8.1 以降、検証したうえで計算に渡ります。
 - 典型年で建物を評価開始より前から積分するときは `simulation.warmup.start`（`MM-DD`、例 `"12-15"`）。地盤の `spinup` とは別に、全時系列の末尾を先頭へ付けます。結果は評価期間に戻します。標準住宅は `h.WARMUP_START`。
 
 組み立てる順は、時刻 → ノード名 → 換気と熱の接続 → 壁 → 空調・発熱・発湿、です。存在しないノード名を参照するとそこで止まります。
@@ -74,8 +73,11 @@ raw 入力（この文書の対象）
 | [`humidity_source.json`](../examples/ai_input/humidity_source.json) | 発湿 [kg/s] と `calc_x` |
 | [`surfaces_wall.json`](../examples/ai_input/surfaces_wall.json) | 壁1面 |
 | [`aircon_rac.json`](../examples/ai_input/aircon_rac.json) | RAC 空調 |
+| [`two_room_pressure_co2.json`](../examples/ai_input/two_room_pressure_co2.json) | 二室の圧力差換気と CO₂ の移流 |
 
 Python から動かす最小コードは [クイックスタート](builder_input_quickstart.md) と [`examples/run_calc_minimal.py`](../examples/run_calc_minimal.py) です。中身は同じ一室モデルです。
+
+条件を変えて何件も計算するときは [`vt.run_many`](public_api.md#複数の条件を並列に計算するrun_many) を使います。
 
 複数室の住宅は、これらの JSON を足し合わせないでください。よく使う建物は `vt.standard_house` の部品です。組み立て例は [`examples/vs_simheat_sample.py`](../examples/vs_simheat_sample.py) です。AI への指令は [モデル作成を AI に頼むとき](ai_authoring.md) です。
 

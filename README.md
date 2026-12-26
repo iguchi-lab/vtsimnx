@@ -76,10 +76,13 @@ python examples/run_calc_minimal.py
 ```
 
 **標準住宅の基本ケース（AC4台）**: LD・寝室・子供室1・子供室2に各1台。
-部品は `import vtsimnx as vt` のあと `vt.standard_house` から選びます。
-組み立て例は [`examples/vs_simheat_sample.py`](examples/vs_simheat_sample.py)、
-保存済み年間入力は [`engine/app/test_json/vs_simheat_8760.json.gz`](engine/app/test_json/vs_simheat_8760.json.gz) です。
-ケースの区別と再実行方法は [標準住宅の計算例](docs/vs_simheat_example.md) を参照してください。
+部品は `import vtsimnx as vt` のあと `vt.standard_house` から選びます。HASP 形式の気象ファイルを用意して実行します。
+
+```bash
+python examples/vs_simheat_sample.py /path/to/weather.has --run --results results_ac4
+```
+
+全館空調の例、基礎断熱の等級比較、外皮性能の計算は [標準住宅の計算例](docs/vs_simheat_example.md) にまとめています。
 
 サンプル一覧: `examples/README.md`
 

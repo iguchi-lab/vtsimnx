@@ -267,7 +267,7 @@ print(out[["shade_ratio", "sunlit_ratio"]].head())
 ## 4. 物理モデル・単位・時刻基準
 
 - `ghi`、`dni`、`dhi` と `solar_gain` は、このガイドでは W/m² の日射照度として扱う。面積を掛ける前の量である。Wh/m² の区間積算値は区間長 [h] で除してから入力する。
-- 天空拡散は等方天空、地面反射は `ground_albedo`（既定0.2）と天空・地面の形態係数による近似である。
+- 天空拡散は等方天空、地面反射は引数 `albedo`（既定0.1）と天空・地面の形態係数による近似である。
 - `glass=False` は面への入射日射であり、壁の吸収日射そのものではない。`glass=True` は直達の入射角補正と拡散・反射の透過補正（`glass_tau_diffuse`、既定0.808）を施す。任意製品の窓性能を自動再現するものではない。builder 側の `SCR`、`SCC`、受熱面 `eta` との重複を避ける（[表面ガイド](surface_usage.md)）。
 - 簡易太陽位置式は標準子午線135°E、Astropy経路は入力時刻から9時間を引く実装である。日本標準時の timezone-naive な `DatetimeIndex` を用い、UTC・他地域時刻をそのまま渡さない。`sun_loc`/`astro_sun_loc` 単独の `td` 既定値は -0.5 h。一方、`solar_gain_by_angles` の既定 `time_alignment="timestamp"` は入力時刻で評価する。
 - `time_alignment="center"` は等間隔データの開始時刻なら半刻み加算、終了時刻なら半刻み減算して太陽位置を評価する。日射量自体の時間平均を再計算する機能ではない。
