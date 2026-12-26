@@ -7,6 +7,7 @@
 #include <functional>
 #include <iostream>
 #include <map>
+#include <sstream>
 #include <string>
 #include <unistd.h>
 #include <vector>
@@ -14,7 +15,9 @@
 #include <nlohmann/json.hpp>
 
 #include "app/vtsimnx_app.h"
+#include "parser/branches_parser.h"
 #include "parser/input_series.h"
+#include "parser/nodes_parser.h"
 
 using nlohmann::json;
 namespace fs = std::filesystem;
@@ -198,16 +201,16 @@ void testEndToEnd(const fs::path& base) {
     }
 }
 
-std::string resolveError(json cfg, const fs::path& jsonPath) {
+std::string loadError(json cfg, const fs::path& jsonPath) {
     try {
-        (void)input_series::resolve(cfg, jsonPath);
+        (void)input_series::load(cfg, jsonPath);
     } catch (const std::exception& e) {
         return e.what();
     }
     return {};
 }
 
-void testResolve(const fs::path& base) {
+void testLoad(const fs::path& base) {
     const fs::path jsonPath = base / "unit.json";
     const std::vector<double> values = {1.0, -0.0, 0.1, 1e-300, 2.5, 3.5};
     writeF64(base / "unit.series.f64.bin", values);
@@ -217,28 +220,26 @@ void testResolve(const fs::path& base) {
                 {"nodes", json::array({{{"key", "a"}, {"t", {{"$series", 0}}}, {"p", 0.0}}})},
                 {"thermal_branches", json::array({{{"key", "b"}, {"heat_generation", {{"$series", 1}}}}})}};
 
-    const auto stats = input_series::resolve(cfg, jsonPath);
-    expectTrue(stats.present && stats.arrays == 2 && stats.values == 6 && stats.replaced == 2, "resolve stats");
-    const auto& t = cfg["nodes"][0]["t"];
-    expectTrue(t.is_array() && t.size() == 4, "node t expanded");
-    bool bitIdentical = t.size() == 4;
+    const json before = cfg;
+    const auto table = input_series::load(cfg, jsonPath);
+    expectTrue(table.present() && table.arrays() == 2 && table.references() == 2, "table counts");
+    expectTrue(cfg == before, "the input JSON is not expanded");
+    const TimeSeries* t = table.find(cfg["nodes"][0]["t"]);
+    bool bitIdentical = t && t->size() == 4;
     for (std::size_t i = 0; bitIdentical && i < 4; ++i) {
-        const double v = t[i].get<double>();
+        const double v = (*t)[i];
         bitIdentical = std::memcmp(&v, &values[i], sizeof(double)) == 0;
     }
     expectTrue(bitIdentical, "values are bit-identical (including -0.0 and subnormal-range)");
-    expectTrue(cfg["thermal_branches"][0]["heat_generation"] == json::array({2.5, 3.5}), "branch series expanded");
-    expectTrue(cfg["nodes"][0]["p"] == 0.0, "scalar fields untouched");
+    const TimeSeries* heat = table.find(cfg["thermal_branches"][0]["heat_generation"]);
+    expectTrue(heat && heat->size() == 2 && heat->front() == 2.5 && heat->back() == 3.5, "branch series");
+    expectTrue(table.find(cfg["nodes"][0]["p"]) == nullptr, "scalar fields are not references");
 
-    json plain = {{"nodes", json::array({{{"key", "a"}, {"t", json::array({1.0, 2.0})}}})}};
-    const json plainBefore = plain;
-    expectTrue(!input_series::resolve(plain, jsonPath).present && plain == plainBefore,
-               "inputs without input_series are untouched");
+    const json plain = {{"nodes", json::array({{{"key", "a"}, {"t", json::array({1.0, 2.0})}}})}};
+    expectTrue(!input_series::load(plain, jsonPath).present(), "inputs without input_series have no table");
 
     auto withMeta = [&](const std::string& key, const json& value) {
         json c = cfg;
-        c["nodes"][0]["t"] = {{"$series", 0}};
-        c["thermal_branches"][0]["heat_generation"] = {{"$series", 1}};
         c["input_series"] = meta;
         if (value.is_null()) {
             c["input_series"].erase(key);
@@ -248,7 +249,7 @@ void testResolve(const fs::path& base) {
         return c;
     };
     auto expectError = [&](const json& c, const std::string& needle, const std::string& label) {
-        const std::string msg = resolveError(c, jsonPath);
+        const std::string msg = loadError(c, jsonPath);
         expectTrue(msg.find(needle) != std::string::npos, label + " (got: \"" + msg + "\")");
     };
     expectError(withMeta("version", 2), "unsupported version 2", "future version is rejected");
@@ -260,7 +261,7 @@ void testResolve(const fs::path& base) {
     expectError(withMeta("file", "missing.bin"), "cannot open", "missing file is reported");
     {
         json c = withMeta("file", "unit.series.f64.bin");
-        expectTrue(resolveError(c, jsonPath).empty(), "explicit file name next to the JSON is accepted");
+        expectTrue(loadError(c, jsonPath).empty(), "explicit file name next to the JSON is accepted");
     }
     {
         json c = withMeta("version", 1);
@@ -271,6 +272,37 @@ void testResolve(const fs::path& base) {
         json c = {{"nodes", json::array({{{"key", "a"}, {"t", {{"$series", 0}}}}})}};
         expectError(c, "has no input_series", "placeholder without input_series is rejected");
     }
+}
+
+// 同じ系列を参照する節点と枝は、複製した後も1本の配列を共有する。
+void testParsersShareSeries(const fs::path& base) {
+    const fs::path jsonPath = base / "share.json";
+    writeF64(base / "share.series.f64.bin", {1.0, 2.0, 3.0, -1.0, 0.0});
+    json cfg = {
+        {"input_series", {{"format", input_series::kFormat}, {"version", 1}, {"dtype", "float64"},
+                          {"byte_order", "little"}, {"values", 5}, {"arrays", {{0, 3}, {3, 2}}}}},
+        {"nodes", json::array({{{"key", "a"}, {"type", "normal"}, {"t", {{"$series", 0}}}, {"c", {{"$series", 0}}}},
+                               {{"key", "b"}, {"type", "normal"}, {"t", {{"$series", 0}}}}})},
+        {"thermal_branches", json::array({{{"key", "h"}, {"type", "heat_generation"}, {"source", "a"},
+                                           {"target", "b"}, {"heat_generation", {{"$series", 0}}}}})}};
+    const auto table = input_series::load(cfg, jsonPath);
+    std::ostringstream logs;
+    const auto nodes = parseNodes(cfg, logs, 1, table);
+    const auto branches = parseThermalBranches(cfg, logs, 1, table);
+    const auto copy = nodes;
+    const double* data = nodes[0].t.begin();
+    expectTrue(nodes[1].t.begin() == data && nodes[0].c.begin() == data && copy[0].t.begin() == data &&
+                   branches[0].heat_generation.begin() == data, "references share one array");
+    expectTrue(nodes[0].current_t == 2.0 && branches[0].current_heat_generation == 2.0, "current values");
+
+    cfg["nodes"][0]["c"] = {{"$series", 1}};
+    bool rejected = false;
+    try {
+        (void)parseNodes(cfg, logs, 0, input_series::load(cfg, jsonPath));
+    } catch (const std::runtime_error& e) {
+        rejected = std::string(e.what()).find("nodes[0].c must be finite and >= 0") != std::string::npos;
+    }
+    expectTrue(rejected, "range checks also apply to shared series");
 }
 
 void testAppReportsLoadError(const fs::path& base) {
@@ -300,7 +332,8 @@ int main() {
     fs::remove_all(base, ec);
     fs::create_directories(base);
 
-    testResolve(base);
+    testLoad(base);
+    testParsersShareSeries(base);
     testAppReportsLoadError(base);
     testEndToEnd(base);
 

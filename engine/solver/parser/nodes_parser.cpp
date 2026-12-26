@@ -26,7 +26,8 @@ static inline void ensureUniqueNodeKeyOrThrow(const std::string& where,
 
 static inline void requireNonNegativeSeriesOrScalar(const json& nodeJson,
                                                     const char* field,
-                                                    const std::string& nodePrefix) {
+                                                    const std::string& nodePrefix,
+                                                    const input_series::SeriesTable& series) {
     if (!nodeJson.contains(field)) return;
     const auto& v = nodeJson[field];
     auto checkOne = [&](double x) {
@@ -35,7 +36,9 @@ static inline void requireNonNegativeSeriesOrScalar(const json& nodeJson,
                                      " must be finite and >= 0");
         }
     };
-    if (v.is_array()) {
+    if (const TimeSeries* shared = series.find(v)) {
+        for (double value : *shared) checkOne(value);
+    } else if (v.is_array()) {
         for (const auto& e : v) {
             if (!e.is_number()) {
                 throw std::runtime_error(nodePrefix + "." + field + " must be number or array<number>");
@@ -73,7 +76,8 @@ static inline void validateNodeReferences(const std::vector<VertexProperties>& n
 void readNodeIdentityAndFlags(const json& nodeJson,
                               const std::string& nodePrefix,
                               VertexProperties& node,
-                              std::set<std::string>& seenKeys) {
+                              std::set<std::string>& seenKeys,
+                              const input_series::SeriesTable& series) {
     // 必須/基本フィールド
     parser_utils::requireString(nodeJson, "key", nodePrefix);
     parser_utils::checkStringIfPresent(nodeJson, "name", nodePrefix);
@@ -105,25 +109,27 @@ void readNodeIdentityAndFlags(const json& nodeJson,
     node.calc_c = parser_utils::getBooleanIfPresent(nodeJson, "calc_c", nodePrefix, node.calc_c);
 
     // 濃度関連: c>=0, beta>=0
-    requireNonNegativeSeriesOrScalar(nodeJson, "c", nodePrefix);
-    requireNonNegativeSeriesOrScalar(nodeJson, "beta", nodePrefix);
+    requireNonNegativeSeriesOrScalar(nodeJson, "c", nodePrefix, series);
+    requireNonNegativeSeriesOrScalar(nodeJson, "beta", nodePrefix, series);
 }
 
 void readNodeSeries(const json& nodeJson,
                     const std::string& nodePrefix,
                     VertexProperties& node,
-                    long timestep) {
+                    long timestep,
+                    const input_series::SeriesTable& series) {
     // 時系列ベクトル（配列/単一値の両対応）
-    auto readSeries = [&](const char* field, std::vector<double>& storage, double fallback) -> double {
-        return parser_utils::readScalarOrSeries<double>(
+    auto readSeries = [&](const char* field, TimeSeries& storage, double fallback) -> double {
+        return parser_utils::readScalarOrSeries(
             nodeJson[field],
             storage,
             static_cast<size_t>(timestep),
             fallback,
-            nodePrefix + "." + field);
+            nodePrefix + "." + field,
+            series);
     };
-    auto readIfPresent = [&](const char* key, std::vector<double>& series, double& current) {
-        if (nodeJson.contains(key)) current = readSeries(key, series, 0.0);
+    auto readIfPresent = [&](const char* key, TimeSeries& storage, double& current) {
+        if (nodeJson.contains(key)) current = readSeries(key, storage, 0.0);
     };
     readIfPresent("p", node.p, node.current_p);
     readIfPresent("t", node.t, node.current_t);
@@ -134,7 +140,7 @@ void readNodeSeries(const json& nodeJson,
     // 未知数の状態量は初期値だけを使う。配列を残すと updateForTimestep が各時刻に
     // 前の解を上書きするので、一定の配列は初期値として畳み、変化する配列は拒否する。
     auto keepStateAsInitialValue = [&](bool unknown, const char* field, const char* flag,
-                                       std::vector<double>& storage) {
+                                       TimeSeries& storage) {
         if (!unknown || storage.empty()) return;
         const double first = storage.front();
         for (double v : storage) {
@@ -365,7 +371,8 @@ void readNodeBoundaries(const json& nodeJson,
 
 } // namespace
 
-std::vector<VertexProperties> parseNodes(const json& config, std::ostream& logs, long timestep) {
+std::vector<VertexProperties> parseNodes(const json& config, std::ostream& logs, long timestep,
+                                             const input_series::SeriesTable& series) {
     std::vector<VertexProperties> nodes;
 
     if (!config.contains("nodes") || !config["nodes"].is_array()) {
@@ -382,8 +389,8 @@ std::vector<VertexProperties> parseNodes(const json& config, std::ostream& logs,
         VertexProperties node{};
         const std::string nodePrefix = "nodes[" + std::to_string(index-1) + "]";
 
-        readNodeIdentityAndFlags(nodeJson, nodePrefix, node, seenKeys);
-        readNodeSeries(nodeJson, nodePrefix, node, timestep);
+        readNodeIdentityAndFlags(nodeJson, nodePrefix, node, seenKeys, series);
+        readNodeSeries(nodeJson, nodePrefix, node, timestep, series);
         readNodeModes(nodeJson, nodePrefix, node, timestep, config);
         readNodeEquipment(nodeJson, nodePrefix, node, config);
         readNodeBoundaries(nodeJson, nodePrefix, node, verbosity, logs);

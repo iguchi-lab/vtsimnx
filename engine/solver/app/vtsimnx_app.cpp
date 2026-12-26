@@ -201,21 +201,23 @@ static bool readFileToString(const char* path, std::string& out, std::string& er
 // 入力データ構造体
 struct InputData {
     json inputJson;
-    std::string inputContent;
-    input_series::LoadStats seriesStats;
+    std::size_t inputLength = 0;
+    input_series::SeriesTable series;
     double seriesLoadMs = 0.0;
 };
 
 // ファイル入力処理: 入力ファイルを読み込み、JSONをパースしてデータを準備
 static bool loadInputData(const char* inputPath, InputData& inputData, std::string& err) {
     // 入力ファイルを読み込む
-    if (!readFileToString(inputPath, inputData.inputContent, err)) {
+    std::string inputContent;
+    if (!readFileToString(inputPath, inputContent, err)) {
         return false;
     }
+    inputData.inputLength = inputContent.size();
 
     // JSONをパース
     try {
-        inputData.inputJson = json::parse(inputData.inputContent);
+        inputData.inputJson = json::parse(inputContent);
     } catch (const json::parse_error& e) {
         err = std::string("JSONの解析に失敗しました: ") + e.what();
         return false;
@@ -223,7 +225,7 @@ static bool loadInputData(const char* inputPath, InputData& inputData, std::stri
 
     try {
         const auto seriesStart = std::chrono::steady_clock::now();
-        inputData.seriesStats = input_series::resolve(inputData.inputJson, inputPath);
+        inputData.series = input_series::load(inputData.inputJson, inputPath);
         inputData.seriesLoadMs = std::chrono::duration_cast<std::chrono::duration<double, std::milli>>(
                                      std::chrono::steady_clock::now() - seriesStart)
                                      .count();
@@ -290,9 +292,9 @@ static bool runSimulationLoop(const InputData& inputData,
             std::vector<EdgeProperties> allThermalBranches;
             {
                 ScopedTimer timer(timings, "initial_data_parse");
-                allNodes               = parseNodes(inputData.inputJson, logs, 0);
-                allVentilationBranches = parseVentilationBranches(inputData.inputJson, logs, 0);
-                allThermalBranches     = parseThermalBranches(inputData.inputJson, logs, 0);
+                allNodes               = parseNodes(inputData.inputJson, logs, 0, inputData.series);
+                allVentilationBranches = parseVentilationBranches(inputData.inputJson, logs, 0, inputData.series);
+                allThermalBranches     = parseThermalBranches(inputData.inputJson, logs, 0, inputData.series);
             }
 
             {
@@ -521,7 +523,7 @@ static bool writeOutputData(const char* outputPath,
                             const std::string& logFileName,
                             const std::map<std::string, std::string>& resultFiles,
                             const json& inputJson,
-                            const std::string& inputContent,
+                            std::size_t inputLength,
                             const TimingList& timings,
                             const simulation::TimestepSolveMetrics& runMetrics,
                             const json& supersaturation, std::string& err) {
@@ -529,7 +531,7 @@ static bool writeOutputData(const char* outputPath,
     out["status"] = "ok";
     out["format_version"] = kOutputFormatVersion;
     out["solver_provenance"] = solver_provenance::collect();
-    out["input_length"] = inputContent.size();
+    out["input_length"] = inputLength;
     if (auto series = input_series::summary(inputJson); !series.is_null()) {
         out["input_series"] = std::move(series);
     }
@@ -590,7 +592,7 @@ static bool writeErrorOutput(const char* outputPath,
                              const std::string& artifactDirName,
                              const std::string& logFileName,
                              const json& inputJson,
-                             const std::string& inputContent,
+                             std::size_t inputLength,
                              const std::string& errorMessage,
                              const std::string& errorCode,
                              const TimingList& timings,
@@ -602,7 +604,7 @@ static bool writeErrorOutput(const char* outputPath,
         {"format_version", kOutputFormatVersion},
         {"solver_provenance", solver_provenance::collect()},
         {"error", errorMessage},
-        {"input_length", inputContent.size()},
+        {"input_length", inputLength},
         {"artifact_dir", artifactDirName},
         {"log_file", logFileName},
     };
@@ -903,14 +905,14 @@ int runVtsimnxSolverApp(const char* inputPath, const char* outputPath) {
     auto loadEnd = std::chrono::steady_clock::now();
     double loadMs = std::chrono::duration_cast<std::chrono::duration<double, std::milli>>(loadEnd - loadStart).count();
     timings.push_back({"load_input", loadMs, ""});
-    if (inputData.seriesStats.present) {
+    if (inputData.series.present()) {
         timings.push_back({"load_input_series", inputData.seriesLoadMs, ""});
     }
     if (!loadOk) {
         std::cerr << err << "\n";
         std::string writeErr;
         // 入力読み込み/パースに失敗しているので index は出せない（空objectを渡す）
-        writeErrorOutput(outputPath, artifactDirName, logFileName, json::object(), "", err, "", timings, writeErr);
+        writeErrorOutput(outputPath, artifactDirName, logFileName, json::object(), 0, err, "", timings, writeErr);
         return 1;
     }
 
@@ -1058,14 +1060,14 @@ int runVtsimnxSolverApp(const char* inputPath, const char* outputPath) {
         if (ventMassFlowRateRequested) {
             resultFiles["vent_mass_flow_rate"] = ventMassFlowRateBinName;
         }
-        if (!writeOutputData(outputPath, artifactDirName, logFileName, resultFiles, inputData.inputJson, inputData.inputContent, timings, runMetrics, supersaturation, err)) {
+        if (!writeOutputData(outputPath, artifactDirName, logFileName, resultFiles, inputData.inputJson, inputData.inputLength, timings, runMetrics, supersaturation, err)) {
             std::cerr << err << "\n";
             return 1;
         }
     } else {
         std::string writeErr;
         if (!writeErrorOutput(outputPath, artifactDirName, logFileName, inputData.inputJson,
-                              inputData.inputContent, err, errorCode, timings, writeErr,
+                              inputData.inputLength, err, errorCode, timings, writeErr,
                               &runMetrics, &supersaturation)) {
             std::cerr << writeErr << "\n";
             return 1;

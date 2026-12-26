@@ -164,7 +164,7 @@ void testRetryStateRoundTrip() {
                        fan.p_max == x + 1 && fan.p1 == x + 2 && fan.q_max == x + 3 && fan.q1 == x + 4 &&
                        fan.fan_curve_rated && fan.p_max_rated == x + 5 && fan.p1_rated == x + 6 &&
                        fan.q_max_rated == x + 7 && fan.q1_rated == x + 8, "retry fan curves and edge order");
-            expectTrue(fan.vol == std::vector<double>({x, 99}), "restore leaves schedules alone");
+            expectTrue(fan.vol.size() == 2 && fan.vol[0] == x && fan.vol[1] == 99, "restore leaves schedules alone");
         }
     }
 }
