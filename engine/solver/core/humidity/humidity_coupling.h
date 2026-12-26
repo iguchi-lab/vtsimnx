@@ -37,7 +37,12 @@ struct HumiditySolverContext {
     // Reuse storage and only clear formerly active vertices when rows change.
     bool prepareRowIndex(const std::vector<Vertex>& rows, std::size_t vertexCount);
     Eigen::SparseMatrix<double> matrix;
-    std::unique_ptr<Eigen::SparseLU<Eigen::SparseMatrix<double>>> solver;
+    using Solver = Eigen::SparseLU<Eigen::SparseMatrix<double>>;
+    std::unique_ptr<Solver> solver;
+    // One alternate symbolic pattern for switching between coupled and
+    // prescribed boundary rows. Its numerical factors are never used as-is.
+    std::unique_ptr<Solver> previousSolver;
+    std::vector<Eigen::Triplet<double>> previousEntries;
     Eigen::VectorXd rhs;
     Eigen::VectorXd solution;
     std::vector<double> xN;       // previous timestep

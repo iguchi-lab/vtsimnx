@@ -61,6 +61,19 @@ void testHumidityTrialCache() {
         expectNear(ctx.xSolved[ac], .010, 1e-14, "changed prescribed humidity");
         const auto repeated = solve(ctx, &shifted);
         expectTrue(repeated.converged && repeated.solutionReuse == 1, "same water system reuses the solution");
+        // A return to the previous pattern must still solve the new
+        // coefficients, even if the other pattern had a valid solution.
+        mass *= .75;
+        flow();
+        const auto again = solve(ctx);
+        HumiditySolverContext clean;
+        expectTrue(again.converged && again.patternAnalyzes == 0 && again.factorizes == 1 &&
+                   again.solutionReuse == 0 && solve(clean).converged, "reuse only symbolic humidity analysis");
+        expectNear(ctx.xSolved[room], clean.xSolved[room], 1e-14, "alternate pattern matches fresh solve");
+        network.invalidateTrialValues();
+        const auto restored = solve(ctx, &fixed);
+        expectTrue(restored.converged && restored.patternAnalyzes == 0 && restored.factorizes == 1,
+                   "trial rollback preserves only symbolic patterns");
         // Alternate exact row order and membership, without changing graph size.
         for (const auto& rows : {std::vector<Vertex>{ac,room}, {room}, {room,ac}, {room,ac}}) {
             terms.updateVertices=rows;
@@ -75,7 +88,7 @@ void testHumidityTrialCache() {
             }
         }
         network.invalidateCaches();
-        expectTrue(!ctx.analyzed && !ctx.factorized && ctx.rowIndex(room)<0,
+        expectTrue(!ctx.analyzed && !ctx.factorized && !ctx.previousSolver && ctx.rowIndex(room)<0,
                    "full invalidation still discards symbolic analysis and row IDs");
     }
 }

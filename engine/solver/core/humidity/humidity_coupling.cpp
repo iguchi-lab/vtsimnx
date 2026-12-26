@@ -30,7 +30,7 @@ bool holdInitialHumidity(const HumidityNetworkTerms& terms, size_t i, double gen
 
 bool factorizeHumidityMatrix(HumiditySolverContext& ctx, SolveStats& stats, bool patternSame) {
     if (!patternSame) {
-        ctx.solver = std::make_unique<Eigen::SparseLU<Eigen::SparseMatrix<double>>>();
+        ctx.solver = std::make_unique<HumiditySolverContext::Solver>();
         ctx.solver->analyzePattern(ctx.matrix);
         ++ctx.patternAnalyzes;
         stats.patternAnalyzes = 1;
@@ -127,6 +127,20 @@ bool sameStructure(const std::vector<Eigen::Triplet<double>>& a,
         return x.row()==y.row() && x.col()==y.col();
     });
 }
+
+// Alternating outlet constraints can change the row set on every pass.
+// Symbolic analysis depends only on the ordered matrix pattern. Each row
+// includes its diagonal, so matching the entries also checks dimensions.
+bool selectHumidityPattern(HumiditySolverContext& ctx, bool sameRows,
+                           const std::vector<Eigen::Triplet<double>>& trips) {
+    if (sameRows && ctx.analyzed && ctx.solver && sameStructure(ctx.entries, trips)) return true;
+    const bool found = ctx.previousSolver && sameStructure(ctx.previousEntries, trips);
+    if (!ctx.analyzed) ctx.solver.reset();
+    ctx.previousSolver.swap(ctx.solver);
+    ctx.previousEntries.swap(ctx.entries);
+    ctx.factorized = false;
+    return found;
+}
 } // namespace
 
 bool HumiditySolverContext::prepareRowIndex(const std::vector<Vertex>& rows, std::size_t vertexCount) {
@@ -145,6 +159,8 @@ void HumiditySolverContext::invalidate() {
     fixedHumidityVertices.clear();
     matrix.resize(0, 0);
     solver.reset();
+    previousSolver.reset();
+    previousEntries.clear();
     rhs.resize(0);
     solution.resize(0);
     entries.clear();
@@ -244,7 +260,7 @@ SolveStats solveHumidityImplicitStep(const Graph& tGraph,
         bOut[r] = rhs;
     }
 
-    const bool patternSame = sameRows && ctx.analyzed && ctx.solver && sameStructure(ctx.entries, trips);
+    const bool patternSame = selectHumidityPattern(ctx, sameRows, trips);
     const bool coeffsSame = patternSame && ctx.factorized &&
         std::equal(trips.begin(), trips.end(), ctx.entries.begin(),
                    [](const auto& a, const auto& b) { return a.value()==b.value(); });
