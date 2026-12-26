@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from .utils import CHAIN_DELIMITER, _expand_chain, _split_key_and_comment
+from .utils import CHAIN_DELIMITER, _expand_chain, _split_compound_key, _split_key_and_comment
 
 _FLOW_IMBALANCE_M3S = 1e-9
 _SKIP_NODE_KEYS = frozenset({"void"})
@@ -41,6 +41,17 @@ def _segments(item: dict[str, Any]) -> list[tuple[str, str]]:
         return []
     pairs = (segment.split(CHAIN_DELIMITER, 1) for segment in _expand_chain(chain))
     return [(left, right) for left, right in pairs]
+
+
+def _expanded_nodes(raw: dict[str, Any]) -> list[tuple[int, str, dict[str, Any]]]:
+    """(入力での位置, ノード名, 設定)。複合キー（A&&B）とコメント（||）は builder と同じ規則で読む。"""
+    out: list[tuple[int, str, dict[str, Any]]] = []
+    for i, node in enumerate(raw.get("nodes") or []):
+        if not isinstance(node, dict) or node.get("key") is None:
+            continue
+        names, _ = _split_key_and_comment(str(node["key"]))
+        out.extend((i, name, node) for name in _split_compound_key(names))
+    return out
 
 
 def _as_float(value: Any) -> float | None:
@@ -99,17 +110,9 @@ def _mentioned_nodes(raw: dict[str, Any]) -> set[str]:
 def lint_raw_config(raw: dict[str, Any]) -> list[dict[str, Any]]:
     """raw_config（prepare 後）を見て、意図のずれを警告する。エラーにはしない。"""
     issues: list[dict[str, Any]] = []
-    nodes = raw.get("nodes") or []
-    node_index = {
-        str(n.get("key")): i
-        for i, n in enumerate(nodes)
-        if isinstance(n, dict) and n.get("key") is not None
-    }
-    node_by_key = {
-        str(n.get("key")): n
-        for n in nodes
-        if isinstance(n, dict) and n.get("key") is not None
-    }
+    nodes = _expanded_nodes(raw)
+    node_index = {key: i for i, key, _ in nodes}
+    node_by_key = {key: node for _, key, node in nodes}
 
     net_flow: dict[str, float] = {}
     for i, branch in enumerate(raw.get("ventilation_branches") or []):
@@ -145,10 +148,7 @@ def lint_raw_config(raw: dict[str, Any]) -> list[dict[str, Any]]:
         )
 
     mentioned = _mentioned_nodes(raw)
-    for i, node in enumerate(nodes):
-        if not isinstance(node, dict):
-            continue
-        key = str(node.get("key") or "")
+    for i, key, node in nodes:
         if not key or key in _SKIP_NODE_KEYS:
             continue
         calc_t = bool(node.get("calc_t"))
