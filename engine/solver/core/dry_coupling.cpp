@@ -1644,25 +1644,9 @@ Vec newtonStep(const Evaluation& ev, int size) {
     return full.solve(-ev.residual.head(size));
 }
 
-bool improve(const Model& model, Vec& y, Evaluation& ev, int size, Result& result) {
-    const Vec d = newtonStep(ev, size);
-    if (!d.size()) {
-        // At duct startup the supply can have zero flow and no thermal
-        // anchor until a pressure differential is established.
-        // A stopped coil may temporarily have outflow but no inflow while
-        // pressures are unbalanced. Restore flow directions at fixed T before
-        // retrying the full system. Never accept this pressure-only iterate.
-        if (size != y.size() || model.np == 0 || ev.mass <= massTol ||
-            (model.idleAircon.empty() && !(model.duct && model.duct->useLimitStartup()))) return false;
-        if (model.duct && model.duct->useLimitStartup()) {
-            // One damped pressure step at zero flow can still leave branches
-            // reversed. Restore mass balance before updating the temperatures.
-            for (int k = 0; k < 32 && ev.mass > massTol; ++k)
-                if (!improve(model,y,ev,model.np,result)) return false;
-            return ev.mass <= massTol;
-        }
-        return improve(model, y, ev, model.np, result);
-    }
+// A failed damping search leaves the accepted vector and its evaluation intact.
+bool acceptDampedStep(const Model& model, Vec& y, Evaluation& ev, const Vec& d, Result& result) {
+    const int size = d.size();
     const bool coupled = size == y.size();
     for (double scale = 1.; scale >= 1./65536; scale *= 0.5) {
         Vec candidate = y;
@@ -1681,17 +1665,35 @@ bool improve(const Model& model, Vec& y, Evaluation& ev, int size, Result& resul
     }
     return false;
 }
-// A duct trial can switch between a prescribed room temperature and a
-// binding equipment capacity. All changes stay in the trial vector and Model.
-struct DuctTrial {
+
+bool improve(const Model& model, Vec& y, Evaluation& ev, Result& result) {
+    const Vec d = newtonStep(ev, y.size());
+    if (d.size()) return acceptDampedStep(model,y,ev,d,result);
+
+    // A singular heat block can be temporary when an idle coil has no
+    // inflow or a duct starts at zero flow. Only the full system can
+    // converge. These pressure steps restore flow directions at fixed T.
+    const bool startup = model.duct && model.duct->useLimitStartup();
+    if (!model.np || ev.mass <= massTol || (!startup && model.idleAircon.empty())) return false;
+    const int limit = startup ? 32 : 1;
+    for (int k=0; k<limit && ev.mass>massTol; ++k) {
+        const Vec pressure = newtonStep(ev, model.np);
+        if (!pressure.size() || !acceptDampedStep(model,y,ev,pressure,result)) return false;
+    }
+    return !startup || ev.mass <= massTol;
+}
+
+// The trial owns the reduced state. Switching a duct constraint can
+// reload the network values without changing the committed graph.
+struct NewtonTrial {
     enum class Action { Verify, Reevaluate, Reject };
 
     Model& model;
-    Vec& y;
     Result& result;
     const bool refresh;
     const int q = model.np + model.nt;
-    const double initialSpeed = model.duct ? y[q+1] : 0.;
+    Vec y = Vec(q + (model.duct ? 2 : 0));
+    double initialSpeed = 0.;
     bool testedLimit = false;
     bool failedSetpoint = false;
 
@@ -1700,6 +1702,20 @@ struct DuctTrial {
             if (model.pi[v] >= 0) y[model.pi[v]] = model.vg[v].current_p;
         for (int i=0; i<model.nt; ++i)
             y[model.np+i] = model.tg[model.vertexAtRow[i]].current_t;
+        if (model.duct) {
+            y[q] = initialSpeed*model.duct->rated;
+            y[q+1] = initialSpeed;
+        }
+    }
+
+    bool initialize() {
+        if (model.duct) {
+            const auto& d = *model.duct;
+            const auto& fan = model.vg[d.fan];
+            initialSpeed = std::clamp(fan.q_max/fan.q_max_rated, d.minimum/d.rated, 1.);
+        }
+        restoreNetwork();
+        return valid(y,model.nt,model.duct.has_value());
     }
 
     void startLimit() {
@@ -1738,8 +1754,6 @@ struct DuctTrial {
         d.limited = false;
         if (d.sign < 0. && !refresh) {
             restoreNetwork();
-            y[q] = initialSpeed*d.rated;
-            y[q+1] = initialSpeed;
         } else {
             y[model.np+room] = model.full.b[coil];
         }
@@ -2031,7 +2045,6 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
     // Eliminate X inside Newton whenever pressure or heat depends on it.
     const bool eliminateWater = constants.needsCoupledHumidity();
     if (!supportsTrial(constants,method,solveDuct)) return reject("unsupported_mode");
-    auto& graph = vent.getGraph();
     const bool direct = isDirectMethod(method);
     if (direct && (!(constants.ventilationTolerance > 0) ||
                    !(effectiveThermalBalanceToleranceW(constants) > 0))) return reject("invalid_tolerance");
@@ -2042,20 +2055,11 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
         return reject("humidity_elimination_ineligible");
     if (!model.build(thermal,result,coupled,profile)) return reject("model_build");
     if (profile) profile->enter(NewtonProfile::Iteration);
-    const int n = model.nt, np = model.np;
     if (solveDuct && (!coupled || !model.bindDuct(refresh,constants.humidityCalc))) return reject("duct_ineligible");
-    Vec y(np+n+(solveDuct ? 2 : 0));
-    if (solveDuct) {
-        const auto& d = *model.duct;
-        const auto& fan = graph[d.fan];
-        const double speed = std::clamp(fan.q_max/fan.q_max_rated, d.minimum/d.rated, 1.);
-        y[np+n] = speed*d.rated;
-        y[np+n+1] = speed;
-    }
-    DuctTrial ductTrial{model, y, result, refresh};
-    ductTrial.restoreNetwork();
-    if (!valid(y,n,solveDuct)) return reject("initial_state");
-    ductTrial.warmStart();
+    NewtonTrial trial{model, result, refresh};
+    if (!trial.initialize()) return reject("initial_state");
+    trial.warmStart();
+    auto& y = trial.y;
     auto ev = model.evaluate(y,result);
     for (int it=0; it<=100; ++it) {
         result.iterations = it;
@@ -2068,9 +2072,9 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
         if (ev.norm() <= 1. && withinPressure && withinHeat) {
             if (profile) profile->enter(NewtonProfile::Verify);
             if (solveDuct) {
-                const auto action = ductTrial.check(ev);
-                if (action == DuctTrial::Action::Reevaluate) continue;
-                if (action == DuctTrial::Action::Reject) return result;
+                const auto action = trial.check(ev);
+                if (action == NewtonTrial::Action::Reevaluate) continue;
+                if (action == NewtonTrial::Action::Reject) return result;
             }
             if (!model.checkFull(y,ev,result,direct)) return reject("full_balance");
             const TrialCandidate candidate{model, y, ev, result, controlOnly};
@@ -2080,11 +2084,11 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
             return result;
         }
         if (it == 100) break;
-        if (!improve(model,y,ev,y.size(),result)) {
+        if (!improve(model,y,ev,result)) {
             // An infeasible setpoint may require an invalid outlet
             // temperature. A bounded trial must still prove unmet demand.
-            ductTrial.failedSetpoint = true;
-            if (ductTrial.tryLimit(ev)) continue;
+            trial.failedSetpoint = true;
+            if (trial.tryLimit(ev)) continue;
             return reject("newton_step");
         }
     }
