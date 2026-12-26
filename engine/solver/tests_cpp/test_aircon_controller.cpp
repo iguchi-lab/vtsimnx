@@ -7,6 +7,12 @@ using namespace aircon_test;
 namespace {
 
 void testTransitionBoundaries() {
+    for (double q : {-10., 0., 199., 200., 201., 999., 1000., 1001.}) {
+        const auto fan = aircon::airflow::projectRunningFan(q, 200., 1000.);
+        expectNear(fan.load, std::clamp(q, 200., 1000.), 1e-12, "running fan load");
+        expectTrue(fan.atMinimum == (q <= 200.), "running fan lower bound");
+        expectTrue(fan.slope == (q > 200. && q < 1000. ? 1. : 0.), "fan speed derivative");
+    }
     using namespace aircon::onoff;
     using Mode = AirconRequestedMode;
     for (auto mode : {Mode::Cooling, Mode::Heating, Mode::Auto}) {
