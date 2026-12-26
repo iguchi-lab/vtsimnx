@@ -58,14 +58,12 @@ void captureConstantRows(const Graph& graph, const TopologyCache& topo, std::uin
     for (auto edge : graph.edges()) {
         const auto& ep = graph[edge];
         const auto tc = ep.getTypeCode();
-        const bool advection = tc == EdgeProperties::TypeCode::Advection;
-        // 移流枝の有効・無効は enableSig に含まれないので、無効でも控えて毎回判定する。
-        if (!advection && !thermal_edge_physics::isActive(ep)) continue;
+        // Retain inactive edges so output can clear stale heat rates.
         ConstantRowPlan::BalanceEdge item;
         item.edge = edge;
         item.source = static_cast<std::uint32_t>(graph.source(edge));
         item.target = static_cast<std::uint32_t>(graph.target(edge));
-        item.plainConduction = tc == EdgeProperties::TypeCode::Conductance &&
+        item.plainConduction = tc == EdgeProperties::TypeCode::Conductance && thermal_edge_physics::isActive(ep) &&
             !(topo.moist.enabled && thermal_edge_physics::isAirCapacityEdge(graph, edge));
         item.conductance = ep.conductance;
         plan.balanceEdges.push_back(item);

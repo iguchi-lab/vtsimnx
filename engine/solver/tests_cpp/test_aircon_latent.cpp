@@ -8,6 +8,27 @@ using namespace aircon_test;
 
 namespace {
 
+void testHumidityBlockSolve() {
+    core::humidity::HumiditySolverContext ctx;
+    Eigen::MatrixXd a(5,5);
+    a << 0., 3., 0., 0., 0.,
+         2., 0., 1., 0., 0.,
+         0., 0., 0., 5., 0.,
+         0., 0., 4., 0., 1.,
+         0., 1., 0., 0., 6.;
+    ctx.matrix = a.sparseView();
+    ctx.solver = std::make_unique<Eigen::SparseLU<Eigen::SparseMatrix<double>>>();
+    ctx.solver->compute(ctx.matrix);
+    ctx.factorized = ctx.solver->info() == Eigen::Success;
+    expectTrue(ctx.factorized, "permuted water matrix");
+    Eigen::MatrixXd forcing = Eigen::MatrixXd::Zero(5,11), response;
+    for (int col = 0; col < 11; col += 2)
+        forcing(col % 5, col) = 1. / (col + 1);
+    const Eigen::MatrixXd expected = ctx.solver->solve(forcing);
+    expectTrue(ctx.solveSensitivity(forcing,response,1e-12) && response == expected,
+               "batched permutations match independent RHS including zero columns");
+}
+
 void testHumidityTrialCache() {
     using namespace core::humidity;
     for (bool probe : {false, true}) {
@@ -624,6 +645,7 @@ void testHumidityTargetUsesRoomTemperature() {
 int main() {
     testCoilWaterResponseAndRoot();
     testReducedCoilSensitivity();
+    testHumidityBlockSolve();
     testHumidityTrialCache();
     testReducedCoolingFleetWater();
     testNearlyDryCoilIsExactPassthrough();

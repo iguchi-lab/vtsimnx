@@ -74,44 +74,36 @@ double coilSignedSensibleHeatW(const Graph& graph,
 void accumulateEdgeBalances(Graph& graph, const TopologyCache& topo, size_t curV,
                             bool storeBreakdown, const ConstantRowPlan* balancePlan,
                             std::vector<double>& heatBalance) {
-    if (storeBreakdown) {
-        for (auto e : graph.edges()) {
-            thermal_edge_physics::accumulatePostprocess(graph, e, heatBalance, &topo.moist);
-        }
-    } else if (balancePlan) {
-        // 下の全枝の加算と同じ順序・同じ式。熱伝導枝だけグラフを読まずに済ませる。
-        const Graph& constGraph = graph;
-        std::vector<double> temperature(curV);
-        for (size_t i = 0; i < curV; ++i) temperature[i] = graph[i].current_t;
-        for (const auto& item : balancePlan->balanceEdges) {
-            if (item.plainConduction) {
-                const double q = item.conductance * (temperature[item.source] - temperature[item.target]);
-                heatBalance[item.source] += -q;
-                heatBalance[item.target] += q;
-            } else {
-                thermal_edge_physics::accumulateBalanceOnly(constGraph, item.edge, heatBalance, &topo.moist);
-            }
-        }
-    } else {
-        const Graph& constGraph = graph;
-        for (auto e : constGraph.edges()) {
-            thermal_edge_physics::accumulateBalanceOnly(constGraph, e, heatBalance, &topo.moist);
-        }
+    const auto evaluate = [&](Edge e) {
+        if (storeBreakdown) thermal_edge_physics::accumulatePostprocess(graph, e, heatBalance, &topo.moist);
+        else thermal_edge_physics::accumulateBalanceOnly(graph, e, heatBalance, &topo.moist);
+    };
+    if (!balancePlan) {
+        for (auto e : graph.edges()) evaluate(e);
+        return;
     }
-
+    std::vector<double> temperature(curV);
+    for (size_t i = 0; i < curV; ++i) temperature[i] = graph[i].current_t;
+    for (const auto& item : balancePlan->balanceEdges) {
+        if (!item.plainConduction) {
+            evaluate(item.edge);
+            continue;
+        }
+        const double q = item.conductance * (temperature[item.source] - temperature[item.target]);
+        heatBalance[item.source] += -q;
+        heatBalance[item.target] += q;
+        if (storeBreakdown) graph[item.edge].heat_rate = q;
+    }
 }
 
 void addNodeSources(Graph& graph, const TopologyCache& topo, size_t curV,
                     std::vector<double>& heatBalance) {
-    // 1パス目: heat_source 加算と required_heat_w の初期化
+    // 熱源と水蒸気の移動による熱量を加算する。
     for (size_t i = 0; i < curV; ++i) {
         heatBalance[i] += graph[i].heat_source;
         if (!topo.vapourOnly.empty()) {
             const auto& term = topo.vapourOnly[i];
             heatBalance[i] += term.previousW - term.slope * graph[i].current_t;
-        }
-        if (graph[i].getTypeCode() == VertexProperties::TypeCode::Aircon) {
-            graph[i].required_heat_w = std::numeric_limits<double>::quiet_NaN();
         }
     }
 
@@ -150,6 +142,7 @@ void updateAirconLoads(const ThermalNetwork& network, Graph& graph,
     //   常に Qreq≈0 となるため、コイル処理熱量で代替する
     for (Vertex acV : topo.airconVertices) {
         const size_t i = static_cast<size_t>(acV);
+        graph[i].required_heat_w = std::numeric_limits<double>::quiet_NaN();
         if (!graph[i].on) continue;
 
         Vertex setV = topo.airconSetVertex[i];
@@ -167,6 +160,39 @@ void updateAirconLoads(const ThermalNetwork& network, Graph& graph,
         heatBalance[setIdx] = 0.0;
     }
 
+}
+
+// Normalize each residual by the same temperature coefficient as the
+// assembled balance. Only dynamic rows require revisiting their edges.
+double balanceDiagonal(const Graph& graph, const TopologyCache& topo, size_t row,
+                       const ConstantRowPlan* plan) {
+    if (plan && plan->isConstant[row]) return std::abs(plan->diagonal[row]);
+    const Vertex v = balanceVertex(graph, topo, topo.parameterIndexToVertex[row]);
+    double diag = topo.vapourOnly.empty() ? 0. : -topo.vapourOnly[v].slope;
+    for (auto edge : topo.incidentEdges[v])
+        thermal_edge_physics::assembleTemperatureCoeffsAtNode(
+            graph, edge, v, 1., [&](Vertex col, double coeff) { if (col == v) diag += coeff; },
+            &topo.moist);
+    return std::abs(diag);
+}
+
+std::pair<double, double> summarizeBalances(const Graph& graph, const TopologyCache& topo,
+                                            const std::vector<double>& heatBalance,
+                                            AcceptanceDefect* acceptance) {
+    double maxB = 0.0, rmseB = 0.0;
+    if (acceptance) acceptance->defectK = 0.;
+    for (size_t row = 0; row < topo.parameterIndexToVertex.size(); ++row) {
+        const double b = heatBalance[topo.parameterIndexToVertex[row]];
+        maxB = std::max(maxB, std::abs(b));
+        rmseB += b * b;
+        if (!acceptance) continue;
+        const double diagonal = balanceDiagonal(graph, topo, row, acceptance->constantRows);
+        const double defect = std::abs(b) / std::max(diagonal, 1e-30);
+        acceptance->defectK = std::isfinite(defect) ? std::max(acceptance->defectK, defect)
+                                                    : std::numeric_limits<double>::infinity();
+    }
+    rmseB = std::sqrt(rmseB / topo.parameterIndexToVertex.size());
+    return {maxB, rmseB};
 }
 
 } // namespace
@@ -192,20 +218,13 @@ void postprocessAndReport(ThermalNetwork& network,
     addNodeSources(graph, topo, curV, heatBalance);
     updateAirconLoads(network, graph, topo, storeBreakdown, heatBalance);
 
-    double maxB = 0.0, rmseB = 0.0;
-    for (auto v : topo.parameterIndexToVertex) {
-        double b = heatBalance[static_cast<size_t>(v)];
-        maxB = std::max(maxB, std::abs(b));
-        rmseB += b * b;
-    }
-    rmseB = std::sqrt(rmseB / n);
+    const auto [maxB, rmseB] = summarizeBalances(graph, topo, heatBalance, acceptance);
     auto durUs = std::chrono::duration_cast<std::chrono::microseconds>(
         std::chrono::high_resolution_clock::now() - startTime);
     const double durMs = static_cast<double>(durUs.count()) / 1000.0;
 
     if (acceptance) {
         // 採用状態: 熱収支を対角係数で割った温度欠損 [K] を連成の温度許容で判定する。
-        acceptance->defectK = maxNormalizedTemperatureDefectK(graph, topo, heatBalance, acceptance->constantRows);
         const bool ok = std::isfinite(maxB) && std::isfinite(acceptance->defectK) &&
             acceptance->defectK <= acceptance->toleranceK;
         std::ostringstream oss;
@@ -259,43 +278,6 @@ void postprocessAndReport(ThermalNetwork& network,
            << ", luFactorize=" << stats.luFactorize;
         writeDomainLog(logFile, "熱", ss.str());
     }
-}
-
-double maxNormalizedTemperatureDefectK(const Graph& graph,
-                                       const TopologyCache& topo,
-                                       const std::vector<double>& balance,
-                                       const ConstantRowPlan* constantRows) {
-    // 熱収支の行の対角（その節点温度の係数の絶対値 [W/K]）。組立と同じ係数を使う。
-    auto diagonalAt = [&](Vertex balanceV) {
-        double diag = topo.vapourOnly.empty() ? 0. : -topo.vapourOnly[balanceV].slope;
-        for (auto edge : topo.incidentEdges[static_cast<size_t>(balanceV)]) {
-            if (!thermal_edge_physics::isActive(graph[edge])) continue;
-            thermal_edge_physics::assembleTemperatureCoeffsAtNode(
-                graph, edge, balanceV, 1.0,
-                [&](Vertex col, double coeff) { if (col == balanceV) diag += coeff; },
-                &topo.moist);
-        }
-        return std::abs(diag);
-    };
-    double maxDefect = 0.0;
-    for (size_t row = 0; row < topo.parameterIndexToVertex.size(); ++row) {
-        const Vertex v = topo.parameterIndexToVertex[row];
-        const size_t i = static_cast<size_t>(v);
-        if (i >= balance.size()) continue;
-        // 運転中の空調の行は設定室の熱収支（postprocessAndReport が移した値）
-        Vertex balanceV = v;
-        if (graph[v].getTypeCode() == VertexProperties::TypeCode::Aircon && graph[v].on) {
-            const Vertex setV = topo.airconSetVertex[i];
-            if (setV != std::numeric_limits<Vertex>::max()) balanceV = setV;
-        }
-        // 係数が一定の行（空調の行は含まれない）は、組立時に控えた対角を使う。
-        const double diagonal = constantRows && constantRows->isConstant[row]
-            ? std::abs(constantRows->diagonal[row]) : diagonalAt(balanceV);
-        const double defect = std::abs(balance[i]) / std::max(diagonal, 1e-30);
-        if (!std::isfinite(defect)) return std::numeric_limits<double>::infinity();
-        maxDefect = std::max(maxDefect, defect);
-    }
-    return maxDefect;
 }
 
 } // namespace ThermalSolverLinearDirect::detail

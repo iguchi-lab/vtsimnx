@@ -154,9 +154,14 @@ bool HumiditySolverContext::solveSensitivity(const Eigen::MatrixXd& forcing, Eig
     if (active.empty()) return true;
     Eigen::MatrixXd packed(forcing.rows(),active.size());
     for (int j=0;j<packed.cols();++j) packed.col(j)=forcing.col(active[j]);
-    const Eigen::MatrixXd solved=solver->solve(packed);
-    if (solver->info()!=Eigen::Success || !solved.allFinite()) return false;
-    for (int j=0;j<packed.cols();++j) response.col(active[j])=solved.col(j);
+    // Apply the SparseLU permutations to the entire RHS block. The
+    // triangular solves and their order are the same as for a single RHS.
+    packed.applyOnTheLeft(solver->rowsPermutation());
+    solver->matrixL().solveInPlace(packed);
+    solver->matrixU().solveInPlace(packed);
+    packed.applyOnTheLeft(solver->colsPermutation().inverse());
+    if (solver->info()!=Eigen::Success || !packed.allFinite()) return false;
+    for (int j=0;j<packed.cols();++j) response.col(active[j])=packed.col(j);
     const double norm=forcing.norm(), err=(matrix*response-forcing).norm();
     return std::isfinite(err) && err<=(norm>0. ? tol*norm : tol);
 }
