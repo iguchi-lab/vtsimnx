@@ -1,5 +1,6 @@
 #include <cmath>
 #include <iostream>
+#include <limits>
 #include <sstream>
 #include <string>
 
@@ -98,6 +99,13 @@ int main() {
     expectTrue(!ThermalSolverLinearDirect::validateCurrentState(net, constants, tolK, log, &defectK),
                "larger source change is rejected");
     expectNear(defectK, 5e-6, 1e-12, "rejected defect is reported");
+    expectNear(net.getLastThermalMaxBalance(), 5e-5, 1e-12, "maximum remains in watts");
+    expectNear(net.getLastThermalRmseBalance(), 5e-5, 1e-12, "single-row RMSE remains in watts");
+
+    graph[vN].heat_source = std::numeric_limits<double>::quiet_NaN();
+    expectTrue(!ThermalSolverLinearDirect::validateCurrentState(net, constants, tolK, log, &defectK),
+               "non-finite heat balance is rejected");
+    expectTrue(std::isinf(defectK), "non-finite row is reported as infinite defect");
 
     if (g_failures == 0) {
         std::cout << "[OK] test_thermal_acceptance_defect\n";
