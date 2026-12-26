@@ -6,12 +6,28 @@
 #include "aircon/aircon_operation_mode.h"
 #include "network/ventilation_network.h"
 
+#include <algorithm>
+#include <cmath>
 #include <optional>
 #include <string>
 
 class ThermalNetwork;
 
 namespace aircon::airflow {
+
+// Running fan only. OFF and circulation-only flow are separate states.
+// The slope is the generalized derivative used by the Newton speed row.
+struct FanProjection {
+    double load;
+    bool atMinimum;
+    double slope;
+};
+
+inline FanProjection projectRunningFan(double demand, double minimum, double rated) {
+    const double floor = minimum > 0. && std::isfinite(minimum) ? minimum : 0.;
+    return {std::min(std::max(demand, floor), rated), demand <= floor,
+            demand > floor && demand < rated ? 1. : 0.};
+}
 
 bool refineDuctFan();
 bool ductNewtonEnabled();
