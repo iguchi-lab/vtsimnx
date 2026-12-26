@@ -150,3 +150,28 @@ def test_dual_auto_no_load_one_accepted_candidate(moist, tmp_path, monkeypatch):
     np.testing.assert_array_equal(actual["aircon_operating_mode"], np.zeros(steps))
     for field in actual:
         np.testing.assert_allclose(actual[field], explicit[field], atol=1e-6, rtol=1e-6, err_msg=field)
+
+
+def test_dual_auto_partial_restart(tmp_path, monkeypatch):
+    """The second room crosses its cooling bound while the first is running."""
+    from tests_py.test_room_humidity_control import connected_two_ac_case
+
+    raw = connected_two_ac_case("temperature_priority")
+    raw["nodes"][0].update(t=[29., 34., 33., 25., 29., 34.], x=[.005] * 6)
+    for node in raw["nodes"][1:]:
+        node.update(t=24., x=.005)
+    for unit, target in zip(raw["aircon"], [27., 30.]):
+        del unit["pre_temp"]
+        unit.update(mode="AUTO", heating_setpoint=20., cooling_setpoint=target)
+    out, art = _run(raw, None, tmp_path / "auto", monkeypatch)
+    assert out["metrics"]["auto_band"]["attempts"] <= 8
+    modes = [[2, 2, 2, 0, 2, 2], [0, 2, 2, 0, 0, 2]]
+    for unit, schedule in zip(raw["aircon"], modes):
+        np.testing.assert_array_equal(read_series(art, out, "aircon_operating_mode", unit["key"]), schedule)
+        unit.pop("heating_setpoint")
+        unit.update(mode=schedule, pre_temp=unit.pop("cooling_setpoint"))
+    fixed, reference = _run(raw, None, tmp_path / "fixed", monkeypatch)
+    for field, keys in [("thermal_temperature", ("room", "room2")), ("aircon_power", ("AC", "AC2"))]:
+        for key in keys:
+            np.testing.assert_allclose(read_series(art, out, field, key),
+                                       read_series(reference, fixed, field, key), atol=1e-5, rtol=1e-5)
