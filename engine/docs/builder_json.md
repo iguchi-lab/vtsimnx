@@ -247,8 +247,8 @@ builder / validation は、時系列になり得るフィールドを **`simulat
 
 濃度計算で使う追加フィールド:
 
-- `beta`（任意）: **沈着係数 \([1/s]\)**（スカラー or 配列）
-  - `calc_flag.c=true` かつ `calc_c=true` のノードで、濃度 \(c\) の一次減衰（沈着）として使用します。
+- `beta`（任意）: **沈着係数 [1/s]**（スカラー or 配列）
+  - `calc_flag.c=true` かつ `calc_c=true` のノードで、濃度 $c$ の一次減衰（沈着）として使用します。
   - `beta=0` の場合は沈着なし（流入・流出・生成のみ）
 
 #### 7.1 熱容量の付与（`thermal_mass`）
@@ -289,13 +289,13 @@ builder の raw_config では `key` 記法（`A->B` / `->外部` 等）から `s
 
 湿度/濃度計算で使う追加フィールド（任意）:
 
-- `humidity_generation`（任意）: **発湿量 \([kg/s]\)**（スカラー or 配列）
+- `humidity_generation`（任意）: **発湿量 [kg/s]**（スカラー or 配列）
   - ブランチの `target` ノードへ水蒸気生成項として加算されます（空気移動が無くても生成項だけ入れたい場合、`void->{room}` の `fixed_flow` に `vol=0` として付与する運用が可能です）
 - `humidity_source_type`（任意）: 発湿の分類（`vapor_injection` / `room_evaporation` / `external_source`）。湿りエンタルピー方式で発湿エンタルピーに反映する。未指定はソルバ既定 `vapor_injection`
 - `dust_generation`（任意）: **濃度の発生量（濃度×流量）**（スカラー or 配列、`simulation.concentration_basis` に従う）
   - ブランチの `target` ノードへ濃度の生成項として加算されます（同様に `vol=0` の `void->{room}` ブランチに付与可能）
-- `eta`（任意）: **除去効率 \([-]\)**（**スカラーのみ**）
-  - 濃度計算で、流入側の寄与に \((1-\eta)\) として適用されます（フィルタ等）
+- `eta`（任意）: **除去効率 [-]**（**スカラーのみ**）
+  - 濃度計算で、流入側の寄与に $(1-\eta)$ として適用されます（フィルタ等）
   - 注意: 現状の実装では **濃度（c）のみに適用**されます（湿度xには適用しません）
   - 時系列 `eta` は builder / solver とも未対応です
 
@@ -444,10 +444,10 @@ RA ──► {key}_exhaust       ──► EA
 
 物理式（給気境界）:
 
-- \(T_\mathrm{sa}=T_\mathrm{oa}+\eta_t(T_\mathrm{ra}-T_\mathrm{oa})\)
-- 全熱時のみ \(x_\mathrm{sa}=x_\mathrm{oa}+\eta_x(x_\mathrm{ra}-x_\mathrm{oa})\)
+- $T_\mathrm{sa}=T_\mathrm{oa}+\eta_t(T_\mathrm{ra}-T_\mathrm{oa})$
+- 全熱時のみ $x_\mathrm{sa}=x_\mathrm{oa}+\eta_x(x_\mathrm{ra}-x_\mathrm{oa})$
 
-出力系列: `hrv_sensible_heat` / `hrv_latent_heat` [W]（有効風量は \(\min(Q_\mathrm{sa},Q_\mathrm{ea})\)）。
+出力系列: `hrv_sensible_heat` / `hrv_latent_heat` [W]（有効な質量流量は、給気と排気の小さい方）。
 
 利用者向けの解説・入力例は [`../../docs/heat_recovery_vent.md`](../../docs/heat_recovery_vent.md) を参照。
 
@@ -473,7 +473,7 @@ RA ──► {key}_exhaust       ──► EA
 - `key`（任意）: ログ/コメント用途
 - `room`（必須、推奨）: 対象室ノード（`nodes[].key`）
 - `target_node`（任意）: `room` の別名。API 正規化時に `room` へコピーする
-- `generation_rate`（必須）: 発湿量 \([kg/s]\)（スカラー or 配列）
+- `generation_rate`（必須）: 発湿量 [kg/s] （スカラー or 配列）
 - 旧形式（dict）: `{ "名前": { "set": "室A", "mx": ... } }` も list へ正規化する
 
 注意:
@@ -496,10 +496,10 @@ solver は `artifact_dir` に **schema（キー配列）** と **時系列バイ
   - `thermal_temperature` / `thermal_temperature_capacity` / `thermal_temperature_layer`
   - `thermal_heat_rate_*`: 各種熱流量カテゴリ
 - 湿度・湿気移動:
-  - `humidity_x`: 絶対湿度 \(x\)（`calc_x=true` のノード、キー順は昇順）
+  - `humidity_x`: 絶対湿度 $x$ （`calc_x=true` のノード、キー順は昇順）
   - `humidity_flux`: 各換気ブランチの湿気移動量（kg/s, 水分基準）
 - 濃度・物質移動:
-  - `concentration_c`: 濃度 \(c\)（`calc_c=true` のノード、キー順は昇順）
+  - `concentration_c`: 濃度 $c$ （`calc_c=true` のノード、キー順は昇順）
   - `concentration_flux`: 各換気ブランチの汚染物質移動量（選択した流量基準×上流濃度×(1−eta)）
 - エアコン:
   - `aircon_sensible_heat`: 顕熱処理量 [W]

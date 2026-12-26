@@ -25,3 +25,7 @@
 - [v1.7.5](documentation_review_2026-09_v175.md)
 - [v1.8.0](documentation_review_2026-09_v180.md)
 - [空調章](documentation_review_2026-09_aircon_refinement.md)
+
+## 作業メモ
+
+- [性能最適化と Colab 二層運用の課題（2026-04）](future_issues_memo_2026-04-19.md)

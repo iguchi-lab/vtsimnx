@@ -91,10 +91,10 @@ $$
 
 `solar_gain_by_angles(glass=False)` は壁への入射日射、`glass=True` はガラスの角度・透過補正後の値である。後者を `solar` に渡す場合、builder は次の配分を行う（`u_value` / `whole_window_u` を問わず共通）。
 
-- \(Q_{\mathrm{tr}}=A\cdot\mathrm{solar}\)、\(Q_{\mathrm{rad}}=Q_{\mathrm{tr}}\cdot\mathrm{SCR}\)、\(Q_{\mathrm{conv}}=Q_{\mathrm{tr}}\cdot\mathrm{SCC}\)。
-- \(Q_{\mathrm{rad}}\) を床 50%・壁・天井 50% に分け、群内は \(A_i\eta_i\) で按分し \(\sum Q_i=Q_{\mathrm{rad}}\) を保つ（AE-Sim/Heat §6.8.4 相当）。
+- $Q_{\mathrm{tr}}=A\cdot\mathrm{solar}$、$Q_{\mathrm{rad}}=Q_{\mathrm{tr}}\cdot\mathrm{SCR}$、$Q_{\mathrm{conv}}=Q_{\mathrm{tr}}\cdot\mathrm{SCC}$。
+- $Q_{\mathrm{rad}}$ を床 50%・壁・天井 50% に分け、群内は $A_i\eta_i$ で按分し $\sum Q_i=Q_{\mathrm{rad}}$ を保つ（AE-Sim/Heat §6.8.4 相当）。
 - 片群のみならその群に全量。群の吸収率重みがゼロなら面積比。放射が正なのに受け面が無い場合は入力エラー。放射が全時刻ゼロなら放射配分をスキップ（SCC のみ処理し得る）。
-- \(Q_{\mathrm{conv}}\) は室空気へ加える。受熱面 \(\eta\) で \(Q_{\mathrm{rad}}\) をさらに減衰させる旧経路は不可。
+- $Q_{\mathrm{conv}}$ は室空気へ加える。受熱面 $\eta$ で $Q_{\mathrm{rad}}$ をさらに減衰させる旧経路は不可。
 
 この実装は短波の多重反射を追跡しない。窓の日射熱取得率一つだけで全処理を表すと考えず、各係数の基準と、生成された枝の合計熱流を確認する。
 

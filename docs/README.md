@@ -10,7 +10,8 @@
 2. 規範仕様    docs/specification/  何を計算するか：式、規範、合否・受理の基準
 3. 実装契約    engine/docs/         どう実装したか：関数、呼出順、ログ、テスト、HTTP API
    項目一覧    engine/docs/raw_config_fields.md  スキーマから自動生成
-4. 解説・記録  PDF / records/       モデル解説と、当時の検証・点検記録
+4. 解説・記録  math/                解き方の数学（Newton 法、PTX 行列など）
+               PDF / records/       モデル解説と、当時の検証・点検記録
 ```
 
 ### 書き分けの約束
@@ -21,6 +22,7 @@
 | 式、規範、合否・受理の基準 | [仕様書](specification/README.md) の該当章 | 要約は一文までにし、章・節へリンクする |
 | 関数名、呼出順、内部の状態、ログ、テスト | [実装契約](../engine/docs/README.md) | 書かない |
 | 使い方、入力例、読み方、注意点 | `docs/` の各ガイド | — |
+| 数式の導出、解法の考え方、計算例 | [`math/`](math/README.md) | 書かずにリンクする。規範の式と条件は仕様書を優先する |
 | ある時点の検証・点検 | [`records/`](records/README.md) | 現行の説明として引用しない |
 
 仕様書は初稿です。まだ仕様書に移していない規範は、移すまで `engine/docs/` の記述が有効です。記述どうしが食い違う場合はコードが正しく、その記述の置き場所の文書を直します。現行ソフトウェアの版は `pyproject.toml` で確認してください。解説書 PDF の版番号は別です。
@@ -38,6 +40,7 @@
 | 未収束の原因を調べ、保存した入力を再実行する | [収束診断手順](../engine/docs/convergence_diagnostics.md) |
 | HTTP の要求と応答を確認する | [API 契約](../engine/docs/api_reference.md) |
 | 式と計算手順の規範を読む | [仕様書](specification/README.md) |
+| Newton 法、LM 法、PTX 行列、混合相補性問題を理解する | [数値解法の数学](math/README.md) |
 | モデルの解説を通読する | [改訂原稿 v3.6案・章節別一覧](technical-guide-revision-20261225/README.md) / [旧 v3.5（PDF）](vtsimnx_calculation_model_and_implementation_flow_ja_v3.5.pdf) |
 
 ## 最短の読み順
@@ -97,7 +100,7 @@
 - 仕様本文: [`specification/README.md`](specification/README.md)。章立ての契約であり、チュートリアルではありません。
 - 技術解説書の改訂原稿 v3.6案: [案内・版別範囲・章節別一覧](technical-guide-revision-20261225/README.md)。Word原稿35ページと改訂一覧39項目をDOCX/PDFで収録。PTX/PT/逐次法、空調制御、室内・表面凝縮、HRV凝縮、最終収支受理を反映しています。本文は `7751cfd352` までを対象とし、それ以降のmainの変更を含みません。
 - 技術解説書 v3.5: [PDF](vtsimnx_calculation_model_and_implementation_flow_ja_v3.5.pdf) / [DOCX](vtsimnx_calculation_model_and_implementation_flow_ja_v3.5.docx)。2026-12-12 の main（v1.11.0、commit `7441546`）時点の説明です。規範の詳細は仕様書（0.4）が正です。第1章に既存の計算手法（VentSim、CONTAM、NETS、SMASH、SimHeat、EESLISM、HASP・BEST・BEST-H、THERB for HAM、WEBプログラム、基整促E7・E17、電中研モデル、TRNSYS、ESP-r、EnergyPlus）との関係を記載しています。文書版とソフトウェア版は別です。旧版 PDF/DOCX は [Release `technical-guides-archive`](https://github.com/iguchi-lab/vtsimnx/releases/tag/technical-guides-archive) にあり、案内は [`archive/`](archive/README.md) です。
-- 変更・検証と文書点検の記録: [`records/`](records/README.md)。ある時点の記録であり、現行の説明ではありません。開発時の検証メモ [`schur_05p.md`](schur_05p.md)（壁体の縮約）と [`next_solver_balance_audit.md`](next_solver_balance_audit.md)（全館空調の収支）も同じ扱いです。
+- 変更・検証と文書点検の記録: [`records/`](records/README.md)。ある時点の記録であり、現行の説明ではありません。
 
 ## 関連
 

@@ -41,11 +41,11 @@ flowchart LR
 
 solver 側は、各タイムステップのエアコン運転点を `acmodel::InputData` として渡します。
 
-- `T_in` / `T_ex` : 室内/外気温度 \([°C]\)
-- `X_in` / `X_ex` : 室内/外気絶対湿度 \([kg/kg(DA)]\)
-- `Q` : 要求能力（全熱） \([W]\)
-- `Q_S` / `Q_L` : 顕熱/潜熱処理量 \([W]\)
-- `V_inner` / `V_outer` : 内外風量 \([m³/s]\)
+- `T_in` / `T_ex` : 室内/外気温度 [°C]
+- `X_in` / `X_ex` : 室内/外気絶対湿度 [kg/kg(DA)]
+- `Q` : 要求能力（全熱） [W]
+- `Q_S` / `Q_L` : 顕熱/潜熱処理量 [W]
+- `V_inner` / `V_outer` : 内外風量 [m³/s]
 
 #### 湿度入力と潜熱の扱い（重要）
 
@@ -98,8 +98,8 @@ CRIEPI 系では、仕様として以下を使います（代表）:
 本モデルは、カタログ（仕様書）情報から機器固有パラメータを同定し、任意の室内外条件・負荷条件で COP/電力を推定することを目的としています（詳細は論文参照）。
 
 - **基本関係**:
-  - 成績係数: \(COP = Q/P\)
-  - 消費電力の分解: \(P = P_{comp} + P_{aux}\)（圧縮機＋補機/ファン等）
+  - 成績係数: $COP = Q/P$
+  - 消費電力の分解: $P = P_{comp} + P_{aux}$ （圧縮機＋補機/ファン等）
 - **モデルの骨格（概念）**:
   - 冷凍サイクルの「理論成績係数」と「実成績係数」の比（効率）を導入し、運転条件（室内外温湿度、風量、負荷）から COP/電力を推定する
   - 仕様書の公表値（能力・消費電力・風量など）から、機器固有の定数項（補機電力相当）や係数を決める
@@ -143,11 +143,11 @@ RAC は Python版互換の実装で、例えば以下のフラグを参照しま
 - **適用範囲（概念）**:
   - 家庭用の直吹き壁掛け形（マルチタイプは対象外）
 - **補正の考え方（例）**:
-  - 室内機吹出風量に関する補正係数 \(C_{af}\)
-  - デフロストに関する補正係数 \(C_{df}\)（主に暖房側）
-  - 室内機吸込み湿度に関する補正係数 \(C_{hm}\)
+  - 室内機吹出風量に関する補正係数 $C_{af}$
+  - デフロストに関する補正係数 $C_{df}$ （主に暖房側）
+  - 室内機吸込み湿度に関する補正係数 $C_{hm}$
 - **単位系の注意**:
-  - 仕様の「能力」は \(q_{rtd}\,[W]\) が基本だが、途中の計算では負荷/処理量を \(MJ/h\) で扱う式があり、換算（\(W \leftrightarrow MJ/h\)）が前提になる
+  - 仕様の「能力」は $q_{rtd}\,[W]$ が基本だが、途中の計算では負荷/処理量を $MJ/h$ で扱う式があり、換算（$W \leftrightarrow MJ/h$）が前提になる
 
 参考（RACモデル資料）: [第四章 暖冷房設備／第三節 ルームエアコンディショナー（Ver.08, 2025.04）](https://www.kenken.go.jp/becc/documents/house/4-3_250401_v08.pdf)
 
@@ -184,12 +184,12 @@ CRIEPI は JIS の min/rtd/max 点で仕様値 COP を ±1% 以内で再現し�
 
 `estimateCOP(mode, input)` の戻り値は `acmodel::COPResult` です。
 
-- `COP` : 成績係数 \([-]\)
-- `power` : 消費電力 \([kW]\)
+- `COP` : 成績係数 [-]
+- `power` : 消費電力 [kW]
 - `valid` : 計算が有効か
 - `logMessages` : 詳細ログ（verbosityに応じて solver が出力）
 
-solver 側（`AirconController::estimatePowerAndCOPForAircon`、`aircon/aircon_power.cpp`）は `power` を \([W]\) に変換し、再熱電力を加えて出力します。`valid=false`・非有限・`power<=0`・`COP<0` は例外とし、`evaluatePowerOutputs` が `ErrorCode::AirconPowerFailed` に包んで計算を止めます（[仕様 §2](../../docs/specification/12_power.md#2-ソルバからの呼出し)）。通常の時系列出力では1回の機器評価から電力とCOPを取得します。詳細ログ（verbosity 2以上）ではログの順序と件数を保つため個別に評価します。
+solver 側（`AirconController::estimatePowerAndCOPForAircon`、`aircon/aircon_power.cpp`）は `power` を [W] に変換し、再熱電力を加えて出力します。`valid=false`・非有限・`power<=0`・`COP<0` は例外とし、`evaluatePowerOutputs` が `ErrorCode::AirconPowerFailed` に包んで計算を止めます（[仕様 §2](../../docs/specification/12_power.md#2-ソルバからの呼出し)）。通常の時系列出力では1回の機器評価から電力とCOPを取得します。詳細ログ（verbosity 2以上）ではログの順序と件数を保つため個別に評価します。
 
 単位の注意:
 

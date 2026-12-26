@@ -1,6 +1,6 @@
 # 標準住宅における連成解法の選択と停止時の圧力補正
 
-[親Issue #280](https://github.com/iguchi-lab/vtsimnx/issues/280) ・ [⑯の収支検算](../next_solver_balance_audit.md) ・ [入力ハッシュ、実行結果、条件別差分](validation/next_solver_2026-12-17.json)
+[親Issue #280](https://github.com/iguchi-lab/vtsimnx/issues/280) ・ [⑯の収支検算](next_solver_balance_audit_2026-12-17.md) ・ [入力ハッシュ、実行結果、条件別差分](validation/next_solver_2026-12-17.json)
 
 ## 検証範囲と設定
 

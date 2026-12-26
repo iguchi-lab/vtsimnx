@@ -71,8 +71,8 @@ flowchart TB
 
 補足（連成範囲の考え方）:
 
-- 湿度内側連成が OFF のとき、湿度 \(x\)・濃度 \(c\) は **圧力/熱の収束判定には入りません**（まずは「圧力＋熱」を収束させ、その確定流量で x を更新し、最後に c を更新する方針）。
-- 湿度内側連成が ON（既定）のときは、内側反復の収束判定に \(x\)（および潜熱フィードバック有効時は潜熱）も含まれます。詳細は [`simulation_loops.md`](simulation_loops.md) / [`moisture_network_phase1.md`](moisture_network_phase1.md)。
+- 湿度内側連成が OFF のとき、湿度 $x$・濃度 $c$ は **圧力/熱の収束判定には入りません**（まずは「圧力＋熱」を収束させ、その確定流量で x を更新し、最後に c を更新する方針）。
+- 湿度内側連成が ON（既定）のときは、内側反復の収束判定に $x$ （および潜熱フィードバック有効時は潜熱）も含まれます。詳細は [`simulation_loops.md`](simulation_loops.md) / [`moisture_network_phase1.md`](moisture_network_phase1.md)。
 - 湿度はエアコン入力（`X_in/X_ex`）に関わるため **エアコン制御の前**に更新し、濃度はエアコン制御に影響しない想定のため **エアコン制御の後**に更新します。
 
 #### 3.2 詳細（タイムステップ内）
@@ -112,9 +112,9 @@ flowchart TB
 
 代表的な湿度/濃度・空調系列:
 
-- `humidity_x`: `calc_x=true` のノードの絶対湿度 \(x\)
+- `humidity_x`: `calc_x=true` のノードの絶対湿度 $x$
 - `humidity_flux`: 各換気ブランチの湿気移動量（kg/s, 水分基準）
-- `concentration_c`: `calc_c=true` のノードの濃度 \(c\)
+- `concentration_c`: `calc_c=true` のノードの濃度 $c$
 - `concentration_flux`: 各換気ブランチの汚染物質移動量（流量×濃度）
 - `aircon_sensible_heat` / `aircon_latent_heat`: エアコンごとの顕熱/潜熱処理量
 - `aircon_operating_mode`: エアコンごとの運転結果（0 停止、1 暖房、2 冷房）

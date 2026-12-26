@@ -279,6 +279,7 @@
 | `moist_pt_balance` | 水分収支から湿度を消去した圧力・温度の求解を、別に組んだ分割反復と照合する小規模の試験 |
 | `moist_transport_jacobian` | 湿り空気の移流熱の温度・湿度・流量による微分を差分と比べる。逆流、両端未知、固定端を含む |
 | `moist_enthalpy_advection` | 湿り空気方式の移流。絶対湿度0での顕熱方式との一致、同温度・異湿度の流入、閉鎖系の混合 |
+| `aircon_mcp_reference` | 空調の発停・能力上限の相補条件。半平滑 Newton 法と座標更新を既知解・合成年計算と照合し、熱行列の行の置換、`dutyState`・`projectDuty` の境界を検査する。参照実装は検証専用（[数学](../../docs/math/04_complementarity.md)） |
 | `hrv_controller` | 熱交換換気の給排気の境界、流量・温度・湿度による微分、水分行列、飽和時の排水とエンタルピーの収支 |
 | `humidity_enable_zero_cap` | 無効な発湿・湿気伝達が働かないこと、無容量節点の定常解 |
 | `thermal_enable` | 無効な伝熱・発熱が計算から外れ、係数のキャッシュが更新されること |

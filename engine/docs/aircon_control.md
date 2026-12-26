@@ -149,7 +149,7 @@ flowchart TD
 | `outer_iterations_ge3` / `_share` | 外側反復が 3 以上だったステップ数とその割合 |
 | `aircon_capacity_recalc_share` | 空調再計算のうち能力制限起因の割合 |
 
-能力固定モード導入（§12.2）の判断目安: `outer_iterations_mean` が通常 1〜2 なら大改修の効果は限定的。`outer_iterations_ge3_share` が高く、かつ `aircon_capacity_recalc_share` が大きいときに効果が大きい。
+`outer_iterations_mean` が 1〜2 なら、空調の再計算は計算時間の主因ではありません。`outer_iterations_ge3_share` と `aircon_capacity_recalc_share` がともに大きいときは、能力の探索に時間がかかっています。
 
 ---
 
@@ -202,7 +202,7 @@ ON/OFF 判定そのものではなく、要求負荷の置き換えと風量下�
 - 還気・吹出が `set` に直結しているとき: `qOther = set_node 熱収支のうち空調ブランチ以外`、`required_heat_w = -qOther`。外皮・内部発熱・他室とのやり取りで決まり、風量にはほぼ比例しません。直結ケースではコイル熱を ON/OFF の正本に使いません（吹出温度が病的なときに符号が狂い得るため）。固定後の室温は常に設定付近なので、温度比較だけでは「暖房不要なのに ON 維持」を検出できません。
 - 遠隔 set のとき: dual-row 後の `set` 収支はほぼ 0 になるため、還気→吹出のコイル処理熱量 `ρ·cp·|V|·(Tsupply−Treturn)`（湿り時はエンタルピー差）で代替します。この代替値は風量に比例し得ます。
 
-吸込と吹出の状態と風量から求まる全熱 \(Q_S + Q_L\) は、今コイルが運んでいる熱です。設定温度と吹出温度が固定されていると、顕熱はだいたい \(Q \propto V\) です。この熱を風量の基準にすると \(V \propto Q \propto V\) になり、唯一の安定点が 0 になります。固定温度の通常運転では、風量比に使いません。`set_node` がなく室温が自由なときだけ、計測全熱を負荷とみなします。
+吸込と吹出の状態と風量から求まる全熱 $Q_S + Q_L$ は、今コイルが運んでいる熱です。設定温度と吹出温度が固定されていると、顕熱はだいたい $Q \propto V$ です。この熱を風量の基準にすると $V \propto Q \propto V$ になり、唯一の安定点が 0 になります。固定温度の通常運転では、風量比に使いません。`set_node` がなく室温が自由なときだけ、計測全熱を負荷とみなします。
 
 ### 4.4 温度バンドと再起動
 
@@ -231,7 +231,7 @@ OFF 中、または Qreq を信頼しないときは、`set_node` 室温と要�
 - 暖房時: `deltaT = outletTemp - inletTemp`。出口温度 ≤ 入口温度のときは 0
 - 冷房時: `deltaT = inletTemp - outletTemp`。入口温度 ≤ 出口温度のときは 0
 
-`simulation.coupling.moist_enthalpy_enabled=true` のとき、全熱の正本は \(Q = \dot m\,|h_\mathrm{in}-h_\mathrm{out}|\)（\(h=\) `archenv::total_enthalpy_from_x`、モード向きのみ正）です。吹出湿度 `supplyX` を `latent_method` または湿度制御で決めた後に全熱をエンタルピーから再計算し、顕熱/潜熱へ分解して出力・acmodel へ渡します。
+`simulation.coupling.moist_enthalpy_enabled=true` のとき、全熱の正本は $Q = \dot m\,|h_\mathrm{in}-h_\mathrm{out}|$ （$h=$ `archenv::total_enthalpy_from_x`、モード向きのみ正）です。吹出湿度 `supplyX` を `latent_method` または湿度制御で決めた後に全熱をエンタルピーから再計算し、顕熱/潜熱へ分解して出力・acmodel へ渡します。
 
 潜熱方式と吹出湿度の境界更新（緩和・割線加速・飽和上限・`humiditySolveNode` による固定境界と混合未知数の切り替え）は[使い方 §5〜§6, §11](../../docs/aircon.md#5-潜熱処理モデル)と [moisture_network_phase1.md](moisture_network_phase1.md) が正本です。凝縮水量は `aircon_moisture_removal_kg_s` に記録し、吹出境界に織込み済みのため収支残差に二重計上しません。
 
@@ -294,28 +294,28 @@ flowchart TD
 
 `model="DUCT_CENTRAL"` かつ運転中の機器について、ON/OFF と能力制限が安定したあとに 1 つの目標風量を決めます。単位は風量が `m³/s`、仕様の能力が `kW` です。`Q.rtd` または `V_inner.dsgn` が無い機種は補正しません。
 
-\[
+$$
 V = V_\mathrm{inner}.\mathrm{dsgn} \times \mathrm{clamp}\left(\frac{\max(Q_\mathrm{basis},\,\mathrm{min\_process})}{Q.\mathrm{rtd}\times 1000},\, 0,\, 1\right)\quad(Q_\mathrm{basis}>0)
-\]
+$$
 
-| 負荷 \(Q_\mathrm{basis}\) | 風量 |
+| 負荷 $Q_\mathrm{basis}$ | 風量 |
 |---|---|
 | 0 | `vol_zero`（既定 0） |
-| 正かつ `min_process` 以下 | \(V_\mathrm{dsgn} \times \mathrm{min\_process}/Q.\mathrm{rtd}\)（最低風量） |
-| `min_process` を超え \(Q.\mathrm{rtd}\) 未満 | 線形 |
-| \(Q.\mathrm{rtd}\) 以上 | \(V_\mathrm{inner}.\mathrm{dsgn}\) |
+| 正かつ `min_process` 以下 | $V_\mathrm{dsgn} \times \mathrm{min\_process}/Q.\mathrm{rtd}$ （最低風量） |
+| `min_process` を超え $Q.\mathrm{rtd}$ 未満 | 線形 |
+| $Q.\mathrm{rtd}$ 以上 | $V_\mathrm{inner}.\mathrm{dsgn}$ |
 
 目標が `1e-4 m³/s` 未満なら 0 に切り捨て、極小差分では再計算しません。カタログ `Q.min` は風量床に使いません。ON/OFF ホールド履歴で風量を固定せず、下限の前後で連続な風量則とします。
 
-ここでいう最大風量は \(V_\mathrm{dsgn}\) です。\(V_\mathrm{rtd}\) や \(V_\mathrm{mid}\) はモデル内部の定格・中間点用で、制御の上限ではありません。
+ここでいう最大風量は $V_\mathrm{dsgn}$ です。$V_\mathrm{rtd}$ や $V_\mathrm{mid}$ はモデル内部の定格・中間点用で、制御の上限ではありません。
 
 ### 7.2 基準熱量の切り替え
 
-| 状態 | \(Q_\mathrm{basis}\) | 理由 |
+| 状態 | $Q_\mathrm{basis}$ | 理由 |
 |---|---|---|
 | 能力制限中 | `Q_max` | 処理熱も上限に揃える。計測熱で追従しない |
 | 室温が要求に未達（暖房は 0.5 K を超えて低い、冷房は 0.5 K を超えて高い。一度入ったら設定到達まで維持。`kUnmetEnterK`） | `Q_max` | 追いつくまで設計風量側。0.5 K 縁での `|Qreq|↔Q_max` 振動を防ぐ |
-| 設定を保持できている | \(\|required\_heat_w\|\)。上限は `Q_max` | 室負荷は風量にほぼ比例しない |
+| 設定を保持できている | `abs(required_heat_w)`。上限は `Q_max` | 室負荷は風量にほぼ比例しない |
 | 上で室負荷が非有限 | `Q_max` | コイル熱へ落とすと 0 へ縮小する |
 | `set_node` なし | 計測全熱 | 室温が自由 |
 
@@ -325,36 +325,36 @@ V = V_\mathrm{inner}.\mathrm{dsgn} \times \mathrm{clamp}\left(\frac{\max(Q_\math
 
 ### 7.3 「最大」が二つある
 
-能力の最大は `Q.max`（無ければ `rtd`）、風量の最大は `V.dsgn` です。比の分母は常に `Q.rtd` です。したがって `Q.max` が `Q.rtd` より小さい機種では、能力いっぱいでも風量は \(V_\mathrm{dsgn} \times Q_\mathrm{max}/Q_\mathrm{rtd}\) であり、`V.dsgn` には届きません。
+能力の最大は `Q.max`（無ければ `rtd`）、風量の最大は `V.dsgn` です。比の分母は常に `Q.rtd` です。したがって `Q.max` が `Q.rtd` より小さい機種では、能力いっぱいでも風量は $V_\mathrm{dsgn} \times Q_\mathrm{max}/Q_\mathrm{rtd}$ であり、`V.dsgn` には届きません。
 
 最低能力は別の量です。上限を緩めるために定格 `Q.rtd` を大きくしないでください。定格だけを 10 倍にすると、超過側の再計算は減りますが、同じ室負荷でも風量が約 1/10 になり、固定温度の移流が圧力・温度連成を壊します。
 
 ### 7.4 枝への載せ方
 
-比 \(\lambda = V/V_\mathrm{dsgn}\) を枝へ載せる方法は二つあり、空調機ごとに選びます。同じ枝に両方は載せません。温度のノード分けはどちらも同じで、空調機ノードは供給空気の温度、部屋は混合した室温です。処理熱・COP・吹出温度に使う処理風量は、どちらの方式でも吸込側です。いずれかの枝が変わった場合は `shouldRecompute=true` を返します。
+比 $\lambda = V/V_\mathrm{dsgn}$ を枝へ載せる方法は二つあり、空調機ごとに選びます。同じ枝に両方は載せません。温度のノード分けはどちらも同じで、空調機ノードは供給空気の温度、部屋は混合した室温です。処理熱・COP・吹出温度に使う処理風量は、どちらの方式でも吸込側です。いずれかの枝が変わった場合は `shouldRecompute=true` を返します。
 
 **固定風量（既定）** — `vol` だけ、または省略したとき。
 
 | 枝 | 種類 | 風量 |
 |---|---|---|
-| 吸い込み口 → 空調機 | `fixed_flow` | \(+V\) |
-| 空調機 → 吹出口 | `fixed_flow` | \(+V\) |
+| 吸い込み口 → 空調機 | `fixed_flow` | $+V$ |
+| 空調機 → 吹出口 | `fixed_flow` | $+V$ |
 
-`in` と `out` が同じ室でも、吹出を逆符号にしません。吸込だけが目標でも、吹出がずれていれば合わせて外側を解き直します。初期値は両方とも `vol`（未指定なら `1000/3600` m³/s）です。複数室へ分けるときは、この 2 本の合計を \(V\) とし、室ごとの吹出に同じ \(V\) を重ね書きしません。
+`in` と `out` が同じ室でも、吹出を逆符号にしません。吸込だけが目標でも、吹出がずれていれば合わせて外側を解き直します。初期値は両方とも `vol`（未指定なら `1000/3600` m³/s）です。複数室へ分けるときは、この 2 本の合計を $V$ とし、室ごとの吹出に同じ $V$ を重ね書きしません。
 
 **ファン PQ** — `p_max`・`p1`・`q1`・`q_max` が揃っているとき。`vol` が一緒に書いてあってもファン枝には書きません。
 
 | 枝 | 種類 | 役割 |
 |---|---|---|
 | 還気 → 空調機 | `fan`（`subtype=aircon`）1 本 | 速度比で縮めた PQ。総風量の決まり |
-| 空調機 → 吹出ノード | `pressure_loss`（`area` / `k_total` 省略時 `0.05` m² と `1`） | 短いつなぎ。目標 \(V\) は書かない |
+| 空調機 → 吹出ノード | `pressure_loss`（`area` / `k_total` 省略時 `0.05` m² と `1`） | 短いつなぎ。目標 $V$ は書かない |
 | 吹出ノード → 各室、各室 → 還気 | 利用者が書く `pressure_loss` | 総風量の分け前。抵抗が小さい室ほど多く通る |
 
-\[
+$$
 q' = \lambda\, q_\mathrm{rated},\qquad p' = \lambda^{2}\, p_\mathrm{rated}
-\]
+$$
 
-実風量は圧力計算との交点であり、ダクト抵抗によっては目標 \(V\) と一致しません。この方式では圧力計算が必要です。\(\lambda = 0\) では流量側を 0 にします。定格の四点は保持し、毎ステップ定格から掛け直します（前ステップの曲線にさらに \(\lambda\) を掛けない）。外側更新（`FanSpeedUpdate::Damped`）は、1 回目は旧速度比と目標速度比の中点へ、2 回目からは割線法で進めます（`FanSpeedFixedPoint`。歩幅は残差の 5 倍まで。残差が減らないとき、最低処理の保持が切り替わったとき、ファン枝が複数のときは中点）。履歴は時間ステップごとに捨てます。収束は更新前の速度比と目標との差で判定します。固定風量枝にはこの緩和を適用しません。暖房の速度比の循環と区間探索は [DUCT_CENTRAL §5.3](../../docs/duct_central_airflow_control.md#53-暖房時の速度比の循環と区間探索) です。
+実風量は圧力計算との交点であり、ダクト抵抗によっては目標 $V$ と一致しません。この方式では圧力計算が必要です。$\lambda = 0$ では流量側を 0 にします。定格の四点は保持し、毎ステップ定格から掛け直します（前ステップの曲線にさらに $\lambda$ を掛けない）。外側更新（`FanSpeedUpdate::Damped`）は、1 回目は旧速度比と目標速度比の中点へ、2 回目からは割線法で進めます（`FanSpeedFixedPoint`。歩幅は残差の 5 倍まで。残差が減らないとき、最低処理の保持が切り替わったとき、ファン枝が複数のときは中点）。履歴は時間ステップごとに捨てます。収束は更新前の速度比と目標との差で判定します。固定風量枝にはこの緩和を適用しません。暖房の速度比の循環と区間探索は [DUCT_CENTRAL §5.3](../../docs/duct_central_airflow_control.md#53-暖房時の速度比の循環と区間探索) です。
 
 ### 7.5 仕様風量の役割
 
@@ -373,7 +373,7 @@ q' = \lambda\, q_\mathrm{rated},\qquad p' = \lambda^{2}\, p_\mathrm{rated}
 ### 8.1 部分負荷（設定を保持できている）
 
 - 温度 = 要求設定、処理熱 ≒ 室負荷
-- 風量 = \(V_\mathrm{dsgn} \times \max(|Q_\mathrm{req}|, \mathrm{min\_process}) / Q_\mathrm{rtd}\)（定格以上は `V_dsgn`）
+- 風量 = $V_\mathrm{dsgn} \times \max(|Q_\mathrm{req}|, \mathrm{min\_process}) / Q_\mathrm{rtd}$ （定格以上は `V_dsgn`）
 - `|Qreq|` が `1.2×min_process` 以下でも同符号なら停止しない（§4.2）。ほぼ零・逆符号なら停止し、熱処理も風量補正もしない
 - 再開は温度バンドのみ。残った室負荷では起動しない
 
@@ -383,7 +383,7 @@ q' = \lambda\, q_\mathrm{rated},\qquad p' = \lambda^{2}\, p_\mathrm{rated}
 
 - ON のまま（要求設定には未達でも OFF しない）
 - 実効設定だけを動かし、処理熱 = `Q_max`
-- 風量 = \(V_\mathrm{dsgn} \times Q_\mathrm{max} / Q_\mathrm{rtd}\)（比は 1 で頭打ち）
+- 風量 = $V_\mathrm{dsgn} \times Q_\mathrm{max} / Q_\mathrm{rtd}$ （比は 1 で頭打ち）
 
 ### 8.3 未達（まだ設定に届いていない）
 
@@ -401,7 +401,7 @@ q' = \lambda\, q_\mathrm{rated},\qquad p' = \lambda^{2}\, p_\mathrm{rated}
 
 ## 9. やってはいけないこと
 
-- 固定温度のあいだ、計測コイル熱で風量を更新する。\(V\) が 0 へ縮む。
+- 固定温度のあいだ、計測コイル熱で風量を更新する。$V$ が 0 へ縮む。
 - 最低能力ホールドを ON/OFF 判定や実処理熱の固定と解釈する。停止可否・内部要求負荷の置換・実際の熱処理を区別する。
 - 超過ループを減らすために `Q.rtd` だけを大きくする。風量の分母も変わり、同じ負荷で風量が小さくなる。
 - 還気だけ風量を変え、吹出を初期 `vol` のままにする。室の出入りが一致しない。
@@ -478,29 +478,39 @@ ac1 DUCT_CENTRAL風量補正: 基準熱量(能力上限)=3867.00W (計測=3866.2
 
 ---
 
-## 12. 残している近似と今後の方針
+## 12. 残している近似と能力上限の解き方
 
 ### 12.1 残している近似
 
 - 公式による能力補正は入口温度・風量・運転モードを固定した近似であり、連成系で setpoint と処理熱量の関係が完全単調とは限らない。最終整合は outer loop の再計算と bracket の最終確認で取る。
 - 遠隔 set の `required_heat_w` はコイル熱の代替になり得る。そのときは室負荷と風量がずれ得る。
 - 停止中の `fixed_flow` もファン曲線も、自動では 0 にしない。補正はしないが、直前の循環が残ることがある。
-- ファン PQ では、交点の風量は目標 \(V\) と一致しないことがある。処理熱に使うのは、圧力計算後の吸込風量である。
+- ファン PQ では、交点の風量は目標 $V$ と一致しないことがある。処理熱に使うのは、圧力計算後の吸込風量である。
 - `Q.max` と `Q.rtd` が違う機種では、「能力最大」と「風量最大」は一致しない。
 - 風量補正は `model="DUCT_CENTRAL"` かつ運転中だけである。RAC と CRIEPI は最低能力の扱いだけを共有する。
 - 全館空調の風量は制御ノード 1 室の設定維持負荷である。家全体の必要熱とは一致しないことがある。
 
-### 12.2 今後の方針
+### 12.2 能力上限の解き方と残る課題
 
-済: 二分探索収束時の再計算漏れの修正、`requested` / `effective` と `AirconControlState` の分離、`AirconStateProposal` + `AirconRecomputeReason` の配線、外側反復分布のメトリクス。
-
-未: 負荷が大きければ熱ソルバに能力固定モードを追加し、`Qac=±Qmax` で室温を未知数に戻す（設定温度二分探索の廃止）。望ましい最終モデルは次のとおり。
+能力が足りない時刻は、「設定温度を保つ」の代わりに「処理熱量が上限」を条件にし、室温を未知数に戻して解きます。条件の切替の数学は[混合相補性問題](../../docs/math/04_complementarity.md)です。
 
 | 状態 | 拘束 |
 |---|---|
 | Off | `Qac = 0` |
 | SetpointControlled | `Troom = Trequested` かつ `|Qac| <= Qmax` |
 | CapacityLimited | `Qac = ±Qmax`、室温は設定から外れうる |
+
+この条件を直接解く範囲と、実効設定温度を探して合わせる範囲があります。
+
+| 対象 | 解き方 |
+|---|---|
+| 直接還気の電中研モデルの暖房（複数台を含む）、直接還気の RAC・電中研モデル 1 台の冷房 | 熱行列の中で能力の条件に切り替える（[1](hvac_constraints.md#1-直接還気の暖房能力)、[2](hvac_constraints.md#2-直接還気の冷房能力)） |
+| 顕熱方式の単一ダクト機 | 圧力・温度・速度比と同時に解く（[7](hvac_constraints.md#7-ダクト暖房の能力上限)、[8](hvac_constraints.md#8-ダクト冷房の能力上限)） |
+| 上以外（RAC の暖房、複数台の冷房、湿り空気方式のダクト機、湿度制御など）と、上の候補が不成立のとき | §6 の見積りと区間探索。各試行で熱・湿気を解き直す |
+
+どの機器も、状態の判定には `aircon::capacity::dutyState` を共通に使う方向で整理を進めています（#769）。最短運転時間、再起動幅、スケジュールなどの履歴による判定は、外側の制御に残します。
+
+計測値の見方は[計測値の一覧](api_reference.md#計測値-resultmetrics)、再計算の内訳は[空調の計測](aircon_constraint_profile.md)です。
 
 ---
 

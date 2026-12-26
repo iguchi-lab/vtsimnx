@@ -12,7 +12,7 @@
 4. 能力上限を確認する。単独運転中の個別暖房で適用条件を満たす場合、縮約した熱行列の温度応答から能力上限に対応する室温を推定し、既存の探索で検証する。[#271](https://github.com/iguchi-lab/vtsimnx/pull/271)
 5. 冷房では湿式RH95の初回補正と、ファン特性変更後に実風量が変わった場合の再補正を使う。外側の風量判定、湿度境界、熱収支、飽和等の検査を満たしてから時刻を進める。[#272](https://github.com/iguchi-lab/vtsimnx/pull/272)・[#274](https://github.com/iguchi-lab/vtsimnx/pull/274)
 
-これは離散的な制御状態を外側に残した連成計算である。複数機の全制約を含む一括Newton法は未実装。詳細な条件と無効化の方法は[ソルバーの検証記録](solver_performance.md)、用語と計測方法は[制約と状態遷移](aircon_constraint_profile.md)を参照。
+これは離散的な制御状態を外側に残した連成計算である。複数機の全制約を含む一括Newton法は未実装。詳細な条件と無効化の方法は[ソルバーの検証記録](solver_performance_2026-12-19.md)、用語と計測方法は[制約と状態遷移](../../engine/docs/aircon_constraint_profile.md)を参照。
 
 ## 年間比較の条件
 
