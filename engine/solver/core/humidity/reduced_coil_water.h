@@ -2,6 +2,7 @@
 
 #include "core/humidity/coil_boundary.h"
 #include "aircon/aircon_tolerances.h"
+#include "core/thermal/thermal_moist_air.h"
 #include <Eigen/LU>
 
 namespace core::humidity {
@@ -38,6 +39,29 @@ inline bool coilThermalMassPartials(CoilPartials& result, const VertexProperties
     }
     return std::isfinite(result.dInT) && std::isfinite(result.dOutT) &&
            std::isfinite(result.dMass);
+}
+
+// Chain rule for the positive processed enthalpy duty, using the same
+// outlet humidity and partials as the water equation. No new coil law
+// or extra perturbation of total heat is needed once f_X is available.
+// Heating is passthrough: supplyX=x and supply=CoilPartials{}.
+inline CoilPartials coilEnthalpyPartials(double inlet, double outlet, double x,
+        double supplyX, double mass, const CoilPartials& supply, bool heating=false) {
+    const double sign = heating ? -1. : 1.;
+    const double dh = sign * (thermal_moist_air::moistAirEnthalpy(inlet,x) -
+                              thermal_moist_air::moistAirEnthalpy(outlet,supplyX));
+    if (!(mass >= archenv::DENSITY_DRY_AIR*archenv::FLOW_RATE_MIN && dh > 0.))
+        return {0.,0.,0.,0.};
+    const double hxIn = archenv::LATENT_HEAT_VAPORIZATION +
+                        archenv::SPECIFIC_HEAT_WATER_VAPOR*inlet;
+    const double hxOut = archenv::LATENT_HEAT_VAPORIZATION +
+                         archenv::SPECIFIC_HEAT_WATER_VAPOR*outlet;
+    return {
+        sign*mass*(thermal_moist_air::moistAirCp(x)-hxOut*supply.dInT),
+        -sign*mass*(thermal_moist_air::moistAirCp(supplyX)+hxOut*supply.dOutT),
+        sign*mass*(hxIn-hxOut*supply.dInX),
+        dh-sign*mass*hxOut*supply.dMass
+    };
 }
 
 // All coefficients refer to the same current P/T iterate and existing
