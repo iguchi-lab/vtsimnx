@@ -53,6 +53,14 @@ void testHumidityTrialCache() {
         expectTrue(changed.converged && changed.patternAnalyzes == 1 && changed.factorizes == 1,
                    "different prescribed humidity pattern must reanalyze");
         expectNear(ctx.xSolved[ac], .009, 1e-14, "prescribed boundary after rollback");
+        // Changing a prescribed value changes b, not the water matrix.
+        const std::unordered_map<Vertex, double> shifted{{ac, .010}};
+        const auto rhsOnly = solve(ctx, &shifted);
+        expectTrue(rhsOnly.converged && rhsOnly.rhsOnlySolves == 1 && rhsOnly.factorizes == 0,
+                   "prescribed value reuses the numerical factors");
+        expectNear(ctx.xSolved[ac], .010, 1e-14, "changed prescribed humidity");
+        const auto repeated = solve(ctx, &shifted);
+        expectTrue(repeated.converged && repeated.solutionReuse == 1, "same water system reuses the solution");
         // Alternate exact row order and membership, without changing graph size.
         for (const auto& rows : {std::vector<Vertex>{ac,room}, {room}, {room,ac}, {room,ac}}) {
             terms.updateVertices=rows;
