@@ -11,7 +11,7 @@
 >
 > 初めて読むときは、§4 と §5 の細かな手順は飛ばして構いません。
 
-> **実行教材**：[二室の熱回路で学ぶ空調MCP](../../tutorials/math_solver/01_two_room_mcp.ipynb)の§3〜§5では、射影残差とJacobianから半平滑Newton法の更新量を求め、座標更新法と比較できます。固定顕熱回路の例で、Colab上でengineなしに動かせます。
+> **実行教材**：[Newton法：接線・Jacobian・直線探索・収束性](../../tutorials/math_solver/02_newton.ipynb)では、この章の一室・二室の例を導出から再現し、全反復・流量収支・解析解との誤差・2次収束を数値と図で確認できます。初期値と開口面積比による失敗、Armijo直線探索、重根や特異なJacobianも扱います。Colab上でengineなしに実行できます。折れ目を扱う半平滑Newton法は[二室MCP教材](../../tutorials/math_solver/01_two_room_mcp.ipynb)の§3〜§5へ進んでください。
 
 ## 1. 考え方
 
