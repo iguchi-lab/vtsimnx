@@ -484,9 +484,12 @@ struct AutoBandControl {
     // The previous OFF trial already provides the free room temperature.
     // Only seed an ON trial beyond every applicable restart band. No
     // flow, thermal history or duration is committed by this prediction.
-    static bool canRestart(const SimulationConstants& c, const VertexProperties& unit,
-                           Mode mode, double t, double target) {
-        if (unit.in_node != unit.set_node || aircon::airflow::isDuctCentralModel(unit) ||
+    bool canRestart(const SimulationConstants& c, const VertexProperties& unit,
+                           Mode mode, double t, double target) const {
+        // A single duct unit also has an unambiguous free control-room
+        // temperature. Seed its active set only; solve fan and duty anew.
+        const bool duct = aircon::airflow::isDuctCentralModel(unit);
+        if ((duct ? choices.size() != 1 : unit.in_node != unit.set_node) ||
             c.airconControlIntervalTimesteps >= 2 ||
             unit.min_on_timesteps.value_or(c.airconMinOnTimesteps) ||
             unit.min_off_timesteps.value_or(c.airconMinOffTimesteps) ||
