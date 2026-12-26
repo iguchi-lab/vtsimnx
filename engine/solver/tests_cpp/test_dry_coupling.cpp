@@ -606,6 +606,81 @@ void moistWorkspaceReuse(SimulationConstants c) {
     }
 }
 
+// Wall rows hold conduction only. Reuse them while every heat link is
+// unchanged, and match a fresh assembly bit for bit after each change.
+void moistWallReuse(SimulationConstants c) {
+    c.humidityCalc = c.moistEnthalpyEnabled = c.moistureCouplingEnabled = true;
+    c.temperatureRelaxation = c.humidityRelaxation = 1.;
+    c.ventilationMoistDensity = c.ventilationMassBalance = false;
+    std::vector<VertexProperties> nodes;
+    for (std::string name : {"L","A","W","R"}) {
+        VertexProperties v{};
+        v.key = name;
+        v.type = name == "W" ? "layer" : "normal";
+        v.calc_p = v.calc_x = name == "A";
+        v.calc_t = name == "A" || name == "W";
+        v.current_t = name == "L" ? 24. : 20.;
+        v.current_x = name == "L" ? .010 : .008;
+        v.current_p = name == "L" ? 8. : name == "A" ? 3. : 0.;
+        nodes.push_back(v);
+    }
+    std::vector<EdgeProperties> heat = {edge("conductance","A","W",0.),
+        edge("conductance","W","R",0.),edge("conductance","A","R",0.)};
+    for (auto& e : heat) e.conductance = 10.;
+    const std::vector<EdgeProperties> flows = {
+        edge("simple_opening","L","A",0.),edge("simple_opening","A","R",0.)};
+    VentilationNetwork vent, freshVent;
+    ThermalNetwork thermal, freshThermal;
+    std::ostringstream logs;
+    const auto setup = [&](VentilationNetwork& v, ThermalNetwork& t) {
+        v.buildFromData(nodes,flows,c,logs);
+        t.buildFromData(nodes,heat,flows,c,logs);
+        std::vector<double> history;
+        for (auto i : t.getGraph().vertices()) history.push_back(t.getGraph()[i].current_x);
+        t.setMoistEnthalpyHumidityXn(history);
+    };
+    setup(vent,thermal);
+    setup(freshVent,freshThermal);
+    struct Step { double wall, room; bool enabled, hit; };
+    const std::vector<Step> steps = {
+        {10.,10.,true,false},{10.,10.,true,true},   // boundary temperatures only
+        {15.,10.,true,false},{15.,10.,true,true},   // wall coefficient
+        {15.,12.,true,false},{15.,12.,true,true},   // room coefficient
+        {15.,12.,false,false},{15.,12.,false,true}, // disabled link
+        {15.,12.,true,false}};
+    for (std::size_t k=0; k<steps.size(); ++k) {
+        const auto& s = steps[k];
+        const auto advance = [&](VentilationNetwork& v, ThermalNetwork& t) {
+            v.getNode("L").current_t = t.getNode("L").current_t = 24.+k;
+            v.getNode("R").current_t = t.getNode("R").current_t = 20.-.5*k;
+            t.getNode("W").heat_source = 5.*k;
+            for (auto e : t.getGraph().edges()) {
+                auto& ep = t.getGraph()[e];
+                if (ep.type != "conductance") continue;
+                const bool wall = ep.key == heat[1].key;
+                ep.conductance = wall ? s.wall : 10.;
+                if (ep.key == heat[2].key) {
+                    ep.conductance = s.room;
+                    ep.current_enabled = s.enabled;
+                }
+            }
+            return predict(v,t,c,Method::CoupledNewton);
+        };
+        auto& fresh = freshThermal.directTContext();
+        fresh.moistAssembly.reset();
+        fresh.dryWallCache.reset();
+        const auto reference = advance(freshVent,freshThermal);
+        const auto actual = advance(vent,thermal);
+        const auto at = ", step " + std::to_string(k);
+        check(reference.accepted && actual.accepted && actual.walls==1,"wet wall trial accepted"+at);
+        check(!reference.reusedAssembly && actual.reusedAssembly==s.hit,"wet wall row invalidation"+at);
+        check(thermal.getNode("A").current_t == freshThermal.getNode("A").current_t &&
+              thermal.getNode("W").current_t == freshThermal.getNode("W").current_t &&
+              vent.getNode("A").current_p == freshVent.getNode("A").current_p &&
+              actual.fullHeatResidual == reference.fullHeatResidual,"retained and fresh wet wall results"+at);
+    }
+}
+
 // Real pressure, heat and reduced-water solver with the fan speed as
 // another unknown. Compare its accepted load/speed to the common outer
 // controller law and audit the room and coil balances independently.
@@ -867,7 +942,8 @@ int main() {
         c.timestep = 3600;
         c.logVerbosity = 0;
         ventilation::flow_curve::applySimulationTuning(c);
-        if (mode == 0) { moistDirect(c); moistWorkspaceReuse(c); moistDuctFan(c); }
+        if (mode == 0) { moistDirect(c); moistWorkspaceReuse(c);
+                         moistWallReuse(c); moistDuctFan(c); }
         ventilation::flow_curve::applySimulationTuning(c);
         derivatives();
         hvac(c);

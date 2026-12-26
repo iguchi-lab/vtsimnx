@@ -1,8 +1,13 @@
 #pragma once
 
 #include "core/thermal/thermal_direct_internal.h"
+#include "core/thermal/thermal_edge_physics.h"
+
+#include <memory>
 
 namespace ThermalSolverLinearDirect::detail {
+
+struct DryWallCache;
 
 // Owned by one thermal network. Persistent matching uses indices only.
 // Rebind dynamic balance edges on every pass before using them.
@@ -27,6 +32,32 @@ struct DryAssembly {
     std::vector<bool> extra, calculated, layer, coil, touchesVent;
     int np = 0;
     bool valid = false;
+
+    // Reduced PTX only. Wall rows hold conduction alone, so their matrix and
+    // factor survive while every heat edge is unchanged. Rows touching air
+    // carry the current humidity and are assembled on each trial.
+    struct WetLink {
+        Vertex a, b;
+        EdgeProperties::TypeCode type;
+        double coefficient;
+        bool enabled, airCapacity;
+    };
+    std::vector<WetLink> wetLinks;
+    std::shared_ptr<DryWallCache> wetWalls;
+    // Air-capacity edges in graph order; fixed for one network revision.
+    std::vector<Edge> airEdges;
+    std::uint64_t airRevision = 0;
+    bool airIndexed = false;
+    const std::vector<Edge>& airCapacityEdges(const Graph& tg, std::uint64_t revision) {
+        if (!airIndexed || airRevision != revision) {
+            airEdges.clear();
+            for (auto e : tg.edges())
+                if (thermal_edge_physics::isAirCapacityEdge(tg,e)) airEdges.push_back(e);
+            airRevision = revision;
+            airIndexed = true;
+        }
+        return airEdges;
+    }
 
     // Extra HRV rows are resolved from the current configuration by the
     // caller. A different OA/RA or efficiency only changes the control rows.

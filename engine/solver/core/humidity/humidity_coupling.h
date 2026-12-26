@@ -58,6 +58,10 @@ struct HumiditySolverContext {
     std::unordered_map<Vertex, double> roomCondensation; // total drains by air vertex [kg/s], current attempt only
     std::unordered_set<Vertex> fixedHumidityVertices; // rows with prescribed humidity, zero drain sensitivity
 
+    // Water state of the last accepted reduced PTX trial, including HRV
+    // outlets and coils that are only boundaries of the ordinary solve.
+    std::vector<std::pair<Vertex, double>> coupledTrialX;
+
     void invalidate();
 };
 
