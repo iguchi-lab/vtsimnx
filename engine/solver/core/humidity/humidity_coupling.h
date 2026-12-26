@@ -4,7 +4,6 @@
 #include "types/graph_types.h"
 #include "network/humidity_network.h"
 
-#include <cstdint>
 #include <memory>
 #include <string>
 #include <stdexcept>
@@ -44,9 +43,7 @@ struct HumiditySolverContext {
     std::vector<double> xN;       // previous timestep
     std::vector<double> xIterate; // coupling iterate (x_k)
     std::vector<double> xSolved;
-    std::uint64_t patternSignature = 0;
-    std::uint64_t coefficientSignature = 0;
-    std::uint64_t rhsSignature = 0;
+    std::vector<Eigen::Triplet<double>> entries;
     bool analyzed = false;
     bool factorized = false;
     std::size_t patternAnalyzes = 0;

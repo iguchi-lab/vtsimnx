@@ -1,8 +1,7 @@
 #include "core/humidity/humidity_coupling.h"
 
 #include "aircon/aircon_humidity_control.h"
-#include "core/thermal/thermal_linear_utils.h"
-
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <memory>
@@ -18,21 +17,10 @@ inline size_t idxOf(Vertex v) { return static_cast<size_t>(v); }
 // 絶対湿度の許容下限。これ未満は非物理として不合格、[-eps,0) は 0 に丸める。
 constexpr double kHumidityNegEpsilon = 1e-12;
 
-using thermal_linear_utils::fnv1a64_update;
-using thermal_linear_utils::hashDoubleBits;
-
 void failSolve(SolveStats& stats) {
     stats.converged = false;
     stats.iterations = 0;
     stats.finalRelativeResidual = std::numeric_limits<double>::infinity();
-}
-
-std::uint64_t hashRhsVector(const Eigen::VectorXd& b) {
-    std::uint64_t h = 0;
-    for (Eigen::Index i = 0; i < b.size(); ++i) {
-        h = hashDoubleBits(h, b[i]);
-    }
-    return h;
 }
 
 bool holdInitialHumidity(const HumidityNetworkTerms& terms, size_t i, double generation) {
@@ -114,31 +102,9 @@ MoistureRow moistureRow(const Graph& graph, const HumidityNetworkTerms& terms, V
             it == terms.genByVertex.end() ? 0.0 : it->second};
 }
 
-// Identity and linear-mixing boundaries replace the physical water
-// row only at explicitly controlled vertices. Include their structure
-// and coefficients in the same cache signature as transport rows.
-template<class AddColumn>
-bool algebraicSignature(const HumidityNetworkTerms& terms, const FixedHumidity* fixedHumidity,
-                        Vertex v, int r, std::uint64_t& patternSig, std::uint64_t& coeffSig,
-                        AddColumn addColumn) {
-    double fixedX = 0.;
-    if (fixedXOf(fixedHumidity, v, &fixedX)) {
-        coeffSig = hashDoubleBits(coeffSig, fixedX);
-        return true;
-    }
-    const auto mix = terms.boundaryMix.find(v);
-    if (mix == terms.boundaryMix.end()) return false;
-    patternSig = fnv1a64_update(patternSig, 2u);
-    for (const auto& [from, weight] : mix->second) {
-        addColumn(r, from);
-        coeffSig = hashDoubleBits(coeffSig, weight);
-    }
-    return true;
-}
-
 template<class AddColumn>
 bool assembleAlgebraicRow(const HumidityNetworkTerms& terms, const FixedHumidity* fixedHumidity,
-                          Vertex v, int r, std::vector<Eigen::Triplet<double>>* trips,
+                          Vertex v, int r, std::vector<Eigen::Triplet<double>>& trips,
                           Eigen::VectorXd& b, AddColumn addColumn) {
     double rhs = 0.;
     if (!fixedXOf(fixedHumidity, v, &rhs)) {
@@ -147,80 +113,19 @@ bool assembleAlgebraicRow(const HumidityNetworkTerms& terms, const FixedHumidity
         for (const auto& [from, weight] : mix->second)
             addColumn(r, from, -weight, rhs);
     }
-    if (trips) trips->emplace_back(r, r, 1.);
+    trips.emplace_back(r, r, 1.);
     b[r] = rhs;
     return true;
 }
 
-struct HumiditySignatures {
-    std::uint64_t pattern;
-    std::uint64_t coefficients;
-};
-
-HumiditySignatures humiditySignatures(const Graph& tGraph, const HumidityNetworkTerms& terms,
-                                      const std::vector<Vertex>& updateVertices,
-                                      const HumiditySolverContext& ctx,
-                                      const FixedHumidity* fixedHumidity, double dt) {
-    const int n = static_cast<int>(updateVertices.size());
-    std::uint64_t patternSig = 0;
-    std::uint64_t coeffSig = 0;
-    patternSig = fnv1a64_update(patternSig, static_cast<std::uint64_t>(n));
-    coeffSig = hashDoubleBits(coeffSig, dt);
-    if (fixedHumidity) {
-        for (const auto& kv : *fixedHumidity) {
-            patternSig = fnv1a64_update(patternSig, static_cast<std::uint64_t>(kv.first));
-            patternSig = fnv1a64_update(patternSig, 1u);
-            coeffSig = hashDoubleBits(coeffSig, kv.second);
-        }
-    }
-
-    auto addColumn = [&](int row, Vertex v) {
-        const int col = ctx.rowIndex(v);
-        if (col >= 0) {
-            patternSig = fnv1a64_update(patternSig, (static_cast<std::uint64_t>(row) << 32) ^
-                                                    static_cast<std::uint64_t>(col));
-        }
-    };
-    for (int r = 0; r < n; ++r) {
-        const Vertex v = updateVertices[static_cast<size_t>(r)];
-        const size_t i = idxOf(v);
-        patternSig = fnv1a64_update(patternSig, static_cast<std::uint64_t>(v));
-        // 対角は常に存在
-        patternSig = fnv1a64_update(
-            patternSig,
-            (static_cast<std::uint64_t>(r) << 32) ^ static_cast<std::uint64_t>(r));
-
-        if (algebraicSignature(terms, fixedHumidity, v, r, patternSig, coeffSig, addColumn)) continue;
-
-        const auto [cap, g] = moistureRow(tGraph, terms, v);
-
-        coeffSig = hashDoubleBits(coeffSig, cap);
-        coeffSig = hashDoubleBits(coeffSig, terms.outSum[i]);
-        coeffSig = fnv1a64_update(coeffSig, (cap > 0.0) ? 1u : 0u);
-
-        // パターンは流量非依存の換気隣接＋湿気リンク（固定上位パターン）
-        if (i < terms.ventNeighbors.size()) {
-            for (const Vertex nv : terms.ventNeighbors[i]) addColumn(r, nv);
-        }
-        for (const auto& in : terms.inflow[i]) {
-            coeffSig = fnv1a64_update(coeffSig, static_cast<std::uint64_t>(in.first));
-            coeffSig = hashDoubleBits(coeffSig, in.second);
-        }
-        for (const auto& lk : terms.moistureLinks[i]) {
-            const Vertex ov = lk.first;
-            const double k = lk.second;
-            coeffSig = fnv1a64_update(coeffSig, static_cast<std::uint64_t>(ov));
-            coeffSig = hashDoubleBits(coeffSig, k);
-            addColumn(r, ov);
-        }
-
-        if (!(cap > 0.0)) {
-            const bool holdIdentity = holdInitialHumidity(terms, i, g);
-            coeffSig = fnv1a64_update(coeffSig, holdIdentity ? 1u : 0u);
-            coeffSig = hashDoubleBits(coeffSig, g);
-        }
-    }
-    return {patternSig, coeffSig};
+// Reuse symbolic analysis only for the same ordered rows and structural
+// entries, including explicit zeros. Compare the assembled coefficients
+// themselves so boundary values that affect only b can reuse the factors.
+bool sameStructure(const std::vector<Eigen::Triplet<double>>& a,
+                   const std::vector<Eigen::Triplet<double>>& b) {
+    return std::equal(a.begin(), a.end(), b.begin(), b.end(), [](const auto& x, const auto& y) {
+        return x.row()==y.row() && x.col()==y.col();
+    });
 }
 } // namespace
 
@@ -242,9 +147,7 @@ void HumiditySolverContext::invalidate() {
     solver.reset();
     rhs.resize(0);
     solution.resize(0);
-    patternSignature = 0;
-    coefficientSignature = 0;
-    rhsSignature = 0;
+    entries.clear();
     analyzed = false;
     factorized = false;
     lastRelativeResidual = 0.0;
@@ -276,20 +179,7 @@ SolveStats solveHumidityImplicitStep(const Graph& tGraph,
         return stats;
     }
 
-    // --- row map / signatures -------------------------------------------------
     const bool sameRows = ctx.prepareRowIndex(updateVertices, tGraph.vertexCount());
-    const auto [patternSig, coeffSig] =
-        humiditySignatures(tGraph, terms, updateVertices, ctx, fixedHumidity, dt);
-
-    const bool patternSame =
-        ctx.analyzed &&
-        ctx.solver &&
-        ctx.patternSignature == patternSig && sameRows;
-    const bool coeffsSame =
-        patternSame &&
-        ctx.factorized &&
-        ctx.coefficientSignature == coeffSig;
-
     using Triplet = Eigen::Triplet<double>;
     // 同一 source への複数換気枝（連鎖展開の重複キー等）は合算する。
     // 先頭だけ返すと outSum 側の大流量だけが残り、室内が過乾燥する。
@@ -301,116 +191,96 @@ SolveStats solveHumidityImplicitStep(const Graph& tGraph,
         return sum;
     };
 
-    auto buildMatrixAndRhs = [&](std::vector<Triplet>* tripsOut, Eigen::VectorXd& bOut) {
-        if (tripsOut) {
-            tripsOut->clear();
-            tripsOut->reserve(static_cast<size_t>(n) * 8);
-        }
-        bOut.resize(n);
-        bOut.setZero();
-
-        // 構造スロットは係数0でも残す（SparseLU の pattern 固定用）
-        auto addStructural = [&](int row, Vertex colV, double coeff, double& rhsKnown) {
-            const int col = ctx.rowIndex(colV);
-            if (col >= 0) {
-                if (tripsOut) tripsOut->emplace_back(row, col, coeff);
-            } else if (std::abs(coeff) > 0.0) {
-                rhsKnown -= coeff * ctx.xIterate[idxOf(colV)];
-            }
-        };
-
-        for (int r = 0; r < n; ++r) {
-            const Vertex v = updateVertices[static_cast<size_t>(r)];
-            const size_t i = idxOf(v);
-            if (assembleAlgebraicRow(terms, fixedHumidity, v, r, tripsOut, bOut, addStructural)) continue;
-            const auto [cap, g] = moistureRow(tGraph, terms, v);
-
-            const bool transient = cap > 0.0;
-            if (!transient && holdInitialHumidity(terms, i, g)) {
-                // Keep zero-valued ventilation slots for the fixed sparse pattern.
-                double rhs = 0.0;
-                if (tripsOut) tripsOut->emplace_back(r, r, 1.0);
-                if (i < terms.ventNeighbors.size()) {
-                    for (const Vertex nv : terms.ventNeighbors[i]) {
-                        addStructural(r, nv, 0.0, rhs);
-                    }
-                }
-                // No inventory or transport: retain the accepted start state.
-                bOut[r] = ctx.xN[i];
-                continue;
-            }
-
-            // One water balance for both storage and massless mixing nodes.
-            // Retain the existing row scaling and arithmetic order.
-            double diag = transient ? 1.0 + dt * terms.outSum[i] / cap : terms.outSum[i];
-            double rhs = transient ? ctx.xN[i] + dt * (g / cap) : g;
-            if (i < terms.ventNeighbors.size()) {
-                for (const Vertex nv : terms.ventNeighbors[i]) {
-                    const double md = inflowFrom(i, nv);
-                    addStructural(r, nv, transient ? -dt * md / cap : -md, rhs);
-                }
-            }
-            for (const auto& lk : terms.moistureLinks[i]) {
-                const double k = transient ? dt * (lk.second / cap) : lk.second;
-                diag += k;
-                addStructural(r, lk.first, -k, rhs);
-            }
-            if (tripsOut) tripsOut->emplace_back(r, r, diag);
-            bOut[r] = rhs;
+    std::vector<Triplet> trips;
+    trips.reserve(static_cast<size_t>(n) * 8);
+    Eigen::VectorXd bOut(n);
+    // 構造スロットは係数0でも残す（SparseLU の pattern 固定用）
+    auto addStructural = [&](int row, Vertex colV, double coeff, double& rhsKnown) {
+        const int col = ctx.rowIndex(colV);
+        if (col >= 0) {
+            trips.emplace_back(row, col, coeff);
+        } else if (std::abs(coeff) > 0.0) {
+            rhsKnown -= coeff * ctx.xIterate[idxOf(colV)];
         }
     };
 
-    std::uint64_t rhsSig = 0;
-    // --- Level 3: coeffs unchanged → RHS only (or solution reuse) ------------
-    if (coeffsSame) {
-        buildMatrixAndRhs(nullptr, ctx.rhs);
-        rhsSig = hashRhsVector(ctx.rhs);
-        if (ctx.rhsSignature == rhsSig &&
-            ctx.solution.size() == n) {
-            ++ctx.solutionReuse;
-            stats.solutionReuse = 1;
-            stats.iterations = 1;
-            stats.converged = true;
-            stats.finalRelativeResidual = ctx.lastRelativeResidual;
-            if (!applyHumiditySolution(ctx, tGraph, updateVertices)) {
-                failSolve(stats);
-                ctx.factorized = false;
-                return stats;
+    for (int r = 0; r < n; ++r) {
+        const Vertex v = updateVertices[static_cast<size_t>(r)];
+        const size_t i = idxOf(v);
+        if (assembleAlgebraicRow(terms, fixedHumidity, v, r, trips, bOut, addStructural)) continue;
+        const auto [cap, g] = moistureRow(tGraph, terms, v);
+
+        const bool transient = cap > 0.0;
+        if (!transient && holdInitialHumidity(terms, i, g)) {
+            // Keep zero-valued ventilation slots for the fixed sparse pattern.
+            double rhs = 0.0;
+            trips.emplace_back(r, r, 1.0);
+            if (i < terms.ventNeighbors.size()) {
+                for (const Vertex nv : terms.ventNeighbors[i]) {
+                    addStructural(r, nv, 0.0, rhs);
+                }
             }
-            return stats;
+            // No inventory or transport: retain the accepted start state.
+            bOut[r] = ctx.xN[i];
+            continue;
         }
 
-        ++ctx.rhsOnlySolves;
-        stats.rhsOnlySolves = 1;
-    } else {
-        // --- Rebuild matrix: pattern same → factorize only; else analyze+factorize ---
-        std::vector<Triplet> trips;
-        buildMatrixAndRhs(&trips, ctx.rhs);
-
-        ctx.matrix.resize(n, n);
-        ctx.matrix.setFromTriplets(trips.begin(), trips.end());
-        ctx.matrix.makeCompressed();
-
-        ctx.updateVertices = updateVertices;
-        ctx.patternSignature = patternSig;
-        ctx.coefficientSignature = coeffSig;
-        ctx.rhsSignature = 0; // invalidate until successful solve
-        if (!factorizeHumidityMatrix(ctx, stats, patternSame)) return stats;
+        // One water balance for both storage and massless mixing nodes.
+        // Retain the existing row scaling and arithmetic order.
+        double diag = transient ? 1.0 + dt * terms.outSum[i] / cap : terms.outSum[i];
+        double rhs = transient ? ctx.xN[i] + dt * (g / cap) : g;
+        if (i < terms.ventNeighbors.size()) {
+            for (const Vertex nv : terms.ventNeighbors[i]) {
+                const double md = inflowFrom(i, nv);
+                addStructural(r, nv, transient ? -dt * md / cap : -md, rhs);
+            }
+        }
+        for (const auto& lk : terms.moistureLinks[i]) {
+            const double k = transient ? dt * (lk.second / cap) : lk.second;
+            diag += k;
+            addStructural(r, lk.first, -k, rhs);
+        }
+        trips.emplace_back(r, r, diag);
+        bOut[r] = rhs;
     }
 
+    const bool patternSame = sameRows && ctx.analyzed && ctx.solver && sameStructure(ctx.entries, trips);
+    const bool coeffsSame = patternSame && ctx.factorized &&
+        std::equal(trips.begin(), trips.end(), ctx.entries.begin(),
+                   [](const auto& a, const auto& b) { return a.value()==b.value(); });
+    if (!coeffsSame) {
+        ctx.matrix.resize(n, n);
+        ctx.matrix.setFromTriplets(trips.begin(), trips.end());
+        ctx.entries.swap(trips);
+        ctx.updateVertices = updateVertices;
+        if (!factorizeHumidityMatrix(ctx, stats, patternSame)) return stats;
+    } else if (ctx.solution.size()==n && ctx.rhs.size()==n &&
+               ctx.lastRelativeResidual<=tol && ctx.rhs==bOut) {
+        ++ctx.solutionReuse;
+        stats.solutionReuse = 1;
+        stats.iterations = 1;
+        stats.finalRelativeResidual = ctx.lastRelativeResidual;
+        if (!applyHumiditySolution(ctx, tGraph, updateVertices)) {
+            failSolve(stats);
+            ctx.factorized = false;
+        }
+        return stats;
+    } else {
+        ++ctx.rhsOnlySolves;
+        stats.rhsOnlySolves = 1;
+    }
+
+    ctx.rhs.swap(bOut);
     ctx.solution = ctx.solver->solve(ctx.rhs);
     stats.iterations = 1;
     stats.converged = (ctx.solver->info() == Eigen::Success);
     if (!stats.converged || ctx.solution.size() != n) {
         failSolve(stats);
-        return stats;
-    }
-    if (!checkHumidityResidual(ctx, stats, tol)) return stats;
-    if (!applyHumiditySolution(ctx, tGraph, updateVertices)) {
+    } else if (checkHumidityResidual(ctx, stats, tol) &&
+               !applyHumiditySolution(ctx, tGraph, updateVertices)) {
         failSolve(stats);
-        return stats;
     }
-    ctx.rhsSignature = coeffsSame ? rhsSig : hashRhsVector(ctx.rhs);
+    if (!stats.converged) ctx.solution.resize(0);
     return stats;
 }
 
