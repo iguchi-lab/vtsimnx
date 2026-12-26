@@ -273,7 +273,7 @@ jobs:
               rows={}
               order=["base","head"] if ((grade==4)==(system=="05p"))==(operation=="auto") else ["head","base"]
               if int(os.environ["REPEAT"])%2: order.reverse()
-          for key in order:
+              for key in order:
                   rows[key],_=run(model,data,binaries[key],root/key)
               # Persist the audit before series comparison, so a comparison script
               # defect cannot erase the underlying completed runs.
