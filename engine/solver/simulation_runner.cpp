@@ -205,9 +205,11 @@ bool acceptedStateConverged(simulation::Context& ctx,
     if (ctx.constants.humidityCalc && !acceptedHumidityConverged(ctx, initial, summary)) return false;
     if (simulation::latentCouplingActive(ctx.constants) &&
         !acceptedLatentConverged(ctx, heatSources, summary)) return false;
-    if (ctx.constants.temperatureCalc && ctx.constants.humidityCalc &&
-        !ctx.aircon.acceptedHumidityConverged(ctx.thermal, flows, couplingHumidityTol(ctx.constants), ctx.logs)) return false;
-    if (ctx.constants.temperatureCalc) ctx.aircon.validateAcceptedCapacity(ctx.thermal, flows);
+    if (ctx.constants.temperatureCalc) {
+        const auto tol = ctx.constants.humidityCalc
+            ? std::optional<double>{couplingHumidityTol(ctx.constants)} : std::nullopt;
+        if (!ctx.aircon.checkAcceptedState(ctx.thermal, flows, tol, ctx.logs)) return false;
+    }
     if (summaryOut) {
         summary.thermalMaxW = ctx.thermal.getLastThermalMaxBalance();
         summary.thermalDefectK = thermalDefectK;
@@ -693,8 +695,9 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
                     "Aircon supply humidity boundary did not converge at step " + std::to_string(ctx.simulationTimestepIndex));
             }
             if (airconAction != simulation::AirconIterationAction::Accept) {
-                innerCtx.changedBoundary = simulation::airconPassName(airconAction);
-                recordPass(simulation::airconPassName(airconAction));
+                const auto reason = simulation::airconPassName(airconAction);
+                innerCtx.changedBoundary = reason;
+                recordPass(reason);
                 logAirconRecompute(ctx.logs, logEnabled);
                 continue;
             }
@@ -722,10 +725,10 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
                 continue;
             }
 
-            acceptedCandidateHeatSources = heatSources;
             if (ctx.constants.humidityCalc && ctx.constants.temperatureCalc &&
                 ctx.aircon.advanceHumidityAirflowSearch(ctx.thermal, ctx.ventilation, step.flowRates, ctx.logs)) {
                 requireNextCandidate();
+                acceptedCandidateHeatSources = heatSources;
                 recordPass("humidity_search");
                 continue;
             }
