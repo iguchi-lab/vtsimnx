@@ -471,10 +471,8 @@ struct AutoBandControl {
     bool reconsider(const simulation::Context& ctx) {
         changed = false;
         // A free response must not include a different active boundary.
-        const bool free = choices.size() == ctx.aircon.getAirconKeys().size() &&
+        restart = choices.size() == ctx.aircon.getAirconKeys().size() &&
             std::all_of(choices.begin(),choices.end(),[](const auto& u){ return u.second == Mode::Off; });
-        restart = false;
-        unsigned active = 0;
         for (auto& [key, mode] : choices) {
             const auto& unit = ctx.thermal.getNode(key);
             const double t = ctx.thermal.getNode(unit.set_node).current_t;
@@ -483,10 +481,10 @@ struct AutoBandControl {
             // inactive or opposite boundary must instead be activated.
             const Mode next = t < heat ? Mode::Heating :
                               t > cool ? Mode::Cooling : mode;
-            if (free && next != Mode::Off) {
-                ++active;
-                restart = active == 1 && canRestart(ctx.constants,unit,next,t,next==Mode::Heating ? heat : cool);
-            }
+            // Activate the complete set or let the ordinary controller
+            // resolve it. A partial restart changes the other room loads.
+            if (restart && next != Mode::Off)
+                restart = canRestart(ctx.constants,unit,next,t,next==Mode::Heating ? heat : cool);
             changed |= next != mode;
             mode = next;
         }
