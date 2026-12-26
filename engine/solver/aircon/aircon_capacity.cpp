@@ -253,65 +253,87 @@ aircon::capacity::CapacityBracket& ensureCapacityLimitBracket(
     double inletTemp,
     double airFlowRate,
     double maxHeatCapacity) {
-    auto it = brackets.find(airconKey);
-    if (it == brackets.end()) {
-        aircon::capacity::CapacityBracket bracket;
-        initCapacityLimitBracket(heating, currentPreTemp, inletTemp, airFlowRate, maxHeatCapacity, bracket);
-        brackets[airconKey] = bracket;
-        it = brackets.find(airconKey);
-    }
+    auto [it, inserted] = brackets.try_emplace(airconKey);
+    if (inserted)
+        initCapacityLimitBracket(heating, currentPreTemp, inletTemp, airFlowRate, maxHeatCapacity, it->second);
     return it->second;
 }
 
-void applyBracketStepResult(
+void verifyCapacityEndpoint(
+    const std::string& airconKey, VertexProperties& nodeProps, bool heating,
+    double maxHeatCapacity, double currentTotal, double indoorTemp, double airFlowRate,
+    aircon::capacity::CapacityBracketMap& capacityLimitBracket,
+    aircon::capacity::CapacityBracket& bracket, std::ostringstream& oss,
+    bool& adjustmentMade, const char* separator) {
+    const double previousSetpoint = nodeProps.current_pre_temp;
+    if (capacityNotExceeded(currentTotal, maxHeatCapacity)) {
+        capacityLimitBracket.erase(airconKey);
+        nodeProps.current_pre_temp = previousSetpoint;
+        oss << separator;
+        oss << "bracket最終検証OK 設定温度=" << previousSetpoint
+            << "°C（処理熱量=" << currentTotal << "W）";
+        return;
+    }
+    // まだ超過: 可能なら bracket を広げて探索再開。広げられなければ打ち切り。
+    if (tryExpandCapacityBracket(heating, indoorTemp, airFlowRate, maxHeatCapacity, bracket)) {
+        const double mid = 0.5 * (bracket.tLow + bracket.tHigh);
+        nodeProps.current_pre_temp = mid;
+        adjustmentMade = true;
+        oss << separator;
+        oss << "最終検証でも超過のため bracket 拡張 設定温度="
+            << previousSetpoint << "→" << mid << "°C, 再計算要求";
+        return;
+    }
+    capacityLimitBracket.erase(airconKey);
+    nodeProps.current_pre_temp = previousSetpoint;
+    oss << separator;
+    oss << "bracket最終検証でも能力超過のまま探索終了 設定温度=" << previousSetpoint
+        << "°C（処理熱量=" << currentTotal << "W, 上限=" << maxHeatCapacity << "W）";
+    throw simulation::Error(
+        simulation::ErrorCode::CapacityConstraintUnresolved,
+        "Aircon capacity constraint unresolved: aircon=" + airconKey +
+            ", Q=" + std::to_string(currentTotal) + "W, Qmax=" + std::to_string(maxHeatCapacity) +
+            "W, setpoint=" + std::to_string(previousSetpoint) + "C");
+}
+
+// Both sides of the capacity limit share one search. A pending endpoint
+// must be verified against the solved load before another step is taken.
+void advanceCapacityBracket(
     const std::string& airconKey,
     VertexProperties& nodeProps,
     bool heating,
     double maxHeatCapacity,
     double currentTotal,
-    double previousSetpoint,
     double indoorTemp,
     double airFlowRate,
     aircon::capacity::CapacityBracketMap& capacityLimitBracket,
     aircon::capacity::CapacityBracket& bracket,
-    const CapacityLimitBracketResult& result,
     std::ostringstream& oss,
     bool& adjustmentMade,
-    bool underCapacityPath) {
+    bool underCapacityPath,
+    std::optional<double> responseTrial = std::nullopt) {
+    const double previousSetpoint = nodeProps.current_pre_temp;
+    const char* separator = underCapacityPath ? ", " : " → ";
     nodeProps.aircon_control_state = AirconControlState::CapacityLimited;
 
-    // 最終検証待ちの再計算結果を評価する
     if (bracket.finalVerificationPending) {
-        if (capacityNotExceeded(currentTotal, maxHeatCapacity)) {
-            capacityLimitBracket.erase(airconKey);
-            nodeProps.current_pre_temp = previousSetpoint;
-            oss << (underCapacityPath ? ", " : " → ");
-            oss << "bracket最終検証OK 設定温度=" << previousSetpoint
-                << "°C（処理熱量=" << currentTotal << "W）";
-            return;
-        }
-        // まだ超過: 可能なら bracket を広げて探索再開。広げられなければ打ち切り。
-        if (tryExpandCapacityBracket(heating, indoorTemp, airFlowRate, maxHeatCapacity, bracket)) {
-            const double mid = 0.5 * (bracket.tLow + bracket.tHigh);
-            nodeProps.current_pre_temp = mid;
-            adjustmentMade = true;
-            oss << (underCapacityPath ? ", " : " → ");
-            oss << "最終検証でも超過のため bracket 拡張 設定温度="
-                << previousSetpoint << "→" << mid << "°C, 再計算要求";
-            return;
-        }
-        capacityLimitBracket.erase(airconKey);
-        nodeProps.current_pre_temp = previousSetpoint;
-        oss << (underCapacityPath ? ", " : " → ");
-        oss << "bracket最終検証でも能力超過のまま探索終了 設定温度=" << previousSetpoint
-            << "°C（処理熱量=" << currentTotal << "W, 上限=" << maxHeatCapacity << "W）";
-        throw simulation::Error(
-            simulation::ErrorCode::CapacityConstraintUnresolved,
-            "Aircon capacity constraint unresolved: aircon=" + airconKey +
-                ", Q=" + std::to_string(currentTotal) + "W, Qmax=" + std::to_string(maxHeatCapacity) +
-                "W, setpoint=" + std::to_string(previousSetpoint) + "C");
+        verifyCapacityEndpoint(airconKey, nodeProps, heating, maxHeatCapacity, currentTotal,
+                               indoorTemp, airFlowRate, capacityLimitBracket, bracket,
+                               oss, adjustmentMade, separator);
+        return;
     }
 
+    auto result = stepCapacityLimitBracket(heating, maxHeatCapacity, currentTotal,
+                                           previousSetpoint, bracket,
+                                           nodeProps.aircon_step.rac_enthalpy_load);
+    if (heating && responseTrial && !result.bracketConverged && !result.capacityConverged &&
+        *responseTrial > bracket.tLow + kSetpointSearchTolerance &&
+        *responseTrial < bracket.tHigh - kSetpointSearchTolerance) {
+        result.newSetpoint = *responseTrial;
+        bracket.interpolate = true;
+        bracket.responsePending = true;
+        oss << " 熱行列で上限温度を推定";
+    }
     nodeProps.current_pre_temp = result.newSetpoint;
     const bool setpointChanged =
         std::abs(result.newSetpoint - previousSetpoint) > kSetpointSearchTolerance;
@@ -321,7 +343,7 @@ void applyBracketStepResult(
 
     if (result.capacityConverged) {
         capacityLimitBracket.erase(airconKey);
-        oss << (underCapacityPath ? ", " : " → ");
+        oss << separator;
         oss << "二分探索収束 設定温度=" << result.newSetpoint << "°C（処理熱量≒最大能力）";
         if (setpointChanged) {
             oss << ", 再計算要求";
@@ -333,14 +355,14 @@ void applyBracketStepResult(
         // 幅収束: 能力非超過側端点を採用し、熱計算の最終確認をちょうど1回だけ要求する
         bracket.finalVerificationPending = true;
         adjustmentMade = true;
-        oss << (underCapacityPath ? ", " : " → ");
+        oss << separator;
         oss << "設定温度補正=" << previousSetpoint << "→" << result.newSetpoint
             << "°C（bracket幅収束・最終検証のため再計算1回）";
         return;
     }
 
     adjustmentMade = true;
-    oss << (underCapacityPath ? ", " : " → ");
+    oss << separator;
     if (underCapacityPath) {
         oss << "設定温度補正=" << previousSetpoint << "→" << result.newSetpoint << "°C, 再計算要求";
     } else {
@@ -433,28 +455,9 @@ void applyExceededCapacityAdjustment(
         capacityLimitBracket, airconKey, heating, nodeProps.current_pre_temp,
         indoorTemp, airFlowRate, maxHeatCapacity);
 
-    if (bracket.finalVerificationPending) {
-        applyBracketStepResult(airconKey, nodeProps, heating, maxHeatCapacity, currentTotal,
-                               previousSetpoint, indoorTemp, airFlowRate, capacityLimitBracket,
-                               bracket, CapacityLimitBracketResult{}, oss, adjustmentMade,
-                               /*underCapacityPath=*/false);
-        return;
-    }
-
-    auto result = stepCapacityLimitBracket(heating, maxHeatCapacity, currentTotal,
-                                                 nodeProps.current_pre_temp, bracket,
-                                                 nodeProps.aircon_step.rac_enthalpy_load);
-    if (heating && responseTrial && !result.bracketConverged && !result.capacityConverged &&
-        *responseTrial > bracket.tLow + kSetpointSearchTolerance &&
-        *responseTrial < bracket.tHigh - kSetpointSearchTolerance) {
-        result.newSetpoint = *responseTrial;
-        bracket.interpolate = true;
-        bracket.responsePending = true;
-        oss << " 熱行列で上限温度を推定";
-    }
-    applyBracketStepResult(airconKey, nodeProps, heating, maxHeatCapacity, currentTotal,
-                           previousSetpoint, indoorTemp, airFlowRate, capacityLimitBracket,
-                           bracket, result, oss, adjustmentMade, /*underCapacityPath=*/false);
+    advanceCapacityBracket(airconKey, nodeProps, heating, maxHeatCapacity, currentTotal,
+                           indoorTemp, airFlowRate, capacityLimitBracket, bracket,
+                           oss, adjustmentMade, /*underCapacityPath=*/false, responseTrial);
 }
 
 void applyUnderCapacityBracketAdjustment(
@@ -468,7 +471,6 @@ void applyUnderCapacityBracketAdjustment(
     CapacityBracketMap& capacityLimitBracket,
     std::ostringstream& oss,
     bool& adjustmentMade) {
-    const double previousSetpoint = nodeProps.current_pre_temp;
     oss << " → 不足（能力=" << maxHeatCapacity << "Wに合わせて探索継続）";
     const bool heating = isHeating(operationMode);
     // under 経路では既存 bracket 前提。無い場合は何もしない（呼び出し側で count チェック済み）
@@ -478,20 +480,9 @@ void applyUnderCapacityBracketAdjustment(
     }
     auto& bracket = it->second;
 
-    if (bracket.finalVerificationPending) {
-        applyBracketStepResult(airconKey, nodeProps, heating, maxHeatCapacity, currentTotal,
-                               previousSetpoint, indoorTemp, airFlowRate, capacityLimitBracket,
-                               bracket, CapacityLimitBracketResult{}, oss, adjustmentMade,
-                               /*underCapacityPath=*/true);
-        return;
-    }
-
-    const auto result = stepCapacityLimitBracket(heating, maxHeatCapacity, currentTotal,
-                                                 nodeProps.current_pre_temp, bracket,
-                                                 nodeProps.aircon_step.rac_enthalpy_load);
-    applyBracketStepResult(airconKey, nodeProps, heating, maxHeatCapacity, currentTotal,
-                           previousSetpoint, indoorTemp, airFlowRate, capacityLimitBracket,
-                           bracket, result, oss, adjustmentMade, /*underCapacityPath=*/true);
+    advanceCapacityBracket(airconKey, nodeProps, heating, maxHeatCapacity, currentTotal,
+                           indoorTemp, airFlowRate, capacityLimitBracket, bracket,
+                           oss, adjustmentMade, /*underCapacityPath=*/true);
 }
 
 } // namespace aircon::capacity
