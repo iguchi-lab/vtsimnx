@@ -70,7 +70,7 @@ def create_run(req: SimulationRequest, response: Response, request: Request):
         raw_config, pre_warnings, pre_details = sim_svc.submit_run_payload(req)
     except UnknownFieldError as e:
         raise HTTPException(status_code=422, detail=e.details or str(e)) from e
-    request_payload = req.model_dump(mode="python")
+    request_payload = req.model_dump(mode="python", exclude={"config"})
     request_payload["config"] = raw_config
     request_payload["initial_warnings"] = pre_warnings
     request_payload["initial_warning_details"] = pre_details

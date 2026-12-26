@@ -857,6 +857,11 @@ def format_field_path(parts: Sequence[Any]) -> str:
     return out or "config"
 
 
+def _is_model_list(value: Any) -> bool:
+    """モデルの配列か。時系列の数値を1要素ずつ調べないよう、先頭の要素で判定する。"""
+    return isinstance(value, list) and bool(value) and isinstance(value[0], BaseModel)
+
+
 def collect_unknown_fields(model: BaseModel, *, path: tuple[Any, ...] = ()) -> list[dict[str, Any]]:
     """Pydantic model_extra を再帰走査して未知キー一覧を返す。"""
     found: list[dict[str, Any]] = []
@@ -869,10 +874,9 @@ def collect_unknown_fields(model: BaseModel, *, path: tuple[Any, ...] = ()) -> l
         child = path + (name,)
         if isinstance(value, BaseModel):
             found.extend(collect_unknown_fields(value, path=child))
-        elif isinstance(value, list):
+        elif _is_model_list(value):
             for i, item in enumerate(value):
-                if isinstance(item, BaseModel):
-                    found.extend(collect_unknown_fields(item, path=child + (i,)))
+                found.extend(collect_unknown_fields(item, path=child + (i,)))
     return found
 
 
@@ -897,10 +901,10 @@ def dump_config_without_extras(model: BaseModel) -> Any:
             continue
         if isinstance(val, BaseModel):
             out[key] = dump_config_without_extras(val)
+        elif _is_model_list(val):
+            out[key] = [dump_config_without_extras(item) for item in val]
         elif isinstance(val, list):
-            out[key] = [
-                dump_config_without_extras(item) if isinstance(item, BaseModel) else item for item in val
-            ]
+            out[key] = list(val)
         else:
             out[key] = val
     return out
