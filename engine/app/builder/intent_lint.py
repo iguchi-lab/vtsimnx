@@ -180,8 +180,8 @@ def lint_raw_config(raw: dict[str, Any]) -> list[dict[str, Any]]:
         room = src.get("room") or src.get("target_node") or src.get("set")
         if not isinstance(room, str) or not room:
             continue
-        node = node_by_key.get(room)
-        if node is not None and not bool(node.get("calc_x")):
+        room_node = node_by_key.get(room)
+        if room_node is not None and not bool(room_node.get("calc_x")):
             idx = node_index.get(room)
             issues.append(
                 _issue(
