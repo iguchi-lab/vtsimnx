@@ -18,9 +18,9 @@ flowchart TB
     BAL --> SOL["A T = b"]
 ```
 
-- **伝熱（conductance）**: $q = G\,(T_s - T_t)$ （$G$: [W/K]）
+- **伝熱（conductance）**: $q = G\,(T_s - T_t)$ （ $G$: [W/K]）
 - **発熱（heat_generation）**: $q$ を外力として加える（[W]、スカラー/時系列）
-- **移流（advection）**: 換気の質量流量により $q = |\dot m| c_p (T_{up} - T_{down})$。$\dot m = \rho_0 \dot V r$ で、r は移流の密度比 `advection_density_ratio`（既定の質量流量収支では風上の $\rho(T)/\rho_0$、体積収支と指定風量では 1）
+- **移流（advection）**: 換気の質量流量により $q = |\dot m| c_p (T_{up} - T_{down})$。 $\dot m = \rho_0 \dot V r$ で、r は移流の密度比 `advection_density_ratio`（既定の質量流量収支では風上の $\rho(T)/\rho_0$、体積収支と指定風量では 1）
 
 どの項が「右辺（既知）」に入り、どの項が「係数行列（未知温度）」に入るかは **calc_t の有無**で変わります。
 
@@ -55,7 +55,7 @@ flowchart LR
   - `enable=false` および `fixed_flow` / `vol` 指定枝は、求解時の残差・最終 `flow_rate` とも同一規則で扱う
 - 熱の移流では $\rho_0 \dot V r c_p$ を使って [W] に変換します
 - 湿度（絶対湿度 $x$）の移流では、同じ $\rho_0 \dot V r$ により **乾き空気の質量流量 [kg/s]** に変換して扱います。熱・湿気・空調の処理熱量で別々に密度を評価しないでください
-- 濃度（$c$）の移流は `simulation.concentration_basis` で選びます。省略時の `per_volume` は風上の実体積流量、`mixing_ratio` は $\dot m/\rho_0$ を使います（[仕様 第十章 §1](../../docs/specification/10_concentration.md#1-適用範囲及び単位)）
+- 濃度（ $c$）の移流は `simulation.concentration_basis` で選びます。省略時の `per_volume` は風上の実体積流量、`mixing_ratio` は $\dot m/\rho_0$ を使います（[仕様 第十章 §1](../../docs/specification/10_concentration.md#1-適用範囲及び単位)）
 
 ---
 
