@@ -225,8 +225,14 @@ void testReducedCoilSensitivity() {
             sensitivity.col(3)=ctx.solver->solve(massRhs);
             Eigen::MatrixXd dm=Eigen::MatrixXd::Zero(1,4);
             dm(0,3)=1.;
+            Eigen::MatrixXd fixedT=sensitivity.rightCols(2);
+            const Eigen::MatrixXd fixedMass=dm.rightCols(2);
+            expectTrue(applyReducedFleetSensitivity(*reduced,ctx,fixedT,&fixedMass,true),
+                       "fixed-temperature water derivative");
             expectTrue(applyReducedFleetSensitivity(*reduced,ctx,sensitivity,&dm),
                        "finite implicit moisture derivative");
+            expectTrue(fixedT == sensitivity.rightCols(2),
+                       "density correction agrees with the full humidity and mass columns");
             const double ht=1e-4,hx=1e-7;
             Eigen::Matrix<double,2,4> fd;
             fd.col(0)=(root(30.+ht,12.,xn,mass)-root(30.-ht,12.,xn,mass))/(2*ht);

@@ -21,6 +21,10 @@ RUNNER = "simulation_runner.cpp"
 CAPACITY = "aircon/aircon_controller_capacity.cpp"
 # ファイル、定義の先頭、分岐数+1、関数本体を含む最大深さ
 LIMITS = [
+    (DRY, "bool solveCoolingRows", 4, 2),
+    (DRY, "DensityStep resolveDensity", 17, 2),
+    (DRY, "bool restoreReducedHumidity", 21, 3),
+    (DRY, "bool waterResponse", 19, 3),
     # Assembly and postprocessing phases: keep responsibility boundaries small.
     ("core/dry_coupling.cpp", "bool rebuild", 8, 3),
     ("core/dry_coupling.cpp", "bool indexAssembly", 10, 2),

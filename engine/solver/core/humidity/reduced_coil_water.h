@@ -168,15 +168,15 @@ inline std::optional<ReducedFleetWater> reduceCoolingFleet(
 // The same inverse water responses restore every eliminated X derivative.
 inline bool applyReducedFleetSensitivity(const ReducedFleetWater& fleet,
         const HumiditySolverContext& ctx, Eigen::MatrixXd& sensitivity,
-        const Eigen::MatrixXd* massSensitivity=nullptr) {
+        const Eigen::MatrixXd* massSensitivity=nullptr, bool fixedTemperature=false) {
     const int n=static_cast<int>(fleet.units.size());
     Eigen::MatrixXd rhs(n,sensitivity.cols());
     for (int k=0;k<n;++k) {
         const auto& unit=fleet.units[k];
         const auto& d=fleet.partials[k];
         rhs.row(k)=unit.mass*(1.-d.dInX)*sensitivity.row(ctx.rowAt(unit.inlet));
-        if (unit.tiColumn>=0) rhs(k,unit.tiColumn)-=unit.mass*d.dInT;
-        if (unit.toColumn>=0) rhs(k,unit.toColumn)-=unit.mass*d.dOutT;
+        if (!fixedTemperature && unit.tiColumn>=0) rhs(k,unit.tiColumn)-=unit.mass*d.dInT;
+        if (!fixedTemperature && unit.toColumn>=0) rhs(k,unit.toColumn)-=unit.mass*d.dOutT;
         if (unit.variableMass) {
             if (!massSensitivity || massSensitivity->rows()!=n ||
                 massSensitivity->cols()!=sensitivity.cols()) return false;
