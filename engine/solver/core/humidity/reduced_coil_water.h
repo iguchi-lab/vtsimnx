@@ -64,6 +64,32 @@ inline CoilPartials coilEnthalpyPartials(double inlet, double outlet, double x,
     };
 }
 
+// A frozen-inlet-X capacity trial needs the forward result and its
+// T/mass derivatives only when the capacity row is active. Keep equipment
+// evaluation out of the network row assembler; it owns only chain assembly.
+struct CoolingCapacityTrial {
+    aircon::latent::LatentProcessResult loads;
+    double dIn=0., dOut=0., dMass=0.;
+};
+
+inline std::optional<CoolingCapacityTrial> evaluateCoolingCapacityTrial(
+        const VertexProperties& node, double inlet, double outlet, double x,
+        double mass, bool linearize) {
+    if (!(x >= 0.) || !std::isfinite(x)) return {};
+    CoolingCapacityTrial result;
+    result.loads=evaluateReducedCoil(node,inlet,outlet,x,mass);
+    if (!linearize) return result;
+    CoilPartials supply;
+    if (result.loads.condensationRateKgPerS>0. &&
+        !coilThermalMassPartials(supply,node,inlet,outlet,x,mass,true)) return {};
+    const auto heat=coilEnthalpyPartials(inlet,outlet,x,result.loads.supplyX,mass,supply);
+    if (!std::isfinite(heat.dInT) || !std::isfinite(heat.dOutT) || !std::isfinite(heat.dMass)) return {};
+    result.dIn=heat.dInT;
+    result.dOut=heat.dOutT;
+    result.dMass=heat.dMass;
+    return result;
+}
+
 // All coefficients refer to the same current P/T iterate and existing
 // massless dry mixing rows. Direct-return circulation is fixed; duct
 // circulation varies with pressure even when the fan setting is fixed.
