@@ -131,31 +131,25 @@ private:
         return step;
     }
 
-    double responseRelaxation(const std::vector<Drain*>& active, const Eigen::MatrixXd& jac,
-                              const Eigen::VectorXd& errors, const std::vector<bool>& fixed) const {
-        const auto size = static_cast<Eigen::Index>(active.size());
-        // Estimate one relaxation factor from the previous actual
-        // coupled response (including surface warming). Keep the
-        // original half step for an active-set change, a non-improving
-        // residual, or the slow-solve checkpoint.
-        double relaxation = 0.5;
-        if (corrections < firstBudget && previousActiveSize == size &&
-            std::none_of(fixed.begin(), fixed.end(), [](bool f) { return f; })) {
-            Eigen::VectorXd dr(size), de(size);
-            bool sameWetSet = true;
-            for (Eigen::Index j = 0; j < size; ++j) {
-                const auto& d = *active[j];
-                sameWetSet &= d.rate > 0. && d.previousRate > 0.;
-                dr[j] = d.rate - d.previousRate;
-                de[j] = d.previousError - errors[j];
-            }
-            if (sameWetSet && errors.squaredNorm() < (errors + de).squaredNorm() &&
-                de.squaredNorm() > 0.) {
-                const double scale = (jac * dr).dot(de) / de.squaredNorm();
-                if (std::isfinite(scale)) relaxation = std::clamp(scale, 0.5, 1.);
-            }
+    // Fit the response along the last accepted change in drain rates.
+    // The measured error drop includes the shift in saturation humidity
+    // caused by latent heating. Keep the moisture model in other directions.
+    bool coupleResponse(const std::vector<Drain*>& active, Eigen::MatrixXd& jac,
+                        const Eigen::VectorXd& errors) const {
+        const auto size = errors.size();
+        if (corrections >= firstBudget || previousActiveSize != size) return false;
+        Eigen::VectorXd dr(size), drop(size);
+        for (Eigen::Index j = 0; j < size; ++j) {
+            const auto& d = *active[j];
+            if (d.rate <= 0. || d.previousRate <= 0.) return false;
+            dr[j] = d.rate - d.previousRate;
+            drop[j] = d.previousError - errors[j];
         }
-        return relaxation;
+        const Eigen::VectorXd model = jac * dr;
+        if (errors.squaredNorm() >= (errors + drop).squaredNorm() ||
+            model.dot(drop) <= 0.) return false;
+        jac += (drop - model) * (dr / dr.squaredNorm()).transpose();
+        return true;
     }
 
     Eigen::MatrixXd moistureResponse(const Graph& graph, double dt,
@@ -209,6 +203,8 @@ private:
             delta[0] = singleDrainStep(*active[0], jac(0,0), errors[0]);
             return;
         }
+        bool coupled = std::none_of(fixed.begin(), fixed.end(), [](bool f) { return f; }) &&
+                       coupleResponse(active, jac, errors);
         // Nonnegative rates: remove negative trial drains from the
         // active set and re-solve the remaining equations.
         for (Eigen::Index iteration = 0; iteration <= size; ++iteration) {
@@ -223,11 +219,12 @@ private:
                 if (!fixed[j] && rates[j] + delta[j] < -1e-15) {
                     constrain(j);
                     constrained = true;
+                    coupled = false;
                 }
             }
             if (!constrained) break;
         }
-        delta *= responseRelaxation(active, jac, errors, fixed);
+        if (!coupled) delta *= 0.5;
     }
 
     bool applyDrainSteps(const Graph& graph, const std::vector<Drain*>& active,
@@ -247,14 +244,6 @@ private:
             if (corrections >= firstBudget && coupledFilm &&
                 d.rate > 0. && d.rate + step > 0. && !frozen(graph, d))
                 step *= 0.4;
-            // The isothermal Jacobian omits the warming of a wet surface.
-            // When its film residual reverses, bound a further overshoot by
-            // the zero crossing between the two actual coupled states.
-            if (corrections < firstBudget && coupledFilm && e * d.previousError < 0.) {
-                const double secant = -e * (d.rate - d.previousRate) / (e - d.previousError);
-                if (step * secant > 0. && std::abs(secant) < std::abs(step))
-                    step = secant;
-            }
             const double next = frozen(graph, d) ? 0. : std::max(0., d.rate + step);
             const double heat = next * archenv::vapor_latent_heat(graph[d.site].current_t);
             // The room loses vapour at the condensation site temperature.
