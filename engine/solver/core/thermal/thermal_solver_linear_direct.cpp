@@ -234,13 +234,16 @@ bool solveCoolingConstraint(Graph& graph, detail::DirectTSolverContext& ctx,
         for (Vertex v : topo.airconVertices) {
             const auto& u = graph[v];
             if (!u.on) continue;
+            const bool limited = u.aircon_control_state == AirconControlState::CapacityLimited;
             if (u.control_mode != AirconControlMode::TemperaturePriority ||
                 !aircon::latent::usesPhysicalCoil(u) ||
-                u.aircon_control_state != AirconControlState::SetpointControlled ||
-                u.current_pre_temp != u.current_requested_pre_temp) return false;
+                (!limited && (u.aircon_control_state != AirconControlState::SetpointControlled ||
+                              u.current_pre_temp != u.current_requested_pre_temp))) return false;
             const auto row = coolingRow(graph, topo, v);
             if (!row) return false;
-            if (freeCoolingRow(graph, *row, t[row->i], t[row->j])) peers.push_back(*row);
+            // Reproject the active row as the return humidity settles. An
+            // interior load at a relaxed temperature is not a free setpoint.
+            if (!limited && freeCoolingRow(graph, *row, t[row->i], t[row->j])) peers.push_back(*row);
             else if (circuit) return false;
             else circuit = row;
         }
@@ -318,6 +321,7 @@ bool solveCoolingConstraint(Graph& graph, detail::DirectTSolverContext& ctx,
     t[j] = ts;
     unit.current_pre_temp = tr;
     if (q < requested) unit.aircon_control_state = AirconControlState::CapacityLimited;
+    else if (!peers.empty()) unit.aircon_control_state = AirconControlState::SetpointControlled;
     // Feed the same wet/dry state to the moisture solve in this inner pass.
     // Its unrelaxed residual and the controller's acceptance tests still apply.
     unit.current_x = loads.supplyX;
