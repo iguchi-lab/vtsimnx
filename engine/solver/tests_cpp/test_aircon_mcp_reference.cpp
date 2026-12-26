@@ -482,6 +482,82 @@ double projectedCooling(double demand, double limit, Total total) {
     return lo;
 }
 
+// A constrained return changes the neighbouring room's required supply.
+// Verify the coupled room equations independently of the active-set decision.
+void pairedPhysicalCoils() {
+    for (bool reverse : {false, true}) for (bool floor : {false, true}) {
+        ThermalNetwork net;
+        auto node = [&](std::string key, bool ac, double temperature, bool calc) {
+            VertexProperties v{};
+            v.key = key; v.type = ac ? "aircon" : "normal"; v.current_t = temperature;
+            v.calc_t = calc; v.current_x = .012;
+            net.addNode(v);
+        };
+        node("out", false, 34., false);
+        for (int n : {0, 1}) {
+            const auto id = std::to_string(reverse ? 1-n : n);
+            node("R"+id, false, 26., true);
+            node("AC"+id, true, 26., true);
+        }
+        auto edge = [&](std::string from, std::string to, double ua, bool inlet = false) {
+            EdgeProperties e{};
+            e.key = e.unique_id = from+"->"+to; e.source = from; e.target = to;
+            e.current_enabled = true;
+            if (ua > 0.) {
+                e.type = "conductance"; e.subtype = "conduction"; e.conductance = ua;
+            } else {
+                e.type = "advection"; e.flow_rate = .12; e.advection_density_ratio = 1.;
+                e.is_aircon_inflow = inlet;
+            }
+            net.addEdge(e);
+        };
+        for (int n : {0, 1}) {
+            const auto id = std::to_string(n);
+            auto& ac = net.getNode("AC"+id);
+            ac.model = "RAC"; ac.in_node = ac.set_node = "R"+id; ac.on = true;
+            ac.current_mode = AirconRequestedMode::Cooling;
+            ac.control_mode = AirconControlMode::TemperaturePriority;
+            ac.current_requested_pre_temp = ac.current_pre_temp = 26.;
+            ac.aircon_control_state = AirconControlState::SetpointControlled;
+            ac.ac_spec["Q"]["cooling"]["max"] = n || floor ? 5. : 1.2;
+            ac.ac_spec["latent_method"] = "bf"; ac.ac_spec["bf"] = .15;
+            ac.ac_spec["bf_reference_flow_rate"] = .12;
+            ac.min_coil_temperature = !n && floor ? 19. : 4.;
+            ac.initializeAirconSpec();
+            edge("out","R"+id,100.); edge("R"+id,"AC"+id,0.,true); edge("AC"+id,"R"+id,0.);
+        }
+        net.getNode("R0").heat_source = 800.;
+        edge("R0","R1",25.);
+        SimulationConstants c{};
+        c.temperatureCalc = c.humidityCalc = c.moistureCouplingEnabled = true;
+        c.timestep = 3600; c.thermalTolerance = 1e-6;
+        ThermalSolverLinearDirect::detail::DirectTSolverContext ctx;
+        std::ostringstream logs;
+        ThermalSolverLinearDirect::solveTemperaturesLinearDirect(net,c,logs,ctx);
+        require(net.getLastThermalConverged(),"coupled coil convergence");
+        const double t = net.getNode("R0").current_t, other = net.getNode("R1").current_t;
+        require(t > 26. && std::abs(other-26.) < 1e-7,"only first room limited");
+        const auto& ac = net.getNode("AC0");
+        require(ac.aircon_control_state == AirconControlState::CapacityLimited,"active coil bound");
+        const double mass = .12 * archenv::DENSITY_DRY_AIR;
+        const double g = mass * archenv::SPECIFIC_HEAT_AIR;
+        require(std::abs(800.+100.*(34.-t)+25.*(other-t)-g*(t-ac.current_t)) < 1e-5 &&
+                std::abs(100.*(34.-other)+25.*(t-other)-g*(other-net.getNode("AC1").current_t)) < 1e-5,
+                "both room heat balances");
+        AirconValidationData d{};
+        d.indoorTemp=t; d.indoorX=.012; d.airconTemp=ac.current_t;
+        const auto loads=aircon::latent::estimateLatentProcess(d,OperationMode::Cooling,
+            g*(t-ac.current_t),.12,ac,true);
+        const double watts=mass*(archenv::total_enthalpy_from_x(t,.012)-
+            archenv::total_enthalpy_from_x(ac.current_t,ac.current_x));
+        require(std::abs(watts-aircon::latent::totalHeatCapacity(loads)) < 1e-5 &&
+                std::abs(ac.aircon_moisture_removal_kg_s-mass*(.012-ac.current_x)) < 1e-10,
+                "paired coil energy and water");
+        require(floor ? std::abs(loads.coilTemp-19.) < 1e-5 : std::abs(watts-1199.99) < 1e-5,
+                "binding coil temperature or total duty");
+    }
+}
+
 void coolingCatalogueMcp() {
     using State = AirconControlState;
     using aircon::capacity::bisectFeasibleBoundary;
@@ -854,6 +930,7 @@ int main() {
         assembledNetwork();
         wetCapacityCounterexample();
         coolingCatalogueMcp();
+        pairedPhysicalCoils();
         annual();
         fixedNetworkAnnual();
     } catch(const std::exception& e) {
