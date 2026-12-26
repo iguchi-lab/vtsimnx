@@ -404,17 +404,10 @@ struct Model {
     bool addRecoveryHumidityRows(const Evaluation& ev) const {
         auto& terms = water->terms;
         for (const auto& r : recovery) {
-            const auto& n = tg[r.target];
-            // Boundary equations may replace only a massless, source-free,
-            // fixed HRV outlet. No physical moisture row may be discarded.
-            if (n.calc_x || n.v != 0. || n.moisture_capacity != 0. ||
-                !terms.moistureLinks[r.target].empty() || terms.genByVertex.count(r.target))
-                return false;
             const double own = mass(r.own,ev), other = mass(r.opposite,ev);
             const auto fraction = hrv::recoveryFraction(own,other,r.etaX);
             const Vertex inlet = own < 0. ? r.reverseInlet : r.inlet;
-            terms.boundaryMix[r.target] = {{inlet,1.-fraction.value},{r.other,fraction.value}};
-            terms.updateVertices.push_back(r.target);
+            if (!terms.addRecoveryRow(tg,r.target,inlet,r.other,fraction.value)) return false;
         }
         return true;
     }

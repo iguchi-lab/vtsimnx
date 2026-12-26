@@ -1,4 +1,5 @@
 #include "network/humidity_network.h"
+#include "hrv/hrv_controller.h"
 #include "network/ventilation_network.h"
 #include "core/humidity/humidity_coupling.h"
 #include "types/common_types.h"
@@ -89,10 +90,22 @@ core::humidity::HumiditySolverContext& HumidityNetwork::humidistatSolverContext(
     return *humidistatSolverContext_;
 }
 
+bool HumidityNetworkTerms::addRecoveryRow(const Graph& graph, Vertex target, Vertex inlet,
+                                           Vertex other, double fraction) {
+    const auto& n = graph[target];
+    if (n.calc_x || n.v != 0. || n.moisture_capacity != 0. ||
+        !moistureLinks[target].empty() || genByVertex.count(target) || boundaryMix.count(target))
+        return false;
+    boundaryMix[target] = {{inlet,1.-fraction},{other,fraction}};
+    updateVertices.push_back(target);
+    return true;
+}
+
 void HumidityNetwork::buildTerms(ConstNodeStateView nodeState,
                                  const VentilationNetwork& ventNetwork,
                                  HumidityNetworkTerms& terms,
-                                 const std::vector<HumidityBranchFlow>* trialFlows) const {
+                                 const std::vector<HumidityBranchFlow>* trialFlows,
+                                 bool dryRecovery) const {
     ensureNodeIndex(nodeState);
     const auto& tGraph = nodeState.graph;
     const auto& vGraph = ventNetwork.getGraph();
@@ -108,6 +121,7 @@ void HumidityNetwork::buildTerms(ConstNodeStateView nodeState,
     assembleVentilationTerms(vGraph, terms, nV, trialFlows);
     assembleMaterialTerms(tGraph, terms);
     selectHumidityRows(tGraph, vGraph, terms, trialFlows);
+    if (dryRecovery && !trialFlows) hrv::addDryHumidityRows(tGraph, ventNetwork, nodeKeyToVertex, terms);
 }
 
 void HumidityNetwork::collectGenerationAndRefreshNodes(const Graph& tGraph, const Graph& vGraph,

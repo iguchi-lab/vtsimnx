@@ -928,9 +928,7 @@ void runInnerCoupling(InnerCouplingContext& ctx,
 
         const bool hrvSettled = recoveryBoundarySettled(ctx, state, hasRecovery, humidityActive, loopMeta);
 
-        const bool pressureSettled = !ctx.constants.pressureCalc ||
-            (hvacSolved && history.reuseDryState && hrvSettled &&
-             !state.refinePressure && state.lastHumiditySolveStats.updated);
+        const bool pressureSettled = pressureSettledForHumidity(ctx, state, hvacSolved, hrvSettled);
         updateConvergencePredictors(ctx, state, delta, humidityActive, latentActive,
                                     humidityDependentCapacity, pressureSettled, rawHumidityChange, latentRaw, heatSources);
         delta.firstPassExact |= exactReducedMoistTrial(ctx, state, mode, hvacSolved, humidityActive, latentActive);
