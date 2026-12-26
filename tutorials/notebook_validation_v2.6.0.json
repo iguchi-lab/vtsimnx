@@ -18,7 +18,7 @@
   },
   "standard_house_notebooks": {
     "weather": "合成気象（HASP形式）",
-    "standard_house_foundation.ipynb": "等級4・6の自然室温（倍率1）、等級6の全館空調（倍率1）、等級4の倍率0・8（自然室温・全館空調）が完走",
+    "standard_house_foundation.ipynb": "等級4～7の自然室温（倍率1）、等級6の全館空調（倍率1）、等級4の倍率0・8（自然室温・全館空調）が完走",
     "standard_house_envelope_rating.ipynb": "全セルを実行。床断熱・基礎断熱の等級4～7で集計できることを確認"
   },
   "passed": 18,
