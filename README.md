@@ -69,7 +69,7 @@ curl -sS http://127.0.0.1:8000/ping
 
 ### 3) サンプルを動かす
 
-[18教材の計算チュートリアル](tutorials/README.md): 換気・熱・湿気・空気質・空調の代表例を、入力ファイルと計算済みJupyterノートで学べます。
+[計算チュートリアル](tutorials/README.md): 操作・モデル構築編の18教材で換気・熱・湿気・空気質・空調を学べます。[数理・ソルバー編](tutorials/math_solver/README.md)では、engine不要の二室MCP教材で感度行列・Jacobian・数値解法を確認できます。
 
 ```bash
 python examples/run_calc_minimal.py
