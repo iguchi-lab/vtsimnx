@@ -11,13 +11,7 @@ def extract_manifest_error(manifest: dict[str, Any]) -> str | None:
     """
     manifest/レスポンス相当のJSONから、ユーザーに見せるべき失敗理由を抽出する。
     """
-    output: dict[str, Any]
-    if isinstance(manifest.get("output"), dict):
-        output = manifest["output"]
-    elif isinstance(manifest.get("result"), dict):
-        output = manifest["result"]
-    else:
-        output = manifest
+    output = _output_block(manifest)
 
     error = output.get("error")
     if isinstance(error, str) and error.strip():

@@ -1,7 +1,6 @@
 """複数の条件を並列に計算し、終わったものから返す。"""
 from __future__ import annotations
 
-import os
 import threading
 import warnings
 from collections import deque
@@ -11,6 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Union
 
+from vtsimnx._http_auth import resolve_api_key
 from vtsimnx.run_calc._http import server_info
 from vtsimnx.run_calc.run_calc import CalcRunResult, _make_result, _response_warnings, _send_and_wait
 
@@ -68,8 +68,7 @@ def run_many(
         raise ValueError(f"parallel must be >= 1, got {parallel!r}")
     if unknown_keys not in ("strip", "error"):
         raise ValueError(f"unknown_keys must be 'strip' or 'error', got {unknown_keys!r}")
-    if api_key is None:
-        api_key = os.getenv("VTSIMNX_API_KEY", "").strip() or None
+    api_key = resolve_api_key(api_key)
     pairs = iter(cases.items() if isinstance(cases, Mapping) else cases)
     return _run_cases(base_url, pairs, parallel=parallel, raise_on_error=raise_on_error, api_key=api_key,
                       timeout=timeout, poll_interval=poll_interval, unknown_keys=unknown_keys)

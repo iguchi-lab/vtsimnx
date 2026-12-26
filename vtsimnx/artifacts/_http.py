@@ -1,23 +1,14 @@
 """成果物 API への HTTP アクセス。"""
 from __future__ import annotations
 
-import os
 from typing import Any
 
 import requests
 
-from vtsimnx._http_auth import api_key_headers
+from vtsimnx._http_auth import api_key_headers, resolve_api_key
 
 from .errors import ArtifactHTTPError
 from ._schema import NormalizedManifest
-
-
-def resolve_api_key(api_key: str | None) -> str | None:
-    if api_key is not None:
-        key = api_key.strip()
-        return key or None
-    env_key = os.getenv("VTSIMNX_API_KEY", "").strip()
-    return env_key or None
 
 
 def headers(api_key: str | None) -> dict[str, str]:

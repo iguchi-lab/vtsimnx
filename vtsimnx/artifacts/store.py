@@ -70,28 +70,18 @@ class ArtifactStore(Protocol):
 
     def clear_cache(self) -> None: ...
 
+    def schema_is_cached(self) -> bool: ...
 
-class HttpArtifactStore:
-    """
-    HTTP 経由の成果物ストア（manifest / schema キャッシュ付き）。
 
-    ``ArtifactClient`` はこのクラスの別名（公開 API 互換）。
-    """
+class _ManifestSchemaCache:
+    """manifest / schema のキャッシュ。取得手段は派生クラスが持つ。"""
 
-    def __init__(
-        self,
-        base_url: str,
-        artifact_dir: str,
-        *,
-        api_key: str | None = None,
-        timeout: float = 60.0,
-    ) -> None:
-        self.base_url = base_url.rstrip("/")
-        self.artifact_dir = artifact_dir
-        self.api_key = api_key
-        self.timeout = float(timeout)
-        self._manifest: NormalizedManifest | None = None
-        self._schema: dict[str, Any] | None = None
+    _manifest: NormalizedManifest | None
+    _schema: dict[str, Any] | None
+
+    def _init_cache(self) -> None:
+        self._manifest = None
+        self._schema = None
 
     def clear_cache(self) -> None:
         self._manifest = None
@@ -104,15 +94,8 @@ class HttpArtifactStore:
             self._manifest = NormalizedManifest.from_dict(manifest)
         return self._manifest
 
-    def get_manifest(self, *, refresh: bool = False) -> NormalizedManifest:
-        if self._manifest is None or refresh:
-            self._manifest = fetch_normalized_manifest(
-                self.base_url,
-                self.artifact_dir,
-                timeout=self.timeout,
-                api_key=self.api_key,
-            )
-        return self._manifest
+    def schema_is_cached(self) -> bool:
+        return self._schema is not None
 
     def fetch_schema(self, *, refresh: bool = False) -> dict[str, Any]:
         if self._schema is None or refresh:
@@ -134,12 +117,64 @@ class HttpArtifactStore:
         manifest: dict[str, Any] | None = None,
         use_cached_manifest: bool = True,
     ) -> bytes:
+        raise NotImplementedError
+
+    def get_manifest(self, *, refresh: bool = False) -> NormalizedManifest:
+        raise NotImplementedError
+
+    def _manifest_for_fetch(
+        self,
+        manifest: dict[str, Any] | None,
+        *,
+        use_cached_manifest: bool,
+    ) -> NormalizedManifest:
         if manifest is not None:
-            nm = NormalizedManifest.from_dict(manifest)
-        elif use_cached_manifest:
-            nm = self.get_manifest()
-        else:
-            nm = self.get_manifest(refresh=True)
+            return NormalizedManifest.from_dict(manifest)
+        if use_cached_manifest:
+            return self.get_manifest()
+        return self.get_manifest(refresh=True)
+
+
+class HttpArtifactStore(_ManifestSchemaCache):
+    """
+    HTTP 経由の成果物ストア（manifest / schema キャッシュ付き）。
+
+    ``ArtifactClient`` はこのクラスの別名（公開 API 互換）。
+    """
+
+    def __init__(
+        self,
+        base_url: str,
+        artifact_dir: str,
+        *,
+        api_key: str | None = None,
+        timeout: float = 60.0,
+    ) -> None:
+        self.base_url = base_url.rstrip("/")
+        self.artifact_dir = artifact_dir
+        self.api_key = api_key
+        self.timeout = float(timeout)
+        self._init_cache()
+
+    def get_manifest(self, *, refresh: bool = False) -> NormalizedManifest:
+        if self._manifest is None or refresh:
+            self._manifest = fetch_normalized_manifest(
+                self.base_url,
+                self.artifact_dir,
+                timeout=self.timeout,
+                api_key=self.api_key,
+            )
+        return self._manifest
+
+    def fetch_bytes(
+        self,
+        name_or_filename: str,
+        *,
+        output_path: str | None = None,
+        manifest: dict[str, Any] | None = None,
+        use_cached_manifest: bool = True,
+    ) -> bytes:
+        nm = self._manifest_for_fetch(manifest, use_cached_manifest=use_cached_manifest)
         key = nm.resolve_download_key(name_or_filename)
         data = download_by_key(
             self.base_url,
@@ -242,15 +277,14 @@ class HttpArtifactStore:
         )
 
 
-class LocalArtifactStore:
+class LocalArtifactStore(_ManifestSchemaCache):
     """ローカルディスク上の成果物ディレクトリを読むストア。"""
 
     def __init__(self, artifact_path: Path) -> None:
         self.artifact_path = artifact_path.resolve()
         if not self.artifact_path.is_dir():
             raise FileNotFoundError(f"artifact path is not a directory: {self.artifact_path}")
-        self._manifest: NormalizedManifest | None = None
-        self._schema: dict[str, Any] | None = None
+        self._init_cache()
 
     @classmethod
     def open(cls, work_root: Path, artifact_dir: str) -> "LocalArtifactStore":
@@ -271,17 +305,6 @@ class LocalArtifactStore:
                 return cls(max(matches, key=lambda p: p.stat().st_mtime))
         raise FileNotFoundError(f"artifact_dir not found under {root}: {artifact_dir!r}")
 
-    def clear_cache(self) -> None:
-        self._manifest = None
-        self._schema = None
-
-    def seed_manifest(self, manifest: Union[dict[str, Any], NormalizedManifest]) -> NormalizedManifest:
-        if isinstance(manifest, NormalizedManifest):
-            self._manifest = manifest
-        else:
-            self._manifest = NormalizedManifest.from_dict(manifest)
-        return self._manifest
-
     def _load_manifest_from_disk(self) -> NormalizedManifest:
         manifest_path = self.artifact_path / "manifest.json"
         if not manifest_path.is_file():
@@ -296,15 +319,6 @@ class LocalArtifactStore:
             self._manifest = self._load_manifest_from_disk()
         return self._manifest
 
-    def list_keys(self) -> list[str]:
-        return _list_download_keys(self.get_manifest())
-
-    def fetch_schema(self, *, refresh: bool = False) -> dict[str, Any]:
-        if self._schema is None or refresh:
-            raw = self.fetch_bytes("schema", use_cached_manifest=True)
-            self._schema = load_json_bytes(raw)
-        return self._schema
-
     def fetch_bytes(
         self,
         name_or_filename: str,
@@ -313,12 +327,7 @@ class LocalArtifactStore:
         manifest: dict[str, Any] | None = None,
         use_cached_manifest: bool = True,
     ) -> bytes:
-        if manifest is not None:
-            nm = NormalizedManifest.from_dict(manifest)
-        elif use_cached_manifest:
-            nm = self.get_manifest()
-        else:
-            nm = self.get_manifest(refresh=True)
+        nm = self._manifest_for_fetch(manifest, use_cached_manifest=use_cached_manifest)
         key = nm.resolve_download_key(name_or_filename)
         filename = _filename_for_key(nm, key)
         file_path = (self.artifact_path / filename).resolve()

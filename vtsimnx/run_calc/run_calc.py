@@ -1,5 +1,4 @@
 import json
-import os
 import threading
 import time
 import warnings
@@ -9,21 +8,17 @@ from typing import Any, Union
 
 import pandas as pd
 
-from vtsimnx.artifacts import HttpArtifactStore, decode_f32_series
+from vtsimnx._http_auth import resolve_api_key
+from vtsimnx.artifacts import HttpArtifactStore
 from vtsimnx.artifacts.store import ArtifactStore
-from vtsimnx.artifacts._decode import apply_time_index
 from vtsimnx.artifacts._schema import extract_manifest_error, extract_result_files
 from vtsimnx.artifacts.errors import ArtifactError, ArtifactNotFound
 from vtsimnx.run_calc._http import RunCalcAPIError, _post_run, _submit_and_wait
 from vtsimnx.run_calc._http import wait_for_run as _wait_for_response
-from vtsimnx.run_calc._index import (
-    _index_spec_from_config,
-    _normalize_simulation_index_inplace,
-    _pick_index_spec,
-    _warmup_skip_rows,
-)
+from vtsimnx.run_calc._index import _normalize_simulation_index_inplace
 from vtsimnx.run_calc._io import _write_json
 from vtsimnx.run_calc._response import _output_block
+from vtsimnx.run_calc._series_load import load_series_dataframe
 from vtsimnx.run_calc._series_refs import server_accepts_series_refs, share_repeated_series
 from vtsimnx.utils.jsonable import to_jsonable
 
@@ -291,58 +286,15 @@ class CalcRunResult:
 
         try:
             store = self._get_artifact_store()
-            t0 = time.perf_counter()
-
-            t_schema0 = time.perf_counter()
-            schema_was_cached = getattr(store, "_schema", None) is not None
-            schema = store.fetch_schema()
-            t_schema1 = time.perf_counter()
-            schema_fetch_ms = 0.0 if schema_was_cached else (t_schema1 - t_schema0) * 1000.0
-
-            T = schema.get("length")
-            if not isinstance(T, int):
-                raise TypeError(f"schema.json length が不正です: {T!r}")
-
-            index_spec = _pick_index_spec(self.output, self.config, expected_length=T)
-
-            t_bin0 = time.perf_counter()
-            data = store.fetch_bytes(fname)
-            t_bin1 = time.perf_counter()
-
-            df = decode_f32_series(
-                data,
-                schema,
-                series_name,
-                index_spec=index_spec,
-                source_name=fname,
+            df, profile = load_series_dataframe(
+                store,
+                series_name=series_name,
+                filename=fname,
+                output=self.output,
+                config=self.config,
             )
-            server_warmup = _output_block(self.output).get("warmup")
-            if isinstance(server_warmup, dict):
-                skip = _warmup_skip_rows({"simulation": {"warmup": server_warmup}}, T)
-            else:
-                skip = _warmup_skip_rows(self.config, T)
-            if skip:
-                df = df.iloc[skip:].copy()
-                eval_spec = _index_spec_from_config(self.config)
-                if eval_spec is not None:
-                    apply_time_index(df, eval_spec, expected_length=int(df.shape[0]))
-                else:
-                    idx = (self.config or {}).get("simulation", {}).get("index")
-                    if hasattr(idx, "__len__") and len(idx) == len(df):
-                        df.index = idx
-            t_df = time.perf_counter()
-
             self._dataframes[series_name] = df
-            t_end = time.perf_counter()
-            self._series_profiles[series_name] = {
-                "total_ms": (t_end - t0) * 1000.0,
-                "schema_fetch_ms": schema_fetch_ms,
-                "bin_download_ms": (t_bin1 - t_bin0) * 1000.0,
-                "dataframe_build_ms": (t_df - t_bin1) * 1000.0,
-                "bytes": len(data),
-                "rows": int(df.shape[0]),
-                "cols": int(df.shape[1]),
-            }
+            self._series_profiles[series_name] = profile
             return df
         except ArtifactError as e:
             self._handle_fetch_error(series_name, e, raise_on_error=raise_on_error)
@@ -432,9 +384,7 @@ def _send_and_wait(
     client_profile: dict[str, Any] = {}
     t_total0 = time.perf_counter()
 
-    if api_key is None:
-        env_key = os.getenv("VTSIMNX_API_KEY", "").strip()
-        api_key = env_key or None
+    api_key = resolve_api_key(api_key)
 
     # 互換: 設定をファイル（.json / .json.gz）で渡せるようにする
     t_prepare0 = time.perf_counter()
@@ -525,8 +475,7 @@ def wait_for_run(
     サーバー出力に warmup があれば助走行を除去する。旧結果で期間情報がない場合は全行を返す。
     ``raise_on_error`` は系列・ログ取得時に適用する。
     """
-    if api_key is None:
-        api_key = os.getenv("VTSIMNX_API_KEY", "").strip() or None
+    api_key = resolve_api_key(api_key)
     profile: dict[str, Any] = {}
     started = time.perf_counter()
     response = _wait_for_response(base_url, run_id, timeout=timeout, api_key=api_key,
