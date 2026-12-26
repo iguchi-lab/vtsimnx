@@ -399,7 +399,9 @@ def test_two_floating_films_share_air(reverse, tmp_path):
              subtype="conduction", conductance=12.),
     ])
     metrics, read = solve(raw, tmp_path)
+    # The first coupled update includes both surfaces' temperature response.
     x = read("humidity_x", "room")
+    assert metrics["room_condensation_corrections"] <= 5 * len(x)
     total = np.zeros(len(x))
     for key, ua in (("surface", 10.), ("other", 8.)):
         t = read("thermal_temperature_layer", key)
@@ -411,3 +413,39 @@ def test_two_floating_films_share_air(reverse, tmp_path):
         np.testing.assert_allclose(rate, expected, atol=1e-10, rtol=0.)
         np.testing.assert_allclose(20*t - ua*20, rate*(2500800.-2366.8*t), atol=1e-4)
     np.testing.assert_allclose(36*np.diff(x, prepend=X_IN)/DT, M*(X_IN-x)-total, atol=1e-10)
+
+
+@pytest.mark.parametrize("moist", [False, True])
+def test_bulk_to_film_transition_in_light_room(moist, tmp_path):
+    """Two wet surfaces remain after the room leaves saturation."""
+    raw = surface_case(floating=True)
+    raw["simulation"]["coupling"]["moist_enthalpy_enabled"] = moist
+    raw["simulation"]["index"].update(end="2000-01-01T02:00:00", length=3)
+    raw["nodes"][0].update(t=34., x=.026)
+    raw["nodes"][1].update(t=21., x=.026, calc_t=True, thermal_mass=84000.)
+    raw["nodes"][3]["t"] = 13.
+    for edge in raw["ventilation_branches"]:
+        edge["vol"] = .019
+    raw["thermal_branches"][0]["conductance"] = 4.
+    raw["thermal_branches"][1]["conductance"] = 37.
+    raw["nodes"].append(dict(key="other", type="layer", t=8., calc_t=True))
+    raw["thermal_branches"].extend([
+        dict(key="other->room", source="other", target="room", type="conductance",
+             subtype="convection", conductance=8.),
+        dict(key="cold->other", source="cold", target="other", type="conductance",
+             subtype="conduction", conductance=12.),
+    ])
+    metrics, read = solve(raw, tmp_path, add_capacity=True)
+    t, x = read("thermal_temperature", "room"), read("humidity_x", "room")
+    bulk = metrics["room_condensation"]
+    assert [e["step"] for e in bulk] == [1]
+    assert np.all(x <= humidity_ratio_from_rh(t, 100.))
+    drain = event_rates(bulk, len(x), "kg_s")
+    for key, ua, wall in [("surface", 4., 37.), ("other", 8., 12.)]:
+        ts = read("thermal_temperature_layer", key)
+        events = [e for e in metrics["surface_condensation"] if e["surface"] == key]
+        rate = event_rates(events, len(x), "kg_s")
+        assert np.all(rate > 0.)
+        np.testing.assert_allclose(ua*(ts-t) + wall*(ts-13.), rate*(2500800.-2366.8*ts), atol=1e-4)
+        drain += rate
+    np.testing.assert_allclose(36*np.diff(x, prepend=.026)/DT, 1.2*.019*(.026-x)-drain, atol=1e-10)
