@@ -615,16 +615,9 @@ std::optional<double> computeTargetFlowFromProcessedHeat(const VertexProperties&
         const double v0 = std::isfinite(zeroLoadFlowM3s) ? std::max(0.0, zeroLoadFlowM3s) : 0.0;
         return v0;
     }
-    double heatForRatioW = processedHeatW;
-    const bool holdFloor =
-        std::isfinite(minProcessHeatW) && minProcessHeatW > 0.0 &&
-        processedHeatW <= minProcessHeatW;
-    if (holdFloor) {
-        heatForRatioW = minProcessHeatW;
-        if (heldAtMinimum) *heldAtMinimum = true;
-    }
-    const double ratio = std::clamp(heatForRatioW / qRtdW, 0.0, 1.0);
-    return (*vDsgn) * ratio;
+    const auto fan = projectRunningFan(processedHeatW, minProcessHeatW, qRtdW);
+    if (heldAtMinimum) *heldAtMinimum = fan.atMinimum;
+    return (*vDsgn) * (fan.load / qRtdW);
 }
 
 } // namespace aircon::airflow
