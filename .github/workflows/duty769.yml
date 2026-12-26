@@ -1,0 +1,66 @@
+name: Replay generated annual inputs
+on:
+  push:
+    branches: ["validation/839-input-replay"]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  replay:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: solver-release
+          run-id: 51934602126
+          github-token: ${{ github.token }}
+          path: solver
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: sample-*
+          merge-multiple: true
+          run-id: 51934789863
+          github-token: ${{ github.token }}
+          path: samples
+      - run: |
+          chmod +x solver/vtsimnx_solver
+          python - <<'PY'
+          from pathlib import Path
+          import gzip, json, tempfile, subprocess, hashlib, copy
+          exe=Path("solver/vtsimnx_solver").resolve()
+          models={}
+          for f in sorted(Path('samples').glob('sample-*.gz')):
+              with gzip.open(f,'rt') as stream: _,digest,_,_,_,m=json.load(stream)
+              models[digest]=m
+          assert len(models)==2
+          def encode(m):
+              return json.dumps(m,ensure_ascii=False,allow_nan=False).encode()
+          for digest,m in models.items():
+              assert hashlib.sha256(encode(m)).hexdigest()==digest
+          a,b=[models[h] for h in sorted(models,reverse=True)]
+          def solve(label,m):
+              data=encode(m)
+              with tempfile.TemporaryDirectory() as d:
+                  root=Path(d)
+                  (root/"input.json").write_bytes(data)
+                  subprocess.run([str(exe),"input.json","out.json"],cwd=d,check=True,capture_output=True,timeout=300)
+                  out=json.loads((root/"out.json").read_bytes())
+                  assert out["status"]=="ok"
+                  stats=out["metrics"]
+                  art=root/out["artifact_dir"]
+                  assert stats["solve_timesteps"]==9168
+                  hashes={p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in art.glob("*.f32.bin")}
+                  print("REPLAY",label,hashlib.sha256(data).hexdigest()[:10],stats["coupled_iterations"],stats["outer_iterations"],flush=True)
+                  return hashes
+          reference=solve("A",a)
+          second=solve("B",b)
+          print("DIFFERING_OUTPUTS",sum(reference[k]!=second[k] for k in reference))
+          for field in ("heat_generation","x","t"):
+              trial=copy.deepcopy(a)
+              for group in ("nodes","thermal_branches","ventilation_branches"):
+                  for x,y in zip(trial.get(group,[]),b.get(group,[])):
+                      if field in x: x[field]=y[field]
+              result=solve("B_only_"+field,trial)
+              print("MATCH",field,result==reference,result==second,flush=True)
+          PY
