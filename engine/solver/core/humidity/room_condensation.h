@@ -2,6 +2,7 @@
 
 #include "aircon/aircon_saturation.h"
 #include "core/humidity/humidity_coupling.h"
+#include "network/thermal_network.h"
 #include "simulation_error.h"
 #include "simulation_metrics.h"
 #include <algorithm>
@@ -28,7 +29,7 @@ class RoomCondensation {
     static constexpr unsigned firstBudget = 32;
     static constexpr unsigned maxCorrections = 2 * firstBudget;
     unsigned corrections = 0;
-    Eigen::Index previousActiveSize = 0;
+    const ThermalNetwork& thermal;
 
     static bool room(const VertexProperties& n) {
         return n.calc_x && n.type == "normal" && n.v > 0;
@@ -68,8 +69,9 @@ class RoomCondensation {
     }
 
 public:
-    explicit RoomCondensation(HumidityNetwork& humidity, ConstNodeStateView nodes, bool moist = false)
-        : linear(humidity.humiditySolverContext()), enthalpy(moist) {
+    explicit RoomCondensation(HumidityNetwork& humidity, const ThermalNetwork& network, bool moist = false)
+        : linear(humidity.humiditySolverContext()), enthalpy(moist), thermal(network) {
+        const auto nodes = thermal.nodeStateView();
         const auto& graph = nodes.graph;
         const auto& candidates = humidity.condensationCandidates(nodes);
         linear.roomCondensation.clear();
@@ -104,7 +106,7 @@ public:
 private:
     std::vector<Drain*> collectActiveDrains(const Graph& graph, bool& moistureChanged) {
         // All drains sharing a moisture network use the same isothermal
-        // response; surface rows add the finite film resistance 1/G.
+        // response; surface rows add film resistance and latent heating.
         std::vector<Drain*> active;
         for (auto& d : drains) {
             if (linear.rowIndex(d.air)<0) continue;
@@ -131,31 +133,35 @@ private:
         return step;
     }
 
-    double responseRelaxation(const std::vector<Drain*>& active, const Eigen::MatrixXd& jac,
-                              const Eigen::VectorXd& errors, const std::vector<bool>& fixed) const {
-        const auto size = static_cast<Eigen::Index>(active.size());
-        // Estimate one relaxation factor from the previous actual
-        // coupled response (including surface warming). Keep the
-        // original half step for an active-set change, a non-improving
-        // residual, or the slow-solve checkpoint.
-        double relaxation = 0.5;
-        if (corrections < firstBudget && previousActiveSize == size &&
-            std::none_of(fixed.begin(), fixed.end(), [](bool f) { return f; })) {
-            Eigen::VectorXd dr(size), de(size);
-            bool sameWetSet = true;
-            for (Eigen::Index j = 0; j < size; ++j) {
-                const auto& d = *active[j];
-                sameWetSet &= d.rate > 0. && d.previousRate > 0.;
-                dr[j] = d.rate - d.previousRate;
-                de[j] = d.previousError - errors[j];
-            }
-            if (sameWetSet && errors.squaredNorm() < (errors + de).squaredNorm() &&
-                de.squaredNorm() > 0.) {
-                const double scale = (jac * dr).dot(de) / de.squaredNorm();
-                if (std::isfinite(scale)) relaxation = std::clamp(scale, 0.5, 1.);
-            }
+    // For a film, increasing the drain rate warms the surface and raises
+    // x_sat. Linearize this feedback at fixed neighbour temperatures.
+    // The next network solve still checks the full nonlinear balance.
+    double filmResponse(const Graph& graph, const Drain& d) const {
+        const auto& site = graph[d.site];
+        const double conductance = site.calc_t ? thermal.localConductance(d.site) : 0.;
+        const double resistance = 1. / d.transfer;
+        if (!(conductance > 0.)) return resistance;
+        constexpr double h = 1e-3; // K
+        const double t = site.current_t;
+        const double slope = (archenv::absolute_humidity(t + h, 100.) -
+                              archenv::absolute_humidity(t - h, 100.)) / (2. * h);
+        return resistance + slope * archenv::vapor_latent_heat(t) / conductance;
+    }
+
+    // Estimate one step length for the entire coupled direction. Along the
+    // last rate increment, compare the predicted and measured residual drop.
+    static double responseRelaxation(const std::vector<Drain*>& active, const Eigen::MatrixXd& jac,
+                                     const Eigen::VectorXd& errors, const std::vector<bool>& fixed) {
+        Eigen::VectorXd dr(errors.size()), drop(errors.size());
+        for (Eigen::Index j = 0; j < errors.size(); ++j) {
+            const auto& d = *active[j];
+            if (fixed[j] || d.rate <= 0.) return 0.5;
+            dr[j] = d.rate - d.previousRate;
+            drop[j] = d.previousError - errors[j];
         }
-        return relaxation;
+        if (!(drop.squaredNorm() > 0.)) return 0.5;
+        const double scale = (jac * dr).dot(drop) / drop.squaredNorm();
+        return scale > 0. ? std::clamp(scale, 0.1, 1.) : 0.5;
     }
 
     Eigen::MatrixXd moistureResponse(const Graph& graph, double dt,
@@ -191,7 +197,7 @@ private:
         std::vector<bool> fixed(active.size(), false);
         for (Eigen::Index j = 0; j < size; ++j) {
             const auto& d = *active[j];
-            if (d.surface()) jac(j,j) += 1 / d.transfer;
+            if (d.surface()) jac(j,j) += filmResponse(graph, d);
             errors[j] = error(graph, d);
             rates[j] = d.rate;
         }
@@ -227,7 +233,11 @@ private:
             }
             if (!constrained) break;
         }
-        delta *= responseRelaxation(active, jac, errors, fixed);
+        // A constrained drain must reach zero exactly. Damping its rate
+        // would leave a spurious positive bulk drain on unsaturated air.
+        const double alpha = responseRelaxation(active, jac, errors, fixed);
+        for (Eigen::Index j = 0; j < size; ++j)
+            delta[j] = fixed[j] ? -rates[j] : alpha * delta[j];
     }
 
     bool applyDrainSteps(const Graph& graph, const std::vector<Drain*>& active,
@@ -238,24 +248,7 @@ private:
         for (Eigen::Index j = 0; j < size; ++j) {
             auto& d = *active[j];
             const double e = error(graph, d);
-            double step = delta[j];
-            const bool coupledFilm = size > 1 && d.surface();
-            // In the second budget, damp the coupled wet-film direction
-            // uniformly. Clipping each component to its own secant can
-            // disturb the shared air moisture response (#758). The 0.5
-            // relaxation in solveDrainResponse gives a net step of 0.2.
-            if (corrections >= firstBudget && coupledFilm &&
-                d.rate > 0. && d.rate + step > 0. && !frozen(graph, d))
-                step *= 0.4;
-            // The isothermal Jacobian omits the warming of a wet surface.
-            // When its film residual reverses, bound a further overshoot by
-            // the zero crossing between the two actual coupled states.
-            if (corrections < firstBudget && coupledFilm && e * d.previousError < 0.) {
-                const double secant = -e * (d.rate - d.previousRate) / (e - d.previousError);
-                if (step * secant > 0. && std::abs(secant) < std::abs(step))
-                    step = secant;
-            }
-            const double next = frozen(graph, d) ? 0. : std::max(0., d.rate + step);
+            const double next = frozen(graph, d) ? 0. : std::max(0., d.rate + delta[j]);
             const double heat = next * archenv::vapor_latent_heat(graph[d.site].current_t);
             // The room loses vapour at the condensation site temperature.
             // Releasing L(T) there leaves only the drained liquid enthalpy
@@ -276,8 +269,7 @@ private:
         return changed;
     }
 
-    void publishDrains(Eigen::Index size) {
-        previousActiveSize = size;
+    void publishDrains() {
         linear.roomCondensation.clear();
         for (const auto& d : drains)
             if (d.rate > 0) linear.roomCondensation[d.air] += d.rate;
@@ -294,7 +286,7 @@ public:
         Eigen::VectorXd delta = Eigen::VectorXd::Zero(size);
         if (moistureChanged) solveDrainResponse(graph, dt, active, delta);
         const bool changed = applyDrainSteps(graph, active, delta, moistureChanged, scheduled);
-        if (changed) publishDrains(size);
+        if (changed) publishDrains();
         return changed;
     }
 

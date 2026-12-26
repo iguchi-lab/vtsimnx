@@ -317,7 +317,7 @@ def test_slow_bulk_and_film_convergence(tmp_path, surface_ua, twin):
     bulk = metrics["room_condensation"]
     assert bulk and {e["surface"] for e in films} == set(surfaces)
     if twin:
-        assert metrics["room_condensation_corrections"] <= 64
+        assert metrics["room_condensation_corrections"] < 32
         rates = {e["surface"]: e["kg_s"] for e in films}
         np.testing.assert_allclose(rates["surface"], rates["north"], rtol=0, atol=1e-12)
     assert np.all(x <= humidity_ratio_from_rh(t, 100))
@@ -385,3 +385,29 @@ def test_two_fixed_films_wet_dry_rewet(dt, tmp_path):
     bound = 1e-10 + 36/dt*(half_ulp + np.r_[0., half_ulp[:-1]]) + M*half_ulp
     residual = 36*np.diff(x, prepend=X_IN)/dt - M*(X_IN-x) + total
     assert np.all(np.abs(residual) <= bound)
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_two_floating_films_share_air(reverse, tmp_path):
+    """Different heat paths share one water balance, in either edge direction."""
+    raw = surface_case(floating=True, reverse=reverse)
+    raw["nodes"].append(dict(key="other", type="layer", t=8., calc_t=True))
+    raw["thermal_branches"].extend([
+        dict(key="other->room", source="other", target="room", type="conductance",
+             subtype="convection", conductance=8.),
+        dict(key="cold->other", source="cold", target="other", type="conductance",
+             subtype="conduction", conductance=12.),
+    ])
+    metrics, read = solve(raw, tmp_path)
+    x = read("humidity_x", "room")
+    total = np.zeros(len(x))
+    for key, ua in (("surface", 10.), ("other", 8.)):
+        t = read("thermal_temperature_layer", key)
+        events = [e for e in metrics["surface_condensation"] if e["surface"] == key]
+        rate = event_rates(events, len(x), "kg_s")
+        assert np.all(rate > 0.)
+        total += rate
+        expected = ua / 1006 * np.maximum(0., x - humidity_ratio_from_rh(t, 100.))
+        np.testing.assert_allclose(rate, expected, atol=1e-10, rtol=0.)
+        np.testing.assert_allclose(20*t - ua*20, rate*(2500800.-2366.8*t), atol=1e-4)
+    np.testing.assert_allclose(36*np.diff(x, prepend=X_IN)/DT, M*(X_IN-x)-total, atol=1e-10)

@@ -25,6 +25,19 @@ ThermalSolverLinearDirect::detail::DirectTSolverContext& ThermalNetwork::directT
     return *directTContext_;
 }
 
+// Local heat-loss slope [W/K] with adjacent temperatures held fixed.
+double ThermalNetwork::localConductance(Vertex site) const {
+    const auto& edges = directTContext_->topology.incidentEdges;
+    if (site >= edges.size()) return 0.;
+    double total = 0.;
+    for (auto edge : edges[site]) {
+        const auto& b = graph[edge];
+        if (b.current_enabled && b.getTypeCode() == EdgeProperties::TypeCode::Conductance)
+            total += b.conductance;
+    }
+    return total;
+}
+
 // ノードを追加
 Vertex ThermalNetwork::addNode(const VertexProperties& node) {
     VertexProperties props = node;

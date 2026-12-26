@@ -372,8 +372,7 @@ int main() {
         const auto check = [&](const std::string& site, const std::vector<std::string>& expected) {
             simulation::TimestepSolveMetrics metrics;
             {
-                core::humidity::RoomCondensation condensation(
-                    humidity, static_cast<const ThermalNetwork&>(thermal).nodeStateView());
+                core::humidity::RoomCondensation condensation(humidity, thermal);
                 condensation.finish(thermal.getGraph(), &metrics);
                 if (!humidity.humiditySolverContext().roomCondensationActive)
                     throw std::runtime_error("condensation attempt inactive");

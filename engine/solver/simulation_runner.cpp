@@ -571,7 +571,7 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
     // Moist balances subtract the drained vapour enthalpy as well as releasing latent heat.
     if (ctx.constants.temperatureCalc && ctx.constants.humidityCalc &&
         coupling_options::condensation().enabled(true)) {
-        condensation.emplace(ctx.humidity, static_cast<const ThermalNetwork&>(ctx.thermal).nodeStateView(),
+        condensation.emplace(ctx.humidity, ctx.thermal,
                              ctx.constants.moistEnthalpyEnabled);
     }
     SeparatedHeatSources heatSources;

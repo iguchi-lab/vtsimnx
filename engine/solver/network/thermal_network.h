@@ -118,6 +118,7 @@ public:
     ThermalNetwork& operator=(ThermalNetwork&&) noexcept;
 
     // 1) Node/Graph access
+    double localConductance(Vertex site) const;
     const Graph& getGraph() const { return graph; }
     Graph& getGraph() { return graph; }
     const std::unordered_map<std::string, Vertex>& getKeyToVertex() const { return keyToVertex; }
