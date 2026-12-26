@@ -131,14 +131,13 @@ bool sameStructure(const std::vector<Eigen::Triplet<double>>& a,
 // Alternating outlet constraints can change the row set on every pass.
 // Symbolic analysis depends only on the ordered matrix pattern. Each row
 // includes its diagonal, so matching the entries also checks dimensions.
-bool selectHumidityPattern(HumiditySolverContext& ctx, bool sameRows,
+bool selectHumidityPattern(HumiditySolverContext& ctx, bool patternSame,
                            const std::vector<Eigen::Triplet<double>>& trips) {
-    if (sameRows && ctx.analyzed && ctx.solver && sameStructure(ctx.entries, trips)) return true;
+    if (patternSame) return true;
     const bool found = ctx.previousSolver && sameStructure(ctx.previousEntries, trips);
     if (!ctx.analyzed) ctx.solver.reset();
     ctx.previousSolver.swap(ctx.solver);
     ctx.previousEntries.swap(ctx.entries);
-    ctx.factorized = false;
     return found;
 }
 } // namespace
@@ -260,16 +259,17 @@ SolveStats solveHumidityImplicitStep(const Graph& tGraph,
         bOut[r] = rhs;
     }
 
-    const bool patternSame = selectHumidityPattern(ctx, sameRows, trips);
+    const bool patternSame = sameRows && ctx.analyzed && ctx.solver && sameStructure(ctx.entries, trips);
     const bool coeffsSame = patternSame && ctx.factorized &&
         std::equal(trips.begin(), trips.end(), ctx.entries.begin(),
                    [](const auto& a, const auto& b) { return a.value()==b.value(); });
     if (!coeffsSame) {
+        const bool analyzed = selectHumidityPattern(ctx, patternSame, trips);
         ctx.matrix.resize(n, n);
         ctx.matrix.setFromTriplets(trips.begin(), trips.end());
         ctx.entries.swap(trips);
         ctx.updateVertices = updateVertices;
-        if (!factorizeHumidityMatrix(ctx, stats, patternSame)) return stats;
+        if (!factorizeHumidityMatrix(ctx, stats, analyzed)) return stats;
     } else if (ctx.solution.size()==n && ctx.rhs.size()==n &&
                ctx.lastRelativeResidual<=tol && ctx.rhs==bOut) {
         ++ctx.solutionReuse;
