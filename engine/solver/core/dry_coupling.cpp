@@ -1220,27 +1220,15 @@ struct Model {
             // return humidity. The outer moisture solve updates it.
             const auto& ac = tg[vertexAtRow[ti[b]]];
             const double x = tg[vertexAtRow[ti[a]]].current_x;
-            if (!(x >= 0.) || !std::isfinite(x)) return false;
-            out.coolingLoads = core::humidity::evaluateReducedCoil(ac,ta,tb,x,f.mass);
-            const auto& loads = out.coolingLoads;
-            out.coilHeat = aircon::latent::totalHeatCapacity(loads);
-            out.coolingFeasible = ta > tb && std::isfinite(out.coilHeat) &&
-                (!aircon::latent::usesPhysicalCoil(ac) || loads.coilTemp >= ac.min_coil_temperature);
-            if (duct->limited) {
-                // Use the same outlet-water sensitivity as reduced PTX.
-                // At fixed return humidity the X column is not needed in
-                // this trial; the reduced capacity row will use it later.
-                core::humidity::CoilPartials supply;
-                if (loads.condensationRateKgPerS>0. &&
-                    !core::humidity::coilThermalMassPartials(supply,ac,ta,tb,x,f.mass,true))
-                    return false;
-                const auto heat=core::humidity::coilEnthalpyPartials(
-                    ta,tb,x,loads.supplyX,f.mass,supply);
-                dIn=heat.dInT;
-                dOut=heat.dOutT;
-                dMass=heat.dMass;
-                if (!std::isfinite(dIn) || !std::isfinite(dOut) || !std::isfinite(dMass)) return false;
-            }
+            const auto trial=core::humidity::evaluateCoolingCapacityTrial(ac,ta,tb,x,f.mass,duct->limited);
+            if (!trial) return false;
+            out.coolingLoads=trial->loads;
+            out.coilHeat=aircon::latent::totalHeatCapacity(trial->loads);
+            out.coolingFeasible=ta>tb && std::isfinite(out.coilHeat) &&
+                (!aircon::latent::usesPhysicalCoil(ac) || trial->loads.coilTemp>=ac.min_coil_temperature);
+            dIn=trial->dIn;
+            dOut=trial->dOut;
+            dMass=trial->dMass;
         }
         if (duct->limited) {
             out.residual[q] = y[q] - out.coilHeat;
