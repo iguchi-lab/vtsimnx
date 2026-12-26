@@ -1,0 +1,76 @@
+name: Publish reviewed v2.6.0 release
+on:
+  push:
+    branches: ["release-publish/v2.6.0"]
+    paths: [".github/workflows/publish-reviewed-v260.yml"]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: 9c08ac99676914153a88d6cfb1de22f79c97923c
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Verify release wheel and API version
+        run: |
+          set -euo pipefail
+          grep -Fx 'version = "2.6.0"' pyproject.toml
+          grep -Fx 'version: "2.6.0"' CITATION.cff
+          grep -Fx 'date-released: 2026-12-26' CITATION.cff
+          python -m pip install build
+          python -m build --wheel
+          python -m pip install "vtsimnx[engine] @ file://$(realpath dist/vtsimnx-2.6.0-*.whl)"
+          export PYTHONPATH="$PWD/engine"
+          cd "$RUNNER_TEMP"
+          python - <<'PY'
+          import vtsimnx
+          from fastapi.testclient import TestClient
+          from app.main import app
+          response = TestClient(app).get("/version")
+          response.raise_for_status()
+          info = response.json()
+          print("Versions", vtsimnx.get_version(), info["client_version"], info["api_version"])
+          assert vtsimnx.get_version() == info["client_version"] == info["api_version"] == "2.6.0"
+          PY
+  publish:
+    runs-on: ubuntu-24.04
+    needs: verify
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Confirm CI, publish and verify exact tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: iguchi-lab/vtsimnx
+          RELEASE_COMMIT: 9c08ac99676914153a88d6cfb1de22f79c97923c
+          CI_RUN: "51900496800"
+          TAG: v2.6.0
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GH_REPO/actions/runs/$CI_RUN" --jq '.head_sha')" = "$RELEASE_COMMIT"
+          for i in $(seq 1 120); do
+            if [ "$(gh api "repos/$GH_REPO/actions/runs/$CI_RUN" --jq '.status')" = completed ]; then break; fi
+            sleep 10
+          done
+          for run in "$CI_RUN" 51897486140 51897500183; do
+            test "$(gh api "repos/$GH_REPO/actions/runs/$run" --jq '.conclusion')" = success
+          done
+          test "$(gh api "repos/$GH_REPO/branches/main" --jq '.commit.sha')" = "$RELEASE_COMMIT"
+          test "$(TZ=Asia/Tokyo date +%F)" = 2026-12-26
+          if gh api "repos/$GH_REPO/git/ref/tags/$TAG" >/dev/null 2>&1; then
+            echo "Refusing to reuse an existing tag"; exit 1
+          fi
+          gh release create "$TAG" --repo "$GH_REPO" --target "$RELEASE_COMMIT" --title "v2.6.0 — 空調の発停・能力制約のMCP化と複数室の連成求解" --notes-file .github/release-v260-notes.md --latest
+          test "$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq '.object.sha')" = "$RELEASE_COMMIT"
+          gh release view "$TAG" --repo "$GH_REPO" --json tagName,isDraft,isPrerelease,url,publishedAt
+          gh api "repos/$GH_REPO/releases/latest" --jq '[.tag_name,.html_url,.zipball_url,.tarball_url]'
+          test "$(gh api "repos/$GH_REPO/releases/latest" --jq '.tag_name')" = "$TAG"
