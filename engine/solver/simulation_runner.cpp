@@ -222,11 +222,8 @@ bool acceptedStateConverged(simulation::Context& ctx,
 namespace { struct RetryWithoutEarlyStop {}; }
 
 static void initializeAttemptHeatSources(simulation::Context& ctx, SeparatedHeatSources& heatSources) {
-    ensureHeatSourceVectors(heatSources,
-                            static_cast<size_t>(ctx.thermal.getGraph().vertexCount()));
     // タイムステップ開始時の heat_source を scheduled として保持
     captureScheduledHeatSources(ctx.thermal.getGraph(), heatSources);
-    std::fill(heatSources.airconSensible.begin(), heatSources.airconSensible.end(), 0.0);
 
     // 同一 ThermalNetwork に保持した前ステップ潜熱を latent(0) として引き継ぐ
     if (simulation::latentCouplingActive(ctx.constants) &&
@@ -623,10 +620,6 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
         consecutiveRejections = stateAcceptanceRejected ? consecutiveRejections + 1 : 0;
         stateAcceptanceRejected = false;
         metrics->outerIterations = iteration + 1;
-        // 外側反復開始時: 空調顕熱をクリア（scheduled / latent は維持）
-        std::fill(heatSources.airconSensible.begin(), heatSources.airconSensible.end(), 0.0);
-        composeHeatSourcesIntoGraph(ctx.thermal.getGraph(), heatSources);
-
         const int loopIndex1Based = simulation::toLogIndex1Based(iteration);
         const std::string loopLabel =
             "圧力-温度連成計算-エアコン制御ループ " + std::to_string(loopIndex1Based) + ":";

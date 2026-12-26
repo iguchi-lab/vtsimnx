@@ -114,7 +114,6 @@ std::size_t effectiveMaxAirconControlIterations(const SimulationConstants& const
 // 熱源の内部分離（合成は composeHeatSourcesIntoGraph）
 struct SeparatedHeatSources {
     std::vector<double> scheduled;       // 入力スケジュール等
-    std::vector<double> airconSensible;  // 空調顕熱
     std::vector<double> humidityLatent;  // 湿気潜熱フィードバック
 };
 
