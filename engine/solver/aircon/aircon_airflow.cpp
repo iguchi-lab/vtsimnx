@@ -402,13 +402,14 @@ EdgeProperties* singleSpeedTrialFan(Graph& g, const VertexProperties& n) {
     return fan;
 }
 
+} // namespace
+
 double minimumProcessHeatW(const VertexProperties& node, OperationMode mode) {
     if (const auto* spec = node.getAirconSpec()) {
         if (const auto q = spec->getMinProcess(modeKey(mode))) return *q * 1000.0;
     }
     return 0.0;
 }
-} // namespace
 
 bool HeatSpeedTrial::correct(VentilationNetwork& ventilation, const Graph& thermal,
                              HeatingFanSpeedSearch* search) {
@@ -545,48 +546,31 @@ FlowHeatBasis selectFlowHeatBasis(const VertexProperties& nodeProps,
                                   bool previouslyUnmetBoost) {
     FlowHeatBasis basis;
     basis.heatW = measuredHeatW;
-    const bool heatingDemand =
-        isHeating(operationMode) &&
-        std::isfinite(nodeProps.current_requested_pre_temp) &&
-        std::isfinite(controlledRoomTemp);
-    const bool coolingDemand =
-        !isHeating(operationMode) &&
-        std::isfinite(nodeProps.current_requested_pre_temp) &&
-        std::isfinite(controlledRoomTemp);
-    const double tSet = nodeProps.current_requested_pre_temp;
-    const bool heatingEnter =
-        heatingDemand && (controlledRoomTemp < tSet - kUnmetEnterK);
-    const bool heatingHold = heatingDemand && previouslyUnmetBoost &&
-                             (controlledRoomTemp < tSet - kUnmetExitK);
-    const bool coolingEnter =
-        coolingDemand && (controlledRoomTemp > tSet + kUnmetEnterK);
-    const bool coolingHold = coolingDemand && previouslyUnmetBoost &&
-                             (controlledRoomTemp > tSet + kUnmetExitK);
-    const bool heatingUnmet = heatingEnter || heatingHold;
-    const bool coolingUnmet = coolingEnter || coolingHold;
-    basis.unmetBoost = heatingUnmet || coolingUnmet;
+    const double target = nodeProps.current_requested_pre_temp;
+    const double band = previouslyUnmetBoost ? kUnmetExitK : kUnmetEnterK;
+    basis.unmetBoost = std::isfinite(target) && std::isfinite(controlledRoomTemp) &&
+        (isHeating(operationMode) ? controlledRoomTemp < target - band
+                                  : controlledRoomTemp > target + band);
     const bool capacityLimited =
         nodeProps.aircon_control_state == AirconControlState::CapacityLimited;
-    const bool setpointHeld = nodeProps.on && !nodeProps.set_node.empty() &&
-                               !capacityLimited && !heatingUnmet && !coolingUnmet;
-    basis.exogenous = capacityLimited || heatingUnmet || coolingUnmet || setpointHeld;
+    const bool atMaximum = capacityLimited || basis.unmetBoost;
+    basis.exogenous = atMaximum || (nodeProps.on && !nodeProps.set_node.empty());
+    if (!basis.exogenous) return basis;
 
     std::string maxSource;
     const auto qMax = aircon::capacity::resolveMaxHeatCapacity(nodeProps, operationMode, maxSource);
-    if (capacityLimited || heatingUnmet || coolingUnmet) {
+    if (atMaximum) {
         if (qMax) {
             basis.heatW = *qMax;
             basis.label = capacityLimited ? "能力上限" : "未達→能力上限";
         }
-    } else if (setpointHeld) {
-        if (std::isfinite(nodeProps.required_heat_w)) {
-            basis.heatW = std::abs(nodeProps.required_heat_w);
-            if (qMax && basis.heatW > *qMax) basis.heatW = *qMax;
-            basis.label = "設定維持負荷";
-        } else if (qMax) {
-            basis.heatW = *qMax;
-            basis.label = "設定固定→能力上限";
-        }
+    } else if (std::isfinite(nodeProps.required_heat_w)) {
+        basis.heatW = std::abs(nodeProps.required_heat_w);
+        if (qMax && basis.heatW > *qMax) basis.heatW = *qMax;
+        basis.label = "設定維持負荷";
+    } else if (qMax) {
+        basis.heatW = *qMax;
+        basis.label = "設定固定→能力上限";
     }
     return basis;
 }

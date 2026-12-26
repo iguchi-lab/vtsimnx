@@ -29,6 +29,7 @@ inline FanProjection projectRunningFan(double demand, double minimum, double rat
             demand > floor && demand < rated ? 1. : 0.};
 }
 
+double minimumProcessHeatW(const VertexProperties& node, OperationMode mode);
 bool refineDuctFan();
 bool ductNewtonEnabled();
 bool ductCoolingLimitEnabled();
