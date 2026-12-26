@@ -147,7 +147,7 @@ flowchart TD
     X -->|Yes| H["湿気解（x）+ 緩和"]
     X -->|No| L
     H --> L{"latentCouplingActive?"}
-    L -->|Yes| LH["潜熱 heat_source 更新<br/>applyLatentHeatSources"]
+    L -->|Yes| LH["潜熱 heat_source 更新<br/>updateTrialLatent"]
     L -->|No| D
     LH --> D["Δp / ΔT / Δx / ΔQlatent 評価"]
     D --> J{"収束?"}
@@ -231,7 +231,9 @@ flowchart TD
     C --> F["潜熱フィードバック無効（ゼロ）"]
 ```
 
-条件と状態の扱いの規範は [仕様 §3](../../docs/specification/06_coupling.md#3-湿気潜熱の有効条件) です。非連成の各更新前に未知湿度ノードの x と w を開始値へ戻すのは `restoreUnknownHumidityStateToGraph`・`restoreWPrevToGraph`、内側の積分基準は `initial.humidityX`・`initial.moistureW` です。非連成関数にも潜熱更新の分岐がありますが、`latentCouplingActive` が `moisture_enabled=true` を要求するため到達しません。
+条件と状態の扱いの規範は [仕様 §3](../../docs/specification/06_coupling.md#3-湿気潜熱の有効条件) です。非連成の各更新前に未知湿度ノードの x と w を開始値へ戻すのは `restoreUnknownHumidityStateToGraph`・`restoreWPrevToGraph`、内側の積分基準は `initial.humidityX`・`initial.moistureW` です。非連成時は潜熱を更新しません。
+
+潜熱連成時は湿気評価用の配列に相変化熱を求め、全節点に共通の緩和係数を決めます。緩和後の値を書き戻す際に、更新前からの最大変化量（緩和前・後の両方）、許容値の基準となる最大絶対値、緩和前後の差を集計します。乾燥解の再利用には適用した潜熱の完全一致が必要です。時刻末の受理検査では水分収支と相変化熱を改めて計算します。受理検査用の水分収支は作業領域に残し、再試行がなく時刻の出力計算が成功してから、直近の求解結果と配列を交換します。
 
 条件の実装は [`simulation_inner_coupling.h`](../solver/simulation_inner_coupling.h)、更新順序は [`simulation_inner_coupling.cpp`](../solver/simulation_inner_coupling.cpp)、入力制約は [`sim_constants_parser.cpp`](../solver/parser/sim_constants_parser.cpp) を参照してください。
 湿気回路網の詳細は [`moisture_network_phase1.md`](moisture_network_phase1.md)。

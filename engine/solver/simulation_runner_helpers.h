@@ -121,19 +121,21 @@ struct SeparatedHeatSources {
 void ensureHeatSourceVectors(SeparatedHeatSources& src, std::size_t nV);
 void captureScheduledHeatSources(const Graph& graph, SeparatedHeatSources& src);
 void composeHeatSourcesIntoGraph(Graph& graph, const SeparatedHeatSources& src);
-double maxAbsLatentHeatChange(const std::vector<double>& prev,
-                              const std::vector<double>& curr);
+
+struct LatentUpdate {
+    double change = 0.;       // maximum change from previous to raw or applied
+    double scale = 0.;        // largest magnitude across all three states
+    double defect = 0.;       // raw vs applied, for first-pass acceptance
+    double appliedAbsW = 0.;
+    bool unchanged = true;    // exact equality required for dry-state reuse
+};
 
 // Sensible mode heats only the material. Moist mode pairs both endpoints.
 void evaluatePhaseChangeHeat(const Graph& graph, const MoistureBalanceTerms& bal,
                              std::vector<double>& heat,
                              const HumidityNetworkTerms* moistTerms = nullptr);
-void updateLatentFromPhaseChange(const Graph& graph,
-                                 const MoistureBalanceTerms& bal,
-                                 double relaxation,
-                                 std::vector<double>& humidityLatentInOut,
-                                 std::vector<double>* rawOut = nullptr,
-                                 const HumidityNetworkTerms* moistTerms = nullptr);
+LatentUpdate relaxLatentHeat(const std::vector<double>& raw, double relaxation,
+                             std::vector<double>& applied);
 
 void capturePrevTempsByVertex(const Graph& graph, std::vector<double>& prevTempsByVertex);
 void captureInitialMoisture(const Graph& graph, std::vector<double>& x, std::vector<double>& w);

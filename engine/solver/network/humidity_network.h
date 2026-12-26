@@ -136,8 +136,9 @@ public:
     MoistureEvaluationWorkspace& evaluationWorkspace() { return evaluationWorkspace_; }
     const MoistureBalanceTerms& lastMoistureBalance() const { return lastMoistureBalance_; }
     MoistureBalanceTerms& moistureBalanceBuffer() { return lastMoistureBalance_; }
-    void setLastMoistureBalance(const MoistureBalanceTerms& bal) {
-        lastMoistureBalance_ = bal;
+    // Exchange buffers only after all acceptance checks and control retries.
+    void commitEvaluatedBalance() {
+        std::swap(lastMoistureBalance_, evaluationWorkspace_.balance);
     }
 
 private:

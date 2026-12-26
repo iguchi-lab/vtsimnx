@@ -128,7 +128,6 @@ bool acceptedHumidityConverged(simulation::Context& ctx, const TimestepInitialSt
         waterDefect = std::max(waterDefect, defect);
         residualSquared += scaled * scaled;
     }
-    ctx.humidity.setLastMoistureBalance(water);
     // This is an absolute humidity defect; the linear solver tolerance is
     // a dimensionless relative residual and must not be mixed with it.
     const double tolerance = couplingHumidityTol(ctx.constants);
@@ -330,6 +329,7 @@ static void commitAttemptResult(simulation::Context& ctx, CoupledStepData& step,
         throw simulation::Error(error.code(), std::string(error.what()) +
             ", step_index=" + std::to_string(ctx.simulationTimestepIndex));
     }
+    if (ctx.constants.humidityCalc) ctx.humidity.commitEvaluatedBalance();
     commitHeatSources(ctx, heatSources);
 }
 
@@ -661,7 +661,7 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
                 recordPass("early_stop");
                 continue;
             }
-            runDecoupledHumidityStep(innerCtx, initial, iteration, &heatSources);
+            runDecoupledHumidityStep(innerCtx, initial, iteration);
 
             band.selectBoundaries(ctx, iteration);
             const std::string airconMeta =

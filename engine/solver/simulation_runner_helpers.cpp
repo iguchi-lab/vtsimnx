@@ -131,10 +131,6 @@ void composeHeatSourcesIntoGraph(Graph& graph, const SeparatedHeatSources& src) 
     }
 }
 
-double maxAbsLatentHeatChange(const std::vector<double>& prev, const std::vector<double>& curr) {
-    return calculateMaxAbsDiff(prev, curr);
-}
-
 void evaluatePhaseChangeHeat(const Graph& graph, const MoistureBalanceTerms& bal,
                              std::vector<double>& heat,
                              const HumidityNetworkTerms* moistTerms) {
@@ -156,30 +152,29 @@ void evaluatePhaseChangeHeat(const Graph& graph, const MoistureBalanceTerms& bal
     }
 }
 
-void updateLatentFromPhaseChange(const Graph& graph,
-                                 const MoistureBalanceTerms& bal,
-                                 double relaxation,
-                                 std::vector<double>& humidityLatentInOut,
-                                 std::vector<double>* rawOut,
-                                 const HumidityNetworkTerms* moistTerms) {
-    const size_t nV = static_cast<size_t>(graph.vertexCount());
-    if (humidityLatentInOut.size() != nV) {
-        humidityLatentInOut.assign(nV, 0.0);
-    }
-    const std::vector<double> prev = humidityLatentInOut;
+LatentUpdate relaxLatentHeat(const std::vector<double>& raw, double relaxation,
+                             std::vector<double>& applied) {
+    if (applied.size() != raw.size()) applied.assign(raw.size(), 0.);
     double alpha = std::min(1.0, std::max(0.0, relaxation));
-    std::vector<double> qRaw;
-    evaluatePhaseChangeHeat(graph, bal, qRaw, moistTerms);
-    for (size_t i = 0; i < nV; ++i) {
-        if (prev[i] != 0.0 && qRaw[i] != 0.0 && qRaw[i] * prev[i] < 0.0) {
+    // A reversal at any endpoint limits the step for the entire network.
+    for (size_t i = 0; i < raw.size(); ++i) {
+        if (applied[i] != 0.0 && raw[i] != 0.0 && raw[i] * applied[i] < 0.0) {
             alpha = std::min(alpha, 0.5);
             break;
         }
     }
-    if (rawOut) *rawOut = qRaw;
-    for (size_t i = 0; i < nV; ++i) {
-        humidityLatentInOut[i] = (1.0 - alpha) * prev[i] + alpha * qRaw[i];
+    LatentUpdate result;
+    for (size_t i = 0; i < raw.size(); ++i) {
+        const double prev = applied[i];
+        const double next = (1.0 - alpha) * prev + alpha * raw[i];
+        result.unchanged &= next == prev;
+        result.change = std::max({result.change, std::abs(prev - next), std::abs(prev - raw[i])});
+        result.scale = std::max({result.scale, std::abs(prev), std::abs(next), std::abs(raw[i])});
+        result.defect = std::max(result.defect, std::abs(raw[i] - next));
+        result.appliedAbsW += std::abs(next);
+        applied[i] = next;
     }
+    return result;
 }
 
 void capturePrevTempsByVertex(const Graph& graph, std::vector<double>& prevTempsByVertex) {
