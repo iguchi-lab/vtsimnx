@@ -271,9 +271,10 @@ def process_surface(
     thermal_branches: list = []
 
     from app.wall_model import check_wall_fields
+    from .build_options import reject_removed_response_options
+
     check_wall_fields(surface)
-    if response_method is not None or response_terms is not None:
-        raise ValueError("response_method and response_terms were removed. Use layer_method='rc'.")
+    reject_removed_response_options(response_method, response_terms, replacement="layer_method")
     start_node, end_node, i_prefix, o_prefix = get_node_prefix(surface)
     a = surface["area"]
     alpha_i = surface.get("alpha_i", DEFAULT_ALPHA_I)

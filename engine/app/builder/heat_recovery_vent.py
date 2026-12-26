@@ -8,8 +8,6 @@ from .ventilation_fan import DEFAULT_CONNECTOR_AREA, DEFAULT_CONNECTOR_K, fan_pq
 
 logger = get_logger(__name__)
 
-_DEFAULT_CONNECTOR_AREA = DEFAULT_CONNECTOR_AREA
-_DEFAULT_CONNECTOR_K = DEFAULT_CONNECTOR_K
 _DEFAULT_VOL = 150.0 / 3600.0
 
 
@@ -193,8 +191,8 @@ def process_heat_recovery_vent(item: dict[str, Any]) -> tuple[list, list]:
         assert supply_fan is not None and exhaust_fan is not None
         if item.get("vol") is not None:
             logger.info("　熱交換換気 %s は PQ を使うため vol はファン枝に書きません。", key)
-        area = float(item["area"]) if item.get("area") is not None else _DEFAULT_CONNECTOR_AREA
-        k_total = float(item["k_total"]) if item.get("k_total") is not None else _DEFAULT_CONNECTOR_K
+        area = float(item["area"]) if item.get("area") is not None else DEFAULT_CONNECTOR_AREA
+        k_total = float(item["k_total"]) if item.get("k_total") is not None else DEFAULT_CONNECTOR_K
         vents.append(
             {
                 "key": oa_to_hrv,

@@ -66,9 +66,10 @@ def process_surfaces(
     verbose=False にするとノード/ブランチごとの詳細ログを出さず処理を軽くする。
     """
     from app.wall_model import check_wall_fields
+    from .build_options import reject_removed_response_options
+
     check_wall_fields({"layer_method": layer_method})
-    if response_method is not None or response_terms is not None:
-        raise ValueError("response_method and response_terms were removed. Use layer_method='rc'.")
+    reject_removed_response_options(response_method, response_terms, replacement="layer_method")
     if not surface_config:
         return [], []
 

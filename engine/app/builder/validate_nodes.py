@@ -14,12 +14,25 @@ from .validate_common import (
     _allowed_keys,
     _normalize_node_series_fields,
     build_node_key_set,
+    parse_chain,
     strip_unknown_fields,
     validate_node_exists,
     validate_required_fields,
 )
 
 logger = get_logger(__name__)
+
+
+def _endpoint_nodes(branches: list[dict[str, Any]]) -> set[str]:
+    nodes: set[str] = set()
+    for branch in branches:
+        key = str(branch["key"])
+        if key.count(CHAIN_DELIMITER) != 1:
+            continue
+        source, target = parse_chain(key)
+        nodes.add(source)
+        nodes.add(target)
+    return nodes
 
 
 def validate_node_config(
@@ -39,19 +52,8 @@ def validate_node_config(
     warnings: list[str] = []
 
     # 換気・熱で使われるノード集合を抽出
-    ventilation_nodes = set()
-    for branch in ventilation_config:
-        parts = str(branch["key"]).split(CHAIN_DELIMITER)
-        if len(parts) == 2:
-            ventilation_nodes.add(parts[0])
-            ventilation_nodes.add(parts[1])
-
-    thermal_nodes = set()
-    for branch in thermal_config:
-        parts = str(branch["key"]).split(CHAIN_DELIMITER)
-        if len(parts) == 2:
-            thermal_nodes.add(parts[0])
-            thermal_nodes.add(parts[1])
+    ventilation_nodes = _endpoint_nodes(ventilation_config)
+    thermal_nodes = _endpoint_nodes(thermal_config)
 
     node_keys = build_node_key_set(node_config)
 

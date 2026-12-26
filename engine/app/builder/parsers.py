@@ -126,23 +126,17 @@ def _parse_aircon(raw: dict[str, Any]) -> list[dict[str, Any]]:
     return out
 
 
-def parse_all(raw: dict[str, Any]) -> tuple[SimConfigType, list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
-    """
-    各セクションのパースを一括で行い、タプルで返す。
-    戻り値: (sim_config, node_config, ventilation_config, thermal_config, surface_config, aircon_config)
-    """
-    # 入力が文字列（JSON文字列またはファイルパス）の場合に辞書へ変換
+def load_raw_config(raw: Any) -> dict[str, Any]:
+    """dict / JSON文字列 / ファイル / file-like を raw 設定 dict に揃える。"""
     if isinstance(raw, (bytes, bytearray)):
         logger.info("raw が bytes のため UTF-8 デコードして JSON パースを試みます")
         raw = raw.decode("utf-8")
-    # file-like オブジェクト（.read を持つ）の場合は読み込んで JSON を試みる
     if hasattr(raw, "read") and callable(getattr(raw, "read")):
         logger.info("raw が file-like のため read() して JSON パースを試みます")
         contents = raw.read()
         if isinstance(contents, (bytes, bytearray)):
             contents = contents.decode("utf-8")
         raw = json.loads(contents)
-    # PathLike（パスオブジェクト）の場合はファイルとして読み込む
     if isinstance(raw, os.PathLike):
         logger.info("raw が PathLike のためファイルから JSON を読み込みます")
         with open(os.fspath(raw), "r", encoding="utf-8") as f:
@@ -163,7 +157,15 @@ def parse_all(raw: dict[str, Any]) -> tuple[SimConfigType, list[dict[str, Any]],
         if len(preview) > 200:
             preview = preview[:200] + "..."
         raise TypeError(f"raw は dict である必要があります。受領タイプ: {type_name}; 値の先頭: {preview}")
+    return raw
 
+
+def parse_all(raw: dict[str, Any]) -> tuple[SimConfigType, list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+    """
+    各セクションのパースを一括で行い、タプルで返す。
+    戻り値: (sim_config, node_config, ventilation_config, thermal_config, surface_config, aircon_config)
+    """
+    raw = load_raw_config(raw)
     sim_config = _parse_simulation(raw)
     node_config = _parse_nodes(raw)
     ventilation_config = _parse_chain_branches(raw, "ventilation_branches")

@@ -34,6 +34,19 @@ def _pick_str(obj: dict[str, Any], name: str) -> str | None:
     return v if isinstance(v, str) and v else None
 
 
+def reject_removed_response_options(
+    response_method: str | None,
+    response_terms: int | None,
+    *,
+    replacement: str,
+) -> None:
+    """削除済みの応答係数オプションを拒否する。replacement は案内する現行キー名。"""
+    if response_method is not None or response_terms is not None:
+        raise ValueError(
+            f"response_method and response_terms were removed. Use {replacement}='rc'."
+        )
+
+
 @dataclass(frozen=True)
 class BuildOptions:
     """展開処理の有無と表面モデル設定（解決済みの最終値）。"""
@@ -77,8 +90,9 @@ class BuildOptions:
         check_wall_fields(raw)
         check_wall_fields(raw.get("builder"))
         check_wall_fields({"surface_layer_method": surface_layer_method})
-        if response_method is not None or response_terms is not None:
-            raise ValueError("response_method and response_terms were removed. Use surface_layer_method='rc'.")
+        reject_removed_response_options(
+            response_method, response_terms, replacement="surface_layer_method"
+        )
         for section in ("surfaces", "thermal_branches"):
             items = raw.get(section)
             if isinstance(items, list):
@@ -131,4 +145,4 @@ class BuildOptions:
         )
 
 
-__all__ = ["BuildOptions"]
+__all__ = ["BuildOptions", "reject_removed_response_options"]
