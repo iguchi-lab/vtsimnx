@@ -15,6 +15,12 @@
 
 namespace aircon::capacity {
 
+// The lower bound always uses directional sensible demand, even when
+// the upper bound is set by a wet coil's total duty.
+inline bool hasSensibleDemand(double sensibleW, double deadbandW) {
+    return sensibleW > deadbandW;
+}
+
 // Active set of the bounded duty MCP. At the setpoint, test the
 // lower bound on sensible demand and the upper bound on full coil
 // duty. On the upper row the multiplier is the unmet temperature
@@ -23,10 +29,10 @@ inline AirconControlState dutyState(double sensibleW, double deadbandW,
                                     double totalW, double upperW,
                                     std::optional<double> limitedUnmetK = {}) {
     using State = AirconControlState;
-    if (limitedUnmetK)
-        return *limitedUnmetK > 0. ? State::CapacityLimited : State::SetpointControlled;
-    if (!(sensibleW > deadbandW)) return State::Off;
-    return totalW > upperW ? State::CapacityLimited : State::SetpointControlled;
+    // Release the upper row before testing demand at the restored setpoint.
+    if (limitedUnmetK && !(*limitedUnmetK > 0.)) return State::SetpointControlled;
+    if (!hasSensibleDemand(sensibleW, deadbandW)) return State::Off;
+    return limitedUnmetK || totalW > upperW ? State::CapacityLimited : State::SetpointControlled;
 }
 
 // Scalar MCP for a monotone coil response: project the requested

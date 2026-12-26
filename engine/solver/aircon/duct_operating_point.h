@@ -81,7 +81,7 @@ public:
         const bool heating = ac.current_mode == AirconRequestedMode::Heating;
         if (!heating && ac.current_mode != AirconRequestedMode::Cooling) return false;
         const double demand = heating ? ac.required_heat_w : -ac.required_heat_w;
-        if (demand > onoff::kLoadDeadbandW) return false;
+        if (capacity::hasSensibleDemand(demand, onoff::kLoadDeadbandW)) return false;
         const auto* spec = ac.getAirconSpec();
         if (!spec) return false;
         const auto mode = heating ? "heating" : "cooling";
