@@ -1,4 +1,5 @@
 #include "core/coupling_options.h"
+#include <cstdlib>
 #include "simulation_data_profile.h"
 #include "simulation_runner.h"
 
@@ -982,6 +983,20 @@ void simulation::detail::solveIntoScratch(simulation::Context& ctx, TimestepResu
     const auto& constants = ctx.constants;
     auto& thermalNetwork = ctx.thermal;
     auto* metrics = ctx.metrics;
+    if (std::getenv("VTSIMNX_TEST_826")) {
+        auto& net = ctx.ventilation;
+        const auto& g = ctx.thermal.getGraph();
+        const auto& v = net.getGraph();
+        const auto step = ctx.simulationTimestepIndex;
+        if (step != net.step826+1 || net.p826.size()!=v.vertexCount() || net.t826.size()!=g.vertexCount()) {
+            net.p826.assign(v.vertexCount(), {});
+            net.t826.assign(g.vertexCount(), {});
+        }
+        net.ready826 = step >= 3 && net.step826+1 == step;
+        net.step826 = step;
+        for (auto i : v.vertices()) net.p826[i].observe(v[i].current_p);
+        for (auto i : g.vertices()) net.t826[i].observe(g[i].current_t);
+    }
     metrics->offOutletRetryAccepted = 0;
     metrics->offOutletRetryRejected = 0;
     TimestepAttemptStart start(ctx.aircon.attemptStateBuffer());

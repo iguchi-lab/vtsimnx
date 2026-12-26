@@ -5,6 +5,7 @@
 #include "core/ventilation/wind_pressure_continuation.h"
 #include "network/node_state_view.h"
 #include "vtsim_solver.h"
+#include <cmath>
 #include <cstdint>
 #include <memory>
 #include <vector>
@@ -65,6 +66,19 @@ private:
     std::unique_ptr<PressureSolver> pressureSolver_;
 
 public:
+    // Experimental one-step prediction from committed states only.
+    struct History826 {
+        double last = 0., diff = 0., slope = 0.;
+        void observe(double value) {
+            const double d = value - last;
+            slope = d*diff > 0. ? (std::abs(d)<std::abs(diff) ? d : diff) : 0.;
+            last = value;
+            diff = d;
+        }
+    };
+    std::vector<History826> p826, t826;
+    long step826 = -1;
+    bool ready826 = false;
     VentilationNetwork();
     ~VentilationNetwork();
     VentilationNetwork(const VentilationNetwork&) = delete;
