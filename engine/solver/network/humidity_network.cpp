@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <map>
 #include <stdexcept>
 #include <unordered_map>
@@ -258,8 +259,9 @@ void HumidityNetwork::selectHumidityRows(const Graph& tGraph, const Graph& vGrap
     for (Vertex v : airconNodes_)
         if (airconHumidityPassthrough(tGraph[v]))
             removeAirconPressureRoundoff(tGraph[v], vGraph, v, terms, trialFlows);
-    for (Vertex v : humidityRowOrder_)
-        if (humiditySolveNode(tGraph[v])) terms.updateVertices.push_back(v);
+    std::copy_if(humidityRowOrder_.begin(), humidityRowOrder_.end(),
+                 std::back_inserter(terms.updateVertices),
+                 [&](Vertex v) { return humiditySolveNode(tGraph[v]); });
 }
 
 void HumidityNetwork::ensureNodeIndex(ConstNodeStateView nodeState) const {
