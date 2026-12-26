@@ -279,6 +279,18 @@ void testPressureRefinementOnlyForRemainingPressureError() {
     auto c = baseConstants();
     c.humidityCalc = true;
     auto d = tinyDelta();
+    c.maxCouplingIterations = 100;
+    d.pressureChange = 3 * c.couplingPressureTolerance;
+    d.temperatureChange = 8 * c.couplingTemperatureTolerance;
+    expectTrue(!evaluateInnerCoupling(c, true, false, 3, 2, d, true).refinePressure, "early joint drift");
+    const auto late = evaluateInnerCoupling(c, true, false, 80, 2, d, true);
+    expectTrue(late.refinePressure && late.blockers == 3u, "late joint drift requests precision");
+    expectEqAction(late.action, InnerCouplingAction::Continue, "still require both tolerances");
+    d.temperatureChange = 1.0;
+    expectTrue(!evaluateInnerCoupling(c, true, false, 80, 2, d, true).refinePressure, "large thermal drift");
+    c = baseConstants();
+    c.humidityCalc = true;
+    d = tinyDelta();
     d.pressureChange = 0.01;
     auto eval = evaluateInnerCoupling(c, true, false, 2, 2, d, true);
     expectEqAction(eval.action, InnerCouplingAction::Continue, "pressure refinement does not accept the step");
