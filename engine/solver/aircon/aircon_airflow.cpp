@@ -411,6 +411,17 @@ double minimumProcessHeatW(const VertexProperties& node, OperationMode mode) {
     return 0.0;
 }
 
+bool retryCoolingFan(VentilationNetwork& ventilation, const Graph& thermal) {
+    const auto* unit = singleSpeedTrialUnit(thermal);
+    if (!unit || unit->current_mode != AirconRequestedMode::Cooling) return false;
+    auto* fan = singleSpeedTrialFan(ventilation.getGraph(), *unit);
+    if (!fan) return false;
+    const double speed = fan->q_max / fan->q_max_rated;
+    if (!(speed > 0 && speed < 1 - kFanRatioTol)) return false;
+    applyFanAffinity(*fan, 0.5 * (1 + speed));
+    return true;
+}
+
 bool HeatSpeedTrial::correct(VentilationNetwork& ventilation, const Graph& thermal,
                              HeatingFanSpeedSearch* search) {
     // Eliminate pressure and temperature at the current speed, then solve

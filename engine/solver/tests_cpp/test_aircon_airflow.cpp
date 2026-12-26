@@ -846,6 +846,12 @@ int main() {
         expectNear(vg[edge].p_max, 20.0, 1e-12, "fan pressure follows affinity square");
         expectNear(node.current_t, 150.0, 1e-12, "fan predictor does not clamp the thermal candidate");
         expectTrue(!update(), "unchanged fan must not request another retry");
+        expectTrue(!aircon::airflow::retryCoolingFan(vent, trial), "leave heating trials alone");
+        node.current_mode = AirconRequestedMode::Cooling;
+        expectTrue(aircon::airflow::retryCoolingFan(vent, trial), "retry divergent cooling trial");
+        expectNear(vg[edge].q_max, 0.15, 1e-12, "bisect remaining speed range");
+        expectNear(vg[edge].p_max, 45, 1e-12, "preserve affinity law on retry");
+        node.current_mode = AirconRequestedMode::Heating;
         node.required_heat_w = 2000.0;
         expectTrue(!update(), "inner predictor never reduces fan speed");
         node.required_heat_w = 72000.0;

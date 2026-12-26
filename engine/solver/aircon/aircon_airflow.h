@@ -130,6 +130,9 @@ bool increaseAirflowForCoupledSolve(VentilationNetwork& ventNetwork,
                                        std::ostream& logs,
                                        bool logEnabled, HeatingFanSpeedSearch* search = nullptr);
 
+// Discard a divergent fixed-speed cooling trial and re-solve at higher flow.
+bool retryCoolingFan(VentilationNetwork& ventilation, const Graph& thermal);
+
 // Reject an overheated trial or, when supplied, a drift at this fan's outlet.
 bool retryHeatingFan(VentilationNetwork& ventNetwork,
                      const Graph& thermalGraph,

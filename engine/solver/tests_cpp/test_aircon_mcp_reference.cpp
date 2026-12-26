@@ -485,7 +485,8 @@ double projectedCooling(double demand, double limit, Total total) {
 // A constrained return changes the neighbouring room's required supply.
 // Verify the coupled room equations independently of the active-set decision.
 void pairedPhysicalCoils() {
-    for (bool reverse : {false, true}) for (bool floor : {false, true}) {
+    for (bool reverse : {false, true}) for (int scenario : {0, 1, 2}) {
+        const bool floor = scenario == 1;
         ThermalNetwork net;
         auto node = [&](std::string key, bool ac, double temperature, bool calc) {
             VertexProperties v{};
@@ -519,7 +520,7 @@ void pairedPhysicalCoils() {
             ac.control_mode = AirconControlMode::TemperaturePriority;
             ac.current_requested_pre_temp = ac.current_pre_temp = 26.;
             ac.aircon_control_state = AirconControlState::SetpointControlled;
-            ac.ac_spec["Q"]["cooling"]["max"] = n || floor ? 5. : 1.2;
+            ac.ac_spec["Q"]["cooling"]["max"] = (n && scenario == 2) ? .6 : (n || floor ? 5. : 1.2);
             ac.ac_spec["latent_method"] = "bf"; ac.ac_spec["bf"] = .15;
             ac.ac_spec["bf_reference_flow_rate"] = .12;
             ac.min_coil_temperature = !n && floor ? 19. : 4.;
@@ -536,6 +537,13 @@ void pairedPhysicalCoils() {
         ThermalSolverLinearDirect::solveTemperaturesLinearDirect(net,c,logs,ctx);
         require(net.getLastThermalConverged(),"coupled coil convergence");
         const double t = net.getNode("R0").current_t, other = net.getNode("R1").current_t;
+        if (scenario == 2) {
+            require(std::abs(t-26.) < 1e-7 && std::abs(other-26.) < 1e-7 &&
+                    net.getNode("AC0").aircon_control_state == AirconControlState::SetpointControlled &&
+                    net.getNode("AC1").aircon_control_state == AirconControlState::SetpointControlled,
+                    "two active bounds must defer without a partial update");
+            continue;
+        }
         require(t > 26. && std::abs(other-26.) < 1e-7,"only first room limited");
         const auto& ac = net.getNode("AC0");
         require(ac.aircon_control_state == AirconControlState::CapacityLimited,"active coil bound");

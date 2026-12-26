@@ -279,6 +279,18 @@ void testPressureRefinementOnlyForRemainingPressureError() {
     auto c = baseConstants();
     c.humidityCalc = true;
     auto d = tinyDelta();
+    c.maxCouplingIterations = 100;
+    d.pressureChange = 3 * c.couplingPressureTolerance;
+    d.temperatureChange = 8 * c.couplingTemperatureTolerance;
+    expectTrue(!evaluateInnerCoupling(c, true, false, 3, 2, d, true).refinePressure, "early joint drift");
+    const auto late = evaluateInnerCoupling(c, true, false, 80, 2, d, true);
+    expectTrue(late.refinePressure && late.blockers == 3u, "late joint drift requests precision");
+    expectEqAction(late.action, InnerCouplingAction::Continue, "still require both tolerances");
+    d.temperatureChange = 1.0;
+    expectTrue(!evaluateInnerCoupling(c, true, false, 80, 2, d, true).refinePressure, "large thermal drift");
+    c = baseConstants();
+    c.humidityCalc = true;
+    d = tinyDelta();
     d.pressureChange = 0.01;
     auto eval = evaluateInnerCoupling(c, true, false, 2, 2, d, true);
     expectEqAction(eval.action, InnerCouplingAction::Continue, "pressure refinement does not accept the step");
@@ -954,6 +966,12 @@ int main() {
         // inside that bracket; without a sign change still use damping.
         expectNear(reduced.next(.2, .15, true, true), .1 + (.2 - .1)*.09/(.09 + .05), 1e-12,
                    "floor change with a sign bracket interpolates");
+        aircon::airflow::FanSpeedFixedPoint stalled;
+        stalled.beginBisection();
+        expectNear(stalled.next(1, .1, false), .5, 1e-12, "bisect slow fan response");
+        expectNear(stalled.next(1, .1, false), .75, 1e-12, "exclude rejected low trial");
+        for (int i = 0; i < 8; ++i) stalled.next(.5 + .25 / (1 << i), .1, false);
+        expectTrue(stalled.nearRoot(), "finish at fixed fan speed inside narrow interval");
         aircon::airflow::FanSpeedFixedPoint noBracket;
         noBracket.next(.1, .19, false, true);
         expectNear(noBracket.next(.2, .25, true, true), .225, 1e-12,

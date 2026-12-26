@@ -220,6 +220,34 @@ bool freeCoolingRow(const Graph& graph, const DirectReturnCircuit& row, double t
            coil->feasible(tr, ts, (*coil)(tr, ts));
 }
 
+// A moist enthalpy column depends on its own updated supply humidity.
+// The multi-room reduction below requires sensible advection.
+std::optional<DirectReturnCircuit> bindingCoolingRow(
+    const Graph& graph, const detail::TopologyCache& topo, const SimulationConstants& constants,
+    const std::vector<double>& t, std::vector<DirectReturnCircuit>& peers) {
+    if (!coolingEnabled(graph, topo, constants)) return {};
+    if (auto single = coolingCircuit(graph, topo, constants)) return single;
+    if (topo.moist.enabled) return {};
+    std::optional<DirectReturnCircuit> circuit;
+    for (Vertex v : topo.airconVertices) {
+        const auto& u = graph[v];
+        if (!u.on) continue;
+        const bool limited = u.aircon_control_state == AirconControlState::CapacityLimited;
+        if (u.control_mode != AirconControlMode::TemperaturePriority ||
+            !aircon::latent::usesPhysicalCoil(u) ||
+            (!limited && (u.aircon_control_state != AirconControlState::SetpointControlled ||
+                          u.current_pre_temp != u.current_requested_pre_temp))) return {};
+        const auto row = coolingRow(graph, topo, v);
+        if (!row) return {};
+        // Reproject the active row as the return humidity settles. An
+        // interior load at a relaxed temperature is not a free setpoint.
+        if (!limited && freeCoolingRow(graph, *row, t[row->i], t[row->j])) peers.push_back(*row);
+        else if (circuit) return {};
+        else circuit = row;
+    }
+    return peers.empty() ? std::nullopt : circuit;
+}
+
 // A direct-return coil contributes to just one room balance. With flows
 // frozen, all temperatures are affine in that room's setpoint. Eliminate
 // the network once, then evaluate only the nonlinear coil on that line.
@@ -227,28 +255,9 @@ bool solveCoolingConstraint(Graph& graph, detail::DirectTSolverContext& ctx,
                             std::vector<double>& t, const SimulationConstants& constants,
                             std::ostream& log) {
     const auto& topo = ctx.topology;
-    auto circuit = coolingCircuit(graph, topo, constants);
     std::vector<DirectReturnCircuit> peers;
-    if (!circuit) {
-        if (topo.moist.enabled || !coolingEnabled(graph, topo, constants)) return false;
-        for (Vertex v : topo.airconVertices) {
-            const auto& u = graph[v];
-            if (!u.on) continue;
-            const bool limited = u.aircon_control_state == AirconControlState::CapacityLimited;
-            if (u.control_mode != AirconControlMode::TemperaturePriority ||
-                !aircon::latent::usesPhysicalCoil(u) ||
-                (!limited && (u.aircon_control_state != AirconControlState::SetpointControlled ||
-                              u.current_pre_temp != u.current_requested_pre_temp))) return false;
-            const auto row = coolingRow(graph, topo, v);
-            if (!row) return false;
-            // Reproject the active row as the return humidity settles. An
-            // interior load at a relaxed temperature is not a free setpoint.
-            if (!limited && freeCoolingRow(graph, *row, t[row->i], t[row->j])) peers.push_back(*row);
-            else if (circuit) return false;
-            else circuit = row;
-        }
-        if (!circuit || peers.empty()) return false;
-    }
+    const auto circuit = bindingCoolingRow(graph, topo, constants, t, peers);
+    if (!circuit) return false;
     const auto ac = circuit->ac;
     const int i = circuit->i, j = circuit->j;
     auto& unit = graph[ac];

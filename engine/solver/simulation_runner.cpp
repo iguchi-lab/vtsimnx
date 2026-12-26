@@ -325,6 +325,29 @@ static void commitAttemptResult(simulation::Context& ctx, CoupledStepData& step,
     commitHeatSources(ctx, heatSources);
 }
 
+static bool needsCoolingBisection(simulation::Context& ctx, std::size_t airconCount,
+                                  std::size_t controlPasses, bool speedOwned) {
+    // Let ordinary predictor/corrector transients finish before switching methods.
+    constexpr std::size_t kSlowCoolingPasses = 48;
+    if (ctx.constants.moistEnthalpyEnabled || controlPasses < kSlowCoolingPasses ||
+        airconCount != 1 || speedOwned || ctx.aircon.hasCapacityFlowBoost()) return false;
+    const auto& unit = ctx.thermal.getNode(ctx.aircon.getAirconKeys().front());
+    return unit.control_mode == AirconControlMode::TemperaturePriority &&
+        unit.current_mode == AirconRequestedMode::Cooling && aircon::airflow::isDuctCentralModel(unit);
+}
+
+static void prepareFanSpeed(simulation::Context& ctx, simulation::InnerCouplingContext& innerCtx,
+                            aircon::airflow::DuctOperatingPoint& ductPoint,
+                            const simulation::AirconIterationBudget& budget,
+                            std::size_t airconCount, std::size_t iteration, bool wetDuct) {
+    const bool lateCooling = needsCoolingBisection(ctx, airconCount, budget.control, ductPoint.ownsSpeed());
+    innerCtx.outerFanOnly = lateCooling &&
+        ctx.aircon.beginCoolingFanBisection(ctx.aircon.getAirconKeys().front());
+    innerCtx.holdFanSpeed = lateCooling || (wetDuct && iteration > 0) ||
+        ductPoint.ownsSpeed() ||
+        (airconCount == 1 && ctx.aircon.hasCapacityFlowBoost());
+}
+
 static bool prepareDuctTrial(simulation::Context& ctx, simulation::InnerCouplingContext& innerCtx,
                              aircon::airflow::DuctOperatingPoint& ductPoint,
                              const simulation::AirconIterationBudget& budget,
@@ -350,9 +373,7 @@ static bool prepareDuctTrial(simulation::Context& ctx, simulation::InnerCoupling
         innerCtx.constants.couplingTemperatureTolerance = std::min(
             couplingTemperatureTol(innerCtx.constants), aircon::airflow::kFanRatioTol);
     }
-    innerCtx.holdFanSpeed = (wetDuct && iteration > 0) ||
-        ductPoint.ownsSpeed() ||
-        (airconCount == 1 && ctx.aircon.hasCapacityFlowBoost());
+    prepareFanSpeed(ctx, innerCtx, ductPoint, budget, airconCount, iteration, wetDuct);
     return wetDuct;
 }
 
