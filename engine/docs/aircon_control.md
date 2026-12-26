@@ -301,7 +301,7 @@ $$
 | 負荷 $Q_\mathrm{basis}$ | 風量 |
 |---|---|
 | 0 | `vol_zero`（既定 0） |
-| 正かつ `min_process` 以下 | $V_\mathrm{dsgn} \times \mathrm{min\_process}/Q.\mathrm{rtd}$ （最低風量） |
+| 正かつ `min_process` 以下 | `V_dsgn × min_process / Q.rtd` （最低風量） |
 | `min_process` を超え $Q.\mathrm{rtd}$ 未満 | 線形 |
 | $Q.\mathrm{rtd}$ 以上 | $V_\mathrm{inner}.\mathrm{dsgn}$ |
 
@@ -373,7 +373,7 @@ $$
 ### 8.1 部分負荷（設定を保持できている）
 
 - 温度 = 要求設定、処理熱 ≒ 室負荷
-- 風量 = $V_\mathrm{dsgn} \times \max(|Q_\mathrm{req}|, \mathrm{min\_process}) / Q_\mathrm{rtd}$ （定格以上は `V_dsgn`）
+- 風量 = `V_dsgn × max(|Q_req|, min_process) / Q.rtd` （定格以上は `V_dsgn`）
 - `|Qreq|` が `1.2×min_process` 以下でも同符号なら停止しない（§4.2）。ほぼ零・逆符号なら停止し、熱処理も風量補正もしない
 - 再開は温度バンドのみ。残った室負荷では起動しない
 

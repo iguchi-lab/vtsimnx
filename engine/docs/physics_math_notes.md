@@ -50,7 +50,7 @@ flowchart LR
   - `ventilation_branches[].vol`（`fixed_flow` / `has_prescribed_vol`）も solver 入力時点では [m³/s]
   - `FlowRateMap` は体積流量 [m³/s]。`FlowBalanceMap` と `ventilationTolerance` の単位も [m³/s] だが、既定（`ventilation_balance` 省略＝`"mass"`）の中身は **質量流量の収支を ρ₀ で割った値** $\Sigma\dot m/\rho_0$ です。`"volume"` のときだけ体積流量の収支になります（[仕様 第七章 §2.2](../../docs/specification/07_ventilation.md#22-質量流量収支)）
   - Newton 法と減衰 LM の内部残差目標は[換気仕様 §6.3](../../docs/specification/07_ventilation.md#63-通常解法の試行)による。
-  - 物理合否は各 calc_p ノードで $|balance| \le ventilationTolerance + ventilation\_relative \cdot \sum_j |Q_{ij}|$ （`ventilation_relative` 未指定時は 0、従来どおり絶対値のみ）。規範は[仕様 第七章 §6.1](../../docs/specification/07_ventilation.md#61-物理合否)。未達なら次手法→フォールバックへ進む（最終的に合格すれば計算自体は成功）。ログ規約の正本は [`solver_logging.md`](solver_logging.md)
+  - 物理合否は各 calc_p ノードで `|balance| ≤ ventilationTolerance + ventilation_relative × Σ|Q_ij|` （`ventilation_relative` 未指定時は 0、従来どおり絶対値のみ）。規範は[仕様 第七章 §6.1](../../docs/specification/07_ventilation.md#61-物理合否)。未達なら次手法→フォールバックへ進む（最終的に合格すれば計算自体は成功）。ログ規約の正本は [`solver_logging.md`](solver_logging.md)
   - 任意 `simulation.tolerance.pressure_flow_linear_limit` [Pa]（小差圧の線形化切替、既定 `1e-10`）、`fan_smoothing_width` [Pa]（ファン tanh 幅、既定 `1e-6`）
   - `enable=false` および `fixed_flow` / `vol` 指定枝は、求解時の残差・最終 `flow_rate` とも同一規則で扱う
 - 熱の移流では $\rho_0 \dot V r c_p$ を使って [W] に変換します
