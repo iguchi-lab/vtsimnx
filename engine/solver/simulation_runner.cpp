@@ -75,6 +75,24 @@ void logAcceptedStateSummary(simulation::Context& ctx, const AcceptedStateSummar
 }
 
 // Reassemble transport from the accepted graph, independent of solver scratch.
+// Recompute the normalized defect and the scaled residual from the final
+// graph. HRV outlets obey a mixing equation, not a room inventory equation.
+std::pair<double,double> humidityRowError(const Graph& graph, const HumidityNetworkTerms& terms,
+                                          Vertex v, double dt, double explained) {
+    const auto mix = terms.boundaryMix.find(v);
+    if (mix != terms.boundaryMix.end()) {
+        double error = graph[v].current_x;
+        for (const auto& [from, weight] : mix->second)
+            error -= weight * graph[from].current_x;
+        return {std::abs(error), error};
+    }
+    const double capacity = graph[v].effectiveMoistureCapacity();
+    double diagonal = capacity / dt + terms.outSum[v];
+    for (const auto& link : terms.moistureLinks[v]) diagonal += link.second;
+    return {std::abs(explained) / std::max(diagonal, 1e-30),
+            explained * (capacity > 0.0 ? dt / capacity : 1.0)};
+}
+
 bool acceptedHumidityConverged(simulation::Context& ctx, const TimestepInitialState& initial,
                                AcceptedStateSummary& summary) {
     const auto& graph = ctx.thermal.getGraph();
@@ -83,8 +101,8 @@ bool acceptedHumidityConverged(simulation::Context& ctx, const TimestepInitialSt
     auto& water = workspace.balance;
     double& waterDefect = summary.humidityDefectKgKg;
     double& waterRelativeResidual = summary.humidityRelativeResidual;
-    ctx.humidity.buildTerms(static_cast<const ThermalNetwork&>(ctx.thermal).nodeStateView(),
-                            ctx.ventilation, terms);
+    ctx.humidity.buildStepTerms(static_cast<const ThermalNetwork&>(ctx.thermal).nodeStateView(),
+                                ctx.ventilation, terms, core::humidity::useDryRecoveryRows(ctx.constants));
     core::humidity::evaluateMoistureBalanceTerms(
         graph, terms, initial.humidityX, ctx.constants.timestep, water);
     const auto& linear = ctx.humidity.humiditySolverContext();
@@ -104,19 +122,10 @@ bool acceptedHumidityConverged(simulation::Context& ctx, const TimestepInitialSt
     double residualSquared = 0.0;
     for (auto v : terms.updateVertices) {
         if (couplingHumidityUnphysical(graph[v].current_x)) return false;
-        const size_t i = static_cast<size_t>(v);
-        const double capacity = graph[v].effectiveMoistureCapacity();
-        double diagonal = capacity / ctx.constants.timestep + terms.outSum[i];
-        for (const auto& link : terms.moistureLinks[i]) diagonal += link.second;
-        const double explained = water.residual[i] + idealRemovalAt(v);
-        const double defect = std::abs(explained) / std::max(diagonal, 1e-30);
+        const auto [defect, scaled] = humidityRowError(graph, terms, v, ctx.constants.timestep,
+                                                       water.residual[v] + idealRemovalAt(v));
         if (!std::isfinite(defect)) return false;
         waterDefect = std::max(waterDefect, defect);
-        // Match the humidity solver's row scaling: inventory rows use
-        // dt/C, algebraic rows remain in kg/s. Evaluate the current state,
-        // not the pre-relaxation vector that the linear solver checked.
-        const double scaled = explained *
-            (capacity > 0.0 ? ctx.constants.timestep / capacity : 1.0);
         residualSquared += scaled * scaled;
     }
     ctx.humidity.setLastMoistureBalance(water);

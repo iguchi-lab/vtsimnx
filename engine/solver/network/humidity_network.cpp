@@ -104,8 +104,7 @@ bool HumidityNetworkTerms::addRecoveryRow(const Graph& graph, Vertex target, Ver
 void HumidityNetwork::buildTerms(ConstNodeStateView nodeState,
                                  const VentilationNetwork& ventNetwork,
                                  HumidityNetworkTerms& terms,
-                                 const std::vector<HumidityBranchFlow>* trialFlows,
-                                 bool dryRecovery) const {
+                                 const std::vector<HumidityBranchFlow>* trialFlows) const {
     ensureNodeIndex(nodeState);
     const auto& tGraph = nodeState.graph;
     const auto& vGraph = ventNetwork.getGraph();
@@ -121,7 +120,12 @@ void HumidityNetwork::buildTerms(ConstNodeStateView nodeState,
     assembleVentilationTerms(vGraph, terms, nV, trialFlows);
     assembleMaterialTerms(tGraph, terms);
     selectHumidityRows(tGraph, vGraph, terms, trialFlows);
-    if (dryRecovery && !trialFlows) hrv::addDryHumidityRows(tGraph, ventNetwork, nodeKeyToVertex, terms);
+}
+
+void HumidityNetwork::buildStepTerms(ConstNodeStateView state, const VentilationNetwork& vent,
+                                     HumidityNetworkTerms& terms, bool dryRecovery) const {
+    buildTerms(state, vent, terms);
+    if (dryRecovery) hrv::addDryHumidityRows(state.graph, vent, nodeKeyToVertex, terms);
 }
 
 void HumidityNetwork::collectGenerationAndRefreshNodes(const Graph& tGraph, const Graph& vGraph,

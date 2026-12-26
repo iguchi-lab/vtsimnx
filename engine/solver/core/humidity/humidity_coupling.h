@@ -18,6 +18,11 @@
 
 namespace core::humidity {
 
+inline bool useDryRecoveryRows(const SimulationConstants& c) {
+    return c.moistureCouplingEnabled && !c.moistEnthalpyEnabled &&
+           !c.ventilationMoistDensity && c.humidityRelaxation == 1.;
+}
+
 // 湿度疎直接法の 3 段キャッシュ（pattern / factorize / RHS）と x_n / x_k 作業バッファ。
 struct HumiditySolverContext {
     std::vector<Vertex> updateVertices;

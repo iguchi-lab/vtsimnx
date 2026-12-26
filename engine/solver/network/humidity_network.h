@@ -107,8 +107,9 @@ public:
     void buildTerms(ConstNodeStateView nodeState,
                     const VentilationNetwork& ventNetwork,
                     HumidityNetworkTerms& terms,
-                    const std::vector<HumidityBranchFlow>* trialFlows = nullptr,
-                    bool dryRecovery = false) const;
+                    const std::vector<HumidityBranchFlow>* trialFlows = nullptr) const;
+    void buildStepTerms(ConstNodeStateView nodeState, const VentilationNetwork& ventNetwork,
+                        HumidityNetworkTerms& terms, bool dryRecovery) const;
 
     // 4) Output APIs
     const std::vector<std::string>& getOutputKeys(ConstNodeStateView nodeState) const;
