@@ -13,7 +13,7 @@
 
 ```bash
 cmake -S solver -B build-solver -DCMAKE_BUILD_TYPE=Release -DVTSIMNX_BUILD_CPP_TESTS=ON
-cmake --build build-solver -j
+cmake --build build-solver --parallel "$(nproc)"
 ctest --test-dir build-solver --output-on-failure
 ```
 

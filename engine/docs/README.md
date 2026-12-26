@@ -81,4 +81,4 @@
 
 起動: [`../RUN_FASTAPI.md`](../RUN_FASTAPI.md)　開発: [`../CONTRIBUTING.md`](../CONTRIBUTING.md)　リポジトリ入口: [`../../README.md`](../../README.md)
 
-低負荷ビルドの目安: `cmake --build build-solver -j1`（cwd: `engine/`）、`ctest --test-dir build-solver -j1 --output-on-failure`。
+ビルドの目安: `cmake --build build-solver --parallel "$(nproc)"`（cwd: `engine/`）、`ctest --test-dir build-solver --output-on-failure`。

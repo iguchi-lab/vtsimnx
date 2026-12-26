@@ -23,7 +23,7 @@ tar -xzf source.tar.gz
 cmake -S engine/solver -B build-solver -DCMAKE_BUILD_TYPE=Release \
   -DVTSIMNX_BUILD_CPP_TESTS=OFF \
   -DEigen3_DIR="$PWD/eigen-root/usr/share/eigen3/cmake"
-cmake --build build-solver --parallel 3 --target vtsimnx_solver
+cmake --build build-solver --parallel "$(nproc)" --target vtsimnx_solver
 engine/build/vtsimnx_solver minimal_expanded.json output.json
 ```
 

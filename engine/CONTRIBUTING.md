@@ -16,36 +16,26 @@
 pytest
 ```
 
-- C++ solver（通常）:
+- C++ solver:
 
 ```bash
 cmake -S solver -B build-solver -DCMAKE_BUILD_TYPE=Release
-cmake --build build-solver
-ctest --test-dir build-solver
-```
-
-- C++ solver（低負荷）:
-
-```bash
-cmake -S solver -B build-solver -DCMAKE_BUILD_TYPE=Release
-cmake --build build-solver -j1
-ctest --test-dir build-solver -j1 --output-on-failure
+cmake --build build-solver --parallel "$(nproc)"
+ctest --test-dir build-solver --output-on-failure
 ```
 
 ## C++ コンパイル方針（重要）
 
 - 本番相当の実行確認は `Release` を基本にする
-- SSH切断回避やCPU飽和回避が必要な環境では、`-j1`（必要なら `-j2`）を基本にする
-- 高並列ビルドは、ユーザーが明示した場合のみ使う
-- 上の並列数は EC2 など手元の環境の方針。CI は GitHub のサーバーで動くため、CPU 数（`nproc`）に合わせる
+- 並列数は手元でも CI でも CPU 数（`nproc`）に合わせる
 - ビルド手順は `-S` / `-B` を明示して再現可能にする
 
 推奨コマンド（再掲）:
 
 ```bash
 cmake -S solver -B build-solver -DCMAKE_BUILD_TYPE=Release
-cmake --build build-solver -j1
-ctest --test-dir build-solver -j1 --output-on-failure
+cmake --build build-solver --parallel "$(nproc)"
+ctest --test-dir build-solver --output-on-failure
 ```
 
 ## 変更時の目安

@@ -6,10 +6,10 @@
 ## 1. 使い方
 
 - 単体実行例（1本）:
-  - `cmake --build engine/build-solver --target vtsimnx_solver_cpp_test_acmodel_core -j4`
+  - `cmake --build engine/build-solver --target vtsimnx_solver_cpp_test_acmodel_core --parallel "$(nproc)"`
   - `engine/build/vtsimnx_solver_cpp_test_acmodel_core`
 - まとめて実行:
-  - `ctest --test-dir engine/build-solver -j1 --output-on-failure`
+  - `ctest --test-dir engine/build-solver --output-on-failure`
 
 ## 2. テスト一覧（要点）
 

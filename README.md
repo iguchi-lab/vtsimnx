@@ -23,6 +23,7 @@ APIサーバー実装の正本は `engine/` です。
 ## 何ができるか
 
 - `vt.run_calc(...)` を使った回路網計算の実行（engine `/runs` ポーリング、互換で `/run` も可）
+- `vt.run_many(...)` による複数条件の並列計算（experimental。[公開 API](docs/public_api.md#複数の条件を並列に計算するrun_many)）
 - `surfaces` / `aircon` / `heat_source` を含む入力JSONの組み立て
 - **エアコン未設置空間の温度制御**（`set` と `in`/`out` を分離。例: 階間設置で LDK を制御）
 - [温度優先・湿度優先・温湿度満足の制御](docs/aircon.md)（理想冷却除湿、過冷却制限、再熱と未達量の評価）
@@ -54,13 +55,17 @@ HTTP Engine (engine/)
 
 ### 2) ローカルで engine を起動する
 
+ソルバは Release でビルドし、並列数は手元の CPU 数に合わせます。
+
 ```bash
 cd engine
+cmake -S solver -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --parallel "$(nproc)" --target vtsimnx_solver
 python3 -m uvicorn app.main:app --host 0.0.0.0 --port 8000
 curl -sS http://127.0.0.1:8000/ping
 ```
 
-詳細: `engine/RUN_FASTAPI.md`
+実行ファイルは `engine/build/vtsimnx_solver` に出ます。詳細: `engine/RUN_FASTAPI.md`
 
 ### 3) サンプルを動かす
 

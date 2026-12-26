@@ -24,7 +24,7 @@ GitHub Actions のジョブも上記スクリプトを呼ぶ。運用メモは [
 ```bash
 bash engine/scripts/install_solver_apt_deps.sh
 cmake -S engine/solver -B build-eigen -DCMAKE_BUILD_TYPE=Release
-cmake --build build-eigen --parallel 3
+cmake --build build-eigen --parallel "$(nproc)"
 ctest --test-dir build-eigen --output-on-failure
 ```
 
