@@ -507,8 +507,8 @@ struct AutoBandControl {
 
     // Select the cooling constraint on the free solution. Keep the
     // normal OFF-to-ON decision, fan preparation and final checks.
-    void selectCooling(simulation::Context& ctx) {
-        if (!freeDuct || choices.front().second != Mode::Off) return;
+    void selectCooling(simulation::Context& ctx, std::size_t iteration) {
+        if (iteration != 0 || !freeDuct || choices.front().second != Mode::Off) return;
         const auto& unit = ctx.thermal.getNode(choices.front().first);
         if (ctx.thermal.getNode(unit.set_node).current_t > std::get<1>(*unit.auto_setpoints)) {
             choices.front().second = Mode::Cooling;
@@ -661,7 +661,7 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
             }
             runDecoupledHumidityStep(innerCtx, initial, iteration, &heatSources);
 
-            if (iteration == 0) band.selectCooling(ctx);
+            band.selectCooling(ctx, iteration);
             const std::string airconMeta =
                 simulation::appendLoopMeta(ctx.meta, loopIndex1Based);
             auto airconCtx = simulation::makeAirconIterationContext(ctx, airconMeta);
