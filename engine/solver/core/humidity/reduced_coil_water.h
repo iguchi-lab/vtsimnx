@@ -182,20 +182,20 @@ inline std::optional<ReducedFleetWater> reduceCoolingFleet(
 // The same inverse water responses restore every eliminated X derivative.
 inline bool applyReducedFleetSensitivity(const ReducedFleetWater& fleet,
         const HumiditySolverContext& ctx, Eigen::MatrixXd& sensitivity,
-        const Eigen::MatrixXd* massSensitivity=nullptr) {
+        const Eigen::MatrixXd* massSensitivity=nullptr, int firstColumn=0) {
     const int n=static_cast<int>(fleet.units.size());
     Eigen::MatrixXd rhs(n,sensitivity.cols());
     for (int k=0;k<n;++k) {
         const auto& unit=fleet.units[k];
         const auto& d=fleet.partials[k];
         rhs.row(k)=unit.mass*(1.-d.dInX)*sensitivity.row(ctx.rowAt(unit.inlet));
-        if (unit.tiColumn>=0) rhs(k,unit.tiColumn)-=unit.mass*d.dInT;
-        if (unit.toColumn>=0) rhs(k,unit.toColumn)-=unit.mass*d.dOutT;
+        if (unit.tiColumn>=firstColumn) rhs(k,unit.tiColumn-firstColumn)-=unit.mass*d.dInT;
+        if (unit.toColumn>=firstColumn) rhs(k,unit.toColumn-firstColumn)-=unit.mass*d.dOutT;
         if (unit.variableMass) {
             if (!massSensitivity || massSensitivity->rows()!=n ||
-                massSensitivity->cols()!=sensitivity.cols()) return false;
+                massSensitivity->cols()!=firstColumn+sensitivity.cols()) return false;
             const double partial=fleet.loads[k].condensationRateKgPerS/unit.mass-unit.mass*d.dMass;
-            rhs.row(k)+=partial*massSensitivity->row(k);
+            rhs.row(k)+=partial*massSensitivity->row(k).tail(sensitivity.cols());
         }
     }
     Eigen::FullPivLU<Eigen::MatrixXd> lu(fleet.jacobian);

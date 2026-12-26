@@ -607,8 +607,7 @@ struct Model {
                 out.wetRecovery=std::move(desired);
                 continue;
             }
-            if (!waterResponse(y,out,cooling,sensitivity)) return false;
-            if (!density) return true;
+            if (!density) return waterResponse(y,out,cooling,sensitivity,0);
             const int n=result.humidities;
             Vec x(n), residual(n);
             for (Vertex v : ctx.updateVertices) {
@@ -616,12 +615,16 @@ struct Model {
                 x[r]=sampled[v];
                 residual[r]=out.humidity[v]-x[r];
             }
+            const bool settled=residual.lpNorm<Eigen::Infinity>()<=std::min(1e-13,tol);
+            // During density iteration only F_X enters the correction.
+            const int firstColumn=settled ? 0 : static_cast<int>(y.size());
+            if (!waterResponse(y,out,cooling,sensitivity,firstColumn)) return false;
             // Use the same implicit derivative for the nonlinear water
             // correction and for elimination into the P,T Jacobian.
             const Mat lhs=Mat::Identity(n,n)-sensitivity.rightCols(n);
             const auto lu=lhs.fullPivLu();
             if (!lu.isInvertible()) return false;
-            if (residual.lpNorm<Eigen::Infinity>()<=std::min(1e-13,tol)) {
+            if (settled) {
                 Vec defect=ctx.matrix*x-ctx.rhs;
                 if (cooling) for (std::size_t k=0;k<cooling->units.size();++k)
                     defect[ctx.rowAt(cooling->units[k].unit)]+=cooling->loads[k].condensationRateKgPerS;
@@ -645,7 +648,7 @@ struct Model {
 
     // Compute F_PT and (for variable density) F_X of X = F(P,T,X).
     bool waterResponse(const Vec& y, const Evaluation& out,
-            const std::optional<core::humidity::ReducedFleetWater>& cooling, Mat& sensitivity) const {
+            const std::optional<core::humidity::ReducedFleetWater>& cooling, Mat& sensitivity, int firstColumn) const {
         auto& ctx=water->network.humiditySolverContext();
         const int n=static_cast<int>(ctx.updateVertices.size());
         const int cols=static_cast<int>(y.size())+(water->densityDependent ? n : 0);
@@ -680,13 +683,14 @@ struct Model {
             add(bv,-1.);
         }
         if (!addRecoveryHumiditySensitivity(y,out,rhs)) return false;
-        sensitivity=ctx.solver->solve(rhs);
+        const auto active=rhs.rightCols(cols-firstColumn);
+        sensitivity=ctx.solver->solve(active);
         if (ctx.solver->info()!=Eigen::Success || !sensitivity.allFinite()) return false;
-        const double norm=rhs.norm();
-        const double err=(ctx.matrix*sensitivity-rhs).norm();
+        const double norm=active.norm();
+        const double err=(ctx.matrix*sensitivity-active).norm();
         const double tol=water->tolerance>0. ? water->tolerance : 1e-9;
         if (!std::isfinite(err) || err>(norm>0. ? tol*norm : tol)) return false;
-        if (cooling && !core::humidity::applyReducedFleetSensitivity(*cooling,ctx,sensitivity,&massDerivative))
+        if (cooling && !core::humidity::applyReducedFleetSensitivity(*cooling,ctx,sensitivity,&massDerivative,firstColumn))
             return false;
         return true;
     }
