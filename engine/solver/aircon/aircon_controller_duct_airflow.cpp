@@ -91,14 +91,7 @@ bool AirconController::checkAndAdjustDuctCentralAirflow(ThermalNetwork& thermalN
         const bool useExogenousHeatForFlow = heatBasis.exogenous;
 
         bool heldAtMinimumFlow = false;
-        double minProcessHeatW = 0.0;
-        if (const auto* spec = nodeProps.getAirconSpec()) {
-            const char* modeKeyStr =
-                (context.operationMode == OperationMode::Cooling) ? "cooling" : "heating";
-            if (const auto qMinKW = spec->getMinProcess(modeKeyStr)) {
-                if (*qMinKW > 0.0) minProcessHeatW = *qMinKW * 1000.0;
-            }
-        }
+        const double minProcessHeatW = aircon::airflow::minimumProcessHeatW(nodeProps, context.operationMode);
         auto targetFlowOpt = aircon::airflow::computeTargetFlowFromProcessedHeat(
             nodeProps, context.operationMode, heatForFlowW, nodeProps.vol_zero, minProcessHeatW,
             &heldAtMinimumFlow);
