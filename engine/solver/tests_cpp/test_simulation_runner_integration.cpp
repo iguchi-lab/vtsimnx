@@ -167,6 +167,19 @@ void testRetryStateRoundTrip() {
             expectTrue(fan.vol.size() == 2 && fan.vol[0] == x && fan.vol[1] == 99, "restore leaves schedules alone");
         }
     }
+    // A same-sized replacement can move an equipment node to another
+    // index. Both graphs must be captured from their current topology.
+    Graph replacement(2), ducts(2);
+    replacement[0].type = ducts[1].type = "aircon";
+    replacement[0].current_pre_temp = 21.;
+    ducts[1].current_pre_temp = 23.;
+    saved.capture(replacement, ducts);
+    expectTrue(saved.thermalNodes.equipment.size() == 1 && saved.ventilationNodes.equipment.size() == 1,
+               "store one control record per aircon, including units without a model");
+    replacement[0].current_pre_temp = ducts[1].current_pre_temp = 0.;
+    saved.restore(replacement, ducts);
+    expectTrue(replacement[0].current_pre_temp == 21. && ducts[1].current_pre_temp == 23.,
+               "refresh retry equipment indices after equal-size graph replacement");
 }
 
 void testHeatingRestartRetry(SimulationConstants constants) {
