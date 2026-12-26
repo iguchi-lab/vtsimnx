@@ -17,8 +17,7 @@
 namespace simulation {
 
 AirconIterationAction runAirconIteration(AirconIterationContext& ctx,
-                                         const FlowRateMap& flowRates,
-                                         int& totalIterations) {
+                                         const FlowRateMap& flowRates) {
     simulation::data_profile::Timer dataTimer(simulation::data_profile::Phase::AirconControl);
     if (auto* overrideFn = test_hooks::airconIterationOverride()) {
         if (auto forced = overrideFn(ctx)) {
@@ -114,7 +113,7 @@ AirconIterationAction runAirconIteration(AirconIterationContext& ctx,
         ScopedTimer timer(ctx.timings, "aircon_capacity_adjust", meta);
         const auto t0 = std::chrono::steady_clock::now();
         adjustmentMade = ctx.aircon.checkAndAdjustCapacity(
-            ctx.thermal, ctx.ventilation, ctx.constants, flowRates, ctx.logs, totalIterations,
+            ctx.thermal, ctx.ventilation, ctx.constants, flowRates, ctx.logs,
             &supplyHumidityChanged, humidityAbsTol, &proposals, ctx.ductCapacityLimited, ctx.ductPoint);
         if (metrics) {
             const auto elapsed = std::chrono::duration<double, std::milli>(
