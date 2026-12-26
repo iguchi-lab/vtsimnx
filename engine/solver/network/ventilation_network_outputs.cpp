@@ -64,14 +64,16 @@ const std::vector<std::string>& VentilationNetwork::getPressureKeys() const {
     return pressureKeysOrdered;
 }
 
+void VentilationNetwork::capturePressureValues(std::vector<double>& values) const {
+    const auto& vertices = pressureVerticesInKeyOrder();
+    values.resize(vertices.size());
+    for (size_t i = 0; i < vertices.size(); ++i)
+        values[i] = graph[vertices[i]].current_p;
+}
+
 std::vector<double> VentilationNetwork::collectPressureValues() const {
-    const auto& keys = getPressureKeys();
-    (void)keys;
     std::vector<double> values;
-    values.resize(pressureVerticesOrdered.size());
-    for (size_t i = 0; i < pressureVerticesOrdered.size(); ++i) {
-        values[i] = graph[pressureVerticesOrdered[i]].current_p;
-    }
+    capturePressureValues(values);
     return values;
 }
 

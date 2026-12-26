@@ -94,7 +94,8 @@ public:
     void updateNodePressures(const PressureMap& pressureMap);
     void applySolveResults(const PressureSolveResult& result);
     // 温度マップを作らずに ThermalNetwork の graph から反映する
-    void syncTemperaturesFromThermalNetwork(const ThermalNetwork& thermalNetwork);
+    void syncTemperaturesFromThermalNetwork(const ThermalNetwork& thermalNetwork,
+                                            bool calculatedOnly = false);
     // 固定吹出・HRV境界も含め、輸送出力を共通節点状態に揃える。
     void syncTransportState(ConstNodeStateView nodeState);
     void updatePropertiesForTimestep(long timestep);
@@ -115,6 +116,11 @@ public:
     // 専用出力
     const std::vector<std::string>& getPressureKeys() const;
     void collectVentilationSeries(TimestepResult& out, bool pressure, bool mass, const ArtifactIO::OutputSelection* selection = nullptr) const;
+    const std::vector<Vertex>& pressureVerticesInKeyOrder() const {
+        (void)getPressureKeys();
+        return pressureVerticesOrdered;
+    }
+    void capturePressureValues(std::vector<double>& values) const;
     std::vector<double> collectPressureValues() const;
     const std::vector<std::string>& getFlowRateKeys() const;
     std::vector<double> collectFlowRateValues() const;

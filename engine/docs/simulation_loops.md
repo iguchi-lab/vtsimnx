@@ -220,6 +220,10 @@ flowchart LR
 | 物理範囲（§4.2） | `couplingTemperatureUnphysical`・`couplingHumidityUnphysical`（`kCouplingTemperatureAbs*`・`kCouplingHumidityAbs*`） |
 | 先行増風量 | `simulation_inner_coupling.cpp` の内側反復 |
 
+圧力は換気網の出力と同じ節点順で前反復値を保存し、現在の節点圧力を直接参照して最大差を求めます。診断に使う節点名も同じ順序です。
+
+温度は固定境界を含む全節点で緩和前の差を求め、緩和した節点だけを書き戻しながら差の最大値を更新します。異常温度の検査対象は温度を解く節点です。逐次求解で圧力計算に使う温度を同期した後、緩和または棄却で温度を変更した場合は、換気網に存在する計算節点だけを再同期します。熱と換気で節点番号が同じとは仮定しません。
+
 ### 5.2 湿度・潜熱の分岐（概念）
 
 ```mermaid

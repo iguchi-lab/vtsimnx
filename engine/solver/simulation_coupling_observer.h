@@ -102,11 +102,11 @@ inline void traceCoupling(PressureObservation& observation, const VentilationNet
     auto& profile = observation.profile;
     simulation::CouplingProfile::Peak pressure, flow, atPressure, atTemperature;
     const auto& keys = vent.getPressureKeys();
-    const auto values = vent.collectPressureValues();
-    for (size_t i = 0; i < std::min({keys.size(), values.size(), snap.pressure.size()}); ++i)
-        pressure.consider(keys[i], values[i] - snap.pressure[i]);
-
+    const auto& vertices = vent.pressureVerticesInKeyOrder();
     const auto& g = vent.getGraph();
+    for (size_t i = 0; i < std::min(vertices.size(), snap.pressure.size()); ++i)
+        pressure.consider(keys[i], g[vertices[i]].current_p - snap.pressure[i]);
+
     const auto& prev = observation.previousFlows;
     const bool comparable = inner > 1 && prev.size() == 2 * g.edgeCount();
     if (comparable) {

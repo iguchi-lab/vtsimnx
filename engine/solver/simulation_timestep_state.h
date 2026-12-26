@@ -106,7 +106,7 @@ inline void captureCouplingPrevState(CouplingSnapshot& snap,
                                      bool humidityActive) {
     data_profile::Timer dataTimer(data_profile::Phase::StateCapture);
     if (constants.pressureCalc) {
-        snap.pressure = ventNetwork.collectPressureValues();
+        ventNetwork.capturePressureValues(snap.pressure);
     }
     if (constants.temperatureCalc) {
         capturePrevTempsByVertex(thermalNetwork.getGraph(), snap.temperature);
