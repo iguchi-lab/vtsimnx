@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from .utils import CHAIN_DELIMITER, _expand_chain, _split_key_and_comment
+
 _FLOW_IMBALANCE_M3S = 1e-9
 _SKIP_NODE_KEYS = frozenset({"void"})
 
@@ -25,25 +27,20 @@ def _issue(
     return out
 
 
-def _split_arrow(key: str) -> tuple[str | None, str | None]:
-    if not isinstance(key, str) or "->" not in key:
-        return None, None
-    left, right = key.split("->", 1)
-    left, right = left.strip(), right.strip()
-    if not left or not right:
-        return None, None
-    return left, right
-
-
-def _endpoints(item: dict[str, Any]) -> tuple[str | None, str | None]:
+def _segments(item: dict[str, Any]) -> list[tuple[str, str]]:
+    """枝・面が結ぶノードの組。key の連鎖（A->B->C）とコメント（||）は builder と同じ規則で読む。"""
     src = item.get("source")
     dst = item.get("target")
     if isinstance(src, str) and src and isinstance(dst, str) and dst:
-        return src, dst
+        return [(src, dst)]
     key = item.get("key")
-    if isinstance(key, str):
-        return _split_arrow(key)
-    return None, None
+    if not isinstance(key, str):
+        return []
+    chain, _ = _split_key_and_comment(key)
+    if CHAIN_DELIMITER not in chain:
+        return []
+    pairs = (segment.split(CHAIN_DELIMITER, 1) for segment in _expand_chain(chain))
+    return [(left, right) for left, right in pairs]
 
 
 def _as_float(value: Any) -> float | None:
@@ -65,19 +62,13 @@ def _mentioned_nodes(raw: dict[str, Any]) -> set[str]:
         for item in raw.get(section) or []:
             if not isinstance(item, dict):
                 continue
-            src, dst = _endpoints(item)
-            if src:
-                keys.add(src)
-            if dst:
-                keys.add(dst)
+            for pair in _segments(item):
+                keys.update(pair)
     for surface in raw.get("surfaces") or []:
         if not isinstance(surface, dict):
             continue
-        src, dst = _split_arrow(str(surface.get("key") or ""))
-        if src:
-            keys.add(src)
-        if dst:
-            keys.add(dst)
+        for pair in _segments({"key": surface.get("key")}):
+            keys.update(pair)
     for ac in raw.get("aircon") or []:
         if not isinstance(ac, dict):
             continue
@@ -130,12 +121,11 @@ def lint_raw_config(raw: dict[str, Any]) -> list[dict[str, Any]]:
         vol = _as_float(branch.get("vol"))
         if vol is None or abs(vol) <= _FLOW_IMBALANCE_M3S:
             continue
-        src, dst = _endpoints(branch)
-        if not src or not dst or src == "void" or dst == "void":
-            continue
-        signed = float(vol)
-        net_flow[src] = net_flow.get(src, 0.0) - signed
-        net_flow[dst] = net_flow.get(dst, 0.0) + signed
+        for src, dst in _segments(branch):
+            if src == "void" or dst == "void":
+                continue
+            net_flow[src] = net_flow.get(src, 0.0) - vol
+            net_flow[dst] = net_flow.get(dst, 0.0) + vol
 
     for key, net in sorted(net_flow.items()):
         if key in _SKIP_NODE_KEYS or abs(net) <= _FLOW_IMBALANCE_M3S:
