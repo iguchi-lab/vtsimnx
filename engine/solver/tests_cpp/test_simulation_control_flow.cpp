@@ -535,6 +535,13 @@ void testUnphysicalHumidityDetection() {
     expectTrue(!anyUnphysicalCalcHumidity(g),
                "unphysical x: calc_x=false outliers are ignored");
 
+    simulation::detail::HumiditySnapshot density;
+    simulation::detail::captureHumidity(g, density, true);
+    g[supply].current_x = 3.0;
+    expectTrue(simulation::detail::calculateHumidityChangeByVertex(g, density, true) == 1. &&
+               simulation::detail::calculateHumidityChangeByVertex(g, density) == 0.,
+               "only density convergence includes prescribed boundaries");
+    g[supply].current_x = 2.0;
     g[supply].type = "aircon";
     g[supply].on = true;
     g[supply].current_mode = AirconRequestedMode::Cooling;

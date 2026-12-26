@@ -3,6 +3,7 @@
 #include "core/thermal/thermal_direct_internal.h"
 #include "core/thermal/thermal_edge_physics.h"
 
+#include <algorithm>
 #include <memory>
 
 namespace ThermalSolverLinearDirect::detail {
@@ -25,11 +26,23 @@ struct DryAssembly {
     };
     LinearSystem full;
     std::vector<int> row, pi, ti;
-    std::vector<Vertex> retained, walls, thermalIndex;
+    // Inverse of row. The first nt entries are the reduced temperature
+    // variables, followed by eliminated walls in their original order.
+    std::vector<Vertex> vertexAtRow, thermalIndex;
+    int nt = 0;
+    std::size_t wallCount() const { return vertexAtRow.size() - nt; }
+
+    void resetHeatSource(const Graph& tg, std::size_t i,
+                         const std::vector<double>* appliedPhaseHeat = nullptr) {
+        const auto v = vertexAtRow[i];
+        full.b[i] = tg[v].heat_source;
+        if (appliedPhaseHeat) full.b[i] -= appliedPhaseHeat->at(v);
+    }
+
     std::vector<std::pair<Vertex, Vertex>> ventilationLinks;
     std::vector<Link> links;
     std::vector<ControlRow> controlRows;
-    std::vector<bool> extra, calculated, layer, coil, touchesVent;
+    std::vector<bool> extra, calculated, layer, coil;
     int np = 0;
     bool valid = false;
 
@@ -57,6 +70,25 @@ struct DryAssembly {
             airIndexed = true;
         }
         return airEdges;
+    }
+
+    void indexTemperatureRows(const Graph& tg, const Graph& vg, const std::vector<bool>& touchesVent) {
+        row.assign(tg.vertexCount(), -1);
+        for (auto v : tg.vertices()) {
+            calculated.push_back(tg[v].calc_t);
+            layer.push_back(tg[v].type == "layer");
+            coil.push_back(tg[v].type == "aircon");
+            if (tg[v].calc_t || extra[v]) vertexAtRow.push_back(v);
+        }
+        const auto firstWall = std::stable_partition(vertexAtRow.begin(), vertexAtRow.end(),
+            [&](Vertex v) { return touchesVent[v] || !layer[v]; });
+        nt = static_cast<int>(firstWall - vertexAtRow.begin());
+        for (std::size_t i = 0; i < vertexAtRow.size(); ++i)
+            row[vertexAtRow[i]] = static_cast<int>(i);
+        for (auto v : vg.vertices()) {
+            const auto thermal = thermalIndex[v];
+            if (touchesVent[thermal]) ti[v] = row[thermal];
+        }
     }
 
     // Extra HRV rows are resolved from the current configuration by the
@@ -93,8 +125,7 @@ struct DryAssembly {
             full.A[r.index] = r.values;
             full.colIndices[r.index] = r.columns;
         }
-        for (auto v : tg.vertices())
-            if (row[v] >= 0) full.b[row[v]] = tg[v].heat_source;
+        for (std::size_t i = 0; i < vertexAtRow.size(); ++i) resetHeatSource(tg, i);
         std::size_t k = 0;
         for (auto e : tg.edges()) {
             const auto& s = links[k++];
