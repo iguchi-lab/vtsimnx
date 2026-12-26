@@ -693,8 +693,9 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
                     "Aircon supply humidity boundary did not converge at step " + std::to_string(ctx.simulationTimestepIndex));
             }
             if (airconAction != simulation::AirconIterationAction::Accept) {
-                innerCtx.changedBoundary = simulation::airconPassName(airconAction);
-                recordPass(simulation::airconPassName(airconAction));
+                const auto reason = simulation::airconPassName(airconAction);
+                innerCtx.changedBoundary = reason;
+                recordPass(reason);
                 logAirconRecompute(ctx.logs, logEnabled);
                 continue;
             }
@@ -722,10 +723,10 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
                 continue;
             }
 
-            acceptedCandidateHeatSources = heatSources;
             if (ctx.constants.humidityCalc && ctx.constants.temperatureCalc &&
                 ctx.aircon.advanceHumidityAirflowSearch(ctx.thermal, ctx.ventilation, step.flowRates, ctx.logs)) {
                 requireNextCandidate();
+                acceptedCandidateHeatSources = heatSources;
                 recordPass("humidity_search");
                 continue;
             }
