@@ -243,6 +243,53 @@ void testReducedCoilSensitivity() {
         }
 }
 
+// Check the enthalpy chain rule against direct differencing of the
+// complete forward equipment law (not of the analytic heat partials).
+void testCoilEnthalpyPartials() {
+    using namespace core::humidity;
+    constexpr double ti=30.,to=12.,mass=.24;
+    for (const std::string method : {"rh95","bf","coil_aoaf","rh100","none","ideal_coil"})
+        for (double x : {.004,.018}) {
+            VertexProperties ac{};
+            ac.control_mode=AirconControlMode::TemperaturePriority;
+            ac.ac_spec={{"latent_method",method},{"bf",.2},{"Af",.133},{"Ao",4.84}};
+            const auto loads=evaluateReducedCoil(ac,ti,to,x,mass);
+            CoilPartials supply;
+            if (loads.condensationRateKgPerS>0.) {
+                expectTrue(coilHumidityPartial(supply,ac,ti,to,x,mass),"coil inlet X sensitivity "+method);
+                expectTrue(coilThermalMassPartials(supply,ac,ti,to,x,mass,true),"coil T/m sensitivity "+method);
+            }
+            const auto heat=coilEnthalpyPartials(ti,to,x,loads.supplyX,mass,supply);
+            const auto total=[&](double a,double b,double c,double m) {
+                return aircon::latent::totalHeatCapacity(evaluateReducedCoil(ac,a,b,c,m));
+            };
+            auto check=[&](double actual,double reference,const std::string& name) {
+                expectNear(actual,reference,1e-3+2e-5*std::abs(reference),method+" capacity "+name);
+            };
+            constexpr double ht=1e-4,hx=1e-7,hm=1e-5;
+            check(heat.dInT,(total(ti+ht,to,x,mass)-total(ti-ht,to,x,mass))/(2*ht),"Tin");
+            check(heat.dOutT,(total(ti,to+ht,x,mass)-total(ti,to-ht,x,mass))/(2*ht),"Tout");
+            check(heat.dInX,(total(ti,to,x+hx,mass)-total(ti,to,x-hx,mass))/(2*hx),"Xin");
+            check(heat.dMass,(total(ti,to,x,mass+hm)-total(ti,to,x,mass-hm))/(2*hm),"mass");
+        }
+    // Heating conserves humidity. Its total duty varies with inlet X
+    // through moist-air heat capacity, but no water is removed.
+    constexpr double x=.008;
+    const auto heat=coilEnthalpyPartials(20.,35.,x,x,mass,CoilPartials{},true);
+    const auto total=[&](double a,double b,double c,double m) {
+        const double eqFlow=m/archenv::DENSITY_DRY_AIR;
+        return thermal_moist_air::processedEnthalpyHeatW(a,c,b,c,eqFlow,true);
+    };
+    constexpr double h=1e-5,hx=1e-7;
+    expectNear(heat.dInT,(total(20.+h,35.,x,mass)-total(20.-h,35.,x,mass))/(2*h),1e-4,"heating Tin");
+    expectNear(heat.dOutT,(total(20.,35.+h,x,mass)-total(20.,35.-h,x,mass))/(2*h),1e-4,"heating Tout");
+    expectNear(heat.dInX,(total(20.,35.,x+hx,mass)-total(20.,35.,x-hx,mass))/(2*hx),1e-3,"heating Xin");
+    expectNear(heat.dMass,(total(20.,35.,x,mass+h)-total(20.,35.,x,mass-h))/(2*h),1e-4,"heating mass");
+    const auto off=coilEnthalpyPartials(ti,to,x,x,0.,CoilPartials{});
+    expectNear(off.dInT,0.,0.,"zero flow capacity partial");
+    expectNear(off.dMass,0.,0.,"zero flow mass partial");
+}
+
 // Compare coupled equipment rows against an independently iterated
 // full water balance, not another use of the reduced fleet algorithm.
 void testReducedCoolingFleetWater() {
@@ -651,6 +698,7 @@ void testHumidityTargetUsesRoomTemperature() {
 int main() {
     testCoilWaterResponseAndRoot();
     testReducedCoilSensitivity();
+    testCoilEnthalpyPartials();
     testHumidityBlockSolve();
     testHumidityTrialCache();
     testReducedCoolingFleetWater();

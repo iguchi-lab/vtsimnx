@@ -2,6 +2,7 @@
 
 #include "core/humidity/coil_boundary.h"
 #include "aircon/aircon_tolerances.h"
+#include "core/thermal/thermal_moist_air.h"
 #include <Eigen/LU>
 
 namespace core::humidity {
@@ -38,6 +39,55 @@ inline bool coilThermalMassPartials(CoilPartials& result, const VertexProperties
     }
     return std::isfinite(result.dInT) && std::isfinite(result.dOutT) &&
            std::isfinite(result.dMass);
+}
+
+// Chain rule for the positive processed enthalpy duty, using the same
+// outlet humidity and partials as the water equation. No new coil law
+// or extra perturbation of total heat is needed once f_X is available.
+// Heating is passthrough: supplyX=x and supply=CoilPartials{}.
+inline CoilPartials coilEnthalpyPartials(double inlet, double outlet, double x,
+        double supplyX, double mass, const CoilPartials& supply, bool heating=false) {
+    const double sign = heating ? -1. : 1.;
+    const double dh = sign * (thermal_moist_air::moistAirEnthalpy(inlet,x) -
+                              thermal_moist_air::moistAirEnthalpy(outlet,supplyX));
+    if (!(mass >= archenv::DENSITY_DRY_AIR*archenv::FLOW_RATE_MIN && dh > 0.))
+        return {0.,0.,0.,0.};
+    const double hxIn = archenv::LATENT_HEAT_VAPORIZATION +
+                        archenv::SPECIFIC_HEAT_WATER_VAPOR*inlet;
+    const double hxOut = archenv::LATENT_HEAT_VAPORIZATION +
+                         archenv::SPECIFIC_HEAT_WATER_VAPOR*outlet;
+    return {
+        sign*mass*(thermal_moist_air::moistAirCp(x)-hxOut*supply.dInT),
+        -sign*mass*(thermal_moist_air::moistAirCp(supplyX)+hxOut*supply.dOutT),
+        sign*mass*(hxIn-hxOut*supply.dInX),
+        dh-sign*mass*hxOut*supply.dMass
+    };
+}
+
+// A frozen-inlet-X capacity trial needs the forward result and its
+// T/mass derivatives only when the capacity row is active. Keep equipment
+// evaluation out of the network row assembler; it owns only chain assembly.
+struct CoolingCapacityTrial {
+    aircon::latent::LatentProcessResult loads;
+    double dIn=0., dOut=0., dMass=0.;
+};
+
+inline std::optional<CoolingCapacityTrial> evaluateCoolingCapacityTrial(
+        const VertexProperties& node, double inlet, double outlet, double x,
+        double mass, bool linearize) {
+    if (!(x >= 0.) || !std::isfinite(x)) return {};
+    CoolingCapacityTrial result;
+    result.loads=evaluateReducedCoil(node,inlet,outlet,x,mass);
+    if (!linearize) return result;
+    CoilPartials supply;
+    if (result.loads.condensationRateKgPerS>0. &&
+        !coilThermalMassPartials(supply,node,inlet,outlet,x,mass,true)) return {};
+    const auto heat=coilEnthalpyPartials(inlet,outlet,x,result.loads.supplyX,mass,supply);
+    if (!std::isfinite(heat.dInT) || !std::isfinite(heat.dOutT) || !std::isfinite(heat.dMass)) return {};
+    result.dIn=heat.dInT;
+    result.dOut=heat.dOutT;
+    result.dMass=heat.dMass;
+    return result;
 }
 
 // All coefficients refer to the same current P/T iterate and existing

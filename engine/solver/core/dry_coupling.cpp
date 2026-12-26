@@ -1219,34 +1219,16 @@ struct Model {
             // Eliminate supply humidity and condensate at the current
             // return humidity. The outer moisture solve updates it.
             const auto& ac = tg[vertexAtRow[ti[b]]];
-            AirconValidationData data{};
-            data.indoorX = tg[vertexAtRow[ti[a]]].current_x;
-            if (!(data.indoorX >= 0.) || !std::isfinite(data.indoorX)) {
-                return false;
-            }
-            auto coil = [&](double in, double supply, double mass) {
-                data.indoorTemp = in;
-                data.airconTemp = supply;
-                return aircon::latent::estimateLatentProcess(data, OperationMode::Cooling,
-                    mass*archenv::SPECIFIC_HEAT_AIR*(in-supply),
-                    mass/archenv::DENSITY_DRY_AIR, ac, /*moistEnthalpyEnabled=*/true);
-            };
-            out.coolingLoads = coil(ta,tb,f.mass);
-            const auto& loads = out.coolingLoads;
-            out.coilHeat = aircon::latent::totalHeatCapacity(loads);
-            out.coolingFeasible = ta > tb && std::isfinite(out.coilHeat) &&
-                (!aircon::latent::usesPhysicalCoil(ac) || loads.coilTemp >= ac.min_coil_temperature);
-            if (duct->limited) {
-                // Differentiate the same wet/dry coil law as the controller.
-                auto total = [&](double in, double supply, double mass) {
-                    return aircon::latent::totalHeatCapacity(coil(in,supply,mass));
-                };
-                constexpr double h = 1e-5;
-                const double dm = h*f.mass;
-                dIn = (total(ta+h,tb,f.mass)-total(ta-h,tb,f.mass))/(2*h);
-                dOut = (total(ta,tb+h,f.mass)-total(ta,tb-h,f.mass))/(2*h);
-                dMass = (total(ta,tb,f.mass+dm)-total(ta,tb,f.mass-dm))/(2*dm);
-            }
+            const double x = tg[vertexAtRow[ti[a]]].current_x;
+            const auto trial=core::humidity::evaluateCoolingCapacityTrial(ac,ta,tb,x,f.mass,duct->limited);
+            if (!trial) return false;
+            out.coolingLoads=trial->loads;
+            out.coilHeat=aircon::latent::totalHeatCapacity(trial->loads);
+            out.coolingFeasible=ta>tb && std::isfinite(out.coilHeat) &&
+                (!aircon::latent::usesPhysicalCoil(ac) || trial->loads.coilTemp>=ac.min_coil_temperature);
+            dIn=trial->dIn;
+            dOut=trial->dOut;
+            dMass=trial->dMass;
         }
         if (duct->limited) {
             out.residual[q] = y[q] - out.coilHeat;
