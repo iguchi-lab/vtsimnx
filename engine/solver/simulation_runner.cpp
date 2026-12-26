@@ -350,7 +350,18 @@ static bool prepareDuctTrial(simulation::Context& ctx, simulation::InnerCoupling
         innerCtx.constants.couplingTemperatureTolerance = std::min(
             couplingTemperatureTol(innerCtx.constants), aircon::airflow::kFanRatioTol);
     }
-    innerCtx.holdFanSpeed = (wetDuct && iteration > 0) ||
+    // Allow ordinary predictor/corrector transients to finish first. The
+    // threshold schedules a fallback, not a new convergence criterion.
+    constexpr std::size_t kSlowCoolingPasses = 48;
+    const bool lateCooling = !ctx.constants.moistEnthalpyEnabled && budget.control >= kSlowCoolingPasses &&
+        airconCount == 1 &&
+        ctx.thermal.getNode(ctx.aircon.getAirconKeys().front()).control_mode == AirconControlMode::TemperaturePriority &&
+        !ductPoint.ownsSpeed() && !ctx.aircon.hasCapacityFlowBoost() &&
+        ctx.thermal.getNode(ctx.aircon.getAirconKeys().front()).current_mode == AirconRequestedMode::Cooling &&
+        aircon::airflow::isDuctCentralModel(ctx.thermal.getNode(ctx.aircon.getAirconKeys().front()));
+    innerCtx.outerFanOnly = lateCooling &&
+        ctx.aircon.beginCoolingFanBisection(ctx.aircon.getAirconKeys().front());
+    innerCtx.holdFanSpeed = lateCooling || (wetDuct && iteration > 0) ||
         ductPoint.ownsSpeed() ||
         (airconCount == 1 && ctx.aircon.hasCapacityFlowBoost());
     return wetDuct;

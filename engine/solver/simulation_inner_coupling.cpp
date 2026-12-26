@@ -193,6 +193,7 @@ std::optional<TemperatureTrial> evaluateFanTrial(
     // Fixed-fan retries clear solveDuct. Keep their airflow corrections.
     const bool projectedFan = hvacSolved && state.solveDuct && !history.reuseDryState;
     const bool airflowChanged = !projectedFan && ctx.constants.temperatureCalc &&
+        (!ctx.outerFanOnly || unphysicalTemperature) &&
         !(ctx.constants.moistEnthalpyEnabled && ctx.holdFanSpeed) &&
         aircon::airflow::increaseAirflowForCoupledSolve(
             ctx.ventilation, ctx.thermal.getGraph(), ctx.logs, logEnabled, ctx.fanSearch);
@@ -226,13 +227,19 @@ std::optional<TemperatureTrial> evaluateFanTrial(
                 *ctx.fanSearch, ctx.logs, drifting ? &ctx.thermal.getGraph()[dominant].key : nullptr);
         }
     }
-    if (airflowChanged || corrected || heatingTrialRejected) {
+    const bool coolingRetry = !airflowChanged && !corrected && !hvacSolved && !history.reuseDryState &&
+        !ctx.constants.moistEnthalpyEnabled && policy.tryHeatSpeed && !unphysicalTemperature &&
+        !(ctx.fanSearch && ctx.fanSearch->ownsSpeed()) &&
+        history.outletDrift.update(coupledIter, dominant, std::abs(signedChange),
+                                   couplingTemperatureTol(ctx.constants)) &&
+        aircon::airflow::retryCoolingFan(ctx.ventilation, ctx.thermal.getGraph());
+    if (airflowChanged || corrected || heatingTrialRejected || coolingRetry) {
         if (metrics && metrics->airconProfile) {
             if (corrected) ++metrics->airconProfile->heatSpeedTrials;
-            else if (airflowChanged) ++metrics->airconProfile->boosts;
+            else if (airflowChanged || coolingRetry) ++metrics->airconProfile->boosts;
             else ++metrics->airconProfile->heatingRetries;
         }
-        observer.retry(airflowChanged || corrected);
+        observer.retry(airflowChanged || corrected || coolingRetry);
         detail::restoreTemperaturesByVertex(
             ctx.thermal.getGraph(), ctx.ventilation, snap.temperature);
         detail::invalidateAirconRequiredHeat(ctx.thermal.getGraph());

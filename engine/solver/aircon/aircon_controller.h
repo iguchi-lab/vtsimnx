@@ -221,6 +221,11 @@ public:
     // === モデル管理 ===
     void initializeModels(ThermalNetwork& thermalNetwork, std::ostream& logs, int logVerbosity);
     void setMoistEnthalpyEnabled(bool enabled) { moistEnthalpyEnabled_ = enabled; }
+    bool beginCoolingFanBisection(const std::string& key) {
+        auto& search = timestep_.fanSpeedFixedPoint[key];
+        search.beginBisection();
+        return search.nearRoot();
+    }
     bool hasCapacityFlowBoost() const { return !timestep_.capacityFlowBoost.empty(); }
     bool moistEnthalpyEnabled() const { return moistEnthalpyEnabled_; }
     // 時間段階の再試行で巻き戻す状態の置き場（中身は呼び出し側が毎回書き換える）。
