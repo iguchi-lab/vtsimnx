@@ -244,7 +244,7 @@ std::optional<TemperatureTrial> evaluateFanTrial(
         return std::nullopt;
     }
 
-    state.waitingForAirflow = false;
+    state.airflowSettled();
     return TemperatureTrial{unphysicalTemperature, dominant, signedChange, rawTemperatureChange};
 }
 
@@ -595,7 +595,7 @@ bool finishCouplingTrial(InnerCouplingContext& ctx, detail::InnerCouplingState& 
         }
         // A room-level humidity tolerance can still leave a large
         // capacity error at the inlet. Refresh before testing the coil.
-        if (ctx.refreshDuctLimit && state.pendingNewton && humidityActive &&
+        if (ctx.refreshDuctLimit && state.newton != detail::InnerCouplingState::NewtonTrial::Idle && humidityActive &&
             rawHumidityChange > 1e-10 && coupledIter < detail::effectiveMaxCouplingIterations(ctx.constants))
             return false;
         logInnerCouplingConverged(ctx.logs, logEnabled, coupledIter);
@@ -654,20 +654,26 @@ bool hasActiveDuct(const Graph& graph) {
     return false;
 }
 
+bool shouldTryNewton(beta_coupling::TrialMode mode, bool automaticNewton) {
+    return mode.coupled() && (!mode.automatic() || automaticNewton);
+}
+
 void initializeNewtonTrial(InnerCouplingContext& ctx, detail::InnerCouplingState& state,
                            beta_coupling::TrialMode mode) {
     auto* metrics = ctx.metrics;
-    state.pendingNewton = mode.coupled() && (!mode.automatic() || (metrics && metrics->autoNewton));
-    if (state.pendingNewton &&
-        (!mode.moist() || (ctx.constants.moistEnthalpyEnabled && !ctx.holdFanSpeed))) {
+    using Trial = detail::InnerCouplingState::NewtonTrial;
+    const bool enabled = shouldTryNewton(mode, metrics && metrics->autoNewton);
+    state.newton = enabled ? Trial::Ready : Trial::Idle;
+    if (enabled &&
+        (!mode.moist() || (ctx.constants.moistEnthalpyEnabled && !ctx.holdFanSpeed)) &&
+        hasActiveDuct(ctx.thermal.getGraph())) {
         // Respect an active fixed-speed boundary search. Otherwise the
         // same bounded fan-load row can participate in both PT and PTX.
-        const bool activeDuct=hasActiveDuct(ctx.thermal.getGraph());
-        state.waitingForAirflow=!mode.moist() && activeDuct;
-        if (activeDuct && aircon::airflow::ductNewtonEnabled()) {
+        if (aircon::airflow::ductNewtonEnabled()) {
             state.solveDuct = !ctx.fanSearch || !ctx.fanSearch->ownsSpeed();
-            state.waitingForAirflow = false;
-            state.pendingNewton = state.solveDuct || mode.moist();
+            if (!state.solveDuct && !mode.moist()) state.newton = Trial::Idle;
+        } else if (!mode.moist()) {
+            state.newton = Trial::WaitingForAirflow;
         }
     }
 
@@ -831,8 +837,7 @@ void runInnerCoupling(InnerCouplingContext& ctx,
         // The first outer pass or an actual fixed-rate phase retry may
         // take the shortcut. A failed final state check still restarts
         // with the ordinary coupled solver.
-        const bool hvacTrial = state.pendingNewton && !state.waitingForAirflow;
-        if (hvacTrial) state.pendingNewton = false;
+        const bool hvacTrial = state.takeNewtonTrial();
         if (coupledIter == 1 && !mode.name.empty() && !mode.coupled() &&
             beta_coupling::tryPrediction(ctx.ventilation, ctx.thermal, ctx.constants, ctx.logs, mode)) {
             step = CoupledStepData{};
@@ -895,11 +900,12 @@ void runInnerCoupling(InnerCouplingContext& ctx,
         // moist enthalpy. Even a tiny change to latent forcing requires a solve.
         history.reuseDryState = !ctx.constants.ventilationMoistDensity && (hvacSolved || history.reuseDryState) && humidityActive &&
             !ctx.constants.moistEnthalpyEnabled && latentPrev == heatSources.humidityLatent;
-        if (humidityDependentCapacity && rawHumidityChange > 1e-10) history.reuseDryState = false;
+        const bool humidityChanged = rawHumidityChange > 1e-10;
+        if (humidityDependentCapacity && humidityChanged) history.reuseDryState = false;
         // An active duct limit depends on return humidity in both modes.
-        if (ctx.refreshDuctLimit && (rawHumidityChange > 1e-10 || !history.reuseDryState)) {
+        if (ctx.refreshDuctLimit && (humidityChanged || !history.reuseDryState)) {
             history.reuseDryState = false;
-            state.pendingNewton = true;
+            state.newton = detail::InnerCouplingState::NewtonTrial::Ready;
         }
         auto delta = measureTrialChanges(ctx, state, observer, *trial, rawHumidityChange,
                                           humidityActive, latentActive, latent, heatSources);
@@ -924,7 +930,7 @@ void runInnerCoupling(InnerCouplingContext& ctx,
         if (finishCouplingTrial(ctx, state, observer, eval, delta, hrvSettled, humidityActive,
                                 rawHumidityChange, minCouplingIters, logEnabled)) break;
         // A failed trial or a pressure refinement keeps sequential recovery.
-        if (hvacSolved && mode.moist() && !state.refinePressure) state.pendingNewton = true;
+        if (hvacSolved && mode.moist() && !state.refinePressure) state.newton = detail::InnerCouplingState::NewtonTrial::Ready;
     }
 }
 

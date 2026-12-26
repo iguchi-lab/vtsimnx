@@ -49,7 +49,9 @@ void testAirflowRetryState() {
     simulation::detail::InnerCouplingState state;
     state.coupledIter = 7;
     state.heatSpeed.passes = 3;
-    state.refinePressure = state.pendingNewton = state.waitingForAirflow = true;
+    state.refinePressure = true;
+    using Trial = simulation::detail::InnerCouplingState::NewtonTrial;
+    state.newton = Trial::WaitingForAirflow;
     state.passTemperatureAlpha = 0.25;
     state.snap.temperature = {19.5};
     auto& h = state.history;
@@ -61,9 +63,14 @@ void testAirflowRetryState() {
                !h.largeOscillation.reversals && !h.humidityPending && !h.dampMoistureCycle &&
                !h.reuseDryState, "airflow retry clears obsolete convergence history");
     expectTrue(state.coupledIter == 7 && state.heatSpeed.passes == 3 &&
-               state.refinePressure && state.pendingNewton && state.waitingForAirflow &&
+               state.refinePressure && state.newton == Trial::WaitingForAirflow &&
                state.passTemperatureAlpha == 0.25 && state.snap.temperature.at(0) == 19.5,
                "airflow retry preserves budget, snapshot, search and refinement");
+    expectTrue(!state.takeNewtonTrial(), "Newton waits for settled airflow");
+    state.airflowSettled();
+    expectTrue(state.takeNewtonTrial() && !state.takeNewtonTrial(), "consume Newton trial once");
+    state.airflowSettled();
+    expectTrue(!state.takeNewtonTrial(), "settling airflow cannot start an idle trial");
 }
 
 void expectNear(double actual, double expected, double tol, const std::string& msg) {
