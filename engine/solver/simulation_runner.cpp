@@ -42,9 +42,8 @@ std::uint64_t airconStateSignature(const ThermalNetwork& thermal) {
     using thermal_linear_utils::fnv1a64_update;
     std::uint64_t h = 0;
     const auto& g = thermal.getGraph();
-    for (auto v : g.vertices()) {
+    for (auto v : thermal.nodeGroups().aircons) {
         const auto& n = g[v];
-        if (n.getTypeCode() != VertexProperties::TypeCode::Aircon) continue;
         h = fnv1a64_update(h, static_cast<std::uint64_t>(static_cast<std::uint32_t>(v)));
         h = fnv1a64_update(h, n.on ? 1u : 0u);
         // mode 文字列の簡易ハッシュ

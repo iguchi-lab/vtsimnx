@@ -118,6 +118,8 @@ void testHumidityObservationNodes() {
     hrv.type = "hrv";
     const auto exchanger = net.addNode(hrv);
     const auto& candidates = net.humidityObservationNodes();
+    expectTrue(candidates.aircons == std::vector<Vertex>({a,b}), "equipment order after add");
+    expectTrue(candidates.recovery == std::vector<Vertex>({exchanger}), "HRV membership after add");
     expectTrue(candidates.air == std::vector<Vertex>({room, a, b, exchanger}), "air order after add");
     expectTrue(candidates.idealUnits == std::vector<Vertex>({a, b}), "ideal unit order");
     auto& graph = net.getGraph();
@@ -155,7 +157,8 @@ void testHumidityObservationNodes() {
     std::ostringstream logs;
     net.buildFromData({}, {}, {}, makeConstants(), logs);
     expectTrue(net.humidityObservationNodes().air.empty() &&
-               net.humidityObservationNodes().idealUnits.empty(), "rebuild clears candidates");
+               net.humidityObservationNodes().idealUnits.empty() &&
+               net.nodeGroups().aircons.empty() && net.nodeGroups().recovery.empty(), "rebuild clears candidates");
 }
 
 } // namespace
