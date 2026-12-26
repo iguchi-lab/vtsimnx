@@ -260,7 +260,7 @@ struct Model {
         }
 
         double limitSpeed() const {
-            return std::clamp(maximum, minimum, rated) / rated;
+            return aircon::airflow::projectRunningFan(maximum, minimum, rated).load / rated;
         }
     };
     std::optional<Duct> duct;
@@ -1175,9 +1175,10 @@ struct Model {
     // water-eliminated trials use the same bounded sensible-load law.
     void applyDuctSpeedRow(const Vec& y, Evaluation& out) const {
         const int q=np+nt, s=q+1;
-        out.residual[s]=duct->rated*y[s]-std::clamp(y[q],duct->minimum,duct->rated);
+        const auto fan = aircon::airflow::projectRunningFan(y[q], duct->minimum, duct->rated);
+        out.residual[s]=duct->rated*y[s]-fan.load;
         out.jac(s,s)=duct->rated;
-        if (y[q]>duct->minimum && y[q]<duct->rated) out.jac(s,q)=-1.;
+        out.jac(s,q)=-fan.slope;
     }
 
     bool evaluateDuctFan(const BranchState& state, const Vec& y, Evaluation& out,
