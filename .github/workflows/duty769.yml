@@ -104,19 +104,19 @@ jobs:
                   usage = (root/"usage.txt").read_text().split()
                   row.update(cpu_seconds=float(usage[1])+float(usage[2]), peak_rss_kib=int(usage[3]))
                   m = meta["metrics"]
-              from collections import Counter,defaultdict
-              p=m["aircon_profile"]
-              events=defaultdict(list)
-              modes=Counter()
-              sizes=Counter()
-              for rr in p["rows"]:
-                  changes=[u for u in rr[12] or [] if u[3]!=u[10]]
-                  if changes: sizes[len(changes)]+=1
-                  for u in changes:
-                      d="stop" if u[3] else "start"
-                      events[rr[-1],u[0]].append(d)
-                      modes[str((u[1],d,u[4],u[11]))]+=1
-              print("SWITCH825",json.dumps([m["aircon_on_off_recalc"],p["omitted"],sizes,Counter("-".join(v) for v in events.values()),modes]),flush=True)
+                  from collections import Counter,defaultdict
+                  p=m["aircon_profile"]
+                  events=defaultdict(list)
+                  modes=Counter()
+                  sizes=Counter()
+                  for rr in p["rows"]:
+                      changes=[u for u in rr[12] or [] if u[3]!=u[10]]
+                      if changes: sizes[len(changes)]+=1
+                      for u in changes:
+                          d="stop" if u[3] else "start"
+                          events[rr[-1],u[0]].append(d)
+                          modes[str((u[1],d,u[4],u[11]))]+=1
+                  print("SWITCH825",json.dumps([m["aircon_on_off_recalc"],p["omitted"],sizes,Counter("-".join(v) for v in events.values()),modes]),flush=True)
                   band=m.get("auto_band")
                   if os.environ["OPERATION"]=="auto":
                       assert band and 0 < band["steps"] <= m["solve_timesteps"] and band["attempts"] >= band["steps"]
