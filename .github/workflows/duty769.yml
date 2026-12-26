@@ -1,4 +1,4 @@
-name: Validation only - joint AUTO annual 16 paired
+name: Validation only - joint AUTO coil event checks
 on:
   push:
     branches: ["validation/769-joint-auto"]
@@ -27,10 +27,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        grade: [4, 6]
-        system: [ac4, 05p]
+        grade: [4]
+        system: [ac4]
         method: [sensible, enthalpy]
-        operation: [fixed, auto]
+        operation: [auto]
     env:
       PYTHONPATH: .:engine
       PYTHONHASHSEED: 0
@@ -68,6 +68,7 @@ jobs:
       - run: |
           chmod +x binaries/{base,head}/vtsimnx_solver
           python -m pip install '.[dev,engine]'
+          sed -i 's/arr(root,"aircon.sensible_heat")\[t\].tolist()/arr(root,"aircon.sensible_heat")[t].tolist(),arr(root,"aircon.latent_heat")[t].tolist(),arr(root,"aircon.power")[t].tolist(),arr(root,"aircon.room_rh")[t].tolist()/' scripts/paired_mcp769_moist_duct.py
           python -m scripts.paired_mcp769_moist_duct
       - uses: actions/upload-artifact@v4
         if: always()
