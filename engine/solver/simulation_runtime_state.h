@@ -1,12 +1,13 @@
 #pragma once
 
 #include "types/graph_types.h"
+#include <utility>
 #include <vector>
 
 namespace simulation::detail {
 
-// A trial can touch these fields even on a node without an equipment model.
-// Keep the same restore set on both graphs, independent of node type.
+// Control-only aircons also carry trial state, even without an equipment
+// model. Include both thermal and ventilation copies of each aircon.
 struct AirconRetryState {
     AirconTimestepNodeState aircon_step;
     double current_pre_temp, required_heat_w, aircon_moisture_removal_kg_s;
@@ -17,7 +18,6 @@ struct AirconRetryState {
 
 struct NodeRetryState {
     double current_p, current_t, current_x, current_w, heat_source;
-    AirconRetryState equipment;
 };
 
 struct EdgeRetryState {
@@ -40,15 +40,28 @@ inline void copyNodeValues(const Source& from, Destination& to) {
     to.heat_source = from.heat_source;
 }
 
-inline void copyRuntime(const VertexProperties& from, NodeRetryState& to) {
-    copyNodeValues(from, to);
-    copyAirconTimestepNodeState(from, to.equipment);
-}
+// Physical fields belong to every node. Equipment fields are written
+// only at aircon vertices. Rebuild their index on each capture so that
+// a new graph with the same size cannot reuse an earlier vertex mapping.
+struct NodeSnapshot {
+    std::vector<NodeRetryState> values;
+    std::vector<std::pair<Vertex, AirconRetryState>> equipment;
 
-inline void copyRuntime(const NodeRetryState& from, VertexProperties& to) {
-    copyNodeValues(from, to);
-    copyAirconTimestepNodeState(from.equipment, to);
-}
+    void capture(const Graph& graph) {
+        values.resize(graph.vertexCount());
+        equipment.clear();
+        for (auto v : graph.vertices()) {
+            copyNodeValues(graph[v], values[v]);
+            if (graph[v].getTypeCode() == VertexProperties::TypeCode::Aircon)
+                copyAirconTimestepNodeState(graph[v], equipment.emplace_back(v, AirconRetryState{}).second);
+        }
+    }
+
+    void restore(Graph& graph) const {
+        for (auto v : graph.vertices()) copyNodeValues(values[v], graph[v]);
+        for (const auto& [v, state] : equipment) copyAirconTimestepNodeState(state, graph[v]);
+    }
+};
 
 template<class Source, class Destination>
 inline void copyEdgeValues(const Source& from, Destination& to) {
@@ -69,17 +82,12 @@ inline void copyEdgeValues(const Source& from, Destination& to) {
 // Trial solves preserve topology, so vertex descriptors and edge order remain
 // valid. Restore properties in place to keep descriptor-based caches valid.
 struct CoupledNetworkRuntimeState {
-    std::vector<NodeRetryState> thermalNodes, ventilationNodes;
+    NodeSnapshot thermalNodes, ventilationNodes;
     std::vector<EdgeRetryState> ventilationEdges;
 
     void capture(const Graph& thermal, const Graph& ventilation) {
-        const auto captureNodes = [](const Graph& graph, std::vector<NodeRetryState>& nodes) {
-            nodes.resize(graph.vertexCount());
-            for (auto v : graph.vertices())
-                copyRuntime(graph[v], nodes[v]);
-        };
-        captureNodes(thermal, thermalNodes);
-        captureNodes(ventilation, ventilationNodes);
+        thermalNodes.capture(thermal);
+        ventilationNodes.capture(ventilation);
         ventilationEdges.resize(ventilation.edgeCount());
         std::size_t index = 0;
         for (auto e : ventilation.edges())
@@ -87,12 +95,8 @@ struct CoupledNetworkRuntimeState {
     }
 
     void restore(Graph& thermal, Graph& ventilation) const {
-        const auto restoreNodes = [](Graph& graph, const std::vector<NodeRetryState>& nodes) {
-            for (auto v : graph.vertices())
-                copyRuntime(nodes[v], graph[v]);
-        };
-        restoreNodes(thermal, thermalNodes);
-        restoreNodes(ventilation, ventilationNodes);
+        thermalNodes.restore(thermal);
+        ventilationNodes.restore(ventilation);
         std::size_t index = 0;
         for (auto e : ventilation.edges())
             copyEdgeValues(ventilationEdges[index++], ventilation[e]);

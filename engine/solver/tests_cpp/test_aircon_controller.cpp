@@ -6,6 +6,30 @@ using namespace aircon_test;
 
 namespace {
 
+void testProcessFlowSnapshot() {
+    TwoAirconFixture f;
+    VentilationNetwork vent;
+    const auto b = vent.addNode(f.thermal.getNode("B"));
+    const auto a = vent.addNode(f.thermal.getNode("A"));
+    const auto inlet = vent.addNode(f.thermal.getNode("IN"));
+    const auto other = vent.addNode(f.thermal.getNode("OUT"));
+    auto& graph = vent.getGraph();
+    graph[graph.addEdge(inlet, other)].flow_rate = 2.;
+    graph[graph.addEdge(inlet, a)].flow_rate = .125;
+    const auto parallel = graph.addEdge(inlet, a);
+    graph[parallel].flow_rate = -.125;
+    graph[graph.addEdge(a, inlet)].flow_rate = .25;
+    graph[graph.addEdge(b, inlet)].flow_rate = -.5;
+    auto expected = vent.collectFlowRateMap();
+    expected.erase({"IN", "OUT"});
+    const auto initial = f.controller.collectProcessFlows(f.thermal, vent);
+    expectTrue(initial == expected, "retain zero return, reverse-only supply and parallel flows");
+    graph[parallel].flow_rate = .125;
+    const auto changed = f.controller.collectProcessFlows(f.thermal, vent);
+    expectTrue(changed.at({"IN", "A"}) == .25 && initial.at({"IN", "A"}) == 0.,
+               "each control snapshot owns the current directed sums");
+}
+
 void testTransitionBoundaries() {
     for (double q : {-10., 0., 199., 200., 201., 999., 1000., 1001.}) {
         const auto fan = aircon::airflow::projectRunningFan(q, 200., 1000.);
@@ -208,6 +232,7 @@ void testSupplyHumidityStep() {
 }  // namespace
 
 int main() {
+    testProcessFlowSnapshot();
     testTransitionBoundaries();
     testAirconTimestepSearchInventory();
     testSupplyHumidityStep();

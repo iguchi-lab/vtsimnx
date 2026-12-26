@@ -301,6 +301,33 @@ void AirconController::syncHumidityBoundariesBeforeSolve(ThermalNetwork& thermal
     }
 }
 
+// Only inlet/unit pairs are read by control, acceptance and equipment
+// output. Preserve the direction and summation order of parallel branches.
+FlowRateMap AirconController::collectProcessFlows(const ThermalNetwork& thermal,
+                                                 const VentilationNetwork& ventilation) const {
+    const auto& graph = ventilation.getGraph();
+    const auto& vertices = ventilation.getKeyToVertex();
+    FlowRateMap flows;
+    const auto collect = [&](Vertex from, Vertex to) {
+        double total = 0.;
+        bool found = false;
+        for (auto e : graph.outEdges(from)) {
+            if (graph.target(e) != to) continue;
+            found = true;
+            total += graph[e].flow_rate;
+        }
+        if (found) flows.emplace(std::make_pair(graph[from].key, graph[to].key), total);
+    };
+    for (std::size_t i = 0; i < getAirconKeys().size(); ++i) {
+        const auto& unit = thermal.getGraph()[unitVertex(thermal, i)];
+        const auto inlet = vertices.find(unit.in_node), ac = vertices.find(unit.key);
+        if (inlet == vertices.end() || ac == vertices.end()) continue;
+        collect(inlet->second, ac->second);
+        collect(ac->second, inlet->second);
+    }
+    return flows;
+}
+
 void AirconController::prepareAirflowForSolve(ThermalNetwork& thermalNetwork,
                                               VentilationNetwork& ventNetwork) const {
     std::optional<FlowRateMap> flows;  // DUCT_CENTRAL があるときだけ、風量を変える前の値を 1 回集める
@@ -309,7 +336,7 @@ void AirconController::prepareAirflowForSolve(ThermalNetwork& thermalNetwork,
         const auto& key = keys[unitIndex];
         auto& node = thermalNetwork.getGraph()[unitVertex(thermalNetwork, unitIndex)];
         if (!aircon::airflow::isDuctCentralModel(node)) continue;
-        if (!flows) flows = ventNetwork.collectFlowRateMap();
+        if (!flows) flows = collectProcessFlows(thermalNetwork, ventNetwork);
         const bool humidistat = aircon::humidity_control::enabled(node);
         if (!humidistat) warm_.humidityAirflowWarmRatio.erase(key);
         const double current = aircon::network_utils::getAirconProcessFlowRate(*flows, node.in_node, key);
