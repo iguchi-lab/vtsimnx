@@ -189,7 +189,10 @@ std::optional<TemperatureTrial> evaluateFanTrial(
     // 能力探索中は対象外。減速などの最終制御は内側収束後に行う。
     const bool unphysicalTemperature = ctx.constants.temperatureCalc &&
         anyUnphysicalCalcTemperature(ctx.thermal.getGraph());
-    const bool airflowChanged = ctx.constants.temperatureCalc &&
+    // A successful joint trial already solved the bounded speed row.
+    // Fixed-fan retries clear solveDuct. Keep their airflow corrections.
+    const bool projectedFan = hvacSolved && state.solveDuct && !history.reuseDryState;
+    const bool airflowChanged = !projectedFan && ctx.constants.temperatureCalc &&
         !(ctx.constants.moistEnthalpyEnabled && ctx.holdFanSpeed) &&
         aircon::airflow::increaseAirflowForCoupledSolve(
             ctx.ventilation, ctx.thermal.getGraph(), ctx.logs, logEnabled, ctx.fanSearch);
@@ -199,6 +202,8 @@ std::optional<TemperatureTrial> evaluateFanTrial(
         ? calculateTemperatureChangeByVertex(ctx.thermal.getGraph(), snap.temperature,
                                              &dominant, &signedChange)
         : 0.0;
+    if (projectedFan)
+        return TemperatureTrial{unphysicalTemperature, dominant, signedChange, rawTemperatureChange};
     // Reopen the fan solve after pressure/thermal iteration. This threshold
     // only schedules a trial. All final convergence checks still apply.
     constexpr double kFanTrialChangeK = 0.1;
