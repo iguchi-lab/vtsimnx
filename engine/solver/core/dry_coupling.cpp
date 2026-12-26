@@ -1786,25 +1786,28 @@ struct TrialCandidate {
     }
 
     double directInletFlow(const VertexProperties& ac, bool equivalent) const {
-        const auto& graph = model.vg;
+        const auto& keys = model.vent.getKeyToVertex();
+        const auto inlet = keys.find(ac.in_node), coil = keys.find(ac.key);
+        if (inlet == keys.end() || coil == keys.end()) return 0.;
         double flow = 0.;
         for (std::size_t k=0; k<ev.flows.size(); ++k) {
-            const auto& f = ev.flows[k];
             const auto [from,to] = model.plan.ventilationLinks[k];
-            const auto& a = graph[from].key;
-            const auto& b = graph[to].key;
-            const double q=thermal_moist_air::coilDutyFlow(f.volume,f.ratio,equivalent);
-            if (a==ac.in_node && b==ac.key && f.volume>0.) flow += q;
-            if (b==ac.in_node && a==ac.key && f.volume<0.) flow -= q;
+            const auto& f = ev.flows[k];
+            if (from==inlet->second && to==coil->second && f.volume>0.)
+                flow += thermal_moist_air::coilDutyFlow(f.volume,f.ratio,equivalent);
+            if (to==inlet->second && from==coil->second && f.volume<0.)
+                flow -= thermal_moist_air::coilDutyFlow(f.volume,f.ratio,equivalent);
         }
         return flow;
     }
 
     bool ductOneWay(const VertexProperties& ac, double flow) const {
         double out=0.;
-        const auto& graph=model.vg;
+        const auto& keys = model.vent.getKeyToVertex();
+        const auto coil = keys.find(ac.key);
+        if (coil == keys.end()) return false;
         for (std::size_t k=0; k<ev.flows.size(); ++k) {
-            if (graph[model.plan.ventilationLinks[k].first].key!=ac.key) continue;
+            if (model.plan.ventilationLinks[k].first!=coil->second) continue;
             const auto& f = ev.flows[k];
             if (f.volume<0.) return false;
             out+=f.volume*f.ratio;
