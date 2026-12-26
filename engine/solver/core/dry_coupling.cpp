@@ -758,7 +758,6 @@ struct Model {
     bool indexAssembly(ThermalNetwork& net, const std::vector<bool>& extra) {
         std::vector<bool> touchesVent(extra.size(), false);
         plan.extra = extra;
-        plan.row.assign(extra.size(),-1);
         pi.assign(vg.vertexCount(),-1);
         ti = pi;
         np = 0;
@@ -774,21 +773,7 @@ struct Model {
             touchesVent[plan.thermalIndex[vg.target(e)]] = true;
             plan.ventilationLinks.emplace_back(vg.source(e),vg.target(e));
         }
-        for (auto v : tg.vertices()) {
-            plan.calculated.push_back(tg[v].calc_t);
-            plan.layer.push_back(tg[v].type == "layer");
-            plan.coil.push_back(tg[v].type == "aircon");
-            if (tg[v].calc_t || extra[v]) vertexAtRow.push_back(v);
-        }
-        const auto firstWall = std::stable_partition(vertexAtRow.begin(), vertexAtRow.end(),
-            [&](Vertex v) { return touchesVent[v] || !plan.layer[v]; });
-        plan.nt = static_cast<int>(firstWall - vertexAtRow.begin());
-        for (std::size_t i = 0; i < vertexAtRow.size(); ++i)
-            plan.row[vertexAtRow[i]] = static_cast<int>(i);
-        for (auto v : vg.vertices()) {
-            const auto thermal = plan.thermalIndex[v];
-            if (touchesVent[thermal]) ti[v] = plan.row[thermal];
-        }
+        plan.indexTemperatureRows(tg, vg, touchesVent);
         return true;
     }
 

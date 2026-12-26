@@ -3,6 +3,7 @@
 #include "core/thermal/thermal_direct_internal.h"
 #include "core/thermal/thermal_edge_physics.h"
 
+#include <algorithm>
 #include <memory>
 
 namespace ThermalSolverLinearDirect::detail {
@@ -69,6 +70,25 @@ struct DryAssembly {
             airIndexed = true;
         }
         return airEdges;
+    }
+
+    void indexTemperatureRows(const Graph& tg, const Graph& vg, const std::vector<bool>& touchesVent) {
+        row.assign(tg.vertexCount(), -1);
+        for (auto v : tg.vertices()) {
+            calculated.push_back(tg[v].calc_t);
+            layer.push_back(tg[v].type == "layer");
+            coil.push_back(tg[v].type == "aircon");
+            if (tg[v].calc_t || extra[v]) vertexAtRow.push_back(v);
+        }
+        const auto firstWall = std::stable_partition(vertexAtRow.begin(), vertexAtRow.end(),
+            [&](Vertex v) { return touchesVent[v] || !layer[v]; });
+        nt = static_cast<int>(firstWall - vertexAtRow.begin());
+        for (std::size_t i = 0; i < vertexAtRow.size(); ++i)
+            row[vertexAtRow[i]] = static_cast<int>(i);
+        for (auto v : vg.vertices()) {
+            const auto thermal = thermalIndex[v];
+            if (touchesVent[thermal]) ti[v] = row[thermal];
+        }
     }
 
     // Extra HRV rows are resolved from the current configuration by the
