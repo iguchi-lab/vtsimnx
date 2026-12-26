@@ -295,7 +295,7 @@ flowchart TD
 `model="DUCT_CENTRAL"` かつ運転中の機器について、ON/OFF と能力制限が安定したあとに 1 つの目標風量を決めます。単位は風量が `m³/s`、仕様の能力が `kW` です。`Q.rtd` または `V_inner.dsgn` が無い機種は補正しません。
 
 $$
-V = V_\mathrm{inner}.\mathrm{dsgn} \times \mathrm{clamp}\left(\frac{\max(Q_\mathrm{basis},\,\mathrm{min\_process})}{Q.\mathrm{rtd}\times 1000},\, 0,\, 1\right)\quad(Q_\mathrm{basis}>0)
+V = V_\mathrm{inner}.\mathrm{dsgn} \times \mathrm{clamp}\left(\frac{\max(Q_\mathrm{basis},\,\mathrm{min\_process})}{Q.\mathrm{rtd}\times 1000},\, 0,\, 1\right)\quad(Q_\mathrm{basis}\gt 0)
 $$
 
 | 負荷 $Q_\mathrm{basis}$ | 風量 |

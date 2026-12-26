@@ -30,7 +30,7 @@
 ```math
 \begin{cases}
 u=l &\Rightarrow\ F(u)\ge0\\
-l<u<h &\Rightarrow\ F(u)=0\\
+l\lt u\lt h &\Rightarrow\ F(u)=0\\
 u=h &\Rightarrow\ F(u)\le0
 \end{cases}
 ```
@@ -80,7 +80,7 @@ $\gamma\gt 0$ [W/K] を使い、 $q$ を設定温度からのずれの分だけ�
 ```math
 \begin{aligned}
 \hat q_h&=q+\gamma(T_h-T),\qquad \hat q_c=q+\gamma(T_c-T)\\
-\Pi(q)&=\begin{cases}\min(H,\hat q_h)&\hat q_h>0\\ \max(-C,\hat q_c)&\hat q_c<0\\ 0&\text{それ以外}\end{cases}\\
+\Pi(q)&=\begin{cases}\min(H,\hat q_h)&\hat q_h\gt 0\\ \max(-C,\hat q_c)&\hat q_c\lt 0\\ 0&\text{それ以外}\end{cases}\\
 r(q)&=q-\Pi(q)=0
 \end{aligned}
 ```
