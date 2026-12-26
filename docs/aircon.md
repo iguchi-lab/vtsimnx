@@ -149,7 +149,7 @@ $$\dot{m}_{\mathrm{w}}=\rho_0\dot{V}\max(0,x_{\mathrm{in}}-x_{\mathrm{sup}})$$
 
 $$Q_{\mathrm{L}}=\dot{m}_{\mathrm{w}}h_{\mathrm{fg}}(T_{\mathrm{sup}}),\qquad Q=Q_{\mathrm{S}}+Q_{\mathrm{L}}$$
 
-標準顕熱モードでは $c_p=1006$ J/(kg·K) であり、暖房は温度差を逆にする。凝縮水量 $\dot{m}_{\mathrm{w}}$ は kg/s、蒸発潜熱 $h_{\mathrm{fg}}$ は J/kg である。上の潜熱式は湿度差から熱量へ換算する基本形であり、コイル面積法では表面状態から潜熱量を先に求める。顕熱比 $\mathrm{SHF}=Q_{\mathrm{S}}/Q$ は全熱が正の場合に定義する。
+標準顕熱モードでは $c_p=1006$ J/(kg·K) であり、暖房は温度差を逆にする。凝縮水量 $\dot m_\mathrm{w}$ は kg/s、蒸発潜熱 $h_\mathrm{fg}$ は J/kg である。上の潜熱式は湿度差から熱量へ換算する基本形であり、コイル面積法では表面状態から潜熱量を先に求める。顕熱比 $\mathrm{SHF}=Q_{\mathrm{S}}/Q$ は全熱が正の場合に定義する。
 
 湿りエンタルピー連成（`simulation.coupling.moist_enthalpy_enabled=true`）では、まず乾き空気基準の比エンタルピー差から全熱を求める。
 
