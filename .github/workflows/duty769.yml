@@ -1,0 +1,97 @@
+name: Annual input consistency
+on:
+  push:
+    branches: ["validation/839-input-check"]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    strategy:
+      matrix:
+        sample: [1,2,3,4,5,6]
+    env:
+      PYTHONPATH: .:engine
+      PYTHONHASHSEED: 0
+      OMP_NUM_THREADS: 1
+      OPENBLAS_NUM_THREADS: 1
+      MKL_NUM_THREADS: 1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          name: pinned-tokyo-weather
+          run-id: 50784201444
+          github-token: ${{ github.token }}
+          path: .
+      - run: |
+          python -m pip install '.[dev,engine]'
+          python - <<'PY'
+          from scripts.paired_tokyo import verify_weather
+          from scripts.verify_tokyo_matrix import prepare, tokyo_annual
+          from pathlib import Path
+          import numpy as np, pandas as pd, json, gzip, hashlib
+          verify_weather()
+          cpu=next(s.split(":",1)[1].strip() for s in Path("/proc/cpuinfo").read_text().splitlines() if s.startswith("model name"))
+          weather=tokyo_annual.weather()
+          model=prepare(weather,"ac4",6,1)
+          sim=model["simulation"]
+          sim.setdefault("coupling",{})["moist_enthalpy_enabled"]=True
+          sim.setdefault("log",{})["verbosity"]=0
+          data=json.dumps(model,ensure_ascii=False,allow_nan=False).encode()
+          digest=hashlib.sha256(data).hexdigest()
+          print("INPUT",cpu,digest,len(data),flush=True)
+          with gzip.open("sample-${{ matrix.sample }}.gz","wt",compresslevel=2) as f:
+              json.dump([cpu,digest,np.__version__,pd.__version__,weather.to_dict(orient="list"),model],f,ensure_ascii=False,allow_nan=False)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sample-${{ matrix.sample }}
+          path: sample-*.gz
+          retention-days: 1
+  compare:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: sample-*
+          merge-multiple: true
+      - run: |
+          python - <<'PY'
+          from pathlib import Path
+          import json,gzip,collections
+          def diff(a,b,p,changes):
+              if a==b: return
+              if isinstance(a,dict) and isinstance(b,dict) and a.keys()==b.keys():
+                  name=str(a.get("key",""))[:60]
+                  for k in a: diff(a[k],b[k],p+"/"+name+":"+k,changes)
+              elif isinstance(a,list) and isinstance(b,list) and len(a)==len(b):
+                  if a and type(a[0]) in (float,int) and all(isinstance(x,(float,int)) for x in a+b):
+                      d=[abs(x-y) for x,y in zip(a,b) if x!=y]
+                      changes.append((p,len(d),max(d)))
+                  else:
+                      for i,(x,y) in enumerate(zip(a,b)): diff(x,y,p+"["+str(i)+"]",changes)
+              else:
+                  changes.append((p,1,abs(a-b) if isinstance(a,(float,int)) and isinstance(b,(float,int)) else "other"))
+          seen=set()
+          for file in sorted(Path(".").glob("sample-*.gz")):
+              with gzip.open(file,"rt") as f: cpu,digest,np,pd,w,m=json.load(f)
+              print("SAMPLE",cpu,digest,np,pd)
+              if digest in seen: continue
+              if not seen: w0,m0=w,m
+              seen.add(digest)
+              for a,b,label in ((w0,w,"weather"),(m0,m,"model")):
+                  changes=[]
+                  diff(a,b,label,changes)
+                  print("DIFF",label,len(changes),sum(c[1] for c in changes),max((c[2] for c in changes if c[2]!="other"),default=0),collections.Counter(c[0].split(":")[-1] for c in changes).most_common(12))
+                  print("EXAMPLES",str(changes[:4])[:550])
+          print("DISTINCT",len(seen))
+          PY
