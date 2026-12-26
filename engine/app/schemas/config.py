@@ -5,7 +5,7 @@ OpenAPI に主要構造を出しつつ、未知キーは extra="allow" + 明示�
 """
 from __future__ import annotations
 
-from typing import Any, Literal, Sequence, Union
+from typing import Any, Literal, Sequence, TypeGuard, Union
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -857,7 +857,7 @@ def format_field_path(parts: Sequence[Any]) -> str:
     return out or "config"
 
 
-def _is_model_list(value: Any) -> bool:
+def _is_model_list(value: Any) -> TypeGuard[list[BaseModel]]:
     """モデルの配列か。時系列の数値を1要素ずつ調べないよう、先頭の要素で判定する。"""
     return isinstance(value, list) and bool(value) and isinstance(value[0], BaseModel)
 
