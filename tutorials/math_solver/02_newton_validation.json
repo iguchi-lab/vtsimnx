@@ -1,0 +1,24 @@
+{
+  "validation_date_jst": "2026-12-27",
+  "execution": "Fresh Python process with IPython inline output capture",
+  "Colab_browser_execution": false,
+  "source": {
+    "repository_base_commit": "471417cbf83a8c5be1805cad24a4eefe609b8c50",
+    "source": "docs/math/01_newton.md",
+    "source_blob_sha": "8473273e83435df6a18d359ee123e2ea26aa6b6e",
+    "source_text_sha256": "e1de7851ab51af612dfc9cfc03aebcae75aaae74f29a759df2989900723de8e5"
+  },
+  "notebook_sha256": "1668a17b9f53adff030741c32b9549bd4d9fdc964a41259f4e13f37a67dcabb7",
+  "code_cells": 12,
+  "random_flow_cases": 120,
+  "initial_sweep_solves": 60,
+  "Armijo_sweep_success": 30,
+  "full_sweep_success": 20,
+  "max_pressure_error_Pa": 3.1447644488480364e-10,
+  "max_flow_residual_m3s": 8.828660025272939e-12,
+  "max_jacobian_difference": 2.111255614778429e-11,
+  "signed_root_full_step": "iteration limit",
+  "signed_root_Armijo_updates": 1,
+  "singular_update": "singular Jacobian",
+  "all_assertions_passed": true
+}
