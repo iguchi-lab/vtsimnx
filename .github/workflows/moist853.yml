@@ -1,0 +1,55 @@
+name: Phase reversal checks
+on:
+  push:
+    branches: ["verify/853-moist-density"]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  phase:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      PYTHONPATH: .:engine
+      PYTHONHASHSEED: 0
+      OPENBLAS_NUM_THREADS: 1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          name: solver-release
+          run-id: 51953552581
+          github-token: ${{ github.token }}
+          path: binaries/main
+      - uses: actions/download-artifact@v4
+        with:
+          name: solver-release
+          run-id: 51934602126
+          github-token: ${{ github.token }}
+          path: binaries/base
+      - uses: actions/download-artifact@v4
+        with:
+          name: measure848
+          run-id: 51953840952
+          github-token: ${{ github.token }}
+          path: binaries/head
+      - run: |
+          chmod +x binaries/{base,main,head}/vtsimnx_solver
+          python -m pip install ".[dev,engine]"
+          python - <<'PY'
+          from pathlib import Path
+          p=Path('scripts/phase_reversals.py')
+          s=p.read_text()
+          pos=s.index('        if p.returncode:')
+          s=s[:pos]+'''        if exe.parent.name == "head":
+                      m=list(map(int,p.stderr.split(b"M848 ")[-1].splitlines()[0].split()))
+                      print("DENSITY853",mode,m[10],m[38],m[52],flush=True)
+                      if mode=="moist":
+                          assert m[52]==0
+          '''+s[pos:]
+          p.write_text(s)
+          PY
+          python -m scripts.phase_reversals
