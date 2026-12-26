@@ -550,7 +550,7 @@ bool validateCurrentState(ThermalNetwork& network,
         acceptance.constantRows = &ctx.system.constantRows;
     detail::postprocessAndReport(network, graph, topo, graph.vertexCount(), n,
         constants, "accepted-state", logFile, std::chrono::high_resolution_clock::now(), ctx.stats,
-        &acceptance);
+        &acceptance, true, acceptance.constantRows);
     if (maxDefectKOut) *maxDefectKOut = acceptance.defectK;
     if (!network.getLastThermalConverged()) return false;
     for (size_t i = 0; i < topo.fixedRowAirconVertex.size(); ++i) {

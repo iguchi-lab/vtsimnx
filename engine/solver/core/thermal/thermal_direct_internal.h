@@ -123,7 +123,7 @@ struct ConstantRowPlan {
     std::vector<RhsTerm> rhsTerms;
 
     // 熱収支の確認用。グラフの枝の順に、単純な熱伝導枝は係数と両端だけを持ち、
-    // それ以外（移流・発熱・応答・湿り容量）は edge を毎回評価する。無効な枝は含めない。
+    // それ以外（移流・発熱・応答・湿り容量）は edge を毎回評価する。無効な枝の熱流もゼロに戻す。
     struct BalanceEdge {
         double conductance = 0.0;
         std::uint32_t source = 0;
@@ -352,7 +352,7 @@ struct AcceptanceDefect {
 // storeBreakdown=false: 熱収支（rmse/max）と required_heat_w だけを求め、edge の出力用内訳
 // （heat_rate）は更新しない。内訳は採用状態の validateCurrentState
 // （acceptance 非 null。常に storeBreakdown=true として扱う）で一度だけ確定する。
-// balancePlan は、現在の枝の有効・無効に対応する控えがあるときだけ渡す（内訳を更新しない場合に使う）。
+// balancePlan は、現在の枝の有効・無効に対応する控えがあるときだけ渡す。内訳更新時は全枝を含む控えに限る。
 void postprocessAndReport(ThermalNetwork& network,
                           Graph& graph,
                           const TopologyCache& topo,
@@ -366,13 +366,6 @@ void postprocessAndReport(ThermalNetwork& network,
                           AcceptanceDefect* acceptance = nullptr,
                           bool storeBreakdown = true,
                           const ConstantRowPlan* balancePlan = nullptr);
-
-// 採用状態の熱収支を対角係数で正規化した温度欠損 [K] の最大。
-// balance は固定温度行の残差を空調側へ移した後の熱収支ベクトル。
-double maxNormalizedTemperatureDefectK(const Graph& graph,
-                                       const TopologyCache& topo,
-                                       const std::vector<double>& balance,
-                                       const ConstantRowPlan* constantRows = nullptr);
 
 } // namespace ThermalSolverLinearDirect::detail
 
