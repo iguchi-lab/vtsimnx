@@ -160,7 +160,8 @@ struct Model {
         std::unique_ptr<HumidityNetwork> scratch;
         HumidityNetwork& network;
         HumidityNetworkTerms& terms;
-        std::vector<double> base, storage;
+        std::vector<double>& base; // fixed boundary values shared by all candidates of this trial
+        std::vector<double> storage;
         double dt, tolerance;
         bool densityDependent;
         const std::vector<double>* appliedPhaseHeat = nullptr;
@@ -169,6 +170,7 @@ struct Model {
                         HumidityNetwork* existing)
             : scratch(existing ? nullptr : std::make_unique<HumidityNetwork>()),
               network(existing ? *existing : *scratch), terms(network.termsBuffer()),
+              base(network.humiditySolverContext().xIterate),
               dt(constants.timestep), tolerance(constants.humiditySolverTolerance),
               densityDependent(constants.ventilationMoistDensity), view(static_cast<const ThermalNetwork&>(thermal).nodeStateView()) {}
     };
@@ -577,12 +579,11 @@ struct Model {
                 if (!recoveryPhaseSet(y,out,out.wetRecovery)) return false;
             }
             if (!recoveryFixedHumidity(y,out,fixed)) return false;
-            ctx.xIterate=water->base; // fixed boundaries and the accepted history
             const auto stats=core::humidity::solveHumidityImplicitStep(
                 tg,water->terms,water->dt,water->tolerance,ctx,fixed.empty() ? nullptr : &fixed);
             if (!stats.converged || !ctx.solver) return false;
             result.humidities=static_cast<int>(water->terms.updateVertices.size());
-            out.humidity=water->base;
+            if (iter>0) out.humidity=water->base;
             for (auto v : water->terms.updateVertices) out.humidity[v]=ctx.xSolved[v];
             if (!reducedCooling.empty()) {
                 std::vector<core::humidity::CoolingWaterUnit> units;

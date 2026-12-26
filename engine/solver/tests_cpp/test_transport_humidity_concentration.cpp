@@ -82,6 +82,30 @@ int main() {
         VentilationNetwork vent;
         HumidityNetwork humidity;
         HumidityNetworkTerms terms;
+        auto room = makeNode("Z");
+        room.calc_x = true;
+        const auto z = thermal.addNode(room);
+        auto coil = makeNode("A");
+        coil.type = "aircon";
+        coil.v = 0.;
+        const auto a = thermal.addNode(coil);
+        const auto view = static_cast<const ThermalNetwork&>(thermal).nodeStateView();
+        auto& unit = thermal.getGraph()[a];
+        unit.current_mode = AirconRequestedMode::Cooling;
+        unit.aircon_moisture_removal_kg_s = 0.001;
+        for (bool wet : {false, true, false}) {
+            unit.on = wet;
+            humidity.buildTerms(view, vent, terms);
+            const auto expected = wet ? std::vector<Vertex>{z} : std::vector<Vertex>{a, z};
+            if (terms.updateVertices != expected)
+                throw std::runtime_error("humidity order must track changing supply boundaries");
+        }
+    }
+    {
+        ThermalNetwork thermal;
+        VentilationNetwork vent;
+        HumidityNetwork humidity;
+        HumidityNetworkTerms terms;
         const auto a = thermal.addNode(makeNode("A"));
         const auto b = thermal.addNode(makeNode("B"));
         const auto c = thermal.addNode(makeNode("C"));

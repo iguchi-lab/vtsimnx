@@ -163,6 +163,8 @@ private:
     mutable std::vector<Edge> moistureEdges_;
     mutable CondensationCandidates condensationCandidates_;
     mutable std::vector<Vertex> moistureNodes_;
+    // Stable candidate order only. Aircon operating states are read on each trial.
+    mutable std::vector<Vertex> humidityRowOrder_, airconNodes_;
     // Thermal vertex indices in ventilation edge order. No flow or enabled state is cached.
     struct VentEndpoints { Vertex from, to; std::size_t pair; };
     // Each unordered pair has one adjacency slot and two directed inflow

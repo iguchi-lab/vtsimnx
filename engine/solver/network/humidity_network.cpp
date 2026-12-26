@@ -254,14 +254,12 @@ void HumidityNetwork::selectHumidityRows(const Graph& tGraph, const Graph& vGrap
                                          const std::vector<HumidityBranchFlow>* trialFlows) const {
     // 除湿時だけ supplyX を固定。暖房・停止・乾きコイルは同じ線形系で
     // 混合湿度を解き、還気循環による水分の消失を防ぐ。
-    for (Vertex v : moistureNodes_) {
-        if (!humiditySolveNode(tGraph[v])) continue;
-        removeAirconPressureRoundoff(tGraph[v], vGraph, v, terms, trialFlows);
-        terms.updateVertices.push_back(v);
-    }
-    std::sort(terms.updateVertices.begin(), terms.updateVertices.end(), [&](Vertex a, Vertex b) {
-        return tGraph[a].key < tGraph[b].key;
-    });
+    // Keep the graph order for corrections that affect both ends of a flow.
+    for (Vertex v : airconNodes_)
+        if (airconHumidityPassthrough(tGraph[v]))
+            removeAirconPressureRoundoff(tGraph[v], vGraph, v, terms, trialFlows);
+    for (Vertex v : humidityRowOrder_)
+        if (humiditySolveNode(tGraph[v])) terms.updateVertices.push_back(v);
 }
 
 void HumidityNetwork::ensureNodeIndex(ConstNodeStateView nodeState) const {
@@ -311,6 +309,7 @@ void HumidityNetwork::ensureNodeIndex(ConstNodeStateView nodeState) const {
 // 条件はどれも計算中に変わらないので、グラフが変わったときだけ集め直す。
 void HumidityNetwork::rebuildMoistureNodes(const Graph& nodes, const Graph& vent) const {
     const auto count = nodes.vertexCount();
+    airconNodes_.clear();
     std::vector<char> used(count, 0);
     const auto mark = [&](const std::string& key) -> Vertex {
         const auto it = nodeKeyToVertex.find(key);
@@ -334,6 +333,7 @@ void HumidityNetwork::rebuildMoistureNodes(const Graph& nodes, const Graph& vent
         const auto& n = nodes[v];
         if (n.calc_x || n.v != 0.0 || n.moisture_capacity != 0.0) used[v] = 1;
         if (n.type == "aircon") {
+            airconNodes_.push_back(v);
             used[v] = 1;
             mark(n.set_node);
             mark(n.in_node);
@@ -341,4 +341,8 @@ void HumidityNetwork::rebuildMoistureNodes(const Graph& nodes, const Graph& vent
     }
     moistureNodes_.clear();
     for (size_t v = 0; v < used.size(); ++v) if (used[v]) moistureNodes_.push_back(static_cast<Vertex>(v));
+    humidityRowOrder_ = moistureNodes_;
+    std::sort(humidityRowOrder_.begin(), humidityRowOrder_.end(), [&](Vertex a, Vertex b) {
+        return nodes[a].key < nodes[b].key;
+    });
 }
