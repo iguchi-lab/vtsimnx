@@ -28,10 +28,8 @@ inline LatentCouplingMode latentCouplingModeFromConstants(const SimulationConsta
 }
 
 inline bool latentCouplingActive(const SimulationConstants& c) {
-    if (!(c.humidityCalc && c.temperatureCalc && c.moistureCouplingEnabled)) {
-        return false;
-    }
-    return latentCouplingModeFromConstants(c) == LatentCouplingMode::FromPhaseChange;
+    return latentCouplingModeFromConstants(c) == LatentCouplingMode::FromPhaseChange &&
+           c.humidityCalc && c.temperatureCalc && c.moistureCouplingEnabled;
 }
 
 void runInnerCoupling(InnerCouplingContext& ctx,
@@ -46,7 +44,6 @@ void runInnerCoupling(InnerCouplingContext& ctx,
 // moistureCouplingEnabled=false 時: 外側ループごとに1回だけ湿気を更新する。
 void runDecoupledHumidityStep(InnerCouplingContext& ctx,
                               const detail::TimestepInitialState& initial,
-                              std::size_t outerIteration,
-                              detail::SeparatedHeatSources* heatSources = nullptr);
+                              std::size_t outerIteration);
 
 } // namespace simulation

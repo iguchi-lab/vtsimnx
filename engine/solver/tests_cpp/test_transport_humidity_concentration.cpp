@@ -493,7 +493,12 @@ int main() {
             expectNear(terms.outSum[roomV], .02 * scale * 1.2, 1e-15, "room outflow is rebuilt");
             expectNear(reused.vaporGeneration[roomV], 1e-5 * scale, 1e-18, "room generation is rebuilt");
             if (reused.storage[index.at("store")] == 0.) throw std::runtime_error("stored moisture was omitted");
-            humidity.setLastMoistureBalance(reused);
+            const auto* evaluatedData = reused.residual.data();
+            const auto expectedResidual = reused.residual;
+            humidity.commitEvaluatedBalance();
+            if (humidity.lastMoistureBalance().residual.data() != evaluatedData ||
+                humidity.lastMoistureBalance().residual != expectedResidual)
+                throw std::runtime_error("accepted balance was not transferred intact");
             const auto lastResidual = humidity.lastMoistureBalance().residual;
             core::humidity::evaluateMoistureBalanceTerms(graph, terms, xN, 0., reused);
             if (reused.residual != std::vector<double>(nodes.size(), 0.) ||
@@ -897,7 +902,9 @@ int main() {
         std::vector<double> latent(static_cast<size_t>(tG.vertexCount()), 0.0);
         auto& raw = humidity.evaluationWorkspace().latentHeat;
         simulation::detail::evaluatePhaseChangeHeat(tG, bal, raw);
-        simulation::detail::updateLatentFromPhaseChange(tG, bal, 1.0, latent);
+        const auto update = simulation::detail::relaxLatentHeat(raw, 1.0, latent);
+        expectNear(update.change, std::abs(raw[iMat]), 0., "raw change at material");
+        expectNear(update.defect, 0., 0., "unrelaxed latent defect");
         if (raw != latent) throw std::runtime_error("raw phase-change heat differs");
         expectNear(latent[iRoom], 0.0, 0.0, "air node gets no phase-change latent");
         const double mPhaseMat = -bal.materialPhaseChange[iMat];
@@ -954,7 +961,9 @@ int main() {
             throw std::runtime_error("MAT should lose vapor (evaporation)");
         }
         std::vector<double> latent(static_cast<size_t>(tG.vertexCount()), 0.0);
-        simulation::detail::updateLatentFromPhaseChange(tG, bal, 1.0, latent);
+        auto& raw = humidity.evaluationWorkspace().latentHeat;
+        simulation::detail::evaluatePhaseChangeHeat(tG, bal, raw);
+        simulation::detail::relaxLatentHeat(raw, 1.0, latent);
         expectNear(latent[iRoom], 0.0, 0.0, "air node no phase latent");
         const double mPhaseMat = -bal.materialPhaseChange[iMat];
         expectNear(latent[iMat],
@@ -1015,13 +1024,32 @@ int main() {
         }
 
         std::vector<double> latent(static_cast<size_t>(tG.vertexCount()), 123.0);
-        simulation::detail::updateLatentFromPhaseChange(tG, bal, 1.0, latent);
+        auto& raw = humidity.evaluationWorkspace().latentHeat;
+        simulation::detail::evaluatePhaseChangeHeat(tG, bal, raw);
+        simulation::detail::relaxLatentHeat(raw, 1.0, latent);
         for (double q : latent) {
             expectNear(q, 0.0, 0.0, "phase-change latent must be zero without materials");
         }
     }
 
     // ------------------------------------------------------------------
+    // A late sign reversal also limits the earlier endpoint.
+    {
+        std::vector<double> applied{4., -6.};
+        const std::vector<double> raw{8., 2.};
+        const auto u = simulation::detail::relaxLatentHeat(raw, 1., applied);
+        expectNear(applied[0], 6., 0., "network-wide damping");
+        expectNear(applied[1], -2., 0., "damped reversal");
+        expectNear(u.change, 8., 0., "raw delta retained");
+        expectNear(u.scale, 8., 0., "latent tolerance scale");
+        expectNear(u.defect, 4., 0., "first-pass defect");
+        expectNear(u.appliedAbsW, 8., 0., "sum of absolute applied heat");
+        if (u.unchanged) throw std::runtime_error("changed heat forbids reuse");
+        const auto held = simulation::detail::relaxLatentHeat(raw, 0., applied);
+        if (!held.unchanged || held.change != 4. || held.defect != 4.)
+            throw std::runtime_error("held heat still requires raw convergence");
+    }
+
     // 6) concentration: deposition OFF (beta=0) + generation only
     //    k2==0 分岐: c(t+dt) = c(t) + (m/V) * dt
     // ------------------------------------------------------------------

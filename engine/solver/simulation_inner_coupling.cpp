@@ -67,7 +67,7 @@ using detail::logInnerCouplingMaxIteration;
 using detail::logInnerCouplingNotNeeded;
 using detail::logPressureFallbackStop;
 using detail::makeSharedNodeStateArgs;
-using detail::maxAbsLatentHeatChange;
+using detail::LatentUpdate;
 using detail::relaxHumidityByVertex;
 using detail::relaxTemperatureByVertex;
 using detail::anyUnphysicalCalcHumidity;
@@ -75,7 +75,6 @@ using detail::couplingTemperatureRelaxation;
 using detail::couplingTemperatureTol;
 using detail::needsInnerCoupledIteration;
 using detail::restoreWPrevToGraph;
-using detail::updateLatentFromPhaseChange;
 using detail::CoupledDelta;
 
 std::string invalidStateDetail(const Graph& graph, bool temperature) {
@@ -92,45 +91,6 @@ std::string invalidStateDetail(const Graph& graph, bool temperature) {
         }
     }
     return "unknown node";
-}
-
-double maxAbsVector(const std::vector<double>& v) {
-    double m = 0.0;
-    for (double x : v) m = std::max(m, std::abs(x));
-    return m;
-}
-
-double sumAbs(const std::vector<double>& v) {
-    double s = 0.0;
-    for (double x : v) s += std::abs(x);
-    return s;
-}
-
-double applyLatentHeatSources(LatentCouplingMode mode,
-                              InnerCouplingContext& ctx,
-                              SeparatedHeatSources& heatSources,
-                              const std::vector<double>& xN,
-                              double dt,
-                              double latentRelaxation,
-                               std::vector<double>* rawOut = nullptr) {
-    if (mode == LatentCouplingMode::Disabled) {
-        std::fill(heatSources.humidityLatent.begin(), heatSources.humidityLatent.end(), 0.0);
-        composeHeatSourcesIntoGraph(ctx.thermal.getGraph(), heatSources);
-        return 0.0;
-    }
-    auto& workspace = ctx.humidity.evaluationWorkspace();
-    auto& terms = workspace.terms;
-    auto& bal = workspace.balance;
-    const auto shared = makeSharedNodeStateArgs(ctx.thermal);
-    ctx.humidity.buildTerms(shared.nodeState, ctx.ventilation, terms);
-    core::humidity::evaluateMoistureBalanceTerms(
-        ctx.thermal.getGraph(), terms, xN, dt, bal);
-    ctx.humidity.setLastMoistureBalance(bal);
-    updateLatentFromPhaseChange(
-        ctx.thermal.getGraph(), bal, latentRelaxation, heatSources.humidityLatent, rawOut,
-        ctx.constants.moistEnthalpyEnabled ? &terms : nullptr);
-    composeHeatSourcesIntoGraph(ctx.thermal.getGraph(), heatSources);
-    return sumAbs(heatSources.humidityLatent);
 }
 
 // A room-level tolerance may leave unequal moisture transfer at the two
@@ -479,44 +439,31 @@ bool solveCoupledTrial(InnerCouplingContext& ctx, detail::InnerCouplingState& st
 }
 
 
-struct LatentUpdate {
-    std::vector<double> previous;
-    std::vector<double> raw;
-};
-
-LatentUpdate updateTrialLatent(InnerCouplingContext& ctx, detail::InnerCouplingState& state,
-                               SeparatedHeatSources& heatSources,
-                               const detail::TimestepInitialState& initial,
-                               LatentCouplingMode latentMode, double dt,
-                               bool latentActive, bool humidityActive) {
-    LatentUpdate update{heatSources.humidityLatent, {}};
-    if (!latentActive) {
-        std::fill(heatSources.humidityLatent.begin(), heatSources.humidityLatent.end(), 0.0);
-        composeHeatSourcesIntoGraph(ctx.thermal.getGraph(), heatSources);
-        state.lastLatentAppliedW = 0.0;
-    } else if (humidityActive) {
-        state.lastLatentAppliedW = applyLatentHeatSources(
-            latentMode,
-            ctx,
-            heatSources,
-            initial.humidityX,
-            dt,
-            ctx.constants.latentRelaxation, &update.raw);
-    } else {
-        composeHeatSourcesIntoGraph(ctx.thermal.getGraph(), heatSources);
-        state.lastLatentAppliedW = sumAbs(heatSources.humidityLatent);
-    }
+LatentUpdate updateTrialLatent(InnerCouplingContext& ctx, SeparatedHeatSources& heatSources,
+                               const detail::TimestepInitialState& initial, bool latentActive) {
+    // Disabled attempts start with zero latent heat. The scheduled sources
+    // have already been composed before the trial, including condensation.
+    if (!latentActive) return {};
+    auto& workspace = ctx.humidity.evaluationWorkspace();
+    auto& terms = workspace.terms;
+    auto& bal = ctx.humidity.moistureBalanceBuffer();
+    auto& graph = ctx.thermal.getGraph();
+    ctx.humidity.buildTerms(makeSharedNodeStateArgs(ctx.thermal).nodeState, ctx.ventilation, terms);
+    core::humidity::evaluateMoistureBalanceTerms(
+        graph, terms, initial.humidityX, ctx.constants.timestep, bal);
+    detail::evaluatePhaseChangeHeat(graph, bal, workspace.latentHeat,
+                                    ctx.constants.moistEnthalpyEnabled ? &terms : nullptr);
+    const auto update = detail::relaxLatentHeat(
+        workspace.latentHeat, ctx.constants.latentRelaxation, heatSources.humidityLatent);
+    composeHeatSourcesIntoGraph(graph, heatSources);
     return update;
 }
 
-
 CoupledDelta measureTrialChanges(InnerCouplingContext& ctx, detail::InnerCouplingState& state,
                                  detail::CouplingObserver& observer, TemperatureTrial& trial,
-                                 double rawHumidityChange, bool humidityActive, bool latentActive,
-                                 const LatentUpdate& latent, const SeparatedHeatSources& heatSources) {
+                                 double rawHumidityChange, bool humidityActive,
+                                 const LatentUpdate& latent) {
     const auto& snap = state.snap;
-    const auto& latentPrev = latent.previous;
-    const auto& latentRaw = latent.raw;
     CoupledDelta delta{};
     if (ctx.constants.pressureCalc) {
         delta.pressureChange =
@@ -537,12 +484,8 @@ CoupledDelta measureTrialChanges(InnerCouplingContext& ctx, detail::InnerCouplin
     }
     state.history.humidityPending = ctx.constants.moistEnthalpyEnabled && humidityActive &&
         delta.humidityChange >= detail::couplingHumidityTol(ctx.constants);
-    if (latentActive) {
-        delta.latentHeatChange = std::max(maxAbsLatentHeatChange(latentPrev, heatSources.humidityLatent),
-                                          maxAbsLatentHeatChange(latentPrev, latentRaw));
-        delta.latentHeatScale =
-            std::max({maxAbsVector(latentPrev), maxAbsVector(heatSources.humidityLatent), maxAbsVector(latentRaw)});
-    }
+    delta.latentHeatChange = latent.change;
+    delta.latentHeatScale = latent.scale;
     return delta;
 }
 
@@ -722,7 +665,7 @@ bool pressureSettledForHumidity(const InnerCouplingContext& ctx, const detail::I
 void updateConvergencePredictors(InnerCouplingContext& ctx, detail::InnerCouplingState& state,
                                  CoupledDelta& delta, bool humidityActive, bool latentActive,
                                  bool humidityDependentCapacity, bool pressureSettled, double rawHumidityChange,
-                                 const std::vector<double>& latentRaw, const SeparatedHeatSources& heatSources) {
+                                 double latentDefect) {
     // 熱→湿気の順に1回解いた結果が確定しているか（仕様書 第6章 §4）。
     // - 圧力が固定、または湿度に依存しない圧力・温度の連成解が確定
     // - 温度・湿度とも緩和なし（1回目の解がそのまま採用されている）
@@ -737,8 +680,7 @@ void updateConvergencePredictors(InnerCouplingContext& ctx, detail::InnerCouplin
         bool latentSettled = true;
         if (latentActive) {
             const double tol = detail::couplingLatentTolW(ctx.constants, delta.latentHeatScale);
-            latentSettled = delta.latentHeatChange <= tol &&
-                (latentRaw.empty() || maxAbsLatentHeatChange(latentRaw, heatSources.humidityLatent) <= tol);
+            latentSettled = delta.latentHeatChange <= tol && latentDefect <= tol;
         }
         delta.firstPassExact = latentSettled;
     }
@@ -754,8 +696,7 @@ void updateConvergencePredictors(InnerCouplingContext& ctx, detail::InnerCouplin
 
 void runDecoupledHumidityStep(InnerCouplingContext& ctx,
                               const detail::TimestepInitialState& initial,
-                              std::size_t outerIteration,
-                              detail::SeparatedHeatSources* heatSources) {
+                              std::size_t outerIteration) {
     if (!(ctx.constants.humidityCalc && !ctx.constants.moistureCouplingEnabled)) {
         return;
     }
@@ -804,17 +745,6 @@ void runDecoupledHumidityStep(InnerCouplingContext& ctx,
             throw Error(ErrorCode::HumidityNotConverged,
                         hrvFailure(ctx, humMeta, false, true, true, pass + 1));
     }
-    if (heatSources != nullptr && latentCouplingActive(ctx.constants)) {
-        const size_t nV = static_cast<size_t>(ctx.thermal.getGraph().vertexCount());
-        detail::ensureHeatSourceVectors(*heatSources, nV);
-        applyLatentHeatSources(
-            latentCouplingModeFromConstants(ctx.constants),
-            ctx,
-            *heatSources,
-            initial.humidityX,
-            static_cast<double>(ctx.constants.timestep),
-            ctx.constants.latentRelaxation);
-    }
 }
 
 void runInnerCoupling(InnerCouplingContext& ctx,
@@ -834,10 +764,8 @@ void runInnerCoupling(InnerCouplingContext& ctx,
     auto* metrics = ctx.metrics;
     const bool latentActive = latentCouplingActive(ctx.constants);
     const bool hasRecovery = hrv::hasRecovery(ctx.thermal);
-    const LatentCouplingMode latentMode = latentCouplingModeFromConstants(ctx.constants);
     const bool humidityDependentCapacity = capacityDependsOnHumidity(ctx);
     const std::size_t minCouplingIters = forceMinTwoCouplingIters ? 2 : 1;
-    const double dt = static_cast<double>(ctx.constants.timestep);
 
     const size_t nV = static_cast<size_t>(ctx.thermal.getGraph().vertexCount());
     detail::ensureHeatSourceVectors(heatSources, nV);
@@ -902,16 +830,13 @@ void runInnerCoupling(InnerCouplingContext& ctx,
             rawHumidityChange = *change;
         }
 
-        // 湿気更新＋緩和の直後に latent を更新。湿度未更新の内側パスでは持ち越し値を維持。
-        const auto latent = updateTrialLatent(ctx, state, heatSources, initial, latentMode,
-                                              dt, latentActive, humidityActive);
-        const auto& latentPrev = latent.previous;
-        const auto& latentRaw = latent.raw;
+        const auto latent = updateTrialLatent(ctx, heatSources, initial, latentActive);
+        state.lastLatentAppliedW = latent.appliedAbsW;
 
         // Valid only within this fixed-control inner loop. Newton excludes
         // moist enthalpy. Even a tiny change to latent forcing requires a solve.
         history.reuseDryState = !ctx.constants.ventilationMoistDensity && (hvacSolved || history.reuseDryState) && humidityActive &&
-            !ctx.constants.moistEnthalpyEnabled && latentPrev == heatSources.humidityLatent;
+            !ctx.constants.moistEnthalpyEnabled && latent.unchanged;
         const bool humidityChanged = rawHumidityChange > 1e-10;
         if (humidityDependentCapacity && humidityChanged) history.reuseDryState = false;
         // An active duct limit depends on return humidity in both modes.
@@ -920,13 +845,13 @@ void runInnerCoupling(InnerCouplingContext& ctx,
             state.newton = detail::InnerCouplingState::NewtonTrial::Ready;
         }
         auto delta = measureTrialChanges(ctx, state, observer, *trial, rawHumidityChange,
-                                          humidityActive, latentActive, latent, heatSources);
+                                          humidityActive, latent);
 
         const bool hrvSettled = recoveryBoundarySettled(ctx, state, hasRecovery, humidityActive, loopMeta);
 
         const bool pressureSettled = pressureSettledForHumidity(ctx, state, hvacSolved, hrvSettled);
         updateConvergencePredictors(ctx, state, delta, humidityActive, latentActive,
-                                    humidityDependentCapacity, pressureSettled, rawHumidityChange, latentRaw, heatSources);
+                                    humidityDependentCapacity, pressureSettled, rawHumidityChange, latent.defect);
         delta.firstPassExact |= exactReducedMoistTrial(ctx, state, mode, hvacSolved, humidityActive, latentActive);
 
         const InnerCouplingEval eval = evaluateInnerCoupling(
