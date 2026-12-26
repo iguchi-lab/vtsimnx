@@ -38,13 +38,13 @@ r(p)=K_1\sqrt{2-p}-K_2\sqrt{p+1}=0,\qquad K_i=(\alpha A)_i\sqrt{2/\rho_0}
 
 ## 3. 歩幅を縮める（直線探索）
 
-一次近似が合うのは近くだけです。更新量が大きすぎると、かえって解から離れます。そこで $y_{k+1}=y_k+\alpha\,\Delta y$ とし、 $\alpha=1$ から始めて、残差が十分に減るまで半分にしていきます。
+一次近似が合うのは近くだけです。更新量が大きすぎると、かえって解から離れます。そこで $y_{k+1}=y_k+\alpha \Delta y$ とし、 $\alpha=1$ から始めて、残差が十分に減るまで半分にしていきます。
 
 vtsimnx には Newton 型の計算が 2 つあり、減ったかどうかの判定が違います。
 
 | 計算 | 残差の大きさ | 採用条件 | 半減の上限 |
 |---|---|---|---|
-| 圧力だけの計算（[2](02_gauss_newton_lm.md)） | $f=\frac12\lVert r\rVert_2^2$ | Armijo 条件 $f(y+\alpha\Delta y)\le f(y)+10^{-4}\alpha\,g$。 $g=-\lVert J\Delta y\rVert_2^2$ は $f$ の方向微分 | 30 回 |
+| 圧力だけの計算（[2](02_gauss_newton_lm.md)） | $f=\frac12\lVert r\rVert_2^2$ | Armijo 条件 $f(y+\alpha\Delta y)\le f(y)+10^{-4}\alpha g$。 $g=-\lVert J\Delta y\rVert_2^2$ は $f$ の方向微分 | 30 回 |
 | 圧力・温度・湿度の同時求解（[3](03_ptx.md)） | $N=\max(\lVert r_m\rVert_\infty/10^{-9},\ \lVert r_h\rVert_\infty/10^{-5})$ | $N$ が元の値より小さい | $\alpha\ge 2^{-16}$ |
 
 同時求解では、空気の収支 $r_m$ [kg/s] と熱などの収支 $r_h$ [W] で単位が違います。それぞれの許容値で割ってから比べるので、 $N\le1$ がそのまま「両方とも許容内」を意味します。

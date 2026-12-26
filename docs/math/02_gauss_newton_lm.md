@@ -22,7 +22,7 @@ $\dot m/\rho_0$ で書くのは、許容値を m³/s のまま使うためです
 
 ### ヤコビ行列の構造
 
-接続行列を $B$（枝 $e$ の始点で +1、終点で −1）とすると、 $z=B^{\mathsf T}p+\text{定数}$、 $r=-B\,\dot m/\rho_0$ なので
+接続行列を $B$（枝 $e$ の始点で +1、終点で −1）とすると、 $z=B^{\mathsf T}p+\text{定数}$、 $r=-B \dot m/\rho_0$ なので
 
 ```math
 J=-B\,D\,B^{\mathsf T},\qquad D=\mathrm{diag}\left(\frac{1}{\rho_0}\frac{\partial\dot m_e}{\partial z_e}\right)
@@ -34,8 +34,8 @@ $D$ の要素は「その枝の通りやすさ」で、負になりません。�
 
 | 枝 | $q(z)$ | $\partial q/\partial z$ | 微小圧力差での扱い |
 |---|---|---|---|
-| 開口・圧損 | $\mathrm{sign}(z)\,K\sqrt{\lvert z\rvert}$ | $K/(2\sqrt{\lvert z\rvert})$ | $\lvert z\rvert$ が切替圧力 $\varepsilon_p$ 未満なら原点を通る直線 |
-| 隙間 | $\mathrm{sign}(z)\,a\lvert z\rvert^{1/n}$ | $q/(n z)$ | 同上 |
+| 開口・圧損 | $\mathrm{sign}(z) K\sqrt{\lvert z\rvert}$ | $K/(2\sqrt{\lvert z\rvert})$ | $\lvert z\rvert$ が切替圧力 $\varepsilon_p$ 未満なら原点を通る直線 |
+| 隙間 | $\mathrm{sign}(z) a\lvert z\rvert^{1/n}$ | $q/(n z)$ | 同上 |
 | ファン | 3 本の直線を $\tanh$ で滑らかにつなぐ | 重みと直線の積の微分 | 平滑化の幅 $\tau$ |
 | 固定流量・停止 | 定数 | 0 | — |
 
@@ -64,7 +64,7 @@ $m=n$ で $J$ が正則なら、解は $\Delta p=-J^{-1}r$ で Newton 法と同�
 
 ### 正規方程式を作らない
 
-$J^{\mathsf T}J$ を作ると条件数が 2 乗になります。大きな開口と微小な隙間が混ざる回路では $J$ の要素が何桁も違い、2 乗すると倍精度の桁が足りません。そこで $J=QR$ と分解し、 $R\,\Delta p=-Q^{\mathsf T}r$ を解きます。疎行列用の列の並べ替え（COLAMD）を使い、非ゼロの位置が変わらない間は並べ替えの結果を使い回します。
+$J^{\mathsf T}J$ を作ると条件数が 2 乗になります。大きな開口と微小な隙間が混ざる回路では $J$ の要素が何桁も違い、2 乗すると倍精度の桁が足りません。そこで $J=QR$ と分解し、 $R \Delta p=-Q^{\mathsf T}r$ を解きます。疎行列用の列の並べ替え（COLAMD）を使い、非ゼロの位置が変わらない間は並べ替えの結果を使い回します。
 
 ## 3. LM 法（Levenberg–Marquardt 法）
 
@@ -173,7 +173,7 @@ $\phi$ は流量から圧力差を求める逆関数です。元の式では $z\
 
 残差 $\delta r$ が残るときの圧力の誤差は、おおよそ $\delta p\approx J^{-1}\delta r$ です。弱い隙間だけでつながる節点では $J$ が小さく、流量が許容内でも圧力は大きくずれ得ます。逆に、通りやすい枝では圧力差のわずかな誤差が流量の大きな誤差になります。
 
-このため、連成反復で圧力だけが落ち着かないときは、許容値を緩めるのではなく、残差の目標を $\min(10^{-13},\,0.1\varepsilon_v)$ まで下げて圧力を決め直します（[仕様 §6.8](../specification/07_ventilation.md#68-連成反復での精密化)）。
+このため、連成反復で圧力だけが落ち着かないときは、許容値を緩めるのではなく、残差の目標を $\min(10^{-13}, 0.1\varepsilon_v)$ まで下げて圧力を決め直します（[仕様 §6.8](../specification/07_ventilation.md#68-連成反復での精密化)）。
 
 ## 10. 実装
 

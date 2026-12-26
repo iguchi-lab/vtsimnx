@@ -231,7 +231,7 @@ OFF 中、または Qreq を信頼しないときは、`set_node` 室温と要�
 - 暖房時: `deltaT = outletTemp - inletTemp`。出口温度 ≤ 入口温度のときは 0
 - 冷房時: `deltaT = inletTemp - outletTemp`。入口温度 ≤ 出口温度のときは 0
 
-`simulation.coupling.moist_enthalpy_enabled=true` のとき、全熱の正本は $Q = \dot m\,|h_\mathrm{in}-h_\mathrm{out}|$ （ $h=$ `archenv::total_enthalpy_from_x`、モード向きのみ正）です。吹出湿度 `supplyX` を `latent_method` または湿度制御で決めた後に全熱をエンタルピーから再計算し、顕熱/潜熱へ分解して出力・acmodel へ渡します。
+`simulation.coupling.moist_enthalpy_enabled=true` のとき、全熱の正本は $Q = \dot m |h_\mathrm{in}-h_\mathrm{out}|$ （ $h=$ `archenv::total_enthalpy_from_x`、モード向きのみ正）です。吹出湿度 `supplyX` を `latent_method` または湿度制御で決めた後に全熱をエンタルピーから再計算し、顕熱/潜熱へ分解して出力・acmodel へ渡します。
 
 潜熱方式と吹出湿度の境界更新（緩和・割線加速・飽和上限・`humiditySolveNode` による固定境界と混合未知数の切り替え）は[使い方 §5〜§6, §11](../../docs/aircon.md#5-潜熱処理モデル)と [moisture_network_phase1.md](moisture_network_phase1.md) が正本です。凝縮水量は `aircon_moisture_removal_kg_s` に記録し、吹出境界に織込み済みのため収支残差に二重計上しません。
 

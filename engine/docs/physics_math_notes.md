@@ -18,7 +18,7 @@ flowchart TB
     BAL --> SOL["A T = b"]
 ```
 
-- **伝熱（conductance）**: $q = G\,(T_s - T_t)$ （ $G$: [W/K]）
+- **伝熱（conductance）**: $q = G (T_s - T_t)$ （ $G$: [W/K]）
 - **発熱（heat_generation）**: $q$ を外力として加える（[W]、スカラー/時系列）
 - **移流（advection）**: 換気の質量流量により $q = |\dot m| c_p (T_{up} - T_{down})$。 $\dot m = \rho_0 \dot V r$ で、r は移流の密度比 `advection_density_ratio`（既定の質量流量収支では風上の $\rho(T)/\rho_0$、体積収支と指定風量では 1）
 
@@ -69,7 +69,7 @@ flowchart LR
 
 ### 4. 線形方程式で壊れやすい点
 
-熱計算は、流量と運転状態を固定した線形方程式 $A\,T=b$ を疎行列の直接法で解きます。分解の選び方と再利用は [線形方程式](../../docs/math/05_linear_algebra.md) です。改修時は次を確認してください。
+熱計算は、流量と運転状態を固定した線形方程式 $A T=b$ を疎行列の直接法で解きます。分解の選び方と再利用は [線形方程式](../../docs/math/05_linear_algebra.md) です。改修時は次を確認してください。
 
 - **符号**：枝の向き、熱流の正方向、右辺へ移項する符号。`thermal_direct_build.cpp` の行と、同時求解（`dry_coupling.cpp`）の行では、符号の向きが逆になる項がある
 - **単位**：単位面積あたりと面積込み、[W] と [W/m²] の混在

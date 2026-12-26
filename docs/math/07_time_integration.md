@@ -6,7 +6,7 @@
 
 ## 1. 後退 Euler 法（温度・湿度）
 
-$C\,\mathrm{d}T/\mathrm{d}t=-H(T-T_o)+Q$ の時間微分を差分に置き換え、右辺を**新しい時刻**で評価します。
+$C \mathrm{d}T/\mathrm{d}t=-H(T-T_o)+Q$ の時間微分を差分に置き換え、右辺を**新しい時刻**で評価します。
 
 ```math
 C\,\frac{T^{n+1}-T^n}{\Delta t}=-H(T^{n+1}-T_o)+Q
