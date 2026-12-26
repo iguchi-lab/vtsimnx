@@ -106,7 +106,6 @@ void ensureHeatSourceVectors(SeparatedHeatSources& src, std::size_t nV) {
         }
     };
     ensureSize(src.scheduled);
-    ensureSize(src.airconSensible);
     ensureSize(src.humidityLatent);
 }
 
@@ -120,15 +119,12 @@ void captureScheduledHeatSources(const Graph& graph, SeparatedHeatSources& src) 
 }
 
 void composeHeatSourcesIntoGraph(Graph& graph, const SeparatedHeatSources& src) {
-    const size_t nV = static_cast<size_t>(graph.vertexCount());
     for (auto v : graph.vertices()) {
         const size_t i = static_cast<size_t>(v);
         double total = 0.0;
         if (i < src.scheduled.size()) total += src.scheduled[i];
-        if (i < src.airconSensible.size()) total += src.airconSensible[i];
         if (i < src.humidityLatent.size()) total += src.humidityLatent[i];
         graph[v].heat_source = total;
-        (void)nV;
     }
 }
 

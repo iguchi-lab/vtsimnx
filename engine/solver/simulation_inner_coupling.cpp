@@ -873,23 +873,11 @@ void runInnerCoupling(InnerCouplingContext& ctx,
             step.flowRates = ctx.ventilation.collectFlowRateMap();
             return;
         }
-        if (coupledIter == 1) {
-            // restore 用に scheduled+sensible をキャプチャ（潜熱は別管理）
-            snap.heatSource = heatSources.scheduled;
-            for (size_t i = 0; i < nV; ++i) {
-                if (i < heatSources.airconSensible.size()) {
-                    snap.heatSource[i] += heatSources.airconSensible[i];
-                }
-            }
-            snap.latentHeatSource = heatSources.humidityLatent;
-        }
-
         if (ctx.constants.ventilationMoistDensity && ctx.constants.pressureCalc)
             ctx.ventilation.syncTransportState(static_cast<const ThermalNetwork&>(ctx.thermal).nodeStateView());
         captureCouplingPrevState(snap, ctx.ventilation, ctx.thermal, ctx.constants, humidityActive);
         if (hasRecovery && ctx.constants.pressureCalc && !ctx.constants.temperatureCalc && ctx.constants.humidityCalc)
             detail::capturePrevTempsByVertex(ctx.thermal.getGraph(), snap.temperature);
-        snap.latentHeatSource = heatSources.humidityLatent;
 
         std::unique_ptr<ScopedLogSection> iterScope;
         if (logEnabled) {

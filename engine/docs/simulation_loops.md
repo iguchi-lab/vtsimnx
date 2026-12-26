@@ -141,7 +141,7 @@ flowchart LR
 
 ```mermaid
 flowchart TD
-    S["composeHeatSources<br/>scheduled + airconSensible + humidityLatent"] --> P["圧力解（p）"]
+    S["composeHeatSources<br/>scheduled + humidityLatent"] --> P["圧力解（p）"]
     P --> T["熱解（t）<br/>流量移流を含む"]
     T --> X{"humidityCouplingActive?"}
     X -->|Yes| H["湿気解（x）+ 緩和"]
@@ -275,12 +275,11 @@ ON 中かつ `set_node` が実効設定近傍にあるときだけ `required_hea
 ```mermaid
 flowchart TB
     SCH["scheduled<br/>入力 heat_source"] --> SUM["compose → ノード heat_source"]
-    SEN["airconSensible<br/>外側の各周でクリア→再設定"] --> SUM
     LAT["humidityLatent<br/>潜熱。ステップ間持ち越し可"] --> SUM
     SUM --> THERM["熱方程式 RHS"]
 ```
 
-規範は [仕様 §4.3](../../docs/specification/06_coupling.md#43-熱源の分離) です。正本の型は `SeparatedHeatSources`、合成は `composeHeatSources` です。空調制御直前にノード `heat_source` をゼロ化する処理は行いません。
+規範は [仕様 §4.3](../../docs/specification/06_coupling.md#43-熱源の分離) です。正本の型は `SeparatedHeatSources`、合成は `composeHeatSourcesIntoGraph` です。空調制御直前にノード `heat_source` をゼロ化する処理は行いません。
 ---
 
 ## 8. コード対応表
