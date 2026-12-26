@@ -86,13 +86,15 @@ inline bool physicalCapacityExceedsLimit(double currentQ, double rating) {
         currentQ > rating + std::max(1e-8, std::min(1e-3, 1e-6*std::abs(rating)));
 }
 
-inline bool capacityExceedsLimit(double currentQ, double maxQ) {
-    return physicalCapacityExceedsLimit(currentQ, maxQ + capacityToleranceW(maxQ));
-}
+// Position relative to the numerical search band, not the equipment rating.
+// The upper edge retains the same solver residual allowance as the final audit.
+enum class CapacityBand { Invalid, Spare, Within, Exceeded };
 
-inline bool capacityWellBelowLimit(double currentQ, double maxQ) {
-    return std::isfinite(currentQ) && std::isfinite(maxQ) &&
-           currentQ < maxQ - capacityToleranceW(maxQ);
+inline CapacityBand capacityBand(double currentQ, double maxQ) {
+    if (!std::isfinite(currentQ) || !std::isfinite(maxQ)) return CapacityBand::Invalid;
+    const double tol = capacityToleranceW(maxQ);
+    if (physicalCapacityExceedsLimit(currentQ, maxQ + tol)) return CapacityBand::Exceeded;
+    return currentQ < maxQ - tol ? CapacityBand::Spare : CapacityBand::Within;
 }
 
 /** 能力制限の設定温度探索 bracket。 */

@@ -289,8 +289,9 @@ AirconController::CapacityUnitOutcome AirconController::advanceCapacityLimitSear
     const double latentQ = std::max(0.0, loads.latentHeatCapacity);
     const double current = aircon::latent::totalHeatCapacity(loads);
     // The load and limit stay fixed for this pass. The bracket can change.
-    const bool exceeded = maxHeatCapacity && aircon::capacity::capacityExceedsLimit(current, *maxHeatCapacity);
-    const bool spare = maxHeatCapacity && aircon::capacity::capacityWellBelowLimit(current, *maxHeatCapacity);
+    using aircon::capacity::CapacityBand;
+    const auto band = maxHeatCapacity ? aircon::capacity::capacityBand(current, *maxHeatCapacity)
+                                      : CapacityBand::Invalid;
     auto& brackets = timestep_.capacityLimitBracket;
     const CapacityTrial policy{nodeProps, context.operationMode, runningUnits, brackets, airconKey};
     const bool ductCoolingFallback = maxHeatCapacity && equipmentMaxHeatCapacity &&
@@ -310,14 +311,14 @@ AirconController::CapacityUnitOutcome AirconController::advanceCapacityLimitSear
     // Re-bracket a settled humidistat near its current capacity root.
     // Other rooms may change the load; retain this unit's constrained
     // humidity boundary while recovering either excess or spare capacity.
-    if (exceeded && canReopenHumiditySearch(nodeProps, context.airFlowRate, brackets, airconKey)) {
+    if (band == CapacityBand::Exceeded && canReopenHumiditySearch(nodeProps, context.airFlowRate, brackets, airconKey)) {
         brackets[airconKey] = humidityCapacityBracket(
             nodeProps.current_pre_temp, current - *maxHeatCapacity, context.airFlowRate);
     }
     if (auto it = brackets.find(airconKey); it != brackets.end() && nodeProps.aircon_step.humidity_overcool_hold)
         it->second.interpolate = true;
     bool unitAdjusted = false;
-    if (exceeded) {
+    if (band == CapacityBand::Exceeded) {
         // Moisture can push a previously feasible Newton trial over capacity.
         // Let the direct constraint solve run before changing the setpoint.
         if (thermalNetwork.getLastThermalMethod() == "HVAC-Newton" &&
@@ -359,7 +360,7 @@ AirconController::CapacityUnitOutcome AirconController::advanceCapacityLimitSear
         aircon::capacity::applyExceededCapacityAdjustment(
             airconKey, nodeProps, context.operationMode, context.validData.indoorTemp,
             context.airFlowRate, *maxHeatCapacity, current, brackets, oss, unitAdjusted, trial);
-    } else if (spare && brackets.count(airconKey)) {
+    } else if (band == CapacityBand::Spare && brackets.count(airconKey)) {
         aircon::capacity::applyUnderCapacityBracketAdjustment(
             airconKey, nodeProps, context.operationMode, context.validData.indoorTemp,
             context.airFlowRate, *maxHeatCapacity, current, brackets, oss, unitAdjusted);
@@ -375,7 +376,7 @@ AirconController::CapacityUnitOutcome AirconController::advanceCapacityLimitSear
             if (!nodeProps.aircon_step.humidity_overcool_hold)
                 nodeProps.current_pre_temp = nodeProps.current_requested_pre_temp;
             nodeProps.aircon_control_state = AirconControlState::SetpointControlled;
-        } else if (spare && !brackets.count(airconKey) &&
+        } else if (band == CapacityBand::Spare &&
                    !aircon::humidity_control::enabled(nodeProps) &&
                    timestep_.capacityRecoveryAttempted.insert(airconKey).second) {
             // Trial, not unconditional release: re-solve at the request
@@ -387,7 +388,8 @@ AirconController::CapacityUnitOutcome AirconController::advanceCapacityLimitSear
     }
     if (serializeCapacitySearch && brackets.count(airconKey) && capacitySearchKey.empty())
         capacitySearchKey = airconKey;
-    if (!unitAdjusted && spare && canReopenHumiditySearch(nodeProps, context.airFlowRate, brackets, airconKey) &&
+    if (!unitAdjusted && band == CapacityBand::Spare &&
+        canReopenHumiditySearch(nodeProps, context.airFlowRate, brackets, airconKey) &&
         nodeProps.current_pre_temp > nodeProps.current_requested_pre_temp-nodeProps.max_overcooling+aircon::tol::kTempSearchK) {
         pendingRecovery = *maxHeatCapacity;
     }
