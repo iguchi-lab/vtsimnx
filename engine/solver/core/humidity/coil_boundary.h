@@ -11,27 +11,36 @@
 
 namespace core::humidity {
 
+inline aircon::latent::LatentProcessResult evaluateReducedCoil(
+        const VertexProperties& node, double inlet, double outlet,
+        double x, double mass, bool enthalpy=true) {
+    AirconValidationData data{};
+    data.indoorTemp = inlet;
+    data.airconTemp = outlet;
+    data.indoorX = x;
+    data.setTemp = node.current_pre_temp;
+    // Same sensible input to the forward coil as calculateHeatCapacity.
+    const double sensible = mass * archenv::SPECIFIC_HEAT_AIR * std::max(0.,inlet-outlet);
+    return aircon::latent::estimateLatentProcess(data,OperationMode::Cooling,sensible,
+                        mass/archenv::DENSITY_DRY_AIR,node,enthalpy);
+}
+
 struct CoilBoundary {
     Vertex unit;
     double supply, removal;
 };
 
-inline std::optional<Vertex> singleWetCoilUnit(const Graph& graph, const HumidityNetworkTerms& terms) {
-    std::optional<Vertex> unit;
-    for (auto v : graph.vertices()) {
-        if (graph[v].type != "aircon") continue;
-        if (unit) return {};
-        unit = v;
-    }
-    if (!unit) return {};
-    const auto ac = *unit;
+inline bool supportsCoilResponse(const VertexProperties& n, bool single) {
+    return (single && aircon::airflow::isDuctCentralModel(n)) ||
+           ((n.model == "RAC" || n.model == "CRIEPI") && n.in_node == n.set_node);
+}
+
+inline bool wetCoilCandidate(const Graph& graph, const HumidityNetworkTerms& terms, Vertex ac, bool single) {
     const auto& n = graph[ac];
-    if (!n.on || n.current_mode != AirconRequestedMode::Cooling ||
-        n.control_mode != AirconControlMode::TemperaturePriority ||
-        !aircon::airflow::isDuctCentralModel(n) || aircon::humidity_control::idealRoomLoad(n) ||
-        n.v > 0 || n.moisture_capacity > 0 || !terms.moistureLinks[ac].empty() ||
-        terms.genByVertex.count(ac) || terms.inflow[ac].size() != 1) return {};
-    return ac;
+    return n.on && n.current_mode == AirconRequestedMode::Cooling &&
+           n.control_mode == AirconControlMode::TemperaturePriority && supportsCoilResponse(n, single) &&
+           !aircon::humidity_control::idealRoomLoad(n) && n.v == 0 && n.moisture_capacity == 0 &&
+           terms.moistureLinks[ac].empty() && !terms.genByVertex.count(ac) && terms.inflow[ac].size() == 1;
 }
 
 inline bool validWetCoilOutlets(const Graph& graph, const HumidityNetworkTerms& terms,
@@ -116,26 +125,15 @@ std::optional<CoilBoundary> solveCoilWaterRoot(Vertex ac, double outlet,
 inline std::optional<CoilBoundary> wetCoilBoundary(
         const Graph& graph, const HumidityNetworkTerms& terms,
         const SimulationConstants& constants, const HumiditySolverContext& ctx,
-        bool& backsolve) {
-    if (!coupling_options::wetCoil() || !constants.temperatureCalc ||
-        constants.moistEnthalpyEnabled || constants.humidityRelaxation != 1.0 ||
-        !ctx.factorized || !ctx.solver) return {};
-    const auto unit = singleWetCoilUnit(graph, terms);
-    if (!unit) return {};
-    const auto ac = *unit;
+        Vertex ac, bool& backsolve) {
     const auto& n = graph[ac];
     const auto [inlet, mass] = terms.inflow[ac].front();
     if (graph[inlet].key != n.in_node || !(mass > 1e-8) ||
         std::abs(terms.outSum[ac] - mass) > 1e-7 || ctx.rowIndex(inlet) < 0) return {};
-    AirconValidationData data{};
-    data.indoorTemp = graph[inlet].current_t;
-    data.airconTemp = n.current_t;
-    const double sensible = mass * archenv::SPECIFIC_HEAT_AIR * (data.indoorTemp - data.airconTemp);
-    if (!(sensible > 0)) return {};
+    const double ti = graph[inlet].current_t;
+    if (!(ti > n.current_t)) return {};
     auto coil = [&](double x) {
-        data.indoorX = x;
-        return aircon::latent::estimateLatentProcess(data, OperationMode::Cooling, sensible,
-                                                    mass / archenv::DENSITY_DRY_AIR, n, false);
+        return evaluateReducedCoil(n, ti, n.current_t, x, mass, false);
     };
     const double s0 = ctx.xSolved[ac], x0 = ctx.xSolved[inlet];
     const auto first = coil(x0);
@@ -146,6 +144,25 @@ inline std::optional<CoilBoundary> wetCoilBoundary(
     return solveCoilWaterRoot(ac,n.current_t,s0,x0,response->gain,first,coil,[&](double supply) {
         return validWetCoilOutlets(graph,terms,ctx,ac,response->response,response->scale,supply-s0);
     });
+}
+
+// All returns refer to the same water solution. One common solve after
+// applying the proposals checks their interaction through the rooms.
+inline std::vector<CoilBoundary> wetCoilProposals(const Graph& graph, const HumidityNetworkTerms& terms,
+        const SimulationConstants& constants, const HumiditySolverContext& ctx,
+        const std::vector<Vertex>& units, std::size_t& solves) {
+    std::vector<CoilBoundary> proposals;
+    if (!coupling_options::wetCoil() || !constants.temperatureCalc ||
+        constants.moistEnthalpyEnabled || constants.humidityRelaxation != 1. ||
+        !ctx.factorized || !ctx.solver) return proposals;
+    for (auto ac : units) {
+        if (!wetCoilCandidate(graph, terms, ac, units.size() == 1)) continue;
+        bool backsolve = false;
+        const auto wet = wetCoilBoundary(graph, terms, constants, ctx, ac, backsolve);
+        if (backsolve) ++solves;
+        if (wet) proposals.push_back(*wet);
+    }
+    return proposals;
 }
 
 } // namespace core::humidity
