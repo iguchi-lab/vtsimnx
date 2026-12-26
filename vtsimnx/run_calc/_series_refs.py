@@ -6,7 +6,7 @@ from typing import Any
 
 import requests
 
-from vtsimnx._http_auth import api_key_headers
+from vtsimnx.run_calc._http import server_info
 
 SERIES_SECTION = "series"
 SERIES_REF_KEY = "$series"
@@ -75,9 +75,7 @@ class _Found:
 def server_accepts_series_refs(base_url: str, api_key: str | None) -> bool:
     """接続先が参照を読めるか。確認できなければ False とし、従来の形で送る。"""
     try:
-        resp = requests.get(base_url.rstrip("/") + "/version", headers=api_key_headers(api_key), timeout=10.0)
-        body = resp.json() if resp.status_code == 200 else {}
-    except (requests.RequestException, ValueError):
+        features = server_info(base_url, api_key).get("input_features")
+    except requests.RequestException:
         return False
-    features = body.get("input_features") if isinstance(body, dict) else None
     return isinstance(features, list) and SERIES_REF_FEATURE in features

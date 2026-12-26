@@ -14,6 +14,7 @@ Python モジュールは入力データの作成、環境条件の補助計算�
 | materials | 材料テーブル | 材料情報 → 物性値 |
 | utils | JSON 化、ファイル入出力等 | Python オブジェクト ↔ 保存用データ |
 | run_calc | HTTP 実行及び結果コンテナ | raw 入力 → CalcRunResult 又は dict |
+| run_many | 複数条件の並列実行 | {名前: raw 入力} → 終わった順の CaseResult |
 | artifacts | manifest・schema・数値系列取得と復元 | bytes → DataFrame |
 | units | フィールド・系列の単位表 | 名前 → 単位文字列 |
 | envelope_rating（`vt.envelope_performance`） | 住宅の外皮性能（UA、ηAC、ηAH、部位別内訳）。窓の U・η を仕様から解決 | 面の入力と評価条件 → 指標と内訳 |
@@ -41,6 +42,8 @@ Python モジュールは入力データの作成、環境条件の補助計算�
 入力辞書を deepcopy し、時刻正規化、JSON 互換化の順に処理する。送信 payload は {"config": 正規化済み辞書} とする。同じ時系列が2回以上現れ、接続先の GET /version の input_features に series_refs があるときは、[第三章 §6.1](03_raw_json.md#61-時系列の共有) の形にまとめて送る。確認できない接続先には、まとめずに送る。request_output_path に保存するのは外側の config 包装を含まない辞書である。
 
 timeout は物理計算の Δt 又は反復上限を変更しない。
+
+run_many は、各条件を run_calc と同じ手順で送り、終わった順に CaseResult（name、result、error）を返す。条件の間で状態を共有しないので、結果は1件ずつ計算した場合と同じである。1条件の失敗は error に入れ、ほかの条件を続ける。呼び出し側が途中で反復をやめたときは、この呼出しで作成した計算だけを取り消す。同時に計算する数はサーバーの設定で決まる。
 
 simulation.warmup を指定した計算では、結果系列の先頭の助走行を落としてから DataFrame を返す。行数はサーバー出力の warmup（steps 等）を優先し、無ければ送信した config の warmup.start・steps・eval_length から求める。系列長が評価期間と助走の和に一致しない場合は落とさない。wait_for_run で再開した結果もサーバー出力の warmup を用い、期間情報を持たない旧結果では全行を返す。助走行を落とした後は評価期間の index を付け直す。結果の dataframes プロパティは取得済みの系列だけを返す。未取得系列は get_series_df 等で取得する。
 
@@ -85,3 +88,4 @@ SPEC-02-001：入力のコピーと正規化順。SPEC-02-002：時刻変換。�
 2026-12-12（0.4）：対象 commit と照合し、他章の改訂に関係する記述を修正。
 2026-12-25：§3 の非有限値の扱いを、2026-12-13（`d6545fb`）からの現行の動作へ修正。
 2026-12-26：poll_interval を固定間隔から上限へ変更。繰り返し現れる時系列をまとめて送る処理を追加。
+2026-12-26：run_many を追加。

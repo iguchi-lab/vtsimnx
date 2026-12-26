@@ -19,6 +19,8 @@ from .artifacts import get_artifact_bytes as get_artifact_bytes
 from .artifacts import get_artifact_file as get_artifact_file
 
 # --- experimental (top-level re-export; 変更しうる) ---
+from .run_calc import CaseResult as CaseResult
+from .run_calc import run_many as run_many
 from .window_rating import window_properties as window_properties
 from .envelope_rating import envelope_performance as envelope_performance
 from .archenv import calc_PMV as calc_PMV
@@ -51,6 +53,8 @@ __all_stable__ = [
 ]
 
 __all_experimental__ = [
+    "run_many",
+    "CaseResult",
     "envelope_performance",
     "window_properties",
     "sun_loc",

@@ -37,6 +37,8 @@ STABLE: Final[tuple[ApiSymbol, ...]] = (
 )
 
 EXPERIMENTAL: Final[tuple[ApiSymbol, ...]] = (
+    ApiSymbol("run_many", "experimental", "vtsimnx.run_calc", returns="Iterator[CaseResult]"),
+    ApiSymbol("CaseResult", "experimental", "vtsimnx.run_calc"),
     ApiSymbol("sun_loc", "experimental", "vtsimnx.archenv", returns="DataFrame/ndarray", units_note="deg"),
     ApiSymbol("make_wind", "experimental", "vtsimnx.archenv"),
     ApiSymbol("nocturnal_gain_by_angles", "experimental", "vtsimnx.archenv", units_note="W/m2"),
