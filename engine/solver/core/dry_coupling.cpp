@@ -528,10 +528,16 @@ struct Model {
         return capacity>0. ? water->dt/capacity : 1.;
     }
 
-    bool prepareWaterRows(const Vec& y, Evaluation& out) const {
+    void addMassBalance(Evaluation& out, Vertex a, Vertex b, double mass) const {
+        if (pi[a]>=0) out.residual[pi[a]]+=mass;
+        if (pi[b]>=0) out.residual[pi[b]]-=mass;
+    }
+
+    bool prepareWaterRows(const Vec& y, Evaluation& out, double maxNorm) const {
         std::vector<HumidityBranchFlow> flow;
         flow.reserve(vg.edgeCount());
         out.flows.clear();
+        out.residual.head(np).setZero();
         for (auto e : vg.edges()) {
             const auto a=vg.source(e), b=vg.target(e);
             const double pa=pi[a]>=0 ? y[pi[a]] : vg[a].current_p;
@@ -550,7 +556,13 @@ struct Model {
                 !(ratio>0.) || !std::isfinite(ratio) || !std::isfinite(f.speed)) return false;
             out.flows.push_back({f.volume,f.mass,ratio,f.dp,f.ts,f.tt,f.xs,f.xt,f.speed});
             flow.push_back({f.volume,ratio});
+            addMassBalance(out,a,b,f.mass);
         }
+        // With X-independent density, the mass residual is final here.
+        // Its scaled norm bounds the joint norm from below. A line search
+        // needs strict improvement, even if every heat residual were zero.
+        if (!water->densityDependent && np &&
+            out.residual.head(np).lpNorm<Eigen::Infinity>()/massTol >= maxNorm) return false;
         water->network.buildTerms(water->view,vent,water->terms,&flow);
         // The common water matrix also handles stagnant rows (X = X_n)
         // and massless nodes connected by moisture conductance.
@@ -561,7 +573,7 @@ struct Model {
                water->terms.updateVertices.size()<=kReducedUnknownLimit;
     }
 
-    bool restoreReducedHumidity(const Vec& y, Evaluation& out, Mat& sensitivity, Result& result) const {
+    bool restoreReducedHumidity(const Vec& y, Evaluation& out, Mat& sensitivity, Result& result, double maxNorm) const {
         auto& ctx=water->network.humiditySolverContext();
         const bool density=water->densityDependent;
         const double tol=water->tolerance>0. ? water->tolerance : 1e-9;
@@ -573,7 +585,7 @@ struct Model {
         // At fixed P/T solve the same water and condensate equations for
         // each density iterate. Never commit a lagged flow or phase.
         for (int iter=0;iter<(density ? 32 : 8);++iter) {
-            if ((density || iter==0) && !prepareWaterRows(y,out)) return false;
+            if ((density || iter==0) && !prepareWaterRows(y,out,maxNorm)) return false;
             if (density) {
                 sampled=out.humidity;
                 if (!recoveryPhaseSet(y,out,out.wetRecovery)) return false;
@@ -1298,7 +1310,7 @@ struct Model {
         return true;
     }
 
-    // Update both mass balance and downstream advection with the same signed flow.
+    // Use the same signed flow for advection and the Jacobian.
     void addTransport(Vertex a, Vertex b, double ta, double tb, const Flow& f, Evaluation& out,
                       const Mat* sensitivity=nullptr) const {
         const int i = pi[a], j = pi[b];
@@ -1313,8 +1325,6 @@ struct Model {
             addReducedHumidityColumn(out,sensitivity,np+to,plan.thermalIndex[a],heat.dSourceX);
             addReducedHumidityColumn(out,sensitivity,np+to,plan.thermalIndex[b],heat.dTargetX);
         }
-        if (i >= 0) out.residual[i] += f.mass;
-        if (j >= 0) out.residual[j] -= f.mass;
         auto add = [&](int p, int t, double sign, double dT) {
             if (p >= 0) {
                 if (i >= 0) out.jac(i,p) += sign*f.dp;
@@ -1479,13 +1489,13 @@ struct Model {
         return ti[v]>=0 ? y[np+ti[v]] : vg[v].current_t;
     }
 
-    bool addReducedTransport(const Vec& y, Evaluation& out, Result& result) const {
+    bool addReducedTransport(const Vec& y, Evaluation& out, Result& result, double maxNorm) const {
         if (!water) {
             addRecoveryRows(y,out);
             return true;
         }
         Mat sensitivity;
-        if (!restoreReducedHumidity(y,out,sensitivity,result)) return false;
+        if (!restoreReducedHumidity(y,out,sensitivity,result,maxNorm)) return false;
         addReducedStorage(y,out,sensitivity);
         if (water->appliedPhaseHeat) addPhaseRows(y,out,sensitivity);
         size_t k=0;
@@ -1498,7 +1508,7 @@ struct Model {
         return !duct || evaluateReducedDuct(y,out,sensitivity);
     }
 
-    Evaluation evaluate(const Vec& y, Result& result) const {
+    Evaluation evaluate(const Vec& y, Result& result, double maxNorm=INFINITY) const {
         ++result.evaluations;
         const int size = np+nt + (duct ? 2 : 0);
         Evaluation out{Vec::Zero(size), Mat::Zero(size,size), conductance, {}, 0, 0};
@@ -1522,9 +1532,10 @@ struct Model {
                 f = evaluateFlow(vg[e],pa,pb,ta,tb,ratio,vg[a].current_x,vg[b].current_x);
             }
             out.flows.push_back({f.volume,f.mass,ratio,f.dp,f.ts,f.tt,f.xs,f.xt,f.speed});
+            addMassBalance(out,a,b,f.mass);
             addTransport(a, b, ta, tb, f, out);
         }
-        if (!addReducedTransport(y,out,result)) {
+        if (!addReducedTransport(y,out,result,maxNorm)) {
             out.mass=out.heat=INFINITY;
             return out;
         }
@@ -1676,7 +1687,7 @@ bool improve(const Model& model, Vec& y, Evaluation& ev, int size, Result& resul
         if (model.duct && model.duct->useLimitStartup())
             candidate[model.np+model.nt+1] = std::min(candidate[model.np+model.nt+1],1.);
         if (!valid(candidate, model.nt, model.duct.has_value())) continue;
-        auto trial = model.evaluate(candidate,result);
+        auto trial = model.evaluate(candidate,result,coupled ? ev.norm() : INFINITY);
         if (coupled ? trial.norm() < ev.norm() : trial.mass < ev.mass) {
             y.swap(candidate);
             ev = std::move(trial);
