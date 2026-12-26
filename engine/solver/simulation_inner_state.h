@@ -31,8 +31,17 @@ struct InnerCouplingState {
     aircon::airflow::HeatSpeedTrial heatSpeed;
     bool refinePressure = false;
     double passTemperatureAlpha = 1.0;
-    bool pendingNewton = false;
-    bool waitingForAirflow = false;
+    enum class NewtonTrial { Idle, WaitingForAirflow, Ready };
+    NewtonTrial newton = NewtonTrial::Idle;
+
+    bool takeNewtonTrial() {
+        if (newton != NewtonTrial::Ready) return false;
+        newton = NewtonTrial::Idle;
+        return true;
+    }
+    void airflowSettled() {
+        if (newton == NewtonTrial::WaitingForAirflow) newton = NewtonTrial::Ready;
+    }
     bool solveDuct = false;
 
     void resetForAirflowRetry() { history = {}; }
