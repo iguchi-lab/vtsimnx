@@ -1548,6 +1548,8 @@ int main() {
         }
 
         {
+            using aircon::capacity::CapacityBand;
+            using aircon::capacity::capacityBand;
             for (double rating : {0.1, 1.0, 400.0, 500.0, 7734.0}) {
                 const double target = aircon::capacity::boundedSearchTargetW(rating);
                 const double tol = aircon::capacity::capacityToleranceW(target);
@@ -1557,18 +1559,22 @@ int main() {
                            "search band cannot settle more than former tolerance below rating");
                 expectTrue(aircon::capacity::physicalCapacityExceedsLimit(rating + .01, rating),
                            "physical rating rejects 0.01W excess");
-                expectTrue(aircon::capacity::capacityExceedsLimit(rating + .01, target),
+                expectTrue(capacityBand(rating + .01, target) == CapacityBand::Exceeded,
                            "physical excess triggers another trial");
-                expectTrue(!aircon::capacity::capacityExceedsLimit(rating, target),
+                expectTrue(capacityBand(rating, target) == CapacityBand::Within,
                            "a direct solution exactly at rating must not be rejected");
             }
-            expectTrue(!aircon::capacity::capacityExceedsLimit(7734.5, 7734.0),
+            expectTrue(capacityBand(std::numeric_limits<double>::quiet_NaN(), 100.) ==
+                       CapacityBand::Invalid, "nonfinite duty cannot settle");
+            expectTrue(capacityBand(100., std::numeric_limits<double>::infinity()) ==
+                       CapacityBand::Invalid, "nonfinite limit cannot settle");
+            expectTrue(capacityBand(7734.5, 7734.0) == CapacityBand::Within,
                        "0.5W over capacity is within abs tol");
-            expectTrue(aircon::capacity::capacityExceedsLimit(7800.0, 7734.0),
+            expectTrue(capacityBand(7800.0, 7734.0) == CapacityBand::Exceeded,
                        "66W over capacity exceeds limit");
-            expectTrue(!aircon::capacity::capacityWellBelowLimit(7733.5, 7734.0),
+            expectTrue(capacityBand(7733.5, 7734.0) == CapacityBand::Within,
                        "0.5W under capacity is not well below");
-            expectTrue(aircon::capacity::capacityWellBelowLimit(7700.0, 7734.0),
+            expectTrue(capacityBand(7700.0, 7734.0) == CapacityBand::Spare,
                        "34W under capacity is well below");
         }
 
