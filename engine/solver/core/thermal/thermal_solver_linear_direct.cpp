@@ -337,6 +337,15 @@ bool solveCoolingConstraint(Graph& graph, detail::DirectTSolverContext& ctx,
         if (!active) return false;
         for (size_t r = 0; r < t.size(); ++r) candidate[r] += change[r];
         if (fleet && error > 1e-10) continue;
+        // The projected quantity can include latent heat. Only sensible
+        // demand permits running. Check all rooms before writing any state.
+        if (fleet) {
+            for (const auto& trial : trials) {
+                const double sensible = trial.coil.g * (candidate[trial.row.i] - trial.supply);
+                if (!aircon::capacity::hasSensibleDemand(sensible, aircon::onoff::kLoadDeadbandW))
+                    return false;
+            }
+        }
         for (const auto& trial : trials) {
             // A free dry row keeps the supply humidity owned by the water
             // solver. Only projected rows and enthalpy columns need a new one.

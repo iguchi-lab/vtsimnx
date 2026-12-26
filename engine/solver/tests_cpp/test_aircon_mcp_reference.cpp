@@ -485,7 +485,7 @@ double projectedCooling(double demand, double limit, Total total) {
 // A constrained return changes the neighbouring room's required supply.
 // Verify the coupled room equations independently of the active-set decision.
 void pairedPhysicalCoils() {
-    for (bool moist : {false, true}) for (bool reverse : {false, true}) for (int scenario : {0, 1, 2, 3}) {
+    for (bool moist : {false, true}) for (bool reverse : {false, true}) for (int scenario : {0, 1, 2, 3, 4}) {
         const bool floor = scenario == 1;
         const double inletX = scenario == 3 ? .020 : .012;
         ThermalNetwork net;
@@ -526,7 +526,7 @@ void pairedPhysicalCoils() {
             ac.ac_spec["bf_reference_flow_rate"] = .12;
             ac.min_coil_temperature = !n && floor ? 19. : 4.;
             ac.initializeAirconSpec();
-            edge("out","R"+id,100.); edge("R"+id,"AC"+id,0.,true); edge("AC"+id,"R"+id,0.);
+            edge("out","R"+id,scenario == 4 && n ? .05 : 100.); edge("R"+id,"AC"+id,0.,true); edge("AC"+id,"R"+id,0.);
         }
         net.getNode("R0").heat_source = 800.;
         edge("R0","R1",25.);
@@ -541,6 +541,13 @@ void pairedPhysicalCoils() {
         const double t = net.getNode("R0").current_t, other = net.getNode("R1").current_t;
         const auto& ac = net.getNode("AC0");
         const auto& peer = net.getNode("AC1");
+        if (scenario == 4) {
+            require(std::abs(t-26.) < 1e-7 && std::abs(other-26.) < 1e-7 &&
+                    ac.aircon_control_state == AirconControlState::SetpointControlled &&
+                    ac.current_x == inletX && peer.current_x == inletX,
+                    "stop candidate must defer the whole fleet without changing moisture");
+            continue;
+        }
         require(t > 26. && (scenario >= 2 ? other > 26. : std::abs(other-26.) < 1e-7),
                 "active rooms and unmet temperatures");
         require((peer.aircon_control_state == AirconControlState::CapacityLimited) == (scenario >= 2),
