@@ -1,0 +1,78 @@
+name: Paired 821-v260-lto
+on:
+  push:
+    branches: ["validation/821-v260-lto"]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  wait:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - run: |
+          for i in $(seq 1 145); do
+            id=$(gh api repos/${{ github.repository }}/actions/runs/51902812295/artifacts --jq '.artifacts[] | select(.name=="solver-lto" and .expired==false) | .id')
+            if [ -n "$id" ]; then echo "Verified solver artifact $id"; exit 0; fi
+            status=$(gh api repos/${{ github.repository }}/actions/runs/51902812295 --jq .status)
+            if [ "$status" = "completed" ]; then echo "CI finished without solver-lto"; exit 1; fi
+            sleep 10
+          done
+          exit 1
+  annual:
+    needs: wait
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        grade: [4, 6]
+        system: [ac4, 05p]
+        method: [sensible, enthalpy]
+        operation: [fixed, auto]
+    env:
+      PYTHONPATH: .:engine
+      PYTHONHASHSEED: 0
+      OMP_NUM_THREADS: 1
+      OPENBLAS_NUM_THREADS: 1
+      MKL_NUM_THREADS: 1
+      GRADE: ${{ matrix.grade }}
+      SYSTEM: ${{ matrix.system }}
+      METHOD: ${{ matrix.method }}
+      OPERATION: ${{ matrix.operation }}
+      GAP: 1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          name: solver-release
+          run-id: 51900496800
+          github-token: ${{ github.token }}
+          path: binaries/base
+      - uses: actions/download-artifact@v4
+        with:
+          name: solver-lto
+          run-id: 51902812295
+          github-token: ${{ github.token }}
+          path: binaries/head
+      - uses: actions/download-artifact@v4
+        with:
+          name: pinned-tokyo-weather
+          run-id: 50784201444
+          github-token: ${{ github.token }}
+          path: .
+      - run: |
+          chmod +x binaries/{base,head}/vtsimnx_solver
+          python -m pip install '.[dev,engine]'
+          python -m scripts.paired_mcp769_moist_duct
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mcp-final-${{ matrix.grade }}-${{ matrix.system }}-${{ matrix.method }}-${{ matrix.operation }}
+          path: |
+            results.json
+            pair-audits.json
