@@ -106,6 +106,7 @@ def test_warnings_name_the_case(server):
 def test_leaving_the_loop_cancels_only_own_runs(status_code, deleted):
     """HTTP 200 means the server already had the same input running for someone else."""
     calls = {"posts": 0, "deleted": []}
+    second_posted = threading.Event()
 
     class Handler(BaseHTTPRequestHandler):
         def reply(self, code, body):
@@ -120,6 +121,8 @@ def test_leaving_the_loop_cancels_only_own_runs(status_code, deleted):
             index = calls["posts"]
             calls["posts"] += 1
             self.reply(status_code, {"run_id": f"run-{index}", "status": "queued"})
+            if index == 1:
+                second_posted.set()
 
         def do_GET(self):
             if self.path == "/runs/run-0":
@@ -145,8 +148,19 @@ def test_leaving_the_loop_cancels_only_own_runs(status_code, deleted):
         run = vt.run_many(f"http://127.0.0.1:{http.server_address[1]}", cases, parallel=1)
         first = next(run)
         assert first.name == "done" and first.ok
+        assert second_posted.wait(5)
         run.close()
     finally:
         http.shutdown()
     assert calls["posts"] == 2
     assert calls["deleted"] == deleted
+
+
+def test_nothing_is_sent_after_stopping(monkeypatch):
+    from vtsimnx.run_calc import _http
+
+    monkeypatch.setattr(_http, "_post_json", lambda *args, **kwargs: pytest.fail("sent"))
+    stop = threading.Event()
+    stop.set()
+    with pytest.raises(_http.RunStopped):
+        _http._submit_and_wait("http://server", payload={}, compress_request=False, timeout=1.0, stop=stop)

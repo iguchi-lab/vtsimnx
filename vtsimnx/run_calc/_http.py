@@ -226,6 +226,8 @@ def _submit_and_wait(
     poll_interval = max(0.05, float(poll_interval))
     deadline = time.perf_counter() + float(timeout)
 
+    if stop is not None and stop.is_set():
+        raise RunStopped("stopped before the run was sent", status_code=None, detail={"code": "stopped"})
     resp, submit_profile = _post_json(
         root + "/runs",
         payload=payload,
