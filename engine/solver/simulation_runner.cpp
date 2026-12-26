@@ -418,13 +418,9 @@ struct AirconPassRecorder {
 // Only another violated boundary requires a new coupled candidate.
 struct AutoBandControl {
     using Mode = AirconRequestedMode;
-    struct Choice {
-        std::string key;
-        Mode mode;
-        bool restart = false;
-    };
-    std::vector<Choice> choices;
+    std::vector<std::pair<std::string, Mode>> choices;
     bool changed = false;
+    bool restart = false;
 
     explicit AutoBandControl(const simulation::Context& ctx) {
         if (!ctx.constants.temperatureCalc) return;
@@ -436,13 +432,13 @@ struct AutoBandControl {
             // Warm-start the active boundary, including an exact setpoint.
             const double guessBand = std::min(effectiveAirconTemperatureToleranceK(ctx.constants),
                                               (cool - heat) / 3.);
-            choices.push_back({key, t <= heat + guessBand ? Mode::Heating :
-                                       t >= cool - guessBand ? Mode::Cooling : Mode::Off});
+            choices.emplace_back(key, t <= heat + guessBand ? Mode::Heating :
+                                       t >= cool - guessBand ? Mode::Cooling : Mode::Off);
         }
     }
 
     void apply(simulation::Context& ctx) const {
-        for (const auto& [key, mode, restart] : choices) {
+        for (const auto& [key, mode] : choices) {
             auto& unit = ctx.thermal.getNode(key);
             const auto [heat, cool] = *unit.auto_setpoints;
             unit.current_mode = mode;
@@ -476,8 +472,10 @@ struct AutoBandControl {
         changed = false;
         // A free response must not include a different active boundary.
         const bool free = choices.size() == ctx.aircon.getAirconKeys().size() &&
-            std::all_of(choices.begin(),choices.end(),[](const Choice& u){ return u.mode == Mode::Off; });
-        for (auto& [key, mode, restart] : choices) {
+            std::all_of(choices.begin(),choices.end(),[](const auto& u){ return u.second == Mode::Off; });
+        restart = false;
+        unsigned active = 0;
+        for (auto& [key, mode] : choices) {
             const auto& unit = ctx.thermal.getNode(key);
             const double t = ctx.thermal.getNode(unit.set_node).current_t;
             const auto [heat, cool] = *unit.auto_setpoints;
@@ -485,8 +483,10 @@ struct AutoBandControl {
             // inactive or opposite boundary must instead be activated.
             const Mode next = t < heat ? Mode::Heating :
                               t > cool ? Mode::Cooling : mode;
-            restart = free && next != mode &&
-                canRestart(ctx.constants,unit,next,t,next==Mode::Heating ? heat : cool);
+            if (free && next != Mode::Off) {
+                ++active;
+                restart = active == 1 && canRestart(ctx.constants,unit,next,t,next==Mode::Heating ? heat : cool);
+            }
             changed |= next != mode;
             mode = next;
         }
