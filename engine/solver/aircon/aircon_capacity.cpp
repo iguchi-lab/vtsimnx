@@ -26,17 +26,8 @@ inline double clampHeatCapacity(double value) {
     return value;
 }
 
-inline bool capacityNearMax(double currentQ, double maxQ) {
-    return std::isfinite(currentQ) && std::isfinite(maxQ) &&
-           !aircon::capacity::capacityExceedsLimit(currentQ, maxQ) &&
-           !aircon::capacity::capacityWellBelowLimit(currentQ, maxQ);
-}
-
-/** 最終検証用: 探索帯上限を確認し、不足は成功扱い。 */
-inline bool capacityNotExceeded(double currentQ, double maxQ) {
-    return std::isfinite(currentQ) && std::isfinite(maxQ) &&
-           !aircon::capacity::capacityExceedsLimit(currentQ, maxQ);
-}
+using aircon::capacity::CapacityBand;
+using aircon::capacity::capacityBand;
 
 inline double estimateHeatCapacityForSetpoint(OperationMode operationMode,
                                               double inletTemp,
@@ -185,27 +176,14 @@ CapacityLimitBracketResult stepCapacityLimitBracket(bool heating, double maxQ, d
     auto& tLow = bracket.tLow;
     auto& tHigh = bracket.tHigh;
     // 現在点の処理熱量で先に収束判定する。
-    if (capacityNearMax(currentQ, maxQ)) {
+    if (capacityBand(currentQ, maxQ) == CapacityBand::Within) {
         return {currentSetpoint, /*bracketConverged=*/false, /*capacityConverged=*/true};
     }
 
-    if (currentQ > maxQ) {
-        if (heating) {
-            tHigh = currentSetpoint;
-            bracket.residualHigh = currentQ-maxQ;
-        } else {
-            tLow = currentSetpoint;
-            bracket.residualLow = currentQ-maxQ;
-        }
-    } else {
-        if (heating) {
-            tLow = currentSetpoint;
-            bracket.residualLow = currentQ-maxQ;
-        } else {
-            tHigh = currentSetpoint;
-            bracket.residualHigh = currentQ-maxQ;
-        }
-    }
+    // Increasing the setpoint raises heating duty but lowers cooling duty.
+    const bool updateHigh = heating == (currentQ > maxQ);
+    (updateHigh ? tHigh : tLow) = currentSetpoint;
+    (updateHigh ? bracket.residualHigh : bracket.residualLow) = currentQ - maxQ;
 
     if (tHigh < tLow) {
         std::swap(tLow, tHigh);
@@ -266,7 +244,8 @@ void verifyCapacityEndpoint(
     aircon::capacity::CapacityBracket& bracket, std::ostringstream& oss,
     bool& adjustmentMade, const char* separator) {
     const double previousSetpoint = nodeProps.current_pre_temp;
-    if (capacityNotExceeded(currentTotal, maxHeatCapacity)) {
+    const auto band = capacityBand(currentTotal, maxHeatCapacity);
+    if (band == CapacityBand::Within || band == CapacityBand::Spare) {
         capacityLimitBracket.erase(airconKey);
         nodeProps.current_pre_temp = previousSetpoint;
         oss << separator;
