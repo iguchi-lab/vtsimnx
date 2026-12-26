@@ -68,7 +68,7 @@ bool AirconController::rejectHumidityAirflowCandidate(ThermalNetwork& thermal,
     }
     timestep_.humidityAirflowSearch.at(snap.key).ratio=snap.ratio;
     thermal.syncFlowRatesFromVentilationNetwork(ventilation);
-    advanceHumidityAirflowSearch(thermal,ventilation,ventilation.collectFlowRateMap(),logs);
+    advanceHumidityAirflowSearch(thermal,ventilation,collectProcessFlows(thermal, ventilation),logs);
     return true; // Always solve/validate again before exporting any restored state.
 }
 

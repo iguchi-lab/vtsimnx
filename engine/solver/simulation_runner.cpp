@@ -253,6 +253,13 @@ static bool eligibleForEarlyStop(const VertexProperties& ac, bool heating) {
         aircon::airflow::isDuctCentralModel(ac) && !aircon::humidity_control::enabled(ac);
 }
 
+// Sequential pressure solves already return the directed flow sums.
+// For Newton and prescribed flows, collect them only at a consumer,
+// after the inner loop has stopped changing the graph.
+static void ensureControlFlows(const simulation::Context& ctx, CoupledStepData& step) {
+    if (step.flowRates.empty()) step.flowRates = ctx.aircon.collectProcessFlows(ctx.thermal, ctx.ventilation);
+}
+
 static void configureEarlyStop(simulation::Context& ctx, simulation::InnerCouplingContext& innerCtx,
                                CoupledStepData& step, bool& stoppedEarly, bool* earlyTrial,
                                bool findSpeed, std::optional<double> heatingRestartBandK,
@@ -276,6 +283,7 @@ static void configureEarlyStop(simulation::Context& ctx, simulation::InnerCoupli
                     ctx.aircon.hasCapacityFlowBoost()) return false;
                 const double outlet = ac.current_t, humidity = ac.current_x;
                 bool changed = false;
+                ensureControlFlows(ctx, step);
                 stoppedEarly = !ctx.aircon.controlAllAircons(
                     ctx.thermal, effectiveAirconTemperatureToleranceK(ctx.constants), ctx.logs,
                     &changed, couplingHumidityTol(ctx.constants), nullptr, &step.flowRates,
@@ -653,10 +661,6 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
                 continue;
             }
 
-            if (!ctx.constants.pressureCalc) {
-                step.flowRates = ctx.ventilation.collectFlowRateMap();
-            }
-
             if (stoppedEarly) {
                 stoppedEarly = false;
                 innerCtx.refreshDuctLimit = false;
@@ -666,6 +670,7 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
             }
             runDecoupledHumidityStep(innerCtx, initial, iteration);
 
+            ensureControlFlows(ctx, step);
             band.selectBoundaries(ctx, iteration);
             const std::string airconMeta =
                 simulation::appendLoopMeta(ctx.meta, loopIndex1Based);

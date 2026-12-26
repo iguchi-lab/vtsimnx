@@ -421,16 +421,12 @@ bool solveCoupledTrial(InnerCouplingContext& ctx, detail::InnerCouplingState& st
     } else if (hvacSolved) {
         step = CoupledStepData{};
         step.controlOnly = controlOnly;
-        step.flowRates = ctx.ventilation.collectFlowRateMap();
     } else {
         ScopedTimer timer(ctx.timings, "performCoupledCalculation", loopMeta);
         step = performCoupledStepCalculation(ctx.ventilation, ctx.thermal, ctx.constants,
                                              ctx.logs, ctx.timings, loopMeta, metrics, state.refinePressure);
     }
     observer.finish(ctx.ventilation.getGraph(), state.refinePressure, state.coupledIter);
-    if (!ctx.constants.pressureCalc) {
-        step.flowRates = ctx.ventilation.collectFlowRateMap();
-    }
     return hvacSolved;
 }
 
@@ -766,7 +762,6 @@ void runInnerCoupling(InnerCouplingContext& ctx,
         if (coupledIter == 1 && !mode.name.empty() && !mode.coupled() &&
             beta_coupling::tryPrediction(ctx.ventilation, ctx.thermal, ctx.constants, ctx.logs, mode)) {
             step = CoupledStepData{};
-            step.flowRates = ctx.ventilation.collectFlowRateMap();
             return;
         }
         if (ctx.constants.ventilationMoistDensity && ctx.constants.pressureCalc)
