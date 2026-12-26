@@ -487,6 +487,10 @@ void coolingCatalogueMcp() {
     using aircon::capacity::dutyState;
     require(dutyState(1.,1.,10.,100.)==State::Off,"lower bound equality");
     require(dutyState(80.,1.,100.,100.)==State::SetpointControlled,"upper equality");
+    require(dutyState(1.,1.,101.,100.)==State::Off,"latent alone cannot start the fan");
+    require(dutyState(1.,1.,100.,100.,.1)==State::Off,"bound trial still needs sensible demand");
+    require(dutyState(1.,1.,100.,100.,0.)==State::SetpointControlled,"release before retesting demand");
+    require(dutyState(1.01,1.,99.,100.,.1)==State::CapacityLimited,"positive unmet keeps upper row");
     require(dutyState(80.,1.,101.,100.)==State::CapacityLimited,"latent binds first");
     for (double sign : {-1.,1.}) {
         for (double delta : {-.1,0.,.1}) {
