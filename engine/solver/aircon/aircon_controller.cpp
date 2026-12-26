@@ -307,6 +307,8 @@ FlowRateMap AirconController::collectProcessFlows(const ThermalNetwork& thermal,
                                                  const VentilationNetwork& ventilation) const {
     const auto& graph = ventilation.getGraph();
     const auto& vertices = ventilation.getKeyToVertex();
+    // A graph can be populated directly, without the network index.
+    if (vertices.size() != graph.vertexCount()) return ventilation.collectFlowRateMap();
     FlowRateMap flows;
     const auto collect = [&](Vertex from, Vertex to) {
         double total = 0.;
