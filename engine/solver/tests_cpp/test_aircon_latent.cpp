@@ -554,12 +554,11 @@ void testSettledFanTrialAdvancesToDehumidification() {
     SimulationConstants constants{};
     constants.humidityCalc = true;
     std::ostringstream logs;
-    int iterations = 0;
-    expectTrue(controller.checkAndAdjustCapacity(thermal, ventilation, constants, flows, logs, iterations),
+    expectTrue(controller.checkAndAdjustCapacity(thermal, ventilation, constants, flows, logs),
                "settled fan-only root cannot be accepted while humidity is still demanded");
     expectNear(thermal.getNode("AC").current_pre_temp, room.current_t, 0.0,
                "phase transition first requests re-evaluation at the same temperature");
-    expectTrue(controller.checkAndAdjustCapacity(thermal, ventilation, constants, flows, logs, iterations),
+    expectTrue(controller.checkAndAdjustCapacity(thermal, ventilation, constants, flows, logs),
                "the next evaluation starts the dehumidification root");
     expectTrue(thermal.getNode("AC").current_pre_temp < room.current_t-0.1,
                "humidity request lowers the effective temperature after fan-only evaluation");
