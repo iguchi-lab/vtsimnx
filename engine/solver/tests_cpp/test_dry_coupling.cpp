@@ -246,7 +246,7 @@ std::array<double,4> run(SimulationConstants c, Method method, double wind, bool
             const auto& a = graph[graph.source(e)];
             const auto& b = graph[graph.target(e)];
             const auto f = branchFlow(graph[e],a.current_p,b.current_p,a.current_t,b.current_t);
-            check(graph[e].flow_rate == f.volume &&
+            check(graph[e].flow_rate == f.volume && graph[e].advection_density_ratio == f.ratio &&
                   std::abs(archenv::DENSITY_DRY_AIR * graph[e].advection_density_ratio *
                            graph[e].flow_rate - f.mass) < 1e-13,
                   "accepted flow and density must match final iterate");
