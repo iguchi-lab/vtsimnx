@@ -485,13 +485,14 @@ double projectedCooling(double demand, double limit, Total total) {
 // A constrained return changes the neighbouring room's required supply.
 // Verify the coupled room equations independently of the active-set decision.
 void pairedPhysicalCoils() {
-    for (bool moist : {false, true}) for (bool reverse : {false, true}) for (int scenario : {0, 1, 2}) {
+    for (bool moist : {false, true}) for (bool reverse : {false, true}) for (int scenario : {0, 1, 2, 3}) {
         const bool floor = scenario == 1;
+        const double inletX = scenario == 3 ? .020 : .012;
         ThermalNetwork net;
         auto node = [&](std::string key, bool ac, double temperature, bool calc) {
             VertexProperties v{};
             v.key = key; v.type = ac ? "aircon" : "normal"; v.current_t = temperature;
-            v.calc_t = calc; v.current_x = .012;
+            v.calc_t = calc; v.current_x = inletX;
             net.addNode(v);
         };
         node("out", false, 34., false);
@@ -520,7 +521,7 @@ void pairedPhysicalCoils() {
             ac.control_mode = AirconControlMode::TemperaturePriority;
             ac.current_requested_pre_temp = ac.current_pre_temp = 26.;
             ac.aircon_control_state = AirconControlState::SetpointControlled;
-            ac.ac_spec["Q"]["cooling"]["max"] = (n && scenario == 2) ? .6 : (n || floor ? 5. : 1.2);
+            ac.ac_spec["Q"]["cooling"]["max"] = (n && scenario >= 2) ? .6 : (n || floor ? 5. : 1.2);
             ac.ac_spec["latent_method"] = "bf"; ac.ac_spec["bf"] = .15;
             ac.ac_spec["bf_reference_flow_rate"] = .12;
             ac.min_coil_temperature = !n && floor ? 19. : 4.;
@@ -540,35 +541,37 @@ void pairedPhysicalCoils() {
         const double t = net.getNode("R0").current_t, other = net.getNode("R1").current_t;
         const auto& ac = net.getNode("AC0");
         const auto& peer = net.getNode("AC1");
-        require(t > 26. && (scenario == 2 ? other > 26. : std::abs(other-26.) < 1e-7),
+        require(t > 26. && (scenario >= 2 ? other > 26. : std::abs(other-26.) < 1e-7),
                 "active rooms and unmet temperatures");
-        require((peer.aircon_control_state == AirconControlState::CapacityLimited) == (scenario == 2),
+        require((peer.aircon_control_state == AirconControlState::CapacityLimited) == (scenario >= 2),
                 "second coil state");
         require(ac.aircon_control_state == AirconControlState::CapacityLimited,"active coil bound");
         const double mass = .12 * archenv::DENSITY_DRY_AIR;
         const double g = mass * archenv::SPECIFIC_HEAT_AIR;
         auto duty = [&](double room, const VertexProperties& coil) {
             if (!moist) return g * (room-coil.current_t);
-            return mass * (archenv::total_enthalpy_from_x(room,.012)-
+            return mass * (archenv::total_enthalpy_from_x(room,inletX)-
                            archenv::total_enthalpy_from_x(coil.current_t,coil.current_x));
         };
         require(std::abs(800.+100.*(34.-t)+25.*(other-t)-duty(t,ac)) < 1e-5 &&
                 std::abs(100.*(34.-other)+25.*(t-other)-duty(other,peer)) < 1e-5,
                 "both room heat balances");
-        const double peerW = mass*(archenv::total_enthalpy_from_x(other,.012)-
+        const double peerW = mass*(archenv::total_enthalpy_from_x(other,inletX)-
             archenv::total_enthalpy_from_x(peer.current_t,peer.current_x));
-        if (scenario == 2) require(std::abs(peerW-599.99) < 1e-5,"second total duty");
-        require(std::abs(peer.aircon_moisture_removal_kg_s-mass*(.012-peer.current_x)) < 1e-10,
+        if (scenario >= 2) require(std::abs(peerW-599.99) < 1e-5,"second total duty");
+        require(std::abs(peer.aircon_moisture_removal_kg_s-mass*(inletX-peer.current_x)) < 1e-10,
                 "second water balance");
         AirconValidationData d{};
-        d.indoorTemp=t; d.indoorX=.012; d.airconTemp=ac.current_t;
+        d.indoorTemp=t; d.indoorX=inletX; d.airconTemp=ac.current_t;
         const auto loads=aircon::latent::estimateLatentProcess(d,OperationMode::Cooling,
             g*(t-ac.current_t),.12,ac,true);
-        const double watts=mass*(archenv::total_enthalpy_from_x(t,.012)-
+        const double watts=mass*(archenv::total_enthalpy_from_x(t,inletX)-
             archenv::total_enthalpy_from_x(ac.current_t,ac.current_x));
         require(std::abs(watts-aircon::latent::totalHeatCapacity(loads)) < 1e-5 &&
-                std::abs(ac.aircon_moisture_removal_kg_s-mass*(.012-ac.current_x)) < 1e-10,
+                std::abs(ac.aircon_moisture_removal_kg_s-mass*(inletX-ac.current_x)) < 1e-10,
                 "paired coil energy and water");
+        if (scenario == 3)
+            require(ac.aircon_moisture_removal_kg_s > 0., "wet active coil must condense");
         require(floor ? std::abs(loads.coilTemp-19.) < 1e-5 : std::abs(watts-1199.99) < 1e-5,
                 "binding coil temperature or total duty");
     }
