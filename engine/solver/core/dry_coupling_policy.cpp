@@ -98,9 +98,8 @@ const char* selectedMode(const VentilationNetwork& vent, const ThermalNetwork& t
     // continue to read the explicit environment setting, never this default.
     const auto& tg = thermal.getGraph();
     unsigned units = 0;
-    for (auto v : tg.vertices()) {
+    for (auto v : thermal.nodeGroups().aircons) {
         const auto& ac = tg[v];
-        if (ac.type != "aircon") continue;
         if (++units > 4 || ac.control_mode != AirconControlMode::TemperaturePriority)
             return nullptr;
         if (!aircon::airflow::isDuctCentralModel(ac) &&

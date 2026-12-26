@@ -1029,7 +1029,7 @@ struct Model {
             if (FlowCalculation::resolveFlowLaw(vg[e]) == FlowCalculation::FlowLaw::Unknown) return false;
         const auto& keys = net.getKeyToVertex();
         std::vector<bool> extra(tg.vertexCount(),false);
-        for (auto v : tg.vertices()) {
+        for (auto v : net.nodeGroups().air) {
             const auto& unit = tg[v];
             if (unit.type == "aircon" &&
                 (!unit.calc_t || !coupled || (water &&

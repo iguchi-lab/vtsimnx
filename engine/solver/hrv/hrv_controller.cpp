@@ -152,9 +152,7 @@ namespace {
 std::vector<std::string> listHrvKeys(const ThermalNetwork& thermalNetwork) {
     std::vector<std::string> keys;
     const auto& g = thermalNetwork.getGraph();
-    for (auto v : g.vertices()) {
-        if (g[v].type == "hrv") keys.push_back(g[v].key);
-    }
+    for (auto v : thermalNetwork.nodeGroups().recovery) keys.push_back(g[v].key);
     std::sort(keys.begin(), keys.end());
     return keys;
 }
@@ -226,9 +224,9 @@ void forEachBoundary(const ThermalNetwork& thermal, const VentilationNetwork& ve
                      bool moistEnthalpy, Visit visit) {
     const auto& g = thermal.getGraph();
     const auto& keys = thermal.getKeyToVertex();
-    for (auto v : g.vertices()) {
+    for (auto v : thermal.nodeGroups().recovery) {
         const auto& node = g[v];
-        if (node.type != "hrv" || !keys.count(node.outside_node) || !keys.count(node.in_node)) continue;
+        if (!keys.count(node.outside_node) || !keys.count(node.in_node)) continue;
         const auto p = readParams(node);
         const auto b = calculate(node,p,thermal,vent,moistEnthalpy);
         visit(v,b.supply,b);
@@ -296,10 +294,7 @@ BoundaryError boundaryError(const ThermalNetwork& thermal, const VentilationNetw
 }
 
 bool hasRecovery(const ThermalNetwork& thermal) {
-    const auto& g = thermal.getGraph();
-    for (auto v : g.vertices())
-        if (g[v].type == "hrv") return true;
-    return false;
+    return !thermal.nodeGroups().recovery.empty();
 }
 
 const std::vector<std::string>& orderedKeys(const ThermalNetwork& thermalNetwork) {

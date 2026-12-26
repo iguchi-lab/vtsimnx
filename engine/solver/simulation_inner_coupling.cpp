@@ -553,8 +553,8 @@ bool finishCouplingTrial(InnerCouplingContext& ctx, detail::InnerCouplingState& 
 bool capacityDependsOnHumidity(InnerCouplingContext& ctx) {
     if (!ctx.constants.humidityCalc || !aircon::capacity::directCapacityEnabled()) return false;
     const auto& g = ctx.thermal.getGraph();
-    for (auto v : g.vertices())
-        if (g[v].type == "aircon" && g[v].on) {
+    for (auto v : ctx.thermal.nodeGroups().aircons)
+        if (g[v].on) {
             const auto& unit = g[v];
             if (aircon::capacity::heatingConstraintEligible(unit)) return true;
             // Even with prescribed airflow the attainable cooling load
@@ -583,9 +583,10 @@ beta_coupling::TrialMode selectInnerTrialMode(InnerCouplingContext& ctx, std::si
     return mode;
 }
 
-bool hasActiveDuct(const Graph& graph) {
-    for (auto v : graph.vertices())
-        if (graph[v].type=="aircon" && graph[v].on && aircon::airflow::isDuctCentralModel(graph[v]))
+bool hasActiveDuct(const ThermalNetwork& thermal) {
+    const auto& graph = thermal.getGraph();
+    for (auto v : thermal.nodeGroups().aircons)
+        if (graph[v].on && aircon::airflow::isDuctCentralModel(graph[v]))
             return true;
     return false;
 }
@@ -602,7 +603,7 @@ void initializeNewtonTrial(InnerCouplingContext& ctx, detail::InnerCouplingState
     state.newton = enabled ? Trial::Ready : Trial::Idle;
     if (enabled &&
         (!mode.moist() || (ctx.constants.moistEnthalpyEnabled && !ctx.holdFanSpeed)) &&
-        hasActiveDuct(ctx.thermal.getGraph())) {
+        hasActiveDuct(ctx.thermal)) {
         // Respect an active fixed-speed boundary search. Otherwise the
         // same bounded fan-load row can participate in both PT and PTX.
         if (aircon::airflow::ductNewtonEnabled()) {
