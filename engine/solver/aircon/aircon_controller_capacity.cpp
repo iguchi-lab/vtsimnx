@@ -417,6 +417,14 @@ AirconController::HumidityRecoveryOutcome AirconController::recoverHumiditySpare
     double maxHeatCapacity,
     std::ostream& logs,
     std::vector<AirconStateProposal>* outProposals) const {
+    const auto report = [&](HumidityRecoveryOutcome outcome) {
+        if (outProposals) {
+            auto proposal = makeAirconStateProposalBase(airconKey, nodeProps);
+            proposal.reasons = AirconRecomputeReason::CapacitySetpointChanged;
+            outProposals->push_back(std::move(proposal));
+        }
+        return outcome;
+    };
     const double desiredCoil = nodeProps.aircon_step.humidity_demand
         ? aircon::latent::humidityRequestedOutletTemperature(
             context.validData, nodeProps, context.airFlowRate, moistEnthalpyEnabled_)
@@ -428,31 +436,20 @@ AirconController::HumidityRecoveryOutcome AirconController::recoverHumiditySpare
         nodeProps.aircon_control_state = AirconControlState::SetpointControlled;
         nodeProps.aircon_step.humidity_search_low = nodeProps.aircon_step.humidity_search_high =
             std::numeric_limits<double>::quiet_NaN();
-        if (outProposals) {
-            auto proposal = makeAirconStateProposalBase(airconKey, nodeProps);
-            proposal.reasons = AirconRecomputeReason::CapacitySetpointChanged;
-            outProposals->push_back(std::move(proposal));
-        }
-        return HumidityRecoveryOutcome::SettledToHumidistat;
+        return report(HumidityRecoveryOutcome::SettledToHumidistat);
     }
     const double floor = nodeProps.current_requested_pre_temp - nodeProps.max_overcooling;
     const double current = aircon::latent::totalHeatCapacity(loads);
     const double width = capacitySearchWidthK(maxHeatCapacity - current, context.airFlowRate);
     timestep_.capacityLimitBracket[airconKey] = {std::max(floor, nodeProps.current_pre_temp - width),
-                                               nodeProps.current_pre_temp, false};
-    timestep_.capacityLimitBracket.at(airconKey).interpolate = true;
+                                               nodeProps.current_pre_temp, false, true};
     std::ostringstream oss;
     bool changed = false;
     aircon::capacity::applyUnderCapacityBracketAdjustment(
         airconKey, nodeProps, context.operationMode, context.validData.indoorTemp,
         context.airFlowRate, maxHeatCapacity, current, timestep_.capacityLimitBracket, oss, changed);
     writeDomainLog(logs, "空調", airconKey + oss.str());
-    if (changed && outProposals) {
-        auto proposal = makeAirconStateProposalBase(airconKey, nodeProps);
-        proposal.reasons = AirconRecomputeReason::CapacitySetpointChanged;
-        outProposals->push_back(std::move(proposal));
-    }
-    return changed ? HumidityRecoveryOutcome::BracketMoved : HumidityRecoveryOutcome::Unchanged;
+    return changed ? report(HumidityRecoveryOutcome::BracketMoved) : HumidityRecoveryOutcome::Unchanged;
 }
 
 bool AirconController::checkAndAdjustCapacity(ThermalNetwork& thermalNetwork,
