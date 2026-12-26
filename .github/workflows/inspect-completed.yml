@@ -1,0 +1,33 @@
+name: Inspect completed trials
+on:
+  push:
+    branches: [maintenance/archive-completed-20261226]
+permissions:
+  contents: read
+  pull-requests: read
+  actions: read
+jobs:
+  archive:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          repo="repos/$GITHUB_REPOSITORY"
+          gh api --paginate "$repo/branches?per_page=100" --jq '.[]|select(.protected)|.name' > /tmp/keep
+          gh api --paginate "$repo/pulls?state=open&per_page=100" --jq '.[]|.head.ref,.base.ref' >> /tmp/keep
+          gh api --paginate "$repo/actions/runs?per_page=100&created=>=2026-12-25" --jq '.workflow_runs[]|select(.status!="completed")|.head_branch' >> /tmp/keep
+          for b in perf/750-common-trial-flow perf/750-condensation-shared-water-response perf/750-direct-dewpoint-comparison perf/750-humidity-matrix-values perf/750-humidity-ordered-rows perf/750-humidity-response-workspace perf/750-humidity-symbolic-alternate perf/750-moist-capacity-edges perf/750-newton-evaluation-workspace perf/750-reuse-auto-stop-trial validation/ec2-actions-e62c105 validation/v2.5.0-release validation/658-cross-check validation/658-full-eigen-compare validation/658-optional-klu-post-boost validation/658-removal-annual validation/659-checkout-recovery validation/659-existing-condensation-stop validation/659-standard-network-graph validation/660-annual-http validation/660-local-offline validation/661-bundle-annual validation/661-runtime-matrix validation/662-both-systems-offline validation/662-opening-sensitivity validation/750-auto-history-guess validation/750-auto-profile validation/750-capacity-edges-v250 validation/750-condensation-response-pair validation/750-dewpoint-annual validation/750-direct-auto-band validation/750-evaluation-workspace-annual validation/750-fixed-modes validation/750-flow-annual validation/750-humidity-alternate validation/750-humidity-phase-timing validation/750-matrix-annual validation/750-moist-capacity-edges validation/750-newton-subphases validation/750-pair-annual validation/750-post-boost-newton-profile validation/750-post-boost-profile validation/750-row-annual validation/750-row-combined-annual validation/750-sort-annual validation/750-v250-profile validation/750-workspace-annual validation/750-workspace-repeat validation/764-condensation-trace validation/764-coupled-density validation/764-pinned-input validation/769-control-cost validation/769-direct-projection-annual16 validation/769-directional-annual16 validation/769-duct-post797 validation/769-duct-projection validation/769-duty-annual16 validation/769-fan-search-refactor validation/769-joint-auto validation/769-legacy-fan-removal validation/769-low-load-replay validation/769-mcp-annual16 validation/769-mcp-sparse-benchmark validation/769-moist-duct-mcp validation/769-post790-annual16 validation/769-restart-annual16 validation/769-start-stop-trace validation/790-partial-lu-annual16; do
+            grep -Fxq "$b" /tmp/keep && continue
+            h=$(git rev-parse --verify "refs/remotes/origin/$b") || continue
+            if [[ "$b" == perf/* ]]; then
+              gh api "$repo/pulls?state=closed&head=iguchi-lab:$b" --jq '.[].head.sha' | grep -Fxq "$h" || continue
+            else
+              gh api "$repo/actions/runs?branch=$b&per_page=5" --jq '.workflow_runs[]|select(.status=="completed")|.head_sha' | grep -Fxq "$h" || continue
+            fi
+            echo "candidate $b $h"
+          done
