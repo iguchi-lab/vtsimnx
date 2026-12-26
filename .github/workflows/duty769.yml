@@ -14,9 +14,9 @@ jobs:
     steps:
       - run: |
           for i in $(seq 1 145); do
-            id=$(gh api repos/${{ github.repository }}/actions/runs/51909682099/artifacts --jq '.artifacts[] | select(.name=="solver-release" and .expired==false) | .id')
+            id=$(gh api repos/${{ github.repository }}/actions/runs/51909947097/artifacts --jq '.artifacts[] | select(.name=="solver-release" and .expired==false) | .id')
             if [ -n "$id" ]; then echo "Verified solver artifact $id"; exit 0; fi
-            status=$(gh api repos/${{ github.repository }}/actions/runs/51909682099 --jq .status)
+            status=$(gh api repos/${{ github.repository }}/actions/runs/51909947097 --jq .status)
             if [ "$status" = "completed" ]; then echo "CI finished without solver-release"; exit 1; fi
             sleep 10
           done
@@ -58,7 +58,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: solver-release
-          run-id: 51909682099
+          run-id: 51909947097
           github-token: ${{ github.token }}
           path: binaries/head
       - uses: actions/download-artifact@v4
