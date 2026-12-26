@@ -1,0 +1,257 @@
+name: Tokyo 848 paired
+on:
+  push:
+    branches: ['verify/848-main-863']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  annual:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        grade: [4,6]
+        system: [ac4,'05p']
+        method: [standard,bf,coil_aoaf]
+        transport: [sensible,enthalpy]
+        operation: [fixed,auto]
+        exclude:
+          - {system: '05p', method: bf}
+          - {system: '05p', method: coil_aoaf}
+    env:
+      PYTHONPATH: .:engine
+      PYTHONHASHSEED: 0
+      OMP_NUM_THREADS: 1
+      OPENBLAS_NUM_THREADS: 1
+      MKL_NUM_THREADS: 1
+      GAP: 1
+      GRADE: ${{ matrix.grade }}
+      SYSTEM: ${{ matrix.system }}
+      METHOD: ${{ matrix.method }}
+      TRANSPORT: ${{ matrix.transport }}
+      OPERATION: ${{ matrix.operation }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/download-artifact@v4
+        with:
+          name: solver-release
+          run-id: 51953496688
+          github-token: ${{ github.token }}
+          path: binaries/head
+      - uses: actions/download-artifact@v4
+        with:
+          name: solver-release
+          run-id: 51934602126
+          github-token: ${{ github.token }}
+          path: binaries/base
+      - uses: actions/download-artifact@v4
+        with:
+          name: pinned-tokyo-weather
+          run-id: 50784201444
+          github-token: ${{ github.token }}
+          path: .
+      - run: |
+          chmod +x binaries/*/vtsimnx_solver
+          python -m pip install '.[dev,engine]'
+          cat > scripts/measure848.py <<'PY'
+          """Validation only: paired release builds; unchanged physical audit."""
+          import hashlib
+          import json
+          import math
+          import os
+          from pathlib import Path
+          import subprocess
+          import tempfile
+          import time
+          
+          import numpy as np
+          from scripts.paired_tokyo import verify_weather, pressure_counts
+          
+          from scripts.verify_tokyo_matrix import audit, prepare, tokyo_annual
+          
+          
+          def sha(path):
+              with path.open("rb") as stream:
+                  return hashlib.file_digest(stream, "sha256").hexdigest()
+          
+          
+          def metrics_without_time(value):
+              if isinstance(value, dict):
+                  return {k: metrics_without_time(v) for k, v in value.items() if not k.endswith("_ms")}
+              if isinstance(value, list):
+                  return [metrics_without_time(v) for v in value]
+              return value
+          
+          
+          def run(model, data, exe, root):
+              row = dict(binary_sha256=sha(exe), physical=False, completed=False)
+              root.mkdir()
+              (root / "input.json").write_bytes(data)
+              env = {k: v for k,v in os.environ.items() if not k.startswith("VTSIMNX_")}
+              start = time.monotonic()
+              try:
+                  proc = subprocess.run(["/usr/bin/time","-f","%e %U %S %M","-o","usage.txt","--",
+                                         str(exe),"input.json","out.json"], cwd=root, env=env,
+                                         stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=1800)
+                  row["wall_seconds"] = time.monotonic() - start
+                  out = root / "out.json"
+                  meta = json.loads(out.read_bytes()) if out.exists() else {}
+                  if proc.returncode or meta.get("status") != "ok":
+                      row.update(error=str(meta.get("error", proc.stderr.decode(errors="replace")[-1500:])),
+                                 returncode=proc.returncode)
+                      return row, None
+                  usage = (root/"usage.txt").read_text().split()
+                  row.update(cpu_seconds=float(usage[1])+float(usage[2]), peak_rss_kib=int(usage[3]))
+                  m = meta["metrics"]
+                  band=m.get("auto_band")
+                  if os.environ["OPERATION"]=="auto":
+                      assert band and 0 < band["steps"] <= m["solve_timesteps"] and band["attempts"] >= band["steps"]
+                  row["control_cost"]={key:m[key] for key in (
+                       "room_condensation_corrections","auto_band","outer_iterations","coupled_iterations","pressure_solve_calls",
+                       "aircon_recalc_total","aircon_on_off_recalc","aircon_capacity_recalc",
+                       "aircon_flow_adjust_recalc","aircon_supply_humidity_recalc",
+                       "pressure_ms","thermal_ms","humidity_ms","aircon_ms",
+                       "humidity_factorizes","humidity_pattern_analyzes") if key in m}
+                  if "auto_hvac" in m:
+                      row["control_cost"]["auto_hvac"]=m["auto_hvac"]
+                  row["steps"] = m["solve_timesteps"]
+                  row["completed"] = row["steps"] == 9168
+                  row["ceres_calls"] = pressure_counts(m, require_no_ceres=True)["pressure_ceres_calls"]
+                  row["loop_seconds"] = next(t["duration_ms"]/1000 for t in meta["timings"] if t["name"]=="runSimulationLoop")
+                  art = root / meta["artifact_dir"]
+                  schema = json.loads((art/"schema.json").read_bytes())["series"]
+                  manifest = {p.name:sha(p) for p in sorted(art.glob("*.f32.bin"))}
+                  assert manifest
+                  row["series_hashes"] = manifest
+                  row["schema_sha256"] = sha(art/"schema.json")
+                  audit_model = model
+                  if os.environ["OPERATION"] == "auto":
+                      keys = schema["aircon_operating_mode"]["keys"]
+                      modes = np.memmap(art/"aircon.operating_mode.f32.bin","<f4","r").reshape(9168,len(keys))
+                      assert np.isin(modes,[0,1,2]).all()
+                      audit_model = dict(model, nodes=[dict(n, mode=modes[:,keys.index(n["key"])].astype(int).tolist())
+                                   if n["type"] == "aircon" else n for n in model["nodes"]])
+                  a = audit(audit_model, out)
+                  over = sum(e[k]["above_rating_plus_1mW_h"] for e in a["hvac"]["equipment"].values()
+                             for k in ("heating","cooling"))
+                  scheduled_off_load = max(e["off_max_W"] for e in a["hvac"]["equipment"].values())
+                  balances = a["balances"]
+                  coil,ss,ae = a["coil_W"],a["supersat"],a["air_excess"]
+                  row.update(balances=balances, coil_W=coil, over=over, supersat=ss, air_excess=ae,
+                             scheduled_off_load_W=scheduled_off_load, unmet=a["unmet"],
+                             peak_unmet=a["peak_unmet"], control_counts=a["control_counts_with_warmup"],
+                             power_kWh=sum(e["power_kWh"] for e in a["hvac"]["equipment"].values()),
+                             bulk_error_W=a["bulk_error"], surface_audit=a["surfaces"],
+                             condensation=a["surface_condensation"], room_condensation=a["room_condensation"])
+                  # Independently check compressor-OFF states and any intentional powered duct fan.
+                  # The original fan formula and float32 serialization bound are unchanged.
+                  def read(field,key):
+                      keys=schema[field.replace(".","_")]["keys"]
+                      arr=np.memmap(art/(field+".f32.bin"),"<f4","r").reshape(9168,len(keys))
+                      return np.array(arr[408:,keys.index(key)])
+                  fans=[]
+                  for unit in (u for u in model["nodes"] if u["type"]=="aircon"):
+                      key=unit["key"]
+                      mode=read("aircon.operating_mode",key)
+                      power=read("aircon.power",key)
+                      off=mode==0
+                      for field in ("sensible_heat","latent_heat","reheat","cop"):
+                          assert np.all(read("aircon."+field,key)[off]==0),(key,field,"off load")
+                      assert np.all(power[off]>=0),(key,"negative off power")
+                      fan=off&(power>0)
+                      if not fan.any():
+                          continue
+                      spec=unit["ac_spec"]
+                      assert "duct" in str(unit.get("model")).lower() and "P_fan" in spec and "V_inner" in spec
+                      incoming,=[e for e in schema["vent_mass_flow_rate"]["keys"] if e.endswith("->"+key)]
+                      mass=abs(read("vent.mass_flow_rate",incoming))[fan]
+                      pows=power[fan]
+                      sched=np.asarray(unit["mode"][408:])[fan]
+                      assert np.all(mass>0)
+                      assert np.all(sched!=0) or float(unit.get("vol_zero",0) or 0)>0
+                      valid=[]
+                      for k in ("cooling","heating"):
+                          if k not in spec["P_fan"] or k not in spec["V_inner"]:continue
+                          factor=spec["P_fan"][k]["rtd"]*1000/(1.2*spec["V_inner"][k]["dsgn"])
+                          err=np.abs(mass.astype(float)*factor-pows.astype(float))
+                          bound=(np.spacing(mass).astype(float)*factor+np.spacing(pows).astype(float))/2+1e-10
+                          allowed=np.ones(len(mass),dtype=bool) if k=="cooling" else ((sched==1)|(sched==3))
+                          valid.append(allowed&(err<=bound))
+                      assert valid and np.stack(valid).any(axis=0).all(),(key,"fan power formula")
+                      fans.append(dict(unit=key,hours=int(fan.sum()),kWh=float(pows.astype(float).sum()/1000)))
+                  row["fan_only"]=fans
+                  row["physical"] = bool(row["completed"] and len(balances)==3
+                                   and all(math.isfinite(v) for v in [*balances,coil,ss,ae,over])
+                                   and not(over or ss or ae or scheduled_off_load or coil>.1
+                                           or any(v>limit for v,limit in zip(balances,(.01,1e-8,1e-6))))
+                                   and row["ceres_calls"]==0)
+                  # Entire non-time solver metrics and independent audits are compared below,
+                  # not just room temperature or annual electricity.
+                  semantic = dict(metrics=metrics_without_time(m),audit=a)
+                  row["semantic_sha256"] = hashlib.sha256(json.dumps(semantic,sort_keys=True,
+                      ensure_ascii=False,allow_nan=False).encode()).hexdigest()
+                  return row, semantic
+              except Exception as exc:
+                  row["error"] = f"{type(exc).__name__}: {exc}"
+                  row.setdefault("wall_seconds",time.monotonic()-start)
+                  return row, None
+          
+          
+          verify_weather()
+          weather=tokyo_annual.weather()
+          grade=int(os.environ["GRADE"])
+          system=os.environ["SYSTEM"]
+          method=os.environ["METHOD"]
+          gap=int(os.environ["GAP"])
+          binaries={key:Path(f"binaries/{key}/vtsimnx_solver").resolve(strict=True) for key in ("base","head")}
+          model=prepare(weather,system,grade,gap)
+          sim=model["simulation"]
+          sim.setdefault("coupling",{})["moist_enthalpy_enabled"]=os.environ["TRANSPORT"]=="enthalpy"
+          sim.setdefault("log",{})["verbosity"]=0
+          operation=os.environ["OPERATION"]
+          if operation=="auto":
+              for unit in model["nodes"]:
+                  if unit["type"]=="aircon":
+                      unit.pop("pre_temp",None)
+                      unit.update(heating_setpoint=20.,cooling_setpoint=27.,mode=[3]*9168,control_mode="temperature_priority")
+          for unit in model["nodes"]:
+              if method!="standard" and unit["type"]=="aircon":
+                  unit["ac_spec"].update(latent_method=method,bf=.15,bf_reference_flow_rate=.1,Ao=2.)
+                  print("FLEET",unit["key"],unit.get("model"),method,flush=True)
+          method+="-"+os.environ["TRANSPORT"]
+          data=json.dumps(model,ensure_ascii=False,allow_nan=False).encode()
+          cpu=next((s.split(":",1)[1].strip() for s in Path("/proc/cpuinfo").read_text().splitlines()
+                    if s.startswith("model name")), "unknown")
+          order=["base","head"]
+          if ((grade==4)==(system=="05p"))==(operation=="auto"): order.reverse()
+          rows=[]
+          for key in order+order[::-1]:
+              with tempfile.TemporaryDirectory() as tmp:
+                  row,_=run(model,data,binaries[key],Path(tmp)/key)
+              row["version"]=key
+              print("TRIAL",key,row.get("loop_seconds"),row.get("error",""),flush=True)
+              rows.append(row)
+          result=dict(system=system,grade=grade,method=method,operation=operation,cpu=cpu,
+                      input_sha256=hashlib.sha256(data).hexdigest(),results=rows)
+          Path("results.json").write_text(json.dumps(result,ensure_ascii=False,allow_nan=False,indent=2))
+          assert all(r["physical"] and r["completed"] for r in rows)
+          for field in ("schema_sha256","series_hashes","power_kWh","unmet","peak_unmet","balances","coil_W","control_counts","supersat","air_excess","over"):
+              assert all(r[field]==rows[0][field] for r in rows),field
+          for field in ("outer_iterations","coupled_iterations","pressure_solve_calls","aircon_recalc_total","aircon_on_off_recalc","aircon_capacity_recalc","aircon_flow_adjust_recalc","aircon_supply_humidity_recalc","room_condensation_corrections"):
+              assert all(r["control_cost"].get(field)==rows[0]["control_cost"].get(field) for r in rows),field
+          result["extra"]={k:rows[0]["control_cost"].get(k) for k in ("pressure_solve_calls","aircon_recalc_total","room_condensation_corrections")}
+          result["checks"]={k:rows[0][k] for k in ("balances","coil_W","power_kWh","supersat","air_excess","over")}
+          result["results"]=[{k:r[k] for k in ("version","loop_seconds","cpu_seconds","peak_rss_kib")} for r in rows]
+          result["counts"]=[rows[0]["control_cost"][key] for key in ("outer_iterations","coupled_iterations")]
+          print("PAIRED851",json.dumps(result),flush=True)
+          PY
+          python -m scripts.measure848
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: result-${{ strategy.job-index }}
+          path: results.json
