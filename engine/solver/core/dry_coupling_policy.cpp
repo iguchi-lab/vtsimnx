@@ -1,3 +1,4 @@
+#include <cmath>
 #include "core/coupling_options.h"
 #include "core/dry_coupling.h"
 #include "aircon/aircon_airflow.h"
@@ -69,10 +70,11 @@ bool supportsWaterElimination(const SimulationConstants& c) {
            c.temperatureRelaxation == 1. && c.humidityRelaxation == 1.;
 }
 
-bool reducedMoistTopology(const ThermalNetwork& thermal) {
+bool eligibleMoistState(const ThermalNetwork& thermal) {
     const auto& graph = thermal.getGraph();
     for (auto v : graph.vertices()) {
         const auto& node = graph[v];
+        if (!std::isfinite(node.current_x) || node.current_x < 0.) return false;
         if (node.type == "aircon" && !eligibleMoistAircon(node)) return false;
         if (node.type == "hrv" && (node.calc_t || node.calc_x)) return false;
         if (node.type == "layer" && (node.calc_x || node.calc_p || node.v != 0. ||

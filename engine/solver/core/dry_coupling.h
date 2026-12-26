@@ -62,7 +62,7 @@ struct Result {
 Result predict(VentilationNetwork& vent, ThermalNetwork& thermal,
                const SimulationConstants& constants, Method method);
 bool supportsWaterElimination(const SimulationConstants& constants);
-bool reducedMoistTopology(const ThermalNetwork& thermal);
+bool eligibleMoistState(const ThermalNetwork& thermal);
 
 // Numerical policy only: small passive networks or eligible temperature-controlled HVAC.
 // Explicit settings (including 0) take precedence. Do not infer equipment laws here.

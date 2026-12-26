@@ -332,13 +332,9 @@ struct Model {
           pi(plan.pi), ti(plan.ti), vertexAtRow(plan.vertexAtRow), full(plan.full) {}
 
     bool prepareMoist(ThermalNetwork& net, const SimulationConstants& constants) {
-        if (!(constants.timestep > 0) || !reducedMoistTopology(net)) return false;
+        if (!(constants.timestep > 0) || !eligibleMoistState(net)) return false;
         if (constants.ventilationMoistDensity &&
             !ventilation::flow_curve::runtimeTuning().massBalance) return false;
-        for (auto v : tg.vertices()) {
-            const auto& node = tg[v];
-            if (!std::isfinite(node.current_x) || node.current_x < 0.) return false;
-        }
         auto& ctx = net.directTContext();
         ThermalSolverLinearDirect::detail::ensureThermalTopology(net,ctx);
         if (!constants.moistEnthalpyEnabled) return true;
@@ -377,11 +373,16 @@ struct Model {
         auto& ctx=water->network.humiditySolverContext();
         ctx.xN=*history;
         ctx.coupledTrialX.clear();
+        if (moist.enabled) prepareWaterStorage(net);
         for (auto v : tg.vertices()) {
             water->base[v]=tg[v].current_x;
             if (!std::isfinite((*history)[v]) || (*history)[v]<0.) return false;
+            if (water->storage[v] != 0. && tg[v].type == "layer") return false;
         }
-        if (!moist.enabled) return true;
+        return true;
+    }
+
+    void prepareWaterStorage(ThermalNetwork& net) {
         const auto& topo=net.directTContext().topology;
         for (Vertex v : topo.vapourOnlyVertices) {
             water->storage[v]+=tg[v].effectiveMoistureCapacity()/water->dt;
@@ -393,9 +394,6 @@ struct Model {
             const auto air=thermal_edge_physics::airVertexOfCapacityEdge(tg,e);
             water->storage[air]+=thermal_edge_physics::airRhoVOverDt(tg,e,moist);
         }
-        for (auto v : tg.vertices())
-            if (tg[v].type == "layer" && water->storage[v] != 0.) return false;
-        return true;
     }
 
     bool addRecoveryHumidityRows(const Evaluation& ev) const {
@@ -1991,7 +1989,7 @@ struct TrialCandidate {
             }
             // The water-reduced trial does not apply room/material humidity
             // here. The ordinary humidity update reuses the matrix/solution
-            // when signatures match and applies X through its existing
+            // when the assembled system matches and applies X through its existing
             // state/diagnostic path before acceptance.
             // The outer accepted-state check computes heat rates and thermal diagnostics.
         }

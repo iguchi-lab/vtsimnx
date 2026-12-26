@@ -291,31 +291,32 @@ void updateTrialTemperature(InnerCouplingContext& ctx, detail::InnerCouplingStat
 }
 
 // A missing result requests a refined pressure solve before applying latent heat.
+// Restore the same material history on every attempt. A decoupled pass
+// reads x_n from the restored unknowns, leaving supply boundaries intact.
+auto solveHumidityFromInitialState(InnerCouplingContext& ctx,
+                                   const detail::TimestepInitialState& initial,
+                                   const std::string& meta, bool coupled) {
+    const auto shared = makeSharedNodeStateArgs(ctx.thermal);
+    if (!coupled)
+        detail::restoreUnknownHumidityStateToGraph(shared.nodeGraph, ctx.ventilation, initial.humidityX);
+    restoreWPrevToGraph(shared.nodeGraph, initial.moistureW);
+    const auto start = std::chrono::steady_clock::now();
+    const auto stats = core::humidity::updateHumidityIfEnabled(
+        ctx.constants, ctx.ventilation, shared.nodeGraph, shared.nodeState, ctx.humidity,
+        ctx.timings, meta, coupled ? &initial.humidityX : nullptr, ctx.metrics);
+    if (ctx.metrics)
+        ctx.metrics->humidityMs += std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - start).count();
+    return stats;
+}
+
 std::optional<double> updateTrialHumidity(InnerCouplingContext& ctx,
                                           detail::InnerCouplingState& state,
                                           const detail::TimestepInitialState& initial,
                                           const std::string& loopMeta,
                                           bool logEnabled) {
-    auto* metrics = ctx.metrics;
     const auto& snap = state.snap;
-    const auto sharedNodeState = makeSharedNodeStateArgs(ctx.thermal);
-    restoreWPrevToGraph(sharedNodeState.nodeGraph, initial.moistureW);
-    const auto t0 = std::chrono::steady_clock::now();
-    state.lastHumiditySolveStats = core::humidity::updateHumidityIfEnabled(
-        ctx.constants,
-        ctx.ventilation,
-        sharedNodeState.nodeGraph,
-        sharedNodeState.nodeState,
-        ctx.humidity, ctx.timings,
-        loopMeta,
-        &initial.humidityX,
-        metrics);
-    if (metrics) {
-        ctx.metrics->humidityMs +=
-            std::chrono::duration<double, std::milli>(
-                std::chrono::steady_clock::now() - t0)
-                .count();
-    }
+    state.lastHumiditySolveStats = solveHumidityFromInitialState(ctx, initial, loopMeta, true);
     logHumiditySolverNotConverged(ctx.logs, logEnabled, state.lastHumiditySolveStats);
     if (!state.lastHumiditySolveStats.converged) {
         if (!state.refinePressure && ctx.constants.pressureCalc &&
@@ -692,33 +693,12 @@ void runDecoupledHumidityStep(InnerCouplingContext& ctx,
     if (!(ctx.constants.humidityCalc && !ctx.constants.moistureCouplingEnabled)) {
         return;
     }
-    const auto sharedNodeState = makeSharedNodeStateArgs(ctx.thermal);
+    const std::string humMeta = appendLoopMeta(ctx.meta, toLogIndex1Based(outerIteration));
     const bool hasRecovery = hrv::hasRecovery(ctx.thermal);
     for (std::size_t pass = 0;; ++pass) {
         if (hasRecovery) hrv::updateSupplyBoundaries(ctx.thermal, ctx.ventilation, false,
             ctx.logs, ctx.constants.logVerbosity, false, true);
-        // 非連成: 未知ノードだけを x_n に戻してから解く（xN=nullptr → ソルバが現グラフを x_n に採用）。
-        // calc_x=false の固定境界（空調吹出 supplyX など）は外側反復の更新を保持する。
-        detail::restoreUnknownHumidityStateToGraph(
-            sharedNodeState.nodeGraph, ctx.ventilation, initial.humidityX);
-        restoreWPrevToGraph(sharedNodeState.nodeGraph, initial.moistureW);
-        const int outerLog = toLogIndex1Based(outerIteration);
-        const std::string humMeta = appendLoopMeta(ctx.meta, outerLog);
-        const auto t0 = std::chrono::steady_clock::now();
-        const auto humStats = core::humidity::updateHumidityIfEnabled(
-            ctx.constants,
-            ctx.ventilation,
-            sharedNodeState.nodeGraph,
-            sharedNodeState.nodeState,
-            ctx.humidity,
-            ctx.timings,
-            humMeta,
-            /*xN=*/nullptr,
-            ctx.metrics);
-        if (ctx.metrics) {
-            ctx.metrics->humidityMs +=
-                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-        }
+        const auto humStats = solveHumidityFromInitialState(ctx, initial, humMeta, false);
         if (!humStats.converged) {
             throw Error(
                 ErrorCode::HumidityNotConverged,
