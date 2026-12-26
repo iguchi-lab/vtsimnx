@@ -310,12 +310,8 @@ public:
                                 VentilationNetwork& ventNetwork) const;
 
     // Acceptance guard: never convert an unresolved capacity constraint into ok.
-    bool acceptedHumidityConverged(ThermalNetwork& thermalNetwork,
-                                    const FlowRateMap& flowRates,
-                                    double humidityAbsTol,
-                                    std::ostream& logs) const;
-    void validateAcceptedCapacity(ThermalNetwork& thermalNetwork,
-                                  const FlowRateMap& flowRates) const;
+    bool checkAcceptedState(ThermalNetwork& thermalNetwork, const FlowRateMap& flowRates,
+                            std::optional<double> humidityAbsTol, std::ostream& logs) const;
 
     // Advance a finite airflow search only from a physically accepted state.
     // true requests a new complete coupled solve from the same timestep inventory.

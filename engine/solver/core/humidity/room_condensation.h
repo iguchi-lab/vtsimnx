@@ -158,22 +158,39 @@ private:
         return relaxation;
     }
 
+    Eigen::MatrixXd moistureResponse(const Graph& graph, double dt,
+                                     const std::vector<Drain*>& active) const {
+        const auto size = static_cast<Eigen::Index>(active.size());
+        Eigen::MatrixXd jac(size, size);
+        for (Eigen::Index j = 0; j < size; ++j) {
+            const auto& d = *active[j];
+            // Every drain on one air node has the same moisture RHS.
+            // Share its column before adding individual film resistances.
+            Eigen::Index k = 0;
+            while (k < j && active[k]->air != d.air) ++k;
+            if (k < j) {
+                jac.col(j) = jac.col(k);
+            } else if (linear.fixedHumidityVertices.count(d.air)) {
+                jac.col(j).setZero();
+            } else {
+                Eigen::VectorXd rhs = Eigen::VectorXd::Zero(linear.rhs.size());
+                rhs[linear.rowAt(d.air)] = dt / graph[d.air].effectiveMoistureCapacity();
+                const Eigen::VectorXd response = linear.solver->solve(rhs);
+                for (Eigen::Index i = 0; i < size; ++i)
+                    jac(i,j) = response[linear.rowAt(active[i]->air)];
+            }
+        }
+        return jac;
+    }
+
     void solveDrainResponse(const Graph& graph, double dt,
                             const std::vector<Drain*>& active, Eigen::VectorXd& delta) const {
         const auto size = static_cast<Eigen::Index>(active.size());
-        Eigen::MatrixXd jac(size, size);
+        auto jac = moistureResponse(graph, dt, active);
         Eigen::VectorXd errors(size), rates(size);
         std::vector<bool> fixed(active.size(), false);
         for (Eigen::Index j = 0; j < size; ++j) {
             const auto& d = *active[j];
-            const auto& n = graph[d.air];
-            const double cap = n.effectiveMoistureCapacity();
-            Eigen::VectorXd rhs = Eigen::VectorXd::Zero(linear.rhs.size());
-            if (!linear.fixedHumidityVertices.count(d.air))
-                rhs[linear.rowAt(d.air)] = dt / cap;
-            const Eigen::VectorXd response = linear.solver->solve(rhs);
-            for (Eigen::Index i = 0; i < size; ++i)
-                jac(i,j) = response[linear.rowAt(active[i]->air)];
             if (d.surface()) jac(j,j) += 1 / d.transfer;
             errors[j] = error(graph, d);
             rates[j] = d.rate;
