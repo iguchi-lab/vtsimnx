@@ -54,37 +54,18 @@ inline std::optional<double> findCapacityLimitedSetpoint(OperationMode operation
         return std::nullopt;
     }
 
-    if (isHeating(operationMode)) {
-        double feasible = std::min(inletTemp, currentSetpoint);
-        double infeasible = std::max(inletTemp, currentSetpoint);
-        if (estimateHeatCapacityForSetpoint(operationMode, inletTemp, infeasible, airFlowRate) <= maxHeatCapacity) {
-            return std::nullopt;
-        }
-        for (int i = 0; i < kSetpointSearchMaxIterations && (infeasible - feasible) > kSetpointSearchTolerance; ++i) {
-            const double mid = 0.5 * (feasible + infeasible);
-            if (estimateHeatCapacityForSetpoint(operationMode, inletTemp, mid, airFlowRate) <= maxHeatCapacity) {
-                feasible = mid;
-            } else {
-                infeasible = mid;
-            }
-        }
-        return feasible;
-    }
-
-    double infeasible = std::min(inletTemp, currentSetpoint);
-    double feasible = std::max(inletTemp, currentSetpoint);
-    if (estimateHeatCapacityForSetpoint(operationMode, inletTemp, infeasible, airFlowRate) <= maxHeatCapacity) {
-        return std::nullopt;
-    }
-    for (int i = 0; i < kSetpointSearchMaxIterations && (feasible - infeasible) > kSetpointSearchTolerance; ++i) {
-        const double mid = 0.5 * (feasible + infeasible);
-        if (estimateHeatCapacityForSetpoint(operationMode, inletTemp, mid, airFlowRate) <= maxHeatCapacity) {
-            feasible = mid;
-        } else {
-            infeasible = mid;
-        }
-    }
-    return feasible;
+    const bool heating = isHeating(operationMode);
+    const double low = std::min(inletTemp, currentSetpoint);
+    const double high = std::max(inletTemp, currentSetpoint);
+    const auto feasible = [&](double setpoint) {
+        return estimateHeatCapacityForSetpoint(operationMode, inletTemp, setpoint, airFlowRate)
+               <= maxHeatCapacity;
+    };
+    const double requested = heating ? high : low;
+    // A feasible sensible estimate leaves the full coil constraint to the network.
+    if (feasible(requested)) return std::nullopt;
+    return aircon::capacity::bisectFeasibleBoundary(
+        heating ? low : high, requested, feasible, kSetpointSearchMaxIterations, kSetpointSearchTolerance);
 }
 
 struct CapacityLimitBracketResult {
