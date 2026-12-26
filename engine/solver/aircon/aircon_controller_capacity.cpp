@@ -117,6 +117,48 @@ bool usesDuctEnthalpy(const VertexProperties& unit) {
          unit.current_mode == AirconRequestedMode::Cooling);
 }
 
+void recordCapacityTrial(const std::string& airconKey, const VertexProperties& nodeProps,
+                         double current, std::optional<double> maxHeatCapacity, double fanFlowRate,
+                         bool unitAdjusted, std::vector<AirconStateProposal>* outProposals) {
+    if (outProposals) {
+        auto proposal = makeAirconStateProposalBase(airconKey, nodeProps);
+        proposal.processedHeatW = current;
+        if (maxHeatCapacity) {
+            proposal.maxCapacityW = *maxHeatCapacity;
+            proposal.hasMaxCapacity = true;
+        }
+        proposal.currentFlowRate = fanFlowRate;
+        proposal.proposedFlowRate = fanFlowRate;
+        proposal.reasons = unitAdjusted ? AirconRecomputeReason::CapacitySetpointChanged
+                                        : AirconRecomputeReason::None;
+        outProposals->push_back(std::move(proposal));
+    }
+}
+
+// A solved duct row owns the setpoint until its full duty changes.
+// A separate wet-coil floor or a pending room search still needs the controller.
+bool finishDuctCapacityTrial(const std::string& key, const VertexProperties& unit,
+                             OperationMode mode, double current, double flow,
+                             bool& refresh, std::vector<AirconStateProposal>* proposals,
+                             const aircon::capacity::CapacityBracketMap& brackets) {
+    std::string source;
+    const auto maximum = aircon::capacity::resolveMaxHeatCapacity(unit, mode, source);
+    if (!maximum) return false;
+    if (std::abs(current - *maximum) > 0.001) {
+        refresh = true;
+        return true;
+    }
+    if (!brackets.empty() || !usesDuctEnthalpy(unit) || aircon::humidity_control::enabled(unit) ||
+        unit.aircon_control_state != AirconControlState::CapacityLimited ||
+        !(std::abs(unit.current_pre_temp - unit.current_requested_pre_temp) > aircon::tol::kSetpointK) ||
+        (mode == OperationMode::Cooling && aircon::latent::usesPhysicalCoil(unit))) return false;
+    const double target = aircon::capacity::boundedSearchTargetW(*maximum);
+    if (aircon::capacity::capacityBand(current, target) != aircon::capacity::CapacityBand::Within)
+        return false;
+    recordCapacityTrial(key, unit, current, target, flow, false, proposals);
+    return true;
+}
+
 bool usesRoomEnthalpy(const VertexProperties& nodeProps, bool standardLoads,
                       const char* beta, bool checkEnthalpy, double flow) {
     const bool rac = nodeProps.model == "RAC";
@@ -395,19 +437,8 @@ AirconController::CapacityUnitOutcome AirconController::advanceCapacityLimitSear
     }
     writeDomainLog(logs, "空調", oss.str());
 
-    if (outProposals) {
-        auto proposal = makeAirconStateProposalBase(airconKey, nodeProps);
-        proposal.processedHeatW = current;
-        if (maxHeatCapacity) {
-            proposal.maxCapacityW = *maxHeatCapacity;
-            proposal.hasMaxCapacity = true;
-        }
-        proposal.currentFlowRate = context.fanFlowRate;
-        proposal.proposedFlowRate = context.fanFlowRate;
-        proposal.reasons = unitAdjusted ? AirconRecomputeReason::CapacitySetpointChanged
-                                        : AirconRecomputeReason::None;
-        outProposals->push_back(std::move(proposal));
-    }
+    recordCapacityTrial(airconKey, nodeProps, current, maxHeatCapacity, context.fanFlowRate,
+                        unitAdjusted, outProposals);
     return unitAdjusted ? CapacityUnitOutcome::Adjusted : CapacityUnitOutcome::Unchanged;
 }
 
@@ -535,13 +566,10 @@ bool AirconController::checkAndAdjustCapacity(ThermalNetwork& thermalNetwork,
     // Refresh the same power constraint before starting a capacity bracket.
     if (ductCapacityLimited && candidates.size() == 1 && supplyHumidityChanged) {
         const auto& c = candidates.front();
-        std::string source;
-        const auto maximum = aircon::capacity::resolveMaxHeatCapacity(
-            thermalNetwork.getNode(c.key), c.context.operationMode, source);
-        if (maximum && std::abs(aircon::latent::totalHeatCapacity(c.loads) - *maximum) > 0.001) {
-            *supplyHumidityChanged = true;
+        if (finishDuctCapacityTrial(c.key, thermalNetwork.getNode(c.key), c.context.operationMode,
+                                    aircon::latent::totalHeatCapacity(c.loads), c.context.fanFlowRate,
+                                    *supplyHumidityChanged, outProposals, timestep_.capacityLimitBracket))
             return false;
-        }
     }
     auto [fleetKeys, serializeCapacitySearch, capacitySearchKey] =
         planFleetSearch(thermalNetwork, candidates, timestep_.capacityLimitBracket);
