@@ -161,7 +161,7 @@ void checkWaterBlock() {
                 auto& supply=thermal.getGraph()[sa];
                 supply.outside_node="OA";
                 supply.in_node="R";
-                supply.ac_spec={{"eta_x",eta},{"exhaust_node","EA"}};
+                supply.ac_spec={{"recovery",eta>0. ? "total" : "sensible"},{"eta_x",eta},{"exhaust_node","EA"}};
                 water.buildStepTerms(view,vent,terms,true);
                 terms.genByVertex[r]=gen;
                 if (ms>0. && me>0.) {
