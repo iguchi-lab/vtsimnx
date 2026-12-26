@@ -1,0 +1,67 @@
+name: Measure annual input sensitivity
+on:
+  push:
+    branches: ["validation/839-input-effects"]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  replay:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: solver-release
+          run-id: 51934602126
+          github-token: ${{ github.token }}
+          path: solver
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: sample-*
+          merge-multiple: true
+          run-id: 51934789863
+          github-token: ${{ github.token }}
+          path: samples
+      - run: |
+          python -m pip install --quiet --target /tmp/num numpy
+          export PYTHONPATH=/tmp/num
+          chmod +x solver/vtsimnx_solver
+          python - <<'PY'
+          from pathlib import Path
+          import gzip, json, tempfile, subprocess, hashlib, copy
+          exe=Path("solver/vtsimnx_solver").resolve()
+          models={}
+          for f in sorted(Path('samples').glob('sample-*.gz')):
+              with gzip.open(f,'rt') as stream: _,digest,_,_,_,m=json.load(stream)
+              models[digest]=m
+          assert len(models)==2
+          def encode(m):
+              return json.dumps(m,ensure_ascii=False,allow_nan=False).encode()
+          for digest,m in models.items():
+              assert hashlib.sha256(encode(m)).hexdigest()==digest
+          a,b=[models[h] for h in sorted(models,reverse=True)]
+          def solve(label,m):
+              data=encode(m)
+              with tempfile.TemporaryDirectory() as d:
+                  root=Path(d)
+                  (root/"input.json").write_bytes(data)
+                  subprocess.run([str(exe),"input.json","out.json"],cwd=d,check=True,capture_output=True,timeout=300)
+                  out=json.loads((root/"out.json").read_bytes())
+                  assert out["status"]=="ok"
+                  stats=out["metrics"]
+                  art=root/out["artifact_dir"]
+                  assert stats["solve_timesteps"]==9168
+                  import numpy as np
+                  print("REPLAY",label,stats["coupled_iterations"],stats["outer_iterations"])
+                  return {name:np.fromfile(art/name,dtype="<f4").astype(float).reshape(9168,-1)[408:]
+                          for name in ("thermal.temperature.f32.bin","humidity.x.f32.bin","aircon.power.f32.bin")}
+          import numpy as np
+          first=solve("A",a)
+          second=solve("B",b)
+          for name,x in first.items():
+              y=second[name]
+              assert np.array_equal(np.isfinite(x),np.isfinite(y))
+              print("DELTA",name,"max",np.nanmax(abs(x-y)),"mean",np.nanmean(abs(x-y)),"n",np.count_nonzero(abs(x-y)>0))
+              if "power" in name: print("KWH",np.nansum(x)/1000,np.nansum(y)/1000)
+          PY
