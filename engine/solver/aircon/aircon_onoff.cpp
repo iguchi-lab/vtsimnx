@@ -1,4 +1,5 @@
 #include "aircon/aircon_onoff.h"
+#include "aircon/aircon_capacity.h"
 
 #include <algorithm>
 #include <cmath>
@@ -225,7 +226,7 @@ Decision decideFromRequiredHeat(AirconRequestedMode mode,
                                 double loadDeadbandW) {
     const double qTol = std::max(0.0, loadDeadbandW);
     Decision decision;
-    decision.shouldBeOn = directionalDemand(mode, requiredHeatW) > qTol;
+    decision.shouldBeOn = capacity::hasSensibleDemand(directionalDemand(mode, requiredHeatW), qTol);
     std::ostringstream detail;
     detail << "Qreq=" << requiredHeatW << "W";
     decision.detail = detail.str();
