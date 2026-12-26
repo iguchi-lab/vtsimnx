@@ -155,7 +155,12 @@ private:
         Eigen::VectorXd dr(errors.size()), drop(errors.size());
         for (Eigen::Index j = 0; j < errors.size(); ++j) {
             const auto& d = *active[j];
-            if (fixed[j] || d.rate <= 0.) return 0.5;
+            // At a change of active set there is no usable secant.
+            // Film rows include latent heating in the Jacobian. Bulk
+            // saturation lacks this derivative and still needs damping.
+            if (fixed[j] || d.rate <= 0.)
+                return std::all_of(active.begin(), active.end(),
+                    [](const Drain* site) { return site->surface(); }) ? 1. : 0.5;
             dr[j] = d.rate - d.previousRate;
             drop[j] = d.previousError - errors[j];
         }

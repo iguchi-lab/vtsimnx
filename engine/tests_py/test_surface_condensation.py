@@ -399,7 +399,9 @@ def test_two_floating_films_share_air(reverse, tmp_path):
              subtype="conduction", conductance=12.),
     ])
     metrics, read = solve(raw, tmp_path)
+    # The first coupled update includes both surfaces' temperature response.
     x = read("humidity_x", "room")
+    assert metrics["room_condensation_corrections"] <= 5 * len(x)
     total = np.zeros(len(x))
     for key, ua in (("surface", 10.), ("other", 8.)):
         t = read("thermal_temperature_layer", key)
