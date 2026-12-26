@@ -13,9 +13,9 @@ APIサーバー実装の正本は `engine/` です。
 
 最新リリース: [GitHub Releases](https://github.com/iguchi-lab/vtsimnx/releases/latest)
 
-最新安定版は [v2.5.0（通年AUTOの高速化・ソルバ依存の軽量化）](docs/releases/v2.5.0.md) です。v2.4.0 からの更新では、通年AUTOの運転判定、結露・消費電力の修正、Eigenへの統一により計算結果が変わる場合があります。v2.0.0 で、v1.11.0 から入力の互換性が変わっています（[移行の注意](docs/releases/v2.0.0.md#移行の注意)）。
+最新安定版は [v2.6.0（空調の発停・能力制約のMCP化と複数室の連成求解）](docs/releases/v2.6.0.md) です。v2.5.0 からの更新では、空調の制御境界付近で計算結果が変わる場合があります。v2.0.0 で、v1.11.0 から入力の互換性が変わっています（[移行の注意](docs/releases/v2.0.0.md#移行の注意)）。
 
-Ceres（v2.4.0）に続きBoost.GraphとSuiteSparse/KLUを撤去しました。通年AUTOは毎時刻の停止試算を廃止し、東京年間14比較ペアで総実行時間40.68%短縮（#768時点）。全館湿り空気は引き続き60秒目標の改善対象です。[今回の検証記録](docs/releases/v2.5.0.md#検証記録各改修の同一入力比較)、[v2.4.0 の年間104条件比較](docs/releases/v2.4.0.md#最終候補の年間104条件2026-12-25確認)を参照してください。
+個別空調の複数台同時能力制限と、全館空調のファン速度の連成求解に対応しました。入力時系列の共有と複数条件の並列実行も利用できます。[変更点と検証結果](docs/releases/v2.6.0.md)を参照してください。
 
 バージョン正本は `pyproject.toml`（API / `get_version()` / tag が参照）。運用: `docs/release_policy.md`  
 公開 API の安定性: `docs/public_api.md`　単位系: `docs/units.md`
