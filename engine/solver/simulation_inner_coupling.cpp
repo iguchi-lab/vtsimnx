@@ -450,7 +450,7 @@ LatentUpdate updateTrialLatent(InnerCouplingContext& ctx, SeparatedHeatSources& 
                                     ctx.constants.moistEnthalpyEnabled ? &terms : nullptr);
     const auto update = detail::relaxLatentHeat(
         workspace.latentHeat, ctx.constants.latentRelaxation, heatSources.humidityLatent);
-    composeHeatSourcesIntoGraph(graph, heatSources);
+    if (!update.unchanged) composeHeatSourcesIntoGraph(graph, heatSources);
     return update;
 }
 
@@ -761,6 +761,9 @@ void runInnerCoupling(InnerCouplingContext& ctx,
 
     const size_t nV = static_cast<size_t>(ctx.thermal.getGraph().vertexCount());
     detail::ensureHeatSourceVectors(heatSources, nV);
+    // The outer pass owns the schedule, including condensation corrections
+    // and rollback. Only updateTrialLatent changes the sources within it.
+    composeHeatSourcesIntoGraph(ctx.thermal.getGraph(), heatSources);
     state.heatSpeed.startup = ctx.startedOff && outerIteration == 1;
     const FanRetryPolicy fanPolicy(ctx);
     detail::CouplingObserver observer(metrics, ctx.constants.pressureCalc);
@@ -776,8 +779,6 @@ void runInnerCoupling(InnerCouplingContext& ctx,
         if (metrics) ++metrics->coupledIterations;
         const bool humidityActive = humidityCouplingActive(ctx.constants);
 
-        // 熱計算前に分離熱源を合成（潜熱は前反復値 = latent(k)）
-        composeHeatSourcesIntoGraph(ctx.thermal.getGraph(), heatSources);
         // The first outer pass or an actual fixed-rate phase retry may
         // take the shortcut. A failed final state check still restarts
         // with the ordinary coupled solver.
