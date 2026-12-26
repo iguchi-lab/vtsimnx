@@ -1,3 +1,4 @@
+#include "aircon/aircon_onoff.h"
 #include "core/coupling_options.h"
 #include "core/thermal/thermal_solver_linear_direct.h"
 #include "core/thermal/thermal_direct_internal.h"
@@ -148,18 +149,8 @@ bool solveHeatingConstraint(Graph& graph, detail::DirectTSolverContext& ctx,
     return true;
 }
 
-std::optional<DirectReturnCircuit> coolingCircuit(const Graph& graph, const detail::TopologyCache& topo,
-                                              const SimulationConstants& constants) {
-    if (!aircon::capacity::directCapacityEnabled() || !constants.humidityCalc ||
-        !constants.moistureCouplingEnabled) return {};
-    if (topo.graphPtr != &graph) return {};
-    Vertex ac = std::numeric_limits<Vertex>::max();
-    for (Vertex v : topo.airconVertices) {
-        if (!graph[v].on) continue;
-        if (ac != std::numeric_limits<Vertex>::max()) return {};
-        ac = v;
-    }
-    if (ac == std::numeric_limits<Vertex>::max()) return {};
+std::optional<DirectReturnCircuit> coolingRow(const Graph& graph, const detail::TopologyCache& topo,
+                                               Vertex ac) {
     const auto& unit = graph[ac];
     if ((unit.model != "RAC" && unit.model != "CRIEPI") ||
         unit.current_mode != AirconRequestedMode::Cooling || unit.in_node != unit.set_node ||
@@ -169,6 +160,66 @@ std::optional<DirectReturnCircuit> coolingCircuit(const Graph& graph, const deta
     return directReturnCircuit(graph, topo, ac);
 }
 
+bool coolingEnabled(const Graph& graph, const detail::TopologyCache& topo,
+                    const SimulationConstants& constants) {
+    return topo.graphPtr == &graph && aircon::capacity::directCapacityEnabled() &&
+           constants.humidityCalc && constants.moistureCouplingEnabled;
+}
+
+std::optional<DirectReturnCircuit> coolingCircuit(const Graph& graph, const detail::TopologyCache& topo,
+                                              const SimulationConstants& constants) {
+    if (!coolingEnabled(graph, topo, constants)) return {};
+    Vertex ac = std::numeric_limits<Vertex>::max();
+    for (Vertex v : topo.airconVertices) {
+        if (!graph[v].on) continue;
+        if (ac != std::numeric_limits<Vertex>::max()) return {};
+        ac = v;
+    }
+    if (ac == std::numeric_limits<Vertex>::max()) return {};
+    return coolingRow(graph, topo, ac);
+}
+
+struct CoolingCoil {
+    const VertexProperties& unit;
+    double x, flow, g, maxQ;
+    bool floorActive;
+
+    auto operator()(double tr, double ts) const {
+        AirconValidationData d{};
+        d.indoorTemp = tr;
+        d.airconTemp = ts;
+        d.indoorX = x;
+        return aircon::latent::estimateLatentProcess(d, OperationMode::Cooling,
+            g * std::max(0., tr - ts), flow, unit, /*moistEnthalpyEnabled=*/true);
+    }
+
+    bool feasible(double tr, double ts, const aircon::latent::LatentProcessResult& loads) const {
+        return ts <= tr && (unit.model != "RAC" || ts >= 5.) &&
+            (!floorActive || loads.coilTemp >= unit.min_coil_temperature) &&
+            aircon::latent::totalHeatCapacity(loads) <= maxQ;
+    }
+};
+
+std::optional<CoolingCoil> coolingCoil(const Graph& graph, const DirectReturnCircuit& row) {
+    const auto& unit = graph[row.ac];
+    std::string source;
+    const auto rating = aircon::capacity::resolveMaxHeatCapacity(unit, OperationMode::Cooling, source);
+    const double x = graph[row.room].current_x;
+    if (!rating || !std::isfinite(*rating) || !(*rating > .01) || !(x >= 0.) || !std::isfinite(x)) return {};
+    const double g = thermal_moist_air::massFlowKgPerS(row.flow) * archenv::SPECIFIC_HEAT_AIR;
+    // Retain the existing 0.01 W margin for moisture iteration and float output.
+    return CoolingCoil{unit, x, row.flow, g, *rating - .01,
+        unit.control_mode == AirconControlMode::HumidityPriority || aircon::latent::usesPhysicalCoil(unit)};
+}
+
+// A single binding row can move other rooms' outlet temperatures. Accept
+// the scalar reduction only if every other row stays strictly on demand.
+bool freeCoolingRow(const Graph& graph, const DirectReturnCircuit& row, double tr, double ts) {
+    const auto coil = coolingCoil(graph, row);
+    return coil && coil->g * (tr - ts) > aircon::onoff::kLoadDeadbandW &&
+           coil->feasible(tr, ts, (*coil)(tr, ts));
+}
+
 // A direct-return coil contributes to just one room balance. With flows
 // frozen, all temperatures are affine in that room's setpoint. Eliminate
 // the network once, then evaluate only the nonlinear coil on that line.
@@ -176,28 +227,34 @@ bool solveCoolingConstraint(Graph& graph, detail::DirectTSolverContext& ctx,
                             std::vector<double>& t, const SimulationConstants& constants,
                             std::ostream& log) {
     const auto& topo = ctx.topology;
-    const auto circuit = coolingCircuit(graph, topo, constants);
-    if (!circuit) return false;
-    const auto ac = circuit->ac, room = circuit->room;
+    auto circuit = coolingCircuit(graph, topo, constants);
+    std::vector<DirectReturnCircuit> peers;
+    if (!circuit) {
+        if (topo.moist.enabled || !coolingEnabled(graph, topo, constants)) return false;
+        for (Vertex v : topo.airconVertices) {
+            const auto& u = graph[v];
+            if (!u.on) continue;
+            if (u.control_mode != AirconControlMode::TemperaturePriority ||
+                !aircon::latent::usesPhysicalCoil(u) ||
+                u.aircon_control_state != AirconControlState::SetpointControlled ||
+                u.current_pre_temp != u.current_requested_pre_temp) return false;
+            const auto row = coolingRow(graph, topo, v);
+            if (!row) return false;
+            if (freeCoolingRow(graph, *row, t[row->i], t[row->j])) peers.push_back(*row);
+            else if (circuit) return false;
+            else circuit = row;
+        }
+        if (!circuit || peers.empty()) return false;
+    }
+    const auto ac = circuit->ac;
     const int i = circuit->i, j = circuit->j;
-    const double flow = circuit->flow;
     auto& unit = graph[ac];
-    std::string source;
-    const auto rating = aircon::capacity::resolveMaxHeatCapacity(unit, OperationMode::Cooling, source);
-    if (!rating || !std::isfinite(*rating)) return false;
+    const auto model = coolingCoil(graph, *circuit);
+    if (!model) return false;
+    const auto& coil = *model;
     const bool moist = topo.moist.enabled;
-    const double x = graph[room].current_x;
-    if (!(x >= 0.) || !std::isfinite(x)) return false;
-    const double mass = thermal_moist_air::massFlowKgPerS(flow);
-    const double g = mass * archenv::SPECIFIC_HEAT_AIR;
-    auto coil = [&](double tr, double ts) {
-        AirconValidationData d{};
-        d.indoorTemp = tr;
-        d.airconTemp = ts;
-        d.indoorX = x;
-        return aircon::latent::estimateLatentProcess(d, OperationMode::Cooling,
-            g * std::max(0., tr - ts), flow, unit, /*moistEnthalpyEnabled=*/true);
-    };
+    const double x = coil.x, g = coil.g, maxQ = coil.maxQ;
+    const double mass = thermal_moist_air::massFlowKgPerS(coil.flow);
     // For moist advection the outlet column represents enthalpy at
     // the old supply humidity. Express it in watts before changing x.
     auto demand = [&](double tr, double ts) {
@@ -206,17 +263,6 @@ bool solveCoolingConstraint(Graph& graph, detail::DirectTSolverContext& ctx,
     };
     const double q0 = demand(t[i], t[j]);
     if (!(q0 > 0.) || !std::isfinite(q0)) return false;
-    // Keep sub-centiwatt drift from moisture iteration and serialized
-    // float outputs inside the rating. The final capacity check still runs.
-    const double maxQ = *rating - 0.01;
-    if (!(maxQ > 0.)) return false;
-    const bool floorActive = unit.control_mode == AirconControlMode::HumidityPriority ||
-        aircon::latent::usesPhysicalCoil(unit);
-    auto feasible = [&](double tr, double ts, const auto& loads) {
-        return ts <= tr && (unit.model != "RAC" || ts >= 5.) &&
-            (!floorActive || loads.coilTemp >= unit.min_coil_temperature) &&
-            aircon::latent::totalHeatCapacity(loads) <= maxQ;
-    };
     // Invert the monotone forward coil at a prescribed total enthalpy drop.
     auto discharge = [&](double tr, double q) {
         double lo = std::max(-80., tr - q/g), hi = tr;
@@ -230,7 +276,7 @@ bool solveCoolingConstraint(Graph& graph, detail::DirectTSolverContext& ctx,
     const double target = unit.aircon_control_state == AirconControlState::CapacityLimited &&
         unit.control_mode == AirconControlMode::TemperaturePriority ?
         unit.current_requested_pre_temp : t[i];
-    if (!moist && t[i] == target && t[j] >= 5. && feasible(t[i], t[j], coil(t[i], t[j])))
+    if (!moist && t[i] == target && t[j] >= 5. && coil.feasible(t[i], t[j], coil(t[i], t[j])))
         return false;
 
     auto trial = ctx.system;
@@ -253,15 +299,21 @@ bool solveCoolingConstraint(Graph& graph, detail::DirectTSolverContext& ctx,
     };
     auto allowed = [&](double q) {
         const double tr = roomAt(q), ts = supplyAt(q);
-        return ts > -80. && feasible(tr, ts, coil(tr, ts));
+        return ts > -80. && coil.feasible(tr, ts, coil(tr, ts));
     };
     const double q = aircon::capacity::projectDuty(requested, maxQ, allowed);
     if (!(q > 0.)) return false;
     const double tr = roomAt(q), ts = supplyAt(q);
     const auto loads = coil(tr, ts);
-    if (!feasible(tr, ts, loads) || !std::isfinite(loads.supplyX) ||
+    if (!coil.feasible(tr, ts, loads) || !std::isfinite(loads.supplyX) ||
         (moist && std::abs(aircon::latent::totalHeatCapacity(loads) - q) > 1e-5)) return false;
     const double delta = tr - t[i];
+    if (!peers.empty() && !(q > aircon::onoff::kLoadDeadbandW)) return false;
+    for (const auto& peer : peers) {
+        const double roomT = t[peer.i] + delta * slope[peer.i];
+        const double outletT = t[peer.j] + delta * slope[peer.j];
+        if (!freeCoolingRow(graph, peer, roomT, outletT)) return false;
+    }
     for (size_t row = 0; row < t.size(); ++row) t[row] += delta * slope[row];
     t[j] = ts;
     unit.current_pre_temp = tr;
