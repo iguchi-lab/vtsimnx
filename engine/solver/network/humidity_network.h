@@ -125,6 +125,8 @@ public:
     void invalidateTrialValues();
 
     core::humidity::HumiditySolverContext& humiditySolverContext();
+    // Graph order from the most recent buildTerms / buildStepTerms.
+    const std::vector<Vertex>& airconNodes() const { return airconNodes_; }
     // 湿度更新で毎回作り直す項の置き場。配列の確保を使い回す。
     HumidityNetworkTerms& termsBuffer() { return termsBuffer_; }
     core::humidity::HumiditySolverContext& humidistatSolverContext();

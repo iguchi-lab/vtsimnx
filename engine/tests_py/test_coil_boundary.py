@@ -3,6 +3,7 @@ import numpy as np
 import pytest
 
 from tests_py.physics.helpers import read_series, run_from_raw
+from tests_py.physics.test_coil_latent_continuity import _raw_coil_case
 from tests_py.test_aircon_saturation import isolated_solver  # noqa: F401
 from tests_py.test_humidistat_fan_network import fan_case
 from vtsimnx.archenv.archenv import humidity_ratio_from_rh
@@ -86,3 +87,29 @@ def test_wet_coil(method, dt, tmp_path, monkeypatch):
         hr = (2500800 + 1846 * surface) * kx * (xs - humidity_ratio_from_rh(surface, 100.)) * 4.84
         expected = xi - hr / (mass * lv)
     np.testing.assert_allclose(x, np.clip(expected, 0, saturation), atol=3e-8, rtol=0)
+
+
+@pytest.mark.parametrize("method", ["rh95", "bf", "coil_aoaf"])
+def test_direct_wet_coil(method, tmp_path, monkeypatch):
+    raw = _raw_coil_case([.022] * 4, duct=True)
+    raw["nodes"][1]["x"] = .018
+    ac = raw["aircon"][0]
+    ac.update(model="RAC", mode=["COOLING", "OFF", "COOLING", "COOLING"])
+    ac["ac_spec"]["Q"]["cooling"]["max"] = 20.
+    ac["ac_spec"].update(latent_method=method, bf=.15, bf_reference_flow_rate=.1, Ao=2.)
+
+    def trial(enabled):
+        monkeypatch.setenv("VTSIMNX_BETA_COIL_MOISTURE", str(enabled))
+        out, art = run_from_raw(raw_config=raw, run_id=f"direct_{enabled}", tmp_base_dir=tmp_path,
+                                add_aircon=True, add_capacity=False, add_surface=False,
+                                add_moisture_capacity=False)
+        xr, xs = (np.asarray(read_series(art, out, "humidity_x", k)) for k in ("room", "AC"))
+        mass = 1.2 * np.asarray(read_series(art, out, "vent_flow_rate", "room->AC"))
+        residual = 48./3600*np.diff(xr, prepend=.018) - .06*(.022-xr) + mass*(xr-xs)
+        np.testing.assert_allclose(residual, 0., atol=3e-8)
+        return out["metrics"]["aircon_supply_humidity_recalc"], xr
+
+    before, ref = trial(0)
+    after, actual = trial(1)
+    np.testing.assert_allclose(actual, ref, rtol=0., atol=3e-8)
+    assert after <= before
