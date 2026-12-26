@@ -460,7 +460,8 @@ struct AutoBandControl {
     // flow, thermal history or duration is committed by this prediction.
     static bool canRestart(const SimulationConstants& c, const VertexProperties& unit,
                            Mode mode, double t, double target) {
-        if (c.airconControlIntervalTimesteps >= 2 ||
+        if (unit.in_node != unit.set_node || aircon::airflow::isDuctCentralModel(unit) ||
+            c.airconControlIntervalTimesteps >= 2 ||
             unit.min_on_timesteps.value_or(c.airconMinOnTimesteps) ||
             unit.min_off_timesteps.value_or(c.airconMinOffTimesteps) ||
             unit.control_mode != AirconControlMode::TemperaturePriority ||
@@ -473,6 +474,9 @@ struct AutoBandControl {
 
     bool reconsider(const simulation::Context& ctx) {
         changed = false;
+        // A free response must not include a different active boundary.
+        const bool free = choices.size() == ctx.aircon.getAirconKeys().size() &&
+            std::all_of(choices.begin(),choices.end(),[](const Choice& u){ return u.mode == Mode::Off; });
         for (auto& [key, mode, restart] : choices) {
             const auto& unit = ctx.thermal.getNode(key);
             const double t = ctx.thermal.getNode(unit.set_node).current_t;
@@ -481,7 +485,7 @@ struct AutoBandControl {
             // inactive or opposite boundary must instead be activated.
             const Mode next = t < heat ? Mode::Heating :
                               t > cool ? Mode::Cooling : mode;
-            restart = mode == Mode::Off && next != mode &&
+            restart = free && next != mode &&
                 canRestart(ctx.constants,unit,next,t,next==Mode::Heating ? heat : cool);
             changed |= next != mode;
             mode = next;
