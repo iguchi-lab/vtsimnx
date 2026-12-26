@@ -1705,8 +1705,7 @@ struct DuctTrial {
         if (!d.limited && d.sign < 0. && !refresh &&
             model.tg[model.retained[coil]].aircon_control_state == State::Off)
             return reject("duct_ineligible");
-        if (!ev.coolingFeasible || !(y[q] > aircon::onoff::kLoadDeadbandW) ||
-            (!d.limited && y[q] > d.maximum)) return reject("duct_load");
+        if (!ev.coolingFeasible || (!d.limited && y[q] > d.maximum)) return reject("duct_load");
         return Action::Verify;
     }
 };
