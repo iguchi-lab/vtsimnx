@@ -484,12 +484,9 @@ struct AutoBandControl {
     // The previous OFF trial already provides the free room temperature.
     // Only seed an ON trial beyond every applicable restart band. No
     // flow, thermal history or duration is committed by this prediction.
-    bool canRestart(const SimulationConstants& c, const VertexProperties& unit,
-                           Mode mode, double t, double target) const {
-        // A single duct unit also has an unambiguous free control-room
-        // temperature. Seed its active set only; solve fan and duty anew.
-        const bool duct = aircon::airflow::isDuctCentralModel(unit);
-        if ((duct ? choices.size() != 1 : unit.in_node != unit.set_node) ||
+    static bool canRestart(const SimulationConstants& c, const VertexProperties& unit,
+                           Mode mode, double t, double target) {
+        if (unit.in_node != unit.set_node || aircon::airflow::isDuctCentralModel(unit) ||
             c.airconControlIntervalTimesteps >= 2 ||
             unit.min_on_timesteps.value_or(c.airconMinOnTimesteps) ||
             unit.min_off_timesteps.value_or(c.airconMinOffTimesteps) ||
@@ -499,6 +496,25 @@ struct AutoBandControl {
             ? aircon::onoff::kHeatingRestartBandsK.back() : c.airconRestartBandK;
         return aircon::onoff::temperatureWouldRestart(mode,t,target,
             aircon::onoff::restartBandK(effectiveAirconTemperatureToleranceK(c),floor));
+    }
+
+    // A stopped duct has the same free room equation on either side of
+    // the AUTO band. Select the constraint, not the compressor state:
+    // normal control still applies the restart band and seeds fan duty.
+    void selectDuctBoundary(simulation::Context& ctx) {
+        if (choices.size() != 1 || ctx.aircon.getAirconKeys().size() != 1) return;
+        auto& [key, mode] = choices.front();
+        if (mode != Mode::Off) return;
+        const auto& unit = ctx.thermal.getNode(key);
+        if (unit.on || unit.vol_zero != 0. || !aircon::airflow::isDuctCentralModel(unit) ||
+            unit.control_mode != AirconControlMode::TemperaturePriority ||
+            aircon::humidity_control::enabled(unit)) return;
+        const auto [heat, cool] = *unit.auto_setpoints;
+        const double t = ctx.thermal.getNode(unit.set_node).current_t;
+        if (t < heat || t > cool) {
+            mode = t < heat ? Mode::Heating : Mode::Cooling;
+            apply(ctx);
+        }
     }
 
     bool reconsider(const simulation::Context& ctx) {
@@ -646,6 +662,7 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
             }
             runDecoupledHumidityStep(innerCtx, initial, iteration, &heatSources);
 
+            if (iteration == 0) band.selectDuctBoundary(ctx);
             const std::string airconMeta =
                 simulation::appendLoopMeta(ctx.meta, loopIndex1Based);
             auto airconCtx = simulation::makeAirconIterationContext(ctx, airconMeta);
@@ -974,7 +991,18 @@ void simulation::detail::solveIntoScratch(simulation::Context& ctx, TimestepResu
         band.apply(ctx);
         thermalNetwork.notifyChanged(ThermalChange::AirconValues);
         const auto begin = std::chrono::steady_clock::now();
-        solveSelectedModes(ctx, timestepResultOut, start, band);
+        const bool freeTrial = band.choices.size() == 1 &&
+            band.choices.front().second == AirconRequestedMode::Off;
+        try {
+            solveSelectedModes(ctx, timestepResultOut, start, band);
+        } catch (const simulation::Error& error) {
+            // Replay a newly selected mode through its normal retry policy.
+            if (!freeTrial || band.choices.front().second == AirconRequestedMode::Off ||
+                (error.code() != simulation::ErrorCode::AirconMaxIterations &&
+                 error.code() != simulation::ErrorCode::CouplingMaxIterations &&
+                 !dynamic_cast<const simulation::OppositeModeOutletTemperatureError*>(&error))) throw;
+            band.changed = true;
+        }
         ++profile.attempts;
         if (!band.changed) {
             metrics->autoBand = profile;
