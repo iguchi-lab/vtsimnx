@@ -74,7 +74,7 @@ struct TimestepInitialState {
 struct CouplingSnapshot {
     std::vector<double> pressure;
     std::vector<double> temperature;
-    std::vector<double> humidity;
+    HumiditySnapshot humidity;
 };
 
 struct SharedNodeStateArgs {
@@ -94,8 +94,7 @@ inline TimestepInitialState captureTimestepInitialState(ThermalNetwork& thermalN
     data_profile::Timer dataTimer(data_profile::Phase::StateCapture);
     TimestepInitialState initial;
     if (humidityCalc) {
-        captureXPrevByVertex(thermalNetwork.getGraph(), initial.humidityX);
-        captureWPrevByVertex(thermalNetwork.getGraph(), initial.moistureW);
+        captureInitialMoisture(thermalNetwork.getGraph(), initial.humidityX, initial.moistureW);
     }
     return initial;
 }
@@ -113,7 +112,8 @@ inline void captureCouplingPrevState(CouplingSnapshot& snap,
         capturePrevTempsByVertex(thermalNetwork.getGraph(), snap.temperature);
     }
     if (humidityActive) {
-        capturePrevHumidityByVertex(thermalNetwork.getGraph(), snap.humidity);
+        captureHumidity(thermalNetwork.getGraph(), snap.humidity,
+                        constants.ventilationMoistDensity && constants.pressureCalc);
     }
 }
 

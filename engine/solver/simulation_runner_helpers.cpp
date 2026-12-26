@@ -44,12 +44,15 @@ double calculateMaxAbsDiff(const std::vector<double>& oldValues, const std::vect
 }
 
 double calculateTemperatureChangeByVertex(const Graph& graph, const std::vector<double>& prevTemps,
-                                          std::size_t* dominant, double* signedDelta) {
+                                          std::size_t* dominant, double* signedDelta, bool* unphysical) {
+    if (unphysical) *unphysical = false;
     simulation::data_profile::Timer dataTimer(simulation::data_profile::Phase::Convergence);
     double maxChange = 0.0;
     for (auto v : graph.vertices()) {
         const size_t idx = static_cast<size_t>(v);
         if (idx >= prevTemps.size()) continue;
+        if (unphysical && graph[v].calc_t && couplingTemperatureUnphysical(graph[v].current_t))
+            *unphysical = true;
         const double delta = graph[v].current_t - prevTemps[idx];
         if (std::abs(delta) > maxChange) {
             maxChange = std::abs(delta);
@@ -188,42 +191,36 @@ void capturePrevTempsByVertex(const Graph& graph, std::vector<double>& prevTemps
     }
 }
 
-void captureXPrevByVertex(const Graph& graph, std::vector<double>& xPrev) {
-    simulation::data_profile::Timer dataTimer(simulation::data_profile::Phase::StateCapture);
-    const size_t vCount = static_cast<size_t>(graph.vertexCount());
-    xPrev.resize(vCount);
+void captureInitialMoisture(const Graph& graph, std::vector<double>& x, std::vector<double>& w) {
+    x.resize(graph.vertexCount());
+    w.resize(graph.vertexCount());
     for (auto v : graph.vertices()) {
-        xPrev[static_cast<size_t>(v)] = graph[v].current_x;
+        x[v] = graph[v].current_x;
+        w[v] = graph[v].current_w;
     }
 }
 
-void captureWPrevByVertex(const Graph& graph, std::vector<double>& wPrev) {
-    simulation::data_profile::Timer dataTimer(simulation::data_profile::Phase::StateCapture);
-    const size_t vCount = static_cast<size_t>(graph.vertexCount());
-    wPrev.resize(vCount);
-    for (auto v : graph.vertices()) {
-        wPrev[static_cast<size_t>(v)] = graph[v].current_w;
+void captureHumidity(const Graph& graph, HumiditySnapshot& samples, bool includeBoundaries) {
+    // The graph and calc_x are fixed within an inner loop. Air conditioners
+    // can switch roles during a trial, so always retain their previous value.
+    if (samples.empty()) {
+        for (auto v : graph.vertices())
+            if (includeBoundaries || graph[v].calc_x || graph[v].type == "aircon")
+                samples.push_back({v, graph[v].current_x});
+    } else {
+        for (auto& sample : samples) sample.value = graph[sample.vertex].current_x;
     }
 }
 
-void capturePrevHumidityByVertex(const Graph& graph, std::vector<double>& prevHumidityByVertex) {
-    simulation::data_profile::Timer dataTimer(simulation::data_profile::Phase::StateCapture);
-    const size_t vCount = static_cast<size_t>(graph.vertexCount());
-    prevHumidityByVertex.resize(vCount);
-    for (auto v : graph.vertices()) {
-        prevHumidityByVertex[static_cast<size_t>(v)] = graph[v].current_x;
-    }
-}
-
-double calculateHumidityChangeByVertex(const Graph& graph, const std::vector<double>& prevHumidityByVertex) {
+double calculateHumidityChangeByVertex(const Graph& graph, const HumiditySnapshot& samples,
+                                       bool includeBoundaries, bool* unphysical) {
+    if (unphysical) *unphysical = false;
     simulation::data_profile::Timer dataTimer(simulation::data_profile::Phase::Convergence);
     double maxChange = 0.0;
-    for (auto v : graph.vertices()) {
-        const size_t idx = static_cast<size_t>(v);
-        if (idx >= prevHumidityByVertex.size()) continue;
-        if (!humiditySolveNode(graph[v])) continue;
-        const double change = std::abs(graph[v].current_x - prevHumidityByVertex[idx]);
-        maxChange = std::max(maxChange, change);
+    for (const auto& [v, value] : samples) {
+        if (!includeBoundaries && !humiditySolveNode(graph[v])) continue;
+        if (unphysical && couplingHumidityUnphysical(graph[v].current_x)) *unphysical = true;
+        maxChange = std::max(maxChange, std::abs(graph[v].current_x - value));
     }
     return maxChange;
 }
@@ -312,17 +309,15 @@ void relaxTemperatureByVertex(Graph& graph,
 
 void relaxHumidityByVertex(Graph& graph,
                            VentilationNetwork& ventNetwork,
-                           const std::vector<double>& prevHumidityByVertex,
+                           const HumiditySnapshot& samples,
                            double relaxation) {
     if (!(relaxation > 0.0) || relaxation >= 1.0) return;
     const auto& vKeyToV = ventNetwork.getKeyToVertex();
     auto& vGraph = ventNetwork.getGraph();
     const double alpha = std::min(1.0, std::max(0.0, relaxation));
-    for (auto v : graph.vertices()) {
-        const size_t idx = static_cast<size_t>(v);
-        if (idx >= prevHumidityByVertex.size()) continue;
+    for (const auto& [v, value] : samples) {
         if (!humiditySolveNode(graph[v])) continue;
-        const double mixed = prevHumidityByVertex[idx] + alpha * (graph[v].current_x - prevHumidityByVertex[idx]);
+        const double mixed = value + alpha * (graph[v].current_x - value);
         graph[v].current_x = mixed;
         graph[v].current_w = mixed;
         const auto itV = vKeyToV.find(graph[v].key);

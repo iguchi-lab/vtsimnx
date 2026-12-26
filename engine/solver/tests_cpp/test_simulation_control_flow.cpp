@@ -536,7 +536,17 @@ void testUnphysicalHumidityDetection() {
                "unphysical x: calc_x=false outliers are ignored");
 
     g[supply].type = "aircon";
+    g[supply].on = true;
+    g[supply].current_mode = AirconRequestedMode::Cooling;
+    g[supply].aircon_moisture_removal_kg_s = 0.001;
+    simulation::detail::HumiditySnapshot samples;
+    simulation::detail::captureHumidity(g, samples, false);
+    g[supply].current_x = 1.0;
+    expectTrue(simulation::detail::calculateHumidityChangeByVertex(g, samples) == 0.,
+               "fixed supply excluded during cooling");
     g[supply].on = false;
+    expectTrue(simulation::detail::calculateHumidityChangeByVertex(g, samples) == 1.,
+               "new mixing node retains its pre-trial value");
     expectTrue(anyUnphysicalCalcHumidity(g),
                "unphysical x: OFF aircon is a solved mixing node even with calc_x=false");
     g[supply].current_x = 0.008;

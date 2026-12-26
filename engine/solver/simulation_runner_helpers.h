@@ -16,7 +16,8 @@ namespace detail {
 void convertDoublesToF32(std::vector<float>& dst, const std::vector<double>& src);
 double calculateMaxAbsDiff(const std::vector<double>& oldValues, const std::vector<double>& newValues);
 double calculateTemperatureChangeByVertex(const Graph& graph, const std::vector<double>& prevTemps,
-                                          std::size_t* dominant = nullptr, double* signedDelta = nullptr);
+                                          std::size_t* dominant = nullptr, double* signedDelta = nullptr,
+                                          bool* unphysical = nullptr);
 
 // 単一空調の連成反復で大きな温度差がゆっくり減衰する二周期を検出する。
 // 許容値付近の振動検出や圧力の精密化とは独立に、次の温度更新だけを緩和する。
@@ -135,13 +136,19 @@ void updateLatentFromPhaseChange(const Graph& graph,
                                  const HumidityNetworkTerms* moistTerms = nullptr);
 
 void capturePrevTempsByVertex(const Graph& graph, std::vector<double>& prevTempsByVertex);
-void captureXPrevByVertex(const Graph& graph, std::vector<double>& xPrev);
-void captureWPrevByVertex(const Graph& graph, std::vector<double>& wPrev);
-void capturePrevHumidityByVertex(const Graph& graph, std::vector<double>& prevHumidityByVertex);
-double calculateHumidityChangeByVertex(const Graph& graph, const std::vector<double>& prevHumidityByVertex);
+void captureInitialMoisture(const Graph& graph, std::vector<double>& x, std::vector<double>& w);
+
+struct HumiditySample {
+    Vertex vertex;
+    double value;
+};
+using HumiditySnapshot = std::vector<HumiditySample>;
+void captureHumidity(const Graph& graph, HumiditySnapshot& samples, bool includeBoundaries);
+double calculateHumidityChangeByVertex(const Graph& graph, const HumiditySnapshot& samples,
+                                       bool includeBoundaries = false, bool* unphysical = nullptr);
 void relaxHumidityByVertex(Graph& graph,
                            VentilationNetwork& ventNetwork,
-                           const std::vector<double>& prevHumidityByVertex,
+                           const HumiditySnapshot& samples,
                            double relaxation);
 void relaxTemperatureByVertex(Graph& graph,
                               VentilationNetwork& ventNetwork,
