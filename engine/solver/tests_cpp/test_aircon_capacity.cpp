@@ -32,9 +32,8 @@ int main() {
         VentilationNetwork vent;
         SimulationConstants constants{};
         std::ostringstream logs;
-        int totalIterations = 0;
         const bool adjusted = controller.checkAndAdjustCapacity(
-            thermal, vent, constants, flowRates, logs, totalIterations);
+            thermal, vent, constants, flowRates, logs);
 
         expectTrue(adjusted, "heating over-capacity should trigger adjustment");
         expectTrue(b.current_pre_temp < 26.0, "heating setpoint should decrease");
@@ -59,9 +58,8 @@ int main() {
         VentilationNetwork vent;
         SimulationConstants constants{};
         std::ostringstream logs;
-        int totalIterations = 0;
         const bool adjusted = controller.checkAndAdjustCapacity(
-            thermal, vent, constants, flowRates, logs, totalIterations);
+            thermal, vent, constants, flowRates, logs);
 
         // The first observation changed the moisture boundary. Capacity must
         // wait for that boundary, even though its transient load is excessive.
@@ -70,7 +68,7 @@ int main() {
         bool settledAdjustment = false;
         for (int i = 0; i < 60 && !settledAdjustment; ++i)
             settledAdjustment = controller.checkAndAdjustCapacity(
-                thermal, vent, constants, flowRates, logs, totalIterations);
+                thermal, vent, constants, flowRates, logs);
         expectTrue(settledAdjustment, "settled cooling over-capacity should trigger adjustment");
         expectTrue(b.current_pre_temp > 24.0, "cooling setpoint should increase");
         expectTrue(b.current_pre_temp < 30.0, "cooling setpoint should stay below inlet temp");
@@ -94,9 +92,8 @@ int main() {
         VentilationNetwork vent;
         SimulationConstants constants{};
         std::ostringstream logs;
-        int totalIterations = 0;
         const bool adjusted = controller.checkAndAdjustCapacity(
-            thermal, vent, constants, flowRates, logs, totalIterations);
+            thermal, vent, constants, flowRates, logs);
 
         expectTrue(!adjusted, "missing Q.max should skip capacity adjustment");
         expectNear(b.current_pre_temp, 26.0, 1e-12, "setpoint unchanged when Q.max is absent");
@@ -119,9 +116,8 @@ int main() {
         VentilationNetwork vent;
         SimulationConstants constants{};
         std::ostringstream logs;
-        int totalIterations = 0;
         const bool adjusted = controller.checkAndAdjustCapacity(
-            thermal, vent, constants, flowRates, logs, totalIterations);
+            thermal, vent, constants, flowRates, logs);
 
         expectTrue(adjusted, "Q.mid only (no max/rtd) should still apply capacity limit");
         expectTrue(b.current_pre_temp < 26.0, "heating setpoint should decrease when over mid capacity");
@@ -148,9 +144,8 @@ int main() {
         VentilationNetwork vent;
         SimulationConstants constants{};
         std::ostringstream logs;
-        int totalIterations = 0;
         const bool adjusted = controller.checkAndAdjustCapacity(
-            thermal, vent, constants, flowRates, logs, totalIterations);
+            thermal, vent, constants, flowRates, logs);
 
         expectTrue(!adjusted, "with rtd>measured, mid must not become capacity cap");
         expectNear(b.current_pre_temp, 26.0, 1e-12, "setpoint unchanged when under Q.rtd");
@@ -173,9 +168,8 @@ int main() {
         VentilationNetwork vent;
         SimulationConstants constants{};
         std::ostringstream logs;
-        int totalIterations = 0;
         const bool adjusted1 = controller.checkAndAdjustCapacity(
-            thermal, vent, constants, flowRates, logs, totalIterations);
+            thermal, vent, constants, flowRates, logs);
         expectTrue(adjusted1, "first call: over capacity should adjust (bracket path when nullopt)");
         const double setpointAfter1 = b.current_pre_temp;
 
@@ -183,7 +177,7 @@ int main() {
         b.current_t = 24.0;
         in.current_t = 25.0;
         const bool adjusted2 = controller.checkAndAdjustCapacity(
-            thermal, vent, constants, flowRates, logs, totalIterations);
+            thermal, vent, constants, flowRates, logs);
         expectTrue(adjusted2, "second call: under capacity with bracket should request recalc");
         expectTrue(b.current_pre_temp > setpointAfter1,
                    "under capacity: setpoint should increase toward max capacity");
@@ -472,9 +466,8 @@ int main() {
                 constants.moistEnthalpyEnabled = false;
                 VentilationNetwork vent;
                 std::ostringstream logs;
-                int iterations = 0;
                 duct.controller.checkAndAdjustCapacity(
-                    duct.thermal, vent, constants, duct.flowRates, logs, iterations);
+                    duct.thermal, vent, constants, duct.flowRates, logs);
                 expectTrue(unit.aircon_step.rac_enthalpy_load,
                            "duct coil enthalpy must not depend on solver choice");
                 const auto heat = duct.controller.collectHeatOutputs(duct.thermal, duct.flowRates);
