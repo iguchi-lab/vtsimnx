@@ -484,6 +484,14 @@ double projectedCooling(double demand, double limit, Total total) {
 
 void coolingCatalogueMcp() {
     using State = AirconControlState;
+    using aircon::capacity::bisectFeasibleBoundary;
+    for (double direction : {-1., 1.}) {
+        const auto feasible = [direction](double t) { return direction * (t - 20.) <= 3.1234; };
+        const double t = bisectFeasibleBoundary(20., 20. + direction * 10., feasible, 32, 1e-3);
+        require(feasible(t) && !feasible(t + direction * 1e-3), "retain feasible temperature endpoint");
+        require(bisectFeasibleBoundary(20., 20. + direction * 10., feasible, 1, 1e-3) == 20.,
+                "respect boundary iteration budget");
+    }
     using aircon::capacity::dutyState;
     require(dutyState(1.,1.,10.,100.)==State::Off,"lower bound equality");
     require(dutyState(80.,1.,100.,100.)==State::SetpointControlled,"upper equality");
