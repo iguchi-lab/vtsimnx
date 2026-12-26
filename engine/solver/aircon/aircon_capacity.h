@@ -35,6 +35,21 @@ inline AirconControlState dutyState(double sensibleW, double deadbandW,
     return limitedUnmetK || totalW > upperW ? State::CapacityLimited : State::SetpointControlled;
 }
 
+// Keep the feasible endpoint of a monotone constraint. In cooling the
+// feasible temperature can be higher than the rejected one. A zero width
+// tolerance preserves the fixed iteration budget of the duty projection.
+template<class Feasible>
+double bisectFeasibleBoundary(double accepted, double rejected, Feasible&& feasible,
+                              int iterations, double widthTolerance) {
+    for (int i = 0; i < iterations; ++i) {
+        if (widthTolerance > 0. && std::abs(rejected - accepted) <= widthTolerance) break;
+        const double mid = (accepted + rejected) * .5;
+        if (feasible(mid)) accepted = mid;
+        else rejected = mid;
+    }
+    return accepted;
+}
+
 // Scalar MCP for a monotone coil response: project the requested
 // duty onto [0, feasible maximum]. The caller supplies the full coil
 // and outlet constraints, in the same coordinates as the heat row.
@@ -44,15 +59,9 @@ double projectDuty(double request, double upper, Feasible feasible, double deadb
     if (!std::isfinite(request) || !(upper > 0.)) return 0.;
     const auto state = dutyState(request, deadbandW, request, upper);
     if (state == AirconControlState::Off) return 0.;
-    double hi = state == AirconControlState::CapacityLimited ? upper : request;
+    const double hi = state == AirconControlState::CapacityLimited ? upper : request;
     if (feasible(hi)) return hi;
-    double lo = 0.;
-    for (int n = 0; n < 35; ++n) {
-        const double mid = (lo + hi) * .5;
-        if (feasible(mid)) lo = mid;
-        else hi = mid;
-    }
-    return lo;
+    return bisectFeasibleBoundary(0., hi, feasible, 35, 0.);
 }
 
 bool unsafeCoolingTrial(double set, double supply, double neutral);
