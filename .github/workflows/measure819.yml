@@ -1,0 +1,56 @@
+name: Build v260 profiling and compiler variants
+on:
+  push:
+    branches: [validation/819-profile-build]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [profile, lto, pgo]
+    env:
+      KIND: ${{ matrix.kind }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        if: matrix.kind == 'pgo'
+        with:
+          name: pinned-tokyo-weather
+          run-id: 50784201444
+          github-token: ${{ github.token }}
+          path: .
+      - run: bash engine/scripts/install_solver_apt_deps.sh
+      - run: |
+          set -eu
+          build() {
+            cmake -S engine/solver -B build -DCMAKE_BUILD_TYPE=Release -DVTSIMNX_BUILD_CPP_TESTS=OFF "$@"
+            /usr/bin/time -f 'BUILD_TIME %e %M' cmake --build build -j"$(nproc)" --target vtsimnx_solver
+          }
+          case "$KIND" in
+            profile) cp scripts/profile819.cpp engine/solver/core/dry_coupling.cpp; build ;;
+            lto) build -DCMAKE_INTERPROCEDURAL_OPTIMIZATION=ON ;;
+            pgo)
+              mkdir "$PWD/traces"
+              build "-DCMAKE_CXX_FLAGS=-fprofile-generate=$PWD/traces"
+              python -m pip install '.[dev,engine]'
+              PYTHONPATH=.:engine GRADE=4 SYSTEM=05p METHOD=enthalpy OPERATION=fixed GAP=1 python -m scripts.train821
+              mkdir train
+              (cd train && ../engine/build/vtsimnx_solver ../train.json out.json > /dev/null)
+              test -n "$(find traces -name '*.gcda' -print -quit)"
+              build "-DCMAKE_CXX_FLAGS=-fprofile-use=$PWD/traces -fprofile-correction"
+              ;;
+          esac
+          ls -l engine/build/vtsimnx_solver
+      - uses: actions/upload-artifact@v4
+        with:
+          name: solver-${{ matrix.kind }}
+          path: engine/build/vtsimnx_solver
