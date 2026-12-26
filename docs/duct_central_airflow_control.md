@@ -39,7 +39,7 @@ $$
 V = V_{\mathrm{dsgn}}
 \operatorname{clamp}\left(
 \frac{\max(Q_{\mathrm{basis}},Q_{\mathrm{mp}})}{1000 Q_{\mathrm{rtd}}},0,1
-\right)\qquad(Q_{\mathrm{basis}}>0)
+\right)\qquad(Q_{\mathrm{basis}}\gt 0)
 $$
 
  $Q_{\mathrm{mp}}$ は制御用の最低能力（§3、W）である。基準熱量が0のときは `vol_zero`（既定0）、目標が 1e-4 m³/s 未満のときは0とする。
