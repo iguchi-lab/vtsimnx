@@ -449,12 +449,13 @@ struct AutoBandControl {
     std::vector<std::pair<std::string, Mode>> choices;
     bool changed = false;
     bool restart = false;
-    bool freeStart = false;
+    bool canSelectEarly = false;
 
     explicit AutoBandControl(const simulation::Context& ctx) {
         if (!ctx.constants.temperatureCalc) return;
         const auto& keys = ctx.aircon.getAirconKeys();
-        freeStart = !keys.empty();
+        canSelectEarly = true;
+        bool hasInactive = false;
         for (const auto& key : keys) {
             const auto& unit = ctx.thermal.getNode(key);
             if (!unit.auto_setpoints || unit.current_mode != Mode::Auto) continue;
@@ -465,14 +466,15 @@ struct AutoBandControl {
                                               (cool - heat) / 3.);
             choices.emplace_back(key, t <= heat + guessBand ? Mode::Heating :
                                        t >= cool - guessBand ? Mode::Cooling : Mode::Off);
-            // Reuse only a genuinely stopped network. A partial switch
-            // would change the other rooms' free response.
-            freeStart = freeStart && choices.back().second == Mode::Off && !unit.on &&
+            hasInactive |= choices.back().second == Mode::Off;
+            // Reuse a candidate only when every active boundary
+            // agrees with the carried on/off state.
+            canSelectEarly = canSelectEarly && (choices.back().second != Mode::Off) == unit.on &&
                 unit.vol_zero == 0. && unit.control_mode == AirconControlMode::TemperaturePriority &&
                 !aircon::humidity_control::enabled(unit) &&
                 (aircon::airflow::isDuctCentralModel(unit) ? keys.size() == 1 : unit.in_node == unit.set_node);
         }
-        freeStart = freeStart && choices.size() == keys.size();
+        canSelectEarly = canSelectEarly && hasInactive && choices.size() == keys.size();
     }
 
     void apply(simulation::Context& ctx) const {
@@ -506,11 +508,11 @@ struct AutoBandControl {
             aircon::onoff::restartBandK(effectiveAirconTemperatureToleranceK(c),floor));
     }
 
-    // Select all violated bounds from one free solution. Leave the actual
+    // Select violated bounds from the first coupled solution. Leave the actual
     // OFF-to-ON transitions, timing guards and airflow to normal control.
     void selectBoundaries(simulation::Context& ctx, std::size_t iteration) {
-        if (iteration || !freeStart) return;
-        freeStart = false;
+        if (iteration || !canSelectEarly) return;
+        canSelectEarly = false;
         if (!reconsider(ctx)) return;
         if (restart) {
             // All requested units can start together. Preserve the joint
@@ -836,13 +838,13 @@ static void solveSelectedModes(simulation::Context& ctx, TimestepResult& timeste
         });
     };
     const bool ordinaryHeating = !constants.airconRestartBandExplicit && constants.temperatureCalc &&
-        (bandControl.freeStart || hasOrdinaryHeating());
+        (bandControl.canSelectEarly || hasOrdinaryHeating());
     bool canRetryOppositeOutlet = false;
     if (constants.temperatureCalc) {
         for (const auto& key : airconController.getAirconKeys()) {
             const auto& node = thermalNetwork.getNode(key);
             canRetryOppositeOutlet |= node.control_mode == AirconControlMode::TemperaturePriority &&
-                (bandControl.freeStart || node.current_mode == AirconRequestedMode::Heating ||
+                (bandControl.canSelectEarly || node.current_mode == AirconRequestedMode::Heating ||
                  node.current_mode == AirconRequestedMode::Cooling) &&
                 aircon::airflow::isDuctCentralModel(node);
         }

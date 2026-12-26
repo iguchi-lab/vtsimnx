@@ -118,34 +118,26 @@ private:
         return active;
     }
 
-    static double singleDrainStep(const Drain& d, double response, double e) {
-        // Same bounded secant as the single-room correction; the
-        // accepted state includes thermal feedback at the drain site.
-        if (!(response > 0))
-            throw simulation::Error(simulation::ErrorCode::HumidityNotConverged, "Invalid condensation moisture response");
-        const double limit = e / response;
-        double step = 0.5 * limit;
-        const double dr = d.rate - d.previousRate, de = e - d.previousError;
-        if (dr * de < 0) {
-            const double secant = -e * dr / de;
-            if (std::abs(secant) <= std::abs(limit)) step = secant;
-        }
-        return step;
-    }
-
-    // For a film, increasing the drain rate warms the surface and raises
+    // Increasing the drain rate warms the site and raises
     // x_sat. Linearize this feedback at fixed neighbour temperatures.
     // The next network solve still checks the full nonlinear balance.
-    double filmResponse(const Graph& graph, const Drain& d) const {
+    double drainResponse(const Graph& graph, const Drain& d) const {
         const auto& site = graph[d.site];
-        const double conductance = site.calc_t ? thermal.localConductance(d.site) : 0.;
-        const double resistance = 1. / d.transfer;
+        const double conductance = thermal.localConductance(d.site);
+        const double resistance = d.surface() ? 1. / d.transfer : 0.;
         if (!(conductance > 0.)) return resistance;
         constexpr double h = 1e-3; // K
         const double t = site.current_t;
         const double slope = (archenv::absolute_humidity(t + h, 100.) -
                               archenv::absolute_humidity(t - h, 100.)) / (2. * h);
         return resistance + slope * archenv::vapor_latent_heat(t) / conductance;
+    }
+
+    // Bulk condensation responds to the same air temperature that
+    // drives every film. Damp the first step until a joint secant is available.
+    static double initialRelaxation(const std::vector<Drain*>& active) {
+        return std::all_of(active.begin(), active.end(),
+                           [](const Drain* site) { return site->surface(); }) ? 1. : 0.5;
     }
 
     // Estimate one step length for the entire coupled direction. Along the
@@ -155,12 +147,7 @@ private:
         Eigen::VectorXd dr(errors.size()), drop(errors.size());
         for (Eigen::Index j = 0; j < errors.size(); ++j) {
             const auto& d = *active[j];
-            // At a change of active set there is no usable secant.
-            // Film rows include latent heating in the Jacobian. Bulk
-            // saturation lacks this derivative and still needs damping.
-            if (fixed[j] || d.rate <= 0.)
-                return std::all_of(active.begin(), active.end(),
-                    [](const Drain* site) { return site->surface(); }) ? 1. : 0.5;
+            if (fixed[j] || d.rate <= 0.) return initialRelaxation(active);
             dr[j] = d.rate - d.previousRate;
             drop[j] = d.previousError - errors[j];
         }
@@ -202,7 +189,7 @@ private:
         std::vector<bool> fixed(active.size(), false);
         for (Eigen::Index j = 0; j < size; ++j) {
             const auto& d = *active[j];
-            if (d.surface()) jac(j,j) += filmResponse(graph, d);
+            jac(j,j) += drainResponse(graph, d);
             errors[j] = error(graph, d);
             rates[j] = d.rate;
         }
@@ -216,10 +203,8 @@ private:
             if (frozen(graph, *active[j])) constrain(j);
         if (!jac.allFinite() || !errors.allFinite())
             throw simulation::Error(simulation::ErrorCode::HumidityNotConverged, "Invalid condensation moisture response");
-        if (size == 1 && !fixed[0]) {
-            delta[0] = singleDrainStep(*active[0], jac(0,0), errors[0]);
-            return;
-        }
+        if (size == 1 && !(jac(0,0) > 0.))
+            throw simulation::Error(simulation::ErrorCode::HumidityNotConverged, "Invalid condensation moisture response");
         // Nonnegative rates: remove negative trial drains from the
         // active set and re-solve the remaining equations.
         for (Eigen::Index iteration = 0; iteration <= size; ++iteration) {
