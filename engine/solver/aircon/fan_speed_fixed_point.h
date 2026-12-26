@@ -11,7 +11,33 @@ namespace aircon::airflow {
 // 1 時間段階・1 機器の探索で、時間段階の先頭で作り直す。
 class FanSpeedFixedPoint {
 public:
+    // Only the single dry cooling controller opts into this fallback.
+    // Keep protective flow increases until the interval is narrow enough
+    // to evaluate the thermal response at a fixed trial speed.
+    void beginBisection() { bisect_ = true; }
+    bool nearRoot() const { return polishing_; }
+
     double next(double speed, double requested, bool minimumProcess, bool frozenFirst = false) {
+        if (bisect_) {
+            // An inner increase discarded the previous low-flow candidate.
+            // Use it only as a bound, never as an accepted thermal state.
+            if (trial_ && speed > *trial_ + 1e-9) low_ = std::max(low_, *trial_);
+            if (requested > speed) low_ = std::max(low_, speed);
+            else high_ = std::min(high_, speed);
+            if (low_ >= high_ - 1e-10) {
+                polishing_ = false;
+                low_ = 0;
+                high_ = 1;
+            }
+            // A provisional boost can overestimate the lower bound. Recheck
+            // just below it once with the inner speed corrections suspended.
+            if (!polishing_ && high_ - low_ < 0.01) {
+                polishing_ = true;
+                low_ = std::max(0.0, low_ - 0.01);
+            }
+            trial_ = (low_ + high_) / 2;
+            return *trial_;
+        }
         const double residual = requested - speed;
         if (!previous_ && frozenFirst) {
             previous_ = Point{speed, requested, minimumProcess};
@@ -48,6 +74,10 @@ private:
     static constexpr double kDamping = 0.5;
     static constexpr double kMaxSlope = 0.8;          // 歩幅は残差の 5 倍まで
     static constexpr double kMinSpeedChange = 1e-6;
+    bool bisect_ = false;
+    bool polishing_ = false;
+    double low_ = 0, high_ = 1;
+    std::optional<double> trial_;
     std::optional<Point> previous_;
 };
 

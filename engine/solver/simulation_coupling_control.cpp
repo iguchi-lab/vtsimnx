@@ -66,12 +66,14 @@ InnerCouplingEval evaluateInnerCoupling(const SimulationConstants& constants,
             eval.action = InnerCouplingAction::BreakConverged;
             return eval;
         }
-        // Keep the same acceptance tolerances. Ask the next pressure solve for
-        // numerical refinement only when pressure is the remaining blocker.
-        // 温湿度がまだ動いているあいだの圧力の変化は、その追従であって解の粗さではない。
+        // Near a pressure reversal a coarse pressure solve can keep the
+        // temperature just outside tolerance. Refine the next solve only.
+        const bool smallJointResidual = coupledIter >= 24 && !tOk &&
+            delta.pressureChange <= 16 * eval.pressureTol &&
+            delta.temperatureChange <= 16 * eval.temperatureTol;
         const bool temperatureStill = !constants.temperatureCalc || delta.temperatureChange < eval.temperatureTol;
         const bool humidityStill = !humidityActive || delta.humidityChange < eval.humidityTol;
-        eval.refinePressure = !pOk && temperatureStill && humidityStill && qOk &&
+        eval.refinePressure = !pOk && (temperatureStill || smallJointResidual) && humidityStill && qOk &&
                               std::isfinite(delta.pressureChange);
     }
 

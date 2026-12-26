@@ -50,6 +50,7 @@ struct InnerCouplingContext {
     bool startedOff = false;
     bool refreshDuctLimit = false;
     bool holdFanSpeed = false;
+    bool outerFanOnly = false;
     // Only an actual provisional switch may discard the initial thermal trial.
     std::function<bool()> tryEarlyStop{};
     // A changed physical boundary reopens PTX once. Rechecking an
