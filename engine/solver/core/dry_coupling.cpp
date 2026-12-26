@@ -93,6 +93,10 @@ Flow branchFlow(const EdgeProperties& e, double ps, double pt, double ts, double
     return f;
 }
 
+static bool isDirectMethod(Method method) {
+    return method != Method::Newton;
+}
+
 namespace {
 using Vec = Eigen::VectorXd;
 using Mat = Eigen::MatrixXd;
@@ -238,8 +242,6 @@ struct Model {
     std::vector<CoolingRow> reducedCooling;
     std::vector<std::pair<int,double>> idleAircon;
     std::vector<double> x;
-    struct Transport { Edge edge; double volume, ratio; };
-    std::vector<Transport> stagedFlows;
     int np = 0, nt = 0;
     // Two additional unknowns, after p and T: load magnitude [W] and speed.
     // Neither replaces the controlled room's heat balance or its setpoint row.
@@ -1535,7 +1537,6 @@ struct Model {
     }
 
     bool checkFull(const Vec& y, const Evaluation& ev, Result& result, bool direct) {
-        if (direct) stagedFlows.reserve(vg.edgeCount());
         if (cache) {
             if (!cache->schur.expand(y.segment(np,nt),x)) return false;
         } else x.assign(y.data()+np, y.data()+np+nt);
@@ -1580,10 +1581,7 @@ struct Model {
             const double tb = ti[b] >= 0 ? x[ti[b]] : vg[b].current_t;
             const auto& f = ev.flows[k++];
             if (!std::isfinite(f.volume) || !std::isfinite(f.mass)) return false;
-            if (direct) {
-                if (!std::isfinite(f.ratio)) return false;
-                stagedFlows.push_back({e,f.volume,f.ratio});
-            }
+            if (direct && !std::isfinite(f.ratio)) return false;
             const int to = f.volume > 0 ? ti[b] : ti[a];
             if (to >= 0 && !boundary[to] && std::abs(f.volume) >= archenv::FLOW_RATE_MIN)
                 residual[to] += moist.enabled
@@ -1788,23 +1786,29 @@ struct TrialCandidate {
     }
 
     double directInletFlow(const VertexProperties& ac, bool equivalent) const {
-        const auto& graph = model.vg;
+        const auto& keys = model.vent.getKeyToVertex();
+        const auto inlet = keys.find(ac.in_node), coil = keys.find(ac.key);
+        if (inlet == keys.end() || coil == keys.end()) return 0.;
         double flow = 0.;
-        for (const auto& f : model.stagedFlows) {
-            const auto& a = graph[graph.source(f.edge)].key;
-            const auto& b = graph[graph.target(f.edge)].key;
-            const double q=thermal_moist_air::coilDutyFlow(f.volume,f.ratio,equivalent);
-            if (a==ac.in_node && b==ac.key && f.volume>0.) flow += q;
-            if (b==ac.in_node && a==ac.key && f.volume<0.) flow -= q;
+        for (std::size_t k=0; k<ev.flows.size(); ++k) {
+            const auto [from,to] = model.plan.ventilationLinks[k];
+            const auto& f = ev.flows[k];
+            if (from==inlet->second && to==coil->second && f.volume>0.)
+                flow += thermal_moist_air::coilDutyFlow(f.volume,f.ratio,equivalent);
+            if (to==inlet->second && from==coil->second && f.volume<0.)
+                flow -= thermal_moist_air::coilDutyFlow(f.volume,f.ratio,equivalent);
         }
         return flow;
     }
 
     bool ductOneWay(const VertexProperties& ac, double flow) const {
         double out=0.;
-        const auto& graph=model.vg;
-        for (const auto& f : model.stagedFlows) {
-            if (graph[graph.source(f.edge)].key!=ac.key) continue;
+        const auto& keys = model.vent.getKeyToVertex();
+        const auto coil = keys.find(ac.key);
+        if (coil == keys.end()) return false;
+        for (std::size_t k=0; k<ev.flows.size(); ++k) {
+            if (model.plan.ventilationLinks[k].first!=coil->second) continue;
+            const auto& f = ev.flows[k];
             if (f.volume<0.) return false;
             out+=f.volume*f.ratio;
         }
@@ -1903,7 +1907,7 @@ struct TrialCandidate {
         }
     }
 
-    bool commitDirect(ThermalNetwork& thermal, Graph& graph, bool coupled, bool solveDuct, bool refresh) const {
+    bool commitDirect(ThermalNetwork& thermal, Graph& graph, bool coupled, bool refresh) const {
         const int n = model.nt, np = model.np;
         auto& ctx = thermal.directTContext();
         ThermalSolverLinearDirect::detail::ensureThermalTopology(thermal,ctx);
@@ -1927,7 +1931,7 @@ struct TrialCandidate {
         for (std::size_t i = 0; i < model.x.size(); ++i)
             tg[model.vertexAtRow[i]].current_t = model.x[i];
         commitMoistAirconDuty(tg,ctx.topology.airconVertices);
-        if (solveDuct && model.duct->limited) {
+        if (model.duct && model.duct->limited) {
             const int coil = model.outlets.front();
             auto& ac = tg[model.vertexAtRow[coil]];
             ac.current_pre_temp = model.x[model.full.colIndices[coil].front()];
@@ -1939,11 +1943,14 @@ struct TrialCandidate {
             ac.current_pre_temp = ac.current_requested_pre_temp;
             ac.aircon_control_state = AirconControlState::SetpointControlled;
         }
-        if (solveDuct)
+        if (model.duct)
             aircon::airflow::applyFanAffinity(graph[model.duct->fan],y[np+n+1]);
-        for (const auto& f : model.stagedFlows) {
-            graph[f.edge].flow_rate = f.volume;
-            graph[f.edge].advection_density_ratio = f.ratio;
+        // Use the traversal checked by checkFull. Edge IDs are insertion order.
+        std::size_t k = 0;
+        for (auto edge : graph.edges()) {
+            const auto& f = ev.flows[k++];
+            graph[edge].flow_rate = f.volume;
+            graph[edge].advection_density_ratio = f.ratio;
         }
         return true;
     }
@@ -1960,9 +1967,11 @@ struct TrialCandidate {
         }
     }
 
-    void finish(VentilationNetwork& vent, ThermalNetwork& thermal,
-                const SimulationConstants& constants, bool direct) const {
+    void commit(VentilationNetwork& vent, ThermalNetwork& thermal,
+                const SimulationConstants& constants, Method method, bool refresh) const {
         auto& graph = vent.getGraph();
+        const bool direct = isDirectMethod(method);
+        if (direct && !commitDirect(thermal, graph, method == Method::CoupledNewton, refresh)) return;
         const int np = model.np;
         for (auto v : graph.vertices()) {
             if (model.pi[v]>=0) graph[v].current_p=y[model.pi[v]];
@@ -2001,10 +2010,6 @@ struct TrialCandidate {
     }
 };
 } // namespace
-
-static bool isDirectMethod(Method method) {
-    return method != Method::Newton;
-}
 
 static bool supportsTrial(const SimulationConstants& c, Method method, bool duct) {
     if (c.needsCoupledHumidity())
@@ -2069,12 +2074,9 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
             }
             if (!model.checkFull(y,ev,result,direct)) return reject("full_balance");
             const TrialCandidate candidate{model, y, ev, result, controlOnly};
-            if (direct) {
-                if (!candidate.verifyDirect(constants)) return result;
-                if (profile) profile->enter(NewtonProfile::Commit);
-                if (!candidate.commitDirect(thermal, graph, coupled, solveDuct, refresh)) return result;
-            }
-            candidate.finish(vent, thermal, constants, direct);
+            if (direct && !candidate.verifyDirect(constants)) return result;
+            if (direct && profile) profile->enter(NewtonProfile::Commit);
+            candidate.commit(vent, thermal, constants, method, refresh);
             return result;
         }
         if (it == 100) break;
