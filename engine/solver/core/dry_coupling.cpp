@@ -636,6 +636,27 @@ struct Model {
         return false;
     }
 
+    // A zero forcing column has zero response in the factored water system.
+    // Restore the original P/T/X order before checking the full residual and
+    // adding coil derivatives, which can populate otherwise empty columns.
+    static bool solveWaterColumns(const core::humidity::HumiditySolverContext& ctx,
+                                  const Mat& rhs, Mat& response, double tol) {
+        std::vector<int> active;
+        active.reserve(rhs.cols());
+        for (int j=0;j<rhs.cols();++j)
+            if ((rhs.col(j).array()!=0.).any()) active.push_back(j);
+
+        response.setZero(rhs.rows(),rhs.cols());
+        if (active.empty()) return true;
+        Mat packed(rhs.rows(),active.size());
+        for (int j=0;j<packed.cols();++j) packed.col(j)=rhs.col(active[j]);
+        const Mat solved=ctx.solver->solve(packed);
+        if (ctx.solver->info()!=Eigen::Success || !solved.allFinite()) return false;
+        for (int j=0;j<packed.cols();++j) response.col(active[j])=solved.col(j);
+        const double norm=rhs.norm(), err=(ctx.matrix*response-rhs).norm();
+        return std::isfinite(err) && err<=(norm>0. ? tol*norm : tol);
+    }
+
     // Compute F_PT and (for variable density) F_X of X = F(P,T,X).
     bool waterResponse(const Vec& y, const Evaluation& out,
             const std::optional<core::humidity::ReducedFleetWater>& cooling, Mat& sensitivity) const {
@@ -673,15 +694,9 @@ struct Model {
             add(bv,-1.);
         }
         if (!addRecoveryHumiditySensitivity(y,out,rhs)) return false;
-        sensitivity=ctx.solver->solve(rhs);
-        if (ctx.solver->info()!=Eigen::Success || !sensitivity.allFinite()) return false;
-        const double norm=rhs.norm();
-        const double err=(ctx.matrix*sensitivity-rhs).norm();
         const double tol=water->tolerance>0. ? water->tolerance : 1e-9;
-        if (!std::isfinite(err) || err>(norm>0. ? tol*norm : tol)) return false;
-        if (cooling && !core::humidity::applyReducedFleetSensitivity(*cooling,ctx,sensitivity,&massDerivative))
-            return false;
-        return true;
+        return solveWaterColumns(ctx,rhs,sensitivity,tol) &&
+               (!cooling || core::humidity::applyReducedFleetSensitivity(*cooling,ctx,sensitivity,&massDerivative));
     }
 
     double humidityAt(const Evaluation& ev, Vertex v) const {
