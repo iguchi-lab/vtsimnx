@@ -43,6 +43,7 @@
 | HTTP の要求と応答を確認する | [API 契約](../engine/docs/api_reference.md) |
 | 式と計算手順の規範を読む | [仕様書](specification/README.md) |
 | Newton 法、LM 法、PTX 行列、混合相補性問題を理解する | [数値解法の数学](math/README.md) |
+| 行列や微分のおさらいから、解法の説明を読む | [数学の準備](math/00_basics.md) |
 | モデルの解説を通読する | [改訂原稿 v3.6案・章節別一覧](technical-guide-revision-20261225/README.md) / [旧 v3.5（PDF）](vtsimnx_calculation_model_and_implementation_flow_ja_v3.5.pdf) |
 
 ## 最短の読み順
