@@ -274,7 +274,6 @@ AirconController::CapacityUnitOutcome AirconController::advanceCapacityLimitSear
     std::ostream& logs,
     std::vector<AirconStateProposal>* outProposals) const {
     pendingRecovery.reset();
-    AirconRecomputeReason unitReasons = AirconRecomputeReason::None;
     std::string sourceLabel = "unknown";
     auto maxHeatCapacity = aircon::capacity::resolveMaxHeatCapacity(
         nodeProps, context.operationMode, sourceLabel);
@@ -292,7 +291,7 @@ AirconController::CapacityUnitOutcome AirconController::advanceCapacityLimitSear
     // The load and limit stay fixed for this pass. The bracket can change.
     const bool exceeded = maxHeatCapacity && aircon::capacity::capacityExceedsLimit(current, *maxHeatCapacity);
     const bool spare = maxHeatCapacity && aircon::capacity::capacityWellBelowLimit(current, *maxHeatCapacity);
-    const auto& brackets = timestep_.capacityLimitBracket;
+    auto& brackets = timestep_.capacityLimitBracket;
     const CapacityTrial policy{nodeProps, context.operationMode, runningUnits, brackets, airconKey};
     const bool ductCoolingFallback = maxHeatCapacity && equipmentMaxHeatCapacity &&
         policy.needsDuctFallback(current, *equipmentMaxHeatCapacity, constants.humidityCalc);
@@ -312,11 +311,11 @@ AirconController::CapacityUnitOutcome AirconController::advanceCapacityLimitSear
     // Other rooms may change the load; retain this unit's constrained
     // humidity boundary while recovering either excess or spare capacity.
     if (exceeded && canReopenHumiditySearch(nodeProps, context.airFlowRate, brackets, airconKey)) {
-        timestep_.capacityLimitBracket[airconKey] = humidityCapacityBracket(
+        brackets[airconKey] = humidityCapacityBracket(
             nodeProps.current_pre_temp, current - *maxHeatCapacity, context.airFlowRate);
     }
-    if (nodeProps.aircon_step.humidity_overcool_hold && timestep_.capacityLimitBracket.count(airconKey))
-        timestep_.capacityLimitBracket.at(airconKey).interpolate = true;
+    if (auto it = brackets.find(airconKey); it != brackets.end() && nodeProps.aircon_step.humidity_overcool_hold)
+        it->second.interpolate = true;
     bool unitAdjusted = false;
     if (exceeded) {
         // Moisture can push a previously feasible Newton trial over capacity.
@@ -329,7 +328,7 @@ AirconController::CapacityUnitOutcome AirconController::advanceCapacityLimitSear
             timestep_.capacityFlowBoost.insert(airconKey).second &&
             tryCapacityFlowBoost(ventNetwork, nodeProps, context.operationMode, *equipmentMaxHeatCapacity,
                                  context.fanFlowRate, ductCoolingFallback)) {
-            timestep_.capacityLimitBracket.erase(airconKey);
+            brackets.erase(airconKey);
             nodeProps.current_pre_temp = nodeProps.current_requested_pre_temp;
             if (outProposals) {
                 auto proposal = makeAirconStateProposalBase(airconKey, nodeProps);
@@ -340,12 +339,12 @@ AirconController::CapacityUnitOutcome AirconController::advanceCapacityLimitSear
             return CapacityUnitOutcome::FlowBoosted;
         }
         if (aircon::humidity_control::enabled(nodeProps) &&
-            !timestep_.capacityLimitBracket.count(airconKey)) {
-            timestep_.capacityLimitBracket[airconKey] = humidityCapacityBracket(
+            !brackets.count(airconKey)) {
+            brackets[airconKey] = humidityCapacityBracket(
                 nodeProps.current_pre_temp, current - *maxHeatCapacity, context.airFlowRate);
         }
         startNeutralBracket(thermalNetwork, constants, airconKey, nodeProps, context.operationMode,
-                            context.validData.airconTemp, timestep_.capacityLimitBracket, logs);
+                            context.validData.airconTemp, brackets, logs);
         // Eliminate the heat balance rows from the active constraint
         // Q + (Q / lift) * d(lift)/dTset * deltaTset = Qmax.
         std::optional<double> trial;
@@ -358,41 +357,25 @@ AirconController::CapacityUnitOutcome AirconController::advanceCapacityLimitSear
             }
         }
         aircon::capacity::applyExceededCapacityAdjustment(
-            airconKey,
-            nodeProps,
-            context.operationMode,
-            context.validData.indoorTemp,
-            context.airFlowRate,
-            *maxHeatCapacity,
-            current,
-            timestep_.capacityLimitBracket,
-            oss,
-            unitAdjusted, trial);
-    } else if (spare && timestep_.capacityLimitBracket.count(airconKey)) {
+            airconKey, nodeProps, context.operationMode, context.validData.indoorTemp,
+            context.airFlowRate, *maxHeatCapacity, current, brackets, oss, unitAdjusted, trial);
+    } else if (spare && brackets.count(airconKey)) {
         aircon::capacity::applyUnderCapacityBracketAdjustment(
-            airconKey,
-            nodeProps,
-            context.operationMode,
-            context.validData.indoorTemp,
-            context.airFlowRate,
-            *maxHeatCapacity,
-            current,
-            timestep_.capacityLimitBracket,
-            oss,
-            unitAdjusted);
+            airconKey, nodeProps, context.operationMode, context.validData.indoorTemp,
+            context.airFlowRate, *maxHeatCapacity, current, brackets, oss, unitAdjusted);
     } else {
         oss << " → OK";
         // A settled load inside the capacity band closes the search,
         // including when a different controller moved its root.
-        if (maxHeatCapacity) timestep_.capacityLimitBracket.erase(airconKey);
+        if (maxHeatCapacity) brackets.erase(airconKey);
         const bool atRequested = std::abs(nodeProps.current_pre_temp -
             nodeProps.current_requested_pre_temp) <= aircon::tol::kSetpointK;
         if ((nodeProps.aircon_control_state != AirconControlState::CapacityLimited || atRequested) &&
-            !timestep_.capacityLimitBracket.count(airconKey)) {
+            !brackets.count(airconKey)) {
             if (!nodeProps.aircon_step.humidity_overcool_hold)
                 nodeProps.current_pre_temp = nodeProps.current_requested_pre_temp;
             nodeProps.aircon_control_state = AirconControlState::SetpointControlled;
-        } else if (spare && !timestep_.capacityLimitBracket.count(airconKey) &&
+        } else if (spare && !brackets.count(airconKey) &&
                    !aircon::humidity_control::enabled(nodeProps) &&
                    timestep_.capacityRecoveryAttempted.insert(airconKey).second) {
             // Trial, not unconditional release: re-solve at the request
@@ -402,13 +385,12 @@ AirconController::CapacityUnitOutcome AirconController::advanceCapacityLimitSear
             oss << ", 要求設定への復帰を試算";
         }
     }
-    if (serializeCapacitySearch && timestep_.capacityLimitBracket.count(airconKey) && capacitySearchKey.empty())
+    if (serializeCapacitySearch && brackets.count(airconKey) && capacitySearchKey.empty())
         capacitySearchKey = airconKey;
     if (!unitAdjusted && spare && canReopenHumiditySearch(nodeProps, context.airFlowRate, brackets, airconKey) &&
         nodeProps.current_pre_temp > nodeProps.current_requested_pre_temp-nodeProps.max_overcooling+aircon::tol::kTempSearchK) {
         pendingRecovery = *maxHeatCapacity;
     }
-    if (unitAdjusted) unitReasons |= AirconRecomputeReason::CapacitySetpointChanged;
     writeDomainLog(logs, "空調", oss.str());
 
     if (outProposals) {
@@ -420,7 +402,8 @@ AirconController::CapacityUnitOutcome AirconController::advanceCapacityLimitSear
         }
         proposal.currentFlowRate = context.fanFlowRate;
         proposal.proposedFlowRate = context.fanFlowRate;
-        proposal.reasons = unitReasons;
+        proposal.reasons = unitAdjusted ? AirconRecomputeReason::CapacitySetpointChanged
+                                        : AirconRecomputeReason::None;
         outProposals->push_back(std::move(proposal));
     }
     return unitAdjusted ? CapacityUnitOutcome::Adjusted : CapacityUnitOutcome::Unchanged;
