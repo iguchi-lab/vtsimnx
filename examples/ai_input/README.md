@@ -8,6 +8,9 @@
 | `heat_source.json` | 発熱 [W] |
 | `humidity_source.json` | 発湿 [kg/s] |
 | `surfaces_wall.json` | 壁面 |
+| `two_room_pressure_co2.json` | 二室の圧力差換気と CO₂ の移流（[説明](../../docs/ai_authoring.md#5-apiなしでモデルを検査実行する)） |
 | `aircon_rac.json` | RAC 空調（`ac_spec` の `Q`・`P` に、冷暖房それぞれの `rtd` と `max` を書く） |
+
+`standard_house_opening_sensitivity.py` は雛形ではなく、標準住宅の室間開口だけを変えて比べる実行例です（[説明](../../docs/ai_authoring.md#6-標準住宅の変更を一条件に限定して比較する)）。
 
 風量 `vol` は m³/s です（30 m³/h = 0.008333...）。

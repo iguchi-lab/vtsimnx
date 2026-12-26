@@ -73,11 +73,12 @@ flowchart LR
 - **v_capa**: 体積熱容量 [J/(m³·K)]。内部テーブルは [kJ/(m³·K)] で保持し、公開用 `materials` で ×1000 して [J/(m³·K)] に統一。
 - **中空層**の v_capa: 内部 1.298 → 公開時 **1298** J/(m³·K)。builder の `DEFAULT_AIR_V_CAPA` と一致させる想定。
 
-### 2.4 日射・ガラス（`vtsimnx/archenv/solar.py`）
+### 2.4 日射・ガラス（`vtsimnx/archenv/solar_gain.py`）
 
 | 引数名 | デフォルト | 用途 |
 |--------|------------|------|
 | **glass_tau_diffuse** | 0.808 | 拡散日射の透過率（ガラス） |
+| **albedo** | 0.1 | 地面の日射反射率 |
 
 ---
 

@@ -13,6 +13,7 @@
 | 一室、発熱、発湿、壁1面、RAC 1台 | [`examples/ai_input/`](../examples/ai_input/) | 短い JSON（または同じ内容の `dict`） |
 | 二室の圧力差換気と濃度移流 | [`two_room_pressure_co2.json`](../examples/ai_input/two_room_pressure_co2.json) | 合成境界・短期JSON（下記） |
 | 複数室の住宅、外皮、日射、スケジュール | `vt.standard_house` の部品と [`examples/vs_simheat_sample.py`](../examples/vs_simheat_sample.py) | 部品を選んで組み立てた Python |
+| 湿度と建材の吸放湿 | [`examples/run_calc_humidity_moisture_minimal.py`](../examples/run_calc_humidity_moisture_minimal.py) | 実行コード |
 | `vt.run_calc` の呼び方 | [`examples/run_calc_minimal.py`](../examples/run_calc_minimal.py) | 実行コード |
 
 よく使う建物は `vt.standard_house` です。気積・層・庇・換気・空調は名前で選び、気象・日射は呼び出し側で載せます。換気回路やエアコンは取り出したリストを編集して差し替えます。キーの意味が分からないときだけ [早見表](node_branch_schema.md) と [単位](units.md) を見ます。
@@ -41,16 +42,15 @@ h.WARMUP_START           simulation.warmup.start に渡す（12-15）
 - 層ノード・熱枝まで手で展開した JSON を書く（それは builder の仕事です）
 - 寸法・隣接・窓面積が与えられていないのに、それらしい住宅を作り上げる
 - 風量を m³/h のまま `vol` に入れる
-- `examples/run_calc_humidity_moisture_minimal.py` を雛形にする（給気のみで、`vol` の単位もこのリポジトリの約束と揃っていません）
 - 未知のフィールドを JSON に足してごまかす。仮定は JSON の外に書く
 
 足りない寸法・隣接・気象は、仮定した値と根拠を生成ログに残し、入力には入れた仮定だけを書きます。建物条件から JSON を自動で起こす処理は、この版にはありません。
 
 ## 4. 検査
 
-API に届くときは、本計算の前に `POST /validate`（`unknown_keys=error`）と `POST /build` で直します。手順は [入力JSONの組み立て](ai_input_guide.md) の「本計算の前に検査する」です。気象ファイルや Colab 専用のセルは、検査用 JSON には入れません。
+API に届くときは、本計算の前に `POST /validate`（`unknown_keys=error`）と `POST /build` で直します。手順は [入力JSONの組み立て](ai_input_guide.md) の「本計算の前に検査する」です。
 
-`vs_simheat_sample.py` は HASP 気象と pandas の時系列をその場で作ります。このファイルを `/validate` に貼ることはできません。検査するなら、短い期間に切った `input_data` を JSON 互換にして送ります。
+`vs_simheat_sample.py` と `standard_house_05p.py` は、`--output` で JSON 互換の入力を保存できます。保存した JSON は、次節の `python -m app.cli ... --validate-only` で検査できます。層の名前（`layers[].key`）は未知フィールドの扱いなので、標準住宅では `--unknown-keys` を付けず、[警告の内容](vs_simheat_example.md#7-実行時の確認ポイント)を確認します。HTTP で検査するときは `{"config": 保存した内容}` として `/validate` に送ります。
 
 ## 5. APIなしでモデルを検査・実行する
 

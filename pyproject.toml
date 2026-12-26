@@ -74,7 +74,6 @@ markers = [
 target-version = "py310"
 line-length = 120
 extend-exclude = [
-  "examples/vs_simheat_sample.py",
   "build",
   "dist",
   "engine/build",
@@ -92,5 +91,5 @@ ignore_missing_imports = true
 warn_unused_configs = true
 pretty = true
 exclude = [
-  "(?x)(^examples/vs_simheat_sample\\.py$|^build/|^dist/|^engine/build|^engine/work/)",
+  "(?x)(^build/|^dist/|^engine/build|^engine/work/)",
 ]

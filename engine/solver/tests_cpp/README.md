@@ -9,9 +9,10 @@
 
 ### 実行方法（ctest）
 
-リポジトリルートで:
+`engine/` で:
 
 ```bash
+cd engine
 cmake -S solver -B build-solver -DCMAKE_BUILD_TYPE=Release -DVTSIMNX_BUILD_CPP_TESTS=ON
 cmake --build build-solver -j
 ctest --test-dir build-solver --output-on-failure

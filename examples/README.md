@@ -9,19 +9,20 @@
 | `run_calc_minimal.py` | 一室・給排気バランスの最小実行（`vt.run_calc`） |
 | `run_calc_humidity_moisture_minimal.py` | 湿気（`calc_x`）と壁材の吸放出 |
 | [`standard_house_05p.py`](standard_house_05p.py) | 標準住宅の派生例⑤P。全館空調、各階の全熱交換換気、風圧と隙間を含む年間計算 |
-| `vs_simheat_sample.py` | 標準住宅の基本ケース（AC4台）。`vt.standard_house` の部品を選んで組み立てる |
-| `../engine/app/test_json/vs_simheat_8760.json.gz` | 標準住宅・AC4台の保存済み年間入力（8760時間、固定流量換気、gzip） |
-| `ai_input/` | 一室・発熱・壁1面などの JSON 雛形（実行コードではない） |
+| [`vs_simheat_sample.py`](vs_simheat_sample.py) | 標準住宅の基本ケース（AC4台）。`vt.standard_house` の部品を選んで組み立てる |
+| [`ai_input/`](ai_input/README.md) | 一室・発熱・壁1面などの JSON 雛形と、標準住宅の1条件だけを変える感度例 |
+| [`solver_only/`](solver_only/) | 展開済み JSON を C++ ソルバへ直接渡す最小例（[説明](../engine/docs/solver_only.md)） |
+| `schur_05p.py` | 開発用。⑤Pの外皮で、放射の等価変換と壁体の消去が元の行列と一致するかを確かめる（`scipy` が必要） |
 
 ## 置き方の目安
 
-標準住宅の基本ケースと、隙間・空調方式を変更した派生ケースは区別します。
-名称と検証時の記録方法は [標準住宅の計算例](../docs/vs_simheat_example.md) を参照してください。
+標準住宅の例の違いと、版の比較に使う保存済み入力との関係は [標準住宅の計算例](../docs/vs_simheat_example.md) を参照してください。
 
 - 利用者がそのまま実行できる例を置く
 - 1ファイル1テーマ（例: 最小 `run_calc`、`surfaces` 利用、スケジュール利用）
 - ファイル名は内容が分かる名前にする
   - 例: `run_calc_minimal.py`, `run_calc_humidity_moisture_minimal.py`
+- そのまま `python` で実行できる形にし、`!pip` などノートブック専用の書き方は入れない
 
 ## 実行時の前提
 
@@ -38,12 +39,15 @@ python examples/run_calc_minimal.py
 python examples/run_calc_humidity_moisture_minimal.py
 ```
 
-大規模サンプルを使う場合:
+### 標準住宅の基本ケース（個別空調4台）
+
+気象データは同梱していません。利用条件を確認した HASP 形式のファイルを用意してください。
 
 ```bash
-export VTSIMNX_WEATHER_FILE=/path/to/weather.has
-python examples/vs_simheat_sample.py
+python examples/vs_simheat_sample.py /path/to/weather.has --run --results results_ac4
 ```
+
+年間の消費電力量と平均室温を表示し、主な系列を CSV に保存します。`--output house_ac4.json` を付けると入力 JSON を保存します。`--run` を付けなければ API には送信しません。入力 JSON は気象の時系列を含むので、公開しないでください。SimHeat と比べる場合は、両方で同じ気象データを使います。
 
 ### 全館空調と全熱交換換気の例（⑤P）
 
@@ -64,15 +68,6 @@ python examples/standard_house_05p.py /path/to/36301120_SE.has --run
 - 全熱交換器は各階1台で、温度交換効率0.74、湿度交換効率0.65です。給排気の風量はファン特性と圧力差で決まります。風向と風速は同じ気象ファイルを使います。
 - 入力は29節点、260面、換気408枝です。建物の助走408時間を除いた8,760時間を評価します。温湿度の比較には各室の `thermal_temperature` と `humidity_x`（kg/kg′）を使い、各時刻の相対湿度を `vtsimnx.archenv.relative_humidity_from_humidity_ratio` で求めます。
 
-### Colab環境
+### Colab で実行する
 
-- `vs_simheat_sample.py` の Colab 依存部分（`!pip`、`google.colab`）をそのまま利用できます。
-- API URL は `VTSIMNX_API_URL` を設定した上で `vt.run_calc(...)` に渡してください。
-
-## `vs_simheat_sample.py` 利用時の注意
-
-- このファイルは Colab 由来のコードを含むため、`!pip ...` や `google.colab` 依存部分は、
-  ローカル環境で実行する場合に調整が必要です。
-- 気象データは同梱していません。利用条件を確認したHASP形式のデータを別途用意し、`VTSIMNX_WEATHER_FILE` にファイルパスを設定してください。
-- Colabでは読込み前のセルで `import os` と `os.environ["VTSIMNX_WEATHER_FILE"] = "/content/drive/MyDrive/weather.has"` を設定します。パスは用意したファイルに合わせてください。
-- SimHeatとの比較には、両方の計算で同じ気象データを使用してください。
+リポジトリを取得し、API の URL を環境変数に設定してから、同じコマンドを実行します。手順は [標準住宅の計算例](../docs/vs_simheat_example.md#colab-で実行する場合) にあります。

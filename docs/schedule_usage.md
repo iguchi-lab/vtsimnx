@@ -191,18 +191,18 @@ LD_heat_legacy = sch.sensible_heat["LD"]
 
 #### 6.1 `latent_moisture_profiles`
 
-構造は顕熱スケジュールとほぼ同じですが、値の単位が **kg/h** になっています。
+構造は顕熱スケジュールとほぼ同じで、値の単位は **kg/s** です。
 
 ```python
 from vtsimnx import schedule as sch
 
 sch.latent_moisture_profiles["LD"]["人体"]["平日"]   # LD・人体・平日 24h [kg/s]
-sch.latent_moisture_profiles["台所"]["機器"]["休日"] # 台所・機器・休日 24h [kg/h]
+sch.latent_moisture_profiles["台所"]["機器"]["休日"] # 台所・機器・休日 24h [kg/s]
 ```
 
 - 人体プロファイルは、`sensible_heat_profiles["部屋"]["人体"][...]` を 62 W/人 で割って人数に戻し、
   さらに `44 W/人` を蒸発潜熱で割り戻して **kg/s/人** に換算したものを掛けています。
-- 台所機器プロファイルは、与えられた [%] を `0.05 kg/h` に掛けたものです。
+- 台所機器プロファイルは、与えられた [%] を最大発湿量 0.05 kg/h（= 0.05/3600 kg/s）に掛けたものです。
 
 #### 6.2 `build_latent_moisture_schedule` と `latent_moisture`
 

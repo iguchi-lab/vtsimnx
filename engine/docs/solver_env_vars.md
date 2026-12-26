@@ -10,7 +10,7 @@
 
 ## 標準機能の解除と試験機能の指定
 
-ダクトの標準制御は 接頭辞 VTSIMNX_BETA_ に続く `COUPLING`、`HVAC_CONSTRAINTS`、`DUCT_NEWTON`、`DUCT_COOLING_LIMIT`、`DUCT_HEATING_LIMIT` がすべて未設定の場合に適用する。どれかを明示すると実験用の組合せに移る。標準のダクト制御だけを解除する指定は `VTSIMNX_BETA_DUCT_NEWTON=0`。低負荷電力・湿りコイル連成の試験・早期棄却は未設定時OFF。最低速度探索の既定値は湿り空気方式と顕熱方式で異なる。
+ダクトの標準制御は 接頭辞 VTSIMNX_BETA_ に続く `COUPLING`、`HVAC_CONSTRAINTS`、`DUCT_NEWTON`、`DUCT_COOLING_LIMIT`、`DUCT_HEATING_LIMIT` がすべて未設定の場合に適用する。どれかを明示すると実験用の組合せに移る。標準のダクト制御だけを解除する指定は `VTSIMNX_BETA_DUCT_NEWTON=0`。低負荷電力・早期棄却は未設定時OFF。湿りコイルの連成は、単一ダクト冷房で未設定時ON（v2.6.0 までは OFF）。最低速度探索の既定値は湿り空気方式と顕熱方式で異なる。
 
 | 変数 | 値・適用範囲 |
 |---|---|
@@ -24,7 +24,7 @@
 | `VTSIMNX_BETA_DUCT_HEATING_RESTART` | 1: 湿り空気方式の単一ダクト暖房で、停止候補を解いた後に最低速度で再試行。既定OFF。ダクトの暖冷房能力制限が有効で、DUCT_MIN_SPEED が無効化されていない場合のみ |
 | `VTSIMNX_BETA_DUCT_CYCLING` | 1: 低負荷電力モデル（物理モデルの変更） |
 | `VTSIMNX_DUCT_COOLING_EXTRAPOLATION_MAX_C` | 研究用。ダクト冷房の吸込温度が35℃を超えたときに外挿を許す上限 [℃]。既定は外挿なし。機器の保証範囲を変更する設定ではない。 |
-| `VTSIMNX_BETA_COIL_MOISTURE` | 1: 湿りコイルと水分回路網の連成 |
+| `VTSIMNX_BETA_COIL_MOISTURE` | 単一ダクト冷房の湿りコイルの吹出湿度と、還気の水分収支を同時に解く。未設定なら有効（#829）。適用できない状態は外側のコイル計算で扱う。1 以外の値（0、空文字など）を指定すると無効 |
 | `VTSIMNX_BETA_ROOM_CONDENSATION` | 温湿度計算で室内凝縮・表面結露を標準有効（湿り空気方式を含む）。0で解除。1は解法の自動選択を抑止。未指定は解法の自動選択を許可。空文字を含む1以外の明示値は解除 |
 | `VTSIMNX_BETA_DUCT_EARLY_STOP` | 1: 最低速度探索におけるON試行の早期棄却 |
 

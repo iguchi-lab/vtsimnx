@@ -1,0 +1,155 @@
+{
+  "date": "2026-12-26",
+  "package_version": "2.6.0",
+  "engine_commit": "9c08ac99",
+  "note": "タグ v2.6.0 の engine で実行。Python クライアントのコードは v2.6.0 と同一。",
+  "solver_sha256": "ba2a2332e7c34936b6a5852959dceeb257f60344a90e187a926cbe6ce4be7ef4",
+  "method": "Jupyter nbclient; real HTTP /runs and artifact reads; isolated loopback API",
+  "dependency_cell": "VTSIMNX_TUTORIAL_SKIP_INSTALL=1（依存は導入済み、セル内の再インストールのみ省略）",
+  "main_check": {
+    "commit": "e2934d76",
+    "solver_sha256": "367f4d1edb00e5da546f12515bd25f2e487ed0f23810d025b2e4ddab3f23df49",
+    "result": "18教材が完走し、ノートに表示される表の値が v2.6.0 と一致"
+  },
+  "annual18": {
+    "file": "annual18_v2.6.0.csv",
+    "completed": 18,
+    "hours": 8760
+  },
+  "standard_house_notebooks": {
+    "weather": "合成気象（HASP形式）",
+    "standard_house_foundation.ipynb": "等級4・6の自然室温（倍率1）、等級6の全館空調（倍率1）、等級4の倍率0・8（自然室温・全館空調）が完走",
+    "standard_house_envelope_rating.ipynb": "全セルを実行。床断熱・基礎断熱の等級4～7で集計できることを確認"
+  },
+  "passed": 18,
+  "total": 18,
+  "client_warnings": 0,
+  "notebooks": [
+    {
+      "file": "01_三節点の換気計算.ipynb",
+      "status": "passed",
+      "code_cells": 6,
+      "plots": 1,
+      "seconds": 2.27
+    },
+    {
+      "file": "02_風圧と隙間.ipynb",
+      "status": "passed",
+      "code_cells": 5,
+      "plots": 1,
+      "seconds": 2.09
+    },
+    {
+      "file": "03_ファンのPQ特性.ipynb",
+      "status": "passed",
+      "code_cells": 5,
+      "plots": 1,
+      "seconds": 2.06
+    },
+    {
+      "file": "04_一室の発熱と蓄熱.ipynb",
+      "status": "passed",
+      "code_cells": 5,
+      "plots": 1,
+      "seconds": 2.21
+    },
+    {
+      "file": "05_授業の9節点熱回路.ipynb",
+      "status": "passed",
+      "code_cells": 5,
+      "plots": 1,
+      "seconds": 2.07
+    },
+    {
+      "file": "06_壁層・日射・夜間放射.ipynb",
+      "status": "passed",
+      "code_cells": 6,
+      "plots": 1,
+      "seconds": 2.11
+    },
+    {
+      "file": "07_湿気容量と吸放湿.ipynb",
+      "status": "passed",
+      "code_cells": 5,
+      "plots": 2,
+      "seconds": 2.67
+    },
+    {
+      "file": "08_CO2減衰と多室保存.ipynb",
+      "status": "passed",
+      "code_cells": 6,
+      "plots": 2,
+      "seconds": 2.42
+    },
+    {
+      "file": "09_粉塵沈着とフィルター.ipynb",
+      "status": "passed",
+      "code_cells": 5,
+      "plots": 1,
+      "seconds": 2.33
+    },
+    {
+      "file": "10_床下を介した多室暖房.ipynb",
+      "status": "passed",
+      "code_cells": 5,
+      "plots": 1,
+      "seconds": 2.16
+    },
+    {
+      "file": "11_顕熱交換と全熱交換.ipynb",
+      "status": "passed",
+      "code_cells": 5,
+      "plots": 2,
+      "seconds": 2.88
+    },
+    {
+      "file": "12_別室設置の空調制御.ipynb",
+      "status": "passed",
+      "code_cells": 5,
+      "plots": 1,
+      "seconds": 2.11
+    },
+    {
+      "file": "13_温度優先・湿度優先・再熱.ipynb",
+      "status": "passed",
+      "code_cells": 6,
+      "plots": 3,
+      "seconds": 2.7
+    },
+    {
+      "file": "14_潜熱モデル比較.ipynb",
+      "status": "passed",
+      "code_cells": 6,
+      "plots": 3,
+      "seconds": 2.65
+    },
+    {
+      "file": "15_隙間倍率6条件の比較.ipynb",
+      "status": "passed",
+      "code_cells": 5,
+      "plots": 5,
+      "seconds": 4.19
+    },
+    {
+      "file": "16_枚方のαA推定モデル.ipynb",
+      "status": "passed",
+      "code_cells": 5,
+      "plots": 1,
+      "seconds": 2.11
+    },
+    {
+      "file": "17_実測と気象の前処理.ipynb",
+      "status": "passed",
+      "code_cells": 4,
+      "plots": 1,
+      "seconds": 1.86
+    },
+    {
+      "file": "18_全館空調の保存入力を再計算.ipynb",
+      "status": "passed",
+      "code_cells": 5,
+      "plots": 2,
+      "seconds": 4.58
+    }
+  ]
+}
