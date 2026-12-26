@@ -62,7 +62,7 @@ jobs:
           python -m pip install ".[dev,engine]"
           for d in baseline/engine engine; do
             cmake -S "$d/solver" -B "$d/build-solver" -DCMAKE_BUILD_TYPE=Release
-            cmake --build "$d/build-solver" --target vtsimnx_solver -j3
+            cmake --build "$d/build-solver" --target vtsimnx_solver -j"$(nproc)"
           done
       - name: Compare identical annual inputs
         if: github.event_name == 'workflow_dispatch' && inputs.mode != 'benchmark' && inputs.mode != 'profile'
