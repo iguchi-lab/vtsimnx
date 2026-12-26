@@ -1219,33 +1219,27 @@ struct Model {
             // Eliminate supply humidity and condensate at the current
             // return humidity. The outer moisture solve updates it.
             const auto& ac = tg[vertexAtRow[ti[b]]];
-            AirconValidationData data{};
-            data.indoorX = tg[vertexAtRow[ti[a]]].current_x;
-            if (!(data.indoorX >= 0.) || !std::isfinite(data.indoorX)) {
-                return false;
-            }
-            auto coil = [&](double in, double supply, double mass) {
-                data.indoorTemp = in;
-                data.airconTemp = supply;
-                return aircon::latent::estimateLatentProcess(data, OperationMode::Cooling,
-                    mass*archenv::SPECIFIC_HEAT_AIR*(in-supply),
-                    mass/archenv::DENSITY_DRY_AIR, ac, /*moistEnthalpyEnabled=*/true);
-            };
-            out.coolingLoads = coil(ta,tb,f.mass);
+            const double x = tg[vertexAtRow[ti[a]]].current_x;
+            if (!(x >= 0.) || !std::isfinite(x)) return false;
+            out.coolingLoads = core::humidity::evaluateReducedCoil(ac,ta,tb,x,f.mass);
             const auto& loads = out.coolingLoads;
             out.coilHeat = aircon::latent::totalHeatCapacity(loads);
             out.coolingFeasible = ta > tb && std::isfinite(out.coilHeat) &&
                 (!aircon::latent::usesPhysicalCoil(ac) || loads.coilTemp >= ac.min_coil_temperature);
             if (duct->limited) {
-                // Differentiate the same wet/dry coil law as the controller.
-                auto total = [&](double in, double supply, double mass) {
-                    return aircon::latent::totalHeatCapacity(coil(in,supply,mass));
-                };
-                constexpr double h = 1e-5;
-                const double dm = h*f.mass;
-                dIn = (total(ta+h,tb,f.mass)-total(ta-h,tb,f.mass))/(2*h);
-                dOut = (total(ta,tb+h,f.mass)-total(ta,tb-h,f.mass))/(2*h);
-                dMass = (total(ta,tb,f.mass+dm)-total(ta,tb,f.mass-dm))/(2*dm);
+                // Use the same outlet-water sensitivity as reduced PTX.
+                // At fixed return humidity the X column is not needed in
+                // this trial; the reduced capacity row will use it later.
+                core::humidity::CoilPartials supply;
+                if (loads.condensationRateKgPerS>0. &&
+                    !core::humidity::coilThermalMassPartials(supply,ac,ta,tb,x,f.mass,true))
+                    return false;
+                const auto heat=core::humidity::coilEnthalpyPartials(
+                    ta,tb,x,loads.supplyX,f.mass,supply);
+                dIn=heat.dInT;
+                dOut=heat.dOutT;
+                dMass=heat.dMass;
+                if (!std::isfinite(dIn) || !std::isfinite(dOut) || !std::isfinite(dMass)) return false;
             }
         }
         if (duct->limited) {
