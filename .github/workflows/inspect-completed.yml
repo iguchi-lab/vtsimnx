@@ -1,9 +1,9 @@
-name: Inspect completed trials
+name: Archive completed trials
 on:
   push:
     branches: [maintenance/archive-completed-20261226]
 permissions:
-  contents: read
+  contents: write
   pull-requests: read
   actions: read
 jobs:
@@ -16,18 +16,103 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          set -eu
+          set -euo pipefail
           repo="repos/$GITHUB_REPOSITORY"
           gh api --paginate "$repo/branches?per_page=100" --jq '.[]|select(.protected)|.name' > /tmp/keep
           gh api --paginate "$repo/pulls?state=open&per_page=100" --jq '.[]|.head.ref,.base.ref' >> /tmp/keep
           gh api --paginate "$repo/actions/runs?per_page=100&created=>=2026-12-25" --jq '.workflow_runs[]|select(.status!="completed")|.head_branch' >> /tmp/keep
-          for b in perf/750-common-trial-flow perf/750-condensation-shared-water-response perf/750-direct-dewpoint-comparison perf/750-humidity-matrix-values perf/750-humidity-ordered-rows perf/750-humidity-response-workspace perf/750-humidity-symbolic-alternate perf/750-moist-capacity-edges perf/750-newton-evaluation-workspace perf/750-reuse-auto-stop-trial validation/ec2-actions-e62c105 validation/v2.5.0-release validation/658-cross-check validation/658-full-eigen-compare validation/658-optional-klu-post-boost validation/658-removal-annual validation/659-checkout-recovery validation/659-existing-condensation-stop validation/659-standard-network-graph validation/660-annual-http validation/660-local-offline validation/661-bundle-annual validation/661-runtime-matrix validation/662-both-systems-offline validation/662-opening-sensitivity validation/750-auto-history-guess validation/750-auto-profile validation/750-capacity-edges-v250 validation/750-condensation-response-pair validation/750-dewpoint-annual validation/750-direct-auto-band validation/750-evaluation-workspace-annual validation/750-fixed-modes validation/750-flow-annual validation/750-humidity-alternate validation/750-humidity-phase-timing validation/750-matrix-annual validation/750-moist-capacity-edges validation/750-newton-subphases validation/750-pair-annual validation/750-post-boost-newton-profile validation/750-post-boost-profile validation/750-row-annual validation/750-row-combined-annual validation/750-sort-annual validation/750-v250-profile validation/750-workspace-annual validation/750-workspace-repeat validation/764-condensation-trace validation/764-coupled-density validation/764-pinned-input validation/769-control-cost validation/769-direct-projection-annual16 validation/769-directional-annual16 validation/769-duct-post797 validation/769-duct-projection validation/769-duty-annual16 validation/769-fan-search-refactor validation/769-joint-auto validation/769-legacy-fan-removal validation/769-low-load-replay validation/769-mcp-annual16 validation/769-mcp-sparse-benchmark validation/769-moist-duct-mcp validation/769-post790-annual16 validation/769-restart-annual16 validation/769-start-stop-trace validation/790-partial-lu-annual16; do
-            grep -Fxq "$b" /tmp/keep && continue
-            h=$(git rev-parse --verify "refs/remotes/origin/$b") || continue
-            if [[ "$b" == perf/* ]]; then
-              gh api "$repo/pulls?state=closed&head=iguchi-lab:$b" --jq '.[].head.sha' | grep -Fxq "$h" || continue
-            else
-              gh api "$repo/actions/runs?branch=$b&per_page=5" --jq '.workflow_runs[]|select(.status=="completed")|.head_sha' | grep -Fxq "$h" || continue
-            fi
-            echo "candidate $b $h"
-          done
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          manifest=completed-trials-20261226.tsv
+          parents=(-p origin/main -p HEAD)
+          leases=()
+          refs=()
+          printf '%s\t%s\n' "$GITHUB_REF_NAME" "$GITHUB_SHA" > "$manifest"
+          while read -r b h; do
+            if grep -Fxq "$b" /tmp/keep; then echo "protected or active: $b"; continue; fi
+            if [[ "$(git rev-parse --verify "refs/remotes/origin/$b" 2>/dev/null || true)" != "$h" ]]; then echo "absent or changed: $b"; continue; fi
+            printf '%s\t%s\n' "$b" "$h" >> "$manifest"
+            parents+=(-p "$h")
+            leases+=("--force-with-lease=refs/heads/$b:$h")
+            refs+=(":refs/heads/$b")
+          done <<'LIST'
+          perf/750-common-trial-flow e820cedff4c42d3aee657d75f8f0a35b1502b337
+          perf/750-condensation-shared-water-response 9741bcfb23adf26ad96ed89053dbbbbc3fe8b4c1
+          perf/750-direct-dewpoint-comparison 1a5103fb072b189cba24a97f8b2c667c5ba465a4
+          perf/750-humidity-matrix-values 6fc4cf6cba14ac46e64dc73ab4822b270c7aea67
+          perf/750-humidity-ordered-rows ac1589b3549648d83900d496ddeec233296f7406
+          perf/750-humidity-response-workspace 1761d5c9f1a6dc13a952644aaaced12b6f02d741
+          perf/750-humidity-symbolic-alternate 937372a5b9db8612048ea7ce125a6aa9c46af6b3
+          perf/750-moist-capacity-edges 4cd002e27bfdd5bd11a21c2c2582c4e40bf1cf5d
+          perf/750-newton-evaluation-workspace d36b25e4aba70fb1d4335e7f7270c9d69de0fb8b
+          perf/750-reuse-auto-stop-trial 70ab446c285f41460634b2a8c2e79bd3dd8f1eae
+          validation/ec2-actions-e62c105 b7ae9a7235d6bd5a10e369bbc07a21b86604a8e2
+          validation/v2.5.0-release 890fb62721fc0da860500cd28ed58b91bfa0eb92
+          validation/658-cross-check 624164664435efd89d451e969a52602f7db3685c
+          validation/658-full-eigen-compare c377378afa3e6f2434153ecfeb6a5655048e17b9
+          validation/658-optional-klu-post-boost d96b6d0620cc7c1228ae39e3061a53664ea3166a
+          validation/658-removal-annual 380767575970dd23521191b54bbd7414a09ab132
+          validation/659-checkout-recovery 52cc017d553560efe8d268e12d16455a4696a7c9
+          validation/659-existing-condensation-stop a7ae1a95c6d6a1d468b7a27a8e22ac4dce0ccd64
+          validation/659-standard-network-graph bed1d8df2182f4dcf14fcf2412b6e143c42d1510
+          validation/660-annual-http ef7a804d3b68e57209835e06c36ca3efb100df2b
+          validation/660-local-offline 69e8b04be81b519ddd149f5899ca1c9affccc796
+          validation/661-bundle-annual f5669f9775da3b1cc8755bf26b111e82292ccab5
+          validation/661-runtime-matrix 0ee363b80a82dfe6b05ec83f1f372ca0b8feabf6
+          validation/662-both-systems-offline c37827c92fd5e403568f958cabb6ebd84c746913
+          validation/662-opening-sensitivity b8f74f256c772c354ff8040ba54f390b738a5577
+          validation/750-auto-history-guess 81a5504607bad5e3f56c4d0ce6a6dd527805e894
+          validation/750-auto-profile 64c2b38a1cfe5c223d271166cb18a6ff39f4b500
+          validation/750-capacity-edges-v250 894fd89cdbba635f05a3e73ef19c36359b1fd494
+          validation/750-condensation-response-pair 14edded1f9bcec608f52754a78550a4f4e7f3bc5
+          validation/750-dewpoint-annual 1d92f12c2bac7e4f758536bc2dcd0298ebdcec9a
+          validation/750-direct-auto-band 750c26c928be508f1a8751cdaefd2e57aee1bf8e
+          validation/750-evaluation-workspace-annual 8d708ef8b23b36aac3c5d72ec8fb0a9fb2828183
+          validation/750-fixed-modes 9b7d3ea6df68ff6fdcc1c86f6aaa9584aabeac5f
+          validation/750-flow-annual 4a8fbff238792d79a35297b34b4c5ee63f60f1a6
+          validation/750-humidity-alternate 3c82ef0deadc6bea89a5eb2880ac5b7eafc461b9
+          validation/750-humidity-phase-timing 69b5a8f00f0fe2ec351ce5b07f21502d4715b07a
+          validation/750-matrix-annual c7c04c1fea89f421faa7eb4600734b609018be9d
+          validation/750-moist-capacity-edges e6e8ad91481f4abd3e98de64642b948e8f3367ca
+          validation/750-newton-subphases 4e772e193bd4aa90d43ce16019b29adc7d722919
+          validation/750-pair-annual 116b6e24710612c9e9c845e6cf3a6f1fceb73cbe
+          validation/750-post-boost-newton-profile 929a2fb69963b468be6b9249198ed89f064b64bd
+          validation/750-post-boost-profile 0d3855a6d8e34f32424e761b1a2616e9442d290d
+          validation/750-row-annual d511a1c571c3da9e4d3dd260d85d4eec14a5ea32
+          validation/750-row-combined-annual 8b977ce94acaf0be070ba571e7e6d81bc9dc54a7
+          validation/750-sort-annual 743c8639f6375504f208bef8976f6f2a2e5c27aa
+          validation/750-v250-profile 4cef9c960b9d4a1dcf301cfccd420ddd55702345
+          validation/750-workspace-annual 8cc861957d9cc4d82287facc1f1e2c46a9a6c599
+          validation/750-workspace-repeat d6af78d38093e6f06eef5c1bfeaa7cf948d23226
+          validation/764-condensation-trace bc39b933b71d68de05cc8fb77b8def5e069de1dc
+          validation/764-coupled-density 0abc7b6645d6894b2651a99ce962ebf20a14bfd7
+          validation/764-pinned-input 9d29fccda42be3be839c7e2d1a6f2a8b29e8886f
+          validation/769-control-cost 50539ce9dd3087c58d91b871dde3e3cc2e30fedc
+          validation/769-direct-projection-annual16 1620aa1c6ef40ca05ff0d131d0e008e4cf796b65
+          validation/769-directional-annual16 b256f3d1878fe36f238a233d1c5b37b4cb87c616
+          validation/769-duct-post797 ab64a8af715ad434fafb9c0810224e88cda6f671
+          validation/769-duct-projection ba310c0c2e9c9bd6535acd14fa4b48c9d01a43cb
+          validation/769-duty-annual16 ee98132f50ed00219e26119aa1cf50f1a9b402c6
+          validation/769-fan-search-refactor 6981ab4e3102a848d4a187b1ab326d0469c6cc70
+          validation/769-joint-auto 7ba7161fc1dd1cf3ba599e9dc47f4cd9f02ca502
+          validation/769-legacy-fan-removal 634135f1acdc0b9abd44c1f79f2673583b0296a0
+          validation/769-low-load-replay 32a7bb9979fdb2ad603766073550fcc9e3b217a7
+          validation/769-mcp-annual16 b044dd5b2d3a7c436d87b9d75774d2eda2c205b4
+          validation/769-mcp-sparse-benchmark fd710c8aa6493b45001597df511364b775027605
+          validation/769-moist-duct-mcp d68b7867a1191b4bb7114207a97452250f463bfc
+          validation/769-post790-annual16 d2ed7615d6659cceee9ef77cac76756f2d180025
+          validation/769-restart-annual16 fb565a066f0a7c46814d600c0c86391ecee25069
+          validation/769-start-stop-trace 870686d8f7ebca9caf64a6b4284838f0e54513d7
+          validation/790-partial-lu-annual16 d635eee08f1ad7f40695bbbee91b64bb9bee3133
+          validation/769-newton-trial-state db233549d582115df59d7250851e365ddbfaf073
+          refactor/769-newton-trial-state e2a935f2f87dea1387a1fedf95a57a587afd5ef3
+          LIST
+          git read-tree origin/main
+          git add "$manifest"
+          commit=$(git commit-tree "$(git write-tree)" "${parents[@]}" -m 'Archive exact heads of completed trials and cleanup workflow (2026-12-26)')
+          archive=refs/heads/archive/obsolete-branches-20261226
+          git push origin "$commit:$archive"
+          test "$(git ls-remote origin "$archive" | cut -f1)" = "$commit"
+          echo "archived ${#refs[@]} at $commit"
+          if (( ${#refs[@]} )); then git push "${leases[@]}" origin "${refs[@]}"; fi
+          git push --force-with-lease="refs/heads/$GITHUB_REF_NAME:$GITHUB_SHA" origin ":refs/heads/$GITHUB_REF_NAME"
