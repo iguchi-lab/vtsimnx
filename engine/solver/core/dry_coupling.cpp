@@ -1659,6 +1659,54 @@ Vec newtonStep(const Evaluation& ev, int size) {
     return full.solve(-ev.residual.head(size));
 }
 
+struct Counts826 {
+    long calls=0, iterations=0, evaluations=0, rejected=0, failed=0, predicted=0, skipped=0;
+    ~Counts826() {
+        std::fprintf(stderr,"MEASURE819 %ld %ld %ld %ld %ld %ld %ld\\n",calls,iterations,evaluations,rejected,failed,predicted,skipped);
+    }
+};
+thread_local Counts826 stats826;
+
+// Predict only the pressure component of the previous solution. The
+// ordinary coupled solve still owns every acceptance decision.
+bool predictPressure(const Model& model, Vec& y) {
+    const int n = model.np;
+    if (!n) return false;
+    const auto& g = model.vg;
+    Evaluation seed{Vec::Zero(n), Mat::Zero(n,n), {}, {}, 0., 0.};
+    const auto imbalance = [&](const Vec& state, bool linearize) {
+        seed.residual.setZero();
+        for (auto e : g.edges()) {
+            const auto a = g.source(e), b = g.target(e);
+            const int i = model.pi[a], j = model.pi[b];
+            if (i < 0 && j < 0) continue;
+            double ratio;
+            const auto f = evaluateFlow(g[e], i < 0 ? g[a].current_p : state[i],
+                j < 0 ? g[b].current_p : state[j], model.ventilationTemperature(state,a),
+                model.ventilationTemperature(state,b), ratio, g[a].current_x, g[b].current_x);
+            if (i >= 0) seed.residual[i] += f.mass;
+            if (j >= 0) seed.residual[j] -= f.mass;
+            if (!linearize) continue;
+            if (i >= 0) seed.jac(i,i) += f.dp;
+            if (j >= 0) seed.jac(j,j) += f.dp;
+            if (i >= 0 && j >= 0) {
+                seed.jac(i,j) -= f.dp;
+                seed.jac(j,i) -= f.dp;
+            }
+        }
+        return seed.residual.lpNorm<Eigen::Infinity>();
+    };
+    const double before = imbalance(y,true);
+    if (!(before > massTol) || !seed.jac.allFinite() || !seed.residual.allFinite()) return false;
+    const Vec delta = newtonStep(seed,n);
+    if (!delta.size()) return false;
+    Vec trial = y;
+    trial.head(n) += delta;
+    if (!trial.allFinite() || !(imbalance(trial,false) < before) || !seed.residual.allFinite()) return false;
+    y.swap(trial);
+    return true;
+}
+
 bool improve(const Model& model, Vec& y, Evaluation& ev, int size, Result& result) {
     const Vec d = newtonStep(ev, size);
     if (!d.size()) {
@@ -1686,13 +1734,14 @@ bool improve(const Model& model, Vec& y, Evaluation& ev, int size, Result& resul
         // airflow. Stay on the fan curve while evaluating the required load.
         if (model.duct && model.duct->useLimitStartup())
             candidate[model.np+model.nt+1] = std::min(candidate[model.np+model.nt+1],1.);
-        if (!valid(candidate, model.nt, model.duct.has_value())) continue;
+        if (!valid(candidate, model.nt, model.duct.has_value())) { ++stats826.rejected; continue; }
         auto trial = model.evaluate(candidate,result);
         if (coupled ? trial.norm() < ev.norm() : trial.mass < ev.mass) {
             y.swap(candidate);
             ev = std::move(trial);
             return true;
         }
+        ++stats826.rejected;
     }
     return false;
 }
@@ -2065,6 +2114,8 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
     ductTrial.restoreNetwork();
     if (!valid(y,n,solveDuct)) return reject("initial_state");
     ductTrial.warmStart();
+    ++stats826.calls;
+    if (std::getenv("VTSIMNX_TEST_826")) { if (predictPressure(model,y)) ++stats826.predicted; else ++stats826.skipped; }
     auto ev = model.evaluate(y,result);
     for (int it=0; it<=100; ++it) {
         result.iterations = it;
@@ -2157,6 +2208,7 @@ bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
     if (rejection) *rejection = result.rejection;
     if (refreshLimit) *refreshLimit = result.accepted &&
         (result.ductCoolingLimited || (result.ductHeatingLimited && constants.humidityCalc));
+    stats826.iterations += result.iterations; stats826.evaluations += result.evaluations; stats826.failed += !result.accepted;
     if (profile) profile->report(result,result.accepted);
     if (constants.logVerbosity > 0)
         logs << "[beta-coupling] " << mode.name << " accepted=" << result.accepted
