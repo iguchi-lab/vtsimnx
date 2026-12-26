@@ -1,0 +1,42 @@
+name: Phase reversal checks
+on:
+  push:
+    branches: ["verify/853-reversals"]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  phase:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      PYTHONPATH: .:engine
+      PYTHONHASHSEED: 0
+      OPENBLAS_NUM_THREADS: 1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          name: solver-release
+          run-id: 51950937460
+          github-token: ${{ github.token }}
+          path: binaries/main
+      - uses: actions/download-artifact@v4
+        with:
+          name: solver-release
+          run-id: 51934602126
+          github-token: ${{ github.token }}
+          path: binaries/base
+      - uses: actions/download-artifact@v4
+        with:
+          name: solver-release
+          run-id: 51953552581
+          github-token: ${{ github.token }}
+          path: binaries/head
+      - run: |
+          chmod +x binaries/{base,main,head}/vtsimnx_solver
+          python -m pip install ".[dev,engine]"
+          python -m scripts.phase_reversals
