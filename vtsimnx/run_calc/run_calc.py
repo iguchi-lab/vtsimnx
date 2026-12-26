@@ -1,5 +1,4 @@
 import json
-import copy
 import os
 import time
 import warnings
@@ -418,8 +417,11 @@ def run_calc(
         if not isinstance(config_json, dict):
             raise TypeError(f"config_json must be dict (or json file path), got {type(config_json).__name__}")
 
-    # 呼び出し側の辞書を破壊しないようにコピーしてから正規化する
-    config_json = copy.deepcopy(config_json)  # type: ignore[assignment]
+    # 呼び出し側の辞書を変えないよう、書き換える階層だけを複製する。
+    # 時系列は to_jsonable が新しい配列にするので、ここでは複製しない
+    config_json = dict(config_json)
+    if isinstance(config_json.get("simulation"), dict):
+        config_json["simulation"] = dict(config_json["simulation"])
 
     # pandas.Series などを含む場合でも送れるよう、JSON互換へ正規化
     _normalize_simulation_index_inplace(config_json)

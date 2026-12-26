@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import hashlib
+from array import array
 import json
 import logging
 import threading
@@ -34,8 +35,20 @@ def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _hashable(value: Any) -> Any:
+    """長い float の配列を、値をビット単位で表すダイジェストに置き換える。文字列化を避けて照合を速くする。"""
+    if isinstance(value, dict):
+        return {k: _hashable(v) for k, v in value.items()}
+    if isinstance(value, list):
+        if len(value) >= 16 and set(map(type, value)) == {float}:
+            return {"$f64": hashlib.sha256(array("d", value)).hexdigest()}
+        if value and isinstance(value[0], (dict, list)):
+            return [_hashable(v) for v in value]
+    return value
+
+
 def compute_input_hash(payload: dict[str, Any]) -> str:
-    raw = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    raw = json.dumps(_hashable(payload), ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(raw).hexdigest()
 
 

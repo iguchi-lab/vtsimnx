@@ -44,35 +44,6 @@ def _dt_seconds(idx: pd.DatetimeIndex) -> float:
     return float(dt[0])
 
 
-def _prepare_thomas(lower: np.ndarray, diag: np.ndarray, upper: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    n = diag.size
-    c_prime = np.zeros(max(n - 1, 0), dtype="float64")
-    denom = np.zeros(n, dtype="float64")
-    denom[0] = diag[0]
-    for i in range(n - 1):
-        c_prime[i] = upper[i] / denom[i]
-        denom[i + 1] = diag[i + 1] - lower[i] * c_prime[i]
-    return c_prime, denom
-
-
-def _solve_thomas_prepared(
-    lower: np.ndarray,
-    c_prime: np.ndarray,
-    denom: np.ndarray,
-    rhs: np.ndarray,
-) -> np.ndarray:
-    n = rhs.size
-    d_prime = np.zeros(n, dtype="float64")
-    d_prime[0] = rhs[0] / denom[0]
-    for i in range(1, n):
-        d_prime[i] = (rhs[i] - lower[i - 1] * d_prime[i - 1]) / denom[i]
-    x = np.zeros(n, dtype="float64")
-    x[-1] = d_prime[-1]
-    for i in range(n - 2, -1, -1):
-        x[i] = d_prime[i] - c_prime[i] * x[i + 1]
-    return x
-
-
 def ground_temperature_by_depth(
     *,
     depth_m: float | list[float] | np.ndarray,
@@ -150,10 +121,10 @@ def ground_temperature_by_depth(
     fo = alpha * dt / (dz * dz)
 
     n_inner = int(n_grid) - 2
-    lower = np.full(n_inner - 1, -fo, dtype="float64")
-    diag = np.full(n_inner, 1.0 + 2.0 * fo, dtype="float64")
-    upper = np.full(n_inner - 1, -fo, dtype="float64")
-    c_prime, denom = _prepare_thomas(lower, diag, upper)
+    off_diagonal = np.full(n_inner - 1, -fo, dtype="float64")
+    system = np.diag(np.full(n_inner, 1.0 + 2.0 * fo)) + np.diag(off_diagonal, 1) + np.diag(off_diagonal, -1)
+    # 係数は全時刻で同じ。対角優位なので逆行列を一度だけ作り、時刻ごとの計算を行列とベクトルの積にする
+    step_matrix = np.linalg.inv(system)
 
     ts_np_cycle = ts.to_numpy(dtype="float64")
     if spinup:
@@ -171,16 +142,13 @@ def ground_temperature_by_depth(
     t_arr[0, 0] = float(ts_np[0])
     t_arr[0, -1] = float(deep_layer_temp_c)
 
+    t_arr[1:, 0] = ts_np[1:]
+    t_arr[1:, -1] = float(deep_layer_temp_c)
     for n in range(1, n_total):
-        prev = t_arr[n - 1]
-        rhs = prev[1:-1].copy()
+        rhs = t_arr[n - 1, 1:-1].copy()
         rhs[0] += fo * ts_np[n]
         rhs[-1] += fo * float(deep_layer_temp_c)
-        inner = _solve_thomas_prepared(lower, c_prime, denom, rhs)
-        t_arr[n] = prev
-        t_arr[n, 0] = ts_np[n]
-        t_arr[n, -1] = float(deep_layer_temp_c)
-        t_arr[n, 1:-1] = inner
+        t_arr[n, 1:-1] = step_matrix @ rhs
 
     target = np.empty((n_out, len(depths)), dtype="float64")
     for i in range(n_out):
