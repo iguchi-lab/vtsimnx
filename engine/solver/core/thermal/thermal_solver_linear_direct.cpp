@@ -338,6 +338,9 @@ bool solveCoolingConstraint(Graph& graph, detail::DirectTSolverContext& ctx,
         for (size_t r = 0; r < t.size(); ++r) candidate[r] += change[r];
         if (fleet && error > 1e-10) continue;
         for (const auto& trial : trials) {
+            // A free dry row keeps the supply humidity owned by the water
+            // solver. Only projected rows and enthalpy columns need a new one.
+            if (!moist && trial.response.empty()) continue;
             auto& unit = graph[trial.row.ac];
             candidate[trial.row.j] = trial.supply;
             unit.current_pre_temp = candidate[trial.row.i];
