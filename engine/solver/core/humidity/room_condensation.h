@@ -122,12 +122,13 @@ private:
         if (!(response > 0))
             throw simulation::Error(simulation::ErrorCode::HumidityNotConverged, "Invalid condensation moisture response");
         const double limit = e / response;
+        double step = 0.5 * limit;
         const double dr = d.rate - d.previousRate, de = e - d.previousError;
-        if (!(dr * de < 0)) return 0.5 * limit;
-        // Clip a valid secant at the isothermal response instead of
-        // dropping back to half a step for a small overshoot.
-        const double secant = -e * dr / de;
-        return std::abs(secant) <= std::abs(limit) ? secant : limit;
+        if (dr * de < 0) {
+            const double secant = -e * dr / de;
+            if (std::abs(secant) <= std::abs(limit)) step = secant;
+        }
+        return step;
     }
 
     double responseRelaxation(const std::vector<Drain*>& active, const Eigen::MatrixXd& jac,
@@ -157,12 +158,10 @@ private:
         return relaxation;
     }
 
-    void solveDrainResponse(const Graph& graph, double dt,
-                            const std::vector<Drain*>& active, Eigen::VectorXd& delta) const {
+    Eigen::MatrixXd moistureResponse(const Graph& graph, double dt,
+                                     const std::vector<Drain*>& active) const {
         const auto size = static_cast<Eigen::Index>(active.size());
         Eigen::MatrixXd jac(size, size);
-        Eigen::VectorXd errors(size), rates(size);
-        std::vector<bool> fixed(active.size(), false);
         for (Eigen::Index j = 0; j < size; ++j) {
             const auto& d = *active[j];
             // Every drain on one air node has the same moisture RHS.
@@ -181,6 +180,15 @@ private:
                     jac(i,j) = response[linear.rowAt(active[i]->air)];
             }
         }
+        return jac;
+    }
+
+    void solveDrainResponse(const Graph& graph, double dt,
+                            const std::vector<Drain*>& active, Eigen::VectorXd& delta) const {
+        const auto size = static_cast<Eigen::Index>(active.size());
+        auto jac = moistureResponse(graph, dt, active);
+        Eigen::VectorXd errors(size), rates(size);
+        std::vector<bool> fixed(active.size(), false);
         for (Eigen::Index j = 0; j < size; ++j) {
             const auto& d = *active[j];
             if (d.surface()) jac(j,j) += 1 / d.transfer;

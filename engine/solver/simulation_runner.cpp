@@ -205,9 +205,11 @@ bool acceptedStateConverged(simulation::Context& ctx,
     if (ctx.constants.humidityCalc && !acceptedHumidityConverged(ctx, initial, summary)) return false;
     if (simulation::latentCouplingActive(ctx.constants) &&
         !acceptedLatentConverged(ctx, heatSources, summary)) return false;
-    if (ctx.constants.temperatureCalc && ctx.constants.humidityCalc &&
-        !ctx.aircon.acceptedHumidityConverged(ctx.thermal, flows, couplingHumidityTol(ctx.constants), ctx.logs)) return false;
-    if (ctx.constants.temperatureCalc) ctx.aircon.validateAcceptedCapacity(ctx.thermal, flows);
+    if (ctx.constants.temperatureCalc) {
+        const auto tol = ctx.constants.humidityCalc
+            ? std::optional<double>{couplingHumidityTol(ctx.constants)} : std::nullopt;
+        if (!ctx.aircon.checkAcceptedState(ctx.thermal, flows, tol, ctx.logs)) return false;
+    }
     if (summaryOut) {
         summary.thermalMaxW = ctx.thermal.getLastThermalMaxBalance();
         summary.thermalDefectK = thermalDefectK;

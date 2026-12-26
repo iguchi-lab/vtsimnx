@@ -456,7 +456,7 @@ void testPassiveDischargeWaterBalance() {
         FlowRateMap flows;
         flows[{"return", "AC"}] = 0.3;
         std::ostringstream logs;
-        expectTrue(controller.acceptedHumidityConverged(net, flows, 1e-9, logs),
+        expectTrue(controller.checkAcceptedState(net, flows, 1e-9, logs),
                    "sub-saturated discharge must not stall on a roundoff-sized target overshoot");
         aircon::latent::LatentProcessResult boundary;
         boundary.supplyXUpperBound = c.supplyXUpperBound;
@@ -474,10 +474,10 @@ void testPassiveDischargeWaterBalance() {
         discharge.current_x = sat * (1.0 + 1e-7);
         expectTrue(aircon::latent::applySupplyHumidityToAirconNode(net, "AC", boundary, 1e-9),
                    "supersaturated plenum still forces the upstream boundary to be reapplied");
-        expectTrue(!controller.acceptedHumidityConverged(net, flows, 1e-9, logs),
+        expectTrue(!controller.checkAcceptedState(net, flows, 1e-9, logs),
                    "true discharge supersaturation is rejected");
         discharge.current_x = std::numeric_limits<double>::quiet_NaN();
-        expectTrue(!controller.acceptedHumidityConverged(net, flows, 1e-9, logs),
+        expectTrue(!controller.checkAcceptedState(net, flows, 1e-9, logs),
                    "non-finite discharge humidity is rejected");
     }
 }
@@ -517,7 +517,7 @@ void testMixedDischargeSaturationAcceptance() {
     std::ostringstream logs;
     expectTrue(!controller.invalidMixedSupplyOutlet(net, flows).empty(),
                "a mixed supersaturated operating point is unavailable without plenum condensation");
-    expectTrue(!controller.acceptedHumidityConverged(net, flows, 1e-7, logs),
+    expectTrue(!controller.checkAcceptedState(net, flows, 1e-7, logs),
                "common acceptance includes the actual mixed outlet");
     expectNear(net.getNode("outlet").current_x, outlet.current_x, 0.0,
                "checking a mixed outlet must not silently delete water");
