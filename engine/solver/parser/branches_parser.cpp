@@ -175,7 +175,8 @@ static inline void validateVentilationBranchTypeParams(const json& branchJson,
 
 } // namespace
 
-std::vector<EdgeProperties> parseVentilationBranches(const json& config, std::ostream& logs, long timestep) {
+std::vector<EdgeProperties> parseVentilationBranches(const json& config, std::ostream& logs, long timestep,
+                                             const input_series::SeriesTable& series) {
     std::vector<EdgeProperties> branches;
 
     if (!config.contains("ventilation_branches") || !config["ventilation_branches"].is_array()) {
@@ -261,24 +262,26 @@ std::vector<EdgeProperties> parseVentilationBranches(const json& config, std::os
         // 時系列（配列/単一両対応）
         if (branchJson.contains("vol")) {
             branch.has_prescribed_vol = true;
-            branch.current_vol = parser_utils::readScalarOrSeries<double>(
+            branch.current_vol = parser_utils::readScalarOrSeries(
                 branchJson["vol"],
                 branch.vol,
                 static_cast<size_t>(timestep),
                 0.0,
-                branchPrefix + ".vol");
+                branchPrefix + ".vol",
+                series);
             // スカラー指定でも固定流量判定できるよう、系列が空なら現在値を1要素で保持
             if (branch.vol.empty()) {
-                branch.vol.push_back(branch.current_vol);
+                branch.vol = {branch.current_vol};
             }
         }
         if (branchJson.contains("humidity_generation")) {
-            branch.current_humidity_generation = parser_utils::readScalarOrSeries<double>(
+            branch.current_humidity_generation = parser_utils::readScalarOrSeries(
                 branchJson["humidity_generation"],
                 branch.humidity_generation,
                 static_cast<size_t>(timestep),
                 0.0,
-                branchPrefix + ".humidity_generation");
+                branchPrefix + ".humidity_generation",
+                series);
         }
         if (branchJson.contains("humidity_source_type")) {
             if (!branchJson["humidity_source_type"].is_string()) {
@@ -294,12 +297,13 @@ std::vector<EdgeProperties> parseVentilationBranches(const json& config, std::os
             branch.humidity_source_type = st;
         }
         if (branchJson.contains("dust_generation")) {
-            branch.current_dust_generation = parser_utils::readScalarOrSeries<double>(
+            branch.current_dust_generation = parser_utils::readScalarOrSeries(
                 branchJson["dust_generation"],
                 branch.dust_generation,
                 static_cast<size_t>(timestep),
                 0.0,
-                branchPrefix + ".dust_generation");
+                branchPrefix + ".dust_generation",
+                series);
             auto checkDust = [&](double g) {
                 if (!std::isfinite(g) || g < 0.0) {
                     throw std::runtime_error(branchPrefix +
@@ -331,7 +335,8 @@ std::vector<EdgeProperties> parseVentilationBranches(const json& config, std::os
     return branches;
 }
 
-std::vector<EdgeProperties> parseThermalBranches(const json& config, std::ostream& logs, long timestep) {
+std::vector<EdgeProperties> parseThermalBranches(const json& config, std::ostream& logs, long timestep,
+                                             const input_series::SeriesTable& series) {
     std::vector<EdgeProperties> branches;
 
     if (!config.contains("thermal_branches") || !config["thermal_branches"].is_array()) {
@@ -399,12 +404,13 @@ std::vector<EdgeProperties> parseThermalBranches(const json& config, std::ostrea
 
         // 時系列（配列/単一両対応）
         if (branchJson.contains("heat_generation")) {
-            branch.current_heat_generation = parser_utils::readScalarOrSeries<double>(
+            branch.current_heat_generation = parser_utils::readScalarOrSeries(
                 branchJson["heat_generation"],
                 branch.heat_generation,
                 static_cast<size_t>(timestep),
                 0.0,
-                branchPrefix + ".heat_generation");
+                branchPrefix + ".heat_generation",
+                series);
         }
         parseEnableField(branchJson, branch.enabled, branch.current_enabled, timestep, branchPrefix);
 

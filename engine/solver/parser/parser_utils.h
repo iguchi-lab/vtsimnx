@@ -4,14 +4,16 @@
 #include <string_view>
 #include <vector>
 #include <stdexcept>
-#include <type_traits>
+#include <utility>
 #include <nlohmann/json.hpp>
+
+#include "parser/input_series.h"
 
 namespace parser_utils {
 
     // 与えられたインデックスの要素を返す。範囲外なら末尾、空ならフォールバック
-    template <typename T>
-    inline T valueOrLast(const std::vector<T>& vec, size_t idx, T fallback) {
+    template <typename Series, typename T>
+    inline T valueOrLast(const Series& vec, size_t idx, T fallback) {
         if (!vec.empty()) {
             if (idx < vec.size()) return vec[idx];
             return vec.back();
@@ -115,34 +117,30 @@ namespace parser_utils {
         return obj[k].get<bool>();
     }
 
-    template <typename T>
-    inline T readScalarOrSeries(const nlohmann::json& value,
-                                std::vector<T>& storage,
-                                size_t timestep,
-                                const T& fallback,
-                                const std::string& fieldPath) {
-        static_assert(std::is_arithmetic_v<T>, "readScalarOrSeries requires arithmetic types");
-
-        auto makeError = [&](const std::string& suffix) {
-            throw std::runtime_error(fieldPath + suffix);
-        };
-
-        if (value.is_array()) {
-            storage.clear();
-            for (size_t idx = 0; idx < value.size(); ++idx) {
-                const auto& element = value[idx];
-                if (!element.is_number()) {
-                    makeError(" must be array<number>");
-                }
-                storage.push_back(element.get<T>());
-            }
+    // 数値または配列を読み、timestep の値を返す。配列は storage に入れる。
+    // {"$series": k} は series の配列を共有する。
+    inline double readScalarOrSeries(const nlohmann::json& value,
+                                     TimeSeries& storage,
+                                     size_t timestep,
+                                     double fallback,
+                                     const std::string& fieldPath,
+                                     const input_series::SeriesTable& series) {
+        if (const TimeSeries* shared = series.find(value)) {
+            storage = *shared;
             return valueOrLast(storage, timestep, fallback);
         }
-
-        if (!value.is_number()) {
-            makeError(" must be number or array<number>");
+        if (value.is_array()) {
+            std::vector<double> values;
+            values.reserve(value.size());
+            for (const auto& element : value) {
+                if (!element.is_number()) throw std::runtime_error(fieldPath + " must be array<number>");
+                values.push_back(element.get<double>());
+            }
+            storage = std::move(values);
+            return valueOrLast(storage, timestep, fallback);
         }
-        return value.get<T>();
+        if (!value.is_number()) throw std::runtime_error(fieldPath + " must be number or array<number>");
+        return value.get<double>();
     }
 
 } // namespace parser_utils

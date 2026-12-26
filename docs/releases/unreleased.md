@@ -16,3 +16,7 @@ RAC の冷房電力式が0以下となり、定格COPで圧縮機電力を推定
 - `run_calc` は、2回以上現れる時系列を自動でこの形にまとめて送ります。サーバーが読めるかは `GET /version` で確認し、古いサーバーには従来の形で送ります。
 - サーバーからソルバへ渡す時系列を、既定で float64 の別ファイルにします（`VTSIMNX_INPUT_SERIES=binary`、[形式](../records/solver_input_binary_series_2026-12-14.md)）。全て JSON に戻すには `VTSIMNX_INPUT_SERIES=json` を指定します。`VTSIMNX_KEEP_RUN_FILES` などで残した入力は、`python -m app.solver_input_series expand` で全て JSON に変換できます。
 - `run_calc` の `poll_interval` を照会間隔の上限に変えました。開始直後は短い間隔で照会し、経過時間に応じて延ばします。
+
+## ソルバのメモリ使用量の削減
+
+ソルバの中で、同じ入力時系列を1本だけ持つようにしました。標準住宅（個別空調）の年間計算では、最大メモリが約 470 MB から約 110 MB になりました。計算結果は変わりません。複数の計算を同時に流すとき（`VTSIMNX_MAX_WORKERS`）に必要なメモリが減ります。

@@ -10,6 +10,7 @@
 #include "types/network_graph.h"
 
 #include "types/common_types.h"
+#include "types/time_series.h"
 #include "types/aircon_types.h"
 #include "types/aircon_control_state.h"
 #include "types/aircon_mode_enums.h"
@@ -65,33 +66,33 @@ struct VertexProperties {
     bool calc_t = false;
     bool calc_x = false;
     bool calc_c = false;
-    std::vector<double> p;
+    TimeSeries p;
     double current_p = 0.0;
-    std::vector<double> t;
+    TimeSeries t;
     double current_t = 0.0;
-    std::vector<double> x;
+    TimeSeries x;
     double current_x = 0.0;
     // 材料側などの含湿状態（Phase1 湿気回路網）
-    std::vector<double> w;
+    TimeSeries w;
     double current_w = 0.0;
     // 湿気容量 [kg/(kg/kg)]。正の指定値がなければ室容積から求める。
     double moisture_capacity = 0.0;
     double effectiveMoistureCapacity() const {
         return moisture_capacity > 0.0 ? moisture_capacity : PhysicalConstants::DENSITY_DRY_AIR * v;
     }
-    std::vector<double> c;
+    TimeSeries c;
     double current_c = 0.0;
     // 濃度の沈着率 [1/s]（濃度計算用）
-    std::vector<double> beta;
+    TimeSeries beta;
     double current_beta = 0.0;
     double heat_source = 0.0;
-    std::vector<double> pre_temp;
+    TimeSeries pre_temp;
     // requested: スケジュール設定温度 / effective(current_pre_temp): 能力制限などを反映した拘束温度
     // メンバー初期値 20 は JSON 未指定の既定ではない。aircon ノードは pre_temp 必須。
     double current_requested_pre_temp = 20.0;
     double current_pre_temp = 20.0;
     // 理想除湿（A）: 設定相対湿度 [%]。未指定は NaN（従来 latent_method のみ）。
-    std::vector<double> pre_rh;
+    TimeSeries pre_rh;
     double current_pre_rh = std::numeric_limits<double>::quiet_NaN();
     // Control objective is independent of the legacy latent_method.
     AirconControlMode control_mode = AirconControlMode::TemperaturePriority;
@@ -216,7 +217,7 @@ struct EdgeProperties {
     double area = 0.0;
     double a = 0.0;
     double n = 0.0;
-    std::vector<double> vol;
+    TimeSeries vol;
     double current_vol = 0.0;
     // JSON に vol が存在したか（スカラーでも配列でも true）。固定体積流量判定に使う。
     bool has_prescribed_vol = false;
@@ -246,16 +247,16 @@ struct EdgeProperties {
     double heat_rate = 0.0; // 熱流量
     bool is_aircon_inflow = false; // エアコンノードへの流入（還気）ブランチか？
     double conductance = 0.0;
-    std::vector<double> heat_generation;
+    TimeSeries heat_generation;
     double current_heat_generation;
 
     // 換気に伴う発湿/発塵（将来拡張）
     // - vol=0 の "void->room" 枝などに与えることで「空気移動なしの生成項」として扱える
-    std::vector<double> humidity_generation;
+    TimeSeries humidity_generation;
     double current_humidity_generation = 0.0;
     // vapor_injection（既定）/ room_evaporation / external_source（診断分類用）
     std::string humidity_source_type = "vapor_injection";
-    std::vector<double> dust_generation;
+    TimeSeries dust_generation;
     double current_dust_generation = 0.0;
     // 湿気回路網（Phase1）: source-target の湿気伝達コンダクタンス [kg/s]
     double moisture_conductance = 0.0;

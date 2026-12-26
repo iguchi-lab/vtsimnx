@@ -67,31 +67,40 @@ fs::path seriesFilePath(const json& meta, const fs::path& inputJsonPath) {
     return inputJsonPath.parent_path() / name;
 }
 
-std::vector<double> readFloat64File(const fs::path& path, std::size_t expectedValues) {
+// 配列ごとに読む。ファイル全体の写しは作らない。
+std::vector<TimeSeries> readFloat64Arrays(const fs::path& path, std::size_t expectedValues,
+                                          const std::vector<std::pair<std::size_t, std::size_t>>& arrays) {
     std::ifstream ifs(path, std::ios::in | std::ios::binary);
     if (!ifs) fail("cannot open series file: " + path.string());
     ifs.seekg(0, std::ios::end);
     const std::streamoff size = ifs.tellg();
-    ifs.seekg(0, std::ios::beg);
     if (expectedValues > static_cast<std::size_t>(std::numeric_limits<std::streamoff>::max() / 8) ||
         size != static_cast<std::streamoff>(expectedValues * 8)) {
         fail("series file size mismatch: " + path.string() + " has " + std::to_string(size) +
              " bytes, expected " + std::to_string(expectedValues) + " float64 values");
     }
-    std::vector<double> data(expectedValues);
-    if (expectedValues > 0) {
-        ifs.read(reinterpret_cast<char*>(data.data()), size);
-        if (ifs.gcount() != size) fail("failed to read series file: " + path.string());
-    }
-    if (!hostIsLittleEndian()) {
-        for (double& v : data) {
-            unsigned char b[sizeof(double)];
-            std::memcpy(b, &v, sizeof(double));
-            std::reverse(b, b + sizeof(double));
-            std::memcpy(&v, b, sizeof(double));
+    const bool swapBytes = !hostIsLittleEndian();
+    std::vector<TimeSeries> out;
+    out.reserve(arrays.size());
+    for (const auto& [offset, length] : arrays) {
+        std::vector<double> data(length);
+        if (length > 0) {
+            const auto bytes = static_cast<std::streamsize>(length * 8);
+            ifs.seekg(static_cast<std::streamoff>(offset * 8), std::ios::beg);
+            ifs.read(reinterpret_cast<char*>(data.data()), bytes);
+            if (ifs.gcount() != bytes) fail("failed to read series file: " + path.string());
         }
+        if (swapBytes) {
+            for (double& v : data) {
+                unsigned char b[sizeof(double)];
+                std::memcpy(b, &v, sizeof(double));
+                std::reverse(b, b + sizeof(double));
+                std::memcpy(&v, b, sizeof(double));
+            }
+        }
+        out.emplace_back(std::move(data));
     }
-    return data;
+    return out;
 }
 
 std::vector<std::pair<std::size_t, std::size_t>> parseArrays(const json& meta, std::size_t values) {
@@ -133,11 +142,14 @@ void rejectUnresolvedPlaceholders(const json& config) {
 
 } // namespace
 
-LoadStats resolve(json& config, const fs::path& inputJsonPath) {
-    LoadStats stats;
+const TimeSeries* SeriesTable::find(const json& value) const {
+    return isPlaceholder(value) ? &arrays_.at(value[kPlaceholder].get<std::size_t>()) : nullptr;
+}
+
+SeriesTable load(const json& config, const fs::path& inputJsonPath) {
     if (!config.is_object() || !config.contains(kKey)) {
         rejectUnresolvedPlaceholders(config);
-        return stats;
+        return {};
     }
     const auto& meta = config[kKey];
     if (!meta.is_object()) fail("must be object");
@@ -154,37 +166,28 @@ LoadStats resolve(json& config, const fs::path& inputJsonPath) {
     requireStringEq(meta, "byte_order", "little");
     if (!meta.contains("values")) fail("values is required");
     const std::size_t values = requireCount(meta["values"], "values");
-    const auto arrays = parseArrays(meta, values);
-    const auto data = readFloat64File(seriesFilePath(meta, inputJsonPath), values);
+    const auto ranges = parseArrays(meta, values);
+    auto arrays = readFloat64Arrays(seriesFilePath(meta, inputJsonPath), values, ranges);
 
-    stats.present = true;
-    stats.arrays = arrays.size();
-    stats.values = values;
+    std::size_t references = 0;
     for (const char* section : kSections) {
         if (!config.contains(section) || !config[section].is_array()) continue;
-        auto& items = config[section];
+        const auto& items = config[section];
         for (std::size_t i = 0; i < items.size(); ++i) {
             if (!items[i].is_object()) continue;
             for (auto it = items[i].begin(); it != items[i].end(); ++it) {
-                json& v = it.value();
-                if (!isPlaceholder(v)) continue;
-                const std::string path = std::string(section) + "[" + std::to_string(i) + "]." + it.key();
-                const auto& ref = v[kPlaceholder];
+                if (!isPlaceholder(it.value())) continue;
+                const auto& ref = it.value()[kPlaceholder];
                 if (!ref.is_number_integer() || ref.get<std::int64_t>() < 0 ||
                     ref.get<std::size_t>() >= arrays.size()) {
-                    fail(path + ": $series must be an index into arrays (size " +
-                         std::to_string(arrays.size()) + ")");
+                    fail(std::string(section) + "[" + std::to_string(i) + "]." + it.key() +
+                         ": $series must be an index into arrays (size " + std::to_string(arrays.size()) + ")");
                 }
-                const auto [offset, length] = arrays[ref.get<std::size_t>()];
-                json::array_t arr;
-                arr.reserve(length);
-                for (std::size_t k = 0; k < length; ++k) arr.emplace_back(data[offset + k]);
-                v = std::move(arr);
-                ++stats.replaced;
+                ++references;
             }
         }
     }
-    return stats;
+    return {std::move(arrays), references};
 }
 
 json summary(const json& config) {
