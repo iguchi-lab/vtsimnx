@@ -166,17 +166,14 @@ bool coolingEnabled(const Graph& graph, const detail::TopologyCache& topo,
            constants.humidityCalc && constants.moistureCouplingEnabled;
 }
 
-std::optional<DirectReturnCircuit> coolingCircuit(const Graph& graph, const detail::TopologyCache& topo,
-                                              const SimulationConstants& constants) {
-    if (!coolingEnabled(graph, topo, constants)) return {};
-    Vertex ac = std::numeric_limits<Vertex>::max();
+std::optional<Vertex> soleRunningUnit(const Graph& graph, const detail::TopologyCache& topo) {
+    std::optional<Vertex> running;
     for (Vertex v : topo.airconVertices) {
         if (!graph[v].on) continue;
-        if (ac != std::numeric_limits<Vertex>::max()) return {};
-        ac = v;
+        if (running) return {};
+        running = v;
     }
-    if (ac == std::numeric_limits<Vertex>::max()) return {};
-    return coolingRow(graph, topo, ac);
+    return running;
 }
 
 struct CoolingCoil {
@@ -287,7 +284,7 @@ bool solveCoolingConstraint(Graph& graph, detail::DirectTSolverContext& ctx,
     const auto& topo = ctx.topology;
     if (!coolingEnabled(graph, topo, constants)) return false;
     const bool moist = topo.moist.enabled;
-    const bool fleet = !coolingCircuit(graph, topo, constants);
+    const bool fleet = !soleRunningUnit(graph, topo);
     std::vector<CoolingTrial> trials;
     for (Vertex v : topo.airconVertices) {
         const auto& u = graph[v];
@@ -456,9 +453,10 @@ bool usesCoolingConstraint(ThermalNetwork& network, const std::string& key,
                            const SimulationConstants& constants) {
     const auto& graph = network.getGraph();
     const auto& topo = network.directTContext().topology;
-    if (topo.topologyRevision != network.getTopologyRevision()) return false;
-    const auto circuit = coolingCircuit(graph, topo, constants);
-    return circuit && graph[circuit->ac].key == key;
+    if (topo.topologyRevision != network.getTopologyRevision() || !coolingEnabled(graph, topo, constants))
+        return false;
+    const auto ac = soleRunningUnit(graph, topo);
+    return ac && graph[*ac].key == key && coolingRow(graph, topo, *ac).has_value();
 }
 
 DirectTCacheStats getDirectTCacheStats() {

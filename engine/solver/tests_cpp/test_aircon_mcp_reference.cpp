@@ -12,7 +12,6 @@
 #include <sstream>
 #include <Eigen/Dense>
 #include <algorithm>
-#include <chrono>
 #include <iomanip>
 #include <iostream>
 #include <random>
@@ -174,8 +173,6 @@ void assembledNetwork() {
     int cases=0, catalogueCases=0, catalogueLimited=0, cataloguePartial=0;
     double catalogueT=0.,catalogueQ=0.;
     double maxBalance=0.,maxT=0.,maxQ=0.;
-    double newtonMs=0., coordinateMs=0., directMs=0.;
-    int thermalRhs=0;
     for (double outside : {-15.,0.,15.,22.,32.,45.}) {
         for (const std::array<double,2>& previous : {std::array<double,2>{17.,19.},
                 {20.,28.},{29.,31.}}) for (double gain : {0.,300.,900.}) {
@@ -250,27 +247,16 @@ void assembledNetwork() {
                     AirconMcpReference::Method::Newton,moist,log).converged,
                     "moist path explicitly excluded");
             }
-            AirconMcpReference::ThermalResult result, coordinate;
-            auto trial=[&](AirconMcpReference::Method method, double& elapsed) {
+            auto trial=[&](AirconMcpReference::Method method) {
                 DirectTSolverContext factor;
                 std::ostringstream log;
-                const auto begin=std::chrono::steady_clock::now();
                 auto value=AirconMcpReference::solveThermal(ctx.system,factor,controls,method,constants,log);
-                elapsed+=std::chrono::duration<double,std::milli>(
-                    std::chrono::steady_clock::now()-begin).count();
                 require(value.converged,"MCP with existing sparse thermal factorization");
                 require(value.thermalRhs==4,"one base, two response, one final RHS");
-                thermalRhs+=value.thermalRhs;
                 return value;
             };
-            // Alternate order with separate fresh factorizations.
-            if ((cases/2)%2==0) {
-                result=trial(AirconMcpReference::Method::Newton,newtonMs);
-                coordinate=trial(AirconMcpReference::Method::Coordinate,coordinateMs);
-            } else {
-                coordinate=trial(AirconMcpReference::Method::Coordinate,coordinateMs);
-                result=trial(AirconMcpReference::Method::Newton,newtonMs);
-            }
+            const auto result=trial(AirconMcpReference::Method::Newton);
+            const auto coordinate=trial(AirconMcpReference::Method::Coordinate);
             const VectorXd q=result.control.loadW;
             const Eigen::Map<const VectorXd> T(result.temperatures.data(),n);
             const Eigen::Map<const VectorXd> Tc(coordinate.temperatures.data(),n);
@@ -317,9 +303,7 @@ void assembledNetwork() {
                 constants.useCondensedThermal=condensed;
                 DirectTSolverContext reference;
                 std::ostringstream log;
-                const auto begin=std::chrono::steady_clock::now();
                 ThermalSolverLinearDirect::solveTemperaturesLinearDirect(net,constants,log,reference);
-                directMs+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-begin).count();
                 require(net.getLastThermalConverged(),"existing direct/condensed thermal solve");
                 for(int i=0;i<n;++i) {
                     const double delta=std::abs(graph[ctx.topology.parameterIndexToVertex[i]].current_t-T[i]);
@@ -418,8 +402,6 @@ void assembledNetwork() {
     std::cout<<"assembled_cases="<<cases<<" max_balance_W="<<maxBalance
              <<" max_T_diff_K="<<maxT<<" max_load_diff_W="<<maxQ<<" states=";
     for(int count:states) std::cout<<count<<",";
-    std::cout<<" thermal_rhs="<<thermalRhs<<" newton_total_ms="<<newtonMs
-             <<" coordinate_total_ms="<<coordinateMs<<" existing_row_solve_total_ms="<<directMs<<"\n";
 }
 
 
@@ -783,7 +765,6 @@ void fixedNetworkAnnual() {
     struct History {
         std::vector<double> t;
         VectorXd q=VectorXd::Zero(4), heat=VectorXd::Zero(4), cool=VectorXd::Zero(4);
-        double ms=0.;
         int maxIterations=0;
     };
     std::array<History,2> history;
@@ -799,8 +780,7 @@ void fixedNetworkAnnual() {
         const double outside=15.+15.*std::sin(2.*pi*(k-2400)/hours)
                                +4.*std::sin(2.*pi*(k-8)/24.);
         const double sun=std::max(0.,std::sin(2.*pi*(k-6)/24.));
-        for(int pass=0;pass<2;++pass) {
-            const int m=((k+warmup)%2==0)?pass:1-pass;
+        for(int m=0;m<2;++m) {
             auto& h=history[m];
             net.getNode("out").current_t=outside;
             for(const auto& key:stored)net.getNode("old_"+key).current_t=h.t[index(key)];
@@ -812,10 +792,8 @@ void fixedNetworkAnnual() {
                                     off?0.:1200.+100.*i,off?0.:1000.+100.*i,h.q[i]});
             }
             log.str("");log.clear();
-            const auto begin=std::chrono::steady_clock::now();
             buildLinearSystemAbsoluteFast(graph,assembly.topology,sig,assembly.system);
             const auto result=solveThermal(assembly.system,factor[m],controls,methods[m],constants,log);
-            h.ms+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-begin).count();
             require(result.converged,"sparse annual MCP nonconvergence");
             require(result.thermalRhs==units+2,"sparse annual RHS count");
             h.maxIterations=std::max(h.maxIterations,result.control.iterations);
@@ -866,8 +844,6 @@ void fixedNetworkAnnual() {
              <<" max_annual_load_diff_kWh="<<std::max(maxAbs(history[0].heat-history[1].heat),
                                                      maxAbs(history[0].cool-history[1].cool))
              <<" heat_kWh="<<history[0].heat.sum()<<" cool_kWh="<<history[0].cool.sum()
-             <<" newton_assembly_and_solve_ms="<<history[0].ms
-             <<" coordinate_assembly_and_solve_ms="<<history[1].ms
              <<" newton_max_iterations="<<history[0].maxIterations
              <<" coordinate_max_iterations="<<history[1].maxIterations
              <<" newton_pattern_rebuild="<<factor[0].stats.patternRebuild
@@ -889,7 +865,7 @@ void annual() {
     const MatrixXd m=lu.solve(MatrixXd::Identity(n,n));
     VectorXd t=VectorXd::Constant(n,23.), tr=t, q=VectorXd::Zero(n), qr=q;
     VectorXd heating=VectorXd::Zero(n), cooling=heating, refHeating=heating, refCooling=heating;
-    double maxT=0.,maxQ=0.,ms=0.,refMs=0.;
+    double maxT=0.,maxQ=0.;
     long steps=0, maxIter=0, off=0, partial=0, capped=0;
     Check stats;
     const double pi=std::acos(-1.);
@@ -905,13 +881,10 @@ void annual() {
         const VectorXd b=ua*ambient+gain+storage.cwiseProduct(t);
         const VectorXd br=ua*ambient+gain+storage.cwiseProduct(tr);
         const VectorXd freeT=lu.solve(b), freeR=lu.solve(br);
-        const auto start=std::chrono::steady_clock::now();
         const Result result=solve(freeT,m,th,tc,hc,cc,q);
-        const auto mid=std::chrono::steady_clock::now();
         const Result coordinate=solveCoordinate(freeR,m,th,tc,hc,cc,qr);
         require(coordinate.converged,"annual coordinate nonconvergence");
         qr=coordinate.loadW;
-        const auto end=std::chrono::steady_clock::now();
         require(result.converged,"annual nonconvergence");
         q=result.loadW;
         t=lu.solve(b+q); tr=lu.solve(br+qr);
@@ -922,8 +895,6 @@ void annual() {
         require(maxT<1e-8 && maxQ<1e-5,"annual reference difference");
         heating+=q.cwiseMax(0.)/1000.; cooling+=(-q).cwiseMax(0.)/1000.;
         refHeating+=qr.cwiseMax(0.)/1000.; refCooling+=(-qr).cwiseMax(0.)/1000.;
-        ms+=std::chrono::duration<double,std::milli>(mid-start).count();
-        refMs+=std::chrono::duration<double,std::milli>(end-mid).count();
         steps+=result.iterations;maxIter=std::max(maxIter,long(result.iterations));
         for(int i=0;i<n;++i) {
             if(std::abs(q[i])<1e-6) ++off;
@@ -938,7 +909,7 @@ void annual() {
              <<" max_annual_load_diff_kWh="<<std::max(maxAbs(heating-refHeating),maxAbs(cooling-refCooling))
              <<" iterations_mean="<<double(steps)/hours<<" max="<<maxIter
              <<" off="<<off<<" partial="<<partial<<" capped="<<capped
-             <<" mcp_control_ms="<<ms<<" coordinate_reference_ms="<<refMs<<"\n";
+             <<"\n";
 }
 } // namespace
 

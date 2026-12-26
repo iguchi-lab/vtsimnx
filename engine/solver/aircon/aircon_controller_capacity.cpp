@@ -525,12 +525,11 @@ bool AirconController::checkAndAdjustCapacity(ThermalNetwork& thermalNetwork,
         // Re-evaluate #291 with the settled intake humidity and flow, even
         // after an ordinary fallback or a fan correction. The existing bracket
         // re-solves the network at a relaxed setpoint instead of clipping T.
-        nodeProps.aircon_step.rac_enthalpy_load = usesRoomEnthalpy(
-            nodeProps, standardLoads, beta, checkEnthalpy, context.airFlowRate);
-        const bool ductEnthalpy = usesDuctEnthalpy(nodeProps);
-        if ((constants.humidityCalc && (aircon::capacity::heatingConstraintEnabled(nodeProps) || ductEnthalpy)) ||
-            ThermalSolverLinearDirect::usesCoolingConstraint(thermalNetwork, airconKey, constants))
-            nodeProps.aircon_step.rac_enthalpy_load = true;
+        nodeProps.aircon_step.rac_enthalpy_load =
+            usesRoomEnthalpy(nodeProps, standardLoads, beta, checkEnthalpy, context.airFlowRate) ||
+            (constants.humidityCalc && (aircon::capacity::heatingConstraintEnabled(nodeProps) ||
+                                        usesDuctEnthalpy(nodeProps))) ||
+            ThermalSolverLinearDirect::usesCoolingConstraint(thermalNetwork, airconKey, constants);
         auto loads = aircon::latent::estimateLatentProcess(
             context.validData, context.operationMode, context.heatCapacity, context.airFlowRate,
             nodeProps, moistEnthalpyEnabled_);
