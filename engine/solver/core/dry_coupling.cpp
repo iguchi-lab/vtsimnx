@@ -787,6 +787,17 @@ struct Model {
         return true;
     }
 
+    // The expanded system always places retained variables before walls.
+    Vertex thermalVertex(std::size_t i) const {
+        return i < retained.size() ? retained[i] : walls[i - retained.size()];
+    }
+
+    void resetHeatSource(std::size_t i) {
+        const auto v = thermalVertex(i);
+        full.b[i] = tg[v].heat_source;
+        if (water && water->appliedPhaseHeat) full.b[i] -= water->appliedPhaseHeat->at(v);
+    }
+
     bool initializeAssemblyRows(Result& result, const std::vector<bool>& touchesVent) {
         auto& row = plan.row;
         nt = static_cast<int>(retained.size());
@@ -799,13 +810,10 @@ struct Model {
         full.colIndices.resize(total);
         full.b.resize(total);
         for (int i = 0; i < total; ++i) {
-            const auto v = i < nt ? retained[i] : walls[i-nt];
             full.A[i].clear();
             full.colIndices[i].clear();
-            row[v] = i;
-            full.b[i] = tg[v].heat_source;
-            // Replace the lagged source exactly once in this private trial.
-            if (water && water->appliedPhaseHeat) full.b[i] -= water->appliedPhaseHeat->at(v);
+            row[thermalVertex(i)] = i;
+            resetHeatSource(i);
         }
         for (auto v : vg.vertices()) {
             const auto thermal = plan.thermalIndex[v];
@@ -900,12 +908,7 @@ struct Model {
             full.A[i].clear();
             full.colIndices[i].clear();
         }
-        const auto source = [&](int i, Vertex v) {
-            full.b[i] = tg[v].heat_source;
-            if (water->appliedPhaseHeat) full.b[i] -= water->appliedPhaseHeat->at(v);
-        };
-        for (int i = 0; i < nt; ++i) source(i,retained[i]);
-        for (std::size_t i = 0; i < walls.size(); ++i) source(nt+static_cast<int>(i),walls[i]);
+        for (std::size_t i = 0; i < full.b.size(); ++i) resetHeatSource(i);
         if (moist.enabled) addMoistSources(net);
         using Type = EdgeProperties::TypeCode;
         std::size_t k = 0;
@@ -1550,12 +1553,10 @@ struct Model {
         if (cache) {
             if (!cache->schur.expand(y.segment(np,nt),x)) return false;
         } else x.assign(y.data()+np, y.data()+np+nt);
-        std::vector<double> residual = full.b;
+        std::vector<double> residual(x.size());
         for (std::size_t i=0; i<x.size(); ++i) {
             if (!std::isfinite(x[i]) || x[i] <= -80 || x[i] >= 120) return false;
-            residual[i] *= -1;
-            for (std::size_t k=0; k<full.A[i].size(); ++k)
-                residual[i] += full.A[i][k] * x[full.colIndices[i][k]];
+            residual[i] = ThermalSolverLinearDirect::detail::thermalRowResidual(full, x, i);
         }
         if (water) {
             if (water->appliedPhaseHeat) core::humidity::forEachPhaseHeat(tg,water->terms,
@@ -1937,9 +1938,8 @@ struct TrialCandidate {
         ctx.postprocessReuse.valid = false;
         prepareCommittedTopology(thermal,coupled);
         auto& tg = thermal.getGraph();
-        for (int i=0; i<n; ++i) tg[model.retained[i]].current_t = model.x[i];
-        for (std::size_t i=0; i<model.walls.size(); ++i)
-            tg[model.walls[i]].current_t = model.x[n+i];
+        for (std::size_t i = 0; i < model.x.size(); ++i)
+            tg[model.thermalVertex(i)].current_t = model.x[i];
         commitMoistAirconDuty(tg,ctx.topology.airconVertices);
         if (solveDuct && model.duct->limited) {
             const int coil = model.outlets.front();

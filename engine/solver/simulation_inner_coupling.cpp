@@ -70,7 +70,6 @@ using detail::makeSharedNodeStateArgs;
 using detail::maxAbsLatentHeatChange;
 using detail::relaxHumidityByVertex;
 using detail::relaxTemperatureByVertex;
-using detail::anyUnphysicalCalcTemperature;
 using detail::anyUnphysicalCalcHumidity;
 using detail::couplingTemperatureRelaxation;
 using detail::couplingTemperatureTol;
@@ -187,8 +186,13 @@ std::optional<TemperatureTrial> evaluateFanTrial(
     // 冷暖房の必要負荷が増えたとき、古い小風量のまま設定温度拘束を
     // 収束させようとしない。候補は採用せず、増やした風量で解き直す。
     // 能力探索中は対象外。減速などの最終制御は内側収束後に行う。
-    const bool unphysicalTemperature = ctx.constants.temperatureCalc &&
-        anyUnphysicalCalcTemperature(ctx.thermal.getGraph());
+    bool unphysicalTemperature = false;
+    std::size_t dominant = 0;
+    double signedChange = 0.0;
+    const double change = ctx.constants.temperatureCalc
+        ? calculateTemperatureChangeByVertex(ctx.thermal.getGraph(), snap.temperature,
+                                             &dominant, &signedChange, &unphysicalTemperature)
+        : 0.0;
     // A successful joint trial already solved the bounded speed row.
     // Fixed-fan retries clear solveDuct. Keep their airflow corrections.
     const bool projectedFan = hvacSolved && state.solveDuct && !history.reuseDryState;
@@ -197,12 +201,7 @@ std::optional<TemperatureTrial> evaluateFanTrial(
         !(ctx.constants.moistEnthalpyEnabled && ctx.holdFanSpeed) &&
         aircon::airflow::increaseAirflowForCoupledSolve(
             ctx.ventilation, ctx.thermal.getGraph(), ctx.logs, logEnabled, ctx.fanSearch);
-    std::size_t dominant = 0;
-    double signedChange = 0.0;
-    const double rawTemperatureChange = ctx.constants.temperatureCalc && !airflowChanged
-        ? calculateTemperatureChangeByVertex(ctx.thermal.getGraph(), snap.temperature,
-                                             &dominant, &signedChange)
-        : 0.0;
+    const double rawTemperatureChange = airflowChanged ? 0.0 : change;
     if (projectedFan)
         return TemperatureTrial{unphysicalTemperature, dominant, signedChange, rawTemperatureChange};
     // Reopen the fan solve after pressure/thermal iteration. This threshold
@@ -375,8 +374,10 @@ std::optional<double> updateTrialHumidity(InnerCouplingContext& ctx,
             ErrorCode::HumidityNotConverged,
             "Humidity solver did not converge during inner coupling");
     }
-    const double rawHumidityChange = calculateHumidityChangeByVertex(ctx.thermal.getGraph(), snap.humidity);
-    if (anyUnphysicalCalcHumidity(ctx.thermal.getGraph())) {
+    bool invalidHumidity = false;
+    const double rawHumidityChange = calculateHumidityChangeByVertex(
+        ctx.thermal.getGraph(), snap.humidity, false, &invalidHumidity);
+    if (invalidHumidity) {
         throw Error(ErrorCode::HumidityNotConverged,
                     "Unphysical humidity candidate rejected; " +
                     invalidStateDetail(ctx.thermal.getGraph(), false));
@@ -529,16 +530,10 @@ CoupledDelta measureTrialChanges(InnerCouplingContext& ctx, detail::InnerCouplin
             calculateTemperatureChangeByVertex(ctx.thermal.getGraph(), snap.temperature, &trial.dominant, &trial.signedChange);
     }
     if (humidityActive) {
-        delta.humidityChange =
-            std::max(rawHumidityChange,
-                     calculateHumidityChangeByVertex(ctx.thermal.getGraph(), snap.humidity));
-        if (ctx.constants.ventilationMoistDensity && ctx.constants.pressureCalc) {
-            // HRV and supply nodes may have prescribed x, not calc_x.
-            const auto& g = ctx.thermal.getGraph();
-            for (auto v : g.vertices())
-                delta.humidityChange = std::max(delta.humidityChange,
-                    std::abs(g[v].current_x - snap.humidity[v]));
-        }
+        // Density also responds to prescribed HRV and supply humidities.
+        delta.humidityChange = std::max(rawHumidityChange, calculateHumidityChangeByVertex(
+            ctx.thermal.getGraph(), snap.humidity,
+            ctx.constants.ventilationMoistDensity && ctx.constants.pressureCalc));
     }
     state.history.humidityPending = ctx.constants.moistEnthalpyEnabled && humidityActive &&
         delta.humidityChange >= detail::couplingHumidityTol(ctx.constants);

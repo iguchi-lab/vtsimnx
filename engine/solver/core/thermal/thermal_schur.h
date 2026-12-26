@@ -8,6 +8,15 @@
 
 namespace ThermalSolverLinearDirect::detail {
 
+// Original linear heat balance after expansion, before nonlinear corrections.
+template<class System>
+double thermalRowResidual(const System& s, const std::vector<double>& x, std::size_t i) {
+    double residual = -s.b[i];
+    for (std::size_t k = 0; k < s.A[i].size(); ++k)
+        residual += s.A[i][k] * x[s.colIndices[i][k]];
+    return residual;
+}
+
 // ConstantRowPlan と同じ寿命。固定行 [B W] だけを保存し、空調の行置換を
 // 含む [R C] は毎回読む。非対称系なので C = B^T と仮定しない。
 class ThermalSchur {
@@ -114,9 +123,7 @@ public:
         if (!expand(air, x)) return false;
         double scale = 1., error = 0.;
         for (std::size_t i = 0; i < x.size(); ++i) {
-            double residual = -s.b[i];
-            for (std::size_t k = 0; k < s.A[i].size(); ++k)
-                residual += s.A[i][k] * x[s.colIndices[i][k]];
+            const double residual = thermalRowResidual(s, x, i);
             if (!std::isfinite(residual)) return false;
             error = std::max(error, std::abs(residual));
             scale = std::max(scale, std::abs(s.b[i]));
