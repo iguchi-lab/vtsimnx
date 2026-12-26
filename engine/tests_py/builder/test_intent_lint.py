@@ -116,3 +116,23 @@ def test_standard_house_fixed_ventilation_has_no_imbalance_warning():
     }
     codes, message = _codes_and_messages(raw)
     assert "fixed_flow_imbalance" not in codes, message
+
+
+def test_compound_node_key_is_read_as_separate_rooms():
+    raw = {
+        "nodes": [{"key": "外部", "t": 5.0}, {"key": "室A && 室B||個室", "calc_t": True, "v": 30.0}],
+        "ventilation_branches": [{"key": "外部->室A->室B->外部", "vol": 0.01}],
+    }
+    assert lint_raw_config(raw) == []
+
+
+def test_compound_node_key_reports_only_the_room_with_a_problem():
+    raw = {
+        "nodes": [{"key": "外部", "t": 5.0}, {"key": "室A&&室B", "calc_t": True, "v": 30.0}],
+        "thermal_branches": [{"key": "外部->室A", "conductance": 10.0}],
+        "humidity_source": [{"room": "室A", "generation_rate": 1e-5}],
+    }
+    found = {i["code"]: i for i in lint_raw_config(raw)}
+    assert set(found) == {"isolated_node", "humidity_source_without_calc_x"}
+    assert "'室B'" in found["isolated_node"]["message"]
+    assert found["isolated_node"]["path"] == ["nodes", 1, "key"]
