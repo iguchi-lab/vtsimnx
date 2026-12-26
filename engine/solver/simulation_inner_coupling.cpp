@@ -450,7 +450,7 @@ LatentUpdate updateTrialLatent(InnerCouplingContext& ctx, SeparatedHeatSources& 
                                     ctx.constants.moistEnthalpyEnabled ? &terms : nullptr);
     const auto update = detail::relaxLatentHeat(
         workspace.latentHeat, ctx.constants.latentRelaxation, heatSources.humidityLatent);
-    if (!update.unchanged) composeHeatSourcesIntoGraph(graph, heatSources);
+    composeHeatSourcesIntoGraph(graph, heatSources);
     return update;
 }
 
