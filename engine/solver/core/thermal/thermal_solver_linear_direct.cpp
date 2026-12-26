@@ -212,130 +212,144 @@ std::optional<CoolingCoil> coolingCoil(const Graph& graph, const DirectReturnCir
         unit.control_mode == AirconControlMode::HumidityPriority || aircon::latent::usesPhysicalCoil(unit)};
 }
 
-// A single binding row can move other rooms' outlet temperatures. Accept
-// the scalar reduction only if every other row stays strictly on demand.
-bool freeCoolingRow(const Graph& graph, const DirectReturnCircuit& row, double tr, double ts) {
-    const auto coil = coolingCoil(graph, row);
-    return coil && coil->g * (tr - ts) > aircon::onoff::kLoadDeadbandW &&
-           coil->feasible(tr, ts, (*coil)(tr, ts));
-}
+// Temperatures in the assembled outlet columns refer to the old humidity.
+// Keep them in that coordinate system until every room has converged.
+struct CoolingTrial {
+    DirectReturnCircuit row;
+    CoolingCoil coil;
+    double target;
+    std::vector<double> response;
+    double supply = 0.;
+    double humidity = 0.;
+    double removal = 0.;
+    bool limited = false;
 
-// A moist enthalpy column depends on its own updated supply humidity.
-// The multi-room reduction below requires sensible advection.
-std::optional<DirectReturnCircuit> bindingCoolingRow(
-    const Graph& graph, const detail::TopologyCache& topo, const SimulationConstants& constants,
-    const std::vector<double>& t, std::vector<DirectReturnCircuit>& peers) {
-    if (!coolingEnabled(graph, topo, constants)) return {};
-    if (auto single = coolingCircuit(graph, topo, constants)) return single;
-    if (topo.moist.enabled) return {};
-    std::optional<DirectReturnCircuit> circuit;
-    for (Vertex v : topo.airconVertices) {
-        const auto& u = graph[v];
-        if (!u.on) continue;
-        const bool limited = u.aircon_control_state == AirconControlState::CapacityLimited;
-        if (u.control_mode != AirconControlMode::TemperaturePriority ||
-            !aircon::latent::usesPhysicalCoil(u) ||
-            (!limited && (u.aircon_control_state != AirconControlState::SetpointControlled ||
-                          u.current_pre_temp != u.current_requested_pre_temp))) return {};
-        const auto row = coolingRow(graph, topo, v);
-        if (!row) return {};
-        // Reproject the active row as the return humidity settles. An
-        // interior load at a relaxed temperature is not a free setpoint.
-        if (!limited && freeCoolingRow(graph, *row, t[row->i], t[row->j])) peers.push_back(*row);
-        else if (circuit) return {};
-        else circuit = row;
+    double duty(double tr, double ts, bool moist) const {
+        if (!moist) return coil.g * (tr - ts);
+        return thermal_moist_air::massFlowKgPerS(coil.flow) *
+            (thermal_moist_air::moistAirEnthalpy(tr, coil.x) -
+             thermal_moist_air::moistAirEnthalpy(ts, coil.unit.current_x));
     }
-    return peers.empty() ? std::nullopt : circuit;
-}
 
-// A direct-return coil contributes to just one room balance. With flows
-// frozen, all temperatures are affine in that room's setpoint. Eliminate
-// the network once, then evaluate only the nonlinear coil on that line.
-bool solveCoolingConstraint(Graph& graph, detail::DirectTSolverContext& ctx,
-                            std::vector<double>& t, const SimulationConstants& constants,
-                            std::ostream& log) {
-    const auto& topo = ctx.topology;
-    std::vector<DirectReturnCircuit> peers;
-    const auto circuit = bindingCoolingRow(graph, topo, constants, t, peers);
-    if (!circuit) return false;
-    const auto ac = circuit->ac;
-    const int i = circuit->i, j = circuit->j;
-    auto& unit = graph[ac];
-    const auto model = coolingCoil(graph, *circuit);
-    if (!model) return false;
-    const auto& coil = *model;
-    const bool moist = topo.moist.enabled;
-    const double x = coil.x, g = coil.g, maxQ = coil.maxQ;
-    const double mass = thermal_moist_air::massFlowKgPerS(coil.flow);
-    // For moist advection the outlet column represents enthalpy at
-    // the old supply humidity. Express it in watts before changing x.
-    auto demand = [&](double tr, double ts) {
-        return moist ? mass * (thermal_moist_air::moistAirEnthalpy(tr, x) -
-            thermal_moist_air::moistAirEnthalpy(ts, unit.current_x)) : g * (tr - ts);
-    };
-    const double q0 = demand(t[i], t[j]);
-    if (!(q0 > 0.) || !std::isfinite(q0)) return false;
-    // Invert the monotone forward coil at a prescribed total enthalpy drop.
-    auto discharge = [&](double tr, double q) {
-        double lo = std::max(-80., tr - q/g), hi = tr;
+    double discharge(double tr, double q, bool moist) const {
+        if (!moist) return tr - q/coil.g;
+        double lo = std::max(-80., tr - q/coil.g), hi = tr;
         for (int n = 0; n < 40; ++n) {
             const double mid = (lo + hi) * .5;
             if (aircon::latent::totalHeatCapacity(coil(tr, mid)) > q) lo = mid;
             else hi = mid;
         }
         return hi;
-    };
-    const double target = unit.aircon_control_state == AirconControlState::CapacityLimited &&
-        unit.control_mode == AirconControlMode::TemperaturePriority ?
-        unit.current_requested_pre_temp : t[i];
-    if (!moist && t[i] == target && t[j] >= 5. && coil.feasible(t[i], t[j], coil(t[i], t[j])))
-        return false;
-
-    auto trial = ctx.system;
-    std::fill(trial.b.begin(), trial.b.end(), 0.);
-    trial.b[i] = 1.;
-    detail::DirectTSolverContext scratch;
-    std::string method;
-    std::vector<double> slope(t.size());
-    if (!detail::solveSparseDirect(scratch, trial, slope,
-            effectiveThermalLinearResidualRelativeTolerance(constants), log, method) ||
-        std::abs(slope[i] - 1.) > 1e-8) return false;
-    const double k = q0 - demand(t[i] + 1., t[j] + slope[j]);
-    if (!(k > 0.) || !std::isfinite(k)) return false;
-    const double requested = q0 + k * (t[i] - target);
-    // q is the cooling contribution to the room heat equation (sensible
-    // for dry advection, total for moist). Keep an attainable lower end.
-    auto roomAt = [&](double q) { return t[i] + (q0 - q)/k; };
-    auto supplyAt = [&](double q) {
-        return moist ? discharge(roomAt(q), q) : roomAt(q) - q/g;
-    };
-    auto allowed = [&](double q) {
-        const double tr = roomAt(q), ts = supplyAt(q);
-        return ts > -80. && coil.feasible(tr, ts, coil(tr, ts));
-    };
-    const double q = aircon::capacity::projectDuty(requested, maxQ, allowed);
-    if (!(q > 0.)) return false;
-    const double tr = roomAt(q), ts = supplyAt(q);
-    const auto loads = coil(tr, ts);
-    if (!coil.feasible(tr, ts, loads) || !std::isfinite(loads.supplyX) ||
-        (moist && std::abs(aircon::latent::totalHeatCapacity(loads) - q) > 1e-5)) return false;
-    const double delta = tr - t[i];
-    if (!peers.empty() && !(q > aircon::onoff::kLoadDeadbandW)) return false;
-    for (const auto& peer : peers) {
-        const double roomT = t[peer.i] + delta * slope[peer.i];
-        const double outletT = t[peer.j] + delta * slope[peer.j];
-        if (!freeCoolingRow(graph, peer, roomT, outletT)) return false;
     }
-    for (size_t row = 0; row < t.size(); ++row) t[row] += delta * slope[row];
-    t[j] = ts;
-    unit.current_pre_temp = tr;
-    if (q < requested) unit.aircon_control_state = AirconControlState::CapacityLimited;
-    else if (!peers.empty()) unit.aircon_control_state = AirconControlState::SetpointControlled;
-    // Feed the same wet/dry state to the moisture solve in this inner pass.
-    // Its unrelaxed residual and the controller's acceptance tests still apply.
-    unit.current_x = loads.supplyX;
-    unit.aircon_moisture_removal_kg_s = loads.condensationRateKgPerS;
-    return true;
+
+    bool record(double tr, double ts, double q, bool moist, bool bound) {
+        const auto loads = coil(tr, ts);
+        if (!coil.feasible(tr, ts, loads) || !std::isfinite(loads.supplyX) ||
+            (moist && std::abs(aircon::latent::totalHeatCapacity(loads)-q) > 1e-5)) return false;
+        supply = ts;
+        humidity = loads.supplyX;
+        removal = loads.condensationRateKgPerS;
+        limited = bound;
+        return true;
+    }
+
+    // Eliminate all other temperatures along one setpoint response.
+    // The projected load is sensible for dry transport and total for moist.
+    template<class Response>
+    std::optional<double> project(double tr, double ts, bool moist, bool fleet, Response solve) {
+        const double q0 = duty(tr, ts, moist);
+        const double minimum = fleet ? aircon::onoff::kLoadDeadbandW : 0.;
+        if (!(q0 > minimum) || !std::isfinite(q0)) return {};
+        if (tr == target && (fleet || !moist) && ts >= 5.) {
+            const double outlet = moist ? discharge(tr, q0, true) : ts;
+            if (record(tr, outlet, q0, moist, false)) return 0.;
+        }
+        if (response.empty() && !solve(row.i, response)) return {};
+        const double k = q0 - duty(tr+1., ts+response[row.j], moist);
+        if (!(k > 0.) || !std::isfinite(k)) return {};
+        const double requested = q0 + k*(tr-target);
+        auto roomAt = [&](double q) { return tr + (q0-q)/k; };
+        auto allowed = [&](double q) {
+            const double room = roomAt(q), outlet = discharge(room, q, moist);
+            return outlet > -80. && coil.feasible(room, outlet, coil(room, outlet));
+        };
+        const double q = aircon::capacity::projectDuty(requested, coil.maxQ, allowed);
+        if (!(q > minimum)) return {};
+        const double room = roomAt(q), outlet = discharge(room, q, moist);
+        if (!record(room, outlet, q, moist, q < requested)) return {};
+        return room-tr;
+    }
+};
+
+bool solveCoolingConstraint(Graph& graph, detail::DirectTSolverContext& ctx,
+                            std::vector<double>& t, const SimulationConstants& constants,
+                            std::ostream& log) {
+    const auto& topo = ctx.topology;
+    if (!coolingEnabled(graph, topo, constants)) return false;
+    const bool moist = topo.moist.enabled;
+    const bool fleet = !coolingCircuit(graph, topo, constants);
+    std::vector<CoolingTrial> trials;
+    for (Vertex v : topo.airconVertices) {
+        const auto& u = graph[v];
+        if (!u.on) continue;
+        const bool limited = u.aircon_control_state == AirconControlState::CapacityLimited;
+        if (fleet && (u.control_mode != AirconControlMode::TemperaturePriority ||
+            !aircon::latent::usesPhysicalCoil(u) ||
+            (!limited && (u.aircon_control_state != AirconControlState::SetpointControlled ||
+                          u.current_pre_temp != u.current_requested_pre_temp)))) return false;
+        const auto row = coolingRow(graph, topo, v);
+        if (!row) return false;
+        const auto coil = coolingCoil(graph, *row);
+        if (!coil) return false;
+        const double target = limited && u.control_mode == AirconControlMode::TemperaturePriority
+            ? u.current_requested_pre_temp : t[row->i];
+        trials.push_back({*row, *coil, target, {}});
+    }
+    if (trials.empty()) return false;
+    detail::DirectTSolverContext scratch;
+    auto solve = [&](int i, std::vector<double>& slope) {
+        auto trial = ctx.system;
+        std::fill(trial.b.begin(), trial.b.end(), 0.);
+        trial.b[i] = 1.;
+        std::string method;
+        slope.resize(t.size());
+        return detail::solveSparseDirect(scratch, trial, slope,
+            effectiveThermalLinearResidualRelativeTolerance(constants), log, method) &&
+            std::abs(slope[i]-1.) <= 1e-8;
+    };
+
+    // Evaluate every projection from the same network snapshot. Discard the
+    // entire candidate on an infeasible coil, a stop, or a stalled iteration.
+    std::vector<double> candidate = t, change(t.size());
+    for (int sweep = 0; sweep < 32; ++sweep) {
+        std::fill(change.begin(), change.end(), 0.);
+        double error = 0.;
+        bool active = false;
+        for (auto& trial : trials) {
+            const auto& row = trial.row;
+            const auto delta = trial.project(candidate[row.i], candidate[row.j], moist, fleet, solve);
+            if (!delta || !std::isfinite(*delta)) return false;
+            active |= !trial.response.empty();
+            error = std::max(error, std::abs(*delta));
+            if (*delta != 0.)
+                for (size_t r = 0; r < t.size(); ++r) change[r] += *delta * trial.response[r];
+        }
+        if (!active) return false;
+        for (size_t r = 0; r < t.size(); ++r) candidate[r] += change[r];
+        if (fleet && error > 1e-10) continue;
+        for (const auto& trial : trials) {
+            auto& unit = graph[trial.row.ac];
+            candidate[trial.row.j] = trial.supply;
+            unit.current_pre_temp = candidate[trial.row.i];
+            if (trial.limited) unit.aircon_control_state = AirconControlState::CapacityLimited;
+            else if (fleet) unit.aircon_control_state = AirconControlState::SetpointControlled;
+            unit.current_x = trial.humidity;
+            unit.aircon_moisture_removal_kg_s = trial.removal;
+        }
+        t.swap(candidate);
+        return true;
+    }
+    return false;
 }
 
 // A running direct-return RAC uses the room row for the setpoint and
