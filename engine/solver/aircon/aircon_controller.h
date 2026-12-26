@@ -332,7 +332,6 @@ public:
                                 const SimulationConstants& constants,
                                 const FlowRateMap& flowRates,
                                 std::ostream& logFile,
-                                int& totalIterations,
                                 bool* supplyHumidityChanged = nullptr,
                                 double humidityAbsTol = aircon::tol::kSupplyX,
                                 std::vector<AirconStateProposal>* outProposals = nullptr,

@@ -625,7 +625,7 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
                 airconCtx.ductPoint = &ductPoint;
             airconCtx.heatingRestartBandK = heatingRestartBandK;
             const auto airconAction =
-                runAirconIteration(airconCtx, step.flowRates, totalIterations);
+                runAirconIteration(airconCtx, step.flowRates);
 
             // Never let an early stop create a new on/off hold. A restart
             // must replay the original ON branch (including minimum speed).

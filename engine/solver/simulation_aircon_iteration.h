@@ -152,9 +152,7 @@ struct ScopedAirconIterationOverride {
 
 } // namespace test_hooks
 
-// totalIterations: 内側連成の累積回数（空調容量調整 API 互換のため参照渡し）。
 AirconIterationAction runAirconIteration(AirconIterationContext& ctx,
-                                         const FlowRateMap& flowRates,
-                                         int& totalIterations);
+                                         const FlowRateMap& flowRates);
 
 } // namespace simulation

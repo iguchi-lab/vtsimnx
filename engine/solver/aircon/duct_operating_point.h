@@ -20,8 +20,8 @@ class DuctOperatingPoint {
     Stop stop_ = Stop::Ready;
     double restartSpeed_ = 0.;
     Point previous_{};
-    bool active_ = false;
-    bool exhausted_ = false;
+    enum class Search { Ready, Active, Exhausted };
+    Search search_ = Search::Ready;
     unsigned trials_ = 0;
     double requested_ = 0.;
 
@@ -68,8 +68,8 @@ public:
         return coupling_options::heatingRestart() && ductHeatingLimitEnabled();
     }
 
-    bool ownsSpeed() const { return active_; }
-    void cancel() { active_ = false; exhausted_ = true; }
+    bool ownsSpeed() const { return search_ == Search::Active; }
+    void cancel() { search_ = Search::Exhausted; }
 
     // An excessive circulation rate can reverse the load at a remote coil.
     // Solve OFF first. If the normal restart band demands ON, try the
@@ -77,7 +77,7 @@ public:
     // on/off decision remain with controlAllAircons.
     bool provisionalSwitch(VentilationNetwork& ventilation, const VertexProperties& ac) {
         if (stop_ == Stop::CheckingOff) return !ac.on;
-        if (stop_ != Stop::Ready || active_ || exhausted_ || !setpoint(ac)) return false;
+        if (stop_ != Stop::Ready || search_ != Search::Ready || !setpoint(ac)) return false;
         const bool heating = ac.current_mode == AirconRequestedMode::Heating;
         if (!heating && ac.current_mode != AirconRequestedMode::Cooling) return false;
         const double demand = heating ? ac.required_heat_w : -ac.required_heat_w;
@@ -111,10 +111,10 @@ public:
     // that still exceeds capacity at full flow belongs to the capacity solver.
     bool advance(VentilationNetwork& ventilation, const VertexProperties& ac,
                  double watts, std::ostream& logs) {
-        if (exhausted_) return false;
+        if (search_ == Search::Exhausted) return false;
         if (!setpoint(ac) || ac.current_mode != AirconRequestedMode::Cooling ||
             !std::isfinite(watts)) {
-            if (active_) cancel();
+            if (ownsSpeed()) cancel();
             return false;
         }
         const auto* spec = ac.getAirconSpec();
@@ -127,20 +127,26 @@ public:
         const double demand = -ac.required_heat_w;
         const auto state = capacity::dutyState(demand, onoff::kLoadDeadbandW, watts, limit);
         if (state == AirconControlState::Off) {
-            if (active_) cancel();
+            if (ownsSpeed()) cancel();
             return false;
         }
-        if (!active_ && state != AirconControlState::CapacityLimited) return false;
+        if (!ownsSpeed() && state != AirconControlState::CapacityLimited) return false;
         auto* fan = findFan(ventilation, ac);
         if (!fan) { cancel(); return false; }
         const double speed = fan->q_max / fan->q_max_rated;
         const double floor = projectRunningFan(demand, minimum, rated).load/rated;
         const double upper = projectRunningFan(limit, minimum, rated).load/rated;
         if (!(speed > 0. && speed <= upper+1e-8) ||
-            (active_ && std::abs(speed-requested_) > 1e-7)) {
+            (ownsSpeed() && std::abs(speed-requested_) > 1e-7)) {
             cancel();
             return false;
         }
+        return advanceBracket(*fan, speed, floor, upper, watts, limit, logs);
+    }
+
+private:
+    bool advanceBracket(EdgeProperties& fan, double speed, double floor, double upper,
+                        double watts, double limit, std::ostream& logs) {
         const double error = watts - limit;
         const Point last = previous_;
         previous_ = {speed,error};
@@ -148,12 +154,12 @@ public:
         auto trial = [&](double next) {
             requested_ = next;
             ++trials_;
-            applyFanAffinity(*fan,next);
+            applyFanAffinity(fan,next);
             return true;
         };
-        if (!active_) {
+        if (!ownsSpeed()) {
             if (speed >= upper-tol || floor > upper) return false;
-            active_ = true;
+            search_ = Search::Active;
             low_ = {speed,error};
             return trial(upper);
         }
@@ -172,6 +178,11 @@ public:
         if (!(high_.speed > low_.speed)) { cancel(); return false; }
         const double width = high_.speed-low_.speed;
         if (width <= tol || trials_ >= 15) return trial(high_.speed);
+        return trial(nextSpeed(last, floor, width));
+    }
+
+    double nextSpeed(Point last, double floor, double width) const {
+        const auto [speed,error] = previous_;
         double next = low_.speed + 0.5*width;
         if (low_.error > 0. && high_.error < 0.) {
             next = low_.speed + width*low_.error/(low_.error-high_.error);
@@ -183,7 +194,7 @@ public:
             }
             next = std::clamp(next,low_.speed+1e-5*width,high_.speed-1e-5*width);
         }
-        return trial(std::min(std::max(floor,next),high_.speed));
+        return std::min(std::max(floor,next),high_.speed);
     }
 };
 
