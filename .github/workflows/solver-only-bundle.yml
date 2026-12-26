@@ -53,7 +53,7 @@ jobs:
           tar -xzf source.tar.gz
           cmake -S engine/solver -B build-solver -DCMAKE_BUILD_TYPE=Release -DVTSIMNX_BUILD_CPP_TESTS=OFF -DEigen3_DIR:PATH="$PWD/eigen-root/usr/share/eigen3/cmake"
           grep -F "Eigen3_DIR:PATH=$PWD/eigen-root/usr/share/eigen3/cmake" build-solver/CMakeCache.txt
-          /usr/bin/time -v -o build-time.txt cmake --build build-solver --parallel 3 --target vtsimnx_solver
+          /usr/bin/time -v -o build-time.txt cmake --build build-solver --parallel "$(nproc)" --target vtsimnx_solver
           SH
           sudo unshare --net -- runuser -u "$(id -un)" -- env -i HOME="$HOME" PATH=/usr/bin:/bin bash "$root/build.sh" "$root/clean-build"
           sudo unshare --net -- runuser -u "$(id -un)" -- env -i HOME="$HOME" PATH=/usr/bin:/bin bash -c 'cd "$1"; engine/build/vtsimnx_solver minimal_expanded.json source-output.json' _ "$root/clean-build"
