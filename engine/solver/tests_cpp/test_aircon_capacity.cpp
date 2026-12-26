@@ -476,6 +476,27 @@ int main() {
                              archenv::total_enthalpy_from_x(in.current_t, in.current_x));
                 expectNear(heat.sensible.at(1) + heat.latent.at(1), expected, 1e-6,
                            "reported duct coil duty equals the air-side enthalpy difference");
+                if (heating) {
+                    unit.ac_spec = makeAcSpecWithMax(100., expected / 1000.);
+                    unit.initializeAirconSpec();
+                    unit.aircon_control_state = AirconControlState::CapacityLimited;
+                    unit.current_requested_pre_temp = 24.;
+                    unit.current_pre_temp = 22.;
+                    bool refresh = false;
+                    std::vector<AirconStateProposal> proposals;
+                    std::ostringstream settled;
+                    const auto check = [&] {
+                        return duct.controller.checkAndAdjustCapacity(
+                            duct.thermal, vent, constants, duct.flowRates, settled, &refresh,
+                            aircon::tol::kSupplyX, &proposals, true);
+                    };
+                    expectTrue(!check() && !refresh && !proposals.empty() &&
+                               proposals.back().hasMaxCapacity && unit.current_pre_temp == 22. &&
+                               settled.str().find("最大処理熱量=") == std::string::npos,
+                               "settled duct row bypasses room search and retains diagnostics");
+                    unit.current_t += 0.1;
+                    expectTrue(!check() && refresh, "changed full duty requests a fresh duct solve");
+                }
             }
         }
         if (hadPrevious) setenv("VTSIMNX_BETA_COUPLING", previousValue.c_str(), 1);
