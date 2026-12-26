@@ -139,6 +139,28 @@ bool HumiditySolverContext::prepareRowIndex(const std::vector<Vertex>& rows, std
     return false;
 }
 
+// A zero forcing column has zero response in the factored water system.
+// Restore the original P/T/X order before checking the full residual and
+// adding coil derivatives, which can populate otherwise empty columns.
+bool HumiditySolverContext::solveSensitivity(const Eigen::MatrixXd& forcing, Eigen::MatrixXd& response,
+                                             double tol) const {
+    if (!factorized || !solver || forcing.rows()!=matrix.rows()) return false;
+    std::vector<int> active;
+    active.reserve(forcing.cols());
+    for (int j=0;j<forcing.cols();++j)
+        if ((forcing.col(j).array()!=0.).any()) active.push_back(j);
+
+    response.setZero(forcing.rows(),forcing.cols());
+    if (active.empty()) return true;
+    Eigen::MatrixXd packed(forcing.rows(),active.size());
+    for (int j=0;j<packed.cols();++j) packed.col(j)=forcing.col(active[j]);
+    const Eigen::MatrixXd solved=solver->solve(packed);
+    if (solver->info()!=Eigen::Success || !solved.allFinite()) return false;
+    for (int j=0;j<packed.cols();++j) response.col(active[j])=solved.col(j);
+    const double norm=forcing.norm(), err=(matrix*response-forcing).norm();
+    return std::isfinite(err) && err<=(norm>0. ? tol*norm : tol);
+}
+
 void HumiditySolverContext::invalidate() {
     updateVertices.clear();
     rowByVertex.clear();

@@ -59,6 +59,7 @@ struct HumiditySolverContext {
     // outlets and coils that are only boundaries of the ordinary solve.
     std::vector<std::pair<Vertex, double>> coupledTrialX;
 
+    bool solveSensitivity(const Eigen::MatrixXd& forcing, Eigen::MatrixXd& response, double tol) const;
     void invalidate();
 };
 

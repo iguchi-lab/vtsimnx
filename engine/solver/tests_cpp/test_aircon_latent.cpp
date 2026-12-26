@@ -36,8 +36,17 @@ void testHumidityTrialCache() {
         flow();
         const auto first = solve(ctx);
         expectTrue(first.converged && first.patternAnalyzes == 1 && first.factorizes == 1, "initial humidity factor");
+        Eigen::MatrixXd forcing = Eigen::MatrixXd::Zero(2,4), response;
+        expectTrue(ctx.solveSensitivity(forcing,response,1e-10) && response.isZero(0.),
+                   "zero humidity forcing has zero response");
+        forcing(0,1) = 1e-18;
+        forcing(1,3) = -1.;
+        const Eigen::MatrixXd full = ctx.solver->solve(forcing);
+        expectTrue(ctx.solveSensitivity(forcing,response,1e-10) && response == full &&
+                   response.col(1).norm()>0., "preserve tiny and interleaved humidity columns");
         network.invalidateTrialValues();
         expectTrue(ctx.analyzed && !ctx.factorized && ctx.solution.size() == 0, "rollback keeps symbolic analysis only");
+        expectTrue(!ctx.solveSensitivity(forcing,response,1e-10), "discarded factors cannot supply derivatives");
         mass = .12;
         flow();
         const auto second = solve(ctx);

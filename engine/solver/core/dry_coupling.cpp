@@ -41,7 +41,8 @@ struct DryWallCache {
 
 namespace beta_coupling {
 
-static Flow evaluateFlow(const EdgeProperties& e, double ps, double pt, double ts, double tt, double& ratio, double xs = 0., double xt = 0.) {
+Flow branchFlow(const EdgeProperties& e, double ps, double pt, double ts, double tt,
+                double xs, double xt) {
     using FlowCalculation::FlowLaw;
     const auto law = FlowCalculation::resolveFlowLaw(e);
     const double rs = ventilation::pressureDensity(ts,xs), rt = ventilation::pressureDensity(tt,xt);
@@ -53,11 +54,12 @@ static Flow evaluateFlow(const EdgeProperties& e, double ps, double pt, double t
     const double rk = ventilation::coefficientDensity(z, rs, rt);
     const double q = FlowCalculation::calculateUnifiedFlow(z, e, law, rk);
     const double slope = FlowJacobianCommon::calculateJacobian(z, e, law, rk);
-    ratio = tuning.massBalance ? ventilation::massFlowRatio(law,q,rds,rdt) : 1.;
+    const double ratio = tuning.massBalance ? ventilation::massFlowRatio(law,q,rds,rdt) : 1.;
     const double rho = archenv::DENSITY_DRY_AIR * ratio;
     const double m = rho * q, dp = rho * slope;
     Flow f{q, m, dp, -dp * archenv::GRAVITY * e.h_from * ds,
                       dp * archenv::GRAVITY * e.h_to * dt};
+    f.ratio = ratio;
     if (tuning.massBalance && law != FlowLaw::FixedVolume) {
         // Fan flow can be positive at negative pressure. Advected mass uses sign(q).
         if (q >= 0) f.ts += (-rds / (ts + 273.15)) * q;
@@ -91,12 +93,6 @@ static Flow evaluateFlow(const EdgeProperties& e, double ps, double pt, double t
     return f;
 }
 
-Flow branchFlow(const EdgeProperties& e, double ps, double pt, double ts, double tt,
-                double xs, double xt) {
-    double ratio;
-    return evaluateFlow(e,ps,pt,ts,tt,ratio,xs,xt);
-}
-
 namespace {
 using Vec = Eigen::VectorXd;
 using Mat = Eigen::MatrixXd;
@@ -107,8 +103,7 @@ struct Evaluation {
     Mat jac, frozen;
     // Only the evaluation paired with the accepted iterate reaches checkFull.
     // Keep branch order, including parallel and reverse-flow branches.
-    struct Transport { double volume, mass, ratio, dp, ts, tt, xs=0., xt=0., speed=0.; };
-    std::vector<Transport> flows;
+    std::vector<Flow> flows;
     double mass, heat;
     double coilHeat = 0.;
     bool coolingFeasible = true;
@@ -542,20 +537,19 @@ struct Model {
             const auto a=vg.source(e), b=vg.target(e);
             const double pa=pi[a]>=0 ? y[pi[a]] : vg[a].current_p;
             const double pb=pi[b]>=0 ? y[pi[b]] : vg[b].current_p;
-            double ratio;
             const double ta=ventilationTemperature(y,a), tb=ventilationTemperature(y,b);
             const double xa=out.humidity[plan.thermalIndex[a]], xb=out.humidity[plan.thermalIndex[b]];
             Flow f;
             if (duct && e==duct->fan) {
                 double dv;
-                if (!sampleDuctFan(y,pa,pb,ta,tb,xa,xb,f,ratio,dv)) return false;
-            } else f=evaluateFlow(vg[e],pa,pb,ta,tb,ratio,xa,xb);
+                if (!sampleDuctFan(y,pa,pb,ta,tb,xa,xb,f,dv)) return false;
+            } else f=branchFlow(vg[e],pa,pb,ta,tb,xa,xb);
             if (!std::isfinite(f.volume) || !std::isfinite(f.mass) ||
                 !std::isfinite(f.dp) || !std::isfinite(f.ts) || !std::isfinite(f.tt) ||
                 !std::isfinite(f.xs) || !std::isfinite(f.xt) ||
-                !(ratio>0.) || !std::isfinite(ratio) || !std::isfinite(f.speed)) return false;
-            out.flows.push_back({f.volume,f.mass,ratio,f.dp,f.ts,f.tt,f.xs,f.xt,f.speed});
-            flow.push_back({f.volume,ratio});
+                !(f.ratio>0.) || !std::isfinite(f.ratio) || !std::isfinite(f.speed)) return false;
+            out.flows.push_back(f);
+            flow.push_back({f.volume,f.ratio});
             addMassBalance(out,a,b,f.mass);
         }
         // With X-independent density, the mass residual is final here.
@@ -649,27 +643,6 @@ struct Model {
         return false;
     }
 
-    // A zero forcing column has zero response in the factored water system.
-    // Restore the original P/T/X order before checking the full residual and
-    // adding coil derivatives, which can populate otherwise empty columns.
-    static bool solveWaterColumns(const core::humidity::HumiditySolverContext& ctx,
-                                  const Mat& rhs, Mat& response, double tol) {
-        std::vector<int> active;
-        active.reserve(rhs.cols());
-        for (int j=0;j<rhs.cols();++j)
-            if ((rhs.col(j).array()!=0.).any()) active.push_back(j);
-
-        response.setZero(rhs.rows(),rhs.cols());
-        if (active.empty()) return true;
-        Mat packed(rhs.rows(),active.size());
-        for (int j=0;j<packed.cols();++j) packed.col(j)=rhs.col(active[j]);
-        const Mat solved=ctx.solver->solve(packed);
-        if (ctx.solver->info()!=Eigen::Success || !solved.allFinite()) return false;
-        for (int j=0;j<packed.cols();++j) response.col(active[j])=solved.col(j);
-        const double norm=rhs.norm(), err=(ctx.matrix*response-rhs).norm();
-        return std::isfinite(err) && err<=(norm>0. ? tol*norm : tol);
-    }
-
     // Compute F_PT and (for variable density) F_X of X = F(P,T,X).
     bool waterResponse(const Vec& y, const Evaluation& out,
             const std::optional<core::humidity::ReducedFleetWater>& cooling, Mat& sensitivity) const {
@@ -708,7 +681,7 @@ struct Model {
         }
         if (!addRecoveryHumiditySensitivity(y,out,rhs)) return false;
         const double tol=water->tolerance>0. ? water->tolerance : 1e-9;
-        return solveWaterColumns(ctx,rhs,sensitivity,tol) &&
+        return ctx.solveSensitivity(rhs,sensitivity,tol) &&
                (!cooling || core::humidity::applyReducedFleetSensitivity(*cooling,ctx,sensitivity,&massDerivative));
     }
 
@@ -1036,11 +1009,10 @@ struct Model {
         return -1;
     }
 
-    bool build(ThermalNetwork& net, Result& result, bool coupled, NewtonProfile* profile) {
+    bool prepareEquipment(ThermalNetwork& net, bool coupled, std::vector<bool>& extra) {
         for (auto e : vg.edges())
             if (FlowCalculation::resolveFlowLaw(vg[e]) == FlowCalculation::FlowLaw::Unknown) return false;
         const auto& keys = net.getKeyToVertex();
-        std::vector<bool> extra(tg.vertexCount(),false);
         for (auto v : net.nodeGroups().air) {
             const auto& unit = tg[v];
             if (unit.type == "aircon" &&
@@ -1070,6 +1042,10 @@ struct Model {
         }
         for (const auto& r : recovery)
             if (extra[r.inlet] || extra[r.other] || extra[r.reverseInlet]) return false;
+        return true;
+    }
+
+    bool prepareThermalRows(ThermalNetwork& net, const std::vector<bool>& extra, Result& result) {
         const auto reuse = [&] {
             if (!water) return plan.matches(vg,tg,extra) && plan.refresh(tg);
             if (!plan.wetWalls || plan.wetWalls->revision != net.getTopologyRevision() ||
@@ -1084,6 +1060,11 @@ struct Model {
             result.walls = static_cast<int>(plan.wallCount());
         } else if (!rebuild(net,result,extra)) return false;
         if (water && np+nt > kReducedUnknownLimit) return false;
+        return true;
+    }
+
+    bool applyControlRows(ThermalNetwork& net, const std::vector<bool>& extra, bool coupled, Result& result) {
+        const auto& keys = net.getKeyToVertex();
         const auto& row = plan.row;
 
         // Keep room balances in place. Replace the coil's own balance with
@@ -1129,8 +1110,10 @@ struct Model {
         }
         result.setpoints = static_cast<int>(outlets.size());
         result.recoveryRows = static_cast<int>(recovery.size());
+        return true;
+    }
 
-        if (profile) profile->enter(NewtonProfile::Schur);
+    bool eliminateWalls(ThermalNetwork& net, Result& result) {
         if (plan.wallCount() == 0) {
             conductance = Mat::Zero(nt,nt);
             load = Eigen::Map<const Vec>(full.b.data(),nt);
@@ -1161,6 +1144,14 @@ struct Model {
         cache = saved;
         if (water) plan.wetWalls = saved;
         return cache->schur.reduce(full,conductance,load);
+    }
+
+    bool build(ThermalNetwork& net, Result& result, bool coupled, NewtonProfile* profile) {
+        std::vector<bool> extra(tg.vertexCount(),false);
+        if (!prepareEquipment(net,coupled,extra) || !prepareThermalRows(net,extra,result) ||
+            !applyControlRows(net,extra,coupled,result)) return false;
+        if (profile) profile->enter(NewtonProfile::Schur);
+        return eliminateWalls(net,result);
     }
 
     struct BranchState {
@@ -1231,22 +1222,21 @@ struct Model {
     // Sample the same fan law in both pressure/heat and reduced-water
     // trials. During line search all fan properties are local copies.
     bool sampleDuctFan(const Vec& y, double pa, double pb, double ta, double tb,
-                       double xa, double xb, Flow& f, double& ratio, double& dv) const {
+                       double xa, double xb, Flow& f, double& dv) const {
         const int s=np+nt+1;
         auto fan=vg[duct->fan];
-        auto sample=[&](double speed,double& densityRatio) {
+        auto sample=[&](double speed) {
             aircon::airflow::applyFanAffinity(fan,speed);
-            return evaluateFlow(fan,pa,pb,ta,tb,densityRatio,xa,xb);
+            return branchFlow(fan,pa,pb,ta,tb,xa,xb);
         };
-        f=sample(y[s],ratio);
+        f=sample(y[s]);
         if (!(f.volume>archenv::FLOW_RATE_MIN)) return false;
         const double lo=std::max(0.,y[s]-1e-6), hi=std::min(1.,y[s]+1e-6);
-        double unused;
-        const double upper=sample(hi,unused).volume, lower=sample(lo,unused).volume;
+        const double upper=sample(hi).volume, lower=sample(lo).volume;
         dv=(upper-lower)/(hi-lo);
         // At a forward-flow fan the upwind density is independent of
         // speed at fixed P,T,X. Preserve the original volume derivative.
-        f.speed=archenv::DENSITY_DRY_AIR*ratio*dv;
+        f.speed=archenv::DENSITY_DRY_AIR*f.ratio*dv;
         return std::isfinite(f.speed);
     }
 
@@ -1261,13 +1251,13 @@ struct Model {
     }
 
     bool evaluateDuctFan(const BranchState& state, const Vec& y, Evaluation& out,
-                         Flow& f, double& ratio) const {
+                         Flow& f) const {
         const auto& [a,b,pa,pb,ta,tb]=state;
         const int i=pi[a], j=pi[b], q=np+nt, s=q+1;
         const auto& fan=vg[duct->fan];
         double dv;
-        if (!sampleDuctFan(y,pa,pb,ta,tb,vg[a].current_x,vg[b].current_x,f,ratio,dv)) return false;
-        const double rho=archenv::DENSITY_DRY_AIR*ratio;
+        if (!sampleDuctFan(y,pa,pb,ta,tb,vg[a].current_x,vg[b].current_x,f,dv)) return false;
+        const double rho=archenv::DENSITY_DRY_AIR*f.ratio;
         // Match coilSignedSensibleHeatW (reference density times
         // volumetric flow). Network mass transport still uses rho.
         const double cp = duct->sign * archenv::DENSITY_DRY_AIR * archenv::SPECIFIC_HEAT_AIR;
@@ -1502,7 +1492,7 @@ struct Model {
         for (const auto& [a,b] : plan.ventilationLinks) {
             const auto& f=out.flows[k++];
             addTransport(a,b,ventilationTemperature(y,a),ventilationTemperature(y,b),
-                         {f.volume,f.mass,f.dp,f.ts,f.tt,f.xs,f.xt,f.speed},out,&sensitivity);
+                         f,out,&sensitivity);
         }
         addRecoveryRows(y,out,&sensitivity);
         return !duct || evaluateReducedDuct(y,out,sensitivity);
@@ -1519,19 +1509,18 @@ struct Model {
             const int i = pi[a], j = pi[b];
             const double ta = ventilationTemperature(y,a);
             const double tb = ventilationTemperature(y,b);
-            double ratio;
             const double pa = i >= 0 ? y[i] : vg[a].current_p;
             const double pb = j >= 0 ? y[j] : vg[b].current_p;
             Flow f;
             if (duct && e == duct->fan) {
-                if (!evaluateDuctFan({a,b,pa,pb,ta,tb}, y, out, f, ratio)) {
+                if (!evaluateDuctFan({a,b,pa,pb,ta,tb}, y, out, f)) {
                     out.mass = out.heat = INFINITY;
                     return out;
                 }
             } else {
-                f = evaluateFlow(vg[e],pa,pb,ta,tb,ratio,vg[a].current_x,vg[b].current_x);
+                f = branchFlow(vg[e],pa,pb,ta,tb,vg[a].current_x,vg[b].current_x);
             }
-            out.flows.push_back({f.volume,f.mass,ratio,f.dp,f.ts,f.tt,f.xs,f.xt,f.speed});
+            out.flows.push_back(f);
             addMassBalance(out,a,b,f.mass);
             addTransport(a, b, ta, tb, f, out);
         }
