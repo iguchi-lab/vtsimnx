@@ -1,12 +1,22 @@
-# vtsimnx 計算チュートリアル（18教材）
+# vtsimnx チュートリアル
 
 旧版vtsim・vtsimnxの計算例から代表的な18例を選び、vtsimnxの検証版で実行できる形に整理しました。同じ計算は統合し、換気・熱・湿気・空気質・空調の異なる計算方法を学べる構成にしています。各ノートには目的、入力、計算コード、検証時の表・図、発展課題があります。
 
-最初に [実行ガイド](00_%E5%AE%9F%E8%A1%8C%E3%82%AC%E3%82%A4%E3%83%89.ipynb) を開いてください。01〜17は計算入力をノート内に持ち、18の外部入力は同じフォルダの `house_annual_input.json.gz` です。
+操作・モデル構築編は、最初に [実行ガイド](00_%E5%AE%9F%E8%A1%8C%E3%82%AC%E3%82%A4%E3%83%89.ipynb) を開いてください。01〜17は計算入力をノート内に持ち、18の外部入力は同じフォルダの `house_annual_input.json.gz` です。
 
-## 教材一覧
+## 学ぶ目的から選ぶ
 
-表と図は v2.6.0 で計算した結果です。Colabで再計算する場合も、17以外は接続可能なengineが必要です。
+| 編 | 学ぶこと | 実行環境 |
+|---|---|---|
+| [操作・モデル構築編](#model-building) | vtsimnxの入力作成、モデル計算、結果の表示（既存の18教材） | 17を除きengineが必要 |
+| [数理・ソルバー編](math_solver/README.md) | 保存式・感度行列・Jacobian・数値解法を小さな回路で学ぶ | 二室MCP・Newton法ともPythonのみ、engine不要 |
+
+<a name="教材一覧"></a>
+<a name="model-building"></a>
+
+## 操作・モデル構築編（18教材）
+
+以下の18教材の表と図は v2.6.0 で計算した結果です。Colabで再計算する場合も、17以外は接続可能なengineが必要です。
 
 | 番号 | 教材 | 主な計算 | Colab |
 |---|---|---|---|
@@ -29,6 +39,17 @@
 | 17 | [実測と気象の前処理](17_%E5%AE%9F%E6%B8%AC%E3%81%A8%E6%B0%97%E8%B1%A1%E3%81%AE%E5%89%8D%E5%87%A6%E7%90%86.ipynb) | 合成データで時刻・欠測・集計・湿り空気の物性変換を確認する。 | [開く](https://colab.research.google.com/github/iguchi-lab/vtsimnx/blob/main/tutorials/17_%E5%AE%9F%E6%B8%AC%E3%81%A8%E6%B0%97%E8%B1%A1%E3%81%AE%E5%89%8D%E5%87%A6%E7%90%86.ipynb) |
 | 18 | [全館空調の保存入力を再計算](18_%E5%85%A8%E9%A4%A8%E7%A9%BA%E8%AA%BF%E3%81%AE%E4%BF%9D%E5%AD%98%E5%85%A5%E5%8A%9B%E3%82%92%E5%86%8D%E8%A8%88%E7%AE%97.ipynb) | 保存済み年間入力から冬・夏の各24時間を切り出して全館空調を計算する。 | [開く](https://colab.research.google.com/github/iguchi-lab/vtsimnx/blob/main/tutorials/18_%E5%85%A8%E9%A4%A8%E7%A9%BA%E8%AA%BF%E3%81%AE%E4%BF%9D%E5%AD%98%E5%85%A5%E5%8A%9B%E3%82%92%E5%86%8D%E8%A8%88%E7%AE%97.ipynb) |
 
+## 数理・ソルバー編
+
+[数理・ソルバー編の目次](math_solver/README.md)では、数学解説と対応させて計算原理を学びます。現在の教材はvtsimNX本体やengineを使わず、ColabのCPUランタイムで実行できます。
+
+| 番号 | 教材 | 内容 | Colab |
+|---|---|---|---|
+| 数理01 | [二室の熱回路で学ぶ空調MCP](math_solver/01_two_room_mcp.ipynb) | 温度感度行列・射影Jacobianの導出、半平滑Newton法と座標更新法の各反復・熱流・熱収支・計算時間の比較 | [開く](https://colab.research.google.com/github/iguchi-lab/vtsimnx/blob/main/tutorials/math_solver/01_two_room_mcp.ipynb) |
+| 数理02 | [Newton法：接線・Jacobian・直線探索・収束性](math_solver/02_newton.ipynb) | 一室・二室の圧力計算、各反復・2次収束・初期値・失敗例を数値と図で確認 | [開く](https://colab.research.google.com/github/iguchi-lab/vtsimnx/blob/main/tutorials/math_solver/02_newton.ipynb) |
+
+数理01では外気温・室間コンダクタンス・暖冷房能力、数理02では外気側圧力・開口面積・密度・初期値を変更できます。数学解説の[混合相補性問題（MCP）](../docs/math/04_complementarity.md)と[Newton法](../docs/math/01_newton.md)に対応しています。依存パッケージと独立した実行検証の範囲は、[専用の案内](math_solver/README.md#検証と適用範囲)にまとめています。
+
 ## 標準住宅のノート
 
 18教材とは別に、標準住宅（`vt.standard_house`）を使うノートが2本あります。どちらもColab用で、結果は同梱していません。
@@ -42,6 +63,8 @@
 
 ## ローカルで実行する
 
+数理・ソルバー編は[専用の実行方法](math_solver/README.md#実行方法)を参照してください。以下は操作・モデル構築編の手順です。
+
 1. リポジトリの main をcloneまたはDownload ZIPで取得します（タグ `v2.6.0` に入っているノートは更新前のものです）。
 2. Python 3.10以上の環境を用意し、`tutorials/` に移動します。
 3. 必要なライブラリを導入してJupyterを起動します。
@@ -52,7 +75,7 @@ python -m pip install -r requirements.txt
 python -m jupyterlab
 ```
 
-教材17以外はvtsimnx engineを別途起動します。[engineの構築・起動手順](https://github.com/iguchi-lab/vtsimnx/blob/v2.6.0/engine/RUN_FASTAPI.md) に従い、下記の検証版（v2.6.0）にクライアントとengineをそろえてください。クライアントのpip導入だけではengineは起動しません。
+操作・モデル構築編の01〜18は、教材17を除いてvtsimnx engineを別途起動します。[engineの構築・起動手順](https://github.com/iguchi-lab/vtsimnx/blob/v2.6.0/engine/RUN_FASTAPI.md) に従い、下記の検証版（v2.6.0）にクライアントとengineをそろえてください。クライアントのpip導入だけではengineは起動しません。
 
 | 設定 | 既定値・意味 |
 |---|---|
@@ -64,11 +87,13 @@ python -m jupyterlab
 
 ## Colabで実行する
 
-一覧の「開く」からノートを開きます。`BASE_URL` はColabから到達できるengineへ変更してください。Colabの `127.0.0.1` はColab自身を指します。認証が必要な場合は、実行ガイドのColab Secretsの例を利用できます。
+一覧の「開く」からノートを開きます。数理・ソルバー編の教材はそのまま全セルを実行できます。操作・モデル構築編では、`BASE_URL` をColabから到達できるengineへ変更してください。Colabの `127.0.0.1` はColab自身を指します。認証が必要な場合は、実行ガイドのColab Secretsの例を利用できます。
 
 教材18は入力が見つからないときだけGitHubの固定commitから約5MBのgzを取得します。保存前にSHA-256を確認します。手動で配置した同梱入力もハッシュを確認します。元の実測CSV・気象CSV・風圧係数CSVやDriveのマウントは不要です。
 
 ## 検証した範囲
+
+以下は操作・モデル構築編の記録です。数理・ソルバー編は[専用の検証記録](math_solver/README.md#検証と適用範囲)を参照してください。
 
 - 検証日: 2026年12月26日。
 - engine / Python client: vtsimnx `v2.6.0`。各ノートの導入セルもこの版を指定しています。最新mainを自動追従する設定ではありません。

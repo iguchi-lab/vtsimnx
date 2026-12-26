@@ -1,6 +1,7 @@
 #include "network/thermal_network.h"
 #include "network/ventilation_network.h"
 #include "core/thermal/thermal_solver.h"
+#include "core/thermal/thermal_edge_physics.h"
 #include "core/thermal/thermal_solver_linear_direct.h"
 #include "core/thermal/thermal_direct_internal.h"
 #include "utils/utils.h"
@@ -28,13 +29,11 @@ ThermalSolverLinearDirect::detail::DirectTSolverContext& ThermalNetwork::directT
 // Local heat-loss slope [W/K] with adjacent temperatures held fixed.
 double ThermalNetwork::localConductance(Vertex site) const {
     const auto& edges = directTContext_->topology.incidentEdges;
-    if (site >= edges.size()) return 0.;
+    if (site >= edges.size() || !graph[site].calc_t) return 0.;
     double total = 0.;
-    for (auto edge : edges[site]) {
-        const auto& b = graph[edge];
-        if (b.current_enabled && b.getTypeCode() == EdgeProperties::TypeCode::Conductance)
-            total += b.conductance;
-    }
+    for (auto edge : edges[site])
+        thermal_edge_physics::assembleTemperatureCoeffsAtNode(graph, edge, site, 1.,
+            [&](Vertex v, double k) { if (v == site) total -= k; });
     return total;
 }
 
