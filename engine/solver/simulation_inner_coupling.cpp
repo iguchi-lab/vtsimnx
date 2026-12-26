@@ -688,6 +688,18 @@ void initializeNewtonTrial(InnerCouplingContext& ctx, detail::InnerCouplingState
     if (!state.solveDuct) ctx.refreshDuctLimit = false;
 }
 
+// The ordinary water step can use other rows than PTX (HRV outlets and coils
+// are boundaries there), so its matrix cache misses although X is the same.
+// Compare the states. 1e-10 kg/kg is the humidity change already treated as
+// settled here, and shifts a room heat balance by about the PTX tolerance.
+bool matchesCoupledTrialHumidity(const InnerCouplingContext& ctx) {
+    const auto& trial = ctx.humidity.humiditySolverContext().coupledTrialX;
+    const auto& graph = ctx.thermal.getGraph();
+    for (const auto& [v, x] : trial)
+        if (!(std::abs(graph[v].current_x - x) <= 1e-10)) return false;
+    return !trial.empty();
+}
+
 // A direct reduced PTX trial has already checked P/T with the water
 // solution factored for that exact candidate. If the ordinary water step
 // reused that solution unchanged, another nonlinear trial would only
@@ -697,8 +709,9 @@ bool exactReducedMoistTrial(const InnerCouplingContext& ctx, const detail::Inner
     const auto& h = state.lastHumiditySolveStats;
     return accepted && mode.moist() &&
            humidityActive && !latentActive && !state.refinePressure &&
-           h.updated && h.converged && h.solutionReuse == 1 &&
-           h.factorizes == 0 && h.rhsOnlySolves == 0 &&
+           h.updated && h.converged &&
+           ((h.solutionReuse == 1 && h.factorizes == 0 && h.rhsOnlySolves == 0) ||
+            matchesCoupledTrialHumidity(ctx)) &&
            state.passTemperatureAlpha == 1. && ctx.constants.humidityRelaxation == 1.;
 }
 
