@@ -523,35 +523,48 @@ struct Model {
         return capacity>0. ? water->dt/capacity : 1.;
     }
 
-    void addMassBalance(Evaluation& out, Vertex a, Vertex b, double mass) const {
-        if (pi[a]>=0) out.residual[pi[a]]+=mass;
-        if (pi[b]>=0) out.residual[pi[b]]-=mass;
+    static bool validWaterFlow(const Flow& f) {
+        return std::isfinite(f.volume) && std::isfinite(f.mass) && std::isfinite(f.dp) &&
+            std::isfinite(f.ts) && std::isfinite(f.tt) && std::isfinite(f.xs) && std::isfinite(f.xt) &&
+            f.ratio>0. && std::isfinite(f.ratio) && std::isfinite(f.speed);
+    }
+
+    // Both PT and PTX evaluate the same pressure and transport branches.
+    // PT adds heat immediately. PTX first needs the water response at
+    // these very flows and only then adds heat with the X derivatives.
+    bool evaluateFlows(const Vec& y, Evaluation& out, std::vector<HumidityBranchFlow>* moisture) const {
+        out.flows.clear();
+        out.residual.head(np).setZero();
+        const auto humidity = [&](Vertex v) {
+            return moisture ? out.humidity[plan.thermalIndex[v]] : vg[v].current_x;
+        };
+        for (auto e : vg.edges()) {
+            const auto [a,b] = plan.ventilationLinks[out.flows.size()];
+            const double pa=pi[a]>=0 ? y[pi[a]] : vg[a].current_p;
+            const double pb=pi[b]>=0 ? y[pi[b]] : vg[b].current_p;
+            const double ta=ventilationTemperature(y,a), tb=ventilationTemperature(y,b);
+            const double xa=humidity(a), xb=humidity(b);
+            Flow f;
+            if (duct && e==duct->fan) {
+                double dv;
+                if (!sampleDuctFan(y,pa,pb,ta,tb,xa,xb,f,dv)) return false;
+                if (!moisture && !evaluateDuctFan({a,b,ta,tb},y,out,f,dv)) return false;
+            } else f=branchFlow(vg[e],pa,pb,ta,tb,xa,xb);
+            out.flows.push_back(f);
+            if (pi[a]>=0) out.residual[pi[a]]+=f.mass;
+            if (pi[b]>=0) out.residual[pi[b]]-=f.mass;
+            if (moisture) {
+                if (!validWaterFlow(f)) return false;
+                moisture->push_back({f.volume,f.ratio});
+            } else addTransport(a,b,ta,tb,f,out);
+        }
+        return true;
     }
 
     bool prepareWaterRows(const Vec& y, Evaluation& out, double maxNorm) const {
         std::vector<HumidityBranchFlow> flow;
         flow.reserve(vg.edgeCount());
-        out.flows.clear();
-        out.residual.head(np).setZero();
-        for (auto e : vg.edges()) {
-            const auto a=vg.source(e), b=vg.target(e);
-            const double pa=pi[a]>=0 ? y[pi[a]] : vg[a].current_p;
-            const double pb=pi[b]>=0 ? y[pi[b]] : vg[b].current_p;
-            const double ta=ventilationTemperature(y,a), tb=ventilationTemperature(y,b);
-            const double xa=out.humidity[plan.thermalIndex[a]], xb=out.humidity[plan.thermalIndex[b]];
-            Flow f;
-            if (duct && e==duct->fan) {
-                double dv;
-                if (!sampleDuctFan(y,pa,pb,ta,tb,xa,xb,f,dv)) return false;
-            } else f=branchFlow(vg[e],pa,pb,ta,tb,xa,xb);
-            if (!std::isfinite(f.volume) || !std::isfinite(f.mass) ||
-                !std::isfinite(f.dp) || !std::isfinite(f.ts) || !std::isfinite(f.tt) ||
-                !std::isfinite(f.xs) || !std::isfinite(f.xt) ||
-                !(f.ratio>0.) || !std::isfinite(f.ratio) || !std::isfinite(f.speed)) return false;
-            out.flows.push_back(f);
-            flow.push_back({f.volume,f.ratio});
-            addMassBalance(out,a,b,f.mass);
-        }
+        if (!evaluateFlows(y,out,&flow)) return false;
         // With X-independent density, the mass residual is final here.
         // Its scaled norm bounds the joint norm from below. A line search
         // needs strict improvement, even if every heat residual were zero.
@@ -1156,7 +1169,7 @@ struct Model {
 
     struct BranchState {
         Vertex a, b;
-        double pa, pb, ta, tb;
+        double ta, tb;
     };
 
     // The capacity equation replaces the sensible load row only at a binding limit.
@@ -1251,12 +1264,10 @@ struct Model {
     }
 
     bool evaluateDuctFan(const BranchState& state, const Vec& y, Evaluation& out,
-                         Flow& f) const {
-        const auto& [a,b,pa,pb,ta,tb]=state;
+                         const Flow& f, double dv) const {
+        const auto& [a,b,ta,tb]=state;
         const int i=pi[a], j=pi[b], q=np+nt, s=q+1;
         const auto& fan=vg[duct->fan];
-        double dv;
-        if (!sampleDuctFan(y,pa,pb,ta,tb,vg[a].current_x,vg[b].current_x,f,dv)) return false;
         const double rho=archenv::DENSITY_DRY_AIR*f.ratio;
         // Match coilSignedSensibleHeatW (reference density times
         // volumetric flow). Network mass transport still uses rho.
@@ -1479,8 +1490,9 @@ struct Model {
         return ti[v]>=0 ? y[np+ti[v]] : vg[v].current_t;
     }
 
-    bool addReducedTransport(const Vec& y, Evaluation& out, Result& result, double maxNorm) const {
+    bool assembleTransport(const Vec& y, Evaluation& out, Result& result, double maxNorm) const {
         if (!water) {
+            if (!evaluateFlows(y,out,nullptr)) return false;
             addRecoveryRows(y,out);
             return true;
         }
@@ -1504,27 +1516,7 @@ struct Model {
         Evaluation out{Vec::Zero(size), Mat::Zero(size,size), conductance, {}, 0, 0};
         out.flows.reserve(vg.edgeCount());
         out.residual.segment(np,nt) = conductance * y.segment(np,nt) - load;
-        if (!water) for (auto e : vg.edges()) {
-            const auto a = vg.source(e), b = vg.target(e);
-            const int i = pi[a], j = pi[b];
-            const double ta = ventilationTemperature(y,a);
-            const double tb = ventilationTemperature(y,b);
-            const double pa = i >= 0 ? y[i] : vg[a].current_p;
-            const double pb = j >= 0 ? y[j] : vg[b].current_p;
-            Flow f;
-            if (duct && e == duct->fan) {
-                if (!evaluateDuctFan({a,b,pa,pb,ta,tb}, y, out, f)) {
-                    out.mass = out.heat = INFINITY;
-                    return out;
-                }
-            } else {
-                f = branchFlow(vg[e],pa,pb,ta,tb,vg[a].current_x,vg[b].current_x);
-            }
-            out.flows.push_back(f);
-            addMassBalance(out,a,b,f.mass);
-            addTransport(a, b, ta, tb, f, out);
-        }
-        if (!addReducedTransport(y,out,result,maxNorm)) {
+        if (!assembleTransport(y,out,result,maxNorm)) {
             out.mass=out.heat=INFINITY;
             return out;
         }

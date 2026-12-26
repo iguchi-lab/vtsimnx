@@ -306,6 +306,8 @@ public:
     // calc_x=false の空調を current_x=0 のまま解くと還気循環が室内を乾燥させるため、
     // OFF / 未初期化時は吸込湿度へ同期する。ON で既に supplyX がある場合は維持する。
     void syncHumidityBoundariesBeforeSolve(ThermalNetwork& thermalNetwork) const;
+    FlowRateMap collectProcessFlows(const ThermalNetwork& thermal,
+                                    const VentilationNetwork& ventilation) const;
     void prepareAirflowForSolve(ThermalNetwork& thermalNetwork,
                                 VentilationNetwork& ventNetwork) const;
 

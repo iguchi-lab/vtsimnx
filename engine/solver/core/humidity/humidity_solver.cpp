@@ -346,19 +346,18 @@ HumiditySolveStats updateHumidityIfEnabled(const SimulationConstants& constants,
         stats.updated = false;
         return stats;
     }
-    bool backsolve = false;
-    const auto wet = wetCoilBoundary(tGraph, terms, constants, ctx, backsolve);
-    if (backsolve) {
-        ++stats.rhsOnlySolves;
-        if (metrics) ++metrics->humidityRhsOnlySolves;
-    }
-    if (wet) {
-        // Reassemble with an imposed supply, including a possible dry-to-wet
-        // switch. All existing outlet, capacity and final balance checks remain.
-        auto& node = tGraph[wet->unit];
-        node.aircon_moisture_removal_kg_s = wet->removal;
-        ctx.xIterate[wet->unit] = ctx.xSolved[wet->unit] = wet->supply;
-        applyHumidityStateToGraphs(tGraph, vGraph, vKeyToV, {wet->unit}, ctx.xSolved);
+    std::size_t probes = 0;
+    const auto wet = wetCoilProposals(tGraph, terms, constants, ctx, humidityNetwork.airconNodes(), probes);
+    stats.rhsOnlySolves += probes;
+    if (metrics) metrics->humidityRhsOnlySolves += probes;
+    if (!wet.empty()) {
+        std::vector<Vertex> changed;
+        for (const auto& coil : wet) {
+            tGraph[coil.unit].aircon_moisture_removal_kg_s = coil.removal;
+            ctx.xIterate[coil.unit] = ctx.xSolved[coil.unit] = coil.supply;
+            changed.push_back(coil.unit);
+        }
+        applyHumidityStateToGraphs(tGraph, vGraph, vKeyToV, changed, ctx.xSolved);
         humidityNetwork.buildStepTerms(nodeState, ventNetwork, terms, dryRecovery);
         stats.activeVertices = static_cast<int>(terms.updateVertices.size());
         solve = solveHumidityImplicitStep(tGraph, terms, dt, constants.humiditySolverTolerance, ctx);
