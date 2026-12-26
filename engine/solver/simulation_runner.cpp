@@ -513,10 +513,14 @@ struct AutoBandControl {
     void selectBoundaries(simulation::Context& ctx, std::size_t iteration) {
         if (iteration || !freeStart) return;
         freeStart = false;
-        if (reconsider(ctx)) {
-            restart = false;
-            apply(ctx);
+        if (!reconsider(ctx)) return;
+        if (restart) {
+            // All requested units can start together. Preserve the joint
+            // ON trial from the original timestep (including its fan state).
+            for (auto& choice : choices) choice.second = Mode::Off;
+            return;
         }
+        apply(ctx);
     }
 
     bool reconsider(const simulation::Context& ctx) {
@@ -827,13 +831,19 @@ static void solveSelectedModes(simulation::Context& ctx, TimestepResult& timeste
         start.restore(ctx);
         bandControl.apply(ctx);
     };
-    bool ordinaryHeating = bandControl.freeStart && !constants.airconRestartBandExplicit;
-    bool canRetryOppositeOutlet = bandControl.freeStart && airconController.getAirconKeys().size() == 1;
+    const auto heating = [&] {
+        const auto& keys = airconController.getAirconKeys();
+        return std::any_of(keys.begin(), keys.end(), [&](const auto& key) {
+            const auto& unit = thermalNetwork.getNode(key);
+            return aircon::onoff::usesOrdinaryHeatingRestartBand(unit.current_mode, unit.control_mode);
+        });
+    };
+    const bool ordinaryHeating = !constants.airconRestartBandExplicit && constants.temperatureCalc &&
+        (bandControl.freeStart || heating());
+    bool canRetryOppositeOutlet = false;
     if (constants.temperatureCalc) {
         for (const auto& key : airconController.getAirconKeys()) {
             const auto& node = thermalNetwork.getNode(key);
-            ordinaryHeating |= !constants.airconRestartBandExplicit &&
-                aircon::onoff::usesOrdinaryHeatingRestartBand(node.current_mode, node.control_mode);
             canRetryOppositeOutlet |= node.control_mode == AirconControlMode::TemperaturePriority &&
                 (node.current_mode == AirconRequestedMode::Heating ||
                  node.current_mode == AirconRequestedMode::Cooling) &&
@@ -947,9 +957,7 @@ static void solveSelectedModes(simulation::Context& ctx, TimestepResult& timeste
                 event["retry_error"] = error.what();
                 retries.record(std::move(event));
             }
-            if (error.code() != simulation::ErrorCode::AirconMaxIterations || outletRetried || i + 1 == bandCount ||
-                std::none_of(airconController.getAirconKeys().begin(), airconController.getAirconKeys().end(),
-                    [&](const auto& key) { return thermalNetwork.getNode(key).current_mode == AirconRequestedMode::Heating; })) {
+            if (error.code() != simulation::ErrorCode::AirconMaxIterations || outletRetried || i + 1 == bandCount || !heating()) {
                 metrics->timestepRetryDiagnostics = std::move(retries);
                 throw;
             }
