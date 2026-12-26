@@ -117,6 +117,16 @@ def test_hrv_moist_enthalpy_four_port_balance(summer, solver_workdir):
     assert hs == pytest.approx(he, abs=.003)
 
 
+def test_hrv_water_only_one_pass(solver_workdir, monkeypatch):
+    monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "0")
+    raw = case(.02, heat=False, coupled=True, fixed=True)
+    raw["simulation"]["iteration"] = {"max_coupling": 1}
+    _, _, s = solve(raw, solver_workdir)
+    room = s("humidity_x", "R")
+    assert s("humidity_x", "H") == pytest.approx(.002 + .6*(room-.002), abs=2e-9)
+    assert s("humidity_x", "H_exhaust") == pytest.approx(room - .6*(room-.002), abs=2e-9)
+
+
 @pytest.mark.parametrize("coupled, heat", [(True, True), (True, False), (False, False)])
 def test_hrv_iteration_limit_diagnostics(coupled, heat, solver_workdir, monkeypatch):
     """Force a one-pass feedback failure, not the Tokyo house input."""
@@ -126,6 +136,10 @@ def test_hrv_iteration_limit_diagnostics(coupled, heat, solver_workdir, monkeypa
     monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "0")
     raw = case(.02, heat=heat, coupled=coupled, fixed=True)
     raw["simulation"]["iteration"] = {"max_coupling": 1}
+    if coupled and not heat:
+        # Full-step water now closes both HRV rows in one solve. Exercise
+        # the iterative fallback separately with a damped humidity update.
+        raw["simulation"]["coupling"]["humidity_relaxation"] = 0.5
     cfg = build_config(raw, output_path=None, add_surface=False,
                        add_capacity=False, add_moisture_capacity=False)
     result = solver_runner.run_solver(cfg, run_id="hrv-limit")
