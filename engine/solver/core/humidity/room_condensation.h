@@ -124,7 +124,7 @@ private:
         if (!(response > 0))
             throw simulation::Error(simulation::ErrorCode::HumidityNotConverged, "Invalid condensation moisture response");
         const double limit = e / response;
-        double step = d.surface() ? limit : 0.5 * limit;
+        double step = 0.5 * limit;
         const double dr = d.rate - d.previousRate, de = e - d.previousError;
         if (dr * de < 0) {
             const double secant = -e * dr / de;
@@ -146,6 +146,22 @@ private:
         const double slope = (archenv::absolute_humidity(t + h, 100.) -
                               archenv::absolute_humidity(t - h, 100.)) / (2. * h);
         return resistance + slope * archenv::vapor_latent_heat(t) / conductance;
+    }
+
+    // Estimate one step length for the entire coupled direction. Along the
+    // last rate increment, compare the predicted and measured residual drop.
+    static double responseRelaxation(const std::vector<Drain*>& active, const Eigen::MatrixXd& jac,
+                                     const Eigen::VectorXd& errors, const std::vector<bool>& fixed) {
+        Eigen::VectorXd dr(errors.size()), drop(errors.size());
+        for (Eigen::Index j = 0; j < errors.size(); ++j) {
+            const auto& d = *active[j];
+            if (fixed[j] || d.rate <= 0.) return 0.5;
+            dr[j] = d.rate - d.previousRate;
+            drop[j] = d.previousError - errors[j];
+        }
+        if (!(drop.squaredNorm() > 0.)) return 0.5;
+        const double scale = (jac * dr).dot(drop) / drop.squaredNorm();
+        return scale > 0. ? std::clamp(scale, 0.1, 1.) : 0.5;
     }
 
     Eigen::MatrixXd moistureResponse(const Graph& graph, double dt,
@@ -217,9 +233,7 @@ private:
             }
             if (!constrained) break;
         }
-        if (corrections >= firstBudget) delta *= 0.2;
-        else if (std::any_of(active.begin(), active.end(), [](const Drain* d) { return !d->surface(); }))
-            delta *= 0.5; // Bulk saturation has no film resistance.
+        delta *= responseRelaxation(active, jac, errors, fixed);
     }
 
     bool applyDrainSteps(const Graph& graph, const std::vector<Drain*>& active,
