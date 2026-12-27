@@ -532,6 +532,13 @@ void hvac(SimulationConstants c) {
     const auto bound = racOutletLimit(27,.018,.012,.15,4500.,false,true);
     check(bound && std::abs(thermal_moist_air::processedEnthalpyHeatW(
         27,.018,*bound,.012,.15,false)-4500.)<1e-6,"inverse moist enthalpy");
+    for (double x : {0., .008, .024}) {
+        for (bool heating : {false,true}) {
+            const auto t=racOutletLimit(22.,x,x,.2,2100.,heating,true);
+            check(t && std::abs(thermal_moist_air::processedEnthalpyHeatW(
+                22.,x,*t,x,.2,heating)-2100.)<1e-8,"analytic constant-X inversion");
+        }
+    }
     check(!racOutletLimit(20,.008,.008,0.,1000.,true,true),"no flow limit");
 
     ac.on=false;

@@ -1,7 +1,7 @@
 #pragma once
 
 #include "aircon/aircon_capacity.h"
-#include "aircon/aircon_latent.h"
+#include "core/humidity/coil_boundary.h"
 #include "aircon/aircon_tolerances.h"
 #include "core/thermal/thermal_moist_air.h"
 
@@ -19,7 +19,7 @@ inline std::optional<double> racOutletLimit(double inlet, double xIn, double xOu
     if (!std::isfinite(xIn) || !std::isfinite(xOut) || xIn<0. || xOut<0.) return {};
     const double h = thermal_moist_air::moistAirEnthalpy(inlet,xIn)+lift;
     const double h0 = thermal_moist_air::moistAirEnthalpy(0.,xOut);
-    const double slope = thermal_moist_air::moistAirEnthalpy(1.,xOut)-h0;
+    const double slope = thermal_moist_air::moistAirCp(xOut);
     if (!(slope>0.) || !std::isfinite(h)) return {};
     return (h-h0)/slope;
 }
@@ -28,7 +28,8 @@ inline std::optional<double> racOutletLimit(double inlet, double xIn, double xOu
 // The existing controller remains responsible for re-solving a limited state.
 inline bool feasibleRacTrial(const VertexProperties& ac, double inlet, double xIn,
                              double outlet, double flow, bool humidity,
-                             const char** rejection = nullptr, bool* controlOnly = nullptr) {
+                             const char** rejection = nullptr, bool* controlOnly = nullptr,
+                             std::optional<double> checkedSupplyX = {}) {
     const auto reject = [rejection](const char* reason) {
         if (rejection) *rejection = reason;
         return false;
@@ -51,20 +52,15 @@ inline bool feasibleRacTrial(const VertexProperties& ac, double inlet, double xI
     std::string source;
     const auto limit = aircon::capacity::resolveMaxHeatCapacity(ac,mode,source);
     if (!limit || !std::isfinite(*limit) || *limit<=0.) return reject("rac_missing_limit");
-    const double sensible = thermal_moist_air::massFlowKgPerS(flow) *
-                            archenv::SPECIFIC_HEAT_AIR * lift;
-    double xOut = xIn;
-    if (humidity) {
-        if (!std::isfinite(xIn) || xIn<0.) return reject("rac_invalid_humidity");
-        AirconValidationData data{};
-        data.indoorTemp = inlet;
-        data.indoorX = xIn;
-        data.airconTemp = outlet;
-        data.setTemp = ac.current_pre_temp;
-        const auto loads = aircon::latent::estimateLatentProcess(data,mode,sensible,flow,ac,true);
-        if (!std::isfinite(loads.supplyX) || loads.reheatCapacity>0.) return reject("rac_latent_or_reheat");
-        xOut = loads.supplyX;
+    if (humidity && (!std::isfinite(xIn) || xIn<0.)) return reject("rac_invalid_humidity");
+    // Only the enthalpy trial has already checked the same coil and reheat constraints.
+    if (humidity && !heating && !checkedSupplyX) {
+        const auto loads=core::humidity::evaluateReducedCoil(
+            ac,inlet,outlet,xIn,thermal_moist_air::massFlowKgPerS(flow));
+        if (loads.reheatCapacity>0.) return reject("rac_latent_or_reheat");
+        checkedSupplyX=loads.supplyX;
     }
+    const double xOut = heating ? xIn : checkedSupplyX.value_or(xIn);
     const auto bound = racOutletLimit(inlet,xIn,xOut,flow,*limit,heating,humidity);
     if (!bound || !std::isfinite(*bound)) return reject("rac_invalid_bound");
     if (heating ? outlet > *bound : outlet < *bound) return reject("rac_capacity");
