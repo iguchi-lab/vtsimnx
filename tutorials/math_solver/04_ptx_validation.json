@@ -1,6 +1,6 @@
 {
   "execution": "Python fresh process / Matplotlib Agg",
-  "Colab_browser_execution": false,
+  "Colab_browser_execution": true,
   "base_commit": "83c1a227fd5f2422a2a1c57ef8e772d59fc741cd",
   "notebook_sha256": "27f6736855986df9b6f59b34d7483e70d830670e32d9831bf1e0d4946eb9e268",
   "code_cells": 7,
@@ -16,18 +16,18 @@
   "picard_temperature_updates": 12,
   "PT_solves": 60,
   "max_error_Pa_K": [
-    3.6544012260719683e-09,
-    4.8799414287259424e-08
+    3.6544012260719683e-9,
+    4.8799414287259424e-8
   ],
   "full_reduced_history_max_abs_by_column_P_T_W_X_RP_RT_RW_RX": [
     [
-      0.0,
-      0.0,
-      0.0,
+      0,
+      0,
+      0,
       5.204170427930421e-18,
-      0.0,
-      0.0,
-      0.0,
+      0,
+      0,
+      0,
       6.776263578034403e-20
     ],
     [
@@ -36,10 +36,19 @@
       8.881784197001252e-16,
       4.336808689942018e-19,
       8.673617379884035e-18,
-      0.0,
-      0.0,
+      0,
+      0,
       3.049318610115481e-20
     ]
   ],
-  "all_assertions_passed": true
+  "all_assertions_passed": true,
+  "colab_validation": {
+    "date_jst": "2026-12-27",
+    "runtime": "CPU (Python 3)",
+    "executed_notebook_sha256": "27f6736855986df9b6f59b34d7483e70d830670e32d9831bf1e0d4946eb9e268",
+    "code_cells_completed": 7,
+    "uncaught_errors": 0,
+    "math_rendering_errors_detected": 0,
+    "output_review": "Selected tables, plots and numerical results checked in Google Colab."
+  }
 }
