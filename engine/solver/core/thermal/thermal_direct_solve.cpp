@@ -134,7 +134,8 @@ bool solveSparseDirect(DirectTSolverContext& ctx,
                        std::vector<double>& x,
                        double tolerance,
                        std::ostream& logFile,
-                       std::string& methodLabel) {
+                       std::string& methodLabel,
+                       const Eigen::VectorXd* responseRhs) {
     using thermal_linear_utils::hashDoubleBits;
     using thermal_linear_utils::isSymmetricPatternByCols;
 
@@ -148,8 +149,10 @@ bool solveSparseDirect(DirectTSolverContext& ctx,
     const size_t nnz = system.nnz;
     const std::uint64_t patternHash = system.patternHash;
 
-    Eigen::VectorXd b(static_cast<int>(n));
-    for (size_t i = 0; i < n; ++i) b[static_cast<int>(i)] = system.b[i];
+    Eigen::VectorXd assembled;
+    if (!responseRhs) assembled = Eigen::Map<const Eigen::VectorXd>(system.b.data(), system.b.size());
+    const auto& b = responseRhs ? *responseRhs : assembled;
+    if (b.size() != static_cast<Eigen::Index>(n)) return false;
 
     const bool needRebuildPattern = (!sparseLu.analyzed) ||
                                    (sparseLu.n != static_cast<int>(n)) ||

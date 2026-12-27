@@ -51,6 +51,60 @@ void logLatentBoundary(std::ostream& logs, const char* stage, const std::string&
         << " recompute=" << changed;
     writeDomainLog(logs, "空調診断", out.str());
 }
+
+// Retain the slope only to size the new interval when a different unit
+// moved the root. Stagnation uses unit slope, without old endpoint data.
+void reopenInterval(HumiditySearchBracket& b, double floor, double requested,
+                    double old, double error, double slope = 1.) {
+    const double width = std::max(aircon::tol::kTempSearchK, 2.0 * std::abs(error) /
+        (std::isfinite(slope) && slope > 0.0 ? slope : 1.0));
+    b = {error > 0.0 ? std::max(floor, old - width) : old,
+         error > 0.0 ? old : std::min(requested, old + width)};
+}
+
+double nextHumiditySetpoint(HumiditySearchBracket& b, double floor, double requested,
+                            double old, double error, bool rebase, bool dryFanTrial) {
+    using namespace aircon::tol;
+    if (rebase) {
+        const double span = b.high - b.low;
+        const double slope = span > kBracketSpanK ? (b.errorHigh - b.errorLow) / span : 1.;
+        reopenInterval(b, floor, requested, old, error, slope);
+    }
+    if (!(std::abs(error) > kTempBandK)) return old;
+    double next;
+    if (error > 0.0) {
+        b.high = old;
+        b.errorHigh = error;
+        // Probe a nearby untested floor directly, never jump to a distant one.
+        const bool probeFloor = !std::isfinite(b.errorLow) &&
+            b.low - floor <= kSetpointK && old - floor <= kFloorProbeK;
+        next = probeFloor ? floor : (old + b.low) / 2.0;
+    } else {
+        b.low = old;
+        b.errorLow = error;
+        next = (old + b.high) / 2.0;
+        // Skip intermediate halvings near a dry fan-only endpoint.
+        if (dryFanTrial && !std::isfinite(b.errorHigh) && b.high == requested &&
+            old < requested && requested - old <= 100 * kTempBandK &&
+            std::abs(error) <= 100 * kTempSearchK) {
+            for (int i = 0; i < 6 && requested - next > kTempBandK; ++i)
+                next = (next + requested) / 2.0;
+        }
+    }
+    if (b.errorLow < 0.0 && b.errorHigh > 0.0) {
+        const double fraction = std::clamp(-b.errorLow / (b.errorHigh - b.errorLow), 0.1, 0.9);
+        next = b.low + fraction * (b.high - b.low);
+    }
+    if (error > 0.0 && old - floor < kTempBandK) next = floor;
+    // A small step with a large residual is not convergence.
+    if (std::abs(next - old) <= kSetpointK && std::abs(error) > kTempSearchK &&
+        ((error > 0.0 && old > floor + kTempBandK) ||
+         (error < 0.0 && old < requested - kTempBandK))) {
+        reopenInterval(b, floor, requested, old, error);
+        next = 0.5 * (b.low + b.high);
+    }
+    return next;
+}
 } // namespace
 
 bool AirconController::advanceHumidityOvercoolSearch(const std::string& airconKey,
@@ -58,111 +112,36 @@ bool AirconController::advanceHumidityOvercoolSearch(const std::string& airconKe
                                                      const RuntimeContext& context,
                                                      std::ostream& logs,
                                                      std::vector<AirconStateProposal>* outProposals) const {
-    const bool searchHumidity = aircon::humidity_control::enabled(nodeProps) &&
-        nodeProps.aircon_step.humidity_overcool_hold &&
-        nodeProps.aircon_control_state != AirconControlState::CapacityLimited &&
-        context.airFlowRate > aircon::tol::kHasFlowM3s &&
-        std::isfinite(nodeProps.aircon_step.humidity_supply_request);
-    if (!searchHumidity) return false;
+    auto& step = nodeProps.aircon_step;
+    auto& bracket = step.humidity_search;
     const double requested = nodeProps.current_requested_pre_temp;
     const double floor = requested - nodeProps.max_overcooling;
-    if (!std::isfinite(nodeProps.aircon_step.humidity_search_low)) {
-        nodeProps.aircon_step.humidity_search_error_low = nodeProps.aircon_step.humidity_search_error_high =
-            std::numeric_limits<double>::quiet_NaN();
-        nodeProps.aircon_step.humidity_search_low = floor;
-        nodeProps.aircon_step.humidity_search_high = requested;
-    }
+    if (!std::isfinite(bracket.low)) bracket = {floor, requested};
     const double old = nodeProps.current_pre_temp;
     const double fanOnlyError = context.validData.airconTemp - context.validData.indoorTemp;
-    if (!timestep_.humidityFanTrialDone.count(airconKey) &&
-        (std::abs(fanOnlyError) <= aircon::tol::kTempBandK ||
-         (old >= requested - aircon::tol::kTempBandK && fanOnlyError < 0.0))) {
+    bool fanDone = timestep_.humidityFanTrialDone.count(airconKey) != 0;
+    const auto finishFan = [&](double upper) {
         timestep_.humidityFanTrialDone.insert(airconKey);
-        nodeProps.aircon_step.humidity_search_error_low = nodeProps.aircon_step.humidity_search_error_high =
-            std::numeric_limits<double>::quiet_NaN();
-        nodeProps.aircon_step.humidity_search_low = floor;
-        nodeProps.aircon_step.humidity_search_high = old;
-    }
-    const double desiredCoil = timestep_.humidityFanTrialDone.count(airconKey) && nodeProps.aircon_step.humidity_demand
+        fanDone = true;
+        bracket = {floor, upper};
+    };
+    if (!fanDone && (std::abs(fanOnlyError) <= aircon::tol::kTempBandK ||
+        (old >= requested - aircon::tol::kTempBandK && fanOnlyError < 0.0)))
+        finishFan(old);
+    // Mixing alone can satisfy RH. Without reheat the coil may not warm the return.
+    const double desiredCoil = fanDone && step.humidity_demand
         ? aircon::latent::humidityRequestedOutletTemperature(
             context.validData, nodeProps, context.airFlowRate, moistEnthalpyEnabled_)
         : context.validData.indoorTemp;
-    // Without reheat the coil cannot warm the return air. When
-    // mixing alone satisfies RH, search for T_out == T_in (fan
-    // only), subject to the same room overcooling bound.
     const double error = context.validData.airconTemp - desiredCoil;
-    if (timestep_.humiditySearchRebase.erase(airconKey)) {
-        // Another capacity root moved the response. Its old RH
-        // bracket is no longer a bracket for the current network.
-        const double span = nodeProps.aircon_step.humidity_search_high-nodeProps.aircon_step.humidity_search_low;
-        const double slope = span > aircon::tol::kBracketSpanK
-            ? (nodeProps.aircon_step.humidity_search_error_high-nodeProps.aircon_step.humidity_search_error_low)/span
-            : std::numeric_limits<double>::quiet_NaN();
-        const double width = std::max(aircon::tol::kTempSearchK, 2.0*std::abs(error) /
-            (std::isfinite(slope) && slope > 0.0 ? slope : 1.0));
-        nodeProps.aircon_step.humidity_search_low = error > 0.0 ? std::max(floor, old-width) : old;
-        nodeProps.aircon_step.humidity_search_high = error > 0.0 ? old : std::min(requested, old+width);
-        nodeProps.aircon_step.humidity_search_error_low = nodeProps.aircon_step.humidity_search_error_high =
-            std::numeric_limits<double>::quiet_NaN();
-    }
-    double next = old;
-    if (std::abs(error) > aircon::tol::kTempBandK) {
-        if (error > 0.0) {
-            nodeProps.aircon_step.humidity_search_high = old;
-            nodeProps.aircon_step.humidity_search_error_high = error;
-            // 下限側の符号が未確認で下限が近ければ、半分ずつ寄せず下限そのものを試す。
-            // 遠いうちは飛ばない（極端な吹出温度の候補を作らないため）。
-            const bool probeFloor = !std::isfinite(nodeProps.aircon_step.humidity_search_error_low) &&
-                nodeProps.aircon_step.humidity_search_low - floor <= aircon::tol::kSetpointK &&
-                old - floor <= aircon::tol::kFloorProbeK;
-            next = probeFloor ? floor : (old + nodeProps.aircon_step.humidity_search_low) / 2.0;
-        } else {
-            nodeProps.aircon_step.humidity_search_low = old;
-            nodeProps.aircon_step.humidity_search_error_low = error;
-            next = (old + nodeProps.aircon_step.humidity_search_high) / 2.0;
-            // In a dry fan-only approach, skip intermediate halvings near the
-            // requested temperature. Keep the same one-sided endpoint trial.
-            if (aircon::humidity_control::coupledEnabled() && getAirconKeys().size() == 1 &&
-                airconHumidityPassthrough(nodeProps) && !timestep_.humidityFanTrialDone.count(airconKey) &&
-                !std::isfinite(nodeProps.aircon_step.humidity_search_error_high) &&
-                nodeProps.aircon_step.humidity_search_high == requested &&
-                old < requested && requested - old <= 100 * aircon::tol::kTempBandK &&
-                std::abs(error) <= 100 * aircon::tol::kTempSearchK) {
-                for (int i = 0; i < 6 && requested - next > aircon::tol::kTempBandK; ++i)
-                    next = (next + requested) / 2.0;
-            }
-        }
-        if (nodeProps.aircon_step.humidity_search_error_low < 0.0 && nodeProps.aircon_step.humidity_search_error_high > 0.0) {
-            const double fraction = std::clamp(-nodeProps.aircon_step.humidity_search_error_low /
-                (nodeProps.aircon_step.humidity_search_error_high-nodeProps.aircon_step.humidity_search_error_low), 0.1, 0.9);
-            next = nodeProps.aircon_step.humidity_search_low + fraction *
-                (nodeProps.aircon_step.humidity_search_high-nodeProps.aircon_step.humidity_search_low);
-        }
-        if (error > 0.0 && old-floor < aircon::tol::kTempBandK) next = floor;
-    }
-    // A small trial step is not success when coupling moved the
-    // root. Check after narrowing/interpolation, then reopen locally.
-    if (std::abs(next-old) <= aircon::tol::kSetpointK && std::abs(error) > aircon::tol::kTempSearchK &&
-        ((error > 0.0 && old > floor+aircon::tol::kTempBandK) ||
-         (error < 0.0 && old < requested-aircon::tol::kTempBandK))) {
-        nodeProps.aircon_step.humidity_search_error_low = nodeProps.aircon_step.humidity_search_error_high =
-            std::numeric_limits<double>::quiet_NaN();
-        const double width = std::max(aircon::tol::kTempSearchK, 2.0*std::abs(error));
-        nodeProps.aircon_step.humidity_search_low = error > 0.0 ? std::max(floor, old-width) : old;
-        nodeProps.aircon_step.humidity_search_high = error > 0.0 ? old : std::min(requested, old+width);
-        next = 0.5*(nodeProps.aircon_step.humidity_search_low+nodeProps.aircon_step.humidity_search_high);
-    }
-    if (!timestep_.humidityFanTrialDone.count(airconKey) && nodeProps.aircon_step.humidity_demand &&
+    const bool dryFanTrial = !fanDone && aircon::humidity_control::coupledEnabled() &&
+        getAirconKeys().size() == 1 && airconHumidityPassthrough(nodeProps);
+    const double next = nextHumiditySetpoint(bracket, floor, requested, old, error,
+        timestep_.humiditySearchRebase.erase(airconKey) != 0, dryFanTrial);
+    if (!fanDone && step.humidity_demand &&
         std::abs(next-old) <= aircon::tol::kSetpointK && std::abs(fanOnlyError) <= aircon::tol::kTempSearchK) {
-        // A settled fan-only root is an intermediate phase when
-        // humidity is still demanded. The room-step stopping band
-        // can be reached before the stricter fan-error trigger
-        // above; never accept that intermediate phase as final.
-        timestep_.humidityFanTrialDone.insert(airconKey);
-        nodeProps.aircon_step.humidity_search_low = floor;
-        nodeProps.aircon_step.humidity_search_high = std::clamp(old, floor, requested);
-        nodeProps.aircon_step.humidity_search_error_low = nodeProps.aircon_step.humidity_search_error_high =
-            std::numeric_limits<double>::quiet_NaN();
+        // Re-evaluate the same temperature with humidity demand before acceptance.
+        finishFan(std::clamp(old, floor, requested));
         return true;
     }
     if (logVerbosity_ >= 2) {
@@ -170,7 +149,7 @@ bool AirconController::advanceHumidityOvercoolSearch(const std::string& airconKe
         searchLog << airconKey << " humidity search: room=" << old << "->" << next
             << ", coil_error=" << error << ", target_coil=" << desiredCoil
             << ", supply_request=" << nodeProps.aircon_step.humidity_supply_request
-            << ", bracket=[" << nodeProps.aircon_step.humidity_search_low << "," << nodeProps.aircon_step.humidity_search_high << "]";
+            << ", bracket=[" << bracket.low << "," << bracket.high << "]";
         writeDomainLog(logs, "空調", searchLog.str());
     }
     if (std::abs(next - old) > aircon::tol::kSetpointK) {

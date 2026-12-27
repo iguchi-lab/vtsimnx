@@ -264,21 +264,9 @@ struct CoolingTrial {
     }
 };
 
-// Differentiate A T = b with respect to a controlled setpoint: A y = e_i.
-// Heating and cooling share the wall factors. Only the RHS is private.
-bool schurSetpointResponse(detail::DirectTSolverContext& ctx, int i, double tolerance,
-                           std::vector<double>& y) {
-    struct ResponseSystem {
-        const std::vector<std::vector<double>>& A;
-        const std::vector<std::vector<int>>& colIndices;
-        Eigen::VectorXd b;
-    } response{ctx.system.A, ctx.system.colIndices, Eigen::VectorXd::Unit(ctx.system.b.size(), i)};
-    return ctx.schur && ctx.schur->solve(response, y, tolerance) && std::abs(y[i] - 1.) <= 1e-8;
-}
-
 bool solveCoolingConstraint(Graph& graph, detail::DirectTSolverContext& ctx,
                             std::vector<double>& t, const SimulationConstants& constants,
-                            bool useSchur, std::ostream& log) {
+                            std::ostream& log) {
     const auto& topo = ctx.topology;
     if (!coolingEnabled(graph, topo, constants)) return false;
     const bool moist = topo.moist.enabled;
@@ -301,14 +289,19 @@ bool solveCoolingConstraint(Graph& graph, detail::DirectTSolverContext& ctx,
         trials.push_back({*row, *coil, target, {}});
     }
     if (trials.empty()) return false;
+    // A y = e_i. Preserve the full sparse response even when temperatures
+    // came from wall elimination: changing pivot order perturbs coil roots.
+    // In that case factor A once, lazily, without modifying the live system.
+    std::optional<detail::DirectTSolverContext> scratch;
+    const auto tolerance = effectiveThermalLinearResidualRelativeTolerance(constants);
     auto solve = [&](int i, std::vector<double>& slope) {
-        const auto tolerance = effectiveThermalLinearResidualRelativeTolerance(constants);
-        if (useSchur) return schurSetpointResponse(ctx, i, tolerance, slope);
-        // Includes a successful sparse fallback after a failed Schur solve.
+        const Eigen::VectorXd rhs = Eigen::VectorXd::Unit(t.size(), i);
         std::string method;
         slope.resize(t.size());
-        return detail::solveWithCachedFactorization(ctx, Eigen::VectorXd::Unit(t.size(), i),
-            slope, tolerance, log, method) && std::abs(slope[i] - 1.) <= 1e-8;
+        const bool solved = ctx.condensedMode && !scratch
+            ? detail::solveSparseDirect(scratch.emplace(), ctx.system, slope, tolerance, log, method, &rhs)
+            : detail::solveWithCachedFactorization(scratch ? *scratch : ctx, rhs, slope, tolerance, log, method);
+        return solved && std::abs(slope[i] - 1.) <= 1e-8;
     };
 
     // Evaluate every projection from the same network snapshot. Discard the
@@ -791,8 +784,7 @@ void solveTemperaturesLinearDirect(ThermalNetwork& network,
     if (ctx.condensedMode && method != "Schur") method = "Schur-fallback/" + method;
 
     const bool heatLimited = solveHeatingConstraint(graph, ctx, temperatures, constants, logFile);
-    const bool coolLimited = !heatLimited && solveCoolingConstraint(
-        graph, ctx, temperatures, constants, method == "Schur", logFile);
+    const bool coolLimited = !heatLimited && solveCoolingConstraint(graph, ctx, temperatures, constants, logFile);
     const bool outletLimited = heatLimited || coolLimited || limitRacOutlets(graph, ctx, temperatures, constants, logFile);
     if (coolLimited) method += "/cooling-coil";
     else if (outletLimited) method += heatLimited ? "/heating-capacity" : "/RAC-outlet";
@@ -919,11 +911,19 @@ std::optional<double> heatingLiftResponse(ThermalNetwork& network, const std::st
     if (i < 0 || j < 0 || static_cast<size_t>(j) >= n || static_cast<size_t>(i) >= n ||
         static_cast<size_t>(i) >= topo.fixedRowAirconVertex.size() ||
         topo.fixedRowAirconVertex[i] != ac || ctx.system.b[i] != unit.current_pre_temp) return {};
+    // A y = e_room. Only the fixed-temperature RHS changes. Do not overwrite
+    // the live system, the accepted temperatures or the reuse signature.
+    struct ResponseSystem {
+        const std::vector<std::vector<double>>& A;
+        const std::vector<std::vector<int>>& colIndices;
+        std::vector<double> b;
+    } response{ctx.system.A, ctx.system.colIndices, std::vector<double>(n, 0.0)};
+    response.b[i] = 1.;
     std::vector<double> y;
-    if (!schurSetpointResponse(ctx, i, effectiveThermalLinearResidualRelativeTolerance(constants), y))
+    if (!ctx.schur->solve(response, y, effectiveThermalLinearResidualRelativeTolerance(constants)))
         return {};
     const double lift = y[j] - y[i];
-    if (!std::isfinite(lift) || lift <= 1e-8) return {};
+    if (!std::isfinite(lift) || lift <= 1e-8 || std::abs(y[i] - 1.) > 1e-8) return {};
     return lift;
 }
 

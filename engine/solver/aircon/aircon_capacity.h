@@ -35,6 +35,10 @@ inline bool directRoomUnit(const VertexProperties& ac) {
     return ac.in_node == ac.set_node && (ac.model == "RAC" || ac.model == "CRIEPI");
 }
 
+inline bool directRoomTemperatureControl(const VertexProperties& ac) {
+    return directRoomUnit(ac) && ac.control_mode == AirconControlMode::TemperaturePriority;
+}
+
 // Compare total duty in W against the physical rating. Equality is feasible.
 // Search tolerances belong to capacityBand, never to this decision.
 inline AirconControlState runningState(double demand, double upper) {

@@ -653,7 +653,7 @@ void testSettledFanTrialAdvancesToDehumidification() {
     ac.aircon_control_state = AirconControlState::SetpointControlled;
     ac.aircon_step.humidity_overcool_hold = ac.aircon_step.humidity_demand = true;
     ac.aircon_step.humidity_supply_request = 0.006;
-    ac.aircon_step.humidity_search_low = 26.23919; ac.aircon_step.humidity_search_high = 26.239204;
+    ac.aircon_step.humidity_search = {26.23919, 26.239204, -0.001, 0.001};
     ac.ac_spec = {{"latent_method", "none"}, {"Q", {{"cooling", {{"rtd", 7.2}}}}}};
     ac.initializeAirconSpec();
     thermal.addNode(ac);
@@ -668,6 +668,12 @@ void testSettledFanTrialAdvancesToDehumidification() {
                "settled fan-only root cannot be accepted while humidity is still demanded");
     expectNear(thermal.getNode("AC").current_pre_temp, room.current_t, 0.0,
                "phase transition first requests re-evaluation at the same temperature");
+    const auto& bracket = thermal.getNode("AC").aircon_step.humidity_search;
+    expectNear(bracket.low, ac.current_requested_pre_temp - ac.max_overcooling, 0.,
+               "humidity phase starts at the physical floor");
+    expectNear(bracket.high, room.current_t, 0., "fan-only solution bounds the humidity phase");
+    expectTrue(!std::isfinite(bracket.errorLow) && !std::isfinite(bracket.errorHigh),
+               "fan-only errors cannot drive the humidity interpolation");
     expectTrue(controller.checkAndAdjustCapacity(thermal, ventilation, constants, flows, logs),
                "the next evaluation starts the dehumidification root");
     expectTrue(thermal.getNode("AC").current_pre_temp < room.current_t-0.1,

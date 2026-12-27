@@ -43,8 +43,7 @@ class DuctOperatingPoint {
 public:
     static bool supportsFanOnly(VentilationNetwork& ventilation, const VertexProperties& ac) {
         return !ac.on && ac.current_mode == AirconRequestedMode::Cooling &&
-            ac.control_mode == AirconControlMode::TemperaturePriority &&
-            ac.in_node != ac.set_node && ac.vol_zero == 0. && isDuctCentralModel(ac) &&
+            ac.vol_zero == 0. && remoteDuctTemperatureControl(ac) &&
             findFan(ventilation, ac);
     }
 

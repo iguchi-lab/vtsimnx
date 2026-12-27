@@ -347,7 +347,8 @@ bool solveSparseDirect(DirectTSolverContext& ctx,
                       std::vector<double>& x,
                       double tolerance,
                       std::ostream& logFile,
-                      std::string& methodLabel);
+                      std::string& methodLabel,
+                      const Eigen::VectorXd* responseRhs = nullptr);
 
 bool solveWithCachedFactorization(DirectTSolverContext& ctx,
                                  const Eigen::VectorXd& b,

@@ -142,12 +142,16 @@ void testEveryCachedResponseChecksResidual() {
     system.A[0][1] = 0.; // fixed-temperature row, nonsymmetric
     std::vector<double> x(2);
     std::string method;
-    expectTrue(solveSparseDirect(ctx, system, x, 1e-9, log, method), "initial LU");
+    const auto original = system.b;
     Eigen::VectorXd b(2);
     b << 1., 0.;
+    expectTrue(solveSparseDirect(ctx, system, x, 1e-9, log, method, &b), "initial LU response");
+    expectTrue(original == system.b, "response leaves the thermal RHS unchanged");
+    expectNear(x[1], .25, 1e-12, "private RHS used for first solve");
     expectTrue(solveWithCachedFactorization(ctx, b, x, 1e-9, log, method), "first response");
     expectNear(x[0], .5, 1e-12, "first response room");
     expectNear(x[1], .25, 1e-12, "first response outlet");
+    expectTrue(ctx.stats.luFactorize == 1, "response columns share one factorization");
     // A stale factor must fail even on the second RHS in the same pass.
     ctx.sparseLu.A.coeffRef(1,1) = 4.;
     b << 0., 1.;

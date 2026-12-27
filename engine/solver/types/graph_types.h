@@ -15,6 +15,15 @@
 #include "types/aircon_control_state.h"
 #include "types/aircon_mode_enums.h"
 
+// Replacing an overcooling interval invalidates BOTH endpoint errors.
+// Assign {low, high} to start a new interval or {} to drop it.
+struct HumiditySearchBracket {
+    double low = std::numeric_limits<double>::quiet_NaN();
+    double high = std::numeric_limits<double>::quiet_NaN();
+    double errorLow = std::numeric_limits<double>::quiet_NaN();
+    double errorHigh = std::numeric_limits<double>::quiet_NaN();
+};
+
 // 時間段階先頭で落とす空調探索。メンバを足しても reset は代入のまま。
 // current_mode / on / current_pre_temp など運転状態は含めない。
 struct AirconTimestepNodeState {
@@ -26,10 +35,7 @@ struct AirconTimestepNodeState {
     bool humidity_demand = false;
     bool humidity_overcool_hold = false;
     bool humidity_capacity_limited = false;
-    double humidity_search_low = std::numeric_limits<double>::quiet_NaN();
-    double humidity_search_high = std::numeric_limits<double>::quiet_NaN();
-    double humidity_search_error_low = std::numeric_limits<double>::quiet_NaN();
-    double humidity_search_error_high = std::numeric_limits<double>::quiet_NaN();
+    HumiditySearchBracket humidity_search;
     double required_moisture_kg_s = std::numeric_limits<double>::quiet_NaN();
     double required_latent_w = std::numeric_limits<double>::quiet_NaN();
     // Use one coil-load definition through capacity search, validation and output.

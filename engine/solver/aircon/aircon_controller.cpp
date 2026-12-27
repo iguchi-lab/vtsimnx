@@ -42,8 +42,7 @@ double sensibleCapacityW(OperationMode mode, double inlet, double outlet, double
 // 設定室から直接吸い込む個別空調（温度優先）で、室温が設定の不要側にあるか。
 // 最短停止時間があると OFF から起動できないので対象にしない。
 bool startsSatisfied(const ThermalNetwork& network, const VertexProperties& unit) {
-    if (!aircon::capacity::directRoomUnit(unit) || unit.set_node.empty() ||
-        unit.control_mode != AirconControlMode::TemperaturePriority ||
+    if (!aircon::capacity::directRoomTemperatureControl(unit) || unit.set_node.empty() ||
         unit.min_on_timesteps.value_or(0) > 0 || unit.min_off_timesteps.value_or(0) > 0) {
         return false;
     }
@@ -544,8 +543,7 @@ bool AirconController::controlAllAircons(ThermalNetwork& thermalNetwork,
             auto& unit = thermalNetwork.getGraph()[d.vertex];
             if (d.humidistat && d.result.stateChanged) timestep_.humidityFanTrialDone.erase(d.key);
             if (unit.aircon_step.humidity_overcool_hold) {
-                unit.aircon_step.humidity_search_low = unit.aircon_step.humidity_search_high =
-                    std::numeric_limits<double>::quiet_NaN();
+                unit.aircon_step.humidity_search = {};
                 timestep_.humiditySearchRebase.erase(d.key);
             }
         }
