@@ -832,8 +832,8 @@ void moistDuctFan(SimulationConstants c) {
         check(mass>0. && std::abs(mass-outMass)<1e-9,"moist fan independent mass balance");
         const double ti=thermal.getNode("RET").current_t, to=ac.current_t;
         const double sensible=(heating?1.:-1.)*mass*archenv::air_specific_heat(.5*(xi+xo))*(to-ti);
-        check(sensible>0. && std::abs(std::abs(ac.required_heat_w)-sensible)<1e-6,
-              "moist fan independent sensible load");
+        check(sensible>0. && std::abs(ac.required_heat_w-(heating?sensible:-sensible))<1e-6,
+              "moist fan independent signed sensible load");
         const auto mode=heating?OperationMode::Heating:OperationMode::Cooling;
         const auto flow=aircon::airflow::computeTargetFlowFromProcessedHeat(ac,mode,sensible,0.,200.);
         check(flow && std::abs(speed-*flow/.30)<1e-8,"moist fan projection matches ordinary controller");
