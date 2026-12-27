@@ -9,7 +9,7 @@
 | 編 | 学ぶこと | 実行環境 |
 |---|---|---|
 | [操作・モデル構築編](#model-building) | vtsimnxの入力作成、モデル計算、結果の表示（既存の18教材） | 17を除きengineが必要 |
-| [数理・ソルバー編](math_solver/README.md) | 保存式・感度行列・Jacobian・数値解法を小さな回路で学ぶ | 二室MCP・Newton法・GN/LM法・PTX行列・線形方程式・反復法ともPythonのみ、engine不要 |
+| [数理・ソルバー編](math_solver/README.md) | 保存式・感度行列・Jacobian・数値解法を小さな回路で学ぶ | 数学解説の全8章に対応。Pythonのみ、engine不要 |
 
 <a name="教材一覧"></a>
 <a name="model-building"></a>
@@ -45,14 +45,16 @@
 
 | 番号 | 教材 | 内容 | Colab |
 |---|---|---|---|
+| 数理00 | [数学の準備](math_solver/00_basics.ipynb) | 開口流量の一次近似、二室の熱収支、固有値と条件数を調べる | [開く](https://colab.research.google.com/github/iguchi-lab/vtsimnx/blob/main/tutorials/math_solver/00_basics.ipynb) |
 | 数理01 | [二室の熱回路で学ぶ空調MCP](math_solver/01_two_room_mcp.ipynb) | 温度感度行列・射影Jacobianの導出、半平滑Newton法と座標更新法の各反復・熱流・熱収支・計算時間の比較 | [開く](https://colab.research.google.com/github/iguchi-lab/vtsimnx/blob/main/tutorials/math_solver/01_two_room_mcp.ipynb) |
 | 数理02 | [Newton法：接線・Jacobian・直線探索・収束性](math_solver/02_newton.ipynb) | 一室・二室の圧力計算、各反復・2次収束・初期値・失敗例を数値と図で確認 | [開く](https://colab.research.google.com/github/iguchi-lab/vtsimnx/blob/main/tutorials/math_solver/02_newton.ipynb) |
 | 数理03 | [Gauss–Newton法・LM法](math_solver/03_gauss_newton_lm.ipynb) | 最小二乗・QR・減衰の導出、反復と採否、圧力ゲージ、物理合否の比較 | [開く](https://colab.research.google.com/github/iguchi-lab/vtsimnx/blob/main/tutorials/math_solver/03_gauss_newton_lm.ipynb) |
 | 数理04 | [PTX行列](math_solver/04_ptx.ipynb) | 一室の温度差換気でNewton法と逐次法を比較し、壁温・絶対湿度の消去を検算する | [開く](https://colab.research.google.com/github/iguchi-lab/vtsimnx/blob/main/tutorials/math_solver/04_ptx.ipynb) |
 | 数理05 | [線形方程式](math_solver/05_linear_algebra.ipynb) | 熱・湿気の行列を組み立て、分解・縮約・応答と反復収束を検算する | [開く](https://colab.research.google.com/github/iguchi-lab/vtsimnx/blob/main/tutorials/math_solver/05_linear_algebra.ipynb) |
 | 数理06 | [反復法と一次元の求根](math_solver/06_fixed_point.ipynb) | 緩和と収束予測、室圧の求根、ファンの周期的な往復を調べる | [開く](https://colab.research.google.com/github/iguchi-lab/vtsimnx/blob/main/tutorials/math_solver/06_fixed_point.ipynb) |
+| 数理07 | [時間積分](math_solver/07_time_integration.ipynb) | 後退Euler法の刻み幅と精度、濃度の行列指数とKrylov法を比較する | [開く](https://colab.research.google.com/github/iguchi-lab/vtsimnx/blob/main/tutorials/math_solver/07_time_integration.ipynb) |
 
-数理01では外気温・室間コンダクタンス・暖冷房能力、数理02では外気側圧力・開口面積・密度・初期値、数理03ではそれらとLMの初期減衰、数理04では発熱と初期温度、数理05では室間熱コンダクタンス、数理06では初期温度と緩和係数を変更できます。数学解説の[混合相補性問題（MCP）](../docs/math/04_complementarity.md)、[Newton法](../docs/math/01_newton.md)、[Gauss–Newton法とLM法](../docs/math/02_gauss_newton_lm.md)に対応しています。依存パッケージと独立した実行検証の範囲は、[専用の案内](math_solver/README.md#検証と適用範囲)にまとめています。
+数理00では基準圧、数理01では外気温・室間コンダクタンス・暖冷房能力、数理02では外気側圧力・開口面積・密度・初期値、数理03ではそれらとLMの初期減衰、数理04では発熱と初期温度、数理05では室間熱コンダクタンス、数理06では初期温度と緩和係数、数理07では時間刻みと時定数の比を変更できます。[数学解説の目次](../docs/math/README.md)で各章と教材の対応を確認できます。依存パッケージと独立した実行検証の範囲は、[専用の案内](math_solver/README.md#検証と適用範囲)にまとめています。
 
 ## 標準住宅のノート
 

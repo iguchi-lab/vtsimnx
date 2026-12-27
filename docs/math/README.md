@@ -45,12 +45,14 @@ vtsimnx が解く方程式と、その解き方を数学の側から説明しま
 
 | 教材 | 対応する章 | 内容 |
 |---|---|---|
+| [数学の準備](../../tutorials/math_solver/00_basics.ipynb) | 0 数学の準備 | 開口流量の一次近似、二室の熱収支、固有値と条件数を調べる |
 | [二室の熱回路で学ぶ空調MCP](../../tutorials/math_solver/01_two_room_mcp.ipynb) | 1 Newton法、4 MCP、5 線形方程式、6 反復法 | 温度感度と射影Jacobianを導出し、両解法の反復・熱流・熱収支・時間を比較する |
 | [Newton法：接線・Jacobian・直線探索・収束性](../../tutorials/math_solver/02_newton.ipynb) | 1 Newton法 | 一室・二室の圧力計算、2次収束、初期値、Armijo条件と失敗例を確認する |
 | [Gauss–Newton法・LM法](../../tutorials/math_solver/03_gauss_newton_lm.ipynb) | 2 Gauss–Newton法とLM法 | QR・減衰・試行の採否・圧力の基準・最小二乗と物理合否を比較する |
 | [PTX行列](../../tutorials/math_solver/04_ptx.ipynb) | 3 PTX 行列 | 同時・逐次更新と壁温・絶対湿度の消去を比較する |
 | [線形方程式](../../tutorials/math_solver/05_linear_algebra.ipynb) | 5 線形方程式 | LU・Cholesky分解、Schur補完、応答行列と反復収束を比較する |
 | [反復法と一次元の求根](../../tutorials/math_solver/06_fixed_point.ipynb) | 6 反復法と一次元の求根 | 緩和、残りの変化、二分法・割線法・Newton法の収束を比較する |
+| [時間積分](../../tutorials/math_solver/07_time_integration.ipynb) | 7 時間積分 | 後退Euler法の刻み幅と精度、濃度の行列指数とKrylov法を比較する |
 
 いずれもColabのCPUランタイムで実行でき、vtsimNX本体・engine・APIキーは不要です。二室MCPでは外気温・室間コンダクタンス・暖冷房能力、Newton法では外気側圧力・開口面積・初期値、GN/LM法ではそれらとLMの初期減衰を変えて試せます。
 
