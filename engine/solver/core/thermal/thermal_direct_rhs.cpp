@@ -103,7 +103,7 @@ CoeffSignatureBreakdown computeCoeffSignatureBreakdown(const Graph& graph, const
             for (Vertex v : topo.vapourOnlyVertices)
                 s.humidityXSig = hashDoubleBits(s.humidityXSig, topo.vapourOnly[v].slope);
         }
-        for (Vertex airV : topo.moistCapacityAirVertices) {
+        for (const auto& [airV, edge] : topo.airCapacityEdges) {
             s.humidityXSig = hashDoubleBits(s.humidityXSig, graph[airV].current_x);
             s.humidityXSig = hashDoubleBits(
                 s.humidityXSig, thermal_edge_physics::humidityXnAt(topo.moist, graph, airV));

@@ -400,9 +400,8 @@ struct Model {
         if (!airOnly.empty() && (!xn || xn->size() < tg.vertexCount() ||
             ctx.temperatureReferenceGraph != &tg ||
             ctx.unconstrainedTemperatureReference.size() < tg.vertexCount())) return false;
-        for (auto edge : plan.airCapacityEdges(tg,net.getTopologyRevision())) {
+        for (const auto& [air, edge] : ctx.topology.airCapacityEdges) {
             if (!tg[edge].current_enabled) continue;
-            const auto air = thermal_edge_physics::airVertexOfCapacityEdge(tg,edge);
             const auto cap = thermal_edge_physics::capacityRefVertexOfEdge(tg,edge);
             if (tg[cap].calc_t || !xn || air >= xn->size()) return false;
         }
@@ -430,27 +429,14 @@ struct Model {
         auto& ctx=water->network.humiditySolverContext();
         ctx.xN=*history;
         ctx.coupledTrialX.clear();
-        if (moist.enabled) prepareWaterStorage(net);
+        if (moist.enabled)
+            ThermalSolverLinearDirect::detail::addVapourStorageRates(tg, net.directTContext().topology, water->storage);
         for (auto v : tg.vertices()) {
             water->base[v]=tg[v].current_x;
             if (!std::isfinite((*history)[v]) || (*history)[v]<0.) return false;
             if (water->storage[v] != 0. && tg[v].type == "layer") return false;
         }
         return true;
-    }
-
-    void prepareWaterStorage(ThermalNetwork& net) {
-        const auto& topo=net.directTContext().topology;
-        for (Vertex v : topo.vapourOnlyVertices) {
-            water->storage[v]+=tg[v].effectiveMoistureCapacity()/water->dt;
-        }
-        // Use exactly the same storage coefficient and duplicate-capacity
-        // suppression as the common DirectT assembly.
-        for (auto e : plan.airCapacityEdges(tg,net.getTopologyRevision())) {
-            if (!tg[e].current_enabled) continue;
-            const auto air=thermal_edge_physics::airVertexOfCapacityEdge(tg,e);
-            water->storage[air]+=thermal_edge_physics::airRhoVOverDt(tg,e,moist);
-        }
     }
 
     bool addRecoveryHumidityRows(const Evaluation& ev) const {

@@ -57,6 +57,7 @@ set(CORE_SOURCES
     core/thermal/thermal_direct_postprocess.cpp
     core/humidity/humidity_coupling.cpp
     core/humidity/humidity_solver.cpp
+    core/humidity/room_condensation.cpp
 )
 
 set(AIRCON_SOURCES

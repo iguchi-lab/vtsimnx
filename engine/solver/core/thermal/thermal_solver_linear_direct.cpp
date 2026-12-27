@@ -606,6 +606,71 @@ void prepareMoistStorage(ThermalNetwork& network, const SimulationConstants& con
     }
 }
 
+void prepareReduction(DirectTSolverContext& ctx, const SimulationConstants& constants,
+                      std::uint64_t enableSig) {
+    const bool condensed = constants.useCondensedThermal ||
+        (constants.autoCondensedThermal && ctx.topology.preferCondensation);
+    if (ctx.condensedMode != condensed) {
+        ctx.invalidateFor(ThermalChange::Values);
+        ctx.condensedMode = condensed;
+    }
+    if (!ctx.system.constantRows.matches(ctx.systemN, enableSig, ctx.topology.moist.enabled))
+        ctx.schur.reset();
+}
+
+void prepareWallFactor(const Graph& graph, DirectTSolverContext& ctx) {
+    if (!ctx.schur) {
+        ctx.schur = std::make_shared<detail::ThermalSchur>();
+        ctx.schur->prepare(ctx.system, [&](int i) {
+            const Vertex v = ctx.topology.parameterIndexToVertex[i];
+            return ctx.system.constantRows.isConstant[i] &&
+                   graph[v].getTypeCode() == VertexProperties::TypeCode::Layer;
+        });
+    }
+}
+
+struct ResponseSystem {
+    const std::vector<std::vector<double>>& A;
+    const std::vector<std::vector<int>>& colIndices;
+    const Eigen::VectorXd& b;
+};
+
+bool solveTemperatureResponse(const Graph& graph, DirectTSolverContext& ctx,
+                              const SimulationConstants& constants, Eigen::MatrixXd& rhs) {
+    const auto n = ctx.systemN;
+    if (n != static_cast<size_t>(rhs.rows()) || ctx.systemGraphPtr != &graph) return false;
+    const auto sig = computeCoeffSignatureBreakdown(graph, ctx.topology);
+    prepareReduction(ctx, constants, sig.enableSig);
+    // A coupled Newton commit invalidates the sequential solution. Rebuild
+    // dynamic rows from the committed state, retaining only valid wall rows.
+    const auto& saved = ctx.solutionReuse;
+    if (!saved.valid || saved.graphPtr != &graph || saved.n != n || saved.coeffSig != sig.combined()) {
+        ctx.invalidateFor(ThermalChange::AirconValues);
+        buildLinearSystemAbsoluteFast(graph, ctx.topology, sig.enableSig, ctx.system);
+    }
+    if (ctx.condensedMode) prepareWallFactor(graph, ctx);
+    const double tolerance = effectiveThermalLinearResidualRelativeTolerance(constants);
+    std::vector<double> x(n);
+    std::ostringstream log;
+    std::string method;
+    bool reuse = saved.valid && !ctx.condensedMode && ctx.sparseLu.coeffSig == sig.combined();
+    for (Eigen::Index j = 0; j < rhs.cols(); ++j) {
+        const Eigen::VectorXd b = rhs.col(j);
+        for (std::size_t i = 0; i < n; ++i)
+            if (ctx.system.unconstrainedRows[i] && b[i] != 0.) return false;
+        const ResponseSystem system{ctx.system.A, ctx.system.colIndices, b};
+        if (!ctx.condensedMode || !ctx.schur->solve(system, x, tolerance)) {
+            const bool ok = reuse ? solveWithCachedFactorization(ctx, b, x, tolerance, log, method)
+                                  : solveSparseDirect(ctx, ctx.system, x, tolerance, log, method, &b);
+            if (!ok) return false;
+            ctx.sparseLu.coeffSig = sig.combined();
+            reuse = true;
+        }
+        rhs.col(j) = Eigen::Map<const Eigen::VectorXd>(x.data(), n);
+    }
+    return true;
+}
+
 } // namespace detail
 
 namespace {
@@ -688,15 +753,7 @@ void solveTemperaturesLinearDirect(ThermalNetwork& network,
     ctx.lastCoeffSig = coeffSig;
     ctx.lastCoeffSigBreakdown = coeffSigBreakdown;
 
-    const bool condensed = constants.useCondensedThermal ||
-        (constants.autoCondensedThermal && ctx.topology.preferCondensation);
-    if (ctx.condensedMode != condensed) {
-        ctx.invalidateFor(ThermalChange::Values);
-        ctx.condensedMode = condensed;
-    }
-    if (!ctx.system.constantRows.matches(n, coeffSigBreakdown.enableSig, ctx.topology.moist.enabled))
-        ctx.schur.reset();
-
+    detail::prepareReduction(ctx, constants, coeffSigBreakdown.enableSig);
     const bool canReuseFactorization = reusableFactorization(ctx, n, coeffSig);
 
     // 右辺前計算は行列再利用時だけ使う。湿りエンタルピー連成では係数が毎反復変わり、
@@ -730,14 +787,7 @@ void solveTemperaturesLinearDirect(ThermalNetwork& network,
     const bool canReusePreviousSolution =
         canReuseFactorization && key.matches(ctx.solutionReuse) && ctx.solutionReuse.temperatures.size() == n;
     if (ctx.condensedMode) {
-        if (!ctx.schur) {
-            ctx.schur = std::make_shared<detail::ThermalSchur>();
-            ctx.schur->prepare(ctx.system, [&](int i) {
-                const Vertex v = ctx.topology.parameterIndexToVertex[i];
-                return ctx.system.constantRows.isConstant[i] &&
-                       graph[v].getTypeCode() == VertexProperties::TypeCode::Layer;
-            });
-        }
+        detail::prepareWallFactor(graph, ctx);
         solved = ctx.schur->solve(ctx.system, temperatures,
                                   effectiveThermalLinearResidualRelativeTolerance(constants));
         if (solved) {
@@ -913,12 +963,9 @@ std::optional<double> heatingLiftResponse(ThermalNetwork& network, const std::st
         topo.fixedRowAirconVertex[i] != ac || ctx.system.b[i] != unit.current_pre_temp) return {};
     // A y = e_room. Only the fixed-temperature RHS changes. Do not overwrite
     // the live system, the accepted temperatures or the reuse signature.
-    struct ResponseSystem {
-        const std::vector<std::vector<double>>& A;
-        const std::vector<std::vector<int>>& colIndices;
-        std::vector<double> b;
-    } response{ctx.system.A, ctx.system.colIndices, std::vector<double>(n, 0.0)};
-    response.b[i] = 1.;
+    Eigen::VectorXd b = Eigen::VectorXd::Zero(n);
+    b[i] = 1.;
+    const detail::ResponseSystem response{ctx.system.A, ctx.system.colIndices, b};
     std::vector<double> y;
     if (!ctx.schur->solve(response, y, effectiveThermalLinearResidualRelativeTolerance(constants)))
         return {};

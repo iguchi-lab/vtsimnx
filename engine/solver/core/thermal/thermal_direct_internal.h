@@ -72,8 +72,8 @@ struct TopologyCache {
     // 枝の両端と種別は構築時に一度だけハッシュする。毎回は enable のビットだけ読む。
     std::vector<Edge> enableSigEdges;
     std::uint64_t enableSigStatic = 0;
-    // 湿りエンタルピー署名で x を読む空気節点（空気 capacity 枝の空気側、枝の順）。
-    std::vector<Vertex> moistCapacityAirVertices;
+    // Graph order fixes the summation order for parallel storage edges.
+    std::vector<std::pair<Vertex, Edge>> airCapacityEdges;
     // With no thermal storage edge, a transient air volume still stores
     // water vapour. Its net heat input is previousW - slope * T.
     struct VapourStorage {
@@ -326,6 +326,11 @@ struct DirectTSolverContext {
 };
 
 DirectTSolverContext& defaultDirectTContext();
+void addVapourStorageRates(const Graph& graph, const TopologyCache& topo, std::vector<double>& rates);
+// Solve A*dT = rhs in place at the current airflows and active controls.
+// Do not publish temperatures or replace the accepted physical RHS with a forcing.
+bool solveTemperatureResponse(const Graph& graph, DirectTSolverContext& ctx,
+                              const SimulationConstants& constants, Eigen::MatrixXd& rhs);
 void ensureThermalTopology(ThermalNetwork& network, DirectTSolverContext& ctx);
 void prepareMoistStorage(ThermalNetwork& network, const SimulationConstants& constants,
                          DirectTSolverContext& ctx, const Graph& graph, size_t curV);

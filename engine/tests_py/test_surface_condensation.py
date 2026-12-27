@@ -287,10 +287,13 @@ def test_constant_humidity_without_dry_storage(moist, tmp_path):
                                atol=3e-5, rtol=0)
 
 
-@pytest.mark.parametrize("surface_ua,twin", [(100., False), (120., False), (120., True)])
-def test_slow_bulk_and_film_convergence(tmp_path, surface_ua, twin):
+@pytest.mark.parametrize("surface_ua,twin,moist", [
+    (100., False, False), (120., False, False), (120., True, False), (120., True, True),
+])
+def test_slow_bulk_and_film_convergence(tmp_path, surface_ua, twin, moist):
     """At 120 W/K the undamped two-film correction exhausted all 64 iterations."""
     raw = surface_case(10., floating=True)
+    raw["simulation"]["coupling"]["moist_enthalpy_enabled"] = moist
     raw["nodes"][0].update(t=32., x=.024)
     raw["nodes"][1].update(t=25., x=.020, calc_t=True, thermal_mass=1e6)
     raw["nodes"][3]["t"] = 24.
@@ -317,21 +320,32 @@ def test_slow_bulk_and_film_convergence(tmp_path, surface_ua, twin):
     bulk = metrics["room_condensation"]
     assert bulk and {e["surface"] for e in films} == set(surfaces)
     if twin:
-        assert metrics["room_condensation_corrections"] < 32
+        # With the neighbouring temperatures frozen both modes took 14 corrections.
+        assert metrics["room_condensation_corrections"] <= 8
         rates = {e["surface"]: e["kg_s"] for e in films}
         np.testing.assert_allclose(rates["surface"], rates["north"], rtol=0, atol=1e-12)
     assert np.all(x <= humidity_ratio_from_rh(t, 100))
     drain = event_rates(bulk + films, len(x), "kg_s")
     np.testing.assert_allclose(36 * np.diff(x, prepend=.020) / DT,
                                M * (.024 - x) - drain, atol=3e-9)
+    room = M*1006*(32.-t) - 1e6*np.diff(t, prepend=25.)/DT + event_rates(bulk, len(x), "latent_W")
+    if moist:
+        vapour = x*(2500800. + 1846.*t)
+        room += M*(.024*(2500800. + 1846.*32.) - vapour)
+        room -= 36.*np.diff(vapour, prepend=.020*(2500800. + 1846.*25.))/DT
+        room -= event_rates(bulk, len(x), "kg_s")*(2500800. + 1846.*t)
     for key, ua in surfaces.items():
         rate = event_rates([e for e in films if e["surface"] == key], len(x), "kg_s")
         ts = read("thermal_temperature_layer", key)
+        room += ua*(ts-t)
+        if moist:
+            room -= rate*(2500800. + 1846.*ts)
         predicted = ua / 1006 * np.maximum(0., x - humidity_ratio_from_rh(ts, 100))
         np.testing.assert_allclose(rate, predicted, atol=3e-10)
         if twin and key != "wall":
             residual = ua*(t-ts) + 10.*(24.-ts) + rate*(2500800.-2366.8*ts)
             np.testing.assert_allclose(residual, 0., atol=3e-4)
+    np.testing.assert_allclose(room, 0., atol=.001)
 
 
 @pytest.mark.parametrize("dt", [60, 3600])

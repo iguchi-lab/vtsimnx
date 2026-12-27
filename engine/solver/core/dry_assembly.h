@@ -56,20 +56,6 @@ struct DryAssembly {
     // factor survive while every heat edge is unchanged. Rows touching air
     // carry the current humidity and are assembled on each trial.
     std::shared_ptr<DryWallCache> wetWalls;
-    // Air-capacity edges in graph order; fixed for one network revision.
-    std::vector<Edge> airEdges;
-    std::uint64_t airRevision = 0;
-    bool airIndexed = false;
-    const std::vector<Edge>& airCapacityEdges(const Graph& tg, std::uint64_t revision) {
-        if (!airIndexed || airRevision != revision) {
-            airEdges.clear();
-            for (auto e : tg.edges())
-                if (thermal_edge_physics::isAirCapacityEdge(tg,e)) airEdges.push_back(e);
-            airRevision = revision;
-            airIndexed = true;
-        }
-        return airEdges;
-    }
 
     void indexTemperatureRows(const Graph& tg, const Graph& vg, const std::vector<bool>& touchesVent) {
         row.assign(tg.vertexCount(), -1);
