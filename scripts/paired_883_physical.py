@@ -76,7 +76,7 @@ def run(model, data, exe, root):
             row["control_cost"]["auto_hvac"]=m["auto_hvac"]
         row["steps"] = m["solve_timesteps"]
         row["completed"] = row["steps"] == 9168
-        row["ceres_calls"] = pressure_counts(m, require_no_ceres=True)["pressure_ceres_calls"]
+        pressure_counts(m, require_no_ceres=True)
         row["loop_seconds"] = next(t["duration_ms"]/1000 for t in meta["timings"] if t["name"]=="runSimulationLoop")
         art = root / meta["artifact_dir"]
         schema = json.loads((art/"schema.json").read_bytes())["series"]
@@ -144,7 +144,7 @@ def run(model, data, exe, root):
                          and all(math.isfinite(v) for v in [*balances,coil,ss,ae,over])
                          and not(over or ss or ae or scheduled_off_load or coil>.1
                                  or any(v>limit for v,limit in zip(balances,(.01,1e-8,1e-6))))
-                         and row["ceres_calls"]==0)
+                         )
         # Entire non-time solver metrics and independent audits are compared below,
         # not just room temperature or annual electricity.
         semantic = dict(metrics=metrics_without_time(m),audit=a)
