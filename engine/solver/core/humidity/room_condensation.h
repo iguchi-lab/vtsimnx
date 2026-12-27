@@ -28,6 +28,10 @@ class RoomCondensation {
     HumiditySolverContext& linear;
     bool enthalpy;
     std::vector<Drain> drains;
+    // Modified Newton within one timestep attempt. Retain only the thermal
+    // part for a stable set of drains, never trial states or residuals.
+    std::vector<Drain*> thermalDrains;
+    Eigen::MatrixXd temperatureSlope;
     // Retain the original acceptance check before extending a slow solve (#342).
     static constexpr unsigned firstBudget = 32;
     static constexpr unsigned maxCorrections = 2 * firstBudget;
@@ -137,9 +141,25 @@ private:
             archenv::vapor_latent_heat(graph[d.site].current_t) / conductance;
     }
 
+    bool buildTemperatureResponse(const Graph& graph, const SimulationConstants& c,
+                                const std::vector<Drain*>& active, const Eigen::MatrixXd& water,
+                                const std::vector<Eigen::Index>& column);
+
     bool addTemperatureResponse(const Graph& graph, const SimulationConstants& c,
                                 const std::vector<Drain*>& active, const Eigen::MatrixXd& water,
-                                const std::vector<Eigen::Index>& column, Eigen::MatrixXd& jac) const;
+                                const std::vector<Eigen::Index>& column, Eigen::MatrixXd& jac) {
+        // Films have a positive transfer resistance. The first projected
+        // update tests whether a bulk constraint (zero resistance) binds.
+        if (thermalDrains != active) {
+            thermalDrains.clear();
+            if (std::none_of(active.begin(), active.end(), [](auto d) { return d->bindingBulk(); }))
+                return false;
+            if (!buildTemperatureResponse(graph, c, active, water, column)) return false;
+            thermalDrains = active;
+        }
+        jac += temperatureSlope;
+        return true;
+    }
 
     // Bulk condensation responds to the same air temperature that
     // drives every film. Damp the first step until a joint secant is available.
@@ -165,7 +185,7 @@ private:
     }
 
     Eigen::MatrixXd drainJacobian(const Graph& graph, const SimulationConstants& c,
-                                  const std::vector<Drain*>& active) const {
+                                  const std::vector<Drain*>& active) {
         const auto size = static_cast<Eigen::Index>(active.size());
         // All films on the same air node have one water forcing column.
         // Compute the independent columns using the same factored multi-RHS
@@ -192,12 +212,7 @@ private:
         for (Eigen::Index i=0;i<size;++i)
             for (Eigen::Index j=0;j<size;++j)
                 jac(i,j)=response(linear.rowAt(active[i]->air),column[j]);
-        // Films have a positive transfer resistance. The first projected
-        // update tests whether a bulk constraint (zero resistance) binds.
-        // Only then couple the temperatures of all active drains.
-        const bool bulk = std::any_of(active.begin(), active.end(),
-                                      [](auto d) { return d->bindingBulk(); });
-        const bool coupled = bulk && addTemperatureResponse(graph, c, active, response, column, jac);
+        const bool coupled = addTemperatureResponse(graph, c, active, response, column, jac);
         for (Eigen::Index j=0;j<size;++j) {
             const auto& d = *active[j];
             jac(j,j) += drainResponse(graph, d, coupled);
@@ -206,7 +221,7 @@ private:
     }
 
     void solveDrainResponse(const Graph& graph, const SimulationConstants& c,
-                            const std::vector<Drain*>& active, Eigen::VectorXd& delta) const {
+                            const std::vector<Drain*>& active, Eigen::VectorXd& delta) {
         const auto size = static_cast<Eigen::Index>(active.size());
         auto jac = drainJacobian(graph, c, active);
         Eigen::VectorXd errors(size), rates(size);

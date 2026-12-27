@@ -36,11 +36,10 @@ double moistureHeatRhs(const Graph& g, const heat::TopologyCache& topo, Vertex v
 }
 } // namespace
 
-bool RoomCondensation::addTemperatureResponse(
+bool RoomCondensation::buildTemperatureResponse(
         const Graph& graph, const SimulationConstants& c, const std::vector<Drain*>& active,
-        const Eigen::MatrixXd& water, const std::vector<Eigen::Index>& column, Eigen::MatrixXd& jac) const {
-    if (std::none_of(active.begin(), active.end(), [&](auto d) { return graph[d->site].calc_t; }))
-        return true;
+        const Eigen::MatrixXd& water, const std::vector<Eigen::Index>& column) {
+    const auto size = static_cast<Eigen::Index>(active.size());
     auto& ctx = thermal.directTContext();
     const auto& topo = ctx.topology;
     if (!topo.initialized || topo.graphPtr != &graph || topo.topologyRevision != thermal.getTopologyRevision())
@@ -54,8 +53,8 @@ bool RoomCondensation::addTemperatureResponse(
         storage.assign(graph.vertexCount(), 0.);
         heat::addVapourStorageRates(graph, topo, storage);
     }
-    Eigen::MatrixXd rhs = Eigen::MatrixXd::Zero(n, jac.cols());
-    for (Eigen::Index j = 0; j < jac.cols(); ++j) {
+    Eigen::MatrixXd rhs = Eigen::MatrixXd::Zero(n, size);
+    for (Eigen::Index j = 0; j < size; ++j) {
         const auto& d = *active[j];
         const double t = graph[d.site].current_t;
         // Match applyDrainSteps: each outer correction freezes specific
@@ -72,14 +71,12 @@ bool RoomCondensation::addTemperatureResponse(
         }
     }
     if (!heat::solveTemperatureResponse(graph, ctx, c, rhs)) return false;
-    Eigen::MatrixXd response = Eigen::MatrixXd::Zero(jac.rows(), jac.cols());
-    for (Eigen::Index i = 0; i < jac.rows(); ++i) {
+    temperatureSlope.setZero(size, size);
+    for (Eigen::Index i = 0; i < size; ++i) {
         const auto& receiver = *active[i];
         const int row = topo.vertexToParameterIndex[receiver.site];
-        if (row >= 0) response.row(i) = boundarySlope(graph, receiver) * rhs.row(row);
+        if (row >= 0) temperatureSlope.row(i) = boundarySlope(graph, receiver) * rhs.row(row);
     }
-    if (!response.allFinite()) return false;
-    jac += response;
-    return true;
+    return temperatureSlope.allFinite();
 }
 } // namespace core::humidity
