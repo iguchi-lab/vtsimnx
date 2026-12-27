@@ -25,7 +25,6 @@ namespace {
 
 using simulation::AirconIterationAction;
 using simulation::decideAirconIterationAction;
-using simulation::LatentCouplingMode;
 using simulation::detail::CoupledDelta;
 using simulation::detail::InnerCouplingAction;
 using simulation::detail::InnerCouplingEval;
