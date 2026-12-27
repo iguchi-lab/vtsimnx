@@ -2,7 +2,6 @@
 
 #include "aircon/aircon_controller.h"
 #include "aircon/aircon_humidity_control.h"
-#include "simulation_inner_coupling.h"
 #include "core/humidity/humidity_coupling.h"
 #include "core/thermal/thermal_solver_linear_direct.h"
 #include "simulation_context.h"
@@ -143,7 +142,7 @@ std::optional<AcceptedStateSummary> evaluateAcceptedState(
     AcceptedStateSummary summary;
     if (ctx.constants.temperatureCalc && !acceptedThermalConverged(ctx, summary)) return std::nullopt;
     if (ctx.constants.humidityCalc && !acceptedHumidityConverged(ctx, initial, summary)) return std::nullopt;
-    if (simulation::latentCouplingActive(ctx.constants) &&
+    if (ctx.constants.latentCouplingActive() &&
         !acceptedLatentConverged(ctx, heatSources, summary)) return std::nullopt;
     if (ctx.constants.temperatureCalc) {
         const auto tol = ctx.constants.humidityCalc

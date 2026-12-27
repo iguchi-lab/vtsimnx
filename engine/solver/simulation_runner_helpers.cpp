@@ -13,18 +13,6 @@
 
 namespace simulation {
 namespace detail {
-namespace {
-
-inline int activeCouplingStateCount(const SimulationConstants& constants) {
-    int n = 0;
-    if (constants.pressureCalc) ++n;
-    if (constants.temperatureCalc) ++n;
-    if (constants.humidityCalc && constants.moistureCouplingEnabled) ++n;
-    return n;
-}
-
-} // namespace
-
 void convertDoublesToF32(std::vector<float>& dst, const std::vector<double>& src) {
     writeOutputSeries(dst, src.size(), [&](std::size_t i) { return src[i]; });
 }
@@ -53,13 +41,8 @@ TemperatureChange calculateTemperatureChangeByVertex(const Graph& graph, const s
     return change;
 }
 
-bool humidityCouplingActive(const SimulationConstants& constants) {
-    return constants.humidityCalc && constants.moistureCouplingEnabled;
-}
-
-bool needsInnerCoupledIteration(const SimulationConstants& constants) {
-    // 連成対象状態量が2つ以上なら、内側反復で収束させる
-    return activeCouplingStateCount(constants) >= 2;
+bool needsInnerCoupledIteration(const SimulationConstants& c) {
+    return c.pressureCalc + c.temperatureCalc + c.humidityCouplingActive() >= 2;
 }
 
 double couplingPressureTol(const SimulationConstants& constants) {

@@ -62,7 +62,7 @@ static void initializeAttemptHeatSources(simulation::Context& ctx, SeparatedHeat
     captureScheduledHeatSources(ctx.thermal.getGraph(), heatSources);
 
     // 同一 ThermalNetwork に保持した前ステップ潜熱を latent(0) として引き継ぐ
-    if (simulation::latentCouplingActive(ctx.constants) &&
+    if (ctx.constants.latentCouplingActive() &&
         ctx.thermal.carriedHumidityLatent().size() == heatSources.humidityLatent.size()) {
         heatSources.humidityLatent = ctx.thermal.carriedHumidityLatent();
     } else {
@@ -74,7 +74,7 @@ static void commitHeatSources(simulation::Context& ctx, const SeparatedHeatSourc
     // Only scheduled sources survive a step. The previous latent load is
     // already retained separately as the next iteration's initial guess.
     // finish() removes the temporary condensation terms from this schedule.
-    if (simulation::latentCouplingActive(ctx.constants)) {
+    if (ctx.constants.latentCouplingActive()) {
         ctx.thermal.setCarriedHumidityLatent(heatSources.humidityLatent);
         auto& graph = ctx.thermal.getGraph();
         for (auto v : graph.vertices())

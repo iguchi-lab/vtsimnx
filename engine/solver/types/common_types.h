@@ -7,6 +7,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <stdexcept>
 #include <utility>
 #include <vector>
 
@@ -111,6 +112,17 @@ struct SimulationConstants {
     bool pressureCalc;
     bool temperatureCalc;
     bool humidityCalc = false;
+    // Inner iteration and physical feedback are independent. An X solve can
+    // be downstream of PT even when the iteration includes humidity.
+    bool humidityCouplingActive() const {
+        return humidityCalc && moistureCouplingEnabled;
+    }
+    bool latentCouplingActive() const {
+        if (latentCouplingMode == 0) return false;
+        if (latentCouplingMode != 2)
+            throw std::invalid_argument("latent_coupling_mode must be disabled (0) or from_phase_change (2)");
+        return temperatureCalc && humidityCouplingActive();
+    }
     // X feeds back into heat through enthalpy or into pressure through density.
     bool needsCoupledHumidity() const {
         return moistEnthalpyEnabled || (humidityCalc && ventilationMoistDensity);

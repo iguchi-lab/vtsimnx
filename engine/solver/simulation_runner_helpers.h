@@ -113,7 +113,6 @@ struct TemperatureOscillation {
     }
 };
 
-bool humidityCouplingActive(const SimulationConstants& constants);
 bool needsInnerCoupledIteration(const SimulationConstants& constants);
 double couplingPressureTol(const SimulationConstants& constants);
 double couplingTemperatureTol(const SimulationConstants& constants);

@@ -163,7 +163,7 @@ std::optional<DirectReturnCircuit> coolingRow(const Graph& graph, const detail::
 bool coolingEnabled(const Graph& graph, const detail::TopologyCache& topo,
                     const SimulationConstants& constants) {
     return topo.graphPtr == &graph && aircon::capacity::directCapacityEnabled() &&
-           constants.humidityCalc && constants.moistureCouplingEnabled;
+           constants.humidityCouplingActive();
 }
 
 std::optional<Vertex> soleRunningUnit(const Graph& graph, const detail::TopologyCache& topo) {
