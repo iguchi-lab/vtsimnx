@@ -95,12 +95,15 @@ using Mat = Eigen::MatrixXd;
 constexpr double massTol = 1e-9, heatTol = 1e-5;
 
 struct Evaluation {
+    explicit Evaluation(Eigen::Index size, const Mat& thermal = {})
+        : residual(Vec::Zero(size)), jac(Mat::Zero(size,size)), frozen(thermal) {}
+
     Vec residual;
     Mat jac, frozen;
     // Only the evaluation paired with the accepted iterate reaches checkFull.
     // Keep branch order, including parallel and reverse-flow branches.
     std::vector<Flow> flows;
-    double mass, heat;
+    double mass = 0., heat = 0.;
     const char* assemblyFailure = nullptr;
     double coilHeat = 0.;
     bool coolingFeasible = true;
@@ -572,7 +575,8 @@ struct Model {
     // It shares both the flow equations and pressure partials with PTX.
     Evaluation pressureSeed(const Vec& y, const std::vector<double>& humidity, Result& result) const {
         ++result.evaluations;
-        Evaluation out{Vec::Zero(np),Mat::Zero(np,np),{}, {}, INFINITY, 0.};
+        Evaluation out(np);
+        out.mass = INFINITY;
         out.humidity=humidity;
         if (!evaluateFlows(y,out,nullptr)) return out;
         for (std::size_t k=0;k<out.flows.size();++k) {
@@ -883,32 +887,21 @@ struct Model {
         return true;
     }
 
-    void rememberDryHeatEdge(Edge e, Vertex a, Vertex b, const EdgeProperties& ep) {
-        plan.links.push_back({a,b,ep.type,ep.conductance,ep.current_enabled});
-        // Dynamic links must be read after the flow and HRV updates.
-        auto& item = full.constantRows.balanceEdges.emplace_back();
-        item.source = a;
-        item.target = b;
-        item.plainConduction = ep.type == "conductance" && ep.current_enabled;
-        if (item.plainConduction) item.conductance = ep.conductance;
-        else item.edge = e;
-    }
-
     bool assembleHeatEdges() {
         using Type = EdgeProperties::TypeCode;
+        plan.links.reserve(tg.edgeCount());
         // Each parallel edge contributes separately; prepare() sums duplicate entries.
         for (auto e : tg.edges()) {
             const auto& ep = tg[e];
             const auto a = tg.source(e), b = tg.target(e);
             // Wet trials never consume the dry RHS/postprocess cache.
-            if (!water) rememberDryHeatEdge(e,a,b,ep);
-            else plan.wetLinks.push_back({a,b,ep.getTypeCode(),ep.conductance,ep.current_enabled,
-                                          thermal_edge_physics::isAirCapacityEdge(tg,e)});
+            if (!water) full.constantRows.recordBalanceEdge(tg, e, false);
             const auto type = ep.getTypeCode();
+            plan.links.push_back({a, b, ep.conductance, type, ep.current_enabled,
+                                  water && thermal_edge_physics::isAirCapacityEdge(tg,e)});
             if (type == Type::Advection || !ep.current_enabled) continue;
             if (type != Type::Conductance && type != Type::HeatGeneration) return false;
-            const bool storage = moist.enabled && thermal_edge_physics::isAirCapacityEdge(tg,e);
-            plan.addHeatEdge(tg, e, a, b, static_cast<int>(vertexAtRow.size()), storage ? &moist : nullptr);
+            plan.addHeatEdge(tg, e, plan.links.back(), static_cast<int>(vertexAtRow.size()), water ? &moist : nullptr);
         }
 
         return true;
@@ -917,7 +910,7 @@ struct Model {
     void rememberDryControlRows(const std::vector<bool>& extra) {
         for (int i=0; i<nt; ++i) {
             const auto v = vertexAtRow[i];
-            if (plan.coil[v] || extra[v])
+            if (plan.nodes[v].type == VertexProperties::TypeCode::Aircon || extra[v])
                 plan.controlRows.push_back({i,full.A[i],full.colIndices[i]});
         }
     }
@@ -926,8 +919,6 @@ struct Model {
     // matrix. Any changed link, or a humidity term on a wall row, falls back.
     bool refreshWet(ThermalNetwork& net) {
         const auto& row = plan.row;
-        const std::size_t count = tg.edgeCount();
-        if (plan.wetLinks.size() != count || !plan.wetWalls) return false;
         const auto& topo = net.directTContext().topology;
         if (moist.enabled) {
             for (Vertex v : topo.vapourOnlyVertices) if (row[v] >= nt) return false;
@@ -942,20 +933,7 @@ struct Model {
         for (std::size_t i = 0; i < vertexAtRow.size(); ++i)
             plan.resetHeatSource(tg, i, water->appliedPhaseHeat);
         if (moist.enabled) addMoistSources(net);
-        using Type = EdgeProperties::TypeCode;
-        std::size_t k = 0;
-        for (auto e : tg.edges()) {
-            const auto& s = plan.wetLinks[k++];
-            const auto& ep = tg[e];
-            if (s.a != tg.source(e) || s.b != tg.target(e) || s.type != ep.getTypeCode() ||
-                s.enabled != ep.current_enabled) return false;
-            if (s.type == Type::Advection || !s.enabled) continue;
-            if (s.type != Type::HeatGeneration && s.coefficient != ep.conductance) return false;
-            const bool storage = moist.enabled && s.airCapacity;
-            if (storage && row[thermal_edge_physics::airVertexOfCapacityEdge(tg,e)] >= nt) return false;
-            plan.addHeatEdge(tg, e, s.a, s.b, nt, storage ? &moist : nullptr);
-        }
-        return true;
+        return plan.refreshEdges(tg, &moist);
     }
 
     bool rebuild(ThermalNetwork& net, Result& result, const std::vector<bool>& extra) {
@@ -966,7 +944,7 @@ struct Model {
         }
         np = plan.np;
         plan.valid = false;
-        plan.wetLinks.clear();
+        plan.links.clear();
         plan.wetWalls.reset();
         // Clear every numerical row, retaining vector capacity on wet hits.
         if (!initializeAssemblyRows(result)) return false;
@@ -1082,9 +1060,9 @@ struct Model {
 
     bool prepareThermalRows(ThermalNetwork& net, const std::vector<bool>& extra, Result& result) {
         const auto reuse = [&] {
-            if (!water) return plan.matches(vg,tg,extra) && plan.refresh(tg);
-            if (!plan.wetWalls || plan.wetWalls->revision != net.getTopologyRevision() ||
-                !plan.matchesTopology(vg,tg,extra)) return false;
+            if (!plan.matches(vg,tg,extra)) return false;
+            if (!water) return plan.refresh(tg);
+            if (!plan.wetWalls || plan.wetWalls->revision != net.getTopologyRevision()) return false;
             nt = plan.nt;
             return refreshWet(net);
         };
@@ -1498,7 +1476,7 @@ struct Model {
     Evaluation evaluate(const Vec& y, Result& result, double maxNorm=INFINITY) const {
         ++result.evaluations;
         const int size = unknownCount();
-        Evaluation out{Vec::Zero(size), Mat::Zero(size,size), conductance, {}, 0, 0};
+        Evaluation out(size, conductance);
         out.flows.reserve(vg.edgeCount());
         out.residual.segment(np,nt) = conductance * y.segment(np,nt) - load;
         if (!assembleTransport(y,out,result,maxNorm)) {

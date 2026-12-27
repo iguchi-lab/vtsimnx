@@ -13,11 +13,12 @@ struct DryWallCache;
 // Owned by one thermal network. Persistent matching uses indices only.
 // Rebind dynamic balance edges on every pass before using them.
 struct DryAssembly {
+    using Type = EdgeProperties::TypeCode;
     struct Link {
         Vertex a, b;
-        std::string type;
         double coefficient;
-        bool enabled;
+        Type type;
+        bool enabled, airCapacity;
     };
     struct ControlRow {
         int index;
@@ -42,20 +43,18 @@ struct DryAssembly {
     std::vector<std::pair<Vertex, Vertex>> ventilationLinks;
     std::vector<Link> links;
     std::vector<ControlRow> controlRows;
-    std::vector<bool> extra, calculated, layer, coil;
+    struct TemperatureNode {
+        VertexProperties::TypeCode type;
+        bool calculated;
+    };
+    std::vector<TemperatureNode> nodes;
+    std::vector<bool> extra;
     int np = 0;
     bool valid = false;
 
     // Reduced PTX only. Wall rows hold conduction alone, so their matrix and
     // factor survive while every heat edge is unchanged. Rows touching air
     // carry the current humidity and are assembled on each trial.
-    struct WetLink {
-        Vertex a, b;
-        EdgeProperties::TypeCode type;
-        double coefficient;
-        bool enabled, airCapacity;
-    };
-    std::vector<WetLink> wetLinks;
     std::shared_ptr<DryWallCache> wetWalls;
     // Air-capacity edges in graph order; fixed for one network revision.
     std::vector<Edge> airEdges;
@@ -75,13 +74,11 @@ struct DryAssembly {
     void indexTemperatureRows(const Graph& tg, const Graph& vg, const std::vector<bool>& touchesVent) {
         row.assign(tg.vertexCount(), -1);
         for (auto v : tg.vertices()) {
-            calculated.push_back(tg[v].calc_t);
-            layer.push_back(tg[v].type == "layer");
-            coil.push_back(tg[v].type == "aircon");
+            nodes.push_back({tg[v].getTypeCode(), tg[v].calc_t});
             if (tg[v].calc_t || extra[v]) vertexAtRow.push_back(v);
         }
         const auto firstWall = std::stable_partition(vertexAtRow.begin(), vertexAtRow.end(),
-            [&](Vertex v) { return touchesVent[v] || !layer[v]; });
+            [&](Vertex v) { return touchesVent[v] || nodes[v].type != VertexProperties::TypeCode::Layer; });
         nt = static_cast<int>(firstWall - vertexAtRow.begin());
         for (std::size_t i = 0; i < vertexAtRow.size(); ++i)
             row[vertexAtRow[i]] = static_cast<int>(i);
@@ -107,8 +104,7 @@ struct DryAssembly {
                 return false;
         }
         for (auto v : tg.vertices()) {
-            if (calculated[v] != tg[v].calc_t || coil[v] != (tg[v].type == "aircon") ||
-                layer[v] != (tg[v].type == "layer"))
+            if (nodes[v].calculated != tg[v].calc_t || nodes[v].type != tg[v].getTypeCode())
                 return false;
         }
         return true;
@@ -118,27 +114,55 @@ struct DryAssembly {
         return links.size() == tg.edgeCount() && matchesTopology(vg,tg,auxiliary);
     }
 
-    // DirectT assembles net inflow. The reduced equations store the
-    // opposite sign. Cached rows still need every known-temperature term.
-    void addHeatEdge(const Graph& tg, Edge e, Vertex a, Vertex b, int rebuildRows,
-                     const thermal_edge_physics::MoistAssembleContext* moist = nullptr) {
+    // The reduced equations use the opposite sign from DirectT. Keep
+    // diagonal-first insertion so a cache hit and rebuild sum in the same order.
+    void addHeatEdge(const Graph& tg, Edge e, const Link& link, int rebuildRows,
+                     const thermal_edge_physics::MoistAssembleContext* moist) {
+        const auto a = link.a, b = link.b;
         const int ia = row[a], ib = row[b];
-        const bool conduction = tg[e].getTypeCode() == EdgeProperties::TypeCode::Conductance;
-        if (conduction && !moist && ia >= rebuildRows && ib >= rebuildRows) return;
-        if (a == b && !conduction) return; // A source paired with its own sink cancels.
+        const bool storage = moist && moist->enabled && link.airCapacity;
+        if (link.type == Type::Conductance && !storage && ia >= rebuildRows && ib >= rebuildRows) return;
+        if (a == b && link.type == Type::HeatGeneration) return;
         for (Vertex v : {a,b}) {
             const int i = row[v];
             if (i < 0) continue;
-            thermal_edge_physics::assembleEdgeAtNode(tg, e, v, -1.,
-                [&](Vertex col, double coeff) {
-                    const int j = row[col];
-                    if (j < 0) full.b[i] -= coeff * tg[col].current_t;
-                    else if (i < rebuildRows) {
-                        full.A[i].push_back(coeff);
-                        full.colIndices[i].push_back(j);
-                    }
-                }, [&](double rhs) { full.b[i] += rhs; }, moist);
+            const auto add = [&](Vertex col, double coeff) {
+                const int j = row[col];
+                if (j < 0) full.b[i] -= coeff * tg[col].current_t;
+                else if (i < rebuildRows) {
+                    full.A[i].push_back(coeff);
+                    full.colIndices[i].push_back(j);
+                }
+            };
+            if (link.type == Type::Conductance && !storage)
+                thermal_edge_physics::addConductionPair(v, v == a ? b : a, link.coefficient, add);
+            else
+                thermal_edge_physics::assembleEdgeAtNode(tg, e, v, -1., add,
+                    [&](double rhs) { full.b[i] += rhs; }, moist);
         }
+    }
+
+    // PT retains the full matrix, PTX only the wall block. Both must
+    // update boundary loads and reject changed coefficients in graph order.
+    bool refreshEdges(const Graph& tg, const thermal_edge_physics::MoistAssembleContext* moist) {
+        std::size_t k = 0;
+        for (auto e : tg.edges()) {
+            const auto& s = links[k++];
+            const auto& ep = tg[e];
+            if (s.a != tg.source(e) || s.b != tg.target(e) || s.type != ep.getTypeCode()) return false;
+            if (!moist) {
+                auto& balance = full.constantRows.balanceEdges[k-1];
+                if (!balance.plainConduction) balance.edge = e;
+                if (s.type == Type::Advection) continue;
+            }
+            if (s.enabled != ep.current_enabled) return false;
+            if (!s.enabled || s.type == Type::Advection) continue;
+            if (s.type == Type::Conductance && s.coefficient != ep.conductance) return false;
+            if (moist && moist->enabled && s.airCapacity &&
+                row[thermal_edge_physics::airVertexOfCapacityEdge(tg,e)] >= nt) return false;
+            addHeatEdge(tg, e, s, moist ? nt : 0, moist);
+        }
+        return true;
     }
 
     // A single ordered pass on hits preserves the original accumulation
@@ -149,21 +173,7 @@ struct DryAssembly {
             full.colIndices[r.index] = r.columns;
         }
         for (std::size_t i = 0; i < vertexAtRow.size(); ++i) resetHeatSource(tg, i);
-        std::size_t k = 0;
-        for (auto e : tg.edges()) {
-            const auto& s = links[k++];
-            const auto& ep = tg[e];
-            if (s.a != tg.source(e) || s.b != tg.target(e) ||
-                s.type != ep.type) return false;
-            auto& balance = full.constantRows.balanceEdges[k-1];
-            if (!balance.plainConduction) balance.edge = e;
-            if (s.type == "advection") continue;
-            if (s.enabled != ep.current_enabled) return false;
-            if (!s.enabled) continue;
-            if (s.type != "heat_generation" && s.coefficient != ep.conductance) return false;
-            addHeatEdge(tg, e, s.a, s.b, 0);
-        }
-        return true;
+        return refreshEdges(tg, nullptr);
     }
 };
 } // namespace ThermalSolverLinearDirect::detail

@@ -88,6 +88,14 @@ inline AdvectionDestination advectionDestination(const Graph& graph, const EdgeP
     return {sv, !(graph[sv].getTypeCode() == VertexProperties::TypeCode::Aircon && graph[sv].on)};
 }
 
+// One conductance contributes equal and opposite coefficients. The
+// caller chooses the row orientation and order of the two columns.
+template<class Add>
+inline void addConductionPair(Vertex first, Vertex second, double firstCoeff, Add&& add) {
+    add(first, firstCoeff);
+    add(second, -firstCoeff);
+}
+
 // 温度に比例する係数だけを組み立てる（conductance / advection の a0,b0）。
 // 湿りエンタルピーの温度非依存項は assembleMoistConstRhsAtNode 側。
 template <typename AddCoeffOrKnown>
@@ -135,14 +143,7 @@ inline void assembleTemperatureCoeffsAtNode(const Graph& graph,
             }
             return;
         }
-        const double k = ep.conductance;
-        if (sv == v) {
-            addCoeffOrKnown(sv, f * (-k));
-            addCoeffOrKnown(tv, f * (+k));
-        } else {
-            addCoeffOrKnown(sv, f * (+k));
-            addCoeffOrKnown(tv, f * (-k));
-        }
+        addConductionPair(sv, tv, f * (sv == v ? -ep.conductance : ep.conductance), addCoeffOrKnown);
         return;
     }
 

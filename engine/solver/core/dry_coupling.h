@@ -22,10 +22,9 @@ struct TrialMode {
     bool coupled() const { return automatic() || moist() || name == "newton_hvac"; }
     bool useNewton(bool selected) const { return coupled() && (!automatic() || selected); }
     bool retriesBoundary(std::string_view change, bool selected) const {
-        // PT excludes a pure humidity update. PTX also responds to X.
-        if (change.empty()) return false;
-        return moist() || (automatic() && selected &&
-            (change == "onoff" || change == "flow" || change == "condensation"));
+        // Updated coil humidity can change total capacity even at fixed T and flow.
+        // The PT capacity search owns its bracket until it settles.
+        return !change.empty() && (moist() || (automatic() && selected && change != "capacity"));
     }
     std::optional<Method> method() const;
 };

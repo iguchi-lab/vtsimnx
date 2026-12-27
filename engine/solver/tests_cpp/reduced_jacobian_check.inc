@@ -108,7 +108,7 @@ void checkZeroFlowWaterJacobian(VentilationNetwork& vent, ThermalNetwork& therma
     const auto room = thermal.getKeyToVertex().at("R");
     const int p = model.pi[vent.getKeyToVertex().at("R")];
     require(p>=0 && y[p]==0., "zero flow: room pressure");
-    Evaluation base{Vec::Zero(y.size()),Mat::Zero(y.size(),y.size()),model.conductance,{},0.,0.};
+    Evaluation base(y.size(), model.conductance);
     Mat dx;
     require(model.restoreReducedHumidity(y,base,dx,result,INFINITY), "zero flow: water response");
     // The fixture has a gap from the outdoor node into the room.

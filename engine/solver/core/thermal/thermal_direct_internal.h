@@ -133,6 +133,7 @@ struct ConstantRowPlan {
         Edge edge{};
     };
     std::vector<BalanceEdge> balanceEdges;
+    void recordBalanceEdge(const Graph& graph, Edge edge, bool moist);
 
     bool matches(std::size_t rows, std::uint64_t sig, bool moist) const {
         return valid && isConstant.size() == rows && enableSig == sig && moistEnabled == moist;

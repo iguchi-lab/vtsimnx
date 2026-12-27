@@ -615,7 +615,9 @@ void moistWorkspaceReuse(SimulationConstants c) {
               actual.fullHeatResidual == reference.fullHeatResidual &&
               actual.massResidual == reference.massResidual,"retained and fresh wet results");
         const auto& workspace = *thermal.directTContext().moistAssembly;
-        check(workspace.links.empty() && workspace.controlRows.empty() &&
+        check(workspace.links.size() == thermal.getGraph().edgeCount(),
+              "one shared thermal link per edge");
+        check(!thermal.directTContext().dryAssembly && workspace.controlRows.empty() &&
               workspace.full.constantRows.balanceEdges.empty(),
               "wet trial has no dry coefficient/postprocess cache");
         if (!rowStorage) rowStorage = workspace.row.data();
@@ -714,12 +716,14 @@ void moistWallReuse(SimulationConstants c) {
 // controller law and audit the room and coil balances independently.
 void moistDuctFan(SimulationConstants c) {
     const TrialMode pt("auto_hvac"), ptx("newton_moist_coupled");
-    for (auto change : {"onoff", "flow", "condensation"}) {
+    for (auto change : {"onoff", "flow", "condensation", "humidity"}) {
         check(pt.retriesBoundary(change,true) && !pt.retriesBoundary(change,false) &&
               ptx.retriesBoundary(change,false), "retry respects timestep selection");
     }
-    check(!pt.retriesBoundary("humidity",true) && ptx.retriesBoundary("humidity",false) &&
-          !ptx.retriesBoundary("",true), "only PTX responds to a water-only change");
+    check(!pt.retriesBoundary("capacity",true) && ptx.retriesBoundary("capacity",false),
+          "PT preserves the outer capacity search");
+    check(!pt.retriesBoundary("",true) &&
+          !ptx.retriesBoundary("",true), "unchanged boundaries preserve sequential recovery");
     c.humidityCalc=c.moistEnthalpyEnabled=c.moistureCouplingEnabled=true;
     c.temperatureRelaxation=c.humidityRelaxation=1.;
     c.latentCouplingMode=0;
