@@ -1706,7 +1706,7 @@ bool seedPressure(const Model& model, Vec& y, const std::vector<double>& humidit
     return true;
 }
 
-bool improve(const Model& model, Vec& y, Evaluation& ev, Result& result, int& iteration) {
+bool improve(const Model& model, Vec& y, Evaluation& ev, Result& result, int& iteration, int budget = 100) {
     const int size=static_cast<int>(y.size());
     const Vec d=newtonStep(ev,size);
     if (!d.size()) {
@@ -1715,7 +1715,7 @@ bool improve(const Model& model, Vec& y, Evaluation& ev, Result& result, int& it
         // unanchored. Recover the pressure block, not the full state,
         // and reassemble using the same Newton iteration budget.
         int used=0;
-        const bool initialized=seedPressure(model,y,ev.humidity,result,used,std::min(32,100-iteration));
+        const bool initialized=seedPressure(model,y,ev.humidity,result,used,std::min(32,budget-iteration));
         iteration+=std::max(0,used-1);
         if (!initialized) return false;
         ev=model.evaluate(y,result);
@@ -2057,7 +2057,8 @@ static bool supportsTrial(const SimulationConstants& c, Method method, bool duct
 static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
                const SimulationConstants& constants, Method method, NewtonProfile* profile, bool solveDuct = false,
                bool refresh = false, HumidityNetwork* humidity = nullptr,
-               const std::vector<double>* appliedPhaseHeat = nullptr, bool* controlOnly = nullptr) {
+               const std::vector<double>* appliedPhaseHeat = nullptr, bool* controlOnly = nullptr,
+               bool retryHumidity = false, int budget = 100) {
     Result result;
     const auto reject = [&](const char* reason) {
         result.rejection = reason;
@@ -2066,7 +2067,7 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
     const bool coupled = method == Method::CoupledNewton;
     // For sensible heat with fixed density the X block is downstream of P,T.
     // Eliminate X inside Newton whenever pressure or heat depends on it.
-    const bool eliminateWater = constants.needsCoupledHumidity();
+    const bool eliminateWater = constants.needsCoupledHumidity() || retryHumidity;
     if (!supportsTrial(constants,method,solveDuct)) return reject("unsupported_mode");
     auto& graph = vent.getGraph();
     const bool direct = isDirectMethod(method);
@@ -2099,9 +2100,9 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
         ev.flows.size()==graph.edgeCount() &&
         ev.residual.head(np).allFinite() &&
         ev.residual.head(np).lpNorm<Eigen::Infinity>()>massTol &&
-        seedPressure(model,y,model.water->base,result,initialized,32))
+        seedPressure(model,y,model.water->base,result,initialized,std::min(32,budget)))
         ev=model.evaluate(y,result);
-    for (int it=initialized; it<=100; ++it) {
+    for (int it=initialized; it<=budget; ++it) {
         result.iterations = it;
         result.massResidual = ev.mass;
         result.heatResidual = ev.heat;
@@ -2116,13 +2117,28 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
             }
             if (!model.checkFull(y,ev,result,direct)) return reject("full_balance");
             TrialCandidate candidate{model, y, ev, result, controlOnly};
-            if (direct && !candidate.verifyDirect(constants)) return result;
+            if (direct && !candidate.verifyDirect(constants)) {
+                // A frozen humidity estimate may overstate the total coil
+                // capacity at an otherwise feasible temperature setpoint.
+                // Verify the same setpoint with the reduced water system.
+                if (coupled && !solveDuct && !eliminateWater && result.rejection &&
+                    std::string_view(result.rejection)=="rac_capacity" &&
+                    supportsWaterElimination(constants) && eligibleMoistState(thermal) && it<budget) {
+                    if (controlOnly) *controlOnly=false;
+                    auto next=solveTrial(vent,thermal,constants,method,profile,false,false,
+                            humidity,appliedPhaseHeat,controlOnly,true,budget-it);
+                    next.evaluations+=result.evaluations;
+                    next.iterations+=it;
+                    return next;
+                }
+                return result;
+            }
             if (direct && profile) profile->enter(NewtonProfile::Commit);
             candidate.commit(vent, thermal, constants, method, refresh);
             return result;
         }
-        if (it == 100) break;
-        if (!improve(model,y,ev,result,it)) {
+        if (it == budget) break;
+        if (!improve(model,y,ev,result,it,budget)) {
             // An infeasible setpoint may require an invalid outlet
             // temperature. A bounded trial must still prove unmet demand.
             ductTrial.failedSetpoint = true;
