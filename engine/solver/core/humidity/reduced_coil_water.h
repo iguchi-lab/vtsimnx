@@ -2,7 +2,7 @@
 
 #include "core/humidity/coil_boundary.h"
 #include "aircon/aircon_tolerances.h"
-#include "core/thermal/thermal_moist_air.h"
+#include "core/thermal/moist_transport_jacobian.h"
 #include <Eigen/LU>
 
 namespace core::humidity {
@@ -47,18 +47,19 @@ inline bool coilThermalMassPartials(CoilPartials& result, const VertexProperties
 // Heating is passthrough: supplyX=x and supply=CoilPartials{}.
 inline CoilPartials coilEnthalpyPartials(double inlet, double outlet, double x,
         double supplyX, double mass, const CoilPartials& supply, bool heating=false) {
-    const double sign = heating ? -1. : 1.;
-    const double dh = sign * (thermal_moist_air::moistAirEnthalpy(inlet,x) -
-                              thermal_moist_air::moistAirEnthalpy(outlet,supplyX));
+    // Use the PTX transport law per unit mass. Apply mass only after
+    // eliminating outlet X, preserving cancellation on a dry coil.
+    const auto h = thermal_moist_air::linearizeTransport(inlet,x,outlet,supplyX,1.);
+    const double sign = heating ? 1. : -1.;
+    const double dh = sign*h.dMass;
     if (!(mass >= archenv::DENSITY_DRY_AIR*archenv::FLOW_RATE_MIN && dh > 0.))
         return {0.,0.,0.,0.};
-    const double hxIn = archenv::vapor_enthalpy(inlet);
-    const double hxOut = archenv::vapor_enthalpy(outlet);
+    const double signedMass = sign*mass;
     return {
-        sign*mass*(thermal_moist_air::moistAirCp(x)-hxOut*supply.dInT),
-        -sign*mass*(thermal_moist_air::moistAirCp(supplyX)+hxOut*supply.dOutT),
-        sign*mass*(hxIn-hxOut*supply.dInX),
-        dh-sign*mass*hxOut*supply.dMass
+        signedMass*(h.dSourceT+h.dTargetX*supply.dInT),
+        signedMass*(h.dTargetT+h.dTargetX*supply.dOutT),
+        signedMass*(h.dSourceX+h.dTargetX*supply.dInX),
+        dh+signedMass*h.dTargetX*supply.dMass
     };
 }
 

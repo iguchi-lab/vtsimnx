@@ -48,6 +48,7 @@ vtsimnx が解く方程式と、その解き方を数学の側から説明しま
 | [二室の熱回路で学ぶ空調MCP](../../tutorials/math_solver/01_two_room_mcp.ipynb) | 1 Newton法、4 MCP、5 線形方程式、6 反復法 | 温度感度と射影Jacobianを導出し、両解法の反復・熱流・熱収支・時間を比較する |
 | [Newton法：接線・Jacobian・直線探索・収束性](../../tutorials/math_solver/02_newton.ipynb) | 1 Newton法 | 一室・二室の圧力計算、2次収束、初期値、Armijo条件と失敗例を確認する |
 | [Gauss–Newton法・LM法](../../tutorials/math_solver/03_gauss_newton_lm.ipynb) | 2 Gauss–Newton法とLM法 | QR・減衰・試行の採否・圧力の基準・最小二乗と物理合否を比較する |
+| [PTX行列](../../tutorials/math_solver/04_ptx.ipynb) | 3 PTX 行列 | 同時・逐次更新と壁温・絶対湿度の消去を比較する |
 
 いずれもColabのCPUランタイムで実行でき、vtsimNX本体・engine・APIキーは不要です。二室MCPでは外気温・室間コンダクタンス・暖冷房能力、Newton法では外気側圧力・開口面積・初期値、GN/LM法ではそれらとLMの初期減衰を変えて試せます。
 

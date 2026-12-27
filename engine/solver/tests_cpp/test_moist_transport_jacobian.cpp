@@ -183,11 +183,41 @@ void exerciseAssembly(double q, double dt, bool injection, int storage) {
         }
     }
 }
+// Check each physical partial before combining it with reduced sensitivities.
+// An error in one column can otherwise cancel another along a single direction.
+void exerciseCoilPartials(bool limited, double tin, double xin, double tout, double xout, double mass) {
+    const std::array<double,5> state{tin,xin,tout,xout,mass};
+    const auto duty = limited
+        ? thermal_moist_air::linearizeTransport(tin,xin,tout,xout,mass)
+        : thermal_moist_air::linearizeSensible(tin,xin,tout,xout,mass);
+    const auto reference = [limited](const std::array<double,5>& z) {
+        const auto [ti,xi,to,xo,m] = z;
+        const double sensible = archenv::air_specific_heat((xi+xo)/2.) * (to-ti);
+        const double latent = (xo-xi) * archenv::vapor_enthalpy((ti+to)/2.);
+        return m * (limited ? sensible + latent : sensible);
+    };
+    check(duty.residualW, reference(state));
+    const std::array<double,5> partials{
+        duty.dSourceT,duty.dSourceX,duty.dTargetT,duty.dTargetX,duty.dMass};
+    constexpr std::array<double,5> steps{1e-3,1e-6,1e-3,1e-6,1e-6};
+    for (std::size_t col=0; col<state.size(); ++col) {
+        auto plus=state, minus=state;
+        plus[col]+=steps[col];
+        minus[col]-=steps[col];
+        check(partials[col], (reference(plus)-reference(minus))/(2*steps[col]));
+    }
+}
 } // namespace
 
 int main() {
     // A reduced direction affects both humidity boundaries and fan mass.
     for (bool limited : {false,true}) {
+        for (double mass : {0.0001, 0.2}) {
+            exerciseCoilPartials(limited, 28., .015, 15., .010, mass);
+            exerciseCoilPartials(limited, 28., .006, 15., .006, mass);
+            exerciseCoilPartials(limited, 18., .006, 34., .006, mass);
+            exerciseCoilPartials(limited, 22., .012, 22., .006, mass);
+        }
         auto duty = [limited](double z) {
             const double ti=28.+z, to=15.-.3*z, xi=.015+.001*z, xo=.010-.0002*z, m=.2+.01*z;
             return limited ? thermal_moist_air::linearizeTransport(ti,xi,to,xo,m)
