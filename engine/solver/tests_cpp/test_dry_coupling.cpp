@@ -42,6 +42,40 @@ EdgeProperties edge(std::string kind, std::string from, std::string to, double h
     return e;
 }
 
+void volumeDutyDerivatives(SimulationConstants c) {
+    // Compare the assembled gradient with the independent scalar control
+    // law, including the hydrostatic pressure change at both fan ports.
+    auto fan = edge("fan","A","B",1.7);
+    fan.h_to=.35;
+    fan.p_max_rated=100.; fan.p1_rated=40.; fan.q_max_rated=.3; fan.q1_rated=.18;
+    for (bool moist : {false,true}) for (bool fixed : {false,true}) {
+        c.ventilationMoistDensity=moist;
+        ventilation::flow_curve::applySimulationTuning(c);
+        fan.has_prescribed_vol=fixed;
+        fan.current_vol=.16;
+        for (double outlet : {13.,36.}) {
+            const std::array<double,4> point{5.,26.,outlet,.79};
+            const auto flow=[&](const auto& y) {
+                return branchFlow(fan,y[0],0.,y[1],y[2],.016,.009,y[3]);
+            };
+            const auto scalar=[&](const auto& y) {
+                return thermal_moist_air::signedSensibleHeatW(y[1],.016,y[2],.009,flow(y).volume,false);
+            };
+            const auto f=flow(point);
+            const auto q=volumeSensibleDuty(f,fan,point[1],point[2],.016,.009);
+            check(f.volume>0. && std::abs(q.watts-scalar(point))<1e-9,"PT sensible demand");
+            const double jac[]={q.dPressure,q.dInletT,q.dOutletT,q.dSpeed};
+            for (int j=0;j<4;++j) {
+                constexpr double h=1.e-5;
+                auto plus=point,minus=point;
+                plus[j]+=h; minus[j]-=h;
+                const double fd=(scalar(plus)-scalar(minus))/(2.*h);
+                check(std::abs(jac[j]-fd)<1e-6+1e-7*std::abs(fd),"PT volume duty derivative");
+            }
+        }
+    }
+}
+
 void derivatives() {
     for (std::string kind : {"simple_opening","gap","fan","pressure_loss"}) {
         auto e = edge(kind,"A","B",1.7);
@@ -1095,6 +1129,8 @@ int main() {
                 zeroFlowWater(c, kind, false, true);
             }
         }
+        ventilation::flow_curve::applySimulationTuning(c);
+        volumeDutyDerivatives(c);
         ventilation::flow_curve::applySimulationTuning(c);
         derivatives();
         hvac(c);

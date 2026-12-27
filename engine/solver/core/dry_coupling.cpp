@@ -42,6 +42,21 @@ struct DryWallCache {
 
 namespace beta_coupling {
 
+VolumeDuty volumeSensibleDuty(const Flow& f, const EdgeProperties& fan,
+                              double inlet, double outlet, double inletX, double outletX) {
+    // The PT control law depends on actual volume. Differentiate its
+    // hydrostatic head directly, avoiding subtraction of density terms.
+    const double rho = archenv::DENSITY_DRY_AIR * f.ratio;
+    const double cp = archenv::DENSITY_DRY_AIR * archenv::SPECIFIC_HEAT_AIR;
+    const double k = cp * (outlet - inlet);
+    const auto buoyancy = [&](double t, double h, double x) {
+        return f.dp/rho * archenv::GRAVITY * h * ventilation::pressureDensity(t,x)/(t+273.15);
+    };
+    return {k*f.volume, k*f.dp/rho, k*(f.speed/rho),
+            -cp*f.volume + k*buoyancy(inlet,fan.h_from,inletX),
+             cp*f.volume - k*buoyancy(outlet,fan.h_to,outletX)};
+}
+
 Flow branchFlow(const EdgeProperties& e, double ps, double pt, double ts, double tt,
                 double xs, double xt, double fanSpeed) {
     using FlowCalculation::FlowLaw;
@@ -1227,19 +1242,41 @@ struct Model {
                     -trial->heat.dMass,-trial->heat.dInT,-trial->heat.dOutT,0.,0.};
     }
 
-    // Q - sign * m * (h_out - h_in). The mass, T and X terms all
-    // belong to the same row, including at a projected capacity limit.
-    void assembleMassDuty(const Vec& y, Evaluation& out, const Duty& heat, const Mat* dx) const {
-        const auto [a,b]=plan.ventilationLinks[duct->branch];
+    // Keep the summation order of each physical row. Heat transport adds
+    // humidity before flow, equipment adds it after the fixed-mass terms.
+    void addTransportHumidity(Evaluation& out, int row, std::size_t k, const Duty& heat,
+                              double factor, const Mat* dx) const {
+        const auto [a,b]=plan.ventilationLinks[k];
+        addReducedHumidityColumn(out,dx,row,plan.thermalIndex[a],factor*heat.dSourceX);
+        addReducedHumidityColumn(out,dx,row,plan.thermalIndex[b],factor*heat.dTargetX);
+    }
+
+    // Projected total duty and running sensible demand share the same
+    // control row. PT uses actual volume, PTX uses dry-air mass flow.
+    void assembleDuty(const BranchState& state, const Vec& y, Evaluation& out,
+                      const Duty& total, const Mat* dx) const {
+        const auto& [a,b,ta,tb]=state;
         const int q=np+nt;
         const double factor=-duct->sign;
-        out.residual[q]=y[q]+factor*heat.residualW;
+        const auto& f=out.flows[duct->branch];
         out.jac(q,q)=1.;
+        if (!duct->limited && !water) {
+            const auto heat=volumeSensibleDuty(f,vg[duct->fan],ta,tb,vg[a].current_x,vg[b].current_x);
+            out.residual[q]=y[q]+factor*heat.watts;
+            if (pi[a]>=0) out.jac(q,pi[a])=factor*heat.dPressure;
+            if (pi[b]>=0) out.jac(q,pi[b])=-factor*heat.dPressure;
+            out.jac(q,q+1)=factor*heat.dSpeed;
+            out.jac(q,np+ti[a])=factor*heat.dInletT;
+            out.jac(q,np+ti[b])=factor*heat.dOutletT;
+            return;
+        }
+        const auto heat=duct->limited ? total : thermal_moist_air::linearizeSensible(
+            ta,humidityAt(out,plan.thermalIndex[a]),tb,humidityAt(out,plan.thermalIndex[b]),f.mass);
+        out.residual[q]=y[q]+factor*heat.residualW;
         addFlowColumns(out.jac,q,duct->branch,factor*heat.dMass,out,dx);
         out.jac(q,np+ti[a])+=factor*heat.dSourceT;
         out.jac(q,np+ti[b])+=factor*heat.dTargetT;
-        addReducedHumidityColumn(out,dx,q,plan.thermalIndex[a],factor*heat.dSourceX);
-        addReducedHumidityColumn(out,dx,q,plan.thermalIndex[b],factor*heat.dTargetX);
+        addTransportHumidity(out,q,duct->branch,heat,factor,dx);
     }
 
     // Projection of the command onto the fan speed range. Both the dry and
@@ -1250,28 +1287,6 @@ struct Model {
         out.residual[s]=duct->rated*y[s]-fan.load;
         out.jac(s,s)=duct->rated;
         out.jac(s,q)=-fan.slope;
-    }
-
-    void assembleVolumeDuty(const BranchState& state, const Vec& y, Evaluation& out,
-                            const Flow& f) const {
-        const auto& [a,b,ta,tb]=state;
-        const int i=pi[a], j=pi[b], q=np+nt, s=q+1;
-        const auto& fan=vg[duct->fan];
-        const double rho=archenv::DENSITY_DRY_AIR*f.ratio;
-        // Match coilSignedSensibleHeatW (reference density times
-        // volumetric flow). Network mass transport still uses rho.
-        const double cp = duct->sign * archenv::DENSITY_DRY_AIR * archenv::SPECIFIC_HEAT_AIR;
-        const double k = cp*(tb-ta);
-        out.residual[q] = y[q] - k*f.volume;
-        out.jac(q,q) = 1.;
-        out.jac(q,s) = -k*(f.speed/rho);
-        if (i >= 0) out.jac(q,i) = -k*f.dp/rho;
-        if (j >= 0) out.jac(q,j) =  k*f.dp/rho;
-        const auto buoyancy = [&](double t, double h, double x) {
-            return f.dp/rho * archenv::GRAVITY * h * ventilation::pressureDensity(t,x)/(t+273.15);
-        };
-        out.jac(q,np+ti[a]) = cp*f.volume - k*buoyancy(ta,fan.h_from,vg[a].current_x);
-        out.jac(q,np+ti[b]) = -cp*f.volume + k*buoyancy(tb,fan.h_to,vg[b].current_x);
     }
 
     // Pressure, heat, moisture and equipment rows share dm/d(P,T,X,speed).
@@ -1301,12 +1316,10 @@ struct Model {
 
         const int to=heatReceiver(a,b,f);
         if (to<0) return;
-        const auto av=plan.thermalIndex[a], bv=plan.thermalIndex[b];
         const auto heat=branchHeat(out,a,b,ta,tb,f.mass);
         const int row=np+to;
         out.residual[row]+=heat.residualW;
-        addReducedHumidityColumn(out,sensitivity,row,av,heat.dSourceX);
-        addReducedHumidityColumn(out,sensitivity,row,bv,heat.dTargetX);
+        addTransportHumidity(out,row,k,heat,1.,sensitivity);
         addFlowColumns(out.jac,row,k,heat.dMass,out,sensitivity);
         if (ti[a]>=0) out.frozen(to,ti[a])+=heat.dSourceT;
         if (ti[b]>=0) out.frozen(to,ti[b])+=heat.dTargetT;
@@ -1449,14 +1462,7 @@ struct Model {
         const auto heat=coilDuty(state,out,f.mass);
         if (!heat || !std::isfinite(heat->residualW)) return false;
         out.coilHeat=duct->sign*heat->residualW;
-        if (duct->limited) assembleMassDuty(y,out,*heat,sensitivity);
-        else if (!sensitivity) assembleVolumeDuty(state,y,out,f);
-        else {
-            const auto& [a,b,ta,tb]=state;
-            const auto sensible=thermal_moist_air::linearizeSensible(
-                ta,humidityAt(out,plan.thermalIndex[a]),tb,humidityAt(out,plan.thermalIndex[b]),f.mass);
-            assembleMassDuty(y,out,sensible,sensitivity);
-        }
+        assembleDuty(state,y,out,*heat,sensitivity);
         return true;
     }
 
