@@ -69,7 +69,7 @@ curl -sS http://127.0.0.1:8000/ping
 
 ### 3) サンプルを動かす
 
-[計算チュートリアル](tutorials/README.md): 操作・モデル構築編の18教材で換気・熱・湿気・空気質・空調を学べます。[数理・ソルバー編](tutorials/math_solver/README.md)では、engine不要の二室MCP・Newton法・GN/LM法・PTX行列教材で、感度行列・Jacobian・反復過程・収束性を確認できます。
+[計算チュートリアル](tutorials/README.md): 操作・モデル構築編の18教材で換気・熱・湿気・空気質・空調を学べます。[数理・ソルバー編](tutorials/math_solver/README.md)では、engine不要の二室MCP・Newton法・GN/LM法・PTX行列・線形方程式の教材で、感度行列・Jacobian・反復過程・収束性を確認できます。
 
 ```bash
 python examples/run_calc_minimal.py

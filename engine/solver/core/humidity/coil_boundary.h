@@ -122,6 +122,18 @@ std::optional<CoilBoundary> solveCoilWaterRoot(Vertex ac, double outlet,
     return {};
 }
 
+// A retained wet boundary can artificially depress return X.
+// Test the mixing equilibrium s = x0 + gain*(s-s0) before release.
+template<class Coil>
+std::optional<CoilBoundary> dryCoilBoundary(Vertex ac, double s0, double x0,
+                                             double gain, Coil coil) {
+    const double supply = s0 + (x0-s0)/(1.-gain);
+    if (!(supply >= 0.) || !std::isfinite(supply)) return {};
+    const auto trial = coil(supply);
+    if (trial.condensationRateKgPerS != 0. || trial.supplyX != supply) return {};
+    return CoilBoundary{ac, supply, 0.};
+}
+
 inline bool validCoilReturn(const Graph& graph, const HumidityNetworkTerms& terms,
                             const HumiditySolverContext& ctx, Vertex ac) {
     const auto [inlet, mass] = terms.inflow[ac].front();
@@ -143,15 +155,11 @@ inline std::optional<CoilBoundary> coolingCoilBoundary(
     };
     const double s0 = ctx.xSolved[ac], x0 = ctx.xSolved[inlet];
     const auto first = coil(x0);
-    // Release a previously wet boundary as soon as the forward coil is dry.
-    // The rebuilt mixing row solves the actual supply X. The controller
-    // still checks every coil at the new joint state before acceptance.
-    if (first.condensationRateKgPerS == 0. && ctx.rowIndex(ac) < 0 && first.supplyX == x0)
-        return CoilBoundary{ac, x0, 0.};
-    if (!(first.condensationRateKgPerS > 0) ||
-        std::abs(first.supplyX - s0) <= 1e-11) return {};
+    const bool dry = first.condensationRateKgPerS == 0. && first.supplyX == x0;
+    if (dry ? ctx.rowIndex(ac) >= 0 : std::abs(first.supplyX - s0) <= 1e-11) return {};
     const auto response = coilWaterResponse(graph,terms,ctx,ac,inlet,constants.timestep,backsolve);
     if (!response) return {};
+    if (dry) return dryCoilBoundary(ac,s0,x0,response->gain,coil);
     return solveCoilWaterRoot(ac,n.current_t,s0,x0,response->gain,first,coil,[&](double supply) {
         return validWetCoilOutlets(graph,terms,ctx,ac,response->response,response->scale,supply-s0);
     });
