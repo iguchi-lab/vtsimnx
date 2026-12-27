@@ -165,12 +165,12 @@ int main() {
     solve(net, constants);
     expectNear(temperatureOf(net, "N"), 20.0, kTol, "initial solve: N follows K");
     expectTrue(ctx.sparseLu.analyzed || ctx.chol.analyzed, "initial solve analyzes the pattern");
-    expectTrue(ctx.sparseLu.factorized || ctx.chol.factorized, "initial solve factorizes");
+    expectTrue(ctx.sparseLu.factorized || ctx.chol.ready(), "initial solve factorizes");
     expectTrue(ctx.solutionReuse.valid, "initial solve stores the solution for reuse");
     const std::uint64_t pattern0 = ctx.stats.patternRebuild;
     const std::uint64_t factor0 = ctx.stats.luFactorize + ctx.stats.cholFactorize;
     const bool hadLu = ctx.sparseLu.factorized;
-    const bool hadChol = ctx.chol.factorized;
+    const bool hadChol = ctx.chol.ready();
 
     // ------------------------------------------------------------
     // RhsOnly: 解の再利用だけを捨て、記号解析と因子は残す
@@ -181,7 +181,7 @@ int main() {
     expectTrue(!ctx.postprocessReuse.valid, "RhsOnly drops postprocess reuse");
     expectEqU64(ctx.topology.rhsCoeffSig, 0, "RhsOnly drops RHS precompute");
     expectTrue(ctx.sparseLu.analyzed || ctx.chol.analyzed, "RhsOnly keeps the symbolic analysis");
-    expectTrue(ctx.sparseLu.factorized == hadLu && ctx.chol.factorized == hadChol,
+    expectTrue(ctx.sparseLu.factorized == hadLu && ctx.chol.ready() == hadChol,
                "RhsOnly keeps the factorization");
     solve(net, constants);
     expectNear(temperatureOf(net, "N"), 30.0, kTol, "RhsOnly: solve sees the new RHS");
@@ -195,7 +195,7 @@ int main() {
     expectTrue(!ctx.solutionReuse.valid, "Values drops solution reuse");
     expectTrue(ctx.sparseLu.analyzed || ctx.chol.analyzed, "Values keeps the symbolic analysis");
     expectTrue(!ctx.sparseLu.factorized, "Values drops the LU factors");
-    expectTrue(!ctx.chol.factorized, "Values drops the Cholesky factors");
+    expectTrue(!ctx.chol.ready(), "Values drops the Cholesky factors");
     expectEqU64(ctx.lastCoeffSig, 0, "Values drops the last coefficient signature");
     solve(net, constants);
     expectNear(temperatureOf(net, "N"), 30.0, kTol, "Values: solve is unchanged");
@@ -212,7 +212,7 @@ int main() {
     expectTrue(!ctx.solutionReuse.valid, "Pattern drops solution reuse");
     expectTrue(!ctx.sparseLu.analyzed, "Pattern drops the symbolic analysis");
     expectTrue(!ctx.chol.analyzed, "Pattern drops the Cholesky analysis");
-    expectTrue(!ctx.sparseLu.factorized && !ctx.chol.factorized, "Pattern drops the factors");
+    expectTrue(!ctx.sparseLu.factorized && !ctx.chol.ready(), "Pattern drops the factors");
     expectTrue(ctx.topology.initialized, "Pattern keeps the topology cache");
     solve(net, constants);
     expectNear(temperatureOf(net, "N"), 15.0, kTol, "Pattern: solve sees the new RHS");

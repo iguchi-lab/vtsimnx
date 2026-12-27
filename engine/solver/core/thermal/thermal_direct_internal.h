@@ -198,11 +198,14 @@ struct SparseLUCache {
 };
 
 struct SparseCholeskyCache {
+    enum class Factor { None, LLT, LDLT };
+    Factor factor = Factor::None;
+    bool ready() const { return factor != Factor::None; }
+
     bool analyzed = false;
     int n = 0;
     size_t nnz = 0;
     std::uint64_t patternHash = 0;
-    bool factorized = false;
     std::uint64_t valueHash = 0;
     bool patternSymmetric = false;
     Eigen::SimplicialLLT<Eigen::SparseMatrix<double>> llt;
@@ -311,7 +314,6 @@ struct DirectTSolverContext {
             ? unconstrainedTemperatureReference[v] : graph[v].current_t;
     }
     Eigen::VectorXd rhsBuffer;
-    std::uint64_t cachedResidualCheckCounter = 0;
 
     DirectTSolverContext() = default;
     ~DirectTSolverContext();

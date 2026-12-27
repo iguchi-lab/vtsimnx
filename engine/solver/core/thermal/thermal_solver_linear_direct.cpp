@@ -149,8 +149,8 @@ bool solveHeatingConstraint(Graph& graph, detail::DirectTSolverContext& ctx,
 std::optional<DirectReturnCircuit> coolingRow(const Graph& graph, const detail::TopologyCache& topo,
                                                Vertex ac) {
     const auto& unit = graph[ac];
-    if ((unit.model != "RAC" && unit.model != "CRIEPI") ||
-        unit.current_mode != AirconRequestedMode::Cooling || unit.in_node != unit.set_node ||
+    if (!aircon::capacity::directRoomUnit(unit) ||
+        unit.current_mode != AirconRequestedMode::Cooling ||
         (unit.control_mode != AirconControlMode::TemperaturePriority &&
          (unit.control_mode != AirconControlMode::HumidityPriority ||
           !coupling_options::constraints().specified()))) return {};
@@ -264,9 +264,21 @@ struct CoolingTrial {
     }
 };
 
+// Differentiate A T = b with respect to a controlled setpoint: A y = e_i.
+// Heating and cooling share the wall factors. Only the RHS is private.
+bool schurSetpointResponse(detail::DirectTSolverContext& ctx, int i, double tolerance,
+                           std::vector<double>& y) {
+    struct ResponseSystem {
+        const std::vector<std::vector<double>>& A;
+        const std::vector<std::vector<int>>& colIndices;
+        Eigen::VectorXd b;
+    } response{ctx.system.A, ctx.system.colIndices, Eigen::VectorXd::Unit(ctx.system.b.size(), i)};
+    return ctx.schur && ctx.schur->solve(response, y, tolerance) && std::abs(y[i] - 1.) <= 1e-8;
+}
+
 bool solveCoolingConstraint(Graph& graph, detail::DirectTSolverContext& ctx,
                             std::vector<double>& t, const SimulationConstants& constants,
-                            std::ostream& log) {
+                            bool useSchur, std::ostream& log) {
     const auto& topo = ctx.topology;
     if (!coolingEnabled(graph, topo, constants)) return false;
     const bool moist = topo.moist.enabled;
@@ -289,16 +301,14 @@ bool solveCoolingConstraint(Graph& graph, detail::DirectTSolverContext& ctx,
         trials.push_back({*row, *coil, target, {}});
     }
     if (trials.empty()) return false;
-    detail::DirectTSolverContext scratch;
     auto solve = [&](int i, std::vector<double>& slope) {
-        auto trial = ctx.system;
-        std::fill(trial.b.begin(), trial.b.end(), 0.);
-        trial.b[i] = 1.;
+        const auto tolerance = effectiveThermalLinearResidualRelativeTolerance(constants);
+        if (useSchur) return schurSetpointResponse(ctx, i, tolerance, slope);
+        // Includes a successful sparse fallback after a failed Schur solve.
         std::string method;
         slope.resize(t.size());
-        return detail::solveSparseDirect(scratch, trial, slope,
-            effectiveThermalLinearResidualRelativeTolerance(constants), log, method) &&
-            std::abs(slope[i]-1.) <= 1e-8;
+        return detail::solveWithCachedFactorization(ctx, Eigen::VectorXd::Unit(t.size(), i),
+            slope, tolerance, log, method) && std::abs(slope[i] - 1.) <= 1e-8;
     };
 
     // Evaluate every projection from the same network snapshot. Discard the
@@ -553,7 +563,7 @@ namespace {
 // Record all reasons even when an earlier condition already prevents reuse.
 bool reusableFactorization(detail::DirectTSolverContext& ctx, size_t n, std::uint64_t coeffSig) {
     const bool analyzed = ctx.sparseLu.analyzed;
-    const bool factorized = ctx.sparseLu.factorized || (ctx.chol.analyzed && ctx.chol.factorized);
+    const bool factorized = ctx.sparseLu.factorized || (ctx.chol.analyzed && ctx.chol.ready());
     const bool sameSize = ctx.sparseLu.n == static_cast<int>(n);
     const bool sameCoefficients = ctx.sparseLu.coeffSig == coeffSig;
     ctx.stats.reuseMissNotAnalyzed += !analyzed;
@@ -781,7 +791,8 @@ void solveTemperaturesLinearDirect(ThermalNetwork& network,
     if (ctx.condensedMode && method != "Schur") method = "Schur-fallback/" + method;
 
     const bool heatLimited = solveHeatingConstraint(graph, ctx, temperatures, constants, logFile);
-    const bool coolLimited = !heatLimited && solveCoolingConstraint(graph, ctx, temperatures, constants, logFile);
+    const bool coolLimited = !heatLimited && solveCoolingConstraint(
+        graph, ctx, temperatures, constants, method == "Schur", logFile);
     const bool outletLimited = heatLimited || coolLimited || limitRacOutlets(graph, ctx, temperatures, constants, logFile);
     if (coolLimited) method += "/cooling-coil";
     else if (outletLimited) method += heatLimited ? "/heating-capacity" : "/RAC-outlet";
@@ -908,19 +919,11 @@ std::optional<double> heatingLiftResponse(ThermalNetwork& network, const std::st
     if (i < 0 || j < 0 || static_cast<size_t>(j) >= n || static_cast<size_t>(i) >= n ||
         static_cast<size_t>(i) >= topo.fixedRowAirconVertex.size() ||
         topo.fixedRowAirconVertex[i] != ac || ctx.system.b[i] != unit.current_pre_temp) return {};
-    // A y = e_room. Only the fixed-temperature RHS changes. Do not overwrite
-    // the live system, the accepted temperatures or the reuse signature.
-    struct ResponseSystem {
-        const std::vector<std::vector<double>>& A;
-        const std::vector<std::vector<int>>& colIndices;
-        std::vector<double> b;
-    } response{ctx.system.A, ctx.system.colIndices, std::vector<double>(n, 0.0)};
-    response.b[i] = 1.;
     std::vector<double> y;
-    if (!ctx.schur->solve(response, y, effectiveThermalLinearResidualRelativeTolerance(constants)))
+    if (!schurSetpointResponse(ctx, i, effectiveThermalLinearResidualRelativeTolerance(constants), y))
         return {};
     const double lift = y[j] - y[i];
-    if (!std::isfinite(lift) || lift <= 1e-8 || std::abs(y[i] - 1.) > 1e-8) return {};
+    if (!std::isfinite(lift) || lift <= 1e-8) return {};
     return lift;
 }
 

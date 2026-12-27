@@ -20,7 +20,7 @@ void resetSparseLuCache(SparseLUCache& cache) {
 
 void resetCholCache(SparseCholeskyCache& cache) {
     cache.analyzed = false;
-    cache.factorized = false;
+    cache.factor = SparseCholeskyCache::Factor::None;
     cache.n = 0;
     cache.nnz = 0;
     cache.patternHash = 0;
@@ -57,7 +57,6 @@ void DirectTSolverContext::reset() {
     unconstrainedTemperatureReference.clear();
     temperatureReferenceGraph = nullptr;
     rhsBuffer.resize(0);
-    cachedResidualCheckCounter = 0;
 }
 
 void DirectTSolverContext::invalidateFor(ThermalChange change) {
@@ -69,7 +68,7 @@ void DirectTSolverContext::invalidateFor(ThermalChange change) {
     if (change == ThermalChange::RhsOnly) return;
 
     sparseLu.factorized = false;
-    chol.factorized = false;
+    chol.factor = SparseCholeskyCache::Factor::None;
     lastCoeffSig = 0;
     // Runtime-only AUTO trial: constant rows exclude controlled/advective
     // rows; enableSig and moist mode are checked again before reuse.
