@@ -11,8 +11,9 @@
 | 01 | [二室の熱回路で学ぶ空調MCP](01_two_room_mcp.ipynb) | 温度感度行列と射影残差のJacobianを導き、半平滑Newton法と座標更新法の各反復・熱流・熱収支・計算時間を比べる | [開く](https://colab.research.google.com/github/iguchi-lab/vtsimnx/blob/main/tutorials/math_solver/01_two_room_mcp.ipynb) |
 | 02 | [Newton法：接線・Jacobian・直線探索・収束性](02_newton.ipynb) | 一室・二室の流量収支から更新式を導き、接線・2次収束・Armijo条件・初期値と失敗例を数値と図で確認する | [開く](https://colab.research.google.com/github/iguchi-lab/vtsimnx/blob/main/tutorials/math_solver/02_newton.ipynb) |
 | 03 | [Gauss–Newton法・LM法：最小二乗・QR・減衰・圧力の基準](03_gauss_newton_lm.ipynb) | 接続行列から残差とJacobianを導き、QR・減衰・試行の採否・ゲージ・最小二乗と物理合否を比較する | [開く](https://colab.research.google.com/github/iguchi-lab/vtsimnx/blob/main/tutorials/math_solver/03_gauss_newton_lm.ipynb) |
+| 04 | [PTX行列](04_ptx.ipynb) | 一室の温度差換気でNewton法と逐次法を比較し、壁温・絶対湿度の消去を検算する | [開く](https://colab.research.google.com/github/iguchi-lab/vtsimnx/blob/main/tutorials/math_solver/04_ptx.ipynb) |
 
-教材01は外気温・室間熱コンダクタンス・暖冷房能力、教材02は外気側圧力・開口面積・密度・初期室圧、教材03はそれらとLMの初期減衰を変更できます。パラメータセルの編集で条件を変えられます。教材01は任意のスライダー操作にも対応しています。表・図・実行検証結果を保存しているので、再計算前にも内容を読めます。
+教材01は外気温・室間熱コンダクタンス・暖冷房能力、教材02は外気側圧力・開口面積・密度・初期室圧、教材03はそれらとLMの初期減衰、教材04は発熱と初期温度を変更できます。パラメータセルの編集で条件を変えられます。教材01は任意のスライダー操作にも対応しています。表・図・実行検証結果を保存しているので、再計算前にも内容を読めます。
 
 ## 対応する数学解説
 
@@ -34,6 +35,10 @@
 数学解説の[Gauss–Newton法とLM法](../../docs/math/02_gauss_newton_lm.md)の§1〜§5と§9に対応します。接続行列と枝流量から残差・Jacobianを組み立て、最小二乗・正規方程式を導き、実際にはQRで解きます。二室回路と数学例でGNのArmijo直線探索とLMの減衰を比較し、全試行の予想減少・実減少・採否を記録します。ゲージ、非ゼロ残差の最小点、不整合な流量収支も扱います。
 
 各教材の末尾には、手計算・パラメータ変更・収支や収束性の演習があります。vtsimNXの入力作成とAPI実行は、[操作・モデル構築編](../README.md#model-building)の熱回路・空調の教材へ進んでください。
+
+### 教材04：PTX行列
+
+[第3章](../../docs/math/03_ptx.md)の§1〜5に対応します。後半では顕熱と湿り空気の行列を比較し、縮約後に壁温と絶対湿度を復元します。
 
 ## 実行方法
 
@@ -77,3 +82,7 @@ python -m jupyterlab
 - 非ゼロ最小点付近の減少量は残差差分の恒等式で安定に評価します。許容値は緩めていません。停留点への到達と物理的な根への収束を区別します。
 - ゲージのない回路、全圧の共通シフト、不整合な固定流入、棄却時の状態保持、反復上限、不正入力も確認しました。対象は固定密度・受動開口と数学例で、製品の圧力求解経路の移植ではありません。
 - 実行検証の数値・出典・ノートブックのハッシュは[03_gauss_newton_lm_validation.json](03_gauss_newton_lm_validation.json)に保存しています。
+
+### 教材04：PTX行列
+
+2026年12月27日にPythonで全7コードセルを実行し、図5枚を保存しました。発熱5条件×初期温度6条件×2解法を二分法と照合し、顕熱・湿り空気の縮約前後の反復を比較しました。Colabブラウザ実行は未確認です。[検証記録](04_ptx_validation.json)
