@@ -7,7 +7,6 @@
 #include "core/ventilation/pressure_solve_result.h"
 #include "core/ventilation/pressure_balance.h"
 
-#include <map>
 #include <optional>
 #include <string>
 #include <vector>
@@ -15,9 +14,35 @@
 struct PressureSolverSetup {
     std::vector<std::string> nodeNames;
     std::vector<double> pressures;
-    std::map<Vertex, size_t> vertexToParameterIndex;
+    std::vector<Vertex> unknowns; // parameter -> vertex, in graph order
     // 高速化用: Vertex(=0..V-1) -> param index（無ければ -1）
     std::vector<int> vertexToParameterIndexVec;
+
+    // A new topology gets a fresh setup. Refresh only values while the
+    // Newton problem retains pointers to the pressure array.
+    void initializeUnknowns(const Graph& graph, const PressureMap* seed = nullptr) {
+        unknowns.clear();
+        nodeNames.clear();
+        pressures.clear();
+        vertexToParameterIndexVec.assign(graph.vertexCount(), -1);
+        for (auto v : graph.vertices()) {
+            const auto& node = graph[v];
+            if (!node.calc_p) continue;
+            vertexToParameterIndexVec[v] = static_cast<int>(unknowns.size());
+            unknowns.push_back(v);
+            nodeNames.push_back(node.key);
+            pressures.push_back(node.current_p);
+            if (seed) {
+                const auto it = seed->find(node.key);
+                if (it != seed->end()) pressures.back() = it->second;
+            }
+        }
+    }
+    void refreshPressures(const Graph& graph) {
+        for (size_t i = 0; i < unknowns.size(); ++i)
+            pressures[i] = graph[unknowns[i]].current_p;
+    }
+
     // 高速化用: incident edges（全エッジ走査を避ける）
     std::vector<std::vector<Edge>> incidentEdgesByVertex;
     // 直近の searchPrimaryPressure で自前 Newton を試したか・物理合格したか（計測用）

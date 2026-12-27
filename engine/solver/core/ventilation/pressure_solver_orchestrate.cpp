@@ -20,11 +20,7 @@ PressureSolver::Impl::SolverResult PressureSolver::Impl::solvePressures(
     if (!ensurePrimaryProblemCached()) {
         // calc_p ノードなし = 全圧既知。流量のみ評価して自明解として受理する。
         writeDomainLog(logFile_, "圧力", "[INFO] 圧力未知ノードがないため固定圧ネットワークとして流量評価します");
-        const auto& graph = network_.getGraph();
-        VertexPressures vertexPressures(graph.vertexCount());
-        for (auto v : graph.vertices()) {
-            vertexPressures[v] = graph[v].current_p;
-        }
+        const auto vertexPressures = ventilation::snapshotPressures(network_.getGraph());
         const PressureMap pressureMap = flow.toPressureMap(vertexPressures);
         auto eval = flow.evaluatePressureSolution(
             vertexPressures,

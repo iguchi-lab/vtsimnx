@@ -40,13 +40,6 @@ private:
         size_t parameterCount = 0;
     };
 
-    struct FullNodeSetup {
-        std::map<Vertex, size_t> vertexToParamIndex;
-        std::vector<int> vertexToParamIndexVec;
-        std::vector<std::string> nodeNames;
-        std::vector<double> pressures;
-    };
-
     struct SupernodePartition {
         std::vector<Vertex> vertices;
         std::map<Vertex, int> v2i;
@@ -75,7 +68,6 @@ private:
     };
 
     struct FullNodeSolveResult {
-        FullNodeSetup setup;
         VertexPressures pressures;
         ventilation::PressureSearchSummary summary;
         bool ok = false;
@@ -115,14 +107,11 @@ private:
         std::vector<double>& pressures,
         int superCount,
         const std::vector<std::vector<Edge>>& incidentEdgesByVertex);
-    FullNodeSetup buildFullNodeSetup(
-        const Graph& graph,
-        const PressureMap& aggregatePressureMap);
     bool runFullNodeTrials(
         const SimulationConstants& constants,
         const ventilation::PressureNewtonProblem& native,
         ventilation::PressureSearchSummary& fullSummary,
-        FullNodeSetup& setup,
+        PressureSolverSetup& setup,
         double massBalanceMaxAbs,
         const FallbackLogger& fallbackLog);
     SupernodePartition detectSupernodePartition(

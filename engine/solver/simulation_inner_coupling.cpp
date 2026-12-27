@@ -33,6 +33,24 @@
 #include <vector>
 
 namespace simulation {
+
+// Trial-local limits. Repeated corrections must retain tighter user or
+// boundary tolerances, including those from a preceding condensation pass.
+void InnerCouplingContext::refineMoistureBoundary(double temperatureLimitK, bool refineFlow) {
+    if (refineFlow) {
+        // At X=0.01, 1.2 kg/m3 * 5e-9 m3/s * X is 0.216 mg/h.
+        constants.ventilationTolerance = std::min(constants.ventilationTolerance, 5e-9);
+    }
+    constants.couplingHumidityTolerance = std::min(detail::couplingHumidityTol(constants), 1e-10);
+    constants.couplingTemperatureTolerance = std::min(detail::couplingTemperatureTol(constants), temperatureLimitK);
+}
+
+void InnerCouplingContext::refineCondensation() {
+    if (!constants.needsCoupledHumidity()) return;
+    refineMoistureBoundary(1e-6, constants.pressureCalc);
+    if (constants.pressureCalc) changedBoundary = "condensation";
+}
+
 namespace {
 
 // Maximum change in X [kg/kg] for reuse of a previous PT or PTX candidate.
@@ -507,9 +525,7 @@ bool finishCouplingTrial(InnerCouplingContext& ctx, detail::InnerCouplingState& 
             // Recheck pressure at the final state, including after Newton.
             ctx.ventilation.syncTransportState(static_cast<const ThermalNetwork&>(ctx.thermal).nodeStateView());
             ventilation::flow_curve::applySimulationTuning(ctx.constants);
-            const auto& g = ctx.ventilation.getGraph();
-            VertexPressures pressures(g.vertexCount());
-            for (auto v : g.vertices()) pressures[v] = g[v].current_p;
+            const auto pressures = ventilation::snapshotPressures(ctx.ventilation.getGraph());
             PressureFlowEval check(ctx.ventilation, ctx.logs);
             const auto accepted = check.evaluatePressureSolution(
                 pressures, ctx.constants.ventilationTolerance, false,

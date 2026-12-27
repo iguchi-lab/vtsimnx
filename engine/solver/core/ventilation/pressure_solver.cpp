@@ -29,52 +29,14 @@ PressureSolver::SolverResult PressureSolver::solvePressures(const SimulationCons
     return solveDetailed(constants).asTuple();
 }
 
-void PressureSolver::Impl::setInitialPressures(std::vector<double>& pressures, 
-                                        const std::vector<std::string>& nodeNames) {
-    if (pressures.size() != nodeNames.size()) {
-        writeDomainLog(logFile_, "圧力",
-                       "[WARN] 圧力配列とノード名配列のサイズが一致しません (" +
-                           std::to_string(pressures.size()) + " vs " +
-                           std::to_string(nodeNames.size()) + ")");
-        return;
-    }
-    
-    const auto& graph = network_.getGraph();
-    const auto& keyToVertex = network_.getKeyToVertex();
-    for (size_t i = 0; i < pressures.size(); ++i) {
-        auto it = keyToVertex.find(nodeNames[i]);
-        if (it != keyToVertex.end()) {
-            pressures[i] = graph[it->second].current_p;
-        } else {
-            pressures[i] = 0.0;
-        }
-    }
-}
-
 bool PressureSolver::Impl::initializeSolverSetup(PressureSolverSetup& setup) {
     const auto& graph = network_.getGraph();
     const size_t vCount = static_cast<size_t>(graph.vertexCount());
-    setup.vertexToParameterIndexVec.assign(vCount, -1);
-
-    const auto& vertex_range = graph.vertices();
-    size_t parameterIndex = 0;
-    for (auto vertex : vertex_range) {
-        const auto& nodeData = graph[vertex];
-        if (nodeData.calc_p) {
-            setup.nodeNames.push_back(nodeData.key);
-            setup.vertexToParameterIndex[vertex] = parameterIndex++;
-            setup.vertexToParameterIndexVec[static_cast<size_t>(vertex)] =
-                static_cast<int>(parameterIndex - 1);
-        }
-    }
-
+    setup.initializeUnknowns(graph);
     if (setup.nodeNames.empty()) {
         writeDomainLog(logFile_, "圧力", "[WARN] 圧力計算対象のノードがありません");
         return false;
     }
-
-    setup.pressures.resize(setup.nodeNames.size());
-    setInitialPressures(setup.pressures, setup.nodeNames);
 
     setup.incidentEdgesByVertex.assign(vCount, {});
     for (auto e : graph.edges()) {
@@ -86,24 +48,21 @@ bool PressureSolver::Impl::initializeSolverSetup(PressureSolverSetup& setup) {
     return true;
 }
 
-ventilation::PressureNewtonProblem PressureSolver::Impl::buildPrimaryNativeProblem(const PressureSolverSetup& setup) {
+ventilation::PressureNewtonProblem PressureSolver::Impl::buildNativeProblem(
+        const PressureSolverSetup& setup, const std::vector<std::vector<Edge>>& incident) {
     ventilation::native_pressure::ProblemBuilder builder;
-    const auto* density=network_.densityCache();
-    const auto& keyToVertex=network_.getKeyToVertex();
-    for (const auto& nodeName:setup.nodeNames) {
-        auto it=keyToVertex.find(nodeName);
-        if (it==keyToVertex.end()) continue;
-        builder.addFlowBalance({it->second},true,network_.getGraph(),
-            setup.vertexToParameterIndexVec,setup.incidentEdgesByVertex,density,setup.pressures);
-    }
-    builder.addGaugeAnchors(network_.getGraph(),setup.vertexToParameterIndexVec,
-                            setup.pressures,&setup.incidentEdgesByVertex,logFile_,1.0);
+    const auto& graph = network_.getGraph();
+    for (auto v : setup.unknowns)
+        builder.addFlowBalance({v}, true, graph, setup.vertexToParameterIndexVec,
+                               incident, network_.densityCache(), setup.pressures);
+    builder.addGaugeAnchors(graph, setup.vertexToParameterIndexVec,
+                            setup.pressures, &incident, logFile_, 1.0);
     return builder.view();
 }
 
 bool PressureSolver::Impl::ensurePrimaryProblemCached() {
     if (primaryProblemReady_ && primarySetup_) {
-        setInitialPressures(primarySetup_->pressures, primarySetup_->nodeNames);
+        primarySetup_->refreshPressures(network_.getGraph());
         return true;
     }
 
@@ -116,7 +75,7 @@ bool PressureSolver::Impl::ensurePrimaryProblemCached() {
         return false;
     }
 
-    primaryNative_=buildPrimaryNativeProblem(*primarySetup_);
+    primaryNative_=buildNativeProblem(*primarySetup_, primarySetup_->incidentEdgesByVertex);
     if (!primaryNative_.parameters.empty()) {
         primaryNewton_=std::make_unique<ventilation::PressureNewtonCache>(primaryNative_);
     }

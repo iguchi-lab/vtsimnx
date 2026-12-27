@@ -19,10 +19,9 @@ struct PressureSolver::Impl {
 
     friend class PressureFallbackSolver;
 
-    void setInitialPressures(std::vector<double>& pressures,
-                           const std::vector<std::string>& nodeNames);
     bool initializeSolverSetup(PressureSolverSetup& setup);
-    ventilation::PressureNewtonProblem buildPrimaryNativeProblem(const PressureSolverSetup& setup);
+    ventilation::PressureNewtonProblem buildNativeProblem(
+        const PressureSolverSetup& setup, const std::vector<std::vector<Edge>>& incident);
 
     SolverResult solvePressures(const SimulationConstants& constants, bool refineForCoupling);
 

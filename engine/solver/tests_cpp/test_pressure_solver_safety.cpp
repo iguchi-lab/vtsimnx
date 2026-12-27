@@ -6,6 +6,8 @@
 
 #include "core/ventilation/edge_mutation_guard.h"
 #include "core/ventilation/pressure_balance.h"
+#include "core/ventilation/pressure_solver_internal.h"
+#include "core/ventilation/pressure_flow_eval.h"
 #include "vtsim_solver.h"
 
 namespace {
@@ -266,9 +268,34 @@ void testFallbackOuterStopUsesRestoredCostNotTemporary() {
                "before minOuter always Continue");
 }
 
+void testPressureUnknowns() {
+    Graph graph;
+    const auto a = graph.addVertex(), fixed = graph.addVertex(), b = graph.addVertex();
+    graph[a].key = "z";
+    graph[b].key = "a";
+    graph[a].calc_p = graph[b].calc_p = true;
+    graph[fixed].calc_p = false;
+    graph[b].current_p = 4.;
+    graph[fixed].current_p = -2.;
+    const PressureMap seed{{"z", -3.}};
+    PressureSolverSetup setup;
+    setup.initializeUnknowns(graph, &seed);
+    expectTrue(setup.unknowns == std::vector<Vertex>{a,b} &&
+               setup.vertexToParameterIndexVec == std::vector<int>{0,-1,1}, "pressure unknown order");
+    expectTrue(setup.pressures == std::vector<double>{-3.,4.}, "partial seed retains unseeded pressure");
+    const auto* storage = setup.pressures.data();
+    graph[a].current_p = 1.;
+    setup.refreshPressures(graph);
+    expectTrue(setup.pressures.data() == storage && setup.pressures == std::vector<double>{1.,4.},
+               "refresh preserves Newton storage and graph order");
+    expectTrue(ventilation::snapshotPressures(graph) == VertexPressures{1.,-2.,4.},
+               "pressure snapshot includes the prescribed boundary");
+}
+
 } // namespace
 
 int main() {
+    testPressureUnknowns();
     testBalanceMetricsIndependentOfNodeCount();
     testAcceptMassBalanceBoundary();
     testEdgeMutationGuardRestoreNormalAndException();
