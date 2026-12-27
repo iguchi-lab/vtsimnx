@@ -14,8 +14,8 @@ from vtsimnx.models.room_ac import make_room_ac_spec
       for solver in ("sequential_hvac", "auto_hvac")),
     *(("CRIEPI", "temperature_priority", "rh95", False, True, dt, None)
       for dt in (60, 300, 600, 3600)),
-    *(("RAC", "humidity_priority", method, False, True, 60, "auto_hvac")
-      for method in ("bf", "rh95", "coil_aoaf")),
+    *(("RAC", "humidity_priority", method, False, True, 60, solver)
+      for method in ("bf", "rh95", "coil_aoaf") for solver in (None, "auto_hvac")),
     *(("RAC", "temperature_priority", "rh95", True, mass, dt, "auto_hvac")
       for mass, dt in [(True, 60), (True, 300), (False, 60), (False, 300)]),
 ])

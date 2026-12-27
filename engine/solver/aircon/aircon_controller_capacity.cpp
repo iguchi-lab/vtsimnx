@@ -83,11 +83,20 @@ aircon::capacity::CapacityBracket humidityCapacityBracket(double setpoint, doubl
     return {setpoint, std::min(50.0, setpoint + width), false, true};
 }
 
+// Without reheat, a humidistat first selects its own overcooling target.
+// Only after that search settles may capacity move it toward zero lift.
+bool directCoolingOrTemperature(const VertexProperties& unit) {
+    return aircon::capacity::directRoomUnit(unit) &&
+        (unit.control_mode == AirconControlMode::TemperaturePriority ||
+         (unit.control_mode == AirconControlMode::HumidityPriority &&
+          unit.current_mode == AirconRequestedMode::Cooling));
+}
+
 void startNeutralBracket(ThermalNetwork& thermalNetwork, const SimulationConstants& constants,
                          const std::string& airconKey, const VertexProperties& nodeProps,
                          OperationMode mode, double airconTemp,
                          aircon::capacity::CapacityBracketMap& brackets, std::ostream& logs) {
-    if (!aircon::capacity::directRoomTemperatureControl(nodeProps) || brackets.count(airconKey))
+    if (!directCoolingOrTemperature(nodeProps) || brackets.count(airconKey))
         return;
     const bool rac = nodeProps.model == "RAC";
     const bool heating = mode == OperationMode::Heating;
@@ -128,6 +137,10 @@ void recordCapacityTrial(const std::string& airconKey, const VertexProperties& n
     }
 }
 
+double setpointShift(const VertexProperties& unit) {
+    return std::abs(unit.current_pre_temp - unit.current_requested_pre_temp);
+}
+
 // A solved duct row owns the setpoint until its full duty changes.
 // A separate wet-coil floor or a pending room search still needs the controller.
 bool finishDuctCapacityTrial(const std::string& key, const VertexProperties& unit,
@@ -142,7 +155,7 @@ bool finishDuctCapacityTrial(const std::string& key, const VertexProperties& uni
     }
     if (!brackets.empty() || !usesDuctEnthalpy(unit) || aircon::humidity_control::enabled(unit) ||
         unit.aircon_control_state != AirconControlState::CapacityLimited ||
-        !(std::abs(unit.current_pre_temp - unit.current_requested_pre_temp) > aircon::tol::kSetpointK) ||
+        !(setpointShift(unit) > aircon::tol::kSetpointK) ||
         (mode == OperationMode::Cooling && aircon::latent::usesPhysicalCoil(unit))) return false;
     const double target = aircon::capacity::boundedSearchTargetW(*maximum);
     if (aircon::capacity::capacityBand(current, target) != aircon::capacity::CapacityBand::Within)
@@ -155,7 +168,7 @@ bool usesRoomEnthalpy(const VertexProperties& nodeProps, bool standardLoads,
                       const char* beta, bool checkEnthalpy, double flow) {
     // Explicit HVAC comparisons retain the legacy RAC enthalpy basis.
     const bool comparison = nodeProps.model == "RAC" && beta && beta_coupling::usesHvacLoads(beta);
-    return checkEnthalpy && (standardLoads || comparison) && aircon::capacity::directRoomTemperatureControl(nodeProps) &&
+    return checkEnthalpy && (standardLoads || comparison) && directCoolingOrTemperature(nodeProps) &&
         flow > aircon::tol::kHasFlowM3s;
 }
 
@@ -361,13 +374,6 @@ AirconController::CapacityUnitOutcome AirconController::advanceCapacityLimitSear
             << "W (顕熱=" << sensibleQ << "W, 潜熱=" << latentQ << "W)";
     }
 
-    // Re-bracket a settled humidistat near its current capacity root.
-    // Other rooms may change the load; retain this unit's constrained
-    // humidity boundary while recovering either excess or spare capacity.
-    if (band == CapacityBand::Exceeded && canReopenHumiditySearch(nodeProps, context.airFlowRate, brackets, airconKey)) {
-        brackets[airconKey] = humidityCapacityBracket(
-            nodeProps.current_pre_temp, current - *maxHeatCapacity, context.airFlowRate);
-    }
     if (auto it = brackets.find(airconKey); it != brackets.end() && nodeProps.aircon_step.humidity_overcool_hold)
         it->second.interpolate = true;
     bool unitAdjusted = false;
@@ -389,13 +395,14 @@ AirconController::CapacityUnitOutcome AirconController::advanceCapacityLimitSear
             writeDomainLog(logs, "空調", "能力判定: 最大側風量で要求設定を再評価 " + airconKey);
             return CapacityUnitOutcome::FlowBoosted;
         }
-        if (aircon::humidity_control::enabled(nodeProps) &&
-            !brackets.count(airconKey)) {
+        startNeutralBracket(thermalNetwork, constants, airconKey, nodeProps, context.operationMode,
+                            context.validData.airconTemp, brackets, logs);
+        // Use a local flow estimate only when no thermal endpoint is available.
+        if (!brackets.count(airconKey) && (aircon::humidity_control::enabled(nodeProps) ||
+            canReopenHumiditySearch(nodeProps, context.airFlowRate, brackets, airconKey))) {
             brackets[airconKey] = humidityCapacityBracket(
                 nodeProps.current_pre_temp, current - *maxHeatCapacity, context.airFlowRate);
         }
-        startNeutralBracket(thermalNetwork, constants, airconKey, nodeProps, context.operationMode,
-                            context.validData.airconTemp, brackets, logs);
         // Eliminate the heat balance rows from the active constraint
         // Q + (Q / lift) * d(lift)/dTset * deltaTset = Qmax.
         std::optional<double> trial;
@@ -419,8 +426,7 @@ AirconController::CapacityUnitOutcome AirconController::advanceCapacityLimitSear
         // A settled load inside the capacity band closes the search,
         // including when a different controller moved its root.
         if (maxHeatCapacity) brackets.erase(airconKey);
-        const bool atRequested = std::abs(nodeProps.current_pre_temp -
-            nodeProps.current_requested_pre_temp) <= aircon::tol::kSetpointK;
+        const bool atRequested = setpointShift(nodeProps) <= aircon::tol::kSetpointK;
         if ((nodeProps.aircon_control_state != AirconControlState::CapacityLimited || atRequested) &&
             !brackets.count(airconKey)) {
             if (!nodeProps.aircon_step.humidity_overcool_hold)

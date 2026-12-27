@@ -1,5 +1,4 @@
 #include "aircon/aircon_onoff.h"
-#include "core/coupling_options.h"
 #include "core/thermal/thermal_solver_linear_direct.h"
 #include "core/thermal/thermal_direct_internal.h"
 
@@ -149,11 +148,8 @@ bool solveHeatingConstraint(Graph& graph, detail::DirectTSolverContext& ctx,
 std::optional<DirectReturnCircuit> coolingRow(const Graph& graph, const detail::TopologyCache& topo,
                                                Vertex ac) {
     const auto& unit = graph[ac];
-    if (!aircon::capacity::directRoomUnit(unit) ||
-        unit.current_mode != AirconRequestedMode::Cooling ||
-        (unit.control_mode != AirconControlMode::TemperaturePriority &&
-         (unit.control_mode != AirconControlMode::HumidityPriority ||
-          !coupling_options::constraints().specified()))) return {};
+    if (!aircon::capacity::directRoomTemperatureControl(unit) ||
+        unit.current_mode != AirconRequestedMode::Cooling) return {};
     return directReturnCircuit(graph, topo, ac);
 }
 
@@ -198,7 +194,7 @@ std::optional<CoolingCoil> coolingCoil(const Graph& graph, const DirectReturnCir
     const double g = thermal_moist_air::massFlowKgPerS(row.flow) * archenv::SPECIFIC_HEAT_AIR;
     // Retain the existing 0.01 W margin for moisture iteration and float output.
     return CoolingCoil{unit, x, row.flow, g, *rating - .01,
-        unit.control_mode == AirconControlMode::HumidityPriority || aircon::latent::usesPhysicalCoil(unit)};
+        aircon::latent::usesPhysicalCoil(unit)};
 }
 
 // Temperatures in the assembled outlet columns refer to the old humidity.
@@ -276,16 +272,14 @@ bool solveCoolingConstraint(Graph& graph, detail::DirectTSolverContext& ctx,
         const auto& u = graph[v];
         if (!u.on) continue;
         const bool limited = u.aircon_control_state == AirconControlState::CapacityLimited;
-        if (fleet && (u.control_mode != AirconControlMode::TemperaturePriority ||
-            !aircon::latent::usesPhysicalCoil(u) ||
+        if (fleet && (!aircon::latent::usesPhysicalCoil(u) ||
             (!limited && (u.aircon_control_state != AirconControlState::SetpointControlled ||
                           u.current_pre_temp != u.current_requested_pre_temp)))) return false;
         const auto row = coolingRow(graph, topo, v);
         if (!row) return false;
         const auto coil = coolingCoil(graph, *row);
         if (!coil) return false;
-        const double target = limited && u.control_mode == AirconControlMode::TemperaturePriority
-            ? u.current_requested_pre_temp : t[row->i];
+        const double target = limited ? u.current_requested_pre_temp : t[row->i];
         trials.push_back({*row, *coil, target, {}});
     }
     if (trials.empty()) return false;

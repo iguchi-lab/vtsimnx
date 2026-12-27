@@ -783,7 +783,9 @@ void moistDuctFan(SimulationConstants c) {
     c.latentCouplingMode=0;
     for (const std::string latent : {"rh95","bf","coil_aoaf","rh100","none","ideal_coil"})
         for (bool asymmetric : {false,true}) for (bool density : {false,true})
-        for (bool heating : {true,false}) for (double x : {.004,heating?.010:.020}) {
+        for (bool heating : {true,false}) for (double x : {.004,heating?.010:.020,.015,.019}) {
+        // Probe intermediate humidity near the dry-to-wet transition.
+        if ((x==.015 || x==.019) && (heating || !asymmetric || latent=="none")) continue;
         // Keep the exactly balanced fixture (with zero pressure at the
         // gap). Use an asymmetric outdoor exchange for the full-column
         // audit, away from the extremely narrow gap linearization region.

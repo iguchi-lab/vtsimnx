@@ -52,7 +52,8 @@ void AirconController::applyHumidistatOnOffOverride(
     const double heatingNeededW = flowRates
         ? calculateHeatCapacity(thermalNetwork, "HEATING", nodeProps.in_node, airconKey, *flowRates)
         : std::max(0.0, nodeProps.required_heat_w);
-    if (!reheat && nodeProps.on && heatingNeededW > aircon::onoff::kLoadDeadbandW &&
+    // The on/off deadband must not authorize reverse coil duty at the floor.
+    if (!reheat && nodeProps.on && heatingNeededW > aircon::tol::kCoilLimitW &&
         nodeProps.current_pre_temp <= floor + aircon::tol::kTempBandK) {
         timestep_.humidityFloorBlocked.insert(airconKey);
     }
