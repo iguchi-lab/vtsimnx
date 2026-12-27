@@ -815,13 +815,15 @@ void moistDuctFan(SimulationConstants c) {
         for(const auto& [key,p]:seed.pressures) vent.getNode(key).current_p=p;
         thermal.syncFlowRatesFromVentilationNetwork(vent);
         const char* reason=nullptr;
-        // With no discharge the water row must still be solvable. The
-        // pressure/heat step may reject this seed; it must not commit it.
-        if (heating && !density) {
+        // Start the supply plenum without a discharge pressure. With
+        // variable density the coupled direction can fail its line search.
+        // Fixed-T,X pressure recovery must then restore a valid PTX trial.
+        if (heating && (!density || !asymmetric)) {
             const double p=vent.getNode("S").current_p;
-            vent.getNode("S").current_p=vent.getNode("R").current_p;
+            vent.getNode("S").current_p=density ? 0. : vent.getNode("R").current_p;
             const bool ok=tryPrediction(vent,thermal,c,logs,TrialMode("newton_moist_coupled"),
                                         &reason,false,nullptr,&humidity);
+            if (density) check(ok, "recover a non-descent direction at a stagnant plenum");
             if (!ok) {
                 check(reason && std::string_view(reason)=="newton_step",
                       "inlet-only plenum must reach the Newton step");

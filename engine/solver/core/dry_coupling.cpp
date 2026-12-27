@@ -1625,13 +1625,14 @@ bool backtrack(const Model& model, Vec& y, Evaluation& ev, const Vec& d, int siz
     return false;
 }
 
-// Restore P at fixed T and X when a coupled row cannot yet be
-// assembled or has lost its thermal anchor before flow balance.
+// Restore pressure at fixed T,X before retrying the same coupled system.
+// Both initialization and recovery spend the remaining Newton budget.
 bool seedPressure(const Model& model, Vec& y, const std::vector<double>& humidity,
                   Result& result, int& iterations, int budget) {
+    const int limit=std::min(32,budget);
     Vec trial=y;
     auto p=model.pressureSeed(trial,humidity,result);
-    while (std::isfinite(p.mass) && p.mass>massTol && iterations<budget) {
+    while (std::isfinite(p.mass) && p.mass>massTol && iterations<limit) {
         const Vec d=newtonStep(p,model.np);
         if (!d.size() || !backtrack(model,trial,p,d,model.np,
                 [&](const Vec& z) { return model.pressureSeed(z,humidity,result); },
@@ -1643,24 +1644,22 @@ bool seedPressure(const Model& model, Vec& y, const std::vector<double>& humidit
     return true;
 }
 
-bool improve(const Model& model, Vec& y, Evaluation& ev, Result& result, int& iteration, int budget = 100) {
+bool improve(const Model& model, Vec& y, Evaluation& ev, Result& result, int& iteration, int budget) {
     const int size=static_cast<int>(y.size());
     const Vec d=newtonStep(ev,size);
-    if (!d.size()) {
-        if (!model.np || ev.mass<=massTol) return false;
-        // A zero or reversed flow can leave an air/coil temperature
-        // unanchored. Recover the pressure block, not the full state,
-        // and reassemble using the same Newton iteration budget.
-        int used=0;
-        const bool initialized=seedPressure(model,y,ev.humidity,result,used,std::min(32,budget-iteration));
-        iteration+=std::max(0,used-1);
-        if (!initialized) return false;
-        ev=model.evaluate(y,result);
-        return true;
-    }
-    return backtrack(model,y,ev,d,size,
+    if (d.size() && backtrack(model,y,ev,d,size,
         [&](const Vec& trial) { return model.evaluate(trial,result,ev.norm()); },
-        [&](const Evaluation& trial) { return trial.norm() < ev.norm(); });
+        [&](const Evaluation& trial) { return trial.norm() < ev.norm(); })) return true;
+
+    if (!model.np || ev.mass<=massTol) return false;
+    // Recover pressure at fixed T,X on a singular or non-descent step,
+    // charging both the failed search and the pressure solves to the budget.
+    int used=d.size()?1:0;
+    const bool initialized=seedPressure(model,y,ev.humidity,result,used,budget-iteration);
+    iteration+=std::max(0,used-1);
+    if (!initialized) return false;
+    ev=model.evaluate(y,result);
+    return true;
 }
 
 // A duct trial can switch between a prescribed room temperature and a
@@ -2042,7 +2041,7 @@ static Result solveTrial(const TrialInputs& inputs, bool eliminateWater, int bud
         ev.flows.size()==graph.edgeCount() &&
         ev.residual.head(np).allFinite() &&
         ev.residual.head(np).lpNorm<Eigen::Infinity>()>massTol &&
-        seedPressure(model,y,model.water->base,result,initialized,std::min(32,budget)))
+        seedPressure(model,y,model.water->base,result,initialized,budget))
         ev=model.evaluate(y,result);
     for (int it=initialized; it<=budget; ++it) {
         result.iterations = it;
