@@ -16,14 +16,16 @@ inline double coefficientDensity(double dp, double sourceDensity, double targetD
     return dp >= 0.0 ? sourceDensity : targetDensity;
 }
 
+inline bool usesUpwindMassDensity(FlowCalculation::FlowLaw law) {
+    using FlowCalculation::FlowLaw;
+    return law != FlowLaw::FixedVolume && law != FlowLaw::Disabled && law != FlowLaw::Unknown;
+}
+
 // ṁ/(ρ0·Q)。圧力駆動の枝は風上（流量の符号）の ρ(T)/ρ0。
 // 指定風量（固定流量・vol・空調・HRV）は標準空気の体積とみなし 1。
 inline double massFlowRatio(FlowCalculation::FlowLaw law, double flow,
                             double sourceDensity, double targetDensity) {
-    using FlowCalculation::FlowLaw;
-    if (law == FlowLaw::FixedVolume || law == FlowLaw::Disabled || law == FlowLaw::Unknown) {
-        return 1.0;
-    }
+    if (!usesUpwindMassDensity(law)) return 1.0;
     return (flow >= 0.0 ? sourceDensity : targetDensity) / archenv::DENSITY_DRY_AIR;
 }
 

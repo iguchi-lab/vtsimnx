@@ -114,13 +114,14 @@ void humidityDensityDerivatives(SimulationConstants constants) {
             }
             e.current_enabled=false;
             auto off=branchFlow(e,5.,0.,ts,tt,xs,xt);
-            check(off.mass==0. && off.xs==0. && off.xt==0.,"disabled moist density branch");
+            check(off.mass==0. && off.ts==0. && off.tt==0. && off.xs==0. && off.xt==0.,"disabled moist density branch");
             e.current_enabled=true;
             e.current_vol=.03;
             e.vol={e.current_vol};
             const auto fixed=branchFlow(e,-8.,0.,ts,tt,xs,xt);
-            check(fixed.xs==0. && fixed.xt==0. && fixed.mass==archenv::DENSITY_DRY_AIR*e.current_vol,
-                  "standard-volume fixed flow has no humidity derivative");
+            check(fixed.ts==0. && fixed.tt==0. && fixed.xs==0. && fixed.xt==0. &&
+                  fixed.mass==archenv::DENSITY_DRY_AIR*e.current_vol,
+                  "standard-volume fixed flow has no density derivative");
             // In legacy dry mode, the same X changes have no mass effect.
             flow_curve::runtimeTuning().moistDensity=false;
             const auto dry=branchFlow(e,-8.,0.,ts,tt,xs,xt);

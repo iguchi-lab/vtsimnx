@@ -48,8 +48,8 @@ Flow branchFlow(const EdgeProperties& e, double ps, double pt, double ts, double
     const double rs = ventilation::pressureDensity(ts,xs), rt = ventilation::pressureDensity(tt,xt);
     const double rds = ventilation::dryFromPressureDensity(rs,xs), rdt = ventilation::dryFromPressureDensity(rt,xt);
     const double ds = -rs / (ts + 273.15), dt = -rt / (tt + 273.15);
-    const double z = (ps - rs * archenv::GRAVITY * e.h_from)
-                   - (pt - rt * archenv::GRAVITY * e.h_to);
+    const double z = (ps - ventilation::hydrostaticHead(rs, e.h_from))
+                   - (pt - ventilation::hydrostaticHead(rt, e.h_to));
     const auto& tuning = ventilation::flow_curve::runtimeTuning();
     const double rk = ventilation::coefficientDensity(z, rs, rt);
     const double q = FlowCalculation::calculateUnifiedFlow(z, e, law, rk);
@@ -57,38 +57,29 @@ Flow branchFlow(const EdgeProperties& e, double ps, double pt, double ts, double
     const double ratio = tuning.massBalance ? ventilation::massFlowRatio(law,q,rds,rdt) : 1.;
     const double rho = archenv::DENSITY_DRY_AIR * ratio;
     const double m = rho * q, dp = rho * slope;
-    Flow f{q, m, dp, -dp * archenv::GRAVITY * e.h_from * ds,
-                      dp * archenv::GRAVITY * e.h_to * dt};
+    Flow f{q, m, dp, 0., 0.};
     f.ratio = ratio;
-    if (tuning.massBalance && law != FlowLaw::FixedVolume) {
-        // Fan flow can be positive at negative pressure. Advected mass uses sign(q).
-        if (q >= 0) f.ts += (-rds / (ts + 273.15)) * q;
-        else f.tt += (-rdt / (tt + 273.15)) * q;
-        if (tuning.openingDensityUpwind &&
-            (law == FlowLaw::SimpleOpening || law == FlowLaw::PressureLoss)) {
-            if (z >= 0) f.ts -= 0.5 * m * ds / rk;
-            else f.tt -= 0.5 * m * dt / rk;
-        }
-    }
+    // The mass flux follows the flow direction, the opening coefficient
+    // follows the pressure difference. These signs can differ for a fan.
+    const bool advect = tuning.massBalance && ventilation::usesUpwindMassDensity(law);
+    const bool variableK = tuning.openingDensityUpwind &&
+        (law == FlowLaw::SimpleOpening || law == FlowLaw::PressureLoss);
+    auto differentiate = [&](double dRs, double dRt, double dDryS, double dDryT,
+                             double& source, double& target) {
+        source = -dp * archenv::GRAVITY * e.h_from * dRs;
+        target =  dp * archenv::GRAVITY * e.h_to * dRt;
+        if (!advect) return;
+        if (q >= 0.) source += dDryS * q;
+        else target += dDryT * q;
+        if (!variableK) return;
+        if (z >= 0.) source -= 0.5 * m * dRs / rk;
+        else target -= 0.5 * m * dRt / rk;
+    };
+    differentiate(ds, dt, -rds / (ts + 273.15), -rdt / (tt + 273.15), f.ts, f.tt);
     if (tuning.moistDensity) {
-        // rho_da = rho_dry(T)/(1+x/epsilon), rho_air = (1+x)*rho_da.
-        // Hydrostatic pressure and coefficient density use rho_air;
-        // transported dry-air mass uses rho_da, with its own upwind sign.
-        constexpr double eps = 0.622;
-        const double dxs = -rds/(eps+xs), dxt = -rdt/(eps+xt);
-        const double dRs = (eps-1.)*rds/(eps+xs), dRt = (eps-1.)*rdt/(eps+xt);
-        f.xs = -dp*archenv::GRAVITY*e.h_from*dRs;
-        f.xt =  dp*archenv::GRAVITY*e.h_to*dRt;
-        if (tuning.massBalance && law != FlowLaw::FixedVolume &&
-            law != FlowLaw::Disabled && law != FlowLaw::Unknown) {
-            if (q >= 0.) f.xs += dxs*q;
-            else f.xt += dxt*q;
-            if (tuning.openingDensityUpwind &&
-                (law == FlowLaw::SimpleOpening || law == FlowLaw::PressureLoss)) {
-                if (z >= 0.) f.xs -= .5*m*dRs/rk;
-                else f.xt -= .5*m*dRt/rk;
-            }
-        }
+        constexpr double eps = ventilation::waterAirMolarMassRatio;
+        differentiate((eps-1.)*rds/(eps+xs), (eps-1.)*rdt/(eps+xt),
+                      -rds/(eps+xs), -rdt/(eps+xt), f.xs, f.xt);
     }
     return f;
 }

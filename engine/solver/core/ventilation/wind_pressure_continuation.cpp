@@ -131,7 +131,7 @@ void logWorstUnknownResidual(const Graph& graph,
         const auto& node = graph[v];
         const auto pIt = result.pressures.find(node.key);
         const double p = (pIt == result.pressures.end()) ? node.current_p : pIt->second;
-        return p - ventilation::pressureDensity(node.current_t, node.current_x) * archenv::GRAVITY * height;
+        return p - ventilation::hydrostaticHead(ventilation::pressureDensity(node.current_t, node.current_x), height);
     };
     for (auto e : graph.edges()) {
         const Vertex a = graph.source(e);

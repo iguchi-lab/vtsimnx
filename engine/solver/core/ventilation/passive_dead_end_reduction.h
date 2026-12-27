@@ -149,10 +149,12 @@ public:
         for (auto it = leaves_.rbegin(); it != leaves_.rend(); ++it) {
             const auto& edge = graph_[it->edge];
             const bool isSource = graph_.source(it->edge) == it->vertex;
-            const double leafHead = ventilation::pressureDensity(graph_[it->vertex].current_t, graph_[it->vertex].current_x) *
-                archenv::GRAVITY * (isSource ? edge.h_from : edge.h_to);
-            const double parentHead = ventilation::pressureDensity(graph_[it->parent].current_t, graph_[it->parent].current_x) *
-                archenv::GRAVITY * (isSource ? edge.h_to : edge.h_from);
+            const auto head = [&](auto v, double height) {
+                const auto& node = graph_[v];
+                return hydrostaticHead(pressureDensity(node.current_t, node.current_x), height);
+            };
+            const double leafHead = head(it->vertex, isSource ? edge.h_from : edge.h_to);
+            const double parentHead = head(it->parent, isSource ? edge.h_to : edge.h_from);
             const double parentTotal = result.pressures.at(graph_[it->parent].key) - parentHead;
             const double p = parentTotal + leafHead;
             result.pressures[graph_[it->vertex].key] = p;
