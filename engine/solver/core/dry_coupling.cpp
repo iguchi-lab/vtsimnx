@@ -116,6 +116,11 @@ struct Evaluation {
     std::vector<bool> wetRecovery; // phase set local to this candidate
     std::vector<aircon::latent::LatentProcessResult> reducedCoolingLoads;
     double norm() const { return std::max(mass / massTol, heat / heatTol); }
+    bool converged(bool direct, const SimulationConstants& constants) const {
+        return norm() <= 1. && (!direct ||
+            (mass <= constants.ventilationTolerance * archenv::DENSITY_DRY_AIR &&
+             heat <= effectiveThermalBalanceToleranceW(constants)));
+    }
 };
 
 // Non-overlapping wall-clock intervals, including unsuccessful trials.
@@ -223,7 +228,7 @@ struct Model {
             if (r<0) return;
             const double d=factor*derivative;
             if (sensitivity) jac.row(row)+=d*sensitivity->row(r);
-            else jac(row,np+nt+(duct ? 2 : 0)+r)+=d;
+            else jac(row,unknownCount()+r)+=d;
         };
         addX(a,f.xs);
         addX(b,f.xt);
@@ -262,6 +267,15 @@ struct Model {
         }
     };
     std::optional<Duct> duct;
+
+    int unknownCount() const { return np+nt+(duct ? 2 : 0); }
+
+    void restoreNetwork(Vec& y) const {
+        for (auto v : vg.vertices())
+            if (pi[v] >= 0) y[pi[v]] = vg[v].current_p;
+        for (int i=0; i<nt; ++i)
+            y[np+i] = tg[vertexAtRow[i]].current_t;
+    }
 
     bool bindDuct(bool refresh, bool humidity) {
         if (outlets.size() != 1 || !idleAircon.empty()) return false;
@@ -553,7 +567,7 @@ struct Model {
             if (moisture) {
                 if (!validWaterFlow(f)) return false;
                 moisture->push_back({f.volume,f.ratio});
-            } else addTransport(a,b,ta,tb,f,out);
+            } else addTransport(out.flows.size()-1,ta,tb,out);
         }
         return true;
     }
@@ -1322,54 +1336,28 @@ struct Model {
         return true;
     }
 
-    // Use the same signed flow for advection and the Jacobian.
-    void addTransport(Vertex a, Vertex b, double ta, double tb, const Flow& f, Evaluation& out,
+    // Pressure, heat, moisture and equipment rows share dm/d(P,T,X,speed).
+    // Only the fixed-mass temperature terms belong in the frozen heat matrix.
+    void addTransport(std::size_t k, double ta, double tb, Evaluation& out,
                       const Mat* sensitivity=nullptr) const {
-        const int i = pi[a], j = pi[b];
-        const int to = f.volume > 0 ? ti[b] : ti[a];
-        const double xa = moist.enabled ? humidityAt(out,plan.thermalIndex[a]) : 0.;
-        const double xb = moist.enabled ? humidityAt(out,plan.thermalIndex[b]) : 0.;
-        const auto heat = thermal_moist_air::linearizeTransport(ta, xa, tb, xb, f.mass, moist.enabled);
-        const double heatFactor = heat.dMass;
-        const bool transport = to >= 0 && !boundary[to] && std::abs(f.volume) >= archenv::FLOW_RATE_MIN;
-        if (transport) {
-            out.residual[np+to] += heat.residualW;
-            addReducedHumidityColumn(out,sensitivity,np+to,plan.thermalIndex[a],heat.dSourceX);
-            addReducedHumidityColumn(out,sensitivity,np+to,plan.thermalIndex[b],heat.dTargetX);
-        }
-        auto add = [&](int p, int t, double sign, double dT) {
-            if (p >= 0) {
-                if (i >= 0) out.jac(i,p) += sign*f.dp;
-                if (j >= 0) out.jac(j,p) -= sign*f.dp;
-                if (transport) out.jac(np+to,p) += heatFactor * sign*f.dp;
-            }
-            if (t >= 0) {
-                if (i >= 0) out.jac(i,np+t) += dT;
-                if (j >= 0) out.jac(j,np+t) -= dT;
-                if (transport) {
-                    out.jac(np+to,np+t) += heatFactor * dT;
-                    out.frozen(to,t) += sign > 0 ? heat.dSourceT : heat.dTargetT;
-                }
-            }
-        };
-        add(i, ti[a], 1, f.ts);
-        add(j, ti[b], -1, f.tt);
-        if (duct && f.speed!=0.) {
-            const int s=np+nt+1;
-            if (i>=0) out.jac(i,s)+=f.speed;
-            if (j>=0) out.jac(j,s)-=f.speed;
-            if (transport) out.jac(np+to,s)+=heatFactor*f.speed;
-        }
-        if (sensitivity && water->densityDependent) {
-            const auto av=plan.thermalIndex[a], bv=plan.thermalIndex[b];
-            auto chain=[&](int row,double factor) {
-                addReducedHumidityColumn(out,sensitivity,row,av,factor*f.xs);
-                addReducedHumidityColumn(out,sensitivity,row,bv,factor*f.xt);
-            };
-            if (i>=0) chain(i,1.);
-            if (j>=0) chain(j,-1.);
-            if (transport) chain(np+to,heatFactor);
-        }
+        const auto [a,b]=plan.ventilationLinks[k];
+        const auto& f=out.flows[k];
+        if (pi[a]>=0) addFlowColumns(out.jac,pi[a],k,1.,out,sensitivity);
+        if (pi[b]>=0) addFlowColumns(out.jac,pi[b],k,-1.,out,sensitivity);
+
+        const int to=f.volume>0 ? ti[b] : ti[a];
+        if (to<0 || boundary[to] || std::abs(f.volume)<archenv::FLOW_RATE_MIN) return;
+        const auto av=plan.thermalIndex[a], bv=plan.thermalIndex[b];
+        const double xa=moist.enabled ? humidityAt(out,av) : 0.;
+        const double xb=moist.enabled ? humidityAt(out,bv) : 0.;
+        const auto heat=thermal_moist_air::linearizeTransport(ta,xa,tb,xb,f.mass,moist.enabled);
+        const int row=np+to;
+        out.residual[row]+=heat.residualW;
+        addReducedHumidityColumn(out,sensitivity,row,av,heat.dSourceX);
+        addReducedHumidityColumn(out,sensitivity,row,bv,heat.dTargetX);
+        addFlowColumns(out.jac,row,k,heat.dMass,out,sensitivity);
+        if (ti[a]>=0) out.frozen(to,ti[a])+=heat.dSourceT;
+        if (ti[b]>=0) out.frozen(to,ti[b])+=heat.dTargetT;
     }
 
     struct RecoveryTemperature {
@@ -1513,9 +1501,7 @@ struct Model {
         if (water->appliedPhaseHeat) addPhaseRows(y,out,sensitivity);
         size_t k=0;
         for (const auto& [a,b] : plan.ventilationLinks) {
-            const auto& f=out.flows[k++];
-            addTransport(a,b,ventilationTemperature(y,a),ventilationTemperature(y,b),
-                         f,out,&sensitivity);
+            addTransport(k++,ventilationTemperature(y,a),ventilationTemperature(y,b),out,&sensitivity);
         }
         addRecoveryRows(y,out,&sensitivity);
         return !duct || evaluateReducedDuct(y,out,sensitivity);
@@ -1523,7 +1509,7 @@ struct Model {
 
     Evaluation evaluate(const Vec& y, Result& result, double maxNorm=INFINITY) const {
         ++result.evaluations;
-        const int size = np+nt + (duct ? 2 : 0);
+        const int size = unknownCount();
         Evaluation out{Vec::Zero(size), Mat::Zero(size,size), conductance, {}, 0, 0};
         out.flows.reserve(vg.edgeCount());
         out.residual.segment(np,nt) = conductance * y.segment(np,nt) - load;
@@ -1698,13 +1684,6 @@ struct DuctTrial {
     bool testedLimit = false;
     bool failedSetpoint = false;
 
-    void restoreNetwork() {
-        for (auto v : model.vg.vertices())
-            if (model.pi[v] >= 0) y[model.pi[v]] = model.vg[v].current_p;
-        for (int i=0; i<model.nt; ++i)
-            y[model.np+i] = model.tg[model.vertexAtRow[i]].current_t;
-    }
-
     void startLimit() {
         testedLimit = true;
         auto& d = *model.duct;
@@ -1728,7 +1707,7 @@ struct DuctTrial {
         if (model.water && (failedSetpoint ||
             y[q+1] + aircon::airflow::kFanTrialRatioTol < model.duct->limitSpeed())) return false;
         // An infeasible cold outlet may be far from the physical branch.
-        if (model.duct->sign < 0.) restoreNetwork();
+        if (model.duct->sign < 0.) model.restoreNetwork(y);
         startLimit();
         ev = model.evaluate(y,result);
         return true;
@@ -1744,7 +1723,7 @@ struct DuctTrial {
         if (failedSetpoint && d.sign < 0.) return reject("newton_step");
         d.limited = false;
         if (d.sign < 0. && !refresh) {
-            restoreNetwork();
+            model.restoreNetwork(y);
             y[q] = initialSpeed*d.rated;
             y[q+1] = initialSpeed;
         } else {
@@ -2050,7 +2029,7 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
     if (profile) profile->enter(NewtonProfile::Iteration);
     const int n = model.nt, np = model.np;
     if (solveDuct && (!coupled || !model.bindDuct(refresh,constants.humidityCalc))) return reject("duct_ineligible");
-    Vec y(np+n+(solveDuct ? 2 : 0));
+    Vec y(model.unknownCount());
     if (solveDuct) {
         const auto& d = *model.duct;
         const auto& fan = graph[d.fan];
@@ -2059,7 +2038,7 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
         y[np+n+1] = speed;
     }
     DuctTrial ductTrial{model, y, result, refresh};
-    ductTrial.restoreNetwork();
+    model.restoreNetwork(y);
     if (!valid(y,n,solveDuct)) return reject("initial_state");
     ductTrial.warmStart();
     auto ev = model.evaluate(y,result);
@@ -2068,10 +2047,7 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
         result.massResidual = ev.mass;
         result.heatResidual = ev.heat;
         if (!std::isfinite(ev.norm())) return reject("nonfinite_residual");
-        const bool withinPressure = !direct ||
-            ev.mass <= constants.ventilationTolerance * archenv::DENSITY_DRY_AIR;
-        const bool withinHeat = !direct || ev.heat <= effectiveThermalBalanceToleranceW(constants);
-        if (ev.norm() <= 1. && withinPressure && withinHeat) {
+        if (ev.converged(direct,constants)) {
             if (profile) profile->enter(NewtonProfile::Verify);
             if (solveDuct) {
                 const auto action = ductTrial.check(ev);
