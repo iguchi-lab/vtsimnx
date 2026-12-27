@@ -516,6 +516,14 @@ int main() {
             expectNear(terms.outSum[roomV], .02 * scale * 1.2, 1e-15, "room outflow is rebuilt");
             expectNear(reused.vaporGeneration[roomV], 1e-5 * scale, 1e-18, "room generation is rebuilt");
             if (reused.storage[index.at("store")] == 0.) throw std::runtime_error("stored moisture was omitted");
+            // A large storage defect must count only for a solved inventory row.
+            const auto store = index.at("store");
+            full.updateVertices = {store};
+            core::humidity::evaluateMoistureBalanceTerms(graph, full, xN, constants.timestep, expected);
+            expectNear(expected.maxAbsResidual, std::abs(reused.storage[store]), 0., "only solved row counts");
+            full.boundaryMix[store] = {{roomV, 1.}};
+            core::humidity::evaluateMoistureBalanceTerms(graph, full, xN, constants.timestep, expected);
+            expectNear(expected.maxAbsResidual, 0., 0., "mixing equation is not a mass residual");
             const auto* evaluatedData = reused.residual.data();
             const auto expectedResidual = reused.residual;
             humidity.commitEvaluatedBalance();
