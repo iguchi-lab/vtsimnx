@@ -1,4 +1,0 @@
-vtsimnx @ git+https://github.com/iguchi-lab/vtsimnx@v2.0.0
-matplotlib
-japanize-matplotlib
-jupyterlab>=4,<5

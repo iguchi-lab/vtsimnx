@@ -1,4 +1,0 @@
-"""
-VTSimNX API package
-"""
-

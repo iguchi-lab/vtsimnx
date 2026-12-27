@@ -1,5 +1,0 @@
-*.ipynb text eol=lf
-*.json text eol=lf
-*.md text eol=lf
-*.txt text eol=lf
-*.gz binary
