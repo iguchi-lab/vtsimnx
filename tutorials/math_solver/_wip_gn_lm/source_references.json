@@ -1,0 +1,13 @@
+{
+  "base": "304a873d7c26ceb3f6ff277783930cdec5d2179c",
+  "files": {
+    "docs/math/02_gauss_newton_lm.md": {
+      "sha": "ed8e6999e5bbb953c27b970065a06fd8dd7f0fba",
+      "sha256_text": "1a969670c7dfc7324a56c0b5fbfe782bab1e3ec25ad0a7be2df9faece3235dee"
+    },
+    "engine/solver/core/ventilation/pressure_newton.cpp": {
+      "sha": "45223bb4cd5686a9883bfca59122e256adfa10ae",
+      "sha256_text": "b15c48808a8f7ab10dd6506dab02f9d3633ce8f659f540293ccec0a96fa200ed"
+    }
+  }
+}
