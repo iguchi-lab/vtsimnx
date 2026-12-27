@@ -3,6 +3,16 @@
 
 namespace ThermalSolverLinearDirect::detail {
 
+// Both reduced PTX and the condensation correction differentiate the
+// same vapour inventory. Keep dedicated and lumped storage exclusive.
+void addVapourStorageRates(const Graph& graph, const TopologyCache& topo, std::vector<double>& rates) {
+    for (Vertex v : topo.vapourOnlyVertices)
+        rates[v] += graph[v].effectiveMoistureCapacity() / topo.moist.dt;
+    for (const auto& [air, edge] : topo.airCapacityEdges)
+        if (graph[edge].current_enabled)
+            rates[air] += thermal_edge_physics::airRhoVOverDt(graph, edge, topo.moist);
+}
+
 void rebuildTopologyCache(ThermalNetwork& network,
                           const Graph& graph,
                           size_t curV,
@@ -18,6 +28,12 @@ void rebuildTopologyCache(ThermalNetwork& network,
     for (auto e : graph.edges()) {
         topo.incidentEdges[static_cast<size_t>(graph.source(e))].push_back(e);
         topo.incidentEdges[static_cast<size_t>(graph.target(e))].push_back(e);
+        if (thermal_edge_physics::isAirCapacityEdge(graph, e)) {
+            const auto air = thermal_edge_physics::airVertexOfCapacityEdge(graph, e);
+            topo.airCapacityEdges.emplace_back(air, e);
+            if (thermal_edge_physics::isDedicatedAirCapacityEdge(graph[e]))
+                topo.dedicatedAirEdges.emplace_back(air, e);
+        }
     }
 
     topo.airconBySetVertex.assign(curV, {});
@@ -116,18 +132,11 @@ void rebuildTopologyCache(ThermalNetwork& network,
     // 係数署名の固定部分（#234）。順序は computeCoeffSignatureBreakdown と同じく
     // 始点の頂点順・接続枝の登録順。
     topo.enableSigEdges.clear();
-    topo.moistCapacityAirVertices.clear();
     topo.enableSigStatic = 0;
     for (size_t vi = 0; vi < topo.incidentEdges.size(); ++vi) {
         for (auto e : topo.incidentEdges[vi]) {
             if (graph.source(e) != static_cast<Vertex>(vi)) continue;
             const auto& ep = graph[e];
-            if (thermal_edge_physics::isAirCapacityEdge(graph, e)) {
-                const auto air = thermal_edge_physics::airVertexOfCapacityEdge(graph, e);
-                topo.moistCapacityAirVertices.push_back(air);
-                if (thermal_edge_physics::isDedicatedAirCapacityEdge(ep))
-                    topo.dedicatedAirEdges.emplace_back(air, e);
-            }
             if (ep.getTypeCode() == EdgeProperties::TypeCode::Advection) continue;
             topo.enableSigEdges.push_back(e);
             topo.enableSigStatic = thermal_linear_utils::fnv1a64_update(

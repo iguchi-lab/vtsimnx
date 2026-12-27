@@ -9,6 +9,7 @@
 #include <cmath>
 #include <Eigen/LU>
 #include <set>
+#include <utility>
 
 namespace core::humidity {
 
@@ -29,7 +30,7 @@ class RoomCondensation {
     static constexpr unsigned firstBudget = 32;
     static constexpr unsigned maxCorrections = 2 * firstBudget;
     unsigned corrections = 0;
-    const ThermalNetwork& thermal;
+    ThermalNetwork& thermal;
 
     static bool room(const VertexProperties& n) {
         return n.calc_x && n.type == "normal" && n.v > 0;
@@ -75,9 +76,9 @@ class RoomCondensation {
     }
 
 public:
-    explicit RoomCondensation(HumidityNetwork& humidity, const ThermalNetwork& network, bool moist = false)
+    explicit RoomCondensation(HumidityNetwork& humidity, ThermalNetwork& network, bool moist = false)
         : linear(humidity.humiditySolverContext()), enthalpy(moist), thermal(network) {
-        const auto nodes = thermal.nodeStateView();
+        const auto nodes = std::as_const(thermal).nodeStateView();
         const auto& graph = nodes.graph;
         const auto& candidates = humidity.condensationCandidates(nodes);
         linear.roomCondensation.clear();
@@ -124,16 +125,19 @@ private:
         return active;
     }
 
-    // Increasing the drain rate warms the site and raises
-    // x_sat. Linearize this feedback at fixed neighbour temperatures.
-    // The next network solve still checks the full nonlinear balance.
-    double drainResponse(const Graph& graph, const Drain& d) const {
-        const auto& site = graph[d.site];
+    // A fixed surface contributes film resistance only. With no usable
+    // thermal response, retain the local slope for the outer iteration.
+    double drainResponse(const Graph& graph, const Drain& d, bool networkResponse) const {
+        if (networkResponse) return 0.;
         const double conductance = thermal.localConductance(d.site);
-        const double resistance = d.surface() ? 1. / d.transfer : 0.;
-        if (!(conductance > 0.)) return resistance;
-        return resistance + boundarySlope(graph, d) * archenv::vapor_latent_heat(site.current_t) / conductance;
+        if (!(conductance > 0.)) return 0.;
+        return boundarySlope(graph, d) *
+            archenv::vapor_latent_heat(graph[d.site].current_t) / conductance;
     }
+
+    bool addTemperatureResponse(const Graph& graph, const SimulationConstants& c,
+                                const std::vector<Drain*>& active, const Eigen::MatrixXd& water,
+                                const std::vector<Eigen::Index>& column, Eigen::MatrixXd& jac) const;
 
     // Bulk condensation responds to the same air temperature that
     // drives every film. Damp the first step until a joint secant is available.
@@ -158,8 +162,8 @@ private:
         return scale > 0. ? std::clamp(scale, 0.1, 1.) : 0.5;
     }
 
-    Eigen::MatrixXd moistureResponse(const Graph& graph, const SimulationConstants& c,
-                                     const std::vector<Drain*>& active) const {
+    Eigen::MatrixXd drainJacobian(const Graph& graph, const SimulationConstants& c,
+                                  const std::vector<Drain*>& active) const {
         const auto size = static_cast<Eigen::Index>(active.size());
         // All films on the same air node have one water forcing column.
         // Compute the independent columns using the same factored multi-RHS
@@ -186,18 +190,23 @@ private:
         for (Eigen::Index i=0;i<size;++i)
             for (Eigen::Index j=0;j<size;++j)
                 jac(i,j)=response(linear.rowAt(active[i]->air),column[j]);
+        const bool coupled = addTemperatureResponse(graph, c, active, response, column, jac);
+        for (Eigen::Index j=0;j<size;++j) {
+            const auto& d = *active[j];
+            if (d.surface()) jac(j,j) += 1. / d.transfer;
+            jac(j,j) += drainResponse(graph, d, coupled);
+        }
         return jac;
     }
 
     void solveDrainResponse(const Graph& graph, const SimulationConstants& c,
                             const std::vector<Drain*>& active, Eigen::VectorXd& delta) const {
         const auto size = static_cast<Eigen::Index>(active.size());
-        auto jac = moistureResponse(graph, c, active);
+        auto jac = drainJacobian(graph, c, active);
         Eigen::VectorXd errors(size), rates(size);
         std::vector<bool> fixed(active.size(), false);
         for (Eigen::Index j = 0; j < size; ++j) {
             const auto& d = *active[j];
-            jac(j,j) += drainResponse(graph, d);
             errors[j] = error(graph, d);
             rates[j] = d.rate;
         }
