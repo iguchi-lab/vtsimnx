@@ -229,7 +229,7 @@ void testReducedCoilSensitivity() {
                 double lo=0.,hi=initial;
                 for (int j=0;j<70;++j) {
                     const double s=(lo+hi)/2.;
-                    if (evaluateReducedCoil(coil,ti,to,returnX(s),circulation).supplyX>s) lo=s; else hi=s;
+                    if (aircon::latent::evaluateCoolingCoil(coil,ti,to,returnX(s),circulation).supplyX>s) lo=s; else hi=s;
                 }
                 const double supply=(lo+hi)/2.;
                 return Eigen::Vector2d{returnX(supply),supply};
@@ -276,11 +276,11 @@ void testCoilEnthalpyPartials() {
             VertexProperties ac{};
             ac.control_mode=AirconControlMode::TemperaturePriority;
             ac.ac_spec={{"latent_method",method},{"bf",.2},{"bf_reference_flow_rate",.24},{"Af",.133},{"Ao",4.84}};
-            CoilPartials supply;
-            const auto loads=evaluateReducedCoil(ac,ti,to,x,mass,true,&supply);
-            const auto heat=coilEnthalpyPartials(ti,to,x,loads.supplyX,mass,supply);
+            const auto trial=evaluateCoolingCapacityTrial(ac,ti,to,x,mass,true);
+            expectTrue(trial.has_value(),method+" capacity linearization");
+            const auto& heat=trial.value().heat;
             const auto total=[&](double a,double b,double c,double m) {
-                return aircon::latent::totalHeatCapacity(evaluateReducedCoil(ac,a,b,c,m));
+                return aircon::latent::totalHeatCapacity(aircon::latent::evaluateCoolingCoil(ac,a,b,c,m));
             };
             auto check=[&](double actual,double reference,const std::string& name) {
                 expectNear(actual,reference,1e-3+2e-5*std::abs(reference),method+" capacity "+name);
@@ -364,7 +364,7 @@ void testReducedCoolingFleetWater() {
             Eigen::VectorXd room=xn, supply(n), next(n);
             for (int iter=0;iter<12000;++iter) {
                 for (int k=0;k<n;++k)
-                    supply[k]=evaluateReducedCoil(graph[n+k],ti[k],to[k],room[k],mass).supplyX;
+                    supply[k]=aircon::latent::evaluateCoolingCoil(graph[n+k],ti[k],to[k],room[k],mass).supplyX;
                 for (int k=0;k<n;++k)
                     next[k]=(cap/dt*xn[k]+mass*supply[k]+mix*room[(k+n-1)%n])/(cap/dt+mass+mix);
                 double error=(next-room).cwiseAbs().maxCoeff();
@@ -375,7 +375,7 @@ void testReducedCoolingFleetWater() {
             for (int k=0;k<n;++k) {
                 answer[ctx.rowAt(static_cast<Vertex>(k))]=room[k];
                 answer[ctx.rowAt(static_cast<Vertex>(n+k))]=
-                    evaluateReducedCoil(graph[n+k],ti[k],to[k],room[k],mass).supplyX;
+                    aircon::latent::evaluateCoolingCoil(graph[n+k],ti[k],to[k],room[k],mass).supplyX;
             }
             return answer;
         };

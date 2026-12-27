@@ -11,20 +11,6 @@
 
 namespace core::humidity {
 
-inline aircon::latent::LatentProcessResult evaluateReducedCoil(
-        const VertexProperties& node, double inlet, double outlet,
-        double x, double mass, bool enthalpy=true, aircon::latent::CoilPartials* partials=nullptr) {
-    AirconValidationData data{};
-    data.indoorTemp = inlet;
-    data.airconTemp = outlet;
-    data.indoorX = x;
-    data.setTemp = node.current_pre_temp;
-    // Same sensible input to the forward coil as calculateHeatCapacity.
-    const double sensible = mass * archenv::SPECIFIC_HEAT_AIR * std::max(0.,inlet-outlet);
-    return aircon::latent::estimateLatentProcess(data,OperationMode::Cooling,sensible,
-                        mass/archenv::DENSITY_DRY_AIR,node,enthalpy,partials);
-}
-
 struct CoilBoundary {
     Vertex unit;
     double supply, removal;
@@ -164,7 +150,7 @@ inline std::optional<CoilBoundary> coolingCoilBoundary(
     const double ti = graph[inlet].current_t;
     if (!(ti > n.current_t)) return {};
     auto coil = [&](double x, aircon::latent::CoilPartials* d=nullptr) {
-        return evaluateReducedCoil(n, ti, n.current_t, x, mass, false,d);
+        return aircon::latent::evaluateCoolingCoil(n, ti, n.current_t, x, mass, false,d);
     };
     const double s0 = ctx.xSolved[ac], x0 = ctx.xSolved[inlet];
     const auto first = coil(x0);

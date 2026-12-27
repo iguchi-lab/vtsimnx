@@ -36,7 +36,7 @@ inline CoilPartials coilEnthalpyPartials(double inlet, double outlet, double x,
 // evaluation out of the network row assembler; it owns only chain assembly.
 struct CoolingCapacityTrial {
     aircon::latent::LatentProcessResult loads;
-    double dIn=0., dOut=0., dMass=0.;
+    CoilPartials heat{0.,0.,0.,0.};
 };
 
 inline std::optional<CoolingCapacityTrial> evaluateCoolingCapacityTrial(
@@ -45,13 +45,11 @@ inline std::optional<CoolingCapacityTrial> evaluateCoolingCapacityTrial(
     if (!(x >= 0.) || !std::isfinite(x)) return {};
     CoolingCapacityTrial result;
     CoilPartials supply;
-    result.loads=evaluateReducedCoil(node,inlet,outlet,x,mass,true,linearize ? &supply : nullptr);
+    result.loads=aircon::latent::evaluateCoolingCoil(node,inlet,outlet,x,mass,true,linearize ? &supply : nullptr);
     if (!linearize) return result;
-    const auto heat=coilEnthalpyPartials(inlet,outlet,x,result.loads.supplyX,mass,supply);
+    auto& heat=result.heat;
+    heat=coilEnthalpyPartials(inlet,outlet,x,result.loads.supplyX,mass,supply);
     if (!std::isfinite(heat.dInT) || !std::isfinite(heat.dOutT) || !std::isfinite(heat.dMass)) return {};
-    result.dIn=heat.dInT;
-    result.dOut=heat.dOutT;
-    result.dMass=heat.dMass;
     return result;
 }
 
@@ -90,7 +88,7 @@ inline bool evaluateFleetWater(const Graph& graph, const HumiditySolverContext& 
         const auto& node=graph[unit.unit];
         auto& loads=fleet.loads[k];
         auto& d=fleet.partials[k];
-        loads=evaluateReducedCoil(node,unit.ti,unit.to,x[row],unit.mass,unit.enthalpy,&d);
+        loads=aircon::latent::evaluateCoolingCoil(node,unit.ti,unit.to,x[row],unit.mass,unit.enthalpy,&d);
         if (!std::isfinite(d.dInX) || !std::isfinite(d.dInT) ||
             !std::isfinite(d.dOutT) || !std::isfinite(d.dMass)) return false;
         if (!std::isfinite(loads.condensationRateKgPerS) || loads.condensationRateKgPerS<0.) return false;

@@ -66,18 +66,12 @@ std::optional<HeatingCircuit> heatingCircuit(const Graph& graph, const detail::T
     std::string source;
     const auto rating = aircon::capacity::resolveMaxHeatCapacity(unit, OperationMode::Heating, source);
     if (!rating || !std::isfinite(*rating)) return {};
-    // The coil conserves humidity. Its enthalpy lift includes vapour cp
-    // even when the room equation transports only dry sensible heat.
-    double cp = archenv::SPECIFIC_HEAT_AIR;
-    double maxQ = *rating;
-    if (topo.moist.enabled || humidityCalc) {
-        const double x = graph[circuit->room].current_x;
-        if (!(x >= 0.) || !std::isfinite(x)) return {};
-        cp = thermal_moist_air::moistAirCp(x);
-        // As for the cooling constraint, keep artifact rounding inside Qmax.
-        maxQ -= 0.01;
-    }
-    const double conductance = thermal_moist_air::massFlowKgPerS(circuit->flow) * cp;
+    const bool humidity = topo.moist.enabled || humidityCalc;
+    const double x = graph[circuit->room].current_x;
+    if (humidity && (!(x >= 0.) || !std::isfinite(x))) return {};
+    // Keep the existing allowance for moisture iteration and float output.
+    const double maxQ = *rating - (humidity ? 0.01 : 0.);
+    const double conductance = aircon::capacity::heatingConductance(circuit->flow, x, humidity);
     const double lift = maxQ / conductance;
     if (!(lift > 0.) || !std::isfinite(lift)) return {};
     return HeatingCircuit{ac, circuit->i, circuit->j, lift};
@@ -186,12 +180,8 @@ struct CoolingCoil {
     bool floorActive;
 
     auto operator()(double tr, double ts) const {
-        AirconValidationData d{};
-        d.indoorTemp = tr;
-        d.airconTemp = ts;
-        d.indoorX = x;
-        return aircon::latent::estimateLatentProcess(d, OperationMode::Cooling,
-            g * std::max(0., tr - ts), flow, unit, /*moistEnthalpyEnabled=*/true);
+        return aircon::latent::evaluateCoolingCoil(unit, tr, ts, x,
+            thermal_moist_air::massFlowKgPerS(flow));
     }
 
     bool feasible(double tr, double ts, const aircon::latent::LatentProcessResult& loads) const {
@@ -228,8 +218,7 @@ struct CoolingTrial {
     double duty(double tr, double ts, bool moist) const {
         if (!moist) return coil.g * (tr - ts);
         return thermal_moist_air::massFlowKgPerS(coil.flow) *
-            (thermal_moist_air::moistAirEnthalpy(tr, coil.x) -
-             thermal_moist_air::moistAirEnthalpy(ts, coil.unit.current_x));
+            thermal_moist_air::enthalpyRise(ts, coil.unit.current_x, tr, coil.x);
     }
 
     double discharge(double tr, double q, bool moist) const {

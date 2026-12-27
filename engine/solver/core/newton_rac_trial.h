@@ -1,7 +1,8 @@
 #pragma once
 
 #include "aircon/aircon_capacity.h"
-#include "core/humidity/coil_boundary.h"
+#include "aircon/aircon_latent.h"
+#include "aircon/aircon_operation_mode.h"
 #include "aircon/aircon_tolerances.h"
 #include "core/thermal/thermal_moist_air.h"
 
@@ -38,7 +39,7 @@ inline bool feasibleRacTrial(const VertexProperties& ac, double inlet, double xI
     if (humidity && (!std::isfinite(xIn) || xIn<0.)) return reject("rac_invalid_humidity");
     // Only the enthalpy trial has already checked the same coil and reheat constraints.
     if (humidity && !heating && !checkedSupplyX) {
-        const auto loads=core::humidity::evaluateReducedCoil(
+        const auto loads=aircon::latent::evaluateCoolingCoil(
             ac,inlet,outlet,xIn,thermal_moist_air::massFlowKgPerS(flow));
         if (loads.reheatCapacity>0.) return reject("rac_latent_or_reheat");
         checkedSupplyX=loads.supplyX;
