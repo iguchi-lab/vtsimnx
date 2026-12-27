@@ -338,26 +338,13 @@ void evaluateMoistureBalanceTerms(const Graph& tGraph,
         return tGraph[v].current_x;
     };
 
-    std::unordered_set<Vertex> active;
-    active.reserve(terms.updateVertices.size() * 2 + 1);
-    for (Vertex v : terms.updateVertices) {
-        if (!terms.boundaryMix.count(v)) active.insert(v);
-    }
-
-    // 理想空調の除湿対象は節点ごとではなく、先に一度だけ集める。
-    // 内側で全節点を探すと N² になり、等級6（約3000節点）では湿度更新の大半を占めた。
     std::unordered_set<std::string> idealSetKeys;
-    for (Vertex ac : nodes) {
-        const auto& n = tGraph[ac];
-        if (!aircon::humidity_control::idealRoomLoadHumidityActive(n)) continue;
-        if (!n.set_node.empty()) {
-            idealSetKeys.insert(n.set_node);
-        }
-    }
-
     for (Vertex v : nodes) {
         const size_t i = idxOf(v);
         const double xi = xOf(v);
+        const auto& node = tGraph[v];
+        if (aircon::humidity_control::idealRoomLoadHumidityActive(node) && !node.set_node.empty())
+            idealSetKeys.insert(node.set_node);
 
         double vent = 0.0;
         if (i < terms.outSum.size()) {
@@ -373,21 +360,14 @@ void evaluateMoistureBalanceTerms(const Graph& tGraph,
         const auto [cap, generation] = moistureRow(tGraph, terms, v);
         out.vaporGeneration[i] = generation;
 
-        double matAll = 0.0;
-        if (i < terms.moistureLinks.size()) {
-            for (const auto& lk : terms.moistureLinks[i]) {
-                matAll += lk.second * (xOf(lk.first) - xi);
-            }
-        }
-        out.materialTransport[i] = matAll;
-
-        double matPhase = 0.0;
-        if (i < terms.phaseChangeLinks.size()) {
-            for (const auto& lk : terms.phaseChangeLinks[i]) {
-                matPhase += lk.second * (xOf(lk.first) - xi);
-            }
-        }
-        out.materialPhaseChange[i] = matPhase;
+        const auto netTransfer = [&](const WeightedVertexLinks& links) {
+            double sum = 0.0;
+            if (i < links.size())
+                for (const auto& [from, k] : links[i]) sum += k * (xOf(from) - xi);
+            return sum;
+        };
+        out.materialTransport[i] = netTransfer(terms.moistureLinks);
+        out.materialPhaseChange[i] = netTransfer(terms.phaseChangeLinks);
 
         // 診断専用: 吹出境界に織込み済みのため残差には入れない
         out.airconCondensation[i] = tGraph[v].getTypeCode() == VertexProperties::TypeCode::Aircon
@@ -402,13 +382,13 @@ void evaluateMoistureBalanceTerms(const Graph& tGraph,
         out.residual[i] = out.storage[i]
                           - (out.ventilationTransport[i] + out.vaporGeneration[i]
                              + out.materialTransport[i]);
-        // Ideal-room-load set nodes keep a nonzero residual that is the AC sink;
-        // do not treat it as an unsolved moisture defect.
-        const bool idealSetNode = idealSetKeys.count(tGraph[v].key) != 0;
-        // 方程式を解いた calc_x ノードのみ residual を検算する
-        if (active.count(v) != 0 && !idealSetNode) {
-            out.maxAbsResidual = std::max(out.maxAbsResidual, std::abs(out.residual[i]));
-        }
+    }
+
+    // Only the solved inventory rows contribute. An ideal room's residual
+    // is the requested sink, and an HRV mixing row has units of kg/kg.
+    for (Vertex v : terms.updateVertices) {
+        if (terms.boundaryMix.count(v) || idealSetKeys.count(tGraph[v].key)) continue;
+        out.maxAbsResidual = std::max(out.maxAbsResidual, std::abs(out.residual[v]));
     }
 }
 
