@@ -1184,7 +1184,7 @@ struct Model {
         }
         cache = saved;
         if (water) plan.wetWalls = saved;
-        return cache->schur.reduce(full,conductance,load);
+        return cache->schur.reduce(full,&conductance,load);
     }
 
     bool build(ThermalNetwork& net, Result& result, bool coupled, NewtonProfile* profile) {

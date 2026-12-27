@@ -46,6 +46,8 @@ LIMITS = [
     ("core/humidity/room_condensation.cpp", "void addTransportRhs", 3, 2),
     ("core/humidity/room_condensation.cpp", "bool RoomCondensation::buildTemperatureResponse", 16, 4),
     ("core/humidity/room_condensation.h", "bool addTemperatureResponse", 4, 3),
+    ("core/thermal/thermal_schur.h", "bool reduce", 13, 3),
+    ("core/thermal/thermal_schur.h", "bool solveColumn", 8, 2),
     ("core/thermal/thermal_solver_linear_direct.cpp", "bool solveTemperatureResponse", 18, 3),
     ("core/humidity/room_condensation.h", "void solveDrainResponse", 18, 4),
     ("core/humidity/room_condensation.h", "bool applyDrainSteps", 7, 2),

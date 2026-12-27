@@ -5,9 +5,46 @@
 #include <stdexcept>
 
 namespace beta_coupling::test {
-void checkReducedJacobian(VentilationNetwork& vent, ThermalNetwork& thermal,
-                          const SimulationConstants& c, bool duct, bool limited,
-                          HumidityNetwork* humidity) {
+// Near air balance a pressure perturbation of only a few nanopa may
+// switch a water row. Fit one slope to symmetric residual samples inside
+// the same branch, avoiding amplification of roundoff in a single pair.
+// Neither the radius nor the weights depend on the analytical column.
+static Vec pressureSlope(Model& model, Result& result, const Vec& y, Eigen::Index j,
+                         const std::vector<unsigned char>& mixing) {
+    const auto sample = [&](double h, Vec& delta, double& span) {
+        Vec point = y;
+        point[j] += h;
+        const auto high = model.evaluate(point, result);
+        if (!std::isfinite(high.norm()) || model.water->mixing != mixing) return false;
+        const double plus = point[j];
+        point[j] = y[j] - h;
+        span = plus - point[j];
+        const auto low = model.evaluate(point, result);
+        if (!(span > 0.) || !std::isfinite(low.norm()) || model.water->mixing != mixing) return false;
+        delta = high.residual - low.residual;
+        return true;
+    };
+    double radius = 1.e-5, span = 0.;
+    Vec delta;
+    while (!sample(radius, delta, span)) {
+        radius *= .8;
+        if (radius < 1.e-10) throw std::runtime_error("no symmetric pressure interval");
+    }
+    constexpr int samples = 1024;
+    Vec sum = Vec::Zero(y.size());
+    double weight = 0.;
+    for (int i = 1; i <= samples; ++i) {
+        if (!sample(radius * i / samples, delta, span))
+            throw std::runtime_error("water row changed inside pressure interval");
+        sum += span * delta;
+        weight += span * span;
+    }
+    return sum / weight;
+}
+
+static void checkState(VentilationNetwork& vent, ThermalNetwork& thermal,
+                       const SimulationConstants& c, bool duct, bool limited,
+                       HumidityNetwork* humidity, bool shifted) {
     const auto require = [](bool ok, const char* what) {
         if (!ok) throw std::runtime_error(what);
     };
@@ -34,13 +71,15 @@ void checkReducedJacobian(VentilationNetwork& vent, ThermalNetwork& thermal,
     // Exercise the actual Newton residual at a trial before air balance,
     // not exactly on every mixing-row switch. Full accepted-state balances
     // and the gap linear region are checked separately in the same suite.
-    for (int j=0;j<model.np;++j)
-        y[j] += (j%2==0 ? 1. : -1.)*(j+1)*1e-3;
+    if (shifted) {
+        for (int j=0;j<model.np;++j)
+            y[j] += (j%2==0 ? 1. : -1.)*(j+1)*1e-3;
+    }
     const auto base = model.evaluate(y,result);
     require(std::isfinite(base.norm()), "Jacobian audit: invalid base state");
     const auto mixing = wet ? model.water->mixing : std::vector<unsigned char>{};
     double maxError = 0.;
-    int oneSided = 0;
+    int oneSided = 0, fitted = 0;
     for (Eigen::Index j=0; j<y.size(); ++j) {
         // Pressure (Pa), temperature (K), load (W), and fan ratio have
         // different scales. Reduce the step if it crosses a water-row switch.
@@ -70,6 +109,13 @@ void checkReducedJacobian(VentilationNetwork& vent, ThermalNetwork& thermal,
             if (lowOK) test((base.residual-low.residual)/h,true);
             if (best<=2e-5) break;
         }
+        // The original displaced-state regression is unchanged. Only the
+        // additional, unshifted pressure check needs sub-switch sampling.
+        if (!shifted && wet && j<model.np && best>2e-5) {
+            best = deviation(pressureSlope(model, result, y, j, mixing));
+            bestOneSided = false;
+            ++fitted;
+        }
         if (!(best<=2e-5)) {
             std::cerr<<"base="<<base.residual.transpose()<<"\n"
                      <<"y="<<y.transpose()<<"\n"
@@ -87,9 +133,17 @@ void checkReducedJacobian(VentilationNetwork& vent, ThermalNetwork& thermal,
     }
     // Restore the water workspace to the unperturbed state.
     require(std::isfinite(model.evaluate(y,result).norm()), "Jacobian audit: restore");
-    std::cout<<"reduced_jacobian wet="<<wet<<" duct="<<duct<<" limited="<<limited
+    std::cout<<(shifted ? "reduced_jacobian" : "restored_jacobian")
+             <<" fitted="<<fitted<<" wet="<<wet<<" duct="<<duct<<" limited="<<limited
              <<" columns="<<y.size()<<" walls="<<result.walls
              <<" one_sided="<<oneSided<<" max_normalized_error="<<maxError<<"\n";
+}
+
+void checkReducedJacobian(VentilationNetwork& vent, ThermalNetwork& thermal,
+                          const SimulationConstants& c, bool duct, bool limited,
+                          HumidityNetwork* humidity) {
+    checkState(vent, thermal, c, duct, limited, humidity, true);
+    checkState(vent, thermal, c, duct, limited, humidity, false);
 }
 
 void checkZeroFlowWaterJacobian(VentilationNetwork& vent, ThermalNetwork& thermal,
