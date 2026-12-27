@@ -339,7 +339,7 @@ flowchart TB
 
 ## 採用状態の共通成功判定
 
-`AirconIterationAction::Accept` は制御状態が安定したことを表す。出力前に `simulation_runner.cpp` の `acceptedStateConverged` が、[仕様 表 6-1](../../docs/specification/06_coupling.md#51-採用状態の受理検査) の検査を行う。湿気の未知数・固定境界の役割は `humiditySolveNode` で統一している（[moisture_network_phase1.md](moisture_network_phase1.md) §2）。
+`AirconIterationAction::Accept` は制御状態が安定したことを表す。出力前に `simulation_acceptance.cpp` の `evaluateAcceptedState` が、[仕様 表 6-1](../../docs/specification/06_coupling.md#51-採用状態の受理検査) の検査を行う。湿気の未知数・固定境界の役割は `humiditySolveNode` で統一している（[moisture_network_phase1.md](moisture_network_phase1.md) §2）。
 
 `log.verbosity > 0` では受理した各時刻に `[受入検査] 最終状態整合` と、熱・湿度・潜熱の残差を記録する（熱は `thermal_max_W` と温度欠損 `thermal_defect_K`）。熱の受理は `ThermalSolverLinearDirect::validateCurrentState` が `couplingTemperatureTol` で判定し、`[熱] 熱計算(採用状態)` に合否を記録する。不合格は `[受入検査] 熱の受理検査不合格`。回帰試験は `engine/tests_py/test_convergence_acceptance.py` が水分保存、遠隔制御の能力上限、暖冷房×ファン/固定流量の負荷急変、潜熱の偽収束を検証する。
 
