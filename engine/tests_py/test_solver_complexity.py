@@ -20,6 +20,7 @@ COIL = "core/humidity/coil_boundary.h"
 ACCEPTANCE = "simulation_acceptance.cpp"
 RUNNER = "simulation_runner.cpp"
 CAPACITY = "aircon/aircon_controller_capacity.cpp"
+SEARCH = "aircon/aircon_capacity.cpp"
 LATENT = "aircon/aircon_latent.cpp"
 # ファイル、定義の先頭、分岐数+1、関数本体を含む最大深さ
 LIMITS = [
@@ -131,7 +132,11 @@ LIMITS = [
     ("core/thermal/thermal_solver_linear_direct.cpp", "void prepareMoistStorage", 13, 3),
     ("core/thermal/thermal_solver_linear_direct.cpp", "std::optional<double> fillUnconstrainedRows", 6, 2),
     ("core/thermal/thermal_solver_linear_direct.cpp", "bool reusableFactorization", 7, 1),
-    (CAPACITY, "void startNeutralBracket", 12, 3),
+    (CAPACITY, "void startNeutralBracket", 10, 3),
+    (SEARCH, "bool tryExpandCapacityBracket", 11, 2),
+    (SEARCH, "double stepCapacityLimitBracket", 17, 2),
+    (SEARCH, "void advanceCapacityBracket", 11, 2),
+    (SEARCH, "void verifyCapacityEndpoint", 4, 2),
     (CAPACITY, "bool usesRoomEnthalpy", 10, 1),
     (CAPACITY, "bool usesDuctEnthalpy", 7, 1),
     (CAPACITY, "bool needsDuctFallback", 9, 1),

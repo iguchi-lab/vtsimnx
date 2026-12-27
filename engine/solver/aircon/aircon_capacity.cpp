@@ -68,99 +68,42 @@ inline std::optional<double> findCapacityLimitedSetpoint(OperationMode operation
         heating ? low : high, requested, feasible, kSetpointSearchMaxIterations, kSetpointSearchTolerance);
 }
 
-struct CapacityLimitBracketResult {
-    double newSetpoint = 0.0;
-    bool bracketConverged = false;
-    bool capacityConverged = false;
-};
-
-inline double feasibleEndpoint(bool heating, double tLow, double tHigh) {
-    return heating ? tLow : tHigh;
+double searchEndpoint(bool heating, double anchor, double width) {
+    return heating ? std::max(kSetpointFloor, anchor - width)
+                   : std::min(kSetpointCeiling, anchor + width);
 }
 
-void initCapacityLimitBracket(bool heating,
-                              double currentPreTemp,
-                              double inletTemp,
-                              double airFlowRate,
-                              double maxHeatCapacity,
-                              aircon::capacity::CapacityBracket& bracket) {
-    double width = kCapacityLimitInitialBracketWidth;
-    for (int expand = 0; expand <= kCapacityLimitMaxBracketExpansions; ++expand) {
-        if (heating) {
-            bracket.tLow = std::max(kSetpointFloor, currentPreTemp - width);
-            bracket.tHigh = currentPreTemp;
-            const double qFeasible =
-                estimateHeatCapacityForSetpoint(OperationMode::Heating, inletTemp, bracket.tLow, airFlowRate);
-            if (qFeasible <= maxHeatCapacity || bracket.tLow <= kSetpointFloor + 1e-12) {
-                break;
-            }
-        } else {
-            bracket.tLow = currentPreTemp;
-            bracket.tHigh = std::min(kSetpointCeiling, currentPreTemp + width);
-            const double qFeasible =
-                estimateHeatCapacityForSetpoint(OperationMode::Cooling, inletTemp, bracket.tHigh, airFlowRate);
-            if (qFeasible <= maxHeatCapacity || bracket.tHigh >= kSetpointCeiling - 1e-12) {
-                break;
-            }
-        }
-        width *= 2.0;
-    }
-    bracket.finalVerificationPending = false;
-    bracket.residualLow = bracket.residualHigh = std::numeric_limits<double>::quiet_NaN();
-}
-
-bool tryExpandCapacityBracket(bool heating,
-                              double inletTemp,
-                              double airFlowRate,
-                              double maxHeatCapacity,
-                              aircon::capacity::CapacityBracket& bracket) {
+// Start from zero width or reopen a failed endpoint. Keep the excessive
+// side fixed and move the opposite side towards a lower sensible load.
+bool tryExpandCapacityBracket(bool heating, double inletTemp, double airFlowRate,
+                              double maxHeatCapacity, aircon::capacity::CapacityBracket& bracket) {
+    const auto mode = heating ? OperationMode::Heating : OperationMode::Cooling;
+    const double anchor = heating ? bracket.tHigh : bracket.tLow;
+    double& endpoint = heating ? bracket.tLow : bracket.tHigh;
     const double prevWidth = std::max(0.0, bracket.tHigh - bracket.tLow);
     double width = std::max(kCapacityLimitInitialBracketWidth, prevWidth * 2.0);
-    const double anchor = heating ? bracket.tHigh : bracket.tLow;  // 超過側の端
     bool expanded = false;
     for (int expand = 0; expand <= kCapacityLimitMaxBracketExpansions; ++expand) {
-        const double oldLow = bracket.tLow;
-        const double oldHigh = bracket.tHigh;
-        if (heating) {
-            bracket.tHigh = anchor;
-            bracket.tLow = std::max(kSetpointFloor, anchor - width);
-            const double qFeasible =
-                estimateHeatCapacityForSetpoint(OperationMode::Heating, inletTemp, bracket.tLow, airFlowRate);
-            expanded = (bracket.tLow < oldLow - 1e-12);
-            if (qFeasible <= maxHeatCapacity || bracket.tLow <= kSetpointFloor + 1e-12) {
-                break;
-            }
-        } else {
-            bracket.tLow = anchor;
-            bracket.tHigh = std::min(kSetpointCeiling, anchor + width);
-            const double qFeasible =
-                estimateHeatCapacityForSetpoint(OperationMode::Cooling, inletTemp, bracket.tHigh, airFlowRate);
-            expanded = (bracket.tHigh > oldHigh + 1e-12);
-            if (qFeasible <= maxHeatCapacity || bracket.tHigh >= kSetpointCeiling - 1e-12) {
-                break;
-            }
-        }
-        if (!expanded) {
+        const double previous = endpoint;
+        endpoint = searchEndpoint(heating, anchor, width);
+        expanded = heating ? endpoint < previous - 1e-12 : endpoint > previous + 1e-12;
+        const bool atLimit = heating ? endpoint <= kSetpointFloor + 1e-12
+                                     : endpoint >= kSetpointCeiling - 1e-12;
+        if (!expanded || atLimit ||
+            estimateHeatCapacityForSetpoint(mode, inletTemp, endpoint, airFlowRate) <= maxHeatCapacity)
             break;
-        }
         width *= 2.0;
     }
-    bracket.finalVerificationPending = false;
-    bracket.residualLow = bracket.residualHigh = std::numeric_limits<double>::quiet_NaN();
+    // The old residuals and matrix response belong to the previous interval.
+    bracket = {bracket.tLow, bracket.tHigh, false, bracket.interpolate};
     return expanded || (bracket.tHigh - bracket.tLow) > prevWidth + 1e-12;
 }
 
-CapacityLimitBracketResult stepCapacityLimitBracket(bool heating, double maxQ, double currentQ,
-                                                    double currentSetpoint,
-                                                    aircon::capacity::CapacityBracket& bracket,
-                                                    bool racEnthalpy) {
+double stepCapacityLimitBracket(bool heating, double maxQ, double currentQ,
+                                double currentSetpoint, aircon::capacity::CapacityBracket& bracket,
+                                bool racEnthalpy) {
     auto& tLow = bracket.tLow;
     auto& tHigh = bracket.tHigh;
-    // 現在点の処理熱量で先に収束判定する。
-    if (capacityBand(currentQ, maxQ) == CapacityBand::Within) {
-        return {currentSetpoint, /*bracketConverged=*/false, /*capacityConverged=*/true};
-    }
-
     // Increasing the setpoint raises heating duty but lowers cooling duty.
     const bool updateHigh = heating == (currentQ > maxQ);
     (updateHigh ? tHigh : tLow) = currentSetpoint;
@@ -173,17 +116,14 @@ CapacityLimitBracketResult stepCapacityLimitBracket(bool heating, double maxQ, d
 
     // At short timesteps C/dt and dehumidification can make 0.001 K
     // span several watts. With a measured sign change let the watt test
-    // above decide. Keep a finite stop for discontinuities and stale bounds.
+    // in the caller decide. Keep a finite stop for discontinuities and stale bounds.
     const bool straddles = std::isfinite(bracket.residualLow) &&
                            std::isfinite(bracket.residualHigh) &&
                            bracket.residualLow * bracket.residualHigh < 0.0;
     const double widthLimit = racEnthalpy && straddles ? 1e-6 : kSetpointSearchTolerance;
-    const bool bracketConverged = (tHigh - tLow) <= widthLimit;
-    if (bracketConverged) {
-        // 幅だけ収束したら「能力を超えない側」の端点を最終候補にする
-        return {feasibleEndpoint(heating, tLow, tHigh), true, false};
-    }
     const bool afterResponse = std::exchange(bracket.responsePending, false);
+    bracket.finalVerificationPending = (tHigh - tLow) <= widthLimit;
+    if (bracket.finalVerificationPending) return heating ? tLow : tHigh;
     double newSetpoint = 0.5 * (tLow + tHigh);
     if (bracket.interpolate && straddles) {
         // The coil-derived limit also moves with the inlet state. Store
@@ -201,21 +141,7 @@ CapacityLimitBracketResult stepCapacityLimitBracket(bool heating, double maxQ, d
              candidate < tHigh - kSetpointSearchTolerance))
             newSetpoint = candidate;
     }
-    return {newSetpoint, false, false};
-}
-
-aircon::capacity::CapacityBracket& ensureCapacityLimitBracket(
-    aircon::capacity::CapacityBracketMap& brackets,
-    const std::string& airconKey,
-    bool heating,
-    double currentPreTemp,
-    double inletTemp,
-    double airFlowRate,
-    double maxHeatCapacity) {
-    auto [it, inserted] = brackets.try_emplace(airconKey);
-    if (inserted)
-        initCapacityLimitBracket(heating, currentPreTemp, inletTemp, airFlowRate, maxHeatCapacity, it->second);
-    return it->second;
+    return newSetpoint;
 }
 
 void verifyCapacityEndpoint(
@@ -228,7 +154,6 @@ void verifyCapacityEndpoint(
     const auto band = capacityBand(currentTotal, maxHeatCapacity);
     if (band == CapacityBand::Within || band == CapacityBand::Spare) {
         capacityLimitBracket.erase(airconKey);
-        nodeProps.current_pre_temp = previousSetpoint;
         oss << separator;
         oss << "bracket最終検証OK 設定温度=" << previousSetpoint
             << "°C（処理熱量=" << currentTotal << "W）";
@@ -245,7 +170,6 @@ void verifyCapacityEndpoint(
         return;
     }
     capacityLimitBracket.erase(airconKey);
-    nodeProps.current_pre_temp = previousSetpoint;
     oss << separator;
     oss << "bracket最終検証でも能力超過のまま探索終了 設定温度=" << previousSetpoint
         << "°C（処理熱量=" << currentTotal << "W, 上限=" << maxHeatCapacity << "W）";
@@ -283,50 +207,34 @@ void advanceCapacityBracket(
         return;
     }
 
-    auto result = stepCapacityLimitBracket(heating, maxHeatCapacity, currentTotal,
+    if (capacityBand(currentTotal, maxHeatCapacity) == CapacityBand::Within) {
+        capacityLimitBracket.erase(airconKey);
+        oss << separator << "二分探索収束 設定温度=" << previousSetpoint << "°C（処理熱量≒最大能力）";
+        return;
+    }
+
+    double next = stepCapacityLimitBracket(heating, maxHeatCapacity, currentTotal,
                                            previousSetpoint, bracket,
                                            nodeProps.aircon_step.rac_enthalpy_load);
-    if (heating && responseTrial && !result.bracketConverged && !result.capacityConverged &&
+    if (heating && responseTrial && !bracket.finalVerificationPending &&
         *responseTrial > bracket.tLow + kSetpointSearchTolerance &&
         *responseTrial < bracket.tHigh - kSetpointSearchTolerance) {
-        result.newSetpoint = *responseTrial;
+        next = *responseTrial;
         bracket.interpolate = true;
         bracket.responsePending = true;
         oss << " 熱行列で上限温度を推定";
     }
-    nodeProps.current_pre_temp = result.newSetpoint;
-    const bool setpointChanged =
-        std::abs(result.newSetpoint - previousSetpoint) > kSetpointSearchTolerance;
-    if (setpointChanged) {
-        adjustmentMade = true;
-    }
-
-    if (result.capacityConverged) {
-        capacityLimitBracket.erase(airconKey);
-        oss << separator;
-        oss << "二分探索収束 設定温度=" << result.newSetpoint << "°C（処理熱量≒最大能力）";
-        if (setpointChanged) {
-            oss << ", 再計算要求";
-        }
-        return;
-    }
-
-    if (result.bracketConverged) {
-        // 幅収束: 能力非超過側端点を採用し、熱計算の最終確認をちょうど1回だけ要求する
-        bracket.finalVerificationPending = true;
-        adjustmentMade = true;
-        oss << separator;
-        oss << "設定温度補正=" << previousSetpoint << "→" << result.newSetpoint
-            << "°C（bracket幅収束・最終検証のため再計算1回）";
-        return;
-    }
-
+    nodeProps.current_pre_temp = next;
     adjustmentMade = true;
     oss << separator;
-    if (underCapacityPath) {
-        oss << "設定温度補正=" << previousSetpoint << "→" << result.newSetpoint << "°C, 再計算要求";
+    if (bracket.finalVerificationPending) {
+        // 幅収束だけでは受理せず、能力非超過側の端点で再計算する。
+        oss << "設定温度補正=" << previousSetpoint << "→" << next
+            << "°C（bracket幅収束・最終検証のため再計算1回）";
+    } else if (underCapacityPath) {
+        oss << "設定温度補正=" << previousSetpoint << "→" << next << "°C, 再計算要求";
     } else {
-        oss << "超過, 設定温度補正=" << previousSetpoint << "→" << result.newSetpoint
+        oss << "超過, 設定温度補正=" << previousSetpoint << "→" << next
             << "°C（能力=" << maxHeatCapacity << "W）, 再計算要求";
     }
 }
@@ -339,27 +247,37 @@ bool unsafeCoolingTrial(double set, double supply, double neutral) {
     if (!(neutral > set && supply < set)) return false;
     // For a direct return the first bracket starts at the room setpoint.
     // At fixed flows T_supply varies linearly from supply to neutral.
-    const double trial = 0.5 * (set + std::min(kSetpointCeiling, set + kCapacityLimitInitialBracketWidth));
+    const double trial = 0.5 * (set + searchEndpoint(false, set, kCapacityLimitInitialBracketWidth));
     if (trial <= neutral) return false;
     const double predicted = supply + (trial - set) * (neutral - supply) / (neutral - set);
     return simulation::detail::couplingTemperatureUnphysical(predicted);
+}
+
+// Catalogue values are in kW. A missing or unusable maximum must
+// select the same fallback in the coupled equations and the final audit.
+static std::optional<double> equipmentLimitW(const AirconSpec& spec, const std::string& mode,
+                                             std::string* source = nullptr) {
+    for (const char* rating : {"max", "rtd", "mid"}) {
+        const double watts = spec.getCapacity(mode, rating).value_or(0.) * 1000.;
+        if (watts > 0. && std::isfinite(watts)) {
+            if (source) *source = "Q." + mode + "." + rating;
+            return watts;
+        }
+    }
+    return std::nullopt;
+}
+
+DuctRatings ductRatings(const AirconSpec& spec, const std::string& mode) {
+    return {1000. * spec.getCapacity(mode).value_or(0.),
+            1000. * spec.getMinProcess(mode).value_or(0.),
+            equipmentLimitW(spec, mode).value_or(0.)};
 }
 
 std::optional<double> resolveMaxHeatCapacity(const VertexProperties& nodeProps,
                                              OperationMode operationMode,
                                              std::string* source) {
     const auto* spec = nodeProps.getAirconSpec();
-    if (!spec) return std::nullopt;
-    const std::string mode = modeKey(operationMode);
-    // Prefer rated over mid when no positive maximum is specified.
-    for (const char* rating : {"max", "rtd", "mid"}) {
-        const auto capacityKW = spec->getCapacity(mode, rating);
-        if (capacityKW && *capacityKW > 0.) {
-            if (source) *source = "Q." + mode + "." + rating;
-            return *capacityKW * 1000.;
-        }
-    }
-    return std::nullopt;
+    return spec ? equipmentLimitW(*spec, modeKey(operationMode), source) : std::nullopt;
 }
 
 void applyExceededCapacityAdjustment(
@@ -401,9 +319,11 @@ void applyExceededCapacityAdjustment(
     }
 
     const bool heating = isHeating(operationMode);
-    auto& bracket = ensureCapacityLimitBracket(
-        capacityLimitBracket, airconKey, heating, nodeProps.current_pre_temp,
-        indoorTemp, airFlowRate, maxHeatCapacity);
+    auto [it, inserted] = capacityLimitBracket.try_emplace(
+        airconKey, CapacityBracket{previousSetpoint, previousSetpoint});
+    auto& bracket = it->second;
+    if (inserted)
+        tryExpandCapacityBracket(heating, indoorTemp, airFlowRate, maxHeatCapacity, bracket);
 
     advanceCapacityBracket(airconKey, nodeProps, heating, maxHeatCapacity, currentTotal,
                            indoorTemp, airFlowRate, capacityLimitBracket, bracket,

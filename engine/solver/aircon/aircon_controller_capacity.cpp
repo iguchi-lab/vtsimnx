@@ -86,23 +86,18 @@ void startNeutralBracket(ThermalNetwork& thermalNetwork, const SimulationConstan
                          const std::string& airconKey, const VertexProperties& nodeProps,
                          OperationMode mode, double airconTemp,
                          aircon::capacity::CapacityBracketMap& brackets, std::ostream& logs) {
-    const bool useNeutral = nodeProps.model == "RAC" ||
-        (nodeProps.model == "CRIEPI" && mode == OperationMode::Cooling);
-    if (useNeutral && nodeProps.in_node == nodeProps.set_node &&
-        nodeProps.control_mode == AirconControlMode::TemperaturePriority &&
-        !brackets.count(airconKey)) {
-        const double set = nodeProps.current_pre_temp;
-        const auto neutral = ThermalSolverLinearDirect::racNeutralTemperature(
-            thermalNetwork, airconKey, constants, logs);
-        const bool heating = mode == OperationMode::Heating;
-        if (neutral && (heating ? set > *neutral : set < *neutral) &&
-            (nodeProps.model == "RAC" ||
-             aircon::capacity::unsafeCoolingTrial(set, airconTemp, *neutral))) {
-            auto& bracket = brackets[airconKey];
-            bracket.tLow = std::min(set, *neutral);
-            bracket.tHigh = std::max(set, *neutral);
-            bracket.interpolate = true;
-        }
+    if (!aircon::capacity::directRoomTemperatureControl(nodeProps) || brackets.count(airconKey))
+        return;
+    const bool rac = nodeProps.model == "RAC";
+    const bool heating = mode == OperationMode::Heating;
+    if (!rac && heating) return;
+    const double set = nodeProps.current_pre_temp;
+    const auto neutral = ThermalSolverLinearDirect::racNeutralTemperature(
+        thermalNetwork, airconKey, constants, logs);
+    if (neutral && (heating ? set > *neutral : set < *neutral) &&
+        (rac || aircon::capacity::unsafeCoolingTrial(set, airconTemp, *neutral))) {
+        brackets.emplace(airconKey, aircon::capacity::CapacityBracket{
+            std::min(set, *neutral), std::max(set, *neutral), false, true});
     }
 }
 

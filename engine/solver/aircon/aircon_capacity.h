@@ -23,11 +23,7 @@ struct DuctRatings {
     bool validRange() const { return rated > minimum && minimum > 0.; }
 };
 
-inline DuctRatings ductRatings(const AirconSpec& spec, const std::string& mode) {
-    const double rated = 1000. * spec.getCapacity(mode).value_or(0.);
-    return {rated, 1000. * spec.getMinProcess(mode).value_or(0.),
-            1000. * spec.getCapacity(mode, "max").value_or(rated / 1000.)};
-}
+DuctRatings ductRatings(const AirconSpec& spec, const std::string& mode);
 
 // Direct equipment controls the same room from which it draws air.
 // Eligibility of the pressure and moisture equations is checked separately.
