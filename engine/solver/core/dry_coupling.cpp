@@ -52,8 +52,7 @@ Flow branchFlow(const EdgeProperties& e, double ps, double pt, double ts, double
                    - (pt - ventilation::hydrostaticHead(rt, e.h_to));
     const auto& tuning = ventilation::flow_curve::runtimeTuning();
     const double rk = ventilation::coefficientDensity(z, rs, rt);
-    const double q = FlowCalculation::calculateUnifiedFlow(z, e, law, rk);
-    const double slope = FlowJacobianCommon::calculateJacobian(z, e, law, rk);
+    const auto [q, slope] = FlowCalculation::evaluateFlow<true>(z, e, law, rk);
     const double ratio = tuning.massBalance ? ventilation::massFlowRatio(law,q,rds,rdt) : 1.;
     const double rho = archenv::DENSITY_DRY_AIR * ratio;
     const double m = rho * q, dp = rho * slope;

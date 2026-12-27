@@ -195,17 +195,15 @@ private:
                     const auto& gap = term.gapFlow;
                     q = gap.flow;
                     derivative = gap.derivative;
-                } else if (mass_) {
-                    const double rhoK = ventilation::coefficientDensity(dp, sourceDensity, targetDensity);
-                    q = FlowCalculation::calculateUnifiedFlow(dp, ep, term.law, rhoK);
-                    if (jacobians != nullptr) {
-                        derivative = FlowJacobianCommon::calculateJacobian(dp, ep, term.law, rhoK);
-                    }
                 } else {
-                    q = FlowCalculation::calculateUnifiedFlow(dp, ep, term.law);
-                    if (jacobians != nullptr) {
-                        derivative = FlowJacobianCommon::calculateJacobian(dp, ep, term.law);
-                    }
+                    const double rhoK = mass_
+                        ? ventilation::coefficientDensity(dp, sourceDensity, targetDensity)
+                        : archenv::DENSITY_DRY_AIR;
+                    const auto value = jacobians
+                        ? FlowCalculation::evaluateFlow<true>(dp, ep, term.law, rhoK)
+                        : FlowCalculation::evaluateFlow<false>(dp, ep, term.law, rhoK);
+                    q = value.flow;
+                    derivative = value.derivative;
                 }
                 if (mass_) {
                     const double ratio =
@@ -243,7 +241,7 @@ private:
         std::optional<ventilation::flow_curve::GapLaw> gap;
         // 直前の圧力差とその流量。残差ブロックは 1 つの枝集合を専有し、同時には評価されない。
         mutable double gapPressure = std::numeric_limits<double>::quiet_NaN();
-        mutable ventilation::flow_curve::GapFlow gapFlow{};
+        mutable ventilation::flow_curve::FlowLinearization gapFlow{};
     };
     const Graph& graph_;
     const std::vector<double>* densityByVertex_;

@@ -6,75 +6,71 @@
 #include "flow_curve.h"
 #include <cmath>
 
-// =============================================================================
-// FlowCalculation - 風量計算の共通関数群（double専用）
-// =============================================================================
-
+// A branch has one flow law. Compute Q and dQ/d(dp) together for pressure
+// and coupled Newton assembly; residual-only callers need only Q.
 namespace FlowCalculation {
 
-inline double calcSimpleOpeningFlow(double dp, const EdgeProperties& edgeData) {
+template<bool WithDerivative>
+inline ventilation::flow_curve::FlowLinearization evaluateFlow(
+    double dp, const EdgeProperties& edge, FlowLaw law,
+    double density = archenv::DENSITY_DRY_AIR) {
     using namespace ventilation::flow_curve;
-    return squareRootFlow(PressureHead(dp), openingCoefficient(edgeData));
-}
-
-inline double calcGapFlow(double dp, const EdgeProperties& edgeData) {
-    using namespace ventilation::flow_curve;
-    const PressureHead head(dp);
-    const GapCurve gap(edgeData);
-    if (head.usePowerLaw()) {
-        return head.sign() * gap.coefficient * std::pow(head.magnitude, gap.exponent);
-    }
-    return gap.linearSlope() * dp;
-}
-
-inline double calcPressureLossFlow(double dp, const EdgeProperties& edgeData) {
-    using namespace ventilation::flow_curve;
-    const auto coefficient = pressureLossCoefficient(edgeData);
-    return coefficient ? squareRootFlow(PressureHead(dp), *coefficient) : 0.0;
-}
-
-inline double calcFanFlow(double dp, const EdgeProperties& edgeData) {
-    const auto curve = ventilation::flow_curve::FanCurve::at<false>(dp, edgeData);
-    return curve.shutoffWeight * 0.0 + curve.middleWeight * curve.middleFlow
-        + curve.lowPressureWeight * curve.lowPressureFlow + curve.freeFlowWeight * edgeData.q_max;
-}
-
-// 統一風量計算インターフェース。
-// 戻り値は枝の指定方向を正とする体積流量 [m³/s]。
-// law は resolveFlowLaw で問題作成時に決め、同じ区分をヤコビアンにも渡す。
-inline double calculateUnifiedFlow(double dp, const EdgeProperties& edgeData, FlowLaw law) {
+    auto opening = [dp](double coefficient) {
+        const PressureHead head(dp);
+        return FlowLinearization{squareRootFlow(head, coefficient),
+            WithDerivative ? squareRootDerivative(head, coefficient) : 0.0};
+    };
     switch (law) {
-        case FlowLaw::Disabled: return 0.0;
-        case FlowLaw::FixedVolume: return edgeData.current_vol;
-        case FlowLaw::SimpleOpening: return calcSimpleOpeningFlow(dp, edgeData);
-        case FlowLaw::Gap: return calcGapFlow(dp, edgeData);
-        case FlowLaw::Fan: return calcFanFlow(dp, edgeData);
-        case FlowLaw::PressureLoss: return calcPressureLossFlow(dp, edgeData);
-        case FlowLaw::Unknown: return 0.0;
+        case FlowLaw::FixedVolume:
+            return {edge.current_vol, 0.0};
+        case FlowLaw::SimpleOpening:
+            return opening(openingCoefficient(edge, density));
+        case FlowLaw::Gap: {
+            const PressureHead head(dp);
+            const GapCurve gap(edge);
+            if (head.usePowerLaw()) return gap.powerLaw(head);
+            const double slope = gap.linearSlope();
+            return {slope * dp, slope};
+        }
+        case FlowLaw::Fan: {
+            const auto curve = FanCurve::at<WithDerivative>(dp, edge);
+            const double flow = curve.shutoffWeight * 0.0 +
+                curve.middleWeight * curve.middleFlow +
+                curve.lowPressureWeight * curve.lowPressureFlow +
+                curve.freeFlowWeight * edge.q_max;
+            // Fan pressure is -dp: change the sign of the pressure derivative.
+            double derivative = 0.0;
+            if constexpr (WithDerivative) {
+                if (fanSmoothingWidthPa() > 0.0) {
+                    derivative = -(curve.middleWeightSlope * curve.middleFlow
+                        + curve.middleWeight * curve.middleSlope
+                        + curve.lowPressureWeightSlope * curve.lowPressureFlow
+                        + curve.lowPressureWeight * curve.lowPressureSlope
+                        + curve.freeFlowWeightSlope * edge.q_max);
+                    if (!std::isfinite(derivative)) derivative = 0.0;
+                }
+            }
+            return {flow, derivative};
+        }
+        case FlowLaw::PressureLoss: {
+            const auto coefficient = pressureLossCoefficient(edge, density);
+            return coefficient ? opening(*coefficient) : FlowLinearization{};
+        }
+        case FlowLaw::Disabled:
+        case FlowLaw::Unknown:
+            return {};
     }
-    return 0.0;
+    return {};
 }
 
-// 開口・圧損の係数を密度 coefficientDensity [kg/m³] で評価する版（質量収支、#155）。
-// 他の区分は上と同じ値を返す。
-inline double calculateUnifiedFlow(double dp, const EdgeProperties& edgeData, FlowLaw law,
-                                   double coefficientDensity) {
-    using namespace ventilation::flow_curve;
-    if (law == FlowLaw::SimpleOpening) {
-        return squareRootFlow(PressureHead(dp), openingCoefficient(edgeData, coefficientDensity));
-    }
-    if (law == FlowLaw::PressureLoss) {
-        const auto coefficient = pressureLossCoefficient(edgeData, coefficientDensity);
-        return coefficient ? squareRootFlow(PressureHead(dp), *coefficient) : 0.0;
-    }
-    return calculateUnifiedFlow(dp, edgeData, law);
+inline double calculateUnifiedFlow(double dp, const EdgeProperties& edge, FlowLaw law,
+                                   double density = archenv::DENSITY_DRY_AIR) {
+    return evaluateFlow<false>(dp, edge, law, density).flow;
 }
 
-// Public/mutable-edge callers classify the current state on every call. This
-// preserves fixed-flow overrides and enable/disable changes between timesteps.
-inline double calculateUnifiedFlow(double dp, const EdgeProperties& edgeData) {
-    return calculateUnifiedFlow(dp, edgeData, resolveFlowLaw(edgeData));
+// Public/mutable-edge callers classify the current state on every call.
+inline double calculateUnifiedFlow(double dp, const EdgeProperties& edge) {
+    return calculateUnifiedFlow(dp, edge, resolveFlowLaw(edge));
 }
 
 } // namespace FlowCalculation
-
