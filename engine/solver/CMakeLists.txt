@@ -37,18 +37,11 @@ set(VENTILATION_PRESSURE_SOURCES
     core/ventilation/pressure_flow_eval.cpp
     core/ventilation/pressure_solver_orchestrate.cpp
     core/ventilation/pressure_solver_mixed_opening.cpp
-    core/ventilation/pressure_solver_warmstart.cpp
     core/ventilation/pressure_search.cpp
     core/ventilation/pressure_newton.cpp
     core/ventilation/pressure_mixed_passive.cpp
     core/ventilation/pressure_mixed_passive_network.cpp
     core/ventilation/pressure_coordinate_fan.cpp
-    core/ventilation/pressure_solver_fallback.cpp
-    core/ventilation/pressure_solver_fallback_partition.cpp
-    core/ventilation/pressure_solver_fallback_aggregate.cpp
-    core/ventilation/pressure_solver_fallback_mutation.cpp
-    core/ventilation/pressure_solver_fallback_full.cpp
-    core/ventilation/pressure_solver_fallback_decision.cpp
     core/ventilation/wind_pressure_continuation.cpp
 )
 

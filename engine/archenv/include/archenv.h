@@ -83,6 +83,7 @@ double vapor_pressure_wet_bulb(double t_w, double t_d, double pressure);
 
 double absolute_humidity_from_vapor_pressure(double vapor_pressure);
 double absolute_humidity(double temp_c, double humidity);
+double absolute_humidity_slope(double temp_c, double humidity);
 
 // ====================================================================
 // エンタルピ計算関数

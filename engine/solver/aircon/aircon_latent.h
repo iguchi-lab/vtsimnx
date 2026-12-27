@@ -6,6 +6,11 @@
 
 namespace aircon::latent {
 
+// Temperature-priority supply X for Qs = m cp (Tin - Tout).
+struct CoilPartials {
+    double dInT=0., dOutT=0., dInX=1., dMass=0.;
+};
+
 struct LatentProcessResult {
     const char* regime = "unclassified"; // diagnostic branch, not a control state
     double sensibleHeatCapacity = 0.0; // [W]
@@ -53,7 +58,8 @@ LatentProcessResult estimateLatentProcess(const AirconValidationData& validData,
                                           double sensibleHeatCapacity,
                                           double airFlowRate,
                                           const VertexProperties& nodeProps,
-                                          bool moistEnthalpyEnabled = false);
+                                          bool moistEnthalpyEnabled = false,
+                                          CoilPartials* partials = nullptr);
 
 // Shared boundary acceptance: requested tolerance capped at 1e-7 kg/kg(DA),
 // plus a hard saturation bound independent of the iterate tolerance.

@@ -15,7 +15,7 @@ struct PressureSolveResult {
     FlowBalanceMap balances;
     bool accepted = false;
     ventilation::BalanceMetrics metrics{};
-    // "primary" / "fallback_warmstart" / "mixed_opening" / "fixed_pressure" / ""（未収束など）
+    // "primary" / "mixed_opening" / "fixed_pressure" / ""（未収束など）
     std::string method;
     // Legacy diagnostic names remain readable; Ceres is no longer a solver.
     static constexpr int ceresIterations = 0;

@@ -28,7 +28,7 @@ flowchart TD
 |---|---|---|
 | 連成 | `simulation_coupled_step.cpp` | 不採用解はグラフへ載せない。熱計算へ進まない |
 | 風圧継続 | `wind_pressure_continuation.cpp` | 通常求解のあとに補間または初期値再試行。失敗時は呼び出し前の圧へ戻す |
-| 圧力ソルバ | `PressureSolver::solveDetailed` | 通常試行 → スーパーノード fallback → `mixed_opening` |
+| 圧力ソルバ | `PressureSolver::solveDetailed` | 通常試行 → `mixed_opening` |
 | 行き止まり | `passive_dead_end_reduction.h` | 求解前後の縮約・復元。許容値は変えない |
 
 ---
@@ -43,30 +43,15 @@ flowchart TD
 
 ## 4. 代替解法で共通の処理
 
-`tryFallbackLm` は集約、全節点再解、混合開口に同じ減衰 LM を使う。棄却時は圧力と補助流量を復元する。集約解は初期値を作るためだけに使う。
+`tryFallbackLm` は混合開口に減衰 LM を使う。棄却時は圧力と補助流量を復元する。集約解は初期値を作るためだけに使う。
 
-## 5. スーパーノード fallback
+## 5. 通常解の物理検査
 
-通常試行が尽きたあとに入ります。入口は `PressureFallbackSolver::run`。
-
-手順と閾値は[仕様 §6.4](../../docs/specification/07_ventilation.md#64-代替解法スーパーノード)です。
-
-| 仕様の手順 | 関数・ファイル | 不成立のとき |
-|---|---|---|
-| 1〜3 候補枝・強弱分離・集約 | `detectSupernodePartition`（`pressure_solver_fallback_partition.cpp`）、`hasClearConductanceSeparation`（`pressure_balance.h`） | `condensedNodeCount < 2` で `nullopt`（次は `mixed_opening`） |
-| 4(a) 代表圧の回路網 | `solveAggregatedNetwork`（`pressure_solver_fallback_aggregate.cpp`） | 外部反復を打ち切り warm-start |
-| 4(b) 界面の固定流量化 | `freezeInterfaceFlows`（`pressure_solver_fallback_mutation.cpp`） | 同上 |
-| 4(c) 全節点再解 | `solveFullNetwork`（`pressure_solver_fallback_full.cpp`） | — |
-| 5 候補判定・打ち切り | `evaluateFallbackOuter`（`pressure_solver_fallback_decision.cpp`）、`decideFallbackOuterProgress`・`acceptInterfaceFlowConsistency`（`pressure_balance.h`） | 合格で `finalHaveSolution`、改善不足で打ち切り |
-| warm-start | `tryPrimaryWarmStart`（`pressure_solver_warmstart.cpp`） | 合格で `method=fallback_warmstart`、不合格で `nullopt` → `mixed_opening` |
-
-グラフ改変は `EdgeMutationGuard` が巻き戻します。採用判定は必ず元の枝特性へ戻したあとの流量式です。
-
----
+元の枝式による節点収支が不合格の場合のみ、対象の開口があれば混合形式へ進みます。
 
 ## 6. mixed_opening（PR #86）
 
-fallback が採用できなかったあとに一度だけ走ります。条件は[仕様 §6.5](../../docs/specification/07_ventilation.md#65-開口流量を未知数にした再試行)です。
+通常解 が採用できなかったあとに一度だけ走ります。条件は[仕様 §6.5](../../docs/specification/07_ventilation.md#65-開口流量を未知数にした再試行)です。
 
 | 項目 | 内容 |
 |---|---|
@@ -87,7 +72,7 @@ fallback が採用できなかったあとに一度だけ走ります。条件�
 | 最初の `solve()` | 次 |
 |---|---|
 | 合格 | 目標風圧を履歴へ commit。継続しない |
-| 不合格、かつ履歴あり・目標風圧が受理値から変化 | 分割補間。各分割でまた `solve()`（通常+fallback+mixed） |
+| 不合格、かつ履歴あり・目標風圧が受理値から変化 | 分割補間。各分割でまた `solve()`（通常+mixed） |
 | 不合格、目標風圧が受理値と同じ | 固定風圧のまま未知圧初期値を変えて再試行 |
 | 不合格、対象なし・履歴なし | 最初の不採用解を返す |
 | 継続の全試行が失敗 | 固定圧と未知圧を呼び出し前へ戻し、最初の不採用解を返す |
@@ -109,15 +94,10 @@ fallback が採用できなかったあとに一度だけ走ります。条件�
 | 流量評価・合否 | `PressureFlowEval`（`pressure_flow_eval.{h,cpp}`） |
 | 自前 Newton | `pressure_newton.{h,cpp}`（`solvePressureNewton`） |
 | 主問題と代替解法の探索 | `pressure_search.cpp`、`pressure_fallback_lm.h` |
-| 集約（スーパーノード代表圧） | `pressure_solver_fallback_aggregate.cpp` |
-| 全節点再解（界面流量固定後） | `pressure_solver_fallback_full.cpp` |
 | 開口流量を未知にした再試行 | `PressureMixedOpeningSolver`（`pressure_mixed_opening.h`, `pressure_solver_mixed_opening.cpp`） |
-| fallback 後の通常再試行 | `pressure_solver_warmstart.cpp`（`PressureFallbackSolver`） |
 | 残差・開口拘束・ゲージ | `pressure_native_constraints.h` |
 | 流量式 | `flow_curve.h`, `flow_calculation.h`, `flow_jacobian.h` |
 | 物理合否 | `pressure_balance.h` |
-| fallback 入口 | `PressureFallbackSolver`（`pressure_fallback_solver.h`, `pressure_solver_fallback.cpp`） |
-| 分割・界面固定・合否 | `pressure_solver_fallback_{partition,mutation,decision}.cpp` |
 | 戻り値 | `pressure_solve_result.h` |
 
 関連テスト: `test_pressure_constraints.cpp`（開口再試行）、`test_wind_pressure_continuation.cpp`、`test_pressure_solver_safety.cpp`、`test_pressure_acceptance_coupling.cpp`、`test_pressure_sparse_blocks.cpp`、`test_flow_math.cpp`。
