@@ -347,26 +347,16 @@ bool unsafeCoolingTrial(double set, double supply, double neutral) {
 
 std::optional<double> resolveMaxHeatCapacity(const VertexProperties& nodeProps,
                                              OperationMode operationMode,
-                                             std::string& source) {
+                                             std::string* source) {
+    const auto* spec = nodeProps.getAirconSpec();
+    if (!spec) return std::nullopt;
     const std::string mode = modeKey(operationMode);
-    if (const auto* spec = nodeProps.getAirconSpec()) {
-        // 優先順: max → rtd → mid
-        // DUCT_CENTRAL では rtd が定格（最大級）で mid より大きいことが多い。
-        // mid を上限にすると定格未満で設定温度を下げ続け、外側ループが増える。
-        auto maxV = spec->getCapacity(mode, "max");
-        if (maxV && *maxV > 0) {
-            source = "Q." + mode + ".max";
-            return *maxV * 1000.0;
-        }
-        auto rtdV = spec->getCapacity(mode, "rtd");
-        if (rtdV && *rtdV > 0) {
-            source = "Q." + mode + ".rtd";
-            return *rtdV * 1000.0;
-        }
-        auto midV = spec->getCapacity(mode, "mid");
-        if (midV && *midV > 0) {
-            source = "Q." + mode + ".mid";
-            return *midV * 1000.0;
+    // Prefer rated over mid when no positive maximum is specified.
+    for (const char* rating : {"max", "rtd", "mid"}) {
+        const auto capacityKW = spec->getCapacity(mode, rating);
+        if (capacityKW && *capacityKW > 0.) {
+            if (source) *source = "Q." + mode + "." + rating;
+            return *capacityKW * 1000.;
         }
     }
     return std::nullopt;

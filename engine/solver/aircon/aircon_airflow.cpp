@@ -567,8 +567,7 @@ FlowHeatBasis selectFlowHeatBasis(const VertexProperties& nodeProps,
     basis.exogenous = atMaximum || (nodeProps.on && !nodeProps.set_node.empty());
     if (!basis.exogenous) return basis;
 
-    std::string maxSource;
-    const auto qMax = aircon::capacity::resolveMaxHeatCapacity(nodeProps, operationMode, maxSource);
+    const auto qMax = aircon::capacity::resolveMaxHeatCapacity(nodeProps, operationMode);
     if (atMaximum) {
         if (qMax) {
             basis.heatW = *qMax;

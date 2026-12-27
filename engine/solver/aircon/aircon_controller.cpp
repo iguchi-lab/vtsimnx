@@ -380,8 +380,7 @@ void AirconController::prepareAirflowForSolve(ThermalNetwork& thermalNetwork,
         const auto mode = aircon::network_utils::fanMode(node);
         double target = std::max(node.vol_zero, node.aircon_step.duct_fan_only_m3s);
         if (node.on) {
-            std::string source;
-            const auto qmax = aircon::capacity::resolveMaxHeatCapacity(node, mode, source);
+            const auto qmax = aircon::capacity::resolveMaxHeatCapacity(node, mode);
             if (!qmax) continue;
             const auto flow = aircon::airflow::computeTargetFlowFromProcessedHeat(node, mode, *qmax, target, 0.0);
             if (!flow) continue;

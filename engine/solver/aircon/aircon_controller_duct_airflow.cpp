@@ -71,8 +71,7 @@ bool AirconController::checkAndAdjustDuctCentralAirflow(ThermalNetwork& thermalN
         nodeProps.aircon_step.aircon_flow_unmet_boost = heatBasis.unmetBoost;
         double heatForFlowW = heatBasis.heatW;
         if (timestep_.capacityFlowBoost.count(airconKey)) {
-            std::string source;
-            if (auto maximum = aircon::capacity::resolveMaxHeatCapacity(nodeProps, context.operationMode, source))
+            if (auto maximum = aircon::capacity::resolveMaxHeatCapacity(nodeProps, context.operationMode))
                 heatForFlowW = *maximum;
         }
         const bool useExogenousHeatForFlow = heatBasis.exogenous;

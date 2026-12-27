@@ -63,8 +63,7 @@ std::optional<HeatingCircuit> heatingCircuit(const Graph& graph, const detail::T
     if (!aircon::capacity::heatingConstraintEnabled(unit)) return {};
     const auto circuit = directReturnCircuit(graph, topo, ac);
     if (!circuit) return {};
-    std::string source;
-    const auto rating = aircon::capacity::resolveMaxHeatCapacity(unit, OperationMode::Heating, source);
+    const auto rating = aircon::capacity::resolveMaxHeatCapacity(unit, OperationMode::Heating);
     if (!rating || !std::isfinite(*rating)) return {};
     const bool humidity = topo.moist.enabled || humidityCalc;
     const double x = graph[circuit->room].current_x;
@@ -193,8 +192,7 @@ struct CoolingCoil {
 
 std::optional<CoolingCoil> coolingCoil(const Graph& graph, const DirectReturnCircuit& row) {
     const auto& unit = graph[row.ac];
-    std::string source;
-    const auto rating = aircon::capacity::resolveMaxHeatCapacity(unit, OperationMode::Cooling, source);
+    const auto rating = aircon::capacity::resolveMaxHeatCapacity(unit, OperationMode::Cooling);
     const double x = graph[row.room].current_x;
     if (!rating || !std::isfinite(*rating) || !(*rating > .01) || !(x >= 0.) || !std::isfinite(x)) return {};
     const double g = thermal_moist_air::massFlowKgPerS(row.flow) * archenv::SPECIFIC_HEAT_AIR;
@@ -223,13 +221,8 @@ struct CoolingTrial {
 
     double discharge(double tr, double q, bool moist) const {
         if (!moist) return tr - q/coil.g;
-        double lo = std::max(-80., tr - q/coil.g), hi = tr;
-        for (int n = 0; n < 40; ++n) {
-            const double mid = (lo + hi) * .5;
-            if (aircon::latent::totalHeatCapacity(coil(tr, mid)) > q) lo = mid;
-            else hi = mid;
-        }
-        return hi;
+        return aircon::capacity::bisectFeasibleBoundary(tr, std::max(-80., tr - q/coil.g),
+            [&](double t) { return aircon::latent::totalHeatCapacity(coil(tr, t)) <= q; }, 40, 0.);
     }
 
     bool record(double tr, double ts, double q, bool moist, double requested) {
@@ -249,7 +242,7 @@ struct CoolingTrial {
     std::optional<double> project(double tr, double ts, bool moist, bool fleet, Response solve) {
         const double q0 = duty(tr, ts, moist);
         const double minimum = fleet ? aircon::onoff::kLoadDeadbandW : 0.;
-        if (!(q0 > minimum) || !std::isfinite(q0)) return {};
+        if (!aircon::capacity::hasSensibleDemand(q0, minimum) || !std::isfinite(q0)) return {};
         if (tr == target && (fleet || !moist) && ts >= 5.) {
             const double outlet = moist ? discharge(tr, q0, true) : ts;
             if (record(tr, outlet, q0, moist, q0)) return 0.;

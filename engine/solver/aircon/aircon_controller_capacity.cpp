@@ -141,8 +141,7 @@ bool finishDuctCapacityTrial(const std::string& key, const VertexProperties& uni
                              OperationMode mode, double current, double flow,
                              bool& refresh, std::vector<AirconStateProposal>* proposals,
                              const aircon::capacity::CapacityBracketMap& brackets) {
-    std::string source;
-    const auto maximum = aircon::capacity::resolveMaxHeatCapacity(unit, mode, source);
+    const auto maximum = aircon::capacity::resolveMaxHeatCapacity(unit, mode);
     if (!maximum) return false;
     if (std::abs(current - *maximum) > aircon::capacity::capacityResidualToleranceW(*maximum)) {
         refresh = true;
@@ -314,7 +313,7 @@ AirconController::CapacityUnitOutcome AirconController::advanceCapacityLimitSear
     pendingRecovery.reset();
     std::string sourceLabel = "unknown";
     auto maxHeatCapacity = aircon::capacity::resolveMaxHeatCapacity(
-        nodeProps, context.operationMode, sourceLabel);
+        nodeProps, context.operationMode, &sourceLabel);
     const auto equipmentMaxHeatCapacity = maxHeatCapacity;
     applyCoolingCoilCapacityCeiling(nodeProps, context, loads, maxHeatCapacity, sourceLabel);
     if (equipmentMaxHeatCapacity && maxHeatCapacity) {

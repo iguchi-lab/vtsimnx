@@ -337,7 +337,9 @@ void assembledNetwork() {
                     if(ratingKind!=2) spec["mid"]=h[i]/4000.;
                     ac.initializeAirconSpec();
                     std::string source;
-                    const auto rating=aircon::capacity::resolveMaxHeatCapacity(ac,OperationMode::Heating,source);
+                    const auto rating=aircon::capacity::resolveMaxHeatCapacity(ac,OperationMode::Heating,&source);
+                    require(rating==aircon::capacity::resolveMaxHeatCapacity(ac,OperationMode::Heating),
+                            "diagnostic label must not affect capacity");
                     require(rating && std::abs(*rating-h[i])<1e-8 &&
                             source==std::string("Q.heating.")+key,"catalogue capacity priority");
                     heatingControls[i].heatMax=*rating;
@@ -413,8 +415,7 @@ void wetCapacityCounterexample() {
     unit.ac_spec["Q"]["cooling"]["max"]=1.2;
     unit.ac_spec["latent_method"]="rh95";
     unit.initializeAirconSpec();
-    std::string source;
-    const auto rating=aircon::capacity::resolveMaxHeatCapacity(unit,OperationMode::Cooling,source);
+    const auto rating=aircon::capacity::resolveMaxHeatCapacity(unit,OperationMode::Cooling);
     require(rating && *rating==1200., "wet cooling catalogue limit");
     const double flow=.12;
     const double mass=archenv::DENSITY_DRY_AIR*flow;
@@ -628,8 +629,7 @@ void coolingCatalogueMcp() {
                 net.addEdge(e);
             };
             edge("out","R",false);edge("R","AC",true,true);edge("AC","R",true);
-            std::string source;
-            const auto rating=aircon::capacity::resolveMaxHeatCapacity(ac,OperationMode::Cooling,source);
+            const auto rating=aircon::capacity::resolveMaxHeatCapacity(ac,OperationMode::Cooling);
             require(rating && *rating==1200.,"catalogue cooling bound");
             const double freeT=outdoor+gain/u, demand=u*(freeT-target);
             // Retain the existing direct cooling safety allowance, not a

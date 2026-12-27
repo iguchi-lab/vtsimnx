@@ -1844,9 +1844,8 @@ struct TrialCandidate {
             if (constrained) {
                 // The fixed-temperature Newton trial cannot enforce a
                 // binding heat rate. Defer before committing any state.
-                std::string source;
                 const auto rating = aircon::capacity::resolveMaxHeatCapacity(
-                    ac, OperationMode::Heating, source);
+                    ac, OperationMode::Heating);
                 const double conductance = aircon::capacity::heatingConductance(
                     flow.equivalent, model.tg[model.vertexAtRow[room]].current_x, constants.humidityCalc);
                 const double load = conductance * (model.x[i] - model.x[room]);
