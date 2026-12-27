@@ -80,6 +80,14 @@ def test_overcooling_limit_reports_unmet_humidity():
     assert max(s("aircon_humidity_unmet", "AC")) > 1.0
 
 
+def test_humidity_floor_cannot_heat_inside_onoff_deadband():
+    # Holding 24 C at the middle step would require about 0.53 W of heating.
+    s = run(case("humidity_priority", outside_t=[26., 23.9995, 26.], count=3))
+    np.testing.assert_array_equal(s("aircon_operating_mode", "AC"), [2, 0, 2])
+    assert s("thermal_temperature", "room")[1] == pytest.approx(23.9995, abs=2e-6)
+    assert s("aircon_power", "AC")[1] == 0.
+
+
 def test_capacity_shortfall_is_not_numerical_failure():
     raw = case()
     raw["aircon"][0]["ac_spec"]["Q"]["cooling"]["max"] = 0.4
