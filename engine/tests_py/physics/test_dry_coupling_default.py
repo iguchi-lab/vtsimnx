@@ -6,6 +6,7 @@ import pytest
 
 from .conftest import requires_solver
 from .helpers import read_series, read_solver_log, run_from_raw
+from .log_metrics import parse_solver_log
 from .test_multiroom_vent import _raw_two_room_opening_case
 
 pytestmark = [pytest.mark.physics, requires_solver]
@@ -84,11 +85,12 @@ def test_reduced_ptx_one_pass_after_startup(solver_workdir, monkeypatch, balance
     out, art = run_from_raw(raw_config=raw, run_id=f"one_pass_{balance}",
                             tmp_base_dir=solver_workdir, add_surface=False,
                             add_moisture_capacity=True)
-    trials = [line for line in read_solver_log(art,out).splitlines()
+    log = read_solver_log(art, out)
+    trials = [line for line in log.splitlines()
               if "[beta-coupling] newton_moist_coupled " in line]
-    # The existing startup check forces two passes on the first timestep.
-    # Subsequent steps need just one accepted trial, without weakening that guard.
-    assert len(trials) == 7, '\n'.join(trials)
+    # Keep both startup checks, but reuse the accepted P/T for the second.
+    assert parse_solver_log(log).coupled_iterations == [2, 1, 1, 1, 1, 1]
+    assert len(trials) == 6, '\n'.join(trials)
     assert all("accepted=1" in line and "xEliminated=3 " in line for line in trials), trials
     assert not out["metrics"].get("room_condensation")
 

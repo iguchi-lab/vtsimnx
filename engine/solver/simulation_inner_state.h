@@ -21,7 +21,7 @@ struct InnerCouplingState {
         aircon::airflow::HeatingOutletDrift outletDrift;
         bool humidityPending = false;
         bool dampMoistureCycle = false;
-        bool reuseDryState = false;
+        bool reuseTransportState = false;
     } history;
 
     CouplingSnapshot snap;

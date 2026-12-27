@@ -781,6 +781,20 @@ void moistDuctFan(SimulationConstants c) {
         for(const auto& [key,p]:seed.pressures) vent.getNode(key).current_p=p;
         thermal.syncFlowRatesFromVentilationNetwork(vent);
         const char* reason=nullptr;
+        // With no discharge the water row must still be solvable. The
+        // pressure/heat step may reject this seed; it must not commit it.
+        if (heating && !density) {
+            const double p=vent.getNode("S").current_p;
+            vent.getNode("S").current_p=vent.getNode("R").current_p;
+            const bool ok=tryPrediction(vent,thermal,c,logs,TrialMode("newton_moist_coupled"),
+                                        &reason,false,nullptr,&humidity);
+            if (!ok) {
+                check(reason && std::string_view(reason)=="newton_step",
+                      "inlet-only plenum must reach the Newton step");
+                vent.getNode("S").current_p=p;
+            }
+            reason=nullptr;
+        }
         const bool fixed=tryPrediction(vent,thermal,c,logs,TrialMode("newton_moist_coupled"),
                                        &reason,false,nullptr,&humidity);
         check(fixed,std::string("fixture fixed-fan PTX: ")+(reason?reason:"unknown")+" "+logs.str());
