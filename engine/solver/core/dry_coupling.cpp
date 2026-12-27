@@ -564,10 +564,10 @@ struct Model {
 
     // The pressure-only initializer fixes T and X at the current trial.
     // It shares both the flow equations and pressure partials with PTX.
-    Evaluation pressureSeed(const Vec& y, Result& result) const {
+    Evaluation pressureSeed(const Vec& y, const std::vector<double>& humidity, Result& result) const {
         ++result.evaluations;
         Evaluation out{Vec::Zero(np),Mat::Zero(np,np),{}, {}, INFINITY, 0.};
-        out.humidity=water->base;
+        out.humidity=humidity;
         if (!evaluateFlows(y,out,nullptr)) return out;
         for (std::size_t k=0;k<out.flows.size();++k) {
             const auto [a,b]=plan.ventilationLinks[k];
@@ -1681,46 +1681,42 @@ bool backtrack(const Model& model, Vec& y, Evaluation& ev, const Vec& d, int siz
     return false;
 }
 
-bool improve(const Model& model, Vec& y, Evaluation& ev, int size, Result& result) {
-    const Vec d = newtonStep(ev, size);
-    if (!d.size()) {
-        // At duct startup the supply can have zero flow and no thermal
-        // anchor until a pressure differential is established.
-        // A stopped coil may temporarily have outflow but no inflow while
-        // pressures are unbalanced. Restore flow directions at fixed T before
-        // retrying the full system. Never accept this pressure-only iterate.
-        if (size != y.size() || model.np == 0 || ev.mass <= massTol ||
-            (model.idleAircon.empty() && !(model.duct && model.duct->useLimitStartup()))) return false;
-        if (model.duct && model.duct->useLimitStartup()) {
-            // One damped pressure step at zero flow can still leave branches
-            // reversed. Restore mass balance before updating the temperatures.
-            for (int k = 0; k < 32 && ev.mass > massTol; ++k)
-                if (!improve(model,y,ev,model.np,result)) return false;
-            return ev.mass <= massTol;
-        }
-        return improve(model, y, ev, model.np, result);
-    }
-    const bool coupled = size == y.size();
-    return backtrack(model,y,ev,d,size,
-        [&](const Vec& trial) { return model.evaluate(trial,result,coupled ? ev.norm() : INFINITY); },
-        [&](const Evaluation& trial) { return coupled ? trial.norm() < ev.norm() : trial.mass < ev.mass; });
-
-}
-// Recover an initially unbalanced P block before restoring X. Keep the
-// total Newton iteration budget; a failed initializer cannot change y.
-bool seedPressure(const Model& model, Vec& y, Result& result, int& iterations) {
+// Restore P at fixed T and X when a coupled row cannot yet be
+// assembled or has lost its thermal anchor before flow balance.
+bool seedPressure(const Model& model, Vec& y, const std::vector<double>& humidity,
+                  Result& result, int& iterations, int budget) {
     Vec trial=y;
-    auto p=model.pressureSeed(trial,result);
-    while (std::isfinite(p.mass) && p.mass>massTol && iterations<32) {
+    auto p=model.pressureSeed(trial,humidity,result);
+    while (std::isfinite(p.mass) && p.mass>massTol && iterations<budget) {
         const Vec d=newtonStep(p,model.np);
         if (!d.size() || !backtrack(model,trial,p,d,model.np,
-                [&](const Vec& z) { return model.pressureSeed(z,result); },
+                [&](const Vec& z) { return model.pressureSeed(z,humidity,result); },
                 [&](const Evaluation& e) { return e.mass<p.mass; })) return false;
         ++iterations;
     }
     if (!(p.mass<=massTol)) return false;
     y.swap(trial);
     return true;
+}
+
+bool improve(const Model& model, Vec& y, Evaluation& ev, Result& result, int& iteration) {
+    const int size=static_cast<int>(y.size());
+    const Vec d=newtonStep(ev,size);
+    if (!d.size()) {
+        if (!model.np || ev.mass<=massTol) return false;
+        // A zero or reversed flow can leave an air/coil temperature
+        // unanchored. Recover the pressure block, not the full state,
+        // and reassemble using the same Newton iteration budget.
+        int used=0;
+        const bool initialized=seedPressure(model,y,ev.humidity,result,used,std::min(32,100-iteration));
+        iteration+=std::max(0,used-1);
+        if (!initialized) return false;
+        ev=model.evaluate(y,result);
+        return true;
+    }
+    return backtrack(model,y,ev,d,size,
+        [&](const Vec& trial) { return model.evaluate(trial,result,ev.norm()); },
+        [&](const Evaluation& trial) { return trial.norm() < ev.norm(); });
 }
 
 // A duct trial can switch between a prescribed room temperature and a
@@ -2096,7 +2092,7 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
         ev.flows.size()==graph.edgeCount() &&
         ev.residual.head(np).allFinite() &&
         ev.residual.head(np).lpNorm<Eigen::Infinity>()>massTol &&
-        seedPressure(model,y,result,initialized))
+        seedPressure(model,y,model.water->base,result,initialized,32))
         ev=model.evaluate(y,result);
     for (int it=initialized; it<=100; ++it) {
         result.iterations = it;
@@ -2119,7 +2115,7 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
             return result;
         }
         if (it == 100) break;
-        if (!improve(model,y,ev,y.size(),result)) {
+        if (!improve(model,y,ev,result,it)) {
             // An infeasible setpoint may require an invalid outlet
             // temperature. A bounded trial must still prove unmet demand.
             ductTrial.failedSetpoint = true;

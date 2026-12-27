@@ -334,14 +334,14 @@ std::array<double,4> mixed(SimulationConstants c, Method method, bool condense) 
     return {start, changed, finalT, vent.getNode("P").current_p};
 }
 
-void stoppedCoil(SimulationConstants c) {
-    // The initial pressure drives both branches out of the stopped coil.
-    // At balance the outdoor stream crosses the coil and sets its temperature.
+void unbalancedMixer(SimulationConstants c, bool coil) {
+    // Initially both branches flow out of this storage-free mixer. At
+    // pressure balance the outdoor stream anchors its temperature.
     std::vector<VertexProperties> nodes;
     for (std::string key : {"OA","AC","R"}) {
         VertexProperties v{};
         v.key = key;
-        v.type = key == "AC" ? "aircon" : "normal";
+        v.type = key == "AC" && coil ? "aircon" : "normal";
         v.calc_p = v.calc_t = key == "AC";
         v.current_p = key == "AC" ? 3. : key == "OA" ? 2. : 0.;
         v.current_t = key == "OA" ? 12. : 20.;
@@ -357,7 +357,7 @@ void stoppedCoil(SimulationConstants c) {
     const auto r = predict(vent,thermal,c,Method::CoupledNewton);
     check(r.accepted && r.massResidual <= 1e-9 && r.fullHeatResidual <= 1e-5 &&
           std::abs(thermal.getNode("AC").current_t - 12.) < 1e-5,
-          "restore inflow before solving the stopped coil temperature");
+          "restore inflow before solving the unanchored mixer temperature");
 }
 
 void hvac(SimulationConstants c) {
@@ -987,7 +987,8 @@ int main() {
         ventilation::flow_curve::applySimulationTuning(c);
         derivatives();
         hvac(c);
-        stoppedCoil(c);
+        unbalancedMixer(c,true);
+        unbalancedMixer(c,false);
         const auto reference = mixed(c,Method::Newton,false);
         for (auto m : {Method::Newton,Method::DirectNewton}) {
             const auto reduced = mixed(c,m,true);

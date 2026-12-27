@@ -72,7 +72,10 @@ def test_heating_load_increase_from_minimum_fan(heating_solver, restart):
         assert "空調風量先行補正" in (art / "solver.log").read_text()
 
 
-def test_fan_retry_respects_coupling_limit(heating_solver):
+def test_fan_retry_respects_coupling_limit(heating_solver, monkeypatch):
+    # This tests the sequential fan retry. A coupled candidate may converge
+    # within two inner iterations, depending on the pressure initial state.
+    monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "sequential_hvac")
     built = build_config(heating_fan_case(), output_path=None, add_surface=False,
                          add_aircon=True, add_capacity=False, add_moisture_capacity=False)
     built["simulation"]["iteration"] = {"max_coupling": 2}
@@ -149,6 +152,8 @@ def test_outdoor_below_power_model_range_stops_with_clear_error(heating_solver):
 
 
 def test_coupling_observation_does_not_change_series(heating_solver, monkeypatch):
+    # The comparable-iterate trace is produced by the sequential path.
+    monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "sequential_hvac")
     baseline = None
     for profile, trace in [("0", "0"), ("1", "0"), ("0", "1")]:
         monkeypatch.setenv("VTSIMNX_COUPLING_PROFILE", profile)
