@@ -201,10 +201,11 @@ void advanceTimestep(TimestepStateUpdater& state,
         }
         const bool ductNewton = bucket == State::Duct && aircon::airflow::ductNewtonEnabled();
         const bool selected = eligible && state.selector.choose(bucket, ductNewton);
-        stepMetrics.autoNewton = selected;
+        Context ctx{ventNetwork, thermalNetwork, humidityNetwork, contaminantNetwork,
+                    airconController, constants, logs, timings, stepMeta, &stepMetrics, timestepIndex};
+        auto& trial = ctx.automatic;
+        if (selected) trial.state = AutomaticTrial::State::Ready;
         try {
-            Context ctx{ventNetwork, thermalNetwork, humidityNetwork, contaminantNetwork,
-                        airconController, constants, logs, timings, stepMeta, &stepMetrics, timestepIndex};
             detail::solveIntoScratch(ctx, state.resultScratch);
         } catch (...) {
             appendTimestepDiagnostics(runMetrics, stepMetrics, timestepIndex);
@@ -212,21 +213,21 @@ void advanceTimestep(TimestepStateUpdater& state,
         }
         appendTimestepDiagnostics(runMetrics, stepMetrics, timestepIndex);
         if (automatic) {
-            if (eligible) state.selector.observe(bucket, stepMetrics.autoAttempted, stepMetrics.autoSolved);
+            if (eligible) state.selector.observe(bucket, trial.attempted(), trial.accepted());
             // Exactly one outcome per completed timestep. No unbounded per-step log.
             const char* outcome = "ineligible";
             if (eligible) {
                 if (bucket == State::Duct && !ductNewton) outcome = "duct_sequential";
                 else if (!selected) outcome = "cooldown";
-                else if (!stepMetrics.autoAttempted) outcome = "not_attempted";
-                else if (stepMetrics.autoSolved) outcome = "accepted";
-                else outcome = stepMetrics.autoRejection ? stepMetrics.autoRejection : "unknown_rejection";
+                else if (!trial.attempted()) outcome = "not_attempted";
+                else if (trial.accepted()) outcome = "accepted";
+                else outcome = trial.rejection ? trial.rejection : "unknown_rejection";
             }
             runMetrics.recordAutoStep(eligible ? beta_coupling::AutoHvac::name(bucket) : "excluded", outcome);
             ++runMetrics.autoSteps;
             runMetrics.autoSelected += selected;
-            runMetrics.autoTrials += stepMetrics.autoAttempted;
-            runMetrics.autoAccepted += stepMetrics.autoSolved;
+            runMetrics.autoTrials += trial.attempted();
+            runMetrics.autoAccepted += trial.accepted();
             runMetrics.finalCoupledSteps += stepMetrics.lastCoupled;
         }
         accumulateTimestepMetrics(runMetrics, stepMetrics, static_cast<std::size_t>(timestepIndex + 1));

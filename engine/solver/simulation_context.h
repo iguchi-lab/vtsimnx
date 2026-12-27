@@ -21,6 +21,26 @@ class AirconController;
 
 namespace simulation {
 
+// One automatic selection per timestep. A new boundary can reuse the
+// selection, but a discarded timestep must not repeat a failed trial.
+struct AutomaticTrial {
+    enum class State { Disabled, Ready, Accepted, Rejected, SequentialRetry };
+    State state = State::Disabled;
+    const char* rejection = nullptr;
+
+    bool enabled() const { return state != State::Disabled && state != State::SequentialRetry; }
+    bool attempted() const { return state != State::Disabled && state != State::Ready; }
+    bool accepted() const { return state == State::Accepted; }
+    void record(bool solved) {
+        if (state == State::Ready) state = solved ? State::Accepted : State::Rejected;
+    }
+    void retryStep() {
+        if (!attempted()) return;
+        state = State::SequentialRetry;
+        if (!rejection) rejection = "timestep_retry";
+    }
+};
+
 // 非所有参照の束ね。公開 runSimulation シグネチャは維持し、内部で組み立てる。
 struct Context {
     VentilationNetwork& ventilation;
@@ -34,6 +54,7 @@ struct Context {
     std::string_view meta;
     TimestepSolveMetrics* metrics = nullptr;
     long simulationTimestepIndex = 0;
+    AutomaticTrial automatic{};
 };
 
 struct InnerCouplingContext {
@@ -46,6 +67,7 @@ struct InnerCouplingContext {
     TimingList& timings;
     std::string_view meta;
     TimestepSolveMetrics* metrics = nullptr;
+    AutomaticTrial* automatic = nullptr;
     aircon::airflow::HeatingFanSpeedSearch* fanSearch = nullptr;
     bool startedOff = false;
     bool refreshDuctLimit = false;
@@ -94,6 +116,7 @@ inline InnerCouplingContext makeInnerCouplingContext(Context& ctx) {
         ctx.timings,
         ctx.meta,
         ctx.metrics,
+        &ctx.automatic,
     };
 }
 

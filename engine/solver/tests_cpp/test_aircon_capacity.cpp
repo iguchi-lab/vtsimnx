@@ -244,6 +244,14 @@ int main() {
                    "log should indicate capacity convergence");
     }
 
+    for (const double rating : {500., 2000.}) {
+        const double tol=aircon::capacity::capacityResidualToleranceW(rating);
+        expectTrue(tol==std::min(0.001, rating*1e-6), "physical capacity residual allowance");
+        expectTrue(!aircon::capacity::physicalCapacityExceedsLimit(rating+tol,rating) &&
+                   aircon::capacity::physicalCapacityExceedsLimit(rating+1.01*tol,rating),
+                   "shared upper edge for duct refresh and final acceptance");
+    }
+
     // A sub-watt excess must trigger an actual network re-solve.
     {
         VertexProperties node;

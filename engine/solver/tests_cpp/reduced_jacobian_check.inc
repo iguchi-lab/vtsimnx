@@ -111,7 +111,7 @@ void checkZeroFlowWaterJacobian(VentilationNetwork& vent, ThermalNetwork& therma
     Evaluation base(y.size(), model.conductance);
     Mat dx;
     require(model.restoreReducedHumidity(y,base,dx,result,INFINITY), "zero flow: water response");
-    // The fixture has a gap from the outdoor node into the room.
+    // A gap connects a prescribed or isolated source to the room.
     require(std::any_of(base.flows.begin(),base.flows.end(),[](const Flow& f) {
         return f.mass==0. && f.dp>0.;
     }), "zero flow: nonzero pressure slope");
@@ -119,15 +119,28 @@ void checkZeroFlowWaterJacobian(VentilationNetwork& vent, ThermalNetwork& therma
     const int row=ctx.rowAt(room);
     const double analytic=dx(row,p);
     const auto mixing=model.water->mixing;
+    const bool isolated=thermal.getKeyToVertex().count("source")!=0;
+    if (isolated) {
+        const Vertex v=thermal.getKeyToVertex().at("source");
+        require(ctx.isolated(v) && base.humidity[v]>0., "isolated source keeps history");
+    }
     constexpr double h=1e-8;
     Vec perturbed=y; perturbed[p]-=h;
     const auto trial=model.evaluate(perturbed,result);
     require(std::isfinite(trial.norm()) && model.water->mixing==mixing,
             "zero flow: forward-side residual");
     const double numerical=(base.humidity[room]-trial.humidity[room])/h;
-    if (!(std::abs(numerical)>1e-4 && std::abs(analytic-numerical)<1e-6))
+    const bool expected = isolated ? std::abs(numerical)<1e-6 : std::abs(numerical)>1e-4;
+    if (!(expected && std::abs(analytic-numerical)<1e-6))
         throw std::runtime_error("zero-flow water sensitivity analytic="+std::to_string(analytic)+
                                  " numerical="+std::to_string(numerical));
+    const auto center=model.evaluate(y,result);
+    const int heatRow=model.np+model.plan.row[room];
+    const double heat=center.jac(heatRow,p);
+    const double slope=(center.residual[heatRow]-trial.residual[heatRow])/h;
+    if (!(std::isfinite(center.norm()) && std::abs(heat-slope)/(1.+std::abs(heat)+std::abs(slope))<2e-5))
+        throw std::runtime_error("zero-flow heat sensitivity analytic="+std::to_string(heat)+
+                                 " numerical="+std::to_string(slope));
     std::cout<<"zero_flow_water_jacobian analytic="<<analytic<<" numerical="<<numerical<<"\n";
 }
 }

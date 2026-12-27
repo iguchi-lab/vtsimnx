@@ -404,18 +404,21 @@ bool recoveryBoundarySettled(InnerCouplingContext& ctx,
 bool tryCoupledPrediction(InnerCouplingContext& ctx, detail::InnerCouplingState& state,
                           beta_coupling::TrialMode mode, const SeparatedHeatSources& heatSources,
                           bool& controlOnly) {
-    auto* metrics = ctx.metrics;
+    auto* trial = mode.automatic() ? ctx.automatic : nullptr;
     const auto tryNewton = [&] {
         return beta_coupling::tryPrediction(ctx.ventilation, ctx.thermal, ctx.constants, ctx.logs, mode,
-                                     mode.automatic() && metrics && !metrics->autoAttempted ? &metrics->autoRejection : nullptr, state.solveDuct,
-                                     &ctx.refreshDuctLimit, &ctx.humidity, &heatSources.humidityLatent, &controlOnly);
+            trial && !trial->attempted() ? &trial->rejection : nullptr, state.solveDuct,
+            &ctx.refreshDuctLimit, &ctx.humidity, &heatSources.humidityLatent, &controlOnly);
     };
-    // A fixed-speed trial leaves airflow control to the outer controller.
-    if (tryNewton()) return true;
-    if (!state.solveDuct) return false;
-    state.solveDuct = false;
-    controlOnly = false;
-    return tryNewton();
+    bool solved = tryNewton();
+    if (!solved && state.solveDuct) {
+        // Keep the fixed-speed attempt within the same selection.
+        state.solveDuct = false;
+        controlOnly = false;
+        solved = tryNewton();
+    }
+    if (trial) trial->record(solved);
+    return solved;
 }
 
 bool solveCoupledTrial(InnerCouplingContext& ctx, detail::InnerCouplingState& state,
@@ -427,10 +430,6 @@ bool solveCoupledTrial(InnerCouplingContext& ctx, detail::InnerCouplingState& st
     // humidity/latent iteration and outer controls. Snapshot before solving.
     bool controlOnly = false;
     const bool hvacSolved = attempt && tryCoupledPrediction(ctx, state, mode, heatSources, controlOnly);
-    if (mode.automatic() && attempt && metrics && !metrics->autoAttempted) {
-        metrics->autoAttempted = true;
-        metrics->autoSolved = hvacSolved;
-    }
     if (state.history.reuseTransportState) {
         // Humidity still evolves. Refresh HRV return/supply humidity before
         // rebuilding the moisture terms; pressure and dry heat are unchanged.
@@ -589,7 +588,7 @@ beta_coupling::TrialMode selectInnerTrialMode(InnerCouplingContext& ctx, std::si
     if (!initial && boundary.empty()) return beta_coupling::TrialMode{};
     const beta_coupling::TrialMode mode(beta_coupling::selectedMode(ctx.ventilation, ctx.thermal, ctx.constants));
     if (initial) return mode;
-    if (!mode.retriesBoundary(boundary, ctx.metrics && ctx.metrics->autoNewton))
+    if (!mode.retriesBoundary(boundary, ctx.automatic && ctx.automatic->enabled()))
         return beta_coupling::TrialMode{};
     if (mode.moist() && ctx.constants.logVerbosity > 0)
         ctx.logs << "[beta-coupling] retry moist " << boundary << '\n';
@@ -606,9 +605,8 @@ bool hasActiveDuct(const ThermalNetwork& thermal) {
 
 void initializeNewtonTrial(InnerCouplingContext& ctx, detail::InnerCouplingState& state,
                            beta_coupling::TrialMode mode) {
-    auto* metrics = ctx.metrics;
     using Trial = detail::InnerCouplingState::NewtonTrial;
-    const bool enabled = mode.useNewton(metrics && metrics->autoNewton);
+    const bool enabled = mode.useNewton(ctx.automatic && ctx.automatic->enabled());
     state.newton = enabled ? Trial::Ready : Trial::Idle;
     if (enabled && hasActiveDuct(ctx.thermal)) {
         // Respect an active fixed-speed boundary search. Otherwise the

@@ -2,6 +2,7 @@
 #include "core/coupling_options.h"
 #include "core/dry_coupling.h"
 #include "aircon/aircon_airflow.h"
+#include "aircon/aircon_capacity.h"
 #include "hrv/hrv_controller.h"
 #include "network/humidity_network.h"
 
@@ -50,8 +51,7 @@ bool eligibleMoistAircon(const VertexProperties& node, bool refreshDuctLimit) {
     if (duct)
         return node.calc_p && node.in_node != node.set_node &&
                (!node.on || refresh || node.current_pre_temp == node.current_requested_pre_temp);
-    return !node.calc_p && node.in_node == node.set_node &&
-           (node.model == "RAC" || node.model == "CRIEPI");
+    return !node.calc_p && aircon::capacity::directRoomUnit(node);
 }
 
 const char* moistPtMode(const SimulationConstants& c) {
@@ -103,8 +103,7 @@ const char* selectedMode(const VentilationNetwork& vent, const ThermalNetwork& t
         const auto& ac = tg[v];
         if (++units > 4 || ac.control_mode != AirconControlMode::TemperaturePriority)
             return nullptr;
-        if (!aircon::airflow::isDuctCentralModel(ac) &&
-            ((ac.model != "RAC" && ac.model != "CRIEPI") || ac.in_node != ac.set_node))
+        if (!aircon::airflow::isDuctCentralModel(ac) && !aircon::capacity::directRoomUnit(ac))
             return nullptr;
     }
     if (units) {

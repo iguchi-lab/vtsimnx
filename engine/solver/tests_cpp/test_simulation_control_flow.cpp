@@ -16,6 +16,7 @@
 #include "simulation_error.h"
 #include "simulation_inner_coupling.h"
 #include "simulation_inner_state.h"
+#include "simulation_context.h"
 #include "simulation_metrics.h"
 #include "simulation_runner_helpers.h"
 #include "types/aircon_control_state.h"
@@ -42,6 +43,28 @@ void fail(const std::string& msg) {
 
 void expectTrue(bool cond, const std::string& msg) {
     if (!cond) fail(msg);
+}
+
+void testAutomaticTrial() {
+    using Trial = simulation::AutomaticTrial;
+    Trial trial;
+    expectTrue(!trial.enabled() && !trial.attempted(), "unselected timestep");
+    trial.state = Trial::State::Ready;
+    const auto initial = trial;
+    trial.record(true);
+    trial.record(false);
+    expectTrue(trial.enabled() && trial.accepted(), "boundary retry preserves first outcome");
+    trial.retryStep();
+    expectTrue(!trial.enabled() && trial.attempted() && !trial.accepted() &&
+               trial.rejection && std::string(trial.rejection) == "timestep_retry",
+               "discarded timestep uses sequential recovery");
+    trial = initial;
+    trial.rejection = "rac_capacity";
+    trial.record(false);
+    expectTrue(trial.enabled() && trial.attempted() && !trial.accepted(), "changed boundary remains eligible");
+    trial.retryStep();
+    expectTrue(!trial.enabled() && std::string(trial.rejection) == "rac_capacity",
+               "recovery retains original rejection");
 }
 
 void testAirflowRetryState() {
@@ -1010,6 +1033,7 @@ void testAirconIterationBudget() {
 } // namespace
 
 int main() {
+    testAutomaticTrial();
     testAirflowRetryState();
     testAirconIterationBudget();
     {

@@ -19,6 +19,11 @@ inline double moistAirEnthalpy(double tempC, double x) {
     return archenv::total_enthalpy_from_x(tempC, x);
 }
 
+// Signed specific enthalpy change [J/kg dry air] along the air path.
+inline double enthalpyRise(double tIn, double xIn, double tOut, double xOut) {
+    return moistAirEnthalpy(tOut,xOut) - moistAirEnthalpy(tIn,xIn);
+}
+
 // 符号付き質量流量 [kg/s]（flowRate [m3/s], 乾き空気密度）
 inline double massFlowKgPerS(double flowRateM3s) {
     return archenv::DENSITY_DRY_AIR * flowRateM3s;
@@ -33,7 +38,7 @@ inline double advectionEnthalpyFluxW(double tSrc,
                                     double flowRateM3s, double densityRatio = 1.) {
     if (std::abs(flowRateM3s) < archenv::FLOW_RATE_MIN) return 0.0;
     const double mDot = massFlowKgPerS(flowRateM3s) * densityRatio;
-    return mDot * (moistAirEnthalpy(tSrc, xSrc) - moistAirEnthalpy(tDst, xDst));
+    return mDot * enthalpyRise(tDst,xDst,tSrc,xSrc);
 }
 
 // 診断: 現行顕熱 Q_sens = ρ cp_dry Q (T_src - T_dst)
@@ -54,9 +59,7 @@ inline double processedEnthalpyHeatW(double tIn,
                                     bool heating) {
     if (std::abs(flowRateM3s) < archenv::FLOW_RATE_MIN) return 0.0;
     const double mDot = massFlowKgPerS(std::abs(flowRateM3s));
-    const double hIn = moistAirEnthalpy(tIn, xIn);
-    const double hOut = moistAirEnthalpy(tOut, xOut);
-    const double dh = heating ? (hOut - hIn) : (hIn - hOut);
+    const double dh = (heating ? 1. : -1.) * enthalpyRise(tIn,xIn,tOut,xOut);
     return (dh > 0.0) ? (mDot * dh) : 0.0;
 }
 
@@ -86,7 +89,7 @@ inline double signedProcessedHeatW(double tIn,
     if (!(flowRateM3sAbs > archenv::FLOW_RATE_MIN)) return 0.0;
     const double mDot = massFlowKgPerS(flowRateM3sAbs);
     if (moistEnthalpy) {
-        return mDot * (moistAirEnthalpy(tOut, xOut) - moistAirEnthalpy(tIn, xIn));
+        return mDot * enthalpyRise(tIn,xIn,tOut,xOut);
     }
     return mDot * archenv::SPECIFIC_HEAT_AIR * (tOut - tIn);
 }
