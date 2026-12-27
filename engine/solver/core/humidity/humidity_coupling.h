@@ -102,12 +102,6 @@ SolveStats solveHumidityImplicitStep(const Graph& tGraph,
                                      const std::unordered_map<Vertex, double>* fixedHumidity = nullptr,
                                      const std::vector<Vertex>* updateVerticesOverride = nullptr);
 
-void applyHumidityStateToGraphs(Graph& tGraph,
-                                Graph& vGraph,
-                                const std::unordered_map<std::string, Vertex>& vKeyToV,
-                                const std::vector<Vertex>& updateVertices,
-                                const std::vector<double>& xNew);
-
 // 求解後の x と terms / xN から水分収支内訳を評価（数値ソルバには影響しない）
 void evaluateMoistureBalanceTerms(const Graph& tGraph,
                                   const HumidityNetworkTerms& terms,

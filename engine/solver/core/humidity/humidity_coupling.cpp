@@ -309,22 +309,6 @@ SolveStats solveHumidityImplicitStep(const Graph& tGraph,
     return stats;
 }
 
-void applyHumidityStateToGraphs(Graph& tGraph,
-                                Graph& vGraph,
-                                const std::unordered_map<std::string, Vertex>& vKeyToV,
-                                const std::vector<Vertex>& updateVertices,
-                                const std::vector<double>& xNew) {
-    for (Vertex v : updateVertices) {
-        const size_t i = idxOf(v);
-        tGraph[v].current_x = xNew[i];
-        tGraph[v].current_w = xNew[i];
-        auto itV = vKeyToV.find(tGraph[v].key);
-        if (itV != vKeyToV.end()) {
-            vGraph[itV->second].current_x = xNew[i];
-        }
-    }
-}
-
 void evaluateMoistureBalanceTerms(const Graph& tGraph,
                                   const HumidityNetworkTerms& terms,
                                   const std::vector<double>& xN,

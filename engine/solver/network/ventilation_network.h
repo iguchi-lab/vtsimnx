@@ -98,6 +98,20 @@ public:
                                             bool calculatedOnly = false);
     // 固定吹出・HRV境界も含め、輸送出力を共通節点状態に揃える。
     void syncTransportState(ConstNodeStateView nodeState);
+
+    // A thermal node need not have a ventilation counterpart. Only X is
+    // transported. The material history W is managed on the thermal graph.
+    void syncHumidity(VertexProperties& thermal, double x) {
+        thermal.current_x = x;
+        const auto it = keyToVertex.find(thermal.key);
+        if (it != keyToVertex.end()) graph[it->second].current_x = x;
+    }
+
+    void applySolvedHumidity(VertexProperties& thermal, double x) {
+        syncHumidity(thermal, x);
+        thermal.current_w = x;
+    }
+
     void updatePropertiesForTimestep(long timestep);
     // Compatibility for callers that still pass the original input arrays.
     void updatePropertiesForTimestep(const std::vector<VertexProperties>&, const std::vector<EdgeProperties>&,

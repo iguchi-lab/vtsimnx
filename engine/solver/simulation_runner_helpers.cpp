@@ -273,18 +273,9 @@ void relaxHumidityByVertex(Graph& graph,
                            const HumiditySnapshot& samples,
                            double relaxation) {
     if (!(relaxation > 0.0) || relaxation >= 1.0) return;
-    const auto& vKeyToV = ventNetwork.getKeyToVertex();
-    auto& vGraph = ventNetwork.getGraph();
-    const double alpha = std::min(1.0, std::max(0.0, relaxation));
     for (const auto& [v, value] : samples) {
-        if (!humiditySolveNode(graph[v])) continue;
-        const double mixed = value + alpha * (graph[v].current_x - value);
-        graph[v].current_x = mixed;
-        graph[v].current_w = mixed;
-        const auto itV = vKeyToV.find(graph[v].key);
-        if (itV != vKeyToV.end()) {
-            vGraph[itV->second].current_x = mixed;
-        }
+        if (humiditySolveNode(graph[v]))
+            ventNetwork.applySolvedHumidity(graph[v], value + relaxation * (graph[v].current_x - value));
     }
 }
 
@@ -292,19 +283,9 @@ void restoreUnknownHumidityStateToGraph(Graph& graph,
                                         VentilationNetwork& ventNetwork,
                                         const std::vector<double>& xPrev) {
     simulation::data_profile::Timer dataTimer(simulation::data_profile::Phase::StateRestore);
-    const auto& vKeyToV = ventNetwork.getKeyToVertex();
-    auto& vGraph = ventNetwork.getGraph();
     for (auto v : graph.vertices()) {
-        // 固定境界（空調吹出 supplyX / 外気 / 設定湿度など）は外側反復の更新を保持する
-        if (!humiditySolveNode(graph[v])) continue;
-        const size_t i = static_cast<size_t>(v);
-        if (i >= xPrev.size()) continue;
-        graph[v].current_x = xPrev[i];
-        // vent 側にも反映（humidity_solver が vGraph も更新するため）
-        const auto itV = vKeyToV.find(graph[v].key);
-        if (itV != vKeyToV.end()) {
-            vGraph[itV->second].current_x = xPrev[i];
-        }
+        if (v < xPrev.size() && humiditySolveNode(graph[v]))
+            ventNetwork.syncHumidity(graph[v], xPrev[v]);
     }
 }
 
