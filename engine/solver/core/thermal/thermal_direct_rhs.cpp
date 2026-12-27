@@ -3,10 +3,38 @@
 
 namespace ThermalSolverLinearDirect::detail {
 
-static inline bool isUnknown(const TopologyCache& topo, Vertex v) {
-    const size_t idx = static_cast<size_t>(v);
-    if (idx >= topo.vertexToParameterIndex.size()) return false;
-    return topo.vertexToParameterIndex[idx] >= 0;
+void ThermalRhsPlan::record(const Graph& graph, const TopologyCache& topo, Vertex v, double* diagonal) {
+    using Kind = Term::Kind;
+    for (Edge edge : topo.incidentEdges[v]) {
+        thermal_edge_physics::visitEdgeTermsAtNode(
+            graph, edge, v, 1.,
+            [&](Vertex col, double coeff) {
+                if (diagonal && col == v) *diagonal += coeff;
+                if (topo.vertexToParameterIndex[col] < 0)
+                    terms.push_back({Kind::KnownTemperature, coeff, col});
+            },
+            [&](double value) { terms.push_back({Kind::MoistConstant, value}); },
+            [&](double sign) { terms.push_back({Kind::HeatGeneration, sign, v, edge}); },
+            &topo.moist);
+    }
+}
+
+double ThermalRhsPlan::evaluate(const Graph& graph, std::size_t row, double rhs) const {
+    for (auto k = begin[row]; k < begin[row + 1]; ++k) {
+        const auto& term = terms[k];
+        switch (term.kind) {
+        case Term::Kind::KnownTemperature:
+            rhs -= term.coeff * graph[term.vertex].current_t;
+            break;
+        case Term::Kind::HeatGeneration:
+            rhs += term.coeff * graph[term.edge].current_heat_generation;
+            break;
+        case Term::Kind::MoistConstant:
+            rhs += term.coeff;
+            break;
+        }
+    }
+    return rhs;
 }
 
 CoeffSignatureBreakdown computeCoeffSignatureBreakdown(const Graph& graph, const TopologyCache& topo) {
@@ -39,16 +67,8 @@ CoeffSignatureBreakdown computeCoeffSignatureBreakdown(const Graph& graph, const
         s.airconOnSig = fnv1a64_update(s.airconOnSig, nd.on ? 1u : 0u);
     }
     for (Vertex setVertex : topo.coeffRelevantSetVertices) {
-        const size_t setV = static_cast<size_t>(setVertex);
-        bool anyOn = false;
-        for (Vertex v_ac : topo.airconBySetVertex[setV]) {
-            if (graph[v_ac].getTypeCode() == VertexProperties::TypeCode::Aircon && graph[v_ac].on) {
-                anyOn = true;
-                break;
-            }
-        }
-        if (anyOn) {
-            s.setNodeActiveSig = fnv1a64_update(s.setNodeActiveSig, static_cast<std::uint64_t>(setV));
+        if (activeSetpointAircon(graph, topo, setVertex) != std::numeric_limits<Vertex>::max()) {
+            s.setNodeActiveSig = fnv1a64_update(s.setNodeActiveSig, static_cast<std::uint64_t>(setVertex));
             s.setNodeActiveSig = fnv1a64_update(s.setNodeActiveSig, 1u);
         }
     }
@@ -95,87 +115,19 @@ CoeffSignatureBreakdown computeCoeffSignatureBreakdown(const Graph& graph, const
 void fillFixedRowAirconVertex(const Graph& graph, TopologyCache& topo) {
     const size_t n = topo.parameterIndexToVertex.size();
     topo.fixedRowAirconVertex.assign(n, std::numeric_limits<Vertex>::max());
-    for (size_t i = 0; i < n; ++i) {
-        const Vertex rowV = topo.parameterIndexToVertex[i];
-        for (auto v_ac : topo.airconBySetVertex[static_cast<size_t>(rowV)]) {
-            if (graph[v_ac].getTypeCode() == VertexProperties::TypeCode::Aircon && graph[v_ac].on) {
-                topo.fixedRowAirconVertex[i] = v_ac;
-                break;
-            }
-        }
-    }
+    for (Vertex room : topo.coeffRelevantSetVertices)
+        topo.fixedRowAirconVertex[topo.vertexToParameterIndex[room]] = activeSetpointAircon(graph, topo, room);
 }
 
 void rebuildRhsPrecomputeForCoeffSig(const Graph& graph, TopologyCache& topo, std::uint64_t coeffSig) {
     const size_t n = topo.parameterIndexToVertex.size();
-    topo.knownTermsByRow.assign(n, {});
-    topo.heatGenByRow.assign(n, {});
-    topo.moistConstRhsByRow.assign(n, {});
+    topo.rhs.reset(n);
     fillFixedRowAirconVertex(graph, topo);
-
-    auto addKnown = [&](size_t row, Vertex v, double coeff) {
-        if (std::abs(coeff) < 1e-15) return;
-        if (isUnknown(topo, v)) return;
-        topo.knownTermsByRow[row].push_back(TopologyCache::KnownTerm{v, coeff});
-    };
-    auto addHeatGen = [&](size_t row, Edge e, double sign) {
-        if (std::abs(sign) < 1e-15) return;
-        topo.heatGenByRow[row].push_back(TopologyCache::HeatGenTerm{e, sign});
-    };
-    auto addMoistConst = [&](size_t row, double value) {
-        if (std::abs(value) < 1e-15) return;
-        topo.moistConstRhsByRow[row].push_back(TopologyCache::ConstRhsTerm{value});
-    };
-
     for (size_t i = 0; i < n; ++i) {
-        Vertex rowV = topo.parameterIndexToVertex[i];
-
-        if (topo.fixedRowAirconVertex[i] != std::numeric_limits<Vertex>::max()) {
-            continue;
-        }
-
-        // 行のネットワーク参照頂点（aircon on の場合は set_node 側を見る）
-        const Vertex procV = balanceVertex(graph, topo, rowV);
-
-        for (auto edge : topo.incidentEdges[static_cast<size_t>(procV)]) {
-            const auto& ep = graph[edge];
-            if (!thermal_edge_physics::isActive(ep)) continue;
-
-            const Vertex sv = graph.source(edge);
-            thermal_edge_physics::assembleTemperatureCoeffsAtNode(
-                graph,
-                edge,
-                procV,
-                1.0,
-                [&](Vertex col, double aCoeff) { addKnown(i, col, aCoeff); },
-                &topo.moist);
-
-            if (topo.moist.enabled) {
-                thermal_edge_physics::assembleMoistConstRhsAtNode(
-                    graph, edge, procV, 1.0, [&](double delta) { addMoistConst(i, delta); }, topo.moist);
-            }
-
-            const auto tc = ep.getTypeCode();
-            if (tc == EdgeProperties::TypeCode::HeatGeneration) {
-                addHeatGen(i, edge, thermal_edge_physics::heatGenerationRhsSignAtNode(procV, sv));
-            }
-        }
-
-        // known term をまとめる（行長が小さい前提）
-        auto& terms = topo.knownTermsByRow[i];
-        std::sort(terms.begin(), terms.end(),
-                  [](const auto& a, const auto& b) { return a.v < b.v; });
-        size_t w = 0;
-        for (size_t r = 0; r < terms.size(); ++r) {
-            if (w == 0 || terms[r].v != terms[w - 1].v) {
-                terms[w++] = terms[r];
-            } else {
-                terms[w - 1].coeff += terms[r].coeff;
-            }
-        }
-        terms.resize(w);
+        if (topo.fixedRowAirconVertex[i] == std::numeric_limits<Vertex>::max())
+            topo.rhs.record(graph, topo, balanceVertex(graph, topo, topo.parameterIndexToVertex[i]));
+        topo.rhs.begin[i + 1] = topo.rhs.terms.size();
     }
-
     topo.rhsCoeffSig = coeffSig;
 }
 
@@ -184,9 +136,7 @@ void buildRhsOnlyAbsoluteFast(const Graph& graph, const TopologyCache& topo, std
     const size_t n = topo.parameterIndexToVertex.size();
     bOut.assign(n, 0.0);
     for (size_t i = 0; i < n; ++i) {
-        const Vertex v_ac = (i < topo.fixedRowAirconVertex.size())
-                                ? topo.fixedRowAirconVertex[i]
-                                : std::numeric_limits<Vertex>::max();
+        const Vertex v_ac = topo.fixedRowAirconVertex[i];
         if (v_ac != std::numeric_limits<Vertex>::max()) {
             bOut[i] = graph[v_ac].current_pre_temp;
             continue;
@@ -197,22 +147,7 @@ void buildRhsOnlyAbsoluteFast(const Graph& graph, const TopologyCache& topo, std
         bOut[i] += thermal_edge_physics::heatSourceToRhs(graph[balance].heat_source);
         if (!topo.vapourOnly.empty()) bOut[i] -= topo.vapourOnly[balance].previousW;
 
-        if (i < topo.knownTermsByRow.size()) {
-            for (const auto& t : topo.knownTermsByRow[i]) {
-                if (t.v == std::numeric_limits<Vertex>::max()) continue;
-                bOut[i] -= t.coeff * graph[t.v].current_t;
-            }
-        }
-        if (i < topo.moistConstRhsByRow.size()) {
-            for (const auto& t : topo.moistConstRhsByRow[i]) {
-                bOut[i] += t.value;
-            }
-        }
-        if (i < topo.heatGenByRow.size()) {
-            for (const auto& t : topo.heatGenByRow[i]) {
-                bOut[i] += t.sign * graph[t.e].current_heat_generation;
-            }
-        }
+        bOut[i] = topo.rhs.evaluate(graph, i, bOut[i]);
     }
 }
 

@@ -29,6 +29,29 @@
 
 namespace ThermalSolverLinearDirect::detail {
 
+struct TopologyCache;
+
+// Keep RHS terms in edge order, both for the constant wall block and
+// for a complete factorization. Sources and boundary temperatures stay live.
+struct ThermalRhsPlan {
+    struct Term {
+        enum class Kind : std::uint8_t { KnownTemperature, HeatGeneration, MoistConstant };
+        Kind kind;
+        double coeff;
+        Vertex vertex{};
+        Edge edge{};
+    };
+    std::vector<std::size_t> begin;
+    std::vector<Term> terms;
+
+    void reset(std::size_t rows) {
+        begin.assign(rows + 1, 0);
+        terms.clear();
+    }
+    void record(const Graph& graph, const TopologyCache& topo, Vertex v, double* diagonal = nullptr);
+    double evaluate(const Graph& graph, std::size_t row, double rhs) const;
+};
+
 struct TopologyCache {
     bool preferCondensation = false;
     const Graph* graphPtr = nullptr;
@@ -70,22 +93,8 @@ struct TopologyCache {
     std::vector<RowIndexMap> rowIndexMaps;
 
     // --- b(右辺)だけ更新するための前計算（行列再利用時だけ作り直す） ---
-    struct KnownTerm {
-        Vertex v = std::numeric_limits<Vertex>::max(); // known vertex (non-calc_t)
-        double coeff = 0.0;                            // b -= coeff * T_known
-    };
-    struct HeatGenTerm {
-        Edge e{};
-        double sign = 0.0; // b += sign * current_heat_generation
-    };
-    std::vector<std::vector<KnownTerm>> knownTermsByRow;
-    std::vector<std::vector<HeatGenTerm>> heatGenByRow;
+    ThermalRhsPlan rhs;
     std::vector<Vertex> fixedRowAirconVertex; // [row] -> aircon vertex providing set temp (or max if not fixed)
-    // 湿りエンタルピーの温度非依存 RHS（b += value）
-    struct ConstRhsTerm {
-        double value = 0.0;
-    };
-    std::vector<std::vector<ConstRhsTerm>> moistConstRhsByRow;
     std::uint64_t rhsCoeffSig = 0;
 
     // 湿り空気エンタルピー組立（solve 入口で network / constants から同期）
@@ -93,6 +102,13 @@ struct TopologyCache {
 
     bool initialized = false;
 };
+
+// airconBySetVertex contains only HVAC vertices, in graph order.
+inline Vertex activeSetpointAircon(const Graph& graph, const TopologyCache& topo, Vertex room) {
+    for (Vertex ac : topo.airconBySetVertex[room])
+        if (graph[ac].on) return ac;
+    return std::numeric_limits<Vertex>::max();
+}
 
 // An operating unit holds the setpoint row. Its outlet row carries the
 // entire room equation, including scheduled and phase-change sources.
@@ -108,20 +124,12 @@ inline Vertex balanceVertex(const Graph& graph, const TopologyCache& topo, Verte
 // これらの行の係数は枝の enable だけで決まるので、enable が同じ間は A をそのまま残し、
 // 右辺だけを通常の組立と同じ順序で計算し直す（結果はビット単位で一致する）。
 struct ConstantRowPlan {
-    struct RhsTerm {
-        enum class Kind : std::uint8_t { KnownTemperature, HeatGeneration };
-        Kind kind = Kind::KnownTemperature;
-        double coeff = 0.0;  // KnownTemperature: A の係数、HeatGeneration: 符号
-        Vertex vertex = 0;
-        Edge edge{};
-    };
+    ThermalRhsPlan rhs;
     bool valid = false;
     std::uint64_t enableSig = 0;
     bool moistEnabled = false;
     std::vector<std::uint8_t> isConstant;  // [row]
     std::vector<double> diagonal;          // [row] 一定の行の、その節点自身の温度の係数
-    std::vector<std::size_t> termBegin;    // [row] -> rhsTerms の開始位置（長さ n+1）
-    std::vector<RhsTerm> rhsTerms;
 
     // 熱収支の確認用。グラフの枝の順に、単純な熱伝導枝は係数と両端だけを持ち、
     // それ以外（移流・発熱・応答・湿り容量）は edge を毎回評価する。無効な枝の熱流もゼロに戻す。

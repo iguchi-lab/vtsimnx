@@ -222,6 +222,21 @@ inline double heatGenerationRhsSignAtNode(Vertex v, Vertex sv) {
     return (sv == v) ? +1.0 : -1.0;
 }
 
+// Separate the sign of a scheduled gain from its current value. A zero
+// gain today must remain in a cached row for the next time step.
+template <typename AddCoeff, typename AddConstant, typename AddGain>
+inline void visitEdgeTermsAtNode(const Graph& graph, Edge edge, Vertex v, double f,
+                                 AddCoeff&& addCoeff, AddConstant&& addConstant, AddGain&& addGain,
+                                 const MoistAssembleContext* moist) {
+    const auto& ep = graph[edge];
+    if (!isActive(ep)) return;
+    assembleTemperatureCoeffsAtNode(graph, edge, v, f, addCoeff, moist);
+    if (moist && moist->enabled)
+        assembleMoistConstRhsAtNode(graph, edge, v, f, addConstant, *moist);
+    if (ep.getTypeCode() == EdgeProperties::TypeCode::HeatGeneration)
+        addGain(f * heatGenerationRhsSignAtNode(v, graph.source(edge)));
+}
+
 // フル行列構築向け: 温度係数 + 可変 RHS（発熱・湿り定数項）を同時に適用。
 template <typename AddCoeffOrKnown, typename AddRhs>
 inline void assembleEdgeAtNode(const Graph& graph,
@@ -231,21 +246,10 @@ inline void assembleEdgeAtNode(const Graph& graph,
                                AddCoeffOrKnown&& addCoeffOrKnown,
                                AddRhs&& addRhs,
                                const MoistAssembleContext* moist = nullptr) {
-    const auto& ep = graph[edge];
-    if (!isActive(ep)) return;
-
-    assembleTemperatureCoeffsAtNode(graph, edge, v, f, addCoeffOrKnown, moist);
-    if (moist != nullptr && moist->enabled) {
-        assembleMoistConstRhsAtNode(graph, edge, v, f, addRhs, *moist);
-    }
-
-    const Vertex sv = graph.source(edge);
-    const auto tc = ep.getTypeCode();
-    if (tc == EdgeProperties::TypeCode::HeatGeneration) {
-        const double q = ep.current_heat_generation;
-        if (q != 0.0) addRhs(f * heatGenerationRhsSignAtNode(v, sv) * q);
-        return;
-    }
+    visitEdgeTermsAtNode(graph, edge, v, f, addCoeffOrKnown, addRhs, [&](double sign) {
+        const double q = graph[edge].current_heat_generation;
+        if (q != 0.0) addRhs(sign * q);
+    }, moist);
 }
 
 // 1 本の edge の後処理評価結果。熱収支への寄与（src/tgt）と、出力用の熱流内訳を持つ。
