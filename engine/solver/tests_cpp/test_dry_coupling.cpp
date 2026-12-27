@@ -73,10 +73,20 @@ void derivatives() {
     for (double knee : {0.,40.,100.}) for (double pressure : {-2.,5.,20.,37.}) {
         fan.p1_rated=knee;
         auto sample=[&](double speed) {
-            aircon::airflow::applyFanAffinity(fan,speed);
-            return branchFlow(fan,-pressure,0.,20.,20.,0.,0.,speed);
+            const auto trial=branchFlow(fan,-pressure,0.,20.,20.,0.,0.,speed);
+            auto accepted=fan;
+            aircon::airflow::applyFanAffinity(accepted,speed);
+            const auto applied=branchFlow(accepted,-pressure,0.,20.,20.);
+            check(trial.mass==applied.mass && trial.dp==applied.dp &&
+                  fan.q_max==.018 && fan.p_max==45., "trial and committed fan curve");
+            return trial;
         };
         constexpr double h=1e-6;
+        const auto rated=sample(1.);
+        check(std::abs(rated.speed-(rated.mass-sample(1.-h).mass)/h)<2e-6,
+              "rated speed uses the running one-sided derivative");
+        check(sample(1.+h).speed==0. && sample(1.+h).mass==rated.mass,
+              "no speed sensitivity above the rated limit");
         const auto high=sample(.6+h), low=sample(.6-h);
         check(std::abs(sample(.6).speed-(high.mass-low.mass)/(2*h))<1e-8,
               "fan affinity speed derivative including degenerate segments");

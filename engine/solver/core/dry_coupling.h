@@ -45,6 +45,8 @@ struct Flow {
     }
 };
 
+// Positive fanSpeed evaluates a trial from the rated curve without mutation.
+// The default uses the edge's current curve, including a stopped fan.
 Flow branchFlow(const EdgeProperties& edge, double ps, double pt, double ts, double tt,
                 double xs = 0., double xt = 0., double fanSpeed = 0.);
 

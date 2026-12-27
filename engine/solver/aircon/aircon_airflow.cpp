@@ -1,6 +1,7 @@
 #include "aircon/aircon_airflow.h"
 
 #include "aircon/aircon_capacity.h"
+#include "core/ventilation/flow_curve.h"
 #include "aircon/hvac_options.h"
 #include "aircon/aircon_operation_mode.h"
 #include "network/thermal_network.h"
@@ -54,66 +55,36 @@ bool updateDuctCentralCircuitFixedFlows(VentilationNetwork& ventNetwork,
     if (airconNode.empty()) return false;
     auto& graph = ventNetwork.getGraph();
     const double q = std::max(0.0, targetFlowM3s);
-    // 目標 0 への極小残差は更新しない（0.00→0.00 の再計算ループ防止）。
-
-    struct Cand {
-        Edge edge;
-        std::string source;
-        std::string target;
-        std::string subtype;
-    };
-    std::vector<Cand> cands;
-    bool anyAirconSubtype = false;
+    // Prefer explicitly tagged circuit edges. Until a tag is found,
+    // retain the legacy untagged circuit for models without subtypes.
+    std::vector<Edge> circuit;
+    bool tagged = false, forwardIntake = false;
     for (auto e : graph.edges()) {
-        auto& edge = graph[e];
-        if (edge.type != "fixed_flow") continue;
-        const std::string source = graph[graph.source(e)].key;
-        const std::string target = graph[graph.target(e)].key;
-        if (source != airconNode && target != airconNode) continue;
-        Cand c;
-        c.edge = e;
-        c.source = source;
-        c.target = target;
-        c.subtype = edge.subtype;
-        if (c.subtype == "aircon") anyAirconSubtype = true;
-        cands.push_back(std::move(c));
-    }
-
-    bool hasForwardIntake = false;
-    for (const auto& c : cands) {
-        if (anyAirconSubtype && c.subtype != "aircon") continue;
-        if (c.source == inNode && c.target == airconNode) {
-            hasForwardIntake = true;
-            break;
-        }
+        if (graph[e].type != "fixed_flow") continue;
+        const auto& from = graph[graph.source(e)].key;
+        const auto& to = graph[graph.target(e)].key;
+        if (from != airconNode && to != airconNode) continue;
+        if (graph[e].subtype == "aircon") {
+            if (!tagged) {
+                circuit.clear();
+                forwardIntake = false;
+                tagged = true;
+            }
+        } else if (tagged) continue;
+        circuit.push_back(e);
+        if (from == inNode && to == airconNode) forwardIntake = true;
     }
 
     bool updated = false;
-    for (const auto& c : cands) {
-        if (anyAirconSubtype && c.subtype != "aircon") continue;
-
-        bool apply = false;
-        double desired = 0.0;
-        if (!inNode.empty() && c.source == inNode && c.target == airconNode) {
-            // 還気: in -> 空調
-            desired = q;
-            apply = true;
-        } else if (!inNode.empty() && c.source == airconNode && c.target == inNode && !hasForwardIntake) {
-            // 還気が逆向き枝だけのとき: 空調 -> in の負号で吸込にする
-            desired = -q;
-            apply = true;
-        } else if (c.source == airconNode) {
-            // 吹出: 空調 -> out（in == out のループも含む）
-            desired = q;
-            apply = true;
-        } else if (c.target == airconNode) {
-            // 吹出が逆向きに格納されているとき: out -> 空調 の負号で吹出にする
-            desired = -q;
-            apply = true;
-        }
-        if (!apply) continue;
-
-        auto& edge = graph[c.edge];
+    for (auto e : circuit) {
+        const auto& from = graph[graph.source(e)].key;
+        const auto& to = graph[graph.target(e)].key;
+        // With a forward intake, the return edge of a same-room loop
+        // is the supply. Otherwise a reversed intake carries negative q.
+        const bool intake = !inNode.empty() && from == inNode && to == airconNode;
+        const bool reverseIntake = !forwardIntake && !inNode.empty() && to == inNode;
+        const double desired = intake || (from == airconNode && !reverseIntake) ? q : -q;
+        auto& edge = graph[e];
         if (std::abs(desired) <= 0.0 && std::abs(edge.current_vol) < kAbsFlowMatchM3s) continue;
         if (std::abs(edge.current_vol - desired) <= flowTolM3s) continue;
         edge.current_vol = desired;
@@ -151,20 +122,11 @@ bool ductHeatingLimitEnabled() {
 }
 
 void applyFanAffinity(EdgeProperties& edge, double speedRatio) {
-    const double lambda = std::clamp(speedRatio, 0.0, 1.0);
-    // λ=0 でも piecewise の p_max>0 を保つ。流量側は 0 なので風は出ない。
-    if (!(lambda > 0.0)) {
-        edge.q_max = 0.0;
-        edge.q1 = 0.0;
-        edge.p_max = kShutoffP;
-        edge.p1 = 0.0;
-        return;
-    }
-    const double lambda2 = lambda * lambda;
-    edge.q_max = lambda * edge.q_max_rated;
-    edge.q1 = lambda * edge.q1_rated;
-    edge.p_max = std::max(kShutoffP, lambda2 * edge.p_max_rated);
-    edge.p1 = std::min(lambda2 * edge.p1_rated, edge.p_max);
+    const auto point = ventilation::flow_curve::FanPoints::atSpeed(edge, speedRatio);
+    edge.q_max = point.q_max;
+    edge.q1 = point.q1;
+    edge.p_max = point.p_max;
+    edge.p1 = point.p1;
 }
 
 bool updateDuctCentralFanAffinity(VentilationNetwork& ventNetwork,
@@ -185,8 +147,8 @@ bool updateDuctCentralFanAffinity(VentilationNetwork& ventNetwork,
     for (auto e : graph.edges()) {
         auto& edge = graph[e];
         if (edge.type != "fan" || edge.subtype != "aircon") continue;
-        const std::string source = graph[graph.source(e)].key;
-        const std::string target = graph[graph.target(e)].key;
+        const auto& source = graph[graph.source(e)].key;
+        const auto& target = graph[graph.target(e)].key;
         if (source != airconNode && target != airconNode) continue;
         fans.push_back(e);
     }
@@ -221,8 +183,7 @@ bool updateDuctCentralFanAffinity(VentilationNetwork& ventNetwork,
                 return true;
             }
         }
-        EdgeProperties desired = edge;
-        applyFanAffinity(desired, lambda);
+        const auto desired = ventilation::flow_curve::FanPoints::atSpeed(edge, lambda);
         const double qScale = std::max({edge.q_max_rated, edge.q_max, desired.q_max, 1e-6});
         const double pScale = std::max({edge.p_max_rated, edge.p_max, desired.p_max, 1e-6});
         if (update == FanSpeedUpdate::IncreaseOnly && desired.q_max <= edge.q_max + ratioTol * qScale) continue;
@@ -380,12 +341,7 @@ const VertexProperties* singleSpeedTrialUnit(const Graph& thermal) {
         if (unit) return nullptr;
         unit = &thermal[v];
     }
-    if (!unit || !unit->on || !isDuctCentralModel(*unit) || unit->set_node.empty() ||
-        unit->aircon_control_state != AirconControlState::SetpointControlled ||
-        unit->control_mode != AirconControlMode::TemperaturePriority ||
-        unit->aircon_step.aircon_flow_unmet_boost ||
-        unit->current_pre_temp != unit->current_requested_pre_temp ||
-        !std::isfinite(unit->required_heat_w)) return nullptr;
+    if (!unit || unit->set_node.empty() || !solvedDuctSetpoint(*unit)) return nullptr;
     return unit;
 }
 
@@ -429,13 +385,12 @@ bool HeatSpeedTrial::correct(VentilationNetwork& ventilation, const Graph& therm
     const auto* unit = singleSpeedTrialUnit(thermal);
     if (!unit) return false;
     const auto& n = *unit;
-    const bool aligned = (n.current_mode == AirconRequestedMode::Heating && n.required_heat_w > 0) ||
-                         (n.current_mode == AirconRequestedMode::Cooling && n.required_heat_w < 0);
-    // A remote return can reverse the initial load at full speed. Only
-    // trial a reduction if both signs give the same minimum flow target.
-    if (!aligned && (lateCorrection || !startup || passes || n.required_heat_w == 0 ||
-        (n.current_mode != AirconRequestedMode::Heating &&
-         n.current_mode != AirconRequestedMode::Cooling))) return false;
+    if (n.current_mode != AirconRequestedMode::Heating && n.current_mode != AirconRequestedMode::Cooling)
+        return false;
+    const double demand = onoff::directionalDemand(n.current_mode, n.required_heat_w);
+    const bool aligned = demand > 0.;
+    // Only the first startup trial may reduce a reversed load to the floor.
+    if (!aligned && (lateCorrection || !startup || passes || demand == 0.)) return false;
     const auto mode = operationModeFromRequested(n.current_mode);
     const auto design = readSpecPositive(n.ac_spec, "V_inner", modeKey(mode), "dsgn");
     if (!design) return false;

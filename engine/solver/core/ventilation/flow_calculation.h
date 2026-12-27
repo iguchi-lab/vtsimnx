@@ -11,6 +11,30 @@
 namespace FlowCalculation {
 
 template<bool WithDerivative>
+inline ventilation::flow_curve::FlowLinearization evaluateFan(
+    double dp, const ventilation::flow_curve::FanPoints& edge) {
+    using namespace ventilation::flow_curve;
+    const auto curve = FanCurve::at<WithDerivative>(dp, edge);
+    const double flow = curve.shutoffWeight * 0.0 +
+        curve.middleWeight * curve.middleFlow +
+        curve.lowPressureWeight * curve.lowPressureFlow +
+        curve.freeFlowWeight * edge.q_max;
+    // Fan pressure is -dp: change the sign of the pressure derivative.
+    double derivative = 0.0;
+    if constexpr (WithDerivative) {
+        if (fanSmoothingWidthPa() > 0.0) {
+            derivative = -(curve.middleWeightSlope * curve.middleFlow
+                + curve.middleWeight * curve.middleSlope
+                + curve.lowPressureWeightSlope * curve.lowPressureFlow
+                + curve.lowPressureWeight * curve.lowPressureSlope
+                + curve.freeFlowWeightSlope * edge.q_max);
+            if (!std::isfinite(derivative)) derivative = 0.0;
+        }
+    }
+    return {flow, derivative};
+}
+
+template<bool WithDerivative>
 inline ventilation::flow_curve::FlowLinearization evaluateFlow(
     double dp, const EdgeProperties& edge, FlowLaw law,
     double density = archenv::DENSITY_DRY_AIR) {
@@ -32,26 +56,8 @@ inline ventilation::flow_curve::FlowLinearization evaluateFlow(
             const double slope = gap.linearSlope();
             return {slope * dp, slope};
         }
-        case FlowLaw::Fan: {
-            const auto curve = FanCurve::at<WithDerivative>(dp, edge);
-            const double flow = curve.shutoffWeight * 0.0 +
-                curve.middleWeight * curve.middleFlow +
-                curve.lowPressureWeight * curve.lowPressureFlow +
-                curve.freeFlowWeight * edge.q_max;
-            // Fan pressure is -dp: change the sign of the pressure derivative.
-            double derivative = 0.0;
-            if constexpr (WithDerivative) {
-                if (fanSmoothingWidthPa() > 0.0) {
-                    derivative = -(curve.middleWeightSlope * curve.middleFlow
-                        + curve.middleWeight * curve.middleSlope
-                        + curve.lowPressureWeightSlope * curve.lowPressureFlow
-                        + curve.lowPressureWeight * curve.lowPressureSlope
-                        + curve.freeFlowWeightSlope * edge.q_max);
-                    if (!std::isfinite(derivative)) derivative = 0.0;
-                }
-            }
-            return {flow, derivative};
-        }
+        case FlowLaw::Fan:
+            return evaluateFan<WithDerivative>(dp, FanPoints::current(edge));
         case FlowLaw::PressureLoss: {
             const auto coefficient = pressureLossCoefficient(edge, density);
             return coefficient ? opening(*coefficient) : FlowLinearization{};

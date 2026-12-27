@@ -52,14 +52,20 @@ Flow branchFlow(const EdgeProperties& e, double ps, double pt, double ts, double
                    - (pt - ventilation::hydrostaticHead(rt, e.h_to));
     const auto& tuning = ventilation::flow_curve::runtimeTuning();
     const double rk = ventilation::coefficientDensity(z, rs, rt);
-    const auto [q, slope] = FlowCalculation::evaluateFlow<true>(z, e, law, rk);
+    double speedSlope=0.;
+    const auto [q, slope] = [&] {
+        if (law!=FlowLaw::Fan || !(fanSpeed>0.))
+            return FlowCalculation::evaluateFlow<true>(z, e, law, rk);
+        const auto points=ventilation::flow_curve::FanPoints::atSpeed(e,fanSpeed);
+        speedSlope=ventilation::flow_curve::FanCurve::speedSlope(z,points,fanSpeed);
+        return FlowCalculation::evaluateFan<true>(z,points);
+    }();
     const double ratio = tuning.massBalance ? ventilation::massFlowRatio(law,q,rds,rdt) : 1.;
     const double rho = archenv::DENSITY_DRY_AIR * ratio;
     const double m = rho * q, dp = rho * slope;
     Flow f{q, m, dp, 0., 0.};
     f.ratio = ratio;
-    if (fanSpeed>0. && law==FlowLaw::Fan)
-        f.speed=rho*ventilation::flow_curve::FanCurve::speedSlope(z,e,fanSpeed,aircon::airflow::kShutoffP);
+    f.speed=rho*speedSlope;
     // The mass flux follows the flow direction, the opening coefficient
     // follows the pressure difference. These signs can differ for a fan.
     const bool advect = tuning.massBalance && ventilation::usesUpwindMassDensity(law);
@@ -316,8 +322,7 @@ struct Model {
         if (!aircon::airflow::isDuctCentralModel(ac) || ac.in_node == ac.set_node ||
             ac.control_mode != AirconControlMode::TemperaturePriority ||
             (!refresh && !starting && ac.aircon_control_state != AirconControlState::SetpointControlled) ||
-            (!refresh && ac.aircon_step.aircon_flow_unmet_boost) ||
-            (!refresh && ac.current_pre_temp != ac.current_requested_pre_temp)) return false;
+            (!refresh && !aircon::airflow::atRequestedSetpoint(ac))) return false;
         if (!heating && ac.current_mode != AirconRequestedMode::Cooling) return false;
         const auto* spec = ac.getAirconSpec();
         if (!spec || !spec->V_inner) return false;
@@ -345,8 +350,7 @@ struct Model {
             if (vg[b].key != ac.key) continue;
             const auto& fan = vg[e];
             if (duct || vg[a].key != ac.in_node || ti[a] < 0 || ti[b] != outlets.front() ||
-                fan.type != "fan" || fan.subtype != "aircon" || !fan.fan_curve_rated ||
-                !(fan.q_max_rated > 0 && fan.p_max_rated > 0)) return false;
+                !aircon::airflow::ratedIntakeFan(fan)) return false;
             duct = Duct{e, index, heating ? 1. : -1., rated, minimum, maximum};
         }
         if (!duct || supply != 1) return false;
@@ -566,10 +570,11 @@ struct Model {
             const double pb=pi[b]>=0 ? y[pi[b]] : vg[b].current_p;
             const double ta=ventilationTemperature(y,a), tb=ventilationTemperature(y,b);
             const double xa=humidity(a), xb=humidity(b);
-            Flow f;
-            if (duct && e==duct->fan) {
-                if (!sampleDuctFan(y,pa,pb,ta,tb,xa,xb,f)) return false;
-            } else f=branchFlow(vg[e],pa,pb,ta,tb,xa,xb);
+            const bool trialFan = duct && e==duct->fan;
+            const double speed = trialFan ? y[np+nt+1] : 0.;
+            const Flow f=branchFlow(vg[e],pa,pb,ta,tb,xa,xb,speed);
+            if (trialFan && (!(speed>0. && f.volume>archenv::FLOW_RATE_MIN) || !std::isfinite(f.speed)))
+                return false;
             out.flows.push_back(f);
             airBalanceRows(a,b,[&](int row,double sign) { out.residual[row]+=sign*f.mass; });
             if (moisture) {
@@ -1234,19 +1239,6 @@ struct Model {
         out.jac(q,np+ti[b])+=factor*heat.dTargetT;
         addReducedHumidityColumn(out,dx,q,plan.thermalIndex[a],factor*heat.dSourceX);
         addReducedHumidityColumn(out,dx,q,plan.thermalIndex[b],factor*heat.dTargetX);
-    }
-
-    // Sample the same fan law in both pressure/heat and reduced-water
-    // trials. During line search all fan properties are local copies.
-    bool sampleDuctFan(const Vec& y, double pa, double pb, double ta, double tb,
-                       double xa, double xb, Flow& f) const {
-        const int s=np+nt+1;
-        auto fan=vg[duct->fan];
-        const double speed=y[s];
-        aircon::airflow::applyFanAffinity(fan,speed);
-        f=branchFlow(fan,pa,pb,ta,tb,xa,xb,speed);
-        if (!(speed>0. && f.volume>archenv::FLOW_RATE_MIN)) return false;
-        return std::isfinite(f.speed);
     }
 
     // Projection of the command onto the fan speed range. Both the dry and

@@ -30,6 +30,9 @@ constexpr double kMinProcessHoldRatio = 1.2;
 // 処理風量がこれ以下ならコイル由来の Qreq を信頼しない [m3/s]。
 constexpr double kMinMeaningfulProcessFlow = 1e-4;
 
+// Positive in the requested direction. AUTO accepts either sign.
+double directionalDemand(AirconRequestedMode mode, double demand);
+
 struct Decision {
     bool shouldBeOn = false;
     std::string detail;
