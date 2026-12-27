@@ -69,6 +69,17 @@ namespace detail {
 struct TimestepInitialState {
     std::vector<double> humidityX; // xPrev
     std::vector<double> moistureW; // wPrev
+
+    // W is always the previous timestep's history. Coupled solves retain the
+    // current X iterate and read the storage reference from humidityX directly.
+    void restoreMoisture(Graph& graph, VentilationNetwork& vent, bool coupled) const {
+        data_profile::Timer timer(data_profile::Phase::StateRestore);
+        for (auto v : graph.vertices()) {
+            if (!coupled && v < humidityX.size() && humiditySolveNode(graph[v]))
+                vent.syncHumidity(graph[v], humidityX[v]);
+            if (v < moistureW.size()) graph[v].current_w = moistureW[v];
+        }
+    }
 };
 
 struct CouplingSnapshot {

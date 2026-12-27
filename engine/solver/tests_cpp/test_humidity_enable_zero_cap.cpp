@@ -636,7 +636,7 @@ int main() {
         }
 
         // ------------------------------------------------------------------
-        // restoreUnknownHumidityStateToGraph: 除湿中の吹出境界だけは戻さない
+        // restoreMoisture: 除湿中の吹出境界だけは戻さない
         // ------------------------------------------------------------------
         {
             auto room = makeNode("ROOM", true, 50.0, 0.010);
@@ -670,9 +670,15 @@ int main() {
             tG[vAc].current_x = 0.006;
             ventNet.getGraph()[ventNet.getKeyToVertex().at("AC")].current_x = 0.006;
 
-            tG[vRoom].current_w = 0.007;
             const auto ventRoom = ventNet.getKeyToVertex().at("ROOM");
-            simulation::detail::restoreUnknownHumidityStateToGraph(tG, ventNet, xPrev);
+            const simulation::detail::TimestepInitialState initial{xPrev, std::vector<double>(nV, 0.007)};
+            tG[vRoom].current_w = 0.009;
+            initial.restoreMoisture(tG, ventNet, true);
+            expectNear(tG[vRoom].current_x, 0.011, 0., "coupled solve retains trial X");
+            expectNear(tG[vRoom].current_w, 0.007, 0., "coupled solve resets material history");
+            tG[vAc].current_w = 0.005;
+            initial.restoreMoisture(tG, ventNet, false);
+            expectNear(tG[vAc].current_w, 0.007, 0., "boundary W restored independently of X");
 
             expectNear(tG[vRoom].current_x, 0.010, 0.0,
                        "unknown room x restored to timestep initial");
@@ -687,7 +693,7 @@ int main() {
             expectNear(ventNet.getGraph()[ventRoom].current_x, tG[vRoom].current_w, 0., "relaxed X is shared");
             expectNear(tG[vAc].current_x, 0.006, 0., "no relaxation of controlled supply");
             tG[vAc].current_mode = AirconRequestedMode::Heating;
-            simulation::detail::restoreUnknownHumidityStateToGraph(tG, ventNet, xPrev);
+            initial.restoreMoisture(tG, ventNet, false);
             expectNear(tG[vAc].current_x, 0.010, 0.0,
                        "heating mixing unknown is restored with the room");
         }

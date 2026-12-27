@@ -279,26 +279,6 @@ void relaxHumidityByVertex(Graph& graph,
     }
 }
 
-void restoreUnknownHumidityStateToGraph(Graph& graph,
-                                        VentilationNetwork& ventNetwork,
-                                        const std::vector<double>& xPrev) {
-    simulation::data_profile::Timer dataTimer(simulation::data_profile::Phase::StateRestore);
-    for (auto v : graph.vertices()) {
-        if (v < xPrev.size() && humiditySolveNode(graph[v]))
-            ventNetwork.syncHumidity(graph[v], xPrev[v]);
-    }
-}
-
-void restoreWPrevToGraph(Graph& graph, const std::vector<double>& wPrev) {
-    simulation::data_profile::Timer dataTimer(simulation::data_profile::Phase::StateRestore);
-    for (auto v : graph.vertices()) {
-        const size_t i = static_cast<size_t>(v);
-        if (i < wPrev.size()) {
-            graph[v].current_w = wPrev[i];
-        }
-    }
-}
-
 } // namespace detail
 } // namespace simulation
 

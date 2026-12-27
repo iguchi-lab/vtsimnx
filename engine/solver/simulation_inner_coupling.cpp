@@ -77,7 +77,6 @@ using detail::anyUnphysicalCalcHumidity;
 using detail::couplingTemperatureRelaxation;
 using detail::couplingTemperatureTol;
 using detail::needsInnerCoupledIteration;
-using detail::restoreWPrevToGraph;
 using detail::CoupledDelta;
 
 std::string invalidStateDetail(const Graph& graph, bool temperature) {
@@ -300,9 +299,7 @@ auto solveHumidityFromInitialState(InnerCouplingContext& ctx,
                                    const detail::TimestepInitialState& initial,
                                    const std::string& meta, bool coupled) {
     const auto shared = makeSharedNodeStateArgs(ctx.thermal);
-    if (!coupled)
-        detail::restoreUnknownHumidityStateToGraph(shared.nodeGraph, ctx.ventilation, initial.humidityX);
-    restoreWPrevToGraph(shared.nodeGraph, initial.moistureW);
+    initial.restoreMoisture(shared.nodeGraph, ctx.ventilation, coupled);
     const auto start = std::chrono::steady_clock::now();
     const auto stats = core::humidity::updateHumidityIfEnabled(
         ctx.constants, ctx.ventilation, shared.nodeGraph, shared.nodeState, ctx.humidity,
