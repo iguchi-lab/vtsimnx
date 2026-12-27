@@ -171,6 +171,14 @@ struct Model {
               base(network.humiditySolverContext().xIterate),
               dt(constants.timestep), tolerance(constants.humiditySolverTolerance),
               densityDependent(constants.ventilationMoistDensity), view(static_cast<const ThermalNetwork&>(thermal).nodeStateView()) {}
+
+        // Only physical water balances receive transport forcing. Boundary
+        // and held rows have their own constraint derivatives.
+        int transportRow(Vertex v) const {
+            const auto& ctx=network.humiditySolverContext();
+            return terms.boundaryMix.count(v) || ctx.fixedHumidityVertices.count(v)
+                ? -1 : ctx.rowIndex(v);
+        }
     };
     std::unique_ptr<ReducedHumidity> water;
     thermal_moist_air::MoistAssembleContext moist;
@@ -737,14 +745,14 @@ struct Model {
             const auto& f=out.flows[branch];
             const auto [a,b]=plan.ventilationLinks[branch];
             const auto av=plan.thermalIndex[a], bv=plan.thermalIndex[b];
-            // Match buildTerms and the heat transport rows: a stagnant
-            // branch carries no upstream state. Re-evaluate its direction
-            // and the full balances on every Newton trial.
-            if (f.mass==0.) continue;
-            const double up=out.humidity[f.mass>0. ? av : bv];
+            // Zero mass transport has a zero residual, not necessarily a
+            // zero derivative. At exactly zero choose the forward one-sided
+            // derivative, consistent with the upwind density in branchFlow.
+            if (!f.hasDerivative()) continue;
+            const double up=out.humidity[f.mass>=0. ? av : bv];
             auto add=[&](Vertex v,double sign) {
-                const int r=ctx.rowIndex(v);
-                if (r<0 || water->terms.boundaryMix.count(v)) return;
+                const int r=water->transportRow(v);
+                if (r<0) return;
                 // For a mixer the outgoing column cancels identically.
                 const double transported=water->mixing[v] ? up-out.humidity[v] : up;
                 const double factor=-sign*core::humidity::waterRowScale(tg[v].effectiveMoistureCapacity(),water->dt)*transported;
@@ -2196,3 +2204,7 @@ bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
     return direct && result.accepted;
 }
 } // namespace beta_coupling
+
+#ifdef VTSIMNX_TEST_REDUCED_JACOBIAN
+#include "tests_cpp/reduced_jacobian_check.inc"
+#endif

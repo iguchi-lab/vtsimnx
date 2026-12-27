@@ -73,7 +73,7 @@ struct HumiditySolverContext {
     double lastRelativeResidual = 0.0;
     bool roomCondensationActive = false; // the outer phase solver owns the saturation check
     std::unordered_map<Vertex, double> roomCondensation; // total drains by air vertex [kg/s], current attempt only
-    std::unordered_set<Vertex> fixedHumidityVertices; // rows with prescribed humidity, zero drain sensitivity
+    std::unordered_set<Vertex> fixedHumidityVertices; // prescribed humidity or held gauge rows, zero drain sensitivity
 
     // Water state of the last accepted reduced PTX trial, including HRV
     // outlets and coils that are only boundaries of the ordinary solve.

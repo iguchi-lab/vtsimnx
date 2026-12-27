@@ -158,35 +158,41 @@ private:
         return scale > 0. ? std::clamp(scale, 0.1, 1.) : 0.5;
     }
 
-    Eigen::MatrixXd moistureResponse(const Graph& graph, double dt,
+    Eigen::MatrixXd moistureResponse(const Graph& graph, const SimulationConstants& c,
                                      const std::vector<Drain*>& active) const {
         const auto size = static_cast<Eigen::Index>(active.size());
-        Eigen::MatrixXd jac(size, size);
-        for (Eigen::Index j = 0; j < size; ++j) {
-            const auto& d = *active[j];
-            // Every drain on one air node has the same moisture RHS.
-            // Share its column before adding individual film resistances.
-            Eigen::Index k = 0;
-            while (k < j && active[k]->air != d.air) ++k;
-            if (k < j) {
-                jac.col(j) = jac.col(k);
-            } else if (linear.fixedHumidityVertices.count(d.air)) {
-                jac.col(j).setZero();
-            } else {
-                Eigen::VectorXd rhs = Eigen::VectorXd::Zero(linear.rhs.size());
-                rhs[linear.rowAt(d.air)] = dt / graph[d.air].effectiveMoistureCapacity();
-                const Eigen::VectorXd response = linear.solver->solve(rhs);
-                for (Eigen::Index i = 0; i < size; ++i)
-                    jac(i,j) = response[linear.rowAt(active[i]->air)];
-            }
+        // All films on the same air node have one water forcing column.
+        // Compute the independent columns using the same factored multi-RHS
+        // response and residual check as the reduced PTX Jacobian.
+        std::vector<Vertex> rooms;
+        std::vector<Eigen::Index> column;
+        column.reserve(active.size());
+        for (const auto* d : active) {
+            const auto room=std::find(rooms.begin(),rooms.end(),d->air);
+            column.push_back(room-rooms.begin());
+            if (room==rooms.end()) rooms.push_back(d->air);
         }
+        Eigen::MatrixXd rhs=Eigen::MatrixXd::Zero(linear.rhs.size(),rooms.size());
+        for (std::size_t j=0;j<rooms.size();++j) {
+            const Vertex v=rooms[j];
+            if (!linear.fixedHumidityVertices.count(v))
+                rhs(linear.rowAt(v),j)=waterRowScale(graph[v].effectiveMoistureCapacity(),c.timestep);
+        }
+        Eigen::MatrixXd response;
+        if (!linear.solveSensitivity(rhs,response,linearTolerance(c.humiditySolverTolerance)))
+            throw simulation::Error(simulation::ErrorCode::HumidityNotConverged,
+                                    "Invalid condensation moisture response");
+        Eigen::MatrixXd jac(size,size);
+        for (Eigen::Index i=0;i<size;++i)
+            for (Eigen::Index j=0;j<size;++j)
+                jac(i,j)=response(linear.rowAt(active[i]->air),column[j]);
         return jac;
     }
 
-    void solveDrainResponse(const Graph& graph, double dt,
+    void solveDrainResponse(const Graph& graph, const SimulationConstants& c,
                             const std::vector<Drain*>& active, Eigen::VectorXd& delta) const {
         const auto size = static_cast<Eigen::Index>(active.size());
-        auto jac = moistureResponse(graph, dt, active);
+        auto jac = moistureResponse(graph, c, active);
         Eigen::VectorXd errors(size), rates(size);
         std::vector<bool> fixed(active.size(), false);
         for (Eigen::Index j = 0; j < size; ++j) {
@@ -269,13 +275,13 @@ private:
     }
 
 public:
-    bool advance(const Graph& graph, double dt, std::vector<double>& scheduled) {
+    bool advance(const Graph& graph, const SimulationConstants& c, std::vector<double>& scheduled) {
         bool moistureChanged = false;
         const auto active = collectActiveDrains(graph, moistureChanged);
         if (active.empty()) return false;
         const auto size = static_cast<Eigen::Index>(active.size());
         Eigen::VectorXd delta = Eigen::VectorXd::Zero(size);
-        if (moistureChanged) solveDrainResponse(graph, dt, active, delta);
+        if (moistureChanged) solveDrainResponse(graph, c, active, delta);
         const bool changed = applyDrainSteps(graph, active, delta, moistureChanged, scheduled);
         if (changed) publishDrains();
         return changed;

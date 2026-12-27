@@ -246,6 +246,8 @@ SolveStats solveHumidityImplicitStep(const Graph& tGraph,
                 }
             }
             // No inventory or transport: retain the accepted start state.
+            // Its gauge row has no physical drain or transport response.
+            ctx.fixedHumidityVertices.insert(v);
             bOut[r] = ctx.xN[i];
             continue;
         }
