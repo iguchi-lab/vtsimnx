@@ -1211,7 +1211,7 @@ struct Model {
         out.coolingFeasible=ta>tb && (!aircon::latent::usesPhysicalCoil(ac) ||
             trial->loads.coilTemp>=ac.min_coil_temperature);
         return Duty{-aircon::latent::totalHeatCapacity(trial->loads),
-                    -trial->dMass,-trial->dIn,-trial->dOut,0.,0.};
+                    -trial->heat.dMass,-trial->heat.dInT,-trial->heat.dOutT,0.,0.};
     }
 
     // Q - sign * m * (h_out - h_in). The mass, T and X terms all
@@ -1847,11 +1847,9 @@ struct TrialCandidate {
                 std::string source;
                 const auto rating = aircon::capacity::resolveMaxHeatCapacity(
                     ac, OperationMode::Heating, source);
-                const double cp = constants.humidityCalc
-                    ? thermal_moist_air::moistAirCp(model.tg[model.vertexAtRow[room]].current_x)
-                    : archenv::SPECIFIC_HEAT_AIR;
-                const double load = thermal_moist_air::massFlowKgPerS(flow.equivalent) *
-                    cp * (model.x[i] - model.x[room]);
+                const double conductance = aircon::capacity::heatingConductance(
+                    flow.equivalent, model.tg[model.vertexAtRow[room]].current_x, constants.humidityCalc);
+                const double load = conductance * (model.x[i] - model.x[room]);
                 if (rating && aircon::capacity::runningState(load, *rating) == AirconControlState::CapacityLimited)
                     return reject("heating_capacity");
                 continue;

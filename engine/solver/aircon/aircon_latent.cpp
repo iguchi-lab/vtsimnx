@@ -80,6 +80,20 @@ inline std::optional<double> referenceFlow(const VertexProperties& node) {
 
 namespace aircon::latent {
 
+LatentProcessResult evaluateCoolingCoil(
+        const VertexProperties& node, double inlet, double outlet,
+        double x, double mass, bool enthalpy, CoilPartials* partials) {
+    AirconValidationData data{};
+    data.indoorTemp = inlet;
+    data.airconTemp = outlet;
+    data.indoorX = x;
+    data.setTemp = node.current_pre_temp;
+    // Same sensible input to the forward coil as calculateHeatCapacity.
+    const double sensible = mass * archenv::SPECIFIC_HEAT_AIR * std::max(0.,inlet-outlet);
+    return estimateLatentProcess(data,OperationMode::Cooling,sensible,
+                        mass/archenv::DENSITY_DRY_AIR,node,enthalpy,partials);
+}
+
 bool usesPhysicalCoil(const VertexProperties& node) {
     const std::string method = readLatentMethod(node);
     return method == "bf" || method == "coil_aoaf" || method == "aoaf" || method == "literature";
