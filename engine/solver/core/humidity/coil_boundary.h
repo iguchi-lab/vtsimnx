@@ -2,6 +2,7 @@
 
 #include "core/coupling_options.h"
 #include "aircon/aircon_airflow.h"
+#include "aircon/aircon_capacity.h"
 #include "aircon/aircon_humidity_control.h"
 #include "aircon/aircon_latent.h"
 #include "archenv/include/archenv.h"
@@ -18,7 +19,7 @@ struct CoilBoundary {
 
 inline bool supportsCoilResponse(const VertexProperties& n, bool single) {
     return (single && aircon::airflow::isDuctCentralModel(n)) ||
-           ((n.model == "RAC" || n.model == "CRIEPI") && n.in_node == n.set_node);
+           aircon::capacity::directRoomUnit(n);
 }
 
 inline bool coolingCoilCandidate(const Graph& graph, const HumidityNetworkTerms& terms, Vertex ac, bool single) {

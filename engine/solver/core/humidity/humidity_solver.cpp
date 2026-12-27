@@ -115,8 +115,7 @@ bool wetReheatTrial(const Graph& graph, const HumidityNetworkTerms& terms,
     if (!(loads.reheatCapacity > 0.) || !(loads.condensationRateKgPerS > 0.) ||
         loads.humidityCapacityLimited || loads.saturationLimited || loads.supplyX != request ||
         loads.coilTemp < node.min_coil_temperature) return false;
-    std::string source;
-    const auto limit = aircon::capacity::resolveMaxHeatCapacity(node, OperationMode::Cooling, source);
+    const auto limit = aircon::capacity::resolveMaxHeatCapacity(node, OperationMode::Cooling);
     if (limit && aircon::latent::totalHeatCapacity(loads) > *limit) return false;
     return true;
 }

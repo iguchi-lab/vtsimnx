@@ -1,5 +1,6 @@
 #include "network/humidity_network.h"
 #include "aircon/aircon_latent.h"
+#include "aircon/aircon_capacity.h"
 #include "aircon/aircon_tolerances.h"
 
 #include "aircon/aircon_network_utils.h"
@@ -345,8 +346,7 @@ LatentProcessResult estimateLatentProcess(const AirconValidationData& validData,
             }
         };
         evaluate(desiredX);
-        std::string source;
-        const auto limit = aircon::capacity::resolveMaxHeatCapacity(nodeProps, operationMode, source);
+        const auto limit = aircon::capacity::resolveMaxHeatCapacity(nodeProps, operationMode);
         if (limit && totalHeatCapacity(result) > *limit) {
             double lo = result.supplyX, hi = std::min(xIn, result.supplyXUpperBound);
             double fLo = totalHeatCapacity(result) - *limit;
@@ -418,15 +418,16 @@ LatentProcessResult estimateLatentProcess(const AirconValidationData& validData,
 }
 
 namespace {
-LatentProcessResult coolingAtTemperature(const AirconValidationData& data,
-        const VertexProperties& node, double flow, bool moist, double temperature) {
-    auto probe = data;
-    probe.airconTemp = temperature;
-    probe.additionalSupplyXUpperBound = std::numeric_limits<double>::infinity();
-    auto probeNode = node;
-    probeNode.control_mode = AirconControlMode::HumidityPriority; // evaluate the selected coil, without reheat
-    const double sensible = kAirDensity * flow * kAirSpecificHeat * std::max(0.0, data.indoorTemp-temperature);
-    return estimateLatentProcess(probe, OperationMode::Cooling, sensible, flow, probeNode, moist);
+// Freeze the equipment and boundary data once per search. Only the
+// discharge temperature changes during the scalar projection.
+auto coolingProbe(AirconValidationData data, VertexProperties node, double flow, bool moist) {
+    data.additionalSupplyXUpperBound = std::numeric_limits<double>::infinity();
+    node.control_mode = AirconControlMode::HumidityPriority; // no reheat
+    return [data, node=std::move(node), flow, moist](double temperature) mutable {
+        data.airconTemp = temperature;
+        const double sensible = kAirDensity * flow * kAirSpecificHeat * std::max(0.0, data.indoorTemp-temperature);
+        return estimateLatentProcess(data, OperationMode::Cooling, sensible, flow, node, moist);
+    };
 }
 }
 
@@ -443,15 +444,11 @@ double minimumCoolingOutletTemperature(const AirconValidationData& data,
     }
     if (!(coolingCoilMassTransferCoefficient(flow, readCoilFaceArea(node)) > 0.0))
         return data.indoorTemp;
-    double lo = node.min_coil_temperature, hi = data.indoorTemp;
-    if (coolingAtTemperature(data, node, flow, moist, lo).coilTemp >= node.min_coil_temperature) return lo;
-    for (int i = 0; i < 40; ++i) {
-        const double mid = 0.5 * (lo + hi);
-        if (coolingAtTemperature(data, node, flow, moist, mid).coilTemp < node.min_coil_temperature) lo = mid;
-        else hi = mid;
-    }
-    return hi;
-
+    auto probe = coolingProbe(data, node, flow, moist);
+    const auto feasible = [&](double t) { return probe(t).coilTemp >= node.min_coil_temperature; };
+    if (feasible(node.min_coil_temperature)) return node.min_coil_temperature;
+    return aircon::capacity::bisectFeasibleBoundary(
+        data.indoorTemp, node.min_coil_temperature, feasible, 40, 0.);
 }
 
 double humidityRequestedOutletTemperature(const AirconValidationData& data,
@@ -460,16 +457,12 @@ double humidityRequestedOutletTemperature(const AirconValidationData& data,
     if (method == "ideal_coil" || method == "none" || method == "rh100")
         return std::min(data.indoorTemp, std::max(node.min_coil_temperature,
             aircon::humidity_control::dewPoint(node.aircon_step.humidity_supply_request)));
-    double lo = minimumCoolingOutletTemperature(data, node, flow, moist);
-    double hi = std::max(lo, data.indoorTemp);
-    if (coolingAtTemperature(data, node, flow, moist, lo).supplyX > node.aircon_step.humidity_supply_request)
-        return std::min(data.indoorTemp, lo); // infeasible: leave the room shortfall visible
-    for (int i = 0; i < 35; ++i) {
-        const double mid = (lo+hi)/2.0;
-        if (coolingAtTemperature(data, node, flow, moist, mid).supplyX > node.aircon_step.humidity_supply_request) hi = mid;
-        else lo = mid;
-    }
-    return std::min(data.indoorTemp, lo);
+    const double lo = minimumCoolingOutletTemperature(data, node, flow, moist);
+    auto probe = coolingProbe(data, node, flow, moist);
+    const auto feasible = [&](double t) { return probe(t).supplyX <= node.aircon_step.humidity_supply_request; };
+    if (!feasible(lo)) return std::min(data.indoorTemp, lo);
+    return std::min(data.indoorTemp, aircon::capacity::bisectFeasibleBoundary(
+        lo, std::max(lo, data.indoorTemp), feasible, 35, 0.));
 }
 
 namespace {

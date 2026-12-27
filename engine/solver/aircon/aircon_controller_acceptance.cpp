@@ -75,8 +75,7 @@ bool AirconController::checkAcceptedState(ThermalNetwork& thermalNetwork,
             !validCoolingHumidity(thermalNetwork, node, loads, *humidityAbsTol, logs)) return false;
         if (!capacityError.empty()) continue;
         const double total = aircon::latent::totalHeatCapacity(loads);
-        std::string source;
-        const auto maximum = aircon::capacity::resolveMaxHeatCapacity(node, context.operationMode, source);
+        const auto maximum = aircon::capacity::resolveMaxHeatCapacity(node, context.operationMode);
         if (!std::isfinite(total) ||
             (maximum && aircon::capacity::physicalCapacityExceedsLimit(total, *maximum))) {
             capacityError = "Accepted-state capacity constraint failed: aircon=" + key +

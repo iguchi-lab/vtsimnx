@@ -154,7 +154,7 @@ using CapacityBracketMap = std::unordered_map<std::string, CapacityBracket>;
 
 std::optional<double> resolveMaxHeatCapacity(const VertexProperties& nodeProps,
                                              OperationMode operationMode,
-                                             std::string& source);
+                                             std::string* source = nullptr);
 
 void applyExceededCapacityAdjustment(
     const std::string& airconKey,

@@ -33,8 +33,7 @@ inline bool feasibleRacTrial(const VertexProperties& ac, double inlet, double xI
         *controlOnly = true;
         return true;
     }
-    std::string source;
-    const auto limit = aircon::capacity::resolveMaxHeatCapacity(ac,mode,source);
+    const auto limit = aircon::capacity::resolveMaxHeatCapacity(ac,mode);
     if (!limit || !std::isfinite(*limit) || *limit<=0.) return reject("rac_missing_limit");
     if (humidity && (!std::isfinite(xIn) || xIn<0.)) return reject("rac_invalid_humidity");
     // Only the enthalpy trial has already checked the same coil and reheat constraints.
