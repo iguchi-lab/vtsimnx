@@ -1,7 +1,7 @@
 {
   "base_commit": "5fdcbffe4fc6a8b75ca1ed3b17c7aac24ad1223b",
   "execution": "Fresh Python process / Matplotlib Agg",
-  "Colab_browser_execution": false,
+  "Colab_browser_execution": true,
   "notebook_sha256": "df4bef0176e7ab556fffa5a431aba3ca5e688f69cf32a7fdf6f21cd1834b4e8a",
   "code_cells": 6,
   "figures": 4,
@@ -20,5 +20,23 @@
   "max_concentration_error": 3.552713678800501e-14,
   "krylov_relative_error": 2.1197322924026254e-16,
   "pulse": 2.3865121854119113,
-  "average": 3.1606027941427888
+  "average": 3.1606027941427888,
+  "colab_validation": {
+    "date_jst": "2026-12-27",
+    "runtime": "T4 (Python 3)",
+    "executed_notebook_sha256": "df4bef0176e7ab556fffa5a431aba3ca5e688f69cf32a7fdf6f21cd1834b4e8a",
+    "code_cells_completed": 6,
+    "uncaught_errors": 0,
+    "math_rendering_errors_detected": 0,
+    "output_review": "Selected tables, plots and numerical results checked in Google Colab.",
+    "observed": {
+      "backward_Euler_6h_degC": 10.132622,
+      "observed_order": 0.999413,
+      "concentrations_1h_mg_m3": [
+        6.3212055882855775,
+        2.642411176571154
+      ],
+      "krylov_relative_error_m30": 2.119732e-16
+    }
+  }
 }
