@@ -20,6 +20,13 @@ struct TrialMode {
     bool automatic() const { return name == "auto_hvac"; }
     bool moist() const { return name == "newton_moist_coupled"; }
     bool coupled() const { return automatic() || moist() || name == "newton_hvac"; }
+    bool useNewton(bool selected) const { return coupled() && (!automatic() || selected); }
+    bool retriesBoundary(std::string_view change, bool selected) const {
+        // PT excludes a pure humidity update. PTX also responds to X.
+        if (change.empty()) return false;
+        return moist() || (automatic() && selected &&
+            (change == "onoff" || change == "flow" || change == "condensation"));
+    }
     std::optional<Method> method() const;
 };
 
@@ -66,7 +73,7 @@ struct Result {
 Result predict(VentilationNetwork& vent, ThermalNetwork& thermal,
                const SimulationConstants& constants, Method method);
 bool supportsWaterElimination(const SimulationConstants& constants);
-bool eligibleMoistState(const ThermalNetwork& thermal);
+bool eligibleMoistState(const ThermalNetwork& thermal, bool refreshDuctLimit = false);
 
 // Numerical policy only: small passive networks or eligible temperature-controlled HVAC.
 // Explicit settings (including 0) take precedence. Do not infer equipment laws here.

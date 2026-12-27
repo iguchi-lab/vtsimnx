@@ -63,7 +63,9 @@ inline bool feasibleRacTrial(const VertexProperties& ac, double inlet, double xI
     const double xOut = heating ? xIn : checkedSupplyX.value_or(xIn);
     const auto bound = racOutletLimit(inlet,xIn,xOut,flow,*limit,heating,humidity);
     if (!bound || !std::isfinite(*bound)) return reject("rac_invalid_bound");
-    if (heating ? outlet > *bound : outlet < *bound) return reject("rac_capacity");
+    const double direction = heating ? 1. : -1.;
+    if (aircon::capacity::runningState(direction * outlet, direction * *bound) ==
+        AirconControlState::CapacityLimited) return reject("rac_capacity");
     return true;
 }
 

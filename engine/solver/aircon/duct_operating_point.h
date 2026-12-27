@@ -85,11 +85,10 @@ public:
         const auto* spec = ac.getAirconSpec();
         if (!spec) return false;
         const auto mode = heating ? "heating" : "cooling";
-        const double rated = spec->getCapacity(mode).value_or(0.);
-        const double minimum = spec->getMinProcess(mode).value_or(0.);
-        if (!(rated > minimum && minimum > 0.)) return false;
+        const auto ratings = capacity::ductRatings(*spec, mode);
+        if (!ratings.validRange()) return false;
         auto* fan = findFan(ventilation, ac);
-        const double floor = projectRunningFan(0., minimum, rated).load / rated;
+        const double floor = projectRunningFan(0., ratings.minimum, ratings.rated).load / ratings.rated;
         if (!fan || !(fan->q_max / fan->q_max_rated > floor + kFanTrialRatioTol)) return false;
         restartSpeed_ = floor;
         return true;
@@ -119,10 +118,9 @@ public:
         }
         const auto* spec = ac.getAirconSpec();
         if (!spec) { cancel(); return false; }
-        const double rated = 1000.*spec->getCapacity("cooling").value_or(0.);
-        const double minimum = 1000.*spec->getMinProcess("cooling").value_or(0.);
-        const double limit = 1000.*spec->getCapacity("cooling","max").value_or(rated/1000.);
-        if (!(rated > minimum && minimum > 0. && limit > minimum) ||
+        const auto ratings = capacity::ductRatings(*spec, "cooling");
+        const auto& [rated, minimum, limit] = ratings;
+        if (!ratings.validRange() || !(limit > minimum) ||
             !std::isfinite(rated + minimum + limit)) { cancel(); return false; }
         const double demand = -ac.required_heat_w;
         const auto state = capacity::dutyState(demand, onoff::kLoadDeadbandW, watts, limit);

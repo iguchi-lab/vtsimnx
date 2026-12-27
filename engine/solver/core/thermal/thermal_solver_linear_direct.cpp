@@ -51,6 +51,10 @@ struct HeatingCircuit {
     int room, outlet;
     double lift;
     bool limited = false;
+
+    bool exceedsLimit(const std::vector<double>& t) const {
+        return aircon::capacity::runningState(t[outlet] - t[room], lift) == AirconControlState::CapacityLimited;
+    }
 };
 
 std::optional<HeatingCircuit> heatingCircuit(const Graph& graph, const detail::TopologyCache& topo,
@@ -93,7 +97,7 @@ bool solveHeatingConstraint(Graph& graph, detail::DirectTSolverContext& ctx,
         auto circuit = heatingCircuit(graph, topo, ac, constants.humidityCalc);
         if (!circuit) return false;
         units.push_back(*circuit);
-        needsSolve |= t[circuit->outlet] - t[circuit->room] > circuit->lift;
+        needsSolve |= circuit->exceedsLimit(t);
     }
     if (units.empty()) return false;
     // Even a single unit can leave the limit when return humidity drops.
@@ -123,7 +127,7 @@ bool solveHeatingConstraint(Graph& graph, detail::DirectTSolverContext& ctx,
         for (auto& u : units) {
             const int i = u.room, j = u.outlet;
             if (!std::isfinite(candidate[i]) || !std::isfinite(candidate[j])) return false;
-            if (u.limited || candidate[j] - candidate[i] <= u.lift) continue;
+            if (u.limited || !u.exceedsLimit(candidate)) continue;
             trial.colIndices[i] = {std::min(i, j), std::max(i, j)};
             const double sign = i < j ? -1. : 1.;
             trial.A[i] = {sign, -sign};
@@ -219,7 +223,7 @@ struct CoolingTrial {
     double supply = 0.;
     double humidity = 0.;
     double removal = 0.;
-    bool limited = false;
+    AirconControlState state = AirconControlState::SetpointControlled;
 
     double duty(double tr, double ts, bool moist) const {
         if (!moist) return coil.g * (tr - ts);
@@ -239,14 +243,14 @@ struct CoolingTrial {
         return hi;
     }
 
-    bool record(double tr, double ts, double q, bool moist, bool bound) {
+    bool record(double tr, double ts, double q, bool moist, double requested) {
         const auto loads = coil(tr, ts);
         if (!coil.feasible(tr, ts, loads) || !std::isfinite(loads.supplyX) ||
             (moist && std::abs(aircon::latent::totalHeatCapacity(loads)-q) > 1e-5)) return false;
         supply = ts;
         humidity = loads.supplyX;
         removal = loads.condensationRateKgPerS;
-        limited = bound;
+        state = aircon::capacity::runningState(requested, q);
         return true;
     }
 
@@ -259,7 +263,7 @@ struct CoolingTrial {
         if (!(q0 > minimum) || !std::isfinite(q0)) return {};
         if (tr == target && (fleet || !moist) && ts >= 5.) {
             const double outlet = moist ? discharge(tr, q0, true) : ts;
-            if (record(tr, outlet, q0, moist, false)) return 0.;
+            if (record(tr, outlet, q0, moist, q0)) return 0.;
         }
         if (response.empty() && !solve(row.i, response)) return {};
         const double k = q0 - duty(tr+1., ts+response[row.j], moist);
@@ -273,7 +277,7 @@ struct CoolingTrial {
         const double q = aircon::capacity::projectDuty(requested, coil.maxQ, allowed);
         if (!(q > minimum)) return {};
         const double room = roomAt(q), outlet = discharge(room, q, moist);
-        if (!record(room, outlet, q, moist, q < requested)) return {};
+        if (!record(room, outlet, q, moist, requested)) return {};
         return room-tr;
     }
 };
@@ -350,8 +354,8 @@ bool solveCoolingConstraint(Graph& graph, detail::DirectTSolverContext& ctx,
             auto& unit = graph[trial.row.ac];
             candidate[trial.row.j] = trial.supply;
             unit.current_pre_temp = candidate[trial.row.i];
-            if (trial.limited) unit.aircon_control_state = AirconControlState::CapacityLimited;
-            else if (fleet) unit.aircon_control_state = AirconControlState::SetpointControlled;
+            if (fleet || trial.state == AirconControlState::CapacityLimited)
+                unit.aircon_control_state = trial.state;
             unit.current_x = trial.humidity;
             unit.aircon_moisture_removal_kg_s = trial.removal;
         }
@@ -626,10 +630,10 @@ std::optional<double> fillUnconstrainedRows(detail::LinearSystem& system, const 
                                             const detail::DirectTSolverContext& ctx) {
     for (size_t i = 0; i < system.unconstrainedRows.size(); ++i) {
         if (!system.unconstrainedRows[i]) continue;
-        const double source = std::abs(system.b[i]);
-        if (source > 1e-12) return source;
         const auto v = ctx.topology.parameterIndexToVertex[i];
-        system.b[i] = ctx.unconstrainedTemperature(graph,v);
+        const auto reference = ctx.unconstrainedTemperature(graph, v, system.b[i], 1e-12);
+        if (!reference) return std::abs(system.b[i]);
+        system.b[i] = *reference;
     }
     return {};
 }

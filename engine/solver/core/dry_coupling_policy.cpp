@@ -30,23 +30,26 @@ const char* passiveMode(const VentilationNetwork& vent, const ThermalNetwork& th
 }
 
 // Model checks circulation, independent setpoint rows and physical heat limits.
-bool eligibleMoistAircon(const VertexProperties& node) {
+bool eligibleMoistAircon(const VertexProperties& node, bool refreshDuctLimit) {
     if (!node.calc_t || node.v != 0. || node.moisture_capacity != 0. ||
         node.control_mode != AirconControlMode::TemperaturePriority) return false;
 
+    const bool duct = aircon::airflow::isDuctCentralModel(node);
+    const bool refresh = duct && refreshDuctLimit && node.on;
     const bool cooling = node.current_mode == AirconRequestedMode::Cooling;
     const bool requested = cooling || node.current_mode == AirconRequestedMode::Heating;
     if (node.on) {
-        if (!requested || node.aircon_control_state != AirconControlState::SetpointControlled)
-            return false;
+        const auto expected = refresh ? AirconControlState::CapacityLimited
+                                      : AirconControlState::SetpointControlled;
+        if (!requested || node.aircon_control_state != expected) return false;
     } else if (node.aircon_control_state != AirconControlState::Off ||
                (!requested && node.current_mode != AirconRequestedMode::Off)) return false;
     if (!(node.on && cooling) && node.aircon_moisture_removal_kg_s != 0.) return false;
 
     // A duct needs an established fan setting. A direct unit has fixed flow.
-    if (aircon::airflow::isDuctCentralModel(node))
+    if (duct)
         return node.calc_p && node.in_node != node.set_node &&
-               (!node.on || node.current_pre_temp == node.current_requested_pre_temp);
+               (!node.on || refresh || node.current_pre_temp == node.current_requested_pre_temp);
     return !node.calc_p && node.in_node == node.set_node &&
            (node.model == "RAC" || node.model == "CRIEPI");
 }
@@ -66,12 +69,12 @@ bool supportsWaterElimination(const SimulationConstants& c) {
            c.temperatureRelaxation == 1. && c.humidityRelaxation == 1.;
 }
 
-bool eligibleMoistState(const ThermalNetwork& thermal) {
+bool eligibleMoistState(const ThermalNetwork& thermal, bool refreshDuctLimit) {
     const auto& graph = thermal.getGraph();
     for (auto v : graph.vertices()) {
         const auto& node = graph[v];
         if (!std::isfinite(node.current_x) || node.current_x < 0.) return false;
-        if (node.type == "aircon" && !eligibleMoistAircon(node)) return false;
+        if (node.type == "aircon" && !eligibleMoistAircon(node, refreshDuctLimit)) return false;
         if (node.type == "hrv" && (node.calc_t || node.calc_x)) return false;
         if (node.type == "layer" && (node.calc_x || node.calc_p || node.v != 0. ||
                                      node.moisture_capacity != 0.)) return false;

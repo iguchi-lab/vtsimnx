@@ -19,6 +19,7 @@
 #include <limits>
 #include <memory>
 #include <new>
+#include <optional>
 #include <ostream>
 #include <sstream>
 #include <stdexcept>
@@ -292,7 +293,11 @@ struct DirectTSolverContext {
     std::vector<double> unconstrainedTemperatureReference;
     const Graph* temperatureReferenceGraph = nullptr;
 
-    double unconstrainedTemperature(const Graph& graph, Vertex v) const {
+    // A disconnected row may hold its start temperature only when it
+    // carries no source. The matrix owner still checks row and column.
+    std::optional<double> unconstrainedTemperature(const Graph& graph, Vertex v,
+                                                    double source, double tolerance) const {
+        if (!(std::abs(source) <= tolerance)) return std::nullopt;
         return temperatureReferenceGraph == &graph && v < unconstrainedTemperatureReference.size()
             ? unconstrainedTemperatureReference[v] : graph[v].current_t;
     }

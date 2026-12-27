@@ -309,11 +309,10 @@ struct Model {
         const auto* spec = ac.getAirconSpec();
         if (!spec || !spec->V_inner) return false;
         const auto mode = heating ? "heating" : "cooling";
-        const double rated = 1000 * spec->getCapacity(mode).value_or(0.);
-        const double minimum = 1000 * spec->getMinProcess(mode).value_or(0.);
-        const double maximum = 1000 * spec->getCapacity(mode,"max").value_or(rated/1000.);
+        const auto ratings = aircon::capacity::ductRatings(*spec, mode);
+        const auto& [rated, minimum, maximum] = ratings;
         const double design = spec->V_inner->getValue(mode,"dsgn").value_or(0.);
-        if (!(rated > minimum && minimum > 0 && maximum > 0 && design > 0) ||
+        if (!ratings.validRange() || !(maximum > 0 && design > 0) ||
             !std::isfinite(rated + maximum + design)) return false;
         // Remote setpoint only. Direct connections use a different load definition.
         for (auto e : tg.edges()) {
@@ -357,8 +356,8 @@ struct Model {
           plan(workspace(thermal,eliminateWater)),
           pi(plan.pi), ti(plan.ti), vertexAtRow(plan.vertexAtRow), full(plan.full) {}
 
-    bool prepareMoist(ThermalNetwork& net, const SimulationConstants& constants) {
-        if (!(constants.timestep > 0) || !eligibleMoistState(net)) return false;
+    bool prepareMoist(ThermalNetwork& net, const SimulationConstants& constants, bool refreshDuctLimit = false) {
+        if (!(constants.timestep > 0) || !eligibleMoistState(net, refreshDuctLimit)) return false;
         if (constants.ventilationMoistDensity &&
             !ventilation::flow_curve::runtimeTuning().massBalance) return false;
         auto& ctx = net.directTContext();
@@ -895,22 +894,8 @@ struct Model {
         else item.edge = e;
     }
 
-    void addAirCapacity(Edge e, Vertex air) {
-        const auto& row = plan.row;
-        const int i = row[air];
-        if (i < 0) return;
-        thermal_edge_physics::assembleEdgeAtNode(tg,e,air,-1.,
-            [&](Vertex v, double coeff) {
-                if (row[v] < 0) full.b[i] -= coeff * tg[v].current_t;
-                else {
-                    full.A[i].push_back(coeff);
-                    full.colIndices[i].push_back(row[v]);
-                }
-            }, [&](double rhs) { full.b[i] += rhs; }, &moist);
-    }
-
     bool assembleHeatEdges() {
-        const auto& row = plan.row;
+        using Type = EdgeProperties::TypeCode;
         // Each parallel edge contributes separately; prepare() sums duplicate entries.
         for (auto e : tg.edges()) {
             const auto& ep = tg[e];
@@ -919,26 +904,11 @@ struct Model {
             if (!water) rememberDryHeatEdge(e,a,b,ep);
             else plan.wetLinks.push_back({a,b,ep.getTypeCode(),ep.conductance,ep.current_enabled,
                                           thermal_edge_physics::isAirCapacityEdge(tg,e)});
-            if (ep.type == "advection" || !ep.current_enabled) continue;
-            if (moist.enabled && thermal_edge_physics::isAirCapacityEdge(tg,e)) {
-                const Vertex air = thermal_edge_physics::airVertexOfCapacityEdge(tg,e);
-                addAirCapacity(e,air);
-            } else if (ep.type == "heat_generation") {
-                if (row[a] >= 0) full.b[row[a]] -= ep.current_heat_generation;
-                if (row[b] >= 0) full.b[row[b]] += ep.current_heat_generation;
-            } else if (ep.type == "conductance") {
-                for (Vertex v : {a,b}) {
-                    const int i = row[v];
-                    if (i < 0) continue;
-                    const Vertex w = v == a ? b : a;
-                    full.A[i].push_back(ep.conductance);
-                    full.colIndices[i].push_back(i);
-                    if (row[w] >= 0) {
-                        full.A[i].push_back(-ep.conductance);
-                        full.colIndices[i].push_back(row[w]);
-                    } else full.b[i] += ep.conductance * tg[w].current_t;
-                }
-            } else return false;
+            const auto type = ep.getTypeCode();
+            if (type == Type::Advection || !ep.current_enabled) continue;
+            if (type != Type::Conductance && type != Type::HeatGeneration) return false;
+            const bool storage = moist.enabled && thermal_edge_physics::isAirCapacityEdge(tg,e);
+            plan.addHeatEdge(tg, e, a, b, static_cast<int>(vertexAtRow.size()), storage ? &moist : nullptr);
         }
 
         return true;
@@ -980,33 +950,10 @@ struct Model {
             if (s.a != tg.source(e) || s.b != tg.target(e) || s.type != ep.getTypeCode() ||
                 s.enabled != ep.current_enabled) return false;
             if (s.type == Type::Advection || !s.enabled) continue;
-            const int ia = row[s.a], ib = row[s.b];
-            if (s.type == Type::HeatGeneration) {
-                if (ia >= 0) full.b[ia] -= ep.current_heat_generation;
-                if (ib >= 0) full.b[ib] += ep.current_heat_generation;
-                continue;
-            }
-            if (s.coefficient != ep.conductance) return false;
-            if (moist.enabled && s.airCapacity) {
-                const Vertex air = thermal_edge_physics::airVertexOfCapacityEdge(tg,e);
-                if (row[air] >= nt) return false;
-                addAirCapacity(e,air);
-                continue;
-            }
-            const auto side = [&](int i, int j, Vertex other) {
-                if (i < 0) return;
-                if (i < nt) {
-                    full.A[i].push_back(s.coefficient);
-                    full.colIndices[i].push_back(i);
-                    if (j >= 0) {
-                        full.A[i].push_back(-s.coefficient);
-                        full.colIndices[i].push_back(j);
-                    }
-                }
-                if (j < 0) full.b[i] += s.coefficient * tg[other].current_t;
-            };
-            side(ia,ib,s.b);
-            side(ib,ia,s.a);
+            if (s.type != Type::HeatGeneration && s.coefficient != ep.conductance) return false;
+            const bool storage = moist.enabled && s.airCapacity;
+            if (storage && row[thermal_edge_physics::airVertexOfCapacityEdge(tg,e)] >= nt) return false;
+            plan.addHeatEdge(tg, e, s.a, s.b, nt, storage ? &moist : nullptr);
         }
         return true;
     }
@@ -1163,8 +1110,10 @@ struct Model {
             const auto& ac = tg[vertexAtRow[i]];
             if (ac.type != "aircon") continue;
             if (!ac.on) {
-                if (coupled && full.A[i].empty() && full.b[i]==0.)
-                    idleAircon.emplace_back(i,net.directTContext().unconstrainedTemperature(tg,vertexAtRow[i]));
+                if (coupled && full.A[i].empty()) {
+                    auto reference = net.directTContext().unconstrainedTemperature(tg, vertexAtRow[i], full.b[i], 0.);
+                    if (reference) idleAircon.emplace_back(i, *reference);
+                }
                 continue;
             }
             if (ac.heat_source != 0.) return false;
@@ -1916,7 +1865,8 @@ struct TrialCandidate {
                     : archenv::SPECIFIC_HEAT_AIR;
                 const double load = thermal_moist_air::massFlowKgPerS(flow.equivalent) *
                     cp * (model.x[i] - model.x[room]);
-                if (rating && load > *rating) return reject("heating_capacity");
+                if (rating && aircon::capacity::runningState(load, *rating) == AirconControlState::CapacityLimited)
+                    return reject("heating_capacity");
                 continue;
             }
             if (!feasibleRacTrial(ac,model.x[room],model.tg[model.vertexAtRow[room]].current_x,
@@ -2079,7 +2029,7 @@ static Result solveTrial(const TrialInputs& inputs, bool eliminateWater, int bud
     auto& graph = vent.getGraph();
     const bool direct = isDirectMethod(method);
     Model model(vent,thermal,eliminateWater);
-    if (eliminateWater && !model.prepareMoist(thermal,constants)) return reject("moist_ineligible");
+    if (eliminateWater && !model.prepareMoist(thermal,constants,solveDuct && refresh)) return reject("moist_ineligible");
     if (eliminateWater && !model.prepareReducedHumidity(thermal,constants,humidity,appliedPhaseHeat))
         return reject("humidity_elimination_ineligible");
     if (!model.build(thermal,result,coupled,profile)) return reject("model_build");

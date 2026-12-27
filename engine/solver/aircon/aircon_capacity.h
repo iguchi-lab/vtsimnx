@@ -15,6 +15,28 @@
 
 namespace aircon::capacity {
 
+// Fan projection uses sensible demand; the equipment ceiling is total W.
+// Keep these catalogue conversions identical for PT, PTX and outer control.
+struct DuctRatings {
+    double rated, minimum, maximum;
+
+    bool validRange() const { return rated > minimum && minimum > 0.; }
+};
+
+inline DuctRatings ductRatings(const AirconSpec& spec, const std::string& mode) {
+    const double rated = 1000. * spec.getCapacity(mode).value_or(0.);
+    return {rated, 1000. * spec.getMinProcess(mode).value_or(0.),
+            1000. * spec.getCapacity(mode, "max").value_or(rated / 1000.)};
+}
+
+// The active upper bound can be expressed in watts or, for a fixed
+// positive flow, in directional temperature lift. Equality is feasible.
+// Search tolerances belong to capacityBand, never to this decision.
+inline AirconControlState runningState(double demand, double upper) {
+    return demand > upper ? AirconControlState::CapacityLimited
+                          : AirconControlState::SetpointControlled;
+}
+
 // The lower bound always uses directional sensible demand, even when
 // the upper bound is set by a wet coil's total duty.
 inline bool hasSensibleDemand(double sensibleW, double deadbandW) {
@@ -32,7 +54,7 @@ inline AirconControlState dutyState(double sensibleW, double deadbandW,
     // Release the upper row before testing demand at the restored setpoint.
     if (limitedUnmetK && !(*limitedUnmetK > 0.)) return State::SetpointControlled;
     if (!hasSensibleDemand(sensibleW, deadbandW)) return State::Off;
-    return limitedUnmetK || totalW > upperW ? State::CapacityLimited : State::SetpointControlled;
+    return limitedUnmetK ? State::CapacityLimited : runningState(totalW, upperW);
 }
 
 // Keep the feasible endpoint of a monotone constraint. In cooling the

@@ -588,15 +588,10 @@ beta_coupling::TrialMode selectInnerTrialMode(InnerCouplingContext& ctx, std::si
     const bool initial = outerIteration == 0 || ctx.refreshDuctLimit;
     if (!initial && boundary.empty()) return beta_coupling::TrialMode{};
     const beta_coupling::TrialMode mode(beta_coupling::selectedMode(ctx.ventilation, ctx.thermal, ctx.constants));
-    // PT can rebuild the running set and fan transport. A trial must
-    // respect the selector's decision for this timestep. X alone is
-    // downstream of sensible PT.
     if (initial) return mode;
-    const bool changesHeatOrFlow = boundary == "onoff" || boundary == "flow" || boundary == "condensation";
-    if (!mode.moist())
-        return mode.automatic() && changesHeatOrFlow && ctx.metrics && ctx.metrics->autoNewton
-            ? mode : beta_coupling::TrialMode{};
-    if (ctx.constants.logVerbosity > 0)
+    if (!mode.retriesBoundary(boundary, ctx.metrics && ctx.metrics->autoNewton))
+        return beta_coupling::TrialMode{};
+    if (mode.moist() && ctx.constants.logVerbosity > 0)
         ctx.logs << "[beta-coupling] retry moist " << boundary << '\n';
     return mode;
 }
@@ -609,23 +604,18 @@ bool hasActiveDuct(const ThermalNetwork& thermal) {
     return false;
 }
 
-bool shouldTryNewton(beta_coupling::TrialMode mode, bool automaticNewton) {
-    return mode.coupled() && (!mode.automatic() || automaticNewton);
-}
-
 void initializeNewtonTrial(InnerCouplingContext& ctx, detail::InnerCouplingState& state,
                            beta_coupling::TrialMode mode) {
     auto* metrics = ctx.metrics;
     using Trial = detail::InnerCouplingState::NewtonTrial;
-    const bool enabled = shouldTryNewton(mode, metrics && metrics->autoNewton);
+    const bool enabled = mode.useNewton(metrics && metrics->autoNewton);
     state.newton = enabled ? Trial::Ready : Trial::Idle;
-    if (enabled &&
-        (!mode.moist() || (ctx.constants.moistEnthalpyEnabled && !ctx.holdFanSpeed)) &&
-        hasActiveDuct(ctx.thermal)) {
+    if (enabled && hasActiveDuct(ctx.thermal)) {
         // Respect an active fixed-speed boundary search. Otherwise the
         // same bounded fan-load row can participate in both PT and PTX.
         if (aircon::airflow::ductNewtonEnabled()) {
-            state.solveDuct = !ctx.holdFanSpeed && (!ctx.fanSearch || !ctx.fanSearch->ownsSpeed());
+            const bool speedOwned = ctx.holdFanSpeed || (ctx.fanSearch && ctx.fanSearch->ownsSpeed());
+            state.solveDuct = !speedOwned && (!mode.moist() || ctx.constants.moistEnthalpyEnabled);
         } else if (!mode.moist()) {
             state.newton = Trial::WaitingForAirflow;
         }

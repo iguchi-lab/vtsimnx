@@ -118,6 +118,29 @@ struct DryAssembly {
         return links.size() == tg.edgeCount() && matchesTopology(vg,tg,auxiliary);
     }
 
+    // DirectT assembles net inflow. The reduced equations store the
+    // opposite sign. Cached rows still need every known-temperature term.
+    void addHeatEdge(const Graph& tg, Edge e, Vertex a, Vertex b, int rebuildRows,
+                     const thermal_edge_physics::MoistAssembleContext* moist = nullptr) {
+        const int ia = row[a], ib = row[b];
+        const bool conduction = tg[e].getTypeCode() == EdgeProperties::TypeCode::Conductance;
+        if (conduction && !moist && ia >= rebuildRows && ib >= rebuildRows) return;
+        if (a == b && !conduction) return; // A source paired with its own sink cancels.
+        for (Vertex v : {a,b}) {
+            const int i = row[v];
+            if (i < 0) continue;
+            thermal_edge_physics::assembleEdgeAtNode(tg, e, v, -1.,
+                [&](Vertex col, double coeff) {
+                    const int j = row[col];
+                    if (j < 0) full.b[i] -= coeff * tg[col].current_t;
+                    else if (i < rebuildRows) {
+                        full.A[i].push_back(coeff);
+                        full.colIndices[i].push_back(j);
+                    }
+                }, [&](double rhs) { full.b[i] += rhs; }, moist);
+        }
+    }
+
     // A single ordered pass on hits preserves the original accumulation
     // order, including parallel links. A miss discards the partial RHS.
     bool refresh(const Graph& tg) {
@@ -137,15 +160,8 @@ struct DryAssembly {
             if (s.type == "advection") continue;
             if (s.enabled != ep.current_enabled) return false;
             if (!s.enabled) continue;
-            const int i = row[s.a], j = row[s.b];
-            if (s.type == "heat_generation") {
-                if (i >= 0) full.b[i] -= ep.current_heat_generation;
-                if (j >= 0) full.b[j] += ep.current_heat_generation;
-            } else {
-                if (s.coefficient != ep.conductance) return false;
-                if (i >= 0 && j < 0) full.b[i] += s.coefficient * tg[s.b].current_t;
-                if (j >= 0 && i < 0) full.b[j] += s.coefficient * tg[s.a].current_t;
-            }
+            if (s.type != "heat_generation" && s.coefficient != ep.conductance) return false;
+            addHeatEdge(tg, e, s.a, s.b, 0);
         }
         return true;
     }
