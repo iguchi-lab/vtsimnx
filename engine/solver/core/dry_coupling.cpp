@@ -160,6 +160,7 @@ struct Model {
         HumidityNetworkTerms& terms;
         std::vector<double>& base; // fixed boundary values shared by all candidates of this trial
         std::vector<double> storage;
+        std::vector<unsigned char> mixing;
         double dt, tolerance;
         bool densityDependent;
         const std::vector<double>* appliedPhaseHeat = nullptr;
@@ -507,10 +508,7 @@ struct Model {
         const double mass=terms.inflow[coil].front().second;
         if (!(mass>1e-8)) return false;
         if (aircon::airflow::isDuctCentralModel(tg[coil])) {
-            // During a Newton trial the pressure residual may be nonzero.
-            // Evaluate the equipment law on the inlet dry-air mass. Only
-            // the coil row uses m_in for both coefficients; the pressure
-            // row still enforces m_out=m_in before acceptance.
+            water->mixing[coil]=true;
             terms.outSum[coil]=mass;
         } else if (std::abs(terms.outSum[coil]-mass)>massTol) return false;
         // The previous outer state may have a fixed wet boundary. Always
@@ -559,6 +557,29 @@ struct Model {
         return true;
     }
 
+    // R_X - X_i R_air = sum_in m (X_i - X_up). This row operation
+    // is valid only where a pressure equation enforces mass conservation.
+    // A massless mixer can then accept an incoming stream even while a
+    // trial has zero outflow. The independent air balance is unchanged.
+    void prepareMixingRows() const {
+        auto& terms=water->terms;
+        water->mixing.assign(tg.vertexCount(),false);
+        for (auto v : vg.vertices()) {
+            if (pi[v]<0) continue;
+            const auto i=plan.thermalIndex[v];
+            // Preserve the ordinary pivot wherever it exists, including
+            // the exact factors reused by the subsequent humidity solve.
+            if (terms.outSum[i]>0. || terms.inflow[i].empty() ||
+                tg[i].effectiveMoistureCapacity()>0. ||
+                !terms.moistureLinks[i].empty() || terms.genByVertex.count(i) ||
+                terms.boundaryMix.count(i)) continue;
+            water->mixing[i]=true;
+            double incoming=0.;
+            for (const auto& link : terms.inflow[i]) incoming+=link.second;
+            terms.outSum[i]=incoming;
+        }
+    }
+
     bool prepareWaterRows(const Vec& y, Evaluation& out, double maxNorm) const {
         std::vector<HumidityBranchFlow> flow;
         flow.reserve(vg.edgeCount());
@@ -572,6 +593,7 @@ struct Model {
         // The common water matrix also handles stagnant rows (X = X_n)
         // and massless nodes connected by moisture conductance.
         if (!addRecoveryHumidityRows(out)) return false;
+        prepareMixingRows();
         for (const auto& row : reducedCooling)
             if (!prepareCoolingWaterRow(row)) return false;
         return !water->terms.updateVertices.empty() &&
@@ -683,15 +705,12 @@ struct Model {
         const int cols=static_cast<int>(y.size())+(water->densityDependent ? n : 0);
         Mat rhs=Mat::Zero(n,cols);
         Mat massDerivative=Mat::Zero(cooling ? cooling->units.size() : 0,cols);
-        std::vector<bool> inletMassRow(n,false);
         if (cooling) for (std::size_t k=0;k<cooling->units.size();++k) {
             const auto& unit=cooling->units[k];
             if (!unit.variableMass) continue;
             const auto terms=recoveryTerms(tg[unit.inlet].key,tg[unit.unit].key);
             if (std::abs(mass(terms,out)-unit.mass)>massTol) return false;
             addMassColumns(massDerivative,static_cast<int>(k),terms,1.,out);
-            inletMassRow[ctx.rowAt(unit.unit)]=true;
-            rhs.row(ctx.rowAt(unit.unit))+=(out.humidity[unit.inlet]-out.humidity[unit.unit])*massDerivative.row(k);
         }
         for (std::size_t branch=0;branch<out.flows.size();++branch) {
             const auto& f=out.flows[branch];
@@ -704,8 +723,10 @@ struct Model {
             const double up=out.humidity[f.mass>0. ? av : bv];
             auto add=[&](Vertex v,double sign) {
                 const int r=ctx.rowIndex(v);
-                if (r<0 || inletMassRow[r] || water->terms.boundaryMix.count(v)) return;
-                const double factor=-sign*core::humidity::waterRowScale(tg[v].effectiveMoistureCapacity(),water->dt)*up;
+                if (r<0 || water->terms.boundaryMix.count(v)) return;
+                // For a mixer the outgoing column cancels identically.
+                const double transported=water->mixing[v] ? up-out.humidity[v] : up;
+                const double factor=-sign*core::humidity::waterRowScale(tg[v].effectiveMoistureCapacity(),water->dt)*transported;
                 addFlowColumns(rhs,r,branch,factor,out);
             };
             add(av,1.);

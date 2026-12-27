@@ -56,11 +56,11 @@ void testAirflowRetryState() {
     auto& h = state.history;
     h.prevRawTemperatureChange = 0.125;
     h.oscillation.reversals = h.largeOscillation.reversals = 3;
-    h.humidityPending = h.dampMoistureCycle = h.reuseDryState = true;
+    h.humidityPending = h.dampMoistureCycle = h.reuseTransportState = true;
     state.resetForAirflowRetry();
     expectTrue(std::isinf(h.prevRawTemperatureChange) && !h.oscillation.reversals &&
                !h.largeOscillation.reversals && !h.humidityPending && !h.dampMoistureCycle &&
-               !h.reuseDryState, "airflow retry clears obsolete convergence history");
+               !h.reuseTransportState, "airflow retry clears obsolete convergence history");
     expectTrue(state.coupledIter == 7 && state.heatSpeed.passes == 3 &&
                state.refinePressure && state.newton == Trial::WaitingForAirflow &&
                state.passTemperatureAlpha == 0.25 && state.snap.temperature.at(0) == 19.5,
