@@ -1,0 +1,24 @@
+{
+  "base_commit": "5fdcbffe4fc6a8b75ca1ed3b17c7aac24ad1223b",
+  "execution": "Fresh Python process / Matplotlib Agg",
+  "Colab_browser_execution": false,
+  "notebook_sha256": "df4bef0176e7ab556fffa5a431aba3ca5e688f69cf32a7fdf6f21cd1834b4e8a",
+  "code_cells": 6,
+  "figures": 4,
+  "all_assertions_passed": true,
+  "six_hours_C": {
+    "exact": 9.735045119199434,
+    "forward": 9.28808173568,
+    "backward": 10.132622423546412
+  },
+  "final_order": 0.9994134669907189,
+  "water_residual": 2.812149384884277e-19,
+  "at_1h": [
+    6.3212055882855775,
+    2.642411176571154
+  ],
+  "max_concentration_error": 3.552713678800501e-14,
+  "krylov_relative_error": 2.1197322924026254e-16,
+  "pulse": 2.3865121854119113,
+  "average": 3.1606027941427888
+}
