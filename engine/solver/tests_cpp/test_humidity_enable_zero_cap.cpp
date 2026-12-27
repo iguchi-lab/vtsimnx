@@ -670,6 +670,8 @@ int main() {
             tG[vAc].current_x = 0.006;
             ventNet.getGraph()[ventNet.getKeyToVertex().at("AC")].current_x = 0.006;
 
+            tG[vRoom].current_w = 0.007;
+            const auto ventRoom = ventNet.getKeyToVertex().at("ROOM");
             simulation::detail::restoreUnknownHumidityStateToGraph(tG, ventNet, xPrev);
 
             expectNear(tG[vRoom].current_x, 0.010, 0.0,
@@ -678,6 +680,12 @@ int main() {
                        "aircon supplyX boundary must NOT be restored");
             expectNear(ventNet.getGraph()[ventNet.getKeyToVertex().at("AC")].current_x, 0.006, 0.0,
                        "vent-side aircon supplyX must NOT be restored");
+            expectNear(tG[vRoom].current_w, 0.007, 0., "X restore leaves material history alone");
+            expectNear(ventNet.getGraph()[ventRoom].current_x, 0.010, 0., "restored X is shared");
+            simulation::detail::relaxHumidityByVertex(tG, ventNet, {{vRoom,0.008},{vAc,0.010}}, 0.5);
+            expectNear(tG[vRoom].current_w, 0.009, 1e-15, "relaxed humidity updates W");
+            expectNear(ventNet.getGraph()[ventRoom].current_x, tG[vRoom].current_w, 0., "relaxed X is shared");
+            expectNear(tG[vAc].current_x, 0.006, 0., "no relaxation of controlled supply");
             tG[vAc].current_mode = AirconRequestedMode::Heating;
             simulation::detail::restoreUnknownHumidityStateToGraph(tG, ventNet, xPrev);
             expectNear(tG[vAc].current_x, 0.010, 0.0,

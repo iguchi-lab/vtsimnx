@@ -32,7 +32,7 @@ flowchart TD
 | 材料湿気容量の展開（仕様 §2.1） | `engine/app/builder/moisture_capacity.py`（`add_moisture_capacity`、`_normalize_moisture_capacity`、`derive_calc_x_from_moisture_capacity`） |
 | 行列の組み立て（式 9-2） | `network/humidity_network.cpp`（`HumidityNetworkTerms`） |
 | 直接法・合否（仕様 §5） | `core/humidity/humidity_solver.*`（`updateHumidityIfEnabled`）、`core/humidity/humidity_coupling.*`（`solveHumidityImplicitStep`） |
-| 解の反映 | `applyHumidityStateToGraphs`。`current_w` は `current_x` に追従 |
+| 解の反映 | `VentilationNetwork::applySolvedHumidity`。`current_w` は `current_x` に追従 |
 | 収支内訳（仕様 §7） | `evaluateMoistureBalanceTerms` → `MoistureBalanceTerms`（`HumidityNetwork::lastMoistureBalance()`） |
 | 潜熱の熱源化 | `simulation_runner_helpers.*`（`m_phase = -materialPhaseChange`） |
 | 連成設定の解析と併用検査 | `parser/sim_constants_parser.cpp` |
