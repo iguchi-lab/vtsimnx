@@ -109,38 +109,47 @@ double getAirconProcessFlowRate(const FlowRateMap& flowRates,
                                 const std::string& airconNode) {
     if (inNode.empty() || airconNode.empty()) return 0.0;
     const auto ret = flowRates.find({inNode, airconNode});
-    if (ret != flowRates.end()) return std::abs(ret->second);
     const auto supply = flowRates.find({airconNode, inNode});
-    if (supply != flowRates.end()) return std::abs(supply->second);
-    return 0.0;
+    const double reverse = supply == flowRates.end() ? 0. : supply->second;
+    if (ret == flowRates.end()) return std::abs(reverse);
+    return std::max(0., ret->second) + std::max(0., -reverse);
+}
+
+ProcessFlow processFlow(const ThermalNetwork& thermal, const std::string& inlet,
+                        const std::string& coil, const FlowRateMap* fallback) {
+    const auto& vertices = thermal.getKeyToVertex();
+    const auto in = vertices.find(inlet), ac = vertices.find(coil);
+    if (in == vertices.end() || ac == vertices.end() || in->second == ac->second) return {};
+    const auto& graph = thermal.getGraph();
+    ProcessFlow intake, discharge;
+    bool hasReturn = false, hasSupply = false;
+    for (auto e : graph.outEdges(in->second)) {
+        const auto& edge = graph[e];
+        if (graph.target(e) != ac->second || edge.getTypeCode() != EdgeProperties::TypeCode::Advection) continue;
+        hasReturn = true;
+        if (edge.current_enabled) intake.addInlet(edge.flow_rate, edge.advection_density_ratio);
+    }
+    for (auto e : graph.outEdges(ac->second)) {
+        const auto& edge = graph[e];
+        if (graph.target(e) != in->second || edge.getTypeCode() != EdgeProperties::TypeCode::Advection) continue;
+        hasSupply = true;
+        if (!edge.current_enabled) continue;
+        intake.addInlet(-edge.flow_rate, edge.advection_density_ratio);
+        discharge.addInlet(edge.flow_rate, edge.advection_density_ratio);
+    }
+    if (hasReturn || intake.volume > 0.) return intake;
+    // Legacy supply-only networks have no explicit return branch.
+    if (hasSupply) return discharge;
+    if (fallback) intake.addInlet(getAirconProcessFlowRate(*fallback, inlet, coil), 1.);
+    return intake;
 }
 
 double getAirconProcessMassFlowRatio(const ThermalNetwork& thermalNetwork,
                                      const std::string& inNode,
                                      const std::string& airconNode) {
-    if (inNode.empty() || airconNode.empty()) return 1.0;
-    const auto& keyToV = thermalNetwork.getKeyToVertex();
-    const auto in = keyToV.find(inNode);
-    const auto ac = keyToV.find(airconNode);
-    if (in == keyToV.end() || ac == keyToV.end()) return 1.0;
-    const auto& graph = thermalNetwork.getGraph();
-    auto ratioOf = [&](Vertex source, Vertex target, double& out) {
-        bool found = false;
-        double flow = 0.0, mass = 0.0;
-        for (auto e : graph.outEdges(source)) {
-            const auto& edge = graph[e];
-            if (graph.target(e) != target ||
-                edge.getTypeCode() != EdgeProperties::TypeCode::Advection) continue;
-            found = true;
-            flow += edge.flow_rate;
-            mass += edge.flow_rate * edge.advection_density_ratio;
-        }
-        if (found) out = (flow != 0.0) ? mass / flow : 1.0;
-        return found;
-    };
-    double ratio = 1.0;
-    if (!ratioOf(in->second, ac->second, ratio)) (void)ratioOf(ac->second, in->second, ratio);
-    return (std::isfinite(ratio) && ratio > 0.0) ? ratio : 1.0;
+    const auto flow = processFlow(thermalNetwork, inNode, airconNode);
+    const double ratio = flow.volume > 0. ? flow.equivalent / flow.volume : 1.;
+    return std::isfinite(ratio) && ratio > 0. ? ratio : 1.;
 }
 
 bool tryGetTempFromThermalNetwork(const ThermalNetwork& thermalNetwork,

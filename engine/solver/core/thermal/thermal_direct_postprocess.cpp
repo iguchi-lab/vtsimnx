@@ -1,5 +1,6 @@
 #include "core/thermal/thermal_direct_internal.h"
 #include "aircon/aircon_airflow.h"
+#include "aircon/aircon_network_utils.h"
 #include "core/thermal/thermal_edge_physics.h"
 #include "core/thermal/thermal_moist_air.h"
 
@@ -47,26 +48,13 @@ double coilSignedSensibleHeatW(const Graph& graph,
     }
     const Vertex inV = it->second;
 
-    // Match the equipment mass flow in moist mode. The dry Newton fan
-    // equation uses reference density and the uncorrected fan volume.
-    const auto processFlow = [&](Vertex from, Vertex to) {
-        double flow = 0.0;
-        for (auto e : graph.outEdges(from)) {
-            const auto& ep = graph[e];
-            if (ep.getTypeCode() == EdgeProperties::TypeCode::Advection &&
-                graph.target(e) == to) {
-                flow += thermal_moist_air::coilDutyFlow(ep.flow_rate,ep.advection_density_ratio,moistEnthalpy);
-            }
-        }
-        return std::abs(flow);
-    };
-    const double flowAbs = std::max(processFlow(inV, acV), processFlow(acV, inV));
+    const auto flow = aircon::network_utils::processFlow(network, ac.in_node, ac.key);
     return thermal_moist_air::signedSensibleHeatW(
         graph[inV].current_t,
         graph[inV].current_x,
         graph[acV].current_t,
         graph[acV].current_x,
-        flowAbs,
+        moistEnthalpy ? flow.equivalent : flow.volume,
         moistEnthalpy);
 }
 

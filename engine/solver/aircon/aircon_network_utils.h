@@ -31,15 +31,29 @@ double getFlowRate(const FlowRateMap& flowRates,
                    const std::string& source,
                    const std::string& target);
 
-// 空調処理風量: 還気枝 (in→aircon) を優先し、無ければ吹出枝の絶対値。
-// 還気+吹出の双方向固定流量を getFlowRate でネットすると 0 になるため分離する。
+// Resolve direction before summing parallel streams. Fan output uses
+// actual m3/s. Equipment duty uses the equivalent dry-air volume m_dot/rho0.
+struct ProcessFlow {
+    double volume = 0.;
+    double equivalent = 0.;
+
+    void addInlet(double towardCoil, double densityRatio) {
+        if (towardCoil > 0.) {
+            volume += towardCoil;
+            equivalent += towardCoil * densityRatio;
+        }
+    }
+};
+
+ProcessFlow processFlow(const ThermalNetwork& thermal, const std::string& inlet,
+                        const std::string& coil, const FlowRateMap* fallback = nullptr);
+
+// Directed pair sums are only sufficient when individual branches are unavailable.
 double getAirconProcessFlowRate(const FlowRateMap& flowRates,
                                 const std::string& inNode,
                                 const std::string& airconNode);
 
-// 空調処理枝の ṁ/(ρ0·q)。熱回路網の移流枝が運ぶ advection_density_ratio を、
-// getAirconProcessFlowRate と同じ向きの枝（還気優先）で流量重み付けして返す。
-// 体積収支・指定風量の枝・枝が無いときは 1。
+// 有効な吸込枝の流量加重平均。
 double getAirconProcessMassFlowRatio(const ThermalNetwork& thermalNetwork,
                                      const std::string& inNode,
                                      const std::string& airconNode);
