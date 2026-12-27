@@ -1,4 +1,5 @@
 #include "core/dry_coupling.h"
+#include "reduced_jacobian_check.h"
 #include "aircon/aircon_airflow.h"
 #include "core/dry_assembly.h"
 #include "core/humidity/humidity_coupling.h"
@@ -324,6 +325,7 @@ std::array<double,4> mixed(SimulationConstants c, Method method, bool condense) 
     const double finalT = solve(false);
     check(finalT < changed,"conductance not refreshed");
     if (method==Method::DirectNewton) {
+        beta_coupling::test::checkReducedJacobian(vent,thermal,c);
         const auto oldFlows = vent.collectFlowRateValues();
         const auto oldT = thermal.getNode("W").current_t;
         thermal.getNode("W").heat_source = 1e10;
@@ -704,6 +706,7 @@ void moistWallReuse(SimulationConstants c) {
               vent.getNode("A").current_p == freshVent.getNode("A").current_p &&
               actual.fullHeatResidual == reference.fullHeatResidual,"retained and fresh wet wall results"+at);
     }
+    beta_coupling::test::checkReducedJacobian(vent,thermal,c);
 }
 
 // Real pressure, heat and reduced-water solver with the fan speed as
@@ -713,8 +716,15 @@ void moistDuctFan(SimulationConstants c) {
     c.humidityCalc=c.moistEnthalpyEnabled=c.moistureCouplingEnabled=true;
     c.temperatureRelaxation=c.humidityRelaxation=1.;
     c.latentCouplingMode=0;
-    for (bool density : {false,true}) for (bool heating : {true,false})
-        for (double x : {.004,heating?.010:.020}) {
+    for (const std::string latent : {"rh95","bf","coil_aoaf","rh100","none","ideal_coil"})
+        for (bool asymmetric : {false,true}) for (bool density : {false,true})
+        for (bool heating : {true,false}) for (double x : {.004,heating?.010:.020}) {
+        // Keep the exactly balanced fixture (with zero pressure at the
+        // gap). Use an asymmetric outdoor exchange for the full-column
+        // audit, away from the extremely narrow gap linearization region.
+        if (latent!="rh95" && (!asymmetric || heating)) continue;
+        // No-dehumidification cannot physically supply supersaturated air.
+        if (latent=="none" && x>.015) continue;
         c.ventilationMoistDensity=c.ventilationMassBalance=density;
         const double set=heating?20.:27., outside=heating?10.:32.;
         std::vector<VertexProperties> nodes;
@@ -733,6 +743,8 @@ void moistDuctFan(SimulationConstants c) {
                 v.current_pre_temp=v.current_requested_pre_temp=set;
                 v.aircon_control_state=AirconControlState::SetpointControlled;
                 v.ac_spec=nlohmann::json::parse(R"({"Q":{"heating":{"rtd":1.5,"max":8.0},"cooling":{"rtd":1.5,"max":8.0}},"min_process":{"heating":0.2,"cooling":0.2},"V_inner":{"heating":{"dsgn":0.30},"cooling":{"dsgn":0.30}},"latent_method":"rh95"})");
+                v.ac_spec["latent_method"]=latent;
+                v.ac_spec["bf"]=.2; v.ac_spec["Af"]=.133; v.ac_spec["Ao"]=4.84;
                 v.initializeAirconSpec();
             }
             nodes.push_back(std::move(v));
@@ -746,7 +758,8 @@ void moistDuctFan(SimulationConstants c) {
         };
         for (const auto& p : {std::pair<const char*,const char*>{"OA","R"},{"R","OA"}}) {
             auto& f=add("fixed_flow",p.first,p.second);
-            f.has_prescribed_vol=true;f.current_vol=.02;
+            f.has_prescribed_vol=true;
+            f.current_vol=asymmetric && std::string_view(p.first)=="R" ? .019 : .02;
         }
         add("gap","R","OA");
         add("pressure_loss","R","RET");
@@ -845,10 +858,44 @@ void moistDuctFan(SimulationConstants c) {
             check(xo<=xi+1e-10,"cooling coil does not add moisture");
             if(x>.015) check(xi-xo>1e-6,"high-humidity cooling must condense");
         }
-        std::cout<<"moist_duct_fan moist_density="<<density<<" heating="<<heating<<" x="<<x
+        if (asymmetric) {
+            beta_coupling::test::checkReducedJacobian(vent,thermal,c,true,false,&humidity);
+            beta_coupling::test::checkReducedJacobian(vent,thermal,c,true,true,&humidity);
+        }
+        std::cout<<"moist_duct_fan latent="<<latent<<" moist_density="<<density<<" heating="<<heating<<" x="<<x
                  <<" sensible_W="<<sensible<<" total_W="<<total<<" speed="<<speed
                  <<" condensate_kg_s="<<mass*(xi-xo)<<"\n";
     }
+}
+
+// At zero flow the water residual is continuous, but its derivative is
+// the forward or reverse upwind derivative, not zero. Keep the mass
+// imbalance below the water-row switch for the one-sided check.
+void zeroFlowWater(SimulationConstants c) {
+    c.humidityCalc=c.moistEnthalpyEnabled=c.moistureCouplingEnabled=true;
+    c.temperatureRelaxation=c.humidityRelaxation=1.;
+    c.latentCouplingMode=0;
+    c.ventilationMassBalance=c.ventilationMoistDensity=false;
+    VertexProperties oa{}, room{};
+    oa.key="OA"; oa.type="normal"; oa.current_t=20.; oa.current_x=.012;
+    room.key="R"; room.type="normal"; room.current_t=20.; room.current_x=.008;
+    room.calc_p=room.calc_t=room.calc_x=true; room.v=50.;
+    auto inlet=edge("fixed_flow","OA","R",0.);
+    auto outlet=edge("fixed_flow","R","OA",0.);
+    inlet.has_prescribed_vol=outlet.has_prescribed_vol=true;
+    inlet.current_vol=outlet.current_vol=.02;
+    auto gap=edge("gap","OA","R",0.);
+    gap.n=1.; gap.a=.01;
+    auto wall=edge("conductance","OA","R",0.); wall.conductance=100.;
+    VentilationNetwork vent; ThermalNetwork thermal;
+    std::ostringstream logs;
+    vent.buildFromData({oa,room},{inlet,outlet,gap},c,logs);
+    thermal.buildFromData({oa,room},{wall},{inlet,outlet,gap},c,logs);
+    ThermalSolverLinearDirect::captureUnconstrainedTemperatureReference(thermal);
+    std::vector<double> history(thermal.getGraph().vertexCount());
+    for (auto v : thermal.getGraph().vertices()) history[v]=thermal.getGraph()[v].current_x;
+    thermal.setMoistEnthalpyHumidityXn(history);
+    beta_coupling::test::checkZeroFlowWaterJacobian(vent,thermal,c);
 }
 
 void moistDirect(SimulationConstants c) {
@@ -959,6 +1006,7 @@ void moistDirect(SimulationConstants c) {
         archenv::total_enthalpy_from_x(room.current_t,expectedX))+source;
     check(std::abs(residual)<1e-5,"fixed drain independent heat balance");
     check(room.current_x==.008 && a.current_x==.008,"drain trial keeps humidity uncommitted");
+    beta_coupling::test::checkReducedJacobian(vent,thermal,c,false,false,&humidity);
     workspace.roomCondensation.clear();
     thermal.getNode("A").heat_source=0.;
     auto phase=c;
@@ -983,7 +1031,7 @@ int main() {
         c.logVerbosity = 0;
         ventilation::flow_curve::applySimulationTuning(c);
         if (mode == 0) { moistDirect(c); moistWorkspaceReuse(c);
-                         moistWallReuse(c); moistDuctFan(c); }
+                         moistWallReuse(c); moistDuctFan(c); zeroFlowWater(c); }
         ventilation::flow_curve::applySimulationTuning(c);
         derivatives();
         hvac(c);

@@ -165,6 +165,10 @@ add_executable(vtsimnx_solver vtsimnx_solver.cpp)
 target_link_libraries(vtsimnx_solver PRIVATE vtsimnx_core)
 
 if(VTSIMNX_BUILD_CPP_TESTS)
+    # The reduced Jacobian audit needs access to the actual internal Newton
+    # model. Compile its test adapter with that model, not a second solver.
+    set_property(SOURCE core/dry_coupling.cpp APPEND PROPERTY
+        COMPILE_DEFINITIONS VTSIMNX_TEST_REDUCED_JACOBIAN)
     enable_testing()
     # Verify the Newton/LM implementation without linking Ceres or the core.
     add_executable(vtsimnx_solver_cpp_test_pressure_newton_standalone
