@@ -590,9 +590,11 @@ beta_coupling::TrialMode selectInnerTrialMode(InnerCouplingContext& ctx, std::si
     const bool initial = outerIteration == 0 || ctx.refreshDuctLimit;
     if (!initial && boundary.empty()) return beta_coupling::TrialMode{};
     const beta_coupling::TrialMode mode(beta_coupling::selectedMode(ctx.ventilation, ctx.thermal, ctx.constants));
-    // A changed HVAC boundary invalidates the previous PT solution.
-    // Retry only after a successful trial, never after final-state rejection.
-    if (initial || (mode.automatic() && ctx.metrics && ctx.metrics->lastCoupled)) return mode;
+    // PT can rebuild the running set and fan transport. A capacity search
+    // owns its outlet boundary, and X alone is downstream of sensible PT.
+    if (initial) return mode;
+    if (mode.automatic() && ctx.metrics && ctx.metrics->lastCoupled &&
+        (boundary=="onoff" || boundary=="flow")) return mode;
     if (!mode.moist()) return beta_coupling::TrialMode{};
     if (ctx.constants.logVerbosity > 0)
         ctx.logs << "[beta-coupling] retry moist " << boundary << '\n';

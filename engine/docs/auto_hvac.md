@@ -98,7 +98,7 @@ VTSIMNX_BETA_COUPLING=auto_hvac ./vtsimnx_solver input.json output.json
 
 ## 出力
 
-`metrics.auto_hvac` は、`auto_hvac` で解法を選ぶ計算だけに出力します。縮約 PTX を使う湿り空気方式などの計算では省略するので、値がないことを「同時求解を使っていない」とは読みません。`steps` は完了時刻数、`sequential` は従来法を最初から選んだ回数です。Newton の選択・実試行・内側採用を、それぞれ `newton_selected`、`newton_attempted`、`newton_accepted` で示します。`fallback` は実試行と内側採用の差です。内側採用後にも外側で再計算することがあります。直前の連成求解が成功して空調境界が変わった場合は、顕熱方式でも PT を再試行します。最終の圧力・温度求解を `final_coupled` と `final_sequential` に集計します。温度を再利用する水分更新は解法の変更に数えません。
+`metrics.auto_hvac` は、`auto_hvac` で解法を選ぶ計算だけに出力します。縮約 PTX を使う湿り空気方式などの計算では省略するので、値がないことを「同時求解を使っていない」とは読みません。`steps` は完了時刻数、`sequential` は従来法を最初から選んだ回数です。Newton の選択・実試行・内側採用を、それぞれ `newton_selected`、`newton_attempted`、`newton_accepted` で示します。`fallback` は実試行と内側採用の差です。内側採用後にも外側で再計算することがあります。直前の連成求解が成功して発停または風量が変わった場合は、顕熱方式でも PT を再試行します。能力探索・吹出湿度だけの変更は対象外です。最終の圧力・温度求解を `final_coupled` と `final_sequential` に集計します。温度を再利用する水分更新は解法の変更に数えません。
 
 `by_state` の区分は `idle`、`single`、`multiple`、`duct`、`excluded` です。各区分に発生した項目だけを出力し、全項目の合計は `steps` に一致します。1 時刻で複数の検査に該当し得る場合、最初に候補を棄却した理由を記録します。
 
@@ -112,6 +112,7 @@ VTSIMNX_BETA_COUPLING=auto_hvac ./vtsimnx_solver input.json output.json
 | `rac_temperature_guard` | 数値保護の吹出温度範囲を逸脱 |
 | `rac_invalid_state` / `rac_missing_limit` / `rac_invalid_humidity` / `rac_latent_or_reheat` / `rac_invalid_bound` | RAC の状態、能力、湿度、潜熱処理、限界温度の検査で不採用 |
 | `model_build` / `topology` / `unsupported_mode` / `invalid_tolerance` | モデルの組立・節点対応・モード・許容値の問題 |
+| `humidity_linear_solve` | 縮約前の水分線形求解を受理できず試行を棄却 |
 | `transport_assembly` | 移流・水分・機器の行を構築できず試行を棄却 |
 | `initial_state` / `nonfinite_residual` / `newton_step` / `iteration_limit` | 初期値・非有限残差・更新失敗・反復上限 |
 | `full_balance` / `full_jacobian` / `thermal_postprocess` | 全体系の収支、最終残差または可逆性、熱後処理の検査で不採用 |
