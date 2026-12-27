@@ -186,6 +186,17 @@ void exerciseAssembly(double q, double dt, bool injection, int storage) {
 } // namespace
 
 int main() {
+    // A reduced direction affects both humidity boundaries and fan mass.
+    for (bool limited : {false,true}) {
+        auto duty = [limited](double z) {
+            const double ti=28.+z, to=15.-.3*z, xi=.015+.001*z, xo=.010-.0002*z, m=.2+.01*z;
+            return limited ? thermal_moist_air::linearizeTransport(ti,xi,to,xo,m)
+                           : thermal_moist_air::linearizeSensible(ti,xi,to,xo,m);
+        };
+        const auto h=duty(0.);
+        check(h.dSourceT-.3*h.dTargetT+.001*h.dSourceX-.0002*h.dTargetX+.01*h.dMass,
+              (duty(1e-5).residualW-duty(-1e-5).residualW)/2e-5);
+    }
     for (bool moist : {false, true})
         for (double m : {-0.13, 0., 0.13}) exerciseThermalForm(moist, m);
     for (double q : {-0.1, 0., 0.1})

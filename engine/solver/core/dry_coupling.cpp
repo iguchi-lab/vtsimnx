@@ -267,11 +267,8 @@ struct Model {
         if (outlets.size() != 1 || !idleAircon.empty()) return false;
         const auto& ac = tg[vertexAtRow[outlets.front()]];
         const bool heating = ac.current_mode == AirconRequestedMode::Heating;
-        // In this first reduced-moist fan experiment only solve the
-        // setpoint branch. Capacity-limited or humidity-control states
-        // retain the established controller and fixed-fan PTX trial.
-        const bool capacityEnabled = !water && (heating ? aircon::airflow::ductHeatingLimitEnabled()
-                                             : humidity && aircon::airflow::ductCoolingLimitEnabled());
+        const bool capacityEnabled = heating ? aircon::airflow::ductHeatingLimitEnabled()
+                                             : humidity && aircon::airflow::ductCoolingLimitEnabled();
         if (refresh && (!capacityEnabled ||
             ac.aircon_control_state != AirconControlState::CapacityLimited)) return false;
         // applyPreset can start the unit after updateForTimestep has set Off.
@@ -1304,18 +1301,23 @@ struct Model {
         const auto av=plan.thermalIndex[a], bv=plan.thermalIndex[b];
         const double xa=humidityAt(out,av), xb=humidityAt(out,bv);
         const double ta=ventilationTemperature(y,a), tb=ventilationTemperature(y,b);
-        const double cp=thermal_moist_air::moistAirCp(0.5*(xa+xb));
-        const double k=duct->sign*cp*(tb-ta), mass=out.flows[duct->branch].mass;
+        const double mass=out.flows[duct->branch].mass;
+        if (!(mass>0.)) return false;
+        // Supply X and its reduced derivative already contain the coil response.
+        // Differentiating the equipment model here again would count it twice.
+        auto heat=thermal_moist_air::linearizeTransport(ta,xa,tb,xb,mass);
+        out.coilHeat=duct->sign*heat.residualW;
+        if (!std::isfinite(out.coilHeat)) return false;
+        if (!duct->limited) heat=thermal_moist_air::linearizeSensible(ta,xa,tb,xb,mass);
         const int q=np+nt;
-        if (!(mass>0.) || !std::isfinite(k)) return false;
-        out.residual[q]=y[q]-mass*k;
+        const double factor=-duct->sign;
+        out.residual[q]=y[q]+factor*heat.residualW;
         out.jac(q,q)=1.;
-        addFlowColumns(out.jac,q,duct->branch,-k,out,&sensitivity);
-        out.jac(q,np+ti[a])+=mass*duct->sign*cp;
-        out.jac(q,np+ti[b])-=mass*duct->sign*cp;
-        const double dx=-mass*duct->sign*0.5*archenv::SPECIFIC_HEAT_WATER_VAPOR*(tb-ta);
-        addReducedHumidityColumn(out,&sensitivity,q,av,dx);
-        addReducedHumidityColumn(out,&sensitivity,q,bv,dx);
+        addFlowColumns(out.jac,q,duct->branch,factor*heat.dMass,out,&sensitivity);
+        out.jac(q,np+ti[a])+=factor*heat.dSourceT;
+        out.jac(q,np+ti[b])+=factor*heat.dTargetT;
+        addReducedHumidityColumn(out,&sensitivity,q,av,factor*heat.dSourceX);
+        addReducedHumidityColumn(out,&sensitivity,q,bv,factor*heat.dTargetX);
         applyDuctSpeedRow(y,out);
         return true;
     }
@@ -1754,7 +1756,6 @@ struct DuctTrial {
         const int coil = model.outlets.front();
         const int room = model.full.colIndices[coil].front();
         const double unmet = d.sign*(model.full.b[coil]-y[model.np+room]);
-        // Reduced-water trials leave the total limit to the outer controller.
         const auto next = aircon::capacity::dutyState(
             y[q], aircon::onoff::kLoadDeadbandW, ev.coilHeat, d.maximum,
             d.limited ? std::optional<double>(unmet) : std::nullopt);
@@ -1990,7 +1991,7 @@ struct TrialCandidate {
                 aircon::latent::applySupplyHumidityToAirconNode(
                     thermal,ac.key,ev.reducedCoolingLoads[k],aircon::tol::kSupplyX,1.);
             }
-            if (result.ductCoolingLimited && !constants.moistureCouplingEnabled) {
+            if (result.ductCoolingLimited && !model.water && !constants.moistureCouplingEnabled) {
                 // Feed the solved boundary into the upcoming moisture
                 // solve. The controller checks it again at the new return x.
                 const auto& ac = model.tg[model.vertexAtRow[model.outlets.front()]];

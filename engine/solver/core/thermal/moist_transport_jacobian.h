@@ -16,6 +16,15 @@ struct TransportLinearization {
     double dTargetX;
 };
 
+// Sensible duty at mean humidity, with independent inlet and outlet X.
+inline TransportLinearization linearizeSensible(double sourceT, double sourceX,
+                                                double targetT, double targetX, double mass) {
+    const double cp=moistAirCp(0.5*(sourceX+targetX));
+    const double dh=cp*(targetT-sourceT);
+    const double dx=mass*0.5*archenv::SPECIFIC_HEAT_WATER_VAPOR*(targetT-sourceT);
+    return {mass*dh,dh,-mass*cp,mass*cp,dx,dx};
+}
+
 inline TransportLinearization linearizeTransport(double sourceT, double sourceX,
                                                  double targetT, double targetX,
                                                  double signedMass, bool moist = true) {
