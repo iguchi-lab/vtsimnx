@@ -147,84 +147,87 @@ struct FanRetryPolicy {
 
 using detail::TemperatureChange;
 
-// A retry restores the thermal state and consumes this iteration. Only a
-// retained candidate may reach the early-stop and relaxation decisions.
-std::optional<TemperatureChange> evaluateFanTrial(
-        InnerCouplingContext& ctx, detail::InnerCouplingState& state,
-        detail::CouplingObserver& observer, const FanRetryPolicy& policy,
-        bool hvacSolved, bool logEnabled) {
+enum class FanRetry { None, Boost, Correction, Heating };
+
+// Each pass may change speed once. Only the active speed owner can
+// reject a heating trial. Cooling tracks drift in either direction.
+FanRetry adjustFan(InnerCouplingContext& ctx, detail::InnerCouplingState& state,
+                   const FanRetryPolicy& policy, const TemperatureChange& trial,
+                   bool hvacSolved, bool logEnabled) {
     auto& history = state.history;
-    const auto& snap = state.snap;
     const auto coupledIter = state.coupledIter;
-    auto* metrics = ctx.metrics;
     // 冷暖房の必要負荷が増えたとき、古い小風量のまま設定温度拘束を
     // 収束させようとしない。候補は採用せず、増やした風量で解き直す。
     // 能力探索中は対象外。減速などの最終制御は内側収束後に行う。
-    const auto trial = ctx.constants.temperatureCalc
-        ? calculateTemperatureChangeByVertex(ctx.thermal.getGraph(), snap.temperature)
-        : TemperatureChange{};
-    const bool unphysicalTemperature = trial.unphysicalTemperature;
-    const auto dominant = trial.dominant;
-    const double signedChange = trial.signedChange;
-    // A successful joint trial already solved the bounded speed row.
-    // Fixed-fan retries clear solveDuct. Keep their airflow corrections.
-    const bool projectedFan = hvacSolved && state.solveDuct && !history.reuseTransportState;
-    const bool airflowChanged = !projectedFan && ctx.constants.temperatureCalc &&
-        (!ctx.outerFanOnly || unphysicalTemperature) &&
+    const bool airflowChanged = ctx.constants.temperatureCalc &&
+        (!ctx.outerFanOnly || trial.unphysicalTemperature) &&
         !(ctx.constants.moistEnthalpyEnabled && ctx.holdFanSpeed) &&
         aircon::airflow::increaseAirflowForCoupledSolve(
             ctx.ventilation, ctx.thermal.getGraph(), ctx.logs, logEnabled, ctx.fanSearch);
-    const double rawTemperatureChange = airflowChanged ? 0.0 : trial.maxChange;
-    if (projectedFan)
-        return trial;
     // Reopen the fan solve after pressure/thermal iteration. This threshold
     // only schedules a trial. All final convergence checks still apply.
     constexpr double kFanTrialChangeK = 0.1;
     state.heatSpeed.lateCorrection = coupledIter != state.heatSpeed.passes + 1;
-    const bool retryFan = policy.coupledFan && !history.reuseTransportState && rawTemperatureChange < kFanTrialChangeK;
+    const bool retryFan = policy.coupledFan && !history.reuseTransportState && (airflowChanged || trial.maxChange < kFanTrialChangeK);
     if (retryFan && state.heatSpeed.lateCorrection) state.heatSpeed.root = {};
-    const bool corrected = policy.tryHeatSpeed && !unphysicalTemperature && !airflowChanged &&
+    if (airflowChanged) return FanRetry::Boost;
+    if (policy.tryHeatSpeed && !trial.unphysicalTemperature &&
         (!state.heatSpeed.lateCorrection || retryFan) &&
         coupledIter + 3 < detail::effectiveMaxCouplingIterations(ctx.constants) &&
-        state.heatSpeed.correct(ctx.ventilation, ctx.thermal.getGraph(), ctx.fanSearch);
-    bool heatingTrialRejected = false;
-    if (!airflowChanged && !corrected && ctx.constants.pressureCalc &&
-        ctx.fanSearch && ctx.fanSearch->ownsSpeed()) {
-        const bool drifting = !unphysicalTemperature && !hvacSolved && !history.reuseTransportState &&
-            !ctx.holdFanSpeed && history.outletDrift.update(coupledIter, dominant, signedChange,
-                                                   couplingTemperatureTol(ctx.constants));
-        if (unphysicalTemperature || drifting) {
-            heatingTrialRejected = aircon::airflow::retryHeatingFan(
-                ctx.ventilation, ctx.thermal.getGraph(), detail::kCouplingTemperatureAbsMax,
-                *ctx.fanSearch, ctx.logs, drifting ? &ctx.thermal.getGraph()[dominant].key : nullptr);
-        }
-    }
-    const bool coolingRetry = !airflowChanged && !corrected && !hvacSolved && !history.reuseTransportState &&
-        !ctx.constants.moistEnthalpyEnabled && policy.tryHeatSpeed && !unphysicalTemperature &&
-        !(ctx.fanSearch && ctx.fanSearch->ownsSpeed()) &&
-        history.outletDrift.update(coupledIter, dominant, std::abs(signedChange),
-                                   couplingTemperatureTol(ctx.constants)) &&
-        aircon::airflow::retryCoolingFan(ctx.ventilation, ctx.thermal.getGraph());
-    if (airflowChanged || corrected || heatingTrialRejected || coolingRetry) {
-        if (metrics && metrics->airconProfile) {
-            if (corrected) ++metrics->airconProfile->heatSpeedTrials;
-            else if (airflowChanged || coolingRetry) ++metrics->airconProfile->boosts;
-            else ++metrics->airconProfile->heatingRetries;
-        }
-        observer.retry(airflowChanged || corrected || coolingRetry);
-        detail::restoreTemperaturesByVertex(ctx.thermal.getGraph(), snap.temperature);
-        ctx.ventilation.syncTemperaturesFromThermalNetwork(ctx.thermal, /*calculatedOnly=*/true);
-        detail::invalidateAirconRequiredHeat(ctx.thermal.getGraph());
-        state.resetForAirflowRetry(hvacSolved);
-        if (coupledIter >= detail::effectiveMaxCouplingIterations(ctx.constants)) {
-            throw Error(ErrorCode::CouplingMaxIterations,
-                        "Maximum iteration count reached while updating aircon airflow");
-        }
-        return std::nullopt;
-    }
+        state.heatSpeed.correct(ctx.ventilation, ctx.thermal.getGraph(), ctx.fanSearch))
+        return FanRetry::Correction;
 
-    state.airflowSettled();
-    return trial;
+    const bool heating = ctx.fanSearch && ctx.fanSearch->ownsSpeed();
+    if (heating ? !ctx.constants.pressureCalc : (!policy.tryHeatSpeed || ctx.constants.moistEnthalpyEnabled))
+        return FanRetry::None;
+    if (trial.unphysicalTemperature) {
+        if (!heating) return FanRetry::None;
+    } else {
+        if (hvacSolved || history.reuseTransportState || (heating && ctx.holdFanSpeed)) return FanRetry::None;
+        const double change = heating ? trial.signedChange : std::abs(trial.signedChange);
+        if (!history.outletDrift.update(coupledIter, trial.dominant, change, couplingTemperatureTol(ctx.constants)))
+            return FanRetry::None;
+    }
+    auto& graph = ctx.thermal.getGraph();
+    if (!heating)
+        return aircon::airflow::retryCoolingFan(ctx.ventilation, graph) ? FanRetry::Boost : FanRetry::None;
+    const auto* outlet = trial.unphysicalTemperature ? nullptr : &graph[trial.dominant].key;
+    return aircon::airflow::retryHeatingFan(ctx.ventilation, graph, detail::kCouplingTemperatureAbsMax,
+                                            *ctx.fanSearch, ctx.logs, outlet) ? FanRetry::Heating : FanRetry::None;
+}
+
+// A retry restores the thermal state and consumes this iteration.
+std::optional<TemperatureChange> evaluateFanTrial(
+        InnerCouplingContext& ctx, detail::InnerCouplingState& state,
+        detail::CouplingObserver& observer, const FanRetryPolicy& policy,
+        bool hvacSolved, bool logEnabled) {
+    const auto& snap = state.snap;
+    const auto trial = ctx.constants.temperatureCalc
+        ? calculateTemperatureChangeByVertex(ctx.thermal.getGraph(), snap.temperature)
+        : TemperatureChange{};
+    // A successful joint trial already solved the bounded speed row.
+    if (hvacSolved && state.solveDuct && !state.history.reuseTransportState) return trial;
+    const auto retry = adjustFan(ctx, state, policy, trial, hvacSolved, logEnabled);
+    if (retry == FanRetry::None) {
+        state.airflowSettled();
+        return trial;
+    }
+    if (ctx.metrics && ctx.metrics->airconProfile) {
+        auto& profile = *ctx.metrics->airconProfile;
+        if (retry == FanRetry::Correction) ++profile.heatSpeedTrials;
+        else if (retry == FanRetry::Boost) ++profile.boosts;
+        else ++profile.heatingRetries;
+    }
+    observer.retry(retry != FanRetry::Heating);
+    detail::restoreTemperaturesByVertex(ctx.thermal.getGraph(), snap.temperature);
+    ctx.ventilation.syncTemperaturesFromThermalNetwork(ctx.thermal, /*calculatedOnly=*/true);
+    detail::invalidateAirconRequiredHeat(ctx.thermal.getGraph());
+    state.resetForAirflowRetry(hvacSolved);
+    if (state.coupledIter >= detail::effectiveMaxCouplingIterations(ctx.constants)) {
+        throw Error(ErrorCode::CouplingMaxIterations,
+                    "Maximum iteration count reached while updating aircon airflow");
+    }
+    return std::nullopt;
 }
 
 double trialTemperatureRelaxation(const InnerCouplingContext& ctx,
@@ -573,7 +576,7 @@ bool capacityDependsOnHumidity(InnerCouplingContext& ctx) {
             // Even with prescribed airflow the attainable cooling load
             // depends on the return humidity after the moisture solve.
             if (!ctx.constants.pressureCalc && unit.current_mode == AirconRequestedMode::Cooling &&
-                unit.in_node == unit.set_node && (unit.model == "RAC" || unit.model == "CRIEPI") &&
+                aircon::capacity::directRoomUnit(unit) &&
                 unit.control_mode == AirconControlMode::TemperaturePriority) return true;
         }
     return false;
@@ -837,13 +840,9 @@ void runInnerCoupling(InnerCouplingContext& ctx,
                        ctx.thermal.getGraph(), trial->dominant, trial->signedChange, state.passTemperatureAlpha);
         if (finishCouplingTrial(ctx, state, observer, eval, hrvSettled, humidityActive,
                                 rawHumidityChange, minCouplingIters, logEnabled)) break;
-        if (!state.canRetryNewton(hvacSolved)) continue;
-        if (mode.moist() && coupledIter < minCouplingIters && delta.firstPassExact &&
-            hrvSettled && !ctx.refreshDuctLimit) {
-            history.reuseTransportState = true;
-        } else if (mode.moist() || (mode.automatic() && !history.reuseTransportState)) {
-            state.newton = detail::InnerCouplingState::NewtonTrial::Ready;
-        }
+        const bool exactRepeat = coupledIter < minCouplingIters && delta.firstPassExact &&
+                                 hrvSettled && !ctx.refreshDuctLimit;
+        state.scheduleNextTrial(mode, hvacSolved, exactRepeat);
     }
 }
 
