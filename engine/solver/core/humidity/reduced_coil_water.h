@@ -52,10 +52,8 @@ inline CoilPartials coilEnthalpyPartials(double inlet, double outlet, double x,
                               thermal_moist_air::moistAirEnthalpy(outlet,supplyX));
     if (!(mass >= archenv::DENSITY_DRY_AIR*archenv::FLOW_RATE_MIN && dh > 0.))
         return {0.,0.,0.,0.};
-    const double hxIn = archenv::LATENT_HEAT_VAPORIZATION +
-                        archenv::SPECIFIC_HEAT_WATER_VAPOR*inlet;
-    const double hxOut = archenv::LATENT_HEAT_VAPORIZATION +
-                         archenv::SPECIFIC_HEAT_WATER_VAPOR*outlet;
+    const double hxIn = archenv::vapor_enthalpy(inlet);
+    const double hxOut = archenv::vapor_enthalpy(outlet);
     return {
         sign*mass*(thermal_moist_air::moistAirCp(x)-hxOut*supply.dInT),
         -sign*mass*(thermal_moist_air::moistAirCp(supplyX)+hxOut*supply.dOutT),

@@ -318,8 +318,7 @@ LatentProcessResult estimateLatentProcess(const AirconValidationData& validData,
             result.coilTemp = ts - hs / (alpha * readCoilSurfaceArea(nodeProps));
             result.coilX = archenv::absolute_humidity(std::max(-80.0, result.coilTemp), 100.0);
             if (aircon::humidity_control::dewPoint(xIn) > result.coilTemp) {
-                const double hr = std::max(0.0, (archenv::LATENT_HEAT_VAPORIZATION +
-                    archenv::SPECIFIC_HEAT_WATER_VAPOR * result.coilTemp) *
+                const double hr = std::max(0.0, archenv::vapor_enthalpy(result.coilTemp) *
                     kx * (xs-result.coilX) * readCoilSurfaceArea(nodeProps));
                 // Report watts become water removal using the common energy ledger.
                 result.supplyX = xIn - hr / (archenv::vapor_latent_heat(tOut) * kAirDensity * flow);

@@ -77,6 +77,14 @@ nlohmann::json minimalSimJson(bool humidityCalc) {
 }
 
 void testHelperDiagnostics() {
+    for (double t : {-10., 0., 35.}) {
+        const double dhdx = (archenv::total_enthalpy_from_x(t,.012) -
+                             archenv::total_enthalpy_from_x(t,.008)) / .004;
+        expectNear(archenv::vapor_enthalpy(t), dhdx, 1e-7, "vapour enthalpy matches dh/dx");
+        expectNear(archenv::vapor_enthalpy(t)-archenv::vapor_latent_heat(t),
+                   (archenv::SPECIFIC_HEAT_WATER_VAPOR + archenv::LATENT_HEAT_VAPORIZATION_T_COEFF)*t,
+                   1e-8, "drain enthalpy");
+    }
     // x=0: h ≈ cp_dry * T
     expectNear(thermal_moist_air::moistAirEnthalpy(20.0, 0.0),
                archenv::SPECIFIC_HEAT_AIR * 20.0, 1e-9, "h(x=0)");

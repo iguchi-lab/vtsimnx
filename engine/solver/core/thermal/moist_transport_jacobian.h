@@ -36,8 +36,8 @@ inline TransportLinearization linearizeTransport(double sourceT, double sourceX,
     const double dh = moistAirEnthalpy(targetT, targetX) - moistAirEnthalpy(sourceT, sourceX);
     return {signedMass * dh, dh, -signedMass * moistAirCp(sourceX),
             signedMass * moistAirCp(targetX),
-            -signedMass * (archenv::LATENT_HEAT_VAPORIZATION + archenv::SPECIFIC_HEAT_WATER_VAPOR * sourceT),
-             signedMass * (archenv::LATENT_HEAT_VAPORIZATION + archenv::SPECIFIC_HEAT_WATER_VAPOR * targetT)};
+            -signedMass * archenv::vapor_enthalpy(sourceT),
+             signedMass * archenv::vapor_enthalpy(targetT)};
 }
 
 } // namespace thermal_moist_air

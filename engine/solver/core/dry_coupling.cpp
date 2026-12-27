@@ -738,7 +738,7 @@ struct Model {
     }
 
     double storageCorrection(Vertex v, double t, const Evaluation& ev) const {
-        const double hx=archenv::LATENT_HEAT_VAPORIZATION+archenv::SPECIFIC_HEAT_WATER_VAPOR*t;
+        const double hx=archenv::vapor_enthalpy(t);
         return water->storage[v]*(ev.humidity[v]-water->base[v])*hx;
     }
 
@@ -748,7 +748,7 @@ struct Model {
             const double rate=water->storage[v];
             if (rate==0.) continue;
             const double t=y[np+i];
-            const double hx=archenv::LATENT_HEAT_VAPORIZATION+archenv::SPECIFIC_HEAT_WATER_VAPOR*t;
+            const double hx=archenv::vapor_enthalpy(t);
             ev.residual[np+i]+=storageCorrection(v,t,ev);
             ev.frozen(i,i)+=rate*(ev.humidity[v]-water->base[v])*archenv::SPECIFIC_HEAT_WATER_VAPOR;
             addReducedHumidityColumn(ev,&sensitivity,np+i,v,rate*hx);

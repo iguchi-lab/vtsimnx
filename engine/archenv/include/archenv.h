@@ -88,6 +88,12 @@ double absolute_humidity(double temp_c, double humidity);
 // エンタルピ計算関数
 // ====================================================================
 
+// Specific enthalpy of water vapour [J/kg water], also dh/dx at fixed T.
+// Condensation releases vapor_latent_heat(T), leaving the liquid enthalpy.
+constexpr double vapor_enthalpy(double temp_c) {
+    return LATENT_HEAT_VAPORIZATION + SPECIFIC_HEAT_WATER_VAPOR * temp_c;
+}
+
 double sensible_enthalpy(double temp_c);
 double latent_enthalpy_from_humidity(double temp_c, double humidity);
 double latent_enthalpy_from_x(double temp_c, double x);

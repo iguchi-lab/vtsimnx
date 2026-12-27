@@ -89,8 +89,7 @@ namespace {
 // Keep the existing enthalpy reference and operation order used by the
 // equilibrium bisection. The same term enters the reduced wet energy row.
 double drainEnthalpy(double t) {
-    return archenv::LATENT_HEAT_VAPORIZATION +
-           archenv::SPECIFIC_HEAT_WATER_VAPOR*t - archenv::vapor_latent_heat(t);
+    return archenv::vapor_enthalpy(t) - archenv::vapor_latent_heat(t);
 }
 double liquidOutletEnthalpy(AirState outlet, double totalX) {
     return thermal_moist_air::moistAirEnthalpy(outlet.t,outlet.x) +
@@ -104,7 +103,7 @@ LiquidEnergyRow liquidEnergyRow(AirState dry, AirState outlet) {
     const double hl = drainEnthalpy(outlet.t);
     const double cl = cpv + archenv::LATENT_HEAT_VAPORIZATION_T_COEFF;
     return {liquidOutletEnthalpy(outlet,dry.x)-moistAirEnthalpy(dry.t,dry.x),
-            {-moistAirCp(dry.x),hl-(archenv::LATENT_HEAT_VAPORIZATION+cpv*dry.t)},
+            {-moistAirCp(dry.x),hl-archenv::vapor_enthalpy(dry.t)},
             {moistAirCp(outlet.x)+(dry.x-outlet.x)*cl,archenv::vapor_latent_heat(outlet.t)}};
 }
 

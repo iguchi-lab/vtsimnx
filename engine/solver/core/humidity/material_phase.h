@@ -16,7 +16,7 @@ struct PhaseHeat {
 inline PhaseHeat phaseHeat(double k, double xa, double xm, double ta, double tm) {
     const double rate = k * (xa - xm);
     constexpr double cp = archenv::SPECIFIC_HEAT_WATER_VAPOR;
-    const double h = archenv::LATENT_HEAT_VAPORIZATION + cp * (rate >= 0. ? ta : tm);
+    const double h = archenv::vapor_enthalpy(rate >= 0. ? ta : tm);
     return {rate*h, k*h, rate*cp, rate >= 0.};
 }
 
