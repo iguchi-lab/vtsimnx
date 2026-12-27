@@ -58,6 +58,7 @@ LIMITS = [
     (DRY, "static bool validWaterFlow", 10, 1),
     (DRY, "bool assembleTransport", 7, 2),
     (DRY, "static Result solveTrial", 40, 4),
+    (DRY, "static Result solveWithHumidityPolicy", 14, 2),
     (DRY, "bool tryPrediction", 26, 3),
     (DRY, "bool addCoilConstraint", 13, 4),
     (DRY, "bool evaluateDuctFan", 4, 2),
