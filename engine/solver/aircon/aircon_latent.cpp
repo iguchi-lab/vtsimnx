@@ -195,8 +195,7 @@ LatentProcessResult estimateLatentProcess(const AirconValidationData& validData,
             *partials = {0.,0.,0.,0.};
         } else if (partials && result.saturationLimited) {
             const double slope = result.supplyXUpperBound < saturationHumidityUpperBound(tOut)
-                ? 0. : archenv::absolute_humidity_slope(tOut,100.) *
-                    (1. - 8.*std::numeric_limits<float>::epsilon());
+                ? 0. : saturationHumidityUpperBoundSlope(tOut);
             *partials = {0.,slope,0.,0.};
         }
         result.supplyRhPercent = rhPercent(result.supplyX);

@@ -42,7 +42,7 @@ struct DryWallCache {
 namespace beta_coupling {
 
 Flow branchFlow(const EdgeProperties& e, double ps, double pt, double ts, double tt,
-                double xs, double xt) {
+                double xs, double xt, double fanSpeed) {
     using FlowCalculation::FlowLaw;
     const auto law = FlowCalculation::resolveFlowLaw(e);
     const double rs = ventilation::pressureDensity(ts,xs), rt = ventilation::pressureDensity(tt,xt);
@@ -59,6 +59,8 @@ Flow branchFlow(const EdgeProperties& e, double ps, double pt, double ts, double
     const double m = rho * q, dp = rho * slope;
     Flow f{q, m, dp, 0., 0.};
     f.ratio = ratio;
+    if (fanSpeed>0. && law==FlowLaw::Fan)
+        f.speed=rho*ventilation::flow_curve::FanCurve::speedSlope(z,e,fanSpeed,aircon::airflow::kShutoffP);
     // The mass flux follows the flow direction, the opening coefficient
     // follows the pressure difference. These signs can differ for a fan.
     const bool advect = tuning.massBalance && ventilation::usesUpwindMassDensity(law);
@@ -471,12 +473,9 @@ struct Model {
             if (ev.wetRecovery[k]) {
                 const int i=ctx.rowAt(r.target);
                 const int t=plan.row[r.target];
-                const double temp=y[np+t], h=std::min(1e-5,0.25*temp);
-                if (!(h>0.)) return false;
-                // Same conservative saturation function as the forward
-                // equilibrium; avoid crossing the freezing branch.
-                const double d=(aircon::latent::saturationHumidityUpperBound(temp+h)-
-                                aircon::latent::saturationHumidityUpperBound(temp-h))/(2*h);
+                const double temp=y[np+t];
+                if (!(temp>0.)) return false;
+                const double d=aircon::latent::saturationHumidityUpperBoundSlope(temp);
                 if (!std::isfinite(d)) return false;
                 rhs(i,np+t)=d;
                 continue;
@@ -1239,18 +1238,11 @@ struct Model {
                        double xa, double xb, Flow& f, double& dv) const {
         const int s=np+nt+1;
         auto fan=vg[duct->fan];
-        auto sample=[&](double speed) {
-            aircon::airflow::applyFanAffinity(fan,speed);
-            return branchFlow(fan,pa,pb,ta,tb,xa,xb);
-        };
-        f=sample(y[s]);
-        if (!(f.volume>archenv::FLOW_RATE_MIN)) return false;
-        const double lo=std::max(0.,y[s]-1e-6), hi=std::min(1.,y[s]+1e-6);
-        const double upper=sample(hi).volume, lower=sample(lo).volume;
-        dv=(upper-lower)/(hi-lo);
-        // At a forward-flow fan the upwind density is independent of
-        // speed at fixed P,T,X. Preserve the original volume derivative.
-        f.speed=archenv::DENSITY_DRY_AIR*f.ratio*dv;
+        const double speed=y[s];
+        aircon::airflow::applyFanAffinity(fan,speed);
+        f=branchFlow(fan,pa,pb,ta,tb,xa,xb,speed);
+        if (!(speed>0. && f.volume>archenv::FLOW_RATE_MIN)) return false;
+        dv=f.speed/(archenv::DENSITY_DRY_AIR*f.ratio);
         return std::isfinite(f.speed);
     }
 
