@@ -30,6 +30,27 @@ void testProcessFlowSnapshot() {
                "each control snapshot owns the current directed sums");
 }
 
+void testFixedCircuitSelection() {
+    VentilationNetwork vent;
+    auto& g = vent.getGraph();
+    const auto in = g.addVertex(makeNode("IN", "normal", 20.));
+    const auto ac = g.addVertex(makeNode("AC", "aircon", 20.));
+    const auto out = g.addVertex(makeNode("OUT", "normal", 20.));
+    EdgeProperties edge{};
+    edge.type = "fixed_flow";
+    const auto forward = g.addEdge(in,ac,edge);
+    const auto reverse = g.addEdge(ac,in,edge);
+    const auto supply = g.addEdge(out,ac,edge);
+    auto apply = [&] { return aircon::airflow::updateDuctCentralCircuitFixedFlows(
+        vent, "IN", "AC", .2, 1e-8); };
+    expectTrue(apply() && g[forward].current_vol==.2 && g[reverse].current_vol==.2 &&
+               g[supply].current_vol==-.2, "untagged loop and reversed supply");
+    g[reverse].subtype = "aircon";
+    g[forward].current_vol = g[supply].current_vol = .1;
+    expectTrue(apply() && g[reverse].flow_rate==-.2 && g[forward].current_vol==.1 &&
+               g[supply].current_vol==.1 && !apply(), "only tagged reverse intake participates");
+}
+
 void testTransitionBoundaries() {
     for (double q : {-10., 0., 199., 200., 201., 999., 1000., 1001.}) {
         const auto fan = aircon::airflow::projectRunningFan(q, 200., 1000.);
@@ -233,6 +254,7 @@ void testSupplyHumidityStep() {
 
 int main() {
     testProcessFlowSnapshot();
+    testFixedCircuitSelection();
     testTransitionBoundaries();
     testAirconTimestepSearchInventory();
     testSupplyHumidityStep();

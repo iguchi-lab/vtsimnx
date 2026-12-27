@@ -30,20 +30,14 @@ class DuctOperatingPoint {
         EdgeProperties* fan = nullptr;
         for (auto e : g.edges()) {
             if (g[g.target(e)].key != ac.key) continue;
-            if (fan || g[g.source(e)].key != ac.in_node || g[e].type != "fan" ||
-                g[e].subtype != "aircon" || !g[e].fan_curve_rated ||
-                !(g[e].q_max_rated > 0. && g[e].p_max_rated > 0.)) return nullptr;
+            if (fan || g[g.source(e)].key != ac.in_node || !ratedIntakeFan(g[e])) return nullptr;
             fan = &g[e];
         }
         return fan;
     }
 
     static bool setpoint(const VertexProperties& ac) {
-        return ac.on && ac.control_mode == AirconControlMode::TemperaturePriority &&
-            ac.aircon_control_state == AirconControlState::SetpointControlled &&
-            ac.current_pre_temp == ac.current_requested_pre_temp &&
-            !ac.aircon_step.aircon_flow_unmet_boost && ac.in_node != ac.set_node &&
-            std::isfinite(ac.required_heat_w) && isDuctCentralModel(ac);
+        return ac.in_node != ac.set_node && solvedDuctSetpoint(ac);
     }
 
 public:
@@ -80,7 +74,7 @@ public:
         if (stop_ != Stop::Ready || search_ != Search::Ready || !setpoint(ac)) return false;
         const bool heating = ac.current_mode == AirconRequestedMode::Heating;
         if (!heating && ac.current_mode != AirconRequestedMode::Cooling) return false;
-        const double demand = heating ? ac.required_heat_w : -ac.required_heat_w;
+        const double demand = onoff::directionalDemand(ac.current_mode, ac.required_heat_w);
         if (capacity::hasSensibleDemand(demand, onoff::kLoadDeadbandW)) return false;
         const auto* spec = ac.getAirconSpec();
         if (!spec) return false;
@@ -122,7 +116,7 @@ public:
         const auto& [rated, minimum, limit] = ratings;
         if (!ratings.validRange() || !(limit > minimum) ||
             !std::isfinite(rated + minimum + limit)) { cancel(); return false; }
-        const double demand = -ac.required_heat_w;
+        const double demand = onoff::directionalDemand(ac.current_mode, ac.required_heat_w);
         const auto state = capacity::dutyState(demand, onoff::kLoadDeadbandW, watts, limit);
         if (state == AirconControlState::Off) {
             if (ownsSpeed()) cancel();

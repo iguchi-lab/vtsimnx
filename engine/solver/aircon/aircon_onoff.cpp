@@ -93,8 +93,6 @@ double restartBandK(double tolerance, double floorK) {
     return std::max(tol, floor);
 }
 
-namespace {
-
 // 暖房を正、冷房を負とする需要を運転可能な向きにそろえる。
 double directionalDemand(AirconRequestedMode mode, double demand) {
     switch (mode) {
@@ -105,6 +103,8 @@ double directionalDemand(AirconRequestedMode mode, double demand) {
             throw std::runtime_error(std::string("エアコンのモードが不正です: ") + toWireString(mode));
     }
 }
+
+namespace {
 
 // 幅内では現在の発停を保持する。停止からの再起動判定では false を渡す。
 bool temperatureDemand(AirconRequestedMode mode, double diff, double bandK, bool currentlyOn) {
@@ -174,7 +174,7 @@ bool inMinProcessHoldBand(const char* minModeKey,
     // 運転方向を正にそろえる。保持後は風量低下で Qreq が増えても
     // 同符号でデッドバンドを超えている限りステップ内は解除しない。
     const double demand = signedMinProcessHeatW(minModeKey, requiredHeatW);
-    return demand > qTol && (previouslyHeld || demand <= minProcessHoldCeilingW(minProcessHeatW));
+    return capacity::hasSensibleDemand(demand, qTol) && (previouslyHeld || demand <= minProcessHoldCeilingW(minProcessHeatW));
 }
 
 double signedMinProcessHeatW(const char* minModeKey, double minProcessHeatW) {

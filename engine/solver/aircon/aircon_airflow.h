@@ -34,9 +34,26 @@ bool refineDuctFan();
 bool ductNewtonEnabled();
 bool ductCoolingLimitEnabled();
 bool ductHeatingLimitEnabled();
-inline constexpr double kShutoffP = 1e-6;
 void applyFanAffinity(EdgeProperties& edge, double speedRatio);
 bool isDuctCentralModel(const VertexProperties& nodeProps);
+
+// A Newton startup can use the requested setpoint before an ON state
+// is committed. Fan retries additionally need a solved sensible demand.
+inline bool atRequestedSetpoint(const VertexProperties& ac) {
+    return !ac.aircon_step.aircon_flow_unmet_boost &&
+           ac.current_pre_temp == ac.current_requested_pre_temp;
+}
+
+inline bool solvedDuctSetpoint(const VertexProperties& ac) {
+    return ac.on && ac.control_mode == AirconControlMode::TemperaturePriority &&
+           ac.aircon_control_state == AirconControlState::SetpointControlled &&
+           atRequestedSetpoint(ac) && std::isfinite(ac.required_heat_w) && isDuctCentralModel(ac);
+}
+
+inline bool ratedIntakeFan(const EdgeProperties& e) {
+    return e.type=="fan" && e.subtype=="aircon" && e.fan_curve_rated &&
+           e.q_max_rated>0. && e.p_max_rated>0.;
+}
 
 // 還気（in_node -> 空調）と吹出（空調 -> out）の fixed_flow を同じ風量に揃える。
 // 向きはビルダーと同じく、吸込は空調へ入り、吹出は空調から出る（どちらも枝方向に +q）。

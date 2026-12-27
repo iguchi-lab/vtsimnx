@@ -86,7 +86,7 @@ aircon::operating_point::CoolingRequest AirconController::coolingRequest(
     const double reheatBandK = aircon::onoff::restartBandK(0.0, restartBandFloorK);
     request.reheat = aircon::humidity_control::simultaneous(node) &&
         (roomT < node.current_requested_pre_temp - reheatBandK ||
-         (node.on && std::isfinite(node.required_heat_w) && node.required_heat_w > 1.0));
+         (node.on && std::isfinite(node.required_heat_w) && node.required_heat_w > aircon::onoff::kLoadDeadbandW));
     if (flows && node.on) {
         const auto context = prepareRuntimeContext(node.key, thermal, node, *flows);
         const auto loads = aircon::latent::estimateLatentProcess(context.validData,

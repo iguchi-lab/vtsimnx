@@ -4,6 +4,7 @@
 #include "../../archenv/include/archenv.h"
 #include "flow_curve_runtime.h"
 
+#include <algorithm>
 #include <cmath>
 #include <optional>
 
@@ -108,6 +109,24 @@ struct GapLaw {
     }
 };
 
+// A trial changes only the two points of the fan curve. Keep schedules
+// and topology on the original edge until a speed has been accepted.
+struct FanPoints {
+    double q_max, q1, p_max, p1;
+    static constexpr double shutoffPa = 1e-6;
+
+    static FanPoints current(const EdgeProperties& e) {
+        return {e.q_max,e.q1,e.p_max,e.p1};
+    }
+
+    static FanPoints atSpeed(const EdgeProperties& e, double ratio) {
+        const double s=std::clamp(ratio,0.,1.);
+        if (!(s>0.)) return {0.,0.,shutoffPa,0.};
+        const double p=std::max(shutoffPa,s*s*e.p_max_rated);
+        return {s*e.q_max_rated,s*e.q1_rated,p,std::min(s*s*e.p1_rated,p)};
+    }
+};
+
 struct FanCurve {
     static constexpr double width = kDefaultFanSmoothingWidthPa;
 
@@ -121,7 +140,7 @@ struct FanCurve {
 
     // Value and derivatives use the same smoothing weights.
     template<bool ForDerivative>
-    static FanCurve at(double dp, const EdgeProperties& edge,
+    static FanCurve at(double dp, const FanPoints& edge,
                        double dPressure=1., double dMax=0., double dKnee=0.) {
         const double pressure = -dp;
         const double width = fanSmoothingWidthPa();
@@ -165,8 +184,10 @@ struct FanCurve {
     // q scales with speed, pressure breakpoints with speed squared.
     // The smoothing width is fixed in Pa. Differentiate the moving
     // breakpoints as well as the linear segments, at fixed pressure.
-    static double speedSlope(double dp, const EdgeProperties& e, double speed, double floorPa) {
-        const double dm=e.p_max>floorPa ? 2.*e.p_max/speed : 0.;
+    static double speedSlope(double dp, const FanPoints& e, double speed) {
+        // At rated speed choose the running (left) derivative.
+        if (!(speed>0.) || speed>1.) return 0.;
+        const double dm=e.p_max>FanPoints::shutoffPa ? 2.*e.p_max/speed : 0.;
         const double dk=e.p1<e.p_max ? 2.*e.p1/speed : dm;
         const auto c=at<true>(dp,e,0.,dm,dk);
         const double span=e.p1-e.p_max;
