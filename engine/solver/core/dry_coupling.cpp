@@ -235,6 +235,7 @@ struct Model {
         // rows use the resulting total derivative dX/d(P,T).
         const auto& ctx=water->network.humiditySolverContext();
         auto addX=[&](Vertex v,double derivative) {
+            if (derivative==0.) return;
             const int r=ctx.rowIndex(plan.thermalIndex[v]);
             if (r<0) return;
             const double d=factor*derivative;
@@ -243,6 +244,14 @@ struct Model {
         };
         addX(a,f.xs);
         addX(b,f.xt);
+    }
+
+    // Use the same incidence signs for residual, pressure seed and PT(X).
+    // A stagnant branch can still have a nonzero pressure slope.
+    template<class Add>
+    void airBalanceRows(Vertex a, Vertex b, Add add) const {
+        if (pi[a]>=0) add(pi[a], 1.);
+        if (pi[b]>=0) add(pi[b],-1.);
     }
 
     void addMassColumns(Mat& jac, int row, const Recovery::Terms& terms,
@@ -562,8 +571,7 @@ struct Model {
                 if (!sampleDuctFan(y,pa,pb,ta,tb,xa,xb,f)) return false;
             } else f=branchFlow(vg[e],pa,pb,ta,tb,xa,xb);
             out.flows.push_back(f);
-            if (pi[a]>=0) out.residual[pi[a]]+=f.mass;
-            if (pi[b]>=0) out.residual[pi[b]]-=f.mass;
+            airBalanceRows(a,b,[&](int row,double sign) { out.residual[row]+=sign*f.mass; });
             if (moisture) {
                 if (!validWaterFlow(f)) return false;
                 moisture->push_back({f.volume,f.ratio});
@@ -582,8 +590,7 @@ struct Model {
         if (!evaluateFlows(y,out,nullptr)) return out;
         for (std::size_t k=0;k<out.flows.size();++k) {
             const auto [a,b]=plan.ventilationLinks[k];
-            if (pi[a]>=0) addPressureColumns(out.jac,pi[a],k,1.,out);
-            if (pi[b]>=0) addPressureColumns(out.jac,pi[b],k,-1.,out);
+            airBalanceRows(a,b,[&](int row,double sign) { addPressureColumns(out.jac,row,k,sign,out); });
         }
         out.mass=out.residual.lpNorm<Eigen::Infinity>();
         if (!out.jac.allFinite() || !out.residual.allFinite()) out.mass=INFINITY;
@@ -1297,8 +1304,7 @@ struct Model {
                       const Mat* sensitivity=nullptr) const {
         const auto [a,b]=plan.ventilationLinks[k];
         const auto& f=out.flows[k];
-        if (pi[a]>=0) addFlowColumns(out.jac,pi[a],k,1.,out,sensitivity);
-        if (pi[b]>=0) addFlowColumns(out.jac,pi[b],k,-1.,out,sensitivity);
+        airBalanceRows(a,b,[&](int row,double sign) { addFlowColumns(out.jac,row,k,sign,out,sensitivity); });
 
         const int to=heatReceiver(a,b,f);
         if (to<0) return;

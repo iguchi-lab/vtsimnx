@@ -908,7 +908,7 @@ void moistDuctFan(SimulationConstants c) {
 // At zero flow the water residual is continuous, but its derivative is
 // the forward or reverse upwind derivative, not zero. Keep the mass
 // imbalance below the water-row switch for the one-sided check.
-void zeroFlowWater(SimulationConstants c, bool isolated) {
+void zeroFlowWater(SimulationConstants c, const std::string& kind, bool isolated, bool exhaust) {
     c.humidityCalc=c.moistEnthalpyEnabled=c.moistureCouplingEnabled=true;
     c.temperatureRelaxation=c.humidityRelaxation=1.;
     c.latentCouplingMode=0;
@@ -930,7 +930,7 @@ void zeroFlowWater(SimulationConstants c, bool isolated) {
         source.current_t=25.;
         nodes.push_back(source);
     }
-    auto gap=edge("gap",isolated ? "source" : "OA","R",0.);
+    auto gap=edge(kind, exhaust ? "R" : (isolated ? "source" : "OA"), exhaust ? "OA" : "R", 0.);
     gap.n=1.; gap.a=.01;
     auto wall=edge("conductance","OA","R",0.); wall.conductance=100.;
     VentilationNetwork vent; ThermalNetwork thermal;
@@ -941,7 +941,7 @@ void zeroFlowWater(SimulationConstants c, bool isolated) {
     std::vector<double> history(thermal.getGraph().vertexCount());
     for (auto v : thermal.getGraph().vertices()) history[v]=thermal.getGraph()[v].current_x;
     thermal.setMoistEnthalpyHumidityXn(history);
-    beta_coupling::test::checkZeroFlowWaterJacobian(vent,thermal,c);
+    beta_coupling::test::checkZeroFlowWaterJacobian(vent,thermal,c,kind,inlet.current_vol);
 }
 
 void moistDirect(SimulationConstants c) {
@@ -1076,8 +1076,15 @@ int main() {
         c.timestep = 3600;
         c.logVerbosity = 0;
         ventilation::flow_curve::applySimulationTuning(c);
-        if (mode == 0) { moistDirect(c); moistWorkspaceReuse(c);
-                         moistWallReuse(c); moistDuctFan(c); zeroFlowWater(c,false); zeroFlowWater(c,true); }
+        if (mode == 0) {
+            moistDirect(c); moistWorkspaceReuse(c);
+            moistWallReuse(c); moistDuctFan(c);
+            for (const std::string kind : {"gap", "pressure_loss", "simple_opening"}) {
+                zeroFlowWater(c, kind, false, false);
+                zeroFlowWater(c, kind, true, false);
+                zeroFlowWater(c, kind, false, true);
+            }
+        }
         ventilation::flow_curve::applySimulationTuning(c);
         derivatives();
         hvac(c);

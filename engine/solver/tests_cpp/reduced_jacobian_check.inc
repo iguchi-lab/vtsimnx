@@ -93,7 +93,7 @@ void checkReducedJacobian(VentilationNetwork& vent, ThermalNetwork& thermal,
 }
 
 void checkZeroFlowWaterJacobian(VentilationNetwork& vent, ThermalNetwork& thermal,
-                               const SimulationConstants& c) {
+                               const SimulationConstants& c, std::string_view kind, double flow) {
     const auto require = [](bool ok, const char* what) {
         if (!ok) throw std::runtime_error(what);
     };
@@ -111,10 +111,15 @@ void checkZeroFlowWaterJacobian(VentilationNetwork& vent, ThermalNetwork& therma
     Evaluation base(y.size(), model.conductance);
     Mat dx;
     require(model.restoreReducedHumidity(y,base,dx,result,INFINITY), "zero flow: water response");
-    // A gap connects a prescribed or isolated source to the room.
-    require(std::any_of(base.flows.begin(),base.flows.end(),[](const Flow& f) {
+    // Stay on the forward side of the branch regardless of orientation.
+    // Scale the pressure step to a common small mass perturbation, above
+    // the flow cutoff but below the water-row switch.
+    const auto branch = std::find_if(base.flows.begin(),base.flows.end(),[](const Flow& f) {
         return f.mass==0. && f.dp>0.;
-    }), "zero flow: nonzero pressure slope");
+    });
+    require(branch!=base.flows.end(), "zero flow: nonzero pressure slope");
+    const auto k=static_cast<std::size_t>(branch-base.flows.begin());
+    const bool exhaust=model.plan.ventilationLinks[k].first==vent.getKeyToVertex().at("R");
     const auto& ctx=model.water->network.humiditySolverContext();
     const int row=ctx.rowAt(room);
     const double analytic=dx(row,p);
@@ -124,23 +129,41 @@ void checkZeroFlowWaterJacobian(VentilationNetwork& vent, ThermalNetwork& therma
         const Vertex v=thermal.getKeyToVertex().at("source");
         require(ctx.isolated(v) && base.humidity[v]>0., "isolated source keeps history");
     }
-    constexpr double h=1e-8;
+    // Independent one-room balance: an inlet changes only the RHS,
+    // an exhaust changes only the diagonal. Check pressure sensitivity
+    // directly even when a steep opening amplifies roundoff in delta X.
+    const auto& g=thermal.getGraph();
+    const double through=archenv::DENSITY_DRY_AIR*flow;
+    const double storage=g[room].effectiveMoistureCapacity()/c.timestep;
+    const double outdoorX=g[thermal.getKeyToVertex().at("OA")].current_x;
+    const double roomX=(storage*g[room].current_x+through*outdoorX)/(storage+through);
+    const double upwind=exhaust ? roomX : (isolated ? 0. : outdoorX);
+    const double reference=-branch->dp*upwind/(storage+through);
+    require(std::abs(analytic-reference)<1e-9, "zero flow: independent room balance");
+    const bool gap=kind=="gap";
+    const double h=(exhaust ? -1. : 1.) * (gap ? 1e-8 : .5*massTol/branch->dp);
     Vec perturbed=y; perturbed[p]-=h;
     const auto trial=model.evaluate(perturbed,result);
-    require(std::isfinite(trial.norm()) && model.water->mixing==mixing,
+    require(std::isfinite(trial.norm()) && model.water->mixing==mixing && trial.flows[k].volume>=archenv::FLOW_RATE_MIN,
             "zero flow: forward-side residual");
     const double numerical=(base.humidity[room]-trial.humidity[room])/h;
+    // Compare both derivatives per unit mass for the added steep curves.
+    // Retain the original absolute per-Pa check on the linear gap.
     const bool expected = isolated ? std::abs(numerical)<1e-6 : std::abs(numerical)>1e-4;
-    if (!(expected && std::abs(analytic-numerical)<1e-6))
+    if (!(expected && (!gap || std::abs(analytic-numerical)<1e-6) &&
+          std::abs((analytic-numerical)/branch->dp)<1e-6))
         throw std::runtime_error("zero-flow water sensitivity analytic="+std::to_string(analytic)+
                                  " numerical="+std::to_string(numerical));
     const auto center=model.evaluate(y,result);
     const int heatRow=model.np+model.plan.row[room];
+    const auto seed=model.pressureSeed(y,base.humidity,result);
+    require(std::abs(seed.jac(p,p)-branch->dp)<1e-9 &&
+            std::abs(center.jac(p,p)-branch->dp)<1e-9, "zero flow: pressure seed and PTX slope");
     const double heat=center.jac(heatRow,p);
     const double slope=(center.residual[heatRow]-trial.residual[heatRow])/h;
     if (!(std::isfinite(center.norm()) && std::abs(heat-slope)/(1.+std::abs(heat)+std::abs(slope))<2e-5))
         throw std::runtime_error("zero-flow heat sensitivity analytic="+std::to_string(heat)+
                                  " numerical="+std::to_string(slope));
-    std::cout<<"zero_flow_water_jacobian analytic="<<analytic<<" numerical="<<numerical<<"\n";
+    std::cout<<"zero_flow_water_jacobian branch="<<kind<<" exhaust="<<exhaust<<" isolated="<<isolated<<" analytic="<<analytic<<" numerical="<<numerical<<"\n";
 }
 }
