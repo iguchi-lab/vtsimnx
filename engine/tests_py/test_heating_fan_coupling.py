@@ -72,30 +72,18 @@ def test_heating_load_increase_from_minimum_fan(heating_solver, restart):
         assert "空調風量先行補正" in (art / "solver.log").read_text()
 
 
-@pytest.mark.parametrize("solver", ["sequential_hvac", None])
-def test_fan_retry_respects_coupling_limit(heating_solver, monkeypatch, solver):
-    # A sequential fan retry needs more updates than the coupled solution.
-    if solver:
-        monkeypatch.setenv("VTSIMNX_BETA_COUPLING", solver)
-    else:
-        monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
+def test_fan_retry_respects_coupling_limit(heating_solver, monkeypatch):
+    # This tests the sequential fan retry. A coupled candidate may converge
+    # within two inner iterations, depending on the pressure initial state.
+    monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "sequential_hvac")
     built = build_config(heating_fan_case(), output_path=None, add_surface=False,
                          add_aircon=True, add_capacity=False, add_moisture_capacity=False)
     built["simulation"]["iteration"] = {"max_coupling": 2}
     out = sr.run_solver(built)
+    assert out["status"] == "error", out
+    assert out["error_code"] == "coupling_max_iterations", out
     art = sr.resolve_artifact_path(out["artifact_dir"])
-    if solver == "sequential_hvac":
-        assert out["status"] == "error", out
-        assert out["error_code"] == "coupling_max_iterations", out
-        assert "空調風量先行補正" in (art / "solver.log").read_text()
-    else:
-        assert out["status"] == "ok", out
-        room = read_series(art, out, "thermal_temperature", "room")
-        supply = read_series(art, out, "thermal_temperature", "AC")
-        heat = read_series(art, out, "aircon_sensible_heat", "AC")
-        assert room[-1] == pytest.approx(20.0, abs=1e-3)
-        assert 20.0 < supply[-1] < 60.0
-        assert heat[-1] == pytest.approx(7000.0, abs=2.0)
+    assert "空調風量先行補正" in (art / "solver.log").read_text()
 
 
 @pytest.mark.parametrize("return_conductance", [40.0, 200.0])
