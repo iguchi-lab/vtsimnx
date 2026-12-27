@@ -33,6 +33,10 @@ struct Flow {
     double xt = 0.;
     double speed = 0.; // derivative of mass flow wrt active fan speed ratio
     double ratio = 1.; // dry-air density used for advection, relative to reference
+
+    bool hasDerivative() const {
+        return dp!=0. || ts!=0. || tt!=0. || xs!=0. || xt!=0. || speed!=0.;
+    }
 };
 
 Flow branchFlow(const EdgeProperties& edge, double ps, double pt, double ts, double tt,

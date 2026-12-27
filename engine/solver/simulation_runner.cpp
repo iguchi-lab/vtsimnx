@@ -567,7 +567,7 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
             }
             // 熱の合否は evaluateAcceptedState（validateCurrentState）が温度欠損で判定済み。
             // 状態は変わっていないので再検査せず、ログだけ出す。
-            if (condensation && condensation->advance(ctx.thermal.getGraph(), ctx.constants.timestep, heatSources.scheduled)) {
+            if (condensation && condensation->advance(ctx.thermal.getGraph(), ctx.constants, heatSources.scheduled)) {
                 acceptedLatent = heatSources.humidityLatent;
                 innerCtx.refineCondensation();
                 recordPass("room_condensation");
