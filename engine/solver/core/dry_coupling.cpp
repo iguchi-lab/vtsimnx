@@ -557,25 +557,25 @@ struct Model {
         return true;
     }
 
-    // R_X - X_i R_air = sum_in m (X_i - X_up). This row operation
-    // is valid only where a pressure equation enforces mass conservation.
-    // A massless mixer can then accept an incoming stream even while a
-    // trial has zero outflow. The independent air balance is unchanged.
+    // For a pressure-unknown row, adding/subtracting X_i times the
+    // air balance leaves the converged water equation unchanged.
+    // Choose the inflow diagonal only if it is larger outside the
+    // pressure tolerance; never reduce the existing diagonal. Preserve
+    // the special zero-outflow massless mixing row even at tiny flow.
     void prepareMixingRows() const {
         auto& terms=water->terms;
         water->mixing.assign(tg.vertexCount(),false);
         for (auto v : vg.vertices()) {
             if (pi[v]<0) continue;
             const auto i=plan.thermalIndex[v];
-            // Preserve the ordinary pivot wherever it exists, including
-            // the exact factors reused by the subsequent humidity solve.
-            if (terms.outSum[i]>0. || terms.inflow[i].empty() ||
-                tg[i].effectiveMoistureCapacity()>0. ||
-                !terms.moistureLinks[i].empty() || terms.genByVertex.count(i) ||
-                terms.boundaryMix.count(i)) continue;
-            water->mixing[i]=true;
+            if (terms.inflow[i].empty() || terms.boundaryMix.count(i)) continue;
             double incoming=0.;
             for (const auto& link : terms.inflow[i]) incoming+=link.second;
+            const bool inletOnly=terms.outSum[i]==0. &&
+                !(tg[i].effectiveMoistureCapacity()>0.) &&
+                terms.moistureLinks[i].empty() && !terms.genByVertex.count(i);
+            if (!inletOnly && incoming<=terms.outSum[i]+massTol) continue;
+            water->mixing[i]=true;
             terms.outSum[i]=incoming;
         }
     }

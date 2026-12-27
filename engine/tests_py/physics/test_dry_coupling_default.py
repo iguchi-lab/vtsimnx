@@ -204,9 +204,21 @@ def test_moist_density_mixing_row(solver_workdir, monkeypatch, dt, source):
                     massless_a=True)
 
 
+@pytest.mark.parametrize("dt", [60, 3600])
+@pytest.mark.parametrize("storage", [False, True])
+def test_moist_density_unequal_flow_trials(solver_workdir, monkeypatch, dt, storage):
+    # Abruptly changing the boundary pressure produces unbalanced inflow
+    # and outflow during the nonlinear trial, with storage and a vapour source.
+    _check_non_hvac(solver_workdir, monkeypatch, dt, "mass", humidity=True, enthalpy=True,
+                    moist_trial="newton_moist_coupled", source="vapor_injection",
+                    moist_density=True, massless_a=not storage,
+                    pressure_history=[.2, 20., -.2, -20., .2, 20.])
+
+
 def _check_non_hvac(solver_workdir, monkeypatch, dt, balance, humidity, enthalpy=False,
                     moist_trial=None, dry_storage=True, source=None, buffer_initial=None, seed_mode=None,
-                    wall_count=0, concentration_basis=None, moist_density=False, massless_a=False):
+                    wall_count=0, concentration_basis=None, moist_density=False, massless_a=False,
+                    pressure_history=None):
     raw = _raw_two_room_opening_case()
     raw["simulation"]["index"].update(
         timestep=dt, end=(datetime(2000, 1, 1) + timedelta(seconds=5 * dt)).isoformat())
@@ -217,7 +229,7 @@ def _check_non_hvac(solver_workdir, monkeypatch, dt, balance, humidity, enthalpy
     if moist_density:
         raw["simulation"]["ventilation_density"] = "moist"
         raw["simulation"]["ventilation_opening_density"] = "upwind"
-    raw["nodes"][0]["p"] = [20., 20., -20., -20., 20., 20.]
+    raw["nodes"][0]["p"] = pressure_history or [20., 20., -20., -20., 20., 20.]
     raw["nodes"][1]["t"] = [5.] * 6
     edges = ("out_h->room_a", "room_a->room_b", "room_b->out_l")
 
