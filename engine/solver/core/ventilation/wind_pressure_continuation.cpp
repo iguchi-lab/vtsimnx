@@ -1,3 +1,4 @@
+#include "core/ventilation/pressure_flow_eval.h"
 #include "core/ventilation/air_density.h"
 #include "core/ventilation/wind_pressure_continuation.h"
 
@@ -14,14 +15,6 @@
 
 namespace ventilation {
 namespace {
-
-VertexPressures snapshotPressures(const Graph& graph) {
-    VertexPressures out(graph.vertexCount());
-    for (auto v : graph.vertices()) {
-        out[v] = graph[v].current_p;
-    }
-    return out;
-}
 
 void restorePressures(Graph& graph, const VertexPressures& snapshot) {
     for (auto v : graph.vertices()) {

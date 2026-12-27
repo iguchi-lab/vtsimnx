@@ -34,14 +34,14 @@ std::optional<PressureSolveResult> PressureMixedOpeningSolver::tryMixedOpeningPr
     if (openings.empty()) return std::nullopt;
 
     std::vector<double> pressures(setup.nodeNames.size());
-    for (const auto& [vertex, index] : setup.vertexToParameterIndex) {
+    for (auto vertex : setup.unknowns) {
+        const auto index = indices[vertex];
         const double candidate = seed.at(vertex);
         pressures[index] = std::isfinite(candidate) ? candidate : setup.pressures[index];
     }
     ventilation::native_pressure::ProblemBuilder builder;
     const auto* density = network_.densityCache();
-    for (const auto& [vertex, index] : setup.vertexToParameterIndex) {
-        (void)index;
+    for (auto vertex : setup.unknowns) {
         builder.addFlowBalance({vertex}, true, graph, indices, setup.incidentEdgesByVertex, density,
             pressures, &openings, &flows);
     }

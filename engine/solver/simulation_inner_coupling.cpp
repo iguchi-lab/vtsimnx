@@ -507,9 +507,7 @@ bool finishCouplingTrial(InnerCouplingContext& ctx, detail::InnerCouplingState& 
             // Recheck pressure at the final state, including after Newton.
             ctx.ventilation.syncTransportState(static_cast<const ThermalNetwork&>(ctx.thermal).nodeStateView());
             ventilation::flow_curve::applySimulationTuning(ctx.constants);
-            const auto& g = ctx.ventilation.getGraph();
-            VertexPressures pressures(g.vertexCount());
-            for (auto v : g.vertices()) pressures[v] = g[v].current_p;
+            const auto pressures = ventilation::snapshotPressures(ctx.ventilation.getGraph());
             PressureFlowEval check(ctx.ventilation, ctx.logs);
             const auto accepted = check.evaluatePressureSolution(
                 pressures, ctx.constants.ventilationTolerance, false,

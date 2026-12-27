@@ -11,6 +11,18 @@
 
 class VentilationNetwork;
 
+namespace ventilation {
+// The full state includes prescribed pressures, in graph order.
+inline VertexPressures snapshotPressures(const Graph& graph) {
+    VertexPressures out(graph.vertexCount());
+    for (auto v : graph.vertices()) {
+        out[v] = graph[v].current_p;
+    }
+    return out;
+}
+
+} // namespace ventilation
+
 // 頂点番号で引く圧力からの流量評価と物理合否。流量式・許容値は変えない。
 // ノード名は外部出力・ログ・エラー表示にだけ使う。
 class PressureFlowEval {

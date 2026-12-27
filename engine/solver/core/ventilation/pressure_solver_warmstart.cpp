@@ -25,7 +25,7 @@ std::optional<PressureSolveResult> PressureFallbackSolver::tryPrimaryWarmStart(
     // Reuse the original gauge targets without enabling the primary fan search.
     const bool cached = owner_.primaryProblemReady_ && &setup == owner_.primarySetup_.get();
     ventilation::PressureNewtonProblem ephemeral;
-    if (!cached) ephemeral = owner_.buildPrimaryNativeProblem(setup);
+    if (!cached) ephemeral = owner_.buildNativeProblem(setup, setup.incidentEdgesByVertex);
     const auto& problem = cached ? owner_.primaryNative_ : ephemeral;
 
     ventilation::PressureSearchSummary summary;

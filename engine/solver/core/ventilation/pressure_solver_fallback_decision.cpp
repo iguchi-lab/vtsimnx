@@ -28,8 +28,6 @@ PressureFallbackSolver::FallbackOuterAction PressureFallbackSolver::evaluateFall
     const double massBalanceMaxAbs = tols.massBalanceMaxAbs;
     const double massBalanceRelative = tols.massBalanceRelative;
     const double interfaceFlowMaxAbs = tols.interfaceFlowMaxAbs;
-    auto& vToParamIdxFull = fullNode.setup.vertexToParamIndex;
-    std::vector<double>& fullNodePressures = fullNode.setup.pressures;
     const auto& vertices = partition.vertices;
     const auto& groupOfVertex = partition.groupOfVertex;
     const VertexPressures& fullNodeVertexPressures = fullNode.pressures;
@@ -44,8 +42,7 @@ PressureFallbackSolver::FallbackOuterAction PressureFallbackSolver::evaluateFall
             for (size_t i = 0; i < groupOfVertex.size(); ++i) {
                 int gidv = groupOfVertex[i];
                 if (gidv < 0 || printedGroup[gidv]) continue;
-                const auto& node = g[vertices[i]];
-                double p = node.calc_p ? fullNodePressures[vToParamIdxFull[vertices[i]]] : node.current_p;
+                const double p = fullNodeVertexPressures[vertices[i]];
                 std::ostringstream ospp;
                 ospp.setf(std::ios::fixed);
                 ospp << std::setprecision(6) << p;
@@ -117,17 +114,8 @@ PressureFallbackSolver::FallbackOuterAction PressureFallbackSolver::evaluateFall
         }
     }
 
-    VertexPressures restoredPressures(g.vertexCount());
-    const auto& vr = g.vertices();
-    for (auto v : vr) {
-        const auto& node = g[v];
-        if (node.calc_p) {
-            size_t idx = vToParamIdxFull[v];
-            restoredPressures[v] = fullNodePressures[idx];
-        } else {
-            restoredPressures[v] = node.current_p;
-        }
-    }
+    // Gauge shifts affect only the restored-network check, never the next seed.
+    VertexPressures restoredPressures = fullNodeVertexPressures;
 
     if (aggregate.hasAnchorTarget) {
         double meanG0 = 0.0;
@@ -196,17 +184,7 @@ PressureFallbackSolver::FallbackOuterAction PressureFallbackSolver::evaluateFall
         }
     }
 
-    state.prevPressureMap.clear();
-    const auto& vrB2 = g.vertices();
-    for (auto v : vrB2) {
-        const auto& node = g[v];
-        if (node.calc_p) {
-            size_t idx = vToParamIdxFull[v];
-            state.prevPressureMap[node.key] = fullNodePressures[idx];
-        } else {
-            state.prevPressureMap[node.key] = node.current_p;
-        }
-    }
+    state.prevPressureMap = flowEval_.toPressureMap(fullNodeVertexPressures);
 
     // 停止判定は「前回の復元後コスト」と「今回の復元後コスト」のみ。
     const double currNetworkCostOuter = restoredNetworkCost;
