@@ -4,7 +4,59 @@
 
 using namespace aircon_test;
 
+// Both the coupled duct row and the outer control use the same W limit.
+static void checkRatingFallback() {
+    VertexProperties node{};
+    auto& spec = node.aircon_spec.emplace();
+    spec.Q.cooling.rtd = 3.5;
+    spec.Q.cooling.mid = 1.8;
+    for (double maxKW : {0., -1., std::numeric_limits<double>::infinity()}) {
+        spec.Q.cooling.max = maxKW;
+        std::string source;
+        const auto limit = aircon::capacity::resolveMaxHeatCapacity(node, OperationMode::Cooling, &source);
+        const auto duct = aircon::capacity::ductRatings(spec, "cooling");
+        expectTrue(limit == 3500. && source == "Q.cooling.rtd" && duct.maximum == *limit,
+                   "nonpositive or nonfinite maximum must fall back to rated W in both paths");
+    }
+    spec.Q.cooling.rtd.reset();
+    const auto duct = aircon::capacity::ductRatings(spec, "cooling");
+    expectTrue(duct.maximum == 1800. && !duct.validRange(),
+               "mid can bound duty but cannot replace rated flow data");
+    spec.Q.cooling.mid.reset();
+    expectTrue(!aircon::capacity::resolveMaxHeatCapacity(node, OperationMode::Cooling) &&
+               aircon::capacity::ductRatings(spec, "cooling").maximum == 0.,
+               "no usable equipment ceiling");
+}
+
+static void checkCapacityExpansion(OperationMode mode, bool retry) {
+    const bool heating = mode == OperationMode::Heating;
+    const double set = heating ? 40. : 10.;
+    VertexProperties node{};
+    node.key = "AC";
+    node.in_node = "inlet";
+    node.set_node = "remote";
+    node.current_pre_temp = set;
+    aircon::capacity::CapacityBracketMap brackets;
+    if (retry) brackets[node.key] = {set, set, true, true, -1., 2., true};
+    std::ostringstream log;
+    bool adjusted = false;
+    aircon::capacity::applyExceededCapacityAdjustment(node.key, node, mode, heating ? 10. : 40.,
+        .1, 500., 900., brackets, log, adjusted);
+    const auto& b = brackets.at(node.key);
+    expectTrue(adjusted && b.tLow == (heating ? 0. : set) && b.tHigh == (heating ? set : 50.) &&
+               node.current_pre_temp == (heating ? 20. : 30.), "expand away from excess in 10, 20, 40 K steps");
+    expectTrue(!b.finalVerificationPending && !b.responsePending && b.interpolate == retry,
+               "new interval keeps only the interpolation policy");
+    if (retry) expectTrue(std::isnan(b.residualLow) && std::isnan(b.residualHigh),
+                          "old endpoint residuals cannot seed the next secant");
+}
+
 int main() {
+    checkRatingFallback();
+    for (auto mode : {OperationMode::Heating, OperationMode::Cooling}) {
+        checkCapacityExpansion(mode, false);
+        checkCapacityExpansion(mode, true);
+    }
     {
         AirconSpec spec{};
         spec.Q.cooling.rtd = 3.5;
