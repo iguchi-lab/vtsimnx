@@ -6,7 +6,7 @@
 
 ## 教材
 
-第0章〜第7章の全8章に対応します。第1〜4章を順に学ぶ場合は教材02（Newton法）→03（Gauss–Newton法・LM法）→04（PTX行列）→01（MCP）の順に進みます。
+第0章〜第7章に対応する基礎教材8本と、熱・水分連成と結露MCPの発展教材1本を収録します。第1〜4章を順に学ぶ場合は教材02（Newton法）→03（Gauss–Newton法・LM法）→04（PTX行列）→01（MCP）の順に進みます。
 
 | 番号 | 教材 | 学ぶこと | Colab |
 |---|---|---|---|
@@ -18,6 +18,7 @@
 | 05 | [線形方程式](05_linear_algebra.ipynb) | 熱・湿気の行列を組み立て、分解・縮約・応答と反復収束を検算する | [開く](https://colab.research.google.com/github/iguchi-lab/vtsimnx/blob/main/tutorials/math_solver/05_linear_algebra.ipynb) |
 | 06 | [反復法と一次元の求根](06_fixed_point.ipynb) | 緩和と収束予測、室圧の求根、ファンの周期的な往復を調べる | [開く](https://colab.research.google.com/github/iguchi-lab/vtsimnx/blob/main/tutorials/math_solver/06_fixed_point.ipynb) |
 | 07 | [時間積分](07_time_integration.ipynb) | 後退Euler法の刻み幅と精度、濃度の行列指数とKrylov法を比較する | [開く](https://colab.research.google.com/github/iguchi-lab/vtsimnx/blob/main/tutorials/math_solver/07_time_integration.ipynb) |
+| 08 | [熱・水分連成と結露MCP](08_condensation_coupling_mcp.ipynb) | 全熱回路の結露感度、縮約Jacobian、複数結露面と乾湿境界、解析微分・独立収支を検証する | [開く](https://colab.research.google.com/github/iguchi-lab/vtsimnx/blob/main/tutorials/math_solver/08_condensation_coupling_mcp.ipynb) |
 
 教材01は外気温・室間熱コンダクタンス・暖冷房能力、教材02は外気側圧力・開口面積・密度・初期室圧、教材03はそれらとLMの初期減衰、教材04は発熱と初期温度、教材05は室間熱コンダクタンス、教材06は初期温度と緩和係数を変更できます。パラメータセルの編集で条件を変えられます。教材01は任意のスライダー操作にも対応しています。表・図・実行検証結果を保存しているので、再計算前にも内容を読めます。
 
@@ -62,6 +63,10 @@
 
 [第7章](../../docs/math/07_time_integration.md)に対応します。後退Euler法の刻み幅と精度、濃度の行列指数とKrylov法を比較する実験です。
 
+### 教材08：熱・水分連成と結露MCP
+
+[PTX行列](../../docs/math/03_ptx.md)、[混合相補性問題](../../docs/math/04_complementarity.md)、[線形方程式](../../docs/math/05_linear_algebra.md)を横断する発展教材です。[Issue #910の結露感度の提案](https://github.com/iguchi-lab/vtsimnx/issues/910#issuecomment-8115769911)を基に、二節点の局所応答0.2042 Kと全回路応答0.6682 Kから、温度依存潜熱、複数面の結露、乾湿境界、射影型Newton法へ進みます。物性は教材用近似であり、製品のPTXや物性式の移植ではありません。
+
 ## 実行方法
 
 ColabのCPUランタイムで「すべてのセルを実行」してください。**vtsimNX本体、engine、APIキー、気象ファイル、Driveのマウントは不要**です。科学計算にはNumPy、SciPy、pandas、Matplotlib、IPythonを使います。スライダー用のipywidgetsがなくても、パラメータセルの編集で同じ実験ができます。
@@ -75,7 +80,7 @@ python -m jupyterlab
 
 ## 検証と適用範囲
 
-2026年12月27日（日本時間）、Google Colabのブラウザ画面で全8教材の「すべてのセルを実行」を行い、**72/72コードセル**が完了しました。数式の描画を確認し、主な表・グラフと計算値を照合しました。教材内で意図的に扱う未収束例や入力エラーは、セルの実行失敗には含めていません。
+2026年12月27日（日本時間）、Google Colabのブラウザ画面で基礎教材00〜07の全8教材の「すべてのセルを実行」を行い、**72/72コードセル**が完了しました。数式の描画を確認し、主な表・グラフと計算値を照合しました。教材内で意図的に扱う未収束例や入力エラーは、セルの実行失敗には含めていません。
 
 | 教材 | 完了セル数 | Python 3 ランタイム | 検証記録 |
 |---|---:|---|---|
@@ -141,3 +146,12 @@ python -m jupyterlab
 ### 教材07：時間積分
 
 2026年12月27日にPythonで全6コードセルを実行し、図4枚を保存しました。[検証記録](07_time_integration_validation.json)
+
+### 教材08：熱・水分連成と結露MCP
+
+- 2026年12月27日（日本時間）、Pythonの同一プロセスIPythonカーネルで全14コードセルを実行し、表と図6枚を保存しました。Google Colabサービス上での実行確認は未実施です。
+- 二節点の指定値、全系MCPとSchur補の補正、全列解析微分と数値微分、乾湿境界の左右微分を照合しました。
+- 固定seedの100合成条件すべてで収束と熱・水分・相補性の独立収支を確認し、うち12条件では乾湿列挙解と全系MCPも比較しました。
+- 全回路感度・局所感度・対角感度の比較は同じ物理式と停止許容値で行います。反復回数・小規模な計算時間から製品の高速化率は主張しません。
+- [実行検証の数値・ハッシュ・適用範囲](08_condensation_coupling_mcp_validation.json)を参照してください。既存00〜07のColab検証記録はこの教材の実行確認を含みません。
+

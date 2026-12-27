@@ -1,0 +1,66 @@
+{
+  "local_temperature_rise_K": 0.2041666666666667,
+  "whole_network_temperature_rise_K": 0.668181818181818,
+  "temperature_rise_node2_K": 0.5568181818181815,
+  "main_solution_d_mg_s": [
+    5.933778078263073,
+    1.373924269044975
+  ],
+  "main_solution_T_degC": [
+    13.762802947117507,
+    17.250672176791838
+  ],
+  "main_solution_X_g_kg": 12.782049608781993,
+  "method_comparison": [
+    {
+      "method": "exact",
+      "iterations": 4,
+      "residual_evals": 9,
+      "wall_ms_illustrative": 2.934131000074558,
+      "max_d_difference": 0.0,
+      "final_projection": 2.5091040356528538e-14
+    },
+    {
+      "method": "local",
+      "iterations": 131,
+      "residual_evals": 265,
+      "wall_ms_illustrative": 80.40760199946817,
+      "max_d_difference": 2.2530866061742927e-11,
+      "final_projection": 9.472000961352478e-11
+    },
+    {
+      "method": "diagonal",
+      "iterations": 41,
+      "residual_evals": 85,
+      "wall_ms_illustrative": 13.702624004508834,
+      "max_d_difference": 1.8809842572409252e-11,
+      "final_projection": 4.7085668697377514e-11
+    }
+  ],
+  "synthetic_cases": 100,
+  "synthetic_max_iterations": 5,
+  "max_total_heat_residual_W": 1.4210854715202004e-13,
+  "max_moisture_residual_kg_s": 1.6940658945086007e-20,
+  "max_reduced_Jacobian_FD_error": 1.4007545123817522e-10,
+  "max_branch_reference_difference": 1.7399415241925453e-12,
+  "max_full_MCP_difference": 8.186784583585904e-13,
+  "boundary_Xin_first_g_kg": 7.127884724107162,
+  "boundary_Xin_second_g_kg": 11.796085354944337,
+  "checks_passed": 8,
+  "execution_record": {
+    "engine": "IPython ipykernel InProcessKernelManager (no network sockets)",
+    "executed_at_jst": "2026-12-27T22:32:12.695452+09:00",
+    "all_code_cells_executed": 14,
+    "elapsed_seconds": 5.9867124290030915,
+    "colab_service_execution": false
+  },
+  "base_commit": "90619898dfe18caa1a46fe334b73047b79d9171e",
+  "source_issue": "https://github.com/iguchi-lab/vtsimnx/issues/910#issuecomment-8115769911",
+  "notebook_sha256": "311dd5d343e34407542595bf1fedbf3e7cb5304ecad55ee92f0b69072ab85617",
+  "code_cells": 14,
+  "figures": 6,
+  "all_assertions_passed": true,
+  "Colab_browser_execution": false,
+  "scope": "Independent synthetic steady thermal network with shared air moisture and condensation; no product solver changes.",
+  "limits": "No pressure solve, freezing, condensate storage, re-evaporation or annual product verification. Timing is illustrative Python timing only."
+}
