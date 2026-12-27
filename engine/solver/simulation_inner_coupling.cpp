@@ -594,7 +594,7 @@ beta_coupling::TrialMode selectInnerTrialMode(InnerCouplingContext& ctx, std::si
     // owns its outlet boundary, and X alone is downstream of sensible PT.
     if (initial) return mode;
     if (mode.automatic() && ctx.metrics && ctx.metrics->lastCoupled &&
-        (boundary=="onoff" || boundary=="flow")) return mode;
+        (boundary=="onoff" || boundary=="flow" || boundary=="condensation")) return mode;
     if (!mode.moist()) return beta_coupling::TrialMode{};
     if (ctx.constants.logVerbosity > 0)
         ctx.logs << "[beta-coupling] retry moist " << boundary << '\n';
@@ -850,12 +850,14 @@ void runInnerCoupling(InnerCouplingContext& ctx,
                        ctx.thermal.getGraph(), trial->dominant, trial->signedChange, state.passTemperatureAlpha);
         if (finishCouplingTrial(ctx, state, observer, eval, hrvSettled, humidityActive,
                                 rawHumidityChange, minCouplingIters, logEnabled)) break;
-        // A mandatory second pass still checks water and control boundaries.
-        // Keep the accepted P/T only when the independent water solve agreed.
-        if (hvacSolved && mode.moist() && !state.refinePressure) {
-            if (coupledIter < minCouplingIters && delta.firstPassExact && hrvSettled && !ctx.refreshDuctLimit)
-                history.reuseTransportState = true;
-            else state.newton = detail::InnerCouplingState::NewtonTrial::Ready;
+        // Keep sequential recovery after rejection or pressure refinement.
+        // Otherwise a changed thermal boundary needs a fresh coupled solve.
+        if (!hvacSolved || state.refinePressure) continue;
+        if (mode.moist() && coupledIter < minCouplingIters && delta.firstPassExact &&
+            hrvSettled && !ctx.refreshDuctLimit) {
+            history.reuseTransportState = true;
+        } else if (mode.moist() || (mode.automatic() && !history.reuseTransportState)) {
+            state.newton = detail::InnerCouplingState::NewtonTrial::Ready;
         }
     }
 }
