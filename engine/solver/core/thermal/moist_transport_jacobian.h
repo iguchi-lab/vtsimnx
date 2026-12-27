@@ -23,6 +23,18 @@ inline TransportLinearization linearizeFixedCp(double sourceT, double targetT,
     return {mass*dh, dh, -mass*cp, mass*cp, 0., 0.};
 }
 
+// PT fan command at fixed X uses actual inlet volume, while the common
+// flow columns carry dm. For a running intake m = rho_in * V, hence
+// dV = dm/rho_in + V*dTin/Tabs. A prescribed volume uses constant rho0.
+inline TransportLinearization linearizeVolumeSensible(double inlet, double outlet, double volume,
+                                                      double densityRatio, bool upwindMass) {
+    constexpr double rho0 = archenv::DENSITY_DRY_AIR;
+    auto heat = linearizeFixedCp(inlet, outlet, volume, rho0 * archenv::SPECIFIC_HEAT_AIR);
+    heat.dMass /= rho0 * densityRatio;
+    if (upwindMass) heat.dSourceT += heat.residualW / (inlet + 273.15);
+    return heat;
+}
+
 // Sensible duty at mean humidity, with independent inlet and outlet X.
 inline TransportLinearization linearizeSensible(double sourceT, double sourceX,
                                                 double targetT, double targetX, double mass) {
