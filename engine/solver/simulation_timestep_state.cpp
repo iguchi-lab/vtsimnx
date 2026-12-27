@@ -5,7 +5,6 @@
 
 #include "aircon/aircon_controller.h"
 #include "aircon/aircon_airflow.h"
-#include "aircon/aircon_network_utils.h"
 #include "simulation_runner.h"
 #include "simulation_context.h"
 #include <utility>
@@ -192,30 +191,16 @@ void advanceTimestep(TimestepStateUpdater& state,
         const bool eligible = automatic && constants.pressureCalc && constants.temperatureCalc &&
                               !constants.moistEnthalpyEnabled;
         State bucket = State::Idle;
-        bool oppositeStart = false;
         if (eligible) {
             for (const auto& key : airconController.getAirconKeys()) {
                 const auto& unit = thermalNetwork.getNode(key);
                 if (!unit.on) continue;
                 if (aircon::airflow::isDuctCentralModel(unit)) { bucket = State::Duct; break; }
                 bucket = bucket == State::Idle ? State::Single : State::Multiple;
-                // A scheduled start presets ON even when the room is already
-                // on the opposite side of the setpoint. Route the whole step
-                // to ordinary control, without changing the ON/OFF decision.
-                double room = 0.;
-                if (unit.model == "RAC" && unit.in_node == unit.set_node &&
-                    unit.control_mode == AirconControlMode::TemperaturePriority &&
-                    aircon::network_utils::tryGetTempFromThermalNetwork(thermalNetwork, unit.set_node, room)) {
-                    const double delta = room - unit.current_pre_temp;
-                    const double tol = effectiveAirconTemperatureToleranceK(constants);
-                    if ((unit.current_mode == AirconRequestedMode::Heating && delta > tol) ||
-                        (unit.current_mode == AirconRequestedMode::Cooling && delta < -tol))
-                        oppositeStart = true;
-                }
             }
         }
         const bool ductNewton = bucket == State::Duct && aircon::airflow::ductNewtonEnabled();
-        const bool selected = eligible && !oppositeStart && state.selector.choose(bucket, ductNewton);
+        const bool selected = eligible && state.selector.choose(bucket, ductNewton);
         stepMetrics.autoNewton = selected;
         try {
             Context ctx{ventNetwork, thermalNetwork, humidityNetwork, contaminantNetwork,
@@ -232,7 +217,6 @@ void advanceTimestep(TimestepStateUpdater& state,
             const char* outcome = "ineligible";
             if (eligible) {
                 if (bucket == State::Duct && !ductNewton) outcome = "duct_sequential";
-                else if (oppositeStart) outcome = "rac_opposite_start";
                 else if (!selected) outcome = "cooldown";
                 else if (!stepMetrics.autoAttempted) outcome = "not_attempted";
                 else if (stepMetrics.autoSolved) outcome = "accepted";
