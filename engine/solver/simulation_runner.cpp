@@ -1,6 +1,7 @@
 #include "core/coupling_options.h"
 #include "simulation_data_profile.h"
 #include "simulation_runner.h"
+#include "simulation_acceptance.h"
 
 #include "aircon/aircon_airflow.h"
 #include "aircon/aircon_controller.h"
@@ -52,166 +53,6 @@ std::uint64_t airconStateSignature(const ThermalNetwork& thermal) {
     return h;
 }
 
-// 受理検査で得た欠損量。検査に合格した状態のログを、同じ状態に対して検査を
-// 再実行せずに後から出すために保持する。
-struct AcceptedStateSummary {
-    double thermalMaxW = 0.0;
-    double thermalDefectK = 0.0;
-    double humidityDefectKgKg = 0.0;
-    double latentDefectW = 0.0;
-    double humidityRelativeResidual = 0.0;
-};
-
-void logAcceptedStateSummary(simulation::Context& ctx, const AcceptedStateSummary& summary) {
-    if (ctx.constants.logVerbosity <= 0) return;
-    std::ostringstream message;
-    message << "最終状態整合: thermal_max_W=" << summary.thermalMaxW
-            << ", thermal_defect_K=" << summary.thermalDefectK
-            << ", humidity_defect_kgkg=" << summary.humidityDefectKgKg
-            << ", latent_defect_W=" << summary.latentDefectW
-            << ", humidity_relative_residual=" << summary.humidityRelativeResidual;
-    writeDomainLog(ctx.logs, "受入検査", message.str());
-}
-
-// Reassemble transport from the accepted graph, independent of solver scratch.
-// Recompute the normalized defect and the scaled residual from the final
-// graph. HRV outlets obey a mixing equation, not a room inventory equation.
-std::pair<double,double> humidityRowError(const Graph& graph, const HumidityNetworkTerms& terms,
-                                          Vertex v, double dt, double explained) {
-    const auto mix = terms.boundaryMix.find(v);
-    if (mix != terms.boundaryMix.end()) {
-        double error = graph[v].current_x;
-        for (const auto& [from, weight] : mix->second)
-            error -= weight * graph[from].current_x;
-        return {std::abs(error), error};
-    }
-    const double capacity = graph[v].effectiveMoistureCapacity();
-    double diagonal = capacity / dt + terms.outSum[v];
-    for (const auto& link : terms.moistureLinks[v]) diagonal += link.second;
-    return {std::abs(explained) / std::max(diagonal, 1e-30),
-            explained * core::humidity::waterRowScale(capacity, dt)};
-}
-
-bool acceptedHumidityConverged(simulation::Context& ctx, const TimestepInitialState& initial,
-                               AcceptedStateSummary& summary) {
-    const auto& graph = ctx.thermal.getGraph();
-    auto& workspace = ctx.humidity.evaluationWorkspace();
-    auto& terms = workspace.terms;
-    auto& water = workspace.balance;
-    double& waterDefect = summary.humidityDefectKgKg;
-    double& waterRelativeResidual = summary.humidityRelativeResidual;
-    ctx.humidity.buildStepTerms(static_cast<const ThermalNetwork&>(ctx.thermal).nodeStateView(),
-                                ctx.ventilation, terms, core::humidity::useDryRecoveryRows(ctx.constants));
-    core::humidity::evaluateMoistureBalanceTerms(
-        graph, terms, initial.humidityX, ctx.constants.timestep, water);
-    const auto& linear = ctx.humidity.humiditySolverContext();
-    if (!terms.updateVertices.empty() &&
-        (!linear.factorized || terms.updateVertices != linear.updateVertices)) return false;
-    // Ideal-room-load set nodes carry a moisture residual equal to the
-    // ideal AC sink S_ac = -required_moisture_kg_s. Explain it before
-    // accepting the coupled state. Collect once; a nested vertex scan is N².
-    const auto idealRemovalBySetKey = aircon::humidity_control::idealRemovalByRoom(
-        graph, ctx.thermal.humidityObservationNodes().idealUnits);
-    auto idealRemovalAt = [&](Vertex roomV) -> double {
-        if (idealRemovalBySetKey.empty()) return 0.0;
-        auto it = idealRemovalBySetKey.find(graph[roomV].key);
-        return it == idealRemovalBySetKey.end() ? 0.0 : it->second;
-    };
-
-    double residualSquared = 0.0;
-    for (auto v : terms.updateVertices) {
-        if (couplingHumidityUnphysical(graph[v].current_x)) return false;
-        const auto [defect, scaled] = humidityRowError(graph, terms, v, ctx.constants.timestep,
-                                                       water.residual[v] + idealRemovalAt(v));
-        if (!std::isfinite(defect)) return false;
-        waterDefect = std::max(waterDefect, defect);
-        residualSquared += scaled * scaled;
-    }
-    // This is an absolute humidity defect; the linear solver tolerance is
-    // a dimensionless relative residual and must not be mixed with it.
-    const double tolerance = couplingHumidityTol(ctx.constants);
-    if (waterDefect > tolerance) {
-        writeDomainLog(ctx.logs, "受入検査", "水分収支未達: normalized=" + std::to_string(waterDefect));
-        return false;
-    }
-    if (!terms.updateVertices.empty()) {
-        waterRelativeResidual = core::humidity::relativeResidual(std::sqrt(residualSquared), linear.rhs.norm());
-        const double linearTolerance = core::humidity::linearTolerance(ctx.constants.humiditySolverTolerance);
-        if (!std::isfinite(waterRelativeResidual) || waterRelativeResidual > linearTolerance) {
-            std::ostringstream message;
-            message << "最終水分収支未達: relative=" << waterRelativeResidual
-                    << ", tolerance=" << linearTolerance;
-            writeDomainLog(ctx.logs, "受入検査", message.str());
-            return false;
-        }
-    }
-    return true;
-}
-
-bool acceptedLatentConverged(simulation::Context& ctx, const SeparatedHeatSources& heatSources,
-                             AcceptedStateSummary& summary) {
-    auto& workspace = ctx.humidity.evaluationWorkspace();
-    auto& raw = workspace.latentHeat;
-    double& latentDefect = summary.latentDefectW;
-    evaluatePhaseChangeHeat(ctx.thermal.getGraph(), workspace.balance, raw,
-                            ctx.constants.moistEnthalpyEnabled ? &workspace.terms : nullptr);
-    for (size_t i = 0; i < raw.size(); ++i) {
-        const double defect = std::abs(raw[i] - heatSources.humidityLatent[i]);
-        const double tolerance = simulation::detail::couplingLatentTolW(
-            ctx.constants, std::max(std::abs(raw[i]), std::abs(heatSources.humidityLatent[i])));
-        if (!std::isfinite(defect) || defect > tolerance) return false;
-        latentDefect = std::max(latentDefect, defect);
-    }
-    return true;
-}
-
-// One acceptance gate for the state that will be exported. A small update or
-// an earlier successful sub-solve is not a substitute for these residuals.
-// 合格時のみ summaryOut に欠損量を書く（ログ出力は logAcceptedStateSummary で行う）。
-bool acceptedStateConverged(simulation::Context& ctx,
-                             const TimestepInitialState& initial,
-                             const SeparatedHeatSources& heatSources,
-                             const CoupledStepData& step,
-                             AcceptedStateSummary* summaryOut = nullptr) {
-    simulation::data_profile::Timer dataTimer(simulation::data_profile::Phase::Convergence);
-    if (step.controlOnly) return false;
-    const auto& flows = step.flowRates;
-    if (ctx.constants.pressureCalc && !ctx.ventilation.getLastPressureConverged()) return false;
-    auto& graph = ctx.thermal.getGraph();
-    double thermalDefectK = 0.0;
-    if (ctx.constants.temperatureCalc) {
-        if (anyUnphysicalCalcTemperature(graph)) return false;
-        // 熱収支は水分と同じく対角係数で正規化した欠損を、連成の温度許容で判定する。
-        // The humidity solve changes enthalpy after the thermal solve.
-        // Refine only final acceptance, preserving stricter user settings.
-        const double requested = couplingTemperatureTol(ctx.constants);
-        const double temperatureTol = ctx.constants.moistEnthalpyEnabled
-            ? std::min(requested, 1e-5) : requested;
-        if (!ThermalSolverLinearDirect::validateCurrentState(
-                ctx.thermal, ctx.constants, temperatureTol, ctx.logs, &thermalDefectK)) {
-            std::ostringstream message;
-            message << "熱の受理検査不合格: defect_K=" << thermalDefectK << ", tolerance_K=" << temperatureTol
-                    << ", thermal_max_W=" << ctx.thermal.getLastThermalMaxBalance();
-            writeDomainLog(ctx.logs, "受入検査", message.str());
-            return false;
-        }
-    }
-    AcceptedStateSummary summary;
-    if (ctx.constants.humidityCalc && !acceptedHumidityConverged(ctx, initial, summary)) return false;
-    if (simulation::latentCouplingActive(ctx.constants) &&
-        !acceptedLatentConverged(ctx, heatSources, summary)) return false;
-    if (ctx.constants.temperatureCalc) {
-        const auto tol = ctx.constants.humidityCalc
-            ? std::optional<double>{couplingHumidityTol(ctx.constants)} : std::nullopt;
-        if (!ctx.aircon.checkAcceptedState(ctx.thermal, flows, tol, ctx.logs)) return false;
-    }
-    if (summaryOut) {
-        summary.thermalMaxW = ctx.thermal.getLastThermalMaxBalance();
-        summary.thermalDefectK = thermalDefectK;
-        *summaryOut = summary;
-    }
-    return true;
-}
 } // namespace
 
 namespace { struct RetryWithoutEarlyStop {}; }
@@ -713,11 +554,10 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
             }
             // 同一状態の受理検査は 1 回だけ行う。advanceHumidityAirflowSearch が false の
             // ときは熱・湿気・換気の状態を変えないため、この結果をそのまま最終判定に使う。
-            AcceptedStateSummary acceptedSummary;
             // A changed control already restarted the loop above. If ON
             // was held, reuse the ordinary unchanged-boundary retry.
-            stateAcceptanceRejected = !acceptedStateConverged(
-                ctx, initial, heatSources, step, &acceptedSummary);
+            const auto accepted = evaluateAcceptedState(ctx, initial, heatSources, step);
+            stateAcceptanceRejected = !accepted;
             if (stateAcceptanceRejected) {
                 recordPass("acceptance_rejected");
                 continue;
@@ -730,7 +570,7 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
                 recordPass("humidity_search");
                 continue;
             }
-            // 熱の合否は acceptedStateConverged（validateCurrentState）が温度欠損で判定済み。
+            // 熱の合否は evaluateAcceptedState（validateCurrentState）が温度欠損で判定済み。
             // 状態は変わっていないので再検査せず、ログだけ出す。
             if (condensation && condensation->advance(ctx.thermal.getGraph(), ctx.constants.timestep, heatSources.scheduled)) {
                 acceptedLatent = heatSources.humidityLatent;
@@ -745,7 +585,7 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
                 recordPass("room_condensation");
                 continue;
             }
-            logAcceptedStateSummary(ctx, acceptedSummary);
+            logAcceptedStateSummary(ctx, *accepted);
 
             recordPass("accepted");
             outerLoopConverged = true;

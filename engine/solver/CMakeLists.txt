@@ -102,6 +102,7 @@ set(ARCHENV_SOURCES
 )
 
 set(MAIN_SOURCES
+    simulation_acceptance.cpp
     simulation_runner.cpp
     simulation_runner_helpers.cpp
     simulation_coupled_step.cpp

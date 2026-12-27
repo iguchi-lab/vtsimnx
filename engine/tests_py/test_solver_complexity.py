@@ -17,6 +17,7 @@ INNER = "simulation_inner_coupling.cpp"
 SPARSE = "core/thermal/thermal_direct_solve.cpp"
 FLOW = "aircon/aircon_airflow.cpp"
 COIL = "core/humidity/coil_boundary.h"
+ACCEPTANCE = "simulation_acceptance.cpp"
 RUNNER = "simulation_runner.cpp"
 CAPACITY = "aircon/aircon_controller_capacity.cpp"
 # ファイル、定義の先頭、分岐数+1、関数本体を含む最大深さ
@@ -94,9 +95,10 @@ LIMITS = [
     (COIL, "inline std::vector<CoilBoundary> wetCoilProposals", 11, 2),
     (COIL, "inline bool wetCoilCandidate", 10, 1),
     (COIL, "inline bool validWetCoilOutlets", 12, 2),
-    (RUNNER, "bool acceptedStateConverged", 17, 3),
-    (RUNNER, "bool acceptedHumidityConverged", 17, 3),
-    (RUNNER, "bool acceptedLatentConverged", 5, 2),
+    (ACCEPTANCE, "std::optional<AcceptedStateSummary> evaluateAcceptedState", 14, 3),
+    (ACCEPTANCE, "bool acceptedThermalConverged", 4, 2),
+    (ACCEPTANCE, "bool acceptedHumidityConverged", 17, 3),
+    (ACCEPTANCE, "bool acceptedLatentConverged", 5, 2),
     (RUNNER, "static void resetAttemptMetrics", 4, 1),
     (RUNNER, "static void runTimestepAttempt", 48, 5),
     (RUNNER, "static void initializeAttemptHeatSources", 3, 2),
