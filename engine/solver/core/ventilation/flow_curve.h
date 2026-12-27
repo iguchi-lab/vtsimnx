@@ -69,7 +69,7 @@ inline OpeningPressureDrop invertOpeningFlow(double flow, double coefficient) {
     return {normalizedFlow * std::abs(normalizedFlow), 2.0 * std::abs(normalizedFlow) / coefficient};
 }
 
-struct GapFlow {
+struct FlowLinearization {
     double flow;
     double derivative;
 };
@@ -87,7 +87,7 @@ struct GapCurve {
 
     // |Q| = a|dp|^(1/n) gives d|Q|/d|dp| = (1/n)|Q|/|dp|, so one pow serves both.
     // Only valid where head.usePowerLaw(), i.e. |dp| >= limit > 0.
-    GapFlow powerLaw(const PressureHead& head) const {
+    FlowLinearization powerLaw(const PressureHead& head) const {
         const double magnitudeFlow = coefficient * std::pow(head.magnitude, exponent);
         return {head.sign() * magnitudeFlow, exponent * magnitudeFlow / head.magnitude};
     }
@@ -101,7 +101,7 @@ struct GapLaw {
 
     explicit GapLaw(const EdgeProperties& edge) : curve(edge), linearSlope(curve.linearSlope()) {}
 
-    GapFlow evaluate(double dp) const {
+    FlowLinearization evaluate(double dp) const {
         const PressureHead head(dp);
         if (head.usePowerLaw()) return curve.powerLaw(head);
         return {linearSlope * dp, linearSlope};
@@ -119,8 +119,7 @@ struct FanCurve {
     double middleSlope;
     double lowPressureSlope;
 
-    // Retain the legacy floating-point evaluation order. The flow path scaled
-    // by reciprocal, while the derivative divided by the smoothing width.
+    // Value and derivatives use the same smoothing weights.
     template<bool ForDerivative>
     static FanCurve at(double dp, const EdgeProperties& edge,
                        double dPressure=1., double dMax=0., double dKnee=0.) {
@@ -128,7 +127,7 @@ struct FanCurve {
         const double width = fanSmoothingWidthPa();
         auto weight = [pressure, width](double threshold) {
             const double delta = pressure - threshold;
-            const double x = ForDerivative ? delta / width : (1.0 / width) * delta;
+            const double x = (1.0 / width) * delta;
             return std::tanh(x);
         };
         const double high = weight(edge.p_max + width);

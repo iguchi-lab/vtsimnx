@@ -88,6 +88,32 @@ int main() {
         expectNear(d_ana, d_num, 1e-6, "gap: Jacobian matches numeric derivative");
     }
 
+    // A non-reference coefficient density must use the same branch law in
+    // the pressure residual, joint Newton evaluation and analytic derivative.
+    {
+        using FlowCalculation::FlowLaw;
+        EdgeProperties e{};
+        e.alpha = 0.65;
+        e.area = 0.02;
+        e.k_total = 3.0;
+        const double eps = ventilation::flow_curve::pressureLinearLimitPa();
+        for (const auto law : {FlowLaw::SimpleOpening, FlowLaw::PressureLoss}) {
+            for (double rho : {0.9, 1.4}) {
+                for (double dp : {-8.0, -0.5 * eps, 0.5 * eps, 8.0}) {
+                    const auto value = FlowCalculation::evaluateFlow<true>(dp, e, law, rho);
+                    auto flow = [&](double p) {
+                        return FlowCalculation::calculateUnifiedFlow(p, e, law, rho);
+                    };
+                    expectTrue(value.flow == flow(dp), "joint flow equals residual-only flow");
+                    const double h = std::abs(dp) * 1e-4;
+                    const double numeric = (flow(dp + h) - flow(dp - h)) / (2.0 * h);
+                    expectNear(value.derivative, numeric, std::abs(numeric) * 1e-7,
+                               "joint pressure derivative at non-reference density");
+                }
+            }
+        }
+    }
+
     // -----------------------------
     // gap: precomputed GapLaw matches the per-call flow / Jacobian on both pieces
     // -----------------------------
