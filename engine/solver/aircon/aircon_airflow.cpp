@@ -43,6 +43,31 @@ inline std::optional<double> readSpecPositive(const nlohmann::json& spec,
 
 namespace aircon::airflow {
 
+std::optional<double> designFlowM3s(const VertexProperties& unit, OperationMode mode) {
+    const auto* spec = unit.getAirconSpec();
+    // Standalone airflow callers can supply raw JSON without a parsed node.
+    if (!spec) return readSpecPositive(unit.ac_spec, "V_inner", modeKey(mode), "dsgn");
+    if (!spec->V_inner) return std::nullopt;
+    const auto v = spec->V_inner->getValue(modeKey(mode), "dsgn");
+    if (!v || !(*v > 0.) || !std::isfinite(*v)) return std::nullopt;
+    return v;
+}
+
+std::optional<std::size_t> ratedIntakeIndex(const Graph& graph, const VertexProperties& unit) {
+    std::optional<std::size_t> intake;
+    const auto& edges = graph.edges();
+    for (std::size_t k = 0; k < edges.size(); ++k) {
+        const auto e = edges[k];
+        if (graph[graph.target(e)].key != unit.key) continue;
+        const auto& fan = graph[e];
+        if (intake || graph[graph.source(e)].key != unit.in_node ||
+            fan.type != "fan" || fan.subtype != "aircon" || !fan.fan_curve_rated ||
+            !(fan.q_max_rated > 0.) || !(fan.p_max_rated > 0.)) return std::nullopt;
+        intake = k;
+    }
+    return intake;
+}
+
 bool isDuctCentralModel(const VertexProperties& nodeProps) {
     return toLowerCopy(nodeProps.model) == "duct_central";
 }
@@ -155,9 +180,9 @@ bool updateDuctCentralFanAffinity(VentilationNetwork& ventNetwork,
     if (fans.empty()) return false;
     if (fanPresent) *fanPresent = true;
 
-    const auto vDsgn = readSpecPositive(nodeProps.ac_spec, "V_inner", modeKey(operationMode), "dsgn");
+    const auto vDsgn = designFlowM3s(nodeProps, operationMode);
     double lambda = 0.0;
-    if (vDsgn && *vDsgn > 0.0) {
+    if (vDsgn) {
         lambda = std::clamp(std::max(0.0, targetFlowM3s) / *vDsgn, 0.0, 1.0);
     }
 
@@ -361,7 +386,7 @@ EdgeProperties* singleSpeedTrialFan(Graph& g, const VertexProperties& n) {
 
 double minimumProcessHeatW(const VertexProperties& node, OperationMode mode) {
     const auto* spec = node.getAirconSpec();
-    return spec ? onoff::resolveMinProcessHeatW(spec->getMinProcess(modeKey(mode))) : 0.;
+    return spec ? capacity::catalogueWatts(spec->getMinProcess(modeKey(mode))) : 0.;
 }
 
 bool retryCoolingFan(VentilationNetwork& ventilation, const Graph& thermal) {
@@ -390,7 +415,7 @@ bool HeatSpeedTrial::correct(VentilationNetwork& ventilation, const Graph& therm
     // Only the first startup trial may reduce a reversed load to the floor.
     if (!aligned && (lateCorrection || !startup || passes || demand == 0.)) return false;
     const auto mode = operationModeFromRequested(n.current_mode);
-    const auto design = readSpecPositive(n.ac_spec, "V_inner", modeKey(mode), "dsgn");
+    const auto design = designFlowM3s(n, mode);
     if (!design) return false;
     const auto basis = selectFlowHeatBasis(n, mode, std::abs(n.required_heat_w), n.current_requested_pre_temp);
     if (basis.heatW != std::abs(n.required_heat_w)) return false;
@@ -544,16 +569,12 @@ std::optional<double> computeTargetFlowFromProcessedHeat(const VertexProperties&
                                                          double minProcessHeatW,
                                                          bool* heldAtMinimum) {
     if (heldAtMinimum) *heldAtMinimum = false;
-    const auto qRtdkW = readSpecPositive(nodeProps.ac_spec, "Q", modeKey(operationMode), "rtd");
-    const auto vDsgn = readSpecPositive(nodeProps.ac_spec, "V_inner", modeKey(operationMode), "dsgn");
-    if (!qRtdkW || !vDsgn) {
-        return std::nullopt;
-    }
-
-    const double qRtdW = (*qRtdkW) * 1000.0;
-    if (!(qRtdW > 0.0)) {
-        return std::nullopt;
-    }
+    const auto* spec = nodeProps.getAirconSpec();
+    const auto mode = modeKey(operationMode);
+    const double qRtdW = capacity::catalogueWatts(spec ? spec->getCapacity(mode)
+        : readSpecPositive(nodeProps.ac_spec, "Q", mode, "rtd"));
+    const auto vDsgn = designFlowM3s(nodeProps, operationMode);
+    if (!qRtdW || !vDsgn) return std::nullopt;
     // 負荷 0 は零負荷風量（既定 0）。正の負荷は原則線形。
     // 最低能力は風量の下限。ON/OFF用のホールドで上限まで固定しない。
     // 生の必要負荷を残し、下限の前後で連続な風量則を使う。

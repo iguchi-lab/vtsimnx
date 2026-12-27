@@ -166,9 +166,6 @@ bool shouldUseRequiredHeat(bool currentlyOn,
                            double requiredHeatW,
                            const RequiredHeatTrust& trust);
 
-// AirconSpec::getMinProcess の戻り [kW] を制御用 W へ。無効なら 0。
-double resolveMinProcessHeatW(std::optional<double> qMinKW);
-
 // 同符号の小負荷だけ最低能力ホールドする（風量下限・Qreq 上書き用。ON/OFF 判定では使わない）。
 // 入る: |Qreq| <= minProcess * kMinProcessHoldRatio（かつデッドバンド超）
 // 維持: previouslyHeld なら同符号でデッドバンド超なら |Qreq| の大きさによらず維持

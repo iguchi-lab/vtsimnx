@@ -9,12 +9,6 @@
 #include "utils/utils.h"
 
 namespace {
-double designFlow(const VertexProperties& node) {
-    const auto& spec = node.ac_spec;
-    if (!spec.contains("V_inner") || !spec["V_inner"].contains("cooling")) return 0.0;
-    return spec["V_inner"]["cooling"].value("dsgn", 0.0);
-}
-
 double currentRatio(const VentilationNetwork& network, const VertexProperties& node,
                     double actualFlow, double design) {
     const auto& graph = network.getGraph();
@@ -130,8 +124,8 @@ bool AirconController::advanceHumidityAirflowSearch(ThermalNetwork& thermal,
         auto& node = thermal.getNode(key);
         if (!aircon::airflow::isDuctCentralModel(node) ||
             !aircon::humidity_control::enabled(node)) continue;
-        const double design = designFlow(node);
-        if (!(design > 0.0) || !std::isfinite(design)) continue;
+        const double design = aircon::airflow::designFlowM3s(node, OperationMode::Cooling).value_or(0.);
+        if (!design) continue;
         auto& search = timestep_.humidityAirflowSearch[key];
         if (search.complete) continue;
         const auto& room = thermal.getNode(node.set_node);

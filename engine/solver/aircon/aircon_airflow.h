@@ -57,10 +57,10 @@ inline bool solvedDuctSetpoint(const VertexProperties& ac) {
            atRequestedSetpoint(ac) && std::isfinite(ac.required_heat_w) && isDuctCentralModel(ac);
 }
 
-inline bool ratedIntakeFan(const EdgeProperties& e) {
-    return e.type=="fan" && e.subtype=="aircon" && e.fan_curve_rated &&
-           e.q_max_rated>0. && e.p_max_rated>0.;
-}
+std::optional<double> designFlowM3s(const VertexProperties& unit, OperationMode mode);
+
+// Position in graph.edges(), matching the Jacobian flow columns, not Edge::id.
+std::optional<std::size_t> ratedIntakeIndex(const Graph& graph, const VertexProperties& unit);
 
 // 還気（in_node -> 空調）と吹出（空調 -> out）の fixed_flow を同じ風量に揃える。
 // 向きはビルダーと同じく、吸込は空調へ入り、吹出は空調から出る（どちらも枝方向に +q）。

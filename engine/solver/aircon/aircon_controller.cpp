@@ -329,7 +329,9 @@ void AirconController::prepareAirflowForSolve(ThermalNetwork& thermalNetwork,
         const bool humidistat = aircon::humidity_control::enabled(node);
         if (!humidistat) warm_.humidityAirflowWarmRatio.erase(key);
         const double current = aircon::network_utils::getAirconProcessFlowRate(*flows, node.in_node, key);
-        if (humidistat && node.on && !timestep_.disableHumidityWarmStart &&
+        const auto coolingDesign = humidistat
+            ? aircon::airflow::designFlowM3s(node, OperationMode::Cooling) : std::nullopt;
+        if (coolingDesign && node.on && !timestep_.disableHumidityWarmStart &&
             warm_.humidityAirflowWarmRatio.count(key)) {
             auto& search = timestep_.humidityAirflowSearch[key];
             if (!search.initialized && !search.seededFromPrevious) {
@@ -349,7 +351,7 @@ void AirconController::prepareAirflowForSolve(ThermalNetwork& thermalNetwork,
                 node.aircon_step.humidity_overcool_hold = false;
                 node.aircon_control_state = node.current_pre_temp > node.current_requested_pre_temp+aircon::tol::kSetpointK
                     ? AirconControlState::CapacityLimited : AirconControlState::SetpointControlled;
-                const double target = search.ratio * node.ac_spec["V_inner"]["cooling"]["dsgn"].get<double>();
+                const double target = search.ratio * *coolingDesign;
                 aircon::airflow::applyDuctCentralTargetFlow(
                     ventNetwork, node, OperationMode::Cooling, target,
                     aircon::airflow::kCandidateFlowTolM3s, aircon::airflow::kCandidateFlowTolM3s);
@@ -372,9 +374,9 @@ void AirconController::prepareAirflowForSolve(ThermalNetwork& thermalNetwork,
             const auto flow = aircon::airflow::computeTargetFlowFromProcessedHeat(node, mode, *qmax, target, 0.0);
             if (!flow) continue;
             target = *flow;
-            if (aircon::humidity_control::enabled(node) && trial != timestep_.humidityAirflowSearch.end() &&
+            if (coolingDesign && trial != timestep_.humidityAirflowSearch.end() &&
                 (trial->second.initialized || trial->second.seededFromPrevious))
-                target = trial->second.ratio * node.ac_spec["V_inner"]["cooling"]["dsgn"].get<double>();
+                target = trial->second.ratio * *coolingDesign;
         }
         aircon::airflow::applyDuctCentralTargetFlow(ventNetwork, node, mode, target,
             aircon::airflow::kFanTrialRatioTol, aircon::airflow::kCircuitFlowTolM3s);
