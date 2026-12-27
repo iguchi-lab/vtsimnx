@@ -30,21 +30,19 @@
 #include <utility>
 
 namespace {
-constexpr double kAirDensity = archenv::DENSITY_DRY_AIR;         // [kg/m^3]
-constexpr double kAirSpecificHeat = archenv::SPECIFIC_HEAT_AIR;   // [J/(kg·K)]
-
-inline double clampHeatCapacity(double value) {
-    if (!std::isfinite(value)) {
-        return 0.0;
-    }
-    return value;
+// Positive duty only in the requested direction. Use the same inlet
+// sample for capacity, latent heat and the power model.
+double sensibleCapacityW(OperationMode mode, double inlet, double outlet, double equivalent) {
+    const double rise = isHeating(mode) ? outlet - inlet : inlet - outlet;
+    if (!(rise > 0.) || !(equivalent > std::numeric_limits<double>::epsilon())) return 0.;
+    const double value = archenv::DENSITY_DRY_AIR * archenv::SPECIFIC_HEAT_AIR * equivalent * rise;
+    return std::isfinite(value) ? value : 0.;
 }
 
 // 設定室から直接吸い込む個別空調（温度優先）で、室温が設定の不要側にあるか。
 // 最短停止時間があると OFF から起動できないので対象にしない。
 bool startsSatisfied(const ThermalNetwork& network, const VertexProperties& unit) {
-    if ((unit.model != "RAC" && unit.model != "CRIEPI") || unit.set_node.empty() ||
-        unit.in_node != unit.set_node ||
+    if (!aircon::capacity::directRoomUnit(unit) || unit.set_node.empty() ||
         unit.control_mode != AirconControlMode::TemperaturePriority ||
         unit.min_on_timesteps.value_or(0) > 0 || unit.min_off_timesteps.value_or(0) > 0) {
         return false;
@@ -186,27 +184,8 @@ double AirconController::calculateHeatCapacity(ThermalNetwork& thermalNetwork,
         return 0.0;
     }
 
-    double flowRate = aircon::network_utils::getAirconProcessFlowRate(flowRates, inNode, airconNode) *
-        aircon::network_utils::getAirconProcessMassFlowRatio(thermalNetwork, inNode, airconNode);
-    if (std::abs(flowRate) <= std::numeric_limits<double>::epsilon()) {
-        return 0.0;
-    }
-
-    // 処理熱量は「暖房/冷房どちらでも +W（大きさ）」として扱う。
-    // - heating: 出口(吹出) > 入口 のときのみ加熱。出口 <= 入口なら 0（加熱していない）。
-    // - cooling: 入口 > 出口 のときのみ除熱。入口 <= 出口なら 0。
-    // モードと逆の向きの温度差は 0 とする。abs のみで正にするのは、熱ソルバが極端な設定で
-    // 出口温度が暴れたときに巨大な処理熱量にならないようにするため。
-    double deltaT = 0.0;
-    if (isHeating(parseOperationModeOrDefaultCooling(mode))) {
-        deltaT = outletTemp - inletTemp;
-        if (deltaT <= 0.0) return 0.0;
-    } else {
-        deltaT = inletTemp - outletTemp;
-        if (deltaT <= 0.0) return 0.0;
-    }
-    double heatCapacity = kAirDensity * kAirSpecificHeat * std::abs(flowRate) * deltaT;
-    return clampHeatCapacity(heatCapacity);
+    const auto flow = aircon::network_utils::processFlow(thermalNetwork, inNode, airconNode, &flowRates);
+    return sensibleCapacityW(parseOperationModeOrDefaultCooling(mode), inletTemp, outletTemp, flow.equivalent);
 }
 
 double AirconController::calculateSignedProcessedHeat(ThermalNetwork& thermalNetwork,
@@ -223,8 +202,7 @@ double AirconController::calculateSignedProcessedHeat(ThermalNetwork& thermalNet
         return 0.0;
     }
     const double flowRate =
-        aircon::network_utils::getAirconProcessFlowRate(flowRates, inNode, airconNode) *
-        aircon::network_utils::getAirconProcessMassFlowRatio(thermalNetwork, inNode, airconNode);
+        aircon::network_utils::processFlow(thermalNetwork, inNode, airconNode, &flowRates).equivalent;
     const double xIn = aircon::network_utils::getAbsoluteHumidityFromNode(thermalNetwork, inNode);
     const double xOut = aircon::network_utils::getAbsoluteHumidityFromNode(thermalNetwork, airconNode);
     return thermal_moist_air::signedProcessedHeatW(
@@ -272,10 +250,9 @@ AirconController::RuntimeContext AirconController::prepareRuntimeContext(
     const FlowRateMap& flowRates) const {
     RuntimeContext context{};
     context.validData = validateAirconData(airconKey, thermalNetwork, nodeProps);
-    context.fanFlowRate = aircon::network_utils::getAirconProcessFlowRate(
-        flowRates, nodeProps.in_node, nodeProps.key);
-    context.airFlowRate = context.fanFlowRate * aircon::network_utils::getAirconProcessMassFlowRatio(
-        thermalNetwork, nodeProps.in_node, nodeProps.key);
+    const auto flow = aircon::network_utils::processFlow(thermalNetwork, nodeProps.in_node, nodeProps.key, &flowRates);
+    context.fanFlowRate = flow.volume;
+    context.airFlowRate = flow.equivalent;
 
     context.operationMode = resolveOperationModeForRuntime(
         nodeProps.current_mode, context.validData.indoorTemp, context.validData.airconTemp);
@@ -284,8 +261,8 @@ AirconController::RuntimeContext AirconController::prepareRuntimeContext(
             context.validData.additionalSupplyXUpperBound = std::min(
                 context.validData.additionalSupplyXUpperBound, outlet.supplyXUpperBound);
     }
-    context.heatCapacity = calculateHeatCapacity(thermalNetwork, modeKey(context.operationMode),
-                                                 nodeProps.in_node, nodeProps.key, flowRates);
+    context.heatCapacity = sensibleCapacityW(context.operationMode, context.validData.indoorTemp,
+                                             context.validData.airconTemp, flow.equivalent);
     return context;
 }
 
@@ -459,8 +436,8 @@ bool AirconController::controlAllAircons(ThermalNetwork& thermalNetwork,
 
         std::optional<double> processFlow;
         if (policy.trustUsesProcessFlow && flowRates && !nodeProps.in_node.empty()) {
-            processFlow = aircon::network_utils::getAirconProcessFlowRate(
-                *flowRates, nodeProps.in_node, nodeProps.key);
+            processFlow = aircon::network_utils::processFlow(
+                thermalNetwork, nodeProps.in_node, nodeProps.key, flowRates).volume;
         }
         const auto trust = aircon::onoff::buildRequiredHeatTrust(
             currentTemp,
@@ -712,7 +689,7 @@ std::optional<std::vector<double>> AirconController::tryCollectAirconDataValues(
     std::vector<double> values(keys.size());
     forEachOutputUnit(keys, network, [&](size_t i, const VertexProperties& unit) {
         if (flow) {
-            values[i] = aircon::network_utils::getAirconProcessFlowRate(flows, unit.in_node, unit.key);
+            values[i] = aircon::network_utils::processFlow(network, unit.in_node, unit.key, &flows).volume;
             return;
         }
         if (inlet && unit.in_node.empty()) return;

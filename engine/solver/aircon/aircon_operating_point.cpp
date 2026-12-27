@@ -143,7 +143,7 @@ bool AirconController::advanceHumidityAirflowSearch(ThermalNetwork& thermal,
         const aircon::operating_point::Score score{
             std::max(0.0, room.current_t-node.current_requested_pre_temp),
             std::max(0.0, rh-node.current_pre_rh)};
-        const double actualFlow = aircon::network_utils::getAirconProcessFlowRate(flows, node.in_node, key);
+        const double actualFlow = aircon::network_utils::processFlow(thermal, node.in_node, key, &flows).volume;
         auto logSelection = [&]() {
             if (node.on) warm_.humidityAirflowWarmRatio[key] = search.ratio;
             else warm_.humidityAirflowWarmRatio.erase(key);

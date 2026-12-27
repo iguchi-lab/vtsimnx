@@ -136,6 +136,30 @@ int main() {
                    "parallel branches are flow weighted");
     }
 
+    // Parallel streams may cancel in the signed pressure output. Only
+    // flow into the coil transports inlet enthalpy, in either orientation.
+    {
+        TwoAirconFixture f;
+        setCooling(f, tIn, tOut);
+        f.flowRates[{"IN", "B"}] = 0.;
+        f.flowRates[{"B", "IN"}] = 0.;
+        f.thermal.addEdge(advection("IN", "B", .06, .95, "return"));
+        f.thermal.addEdge(advection("IN", "B", -.06, 1.07, "back"));
+        f.thermal.addEdge(advection("B", "IN", -.04, 1.02, "reverse"));
+        f.thermal.addEdge(advection("B", "IN", .04, .97, "supply"));
+        auto disabled = advection("IN", "B", .2, .9, "disabled");
+        disabled.current_enabled = false;
+        f.thermal.addEdge(disabled);
+        const auto o = evaluate(f);
+        const double equivalent = .06*.95 + .04*1.02;
+        const double heat = kRho0 * equivalent * kCp * (tIn - tOut);
+        expectNear(o.flow, .1, 1e-15, "gross inlet volume excludes outflows and disabled branches");
+        expectNear(o.vInner, equivalent, 1e-15, "COP uses the two incoming dry-air masses");
+        expectNear(o.heat, heat, 1e-9, "cooling capacity uses inlet enthalpy flux");
+        expectNear(o.signedHeat, -heat, 1e-9, "signed and unsigned load agree");
+        expectNear(o.sensible, heat, 1e-9, "sensible output matches equipment");
+    }
+
     // 枝・節点が無い・流量 0 では 1。
     {
         TwoAirconFixture f;

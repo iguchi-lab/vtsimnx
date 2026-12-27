@@ -2,6 +2,7 @@
 #include "aircon/heating_constraint.h"
 #include "aircon/aircon_latent.h"
 #include "aircon/aircon_airflow.h"
+#include "aircon/aircon_network_utils.h"
 #include "core/dry_coupling.h"
 #include "core/dry_assembly.h"
 #include "core/humidity/humidity_coupling.h"
@@ -1759,8 +1760,8 @@ struct TrialCandidate {
         return false;
     }
 
-    struct CoilFlow {
-        double volume=0., equivalent=0., discharge=0.;
+    struct CoilFlow : aircon::network_utils::ProcessFlow {
+        double discharge=0.;
         bool reverse=false;
 
         bool oneWay() const {
@@ -1781,11 +1782,8 @@ struct TrialCandidate {
                 flow.reverse |= f.volume<0.;
                 flow.discharge += f.volume*f.ratio;
             }
-            if ((from==inlet->second && to==coil->second && f.volume>0.) ||
-                (to==inlet->second && from==coil->second && f.volume<0.)) {
-                flow.volume += std::abs(f.volume);
-                flow.equivalent += std::abs(f.volume)*f.ratio;
-            }
+            if (from==inlet->second && to==coil->second) flow.addInlet(f.volume, f.ratio);
+            if (to==inlet->second && from==coil->second) flow.addInlet(-f.volume, f.ratio);
         }
         return flow;
     }
