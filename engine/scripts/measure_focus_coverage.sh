@@ -33,7 +33,7 @@ cd "$ROOT"
 
 # gcovr --filter matches the absolute path (regex). Branch-dense areas from #171.
 FOCUS_FILTERS=(
-  '.*pressure_solver_fallback.*\.cpp'
+  '.*pressure_solver_orchestrate.*\.cpp'
   '.*aircon_capacity\.cpp'
   '.*thermal_direct_solve\.cpp'
 )
@@ -104,12 +104,7 @@ data = json.loads(summary_path.read_text(encoding="utf-8"))
 files = data.get("files") or []
 
 required = {
-    "pressure_solver_fallback.cpp",
-    "pressure_solver_fallback_partition.cpp",
-    "pressure_solver_fallback_mutation.cpp",
-    "pressure_solver_fallback_aggregate.cpp",
-    "pressure_solver_fallback_full.cpp",
-    "pressure_solver_fallback_decision.cpp",
+    "pressure_solver_orchestrate.cpp",
     "aircon_capacity.cpp",
     "thermal_direct_solve.cpp",
 }

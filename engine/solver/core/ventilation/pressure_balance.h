@@ -132,52 +132,6 @@ inline bool acceptMassBalance(const BalanceMetrics& metrics,
     return metrics.massBalanceMaxAdjustedResidual <= massBalanceMaxAbs;
 }
 
-// 集約ソルバと界面流量固定が成功したときだけ全節点再解へ進む。
-inline bool canProceedToFullNodeSolve(bool aggregateOk, bool interfaceFreezeSkipped) {
-    return aggregateOk && !interfaceFreezeSkipped;
-}
-
-// log10 コンダクタンスの2クラスタ中心が、明確な強弱分離を持つか。
-// minLogSep: cHigh-cLow の最小差（log10）、minRatio: 線形空間での G_high/G_low。
-inline bool hasClearConductanceSeparation(
-        double cLowLog10,
-        double cHighLog10,
-        double minLogSep = 1.0,
-        double minRatio = 10.0) {
-    if (!(std::isfinite(cLowLog10) && std::isfinite(cHighLog10))) {
-        return false;
-    }
-    if (cHighLog10 < cLowLog10) {
-        std::swap(cLowLog10, cHighLog10);
-    }
-    const double logSep = cHighLog10 - cLowLog10;
-    if (!(logSep >= minLogSep)) {
-        return false;
-    }
-    const double ratio = std::pow(10.0, logSep);
-    return ratio >= minRatio;
-}
-
-// 固定流量化エッジについて、復元後の元特性流量と固定値の差。
-struct InterfaceFlowConsistency {
-    double maxAbs = 0.0;
-    std::size_t edgeCount = 0;
-    bool finite = true;
-    bool ok = false;
-};
-
-inline bool acceptInterfaceFlowConsistency(
-        const InterfaceFlowConsistency& metrics,
-        double interfaceFlowMaxAbs) {
-    if (!(interfaceFlowMaxAbs > 0.0)) {
-        return false;
-    }
-    return metrics.ok
-        && metrics.finite
-        && std::isfinite(metrics.maxAbs)
-        && metrics.maxAbs <= interfaceFlowMaxAbs;
-}
-
 // primary / fallback 共通の解評価結果（出力用 balance は全ノード）。
 struct PressureSolutionEvaluation {
     FlowRateMap flows;
@@ -193,42 +147,13 @@ struct PressureSolutionEvaluation {
 struct PressureSolverTolerances {
     double massBalanceMaxAbs = 1e-6;      // [m³/s] max |calc_p node volume-flow balance|
     double massBalanceRelative = 0.0;     // rtol in |balance| <= atol + rtol·Σ|Q|
-    double interfaceFlowMaxAbs = 1e-6;    // [m³/s] max |Q_original - Q_fixed|
 };
 
 inline PressureSolverTolerances makePressureSolverTolerances(const SimulationConstants& constants) {
     PressureSolverTolerances t;
     t.massBalanceMaxAbs = constants.ventilationTolerance;
     t.massBalanceRelative = effectiveVentilationBalanceRelativeTolerance(constants);
-    t.interfaceFlowMaxAbs = constants.ventilationTolerance;
     return t;
-}
-
-// フォールバック外部反復の継続/打ち切り判定。
-// ネットワーク側は「復元後コスト」のみを使い、仮ネットワーク（fixed_flow）コストは使わない。
-enum class FallbackOuterProgress {
-    Continue,
-    StopNoNetImprove,   // Solver は改善したが復元後 net が改善せず
-    StopNoSolverImprove, // Solver も改善せず
-};
-
-inline FallbackOuterProgress decideFallbackOuterProgress(
-        int outer,
-        int minOuter,
-        double solverCost,
-        double lastSolverCost,
-        double restoredNetworkCost,
-        double lastRestoredNetworkCost,
-        double improveFactor = 0.995) {
-    const bool solverImproved = solverCost < lastSolverCost * improveFactor;
-    const bool netImproved = restoredNetworkCost < lastRestoredNetworkCost * improveFactor;
-    if (outer >= minOuter && solverImproved && !netImproved) {
-        return FallbackOuterProgress::StopNoNetImprove;
-    }
-    if (outer >= minOuter && !solverImproved) {
-        return FallbackOuterProgress::StopNoSolverImprove;
-    }
-    return FallbackOuterProgress::Continue;
 }
 
 } // namespace ventilation

@@ -53,10 +53,6 @@ public:
         bool keepBranchFlows = false,
         double massBalanceRelativeTolerance = 0.0) const;
 
-    ventilation::InterfaceFlowConsistency evaluateInterfaceFlowConsistency(
-        const VertexPressures& pressures,
-        const std::vector<std::pair<Edge, double>>& frozenFlows) const;
-
 private:
     struct FlowComputationResult {
         FlowRateMap flows;

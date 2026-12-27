@@ -160,70 +160,6 @@ void testNonFiniteBalanceRejected() {
     expectTrue(!ventilation::acceptMassBalance(allNan, 1.0), "all-node NaN rejects");
 }
 
-void testFallbackFullNodeGate() {
-    expectTrue(ventilation::canProceedToFullNodeSolve(true, false), "ok proceeds");
-    expectTrue(!ventilation::canProceedToFullNodeSolve(false, false), "aggregate fail blocks");
-    expectTrue(!ventilation::canProceedToFullNodeSolve(true, true), "freeze skip blocks");
-    expectTrue(!ventilation::canProceedToFullNodeSolve(false, true), "both fail blocks");
-}
-
-void testInterfaceFlowConsistencyAcceptance() {
-    ventilation::InterfaceFlowConsistency good;
-    good.maxAbs = 1e-7;
-    good.edgeCount = 2;
-    good.finite = true;
-    good.ok = true;
-    expectTrue(ventilation::acceptInterfaceFlowConsistency(good, 1e-6), "iface accept");
-
-    ventilation::InterfaceFlowConsistency badAbs = good;
-    badAbs.maxAbs = 1e-3;
-    expectTrue(!ventilation::acceptInterfaceFlowConsistency(badAbs, 1e-6), "iface reject large");
-
-    ventilation::InterfaceFlowConsistency badFinite = good;
-    badFinite.finite = false;
-    expectTrue(!ventilation::acceptInterfaceFlowConsistency(badFinite, 1e-6), "iface reject nonfinite");
-
-    ventilation::InterfaceFlowConsistency badOk = good;
-    badOk.ok = false;
-    expectTrue(!ventilation::acceptInterfaceFlowConsistency(badOk, 1e-6), "iface reject !ok");
-}
-
-void testFallbackAcceptanceRequiresRestoredMassAndInterface() {
-    // 採用条件は mass と iface の両方が必要（仮ネットワーク単独合格では不十分）
-    ventilation::BalanceMetrics massOk{};
-    massOk.maxAbs = 0.0;
-    massOk.nodeCount = 1;
-    massOk.complete = true;
-    massOk.finite = true;
-    ventilation::InterfaceFlowConsistency ifaceBad{};
-    ifaceBad.maxAbs = 1.0;
-    ifaceBad.edgeCount = 1;
-    ifaceBad.finite = true;
-    ifaceBad.ok = true;
-    expectTrue(ventilation::acceptMassBalance(massOk, 1e-6), "mass alone ok");
-    expectTrue(!ventilation::acceptInterfaceFlowConsistency(ifaceBad, 1e-6), "iface alone bad");
-    expectTrue(!(ventilation::acceptMassBalance(massOk, 1e-6) &&
-                 ventilation::acceptInterfaceFlowConsistency(ifaceBad, 1e-6)),
-               "both required: mass ok iface bad rejects");
-
-    ventilation::InterfaceFlowConsistency ifaceOk = ifaceBad;
-    ifaceOk.maxAbs = 0.0;
-    expectTrue(ventilation::acceptMassBalance(massOk, 1e-6) &&
-                   ventilation::acceptInterfaceFlowConsistency(ifaceOk, 1e-6),
-               "both ok accepts");
-}
-
-void testConductanceSeparationGate() {
-    expectTrue(ventilation::hasClearConductanceSeparation(0.0, 1.0), "1 decade ok");
-    expectTrue(ventilation::hasClearConductanceSeparation(-2.0, 0.0), "ratio 100 ok");
-    expectTrue(!ventilation::hasClearConductanceSeparation(0.0, 0.5), "0.5 decade reject");
-    expectTrue(!ventilation::hasClearConductanceSeparation(1.0, 1.0), "identical reject");
-    expectTrue(!ventilation::hasClearConductanceSeparation(0.0, 0.9, 1.0, 10.0), "below minLogSep");
-    // 人工 decade（空クラスタ中心シフト相当）を separation 判定に使ってはいけない前提:
-    // 実際の span が無いデータは logMax-logMin で先に弾く
-    expectTrue(!ventilation::hasClearConductanceSeparation(3.0, 3.0), "zero span reject");
-}
-
 void testMakeTolerancesUsesVentilationTolerance() {
     SimulationConstants c{};
     c.ventilationTolerance = 3.5e-4;
@@ -232,40 +168,6 @@ void testMakeTolerancesUsesVentilationTolerance() {
     c.ventilationBalanceRelativeTolerance = 0.01;
     expectNear(ventilation::makePressureSolverTolerances(c).massBalanceRelative, 0.01, 0.0,
                "massBalanceRelative from ventilationBalanceRelativeTolerance");
-    expectNear(t.interfaceFlowMaxAbs, 3.5e-4, 0.0, "interfaceFlowMaxAbs from ventilationTolerance");
-}
-
-void testFallbackOuterStopUsesRestoredCostNotTemporary() {
-    // LM 改善 + 仮ネットワーク改善 + 復元後悪化 → 復元後基準で打ち切り
-    constexpr double lastCeres = 1.0;
-    constexpr double currCeres = 0.5;          // 改善
-    constexpr double lastRestored = 1.0;
-    constexpr double temporaryImproved = 0.4; // 仮ネットは改善（誤用すると継続になる）
-    constexpr double restoredWorsened = 1.2;  // 復元後は悪化
-    (void)temporaryImproved;
-
-    const auto withRestored = ventilation::decideFallbackOuterProgress(
-        /*outer=*/2, /*minOuter=*/2,
-        currCeres, lastCeres,
-        restoredWorsened, lastRestored);
-    expectTrue(withRestored == ventilation::FallbackOuterProgress::StopNoNetImprove,
-               "restored worsen + ceres improve -> StopNoNetImprove");
-
-    // もし temporary を誤って net に渡すと Continue になることを対照で確認
-    const auto ifUsedTemporary = ventilation::decideFallbackOuterProgress(
-        /*outer=*/2, /*minOuter=*/2,
-        currCeres, lastCeres,
-        temporaryImproved, lastRestored);
-    expectTrue(ifUsedTemporary == ventilation::FallbackOuterProgress::Continue,
-               "temporary improve would wrongly Continue (contrast)");
-
-    // 初回は minOuter 未満なので継続
-    const auto early = ventilation::decideFallbackOuterProgress(
-        /*outer=*/1, /*minOuter=*/2,
-        currCeres, lastCeres,
-        restoredWorsened, lastRestored);
-    expectTrue(early == ventilation::FallbackOuterProgress::Continue,
-               "before minOuter always Continue");
 }
 
 void testPressureUnknowns() {
@@ -302,12 +204,7 @@ int main() {
     testFixedPressureBoundaryExcludedFromAcceptance();
     testMissingCalcPBalanceRejected();
     testNonFiniteBalanceRejected();
-    testFallbackFullNodeGate();
-    testInterfaceFlowConsistencyAcceptance();
-    testFallbackAcceptanceRequiresRestoredMassAndInterface();
-    testConductanceSeparationGate();
     testMakeTolerancesUsesVentilationTolerance();
-    testFallbackOuterStopUsesRestoredCostNotTemporary();
 
     if (g_failures == 0) {
         std::cout << "[OK] all tests passed\n";

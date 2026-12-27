@@ -7,39 +7,7 @@
 
 namespace core::humidity {
 
-struct CoilPartials {
-    double dInT=0., dOutT=0., dInX=1., dMass=0.;
-};
-
-// The local condensate iteration needs only the inlet humidity derivative.
-// Temperature and mass derivatives are required once, at its accepted root.
-inline bool coilHumidityPartial(CoilPartials& result, const VertexProperties& node,
-        double inlet, double outlet, double x, double mass, bool enthalpy=true) {
-    const double hX = std::min(1e-8,.25*x);
-    if (!(hX>0.)) return false;
-    result.dInX=(evaluateReducedCoil(node,inlet,outlet,x+hX,mass,enthalpy).supplyX-
-                 evaluateReducedCoil(node,inlet,outlet,x-hX,mass,enthalpy).supplyX)/(2*hX);
-    return std::isfinite(result.dInX);
-}
-
-inline bool coilThermalMassPartials(CoilPartials& result, const VertexProperties& node,
-        double inlet, double outlet, double x, double mass, bool variableMass, bool enthalpy=true) {
-    // Differentiate the same forward equipment model, including its actual
-    // saturation/coil laws. Do not duplicate the physical coil equations.
-    constexpr double hT = 1e-5;
-    auto supply = [&](double ti,double to,double m) {
-        return evaluateReducedCoil(node,ti,to,x,m,enthalpy).supplyX;
-    };
-    result.dInT=(supply(inlet+hT,outlet,mass)-supply(inlet-hT,outlet,mass))/(2*hT);
-    result.dOutT=(supply(inlet,outlet+hT,mass)-supply(inlet,outlet-hT,mass))/(2*hT);
-    if (variableMass) {
-        const double hm=std::min(1e-5,.25*mass);
-        if (!(hm>0.)) return false;
-        result.dMass=(supply(inlet,outlet,mass+hm)-supply(inlet,outlet,mass-hm))/(2*hm);
-    }
-    return std::isfinite(result.dInT) && std::isfinite(result.dOutT) &&
-           std::isfinite(result.dMass);
-}
+using aircon::latent::CoilPartials;
 
 // Chain rule for the positive processed enthalpy duty, using the same
 // outlet humidity and partials as the water equation. No new coil law
@@ -76,11 +44,9 @@ inline std::optional<CoolingCapacityTrial> evaluateCoolingCapacityTrial(
         double mass, bool linearize) {
     if (!(x >= 0.) || !std::isfinite(x)) return {};
     CoolingCapacityTrial result;
-    result.loads=evaluateReducedCoil(node,inlet,outlet,x,mass);
-    if (!linearize) return result;
     CoilPartials supply;
-    if (result.loads.condensationRateKgPerS>0. &&
-        !coilThermalMassPartials(supply,node,inlet,outlet,x,mass,true)) return {};
+    result.loads=evaluateReducedCoil(node,inlet,outlet,x,mass,true,linearize ? &supply : nullptr);
+    if (!linearize) return result;
     const auto heat=coilEnthalpyPartials(inlet,outlet,x,result.loads.supplyX,mass,supply);
     if (!std::isfinite(heat.dInT) || !std::isfinite(heat.dOutT) || !std::isfinite(heat.dMass)) return {};
     result.dIn=heat.dInT;
@@ -124,10 +90,9 @@ inline bool evaluateFleetWater(const Graph& graph, const HumiditySolverContext& 
         const auto& node=graph[unit.unit];
         auto& loads=fleet.loads[k];
         auto& d=fleet.partials[k];
-        loads=evaluateReducedCoil(node,unit.ti,unit.to,x[row],unit.mass,unit.enthalpy);
-        d=CoilPartials{};
-        if (loads.condensationRateKgPerS>0. &&
-            !coilHumidityPartial(d,node,unit.ti,unit.to,x[row],unit.mass,unit.enthalpy)) return false;
+        loads=evaluateReducedCoil(node,unit.ti,unit.to,x[row],unit.mass,unit.enthalpy,&d);
+        if (!std::isfinite(d.dInX) || !std::isfinite(d.dInT) ||
+            !std::isfinite(d.dOutT) || !std::isfinite(d.dMass)) return false;
         if (!std::isfinite(loads.condensationRateKgPerS) || loads.condensationRateKgPerS<0.) return false;
         residual[k]-=loads.condensationRateKgPerS;
         fleet.jacobian.row(k)+=unit.mass*(1.-d.dInX)*fleet.response.row(row);
@@ -185,16 +150,6 @@ inline std::optional<ReducedFleetWater> reduceCoolingFleet(
     for (int iter=0;iter<16;++iter) {
         if (residual.lpNorm<Eigen::Infinity>()<=1e-14 &&
             acceptedFleetWater(ctx,fleet,x,tolerance)) {
-            // Only the final equilibrium needs cross-derivatives for P/T.
-            // Delay them until acceptance, with no change to either residual
-            // criterion or the finite-difference steps.
-            for (int k=0;k<n;++k) {
-                const auto& unit=units[k];
-                if (fleet.loads[k].condensationRateKgPerS>0. &&
-                    !coilThermalMassPartials(fleet.partials[k],graph[unit.unit],
-                        unit.ti,unit.to,x[ctx.rowAt(unit.inlet)],unit.mass,
-                        unit.variableMass,unit.enthalpy)) return {};
-            }
             for (Vertex v : ctx.updateVertices) humidity[v]=x[ctx.rowAt(v)];
             return fleet;
         }
