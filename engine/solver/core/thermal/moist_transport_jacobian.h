@@ -16,24 +16,26 @@ struct TransportLinearization {
     double dTargetX;
 };
 
+// PT with fixed inlet humidity and dry transport both have constant cp.
+inline TransportLinearization linearizeFixedCp(double sourceT, double targetT,
+                                               double mass, double cp) {
+    const double dh = cp * (targetT-sourceT);
+    return {mass*dh, dh, -mass*cp, mass*cp, 0., 0.};
+}
+
 // Sensible duty at mean humidity, with independent inlet and outlet X.
 inline TransportLinearization linearizeSensible(double sourceT, double sourceX,
                                                 double targetT, double targetX, double mass) {
-    const double cp=moistAirCp(0.5*(sourceX+targetX));
-    const double dh=cp*(targetT-sourceT);
-    const double dx=mass*0.5*archenv::SPECIFIC_HEAT_WATER_VAPOR*(targetT-sourceT);
-    return {mass*dh,dh,-mass*cp,mass*cp,dx,dx};
+    auto heat=linearizeFixedCp(sourceT,targetT,mass,moistAirCp(0.5*(sourceX+targetX)));
+    heat.dSourceX=heat.dTargetX=mass*0.5*archenv::SPECIFIC_HEAT_WATER_VAPOR*(targetT-sourceT);
+    return heat;
 }
 
 inline TransportLinearization linearizeTransport(double sourceT, double sourceX,
                                                  double targetT, double targetX,
                                                  double signedMass, bool moist = true) {
-    if (!moist) {
-        const double cp = archenv::SPECIFIC_HEAT_AIR;
-        const double dh = cp * (targetT - sourceT);
-        return {signedMass * dh, dh, -cp * signedMass, cp * signedMass, 0., 0.};
-    }
-    const double dh = moistAirEnthalpy(targetT, targetX) - moistAirEnthalpy(sourceT, sourceX);
+    if (!moist) return linearizeFixedCp(sourceT,targetT,signedMass,archenv::SPECIFIC_HEAT_AIR);
+    const double dh = enthalpyRise(sourceT, sourceX, targetT, targetX);
     return {signedMass * dh, dh, -signedMass * moistAirCp(sourceX),
             signedMass * moistAirCp(targetX),
             -signedMass * archenv::vapor_enthalpy(sourceT),

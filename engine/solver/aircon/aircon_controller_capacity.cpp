@@ -46,8 +46,8 @@ double capacitySearchWidthK(double heatDeltaW, double airFlowM3s) {
 
 bool isDirectRoomCapacityUnit(const VertexProperties& unit) {
     return unit.aircon_step.rac_enthalpy_load && !unit.aircon_step.humidity_overcool_hold &&
-        (unit.model == "RAC" || unit.model == "CRIEPI") && !unit.set_node.empty() &&
-        unit.in_node == unit.set_node && unit.control_mode == AirconControlMode::TemperaturePriority;
+        aircon::capacity::directRoomUnit(unit) && !unit.set_node.empty() &&
+        unit.control_mode == AirconControlMode::TemperaturePriority;
 }
 
 bool needsHumiditySearch(const VertexProperties& nodeProps, double airFlowRate) {
@@ -144,7 +144,7 @@ bool finishDuctCapacityTrial(const std::string& key, const VertexProperties& uni
     std::string source;
     const auto maximum = aircon::capacity::resolveMaxHeatCapacity(unit, mode, source);
     if (!maximum) return false;
-    if (std::abs(current - *maximum) > 0.001) {
+    if (std::abs(current - *maximum) > aircon::capacity::capacityResidualToleranceW(*maximum)) {
         refresh = true;
         return true;
     }
@@ -161,13 +161,9 @@ bool finishDuctCapacityTrial(const std::string& key, const VertexProperties& uni
 
 bool usesRoomEnthalpy(const VertexProperties& nodeProps, bool standardLoads,
                       const char* beta, bool checkEnthalpy, double flow) {
-    const bool rac = nodeProps.model == "RAC";
-    // Explicit HVAC comparison modes historically included RAC enthalpy
-    // even when the active constraints were disabled.
-    const bool equipment = (standardLoads && (rac || nodeProps.model == "CRIEPI")) ||
-        (rac && beta && beta_coupling::usesHvacLoads(beta));
-    return checkEnthalpy && equipment &&
-        nodeProps.in_node == nodeProps.set_node &&
+    // Explicit HVAC comparisons retain the legacy RAC enthalpy basis.
+    const bool comparison = nodeProps.model == "RAC" && beta && beta_coupling::usesHvacLoads(beta);
+    return checkEnthalpy && (standardLoads || comparison) && aircon::capacity::directRoomUnit(nodeProps) &&
         nodeProps.control_mode == AirconControlMode::TemperaturePriority &&
         flow > aircon::tol::kHasFlowM3s;
 }
@@ -191,7 +187,7 @@ struct CapacityTrial {
         // After releasing the active limit, a slower fan and new return
         // humidity can put a setpoint solution just above the rating. Keep
         // the sequential fallback's entire acceptance band below the cap.
-        return (current > rating + 0.001 || brackets.count(airconKey)) &&
+        return (aircon::capacity::physicalCapacityExceedsLimit(current, rating) || brackets.count(airconKey)) &&
             mode == OperationMode::Cooling && runningUnits == 1 &&
             nodeProps.control_mode == AirconControlMode::TemperaturePriority &&
             nodeProps.in_node != nodeProps.set_node && aircon::airflow::isDuctCentralModel(nodeProps) &&

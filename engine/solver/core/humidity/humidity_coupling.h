@@ -9,7 +9,6 @@
 #include <string>
 #include <stdexcept>
 #include <unordered_map>
-#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -73,7 +72,14 @@ struct HumiditySolverContext {
     double lastRelativeResidual = 0.0;
     bool roomCondensationActive = false; // the outer phase solver owns the saturation check
     std::unordered_map<Vertex, double> roomCondensation; // total drains by air vertex [kg/s], current attempt only
-    std::unordered_set<Vertex> fixedHumidityVertices; // prescribed humidity or held gauge rows, zero drain sensitivity
+    // Both rows have zero drain sensitivity. Only a prescribed value can
+    // supply vapour when an isolated, storage-free row starts discharging.
+    enum class FixedRow { Prescribed, Isolated };
+    std::unordered_map<Vertex, FixedRow> fixedHumidityVertices;
+    bool isolated(Vertex v) const {
+        const auto it=fixedHumidityVertices.find(v);
+        return it!=fixedHumidityVertices.end() && it->second==FixedRow::Isolated;
+    }
 
     // Water state of the last accepted reduced PTX trial, including HRV
     // outlets and coils that are only boundaries of the ordinary solve.

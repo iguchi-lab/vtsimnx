@@ -240,16 +240,9 @@ static void setTrialRelaxation(simulation::Context& ctx, simulation::InnerCoupli
         innerCtx.constants.humidityRelaxation = std::min(0.5, ctx.constants.humidityRelaxation);
 }
 
-static void resetAttemptMetrics(simulation::TimestepSolveMetrics& metrics) {
-    // Retain the first-pass decision and outcome across a timestep retry.
-    // A retried attempt always takes the sequential path.
-    const bool selected = metrics.autoNewton && !metrics.autoAttempted;
-    const bool attempted = metrics.autoAttempted;
-    const char* rejection = metrics.autoRejection;
-    metrics.reset();
-    metrics.autoNewton = selected;
-    metrics.autoAttempted = attempted;
-    metrics.autoRejection = attempted && !rejection ? "timestep_retry" : rejection;
+static void resetAttemptMetrics(simulation::Context& ctx) {
+    ctx.metrics->reset();
+    ctx.automatic.retryStep();
 }
 
 namespace {
@@ -391,7 +384,7 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
                                std::optional<double> heatingRestartBandK, bool* earlyTrial,
                                bool dampDuctRetry, AutoBandControl& band) {
     auto* metrics = ctx.metrics;
-    resetAttemptMetrics(*metrics);
+    resetAttemptMetrics(ctx);
 
     const bool logEnabled = (ctx.constants.logVerbosity > 0);
     int totalIterations = 0;
@@ -696,7 +689,7 @@ static void solveSelectedModes(simulation::Context& ctx, TimestepResult& timeste
     };
     // 同じ設定幅での再試行は1回だけ。再試行中の例外をこの層で捕捉し直さない。
     const auto runDuctAttempt = [&](std::optional<double> band) {
-        const bool selected = metrics->autoNewton;
+        const auto selection = ctx.automatic;
         bool earlyTrial = false;
         bool damped = false;
         try {
@@ -724,8 +717,7 @@ static void solveSelectedModes(simulation::Context& ctx, TimestepResult& timeste
                             {"discarded_pressure_solves", metrics->pressureSolveCalls}});
         }
         restoreSelected();
-        metrics->autoNewton = selected;
-        metrics->autoAttempted = false;
+        ctx.automatic = selection;
         attempt.restart();
         runTimestepAttempt(ctx, timestepResultOut, band, nullptr, damped, bandControl);
     };
@@ -824,7 +816,7 @@ void simulation::detail::solveIntoScratch(simulation::Context& ctx, TimestepResu
     // directly committed. Rejected boundary choices restore the original
     // timestep state, never an already committed temperature or humidity.
     start.capture(ctx);
-    const bool selected = metrics->autoNewton;
+    const auto selection = ctx.automatic;
     simulation::AutoBandProfile profile;
     profile.steps = 1;
     for (std::size_t pass = 0; pass < effectiveMaxAirconControlIterations(constants); ++pass) {
@@ -843,9 +835,7 @@ void simulation::detail::solveIntoScratch(simulation::Context& ctx, TimestepResu
         profile.discardedMs += std::chrono::duration<double, std::milli>(
             std::chrono::steady_clock::now() - begin).count();
         start.restore(ctx, ThermalChange::AirconValues);
-        metrics->autoNewton = selected;
-        metrics->autoAttempted = false;
-        metrics->autoRejection = nullptr;
+        ctx.automatic = selection;
     }
     throw simulation::Error(simulation::ErrorCode::AirconMaxIterations,
                             "AUTO temperature band did not converge");

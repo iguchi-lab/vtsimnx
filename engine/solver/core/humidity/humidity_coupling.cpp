@@ -195,7 +195,7 @@ SolveStats solveHumidityImplicitStep(const Graph& tGraph,
     const int n = static_cast<int>(updateVertices.size());
     ctx.fixedHumidityVertices.clear();
     if (fixedHumidity)
-        for (const auto& kv : *fixedHumidity) ctx.fixedHumidityVertices.insert(kv.first);
+        for (const auto& kv : *fixedHumidity) ctx.fixedHumidityVertices.emplace(kv.first,HumiditySolverContext::FixedRow::Prescribed);
     if (n <= 0) return stats;
 
     if (ctx.xN.size() < static_cast<size_t>(tGraph.vertexCount()) ||
@@ -247,7 +247,7 @@ SolveStats solveHumidityImplicitStep(const Graph& tGraph,
             }
             // No inventory or transport: retain the accepted start state.
             // Its gauge row has no physical drain or transport response.
-            ctx.fixedHumidityVertices.insert(v);
+            ctx.fixedHumidityVertices.emplace(v,HumiditySolverContext::FixedRow::Isolated);
             bOut[r] = ctx.xN[i];
             continue;
         }

@@ -531,17 +531,27 @@ void hvac(SimulationConstants c) {
     const double target=aircon::capacity::boundedSearchTargetW(rating);
     check(std::abs(target+aircon::capacity::capacityToleranceW(target)-rating)<1e-8 &&
           aircon::capacity::capacityBand(5946.12,target) == aircon::capacity::CapacityBand::Exceeded,"rated upper bound");
-    const auto bound = racOutletLimit(27,.018,.012,.15,4500.,false,true);
-    check(bound && std::abs(thermal_moist_air::processedEnthalpyHeatW(
-        27,.018,*bound,.012,.15,false)-4500.)<1e-6,"inverse moist enthalpy");
-    for (double x : {0., .008, .024}) {
-        for (bool heating : {false,true}) {
-            const auto t=racOutletLimit(22.,x,x,.2,2100.,heating,true);
-            check(t && std::abs(thermal_moist_air::processedEnthalpyHeatW(
-                22.,x,*t,x,.2,heating)-2100.)<1e-8,"analytic constant-X inversion");
+    // Independently invert the 2 kW rating. Test both sides of the
+    // limit, including a dehumidifying outlet and dry heating.
+    for (const bool heating : {false,true}) {
+        ac.current_mode = heating ? AirconRequestedMode::Heating : AirconRequestedMode::Cooling;
+        for (const double x : {0., .008, .024}) {
+            const double xOut = heating ? x : .8*x;
+            const double sign = heating ? 1. : -1.;
+            const double targetH = archenv::total_enthalpy_from_x(24.,x)
+                + sign*2000./(archenv::DENSITY_DRY_AIR*.12);
+            const double limitT = (targetH-archenv::total_enthalpy_from_x(0.,xOut))
+                /archenv::air_specific_heat(xOut);
+            const auto feasible = [&](double delta) {
+                return feasibleRacTrial(ac,24.,x,limitT+sign*delta,.12,true,&reason,nullptr,xOut);
+            };
+            check(feasible(-1e-7) && !feasible(1e-7) && std::string(reason)=="rac_capacity",
+                  "RAC enthalpy capacity on both sides of the rating");
         }
     }
-    check(!racOutletLimit(20,.008,.008,0.,1000.,true,true),"no flow limit");
+    ac.current_mode=AirconRequestedMode::Cooling;
+    check(!feasibleRacTrial(ac,24.,.01,18.,.12,true,&reason,nullptr,-.001) &&
+          std::string(reason)=="rac_invalid_humidity","invalid supply humidity");
 
     ac.on=false;
     ac.current_mode=AirconRequestedMode::Off;
@@ -896,7 +906,7 @@ void moistDuctFan(SimulationConstants c) {
 // At zero flow the water residual is continuous, but its derivative is
 // the forward or reverse upwind derivative, not zero. Keep the mass
 // imbalance below the water-row switch for the one-sided check.
-void zeroFlowWater(SimulationConstants c) {
+void zeroFlowWater(SimulationConstants c, bool isolated) {
     c.humidityCalc=c.moistEnthalpyEnabled=c.moistureCouplingEnabled=true;
     c.temperatureRelaxation=c.humidityRelaxation=1.;
     c.latentCouplingMode=0;
@@ -909,13 +919,22 @@ void zeroFlowWater(SimulationConstants c) {
     auto outlet=edge("fixed_flow","R","OA",0.);
     inlet.has_prescribed_vol=outlet.has_prescribed_vol=true;
     inlet.current_vol=outlet.current_vol=.02;
-    auto gap=edge("gap","OA","R",0.);
+    std::vector<VertexProperties> nodes{oa,room};
+    if (isolated) {
+        auto source=oa;
+        source.key="source";
+        source.calc_x=true;
+        source.v=0.;
+        source.current_t=25.;
+        nodes.push_back(source);
+    }
+    auto gap=edge("gap",isolated ? "source" : "OA","R",0.);
     gap.n=1.; gap.a=.01;
     auto wall=edge("conductance","OA","R",0.); wall.conductance=100.;
     VentilationNetwork vent; ThermalNetwork thermal;
     std::ostringstream logs;
-    vent.buildFromData({oa,room},{inlet,outlet,gap},c,logs);
-    thermal.buildFromData({oa,room},{wall},{inlet,outlet,gap},c,logs);
+    vent.buildFromData(nodes,{inlet,outlet,gap},c,logs);
+    thermal.buildFromData(nodes,{wall},{inlet,outlet,gap},c,logs);
     ThermalSolverLinearDirect::captureUnconstrainedTemperatureReference(thermal);
     std::vector<double> history(thermal.getGraph().vertexCount());
     for (auto v : thermal.getGraph().vertices()) history[v]=thermal.getGraph()[v].current_x;
@@ -1056,7 +1075,7 @@ int main() {
         c.logVerbosity = 0;
         ventilation::flow_curve::applySimulationTuning(c);
         if (mode == 0) { moistDirect(c); moistWorkspaceReuse(c);
-                         moistWallReuse(c); moistDuctFan(c); zeroFlowWater(c); }
+                         moistWallReuse(c); moistDuctFan(c); zeroFlowWater(c,false); zeroFlowWater(c,true); }
         ventilation::flow_curve::applySimulationTuning(c);
         derivatives();
         hvac(c);

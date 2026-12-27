@@ -252,7 +252,8 @@ struct Model {
     }
 
     std::vector<Recovery> recovery;
-    std::vector<bool> boundary;
+    enum class HeatRow : unsigned char { Balance, Control, Idle };
+    std::vector<HeatRow> heatRows;
     std::vector<int> outlets;
     struct CoolingRow { int outlet, inlet; };
     std::vector<CoolingRow> reducedCooling;
@@ -752,7 +753,7 @@ struct Model {
             // zero derivative. At exactly zero choose the forward one-sided
             // derivative, consistent with the upwind density in branchFlow.
             if (!f.hasDerivative()) continue;
-            const double up=out.humidity[f.mass>=0. ? av : bv];
+            const double up=transportHumidity(out,f.mass>=0. ? av : bv,f.mass);
             auto add=[&](Vertex v,double sign) {
                 const int r=water->transportRow(v);
                 if (r<0) return;
@@ -778,6 +779,14 @@ struct Model {
 
     double humidityAt(const Evaluation& ev, Vertex v) const {
         return ev.humidity.empty() ? tg[v].current_x : ev.humidity[v];
+    }
+
+    // The isolated row X=X_n only fixes a reference. With no inflow,
+    // source or storage its forward outflow equation is m*X=0. Take
+    // the same one-sided limit in the heat and water transport columns.
+    double transportHumidity(const Evaluation& ev, Vertex v, double mass) const {
+        if (mass==0. && water && water->network.humiditySolverContext().isolated(v)) return 0.;
+        return humidityAt(ev,v);
     }
 
     void addReducedHumidityColumn(Evaluation& ev, const Mat* sensitivity,
@@ -1082,7 +1091,7 @@ struct Model {
 
         // Keep room balances in place. Replace the coil's own balance with
         // T_room = T_set (a row permutation of the sequential thermal solve).
-        boundary.assign(nt,false);
+        heatRows.assign(nt,HeatRow::Balance);
         std::vector<bool> controlled(nt,false);
         for (int i=0; i<nt; ++i) {
             const auto& ac = tg[vertexAtRow[i]];
@@ -1090,7 +1099,10 @@ struct Model {
             if (!ac.on) {
                 if (coupled && full.A[i].empty()) {
                     auto reference = net.directTContext().unconstrainedTemperature(tg, vertexAtRow[i], full.b[i], 0.);
-                    if (reference) idleAircon.emplace_back(i, *reference);
+                    if (reference) {
+                        heatRows[i]=HeatRow::Idle;
+                        idleAircon.emplace_back(i, *reference);
+                    }
                 }
                 continue;
             }
@@ -1099,7 +1111,8 @@ struct Model {
             if (room == keys.end() || tg[room->second].type != "normal") return false;
             const int j = row[room->second];
             if (j<0 || j>=nt || controlled[j] || extra[room->second]) return false;
-            controlled[j] = boundary[i] = true;
+            controlled[j] = true;
+            heatRows[i] = HeatRow::Control;
             outlets.push_back(i);
             if (water && ac.current_mode==AirconRequestedMode::Cooling) {
                 const int inlet=airconInlet(i,j);
@@ -1114,9 +1127,9 @@ struct Model {
         // the return temperature and therefore its Jacobian column.
         for (const auto& r : recovery) {
             const int i = row[r.target];
-            if (i<0 || i>=nt || boundary[i] || row[r.inlet]>=nt ||
+            if (i<0 || i>=nt || heatRows[i]==HeatRow::Control || row[r.inlet]>=nt ||
                 row[r.other]>=nt || row[r.reverseInlet]>=nt) return false;
-            boundary[i] = true;
+            heatRows[i] = HeatRow::Control;
             full.A[i] = {1.};
             full.colIndices[i] = {i};
             full.b[i] = 0.;
@@ -1174,53 +1187,46 @@ struct Model {
         double ta, tb;
     };
 
-    // PT and PTX use the same duty equation Q - H and projected fan row.
-    // Only PTX has eliminated water columns. PT holds inlet X fixed.
-    void assembleMassDuty(const Vec& y, Evaluation& out, double watts, double dMass,
-                          double dIn, double dOut, const Mat* sensitivity=nullptr) const {
-        const auto [a,b]=plan.ventilationLinks[duct->branch];
-        const int q=np+nt;
-        out.residual[q]=y[q]-watts;
-        out.jac(q,q)=1.;
-        addFlowColumns(out.jac,q,duct->branch,-dMass,out,sensitivity);
-        out.jac(q,np+ti[a])-=dIn;
-        out.jac(q,np+ti[b])-=dOut;
+    using Duty = thermal_moist_air::TransportLinearization;
+
+    // Signed outlet-minus-inlet duty. PT eliminates supply X at frozen
+    // return X. With PTX the reduced water response already contains this
+    // derivative, so only the independent enthalpy partials are needed.
+    std::optional<Duty> coilDuty(const BranchState& state, Evaluation& out, double mass) const {
+        const auto& [a,b,ta,tb]=state;
+        const auto av=plan.thermalIndex[a], bv=plan.thermalIndex[b];
+        if (water) {
+            if (!(mass>0.)) return {};
+            return thermal_moist_air::linearizeTransport(ta,humidityAt(out,av),tb,humidityAt(out,bv),mass);
+        }
+        const double x=tg[av].current_x;
+        if (!duct->capacityEnabled || duct->sign>0.) {
+            const double cp=duct->humidHeating ? thermal_moist_air::moistAirCp(x) : archenv::SPECIFIC_HEAT_AIR;
+            return thermal_moist_air::linearizeFixedCp(ta,tb,mass,cp);
+        }
+        const auto& ac=tg[bv];
+        const auto trial=core::humidity::evaluateCoolingCapacityTrial(ac,ta,tb,x,mass,duct->limited);
+        if (!trial) return {};
+        out.coolingLoads=trial->loads;
+        out.coolingFeasible=ta>tb && (!aircon::latent::usesPhysicalCoil(ac) ||
+            trial->loads.coilTemp>=ac.min_coil_temperature);
+        return Duty{-aircon::latent::totalHeatCapacity(trial->loads),
+                    -trial->dMass,-trial->dIn,-trial->dOut,0.,0.};
     }
 
-    bool addCoilConstraint(const BranchState& state, const Vec& y, Evaluation& out,
-                         const Flow& f) const {
-        const auto& [a,b,ta,tb]=state;
-        // The equipment limit is on actual processed heat, including
-        // the same density correction used by calculateHeatCapacity.
-        // The heating coil conserves x. Freeze return humidity for
-        // this Jacobian, then refresh the limit after moisture solves.
-        const double cpAir = duct->humidHeating
-            ? thermal_moist_air::moistAirCp(tg[vertexAtRow[ti[a]]].current_x)
-            : duct->sign * archenv::SPECIFIC_HEAT_AIR;
-        double dMass = cpAir*(tb-ta);
-        double dIn = -cpAir*f.mass, dOut = cpAir*f.mass;
-        out.coilHeat = f.mass*dMass;
-        if (duct->capacityEnabled && duct->sign < 0.) {
-            // Eliminate supply humidity and condensate at the current
-            // return humidity. The outer moisture solve updates it.
-            const auto& ac = tg[vertexAtRow[ti[b]]];
-            const double x = tg[vertexAtRow[ti[a]]].current_x;
-            const auto trial=core::humidity::evaluateCoolingCapacityTrial(ac,ta,tb,x,f.mass,duct->limited);
-            if (!trial) return false;
-            out.coolingLoads=trial->loads;
-            out.coilHeat=aircon::latent::totalHeatCapacity(trial->loads);
-            out.coolingFeasible=ta>tb && std::isfinite(out.coilHeat) &&
-                (!aircon::latent::usesPhysicalCoil(ac) || trial->loads.coilTemp>=ac.min_coil_temperature);
-            dIn=trial->dIn;
-            dOut=trial->dOut;
-            dMass=trial->dMass;
-        }
-        if (duct->limited) {
-            assembleMassDuty(y,out,out.coilHeat,dMass,dIn,dOut);
-        } else {
-            assembleVolumeDuty(state,y,out,f);
-        }
-        return true;
+    // Q - sign * m * (h_out - h_in). The mass, T and X terms all
+    // belong to the same row, including at a projected capacity limit.
+    void assembleMassDuty(const Vec& y, Evaluation& out, const Duty& heat, const Mat* dx) const {
+        const auto [a,b]=plan.ventilationLinks[duct->branch];
+        const int q=np+nt;
+        const double factor=-duct->sign;
+        out.residual[q]=y[q]+factor*heat.residualW;
+        out.jac(q,q)=1.;
+        addFlowColumns(out.jac,q,duct->branch,factor*heat.dMass,out,dx);
+        out.jac(q,np+ti[a])+=factor*heat.dSourceT;
+        out.jac(q,np+ti[b])+=factor*heat.dTargetT;
+        addReducedHumidityColumn(out,dx,q,plan.thermalIndex[a],factor*heat.dSourceX);
+        addReducedHumidityColumn(out,dx,q,plan.thermalIndex[b],factor*heat.dTargetX);
     }
 
     // Sample the same fan law in both pressure/heat and reduced-water
@@ -1268,36 +1274,23 @@ struct Model {
         out.jac(q,np+ti[b]) = -cp*f.volume + k*buoyancy(tb,fan.h_to,vg[b].current_x);
     }
 
-    bool evaluateReducedDuct(const Vec& y, Evaluation& out,const Mat& sensitivity) const {
-        // A moist setpoint trial uses the same sensible duty as the
-        // ordinary controller, not the total coil enthalpy drop.
-        const auto [a,b]=plan.ventilationLinks[duct->branch];
-        const auto av=plan.thermalIndex[a], bv=plan.thermalIndex[b];
-        const double xa=humidityAt(out,av), xb=humidityAt(out,bv);
-        const double ta=ventilationTemperature(y,a), tb=ventilationTemperature(y,b);
-        const double mass=out.flows[duct->branch].mass;
-        if (!(mass>0.)) return false;
-        // Supply X and its reduced derivative already contain the coil response.
-        // Differentiating the equipment model here again would count it twice.
-        auto heat=thermal_moist_air::linearizeTransport(ta,xa,tb,xb,mass);
-        out.coilHeat=duct->sign*heat.residualW;
-        if (!std::isfinite(out.coilHeat)) return false;
-        if (!duct->limited) heat=thermal_moist_air::linearizeSensible(ta,xa,tb,xb,mass);
-        const int q=np+nt;
-        const double factor=-duct->sign;
-        assembleMassDuty(y,out,duct->sign*heat.residualW,duct->sign*heat.dMass,
-                         duct->sign*heat.dSourceT,duct->sign*heat.dTargetT,&sensitivity);
-        addReducedHumidityColumn(out,&sensitivity,q,av,factor*heat.dSourceX);
-        addReducedHumidityColumn(out,&sensitivity,q,bv,factor*heat.dTargetX);
-        return true;
-    }
-
     // Pressure, heat, moisture and equipment rows share dm/d(P,T,X,speed).
     // Only the fixed-mass temperature terms belong in the frozen heat matrix.
     auto branchHeat(const Evaluation& ev, Vertex a, Vertex b, double ta, double tb, double mass) const {
-        const double xa=moist.enabled ? humidityAt(ev,plan.thermalIndex[a]) : 0.;
+        const double xa=moist.enabled ? transportHumidity(ev,plan.thermalIndex[a],mass) : 0.;
         const double xb=moist.enabled ? humidityAt(ev,plan.thermalIndex[b]) : 0.;
         return thermal_moist_air::linearizeTransport(ta,xa,tb,xb,mass,moist.enabled);
+    }
+
+    // For a reversing branch use the forward heat derivative, as in the
+    // water balance. A control or idle row has no independent supply at
+    // zero flow. Keep its heat transfer inactive until flow is established.
+    int heatReceiver(Vertex a, Vertex b, const Flow& f) const {
+        const int to=f.volume>=0. ? ti[b] : ti[a];
+        if (to<0 || heatRows[to]==HeatRow::Control) return -1;
+        if (std::abs(f.volume)>=archenv::FLOW_RATE_MIN) return to;
+        if (f.volume!=0. || !f.hasDerivative()) return -1;
+        return ti[a]<0 || heatRows[ti[a]]==HeatRow::Balance ? to : -1;
     }
 
     void addTransport(std::size_t k, double ta, double tb, Evaluation& out,
@@ -1307,8 +1300,8 @@ struct Model {
         if (pi[a]>=0) addFlowColumns(out.jac,pi[a],k,1.,out,sensitivity);
         if (pi[b]>=0) addFlowColumns(out.jac,pi[b],k,-1.,out,sensitivity);
 
-        const int to=f.volume>0 ? ti[b] : ti[a];
-        if (to<0 || boundary[to] || std::abs(f.volume)<archenv::FLOW_RATE_MIN) return;
+        const int to=heatReceiver(a,b,f);
+        if (to<0) return;
         const auto av=plan.thermalIndex[a], bv=plan.thermalIndex[b];
         const auto heat=branchHeat(out,a,b,ta,tb,f.mass);
         const int row=np+to;
@@ -1449,13 +1442,31 @@ struct Model {
         return ti[v]>=0 ? y[np+ti[v]] : vg[v].current_t;
     }
 
+    // Capacity uses total heat. Below the limit, sensible demand sets fan
+    // speed using actual volume (PT) or dry-air mass (PTX).
+    bool addCoilConstraint(const BranchState& state, const Vec& y, Evaluation& out,
+                           const Mat* sensitivity) const {
+        const auto& f=out.flows[duct->branch];
+        const auto heat=coilDuty(state,out,f.mass);
+        if (!heat || !std::isfinite(heat->residualW)) return false;
+        out.coilHeat=duct->sign*heat->residualW;
+        if (duct->limited) assembleMassDuty(y,out,*heat,sensitivity);
+        else if (!sensitivity) assembleVolumeDuty(state,y,out,f);
+        else {
+            const auto& [a,b,ta,tb]=state;
+            const auto sensible=thermal_moist_air::linearizeSensible(
+                ta,humidityAt(out,plan.thermalIndex[a]),tb,humidityAt(out,plan.thermalIndex[b]),f.mass);
+            assembleMassDuty(y,out,sensible,sensitivity);
+        }
+        return true;
+    }
+
     bool evaluateDuctFan(const Vec& y, Evaluation& out, const Mat* sensitivity) const {
         if (!duct) return true;
         applyDuctSpeedRow(y,out);
-        if (sensitivity) return evaluateReducedDuct(y,out,*sensitivity);
         const auto [a,b]=plan.ventilationLinks[duct->branch];
         return addCoilConstraint({a,b,ventilationTemperature(y,a),ventilationTemperature(y,b)},
-                                 y,out,out.flows[duct->branch]);
+                                 y,out,sensitivity);
     }
 
     bool assembleTransport(const Vec& y, Evaluation& out, Result& result, double maxNorm) const {
@@ -1535,9 +1546,8 @@ struct Model {
             const auto& f = ev.flows[k++];
             if (!std::isfinite(f.volume) || !std::isfinite(f.mass)) return false;
             if (direct && !std::isfinite(f.ratio)) return false;
-            const int to = f.volume > 0 ? ti[b] : ti[a];
-            if (to >= 0 && !boundary[to] && std::abs(f.volume) >= archenv::FLOW_RATE_MIN)
-                residual[to] += branchHeat(ev,a,b,ta,tb,f.mass).residualW;
+            const int to=heatReceiver(a,b,f);
+            if (to>=0) residual[to] += branchHeat(ev,a,b,ta,tb,f.mass).residualW;
         }
         result.wetRecoveryRows=0;
         for (std::size_t k=0;k<recovery.size();++k) {

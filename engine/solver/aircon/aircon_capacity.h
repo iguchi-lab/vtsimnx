@@ -29,8 +29,13 @@ inline DuctRatings ductRatings(const AirconSpec& spec, const std::string& mode) 
             1000. * spec.getCapacity(mode, "max").value_or(rated / 1000.)};
 }
 
-// The active upper bound can be expressed in watts or, for a fixed
-// positive flow, in directional temperature lift. Equality is feasible.
+// Direct equipment controls the same room from which it draws air.
+// Eligibility of the pressure and moisture equations is checked separately.
+inline bool directRoomUnit(const VertexProperties& ac) {
+    return ac.in_node == ac.set_node && (ac.model == "RAC" || ac.model == "CRIEPI");
+}
+
+// Compare total duty in W against the physical rating. Equality is feasible.
 // Search tolerances belong to capacityBand, never to this decision.
 inline AirconControlState runningState(double demand, double upper) {
     return demand > upper ? AirconControlState::CapacityLimited
@@ -112,9 +117,13 @@ inline double boundedSearchTargetW(double rating) {
 
 // Allow only a solver-residual-sized error (at most 1 mW), not the
 // watt-scale search band above the equipment rating.
+inline double capacityResidualToleranceW(double rating) {
+    return std::max(1e-8, std::min(1e-3, 1e-6*std::abs(rating)));
+}
+
 inline bool physicalCapacityExceedsLimit(double currentQ, double rating) {
     return std::isfinite(currentQ) && std::isfinite(rating) &&
-        currentQ > rating + std::max(1e-8, std::min(1e-3, 1e-6*std::abs(rating)));
+        currentQ > rating + capacityResidualToleranceW(rating);
 }
 
 // Position relative to the numerical search band, not the equipment rating.

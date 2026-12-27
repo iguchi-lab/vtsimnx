@@ -7,23 +7,6 @@
 
 namespace beta_coupling {
 
-// Invert the same h(T,x) used by the capacity controller at the current
-// supply humidity. xOut is recomputed for each cooling/dehumidification trial.
-inline std::optional<double> racOutletLimit(double inlet, double xIn, double xOut,
-                                            double flow, double watts,
-                                            bool heating, bool humidity) {
-    if (!std::isfinite(inlet) || !std::isfinite(flow) || flow<=aircon::tol::kHasFlowM3s ||
-        !std::isfinite(watts) || watts<=0.) return {};
-    const double lift = (heating ? watts : -watts)/thermal_moist_air::massFlowKgPerS(flow);
-    if (!humidity) return inlet + lift/archenv::SPECIFIC_HEAT_AIR;
-    if (!std::isfinite(xIn) || !std::isfinite(xOut) || xIn<0. || xOut<0.) return {};
-    const double h = thermal_moist_air::moistAirEnthalpy(inlet,xIn)+lift;
-    const double h0 = thermal_moist_air::moistAirEnthalpy(0.,xOut);
-    const double slope = thermal_moist_air::moistAirCp(xOut);
-    if (!(slope>0.) || !std::isfinite(h)) return {};
-    return (h-h0)/slope;
-}
-
 // #291: screen a frozen direct-return RAC trial, never clip either temperature.
 // The existing controller remains responsible for re-solving a limited state.
 inline bool feasibleRacTrial(const VertexProperties& ac, double inlet, double xIn,
@@ -61,10 +44,12 @@ inline bool feasibleRacTrial(const VertexProperties& ac, double inlet, double xI
         checkedSupplyX=loads.supplyX;
     }
     const double xOut = heating ? xIn : checkedSupplyX.value_or(xIn);
-    const auto bound = racOutletLimit(inlet,xIn,xOut,flow,*limit,heating,humidity);
-    if (!bound || !std::isfinite(*bound)) return reject("rac_invalid_bound");
-    const double direction = heating ? 1. : -1.;
-    if (aircon::capacity::runningState(direction * outlet, direction * *bound) ==
+    if (humidity && (!std::isfinite(xOut) || xOut < 0.)) return reject("rac_invalid_humidity");
+    // Compare watts directly. Flow is the total positive inlet flow at
+    // reference density, including the pressure model's density correction.
+    const double watts = thermal_moist_air::signedProcessedHeatW(inlet,xIn,outlet,xOut,flow,humidity);
+    if (!std::isfinite(watts)) return reject("rac_invalid_bound");
+    if (aircon::capacity::runningState(heating ? watts : -watts, *limit) ==
         AirconControlState::CapacityLimited) return reject("rac_capacity");
     return true;
 }
