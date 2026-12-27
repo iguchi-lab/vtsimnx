@@ -266,6 +266,95 @@ void testReducedCoilSensitivity() {
         }
 }
 
+// At equality the outlet follows the dry side. On the other side,
+// differentiate *within* the wet branch, past the dry-coil roundoff band.
+void testOneSidedCoilPartials() {
+    using namespace aircon::latent;
+    constexpr double ti = 30., to = 18., m = 0.24, dx = 1e-7;
+    for (const std::string method : {"rh95", "bf", "rh100", "none", "ideal_coil"}) {
+        VertexProperties ac{};
+        ac.control_mode = AirconControlMode::TemperaturePriority;
+        ac.ac_spec = {{"latent_method", method}, {"bf", .2}, {"bf_flow_correction", false}};
+        const double onset = method == "bf" ? archenv::absolute_humidity(15., 100.) :
+            method == "rh95" ? archenv::absolute_humidity(to, 95.) : saturationHumidityUpperBound(to);
+        const auto supply = [&](double x, CoilPartials* d = nullptr) {
+            return evaluateCoolingCoil(ac, ti, to, x, m, true, d).supplyX;
+        };
+        CoilPartials dry, wet;
+        const double x0 = supply(onset, &dry);
+        const double x1 = supply(onset + dx, &wet);
+        expectNear(x0, onset, 0., method + " equality passes water through");
+        expectNear(dry.dInX, (x0 - supply(onset - dx)) / dx, 1e-9, method + " dry side");
+        expectNear(dry.dOutT, 0., 0., method + " dry side temperature");
+        expectTrue(x1 < onset + dx, method + " wet side removes water");
+        expectNear(wet.dInX, (supply(onset + 2*dx) - x1) / dx, 1e-9, method + " wet side");
+        expectNear(wet.dInX, method == "bf" ? .2 : 0., 1e-12, method + " wet inlet fraction");
+    }
+}
+
+// Ao/Af has two distinct switches: onset at the surface dew point
+// and the change of the mean humidity law at X_in = X_sat(T_e).
+void testAoafHumiditySwitches() {
+    using namespace aircon::latent;
+    VertexProperties ac{};
+    ac.control_mode = AirconControlMode::TemperaturePriority;
+    ac.ac_spec = {{"latent_method", "coil_aoaf"}, {"Af", .133}, {"Ao", 4.84}};
+    constexpr double ti = 30., to = 18., m = .24, h = 1e-7;
+    const auto coil = [&](double x, CoilPartials* partials = nullptr) {
+        return evaluateCoolingCoil(ac, ti, to, x, m, true, partials);
+    };
+    double lo = 0., hi = archenv::absolute_humidity(to, 100.);
+    for (int i = 0; i < 55; ++i) {
+        const double x = (lo + hi) / 2.;
+        if (x > coil(x).coilX) hi = x;
+        else lo = x;
+    }
+    const double onset = lo;
+    const double meanSwitch = archenv::absolute_humidity(to, 100.);
+    expectTrue(coil(onset - h).condensationRateKgPerS == 0. &&
+               coil(onset + h).condensationRateKgPerS > 0., "Ao/Af straddles the dry/wet switch");
+    for (double boundary : {onset, meanSwitch}) {
+        for (double sign : {-1., 1.}) {
+            CoilPartials d;
+            const double x = boundary + sign * h;
+            const auto center = coil(x, &d);
+            const double fd = (coil(x + h/2).supplyX - coil(x - h/2).supplyX) / h;
+            expectTrue(!center.saturationLimited, "test the coil, not the outlet cap");
+            expectNear(d.dInX, fd, 2e-6, "Ao/Af derivative on each side of humidity switch");
+        }
+    }
+}
+
+void testCoolingFloorUsesCoilOnly() {
+    using namespace aircon::latent;
+    AirconValidationData data{};
+    data.indoorTemp = 30.;
+    data.indoorX = .017;
+    data.additionalSupplyXUpperBound = .001;
+    constexpr double flow = .2;
+    for (const std::string method : {"bf", "coil_aoaf", "literature", "rh95", "ideal_coil"}) {
+        VertexProperties ac{};
+        ac.control_mode = AirconControlMode::HumidityPriority;
+        ac.ac_spec = {{"latent_method", method}, {"bf", .2}, {"Af", .133}, {"Ao", 4.84}};
+        ac.min_coil_temperature = 8.;
+        const double outlet = minimumCoolingOutletTemperature(data, ac, flow, true);
+        const auto coil = evaluateCoolingCoil(ac, data.indoorTemp, outlet, data.indoorX,
+                                               flow * archenv::DENSITY_DRY_AIR, true);
+        expectNear(coil.coilTemp, ac.min_coil_temperature, 1e-8, method + " temperature floor");
+        expectNear(coolingCapacityAtFloor(data, ac, flow, true), totalHeatCapacity(coil), 1e-8,
+                   method + " floor ignores downstream humidity limit");
+        ac.control_mode = AirconControlMode::TemperatureHumidity;
+        ac.aircon_step.humidity_supply_request = .003;
+        const double expected = thermal_moist_air::processedEnthalpyHeatW(
+            data.indoorTemp, data.indoorX, ac.min_coil_temperature,
+            saturationHumidityUpperBound(ac.min_coil_temperature), flow, false);
+        expectNear(coolingCapacityAtFloor(data, ac, flow, true), expected, 1e-8,
+                   method + " simultaneous floor excludes reheat");
+        expectTrue(ac.ac_spec["latent_method"] == method &&
+                   ac.control_mode == AirconControlMode::TemperatureHumidity, "read-only trial");
+    }
+}
+
 // Check the enthalpy chain rule against direct differencing of the
 // complete forward equipment law (not of the analytic heat partials).
 void testCoilEnthalpyPartials() {
@@ -724,6 +813,9 @@ int main() {
     testCoilWaterResponseAndRoot();
     testReducedCoilSensitivity();
     testCoilEnthalpyPartials();
+    testOneSidedCoilPartials();
+    testAoafHumiditySwitches();
+    testCoolingFloorUsesCoilOnly();
     testHumidityBlockSolve();
     testHumidityTrialCache();
     testReducedCoolingFleetWater();

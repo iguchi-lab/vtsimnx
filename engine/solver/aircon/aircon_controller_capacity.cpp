@@ -256,20 +256,8 @@ void AirconController::applyCoolingCoilCapacityCeiling(
     // The coldest permitted wet coil also bounds cooling capacity.
     // Feed that bound into the shared capacity search so a large
     // sensible load cannot bypass the coil-temperature limit.
-    auto floorData = context.validData;
-    floorData.airconTemp = aircon::latent::minimumCoolingOutletTemperature(
+    const double coilLimit = aircon::latent::coolingCapacityAtFloor(
         context.validData, nodeProps, context.airFlowRate, moistEnthalpyEnabled_);
-    floorData.additionalSupplyXUpperBound = std::numeric_limits<double>::infinity();
-    auto floorNode = nodeProps;
-    floorNode.control_mode = AirconControlMode::HumidityPriority;
-    floorNode.current_pre_rh = std::numeric_limits<double>::quiet_NaN();
-    if (aircon::humidity_control::simultaneous(nodeProps))
-        floorNode.ac_spec["latent_method"] = "none";
-    const double floorSensible = archenv::DENSITY_DRY_AIR * context.airFlowRate *
-        archenv::SPECIFIC_HEAT_AIR * std::max(0.0, floorData.indoorTemp - floorData.airconTemp);
-    const double coilLimit = aircon::latent::totalHeatCapacity(
-        aircon::latent::estimateLatentProcess(floorData, context.operationMode, floorSensible,
-            context.airFlowRate, floorNode, moistEnthalpyEnabled_));
     if (coilLimit > aircon::tol::kCoilLimitW && (!maxHeatCapacity || coilLimit < *maxHeatCapacity)) {
         // The watt acceptance band must not permit a temperature
         // below the physical coil floor. Reserve that band inside

@@ -20,6 +20,7 @@ COIL = "core/humidity/coil_boundary.h"
 ACCEPTANCE = "simulation_acceptance.cpp"
 RUNNER = "simulation_runner.cpp"
 CAPACITY = "aircon/aircon_controller_capacity.cpp"
+LATENT = "aircon/aircon_latent.cpp"
 # ファイル、定義の先頭、分岐数+1、関数本体を含む最大深さ
 LIMITS = [
     (DRY, "bool solveCoolingRows", 4, 2),
@@ -108,6 +109,10 @@ LIMITS = [
     (RUNNER, "static void commitAttemptResult", 5, 2),
     (RUNNER, "static bool prepareDuctTrial", 11, 2),
     (RUNNER, "static void setTrialRelaxation", 9, 2),
+    (LATENT, "LatentProcessResult estimateLatentProcess", 3, 1),
+    (LATENT, "LatentProcessResult evaluateProcess", 22, 4),
+    (LATENT, "void finishCooling", 9, 3),
+    (LATENT, "void limitReheatDuty", 10, 3),
     (CAPACITY, "AirconController::advanceCapacityLimitSearch", 47, 4),
     (CAPACITY, "AirconController::checkAndAdjustCapacity", 45, 4),
     (CAPACITY, "bool isDirectRoomCapacityUnit", 7, 1),

@@ -46,12 +46,24 @@ inline double readBypassFactor(const VertexProperties& nodeProps) {
     return std::clamp(bf, 0.0, 0.99);
 }
 
-inline std::string readLatentMethod(const VertexProperties& nodeProps) {
-    const auto& spec = nodeProps.ac_spec;
-    if (!spec.is_object() || !spec.contains("latent_method") || !spec["latent_method"].is_string()) {
-        return nodeProps.control_mode == AirconControlMode::TemperaturePriority ? "rh95" : "ideal_coil";
-    }
-    return toLowerCopy(spec["latent_method"].get<std::string>());
+enum class CoilLaw { Passthrough, Saturation, Rh95, Bypass, Aoaf, Reheat };
+
+// A missing method follows the controller's default. Preserve the legacy
+// RH95 fallback for an explicit but unrecognized method.
+CoilLaw selectedCoil(const VertexProperties& node, AirconControlMode mode) {
+    const auto& spec = node.ac_spec;
+    const auto entry = spec.find("latent_method");
+    if (entry == spec.end() || !entry->is_string())
+        return mode == AirconControlMode::TemperaturePriority ? CoilLaw::Rh95 : CoilLaw::Saturation;
+    const auto name = toLowerCopy(entry->get<std::string>());
+    if (name == "bf") return CoilLaw::Bypass;
+    if (name == "coil_aoaf" || name == "aoaf" || name == "literature") return CoilLaw::Aoaf;
+    if (name == "none" || name == "rh100" || name == "ideal_coil") return CoilLaw::Saturation;
+    return CoilLaw::Rh95;
+}
+
+bool physicalCoil(CoilLaw law) {
+    return law == CoilLaw::Bypass || law == CoilLaw::Aoaf;
 }
 
 inline double readCoilFaceArea(const VertexProperties& nodeProps) {
@@ -96,18 +108,28 @@ LatentProcessResult evaluateCoolingCoil(
 }
 
 bool usesPhysicalCoil(const VertexProperties& node) {
-    const std::string method = readLatentMethod(node);
-    return method == "bf" || method == "coil_aoaf" || method == "aoaf" || method == "literature";
+    return physicalCoil(selectedCoil(node, node.control_mode));
 }
 
-double effectiveBypassFactor(const VertexProperties& node, double actualFlowM3s) {
-    const double referenceBF = readBypassFactor(node);
-    if (!(actualFlowM3s > 0.0) || referenceBF == 0.0) return 0.0;
-    if (node.ac_spec.is_object() && !node.ac_spec.value("bf_flow_correction", true)) return referenceBF;
+namespace {
+struct Bypass {
+    double factor;
+    double dMass = 0.;
+};
+
+Bypass bypassAtFlow(const VertexProperties& node, double flow, bool differentiate) {
+    const double bf = readBypassFactor(node);
+    if (!(flow > 0.) || bf == 0.) return {0.};
+    if (node.ac_spec.is_object() && !node.ac_spec.value("bf_flow_correction", true)) return {bf};
     const auto reference = referenceFlow(node);
-    // Older/minimal models without a rated/reference airflow retain a fixed BF.
-    if (!reference) return referenceBF;
-    return std::exp(std::log(referenceBF) * *reference / actualFlowM3s);
+    if (!reference) return {bf};
+    const double value = std::exp(std::log(bf) * *reference / flow);
+    return {value, differentiate && value > 0. ? -value * std::log(value) / (kAirDensity * flow) : 0.};
+}
+} // namespace
+
+double effectiveBypassFactor(const VertexProperties& node, double actualFlowM3s) {
+    return bypassAtFlow(node, actualFlowM3s, false).factor;
 }
 
 double totalHeatCapacity(const LatentProcessResult& loads) {
@@ -184,7 +206,7 @@ void applyAoafCoil(const VertexProperties& nodeProps, double tIn, double tOut, d
                 const double removal = hr/(m*L);
                 auto derivative = [&](double di, double dout, double dx, double dm, double de) {
                     const double ds = .5*(dx+de);
-                    const double dkOverK = .037*dm/(m*kx);
+                    const double dkOverK = kTransferLogSlope*dm/(m*kx);
                     const double dc = .5*(di+dout) - drop*(dm/m + (di-dout)/(tIn-tOut)
                         - dkOverK - kx*cp*ds/alpha);
                     return dx - removal*(cp*dc/H + dkOverK + (ds-sat*dc)/(xs-result.coilX)
@@ -202,7 +224,8 @@ void applyAoafCoil(const VertexProperties& nodeProps, double tIn, double tOut, d
 void applyBypassCoil(const VertexProperties& nodeProps, double tIn, double tOut, double xIn,
                     double airFlowRate, LatentProcessResult& result, CoilPartials* partials) {
     const double flow = std::abs(airFlowRate);
-    result.effectiveBypassFactor = effectiveBypassFactor(nodeProps, flow);
+    const auto bypass = bypassAtFlow(nodeProps, flow, partials != nullptr);
+    result.effectiveBypassFactor = bypass.factor;
     const double contact = 1.0 - result.effectiveBypassFactor;
     // Integrate heat and water transfer through ONE uniform-temperature
     // surface. Lewis relation gives the same contact effectiveness for T
@@ -217,9 +240,7 @@ void applyBypassCoil(const VertexProperties& nodeProps, double tIn, double tOut,
     result.supplyX = std::min(xIn, xIn + contact * (result.coilX-xIn));
     if (partials && result.coilX < xIn) {
         const double bf = result.effectiveBypassFactor;
-        const double db = bf > 0. && referenceFlow(nodeProps) &&
-            nodeProps.ac_spec.value("bf_flow_correction",true)
-            ? -bf*std::log(bf)/(kAirDensity*flow) : 0.;
+        const double db = bypass.dMass;
         const double slope = result.coilTemp > -80. ?
             archenv::absolute_humidity_slope(result.coilTemp,100.) : 0.;
         const double dTemp = contact > 1e-12 ? -(tIn-tOut)*db/(contact*contact) : 0.;
@@ -231,20 +252,89 @@ void applyBypassCoil(const VertexProperties& nodeProps, double tIn, double tOut,
 
 } // namespace
 
-LatentProcessResult estimateLatentProcess(const AirconValidationData& validData,
-                                          OperationMode operationMode,
-                                          double sensibleHeatCapacity,
-                                          double airFlowRate,
-                                          const VertexProperties& nodeProps,
-                                          bool moistEnthalpyEnabled,
-                                          CoilPartials* partials) {
+namespace {
+void finishCooling(LatentProcessResult& result, double tIn, double tOut, double xIn,
+                   double airFlowRate, bool moistEnthalpyEnabled, CoilPartials* partials) {
+    auto rhPercent = [&](double x) {
+        const double vaporPressure = archenv::STANDARD_ATMOSPHERIC_PRESSURE * x / (0.622 + x);
+        return 100.0 * vaporPressure / archenv::saturation_vapor_pressure(tOut);
+    };
+    result.unboundedSupplyRhPercent = rhPercent(std::max(0.0, result.supplyX));
+    result.saturationLimited = result.supplyX > result.supplyXUpperBound;
+    result.supplyX = std::clamp(result.supplyX, 0.0, std::min(xIn, result.supplyXUpperBound));
+    // 丸めで吸込よりわずかに乾いた吹出（除湿量 ~1e-13 kg/s）を乾きコイルとして扱う。
+    // 微小な正の除湿量が残ると吹出湿度が固定境界のままになり、
+    // 吹出=吸込の関係を外側反復で1回ずつ追うことになって収束が極端に遅くなる。
+    if (xIn - result.supplyX <= aircon::tol::kDryCoilX) {
+        result.supplyX = xIn;
+        if (partials) *partials = {};
+    } else if (partials && result.supplyX <= 0.) {
+        *partials = {0.,0.,0.,0.};
+    } else if (partials && result.saturationLimited) {
+        const double slope = result.supplyXUpperBound < saturationHumidityUpperBound(tOut)
+            ? 0. : saturationHumidityUpperBoundSlope(tOut);
+        *partials = {0.,slope,0.,0.};
+    }
+    result.supplyRhPercent = rhPercent(result.supplyX);
+    result.condensationRateKgPerS = kAirDensity * std::abs(airFlowRate) * (xIn - result.supplyX);
+    result.latentHeatCapacity = result.condensationRateKgPerS * archenv::vapor_latent_heat(tOut);
+    if (moistEnthalpyEnabled) {
+        const double qTotal = thermal_moist_air::processedEnthalpyHeatW(
+            tIn, xIn, tOut, result.supplyX, airFlowRate, /*heating=*/false);
+        const double sensible = -thermal_moist_air::signedSensibleHeatW(
+            tIn, xIn, tOut, result.supplyX, std::abs(airFlowRate), true);
+        result.sensibleHeatCapacity = std::clamp(sensible, 0.0, qTotal);
+        result.latentHeatCapacity = std::max(0.0, qTotal - result.sensibleHeatCapacity);
+    }
+}
+
+// On infeasible combined demand, give temperature priority and keep
+// the RH deficit visible. If even the warm endpoint exceeds capacity,
+// the ordinary temperature search handles it.
+template<class Evaluate>
+void limitReheatDuty(LatentProcessResult& result, double limit, double xIn, Evaluate evaluate) {
+    double lo = result.supplyX, hi = std::min(xIn, result.supplyXUpperBound);
+    double fLo = totalHeatCapacity(result) - limit;
+    evaluate(hi);
+    double fHi = totalHeatCapacity(result) - limit;
+    if (!(fHi <= 0.)) return;
+    // 全熱は吹出湿度について単調なので、挟み込みを保つ Illinois 法で
+    // 能力上限の吹出湿度を求める（二分法 50 回の代わり。数回で収束する）。
+    // 解は常に能力以内の側（hi）を採る。
+    const double xTol = aircon::tol::kDryCoilX * 1e-2;  // 1e-12 kg/kg(DA)
+    const double fTol = 1e-9 * std::max(1.0, std::abs(limit));
+    int side = 0;
+    double fHiTrue = fHi;  // Illinois の重み付け前の f(hi)
+    for (int i = 0; i < 60 && hi - lo > xTol && -fHiTrue > fTol; ++i) {
+        double mid = (lo * fHi - hi * fLo) / (fHi - fLo);
+        if (!(mid > lo && mid < hi)) mid = 0.5 * (lo + hi);
+        evaluate(mid);
+        const double fMid = totalHeatCapacity(result) - limit;
+        if (fMid > 0.0) {
+            lo = mid; fLo = fMid;
+            if (side == -1) fHi *= 0.5;
+            side = -1;
+        } else {
+            hi = mid; fHi = fMid; fHiTrue = fMid;
+            if (side == +1) fLo *= 0.5;
+            side = +1;
+        }
+    }
+    evaluate(hi);
+    result.humidityCapacityLimited = true;
+}
+
+LatentProcessResult evaluateProcess(const AirconValidationData& validData, CoilLaw law,
+                                    double sensibleHeatCapacity, double airFlowRate,
+                                    const VertexProperties& nodeProps, bool moistEnthalpyEnabled,
+                                    CoilPartials* partials) {
     if (partials) *partials = {};
     moistEnthalpyEnabled = moistEnthalpyEnabled || nodeProps.aircon_step.rac_enthalpy_load;
     LatentProcessResult result;
     result.sensibleHeatCapacity = std::max(0.0, sensibleHeatCapacity);
     result.supplyX = std::max(0.0, validData.indoorX);
 
-    if (operationMode != OperationMode::Cooling) {
+    if (law == CoilLaw::Passthrough) {
         result.regime = "non_cooling_passthrough";
         if (moistEnthalpyEnabled && airFlowRate > std::numeric_limits<double>::epsilon()) {
             const double qTotal = thermal_moist_air::processedEnthalpyHeatW(
@@ -275,42 +365,10 @@ LatentProcessResult estimateLatentProcess(const AirconValidationData& validData,
     // Leave a sub-ppm margin for float32 temperature/humidity artifact rounding.
     result.supplyXUpperBound = std::min(
         saturationHumidityUpperBound(tOut), validData.additionalSupplyXUpperBound);
-    auto rhPercent = [&](double x) {
-        const double vaporPressure = archenv::STANDARD_ATMOSPHERIC_PRESSURE * x / (0.622 + x);
-        return 100.0 * vaporPressure / archenv::saturation_vapor_pressure(tOut);
+    const auto finish = [&] {
+        finishCooling(result, tIn, tOut, xIn, airFlowRate, moistEnthalpyEnabled, partials);
     };
-    auto finishCooling = [&]() {
-        result.unboundedSupplyRhPercent = rhPercent(std::max(0.0, result.supplyX));
-        result.saturationLimited = result.supplyX > result.supplyXUpperBound;
-        result.supplyX = std::clamp(result.supplyX, 0.0, std::min(xIn, result.supplyXUpperBound));
-        // 丸めで吸込よりわずかに乾いた吹出（除湿量 ~1e-13 kg/s）を乾きコイルとして扱う。
-        // 微小な正の除湿量が残ると吹出湿度が固定境界のままになり、
-        // 吹出=吸込の関係を外側反復で1回ずつ追うことになって収束が極端に遅くなる。
-        if (xIn - result.supplyX <= aircon::tol::kDryCoilX) {
-            result.supplyX = xIn;
-            if (partials) *partials = {};
-        } else if (partials && result.supplyX <= 0.) {
-            *partials = {0.,0.,0.,0.};
-        } else if (partials && result.saturationLimited) {
-            const double slope = result.supplyXUpperBound < saturationHumidityUpperBound(tOut)
-                ? 0. : saturationHumidityUpperBoundSlope(tOut);
-            *partials = {0.,slope,0.,0.};
-        }
-        result.supplyRhPercent = rhPercent(result.supplyX);
-        result.condensationRateKgPerS = kAirDensity * std::abs(airFlowRate) * (xIn - result.supplyX);
-        result.latentHeatCapacity = result.condensationRateKgPerS * archenv::vapor_latent_heat(tOut);
-        if (moistEnthalpyEnabled) {
-            const double qTotal = thermal_moist_air::processedEnthalpyHeatW(
-                tIn, xIn, tOut, result.supplyX, airFlowRate, /*heating=*/false);
-            const double sensible = -thermal_moist_air::signedSensibleHeatW(
-                tIn, xIn, tOut, result.supplyX, std::abs(airFlowRate), true);
-            result.sensibleHeatCapacity = std::clamp(sensible, 0.0, qTotal);
-            result.latentHeatCapacity = std::max(0.0, qTotal - result.sensibleHeatCapacity);
-        }
-        return result;
-    };
-
-    if (aircon::humidity_control::simultaneous(nodeProps)) {
+    if (law == CoilLaw::Reheat) {
         const double request = std::isfinite(nodeProps.aircon_step.humidity_supply_request)
             ? nodeProps.aircon_step.humidity_supply_request : xIn;
         const double wetCoilFloor = saturationHumidityUpperBound(nodeProps.min_coil_temperature);
@@ -320,7 +378,7 @@ LatentProcessResult estimateLatentProcess(const AirconValidationData& validData,
         const double desiredX = std::max(wetCoilFloor, request);
         auto evaluate = [&](double x) {
             result.supplyX = std::clamp(x, 0.0, std::min(xIn, result.supplyXUpperBound));
-            finishCooling();
+            finish();
             result.coilTemp = tOut;
             if (result.supplyX < xIn - 1e-12)
                 result.coilTemp = std::min(tOut, aircon::humidity_control::dewPoint(result.supplyX));
@@ -346,66 +404,21 @@ LatentProcessResult estimateLatentProcess(const AirconValidationData& validData,
             }
         };
         evaluate(desiredX);
-        const auto limit = aircon::capacity::resolveMaxHeatCapacity(nodeProps, operationMode);
-        if (limit && totalHeatCapacity(result) > *limit) {
-            double lo = result.supplyX, hi = std::min(xIn, result.supplyXUpperBound);
-            double fLo = totalHeatCapacity(result) - *limit;
-            evaluate(hi);
-            double fHi = totalHeatCapacity(result) - *limit;
-            if (fHi <= 0.0) {
-                // Meet the temperature load first when the combined
-                // request is infeasible; keep the RH shortfall visible.
-                // 全熱は吹出湿度について単調なので、挟み込みを保つ Illinois 法で
-                // 能力上限の吹出湿度を求める（二分法 50 回の代わり。数回で収束する）。
-                // 解は常に能力以内の側（hi）を採る。
-                const double xTol = aircon::tol::kDryCoilX * 1e-2;  // 1e-12 kg/kg(DA)
-                const double fTol = 1e-9 * std::max(1.0, std::abs(*limit));
-                int side = 0;
-                double fHiTrue = fHi;  // Illinois の重み付け前の f(hi)
-                for (int i = 0; i < 60 && hi - lo > xTol && -fHiTrue > fTol; ++i) {
-                    double mid = (lo * fHi - hi * fLo) / (fHi - fLo);
-                    if (!(mid > lo && mid < hi)) mid = 0.5 * (lo + hi);
-                    evaluate(mid);
-                    const double fMid = totalHeatCapacity(result) - *limit;
-                    if (fMid > 0.0) {
-                        lo = mid; fLo = fMid;
-                        if (side == -1) fHi *= 0.5;
-                        side = -1;
-                    } else {
-                        hi = mid; fHi = fMid; fHiTrue = fMid;
-                        if (side == +1) fLo *= 0.5;
-                        side = +1;
-                    }
-                }
-                evaluate(hi);
-                result.humidityCapacityLimited = true;
-            }
-            // If even the warmest/driest-feasible state exceeds capacity,
-            // the common temperature/capacity search handles it.
-        }
+        const auto limit = aircon::capacity::resolveMaxHeatCapacity(nodeProps, OperationMode::Cooling);
+        if (limit && totalHeatCapacity(result) > *limit)
+            limitReheatDuty(result, *limit, xIn, evaluate);
         return result;
     }
 
-    // Temperature priority has no independent dehumidifier or reheat coil.
-    // pre_rh is an unmet-humidity threshold only: water removal must follow
-    // the temperature-driven cooling process and the selected latent method.
-    // Humidity priority uses the same forward coil below; the controller
-    // searches its temperature and airflow without an independent dehumidifier.
-
+    // The same forward model serves normal operation, capacity floors
+    // and humidity probes. Only the selected equation changes.
     if (!(tIn > tOut)) {
         result.regime = "no_temperature_drop";
-        return finishCooling();
-    }
-
-    const std::string latentMethod = readLatentMethod(nodeProps);
-    if (latentMethod == "none" || latentMethod == "rh100" || latentMethod == "ideal_coil") {
+    } else if (law == CoilLaw::Saturation) {
         result.regime = "saturation_only";
-        return finishCooling();
-    }
-
-    if (latentMethod == "bf") {
+    } else if (law == CoilLaw::Bypass) {
         applyBypassCoil(nodeProps,tIn,tOut,xIn,airFlowRate,result,partials);
-    } else if (usesPhysicalCoil(nodeProps)) {
+    } else if (law == CoilLaw::Aoaf) {
         applyAoafCoil(nodeProps,tIn,tOut,xIn,airFlowRate,result,partials);
     } else {
         result.regime = "rh95";
@@ -414,37 +427,50 @@ LatentProcessResult estimateLatentProcess(const AirconValidationData& validData,
         if (partials && x95 < xIn)
             *partials = {0.,archenv::absolute_humidity_slope(tOut,kDefaultSupplyRhPercent),0.,0.};
     }
-    return finishCooling();
+    finish();
+    return result;
 }
 
-namespace {
-// Freeze the equipment and boundary data once per search. Only the
-// discharge temperature changes during the scalar projection.
-auto coolingProbe(AirconValidationData data, VertexProperties node, double flow, bool moist) {
+// No reheat or downstream limit while probing a coil. The node and
+// its schedules stay read-only and the law is resolved once per search.
+auto coolingProbe(AirconValidationData data, const VertexProperties& node,
+                  double flow, bool moist, CoilLaw law) {
     data.additionalSupplyXUpperBound = std::numeric_limits<double>::infinity();
-    node.control_mode = AirconControlMode::HumidityPriority; // no reheat
-    return [data, node=std::move(node), flow, moist](double temperature) mutable {
+    return [data, &node, flow, moist, law](double temperature) mutable {
         data.airconTemp = temperature;
         const double sensible = kAirDensity * flow * kAirSpecificHeat * std::max(0.0, data.indoorTemp-temperature);
-        return estimateLatentProcess(data, OperationMode::Cooling, sensible, flow, node, moist);
+        return evaluateProcess(data, law, sensible, flow, node, moist, nullptr);
     };
 }
+} // namespace
+
+LatentProcessResult estimateLatentProcess(const AirconValidationData& validData,
+                                          OperationMode operationMode,
+                                          double sensibleHeatCapacity,
+                                          double airFlowRate,
+                                          const VertexProperties& nodeProps,
+                                          bool moistEnthalpyEnabled,
+                                          CoilPartials* partials) {
+    const auto law = operationMode != OperationMode::Cooling ? CoilLaw::Passthrough
+        : aircon::humidity_control::simultaneous(nodeProps) ? CoilLaw::Reheat
+        : selectedCoil(nodeProps, nodeProps.control_mode);
+    return evaluateProcess(validData, law, sensibleHeatCapacity, airFlowRate,
+                           nodeProps, moistEnthalpyEnabled, partials);
 }
 
 double minimumCoolingOutletTemperature(const AirconValidationData& data,
         const VertexProperties& node, double flow, bool moist) {
-    const std::string method = readLatentMethod(node);
-    if (aircon::humidity_control::simultaneous(node) ||
-        (method != "bf" && method != "coil_aoaf" && method != "aoaf" && method != "literature"))
+    const auto law = selectedCoil(node, node.control_mode);
+    if (aircon::humidity_control::simultaneous(node) || !physicalCoil(law))
         return node.min_coil_temperature;
     if (data.indoorTemp <= node.min_coil_temperature) return node.min_coil_temperature;
-    if (method == "bf") {
+    if (law == CoilLaw::Bypass) {
         const double bf = effectiveBypassFactor(node, flow);
         return bf*data.indoorTemp + (1.0-bf)*node.min_coil_temperature;
     }
     if (!(coolingCoilMassTransferCoefficient(flow, readCoilFaceArea(node)) > 0.0))
         return data.indoorTemp;
-    auto probe = coolingProbe(data, node, flow, moist);
+    auto probe = coolingProbe(data, node, flow, moist, law);
     const auto feasible = [&](double t) { return probe(t).coilTemp >= node.min_coil_temperature; };
     if (feasible(node.min_coil_temperature)) return node.min_coil_temperature;
     return aircon::capacity::bisectFeasibleBoundary(
@@ -453,16 +479,25 @@ double minimumCoolingOutletTemperature(const AirconValidationData& data,
 
 double humidityRequestedOutletTemperature(const AirconValidationData& data,
         const VertexProperties& node, double flow, bool moist) {
-    const std::string method = readLatentMethod(node);
-    if (method == "ideal_coil" || method == "none" || method == "rh100")
+    const auto law = selectedCoil(node, node.control_mode);
+    if (law == CoilLaw::Saturation)
         return std::min(data.indoorTemp, std::max(node.min_coil_temperature,
             aircon::humidity_control::dewPoint(node.aircon_step.humidity_supply_request)));
     const double lo = minimumCoolingOutletTemperature(data, node, flow, moist);
-    auto probe = coolingProbe(data, node, flow, moist);
+    auto probe = coolingProbe(data, node, flow, moist,
+                              selectedCoil(node, AirconControlMode::HumidityPriority));
     const auto feasible = [&](double t) { return probe(t).supplyX <= node.aircon_step.humidity_supply_request; };
     if (!feasible(lo)) return std::min(data.indoorTemp, lo);
     return std::min(data.indoorTemp, aircon::capacity::bisectFeasibleBoundary(
         lo, std::max(lo, data.indoorTemp), feasible, 35, 0.));
+}
+
+double coolingCapacityAtFloor(const AirconValidationData& data,
+        const VertexProperties& node, double flow, bool moist) {
+    const auto law = aircon::humidity_control::simultaneous(node)
+        ? CoilLaw::Saturation : selectedCoil(node, AirconControlMode::HumidityPriority);
+    auto probe = coolingProbe(data, node, flow, moist, law);
+    return totalHeatCapacity(probe(minimumCoolingOutletTemperature(data, node, flow, moist)));
 }
 
 namespace {
