@@ -22,6 +22,8 @@ class RoomCondensation {
         std::string branch;
         double rate = 0, previousRate = 0, previousError = 0, heat = 0, vapour = 0;
         bool surface() const { return transfer > 0; }
+        double resistance() const { return surface() ? 1. / transfer : 0.; }
+        bool bindingBulk() const { return !surface() && rate > 0.; }
     };
     HumiditySolverContext& linear;
     bool enthalpy;
@@ -128,10 +130,10 @@ private:
     // A fixed surface contributes film resistance only. With no usable
     // thermal response, retain the local slope for the outer iteration.
     double drainResponse(const Graph& graph, const Drain& d, bool networkResponse) const {
-        if (networkResponse) return 0.;
-        const double conductance = thermal.localConductance(d.site);
-        if (!(conductance > 0.)) return 0.;
-        return boundarySlope(graph, d) *
+        const double resistance = d.resistance();
+        const double conductance = networkResponse ? 0. : thermal.localConductance(d.site);
+        if (!(conductance > 0.)) return resistance;
+        return resistance + boundarySlope(graph, d) *
             archenv::vapor_latent_heat(graph[d.site].current_t) / conductance;
     }
 
@@ -190,10 +192,14 @@ private:
         for (Eigen::Index i=0;i<size;++i)
             for (Eigen::Index j=0;j<size;++j)
                 jac(i,j)=response(linear.rowAt(active[i]->air),column[j]);
-        const bool coupled = addTemperatureResponse(graph, c, active, response, column, jac);
+        // Films have a positive transfer resistance. The first projected
+        // update tests whether a bulk constraint (zero resistance) binds.
+        // Only then couple the temperatures of all active drains.
+        const bool bulk = std::any_of(active.begin(), active.end(),
+                                      [](auto d) { return d->bindingBulk(); });
+        const bool coupled = bulk && addTemperatureResponse(graph, c, active, response, column, jac);
         for (Eigen::Index j=0;j<size;++j) {
             const auto& d = *active[j];
-            if (d.surface()) jac(j,j) += 1. / d.transfer;
             jac(j,j) += drainResponse(graph, d, coupled);
         }
         return jac;

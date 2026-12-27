@@ -48,56 +48,35 @@ bool RoomCondensation::addTemperatureResponse(
     const auto n = topo.parameterIndexToVertex.size();
     if (!n || topo.moist.enabled != enthalpy) return false;
 
-    // A Newton commit invalidates the sequential solution. Do not read its
-    // factors after a change of airflow, control or humidity.
     std::vector<double> storage;
     if (enthalpy) {
         heat::prepareMoistStorage(thermal, c, ctx, graph, graph.vertexCount());
         storage.assign(graph.vertexCount(), 0.);
         heat::addVapourStorageRates(graph, topo, storage);
     }
-    const auto sig = heat::computeCoeffSignatureBreakdown(graph, topo);
-    const bool reuse = !enthalpy && !ctx.condensedMode && ctx.solutionReuse.valid &&
-        ctx.sparseLu.coeffSig == sig.combined() && ctx.solutionReuse.coeffSig == sig.combined();
-    heat::DirectTSolverContext scratch;
-    if (!reuse) {
-        scratch.system.initWithPattern(topo.rowColsPattern);
-        heat::buildLinearSystemAbsoluteFast(graph, topo, sig.enableSig, scratch.system);
-    }
-    auto& factors = reuse ? ctx : scratch;
-    const auto& system = factors.system;
-    const auto tolerance = effectiveThermalLinearResidualRelativeTolerance(c);
-    std::vector<double> solution(n);
-    Eigen::VectorXd rhs(n);
-    Eigen::MatrixXd response(jac.rows(), jac.cols());
-    std::ostringstream log;
-    std::string method;
+    Eigen::MatrixXd rhs = Eigen::MatrixXd::Zero(n, jac.cols());
     for (Eigen::Index j = 0; j < jac.cols(); ++j) {
         const auto& d = *active[j];
         const double t = graph[d.site].current_t;
         // Match applyDrainSteps: each outer correction freezes specific
         // enthalpies at the current site temperature and then updates them.
-        rhs.setZero();
         for (std::size_t i = 0; i < n; ++i) {
             const auto u = topo.parameterIndexToVertex[i];
             if (heat::activeSetpointAircon(graph, topo, u) != std::numeric_limits<Vertex>::max()) continue;
             const auto v = heat::balanceVertex(graph, topo, u);
-            if (v == d.site) rhs[i] += edge::heatSourceToRhs(archenv::vapor_latent_heat(t));
+            if (v == d.site) rhs(i,j) += edge::heatSourceToRhs(archenv::vapor_latent_heat(t));
             if (enthalpy) {
-                if (v == d.air) rhs[i] -= edge::heatSourceToRhs(archenv::vapor_enthalpy(t));
-                rhs[i] += moistureHeatRhs(graph, topo, v, linear, water, column[j], storage[v]);
+                if (v == d.air) rhs(i,j) -= edge::heatSourceToRhs(archenv::vapor_enthalpy(t));
+                rhs(i,j) += moistureHeatRhs(graph, topo, v, linear, water, column[j], storage[v]);
             }
-            if (system.unconstrainedRows[i] && rhs[i] != 0.) return false;
         }
-        const bool solved = !reuse && j == 0
-            ? heat::solveSparseDirect(factors, system, solution, tolerance, log, method, &rhs)
-            : heat::solveWithCachedFactorization(factors, rhs, solution, tolerance, log, method);
-        if (!solved) return false;
-        for (Eigen::Index i = 0; i < jac.rows(); ++i) {
-            const auto& receiver = *active[i];
-            const int row = topo.vertexToParameterIndex[receiver.site];
-            response(i,j) = row < 0 ? 0. : boundarySlope(graph, receiver)*solution[row];
-        }
+    }
+    if (!heat::solveTemperatureResponse(graph, ctx, c, rhs)) return false;
+    Eigen::MatrixXd response = Eigen::MatrixXd::Zero(jac.rows(), jac.cols());
+    for (Eigen::Index i = 0; i < jac.rows(); ++i) {
+        const auto& receiver = *active[i];
+        const int row = topo.vertexToParameterIndex[receiver.site];
+        if (row >= 0) response.row(i) = boundarySlope(graph, receiver) * rhs.row(row);
     }
     if (!response.allFinite()) return false;
     jac += response;

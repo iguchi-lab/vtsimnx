@@ -327,6 +327,10 @@ struct DirectTSolverContext {
 
 DirectTSolverContext& defaultDirectTContext();
 void addVapourStorageRates(const Graph& graph, const TopologyCache& topo, std::vector<double>& rates);
+// Solve A*dT = rhs in place at the current airflows and active controls.
+// Do not publish temperatures or replace the accepted physical RHS with a forcing.
+bool solveTemperatureResponse(const Graph& graph, DirectTSolverContext& ctx,
+                              const SimulationConstants& constants, Eigen::MatrixXd& rhs);
 void ensureThermalTopology(ThermalNetwork& network, DirectTSolverContext& ctx);
 void prepareMoistStorage(ThermalNetwork& network, const SimulationConstants& constants,
                          DirectTSolverContext& ctx, const Graph& graph, size_t curV);

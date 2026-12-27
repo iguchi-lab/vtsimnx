@@ -3,6 +3,7 @@
 #include <string>
 
 #include "core/thermal/thermal_solver_linear_direct.h"
+#include "core/thermal/thermal_direct_internal.h"
 #include "network/thermal_network.h"
 
 namespace {
@@ -308,6 +309,43 @@ int main() {
             expectTrue(std::abs(pair.getNode("P").current_t - q) < 1e-9 &&
                        std::abs(pair.getNode("Q").current_t + q) < 1e-9,
                        "opposite heat sources follow the new RHS");
+        }
+    }
+    for (bool condensed : {false, true}) {
+        // Two nodes have 2 W/K each to the outside and 10 W/K between
+        // them. A unit heat source at either site must warm both nodes.
+        ThermalNetwork pair;
+        pair.addNode(k);
+        for (const auto key : {"air", "wall"}) {
+            n.key = key;
+            n.type = n.key == "wall" ? "layer" : "normal";
+            pair.addNode(n);
+            cond.key = cond.unique_id = cond.source = key;
+            cond.target = k.key;
+            cond.conductance = 2.;
+            pair.addEdge(cond);
+        }
+        cond.key = cond.unique_id = "link";
+        cond.source = "air";
+        cond.target = "wall";
+        cond.conductance = 10.;
+        pair.addEdge(cond);
+        pair.getNode("air").heat_source = 44.;
+        auto& ctx = pair.directTContext();
+        constants.useCondensedThermal = condensed;
+        for (int pass = 0; pass < 2; ++pass) {
+            ThermalSolverLinearDirect::solveTemperaturesLinearDirect(pair, constants, log, ctx);
+            expectTrue(!condensed || ctx.solutionReuse.method == "Schur", "exercise wall reduction");
+            if (pass) ctx.invalidateFor(ThermalChange::AirconValues);
+            Eigen::MatrixXd rhs = -Eigen::MatrixXd::Identity(2, 2);
+            Eigen::Matrix2d expected;
+            expected << 12., 10., 10., 12.;
+            expectTrue(ThermalSolverLinearDirect::detail::solveTemperatureResponse(
+                           pair.getGraph(), ctx, constants, rhs) && rhs.isApprox(expected / 44., 1e-12),
+                       "thermal response includes both cross derivatives");
+            expectTrue(std::abs(pair.getNode("air").current_t - 12.) < 1e-9 &&
+                       std::abs(pair.getNode("wall").current_t - 10.) < 1e-9,
+                       "response preserves physical temperatures");
         }
     }
     if (g_failures == 0) {
