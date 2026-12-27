@@ -45,6 +45,9 @@ def test_rac_capacity_recheck(solver_workdir, monkeypatch, conductance, feasible
     assert_artifact_no_nan_inf(art, out)
     assert all(abs(qs) + abs(ql) <= 1800.001 for qs, ql in zip(sensible, latent))
     auto = out["metrics"]["auto_hvac"]
+    assert out["metrics"]["hvac_final"] == {
+        k: auto[k] for k in ("steps", "final_coupled", "final_sequential")
+    }
     if feasible:
         assert temperature == pytest.approx([26.] * 6, abs=1e-5)
         assert auto["fallback"] == auto["final_sequential"] == 0
