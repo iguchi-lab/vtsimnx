@@ -7,6 +7,42 @@ using namespace aircon_test;
 
 namespace {
 
+void testMinimumDutyConsistency() {
+    using namespace aircon;
+    VertexProperties node{};
+    auto& spec = node.aircon_spec.emplace();
+    spec.Q.cooling.rtd = 4.;
+    spec.Q.heating.max = 5.;
+    for (const auto mode : {OperationMode::Heating, OperationMode::Cooling}) {
+        auto& minimum = isHeating(mode) ? spec.min_process_heating : spec.min_process_cooling;
+        const double fallback = isHeating(mode) ? 500. : 400.;
+        const auto check = [&](double expected) {
+            expectNear(airflow::minimumProcessHeatW(node, mode), expected, 1e-10, "fan minimum duty");
+            const auto duct = capacity::ductRatings(spec, modeKey(mode));
+            expectNear(duct.minimum, expected, 1e-10, "duct row minimum duty");
+            const double demand = isHeating(mode) ? 50. : -50.;
+            const auto plan = onoff::planMinProcess({}, AirconRequestedMode::Auto, demand,
+                                                     spec.getMinProcess(modeKey(mode)), false);
+            expectNear(plan.heatW, expected, 1e-10, "minimum duty for signed demand");
+            expectTrue(plan.hold == (expected > 0.), "minimum hold uses a valid positive limit");
+            if (!isHeating(mode)) {
+                const auto cooling = onoff::planMinProcessForCoolingDemand(
+                    -demand, spec.getMinProcess("cooling"), false);
+                expectTrue(cooling.hold == plan.hold && cooling.heatW == plan.heatW,
+                           "humidistat and temperature control share the same cooling floor");
+            }
+        };
+        check(fallback);
+        minimum = .3;
+        check(300.);
+        for (double invalid : {0., -.1, std::numeric_limits<double>::infinity(),
+                               std::numeric_limits<double>::max()}) {
+            minimum = invalid;
+            check(0.);
+        }
+    }
+}
+
 void testTemperatureControlEligibility() {
     using aircon::airflow::remoteDuctTemperatureControl;
     using aircon::capacity::directRoomTemperatureControl;
@@ -283,6 +319,7 @@ void testSupplyHumidityStep() {
 }  // namespace
 
 int main() {
+    testMinimumDutyConsistency();
     testTemperatureControlEligibility();
     testProcessFlowSnapshot();
     testFixedCircuitSelection();

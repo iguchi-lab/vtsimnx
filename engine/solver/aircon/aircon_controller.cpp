@@ -379,6 +379,46 @@ void AirconController::prepareAirflowForSolve(ThermalNetwork& thermalNetwork,
     }
 }
 
+namespace {
+// Duration is measured from the accepted start of the timestep. Neither a
+// provisional fan trial nor an intermediate on/off change restarts the clock.
+void guardDuration(const VertexProperties& unit, const aircon::onoff::OnOffTimingLimits& timing,
+                   aircon::AirconAttemptWarmState& warm, AirconControlResult& result) {
+    if (unit.current_mode == AirconRequestedMode::Off) return;
+    const auto minOn = aircon::onoff::resolveMinOnTimesteps(unit.min_on_timesteps, timing.minOnTimesteps);
+    const auto minOff = aircon::onoff::resolveMinOffTimesteps(unit.min_off_timesteps, timing.minOffTimesteps);
+    if (!minOn && !minOff) return;
+    const auto previous = warm.onOffDurationBeganOn.find(unit.key);
+    const bool acceptedOn = previous == warm.onOffDurationBeganOn.end() ? unit.on : previous->second;
+    const auto guard = aircon::onoff::applyMinOnOffDuration(
+        result.on, acceptedOn, warm.onOffDuration[unit.key], minOn, minOff);
+    if (!guard.held) return;
+    result.on = guard.shouldBeOn;
+    result.stateChanged = result.on != unit.on;
+    result.logMessage += " (min_onoff_duration)";
+}
+
+// #404. Keep the compressor locked off. Test the minimum running airflow
+// once and keep it only if the absolute room error improves.
+void compareFanOnlyTrial(VertexProperties& unit, bool restart, double error, std::string& message) {
+    auto& step = unit.aircon_step;
+    if (step.duct_fan_only_m3s > 0.) {
+        if (!(std::abs(error) < step.duct_off_error_k)) {
+            step.duct_fan_only_m3s = 0.;
+            message += " (duct-fan-only reverted)";
+        }
+        return;
+    }
+    if (!restart || !(error > 0.) || step.duct_off_error_k != 0.) return;
+    const double minimum = aircon::airflow::minimumProcessHeatW(unit, OperationMode::Cooling);
+    if (!(minimum > 0.)) return;
+    const auto flow = aircon::airflow::computeTargetFlowFromProcessedHeat(unit, OperationMode::Cooling, minimum);
+    step.duct_off_error_k = error;
+    step.duct_fan_only_m3s = flow.value_or(0.);
+    message += " (duct-fan-only trial)";
+}
+} // namespace
+
 bool AirconController::controlAllAircons(ThermalNetwork& thermalNetwork,
                                          double tolerance,
                                          std::ostream& logFile,
@@ -457,17 +497,14 @@ bool AirconController::controlAllAircons(ThermalNetwork& thermalNetwork,
         const bool useRequiredHeat =
             aircon::onoff::shouldUseRequiredHeat(nodeProps.on, nodeProps.required_heat_w, trust);
 
-        std::optional<double> minProcessKW;
-        if (const auto* spec = nodeProps.getAirconSpec()) {
-            const char* minMode = aircon::onoff::minCapacityModeKey(
-                nodeProps.current_mode, nodeProps.required_heat_w);
-            minProcessKW = spec->getMinProcess(minMode);
+        aircon::onoff::MinProcessPlan minPlan;
+        if (useRequiredHeat) {
+            const auto* spec = nodeProps.getAirconSpec();
+            const auto mode = aircon::onoff::minCapacityModeKey(nodeProps.current_mode, nodeProps.required_heat_w);
+            minPlan = aircon::onoff::planMinProcess(
+                policy, nodeProps.current_mode, nodeProps.required_heat_w,
+                spec ? spec->getMinProcess(mode) : std::nullopt, nodeProps.aircon_step.aircon_min_process_hold);
         }
-        const auto minPlan = useRequiredHeat
-            ? aircon::onoff::planMinProcess(policy, nodeProps.current_mode,
-                                            nodeProps.required_heat_w, minProcessKW,
-                                            nodeProps.aircon_step.aircon_min_process_hold)
-            : aircon::onoff::MinProcessPlan{};
 
         AirconControlResult result{false, nodeProps.on, ""};
         const bool humidityEnabled = aircon::humidity_control::enabled(nodeProps);
@@ -483,24 +520,7 @@ bool AirconController::controlAllAircons(ThermalNetwork& thermalNetwork,
                 applyHumidistatOnOffOverride(thermalNetwork, airconKey, nodeProps, result,
                                              currentTemp, targetTemp, configuredFloorK, flowRates, overcool, minimum);
             }
-            const std::uint32_t minOn = aircon::onoff::resolveMinOnTimesteps(
-                nodeProps.min_on_timesteps, onOffTiming.minOnTimesteps);
-            const std::uint32_t minOff = aircon::onoff::resolveMinOffTimesteps(
-                nodeProps.min_off_timesteps, onOffTiming.minOffTimesteps);
-            // Explicit OFF always wins. An intermediate ON/OFF guess is not
-            // an accepted transition and must not change the duration guard.
-            if ((minOn || minOff) && nodeProps.current_mode != AirconRequestedMode::Off) {
-                const auto previous = warm_.onOffDurationBeganOn.find(airconKey);
-                const bool acceptedOn = previous != warm_.onOffDurationBeganOn.end()
-                    ? previous->second : nodeProps.on;
-                const auto guard = aircon::onoff::applyMinOnOffDuration(
-                    result.on, acceptedOn, warm_.onOffDuration[airconKey], minOn, minOff);
-                if (guard.held) {
-                    result.on = guard.shouldBeOn;
-                    result.stateChanged = result.on != nodeProps.on;
-                    result.logMessage += " (min_onoff_duration)";
-                }
-            }
+            guardDuration(nodeProps, onOffTiming, warm_, result);
         }
 
         const bool wasOn = nodeProps.on;
@@ -514,25 +534,8 @@ bool AirconController::controlAllAircons(ThermalNetwork& thermalNetwork,
             result.stateChanged = result.on != wasOn;
             if (held.held) {
                 result.logMessage += " (onoff_hold)";
-                // #404. Keep the compressor locked OFF. Compare a solved
-                // circulation-only point with OFF once, including overcooling.
-                auto& step = nodeProps.aircon_step;
-                const double error = currentTemp - targetTemp;
-                if (allowFanOnly && !held.shouldBeOn) {
-                    if (step.duct_fan_only_m3s > 0.) {
-                        if (!(std::abs(error) < step.duct_off_error_k)) {
-                            step.duct_fan_only_m3s = 0.;
-                            result.logMessage += " (duct-fan-only reverted)";
-                        }
-                    } else if (restart && error > 0. && step.duct_off_error_k == 0. &&
-                               minProcessKW.value_or(0.) > 0.) {
-                        const auto flow = aircon::airflow::computeTargetFlowFromProcessedHeat(
-                            nodeProps, OperationMode::Cooling, 1000. * *minProcessKW);
-                        step.duct_off_error_k = error;
-                        step.duct_fan_only_m3s = flow.value_or(0.);
-                        result.logMessage += " (duct-fan-only trial)";
-                    }
-                }
+                if (allowFanOnly && !held.shouldBeOn)
+                    compareFanOnlyTrial(nodeProps, restart, currentTemp - targetTemp, result.logMessage);
             }
         }
         Decision decision{vertex, airconKey, std::move(result), policy, minPlan, useRequiredHeat,

@@ -1,4 +1,5 @@
 #include "aircon/aircon_capacity.h"
+#include "aircon/aircon_onoff.h"
 
 #include "archenv/include/archenv.h"
 #include "simulation_error.h"
@@ -269,7 +270,7 @@ static std::optional<double> equipmentLimitW(const AirconSpec& spec, const std::
 
 DuctRatings ductRatings(const AirconSpec& spec, const std::string& mode) {
     return {1000. * spec.getCapacity(mode).value_or(0.),
-            1000. * spec.getMinProcess(mode).value_or(0.),
+            onoff::resolveMinProcessHeatW(spec.getMinProcess(mode)),
             equipmentLimitW(spec, mode).value_or(0.)};
 }
 
