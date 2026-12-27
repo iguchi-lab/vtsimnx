@@ -1,5 +1,4 @@
 #include "core/dry_coupling.h"
-#include "core/thermal/moist_transport_jacobian.h"
 #include "reduced_jacobian_check.h"
 #include "aircon/aircon_airflow.h"
 #include "core/dry_assembly.h"
@@ -63,11 +62,9 @@ void volumeDutyDerivatives(SimulationConstants c) {
                 return thermal_moist_air::signedSensibleHeatW(y[1],.016,y[2],.009,flow(y).volume,false);
             };
             const auto f=flow(point);
-            const auto q=thermal_moist_air::linearizeVolumeSensible(
-                point[1],point[2],f.volume,f.ratio,c.ventilationMassBalance && !fixed);
-            check(f.volume>0. && std::abs(q.residualW-scalar(point))<1e-9,"PT sensible demand");
-            const double jac[]={q.dMass*f.dp,q.dMass*f.ts+q.dSourceT,
-                                q.dMass*f.tt+q.dTargetT,q.dMass*f.speed};
+            const auto q=volumeSensibleDuty(f,fan,point[1],point[2],.016,.009);
+            check(f.volume>0. && std::abs(q.watts-scalar(point))<1e-9,"PT sensible demand");
+            const double jac[]={q.dPressure,q.dInletT,q.dOutletT,q.dSpeed};
             for (int j=0;j<4;++j) {
                 constexpr double h=1.e-5;
                 auto plus=point,minus=point;

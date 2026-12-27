@@ -50,6 +50,14 @@ struct Flow {
 Flow branchFlow(const EdgeProperties& edge, double ps, double pt, double ts, double tt,
                 double xs = 0., double xt = 0., double fanSpeed = 0.);
 
+// PT fan command at fixed humidity. Pressure is the source minus target
+// pressure; speed is the running fan ratio. This is not the total coil duty.
+struct VolumeDuty {
+    double watts, dPressure, dSpeed, dInletT, dOutletT;
+};
+VolumeDuty volumeSensibleDuty(const Flow& flow, const EdgeProperties& fan,
+                              double inlet, double outlet, double inletX, double outletX);
+
 struct Result {
     bool accepted = false;
     bool ductHeatingLimited = false;
