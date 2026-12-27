@@ -182,9 +182,9 @@ private:
                 const double sourceDensity = densityAt(term.source);
                 const double targetDensity = densityAt(term.target);
                 const double sTotal = pressure(term.source, term.sourceIndex)
-                    - sourceDensity * archenv::GRAVITY * ep.h_from;
+                    - hydrostaticHead(sourceDensity, ep.h_from);
                 const double tTotal = pressure(term.target, term.targetIndex)
-                    - targetDensity * archenv::GRAVITY * ep.h_to;
+                    - hydrostaticHead(targetDensity, ep.h_to);
                 const double dp = sTotal - tTotal;
                 if (term.gap) {
                     // 歩幅の判定で求めた値を、同じ圧力でのヤコビアンの評価に使い回す。
@@ -273,8 +273,8 @@ public:
         fixedTarget_ = target.current_p;
         const double sourceDensity = ventilation::pressureDensity(source.current_t, source.current_x);
         const double targetDensity = ventilation::pressureDensity(target.current_t, target.current_x);
-        sourceHead_ = sourceDensity * archenv::GRAVITY * graph[edge].h_from;
-        targetHead_ = targetDensity * archenv::GRAVITY * graph[edge].h_to;
+        sourceHead_ = hydrostaticHead(sourceDensity, graph[edge].h_from);
+        targetHead_ = hydrostaticHead(targetDensity, graph[edge].h_to);
         if (ventilation::flow_curve::massBalance()) {
             // 風上は補助流量の符号で決める（正: source 側）。
             coefficient_ = ventilation::flow_curve::openingCoefficient(

@@ -20,7 +20,7 @@ PressureFlowEval::PressureFlowEval(VentilationNetwork& network, std::ostream& lo
 
 double PressureFlowEval::calculateTotalPressure(double pressure, double temperature, double height, double humidity) const {
     double rho = ventilation::pressureDensity(temperature, humidity);
-    return pressure - rho * archenv::GRAVITY * height;
+    return pressure - ventilation::hydrostaticHead(rho, height);
 }
 
 PressureMap PressureFlowEval::extractPressures(const std::vector<double>& pressures,
