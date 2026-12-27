@@ -538,8 +538,9 @@ void testUnphysicalHumidityDetection() {
     simulation::detail::HumiditySnapshot density;
     simulation::detail::captureHumidity(g, density, true);
     g[supply].current_x = 3.0;
-    expectTrue(simulation::detail::calculateHumidityChangeByVertex(g, density, true) == 1. &&
-               simulation::detail::calculateHumidityChangeByVertex(g, density) == 0.,
+    const auto change = simulation::detail::calculateHumidityChangeByVertex(g, density, true);
+    expectTrue(change.maxChange == 1. && change.raw == 0. && !change.unphysical &&
+               simulation::detail::calculateHumidityChangeByVertex(g, density).maxChange == 0.,
                "only density convergence includes prescribed boundaries");
     g[supply].current_x = 2.0;
     g[supply].type = "aircon";
@@ -549,10 +550,10 @@ void testUnphysicalHumidityDetection() {
     simulation::detail::HumiditySnapshot samples;
     simulation::detail::captureHumidity(g, samples, false);
     g[supply].current_x = 1.0;
-    expectTrue(simulation::detail::calculateHumidityChangeByVertex(g, samples) == 0.,
+    expectTrue(simulation::detail::calculateHumidityChangeByVertex(g, samples).maxChange == 0.,
                "fixed supply excluded during cooling");
     g[supply].on = false;
-    expectTrue(simulation::detail::calculateHumidityChangeByVertex(g, samples) == 1.,
+    expectTrue(simulation::detail::calculateHumidityChangeByVertex(g, samples).maxChange == 1.,
                "new mixing node retains its pre-trial value");
     expectTrue(anyUnphysicalCalcHumidity(g),
                "unphysical x: OFF aircon is a solved mixing node even with calc_x=false");

@@ -688,7 +688,11 @@ int main() {
                        "vent-side aircon supplyX must NOT be restored");
             expectNear(tG[vRoom].current_w, 0.007, 0., "X restore leaves material history alone");
             expectNear(ventNet.getGraph()[ventRoom].current_x, 0.010, 0., "restored X is shared");
-            simulation::detail::relaxHumidityByVertex(tG, ventNet, {{vRoom,0.008},{vAc,0.010}}, 0.5);
+            const simulation::detail::HumiditySnapshot samples{{vRoom,0.008},{vAc,0.010}};
+            auto change = simulation::detail::calculateHumidityChangeByVertex(tG, samples);
+            simulation::detail::relaxHumidityByVertex(tG, ventNet, samples, 0.5, change);
+            expectNear(change.raw, 0.002, 1e-15, "trial change excludes controlled supply");
+            expectNear(change.maxChange, change.raw, 0., "relaxation cannot mask raw defect");
             expectNear(tG[vRoom].current_w, 0.009, 1e-15, "relaxed humidity updates W");
             expectNear(ventNet.getGraph()[ventRoom].current_x, tG[vRoom].current_w, 0., "relaxed X is shared");
             expectNear(tG[vAc].current_x, 0.006, 0., "no relaxation of controlled supply");

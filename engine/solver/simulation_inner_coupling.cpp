@@ -310,7 +310,7 @@ auto solveHumidityFromInitialState(InnerCouplingContext& ctx,
     return stats;
 }
 
-std::optional<double> updateTrialHumidity(InnerCouplingContext& ctx,
+std::optional<detail::HumidityChange> updateTrialHumidity(InnerCouplingContext& ctx,
                                           detail::InnerCouplingState& state,
                                           const detail::TimestepInitialState& initial,
                                           const std::string& loopMeta,
@@ -330,10 +330,9 @@ std::optional<double> updateTrialHumidity(InnerCouplingContext& ctx,
             ErrorCode::HumidityNotConverged,
             "Humidity solver did not converge during inner coupling");
     }
-    bool invalidHumidity = false;
-    const double rawHumidityChange = calculateHumidityChangeByVertex(
-        ctx.thermal.getGraph(), snap.humidity, false, &invalidHumidity);
-    if (invalidHumidity) {
+    auto change = calculateHumidityChangeByVertex(
+        ctx.thermal.getGraph(), snap.humidity, detail::humidityAffectsPressure(ctx.constants));
+    if (change.unphysical) {
         throw Error(ErrorCode::HumidityNotConverged,
                     "Unphysical humidity candidate rejected; " +
                     invalidStateDetail(ctx.thermal.getGraph(), false));
@@ -344,9 +343,9 @@ std::optional<double> updateTrialHumidity(InnerCouplingContext& ctx,
         if (ctx.constants.ventilationMoistDensity &&
             state.history.prevRawTemperatureChange > detail::couplingTemperatureTol(ctx.constants))
             alpha = std::min(alpha, state.passTemperatureAlpha);
-        relaxHumidityByVertex(ctx.thermal.getGraph(), ctx.ventilation, snap.humidity, alpha);
+        relaxHumidityByVertex(ctx.thermal.getGraph(), ctx.ventilation, snap.humidity, alpha, change);
     }
-    return rawHumidityChange;
+    return change;
 }
 
 bool recoveryBoundarySettled(InnerCouplingContext& ctx,
@@ -453,7 +452,7 @@ LatentUpdate updateTrialLatent(InnerCouplingContext& ctx, SeparatedHeatSources& 
 
 CoupledDelta measureTrialChanges(InnerCouplingContext& ctx, detail::InnerCouplingState& state,
                                  const TemperatureChange& trial,
-                                 double rawHumidityChange, bool humidityActive,
+                                 const detail::HumidityChange& humidity, bool humidityActive,
                                  const LatentUpdate& latent) {
     const auto& snap = state.snap;
     CoupledDelta delta{};
@@ -464,12 +463,7 @@ CoupledDelta measureTrialChanges(InnerCouplingContext& ctx, detail::InnerCouplin
     // Relaxation records the applied delta alongside the raw trial. The
     // subsequent humidity and latent updates do not write temperatures.
     delta.temperatureChange = trial.maxChange;
-    if (humidityActive) {
-        // Density also responds to prescribed HRV and supply humidities.
-        delta.humidityChange = std::max(rawHumidityChange, calculateHumidityChangeByVertex(
-            ctx.thermal.getGraph(), snap.humidity,
-            ctx.constants.ventilationMoistDensity && ctx.constants.pressureCalc));
-    }
+    delta.humidityChange = humidity.maxChange;
     state.history.humidityPending = ctx.constants.moistEnthalpyEnabled && humidityActive &&
         delta.humidityChange >= detail::couplingHumidityTol(ctx.constants);
     delta.latentHeatChange = latent.change;
@@ -783,21 +777,21 @@ void runInnerCoupling(InnerCouplingContext& ctx,
         if (outerIteration == 0 && coupledIter == 1 && !trial->unphysicalTemperature &&
             ctx.tryEarlyStop && ctx.tryEarlyStop()) return;
         if (hvacSolved && !trial->unphysicalTemperature && !humidityActive && !latentActive) return;
-        double rawHumidityChange = 0.0;
+        detail::HumidityChange humidity;
 
         updateTrialTemperature(ctx, state, *trial, hvacSolved, logEnabled);
 
         if (humidityActive) {
             const auto change = updateTrialHumidity(ctx, state, initial, loopMeta, logEnabled);
             if (!change) continue;
-            rawHumidityChange = *change;
+            humidity = *change;
         }
 
         const auto latent = updateTrialLatent(ctx, heatSources, initial, latentActive);
         state.lastLatentAppliedW = latent.appliedAbsW;
 
         // Only a downstream water solve can leave the PT solution reusable.
-        const bool humidityChanged = rawHumidityChange > kHumidityReuseTolerance;
+        const bool humidityChanged = humidity.raw > kHumidityReuseTolerance;
         history.reuseDryState = (hvacSolved || history.reuseDryState) && humidityActive &&
             !ctx.constants.ventilationMoistDensity && !ctx.constants.moistEnthalpyEnabled &&
             latent.unchanged && !(humidityDependentCapacity && humidityChanged);
@@ -806,14 +800,14 @@ void runInnerCoupling(InnerCouplingContext& ctx,
             history.reuseDryState = false;
             state.newton = detail::InnerCouplingState::NewtonTrial::Ready;
         }
-        auto delta = measureTrialChanges(ctx, state, *trial, rawHumidityChange,
+        auto delta = measureTrialChanges(ctx, state, *trial, humidity,
                                           humidityActive, latent);
 
         const bool hrvSettled = recoveryBoundarySettled(ctx, state, hasRecovery, humidityActive, loopMeta);
 
         const bool pressureSettled = pressureSettledForHumidity(ctx, state, hvacSolved, hrvSettled);
         updateConvergencePredictors(ctx, state, delta, humidityActive, latentActive,
-                                    humidityDependentCapacity, pressureSettled, rawHumidityChange, latent.defect);
+                                    humidityDependentCapacity, pressureSettled, humidity.raw, latent.defect);
         delta.firstPassExact |= exactReducedMoistTrial(ctx, state, mode, hvacSolved, humidityActive, latentActive);
 
         const InnerCouplingEval eval = evaluateInnerCoupling(
@@ -828,7 +822,7 @@ void runInnerCoupling(InnerCouplingContext& ctx,
         observer.trace(ctx.ventilation, snap, eval, outerLogIndex, coupledIter,
                        ctx.thermal.getGraph(), trial->dominant, trial->signedChange, state.passTemperatureAlpha);
         if (finishCouplingTrial(ctx, state, observer, eval, hrvSettled, humidityActive,
-                                rawHumidityChange, minCouplingIters, logEnabled)) break;
+                                humidity.raw, minCouplingIters, logEnabled)) break;
         // A failed trial or a pressure refinement keeps sequential recovery.
         if (hvacSolved && mode.moist() && !state.refinePressure) state.newton = detail::InnerCouplingState::NewtonTrial::Ready;
     }

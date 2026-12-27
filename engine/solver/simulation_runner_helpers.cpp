@@ -197,17 +197,20 @@ void captureHumidity(const Graph& graph, HumiditySnapshot& samples, bool include
     }
 }
 
-double calculateHumidityChangeByVertex(const Graph& graph, const HumiditySnapshot& samples,
-                                       bool includeBoundaries, bool* unphysical) {
-    if (unphysical) *unphysical = false;
+HumidityChange calculateHumidityChangeByVertex(const Graph& graph, const HumiditySnapshot& samples,
+                                               bool includeBoundaries) {
     simulation::data_profile::Timer dataTimer(simulation::data_profile::Phase::Convergence);
-    double maxChange = 0.0;
+    HumidityChange change;
     for (const auto& [v, value] : samples) {
-        if (!includeBoundaries && !humiditySolveNode(graph[v])) continue;
-        if (unphysical && couplingHumidityUnphysical(graph[v].current_x)) *unphysical = true;
-        maxChange = std::max(maxChange, std::abs(graph[v].current_x - value));
+        const auto& node = graph[v];
+        const double delta = std::abs(node.current_x - value);
+        if (humiditySolveNode(node)) {
+            change.unphysical |= couplingHumidityUnphysical(node.current_x);
+            change.raw = std::max(change.raw, delta);
+        } else if (!includeBoundaries) continue;
+        change.maxChange = std::max(change.maxChange, delta);
     }
-    return maxChange;
+    return change;
 }
 
 double couplingTemperatureRelaxation(double configured,
@@ -268,14 +271,14 @@ void relaxTemperatureByVertex(Graph& graph, const std::vector<double>& prevTemps
     }
 }
 
-void relaxHumidityByVertex(Graph& graph,
-                           VentilationNetwork& ventNetwork,
-                           const HumiditySnapshot& samples,
-                           double relaxation) {
+void relaxHumidityByVertex(Graph& graph, VentilationNetwork& ventNetwork,
+                           const HumiditySnapshot& samples, double relaxation,
+                           HumidityChange& change) {
     if (!(relaxation > 0.0) || relaxation >= 1.0) return;
     for (const auto& [v, value] : samples) {
-        if (humiditySolveNode(graph[v]))
-            ventNetwork.applySolvedHumidity(graph[v], value + relaxation * (graph[v].current_x - value));
+        if (!humiditySolveNode(graph[v])) continue;
+        ventNetwork.applySolvedHumidity(graph[v], value + relaxation * (graph[v].current_x - value));
+        change.maxChange = std::max(change.maxChange, std::abs(graph[v].current_x - value));
     }
 }
 

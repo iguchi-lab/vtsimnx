@@ -159,12 +159,19 @@ struct HumiditySample {
 };
 using HumiditySnapshot = std::vector<HumiditySample>;
 void captureHumidity(const Graph& graph, HumiditySnapshot& samples, bool includeBoundaries);
-double calculateHumidityChangeByVertex(const Graph& graph, const HumiditySnapshot& samples,
-                                       bool includeBoundaries = false, bool* unphysical = nullptr);
-void relaxHumidityByVertex(Graph& graph,
-                           VentilationNetwork& ventNetwork,
-                           const HumiditySnapshot& samples,
-                           double relaxation);
+struct HumidityChange {
+    double raw = 0.;       // unknowns only, before relaxation (capacity and reuse)
+    double maxChange = 0.; // includes applied updates and density boundaries
+    bool unphysical = false;
+};
+inline bool humidityAffectsPressure(const SimulationConstants& c) {
+    return c.ventilationMoistDensity && c.pressureCalc;
+}
+HumidityChange calculateHumidityChangeByVertex(const Graph& graph, const HumiditySnapshot& samples,
+                                               bool includeBoundaries = false);
+void relaxHumidityByVertex(Graph& graph, VentilationNetwork& ventNetwork,
+                           const HumiditySnapshot& samples, double relaxation,
+                           HumidityChange& change);
 void relaxTemperatureByVertex(Graph& graph, const std::vector<double>& prevTemps, double alpha,
                               TemperatureChange& change);
 void restoreTemperaturesByVertex(Graph& graph, const std::vector<double>& prevTemps);

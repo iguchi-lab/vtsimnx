@@ -124,7 +124,7 @@ inline void captureCouplingPrevState(CouplingSnapshot& snap,
     }
     if (humidityActive) {
         captureHumidity(thermalNetwork.getGraph(), snap.humidity,
-                        constants.ventilationMoistDensity && constants.pressureCalc);
+                        humidityAffectsPressure(constants));
     }
 }
 
