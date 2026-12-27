@@ -38,6 +38,20 @@ int main() {
     expectNear(archenv::calc_fungal_index(90.0, 25.0), 124.16232320962811, 1e-9,
                "fungal index 90%RH 25C");
 
+    // Test the analytic derivative on each saturation branch. At 0 C
+    // the physical law chooses ice; a centred difference crosses branches.
+    constexpr double h = 1e-4;
+    for (double t : {-30., -10., -0.01, 0., 0.01, 10., 30., 50.}) {
+        for (double rh : {50., 95., 100.}) {
+            const double hi = t == 0. ? t : t + h;
+            const double lo = t - h;
+            const double numerical = (archenv::absolute_humidity(hi,rh) -
+                                      archenv::absolute_humidity(lo,rh))/(hi-lo);
+            const double analytic = archenv::absolute_humidity_slope(t,rh);
+            expectNear(analytic, numerical, 1e-8, "analytic humidity slope");
+        }
+    }
+
     // PMV/PPD は反復のため 1e-3 以内・小数第2位一致
     const double pmv = archenv::calc_PMV(1.2, 0.0, 0.5, 22.0, 60.0, 22.0, 0.1);
     const double ppd = archenv::calc_PPD(1.2, 0.0, 0.5, 22.0, 60.0, 22.0, 0.1);

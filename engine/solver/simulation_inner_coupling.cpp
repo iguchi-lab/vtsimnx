@@ -399,20 +399,19 @@ bool recoveryBoundarySettled(InnerCouplingContext& ctx,
 }
 
 
-// A rejected variable-fan PTX trial has not committed state;
-// retain the existing fixed-fan candidate before sequential fallback.
+// A rejected variable-fan trial can still have a usable fixed-fan
+// solution. The outer controller owns fan and equipment acceptance.
 bool tryCoupledPrediction(InnerCouplingContext& ctx, detail::InnerCouplingState& state,
                           beta_coupling::TrialMode mode, const SeparatedHeatSources& heatSources,
                           bool& controlOnly) {
     auto* metrics = ctx.metrics;
     const auto tryNewton = [&] {
         return beta_coupling::tryPrediction(ctx.ventilation, ctx.thermal, ctx.constants, ctx.logs, mode,
-                                     mode.automatic() && metrics ? &metrics->autoRejection : nullptr, state.solveDuct,
+                                     mode.automatic() && metrics && !metrics->autoAttempted ? &metrics->autoRejection : nullptr, state.solveDuct,
                                      &ctx.refreshDuctLimit, &ctx.humidity, &heatSources.humidityLatent, &controlOnly);
     };
-    // PT already holds X fixed. Only variable-fan PTX has a second
-    // coupled candidate before the ordinary sequential step.
-    const bool retryFixedFan = mode.moist() && state.solveDuct;
+    // A fixed-speed trial leaves airflow control to the outer controller.
+    const bool retryFixedFan = state.solveDuct;
     const bool accepted = tryNewton();
     if (accepted || !retryFixedFan) return accepted;
     state.solveDuct = false;
@@ -582,18 +581,19 @@ bool capacityDependsOnHumidity(InnerCouplingContext& ctx) {
     return false;
 }
 
-// Final-state rejection still takes the sequential recovery path. Only
-// a changed physical boundary permits a fresh coupled trial.
+// Final-state rejection still takes the sequential recovery path. A
+// changed physical boundary defines a new problem, even after a fallback.
 beta_coupling::TrialMode selectInnerTrialMode(InnerCouplingContext& ctx, std::size_t outerIteration) {
     const auto boundary = ctx.changedBoundary;
     ctx.changedBoundary = {};
     const bool initial = outerIteration == 0 || ctx.refreshDuctLimit;
     if (!initial && boundary.empty()) return beta_coupling::TrialMode{};
     const beta_coupling::TrialMode mode(beta_coupling::selectedMode(ctx.ventilation, ctx.thermal, ctx.constants));
-    // PT can rebuild the running set and fan transport. A capacity search
-    // owns its outlet boundary, and X alone is downstream of sensible PT.
+    // PT can rebuild the running set and fan transport. A trial must
+    // respect the selector's decision for this timestep. X alone is
+    // downstream of sensible PT.
     if (initial) return mode;
-    if (mode.automatic() && ctx.metrics && ctx.metrics->lastCoupled &&
+    if (mode.automatic() && ctx.metrics && ctx.metrics->autoNewton &&
         (boundary=="onoff" || boundary=="flow" || boundary=="condensation")) return mode;
     if (!mode.moist()) return beta_coupling::TrialMode{};
     if (ctx.constants.logVerbosity > 0)
@@ -625,8 +625,7 @@ void initializeNewtonTrial(InnerCouplingContext& ctx, detail::InnerCouplingState
         // Respect an active fixed-speed boundary search. Otherwise the
         // same bounded fan-load row can participate in both PT and PTX.
         if (aircon::airflow::ductNewtonEnabled()) {
-            state.solveDuct = !ctx.fanSearch || !ctx.fanSearch->ownsSpeed();
-            if (!state.solveDuct && !mode.moist()) state.newton = Trial::Idle;
+            state.solveDuct = !ctx.holdFanSpeed && (!ctx.fanSearch || !ctx.fanSearch->ownsSpeed());
         } else if (!mode.moist()) {
             state.newton = Trial::WaitingForAirflow;
         }

@@ -40,6 +40,12 @@ class RoomCondensation {
                            : aircon::latent::saturationHumidityUpperBound(graph[d.air].current_t);
     }
 
+    static double boundarySlope(const Graph& graph, const Drain& d) {
+        const double t = graph[d.site].current_t;
+        return d.surface() ? archenv::absolute_humidity_slope(t, 100.)
+                           : aircon::latent::saturationHumidityUpperBoundSlope(t);
+    }
+
     static bool frozen(const Graph& graph, const Drain& d) {
         return d.surface() && graph[d.site].current_t <= 0;
     }
@@ -126,11 +132,7 @@ private:
         const double conductance = thermal.localConductance(d.site);
         const double resistance = d.surface() ? 1. / d.transfer : 0.;
         if (!(conductance > 0.)) return resistance;
-        constexpr double h = 1e-3; // K
-        const double t = site.current_t;
-        const double slope = (archenv::absolute_humidity(t + h, 100.) -
-                              archenv::absolute_humidity(t - h, 100.)) / (2. * h);
-        return resistance + slope * archenv::vapor_latent_heat(t) / conductance;
+        return resistance + boundarySlope(graph, d) * archenv::vapor_latent_heat(site.current_t) / conductance;
     }
 
     // Bulk condensation responds to the same air temperature that
