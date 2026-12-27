@@ -1,7 +1,7 @@
 {
   "base_commit": "619a253e03ef8cf6376ef9b77819f8fd9aee92d6",
   "execution": "Fresh Python process / Matplotlib Agg",
-  "Colab_browser_execution": false,
+  "Colab_browser_execution": true,
   "notebook_sha256": "bda28043976a7fcc5760c6eae8e3c7d2792a5de8e30f1e26536b4893ade25fe6",
   "code_cells": 7,
   "figures": 5,
@@ -16,5 +16,14 @@
   },
   "width_1e_6_Pa": 21,
   "fan_speed": 0.6,
-  "all_assertions_passed": true
+  "all_assertions_passed": true,
+  "colab_validation": {
+    "date_jst": "2026-12-27",
+    "runtime": "CPU (Python 3)",
+    "executed_notebook_sha256": "bda28043976a7fcc5760c6eae8e3c7d2792a5de8e30f1e26536b4893ade25fe6",
+    "code_cells_completed": 7,
+    "uncaught_errors": 0,
+    "math_rendering_errors_detected": 0,
+    "output_review": "Selected tables, plots and numerical results checked in Google Colab."
+  }
 }

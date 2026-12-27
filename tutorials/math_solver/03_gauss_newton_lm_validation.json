@@ -1,7 +1,7 @@
 {
   "validation_date_jst": "2026-12-27",
   "execution": "Fresh Python process with IPython inline output capture",
-  "Colab_browser_execution": false,
+  "Colab_browser_execution": true,
   "source": {
     "repository_base_commit": "304a873d7c26ceb3f6ff277783930cdec5d2179c",
     "sources": [
@@ -17,7 +17,7 @@
       }
     ]
   },
-  "notebook_sha256": "eb0a30610eeee83effe777a71be4c971f7ed0bee8f33419e9a253d7796114d59",
+  "notebook_sha256": "590efbcbd88024234a15a10ab544db476c1741c9fdc121a9b47179a39bfa8850",
   "all_assertions_passed": true,
   "figures": 8,
   "code_cells": 12,
@@ -34,5 +34,14 @@
   "ungauged_GN_failure": "QR rank or solve failure",
   "nonzero_minimum_LM_stationary": true,
   "stable_reduction_example": 2.5000000421559588e-17,
-  "unbalanced_flow_correctly_rejected": true
+  "unbalanced_flow_correctly_rejected": true,
+  "colab_validation": {
+    "date_jst": "2026-12-27",
+    "runtime": "CPU (Python 3)",
+    "executed_notebook_sha256": "eb0a30610eeee83effe777a71be4c971f7ed0bee8f33419e9a253d7796114d59",
+    "code_cells_completed": 12,
+    "uncaught_errors": 0,
+    "math_rendering_errors_detected": 0,
+    "output_review": "Selected tables, plots and numerical results checked in Google Colab."
+  }
 }

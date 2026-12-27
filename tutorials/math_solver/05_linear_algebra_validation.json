@@ -1,7 +1,7 @@
 {
   "base_commit": "b0ef189196f6c833effe3d351a0fd64e0c75e682",
   "execution": "Fresh Python process / Matplotlib Agg",
-  "Colab_browser_execution": false,
+  "Colab_browser_execution": true,
   "notebook_sha256": "b8094745d036a9f861f0175f7587d5b3e55a110bd398d4d20912d27695e82e01",
   "code_cells": 8,
   "figures": 5,
@@ -24,47 +24,56 @@
   ],
   "jacobi": [
     [
-      10.0,
+      10,
       11,
       0.10050378152592121,
       0.1005037815259216,
       1.0729950261634258e-10
     ],
     [
-      50.0,
+      50,
       23,
       0.35805743701971643,
       0.3580574370197165,
       4.523563745806314e-10
     ],
     [
-      100.0,
+      100,
       36,
       0.5270462766947299,
       0.5270462766947299,
       7.457821027401224e-10
     ],
     [
-      200.0,
+      200,
       63,
       0.6900655593423541,
       0.6900655593423543,
       4.66423344391842e-10
     ],
     [
-      500.0,
+      500,
       140,
       0.8475793795260129,
       0.8475793795260129,
       5.397327029754706e-10
     ],
     [
-      1000.0,
+      1000,
       268,
       0.9174698042719671,
       0.9174698042719671,
       5.518607792964758e-10
     ]
   ],
-  "all_assertions_passed": true
+  "all_assertions_passed": true,
+  "colab_validation": {
+    "date_jst": "2026-12-27",
+    "runtime": "CPU (Python 3)",
+    "executed_notebook_sha256": "b8094745d036a9f861f0175f7587d5b3e55a110bd398d4d20912d27695e82e01",
+    "code_cells_completed": 8,
+    "uncaught_errors": 0,
+    "math_rendering_errors_detected": 0,
+    "output_review": "Selected tables, plots and numerical results checked in Google Colab."
+  }
 }

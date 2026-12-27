@@ -1,0 +1,14 @@
+{
+  "notebook_sha256": "466a0102fdaa1abee9813b8bd3a3dda11e03f7f1602e6a270a5135cf773a7d3e",
+  "code_cells": 15,
+  "Colab_browser_execution": true,
+  "colab_validation": {
+    "date_jst": "2026-12-27",
+    "runtime": "CPU (Python 3)",
+    "executed_notebook_sha256": "466a0102fdaa1abee9813b8bd3a3dda11e03f7f1602e6a270a5135cf773a7d3e",
+    "code_cells_completed": 15,
+    "uncaught_errors": 0,
+    "math_rendering_errors_detected": 0,
+    "output_review": "Selected tables, plots and numerical results checked in Google Colab."
+  }
+}
