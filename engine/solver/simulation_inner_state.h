@@ -44,7 +44,14 @@ struct InnerCouplingState {
     }
     bool solveDuct = false;
 
-    void resetForAirflowRetry() { history = {}; }
+    // A new boundary can reuse the selected solver, never its old solution.
+    // Keep sequential recovery after rejection or pressure refinement.
+    bool canRetryNewton(bool solved) const { return solved && !refinePressure; }
+
+    void resetForAirflowRetry(bool solved) {
+        history = {};
+        if (canRetryNewton(solved)) newton = NewtonTrial::Ready;
+    }
 };
 
 } // namespace simulation::detail

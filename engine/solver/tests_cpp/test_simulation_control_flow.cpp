@@ -57,7 +57,7 @@ void testAirflowRetryState() {
     h.prevRawTemperatureChange = 0.125;
     h.oscillation.reversals = h.largeOscillation.reversals = 3;
     h.humidityPending = h.dampMoistureCycle = h.reuseTransportState = true;
-    state.resetForAirflowRetry();
+    state.resetForAirflowRetry(false);
     expectTrue(std::isinf(h.prevRawTemperatureChange) && !h.oscillation.reversals &&
                !h.largeOscillation.reversals && !h.humidityPending && !h.dampMoistureCycle &&
                !h.reuseTransportState, "airflow retry clears obsolete convergence history");
@@ -70,6 +70,14 @@ void testAirflowRetryState() {
     expectTrue(state.takeNewtonTrial() && !state.takeNewtonTrial(), "consume Newton trial once");
     state.airflowSettled();
     expectTrue(!state.takeNewtonTrial(), "settling airflow cannot start an idle trial");
+    state.resetForAirflowRetry(true);
+    expectTrue(!state.takeNewtonTrial(), "pressure refinement retains sequential recovery");
+    state.refinePressure = false;
+    state.resetForAirflowRetry(false);
+    expectTrue(!state.takeNewtonTrial(), "failed fixed fan remains sequential");
+    state.resetForAirflowRetry(true);
+    expectTrue(state.takeNewtonTrial() && !state.takeNewtonTrial() && !state.solveDuct &&
+               state.coupledIter == 7, "new fan boundary retries fixed fan once within budget");
 }
 
 void expectNear(double actual, double expected, double tol, const std::string& msg) {
