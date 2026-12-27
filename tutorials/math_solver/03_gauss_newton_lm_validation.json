@@ -1,0 +1,38 @@
+{
+  "validation_date_jst": "2026-12-27",
+  "execution": "Fresh Python process with IPython inline output capture",
+  "Colab_browser_execution": false,
+  "source": {
+    "repository_base_commit": "304a873d7c26ceb3f6ff277783930cdec5d2179c",
+    "sources": [
+      {
+        "blob_sha": "ed8e6999e5bbb953c27b970065a06fd8dd7f0fba",
+        "path": "docs/math/02_gauss_newton_lm.md",
+        "sha256_text": "1a969670c7dfc7324a56c0b5fbfe782bab1e3ec25ad0a7be2df9faece3235dee"
+      },
+      {
+        "blob_sha": "45223bb4cd5686a9883bfca59122e256adfa10ae",
+        "path": "engine/solver/core/ventilation/pressure_newton.cpp",
+        "sha256_text": "b15c48808a8f7ab10dd6506dab02f9d3633ce8f659f540293ccec0a96fa200ed"
+      }
+    ]
+  },
+  "notebook_sha256": "eb0a30610eeee83effe777a71be4c971f7ed0bee8f33419e9a253d7796114d59",
+  "all_assertions_passed": true,
+  "figures": 8,
+  "code_cells": 12,
+  "pressure_cases": 60,
+  "pressure_solves": 120,
+  "max_pressure_error_Pa": 3.8340441932405156e-10,
+  "max_flow_balance_m3s": 5.879081943493958e-12,
+  "max_jacobian_difference": 2.9772712073494745e-10,
+  "max_augmented_QR_algebra_error": 1.7763568394002505e-15,
+  "gain_table_rows": 3,
+  "Rosenbrock_GN_QR_trials": 10,
+  "Rosenbrock_LM_QR_trials": 35,
+  "Rosenbrock_LM_rejections": 10,
+  "ungauged_GN_failure": "QR rank or solve failure",
+  "nonzero_minimum_LM_stationary": true,
+  "stable_reduction_example": 2.5000000421559588e-17,
+  "unbalanced_flow_correctly_rejected": true
+}
