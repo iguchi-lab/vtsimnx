@@ -68,6 +68,18 @@ void derivatives() {
     auto fan = edge("fan","A","B",0);
     check(branchFlow(fan,-55,0,20,20).volume < 1e-8, "fan shutoff");
     check(branchFlow(fan,-9,0,20,20).volume > 0, "fan opposite pressure");
+    fan.p_max_rated=100.; fan.q_max_rated=.3; fan.q1_rated=.18;
+    for (double knee : {0.,40.,100.}) for (double pressure : {-2.,5.,20.,37.}) {
+        fan.p1_rated=knee;
+        auto sample=[&](double speed) {
+            aircon::airflow::applyFanAffinity(fan,speed);
+            return branchFlow(fan,-pressure,0.,20.,20.,0.,0.,speed);
+        };
+        constexpr double h=1e-6;
+        const auto high=sample(.6+h), low=sample(.6-h);
+        check(std::abs(sample(.6).speed-(high.mass-low.mass)/(2*h))<1e-8,
+              "fan affinity speed derivative including degenerate segments");
+    }
     for (std::string kind : {"gap","simple_opening"}) {
         auto e = edge(kind,"A","B",0);
         double h = ventilation::flow_curve::pressureLinearLimitPa()*0.1;

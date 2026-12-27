@@ -36,7 +36,7 @@ struct Flow {
 };
 
 Flow branchFlow(const EdgeProperties& edge, double ps, double pt, double ts, double tt,
-                double xs = 0., double xt = 0.);
+                double xs = 0., double xt = 0., double fanSpeed = 0.);
 
 struct Result {
     bool accepted = false;

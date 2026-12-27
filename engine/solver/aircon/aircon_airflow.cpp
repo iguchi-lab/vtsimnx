@@ -153,7 +153,6 @@ bool ductHeatingLimitEnabled() {
 void applyFanAffinity(EdgeProperties& edge, double speedRatio) {
     const double lambda = std::clamp(speedRatio, 0.0, 1.0);
     // λ=0 でも piecewise の p_max>0 を保つ。流量側は 0 なので風は出ない。
-    constexpr double kShutoffP = 1e-6;
     if (!(lambda > 0.0)) {
         edge.q_max = 0.0;
         edge.q1 = 0.0;

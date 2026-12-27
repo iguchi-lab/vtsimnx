@@ -34,6 +34,7 @@ bool refineDuctFan();
 bool ductNewtonEnabled();
 bool ductCoolingLimitEnabled();
 bool ductHeatingLimitEnabled();
+inline constexpr double kShutoffP = 1e-6;
 void applyFanAffinity(EdgeProperties& edge, double speedRatio);
 bool isDuctCentralModel(const VertexProperties& nodeProps);
 

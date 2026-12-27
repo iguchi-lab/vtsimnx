@@ -153,8 +153,10 @@ void testCoilWaterResponseAndRoot() {
             // Fixed return X = 0.01473 is dry at 22 C, but the mixing
             // equilibrium X = 0.018 would condense. Keep the wet row.
             graph[ac].current_t=22.;
-            expectTrue(!coolingCoilBoundary(graph,terms,constants,ctx,ac,backsolve),
-                       "do not release into renewed condensation");
+            const auto wet=coolingCoilBoundary(graph,terms,constants,ctx,ac,backsolve);
+            expectTrue(wet && wet->removal>0.,"renewed condensation keeps a wet boundary");
+            if (wet) expectNear(wet->supply,archenv::absolute_humidity(22.,95.),1e-12,
+                                "wet equilibrium follows the RH95 supply law");
         }
         const auto response=coilWaterResponse(graph,terms,ctx,ac,room,dt,backsolve);
         expectTrue(backsolve && response.has_value(),"one common water backsolve");
@@ -168,10 +170,10 @@ void testCoilWaterResponseAndRoot() {
             graph[ac].ac_spec={{"latent_method",method},{"bf",.2},{"Af",.133},{"Ao",4.84}};
             AirconValidationData data{};
             data.indoorTemp=30.; data.airconTemp=12.;
-            auto coil=[&](double x) {
+            auto coil=[&](double x, CoilPartials* d=nullptr) {
                 data.indoorX=x;
                 return aircon::latent::estimateLatentProcess(data,OperationMode::Cooling,
-                        mass*archenv::SPECIFIC_HEAT_AIR*18.,.2,graph[ac],moist);
+                        mass*archenv::SPECIFIC_HEAT_AIR*18.,.2,graph[ac],moist,d);
             };
             double lo=0., hi=xn;
             for (int j=0;j<70;++j) {

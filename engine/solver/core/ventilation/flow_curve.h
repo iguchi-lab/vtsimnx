@@ -122,7 +122,8 @@ struct FanCurve {
     // Retain the legacy floating-point evaluation order. The flow path scaled
     // by reciprocal, while the derivative divided by the smoothing width.
     template<bool ForDerivative>
-    static FanCurve at(double dp, const EdgeProperties& edge) {
+    static FanCurve at(double dp, const EdgeProperties& edge,
+                       double dPressure=1., double dMax=0., double dKnee=0.) {
         const double pressure = -dp;
         const double width = fanSmoothingWidthPa();
         auto weight = [pressure, width](double threshold) {
@@ -150,9 +151,9 @@ struct FanCurve {
         };
         if constexpr (ForDerivative) {
             auto slope = [width](double t) { return 0.5 * (1.0 - t * t) * (1.0 / width); };
-            const double ds1 = slope(high);
-            const double ds2 = slope(mid);
-            const double ds0 = slope(low);
+            const double ds1 = slope(high)*(dPressure-dMax);
+            const double ds2 = slope(mid)*(dPressure-dKnee);
+            const double ds0 = slope(low)*dPressure;
             curve.middleSlope = flatMiddle ? 0.0 : edge.q1 / span;
             curve.lowPressureSlope = flatLow ? 0.0 : (edge.q_max - edge.q1) / (-edge.p1);
             curve.middleWeightSlope = ds2 * (1.0 - s1) + s2 * (-ds1);
@@ -160,6 +161,23 @@ struct FanCurve {
             curve.freeFlowWeightSlope = -ds0;
         }
         return curve;
+    }
+
+    // q scales with speed, pressure breakpoints with speed squared.
+    // The smoothing width is fixed in Pa. Differentiate the moving
+    // breakpoints as well as the linear segments, at fixed pressure.
+    static double speedSlope(double dp, const EdgeProperties& e, double speed, double floorPa) {
+        const double dm=e.p_max>floorPa ? 2.*e.p_max/speed : 0.;
+        const double dk=e.p1<e.p_max ? 2.*e.p1/speed : dm;
+        const auto c=at<true>(dp,e,0.,dm,dk);
+        const double span=e.p1-e.p_max;
+        const double middle=c.middleFlow/speed - (span==0. ? 0. :
+            (e.q1*dm+c.middleFlow*(dk-dm))/span);
+        const double low=c.lowPressureFlow/speed + (e.p1==0. ? 0. :
+            (e.q_max-c.lowPressureFlow)*dk/e.p1);
+        return c.middleWeightSlope*c.middleFlow + c.middleWeight*middle +
+               c.lowPressureWeightSlope*c.lowPressureFlow + c.lowPressureWeight*low +
+               c.freeFlowWeight*e.q_max/speed;
     }
 
     double lowPressureWeight;

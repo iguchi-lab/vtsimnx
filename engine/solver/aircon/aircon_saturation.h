@@ -8,9 +8,14 @@
 namespace aircon::latent {
 
 // Conservative boundary target, including float32 artifact rounding protection.
+inline constexpr double saturationMargin = 1.0 - 8.0 * std::numeric_limits<float>::epsilon();
+
+inline double saturationHumidityUpperBoundSlope(double temperatureC) {
+    return archenv::absolute_humidity_slope(temperatureC,100.) * saturationMargin;
+}
+
 inline double saturationHumidityUpperBound(double temperatureC) {
-    return std::max(0.0, archenv::absolute_humidity(temperatureC, 100.0)) *
-        (1.0 - 8.0 * std::numeric_limits<float>::epsilon());
+    return std::max(0.0, archenv::absolute_humidity(temperatureC, 100.0)) * saturationMargin;
 }
 
 // A solved passive outlet can exceed that conservative target by roundoff
