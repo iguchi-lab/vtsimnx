@@ -410,8 +410,11 @@ bool tryCoupledPrediction(InnerCouplingContext& ctx, detail::InnerCouplingState&
                                      mode.automatic() && metrics ? &metrics->autoRejection : nullptr, state.solveDuct,
                                      &ctx.refreshDuctLimit, &ctx.humidity, &heatSources.humidityLatent, &controlOnly);
     };
-    if (tryNewton()) return true;
-    if (!state.solveDuct || !mode.moist()) return false;
+    // PT already holds X fixed. Only variable-fan PTX has a second
+    // coupled candidate before the ordinary sequential step.
+    const bool retryFixedFan = mode.moist() && state.solveDuct;
+    const bool accepted = tryNewton();
+    if (accepted || !retryFixedFan) return accepted;
     state.solveDuct = false;
     controlOnly = false;
     return tryNewton();

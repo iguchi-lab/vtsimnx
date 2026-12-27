@@ -255,6 +255,11 @@ struct Model {
             return capacityEnabled && (sign > 0. || limited);
         }
 
+        AirconControlState duty(double load, double heat, double unmet) const {
+            return aircon::capacity::dutyState(load, aircon::onoff::kLoadDeadbandW, heat, maximum,
+                                               limited ? std::optional<double>(unmet) : std::nullopt);
+        }
+
         double limitSpeed() const {
             return aircon::airflow::projectRunningFan(maximum, minimum, rated).load / rated;
         }
@@ -540,9 +545,7 @@ struct Model {
             const double xa=humidity(a), xb=humidity(b);
             Flow f;
             if (duct && e==duct->fan) {
-                double dv;
-                if (!sampleDuctFan(y,pa,pb,ta,tb,xa,xb,f,dv)) return false;
-                if (!moisture && !evaluateDuctFan({a,b,ta,tb},y,out,f,dv)) return false;
+                if (!sampleDuctFan(y,pa,pb,ta,tb,xa,xb,f)) return false;
             } else f=branchFlow(vg[e],pa,pb,ta,tb,xa,xb);
             out.flows.push_back(f);
             if (pi[a]>=0) out.residual[pi[a]]+=f.mass;
@@ -1190,12 +1193,22 @@ struct Model {
         double ta, tb;
     };
 
-    // The capacity equation replaces the sensible load row only at a binding limit.
-    bool addCoilConstraint(const BranchState& state, const Flow& f, double rho, double dv,
-                           const Vec& y, Evaluation& out) const {
-        const auto a = state.a, b = state.b;
-        const double ta = state.ta, tb = state.tb;
-        const int i = pi[a], j = pi[b], q = np+nt, s = q+1;
+    // PT and PTX use the same duty equation Q - H and projected fan row.
+    // Only PTX has eliminated water columns. PT holds inlet X fixed.
+    void assembleMassDuty(const Vec& y, Evaluation& out, double watts, double dMass,
+                          double dIn, double dOut, const Mat* sensitivity=nullptr) const {
+        const auto [a,b]=plan.ventilationLinks[duct->branch];
+        const int q=np+nt;
+        out.residual[q]=y[q]-watts;
+        out.jac(q,q)=1.;
+        addFlowColumns(out.jac,q,duct->branch,-dMass,out,sensitivity);
+        out.jac(q,np+ti[a])-=dIn;
+        out.jac(q,np+ti[b])-=dOut;
+    }
+
+    bool addCoilConstraint(const BranchState& state, const Vec& y, Evaluation& out,
+                         const Flow& f) const {
+        const auto& [a,b,ta,tb]=state;
         // The equipment limit is on actual processed heat, including
         // the same density correction used by calculateHeatCapacity.
         // The heating coil conserves x. Freeze return humidity for
@@ -1222,12 +1235,9 @@ struct Model {
             dMass=trial->dMass;
         }
         if (duct->limited) {
-            out.residual[q] = y[q] - out.coilHeat;
-            out.jac(q,s) = -dMass*rho*dv;
-            if (i >= 0) out.jac(q,i) = -dMass*f.dp;
-            if (j >= 0) out.jac(q,j) =  dMass*f.dp;
-            out.jac(q,np+ti[a]) = -dIn - dMass*f.ts;
-            out.jac(q,np+ti[b]) = -dOut - dMass*f.tt;
+            assembleMassDuty(y,out,out.coilHeat,dMass,dIn,dOut);
+        } else {
+            assembleVolumeDuty(state,y,out,f);
         }
         return true;
     }
@@ -1235,14 +1245,13 @@ struct Model {
     // Sample the same fan law in both pressure/heat and reduced-water
     // trials. During line search all fan properties are local copies.
     bool sampleDuctFan(const Vec& y, double pa, double pb, double ta, double tb,
-                       double xa, double xb, Flow& f, double& dv) const {
+                       double xa, double xb, Flow& f) const {
         const int s=np+nt+1;
         auto fan=vg[duct->fan];
         const double speed=y[s];
         aircon::airflow::applyFanAffinity(fan,speed);
         f=branchFlow(fan,pa,pb,ta,tb,xa,xb,speed);
         if (!(speed>0. && f.volume>archenv::FLOW_RATE_MIN)) return false;
-        dv=f.speed/(archenv::DENSITY_DRY_AIR*f.ratio);
         return std::isfinite(f.speed);
     }
 
@@ -1256,8 +1265,8 @@ struct Model {
         out.jac(s,q)=-fan.slope;
     }
 
-    bool evaluateDuctFan(const BranchState& state, const Vec& y, Evaluation& out,
-                         const Flow& f, double dv) const {
+    void assembleVolumeDuty(const BranchState& state, const Vec& y, Evaluation& out,
+                            const Flow& f) const {
         const auto& [a,b,ta,tb]=state;
         const int i=pi[a], j=pi[b], q=np+nt, s=q+1;
         const auto& fan=vg[duct->fan];
@@ -1268,7 +1277,7 @@ struct Model {
         const double k = cp*(tb-ta);
         out.residual[q] = y[q] - k*f.volume;
         out.jac(q,q) = 1.;
-        out.jac(q,s) = -k*dv;
+        out.jac(q,s) = -k*(f.speed/rho);
         if (i >= 0) out.jac(q,i) = -k*f.dp/rho;
         if (j >= 0) out.jac(q,j) =  k*f.dp/rho;
         const auto buoyancy = [&](double t, double h, double x) {
@@ -1276,9 +1285,6 @@ struct Model {
         };
         out.jac(q,np+ti[a]) = cp*f.volume - k*buoyancy(ta,fan.h_from,vg[a].current_x);
         out.jac(q,np+ti[b]) = -cp*f.volume + k*buoyancy(tb,fan.h_to,vg[b].current_x);
-        if (!addCoilConstraint(state, f, rho, dv, y, out)) return false;
-        applyDuctSpeedRow(y,out);
-        return true;
     }
 
     bool evaluateReducedDuct(const Vec& y, Evaluation& out,const Mat& sensitivity) const {
@@ -1298,14 +1304,10 @@ struct Model {
         if (!duct->limited) heat=thermal_moist_air::linearizeSensible(ta,xa,tb,xb,mass);
         const int q=np+nt;
         const double factor=-duct->sign;
-        out.residual[q]=y[q]+factor*heat.residualW;
-        out.jac(q,q)=1.;
-        addFlowColumns(out.jac,q,duct->branch,factor*heat.dMass,out,&sensitivity);
-        out.jac(q,np+ti[a])+=factor*heat.dSourceT;
-        out.jac(q,np+ti[b])+=factor*heat.dTargetT;
+        assembleMassDuty(y,out,duct->sign*heat.residualW,duct->sign*heat.dMass,
+                         duct->sign*heat.dSourceT,duct->sign*heat.dTargetT,&sensitivity);
         addReducedHumidityColumn(out,&sensitivity,q,av,factor*heat.dSourceX);
         addReducedHumidityColumn(out,&sensitivity,q,bv,factor*heat.dTargetX);
-        applyDuctSpeedRow(y,out);
         return true;
     }
 
@@ -1462,11 +1464,20 @@ struct Model {
         return ti[v]>=0 ? y[np+ti[v]] : vg[v].current_t;
     }
 
+    bool evaluateDuctFan(const Vec& y, Evaluation& out, const Mat* sensitivity) const {
+        if (!duct) return true;
+        applyDuctSpeedRow(y,out);
+        if (sensitivity) return evaluateReducedDuct(y,out,*sensitivity);
+        const auto [a,b]=plan.ventilationLinks[duct->branch];
+        return addCoilConstraint({a,b,ventilationTemperature(y,a),ventilationTemperature(y,b)},
+                                 y,out,out.flows[duct->branch]);
+    }
+
     bool assembleTransport(const Vec& y, Evaluation& out, Result& result, double maxNorm) const {
         if (!water) {
             if (!evaluateFlows(y,out,nullptr)) return false;
             addRecoveryRows(y,out);
-            return true;
+            return evaluateDuctFan(y,out,nullptr);
         }
         Mat sensitivity;
         if (!restoreReducedHumidity(y,out,sensitivity,result,maxNorm)) return false;
@@ -1477,7 +1488,7 @@ struct Model {
             addTransport(k++,ventilationTemperature(y,a),ventilationTemperature(y,b),out,&sensitivity);
         }
         addRecoveryRows(y,out,&sensitivity);
-        return !duct || evaluateReducedDuct(y,out,sensitivity);
+        return evaluateDuctFan(y,out,&sensitivity);
     }
 
     Evaluation evaluate(const Vec& y, Result& result, double maxNorm=INFINITY) const {
@@ -1529,7 +1540,9 @@ struct Model {
         }
         if (duct && duct->limited) {
             const int coil = outlets.front(), room = full.colIndices[coil].front();
-            if (duct->sign*(x[room]-full.b[coil]) >= 0. || !std::isfinite(ev.coilHeat) ||
+            const double unmet=duct->sign*(full.b[coil]-x[room]);
+            if (duct->duty(y[np+nt],ev.coilHeat,unmet)!=AirconControlState::CapacityLimited ||
+                !std::isfinite(ev.coilHeat) ||
                 std::abs(y[np+nt+1]-duct->limitSpeed()) > 1e-8) return false;
             residual[coil] = ev.coilHeat - duct->maximum;
         }
@@ -1712,9 +1725,7 @@ struct DuctTrial {
         const int coil = model.outlets.front();
         const int room = model.full.colIndices[coil].front();
         const double unmet = d.sign*(model.full.b[coil]-y[model.np+room]);
-        const auto next = aircon::capacity::dutyState(
-            y[q], aircon::onoff::kLoadDeadbandW, ev.coilHeat, d.maximum,
-            d.limited ? std::optional<double>(unmet) : std::nullopt);
+        const auto next = d.duty(y[q],ev.coilHeat,unmet);
         // Only the controller may commit OFF (duration and airflow guards).
         if (next == State::Off) return reject("duct_load");
         if (!d.limited && d.capacityEnabled && next == State::CapacityLimited)
@@ -1781,18 +1792,20 @@ struct TrialCandidate {
             return reject("duct_transport");
         const double xi = model.humidityAt(ev,model.vertexAtRow[inlet]);
         const double xo = model.humidityAt(ev,model.vertexAtRow[i]);
+        std::optional<double> checkedSupplyX;
         if (ac.current_mode==AirconRequestedMode::Cooling) {
             const auto it=std::find_if(model.reducedCooling.begin(),model.reducedCooling.end(),
                                       [i](const auto& r){return r.outlet==i;});
             if (it==model.reducedCooling.end()) return reject("cooling_water_row");
             const auto& loads=ev.reducedCoolingLoads[it-model.reducedCooling.begin()];
+            if (model.moist.enabled) checkedSupplyX=loads.supplyX;
             if (std::abs(xo-loads.supplyX)>aircon::tol::kSupplyX ||
                 !aircon::latent::unsaturatedBeforeAndAfterSerialization(model.x[i],xo) ||
                 loads.reheatCapacity>0. || loads.humidityCapacityLimited ||
                 (aircon::latent::usesPhysicalCoil(ac) && loads.coilTemp<ac.min_coil_temperature))
                 return reject("cooling_water");
         } else if (std::abs(xi-xo)>aircon::tol::kSupplyX) return reject("heating_water");
-        return feasibleRacTrial(ac,model.x[inlet],xi,model.x[i],flow,true,&result.rejection,controlOnly);
+        return feasibleRacTrial(ac,model.x[inlet],xi,model.x[i],flow,true,&result.rejection,controlOnly,checkedSupplyX);
     }
 
     bool verifyDirect(const SimulationConstants& constants) const {
