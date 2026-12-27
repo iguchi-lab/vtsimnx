@@ -224,16 +224,21 @@ def test_wet_heating_restart_switches(dt, end, tmp_path, monkeypatch):
     assert enabled("aircon_sensible_heat")[9] > 0
 
 
-@pytest.mark.parametrize("balance", ["volume", "mass"])
-@pytest.mark.parametrize("reference", [False, True])
-def test_enthalpy_capacity_boost_uses_fan_speed(balance, reference, tmp_path, monkeypatch):
-    """Flow can exceed design while the fan still has speed in reserve."""
+def enthalpy_circuit(monkeypatch, reference):
     raw = circuit(monkeypatch, reference)
     for flag in ("COUPLING", "HVAC_CONSTRAINTS", "DUCT_NEWTON", "DUCT_COOLING_LIMIT",
                  "DUCT_HEATING_LIMIT", "DUCT_MIN_SPEED"):
         monkeypatch.delenv("VTSIMNX_BETA_" + flag)
     raw["simulation"].setdefault("coupling", {}).update(
         moisture_enabled=True, moist_enthalpy_enabled=True)
+    return raw
+
+
+@pytest.mark.parametrize("balance", ["volume", "mass"])
+@pytest.mark.parametrize("reference", [False, True])
+def test_enthalpy_capacity_boost_uses_fan_speed(balance, reference, tmp_path, monkeypatch):
+    """Flow can exceed design while the fan still has speed in reserve."""
+    raw = enthalpy_circuit(monkeypatch, reference)
     raw["simulation"]["ventilation_balance"] = balance
     raw["nodes"][0].update(t=[40.6] * 2 + [34.] * 8, x=[.018] * 10)
     s, log = solve(raw, tmp_path)
@@ -251,3 +256,38 @@ def test_enthalpy_capacity_boost_uses_fan_speed(balance, reference, tmp_path, mo
 
     mass = s("vent_mass_flow_rate", "return->AC")[1] if balance == "mass" else 1.2*q
     assert mass * (h("return") - h("AC")) == pytest.approx(heat[1], abs=.03)
+
+
+@pytest.mark.parametrize("mode,ambient,x,method", [
+    ("HEATING", 0., .004, "none"),
+    ("COOLING", 42., .018, "rh95"),
+    ("COOLING", 42., .018, "bf"),
+    ("COOLING", 42., .018, "coil_aoaf"),
+    ("COOLING", 42., .018, "rh100"),
+    ("COOLING", 42., .005, "none"),
+    ("COOLING", 42., .018, "none"),
+])
+def test_reduced_capacity_balance(mode, ambient, x, method, tmp_path, monkeypatch):
+    raw = enthalpy_circuit(monkeypatch, True)
+    raw["nodes"][0].update(t=[ambient] * 10, x=[x] * 10)
+    ac = raw["aircon"][0]
+    ac.update(mode=[mode] * 10, pre_temp=20. if mode == "HEATING" else 27.)
+    ac["ac_spec"]["latent_method"] = method
+    s, log = solve(raw, tmp_path)
+    rating = 1000 * ac["ac_spec"]["Q"][mode.lower()]["rtd"]
+
+    def h(key):
+        t = s("thermal_temperature", key)
+        return 1006*t + (2500800 + 1846*t)*s("humidity_x", key)
+
+    duty = 1.2 * s("vent_flow_rate", "return->AC") * abs(h("return") - h("AC"))
+    total = s("aircon_sensible_heat") + s("aircon_latent_heat")
+    np.testing.assert_allclose(duty, total, atol=.05, rtol=0)
+    assert np.max(total) <= rating + .001
+    assert np.max(total) >= rating - .05
+    if mode == "HEATING" or (method == "none" and x == .005):
+        np.testing.assert_allclose(s("humidity_x"), s("humidity_x", "return"), atol=1e-9, rtol=0)
+    elif method == "none":
+        # Even without active dehumidification the outlet cannot exceed saturation.
+        assert np.any(s("humidity_x") < s("humidity_x", "return"))
+    assert f"duct{mode.title()}Limited=1" in log
