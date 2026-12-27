@@ -496,6 +496,7 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
             if (stoppedEarly) {
                 stoppedEarly = false;
                 innerCtx.refreshDuctLimit = false;
+                innerCtx.changedBoundary = "onoff";
                 ++budget.control;
                 recordPass("early_stop");
                 continue;

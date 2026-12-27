@@ -144,11 +144,18 @@ def test_early_stop_is_provisional(mode, sign, dt, end, tmp_path, monkeypatch):
         data = np.stack([read_series(art, out, field, key) for field, key in (
             ("thermal_temperature", "room"), ("humidity_x", "room"),
             ("aircon_sensible_heat", "AC"), ("vent_flow_rate", "return->AC"))])
+        attempts = [line for line in (art / "solver.log").read_text().splitlines()
+                    if "[beta-coupling] auto_hvac " in line]
+        if not guarded:
+            assert any("accepted=0 duct=1" in a and "accepted=1 duct=0" in b
+                       for a, b in zip(attempts, attempts[1:]))
         return early, data, sum(r[3] for r in rows)
 
     off, ref, before = trial(False)
     early, state, after = trial(True)
-    assert not off and early and after < before
+    # Fixed-fan PT can now settle the ordinary ON trial in one pass.
+    # An optional early STOP may tie that path, but must not add passes.
+    assert not off and early and after <= before
     assert all(r[-2][0][3] and not r[-2][0][10] for r in early)
     assert state[2, 2] == 0 and np.any(state[2, 4:] > 0)
     np.testing.assert_array_equal(state[2] > 0, ref[2] > 0)
