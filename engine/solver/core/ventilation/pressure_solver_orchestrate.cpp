@@ -1,7 +1,6 @@
 #include "core/ventilation/pressure_search.h"
 #include "core/ventilation/pressure_solver_impl.h"
 #include "core/ventilation/flow_curve_runtime.h"
-#include "core/ventilation/pressure_fallback_solver.h"
 #include "core/ventilation/pressure_flow_eval.h"
 #include "core/ventilation/pressure_mixed_opening.h"
 #include "core/ventilation/pressure_solver_internal.h"
@@ -71,7 +70,6 @@ PressureSolver::Impl::SolverResult PressureSolver::Impl::solvePressures(
         return r;
     };
 
-    // 外部出力用。fallback が setup.pressures を書き換える前に確定する。
     PressureMap pressureMap = flow.extractPressures(pressures, nodeNames);
     const VertexPressures vertexPressures =
         flow.extractVertexPressures(pressures, setup.vertexToParameterIndexVec);
@@ -85,7 +83,7 @@ PressureSolver::Impl::SolverResult PressureSolver::Impl::solvePressures(
               /*keepBranchFlows=*/true,
               tols.massBalanceRelative);
     if (!eval.flowOk) {
-        writeDomainLog(logFile_, "圧力", "[WARN] primary 解の風量評価に失敗。fallback を試行します。");
+        writeDomainLog(logFile_, "圧力", "[WARN] primary 解の風量評価に失敗。");
         network_.setLastPressureConverged(false);
     } else {
         const auto& metrics = eval.solvedNodeMetrics;
@@ -116,10 +114,6 @@ PressureSolver::Impl::SolverResult PressureSolver::Impl::solvePressures(
         }
     }
 
-    auto fallbackResult = PressureFallbackSolver(*this).run(constants, setup, summary);
-    if (fallbackResult) {
-        return withNewton(std::move(*fallbackResult));
-    }
     if (auto mixed = PressureMixedOpeningSolver(network_, logFile_).tryMixedOpeningPressure(
             constants, setup, vertexPressures, tols.massBalanceMaxAbs)) {
         return withNewton(std::move(*mixed));

@@ -303,7 +303,7 @@ bash engine/scripts/measure_focus_coverage.sh
 ```
 
 - CMake: `-DVTSIMNX_ENABLE_COVERAGE=ON`（sanitizer と併用不可）
-- 対象ソース: `pressure_solver_fallback*.cpp`, `aircon_capacity.cpp`, `thermal_direct_solve.cpp`
+- 対象ソース: `pressure_solver_orchestrate.cpp`, `aircon_capacity.cpp`, `thermal_direct_solve.cpp`
 - 実行テスト: `pressure_acceptance_coupling` / `pressure_sparse_blocks` / `pressure_solver_safety` /
   `thermal_direct_lu_fallback` / `aircon_controller` / `aircon_capacity` / `simulation_control_flow`
 - 合否: 各対象ファイルの実行行数が 0 より大きいこと（割合の下限は設けない）

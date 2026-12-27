@@ -182,27 +182,6 @@ ventilation::PressureSolutionEvaluation PressureFlowEval::evaluatePressureSoluti
     return eval;
 }
 
-ventilation::InterfaceFlowConsistency PressureFlowEval::evaluateInterfaceFlowConsistency(
-        const VertexPressures& pressures,
-        const std::vector<std::pair<Edge, double>>& frozenFlows) const {
-    ventilation::InterfaceFlowConsistency out;
-    out.ok = true;
-    out.finite = true;
-    for (const auto& item : frozenFlows) {
-        const Edge e = item.first;
-        const double qFixed = item.second;
-        auto qOpt = calculateFlowForEdge(pressures, e);
-        if (!qOpt || !std::isfinite(*qOpt) || !std::isfinite(qFixed)) {
-            out.ok = false;
-            out.finite = false;
-            return out;
-        }
-        out.maxAbs = std::max(out.maxAbs, std::abs(*qOpt - qFixed));
-        ++out.edgeCount;
-    }
-    return out;
-}
-
 std::optional<std::map<std::string, double>> PressureFlowEval::calculateIndividualFlowRates(
     const VertexPressures& pressures) const {
     std::map<std::string, double> individualFlowRates;

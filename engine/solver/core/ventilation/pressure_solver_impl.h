@@ -7,7 +7,6 @@
 #include <memory>
 
 struct PressureSolverSetup;
-class PressureFallbackSolver;
 
 struct PressureSolver::Impl {
     using SolverResult = PressureSolveResult; // 内部は詳細結果を返す
@@ -17,7 +16,6 @@ struct PressureSolver::Impl {
     VentilationNetwork& network_;
     std::ostream& logFile_;
 
-    friend class PressureFallbackSolver;
 
     bool initializeSolverSetup(PressureSolverSetup& setup);
     ventilation::PressureNewtonProblem buildNativeProblem(

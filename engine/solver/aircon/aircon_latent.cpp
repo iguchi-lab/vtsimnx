@@ -138,7 +138,9 @@ LatentProcessResult estimateLatentProcess(const AirconValidationData& validData,
                                           double sensibleHeatCapacity,
                                           double airFlowRate,
                                           const VertexProperties& nodeProps,
-                                          bool moistEnthalpyEnabled) {
+                                          bool moistEnthalpyEnabled,
+                                          CoilPartials* partials) {
+    if (partials) *partials = {};
     moistEnthalpyEnabled = moistEnthalpyEnabled || nodeProps.aircon_step.rac_enthalpy_load;
     LatentProcessResult result;
     result.sensibleHeatCapacity = std::max(0.0, sensibleHeatCapacity);
@@ -186,7 +188,17 @@ LatentProcessResult estimateLatentProcess(const AirconValidationData& validData,
         // 丸めで吸込よりわずかに乾いた吹出（除湿量 ~1e-13 kg/s）を乾きコイルとして扱う。
         // 微小な正の除湿量が残ると吹出湿度が固定境界のままになり、
         // 吹出=吸込の関係を外側反復で1回ずつ追うことになって収束が極端に遅くなる。
-        if (xIn - result.supplyX <= aircon::tol::kDryCoilX) result.supplyX = xIn;
+        if (xIn - result.supplyX <= aircon::tol::kDryCoilX) {
+            result.supplyX = xIn;
+            if (partials) *partials = {};
+        } else if (partials && result.supplyX <= 0.) {
+            *partials = {0.,0.,0.,0.};
+        } else if (partials && result.saturationLimited) {
+            const double slope = result.supplyXUpperBound < saturationHumidityUpperBound(tOut)
+                ? 0. : archenv::absolute_humidity_slope(tOut,100.) *
+                    (1. - 8.*std::numeric_limits<float>::epsilon());
+            *partials = {0.,slope,0.,0.};
+        }
         result.supplyRhPercent = rhPercent(result.supplyX);
         result.condensationRateKgPerS = kAirDensity * std::abs(airFlowRate) * (xIn - result.supplyX);
         result.latentHeatCapacity = result.condensationRateKgPerS * archenv::vapor_latent_heat(tOut);
@@ -299,6 +311,8 @@ LatentProcessResult estimateLatentProcess(const AirconValidationData& validData,
         result.regime = "rh95";
         const double x95 = std::max(0.0, archenv::absolute_humidity(tOut, kDefaultSupplyRhPercent));
         result.supplyX = std::min(xIn, x95);
+        if (partials && x95 < xIn)
+            *partials = {0.,archenv::absolute_humidity_slope(tOut,kDefaultSupplyRhPercent),0.,0.};
     };
 
     if (usesPhysicalCoil(nodeProps) && latentMethod != "bf") {
@@ -323,6 +337,29 @@ LatentProcessResult estimateLatentProcess(const AirconValidationData& validData,
                 // Report watts become water removal using the common energy ledger.
                 result.supplyX = xIn - hr / (archenv::vapor_latent_heat(tOut) * kAirDensity * flow);
                 result.regime = "coil_wet";
+                if (partials && hr > 0.) {
+                    // te = Tout for the sensible input. Differentiate mean
+                    // humidity, surface temperature, then condensate hr/(m L).
+                    const double m = kAirDensity*flow, drop = ts-result.coilTemp;
+                    const double cp = archenv::SPECIFIC_HEAT_WATER_VAPOR;
+                    const double L = archenv::vapor_latent_heat(tOut);
+                    const double H = archenv::vapor_enthalpy(result.coilTemp);
+                    const double sat = result.coilTemp > -80. ?
+                        archenv::absolute_humidity_slope(result.coilTemp,100.) : 0.;
+                    const double removal = hr/(m*L);
+                    auto derivative = [&](double di, double dout, double dx, double dm, double de) {
+                        const double ds = .5*(dx+de);
+                        const double dkOverK = .037*dm/(m*kx);
+                        const double dc = .5*(di+dout) - drop*(dm/m + (di-dout)/(tIn-tOut)
+                            - dkOverK - kx*cp*ds/alpha);
+                        return dx - removal*(cp*dc/H + dkOverK + (ds-sat*dc)/(xs-result.coilX)
+                            + archenv::LATENT_HEAT_VAPORIZATION_T_COEFF*dout/L - dm/m);
+                    };
+                    const double deOut = xe < xIn && te > -80. ?
+                        archenv::absolute_humidity_slope(te,100.) : 0.;
+                    *partials = {derivative(1,0,0,0,0), derivative(0,1,0,0,deOut),
+                                 derivative(0,0,1,0,xe == xIn), derivative(0,0,0,1,0)};
+                }
             }
         }
     } else if (latentMethod == "bf") {
@@ -340,6 +377,17 @@ LatentProcessResult estimateLatentProcess(const AirconValidationData& validData,
         result.coilX = std::max(0.0, archenv::absolute_humidity(
             std::max(-80.0, result.coilTemp), 100.0));
         result.supplyX = std::min(xIn, xIn + contact * (result.coilX-xIn));
+        if (partials && result.coilX < xIn) {
+            const double bf = result.effectiveBypassFactor;
+            const double db = bf > 0. && referenceFlow(nodeProps) &&
+                nodeProps.ac_spec.value("bf_flow_correction",true)
+                ? -bf*std::log(bf)/(kAirDensity*flow) : 0.;
+            const double slope = result.coilTemp > -80. ?
+                archenv::absolute_humidity_slope(result.coilTemp,100.) : 0.;
+            const double dTemp = contact > 1e-12 ? -(tIn-tOut)*db/(contact*contact) : 0.;
+            *partials = {contact*slope*(1.-1./effectiveness),contact*slope/effectiveness,
+                         bf,db*(xIn-result.coilX)+contact*slope*dTemp};
+        }
         result.regime = latentMethod == "bf" ? "bypass_factor" :
             (result.coilX < xIn ? "coil_wet" : "coil_dry_or_inactive");
     } else {

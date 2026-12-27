@@ -270,16 +270,12 @@ void testCoilEnthalpyPartials() {
     using namespace core::humidity;
     constexpr double ti=30.,to=12.,mass=.24;
     for (const std::string method : {"rh95","bf","coil_aoaf","rh100","none","ideal_coil"})
-        for (double x : {.004,.018}) {
+        for (double x : {.004,.010,.018}) {
             VertexProperties ac{};
             ac.control_mode=AirconControlMode::TemperaturePriority;
-            ac.ac_spec={{"latent_method",method},{"bf",.2},{"Af",.133},{"Ao",4.84}};
-            const auto loads=evaluateReducedCoil(ac,ti,to,x,mass);
+            ac.ac_spec={{"latent_method",method},{"bf",.2},{"bf_reference_flow_rate",.24},{"Af",.133},{"Ao",4.84}};
             CoilPartials supply;
-            if (loads.condensationRateKgPerS>0.) {
-                expectTrue(coilHumidityPartial(supply,ac,ti,to,x,mass),"coil inlet X sensitivity "+method);
-                expectTrue(coilThermalMassPartials(supply,ac,ti,to,x,mass,true),"coil T/m sensitivity "+method);
-            }
+            const auto loads=evaluateReducedCoil(ac,ti,to,x,mass,true,&supply);
             const auto heat=coilEnthalpyPartials(ti,to,x,loads.supplyX,mass,supply);
             const auto total=[&](double a,double b,double c,double m) {
                 return aircon::latent::totalHeatCapacity(evaluateReducedCoil(ac,a,b,c,m));

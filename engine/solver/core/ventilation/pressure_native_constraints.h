@@ -47,7 +47,7 @@ public:
                 if (!singleNode && out == in) continue;
                 int si = vertexToParameterIndexVec[static_cast<size_t>(s)];
                 int ti = vertexToParameterIndexVec[static_cast<size_t>(t)];
-                // Preserve the node residual's supernode/self-loop convention.
+                // Preserve the node residual's self-loop convention.
                 if (singleNode && si >= 0 && si == ti) continue;
                 const auto& ep = graph[edge];
                 const auto law = FlowCalculation::resolveFlowLaw(ep);

@@ -36,6 +36,5 @@ public:
 
 private:
     struct Impl;
-    friend class PressureFallbackSolver;
     std::unique_ptr<Impl> impl_;
 };

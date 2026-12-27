@@ -133,6 +133,25 @@ double absolute_humidity_from_vapor_pressure(double vapor_pressure) {
     return 0.622 * capped_vp / denominator;
 }
 
+// Fixed-RH derivative of Goff-Gratch followed by x(e). At freezing
+// use the ice branch selected by compute_saturation_vapor_pressure.
+double absolute_humidity_slope(double temp_c, double humidity) {
+    const double e = vapor_pressure(temp_c, humidity);
+    const double gap = STANDARD_ATMOSPHERIC_PRESSURE - e;
+    if (e <= 0. || gap <= TOLERANCE_MEDIUM) return 0.;
+    const double T = absolute_temperature(temp_c), ln10 = std::log(10.);
+    double dLogP;
+    if (temp_c <= 0.) {
+        dLogP = ln10*(9.09718*273.16/(T*T) - 0.876793/273.16) + 3.56654/T;
+    } else {
+        const double u = internal::t_dash(temp_c);
+        dLogP = (ln10*7.90298*u - 5.02808 + ln10*ln10*(
+            1.3816e-7*11.344/u*std::pow(10.,11.344*(1.-1./u)) +
+            8.1328e-3*3.4919*u*std::pow(10.,-3.4919*(u-1.))))/T;
+    }
+    return 0.622*STANDARD_ATMOSPHERIC_PRESSURE*e*dLogP/(gap*gap);
+}
+
 double absolute_humidity(double temp_c, double humidity) {
     double e = vapor_pressure(temp_c, humidity);
     return absolute_humidity_from_vapor_pressure(e);
