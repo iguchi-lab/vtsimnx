@@ -2054,26 +2054,30 @@ static bool supportsTrial(const SimulationConstants& c, Method method, bool duct
     return c.pressureCalc && c.temperatureCalc && (!c.humidityCalc || method == Method::CoupledNewton);
 }
 
-static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
-               const SimulationConstants& constants, Method method, NewtonProfile* profile, bool solveDuct = false,
-               bool refresh = false, HumidityNetwork* humidity = nullptr,
-               const std::vector<double>* appliedPhaseHeat = nullptr, bool* controlOnly = nullptr,
-               bool retryHumidity = false, int budget = 100) {
+struct TrialInputs {
+    VentilationNetwork& vent;
+    ThermalNetwork& thermal;
+    const SimulationConstants& constants;
+    Method method;
+    NewtonProfile* profile;
+    bool solveDuct = false;
+    bool refresh = false;
+    HumidityNetwork* humidity = nullptr;
+    const std::vector<double>* appliedPhaseHeat = nullptr;
+    bool* controlOnly = nullptr;
+};
+
+static Result solveTrial(const TrialInputs& inputs, bool eliminateWater, int budget) {
+    const auto& [vent, thermal, constants, method, profile, solveDuct, refresh,
+                 humidity, appliedPhaseHeat, controlOnly] = inputs;
     Result result;
     const auto reject = [&](const char* reason) {
         result.rejection = reason;
         return result;
     };
     const bool coupled = method == Method::CoupledNewton;
-    // For sensible heat with fixed density the X block is downstream of P,T.
-    // Eliminate X inside Newton whenever pressure or heat depends on it.
-    const bool eliminateWater = constants.needsCoupledHumidity() || retryHumidity;
-    if (!supportsTrial(constants,method,solveDuct)) return reject("unsupported_mode");
     auto& graph = vent.getGraph();
     const bool direct = isDirectMethod(method);
-    if (direct && (!(constants.ventilationTolerance > 0) ||
-                   !(effectiveThermalBalanceToleranceW(constants) > 0))) return reject("invalid_tolerance");
-    ventilation::flow_curve::applySimulationTuning(constants);
     Model model(vent,thermal,eliminateWater);
     if (eliminateWater && !model.prepareMoist(thermal,constants)) return reject("moist_ineligible");
     if (eliminateWater && !model.prepareReducedHumidity(thermal,constants,humidity,appliedPhaseHeat))
@@ -2117,22 +2121,7 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
             }
             if (!model.checkFull(y,ev,result,direct)) return reject("full_balance");
             TrialCandidate candidate{model, y, ev, result, controlOnly};
-            if (direct && !candidate.verifyDirect(constants)) {
-                // A frozen humidity estimate may overstate the total coil
-                // capacity at an otherwise feasible temperature setpoint.
-                // Verify the same setpoint with the reduced water system.
-                if (coupled && !solveDuct && !eliminateWater && result.rejection &&
-                    std::string_view(result.rejection)=="rac_capacity" &&
-                    supportsWaterElimination(constants) && eligibleMoistState(thermal) && it<budget) {
-                    if (controlOnly) *controlOnly=false;
-                    auto next=solveTrial(vent,thermal,constants,method,profile,false,false,
-                            humidity,appliedPhaseHeat,controlOnly,true,budget-it);
-                    next.evaluations+=result.evaluations;
-                    next.iterations+=it;
-                    return next;
-                }
-                return result;
-            }
+            if (direct && !candidate.verifyDirect(constants)) return result;
             if (direct && profile) profile->enter(NewtonProfile::Commit);
             candidate.commit(vent, thermal, constants, method, refresh);
             return result;
@@ -2149,9 +2138,40 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
     return reject("iteration_limit");
 }
 
+static Result solveWithHumidityPolicy(const TrialInputs& inputs) {
+    constexpr int maxIterations = 100;
+    const auto& c = inputs.constants;
+    Result rejected;
+    if (!supportsTrial(c, inputs.method, inputs.solveDuct)) {
+        rejected.rejection = "unsupported_mode";
+        return rejected;
+    }
+    if (isDirectMethod(inputs.method) && (!(c.ventilationTolerance > 0) ||
+                                         !(effectiveThermalBalanceToleranceW(c) > 0))) {
+        rejected.rejection = "invalid_tolerance";
+        return rejected;
+    }
+    ventilation::flow_curve::applySimulationTuning(c);
+    const bool coupledWater = c.needsCoupledHumidity();
+    auto first = solveTrial(inputs, coupledWater, maxIterations);
+
+    // Frozen inlet humidity can overstate total coil demand. Recheck the
+    // same RAC setpoint once with X eliminated, sharing the Newton budget.
+    if (coupledWater || inputs.solveDuct || inputs.method != Method::CoupledNewton ||
+        !first.rejection || std::string_view(first.rejection) != "rac_capacity" ||
+        first.iterations >= maxIterations || !supportsWaterElimination(c) ||
+        !eligibleMoistState(inputs.thermal)) return first;
+
+    if (inputs.controlOnly) *inputs.controlOnly = false;
+    auto next = solveTrial(inputs, true, maxIterations - first.iterations);
+    next.evaluations += first.evaluations;
+    next.iterations += first.iterations;
+    return next;
+}
+
 Result predict(VentilationNetwork& vent, ThermalNetwork& thermal,
                const SimulationConstants& constants, Method method) {
-    return solveTrial(vent,thermal,constants,method,nullptr);
+    return solveWithHumidityPolicy({vent, thermal, constants, method, nullptr});
 }
 
 std::optional<Method> TrialMode::method() const {
@@ -2176,9 +2196,9 @@ bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
     if (mode.moist() != constants.needsCoupledHumidity())
         result.rejection = "unsupported_mode";
     else
-        result = solveTrial(vent, thermal, constants, *method,
+        result = solveWithHumidityPolicy({vent, thermal, constants, *method,
                                    profile ? &*profile : nullptr, solveDuct,
-                                   refreshLimit && *refreshLimit, humidity, appliedPhaseHeat, controlOnly);
+                                   refreshLimit && *refreshLimit, humidity, appliedPhaseHeat, controlOnly});
     if (profile) profile->enter(NewtonProfile::Control);
     if (downstreamHumidity && result.accepted) {
         // Update latent boundaries with the same eta_x and recovery mode as
