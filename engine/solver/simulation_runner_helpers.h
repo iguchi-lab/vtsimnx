@@ -211,6 +211,12 @@ struct CoupledDelta {
     // 圧力も温度・湿度の緩和もない。このとき熱→湿気の順に解いた1回目の解が確定解で、
     // 2回目は同じ温度を再現するだけなので省いてよい。
     bool firstPassExact = false;
+
+    bool latentSettled(const SimulationConstants& c, double defect = 0.) const {
+        const double tol = couplingLatentTolW(c, latentHeatScale);
+        return latentHeatChange <= tol && defect <= tol;
+    }
+
     // 次の反復で見込まれる変化（CouplingChangePredictor）。見積もれないときは無限大。
     double nextPressureChange = std::numeric_limits<double>::infinity();     // [Pa]
     double nextTemperatureChange = std::numeric_limits<double>::infinity();  // [K]

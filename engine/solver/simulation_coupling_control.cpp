@@ -13,6 +13,29 @@
 namespace simulation {
 namespace detail {
 
+namespace {
+// Diagnostic ranking uses current changes only. Its latent reference
+// remains the absolute tolerance, independent of the update scale.
+std::string dominantChange(const InnerCouplingEval& e, const SimulationConstants& c,
+                           bool humidityActive, bool latentActive) {
+    const char* name = "none";
+    double largest = -1.;
+    const auto consider = [&](bool active, const char* label, double change, double tol) {
+        if (!active) return;
+        const double ratio = change / std::max(1e-30, tol);
+        if (ratio > largest) {
+            largest = ratio;
+            name = label;
+        }
+    };
+    consider(c.pressureCalc, "pressure", e.delta.pressureChange, e.pressureTol);
+    consider(c.temperatureCalc, "temperature", e.delta.temperatureChange, e.temperatureTol);
+    consider(humidityActive, "humidity", e.delta.humidityChange, e.humidityTol);
+    consider(latentActive, "latent", e.delta.latentHeatChange, e.latentTol);
+    return name;
+}
+} // namespace
+
 InnerCouplingEval evaluateInnerCoupling(const SimulationConstants& constants,
                                         bool humidityActive,
                                         bool latentActive,
@@ -26,8 +49,7 @@ InnerCouplingEval evaluateInnerCoupling(const SimulationConstants& constants,
     eval.pressureTol = couplingPressureTol(constants);
     eval.temperatureTol = couplingTemperatureTol(constants);
     eval.humidityTol = couplingHumidityTol(constants);
-    const double absLat = std::max(0.0, constants.couplingLatentAbsoluteToleranceW);
-    eval.latentTol = absLat; // ログ用の絶対項
+    eval.latentTol = std::max(0.0, constants.couplingLatentAbsoluteToleranceW); // ログ用の絶対項
 
     // 1回目で pressure が未収束なら停止（従来と同じ）
     if (constants.pressureCalc && coupledIter == 1 && !pressureConvergedAfterFirstSolve) {
@@ -42,65 +64,43 @@ InnerCouplingEval evaluateInnerCoupling(const SimulationConstants& constants,
     }
 
     const std::size_t minIters = std::max<std::size_t>(1, minCouplingIterations);
-    const auto latentOk = [&]() -> bool {
-        if (!latentActive) return true;
-        return delta.latentHeatChange <= couplingLatentTolW(constants, delta.latentHeatScale);
-    };
-
-    // 1回目の解が確定している場合（内側ループ側で判定）。2回目は同じ解を再現するだけ。
-    if (coupledIter >= minIters && delta.firstPassExact) {
-        eval.action = InnerCouplingAction::BreakConverged;
-        return eval;
-    }
-
-    // 収束判定（minIters 回目以降）
     if (coupledIter >= minIters) {
-        // 今回の変化か、次の反復で見込まれる変化が許容値未満なら収束とする。
-        const auto within = [](double change, double next, double tol) { return change < tol || next < tol; };
-        const bool pOk = !constants.pressureCalc || within(delta.pressureChange, delta.nextPressureChange, eval.pressureTol);
-        const bool tOk = !constants.temperatureCalc || within(delta.temperatureChange, delta.nextTemperatureChange, eval.temperatureTol);
-        const bool xOk = !humidityActive || within(delta.humidityChange, delta.nextHumidityChange, eval.humidityTol);
-        const bool qOk = latentOk();
-        eval.blockers = (pOk ? 0u : 1u) | (tOk ? 0u : 2u) | (xOk ? 0u : 4u) | (qOk ? 0u : 8u);
-        if (pOk && tOk && xOk && qOk) {
+        if (delta.firstPassExact) {
+            eval.action = InnerCouplingAction::BreakConverged;
+            return eval;
+        }
+        using Check = InnerCouplingEval;
+        // Predicted changes can close a row, but only current T and X
+        // may trigger the tighter pressure solve below.
+        const auto check = [&](Check::Blocker bit, bool active, double change, double next, double tol) {
+            const bool still = !active || change < tol;
+            if (!still && !(next < tol)) eval.blockers |= bit;
+            return still;
+        };
+        check(Check::Pressure, constants.pressureCalc, delta.pressureChange,
+              delta.nextPressureChange, eval.pressureTol);
+        const bool tStill = check(Check::Temperature, constants.temperatureCalc,
+                                  delta.temperatureChange, delta.nextTemperatureChange, eval.temperatureTol);
+        const bool xStill = check(Check::Humidity, humidityActive,
+                                  delta.humidityChange, delta.nextHumidityChange, eval.humidityTol);
+        if (latentActive && !delta.latentSettled(constants)) eval.blockers |= Check::Latent;
+        if (!eval.blockers) {
             eval.action = InnerCouplingAction::BreakConverged;
             return eval;
         }
         // Near a pressure reversal a coarse pressure solve can keep the
         // temperature just outside tolerance. Refine the next solve only.
-        const bool smallJointResidual = coupledIter >= 24 && !tOk &&
+        const bool smallJointResidual = coupledIter >= 24 && (eval.blockers & Check::Temperature) &&
             delta.pressureChange <= 16 * eval.pressureTol &&
             delta.temperatureChange <= 16 * eval.temperatureTol;
-        const bool temperatureStill = !constants.temperatureCalc || delta.temperatureChange < eval.temperatureTol;
-        const bool humidityStill = !humidityActive || delta.humidityChange < eval.humidityTol;
-        eval.refinePressure = !pOk && (temperatureStill || smallJointResidual) && humidityStill && qOk &&
-                              std::isfinite(delta.pressureChange);
+        eval.refinePressure = (eval.blockers & Check::Pressure) &&
+            !(eval.blockers & Check::Latent) && (tStill || smallJointResidual) &&
+            xStill && std::isfinite(delta.pressureChange);
     }
 
-    const std::size_t maxCoupling = effectiveMaxCouplingIterations(constants);
-    if (coupledIter >= maxCoupling) {
+    if (coupledIter >= effectiveMaxCouplingIterations(constants)) {
         eval.refinePressure = false;
-        const double pRatio =
-            constants.pressureCalc ? (delta.pressureChange / std::max(1e-30, eval.pressureTol)) : 0.0;
-        const double tRatio =
-            constants.temperatureCalc ? (delta.temperatureChange / std::max(1e-30, eval.temperatureTol)) : 0.0;
-        const double xRatio = humidityActive ? (delta.humidityChange / std::max(1e-30, eval.humidityTol)) : 0.0;
-        const double qRatio = latentActive ? (delta.latentHeatChange / std::max(1e-30, std::max(absLat, 1e-30))) : 0.0;
-
-        std::string dominant = "none";
-        double domRatio = -1.0;
-        auto consider = [&](const char* name, double ratio, bool active) {
-            if (!active) return;
-            if (ratio > domRatio) {
-                domRatio = ratio;
-                dominant = name;
-            }
-        };
-        consider("pressure", pRatio, constants.pressureCalc);
-        consider("temperature", tRatio, constants.temperatureCalc);
-        consider("humidity", xRatio, humidityActive);
-        consider("latent", qRatio, latentActive);
-        eval.dominant = dominant;
+        eval.dominant = dominantChange(eval, constants, humidityActive, latentActive);
         eval.action = InnerCouplingAction::ThrowMaxIteration;
         return eval;
     }

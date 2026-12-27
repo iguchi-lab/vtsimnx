@@ -162,10 +162,10 @@ public:
     void next(bool minimum, unsigned blockers) {
         if (!metrics) return;
         cause = minimum ? "minimum" : "";
-        if (blockers & 1u) cause += "P";
-        if (blockers & 2u) cause += "T";
-        if (blockers & 4u) cause += "X";
-        if (blockers & 8u) cause += "Q";
+        if (blockers & InnerCouplingEval::Pressure) cause += "P";
+        if (blockers & InnerCouplingEval::Temperature) cause += "T";
+        if (blockers & InnerCouplingEval::Humidity) cause += "X";
+        if (blockers & InnerCouplingEval::Latent) cause += "Q";
     }
 
     void trace(const VentilationNetwork& vent, const CouplingSnapshot& snap,

@@ -565,6 +565,29 @@ void testUnphysicalHumidityDetection() {
                "unphysical x: calc_x node at 0.8 kg/kg is rejected");
 }
 
+void testCouplingThresholds() {
+    auto c = baseConstants();
+    c.humidityCalc = true;
+    c.couplingPressureTolerance = c.couplingTemperatureTolerance = c.couplingHumidityTolerance = .125;
+    c.couplingLatentAbsoluteToleranceW = .25;
+    c.couplingLatentRelativeTolerance = .125;
+    auto d = tinyDelta();
+    d.pressureChange = d.temperatureChange = d.humidityChange = .125;
+    d.latentHeatScale = 2.;
+    d.latentHeatChange = .5;
+    const auto evaluate = [&] { return evaluateInnerCoupling(c, true, true, 2, 1, d, true); };
+    expectTrue(evaluate().blockers == 7u, "P/T/X strict; latent equality accepted");
+    expectTrue(!d.latentSettled(c,.51), "first pass still tests unrelaxed latent defect");
+    d.nextTemperatureChange = d.nextHumidityChange = 0.;
+    const auto predicted = evaluate();
+    expectTrue(predicted.blockers == 1u && !predicted.refinePressure, "predictions cannot trigger refinement");
+    d.nextPressureChange = 0.;
+    d.latentHeatChange = .51;
+    expectTrue(evaluate().blockers == 8u, "latent alone prevents convergence");
+    c.maxCouplingIterations = 2;
+    expectTrue(evaluate().dominant == "latent", "largest actual normalized change");
+}
+
 void testInnerCouplingMaxIterations() {
     auto c = baseConstants();
     c.maxCouplingIterations = 2;
@@ -1005,6 +1028,7 @@ int main() {
     testInnerCouplingPressureFirstFail();
     testPressureRefinementOnlyForRemainingPressureError();
     testInnerCouplingMaxIterations();
+    testCouplingThresholds();
     testTemperatureRelaxationAlpha();
     testLargeTemperatureOscillation();
     testNearToleranceOscillation();
