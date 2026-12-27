@@ -1,7 +1,7 @@
 name: Validation only - #883 annual32
 on:
   push:
-    branches: ["validation/870-water-audit-32"]
+    branches: ["validation/883-enthalpy-common-32"]
 permissions:
   contents: read
   actions: read
@@ -14,9 +14,9 @@ jobs:
     steps:
       - run: |
           for i in $(seq 1 120); do
-            id=$(gh api repos/${{ github.repository }}/actions/runs/52041594551/artifacts --jq '.artifacts[] | select(.name=="solver-release" and .expired==false) | .id')
+            id=$(gh api repos/${{ github.repository }}/actions/runs/52043662285/artifacts --jq '.artifacts[] | select(.name=="solver-release" and .expired==false) | .id')
             if [ -n "$id" ]; then echo "Verified solver artifact $id"; exit 0; fi
-            status=$(gh api repos/${{ github.repository }}/actions/runs/52041594551 --jq .status)
+            status=$(gh api repos/${{ github.repository }}/actions/runs/52043662285 --jq .status)
             if [ "$status" = "completed" ]; then echo "CI finished without solver-release"; exit 1; fi
             sleep 10
           done
@@ -83,13 +83,13 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: solver-release
-          run-id: 52038589650
+          run-id: 52043383263
           github-token: ${{ github.token }}
           path: binaries/base
       - uses: actions/download-artifact@v4
         with:
           name: solver-release
-          run-id: 52041594551
+          run-id: 52043662285
           github-token: ${{ github.token }}
           path: binaries/head
       - uses: actions/download-artifact@v4
@@ -109,3 +109,27 @@ jobs:
           path: |
             results.json
             pair-audits.json
+
+  summary:
+    needs: annual
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: mcp-883-*
+      - run: |
+          python - <<'PY'
+          import glob,json
+          data=[json.load(open(f)) for f in glob.glob('*/results.json')]
+          assert len(data)==32
+          for key in ['base','head']:
+              rows=[d['results'][key] for d in data]
+              print('SUMMARY',key, sum(r['wall_seconds'] for r in rows), [max(col) for col in zip(*(r['balances']+[r['coil_W']] for r in rows))])
+              for k in ['outer_iterations','coupled_iterations','aircon_recalc_total','aircon_supply_humidity_recalc']:
+                  print('COUNT',key,k,sum(r['control_cost'].get(k,0) for r in rows))
+              print('AUTO',rows[0]['control_cost'].get('auto_hvac'))
+          def stable(x):
+              return {k:stable(v) for k,v in x.items() if not k.endswith(('_ms','_seconds')) and k!='peak_rss_kib'} if isinstance(x,dict) else x
+          print('CHANGED',sum(v['changed'] for d in data for v in d['series_diff'].values()))
+          print('METRICS',sorted(set(k for d in data for k,v in stable(d['results']['base']).items() if v!=stable(d['results']['head']).get(k))))
+          PY
