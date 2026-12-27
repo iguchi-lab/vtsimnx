@@ -329,33 +329,3 @@ def test_sensible_duct_after_surface_condensation(tmp_path, monkeypatch):
     for e in events:
         heat[e["step"]-1] += e["latent_W"]
     np.testing.assert_allclose(20. * (room-t) + heat, 100. * (t-2.), atol=.002, rtol=0)
-
-
-def test_sensible_duct_retries_after_airflow_change(tmp_path, monkeypatch):
-    # The controller changes speed after a fixed-fan trial. The new
-    # physical boundary should reopen PT, including at startup with a
-    # temporarily unanchored return or supply temperature.
-    raw = circuit(monkeypatch)
-    raw["nodes"].append(dict(key="buffer", t=19., x=.005))
-    raw["thermal_branches"].append(dict(key="buffer->return", conductance=300.))
-    outdoor = np.array([41., 29., 29., 41., 29., 27., 25., 29., 31., 30.])
-    raw["nodes"][0].update(t=outdoor.tolist(), x=[.005]*10)
-    raw["aircon"][0]["mode"] = ["COOLING"]*8 + ["OFF", "COOLING"]
-    out, art = run_from_raw(raw_config=raw, run_id="sensible_airflow_retry",
-                            tmp_base_dir=tmp_path, add_aircon=True, add_capacity=True,
-                            add_surface=False, add_moisture_capacity=False)
-    metrics = out["metrics"]
-    assert metrics["pressure_solve_calls"] <= 12, metrics["pressure_solve_calls"]
-    assert metrics["auto_hvac"]["final_coupled"] >= 7
-    def s(field, key):
-        return np.asarray(read_series(art, out, field, key), dtype=float)
-    room = s("thermal_temperature", "room")
-    supply = s("thermal_temperature", "supply")
-    flow = s("vent_flow_rate", "supply->room")
-    np.testing.assert_allclose(flow, s("vent_flow_rate", "room->return"), atol=2e-7, rtol=0)
-    # The room's thermal capacity, outdoor conduction and two incoming
-    # air streams close its sensible energy ledger independently.
-    heat = (240000./3600.*(room-np.r_[27.,room[:-1]]) +
-            (500.+1.2*.02*1006.)*(room-outdoor) +
-            1.2*1006.*flow*(room-supply))
-    np.testing.assert_allclose(heat, 0., atol=.03, rtol=0)

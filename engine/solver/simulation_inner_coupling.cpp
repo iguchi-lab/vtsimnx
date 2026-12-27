@@ -592,7 +592,9 @@ beta_coupling::TrialMode selectInnerTrialMode(InnerCouplingContext& ctx, std::si
     // PT can rebuild the running set and fan transport. A trial must
     // respect the selector's decision for this timestep. X alone is
     // downstream of sensible PT.
-    if (initial || (mode.automatic() && ctx.metrics && ctx.metrics->autoNewton)) return mode;
+    if (initial) return mode;
+    if (mode.automatic() && ctx.metrics && ctx.metrics->autoNewton &&
+        (boundary=="onoff" || boundary=="flow" || boundary=="condensation")) return mode;
     if (!mode.moist()) return beta_coupling::TrialMode{};
     if (ctx.constants.logVerbosity > 0)
         ctx.logs << "[beta-coupling] retry moist " << boundary << '\n';
@@ -797,15 +799,7 @@ void runInnerCoupling(InnerCouplingContext& ctx,
                                                   mode, hvacTrial, heatSources);
 
         auto trial = evaluateFanTrial(ctx, state, observer, fanPolicy, hvacSolved, logEnabled);
-        if (!trial) {
-            // The controller changed the physical fan setting. Reopen only
-            // the fixed-fan coupled solve, not the speed equation.
-            if (!state.refinePressure && shouldTryNewton(mode, metrics && metrics->autoNewton)) {
-                state.solveDuct = false;
-                state.newton = detail::InnerCouplingState::NewtonTrial::Ready;
-            }
-            continue;
-        }
+        if (!trial) continue;
         if (outerIteration == 0 && coupledIter == 1 && !trial->unphysicalTemperature &&
             ctx.tryEarlyStop && ctx.tryEarlyStop()) return;
         if (hvacSolved && !trial->unphysicalTemperature && !humidityActive && !latentActive) return;
