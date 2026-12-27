@@ -205,12 +205,18 @@ struct Model {
         for (const auto& [k,sign] : terms) m += sign * ev.flows[k].mass;
         return m;
     }
-    void addFlowColumns(Mat& jac, int row, std::size_t k, double factor,
-                        const Evaluation& ev, const Mat* sensitivity=nullptr) const {
+    void addPressureColumns(Mat& jac, int row, std::size_t k, double factor, const Evaluation& ev) const {
         const auto [a,b] = plan.ventilationLinks[k];
         const auto& f = ev.flows[k];
         if (pi[a] >= 0) jac(row,pi[a]) += factor*f.dp;
         if (pi[b] >= 0) jac(row,pi[b]) -= factor*f.dp;
+    }
+
+    void addFlowColumns(Mat& jac, int row, std::size_t k, double factor,
+                        const Evaluation& ev, const Mat* sensitivity=nullptr) const {
+        const auto [a,b] = plan.ventilationLinks[k];
+        const auto& f = ev.flows[k];
+        addPressureColumns(jac,row,k,factor,ev);
         if (ti[a] >= 0) jac(row,np+ti[a]) += factor*f.ts;
         if (ti[b] >= 0) jac(row,np+ti[b]) += factor*f.tt;
         if (duct && f.speed!=0.) jac(row,np+nt+1) += factor*f.speed;
@@ -527,14 +533,13 @@ struct Model {
             f.ratio>0. && std::isfinite(f.ratio) && std::isfinite(f.speed);
     }
 
-    // Both PT and PTX evaluate the same pressure and transport branches.
-    // PT adds heat immediately. PTX first needs the water response at
-    // these very flows and only then adds heat with the X derivatives.
+    // Evaluate mass transport first. Heat and water rows use these same
+    // flows; pressure initialization needs no thermal or water assembly.
     bool evaluateFlows(const Vec& y, Evaluation& out, std::vector<HumidityBranchFlow>* moisture) const {
         out.flows.clear();
         out.residual.head(np).setZero();
         const auto humidity = [&](Vertex v) {
-            return moisture ? out.humidity[plan.thermalIndex[v]] : vg[v].current_x;
+            return out.humidity.empty() ? vg[v].current_x : out.humidity[plan.thermalIndex[v]];
         };
         for (auto e : vg.edges()) {
             const auto [a,b] = plan.ventilationLinks[out.flows.size()];
@@ -552,9 +557,26 @@ struct Model {
             if (moisture) {
                 if (!validWaterFlow(f)) return false;
                 moisture->push_back({f.volume,f.ratio});
-            } else addTransport(out.flows.size()-1,ta,tb,out);
+            }
         }
         return true;
+    }
+
+    // The pressure-only initializer fixes T and X at the current trial.
+    // It shares both the flow equations and pressure partials with PTX.
+    Evaluation pressureSeed(const Vec& y, Result& result) const {
+        ++result.evaluations;
+        Evaluation out{Vec::Zero(np),Mat::Zero(np,np),{}, {}, INFINITY, 0.};
+        out.humidity=water->base;
+        if (!evaluateFlows(y,out,nullptr)) return out;
+        for (std::size_t k=0;k<out.flows.size();++k) {
+            const auto [a,b]=plan.ventilationLinks[k];
+            if (pi[a]>=0) addPressureColumns(out.jac,pi[a],k,1.,out);
+            if (pi[b]>=0) addPressureColumns(out.jac,pi[b],k,-1.,out);
+        }
+        out.mass=out.residual.lpNorm<Eigen::Infinity>();
+        if (!out.jac.allFinite() || !out.residual.allFinite()) out.mass=INFINITY;
+        return out;
     }
 
     // For a pressure-unknown row, adding/subtracting X_i times the
@@ -1503,21 +1525,18 @@ struct Model {
     }
 
     bool assembleTransport(const Vec& y, Evaluation& out, Result& result, double maxNorm) const {
-        if (!water) {
-            if (!evaluateFlows(y,out,nullptr)) return false;
-            addRecoveryRows(y,out);
-            return evaluateDuctFan(y,out,nullptr);
-        }
         Mat sensitivity;
-        if (!restoreReducedHumidity(y,out,sensitivity,result,maxNorm)) return false;
-        addReducedStorage(y,out,sensitivity);
-        if (water->appliedPhaseHeat) addPhaseRows(y,out,sensitivity);
+        if (water) {
+            if (!restoreReducedHumidity(y,out,sensitivity,result,maxNorm)) return false;
+            addReducedStorage(y,out,sensitivity);
+            if (water->appliedPhaseHeat) addPhaseRows(y,out,sensitivity);
+        } else if (!evaluateFlows(y,out,nullptr)) return false;
+        const Mat* dx=water ? &sensitivity : nullptr;
         size_t k=0;
-        for (const auto& [a,b] : plan.ventilationLinks) {
-            addTransport(k++,ventilationTemperature(y,a),ventilationTemperature(y,b),out,&sensitivity);
-        }
-        addRecoveryRows(y,out,&sensitivity);
-        return evaluateDuctFan(y,out,&sensitivity);
+        for (const auto& [a,b] : plan.ventilationLinks)
+            addTransport(k++,ventilationTemperature(y,a),ventilationTemperature(y,b),out,dx);
+        addRecoveryRows(y,out,dx);
+        return evaluateDuctFan(y,out,dx);
     }
 
     Evaluation evaluate(const Vec& y, Result& result, double maxNorm=INFINITY) const {
@@ -1641,6 +1660,27 @@ Vec newtonStep(const Evaluation& ev, int size) {
     return full.solve(-ev.residual.head(size));
 }
 
+template<class Evaluate, class Accept>
+bool backtrack(const Model& model, Vec& y, Evaluation& ev, const Vec& d, int size,
+               Evaluate evaluate, Accept accept) {
+    for (double scale = 1.; scale >= 1./65536; scale *= 0.5) {
+        Vec candidate = y;
+        candidate.head(size) += scale*d;
+        // The unconstrained setpoint trial can request more than rated
+        // airflow. Stay on the fan curve while evaluating the required load.
+        if (model.duct && model.duct->useLimitStartup())
+            candidate[model.np+model.nt+1] = std::min(candidate[model.np+model.nt+1],1.);
+        if (!valid(candidate, model.nt, model.duct.has_value())) continue;
+        auto trial = evaluate(candidate);
+        if (accept(trial)) {
+            y.swap(candidate);
+            ev = std::move(trial);
+            return true;
+        }
+    }
+    return false;
+}
+
 bool improve(const Model& model, Vec& y, Evaluation& ev, int size, Result& result) {
     const Vec d = newtonStep(ev, size);
     if (!d.size()) {
@@ -1661,23 +1701,28 @@ bool improve(const Model& model, Vec& y, Evaluation& ev, int size, Result& resul
         return improve(model, y, ev, model.np, result);
     }
     const bool coupled = size == y.size();
-    for (double scale = 1.; scale >= 1./65536; scale *= 0.5) {
-        Vec candidate = y;
-        candidate.head(size) += scale*d;
-        // The unconstrained setpoint trial can request more than rated
-        // airflow. Stay on the fan curve while evaluating the required load.
-        if (model.duct && model.duct->useLimitStartup())
-            candidate[model.np+model.nt+1] = std::min(candidate[model.np+model.nt+1],1.);
-        if (!valid(candidate, model.nt, model.duct.has_value())) continue;
-        auto trial = model.evaluate(candidate,result,coupled ? ev.norm() : INFINITY);
-        if (coupled ? trial.norm() < ev.norm() : trial.mass < ev.mass) {
-            y.swap(candidate);
-            ev = std::move(trial);
-            return true;
-        }
-    }
-    return false;
+    return backtrack(model,y,ev,d,size,
+        [&](const Vec& trial) { return model.evaluate(trial,result,coupled ? ev.norm() : INFINITY); },
+        [&](const Evaluation& trial) { return coupled ? trial.norm() < ev.norm() : trial.mass < ev.mass; });
+
 }
+// Recover an initially unbalanced P block before restoring X. Keep the
+// total Newton iteration budget; a failed initializer cannot change y.
+bool seedPressure(const Model& model, Vec& y, Result& result, int& iterations) {
+    Vec trial=y;
+    auto p=model.pressureSeed(trial,result);
+    while (std::isfinite(p.mass) && p.mass>massTol && iterations<32) {
+        const Vec d=newtonStep(p,model.np);
+        if (!d.size() || !backtrack(model,trial,p,d,model.np,
+                [&](const Vec& z) { return model.pressureSeed(z,result); },
+                [&](const Evaluation& e) { return e.mass<p.mass; })) return false;
+        ++iterations;
+    }
+    if (!(p.mass<=massTol)) return false;
+    y.swap(trial);
+    return true;
+}
+
 // A duct trial can switch between a prescribed room temperature and a
 // binding equipment capacity. All changes stay in the trial vector and Model.
 struct DuctTrial {
@@ -2046,7 +2091,14 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
     if (!valid(y,n,solveDuct)) return reject("initial_state");
     ductTrial.warmStart();
     auto ev = model.evaluate(y,result);
-    for (int it=0; it<=100; ++it) {
+    int initialized=0;
+    if (eliminateWater && ev.assemblyFailure && np &&
+        ev.flows.size()==graph.edgeCount() &&
+        ev.residual.head(np).allFinite() &&
+        ev.residual.head(np).lpNorm<Eigen::Infinity>()>massTol &&
+        seedPressure(model,y,result,initialized))
+        ev=model.evaluate(y,result);
+    for (int it=initialized; it<=100; ++it) {
         result.iterations = it;
         result.massResidual = ev.mass;
         result.heatResidual = ev.heat;
