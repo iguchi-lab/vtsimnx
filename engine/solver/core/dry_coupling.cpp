@@ -335,8 +335,7 @@ struct Model {
             ac.aircon_control_state != AirconControlState::CapacityLimited)) return false;
         // applyPreset can start the unit after updateForTimestep has set Off.
         const bool starting = capacityEnabled && ac.on && ac.aircon_control_state == AirconControlState::Off;
-        if (!aircon::airflow::isDuctCentralModel(ac) || ac.in_node == ac.set_node ||
-            ac.control_mode != AirconControlMode::TemperaturePriority ||
+        if (!aircon::airflow::remoteDuctTemperatureControl(ac) ||
             (!refresh && !starting && ac.aircon_control_state != AirconControlState::SetpointControlled) ||
             (!refresh && !aircon::airflow::atRequestedSetpoint(ac))) return false;
         if (!heating && ac.current_mode != AirconRequestedMode::Cooling) return false;

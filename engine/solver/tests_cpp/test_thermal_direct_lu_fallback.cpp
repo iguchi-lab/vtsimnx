@@ -98,7 +98,6 @@ void testFullCholeskyFallbackStillWorks() {
 
     // 同じ値で Cholesky の因子だけ壊し、値ハッシュ一致のまま再度 full 経路を通す。
     corruptCholeskyFactors(ctx);
-    ctx.chol.factorized = true;
     std::vector<double> x2(2, 0.0);
     std::string method2;
     const bool ok = solveSparseDirect(ctx, system, x2, tolerance, log, method2);
@@ -135,12 +134,59 @@ void testLuValueUpdatesKeepAccuracy() {
     expectTrue(ctx.stats.patternRebuild == 1 && ctx.stats.luFactorize == 3, "near-zero initial pivot is handled");
 }
 
+void testEveryCachedResponseChecksResidual() {
+    using namespace ThermalSolverLinearDirect::detail;
+    DirectTSolverContext ctx;
+    std::ostringstream log;
+    auto system = makeSpdSystem();
+    system.A[0][1] = 0.; // fixed-temperature row, nonsymmetric
+    std::vector<double> x(2);
+    std::string method;
+    const auto original = system.b;
+    Eigen::VectorXd b(2);
+    b << 1., 0.;
+    expectTrue(solveSparseDirect(ctx, system, x, 1e-9, log, method, &b), "initial LU response");
+    expectTrue(original == system.b, "response leaves the thermal RHS unchanged");
+    expectNear(x[1], .25, 1e-12, "private RHS used for first solve");
+    expectTrue(solveWithCachedFactorization(ctx, b, x, 1e-9, log, method), "first response");
+    expectNear(x[0], .5, 1e-12, "first response room");
+    expectNear(x[1], .25, 1e-12, "first response outlet");
+    expectTrue(ctx.stats.luFactorize == 1, "response columns share one factorization");
+    // A stale factor must fail even on the second RHS in the same pass.
+    ctx.sparseLu.A.coeffRef(1,1) = 4.;
+    b << 0., 1.;
+    expectTrue(!solveWithCachedFactorization(ctx, b, x, 1e-9, log, method),
+               "reject a stale LU on every RHS");
+    expectNear(x[1], .25, 1e-12, "do not publish rejected response");
+}
+
+void testNegativeDefiniteResponse() {
+    using namespace ThermalSolverLinearDirect::detail;
+    DirectTSolverContext ctx;
+    std::ostringstream log;
+    auto s = makeSpdSystem();
+    s.A = {{-2., 1.},{1., -2.}};
+    std::vector<double> x(2);
+    std::string method;
+    expectTrue(solveSparseDirect(ctx, s, x, 1e-9, log, method) && method == "LDLT", "negative definite heat row");
+    const auto factors = ctx.stats.cholFactorize;
+    Eigen::VectorXd b(2);
+    b << 0., -3.;
+    expectTrue(solveWithCachedFactorization(ctx,b,x,1e-9,log,method) && method == "LDLT(cached)",
+               "reuse successful LDLT only");
+    expectTrue(ctx.stats.cholFactorize == factors && !ctx.sparseLu.factorized, "no extra factorization");
+    expectNear(x[0], 1., 1e-12, "cached LDLT first");
+    expectNear(x[1], 2., 1e-12, "cached LDLT second");
+}
+
 } // namespace
 
 int main() {
     testCachedCholeskyFallsBackToLu();
     testFullCholeskyFallbackStillWorks();
     testLuValueUpdatesKeepAccuracy();
+    testEveryCachedResponseChecksResidual();
+    testNegativeDefiniteResponse();
     if (g_failures == 0) {
         std::cout << "[OK] test_thermal_direct_lu_fallback\n";
         return 0;

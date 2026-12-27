@@ -4,8 +4,7 @@ namespace ThermalSolverLinearDirect::detail {
 
 namespace {
 
-constexpr const char* kDirectTScope = "DirectT";
-constexpr const char* kDirectTCachedScope = "DirectT cached";
+using Factor = SparseCholeskyCache::Factor;
 
 // A symmetric sparsity pattern does not imply A == A^T. Dirichlet/aircon
 // constraint rows and directed advection commonly have asymmetric values.
@@ -44,37 +43,35 @@ bool solveEigenLu(DirectTSolverContext& ctx, const Eigen::VectorXd& b, Eigen::Ve
     return true;
 }
 
-// 残差が大きい Cholesky 解を LU で解き直し、残差を検査する。
-// 最初の求解とキャッシュ再利用の両方がこれを使う。Cholesky で解けた行列は LU を
-// 分解していないので、未分解ならここで分解する（キャッシュ側で分解を前提にしない）。
-bool retrySolveWithLu(DirectTSolverContext& ctx,
-                      const Eigen::VectorXd& b,
-                      double scaledTol,
-                      Eigen::VectorXd& outSol,
-                      std::ostream& logFile,
-                      const std::string& scope) {
-    auto& sparseLu = ctx.sparseLu;
-    Eigen::VectorXd sol2;
-    if (!solveEigenLu(ctx, b, sol2, logFile,
-                      "[ERROR] " + scope + ": LU 因子分解に失敗（再試行）",
-                      "[ERROR] " + scope + ": LU solve に失敗（再試行）")) {
+// The solution and all response columns use the same residual check,
+// including cached LU solves. Publish only a fully verified vector.
+bool finishSolve(DirectTSolverContext& ctx, const Eigen::VectorXd& b, Eigen::VectorXd& sol,
+                 std::vector<double>& x, double tolerance, std::ostream& log,
+                 std::string& method, bool cholesky, bool cached) {
+    if (!b.allFinite() || !sol.allFinite()) return false;
+    const double limit = std::max(1., b.cwiseAbs().maxCoeff()) * tolerance * 10.;
+    const auto residual = [&]() {
+        const Eigen::VectorXd r = ctx.sparseLu.A * sol - b;
+        return r.allFinite() ? r.cwiseAbs().maxCoeff() : std::numeric_limits<double>::infinity();
+    };
+    double error = residual();
+    if (cholesky && std::isfinite(error) && error > limit) {
+        writeDomainLog(log, "熱", "[WARN] DirectT: retry with LU due to large residual after Cholesky");
+        ctx.chol.factor = Factor::None;
+        if (!solveEigenLu(ctx, b, sol, log, "[ERROR] DirectT: LU retry factorization failed",
+                         "[ERROR] DirectT: LU retry solve failed") || !sol.allFinite()) return false;
+        method = cached ? "LU(cached-fallback)" : "LU(fallback)";
+        error = residual();
+    }
+    if (!std::isfinite(error) || !(error <= limit)) {
+        std::ostringstream message;
+        message << "[ERROR] DirectT: residual too large: max|Ax-b|=" << std::scientific
+                << std::setprecision(6) << error << " > tol=" << limit
+                << " (thermalLinearResidualRelativeTolerance=" << tolerance << ", method=" << method << ")";
+        writeDomainLog(log, "熱", message.str());
         return false;
     }
-    Eigen::VectorXd r2 = sparseLu.A * sol2 - b;
-    const double maxResidual2 = (r2.size() > 0) ? r2.cwiseAbs().maxCoeff() : 0.0;
-    if (!std::isfinite(maxResidual2)) {
-        writeDomainLog(logFile, "熱", "[ERROR] " + scope + ": LU 再試行残差が非有限");
-        return false;
-    }
-    if (maxResidual2 > scaledTol) {
-        std::ostringstream oss2;
-        oss2 << "--------疎直接法(" << scope << "): LU retry residual still large: max|Ax-b|="
-             << std::scientific << std::setprecision(6) << maxResidual2
-             << " > tol=" << scaledTol;
-        writeDomainLog(logFile, "熱", oss2.str());
-        return false;
-    }
-    outSol = std::move(sol2);
+    x.assign(sol.data(), sol.data() + sol.size());
     return true;
 }
 
@@ -110,33 +107,24 @@ bool mapSparseValues(SparseLUCache& sparseLu, const LinearSystem& system, size_t
 }
 
 bool solveCholesky(DirectTSolverContext& ctx, const Eigen::VectorXd& b, Eigen::VectorXd& sol,
-                   std::ostream& logFile, std::string& methodLabel, bool refactor) {
+                   std::string& methodLabel, bool refactor) {
     auto& chol = ctx.chol;
-    auto attempt = [&](auto& solver, const char* label, const char* failure) {
+    auto attempt = [&](auto& solver, Factor kind, const char* label) {
+        if (!refactor && chol.factor != kind) return false;
         if (refactor) {
             ++ctx.stats.cholFactorize;
             solver.factorize(ctx.sparseLu.A);
-            if (solver.info() != Eigen::Success) {
-                writeDomainLog(logFile, "熱", failure);
-                return false;
-            }
-            chol.factorized = true;
-            chol.valueHash = ctx.sparseLu.valueHash;
+            if (solver.info() != Eigen::Success) return false;
         }
         sol = solver.solve(b);
         if (solver.info() != Eigen::Success) return false;
+        chol.factor = kind;
+        chol.valueHash = ctx.sparseLu.valueHash;
         methodLabel = label;
         if (!refactor) methodLabel += "(cached)";
         return true;
     };
-    if (attempt(chol.llt, "LLT", "[ERROR] DirectT: LLT 因子分解に失敗（非SPD/悪条件）") ||
-        attempt(chol.ldlt, "LDLT", "[ERROR] DirectT: LDLT 因子分解に失敗（非SPD/不定/悪条件）"))
-        return true;
-    if (refactor) {
-        chol.factorized = false;
-        chol.patternSymmetric = false;
-    }
-    return false;
+    return attempt(chol.llt, Factor::LLT, "LLT") || attempt(chol.ldlt, Factor::LDLT, "LDLT");
 }
 
 } // namespace
@@ -146,7 +134,8 @@ bool solveSparseDirect(DirectTSolverContext& ctx,
                        std::vector<double>& x,
                        double tolerance,
                        std::ostream& logFile,
-                       std::string& methodLabel) {
+                       std::string& methodLabel,
+                       const Eigen::VectorXd* responseRhs) {
     using thermal_linear_utils::hashDoubleBits;
     using thermal_linear_utils::isSymmetricPatternByCols;
 
@@ -160,8 +149,10 @@ bool solveSparseDirect(DirectTSolverContext& ctx,
     const size_t nnz = system.nnz;
     const std::uint64_t patternHash = system.patternHash;
 
-    Eigen::VectorXd b(static_cast<int>(n));
-    for (size_t i = 0; i < n; ++i) b[static_cast<int>(i)] = system.b[i];
+    Eigen::VectorXd assembled;
+    if (!responseRhs) assembled = Eigen::Map<const Eigen::VectorXd>(system.b.data(), system.b.size());
+    const auto& b = responseRhs ? *responseRhs : assembled;
+    if (b.size() != static_cast<Eigen::Index>(n)) return false;
 
     const bool needRebuildPattern = (!sparseLu.analyzed) ||
                                    (sparseLu.n != static_cast<int>(n)) ||
@@ -204,7 +195,7 @@ bool solveSparseDirect(DirectTSolverContext& ctx,
             sparseLu.valueHash = 0;
             sparseLu.valuePtrIndexByRow.clear();
             chol.analyzed = false;
-            chol.factorized = false;
+            chol.factor = Factor::None;
             return false;
         }
 
@@ -213,7 +204,7 @@ bool solveSparseDirect(DirectTSolverContext& ctx,
         sparseLu.valueHash = valueHash;
 
         chol.analyzed = false;
-        chol.factorized = false;
+        chol.factor = Factor::None;
         chol.patternSymmetric = isSymmetricPatternByCols(system.colIndices);
     } else {
         std::uint64_t valueHash = 0;
@@ -229,13 +220,13 @@ bool solveSparseDirect(DirectTSolverContext& ctx,
         if (sparseLu.valueHash != valueHash) {
             sparseLu.factorized = false;
             sparseLu.valueHash = valueHash;
-            chol.factorized = false;
+            chol.factor = Factor::None;
         }
     }
 
     const bool symmetricCandidate = chol.patternSymmetric && hasSymmetricValues(sparseLu.A);
     Eigen::VectorXd sol;
-    bool solved = false;
+    bool cholesky = false;
 
     if (symmetricCandidate) {
         const bool needAnalyze = (!chol.analyzed) ||
@@ -247,18 +238,18 @@ bool solveSparseDirect(DirectTSolverContext& ctx,
             chol.n = static_cast<int>(n);
             chol.nnz = nnz;
             chol.patternHash = patternHash;
-            chol.factorized = false;
+            chol.factor = Factor::None;
             chol.valueHash = 0;
             chol.llt.analyzePattern(sparseLu.A);
             chol.ldlt.analyzePattern(sparseLu.A);
             chol.analyzed = true;
         }
 
-        solved = solveCholesky(ctx, b, sol, logFile, methodLabel,
-                               !chol.factorized || chol.valueHash != sparseLu.valueHash);
+        cholesky = solveCholesky(ctx, b, sol, methodLabel,
+                               !chol.ready() || chol.valueHash != sparseLu.valueHash);
     }
 
-    if (!solved) {
+    if (!cholesky) {
         if (!solveEigenLu(ctx, b, sol, logFile,
                           "[ERROR] DirectT: LU 因子分解に失敗（特異/悪条件）",
                           "[ERROR] DirectT: LU solve に失敗")) {
@@ -267,59 +258,7 @@ bool solveSparseDirect(DirectTSolverContext& ctx,
         methodLabel = "LU";
     }
 
-    // 残差チェック:
-    // これまで max(|Ax-b|) を「絶対値」で判定していたが、
-    // 系のスケール（b や A の係数）が大きい/小さいケースで過剰に厳しくなる。
-    // tolerance は simulation.tolerance.thermal（収束判定にも使う）で、実務上は相対誤差が欲しい。
-    // そこで b のスケール（max|b|）で正規化した閾値を併用する。
-    Eigen::VectorXd r = sparseLu.A * sol - b;
-    const double maxResidual = (r.size() > 0) ? r.cwiseAbs().maxCoeff() : 0.0;
-    if (!std::isfinite(maxResidual)) {
-        writeDomainLog(logFile, "熱", "[ERROR] DirectT: 残差が非有限");
-        return false;
-    }
-    const double bScale = (b.size() > 0) ? b.cwiseAbs().maxCoeff() : 0.0;
-    const double scaledTol = std::max(1.0, bScale) * tolerance * 10.0;
-    if (maxResidual > scaledTol) {
-        // 重要:
-        // 対称候補として LLT/LDLT が「成功」しても、数値誤差で残差が大きいことがある。
-        // その場合、より頑健な LU にフォールバックすると収束するケースがある（aircon無しで顕在化しやすい）。
-        const bool usedCholesky =
-            (methodLabel.rfind("LLT", 0) == 0) || (methodLabel.rfind("LDLT", 0) == 0);
-
-        bool fallbackOk = false;
-        if (usedCholesky) {
-            writeDomainLog(logFile, "熱", "[WARN] DirectT: retry with LU due to large residual after Cholesky");
-            Eigen::VectorXd sol2;
-            fallbackOk = retrySolveWithLu(ctx, b, scaledTol, sol2, logFile, kDirectTScope);
-            if (fallbackOk) {
-                sol = std::move(sol2);
-                methodLabel = "LU(fallback)";
-            }
-        }
-
-
-        std::ostringstream oss;
-        oss << "[ERROR] DirectT: residual too large: max|Ax-b|="
-            << std::scientific << std::setprecision(6) << maxResidual
-            << " > tol=" << scaledTol
-            << " (thermalLinearResidualRelativeTolerance=" << tolerance
-            << ", bScale=" << bScale
-            << ", method=" << methodLabel << ")";
-        writeDomainLog(logFile, "熱", oss.str());
-        // LU で解き直せたときだけ継続する
-        if (!fallbackOk) return false;
-    }
-
-    for (size_t i = 0; i < n; ++i) {
-        const double v = sol[static_cast<int>(i)];
-        if (!std::isfinite(v)) {
-            writeDomainLog(logFile, "熱", "[ERROR] DirectT: 解に NaN/Inf を含む");
-            return false;
-        }
-        x[i] = v;
-    }
-    return true;
+    return finishSolve(ctx, b, sol, x, tolerance, logFile, methodLabel, cholesky, false);
 }
 
 bool solveWithCachedFactorization(DirectTSolverContext& ctx,
@@ -334,78 +273,17 @@ bool solveWithCachedFactorization(DirectTSolverContext& ctx,
     if (n == 0) return true;
 
     Eigen::VectorXd sol;
-    bool ok = false;
-
-    if (chol.analyzed && chol.factorized && chol.patternSymmetric) {
-        ok = solveCholesky(ctx, b, sol, logFile, methodLabel, false);
+    if (!sparseLu.analyzed || sparseLu.n != static_cast<int>(n) || b.size() != sparseLu.n)
+        return false;
+    const bool cholesky = chol.analyzed && chol.ready() && chol.patternSymmetric &&
+                          solveCholesky(ctx, b, sol, methodLabel, false);
+    if (!cholesky) {
+        const bool reuse = sparseLu.factorized;
+        if (!solveEigenLu(ctx, b, sol, logFile, "[WARN] DirectT cached: LU factorize failed",
+                          "[WARN] DirectT cached: LU solve failed")) return false;
+        methodLabel = reuse ? "LU(cached)" : "LU(cached-refactor)";
     }
-    if (!ok && sparseLu.analyzed && sparseLu.factorized) {
-        ok = solveEigenLu(ctx, b, sol, logFile,
-                          "[WARN] DirectT cached: LU factorize failed",
-                          std::string());
-        if (ok) methodLabel = "LU(cached)";
-    }
-    if (!ok && sparseLu.analyzed && !sparseLu.factorized) {
-        const double bScale = (b.size() > 0) ? b.cwiseAbs().maxCoeff() : 0.0;
-        const double scaledTol = std::max(1.0, bScale) * tolerance * 10.0;
-        ok = retrySolveWithLu(ctx, b, scaledTol, sol, logFile, kDirectTCachedScope);
-        if (ok) {
-            methodLabel = "LU(cached-refactor)";
-        }
-    }
-    if (!ok) return false;
-
-    // cached 解の残差チェック:
-    // 以前は間引いていたが、Cholesky系（LLT/LDLT）の cached 解が
-    // timestep によって大残差になるケース（今回の再現）があるため、
-    // LLT/LDLT の場合は毎回チェックして LU(cached) にフォールバックする。
-    // LU(cached) の場合は従来どおり間引きでよい（性能優先）。
-    const bool usedCholesky =
-        (methodLabel.rfind("LLT", 0) == 0) || (methodLabel.rfind("LDLT", 0) == 0);
-    const bool shouldCheckNow = usedCholesky || ((ctx.cachedResidualCheckCounter++ % 200) == 0);
-    if (shouldCheckNow) {
-        Eigen::VectorXd r = sparseLu.A * sol - b;
-        const double maxResidual = (r.size() > 0) ? r.cwiseAbs().maxCoeff() : 0.0;
-        if (!std::isfinite(maxResidual)) {
-            writeDomainLog(logFile, "熱", "[WARN] DirectT cached: residual is not finite");
-            return false;
-        }
-        const double bScale = (b.size() > 0) ? b.cwiseAbs().maxCoeff() : 0.0;
-        const double scaledTol = std::max(1.0, bScale) * tolerance * 10.0;
-        if (maxResidual > scaledTol) {
-            bool fallbackOk = false;
-            if (usedCholesky) {
-                writeDomainLog(logFile, "熱", "[WARN] DirectT cached: retry with LU(cached) due to large residual after Cholesky");
-                Eigen::VectorXd sol2;
-                fallbackOk = retrySolveWithLu(ctx, b, scaledTol, sol2, logFile, kDirectTCachedScope);
-                if (fallbackOk) {
-                    sol = std::move(sol2);
-                    methodLabel = "LU(cached-fallback)";
-                }
-            }
-
-            std::ostringstream oss;
-            oss << "[ERROR] DirectT cached: residual too large: max|Ax-b|="
-                << std::scientific << std::setprecision(6) << maxResidual
-                << " > tol=" << scaledTol
-                << " (thermalLinearResidualRelativeTolerance=" << tolerance
-                << ", bScale=" << bScale
-                << ", method=" << methodLabel << ")";
-            writeDomainLog(logFile, "熱", oss.str());
-            if (!fallbackOk) return false;
-        }
-    }
-
-    for (size_t i = 0; i < n; ++i) {
-        const double v = sol[static_cast<int>(i)];
-        if (!std::isfinite(v)) {
-            writeDomainLog(logFile, "熱", "[WARN] DirectT cached: solution contains NaN/Inf");
-            return false;
-        }
-        x[i] = v;
-    }
-    (void)logFile; // keep signature; log throttled by caller
-    return true;
+    return finishSolve(ctx, b, sol, x, tolerance, logFile, methodLabel, cholesky, true);
 }
 
 } // namespace ThermalSolverLinearDirect::detail

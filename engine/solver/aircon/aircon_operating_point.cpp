@@ -270,7 +270,7 @@ bool AirconController::advanceHumidityAirflowSearch(ThermalNetwork& thermal,
         node.aircon_step.humidity_overcool_hold = nextOn && nextHumidityHold;
         node.aircon_step.humidity_capacity_limited = false;
         node.aircon_step.aircon_min_process_hold = false;
-        node.aircon_step.humidity_search_low = node.aircon_step.humidity_search_high = std::numeric_limits<double>::quiet_NaN();
+        node.aircon_step.humidity_search = {};
         if (!nextOn) timestep_.humidityFloorBlocked.insert(key);
         const double target = nextOn ? next*design : node.vol_zero;
         aircon::airflow::applyDuctCentralTargetFlow(

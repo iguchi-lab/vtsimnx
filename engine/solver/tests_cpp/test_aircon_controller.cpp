@@ -1,3 +1,4 @@
+#include "aircon/aircon_capacity.h"
 #include "aircon/aircon_airflow.h"
 // 空調コントローラ: 制御キー、ON/OFF 判定、プリセット、タイムステップ状態、必要熱量
 #include "aircon_test_support.h"
@@ -5,6 +6,30 @@
 using namespace aircon_test;
 
 namespace {
+
+void testTemperatureControlEligibility() {
+    using aircon::airflow::remoteDuctTemperatureControl;
+    using aircon::capacity::directRoomTemperatureControl;
+    VertexProperties ac{};
+    ac.control_mode = AirconControlMode::TemperaturePriority;
+    ac.set_node = ac.in_node = "room";
+    for (const auto* model : {"RAC", "CRIEPI"}) {
+        ac.model = model;
+        expectTrue(directRoomTemperatureControl(ac) && !remoteDuctTemperatureControl(ac),
+                   "room return uses direct temperature control");
+    }
+    ac.model = "Duct_Central";
+    expectTrue(!directRoomTemperatureControl(ac) && !remoteDuctTemperatureControl(ac),
+               "a local duct return is not a remote control or RAC");
+    ac.in_node = "return";
+    expectTrue(remoteDuctTemperatureControl(ac), "remote duct temperature control");
+    ac.control_mode = AirconControlMode::HumidityPriority;
+    expectTrue(!remoteDuctTemperatureControl(ac), "humidistat retains its own duct trial");
+    ac.model = "RAC";
+    ac.in_node = "room";
+    expectTrue(!directRoomTemperatureControl(ac) && aircon::capacity::directRoomUnit(ac),
+               "a direct-return humidistat retains its physical equipment type");
+}
 
 void testProcessFlowSnapshot() {
     TwoAirconFixture f;
@@ -131,12 +156,17 @@ void testAirconTimestepSearchInventory() {
                "no startup trial on steady operation, retry, variable target or partial speed");
     VertexProperties node{};
     node.aircon_step.aircon_min_process_hold = true;
-    node.aircon_step.humidity_search_low = 18.0;
+    auto& bracket = node.aircon_step.humidity_search;
+    bracket = {16., 22., -1., 2.};
+    bracket = {18., 21.};
+    expectTrue(bracket.low == 18. && bracket.high == 21. &&
+               !std::isfinite(bracket.errorLow) && !std::isfinite(bracket.errorHigh),
+               "new interval discards both endpoint errors");
     node.current_mode = AirconRequestedMode::Heating;
     node.on = true;
     node.resetAirconTimestepState();
     expectTrue(!node.aircon_step.aircon_min_process_hold, "timestep reset clears min-process hold");
-    expectTrue(!std::isfinite(node.aircon_step.humidity_search_low), "timestep reset clears humidity bracket");
+    expectTrue(!std::isfinite(node.aircon_step.humidity_search.low), "timestep reset clears humidity bracket");
     expectTrue(node.current_mode == AirconRequestedMode::Heating && node.on, "reset does not clear schedule or ON");
 
     VertexProperties src{};
@@ -253,6 +283,7 @@ void testSupplyHumidityStep() {
 }  // namespace
 
 int main() {
+    testTemperatureControlEligibility();
     testProcessFlowSnapshot();
     testFixedCircuitSelection();
     testTransitionBoundaries();

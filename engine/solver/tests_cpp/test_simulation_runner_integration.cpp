@@ -122,7 +122,7 @@ void testRetryStateRoundTrip() {
         unit.on = true;
         unit.aircon_control_state = AirconControlState::CapacityLimited;
         unit.aircon_moisture_removal_kg_s = x / 1000;
-        unit.aircon_step.humidity_search_low = x / 4;
+        unit.aircon_step.humidity_search = {x / 4, x / 2, -x, x};
         unit.aircon_step.humidity_overcool_hold = true;
         fan.flow_rate = -x;
         fan.advection_density_ratio = 1 + x / 10;
@@ -157,7 +157,10 @@ void testRetryStateRoundTrip() {
                        unit.aircon_control_state == AirconControlState::CapacityLimited &&
                        unit.current_pre_temp == 20 + x && unit.required_heat_w == 500 * x &&
                        unit.aircon_moisture_removal_kg_s == x / 1000 &&
-                       unit.aircon_step.humidity_search_low == x / 4 &&
+                       unit.aircon_step.humidity_search.low == x / 4 &&
+                       unit.aircon_step.humidity_search.high == x / 2 &&
+                       unit.aircon_step.humidity_search.errorLow == -x &&
+                       unit.aircon_step.humidity_search.errorHigh == x &&
                        unit.aircon_step.humidity_overcool_hold, "retry equipment state");
             expectTrue(fan.flow_rate == -x && ventilation[second].flow_rate == x &&
                        fan.advection_density_ratio == 1 + x / 10 && fan.current_vol == x / 2 &&

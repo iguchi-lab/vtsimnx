@@ -190,9 +190,6 @@ private:
     enum class CapacityUnitOutcome { Unchanged, Adjusted, FlowBoosted };
     enum class HumidityRecoveryOutcome { Unchanged, SettledToHumidistat, BracketMoved };
 
-    void rebaseHumiditySearchesExcept(const std::vector<std::string>& fleetKeys,
-                                      const std::string& exceptKey) const;
-
     // 1 台の能力上限探索。区間・合格条件・風量ブーストの条件は現状維持。
     CapacityUnitOutcome advanceCapacityLimitSearch(
         ThermalNetwork& thermalNetwork, const SimulationConstants& constants,

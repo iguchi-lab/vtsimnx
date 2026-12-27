@@ -133,8 +133,7 @@ void AirconController::applyOnOffControlResult(
     if (!nodeProps.on) {
         nodeProps.aircon_control_state = AirconControlState::Off;
         timestep_.capacityLimitBracket.erase(airconKey);
-        nodeProps.aircon_step.humidity_search_low = nodeProps.aircon_step.humidity_search_high =
-            std::numeric_limits<double>::quiet_NaN();
+        nodeProps.aircon_step.humidity_search = {};
         // OFF 中は実効設定を要求値へ戻す（次に ON したときの起点を明確化）
         nodeProps.current_pre_temp = nodeProps.current_requested_pre_temp;
         // OFF 中（遷移直後含む）は吹出湿度を入口へ追従。送風継続時の乾燥空気残留を防ぐ。

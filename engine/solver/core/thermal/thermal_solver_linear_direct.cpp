@@ -149,8 +149,8 @@ bool solveHeatingConstraint(Graph& graph, detail::DirectTSolverContext& ctx,
 std::optional<DirectReturnCircuit> coolingRow(const Graph& graph, const detail::TopologyCache& topo,
                                                Vertex ac) {
     const auto& unit = graph[ac];
-    if ((unit.model != "RAC" && unit.model != "CRIEPI") ||
-        unit.current_mode != AirconRequestedMode::Cooling || unit.in_node != unit.set_node ||
+    if (!aircon::capacity::directRoomUnit(unit) ||
+        unit.current_mode != AirconRequestedMode::Cooling ||
         (unit.control_mode != AirconControlMode::TemperaturePriority &&
          (unit.control_mode != AirconControlMode::HumidityPriority ||
           !coupling_options::constraints().specified()))) return {};
@@ -289,16 +289,19 @@ bool solveCoolingConstraint(Graph& graph, detail::DirectTSolverContext& ctx,
         trials.push_back({*row, *coil, target, {}});
     }
     if (trials.empty()) return false;
-    detail::DirectTSolverContext scratch;
+    // A y = e_i. Preserve the full sparse response even when temperatures
+    // came from wall elimination: changing pivot order perturbs coil roots.
+    // In that case factor A once, lazily, without modifying the live system.
+    std::optional<detail::DirectTSolverContext> scratch;
+    const auto tolerance = effectiveThermalLinearResidualRelativeTolerance(constants);
     auto solve = [&](int i, std::vector<double>& slope) {
-        auto trial = ctx.system;
-        std::fill(trial.b.begin(), trial.b.end(), 0.);
-        trial.b[i] = 1.;
+        const Eigen::VectorXd rhs = Eigen::VectorXd::Unit(t.size(), i);
         std::string method;
         slope.resize(t.size());
-        return detail::solveSparseDirect(scratch, trial, slope,
-            effectiveThermalLinearResidualRelativeTolerance(constants), log, method) &&
-            std::abs(slope[i]-1.) <= 1e-8;
+        const bool solved = ctx.condensedMode && !scratch
+            ? detail::solveSparseDirect(scratch.emplace(), ctx.system, slope, tolerance, log, method, &rhs)
+            : detail::solveWithCachedFactorization(scratch ? *scratch : ctx, rhs, slope, tolerance, log, method);
+        return solved && std::abs(slope[i] - 1.) <= 1e-8;
     };
 
     // Evaluate every projection from the same network snapshot. Discard the
@@ -553,7 +556,7 @@ namespace {
 // Record all reasons even when an earlier condition already prevents reuse.
 bool reusableFactorization(detail::DirectTSolverContext& ctx, size_t n, std::uint64_t coeffSig) {
     const bool analyzed = ctx.sparseLu.analyzed;
-    const bool factorized = ctx.sparseLu.factorized || (ctx.chol.analyzed && ctx.chol.factorized);
+    const bool factorized = ctx.sparseLu.factorized || (ctx.chol.analyzed && ctx.chol.ready());
     const bool sameSize = ctx.sparseLu.n == static_cast<int>(n);
     const bool sameCoefficients = ctx.sparseLu.coeffSig == coeffSig;
     ctx.stats.reuseMissNotAnalyzed += !analyzed;

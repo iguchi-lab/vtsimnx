@@ -37,6 +37,13 @@ bool ductHeatingLimitEnabled();
 void applyFanAffinity(EdgeProperties& edge, double speedRatio);
 bool isDuctCentralModel(const VertexProperties& nodeProps);
 
+// A remote-return temperature controller is common to Newton and outer
+// control. A given trial still checks the operating mode and fan topology.
+inline bool remoteDuctTemperatureControl(const VertexProperties& ac) {
+    return ac.control_mode == AirconControlMode::TemperaturePriority &&
+           ac.in_node != ac.set_node && isDuctCentralModel(ac);
+}
+
 // A Newton startup can use the requested setpoint before an ON state
 // is committed. Fan retries additionally need a solved sensible demand.
 inline bool atRequestedSetpoint(const VertexProperties& ac) {
