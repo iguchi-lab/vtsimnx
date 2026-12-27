@@ -1,7 +1,7 @@
 name: Validation only - #883 annual32
 on:
   push:
-    branches: ["validation/870-water-audit-32"]
+    branches: ["validation/867-count-active"]
 permissions:
   contents: read
   actions: read
@@ -14,9 +14,9 @@ jobs:
     steps:
       - run: |
           for i in $(seq 1 120); do
-            id=$(gh api repos/${{ github.repository }}/actions/runs/52041594551/artifacts --jq '.artifacts[] | select(.name=="solver-release" and .expired==false) | .id')
+            id=$(gh api repos/${{ github.repository }}/actions/runs/52045921518/artifacts --jq '.artifacts[] | select(.name=="solver-release" and .expired==false) | .id')
             if [ -n "$id" ]; then echo "Verified solver artifact $id"; exit 0; fi
-            status=$(gh api repos/${{ github.repository }}/actions/runs/52041594551 --jq .status)
+            status=$(gh api repos/${{ github.repository }}/actions/runs/52045921518 --jq .status)
             if [ "$status" = "completed" ]; then echo "CI finished without solver-release"; exit 1; fi
             sleep 10
           done
@@ -38,14 +38,6 @@ jobs:
           - {suite: standard, grade: 4, system: 05p, method: sensible, transport: sensible, operation: auto}
           - {suite: physical, grade: 4, system: ac4, method: bf, transport: sensible, operation: auto}
           - {suite: physical, grade: 4, system: ac4, method: coil_aoaf, transport: sensible, operation: auto}
-          - {suite: standard, grade: 4, system: ac4, method: enthalpy, transport: enthalpy, operation: fixed}
-          - {suite: standard, grade: 4, system: 05p, method: enthalpy, transport: enthalpy, operation: fixed}
-          - {suite: physical, grade: 4, system: ac4, method: bf, transport: enthalpy, operation: fixed}
-          - {suite: physical, grade: 4, system: ac4, method: coil_aoaf, transport: enthalpy, operation: fixed}
-          - {suite: standard, grade: 4, system: ac4, method: enthalpy, transport: enthalpy, operation: auto}
-          - {suite: standard, grade: 4, system: 05p, method: enthalpy, transport: enthalpy, operation: auto}
-          - {suite: physical, grade: 4, system: ac4, method: bf, transport: enthalpy, operation: auto}
-          - {suite: physical, grade: 4, system: ac4, method: coil_aoaf, transport: enthalpy, operation: auto}
           - {suite: standard, grade: 6, system: ac4, method: sensible, transport: sensible, operation: fixed}
           - {suite: standard, grade: 6, system: 05p, method: sensible, transport: sensible, operation: fixed}
           - {suite: physical, grade: 6, system: ac4, method: bf, transport: sensible, operation: fixed}
@@ -54,14 +46,6 @@ jobs:
           - {suite: standard, grade: 6, system: 05p, method: sensible, transport: sensible, operation: auto}
           - {suite: physical, grade: 6, system: ac4, method: bf, transport: sensible, operation: auto}
           - {suite: physical, grade: 6, system: ac4, method: coil_aoaf, transport: sensible, operation: auto}
-          - {suite: standard, grade: 6, system: ac4, method: enthalpy, transport: enthalpy, operation: fixed}
-          - {suite: standard, grade: 6, system: 05p, method: enthalpy, transport: enthalpy, operation: fixed}
-          - {suite: physical, grade: 6, system: ac4, method: bf, transport: enthalpy, operation: fixed}
-          - {suite: physical, grade: 6, system: ac4, method: coil_aoaf, transport: enthalpy, operation: fixed}
-          - {suite: standard, grade: 6, system: ac4, method: enthalpy, transport: enthalpy, operation: auto}
-          - {suite: standard, grade: 6, system: 05p, method: enthalpy, transport: enthalpy, operation: auto}
-          - {suite: physical, grade: 6, system: ac4, method: bf, transport: enthalpy, operation: auto}
-          - {suite: physical, grade: 6, system: ac4, method: coil_aoaf, transport: enthalpy, operation: auto}
     env:
       PYTHONPATH: .:engine
       PYTHONHASHSEED: 0
@@ -83,13 +67,13 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: solver-release
-          run-id: 52038589650
+          run-id: 52045921518
           github-token: ${{ github.token }}
           path: binaries/base
       - uses: actions/download-artifact@v4
         with:
           name: solver-release
-          run-id: 52041594551
+          run-id: 52045921518
           github-token: ${{ github.token }}
           path: binaries/head
       - uses: actions/download-artifact@v4
@@ -101,6 +85,31 @@ jobs:
       - run: |
           chmod +x binaries/{base,head}/vtsimnx_solver
           python -m pip install '.[dev,engine]'
+          python - <<'PY'
+          import pathlib,os
+          p=pathlib.Path('scripts/paired_883_'+os.environ['SUITE']+'.py')
+          s=p.read_text().replace('    start = time.monotonic()', '''    if root.name=="head": env["VTSIMNX_AIRCON_PROFILE"]="1"
+              start = time.monotonic()''')
+          s=s.replace('        m = meta["metrics"]','''        m = meta["metrics"]
+                  if root.name=="head":
+                      import collections
+                      profile=m["aircon_profile"]
+                      assert not profile['omitted']
+                      counts=collections.Counter()
+                      previous={}
+                      for rec in profile['rows']:
+                          units=rec[12] or []
+                          step=rec[-1]
+                          if rec[2]==8:
+                              active=sum(u[10] for u in units)
+                              changed=[u for u in units if u[14]&8]
+                              kinds=sorted(set(str(u[1]) if u[10] else 'off' for u in changed))
+                              signs=sorted(set('lower' if u[13]<u[9] else 'higher' if u[13]>u[9] else 'same' for u in changed))
+                              counts[str((active,','.join(kinds),','.join(signs),previous.get(step,-1)))]+=1
+                          previous[step]=rec[2]
+                      print("PROFILE867",json.dumps([m.get("aircon_supply_humidity_recalc"),counts]),flush=True)''')
+          p.write_text(s)
+          PY
           python -m "scripts.paired_883_$SUITE"
       - uses: actions/upload-artifact@v4
         if: always()
