@@ -135,6 +135,27 @@ void testCoilWaterResponseAndRoot() {
         expectTrue(stats.converged,"common water response starts with a valid solve");
         if (!stats.converged) continue;
         bool backsolve=false;
+        // At a warm outlet both starts give a dry coil. Only the retained
+        // fixed boundary needs a response and a rebuild.
+        graph[room].key=graph[ac].in_node="return";
+        graph[room].current_t=30.;
+        graph[ac].current_t=29.;
+        graph[ac].ac_spec={{"latent_method","rh95"}};
+        SimulationConstants constants{};
+        constants.timestep=dt;
+        const auto release=coolingCoilBoundary(graph,terms,constants,ctx,ac,backsolve);
+        expectTrue(backsolve==!dry && release.has_value()==!dry,"release only a retained wet boundary");
+        if (release) {
+            expectNear(release->removal,0.,0.,"dry coil releases the drain");
+            expectNear(release->supply,xn,1e-12,"dry equilibrium restores initial inventory");
+        }
+        if (!dry && dt==300.) {
+            // Fixed return X = 0.01473 is dry at 22 C, but the mixing
+            // equilibrium X = 0.018 would condense. Keep the wet row.
+            graph[ac].current_t=22.;
+            expectTrue(!coolingCoilBoundary(graph,terms,constants,ctx,ac,backsolve),
+                       "do not release into renewed condensation");
+        }
         const auto response=coilWaterResponse(graph,terms,ctx,ac,room,dt,backsolve);
         expectTrue(backsolve && response.has_value(),"one common water backsolve");
         if (!response) continue;
