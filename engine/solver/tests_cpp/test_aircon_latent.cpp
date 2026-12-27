@@ -621,19 +621,50 @@ void testPassiveDischargeWaterBalance() {
         if (variant == "mixing") edge("mix", "room", "outlet", 1e-6);
         if (variant == "conduction") edge("heat", "room", "outlet", 0.0, true, 0.0, "conductance");
         if (variant == "disabled") edge("ignored", "room", "outlet", 1.0, false, 1.0);
-        const auto constraints = aircon::network_utils::passiveSupplyOutletConstraints(net, ac);
+        const auto constraints = aircon::network_utils::supplyOutlets(net, ac);
         if (variant != "parallel_reverse" && variant != "disabled") {
-            expectTrue(constraints.empty(), variant + ": general rooms/sources must not use plenum constraint");
+            if (variant == "storage" || variant == "controlled_room")
+                expectTrue(constraints.empty(), variant + ": not a discharge plenum");
+            else
+                expectTrue(constraints.size() == 1 && !constraints.front().supplyXUpperBound,
+                           variant + ": check saturation without a pure-supply constraint");
             continue;
         }
         expectTrue(constraints.size() == 1, variant + ": one discharge constraint");
         if (constraints.empty()) continue;
-        const auto& c = constraints.front();
+        expectTrue(constraints.front().supplyXUpperBound.has_value(), "passive outlet must limit humidity");
+        const double upper = constraints.front().supplyXUpperBound.value_or(0.);
+        const double outletLimit = aircon::latent::saturationHumidityUpperBound(15.);
         const double sat = archenv::absolute_humidity(15.0, 100.0);
-        expectNear(c.supplyXUpperBound / c.outletXUpperBound, 1.0 - 1e-5, 1e-12,
+        expectNear(upper / outletLimit, 1.0 - 1e-5, 1e-12,
                    "parallel and reversed flows preserve the plenum water balance");
-        expectTrue(c.supplyXUpperBound * 0.3 / (0.3 - 3e-6) < sat,
+        expectTrue(upper * 0.3 / (0.3 - 3e-6) < sat,
                    "water-conserving outlet stays below saturation");
+
+        if (variant == "disabled") {
+            auto& g = net.getGraph();
+            const auto check = [&](bool pure, const char* what) {
+                const auto outlets = aircon::network_utils::supplyOutlets(net, ac);
+                expectTrue(outlets.size() == 1 && outlets.front().supplyXUpperBound.has_value() == pure, what);
+            };
+            for (auto e : g.edges()) {
+                if (g[e].key != "ignored") continue;
+                auto& branch = g[e];
+                branch.current_enabled = true;
+                branch.current_humidity_generation = 0.;
+                check(false, "enabled reverse inlet mixes into outlet");
+                branch.flow_rate = -0.1;
+                check(true, "flow reversal restores the passive outlet");
+                branch.moisture_conductance = 0.01;
+                check(false, "diffusion prevents a passive supply bound");
+                branch.current_enabled = false;
+            }
+            edge("added", "outlet", "room", 0., true, 0., "conductance");
+            check(false, "new non-advective edge invalidates the incident list");
+            for (auto e : g.edges())
+                if (g[e].key == "added") g[e].current_enabled = false;
+            check(true, "disabled heat edge has no effect on the supply bound");
+        }
 
         // Annual ideal_rh60_1 stopped at August 11 02:00 with an outlet
         // 4.9e-17 kg/kg above the guarded target, still below saturation.
@@ -645,9 +676,9 @@ void testPassiveDischargeWaterBalance() {
         supply.on = true;
         supply.outside_node = "return";
         supply.ac_spec = {{"latent_method", "none"}};
-        supply.current_x = c.supplyXUpperBound;
+        supply.current_x = upper;
         auto& discharge = net.getNode("outlet");
-        discharge.current_x = c.outletXUpperBound + 5e-17;
+        discharge.current_x = outletLimit + 5e-17;
         TestController controller;
         int calls = 0;
         std::vector<CallRecord> history;
@@ -658,11 +689,11 @@ void testPassiveDischargeWaterBalance() {
         expectTrue(controller.checkAcceptedState(net, flows, 1e-9, logs),
                    "sub-saturated discharge must not stall on a roundoff-sized target overshoot");
         aircon::latent::LatentProcessResult boundary;
-        boundary.supplyXUpperBound = c.supplyXUpperBound;
-        boundary.supplyX = c.supplyXUpperBound;
+        boundary.supplyXUpperBound = upper;
+        boundary.supplyX = upper;
         boundary.condensationRateKgPerS = 1e-4;
         supply.aircon_moisture_removal_kg_s = boundary.condensationRateKgPerS;
-        supply.current_x = c.supplyXUpperBound + 5e-17;
+        supply.current_x = upper + 5e-17;
         const double acceptedX = supply.current_x;
         expectTrue(!aircon::latent::supplyHumidityNeedsUpdate(supply, boundary, 1e-9),
                    "sub-saturated AC also distinguishes guarded target from physical acceptance");
@@ -705,23 +736,22 @@ void testMixedDischargeSaturationAcceptance() {
     edge("supply", "AC", "outlet", 0.045);
     edge("reverse", "outlet", "return", -0.005);
     edge("discharge", "outlet", "room", 0.050);
-    expectTrue(aircon::network_utils::passiveSupplyOutletConstraints(net, ac).empty(),
-               "a mixed outlet must not invent an upstream pure-supply humidity cap");
-    expectTrue(aircon::network_utils::supplyOutletKeys(net, ac).size() == 1,
-               "reverse inflow must not remove the outlet from saturation checks");
+    const auto outlets = aircon::network_utils::supplyOutlets(net, ac);
+    expectTrue(outlets.size() == 1 && !outlets.front().supplyXUpperBound,
+               "mixed outlet needs a saturation check but must not cap the coil");
     TestController controller;
     controller.registerModelForTesting("AC", std::make_unique<FakeAirconModel>(nullptr, nullptr));
     FlowRateMap flows;
     flows[{"return", "AC"}] = 0.045;
     std::ostringstream logs;
-    expectTrue(!controller.invalidMixedSupplyOutlet(net, flows).empty(),
+    expectTrue(!controller.invalidMixedSupplyOutlet(net).empty(),
                "a mixed supersaturated operating point is unavailable without plenum condensation");
     expectTrue(!controller.checkAcceptedState(net, flows, 1e-7, logs),
                "common acceptance includes the actual mixed outlet");
     expectNear(net.getNode("outlet").current_x, outlet.current_x, 0.0,
                "checking a mixed outlet must not silently delete water");
     net.getNode("outlet").current_x = aircon::latent::saturationHumidityUpperBound(outlet.current_t);
-    expectTrue(controller.invalidMixedSupplyOutlet(net, flows).empty(),
+    expectTrue(controller.invalidMixedSupplyOutlet(net).empty(),
                "unsaturated reverse-flow mixing remains admissible");
 }
 

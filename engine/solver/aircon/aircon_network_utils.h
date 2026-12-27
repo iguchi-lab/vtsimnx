@@ -4,6 +4,7 @@
 #include "vtsim_solver.h"
 #include "aircon/aircon_operation_mode.h"
 
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -11,20 +12,14 @@ namespace aircon::network_utils {
 
 OperationMode fanMode(const VertexProperties& node);
 
-struct PassiveSupplyOutletConstraint {
-    std::string outletKey;
-    double supplyXUpperBound;
-    double outletXUpperBound;
+// Only purely advective discharge plenums with one upstream AC impose
+// a supply limit. Mixed outlets still need their own saturation check.
+struct SupplyOutlet {
+    Vertex vertex;
+    std::optional<double> supplyXUpperBound;
 };
 
-// Zero-storage discharge nodes reached by actual AC outflow, including nodes
-// with reverse inflow from rooms. Their mixed state must also be unsaturated.
-std::vector<std::string> supplyOutletKeys(
-    const ThermalNetwork& thermalNetwork, const VertexProperties& airconNode);
-
-// Only zero-capacity, source-free, purely advective discharge plenums with one
-// upstream AC qualify. Occupied rooms and mixing/storage networks remain free.
-std::vector<PassiveSupplyOutletConstraint> passiveSupplyOutletConstraints(
+std::vector<SupplyOutlet> supplyOutlets(
     const ThermalNetwork& thermalNetwork, const VertexProperties& airconNode);
 
 double getFlowRate(const FlowRateMap& flowRates,

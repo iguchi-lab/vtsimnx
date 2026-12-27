@@ -1,4 +1,5 @@
 #include "aircon/aircon_capacity.h"
+#include "aircon/aircon_network_utils.h"
 #include "aircon/aircon_airflow.h"
 // 空調コントローラ: 制御キー、ON/OFF 判定、プリセット、タイムステップ状態、必要熱量
 #include "aircon_test_support.h"
@@ -110,6 +111,100 @@ void testFixedCircuitSelection() {
     g[forward].current_vol = g[supply].current_vol = .1;
     expectTrue(apply() && g[reverse].flow_rate==-.2 && g[forward].current_vol==.1 &&
                g[supply].current_vol==.1 && !apply(), "only tagged reverse intake participates");
+}
+
+void testDuctIntakeSelection() {
+    using aircon::airflow::ratedIntakeIndex;
+    Graph g;
+    const auto other = g.addVertex(makeNode("OTHER", "normal", 22.));
+    const auto inlet = g.addVertex(makeNode("IN", "normal", 20.));
+    const auto unit = g.addVertex(makeNode("AC", "aircon", 20.));
+    auto& ac = g[unit];
+    ac.in_node = "IN";
+    const auto fan = g.addEdge(inlet, unit);
+    g[fan].type = "fan";
+    g[fan].subtype = "aircon";
+    g[fan].fan_curve_rated = true;
+    g[fan].q_max_rated = .3;
+    g[fan].p_max_rated = 100.;
+    expectTrue(ratedIntakeIndex(g, ac) == 0, "first branch is a valid fan");
+    g.addEdge(other, inlet); // changes graph traversal order while preserving edge ids
+    g.addEdge(unit, other);
+    const auto index = ratedIntakeIndex(g, ac);
+    expectTrue(index == 1 && g.edges()[*index] == fan, "intake position in Newton flow vector");
+    ac.in_node = "OTHER";
+    expectTrue(!ratedIntakeIndex(g, ac), "different return node");
+    ac.in_node = "IN";
+    g[fan].fan_curve_rated = false;
+    expectTrue(!ratedIntakeIndex(g, ac), "unrated fan");
+    g[fan].fan_curve_rated = true;
+    g.addEdge(inlet, unit);
+    expectTrue(!ratedIntakeIndex(g, ac), "parallel intake precludes a single fan command");
+}
+
+void testFanRatingConsistency() {
+    using namespace aircon;
+    VertexProperties node{};
+    auto& spec = node.aircon_spec.emplace();
+    auto& design = spec.V_inner.emplace();
+    design.cooling.dsgn = .4;
+    design.heating.dsgn = .3;
+    spec.Q.cooling.rtd = 4.;
+    spec.Q.heating.rtd = 6.;
+    for (const auto mode : {OperationMode::Heating, OperationMode::Cooling}) {
+        const auto ratings = capacity::ductRatings(spec, modeKey(mode));
+        const double v = isHeating(mode) ? .3 : .4;
+        const auto command = [&](double q) {
+            return airflow::computeTargetFlowFromProcessedHeat(node, mode, q, .01, ratings.minimum);
+        };
+        expectTrue(command(0.) == .01, "zero demand uses circulation flow");
+        for (const double q : {ratings.minimum, .5 * ratings.rated, ratings.rated}) {
+            const auto fan = airflow::projectRunningFan(q, ratings.minimum, ratings.rated);
+            const auto flow = command(q);
+            expectTrue(flow.has_value(), "typed specification supplies outer fan command");
+            if (!flow) continue;
+            expectNear(*flow, v * fan.load / ratings.rated, 1e-12, "PT(X) and outer fan flow");
+            // At the limits Newton selects the constant side of the projection.
+            const double h = q == ratings.minimum ? -.1 : .1;
+            const auto shifted = command(q + h);
+            expectTrue(shifted.has_value(), "nearby fan command");
+            if (shifted)
+                expectNear((*shifted - *flow) / h, v * fan.slope / ratings.rated,
+                           1e-12, "one-sided derivative of commanded flow");
+        }
+        auto& q = isHeating(mode) ? spec.Q.heating : spec.Q.cooling;
+        const auto valid = q.rtd;
+        q.max = 8.;
+        for (double invalid : {-1., 0., std::numeric_limits<double>::infinity(), std::numeric_limits<double>::max()}) {
+            q.rtd = invalid;
+            const auto bad = capacity::ductRatings(spec, modeKey(mode));
+            expectTrue(!bad.validRange() && bad.maximum == 8000. && !command(500.),
+                       "equipment maximum cannot replace a valid rated fan duty");
+        }
+        q.rtd = valid;
+        auto& volume = isHeating(mode) ? design.heating : design.cooling;
+        for (double invalid : {-1., 0., std::numeric_limits<double>::infinity()}) {
+            volume.dsgn = invalid;
+            expectTrue(!command(500.), "invalid design flow");
+        }
+        volume.dsgn = v;
+    }
+    node.current_mode = AirconRequestedMode::Off;
+    expectTrue(network_utils::fanMode(node) == OperationMode::Cooling,
+               "off circulation prefers cooling data when both modes exist");
+    design.cooling.dsgn.reset();
+    expectTrue(network_utils::fanMode(node) == OperationMode::Heating,
+               "off circulation uses the heating-only specification");
+    // The standalone flow API also accepts JSON without a parsed node.
+    node.aircon_spec.reset();
+    node.ac_spec = {{"Q", {{"cooling", {{"rtd", 4.}}}}},
+                    {"V_inner", {{"cooling", {{"dsgn", .4}}}}}};
+    const auto raw = [&] {
+        return airflow::computeTargetFlowFromProcessedHeat(node, OperationMode::Cooling, 2000.);
+    };
+    expectTrue(raw() == .2, "standalone JSON fan command");
+    node.ac_spec["Q"]["cooling"]["rtd"] = std::numeric_limits<double>::max();
+    expectTrue(!raw(), "conversion to W must be finite");
 }
 
 void testTransitionBoundaries() {
@@ -323,6 +418,8 @@ int main() {
     testTemperatureControlEligibility();
     testProcessFlowSnapshot();
     testFixedCircuitSelection();
+    testDuctIntakeSelection();
+    testFanRatingConsistency();
     testTransitionBoundaries();
     testAirconTimestepSearchInventory();
     testSupplyHumidityStep();
@@ -766,7 +863,7 @@ int main() {
         using aircon::onoff::inMinProcessHoldBand;
         using aircon::onoff::signedMinProcessHeatW;
         using aircon::onoff::buildRequiredHeatTrust;
-        using aircon::onoff::resolveMinProcessHeatW;
+        using aircon::capacity::catalogueWatts;
         expectTrue(inMinProcessHoldBand("heating", 160.0, 773.4),
                    "heating small positive is in hold band");
         expectTrue(!inMinProcessHoldBand("heating", -65.9, 773.4),
@@ -801,10 +898,10 @@ int main() {
                    "heating signed min is positive");
         expectNear(signedMinProcessHeatW("cooling", 773.4), -773.4, 1e-12,
                    "cooling signed min is negative");
-        expectNear(resolveMinProcessHeatW(0.7), 700.0, 1e-12,
-                   "resolveMinProcessHeatW converts kW to W");
-        expectNear(resolveMinProcessHeatW(std::nullopt), 0.0, 0.0,
-                   "resolveMinProcessHeatW nullopt is 0");
+        expectNear(catalogueWatts(0.7), 700.0, 1e-12,
+                   "catalogueWatts converts kW to W");
+        expectNear(catalogueWatts(std::nullopt), 0.0, 0.0,
+                   "catalogueWatts nullopt is 0");
         const auto trustOk = buildRequiredHeatTrust(20.0, 20.0, 20.0, 1.0, false, 0.1);
         expectTrue(trustOk.nearEffectiveSetpoint && !trustOk.capacityLimited &&
                        !trustOk.effectiveDetunedFromRequest && !trustOk.processFlowTooLow,

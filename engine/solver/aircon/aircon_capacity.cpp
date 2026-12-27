@@ -1,5 +1,4 @@
 #include "aircon/aircon_capacity.h"
-#include "aircon/aircon_onoff.h"
 
 #include "archenv/include/archenv.h"
 #include "simulation_error.h"
@@ -259,8 +258,8 @@ bool unsafeCoolingTrial(double set, double supply, double neutral) {
 static std::optional<double> equipmentLimitW(const AirconSpec& spec, const std::string& mode,
                                              std::string* source = nullptr) {
     for (const char* rating : {"max", "rtd", "mid"}) {
-        const double watts = spec.getCapacity(mode, rating).value_or(0.) * 1000.;
-        if (watts > 0. && std::isfinite(watts)) {
+        const double watts = catalogueWatts(spec.getCapacity(mode, rating));
+        if (watts > 0.) {
             if (source) *source = "Q." + mode + "." + rating;
             return watts;
         }
@@ -269,8 +268,8 @@ static std::optional<double> equipmentLimitW(const AirconSpec& spec, const std::
 }
 
 DuctRatings ductRatings(const AirconSpec& spec, const std::string& mode) {
-    return {1000. * spec.getCapacity(mode).value_or(0.),
-            onoff::resolveMinProcessHeatW(spec.getMinProcess(mode)),
+    return {catalogueWatts(spec.getCapacity(mode)),
+            catalogueWatts(spec.getMinProcess(mode)),
             equipmentLimitW(spec, mode).value_or(0.)};
 }
 

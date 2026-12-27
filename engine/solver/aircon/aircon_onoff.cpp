@@ -157,11 +157,6 @@ bool shouldUseRequiredHeat(bool currentlyOn,
            !trust.processFlowTooLow;
 }
 
-double resolveMinProcessHeatW(std::optional<double> qMinKW) {
-    const double watts = qMinKW.value_or(0.) * 1000.;
-    return watts > 0. && std::isfinite(watts) ? watts : 0.;
-}
-
 bool inMinProcessHoldBand(const char* minModeKey,
                           double requiredHeatW,
                           double minProcessHeatW,
@@ -190,7 +185,7 @@ MinProcessPlan planMinProcess(const OnOffPolicy& policy,
     MinProcessPlan plan;
     plan.modeKey = minCapacityModeKey(currentMode, requiredHeatW);
     if (!policy.allowMinProcess) return plan;
-    plan.heatW = resolveMinProcessHeatW(minProcessKW);
+    plan.heatW = capacity::catalogueWatts(minProcessKW);
     plan.hold = inMinProcessHoldBand(plan.modeKey, requiredHeatW, plan.heatW, deadbandW,
                                      previouslyHeld);
     return plan;

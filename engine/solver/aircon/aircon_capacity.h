@@ -15,6 +15,13 @@
 
 namespace aircon::capacity {
 
+// Catalogue kW to W for minimum, rated and maximum duty. A missing
+// or invalid field cannot set an active bound or a fan denominator.
+inline double catalogueWatts(std::optional<double> kw) {
+    const double watts = kw.value_or(0.) * 1000.;
+    return watts > 0. && std::isfinite(watts) ? watts : 0.;
+}
+
 // Fan projection uses sensible demand; the equipment ceiling is total W.
 // Keep these catalogue conversions identical for PT, PTX and outer control.
 struct DuctRatings {

@@ -24,6 +24,12 @@ SEARCH = "aircon/aircon_capacity.cpp"
 LATENT = "aircon/aircon_latent.cpp"
 # ファイル、定義の先頭、分岐数+1、関数本体を含む最大深さ
 LIMITS = [
+    (DRY, "bool bindDuct", 36, 2),
+    (FLOW, "ratedIntakeIndex", 10, 2),
+    (FLOW, "designFlowM3s", 6, 1),
+    (FLOW, "computeTargetFlowFromProcessedHeat", 8, 2),
+    ("aircon/aircon_network_utils.cpp", "passiveSupplyLimit", 14, 3),
+    ("aircon/aircon_network_utils.cpp", "supplyOutlets", 17, 3),
     ("simulation_timestep_state.cpp", "void advanceTimestep", 15, 3),
     ("simulation_timestep_state.cpp", "selectAutomaticTrial", 14, 3),
     ("simulation_timestep_state.cpp", "void finish", 4, 1),

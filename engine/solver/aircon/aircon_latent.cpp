@@ -536,8 +536,9 @@ bool applySupplyHumidityToAirconNode(ThermalNetwork& thermalNetwork,
     if (passthrough) return !wasPassthrough || limitChanged;
     bool changed = wasPassthrough || supplyHumidityNeedsUpdate(node, loads, humidityAbsTol);
     if (!changed) {
-        for (const auto& constraint : aircon::network_utils::passiveSupplyOutletConstraints(thermalNetwork, node)) {
-            const auto& outlet = thermalNetwork.getNode(constraint.outletKey);
+        for (const auto& constraint : aircon::network_utils::supplyOutlets(thermalNetwork, node)) {
+            if (!constraint.supplyXUpperBound) continue;
+            const auto& outlet = thermalNetwork.getGraph()[constraint.vertex];
             if (!unsaturatedBeforeAndAfterSerialization(outlet.current_t, outlet.current_x)) {
                 changed = true;
                 break;

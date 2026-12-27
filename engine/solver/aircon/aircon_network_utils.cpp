@@ -1,6 +1,7 @@
 #include "aircon/aircon_network_utils.h"
 
 #include "aircon/aircon_saturation.h"
+#include "aircon/aircon_airflow.h"
 #include <algorithm>
 #include <limits>
 #include <cmath>
@@ -11,23 +12,58 @@ namespace aircon::network_utils {
 OperationMode fanMode(const VertexProperties& node) {
     // OFF has no compressor mode. Prefer cooling fan data when available,
     // otherwise use a heating-only unit's fan specification.
-    if (node.current_mode == AirconRequestedMode::Off && node.ac_spec.contains("V_inner") &&
-        !node.ac_spec["V_inner"].contains("cooling") && node.ac_spec["V_inner"].contains("heating"))
+    if (node.current_mode == AirconRequestedMode::Off &&
+        !airflow::designFlowM3s(node, OperationMode::Cooling) &&
+        airflow::designFlowM3s(node, OperationMode::Heating))
         return OperationMode::Heating;
     return resolveOperationModeForRuntime(node.current_mode, 0.0, 0.0);
 }
 
 
-std::vector<std::string> supplyOutletKeys(
+namespace {
+std::optional<double> passiveSupplyLimit(const ThermalNetwork& network, Vertex av, Vertex outlet) {
+    const auto& graph = network.getGraph();
+    double inflow = 0.0, outflow = 0.0;
+    for (auto e : network.incidentEdges(outlet)) {
+        Vertex source = graph.source(e), target = graph.target(e);
+        const auto& edge = graph[e];
+        if (!edge.current_enabled) continue;
+        if (edge.getTypeCode() != EdgeProperties::TypeCode::Advection ||
+            edge.moisture_conductance > 0.0 ||
+            (target == outlet && edge.current_humidity_generation != 0.0)) {
+            return std::nullopt;
+        }
+        if (edge.flow_rate == 0.0) continue;
+        // 湿気は質量流量で運ぶ（体積収支では比は 1）。
+        const double flow = std::abs(edge.flow_rate) * edge.advection_density_ratio;
+        if (edge.flow_rate < 0.0) std::swap(source, target);
+        if (target == outlet) {
+            if (source != av) return std::nullopt;
+            inflow += flow;
+        }
+        if (source == outlet) outflow += flow;
+    }
+    if (!(inflow > std::numeric_limits<double>::epsilon()) ||
+        !(outflow > std::numeric_limits<double>::epsilon())) return std::nullopt;
+    const double outletLimit = aircon::latent::saturationHumidityUpperBound(graph[outlet].current_t);
+    // The humidity equation is m_out*x_out = m_in*x_AC. Pressure may be
+    // accepted with a small mass residual, so x_out need not equal x_AC.
+    // Enforce the outlet constraint upstream, then solve water again.
+    return outletLimit * outflow / inflow *
+        (1.0 - 16.0 * std::numeric_limits<double>::epsilon());
+}
+} // namespace
+
+std::vector<SupplyOutlet> supplyOutlets(
     const ThermalNetwork& network, const VertexProperties& ac) {
     const auto& graph = network.getGraph();
     const auto found = network.getKeyToVertex().find(ac.key);
     if (found == network.getKeyToVertex().end()) return {};
     const Vertex av = found->second;
-    std::vector<std::string> candidates;
+    std::vector<SupplyOutlet> candidates;
     // 接続関係は計算中に変わらないので、空調ノードに出入りする移流エッジだけを見る
     // （向きと風量は毎回の値で判定する）。
-    for (const auto e : network.advectionEdgesIncidentTo(av)) {
+    for (const auto e : network.incidentEdges(av)) {
         const auto& edge = graph[e];
         if (!edge.current_enabled || edge.getTypeCode() != EdgeProperties::TypeCode::Advection ||
             edge.flow_rate == 0.0) continue;
@@ -38,56 +74,11 @@ std::vector<std::string> supplyOutletKeys(
         if (node.key == ac.in_node || node.key == ac.set_node ||
             node.getTypeCode() != VertexProperties::TypeCode::Normal || !node.calc_x ||
             node.v > 0.0 || node.moisture_capacity > 0.0 || node.heat_source != 0.0) continue;
-        if (std::find(candidates.begin(), candidates.end(), node.key) == candidates.end())
-            candidates.push_back(node.key);
+        if (std::none_of(candidates.begin(), candidates.end(),
+                         [target](const auto& c) { return c.vertex == target; }))
+            candidates.push_back({target, passiveSupplyLimit(network, av, target)});
     }
     return candidates;
-}
-
-std::vector<PassiveSupplyOutletConstraint> passiveSupplyOutletConstraints(
-    const ThermalNetwork& network, const VertexProperties& ac) {
-    const auto& graph = network.getGraph();
-    const auto found = network.getKeyToVertex().find(ac.key);
-    if (found == network.getKeyToVertex().end()) return {};
-    const Vertex av = found->second;
-    std::vector<PassiveSupplyOutletConstraint> result;
-    for (const auto& key : supplyOutletKeys(network, ac)) {
-        const Vertex outlet = network.getKeyToVertex().at(key);
-        double inflow = 0.0, outflow = 0.0;
-        bool passive = true;
-        for (auto e : graph.edges()) {
-            // 大半の枝は無関係なので、枝の属性を読む前に両端だけで除く。
-            Vertex source = graph.source(e), target = graph.target(e);
-            if (source != outlet && target != outlet) continue;
-            const auto& edge = graph[e];
-            if (!edge.current_enabled) continue;
-            if (edge.getTypeCode() != EdgeProperties::TypeCode::Advection ||
-                edge.moisture_conductance > 0.0 ||
-                (target == outlet && edge.current_humidity_generation != 0.0)) {
-                passive = false;
-                break;
-            }
-            if (edge.flow_rate == 0.0) continue;
-            // 湿気は質量流量で運ぶ（体積収支では比は 1）。
-            const double flow = std::abs(edge.flow_rate) * edge.advection_density_ratio;
-            if (edge.flow_rate < 0.0) std::swap(source, target);
-            if (target == outlet) {
-                if (source != av) { passive = false; break; }
-                inflow += flow;
-            }
-            if (source == outlet) outflow += flow;
-        }
-        if (!passive || !(inflow > std::numeric_limits<double>::epsilon()) ||
-            !(outflow > std::numeric_limits<double>::epsilon())) continue;
-        const double outletLimit = aircon::latent::saturationHumidityUpperBound(graph[outlet].current_t);
-        // The humidity equation is m_out*x_out = m_in*x_AC. Pressure may be
-        // accepted with a small mass residual, so x_out need not equal x_AC.
-        // Enforce the outlet constraint upstream, then solve water again.
-        const double upstreamLimit = outletLimit * outflow / inflow *
-            (1.0 - 16.0 * std::numeric_limits<double>::epsilon());
-        result.push_back({graph[outlet].key, upstreamLimit, outletLimit});
-    }
-    return result;
 }
 
 double getFlowRate(const FlowRateMap& flowRates,

@@ -65,8 +65,6 @@ void ThermalNetwork::addEdge(const EdgeProperties& edge) {
     }
     graph.addEdge(sourceIt->second, targetIt->second, edge);
     indexedGraph_ = nullptr;
-    advectionIncidentCacheInitialized = false;
-    advectionEdgesIncident.clear();
     timestepUpdateCacheInitialized = false;
 }
 
@@ -136,28 +134,14 @@ void ThermalNetwork::invalidateCaches() {
     indexedGraph_ = nullptr;
     advectionById_.clear();
     transferSlots_.clear();
-    advectionIncidentCacheInitialized = false;
-    advectionEdgesIncident.clear();
     timestepUpdateCacheInitialized = false;
     timestepUpdateVertices.clear();
     timestepUpdateEdges.clear();
 }
 
-const std::vector<Edge>& ThermalNetwork::advectionEdgesIncidentTo(Vertex v) const {
-    if (!advectionIncidentCacheInitialized) {
-        advectionEdgesIncident.clear();
-        for (auto e : graph.edges()) {
-            if (graph[e].getTypeCode() != EdgeProperties::TypeCode::Advection) continue;
-            const Vertex sv = graph.source(e);
-            const Vertex tv = graph.target(e);
-            advectionEdgesIncident[sv].push_back(e);
-            if (tv != sv) advectionEdgesIncident[tv].push_back(e);
-        }
-        advectionIncidentCacheInitialized = true;
-    }
-    static const std::vector<Edge> kNone;
-    const auto it = advectionEdgesIncident.find(v);
-    return it == advectionEdgesIncident.end() ? kNone : it->second;
+const std::vector<Edge>& ThermalNetwork::incidentEdges(Vertex v) const {
+    ThermalSolverLinearDirect::detail::ensureThermalTopology(*this, *directTContext_);
+    return directTContext_->topology.incidentEdges.at(v);
 }
 
 void ThermalNetwork::notifyChanged(ThermalChange change) {

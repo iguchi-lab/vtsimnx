@@ -27,13 +27,8 @@ class DuctOperatingPoint {
 
     static EdgeProperties* findFan(VentilationNetwork& ventilation, const VertexProperties& ac) {
         auto& g = ventilation.getGraph();
-        EdgeProperties* fan = nullptr;
-        for (auto e : g.edges()) {
-            if (g[g.target(e)].key != ac.key) continue;
-            if (fan || g[g.source(e)].key != ac.in_node || !ratedIntakeFan(g[e])) return nullptr;
-            fan = &g[e];
-        }
-        return fan;
+        const auto intake = ratedIntakeIndex(g, ac);
+        return intake ? &g[g.edges()[*intake]] : nullptr;
     }
 
     static bool setpoint(const VertexProperties& ac) {

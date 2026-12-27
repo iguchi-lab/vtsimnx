@@ -331,12 +331,12 @@ void addVapourStorageRates(const Graph& graph, const TopologyCache& topo, std::v
 // Do not publish temperatures or replace the accepted physical RHS with a forcing.
 bool solveTemperatureResponse(const Graph& graph, DirectTSolverContext& ctx,
                               const SimulationConstants& constants, Eigen::MatrixXd& rhs);
-void ensureThermalTopology(ThermalNetwork& network, DirectTSolverContext& ctx);
+void ensureThermalTopology(const ThermalNetwork& network, DirectTSolverContext& ctx);
 void prepareMoistStorage(ThermalNetwork& network, const SimulationConstants& constants,
                          DirectTSolverContext& ctx, const Graph& graph, size_t curV);
 
 // --- split implementation functions ---
-void rebuildTopologyCache(ThermalNetwork& network, const Graph& graph, size_t curV, size_t curE, TopologyCache& topo);
+void rebuildTopologyCache(const ThermalNetwork& network, const Graph& graph, size_t curV, size_t curE, TopologyCache& topo);
 
 CoeffSignatureBreakdown computeCoeffSignatureBreakdown(const Graph& graph, const TopologyCache& topo);
 void fillFixedRowAirconVertex(const Graph& graph, TopologyCache& topo);

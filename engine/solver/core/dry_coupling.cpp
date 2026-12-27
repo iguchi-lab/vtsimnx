@@ -340,40 +340,30 @@ struct Model {
             (!refresh && !aircon::airflow::atRequestedSetpoint(ac))) return false;
         if (!heating && ac.current_mode != AirconRequestedMode::Cooling) return false;
         const auto* spec = ac.getAirconSpec();
-        if (!spec || !spec->V_inner) return false;
-        const auto mode = heating ? "heating" : "cooling";
-        const auto ratings = aircon::capacity::ductRatings(*spec, mode);
+        if (!spec) return false;
+        const auto mode = operationModeFromRequested(ac.current_mode);
+        const auto ratings = aircon::capacity::ductRatings(*spec, modeKey(mode));
         const auto& [rated, minimum, maximum] = ratings;
-        const double design = spec->V_inner->getValue(mode,"dsgn").value_or(0.);
+        const double design = aircon::airflow::designFlowM3s(ac, mode).value_or(0.);
         if (!ratings.validRange() || !(maximum > 0 && design > 0) ||
             !std::isfinite(rated + maximum + design)) return false;
         // Remote setpoint only. Direct connections use a different load definition.
-        for (auto e : tg.edges()) {
-            const auto& a = tg[tg.source(e)].key;
-            const auto& b = tg[tg.target(e)].key;
-            if ((a == ac.key && b == ac.set_node) || (b == ac.key && a == ac.set_node)) return false;
-        }
-        int supply = 0;
-        std::size_t branch = 0;
-        for (auto e : vg.edges()) {
-            const auto index=branch++;
-            auto a = vg.source(e), b = vg.target(e);
-            if (vg[a].key == ac.key) {
-                if (vg[e].type == "fan" || vg[b].key == ac.in_node) return false;
-                ++supply;
-            }
-            if (vg[b].key != ac.key) continue;
-            const auto& fan = vg[e];
-            if (duct || vg[a].key != ac.in_node || ti[a] < 0 || ti[b] != outlets.front() ||
-                !aircon::airflow::ratedIntakeFan(fan)) return false;
-            duct = Duct{e, index, heating ? 1. : -1., rated, minimum, maximum};
-        }
-        if (!duct || supply != 1) return false;
+        const int coil = outlets.front();
+        const Vertex unit = vertexAtRow[coil], room = vertexAtRow[full.colIndices[coil].front()];
+        if (tg.findEdge(unit, room) || tg.findEdge(room, unit)) return false;
+        const auto intake = aircon::airflow::ratedIntakeIndex(vg, ac);
+        if (!intake) return false;
+        const auto fan = vg.edges()[*intake];
+        const auto v = vg.target(fan);
+        if (ti[vg.source(fan)] < 0 || ti[v] != coil) return false;
+        const auto& supply = vg.outEdges(v);
+        if (supply.size() != 1 || vg[supply.front()].type == "fan" ||
+            vg[vg.target(supply.front())].key == ac.in_node) return false;
+        duct = Duct{fan, *intake, heating ? 1. : -1., rated, minimum, maximum};
         duct->humidHeating = heating && humidity && capacityEnabled;
         duct->capacityEnabled = capacityEnabled && maximum > aircon::onoff::kLoadDeadbandW;
         if (refresh) {
             // The control row has no wall columns, so reduction leaves it unchanged.
-            const int coil = outlets.front();
             load[coil] = full.b[coil] = ac.current_requested_pre_temp;
         }
         return true;

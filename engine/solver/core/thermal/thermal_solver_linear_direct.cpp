@@ -484,7 +484,7 @@ void resetDirectTCacheStats() {
     resetDirectTSolverContext();
 }
 
-void detail::ensureThermalTopology(ThermalNetwork& network, detail::DirectTSolverContext& ctx) {
+void detail::ensureThermalTopology(const ThermalNetwork& network, detail::DirectTSolverContext& ctx) {
     auto& graph = network.getGraph();
     const size_t curV = graph.vertexCount();
     const size_t curE = graph.edgeCount();

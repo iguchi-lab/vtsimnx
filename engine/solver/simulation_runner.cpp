@@ -530,7 +530,7 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
             }
 
             const auto invalidOutlet = ctx.constants.humidityCalc
-                ? ctx.aircon.invalidMixedSupplyOutlet(ctx.thermal, step.flowRates) : std::string{};
+                ? ctx.aircon.invalidMixedSupplyOutlet(ctx.thermal) : std::string{};
             if (!invalidOutlet.empty()) {
                 if (!ctx.aircon.rejectHumidityAirflowCandidate(
                         ctx.thermal, ctx.ventilation, ctx.logs, invalidOutlet))
