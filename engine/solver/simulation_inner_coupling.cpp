@@ -215,7 +215,7 @@ std::optional<TemperatureChange> evaluateFanTrial(
         detail::restoreTemperaturesByVertex(ctx.thermal.getGraph(), snap.temperature);
         ctx.ventilation.syncTemperaturesFromThermalNetwork(ctx.thermal, /*calculatedOnly=*/true);
         detail::invalidateAirconRequiredHeat(ctx.thermal.getGraph());
-        state.resetForAirflowRetry();
+        state.resetForAirflowRetry(hvacSolved);
         if (coupledIter >= detail::effectiveMaxCouplingIterations(ctx.constants)) {
             throw Error(ErrorCode::CouplingMaxIterations,
                         "Maximum iteration count reached while updating aircon airflow");
@@ -411,9 +411,8 @@ bool tryCoupledPrediction(InnerCouplingContext& ctx, detail::InnerCouplingState&
                                      &ctx.refreshDuctLimit, &ctx.humidity, &heatSources.humidityLatent, &controlOnly);
     };
     // A fixed-speed trial leaves airflow control to the outer controller.
-    const bool retryFixedFan = state.solveDuct;
-    const bool accepted = tryNewton();
-    if (accepted || !retryFixedFan) return accepted;
+    if (tryNewton()) return true;
+    if (!state.solveDuct) return false;
     state.solveDuct = false;
     controlOnly = false;
     return tryNewton();
@@ -593,9 +592,10 @@ beta_coupling::TrialMode selectInnerTrialMode(InnerCouplingContext& ctx, std::si
     // respect the selector's decision for this timestep. X alone is
     // downstream of sensible PT.
     if (initial) return mode;
-    if (mode.automatic() && ctx.metrics && ctx.metrics->autoNewton &&
-        (boundary=="onoff" || boundary=="flow" || boundary=="condensation")) return mode;
-    if (!mode.moist()) return beta_coupling::TrialMode{};
+    const bool changesHeatOrFlow = boundary == "onoff" || boundary == "flow" || boundary == "condensation";
+    if (!mode.moist())
+        return mode.automatic() && changesHeatOrFlow && ctx.metrics && ctx.metrics->autoNewton
+            ? mode : beta_coupling::TrialMode{};
     if (ctx.constants.logVerbosity > 0)
         ctx.logs << "[beta-coupling] retry moist " << boundary << '\n';
     return mode;
@@ -849,9 +849,7 @@ void runInnerCoupling(InnerCouplingContext& ctx,
                        ctx.thermal.getGraph(), trial->dominant, trial->signedChange, state.passTemperatureAlpha);
         if (finishCouplingTrial(ctx, state, observer, eval, hrvSettled, humidityActive,
                                 rawHumidityChange, minCouplingIters, logEnabled)) break;
-        // Keep sequential recovery after rejection or pressure refinement.
-        // Otherwise a changed thermal boundary needs a fresh coupled solve.
-        if (!hvacSolved || state.refinePressure) continue;
+        if (!state.canRetryNewton(hvacSolved)) continue;
         if (mode.moist() && coupledIter < minCouplingIters && delta.firstPassExact &&
             hrvSettled && !ctx.refreshDuctLimit) {
             history.reuseTransportState = true;
