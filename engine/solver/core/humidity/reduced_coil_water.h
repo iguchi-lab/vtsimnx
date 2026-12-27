@@ -136,20 +136,25 @@ inline bool evaluateFleetWater(const Graph& graph, const HumiditySolverContext& 
     return residual.allFinite() && fleet.jacobian.allFinite();
 }
 
+// Reconstruct the water equation after elimination of the condensate rates.
+inline bool waterBalanceWithin(const HumiditySolverContext& ctx, const Eigen::VectorXd& x,
+                               const ReducedFleetWater* fleet, double tol) {
+    Eigen::VectorXd residual=ctx.matrix*x-ctx.rhs;
+    if (fleet) for (std::size_t k=0;k<fleet->units.size();++k)
+        residual[ctx.rowAt(fleet->units[k].unit)]+=fleet->loads[k].condensationRateKgPerS;
+    return residualWithin(residual.norm(), ctx.rhs.norm(), tol);
+}
+
 inline bool acceptedFleetWater(const HumiditySolverContext& ctx, const ReducedFleetWater& fleet,
         const Eigen::VectorXd& x, double tolerance) {
-    Eigen::VectorXd residual=ctx.matrix*x-ctx.rhs;
     for (std::size_t k=0;k<fleet.units.size();++k) {
         const auto& unit=fleet.units[k];
         const auto& loads=fleet.loads[k];
         const int row=ctx.rowAt(unit.unit);
         if (std::abs(x[row]-loads.supplyX)>aircon::tol::kSupplyX ||
             !aircon::latent::unsaturatedBeforeAndAfterSerialization(unit.to,x[row])) return false;
-        residual[row]+=loads.condensationRateKgPerS;
     }
-    const double norm=ctx.rhs.norm();
-    const double tol=tolerance>0. ? tolerance : 1e-9;
-    return residual.allFinite() && residual.norm()<=(norm>0. ? tol*norm : tol);
+    return waterBalanceWithin(ctx,x,&fleet,linearTolerance(tolerance));
 }
 
 inline std::optional<ReducedFleetWater> reduceCoolingFleet(

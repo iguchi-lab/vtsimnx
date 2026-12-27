@@ -69,8 +69,7 @@ bool applyHumiditySolution(HumiditySolverContext& ctx, const Graph& tGraph,
 
 bool checkHumidityResidual(HumiditySolverContext& ctx, SolveStats& stats, double tol) {
     const Eigen::VectorXd residual = ctx.matrix * ctx.solution - ctx.rhs;
-    const double bNorm = ctx.rhs.norm();
-    const double relResidual = (bNorm > 0.0) ? (residual.norm() / bNorm) : residual.norm();
+    const double relResidual = relativeResidual(residual.norm(), ctx.rhs.norm());
     stats.finalRelativeResidual = relResidual;
     ctx.lastRelativeResidual = relResidual;
     if (!(relResidual <= tol) || !std::isfinite(relResidual)) {
@@ -162,8 +161,7 @@ bool HumiditySolverContext::solveSensitivity(const Eigen::MatrixXd& forcing, Eig
     packed.applyOnTheLeft(solver->colsPermutation().inverse());
     if (solver->info()!=Eigen::Success || !packed.allFinite()) return false;
     for (int j=0;j<packed.cols();++j) response.col(active[j])=packed.col(j);
-    const double norm=forcing.norm(), err=(matrix*response-forcing).norm();
-    return std::isfinite(err) && err<=(norm>0. ? tol*norm : tol);
+    return residualWithin((matrix*response-forcing).norm(), forcing.norm(), tol);
 }
 
 void HumiditySolverContext::invalidate() {
@@ -192,7 +190,7 @@ SolveStats solveHumidityImplicitStep(const Graph& tGraph,
     // 項全体を複製せず、未知数の並びだけ差し替える（#233）。
     const std::vector<Vertex>& updateVertices =
         updateVerticesOverride ? *updateVerticesOverride : terms.updateVertices;
-    const double tol = (tolerance > 0.0) ? tolerance : 1e-9;
+    const double tol = linearTolerance(tolerance);
     SolveStats stats{};
     const int n = static_cast<int>(updateVertices.size());
     ctx.fixedHumidityVertices.clear();

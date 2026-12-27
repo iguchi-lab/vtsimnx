@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "core/humidity/humidity_solver.h"
+#include "core/humidity/humidity_coupling.h"
 #include "core/humidity/supersaturation_diagnostics.h"
 #include "aircon/aircon_humidity_control.h"
 #include "network/humidity_network.h"
@@ -165,6 +166,15 @@ void testHumidityObservationNodes() {
 
 int main() {
     try {
+        using namespace core::humidity;
+        expectTrue(waterRowScale(0.,60.)==1. && waterRowScale(30.,60.)==2., "mixing and storage scales");
+        expectTrue(linearTolerance(0.)==1e-9 && linearTolerance(1e-12)==1e-12, "explicit strict tolerance");
+        for (double rhs : {0., 2.}) {
+            const double limit = rhs==0. ? .125 : .25;
+            expectTrue(relativeResidual(limit,rhs)==.125 && residualWithin(limit,rhs,.125), "norm boundary");
+            expectTrue(!residualWithin(std::nextafter(limit,1.),rhs,.125), "above norm boundary");
+            expectTrue(!residualWithin(std::numeric_limits<double>::quiet_NaN(),rhs,.125), "nonfinite norm");
+        }
         testHumidityObservationNodes();
         const auto constants = makeConstants();
         std::ostringstream logs;
