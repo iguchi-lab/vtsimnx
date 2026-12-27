@@ -217,15 +217,9 @@ static bool prepareDuctTrial(simulation::Context& ctx, simulation::InnerCoupling
     const bool wetDuct = ctx.constants.moistEnthalpyEnabled && airconCount == 1 &&
         ctx.thermal.getNode(ctx.aircon.getAirconKeys().front()).current_mode == AirconRequestedMode::Cooling &&
         aircon::airflow::isDuctCentralModel(ctx.thermal.getNode(ctx.aircon.getAirconKeys().front()));
-    const bool refineFan = wetDuct && budget.control > budget.maxControl / 2;
-    if (refineFan) {
-        innerCtx.constants.ventilationTolerance = std::min(ctx.constants.ventilationTolerance, 5e-9);
-        innerCtx.constants.couplingHumidityTolerance = std::min(couplingHumidityTol(ctx.constants), 1e-10);
-        // Resolve temperature noise below the relative fan-speed tolerance
-        // for a 1 K coil lift. Never loosen a stricter user tolerance.
-        innerCtx.constants.couplingTemperatureTolerance = std::min(
-            couplingTemperatureTol(innerCtx.constants), aircon::airflow::kFanRatioTol);
-    }
+    // Resolve temperature noise below the speed-ratio tolerance for a 1 K lift.
+    if (wetDuct && budget.control > budget.maxControl / 2)
+        innerCtx.refineMoistureBoundary(aircon::airflow::kFanRatioTol, true);
     prepareFanSpeed(ctx, innerCtx, ductPoint, budget, airconCount, iteration, wetDuct);
     return wetDuct;
 }
@@ -574,14 +568,7 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
             // 状態は変わっていないので再検査せず、ログだけ出す。
             if (condensation && condensation->advance(ctx.thermal.getGraph(), ctx.constants.timestep, heatSources.scheduled)) {
                 acceptedLatent = heatSources.humidityLatent;
-                innerCtx.refineCondensationFlow();
-                // Resolve feedback through either enthalpy or density at the
-                // saturation boundary. Refine only this attempt.
-                if (ctx.constants.needsCoupledHumidity()) {
-                    auto& local = innerCtx.constants;
-                    local.couplingHumidityTolerance = std::min(couplingHumidityTol(local), 1e-10);
-                    local.couplingTemperatureTolerance = std::min(couplingTemperatureTol(local), 1e-6);
-                }
+                innerCtx.refineCondensation();
                 recordPass("room_condensation");
                 continue;
             }
