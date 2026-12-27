@@ -256,9 +256,11 @@ AirconController::RuntimeContext AirconController::prepareRuntimeContext(
     context.operationMode = resolveOperationModeForRuntime(
         nodeProps.current_mode, context.validData.indoorTemp, context.validData.airconTemp);
     if (context.operationMode == OperationMode::Cooling) {
-        for (const auto& outlet : aircon::network_utils::passiveSupplyOutletConstraints(thermalNetwork, nodeProps))
-            context.validData.additionalSupplyXUpperBound = std::min(
-                context.validData.additionalSupplyXUpperBound, outlet.supplyXUpperBound);
+        for (const auto& outlet : aircon::network_utils::supplyOutlets(thermalNetwork, nodeProps)) {
+            if (outlet.supplyXUpperBound)
+                context.validData.additionalSupplyXUpperBound = std::min(
+                    context.validData.additionalSupplyXUpperBound, *outlet.supplyXUpperBound);
+        }
     }
     context.heatCapacity = sensibleCapacityW(context.operationMode, context.validData.indoorTemp,
                                              context.validData.airconTemp, flow.equivalent);

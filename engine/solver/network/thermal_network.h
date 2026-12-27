@@ -92,8 +92,6 @@ private:
     mutable bool timestepUpdateCacheInitialized = false;
     mutable std::vector<Vertex> timestepUpdateVertices;
     mutable std::vector<Edge> timestepUpdateEdges;
-    mutable bool advectionIncidentCacheInitialized = false;
-    mutable std::unordered_map<Vertex, std::vector<Edge>> advectionEdgesIncident;
 
     // buildFromData のたびに増加。DirectT のトポロジキャッシュ無効化に使う。
     std::uint64_t topologyRevision_ = 0;
@@ -122,8 +120,8 @@ public:
     const Graph& getGraph() const { return graph; }
     Graph& getGraph() { return graph; }
     const std::unordered_map<std::string, Vertex>& getKeyToVertex() const { return keyToVertex; }
-    // 頂点 v に出入りする移流エッジ（グラフ構築後に一度だけ集める）
-    const std::vector<Edge>& advectionEdgesIncidentTo(Vertex v) const;
+    // 熱行列と同じ接続順を使う。枝の有効状態と流向は呼び出し側で評価する。
+    const std::vector<Edge>& incidentEdges(Vertex v) const;
     ConstNodeStateView nodeStateView() const {
         return ConstNodeStateView{graph, keyToVertex, topologyRevision_};
     }

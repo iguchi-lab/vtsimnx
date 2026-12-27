@@ -24,6 +24,8 @@ SEARCH = "aircon/aircon_capacity.cpp"
 LATENT = "aircon/aircon_latent.cpp"
 # ファイル、定義の先頭、分岐数+1、関数本体を含む最大深さ
 LIMITS = [
+    ("aircon/aircon_network_utils.cpp", "passiveSupplyLimit", 14, 3),
+    ("aircon/aircon_network_utils.cpp", "supplyOutlets", 17, 3),
     ("simulation_timestep_state.cpp", "void advanceTimestep", 15, 3),
     ("simulation_timestep_state.cpp", "selectAutomaticTrial", 14, 3),
     ("simulation_timestep_state.cpp", "void finish", 4, 1),

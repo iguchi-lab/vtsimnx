@@ -13,7 +13,7 @@ void addVapourStorageRates(const Graph& graph, const TopologyCache& topo, std::v
             rates[air] += thermal_edge_physics::airRhoVOverDt(graph, edge, topo.moist);
 }
 
-void rebuildTopologyCache(ThermalNetwork& network,
+void rebuildTopologyCache(const ThermalNetwork& network,
                           const Graph& graph,
                           size_t curV,
                           size_t curE,

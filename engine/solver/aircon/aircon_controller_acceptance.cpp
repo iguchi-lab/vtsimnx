@@ -40,12 +40,12 @@ bool validCoolingHumidity(ThermalNetwork& thermalNetwork, const VertexProperties
         writeDomainLog(logs, "受入検査", "空調吹出湿度未達: aircon=" + key);
         return false;
     }
-    for (const auto& outletKey : aircon::network_utils::supplyOutletKeys(thermalNetwork, node)) {
-        const auto& discharge = thermalNetwork.getNode(outletKey);
+    for (const auto& outlet : aircon::network_utils::supplyOutlets(thermalNetwork, node)) {
+        const auto& discharge = thermalNetwork.getGraph()[outlet.vertex];
         if (!aircon::latent::unsaturatedBeforeAndAfterSerialization(
                 discharge.current_t, discharge.current_x)) {
             std::ostringstream detail;
-            detail << std::setprecision(17) << "空調出口湿度未達: outlet=" << outletKey
+            detail << std::setprecision(17) << "空調出口湿度未達: outlet=" << discharge.key
                    << ", x=" << discharge.current_x << ", T=" << discharge.current_t
                    << ", supply_x=" << node.current_x;
             writeDomainLog(logs, "受入検査", detail.str());

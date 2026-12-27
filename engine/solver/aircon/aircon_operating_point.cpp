@@ -104,20 +104,18 @@ aircon::operating_point::CoolingRequest AirconController::coolingRequest(
     return request;
 }
 
-std::string AirconController::invalidMixedSupplyOutlet(ThermalNetwork& thermal,
-                                                       const FlowRateMap& flows) const {
+std::string AirconController::invalidMixedSupplyOutlet(ThermalNetwork& thermal) const {
     for (const auto& key : getAirconKeys()) {
         const auto& node = thermal.getNode(key);
         if (!node.on) continue;
-        const auto context = prepareRuntimeContext(key, thermal, node, flows);
-        if (context.operationMode != OperationMode::Cooling) continue;
-        const auto pure = aircon::network_utils::passiveSupplyOutletConstraints(thermal, node);
-        for (const auto& outletKey : aircon::network_utils::supplyOutletKeys(thermal, node)) {
-            if (std::any_of(pure.begin(), pure.end(), [&](const auto& c) { return c.outletKey == outletKey; }))
-                continue; // Pure supply already has a conservative upstream boundary.
-            const auto& outlet = thermal.getNode(outletKey);
+        const auto data = validateAirconData(key, thermal, node);
+        if (resolveOperationModeForRuntime(node.current_mode, data.indoorTemp, data.airconTemp)
+            != OperationMode::Cooling) continue;
+        for (const auto& supply : aircon::network_utils::supplyOutlets(thermal, node)) {
+            if (supply.supplyXUpperBound) continue;
+            const auto& outlet = thermal.getGraph()[supply.vertex];
             if (!aircon::latent::unsaturatedBeforeAndAfterSerialization(outlet.current_t, outlet.current_x))
-                return "Supersaturated mixed supply outlet: " + outletKey;
+                return "Supersaturated mixed supply outlet: " + outlet.key;
         }
     }
     return {};
