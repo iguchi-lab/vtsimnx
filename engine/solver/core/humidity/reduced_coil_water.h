@@ -141,8 +141,7 @@ inline std::optional<ReducedFleetWater> reduceCoolingFleet(
         if (impulses.row(row).sum()!=0.) return {};
         impulses(row,k)=1.;
     }
-    fleet.response=ctx.solver->solve(impulses);
-    if (ctx.solver->info()!=Eigen::Success || !fleet.response.allFinite()) return {};
+    if (!ctx.solveSensitivity(impulses,fleet.response,linearTolerance(tolerance))) return {};
     Eigen::VectorXd drain=Eigen::VectorXd::Zero(n), x, residual;
     if (!evaluateFleetWater(graph,ctx,drain,fleet,x,residual)) return {};
     // Local safeguarded Newton, with the same water balance tolerance

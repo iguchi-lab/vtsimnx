@@ -104,7 +104,7 @@ VTSIMNX_BETA_COUPLING=auto_hvac ./vtsimnx_solver input.json output.json
 
 | 項目 | 意味 |
 |---|---|
-| `ineligible` / `duct_sequential` / `rac_opposite_start` / `cooldown` | 対象外・ダクト機運転・初期室温による予測・一時休止のため従来法を選択 |
+| `ineligible` / `duct_sequential` / `cooldown` | 対象外・ダクト機運転・一時休止のため従来法を選択 |
 | `duct_ineligible` / `duct_load` | [ダクト機の同時求解](hvac_constraints.md#duct-newton)の機器・回路条件外、または必要顕熱が停止域・逆方向・能力超過 |
 | `not_attempted` / `accepted` | Newton 選択後に未試行・内側採用 |
 | `heating_capacity` | 電中研暖房の設定温度を維持する候補が機器上限を超過。逐次法で能力制約を再評価する |
@@ -118,7 +118,7 @@ VTSIMNX_BETA_COUPLING=auto_hvac ./vtsimnx_solver input.json output.json
 | `full_balance` / `full_jacobian` / `thermal_postprocess` | 全体系の収支、最終残差または可逆性、熱後処理の検査で不採用 |
 | `timestep_retry` / `unknown_rejection` | 時刻の再試行で初回採用を取り消した場合・理由未分類 |
 
-`rac_opposite_start` は試行前の予測、`rac_opposite_load` は求解した候補の判定です。両者を合算して Newton 不採用率を求めないでください。自動選択は最短時間を保証しません。
+初期室温だけから直接還気 RAC の運転方向を予測して PT を省略せず、求解した負荷を機器制御で判定します。不適合な温度・能力・熱収支の候補は従来通り棄却します。自動選択は最短時間を保証しません。
 
 `metrics.auto_band` は、通年 AUTO の温度境界制御を実行した完了時刻だけを集計します。`steps` はその時刻数、`attempts` は温度境界候補の求解回数（採用分を含む）、`discarded_coupled_iterations`、`discarded_pressure_solve_calls`、`discarded_ms` は棄却候補の連成反復・圧力求解回数・求解時間です。対象時刻がない場合は出力しません。旧 `auto_stop_trial` は廃止しました。
 

@@ -158,7 +158,7 @@ void testCoilWaterResponseAndRoot() {
             if (wet) expectNear(wet->supply,archenv::absolute_humidity(22.,95.),1e-12,
                                 "wet equilibrium follows the RH95 supply law");
         }
-        const auto response=coilWaterResponse(graph,terms,ctx,ac,room,dt,backsolve);
+        const auto response=coilWaterResponse(graph,terms,ctx,ac,room,constants,backsolve);
         expectTrue(backsolve && response.has_value(),"one common water backsolve");
         if (!response) continue;
         const double gain=mass/(capacity/dt+mass);

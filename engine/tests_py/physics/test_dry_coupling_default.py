@@ -1113,3 +1113,36 @@ def test_ptx_reverse_load_is_only_a_control_trial(solver_workdir, monkeypatch, o
     assert (t[3]-22.) * (weather[1]-22.) > 0.
     assert t == pytest.approx(ref_t, abs=5e-5, rel=0.)
     assert q == pytest.approx(ref_q, abs=.01, rel=0.)
+
+
+@pytest.mark.parametrize("operation,initial", [("HEATING", 30.), ("COOLING", 15.)])
+def test_auto_hvac_opposite_initial_room(solver_workdir, monkeypatch, operation, initial):
+    """Select PT even if a scheduled RAC start begins across the setpoint."""
+    from .test_hvac_onoff import _raw_hvac_onoff_case
+
+    raw = _raw_two_room_opening_case()
+    raw["simulation"]["calc_flag"]["x"] = True
+    raw["simulation"]["coupling"] = dict(moisture_enabled=True, moist_enthalpy_enabled=False)
+    for node in raw["nodes"]:
+        room = node["key"].startswith("room_")
+        node.update(calc_x=room, x=.004, t=initial)
+    for branch in raw["ventilation_branches"]:
+        branch["area"] *= .01
+    raw["aircon"] = _raw_hvac_onoff_case()["aircon"]
+    raw["aircon"][0].update(model="RAC", set="room_a", outside="out_h", mode=[operation]*6)
+
+    def solve(mode):
+        monkeypatch.setenv("VTSIMNX_BETA_COUPLING", mode)
+        out, art = run_from_raw(raw_config=deepcopy(raw), run_id=f"start_{operation}_{mode}",
+                                tmp_base_dir=solver_workdir, add_aircon=True, add_surface=False,
+                                add_moisture_capacity=False)
+        return out, read_series(art, out, "thermal_temperature", "room_a"), read_series(
+            art, out, "aircon_sensible_heat", "AC1")
+
+    _, ref_t, ref_q = solve("0")
+    out, t, q = solve("auto_hvac")
+    assert out["metrics"]["auto_hvac"]["newton_attempted"] == 6
+    assert t == pytest.approx(ref_t, abs=5e-5, rel=0.)
+    assert q == pytest.approx(ref_q, abs=.01, rel=0.)
+    assert t == pytest.approx([initial]*6, abs=5e-5, rel=0.)
+    assert q == pytest.approx([0.]*6, abs=.01, rel=0.)

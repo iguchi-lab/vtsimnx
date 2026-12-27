@@ -74,7 +74,7 @@ struct CoilWaterResponse {
 inline std::optional<CoilWaterResponse> coilWaterResponse(
         const Graph& graph, const HumidityNetworkTerms& terms,
         const HumiditySolverContext& ctx, Vertex ac, Vertex inlet,
-        double dt, bool& backsolve) {
+        const SimulationConstants& constants, bool& backsolve) {
     Eigen::VectorXd rhs = Eigen::VectorXd::Zero(ctx.rhs.size());
     const bool dry = ctx.rowIndex(ac) >= 0;
     if (dry) {
@@ -85,13 +85,15 @@ inline std::optional<CoilWaterResponse> coilWaterResponse(
         for (auto v : ctx.updateVertices) {
             const double cap = graph[v].effectiveMoistureCapacity();
             for (const auto& [src, rate] : terms.inflow[v])
-                if (src == ac) rhs[ctx.rowAt(v)] += rate * waterRowScale(cap, dt);
+                if (src == ac) rhs[ctx.rowAt(v)] += rate * waterRowScale(cap, constants.timestep);
         }
     }
     backsolve = true;
-    Eigen::VectorXd response = ctx.solver->solve(rhs);
+    Eigen::MatrixXd batch;
+    if (!ctx.solveSensitivity(rhs,batch,linearTolerance(constants.humiditySolverTolerance))) return {};
+    Eigen::VectorXd response = batch.col(0);
     const double scale = dry ? response[ctx.rowAt(ac)] : 1.;
-    if (!(scale > 0) || !std::isfinite(scale) || !response.allFinite()) return {};
+    if (!(scale > 0) || !std::isfinite(scale)) return {};
     const double gain = response[ctx.rowAt(inlet)] / scale;
     if (!(gain >= 0 && gain < 1)) return {};
     return CoilWaterResponse{std::move(response), scale, gain};
@@ -168,7 +170,7 @@ inline std::optional<CoilBoundary> coolingCoilBoundary(
     const auto first = coil(x0);
     const bool dry = first.condensationRateKgPerS == 0. && first.supplyX == x0;
     if (dry ? ctx.rowIndex(ac) >= 0 : std::abs(first.supplyX - s0) <= 1e-11) return {};
-    const auto response = coilWaterResponse(graph,terms,ctx,ac,inlet,constants.timestep,backsolve);
+    const auto response = coilWaterResponse(graph,terms,ctx,ac,inlet,constants,backsolve);
     if (!response) return {};
     return coilWaterEquilibrium(ac,n.current_t,s0,x0,response->gain,first,coil,[&](double supply) {
         return validWetCoilOutlets(graph,terms,ctx,ac,response->response,response->scale,supply-s0);
