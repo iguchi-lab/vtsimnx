@@ -46,9 +46,9 @@ void InnerCouplingContext::refineMoistureBoundary(double temperatureLimitK, bool
 }
 
 void InnerCouplingContext::refineCondensation() {
-    if (!constants.needsCoupledHumidity()) return;
-    refineMoistureBoundary(1e-6, constants.pressureCalc);
     if (constants.pressureCalc) changedBoundary = "condensation";
+    if (constants.needsCoupledHumidity())
+        refineMoistureBoundary(1e-6, constants.pressureCalc);
 }
 
 namespace {

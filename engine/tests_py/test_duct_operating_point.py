@@ -298,3 +298,34 @@ def test_reduced_capacity_balance(mode, ambient, x, method, tmp_path, monkeypatc
         # Even without active dehumidification the outlet cannot exceed saturation.
         assert np.any(s("humidity_x") < s("humidity_x", "return"))
     assert f"duct{mode.title()}Limited=1" in log
+
+
+def test_sensible_duct_after_surface_condensation(tmp_path, monkeypatch):
+    # The drain changes the thermal source on a floating surface in a
+    # sensible PT solve; there is no need to tighten the humidity tolerance.
+    raw = circuit(monkeypatch)
+    monkeypatch.delenv("VTSIMNX_BETA_ROOM_CONDENSATION", raising=False)
+    raw["simulation"]["coupling"] = dict(moisture_enabled=True, moist_enthalpy_enabled=False)
+    raw["aircon"][0]["mode"] = ["HEATING"] * 10
+    raw["nodes"][0].update(t=[16.] * 10, x=[.0095] * 10)
+    for node in raw["nodes"][1:]:
+        node["x"] = .0095
+    raw["nodes"].extend([
+        dict(key="cold", t=2., x=.003),
+        dict(key="surface", type="layer", t=5., calc_t=True, calc_x=False)])
+    raw["thermal_branches"].extend([
+        dict(key="room->surface", type="conductance", subtype="convection", conductance=20.),
+        dict(key="surface->cold", type="conductance", conductance=100.)])
+    out, art = run_from_raw(raw_config=raw, run_id="sensible_condensation",
+                            tmp_base_dir=tmp_path, add_aircon=True, add_capacity=True,
+                            add_surface=False, add_moisture_capacity=False)
+    events = out["metrics"]["surface_condensation"]
+    assert events and all(e["surface"] == "surface" for e in events)
+    auto = out["metrics"]["auto_hvac"]
+    assert auto["final_coupled"] == auto["steps"], auto
+    t = np.asarray(read_series(art, out, "thermal_temperature_layer", "surface"))
+    room = np.asarray(read_series(art, out, "thermal_temperature", "room"))
+    heat = np.zeros(len(t))
+    for e in events:
+        heat[e["step"]-1] += e["latent_W"]
+    np.testing.assert_allclose(20. * (room-t) + heat, 100. * (t-2.), atol=.002, rtol=0)

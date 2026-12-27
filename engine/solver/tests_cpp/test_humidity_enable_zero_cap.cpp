@@ -212,6 +212,8 @@ int main() {
             simulation::InnerCouplingContext dry{vent, thermal, humidity, input, logs, timings, "dry"};
             dry.refineCondensation();
             expectNear(dry.constants.ventilationTolerance, 5e-7, 0., "sensible solver unchanged");
+            if (dry.changedBoundary != "condensation")
+                throw std::runtime_error("sensible condensation boundary not marked");
             input.humidityCalc = true;
             input.ventilationMoistDensity = true;
             simulation::InnerCouplingContext moistDensity{vent, thermal, humidity, input, logs, timings, "moist density"};
