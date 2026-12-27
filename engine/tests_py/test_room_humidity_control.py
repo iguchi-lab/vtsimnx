@@ -219,7 +219,7 @@ def test_humidity_priority_uses_selected_coil(method, moist):
     raw["aircon"][0]["min_coil_temperature"] = 0.0
     raw["aircon"][0]["max_overcooling"] = 12.0
     s = run(raw)
-    assert max(s("aircon_room_rh", "AC")) <= 60.05
+    np.testing.assert_allclose(s("aircon_room_rh", "AC"), 60., atol=.05, rtol=0)
     assert max(s("aircon_reheat", "AC")) == 0
     assert min(s("aircon_latent_heat", "AC")) > 0
     assert min(s("aircon_sensible_heat", "AC")) > 0
