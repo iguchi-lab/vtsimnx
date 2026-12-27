@@ -615,7 +615,9 @@ void moistWorkspaceReuse(SimulationConstants c) {
               actual.fullHeatResidual == reference.fullHeatResidual &&
               actual.massResidual == reference.massResidual,"retained and fresh wet results");
         const auto& workspace = *thermal.directTContext().moistAssembly;
-        check(workspace.links.empty() && workspace.controlRows.empty() &&
+        check(workspace.links.size() == thermal.getGraph().edgeCount(),
+              "one shared thermal link per edge");
+        check(!thermal.directTContext().dryAssembly && workspace.controlRows.empty() &&
               workspace.full.constantRows.balanceEdges.empty(),
               "wet trial has no dry coefficient/postprocess cache");
         if (!rowStorage) rowStorage = workspace.row.data();
@@ -713,6 +715,15 @@ void moistWallReuse(SimulationConstants c) {
 // another unknown. Compare its accepted load/speed to the common outer
 // controller law and audit the room and coil balances independently.
 void moistDuctFan(SimulationConstants c) {
+    const TrialMode pt("auto_hvac"), ptx("newton_moist_coupled");
+    for (auto change : {"onoff", "flow", "condensation", "humidity"}) {
+        check(pt.retriesBoundary(change,true) && !pt.retriesBoundary(change,false) &&
+              ptx.retriesBoundary(change,false), "retry respects timestep selection");
+    }
+    check(!pt.retriesBoundary("capacity",true) && ptx.retriesBoundary("capacity",false),
+          "PT preserves the outer capacity search");
+    check(!pt.retriesBoundary("",true) &&
+          !ptx.retriesBoundary("",true), "unchanged boundaries preserve sequential recovery");
     c.humidityCalc=c.moistEnthalpyEnabled=c.moistureCouplingEnabled=true;
     c.temperatureRelaxation=c.humidityRelaxation=1.;
     c.latentCouplingMode=0;
@@ -861,6 +872,20 @@ void moistDuctFan(SimulationConstants c) {
         if (asymmetric) {
             beta_coupling::test::checkReducedJacobian(vent,thermal,c,true,false,&humidity);
             beta_coupling::test::checkReducedJacobian(vent,thermal,c,true,true,&humidity);
+        }
+        if (asymmetric && latent == "rh95" && x == .004) {
+            // A previously binding constraint must be able to release when
+            // capacity is sufficient again. A fixed fan cannot own this row.
+            ac.aircon_control_state = AirconControlState::CapacityLimited;
+            ac.current_pre_temp = set + (heating ? -1. : 1.);
+            check(!eligibleMoistState(thermal) && eligibleMoistState(thermal,true),
+                  "only a bounded duct trial may refresh a moist limit");
+            bool refresh = true;
+            reason = nullptr;
+            const bool released = tryPrediction(vent,thermal,c,logs,ptx,&reason,true,&refresh,&humidity);
+            check(released && !refresh && ac.aircon_control_state == AirconControlState::SetpointControlled &&
+                  ac.current_pre_temp == set && std::abs(room.current_t-set)<1e-8,
+                  std::string("release wet duct limit: ")+(reason?reason:"wrong state"));
         }
         std::cout<<"moist_duct_fan latent="<<latent<<" moist_density="<<density<<" heating="<<heating<<" x="<<x
                  <<" sensible_W="<<sensible<<" total_W="<<total<<" speed="<<speed

@@ -5,6 +5,23 @@
 using namespace aircon_test;
 
 int main() {
+    {
+        AirconSpec spec{};
+        spec.Q.cooling.rtd = 3.5;
+        spec.Q.heating.rtd = 4.;
+        spec.Q.heating.max = 6.;
+        spec.min_process_heating = .8;
+        const auto cool = aircon::capacity::ductRatings(spec, "cooling");
+        const auto heat = aircon::capacity::ductRatings(spec, "heating");
+        expectTrue(cool.validRange() && cool.maximum == 3500. &&
+                   std::abs(cool.minimum - 350.) < 1e-9, "default minimum and rated fallback");
+        expectTrue(heat.validRange() && heat.maximum == 6000. && heat.minimum == 800.,
+                   "independent heating limits in W");
+        using aircon::capacity::runningState;
+        expectTrue(runningState(-12., -12.) == AirconControlState::SetpointControlled &&
+                   runningState(-11., -12.) == AirconControlState::CapacityLimited,
+                   "cooling uses the negative outlet temperature and releases equality");
+    }
     // The 5 K midpoint extrapolates to 120 °C for a 12 K lift and
     // 0.6 K room response (15 + 5 * 12.6 / 0.6). Test both sides.
     using aircon::capacity::unsafeCoolingTrial;

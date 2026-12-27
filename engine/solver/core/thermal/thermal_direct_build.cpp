@@ -3,6 +3,19 @@
 
 namespace ThermalSolverLinearDirect::detail {
 
+// Retain inactive edges to clear stale heat rates. Only plain conduction
+// can bypass the current flow, source and humidity state during the audit.
+void ConstantRowPlan::recordBalanceEdge(const Graph& graph, Edge edge, bool moist) {
+    const auto& ep = graph[edge];
+    auto& item = balanceEdges.emplace_back();
+    item.edge = edge;
+    item.source = static_cast<std::uint32_t>(graph.source(edge));
+    item.target = static_cast<std::uint32_t>(graph.target(edge));
+    item.plainConduction = ep.getTypeCode() == EdgeProperties::TypeCode::Conductance &&
+        thermal_edge_physics::isActive(ep) && !(moist && thermal_edge_physics::isAirCapacityEdge(graph, edge));
+    item.conductance = ep.conductance;
+}
+
 namespace {
 
 // 係数が枝の enable だけで決まる行か。移流・空調・湿り容量のどれかに触れる行は含めない。
@@ -55,19 +68,7 @@ void captureConstantRows(const Graph& graph, const TopologyCache& topo, std::uin
     }
     plan.balanceEdges.clear();
     plan.balanceEdges.reserve(static_cast<size_t>(graph.edgeCount()));
-    for (auto edge : graph.edges()) {
-        const auto& ep = graph[edge];
-        const auto tc = ep.getTypeCode();
-        // Retain inactive edges so output can clear stale heat rates.
-        ConstantRowPlan::BalanceEdge item;
-        item.edge = edge;
-        item.source = static_cast<std::uint32_t>(graph.source(edge));
-        item.target = static_cast<std::uint32_t>(graph.target(edge));
-        item.plainConduction = tc == EdgeProperties::TypeCode::Conductance && thermal_edge_physics::isActive(ep) &&
-            !(topo.moist.enabled && thermal_edge_physics::isAirCapacityEdge(graph, edge));
-        item.conductance = ep.conductance;
-        plan.balanceEdges.push_back(item);
-    }
+    for (auto edge : graph.edges()) plan.recordBalanceEdge(graph, edge, topo.moist.enabled);
     plan.enableSig = enableSig;
     plan.moistEnabled = topo.moist.enabled;
     plan.valid = true;

@@ -20,6 +20,12 @@ struct TrialMode {
     bool automatic() const { return name == "auto_hvac"; }
     bool moist() const { return name == "newton_moist_coupled"; }
     bool coupled() const { return automatic() || moist() || name == "newton_hvac"; }
+    bool useNewton(bool selected) const { return coupled() && (!automatic() || selected); }
+    bool retriesBoundary(std::string_view change, bool selected) const {
+        // Updated coil humidity can change total capacity even at fixed T and flow.
+        // The PT capacity search owns its bracket until it settles.
+        return !change.empty() && (moist() || (automatic() && selected && change != "capacity"));
+    }
     std::optional<Method> method() const;
 };
 
@@ -66,7 +72,7 @@ struct Result {
 Result predict(VentilationNetwork& vent, ThermalNetwork& thermal,
                const SimulationConstants& constants, Method method);
 bool supportsWaterElimination(const SimulationConstants& constants);
-bool eligibleMoistState(const ThermalNetwork& thermal);
+bool eligibleMoistState(const ThermalNetwork& thermal, bool refreshDuctLimit = false);
 
 // Numerical policy only: small passive networks or eligible temperature-controlled HVAC.
 // Explicit settings (including 0) take precedence. Do not infer equipment laws here.
