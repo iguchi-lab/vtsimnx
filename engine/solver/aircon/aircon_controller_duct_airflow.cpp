@@ -55,9 +55,7 @@ bool AirconController::checkAndAdjustDuctCentralAirflow(ThermalNetwork& thermalN
         }
 
         auto context = prepareRuntimeContext(airconKey, thermalNetwork, nodeProps, flowRates);
-        const auto loads = aircon::latent::estimateLatentProcess(
-            context.validData, context.operationMode, context.heatCapacity, context.airFlowRate,
-            nodeProps, moistEnthalpyEnabled_);
+        const auto loads = evaluateLoads(context, nodeProps);
         const double measuredHeatW = aircon::latent::totalHeatCapacity(loads);
 
         double controlledRoomTemp = context.validData.setTemp;

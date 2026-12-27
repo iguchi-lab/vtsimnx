@@ -49,9 +49,7 @@ std::pair<double, double> AirconController::estimatePowerAndCOPForAircon(
     if (aircon::humidity_control::idealRoomLoad(nodeProps)) return {0.0, 0.0};
     auto context = prepareRuntimeContext(airconKey, thermalNetwork, nodeProps, flowRates);
     auto* model = getModel(airconKey);
-    const auto loads = aircon::latent::estimateLatentProcess(
-        context.validData, context.operationMode, context.heatCapacity, context.airFlowRate,
-        nodeProps, moistEnthalpyEnabled_);
+    const auto loads = evaluateLoads(context, nodeProps);
     if (nodeProps.model == "IDEAL")
         return {nodeProps.on ? loads.reheatCapacity / nodeProps.reheat_cop : 0.0, 0.0};
     if (!model) throw std::runtime_error("初期化済みモデルがありません");

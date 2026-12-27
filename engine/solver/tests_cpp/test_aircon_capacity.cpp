@@ -51,7 +51,45 @@ static void checkCapacityExpansion(OperationMode mode, bool retry) {
                           "old endpoint residuals cannot seed the next secant");
 }
 
+// Control and reporting must evaluate the same duty, including after a
+// new flow observation. A silent run still publishes all proposals.
+static void checkFleetLoads(int verbosity) {
+    TwoAirconFixture fleet;
+    fleet.controller.setTestVerbosity(verbosity);
+    fleet.thermal.getNode("IN").current_t = 18.;
+    for (const char* key : {"A", "B"}) {
+        auto& unit = fleet.thermal.getNode(key);
+        unit.current_mode = AirconRequestedMode::Heating;
+        unit.on = true;
+        unit.current_t = 24.;
+        unit.ac_spec = makeAcSpecWithMax(4., 4.);
+        unit.initializeAirconSpec();
+    }
+    SimulationConstants constants{};
+    VentilationNetwork vent;
+    for (double flow : {.1, .2}) {
+        fleet.flowRates[{"IN", "A"}] = flow;
+        std::ostringstream logs;
+        std::vector<AirconStateProposal> proposals;
+        const bool changed = fleet.controller.checkAndAdjustCapacity(
+            fleet.thermal, vent, constants, fleet.flowRates, logs, nullptr,
+            aircon::tol::kSupplyX, &proposals);
+        expectTrue(!changed && proposals.size() == 2, "both settled units publish their loads");
+        if (proposals.size() != 2) return;
+        const auto heat = fleet.controller.collectHeatOutputs(fleet.thermal, fleet.flowRates);
+        for (size_t i = 0; i < proposals.size(); ++i) {
+            const double volume = i == 0 ? flow : .1;
+            const double expected = archenv::DENSITY_DRY_AIR * archenv::SPECIFIC_HEAT_AIR * volume * 6.;
+            expectNear(proposals[i].processedHeatW, expected, 1.e-8, "fresh measured duty per unit");
+            expectNear(heat.sensible[i], expected, 1.e-8, "same duty in output");
+        }
+        const bool logged = logs.str().find("Q.heating.max (physical search target)") != std::string::npos;
+        expectTrue(logged == (verbosity > 0), "format diagnostic only when logging is enabled");
+    }
+}
+
 int main() {
+    for (int verbosity : {0, 1, 2}) checkFleetLoads(verbosity);
     checkRatingFallback();
     for (auto mode : {OperationMode::Heating, OperationMode::Cooling}) {
         checkCapacityExpansion(mode, false);
