@@ -82,15 +82,8 @@ struct TimestepSolveMetrics {
     std::size_t outerIterationsGe3 = 0;      // outerIterations >= 3 のタイムステップ数
     std::size_t coupledIterations = 0; // 内側連成の累積回数（外側をまたぐ）
     std::size_t pressureSolveCalls = 0;
-    // Retired Ceres counters: keep existing JSON schema without mutable state.
-    static constexpr std::size_t pressureCeresCalls = 0;
-    static constexpr std::size_t pressureCeresRefinement = 0;
-    static constexpr std::size_t pressureCeresAfterNewton = 0;
-    static constexpr std::size_t pressureCeresOther = 0;
-    static constexpr std::size_t pressureCeresIterations = 0;
     std::size_t pressureFallbackCount = 0;
     std::size_t pressureNewtonAccepted = 0;    // 自前 Newton で受理した圧力計算の回数
-    static constexpr std::size_t pressureNewtonToCeres = 0;
     std::size_t pressureNewtonIterations = 0;
     std::size_t pressureWindContinuationAttempts = 0;
     std::size_t pressureWindContinuationAccepted = 0;
@@ -118,6 +111,8 @@ struct TimestepSolveMetrics {
     // These flags describe the first outer pass only. Count only completed steps.
     bool autoNewton = false, autoAttempted = false, autoSolved = false;
     std::size_t autoSteps = 0, autoSelected = 0, autoTrials = 0, autoAccepted = 0;
+    bool lastCoupled = false;
+    std::size_t finalCoupledSteps = 0;
     double pressureMs = 0.0;
     double thermalMs = 0.0;
     double humidityMs = 0.0;
@@ -168,15 +163,10 @@ struct TimestepSolveMetrics {
             {"solve_timesteps", solveTimesteps},
             {"outer_iterations_ge3", outerIterationsGe3},
             {"coupled_iterations", coupledIterations},
+            {"pressure_solver", "native"},
             {"pressure_solve_calls", pressureSolveCalls},
-            {"pressure_ceres_calls", pressureCeresCalls},
-            {"pressure_ceres_refinement", pressureCeresRefinement},
-            {"pressure_ceres_after_newton", pressureCeresAfterNewton},
-            {"pressure_ceres_other", pressureCeresOther},
-            {"pressure_ceres_iterations", pressureCeresIterations},
             {"pressure_fallback_count", pressureFallbackCount},
             {"pressure_newton_accepted", pressureNewtonAccepted},
-            {"pressure_newton_to_ceres", pressureNewtonToCeres},
             {"pressure_newton_iterations", pressureNewtonIterations},
             {"pressure_wind_continuation_attempts", pressureWindContinuationAttempts},
             {"pressure_wind_continuation_accepted", pressureWindContinuationAccepted},
@@ -204,6 +194,7 @@ struct TimestepSolveMetrics {
             j["auto_hvac"] = {{"steps", autoSteps}, {"sequential", autoSteps-autoSelected},
                               {"newton_selected", autoSelected}, {"newton_attempted", autoTrials},
                               {"newton_accepted", autoAccepted}, {"fallback", autoTrials-autoAccepted},
+                              {"final_coupled", finalCoupledSteps}, {"final_sequential", autoSteps-finalCoupledSteps},
                               {"by_state", autoBreakdown}};
         }
         if (solveTimesteps > 0) {

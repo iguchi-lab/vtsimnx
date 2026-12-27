@@ -102,6 +102,7 @@ struct Evaluation {
     // Keep branch order, including parallel and reverse-flow branches.
     std::vector<Flow> flows;
     double mass, heat;
+    bool assembled = false;
     double coilHeat = 0.;
     bool coolingFeasible = true;
     aircon::latent::LatentProcessResult coolingLoads{};
@@ -1501,6 +1502,7 @@ struct Model {
             out.mass=out.heat=INFINITY;
             return out;
         }
+        out.assembled=true;
         applyEquipmentRows(y, out);
         out.mass = np ? out.residual.head(np).lpNorm<Eigen::Infinity>() : 0.;
         out.heat = out.residual.tail(size-np).lpNorm<Eigen::Infinity>();
@@ -2032,6 +2034,7 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
         result.iterations = it;
         result.massResidual = ev.mass;
         result.heatResidual = ev.heat;
+        if (!ev.assembled) return reject("transport_assembly");
         if (!std::isfinite(ev.norm())) return reject("nonfinite_residual");
         if (ev.converged(direct,constants)) {
             if (profile) profile->enter(NewtonProfile::Verify);
@@ -2067,8 +2070,7 @@ Result predict(VentilationNetwork& vent, ThermalNetwork& thermal,
 std::optional<Method> TrialMode::method() const {
     if (coupled()) return Method::CoupledNewton;
     if (name == "newton_direct") return Method::DirectNewton;
-    // Historical comparison-mode names are accepted as warm-start aliases.
-    if (name == "newton" || name == "anderson" || name == "picard") return Method::Newton;
+    if (name == "newton") return Method::Newton;
     return std::nullopt;
 }
 

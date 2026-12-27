@@ -133,6 +133,89 @@ acmodel::InputData buildAcmodelInput(const AirconValidationData& validData,
     return input;
 }
 
+namespace {
+void applyAoafCoil(const VertexProperties& nodeProps, double tIn, double tOut, double xIn,
+                    double airFlowRate, LatentProcessResult& result, CoilPartials* partials) {
+    const double flow = std::abs(airFlowRate);
+    const double kx = coolingCoilMassTransferCoefficient(flow, readCoilFaceArea(nodeProps));
+    const double hs = result.sensibleHeatCapacity;
+    const double te = tIn - hs / (kAirSpecificHeat * kAirDensity * flow);
+    // Report 4.2.1 steps 4-8; retain the current coupled inlet state.
+    // Boundary-only regularization authorized for current-time coupling:
+    // a hypothetical outlet must not be wetter than the inlet. In the
+    // fully wet domain Xsat(Te) <= Xr the report equation is unchanged.
+    const double xe = std::min(xIn, archenv::absolute_humidity(std::max(-80.0, te), 100.0));
+    const double ts = 0.5 * (tIn + te), xs = 0.5 * (xIn + xe);
+    const double alpha = kx * (kAirSpecificHeat + archenv::SPECIFIC_HEAT_WATER_VAPOR * xs);
+    result.regime = "coil_dry_or_inactive";
+    if (alpha > 0.0 && hs > 0.0) {
+        result.coilTemp = ts - hs / (alpha * readCoilSurfaceArea(nodeProps));
+        result.coilX = archenv::absolute_humidity(std::max(-80.0, result.coilTemp), 100.0);
+        if (aircon::humidity_control::dewPoint(xIn) > result.coilTemp) {
+            const double hr = std::max(0.0, archenv::vapor_enthalpy(result.coilTemp) *
+                kx * (xs-result.coilX) * readCoilSurfaceArea(nodeProps));
+            // Report watts become water removal using the common energy ledger.
+            result.supplyX = xIn - hr / (archenv::vapor_latent_heat(tOut) * kAirDensity * flow);
+            result.regime = "coil_wet";
+            if (partials && hr > 0.) {
+                // te = Tout for the sensible input. Differentiate mean
+                // humidity, surface temperature, then condensate hr/(m L).
+                const double m = kAirDensity*flow, drop = ts-result.coilTemp;
+                const double cp = archenv::SPECIFIC_HEAT_WATER_VAPOR;
+                const double L = archenv::vapor_latent_heat(tOut);
+                const double H = archenv::vapor_enthalpy(result.coilTemp);
+                const double sat = result.coilTemp > -80. ?
+                    archenv::absolute_humidity_slope(result.coilTemp,100.) : 0.;
+                const double removal = hr/(m*L);
+                auto derivative = [&](double di, double dout, double dx, double dm, double de) {
+                    const double ds = .5*(dx+de);
+                    const double dkOverK = .037*dm/(m*kx);
+                    const double dc = .5*(di+dout) - drop*(dm/m + (di-dout)/(tIn-tOut)
+                        - dkOverK - kx*cp*ds/alpha);
+                    return dx - removal*(cp*dc/H + dkOverK + (ds-sat*dc)/(xs-result.coilX)
+                        + archenv::LATENT_HEAT_VAPORIZATION_T_COEFF*dout/L - dm/m);
+                };
+                const double deOut = xe < xIn && te > -80. ?
+                    archenv::absolute_humidity_slope(te,100.) : 0.;
+                *partials = {derivative(1,0,0,0,0), derivative(0,1,0,0,deOut),
+                             derivative(0,0,1,0,xe == xIn), derivative(0,0,0,1,0)};
+            }
+        }
+    }
+}
+
+void applyBypassCoil(const VertexProperties& nodeProps, double tIn, double tOut, double xIn,
+                    double airFlowRate, LatentProcessResult& result, CoilPartials* partials) {
+    const double flow = std::abs(airFlowRate);
+    result.effectiveBypassFactor = effectiveBypassFactor(nodeProps, flow);
+    const double contact = 1.0 - result.effectiveBypassFactor;
+    // Integrate heat and water transfer through ONE uniform-temperature
+    // surface. Lewis relation gives the same contact effectiveness for T
+    // and x; no guessed outlet humidity or arithmetic-mean overshoot.
+    const double effectiveness = std::max(contact, 1e-12);
+    result.coilTemp = tIn - (tIn-tOut) / effectiveness;
+    // Capacity trials can request physically unreachable coil temperatures.
+    // Keep psychrometrics finite; the shared coil-floor search bounds the
+    // accepted solution, rather than hiding the infeasible temperature.
+    result.coilX = std::max(0.0, archenv::absolute_humidity(
+        std::max(-80.0, result.coilTemp), 100.0));
+    result.supplyX = std::min(xIn, xIn + contact * (result.coilX-xIn));
+    if (partials && result.coilX < xIn) {
+        const double bf = result.effectiveBypassFactor;
+        const double db = bf > 0. && referenceFlow(nodeProps) &&
+            nodeProps.ac_spec.value("bf_flow_correction",true)
+            ? -bf*std::log(bf)/(kAirDensity*flow) : 0.;
+        const double slope = result.coilTemp > -80. ?
+            archenv::absolute_humidity_slope(result.coilTemp,100.) : 0.;
+        const double dTemp = contact > 1e-12 ? -(tIn-tOut)*db/(contact*contact) : 0.;
+        *partials = {contact*slope*(1.-1./effectiveness),contact*slope/effectiveness,
+                     bf,db*(xIn-result.coilX)+contact*slope*dTemp};
+    }
+    result.regime = "bypass_factor";
+}
+
+} // namespace
+
 LatentProcessResult estimateLatentProcess(const AirconValidationData& validData,
                                           OperationMode operationMode,
                                           double sensibleHeatCapacity,
@@ -306,93 +389,17 @@ LatentProcessResult estimateLatentProcess(const AirconValidationData& validData,
         return finishCooling();
     }
 
-    auto applyRh95 = [&]() {
+    if (latentMethod == "bf") {
+        applyBypassCoil(nodeProps,tIn,tOut,xIn,airFlowRate,result,partials);
+    } else if (usesPhysicalCoil(nodeProps)) {
+        applyAoafCoil(nodeProps,tIn,tOut,xIn,airFlowRate,result,partials);
+    } else {
         result.regime = "rh95";
         const double x95 = std::max(0.0, archenv::absolute_humidity(tOut, kDefaultSupplyRhPercent));
         result.supplyX = std::min(xIn, x95);
         if (partials && x95 < xIn)
             *partials = {0.,archenv::absolute_humidity_slope(tOut,kDefaultSupplyRhPercent),0.,0.};
-    };
-
-    if (usesPhysicalCoil(nodeProps) && latentMethod != "bf") {
-        const double flow = std::abs(airFlowRate);
-        const double kx = coolingCoilMassTransferCoefficient(flow, readCoilFaceArea(nodeProps));
-        const double hs = result.sensibleHeatCapacity;
-        const double te = tIn - hs / (kAirSpecificHeat * kAirDensity * flow);
-        // Report 4.2.1 steps 4-8; retain the current coupled inlet state.
-        // Boundary-only regularization authorized for current-time coupling:
-        // a hypothetical outlet must not be wetter than the inlet. In the
-        // fully wet domain Xsat(Te) <= Xr the report equation is unchanged.
-        const double xe = std::min(xIn, archenv::absolute_humidity(std::max(-80.0, te), 100.0));
-        const double ts = 0.5 * (tIn + te), xs = 0.5 * (xIn + xe);
-        const double alpha = kx * (kAirSpecificHeat + archenv::SPECIFIC_HEAT_WATER_VAPOR * xs);
-        result.regime = "coil_dry_or_inactive";
-        if (alpha > 0.0 && hs > 0.0) {
-            result.coilTemp = ts - hs / (alpha * readCoilSurfaceArea(nodeProps));
-            result.coilX = archenv::absolute_humidity(std::max(-80.0, result.coilTemp), 100.0);
-            if (aircon::humidity_control::dewPoint(xIn) > result.coilTemp) {
-                const double hr = std::max(0.0, archenv::vapor_enthalpy(result.coilTemp) *
-                    kx * (xs-result.coilX) * readCoilSurfaceArea(nodeProps));
-                // Report watts become water removal using the common energy ledger.
-                result.supplyX = xIn - hr / (archenv::vapor_latent_heat(tOut) * kAirDensity * flow);
-                result.regime = "coil_wet";
-                if (partials && hr > 0.) {
-                    // te = Tout for the sensible input. Differentiate mean
-                    // humidity, surface temperature, then condensate hr/(m L).
-                    const double m = kAirDensity*flow, drop = ts-result.coilTemp;
-                    const double cp = archenv::SPECIFIC_HEAT_WATER_VAPOR;
-                    const double L = archenv::vapor_latent_heat(tOut);
-                    const double H = archenv::vapor_enthalpy(result.coilTemp);
-                    const double sat = result.coilTemp > -80. ?
-                        archenv::absolute_humidity_slope(result.coilTemp,100.) : 0.;
-                    const double removal = hr/(m*L);
-                    auto derivative = [&](double di, double dout, double dx, double dm, double de) {
-                        const double ds = .5*(dx+de);
-                        const double dkOverK = .037*dm/(m*kx);
-                        const double dc = .5*(di+dout) - drop*(dm/m + (di-dout)/(tIn-tOut)
-                            - dkOverK - kx*cp*ds/alpha);
-                        return dx - removal*(cp*dc/H + dkOverK + (ds-sat*dc)/(xs-result.coilX)
-                            + archenv::LATENT_HEAT_VAPORIZATION_T_COEFF*dout/L - dm/m);
-                    };
-                    const double deOut = xe < xIn && te > -80. ?
-                        archenv::absolute_humidity_slope(te,100.) : 0.;
-                    *partials = {derivative(1,0,0,0,0), derivative(0,1,0,0,deOut),
-                                 derivative(0,0,1,0,xe == xIn), derivative(0,0,0,1,0)};
-                }
-            }
-        }
-    } else if (latentMethod == "bf") {
-        const double flow = std::abs(airFlowRate);
-        result.effectiveBypassFactor = effectiveBypassFactor(nodeProps, flow);
-        const double contact = 1.0 - result.effectiveBypassFactor;
-        // Integrate heat and water transfer through ONE uniform-temperature
-        // surface. Lewis relation gives the same contact effectiveness for T
-        // and x; no guessed outlet humidity or arithmetic-mean overshoot.
-        const double effectiveness = std::max(contact, 1e-12);
-        result.coilTemp = tIn - (tIn-tOut) / effectiveness;
-        // Capacity trials can request physically unreachable coil temperatures.
-        // Keep psychrometrics finite; the shared coil-floor search bounds the
-        // accepted solution, rather than hiding the infeasible temperature.
-        result.coilX = std::max(0.0, archenv::absolute_humidity(
-            std::max(-80.0, result.coilTemp), 100.0));
-        result.supplyX = std::min(xIn, xIn + contact * (result.coilX-xIn));
-        if (partials && result.coilX < xIn) {
-            const double bf = result.effectiveBypassFactor;
-            const double db = bf > 0. && referenceFlow(nodeProps) &&
-                nodeProps.ac_spec.value("bf_flow_correction",true)
-                ? -bf*std::log(bf)/(kAirDensity*flow) : 0.;
-            const double slope = result.coilTemp > -80. ?
-                archenv::absolute_humidity_slope(result.coilTemp,100.) : 0.;
-            const double dTemp = contact > 1e-12 ? -(tIn-tOut)*db/(contact*contact) : 0.;
-            *partials = {contact*slope*(1.-1./effectiveness),contact*slope/effectiveness,
-                         bf,db*(xIn-result.coilX)+contact*slope*dTemp};
-        }
-        result.regime = latentMethod == "bf" ? "bypass_factor" :
-            (result.coilX < xIn ? "coil_wet" : "coil_dry_or_inactive");
-    } else {
-        applyRh95();
     }
-
     return finishCooling();
 }
 

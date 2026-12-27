@@ -86,6 +86,7 @@ def test_annual_ac4_modes(monkeypatch, solver_workdir, capsys, rooms):
         stats = out.get("metrics", {}).get("auto_hvac", {})
         if mode == "auto_hvac":
             assert stats["steps"] == 8760
+            assert stats["final_coupled"] + stats["final_sequential"] == stats["steps"]
             assert stats["newton_attempted"] == stats["newton_accepted"] + stats["fallback"]
             assert sum(sum(row.values()) for row in stats["by_state"].values()) == 8760
             report(case=name, decisions=stats["by_state"])

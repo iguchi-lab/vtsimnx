@@ -548,7 +548,7 @@ def test_reduced_ptx_hrv_without_pressure_keeps_sequential(summer, solver_workdi
         return files, read_solver_log(path, out)
 
     base, _ = run("base_hrv_fixed")
-    monkeypatch.setenv("VTSIMNX_BETA_MOIST_PT", "newton_moist_repeat")
+    monkeypatch.setenv("VTSIMNX_BETA_MOIST_PT", "newton_moist_coupled")
     head, log = run("passive_pt_hrv_fixed")
     assert "[beta-coupling] newton_moist_coupled" not in log
     assert head == base

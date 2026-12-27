@@ -137,4 +137,4 @@ def test_fan_coordinate_seed_without_ceres(solver_workdir,size,seed,floating):
         rounding[:,v]+=ulp
         assert np.max(abs(actual-target))<1e-7
     assert np.all(abs(balance[:,1:-2])<=TOL+rounding[:,1:-2])
-    assert out["metrics"]["pressure_ceres_calls"]==0
+    assert out["metrics"]["pressure_solver"] == "native"

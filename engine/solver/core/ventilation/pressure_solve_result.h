@@ -17,9 +17,6 @@ struct PressureSolveResult {
     ventilation::BalanceMetrics metrics{};
     // "primary" / "mixed_opening" / "fixed_pressure" / ""（未収束など）
     std::string method;
-    // Legacy diagnostic names remain readable; Ceres is no longer a solver.
-    static constexpr int ceresIterations = 0;
-    static constexpr std::size_t ceresCalls = 0;
     bool usedFallback = false;
     // 自前 Newton を試したか・それで受理したか・その反復回数
     bool newtonAttempted = false;

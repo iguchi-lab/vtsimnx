@@ -19,10 +19,9 @@ def test_dry_default_newton_vs_sequential(solver_workdir, monkeypatch, dt, balan
 
 @pytest.mark.parametrize("dt", [60, 3600])
 @pytest.mark.parametrize("balance", ["volume", "mass"])
-@pytest.mark.parametrize("seed_mode", ["newton", "picard", "anderson"])
-def test_legacy_warm_start_aliases(solver_workdir, monkeypatch, dt, balance, seed_mode):
+def test_newton_warm_start(solver_workdir, monkeypatch, dt, balance):
     _check_non_hvac(solver_workdir, monkeypatch, dt, balance, humidity=False,
-                    seed_mode=seed_mode)
+                    seed_mode="newton")
 
 
 @pytest.mark.parametrize("dt", [60, 300, 600, 3600])
@@ -36,7 +35,7 @@ def test_humidity_solver_selection(solver_workdir, monkeypatch, dt, balance, ent
 @pytest.mark.parametrize("balance", ["volume", "mass"])
 def test_moist_newton_vs_sequential(solver_workdir, monkeypatch, dt, balance):
     _check_non_hvac(solver_workdir, monkeypatch, dt, balance, humidity=True, enthalpy=True,
-                    moist_trial="newton_moist_repeat")
+                    moist_trial="newton_moist_coupled")
 
 
 @pytest.mark.parametrize("dt", [60, 300, 600, 3600])
@@ -264,7 +263,7 @@ def _check_non_hvac(solver_workdir, monkeypatch, dt, balance, humidity, enthalpy
 
     def solve(mode):
         monkeypatch.setenv("VTSIMNX_BETA_MOIST_PT", "0")
-        if mode in ("newton_moist_repeat", "newton_moist_coupled"):
+        if mode == "newton_moist_coupled":
             monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
             monkeypatch.setenv("VTSIMNX_BETA_MOIST_PT", mode)
         elif mode is None:
@@ -490,7 +489,7 @@ def test_moist_newton_stagnant_and_unsupported_rows(solver_workdir, monkeypatch,
         return data, read_solver_log(path, out)
 
     ref, _ = run("0")
-    trial, log = run("newton_moist_repeat")
+    trial, log = run("newton_moist_coupled")
     if case == "moist_density_isolated":
         assert "[beta-coupling] newton_moist_coupled accepted=1" in log
         for actual, expected in zip(trial, ref):
@@ -544,7 +543,7 @@ def test_moist_newton_direct_return_fallback(solver_workdir, monkeypatch, dt):
         return data, read_solver_log(path, out)
 
     ref, _ = run("0")
-    for mode, independent in [(None, False), ("newton_moist_repeat", False), ("newton_moist_repeat", True)]:
+    for mode, independent in [(None, False), ("newton_moist_coupled", False), ("newton_moist_coupled", True)]:
         trial, log = run(mode, independent)
         assert "[beta-coupling] newton_moist_coupled accepted=0" in log
         assert "rejection=moist_ineligible" in log
@@ -1006,7 +1005,7 @@ def test_passive_moist_pt_duct_hrv_policy(solver_workdir, monkeypatch, operation
         return files, read_solver_log(path, out), lambda field,key:read_series(path,out,field,key)
 
     base, _, ref = run("base_duct_hrv")
-    monkeypatch.setenv("VTSIMNX_BETA_MOIST_PT", "newton_moist_repeat")
+    monkeypatch.setenv("VTSIMNX_BETA_MOIST_PT", "newton_moist_coupled")
     head, log, series = run("passive_pt_duct_hrv")
     # Heating and cooling share the noncondensing recovery rows.
     # Require an accepted trial and stable start/stop behavior; the detailed

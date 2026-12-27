@@ -321,7 +321,7 @@ builder 入力 (`config`) を受け取り、solver 実行結果を**同期**で�
 | `pressure_newton_accepted`、`pressure_newton_iterations` | 自作の解法で受理した回数、反復回数 |
 | `pressure_fallback_count` | 集約などの代替解法を使った回数 |
 | `pressure_wind_continuation_attempts`、`_accepted` | 風圧継続の試行と採用の回数 |
-| `pressure_ceres_*`、`pressure_newton_to_ceres` | 旧版との比較用。Ceres を撤去したため常に 0 |
+| `pressure_solver` | 圧力計算の実装（`native`）。旧 `pressure_ceres_*` と `pressure_newton_to_ceres` は出力終了 |
 | `thermal_full_builds`、`thermal_rhs_only_builds` | 熱の行列を組み直した回数、右辺だけを更新した回数 |
 | `humidity_pattern_analyzes`、`humidity_factorizes` | 湿気の行列の構造解析と数値分解の回数 |
 | `humidity_rhs_only_solves`、`humidity_solution_reuse` | 分解を再利用した回数、解をそのまま再利用した回数 |
