@@ -81,8 +81,11 @@ void build(ThermalNetwork& net) {
     addConductance(net, "W1_c-W1", "W1_c", "W1", 40.0, "capacity");
     addConductance(net, "R1_c-R1", "R1_c", "R1", 10.0, "capacity");
     auto gain = edge("solar", "heat_generation", "OUT", "W2");
-    gain.current_heat_generation = 35.0;
+    gain.current_heat_generation = 0.0;
     net.addEdge(gain);
+    // Interleave a second boundary term with a scheduled gain. Cached
+    // builds must follow the full assembly order even for parallel edges.
+    addConductance(net, "W2-OUT-b", "W2", "OUT", 1.1);
     addConductance(net, "W3-W1", "W3", "W1", 1.2);
     for (const auto& [id, s, t, q] : std::vector<std::tuple<std::string, std::string, std::string, double>>{
              {"a1", "OUT", "R1", 0.01}, {"a2", "R1", "R2", 0.02}, {"a3", "R2", "OUT", 0.01},
@@ -117,6 +120,13 @@ void run(bool moist, bool condensed = false) {
     std::ostringstream log;
     const std::vector<std::pair<std::string, std::function<void()>>> steps = {
         {"first", [] {}},
+        {"gain zero", [&] {
+            node("OUT").current_t = 3.27;
+            node("AC").current_pre_temp = 23.1;
+            edgeById(net, "solar").current_heat_generation = 0.; }},
+        {"gain restored", [&] {
+            node("OUT").current_t = 10.4;
+            edgeById(net, "solar").current_heat_generation = 93.7; }},
         {"flow", [&] { edgeById(net, "a1").flow_rate = 0.013; edgeById(net, "a3").flow_rate = 0.013; }},
         {"reverse flow", [&] { edgeById(net, "a2").flow_rate = -0.004; }},
         {"known temperatures and gains", [&] {
@@ -131,6 +141,9 @@ void run(bool moist, bool condensed = false) {
         {"conduction edge enabled again", [&] { edgeById(net, "W2-W3").current_enabled = true; }},
         {"aircon off", [&] { node("AC").on = false;
             reused.invalidateFor(ThermalChange::AirconValues); }},
+        {"off gain", [&] {
+            node("R1").heat_source = 55.;
+            node("R1_c").current_t = 19.65; }},
         {"advection edge enabled, humidity", [&] {
             edgeById(net, "a2").current_enabled = true;
             node("R1").current_x = 0.011; }},
@@ -142,12 +155,15 @@ void run(bool moist, bool condensed = false) {
     };
     for (const auto& [label, change] : steps) {
         const auto oldSchur = reused.schur;
+        const auto oldRhs = reused.stats.rhsOnlyBuild;
         change();
         constants.useCondensedThermal = condensed;
         std::vector<double> before;
         for (auto v : g.vertices()) before.push_back(g[v].current_t);
         ThermalSolverLinearDirect::solveTemperaturesLinearDirect(net, constants, log, reused);
         expectTrue((net.getLastThermalMethod() == "Schur") == condensed, mode + label + ": method");
+        if (!condensed && (label == "gain zero" || label == "gain restored" || label == "off gain"))
+            expectTrue(reused.stats.rhsOnlyBuild == oldRhs + 1, mode + label + ": reused factorization");
         if (condensed && (label == "aircon off" || label == "aircon on"))
             expectTrue(oldSchur && reused.schur == oldSchur, mode + label + ": wall factors retained");
         if (condensed && label == "conductance changed with notice")

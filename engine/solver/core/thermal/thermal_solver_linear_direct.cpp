@@ -701,8 +701,7 @@ void solveTemperaturesLinearDirect(ThermalNetwork& network,
     if (canReuseFactorization) {
         if (ctx.topology.rhsCoeffSig != coeffSig ||
             ctx.topology.fixedRowAirconVertex.size() != n ||
-            ctx.topology.knownTermsByRow.size() != n ||
-            ctx.topology.moistConstRhsByRow.size() != n) {
+            ctx.topology.rhs.begin.size() != n + 1) {
             ++ctx.stats.rhsPrecomputeRebuild;
             detail::rebuildRhsPrecomputeForCoeffSig(graph, ctx.topology, coeffSig);
         }

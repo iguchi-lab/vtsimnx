@@ -33,38 +33,20 @@ bool rowHasConstantCoefficients(const Graph& graph, const TopologyCache& topo, V
 // 組立済みの system から、係数が一定の行と、その右辺の項（通常の組立と同じ順序）を控える。
 void captureConstantRows(const Graph& graph, const TopologyCache& topo, std::uint64_t enableSig,
                          LinearSystem& system) {
-    using RhsTerm = ConstantRowPlan::RhsTerm;
     const size_t n = topo.parameterIndexToVertex.size();
     auto& plan = system.constantRows;
     plan.isConstant.assign(n, 0);
     plan.diagonal.assign(n, 0.0);
-    plan.termBegin.assign(n + 1, 0);
-    plan.rhsTerms.clear();
+    plan.rhs.reset(n);
     for (size_t i = 0; i < n; ++i) {
         const Vertex v = topo.parameterIndexToVertex[i];
         // 係数がすべて 0 の行は、拘束なしの判定を毎回やり直すので控えない。
         if (!system.unconstrainedRows[i] && rowHasConstantCoefficients(graph, topo, v) &&
             std::any_of(system.A[i].begin(), system.A[i].end(), [](double a) { return a != 0.0; })) {
             plan.isConstant[i] = 1;
-            for (auto edge : topo.incidentEdges[static_cast<size_t>(v)]) {
-                const auto& ep = graph[edge];
-                if (!thermal_edge_physics::isActive(ep)) continue;
-                thermal_edge_physics::assembleTemperatureCoeffsAtNode(
-                    graph, edge, v, 1.0,
-                    [&](Vertex col, double coeff) {
-                        if (col == v) plan.diagonal[i] += coeff;
-                        if (topo.vertexToParameterIndex[static_cast<size_t>(col)] < 0)
-                            plan.rhsTerms.push_back({RhsTerm::Kind::KnownTemperature, coeff, col, edge});
-                    },
-                    &topo.moist);
-                const Vertex sv = graph.source(edge);
-                if (ep.getTypeCode() == EdgeProperties::TypeCode::HeatGeneration) {
-                    plan.rhsTerms.push_back({RhsTerm::Kind::HeatGeneration,
-                                             thermal_edge_physics::heatGenerationRhsSignAtNode(v, sv), v, edge});
-                }
-            }
+            plan.rhs.record(graph, topo, v, &plan.diagonal[i]);
         }
-        plan.termBegin[i + 1] = plan.rhsTerms.size();
+        plan.rhs.begin[i + 1] = plan.rhs.terms.size();
     }
     plan.balanceEdges.clear();
     plan.balanceEdges.reserve(static_cast<size_t>(graph.edgeCount()));
@@ -72,22 +54,6 @@ void captureConstantRows(const Graph& graph, const TopologyCache& topo, std::uin
     plan.enableSig = enableSig;
     plan.moistEnabled = topo.moist.enabled;
     plan.valid = true;
-}
-
-double constantRowRhs(const Graph& graph, const ConstantRowPlan& plan, size_t row, double b) {
-    using Kind = ConstantRowPlan::RhsTerm::Kind;
-    for (size_t k = plan.termBegin[row]; k < plan.termBegin[row + 1]; ++k) {
-        const auto& term = plan.rhsTerms[k];
-        switch (term.kind) {
-        case Kind::KnownTemperature:
-            b -= term.coeff * graph[term.vertex].current_t;
-            break;
-        case Kind::HeatGeneration:
-            b += term.coeff * graph[term.edge].current_heat_generation;
-            break;
-        }
-    }
-    return b;
 }
 
 } // namespace
@@ -98,69 +64,37 @@ void buildLinearSystemAbsoluteFast(const Graph& graph, const TopologyCache& topo
     auto& plan = system.constantRows;
     const bool reuseConstantRows = plan.matches(n, enableSig, topo.moist.enabled);
     system.unconstrainedRows.assign(n, false);
-    std::fill(system.b.begin(), system.b.end(), 0.0);
+    // Private neutral-load trials can use a different active set from
+    // the last factorization. Read the current graph without mutating topo.
     for (size_t i = 0; i < n; ++i) {
-        if (!(reuseConstantRows && plan.isConstant[i])) std::fill(system.A[i].begin(), system.A[i].end(), 0.0);
-    }
-
-    std::vector<uint8_t> isFixedRow(n, 0);
-    std::vector<double> fixedTemp(n, 0.0);
-    for (size_t i = 0; i < n; ++i) {
-        Vertex v = topo.parameterIndexToVertex[i];
-        for (auto v_ac : topo.airconBySetVertex[static_cast<size_t>(v)]) {
-            if (graph[v_ac].on) {
-                isFixedRow[i] = 1;
-                fixedTemp[i] = graph[v_ac].current_pre_temp;
-                break;
-            }
-        }
-    }
-
-    auto addCoeffOrKnownToB = [&](size_t row, const TopologyCache::RowIndexMap& rowMap, Vertex colVertex, double aCoeff) {
-        int colIdx = topo.vertexToParameterIndex[static_cast<size_t>(colVertex)];
-        if (colIdx >= 0) {
-            int local = rowMap.get(colIdx);
-            if (local >= 0) system.addCoefficientLocal(row, local, aCoeff);
-        } else {
-            system.b[row] -= aCoeff * graph[colVertex].current_t;
-        }
-    };
-
-    auto processNodeNet = [&](size_t row, const TopologyCache::RowIndexMap& rowMap, Vertex v, double f) {
-        for (auto edge : topo.incidentEdges[static_cast<size_t>(v)]) {
-            thermal_edge_physics::assembleEdgeAtNode(
-                graph,
-                edge,
-                v,
-                f,
-                [&](Vertex col, double aCoeff) { addCoeffOrKnownToB(row, rowMap, col, aCoeff); },
-                [&](double delta) { system.b[row] += delta; },
-                &topo.moist);
-        }
-    };
-
-    for (size_t i = 0; i < n; ++i) {
-        if (isFixedRow[i]) {
-            system.b[i] = fixedTemp[i];
-            int local = topo.rowIndexMaps[i].get(static_cast<int>(i));
-            if (local >= 0) system.A[i][static_cast<size_t>(local)] = 1.0;
-            continue;
-        }
-
-        Vertex v = topo.parameterIndexToVertex[i];
-        const Vertex balance = balanceVertex(graph, topo, v);
-        system.b[i] += thermal_edge_physics::heatSourceToRhs(graph[balance].heat_source);
+        const Vertex v = topo.parameterIndexToVertex[i];
         if (reuseConstantRows && plan.isConstant[i]) {
-            system.b[i] = constantRowRhs(graph, plan, i, system.b[i]);
+            system.b[i] = plan.rhs.evaluate(graph, i, thermal_edge_physics::heatSourceToRhs(graph[v].heat_source));
             continue;
         }
-
+        std::fill(system.A[i].begin(), system.A[i].end(), 0.0);
+        const auto& rowMap = topo.rowIndexMaps[i];
+        const Vertex ac = activeSetpointAircon(graph, topo, v);
+        if (ac != std::numeric_limits<Vertex>::max()) {
+            system.b[i] = graph[ac].current_pre_temp;
+            system.addCoefficientLocal(i, rowMap.get(static_cast<int>(i)), 1.);
+            continue;
+        }
+        const Vertex balance = balanceVertex(graph, topo, v);
+        system.b[i] = thermal_edge_physics::heatSourceToRhs(graph[balance].heat_source);
+        const auto add = [&](Vertex col, double coeff) {
+            const int j = topo.vertexToParameterIndex[col];
+            if (j < 0) system.b[i] -= coeff * graph[col].current_t;
+            else system.addCoefficientLocal(i, rowMap.get(j), coeff);
+        };
         if (!topo.vapourOnly.empty()) {
             const auto& term = topo.vapourOnly[balance];
-            addCoeffOrKnownToB(i, topo.rowIndexMaps[i], balance, -term.slope);
+            add(balance, -term.slope);
             system.b[i] -= term.previousW;
         }
-        processNodeNet(i, topo.rowIndexMaps[i], balance, 1.0);
+        for (Edge edge : topo.incidentEdges[balance])
+            thermal_edge_physics::assembleEdgeAtNode(graph, edge, balance, 1., add,
+                [&](double delta) { system.b[i] += delta; }, &topo.moist);
     }
     // A zero-volume plenum disconnected by a stopped fan has no temperature
     // equation. Retaining its last temperature is a gauge, not added heat.
