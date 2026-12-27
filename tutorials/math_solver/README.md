@@ -6,18 +6,26 @@
 
 ## 教材
 
+第0章〜第7章の全8章に対応します。第1〜4章を順に学ぶ場合は教材02（Newton法）→03（Gauss–Newton法・LM法）→04（PTX行列）→01（MCP）の順に進みます。
+
 | 番号 | 教材 | 学ぶこと | Colab |
 |---|---|---|---|
+| 00 | [数学の準備](00_basics.ipynb) | 開口流量の一次近似、二室の熱収支、固有値と条件数を調べる | [開く](https://colab.research.google.com/github/iguchi-lab/vtsimnx/blob/main/tutorials/math_solver/00_basics.ipynb) |
 | 01 | [二室の熱回路で学ぶ空調MCP](01_two_room_mcp.ipynb) | 温度感度行列と射影残差のJacobianを導き、半平滑Newton法と座標更新法の各反復・熱流・熱収支・計算時間を比べる | [開く](https://colab.research.google.com/github/iguchi-lab/vtsimnx/blob/main/tutorials/math_solver/01_two_room_mcp.ipynb) |
 | 02 | [Newton法：接線・Jacobian・直線探索・収束性](02_newton.ipynb) | 一室・二室の流量収支から更新式を導き、接線・2次収束・Armijo条件・初期値と失敗例を数値と図で確認する | [開く](https://colab.research.google.com/github/iguchi-lab/vtsimnx/blob/main/tutorials/math_solver/02_newton.ipynb) |
 | 03 | [Gauss–Newton法・LM法：最小二乗・QR・減衰・圧力の基準](03_gauss_newton_lm.ipynb) | 接続行列から残差とJacobianを導き、QR・減衰・試行の採否・ゲージ・最小二乗と物理合否を比較する | [開く](https://colab.research.google.com/github/iguchi-lab/vtsimnx/blob/main/tutorials/math_solver/03_gauss_newton_lm.ipynb) |
 | 04 | [PTX行列](04_ptx.ipynb) | 一室の温度差換気でNewton法と逐次法を比較し、壁温・絶対湿度の消去を検算する | [開く](https://colab.research.google.com/github/iguchi-lab/vtsimnx/blob/main/tutorials/math_solver/04_ptx.ipynb) |
 | 05 | [線形方程式](05_linear_algebra.ipynb) | 熱・湿気の行列を組み立て、分解・縮約・応答と反復収束を検算する | [開く](https://colab.research.google.com/github/iguchi-lab/vtsimnx/blob/main/tutorials/math_solver/05_linear_algebra.ipynb) |
 | 06 | [反復法と一次元の求根](06_fixed_point.ipynb) | 緩和と収束予測、室圧の求根、ファンの周期的な往復を調べる | [開く](https://colab.research.google.com/github/iguchi-lab/vtsimnx/blob/main/tutorials/math_solver/06_fixed_point.ipynb) |
+| 07 | [時間積分](07_time_integration.ipynb) | 後退Euler法の刻み幅と精度、濃度の行列指数とKrylov法を比較する | [開く](https://colab.research.google.com/github/iguchi-lab/vtsimnx/blob/main/tutorials/math_solver/07_time_integration.ipynb) |
 
 教材01は外気温・室間熱コンダクタンス・暖冷房能力、教材02は外気側圧力・開口面積・密度・初期室圧、教材03はそれらとLMの初期減衰、教材04は発熱と初期温度、教材05は室間熱コンダクタンス、教材06は初期温度と緩和係数を変更できます。パラメータセルの編集で条件を変えられます。教材01は任意のスライダー操作にも対応しています。表・図・実行検証結果を保存しているので、再計算前にも内容を読めます。
 
 ## 対応する数学解説
+
+### 教材00：数学の準備
+
+[第0章](../../docs/math/00_basics.md)に対応します。開口流量の一次近似、二室の熱収支、固有値と条件数を調べる実験です。
 
 ### 教材01：二室MCP
 
@@ -50,6 +58,10 @@
 
 [第6章](../../docs/math/06_fixed_point.md)の§1〜5に対応します。温度差換気の反復と室圧の求根を追い、収束する振動と周期的な往復を比較します。
 
+### 教材07：時間積分
+
+[第7章](../../docs/math/07_time_integration.md)に対応します。後退Euler法の刻み幅と精度、濃度の行列指数とKrylov法を比較する実験です。
+
 ## 実行方法
 
 ColabのCPUランタイムで「すべてのセルを実行」してください。**vtsimNX本体、engine、APIキー、気象ファイル、Driveのマウントは不要**です。科学計算にはNumPy、SciPy、pandas、Matplotlib、IPythonを使います。スライダー用のipywidgetsがなくても、パラメータセルの編集で同じ実験ができます。
@@ -62,6 +74,10 @@ python -m jupyterlab
 ```
 
 ## 検証と適用範囲
+
+### 教材00：数学の準備
+
+2026年12月27日にPythonで全5コードセルを実行し、図3枚を保存しました。Colabブラウザ実行は未確認です。[検証記録](00_basics_validation.json)
 
 ### 教材01：二室MCP
 
@@ -104,3 +120,7 @@ python -m jupyterlab
 ### 教材06：反復法と一次元の求根
 
 2026年12月27日にPythonで全7コードセルを実行し、図5枚を保存しました。初期温度6条件×緩和係数5条件と、室圧の3解法を検証しました。Colabブラウザ実行は未確認です。[検証記録](06_fixed_point_validation.json)
+
+### 教材07：時間積分
+
+2026年12月27日にPythonで全6コードセルを実行し、図4枚を保存しました。Colabブラウザ実行は未確認です。[検証記録](07_time_integration_validation.json)
