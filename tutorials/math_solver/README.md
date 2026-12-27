@@ -12,8 +12,9 @@
 | 02 | [Newton法：接線・Jacobian・直線探索・収束性](02_newton.ipynb) | 一室・二室の流量収支から更新式を導き、接線・2次収束・Armijo条件・初期値と失敗例を数値と図で確認する | [開く](https://colab.research.google.com/github/iguchi-lab/vtsimnx/blob/main/tutorials/math_solver/02_newton.ipynb) |
 | 03 | [Gauss–Newton法・LM法：最小二乗・QR・減衰・圧力の基準](03_gauss_newton_lm.ipynb) | 接続行列から残差とJacobianを導き、QR・減衰・試行の採否・ゲージ・最小二乗と物理合否を比較する | [開く](https://colab.research.google.com/github/iguchi-lab/vtsimnx/blob/main/tutorials/math_solver/03_gauss_newton_lm.ipynb) |
 | 04 | [PTX行列](04_ptx.ipynb) | 一室の温度差換気でNewton法と逐次法を比較し、壁温・絶対湿度の消去を検算する | [開く](https://colab.research.google.com/github/iguchi-lab/vtsimnx/blob/main/tutorials/math_solver/04_ptx.ipynb) |
+| 05 | [線形方程式](05_linear_algebra.ipynb) | 熱・湿気の行列を組み立て、分解・縮約・応答と反復収束を検算する | [開く](https://colab.research.google.com/github/iguchi-lab/vtsimnx/blob/main/tutorials/math_solver/05_linear_algebra.ipynb) |
 
-教材01は外気温・室間熱コンダクタンス・暖冷房能力、教材02は外気側圧力・開口面積・密度・初期室圧、教材03はそれらとLMの初期減衰、教材04は発熱と初期温度を変更できます。パラメータセルの編集で条件を変えられます。教材01は任意のスライダー操作にも対応しています。表・図・実行検証結果を保存しているので、再計算前にも内容を読めます。
+教材01は外気温・室間熱コンダクタンス・暖冷房能力、教材02は外気側圧力・開口面積・密度・初期室圧、教材03はそれらとLMの初期減衰、教材04は発熱と初期温度、教材05は室間熱コンダクタンスを変更できます。パラメータセルの編集で条件を変えられます。教材01は任意のスライダー操作にも対応しています。表・図・実行検証結果を保存しているので、再計算前にも内容を読めます。
 
 ## 対応する数学解説
 
@@ -39,6 +40,10 @@
 ### 教材04：PTX行列
 
 [第3章](../../docs/math/03_ptx.md)の§1〜5に対応します。後半では顕熱と湿り空気の行列を比較し、縮約後に壁温と絶対湿度を復元します。
+
+### 教材05：線形方程式
+
+[第5章](../../docs/math/05_linear_algebra.md)の§1〜7に対応します。直接法の解を基準に、Jacobi法の収束率と条件数の影響を確かめます。
 
 ## 実行方法
 
@@ -86,3 +91,7 @@ python -m jupyterlab
 ### 教材04：PTX行列
 
 2026年12月27日にPythonで全7コードセルを実行し、図5枚を保存しました。発熱5条件×初期温度6条件×2解法を二分法と照合し、顕熱・湿り空気の縮約前後の反復を比較しました。Colabブラウザ実行は未確認です。[検証記録](04_ptx_validation.json)
+
+### 教材05：線形方程式
+
+2026年12月27日にPythonで全8コードセルを実行し、図5枚を保存しました。負荷21条件の応答と室間熱コンダクタンス6条件の反復を照合しました。Colabブラウザ実行は未確認です。[検証記録](05_linear_algebra_validation.json)
