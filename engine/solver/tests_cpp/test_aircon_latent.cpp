@@ -183,14 +183,14 @@ void testCoilWaterResponseAndRoot() {
             }
             const double ref=(lo+hi)/2.;
             const auto first=coil(x0);
-            const auto root=solveCoilWaterRoot(ac,12.,s0,x0,response->gain,first,coil,
+            const auto root=coilWaterEquilibrium(ac,12.,s0,x0,response->gain,first,coil,
                                               [](double){return true;});
             expectTrue(root.has_value(),"wet scalar intersection: "+method);
             if (!root) continue;
             expectNear(root->supply,ref,2e-12,"shared coil root vs independent bisection");
             const double returnX=(capacity/dt*xn+mass*root->supply)/(capacity/dt+mass);
             expectNear(root->removal,mass*(returnX-root->supply),1e-12,"root conserves water");
-            const auto rejected=solveCoilWaterRoot(ac,12.,s0,x0,response->gain,first,coil,
+            const auto rejected=coilWaterEquilibrium(ac,12.,s0,x0,response->gain,first,coil,
                                                   [](double){return false;});
             expectTrue(!rejected,"network acceptance may reject a valid scalar root");
         }

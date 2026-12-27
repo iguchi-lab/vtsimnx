@@ -97,11 +97,38 @@ inline std::optional<CoilWaterResponse> coilWaterResponse(
     return CoilWaterResponse{std::move(response), scale, gain};
 }
 
+inline bool validWetSupply(const aircon::latent::LatentProcessResult& loads,
+                           double outlet, double supply) {
+    return loads.condensationRateKgPerS>0. && std::isfinite(loads.coilTemp) &&
+           aircon::latent::unsaturatedBeforeAndAfterSerialization(outlet,supply);
+}
+
 // Solve F(s) = coil(x_return(s)).supplyX - s. The original forward
 // equipment law owns the surface temperature, saturation and condensate.
 // The caller supplies additional acceptance checks for its physical network.
 template<class Coil, class Validate>
 std::optional<CoilBoundary> solveCoilWaterRoot(Vertex ac, double outlet,
+        double s0, double x0, double gain, double s,
+        Coil coil, Validate validate) {
+    for (int k=0;k<8;++k) {
+        const double x=x0+gain*(s-s0);
+        if (!(s>=0. && x>s)) return {};
+        aircon::latent::CoilPartials d;
+        const auto loads=coil(x,&d);
+        const double f=loads.supplyX-s;
+        if (std::abs(f)<=1e-12 && validWetSupply(loads,outlet,s)) {
+            if (!validate(s)) return {};
+            return CoilBoundary{ac,s,loads.condensationRateKgPerS};
+        }
+        const double slope=1.-gain*d.dInX;
+        if (!(slope>0. && std::isfinite(slope))) return {};
+        s+=f/slope;
+    }
+    return {};
+}
+
+template<class Coil, class Validate>
+std::optional<CoilBoundary> coilWaterEquilibrium(Vertex ac, double outlet,
         double s0, double x0, double gain, const aircon::latent::LatentProcessResult& first,
         Coil coil, Validate validate) {
     // A retained wet boundary can depress the return humidity. Start
@@ -115,22 +142,7 @@ std::optional<CoilBoundary> solveCoilWaterRoot(Vertex ac, double outlet,
             return CoilBoundary{ac,dry,0.};
         s=trial.supplyX;
     }
-    for (int k=0;k<8;++k) {
-        const double x=x0+gain*(s-s0);
-        if (!(s>=0. && x>s)) return {};
-        aircon::latent::CoilPartials d;
-        const auto loads=coil(x,&d);
-        const double f=loads.supplyX-s;
-        if (std::abs(f)<=1e-12 && loads.condensationRateKgPerS>0. &&
-            std::isfinite(loads.coilTemp) && aircon::latent::unsaturatedBeforeAndAfterSerialization(outlet,s)) {
-            if (!validate(s)) return {};
-            return CoilBoundary{ac,s,loads.condensationRateKgPerS};
-        }
-        const double slope=1.-gain*d.dInX;
-        if (!(slope>0.) || !std::isfinite(slope)) return {};
-        s+=f/slope;
-    }
-    return {};
+    return solveCoilWaterRoot(ac,outlet,s0,x0,gain,s,coil,validate);
 }
 
 inline bool validCoilReturn(const Graph& graph, const HumidityNetworkTerms& terms,
@@ -158,7 +170,7 @@ inline std::optional<CoilBoundary> coolingCoilBoundary(
     if (dry ? ctx.rowIndex(ac) >= 0 : std::abs(first.supplyX - s0) <= 1e-11) return {};
     const auto response = coilWaterResponse(graph,terms,ctx,ac,inlet,constants.timestep,backsolve);
     if (!response) return {};
-    return solveCoilWaterRoot(ac,n.current_t,s0,x0,response->gain,first,coil,[&](double supply) {
+    return coilWaterEquilibrium(ac,n.current_t,s0,x0,response->gain,first,coil,[&](double supply) {
         return validWetCoilOutlets(graph,terms,ctx,ac,response->response,response->scale,supply-s0);
     });
 }
