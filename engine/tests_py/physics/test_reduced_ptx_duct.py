@@ -11,7 +11,7 @@ from .helpers import assert_artifact_no_nan_inf, read_series, read_solver_log, r
 pytestmark = [pytest.mark.physics, requires_solver]
 
 
-def duct_pair(raw, material, monkeypatch):
+def duct_pair(raw, material, monkeypatch, initial_pressures=None):
     from app.builder import build_config
     import app.solver_runner as sr
 
@@ -25,6 +25,9 @@ def duct_pair(raw, material, monkeypatch):
     cfg=build_config(raw,output_path=None,add_aircon=True,add_surface=False,
                      add_capacity=True,add_moisture_capacity=False)
     cfg["simulation"].setdefault("log",{})["verbosity"]=1
+    for node in cfg["nodes"]:
+        if initial_pressures and node["key"] in initial_pressures:
+            node["p"]=initial_pressures[node["key"]]
     if material is not None:
         next(n for n in cfg["nodes"] if n["key"]=="mat")["moisture_capacity"]=50.
 
@@ -79,7 +82,15 @@ def test_reduced_ptx_duct_cooling(dt,balance,method,recovery,material,solver_wor
     check_duct(dt, balance, recovery, material, monkeypatch, mode="COOLING", method=method)
 
 
-def check_duct(dt, balance, recovery, material, monkeypatch, *, mode, method):
+@pytest.mark.parametrize("balance", ["volume", "mass"])
+def test_fixed_duct_unbalanced_initial_pressure(balance, solver_workdir, monkeypatch):
+    # The initial pressures can make the discharge branch feed the coil.
+    # Re-establish the P block at fixed T/X before trying reduced PTX.
+    check_duct(3600,balance,None,None,monkeypatch,mode="COOLING",method="rh95",
+               initial_pressures={"return":0.,"supply":100.,"AC":0.})
+
+
+def check_duct(dt, balance, recovery, material, monkeypatch, *, mode, method, initial_pressures=None):
     """Compare against sequential calculation and reconstruct physical balances."""
     from tests_py.test_humidistat_fan_network import fan_case
 
@@ -115,9 +126,11 @@ def check_duct(dt, balance, recovery, material, monkeypatch, *, mode, method):
         raw["heat_recovery_vent"]=[dict(key="H",outdoor="outside",room="room",
                                            recovery=recovery,eta_t=.8,eta_x=eta_x,vol=.015)]
 
-    ref,s,log=duct_pair(raw,material,monkeypatch)
+    ref,s,log=duct_pair(raw,material,monkeypatch,initial_pressures)
     accepted=[line for line in log.splitlines() if "[beta-coupling] newton_moist_coupled accepted=1" in line]
     attempts=[line for line in log.splitlines() if "[beta-coupling] newton_moist_coupled accepted=" in line]
+    if initial_pressures:
+        assert attempts and "accepted=1" in attempts[0], attempts[:1]
     nx=(6 if recovery else 4) + int(material is not None)
     assert any("setpoints=1 " in line and f"xEliminated={nx} " in line and
                (not recovery or "recoveryRows=2 " in line) for line in accepted),"\n".join(attempts[-20:]) or log[-3000:]
