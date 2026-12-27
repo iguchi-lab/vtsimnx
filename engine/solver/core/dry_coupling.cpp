@@ -368,7 +368,7 @@ struct Model {
         // used by the sequential solve. The ordinary outer phase checks
         // still update the rates and reject a saturated candidate.
         water=std::make_unique<ReducedHumidity>(net,constants,existing);
-        if (constants.latentCouplingMode == 2) {
+        if (constants.latentCouplingActive()) {
             if (!applied || applied->size()!=count) return false;
             water->appliedPhaseHeat=applied;
         }

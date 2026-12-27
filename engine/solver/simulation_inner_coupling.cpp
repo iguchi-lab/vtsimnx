@@ -62,7 +62,6 @@ using detail::calculateTemperatureChangeByVertex;
 using detail::captureCouplingPrevState;
 using detail::composeHeatSourcesIntoGraph;
 using detail::evaluateInnerCoupling;
-using detail::humidityCouplingActive;
 using detail::logHumiditySolverNotConverged;
 using detail::logInnerCouplingConverged;
 using detail::logInnerCouplingDelta;
@@ -243,7 +242,7 @@ double trialTemperatureRelaxation(const InnerCouplingContext& ctx,
     // Keep damping through reversals until the boundary changes. Even
     // sub-tolerance humidity changes can move the density and pressure.
     const bool densityStall = ctx.constants.ventilationMoistDensity && ctx.constants.pressureCalc &&
-        humidityCouplingActive(ctx.constants) && coupledIter > 1 &&
+        ctx.constants.humidityCouplingActive() && coupledIter > 1 &&
         rawTemperatureChange > tol && rawTemperatureChange >= history.prevRawTemperatureChange;
     const bool persistent = history.humidityPending && history.oscillation.persistentCycle() &&
         coupledIter > detail::effectiveMaxCouplingIterations(ctx.constants) / 2;
@@ -725,8 +724,8 @@ void runInnerCoupling(InnerCouplingContext& ctx,
     const std::string meta(ctx.meta);
     const int outerLogIndex = toLogIndex1Based(outerIteration);
     auto* metrics = ctx.metrics;
-    const bool humidityActive = humidityCouplingActive(ctx.constants);
-    const bool latentActive = latentCouplingActive(ctx.constants);
+    const bool humidityActive = ctx.constants.humidityCouplingActive();
+    const bool latentActive = ctx.constants.latentCouplingActive();
     const bool hasRecovery = hrv::hasRecovery(ctx.thermal);
     const bool humidityDependentCapacity = capacityDependsOnHumidity(ctx);
     const std::size_t minCouplingIters = forceMinTwoCouplingIters ? 2 : 1;

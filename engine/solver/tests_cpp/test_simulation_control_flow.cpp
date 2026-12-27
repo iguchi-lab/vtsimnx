@@ -25,7 +25,6 @@ namespace {
 
 using simulation::AirconIterationAction;
 using simulation::decideAirconIterationAction;
-using simulation::LatentCouplingMode;
 using simulation::detail::CoupledDelta;
 using simulation::detail::InnerCouplingAction;
 using simulation::detail::InnerCouplingEval;
@@ -599,9 +598,9 @@ void testHumidityCouplingFlags() {
     auto c = baseConstants();
     c.humidityCalc = true;
     c.moistureCouplingEnabled = true;
-    expectTrue(simulation::detail::humidityCouplingActive(c), "humidity coupling ON");
+    expectTrue(c.humidityCouplingActive(), "humidity coupling ON");
     c.moistureCouplingEnabled = false;
-    expectTrue(!simulation::detail::humidityCouplingActive(c), "humidity coupling OFF");
+    expectTrue(!c.humidityCouplingActive(), "humidity coupling OFF");
 }
 
 void testAirconDecideActions() {
@@ -711,19 +710,28 @@ void testLatentCouplingActiveRequiresHumidity() {
     c.humidityCalc = true;
     c.temperatureCalc = true;
     c.moistureCouplingEnabled = true;
+    expectTrue(c.humidityCouplingActive() && !c.needsCoupledHumidity(),
+               "downstream humidity iteration does not require a PTX state");
+    c.ventilationMoistDensity = true;
+    expectTrue(c.needsCoupledHumidity(), "pressure depends on humidity with moist density");
     c.latentCouplingMode = 2;
-    expectTrue(simulation::latentCouplingActive(c), "latent active for from_phase_change");
+    expectTrue(c.latentCouplingActive(), "latent active for from_phase_change");
     c.humidityCalc = false;
-    expectTrue(!simulation::latentCouplingActive(c), "latent inactive when humidity off");
+    expectTrue(!c.latentCouplingActive(), "latent inactive when humidity off");
     c.humidityCalc = true;
     c.temperatureCalc = false;
-    expectTrue(!simulation::latentCouplingActive(c), "latent inactive when temperature off");
+    expectTrue(!c.latentCouplingActive(), "latent inactive when temperature off");
     c.temperatureCalc = true;
     c.moistureCouplingEnabled = false;
-    expectTrue(!simulation::latentCouplingActive(c), "latent inactive when moisture decoupled");
+    expectTrue(!c.latentCouplingActive(), "latent inactive when moisture decoupled");
     c.moistureCouplingEnabled = true;
     c.latentCouplingMode = 0;
-    expectTrue(!simulation::latentCouplingActive(c), "latent inactive when disabled");
+    expectTrue(!c.latentCouplingActive(), "latent inactive when disabled");
+    c.latentCouplingMode = 1;
+    bool rejected = false;
+    try { (void)c.latentCouplingActive(); }
+    catch (const std::invalid_argument&) { rejected = true; }
+    expectTrue(rejected, "removed latent mode cannot silently disable coupling");
 }
 
 void testEffectiveIterationFallback() {
