@@ -31,8 +31,15 @@ struct AutomaticTrial {
     bool enabled() const { return state != State::Disabled && state != State::SequentialRetry; }
     bool attempted() const { return state != State::Disabled && state != State::Ready; }
     bool accepted() const { return state == State::Accepted; }
-    void record(bool solved) {
-        if (state == State::Ready) state = solved ? State::Accepted : State::Rejected;
+    void record(bool solved, const char* reason = nullptr) {
+        if (state != State::Ready) return;
+        state = solved ? State::Accepted : State::Rejected;
+        rejection = solved ? nullptr : reason;
+    }
+    const char* outcome() const {
+        if (!attempted()) return "not_attempted";
+        if (accepted()) return "accepted";
+        return rejection ? rejection : "unknown_rejection";
     }
     void retryStep() {
         if (!attempted()) return;

@@ -98,6 +98,8 @@ VTSIMNX_BETA_COUPLING=auto_hvac ./vtsimnx_solver input.json output.json
 
 ## 出力
 
+空調機を含む温度計算では、顕熱方式と湿り空気方式のどちらでも `metrics.hvac_final` で最終求解方式を確認できます。完了した時刻（暖機と空調停止中を含む）ごとに、最後に圧力・温度を求めた方式を 1 回数えます。`steps` は `final_coupled`（同時求解）と `final_sequential`（逐次法）の合計です。棄却した候補や温度を再利用する水分更新では回数が増えません。最初から逐次法を選んだ時刻も `final_sequential` に含むため、この値から Newton 法の失敗数は求められません。
+
 `metrics.auto_hvac` は、`auto_hvac` で解法を選ぶ計算だけに出力します。縮約 PTX を使う湿り空気方式などの計算では省略するので、値がないことを「同時求解を使っていない」とは読みません。`steps` は完了時刻数、`sequential` は従来法を最初から選んだ回数です。Newton の選択・実試行・内側採用を、それぞれ `newton_selected`、`newton_attempted`、`newton_accepted` で示します。`fallback` は実試行と内側採用の差です。内側採用後にも外側で再計算することがあります。直前の連成求解が成功して発停または風量が変わった場合は、顕熱方式でも PT を再試行します。能力探索・吹出湿度だけの変更は対象外です。最終の圧力・温度求解を `final_coupled` と `final_sequential` に集計します。温度を再利用する水分更新は解法の変更に数えません。
 
 `by_state` の区分は `idle`、`single`、`multiple`、`duct`、`excluded` です。各区分に発生した項目だけを出力し、全項目の合計は `steps` に一致します。1 時刻で複数の検査に該当し得る場合、最初に候補を棄却した理由を記録します。

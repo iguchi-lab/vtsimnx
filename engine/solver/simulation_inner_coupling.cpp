@@ -408,9 +408,10 @@ bool tryCoupledPrediction(InnerCouplingContext& ctx, detail::InnerCouplingState&
                           beta_coupling::TrialMode mode, const SeparatedHeatSources& heatSources,
                           bool& controlOnly) {
     auto* trial = mode.automatic() ? ctx.automatic : nullptr;
+    const char* rejection = nullptr;
     const auto tryNewton = [&] {
         return beta_coupling::tryPrediction(ctx.ventilation, ctx.thermal, ctx.constants, ctx.logs, mode,
-            trial && !trial->attempted() ? &trial->rejection : nullptr, state.solveDuct,
+            &rejection, state.solveDuct,
             &ctx.refreshDuctLimit, &ctx.humidity, &heatSources.humidityLatent, &controlOnly);
     };
     bool solved = tryNewton();
@@ -420,7 +421,7 @@ bool tryCoupledPrediction(InnerCouplingContext& ctx, detail::InnerCouplingState&
         controlOnly = false;
         solved = tryNewton();
     }
-    if (trial) trial->record(solved);
+    if (trial) trial->record(solved, rejection);
     return solved;
 }
 
@@ -768,6 +769,7 @@ void runInnerCoupling(InnerCouplingContext& ctx,
         if (coupledIter == 1 && !mode.name.empty() && !mode.coupled() &&
             beta_coupling::tryPrediction(ctx.ventilation, ctx.thermal, ctx.constants, ctx.logs, mode)) {
             step = CoupledStepData{};
+            if (metrics) metrics->lastCoupled = true;
             return;
         }
         if (ctx.constants.ventilationMoistDensity && ctx.constants.pressureCalc)

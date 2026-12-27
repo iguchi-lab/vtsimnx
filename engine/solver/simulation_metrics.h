@@ -72,6 +72,21 @@ struct AutoBandProfile {
     }
 };
 
+// Count the accepted transport solve once, even if a timestep had several
+// boundary trials or ended with a humidity-only update.
+struct HvacSolveCounts {
+    std::size_t steps = 0, coupled = 0;
+
+    void record(bool lastCoupled) {
+        ++steps;
+        coupled += lastCoupled;
+    }
+
+    nlohmann::json toJson() const {
+        return {{"steps", steps}, {"final_coupled", coupled}, {"final_sequential", steps - coupled}};
+    }
+};
+
 // タイムステップ単位の連成・ソルバ計測。
 struct TimestepSolveMetrics {
     std::optional<AirconProfile> airconProfile;
@@ -108,9 +123,9 @@ struct TimestepSolveMetrics {
     std::size_t airconSupplyHumidityRecalc = 0;
     // AirconRecomputeReason の OR（タイムステップ内の外側反復をまたぐ）
     std::uint32_t airconRecomputeReasonsMask = 0;
-    std::size_t autoSteps = 0, autoSelected = 0, autoTrials = 0, autoAccepted = 0;
+    std::size_t autoSelected = 0, autoTrials = 0, autoAccepted = 0;
     bool lastCoupled = false;
-    std::size_t finalCoupledSteps = 0;
+    HvacSolveCounts hvacFinal, autoFinal;
     double pressureMs = 0.0;
     double thermalMs = 0.0;
     double humidityMs = 0.0;
@@ -187,12 +202,13 @@ struct TimestepSolveMetrics {
             {"off_outlet_retry_rejected", offOutletRetryRejected},
         };
         if (autoBand.steps) j["auto_band"] = autoBand.toJson();
-        if (autoSteps) {
-            j["auto_hvac"] = {{"steps", autoSteps}, {"sequential", autoSteps-autoSelected},
+        if (hvacFinal.steps) j["hvac_final"] = hvacFinal.toJson();
+        if (autoFinal.steps) {
+            auto& selection = j["auto_hvac"] = autoFinal.toJson();
+            selection.update({{"sequential", autoFinal.steps-autoSelected},
                               {"newton_selected", autoSelected}, {"newton_attempted", autoTrials},
                               {"newton_accepted", autoAccepted}, {"fallback", autoTrials-autoAccepted},
-                              {"final_coupled", finalCoupledSteps}, {"final_sequential", autoSteps-finalCoupledSteps},
-                              {"by_state", autoBreakdown}};
+                              {"by_state", autoBreakdown}});
         }
         if (solveTimesteps > 0) {
             j["outer_iterations_mean"] =

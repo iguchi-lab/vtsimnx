@@ -51,16 +51,19 @@ void testAutomaticTrial() {
     expectTrue(!trial.enabled() && !trial.attempted(), "unselected timestep");
     trial.state = Trial::State::Ready;
     const auto initial = trial;
-    trial.record(true);
-    trial.record(false);
+    trial.record(true, "discarded_fan_trial");
+    trial.record(false, "late_boundary");
+    expectTrue(!trial.rejection && std::string(trial.outcome()) == "accepted",
+               "fixed-fan success discards the failed fan reason");
     expectTrue(trial.enabled() && trial.accepted(), "boundary retry preserves first outcome");
     trial.retryStep();
     expectTrue(!trial.enabled() && trial.attempted() && !trial.accepted() &&
                trial.rejection && std::string(trial.rejection) == "timestep_retry",
                "discarded timestep uses sequential recovery");
     trial = initial;
-    trial.rejection = "rac_capacity";
-    trial.record(false);
+    trial.record(false, "rac_capacity");
+    trial.record(true);
+    expectTrue(std::string(trial.outcome()) == "rac_capacity", "retain the first failed selection");
     expectTrue(trial.enabled() && trial.attempted() && !trial.accepted(), "changed boundary remains eligible");
     trial.retryStep();
     expectTrue(!trial.enabled() && std::string(trial.rejection) == "rac_capacity",

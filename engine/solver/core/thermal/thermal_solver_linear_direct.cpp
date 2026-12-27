@@ -654,12 +654,14 @@ bool solveTemperatureResponse(const Graph& graph, DirectTSolverContext& ctx,
     std::ostringstream log;
     std::string method;
     bool reuse = saved.valid && !ctx.condensedMode && ctx.sparseLu.coeffSig == sig.combined();
+    // Reject forcing on a free row before replacing any input column.
+    for (std::size_t i = 0; i < n; ++i)
+        if (ctx.system.unconstrainedRows[i] && !(rhs.row(i).array() == 0.).all()) return false;
+    ThermalSchur::ReducedFactor factor;
     for (Eigen::Index j = 0; j < rhs.cols(); ++j) {
         const Eigen::VectorXd b = rhs.col(j);
-        for (std::size_t i = 0; i < n; ++i)
-            if (ctx.system.unconstrainedRows[i] && b[i] != 0.) return false;
         const ResponseSystem system{ctx.system.A, ctx.system.colIndices, b};
-        if (!ctx.condensedMode || !ctx.schur->solve(system, x, tolerance)) {
+        if (!ctx.condensedMode || !ctx.schur->solveColumn(system, x, tolerance, factor)) {
             const bool ok = reuse ? solveWithCachedFactorization(ctx, b, x, tolerance, log, method)
                                   : solveSparseDirect(ctx, ctx.system, x, tolerance, log, method, &b);
             if (!ok) return false;

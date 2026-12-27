@@ -209,6 +209,29 @@ int main() {
         ThermalSolverLinearDirect::solveTemperaturesLinearDirect(isolated, constants, log, isolated.directTContext());
         expectTrue(!isolated.getLastThermalConverged(), "isolated heat source cannot be accepted");
     }
+    {
+        // A late invalid column must not leave a mixture of forcing and
+        // temperature columns, even when the first source is admissible.
+        ThermalNetwork mixed;
+        mixed.addNode(n);
+        mixed.addNode(k);
+        mixed.addEdge(cond);
+        auto freeNode = n;
+        freeNode.key = "free";
+        mixed.addNode(freeNode);
+        auto& ctx = mixed.directTContext();
+        ThermalSolverLinearDirect::captureUnconstrainedTemperatureReference(mixed);
+        ThermalSolverLinearDirect::solveTemperaturesLinearDirect(mixed, constants, log, ctx);
+        const auto& rows = ctx.topology.vertexToParameterIndex;
+        const auto& keys = mixed.getKeyToVertex();
+        Eigen::MatrixXd rhs = Eigen::MatrixXd::Zero(2, 3);
+        rhs(rows[keys.at("N")], 0) = -2.;
+        rhs(rows[keys.at("free")], 2) = 1.e-15;
+        const auto original = rhs;
+        expectTrue(!ThermalSolverLinearDirect::detail::solveTemperatureResponse(
+                       mixed.getGraph(), ctx, constants, rhs) && rhs == original,
+                   "reject any forcing of a free row before solving the first column");
+    }
     // The setpoint moves the room balance to the AC row, including the
     // node source. A change of source alone must also work with cached A.
     {
@@ -337,11 +360,16 @@ int main() {
             ThermalSolverLinearDirect::solveTemperaturesLinearDirect(pair, constants, log, ctx);
             expectTrue(!condensed || ctx.solutionReuse.method == "Schur", "exercise wall reduction");
             if (pass) ctx.invalidateFor(ThermalChange::AirconValues);
-            Eigen::MatrixXd rhs = -Eigen::MatrixXd::Identity(2, 2);
+            // Include a signed combination, a zero column and a repeated
+            // wall source. No column may reuse the preceding wall load.
+            Eigen::MatrixXd loads(2, 5);
+            loads << 1., 0., 2., 0., 0.,
+                     0., 1., -3., 0., 1.;
+            Eigen::MatrixXd rhs = -loads;
             Eigen::Matrix2d expected;
             expected << 12., 10., 10., 12.;
             expectTrue(ThermalSolverLinearDirect::detail::solveTemperatureResponse(
-                           pair.getGraph(), ctx, constants, rhs) && rhs.isApprox(expected / 44., 1e-12),
+                           pair.getGraph(), ctx, constants, rhs) && rhs.isApprox(expected * loads / 44., 1e-12),
                        "thermal response includes both cross derivatives");
             expectTrue(std::abs(pair.getNode("air").current_t - 12.) < 1e-9 &&
                        std::abs(pair.getNode("wall").current_t - 10.) < 1e-9,

@@ -4,6 +4,7 @@
 #include <Eigen/SparseLU>
 #include <algorithm>
 #include <cmath>
+#include <optional>
 #include <vector>
 
 namespace ThermalSolverLinearDirect::detail {
@@ -67,8 +68,12 @@ public:
         return ready_;
     }
 
+    // The wall block survives changes to room coefficients. The reduced
+    // factor, in contrast, belongs to one fixed matrix and its RHS columns.
+    using ReducedFactor = std::optional<Eigen::FullPivLU<Eigen::MatrixXd>>;
+
     template<class System>
-    bool reduce(const System& s, Eigen::MatrixXd& small, Eigen::VectorXd& rhs) {
+    bool reduce(const System& s, Eigen::MatrixXd* small, Eigen::VectorXd& rhs) {
         if (!ready_) return false;
         const int r = static_cast<int>(rooms_.size()), w = static_cast<int>(walls_.size());
         Eigen::VectorXd d(w);
@@ -81,7 +86,7 @@ public:
             }
             previous_ = d;
         }
-        small.setZero(r, r);
+        if (small) small->setZero(r, r);
         rhs.resize(r);
         for (int i = 0; i < r; ++i) {
             const int row = rooms_[i];
@@ -90,11 +95,10 @@ public:
                 const double value = s.A[row][k];
                 if (value == 0.) continue;
                 const int j = local_[s.colIndices[row][k]];
-                if (j >= 0) small(i, j) += value;
-                else {
-                    small.row(i) -= value * gain_.row(-1-j);
-                    rhs[i] -= value * history_[-1-j];
-                }
+                if (j < 0) rhs[i] -= value * history_[-1-j];
+                if (!small) continue;
+                if (j >= 0) (*small)(i, j) += value;
+                else small->row(i) -= value * gain_.row(-1-j);
             }
         }
         return true;
@@ -114,12 +118,18 @@ public:
 
     template<class System>
     bool solve(const System& s, std::vector<double>& x, double tolerance) {
+        ReducedFactor factor;
+        return solveColumn(s, x, tolerance, factor);
+    }
+
+    template<class System>
+    bool solveColumn(const System& s, std::vector<double>& x, double tolerance, ReducedFactor& factor) {
         Eigen::MatrixXd small;
         Eigen::VectorXd rhs;
-        if (!reduce(s, small, rhs)) return false;
-        Eigen::FullPivLU<Eigen::MatrixXd> factor(small);
-        if (!factor.isInvertible()) return false;
-        const Eigen::VectorXd air = factor.solve(rhs);
+        if (!reduce(s, factor ? nullptr : &small, rhs)) return false;
+        if (!factor) factor.emplace(small);
+        if (!factor->isInvertible()) return false;
+        const Eigen::VectorXd air = factor->solve(rhs);
         if (!expand(air, x)) return false;
         double scale = 1., error = 0.;
         for (std::size_t i = 0; i < x.size(); ++i) {
