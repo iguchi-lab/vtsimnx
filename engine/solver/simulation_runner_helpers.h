@@ -194,12 +194,6 @@ inline bool couplingHumidityUnphysical(double x) {
 }
 bool anyUnphysicalCalcTemperature(const Graph& graph);
 bool anyUnphysicalCalcHumidity(const Graph& graph);
-// 湿気未知ノード（calc_x=true）だけ x を xPrev に戻す。
-// 空調吹出・外気など calc_x=false の固定境界は触らない（外側反復で更新した supplyX を保持する）。
-void restoreUnknownHumidityStateToGraph(Graph& graph,
-                                        VentilationNetwork& ventNetwork,
-                                        const std::vector<double>& xPrev);
-void restoreWPrevToGraph(Graph& graph, const std::vector<double>& wPrev);
 
 struct CoupledDelta {
     double pressureChange = 0.0;     // [Pa]
