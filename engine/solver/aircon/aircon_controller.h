@@ -122,6 +122,14 @@ private:
                                          const VertexProperties& nodeProps,
                                          const FlowRateMap& flowRates) const;
 
+    aircon::latent::LatentProcessResult evaluateLoads(const RuntimeContext& context,
+                                                      const VertexProperties& unit) const;
+
+    struct CapacityCandidate;
+    std::vector<CapacityCandidate> collectCapacityCandidates(
+        ThermalNetwork& network, const SimulationConstants& constants,
+        const FlowRateMap& flows, std::size_t& runningUnits) const;
+
     // controlAllAircons の decide 後処理（ON/OFF 反映・湿度パススルー・proposal）。
     // set_node.calc_t は変更しない（fixed-row 条件を壊さないため）。
     void applyOnOffControlResult(ThermalNetwork& thermalNetwork,
@@ -173,12 +181,10 @@ private:
                                      std::vector<AirconStateProposal>* outProposals,
                                      bool ductCapacityLimited) const;
 
-    // 冷房コイル下限で能力上限を締める。機器 Qmax は変えない。
-    void applyCoolingCoilCapacityCeiling(const VertexProperties& nodeProps,
-                                         const RuntimeContext& context,
-                                         const aircon::latent::LatentProcessResult& loads,
-                                         std::optional<double>& maxHeatCapacity,
-                                         std::string& sourceLabel) const;
+    // 物理的な機器上限とコイル下限から、判定幅を含めて収まる探索目標を求める。
+    std::optional<double> capacitySearchTarget(
+        const VertexProperties& unit, const CapacityCandidate& candidate,
+        std::optional<double> rating, std::string* source) const;
 
     // 湿度優先の過冷却はさみ打ち。能力評価の前に呼ぶ。再求解が必要なら true。
     bool advanceHumidityOvercoolSearch(const std::string& airconKey,
@@ -194,10 +200,7 @@ private:
     CapacityUnitOutcome advanceCapacityLimitSearch(
         ThermalNetwork& thermalNetwork, const SimulationConstants& constants,
         VentilationNetwork& ventNetwork,
-        const std::string& airconKey,
-        VertexProperties& nodeProps,
-        const RuntimeContext& context,
-        const aircon::latent::LatentProcessResult& loads,
+        const CapacityCandidate& candidate, VertexProperties& nodeProps,
         bool serializeCapacitySearch, std::size_t runningUnits,
         std::string& capacitySearchKey,
         std::optional<double>& pendingRecovery,
@@ -206,10 +209,7 @@ private:
 
     // 湿度機の余裕能力回復。最初の 1 台だけ。合格条件は現状維持。
     HumidityRecoveryOutcome recoverHumiditySpareCapacity(
-        const std::string& airconKey,
-        VertexProperties& nodeProps,
-        const RuntimeContext& context,
-        const aircon::latent::LatentProcessResult& loads,
+        const CapacityCandidate& candidate, VertexProperties& nodeProps,
         double maxHeatCapacity,
         std::ostream& logs,
         std::vector<AirconStateProposal>* outProposals) const;

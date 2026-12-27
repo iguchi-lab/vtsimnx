@@ -68,9 +68,7 @@ bool AirconController::checkAcceptedState(ThermalNetwork& thermalNetwork,
         if (!node.on) continue;
         if (aircon::humidity_control::idealRoomLoad(node)) continue;
         const auto context = prepareRuntimeContext(key, thermalNetwork, node, flowRates);
-        const auto loads = aircon::latent::estimateLatentProcess(
-            context.validData, context.operationMode, context.heatCapacity,
-            context.airFlowRate, node, moistEnthalpyEnabled_);
+        const auto loads = evaluateLoads(context, node);
         if (humidityAbsTol && context.operationMode == OperationMode::Cooling &&
             !validCoolingHumidity(thermalNetwork, node, loads, *humidityAbsTol, logs)) return false;
         if (!capacityError.empty()) continue;

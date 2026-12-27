@@ -265,6 +265,15 @@ AirconController::RuntimeContext AirconController::prepareRuntimeContext(
     return context;
 }
 
+// Re-evaluate at the current boundary for control, acceptance and output.
+// No coil result survives a change in flow, humidity or operating state.
+aircon::latent::LatentProcessResult AirconController::evaluateLoads(
+    const RuntimeContext& context, const VertexProperties& unit) const {
+    return aircon::latent::estimateLatentProcess(
+        context.validData, context.operationMode, context.heatCapacity, context.airFlowRate,
+        unit, moistEnthalpyEnabled_);
+}
+
 void AirconController::syncHumidityBoundariesBeforeSolve(ThermalNetwork& thermalNetwork) const {
     // Pass-through humidity is solved with the room, never copied from its
     // previous iterate. Only clear the obsolete condensation diagnostic here.
@@ -645,9 +654,7 @@ AirconController::HeatOutputs AirconController::collectHeatOutputs(
         }
         // 出力では確定した状態を読むだけで、吹出湿度をグラフへ書き戻さない。
         const auto context = prepareRuntimeContext(keys[i], network, unit, flows);
-        const auto loads = aircon::latent::estimateLatentProcess(
-            context.validData, context.operationMode, context.heatCapacity, context.airFlowRate,
-            unit, moistEnthalpyEnabled_);
+        const auto loads = evaluateLoads(context, unit);
         out.sensible[i] = loads.sensibleHeatCapacity;
         out.latent[i] = loads.latentHeatCapacity;
         out.reheat[i] = loads.reheatCapacity;
