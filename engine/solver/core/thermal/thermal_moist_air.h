@@ -30,17 +30,17 @@ inline double advectionEnthalpyFluxW(double tSrc,
                                     double xSrc,
                                     double tDst,
                                     double xDst,
-                                    double flowRateM3s) {
+                                    double flowRateM3s, double densityRatio = 1.) {
     if (std::abs(flowRateM3s) < archenv::FLOW_RATE_MIN) return 0.0;
-    const double mDot = massFlowKgPerS(flowRateM3s);
+    const double mDot = massFlowKgPerS(flowRateM3s) * densityRatio;
     return mDot * (moistAirEnthalpy(tSrc, xSrc) - moistAirEnthalpy(tDst, xDst));
 }
 
 // 診断: 現行顕熱 Q_sens = ρ cp_dry Q (T_src - T_dst)
-inline double advectionSensibleFluxW(double tSrc, double tDst, double flowRateM3s) {
+inline double advectionSensibleFluxW(double tSrc, double tDst, double flowRateM3s, double densityRatio = 1.) {
     if (std::abs(flowRateM3s) < archenv::FLOW_RATE_MIN) return 0.0;
     const double mDotCp =
-        archenv::DENSITY_DRY_AIR * archenv::SPECIFIC_HEAT_AIR * flowRateM3s;
+        archenv::DENSITY_DRY_AIR * archenv::SPECIFIC_HEAT_AIR * flowRateM3s * densityRatio;
     return mDotCp * (tSrc - tDst);
 }
 

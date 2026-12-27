@@ -285,7 +285,7 @@ inline EdgePostprocessEval evaluatePostprocess(const Graph& graph,
         r.heatRate = Q;  // Advection only; injection is a separate target-node source.
         if (moistOn)
             r.addTgt += vapourInjectionRate(ep) *
-                (archenv::LATENT_HEAT_VAPORIZATION + archenv::SPECIFIC_HEAT_WATER_VAPOR * Tt);
+                archenv::vapor_enthalpy(Tt);
         return r;
     }
 

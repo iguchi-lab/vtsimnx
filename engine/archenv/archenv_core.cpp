@@ -149,13 +149,12 @@ double sensible_enthalpy(double temp_c) {
 
 double latent_enthalpy_from_humidity(double temp_c, double humidity) {
     // h_l = x * (L + c_p,vapor * T) - Python版では0℃の蒸発潜熱を使用
-    double x = absolute_humidity(temp_c, humidity);
-    return x * (LATENT_HEAT_VAPORIZATION + SPECIFIC_HEAT_WATER_VAPOR * temp_c);
+    return latent_enthalpy_from_x(temp_c, absolute_humidity(temp_c, humidity));
 }
 
 double latent_enthalpy_from_x(double temp_c, double x) {
     // h_l = x * (L + c_p,vapor * T)
-    return x * (LATENT_HEAT_VAPORIZATION + SPECIFIC_HEAT_WATER_VAPOR * temp_c);
+    return x * vapor_enthalpy(temp_c);
 }
 
 double total_enthalpy_from_humidity(double temp_c, double humidity) {

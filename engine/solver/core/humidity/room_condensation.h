@@ -243,8 +243,7 @@ private:
             // The room loses vapour at the condensation site temperature.
             // Releasing L(T) there leaves only the drained liquid enthalpy
             // in the combined room + surface balance.
-            const double vapour = enthalpy ? next * (archenv::LATENT_HEAT_VAPORIZATION +
-                archenv::SPECIFIC_HEAT_WATER_VAPOR * graph[d.site].current_t) : 0.;
+            const double vapour = enthalpy ? next * archenv::vapor_enthalpy(graph[d.site].current_t) : 0.;
             if (!moistureChanged && std::abs(heat - d.heat) < 1e-6 &&
                 std::abs(vapour - d.vapour) < 1e-6) continue;
             scheduled[d.air] -= vapour - d.vapour;
