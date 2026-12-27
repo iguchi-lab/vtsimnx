@@ -10,5 +10,5 @@ void checkReducedJacobian(VentilationNetwork& vent, ThermalNetwork& thermal,
                           bool limited = false, HumidityNetwork* humidity = nullptr);
 // Verify one-sided sensitivity of an exactly stagnant pressure-driven branch.
 void checkZeroFlowWaterJacobian(VentilationNetwork& vent, ThermalNetwork& thermal,
-                                const SimulationConstants& constants);
+                                const SimulationConstants& constants, std::string_view kind, double flow);
 }
