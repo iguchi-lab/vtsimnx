@@ -35,7 +35,7 @@ inline bool supportsCoilResponse(const VertexProperties& n, bool single) {
            ((n.model == "RAC" || n.model == "CRIEPI") && n.in_node == n.set_node);
 }
 
-inline bool wetCoilCandidate(const Graph& graph, const HumidityNetworkTerms& terms, Vertex ac, bool single) {
+inline bool coolingCoilCandidate(const Graph& graph, const HumidityNetworkTerms& terms, Vertex ac, bool single) {
     const auto& n = graph[ac];
     return n.on && n.current_mode == AirconRequestedMode::Cooling &&
            n.control_mode == AirconControlMode::TemperaturePriority && supportsCoilResponse(n, single) &&
@@ -122,14 +122,20 @@ std::optional<CoilBoundary> solveCoilWaterRoot(Vertex ac, double outlet,
     return {};
 }
 
-inline std::optional<CoilBoundary> wetCoilBoundary(
+inline bool validCoilReturn(const Graph& graph, const HumidityNetworkTerms& terms,
+                            const HumiditySolverContext& ctx, Vertex ac) {
+    const auto [inlet, mass] = terms.inflow[ac].front();
+    return graph[inlet].key == graph[ac].in_node && mass > 1e-8 &&
+           std::abs(terms.outSum[ac] - mass) <= 1e-7 && ctx.rowIndex(inlet) >= 0;
+}
+
+inline std::optional<CoilBoundary> coolingCoilBoundary(
         const Graph& graph, const HumidityNetworkTerms& terms,
         const SimulationConstants& constants, const HumiditySolverContext& ctx,
         Vertex ac, bool& backsolve) {
     const auto& n = graph[ac];
     const auto [inlet, mass] = terms.inflow[ac].front();
-    if (graph[inlet].key != n.in_node || !(mass > 1e-8) ||
-        std::abs(terms.outSum[ac] - mass) > 1e-7 || ctx.rowIndex(inlet) < 0) return {};
+    if (!validCoilReturn(graph, terms, ctx, ac)) return {};
     const double ti = graph[inlet].current_t;
     if (!(ti > n.current_t)) return {};
     auto coil = [&](double x) {
@@ -137,6 +143,11 @@ inline std::optional<CoilBoundary> wetCoilBoundary(
     };
     const double s0 = ctx.xSolved[ac], x0 = ctx.xSolved[inlet];
     const auto first = coil(x0);
+    // Release a previously wet boundary as soon as the forward coil is dry.
+    // The rebuilt mixing row solves the actual supply X. The controller
+    // still checks every coil at the new joint state before acceptance.
+    if (first.condensationRateKgPerS == 0. && ctx.rowIndex(ac) < 0 && first.supplyX == x0)
+        return CoilBoundary{ac, x0, 0.};
     if (!(first.condensationRateKgPerS > 0) ||
         std::abs(first.supplyX - s0) <= 1e-11) return {};
     const auto response = coilWaterResponse(graph,terms,ctx,ac,inlet,constants.timestep,backsolve);
@@ -148,7 +159,7 @@ inline std::optional<CoilBoundary> wetCoilBoundary(
 
 // All returns refer to the same water solution. One common solve after
 // applying the proposals checks their interaction through the rooms.
-inline std::vector<CoilBoundary> wetCoilProposals(const Graph& graph, const HumidityNetworkTerms& terms,
+inline std::vector<CoilBoundary> coolingCoilProposals(const Graph& graph, const HumidityNetworkTerms& terms,
         const SimulationConstants& constants, const HumiditySolverContext& ctx,
         const std::vector<Vertex>& units, std::size_t& solves) {
     std::vector<CoilBoundary> proposals;
@@ -156,11 +167,11 @@ inline std::vector<CoilBoundary> wetCoilProposals(const Graph& graph, const Humi
         constants.moistEnthalpyEnabled || constants.humidityRelaxation != 1. ||
         !ctx.factorized || !ctx.solver) return proposals;
     for (auto ac : units) {
-        if (!wetCoilCandidate(graph, terms, ac, units.size() == 1)) continue;
+        if (!coolingCoilCandidate(graph, terms, ac, units.size() == 1)) continue;
         bool backsolve = false;
-        const auto wet = wetCoilBoundary(graph, terms, constants, ctx, ac, backsolve);
+        const auto proposal = coolingCoilBoundary(graph, terms, constants, ctx, ac, backsolve);
         if (backsolve) ++solves;
-        if (wet) proposals.push_back(*wet);
+        if (proposal) proposals.push_back(*proposal);
     }
     return proposals;
 }

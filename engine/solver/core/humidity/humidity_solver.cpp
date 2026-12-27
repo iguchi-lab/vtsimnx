@@ -324,11 +324,11 @@ HumiditySolveStats updateHumidityIfEnabled(const SimulationConstants& constants,
 
     if (!solveWater()) return stats;
     std::size_t probes = 0;
-    const auto wet = wetCoilProposals(tGraph, terms, constants, ctx, humidityNetwork.airconNodes(), probes);
+    const auto boundaries = coolingCoilProposals(tGraph, terms, constants, ctx, humidityNetwork.airconNodes(), probes);
     stats.rhsOnlySolves += probes;
     if (metrics) metrics->humidityRhsOnlySolves += probes;
-    if (!wet.empty()) {
-        for (const auto& coil : wet) {
+    if (!boundaries.empty()) {
+        for (const auto& coil : boundaries) {
             tGraph[coil.unit].aircon_moisture_removal_kg_s = coil.removal;
             ctx.xIterate[coil.unit] = ctx.xSolved[coil.unit] = coil.supply;
             ventNetwork.applySolvedHumidity(tGraph[coil.unit], coil.supply);
