@@ -89,7 +89,7 @@ std::pair<double,double> humidityRowError(const Graph& graph, const HumidityNetw
     double diagonal = capacity / dt + terms.outSum[v];
     for (const auto& link : terms.moistureLinks[v]) diagonal += link.second;
     return {std::abs(explained) / std::max(diagonal, 1e-30),
-            explained * (capacity > 0.0 ? dt / capacity : 1.0)};
+            explained * core::humidity::waterRowScale(capacity, dt)};
 }
 
 bool acceptedHumidityConverged(simulation::Context& ctx, const TimestepInitialState& initial,
@@ -135,11 +135,8 @@ bool acceptedHumidityConverged(simulation::Context& ctx, const TimestepInitialSt
         return false;
     }
     if (!terms.updateVertices.empty()) {
-        const double rhsNorm = linear.rhs.norm();
-        waterRelativeResidual = std::sqrt(residualSquared);
-        if (rhsNorm > 0.0) waterRelativeResidual /= rhsNorm;
-        const double linearTolerance = ctx.constants.humiditySolverTolerance > 0.0
-            ? ctx.constants.humiditySolverTolerance : 1e-9;
+        waterRelativeResidual = core::humidity::relativeResidual(std::sqrt(residualSquared), linear.rhs.norm());
+        const double linearTolerance = core::humidity::linearTolerance(ctx.constants.humiditySolverTolerance);
         if (!std::isfinite(waterRelativeResidual) || waterRelativeResidual > linearTolerance) {
             std::ostringstream message;
             message << "最終水分収支未達: relative=" << waterRelativeResidual

@@ -527,13 +527,6 @@ struct Model {
         return true;
     }
 
-    // Match the production water equation: storage rows use dt/C,
-    // algebraic mixing rows remain in kg/s.
-    double waterRowScale(Vertex v) const {
-        const double capacity=tg[v].effectiveMoistureCapacity();
-        return capacity>0. ? water->dt/capacity : 1.;
-    }
-
     static bool validWaterFlow(const Flow& f) {
         return std::isfinite(f.volume) && std::isfinite(f.mass) && std::isfinite(f.dp) &&
             std::isfinite(f.ts) && std::isfinite(f.tt) && std::isfinite(f.xs) && std::isfinite(f.xt) &&
@@ -626,16 +619,13 @@ struct Model {
         const auto lu=lhs.fullPivLu();
         if (!lu.isInvertible()) return DensityStep::Reject;
         if (settled) {
-            Vec defect=ctx.matrix*x-ctx.rhs;
-            if (cooling) for (std::size_t k=0;k<cooling->units.size();++k)
-                defect[ctx.rowAt(cooling->units[k].unit)]+=cooling->loads[k].condensationRateKgPerS;
-            const double norm=ctx.rhs.norm(), err=defect.norm();
-            if (!std::isfinite(err) || err>(norm>0. ? tol*norm : tol)) return DensityStep::Reject;
+            if (!core::humidity::waterBalanceWithin(ctx,x,cooling ? &*cooling : nullptr,tol))
+                return DensityStep::Reject;
             for (Vertex v : ctx.updateVertices) out.humidity[v]=x[ctx.rowAt(v)];
             const Mat direct=sensitivity.leftCols(y.size());
             sensitivity=lu.solve(direct);
-            const double error=(lhs*sensitivity-direct).norm(), scale=direct.norm();
-            if (!sensitivity.allFinite() || !std::isfinite(error) || error>(scale>0. ? tol*scale : tol))
+            if (!sensitivity.allFinite() ||
+                !core::humidity::residualWithin((lhs*sensitivity-direct).norm(),direct.norm(),tol))
                 return DensityStep::Reject;
             return DensityStep::Converged;
         }
@@ -651,7 +641,7 @@ struct Model {
     bool restoreReducedHumidity(const Vec& y, Evaluation& out, Mat& sensitivity, Result& result, double maxNorm) const {
         auto& ctx=water->network.humiditySolverContext();
         const bool density=water->densityDependent;
-        const double tol=water->tolerance>0. ? water->tolerance : 1e-9;
+        const double tol=core::humidity::linearTolerance(water->tolerance);
         out.humidity=water->base;
         Vec sampled;
         CoolingResponse cooling;
@@ -718,14 +708,14 @@ struct Model {
             auto add=[&](Vertex v,double sign) {
                 const int r=ctx.rowIndex(v);
                 if (r<0 || inletMassRow[r] || water->terms.boundaryMix.count(v)) return;
-                const double factor=-sign*waterRowScale(v)*up;
+                const double factor=-sign*core::humidity::waterRowScale(tg[v].effectiveMoistureCapacity(),water->dt)*up;
                 addFlowColumns(rhs,r,branch,factor,out);
             };
             add(av,1.);
             add(bv,-1.);
         }
         if (!addRecoveryHumiditySensitivity(y,out,rhs)) return false;
-        const double tol=water->tolerance>0. ? water->tolerance : 1e-9;
+        const double tol=core::humidity::linearTolerance(water->tolerance);
         // P and T are held fixed during the density iteration. Only F_X
         // contributes to the correction. The final solve checks all columns.
         if (densityOnly) {

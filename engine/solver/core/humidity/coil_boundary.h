@@ -85,7 +85,7 @@ inline std::optional<CoilWaterResponse> coilWaterResponse(
         for (auto v : ctx.updateVertices) {
             const double cap = graph[v].effectiveMoistureCapacity();
             for (const auto& [src, rate] : terms.inflow[v])
-                if (src == ac) rhs[ctx.rowAt(v)] += rate * (cap > 0 ? dt / cap : 1.);
+                if (src == ac) rhs[ctx.rowAt(v)] += rate * waterRowScale(cap, dt);
         }
     }
     backsolve = true;

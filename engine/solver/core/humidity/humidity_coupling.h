@@ -4,6 +4,7 @@
 #include "types/graph_types.h"
 #include "network/humidity_network.h"
 
+#include <cmath>
 #include <memory>
 #include <string>
 #include <stdexcept>
@@ -16,6 +17,25 @@
 #include <Eigen/SparseLU>
 
 namespace core::humidity {
+
+// Storage rows are scaled by dt/C. Massless mixing rows retain kg/s.
+inline double waterRowScale(double capacity, double dt) {
+    return capacity > 0. ? dt / capacity : 1.;
+}
+
+inline double linearTolerance(double requested) {
+    return requested > 0. ? requested : 1e-9;
+}
+
+// With a zero RHS the solver uses the absolute norm. Keep the division
+// for reported residuals and the product for sensitivity checks.
+inline double relativeResidual(double error, double rhsNorm) {
+    return rhsNorm > 0. ? error / rhsNorm : error;
+}
+
+inline bool residualWithin(double error, double rhsNorm, double tol) {
+    return std::isfinite(error) && error <= (rhsNorm > 0. ? tol * rhsNorm : tol);
+}
 
 inline bool useDryRecoveryRows(const SimulationConstants& c) {
     return c.moistureCouplingEnabled && !c.moistEnthalpyEnabled &&
