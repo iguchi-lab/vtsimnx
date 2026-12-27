@@ -158,9 +158,8 @@ bool shouldUseRequiredHeat(bool currentlyOn,
 }
 
 double resolveMinProcessHeatW(std::optional<double> qMinKW) {
-    if (!qMinKW.has_value()) return 0.0;
-    if (!std::isfinite(*qMinKW) || !(*qMinKW > 0.0)) return 0.0;
-    return (*qMinKW) * 1000.0;
+    const double watts = qMinKW.value_or(0.) * 1000.;
+    return watts > 0. && std::isfinite(watts) ? watts : 0.;
 }
 
 bool inMinProcessHoldBand(const char* minModeKey,
@@ -201,13 +200,10 @@ MinProcessPlan planMinProcessForCoolingDemand(double coolingDemandW,
                                               std::optional<double> minProcessKW,
                                               bool previouslyHeld,
                                               double deadbandW) {
-    MinProcessPlan plan;
-    plan.modeKey = "cooling";
-    plan.heatW = resolveMinProcessHeatW(minProcessKW);
-    // coolingDemandW は正の冷却量。hold 判定は符号付き Qreq（冷房は負）で行う。
-    plan.hold = inMinProcessHoldBand(plan.modeKey, -coolingDemandW, plan.heatW, deadbandW,
-                                     previouslyHeld);
-    return plan;
+    // The humidistat supplies a positive total duty. The ordinary hold
+    // rule uses a negative signed load for cooling.
+    return planMinProcess(OnOffPolicy{}, AirconRequestedMode::Cooling, -coolingDemandW,
+                          minProcessKW, previouslyHeld, deadbandW);
 }
 
 bool shouldOverwriteRequiredHeat(const OnOffPolicy& policy,

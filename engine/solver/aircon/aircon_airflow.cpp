@@ -360,10 +360,8 @@ EdgeProperties* singleSpeedTrialFan(Graph& g, const VertexProperties& n) {
 } // namespace
 
 double minimumProcessHeatW(const VertexProperties& node, OperationMode mode) {
-    if (const auto* spec = node.getAirconSpec()) {
-        if (const auto q = spec->getMinProcess(modeKey(mode))) return *q * 1000.0;
-    }
-    return 0.0;
+    const auto* spec = node.getAirconSpec();
+    return spec ? onoff::resolveMinProcessHeatW(spec->getMinProcess(modeKey(mode))) : 0.;
 }
 
 bool retryCoolingFan(VentilationNetwork& ventilation, const Graph& thermal) {

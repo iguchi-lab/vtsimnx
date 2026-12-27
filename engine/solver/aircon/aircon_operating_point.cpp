@@ -173,8 +173,7 @@ bool AirconController::advanceHumidityAirflowSearch(ThermalNetwork& thermal,
             }
             search.initialized = true;
             search.ratio = currentRatio(ventilation, node, actualFlow, design);
-            const auto* spec = node.getAirconSpec();
-            const double minimumW = spec ? 1000.0*spec->getMinProcess("cooling").value_or(0.0) : 0.0;
+            const double minimumW = aircon::airflow::minimumProcessHeatW(node, OperationMode::Cooling);
             const auto minimumFlow = aircon::airflow::computeTargetFlowFromProcessedHeat(
                 node, OperationMode::Cooling, std::max(1.0, minimumW), 0.0, minimumW);
             if (!minimumFlow) { search.complete = true; continue; }
