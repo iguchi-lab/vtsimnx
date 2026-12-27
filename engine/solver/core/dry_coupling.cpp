@@ -1717,12 +1717,16 @@ struct DuctTrial {
         if (!model.duct || !model.duct->capacityEnabled) return;
         const int coil = model.outlets.front();
         const int room = model.full.colIndices[coil].front();
-        if (refresh || model.duct->sign*(y[model.np+room]-model.full.b[coil]) < -1e-5)
+        if (refresh || (!model.water && model.duct->sign*(y[model.np+room]-model.full.b[coil]) < -1e-5))
             startLimit();
     }
 
     bool tryLimit(Evaluation& ev) {
         if (!model.duct || !model.duct->capacityEnabled || testedLimit) return false;
+        // PTX must first prove that the setpoint needs the maximum fan
+        // command. Otherwise let the controller retry at higher speed.
+        if (model.water && (failedSetpoint ||
+            y[q+1] + aircon::airflow::kFanTrialRatioTol < model.duct->limitSpeed())) return false;
         // An infeasible cold outlet may be far from the physical branch.
         if (model.duct->sign < 0.) restoreNetwork();
         startLimit();
