@@ -328,7 +328,7 @@ int main() {
         })");
         const auto input = base / "predict.json";
         std::ofstream(input) << model.dump();
-        for (std::string mode : {"newton", "anderson", "picard", "newton_direct"}) {
+        for (std::string mode : {"newton", "newton_direct"}) {
             const auto output = base / (mode + ".json");
             setenv("VTSIMNX_BETA_COUPLING", mode.c_str(), 1);
             const auto status = runVtsimnxSolverApp(input.c_str(), output.c_str());

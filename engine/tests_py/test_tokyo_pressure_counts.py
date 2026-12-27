@@ -16,6 +16,13 @@ def counts(**overrides):
                  "pressure_ceres_other": 0}, **overrides)
 
 
+def test_native_backend_without_legacy_counters():
+    metrics = {"pressure_solver": "native", "pressure_solve_calls": 8}
+    assert paired.pressure_counts(metrics, require_no_ceres=True) == {"pressure_solve_calls": 8}
+    with pytest.raises(ValueError):
+        paired.pressure_counts(dict(metrics, pressure_solve_calls=-1))
+
+
 def test_pre_instrumentation_baseline():
     metrics = {"pressure_solve_calls": 8, "pressure_ceres_iterations": 0}
     assert paired.pressure_counts(metrics) is None

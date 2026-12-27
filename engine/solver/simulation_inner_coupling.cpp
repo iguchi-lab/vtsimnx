@@ -429,7 +429,7 @@ bool solveCoupledTrial(InnerCouplingContext& ctx, detail::InnerCouplingState& st
     // humidity/latent iteration and outer controls. Snapshot before solving.
     bool controlOnly = false;
     const bool hvacSolved = attempt && tryCoupledPrediction(ctx, state, mode, heatSources, controlOnly);
-    if (mode.automatic() && attempt && metrics) {
+    if (mode.automatic() && attempt && metrics && !metrics->autoAttempted) {
         metrics->autoAttempted = true;
         metrics->autoSolved = hvacSolved;
     }
@@ -446,6 +446,7 @@ bool solveCoupledTrial(InnerCouplingContext& ctx, detail::InnerCouplingState& st
         step = performCoupledStepCalculation(ctx.ventilation, ctx.thermal, ctx.constants,
                                              ctx.logs, ctx.timings, loopMeta, metrics, state.refinePressure);
     }
+    if (metrics && !state.history.reuseDryState) metrics->lastCoupled = hvacSolved;
     observer.finish(ctx.ventilation.getGraph(), state.refinePressure, state.coupledIter);
     return hvacSolved;
 }
@@ -582,16 +583,18 @@ bool capacityDependsOnHumidity(InnerCouplingContext& ctx) {
 }
 
 // Final-state rejection still takes the sequential recovery path. Only
-// a real change of phase rate or of a wet duct's controller boundary
-// earns another opt-in PTX trial. Eligibility and actual physical acceptance
-// remain unchanged.
+// a changed physical boundary permits a fresh coupled trial.
 beta_coupling::TrialMode selectInnerTrialMode(InnerCouplingContext& ctx, std::size_t outerIteration) {
     const auto boundary = ctx.changedBoundary;
     ctx.changedBoundary = {};
     const bool initial = outerIteration == 0 || ctx.refreshDuctLimit;
     if (!initial && boundary.empty()) return beta_coupling::TrialMode{};
     const beta_coupling::TrialMode mode(beta_coupling::selectedMode(ctx.ventilation, ctx.thermal, ctx.constants));
+    // PT can rebuild the running set and fan transport. A capacity search
+    // owns its outlet boundary, and X alone is downstream of sensible PT.
     if (initial) return mode;
+    if (mode.automatic() && ctx.metrics && ctx.metrics->lastCoupled &&
+        (boundary=="onoff" || boundary=="flow")) return mode;
     if (!mode.moist()) return beta_coupling::TrialMode{};
     if (ctx.constants.logVerbosity > 0)
         ctx.logs << "[beta-coupling] retry moist " << boundary << '\n';

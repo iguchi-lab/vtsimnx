@@ -172,15 +172,9 @@ void testCouplingRefinesAnAlreadyAcceptedWeakGapSolution() {
     simulation::TimestepSolveMetrics metrics;
     const auto refined = performCoupledStepCalculation(ventNet, thermal, c, logs, timings,
                                                        "refine", &metrics, true);
-    expectTrue(metrics.pressureCeresCalls == 0 && metrics.pressureCeresRefinement == 0 &&
-               metrics.pressureCeresAfterNewton == 0 && metrics.pressureCeresOther == 0,
-               "weak-gap coupling refinement uses the common Newton path");
-    const auto legacyMetrics = metrics.toJson();
-    for (const char* key : {"pressure_ceres_calls", "pressure_ceres_refinement",
-                            "pressure_ceres_after_newton", "pressure_ceres_other",
-                            "pressure_ceres_iterations", "pressure_newton_to_ceres"}) {
-        expectTrue(legacyMetrics.at(key) == 0, "Retired Ceres metric remains zero");
-    }
+    const auto counters = metrics.toJson();
+    expectTrue(counters.at("pressure_solver") == "native" && !counters.contains("pressure_ceres_calls"),
+               "pressure backend replaces the retired counters");
     expectNear(refined.pressureMap.at("ROOM"), 5.0, 1e-7,
                "explicit coupling request reaches symmetric known pressure");
     const auto repeat = performCoupledStepCalculation(ventNet, thermal, c, logs, timings,
@@ -210,7 +204,6 @@ void testFixedPressureOnlyAccepted() {
     PressureSolver solver(ventNet, logs);
     auto result = solver.solveDetailed(constants);
     expectTrue(result.accepted, "fixed-pressure: accepted");
-    expectTrue(result.ceresCalls == 0, "fixed pressure bypasses Ceres");
     expectTrue(result.method == "fixed_pressure", "fixed-pressure: method");
     expectTrue(ventNet.getLastPressureConverged(), "fixed-pressure: flag");
     expectNear(result.flows.at({"A", "B"}), 0.25, 1e-12, "fixed-pressure: flow");
@@ -507,7 +500,7 @@ void testPressureIndependentBalance() {
             const auto r = net.solvePressureDetailed(c, logs, refine);
             expectTrue(r.accepted == balanced && net.getLastPressureConverged() == balanced,
                        "prescribed flows still require a fresh physical balance");
-            expectTrue(!r.newtonAttempted && r.ceresCalls == 0 && !r.usedFallback,
+            expectTrue(!r.newtonAttempted && !r.usedFallback,
                        "no adjustable pressure: no numerical solve");
             expectNear(r.pressures.at("ROOM"), 4.9, 0.0, "preserve existing pressure");
             expectNear(r.balances.at("ROOM"), balanced ? 0.0 : 0.1, 1e-12, "physical residual");
@@ -528,7 +521,7 @@ void testNumericalStopDoesNotDecideFinalAcceptance() {
                       {makeFixedFlow("EXT->ROOM", "EXT", "ROOM", 0.1),
                        makeOpening("EXT->OTHER", "EXT", "OTHER")}, c, logs);
     const auto rejected = net.solvePressureDetailed(c, logs);
-    expectTrue(rejected.ceresCalls == 0 && logs.str().find("physical_accepted=0") != std::string::npos,
+    expectTrue(logs.str().find("physical_accepted=0") != std::string::npos,
                "native search reports the independent physical rejection");
     expectTrue(!rejected.accepted && !net.getLastPressureConverged(),
                "numerically converged candidate is rejected by flow balance");
@@ -620,8 +613,6 @@ void testPressureFailureDiagnostics() {
         // expected
     }
     const std::string text = logs.str();
-    expectTrue(metrics.pressureNewtonToCeres == 0 && metrics.pressureCeresCalls == 0,
-               "failed native solve does not count a Ceres transition");
     expectTrue(text.find("newton_term=") != std::string::npos, "report primary termination");
 }
 

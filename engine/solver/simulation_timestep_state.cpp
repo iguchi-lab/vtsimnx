@@ -243,6 +243,7 @@ void advanceTimestep(TimestepStateUpdater& state,
             runMetrics.autoSelected += selected;
             runMetrics.autoTrials += stepMetrics.autoAttempted;
             runMetrics.autoAccepted += stepMetrics.autoSolved;
+            runMetrics.finalCoupledSteps += stepMetrics.lastCoupled;
         }
         accumulateTimestepMetrics(runMetrics, stepMetrics, static_cast<std::size_t>(timestepIndex + 1));
     }

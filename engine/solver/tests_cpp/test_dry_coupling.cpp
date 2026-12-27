@@ -870,7 +870,8 @@ void moistDirect(SimulationConstants c) {
     check(!selectedMode(vent,thermal,c), "sequential comparison");
     setenv("VTSIMNX_BETA_MOIST_PT","newton_moist_repeat",1);
     const char* moistMode = selectedMode(vent,thermal,c);
-    check(moistMode && std::string(moistMode) == "newton_moist_coupled", "legacy alias uses reduced PTX");
+    check(!moistMode, "unsupported mode must not enable PTX");
+    setenv("VTSIMNX_BETA_MOIST_PT","newton_moist_coupled",1);
     setenv("VTSIMNX_BETA_COUPLING","0",1);
     check(std::string(selectedMode(vent,thermal,c)) == "0", "legacy sequential override");
     unsetenv("VTSIMNX_BETA_COUPLING");

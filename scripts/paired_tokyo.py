@@ -58,6 +58,11 @@ def pressure_counts(metrics, *, require_no_ceres=False):
     names = ("pressure_solve_calls", "pressure_ceres_calls", "pressure_ceres_refinement",
              "pressure_ceres_after_newton", "pressure_ceres_other")
     if not any(name in metrics for name in names[1:]):
+        if metrics.get("pressure_solver") == "native":
+            solves = metrics.get("pressure_solve_calls")
+            if type(solves) is not int or solves < 0:
+                raise ValueError("Invalid pressure solve count")
+            return {"pressure_solve_calls": solves}
         if require_no_ceres:
             raise ValueError("Candidate lacks Ceres call counts")
         return None

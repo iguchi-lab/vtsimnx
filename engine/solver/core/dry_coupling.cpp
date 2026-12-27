@@ -102,6 +102,7 @@ struct Evaluation {
     // Keep branch order, including parallel and reverse-flow branches.
     std::vector<Flow> flows;
     double mass, heat;
+    const char* assemblyFailure = nullptr;
     double coilHeat = 0.;
     bool coolingFeasible = true;
     aircon::latent::LatentProcessResult coolingLoads{};
@@ -648,7 +649,10 @@ struct Model {
             if (!recoveryFixedHumidity(y,out,fixed)) return false;
             const auto stats=core::humidity::solveHumidityImplicitStep(
                 tg,water->terms,water->dt,water->tolerance,ctx,fixed.empty() ? nullptr : &fixed);
-            if (!stats.converged || !ctx.solver) return false;
+            if (!stats.converged || !ctx.solver) {
+                out.assemblyFailure="humidity_linear_solve";
+                return false;
+            }
             result.humidities=static_cast<int>(water->terms.updateVertices.size());
             // Equipment roles are fixed within this P/T trial. Only water rows
             // change, including the fixed-saturation rows of a wet exchanger.
@@ -1498,6 +1502,7 @@ struct Model {
         out.flows.reserve(vg.edgeCount());
         out.residual.segment(np,nt) = conductance * y.segment(np,nt) - load;
         if (!assembleTransport(y,out,result,maxNorm)) {
+            if (!out.assemblyFailure) out.assemblyFailure="transport_assembly";
             out.mass=out.heat=INFINITY;
             return out;
         }
@@ -2032,6 +2037,7 @@ static Result solveTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
         result.iterations = it;
         result.massResidual = ev.mass;
         result.heatResidual = ev.heat;
+        if (ev.assemblyFailure) return reject(ev.assemblyFailure);
         if (!std::isfinite(ev.norm())) return reject("nonfinite_residual");
         if (ev.converged(direct,constants)) {
             if (profile) profile->enter(NewtonProfile::Verify);
@@ -2067,8 +2073,7 @@ Result predict(VentilationNetwork& vent, ThermalNetwork& thermal,
 std::optional<Method> TrialMode::method() const {
     if (coupled()) return Method::CoupledNewton;
     if (name == "newton_direct") return Method::DirectNewton;
-    // Historical comparison-mode names are accepted as warm-start aliases.
-    if (name == "newton" || name == "anderson" || name == "picard") return Method::Newton;
+    if (name == "newton") return Method::Newton;
     return std::nullopt;
 }
 

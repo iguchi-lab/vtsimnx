@@ -16,7 +16,6 @@ int main() {
         auto result = makeEvaluatedPressureResult({{"room", setup.pressures[0]}},
             std::move(evaluation), "mixed_opening", true);
         if (result.accepted != accepted || result.usedFallback != accepted ||
-            result.ceresIterations != 0 || result.ceresCalls != 0 ||
             result.method != (accepted ? "mixed_opening" : "") ||
             result.pressures.at("room") != 2.0 || result.branchFlows.at("branch") != .2 ||
             result.balances.at("room") != result.metrics.maxAbs)

@@ -51,14 +51,10 @@ bool eligibleMoistAircon(const VertexProperties& node) {
            (node.model == "RAC" || node.model == "CRIEPI");
 }
 
-const char* canonicalMode(const char* mode) {
-    return mode && std::string_view(mode) == "newton_moist_repeat" ? "newton_moist_coupled" : mode;
-}
-
 const char* moistPtMode(const SimulationConstants& c) {
     // The energy equation is selected by input. Only the numerical method
     // defaults to PTX. An explicit 0 retains a sequential reference.
-    const char* mode = canonicalMode(std::getenv("VTSIMNX_BETA_MOIST_PT"));
+    const char* mode = std::getenv("VTSIMNX_BETA_MOIST_PT");
     if (mode && std::string_view(mode) != "newton_moist_coupled") return nullptr;
     return supportsWaterElimination(c) ? "newton_moist_coupled" : nullptr;
 }
@@ -86,7 +82,7 @@ bool eligibleMoistState(const ThermalNetwork& thermal) {
 
 const char* selectedMode(const VentilationNetwork& vent, const ThermalNetwork& thermal,
                          const SimulationConstants& constants) {
-    if (const char* mode = canonicalMode(coupling_options::requestedMode())) return mode;
+    if (const char* mode = coupling_options::requestedMode()) return mode;
     if (constants.needsCoupledHumidity()) return moistPtMode(constants);
     if (!constants.pressureCalc || !constants.temperatureCalc ||
         constants.concentrationCalc ||
