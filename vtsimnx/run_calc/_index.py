@@ -5,6 +5,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from vtsimnx._time import uniform_interval
 from vtsimnx.artifacts._decode import build_time_index
 
 from ._response import _output_block
@@ -170,6 +171,8 @@ def _normalize_simulation_index_inplace(cfg: dict[str, Any]) -> None:
     try:
         if isinstance(idx, pd.Index):
             dt_index = pd.DatetimeIndex(idx)
+        elif isinstance(idx, np.ndarray) and idx.dtype.kind == "M":
+            dt_index = pd.DatetimeIndex(idx)
         elif isinstance(idx, (list, tuple)):
             dt_index = pd.to_datetime(list(idx))
         else:
@@ -182,11 +185,10 @@ def _normalize_simulation_index_inplace(cfg: dict[str, Any]) -> None:
 
     # timestep 推定（一定間隔前提）。1点しかないなら 0 とする
     if len(dt_index) >= 2:
-        deltas = np.diff(dt_index.asi8)  # ns
-        step_ns = int(deltas[0])
-        if not np.all(deltas == step_ns):
-            raise ValueError("simulation.index の間隔が一定ではありません（timestep を推定できません）。")
-        timestep = int(round(step_ns / 1_000_000_000))
+        timestep, remainder = divmod(uniform_interval(dt_index), pd.Timedelta(seconds=1))
+        if remainder or dt_index[0].microsecond or dt_index[0].nanosecond:
+            raise ValueError("simulation.index requires whole seconds.")
+        timestep = int(timestep)
     else:
         timestep = 0
 

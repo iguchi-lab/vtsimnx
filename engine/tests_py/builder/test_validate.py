@@ -310,3 +310,16 @@ def test_concentration_basis_missing_warns_and_invalid_fails(minimal_simulation)
     raw["simulation"]["concentration_basis"] = "ppm"
     with pytest.raises((validate.ValidationError, ValueError), match="concentration_basis"):
         build_config_with_warnings(raw, output_path=None, add_surface=False, add_capacity=False)
+
+
+def test_index_end_mismatch_warns_before_calculation():
+    from app.builder.parsers import _parse_simulation
+    from app.builder.validate_sim import validate_sim_config
+
+    spec = {"start": "2025-01-01T00:00:00Z", "end": "2025-01-01T02:00:00Z",
+            "length": 3, "timestep": 4}
+    for step in (4, 3600):
+        config = _parse_simulation({"simulation": {"index": dict(spec, timestep=step)}})
+        _, result = validate_sim_config(config)
+        assert result.is_valid
+        assert any("simulation.index.end" in w for w in result.warnings) == (step == 4)

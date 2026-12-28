@@ -27,7 +27,7 @@ nodes にユーザーが key="void" を指定した場合はエラーとする�
 
 ## 3. 計算条件
 
-simulation.index は start、end（日時文字列）、timestep（s）、length（要素数）を持つ。直接パーサの初期値は空文字・0であり、使用可能な計算条件を補完する既定値ではない。
+simulation.index は start、end（日時文字列）、timestep（s）、length（要素数）を持つ。end は最終サンプルの時刻である。start + (length − 1) × timestep と一致しないときは builder が警告し、既存入力との互換性のため timestep と length を優先する。直接パーサの初期値は空文字・0であり、使用可能な計算条件を補完する既定値ではない。
 
 tolerance.ventilation、thermal、convergence のパーサ既定値は各 1e-6 とする。用途別の aircon_temperature、aircon_restart_band、thermal_balance、thermal_linear_residual、coupling_pressure、coupling_temperature、coupling_humidity は保持する。aircon_restart_band は thermal からコピーせず、未指定時の扱いは第十一章 §2.3 による（通常暖房 0.1 K と再試行、その他 0.01 K）。
 

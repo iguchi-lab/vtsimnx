@@ -46,13 +46,13 @@ def test_build_layer_node_dict_has_required_keys():
     assert "t" not in d
 
 
-def test_build_layer_node_dict_sets_initial_t_when_lead_in_config():
-    d = _build_layer_node_dict("A-B_wall_s", "surface", 50.0, {"A": 20.0})
+def test_build_layer_node_dict_sets_initial_t():
+    d = _build_layer_node_dict("A-B_wall_s", "surface", 50.0, 20.0)
     assert d["t"] == 20.0
 
 
-def test_build_layer_node_dict_no_t_when_lead_not_in_config():
-    d = _build_layer_node_dict("A-B_wall_s", "surface", 50.0, {"B": 10.0})
+def test_build_layer_node_dict_no_t_when_unspecified():
+    d = _build_layer_node_dict("A-B_wall_s", "surface", 50.0, None)
     assert "t" not in d
 
 
@@ -132,3 +132,17 @@ def test_apply_normal_layer_raises_when_lambda_missing():
         _apply_normal_layer(
             {"t": 0.1, "v_capa": 1000.0}, 0, "L", "R", 10.0, "S"
         )
+
+
+@pytest.mark.parametrize("wall", [
+    {"u_value": 1.},
+    {"layers": [{"lambda": 1., "t": .1, "v_capa": 1000.}] * 2},
+])
+def test_surface_initial_temperature_uses_full_endpoint_names(wall):
+    from app.builder.surface_layers import process_surface
+
+    nodes, _ = process_surface(
+        {"key": "1F-LD->2F-B", "area": 5., "part": "wall", **wall},
+        {"1F": 20., "1F-LD": 5., "2F-B": 0.},
+    )
+    assert [node["t"] for node in nodes] == [5.] * (len(nodes) - 1) + [0.]

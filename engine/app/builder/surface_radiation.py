@@ -167,9 +167,7 @@ def process_radiation_star(
     hub を消去した面どうしの係数 g_i g_j / Σg は α_r A_i A_j / ΣA に一致する（近似ではない）。
     戻り値: (hub のノード, 放射枝)
     """
-    hub = _build_layer_node_dict(hub_key, "internal", 0.0, None)
-    if initial_t is not None:
-        hub["t"] = initial_t
+    hub = _build_layer_node_dict(hub_key, "internal", 0.0, initial_t)
     branches = [
         {"key": f"{hub_key}->{key}", "conductance": DEFAULT_ALPHA_R * area, "subtype": "radiation"}
         for key, area in surface_nodes

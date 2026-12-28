@@ -50,3 +50,8 @@ def test_saturation_pressure_continuous_at_freezing():
     left, zero, right = saturation_vapor_pressure_pa([-1e-8, 0., 1e-8])
     assert left < zero < right
     assert right - left < 1.1e-6
+
+
+@pytest.mark.parametrize("met,work,expected", [(0.7, 0., -4.025845), (1.2, 20., -1.732241)])
+def test_pmv_no_negative_sweating(met, work, expected):
+    assert calc_PMV(met, work, .5, 22., 60., 22., .1) == pytest.approx(expected, abs=1e-4)

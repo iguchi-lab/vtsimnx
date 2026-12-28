@@ -3,6 +3,8 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
+from vtsimnx._time import uniform_interval
+
 from . import columns as C
 
 
@@ -36,12 +38,7 @@ def _ensure_aligned_index(
 
 
 def _dt_seconds(idx: pd.DatetimeIndex) -> float:
-    dt = np.diff(idx.view("int64")) / 1e9
-    if not np.allclose(dt, dt[0]):
-        raise ValueError("Index interval must be constant.")
-    if dt[0] <= 0:
-        raise ValueError("Index must be strictly increasing.")
-    return float(dt[0])
+    return uniform_interval(idx) / pd.Timedelta(seconds=1)
 
 
 def ground_temperature_by_depth(
