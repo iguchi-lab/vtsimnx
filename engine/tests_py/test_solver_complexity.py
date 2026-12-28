@@ -49,7 +49,7 @@ LIMITS = [
     ("core/ventilation/pressure_newton.cpp", "const char* dampedDirection", 8, 3),
     ("core/ventilation/pressure_newton.cpp", "const char* armijoStep", 10, 2),
     ("app/vtsimnx_app.cpp", "int runVtsimnxSolverApp", 25, 4),
-    ("aircon/aircon_power.cpp", "AirconController::estimatePowerAndCOPForAircon", 41, 3),
+    ("aircon/aircon_power.cpp", "AirconController::estimatePowerAndCOPForAircon", 28, 3),
     ("aircon/aircon_power.cpp", "checkOperatingRange", 7, 2),
     ("aircon/aircon_spec_validation.h", "inline void validateSpec", 13, 2),
     ("aircon/aircon_spec_validation.h", "inline void validateCoilSpec", 19, 3),
@@ -165,14 +165,16 @@ LIMITS = [
     (ACCEPTANCE, "bool acceptedThermalConverged", 4, 2),
     (ACCEPTANCE, "bool acceptedHumidityConverged", 17, 3),
     (ACCEPTANCE, "bool acceptedLatentConverged", 5, 2),
+    ("simulation_aircon_iteration.cpp", "AirconIterationAction runAirconIteration", 30, 3),
+    ("simulation_timestep_result.cpp", "void buildTimestepResult", 22, 4),
     (RUNNER, "static void resetAttemptMetrics", 4, 1),
-    (RUNNER, "static AttemptResult runTimestepAttempt", 40, 4),
-    (RUNNER, "static AttemptResult solveSelectedModes", 35, 5),
+    (RUNNER, "static AttemptResult runTimestepAttempt", 26, 4),
+    (RUNNER, "static AttemptResult solveSelectedModes", 27, 5),
     (RUNNER, "static void initializeAttemptHeatSources", 3, 2),
     (RUNNER, "static bool eligibleForReverseLoad", 8, 1),
     (RUNNER, "static void watchAutoDemand", 8, 2),
     (RUNNER, "static void commitAttemptResult", 5, 2),
-    (RUNNER, "static bool prepareDuctTrial", 11, 2),
+    (RUNNER, "bool prepareDuctTrial", 5, 1),
     (RUNNER, "static void setTrialRelaxation", 9, 2),
     (LATENT, "LatentProcessResult estimateLatentProcess", 3, 1),
     (LATENT, "LatentProcessResult evaluateProcess", 22, 4),
@@ -286,14 +288,9 @@ def production_scores():
 
 # Each waiver covers one existing definition only, including overloads.
 EXCEPTIONS = [
-    ("aircon/aircon_power.cpp", "estimatePowerAndCOPForAircon", 41),
     ("core/thermal/thermal_solver_linear_direct.cpp", "solveHeatingConstraint", 32),
     ("core/thermal/thermal_solver_linear_direct.cpp", "solveCoolingConstraint", 35),
     ("core/thermal/thermal_solver_linear_direct.cpp", "solveTemperaturesLinearDirect", 42),
-    ("simulation_aircon_iteration.cpp", "runAirconIteration", 40),
-    ("simulation_runner.cpp", "runTimestepAttempt", 40),
-    ("simulation_runner.cpp", "solveSelectedModes", 35),
-    ("simulation_timestep_result.cpp", "buildTimestepResult", 31),
 ]
 
 
