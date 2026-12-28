@@ -1,7 +1,6 @@
-# VTSimNX Engine Service
+# vtsimNX 計算エンジン
 
-VTSimNX のシミュレーションを HTTP で実行する FastAPI サービスです。  
-JSON を受け取ると builder で正規化し、C++ solver を実行して結果と artifact を返します。
+入力を展開するPythonビルダーとC++ソルバを収録しています。[ローカルCLI](../docs/local_execution.md)とFastAPIサービスはこの組合せを使います。展開済み入力なら[ソルバ単体](docs/solver_only.md)で実行できます。以下はHTTP経由で利用する場合の案内です。
 
 - リポジトリ全体: [`../README.md`](../README.md)
 - 使い方（入力の意味）: [`../docs/README.md`](../docs/README.md)

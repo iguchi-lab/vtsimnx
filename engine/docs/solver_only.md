@@ -33,4 +33,4 @@ CIではソースと依存を事前に取得し、外部ネットワークを遮
 
 `solver-only.tar.gz` の実行バイナリは、通常CIのC++テストを通過した `solver-release` とバイト単位で同一とする（軽量ソースビルドの実行ファイルに置換しない）。展開し、同梱の `SHA256SUMS` を確認後、`./vtsimnx_solver minimal_expanded.json output.json` を実行する。Python、管理者権限、EC2/APIキーは不要。 `build-info.txt` はソースcommit、依存版、ファイル容量、動的リンク、要求GLIBC/GLIBCXXを記録する。再ビルドではコンパイラやビルド環境により実行速度が異なり得るため、速度基準は通常CIの実行物とする。ログと `output.json` の status、artifact を確認する。配布物はGitHub Actions内で検証する候補であり、正式Release assetに自動公開しない。
 
-raw JSON からモデルを展開する場合は [local CLI](../RUN_FASTAPI.md) を使う。rawと展開済みJSONを混同しない。
+raw JSON からモデルを展開する場合は [ローカルCLI](../../docs/local_execution.md) を使う。rawと展開済みJSONを混同しない。

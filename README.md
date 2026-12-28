@@ -2,23 +2,46 @@
 
 [![CI](https://github.com/iguchi-lab/vtsimnx/actions/workflows/ci.yml/badge.svg)](https://github.com/iguchi-lab/vtsimnx/actions/workflows/ci.yml)
 
-建築環境工学（熱・換気・湿気）を対象とした、研究/開発向けシミュレーション基盤です。  
-Python クライアントで入力を構築し、HTTP engine で計算を実行する構成を提供します。
+建物の換気・熱・湿気・空気質と空調設備の運転を計算する、研究・開発向けのシミュレーションソフトです。室温・相対湿度・換気量・空調負荷・消費電力量などを時系列で比較できます。
 
-このリポジトリは **monorepo** です。  
-`vtsimnx/`（Pythonライブラリ）と `engine/`（FastAPI+solver）を同じリポジトリで保守します。
-APIサーバー実装の正本は `engine/` です。
+**手元のPCや計算用の仮想マシンで、APIサーバーを立てずに計算できます。** AIにモデル作成から実行・結果確認まで依頼する場合も、端末を操作できる実行環境なら同じ手順を使えます。
 
-研究条件を比較する際は、全ケースでソルバの版と設定を揃えてください。
+## どこで計算するか
 
-最新リリース: [GitHub Releases](https://github.com/iguchi-lab/vtsimnx/releases/latest)
+| 目的 | 用意するもの | 最初に読むページ |
+|---|---|---|
+| PC・研究室の計算機・クラウドで一件ずつ計算する | PythonのビルダーとC++ソルバ | [下の一室の例](#一室をローカルで計算する) |
+| AIに条件を伝え、入力作成・実行・比較を依頼する | ファイルと端末を扱える環境、または利用できる計算サーバー | [AIへの依頼例](docs/ai_authoring.md) |
+| 展開済みのモデルを別の計算機で実行する | 互換性のあるC++実行ファイルと計算用入力 | [ソルバ単体の実行](docs/local_execution.md#展開済みの入力を別の計算機で実行する) |
+| 複数の利用者やノートブックから共通のサーバーに計算を依頼する | Pythonクライアントと稼働中のHTTP API | [APIでの実行](docs/builder_input_quickstart.md) |
 
-最新安定版は [v2.6.0（空調の発停・能力制約のMCP化と複数室の連成求解）](docs/releases/v2.6.0.md) です。v2.5.0 からの更新では、空調の制御境界付近で計算結果が変わる場合があります。v2.0.0 で、v1.11.0 から入力の互換性が変わっています（[移行の注意](docs/releases/v2.0.0.md#移行の注意)）。
+## 一室をローカルで計算する
 
-個別空調の複数台同時能力制限と、全館空調のファン速度の連成求解に対応しました。入力時系列の共有と複数条件の並列実行も利用できます。[変更点と検証結果](docs/releases/v2.6.0.md)を参照してください。
+以下は Linux の例です。Git、Python 3.10以上（venv・pip）、C++17コンパイラ、CMake、make、Eigen 3 の開発用ファイルを用意します。[環境構築の詳細と結果の読み方](docs/local_execution.md)
 
-バージョン正本は `pyproject.toml`（API / `get_version()` / tag が参照）。運用: `docs/release_policy.md`  
-公開 API の安定性: `docs/public_api.md`　単位系: `docs/units.md`
+```bash
+git clone https://github.com/iguchi-lab/vtsimnx.git
+cd vtsimnx
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install ".[local]"
+cmake -S engine/solver -B engine/build -DCMAKE_BUILD_TYPE=Release -DVTSIMNX_BUILD_CPP_TESTS=OFF
+cmake --build engine/build --parallel 2 --target vtsimnx_solver
+export PYTHONPATH="$PWD/engine${PYTHONPATH:+:$PYTHONPATH}"
+python -m app.cli examples/ai_input/minimal_room.json --validate-only --unknown-keys error
+python -m app.cli examples/ai_input/minimal_room.json --quiet --output result.json
+python -c 'import json; r=json.load(open("result.json"))["result"]; print(r["status"], r["artifact_dir"])'
+```
+
+[一室の入力](examples/ai_input/minimal_room.json)では外気温5℃、初期室温20℃で、暖房をせずに1時間ずつ2ステップ計算します。成功時は `ok` と結果フォルダ名が表示されます。室温は約7.15℃、5.31℃と外気温に近づきます。
+
+`.[local]` はPython側の依存関係を導入します。ビルダーはソースの `engine/app/` にあり、ソルバは別途ビルドするか同じ版のバイナリを配置します。セットアップ後は、入力と必要なデータが手元にあればオフラインで実行できます。
+
+## バージョンと再現性
+
+安定版は [v2.6.0](docs/releases/v2.6.0.md) です。[リリース一覧](https://github.com/iguchi-lab/vtsimnx/releases) と [mainの未リリース変更](docs/releases/unreleased.md) を区別してください。このREADMEはmain向けです。研究条件の比較では `git rev-parse HEAD`、ソルバのビルド情報、気象・入力・設定を保存し、同じ版で計算します。
+
+[現行の物理モデルと数値解法](docs/calculation_guide.md) ・ [単位](docs/units.md) ・ [公開API](docs/public_api.md) ・ [版管理](docs/release_policy.md) ・ [v2.0.0への移行](docs/releases/v2.0.0.md#移行の注意)
 
 ## 何ができるか
 
@@ -31,49 +54,27 @@ APIサーバー実装の正本は `engine/` です。
 - artifact（結果ファイル、ログ、スキーマ）取得と比較評価
 - 日射/夜間放射/地盤温度/スケジュール等の補助計算
 
-## 構成図
+## HTTP APIで計算する
 
-```text
-Python Client (vtsimnx/)
-  -> input_data (dict/json)
-  -> POST /validate, /build（任意）
-  -> POST /runs
-HTTP Engine (engine/)
-  -> builder（展開・検証）
-  -> C++ solver
-  -> artifacts
-```
-
-## 3つの開始方法
-
-### 1) 入力の書き方を読む
-
-- 文書の層と読み順: [`docs/README.md`](docs/README.md)
-- 入力の意味: [`docs/ai_input_guide.md`](docs/ai_input_guide.md)
-- AI にモデル作成を頼むとき: [`docs/ai_authoring.md`](docs/ai_authoring.md)
-- 実行コード: [`docs/builder_input_quickstart.md`](docs/builder_input_quickstart.md)
-
-### 2) ローカルで engine を起動する
-
-ソルバは Release でビルドし、並列数は手元の CPU 数に合わせます。
+上のローカル環境にサーバー用の依存関係を追加します。リポジトリのルートから起動するときの例です。
 
 ```bash
-cd engine
-cmake -S solver -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build --parallel "$(nproc)" --target vtsimnx_solver
-python3 -m uvicorn app.main:app --host 0.0.0.0 --port 8000
-curl -sS http://127.0.0.1:8000/ping
+python -m pip install ".[engine]"
+python -m uvicorn app.main:app --app-dir engine --host 127.0.0.1 --port 8000
 ```
 
-実行ファイルは `engine/build/vtsimnx_solver` に出ます。詳細: `engine/RUN_FASTAPI.md`
+別の端末で同じディレクトリに移り、仮想環境を有効にして実行します。既設のサーバーを使う場合、クライアント側は `python -m pip install .` で準備し、接続先を変更します。
 
-### 3) サンプルを動かす
+```bash
+source .venv/bin/activate
+python examples/run_calc_minimal.py --base-url http://127.0.0.1:8000
+```
+
+`vt.run_calc` はHTTP経由で計算を依頼します。サーバーの設定や運用は [FastAPIの手順](engine/RUN_FASTAPI.md) を参照してください。
+
+## 教材と計算例
 
 [計算チュートリアル](tutorials/README.md): 操作・モデル構築編の18教材で換気・熱・湿気・空気質・空調を学べます。[数理・ソルバー編](tutorials/math_solver/README.md)では、数学の準備から時間積分まで全8教材で、感度行列・Jacobian・反復過程・収束性を確認できます。 [Google Colabでの全72セルの検証記録](tutorials/math_solver/README.md#検証と適用範囲)
-
-```bash
-python examples/run_calc_minimal.py
-```
 
 **標準住宅の基本ケース（AC4台）**: LD・寝室・子供室1・子供室2に各1台。
 部品は `import vtsimnx as vt` のあと `vt.standard_house` から選びます。HASP 形式の気象ファイルを用意して実行します。
@@ -95,7 +96,7 @@ python examples/vs_simheat_sample.py /path/to/weather.has --run --results result
 | 使い方 | [`docs/`](docs/README.md) | 入力の意味、単位、機能ガイド |
 | 実装契約 | [`engine/docs/`](engine/docs/README.md) | フィールド正本、HTTP、計算ループ |
 | 規範仕様 | [`docs/specification/`](docs/specification/README.md) | 章立ての仕様本文 |
-| 解説・記録 | [数値解法の数学](docs/math/README.md)、[技術解説書 v3.5](docs/vtsimnx_calculation_model_and_implementation_flow_ja_v3.5.pdf)、[検証記録](docs/records/README.md) | 解き方の数学、モデル解説、検証と点検の記録 |
+| 解説・記録 | [数値解法の数学](docs/math/README.md)、[技術解説書 v3.5（旧版）](docs/vtsimnx_calculation_model_and_implementation_flow_ja_v3.5.pdf)、[検証記録](docs/records/README.md) | 解き方の数学、モデル解説、検証と点検の記録 |
 
 入力 JSON の入口: [`docs/ai_input_guide.md`](docs/ai_input_guide.md)  
 AI への指令: [`docs/ai_authoring.md`](docs/ai_authoring.md)  
@@ -133,7 +134,7 @@ C++ のコンパイル結果は ccache で次回の実行に引き継ぎます�
 ## リポジトリ構成
 
 - `vtsimnx/`: Python client ライブラリ
-- `engine/`: FastAPI + builder + C++ solver
+- `engine/`: ビルダー・ローカルCLI・C++ソルバ・HTTPサービス
 - `examples/`: 実行サンプル
 - `docs/`: 利用者向けドキュメント
 - `engine/docs/`: engine 実装仕様ドキュメント
