@@ -1,0 +1,135 @@
+name: Tokyo 32 paired - solver cleanup 984b
+on:
+  push:
+    branches: ["validation/984b-tokyo32"]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  wait:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - run: |
+          for run in 52376563555 52387045595; do
+          for i in $(seq 1 120); do
+            id=$(gh api repos/${{ github.repository }}/actions/runs/$run/artifacts --jq '.artifacts[] | select(.name=="solver-release" and .expired==false) | .id')
+            if [ -n "$id" ]; then echo "Verified solver artifact $id"; break; fi
+            status=$(gh api repos/${{ github.repository }}/actions/runs/$run --jq .status)
+            if [ "$status" = "completed" ]; then echo "CI finished without solver-release"; exit 1; fi
+            sleep 10
+          done
+          test -n "$id"
+          done
+  annual:
+    needs: wait
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 16
+      matrix:
+        include:
+          - {suite: standard, grade: 4, system: ac4, method: sensible, transport: sensible, operation: fixed}
+          - {suite: standard, grade: 4, system: 05p, method: sensible, transport: sensible, operation: fixed}
+          - {suite: physical, grade: 4, system: ac4, method: bf, transport: sensible, operation: fixed}
+          - {suite: physical, grade: 4, system: ac4, method: coil_aoaf, transport: sensible, operation: fixed}
+          - {suite: standard, grade: 4, system: ac4, method: enthalpy, transport: enthalpy, operation: fixed}
+          - {suite: standard, grade: 4, system: 05p, method: enthalpy, transport: enthalpy, operation: fixed}
+          - {suite: physical, grade: 4, system: ac4, method: bf, transport: enthalpy, operation: fixed}
+          - {suite: physical, grade: 4, system: ac4, method: coil_aoaf, transport: enthalpy, operation: fixed}
+          - {suite: standard, grade: 6, system: ac4, method: sensible, transport: sensible, operation: fixed}
+          - {suite: standard, grade: 6, system: 05p, method: sensible, transport: sensible, operation: fixed}
+          - {suite: physical, grade: 6, system: ac4, method: bf, transport: sensible, operation: fixed}
+          - {suite: physical, grade: 6, system: ac4, method: coil_aoaf, transport: sensible, operation: fixed}
+          - {suite: standard, grade: 6, system: ac4, method: enthalpy, transport: enthalpy, operation: fixed}
+          - {suite: standard, grade: 6, system: 05p, method: enthalpy, transport: enthalpy, operation: fixed}
+          - {suite: physical, grade: 6, system: ac4, method: bf, transport: enthalpy, operation: fixed}
+          - {suite: physical, grade: 6, system: ac4, method: coil_aoaf, transport: enthalpy, operation: fixed}
+    env:
+      PYTHONPATH: .:engine
+      PYTHONHASHSEED: 0
+      OMP_NUM_THREADS: 1
+      OPENBLAS_NUM_THREADS: 1
+      MKL_NUM_THREADS: 1
+      GRADE: ${{ matrix.grade }}
+      SYSTEM: ${{ matrix.system }}
+      METHOD: ${{ matrix.method }}
+      OPERATION: ${{ matrix.operation }}
+      TRANSPORT: ${{ matrix.transport }}
+      SUITE: ${{ matrix.suite }}
+      GAP: 1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          name: solver-release
+          run-id: 52376563555
+          github-token: ${{ github.token }}
+          path: binaries/base
+      - uses: actions/download-artifact@v4
+        with:
+          name: solver-release
+          run-id: 52387045595
+          github-token: ${{ github.token }}
+          path: binaries/head
+      - uses: actions/download-artifact@v4
+        with:
+          name: pinned-tokyo-weather
+          run-id: 50784201444
+          github-token: ${{ github.token }}
+          path: .
+      - run: |
+          chmod +x binaries/{base,head}/vtsimnx_solver
+          python -m pip install '.[dev,engine]'
+          for op in fixed auto; do
+            OPERATION=$op python -m "scripts.paired_883_$SUITE"
+            mv results.json results-$op.json
+            mv pair-audits.json audits-$op.json
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mcp-883-${{ matrix.suite }}-${{ matrix.grade }}-${{ matrix.system }}-${{ matrix.method }}-${{ matrix.transport }}
+          path: |
+            results-*.json
+            audits-*.json
+  summary:
+    needs: annual
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: mcp-883-*
+          path: reports
+      - run: |
+          python - <<'PY'
+          import json, pathlib, statistics
+          rows=[json.loads(p.read_text())["results"] for p in pathlib.Path("reports").glob("*/results-*.json")]
+          assert len(rows)==32
+          for group in ("sensible","enthalpy"):
+              items=[json.loads(p.read_text())["results"] for p in pathlib.Path("reports").glob("*/results-*.json") if p.parent.name.endswith(group)]
+              assert len(items)==16
+              for item in items:
+                  assert item["base"]["hvac_final"]==item["head"]["hvac_final"]
+              print("DUCT routes",group,[sum(item["base"]["hvac_final"][k] for item in items) for k in ("steps","final_coupled","final_sequential")])
+          assert all(len(x["base"]["series_hashes"])==29 for x in rows)
+          print("DUCT energy",sum(x["base"]["power_kWh"] for x in rows),max(abs(x["base"]["power_kWh"]-x["head"]["power_kWh"]) for x in rows))
+          for i,label in enumerate(["wall","cpu","loop"]):
+              def times(k):
+                  return [statistics.mean(t[i] for t in r[k]["paired_times"]) for r in rows]
+              a,b=times("base"),times("head")
+              print("DUCT",label,sum(a),sum(b),sum(x>y for x,y in zip(a,b)),statistics.median(y/x for x,y in zip(a,b)))
+              for j in range(2):
+                  print("DUCT",label,j,[sum(r[k]["paired_times"][j][i] for r in rows) for k in ("base","head")])
+          b=[r["base"] for r in rows]
+          print("DUCT balances",[max(v) for v in zip(*(r["balances"] for r in b))],max(r["coil_W"] for r in b))
+          print("DUCT series",set(len(r["series_hashes"]) for r in b))
+          for key in ("room_condensation_corrections","outer_iterations","coupled_iterations","pressure_solve_calls","aircon_recalc_total"):
+              print("DUCT",key,sum(r["control_cost"].get(key) or 0 for r in b))
+          PY
