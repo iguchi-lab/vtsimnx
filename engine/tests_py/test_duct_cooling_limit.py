@@ -28,8 +28,7 @@ def test_duct_cooling_limit(coupled, variable, balance, method, x, dt, maximum, 
     if not standard:
         monkeypatch.setenv("VTSIMNX_BETA_HVAC_CONSTRAINTS", "1")
         monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "auto_hvac")
-        monkeypatch.setenv("VTSIMNX_BETA_DUCT_NEWTON", "1")
-        monkeypatch.setenv("VTSIMNX_BETA_DUCT_COOLING_LIMIT", "1")
+        monkeypatch.setenv("VTSIMNX_BETA_DUCT_NEWTON", "cooling")
     raw = fan_case(method, control="temperature_priority")
     raw["simulation"]["coupling"]["moisture_enabled"] = coupled
     raw["simulation"]["ventilation_balance"] = balance
@@ -122,8 +121,7 @@ def test_duct_cooling_retries_at_higher_speed_before_relaxing_room(tmp_path, mon
     """Wet return following a dry start. Higher airflow alone restores feasibility."""
     monkeypatch.setenv("VTSIMNX_BETA_HVAC_CONSTRAINTS", "1")
     monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "auto_hvac")
-    monkeypatch.setenv("VTSIMNX_BETA_DUCT_NEWTON", "1")
-    monkeypatch.setenv("VTSIMNX_BETA_DUCT_COOLING_LIMIT", "1")
+    monkeypatch.setenv("VTSIMNX_BETA_DUCT_NEWTON", "cooling")
     raw = fan_case(control="temperature_priority")
     raw["nodes"][0].update(t=[40.35] * 2 + [34.] * 8, x=[.018] * 10)
     for node in raw["nodes"][1:]:

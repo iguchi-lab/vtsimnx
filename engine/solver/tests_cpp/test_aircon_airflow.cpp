@@ -103,6 +103,24 @@ void testDuctSwitches() {
     check(false, false, false, false, false, "moist PTX alone does not opt in to duct controls");
     setenv(keys[0], "auto_hvac", 1);
     check(true, true, true, true, true, "explicit automatic with both limits");
+    // Compact policies supersede both legacy flags (still set to 1).
+    setenv(keys[2], "heating", 1);
+    check(true, true, true, true, false, "compact heating");
+    setenv(keys[2], "cooling", 1);
+    check(true, true, true, false, true, "compact cooling");
+    setenv(keys[2], "invalid", 1);
+    check(true, true, false, false, false, "unknown policy cannot enable Newton");
+    unsetenv(keys[2]);
+    check(true, true, false, false, false, "legacy limits require Newton");
+    unsetenv(keys[3]);
+    unsetenv(keys[4]);
+    setenv(keys[2], "1", 1);
+    check(true, true, true, false, false, "Newton alone");
+    setenv(keys[2], "both", 1);
+    check(true, true, true, true, true, "compact both");
+    setenv(keys[0], "sequential_hvac", 1);
+    check(true, true, true, false, false, "compact sequential excludes limits");
+    setenv(keys[0], "auto_hvac", 1);
     setenv(keys[2], "0", 1);
     check(true, true, false, false, false, "fan coupling without Newton excludes limits");
     setenv(keys[1], "", 1);

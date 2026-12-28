@@ -17,8 +17,7 @@ def test_duct_heating_limit(balance, dt, maximum, variable, standard, tmp_path, 
     if not standard:
         monkeypatch.setenv("VTSIMNX_BETA_HVAC_CONSTRAINTS", "1")
         monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "auto_hvac")
-        monkeypatch.setenv("VTSIMNX_BETA_DUCT_NEWTON", "1")
-        monkeypatch.setenv("VTSIMNX_BETA_DUCT_HEATING_LIMIT", "1")
+        monkeypatch.setenv("VTSIMNX_BETA_DUCT_NEWTON", "heating")
     raw = fan_case(control="temperature_priority")
     raw["simulation"]["ventilation_balance"] = balance
     count = 3600 // dt

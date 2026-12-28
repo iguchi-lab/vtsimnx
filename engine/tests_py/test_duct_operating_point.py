@@ -9,8 +9,8 @@ from tests_py.test_humidistat_fan_network import fan_case
 
 def circuit(monkeypatch, pressure_reference=True):
     monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "auto_hvac")
-    for switch in ("HVAC_CONSTRAINTS", "DUCT_NEWTON", "DUCT_COOLING_LIMIT",
-                   "DUCT_HEATING_LIMIT", "DUCT_MIN_SPEED"):
+    monkeypatch.setenv("VTSIMNX_BETA_DUCT_NEWTON", "both")
+    for switch in ("HVAC_CONSTRAINTS", "DUCT_MIN_SPEED"):
         monkeypatch.setenv("VTSIMNX_BETA_" + switch, "1")
     raw = fan_case(control="temperature_priority")
     for node in raw["nodes"][1:]:
@@ -167,7 +167,7 @@ def test_early_stop_is_provisional(mode, sign, dt, end, tmp_path, monkeypatch):
 def test_moist_duct_fan_only_after_stop_hold(offset, accept, tmp_path, monkeypatch):
     """Compare the solved OFF and recirculation points with the compressor stopped."""
     raw = circuit(monkeypatch, False)
-    for flag in ("COUPLING", "HVAC_CONSTRAINTS", "DUCT_NEWTON", "DUCT_COOLING_LIMIT", "DUCT_HEATING_LIMIT"):
+    for flag in ("COUPLING", "HVAC_CONSTRAINTS", "DUCT_NEWTON"):
         monkeypatch.delenv("VTSIMNX_BETA_" + flag)
     raw["simulation"].setdefault("coupling", {}).update(
         moisture_enabled=True, moist_enthalpy_enabled=True)
@@ -233,8 +233,7 @@ def test_wet_heating_restart_switches(dt, end, tmp_path, monkeypatch):
 
 def enthalpy_circuit(monkeypatch, reference):
     raw = circuit(monkeypatch, reference)
-    for flag in ("COUPLING", "HVAC_CONSTRAINTS", "DUCT_NEWTON", "DUCT_COOLING_LIMIT",
-                 "DUCT_HEATING_LIMIT", "DUCT_MIN_SPEED"):
+    for flag in ("COUPLING", "HVAC_CONSTRAINTS", "DUCT_NEWTON", "DUCT_MIN_SPEED"):
         monkeypatch.delenv("VTSIMNX_BETA_" + flag)
     raw["simulation"].setdefault("coupling", {}).update(
         moisture_enabled=True, moist_enthalpy_enabled=True)

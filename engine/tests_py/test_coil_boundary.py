@@ -12,7 +12,8 @@ from vtsimnx.archenv.archenv import humidity_ratio_from_rh
 def solve(method, dt, enabled, tmp_path, monkeypatch):
     monkeypatch.setenv("VTSIMNX_BETA_COIL_MOISTURE", str(int(enabled)))
     monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "auto_hvac")
-    for flag in ("HVAC_CONSTRAINTS", "DUCT_NEWTON", "DUCT_HEATING_LIMIT", "DUCT_COOLING_LIMIT", "DUCT_MIN_SPEED"):
+    monkeypatch.setenv("VTSIMNX_BETA_DUCT_NEWTON", "both")
+    for flag in ("HVAC_CONSTRAINTS", "DUCT_MIN_SPEED"):
         monkeypatch.setenv("VTSIMNX_BETA_" + flag, "1")
     raw = fan_case(method, control="temperature_priority")
     raw["simulation"]["index"].update(timestep=dt, end="2000-01-01T00:09:00" if dt == 60

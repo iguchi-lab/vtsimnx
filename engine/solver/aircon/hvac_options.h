@@ -6,7 +6,7 @@
 
 namespace aircon {
 
-// Resolve the five switches together. Only an entirely unspecified group
+// Resolve the duct policy once per query. Only an unspecified group
 // selects the standard controls. Never cache settings across simulations.
 struct DuctOptions {
     bool refineFan = true;
@@ -18,19 +18,23 @@ struct DuctOptions {
     DuctOptions() {
         const char* raw = coupling_options::requestedMode();
         const auto constraints = coupling_options::constraints();
-        const coupling_options::Switch newton{"VTSIMNX_BETA_DUCT_NEWTON"};
+        const char* value = std::getenv("VTSIMNX_BETA_DUCT_NEWTON");
+        // Legacy keys still opt out of standard control even when set to 0.
         const coupling_options::Switch heating{"VTSIMNX_BETA_DUCT_HEATING_LIMIT"};
         const coupling_options::Switch cooling{"VTSIMNX_BETA_DUCT_COOLING_LIMIT"};
-        if (!raw && !constraints.specified() && !newton.specified() &&
+        if (!raw && !constraints.specified() && !value &&
             !heating.specified() && !cooling.specified()) return;
 
         const coupled_solver::TrialMode mode(raw);
         refineFan = mode.usesHvacLoads();
         coupleFan = refineFan && constraints.enabled();
-        useNewton = coupleFan && newton.enabled();
+        const std::string_view duct = value ? value : "";
+        const bool heat = duct == "heating" || duct == "both";
+        const bool cool = duct == "cooling" || duct == "both";
+        useNewton = coupleFan && (duct == "1" || heat || cool);
         const bool limits = useNewton && mode.coupledHvac();
-        heatingLimit = limits && heating.enabled();
-        coolingLimit = limits && cooling.enabled();
+        heatingLimit = limits && (duct == "1" ? heating.enabled() : heat);
+        coolingLimit = limits && (duct == "1" ? cooling.enabled() : cool);
     }
 
     // Cooling needs the moisture balance to evaluate latent load. Heating
