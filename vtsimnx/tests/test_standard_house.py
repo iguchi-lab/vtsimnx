@@ -167,7 +167,12 @@ def test_simheat_geometry_and_parts():
     assert types["S_子供室1_窓"]["SCR"] == pytest.approx(0.446099)
     assert types["S_子供室1_窓"]["SCC"] == pytest.approx(0.136472)
     assert types["S_子供室2_窓"]["SCR"] == pytest.approx(0.446099)
-    assert types["S_LD_窓"]["SCR"] == pytest.approx(0.491)
+    for key, pair in {
+        "S_LD_窓": (0.446099, 0.136472),
+        "S_和室_窓": (0.315864, 0.0882563),
+        "W_浴室_窓": (0.868616, 0.031384),
+    }.items():
+        assert (types[key]["SCR"], types[key]["SCC"]) == pytest.approx(pair)
     win = h.solar_plane["window_shade"]["日射熱取得量（子供室1_南面ガラス）"]
     assert win["window_width"] == pytest.approx(1.65)
     assert win["window_height"] == pytest.approx(1.95)
@@ -217,3 +222,30 @@ def test_grade_envelopes(grade, count, window_u, scr):
     assert 1 / (1 / child["u_value"] + 1 / 25 + 1 / 9.1) == pytest.approx(window_u)
     wall = [s for s in surfaces if s["key"].startswith("子供室1->外部||部位40_断面")]
     assert [s["area"] / 3.8793 for s in wall] == pytest.approx([0.75, 0.08, 0.12, 0.05])
+
+
+@pytest.mark.parametrize("room,left", [("子供室1", 5.74493), ("子供室2", 7.605)])
+def test_child_south_sunlit_area_from_world_coordinates(room, left):
+    """東京2月25日14時相当。窓から太陽へ向かう光線が通れる高さを積分する。"""
+    from vtsimnx.archenv.solar_gain import _convert_shade_coords_to_window_center
+    from vtsimnx.archenv.solar_shade import _shade_ratio_on_window
+    from vtsimnx.models.standard_house.geometry import SHADE_POLYS
+
+    az, alt = 39.516941, 36.109023
+    west = np.tan(np.radians(az))
+    rise = np.tan(np.radians(alt)) / np.cos(np.radians(az))
+    # InputFace の東向き座標。庇は窓幅全体にかかり、西側面か正面で手すりを越える。
+    x = left + (np.arange(4096) + 0.5) * 1.65 / 4096
+    depth = np.minimum(0.91, (x - 5.45041) / west)
+    bottom = np.maximum(3.41, 4.46 - depth * rise)
+    top = min(5.36, 5.8175 - 0.65 * rise)
+    expected = np.maximum(0, top - bottom).mean() / 1.95
+    polygons = _convert_shade_coords_to_window_center(
+        SHADE_POLYS[f"{room}_S"], window_height=1.95, origin_mode="window_top_center"
+    )
+    shade = _shade_ratio_on_window(
+        azs_deg=pd.Series([az]), hs_deg=pd.Series([alt]),
+        surface_az_deg=0, surface_tilt_deg=90, window_width=1.65,
+        window_height=1.95, shade_polygons_xyz=polygons,
+    )
+    assert 1 - shade.iloc[0] == pytest.approx(expected, abs=1e-7)
