@@ -85,13 +85,7 @@ inline std::optional<Duct> selectDuct(const Graph& vg, const Graph& tg, const As
     if (!heating && ac.current_mode != AirconRequestedMode::Cooling) return {};
     const auto mode = operationModeFromRequested(ac.current_mode);
     const bool capacityEnabled = aircon::DuctOptions{}.capacityLimit(mode, humidity);
-    if (refresh && (!capacityEnabled ||
-        ac.aircon_control_state != AirconControlState::CapacityLimited)) return {};
-    // applyPreset can start the unit after updateForTimestep has set Off.
-    const bool starting = capacityEnabled && ac.on && ac.aircon_control_state == AirconControlState::Off;
-    if (!aircon::airflow::remoteDuctTemperatureControl(ac) ||
-        (!refresh && !starting && ac.aircon_control_state != AirconControlState::SetpointControlled) ||
-        (!refresh && !aircon::airflow::atRequestedSetpoint(ac))) return {};
+    if (!aircon::airflow::eligibleDuctTrial(ac, refresh, capacityEnabled)) return {};
     const auto* spec = ac.getAirconSpec();
     if (!spec) return {};
     const auto ratings = aircon::capacity::ductRatings(*spec, modeKey(mode));

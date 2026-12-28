@@ -25,6 +25,12 @@ struct ThermalResult {
     bool converged = false;
 };
 
+inline bool claimControlRow(std::vector<bool>& used, int row) {
+    if (row < 0 || static_cast<size_t>(row) >= used.size() || used[row]) return false;
+    used[row] = true;
+    return true;
+}
+
 // A_internal and b_internal are the signed existing DirectT matrix; a
 // positive physical heat input means a negative RHS increment at the coil.
 // Factorize it once using the production thermal solver, solve the base RHS
@@ -52,10 +58,7 @@ inline ThermalResult solveThermal(
     Eigen::VectorXd th(k), tc(k), h(k), c(k), initial(k);
     for (Eigen::Index i = 0; i < k; ++i) {
         const Control& u = controls[static_cast<size_t>(i)];
-        if (u.coilRow < 0 || u.roomRow < 0 ||
-            static_cast<size_t>(u.coilRow) >= n || static_cast<size_t>(u.roomRow) >= n ||
-            coils[u.coilRow] || rooms[u.roomRow]) return out;
-        coils[u.coilRow] = rooms[u.roomRow] = true;
+        if (!claimControlRow(coils, u.coilRow) || !claimControlRow(rooms, u.roomRow)) return out;
         th[i] = u.heatSet; tc[i] = u.coolSet;
         h[i] = u.heatMax; c[i] = u.coolMax; initial[i] = u.initial;
     }
@@ -67,8 +70,12 @@ inline ThermalResult solveThermal(
         return out;
     Eigen::VectorXd freeT(k);
     Eigen::MatrixXd response(k,k);
-    for (Eigen::Index i = 0; i < k; ++i)
-        freeT[i] = out.temperatures[controls[static_cast<size_t>(i)].roomRow];
+    // Observe the same rooms, in controller order, on every RHS.
+    const auto observe = [&](Eigen::Ref<Eigen::VectorXd> column) {
+        for (Eigen::Index i = 0; i < k; ++i)
+            column[i] = out.temperatures[controls[static_cast<size_t>(i)].roomRow];
+    };
+    observe(freeT);
     Eigen::VectorXd rhs = Eigen::VectorXd::Zero(static_cast<Eigen::Index>(n));
     const auto cached = [&] {
         ++out.thermalRhs;
@@ -80,15 +87,14 @@ inline ThermalResult solveThermal(
         rhs[row] = -1.;
         if (!cached()) return out;
         rhs[row] = 0.;
-        for (Eigen::Index i = 0; i < k; ++i)
-            response(i,j) = out.temperatures[controls[static_cast<size_t>(i)].roomRow];
+        observe(response.col(j));
     }
     out.control = method == Method::Coordinate
         ? solveCoordinate(freeT,response,th,tc,h,c,initial,toleranceW,maxIterations)
         : solve(freeT,response,th,tc,h,c,initial,toleranceW,maxIterations);
     if (!out.control.converged) return out;
 
-    for (size_t i = 0; i < n; ++i) rhs[static_cast<Eigen::Index>(i)] = system.b[i];
+    rhs = Eigen::Map<const Eigen::VectorXd>(system.b.data(), static_cast<Eigen::Index>(n));
     for (Eigen::Index j = 0; j < k; ++j)
         rhs[controls[static_cast<size_t>(j)].coilRow] -= out.control.loadW[j];
     if (!cached()) return out;
@@ -101,8 +107,7 @@ inline ThermalResult solveThermal(
     const double bound = std::max(1., rhs.cwiseAbs().maxCoeff()) * linearTolerance * 10.;
     if (!balance.allFinite() || balance.cwiseAbs().maxCoeff() > bound) return out;
     Eigen::VectorXd roomT(k);
-    for (Eigen::Index i = 0; i < k; ++i)
-        roomT[i] = temperature[controls[static_cast<size_t>(i)].roomRow];
+    observe(roomT);
     const Eigen::VectorXd r = residual(out.control.loadW, roomT, th, tc, h, c,
                                        response.diagonal().cwiseInverse(), response);
     out.converged = r.allFinite() && r.lpNorm<Eigen::Infinity>() <= toleranceW;

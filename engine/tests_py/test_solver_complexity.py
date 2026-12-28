@@ -14,6 +14,7 @@ COUPLED = "core/coupled_solver.cpp"
 AC = "aircon/aircon_controller.cpp"
 ONOFF = "aircon/aircon_onoff.cpp"
 INNER = "simulation_inner_coupling.cpp"
+TOPOLOGY = "core/thermal/thermal_direct_topology.cpp"
 SPARSE = "core/thermal/thermal_direct_solve.cpp"
 FLOW = "aircon/aircon_airflow.cpp"
 COIL = "core/humidity/coil_boundary.h"
@@ -56,7 +57,7 @@ LIMITS = [
     ("app/vtsimnx_app.cpp", "static bool runSimulationLoop", 22, 6),
     (COUPLED, "bool prepareEquipment", 16, 2),
     (COUPLED, "bool bindDuct", 5, 2),
-    ("core/coupled_duct.h", "std::optional<Duct> selectDuct", 34, 2),
+    ("core/coupled_duct.h", "std::optional<Duct> selectDuct", 21, 2),
     (FLOW, "ratedIntakeIndex", 10, 2),
     (FLOW, "designFlowM3s", 6, 1),
     (FLOW, "computeTargetFlowFromProcessedHeat", 8, 2),
@@ -87,6 +88,13 @@ LIMITS = [
     ("core/humidity/room_condensation.h", "bool addTemperatureResponse", 4, 3),
     ("core/thermal/thermal_schur.h", "bool reduce", 13, 3),
     ("core/thermal/thermal_schur.h", "bool solveColumn", 8, 2),
+    (TOPOLOGY, "void buildRowPattern", 6, 5),
+    (TOPOLOGY, "void indexCoefficientChanges", 12, 3),
+    (TOPOLOGY, "void rebuildTopologyCache", 13, 3),
+    ("aircon/aircon_mcp_thermal.h", "inline ThermalResult solveThermal", 26, 2),
+    ("aircon/aircon_airflow.h", "inline bool eligibleDuctTrial", 8, 1),
+    (COUPLED, "bool needsPressureSeed", 6, 1),
+    (COUPLED, "void restoreInitialState", 2, 1),
     ("core/thermal/thermal_solver_linear_direct.cpp", "bool solveTemperatureResponse", 18, 3),
     ("core/humidity/room_condensation.h", "void solveDrainResponse", 18, 4),
     ("core/humidity/room_condensation.h", "bool applyDrainSteps", 7, 2),
@@ -109,7 +117,7 @@ LIMITS = [
     ("core/coupled_balance.h", "bool evaluateFlows", 14, 4),
     ("core/coupled_balance.h", "static bool validWaterFlow", 10, 1),
     (COUPLED, "bool assembleTransport", 7, 2),
-    (COUPLED, "static Result solveTrial", 40, 4),
+    (COUPLED, "static Result solveTrial", 30, 4),
     (COUPLED, "static Result solveWithHumidityPolicy", 14, 2),
     (COUPLED, "bool tryPrediction", 26, 3),
     (COUPLED, "bool addCoilConstraint", 13, 4),
@@ -278,11 +286,7 @@ def production_scores():
 
 # Each waiver covers one existing definition only, including overloads.
 EXCEPTIONS = [
-    ("aircon/aircon_mcp_thermal.h", "solveThermal", 33),
     ("aircon/aircon_power.cpp", "estimatePowerAndCOPForAircon", 41),
-    ("core/coupled_duct.h", "selectDuct", 31),
-    ("core/coupled_solver.cpp", "solveTrial", 36),
-    ("core/thermal/thermal_direct_topology.cpp", "rebuildTopologyCache", 40),
     ("core/thermal/thermal_solver_linear_direct.cpp", "solveHeatingConstraint", 32),
     ("core/thermal/thermal_solver_linear_direct.cpp", "solveCoolingConstraint", 35),
     ("core/thermal/thermal_solver_linear_direct.cpp", "solveTemperaturesLinearDirect", 42),
@@ -323,8 +327,8 @@ def test_direct_temperature_solver_complexity():
         path.read_text(encoding="utf-8"), "void solveTemperaturesLinearDirect",
         parameter_type="DirectTSolverContext",
     )
-    assert score <= 49
-    assert peak <= 4
+    assert score <= 42
+    assert peak <= 3
 
 
 def test_scanner():
