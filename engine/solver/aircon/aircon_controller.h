@@ -297,7 +297,7 @@ public:
                            const aircon::onoff::OnOffTimingLimits& onOffTiming =
                                aircon::onoff::OnOffTimingLimits{},
                            bool provisionalSwitch = false,
-                           bool allowFanOnly = false) const;
+                           bool allowFanOnly = false);
 
     void beginOnOffDurationTimestep(const ThermalNetwork& thermalNetwork);
     void endOnOffDurationTimestep(const ThermalNetwork& thermalNetwork);

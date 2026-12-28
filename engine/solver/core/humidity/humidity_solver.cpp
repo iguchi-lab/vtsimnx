@@ -147,7 +147,7 @@ HumidistatResponse probeHumidistats(
     // 項は共有し、未知数の並びだけ空調ノードを除いたものを使う（#233）。
     std::vector<Vertex> vertices = terms.updateVertices;
     vertices.erase(std::remove_if(vertices.begin(), vertices.end(), [&](Vertex v) {
-        return std::find(units.begin(), units.end(), v) != units.end();
+        return std::find(group.units.begin(), group.units.end(), v) != group.units.end();
     }), vertices.end());
     probe.xN = current.xN;
     probe.xIterate = current.xIterate;
