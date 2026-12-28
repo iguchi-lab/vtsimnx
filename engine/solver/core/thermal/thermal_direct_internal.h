@@ -253,32 +253,22 @@ struct CoeffSignatureBreakdown {
     }
 };
 
-// Temperature responses need the matrix only. Reusing a solution or
-// its heat balance additionally requires the same right-hand side.
-struct ThermalCacheKey {
+struct CachedSolutionReuse {
+    bool valid = false;
     const Graph* graphPtr = nullptr;
     size_t n = 0;
     std::uint64_t coeffSig = 0;
     std::uint64_t rhsHash = 0;
-
-    bool matchesMatrix(const Graph* graph, size_t rows, std::uint64_t signature) const {
-        return graphPtr == graph && n == rows && coeffSig == signature;
-    }
-    bool operator==(const ThermalCacheKey& other) const {
-        return matchesMatrix(other.graphPtr, other.n, other.coeffSig) && rhsHash == other.rhsHash;
-    }
-};
-
-struct CachedSolutionReuse {
-    bool valid = false;
-    ThermalCacheKey key;
     std::vector<double> temperatures;
     std::string method;
 };
 
 struct CachedPostprocessReuse {
     bool valid = false;
-    ThermalCacheKey key;
+    const Graph* graphPtr = nullptr;
+    size_t n = 0;
+    std::uint64_t coeffSig = 0;
+    std::uint64_t rhsHash = 0;
     bool converged = false;
     double rmse = 0.0;
     double maxBalance = 0.0;

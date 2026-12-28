@@ -826,6 +826,13 @@ bool tryDirection(const CoupledSystem& model, Vec& y, Evaluation& ev, const Vec&
     });
 }
 
+// Water elimination can fail before the full residual is available.
+bool needsPressureSeed(const CoupledSystem& model, const Evaluation& ev) {
+    if (!model.water || !ev.assemblyFailure || !model.np || ev.flows.size() != model.vg.edgeCount()) return false;
+    const auto mass = ev.residual.head(model.np);
+    return mass.allFinite() && mass.lpNorm<Eigen::Infinity>() > massTol;
+}
+
 // Restore pressure at fixed T,X before retrying the same coupled system.
 // Both initialization and recovery spend the remaining Newton budget.
 bool seedPressure(const CoupledSystem& model, Vec& y, const std::vector<double>& humidity,
@@ -873,9 +880,19 @@ struct DuctTrial {
     Result& result;
     const bool refresh;
     const int q = model.np + model.nt;
-    const double initialSpeed = model.duct ? y[q+1] : 0.;
     bool testedLimit = false;
     bool failedSetpoint = false;
+
+    // Until commit the network still holds the original fan command.
+    void restoreInitialState() {
+        model.restoreNetwork(y);
+        if (!model.duct) return;
+        const auto& d = *model.duct;
+        const auto& fan = model.vg[d.fan];
+        const double speed = std::clamp(fan.q_max/fan.q_max_rated, d.minimum/d.rated, 1.);
+        y[q] = speed*d.rated;
+        y[q+1] = speed;
+    }
 
     void startLimit() {
         testedLimit = true;
@@ -916,9 +933,7 @@ struct DuctTrial {
         if (failedSetpoint && d.sign < 0.) return reject("newton_step");
         d.limited = false;
         if (d.sign < 0. && !refresh) {
-            model.restoreNetwork(y);
-            y[q] = initialSpeed*d.rated;
-            y[q+1] = initialSpeed;
+            restoreInitialState();
         } else {
             y[model.np+room] = model.full.b[coil];
         }
@@ -1206,7 +1221,6 @@ static Result solveTrial(const TrialInputs& inputs, bool eliminateWater, int bud
         return result;
     };
     const bool coupled = method == Method::CoupledNewton;
-    auto& graph = vent.getGraph();
     const bool direct = isDirectMethod(method);
     CoupledSystem model(vent,thermal,eliminateWater);
     if (eliminateWater && !model.prepareMoist(thermal,constants,solveDuct && refresh)) return reject("moist_ineligible");
@@ -1214,28 +1228,16 @@ static Result solveTrial(const TrialInputs& inputs, bool eliminateWater, int bud
         return reject("humidity_elimination_ineligible");
     if (!model.build(thermal,result,coupled,profile)) return reject("model_build");
     if (profile) profile->enter(NewtonProfile::Iteration);
-    const int n = model.nt, np = model.np;
     if (solveDuct && (!coupled || !model.bindDuct(refresh,constants.humidityCalc))) return reject("duct_ineligible");
     Vec y(model.unknownCount());
-    if (solveDuct) {
-        const auto& d = *model.duct;
-        const auto& fan = graph[d.fan];
-        const double speed = std::clamp(fan.q_max/fan.q_max_rated, d.minimum/d.rated, 1.);
-        y[np+n] = speed*d.rated;
-        y[np+n+1] = speed;
-    }
     DuctTrial ductTrial{model, y, result, refresh};
-    model.restoreNetwork(y);
-    if (!valid(y,n,solveDuct)) return reject("initial_state");
+    ductTrial.restoreInitialState();
+    if (!valid(y,model.nt,solveDuct)) return reject("initial_state");
     ductTrial.warmStart();
     auto ev = model.evaluate(y,result);
     int initialized=0;
-    if (eliminateWater && ev.assemblyFailure && np &&
-        ev.flows.size()==graph.edgeCount() &&
-        ev.residual.head(np).allFinite() &&
-        ev.residual.head(np).lpNorm<Eigen::Infinity>()>massTol &&
-        seedPressure(model,y,model.water->base,result,initialized,budget))
-        ev=model.evaluate(y,result);
+    if (needsPressureSeed(model, ev) && seedPressure(model, y, model.water->base, result, initialized, budget))
+        ev = model.evaluate(y, result);
     for (int it=initialized; it<=budget; ++it) {
         result.iterations = it;
         result.massResidual = ev.mass;
