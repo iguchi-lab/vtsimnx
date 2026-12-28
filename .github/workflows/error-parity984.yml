@@ -1,0 +1,56 @@
+name: Verify parser error parity 984
+on:
+  push:
+    branches: ["validation/984b-error-check"]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  errors:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          name: solver-release
+          run-id: 52376563555
+          github-token: ${{ github.token }}
+          path: binaries/base
+      - uses: actions/download-artifact@v4
+        with:
+          name: solver-release
+          run-id: 52387045595
+          github-token: ${{ github.token }}
+          path: engine/build
+      - run: |
+          bash engine/scripts/install_solver_apt_deps.sh
+          python -m pip install ".[dev,engine]"
+          chmod +x binaries/base/vtsimnx_solver engine/build/vtsimnx_solver
+          python engine/tools/compare_solvers.py record --solver engine/build/vtsimnx_solver --cases "$RUNNER_TEMP/cases"
+          (cd engine && python -m pytest tests_py -q -m "not perf" -n logical --dist worksteal)
+          python engine/tools/compare_solvers.py restore --solver engine/build/vtsimnx_solver
+          python - <<'PY'
+          import json, os
+          from collections import Counter
+          from pathlib import Path
+          # Only the independent replay needs complete errors. Keep the standard logger during pytest.
+          src = Path("engine/tools/compare_solvers.py")
+          summary = 'str(output.get("error_code") or output.get("error") or "error")[:120]'
+          fields = 'json.dumps([done.returncode, output.get("status"), output.get("error_code"), output.get("error")], sort_keys=True, ensure_ascii=False)'
+          code = src.read_text()
+          assert code.count(summary) == 1
+          src.write_text(code.replace(summary, fields))
+          from engine.tools.compare_solvers import compare, short
+          results = compare(Path(os.environ["RUNNER_TEMP"])/"cases", Path("binaries/base/vtsimnx_solver").resolve(), Path("engine/build/vtsimnx_solver").resolve(), os.cpu_count() or 1)
+          errors = [r for r in results if not r.base.ok or not r.head.ok]
+          changed = [r for r in results if r.changed or r.base.ok != r.head.ok or r.base.error != r.head.error]
+          print("PARITY recorded, errors, changed", len(results), len(errors), len(changed))
+          for r in errors:
+              print("PARITY error",short(r.name),r.base.error==r.head.error)
+          print("PARITY codes",Counter(json.loads(r.base.error)[2] for r in errors if not r.base.ok))
+          assert errors and not changed
+          PY
