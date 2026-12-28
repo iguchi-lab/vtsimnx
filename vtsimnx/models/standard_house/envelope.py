@@ -162,10 +162,9 @@ def _glass(solar_key: str, scr: float, scc: float, u_value: float | None = None)
 
 
 def make_surface_types() -> dict[str, dict[str, Any]]:
-    lace = (0.491, 0.139)
-    # SimHeat 等級4 InputPart.csv 子供室南窓（放射 / 対流）
-    child_south = (0.446099, 0.136472)
-    sheer = (0.986, 0.014)
+    # SimHeat 等級4 InputPart.csv の窓仕様別の放射分・対流分（SCR, SCC）
+    lace = (0.446099, 0.136472)
+    sheer = (0.868616, 0.031384)
     shoji_u = 1 / (1 / U_VALUE_WINDOW + 0.069)
     # SimHeat 部位表のドア全体Uを面間値へ変換。alpha は対流のみ。
     exterior_door_u = face_to_face_u(WHOLE_OPENING_U)
@@ -213,11 +212,11 @@ def make_surface_types() -> dict[str, dict[str, Any]]:
             "solar_key": "日射熱取得量（北面）",
             "nocturnal_key": "夜間放射量_垂直",
         },
-        "S_和室_窓": _glass("日射熱取得量（和室_南面ガラス）", 0.342, 0.087, shoji_u),
+        "S_和室_窓": _glass("日射熱取得量（和室_南面ガラス）", 0.315864, 0.0882563, shoji_u),
         "S_LD_窓": _glass("日射熱取得量（LD_南面ガラス）", *lace),
         "S_寝室_窓": _glass("日射熱取得量（寝室_南面ガラス）", *lace),
-        "S_子供室1_窓": _glass("日射熱取得量（子供室1_南面ガラス）", *child_south),
-        "S_子供室2_窓": _glass("日射熱取得量（子供室2_南面ガラス）", *child_south),
+        "S_子供室1_窓": _glass("日射熱取得量（子供室1_南面ガラス）", *lace),
+        "S_子供室2_窓": _glass("日射熱取得量（子供室2_南面ガラス）", *lace),
         "E_LD_窓": _glass("日射熱取得量（LD_東面ガラス）", *lace),
         "E_キッチン_窓": _glass("日射熱取得量（キッチン_東面ガラス）", *sheer),
         "E_子供室2_窓": _glass("日射熱取得量（子供室2_東面ガラス）", *lace),

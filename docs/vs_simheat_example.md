@@ -80,7 +80,7 @@ python examples/vs_simheat_sample.py /path/to/weather.has --run --results result
 1. `h = vt.standard_house` の方位・傾斜・庇を使う。立地は東京（`h.LAT_DEG=35.69`, `h.LON_DEG=139.76`）。
 2. `solar = h.compute_solar(weather["直達日射量"], weather["水平面拡散日射量"])` で壁・屋根に加え、庇付き窓列も載せる。
    - LD南は東西 1.65×2.10 m の2窓を分けて計算し、面積加重ではなく平均を `日射熱取得量（LD_南面ガラス）` に戻す。
-   - 子供室南は SimHeat 窓の日除け4面。日射熱取得率はレースより小さい SCR/SCC を使う。
+   - 子供室南の遮蔽物は庇とバルコニーの正面・両側面。等級4の窓の放射分 SCR と対流分 SCC は SimHeat の InputPart.csv に合わせ、レース（LD・寝室・子供室）を 0.446099 / 0.136472、和室を 0.315864 / 0.0882563、その他を 0.868616 / 0.031384 とする。等級5〜7は各等級の部位表を使う。
 3. `nocturnal = h.compute_nocturnal(weather["夜間放射量"])`。
 
 → これらの列は `h.bind_surface_types(..., solar=solar, nocturnal=nocturnal)` に渡します。
