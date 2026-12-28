@@ -1,0 +1,64 @@
+# vtsimNX 作業ブランチ保管記録（2026-12-28）
+
+検証と公開作業を終えたブランチの先端をこのコミットの親として保存した。第一親から以前の保管記録をたどれる。復元するには、この保管ブランチを履歴の深さ制限なしで取得し、該当する SHA を指定して `git branch <復元先> <SHA>` を実行する。
+
+| ブランチ | 先端コミット |
+|---|---|
+| archive/obsolete-branches | 94ec3039fd8fd8400ed2c8e3c5913dc3b21bbe2a |
+| publish/v2.7.0 | d611d5348e5a487c79e64c9a34aed02785a9e188 |
+| validation/910-ptx32 | 74d7ec90687fa94243665fbf4a28127631c0f2a0 |
+| validation/910final-control-thermal32 | 5ed4f9140da249e6cd6405ba8fc346fcf01bd0be |
+| validation/912-airflow32 | d1206182ffebfd86c26459d031285e4d98ac490c |
+| validation/912-ptx32 | f82e97c46dcce66920e5ca6951daa966d167a53e |
+| validation/913-inlet32 | 01cd69917d63c65c3c6650d40799b29a8651e0ec |
+| validation/914-duty32 | 13ecf2709e6d197ba2d44394c5f19dd32e2995b1 |
+| validation/915-retry32 | 695e01107fb471b9796d06d56a107d83545e4177 |
+| validation/916-fixed-fan-pt32 | cd2b18b73bdfc7a83efd1fdbab4e7a5e032e9e5a |
+| validation/917-water-row32 | d8e61cb82ace4e2b954be9f48695eb3942bbc47a |
+| validation/918-condensation-pt32 | d0adf1f1e55d4349c6007dff3b95c49f05cf8651 |
+| validation/919-ptx-pressure-seed32 | 45726e0a47286a71543722372eb9e6a8450c9224 |
+| validation/920-pressure-init32 | 21fa74bfa791da010e396b1066f762a21b2b2768 |
+| validation/920-unanchored-mixing32 | b6cb057c84683b3ba1f483b1f4484921302a5119 |
+| validation/921-flow-linearization32 | 3a004e0d47df42a59c0d2cc05baab03368ef50ee |
+| validation/922-water-response32 | dc594cc5048db038bfa6a2a3ab39d246c65acc3f |
+| validation/922-zero-flow32 | d85f6554d5f74c7f1b1c81f55d7628a5158945bb |
+| validation/923-startup32 | c5b0d424f7a6227f1cb4c5bae318a95e73bda858 |
+| validation/924-water-recheck32 | ef1f8f032c26525ca6532223d398cffbdee4e4ac |
+| validation/925-boundary-retry32 | fd894708f6dfd1f1a24e1d9c2f0869468e9aa1e8 |
+| validation/926-control-thermal32 | 4e9771deaaab4fadad34a1b30b0c69f165065ca0 |
+| validation/927-control-thermal32 | d320c307443d3f5d6efa36a7133e45dca1eded78 |
+| validation/928-control-thermal32 | b202cf7103745eeb80b14a665d2172fda1fb4d5a |
+| validation/929-control-thermal32 | 2c66a9bb01a687879fd9c39a4f04d307c769e728 |
+| validation/931-control-thermal32 | 68b6d9f13d9dfa998bd57b67f0b7a9e5f47ccb84 |
+| validation/932-control-thermal32 | f2ee9c4065b084136b3af7e2a15a6fb5497bd6e5 |
+| validation/933-control-thermal32 | 8faa7a030634e27cd77f4299a553cc5d7202a042 |
+| validation/934-control-thermal32 | 642d6c8ec34ce86c59d5d799164d1292e813a515 |
+| validation/935-control-thermal32 | ff7e6655f16461019ac538459bebea19963f9e6d |
+| validation/936-control-thermal32 | 5f21e7396a272e80d71ffc157ca8c6d58e400cf3 |
+| validation/937-control-thermal32 | 9d47b2f618a8d48ccd5c5d4d34242ff7dcab825d |
+| validation/937b-control-thermal32 | 4941a222d0b3423e4909f47369ed8d22fb955c44 |
+| validation/938-control-thermal32 | 172cfab8b2c8cd5a864eb7f1fab7b354f3319066 |
+| validation/938b-control-thermal32 | 87a5d95e0ab12168c9274be4a34ae4f12f31d173 |
+| validation/939-control-thermal32 | 7d9f53af2df0332eb324e4ab4f0aa1fd8fdbdba5 |
+| validation/940-control-thermal32 | 992d5ed4ed01ff0b102bdb5e0de0cca66ca9d900 |
+| validation/940b-control-thermal32 | 56ec94b0ee8cb0d8a8f75d25c5fe6f50e4e12a15 |
+| validation/940c-control-thermal32 | 741368b16fbd3f9f0313e58add99144c7e8716bf |
+| validation/940d-control-thermal32 | 5fcba01b59dbb5c0470d0966f2825e0a7b946a09 |
+| validation/941-control-thermal32 | 319aaceaaffbc302bff201359cedb1b74f93fb37 |
+| validation/942-control-thermal32 | f34420340fca2bba8d621858f6430c651860114c |
+| validation/943-control-thermal32 | 4e32ec35e1e0ba728e05e9be1b1feec541c92b4e |
+| validation/944-control-thermal32 | 22b508acf8d67b69177ae726e9a2c2944e6f440c |
+| validation/944b-control-thermal32 | e76b63732851ceb195d318ea9822441fd6578ff0 |
+| validation/945-control-thermal32 | 091f409da25566373d0e38352b5cd95391238847 |
+| validation/945b-control-thermal32 | 88f530fa7428150f5874ea312ee3a0af0ed31b43 |
+| validation/946a-humidity32 | 491b37c64389f406acb2bf5acf7cd5f0f8d9eb6d |
+| validation/946b-humidity32 | d9231833213859935ab14194a8de138f91b1d376 |
+| validation/946c-humidity32 | c6e757ed1a4542f25bb3f2f23227d359a457b91e |
+| validation/948a-freeze32 | 028aaaf04cf00f34638768c581cc4ad560675230 |
+| validation/948b-freeze32 | 09d237585438a7f295173bd46e95d1d6f96e6ea8 |
+| validation/949a-time32 | 332be93302b873a6292c67bee2f7ad319de387af |
+| validation/949b-time32 | a8e50cf52da29c226c1c806c11e9a43e849019f2 |
+| validation/950a-radiation32 | a251dd7189f091606c005a47893b6e9d101d06b6 |
+| validation/950b-radiation32 | 7433b59ec3527df8b4e87e96d22cdddae641c848 |
+| validation/956-reverse32 | 5ac9e64755fe46ff42676e8ef947fa862ad6f039 |
+| validation/956-tokyo32 | 1db26fe94297158e6b5a57156956f27d93bd8a62 |
