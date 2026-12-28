@@ -1,3 +1,4 @@
+#include "network/output_order.h"
 #include "output_series.h"
 #include "network/thermal_network.h"
 
@@ -18,16 +19,7 @@ std::vector<double> ThermalNetwork::collectOutputValues() const {
 
 const std::vector<std::string>& ThermalNetwork::getTemperatureKeys() const {
     if (!temperatureCacheInitialized) {
-        // directedS のため in_degree が使えない（in-edge リストを持たない）ので、
-        // 全エッジを 1 回走査して「接続のある頂点」をマーキングする。
-        std::vector<uint8_t> connected;
-        connected.assign(graph.vertexCount(), 0);
-        for (auto e : graph.edges()) {
-            const Vertex sv = graph.source(e);
-            const Vertex tv = graph.target(e);
-            connected[static_cast<size_t>(sv)] = 1;
-            connected[static_cast<size_t>(tv)] = 1;
-        }
+        const auto connected = output_order::connectedVertices(graph);
 
         // TemperatureMap は std::map でキーが昇順になるため、同じ順序（key昇順）で固定する
         std::vector<std::pair<std::string, Vertex>> itemsMain;
@@ -51,53 +43,17 @@ const std::vector<std::string>& ThermalNetwork::getTemperatureKeys() const {
                 itemsMain.emplace_back(nd.key, v);
             }
         }
-        std::sort(itemsMain.begin(), itemsMain.end(),
-                  [](const auto& a, const auto& b) { return a.first < b.first; });
-        std::sort(itemsCap.begin(), itemsCap.end(),
-                  [](const auto& a, const auto& b) { return a.first < b.first; });
-        std::sort(itemsLayer.begin(), itemsLayer.end(),
-                  [](const auto& a, const auto& b) { return a.first < b.first; });
-
-        temperatureVerticesOrdered.clear();
-        temperatureKeysOrdered.clear();
-        temperatureVerticesOrderedCapacity.clear();
-        temperatureKeysOrderedCapacity.clear();
-        temperatureVerticesOrderedLayer.clear();
-        temperatureKeysOrderedLayer.clear();
-
-        temperatureVerticesOrdered.reserve(itemsMain.size());
-        temperatureKeysOrdered.reserve(itemsMain.size());
-        temperatureVerticesOrderedCapacity.reserve(itemsCap.size());
-        temperatureKeysOrderedCapacity.reserve(itemsCap.size());
-        temperatureVerticesOrderedLayer.reserve(itemsLayer.size());
-        temperatureKeysOrderedLayer.reserve(itemsLayer.size());
-
-        for (const auto& kv : itemsMain) {
-            temperatureKeysOrdered.push_back(kv.first);
-            temperatureVerticesOrdered.push_back(kv.second);
-        }
-        for (const auto& kv : itemsCap) {
-            temperatureKeysOrderedCapacity.push_back(kv.first);
-            temperatureVerticesOrderedCapacity.push_back(kv.second);
-        }
-        for (const auto& kv : itemsLayer) {
-            temperatureKeysOrderedLayer.push_back(kv.first);
-            temperatureVerticesOrderedLayer.push_back(kv.second);
-        }
+        output_order::orderColumns(itemsMain, temperatureVerticesOrdered, temperatureKeysOrdered);
+        output_order::orderColumns(itemsCap, temperatureVerticesOrderedCapacity, temperatureKeysOrderedCapacity);
+        output_order::orderColumns(itemsLayer, temperatureVerticesOrderedLayer, temperatureKeysOrderedLayer);
         temperatureCacheInitialized = true;
     }
     return temperatureKeysOrdered;
 }
 
 std::vector<double> ThermalNetwork::collectTemperatureValues() const {
-    const auto& keys = getTemperatureKeys();
-    (void)keys;
-    std::vector<double> values;
-    values.resize(temperatureVerticesOrdered.size());
-    for (size_t i = 0; i < temperatureVerticesOrdered.size(); ++i) {
-        values[i] = graph[temperatureVerticesOrdered[i]].current_t;
-    }
-    return values;
+    (void)getTemperatureKeys();
+    return output_order::values(graph, temperatureVerticesOrdered, &VertexProperties::current_t);
 }
 
 const std::vector<std::string>& ThermalNetwork::getTemperatureKeysCapacity() const {
@@ -107,14 +63,8 @@ const std::vector<std::string>& ThermalNetwork::getTemperatureKeysCapacity() con
 }
 
 std::vector<double> ThermalNetwork::collectTemperatureValuesCapacity() const {
-    const auto& keys = getTemperatureKeysCapacity();
-    (void)keys;
-    std::vector<double> values;
-    values.resize(temperatureVerticesOrderedCapacity.size());
-    for (size_t i = 0; i < temperatureVerticesOrderedCapacity.size(); ++i) {
-        values[i] = graph[temperatureVerticesOrderedCapacity[i]].current_t;
-    }
-    return values;
+    (void)getTemperatureKeysCapacity();
+    return output_order::values(graph, temperatureVerticesOrderedCapacity, &VertexProperties::current_t);
 }
 
 const std::vector<std::string>& ThermalNetwork::getTemperatureKeysLayer() const {
@@ -124,47 +74,12 @@ const std::vector<std::string>& ThermalNetwork::getTemperatureKeysLayer() const 
 }
 
 std::vector<double> ThermalNetwork::collectTemperatureValuesLayer() const {
-    const auto& keys = getTemperatureKeysLayer();
-    (void)keys;
-    std::vector<double> values;
-    values.resize(temperatureVerticesOrderedLayer.size());
-    for (size_t i = 0; i < temperatureVerticesOrderedLayer.size(); ++i) {
-        values[i] = graph[temperatureVerticesOrderedLayer[i]].current_t;
-    }
-    return values;
+    (void)getTemperatureKeysLayer();
+    return output_order::values(graph, temperatureVerticesOrderedLayer, &VertexProperties::current_t);
 }
 
-namespace {
-inline std::string heatRateOutputKeyFromUniqueId(const std::string& uniqueId) {
-    std::string key = uniqueId;
-    const std::string suffix = "_000";
-    if (key.size() > suffix.size() &&
-        key.rfind(suffix) == key.size() - suffix.size()) {
-        key.erase(key.size() - suffix.size());
-    }
-    return key;
-}
-} // namespace
-
-static void buildHeatRateCachesIfNeeded(const Graph& graph,
-                                        bool& cacheInitialized,
-                                        std::vector<Edge>& edgesAdvection,
-                                        std::vector<std::string>& keysAdvection,
-                                        std::vector<Edge>& edgesHeatGen,
-                                        std::vector<std::string>& keysHeatGen,
-                                        std::vector<Edge>& edgesSolar,
-                                        std::vector<std::string>& keysSolar,
-                                        std::vector<Edge>& edgesNoct,
-                                        std::vector<std::string>& keysNoct,
-                                        std::vector<Edge>& edgesConv,
-                                        std::vector<std::string>& keysConv,
-                                        std::vector<Edge>& edgesCond,
-                                        std::vector<std::string>& keysCond,
-                                        std::vector<Edge>& edgesRad,
-                                        std::vector<std::string>& keysRad,
-                                        std::vector<Edge>& edgesCap,
-                                        std::vector<std::string>& keysCap) {
-    if (cacheInitialized) return;
+const std::vector<std::string>& ThermalNetwork::getHeatRateKeysAdvection() const {
+    if (heatRateCacheInitialized) return heatRateKeysOrderedAdvection;
 
     std::vector<std::pair<std::string, Edge>> itemsAdvection;
     std::vector<std::pair<std::string, Edge>> itemsHeatGen;
@@ -188,7 +103,7 @@ static void buildHeatRateCachesIfNeeded(const Graph& graph,
     for (auto edge : graph.edges()) {
         const auto& ep = graph[edge];
         const auto typeCode = ep.getTypeCode();
-        const std::string key = heatRateOutputKeyFromUniqueId(ep.unique_id);
+        const std::string key = output_order::branchKey(ep.unique_id);
 
         if (typeCode == EdgeProperties::TypeCode::Advection) {
             itemsAdvection.emplace_back(key, edge);
@@ -217,71 +132,25 @@ static void buildHeatRateCachesIfNeeded(const Graph& graph,
         }
     }
 
-    auto sortItems = [](auto& items) {
-        std::sort(items.begin(), items.end(),
-                  [](const auto& a, const auto& b) { return a.first < b.first; });
+    const auto store = [](auto& items, auto& edges, auto& keys, const char* series) {
+        output_order::orderColumns(items, edges, keys,
+            std::string("heat_rate output key collision after normalization in ") + series);
     };
-    sortItems(itemsAdvection);
-    sortItems(itemsHeatGen);
-    sortItems(itemsSolar);
-    sortItems(itemsNoct);
-    sortItems(itemsConv);
-    sortItems(itemsCond);
-    sortItems(itemsRad);
-    sortItems(itemsCap);
-
-    auto fillOut = [](const auto& items, std::vector<Edge>& edgesOut, std::vector<std::string>& keysOut,
-                      const char* seriesName) {
-        edgesOut.clear();
-        keysOut.clear();
-        edgesOut.reserve(items.size());
-        keysOut.reserve(items.size());
-        std::string prevKey;
-        for (const auto& kv : items) {
-            if (!prevKey.empty() && kv.first == prevKey) {
-                throw std::runtime_error(
-                    std::string("heat_rate output key collision after normalization in ") +
-                    seriesName + ": \"" + kv.first + "\"");
-            }
-            prevKey = kv.first;
-            keysOut.push_back(kv.first);
-            edgesOut.push_back(kv.second);
-        }
-    };
-
-    fillOut(itemsAdvection, edgesAdvection, keysAdvection, "advection");
-    fillOut(itemsHeatGen, edgesHeatGen, keysHeatGen, "heat_generation");
-    fillOut(itemsSolar, edgesSolar, keysSolar, "solar_gain");
-    fillOut(itemsNoct, edgesNoct, keysNoct, "nocturnal_loss");
-    fillOut(itemsConv, edgesConv, keysConv, "convection");
-    fillOut(itemsCond, edgesCond, keysCond, "conduction");
-    fillOut(itemsRad, edgesRad, keysRad, "radiation");
-    fillOut(itemsCap, edgesCap, keysCap, "capacity");
-
-    cacheInitialized = true;
-}
-
-const std::vector<std::string>& ThermalNetwork::getHeatRateKeysAdvection() const {
-    buildHeatRateCachesIfNeeded(graph,
-                                heatRateCacheInitialized,
-                                heatRateEdgesOrderedAdvection, heatRateKeysOrderedAdvection,
-                                heatRateEdgesOrderedHeatGeneration, heatRateKeysOrderedHeatGeneration,
-                                heatRateEdgesOrderedSolarGain, heatRateKeysOrderedSolarGain,
-                                heatRateEdgesOrderedNocturnalLoss, heatRateKeysOrderedNocturnalLoss,
-                                heatRateEdgesOrderedConvection, heatRateKeysOrderedConvection,
-                                heatRateEdgesOrderedConduction, heatRateKeysOrderedConduction,
-                                heatRateEdgesOrderedRadiation, heatRateKeysOrderedRadiation,
-                                heatRateEdgesOrderedCapacity, heatRateKeysOrderedCapacity);
+    store(itemsAdvection, heatRateEdgesOrderedAdvection, heatRateKeysOrderedAdvection, "advection");
+    store(itemsHeatGen, heatRateEdgesOrderedHeatGeneration, heatRateKeysOrderedHeatGeneration, "heat_generation");
+    store(itemsSolar, heatRateEdgesOrderedSolarGain, heatRateKeysOrderedSolarGain, "solar_gain");
+    store(itemsNoct, heatRateEdgesOrderedNocturnalLoss, heatRateKeysOrderedNocturnalLoss, "nocturnal_loss");
+    store(itemsConv, heatRateEdgesOrderedConvection, heatRateKeysOrderedConvection, "convection");
+    store(itemsCond, heatRateEdgesOrderedConduction, heatRateKeysOrderedConduction, "conduction");
+    store(itemsRad, heatRateEdgesOrderedRadiation, heatRateKeysOrderedRadiation, "radiation");
+    store(itemsCap, heatRateEdgesOrderedCapacity, heatRateKeysOrderedCapacity, "capacity");
+    heatRateCacheInitialized = true;
     return heatRateKeysOrderedAdvection;
 }
 
 std::vector<double> ThermalNetwork::collectHeatRateValuesAdvection() const {
     (void)getHeatRateKeysAdvection();
-    std::vector<double> values(heatRateEdgesOrderedAdvection.size());
-    for (size_t i = 0; i < heatRateEdgesOrderedAdvection.size(); ++i) {
-        values[i] = graph[heatRateEdgesOrderedAdvection[i]].heat_rate;
-    }
-    return values;
+    return output_order::values(graph, heatRateEdgesOrderedAdvection, &EdgeProperties::heat_rate);
 }
 
 const std::vector<std::string>& ThermalNetwork::getHeatRateKeysHeatGeneration() const {
@@ -291,11 +160,7 @@ const std::vector<std::string>& ThermalNetwork::getHeatRateKeysHeatGeneration() 
 
 std::vector<double> ThermalNetwork::collectHeatRateValuesHeatGeneration() const {
     (void)getHeatRateKeysHeatGeneration();
-    std::vector<double> values(heatRateEdgesOrderedHeatGeneration.size());
-    for (size_t i = 0; i < heatRateEdgesOrderedHeatGeneration.size(); ++i) {
-        values[i] = graph[heatRateEdgesOrderedHeatGeneration[i]].heat_rate;
-    }
-    return values;
+    return output_order::values(graph, heatRateEdgesOrderedHeatGeneration, &EdgeProperties::heat_rate);
 }
 
 const std::vector<std::string>& ThermalNetwork::getHeatRateKeysSolarGain() const {
@@ -305,11 +170,7 @@ const std::vector<std::string>& ThermalNetwork::getHeatRateKeysSolarGain() const
 
 std::vector<double> ThermalNetwork::collectHeatRateValuesSolarGain() const {
     (void)getHeatRateKeysSolarGain();
-    std::vector<double> values(heatRateEdgesOrderedSolarGain.size());
-    for (size_t i = 0; i < heatRateEdgesOrderedSolarGain.size(); ++i) {
-        values[i] = graph[heatRateEdgesOrderedSolarGain[i]].heat_rate;
-    }
-    return values;
+    return output_order::values(graph, heatRateEdgesOrderedSolarGain, &EdgeProperties::heat_rate);
 }
 
 const std::vector<std::string>& ThermalNetwork::getHeatRateKeysNocturnalLoss() const {
@@ -319,11 +180,7 @@ const std::vector<std::string>& ThermalNetwork::getHeatRateKeysNocturnalLoss() c
 
 std::vector<double> ThermalNetwork::collectHeatRateValuesNocturnalLoss() const {
     (void)getHeatRateKeysNocturnalLoss();
-    std::vector<double> values(heatRateEdgesOrderedNocturnalLoss.size());
-    for (size_t i = 0; i < heatRateEdgesOrderedNocturnalLoss.size(); ++i) {
-        values[i] = graph[heatRateEdgesOrderedNocturnalLoss[i]].heat_rate;
-    }
-    return values;
+    return output_order::values(graph, heatRateEdgesOrderedNocturnalLoss, &EdgeProperties::heat_rate);
 }
 
 const std::vector<std::string>& ThermalNetwork::getHeatRateKeysConvection() const {
@@ -333,11 +190,7 @@ const std::vector<std::string>& ThermalNetwork::getHeatRateKeysConvection() cons
 
 std::vector<double> ThermalNetwork::collectHeatRateValuesConvection() const {
     (void)getHeatRateKeysConvection();
-    std::vector<double> values(heatRateEdgesOrderedConvection.size());
-    for (size_t i = 0; i < heatRateEdgesOrderedConvection.size(); ++i) {
-        values[i] = graph[heatRateEdgesOrderedConvection[i]].heat_rate;
-    }
-    return values;
+    return output_order::values(graph, heatRateEdgesOrderedConvection, &EdgeProperties::heat_rate);
 }
 
 const std::vector<std::string>& ThermalNetwork::getHeatRateKeysConduction() const {
@@ -347,11 +200,7 @@ const std::vector<std::string>& ThermalNetwork::getHeatRateKeysConduction() cons
 
 std::vector<double> ThermalNetwork::collectHeatRateValuesConduction() const {
     (void)getHeatRateKeysConduction();
-    std::vector<double> values(heatRateEdgesOrderedConduction.size());
-    for (size_t i = 0; i < heatRateEdgesOrderedConduction.size(); ++i) {
-        values[i] = graph[heatRateEdgesOrderedConduction[i]].heat_rate;
-    }
-    return values;
+    return output_order::values(graph, heatRateEdgesOrderedConduction, &EdgeProperties::heat_rate);
 }
 
 const std::vector<std::string>& ThermalNetwork::getHeatRateKeysRadiation() const {
@@ -361,11 +210,7 @@ const std::vector<std::string>& ThermalNetwork::getHeatRateKeysRadiation() const
 
 std::vector<double> ThermalNetwork::collectHeatRateValuesRadiation() const {
     (void)getHeatRateKeysRadiation();
-    std::vector<double> values(heatRateEdgesOrderedRadiation.size());
-    for (size_t i = 0; i < heatRateEdgesOrderedRadiation.size(); ++i) {
-        values[i] = graph[heatRateEdgesOrderedRadiation[i]].heat_rate;
-    }
-    return values;
+    return output_order::values(graph, heatRateEdgesOrderedRadiation, &EdgeProperties::heat_rate);
 }
 
 const std::vector<std::string>& ThermalNetwork::getHeatRateKeysCapacity() const {
@@ -375,11 +220,7 @@ const std::vector<std::string>& ThermalNetwork::getHeatRateKeysCapacity() const 
 
 std::vector<double> ThermalNetwork::collectHeatRateValuesCapacity() const {
     (void)getHeatRateKeysCapacity();
-    std::vector<double> values(heatRateEdgesOrderedCapacity.size());
-    for (size_t i = 0; i < heatRateEdgesOrderedCapacity.size(); ++i) {
-        values[i] = graph[heatRateEdgesOrderedCapacity[i]].heat_rate;
-    }
-    return values;
+    return output_order::values(graph, heatRateEdgesOrderedCapacity, &EdgeProperties::heat_rate);
 }
 
 void ThermalNetwork::collectThermalSeries(TimestepResult& out, const ArtifactIO::OutputSelection* selection) const {

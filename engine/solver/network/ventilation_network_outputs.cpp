@@ -1,3 +1,4 @@
+#include "network/output_order.h"
 #include "output_series.h"
 #include "network/ventilation_network.h"
 #include "types/common_types.h"
@@ -20,16 +21,7 @@ std::vector<double> VentilationNetwork::collectOutputValues() const {
 
 const std::vector<std::string>& VentilationNetwork::getPressureKeys() const {
     if (!pressureCacheInitialized) {
-        // directedS のため in_degree が使えない（in-edge リストを持たない）ので、
-        // 全エッジを 1 回走査して「接続のある頂点」をマーキングする。
-        std::vector<uint8_t> connected;
-        connected.assign(graph.vertexCount(), 0);
-        for (auto e : graph.edges()) {
-            const Vertex sv = graph.source(e);
-            const Vertex tv = graph.target(e);
-            connected[static_cast<size_t>(sv)] = 1;
-            connected[static_cast<size_t>(tv)] = 1;
-        }
+        const auto connected = output_order::connectedVertices(graph);
 
         // PressureMap は std::map でキーが昇順になるため、同じ順序（key昇順）で固定する。
         // 出力対象は「換気回路網で接続されているノード」のみに限定する（孤立ノードは除外）。
@@ -48,17 +40,7 @@ const std::vector<std::string>& VentilationNetwork::getPressureKeys() const {
                 items.emplace_back(nd.key, v);
             }
         }
-        std::sort(items.begin(), items.end(),
-                  [](const auto& a, const auto& b) { return a.first < b.first; });
-
-        pressureVerticesOrdered.clear();
-        pressureKeysOrdered.clear();
-        pressureVerticesOrdered.reserve(items.size());
-        pressureKeysOrdered.reserve(items.size());
-        for (const auto& kv : items) {
-            pressureKeysOrdered.push_back(kv.first);
-            pressureVerticesOrdered.push_back(kv.second);
-        }
+        output_order::orderColumns(items, pressureVerticesOrdered, pressureKeysOrdered);
         pressureCacheInitialized = true;
     }
     return pressureKeysOrdered;
@@ -81,49 +63,18 @@ const std::vector<std::string>& VentilationNetwork::getFlowRateKeys() const {
     if (!flowRateCacheInitialized) {
         std::vector<std::pair<std::string, Edge>> items;
         items.reserve(graph.edgeCount());
-        for (auto edge : graph.edges()) {
-            const auto& edgeData = graph[edge];
-
-            // 出力用キーから末尾の"_000"を除去（存在する場合のみ）
-            std::string key = edgeData.unique_id;
-            const std::string suffix = "_000";
-            if (key.size() > suffix.size() &&
-                key.rfind(suffix) == key.size() - suffix.size()) {
-                key.erase(key.size() - suffix.size());
-            }
-            items.emplace_back(std::move(key), edge);
-        }
-        std::sort(items.begin(), items.end(),
-                  [](const auto& a, const auto& b) { return a.first < b.first; });
-
-        flowRateEdgesOrdered.clear();
-        flowRateKeysOrdered.clear();
-        flowRateEdgesOrdered.reserve(items.size());
-        flowRateKeysOrdered.reserve(items.size());
-        std::string prevKey;
-        for (const auto& kv : items) {
-            if (!prevKey.empty() && kv.first == prevKey) {
-                throw std::runtime_error(
-                    "flow_rate output key collision after normalization: \"" + kv.first + "\"");
-            }
-            prevKey = kv.first;
-            flowRateKeysOrdered.push_back(kv.first);
-            flowRateEdgesOrdered.push_back(kv.second);
-        }
+        for (auto edge : graph.edges())
+            items.emplace_back(output_order::branchKey(graph[edge].unique_id), edge);
+        output_order::orderColumns(items, flowRateEdgesOrdered, flowRateKeysOrdered,
+                                   "flow_rate output key collision after normalization");
         flowRateCacheInitialized = true;
     }
     return flowRateKeysOrdered;
 }
 
 std::vector<double> VentilationNetwork::collectFlowRateValues() const {
-    const auto& keys = getFlowRateKeys();
-    (void)keys;
-    std::vector<double> values;
-    values.resize(flowRateEdgesOrdered.size());
-    for (size_t i = 0; i < flowRateEdgesOrdered.size(); ++i) {
-        values[i] = graph[flowRateEdgesOrdered[i]].flow_rate;
-    }
-    return values;
+    (void)getFlowRateKeys();
+    return output_order::values(graph, flowRateEdgesOrdered, &EdgeProperties::flow_rate);
 }
 
 void VentilationNetwork::syncTransportState(ConstNodeStateView nodeState) {

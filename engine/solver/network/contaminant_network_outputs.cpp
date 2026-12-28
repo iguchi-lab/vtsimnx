@@ -1,46 +1,23 @@
 #include "network/contaminant_network.h"
 
-#include <algorithm>
+#include "network/output_order.h"
 #include <string>
-#include <utility>
 #include <vector>
 
 const std::vector<std::string>& ContaminantNetwork::getOutputKeys(ConstNodeStateView nodeState) const {
     ensureNodeIndex(nodeState);
     if (!outputCacheInitialized) {
-        const auto& graph = nodeState.graph;
-        std::vector<std::pair<std::string, Vertex>> items;
-        items.reserve(graph.vertexCount() / 4 + 1);
-        for (auto v : graph.vertices()) {
-            const auto& nd = graph[v];
-            if (!nd.calc_c) continue;
-            items.emplace_back(nd.key, v);
-        }
-        std::sort(items.begin(), items.end(),
-                  [](const auto& a, const auto& b) { return a.first < b.first; });
-        outputVerticesOrdered.clear();
-        outputKeysOrdered.clear();
-        outputVerticesOrdered.reserve(items.size());
-        outputKeysOrdered.reserve(items.size());
-        for (const auto& kv : items) {
-            outputKeysOrdered.push_back(kv.first);
-            outputVerticesOrdered.push_back(kv.second);
-        }
+        output_order::selectNodes(nodeState.graph,
+            [](const VertexProperties& node) { return node.calc_c; },
+            outputVerticesOrdered, outputKeysOrdered);
         outputCacheInitialized = true;
     }
     return outputKeysOrdered;
 }
 
 std::vector<double> ContaminantNetwork::collectOutputValues(ConstNodeStateView nodeState) const {
-    const auto& keys = getOutputKeys(nodeState);
-    (void)keys;
-    const auto& graph = nodeState.graph;
-    std::vector<double> values;
-    values.resize(outputVerticesOrdered.size());
-    for (size_t i = 0; i < outputVerticesOrdered.size(); ++i) {
-        values[i] = graph[outputVerticesOrdered[i]].current_c;
-    }
-    return values;
+    (void)getOutputKeys(nodeState);
+    return output_order::values(nodeState.graph, outputVerticesOrdered, &VertexProperties::current_c);
 }
 
 void ContaminantNetwork::invalidateCaches() {

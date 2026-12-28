@@ -26,6 +26,13 @@ SEARCH = "aircon/aircon_capacity.cpp"
 LATENT = "aircon/aircon_latent.cpp"
 # ファイル、定義の先頭、分岐数+1、関数本体を含む最大深さ
 LIMITS = [
+    ("app/vtsimnx_app.cpp", "bool writeOutputData", 4, 2),
+    ("app/vtsimnx_app.cpp", "bool writeErrorOutput", 8, 3),
+    ("app/vtsimnx_app.cpp", "void appendIndex", 12, 4),
+    ("network/output_order.h", "void orderColumns", 6, 2),
+    ("network/thermal_network_outputs.cpp", "ThermalNetwork::getHeatRateKeysAdvection", 10, 4),
+    ("parser/input_series.cpp", "SeriesTable load", 8, 3),
+    ("parser/input_series.cpp", "std::size_t validateReferences", 12, 5),
     ("parser/branches_parser.cpp", "void validateVentilationBranchTypeParams", 22, 3),
     ("parser/branches_parser.cpp", "std::vector<EdgeProperties> parseBranches", 11, 3),
     ("parser/branches_parser.cpp", "void readVentilationSeries", 12, 4),

@@ -71,9 +71,49 @@ SimulationConstants makeConstants() {
     return c;
 }
 
+void testOutputOrder() {
+    ThermalNetwork thermal;
+    HumidityNetwork humidity;
+    ContaminantNetwork concentration;
+    auto z = makeNode("Z"), a = makeNode("A"), m = makeNode("M");
+    z.calc_x = z.calc_c = true;
+    z.current_x = 0.012;
+    z.current_c = 500.;
+    a.calc_x = a.calc_c = false;
+    a.v = 0.;
+    a.current_x = 0.005;
+    m.calc_x = false;
+    m.calc_c = true;
+    m.current_c = 400.;
+    for (const auto& node : {z, a, m}) thermal.addNode(node);
+    const auto view = static_cast<const ThermalNetwork&>(thermal).nodeStateView();
+    if (humidity.getOutputKeys(view) != std::vector<std::string>{"A", "Z"} ||
+        humidity.collectOutputValues(view) != std::vector<double>{0.005, 0.012} ||
+        concentration.getOutputKeys(view) != std::vector<std::string>{"M", "Z"} ||
+        concentration.collectOutputValues(view) != std::vector<double>{400., 500.})
+        throw std::runtime_error("wrong key order or node selection for humidity or concentration");
+    thermal.getNode("Z").current_x = 0.009;
+    if (humidity.collectOutputValues(view).at(1) != 0.009)
+        throw std::runtime_error("output order must not cache state values");
+
+    VentilationNetwork vent;
+    auto& graph = vent.getGraph();
+    const auto from = graph.addVertex(z), to = graph.addVertex(a);
+    graph.addEdge(from, to, makeFixedFlowEdge("supply", "Z", "A", .01));
+    graph.addEdge(from, to, makeFixedFlowEdge("supply_000", "Z", "A", .02));
+    try {
+        (void)vent.getFlowRateKeys();
+    } catch (const std::runtime_error& e) {
+        if (std::string(e.what()) == "flow_rate output key collision after normalization: \"supply\"") return;
+        throw;
+    }
+    throw std::runtime_error("normalized duplicate flow key accepted");
+}
+
 } // namespace
 
 int main() {
+    testOutputOrder();
     std::ostringstream logs;
     TimingList timings;
     const auto constants = makeConstants();
