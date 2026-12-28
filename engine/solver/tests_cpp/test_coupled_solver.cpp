@@ -44,6 +44,7 @@ void testReducedNewton() {
     int probes = 0;
     check(!newton::backtrack(y,d,[&](auto& z) {
         ++probes;
+        check(z[2]==23., "reset fixed variables before every projection");
         z[2] = -100.;
         return false;
     }) && probes==17 && y==before, "rejected projections leave state unchanged");

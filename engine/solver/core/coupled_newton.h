@@ -25,9 +25,11 @@ inline Eigen::VectorXd direction(const Eigen::MatrixXd& jac, const Eigen::Vector
 // point and accepts it only after evaluating the applicable residual.
 template<class Accept>
 bool backtrack(Eigen::VectorXd& y, const Eigen::VectorXd& d, Accept accept) {
+    Eigen::VectorXd candidate(y.size());
     for (double scale = 1.; scale >= 1./65536; scale *= 0.5) {
-        Eigen::VectorXd candidate = y;
-        candidate.head(d.size()) += scale*d;
+        candidate.head(d.size()) = y.head(d.size()) + scale*d;
+        const auto fixed = y.size()-d.size();
+        if (fixed) candidate.tail(fixed) = y.tail(fixed);
         if (!accept(candidate)) continue;
         y.swap(candidate);
         return true;
