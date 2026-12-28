@@ -101,14 +101,18 @@ int main() {
 
     std::ostringstream log;
 
+    const auto solve = [&](const std::string& step) {
+        try {
+            ThermalSolverLinearDirect::solveTemperaturesLinearDirect(net, constants, log);
+            return true;
+        } catch (const std::exception& e) {
+            fail("DirectT: " + step + " threw exception: " + e.what());
+            std::cerr << "[LOG]\n" << log.str() << "\n";
+            return false;
+        }
+    };
     const auto s0 = ThermalSolverLinearDirect::getDirectTCacheStats();
-    try {
-        ThermalSolverLinearDirect::solveTemperaturesLinearDirect(net, constants, log);
-    } catch (const std::exception& e) {
-        fail(std::string("DirectT: first solve threw exception: ") + e.what());
-        std::cerr << "[LOG]\n" << log.str() << "\n";
-        return 1;
-    }
+    if (!solve("first solve")) return 1;
     const auto s1 = ThermalSolverLinearDirect::getDirectTCacheStats();
 
     expectEqU64(s1.calls, s0.calls + 1, "DirectT: calls increments");
@@ -117,13 +121,7 @@ int main() {
     expectEqU64(s1.rhsPrecomputeRebuild, s0.rhsPrecomputeRebuild,
                 "DirectT: fullBuild does not prepare rhs-only terms");
 
-    try {
-        ThermalSolverLinearDirect::solveTemperaturesLinearDirect(net, constants, log);
-    } catch (const std::exception& e) {
-        fail(std::string("DirectT: second solve threw exception: ") + e.what());
-        std::cerr << "[LOG]\n" << log.str() << "\n";
-        return 1;
-    }
+    if (!solve("second solve")) return 1;
     const auto s2 = ThermalSolverLinearDirect::getDirectTCacheStats();
     expectEqU64(s2.calls, s1.calls + 1, "DirectT: calls increments (2)");
     expectEqU64(s2.rhsOnlyBuild, s1.rhsOnlyBuild + 1, "DirectT: second call uses rhsOnlyBuild (cached)");
@@ -136,13 +134,7 @@ int main() {
     // ------------------------------------------------------------
     // aircon OFF
     net.getGraph()[net.getKeyToVertex().at("AC")].on = false;
-    try {
-        ThermalSolverLinearDirect::solveTemperaturesLinearDirect(net, constants, log);
-    } catch (const std::exception& e) {
-        fail(std::string("DirectT: third solve (aircon off) threw exception: ") + e.what());
-        std::cerr << "[LOG]\n" << log.str() << "\n";
-        return 1;
-    }
+    if (!solve("third solve (aircon off)")) return 1;
     const auto s3 = ThermalSolverLinearDirect::getDirectTCacheStats();
     expectEqU64(s3.calls, s2.calls + 1, "DirectT: calls increments (3)");
     expectEqU64(s3.fullBuild, s2.fullBuild + 1, "DirectT: aircon toggle -> fullBuild");
@@ -151,13 +143,7 @@ int main() {
                 "DirectT: coeff change skips unused rhs precompute");
 
     // もう一回（状態不変: aircon off）→ rhsOnlyBuild に戻る
-    try {
-        ThermalSolverLinearDirect::solveTemperaturesLinearDirect(net, constants, log);
-    } catch (const std::exception& e) {
-        fail(std::string("DirectT: fourth solve (aircon off cached) threw exception: ") + e.what());
-        std::cerr << "[LOG]\n" << log.str() << "\n";
-        return 1;
-    }
+    if (!solve("fourth solve (aircon off cached)")) return 1;
     const auto s4 = ThermalSolverLinearDirect::getDirectTCacheStats();
     expectEqU64(s4.calls, s3.calls + 1, "DirectT: calls increments (4)");
     expectEqU64(s4.rhsOnlyBuild, s3.rhsOnlyBuild + 1, "DirectT: fourth call uses rhsOnlyBuild (cached)");
@@ -173,19 +159,21 @@ int main() {
     if (advPtr) {
         advPtr->flow_rate = 0.05; // FLOW_RATE_MIN を超える想定
     }
-    try {
-        ThermalSolverLinearDirect::solveTemperaturesLinearDirect(net, constants, log);
-    } catch (const std::exception& e) {
-        fail(std::string("DirectT: fifth solve (flow changed) threw exception: ") + e.what());
-        std::cerr << "[LOG]\n" << log.str() << "\n";
-        return 1;
-    }
+    if (!solve("fifth solve (flow changed)")) return 1;
     const auto s5 = ThermalSolverLinearDirect::getDirectTCacheStats();
     expectEqU64(s5.calls, s4.calls + 1, "DirectT: calls increments (5)");
     expectEqU64(s5.fullBuild, s4.fullBuild + 1, "DirectT: flow change -> fullBuild");
     expectEqU64(s5.solveFull, s4.solveFull + 1, "DirectT: flow change -> solveFull");
     expectEqU64(s5.rhsPrecomputeRebuild, s4.rhsPrecomputeRebuild,
                 "DirectT: flow change skips unused rhs precompute");
+
+    // ON, ON, OFF, OFF, changed flow. Only the two repeats may reuse both results.
+    const auto& details = ThermalSolverLinearDirect::detail::defaultDirectTContext().stats;
+    expectEqU64(details.rhsSolutionReuse, 2, "only identical matrix and RHS reuse temperatures");
+    expectEqU64(details.postprocessReuse, 2, "mode and flow changes invalidate cached balances");
+    expectEqU64(details.coeffSigAirconOnChanged, 1, "one change to active unit");
+    expectEqU64(details.coeffSigSetNodeChanged, 1, "one change to fixed row");
+    expectEqU64(details.coeffSigFlowChanged, 1, "one flow change");
 
     // A stopped zero-volume mixing node has no energy equation. Its gauge
     // must survive RHS-only reuse, but must never hide an applied heat source.

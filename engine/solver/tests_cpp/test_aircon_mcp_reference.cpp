@@ -238,10 +238,20 @@ void assembledNetwork() {
             if(cases==0) {
                 DirectTSolverContext invalidFactor;
                 std::ostringstream log;
-                auto duplicate=controls;duplicate.push_back(controls.front());
-                require(!AirconMcpReference::solveThermal(ctx.system,invalidFactor,duplicate,
-                    AirconMcpReference::Method::Coordinate,constants,log).converged,
-                    "duplicate controlled row rejected");
+                auto rejectRows = [&](int coil, int room) {
+                    auto invalid = controls;
+                    invalid[1].coilRow = coil;
+                    invalid[1].roomRow = room;
+                    const auto result = AirconMcpReference::solveThermal(ctx.system, invalidFactor, invalid,
+                        AirconMcpReference::Method::Coordinate, constants, log);
+                    require(!result.converged && result.thermalRhs == 0,
+                            "invalid coil or room must be rejected before factorization");
+                };
+                rejectRows(controls[0].coilRow, controls[0].roomRow);
+                rejectRows(controls[0].coilRow, controls[1].roomRow);
+                rejectRows(controls[1].coilRow, controls[0].roomRow);
+                rejectRows(-1, controls[1].roomRow);
+                rejectRows(controls[1].coilRow, n);
                 auto moist=constants;moist.moistEnthalpyEnabled=true;
                 require(!AirconMcpReference::solveThermal(ctx.system,invalidFactor,controls,
                     AirconMcpReference::Method::Newton,moist,log).converged,

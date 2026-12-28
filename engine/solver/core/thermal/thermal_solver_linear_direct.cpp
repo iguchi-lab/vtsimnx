@@ -15,6 +15,19 @@ namespace ThermalSolverLinearDirect {
 
 namespace {
 
+struct SetpointRows {
+    Vertex room;
+    int i, j; // room setpoint and outlet balance
+};
+
+std::optional<SetpointRows> setpointRows(const detail::TopologyCache& topo, Vertex ac) {
+    const Vertex room = topo.airconSetVertex[ac];
+    if (room == std::numeric_limits<Vertex>::max()) return {};
+    const int i = topo.vertexToParameterIndex[room], j = topo.vertexToParameterIndex[ac];
+    if (i < 0 || j < 0 || i == j || topo.fixedRowAirconVertex[i] != ac) return {};
+    return SetpointRows{room, i, j};
+}
+
 struct DirectReturnCircuit {
     Vertex ac;
     Vertex room;
@@ -27,10 +40,9 @@ struct DirectReturnCircuit {
 std::optional<DirectReturnCircuit> directReturnCircuit(const Graph& graph,
                                                         const detail::TopologyCache& topo,
                                                         Vertex ac) {
-    const Vertex room = topo.airconSetVertex[ac];
-    if (room == std::numeric_limits<Vertex>::max()) return {};
-    const int i = topo.vertexToParameterIndex[room], j = topo.vertexToParameterIndex[ac];
-    if (i < 0 || j < 0 || i == j || topo.fixedRowAirconVertex[i] != ac) return {};
+    const auto rows = setpointRows(topo, ac);
+    if (!rows) return {};
+    const auto [room, i, j] = *rows;
     double flow = 0., outlet = 0.;
     for (auto e : topo.incidentEdges[ac]) {
         const auto& edge = graph[e];
@@ -54,6 +66,11 @@ struct HeatingCircuit {
     bool exceedsLimit(const std::vector<double>& t) const {
         return aircon::capacity::runningState(t[outlet] - t[room], lift) == AirconControlState::CapacityLimited;
     }
+
+    bool violatesConstraint(const std::vector<double>& t, double target) const {
+        if (!limited) return std::abs(t[room] - target) > 1e-8;
+        return t[room] > target || std::abs(t[outlet] - t[room] - lift) > 1e-8;
+    }
 };
 
 std::optional<HeatingCircuit> heatingCircuit(const Graph& graph, const detail::TopologyCache& topo,
@@ -75,23 +92,31 @@ std::optional<HeatingCircuit> heatingCircuit(const Graph& graph, const detail::T
     return HeatingCircuit{ac, circuit->i, circuit->j, lift};
 }
 
+// Constraints must cover every running unit. Never apply a partial fleet.
+template<class Trial, class MakeTrial>
+std::vector<Trial> runningTrials(const Graph& graph, const detail::TopologyCache& topo, MakeTrial make) {
+    std::vector<Trial> trials;
+    for (Vertex ac : topo.airconVertices) {
+        if (!graph[ac].on) continue;
+        auto trial = make(ac);
+        if (!trial) return {};
+        trials.push_back(std::move(*trial));
+    }
+    return trials;
+}
+
 // Keep each room balance in its outlet row. At each pass replace all
 // overloaded setpoint rows together, then re-evaluate the other rooms.
 bool solveHeatingConstraint(Graph& graph, detail::DirectTSolverContext& ctx,
                             std::vector<double>& t, const SimulationConstants& constants,
                             std::ostream& log) {
     const auto& topo = ctx.topology;
-    std::vector<HeatingCircuit> units;
-    bool needsSolve = false;
-    for (Vertex ac : topo.airconVertices) {
-        const auto& unit = graph[ac];
-        if (!unit.on) continue;
-        auto circuit = heatingCircuit(graph, topo, ac, constants.humidityCalc);
-        if (!circuit) return false;
-        units.push_back(*circuit);
-        needsSolve |= circuit->exceedsLimit(t);
-    }
+    auto units = runningTrials<HeatingCircuit>(graph, topo, [&](Vertex ac) {
+        return heatingCircuit(graph, topo, ac, constants.humidityCalc);
+    });
     if (units.empty()) return false;
+    const bool needsSolve = std::any_of(units.begin(), units.end(),
+        [&](const auto& u) { return u.exceedsLimit(t); });
     // Even a single unit can leave the limit when return humidity drops.
     // Rebuild from the requested target instead of the previous limited one.
     const bool restart = (units.size() > 1 || constants.humidityCalc) && std::any_of(units.begin(), units.end(),
@@ -131,9 +156,7 @@ bool solveHeatingConstraint(Graph& graph, detail::DirectTSolverContext& ctx,
     }
     for (const auto& u : units) {
         const double target = restart ? graph[u.ac].current_requested_pre_temp : t[u.room];
-        if (u.limited && (candidate[u.room] > target ||
-            std::abs(candidate[u.outlet] - candidate[u.room] - u.lift) > 1e-8)) return false;
-        if (!u.limited && std::abs(candidate[u.room] - target) > 1e-8) return false;
+        if (u.violatesConstraint(candidate, target)) return false;
     }
     t.swap(candidate);
     for (const auto& u : units) {
@@ -172,7 +195,7 @@ std::optional<Vertex> soleRunningUnit(const Graph& graph, const detail::Topology
 struct CoolingCoil {
     const VertexProperties& unit;
     double x, flow, g, maxQ;
-    bool floorActive;
+    bool physicalCoil;
 
     auto operator()(double tr, double ts) const {
         return aircon::latent::evaluateCoolingCoil(unit, tr, ts, x,
@@ -181,20 +204,19 @@ struct CoolingCoil {
 
     bool feasible(double tr, double ts, const aircon::latent::LatentProcessResult& loads) const {
         return ts <= tr && (unit.model != "RAC" || ts >= 5.) &&
-            (!floorActive || loads.coilTemp >= unit.min_coil_temperature) &&
+            (!physicalCoil || loads.coilTemp >= unit.min_coil_temperature) &&
             aircon::latent::totalHeatCapacity(loads) <= maxQ;
     }
 };
 
-std::optional<CoolingCoil> coolingCoil(const Graph& graph, const DirectReturnCircuit& row) {
+std::optional<CoolingCoil> coolingCoil(const Graph& graph, const DirectReturnCircuit& row, bool physical) {
     const auto& unit = graph[row.ac];
     const auto rating = aircon::capacity::resolveMaxHeatCapacity(unit, OperationMode::Cooling);
     const double x = graph[row.room].current_x;
     if (!rating || !std::isfinite(*rating) || !(*rating > .01) || !(x >= 0.) || !std::isfinite(x)) return {};
     const double g = thermal_moist_air::massFlowKgPerS(row.flow) * archenv::SPECIFIC_HEAT_AIR;
     // Retain the existing 0.01 W margin for moisture iteration and float output.
-    return CoolingCoil{unit, x, row.flow, g, *rating - .01,
-        aircon::latent::usesPhysicalCoil(unit)};
+    return CoolingCoil{unit, x, row.flow, g, *rating - .01, physical};
 }
 
 // Temperatures in the assembled outlet columns refer to the old humidity.
@@ -258,6 +280,21 @@ struct CoolingTrial {
         if (!record(room, outlet, q, moist, requested)) return {};
         return room-tr;
     }
+
+    bool hasDemand(const std::vector<double>& t) const {
+        return aircon::capacity::hasSensibleDemand(coil.g * (t[row.i] - supply), aircon::onoff::kLoadDeadbandW);
+    }
+
+    void commit(Graph& graph, std::vector<double>& t, bool moist, bool fleet) const {
+        // The water solver owns supply humidity on a free dry row.
+        if (!moist && response.empty()) return;
+        auto& unit = graph[row.ac];
+        t[row.j] = supply;
+        unit.current_pre_temp = t[row.i];
+        if (fleet || state == AirconControlState::CapacityLimited) unit.aircon_control_state = state;
+        unit.current_x = humidity;
+        unit.aircon_moisture_removal_kg_s = removal;
+    }
 };
 
 bool solveCoolingConstraint(Graph& graph, detail::DirectTSolverContext& ctx,
@@ -267,21 +304,19 @@ bool solveCoolingConstraint(Graph& graph, detail::DirectTSolverContext& ctx,
     if (!coolingEnabled(graph, topo, constants)) return false;
     const bool moist = topo.moist.enabled;
     const bool fleet = !soleRunningUnit(graph, topo);
-    std::vector<CoolingTrial> trials;
-    for (Vertex v : topo.airconVertices) {
+    auto trials = runningTrials<CoolingTrial>(graph, topo, [&](Vertex v) -> std::optional<CoolingTrial> {
         const auto& u = graph[v];
-        if (!u.on) continue;
         const bool limited = u.aircon_control_state == AirconControlState::CapacityLimited;
-        if (fleet && (!aircon::latent::usesPhysicalCoil(u) ||
-            (!limited && (u.aircon_control_state != AirconControlState::SetpointControlled ||
-                          u.current_pre_temp != u.current_requested_pre_temp)))) return false;
+        const bool physical = aircon::latent::usesPhysicalCoil(u);
+        if (fleet && !physical) return {};
+        if (fleet && !limited && (u.aircon_control_state != AirconControlState::SetpointControlled ||
+                                  u.current_pre_temp != u.current_requested_pre_temp)) return {};
         const auto row = coolingRow(graph, topo, v);
-        if (!row) return false;
-        const auto coil = coolingCoil(graph, *row);
-        if (!coil) return false;
-        const double target = limited ? u.current_requested_pre_temp : t[row->i];
-        trials.push_back({*row, *coil, target, {}});
-    }
+        if (!row) return {};
+        const auto coil = coolingCoil(graph, *row, physical);
+        if (!coil) return {};
+        return CoolingTrial{*row, *coil, limited ? u.current_requested_pre_temp : t[row->i], {}};
+    });
     if (trials.empty()) return false;
     // A y = e_i. Preserve the full sparse response even when temperatures
     // came from wall elimination: changing pivot order perturbs coil roots.
@@ -319,25 +354,9 @@ bool solveCoolingConstraint(Graph& graph, detail::DirectTSolverContext& ctx,
         if (fleet && error > 1e-10) continue;
         // The projected quantity can include latent heat. Only sensible
         // demand permits running. Check all rooms before writing any state.
-        if (fleet) {
-            for (const auto& trial : trials) {
-                const double sensible = trial.coil.g * (candidate[trial.row.i] - trial.supply);
-                if (!aircon::capacity::hasSensibleDemand(sensible, aircon::onoff::kLoadDeadbandW))
-                    return false;
-            }
-        }
-        for (const auto& trial : trials) {
-            // A free dry row keeps the supply humidity owned by the water
-            // solver. Only projected rows and enthalpy columns need a new one.
-            if (!moist && trial.response.empty()) continue;
-            auto& unit = graph[trial.row.ac];
-            candidate[trial.row.j] = trial.supply;
-            unit.current_pre_temp = candidate[trial.row.i];
-            if (fleet || trial.state == AirconControlState::CapacityLimited)
-                unit.aircon_control_state = trial.state;
-            unit.current_x = trial.humidity;
-            unit.aircon_moisture_removal_kg_s = trial.removal;
-        }
+        if (fleet && !std::all_of(trials.begin(), trials.end(),
+                [&](const auto& trial) { return trial.hasDemand(candidate); })) return false;
+        for (const auto& trial : trials) trial.commit(graph, candidate, moist, fleet);
         t.swap(candidate);
         return true;
     }
@@ -361,12 +380,10 @@ bool limitRacOutlets(Graph& graph, detail::DirectTSolverContext& ctx,
             const auto& unit = graph[ac];
             if (!unit.on || unit.model != "RAC" || unit.in_node != unit.set_node ||
                 unit.control_mode != AirconControlMode::TemperaturePriority) continue;
-            const Vertex room = topo.airconSetVertex[ac];
-            if (room == std::numeric_limits<Vertex>::max()) continue;
-            const int i = topo.vertexToParameterIndex[room];
-            const int j = topo.vertexToParameterIndex[ac];
-            if (i < 0 || j < 0 || topo.fixedRowAirconVertex[i] != ac ||
-                !std::isfinite(t[j]) || !std::isfinite(t[i])) continue;
+            const auto rows = setpointRows(topo, ac);
+            if (!rows) continue;
+            const int i = rows->i, j = rows->j;
+            if (!std::isfinite(t[j]) || !std::isfinite(t[i])) continue;
             const auto mode = unit.current_mode;
             const bool heat = mode == AirconRequestedMode::Heating || mode == AirconRequestedMode::Auto;
             const bool cool = mode == AirconRequestedMode::Cooling || mode == AirconRequestedMode::Auto;
@@ -638,7 +655,8 @@ bool solveTemperatureResponse(const Graph& graph, DirectTSolverContext& ctx,
     // A coupled Newton commit invalidates the sequential solution. Rebuild
     // dynamic rows from the committed state, retaining only valid wall rows.
     const auto& saved = ctx.solutionReuse;
-    if (!saved.valid || saved.graphPtr != &graph || saved.n != n || saved.coeffSig != sig.combined()) {
+    const auto coeffSig = sig.combined();
+    if (!saved.valid || !saved.key.matchesMatrix(&graph, n, coeffSig)) {
         ctx.invalidateFor(ThermalChange::AirconValues);
         buildLinearSystemAbsoluteFast(graph, ctx.topology, sig.enableSig, ctx.system);
     }
@@ -647,7 +665,7 @@ bool solveTemperatureResponse(const Graph& graph, DirectTSolverContext& ctx,
     std::vector<double> x(n);
     std::ostringstream log;
     std::string method;
-    bool reuse = saved.valid && !ctx.condensedMode && ctx.sparseLu.coeffSig == sig.combined();
+    bool reuse = saved.valid && !ctx.condensedMode && ctx.sparseLu.coeffSig == coeffSig;
     // Reject forcing on a free row before replacing any input column.
     for (std::size_t i = 0; i < n; ++i)
         if (ctx.system.unconstrainedRows[i] && !(rhs.row(i).array() == 0.).all()) return false;
@@ -684,27 +702,58 @@ std::optional<double> fillUnconstrainedRows(detail::LinearSystem& system, const 
     return {};
 }
 
-struct ThermalCacheKey {
-    const Graph* graph;
-    size_t n;
-    std::uint64_t coeffSig;
-    std::uint64_t rhsHash;
-
-    template<class Cache>
-    bool matches(const Cache& cache) const {
-        return cache.valid && cache.graphPtr == graph && cache.n == n &&
-               cache.coeffSig == coeffSig && cache.rhsHash == rhsHash;
+void recordCoefficients(detail::DirectTSolverContext& ctx, const detail::CoeffSignatureBreakdown& sig,
+                        std::uint64_t combined) {
+    const auto& prev = ctx.lastCoeffSigBreakdown;
+    auto& stats = ctx.stats;
+    if (stats.calls > 1 && ctx.lastCoeffSig != 0 && combined != ctx.lastCoeffSig) {
+        ++stats.coeffSigChanged;
+        stats.coeffSigFlowChanged += prev.flowSig != sig.flowSig;
+        stats.coeffSigAirconOnChanged += prev.airconOnSig != sig.airconOnSig;
+        stats.coeffSigSetNodeChanged += prev.setNodeActiveSig != sig.setNodeActiveSig;
     }
+    ctx.lastCoeffSig = combined;
+    ctx.lastCoeffSigBreakdown = sig;
+}
 
-    template<class Cache>
-    void store(Cache& cache, bool valid) const {
-        cache.valid = valid;
-        cache.graphPtr = graph;
-        cache.n = n;
-        cache.coeffSig = coeffSig;
-        cache.rhsHash = rhsHash;
+void assembleThermalSystem(const Graph& graph, detail::DirectTSolverContext& ctx,
+                           std::uint64_t enableSig, std::uint64_t coeffSig, bool reuse) {
+    auto& topo = ctx.topology;
+    // Compile RHS terms only for repeated solves. Always refresh fixed rows for verification.
+    if (!reuse) {
+        detail::fillFixedRowAirconVertex(graph, topo);
+        topo.rhsCoeffSig = 0;
+        ++ctx.stats.fullBuild;
+        detail::buildLinearSystemAbsoluteFast(graph, topo, enableSig, ctx.system);
+        return;
     }
-};
+    const auto n = topo.nodeNames.size();
+    if (topo.rhsCoeffSig != coeffSig || topo.fixedRowAirconVertex.size() != n || topo.rhs.begin.size() != n + 1) {
+        ++ctx.stats.rhsPrecomputeRebuild;
+        detail::rebuildRhsPrecomputeForCoeffSig(graph, topo, coeffSig);
+    }
+    ++ctx.stats.rhsOnlyBuild;
+    detail::buildRhsOnlyAbsoluteFast(graph, topo, ctx.system.b);
+}
+
+bool solveFresh(const Graph& graph, detail::DirectTSolverContext& ctx, std::uint64_t coeffSig,
+                double tolerance, std::ostream& log, std::string& method) {
+    auto& t = ctx.temperaturesBuffer;
+    if (ctx.condensedMode) {
+        detail::prepareWallFactor(graph, ctx);
+        if (ctx.schur->solve(ctx.system, t, tolerance)) {
+            ++ctx.stats.solveFull;
+            method = "Schur";
+            return true;
+        }
+    }
+    ++ctx.stats.solveFull;
+    if (!detail::solveSparseDirect(ctx, ctx.system, t, tolerance, log, method)) return false;
+    ctx.sparseLu.coeffSig = coeffSig;
+    if (ctx.condensedMode) method = "Schur-fallback/" + method;
+    return true;
+}
+
 } // namespace
 
 void solveTemperaturesLinearDirect(ThermalNetwork& network,
@@ -731,99 +780,45 @@ void solveTemperaturesLinearDirect(ThermalNetwork& network,
     // 湿りエンタルピー組立コンテキスト（係数署名より前に同期）
     detail::prepareMoistStorage(network, constants, ctx, graph, curV);
 
-    const detail::CoeffSignatureBreakdown coeffSigBreakdown =
-        detail::computeCoeffSignatureBreakdown(graph, ctx.topology);
-    const std::uint64_t coeffSig = coeffSigBreakdown.combined();
-    if (ctx.stats.calls > 1 && ctx.lastCoeffSig != 0 && coeffSig != ctx.lastCoeffSig) {
-        ++ctx.stats.coeffSigChanged;
-        if (ctx.lastCoeffSigBreakdown.flowSig != coeffSigBreakdown.flowSig) {
-            ++ctx.stats.coeffSigFlowChanged;
-        }
-        if (ctx.lastCoeffSigBreakdown.airconOnSig != coeffSigBreakdown.airconOnSig) {
-            ++ctx.stats.coeffSigAirconOnChanged;
-        }
-        if (ctx.lastCoeffSigBreakdown.setNodeActiveSig != coeffSigBreakdown.setNodeActiveSig) {
-            ++ctx.stats.coeffSigSetNodeChanged;
-        }
-    }
-    ctx.lastCoeffSig = coeffSig;
-    ctx.lastCoeffSigBreakdown = coeffSigBreakdown;
-
-    detail::prepareReduction(ctx, constants, coeffSigBreakdown.enableSig);
-    const bool canReuseFactorization = reusableFactorization(ctx, n, coeffSig);
-
-    // 右辺前計算は行列再利用時だけ使う。湿りエンタルピー連成では係数が毎反復変わり、
-    // 先に組むと fullBuild と二重になる。固定温度行だけは検算用に常に同期する。
-    if (canReuseFactorization) {
-        if (ctx.topology.rhsCoeffSig != coeffSig ||
-            ctx.topology.fixedRowAirconVertex.size() != n ||
-            ctx.topology.rhs.begin.size() != n + 1) {
-            ++ctx.stats.rhsPrecomputeRebuild;
-            detail::rebuildRhsPrecomputeForCoeffSig(graph, ctx.topology, coeffSig);
-        }
-        ++ctx.stats.rhsOnlyBuild;
-        detail::buildRhsOnlyAbsoluteFast(graph, ctx.topology, ctx.system.b);
-    } else {
-        detail::fillFixedRowAirconVertex(graph, ctx.topology);
-        ctx.topology.rhsCoeffSig = 0;
-        ++ctx.stats.fullBuild;
-        detail::buildLinearSystemAbsoluteFast(graph, ctx.topology, coeffSigBreakdown.enableSig, ctx.system);
-    }
+    const auto signature = detail::computeCoeffSignatureBreakdown(graph, ctx.topology);
+    const auto coeffSig = signature.combined();
+    recordCoefficients(ctx, signature, coeffSig);
+    detail::prepareReduction(ctx, constants, signature.enableSig);
+    const bool reuse = reusableFactorization(ctx, n, coeffSig);
+    assembleThermalSystem(graph, ctx, signature.enableSig, coeffSig, reuse);
 
     if (const auto source = fillUnconstrainedRows(ctx.system, graph, ctx)) {
         network.setLastThermalConvergence(false, *source, *source, "DirectT(unconnected-source)");
         return;
     }
-    const ThermalCacheKey key{&graph, n, coeffSig, hashRhsValues(ctx.system.b)};
+    const detail::ThermalCacheKey key{&graph, n, coeffSig, hashRhsValues(ctx.system.b)};
 
-    ctx.temperaturesBuffer.assign(n, 0.0);
-    std::vector<double>& temperatures = ctx.temperaturesBuffer;
-    bool solved = false;
+    auto& temperatures = ctx.temperaturesBuffer;
+    temperatures.assign(n, 0.);
     std::string method = "LLT";
-    const bool canReusePreviousSolution =
-        canReuseFactorization && key.matches(ctx.solutionReuse) && ctx.solutionReuse.temperatures.size() == n;
-    const double linearTolerance = effectiveThermalLinearResidualRelativeTolerance(constants);
-    if (ctx.condensedMode) {
-        detail::prepareWallFactor(graph, ctx);
-        solved = ctx.schur->solve(ctx.system, temperatures, linearTolerance);
-        if (solved) {
-            ++ctx.stats.solveFull;
-            method = "Schur";
-        }
+    auto& solution = ctx.solutionReuse;
+    auto& post = ctx.postprocessReuse;
+    const bool reuseSolution = reuse && solution.valid && solution.key == key && solution.temperatures.size() == n;
+    const double tolerance = effectiveThermalLinearResidualRelativeTolerance(constants);
+    ctx.stats.solveCached += reuse;
+    bool solved = true;
+    if (!reuse) {
+        solved = solveFresh(graph, ctx, coeffSig, tolerance, logFile, method);
+    } else if (reuseSolution) {
+        ++ctx.stats.rhsSolutionReuse;
+        temperatures = solution.temperatures;
+        method = makeRhsCachedLabel(solution.method);
+    } else {
+        ctx.rhsBuffer = Eigen::Map<const Eigen::VectorXd>(ctx.system.b.data(), static_cast<Eigen::Index>(n));
+        solved = detail::solveWithCachedFactorization(ctx, ctx.rhsBuffer, temperatures, tolerance, logFile, method);
     }
-    if (canReuseFactorization) {
-        ++ctx.stats.solveCached;
-        if (canReusePreviousSolution) {
-            ++ctx.stats.rhsSolutionReuse;
-            temperatures = ctx.solutionReuse.temperatures;
-            method = makeRhsCachedLabel(ctx.solutionReuse.method);
-            solved = true;
-        } else {
-            if (ctx.rhsBuffer.size() != static_cast<int>(n)) ctx.rhsBuffer.resize(static_cast<int>(n));
-            for (size_t i = 0; i < n; ++i) ctx.rhsBuffer[static_cast<int>(i)] = ctx.system.b[i];
-            solved = detail::solveWithCachedFactorization(
-                ctx, ctx.rhsBuffer, temperatures, linearTolerance, logFile, method);
-        }
-    } else if (!solved) {
-        ++ctx.stats.solveFull;
-        solved = detail::solveSparseDirect(
-                ctx, ctx.system, temperatures, linearTolerance, logFile, method);
-        if (solved) {
-            ctx.sparseLu.coeffSig = coeffSig;
-        }
-    }
+    if (!solved) throw std::runtime_error("thermal solve failed (direct absolute T solver)");
 
-    if (!solved) {
-        throw std::runtime_error("thermal solve failed (direct absolute T solver)");
-    }
-
-    if (ctx.condensedMode && method != "Schur") method = "Schur-fallback/" + method;
-
-    const bool heatLimited = solveHeatingConstraint(graph, ctx, temperatures, constants, logFile);
-    const bool coolLimited = !heatLimited && solveCoolingConstraint(graph, ctx, temperatures, constants, logFile);
-    const bool outletLimited = heatLimited || coolLimited || limitRacOutlets(graph, ctx, temperatures, constants, logFile);
-    if (coolLimited) method += "/cooling-coil";
-    else if (outletLimited) method += heatLimited ? "/heating-capacity" : "/RAC-outlet";
+    const char* constraint = nullptr;
+    if (solveHeatingConstraint(graph, ctx, temperatures, constants, logFile)) constraint = "/heating-capacity";
+    else if (solveCoolingConstraint(graph, ctx, temperatures, constants, logFile)) constraint = "/cooling-coil";
+    else if (limitRacOutlets(graph, ctx, temperatures, constants, logFile)) constraint = "/RAC-outlet";
+    if (constraint) method += constraint;
 
     // A global RHS scale mixes heat-balance rows [W] with temperature
     // constraints [K]. Validate the latter independently before accepting or
@@ -835,8 +830,8 @@ void solveTemperaturesLinearDirect(ThermalNetwork& network,
         const double target = graph[ac].current_pre_temp;
         const double errorK = std::abs(temperatures[i] - target);
         if (!std::isfinite(errorK) || errorK > setpointToleranceK) {
-            ctx.solutionReuse.valid = false;
-            ctx.postprocessReuse.valid = false;
+            solution.valid = false;
+            post.valid = false;
             std::ostringstream oss;
             oss << "thermal setpoint constraint violated: node=" << ctx.topology.nodeNames[i]
                 << " T_C=" << temperatures[i] << " target_C=" << target
@@ -845,45 +840,41 @@ void solveTemperaturesLinearDirect(ThermalNetwork& network,
         }
     }
 
-    key.store(ctx.solutionReuse, !outletLimited);
-    ctx.solutionReuse.temperatures = temperatures;
-    ctx.solutionReuse.method = stripRhsCachedSuffixes(method);
+    solution.key = key;
+    solution.valid = !constraint;
+    solution.temperatures = temperatures;
+    solution.method = stripRhsCachedSuffixes(method);
 
     for (size_t i = 0; i < n; ++i) graph[ctx.topology.parameterIndexToVertex[i]].current_t = temperatures[i];
-    const bool canReusePostprocess =
-        !outletLimited && canReusePreviousSolution && key.matches(ctx.postprocessReuse);
-
-    if (canReusePostprocess) {
+    if (solution.valid && reuseSolution && post.valid && post.key == key) {
         ++ctx.stats.postprocessReuse;
-        network.setLastThermalConvergence(
-            ctx.postprocessReuse.converged,
-            ctx.postprocessReuse.rmse,
-            ctx.postprocessReuse.maxBalance,
-            makeRhsCachedLabel(ctx.postprocessReuse.method));
+        const auto cachedMethod = makeRhsCachedLabel(post.method);
+        network.setLastThermalConvergence(post.converged, post.rmse, post.maxBalance, cachedMethod);
         auto durUs = std::chrono::duration_cast<std::chrono::microseconds>(
             std::chrono::high_resolution_clock::now() - startTime);
         const double durMs = static_cast<double>(durUs.count()) / 1000.0;
         std::ostringstream oss;
         oss << "--------熱計算(線形): "
-            << (ctx.postprocessReuse.converged ? "収束" : "未収束")
-            << " (method=" << makeRhsCachedLabel(ctx.postprocessReuse.method)
-            << ", RMSE=" << std::scientific << std::setprecision(6) << ctx.postprocessReuse.rmse
-            << ", maxBalance=" << ctx.postprocessReuse.maxBalance
+            << (post.converged ? "収束" : "未収束")
+            << " (method=" << cachedMethod
+            << ", RMSE=" << std::scientific << std::setprecision(6) << post.rmse
+            << ", maxBalance=" << post.maxBalance
             << ", time=" << std::fixed << std::setprecision(3) << durMs << "ms"
             << ", post=cached)";
         writeLog(logFile, oss.str());
     } else {
         detail::postprocessAndReport(network, graph, ctx.topology, curV, n, constants, method, logFile, startTime, ctx.stats,
             nullptr, /*storeBreakdown=*/!network.deferHeatBreakdown(),
-            ctx.system.constantRows.matches(n, coeffSigBreakdown.enableSig, ctx.topology.moist.enabled)
+            ctx.system.constantRows.matches(n, signature.enableSig, ctx.topology.moist.enabled)
                 ? &ctx.system.constantRows : nullptr);
     }
 
-    key.store(ctx.postprocessReuse, !outletLimited);
-    ctx.postprocessReuse.converged = network.getLastThermalConverged();
-    ctx.postprocessReuse.rmse = network.getLastThermalRmseBalance();
-    ctx.postprocessReuse.maxBalance = network.getLastThermalMaxBalance();
-    ctx.postprocessReuse.method = stripRhsCachedSuffixes(network.getLastThermalMethod());
+    post.key = key;
+    post.valid = solution.valid;
+    post.converged = network.getLastThermalConverged();
+    post.rmse = network.getLastThermalRmseBalance();
+    post.maxBalance = network.getLastThermalMaxBalance();
+    post.method = stripRhsCachedSuffixes(network.getLastThermalMethod());
 }
 
 std::optional<double> racNeutralTemperature(ThermalNetwork& network, const std::string& key,
@@ -895,10 +886,9 @@ std::optional<double> racNeutralTemperature(ThermalNetwork& network, const std::
     if (it == keys.end() || topo.graphPtr != &network.getGraph() ||
         topo.topologyRevision != network.getTopologyRevision()) return {};
     const auto ac = it->second;
-    const auto room = topo.airconSetVertex[ac];
-    if (room == std::numeric_limits<Vertex>::max()) return {};
-    const int i = topo.vertexToParameterIndex[room], j = topo.vertexToParameterIndex[ac];
-    if (i < 0 || j < 0 || i == j || topo.fixedRowAirconVertex[i] != ac) return {};
+    const auto rows = setpointRows(topo, ac);
+    if (!rows) return {};
+    const int i = rows->i, j = rows->j;
     // Rebuild a private system at the current flows after HVAC Newton.
     // Never reuse a previous sequential matrix or change its factorization.
     detail::LinearSystem trial;

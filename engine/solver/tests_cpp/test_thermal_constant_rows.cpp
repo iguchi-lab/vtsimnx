@@ -1,4 +1,5 @@
 // 係数が一定の行の組立を省いても、毎回すべての行を組み立てた場合と同じ行列・右辺・解になること。
+#include <algorithm>
 #include <functional>
 #include <iostream>
 #include <sstream>
@@ -101,6 +102,29 @@ EdgeProperties& edgeById(ThermalNetwork& net, const std::string& id) {
     for (auto e : g.edges())
         if (g[e].unique_id == id) return g[e];
     throw std::runtime_error("edge not found: " + id);
+}
+
+void checkTopology() {
+    ThermalNetwork net;
+    build(net);
+    const auto& keys = net.getKeyToVertex();
+    const auto room = keys.at("R1"), other = keys.at("R2"), ac = keys.at("AC");
+    auto& graph = net.getGraph();
+    graph[room].calc_x = graph[other].calc_x = true;
+    DirectTSolverContext ctx;
+    ThermalSolverLinearDirect::detail::ensureThermalTopology(net, ctx);
+    const auto& topo = ctx.topology;
+    expectTrue(topo.airCapacityEdges.size() == 1 && topo.airCapacityEdges.front().first == room,
+               "R1 has a separate capacity edge");
+    expectTrue(topo.vapourOnlyVertices.size() == 1 && topo.vapourOnlyVertices.front() == other,
+               "only R2 needs lumped vapour storage");
+    const auto& cols = topo.rowColsPattern.at(topo.vertexToParameterIndex.at(ac));
+    std::vector<int> expected;
+    for (auto v : {room, other, keys.at("W1"), ac}) expected.push_back(topo.vertexToParameterIndex.at(v));
+    std::sort(expected.begin(), expected.end());
+    expectTrue(cols == expected, "outlet pattern includes room neighbors exactly once");
+    expectTrue(topo.advectionEdges.size() == 5 && topo.enableSigEdges.size() == 10,
+               "parallel conductances and heat gain all contribute to the enable signature");
 }
 
 void run(bool moist, bool condensed = false) {
@@ -320,6 +344,7 @@ int main() {
         expectTrue(changed && std::abs(ac.current_pre_temp - (18.5 + 1.5 * 12. / 637.)) < 1e-10 &&
                    !brackets.at("AC").responsePending, "one guarded local secant");
     }
+    checkTopology();
     run(false);
     run(true);
     run(false, true);

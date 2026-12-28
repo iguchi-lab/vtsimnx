@@ -14,6 +14,8 @@ COUPLED = "core/coupled_solver.cpp"
 AC = "aircon/aircon_controller.cpp"
 ONOFF = "aircon/aircon_onoff.cpp"
 INNER = "simulation_inner_coupling.cpp"
+DIRECT = "core/thermal/thermal_solver_linear_direct.cpp"
+TOPOLOGY = "core/thermal/thermal_direct_topology.cpp"
 SPARSE = "core/thermal/thermal_direct_solve.cpp"
 FLOW = "aircon/aircon_airflow.cpp"
 COIL = "core/humidity/coil_boundary.h"
@@ -56,7 +58,7 @@ LIMITS = [
     ("app/vtsimnx_app.cpp", "static bool runSimulationLoop", 22, 6),
     (COUPLED, "bool prepareEquipment", 16, 2),
     (COUPLED, "bool bindDuct", 5, 2),
-    ("core/coupled_duct.h", "std::optional<Duct> selectDuct", 34, 2),
+    ("core/coupled_duct.h", "std::optional<Duct> selectDuct", 21, 2),
     (FLOW, "ratedIntakeIndex", 10, 2),
     (FLOW, "designFlowM3s", 6, 1),
     (FLOW, "computeTargetFlowFromProcessedHeat", 8, 2),
@@ -87,7 +89,22 @@ LIMITS = [
     ("core/humidity/room_condensation.h", "bool addTemperatureResponse", 4, 3),
     ("core/thermal/thermal_schur.h", "bool reduce", 13, 3),
     ("core/thermal/thermal_schur.h", "bool solveColumn", 8, 2),
-    ("core/thermal/thermal_solver_linear_direct.cpp", "bool solveTemperatureResponse", 18, 3),
+    (TOPOLOGY, "void buildRowPattern", 6, 5),
+    (TOPOLOGY, "void indexCoefficientChanges", 12, 3),
+    (TOPOLOGY, "void rebuildTopologyCache", 13, 3),
+    (DIRECT, "std::optional<SetpointRows> setpointRows", 6, 2),
+    (DIRECT, "std::vector<Trial> runningTrials", 4, 3),
+    (DIRECT, "bool solveHeatingConstraint", 25, 4),
+    (DIRECT, "bool solveCoolingConstraint", 29, 4),
+    (DIRECT, "bool limitRacOutlets", 27, 4),
+    (DIRECT, "void recordCoefficients", 4, 2),
+    (DIRECT, "void assembleThermalSystem", 5, 2),
+    (DIRECT, "bool solveFresh", 5, 3),
+    ("aircon/aircon_mcp_thermal.h", "inline ThermalResult solveThermal", 26, 2),
+    ("aircon/aircon_airflow.h", "inline bool eligibleDuctTrial", 8, 1),
+    (COUPLED, "bool needsPressureSeed", 6, 1),
+    (COUPLED, "void restoreInitialState", 2, 1),
+    (DIRECT, "bool solveTemperatureResponse", 18, 3),
     ("core/humidity/room_condensation.h", "void solveDrainResponse", 18, 4),
     ("core/humidity/room_condensation.h", "bool applyDrainSteps", 7, 2),
     ("core/humidity/room_condensation.h", "void publishDrains", 4, 1),
@@ -109,7 +126,7 @@ LIMITS = [
     ("core/coupled_balance.h", "bool evaluateFlows", 14, 4),
     ("core/coupled_balance.h", "static bool validWaterFlow", 10, 1),
     (COUPLED, "bool assembleTransport", 7, 2),
-    (COUPLED, "static Result solveTrial", 40, 4),
+    (COUPLED, "static Result solveTrial", 30, 4),
     (COUPLED, "static Result solveWithHumidityPolicy", 14, 2),
     (COUPLED, "bool tryPrediction", 26, 3),
     (COUPLED, "bool addCoilConstraint", 13, 4),
@@ -195,9 +212,9 @@ LIMITS = [
     ("core/humidity/humidity_coupling.cpp", "bool applyHumiditySolution", 6, 3),
     ("core/humidity/humidity_coupling.cpp", "bool checkHumidityResidual", 4, 2),
     ("core/humidity/humidity_coupling.cpp", "bool sameStructure", 2, 2),
-    ("core/thermal/thermal_solver_linear_direct.cpp", "void prepareMoistStorage", 13, 3),
-    ("core/thermal/thermal_solver_linear_direct.cpp", "std::optional<double> fillUnconstrainedRows", 6, 2),
-    ("core/thermal/thermal_solver_linear_direct.cpp", "bool reusableFactorization", 7, 1),
+    (DIRECT, "void prepareMoistStorage", 13, 3),
+    (DIRECT, "std::optional<double> fillUnconstrainedRows", 6, 2),
+    (DIRECT, "bool reusableFactorization", 7, 1),
     (CAPACITY, "void startNeutralBracket", 10, 3),
     (SEARCH, "bool tryExpandCapacityBracket", 11, 2),
     (SEARCH, "double stepCapacityLimitBracket", 17, 2),
@@ -278,14 +295,7 @@ def production_scores():
 
 # Each waiver covers one existing definition only, including overloads.
 EXCEPTIONS = [
-    ("aircon/aircon_mcp_thermal.h", "solveThermal", 33),
     ("aircon/aircon_power.cpp", "estimatePowerAndCOPForAircon", 41),
-    ("core/coupled_duct.h", "selectDuct", 31),
-    ("core/coupled_solver.cpp", "solveTrial", 36),
-    ("core/thermal/thermal_direct_topology.cpp", "rebuildTopologyCache", 40),
-    ("core/thermal/thermal_solver_linear_direct.cpp", "solveHeatingConstraint", 32),
-    ("core/thermal/thermal_solver_linear_direct.cpp", "solveCoolingConstraint", 35),
-    ("core/thermal/thermal_solver_linear_direct.cpp", "solveTemperaturesLinearDirect", 42),
     ("simulation_aircon_iteration.cpp", "runAirconIteration", 40),
     ("simulation_runner.cpp", "runTimestepAttempt", 40),
     ("simulation_runner.cpp", "solveSelectedModes", 35),
@@ -323,8 +333,8 @@ def test_direct_temperature_solver_complexity():
         path.read_text(encoding="utf-8"), "void solveTemperaturesLinearDirect",
         parameter_type="DirectTSolverContext",
     )
-    assert score <= 49
-    assert peak <= 4
+    assert score <= 24
+    assert peak <= 3
 
 
 def test_scanner():
