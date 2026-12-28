@@ -4,7 +4,7 @@
 #include "aircon/aircon_airflow.h"
 #include "core/coupled_duct.h"
 #include "aircon/aircon_network_utils.h"
-#include "core/dry_coupling.h"
+#include "core/coupled_solver.h"
 #include "core/coupled_balance.h"
 #include "core/humidity/humidity_coupling.h"
 #include "core/humidity/material_phase.h"
@@ -32,7 +32,7 @@
 #include "core/thermal/moist_transport_jacobian.h"
 
 namespace ThermalSolverLinearDirect::detail {
-struct DryWallCache {
+struct CoupledWallCache {
     ThermalSchur schur;
     int rooms = 0;
     std::uint64_t revision = 0;
@@ -41,7 +41,7 @@ struct DryWallCache {
 };
 }
 
-namespace beta_coupling {
+namespace coupled_solver {
 
 VolumeDuty volumeSensibleDuty(const Flow& f, const EdgeProperties& fan,
                               double inlet, double outlet, double inletX, double outletX) {
@@ -193,7 +193,7 @@ struct CoupledSystem {
     Mat conductance;
     Vec load;
     ThermalSolverLinearDirect::detail::LinearSystem& full;
-    std::shared_ptr<ThermalSolverLinearDirect::detail::DryWallCache> cache;
+    std::shared_ptr<ThermalSolverLinearDirect::detail::CoupledWallCache> cache;
 
     CoupledSystem(const VentilationNetwork& ventilation, ThermalNetwork& thermal, bool eliminateWater)
         : vent(ventilation), vg(ventilation.getGraph()), tg(thermal.getGraph()),
@@ -761,7 +761,7 @@ struct CoupledSystem {
                        saved->columns.begin(), saved->columns.end())) {
             result.reusedWallFactor = true;
         } else {
-            auto fresh = std::make_shared<ThermalSolverLinearDirect::detail::DryWallCache>();
+            auto fresh = std::make_shared<ThermalSolverLinearDirect::detail::CoupledWallCache>();
             if (!fresh->schur.prepare(full, [&](int i) { return i >= nt; })) return false;
             fresh->rooms = nt;
             fresh->revision = net.getTopologyRevision();
@@ -1557,7 +1557,7 @@ bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
              << " fullHeat=" << result.fullHeatResidual << " direct=" << (direct && result.accepted) << '\n';
     return direct && result.accepted;
 }
-} // namespace beta_coupling
+} // namespace coupled_solver
 
 #ifdef VTSIMNX_TEST_REDUCED_JACOBIAN
 #include "tests_cpp/reduced_jacobian_check.inc"

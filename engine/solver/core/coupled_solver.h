@@ -6,7 +6,7 @@
 
 class HumidityNetwork;
 
-namespace beta_coupling {
+namespace coupled_solver {
 
 inline constexpr int kReducedUnknownLimit = 64;
 
@@ -77,4 +77,4 @@ bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
                    bool* refreshLimit = nullptr, HumidityNetwork* humidity = nullptr,
                    const std::vector<double>* appliedPhaseHeat = nullptr, bool* controlOnly = nullptr);
 
-} // namespace beta_coupling
+} // namespace coupled_solver

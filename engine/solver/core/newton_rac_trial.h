@@ -6,7 +6,7 @@
 #include "aircon/aircon_tolerances.h"
 #include "core/thermal/thermal_moist_air.h"
 
-namespace beta_coupling {
+namespace coupled_solver {
 
 // #291: screen a frozen direct-return RAC trial, never clip either temperature.
 // The existing controller remains responsible for re-solving a limited state.
@@ -54,4 +54,4 @@ inline bool feasibleRacTrial(const VertexProperties& ac, double inlet, double xI
     return true;
 }
 
-} // namespace beta_coupling
+} // namespace coupled_solver

@@ -231,7 +231,7 @@ $\Pi$ の傾きは比例域で 1、上下限で 0 です。上下限では速度
 |---|---|
 | 状態の判定、射影 | [`aircon_capacity.h`](../../engine/solver/aircon/aircon_capacity.h) `dutyState`、`projectDuty` |
 | ファンの射影と傾き | [`aircon_airflow.h`](../../engine/solver/aircon/aircon_airflow.h) `projectRunningFan` |
-| ダクト機の条件の入替 | [`dry_coupling.cpp`](../../engine/solver/core/dry_coupling.cpp) `DuctTrial` |
+| ダクト機の条件の入替 | [`coupled_solver.cpp`](../../engine/solver/core/coupled_solver.cpp) `DuctTrial` |
 | 個別空調の能力・吹出温度 | [`thermal_solver_linear_direct.cpp`](../../engine/solver/core/thermal/thermal_solver_linear_direct.cpp) `solveCoolingConstraint`、`solveHeatingConstraint`、`limitRacOutlets` |
 | 凝縮 | [`room_condensation.h`](../../engine/solver/core/humidity/room_condensation.h) |
 | 参照実装と照合 | [`aircon_mcp_reference.h`](../../engine/solver/aircon/aircon_mcp_reference.h)、[`test_aircon_mcp_reference.cpp`](../../engine/solver/tests_cpp/test_aircon_mcp_reference.cpp) |

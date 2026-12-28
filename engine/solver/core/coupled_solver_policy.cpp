@@ -1,12 +1,12 @@
 #include <cmath>
 #include "core/coupling_options.h"
-#include "core/dry_coupling.h"
+#include "core/coupled_solver.h"
 #include "aircon/aircon_airflow.h"
 #include "aircon/aircon_capacity.h"
 #include "hrv/hrv_controller.h"
 #include "network/humidity_network.h"
 
-namespace beta_coupling {
+namespace coupled_solver {
 namespace {
 
 const char* passiveMode(const VentilationNetwork& vent, const ThermalNetwork& thermal, bool moist) {
@@ -116,4 +116,4 @@ const char* selectedMode(const VentilationNetwork& vent, const ThermalNetwork& t
     return passiveMode(vent, thermal, moist);
 }
 
-} // namespace beta_coupling
+} // namespace coupled_solver

@@ -24,7 +24,7 @@ struct DuctOptions {
         if (!raw && !constraints.specified() && !newton.specified() &&
             !heating.specified() && !cooling.specified()) return;
 
-        const beta_coupling::TrialMode mode(raw);
+        const coupled_solver::TrialMode mode(raw);
         refineFan = mode.usesHvacLoads();
         coupleFan = refineFan && constraints.enabled();
         useNewton = coupleFan && newton.enabled();

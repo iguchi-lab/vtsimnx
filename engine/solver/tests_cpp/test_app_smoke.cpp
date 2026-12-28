@@ -301,7 +301,7 @@ int main() {
     }
 
     {
-        using Selector = beta_coupling::AutoHvac;
+        using Selector = coupled_solver::AutoHvac;
         using State = Selector::State;
         Selector selector;
         expectTrue(!selector.choose(State::Duct), "active duct uses ordinary flow trials");
@@ -326,8 +326,8 @@ int main() {
     }
 
     {
-        using beta_coupling::Method;
-        using beta_coupling::TrialMode;
+        using coupled_solver::Method;
+        using coupled_solver::TrialMode;
         for (auto name : {"auto_hvac", "newton_hvac"}) {
             const TrialMode mode(name);
             expectTrue(mode.usesHvacLoads() && mode.coupledHvac() && mode.method() == Method::CoupledNewton,

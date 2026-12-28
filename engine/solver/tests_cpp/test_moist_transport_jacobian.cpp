@@ -1,6 +1,6 @@
 #include "core/thermal/moist_transport_jacobian.h"
 
-#include "core/dry_coupling.h"
+#include "core/coupled_solver.h"
 #include "core/thermal/thermal_edge_physics.h"
 
 #include <algorithm>
@@ -92,7 +92,7 @@ void exerciseBranch(const char* kind, double dp) {
     constexpr double xa = 0.016, xb = 0.007;
     const State y{dp, 0., 26., 9.};
     auto flow = [&](const State& z) {
-        return beta_coupling::branchFlow(e, z[0], z[1], z[2], z[3]);
+        return coupled_solver::branchFlow(e, z[0], z[1], z[2], z[3]);
     };
     const auto f = flow(y);
     if (!(dp * f.mass > 0.)) throw std::runtime_error("unexpected flow direction");

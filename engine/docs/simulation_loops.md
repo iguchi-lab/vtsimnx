@@ -175,17 +175,17 @@ flowchart TD
 
 | 段階 | 実装 |
 |---|---|
-| 解法の選択 | `beta_coupling::selectedMode`（`core/dry_coupling_policy.cpp`） |
+| 解法の選択 | `coupled_solver::selectedMode`（`core/coupled_solver_policy.cpp`） |
 | 周ごとの試行の可否 | `selectInnerTrialMode`・`initializeNewtonTrial`（`simulation_inner_coupling.cpp`） |
 | 時刻ごとの試行と休止 | `AutoHvac`（`core/auto_hvac.h`）、`simulation::advanceTimestep` |
-| 求解と候補の検査 | `tryPrediction`（`core/dry_coupling.cpp`）。数式は [PTX 行列](../../docs/math/03_ptx.md) |
+| 求解と候補の検査 | `tryPrediction`（`core/coupled_solver.cpp`）。数式は [PTX 行列](../../docs/math/03_ptx.md) |
 | 速度固定での再試行 | `tryCoupledPrediction`（`simulation_inner_coupling.cpp`） |
 | 速度比まで解けた候補で先行増風・速度補正を省く | `evaluateFanTrial` の `projectedFan`（`simulation_inner_coupling.cpp`） |
 | 集計 | `metrics.auto_hvac`（[計測値の一覧](api_reference.md#計測値-resultmetrics)） |
 
 #### 縮約系の節点対応と試行値の寿命
 
-PT・PTX の熱行列は `DryAssembly::vertexAtRow` の先頭 `nt` 行に連成して解く温度を、後続行に消去する壁温を置きます。各群の節点順は元のグラフ順です。逆引きの `row` と換気側の温度行 `ti` は構造を組み直すときに決めます。係数だけを更新するときもこの対応で熱源を読み直します。
+PT・PTX の熱行列は `CoupledAssembly::vertexAtRow` の先頭 `nt` 行に連成して解く温度を、後続行に消去する壁温を置きます。各群の節点順は元のグラフ順です。逆引きの `row` と換気側の温度行 `ti` は構造を組み直すときに決めます。係数だけを更新するときもこの対応で熱源を読み直します。
 
 | 段階 | 保持する値と使い方 |
 |---|---|
@@ -313,7 +313,7 @@ flowchart TB
 |---|---|
 | タイムステップ全体 | `simulation_runner.cpp` |
 | 内側連成 | `simulation_inner_coupling.cpp` |
-| 圧力・温度・湿度の同時求解 | `core/dry_coupling.cpp`、`core/dry_coupling_policy.cpp` |
+| 圧力・温度・湿度の同時求解 | `core/coupled_solver.cpp`、`core/coupled_solver_policy.cpp` |
 | 圧力+熱 1 回 | `simulation_coupled_step.cpp` |
 | 圧力の試行順 | [`pressure_solve_pipeline.md`](pressure_solve_pipeline.md) |
 | 収束判定 | `simulation_coupling_control.cpp` |

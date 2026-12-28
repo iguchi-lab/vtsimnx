@@ -276,7 +276,7 @@ struct AirconController::CapacityCandidate {
 std::vector<AirconController::CapacityCandidate> AirconController::collectCapacityCandidates(
     ThermalNetwork& thermalNetwork, const SimulationConstants& constants,
     const FlowRateMap& flowRates, std::size_t& runningUnits) const {
-    const bool compareLoads = beta_coupling::TrialMode(coupling_options::requestedMode()).usesHvacLoads();
+    const bool compareLoads = coupled_solver::TrialMode(coupling_options::requestedMode()).usesHvacLoads();
     // The equipment's enthalpy rise/drop is independent of how the air
     // flow is found. Fixed-volume circuits also provide a dry-air mass flow
     // through prepareRuntimeContext; pressure solving is not a prerequisite.

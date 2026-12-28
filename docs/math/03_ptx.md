@@ -314,12 +314,12 @@ T_{SA}=(1-f)\,T_{OA}+f\,T_{RA},\qquad f=\eta\,\frac{\dot m_{\min}}{\dot m_{SA}}
 
 | 内容 | 場所 |
 |---|---|
-| 残差とヤコビ行列 | [`dry_coupling.cpp`](../../engine/solver/core/dry_coupling.cpp) `Model::evaluate`、`addTransport` |
-| 流量の微分 | 同 `evaluateFlow` |
+| 残差とヤコビ行列 | [`coupled_solver.cpp`](../../engine/solver/core/coupled_solver.cpp) `CoupledSystem::evaluate`、`addTransport` |
+| 流量の微分 | 同 `branchFlow` と [圧力行の組立](../../engine/solver/core/coupled_balance.h) `PressureRows::addFlowColumns` |
 | 移流熱の微分 | [`moist_transport_jacobian.h`](../../engine/solver/core/thermal/moist_transport_jacobian.h) |
 | 壁の消去 | [`thermal_schur.h`](../../engine/solver/core/thermal/thermal_schur.h) |
-| 水分の消去と感度 | `dry_coupling.cpp` `restoreReducedHumidity`、`waterResponse` |
+| 水分の消去と感度 | `coupled_solver.cpp` `restoreReducedHumidity`、`waterResponse` |
 | コイルの凝縮 | [`reduced_coil_water.h`](../../engine/solver/core/humidity/reduced_coil_water.h) |
-| ファンと能力の行 | `dry_coupling.cpp` `evaluateDuctFan`、`evaluateReducedDuct`、`addCoilConstraint`、`applyDuctSpeedRow` |
+| ファンと能力の行 | `coupled_solver.cpp` `evaluateDuctFan`、`addCoilConstraint` と [ダクトの制約](../../engine/solver/core/coupled_duct.h) `coilDuty`、`applyDuctSpeedRow` |
 | 速度固定への切替 | [`simulation_inner_coupling.cpp`](../../engine/solver/simulation_inner_coupling.cpp) `tryCoupledPrediction` |
-| 単体テスト | [`test_dry_coupling.cpp`](../../engine/solver/tests_cpp/test_dry_coupling.cpp)、[`test_moist_pt_balance.cpp`](../../engine/solver/tests_cpp/test_moist_pt_balance.cpp)、[`test_moist_transport_jacobian.cpp`](../../engine/solver/tests_cpp/test_moist_transport_jacobian.cpp) |
+| 単体テスト | [`test_coupled_solver.cpp`](../../engine/solver/tests_cpp/test_coupled_solver.cpp)、[`test_moist_pt_balance.cpp`](../../engine/solver/tests_cpp/test_moist_pt_balance.cpp)、[`test_moist_transport_jacobian.cpp`](../../engine/solver/tests_cpp/test_moist_transport_jacobian.cpp) |

@@ -105,8 +105,8 @@ set(MAIN_SOURCES
     simulation_timestep_state.cpp
     simulation_aircon_iteration.cpp
     simulation_inner_coupling.cpp
-    core/dry_coupling.cpp
-    core/dry_coupling_policy.cpp
+    core/coupled_solver.cpp
+    core/coupled_solver_policy.cpp
     transport/concentration_solver.cpp
     transport/concentration_exponential.cpp
     app/vtsimnx_app.cpp
@@ -168,7 +168,7 @@ target_link_libraries(vtsimnx_solver PRIVATE vtsimnx_core)
 if(VTSIMNX_BUILD_CPP_TESTS)
     # The reduced Jacobian audit needs access to the actual internal Newton
     # model. Compile its test adapter with that model, not a second solver.
-    set_property(SOURCE core/dry_coupling.cpp APPEND PROPERTY
+    set_property(SOURCE core/coupled_solver.cpp APPEND PROPERTY
         COMPILE_DEFINITIONS VTSIMNX_TEST_REDUCED_JACOBIAN)
     enable_testing()
     # Verify the Newton/LM implementation without linking Ceres or the core.
@@ -211,7 +211,7 @@ if(VTSIMNX_BUILD_CPP_TESTS)
     set(SOLVER_CPP_TESTS
         network_graph
         flow_math
-        dry_coupling
+        coupled_solver
         refrigerant_calculator
         fan_jacobian_sweep
         parser_thermal_branches

@@ -1,6 +1,6 @@
 #include "simulation_inner_coupling.h"
 #include "simulation_inner_state.h"
-#include "core/dry_coupling.h"
+#include "core/coupled_solver.h"
 #include "core/ventilation/pressure_flow_eval.h"
 #include "core/ventilation/flow_curve_runtime.h"
 #include "hrv/hrv_controller.h"
@@ -406,12 +406,12 @@ bool recoveryBoundarySettled(InnerCouplingContext& ctx,
 // A rejected variable-fan trial can still have a usable fixed-fan
 // solution. The outer controller owns fan and equipment acceptance.
 bool tryCoupledPrediction(InnerCouplingContext& ctx, detail::InnerCouplingState& state,
-                          beta_coupling::TrialMode mode, const SeparatedHeatSources& heatSources,
+                          coupled_solver::TrialMode mode, const SeparatedHeatSources& heatSources,
                           bool& controlOnly) {
     auto* trial = mode.automatic() ? ctx.automatic : nullptr;
     const char* rejection = nullptr;
     const auto tryNewton = [&] {
-        return beta_coupling::tryPrediction(ctx.ventilation, ctx.thermal, ctx.constants, ctx.logs, mode,
+        return coupled_solver::tryPrediction(ctx.ventilation, ctx.thermal, ctx.constants, ctx.logs, mode,
             &rejection, state.solveDuct,
             &ctx.refreshDuctLimit, &ctx.humidity, &heatSources.humidityLatent, &controlOnly);
     };
@@ -428,7 +428,7 @@ bool tryCoupledPrediction(InnerCouplingContext& ctx, detail::InnerCouplingState&
 
 bool solveCoupledTrial(InnerCouplingContext& ctx, detail::InnerCouplingState& state,
                        detail::CouplingObserver& observer, CoupledStepData& step,
-                       const std::string& loopMeta, beta_coupling::TrialMode mode, bool attempt,
+                       const std::string& loopMeta, coupled_solver::TrialMode mode, bool attempt,
                        const SeparatedHeatSources& heatSources) {
     auto* metrics = ctx.metrics;
     // Unlike a dry shortcut this trial must pass through the fan search,
@@ -590,15 +590,15 @@ bool capacityDependsOnHumidity(InnerCouplingContext& ctx) {
 
 // Final-state rejection still takes the sequential recovery path. A
 // changed physical boundary defines a new problem, even after a fallback.
-beta_coupling::TrialMode selectInnerTrialMode(InnerCouplingContext& ctx, std::size_t outerIteration) {
+coupled_solver::TrialMode selectInnerTrialMode(InnerCouplingContext& ctx, std::size_t outerIteration) {
     const auto boundary = ctx.changedBoundary;
     ctx.changedBoundary = {};
     const bool initial = outerIteration == 0 || ctx.refreshDuctLimit;
-    if (!initial && boundary.empty()) return beta_coupling::TrialMode{};
-    const beta_coupling::TrialMode mode(beta_coupling::selectedMode(ctx.ventilation, ctx.thermal, ctx.constants));
+    if (!initial && boundary.empty()) return coupled_solver::TrialMode{};
+    const coupled_solver::TrialMode mode(coupled_solver::selectedMode(ctx.ventilation, ctx.thermal, ctx.constants));
     if (initial) return mode;
     if (!mode.retriesBoundary(boundary, ctx.automatic && ctx.automatic->enabled()))
-        return beta_coupling::TrialMode{};
+        return coupled_solver::TrialMode{};
     if (mode.moist() && ctx.constants.logVerbosity > 0)
         ctx.logs << "[beta-coupling] retry moist " << boundary << '\n';
     return mode;
@@ -613,7 +613,7 @@ bool hasActiveDuct(const ThermalNetwork& thermal) {
 }
 
 void initializeNewtonTrial(InnerCouplingContext& ctx, detail::InnerCouplingState& state,
-                           beta_coupling::TrialMode mode) {
+                           coupled_solver::TrialMode mode) {
     using Trial = detail::InnerCouplingState::NewtonTrial;
     const bool enabled = mode.useNewton(ctx.automatic && ctx.automatic->enabled());
     state.newton = enabled ? Trial::Ready : Trial::Idle;
@@ -649,7 +649,7 @@ bool matchesCoupledTrialHumidity(const InnerCouplingContext& ctx) {
 // reused that solution unchanged, another nonlinear trial would only
 // reproduce it. Keep the usual final-state and minimum-iteration checks.
 bool exactReducedMoistTrial(const InnerCouplingContext& ctx, const detail::InnerCouplingState& state,
-                            beta_coupling::TrialMode mode, bool accepted, bool humidityActive, bool latentActive) {
+                            coupled_solver::TrialMode mode, bool accepted, bool humidityActive, bool latentActive) {
     const auto& h = state.lastHumiditySolveStats;
     return accepted && mode.moist() &&
            humidityActive && !latentActive && !state.refinePressure &&
@@ -772,7 +772,7 @@ void runInnerCoupling(InnerCouplingContext& ctx,
         // with the ordinary coupled solver.
         const bool hvacTrial = state.takeNewtonTrial();
         if (coupledIter == 1 && !mode.name.empty() && !mode.coupled() &&
-            beta_coupling::tryPrediction(ctx.ventilation, ctx.thermal, ctx.constants, ctx.logs, mode)) {
+            coupled_solver::tryPrediction(ctx.ventilation, ctx.thermal, ctx.constants, ctx.logs, mode)) {
             step = CoupledStepData{};
             if (metrics) metrics->lastCoupled = true;
             return;
