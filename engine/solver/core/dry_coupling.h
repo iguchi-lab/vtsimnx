@@ -1,7 +1,6 @@
 #pragma once
 
-#include <optional>
-#include <string_view>
+#include "core/trial_mode.h"
 #include "network/ventilation_network.h"
 #include "network/thermal_network.h"
 
@@ -10,24 +9,6 @@ class HumidityNetwork;
 namespace beta_coupling {
 
 inline constexpr int kReducedUnknownLimit = 64;
-
-enum class Method { Newton, DirectNewton, CoupledNewton };
-
-// Interpret legacy setting names once at the solver boundary.
-struct TrialMode {
-    std::string_view name;
-    explicit TrialMode(const char* raw = nullptr) : name(raw ? raw : "") {}
-    bool automatic() const { return name == "auto_hvac"; }
-    bool moist() const { return name == "newton_moist_coupled"; }
-    bool coupled() const { return automatic() || moist() || name == "newton_hvac"; }
-    bool useNewton(bool selected) const { return coupled() && (!automatic() || selected); }
-    bool retriesBoundary(std::string_view change, bool selected) const {
-        // Updated coil humidity can change total capacity even at fixed T and flow.
-        // The PT capacity search owns its bracket until it settles.
-        return !change.empty() && (moist() || (automatic() && selected && change != "capacity"));
-    }
-    std::optional<Method> method() const;
-};
 
 struct Flow {
     double volume; // m3/s

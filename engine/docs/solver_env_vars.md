@@ -42,6 +42,19 @@
 
 各機能の対象・併用条件・収支・注意事項は [hvac_constraints](hvac_constraints.md) を参照。`VTSIMNX_BETA_COUPLING` 未設定時に選ばれる解法と適用条件は[解法の自動選択](auto_hvac.md#1-選ばれる解法)にまとめている。値を指定しただけで、全ケースに適用されるわけではない。
 
+## 解法の選択と機器の比較条件
+
+[TrialMode](../solver/core/trial_mode.h) は同じ名前を二つの場面で解釈する。解法には[自動選択後の候補](../solver/core/dry_coupling_policy.cpp)を渡す。機器の比較条件には利用者が明示した値だけを渡す。たとえば標準設定で自動的に `auto_hvac` が選ばれても、同名の環境変数値を明示したことにはならない。
+
+| モード名 | 連成Newtonの候補 | 空調負荷の比較対象 | 明示設定でダクト能力制約を併用できるモード |
+|---|---|---|---|
+| `auto_hvac` | 自動選択 | はい | はい |
+| `newton_hvac` | はい | はい | はい |
+| `sequential_hvac` | いいえ | はい | いいえ |
+| `newton_moist_coupled` | はい | いいえ | いいえ |
+
+最後の列はモード名の条件だけを示す。実際の制約適用には上表の個別スイッチと機器条件も必要になる。湿り空気用の `MOIST_PT` を指定しても `COUPLING` の設定は書き換わらない。従来の `newton` と `newton_direct` はそれぞれ通常Newtonと直接法を使うNewtonの候補として扱う。
+
 ## 診断用（未設定時OFF）
 
 | 変数 | 値 |
