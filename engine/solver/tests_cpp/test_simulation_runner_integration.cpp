@@ -294,6 +294,10 @@ void testHeatingRestartRetry(SimulationConstants constants) {
     const auto& retry = metrics.timestepRetryDiagnostics;
     expectTrue(metrics.solveTimesteps == 1 && retry.count == 4 &&
                retry.events.at(0).at("accepted") == false &&
+               retry.events.at(0).at("previous_band_k") == 0.1 &&
+               retry.events.at(0).at("retry_band_k") == 0.2 &&
+               retry.events.at(0).at("retry_error_code") == "aircon_max_iterations" &&
+               retry.last.at("retry_band_k") == 0.5 &&
                retry.last.at("accepted") == true,
                "only the accepted retry commits the timestep");
 

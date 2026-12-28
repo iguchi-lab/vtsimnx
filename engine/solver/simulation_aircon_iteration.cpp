@@ -16,6 +16,44 @@
 
 namespace simulation {
 
+namespace {
+void beginControlTrace(AirconProfile& trace, const AirconIterationContext& ctx) {
+    for (const auto& key : ctx.aircon.getAirconKeys()) {
+        const auto& n = ctx.thermal.getNode(key);
+        trace.units.push_back({key, toWireString(n.current_mode), toWireString(n.control_mode),
+            n.on, airconControlStateName(n.aircon_control_state), n.current_requested_pre_temp,
+            n.current_pre_temp, n.required_heat_w, n.current_t, n.current_x});
+    }
+}
+
+void finishControlTrace(AirconProfile& trace, const AirconIterationContext& ctx,
+                        const std::vector<AirconStateProposal>& proposals, AirconRecomputeReason reasons) {
+    trace.reasons = static_cast<unsigned>(reasons);
+    for (auto& unit : trace.units) {
+        const auto& key = unit.at(0).get_ref<const std::string&>();
+        const auto& n = ctx.thermal.getNode(key);
+        unsigned mask = 0;
+        nlohmann::json heat, maximum, flow, target;
+        for (const auto& p : proposals) {
+            if (p.airconKey != key) continue;
+            mask |= static_cast<unsigned>(p.reasons);
+            if (p.hasMaxCapacity) {
+                maximum = p.maxCapacityW;
+                heat = p.processedHeatW;
+            }
+            if (p.currentFlowRate != 0 || p.proposedFlowRate != 0) {
+                flow = p.currentFlowRate;
+                target = p.proposedFlowRate;
+                heat = p.processedHeatW;
+            }
+        }
+        for (const auto& value : nlohmann::json::array({n.on, airconControlStateName(n.aircon_control_state),
+                n.current_pre_temp, n.current_x, mask, heat, maximum, flow, target}))
+            unit.push_back(value);
+    }
+}
+} // namespace
+
 AirconIterationAction runAirconIteration(AirconIterationContext& ctx,
                                          const FlowRateMap& flowRates) {
     simulation::data_profile::Timer dataTimer(simulation::data_profile::Phase::AirconControl);
@@ -36,131 +74,74 @@ AirconIterationAction runAirconIteration(AirconIterationContext& ctx,
         ? std::min(kMoistSupplyHumidityTol, roomTol) : roomTol;
     std::vector<AirconStateProposal> proposals;
     auto* trace = metrics && metrics->airconProfile ? &*metrics->airconProfile : nullptr;
-    if (trace) {
-        for (const auto& key : ctx.aircon.getAirconKeys()) {
-            const auto& n = ctx.thermal.getNode(key);
-            trace->units.push_back({key, toWireString(n.current_mode), toWireString(n.control_mode),
-                n.on, airconControlStateName(n.aircon_control_state), n.current_requested_pre_temp,
-                n.current_pre_temp, n.required_heat_w, n.current_t, n.current_x});
-        }
-    }
-    const auto finish = [&](AirconRecomputeReason reasons) {
-        recordAirconRecomputeMetrics(metrics, reasons);
-        if (trace) {
-            trace->reasons = static_cast<unsigned>(reasons);
-            for (auto& unit : trace->units) {
-                const auto& key = unit.at(0).get_ref<const std::string&>();
-                const auto& n = ctx.thermal.getNode(key);
-                unsigned mask = 0;
-                nlohmann::json heat, maximum, flow, target;
-                for (const auto& p : proposals) {
-                    if (p.airconKey != key) continue;
-                    mask |= static_cast<unsigned>(p.reasons);
-                    if (p.hasMaxCapacity) {
-                        maximum = p.maxCapacityW;
-                        heat = p.processedHeatW;
-                    }
-                    if (p.currentFlowRate != 0 || p.proposedFlowRate != 0) {
-                        flow = p.currentFlowRate;
-                        target = p.proposedFlowRate;
-                        heat = p.processedHeatW;
-                    }
-                }
-                for (const auto& value : nlohmann::json::array({n.on, airconControlStateName(n.aircon_control_state),
-                        n.current_pre_temp, n.current_x, mask, heat, maximum, flow, target}))
-                    unit.push_back(value);
-            }
-        }
-        return decideAirconIterationAction(reasons);
+    if (trace) beginControlTrace(*trace, ctx);
+    using Reason = AirconRecomputeReason;
+    const auto finish = [&](Reason reason) {
+        auto reasons = aggregateProposalReasons(proposals) | reason;
+        if (supplyHumidityChanged) reasons |= Reason::SupplyHumidityChanged;
+        const auto action = recordAirconRecomputeMetrics(metrics, reasons);
+        if (trace) finishControlTrace(*trace, ctx, proposals, reasons);
+        return action;
     };
 
+    const auto timed = [&](int stage, const char* label, auto evaluate) {
+        ScopedTimer timer(ctx.timings, label, meta);
+        const auto start = std::chrono::steady_clock::now();
+        const bool result = evaluate();
+        if (metrics) {
+            const auto elapsed = std::chrono::duration<double, std::milli>(
+                std::chrono::steady_clock::now() - start).count();
+            metrics->airconMs += elapsed;
+            if (trace) trace->stageMs[stage] = elapsed;
+        }
+        return result;
+    };
+
+    const auto ductUnit = [&]() -> const VertexProperties& {
+        return ctx.thermal.getNode(ctx.aircon.getAirconKeys().front());
+    };
     const bool provisional = ctx.ductPoint && !ctx.aircon.hasCapacityFlowBoost() &&
         (!ctx.fanSearch || !ctx.fanSearch->ownsSpeed()) &&
-        ctx.ductPoint->provisionalSwitch(ctx.ventilation, ctx.thermal.getNode(ctx.aircon.getAirconKeys().front()));
+        ctx.ductPoint->provisionalSwitch(ctx.ventilation, ductUnit());
     // 1) ON/OFF（符号付き必要負荷）。OFF 変更があれば能力・風量より先に再計算へ戻る。
-    bool allAirconControlled = false;
-    {
-        ScopedTimer timer(ctx.timings, "aircon_control", meta);
-        const auto t0 = std::chrono::steady_clock::now();
+    const bool allAirconControlled = timed(0, "aircon_control", [&] {
         const auto onOffTiming = aircon::onoff::OnOffTimingLimits::fromSimulation(
             ctx.constants.airconMinOnTimesteps, ctx.constants.airconMinOffTimesteps,
             ctx.constants.airconControlIntervalTimesteps, ctx.simulationTimestepIndex);
-        allAirconControlled = ctx.aircon.controlAllAircons(
+        return ctx.aircon.controlAllAircons(
             ctx.thermal, effectiveAirconTemperatureToleranceK(ctx.constants), ctx.logs,
             &supplyHumidityChanged, humidityAbsTol, &proposals, &flowRates,
             ctx.constants.airconRestartBandK, ctx.heatingRestartBandK, onOffTiming, provisional,
             ctx.ductPoint && ctx.constants.moistEnthalpyEnabled &&
-            ctx.ductPoint->supportsFanOnly(ctx.ventilation, ctx.thermal.getNode(ctx.aircon.getAirconKeys().front())));
-        if (metrics) {
-            const auto elapsed = std::chrono::duration<double, std::milli>(
-                std::chrono::steady_clock::now() - t0).count();
-            metrics->airconMs += elapsed;
-            if (trace) trace->stageMs[0] = elapsed;
-        }
-    }
+            ctx.ductPoint->supportsFanOnly(ctx.ventilation, ductUnit()));
+    });
 
     if (!allAirconControlled) {
-        if (provisional) ctx.ductPoint->switched(ctx.thermal.getNode(ctx.aircon.getAirconKeys().front()).on);
+        if (provisional) ctx.ductPoint->switched(ductUnit().on);
         if (ctx.ductPoint && ctx.ductPoint->ownsSpeed()) ctx.ductPoint->cancel();
-        const auto reasons = aggregateProposalReasons(proposals) |
-                             reasonsFromAirconFlags(false, false, false, supplyHumidityChanged);
-        return finish(reasons);
+        return finish(Reason::OnOffChanged);
     }
 
     // 2) 処理熱（能力制限）を先に確定する。探索中は風量を動かさない。
-    bool adjustmentMade = false;
-    {
-        ScopedTimer timer(ctx.timings, "aircon_capacity_adjust", meta);
-        const auto t0 = std::chrono::steady_clock::now();
-        adjustmentMade = ctx.aircon.checkAndAdjustCapacity(
+    const bool adjustmentMade = timed(1, "aircon_capacity_adjust", [&] {
+        return ctx.aircon.checkAndAdjustCapacity(
             ctx.thermal, ctx.ventilation, ctx.constants, flowRates, ctx.logs,
             &supplyHumidityChanged, humidityAbsTol, &proposals, ctx.ductCapacityLimited, ctx.ductPoint);
-        if (metrics) {
-            const auto elapsed = std::chrono::duration<double, std::milli>(
-                std::chrono::steady_clock::now() - t0).count();
-            metrics->airconMs += elapsed;
-            if (trace) trace->stageMs[1] = elapsed;
-        }
-    }
-    if (ctx.ductPoint && ctx.ductPoint->ownsSpeed() && !adjustmentMade) {
-        // Hold each candidate until its moisture boundary is settled.
-        const auto reasons = aggregateProposalReasons(proposals) |
-            reasonsFromAirconFlags(false, true, false, supplyHumidityChanged);
-        return finish(reasons);
-    }
-    if (adjustmentMade) {
-        if (ctx.ductPoint && ctx.ductPoint->ownsSpeed()) ctx.ductPoint->cancel();
-        const auto reasons = aggregateProposalReasons(proposals) |
-                             reasonsFromAirconFlags(false, true, adjustmentMade, supplyHumidityChanged);
-        return finish(reasons);
-    }
-
-    // In moist enthalpy mode a changed supply humidity also changes the
-    // thermal operating point. Settle it before choosing a new fan speed.
-    if (ctx.constants.moistEnthalpyEnabled && supplyHumidityChanged) {
-        const auto reasons = aggregateProposalReasons(proposals) |
-                             reasonsFromAirconFlags(false, true, false, true);
-        return finish(reasons);
-    }
+    });
+    const bool speedOwned = ctx.ductPoint && ctx.ductPoint->ownsSpeed();
+    if (adjustmentMade && speedOwned) ctx.ductPoint->cancel();
+    // Keep the fan fixed during capacity search and until the moist
+    // boundary settles. Proposals may still request an earlier stage.
+    if (adjustmentMade || speedOwned || (ctx.constants.moistEnthalpyEnabled && supplyHumidityChanged))
+        return finish(adjustmentMade ? Reason::CapacitySetpointChanged : Reason::None);
 
     // 3) 処理熱が安定したあと、最後に DUCT_CENTRAL 風量を処理熱へ合わせる。
-    bool ductFlowAdjusted = false;
-    {
-        ScopedTimer timer(ctx.timings, "aircon_duct_flow_adjust", meta);
-        const auto t0 = std::chrono::steady_clock::now();
-        ductFlowAdjusted = ctx.aircon.checkAndAdjustDuctCentralAirflow(
+    const bool ductFlowAdjusted = timed(2, "aircon_duct_flow_adjust", [&] {
+        return ctx.aircon.checkAndAdjustDuctCentralAirflow(
             ctx.thermal, ctx.ventilation, flowRates, ctx.logs, &proposals, ctx.fanSearch);
-        if (metrics) {
-            const auto elapsed = std::chrono::duration<double, std::milli>(
-                std::chrono::steady_clock::now() - t0).count();
-            metrics->airconMs += elapsed;
-            if (trace) trace->stageMs[2] = elapsed;
-        }
-    }
+    });
 
-    const auto reasons = aggregateProposalReasons(proposals) |
-                         reasonsFromAirconFlags(ductFlowAdjusted, true, false, supplyHumidityChanged);
-    return finish(reasons);
+    return finish(ductFlowAdjusted ? Reason::AirflowChanged : Reason::None);
 }
 
 } // namespace simulation

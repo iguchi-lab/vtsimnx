@@ -10,6 +10,9 @@
 #include "network/ventilation_network.h"
 #include "output_series.h"
 
+#include <algorithm>
+#include <initializer_list>
+
 void buildTimestepResult(const SimulationConstants& constants,
                          VentilationNetwork& ventNetwork,
                          ThermalNetwork& thermalNetwork,
@@ -26,18 +29,23 @@ void buildTimestepResult(const SimulationConstants& constants,
     using simulation::detail::OutputField;
     const auto* selection = constants.outputSelection;
     const auto wants = [&](OutputField field) { return !selection || selection->wants(field); };
+    // A detailed log needs every group, even if its columns are omitted.
+    const auto needsGroup = [&](std::initializer_list<OutputField> fields) {
+        return constants.logVerbosity >= 2 || std::any_of(fields.begin(), fields.end(), wants);
+    };
     const auto store = [&](OutputField field, const std::vector<double>& values) {
         collectSeries(timestepResult, field, selection, values.size(),
                       [&](std::size_t i) { return values[i]; });
     };
 
     timestepResult.clearForReuse();
-    if (constants.humidityCalc || constants.concentrationCalc) {
+    const bool transport = constants.humidityCalc || constants.concentrationCalc;
+    if (transport) {
         ventNetwork.syncTransportState(static_cast<const ThermalNetwork&>(thermalNetwork).nodeStateView());
     }
 
     // 圧力を解かない固定流量の回路でも風量は出力する。
-    if (constants.pressureCalc || constants.temperatureCalc || constants.humidityCalc || constants.concentrationCalc) {
+    if (constants.pressureCalc || constants.temperatureCalc || transport) {
         ventNetwork.collectVentilationSeries(timestepResult, constants.pressureCalc, constants.ventilationMassBalance, selection);
     }
 
@@ -56,27 +64,21 @@ void buildTimestepResult(const SimulationConstants& constants,
                 });
         }
         const AirconController::OutputTrace trace{&logs, stepIndex};
-        if (constants.logVerbosity >= 2 ||
-            wants(&TimestepResult::airconSensibleHeat) ||
-            wants(&TimestepResult::airconLatentHeat) ||
-            wants(&TimestepResult::airconReheat)) {
+        if (needsGroup({&TimestepResult::airconSensibleHeat, &TimestepResult::airconLatentHeat,
+                        &TimestepResult::airconReheat})) {
             const auto heat = airconController.collectHeatOutputs(thermalNetwork, flowRates, trace);
             store(&TimestepResult::airconSensibleHeat, heat.sensible);
             store(&TimestepResult::airconLatentHeat, heat.latent);
             store(&TimestepResult::airconReheat, heat.reheat);
         }
-        if (constants.logVerbosity >= 2 ||
-            wants(&TimestepResult::airconRoomRH) ||
-            wants(&TimestepResult::airconHumidityUnmet) ||
-            wants(&TimestepResult::airconTemperatureUnmet)) {
+        if (needsGroup({&TimestepResult::airconRoomRH, &TimestepResult::airconHumidityUnmet,
+                        &TimestepResult::airconTemperatureUnmet})) {
             const auto room = airconController.collectRoomOutputs(thermalNetwork, trace);
             store(&TimestepResult::airconRoomRH, room.relativeHumidity);
             store(&TimestepResult::airconHumidityUnmet, room.humidityUnmet);
             store(&TimestepResult::airconTemperatureUnmet, room.temperatureUnmet);
         }
-        if (constants.logVerbosity >= 2 ||
-            wants(&TimestepResult::airconPower) ||
-            wants(&TimestepResult::airconCOP)) {
+        if (needsGroup({&TimestepResult::airconPower, &TimestepResult::airconCOP})) {
             const auto power = airconController.collectPowerOutputs(thermalNetwork, flowRates, logs);
             store(&TimestepResult::airconPower, power.powerW);
             store(&TimestepResult::airconCOP, power.cop);
@@ -89,7 +91,7 @@ void buildTimestepResult(const SimulationConstants& constants,
             store(&TimestepResult::hrvLatentHeat, hrv::collectLatentRecoveredW(thermalNetwork, ventNetwork));
     }
 
-    if (constants.humidityCalc || constants.concentrationCalc) {
+    if (transport) {
         const auto state = static_cast<const ThermalNetwork&>(thermalNetwork).nodeStateView();
         const auto edges = ventNetwork.getFlowRateKeys().size();
         if (constants.humidityCalc) {

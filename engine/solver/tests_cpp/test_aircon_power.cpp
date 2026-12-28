@@ -542,6 +542,16 @@ int main() {
         const double expectedFanW = 1000.0 * 0.240326 * 0.3 / 0.361468;
         expectNear(power.at(1), expectedFanW, 1e-8, "duct fan-only power outside compressor domain");
         expectNear(cop.at(1), 0.0, 0.0, "duct fan-only COP");
+
+        unit.on = false;
+        unit.aircon_step.duct_fan_only_m3s = 0.3;
+        const auto commanded = duct.controller.collectPowerOutputs(network, duct.flowRates, std::cout);
+        expectNear(commanded.powerW.at(1), expectedFanW, 1e-8, "fan-only command with compressor off");
+        expectNear(commanded.cop.at(1), 0.0, 0.0, "fan-only command COP");
+        unit.aircon_step.duct_fan_only_m3s = 0.0;
+        unit.vol_zero = 0.3;
+        const auto ventilation = duct.controller.collectPowerOutputs(network, duct.flowRates, std::cout);
+        expectNear(ventilation.powerW.at(1), expectedFanW, 1e-8, "ventilation with compressor off");
     }
 
     return finish();

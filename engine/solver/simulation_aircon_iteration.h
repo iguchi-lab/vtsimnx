@@ -113,21 +113,19 @@ inline AirconIterationAction decideAirconIterationAction(bool ductFlowAdjusted,
 }
 
 /** 外側1回分の再計算理由をメトリクスへ反映（主因のみカウント、マスクは OR）。 */
-inline void recordAirconRecomputeMetrics(TimestepSolveMetrics* metrics,
-                                         AirconRecomputeReason reasons) {
-    if (!metrics || reasons == AirconRecomputeReason::None) {
-        return;
-    }
+inline AirconIterationAction recordAirconRecomputeMetrics(TimestepSolveMetrics* metrics,
+                                                          AirconRecomputeReason reasons) {
+    const auto action = decideAirconIterationAction(reasons);
+    if (!metrics) return action;
     metrics->airconRecomputeReasonsMask |= static_cast<std::uint32_t>(reasons);
-    if (hasReason(reasons, AirconRecomputeReason::OnOffChanged)) {
-        ++metrics->airconOnOffRecalc;
-    } else if (hasReason(reasons, AirconRecomputeReason::CapacitySetpointChanged)) {
-        ++metrics->airconCapacityRecalc;
-    } else if (hasReason(reasons, AirconRecomputeReason::AirflowChanged)) {
-        ++metrics->airconFlowAdjustRecalc;
-    } else if (hasReason(reasons, AirconRecomputeReason::SupplyHumidityChanged)) {
-        ++metrics->airconSupplyHumidityRecalc;
+    switch (action) {
+        case AirconIterationAction::RecomputeForControl: ++metrics->airconOnOffRecalc; break;
+        case AirconIterationAction::RecomputeForCapacity: ++metrics->airconCapacityRecalc; break;
+        case AirconIterationAction::RecomputeForFlow: ++metrics->airconFlowAdjustRecalc; break;
+        case AirconIterationAction::RecomputeForSupplyHumidity: ++metrics->airconSupplyHumidityRecalc; break;
+        case AirconIterationAction::Accept: break;
     }
+    return action;
 }
 
 namespace test_hooks {

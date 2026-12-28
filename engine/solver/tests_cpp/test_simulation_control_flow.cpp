@@ -677,22 +677,24 @@ void testAirconDecideActions() {
     expectTrue(hasReason(mixedReasons, AirconRecomputeReason::CapacitySetpointChanged), "mask has capacity");
     expectTrue(hasReason(mixedReasons, AirconRecomputeReason::SupplyHumidityChanged), "mask has humidity");
 
-    simulation::TimestepSolveMetrics metrics;
-    recordAirconRecomputeMetrics(&metrics, mixedReasons);
-    expectTrue(metrics.airconOnOffRecalc == 1, "primary metric is onoff");
-    expectTrue(metrics.airconFlowAdjustRecalc == 0, "non-primary flow not counted");
-    expectTrue(metrics.airconCapacityRecalc == 0, "non-primary capacity not counted");
-    expectTrue(metrics.airconRecomputeReasonsMask == static_cast<std::uint32_t>(mixedReasons),
-               "reasons mask ORed");
-
-    const auto capacityFlowReasons = reasonsFromAirconFlags(true, true, true, false);
-    expectEqAircon(decideAirconIterationAction(capacityFlowReasons),
-                   AirconIterationAction::RecomputeForCapacity,
-                   "aircon reasons: capacity before flow");
-    simulation::TimestepSolveMetrics capacityMetrics;
-    recordAirconRecomputeMetrics(&capacityMetrics, capacityFlowReasons);
-    expectTrue(capacityMetrics.airconCapacityRecalc == 1, "primary metric is capacity over flow");
-    expectTrue(capacityMetrics.airconFlowAdjustRecalc == 0, "flow not primary when capacity set");
+    // Independent truth table for all combinations, with and without instrumentation.
+    using Action = AirconIterationAction;
+    for (unsigned mask = 0; mask < 16; ++mask) {
+        const auto reasons = reasonsFromAirconFlags(mask & 4, !(mask & 1), mask & 2, mask & 8);
+        const auto expected = (mask & 1) ? Action::RecomputeForControl :
+                              (mask & 2) ? Action::RecomputeForCapacity :
+                              (mask & 4) ? Action::RecomputeForFlow :
+                              (mask & 8) ? Action::RecomputeForSupplyHumidity : Action::Accept;
+        simulation::TimestepSolveMetrics metrics;
+        expectEqAircon(recordAirconRecomputeMetrics(&metrics, reasons), expected, "primary reason");
+        expectEqAircon(recordAirconRecomputeMetrics(nullptr, reasons), expected, "unmeasured reason");
+        expectTrue(metrics.airconRecomputeReasonsMask == mask, "retain all reasons");
+        expectTrue(metrics.airconOnOffRecalc == (expected == Action::RecomputeForControl) &&
+                   metrics.airconCapacityRecalc == (expected == Action::RecomputeForCapacity) &&
+                   metrics.airconFlowAdjustRecalc == (expected == Action::RecomputeForFlow) &&
+                   metrics.airconSupplyHumidityRecalc == (expected == Action::RecomputeForSupplyHumidity),
+                   "count only the primary reason");
+    }
 
     AirconStateProposal p1;
     p1.reasons = AirconRecomputeReason::CapacitySetpointChanged;

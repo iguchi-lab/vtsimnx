@@ -40,16 +40,10 @@ bool allowHotDuctInlet(double inlet) {
 
 void prepareHumidity(acmodel::InputData& input, bool heating, const VertexProperties& nodeProps,
                      const std::string& airconKey, const char* mk, std::ostream& logs, bool warnMissing) {
-    bool usedFallbackEx = false;
-    bool usedFallbackIn = false;
-    if (!(input.X_ex > 0.0)) {
-        usedFallbackEx = true;
-        input.X_ex = heating ? archenv::jis::X_H_EX : archenv::jis::X_C_EX;
-    }
-    if (!(input.X_in > 0.0)) {
-        usedFallbackIn = true;
-        input.X_in = heating ? archenv::jis::X_H_IN : archenv::jis::X_C_IN;
-    }
+    const bool usedFallbackEx = !(input.X_ex > 0.0);
+    const bool usedFallbackIn = !(input.X_in > 0.0);
+    if (usedFallbackEx) input.X_ex = heating ? archenv::jis::X_H_EX : archenv::jis::X_C_EX;
+    if (usedFallbackIn) input.X_in = heating ? archenv::jis::X_H_IN : archenv::jis::X_C_IN;
     if (warnMissing && (usedFallbackEx || usedFallbackIn)) {
         std::ostringstream warn;
         warn << "　　[WARN] エアコン湿度入力が不足のためJIS条件で補完: " << airconKey
@@ -71,21 +65,32 @@ void logSaturation(std::ostream& logs, const std::string& airconKey,
     writeDomainLog(logs, "空調", warn.str());
 }
 
+// A stopped duct may admit passive flow. Only a commanded fan consumes power.
+double fanOnlyPowerW(acmodel::DuctCentralModel* duct, const VertexProperties& unit,
+                     const char* runningMode, double flow) {
+    if (!duct || !(unit.on || unit.vol_zero > 0. || unit.aircon_step.duct_fan_only_m3s > 0.)) return 0.;
+    const auto mode = unit.on ? runningMode : modeKey(aircon::network_utils::fanMode(unit));
+    return 1000. * duct->estimateFanPower(mode, flow);
+}
+
 // The source RAC polynomial is not modified. When it returns finite
 // nonpositive power during cool-outdoor cooling, use the rated COP as
 // an explicitly marked estimate, NOT a validated low-temperature model.
 // Other failures and out-of-range temperatures still stop the run.
-void applyRatedCoolingEstimate(acmodel::COPResult& result, const VertexProperties& node,
-                               double totalHeatW) {
+bool applyRatedCoolingEstimate(acmodel::COPResult& result, const VertexProperties& node,
+                               const acmodel::InputData& input, bool heating, double totalHeatW) {
+    if (result.valid || !result.nonPositiveRacCoolingPowerKw || heating ||
+        !(input.T_ex < input.T_in) || node.model != "RAC") return false;
     const double ratedQ = node.ac_spec.at("Q").at("cooling").at("rtd").get<double>();
     const double ratedP = node.ac_spec.at("P").at("cooling").at("rtd").get<double>();
-    if (!(aircon::finitePositive(ratedQ) && aircon::finitePositive(ratedP))) return;
+    if (!(aircon::finitePositive(ratedQ) && aircon::finitePositive(ratedP))) return false;
     const double cop = ratedQ / ratedP;
     const double estimated = totalHeatW / (1000. * cop);
-    if (!(aircon::finitePositive(cop) && aircon::finitePositive(estimated))) return;
+    if (!(aircon::finitePositive(cop) && aircon::finitePositive(estimated))) return false;
     result.COP = cop;
     result.power = estimated;
     result.valid = true;
+    return true;
 }
 
 void writePowerWarning(std::ostream& logs, int verbosity, const std::string& message) {
@@ -124,6 +129,15 @@ std::optional<std::string> checkOperatingRange(acmodel::AirconSpec& model, const
     throw std::runtime_error(msg.str());
 }
 
+void requireValidPower(const acmodel::COPResult& result, const VertexProperties& nodeProps,
+                       const acmodel::InputData& input, double totalHeatW) {
+    if (!result.valid || !aircon::finitePositive(result.power) || !aircon::finiteNonnegative(result.COP)) {
+        throw std::runtime_error("COP推定に失敗しました: model=" + nodeProps.model +
+            ", T_in=" + std::to_string(input.T_in) + ", T_ex=" + std::to_string(input.T_ex) +
+            ", Q_W=" + std::to_string(totalHeatW) + ", flow_m3s=" + std::to_string(input.V_inner));
+    }
+}
+
 } // namespace
 
 std::pair<double, double> AirconController::estimatePowerAndCOPForAircon(
@@ -148,14 +162,7 @@ std::pair<double, double> AirconController::estimatePowerAndCOPForAircon(
     // No compressor load: account only for intentional ventilation and reheat.
     const double totalHeatW = aircon::latent::totalHeatCapacity(loads);
     if (!nodeProps.on || !(totalHeatW > kCompressorNumericalZeroW)) {
-        double fanPowerW = 0.0;
-        if (duct) {
-            // A stopped fan may still admit passive pressure-driven flow.
-            // Only intentional powered ventilation consumes fan electricity.
-            if (nodeProps.on || nodeProps.vol_zero > 0.0 || nodeProps.aircon_step.duct_fan_only_m3s > 0.)
-                fanPowerW = 1000.0 * duct->estimateFanPower(
-                    modeKey(nodeProps.on ? context.operationMode : aircon::network_utils::fanMode(nodeProps)), context.airFlowRate);
-        }
+        const double fanPowerW = fanOnlyPowerW(duct, nodeProps, mk, context.airFlowRate);
         if (detailEnabled) {
             std::ostringstream detail;
             detail << "　　エアコン電力計算: " << airconKey
@@ -186,24 +193,13 @@ std::pair<double, double> AirconController::estimatePowerAndCOPForAircon(
     }
     auto result = warning ? duct->estimateCoolingCOP(input)
                 : cycle ? duct->estimateCyclingCOP(mk, input) : model->estimateCOP(mk, input);
-    if (logVerbosity_ >= 2) {
-        for (const auto& msg : result.logMessages) {
-            writeDomainLog(logs, "空調", msg);
-        }
+    if (logVerbosity_ >= 2)
+        for (const auto& msg : result.logMessages) writeDomainLog(logs, "空調", msg);
+    if (applyRatedCoolingEstimate(result, nodeProps, input, heating, totalHeatW)) {
+        if (logDetail) logRatedEstimate(logs, logVerbosity_, airconKey, input, totalHeatW, result);
+        if (ratedCopEstimateW) *ratedCopEstimateW = result.power * 1000.;
     }
-    if (!result.valid && result.nonPositiveRacCoolingPowerKw &&
-        !heating && input.T_ex < input.T_in && nodeProps.model == "RAC") {
-        applyRatedCoolingEstimate(result, nodeProps, totalHeatW);
-        if (result.valid) {
-            if (logDetail) logRatedEstimate(logs, logVerbosity_, airconKey, input, totalHeatW, result);
-            if (ratedCopEstimateW) *ratedCopEstimateW = result.power * 1000.;
-        }
-    }
-    if (!result.valid || !aircon::finitePositive(result.power) || !aircon::finiteNonnegative(result.COP)) {
-        throw std::runtime_error("COP推定に失敗しました: model=" + nodeProps.model +
-            ", T_in=" + std::to_string(input.T_in) + ", T_ex=" + std::to_string(input.T_ex) +
-            ", Q_W=" + std::to_string(totalHeatW) + ", flow_m3s=" + std::to_string(input.V_inner));
-    }
+    requireValidPower(result, nodeProps, input, totalHeatW);
     const double powerW = result.power * 1000.0 + reheatW;
     const double combinedCOP = powerW > 0.0 ? totalHeatW / powerW : 0.0;
     if (detailEnabled) {
@@ -211,8 +207,8 @@ std::pair<double, double> AirconController::estimatePowerAndCOPForAircon(
         detail << "　　エアコン電力計算: " << airconKey
                << " [" << mk << "]"
                << " 顕熱=" << std::fixed << std::setprecision(2) << loads.sensibleHeatCapacity << "W"
-               << " 潜熱=" << std::fixed << std::setprecision(2) << loads.latentHeatCapacity << "W"
-               << " 合計=" << std::fixed << std::setprecision(2) << totalHeatW << "W"
+               << " 潜熱=" << loads.latentHeatCapacity << "W"
+               << " 合計=" << totalHeatW << "W"
                << " 風量=" << context.airFlowRate << "m³/s"
                << " 外気=" << context.validData.outdoorTemp << "°C"
                << " 室内=" << context.validData.indoorTemp << "°C"
@@ -251,12 +247,9 @@ AirconController::PowerOutputs AirconController::evaluatePowerOutputs(
 AirconController::PowerOutputs AirconController::collectPowerOutputs(
     ThermalNetwork& network, const FlowRateMap& flows, std::ostream& logs) const {
     // 詳細ログは機器モデルが両方の呼出しで出力する。従来の順序と件数を維持する。
-    if (logVerbosity_ >= 2) {
-        auto out = evaluatePowerOutputs(network, flows, logs, true);
-        out.cop = calculateCOPValues(network, flows, logs);
-        return out;
-    }
-    return evaluatePowerOutputs(network, flows, logs, true);
+    auto out = evaluatePowerOutputs(network, flows, logs, true);
+    if (logVerbosity_ >= 2) out.cop = calculateCOPValues(network, flows, logs);
+    return out;
 }
 
 std::vector<double> AirconController::calculatePowerValues(ThermalNetwork& thermalNetwork,
