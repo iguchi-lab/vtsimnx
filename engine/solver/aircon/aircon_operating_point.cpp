@@ -51,17 +51,16 @@ bool AirconController::rejectHumidityAirflowCandidate(ThermalNetwork& thermal,
     }
     snap.network.restore(thermal.getGraph(), ventilation.getGraph());
     timestep_.restoreTrial(snap.trial);
+    thermal.syncFlowRatesFromVentilationNetwork(ventilation);
     if (snap.initialWarmStart) {
         // Previous airflow is only an initial guess. Retry the canonical
         // full-flow initial point once, from the unchanged timestep inventory.
         timestep_.disableHumidityWarmStart=true;
         timestep_.humidityAirflowSearch.clear();
         airflowCandidateSnapshot_.reset();
-        thermal.syncFlowRatesFromVentilationNetwork(ventilation);
         return true;
     }
     timestep_.humidityAirflowSearch.at(snap.key).ratio=snap.ratio;
-    thermal.syncFlowRatesFromVentilationNetwork(ventilation);
     advanceHumidityAirflowSearch(thermal,ventilation,collectProcessFlows(thermal, ventilation),logs);
     return true; // Always solve/validate again before exporting any restored state.
 }
