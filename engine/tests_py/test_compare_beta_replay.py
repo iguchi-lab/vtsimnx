@@ -72,3 +72,16 @@ def test_archived_restart(speed, expected):
         flags["DUCT_MIN_SPEED"] = speed
     cmp.normalize_duct_flags(flags)
     assert flags == {"DUCT_MIN_SPEED": expected}
+
+
+@pytest.mark.parametrize("mode,old", [("restart", "1"), ("moist_restart", None)])
+def test_restart_replay_per_binary(tmp_path, mode, old):
+    key = "VTSIMNX_BETA_DUCT_MIN_SPEED"
+    retired = "VTSIMNX_BETA_DUCT_HEATING_RESTART"
+    env = {key: mode}
+    solver = tmp_path / "solver"
+    solver.write_bytes(retired.encode())
+    legacy = cmp.replay_environment(solver, env)
+    assert legacy[retired] == "1" and legacy.get(key) == old
+    solver.write_bytes(key.encode())
+    assert cmp.replay_environment(solver, env) == {key: mode}

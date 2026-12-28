@@ -377,6 +377,22 @@ def largest_difference(a: np.ndarray | None, b: np.ndarray | None) -> float:
     return float(gap.max()) if gap.size else 0.0
 
 
+def replay_environment(solver: Path, env: dict[str, str]) -> dict[str, str]:
+    """Translate only restart trials for binaries with the old provenance key."""
+    speed = "VTSIMNX_BETA_DUCT_MIN_SPEED"
+    restart = "VTSIMNX_BETA_DUCT_HEATING_RESTART"
+    mode = env.get(speed)
+    if mode not in ("restart", "moist_restart") or restart.encode() not in solver.read_bytes():
+        return env
+    legacy = env.copy()
+    legacy[restart] = "1"
+    if mode == "restart":
+        legacy[speed] = "1"
+    else:
+        legacy.pop(speed)
+    return legacy
+
+
 def compare_case(case: Path, base: Path, head: Path) -> Result:
     label = case.with_suffix(".name")
     name = label.read_text(encoding="utf-8").strip() if label.exists() else ""
@@ -398,7 +414,8 @@ def compare_case(case: Path, base: Path, head: Path) -> Result:
         case = case.with_name(case_id + ".json")
         name = f"{(name or case.stem).removesuffix(' (call)')} [{', '.join(flags)}]"
     result = Result(name or case.stem, case.stem.startswith("house-"),
-                    run_solver(base, case, env), run_solver(head, case, env), input_id=case_id)
+                    run_solver(base, case, replay_environment(base, env)),
+                    run_solver(head, case, replay_environment(head, env)), input_id=case_id)
     if result.base.ok and result.head.ok:
         for key in sorted(result.base.series.keys() | result.head.series.keys()):
             gap = largest_difference(result.base.series.get(key), result.head.series.get(key))
