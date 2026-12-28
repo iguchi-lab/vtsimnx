@@ -193,6 +193,8 @@ void testEndToEnd(const fs::path& base) {
         const json outJson = runApp(jsonInput, base / ("out_" + label + "_json.json"));
         const json outBin = runApp(binInput, base / ("out_" + label + "_bin.json"));
         expectSameArtifacts(base, outJson, outBin, label);
+        expectTrue(outJson.at("index") == cfg.at("simulation").at("index") &&
+                   outBin.at("index") == outJson.at("index"), label + ": identical public index");
         bool timed = false;
         for (const auto& t : outBin.value("timings", json::array())) {
             timed = timed || t.value("name", "") == "load_input_series";
@@ -267,6 +269,8 @@ void testLoad(const fs::path& base) {
         json c = withMeta("version", 1);
         c["nodes"][0]["t"] = {{"$series", 5}};
         expectError(c, "index into arrays", "placeholder index is checked");
+        c["input_series"]["arrays"] = json::array();
+        expectError(c, "index into arrays (size 0)", "present empty table differs from absent table");
     }
     {
         json c = {{"nodes", json::array({{{"key", "a"}, {"t", {{"$series", 0}}}}})}};
@@ -322,6 +326,8 @@ void testAppReportsLoadError(const fs::path& base) {
     expectTrue(result.value("status", "") == "error" &&
                    result.value("error", "").find("cannot open series file") != std::string::npos,
                "missing series file surfaces as a load error");
+    expectTrue(!result.contains("index") && result.at("timings").at(0).at("name") == "load_input",
+               "failed input load keeps timings without an unverified index");
 }
 
 } // namespace

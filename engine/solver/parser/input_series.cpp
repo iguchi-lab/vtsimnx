@@ -5,6 +5,7 @@
 #include <cstring>
 #include <fstream>
 #include <limits>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -124,20 +125,31 @@ std::vector<std::pair<std::size_t, std::size_t>> parseArrays(const json& meta, s
     return out;
 }
 
-void rejectUnresolvedPlaceholders(const json& config) {
+// No table and a present but empty table produce different diagnostics.
+std::size_t validateReferences(const json& config, std::optional<std::size_t> count) {
+    std::size_t references = 0;
     for (const char* section : kSections) {
         if (!config.contains(section) || !config[section].is_array()) continue;
         const auto& items = config[section];
         for (std::size_t i = 0; i < items.size(); ++i) {
             if (!items[i].is_object()) continue;
             for (auto it = items[i].begin(); it != items[i].end(); ++it) {
-                if (isPlaceholder(it.value())) {
+                if (!isPlaceholder(it.value())) continue;
+                if (!count) {
                     fail(std::string(section) + "[" + std::to_string(i) + "]." + it.key() +
                          " uses {\"$series\"} but the input has no input_series");
                 }
+                const auto& ref = it.value()[kPlaceholder];
+                if (!ref.is_number_integer() || ref.get<std::int64_t>() < 0 ||
+                    ref.get<std::size_t>() >= *count) {
+                    fail(std::string(section) + "[" + std::to_string(i) + "]." + it.key() +
+                         ": $series must be an index into arrays (size " + std::to_string(*count) + ")");
+                }
+                ++references;
             }
         }
     }
+    return references;
 }
 
 } // namespace
@@ -148,7 +160,7 @@ const TimeSeries* SeriesTable::find(const json& value) const {
 
 SeriesTable load(const json& config, const fs::path& inputJsonPath) {
     if (!config.is_object() || !config.contains(kKey)) {
-        rejectUnresolvedPlaceholders(config);
+        validateReferences(config, std::nullopt);
         return {};
     }
     const auto& meta = config[kKey];
@@ -169,24 +181,7 @@ SeriesTable load(const json& config, const fs::path& inputJsonPath) {
     const auto ranges = parseArrays(meta, values);
     auto arrays = readFloat64Arrays(seriesFilePath(meta, inputJsonPath), values, ranges);
 
-    std::size_t references = 0;
-    for (const char* section : kSections) {
-        if (!config.contains(section) || !config[section].is_array()) continue;
-        const auto& items = config[section];
-        for (std::size_t i = 0; i < items.size(); ++i) {
-            if (!items[i].is_object()) continue;
-            for (auto it = items[i].begin(); it != items[i].end(); ++it) {
-                if (!isPlaceholder(it.value())) continue;
-                const auto& ref = it.value()[kPlaceholder];
-                if (!ref.is_number_integer() || ref.get<std::int64_t>() < 0 ||
-                    ref.get<std::size_t>() >= arrays.size()) {
-                    fail(std::string(section) + "[" + std::to_string(i) + "]." + it.key() +
-                         ": $series must be an index into arrays (size " + std::to_string(arrays.size()) + ")");
-                }
-                ++references;
-            }
-        }
-    }
+    const auto references = validateReferences(config, arrays.size());
     return {std::move(arrays), references};
 }
 

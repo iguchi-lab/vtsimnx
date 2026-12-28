@@ -405,6 +405,39 @@ static bool runSimulationLoop(const InputData& inputData,
     }
 }
 
+// The input may be incomplete on failure. Only expose the four public
+// index fields, with the same types and optional timing metadata on both paths.
+void appendIndex(json& out, const json& input) {
+    const auto sim = input.find("simulation");
+    if (sim == input.end()) return;
+    const auto index = sim->find("index");
+    if (index == sim->end() || !index->is_object()) return;
+    const auto& idx = *index;
+    if (idx.contains("start") && idx["start"].is_string() &&
+        idx.contains("end") && idx["end"].is_string() &&
+        idx.contains("timestep") && idx["timestep"].is_number() &&
+        idx.contains("length") && idx["length"].is_number()) {
+        out["index"] = {{"start", idx["start"]}, {"end", idx["end"]},
+                        {"timestep", idx["timestep"]}, {"length", idx["length"]}};
+    }
+}
+
+void appendRunMetadata(json& out, const json& input, const TimingList& timings) {
+    try {
+        appendIndex(out, input);
+    } catch (...) {
+        // Optional metadata must not hide the original error.
+    }
+    if (timings.empty()) return;
+    json entries = json::array();
+    for (const auto& entry : timings) {
+        json item = {{"name", entry.name}, {"duration_ms", entry.durationMs}};
+        if (!entry.metadata.empty()) item["meta"] = entry.metadata;
+        entries.push_back(std::move(item));
+    }
+    out["timings"] = std::move(entries);
+}
+
 // ファイル出力処理: ログと結果を読み込んで出力JSONを構築し、ファイルに書き込む
 static bool writeOutputData(const char* outputPath,
                             const std::string& artifactDirName,
@@ -426,42 +459,7 @@ static bool writeOutputData(const char* outputPath,
     out["artifact_dir"] = artifactDirName;
     out["log_file"] = logFileName;
     out["result_files"] = resultFiles;
-    // index 情報（クライアント側で時間インデックスを再構成できるようにする）
-    // 入力JSONは parseSimulationConstants で検証済みだが、念のため型チェックしてから入れる
-    try {
-        if (inputJson.contains("simulation") && inputJson["simulation"].is_object()) {
-            const auto& sim = inputJson["simulation"];
-            if (sim.contains("index") && sim["index"].is_object()) {
-                const auto& idx = sim["index"];
-                if (idx.contains("start") && idx["start"].is_string() &&
-                    idx.contains("end") && idx["end"].is_string() &&
-                    idx.contains("timestep") && idx["timestep"].is_number() &&
-                    idx.contains("length") && idx["length"].is_number()) {
-                    json outIdx;
-                    outIdx["start"] = idx["start"];
-                    outIdx["end"] = idx["end"];
-                    outIdx["timestep"] = idx["timestep"];
-                    outIdx["length"] = idx["length"];
-                    out["index"] = outIdx;
-                }
-            }
-        }
-    } catch (...) {
-        // index の追記失敗は致命ではないので無視
-    }
-    if (!timings.empty()) {
-        json timingArray = json::array();
-        for (const auto& entry : timings) {
-            json t;
-            t["name"] = entry.name;
-            t["duration_ms"] = entry.durationMs;
-            if (!entry.metadata.empty()) {
-                t["meta"] = entry.metadata;
-            }
-            timingArray.push_back(t);
-        }
-        out["timings"] = timingArray;
-    }
+    appendRunMetadata(out, inputJson, timings);
     out["metrics"] = runMetrics.toJson();
     if (!supersaturation.is_null()) out["supersaturation"] = supersaturation;
     out["pressure_diagnostics"] = runMetrics.pressureDiagnostics.toJson();
@@ -469,10 +467,7 @@ static bool writeOutputData(const char* outputPath,
         out["timestep_retry_diagnostics"] = runMetrics.timestepRetryDiagnostics.toJson();
     }
 
-    if (!ArtifactIO::writeJsonToFile(outputPath, out, err)) {
-        return false;
-    }
-    return true;
+    return ArtifactIO::writeJsonToFile(outputPath, out, err);
 }
 
 // エラー出力処理: エラー情報をログファイルと出力JSONに書き込む
@@ -506,45 +501,8 @@ static bool writeErrorOutput(const char* outputPath,
     if (metrics && metrics->timestepRetryDiagnostics.count != 0) {
         out["timestep_retry_diagnostics"] = metrics->timestepRetryDiagnostics.toJson();
     }
-    // index 情報（可能なら出す）
-    try {
-        if (inputJson.contains("simulation") && inputJson["simulation"].is_object()) {
-            const auto& sim = inputJson["simulation"];
-            if (sim.contains("index") && sim["index"].is_object()) {
-                const auto& idx = sim["index"];
-                if (idx.contains("start") && idx["start"].is_string() &&
-                    idx.contains("end") && idx["end"].is_string() &&
-                    idx.contains("timestep") && idx["timestep"].is_number() &&
-                    idx.contains("length") && idx["length"].is_number()) {
-                    json outIdx;
-                    outIdx["start"] = idx["start"];
-                    outIdx["end"] = idx["end"];
-                    outIdx["timestep"] = idx["timestep"];
-                    outIdx["length"] = idx["length"];
-                    out["index"] = outIdx;
-                }
-            }
-        }
-    } catch (...) {
-    }
-    if (!timings.empty()) {
-        json timingArray = json::array();
-        for (const auto& entry : timings) {
-            json t;
-            t["name"] = entry.name;
-            t["duration_ms"] = entry.durationMs;
-            if (!entry.metadata.empty()) {
-                t["meta"] = entry.metadata;
-            }
-            timingArray.push_back(t);
-        }
-        out["timings"] = timingArray;
-    }
-
-    if (!ArtifactIO::writeJsonToFile(outputPath, out, err)) {
-        return false;
-    }
-    return true;
+    appendRunMetadata(out, inputJson, timings);
+    return ArtifactIO::writeJsonToFile(outputPath, out, err);
 }
 
 } // namespace
