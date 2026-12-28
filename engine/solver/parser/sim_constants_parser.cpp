@@ -484,29 +484,27 @@ void readWindPressure(const Json& sim, SimulationConstants& outConstants, const 
     }
 }
 
+// Missing and null keep the existing default. The return value records
+// whether the user supplied a setting, independently of its boolean value.
+bool readChoice(const Json& sim, const char* key, const char* off, const char* on,
+                bool& target, const char* error) {
+    const auto it = sim.find(key);
+    if (it == sim.end() || it->is_null()) return false;
+    if (!it->is_string() || (*it != off && *it != on)) throw std::runtime_error(error);
+    target = *it == on;
+    return true;
+}
+
 void readTransport(const Json& sim, SimulationConstants& outConstants, const ParseLog& logLine) {
-    // 換気の収支（#155）。キー省略時は mass。明示 "volume" で体積収支（互換）。開口密度は volume 以外のみ。
-    if (sim.contains("ventilation_balance") && !sim["ventilation_balance"].is_null()) {
-        const auto& value = sim["ventilation_balance"];
-        if (!value.is_string() ||
-            (value.get<std::string>() != "volume" && value.get<std::string>() != "mass")) {
-            throw std::runtime_error("Invalid 'simulation.ventilation_balance' (\"volume\"|\"mass\")");
-        }
-        outConstants.ventilationMassBalance = value.get<std::string>() == "mass";
-    }
-    if (sim.contains("ventilation_opening_density") && !sim["ventilation_opening_density"].is_null()) {
-        const auto& value = sim["ventilation_opening_density"];
-        if (!value.is_string() ||
-            (value.get<std::string>() != "upwind" && value.get<std::string>() != "rho0")) {
-            throw std::runtime_error(
-                "Invalid 'simulation.ventilation_opening_density' (\"upwind\"|\"rho0\")");
-        }
+    readChoice(sim, "ventilation_balance", "volume", "mass", outConstants.ventilationMassBalance,
+               "Invalid 'simulation.ventilation_balance' (\"volume\"|\"mass\")");
+    if (readChoice(sim, "ventilation_opening_density", "upwind", "rho0", outConstants.ventilationOpeningDensityRho0,
+                   "Invalid 'simulation.ventilation_opening_density' (\"upwind\"|\"rho0\")")) {
         if (!outConstants.ventilationMassBalance) {
             throw std::runtime_error(
                 "Invalid combination: simulation.ventilation_opening_density requires "
                 "ventilation_balance=\"mass\"");
         }
-        outConstants.ventilationOpeningDensityRho0 = value.get<std::string>() == "rho0";
     }
     if (outConstants.ventilationMassBalance) {
         logLine([&](std::ostringstream& oss) {
@@ -515,12 +513,8 @@ void readTransport(const Json& sim, SimulationConstants& outConstants, const Par
         });
     }
 
-    if (sim.contains("ventilation_density") && !sim["ventilation_density"].is_null()) {
-        const auto& value = sim["ventilation_density"];
-        if (!value.is_string() ||
-            (value.get<std::string>() != "dry" && value.get<std::string>() != "moist"))
-            throw std::runtime_error("Invalid simulation.ventilation_density (dry|moist)");
-        outConstants.ventilationMoistDensity = value.get<std::string>() == "moist";
+    if (readChoice(sim, "ventilation_density", "dry", "moist", outConstants.ventilationMoistDensity,
+                   "Invalid simulation.ventilation_density (dry|moist)")) {
         if (outConstants.ventilationMoistDensity &&
             (!outConstants.ventilationMassBalance || outConstants.ventilationOpeningDensityRho0))
             throw std::runtime_error("moist ventilation_density requires mass balance and upwind density");
@@ -533,21 +527,15 @@ void readTransport(const Json& sim, SimulationConstants& outConstants, const Par
     });
 
     // Concentration units are semantic input, independent of the pressure solver.
-    if (sim.contains("concentration_basis") && !sim["concentration_basis"].is_null()) {
-        const auto& value = sim["concentration_basis"];
-        if (!value.is_string() ||
-            (value.get<std::string>() != "per_volume" && value.get<std::string>() != "mixing_ratio")) {
-            throw std::runtime_error("Invalid 'simulation.concentration_basis' (\"per_volume\"|\"mixing_ratio\")");
-        }
-        outConstants.concentrationMixingRatio = value.get<std::string>() == "mixing_ratio";
-    }
+    const bool hasBasis = readChoice(sim, "concentration_basis", "per_volume", "mixing_ratio",
+                                     outConstants.concentrationMixingRatio,
+                                     "Invalid 'simulation.concentration_basis' (\"per_volume\"|\"mixing_ratio\")");
     if (outConstants.concentrationCalc) {
         logLine([&](std::ostringstream& oss) {
             oss << "  濃度の基準: "
                 << (outConstants.concentrationMixingRatio ? "mixing_ratio" : "per_volume");
         });
-        if (outConstants.ventilationMassBalance &&
-            (!sim.contains("concentration_basis") || sim["concentration_basis"].is_null())) {
+        if (outConstants.ventilationMassBalance && !hasBasis) {
             logLine([&](std::ostringstream& oss) {
                 oss << "  [WARNING] concentration_basis omitted (per_volume). Specify mixing_ratio for ppm.";
             });

@@ -439,7 +439,31 @@ void testParserKeys() {
         expectTrue(c.ventilationMassBalance && c.ventilationOpeningDensityRho0,
                    "opening density alone implies mass");
     }
+    {
+        const auto defaults = parseSimulationConstants(simulationJson(), logs);
+        const auto c = parseSimulationConstants(withKeys([](auto& s) {
+            for (auto key : {"ventilation_balance", "ventilation_opening_density",
+                             "ventilation_density", "concentration_basis"}) s[key] = nullptr;
+        }), logs);
+        expectTrue(c.ventilationMassBalance == defaults.ventilationMassBalance &&
+                   c.ventilationOpeningDensityRho0 == defaults.ventilationOpeningDensityRho0 &&
+                   c.ventilationMoistDensity == defaults.ventilationMoistDensity &&
+                   c.concentrationMixingRatio == defaults.concentrationMixingRatio, "null retains defaults");
+    }
+    {
+        const auto c = parseSimulationConstants(withKeys([](auto& s) {
+            s["concentration_basis"] = "mixing_ratio";
+            s["ventilation_density"] = "dry";
+        }), logs);
+        expectTrue(c.concentrationMixingRatio && !c.ventilationMoistDensity, "independent transport options");
+    }
     const std::vector<std::pair<std::string, std::function<void(nlohmann::json&)>>> invalid{
+        {"empty concentration basis", [](auto& s) { s["concentration_basis"] = ""; }},
+        {"non-string density", [](auto& s) { s["ventilation_density"] = 0; }},
+        {"moist with rho0", [](auto& s) {
+            s["ventilation_opening_density"] = "rho0";
+            s["ventilation_density"] = "moist";
+        }},
         {"unknown balance", [](auto& s) { s["ventilation_balance"] = "Mass"; }},
         {"non-string balance", [](auto& s) { s["ventilation_balance"] = true; }},
         {"opening density with volume",

@@ -24,6 +24,11 @@ SEARCH = "aircon/aircon_capacity.cpp"
 LATENT = "aircon/aircon_latent.cpp"
 # ファイル、定義の先頭、分岐数+1、関数本体を含む最大深さ
 LIMITS = [
+    ("parser/branches_parser.cpp", "void validateVentilationBranchTypeParams", 22, 3),
+    ("parser/branches_parser.cpp", "std::vector<EdgeProperties> parseBranches", 11, 3),
+    ("parser/branches_parser.cpp", "void readVentilationSeries", 12, 4),
+    ("parser/nodes_parser.cpp", "void readNodeModes", 23, 4),
+    ("parser/sim_constants_parser.cpp", "void readTransport", 18, 4),
     ("core/ventilation/pressure_mixed_passive.cpp", "MixedPassiveResult solveMixedPassivePressure", 14, 3),
     ("core/ventilation/pressure_mixed_passive.cpp", "bool prepareBranches", 18, 2),
     ("core/ventilation/pressure_mixed_passive.cpp", "bool anchoredComponents", 12, 3),
@@ -271,10 +276,6 @@ EXCEPTIONS = [
     ("core/ventilation/pressure_native_constraints.h", "forEachGaugeAnchor", 40),
     ("core/ventilation/pressure_newton.cpp", "solve", 44),
     ("core/ventilation/pressure_search.cpp", "searchPrimaryPressure", 31),
-    ("parser/branches_parser.cpp", "validateVentilationBranchTypeParams", 34),
-    ("parser/branches_parser.cpp", "parseVentilationBranches", 41),
-    ("parser/nodes_parser.cpp", "readNodeModes", 31),
-    ("parser/sim_constants_parser.cpp", "readTransport", 37),
     ("simulation_aircon_iteration.cpp", "runAirconIteration", 40),
     ("simulation_inner_coupling.cpp", "adjustFan", 34),
     ("simulation_inner_coupling.cpp", "runInnerCoupling", 38),

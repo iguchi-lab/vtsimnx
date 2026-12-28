@@ -32,19 +32,12 @@ static inline void parseEnableField(const json& obj,
     if (ej.is_array()) {
         storage.clear();
         storage.reserve(ej.size());
-        for (size_t i = 0; i < ej.size(); ++i) {
-            if (!ej[i].is_boolean()) {
+        for (const auto& value : ej) {
+            if (!value.is_boolean())
                 throw std::runtime_error(path + " must be boolean or array<boolean>");
-            }
-            storage.push_back(ej[i].get<bool>());
+            storage.push_back(value.get<bool>());
         }
-        if (!storage.empty()) {
-            const size_t ts = timestep < 0 ? 0u : static_cast<size_t>(timestep);
-            current = parser_utils::valueOrLast(storage, ts, true);
-        } else {
-            // 空配列は「未指定扱い」と同等にする（既定=有効）
-            current = true;
-        }
+        current = parser_utils::valueOrLast(storage, timestep < 0 ? 0u : static_cast<size_t>(timestep), true);
         return;
     }
     if (ej.is_boolean()) {
@@ -53,19 +46,6 @@ static inline void parseEnableField(const json& obj,
     }
     throw std::runtime_error(path + " must be boolean or array<boolean>");
 }
-
-static inline void ensureUniqueKeyOrThrow(const std::string& where,
-                                         const std::string& key,
-                                         std::set<std::string>& seen) {
-    if (key.empty()) {
-        throw std::runtime_error(where + ".key is required");
-    }
-    if (seen.find(key) != seen.end()) {
-        throw std::runtime_error(where + ": 重複するブランチ名が検出されました: \"" + key + "\"");
-    }
-    seen.insert(key);
-}
-
 
 static inline bool hasPositiveNumber(const json& obj, const char* key) {
     if (!obj.contains(key) || !obj[key].is_number()) return false;
@@ -115,10 +95,8 @@ static inline void validateVentilationBranchTypeParams(const json& branchJson,
         return;
     }
     if (type == "fan") {
-        requireFiniteNumber(branchJson, "p_max", prefix);
-        requireFiniteNumber(branchJson, "p1", prefix);
-        requireFiniteNumber(branchJson, "q_max", prefix);
-        requireFiniteNumber(branchJson, "q1", prefix);
+        for (const char* key : {"p_max", "p1", "q_max", "q1"})
+            requireFiniteNumber(branchJson, key, prefix);
         if (!(branch.p_max > 0.0)) {
             throw std::runtime_error(prefix + ": fan p_max must be > 0");
         }
@@ -141,295 +119,194 @@ static inline void validateVentilationBranchTypeParams(const json& branchJson,
     }
     if (type == "pressure_loss") {
         requirePositiveNumber(branchJson, "area", prefix);
-        const bool hasK = hasPositiveNumber(branchJson, "k_total");
-        const bool hasFormula =
-            hasPositiveNumber(branchJson, "friction_factor") ||
-            (branchJson.contains("lambda") && branchJson["lambda"].is_number() &&
-             branchJson["lambda"].get<double>() > 0.0);
-        const bool hasGeom =
-            branchJson.contains("length") && branchJson["length"].is_number() &&
-            branchJson["length"].get<double>() >= 0.0 &&
-            branchJson.contains("diameter") && branchJson["diameter"].is_number() &&
-            branchJson["diameter"].get<double>() > 0.0;
-        if (!hasK && !(hasFormula && hasGeom)) {
+        const bool hasK = branch.k_total > 0.;
+        // A missing length is distinct from an explicit zero. The legacy
+        // lambda key is accepted even when friction_factor is also present.
+        const bool hasFriction = branch.friction_factor > 0. || hasPositiveNumber(branchJson, "lambda");
+        const bool hasGeometry = branchJson.contains("length") && branch.length >= 0. && branch.diameter > 0.;
+        if (!hasK && !(hasFriction && hasGeometry))
             throw std::runtime_error(
                 prefix + ": pressure_loss requires positive k_total, or "
                 "friction_factor/lambda with length>=0 and positive diameter");
-        }
-        if (branchJson.contains("length") && branchJson["length"].is_number() &&
-            branchJson["length"].get<double>() < 0.0) {
+        if (branch.length < 0.)
             throw std::runtime_error(parser_utils::makePath(prefix, "length") + " must be >= 0");
-        }
-        if (!hasK && branch.k_total <= 0.0) {
-            // friction path may leave k_total 0 until solver computes; reject empty formula
-            if (!(branch.friction_factor > 0.0 ||
-                  (branchJson.contains("lambda") && branchJson["lambda"].is_number() &&
-                   branchJson["lambda"].get<double>() > 0.0))) {
-                throw std::runtime_error(prefix + ": pressure_loss effective loss coefficient is invalid");
-            }
-        }
         return;
     }
     throw std::runtime_error(prefix + ".type is unknown: \"" + type + "\"");
 }
 
-} // namespace
-
-std::vector<EdgeProperties> parseVentilationBranches(const json& config, std::ostream& logs, long timestep,
-                                             const input_series::SeriesTable& series) {
-    std::vector<EdgeProperties> branches;
-
-    if (!config.contains("ventilation_branches") || !config["ventilation_branches"].is_array()) {
-        writeLog(logs, "  [WARN] ventilation_branches 配列が見つかりません。");
-        return branches;
-    }
-
-    const int verbosity = parser_utils::readVerbosity(config);
-    const size_t total = config["ventilation_branches"].size();
-    size_t index = 0;
-    std::set<std::string> seenKeys;  // 既に見たブランチ名を記録
-
-    for (const auto& branchJson : config["ventilation_branches"]) {
-        ++index;
-        EdgeProperties branch{};
-        const std::string branchPrefix = "ventilation_branches[" + std::to_string(index-1) + "]";
-
-        branch.key  = requireStringAndGet(branchJson, "key", branchPrefix);
-        branch.type = requireStringAndGet(branchJson, "type", branchPrefix);
-
-        // 重複チェック: 同じブランチ名が既に存在する場合はエラー
-        ensureUniqueKeyOrThrow("ventilation_branches", branch.key, seenKeys);
-
-        // unique_idはkeyと同じ値に設定
-        branch.unique_id = branch.key;
-
-        // 詳細
-        parser_utils::checkStringIfPresent(branchJson, "subtype", branchPrefix);
-        parser_utils::checkStringIfPresent(branchJson, "comment", branchPrefix);
-        branch.source = requireStringAndGet(branchJson, "source", branchPrefix);
-        branch.target = requireStringAndGet(branchJson, "target", branchPrefix);
-        parser_utils::checkNumberIfPresent(branchJson, "alpha", branchPrefix);
-        parser_utils::checkNumberIfPresent(branchJson, "area", branchPrefix);
-        parser_utils::checkNumberIfPresent(branchJson, "a", branchPrefix);
-        parser_utils::checkNumberIfPresent(branchJson, "n", branchPrefix);
-        parser_utils::checkNumberIfPresent(branchJson, "eta", branchPrefix);
-        parser_utils::checkNumberIfPresent(branchJson, "p_max", branchPrefix);
-        parser_utils::checkNumberIfPresent(branchJson, "p1", branchPrefix);
-        parser_utils::checkNumberIfPresent(branchJson, "q_max", branchPrefix);
-        parser_utils::checkNumberIfPresent(branchJson, "q1", branchPrefix);
-        parser_utils::checkNumberIfPresent(branchJson, "k_total", branchPrefix);
-        parser_utils::checkNumberIfPresent(branchJson, "friction_factor", branchPrefix);
-        parser_utils::checkNumberIfPresent(branchJson, "length", branchPrefix);
-        parser_utils::checkNumberIfPresent(branchJson, "diameter", branchPrefix);
-        parser_utils::checkNumberIfPresent(branchJson, "zeta_total", branchPrefix);
+void readVentilationFields(const json& branchJson, EdgeProperties& branch, const std::string& branchPrefix) {
+    auto number = [&](const char* key, double& dest) {
+        dest = parser_utils::getNumberIfPresent(branchJson, key, branchPrefix, dest);
+    };
+    number("alpha", branch.alpha);
+    number("area", branch.area);
+    number("a", branch.a);
+    number("n", branch.n);
+    number("eta", branch.eta);
+    number("p_max", branch.p_max);
+    number("p1", branch.p1);
+    number("q_max", branch.q_max);
+    number("q1", branch.q1);
+    number("k_total", branch.k_total);
+    number("friction_factor", branch.friction_factor);
+    number("length", branch.length);
+    number("diameter", branch.diameter);
+    number("zeta_total", branch.zeta_total);
+    if (branchJson.contains("friction_factor"))
         parser_utils::checkNumberIfPresent(branchJson, "lambda", branchPrefix);
-        parser_utils::checkNumberIfPresent(branchJson, "h_from", branchPrefix);
-        parser_utils::checkNumberIfPresent(branchJson, "h_to", branchPrefix);
-        if (branchJson.contains("subtype")) branch.subtype = branchJson["subtype"].get<std::string>();
-        if (branchJson.contains("comment")) branch.comment = branchJson["comment"].get<std::string>();
-        if (branchJson.contains("alpha"))   branch.alpha   = branchJson["alpha"].get<double>();
-        if (branchJson.contains("area"))    branch.area    = branchJson["area"].get<double>();
-        if (branchJson.contains("a"))       branch.a       = branchJson["a"].get<double>();
-        if (branchJson.contains("n"))       branch.n       = branchJson["n"].get<double>();
-        if (branchJson.contains("eta")) {
-            branch.eta = branchJson["eta"].get<double>();
-            if (!std::isfinite(branch.eta) || branch.eta < 0.0 || branch.eta > 1.0) {
-                throw std::runtime_error(branchPrefix + ".eta must be finite and in [0, 1]");
-            }
-        }
-        if (branchJson.contains("p_max"))   branch.p_max   = branchJson["p_max"].get<double>();
-        if (branchJson.contains("p1"))      branch.p1      = branchJson["p1"].get<double>();
-        if (branchJson.contains("q_max"))   branch.q_max   = branchJson["q_max"].get<double>();
-        if (branchJson.contains("q1"))      branch.q1      = branchJson["q1"].get<double>();
-        if (branch.type == "fan") {
-            branch.fan_curve_rated = true;
-            branch.p_max_rated = branch.p_max;
-            branch.p1_rated = branch.p1;
-            branch.q_max_rated = branch.q_max;
-            branch.q1_rated = branch.q1;
-        }
-        if (branchJson.contains("k_total")) branch.k_total = branchJson["k_total"].get<double>();
-        if (branchJson.contains("friction_factor")) branch.friction_factor = branchJson["friction_factor"].get<double>();
-        if (branchJson.contains("length")) branch.length = branchJson["length"].get<double>();
-        if (branchJson.contains("diameter")) branch.diameter = branchJson["diameter"].get<double>();
-        if (branchJson.contains("zeta_total")) branch.zeta_total = branchJson["zeta_total"].get<double>();
-        if (branchJson.contains("lambda") && !branchJson.contains("friction_factor")) {
-            branch.friction_factor = branchJson["lambda"].get<double>();
-        }
-        if (branchJson.contains("h_from"))  branch.h_from  = branchJson["h_from"].get<double>();
-        if (branchJson.contains("h_to"))    branch.h_to    = branchJson["h_to"].get<double>();
-
-        // 時系列（配列/単一両対応）
-        if (branchJson.contains("vol")) {
-            branch.has_prescribed_vol = true;
-            branch.current_vol = parser_utils::readScalarOrSeries(
-                branchJson["vol"],
-                branch.vol,
-                static_cast<size_t>(timestep),
-                0.0,
-                branchPrefix + ".vol",
-                series);
-            // スカラー指定でも固定流量判定できるよう、系列が空なら現在値を1要素で保持
-            if (branch.vol.empty()) {
-                branch.vol = {branch.current_vol};
-            }
-        }
-        if (branchJson.contains("humidity_generation")) {
-            branch.current_humidity_generation = parser_utils::readScalarOrSeries(
-                branchJson["humidity_generation"],
-                branch.humidity_generation,
-                static_cast<size_t>(timestep),
-                0.0,
-                branchPrefix + ".humidity_generation",
-                series);
-        }
-        if (branchJson.contains("humidity_source_type")) {
-            if (!branchJson["humidity_source_type"].is_string()) {
-                throw std::runtime_error(branchPrefix +
-                                         ".humidity_source_type must be a string");
-            }
-            const std::string st = branchJson["humidity_source_type"].get<std::string>();
-            if (st != "vapor_injection" && st != "room_evaporation" && st != "external_source") {
-                throw std::runtime_error(
-                    branchPrefix +
-                    ".humidity_source_type must be vapor_injection|room_evaporation|external_source");
-            }
-            branch.humidity_source_type = st;
-        }
-        if (branchJson.contains("dust_generation")) {
-            branch.current_dust_generation = parser_utils::readScalarOrSeries(
-                branchJson["dust_generation"],
-                branch.dust_generation,
-                static_cast<size_t>(timestep),
-                0.0,
-                branchPrefix + ".dust_generation",
-                series);
-            auto checkDust = [&](double g) {
-                if (!std::isfinite(g) || g < 0.0) {
-                    throw std::runtime_error(branchPrefix +
-                                             ".dust_generation must be finite and >= 0");
-                }
-            };
-            checkDust(branch.current_dust_generation);
-            for (double g : branch.dust_generation) checkDust(g);
-        }
-        parseEnableField(branchJson, branch.enabled, branch.current_enabled, timestep, branchPrefix);
-
-        validateVentilationBranchTypeParams(branchJson, branch, branchPrefix);
-
-        branches.push_back(std::move(branch));
-
-        if (verbosity >= 2) {
-            std::ostringstream oss;
-            oss << "    換気ブランチ: " << branches.back().key << " (タイプ: " << branches.back().type << ") ("
-                << index << "/" << total << ")";
-            writeLog(logs, oss.str());
-        }
+    else
+        number("lambda", branch.friction_factor);
+    number("h_from", branch.h_from);
+    number("h_to", branch.h_to);
+    if (!std::isfinite(branch.eta) || branch.eta < 0.0 || branch.eta > 1.0)
+        throw std::runtime_error(branchPrefix + ".eta must be finite and in [0, 1]");
+    if (branch.type == "fan") {
+        branch.fan_curve_rated = true;
+        branch.p_max_rated = branch.p_max;
+        branch.p1_rated = branch.p1;
+        branch.q_max_rated = branch.q_max;
+        branch.q1_rated = branch.q1;
     }
-
-    {
-        std::ostringstream oss;
-        oss << "  全ての換気ブランチを読み込みました: " << branches.size() << "個";
-        writeLog(logs, oss.str());
-    }
-    return branches;
 }
 
-std::vector<EdgeProperties> parseThermalBranches(const json& config, std::ostream& logs, long timestep,
-                                             const input_series::SeriesTable& series) {
-    std::vector<EdgeProperties> branches;
+void readThermalFields(const json& branchJson, EdgeProperties& branch, const std::string& branchPrefix) {
+    branch.conductance = parser_utils::getNumberIfPresent(branchJson, "conductance", branchPrefix, 0.);
+    branch.moisture_conductance = parser_utils::getNumberIfPresent(branchJson, "moisture_conductance", branchPrefix, 0.);
+    branch.area = parser_utils::getNumberIfPresent(branchJson, "area", branchPrefix, 0.);
+    parser_utils::checkStringIfPresent(branchJson, "moisture_transfer_type", branchPrefix);
+    if (branchJson.contains("moisture_transfer_type")) {
+        branch.moisture_transfer_type = branchJson["moisture_transfer_type"].get<std::string>();
+        if (branch.moisture_transfer_type != "phase_change" &&
+            branch.moisture_transfer_type != "vapor_diffusion" &&
+            branch.moisture_transfer_type != "liquid_transport" &&
+            branch.moisture_transfer_type != "sorption") {
+            throw std::runtime_error(
+                "Invalid 'moisture_transfer_type' (phase_change|vapor_diffusion|"
+                "liquid_transport|sorption) at " +
+                branchPrefix);
+        }
+    } else if (branch.moisture_conductance > 0.0) {
+        branch.moisture_transfer_type = "phase_change";
+    }
+}
 
-    if (!config.contains("thermal_branches") || !config["thermal_branches"].is_array()) {
-        writeLog(logs, "  [WARN] thermal_branches 配列が見つかりません。");
-        return branches;
+struct BranchSeries {
+    const json& fields;
+    const std::string& prefix;
+    size_t timestep;
+    const input_series::SeriesTable& series;
+
+    bool read(const char* key, TimeSeries& storage, double& current) const {
+        const auto it = fields.find(key);
+        if (it == fields.end()) return false;
+        current = parser_utils::readScalarOrSeries(*it, storage, timestep, 0., prefix + "." + key, series);
+        return true;
+    }
+};
+
+void readVentilationSeries(const BranchSeries& input, EdgeProperties& branch) {
+    const auto& branchJson = input.fields;
+    const auto& branchPrefix = input.prefix;
+    branch.has_prescribed_vol = input.read("vol", branch.vol, branch.current_vol);
+    // Keep a scalar flow as a one-element series for fixed-flow detection.
+    if (branch.has_prescribed_vol && branch.vol.empty()) branch.vol = {branch.current_vol};
+    input.read("humidity_generation", branch.humidity_generation, branch.current_humidity_generation);
+    if (branchJson.contains("humidity_source_type")) {
+        if (!branchJson["humidity_source_type"].is_string()) {
+            throw std::runtime_error(branchPrefix +
+                                     ".humidity_source_type must be a string");
+        }
+        const std::string st = branchJson["humidity_source_type"].get<std::string>();
+        if (st != "vapor_injection" && st != "room_evaporation" && st != "external_source") {
+            throw std::runtime_error(
+                branchPrefix +
+                ".humidity_source_type must be vapor_injection|room_evaporation|external_source");
+        }
+        branch.humidity_source_type = st;
+    }
+    if (input.read("dust_generation", branch.dust_generation, branch.current_dust_generation)) {
+        auto checkDust = [&](double g) {
+            if (!std::isfinite(g) || g < 0.0) {
+                throw std::runtime_error(branchPrefix +
+                                         ".dust_generation must be finite and >= 0");
+            }
+        };
+        checkDust(branch.current_dust_generation);
+        for (double g : branch.dust_generation) checkDust(g);
+    }
+}
+
+bool hasRemovedResponse(const json& fields, const std::string& type) {
+    if (type == "response_conduction") return true;
+    for (auto key : {"response", "resp_a_src", "resp_b_src", "resp_c_src",
+                     "resp_a_tgt", "resp_b_tgt", "resp_c_tgt"})
+        if (fields.contains(key)) return true;
+    return false;
+}
+
+enum class BranchKind { Ventilation, Thermal };
+
+std::vector<EdgeProperties> parseBranches(const json& config, std::ostream& logs, long timestep,
+                                         const input_series::SeriesTable& series, BranchKind kind) {
+    const bool thermal = kind == BranchKind::Thermal;
+    const std::string field = thermal ? "thermal_branches" : "ventilation_branches";
+    const std::string label = thermal ? "熱ブランチ" : "換気ブランチ";
+    const auto entries = config.find(field);
+    if (entries == config.end() || !entries->is_array()) {
+        writeLog(logs, "  [WARN] " + field + " 配列が見つかりません。");
+        return {};
     }
 
     const int verbosity = parser_utils::readVerbosity(config);
-    const size_t total = config["thermal_branches"].size();
-    size_t index = 0;
-    std::set<std::string> seenKeys;  // 既に見たブランチ名を記録
-
-    for (const auto& branchJson : config["thermal_branches"]) {
-        ++index;
+    std::set<std::string> seenKeys;
+    std::vector<EdgeProperties> branches;
+    branches.reserve(entries->size());
+    for (const auto& branchJson : *entries) {
+        const std::string branchPrefix = field + "[" + std::to_string(branches.size()) + "]";
         EdgeProperties branch{};
-        const std::string branchPrefix = "thermal_branches[" + std::to_string(index-1) + "]";
-
-        branch.key  = requireStringAndGet(branchJson, "key", branchPrefix);
+        branch.key = requireStringAndGet(branchJson, "key", branchPrefix);
         branch.type = requireStringAndGet(branchJson, "type", branchPrefix);
-        if (branch.type == "response_conduction" || branchJson.contains("response") ||
-            branchJson.contains("resp_a_src") || branchJson.contains("resp_b_src") ||
-            branchJson.contains("resp_c_src") || branchJson.contains("resp_a_tgt") ||
-            branchJson.contains("resp_b_tgt") || branchJson.contains("resp_c_tgt")) {
+        if (thermal && hasRemovedResponse(branchJson, branch.type)) {
             throw std::runtime_error(branchPrefix + ": response_conduction was removed. "
                                      "Use RC conductance and capacity branches instead.");
         }
 
-        // 重複チェック: 同じブランチ名が既に存在する場合はエラー
-        ensureUniqueKeyOrThrow("thermal_branches", branch.key, seenKeys);
-
-        // unique_idはkeyと同じ値に設定
+        parser_utils::registerKey(seenKeys, branch.key, field, "ブランチ");
         branch.unique_id = branch.key;
-
-        // 詳細
-        parser_utils::checkStringIfPresent(branchJson, "subtype", branchPrefix);
-        parser_utils::checkStringIfPresent(branchJson, "comment", branchPrefix);
+        branch.subtype = parser_utils::getStringIfPresent(branchJson, "subtype", branchPrefix);
+        branch.comment = parser_utils::getStringIfPresent(branchJson, "comment", branchPrefix);
         branch.source = requireStringAndGet(branchJson, "source", branchPrefix);
         branch.target = requireStringAndGet(branchJson, "target", branchPrefix);
-        parser_utils::checkNumberIfPresent(branchJson, "conductance", branchPrefix);
-        parser_utils::checkNumberIfPresent(branchJson, "moisture_conductance", branchPrefix);
-        parser_utils::checkNumberIfPresent(branchJson, "area", branchPrefix);
-        if (branchJson.contains("subtype"))      branch.subtype      = branchJson["subtype"].get<std::string>();
-        if (branchJson.contains("comment"))      branch.comment      = branchJson["comment"].get<std::string>();
-        if (branchJson.contains("conductance"))  branch.conductance  = branchJson["conductance"].get<double>();
-        if (branchJson.contains("moisture_conductance")) {
-            branch.moisture_conductance = branchJson["moisture_conductance"].get<double>();
-        }
-        parser_utils::checkStringIfPresent(branchJson, "moisture_transfer_type", branchPrefix);
-        if (branchJson.contains("moisture_transfer_type")) {
-            branch.moisture_transfer_type = branchJson["moisture_transfer_type"].get<std::string>();
-            if (branch.moisture_transfer_type != "phase_change" &&
-                branch.moisture_transfer_type != "vapor_diffusion" &&
-                branch.moisture_transfer_type != "liquid_transport" &&
-                branch.moisture_transfer_type != "sorption") {
-                throw std::runtime_error(
-                    "Invalid 'moisture_transfer_type' (phase_change|vapor_diffusion|"
-                    "liquid_transport|sorption) at " +
-                    branchPrefix);
-            }
-        } else if (branch.moisture_conductance > 0.0) {
-            branch.moisture_transfer_type = "phase_change";
-        }
-        if (branchJson.contains("area"))         branch.area         = branchJson["area"].get<double>();
-
-
-        // 時系列（配列/単一両対応）
-        if (branchJson.contains("heat_generation")) {
-            branch.current_heat_generation = parser_utils::readScalarOrSeries(
-                branchJson["heat_generation"],
-                branch.heat_generation,
-                static_cast<size_t>(timestep),
-                0.0,
-                branchPrefix + ".heat_generation",
-                series);
+        const BranchSeries input{branchJson, branchPrefix, static_cast<size_t>(timestep), series};
+        if (thermal) {
+            readThermalFields(branchJson, branch, branchPrefix);
+            input.read("heat_generation", branch.heat_generation, branch.current_heat_generation);
+        } else {
+            readVentilationFields(branchJson, branch, branchPrefix);
+            readVentilationSeries(input, branch);
         }
         parseEnableField(branchJson, branch.enabled, branch.current_enabled, timestep, branchPrefix);
-
+        if (!thermal) validateVentilationBranchTypeParams(branchJson, branch, branchPrefix);
         branches.push_back(std::move(branch));
-
         if (verbosity >= 2) {
             std::ostringstream oss;
-            oss << "    熱ブランチ: " << branches.back().key << " (タイプ: " << branches.back().type << ") ("
-                << index << "/" << total << ")";
+            oss << "    " << label << ": " << branches.back().key << " (タイプ: " << branches.back().type << ") ("
+                << branches.size() << "/" << entries->size() << ")";
             writeLog(logs, oss.str());
         }
     }
-
-    {
-        std::ostringstream oss;
-        oss << "  全ての熱ブランチを読み込みました: " << branches.size() << "個";
-        writeLog(logs, oss.str());
-    }
+    writeLog(logs, "  全ての" + label + "を読み込みました: " + std::to_string(branches.size()) + "個");
     return branches;
 }
+} // namespace
 
+std::vector<EdgeProperties> parseVentilationBranches(const json& config, std::ostream& logs, long timestep,
+                                             const input_series::SeriesTable& series) {
+    return parseBranches(config, logs, timestep, series, BranchKind::Ventilation);
+}
 
+std::vector<EdgeProperties> parseThermalBranches(const json& config, std::ostream& logs, long timestep,
+                                             const input_series::SeriesTable& series) {
+    return parseBranches(config, logs, timestep, series, BranchKind::Thermal);
+}
