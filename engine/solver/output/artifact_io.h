@@ -52,7 +52,6 @@ struct OutputSchema {
     std::vector<std::string> hrvSensibleHeatKeys;
     std::vector<std::string> hrvLatentHeatKeys;
 
-    bool initialized = false;
 };
 
 // 現在時刻（epoch ms）

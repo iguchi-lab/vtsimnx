@@ -4,6 +4,7 @@
 #include "app/solver_provenance.h"
 
 #include <iostream>
+#include <iterator>
 #include <fstream>
 #include <string>
 #include <sstream>
@@ -70,102 +71,35 @@ struct NullBuffer final : std::streambuf {
 static NullBuffer g_null_buf;
 static std::ostream g_null_stream(&g_null_buf);
 
-struct OutputFiles {
-    std::ofstream ventPressureFile;
-    std::ofstream ventFlowRateFile;
-    std::ofstream thermalTemperatureFile;
-    std::ofstream thermalTemperatureCapacityFile;
-    std::ofstream thermalTemperatureLayerFile;
-    std::ofstream humidityXFile;
-    std::ofstream humidityFluxFile;
-    std::ofstream concentrationCFile;
-    std::ofstream concentrationFluxFile;
-    std::ofstream thermalHeatRateAdvectionFile;
-    std::ofstream thermalHeatRateHeatGenerationFile;
-    std::ofstream thermalHeatRateSolarGainFile;
-    std::ofstream thermalHeatRateNocturnalLossFile;
-    std::ofstream thermalHeatRateConvectionFile;
-    std::ofstream thermalHeatRateConductionFile;
-    std::ofstream thermalHeatRateRadiationFile;
-    std::ofstream thermalHeatRateCapacityFile;
-    std::ofstream airconSensibleHeatFile;
-    std::ofstream airconLatentHeatFile;
-    std::ofstream airconReheatFile;
-    std::ofstream airconRoomRHFile;
-    std::ofstream airconHumidityUnmetFile;
-    std::ofstream airconOperatingModeFile;
-    std::ofstream airconTemperatureUnmetFile;
-    std::ofstream airconPowerFile;
-    std::ofstream airconCOPFile;
-    std::ofstream hrvSensibleHeatFile;
-    std::ofstream hrvLatentHeatFile;
-    std::ofstream ventMassFlowRateFile;
-};
+using ArtifactIO::BinaryOutput;
+using ArtifactIO::kOutputs;
+using ArtifactIO::kMassFlow;
 
-struct BinaryOutput {
-    const char* key;
-    const char* filename;
-    std::ofstream OutputFiles::*stream;
+struct OpenOutput {
+    BinaryOutput spec;
+    std::ofstream stream;
 };
-
-// Keep the manifest and the file lifecycle in sync. Mass flow is optional
-// and can only be selected once the input has been read.
-static constexpr BinaryOutput kOutputs[] = {
-    {"vent_pressure", "vent.pressure.f32.bin", &OutputFiles::ventPressureFile},
-    {"vent_flow_rate", "vent.flow_rate.f32.bin", &OutputFiles::ventFlowRateFile},
-    {"thermal_temperature", "thermal.temperature.f32.bin", &OutputFiles::thermalTemperatureFile},
-    {"thermal_temperature_capacity", "thermal.temperature.capacity.f32.bin", &OutputFiles::thermalTemperatureCapacityFile},
-    {"thermal_temperature_layer", "thermal.temperature.layer.f32.bin", &OutputFiles::thermalTemperatureLayerFile},
-    {"humidity_x", "humidity.x.f32.bin", &OutputFiles::humidityXFile},
-    {"humidity_flux", "humidity.flux.f32.bin", &OutputFiles::humidityFluxFile},
-    {"concentration_c", "concentration.c.f32.bin", &OutputFiles::concentrationCFile},
-    {"concentration_flux", "concentration.flux.f32.bin", &OutputFiles::concentrationFluxFile},
-    {"thermal_heat_rate_advection", "thermal.heat_rate.advection.f32.bin", &OutputFiles::thermalHeatRateAdvectionFile},
-    {"thermal_heat_rate_heat_generation", "thermal.heat_rate.heat_generation.f32.bin", &OutputFiles::thermalHeatRateHeatGenerationFile},
-    {"thermal_heat_rate_solar_gain", "thermal.heat_rate.solar_gain.f32.bin", &OutputFiles::thermalHeatRateSolarGainFile},
-    {"thermal_heat_rate_nocturnal_loss", "thermal.heat_rate.nocturnal_loss.f32.bin", &OutputFiles::thermalHeatRateNocturnalLossFile},
-    {"thermal_heat_rate_convection", "thermal.heat_rate.convection.f32.bin", &OutputFiles::thermalHeatRateConvectionFile},
-    {"thermal_heat_rate_conduction", "thermal.heat_rate.conduction.f32.bin", &OutputFiles::thermalHeatRateConductionFile},
-    {"thermal_heat_rate_radiation", "thermal.heat_rate.radiation.f32.bin", &OutputFiles::thermalHeatRateRadiationFile},
-    {"thermal_heat_rate_capacity", "thermal.heat_rate.capacity.f32.bin", &OutputFiles::thermalHeatRateCapacityFile},
-    {"aircon_sensible_heat", "aircon.sensible_heat.f32.bin", &OutputFiles::airconSensibleHeatFile},
-    {"aircon_latent_heat", "aircon.latent_heat.f32.bin", &OutputFiles::airconLatentHeatFile},
-    {"aircon_reheat", "aircon.reheat.f32.bin", &OutputFiles::airconReheatFile},
-    {"aircon_room_rh", "aircon.room_rh.f32.bin", &OutputFiles::airconRoomRHFile},
-    {"aircon_humidity_unmet", "aircon.humidity_unmet.f32.bin", &OutputFiles::airconHumidityUnmetFile},
-    {"aircon_operating_mode", "aircon.operating_mode.f32.bin", &OutputFiles::airconOperatingModeFile},
-    {"aircon_temperature_unmet", "aircon.temperature_unmet.f32.bin", &OutputFiles::airconTemperatureUnmetFile},
-    {"aircon_power", "aircon.power.f32.bin", &OutputFiles::airconPowerFile},
-    {"aircon_cop", "aircon.cop.f32.bin", &OutputFiles::airconCOPFile},
-    {"hrv_sensible_heat", "hrv.sensible_heat.f32.bin", &OutputFiles::hrvSensibleHeatFile},
-    {"hrv_latent_heat", "hrv.latent_heat.f32.bin", &OutputFiles::hrvLatentHeatFile},
-};
-
-static constexpr BinaryOutput kMassFlow{
-    "vent_mass_flow_rate", "vent.mass_flow_rate.f32.bin", &OutputFiles::ventMassFlowRateFile};
+using OutputFiles = std::vector<OpenOutput>;
 
 static bool openOutput(OutputFiles& files, const std::filesystem::path& dir, const BinaryOutput& spec) {
     const auto path = dir / spec.filename;
-    auto& stream = files.*spec.stream;
-    stream.open(path, std::ios::out | std::ios::binary | std::ios::trunc);
-    if (stream.is_open()) return true;
+    files.push_back({spec, std::ofstream(path, std::ios::binary | std::ios::trunc)});
+    if (files.back().stream.is_open()) return true;
     std::cerr << "エラー: 結果ファイルを開けません: " << path << "\n";
     return false;
 }
 
 static void flushOutputs(OutputFiles& files) {
-    for (const auto& spec : kOutputs) (files.*spec.stream).flush();
-    if (files.ventMassFlowRateFile.is_open()) files.ventMassFlowRateFile.flush();
+    for (auto& file : files) file.stream.flush();
 }
 
-static void initializeSchemaIfNeeded(ArtifactIO::OutputSchema& schema,
+static void initializeSchema(ArtifactIO::OutputSchema& schema,
                                      VentilationNetwork& ventNetwork,
                                      ThermalNetwork& thermalNetwork,
                                      HumidityNetwork& humidityNetwork,
                                      ContaminantNetwork& contaminantNetwork,
                                      AirconController& airconController,
                                      const SimulationConstants& simConstants) {
-    if (schema.initialized) return;
     if (simConstants.pressureCalc) {
         schema.pressureKeys = ventNetwork.getPressureKeys();
     }
@@ -211,7 +145,6 @@ static void initializeSchemaIfNeeded(ArtifactIO::OutputSchema& schema,
             static_cast<const ThermalNetwork&>(thermalNetwork).nodeStateView());
         schema.concentrationFluxKeys = schema.flowRateKeys;
     }
-    schema.initialized = true;
 }
 
 // ヘルパー: ファイル全体を読み込む（失敗時は false, err に理由）
@@ -377,7 +310,6 @@ static bool runSimulationLoop(const InputData& inputData,
         size_t resultsLinesWritten = 0;
         ArtifactIO::OutputSchema schema;
         ArtifactIO::OutputSelection selection;
-        bool schemasWritten = false;
 
         TimestepResult timestepResult;
         for (long timestepIndex = 0; timestepIndex < simConstants.length; timestepIndex++) {
@@ -409,12 +341,10 @@ static bool runSimulationLoop(const InputData& inputData,
             {
                 simulation::data_profile::Timer dataTimer(simulation::data_profile::Phase::Write);
                 ScopedTimer timer(timings, "write_timestep_results", stepMeta);
-                initializeSchemaIfNeeded(schema, ventNetwork, thermalNetwork, humidityNetwork,
-                                         contaminantNetwork, airconController, simConstants);
-
-                if (!schemasWritten) {
+                if (timestepIndex == 0) {
+                    initializeSchema(schema, ventNetwork, thermalNetwork, humidityNetwork,
+                                     contaminantNetwork, airconController, simConstants);
                     selection.initialize(inputData.inputJson.at("simulation"), schema);
-                    std::string schemaErr;
                     const std::string schemaPathStr = schemaPath.string();
                     auto schemaJson = ArtifactIO::schemaToJson(
                         simConstants.length, simConstants.timestep, schema);
@@ -428,59 +358,18 @@ static bool runSimulationLoop(const InputData& inputData,
                             ? "volume_compat" : (simConstants.concentrationMixingRatio
                                 ? "reference_dry_air_volume" : "actual_volume");
                     }
-                    if (!ArtifactIO::writeJsonToFile(schemaPathStr.c_str(), schemaJson, schemaErr)) {
-                        err = schemaErr;
-                        return false;
-                    }
+                    if (!ArtifactIO::writeJsonToFile(schemaPathStr.c_str(), schemaJson, err)) return false;
                     resultsLinesWritten += 8;
-                    schemasWritten = true;
+                    // Only the first step was computed before output selection was available.
+                    if (selection.active()) {
+                        selection.apply(timestepResult);
+                        simConstants.outputSelection = &selection;
+                    }
                 }
 
-                if (!simConstants.outputSelection && selection.active()) {
-                    selection.apply(timestepResult);
-                    simConstants.outputSelection = &selection;
-                }
-                auto writeSeries = [&](std::ofstream& ofs,
-                                       const std::vector<float>& values,
-                                       size_t expected) -> bool {
-                    std::string writeErr;
-                    if (!ArtifactIO::writeFloat32ArrayBinary(ofs, values, expected, writeErr)) {
-                        err = writeErr;
-                        return false;
-                    }
-                    return true;
-                };
-                if (!writeSeries(outFiles.ventPressureFile, timestepResult.pressure, schema.pressureKeys.size()) ||
-                    !writeSeries(outFiles.ventFlowRateFile, timestepResult.flowRate, schema.flowRateKeys.size()) ||
-                    !writeSeries(outFiles.thermalTemperatureFile, timestepResult.temperature, schema.temperatureKeys.size()) ||
-                    !writeSeries(outFiles.thermalTemperatureCapacityFile, timestepResult.temperatureCapacity, schema.temperatureKeysCapacity.size()) ||
-                    !writeSeries(outFiles.thermalTemperatureLayerFile, timestepResult.temperatureLayer, schema.temperatureKeysLayer.size()) ||
-                    !writeSeries(outFiles.humidityXFile, timestepResult.humidityX, schema.humidityKeys.size()) ||
-                    !writeSeries(outFiles.humidityFluxFile, timestepResult.humidityFlux, schema.humidityFluxKeys.size()) ||
-                    !writeSeries(outFiles.concentrationCFile, timestepResult.concentrationC, schema.concentrationKeys.size()) ||
-                    !writeSeries(outFiles.concentrationFluxFile, timestepResult.concentrationFlux, schema.concentrationFluxKeys.size()) ||
-                    !writeSeries(outFiles.thermalHeatRateAdvectionFile, timestepResult.heatRateAdvection, schema.heatRateKeysAdvection.size()) ||
-                    !writeSeries(outFiles.thermalHeatRateHeatGenerationFile, timestepResult.heatRateHeatGeneration, schema.heatRateKeysHeatGeneration.size()) ||
-                    !writeSeries(outFiles.thermalHeatRateSolarGainFile, timestepResult.heatRateSolarGain, schema.heatRateKeysSolarGain.size()) ||
-                    !writeSeries(outFiles.thermalHeatRateNocturnalLossFile, timestepResult.heatRateNocturnalLoss, schema.heatRateKeysNocturnalLoss.size()) ||
-                    !writeSeries(outFiles.thermalHeatRateConvectionFile, timestepResult.heatRateConvection, schema.heatRateKeysConvection.size()) ||
-                    !writeSeries(outFiles.thermalHeatRateConductionFile, timestepResult.heatRateConduction, schema.heatRateKeysConduction.size()) ||
-                    !writeSeries(outFiles.thermalHeatRateRadiationFile, timestepResult.heatRateRadiation, schema.heatRateKeysRadiation.size()) ||
-                    !writeSeries(outFiles.thermalHeatRateCapacityFile, timestepResult.heatRateCapacity, schema.heatRateKeysCapacity.size()) ||
-                    !writeSeries(outFiles.airconSensibleHeatFile, timestepResult.airconSensibleHeat, schema.airconSensibleHeatKeys.size()) ||
-                    !writeSeries(outFiles.airconLatentHeatFile, timestepResult.airconLatentHeat, schema.airconLatentHeatKeys.size()) ||
-                    !writeSeries(outFiles.airconReheatFile, timestepResult.airconReheat, schema.airconReheatKeys.size()) ||
-                    !writeSeries(outFiles.airconRoomRHFile, timestepResult.airconRoomRH, schema.airconRoomRHKeys.size()) ||
-                    !writeSeries(outFiles.airconHumidityUnmetFile, timestepResult.airconHumidityUnmet, schema.airconHumidityUnmetKeys.size()) ||
-                    !writeSeries(outFiles.airconOperatingModeFile, timestepResult.airconOperatingMode, schema.airconOperatingModeKeys.size()) ||
-                    !writeSeries(outFiles.airconTemperatureUnmetFile, timestepResult.airconTemperatureUnmet, schema.airconTemperatureUnmetKeys.size()) ||
-                    !writeSeries(outFiles.airconPowerFile, timestepResult.airconPower, schema.airconPowerKeys.size()) ||
-                    !writeSeries(outFiles.airconCOPFile, timestepResult.airconCOP, schema.airconCOPKeys.size()) ||
-                    !writeSeries(outFiles.hrvSensibleHeatFile, timestepResult.hrvSensibleHeat, schema.hrvSensibleHeatKeys.size()) ||
-                    !writeSeries(outFiles.hrvLatentHeatFile, timestepResult.hrvLatentHeat, schema.hrvLatentHeatKeys.size()) ||
-                    (outFiles.ventMassFlowRateFile.is_open() &&
-                     !writeSeries(outFiles.ventMassFlowRateFile, timestepResult.massFlowRate, schema.massFlowRateKeys.size()))) {
-                    return false;
+                for (auto& [spec, stream] : outFiles) {
+                    if (!ArtifactIO::writeFloat32ArrayBinary(stream, timestepResult.*spec.values,
+                                                            (schema.*spec.columns).size(), err)) return false;
                 }
                 resultsLinesWritten += 8;
                 if (resultsLinesWritten % kResultsFlushIntervalLines == 0) {
@@ -692,6 +581,7 @@ int runVtsimnxSolverApp(const char* inputPath, const char* outputPath) {
     }
 
     OutputFiles outFiles;
+    outFiles.reserve(std::size(kOutputs) + 1);
     for (const auto& spec : kOutputs) {
         if (!openOutput(outFiles, artifactDirPath, spec)) return 1;
     }
@@ -751,16 +641,14 @@ int runVtsimnxSolverApp(const char* inputPath, const char* outputPath) {
 
     {
         simulation::data_profile::Timer dataTimer(simulation::data_profile::Phase::CloseFiles);
-        for (const auto& spec : kOutputs) (outFiles.*spec.stream).close();
-        if (outFiles.ventMassFlowRateFile.is_open()) outFiles.ventMassFlowRateFile.close();
+        for (auto& file : outFiles) file.stream.close();
         logFile.close();
     }
     simulation::data_profile::append(timings);
 
     if (simulationSuccess) {
         std::map<std::string, std::string> resultFiles{{"schema", schemaFileName}};
-        for (const auto& spec : kOutputs) resultFiles.emplace(spec.key, spec.filename);
-        if (ventMassFlowRateRequested) resultFiles.emplace(kMassFlow.key, kMassFlow.filename);
+        for (const auto& file : outFiles) resultFiles.emplace(file.spec.key, file.spec.filename);
         if (!writeOutputData(outputPath, artifactDirName, logFileName, resultFiles, inputData.inputJson, inputData.inputLength, timings, runMetrics, supersaturation, err)) {
             std::cerr << err << "\n";
             return 1;
