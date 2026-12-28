@@ -255,11 +255,11 @@ flowchart TD
     B -->|なし| N["能力制限なし"]
 ```
 
-以前は `max` 欠落時に `mid` へ直接フォールバックしていたため、DUCT_CENTRAL で定格 `rtd` 未満の中間能力に張り付き、設定温度補正ループが増えていました。比較する量は全熱（`Q_S + Q_L`）[W] です。湿度制御または物理コイルの冷房では、`applyCoolingCoilCapacityCeiling()` が最低コイル温度から求めた全熱でこの上限を締めます。機器定格 `Qmax` 自体は変えません。
+以前は `max` 欠落時に `mid` へ直接フォールバックしていたため、DUCT_CENTRAL で定格 `rtd` 未満の中間能力に張り付き、設定温度補正ループが増えていました。比較する量は全熱（`Q_S + Q_L`）[W] です。湿度制御または物理コイルの冷房では、`capacitySearchTarget()` が最低コイル温度から求めた全熱でこの上限を締めます。機器定格 `Qmax` 自体は変えません。
 
 ### 6.2 超過時の設定温度補正
 
-ON で全熱が上限を超えた場合、`checkAndAdjustCapacity()` は処理熱量が上限と等しくなる実効設定を求めます。暖房は設定を下げ、冷房は上げます。運転モードは固定し、ON/OFF は次の outer loop で再判定します。吹出湿度の固定境界は同じ関数の前段で `applySupplyHumidityBoundary()` が更新し、境界が動けば能力は見ません。湿度優先の過冷却はさみ打ちは `advanceHumidityOvercoolSearch()` が行い、1 台の能力上限探索は `advanceCapacityLimitSearch()`、湿度機の余裕回復は `recoverHumiditySpareCapacity()` です。区間と合格条件は変えません。
+ON で全熱が上限を超えた場合、`checkAndAdjustCapacity()` は処理熱量が上限と等しくなる実効設定を求めます。暖房は設定を下げ、冷房は上げます。運転モードは固定し、ON/OFF は次の outer loop で再判定します。吹出湿度の固定境界は同じ関数の前段で `applySupplyHumidityBoundary()` が更新し、境界が動けば能力は見ません。湿度優先の過冷却はさみ打ちは `advanceHumidityOvercoolSearch()` が行い、1 台の能力上限探索は `advanceCapacityLimitSearch()`、湿度機の余裕回復は `recoverHumiditySpareCapacity()` です。探索区間の決め方は[湿度優先制御](hvac_constraints.md#湿度優先制御)を参照してください。
 
 ```mermaid
 flowchart TD
@@ -276,10 +276,10 @@ flowchart TD
 1. **公式による補正**: `findCapacityLimitedSetpoint(...)` で、入口温度・風量・運転モードを固定した近似のもと、`heatCapacity <= maxHeatCapacity` となる setpoint を算出します。整合は outer loop の再計算で取ります。
 2. **bracket 二分探索**: 公式で有効解が得られない場合、および遠隔 set では、熱ソルバの解（処理熱量）を使う二分探索に進みます。各試行は outer loop で熱・湿気を再求解します。
 
-`stepCapacityLimitBracket()` は現在点の処理熱量で先に収束を判定します。機器定格を物理上限とし、従来の片側許容幅（定格の相対 0.1% + 絶対 1 W）を全幅として上限の内側に配置します。探索目標とその半幅を使うため、定格の上側に W 単位の許容幅を加えません。受入時は定格を検査し、数値残差（最大 0.001 W）のみ許容します。収束していれば設定温度は動かさず bracket を消し、再計算もしません。未収束のときだけ bracket を更新して中点へ進みます。処理熱が上限の 2 倍を超えても能力判定を省略しません。
+`advanceCapacityBracket()` は現在点の処理熱量で先に収束を判定します。機器定格を物理上限とし、従来の片側許容幅（定格の相対 0.1% + 絶対 1 W）を全幅として上限の内側に配置します。探索目標とその半幅を使うため、定格の上側に W 単位の許容幅を加えません。受入時は定格を検査し、数値残差（最大 0.001 W）のみ許容します。収束していれば設定温度は動かさず bracket を消し、再計算もしません。未収束のときだけ bracket を更新し、二分点または区間内の補間点などを試します。処理熱が上限の 2 倍を超えても能力判定を省略しません。
 
-- 初期 bracket は ±10 ℃ を起点に、顕熱近似で「能力以下の端」が見えるまで段階的に広げます（床 0 ℃ / 天井 50 ℃）
-- bracket 幅だけが `1e-3 ℃` 以下になった場合は、能力非超過側の端点を採用して `finalVerificationPending` を立て、熱計算の最終確認をちょうど 1 回行います。検証後に `Q <= Qmax + tol` なら終了。まだ超過なら bracket を拡張して再開し、拡張不能なら `CapacityConstraintUnresolved` で例外終了します（超過のまま Accept しない）
+- 送風時の中立温度や湿度制御の局所区間を使わない場合の初期 bracket は ±10 K を起点に、顕熱近似で「能力以下の端」が見えるまで段階的に広げます（床 0 ℃ / 天井 50 ℃）
+- bracket 幅が `1e-3 K` 以下（`rac_enthalpy_load` が真で両端の能力残差が異符号なら `1e-6 K` 以下）になった場合は、能力非超過側の端点を採用して `finalVerificationPending` を立て、熱計算の最終確認をちょうど 1 回行います。検証後に `Q <= Qmax + tol` なら終了。まだ超過なら bracket を拡張して再開し、拡張不能なら `CapacityConstraintUnresolved` で例外終了します（超過のまま Accept しない）
 - 処理熱量が上限を下回る状態で bracket が残っている場合（設定を下げすぎて処理熱量が 0 に近い等）は、設定を戻す方向に bracket を更新して探索を継続します
 - 補正後に設定温度が動いた場合は `adjustmentMade=true` を返し、外側ループが同じ timestep を再計算します
 - `AUTO` は `prepareRuntimeContext()` 内で暖房/冷房に解決された後のモードを固定して探索します
@@ -504,11 +504,11 @@ ac1 DUCT_CENTRAL風量補正: 基準熱量(能力上限)=3867.00W (計測=3866.2
 
 | 対象 | 解き方 |
 |---|---|
-| 直接還気の電中研モデルの暖房（複数台を含む）、直接還気の RAC・電中研モデル 1 台の冷房 | 熱行列の中で能力の条件に切り替える（[1](hvac_constraints.md#1-直接還気の暖房能力)、[2](hvac_constraints.md#2-直接還気の冷房能力)） |
-| 顕熱方式の単一ダクト機 | 圧力・温度・速度比と同時に解く（[7](hvac_constraints.md#7-ダクト暖房の能力上限)、[8](hvac_constraints.md#8-ダクト冷房の能力上限)） |
-| 上以外（RAC の暖房、複数台の冷房、湿り空気方式のダクト機、湿度制御など）と、上の候補が不成立のとき | §6 の見積りと区間探索。各試行で熱・湿気を解き直す |
+| 直接還気の電中研モデルの暖房（複数台を含む）、温度優先の直接還気 RAC・電中研モデルの冷房（複数台は条件付き） | 熱行列の中で能力の条件に切り替える（[1](hvac_constraints.md#1-直接還気の暖房能力)、[2](hvac_constraints.md#2-直接還気の冷房能力)） |
+| 温度優先の単一ダクト機（顕熱・湿り空気方式） | 適用可能なら圧力・温度・速度比と同時に解く（[7](hvac_constraints.md#7-ダクト暖房の能力上限)、[8](hvac_constraints.md#8-ダクト冷房の能力上限)） |
+| 上以外（RAC の暖房、直接射影の対象外の複数台冷房、湿度制御など）と、上の候補が不成立のとき | §6 の見積りと区間探索。各試行で熱・湿気を解き直す |
 
-どの機器も、状態の判定には `aircon::capacity::dutyState` を共通に使う方向で整理を進めています（#769）。最短運転時間、再起動幅、スケジュールなどの履歴による判定は、外側の制御に残します。
+ダクトの制約行と直接冷房の負荷射影は `aircon::capacity::dutyState` を共用します。湿度優先では[独立した要求探索](hvac_constraints.md#湿度優先制御)を使います。最短運転時間、再起動幅、スケジュールなどの履歴による判定は、外側の制御に残します。
 
 計測値の見方は[計測値の一覧](api_reference.md#計測値-resultmetrics)、再計算の内訳は[空調の計測](aircon_constraint_profile.md)です。
 
@@ -517,7 +517,7 @@ ac1 DUCT_CENTRAL風量補正: 基準熱量(能力上限)=3867.00W (計測=3866.2
 ## 13. 実装
 
 - 外側の順: `solver/simulation_aircon_iteration.cpp`。各台への適用: `solver/aircon/aircon_controller.cpp`
-- 判定: `aircon_onoff`（ON/OFF・最低能力ホールド・再起動幅）、`aircon_capacity`（能力制限）、`applySupplyHumidityBoundary`（吹出湿度の割線。歩幅は `SupplyHumidityStep`。境界が動けば能力は見ない）、`advanceHumidityOvercoolSearch`（湿度優先の過冷却。能力評価の前）、`applyCoolingCoilCapacityCeiling`（冷房コイル下限で能力上限を締める。機器 Qmax は変えない）、`advanceCapacityLimitSearch`（1 台の能力上限探索）、`recoverHumiditySpareCapacity`（湿度機の余裕回復。最初の 1 台だけ）、`aircon_airflow`（基準熱量と風量。決まった目標の書き込みは `applyDuctCentralTargetFlow`。内側増風は IncreaseOnly、外側暖房探索は Damped。除外条件は各呼び出し側）、`aircon_latent`（潜熱・吹出湿度）、`aircon_operating_point`（湿度制御の風量候補）
+- 判定: `aircon_onoff`（ON/OFF・最低能力ホールド・再起動幅）、`aircon_capacity`（能力制限）、`applySupplyHumidityBoundary`（吹出湿度の割線。歩幅は `SupplyHumidityStep`。境界が動けば能力は見ない）、`advanceHumidityOvercoolSearch`（湿度優先の過冷却。能力評価の前）、`capacitySearchTarget`（冷房コイル下限で能力上限を締める。機器 Qmax は変えない）、`advanceCapacityLimitSearch`（1 台の能力上限探索）、`recoverHumiditySpareCapacity`（湿度機の余裕回復。最初の 1 台だけ）、`aircon_airflow`（基準熱量と風量。決まった目標の書き込みは `applyDuctCentralTargetFlow`。内側増風は IncreaseOnly、外側暖房探索は Damped。除外条件は各呼び出し側）、`aircon_latent`（潜熱・吹出湿度）、`aircon_operating_point`（湿度制御の風量候補）
 - 数値許容差: `aircon_tolerances.h`（温度 [K]・湿度・全熱）と `aircon_airflow.h` の `kFanRatioTol` など（風量 [m3/s]）。値は直書き 1e-N と同じ
 - 通常暖房の再起動幅の再試行と逆モード吹出の OFF 再試行: `solver/simulation_runner.cpp` の `TimestepAttemptStart`（探索表は `aircon_timestep_state.h`、ノード探索は `AirconTimestepNodeState aircon_step`。検出は `aircon_airflow::oppositeModeOutletAircon`。記録は `timestep_retry_diagnostics`）
 - 仕様の型と既定: `solver/types/aircon_types.h`

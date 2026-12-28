@@ -1,5 +1,7 @@
 ### シミュレーション全体の概略（VTSimNX）
 
+[CLIとソルバ単体の入力・出力](../../docs/local_execution.md) ・ [HTTPの要求と応答](api_reference.md) ・ [物理モデルと数値解法](../../docs/calculation_guide.md)
+
 > **実装契約** — 使い方は [ドキュメント案内](../../docs/README.md)。入力の意味は [入力JSONの組み立て](../../docs/ai_input_guide.md)。
 
 入力 → builder → solver → 出力の流れと、1タイムステップ内で何をどの順に計算するかの概要です。

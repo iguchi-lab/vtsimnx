@@ -5,7 +5,7 @@
 
 ## 1. 適用範囲及び単位
 
-空調機の運転点から電力・COP を評価する。入力 InputData.Q、Q_S、Q_L はW、T_in・T_exは°C、X_in・X_exはkg/kg(DA)、V_inner・V_outer・V_ventはm³/s。機器仕様の Q・P・P_fan はkWを用い、各モデル内で必要に応じてWへ変換する。COPResult.power はkW、aircon_power はW。
+空調機の運転点から電力・COP を評価する。直接還気機の湿度優先冷房で電力計算に渡す機器全熱は[第十一章 §4.1](11_equipment.md#41-能力制限)による。室の顕熱負荷だけを冷房全熱として扱わない。入力 InputData.Q、Q_S、Q_L はW、T_in・T_exは°C、X_in・X_exはkg/kg(DA)、V_inner・V_outer・V_ventはm³/s。機器仕様の Q・P・P_fan はkWを用い、各モデル内で必要に応じてWへ変換する。COPResult.power はkW、aircon_power はW。
 
 換気ファンの圧力・流量計算だけから電力を自動算定するものではない。HRV の回収熱は消費電力ではない。
 
