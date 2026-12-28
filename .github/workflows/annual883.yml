@@ -1,0 +1,47 @@
+name: Tokyo 32 paired - solver 978 route audit
+on:
+  push:
+    branches: ["validation/978-routes"]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  summary:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 52333032767
+          github-token: ${{ github.token }}
+          pattern: mcp-883-*
+          path: reports
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 52335219592
+          github-token: ${{ github.token }}
+          pattern: mcp-883-*
+          path: reports
+      - run: |
+          python - <<'PY'
+          import json, pathlib, statistics
+          rows=[json.loads(p.read_text())["results"] for p in pathlib.Path("reports").glob("*/results-*.json")]
+          assert len(rows)==32
+          for group in ("sensible","enthalpy"):
+              items=[json.loads(p.read_text())["results"] for p in pathlib.Path("reports").glob("*/results-*.json") if p.parent.name.endswith(group)]
+              assert len(items)==16
+              for item in items:
+                  assert item["base"]["hvac_final"]==item["head"]["hvac_final"]
+              print("DUCT routes",group,[sum(item["base"]["hvac_final"][k] for item in items) for k in ("steps","final_coupled","final_sequential")])
+          for i,label in enumerate(["wall","cpu","loop"]):
+              def times(k):
+                  return [statistics.mean(t[i] for t in r[k]["paired_times"]) for r in rows]
+              a,b=times("base"),times("head")
+              print("DUCT",label,sum(a),sum(b),sum(x>y for x,y in zip(a,b)),statistics.median(y/x for x,y in zip(a,b)))
+              for j in range(2):
+                  print("DUCT",label,j,[sum(r[k]["paired_times"][j][i] for r in rows) for k in ("base","head")])
+          b=[r["base"] for r in rows]
+          print("DUCT balances",[max(v) for v in zip(*(r["balances"] for r in b))],max(r["coil_W"] for r in b))
+          print("DUCT series",set(len(r["series_hashes"]) for r in b))
+          for key in ("room_condensation_corrections","outer_iterations","coupled_iterations","pressure_solve_calls","aircon_recalc_total"):
+              print("DUCT",key,sum(r["control_cost"].get(key) or 0 for r in b))
+          PY
