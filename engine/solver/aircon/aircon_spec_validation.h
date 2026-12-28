@@ -2,6 +2,8 @@
 #include "aircon/aircon_operation_mode.h"
 #include <nlohmann/json.hpp>
 #include <algorithm>
+#include <array>
+#include <iterator>
 #include <cmath>
 #include "aircon/aircon_rules.h"
 #include <stdexcept>
@@ -39,24 +41,31 @@ inline void validateCoilSpec(const nlohmann::json& spec, AirconControlMode contr
         check(key, false);
 }
 
-inline void validateDuctMode(const nlohmann::json& spec, const std::string& mode) {
-    // Q.min and fan power may be zero. All other rated values must be positive.
-    auto read = [&](const char* group, const char* key, bool allowZero = false) {
-        const std::string path = std::string("ac_spec.") + group + "." + mode + "." + key;
-        if (!spec.contains(group) || !spec[group].contains(mode))
-            throw std::runtime_error("missing positive " + path);
-        const auto& values = spec[group][mode];
-        const auto item = values.find(key);
-        if (item == values.end() || !item->is_number()) throw std::runtime_error("missing positive " + path);
-        const double v = item->get<double>();
-        if (!(allowZero ? finiteNonnegative(v) : finitePositive(v))) throw std::runtime_error("invalid " + path);
-        return v;
-    };
-    const double qmin = read("Q", "min", true), qmid = read("Q", "mid"), qrtd = read("Q", "rtd");
-    if (!(qmin < qmid && qmid < qrtd)) throw std::runtime_error("DUCT_CENTRAL requires Q.min < mid < rtd");
-    if (!(read("P", "rtd") > read("P_fan", "rtd", true)))
-        throw std::runtime_error("DUCT_CENTRAL requires P.rtd > P_fan.rtd");
-    for (const char* key : {"mid", "rtd", "dsgn"}) read("V_inner", key);
+inline double readDuctField(const nlohmann::json& spec, const std::string& mode,
+                            const rules::DuctField& field) {
+    const auto& [group, key, allowZero, fan] = field;
+    const std::string path = std::string("ac_spec.") + group + "." + mode + "." + key;
+    if (!spec.contains(group) || !spec[group].contains(mode))
+        throw std::runtime_error("missing positive " + path);
+    const auto& values = spec[group][mode];
+    const auto item = values.find(key);
+    if (item == values.end() || !item->is_number()) throw std::runtime_error("missing positive " + path);
+    const double v = item->get<double>();
+    if (!(allowZero ? finiteNonnegative(v) : finitePositive(v))) throw std::runtime_error("invalid " + path);
+    return v;
+}
+
+inline void validateDuctMode(const nlohmann::json& spec, const std::string& mode, bool fanOnly = false) {
+    std::array<double, std::size(rules::ductFields)> values{};
+    for (std::size_t i = 0; i < values.size(); ++i) {
+        const auto& field = rules::ductFields[i];
+        if (!fanOnly || field.fan) values[i] = readDuctField(spec, mode, field);
+    }
+    if (fanOnly) return;
+    for (const auto& rule : rules::ductOrder) {
+        if (!(values[rule.lower] < values[rule.upper]))
+            throw std::runtime_error(std::string("DUCT_CENTRAL requires ") + rule.requirement);
+    }
 }
 
 inline void validateSpec(const nlohmann::json& spec, const std::string& model,
@@ -73,10 +82,7 @@ inline void validateSpec(const nlohmann::json& spec, const std::string& model,
     if (automatic || requested(AirconRequestedMode::Heating)) validateDuctMode(spec, "heating");
     if (offFlow > 0.0 && requested(AirconRequestedMode::Off)) {
         const std::string mode = spec.contains("V_inner") && spec["V_inner"].contains("cooling") ? "cooling" : "heating";
-        const double power = spec.at("P_fan").at(mode).at("rtd").get<double>();
-        const double volume = spec.at("V_inner").at(mode).at("dsgn").get<double>();
-        if (!finiteNonnegative(power) || !finitePositive(volume))
-            throw std::runtime_error("OFF ventilation requires valid P_fan.rtd and V_inner.dsgn");
+        validateDuctMode(spec, mode, true);
     }
 }
 } // namespace aircon

@@ -8,6 +8,23 @@ inline constexpr const char* SIMULTANEOUS_METHODS[] = {"none", "rh100", "ideal_c
 inline constexpr const char* BYPASS_KEYS[] = {"bf", "BF", "bypass_factor"};
 inline constexpr const char* POSITIVE_KEYS[] = {"bf_reference_flow_rate", "Af", "Ao", "coil_face_area", "coil_surface_area"};
 inline constexpr double MAX_BYPASS = 0.99;
+struct DuctField { const char* group; const char* key; bool zero; bool fan; };
+inline constexpr DuctField ductFields[] = {
+    {"Q", "min", true, false},
+    {"Q", "mid", false, false},
+    {"Q", "rtd", false, false},
+    {"P", "rtd", false, false},
+    {"P_fan", "rtd", true, true},
+    {"V_inner", "mid", false, false},
+    {"V_inner", "rtd", false, false},
+    {"V_inner", "dsgn", false, true},
+};
+struct DuctOrder { int lower; int upper; const char* requirement; };
+inline constexpr DuctOrder ductOrder[] = {
+    {0, 1, "Q.min < mid < rtd"},
+    {1, 2, "Q.min < mid < rtd"},
+    {4, 3, "P.rtd > P_fan.rtd"},
+};
 
 template<class Keys>
 inline bool contains(const Keys& keys, std::string_view value) {

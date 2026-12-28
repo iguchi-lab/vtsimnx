@@ -6,7 +6,7 @@
 - 縮約 PTX＋空調 MCP、適用可能な連成方式、逐次法への自動切替を維持する。失敗した試行の状態を採用しない。特定の住宅、時刻、気象への例外を設けない。
 - 収束許容値、反復上限、物理収支基準、複雑度の上限を緩めない。試行状態の変更を非 const 操作で明示する。
 - 整理作業で `engine/acmodel` の機器特性、COP・消費電力式、定格値、コイルの除湿式を変更しない。物理モデル変更は根拠と独立検証を伴う別の検討とする。
-- [比較設定](engine/docs/solver_env_vars.md)は通常すべて未設定。コイル入力定数の変更後はルートで `python engine/tools/generate_aircon_rules.py` を実行する。
+- [比較設定](engine/docs/solver_env_vars.md)は通常すべて未設定。コイル入力定数・ダクト定格検査規則の変更後はルートで `python engine/tools/generate_aircon_rules.py` を実行する。
 
 ## 検証と提出
 
