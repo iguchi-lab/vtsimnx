@@ -237,7 +237,7 @@ def production_scores():
     root = ENGINE / "solver"
     for path in sorted(root.rglob("*")):
         rel = path.relative_to(root)
-        if path.suffix not in {".cpp", ".h", ".hpp", ".cc", ".cxx", ".hxx"} or "tests_cpp" in rel.parts:
+        if path.suffix not in {".cpp", ".h", ".hpp", ".cc", ".cxx", ".hxx"} or rel.parts[0] in {"tests_cpp", "nlohmann"}:
             continue
         for name, score in definitions(path.read_text(encoding="utf-8")):
             yield (rel.as_posix(), name), score
