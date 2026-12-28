@@ -17,17 +17,7 @@ def test_closed_room(enabled, initial, monkeypatch, tmp_path):
         monkeypatch.delenv("VTSIMNX_BETA_ROOM_CONDENSATION", raising=False)
     else:
         monkeypatch.setenv("VTSIMNX_BETA_ROOM_CONDENSATION", str(int(enabled)))
-    raw = _raw_humidity_advection_case()
-    raw["simulation"]["coupling"]["moist_enthalpy_enabled"] = False
-    raw["nodes"][1].update(t=10., x=initial, thermal_mass=100000.)
-    raw["ventilation_branches"] = []
-    raw["thermal_branches"] = []
-    raw.pop("humidity_source")
-    out, art = run_from_raw(raw_config=raw, run_id="closed", tmp_base_dir=tmp_path,
-                            add_surface=False, add_capacity=True, add_moisture_capacity=False)
-    t = np.array(read_series(art, out, "thermal_temperature", "room"))
-    x = np.array(read_series(art, out, "humidity_x", "room"))
-    events = out["metrics"].get("room_condensation")
+    t, x, events = _closed_room(10., initial, tmp_path)
     if enabled is False or initial < .006:
         assert events == ([] if enabled else None)
         np.testing.assert_allclose(t, 10.)
@@ -42,6 +32,35 @@ def test_closed_room(enabled, initial, monkeypatch, tmp_path):
     for temp, humidity in zip(t, x):
         rh = 100 * vapor_pressure_from_humidity_ratio_pa(humidity) / saturation_vapor_pressure_pa(temp)
         assert 99.999 < rh <= 100
+
+
+@pytest.mark.parametrize("pressure,sign", [(610.435, -1), (611., 1)])
+def test_condensation_near_freezing(pressure, sign, tmp_path):
+    # 36 kg dry air. At 0 C the first pressure lies in the former gap.
+    initial = .622 * pressure / (101325 - pressure) + 100000 * .1 / (36 * 2500800)
+    t, x, events = _closed_room(-.1, initial, tmp_path)
+    event, = events
+    assert event["kg_s"] > 0
+    assert np.all((0 < sign * t) & (sign * t < .02))
+    np.testing.assert_allclose(36 * (initial - x), event["kg_s"] * 3600, atol=5e-8)
+    np.testing.assert_allclose(100000 * (t + .1), event["latent_W"] * 3600, atol=.1)
+    rh = 100 * vapor_pressure_from_humidity_ratio_pa(x) / saturation_vapor_pressure_pa(t)
+    assert np.all((99.999 < rh) & (rh <= 100))
+
+
+def _closed_room(start, initial, tmp_path):
+    raw = _raw_humidity_advection_case()
+    raw["simulation"]["coupling"]["moist_enthalpy_enabled"] = False
+    raw["nodes"][1].update(t=start, x=initial, thermal_mass=100000.)
+    raw["ventilation_branches"] = []
+    raw["thermal_branches"] = []
+    raw.pop("humidity_source")
+    out, art = run_from_raw(raw_config=raw, run_id="closed", tmp_base_dir=tmp_path,
+                            add_surface=False, add_capacity=True, add_moisture_capacity=False)
+    t = np.array(read_series(art, out, "thermal_temperature", "room"))
+    x = np.array(read_series(art, out, "humidity_x", "room"))
+    events = out["metrics"].get("room_condensation")
+    return t, x, events
 
 
 @pytest.mark.parametrize("dt", [60, 600, 3600])
