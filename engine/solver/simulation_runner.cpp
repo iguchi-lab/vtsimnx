@@ -56,8 +56,6 @@ std::uint64_t airconStateSignature(const ThermalNetwork& thermal) {
 
 } // namespace
 
-namespace { struct RetryWithoutEarlyStop {}; }
-
 static void initializeAttemptHeatSources(simulation::Context& ctx, SeparatedHeatSources& heatSources) {
     // タイムステップ開始時の heat_source を scheduled として保持
     captureScheduledHeatSources(ctx.thermal.getGraph(), heatSources);
@@ -85,7 +83,7 @@ static void commitHeatSources(simulation::Context& ctx, const SeparatedHeatSourc
     }
 }
 
-static bool eligibleForEarlyStop(const VertexProperties& ac, bool heating) {
+static bool eligibleForReverseLoad(const VertexProperties& ac, bool heating) {
     return ac.on && (heating || ac.current_mode == AirconRequestedMode::Cooling) &&
         ac.control_mode == AirconControlMode::TemperaturePriority &&
         !ac.min_on_timesteps.value_or(0) && !ac.min_off_timesteps.value_or(0) &&
@@ -97,54 +95,6 @@ static bool eligibleForEarlyStop(const VertexProperties& ac, bool heating) {
 // after the inner loop has stopped changing the graph.
 static void ensureControlFlows(const simulation::Context& ctx, CoupledStepData& step) {
     if (step.flowRates.empty()) step.flowRates = ctx.aircon.collectProcessFlows(ctx.thermal, ctx.ventilation);
-}
-
-static void configureEarlyStop(simulation::Context& ctx, simulation::InnerCouplingContext& innerCtx,
-                               CoupledStepData& step, bool& stoppedEarly, bool* earlyTrial,
-                               bool findSpeed, std::optional<double> heatingRestartBandK,
-                               simulation::AirconProfile* trace) {
-    auto* metrics = ctx.metrics;
-    // Predict only the rejection of an ON trial. The unconstrained OFF
-    // solution must still pass the normal restart, humidity and balance checks.
-    if (earlyTrial && findSpeed && coupling_options::earlyStop() &&
-        !ctx.constants.airconControlIntervalTimesteps && !ctx.constants.airconMinOnTimesteps &&
-        !ctx.constants.airconMinOffTimesteps) {
-        const auto& ac = ctx.thermal.getNode(ctx.aircon.getAirconKeys().front());
-        const bool heating = ac.current_mode == AirconRequestedMode::Heating;
-        if (eligibleForEarlyStop(ac, heating)) {
-            innerCtx.tryEarlyStop = [&ctx, &step, &stoppedEarly, &ac, heating, earlyTrial, heatingRestartBandK, metrics, trace] {
-                const double demand = heating ? ac.required_heat_w : -ac.required_heat_w;
-                // Screening margin only. Near zero, finish the usual ON solve.
-                constexpr double reverseMarginW = 100.;
-                if (!(std::isfinite(demand) && demand < -reverseMarginW) ||
-                    ac.aircon_control_state != AirconControlState::SetpointControlled ||
-                    ac.current_pre_temp != ac.current_requested_pre_temp ||
-                    ctx.aircon.hasCapacityFlowBoost()) return false;
-                const double outlet = ac.current_t, humidity = ac.current_x;
-                bool changed = false;
-                ensureControlFlows(ctx, step);
-                stoppedEarly = !ctx.aircon.controlAllAircons(
-                    ctx.thermal, effectiveAirconTemperatureToleranceK(ctx.constants), ctx.logs,
-                    &changed, couplingHumidityTol(ctx.constants), nullptr, &step.flowRates,
-                    ctx.constants.airconRestartBandK, heatingRestartBandK, {}, true);
-                if (stoppedEarly) {
-                    *earlyTrial = true;
-                    const auto reasons = simulation::reasonsFromAirconFlags(false, false, false, changed);
-                    simulation::recordAirconRecomputeMetrics(metrics, reasons);
-                    if (trace) {
-                        trace->reasons = static_cast<unsigned>(reasons);
-                        trace->units.push_back({ac.key, toWireString(ac.current_mode), toWireString(ac.control_mode),
-                            true, airconControlStateName(AirconControlState::SetpointControlled),
-                            ac.current_requested_pre_temp, ac.current_requested_pre_temp,
-                            heating ? demand : -demand, outlet, humidity, ac.on,
-                            airconControlStateName(ac.aircon_control_state), ac.current_pre_temp, ac.current_x,
-                            trace->reasons, nullptr, nullptr, nullptr, nullptr});
-                    }
-                }
-                return stoppedEarly;
-            };
-        }
-    }
 }
 
 static void commitAttemptResult(simulation::Context& ctx, CoupledStepData& step,
@@ -386,7 +336,7 @@ static void watchAutoDemand(simulation::Context& ctx, simulation::InnerCouplingC
                                                ctx.aircon.getAirconKeys().size())) return;
     const auto& [key, mode] = band.choices.front();
     const auto& ac = ctx.thermal.getNode(key);
-    if (ac.current_mode != mode || !eligibleForEarlyStop(ac, mode == AirconRequestedMode::Heating)) return;
+    if (ac.current_mode != mode || !eligibleForReverseLoad(ac, mode == AirconRequestedMode::Heating)) return;
     inner.reverseLoad = [&ctx, &ac, selected = mode] {
         if (ac.current_mode != selected || ctx.aircon.hasCapacityFlowBoost() ||
             !aircon::airflow::solvedDuctSetpoint(ac)) return false;
@@ -405,7 +355,7 @@ static void watchAutoDemand(simulation::Context& ctx, simulation::InnerCouplingC
 enum class AttemptResult { Committed, Reselect };
 
 static AttemptResult runTimestepAttempt(simulation::Context& ctx, TimestepResult& timestepResultOut,
-                               std::optional<double> heatingRestartBandK, bool* earlyTrial,
+                               std::optional<double> heatingRestartBandK,
                                bool dampDuctRetry, AutoBandControl& band) {
     auto* metrics = ctx.metrics;
     resetAttemptMetrics(ctx);
@@ -444,7 +394,6 @@ static AttemptResult runTimestepAttempt(simulation::Context& ctx, TimestepResult
     const bool tryRestart = airconCount == 1 && ctx.constants.temperatureCalc &&
         ctx.constants.pressureCalc && ctx.constants.humidityCalc &&
         aircon::airflow::DuctOperatingPoint::enabled(ctx.constants.moistEnthalpyEnabled);
-    const bool findSpeed = tryRestart && !ctx.constants.moistEnthalpyEnabled;
     if (airconCount && simulation::AirconProfile::enabled()) metrics->airconProfile.emplace();
     auto* trace = metrics->airconProfile ? &*metrics->airconProfile : nullptr;
     if (airconCount == 1) {
@@ -452,9 +401,7 @@ static AttemptResult runTimestepAttempt(simulation::Context& ctx, TimestepResult
         innerCtx.startedOff = !ctx.thermal.getNode(ctx.aircon.getAirconKeys().front()).on;
     }
 
-    bool stoppedEarly = false;
     watchAutoDemand(ctx, innerCtx, band);
-    configureEarlyStop(ctx, innerCtx, step, stoppedEarly, earlyTrial, findSpeed, heatingRestartBandK, trace);
 
     const std::uint64_t airconSigBefore = airconStateSignature(ctx.thermal);
     const bool forceMinTwo = ctx.aircon.shouldForceMinTwoCouplingIters(airconSigBefore);
@@ -511,14 +458,6 @@ static AttemptResult runTimestepAttempt(simulation::Context& ctx, TimestepResult
                 continue;
             }
 
-            if (stoppedEarly) {
-                stoppedEarly = false;
-                innerCtx.refreshDuctLimit = false;
-                innerCtx.changedBoundary = "onoff";
-                ++budget.control;
-                recordPass("early_stop");
-                continue;
-            }
             runDecoupledHumidityStep(innerCtx, initial, iteration);
 
             ensureControlFlows(ctx, step);
@@ -529,18 +468,13 @@ static AttemptResult runTimestepAttempt(simulation::Context& ctx, TimestepResult
             airconCtx.fanSearch = innerCtx.fanSearch;
             airconCtx.ductCapacityLimited = innerCtx.refreshDuctLimit;
             // Wet heating may retry once without enabling the cooling
-            // fan-only trial, dry capacity search or early-stop predictor.
+            // fan-only trial or dry capacity search.
             if (tryRestart && ductPoint.useForControl(ctx.constants.moistEnthalpyEnabled,
                     ctx.thermal.getNode(ctx.aircon.getAirconKeys().front())))
                 airconCtx.ductPoint = &ductPoint;
             airconCtx.heatingRestartBandK = heatingRestartBandK;
             const auto airconAction =
                 runAirconIteration(airconCtx, step.flowRates);
-
-            // Never let an early stop create a new on/off hold. A restart
-            // must replay the original ON branch (including minimum speed).
-            if (earlyTrial && *earlyTrial && ctx.thermal.getNode(ctx.aircon.getAirconKeys().front()).on)
-                throw RetryWithoutEarlyStop{};
 
             if (!budget.count(airconAction, innerCtx.refreshDuctLimit)) {
                 throw simulation::Error(simulation::ErrorCode::HumidityNotConverged,
@@ -686,8 +620,8 @@ static AttemptResult solveSelectedModes(simulation::Context& ctx, TimestepResult
     auto& thermalNetwork = ctx.thermal;
     auto& logs = ctx.logs;
     auto* metrics = ctx.metrics;
-    const auto run = [&](std::optional<double> band, bool* early = nullptr, bool damped = false) {
-        return runTimestepAttempt(ctx, timestepResultOut, band, early, damped, bandControl);
+    const auto run = [&](std::optional<double> band, bool damped = false) {
+        return runTimestepAttempt(ctx, timestepResultOut, band, damped, bandControl);
     };
     if (!constants.temperatureCalc) return run(std::nullopt);
 
@@ -719,43 +653,28 @@ static AttemptResult solveSelectedModes(simulation::Context& ctx, TimestepResult
     simulation::TimestepDiagnostics retries;
     simulation::AirconProfile::Timer attempt;
     attempt.restart();
-    const auto recordDiscarded = [&](nlohmann::json event) {
-        attempt.stampDiscarded(event);
-        retries.record(std::move(event));
-    };
     // 同じ設定幅での再試行は1回だけ。再試行中の例外をこの層で捕捉し直さない。
     const auto runDuctAttempt = [&](std::optional<double> band) {
         const auto selection = ctx.automatic;
-        bool earlyTrial = false;
-        bool damped = false;
         try {
-            return run(band, &earlyTrial);
+            return run(band);
         } catch (const simulation::ReverseLoadLimit&) {
             throw;
-        } catch (const RetryWithoutEarlyStop&) {
-            // 仮停止を解除して再計算する。
         } catch (const simulation::Error& error) {
-            if (!earlyTrial) {
-                if (!constants.moistEnthalpyEnabled || keys.size() != 1 ||
-                    error.code() != simulation::ErrorCode::CouplingMaxIterations ||
-                    !aircon::airflow::DuctOperatingPoint::enabled(true) ||
-                    thermalNetwork.getNode(keys.front()).current_mode != AirconRequestedMode::Cooling)
-                    throw;
-                // 全熱交換器の還気履歴による二周期振動に対する緩和。
-                damped = true;
-                recordDiscarded({{"kind", "duct_moist_coupling_retry"},
-                                {"previous_error", error.what()}});
-            }
-        }
-        if (!damped) {
-            recordDiscarded({{"kind", "duct_early_stop_rejected"},
-                            {"discarded_coupled_iterations", metrics->coupledIterations},
-                            {"discarded_pressure_solves", metrics->pressureSolveCalls}});
+            if (!constants.moistEnthalpyEnabled || keys.size() != 1 ||
+                error.code() != simulation::ErrorCode::CouplingMaxIterations ||
+                !aircon::airflow::DuctOperatingPoint::enabled(true) ||
+                thermalNetwork.getNode(keys.front()).current_mode != AirconRequestedMode::Cooling)
+                throw;
+            // 全熱交換器の還気履歴による二周期振動に対する緩和。
+            nlohmann::json event = {{"kind", "duct_moist_coupling_retry"}, {"previous_error", error.what()}};
+            attempt.stampDiscarded(event);
+            retries.record(std::move(event));
         }
         restoreSelected();
         ctx.automatic = selection;
         attempt.restart();
-        return run(band, nullptr, damped);
+        return run(band, true);
     };
 
     bool outletRetried = false;

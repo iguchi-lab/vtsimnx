@@ -54,10 +54,11 @@ GROUPS = (
 
 # Never record or restore arbitrary environment variables.
 BETA_KEYS = (
-    "COUPLING", "MOIST_PT", "HVAC_CONSTRAINTS", "DUCT_NEWTON", "DUCT_COOLING_LIMIT",
-    "DUCT_HEATING_LIMIT", "DUCT_MIN_SPEED", "DUCT_HEATING_RESTART", "DUCT_CYCLING", "COIL_MOISTURE",
-    "ROOM_CONDENSATION", "DUCT_EARLY_STOP",
+    "COUPLING", "MOIST_PT", "HVAC_CONSTRAINTS", "DUCT_NEWTON",
+    "DUCT_MIN_SPEED", "DUCT_HEATING_RESTART", "DUCT_CYCLING", "COIL_MOISTURE",
+    "ROOM_CONDENSATION",
 )
+RETIRED_KEYS = ("DUCT_HEATING_LIMIT", "DUCT_COOLING_LIMIT", "DUCT_EARLY_STOP")
 MODES = ("0", "newton", "picard", "anderson", "newton_direct", "sequential_hvac",
          "newton_hvac", "auto_hvac")
 
@@ -65,14 +66,18 @@ MODES = ("0", "newton", "picard", "anderson", "newton_direct", "sequential_hvac"
 DUCT_LIMITS = ("heating", "cooling", "both")
 
 
-def base_environment(env: dict[str, str]) -> dict[str, str]:
-    """Translate the compact setting for pre-consolidation reference solvers."""
-    mode = env.get("VTSIMNX_BETA_DUCT_NEWTON")
-    if mode not in DUCT_LIMITS:
-        return env
-    return dict(env, VTSIMNX_BETA_DUCT_NEWTON="1",
-                VTSIMNX_BETA_DUCT_HEATING_LIMIT="0" if mode == "cooling" else "1",
-                VTSIMNX_BETA_DUCT_COOLING_LIMIT="0" if mode == "heating" else "1")
+def normalize_duct_flags(flags: dict[str, str]) -> None:
+    """Translate archived .mode files for solvers supporting compact duct modes."""
+    if flags.pop("DUCT_EARLY_STOP", "0") == "1":
+        raise ValueError("DUCT_EARLY_STOP=1 requires the original experimental solver")
+    heat = flags.pop("DUCT_HEATING_LIMIT", None)
+    cool = flags.pop("DUCT_COOLING_LIMIT", None)
+    if heat is None and cool is None:
+        return
+    # Even a lone explicit zero used to leave standard duct control.
+    if flags.setdefault("DUCT_NEWTON", "0") == "1":
+        flags["DUCT_NEWTON"] = {("1", "1"): "both", ("1", "0"): "heating",
+                                ("0", "1"): "cooling"}.get((heat or "0", cool or "0"), "1")
 
 
 def allowed_modes(key: str) -> tuple[str, ...]:
@@ -374,19 +379,22 @@ def compare_case(case: Path, base: Path, head: Path) -> Result:
     case_id = case.stem.split(".")[0] if case.suffix == ".mode" else case.stem
     # A default replay must not inherit solver switches from the caller.
     env = os.environ.copy()
-    for key in BETA_KEYS:
+    for key in BETA_KEYS + RETIRED_KEYS:
         env.pop("VTSIMNX_BETA_" + key, None)
     if case.suffix == ".mode":
         flags = case.read_text(encoding="utf-8").splitlines()
+        settings: dict[str, str] = {}
         for option in flags:
             key, value = option.split("=", 1)
-            if key not in BETA_KEYS or value not in allowed_modes(key):
+            if key not in BETA_KEYS + RETIRED_KEYS or value not in allowed_modes(key):
                 raise ValueError(f"Invalid beta option in {case.name}")
-            env["VTSIMNX_BETA_" + key] = value
+            settings[key] = value
+        normalize_duct_flags(settings)
+        env.update({"VTSIMNX_BETA_" + k: v for k, v in settings.items()})
         case = case.with_name(case_id + ".json")
         name = f"{(name or case.stem).removesuffix(' (call)')} [{', '.join(flags)}]"
     result = Result(name or case.stem, case.stem.startswith("house-"),
-                    run_solver(base, case, base_environment(env)), run_solver(head, case, env), input_id=case_id)
+                    run_solver(base, case, env), run_solver(head, case, env), input_id=case_id)
     if result.base.ok and result.head.ok:
         for key in sorted(result.base.series.keys() | result.head.series.keys()):
             gap = largest_difference(result.base.series.get(key), result.head.series.get(key))

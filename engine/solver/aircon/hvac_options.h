@@ -19,11 +19,7 @@ struct DuctOptions {
         const char* raw = coupling_options::requestedMode();
         const auto constraints = coupling_options::constraints();
         const char* value = std::getenv("VTSIMNX_BETA_DUCT_NEWTON");
-        // Legacy keys still opt out of standard control even when set to 0.
-        const coupling_options::Switch heating{"VTSIMNX_BETA_DUCT_HEATING_LIMIT"};
-        const coupling_options::Switch cooling{"VTSIMNX_BETA_DUCT_COOLING_LIMIT"};
-        if (!raw && !constraints.specified() && !value &&
-            !heating.specified() && !cooling.specified()) return;
+        if (!raw && !constraints.specified() && !value) return;
 
         const coupled_solver::TrialMode mode(raw);
         refineFan = mode.usesHvacLoads();
@@ -33,8 +29,8 @@ struct DuctOptions {
         const bool cool = duct == "cooling" || duct == "both";
         useNewton = coupleFan && (duct == "1" || heat || cool);
         const bool limits = useNewton && mode.coupledHvac();
-        heatingLimit = limits && (duct == "1" ? heating.enabled() : heat);
-        coolingLimit = limits && (duct == "1" ? cooling.enabled() : cool);
+        heatingLimit = limits && heat;
+        coolingLimit = limits && cool;
     }
 
     // Cooling needs the moisture balance to evaluate latent load. Heating

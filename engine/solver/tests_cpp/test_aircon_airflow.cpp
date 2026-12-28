@@ -24,7 +24,7 @@ void testCouplingDefaults() {
     }
     expectTrue(condensation().enabled(true) && !condensation().enabled() &&
                minimumSpeed(true) && !minimumSpeed(false) &&
-               !earlyStop() && !heatingRestart() && !cycling() && wetCoil(), "standard controls");
+               !heatingRestart() && !cycling() && wetCoil(), "standard controls");
     for (auto name : names) {
         for (auto value : {"1", "0", "", "true", "01"}) {
             setenv(name, value, 1);
@@ -33,7 +33,7 @@ void testCouplingDefaults() {
             expectTrue(condensation().enabled() == enabled(0) &&
                        condensation().enabled(true) == (name != names[0] || on) &&
                        minimumSpeed(false) == enabled(1) && minimumSpeed(true) == (name != names[1] || on) &&
-                       earlyStop() == enabled(2) && heatingRestart() == enabled(3) &&
+                       heatingRestart() == enabled(3) &&
                        cycling() == enabled(4) && wetCoil() == (name != names[5] || on), "independent explicit settings");
         }
         unsetenv(name);
@@ -78,11 +78,15 @@ void testDuctSwitches() {
                    !options.capacityLimit(OperationMode::Cooling, false), label);
     };
     check(true, true, true, true, true, "unconfigured duct defaults");
-    for (auto key : keys) {
+    for (int i = 0; i < 3; ++i) {
+        const auto key = keys[i];
         setenv(key, "0", 1);
         check(false, false, false, false, false, "explicit off leaves standard mode");
         unsetenv(key);
     }
+    setenv(keys[3], "0", 1);
+    setenv(keys[4], "1", 1);
+    check(true, true, true, true, true, "removed flags do not disable defaults");
     setenv(keys[0], "", 1);
     check(false, false, false, false, false, "empty is specified");
     setenv(keys[0], "auto_hvac", 1);
@@ -90,28 +94,21 @@ void testDuctSwitches() {
     setenv(keys[2], "1", 1);
     check(true, false, false, false, false, "Newton needs constraints");
     setenv(keys[1], "1", 1);
-    setenv(keys[3], "1", 1);
-    check(true, true, true, true, false, "explicit heating only");
-    setenv(keys[4], "1", 1);
-    setenv(keys[3], "0", 1);
-    setenv(keys[0], "newton_hvac", 1);
-    check(true, true, true, false, true, "explicit cooling only");
-    setenv(keys[0], "sequential_hvac", 1);
-    check(true, true, true, false, false, "sequential comparison excludes limits");
-    setenv(keys[3], "1", 1);
+    check(true, true, true, false, false, "removed flags cannot activate limits");
+    setenv(keys[2], "both", 1);
     setenv(keys[0], "newton_moist_coupled", 1);
     check(false, false, false, false, false, "moist PTX alone does not opt in to duct controls");
     setenv(keys[0], "auto_hvac", 1);
     check(true, true, true, true, true, "explicit automatic with both limits");
-    // Compact policies supersede both legacy flags (still set to 1).
     setenv(keys[2], "heating", 1);
     check(true, true, true, true, false, "compact heating");
+    setenv(keys[0], "newton_hvac", 1);
     setenv(keys[2], "cooling", 1);
     check(true, true, true, false, true, "compact cooling");
     setenv(keys[2], "invalid", 1);
     check(true, true, false, false, false, "unknown policy cannot enable Newton");
     unsetenv(keys[2]);
-    check(true, true, false, false, false, "legacy limits require Newton");
+    check(true, true, false, false, false, "limits require Newton");
     unsetenv(keys[3]);
     unsetenv(keys[4]);
     setenv(keys[2], "1", 1);
