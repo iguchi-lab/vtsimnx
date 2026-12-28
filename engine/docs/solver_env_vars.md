@@ -8,6 +8,18 @@
 |---|---|---|
 | `VTSIMNX_CRIEPI_LIFT_GUARD` | ON | 0 のみ電中研モデルの独自の温度差下限5 Kを無効化（比較検証用）。非正の温度差や未収束で停止する場合がある。 |
 
+## 比較試験の設定を選ぶ
+
+通常の計算では次の12変数を**すべて未設定**にする。接頭辞 VTSIMNX_BETA_ は開発時からの名称で、未設定時に使う縮約PTXや空調制御も含む。空文字列や `0` を一括設定すると、標準の自動選択から外れる場合がある。
+
+| 目的 | 変数（接頭辞を省略） | 扱い |
+|---|---|---|
+| 解法・制約の比較 | COUPLING、MOIST_PT、HVAC_CONSTRAINTS、DUCT_NEWTON、DUCT_COOLING_LIMIT、DUCT_HEATING_LIMIT | 標準経路との比較に使用。対象機器と併用条件を下表で確認する |
+| 水分・結露・最低速度の比較 | COIL_MOISTURE、ROOM_CONDENSATION、DUCT_MIN_SPEED | 計算方式によって既定の適用範囲が異なる。物理条件の変更を伴う場合がある |
+| 既定で無効の試験機能 | DUCT_HEATING_RESTART、DUCT_CYCLING、DUCT_EARLY_STOP | 目的に合わせて個別に指定する。早期棄却と、標準AUTOの反復上限時の停止再求解は別の判定 |
+
+[比較ツール](../tools/compare_solvers.py) は、各入力をこの12変数が未設定の状態で比較し、記録した指定があれば別の比較も行う。湿り空気解法の指定は `MOIST_PT=0` と `MOIST_PT=newton_moist_coupled` を記録する。記録対象外の値や他の環境変数まで復元する機能はない。過去に保存した入力に指定の記録がない場合、元の実行環境は推定できない。
+
 ## 標準機能の解除と試験機能の指定
 
 ダクトの標準制御は 接頭辞 VTSIMNX_BETA_ に続く `COUPLING`、`HVAC_CONSTRAINTS`、`DUCT_NEWTON`、`DUCT_COOLING_LIMIT`、`DUCT_HEATING_LIMIT` がすべて未設定の場合に適用する。どれかを明示すると実験用の組合せに移る。標準のダクト制御だけを解除する指定は `VTSIMNX_BETA_DUCT_NEWTON=0`。低負荷電力・早期棄却は未設定時OFF。湿りコイルの連成は、単一ダクト冷房で未設定時ON（v2.6.0 までは OFF）。最低速度探索の既定値は湿り空気方式と顕熱方式で異なる。

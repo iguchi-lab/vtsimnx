@@ -24,6 +24,9 @@ SEARCH = "aircon/aircon_capacity.cpp"
 LATENT = "aircon/aircon_latent.cpp"
 # ファイル、定義の先頭、分岐数+1、関数本体を含む最大深さ
 LIMITS = [
+    ("app/vtsimnx_app.cpp", "int runVtsimnxSolverApp", 25, 4),
+    ("aircon/aircon_power.cpp", "AirconController::estimatePowerAndCOPForAircon", 55, 3),
+    (DRY, "bool prepareEquipment", 16, 2),
     (DRY, "bool bindDuct", 36, 2),
     (FLOW, "ratedIntakeIndex", 10, 2),
     (FLOW, "designFlowM3s", 6, 1),

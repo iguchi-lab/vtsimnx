@@ -59,7 +59,7 @@ run_calc は output.index を優先し、復元可能でなければ送信 confi
 | thermal_heat_rate_* | W、種類別熱流 |
 | humidity_x、humidity_flux | kg/kg(DA)、kg/s |
 | concentration_c、concentration_flux | メタ情報と物質量の対応は第十章参照 |
-| aircon_sensible_heat、aircon_latent_heat | W |
+| aircon_sensible_heat、aircon_latent_heat | W、機器の顕熱・潜熱処理量。[室の移流熱量との区別](11_equipment.md)を参照 |
 | aircon_power、aircon_cop | W、無次元 |
 | aircon_reheat | W、再熱量（冷却顕熱・潜熱に含めない） |
 | aircon_room_rh | %、設定対象室の相対湿度 |

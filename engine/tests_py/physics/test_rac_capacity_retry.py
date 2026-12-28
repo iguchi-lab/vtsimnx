@@ -55,3 +55,19 @@ def test_rac_capacity_recheck(solver_workdir, monkeypatch, conductance, feasible
     else:
         assert min(temperature) > 26.
         assert auto["final_sequential"] > 0
+
+    # The dry room balance uses c_pa. Equipment duty splits the inlet-to-
+    # outlet enthalpy change at mean X and mean T (no reheat here).
+    mass = read_series(art, out, "vent_mass_flow_rate", "room_a->AC1")
+    supply = read_series(art, out, "thermal_temperature", "AC1")
+    x_in = read_series(art, out, "humidity_x", "room_a")
+    x_out = read_series(art, out, "humidity_x", "AC1")
+    adv = read_series(art, out, "thermal_heat_rate_advection", "advection_AC1->room_a")
+    for m, ti, to, xi, xo, qa, qs, ql in zip(
+            mass, temperature, supply, x_in, x_out, adv, sensible, latent):
+        dry = m * 1006. * (ti - to)
+        vapor = m * 1846. * (xi + xo) / 2 * (ti - to)
+        assert -qa == pytest.approx(dry, abs=.001)
+        assert qs == pytest.approx(dry + vapor, abs=.001)
+        assert ql == pytest.approx(m * (2500800. + 1846. * (ti + to) / 2) * (xi - xo), abs=.001)
+    assert max(qs + qa for qs, qa in zip(sensible, adv)) > 1.

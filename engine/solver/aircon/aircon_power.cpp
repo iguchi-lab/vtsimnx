@@ -35,6 +35,69 @@ bool allowHotDuctInlet(double inlet) {
     return parsed.ec == std::errc{} && parsed.ptr == value.data()+value.size() &&
            std::isfinite(maximum) && inlet <= maximum;
 }
+
+void prepareHumidity(acmodel::InputData& input, bool heating, const VertexProperties& nodeProps,
+                     const std::string& airconKey, const char* mk, std::ostream& logs, bool warnMissing) {
+    bool usedFallbackEx = false;
+    bool usedFallbackIn = false;
+    if (!(input.X_ex > 0.0)) {
+        usedFallbackEx = true;
+        input.X_ex = heating ? archenv::jis::X_H_EX : archenv::jis::X_C_EX;
+    }
+    if (!(input.X_in > 0.0)) {
+        usedFallbackIn = true;
+        input.X_in = heating ? archenv::jis::X_H_IN : archenv::jis::X_C_IN;
+    }
+    if (warnMissing && (usedFallbackEx || usedFallbackIn)) {
+        std::ostringstream warn;
+        warn << "　　[WARN] エアコン湿度入力が不足のためJIS条件で補完: " << airconKey
+             << " [" << mk << "]";
+        if (usedFallbackIn) warn << " in_node=" << nodeProps.in_node << " X_in=JIS";
+        if (usedFallbackEx) warn << " outside_node=" << nodeProps.outside_node << " X_ex=JIS";
+        writeDomainLog(logs, "空調", warn.str());
+    }
+}
+
+void logSaturation(std::ostream& logs, const std::string& airconKey,
+                   const aircon::latent::LatentProcessResult& loads, double outlet) {
+    std::ostringstream warn;
+    warn << "　　[WARN] 顕熱優先の吹出飽和制約を適用: " << airconKey
+         << " RH(model)=" << std::fixed << std::setprecision(2) << loads.unboundedSupplyRhPercent
+         << "% -> RH(out)=" << std::fixed << std::setprecision(2) << loads.supplyRhPercent
+         << "% (Tout=" << outlet << "°C, X_out=" << loads.supplyX
+         << ", T_coil=" << loads.coilTemp << "°C, X_coil=" << loads.coilX << ")";
+    writeDomainLog(logs, "空調", warn.str());
+}
+
+// The source RAC polynomial is not modified. When it returns finite
+// nonpositive power during cool-outdoor cooling, use the rated COP as
+// an explicitly marked estimate, NOT a validated low-temperature model.
+// Other failures and out-of-range temperatures still stop the run.
+void applyRatedCoolingEstimate(acmodel::COPResult& result, const VertexProperties& node,
+                               double totalHeatW) {
+    const double ratedQ = node.ac_spec.at("Q").at("cooling").at("rtd").get<double>();
+    const double ratedP = node.ac_spec.at("P").at("cooling").at("rtd").get<double>();
+    if (!(std::isfinite(ratedQ) && ratedQ > 0. && std::isfinite(ratedP) && ratedP > 0.)) return;
+    const double cop = ratedQ / ratedP;
+    const double estimated = totalHeatW / (1000. * cop);
+    if (!(std::isfinite(cop) && cop > 0. && std::isfinite(estimated) && estimated > 0.)) return;
+    result.COP = cop;
+    result.power = estimated;
+    result.valid = true;
+}
+
+void logRatedEstimate(std::ostream& logs, int verbosity, const std::string& airconKey,
+                      const acmodel::InputData& input, double totalHeatW, const acmodel::COPResult& result) {
+    std::ostringstream warning;
+    warning << "[WARN] rac_cooling_power_rated_cop_estimate unit=" << airconKey
+            << " T_ex=" << input.T_ex << " T_in=" << input.T_in
+            << " Q_W=" << totalHeatW
+            << " raw_W=" << *result.nonPositiveRacCoolingPowerKw * 1000.
+            << " estimated_W=" << result.power * 1000. << " rated_COP=" << result.COP << "\n";
+    logs << warning.str();
+    if (verbosity <= 0 && &logs != &std::cerr) std::cerr << warning.str();
+}
+
 } // namespace
 
 std::pair<double, double> AirconController::estimatePowerAndCOPForAircon(
@@ -82,33 +145,9 @@ std::pair<double, double> AirconController::estimatePowerAndCOPForAircon(
                                           context.airFlowRate, mk, &nodeProps.ac_spec);
 
     const bool heating = isHeating(context.operationMode);
-    bool usedFallbackEx = false;
-    bool usedFallbackIn = false;
-    if (!(input.X_ex > 0.0)) {
-        usedFallbackEx = true;
-        input.X_ex = heating ? archenv::jis::X_H_EX : archenv::jis::X_C_EX;
-    }
-    if (!(input.X_in > 0.0)) {
-        usedFallbackIn = true;
-        input.X_in = heating ? archenv::jis::X_H_IN : archenv::jis::X_C_IN;
-    }
-    if (logDetail && logVerbosity_ >= 1 && (usedFallbackEx || usedFallbackIn)) {
-        std::ostringstream warn;
-        warn << "　　[WARN] エアコン湿度入力が不足のためJIS条件で補完: " << airconKey
-             << " [" << modeKey(context.operationMode) << "]";
-        if (usedFallbackIn) warn << " in_node=" << nodeProps.in_node << " X_in=JIS";
-        if (usedFallbackEx) warn << " outside_node=" << nodeProps.outside_node << " X_ex=JIS";
-        writeDomainLog(logs, "空調", warn.str());
-    }
-    if (logDetail && logVerbosity_ >= 1 && loads.saturationLimited) {
-        std::ostringstream warn;
-        warn << "　　[WARN] 顕熱優先の吹出飽和制約を適用: " << airconKey
-             << " RH(model)=" << std::fixed << std::setprecision(2) << loads.unboundedSupplyRhPercent
-             << "% -> RH(out)=" << std::fixed << std::setprecision(2) << loads.supplyRhPercent
-             << "% (Tout=" << context.validData.airconTemp << "°C, X_out=" << loads.supplyX
-             << ", T_coil=" << loads.coilTemp << "°C, X_coil=" << loads.coilX << ")";
-        writeDomainLog(logs, "空調", warn.str());
-    }
+    prepareHumidity(input, heating, nodeProps, airconKey, mk, logs, logDetail && logVerbosity_ >= 1);
+    if (logDetail && logVerbosity_ >= 1 && loads.saturationLimited)
+        logSaturation(logs, airconKey, loads, context.validData.airconTemp);
     auto* duct = dynamic_cast<acmodel::DuctCentralModel*>(model);
     const bool cycle = duct && coupling_options::cycling() &&
         nodeProps.control_mode == AirconControlMode::TemperaturePriority && loads.reheatCapacity == 0.;
@@ -141,33 +180,12 @@ std::pair<double, double> AirconController::estimatePowerAndCOPForAircon(
             writeDomainLog(logs, "空調", msg);
         }
     }
-    // The source RAC polynomial is not modified. When it returns finite
-    // nonpositive power during cool-outdoor cooling, use the rated COP as
-    // an explicitly marked estimate, NOT a validated low-temperature model.
-    // Other failures and out-of-range temperatures still stop the run.
     if (!result.valid && result.nonPositiveRacCoolingPowerKw &&
         !heating && input.T_ex < input.T_in && nodeProps.model == "RAC") {
-        const double ratedQ = nodeProps.ac_spec.at("Q").at("cooling").at("rtd").get<double>();
-        const double ratedP = nodeProps.ac_spec.at("P").at("cooling").at("rtd").get<double>();
-        if (std::isfinite(ratedQ) && ratedQ > 0. && std::isfinite(ratedP) && ratedP > 0.) {
-            const double cop = ratedQ / ratedP;
-            const double estimated = totalHeatW / (1000. * cop);
-            if (std::isfinite(cop) && cop > 0. && std::isfinite(estimated) && estimated > 0.) {
-                if (logDetail) {
-                    std::ostringstream warning;
-                    warning << "[WARN] rac_cooling_power_rated_cop_estimate unit=" << airconKey
-                            << " T_ex=" << input.T_ex << " T_in=" << input.T_in
-                            << " Q_W=" << totalHeatW
-                            << " raw_W=" << *result.nonPositiveRacCoolingPowerKw * 1000.
-                            << " estimated_W=" << estimated * 1000. << " rated_COP=" << cop << "\n";
-                    logs << warning.str();
-                    if (logVerbosity_ <= 0 && &logs != &std::cerr) std::cerr << warning.str();
-                }
-                result.COP = cop;
-                result.power = estimated;
-                result.valid = true;
-                if (ratedCopEstimateW) *ratedCopEstimateW = estimated * 1000.;
-            }
+        applyRatedCoolingEstimate(result, nodeProps, totalHeatW);
+        if (result.valid) {
+            if (logDetail) logRatedEstimate(logs, logVerbosity_, airconKey, input, totalHeatW, result);
+            if (ratedCopEstimateW) *ratedCopEstimateW = result.power * 1000.;
         }
     }
     if (!result.valid || !std::isfinite(result.power) || !(result.power > 0.0) ||

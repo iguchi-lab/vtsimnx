@@ -71,37 +71,92 @@ static NullBuffer g_null_buf;
 static std::ostream g_null_stream(&g_null_buf);
 
 struct OutputFiles {
-    std::ofstream& ventPressureFile;
-    std::ofstream& ventFlowRateFile;
-    std::ofstream& thermalTemperatureFile;
-    std::ofstream& thermalTemperatureCapacityFile;
-    std::ofstream& thermalTemperatureLayerFile;
-    std::ofstream& humidityXFile;
-    std::ofstream& humidityFluxFile;
-    std::ofstream& concentrationCFile;
-    std::ofstream& concentrationFluxFile;
-    std::ofstream& thermalHeatRateAdvectionFile;
-    std::ofstream& thermalHeatRateHeatGenerationFile;
-    std::ofstream& thermalHeatRateSolarGainFile;
-    std::ofstream& thermalHeatRateNocturnalLossFile;
-    std::ofstream& thermalHeatRateConvectionFile;
-    std::ofstream& thermalHeatRateConductionFile;
-    std::ofstream& thermalHeatRateRadiationFile;
-    std::ofstream& thermalHeatRateCapacityFile;
-    std::ofstream& airconSensibleHeatFile;
-    std::ofstream& airconLatentHeatFile;
-    std::ofstream& airconReheatFile;
-    std::ofstream& airconRoomRHFile;
-    std::ofstream& airconHumidityUnmetFile;
-    std::ofstream& airconOperatingModeFile;
-    std::ofstream& airconTemperatureUnmetFile;
-    std::ofstream& airconPowerFile;
-    std::ofstream& airconCOPFile;
-    std::ofstream& hrvSensibleHeatFile;
-    std::ofstream& hrvLatentHeatFile;
-    // 明示 ventilation_balance="volume" のとき以外は開く（既定 mass）
-    std::ofstream* ventMassFlowRateFile = nullptr;
+    std::ofstream ventPressureFile;
+    std::ofstream ventFlowRateFile;
+    std::ofstream thermalTemperatureFile;
+    std::ofstream thermalTemperatureCapacityFile;
+    std::ofstream thermalTemperatureLayerFile;
+    std::ofstream humidityXFile;
+    std::ofstream humidityFluxFile;
+    std::ofstream concentrationCFile;
+    std::ofstream concentrationFluxFile;
+    std::ofstream thermalHeatRateAdvectionFile;
+    std::ofstream thermalHeatRateHeatGenerationFile;
+    std::ofstream thermalHeatRateSolarGainFile;
+    std::ofstream thermalHeatRateNocturnalLossFile;
+    std::ofstream thermalHeatRateConvectionFile;
+    std::ofstream thermalHeatRateConductionFile;
+    std::ofstream thermalHeatRateRadiationFile;
+    std::ofstream thermalHeatRateCapacityFile;
+    std::ofstream airconSensibleHeatFile;
+    std::ofstream airconLatentHeatFile;
+    std::ofstream airconReheatFile;
+    std::ofstream airconRoomRHFile;
+    std::ofstream airconHumidityUnmetFile;
+    std::ofstream airconOperatingModeFile;
+    std::ofstream airconTemperatureUnmetFile;
+    std::ofstream airconPowerFile;
+    std::ofstream airconCOPFile;
+    std::ofstream hrvSensibleHeatFile;
+    std::ofstream hrvLatentHeatFile;
+    std::ofstream ventMassFlowRateFile;
 };
+
+struct BinaryOutput {
+    const char* key;
+    const char* filename;
+    std::ofstream OutputFiles::*stream;
+};
+
+// Keep the manifest and the file lifecycle in sync. Mass flow is optional
+// and can only be selected once the input has been read.
+static constexpr BinaryOutput kOutputs[] = {
+    {"vent_pressure", "vent.pressure.f32.bin", &OutputFiles::ventPressureFile},
+    {"vent_flow_rate", "vent.flow_rate.f32.bin", &OutputFiles::ventFlowRateFile},
+    {"thermal_temperature", "thermal.temperature.f32.bin", &OutputFiles::thermalTemperatureFile},
+    {"thermal_temperature_capacity", "thermal.temperature.capacity.f32.bin", &OutputFiles::thermalTemperatureCapacityFile},
+    {"thermal_temperature_layer", "thermal.temperature.layer.f32.bin", &OutputFiles::thermalTemperatureLayerFile},
+    {"humidity_x", "humidity.x.f32.bin", &OutputFiles::humidityXFile},
+    {"humidity_flux", "humidity.flux.f32.bin", &OutputFiles::humidityFluxFile},
+    {"concentration_c", "concentration.c.f32.bin", &OutputFiles::concentrationCFile},
+    {"concentration_flux", "concentration.flux.f32.bin", &OutputFiles::concentrationFluxFile},
+    {"thermal_heat_rate_advection", "thermal.heat_rate.advection.f32.bin", &OutputFiles::thermalHeatRateAdvectionFile},
+    {"thermal_heat_rate_heat_generation", "thermal.heat_rate.heat_generation.f32.bin", &OutputFiles::thermalHeatRateHeatGenerationFile},
+    {"thermal_heat_rate_solar_gain", "thermal.heat_rate.solar_gain.f32.bin", &OutputFiles::thermalHeatRateSolarGainFile},
+    {"thermal_heat_rate_nocturnal_loss", "thermal.heat_rate.nocturnal_loss.f32.bin", &OutputFiles::thermalHeatRateNocturnalLossFile},
+    {"thermal_heat_rate_convection", "thermal.heat_rate.convection.f32.bin", &OutputFiles::thermalHeatRateConvectionFile},
+    {"thermal_heat_rate_conduction", "thermal.heat_rate.conduction.f32.bin", &OutputFiles::thermalHeatRateConductionFile},
+    {"thermal_heat_rate_radiation", "thermal.heat_rate.radiation.f32.bin", &OutputFiles::thermalHeatRateRadiationFile},
+    {"thermal_heat_rate_capacity", "thermal.heat_rate.capacity.f32.bin", &OutputFiles::thermalHeatRateCapacityFile},
+    {"aircon_sensible_heat", "aircon.sensible_heat.f32.bin", &OutputFiles::airconSensibleHeatFile},
+    {"aircon_latent_heat", "aircon.latent_heat.f32.bin", &OutputFiles::airconLatentHeatFile},
+    {"aircon_reheat", "aircon.reheat.f32.bin", &OutputFiles::airconReheatFile},
+    {"aircon_room_rh", "aircon.room_rh.f32.bin", &OutputFiles::airconRoomRHFile},
+    {"aircon_humidity_unmet", "aircon.humidity_unmet.f32.bin", &OutputFiles::airconHumidityUnmetFile},
+    {"aircon_operating_mode", "aircon.operating_mode.f32.bin", &OutputFiles::airconOperatingModeFile},
+    {"aircon_temperature_unmet", "aircon.temperature_unmet.f32.bin", &OutputFiles::airconTemperatureUnmetFile},
+    {"aircon_power", "aircon.power.f32.bin", &OutputFiles::airconPowerFile},
+    {"aircon_cop", "aircon.cop.f32.bin", &OutputFiles::airconCOPFile},
+    {"hrv_sensible_heat", "hrv.sensible_heat.f32.bin", &OutputFiles::hrvSensibleHeatFile},
+    {"hrv_latent_heat", "hrv.latent_heat.f32.bin", &OutputFiles::hrvLatentHeatFile},
+};
+
+static constexpr BinaryOutput kMassFlow{
+    "vent_mass_flow_rate", "vent.mass_flow_rate.f32.bin", &OutputFiles::ventMassFlowRateFile};
+
+static bool openOutput(OutputFiles& files, const std::filesystem::path& dir, const BinaryOutput& spec) {
+    const auto path = dir / spec.filename;
+    auto& stream = files.*spec.stream;
+    stream.open(path, std::ios::out | std::ios::binary | std::ios::trunc);
+    if (stream.is_open()) return true;
+    std::cerr << "エラー: 結果ファイルを開けません: " << path << "\n";
+    return false;
+}
+
+static void flushOutputs(OutputFiles& files) {
+    for (const auto& spec : kOutputs) (files.*spec.stream).flush();
+    if (files.ventMassFlowRateFile.is_open()) files.ventMassFlowRateFile.flush();
+}
 
 static void initializeSchemaIfNeeded(ArtifactIO::OutputSchema& schema,
                                      VentilationNetwork& ventNetwork,
@@ -423,41 +478,13 @@ static bool runSimulationLoop(const InputData& inputData,
                     !writeSeries(outFiles.airconCOPFile, timestepResult.airconCOP, schema.airconCOPKeys.size()) ||
                     !writeSeries(outFiles.hrvSensibleHeatFile, timestepResult.hrvSensibleHeat, schema.hrvSensibleHeatKeys.size()) ||
                     !writeSeries(outFiles.hrvLatentHeatFile, timestepResult.hrvLatentHeat, schema.hrvLatentHeatKeys.size()) ||
-                    (outFiles.ventMassFlowRateFile != nullptr &&
-                     !writeSeries(*outFiles.ventMassFlowRateFile, timestepResult.massFlowRate, schema.massFlowRateKeys.size()))) {
+                    (outFiles.ventMassFlowRateFile.is_open() &&
+                     !writeSeries(outFiles.ventMassFlowRateFile, timestepResult.massFlowRate, schema.massFlowRateKeys.size()))) {
                     return false;
                 }
                 resultsLinesWritten += 8;
                 if (resultsLinesWritten % kResultsFlushIntervalLines == 0) {
-                    outFiles.ventPressureFile.flush();
-                    outFiles.ventFlowRateFile.flush();
-                    outFiles.thermalTemperatureFile.flush();
-                    outFiles.thermalTemperatureCapacityFile.flush();
-                    outFiles.thermalTemperatureLayerFile.flush();
-                    outFiles.humidityXFile.flush();
-                    outFiles.humidityFluxFile.flush();
-                    outFiles.concentrationCFile.flush();
-                    outFiles.concentrationFluxFile.flush();
-                    outFiles.thermalHeatRateAdvectionFile.flush();
-                    outFiles.thermalHeatRateHeatGenerationFile.flush();
-                    outFiles.thermalHeatRateSolarGainFile.flush();
-                    outFiles.thermalHeatRateNocturnalLossFile.flush();
-                    outFiles.thermalHeatRateConvectionFile.flush();
-                    outFiles.thermalHeatRateConductionFile.flush();
-                    outFiles.thermalHeatRateRadiationFile.flush();
-                    outFiles.thermalHeatRateCapacityFile.flush();
-                    outFiles.airconSensibleHeatFile.flush();
-                    outFiles.airconLatentHeatFile.flush();
-                    outFiles.airconReheatFile.flush();
-                    outFiles.airconRoomRHFile.flush();
-                    outFiles.airconHumidityUnmetFile.flush();
-                    outFiles.airconOperatingModeFile.flush();
-                    outFiles.airconTemperatureUnmetFile.flush();
-                    outFiles.airconPowerFile.flush();
-                    outFiles.airconCOPFile.flush();
-                    outFiles.hrvSensibleHeatFile.flush();
-                    outFiles.hrvLatentHeatFile.flush();
-                    if (outFiles.ventMassFlowRateFile != nullptr) outFiles.ventMassFlowRateFile->flush();
+                    flushOutputs(outFiles);
                 }
             }
         }
@@ -471,35 +498,7 @@ static bool runSimulationLoop(const InputData& inputData,
         }
         {
             simulation::data_profile::Timer dataTimer(simulation::data_profile::Phase::Write);
-            outFiles.ventPressureFile.flush();
-            outFiles.ventFlowRateFile.flush();
-            outFiles.thermalTemperatureFile.flush();
-            outFiles.thermalTemperatureCapacityFile.flush();
-            outFiles.thermalTemperatureLayerFile.flush();
-            outFiles.humidityXFile.flush();
-            outFiles.humidityFluxFile.flush();
-            outFiles.concentrationCFile.flush();
-            outFiles.concentrationFluxFile.flush();
-            outFiles.thermalHeatRateAdvectionFile.flush();
-            outFiles.thermalHeatRateHeatGenerationFile.flush();
-            outFiles.thermalHeatRateSolarGainFile.flush();
-            outFiles.thermalHeatRateNocturnalLossFile.flush();
-            outFiles.thermalHeatRateConvectionFile.flush();
-            outFiles.thermalHeatRateConductionFile.flush();
-            outFiles.thermalHeatRateRadiationFile.flush();
-            outFiles.thermalHeatRateCapacityFile.flush();
-            outFiles.airconSensibleHeatFile.flush();
-            outFiles.airconLatentHeatFile.flush();
-            outFiles.airconReheatFile.flush();
-            outFiles.airconRoomRHFile.flush();
-            outFiles.airconHumidityUnmetFile.flush();
-            outFiles.airconOperatingModeFile.flush();
-            outFiles.airconTemperatureUnmetFile.flush();
-            outFiles.airconPowerFile.flush();
-            outFiles.airconCOPFile.flush();
-            outFiles.hrvSensibleHeatFile.flush();
-            outFiles.hrvLatentHeatFile.flush();
-            if (outFiles.ventMassFlowRateFile != nullptr) outFiles.ventMassFlowRateFile->flush();
+            flushOutputs(outFiles);
         }
         clearLogTimestepMeta(logs);
         writeLog(logs, "タイムステップループ終了");
@@ -686,215 +685,16 @@ int runVtsimnxSolverApp(const char* inputPath, const char* outputPath) {
     const std::string schemaFileName = "schema.json";
     const std::filesystem::path schemaPath = artifactDirPath / schemaFileName;
 
-    // 結果ファイル（バイナリ）
-    const std::string ventPressureBinName = "vent.pressure.f32.bin";
-    const std::string ventFlowRateBinName = "vent.flow_rate.f32.bin";
-    const std::string thermalTemperatureBinName = "thermal.temperature.f32.bin";
-    const std::string thermalTemperatureCapacityBinName = "thermal.temperature.capacity.f32.bin";
-    const std::string thermalTemperatureLayerBinName = "thermal.temperature.layer.f32.bin";
-    const std::string humidityXBinName = "humidity.x.f32.bin";
-    const std::string humidityFluxBinName = "humidity.flux.f32.bin";
-    const std::string concentrationCBinName = "concentration.c.f32.bin";
-    const std::string concentrationFluxBinName = "concentration.flux.f32.bin";
-    const std::string thermalHeatRateAdvectionBinName = "thermal.heat_rate.advection.f32.bin";
-    const std::string thermalHeatRateHeatGenerationBinName = "thermal.heat_rate.heat_generation.f32.bin";
-    const std::string thermalHeatRateSolarGainBinName = "thermal.heat_rate.solar_gain.f32.bin";
-    const std::string thermalHeatRateNocturnalLossBinName = "thermal.heat_rate.nocturnal_loss.f32.bin";
-    const std::string thermalHeatRateConvectionBinName = "thermal.heat_rate.convection.f32.bin";
-    const std::string thermalHeatRateConductionBinName = "thermal.heat_rate.conduction.f32.bin";
-    const std::string thermalHeatRateRadiationBinName = "thermal.heat_rate.radiation.f32.bin";
-    const std::string thermalHeatRateCapacityBinName = "thermal.heat_rate.capacity.f32.bin";
-    const std::string airconSensibleHeatBinName = "aircon.sensible_heat.f32.bin";
-    const std::string airconLatentHeatBinName = "aircon.latent_heat.f32.bin";
-    const std::string airconReheatBinName = "aircon.reheat.f32.bin";
-    const std::string airconRoomRHBinName = "aircon.room_rh.f32.bin";
-    const std::string airconHumidityUnmetBinName = "aircon.humidity_unmet.f32.bin";
-    const std::string airconOperatingModeBinName = "aircon.operating_mode.f32.bin";
-    const std::string airconTemperatureUnmetBinName = "aircon.temperature_unmet.f32.bin";
-    const std::string airconPowerBinName = "aircon.power.f32.bin";
-    const std::string airconCOPBinName = "aircon.cop.f32.bin";
-    const std::string hrvSensibleHeatBinName = "hrv.sensible_heat.f32.bin";
-    const std::string hrvLatentHeatBinName = "hrv.latent_heat.f32.bin";
-
-    const std::filesystem::path ventPressureBinPath = artifactDirPath / ventPressureBinName;
-    const std::filesystem::path ventFlowRateBinPath = artifactDirPath / ventFlowRateBinName;
-    const std::filesystem::path thermalTemperatureBinPath = artifactDirPath / thermalTemperatureBinName;
-    const std::filesystem::path thermalTemperatureCapacityBinPath = artifactDirPath / thermalTemperatureCapacityBinName;
-    const std::filesystem::path thermalTemperatureLayerBinPath = artifactDirPath / thermalTemperatureLayerBinName;
-    const std::filesystem::path humidityXBinPath = artifactDirPath / humidityXBinName;
-    const std::filesystem::path humidityFluxBinPath = artifactDirPath / humidityFluxBinName;
-    const std::filesystem::path concentrationCBinPath = artifactDirPath / concentrationCBinName;
-    const std::filesystem::path concentrationFluxBinPath = artifactDirPath / concentrationFluxBinName;
-    const std::filesystem::path thermalHeatRateAdvectionBinPath = artifactDirPath / thermalHeatRateAdvectionBinName;
-    const std::filesystem::path thermalHeatRateHeatGenerationBinPath = artifactDirPath / thermalHeatRateHeatGenerationBinName;
-    const std::filesystem::path thermalHeatRateSolarGainBinPath = artifactDirPath / thermalHeatRateSolarGainBinName;
-    const std::filesystem::path thermalHeatRateNocturnalLossBinPath = artifactDirPath / thermalHeatRateNocturnalLossBinName;
-    const std::filesystem::path thermalHeatRateConvectionBinPath = artifactDirPath / thermalHeatRateConvectionBinName;
-    const std::filesystem::path thermalHeatRateConductionBinPath = artifactDirPath / thermalHeatRateConductionBinName;
-    const std::filesystem::path thermalHeatRateRadiationBinPath = artifactDirPath / thermalHeatRateRadiationBinName;
-    const std::filesystem::path thermalHeatRateCapacityBinPath = artifactDirPath / thermalHeatRateCapacityBinName;
-    const std::filesystem::path airconSensibleHeatBinPath = artifactDirPath / airconSensibleHeatBinName;
-    const std::filesystem::path airconLatentHeatBinPath = artifactDirPath / airconLatentHeatBinName;
-    const std::filesystem::path airconReheatBinPath = artifactDirPath / airconReheatBinName;
-    const std::filesystem::path airconRoomRHBinPath = artifactDirPath / airconRoomRHBinName;
-    const std::filesystem::path airconHumidityUnmetBinPath = artifactDirPath / airconHumidityUnmetBinName;
-    const std::filesystem::path airconOperatingModeBinPath = artifactDirPath / airconOperatingModeBinName;
-    const std::filesystem::path airconTemperatureUnmetBinPath = artifactDirPath / airconTemperatureUnmetBinName;
-    const std::filesystem::path airconPowerBinPath = artifactDirPath / airconPowerBinName;
-    const std::filesystem::path airconCOPBinPath = artifactDirPath / airconCOPBinName;
-    const std::filesystem::path hrvSensibleHeatBinPath = artifactDirPath / hrvSensibleHeatBinName;
-    const std::filesystem::path hrvLatentHeatBinPath = artifactDirPath / hrvLatentHeatBinName;
-
     std::ofstream logFile(logPath, std::ios::out | std::ios::trunc);
     if (!logFile.is_open()) {
         std::cerr << "エラー: ログファイルを開けません: " << logPath << "\n";
         return 1;
     }
 
-    std::ofstream ventPressureFile(ventPressureBinPath, std::ios::out | std::ios::binary | std::ios::trunc);
-    if (!ventPressureFile.is_open()) {
-        std::cerr << "エラー: 結果ファイルを開けません: " << ventPressureBinPath << "\n";
-        return 1;
+    OutputFiles outFiles;
+    for (const auto& spec : kOutputs) {
+        if (!openOutput(outFiles, artifactDirPath, spec)) return 1;
     }
-    std::ofstream ventFlowRateFile(ventFlowRateBinPath, std::ios::out | std::ios::binary | std::ios::trunc);
-    if (!ventFlowRateFile.is_open()) {
-        std::cerr << "エラー: 結果ファイルを開けません: " << ventFlowRateBinPath << "\n";
-        return 1;
-    }
-    std::ofstream thermalTemperatureFile(thermalTemperatureBinPath, std::ios::out | std::ios::binary | std::ios::trunc);
-    if (!thermalTemperatureFile.is_open()) {
-        std::cerr << "エラー: 結果ファイルを開けません: " << thermalTemperatureBinPath << "\n";
-        return 1;
-    }
-    std::ofstream thermalTemperatureCapacityFile(thermalTemperatureCapacityBinPath, std::ios::out | std::ios::binary | std::ios::trunc);
-    if (!thermalTemperatureCapacityFile.is_open()) {
-        std::cerr << "エラー: 結果ファイルを開けません: " << thermalTemperatureCapacityBinPath << "\n";
-        return 1;
-    }
-    std::ofstream thermalTemperatureLayerFile(thermalTemperatureLayerBinPath, std::ios::out | std::ios::binary | std::ios::trunc);
-    if (!thermalTemperatureLayerFile.is_open()) {
-        std::cerr << "エラー: 結果ファイルを開けません: " << thermalTemperatureLayerBinPath << "\n";
-        return 1;
-    }
-    std::ofstream humidityXFile(humidityXBinPath, std::ios::out | std::ios::binary | std::ios::trunc);
-    if (!humidityXFile.is_open()) {
-        std::cerr << "エラー: 結果ファイルを開けません: " << humidityXBinPath << "\n";
-        return 1;
-    }
-    std::ofstream humidityFluxFile(humidityFluxBinPath, std::ios::out | std::ios::binary | std::ios::trunc);
-    if (!humidityFluxFile.is_open()) {
-        std::cerr << "エラー: 結果ファイルを開けません: " << humidityFluxBinPath << "\n";
-        return 1;
-    }
-    std::ofstream concentrationCFile(concentrationCBinPath, std::ios::out | std::ios::binary | std::ios::trunc);
-    if (!concentrationCFile.is_open()) {
-        std::cerr << "エラー: 結果ファイルを開けません: " << concentrationCBinPath << "\n";
-        return 1;
-    }
-    std::ofstream concentrationFluxFile(concentrationFluxBinPath, std::ios::out | std::ios::binary | std::ios::trunc);
-    if (!concentrationFluxFile.is_open()) {
-        std::cerr << "エラー: 結果ファイルを開けません: " << concentrationFluxBinPath << "\n";
-        return 1;
-    }
-    std::ofstream thermalHeatRateAdvectionFile(thermalHeatRateAdvectionBinPath, std::ios::out | std::ios::binary | std::ios::trunc);
-    if (!thermalHeatRateAdvectionFile.is_open()) {
-        std::cerr << "エラー: 結果ファイルを開けません: " << thermalHeatRateAdvectionBinPath << "\n";
-        return 1;
-    }
-    std::ofstream thermalHeatRateHeatGenerationFile(thermalHeatRateHeatGenerationBinPath, std::ios::out | std::ios::binary | std::ios::trunc);
-    if (!thermalHeatRateHeatGenerationFile.is_open()) {
-        std::cerr << "エラー: 結果ファイルを開けません: " << thermalHeatRateHeatGenerationBinPath << "\n";
-        return 1;
-    }
-    std::ofstream thermalHeatRateSolarGainFile(thermalHeatRateSolarGainBinPath, std::ios::out | std::ios::binary | std::ios::trunc);
-    if (!thermalHeatRateSolarGainFile.is_open()) {
-        std::cerr << "エラー: 結果ファイルを開けません: " << thermalHeatRateSolarGainBinPath << "\n";
-        return 1;
-    }
-    std::ofstream thermalHeatRateNocturnalLossFile(thermalHeatRateNocturnalLossBinPath, std::ios::out | std::ios::binary | std::ios::trunc);
-    if (!thermalHeatRateNocturnalLossFile.is_open()) {
-        std::cerr << "エラー: 結果ファイルを開けません: " << thermalHeatRateNocturnalLossBinPath << "\n";
-        return 1;
-    }
-    std::ofstream thermalHeatRateConvectionFile(thermalHeatRateConvectionBinPath, std::ios::out | std::ios::binary | std::ios::trunc);
-    if (!thermalHeatRateConvectionFile.is_open()) {
-        std::cerr << "エラー: 結果ファイルを開けません: " << thermalHeatRateConvectionBinPath << "\n";
-        return 1;
-    }
-    std::ofstream thermalHeatRateConductionFile(thermalHeatRateConductionBinPath, std::ios::out | std::ios::binary | std::ios::trunc);
-    if (!thermalHeatRateConductionFile.is_open()) {
-        std::cerr << "エラー: 結果ファイルを開けません: " << thermalHeatRateConductionBinPath << "\n";
-        return 1;
-    }
-    std::ofstream thermalHeatRateRadiationFile(thermalHeatRateRadiationBinPath, std::ios::out | std::ios::binary | std::ios::trunc);
-    if (!thermalHeatRateRadiationFile.is_open()) {
-        std::cerr << "エラー: 結果ファイルを開けません: " << thermalHeatRateRadiationBinPath << "\n";
-        return 1;
-    }
-    std::ofstream thermalHeatRateCapacityFile(thermalHeatRateCapacityBinPath, std::ios::out | std::ios::binary | std::ios::trunc);
-    if (!thermalHeatRateCapacityFile.is_open()) {
-        std::cerr << "エラー: 結果ファイルを開けません: " << thermalHeatRateCapacityBinPath << "\n";
-        return 1;
-    }
-    std::ofstream airconSensibleHeatFile(airconSensibleHeatBinPath, std::ios::out | std::ios::binary | std::ios::trunc);
-    if (!airconSensibleHeatFile.is_open()) {
-        std::cerr << "エラー: 結果ファイルを開けません: " << airconSensibleHeatBinPath << "\n";
-        return 1;
-    }
-    std::ofstream airconLatentHeatFile(airconLatentHeatBinPath, std::ios::out | std::ios::binary | std::ios::trunc);
-    if (!airconLatentHeatFile.is_open()) {
-        std::cerr << "エラー: 結果ファイルを開けません: " << airconLatentHeatBinPath << "\n";
-        return 1;
-    }
-    std::ofstream airconReheatFile(airconReheatBinPath, std::ios::out | std::ios::binary | std::ios::trunc);
-    if (!airconReheatFile.is_open()) {
-        std::cerr << "エラー: 結果ファイルを開けません: " << airconReheatBinPath << "\n";
-        return 1;
-    }
-    std::ofstream airconRoomRHFile(airconRoomRHBinPath, std::ios::out | std::ios::binary | std::ios::trunc);
-    if (!airconRoomRHFile.is_open()) {
-        std::cerr << "エラー: 結果ファイルを開けません: " << airconRoomRHBinPath << "\n";
-        return 1;
-    }
-    std::ofstream airconHumidityUnmetFile(airconHumidityUnmetBinPath, std::ios::out | std::ios::binary | std::ios::trunc);
-    if (!airconHumidityUnmetFile.is_open()) {
-        std::cerr << "エラー: 結果ファイルを開けません: " << airconHumidityUnmetBinPath << "\n";
-        return 1;
-    }
-    std::ofstream airconOperatingModeFile(airconOperatingModeBinPath, std::ios::out | std::ios::binary | std::ios::trunc);
-    if (!airconOperatingModeFile.is_open()) {
-        std::cerr << "エラー: 結果ファイルを開けません: " << airconOperatingModeBinPath << "\n";
-        return 1;
-    }
-    std::ofstream airconTemperatureUnmetFile(airconTemperatureUnmetBinPath, std::ios::out | std::ios::binary | std::ios::trunc);
-    if (!airconTemperatureUnmetFile.is_open()) {
-        std::cerr << "エラー: 結果ファイルを開けません: " << airconTemperatureUnmetBinPath << "\n";
-        return 1;
-    }
-    std::ofstream airconPowerFile(airconPowerBinPath, std::ios::out | std::ios::binary | std::ios::trunc);
-    if (!airconPowerFile.is_open()) {
-        std::cerr << "エラー: 結果ファイルを開けません: " << airconPowerBinPath << "\n";
-        return 1;
-    }
-    std::ofstream airconCOPFile(airconCOPBinPath, std::ios::out | std::ios::binary | std::ios::trunc);
-    if (!airconCOPFile.is_open()) {
-        std::cerr << "エラー: 結果ファイルを開けません: " << airconCOPBinPath << "\n";
-        return 1;
-    }
-
-    std::ofstream hrvSensibleHeatFile(hrvSensibleHeatBinPath, std::ios::out | std::ios::binary | std::ios::trunc);
-    if (!hrvSensibleHeatFile.is_open()) {
-        std::cerr << "エラー: 結果ファイルを開けません: " << hrvSensibleHeatBinPath << "\n";
-        return 1;
-    }
-    std::ofstream hrvLatentHeatFile(hrvLatentHeatBinPath, std::ios::out | std::ios::binary | std::ios::trunc);
-    if (!hrvLatentHeatFile.is_open()) {
-        std::cerr << "エラー: 結果ファイルを開けません: " << hrvLatentHeatBinPath << "\n";
-        return 1;
-    }
-
-    // ofstream の既定バッファを使う。open 後の pubsetbuf は
-    // libstdc++ では効果がなく、ファイルごとの 1 MiB 配列が残るだけだった。
 
     InputData inputData;
     std::string err;
@@ -920,39 +720,7 @@ int runVtsimnxSolverApp(const char* inputPath, const char* outputPath) {
     std::ostream& logs = (requestedVerbosity <= 0) ? g_null_stream : static_cast<std::ostream&>(logFile);
     writeLog(logs, "入力JSONを読み込みました。");
 
-    OutputFiles outFiles{
-        ventPressureFile,
-        ventFlowRateFile,
-        thermalTemperatureFile,
-        thermalTemperatureCapacityFile,
-        thermalTemperatureLayerFile,
-        humidityXFile,
-        humidityFluxFile,
-        concentrationCFile,
-        concentrationFluxFile,
-        thermalHeatRateAdvectionFile,
-        thermalHeatRateHeatGenerationFile,
-        thermalHeatRateSolarGainFile,
-        thermalHeatRateNocturnalLossFile,
-        thermalHeatRateConvectionFile,
-        thermalHeatRateConductionFile,
-        thermalHeatRateRadiationFile,
-        thermalHeatRateCapacityFile,
-        airconSensibleHeatFile,
-        airconLatentHeatFile,
-        airconReheatFile,
-        airconRoomRHFile,
-        airconHumidityUnmetFile,
-        airconOperatingModeFile,
-        airconTemperatureUnmetFile,
-        airconPowerFile,
-        airconCOPFile,
-        hrvSensibleHeatFile,
-        hrvLatentHeatFile,
-    };
-
     // パーサの検証より前に開くため、明示 "volume" だけ除外する（キーなしは mass）。
-    const std::string ventMassFlowRateBinName = "vent.mass_flow_rate.f32.bin";
     bool ventMassFlowRateRequested = true;
     if (inputData.inputJson.contains("simulation") && inputData.inputJson["simulation"].is_object()) {
         const auto& sim = inputData.inputJson["simulation"];
@@ -962,16 +730,7 @@ int runVtsimnxSolverApp(const char* inputPath, const char* outputPath) {
             ventMassFlowRateRequested = false;
         }
     }
-    std::ofstream ventMassFlowRateFile;
-    if (ventMassFlowRateRequested) {
-        const std::filesystem::path ventMassFlowRateBinPath = artifactDirPath / ventMassFlowRateBinName;
-        ventMassFlowRateFile.open(ventMassFlowRateBinPath, std::ios::out | std::ios::binary | std::ios::trunc);
-        if (!ventMassFlowRateFile.is_open()) {
-            std::cerr << "エラー: 結果ファイルを開けません: " << ventMassFlowRateBinPath << "\n";
-            return 1;
-        }
-        outFiles.ventMassFlowRateFile = &ventMassFlowRateFile;
-    }
+    if (ventMassFlowRateRequested && !openOutput(outFiles, artifactDirPath, kMassFlow)) return 1;
 
     auto simStart = std::chrono::steady_clock::now();
     std::string errorCode;
@@ -992,74 +751,16 @@ int runVtsimnxSolverApp(const char* inputPath, const char* outputPath) {
 
     {
         simulation::data_profile::Timer dataTimer(simulation::data_profile::Phase::CloseFiles);
-        airconCOPFile.close();
-        hrvLatentHeatFile.close();
-        hrvSensibleHeatFile.close();
-        airconPowerFile.close();
-        airconLatentHeatFile.close();
-        airconReheatFile.close();
-        airconRoomRHFile.close();
-        airconHumidityUnmetFile.close();
-        airconOperatingModeFile.close();
-        airconTemperatureUnmetFile.close();
-        airconSensibleHeatFile.close();
-        thermalHeatRateCapacityFile.close();
-        thermalHeatRateRadiationFile.close();
-        thermalHeatRateConductionFile.close();
-        thermalHeatRateConvectionFile.close();
-        thermalHeatRateNocturnalLossFile.close();
-        thermalHeatRateSolarGainFile.close();
-        thermalHeatRateHeatGenerationFile.close();
-        thermalHeatRateAdvectionFile.close();
-        thermalTemperatureFile.close();
-        thermalTemperatureLayerFile.close();
-        thermalTemperatureCapacityFile.close();
-        humidityXFile.close();
-        humidityFluxFile.close();
-        concentrationCFile.close();
-        concentrationFluxFile.close();
-        ventFlowRateFile.close();
-        if (ventMassFlowRateFile.is_open()) ventMassFlowRateFile.close();
-        ventPressureFile.close();
+        for (const auto& spec : kOutputs) (outFiles.*spec.stream).close();
+        if (outFiles.ventMassFlowRateFile.is_open()) outFiles.ventMassFlowRateFile.close();
         logFile.close();
     }
     simulation::data_profile::append(timings);
 
     if (simulationSuccess) {
-        std::map<std::string, std::string> resultFiles = {
-            {"schema", schemaFileName},
-            {"vent_pressure", ventPressureBinName},
-            {"vent_flow_rate", ventFlowRateBinName},
-            {"thermal_temperature", thermalTemperatureBinName},
-            {"thermal_temperature_capacity", thermalTemperatureCapacityBinName},
-            {"thermal_temperature_layer", thermalTemperatureLayerBinName},
-            {"humidity_x", humidityXBinName},
-            {"humidity_flux", humidityFluxBinName},
-            {"concentration_c", concentrationCBinName},
-            {"concentration_flux", concentrationFluxBinName},
-            {"thermal_heat_rate_advection", thermalHeatRateAdvectionBinName},
-            {"thermal_heat_rate_heat_generation", thermalHeatRateHeatGenerationBinName},
-            {"thermal_heat_rate_solar_gain", thermalHeatRateSolarGainBinName},
-            {"thermal_heat_rate_nocturnal_loss", thermalHeatRateNocturnalLossBinName},
-            {"thermal_heat_rate_convection", thermalHeatRateConvectionBinName},
-            {"thermal_heat_rate_conduction", thermalHeatRateConductionBinName},
-            {"thermal_heat_rate_radiation", thermalHeatRateRadiationBinName},
-            {"thermal_heat_rate_capacity", thermalHeatRateCapacityBinName},
-            {"aircon_sensible_heat", airconSensibleHeatBinName},
-            {"aircon_latent_heat", airconLatentHeatBinName},
-            {"aircon_reheat", airconReheatBinName},
-            {"aircon_room_rh", airconRoomRHBinName},
-            {"aircon_humidity_unmet", airconHumidityUnmetBinName},
-            {"aircon_operating_mode", airconOperatingModeBinName},
-            {"aircon_temperature_unmet", airconTemperatureUnmetBinName},
-            {"aircon_power", airconPowerBinName},
-            {"aircon_cop", airconCOPBinName},
-            {"hrv_sensible_heat", hrvSensibleHeatBinName},
-            {"hrv_latent_heat", hrvLatentHeatBinName},
-        };
-        if (ventMassFlowRateRequested) {
-            resultFiles["vent_mass_flow_rate"] = ventMassFlowRateBinName;
-        }
+        std::map<std::string, std::string> resultFiles{{"schema", schemaFileName}};
+        for (const auto& spec : kOutputs) resultFiles.emplace(spec.key, spec.filename);
+        if (ventMassFlowRateRequested) resultFiles.emplace(kMassFlow.key, kMassFlow.filename);
         if (!writeOutputData(outputPath, artifactDirName, logFileName, resultFiles, inputData.inputJson, inputData.inputLength, timings, runMetrics, supersaturation, err)) {
             std::cerr << err << "\n";
             return 1;
