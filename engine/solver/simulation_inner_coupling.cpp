@@ -554,11 +554,15 @@ bool finishCouplingTrial(InnerCouplingContext& ctx, detail::InnerCouplingState& 
         logInnerCouplingConverged(ctx.logs, logEnabled, coupledIter);
         return true;
     }
+    const bool reverse = state.history.sustainedReverseLoad(
+        coupledIter, detail::effectiveMaxCouplingIterations(ctx.constants), ctx.reverseLoad);
     if (eval.action == InnerCouplingAction::ThrowMaxIteration) {
         logInnerCouplingMaxIteration(ctx.logs, logEnabled, coupledIter, eval,
                                      state.lastLatentAppliedW, state.lastHumiditySolveStats);
-        throw Error(ErrorCode::CouplingMaxIterations,
-                    "Maximum iteration count reached: stopping after maximum iteration count");
+        const Error limit(ErrorCode::CouplingMaxIterations,
+                          "Maximum iteration count reached: stopping after maximum iteration count");
+        if (reverse) throw ReverseLoadLimit(limit);
+        throw limit;
     }
     // Local to this inner loop: retain precision until convergence, then
     // reset for the next timestep / air-conditioner control iteration.

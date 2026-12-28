@@ -52,6 +52,13 @@ private:
     ErrorCode code_;
 };
 
+// A failed ON boundary may request one free-temperature AUTO solve.
+// Preserve the original failure if that solve is not admissible.
+class ReverseLoadLimit : public Error {
+public:
+    explicit ReverseLoadLimit(const Error& limit) : Error(limit) {}
+};
+
 // Distinguish a finite trial outside the thermal domain from numerical
 // nonconvergence, while preserving the public failure code and message.
 class ThermalDomainError : public Error {

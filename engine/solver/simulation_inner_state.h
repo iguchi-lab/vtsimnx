@@ -7,6 +7,7 @@
 #include "simulation_timestep_state.h"
 
 #include <cstddef>
+#include <functional>
 #include <limits>
 
 namespace simulation::detail {
@@ -20,6 +21,18 @@ struct InnerCouplingState {
         TemperatureOscillation oscillation;
         LargeTemperatureOscillation largeOscillation;
         aircon::airflow::HeatingOutletDrift outletDrift;
+        bool previousReverseLoad = false;
+
+        // Sample only the final pair. Replacing the airflow history also
+        // invalidates the previous boundary's load.
+        bool sustainedReverseLoad(std::size_t iteration, std::size_t limit,
+                                  const std::function<bool()>& reverse) {
+            if (!reverse) return false;
+            if (iteration == limit) return previousReverseLoad && reverse();
+            previousReverseLoad = iteration + 1 == limit && reverse();
+            return false;
+        }
+
         bool humidityPending = false;
         bool dampMoistureCycle = false;
         bool reuseTransportState = false;

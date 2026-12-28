@@ -12,6 +12,7 @@
 #include "network/ventilation_network.h"
 #include "simulation_aircon_iteration.h"
 #include "simulation_error.h"
+#include "simulation_inner_state.h"
 #include "simulation_runner.h"
 #include "simulation_runtime_state.h"
 #include "types/common_types.h"
@@ -97,6 +98,64 @@ std::optional<simulation::AirconIterationAction> heatingRetryTrial(simulation::A
         ctx.aircon.restoreHumidityAirflowWarmRatios({{"warm-start", 0.9}});
         return simulation::AirconIterationAction::RecomputeForControl;
     }
+    return simulation::AirconIterationAction::Accept;
+}
+
+void testReverseDemand() {
+    using namespace aircon::onoff;
+    using Mode = AirconRequestedMode;
+    const auto reverse = [](Mode mode, double load, double flow = .2, bool limited = false) {
+        return reverseSetpointDemand(mode, true, load,
+            buildRequiredHeatTrust(22., 22., 22., .05, limited, flow));
+    };
+    expectTrue(reverse(Mode::Heating, -2.) && reverse(Mode::Cooling, 2.), "both reversed loads");
+    for (double q : {-500., 0., .01, kLoadDeadbandW, std::numeric_limits<double>::infinity(),
+                     std::numeric_limits<double>::quiet_NaN()})
+        expectTrue(!reverse(Mode::Cooling, q), "cooling, negligible or invalid load");
+    expectTrue(!reverse(Mode::Cooling, 2., -1.) && !reverse(Mode::Cooling, 2., 0.) &&
+               !reverse(Mode::Heating, -2., .2, true) && !reverse(Mode::Off, 2.), "untrusted load");
+
+    using simulation::detail::singleUntimedAuto;
+    SimulationConstants c{};
+    expectTrue(singleUntimedAuto(c,1,1) && !singleUntimedAuto(c,0,1) &&
+               !singleUntimedAuto(c,1,2) && !singleUntimedAuto(c,2,2), "exclude fixed and multi-unit control");
+    c.airconControlIntervalTimesteps = 2;
+    expectTrue(!singleUntimedAuto(c,1,1), "respect control interval");
+    c.airconControlIntervalTimesteps = 0;
+    c.airconMinOnTimesteps = 1;
+    expectTrue(!singleUntimedAuto(c,1,1), "respect minimum on time");
+    c.airconMinOnTimesteps = 0;
+    c.airconMinOffTimesteps = 1;
+    expectTrue(!singleUntimedAuto(c,1,1), "respect minimum off time");
+
+    simulation::detail::InnerCouplingState trial;
+    auto sample = [&](int i, bool value) {
+        return trial.history.sustainedReverseLoad(i, 3, [=] { return value; });
+    };
+    expectTrue(!sample(1,true) && !sample(2,false) && !sample(3,true), "isolated reversal");
+    expectTrue(!sample(2,true) && !sample(3,false), "real demand restored");
+    sample(2,true);
+    trial.resetForAirflowRetry(false);
+    expectTrue(!sample(3,true), "airflow retry invalidates history");
+    expectTrue(!sample(2,true) && sample(3,true), "consecutive reversal at limit");
+}
+
+enum class FreeResponse { Inside, Restart, Failed };
+FreeResponse response;
+int trials;
+std::optional<simulation::AirconIterationAction> reverseTrial(simulation::AirconIterationContext& ctx) {
+    auto& room = ctx.thermal.getNode("ROOM");
+    auto& unit = ctx.thermal.getNode("AC");
+    ++trials;
+    if (unit.current_mode != AirconRequestedMode::Off) {
+        room.current_x = .04;
+        throw simulation::ReverseLoadLimit(simulation::Error(
+            simulation::ErrorCode::CouplingMaxIterations, "original ON failure"));
+    }
+    expectTrue(!unit.on && room.current_x == .005, "free response starts from initial state");
+    if (response == FreeResponse::Failed)
+        throw simulation::ThermalDomainError("failed free response");
+    room.current_t = response == FreeResponse::Restart ? 30. : 23.;
     return simulation::AirconIterationAction::Accept;
 }
 
@@ -313,6 +372,36 @@ void testHeatingRestartRetry(SimulationConstants constants) {
                metrics.offOutletRetryAccepted == 1 &&
                ductUnit.current_mode == AirconRequestedMode::Cooling && !ductUnit.on,
                "an opposite high-temperature outlet in cooling gets the same bounded OFF retry");
+
+    simulation::test_hooks::ScopedAirconIterationOverride reverseHook(reverseTrial);
+    ductUnit.auto_setpoints.emplace(20., 27.);
+    for (auto scenario : {FreeResponse::Failed, FreeResponse::Restart, FreeResponse::Inside}) {
+        for (int budget : {1, 2}) {
+            constants.maxAirconControlIterations = budget;
+            ductUnit.current_mode = AirconRequestedMode::Auto;
+            ductUnit.on = true;
+            thermal.getNode("ROOM").current_t = 27.;
+            thermal.getNode("ROOM").current_x = .005;
+            response = scenario;
+            trials = 0;
+            bool original = false;
+            try {
+                run();
+            } catch (const simulation::Error& e) {
+                original = e.code() == simulation::ErrorCode::CouplingMaxIterations &&
+                           std::string(e.what()) == "original ON failure";
+            }
+            expectTrue(trials == budget, "free solve uses existing AUTO budget");
+            if (budget == 2 && scenario == FreeResponse::Inside) {
+                expectTrue(!original && !ductUnit.on && thermal.getNode("ROOM").current_t == 23.,
+                           "accepted free response");
+            } else {
+                expectTrue(original && ductUnit.on && ductUnit.current_mode == AirconRequestedMode::Auto &&
+                           thermal.getNode("ROOM").current_t == 27. && thermal.getNode("ROOM").current_x == .005,
+                           "failed or restarting free response restores original state and error");
+            }
+        }
+    }
 }
 
 std::optional<simulation::AirconIterationAction> acceptImmediately(simulation::AirconIterationContext&) {
@@ -358,6 +447,7 @@ void testAcceptedStateLoggedOncePerTimestep(SimulationConstants constants) {
 } // namespace
 
 int main() {
+    testReverseDemand();
     testRetryStateRoundTrip();
     {
         ArtifactIO::OutputSchema schema;

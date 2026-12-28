@@ -166,6 +166,11 @@ bool shouldUseRequiredHeat(bool currentlyOn,
                            double requiredHeatW,
                            const RequiredHeatTrust& trust);
 
+// A failed setpoint trial can only be discarded for a trustworthy load
+// outside the normal ON/OFF deadband, in the opposite direction.
+bool reverseSetpointDemand(AirconRequestedMode mode, bool on, double requiredHeatW,
+                           const RequiredHeatTrust& trust);
+
 // 同符号の小負荷だけ最低能力ホールドする（風量下限・Qreq 上書き用。ON/OFF 判定では使わない）。
 // 入る: |Qreq| <= minProcess * kMinProcessHoldRatio（かつデッドバンド超）
 // 維持: previouslyHeld なら同符号でデッドバンド超なら |Qreq| の大きさによらず維持
