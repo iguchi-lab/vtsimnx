@@ -165,7 +165,106 @@ struct NewtonProfile {
     }
 };
 
-struct Model {
+// Linear moisture elimination is an optional block of this same Newton
+// model, not an independently assembled heat or pressure solver.
+struct ReducedHumidity {
+    std::unique_ptr<HumidityNetwork> scratch;
+    HumidityNetwork& network;
+    HumidityNetworkTerms& terms;
+    std::vector<double>& base; // fixed boundary values shared by all candidates of this trial
+    std::vector<double> storage;
+    std::vector<unsigned char> mixing;
+    double dt, tolerance;
+    bool densityDependent;
+    const std::vector<double>* appliedPhaseHeat = nullptr;
+    ConstNodeStateView view;
+    ReducedHumidity(ThermalNetwork& thermal, const SimulationConstants& constants,
+                    HumidityNetwork* existing)
+        : scratch(existing ? nullptr : std::make_unique<HumidityNetwork>()),
+          network(existing ? *existing : *scratch), terms(network.termsBuffer()),
+          base(network.humiditySolverContext().xIterate),
+          dt(constants.timestep), tolerance(constants.humiditySolverTolerance),
+          densityDependent(constants.ventilationMoistDensity), view(static_cast<const ThermalNetwork&>(thermal).nodeStateView()) {}
+
+    // Only physical water balances receive transport forcing. Boundary
+    // and held rows have their own constraint derivatives.
+    int transportRow(Vertex v) const {
+        const auto& ctx=network.humiditySolverContext();
+        return terms.boundaryMix.count(v) || ctx.fixedHumidityVertices.count(v)
+            ? -1 : ctx.rowIndex(v);
+    }
+};
+
+struct Recovery {
+    Vertex target, inlet, other, reverseInlet;
+    double eta, etaX;
+    Vertex supply;
+    bool exhaust;
+    using Terms = std::vector<std::pair<std::size_t,double>>;
+    Terms own, opposite;
+};
+Recovery::Terms recoveryTerms(const Graph& vg, const std::string& from, const std::string& to) {
+    Recovery::Terms terms;
+    std::size_t k = 0;
+    for (auto e : vg.edges()) {
+        const auto& a = vg[vg.source(e)].key;
+        const auto& b = vg[vg.target(e)].key;
+        if (a == from && b == to) terms.emplace_back(k,1.);
+        else if (a == to && b == from) terms.emplace_back(k,-1.);
+        ++k;
+    }
+    return terms;
+}
+
+static double mass(const Recovery::Terms& terms, const Evaluation& ev) {
+    double m = 0.;
+    for (const auto& [k,sign] : terms) m += sign * ev.flows[k].mass;
+    return m;
+}
+
+bool bindRecovery(const Graph& vg, const Graph& tg, const ThermalNetwork& net,
+                  Vertex v, bool withWater, std::vector<bool>& extra, std::vector<Recovery>& recovery) {
+    const auto& keys = net.getKeyToVertex();
+    const auto& unit = tg[v];
+    if (unit.calc_t || extra[v]) return false;
+    auto oa = keys.find(unit.outside_node), ra = keys.find(unit.in_node);
+    if (oa == keys.end() || ra == keys.end()) return false;
+    const auto params = hrv::readParams(unit);
+    extra[v] = true;
+    auto sa = keys.find(unit.set_node);
+    auto exhaustOut = keys.find(params.exhaust_out);
+    if (sa == keys.end()) sa = ra;
+    if (exhaustOut == keys.end()) exhaustOut = oa;
+    auto supplyTerms = recoveryTerms(vg, unit.outside_node,unit.key);
+    auto exhaustTerms = recoveryTerms(vg, unit.in_node,params.exhaust_node);
+    if (withWater && params.exhaust_node.empty()) return false;
+    recovery.push_back({v,oa->second,ra->second,sa->second,params.eta_t,params.eta_x,v,false,supplyTerms,exhaustTerms});
+    if (!params.exhaust_node.empty()) {
+        auto ea = keys.find(params.exhaust_node);
+        if (ea == keys.end() || extra[ea->second] || tg[ea->second].calc_t) return false;
+        extra[ea->second] = true;
+        recovery.push_back({ea->second,ra->second,oa->second,exhaustOut->second,
+                            params.eta_t,params.eta_x,v,true,exhaustTerms,supplyTerms});
+    }
+    return true;
+}
+
+struct RecoveryEquation {
+    double residual;
+    hrv::AirState dDry, dOutlet;
+};
+static RecoveryEquation wetEquation(hrv::AirState dry, hrv::AirState outlet, bool wet) {
+    if (!wet) return {outlet.t-dry.t,{-1.,0.},{1.,0.}};
+    const auto e=hrv::liquidEnergyRow(dry,outlet);
+    // Fixed temperature boundary rows have units K. Use the existing
+    // reference heat capacity to express the new energy row in K too.
+    constexpr double cp=archenv::SPECIFIC_HEAT_AIR;
+    return {e.residual/cp,{e.dDry.t/cp,e.dDry.x/cp},{e.dOutlet.t/cp,e.dOutlet.x/cp}};
+}
+
+// Shared pressure/thermal Newton system. The humidity block is optional
+// for sensible heat and moist enthalpy uses the same assembly.
+struct CoupledSystem {
     const VentilationNetwork& vent;
     const Graph& vg;
     const Graph& tg;
@@ -176,67 +275,12 @@ struct Model {
         if (!saved) saved = std::make_shared<Assembly>();
         return *saved;
     }
-    // Linear moisture elimination is an optional block of this same Newton
-    // model, not an independently assembled heat or pressure solver.
-    struct ReducedHumidity {
-        std::unique_ptr<HumidityNetwork> scratch;
-        HumidityNetwork& network;
-        HumidityNetworkTerms& terms;
-        std::vector<double>& base; // fixed boundary values shared by all candidates of this trial
-        std::vector<double> storage;
-        std::vector<unsigned char> mixing;
-        double dt, tolerance;
-        bool densityDependent;
-        const std::vector<double>* appliedPhaseHeat = nullptr;
-        ConstNodeStateView view;
-        ReducedHumidity(ThermalNetwork& thermal, const SimulationConstants& constants,
-                        HumidityNetwork* existing)
-            : scratch(existing ? nullptr : std::make_unique<HumidityNetwork>()),
-              network(existing ? *existing : *scratch), terms(network.termsBuffer()),
-              base(network.humiditySolverContext().xIterate),
-              dt(constants.timestep), tolerance(constants.humiditySolverTolerance),
-              densityDependent(constants.ventilationMoistDensity), view(static_cast<const ThermalNetwork&>(thermal).nodeStateView()) {}
-
-        // Only physical water balances receive transport forcing. Boundary
-        // and held rows have their own constraint derivatives.
-        int transportRow(Vertex v) const {
-            const auto& ctx=network.humiditySolverContext();
-            return terms.boundaryMix.count(v) || ctx.fixedHumidityVertices.count(v)
-                ? -1 : ctx.rowIndex(v);
-        }
-    };
     std::unique_ptr<ReducedHumidity> water;
     thermal_moist_air::MoistAssembleContext moist;
     Assembly& plan;
     std::vector<int>& pi;
     std::vector<int>& ti;  // ventilation vertex -> independent pressure and temperature slots
     std::vector<Vertex>& vertexAtRow;
-    struct Recovery {
-        Vertex target, inlet, other, reverseInlet;
-        double eta, etaX;
-        Vertex supply;
-        bool exhaust;
-        using Terms = std::vector<std::pair<std::size_t,double>>;
-        Terms own, opposite;
-    };
-    Recovery::Terms recoveryTerms(const std::string& from, const std::string& to) const {
-        Recovery::Terms terms;
-        std::size_t k = 0;
-        for (auto e : vg.edges()) {
-            const auto& a = vg[vg.source(e)].key;
-            const auto& b = vg[vg.target(e)].key;
-            if (a == from && b == to) terms.emplace_back(k,1.);
-            else if (a == to && b == from) terms.emplace_back(k,-1.);
-            ++k;
-        }
-        return terms;
-    }
-
-    static double mass(const Recovery::Terms& terms, const Evaluation& ev) {
-        double m = 0.;
-        for (const auto& [k,sign] : terms) m += sign * ev.flows[k].mass;
-        return m;
-    }
     void addPressureColumns(Mat& jac, int row, std::size_t k, double factor, const Evaluation& ev) const {
         const auto [a,b] = plan.ventilationLinks[k];
         const auto& f = ev.flows[k];
@@ -373,7 +417,7 @@ struct Model {
     ThermalSolverLinearDirect::detail::LinearSystem& full;
     std::shared_ptr<ThermalSolverLinearDirect::detail::DryWallCache> cache;
 
-    Model(const VentilationNetwork& ventilation, ThermalNetwork& thermal, bool eliminateWater)
+    CoupledSystem(const VentilationNetwork& ventilation, ThermalNetwork& thermal, bool eliminateWater)
         : vent(ventilation), vg(ventilation.getGraph()), tg(thermal.getGraph()),
           plan(workspace(thermal,eliminateWater)),
           pi(plan.pi), ti(plan.ti), vertexAtRow(plan.vertexAtRow), full(plan.full) {}
@@ -744,7 +788,7 @@ struct Model {
         if (cooling) for (std::size_t k=0;k<cooling->units.size();++k) {
             const auto& unit=cooling->units[k];
             if (!unit.variableMass) continue;
-            const auto terms=recoveryTerms(tg[unit.inlet].key,tg[unit.unit].key);
+            const auto terms=recoveryTerms(vg, tg[unit.inlet].key,tg[unit.unit].key);
             if (std::abs(mass(terms,out)-unit.mass)>massTol) return false;
             addMassColumns(massDerivative,static_cast<int>(k),terms,1.,out);
         }
@@ -1037,33 +1081,13 @@ struct Model {
     bool prepareEquipment(ThermalNetwork& net, bool coupled, std::vector<bool>& extra) {
         for (auto e : vg.edges())
             if (FlowCalculation::resolveFlowLaw(vg[e]) == FlowCalculation::FlowLaw::Unknown) return false;
-        const auto& keys = net.getKeyToVertex();
         for (auto v : net.nodeGroups().air) {
             const auto& unit = tg[v];
             if (unit.type == "aircon" &&
                 (!unit.calc_t || !coupled || (water &&
                     !moistAirconTopology(v,net.directTContext().topology.incidentEdges[v])))) return false;
             if (unit.type != "hrv") continue;
-            if (!coupled || unit.calc_t || extra[v]) return false;
-            auto oa = keys.find(unit.outside_node), ra = keys.find(unit.in_node);
-            if (oa == keys.end() || ra == keys.end()) return false;
-            const auto params = hrv::readParams(unit);
-            extra[v] = true;
-            auto sa = keys.find(unit.set_node);
-            auto exhaustOut = keys.find(params.exhaust_out);
-            if (sa == keys.end()) sa = ra;
-            if (exhaustOut == keys.end()) exhaustOut = oa;
-            auto supplyTerms = recoveryTerms(unit.outside_node,unit.key);
-            auto exhaustTerms = recoveryTerms(unit.in_node,params.exhaust_node);
-            if (water && params.exhaust_node.empty()) return false;
-            recovery.push_back({v,oa->second,ra->second,sa->second,params.eta_t,params.eta_x,v,false,supplyTerms,exhaustTerms});
-            if (!params.exhaust_node.empty()) {
-                auto ea = keys.find(params.exhaust_node);
-                if (ea == keys.end() || extra[ea->second] || tg[ea->second].calc_t) return false;
-                extra[ea->second] = true;
-                recovery.push_back({ea->second,ra->second,oa->second,exhaustOut->second,
-                                    params.eta_t,params.eta_x,v,true,exhaustTerms,supplyTerms});
-            }
+            if (!coupled || !bindRecovery(vg, tg, net, v, water != nullptr, extra, recovery)) return false;
         }
         for (const auto& r : recovery)
             if (extra[r.inlet] || extra[r.other] || extra[r.reverseInlet]) return false;
@@ -1341,19 +1365,6 @@ struct Model {
                (ev.wetRecovery[k] || ev.wetRecovery[k^1u]);
     }
 
-    struct RecoveryEquation {
-        double residual;
-        hrv::AirState dDry, dOutlet;
-    };
-    static RecoveryEquation wetEquation(hrv::AirState dry, hrv::AirState outlet, bool wet) {
-        if (!wet) return {outlet.t-dry.t,{-1.,0.},{1.,0.}};
-        const auto e=hrv::liquidEnergyRow(dry,outlet);
-        // Fixed temperature boundary rows have units K. Use the existing
-        // reference heat capacity to express the new energy row in K too.
-        constexpr double cp=archenv::SPECIFIC_HEAT_AIR;
-        return {e.residual/cp,{e.dDry.t/cp,e.dDry.x/cp},{e.dOutlet.t/cp,e.dOutlet.x/cp}};
-    }
-
     void addWetRecoveryRow(const Vec& y, Evaluation& out, const Mat* sensitivity,
                            std::size_t k) const {
         const auto& r=recovery[k];
@@ -1585,7 +1596,7 @@ Vec newtonStep(const Evaluation& ev, int size) {
 }
 
 template<class Evaluate, class Accept>
-bool backtrack(const Model& model, Vec& y, Evaluation& ev, const Vec& d, int size,
+bool backtrack(const CoupledSystem& model, Vec& y, Evaluation& ev, const Vec& d, int size,
                Evaluate evaluate, Accept accept) {
     for (double scale = 1.; scale >= 1./65536; scale *= 0.5) {
         Vec candidate = y;
@@ -1607,7 +1618,7 @@ bool backtrack(const Model& model, Vec& y, Evaluation& ev, const Vec& d, int siz
 
 // Restore pressure at fixed T,X before retrying the same coupled system.
 // Both initialization and recovery spend the remaining Newton budget.
-bool seedPressure(const Model& model, Vec& y, const std::vector<double>& humidity,
+bool seedPressure(const CoupledSystem& model, Vec& y, const std::vector<double>& humidity,
                   Result& result, int& iterations, int budget) {
     const int limit=std::min(32,budget);
     Vec trial=y;
@@ -1624,7 +1635,7 @@ bool seedPressure(const Model& model, Vec& y, const std::vector<double>& humidit
     return true;
 }
 
-bool improve(const Model& model, Vec& y, Evaluation& ev, Result& result, int& iteration, int budget) {
+bool improve(const CoupledSystem& model, Vec& y, Evaluation& ev, Result& result, int& iteration, int budget) {
     const int size=static_cast<int>(y.size());
     const Vec d=newtonStep(ev,size);
     if (d.size() && backtrack(model,y,ev,d,size,
@@ -1643,11 +1654,11 @@ bool improve(const Model& model, Vec& y, Evaluation& ev, Result& result, int& it
 }
 
 // A duct trial can switch between a prescribed room temperature and a
-// binding equipment capacity. All changes stay in the trial vector and Model.
+// binding equipment capacity. All changes stay in the trial vector and CoupledSystem.
 struct DuctTrial {
     enum class Action { Verify, Reevaluate, Reject };
 
-    Model& model;
+    CoupledSystem& model;
     Vec& y;
     Result& result;
     const bool refresh;
@@ -1730,7 +1741,7 @@ struct DuctTrial {
 // Short-lived view of one fully expanded candidate. Verification only reads
 // the network. A rejected direct solve must not seed the sequential fallback.
 struct TrialCandidate {
-    const Model& model;
+    const CoupledSystem& model;
     const Vec& y;
     const Evaluation& ev;
     Result& result;
@@ -1989,7 +2000,7 @@ static Result solveTrial(const TrialInputs& inputs, bool eliminateWater, int bud
     const bool coupled = method == Method::CoupledNewton;
     auto& graph = vent.getGraph();
     const bool direct = isDirectMethod(method);
-    Model model(vent,thermal,eliminateWater);
+    CoupledSystem model(vent,thermal,eliminateWater);
     if (eliminateWater && !model.prepareMoist(thermal,constants,solveDuct && refresh)) return reject("moist_ineligible");
     if (eliminateWater && !model.prepareReducedHumidity(thermal,constants,humidity,appliedPhaseHeat))
         return reject("humidity_elimination_ineligible");

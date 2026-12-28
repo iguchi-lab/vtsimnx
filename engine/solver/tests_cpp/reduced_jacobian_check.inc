@@ -1,4 +1,4 @@
-// Included in dry_coupling.cpp only for the C++ test build. Model is private
+// Included in dry_coupling.cpp only for the C++ test build. CoupledSystem is private
 // to that translation unit; do not duplicate its physics or expose it as API.
 #include "tests_cpp/reduced_jacobian_check.h"
 #include <iostream>
@@ -9,7 +9,7 @@ namespace beta_coupling::test {
 // switch a water row. Fit one slope to symmetric residual samples inside
 // the same branch, avoiding amplification of roundoff in a single pair.
 // Neither the radius nor the weights depend on the analytical column.
-static Vec pressureSlope(Model& model, Result& result, const Vec& y, Eigen::Index j,
+static Vec pressureSlope(CoupledSystem& model, Result& result, const Vec& y, Eigen::Index j,
                          const std::vector<unsigned char>& mixing) {
     const auto sample = [&](double h, Vec& delta, double& span) {
         Vec point = y;
@@ -50,7 +50,7 @@ static void checkState(VentilationNetwork& vent, ThermalNetwork& thermal,
     };
     ventilation::flow_curve::applySimulationTuning(c);
     const bool wet = c.needsCoupledHumidity();
-    Model model(vent, thermal, wet);
+    CoupledSystem model(vent, thermal, wet);
     Result result;
     require(!wet || model.prepareMoist(thermal,c), "Jacobian audit: moist model");
     require(!wet || model.prepareReducedHumidity(thermal,c,humidity,nullptr),
@@ -152,7 +152,7 @@ void checkZeroFlowWaterJacobian(VentilationNetwork& vent, ThermalNetwork& therma
         if (!ok) throw std::runtime_error(what);
     };
     ventilation::flow_curve::applySimulationTuning(c);
-    Model model(vent,thermal,true);
+    CoupledSystem model(vent,thermal,true);
     Result result;
     require(model.prepareMoist(thermal,c) &&
             model.prepareReducedHumidity(thermal,c,nullptr,nullptr) &&

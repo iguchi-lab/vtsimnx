@@ -54,7 +54,7 @@ GROUPS = (
 
 # Never record or restore arbitrary environment variables.
 BETA_KEYS = (
-    "COUPLING", "HVAC_CONSTRAINTS", "DUCT_NEWTON", "DUCT_COOLING_LIMIT",
+    "COUPLING", "MOIST_PT", "HVAC_CONSTRAINTS", "DUCT_NEWTON", "DUCT_COOLING_LIMIT",
     "DUCT_HEATING_LIMIT", "DUCT_MIN_SPEED", "DUCT_HEATING_RESTART", "DUCT_CYCLING", "COIL_MOISTURE",
     "ROOM_CONDENSATION", "DUCT_EARLY_STOP",
 )
@@ -62,10 +62,18 @@ MODES = ("0", "newton", "picard", "anderson", "newton_direct", "sequential_hvac"
          "newton_hvac", "auto_hvac")
 
 
+def allowed_modes(key: str) -> tuple[str, ...]:
+    if key == "COUPLING":
+        return MODES
+    if key == "MOIST_PT":
+        return ("0", "newton_moist_coupled")
+    return ("0", "1")
+
+
 def recorder_flags() -> str:
     statements = []
     for key in BETA_KEYS:
-        allowed = "|".join(MODES) if key == "COUPLING" else "0|1"
+        allowed = "|".join(allowed_modes(key))
         var = f'"$VTSIMNX_BETA_{key}"'
         statements.append(f"case {var} in {allowed}) echo {key}={var} ;; esac")
     return "\n".join(statements)
@@ -349,15 +357,15 @@ def compare_case(case: Path, base: Path, head: Path) -> Result:
     label = case.with_suffix(".name")
     name = label.read_text(encoding="utf-8").strip() if label.exists() else ""
     case_id = case.stem.split(".")[0] if case.suffix == ".mode" else case.stem
-    env = None
+    # A default replay must not inherit solver switches from the caller.
+    env = os.environ.copy()
+    for key in BETA_KEYS:
+        env.pop("VTSIMNX_BETA_" + key, None)
     if case.suffix == ".mode":
         flags = case.read_text(encoding="utf-8").splitlines()
-        env = os.environ.copy()
-        for key in BETA_KEYS:
-            env.pop("VTSIMNX_BETA_" + key, None)
         for option in flags:
             key, value = option.split("=", 1)
-            if key not in BETA_KEYS or value not in (MODES if key == "COUPLING" else ("0", "1")):
+            if key not in BETA_KEYS or value not in allowed_modes(key):
                 raise ValueError(f"Invalid beta option in {case.name}")
             env["VTSIMNX_BETA_" + key] = value
         case = case.with_name(case_id + ".json")

@@ -113,6 +113,27 @@ int main() {
         }
     }
 
+    // Format 5 always publishes the same binary series, including empty
+    // series. Only mass flow is omitted for explicit volume balance.
+    for (bool volume : {false, true}) {
+        auto input = cfg;
+        if (volume) input["simulation"]["ventilation_balance"] = "volume";
+        const auto path = base / (volume ? "volume.json" : "mass.json");
+        const auto output = base / (volume ? "volume-out.json" : "mass-out.json");
+        std::ofstream(path) << input.dump();
+        expectTrue(runVtsimnxSolverApp(path.c_str(), output.c_str()) == 0, "output manifest run");
+        const auto result = json::parse(readAll(output));
+        const auto dir = base / result.at("artifact_dir").get<std::string>();
+        const auto& files = result.at("result_files");
+        expectTrue(files.size() == (volume ? 29u : 30u), "manifest entry count including schema");
+        expectTrue(files.contains("vent_mass_flow_rate") == !volume, "mass manifest selection");
+        expectTrue(fs::exists(dir / "vent.mass_flow_rate.f32.bin") == !volume, "mass artifact selection");
+        for (const auto& item : files.items()) {
+            const auto name = item.value().get<std::string>();
+            expectTrue(fs::is_regular_file(dir / name), "missing artifact " + name);
+        }
+    }
+
     // A constant inlet into a room with no outlet cannot balance at any pressure.
     // Diagnostics must survive the failed timestep even with verbosity zero.
     auto badPressure = cfg;

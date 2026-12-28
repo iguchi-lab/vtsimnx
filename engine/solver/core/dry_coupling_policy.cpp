@@ -30,7 +30,7 @@ const char* passiveMode(const VentilationNetwork& vent, const ThermalNetwork& th
     return hasHumidity ? "newton_hvac" : nullptr;
 }
 
-// Model checks circulation, independent setpoint rows and physical heat limits.
+// CoupledSystem checks circulation, independent setpoint rows and physical heat limits.
 bool eligibleMoistAircon(const VertexProperties& node, bool refreshDuctLimit) {
     if (!node.calc_t || node.v != 0. || node.moisture_capacity != 0. ||
         node.control_mode != AirconControlMode::TemperaturePriority) return false;
@@ -79,7 +79,7 @@ bool eligibleMoistState(const ThermalNetwork& thermal, bool refreshDuctLimit) {
         if (node.type == "layer" && (node.calc_x || node.calc_p || node.v != 0. ||
                                      node.moisture_capacity != 0.)) return false;
     }
-    // Model checks the actual assembled row counts and independent setpoints.
+    // CoupledSystem checks the actual assembled row counts and independent setpoints.
     return true;
 }
 
