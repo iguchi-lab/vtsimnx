@@ -1,7 +1,7 @@
 #include "core/coupling_options.h"
 #include "simulation_data_profile.h"
 #include "simulation_timestep_state.h"
-#include "core/dry_coupling.h"
+#include "core/coupled_solver.h"
 
 #include "aircon/aircon_controller.h"
 #include "aircon/aircon_airflow.h"
@@ -19,7 +19,7 @@
 namespace simulation {
 namespace {
 
-using Selector = beta_coupling::AutoHvac;
+using Selector = coupled_solver::AutoHvac;
 using Bucket = Selector::State;
 
 // The preset determines the selection. Retries may change the active units
@@ -42,8 +42,8 @@ struct AutomaticSelection {
 std::optional<AutomaticSelection> selectAutomaticTrial(Context& ctx, const Selector& selector) {
     const auto& keys = ctx.aircon.getAirconKeys();
     const auto& constants = ctx.constants;
-    const beta_coupling::TrialMode mode(keys.empty() ? coupling_options::requestedMode()
-        : beta_coupling::selectedMode(ctx.ventilation, ctx.thermal, constants));
+    const coupled_solver::TrialMode mode(keys.empty() ? coupling_options::requestedMode()
+        : coupled_solver::selectedMode(ctx.ventilation, ctx.thermal, constants));
     if (!mode.automatic()) return std::nullopt;
     if (!constants.pressureCalc || !constants.temperatureCalc || constants.moistEnthalpyEnabled)
         return AutomaticSelection{std::nullopt, "ineligible"};

@@ -1,7 +1,7 @@
 // Small coupled experiment for #418. It never selects a production solver.
 // One or two rooms in series between pressure boundaries. Air and hygroscopic
 // material use the same backward-Euler history throughout the outer iteration.
-#include "core/dry_coupling.h"
+#include "core/coupled_solver.h"
 #include "core/humidity/humidity_coupling.h"
 #include "core/humidity/material_phase.h"
 #include "core/thermal/moist_transport_jacobian.h"
@@ -46,7 +46,7 @@ struct State {
 
 struct Branch {
     int a, b;
-    beta_coupling::Flow f;
+    coupled_solver::Flow f;
 };
 
 // Rooms occupy 0..n-1. n and n+1 are fixed boundaries, followed by materials.
@@ -61,7 +61,7 @@ std::vector<Branch> flows(const Case& c, const State& s) {
     for (int k = 0; k <= n; ++k) {
         const int a = k == 0 ? n : k-1, b = k == n ? n+1 : k;
         edge.h_from = edge.h_to = 0.4 + 0.4*k;
-        auto f = beta_coupling::branchFlow(edge,s.p[a],s.p[b],s.t[a],s.t[b],s.x[a],s.x[b]);
+        auto f = coupled_solver::branchFlow(edge,s.p[a],s.p[b],s.t[a],s.t[b],s.x[a],s.x[b]);
         require(c.direction*f.mass > 0., "unexpected flow reversal");
         result.push_back({a,b,f});
     }

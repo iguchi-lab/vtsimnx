@@ -4,7 +4,7 @@
 #include <array>
 #include <cstddef>
 
-namespace beta_coupling {
+namespace coupled_solver {
 
 // Base decisions on the simulated state, never elapsed wall time. Active ducts
 // need ordinary airflow trials unless the joint fan solve is enabled.
@@ -47,4 +47,4 @@ private:
     std::array<History,4> histories{};
 };
 
-} // namespace beta_coupling
+} // namespace coupled_solver

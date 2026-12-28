@@ -197,5 +197,5 @@ $J$ が[特異](00_basics.md#5-答えが決まらない行列)だと更新量が
 | 内容 | 場所 |
 |---|---|
 | 圧力だけの計算 | [`pressure_newton.cpp`](../../engine/solver/core/ventilation/pressure_newton.cpp) `PressureNewtonCache::solve` |
-| 同時求解の反復 | [`dry_coupling.cpp`](../../engine/solver/core/dry_coupling.cpp) `solveTrial`、`improve`（直線探索）、`newtonStep`（LU 分解） |
+| 同時求解の反復 | [`coupled_solver.cpp`](../../engine/solver/core/coupled_solver.cpp) `solveTrial`、`improve`（直線探索）、`newtonStep`（LU 分解） |
 | 候補の検査 | 同 `Model::checkFull`、`TrialCandidate::verifyDirect` |

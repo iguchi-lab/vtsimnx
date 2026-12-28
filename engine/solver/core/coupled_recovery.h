@@ -4,7 +4,7 @@
 #include "aircon/aircon_saturation.h"
 #include "hrv/hrv_controller.h"
 
-namespace beta_coupling {
+namespace coupled_solver {
 namespace {
 
 struct Recovery {
@@ -275,4 +275,4 @@ struct RecoveryRows {
 };
 
 } // namespace
-} // namespace beta_coupling
+} // namespace coupled_solver

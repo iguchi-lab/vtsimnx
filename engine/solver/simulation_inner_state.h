@@ -2,7 +2,7 @@
 
 #include "aircon/aircon_airflow.h"
 #include "core/humidity/humidity_solver.h"
-#include "core/dry_coupling.h"
+#include "core/coupled_solver.h"
 #include "simulation_runner_helpers.h"
 #include "simulation_timestep_state.h"
 
@@ -64,7 +64,7 @@ struct InnerCouplingState {
 
     // Only an exact moist trial may skip transport during a mandatory
     // repeat. Automatic PT can reuse the downstream water solve's decision.
-    void scheduleNextTrial(beta_coupling::TrialMode mode, bool solved, bool exactRepeat) {
+    void scheduleNextTrial(coupled_solver::TrialMode mode, bool solved, bool exactRepeat) {
         if (!canRetryNewton(solved)) return;
         if (mode.moist() && exactRepeat) history.reuseTransportState = true;
         else if (mode.moist() || (mode.automatic() && !history.reuseTransportState))

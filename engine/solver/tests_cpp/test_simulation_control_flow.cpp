@@ -105,7 +105,7 @@ void testAirflowRetryState() {
     expectTrue(state.takeNewtonTrial() && !state.takeNewtonTrial() && !state.solveDuct &&
                state.coupledIter == 7, "new fan boundary retries fixed fan once within budget");
 
-    const beta_coupling::TrialMode moist("newton_moist_coupled"), automatic("auto_hvac");
+    const coupled_solver::TrialMode moist("newton_moist_coupled"), automatic("auto_hvac");
     state.scheduleNextTrial(moist, true, true);
     expectTrue(h.reuseTransportState && !state.takeNewtonTrial(), "exact mandatory PTX repeat");
     state.scheduleNextTrial(automatic, true, false);

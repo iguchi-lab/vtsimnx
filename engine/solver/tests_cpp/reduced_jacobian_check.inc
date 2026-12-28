@@ -1,10 +1,10 @@
-// Included in dry_coupling.cpp only for the C++ test build. CoupledSystem is private
+// Included in coupled_solver.cpp only for the C++ test build. CoupledSystem is private
 // to that translation unit; do not duplicate its physics or expose it as API.
 #include "tests_cpp/reduced_jacobian_check.h"
 #include <iostream>
 #include <stdexcept>
 
-namespace beta_coupling::test {
+namespace coupled_solver::test {
 // Near air balance a pressure perturbation of only a few nanopa may
 // switch a water row. Fit one slope to symmetric residual samples inside
 // the same branch, avoiding amplification of roundoff in a single pair.

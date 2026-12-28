@@ -10,7 +10,7 @@ import re
 import pytest
 
 ENGINE = Path(__file__).resolve().parents[1]
-DRY = "core/dry_coupling.cpp"
+COUPLED = "core/coupled_solver.cpp"
 AC = "aircon/aircon_controller.cpp"
 ONOFF = "aircon/aircon_onoff.cpp"
 INNER = "simulation_inner_coupling.cpp"
@@ -26,8 +26,8 @@ LATENT = "aircon/aircon_latent.cpp"
 LIMITS = [
     ("app/vtsimnx_app.cpp", "int runVtsimnxSolverApp", 25, 4),
     ("aircon/aircon_power.cpp", "AirconController::estimatePowerAndCOPForAircon", 55, 3),
-    (DRY, "bool prepareEquipment", 16, 2),
-    (DRY, "bool bindDuct", 5, 2),
+    (COUPLED, "bool prepareEquipment", 16, 2),
+    (COUPLED, "bool bindDuct", 5, 2),
     ("core/coupled_duct.h", "std::optional<Duct> selectDuct", 34, 2),
     (FLOW, "ratedIntakeIndex", 10, 2),
     (FLOW, "designFlowM3s", 6, 1),
@@ -37,15 +37,15 @@ LIMITS = [
     ("simulation_timestep_state.cpp", "void advanceTimestep", 15, 3),
     ("simulation_timestep_state.cpp", "selectAutomaticTrial", 14, 3),
     ("simulation_timestep_state.cpp", "void finish", 4, 1),
-    (DRY, "bool solveCoolingRows", 4, 2),
-    (DRY, "DensityStep resolveDensity", 17, 2),
-    (DRY, "bool restoreReducedHumidity", 21, 3),
-    (DRY, "bool waterResponse", 19, 3),
+    (COUPLED, "bool solveCoolingRows", 4, 2),
+    (COUPLED, "DensityStep resolveDensity", 17, 2),
+    (COUPLED, "bool restoreReducedHumidity", 21, 3),
+    (COUPLED, "bool waterResponse", 19, 3),
     # Assembly and postprocessing phases: keep responsibility boundaries small.
-    ("core/dry_coupling.cpp", "bool rebuild", 8, 3),
-    ("core/dry_coupling.cpp", "bool indexAssembly", 10, 2),
-    ("core/dry_coupling.cpp", "bool initializeAssemblyRows", 11, 2),
-    ("core/dry_coupling.cpp", "bool assembleHeatEdges", 18, 5),
+    ("core/coupled_solver.cpp", "bool rebuild", 8, 3),
+    ("core/coupled_solver.cpp", "bool indexAssembly", 10, 2),
+    ("core/coupled_solver.cpp", "bool initializeAssemblyRows", 11, 2),
+    ("core/coupled_solver.cpp", "bool assembleHeatEdges", 18, 5),
     ("core/humidity/room_condensation.h", "bool advance", 4, 1),
     ("core/humidity/room_condensation.h", "std::vector<Drain*> collectActiveDrains", 5, 2),
     ("core/humidity/room_condensation.h", "static double initialRelaxation", 2, 2),
@@ -76,18 +76,18 @@ LIMITS = [
     ("core/thermal/thermal_direct_postprocess.cpp", "std::pair<double, double> summarizeBalances", 5, 2),
     ("core/thermal/thermal_direct_postprocess.cpp", "double requiredSensibleLoad", 7, 2),
     ("core/thermal/thermal_direct_postprocess.cpp", "void updateAirconLoads", 4, 2),
-    (DRY, "Evaluation evaluate", 6, 3),
+    (COUPLED, "Evaluation evaluate", 6, 3),
     ("core/coupled_balance.h", "bool evaluateFlows", 14, 4),
     ("core/coupled_balance.h", "static bool validWaterFlow", 10, 1),
-    (DRY, "bool assembleTransport", 7, 2),
-    (DRY, "static Result solveTrial", 40, 4),
-    (DRY, "static Result solveWithHumidityPolicy", 14, 2),
-    (DRY, "bool tryPrediction", 26, 3),
-    (DRY, "bool addCoilConstraint", 13, 4),
-    (DRY, "bool evaluateDuctFan", 4, 2),
-    (DRY, "bool verifyDirect", 21, 3),
-    (DRY, "bool commitDirect", 13, 2),
-    (DRY, "Action check", 18, 4),
+    (COUPLED, "bool assembleTransport", 7, 2),
+    (COUPLED, "static Result solveTrial", 40, 4),
+    (COUPLED, "static Result solveWithHumidityPolicy", 14, 2),
+    (COUPLED, "bool tryPrediction", 26, 3),
+    (COUPLED, "bool addCoilConstraint", 13, 4),
+    (COUPLED, "bool evaluateDuctFan", 4, 2),
+    (COUPLED, "bool verifyDirect", 21, 3),
+    (COUPLED, "bool commitDirect", 13, 2),
+    (COUPLED, "Action check", 18, 4),
     (AC, "AirconController::collectAirconDataValues", 3, 1),
     (AC, "AirconController::tryCollectAirconDataValues", 15, 3),
     (AC, "AirconController::collectHeatOutputs", 4, 3),

@@ -3,7 +3,7 @@
 #include <optional>
 #include <string_view>
 
-namespace beta_coupling {
+namespace coupled_solver {
 
 enum class Method { Newton, DirectNewton, CoupledNewton };
 
@@ -38,4 +38,4 @@ struct TrialMode {
     }
 };
 
-} // namespace beta_coupling
+} // namespace coupled_solver

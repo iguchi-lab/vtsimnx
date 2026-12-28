@@ -25,7 +25,7 @@
 | 三 | [ビルダー入力](../../engine/docs/builder_json.md) | [parsers](../../engine/app/builder/parsers.py)、[validate](../../engine/app/builder/validate.py) | 必須性、既定値、範囲、時系列条件 |
 | 四 | [ビルダー入力](../../engine/docs/builder_json.md) | [builder](../../engine/app/builder) | 正確な処理順、生成・削除・補正、変換前後の対応 |
 | 五 | [計算概略](../../engine/docs/simulation_overview.md) | [schemas](../../engine/app/schemas)、[C++ parser](../../engine/solver/parser) | 計算用 JSON の独立した項目表と受入条件 |
-| 六 | [計算ループ](../../engine/docs/simulation_loops.md)、[解法の自動選択](../../engine/docs/auto_hvac.md) | [連成制御](../../engine/solver/simulation_coupling_control.cpp)、[同時求解の条件](../../engine/solver/core/dry_coupling_policy.cpp) | 時間の二重進行防止、収束、状態確定 |
+| 六 | [計算ループ](../../engine/docs/simulation_loops.md)、[解法の自動選択](../../engine/docs/auto_hvac.md) | [連成制御](../../engine/solver/simulation_coupling_control.cpp)、[同時求解の条件](../../engine/solver/core/coupled_solver_policy.cpp) | 時間の二重進行防止、収束、状態確定 |
 | 七 | [物理基礎](../building_environment_engineering_basics.md) | [換気計算](../../engine/solver/core/ventilation) | 流路別の式、圧力拘束、逆流、解法 |
 | 八 | [surfaces](../surface_usage.md) | [熱計算](../../engine/solver/core/thermal) | 離散式、行列、壁体の展開、近似 |
 | 九 | [湿気回路網](../../engine/docs/moisture_network_phase1.md) | [湿気計算](../../engine/solver/core/humidity) | 水分の基準、吸放湿・結露の対応範囲、潜熱連成 |

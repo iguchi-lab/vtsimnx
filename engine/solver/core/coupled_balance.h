@@ -1,14 +1,14 @@
 #pragma once
 
-#include "core/dry_coupling.h"
-#include "core/dry_assembly.h"
+#include "core/coupled_solver.h"
+#include "core/coupled_assembly.h"
 #include "core/humidity/humidity_coupling.h"
 #include "core/humidity/material_phase.h"
 #include "aircon/aircon_latent.h"
 
-namespace beta_coupling {
+namespace coupled_solver {
 namespace {
-using Assembly = ThermalSolverLinearDirect::detail::DryAssembly;
+using Assembly = ThermalSolverLinearDirect::detail::CoupledAssembly;
 using Vec = Eigen::VectorXd;
 using Mat = Eigen::MatrixXd;
 constexpr double massTol = 1e-9, heatTol = 1e-5;
@@ -287,4 +287,4 @@ inline int heatReceiver(Vertex a, Vertex b, const Flow& f, const std::vector<int
 }
 
 } // namespace
-} // namespace beta_coupling
+} // namespace coupled_solver

@@ -8,7 +8,7 @@
 #include "aircon/hvac_options.h"
 #include "aircon/aircon_network_utils.h"
 
-namespace beta_coupling {
+namespace coupled_solver {
 namespace {
 
 struct BranchState {
@@ -117,4 +117,4 @@ inline std::optional<Duct> selectDuct(const Graph& vg, const Graph& tg, const As
 }
 
 } // namespace
-} // namespace beta_coupling
+} // namespace coupled_solver

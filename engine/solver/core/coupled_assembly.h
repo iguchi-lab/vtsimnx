@@ -8,11 +8,11 @@
 
 namespace ThermalSolverLinearDirect::detail {
 
-struct DryWallCache;
+struct CoupledWallCache;
 
 // Owned by one thermal network. Persistent matching uses indices only.
 // Rebind dynamic balance edges on every pass before using them.
-struct DryAssembly {
+struct CoupledAssembly {
     using Type = EdgeProperties::TypeCode;
     struct Link {
         Vertex a, b;
@@ -55,7 +55,7 @@ struct DryAssembly {
     // Reduced PTX only. Wall rows hold conduction alone, so their matrix and
     // factor survive while every heat edge is unchanged. Rows touching air
     // carry the current humidity and are assembled on each trial.
-    std::shared_ptr<DryWallCache> wetWalls;
+    std::shared_ptr<CoupledWallCache> wetWalls;
 
     void indexTemperatureRows(const Graph& tg, const Graph& vg, const std::vector<bool>& touchesVent) {
         row.assign(tg.vertexCount(), -1);

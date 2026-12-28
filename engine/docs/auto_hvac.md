@@ -1,6 +1,6 @@
 # 解法の自動選択
 
-> **実装説明** — 適用条件と候補の受理の規範は [仕様 第六章 §4.4](../../docs/specification/06_coupling.md#44-圧力温度湿度の同時求解)、数式は [PTX 行列](../../docs/math/03_ptx.md) です。条件の実装は `core/dry_coupling_policy.cpp` の `selectedMode`、求解は `core/dry_coupling.cpp` です。
+> **実装説明** — 適用条件と候補の受理の規範は [仕様 第六章 §4.4](../../docs/specification/06_coupling.md#44-圧力温度湿度の同時求解)、数式は [PTX 行列](../../docs/math/03_ptx.md) です。条件の実装は `core/coupled_solver_policy.cpp` の `selectedMode`、求解は `core/coupled_solver.cpp` です。
 
 圧力 P・温度 T・絶対湿度 X を同時に解くか、順に解いて反復するかを、入力の条件から選びます。解き方だけの違いで、物理式・許容値・受理検査は共通です。
 

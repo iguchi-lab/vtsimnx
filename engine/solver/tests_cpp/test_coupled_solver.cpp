@@ -1,7 +1,7 @@
-#include "core/dry_coupling.h"
+#include "core/coupled_solver.h"
 #include "reduced_jacobian_check.h"
 #include "aircon/aircon_airflow.h"
-#include "core/dry_assembly.h"
+#include "core/coupled_assembly.h"
 #include "core/humidity/humidity_coupling.h"
 #include "core/ventilation/flow_curve_runtime.h"
 #include "core/ventilation/pressure_solver.h"
@@ -17,7 +17,7 @@
 #include <stdexcept>
 
 namespace {
-using namespace beta_coupling;
+using namespace coupled_solver;
 void check(bool ok, const std::string& what) {
     if (!ok) throw std::runtime_error(what);
 }
@@ -369,7 +369,7 @@ std::array<double,4> mixed(SimulationConstants c, Method method, bool condense) 
     const double finalT = solve(false);
     check(finalT < changed,"conductance not refreshed");
     if (method==Method::DirectNewton) {
-        beta_coupling::test::checkReducedJacobian(vent,thermal,c);
+        coupled_solver::test::checkReducedJacobian(vent,thermal,c);
         const auto oldFlows = vent.collectFlowRateValues();
         const auto oldT = thermal.getNode("W").current_t;
         thermal.getNode("W").heat_source = 1e10;
@@ -762,7 +762,7 @@ void moistWallReuse(SimulationConstants c) {
               vent.getNode("A").current_p == freshVent.getNode("A").current_p &&
               actual.fullHeatResidual == reference.fullHeatResidual,"retained and fresh wet wall results"+at);
     }
-    beta_coupling::test::checkReducedJacobian(vent,thermal,c);
+    coupled_solver::test::checkReducedJacobian(vent,thermal,c);
 }
 
 // Real pressure, heat and reduced-water solver with the fan speed as
@@ -928,8 +928,8 @@ void moistDuctFan(SimulationConstants c) {
             if(x>.015) check(xi-xo>1e-6,"high-humidity cooling must condense");
         }
         if (asymmetric) {
-            beta_coupling::test::checkReducedJacobian(vent,thermal,c,true,false,&humidity);
-            beta_coupling::test::checkReducedJacobian(vent,thermal,c,true,true,&humidity);
+            coupled_solver::test::checkReducedJacobian(vent,thermal,c,true,false,&humidity);
+            coupled_solver::test::checkReducedJacobian(vent,thermal,c,true,true,&humidity);
         }
         if (asymmetric && latent == "rh95" && x == .004) {
             // A previously binding constraint must be able to release when
@@ -987,7 +987,7 @@ void zeroFlowWater(SimulationConstants c, const std::string& kind, bool isolated
     std::vector<double> history(thermal.getGraph().vertexCount());
     for (auto v : thermal.getGraph().vertices()) history[v]=thermal.getGraph()[v].current_x;
     thermal.setMoistEnthalpyHumidityXn(history);
-    beta_coupling::test::checkZeroFlowWaterJacobian(vent,thermal,c,kind,inlet.current_vol);
+    coupled_solver::test::checkZeroFlowWaterJacobian(vent,thermal,c,kind,inlet.current_vol);
 }
 
 void moistDirect(SimulationConstants c) {
@@ -1098,7 +1098,7 @@ void moistDirect(SimulationConstants c) {
         archenv::total_enthalpy_from_x(room.current_t,expectedX))+source;
     check(std::abs(residual)<1e-5,"fixed drain independent heat balance");
     check(room.current_x==.008 && a.current_x==.008,"drain trial keeps humidity uncommitted");
-    beta_coupling::test::checkReducedJacobian(vent,thermal,c,false,false,&humidity);
+    coupled_solver::test::checkReducedJacobian(vent,thermal,c,false,false,&humidity);
     workspace.roomCondensation.clear();
     thermal.getNode("A").heat_source=0.;
     auto phase=c;

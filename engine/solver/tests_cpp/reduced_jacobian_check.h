@@ -1,8 +1,8 @@
 #pragma once
 
-#include "core/dry_coupling.h"
+#include "core/coupled_solver.h"
 
-namespace beta_coupling::test {
+namespace coupled_solver::test {
 // Exercises the complete assembled residual, including eliminated water and
 // wall rows. Numerical differences are confined to the C++ test build.
 void checkReducedJacobian(VentilationNetwork& vent, ThermalNetwork& thermal,
