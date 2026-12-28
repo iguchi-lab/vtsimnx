@@ -52,30 +52,6 @@ void testCouplingDefaults() {
         if (saved[i]) setenv(names[i], saved[i]->c_str(), 1);
 }
 
-void testDuctTrialEntry() {
-    using aircon::airflow::eligibleDuctTrial;
-    VertexProperties ac{};
-    ac.model = "duct_central";
-    ac.in_node = "return";
-    ac.set_node = "living";
-    ac.control_mode = AirconControlMode::TemperaturePriority;
-    ac.current_pre_temp = ac.current_requested_pre_temp = 27.;
-    ac.aircon_control_state = AirconControlState::Off;
-    ac.on = true;
-    expectTrue(eligibleDuctTrial(ac, false, true) && !eligibleDuctTrial(ac, false, false),
-               "startup with a preset requires capacity control");
-    ac.aircon_control_state = AirconControlState::SetpointControlled;
-    expectTrue(eligibleDuctTrial(ac, false, false) && !eligibleDuctTrial(ac, true, true),
-               "ordinary setpoint is not a limit refresh");
-    ac.current_pre_temp = 28.;
-    expectTrue(!eligibleDuctTrial(ac, false, true), "do not start from an adjusted setpoint");
-    ac.aircon_control_state = AirconControlState::CapacityLimited;
-    expectTrue(eligibleDuctTrial(ac, true, true) && !eligibleDuctTrial(ac, true, false),
-               "refresh only an active capacity constraint");
-    ac.set_node = ac.in_node;
-    expectTrue(!eligibleDuctTrial(ac, true, true), "direct return is not a remote duct");
-}
-
 void testDuctSwitches() {
     using namespace aircon::airflow;
     constexpr const char* keys[] = {
@@ -299,7 +275,6 @@ void testAirflowRestoresControlRegime() {
 
 int main() {
     testCouplingDefaults();
-    testDuctTrialEntry();
     testDuctSwitches();
     {
         aircon::airflow::FanSpeedFixedPoint solver;

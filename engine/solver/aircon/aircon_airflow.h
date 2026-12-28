@@ -49,16 +49,6 @@ inline bool atRequestedSetpoint(const VertexProperties& ac) {
            ac.current_pre_temp == ac.current_requested_pre_temp;
 }
 
-// A refresh starts from an existing limit. A new trial must use the
-// requested temperature, even when applyPreset has just switched the unit on.
-inline bool eligibleDuctTrial(const VertexProperties& ac, bool refresh, bool capacityEnabled) {
-    using State = AirconControlState;
-    if (!remoteDuctTemperatureControl(ac)) return false;
-    if (refresh) return capacityEnabled && ac.aircon_control_state == State::CapacityLimited;
-    const bool starting = capacityEnabled && ac.on && ac.aircon_control_state == State::Off;
-    return (starting || ac.aircon_control_state == State::SetpointControlled) && atRequestedSetpoint(ac);
-}
-
 inline bool solvedDuctSetpoint(const VertexProperties& ac) {
     return ac.on && ac.control_mode == AirconControlMode::TemperaturePriority &&
            ac.aircon_control_state == AirconControlState::SetpointControlled &&
