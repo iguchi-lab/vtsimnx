@@ -66,10 +66,10 @@ void readNodeIdentityAndFlags(const json& nodeJson,
                               std::set<std::string>& seenKeys,
                               const input_series::SeriesTable& series) {
     // 必須/基本フィールド
-    parser_utils::requireString(nodeJson, "key", nodePrefix);
+    node.key = parser_utils::requireString(nodeJson, "key", nodePrefix);
     const auto text = [&](const char* key) { return parser_utils::getStringIfPresent(nodeJson, key, nodePrefix); };
     node.name = text("name");
-    parser_utils::requireString(nodeJson, "type", nodePrefix);
+    node.type = parser_utils::requireString(nodeJson, "type", nodePrefix);
     node.subtype = text("subtype");
     node.comment = text("comment");
     node.ref_node = text("ref_node");
@@ -77,10 +77,9 @@ void readNodeIdentityAndFlags(const json& nodeJson,
     node.set_node = text("set_node");
     node.outside_node = text("outside_node");
     node.model = text("model");
-    parser_utils::checkNumberIfPresent(nodeJson, "moisture_capacity", nodePrefix);
-    node.key = nodeJson["key"].get<std::string>();
+    if (const auto* capacity = parser_utils::optionalField<double>(nodeJson, "moisture_capacity", nodePrefix))
+        node.moisture_capacity = capacity->get<double>();
     parser_utils::registerKey(seenKeys, node.key, nodePrefix, "ノード");
-    node.type = nodeJson["type"].get<std::string>();
 
     // 計算フラグ
     node.calc_p = parser_utils::getBooleanIfPresent(nodeJson, "calc_p", nodePrefix, node.calc_p);
@@ -206,10 +205,6 @@ void readNodeEquipment(const json& nodeJson,
     if (nodeJson.contains("v")) {
         node.v = parser_utils::getNumberIfPresent(nodeJson, "v", nodePrefix, 0.0);
     }
-    if (nodeJson.contains("moisture_capacity")) {
-        node.moisture_capacity =
-            parser_utils::getNumberIfPresent(nodeJson, "moisture_capacity", nodePrefix, 0.0);
-    }
 
     // エアコン仕様原本
     if (nodeJson.contains("ac_spec")) node.ac_spec = nodeJson["ac_spec"];
@@ -256,15 +251,7 @@ void readNodeEquipment(const json& nodeJson,
                     throw std::runtime_error(nodePrefix + "." + secondsKey +
                                              " must be a finite non-negative number");
                 }
-                if (seconds == 0.0) {
-                    out = 0;
-                } else {
-                    if (!(dtSeconds > 0.0)) {
-                        throw std::runtime_error(nodePrefix + ": duration in seconds requires positive "
-                                                               "simulation.index.timestep");
-                    }
-                    out = static_cast<std::uint32_t>(std::ceil(seconds / dtSeconds));
-                }
+                out = parser_utils::durationSteps(seconds, dtSeconds, nodePrefix + ": duration");
             }
         };
         readDurationOverride("min_on_timesteps", "min_on_seconds", node.min_on_timesteps);

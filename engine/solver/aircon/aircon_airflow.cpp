@@ -238,17 +238,16 @@ bool applyDuctCentralTargetFlow(VentilationNetwork& ventNetwork,
 }
 
 bool retryHeatingFan(VentilationNetwork& ventNetwork,
-                     const Graph& thermalGraph,
+                     const ThermalNetwork& thermal,
                      double maximumTemperature,
                      HeatingFanSpeedSearch& search,
                      std::ostream& logs,
                      const std::string* driftingOutlet) {
     if (!search.ownsSpeed()) return false;
     auto& ventGraph = ventNetwork.getGraph();
-    for (auto v : thermalGraph.vertices()) {
-        const auto& node = thermalGraph[v];
-        if (node.getTypeCode() != VertexProperties::TypeCode::Aircon ||
-            !isDuctCentralModel(node) || !node.on ||
+    for (auto v : thermal.nodeGroups().aircons) {
+        const auto& node = thermal.getGraph()[v];
+        if (!isDuctCentralModel(node) || !node.on ||
             node.current_mode != AirconRequestedMode::Heating ||
             node.aircon_control_state != AirconControlState::SetpointControlled ||
             !std::isfinite(node.current_t) || (!driftingOutlet && node.current_t <= maximumTemperature) ||
@@ -292,9 +291,9 @@ std::string oppositeModeOutletAircon(const ThermalNetwork& thermal,
                                      double temperatureAbsMax) {
     const auto& graph = thermal.getGraph();
     const auto& ducts = ventilation.getGraph();
-    for (auto v : graph.vertices()) {
+    for (auto v : thermal.nodeGroups().aircons) {
         const auto& unit = graph[v];
-        if (unit.getTypeCode() != VertexProperties::TypeCode::Aircon || !unit.on ||
+        if (!unit.on ||
             (unit.current_mode != AirconRequestedMode::Heating &&
              unit.current_mode != AirconRequestedMode::Cooling) ||
             unit.control_mode != AirconControlMode::TemperaturePriority || !isDuctCentralModel(unit) ||
@@ -353,15 +352,12 @@ double fixedIntakeFlow(const Graph& vg, const VertexProperties& node) {
     return currentFlow;
 }
 
-const VertexProperties* singleSpeedTrialUnit(const Graph& thermal) {
-    const VertexProperties* unit = nullptr;
-    for (auto v : thermal.vertices()) {
-        if (thermal[v].getTypeCode() != VertexProperties::TypeCode::Aircon) continue;
-        if (unit) return nullptr;
-        unit = &thermal[v];
-    }
-    if (!unit || unit->set_node.empty() || !solvedDuctSetpoint(*unit)) return nullptr;
-    return unit;
+const VertexProperties* singleSpeedTrialUnit(const ThermalNetwork& thermal) {
+    const auto& units = thermal.nodeGroups().aircons;
+    if (units.size() != 1) return nullptr;
+    const auto& unit = thermal.getGraph()[units.front()];
+    if (unit.set_node.empty() || !solvedDuctSetpoint(unit)) return nullptr;
+    return &unit;
 }
 
 EdgeProperties* singleSpeedTrialFan(Graph& g, const VertexProperties& n) {
@@ -375,6 +371,39 @@ EdgeProperties* singleSpeedTrialFan(Graph& g, const VertexProperties& n) {
     return fan;
 }
 
+std::optional<OperationMode> predictorMode(const VertexProperties& node, const HeatingFanSpeedSearch* search) {
+    const auto requested = node.current_mode;
+    const double heat = node.required_heat_w;
+    if (!node.on || !isDuctCentralModel(node) || requested == AirconRequestedMode::Off || node.set_node.empty() ||
+        node.aircon_control_state == AirconControlState::CapacityLimited ||
+        !std::isfinite(heat) || heat == 0. || idealRoomLoadControlMode(node.control_mode))
+        return std::nullopt;
+    if (requested == AirconRequestedMode::Heating && search && search->ownsSpeed()) return std::nullopt;
+
+    // AUTO follows the signed load. A reversed explicit request belongs to ON/OFF control.
+    const auto mode = requested == AirconRequestedMode::Auto
+        ? (heat > 0. ? OperationMode::Heating : OperationMode::Cooling)
+        : operationModeFromRequested(requested);
+    if (isHeating(mode) != (heat > 0.)) return std::nullopt;
+    // Humidistat control owns cooling airflow only.
+    if (!isHeating(mode) && humidityControlMode(node.control_mode)) return std::nullopt;
+    return mode;
+}
+
+enum class FlowTrial { SpeedRoot, Predictor };
+
+std::optional<double> trialFlow(const VertexProperties& node, OperationMode mode,
+                                FlowTrial trial, bool* floor = nullptr) {
+    const double demand = std::abs(node.required_heat_w);
+    const auto basis = selectFlowHeatBasis(node, mode, demand, node.current_requested_pre_temp);
+    // The speed root requires uncapped demand. Only the safety predictor may use a capped load.
+    if (trial == FlowTrial::SpeedRoot && basis.heatW != demand) return std::nullopt;
+    const auto target = computeTargetFlowFromProcessedHeat(
+        node, mode, basis.heatW, node.vol_zero, minimumProcessHeatW(node, mode), floor);
+    if (!target || !std::isfinite(*target)) return std::nullopt;
+    return target;
+}
+
 } // namespace
 
 double minimumProcessHeatW(const VertexProperties& node, OperationMode mode) {
@@ -382,7 +411,7 @@ double minimumProcessHeatW(const VertexProperties& node, OperationMode mode) {
     return spec ? capacity::catalogueWatts(spec->getMinProcess(modeKey(mode))) : 0.;
 }
 
-bool retryCoolingFan(VentilationNetwork& ventilation, const Graph& thermal) {
+bool retryCoolingFan(VentilationNetwork& ventilation, const ThermalNetwork& thermal) {
     const auto* unit = singleSpeedTrialUnit(thermal);
     if (!unit || unit->current_mode != AirconRequestedMode::Cooling) return false;
     auto* fan = singleSpeedTrialFan(ventilation.getGraph(), *unit);
@@ -393,7 +422,7 @@ bool retryCoolingFan(VentilationNetwork& ventilation, const Graph& thermal) {
     return true;
 }
 
-bool HeatSpeedTrial::correct(VentilationNetwork& ventilation, const Graph& thermal,
+bool HeatSpeedTrial::correct(VentilationNetwork& ventilation, const ThermalNetwork& thermal,
                              HeatingFanSpeedSearch* search) {
     // Eliminate pressure and temperature at the current speed, then solve
     // s - clamp(Qreq(s)/Qrtd, floor, 1) = 0. Never accept a trial here.
@@ -412,12 +441,9 @@ bool HeatSpeedTrial::correct(VentilationNetwork& ventilation, const Graph& therm
     const auto mode = operationModeFromRequested(n.current_mode);
     const auto design = designFlowM3s(n, mode);
     if (!design) return false;
-    const auto basis = selectFlowHeatBasis(n, mode, std::abs(n.required_heat_w), n.current_requested_pre_temp);
-    if (basis.heatW != std::abs(n.required_heat_w)) return false;
-    const double minimum = minimumProcessHeatW(n, mode);
     bool floor = false;
-    const auto target = computeTargetFlowFromProcessedHeat(n, mode, basis.heatW, n.vol_zero, minimum, &floor);
-    if (!target || !std::isfinite(*target) || *target < kAbsFlowSnapM3s) return false;
+    const auto target = trialFlow(n, mode, FlowTrial::SpeedRoot, &floor);
+    if (!target || *target < kAbsFlowSnapM3s) return false;
     auto* fan = singleSpeedTrialFan(ventilation.getGraph(), n);
     if (!fan) return false;
     const double speed = fan->q_max / fan->q_max_rated;
@@ -435,42 +461,16 @@ bool HeatSpeedTrial::correct(VentilationNetwork& ventilation, const Graph& therm
 }
 
 bool increaseAirflowForCoupledSolve(VentilationNetwork& ventNetwork,
-                                       const Graph& thermalGraph,
-                                       std::ostream& logs,
-                                       bool logEnabled, HeatingFanSpeedSearch* search) {
+                                    const ThermalNetwork& thermal,
+                                    std::ostream& logs,
+                                    bool logEnabled, HeatingFanSpeedSearch* search) {
     bool updated = false;
-    for (auto v : thermalGraph.vertices()) {
-        const auto& node = thermalGraph[v];
-        if (node.getTypeCode() != VertexProperties::TypeCode::Aircon || !node.on ||
-            !isDuctCentralModel(node) || node.current_mode == AirconRequestedMode::Off ||
-            node.set_node.empty() ||
-            node.aircon_control_state == AirconControlState::CapacityLimited ||
-            !std::isfinite(node.required_heat_w) || node.required_heat_w == 0.0) {
-            continue;
-        }
-        if (search && node.current_mode == AirconRequestedMode::Heating && search->ownsSpeed()) {
-            continue;
-        }
-        const OperationMode mode =
-            node.current_mode == AirconRequestedMode::Auto
-                ? (node.required_heat_w > 0.0 ? OperationMode::Heating : OperationMode::Cooling)
-                : operationModeFromRequested(node.current_mode);
-        // Humidistat modes alter cooling only; heating still needs the same
-        // airflow recovery when its load rises from a low-speed state.
-        // ideal_room_load は機器風量を使わないので冷暖とも除外する。
-        if (idealRoomLoadControlMode(node.control_mode)) continue;
-        const bool humidityControl = humidityControlMode(node.control_mode);
-        if (!isHeating(mode) && humidityControl) continue;
-        if ((isHeating(mode) && node.required_heat_w < 0.0) ||
-            (!isHeating(mode) && node.required_heat_w > 0.0)) continue;
-        // 設定維持負荷と能力上限は通常の外側風量制御と同じ定義を使う。
-        const auto basis = selectFlowHeatBasis(node, mode,
-                                               std::abs(node.required_heat_w),
-                                               node.current_requested_pre_temp);
-        const double minProcessW = minimumProcessHeatW(node, mode);
-        const auto target = computeTargetFlowFromProcessedHeat(
-            node, mode, basis.heatW, node.vol_zero, minProcessW);
-        if (!target || !std::isfinite(*target)) continue;
+    for (auto v : thermal.nodeGroups().aircons) {
+        const auto& node = thermal.getGraph()[v];
+        const auto mode = predictorMode(node, search);
+        if (!mode) continue;
+        const auto target = trialFlow(node, *mode, FlowTrial::Predictor);
+        if (!target) continue;
         const double currentFlow = fixedIntakeFlow(ventNetwork.getGraph(), node);
         bool fanPresent = false;
         DuctCentralFlowWrite write;
@@ -480,8 +480,7 @@ bool increaseAirflowForCoupledSolve(VentilationNetwork& ventNetwork,
         write.fanPresent = &fanPresent;
         write.requireIntakeForFixedFlow = true;
         write.increaseFixedFlowAbove = currentFlow;
-        bool changed = applyDuctCentralTargetFlow(ventNetwork, node, mode, *target, write);
-        if (!changed) continue;
+        if (!applyDuctCentralTargetFlow(ventNetwork, node, *mode, *target, write)) continue;
         if (fanPresent && search && node.current_mode == AirconRequestedMode::Heating) {
             search->recordPredictorIncrease();
         }

@@ -806,9 +806,11 @@ int main() {
 
     // A provisional heating solve may need more fan speed before inner convergence.
     {
-        Graph trial;
-        auto ac = trial.addVertex(makeNode("AC", "aircon", 150.0));
-        auto& node = trial[ac];
+        ThermalNetwork trial;
+        trial.addNode(makeNode("ROOM", "normal", 20.0));
+        expectTrue(trial.nodeGroups().aircons.empty(), "no units before aircon insertion");
+        const auto ac = trial.addNode(makeNode("AC", "aircon", 150.0));
+        auto& node = trial.getGraph()[ac];
         node.on = true;
         node.model = "DUCT_CENTRAL";
         node.current_mode = AirconRequestedMode::Heating;
@@ -821,6 +823,8 @@ int main() {
             {"Q", {{"heating", {{"rtd", 7.2}}}}},
             {"V_inner", {{"heating", {{"dsgn", 0.2}}}}},
         };
+        node.ac_spec["Q"]["cooling"]["rtd"] = 6.0;
+        node.ac_spec["V_inner"]["cooling"]["dsgn"] = 0.2;
         node.initializeAirconSpec();
         VentilationNetwork vent;
         auto& vg = vent.getGraph();
@@ -958,6 +962,16 @@ int main() {
         expectTrue(!update(), "opposite load sign is left to ON/OFF control");
         node.required_heat_w = std::numeric_limits<double>::quiet_NaN();
         expectTrue(!update(), "non-finite load does not change fan");
+        node.current_mode = AirconRequestedMode::Auto;
+        node.required_heat_w = -3600.0;
+        expectTrue(update(), "AUTO negative load selects cooling");
+        expectNear(vg[edge].q_max, 0.12, 1e-12, "AUTO uses cooling rating");
+        vg[edge] = fan;
+        node.required_heat_w = 3600.0;
+        expectTrue(update(), "AUTO positive load selects heating");
+        expectNear(vg[edge].q_max, 0.1, 1e-12, "AUTO uses heating rating");
+        vg[edge] = fan;
+        node.current_mode = AirconRequestedMode::Heating;
         node.required_heat_w = 3600.0;
         node.aircon_step.aircon_min_process_hold = true;
         expectTrue(update(), "ON/OFF hold must not freeze the fan below the required load");
@@ -1077,6 +1091,12 @@ int main() {
         vg[edge].current_vol = 0.02;
         expectTrue(update(), "cooling fixed flow retries a growing negative load");
         expectNear(vg[edge].current_vol, 0.1, 1e-12, "cooling target uses load magnitude");
+        vg[edge] = fan;
+        expectTrue(aircon::airflow::retryCoolingFan(vent, trial), "one AC among normal nodes");
+        trial.addNode(makeNode("OTHER", "aircon", 25.0));
+        expectTrue(!aircon::airflow::retryCoolingFan(vent, trial), "second AC excludes single-unit retry");
+        vg[edge] = fan;
+        expectTrue(update(), "predictor still handles the active unit in a multi-unit network");
     }
 
     // DUCT_CENTRAL: in == out のループでも吹出を逆符号にしない
