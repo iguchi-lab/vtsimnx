@@ -48,7 +48,7 @@ constexpr double A_F_HEX_LARGE = 0.3;
 constexpr double A_E_HEX_LARGE = 10.6;
 
 // PMV計算用定数
-constexpr double PMV_OMEGA_DEFAULT = 0.5;
+constexpr double PMV_OMEGA_DEFAULT = 0.5; // 旧公開定数との互換用（現在の求解では未使用）
 constexpr double PMV_TOLERANCE = 1e-6;
 constexpr int PMV_MAX_ITERATIONS = 100;
 

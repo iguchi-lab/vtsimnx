@@ -36,3 +36,25 @@ def test_calc_pmv_rejects_invalid_inputs(kwargs, msg):
 
     with pytest.raises(ValueError, match=msg):
         _ = vt.calc_PMV(**base)
+
+
+@pytest.mark.parametrize(
+    "args, expected",
+    [
+        ((1.0, 0, 1.8, 28, 60, 30, .6), 1.87568909897302),
+        ((1.2, 0, 0, 26, 50, 26, 0), -0.8681858099175177),
+    ],
+)
+def test_pmv_clothing_heat_balance(args, expected):
+    # Independent bracketed root (Brent) of the existing heat-balance equation.
+    assert vt.calc_PMV(*args) == pytest.approx(expected, abs=2e-6)
+    from math import exp
+    assert vt.calc_PPD(*args) == pytest.approx(
+        100 - 95 * exp(-0.03353 * expected**4 - 0.2179 * expected**2), abs=1e-4
+    )
+
+
+@pytest.mark.parametrize("kwargs", [{"Met": float("nan")}, {"t_a": -273.0}, {"t_r": float("inf")}])
+def test_pmv_rejects_nonphysical_temperature_or_nonfinite_input(kwargs):
+    with pytest.raises(ValueError):
+        vt.calc_PMV(**kwargs)

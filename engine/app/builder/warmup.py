@@ -49,7 +49,7 @@ def _index_from_sim(sim: dict[str, Any]) -> pd.DatetimeIndex:
 def _fmt(ts: pd.Timestamp) -> str:
     ts = pd.Timestamp(ts)
     if ts.tzinfo is not None:
-        ts = ts.tz_convert(None)
+        ts = ts.tz_localize(None)
     return ts.strftime("%Y-%m-%d %H:%M:%S")
 
 

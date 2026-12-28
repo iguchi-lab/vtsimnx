@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import math
+
 from typing import Any, cast
 from app.wall_model import check_wall_fields
 
@@ -253,6 +255,12 @@ def validate_thermal_config(
         result = validate_branch_parameters(branch, THERMAL_BRANCH_TYPES, "熱ブランチ")
         if not result.is_valid:
             errors.extend(result.errors)
+            continue
+
+        conductance = branch.get("conductance")
+        if conductance is not None and (not isinstance(conductance, (int, float))
+                                        or not math.isfinite(conductance) or conductance < 0):
+            errors.append(f"熱ブランチ {branch['key']} の'conductance'は有限の非負値である必要があります")
             continue
 
         xfer = branch.get("moisture_transfer_type")

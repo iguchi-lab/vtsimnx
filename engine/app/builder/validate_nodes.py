@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from typing import Any, cast
 
+import math
+
 import numpy as np
 
 from .config_types import NodeType, NodeTypeEnum, SimConfigType
@@ -72,6 +74,11 @@ def validate_node_config(
                 warning_details=warning_details,
             )
         )
+
+        volume = node.get("v")
+        if volume is not None and (not isinstance(volume, (int, float)) or not math.isfinite(volume) or volume < 0):
+            errors.append(f"ノード {node['key']} の'v'は有限の非負値である必要があります")
+            continue
 
         # ノードタイプの既定値
         node["type"] = node.get("type", NodeTypeEnum.NORMAL)

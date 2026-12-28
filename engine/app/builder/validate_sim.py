@@ -92,6 +92,8 @@ def validate_sim_config(sim_config: dict[str, Any]) -> tuple[SimConfigType, Vali
         if name in normalized:
             sim_config[name] = normalized[name]
 
+    # Use the checked integer values, including whole-second float inputs.
+    sim_config["index"] = normalized["index"]
     index = normalized["index"]
     try:
         start = datetime.fromisoformat(index["start"].replace("Z", "+00:00"))

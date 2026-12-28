@@ -348,6 +348,16 @@ int main() {
         expectThrows([&]() { parseThermalBranches(cfg, logs, 0); }, "duplicate thermal key");
     }
 
+    {
+        std::ostringstream logs;
+        json edge = {{"key", "K"}, {"type", "conductance"}, {"source", "A"},
+                     {"target", "B"}, {"conductance", -1.}};
+        json cfg = {{"thermal_branches", json::array({edge})}};
+        expectThrows([&]() { parseThermalBranches(cfg, logs, 0); }, "negative conductance");
+        cfg["thermal_branches"][0]["conductance"] = 0.;
+        expectNear(parseThermalBranches(cfg, logs, 0).at(0).conductance, 0., 0., "zero conductance");
+    }
+
     if (g_failures == 0) {
         std::cout << "[OK] all tests passed\n";
         return 0;

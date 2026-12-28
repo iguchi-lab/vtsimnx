@@ -30,6 +30,28 @@ void expectThrows(Fn fn, const std::string& msg) {
 int main() {
     using nlohmann::json;
 
+    {
+        json cfg = {{"nodes", json::array({{{"key", "A"}, {"type", "normal"}, {"v", -1.0}}})}};
+        std::ostringstream logs;
+        expectThrows([&]() { (void)parseNodes(cfg, logs, 0); }, "negative volume");
+        cfg["nodes"][0]["v"] = 0.;
+        if (parseNodes(cfg, logs, 0).at(0).v != 0.) fail("zero volume is allowed");
+    }
+    {
+        json cfg = {{"simulation", {{"index", {{"timestep", 3600}}}}},
+                    {"nodes", json::array({{{"key", "AC"}, {"type", "aircon"},
+                                           {"mode", "HEATING"}, {"pre_temp", 20.0}}})}};
+        std::ostringstream logs;
+        auto& node = cfg["nodes"][0];
+        node["min_on_timesteps"] = 4294967297ULL;
+        expectThrows([&]() { (void)parseNodes(cfg, logs, 0); }, "oversized duration steps");
+        node.erase("min_on_timesteps");
+        node["min_on_seconds"] = 1e20;
+        expectThrows([&]() { (void)parseNodes(cfg, logs, 0); }, "oversized duration seconds");
+        node["min_on_seconds"] = 3601.;
+        if (parseNodes(cfg, logs, 0).at(0).min_on_timesteps != 2U) fail("duration rounds up");
+    }
+
     // key 必須
     {
         json cfg;

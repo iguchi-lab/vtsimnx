@@ -108,3 +108,15 @@ def test_time_axis_is_extended_without_changing_metadata():
     apply_typical_year_warmup(raw)
     assert raw["nodes"][0]["c"] == matrix[-17:] + matrix
     assert raw["thermal_branches"][0]["metadata"] == list(range(365))
+
+
+def test_warmup_keeps_jst_calendar_for_explicit_index():
+    raw = _year_raw(warmup="12-15", length=8760, timestep=3600)
+    raw["simulation"]["index"]["start"] = "2026-01-01T00:00:00+09:00"
+    raw["simulation"]["index"]["end"] = "2026-12-31T23:00:00+09:00"
+    apply_typical_year_warmup(raw)
+    sim = raw["simulation"]
+    assert sim["index"]["start"] == "2025-12-15 00:00:00"
+    assert sim["index"]["end"] == "2026-12-31 23:00:00"
+    assert sim["warmup"]["eval_start"] == "2026-01-01 00:00:00"
+    assert sim["warmup"]["steps"] == 408

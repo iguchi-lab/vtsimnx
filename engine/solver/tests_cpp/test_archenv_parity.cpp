@@ -63,6 +63,16 @@ int main() {
     if (std::round(pmv * 100.0) / 100.0 != -0.75) fail("PMV rounded != -0.75");
     if (std::round(ppd) != 17.0) fail("PPD rounded != 17");
 
+    // Formerly oscillating high-clothing/high-air-speed point and nude limit.
+    expectNear(archenv::calc_PMV(1., 0., 1.8, 28., 60., 30., 0.6),
+               1.8757269384610329, 2e-6, "PMV clothing heat balance");
+    expectNear(archenv::calc_PMV(1.2, 0., 0., 26., 50., 26., 0.),
+               -0.870846798921681, 2e-6, "PMV zero clothing");
+    const double expectedPmv = 1.8757269384610329;
+    expectNear(archenv::calc_PPD(1., 0., 1.8, 28., 60., 30., 0.6),
+               100. - 95. * std::exp(-0.03353 * std::pow(expectedPmv, 4) -
+                                      0.2179 * std::pow(expectedPmv, 2)), 2e-6, "PPD clothing heat balance");
+
     if (g_failures) {
         std::cerr << g_failures << " failure(s)\n";
         return 1;

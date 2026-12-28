@@ -2,8 +2,8 @@
 
 PMV 反復は engine/archenv（C++）と揃える:
 - max_iter = 100
-- 適応的 omega
-- 非収束時は t_cl を [-50, 100] に clamp
+- 着衣表面温度の熱収支を二分法で解く
+- 非収束時は例外（不採用の途中値を返さない）
 """
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ import numpy as np
 
 from .archenv import vapor_pressure_from_rh_pa
 
-PMV_OMEGA_DEFAULT = 0.5
+PMV_OMEGA_DEFAULT = 0.5  # 旧公開定数との互換用（現在の求解では未使用）
 PMV_TOLERANCE = 1e-6
 PMV_MAX_ITERATIONS = 100
 
@@ -53,6 +53,27 @@ def _validate_pmv_inputs(Met: float, W: float, Clo: float, h_a: float, v_a: floa
         raise ValueError("W は 0 以上である必要があります。")
 
 
+def _clothing_temperature(skin: float, I_cl: float, f_cl: float, t_a: float, t_r: float, v_a: float) -> float:
+    # Both heat transfer terms are increasing functions of t_cl. At the
+    # minimum/maximum of skin, air and radiant temperatures the residual
+    # has opposite signs (or is zero).
+    lo, hi = min(skin, t_a, t_r), max(skin, t_a, t_r)
+    if I_cl == 0 or lo == hi:
+        return skin
+    h_forced = 12.1 * math.sqrt(v_a)
+    for _ in range(PMV_MAX_ITERATIONS):
+        t_cl = lo + (hi - lo) / 2
+        h_c = max(2.38 * abs(t_cl - t_a) ** 0.25, h_forced)
+        residual = t_cl - skin + I_cl * _calc_RC(f_cl, h_c, t_cl, t_a, t_r)
+        if abs(residual) <= PMV_TOLERANCE:
+            return t_cl
+        if residual > 0:
+            hi = t_cl
+        else:
+            lo = t_cl
+    raise RuntimeError("calc_PMV: clothing temperature did not converge.")
+
+
 def calc_PMV(
     Met: float = 1.0,
     W: float = 0.0,
@@ -73,34 +94,18 @@ def calc_PMV(
       t_r: 平均放射温度 [degC]
       v_a: 気流速度 [m/s]
     """
+    for name, value in (("Met", Met), ("W", W), ("Clo", Clo), ("t_a", t_a),
+                        ("h_a", h_a), ("t_r", t_r), ("v_a", v_a)):
+        if not math.isfinite(value):
+            raise ValueError(f"{name} must be finite.")
     _validate_pmv_inputs(Met, W, Clo, h_a, v_a)
 
     M, I_cl = Met * 58.2, Clo * 0.155
     f_cl = (1.00 + 1.290 * I_cl) if I_cl < 0.078 else (1.05 + 0.645 * I_cl)
-    t_cl = t_a
-    omega = PMV_OMEGA_DEFAULT
-    converged = False
-
-    for _ in range(PMV_MAX_ITERATIONS):
-        h_c = max(2.38 * math.pow(abs(t_cl - t_a), 0.25), 12.1 * math.sqrt(v_a))
-        new_t_cl = 35.7 - 0.028 * (M - W) - I_cl * _calc_RC(f_cl, h_c, t_cl, t_a, t_r)
-        delta = new_t_cl - t_cl
-        if abs(delta) <= PMV_TOLERANCE:
-            t_cl = new_t_cl
-            converged = True
-            break
-        if abs(delta) > 5.0:
-            omega = max(omega * 0.5, 0.1)
-        elif abs(delta) < 1.0:
-            omega = min(omega * 1.1, 1.0)
-        t_cl += delta * omega
-
-    if not converged:
-        t_cl = min(max(t_cl, -50.0), 100.0)
-        warnings.warn(
-            "calc_PMV did not converge within max_iter; t_cl was clamped.",
-            RuntimeWarning,
-        )
+    skin = 35.7 - 0.028 * (M - W)
+    if min(t_a, t_r, skin) <= -273.0 or not math.isfinite(skin):
+        raise ValueError("PMV temperatures must be above absolute zero.")
+    t_cl = _clothing_temperature(skin, I_cl, f_cl, t_a, t_r, v_a)
 
     h_c = max(2.38 * math.pow(abs(t_cl - t_a), 0.25), 12.1 * math.sqrt(v_a))
     e = float(vapor_pressure_from_rh_pa(t_a, h_a))

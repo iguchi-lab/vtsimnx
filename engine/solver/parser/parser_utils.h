@@ -2,6 +2,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <set>
 #include <type_traits>
 #include <string>
@@ -110,13 +111,37 @@ namespace parser_utils {
         return value ? value->get<bool>() : fallback;
     }
 
+    inline double getNonnegativeNumberIfPresent(const nlohmann::json& obj, std::string_view key,
+                                                const std::string& prefix, double fallback = 0.0) {
+        const double value = getNumberIfPresent(obj, key, prefix, fallback);
+        if (!(value >= 0.0) || !std::isfinite(value))
+            throw std::runtime_error(makePath(prefix, key) + " must be a finite non-negative number");
+        return value;
+    }
+
+    // Check before narrowing: converting out-of-range JSON numbers to int
+    // can wrap or invoke undefined behaviour. Accept only exact integers.
+    inline int boundedStepCount(const nlohmann::json& value, int minimum, const std::string& path) {
+        if (value.is_number()) {
+            const double n = value.get<double>();
+            if (n >= minimum && n <= std::numeric_limits<int>::max() && std::floor(n) == n)
+                return static_cast<int>(n);
+        }
+        throw std::runtime_error(path + (minimum == 0 ? " must be a non-negative integer between " : " must be a positive integer between ") +
+                                 std::to_string(minimum) + " and " +
+                                 std::to_string(std::numeric_limits<int>::max()));
+    }
+
     // Both per-unit overrides and global controls round up to whole steps.
     // Callers validate seconds and supply the original diagnostic prefix.
     inline std::uint32_t durationSteps(double seconds, double dt, const std::string& context) {
         if (seconds == 0.) return 0;
         if (!(dt > 0.))
             throw std::runtime_error(context + " in seconds requires positive simulation.index.timestep");
-        return static_cast<std::uint32_t>(std::ceil(seconds / dt));
+        const double steps = std::ceil(seconds / dt);
+        if (!(steps >= 0.0 && steps <= std::numeric_limits<int>::max()))
+            throw std::runtime_error(context + " exceeds representable duration in timesteps");
+        return static_cast<std::uint32_t>(steps);
     }
 
     // 数値または配列を読み、timestep の値を返す。配列は storage に入れる。

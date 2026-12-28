@@ -148,7 +148,7 @@ void readVentilationFields(const json& branchJson, EdgeProperties& branch, const
 }
 
 void readThermalFields(const json& branchJson, EdgeProperties& branch, const std::string& branchPrefix) {
-    branch.conductance = parser_utils::getNumberIfPresent(branchJson, "conductance", branchPrefix, 0.);
+    branch.conductance = parser_utils::getNonnegativeNumberIfPresent(branchJson, "conductance", branchPrefix);
     branch.moisture_conductance = parser_utils::getNumberIfPresent(branchJson, "moisture_conductance", branchPrefix, 0.);
     branch.area = parser_utils::getNumberIfPresent(branchJson, "area", branchPrefix, 0.);
     if (const auto* type = parser_utils::optionalField<std::string>(branchJson, "moisture_transfer_type", branchPrefix)) {

@@ -69,11 +69,11 @@ void readIndexAndSolver(const Json& sim, SimulationConstants& outConstants, cons
     logLine([&](std::ostringstream& oss) {
         oss << "  シミュレーション終了時刻: " << outConstants.endTime;
     });
-    readRequired(idx, "timestep", "index", outConstants.timestep);
+    outConstants.timestep = parser_utils::boundedStepCount(idx.value("timestep", Json{}), 1, "simulation.index.timestep");
     logLine([&](std::ostringstream& oss) {
         oss << "  シミュレーション時間ステップ: " << outConstants.timestep;
     });
-    readRequired(idx, "length", "index", outConstants.length);
+    outConstants.length = parser_utils::boundedStepCount(idx.value("length", Json{}), 1, "simulation.index.length");
     logLine([&](std::ostringstream& oss) {
         oss << "  シミュレーション長さ: " << outConstants.length;
     });
@@ -376,9 +376,7 @@ void readControl(const Json& sim, SimulationConstants& outConstants, const Parse
             const std::string path = std::string("simulation.control.") + field.steps;
             if (!steps->is_number_integer())
                 throw std::runtime_error("Missing or invalid '" + path + "' (non-negative integer required)");
-            const auto n = steps->get<int>();
-            if (n < 0) throw std::runtime_error("Invalid '" + path + "' (non-negative integer required)");
-            field.value = static_cast<std::uint32_t>(n);
+            field.value = static_cast<std::uint32_t>(parser_utils::boundedStepCount(*steps, 0, path));
             continue;
         }
         double seconds;

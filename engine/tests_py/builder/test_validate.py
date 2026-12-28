@@ -323,3 +323,14 @@ def test_index_end_mismatch_warns_before_calculation():
         _, result = validate_sim_config(config)
         assert result.is_valid
         assert any("simulation.index.end" in w for w in result.warnings) == (step == 4)
+
+
+def test_derived_negative_conductance_rejected(minimal_simulation):
+    cfg = {
+        "simulation": minimal_simulation,
+        "nodes": [{"key": "A"}, {"key": "B"}],
+        "ventilation_branches": [],
+        "thermal_branches": [{"key": "A->B", "u_value": -1, "area": 1}],
+    }
+    with pytest.raises(validate.ValidationError, match="conductance"):
+        validate.validate_dict(cfg)

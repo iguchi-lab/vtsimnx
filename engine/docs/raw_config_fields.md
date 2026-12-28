@@ -57,8 +57,8 @@
 
 | キー | 型 | 必須 | 既定 | 制約 | 単位 | 説明 |
 |---|---|---|---|---|---|---|
-| `min_on_timesteps` | integer |  |  | ≥ 0 |  | この機器の最小 ON 継続 [timesteps]。未指定なら simulation.control を継承 |
-| `min_off_timesteps` | integer |  |  | ≥ 0 |  | この機器の最小 OFF 継続 [timesteps] |
+| `min_on_timesteps` | integer |  |  | ≥ 0, ≤ 2147483647 |  | この機器の最小 ON 継続 [timesteps]。未指定なら simulation.control を継承 |
+| `min_off_timesteps` | integer |  |  | ≥ 0, ≤ 2147483647 |  | この機器の最小 OFF 継続 [timesteps] |
 | `min_on_seconds` | number |  |  | ≥ 0 | s | 最小 ON 継続 [s]。min_on_timesteps と併用不可 |
 | `min_off_seconds` | number |  |  | ≥ 0 | s | 最小 OFF 継続 [s] |
 | `key` | string | ✓ |  |  |  | ノード名（必須、void は禁止）。\|\| でコメント、&& で複合キー |
@@ -73,7 +73,7 @@
 | `calc_p` | bool |  |  |  |  | 圧力を未知数として解く |
 | `calc_x` | bool |  |  |  |  | 絶対湿度を未知数として解く。空調ノードは false（吹出湿度の境界） |
 | `calc_c` | bool |  |  |  |  | 濃度を未知数として解く。true のノードだけが concentration_c の出力対象 |
-| `v` | number |  |  |  | m3 | 気積。湿気・濃度有効時に未指定なら0。v だけでは熱容量枝は生成されない |
+| `v` | number |  |  | ≥ 0 | m3 | 気積。湿気・濃度有効時に未指定なら0。v だけでは熱容量枝は生成されない |
 | `beta` | 時系列可 |  |  |  | 1/s | 沈着・一次減衰率。calc_flag.c=true かつ calc_c=true のノードで使用 |
 | `thermal_mass` | number |  |  |  | J/K | builder が容量ノード・容量枝へ展開する総熱容量（空気分を含めて指定） |
 | `moisture_capacity` | number |  |  |  |  | builder が材料側の追加節点へ展開する付加湿気容量。単位は moisture_capacity_unit |
@@ -144,7 +144,7 @@
 | `source` | string |  |  |  |  | ソースノード（nodes[].key） |
 | `target` | string |  |  |  |  | ターゲットノード（nodes[].key） |
 | `enable` | bool \| bool[] |  |  |  |  | 有効フラグ（定数または時系列） |
-| `conductance` | number |  |  |  | W/K | 熱コンダクタンス |
+| `conductance` | number |  |  | ≥ 0 | W/K | 熱コンダクタンス |
 | `u_value` | number |  |  |  | W/(m2·K) | 面積当たり熱コンダクタンス。conductance = u_value * area |
 | `area` | number |  |  |  | m2 | 面積 |
 | `heat_generation` | 時系列可 |  |  |  | W | target への発熱源 |
@@ -202,8 +202,8 @@
 
 | キー | 型 | 必須 | 既定 | 制約 | 単位 | 説明 |
 |---|---|---|---|---|---|---|
-| `min_on_timesteps` | integer |  |  | ≥ 0 |  | この機器の最小 ON 継続 [timesteps]。未指定なら simulation.control を継承 |
-| `min_off_timesteps` | integer |  |  | ≥ 0 |  | この機器の最小 OFF 継続 [timesteps] |
+| `min_on_timesteps` | integer |  |  | ≥ 0, ≤ 2147483647 |  | この機器の最小 ON 継続 [timesteps]。未指定なら simulation.control を継承 |
+| `min_off_timesteps` | integer |  |  | ≥ 0, ≤ 2147483647 |  | この機器の最小 OFF 継続 [timesteps] |
 | `min_on_seconds` | number |  |  | ≥ 0 | s | 最小 ON 継続 [s]。min_on_timesteps と併用不可 |
 | `min_off_seconds` | number |  |  | ≥ 0 | s | 最小 OFF 継続 [s] |
 | `key` | string | ✓ |  |  |  | 空調機名（必須）。展開後の空調ノード名 |
@@ -292,8 +292,8 @@
 |---|---|---|---|---|---|---|
 | `start` | string | ✓ |  |  |  | シミュレーション開始時刻（ISO8601 等） |
 | `end` | string | ✓ |  |  |  | シミュレーション終了時刻 |
-| `timestep` | integer \| number | ✓ |  |  | s | 時間刻み |
-| `length` | integer | ✓ |  |  |  | ステップ数 |
+| `timestep` | integer | ✓ |  | > 0, ≤ 2147483647 | s | 正の整数秒の時間刻み |
+| `length` | integer | ✓ |  | > 0, ≤ 2147483647 |  | ステップ数 |
 
 <a id="simulationtolerance"></a>
 
@@ -364,11 +364,11 @@
 
 | キー | 型 | 必須 | 既定 | 制約 | 単位 | 説明 |
 |---|---|---|---|---|---|---|
-| `min_on_timesteps` | integer |  |  | ≥ 0 |  | 空調の最小 ON 継続 [timesteps]。0 または未指定で無効 |
-| `min_off_timesteps` | integer |  |  | ≥ 0 |  | 空調の最小 OFF 継続 [timesteps]。0 または未指定で無効 |
+| `min_on_timesteps` | integer |  |  | ≥ 0, ≤ 2147483647 |  | 空調の最小 ON 継続 [timesteps]。0 または未指定で無効 |
+| `min_off_timesteps` | integer |  |  | ≥ 0, ≤ 2147483647 |  | 空調の最小 OFF 継続 [timesteps]。0 または未指定で無効 |
 | `min_on_seconds` | number |  |  | ≥ 0 | s | 最小 ON 継続 [s]。timestep から step 数へ切り上げ。min_on_timesteps と併用不可 |
 | `min_off_seconds` | number |  |  | ≥ 0 | s | 最小 OFF 継続 [s]。min_off_timesteps と併用不可 |
-| `control_interval_timesteps` | integer |  |  | ≥ 0 |  | ON/OFF 制御の間引き [timesteps]。2 以上で index%%interval==0 のステップのみ再評価 |
+| `control_interval_timesteps` | integer |  |  | ≥ 0, ≤ 2147483647 |  | ON/OFF 制御の間引き [timesteps]。2 以上で index%%interval==0 のステップのみ再評価 |
 | `control_interval_seconds` | number |  |  | ≥ 0 | s | 制御間引き [s]。control_interval_timesteps と併用不可 |
 
 <a id="simulationwarmup"></a>

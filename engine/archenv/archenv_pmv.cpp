@@ -1,6 +1,7 @@
 #include "include/archenv.h"
 #include <cmath>
 #include <algorithm>
+#include <stdexcept>
 
 namespace archenv {
 
@@ -27,6 +28,25 @@ namespace internal {
         return calc_R(f_cl, t_cl, t_r) + calc_C(f_cl, h_c, t_cl, t_a);
     }
 
+    double clothingTemperature(double skin, double I_cl, double f_cl,
+                               double t_a, double t_r, double v_a) {
+        // Radiation and convection are monotone in clothing temperature.
+        // These physical endpoints bracket the clothing heat balance root.
+        double lo = std::min({skin, t_a, t_r});
+        double hi = std::max({skin, t_a, t_r});
+        if (I_cl == 0.0 || lo == hi) return skin;
+        const double h_forced = 12.1 * std::sqrt(v_a);
+        for (int iteration = 0; iteration < PMV_MAX_ITERATIONS; ++iteration) {
+            const double t_cl = lo + (hi - lo) / 2.0;
+            const double h_c = std::max(2.38 * std::pow(std::abs(t_cl - t_a), 0.25), h_forced);
+            const double residual = t_cl - skin + I_cl * calc_RC(f_cl, h_c, t_cl, t_a, t_r);
+            if (std::abs(residual) <= PMV_TOLERANCE) return t_cl;
+            if (residual > 0.0) hi = t_cl;
+            else lo = t_cl;
+        }
+        throw std::runtime_error("calc_PMV: clothing temperature did not converge.");
+    }
+
 } // namespace internal
 
 // ====================================================================
@@ -34,6 +54,12 @@ namespace internal {
 // ====================================================================
 
 double calc_PMV(double met, double w, double clo, double t_a, double h_a, double t_r, double v_a) {
+    for (double value : {met, w, clo, t_a, h_a, t_r, v_a}) {
+        if (!std::isfinite(value)) throw std::invalid_argument("PMV inputs must be finite.");
+    }
+    if (met < 0.0 || w < 0.0 || clo < 0.0 || v_a < 0.0 || h_a < 0.0 || h_a > 100.0)
+        throw std::invalid_argument("Invalid PMV input range.");
+
     // 基本パラメータ計算
     double M = met * 58.2;      // 代謝量 [W/m²]
     double I_cl = clo * 0.155;  // 着衣熱抵抗 [m²·K/W]
@@ -41,36 +67,10 @@ double calc_PMV(double met, double w, double clo, double t_a, double h_a, double
     // 着衣面積係数
     double f_cl = (I_cl < 0.078) ? (1.00 + 1.290 * I_cl) : (1.05 + 0.645 * I_cl);
 
-    // 着衣表面温度の反復計算
-    double t_cl = t_a;          // 初期値
-    double omega = PMV_OMEGA_DEFAULT;
-    bool converged = false;
-
-    for (int iteration = 0; iteration < PMV_MAX_ITERATIONS; ++iteration) {
-        double h_c_iter = std::max(2.38 * std::pow(std::abs(t_cl - t_a), 0.25),
-                                   12.1 * std::sqrt(v_a));
-
-        double new_t_cl = 35.7 - 0.028 * (M - w) - I_cl * internal::calc_RC(f_cl, h_c_iter, t_cl, t_a, t_r);
-        double delta = new_t_cl - t_cl;
-
-        if (std::abs(delta) <= PMV_TOLERANCE) {
-            t_cl = new_t_cl;
-            converged = true;
-            break;
-        }
-
-        if (std::abs(delta) > 5.0) {
-            omega = std::max(omega * 0.5, 0.1);
-        } else if (std::abs(delta) < 1.0) {
-            omega = std::min(omega * 1.1, 1.0);
-        }
-
-        t_cl += delta * omega;
-    }
-
-    if (!converged) {
-        t_cl = std::clamp(t_cl, -50.0, 100.0);
-    }
+    const double skin = 35.7 - 0.028 * (M - w);
+    if (std::min({t_a, t_r, skin}) <= -KELVIN_OFFSET || !std::isfinite(skin))
+        throw std::invalid_argument("PMV temperatures must be above absolute zero.");
+    const double t_cl = internal::clothingTemperature(skin, I_cl, f_cl, t_a, t_r, v_a);
 
     // 最終的な対流熱伝達率
     double h_c = std::max(2.38 * std::pow(std::abs(t_cl - t_a), 0.25), 
