@@ -44,6 +44,7 @@ def test_solver_provenance(isolated_solver, monkeypatch, source_temp, expected):
 def test_solver_env_documentation_matches_allowlist():
     root = Path(__file__).resolve().parents[1]
     header = (root / "solver/app/solver_provenance.h").read_text()
+    header += (root / "solver/core/coupling_options.h").read_text()
     documented = (root / "docs/solver_env_vars.md").read_text()
     names = set(re.findall(r'"(VTSIMNX_[A-Z0-9_]+)"', header))
     assert names == set(re.findall(r'\x60(VTSIMNX_[A-Z0-9_]+)\x60', documented))

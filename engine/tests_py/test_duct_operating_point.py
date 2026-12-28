@@ -83,14 +83,12 @@ def test_wet_capacity_speed(balance, enabled, ambient, tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("heating, moist", [(True, False), (False, False), (False, True), (True, True)])
 @pytest.mark.parametrize("reference", [True, False])
-@pytest.mark.parametrize("predict", [False, True])
-def test_off_candidate_then_minimum_speed(heating, moist, reference, predict, tmp_path, monkeypatch):
-    monkeypatch.setenv("VTSIMNX_BETA_DUCT_EARLY_STOP", str(int(predict)))
+def test_off_candidate_then_minimum_speed(heating, moist, reference, tmp_path, monkeypatch):
     # Without a pressure reference the sequential path must reach the
     # same low-load operating point as the joint Newton solution.
     raw = circuit(monkeypatch, reference)
     if heating and moist:
-        monkeypatch.setenv("VTSIMNX_BETA_DUCT_HEATING_RESTART", "1")
+        monkeypatch.setenv("VTSIMNX_BETA_DUCT_MIN_SPEED", "restart")
     if moist:
         raw["simulation"].setdefault("coupling", {}).update(
             moisture_enabled=True, moist_enthalpy_enabled=True)
@@ -208,12 +206,12 @@ def test_wet_heating_restart_switches(dt, end, tmp_path, monkeypatch):
     raw["nodes"][0].update(t=[13., 25., 25., 13., 25., 27., 29., 25., 31., 13.], x=[.005] * 10)
     raw["aircon"][0]["mode"] = ["HEATING"] * 8 + ["OFF", "HEATING"]
     raw["aircon"][0]["min_off_seconds"] = 3 * dt
-    switch = "VTSIMNX_BETA_DUCT_HEATING_RESTART"
+    switch = "VTSIMNX_BETA_DUCT_MIN_SPEED"
     monkeypatch.delenv(switch, raising=False)
     baseline, _ = solve(raw, tmp_path / "default")
-    monkeypatch.setenv(switch, "0")
-    disabled, _ = solve(raw, tmp_path / "off")
     monkeypatch.setenv(switch, "1")
+    disabled, _ = solve(raw, tmp_path / "off")
+    monkeypatch.setenv(switch, "moist_restart")
     enabled, log = solve(raw, tmp_path / "on")
     monkeypatch.setenv("VTSIMNX_BETA_DUCT_MIN_SPEED", "0")
     blocked, _ = solve(raw, tmp_path / "blocked")

@@ -318,7 +318,7 @@ FlowRateMap AirconController::collectProcessFlows(const ThermalNetwork& thermal,
 }
 
 void AirconController::prepareAirflowForSolve(ThermalNetwork& thermalNetwork,
-                                              VentilationNetwork& ventNetwork) const {
+                                              VentilationNetwork& ventNetwork) {
     std::optional<FlowRateMap> flows;  // DUCT_CENTRAL があるときだけ、風量を変える前の値を 1 回集める
     const auto& keys = getAirconKeys();
     for (std::size_t unitIndex = 0; unitIndex < keys.size(); ++unitIndex) {
@@ -434,7 +434,7 @@ bool AirconController::controlAllAircons(ThermalNetwork& thermalNetwork,
                                          std::optional<double> heatingRestartBandK,
                                          const aircon::onoff::OnOffTimingLimits& onOffTiming,
                                          bool provisionalSwitch,
-                                         bool allowFanOnly) const {
+                                         bool allowFanOnly) {
     bool allControlled = true;
     const double configuredFloorK = std::max(0.0, restartBandFloorK);
     const bool throttleOnOff = aircon::onoff::shouldThrottleOnOffControl(onOffTiming);
@@ -733,7 +733,7 @@ bool AirconController::shouldForceMinTwoCouplingIters(std::uint64_t currentSig) 
     return currentSig != warm_.prevAirconStateSig;
 }
 
-void AirconController::beginOnOffDurationTimestep(const ThermalNetwork& thermalNetwork) const {
+void AirconController::beginOnOffDurationTimestep(const ThermalNetwork& thermalNetwork) {
     const auto& keys = getAirconKeys();
     for (std::size_t unitIndex = 0; unitIndex < keys.size(); ++unitIndex) {
         const auto& airconKey = keys[unitIndex];
@@ -743,7 +743,7 @@ void AirconController::beginOnOffDurationTimestep(const ThermalNetwork& thermalN
     }
 }
 
-void AirconController::endOnOffDurationTimestep(const ThermalNetwork& thermalNetwork) const {
+void AirconController::endOnOffDurationTimestep(const ThermalNetwork& thermalNetwork) {
     const auto& keys = getAirconKeys();
     for (std::size_t unitIndex = 0; unitIndex < keys.size(); ++unitIndex) {
         const auto& airconKey = keys[unitIndex];
@@ -756,7 +756,7 @@ void AirconController::endOnOffDurationTimestep(const ThermalNetwork& thermalNet
 void AirconController::applyPreset(ThermalNetwork& thermalNetwork,
                                    std::ostream& logs,
                                    bool predictStart,
-                                   std::uint32_t minOffTimesteps) const {
+                                   std::uint32_t minOffTimesteps) {
     auto& graph = thermalNetwork.getGraph();
     warm_.startedOff.clear();
     // 順序を決定的にしてログ/挙動の再現性を上げる

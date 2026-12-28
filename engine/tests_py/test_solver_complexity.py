@@ -1,6 +1,6 @@
 """#422・#461 で分割した関数の分岐とブロックの深さを監視する。
 
-C++ は選定した定義に限る字句上の近似。初期化子とラムダの波括弧も数える。
+C++ は製品コード全体を走査する字句上の近似。初期化子とラムダの波括弧も数える。
 関数の移動や正当な増加時は、対象と上限をレビューで更新する。
 """
 import ast
@@ -190,18 +190,112 @@ def cpp_metrics(source, signature, *, parameter_type=None):
     if parameter_type:
         matches = [m for m in matches if parameter_type in m[0].partition("(")[2]]
     assert len(matches) == 1, f"Expected one definition of {signature}, found {len(matches)}"
+    return body_metrics(code, matches[0].end(), signature)[:2]
+
+
+def body_metrics(code, start, signature):
     score = depth = peak = 1
-    for token in TOKEN.finditer(code, matches[0].end()):
+    for token in TOKEN.finditer(code, start):
         if token[0] == "{":
             depth += 1
             peak = max(peak, depth)
         elif token[0] == "}":
             depth -= 1
             if depth == 0:
-                return score, peak
+                return score, peak, token.end()
         else:
             score += 1
     raise AssertionError(f"Unclosed definition of {signature}")
+
+
+# Scan ordinary definitions, including inline methods and constructor initializers.
+# Lambda decisions count in their enclosing function. This is not a C++ parser.
+DEFINITION = re.compile(
+    r"\b(\w+|operator\s*[^\w\s{};]+)\s*\([^;{}]*?\)\s*"
+    r"(?:const\s*)?(?:noexcept\s*)?(?:(?:override|final)\s*)?"
+    r"(?:->\s*[^;{}]+|:\s*[^;{}]+)?\{"
+)
+
+
+def definitions(source):
+    code = IGNORE.sub(" ", source)
+    end = 0
+    for match in DEFINITION.finditer(code):
+        name = match[1]
+        if match.start() < end or name in {"if", "for", "while", "catch", "switch", "return"}:
+            continue
+        score, _, end = body_metrics(code, match.end(), name)
+        yield name, score
+
+
+def test_definitions():
+    source = "T(int n) : size(n) { if (n) {} } bool ok() const noexcept { return a && b; }"
+    assert list(definitions(source)) == [("T", 2), ("ok", 2)]
+
+
+def production_scores():
+    root = ENGINE / "solver"
+    for path in sorted(root.rglob("*")):
+        rel = path.relative_to(root)
+        if path.suffix not in {".cpp", ".h", ".hpp", ".cc", ".cxx", ".hxx"} or rel.parts[0] in {"tests_cpp", "nlohmann"}:
+            continue
+        for name, score in definitions(path.read_text(encoding="utf-8")):
+            yield (rel.as_posix(), name), score
+
+
+# Each waiver covers one existing definition only, including overloads.
+EXCEPTIONS = [
+    ("aircon/aircon_airflow.cpp", "updateDuctCentralFanAffinity", 33),
+    ("aircon/aircon_airflow.cpp", "correct", 43),
+    ("aircon/aircon_airflow.cpp", "increaseAirflowForCoupledSolve", 36),
+    ("aircon/aircon_controller.cpp", "controlAllAircons", 32),
+    ("aircon/aircon_controller_capacity.cpp", "advanceCapacityLimitSearch", 38),
+    ("aircon/aircon_controller_capacity.cpp", "checkAndAdjustCapacity", 36),
+    ("aircon/aircon_controller_duct_airflow.cpp", "checkAndAdjustDuctCentralAirflow", 41),
+    ("aircon/aircon_mcp_thermal.h", "solveThermal", 33),
+    ("aircon/aircon_operating_point.cpp", "advanceHumidityAirflowSearch", 37),
+    ("aircon/aircon_power.cpp", "estimatePowerAndCOPForAircon", 41),
+    ("aircon/heating_fan_speed_search.h", "proposeSpeed", 37),
+    ("core/coupled_duct.h", "selectDuct", 31),
+    ("core/coupled_solver.cpp", "checkFull", 31),
+    ("core/coupled_solver.cpp", "solveTrial", 36),
+    ("core/humidity/humidity_coupling.cpp", "solveHumidityImplicitStep", 41),
+    ("core/thermal/thermal_direct_topology.cpp", "rebuildTopologyCache", 40),
+    ("core/thermal/thermal_solver_linear_direct.cpp", "solveHeatingConstraint", 32),
+    ("core/thermal/thermal_solver_linear_direct.cpp", "solveCoolingConstraint", 35),
+    ("core/thermal/thermal_solver_linear_direct.cpp", "solveTemperaturesLinearDirect", 42),
+    ("core/ventilation/passive_dead_end_reduction.h", "PassiveDeadEndReduction", 49),
+    ("core/ventilation/pressure_mixed_passive.cpp", "solveMixedPassivePressure", 55),
+    ("core/ventilation/pressure_mixed_passive_network.cpp", "tryNativeMixedPassive", 31),
+    ("core/ventilation/pressure_native_constraints.h", "forEachGaugeAnchor", 40),
+    ("core/ventilation/pressure_newton.cpp", "solve", 44),
+    ("core/ventilation/pressure_search.cpp", "searchPrimaryPressure", 31),
+    ("parser/branches_parser.cpp", "validateVentilationBranchTypeParams", 34),
+    ("parser/branches_parser.cpp", "parseVentilationBranches", 41),
+    ("parser/nodes_parser.cpp", "readNodeModes", 31),
+    ("parser/sim_constants_parser.cpp", "readTransport", 37),
+    ("simulation_aircon_iteration.cpp", "runAirconIteration", 40),
+    ("simulation_inner_coupling.cpp", "adjustFan", 34),
+    ("simulation_inner_coupling.cpp", "runInnerCoupling", 38),
+    ("simulation_runner.cpp", "runTimestepAttempt", 40),
+    ("simulation_runner.cpp", "solveSelectedModes", 35),
+    ("simulation_timestep_result.cpp", "buildTimestepResult", 31),
+]
+
+
+def test_all_solver_definitions():
+    remaining = list(EXCEPTIONS)
+    failures = []
+    for key, score in sorted(production_scores(), key=lambda item: -item[1]):
+        if score <= 30:
+            continue
+        candidates = [entry for entry in remaining if entry[:2] == key and score <= entry[2]]
+        if candidates:
+            remaining.remove(min(candidates))
+        else:
+            failures.append((*key, score))
+    assert not failures, failures
+    assert not remaining, f"Remove obsolete exceptions: {remaining}"
 
 
 @pytest.mark.parametrize("path,signature,branches,nesting", LIMITS)

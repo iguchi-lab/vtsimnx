@@ -335,14 +335,10 @@ std::optional<double> AirconController::capacitySearchTarget(
 }
 
 AirconController::CapacityUnitOutcome AirconController::advanceCapacityLimitSearch(
-    ThermalNetwork& thermalNetwork, const SimulationConstants& constants,
-    VentilationNetwork& ventNetwork,
-    const CapacityCandidate& candidate, VertexProperties& nodeProps,
-    bool serializeCapacitySearch, std::size_t runningUnits,
-    std::string& capacitySearchKey,
-    std::optional<double>& pendingRecovery,
-    std::ostream& logs,
-    std::vector<AirconStateProposal>* outProposals) const {
+    const CapacityPass& pass, const CapacityCandidate& candidate,
+    VertexProperties& nodeProps, std::optional<double>& pendingRecovery) {
+    const auto& [thermalNetwork, constants, ventNetwork, serializeCapacitySearch,
+                 runningUnits, capacitySearchKey, logs, outProposals] = pass;
     const auto& [airconKey, context, loads] = candidate;
     pendingRecovery.reset();
     std::string sourceLabel;
@@ -461,7 +457,7 @@ AirconController::HumidityRecoveryOutcome AirconController::recoverHumiditySpare
     const CapacityCandidate& candidate, VertexProperties& nodeProps,
     double maxHeatCapacity,
     std::ostream& logs,
-    std::vector<AirconStateProposal>* outProposals) const {
+    std::vector<AirconStateProposal>* outProposals) {
     const auto& [airconKey, context, loads] = candidate;
     const auto report = [&](HumidityRecoveryOutcome outcome) {
         if (outProposals) {
@@ -506,7 +502,7 @@ bool AirconController::checkAndAdjustCapacity(ThermalNetwork& thermalNetwork,
                                               double humidityAbsTol,
                                               std::vector<AirconStateProposal>* outProposals,
                                               bool ductCapacityLimited,
-                                              aircon::airflow::DuctOperatingPoint* point) const {
+                                              aircon::airflow::DuctOperatingPoint* point) {
     moistEnthalpyEnabled_ = constants.moistEnthalpyEnabled;
     const double xTol = (humidityAbsTol > 0.0) ? humidityAbsTol : aircon::tol::kSupplyX;
     bool adjustmentMade = false;
@@ -554,6 +550,8 @@ bool AirconController::checkAndAdjustCapacity(ThermalNetwork& thermalNetwork,
     };
     // The first eligible candidate in fleet order owns the one recovery
     // allowed after all free humidistats have settled. No more sorting here.
+    const CapacityPass pass{thermalNetwork, constants, ventNetwork, fleet.serialized,
+                            runningUnits, fleet.activeKey, logs, outProposals};
     const CapacityCandidate* recoveryUnit = nullptr;
     double recoveryLimit = 0.;
     for (const auto& candidate : candidates) {
@@ -572,9 +570,7 @@ bool AirconController::checkAndAdjustCapacity(ThermalNetwork& thermalNetwork,
             continue;
         }
         std::optional<double> pendingRecovery;
-        const auto outcome = advanceCapacityLimitSearch(
-            thermalNetwork, constants, ventNetwork, candidate, nodeProps,
-            fleet.serialized, runningUnits, fleet.activeKey, pendingRecovery, logs, outProposals);
+        const auto outcome = advanceCapacityLimitSearch(pass, candidate, nodeProps, pendingRecovery);
         if (pendingRecovery && !recoveryUnit) {
             recoveryUnit = &candidate;
             recoveryLimit = *pendingRecovery;

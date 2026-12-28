@@ -55,11 +55,11 @@ GROUPS = (
 # Never record or restore arbitrary environment variables.
 BETA_KEYS = (
     "COUPLING", "MOIST_PT", "HVAC_CONSTRAINTS", "DUCT_NEWTON",
-    "DUCT_MIN_SPEED", "DUCT_HEATING_RESTART", "DUCT_CYCLING", "COIL_MOISTURE",
+    "DUCT_MIN_SPEED", "DUCT_CYCLING", "COIL_MOISTURE",
     "ROOM_CONDENSATION",
 )
-RETIRED_KEYS = ("DUCT_HEATING_LIMIT", "DUCT_COOLING_LIMIT", "DUCT_EARLY_STOP")
-MODES = ("0", "newton", "picard", "anderson", "newton_direct", "sequential_hvac",
+RETIRED_KEYS = ("DUCT_HEATING_RESTART", "DUCT_HEATING_LIMIT", "DUCT_COOLING_LIMIT", "DUCT_EARLY_STOP")
+MODES = ("0", "newton", "newton_direct", "sequential_hvac",
          "newton_hvac", "auto_hvac")
 
 
@@ -68,6 +68,8 @@ DUCT_LIMITS = ("heating", "cooling", "both")
 
 def normalize_duct_flags(flags: dict[str, str]) -> None:
     """Translate archived .mode files for solvers supporting compact duct modes."""
+    if flags.pop("DUCT_HEATING_RESTART", "0") == "1" and flags.get("DUCT_MIN_SPEED") != "0":
+        flags["DUCT_MIN_SPEED"] = "restart" if "DUCT_MIN_SPEED" in flags else "moist_restart"
     if flags.pop("DUCT_EARLY_STOP", "0") == "1":
         raise ValueError("DUCT_EARLY_STOP=1 requires the original experimental solver")
     heat = flags.pop("DUCT_HEATING_LIMIT", None)
@@ -85,6 +87,8 @@ def allowed_modes(key: str) -> tuple[str, ...]:
         return MODES
     if key == "DUCT_NEWTON":
         return ("0", "1", *DUCT_LIMITS)
+    if key == "DUCT_MIN_SPEED":
+        return ("0", "1", "restart", "moist_restart")
     if key == "MOIST_PT":
         return ("0", "newton_moist_coupled")
     return ("0", "1")
@@ -373,6 +377,22 @@ def largest_difference(a: np.ndarray | None, b: np.ndarray | None) -> float:
     return float(gap.max()) if gap.size else 0.0
 
 
+def replay_environment(solver: Path, env: dict[str, str]) -> dict[str, str]:
+    """Translate only restart trials for binaries with the old provenance key."""
+    speed = "VTSIMNX_BETA_DUCT_MIN_SPEED"
+    restart = "VTSIMNX_BETA_DUCT_HEATING_RESTART"
+    mode = env.get(speed)
+    if mode not in ("restart", "moist_restart") or restart.encode() not in solver.read_bytes():
+        return env
+    legacy = env.copy()
+    legacy[restart] = "1"
+    if mode == "restart":
+        legacy[speed] = "1"
+    else:
+        legacy.pop(speed)
+    return legacy
+
+
 def compare_case(case: Path, base: Path, head: Path) -> Result:
     label = case.with_suffix(".name")
     name = label.read_text(encoding="utf-8").strip() if label.exists() else ""
@@ -394,7 +414,8 @@ def compare_case(case: Path, base: Path, head: Path) -> Result:
         case = case.with_name(case_id + ".json")
         name = f"{(name or case.stem).removesuffix(' (call)')} [{', '.join(flags)}]"
     result = Result(name or case.stem, case.stem.startswith("house-"),
-                    run_solver(base, case, env), run_solver(head, case, env), input_id=case_id)
+                    run_solver(base, case, replay_environment(base, env)),
+                    run_solver(head, case, replay_environment(head, env)), input_id=case_id)
     if result.base.ok and result.head.ok:
         for key in sorted(result.base.series.keys() | result.head.series.keys()):
             gap = largest_difference(result.base.series.get(key), result.head.series.get(key))

@@ -38,7 +38,7 @@ void AirconController::applyHumidistatOnOffOverride(
     double targetTemp,
     double configuredRestartFloorK,
     const FlowRateMap* flowRates,
-    bool& overcool, bool& minimum) const {
+    bool& overcool, bool& minimum) {
     // A humidity-triggered fan can itself satisfy RH by mixing dry return
     // air. Keep that trial active while solving its cooling/fan-only state;
     // turning it off merely because its own airflow removed the demand
@@ -113,7 +113,7 @@ void AirconController::applyOnOffControlResult(
     double humidityAbsTol,
     bool& allControlled,
     bool* supplyHumidityChanged,
-    std::vector<AirconStateProposal>* outProposals) const {
+    std::vector<AirconStateProposal>* outProposals) {
     AirconRecomputeReason unitReasons = AirconRecomputeReason::None;
     if (result.stateChanged) {
         allControlled = false;
