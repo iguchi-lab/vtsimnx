@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <optional>
 #include <vector>
 
 namespace aircon::operating_point {
@@ -47,6 +48,16 @@ inline bool better(const Score& a, const Score& b) {
     return false;
 }
 
+// Keep the command and its controller state together when restoring a solved point.
+struct AirflowPoint {
+    double ratio = 1.;
+    double setpoint = 0.;
+    bool on = true;
+    bool humidityHold = false;
+    bool capacityLimited = false;
+    bool fanTrialDone = false;
+};
+
 struct AirflowSearch {
     bool seededFromPrevious = false;
     bool initialized = false;
@@ -55,22 +66,44 @@ struct AirflowSearch {
     bool expanded = false;
     double ratio = 1.0;
     double minimumRatio = 0.1;
-    double bestRatio = 1.0;
-    bool bestOn = true;
-    bool bestHumidityHold = false;
-    bool bestCapacityLimited = false;
-    bool bestFanTrialDone = false;
-    double bestSetpoint = 0.0;
+    AirflowPoint bestPoint;
     Score best{std::numeric_limits<double>::infinity(),
                std::numeric_limits<double>::infinity()};
     std::vector<double> tried;
     std::vector<double> pending;
+
+    bool started() const { return initialized || seededFromPrevious; }
 
     void enqueue(double value) {
         const double r = std::clamp(value, minimumRatio, 1.0);
         for (double old : tried) if (std::abs(r-old) < 1e-3) return;
         for (double old : pending) if (std::abs(r-old) < 1e-3) return;
         pending.push_back(r);
+    }
+
+    // The demand point has priority. Only expand the bounded grid if none
+    // of the physically solved points meets both room requirements.
+    std::optional<AirflowPoint> nextPoint(Score score, const AirflowPoint& solved,
+                                           AirflowPoint proposal, bool alternative) {
+        if (!std::isfinite(best.temperatureExcess) || better(score, best)) {
+            best = score;
+            bestPoint = solved;
+        }
+        if ((alternative || seededFromPrevious) && score.feasible()) return std::nullopt;
+        if (pending.empty() && !expanded && !best.feasible()) {
+            expanded = true;
+            for (double fraction : {0., .25, .5, .75, 1.})
+                enqueue(minimumRatio + fraction * (1. - minimumRatio));
+        }
+        if (!pending.empty()) {
+            proposal.ratio = pending.front();
+            pending.erase(pending.begin());
+            return proposal;
+        }
+        restoring = true;
+        if (std::abs(bestPoint.ratio - solved.ratio) < 1e-6 && bestPoint.on == solved.on)
+            return std::nullopt;
+        return bestPoint;
     }
 };
 

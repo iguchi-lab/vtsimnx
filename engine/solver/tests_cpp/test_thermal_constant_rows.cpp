@@ -311,12 +311,12 @@ int main() {
         CapacityBracketMap brackets;
         bool changed = false;
         std::ostringstream log;
-        applyExceededCapacityAdjustment("AC", ac, OperationMode::Heating, 20., 0.28,
-            2400., 3025., brackets, log, changed, 18.5);
+        changed = CapacityAdjustment{
+            "AC", ac, OperationMode::Heating, 20., 0.28, 2400., 3025., brackets, log}.exceeded(18.5);
         expectTrue(changed && ac.current_pre_temp == 18.5, "keep interior matrix trial");
         changed = false;
-        applyUnderCapacityBracketAdjustment("AC", ac, OperationMode::Heating, 18.5, 0.28,
-            2400., 2388., brackets, log, changed);
+        changed = CapacityAdjustment{
+            "AC", ac, OperationMode::Heating, 18.5, 0.28, 2400., 2388., brackets, log}.spare();
         expectTrue(changed && std::abs(ac.current_pre_temp - (18.5 + 1.5 * 12. / 637.)) < 1e-10 &&
                    !brackets.at("AC").responsePending, "one guarded local secant");
     }

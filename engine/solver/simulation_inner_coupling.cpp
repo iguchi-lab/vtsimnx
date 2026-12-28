@@ -150,8 +150,31 @@ using detail::TemperatureChange;
 
 enum class FanRetry { None, Boost, Correction, Heating };
 
-// Each pass may change speed once. Only the active speed owner can
-// reject a heating trial. Cooling tracks drift in either direction.
+// Reject an unphysical heating trial immediately. Otherwise wait for
+// persistent drift (signed for heating and absolute for cooling).
+FanRetry retryOutletDrift(InnerCouplingContext& ctx, detail::InnerCouplingState& state,
+                          const FanRetryPolicy& policy, const TemperatureChange& trial, bool hvacSolved) {
+    auto& history = state.history;
+    const bool heating = ctx.fanSearch && ctx.fanSearch->ownsSpeed();
+    if (heating ? !ctx.constants.pressureCalc : (!policy.tryHeatSpeed || ctx.constants.moistEnthalpyEnabled))
+        return FanRetry::None;
+    if (trial.unphysicalTemperature) {
+        if (!heating) return FanRetry::None;
+    } else {
+        if (hvacSolved || history.reuseTransportState || (heating && ctx.holdFanSpeed)) return FanRetry::None;
+        const double change = heating ? trial.signedChange : std::abs(trial.signedChange);
+        if (!history.outletDrift.update(state.coupledIter, trial.dominant, change, couplingTemperatureTol(ctx.constants)))
+            return FanRetry::None;
+    }
+    auto& graph = ctx.thermal.getGraph();
+    if (!heating)
+        return aircon::airflow::retryCoolingFan(ctx.ventilation, graph) ? FanRetry::Boost : FanRetry::None;
+    const auto* outlet = trial.unphysicalTemperature ? nullptr : &graph[trial.dominant].key;
+    return aircon::airflow::retryHeatingFan(ctx.ventilation, graph, detail::kCouplingTemperatureAbsMax,
+                                            *ctx.fanSearch, ctx.logs, outlet) ? FanRetry::Heating : FanRetry::None;
+}
+
+// Each pass may change speed once: first boost, then correct, then check outlet drift.
 FanRetry adjustFan(InnerCouplingContext& ctx, detail::InnerCouplingState& state,
                    const FanRetryPolicy& policy, const TemperatureChange& trial,
                    bool hvacSolved, bool logEnabled) {
@@ -178,23 +201,7 @@ FanRetry adjustFan(InnerCouplingContext& ctx, detail::InnerCouplingState& state,
         state.heatSpeed.correct(ctx.ventilation, ctx.thermal.getGraph(), ctx.fanSearch))
         return FanRetry::Correction;
 
-    const bool heating = ctx.fanSearch && ctx.fanSearch->ownsSpeed();
-    if (heating ? !ctx.constants.pressureCalc : (!policy.tryHeatSpeed || ctx.constants.moistEnthalpyEnabled))
-        return FanRetry::None;
-    if (trial.unphysicalTemperature) {
-        if (!heating) return FanRetry::None;
-    } else {
-        if (hvacSolved || history.reuseTransportState || (heating && ctx.holdFanSpeed)) return FanRetry::None;
-        const double change = heating ? trial.signedChange : std::abs(trial.signedChange);
-        if (!history.outletDrift.update(coupledIter, trial.dominant, change, couplingTemperatureTol(ctx.constants)))
-            return FanRetry::None;
-    }
-    auto& graph = ctx.thermal.getGraph();
-    if (!heating)
-        return aircon::airflow::retryCoolingFan(ctx.ventilation, graph) ? FanRetry::Boost : FanRetry::None;
-    const auto* outlet = trial.unphysicalTemperature ? nullptr : &graph[trial.dominant].key;
-    return aircon::airflow::retryHeatingFan(ctx.ventilation, graph, detail::kCouplingTemperatureAbsMax,
-                                            *ctx.fanSearch, ctx.logs, outlet) ? FanRetry::Heating : FanRetry::None;
+    return retryOutletDrift(ctx, state, policy, trial, hvacSolved);
 }
 
 // A retry restores the thermal state and consumes this iteration.
@@ -644,15 +651,38 @@ bool matchesCoupledTrialHumidity(const InnerCouplingContext& ctx) {
     return !trial.empty();
 }
 
+// Fixed during one inner solve. A humidity change can invalidate both the
+// pressure/temperature solution and its capacity-limited duct operating point.
+struct MoistureCoupling {
+    bool active;
+    bool latent;
+    bool capacityDepends;
+
+    void updateTransportReuse(InnerCouplingContext& ctx, detail::InnerCouplingState& state,
+                              bool hvacSolved, double rawHumidityChange, bool latentUnchanged) const {
+        auto& history = state.history;
+        // Only a downstream water solve can leave the PT solution reusable.
+        const bool humidityChanged = rawHumidityChange > kHumidityReuseTolerance;
+        history.reuseTransportState = (hvacSolved || history.reuseTransportState) && active &&
+            !ctx.constants.ventilationMoistDensity && !ctx.constants.moistEnthalpyEnabled &&
+            latentUnchanged && !(capacityDepends && humidityChanged);
+        // An active duct limit depends on return humidity in both modes.
+        if (ctx.refreshDuctLimit && (humidityChanged || !history.reuseTransportState)) {
+            history.reuseTransportState = false;
+            state.newton = detail::InnerCouplingState::NewtonTrial::Ready;
+        }
+    }
+};
+
 // A direct reduced PTX trial has already checked P/T with the water
 // solution factored for that exact candidate. If the ordinary water step
 // reused that solution unchanged, another nonlinear trial would only
 // reproduce it. Keep the usual final-state and minimum-iteration checks.
 bool exactReducedMoistTrial(const InnerCouplingContext& ctx, const detail::InnerCouplingState& state,
-                            coupled_solver::TrialMode mode, bool accepted, bool humidityActive, bool latentActive) {
+                            coupled_solver::TrialMode mode, bool accepted, const MoistureCoupling& moisture) {
     const auto& h = state.lastHumiditySolveStats;
     return accepted && mode.moist() &&
-           humidityActive && !latentActive && !state.refinePressure &&
+           moisture.active && !moisture.latent && !state.refinePressure &&
            h.updated && h.converged &&
            ((h.solutionReuse == 1 && h.factorizes == 0 && h.rhsOnlySolves == 0) ||
             matchesCoupledTrialHumidity(ctx)) &&
@@ -669,25 +699,24 @@ bool pressureSettledForHumidity(const InnerCouplingContext& ctx, const detail::I
 }
 
 void updateConvergencePredictors(InnerCouplingContext& ctx, detail::InnerCouplingState& state,
-                                 CoupledDelta& delta, bool humidityActive, bool latentActive,
-                                 bool humidityDependentCapacity, bool pressureSettled, double rawHumidityChange,
-                                 double latentDefect) {
+                                 CoupledDelta& delta, const MoistureCoupling& moisture, bool pressureSettled,
+                                 double rawHumidityChange, double latentDefect) {
     // 熱→湿気の順に1回解いた結果が確定しているか（仕様書 第6章 §4）。
     // - 圧力が固定、または湿度に依存しない圧力・温度の連成解が確定
     // - 温度・湿度とも緩和なし（1回目の解がそのまま採用されている）
     // - 熱計算に効く潜熱が変わらない（latentOk と同じ許容）
     // - 湿り空気比熱を使う場合は湿度も変わらない
-    if (state.coupledIter == 1 && humidityActive && ctx.constants.temperatureCalc &&
+    if (state.coupledIter == 1 && moisture.active && ctx.constants.temperatureCalc &&
         pressureSettled && state.passTemperatureAlpha >= 1.0 &&
         ctx.constants.humidityRelaxation >= 1.0 &&
-        (!humidityDependentCapacity || rawHumidityChange <= kHumidityReuseTolerance) &&
+        (!moisture.capacityDepends || rawHumidityChange <= kHumidityReuseTolerance) &&
         (!ctx.constants.moistEnthalpyEnabled ||
          delta.humidityChange < detail::couplingHumidityTol(ctx.constants))) {
-        delta.firstPassExact = !latentActive || delta.latentSettled(ctx.constants, latentDefect);
+        delta.firstPassExact = !moisture.latent || delta.latentSettled(ctx.constants, latentDefect);
     }
 
     if (!ctx.constants.ventilationMoistDensity && ctx.constants.pressureCalc && ctx.constants.temperatureCalc &&
-        (!humidityActive || ctx.constants.humidityRelaxation >= 1.0)) {
+        (!moisture.active || ctx.constants.humidityRelaxation >= 1.0)) {
         state.history.changePredictor.update(delta, state.passTemperatureAlpha);
     }
 }
@@ -736,16 +765,14 @@ void runInnerCoupling(InnerCouplingContext& ctx,
                       SeparatedHeatSources& heatSources,
                       bool forceMinTwoCouplingIters) {
     detail::InnerCouplingState state;
-    auto& history = state.history;
     auto& snap = state.snap;
     auto& coupledIter = state.coupledIter;
     const std::string meta(ctx.meta);
     const int outerLogIndex = toLogIndex1Based(outerIteration);
     auto* metrics = ctx.metrics;
-    const bool humidityActive = ctx.constants.humidityCouplingActive();
-    const bool latentActive = ctx.constants.latentCouplingActive();
+    const MoistureCoupling moisture{ctx.constants.humidityCouplingActive(), ctx.constants.latentCouplingActive(),
+                                    capacityDependsOnHumidity(ctx)};
     const bool hasRecovery = hrv::hasRecovery(ctx.thermal);
-    const bool humidityDependentCapacity = capacityDependsOnHumidity(ctx);
     const std::size_t minCouplingIters = forceMinTwoCouplingIters ? 2 : 1;
 
     const size_t nV = static_cast<size_t>(ctx.thermal.getGraph().vertexCount());
@@ -779,7 +806,7 @@ void runInnerCoupling(InnerCouplingContext& ctx,
         }
         if (ctx.constants.ventilationMoistDensity && ctx.constants.pressureCalc)
             ctx.ventilation.syncTransportState(static_cast<const ThermalNetwork&>(ctx.thermal).nodeStateView());
-        captureCouplingPrevState(snap, ctx.ventilation, ctx.thermal, ctx.constants, humidityActive);
+        captureCouplingPrevState(snap, ctx.ventilation, ctx.thermal, ctx.constants, moisture.active);
         if (hasRecovery && ctx.constants.pressureCalc && !ctx.constants.temperatureCalc && ctx.constants.humidityCalc)
             detail::capturePrevTempsByVertex(ctx.thermal.getGraph(), snap.temperature);
 
@@ -798,44 +825,34 @@ void runInnerCoupling(InnerCouplingContext& ctx,
 
         auto trial = evaluateFanTrial(ctx, state, observer, fanPolicy, hvacSolved, logEnabled);
         if (!trial) continue;
-        if (hvacSolved && !trial->unphysicalTemperature && !humidityActive && !latentActive) return;
+        if (hvacSolved && !trial->unphysicalTemperature && !moisture.active && !moisture.latent) return;
         double rawHumidityChange = 0.0;
 
         updateTrialTemperature(ctx, state, *trial, hvacSolved, logEnabled);
 
-        if (humidityActive) {
+        if (moisture.active) {
             const auto change = updateTrialHumidity(ctx, state, initial, loopMeta, logEnabled);
             if (!change) continue;
             rawHumidityChange = *change;
         }
 
-        const auto latent = updateTrialLatent(ctx, heatSources, initial, latentActive);
+        const auto latent = updateTrialLatent(ctx, heatSources, initial, moisture.latent);
         state.lastLatentAppliedW = latent.appliedAbsW;
 
-        // Only a downstream water solve can leave the PT solution reusable.
-        const bool humidityChanged = rawHumidityChange > kHumidityReuseTolerance;
-        history.reuseTransportState = (hvacSolved || history.reuseTransportState) && humidityActive &&
-            !ctx.constants.ventilationMoistDensity && !ctx.constants.moistEnthalpyEnabled &&
-            latent.unchanged && !(humidityDependentCapacity && humidityChanged);
-        // An active duct limit depends on return humidity in both modes.
-        if (ctx.refreshDuctLimit && (humidityChanged || !history.reuseTransportState)) {
-            history.reuseTransportState = false;
-            state.newton = detail::InnerCouplingState::NewtonTrial::Ready;
-        }
+        moisture.updateTransportReuse(ctx, state, hvacSolved, rawHumidityChange, latent.unchanged);
         auto delta = measureTrialChanges(ctx, state, *trial, rawHumidityChange,
-                                          humidityActive, latent);
+                                          moisture.active, latent);
 
-        const bool hrvSettled = recoveryBoundarySettled(ctx, state, hasRecovery, humidityActive, loopMeta);
+        const bool hrvSettled = recoveryBoundarySettled(ctx, state, hasRecovery, moisture.active, loopMeta);
 
         const bool pressureSettled = pressureSettledForHumidity(ctx, state, hvacSolved, hrvSettled);
-        updateConvergencePredictors(ctx, state, delta, humidityActive, latentActive,
-                                    humidityDependentCapacity, pressureSettled, rawHumidityChange, latent.defect);
-        delta.firstPassExact |= exactReducedMoistTrial(ctx, state, mode, hvacSolved, humidityActive, latentActive);
+        updateConvergencePredictors(ctx, state, delta, moisture, pressureSettled, rawHumidityChange, latent.defect);
+        delta.firstPassExact |= exactReducedMoistTrial(ctx, state, mode, hvacSolved, moisture);
 
         const InnerCouplingEval eval = evaluateInnerCoupling(
             ctx.constants,
-            humidityActive,
-            latentActive,
+            moisture.active,
+            moisture.latent,
             coupledIter,
             minCouplingIters,
             delta,
@@ -843,7 +860,7 @@ void runInnerCoupling(InnerCouplingContext& ctx,
 
         observer.trace(ctx.ventilation, snap, eval, outerLogIndex, coupledIter,
                        ctx.thermal.getGraph(), trial->dominant, trial->signedChange, state.passTemperatureAlpha);
-        if (finishCouplingTrial(ctx, state, observer, eval, hrvSettled, humidityActive,
+        if (finishCouplingTrial(ctx, state, observer, eval, hrvSettled, moisture.active,
                                 rawHumidityChange, minCouplingIters, logEnabled)) break;
         const bool exactRepeat = coupledIter < minCouplingIters && delta.firstPassExact &&
                                  hrvSettled && !ctx.refreshDuctLimit;

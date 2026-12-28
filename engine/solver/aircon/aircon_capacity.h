@@ -15,6 +15,10 @@
 
 namespace aircon::capacity {
 
+// Positive sensible duty [W] in the requested direction. The caller supplies
+// the process flow magnitude in standard-air equivalent m³/s.
+double sensibleCapacityW(OperationMode mode, double inlet, double outlet, double equivalent);
+
 // Catalogue kW to W for minimum, rated and maximum duty. A missing
 // or invalid field cannot set an active bound or a fan denominator.
 inline double catalogueWatts(std::optional<double> kw) {
@@ -163,29 +167,26 @@ std::optional<double> resolveMaxHeatCapacity(const VertexProperties& nodeProps,
                                              OperationMode operationMode,
                                              std::string* source = nullptr);
 
-void applyExceededCapacityAdjustment(
-    const std::string& airconKey,
-    VertexProperties& nodeProps,
-    OperationMode operationMode,
-    double indoorTemp,
-    double airFlowRate,
-    double maxHeatCapacity,
-    double currentTotal,
-    CapacityBracketMap& capacityLimitBracket,
-    std::ostringstream& oss,
-    bool& adjustmentMade,
-    std::optional<double> responseTrial = std::nullopt);
+// A single solved operating point for both sides of the bracket. The
+// controller owns the node and bracket history. True requests a new solve.
+struct CapacityAdjustment {
+    const std::string& airconKey;
+    VertexProperties& nodeProps;
+    OperationMode operationMode;
+    double indoorTemp;
+    double airFlowRate;
+    double maxHeatCapacity;
+    double currentTotal;
+    CapacityBracketMap& capacityLimitBracket;
+    std::ostringstream& oss;
 
-void applyUnderCapacityBracketAdjustment(
-    const std::string& airconKey,
-    VertexProperties& nodeProps,
-    OperationMode operationMode,
-    double indoorTemp,
-    double airFlowRate,
-    double maxHeatCapacity,
-    double currentTotal,
-    CapacityBracketMap& capacityLimitBracket,
-    std::ostringstream& oss,
-    bool& adjustmentMade);
+    bool exceeded(std::optional<double> responseTrial = std::nullopt);
+    bool spare();
+
+private:
+    bool advanceCapacityBracket(CapacityBracket& bracket, bool underCapacityPath,
+                                std::optional<double> responseTrial = std::nullopt);
+    bool verifyCapacityEndpoint(CapacityBracket& bracket, const char* separator);
+};
 
 } // namespace aircon::capacity

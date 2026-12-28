@@ -487,6 +487,24 @@ int main() {
         search.tried = {0.2, 0.5};
         search.enqueue(0.0); search.enqueue(0.5); search.enqueue(0.8); search.enqueue(0.8);
         expectTrue(search.pending.size() == 1, "bounded candidate list excludes solved/duplicate points");
+
+        // A cold start still visits the demand point. An inferior alternative
+        // must restore the entire command, including a stopped fan.
+        AirflowSearch cold;
+        cold.enqueue(.6);
+        const AirflowPoint first{.9, 23., false, true, true, true};
+        const AirflowPoint trial{1., 25., true, false, false, false};
+        const auto demand = cold.nextPoint({0., 0.}, first, trial, false);
+        expectTrue(demand && demand->ratio == .6 && demand->on && !cold.restoring, "demand before grid");
+        const auto saved = cold.nextPoint({0., 4.}, trial, trial, true);
+        expectTrue(saved && cold.restoring && saved->ratio == first.ratio && !saved->on &&
+                   saved->setpoint == 23. && saved->humidityHold && saved->capacityLimited &&
+                   saved->fanTrialDone, "restore all stored airflow controls");
+        AirflowSearch warm;
+        warm.seededFromPrevious = true;
+        warm.enqueue(.6);
+        expectTrue(!warm.nextPoint({0., 0.}, trial, trial, false) && !warm.expanded,
+                   "feasible warm start needs no alternative");
     }
     testOppositeModeOutletAircon();
     // 正味流量: 正方向と逆方向の両方があれば direct - reverse

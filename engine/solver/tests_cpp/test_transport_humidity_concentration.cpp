@@ -77,6 +77,52 @@ int main() {
     std::ostringstream logs;
     TimingList timings;
     const auto constants = makeConstants();
+    // Mixing, prescribed humidity and parallel ventilation branches share
+    // the same matrix cache. Only a changed coefficient requires a new LU.
+    {
+        ThermalNetwork thermal;
+        auto node = makeNode("known");
+        node.v = 0.;
+        const auto known = thermal.addNode(node);
+        node.key = "mix";
+        const auto mix = thermal.addNode(node);
+        node.key = "room";
+        const auto room = thermal.addNode(node);
+        HumidityNetworkTerms terms;
+        terms.updateVertices = {room, mix};
+        terms.outSum.resize(3);
+        terms.inflow.resize(3);
+        terms.ventNeighbors.resize(3);
+        terms.moistureLinks.resize(3);
+        terms.boundaryMix[mix] = {{known, 1.}};
+        terms.ventNeighbors[room] = {mix};
+        terms.inflow[room] = {{mix, .1}, {mix, .2}};
+        terms.outSum[room] = .3;
+        core::humidity::HumiditySolverContext ctx;
+        ctx.xN.assign(3, .004);
+        ctx.xIterate.assign(3, .010);
+        std::unordered_map<Vertex, double> prescribed;
+        auto solve = [&](double expected) {
+            const auto stats = core::humidity::solveHumidityImplicitStep(
+                thermal.getGraph(), terms, 60., 1e-9, ctx, &prescribed);
+            if (!stats.converged) throw std::runtime_error("humidity row assembly failed");
+            expectNear(ctx.xSolved[room], expected, 1e-12, "parallel branch sum");
+            return stats;
+        };
+        solve(.010);
+        prescribed[mix] = .008;
+        if (!solve(.008).rhsOnlySolves || !solve(.008).solutionReuse)
+            throw std::runtime_error("fixed humidity must override mixing without refactorization");
+        terms.inflow[room].clear();
+        terms.outSum[room] = 0.;
+        const auto isolated = solve(.004);
+        // Isolated rows put the diagonal first. Retain the explicit zero
+        // and permit reuse only after this new ordering has been analyzed.
+        if (!ctx.isolated(room) || !isolated.patternAnalyzes || !isolated.factorizes ||
+            ctx.entries.size() != 3 || ctx.entries[1].col() != ctx.rowAt(mix) ||
+            ctx.entries[1].value() != 0. || !solve(.004).solutionReuse)
+            throw std::runtime_error("isolated humidity row must preserve its structural slot");
+    }
     {
         ThermalNetwork thermal;
         VentilationNetwork vent;

@@ -1,12 +1,8 @@
-#include <string_view>
 #include "core/coupling_options.h"
-#include "simulation_error.h"
 #include "core/trial_mode.h"
 #include "core/thermal/thermal_solver_linear_direct.h"
-#include "network/humidity_network.h"
 #include "aircon/aircon_controller.h"
 #include "aircon/duct_operating_point.h"
-#include "aircon/aircon_onoff.h"
 #include "aircon/aircon_capacity.h"
 #include "aircon/heating_constraint.h"
 #include "aircon/aircon_airflow.h"
@@ -14,28 +10,20 @@
 #include "aircon/aircon_tolerances.h"
 #include "aircon/aircon_latent.h"
 #include "aircon/aircon_humidity_control.h"
-#include "aircon/aircon_network_utils.h"
-#include "aircon/aircon_saturation.h"
 
 #include "network/thermal_network.h"
 #include "network/ventilation_network.h"
 #include "archenv/include/archenv.h"
-#include "core/thermal/thermal_moist_air.h"
 #include "utils/utils.h"
-#include "acmodel/acmodel.h"
-#include "acmodel/duct_central_model.h"
 
 #include <algorithm>
 #include <cmath>
-#include <functional>
 #include <iomanip>
 #include <limits>
 #include <optional>
 #include <sstream>
-#include <stdexcept>
 #include <unordered_set>
 #include <utility>
-
 
 namespace {
 double capacitySearchWidthK(double heatDeltaW, double airFlowM3s) {
@@ -182,11 +170,34 @@ bool canReopenHumiditySearch(const VertexProperties& unit, double flow,
 }
 
 struct CapacityTrial {
-    const VertexProperties& nodeProps;
+    VertexProperties& nodeProps;
     OperationMode mode;
     std::size_t runningUnits;
-    const aircon::capacity::CapacityBracketMap& brackets;
+    aircon::capacity::CapacityBracketMap& brackets;
     const std::string& airconKey;
+
+    bool settle(aircon::capacity::CapacityBand band, bool hasLimit,
+                std::unordered_set<std::string>& recoveryAttempted, std::ostringstream& oss) {
+        // A settled load inside the capacity band closes the search,
+        // including when a different controller moved its root.
+        if (hasLimit) brackets.erase(airconKey);
+        const bool atRequested = setpointShift(nodeProps) <= aircon::tol::kSetpointK;
+        if ((nodeProps.aircon_control_state != AirconControlState::CapacityLimited || atRequested) &&
+            !brackets.count(airconKey)) {
+            if (!nodeProps.aircon_step.humidity_overcool_hold)
+                nodeProps.current_pre_temp = nodeProps.current_requested_pre_temp;
+            nodeProps.aircon_control_state = AirconControlState::SetpointControlled;
+        } else if (band == aircon::capacity::CapacityBand::Spare &&
+                   !aircon::humidity_control::enabled(nodeProps) &&
+                   recoveryAttempted.insert(airconKey).second) {
+            // Trial, not unconditional release: re-solve at the request
+            // and retain the hard capacity guard if that trial fails.
+            nodeProps.current_pre_temp = nodeProps.current_requested_pre_temp;
+            oss << ", 要求設定への復帰を試算";
+            return true;
+        }
+        return false;
+    }
 
     bool needsDuctFallback(double current, double rating, bool humidityCalc) const {
         // After releasing the active limit, a slower fan and new return
@@ -226,10 +237,6 @@ struct CapacityTrial {
 struct FleetSearch {
     bool serialized;
     std::string activeKey;
-
-    bool defer(const std::string& key, bool humidity) const {
-        return !activeKey.empty() && (humidity || key != activeKey);
-    }
 };
 
 template<class Candidate>
@@ -271,6 +278,44 @@ struct AirconController::CapacityCandidate {
     std::string key;
     RuntimeContext context;
     aircon::latent::LatentProcessResult loads;
+
+    double totalW() const { return aircon::latent::totalHeatCapacity(loads); }
+    double sensibleW() const { return std::max(0., loads.sensibleHeatCapacity); }
+    double latentW() const { return std::max(0., loads.latentHeatCapacity); }
+
+    aircon::capacity::CapacityAdjustment adjustment(VertexProperties& unit, double limit,
+            aircon::capacity::CapacityBracketMap& brackets, std::ostringstream& log) const {
+        return {key, unit, context.operationMode, context.validData.indoorTemp,
+                context.airFlowRate, limit, totalW(), brackets, log};
+    }
+
+    bool advanceDuct(aircon::airflow::DuctOperatingPoint& point, ThermalNetwork& thermal,
+                     VentilationNetwork& vent, std::ostream& logs,
+                     std::vector<AirconStateProposal>& proposals) const {
+        const auto& unit = thermal.getNode(key);
+        const double watts = totalW();
+        if (!point.advance(vent, unit, watts, logs)) return false;
+        auto change = makeAirconStateProposalBase(key, unit);
+        change.processedHeatW = watts;
+        change.reasons = AirconRecomputeReason::AirflowChanged;
+        proposals.push_back(std::move(change));
+        return true;
+    }
+
+    void logLoad(std::ostringstream& oss, std::optional<double> maxHeatCapacity,
+                 bool rated, const std::string& sourceLabel) const {
+        oss << "　" << key << " 最大処理熱量=";
+        if (maxHeatCapacity) {
+            oss << std::fixed << std::setprecision(2) << *maxHeatCapacity << "W";
+            oss << " (" << sourceLabel;
+            if (rated) oss << " (physical search target)";
+            oss << " 基準)";
+        } else {
+            oss << "N/A";
+        }
+        oss << ", 現在処理熱量(全熱)=" << std::fixed << std::setprecision(2) << totalW()
+            << "W (顕熱=" << sensibleW() << "W, 潜熱=" << latentW() << "W)";
+    }
 };
 
 std::vector<AirconController::CapacityCandidate> AirconController::collectCapacityCandidates(
@@ -312,7 +357,6 @@ std::optional<double> AirconController::capacitySearchTarget(
     std::optional<double> rating, std::string* source) const {
     using aircon::capacity::boundedSearchTargetW;
     const auto& context = candidate.context;
-    const auto& loads = candidate.loads;
     // Reserve the search tolerance inside the physical equipment rating.
     std::optional<double> target;
     if (rating) target = boundedSearchTargetW(*rating);
@@ -328,8 +372,8 @@ std::optional<double> AirconController::capacitySearchTarget(
     // At the exact floor the tolerance round trip can undershoot by one
     // ulp. Keep that endpoint, still subject to the equipment ceiling.
     const double roundoff = 64.0*std::numeric_limits<double>::epsilon()*std::max(1.0, coilLimit);
-    const bool atFloor = loads.coilTemp >= unit.min_coil_temperature - aircon::tol::kCoilHitK &&
-        std::abs(aircon::latent::totalHeatCapacity(loads) - coilLimit) <= roundoff;
+    const bool atFloor = candidate.loads.coilTemp >= unit.min_coil_temperature - aircon::tol::kCoilHitK &&
+        std::abs(candidate.totalW() - coilLimit) <= roundoff;
     const double coilTarget = atFloor ? coilLimit : boundedSearchTargetW(coilLimit);
     return target ? std::min(coilTarget, *target) : coilTarget;
 }
@@ -339,37 +383,24 @@ AirconController::CapacityUnitOutcome AirconController::advanceCapacityLimitSear
     VertexProperties& nodeProps, std::optional<double>& pendingRecovery) {
     const auto& [thermalNetwork, constants, ventNetwork, serializeCapacitySearch,
                  runningUnits, capacitySearchKey, logs, outProposals] = pass;
-    const auto& [airconKey, context, loads] = candidate;
+    const auto& airconKey = candidate.key;
+    const auto& context = candidate.context;
     pendingRecovery.reset();
     std::string sourceLabel;
     auto* source = logVerbosity_ > 0 ? &sourceLabel : nullptr;
     const auto equipmentMaxHeatCapacity = aircon::capacity::resolveMaxHeatCapacity(
         nodeProps, context.operationMode, source);
     const auto maxHeatCapacity = capacitySearchTarget(nodeProps, candidate, equipmentMaxHeatCapacity, source);
-    const double sensibleQ = std::max(0.0, loads.sensibleHeatCapacity);
-    const double latentQ = std::max(0.0, loads.latentHeatCapacity);
-    const double current = aircon::latent::totalHeatCapacity(loads);
+    const double current = candidate.totalW();
     // The load and limit stay fixed for this pass. The bracket can change.
     using aircon::capacity::CapacityBand;
     const auto band = maxHeatCapacity ? aircon::capacity::capacityBand(current, *maxHeatCapacity)
                                       : CapacityBand::Invalid;
     auto& brackets = timestep_.capacityLimitBracket;
-    const CapacityTrial policy{nodeProps, context.operationMode, runningUnits, brackets, airconKey};
+    CapacityTrial policy{nodeProps, context.operationMode, runningUnits, brackets, airconKey};
 
     std::ostringstream oss;
-    if (logVerbosity_ > 0) {
-        oss << "　" << airconKey << " 最大処理熱量=";
-        if (maxHeatCapacity) {
-            oss << std::fixed << std::setprecision(2) << *maxHeatCapacity << "W";
-            oss << " (" << sourceLabel;
-            if (equipmentMaxHeatCapacity) oss << " (physical search target)";
-            oss << " 基準)";
-        } else {
-            oss << "N/A";
-        }
-        oss << ", 現在処理熱量(全熱)=" << std::fixed << std::setprecision(2) << current
-            << "W (顕熱=" << sensibleQ << "W, 潜熱=" << latentQ << "W)";
-    }
+    if (source) candidate.logLoad(oss, maxHeatCapacity, equipmentMaxHeatCapacity.has_value(), sourceLabel);
 
     if (auto it = brackets.find(airconKey); it != brackets.end() && nodeProps.aircon_step.humidity_overcool_hold)
         it->second.interpolate = true;
@@ -404,40 +435,20 @@ AirconController::CapacityUnitOutcome AirconController::advanceCapacityLimitSear
         // Q + (Q / lift) * d(lift)/dTset * deltaTset = Qmax.
         std::optional<double> trial;
         const double lift = context.validData.airconTemp - context.validData.indoorTemp;
-        if (policy.canUseHeatingResponse(serializeCapacitySearch, context.airFlowRate, lift, sensibleQ, latentQ)) {
+        if (policy.canUseHeatingResponse(serializeCapacitySearch, context.airFlowRate, lift,
+                                         candidate.sensibleW(), candidate.latentW())) {
             if (const auto gain = ThermalSolverLinearDirect::heatingLiftResponse(
                     thermalNetwork, airconKey, constants)) {
                 trial = nodeProps.current_pre_temp + (*maxHeatCapacity - current) *
-                        lift / (sensibleQ * *gain);
+                        lift / (candidate.sensibleW() * *gain);
             }
         }
-        aircon::capacity::applyExceededCapacityAdjustment(
-            airconKey, nodeProps, context.operationMode, context.validData.indoorTemp,
-            context.airFlowRate, *maxHeatCapacity, current, brackets, oss, unitAdjusted, trial);
+        unitAdjusted = candidate.adjustment(nodeProps, *maxHeatCapacity, brackets, oss).exceeded(trial);
     } else if (band == CapacityBand::Spare && brackets.count(airconKey)) {
-        aircon::capacity::applyUnderCapacityBracketAdjustment(
-            airconKey, nodeProps, context.operationMode, context.validData.indoorTemp,
-            context.airFlowRate, *maxHeatCapacity, current, brackets, oss, unitAdjusted);
+        unitAdjusted = candidate.adjustment(nodeProps, *maxHeatCapacity, brackets, oss).spare();
     } else {
         if (logVerbosity_ > 0) oss << " → OK";
-        // A settled load inside the capacity band closes the search,
-        // including when a different controller moved its root.
-        if (maxHeatCapacity) brackets.erase(airconKey);
-        const bool atRequested = setpointShift(nodeProps) <= aircon::tol::kSetpointK;
-        if ((nodeProps.aircon_control_state != AirconControlState::CapacityLimited || atRequested) &&
-            !brackets.count(airconKey)) {
-            if (!nodeProps.aircon_step.humidity_overcool_hold)
-                nodeProps.current_pre_temp = nodeProps.current_requested_pre_temp;
-            nodeProps.aircon_control_state = AirconControlState::SetpointControlled;
-        } else if (band == CapacityBand::Spare &&
-                   !aircon::humidity_control::enabled(nodeProps) &&
-                   timestep_.capacityRecoveryAttempted.insert(airconKey).second) {
-            // Trial, not unconditional release: re-solve at the request
-            // and retain the hard capacity guard if that trial fails.
-            nodeProps.current_pre_temp = nodeProps.current_requested_pre_temp;
-            unitAdjusted = true;
-            oss << ", 要求設定への復帰を試算";
-        }
+        unitAdjusted = policy.settle(band, maxHeatCapacity.has_value(), timestep_.capacityRecoveryAttempted, oss);
     }
     if (serializeCapacitySearch && brackets.count(airconKey) && capacitySearchKey.empty())
         capacitySearchKey = airconKey;
@@ -458,7 +469,8 @@ AirconController::HumidityRecoveryOutcome AirconController::recoverHumiditySpare
     double maxHeatCapacity,
     std::ostream& logs,
     std::vector<AirconStateProposal>* outProposals) {
-    const auto& [airconKey, context, loads] = candidate;
+    const auto& airconKey = candidate.key;
+    const auto& context = candidate.context;
     const auto report = [&](HumidityRecoveryOutcome outcome) {
         if (outProposals) {
             auto proposal = makeAirconStateProposalBase(candidate.key, nodeProps);
@@ -480,15 +492,12 @@ AirconController::HumidityRecoveryOutcome AirconController::recoverHumiditySpare
         return report(HumidityRecoveryOutcome::SettledToHumidistat);
     }
     const double floor = nodeProps.current_requested_pre_temp - nodeProps.max_overcooling;
-    const double current = aircon::latent::totalHeatCapacity(loads);
+    const double current = candidate.totalW();
     const double width = capacitySearchWidthK(maxHeatCapacity - current, context.airFlowRate);
     timestep_.capacityLimitBracket[airconKey] = {std::max(floor, nodeProps.current_pre_temp - width),
                                                nodeProps.current_pre_temp, false, true};
     std::ostringstream oss;
-    bool changed = false;
-    aircon::capacity::applyUnderCapacityBracketAdjustment(
-        airconKey, nodeProps, context.operationMode, context.validData.indoorTemp,
-        context.airFlowRate, maxHeatCapacity, current, timestep_.capacityLimitBracket, oss, changed);
+    const bool changed = candidate.adjustment(nodeProps, maxHeatCapacity, timestep_.capacityLimitBracket, oss).spare();
     writeDomainLog(logs, "空調", airconKey + oss.str());
     return changed ? report(HumidityRecoveryOutcome::BracketMoved) : HumidityRecoveryOutcome::Unchanged;
 }
@@ -505,7 +514,6 @@ bool AirconController::checkAndAdjustCapacity(ThermalNetwork& thermalNetwork,
                                               aircon::airflow::DuctOperatingPoint* point) {
     moistEnthalpyEnabled_ = constants.moistEnthalpyEnabled;
     const double xTol = (humidityAbsTol > 0.0) ? humidityAbsTol : aircon::tol::kSupplyX;
-    bool adjustmentMade = false;
     std::size_t runningUnits = 0;
     auto candidates = collectCapacityCandidates(thermalNetwork, constants, flowRates, runningUnits);
     bool boundariesChanged = false;
@@ -519,53 +527,47 @@ bool AirconController::checkAndAdjustCapacity(ThermalNetwork& thermalNetwork,
             boundariesChanged = true;
     }
     if (boundariesChanged) return false;
-    if (point && !moistEnthalpyEnabled_ && !ductCapacityLimited &&
-        candidates.size() == 1 && outProposals &&
-        timestep_.capacityLimitBracket.empty() && timestep_.capacityFlowBoost.empty()) {
-        const auto& c = candidates.front();
-        const auto& unit = thermalNetwork.getNode(c.key);
-        const double watts = aircon::latent::totalHeatCapacity(c.loads);
-        if (point->advance(ventNetwork, unit, watts, logs)) {
-            auto change = makeAirconStateProposalBase(c.key, unit);
-            change.processedHeatW = watts;
-            change.reasons = AirconRecomputeReason::AirflowChanged;
-            outProposals->push_back(std::move(change));
+    const auto* single = candidates.size() == 1 ? &candidates.front() : nullptr;
+    if (point) {
+        const bool canAdvance = single && outProposals && !moistEnthalpyEnabled_ && !ductCapacityLimited &&
+            timestep_.capacityLimitBracket.empty() && timestep_.capacityFlowBoost.empty();
+        if (!canAdvance) {
+            if (point->ownsSpeed()) point->cancel();
+        } else if (single->advanceDuct(*point, thermalNetwork, ventNetwork, logs, *outProposals)) {
             return false;
         }
-    } else if (point && point->ownsSpeed()) point->cancel();
-    // In decoupled humidity mode the return can change after Newton,
-    // even when the supply boundary is already exact (e.g. RH95).
-    // Refresh the same power constraint before starting a capacity bracket.
-    if (ductCapacityLimited && candidates.size() == 1 && supplyHumidityChanged) {
-        const auto& c = candidates.front();
-        if (finishDuctCapacityTrial(c.key, thermalNetwork.getNode(c.key), c.context.operationMode,
-                                    aircon::latent::totalHeatCapacity(c.loads), c.context.fanFlowRate,
-                                    *supplyHumidityChanged, outProposals, timestep_.capacityLimitBracket))
-            return false;
     }
+    // A changed return may require another power solve even with exact supply humidity.
+    if (ductCapacityLimited && single && supplyHumidityChanged &&
+        finishDuctCapacityTrial(single->key, thermalNetwork.getNode(single->key), single->context.operationMode,
+                                single->totalW(), single->context.fanFlowRate,
+                                *supplyHumidityChanged, outProposals, timestep_.capacityLimitBracket))
+        return false;
     auto fleet = planFleetSearch(thermalNetwork, candidates, timestep_.capacityLimitBracket);
+    return advanceFleet({thermalNetwork, constants, ventNetwork, fleet.serialized, runningUnits,
+                         fleet.activeKey, logs, outProposals}, candidates);
+}
+
+bool AirconController::advanceFleet(const CapacityPass& pass,
+                                     const std::vector<CapacityCandidate>& candidates) {
     const auto rebaseOthers = [&](const std::string& key) {
         for (const auto& other : candidates)
             if (other.key != key) timestep_.humiditySearchRebase.insert(other.key);
     };
     // The first eligible candidate in fleet order owns the one recovery
     // allowed after all free humidistats have settled. No more sorting here.
-    const CapacityPass pass{thermalNetwork, constants, ventNetwork, fleet.serialized,
-                            runningUnits, fleet.activeKey, logs, outProposals};
     const CapacityCandidate* recoveryUnit = nullptr;
     double recoveryLimit = 0.;
+    bool adjustmentMade = false;
     for (const auto& candidate : candidates) {
         const auto& airconKey = candidate.key;
-        auto& nodeProps = thermalNetwork.getNode(airconKey);
+        auto& nodeProps = pass.thermalNetwork.getNode(airconKey);
         const auto& context = candidate.context;
         const bool searchHumidity = needsHumiditySearch(nodeProps, context.airFlowRate);
-        if (fleet.defer(airconKey, searchHumidity)) {
-            // Revisit the deferred controller even if the other capacity
-            // bracket closes without changing its setpoint in this pass.
-            adjustmentMade = true;
-            continue;
-        }
-        if (searchHumidity && advanceHumidityOvercoolSearch(airconKey, nodeProps, context, logs, outProposals)) {
+        // Revisit a deferred controller even if the active bracket closes.
+        if (pass.defer(airconKey, searchHumidity) ||
+            (searchHumidity && advanceHumidityOvercoolSearch(
+                airconKey, nodeProps, context, pass.logs, pass.proposals))) {
             adjustmentMade = true;
             continue;
         }
@@ -575,7 +577,7 @@ bool AirconController::checkAndAdjustCapacity(ThermalNetwork& thermalNetwork,
             recoveryUnit = &candidate;
             recoveryLimit = *pendingRecovery;
         }
-        if (outcome == CapacityUnitOutcome::FlowBoosted || outcome == CapacityUnitOutcome::Adjusted)
+        if (outcome != CapacityUnitOutcome::Unchanged)
             adjustmentMade = true;
         if (outcome == CapacityUnitOutcome::Adjusted)
             rebaseOthers(airconKey);
@@ -583,7 +585,7 @@ bool AirconController::checkAndAdjustCapacity(ThermalNetwork& thermalNetwork,
     if (adjustmentMade || !recoveryUnit) return adjustmentMade;
     const auto& c = *recoveryUnit;
     const auto recovery = recoverHumiditySpareCapacity(
-        c, thermalNetwork.getNode(c.key), recoveryLimit, logs, outProposals);
+        c, pass.thermalNetwork.getNode(c.key), recoveryLimit, pass.logs, pass.proposals);
     if (recovery == HumidityRecoveryOutcome::BracketMoved) rebaseOthers(c.key);
     return recovery != HumidityRecoveryOutcome::Unchanged;
 }
