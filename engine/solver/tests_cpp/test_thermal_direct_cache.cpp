@@ -1,6 +1,7 @@
 #include <iostream>
 #include <sstream>
 #include <string>
+#include <stdexcept>
 
 #include "core/thermal/thermal_solver_linear_direct.h"
 #include "core/thermal/thermal_direct_internal.h"
@@ -257,6 +258,28 @@ int main() {
         expectTrue(std::abs(controlled.getNode("N").current_t - 23.) < 1e-9, "new setpoint is applied");
         expectTrue(std::abs(1.2 * 0.1 * 1006. * (controlled.getNode("AC").current_t - 23.) - 3.) < 1e-8,
                    "new supply temperature balances 3 W wall loss");
+
+        // A cached linear solution still has to satisfy the setpoint in K.
+        auto& ctx = controlled.directTContext();
+        const auto row = ctx.topology.vertexToParameterIndex[controlled.getKeyToVertex().at("N")];
+        const auto hits = ctx.stats.rhsSolutionReuse;
+        ctx.solutionReuse.temperatures.at(row) = 24.;
+        bool rejected = false;
+        try {
+            ThermalSolverLinearDirect::solveTemperaturesLinearDirect(controlled, constants, log, ctx);
+        } catch (const std::runtime_error& error) {
+            rejected = std::string(error.what()).find("thermal setpoint constraint violated: node=N") == 0;
+        }
+        expectEqU64(ctx.stats.rhsSolutionReuse, hits + 1, "test exercised the cached solution");
+        expectTrue(rejected && !ctx.solutionReuse.valid && !ctx.postprocessReuse.valid,
+                   "bad cached setpoint invalidates both caches");
+        expectTrue(std::abs(controlled.getNode("N").current_t - 23.) < 1e-9, "never commit rejected temperatures");
+        ThermalSolverLinearDirect::solveTemperaturesLinearDirect(controlled, constants, log, ctx);
+        expectTrue(ThermalSolverLinearDirect::validateCurrentState(controlled, constants, 1e-6, log),
+                   "fresh solution passes the same constraint");
+        controlled.getNode("AC").current_pre_temp = 24.;
+        expectTrue(!ThermalSolverLinearDirect::validateCurrentState(controlled, constants, 1e-6, log) &&
+                   controlled.getLastThermalConverged(), "balanced room still fails a changed setpoint");
     }
     {
         // A -> room -> B. Reverse both paths at equal flow magnitude.
