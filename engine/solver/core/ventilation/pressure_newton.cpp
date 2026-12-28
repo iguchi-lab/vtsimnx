@@ -140,6 +140,46 @@ bool evaluate(Layout& layout, Eigen::VectorXd& r, Pass pass, Entries& triplets) 
     return true;
 }
 
+// Per solve, never retained by the layout cache. A rejected undamped
+// polish consumes one attempt and is retried only after an accepted step.
+struct Damping {
+    static constexpr double initial = 1e-4;
+    double lambda = initial;
+    bool precisionRetried = false;
+    bool polishRejected = false;
+    bool polishAccepted = false;
+    int stagnant = 0;
+
+    bool earlyPolish(int remaining, int window) const {
+        return remaining > 1 && remaining <= window && !polishRejected &&
+               (polishAccepted || lambda >= initial);
+    }
+
+    bool accept(double cost, double next, double predicted, bool polish) {
+        const double gain = predicted > 0 ? (cost - next) / predicted : 0.;
+        if (!(gain > 1e-4 && next < cost)) return false;
+        polishRejected = false;
+        polishAccepted |= polish;
+        if (gain > .75) lambda = std::max(1e-16, lambda * .25);
+        else if (gain < .25) lambda *= 2.;
+        stagnant = cost - next <= cost * 1e-12 ? stagnant + 1 : 0;
+        return true;
+    }
+};
+
+enum class Step { Accepted, Retry, Stop };
+
+// Trial values and derivatives live for one solve, separately from cached sparsity.
+struct Iterates {
+    Eigen::VectorXd residual, trial;
+    Entries triplets;
+    std::vector<double> base;
+};
+
+bool converged(const Eigen::VectorXd& residual, const PressureNewtonOptions& options) {
+    return residual.cwiseAbs().maxCoeff() <= options.residualTol;
+}
+
 } // namespace
 
 struct PressureNewtonCache::Impl {
@@ -222,9 +262,59 @@ struct PressureNewtonCache::Impl {
         return nullptr;
     }
 
-    const char* armijoStep(const PressureNewtonOptions& options, const Eigen::VectorXd& r,
-                           Eigen::VectorXd& trial, Entries& triplets, std::vector<double>& xBase,
+    Step dampedStep(int remaining, const PressureNewtonOptions& options, Damping& lm,
+                    Iterates& values, PressureNewtonResult& result) {
+        auto& [r, trial, triplets, xBase] = values;
+        const bool polish = lm.earlyPolish(remaining, options.polishIterations);
+        const double damping = (remaining == 1 || polish) ? 0. : lm.lambda;
+        Eigen::VectorXd step;
+        if (const char* error = dampedDirection(r, damping, step, result)) {
+            if (polish) { lm.polishRejected = true; return Step::Retry; }
+            result.reason = error;
+            return Step::Stop;
+        }
+        bool moved = false;
+        for (size_t j = 0; j < xBase.size(); ++j) {
+            double& x = *layout.unknowns[j];
+            xBase[j] = x;
+            x += step[j];
+            // Predict using the pressure change after rounding.
+            step[j] = x - xBase[j];
+            moved |= step[j] != 0.;
+        }
+        ++result.iterations;
+        if (!moved) {
+            if (polish) { lm.polishRejected = true; return Step::Retry; }
+            // Try minimum damping once if the damped step rounded to zero.
+            if (!lm.precisionRetried && lm.lambda > 1e-16) {
+                lm.precisionRetried = true;
+                lm.lambda = 1e-16;
+                return Step::Retry;
+            }
+            result.reason = "LM machine precision";
+            return Step::Stop;
+        }
+        const Eigen::VectorXd js = matrix * step;
+        const double predicted = -r.dot(js) - 0.5 * js.squaredNorm();
+        if (evaluate(layout, trial, Pass::Trial, triplets)) {
+            const double next = 0.5 * trial.squaredNorm();
+            result.finished = converged(trial, options);
+            if (result.finished || lm.accept(result.finalCost, next, predicted, polish)) {
+                result.finalCost = next;
+                return Step::Accepted;
+            }
+        }
+        layout.restore(xBase);
+        if (polish) { lm.polishRejected = true; return Step::Retry; }
+        lm.lambda *= 10.;
+        if (lm.lambda <= 1e12) return Step::Retry;
+        result.reason = "LM rejected steps";
+        return Step::Stop;
+    }
+
+    const char* armijoStep(const PressureNewtonOptions& options, Iterates& values,
                            PressureNewtonResult& result) {
+        auto& [r, trial, triplets, xBase] = values;
         const auto& J = matrix;
         const int n = static_cast<int>(J.cols());
         if (!matches(J)) {
@@ -278,137 +368,59 @@ PressureNewtonResult PressureNewtonCache::solve(const PressureNewtonOptions& opt
     const int n = static_cast<int>(layout.unknowns.size());
     std::vector<double> x0(static_cast<size_t>(n));
     layout.save(x0);
-    Eigen::VectorXd r;
-    Entries triplets;
+    Iterates values;
+    auto& [r, trial, triplets, xBase] = values;
     if (!evaluate(layout, r, Pass::Initial, triplets)) {
         result.reason = "evaluation failed";
         layout.restore(x0);
         return result;
     }
     result.initialCost = result.finalCost = 0.5 * r.squaredNorm();
-    const auto converged = [&](const Eigen::VectorXd& residual) {
-        return residual.cwiseAbs().maxCoeff() <= options.residualTol;
-    };
-    auto& J = impl_->matrix;
-    Eigen::VectorXd trial;
-    std::vector<double> xBase(static_cast<size_t>(n));
-
-    constexpr double initialDamping = 1e-4;
-    double lambda = initialDamping;
-    bool triedPrecisionRetry = false;
-    bool earlyPolishRejected = false;
-    bool earlyPolishAccepted = false;
-    int stagnant = 0;
+    xBase.resize(x0.size());
+    Damping lm;
     for (int it = 0; it < options.maxIterations; ++it) {
-        if (converged(r)) {
+        if (converged(r, options)) {
             result.finished = true;
             break;
         }
         if (impl_->assemble(triplets, layout.numResiduals, n)) ++result.valueUpdates;
-        if (J.nonZeros() == 0) {
+        if (impl_->matrix.nonZeros() == 0) {
             result.reason = "singular jacobian";
             break;
         }
         if (options.damped) {
-            // A rejected early polish consumes one iteration, without changing
-            // pressure or damping. Retry only after an accepted step. The last
-            // iteration always uses the unregularized direction.
-            const bool last = it + 1 == options.maxIterations;
-            const bool earlyPolish = !last && !earlyPolishRejected &&
-                (earlyPolishAccepted || lambda >= initialDamping) &&
-                options.maxIterations - it <= options.polishIterations;
-            const double damping = (last || earlyPolish) ? 0.0 : lambda;
-            Eigen::VectorXd step;
-            if (const char* error = impl_->dampedDirection(r, damping, step, result)) {
-                if (earlyPolish) { earlyPolishRejected = true; continue; }
+            const Step step = impl_->dampedStep(options.maxIterations - it, options, lm, values, result);
+            if (step == Step::Retry) continue;
+            if (step == Step::Stop) break;
+        } else {
+            if (const char* error = impl_->armijoStep(options, values, result)) {
                 result.reason = error;
                 break;
             }
-            bool moved = false;
-            for (int j = 0; j < n; ++j) {
-                double& x = *layout.unknowns[j];
-                xBase[j] = x;
-                x += step[j];
-                // Trust-region prediction must correspond to the pressure
-                // actually represented in the trial, including rounding.
-                step[j] = x - xBase[j];
-                moved |= step[j] != 0.;
-            }
             ++result.iterations;
-            if (!moved) {
-                if (earlyPolish) { earlyPolishRejected = true; continue; }
-                // Increasing damping can round every component to zero even
-                // when the undamped correction has a representable root.
-                // Try the existing minimum damping once, then retain failure.
-                if (!triedPrecisionRetry && lambda > 1e-16) {
-                    triedPrecisionRetry = true;
-                    lambda = 1e-16;
-                    continue;
-                }
-                result.reason = "LM machine precision";
-                break;
-            }
-            const Eigen::VectorXd js = J * step;
-            const double predicted = -r.dot(js) - 0.5 * js.squaredNorm();
-            if (evaluate(layout, trial, Pass::Trial, triplets)) {
-                const double next = 0.5 * trial.squaredNorm();
-                if (converged(trial)) {
-                    result.finalCost = next;
-                    result.finished = true;
-                    break;
-                }
-                const double gain = predicted > 0 ? (result.finalCost-next)/predicted : 0.0;
-                if (gain > 1e-4 && next < result.finalCost) {
-                    earlyPolishRejected = false;
-                    earlyPolishAccepted |= earlyPolish;
-                    if (gain > .75) lambda = std::max(1e-16, lambda * .25);
-                    else if (gain < .25) lambda *= 2.;
-                    stagnant = result.finalCost-next <= result.finalCost*1e-12 ? stagnant+1 : 0;
-                    r.swap(trial);
-                    result.finalCost = next;
-                    if (stagnant >= 3) {
-                        result.reason = "LM stagnation";
-                        break;
-                    }
-                    triplets.clear();
-                    if (!evaluate(layout, r, Pass::Accepted, triplets)) {
-                        result.reason = "LM derivative failed";
-                        layout.restore(x0);
-                        return result;
-                    }
-                    continue;
-                }
-            }
-            layout.restore(xBase);
-            if (earlyPolish) { earlyPolishRejected = true; continue; }
-            lambda *= 10.;
-            if (lambda > 1e12) {
-                result.reason = "LM rejected steps";
-                break;
-            }
-            continue;
+            result.finished = converged(trial, options);
+            if (result.finished) result.finalCost = 0.5 * trial.squaredNorm();
         }
-        if (const char* error = impl_->armijoStep(options, r, trial, triplets, xBase, result)) {
-            result.reason = error;
-            break;
-        }
-        ++result.iterations;
-        if (converged(trial)) {
-            // 収束した点ではヤコビアンを使わない。残差は歩幅の判定で求めた値と同じ。
-            result.finalCost = 0.5 * trial.squaredNorm();
-            result.finished = true;
-            break;
-        }
-        // No pressure, temperature or control update intervenes here.
+        // No Jacobian is needed once the trial residual meets the target.
+        if (result.finished) break;
         r.swap(trial);
+        if (lm.stagnant >= 3) {
+            result.reason = "LM stagnation";
+            break;
+        }
         triplets.clear();
         if (!evaluate(layout, r, Pass::Accepted, triplets)) {
+            if (options.damped) {
+                result.reason = "LM derivative failed";
+                layout.restore(x0);
+                return result;
+            }
             result.reason = "evaluation failed";
             break;
         }
-        result.finalCost = 0.5 * r.squaredNorm();
+        if (!options.damped) result.finalCost = 0.5 * r.squaredNorm();
     }
-    if (!result.finished && r.size() > 0 && converged(r)) {
+    if (!result.finished && r.size() > 0 && converged(r, options)) {
         result.finished = true;
     }
     if (!result.finished) {

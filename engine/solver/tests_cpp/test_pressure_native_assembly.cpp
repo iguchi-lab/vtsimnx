@@ -1,6 +1,7 @@
 #include "core/ventilation/pressure_native_constraints.h"
 #include <cmath>
 #include <iostream>
+#include <limits>
 #include <memory>
 #include <sstream>
 
@@ -75,6 +76,42 @@ int main() {
         ++cases;
     }
     ventilation::flow_curve::resetRuntimeTuningToDefaults();
+    // Only the floating chain receives an anchor. A disabled pressure
+    // branch and a fixed return must not connect it to the prescribed node.
+    {
+        Graph graph;
+        std::vector<int> indices{0, 1, 2, -1, 3, 4};
+        for (int index : indices) {
+            const Vertex v = graph.addVertex();
+            graph[v].calc_p = index >= 0;
+            graph[v].current_p = 7.;
+        }
+        EdgeProperties e{};
+        e.type = "gap";
+        e.current_enabled = true;
+        graph.addEdge(1, 0, e);
+        graph.addEdge(2, 1, e);
+        graph.addEdge(3, 4, e);
+        e.current_enabled = false;
+        graph.addEdge(2, 3, e);
+        e.type = "fixed_flow";
+        e.current_enabled = true;
+        e.current_vol = .002;
+        graph.addEdge(0, 3, e);
+        const auto fixed = graph.addEdge(5, 3, e);
+        std::vector<std::vector<Edge>> incident(6);
+        incident[5].push_back(fixed);
+        using namespace ventilation::native_pressure;
+        check(fixedFlowImbalance(graph, 5, &incident) == .002, "fixed-only flow check");
+        std::ostringstream log;
+        int anchors = 0;
+        forEachGaugeAnchor([&](size_t param, double target, double weight) {
+            ++anchors;
+            check(param == 0 && target == 7. && weight == .01, "first unknown and fallback target");
+        }, graph, indices, {std::numeric_limits<double>::quiet_NaN(), 1., 2., 3., 4.},
+           &incident, log, .01);
+        check(anchors == 1, "one anchor per floating pressure component");
+    }
     std::cout << "Native production residual assembly: " << cases
               << " independent anchored/floating volume/mass cases\n";
     return failures?1:0;
