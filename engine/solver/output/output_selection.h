@@ -8,6 +8,49 @@
 
 namespace ArtifactIO {
 
+struct BinaryOutput {
+    const char* key;
+    const char* filename;
+    std::vector<float> TimestepResult::*values;
+    std::vector<std::string> OutputSchema::*columns;
+};
+
+// One table drives the manifest, opening and timestep writes. Mass flow is optional
+// and can only be selected once the input has been read.
+inline constexpr BinaryOutput kOutputs[] = {
+    {"vent_pressure", "vent.pressure.f32.bin", &TimestepResult::pressure, &OutputSchema::pressureKeys},
+    {"vent_flow_rate", "vent.flow_rate.f32.bin", &TimestepResult::flowRate, &OutputSchema::flowRateKeys},
+    {"thermal_temperature", "thermal.temperature.f32.bin", &TimestepResult::temperature, &OutputSchema::temperatureKeys},
+    {"thermal_temperature_capacity", "thermal.temperature.capacity.f32.bin", &TimestepResult::temperatureCapacity, &OutputSchema::temperatureKeysCapacity},
+    {"thermal_temperature_layer", "thermal.temperature.layer.f32.bin", &TimestepResult::temperatureLayer, &OutputSchema::temperatureKeysLayer},
+    {"humidity_x", "humidity.x.f32.bin", &TimestepResult::humidityX, &OutputSchema::humidityKeys},
+    {"humidity_flux", "humidity.flux.f32.bin", &TimestepResult::humidityFlux, &OutputSchema::humidityFluxKeys},
+    {"concentration_c", "concentration.c.f32.bin", &TimestepResult::concentrationC, &OutputSchema::concentrationKeys},
+    {"concentration_flux", "concentration.flux.f32.bin", &TimestepResult::concentrationFlux, &OutputSchema::concentrationFluxKeys},
+    {"thermal_heat_rate_advection", "thermal.heat_rate.advection.f32.bin", &TimestepResult::heatRateAdvection, &OutputSchema::heatRateKeysAdvection},
+    {"thermal_heat_rate_heat_generation", "thermal.heat_rate.heat_generation.f32.bin", &TimestepResult::heatRateHeatGeneration, &OutputSchema::heatRateKeysHeatGeneration},
+    {"thermal_heat_rate_solar_gain", "thermal.heat_rate.solar_gain.f32.bin", &TimestepResult::heatRateSolarGain, &OutputSchema::heatRateKeysSolarGain},
+    {"thermal_heat_rate_nocturnal_loss", "thermal.heat_rate.nocturnal_loss.f32.bin", &TimestepResult::heatRateNocturnalLoss, &OutputSchema::heatRateKeysNocturnalLoss},
+    {"thermal_heat_rate_convection", "thermal.heat_rate.convection.f32.bin", &TimestepResult::heatRateConvection, &OutputSchema::heatRateKeysConvection},
+    {"thermal_heat_rate_conduction", "thermal.heat_rate.conduction.f32.bin", &TimestepResult::heatRateConduction, &OutputSchema::heatRateKeysConduction},
+    {"thermal_heat_rate_radiation", "thermal.heat_rate.radiation.f32.bin", &TimestepResult::heatRateRadiation, &OutputSchema::heatRateKeysRadiation},
+    {"thermal_heat_rate_capacity", "thermal.heat_rate.capacity.f32.bin", &TimestepResult::heatRateCapacity, &OutputSchema::heatRateKeysCapacity},
+    {"aircon_sensible_heat", "aircon.sensible_heat.f32.bin", &TimestepResult::airconSensibleHeat, &OutputSchema::airconSensibleHeatKeys},
+    {"aircon_latent_heat", "aircon.latent_heat.f32.bin", &TimestepResult::airconLatentHeat, &OutputSchema::airconLatentHeatKeys},
+    {"aircon_reheat", "aircon.reheat.f32.bin", &TimestepResult::airconReheat, &OutputSchema::airconReheatKeys},
+    {"aircon_room_rh", "aircon.room_rh.f32.bin", &TimestepResult::airconRoomRH, &OutputSchema::airconRoomRHKeys},
+    {"aircon_humidity_unmet", "aircon.humidity_unmet.f32.bin", &TimestepResult::airconHumidityUnmet, &OutputSchema::airconHumidityUnmetKeys},
+    {"aircon_operating_mode", "aircon.operating_mode.f32.bin", &TimestepResult::airconOperatingMode, &OutputSchema::airconOperatingModeKeys},
+    {"aircon_temperature_unmet", "aircon.temperature_unmet.f32.bin", &TimestepResult::airconTemperatureUnmet, &OutputSchema::airconTemperatureUnmetKeys},
+    {"aircon_power", "aircon.power.f32.bin", &TimestepResult::airconPower, &OutputSchema::airconPowerKeys},
+    {"aircon_cop", "aircon.cop.f32.bin", &TimestepResult::airconCOP, &OutputSchema::airconCOPKeys},
+    {"hrv_sensible_heat", "hrv.sensible_heat.f32.bin", &TimestepResult::hrvSensibleHeat, &OutputSchema::hrvSensibleHeatKeys},
+    {"hrv_latent_heat", "hrv.latent_heat.f32.bin", &TimestepResult::hrvLatentHeat, &OutputSchema::hrvLatentHeatKeys},
+};
+
+inline constexpr BinaryOutput kMassFlow{
+    "vent_mass_flow_rate", "vent.mass_flow_rate.f32.bin", &TimestepResult::massFlowRate, &OutputSchema::massFlowRateKeys};
+
 // Compile once from the first completed step. Later steps reuse the source indices.
 class OutputSelection {
     using Field = std::vector<float> TimestepResult::*;
@@ -75,35 +118,8 @@ public:
                 projections.push_back(std::move(plan));
             }
         };
-        bind("vent_pressure", schema.pressureKeys, &TimestepResult::pressure);
-        bind("vent_flow_rate", schema.flowRateKeys, &TimestepResult::flowRate);
-        bind("thermal_temperature", schema.temperatureKeys, &TimestepResult::temperature);
-        bind("thermal_temperature_capacity", schema.temperatureKeysCapacity, &TimestepResult::temperatureCapacity);
-        bind("thermal_temperature_layer", schema.temperatureKeysLayer, &TimestepResult::temperatureLayer);
-        bind("humidity_x", schema.humidityKeys, &TimestepResult::humidityX);
-        bind("humidity_flux", schema.humidityFluxKeys, &TimestepResult::humidityFlux);
-        bind("concentration_c", schema.concentrationKeys, &TimestepResult::concentrationC);
-        bind("concentration_flux", schema.concentrationFluxKeys, &TimestepResult::concentrationFlux);
-        bind("thermal_heat_rate_advection", schema.heatRateKeysAdvection, &TimestepResult::heatRateAdvection);
-        bind("thermal_heat_rate_heat_generation", schema.heatRateKeysHeatGeneration, &TimestepResult::heatRateHeatGeneration);
-        bind("thermal_heat_rate_solar_gain", schema.heatRateKeysSolarGain, &TimestepResult::heatRateSolarGain);
-        bind("thermal_heat_rate_nocturnal_loss", schema.heatRateKeysNocturnalLoss, &TimestepResult::heatRateNocturnalLoss);
-        bind("thermal_heat_rate_convection", schema.heatRateKeysConvection, &TimestepResult::heatRateConvection);
-        bind("thermal_heat_rate_conduction", schema.heatRateKeysConduction, &TimestepResult::heatRateConduction);
-        bind("thermal_heat_rate_radiation", schema.heatRateKeysRadiation, &TimestepResult::heatRateRadiation);
-        bind("thermal_heat_rate_capacity", schema.heatRateKeysCapacity, &TimestepResult::heatRateCapacity);
-        bind("aircon_sensible_heat", schema.airconSensibleHeatKeys, &TimestepResult::airconSensibleHeat);
-        bind("aircon_latent_heat", schema.airconLatentHeatKeys, &TimestepResult::airconLatentHeat);
-        bind("aircon_reheat", schema.airconReheatKeys, &TimestepResult::airconReheat);
-        bind("aircon_room_rh", schema.airconRoomRHKeys, &TimestepResult::airconRoomRH);
-        bind("aircon_humidity_unmet", schema.airconHumidityUnmetKeys, &TimestepResult::airconHumidityUnmet);
-        bind("aircon_operating_mode", schema.airconOperatingModeKeys, &TimestepResult::airconOperatingMode);
-        bind("aircon_temperature_unmet", schema.airconTemperatureUnmetKeys, &TimestepResult::airconTemperatureUnmet);
-        bind("aircon_power", schema.airconPowerKeys, &TimestepResult::airconPower);
-        bind("aircon_cop", schema.airconCOPKeys, &TimestepResult::airconCOP);
-        bind("hrv_sensible_heat", schema.hrvSensibleHeatKeys, &TimestepResult::hrvSensibleHeat);
-        bind("hrv_latent_heat", schema.hrvLatentHeatKeys, &TimestepResult::hrvLatentHeat);
-        bind("vent_mass_flow_rate", schema.massFlowRateKeys, &TimestepResult::massFlowRate);
+        for (const auto& output : kOutputs) bind(output.key, schema.*output.columns, output.values);
+        bind(kMassFlow.key, schema.*kMassFlow.columns, kMassFlow.values);
         if (matched != spec.size())
             throw std::invalid_argument("output_selection: unknown series");
     }
