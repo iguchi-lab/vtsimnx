@@ -30,10 +30,6 @@ inline FanProjection projectRunningFan(double demand, double minimum, double rat
 }
 
 double minimumProcessHeatW(const VertexProperties& node, OperationMode mode);
-bool refineDuctFan();
-bool ductNewtonEnabled();
-bool ductCoolingLimitEnabled();
-bool ductHeatingLimitEnabled();
 void applyFanAffinity(EdgeProperties& edge, double speedRatio);
 bool isDuctCentralModel(const VertexProperties& nodeProps);
 
@@ -133,7 +129,6 @@ bool applyDuctCentralTargetFlow(VentilationNetwork& ventNetwork,
 struct HeatSpeedTrial {
     FanSpeedFixedPoint root;
     unsigned passes = 0;
-    static bool coupledFanEnabled();
     // The outer capacity retry or an active operating-point search owns speed.
     static bool shouldTry(bool holdFanSpeed) {
         return !holdFanSpeed;

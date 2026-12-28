@@ -5,6 +5,7 @@
 
 #include "aircon/aircon_controller.h"
 #include "aircon/aircon_airflow.h"
+#include "aircon/hvac_options.h"
 #include "simulation_runner.h"
 #include "simulation_context.h"
 #include <utility>
@@ -54,7 +55,7 @@ std::optional<AutomaticSelection> selectAutomaticTrial(Context& ctx, const Selec
         if (aircon::airflow::isDuctCentralModel(unit)) { bucket = Bucket::Duct; break; }
         bucket = bucket == Bucket::Idle ? Bucket::Single : Bucket::Multiple;
     }
-    const bool ductNewton = bucket == Bucket::Duct && aircon::airflow::ductNewtonEnabled();
+    const bool ductNewton = bucket == Bucket::Duct && aircon::DuctOptions{}.useNewton;
     if (!selector.choose(bucket, ductNewton))
         return AutomaticSelection{bucket, bucket == Bucket::Duct && !ductNewton ? "duct_sequential" : "cooldown"};
     ctx.automatic.state = AutomaticTrial::State::Ready;

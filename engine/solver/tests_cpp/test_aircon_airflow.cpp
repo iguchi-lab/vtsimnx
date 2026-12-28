@@ -1,3 +1,4 @@
+#include "aircon/hvac_options.h"
 // 空調の風量: 暖房ファン速度探索、ダクト風量補正、処理風量
 #include "aircon_test_support.h"
 #include "aircon/aircon_humidity_control.h"
@@ -67,10 +68,14 @@ void testDuctSwitches() {
     checkConstraints(true, true, true);
     unsetenv(keys[1]);
     auto check = [&](bool refine, bool coupled, bool newton, bool heat, bool cool, const char* label) {
-        expectTrue(refineDuctFan() == refine && HeatSpeedTrial::coupledFanEnabled() == coupled &&
-                   ductNewtonEnabled() == newton &&
-                   ductHeatingLimitEnabled() == heat &&
-                   ductCoolingLimitEnabled() == cool, label);
+        const aircon::DuctOptions options;
+        expectTrue(options.refineFan == refine && options.coupleFan == coupled &&
+                   options.useNewton == newton && options.heatingLimit == heat &&
+                   options.coolingLimit == cool, label);
+        expectTrue(options.capacityLimit(OperationMode::Heating, false) == heat &&
+                   options.capacityLimit(OperationMode::Heating, true) == heat &&
+                   options.capacityLimit(OperationMode::Cooling, true) == cool &&
+                   !options.capacityLimit(OperationMode::Cooling, false), label);
     };
     check(true, true, true, true, true, "unconfigured duct defaults");
     for (auto key : keys) {
@@ -93,6 +98,15 @@ void testDuctSwitches() {
     check(true, true, true, false, true, "explicit cooling only");
     setenv(keys[0], "sequential_hvac", 1);
     check(true, true, true, false, false, "sequential comparison excludes limits");
+    setenv(keys[3], "1", 1);
+    setenv(keys[0], "newton_moist_coupled", 1);
+    check(false, false, false, false, false, "moist PTX alone does not opt in to duct controls");
+    setenv(keys[0], "auto_hvac", 1);
+    check(true, true, true, true, true, "explicit automatic with both limits");
+    setenv(keys[2], "0", 1);
+    check(true, true, false, false, false, "fan coupling without Newton excludes limits");
+    setenv(keys[1], "", 1);
+    check(true, false, false, false, false, "empty constraints preserve refinement only");
     for (size_t i = 0; i < saved.size(); ++i) {
         if (saved[i]) setenv(keys[i], saved[i]->c_str(), 1);
         else unsetenv(keys[i]);

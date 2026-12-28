@@ -10,6 +10,7 @@
 #include "aircon/aircon_capacity.h"
 #include "aircon/heating_constraint.h"
 #include "aircon/aircon_airflow.h"
+#include "aircon/hvac_options.h"
 #include "aircon/aircon_tolerances.h"
 #include "aircon/aircon_latent.h"
 #include "aircon/aircon_humidity_control.h"
@@ -194,7 +195,7 @@ struct CapacityTrial {
         return (aircon::capacity::physicalCapacityExceedsLimit(current, rating) || brackets.count(airconKey)) &&
             mode == OperationMode::Cooling && runningUnits == 1 &&
             aircon::airflow::remoteDuctTemperatureControl(nodeProps) &&
-            humidityCalc && aircon::airflow::ductCoolingLimitEnabled();
+            aircon::DuctOptions().capacityLimit(mode, humidityCalc);
     }
 
     // A boost is attempted only once per unit, even if no higher flow
