@@ -25,13 +25,14 @@ void expectNear(double got, double expected, double tol, const std::string& msg)
 
 int main() {
     // 湿り空気・密度は Python と数値完全一致を期待
-    expectNear(archenv::saturation_vapor_pressure(-20.0), 103.07420396730933, 1e-9,
+    expectNear(archenv::saturation_vapor_pressure(-20.0), 103.15081947117785, 1e-9,
                "Psat ice -20C");
-    expectNear(archenv::saturation_vapor_pressure(20.0), 2336.982531388033, 1e-9,
+    expectNear(archenv::saturation_vapor_pressure(0.), 610.6608394771395, 1e-9, "Psat 0C");
+    expectNear(archenv::saturation_vapor_pressure(20.0), 2336.9837880978184, 1e-9,
                "Psat water 20C");
     expectNear(archenv::saturation_vapor_pressure(100.0), 101324.6, 1e-7,
                "Psat water 100C");
-    expectNear(archenv::absolute_humidity(27.0, 50.0), 0.011136369145277653, 1e-12,
+    expectNear(archenv::absolute_humidity(27.0, 50.0), 0.011136376042421743, 1e-12,
                "absolute humidity 27C 50%RH");
     expectNear(archenv::air_density(20.0), 1.2040973427229398, 1e-12,
                "air density 20C");
@@ -41,7 +42,7 @@ int main() {
     // Test the analytic derivative on each saturation branch. At 0 C
     // the physical law chooses ice; a centred difference crosses branches.
     constexpr double h = 1e-4;
-    for (double t : {-30., -10., -0.01, 0., 0.01, 10., 30., 50.}) {
+    for (double t : {-30., -10., -0.01, 0., h, 0.01, 10., 30., 50.}) {
         for (double rh : {50., 95., 100.}) {
             const double hi = t == 0. ? t : t + h;
             const double lo = t - h;

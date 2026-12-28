@@ -507,8 +507,8 @@ void testReportAoAfReferenceValues() {
         data.indoorX = 0.014;
         const auto wet = aircon::latent::estimateLatentProcess(
             data, OperationMode::Cooling, 3621.6, 0.25, node, false);
-        expectNear(wet.coilTemp, 13.649849793599046, 1e-8, "report step 7 coil temperature");
-        expectNear(wet.latentHeatCapacity, 3132.649770323904, 1e-5,
+        expectNear(wet.coilTemp, 13.649849836623403, 1e-8, "report step 7 coil temperature");
+        expectNear(wet.latentHeatCapacity, 3132.6478214188082, 1e-5,
             "report step 8 latent watts (unconstrained outlet)");
         data.indoorX = 0.004;
         const auto dry = aircon::latent::estimateLatentProcess(
@@ -946,7 +946,7 @@ int main() {
     }
     testPassiveDischargeWaterBalance();
     {
-        const double t = 25.0000001;
+        const double t = 25.0000009;
         const double x = std::nextafter(archenv::absolute_humidity(t, 100.0), 0.0);
         expectTrue(x < archenv::absolute_humidity(t, 100.0),
                    "serialization fixture is unsaturated in double precision");
@@ -961,7 +961,7 @@ int main() {
     }
     expectNear(archenv::saturation_vapor_pressure(100.0), 101324.6, 1e-7,
                "saturation reference matches Python report conversion");
-    expectNear(archenv::saturation_vapor_pressure(-20.0), 103.07, 0.1,
+    expectNear(archenv::saturation_vapor_pressure(-20.0), 103.15, 0.1,
                "saturation over ice at -20 C (Goff-Gratch)");
     testReportAoAfReferenceValues();
     testCoilDewPointContinuity();

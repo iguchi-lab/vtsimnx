@@ -69,27 +69,33 @@ namespace internal {
 }
 
 namespace {
-double compute_saturation_vapor_pressure(double temp_c) {
-    // Same saturation formula and reference vapor pressure as Python archenv.
-    // T > 0 C: Goff–Gratch over liquid water (100 C / 1013.246 hPa reference).
-    // T <= 0 C: Goff–Gratch over ice (triple point 273.16 K / 6.1071 hPa).
-    if (temp_c <= 0.0) {
-        const double T = absolute_temperature(temp_c);
-        const double log_ps =
-            -9.09718 * (273.16 / T - 1.0) -
-            3.56654 * std::log10(273.16 / T) +
-            0.876793 * (1.0 - T / 273.16) +
-            std::log10(6.1071);
-        return std::pow(10.0, log_ps) * 100.0; // hPa → Pa
-    }
-    double t_dash = internal::t_dash(temp_c);
-    double log_ps =
+constexpr double kWaterExponent = 3.49149;
+
+double iceLogHpa(double temp_c) {
+    const double T = absolute_temperature(temp_c);
+    return
+        -9.09718 * (273.16 / T - 1.0) -
+        3.56654 * std::log10(273.16 / T) +
+        0.876793 * (1.0 - T / 273.16) +
+        std::log10(6.1071);
+}
+
+double waterLogHpa(double temp_c) {
+    const double t_dash = internal::t_dash(temp_c);
+    return
         -7.90298 * (t_dash - 1) +
         5.02808 * std::log10(t_dash) -
         1.3816e-7 * (std::pow(10, 11.344 * (1 - 1/t_dash)) - 1) +
-        8.1328e-3 * (std::pow(10, -3.4919 * (t_dash - 1)) - 1) +
+        8.1328e-3 * (std::pow(10, -kWaterExponent * (t_dash - 1)) - 1) +
         std::log10(1013.246);
-    return std::pow(10, log_ps) * 100; // hPa → Pa
+}
+
+double compute_saturation_vapor_pressure(double temp_c) {
+    // Match the water reference at freezing. A constant log offset
+    // preserves the ice logarithmic slope used by absolute_humidity_slope.
+    static const double iceOffset = waterLogHpa(0.) - iceLogHpa(0.);
+    const double log_ps = temp_c <= 0. ? iceLogHpa(temp_c) + iceOffset : waterLogHpa(temp_c);
+    return std::pow(10., log_ps) * 100.; // hPa → Pa
 }
 } // namespace
 
@@ -147,7 +153,7 @@ double absolute_humidity_slope(double temp_c, double humidity) {
         const double u = internal::t_dash(temp_c);
         dLogP = (ln10*7.90298*u - 5.02808 + ln10*ln10*(
             1.3816e-7*11.344/u*std::pow(10.,11.344*(1.-1./u)) +
-            8.1328e-3*3.4919*u*std::pow(10.,-3.4919*(u-1.))))/T;
+            8.1328e-3*kWaterExponent*u*std::pow(10.,-kWaterExponent*(u-1.))))/T;
     }
     return 0.622*STANDARD_ATMOSPHERIC_PRESSURE*e*dLogP/(gap*gap);
 }
