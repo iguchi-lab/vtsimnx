@@ -1,7 +1,7 @@
-name: Tokyo 32 paired - AUTO 956
+name: Tokyo 32 paired - AUTO 956 reversed
 on:
   push:
-    branches: ["validation/956-tokyo32"]
+    branches: ["validation/956-reverse32"]
 permissions:
   contents: read
   actions: read
