@@ -355,14 +355,15 @@ struct CoupledSystem {
         out.humidity=water->base;
         Vec sampled;
         CoolingResponse cooling;
+        const auto exchanger = recoveryRows();
         out.wetRecovery.assign(recovery.size(),false);
         std::unordered_map<Vertex,double> fixed;
         // At fixed P/T solve the same water and condensate equations for
         // each density iterate. Never commit a lagged flow or phase.
         for (int iter=0;iter<(density ? 32 : 8);++iter) {
             if ((density || iter==0) && !prepareWaterRows(y,out,maxNorm)) return false;
-            if (density && !recoveryRows().recoveryPhaseSet(y,out,out.wetRecovery)) return false;
-            if (!recoveryRows().recoveryFixedHumidity(y,out,fixed)) return false;
+            if (density && !exchanger.recoveryPhaseSet(y,out,out.wetRecovery)) return false;
+            if (!exchanger.recoveryFixedHumidity(y,out,fixed)) return false;
             const auto stats=core::humidity::solveHumidityImplicitStep(
                 tg,water->terms,water->dt,water->tolerance,ctx,fixed.empty() ? nullptr : &fixed);
             if (!stats.converged || !ctx.solver) {
@@ -379,7 +380,7 @@ struct CoupledSystem {
             }
             if (!solveCoolingRows(y,out,cooling)) return false;
             std::vector<bool> desired;
-            if (!recoveryRows().recoveryPhaseSet(y,out,desired)) return false;
+            if (!exchanger.recoveryPhaseSet(y,out,desired)) return false;
             if (desired!=out.wetRecovery) {
                 out.wetRecovery=std::move(desired);
                 continue;
@@ -398,13 +399,14 @@ struct CoupledSystem {
         const int n=static_cast<int>(ctx.updateVertices.size());
         const int cols=static_cast<int>(y.size())+(water->densityDependent ? n : 0);
         Mat rhs=Mat::Zero(n,cols);
+        const auto rows = pressureRows();
         Mat massDerivative=Mat::Zero(cooling ? cooling->units.size() : 0,cols);
         if (cooling) for (std::size_t k=0;k<cooling->units.size();++k) {
             const auto& unit=cooling->units[k];
             if (!unit.variableMass) continue;
             const auto terms=massTerms(vg, tg[unit.inlet].key,tg[unit.unit].key);
             if (std::abs(mass(terms,out)-unit.mass)>massTol) return false;
-            pressureRows().addMassColumns(massDerivative,static_cast<int>(k),terms,1.,out);
+            rows.addMassColumns(massDerivative,static_cast<int>(k),terms,1.,out);
         }
         for (std::size_t branch=0;branch<out.flows.size();++branch) {
             const auto& f=out.flows[branch];
@@ -421,7 +423,7 @@ struct CoupledSystem {
                 // For a mixer the outgoing column cancels identically.
                 const double transported=water->mixing[v] ? up-out.humidity[v] : up;
                 const double factor=-sign*core::humidity::waterRowScale(tg[v].effectiveMoistureCapacity(),water->dt)*transported;
-                pressureRows().addFlowColumns(rhs,r,branch,factor,out);
+                rows.addFlowColumns(rhs,r,branch,factor,out);
             };
             add(av,1.);
             add(bv,-1.);
@@ -825,19 +827,20 @@ struct CoupledSystem {
         return thermal_moist_air::linearizeTransport(ta,xa,tb,xb,mass,moist.enabled);
     }
 
-    void addTransport(std::size_t k, double ta, double tb, Evaluation& out,
+    void addTransport(const PressureRows& rows, std::size_t k, const Vec& y, Evaluation& out,
                       const Mat* sensitivity=nullptr) const {
         const auto [a,b]=plan.ventilationLinks[k];
         const auto& f=out.flows[k];
-        pressureRows().airBalanceRows(a,b,[&](int row,double sign) { pressureRows().addFlowColumns(out.jac,row,k,sign,out,sensitivity); });
+        rows.airBalanceRows(a,b,[&](int row,double sign) { rows.addFlowColumns(out.jac,row,k,sign,out,sensitivity); });
 
         const int to=heatReceiver(a,b,f,ti,heatRows);
         if (to<0) return;
-        const auto heat=branchHeat(out,a,b,ta,tb,f.mass);
+        const auto heat=branchHeat(out,a,b,rows.ventilationTemperature(y,a),
+                                   rows.ventilationTemperature(y,b),f.mass);
         const int row=np+to;
         out.residual[row]+=heat.residualW;
         addTransportHumidity(out,row,k,heat,1.,sensitivity);
-        pressureRows().addFlowColumns(out.jac,row,k,heat.dMass,out,sensitivity);
+        rows.addFlowColumns(out.jac,row,k,heat.dMass,out,sensitivity);
         if (ti[a]>=0) out.frozen(to,ti[a])+=heat.dSourceT;
         if (ti[b]>=0) out.frozen(to,ti[b])+=heat.dTargetT;
     }
@@ -893,9 +896,8 @@ struct CoupledSystem {
         } else if (!pressureRows().evaluateFlows(y,out,nullptr)) return false;
         const Mat* dx=water ? &sensitivity : nullptr;
         const auto rows = pressureRows();
-        size_t k=0;
-        for (const auto& [a,b] : plan.ventilationLinks)
-            addTransport(k++,rows.ventilationTemperature(y,a),rows.ventilationTemperature(y,b),out,dx);
+        for (std::size_t k=0;k<plan.ventilationLinks.size();++k)
+            addTransport(rows,k,y,out,dx);
         recoveryRows().addRecoveryRows(y,out,dx);
         return evaluateDuctFan(y,out,dx);
     }
