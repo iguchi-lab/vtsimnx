@@ -57,8 +57,7 @@ bool eligibleMoistAircon(const VertexProperties& node, bool refreshDuctLimit) {
 const char* moistPtMode(const SimulationConstants& c) {
     // The energy equation is selected by input. Only the numerical method
     // defaults to PTX. An explicit 0 retains a sequential reference.
-    const char* mode = coupling_options::RunSettings::get(coupling_options::MOIST_PT);
-    if (mode && !TrialMode(mode).moist()) return nullptr;
+    if (coupling_options::moistSequentialReference()) return nullptr;
     return supportsWaterElimination(c) ? TrialMode::moistName : nullptr;
 }
 

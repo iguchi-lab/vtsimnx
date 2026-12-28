@@ -9,10 +9,9 @@ namespace coupling_options {
 
 // Snapshot once per application invocation. Direct unit calls without a run
 // scope still see their test environment. Nested calls restore the outer run.
-enum Key { COUPLING, MOIST_PT, HVAC_CONSTRAINTS, DUCT_NEWTON, DUCT_MIN_SPEED, DUCT_CYCLING, COIL_MOISTURE, ROOM_CONDENSATION, Count };
+enum Key { COUPLING, HVAC_CONSTRAINTS, DUCT_NEWTON, DUCT_MIN_SPEED, DUCT_CYCLING, COIL_MOISTURE, ROOM_CONDENSATION, Count };
 inline constexpr const char* names[] = {
     "VTSIMNX_BETA_COUPLING",
-    "VTSIMNX_BETA_MOIST_PT",
     "VTSIMNX_BETA_HVAC_CONSTRAINTS",
     "VTSIMNX_BETA_DUCT_NEWTON",
     "VTSIMNX_BETA_DUCT_MIN_SPEED",
@@ -54,7 +53,14 @@ public:
     }
 };
 
-inline const char* requestedMode() { return RunSettings::get(COUPLING); }
+inline bool moistSequentialReference() {
+    const char* mode = RunSettings::get(COUPLING);
+    return mode && std::string_view(mode) == "moist_sequential";
+}
+// The moist reference changes only the numerical selection, not equipment controls.
+inline const char* requestedMode() {
+    return moistSequentialReference() ? nullptr : RunSettings::get(COUPLING);
+}
 inline Switch constraints() { return Switch(HVAC_CONSTRAINTS); }
 inline Switch condensation() { return Switch(ROOM_CONDENSATION); }
 inline bool minimumSpeed(bool moist) {

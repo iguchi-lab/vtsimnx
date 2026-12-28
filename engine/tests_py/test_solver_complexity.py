@@ -340,6 +340,17 @@ def test_scanner():
         cpp_metrics(source * 2, "void f")
 
 
+def python_branches(func):
+    decisions = (ast.If, ast.IfExp, ast.For, ast.AsyncFor, ast.While, ast.ExceptHandler, ast.comprehension)
+    score = 1
+    for node in ast.walk(func):
+        if isinstance(node, decisions):
+            score += 1
+        elif isinstance(node, ast.BoolOp):
+            score += len(node.values) - 1
+    return score
+
+
 @pytest.mark.parametrize("file,name,limit", [
     ("solver_runner.py", "run_solver", 23),
     ("solver_invocation.py", "invoke_solver", 14),
@@ -347,11 +358,13 @@ def test_scanner():
 def test_python_solver_branches(file, name, limit):
     tree = ast.parse((ENGINE / "app" / file).read_text(encoding="utf-8"))
     func, = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == name]
-    decisions = (ast.If, ast.IfExp, ast.For, ast.While, ast.ExceptHandler, ast.comprehension)
-    score = 1
-    for node in ast.walk(func):
-        if isinstance(node, decisions):
-            score += 1
-        elif isinstance(node, ast.BoolOp):
-            score += len(node.values) - 1
-    assert score <= limit
+    assert python_branches(func) <= limit
+
+
+@pytest.mark.parametrize("file", ["builder/validate_aircon.py", "aircon_validation.py"])
+def test_aircon_validation_complexity(file):
+    tree = ast.parse((ENGINE / "app" / file).read_text(encoding="utf-8"))
+    functions = [node for node in ast.walk(tree) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))]
+    assert functions
+    scores = {f"{f.name}:{f.lineno}": python_branches(f) for f in functions}
+    assert max(scores.values()) <= 25, scores

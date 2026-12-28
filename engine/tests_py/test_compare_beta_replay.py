@@ -25,10 +25,10 @@ echo "$VTSIMNX_BETA_COUPLING,$VTSIMNX_BETA_HVAC_CONSTRAINTS,$VTSIMNX_BETA_MOIST_
     source = tmp_path / "test.json"
     source.write_text("{}", encoding="utf-8")
     for mode, data in [("auto_hvac", b"a"), ("auto_hvac", b"a"),
-                       ("sequential_hvac", b"a"), ("auto_hvac", b"b")]:
+                       ("moist_sequential", b"a"), ("auto_hvac", b"b")]:
         source.with_suffix(".series.f64.bin").write_bytes(data)
         env = dict(os.environ, VTSIMNX_BETA_COUPLING=mode, VTSIMNX_BETA_HVAC_CONSTRAINTS="0",
-                   VTSIMNX_BETA_MOIST_PT="0" if mode == "auto_hvac" else "newton_moist_coupled",
+                   VTSIMNX_BETA_MOIST_PT="0",
                    VTSIMNX_BETA_UNKNOWN="do-not-record")
         subprocess.run([solver, source, tmp_path / "out.json"], env=env, check=True)
     cmp.restore(solver)
@@ -40,7 +40,7 @@ echo "$VTSIMNX_BETA_COUPLING,$VTSIMNX_BETA_HVAC_CONSTRAINTS,$VTSIMNX_BETA_MOIST_
     results = cmp.compare(cases, solver, solver, 1)
     assert len(results) == 5 and all(r.head.ok and r.base.ok for r in results)
     assert sorted(trace.read_text().splitlines()) == sorted(
-        [",,"]*4 + ["auto_hvac,0,0"]*4 + ["sequential_hvac,0,newton_moist_coupled"]*2)
+        [",,"]*4 + ["auto_hvac,0,"]*4 + [",0,0"]*2)
 
 
 def test_beta_allowlist_matches_solver_provenance():
@@ -85,3 +85,24 @@ def test_restart_replay_per_binary(tmp_path, mode, old):
     assert legacy[retired] == "1" and legacy.get(key) == old
     solver.write_bytes(key.encode())
     assert cmp.replay_environment(solver, env) == {key: mode}
+
+
+@pytest.mark.parametrize("flags,expected", [
+    ({"MOIST_PT": "0"}, {"COUPLING": "moist_sequential"}),
+    ({"MOIST_PT": "newton_moist_coupled"}, {}),
+    ({"MOIST_PT": "0", "COUPLING": "auto_hvac"}, {"COUPLING": "auto_hvac"}),
+])
+def test_archived_moist_reference(flags, expected):
+    cmp.normalize_moist_flag(flags)
+    assert flags == expected
+
+
+def test_moist_reference_replay_per_binary(tmp_path):
+    key = "VTSIMNX_BETA_COUPLING"
+    old = "VTSIMNX_BETA_MOIST_PT"
+    solver = tmp_path / "solver"
+    env = {key: "moist_sequential"}
+    solver.write_bytes(old.encode())
+    assert cmp.replay_environment(solver, env) == {old: "0"}
+    solver.write_bytes(key.encode())
+    assert cmp.replay_environment(solver, env) == env

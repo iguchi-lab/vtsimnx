@@ -243,10 +243,9 @@ def test_reduced_ptx_hrv_transient(qex, summer, dt, balance, recovery, solver_wo
             return a
         return out, series, read_solver_log(art,out)
 
-    monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
-    monkeypatch.setenv("VTSIMNX_BETA_MOIST_PT", "0")
+    monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "moist_sequential")
     _, ref, _ = run("hrv_reference")
-    monkeypatch.delenv("VTSIMNX_BETA_MOIST_PT", raising=False)
+    monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
     out, s, log = run("hrv_reduced_ptx")
     accepted = [line for line in log.splitlines() if "[beta-coupling] newton_moist_coupled accepted=1" in line]
     assert len(accepted) >= n, log[-12000:]
@@ -333,10 +332,9 @@ def test_reduced_ptx_hrv_direct_hvac(qex, dt, balance, recovery, mode, method, s
             return a
         return series,read_solver_log(art,out)
 
-    monkeypatch.delenv("VTSIMNX_BETA_COUPLING",raising=False)
-    monkeypatch.setenv("VTSIMNX_BETA_MOIST_PT", "0")
+    monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "moist_sequential")
     ref,_=run("hrv_hvac_reference")
-    monkeypatch.delenv("VTSIMNX_BETA_MOIST_PT", raising=False)
+    monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
     s,log=run("hrv_hvac_ptx")
     accepted=[line for line in log.splitlines() if "[beta-coupling] newton_moist_coupled accepted=1" in line]
     assert any("xEliminated=4 " in line and "recoveryRows=2 " in line and "setpoints=1 " in line
@@ -433,10 +431,9 @@ def test_reduced_ptx_hrv_wet_outlet(summer, recovery, balance, solver_workdir, m
             return a
         return s, read_solver_log(art,out)
 
-    monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
-    monkeypatch.setenv("VTSIMNX_BETA_MOIST_PT", "0")
+    monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "moist_sequential")
     ref, ref_log = run("hrv_wet_reference")
-    monkeypatch.delenv("VTSIMNX_BETA_MOIST_PT", raising=False)
+    monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
     s, log = run("hrv_wet_ptx")
     accepted = [line for line in log.splitlines()
                 if "[beta-coupling] newton_moist_coupled accepted=1" in line]
@@ -485,8 +482,7 @@ def test_reduced_ptx_hrv_wet_outlet(summer, recovery, balance, solver_workdir, m
 def test_hrv_liquid_equilibrium_four_port_ledger(summer, recovery, balance, fixed,
                                                 solver_workdir, monkeypatch):
     """Liquid drain, both recovery types, both directions of heat transfer."""
-    monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
-    monkeypatch.setenv("VTSIMNX_BETA_MOIST_PT", "0")
+    monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "moist_sequential")
     qex = .04 if summer else .01
     raw = case(qex, moist=True, summer=summer, fixed=fixed)
     n, dt = 8, 60
@@ -536,8 +532,7 @@ def test_hrv_liquid_equilibrium_four_port_ledger(summer, recovery, balance, fixe
 def test_reduced_ptx_hrv_without_pressure_keeps_sequential(summer, solver_workdir, monkeypatch):
     """Temperature and humidity only remain on their existing route."""
     from copy import deepcopy
-    monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
-    monkeypatch.setenv("VTSIMNX_BETA_MOIST_PT", "0")
+    monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "moist_sequential")
     raw = case(.01, moist=True, summer=summer, fixed=True)
 
     def run(label):
@@ -548,7 +543,7 @@ def test_reduced_ptx_hrv_without_pressure_keeps_sequential(summer, solver_workdi
         return files, read_solver_log(path, out)
 
     base, _ = run("base_hrv_fixed")
-    monkeypatch.setenv("VTSIMNX_BETA_MOIST_PT", "newton_moist_coupled")
+    monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
     head, log = run("passive_pt_hrv_fixed")
     assert "[beta-coupling] newton_moist_coupled" not in log
     assert head == base
