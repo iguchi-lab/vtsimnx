@@ -355,7 +355,7 @@ def run_solver(solver: Path, case: Path, env: dict[str, str] | None = None) -> R
         except (OSError, ValueError):
             return Run(False, f"出力なし（終了コード {done.returncode}）", seconds)
         if output.get("status") != "ok":
-            return Run(False, str(output.get("error_code") or output.get("error") or "error")[:120], seconds)
+            return Run(False, json.dumps([done.returncode, output.get("status"), output.get("error_code"), output.get("error")], sort_keys=True, ensure_ascii=False), seconds)
         series = {p.name.removesuffix(".f32.bin"): np.fromfile(p, dtype="<f4").astype(float)
                   for p in work.rglob("*.f32.bin")}
         return Run(True, "", seconds, (output.get("metrics") or {}).get("coupled_iterations"), series)
