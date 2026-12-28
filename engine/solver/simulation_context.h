@@ -80,8 +80,6 @@ struct InnerCouplingContext {
     bool refreshDuctLimit = false;
     bool holdFanSpeed = false;
     bool outerFanOnly = false;
-    // Only an actual provisional switch may discard the initial thermal trial.
-    std::function<bool()> tryEarlyStop{};
     // Installed only for a single, unconstrained AUTO duct boundary.
     std::function<bool()> reverseLoad{};
     // A changed physical boundary reopens PTX once. Rechecking an

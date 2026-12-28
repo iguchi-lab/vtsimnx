@@ -4,6 +4,8 @@ from pathlib import Path
 import re
 import subprocess
 
+import pytest
+
 from tools import compare_solvers as cmp
 
 
@@ -47,14 +49,17 @@ def test_beta_allowlist_matches_solver_provenance():
     assert set(names) == set(cmp.BETA_KEYS)
 
 
-def test_duct_modes_replay_on_legacy_base():
-    key = "VTSIMNX_BETA_DUCT_NEWTON"
-    heat = "VTSIMNX_BETA_DUCT_HEATING_LIMIT"
-    cool = "VTSIMNX_BETA_DUCT_COOLING_LIMIT"
-    for mode, h, c in (("heating", "1", "0"), ("cooling", "0", "1"), ("both", "1", "1")):
-        env = {key: mode, heat: "0", cool: "0"}
-        assert mode in cmp.allowed_modes("DUCT_NEWTON")
-        assert cmp.base_environment(env) == {key: "1", heat: h, cool: c}
-        assert env[key] == mode
-    for env in ({}, {heat: "0"}, {key: "1", cool: "1"}, {key: "0"}):
-        assert cmp.base_environment(env) == env
+def test_duct_modes_replay_from_archive():
+    for heat, cool, mode in (("1", "0", "heating"), ("0", "1", "cooling"),
+                             ("1", "1", "both"), ("0", "0", "1")):
+        flags = {"DUCT_NEWTON": "1", "DUCT_HEATING_LIMIT": heat, "DUCT_COOLING_LIMIT": cool}
+        cmp.normalize_duct_flags(flags)
+        assert flags == {"DUCT_NEWTON": mode}
+    flags = {"DUCT_HEATING_LIMIT": "0"}
+    cmp.normalize_duct_flags(flags)
+    assert flags == {"DUCT_NEWTON": "0"}
+    flags = {"DUCT_NEWTON": "both", "DUCT_HEATING_LIMIT": "0", "DUCT_EARLY_STOP": "0"}
+    cmp.normalize_duct_flags(flags)
+    assert flags == {"DUCT_NEWTON": "both"}
+    with pytest.raises(ValueError, match="DUCT_EARLY_STOP"):
+        cmp.normalize_duct_flags({"DUCT_EARLY_STOP": "1"})

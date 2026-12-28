@@ -122,7 +122,7 @@ def test_off_candidate_then_minimum_speed(heating, moist, reference, predict, tm
 
 @pytest.mark.parametrize("mode, sign", [("HEATING", 1), ("COOLING", -1)])
 @pytest.mark.parametrize("dt, end", [(60, "00:09:00"), (600, "01:30:00"), (3600, "09:00:00")])
-def test_early_stop_is_provisional(mode, sign, dt, end, tmp_path, monkeypatch):
+def test_retired_early_stop_has_no_effect(mode, sign, dt, end, tmp_path, monkeypatch):
     monkeypatch.setenv("VTSIMNX_AIRCON_PROFILE", "1")
 
     def trial(enabled, guarded=False):
@@ -153,13 +153,10 @@ def test_early_stop_is_provisional(mode, sign, dt, end, tmp_path, monkeypatch):
 
     off, ref, before = trial(False)
     early, state, after = trial(True)
-    # Fixed-fan PT can now settle the ordinary ON trial in one pass.
-    # An optional early STOP may tie that path, but must not add passes.
-    assert not off and early and after <= before
-    assert all(r[-2][0][3] and not r[-2][0][10] for r in early)
+    assert not off and not early and after == before
     assert state[2, 2] == 0 and np.any(state[2, 4:] > 0)
     np.testing.assert_array_equal(state[2] > 0, ref[2] > 0)
-    np.testing.assert_allclose(state, ref, atol=1e-5, rtol=1e-6)
+    np.testing.assert_array_equal(state, ref)
     assert not trial(True, guarded=True)[0]
 
 

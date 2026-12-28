@@ -798,8 +798,6 @@ void runInnerCoupling(InnerCouplingContext& ctx,
 
         auto trial = evaluateFanTrial(ctx, state, observer, fanPolicy, hvacSolved, logEnabled);
         if (!trial) continue;
-        if (outerIteration == 0 && coupledIter == 1 && !trial->unphysicalTemperature &&
-            ctx.tryEarlyStop && ctx.tryEarlyStop()) return;
         if (hvacSolved && !trial->unphysicalTemperature && !humidityActive && !latentActive) return;
         double rawHumidityChange = 0.0;
 
