@@ -722,19 +722,14 @@ std::vector<double> AirconController::collectAirconDataValues(
 
 void AirconController::clearCouplingWarmStart() {
     warm_.humidityAirflowWarmRatio.clear();
-    warm_.prevAirconStateSig = 0;
-    warm_.havePrevAirconStateSig = false;
+    warm_.prevAirconStateSig.reset();
 }
 
 void AirconController::observeAirconStateSignature(std::uint64_t sig) {
     warm_.prevAirconStateSig = sig;
-    warm_.havePrevAirconStateSig = true;
 }
 
 bool AirconController::shouldForceMinTwoCouplingIters(std::uint64_t currentSig) const {
-    if (!warm_.havePrevAirconStateSig) {
-        return true;
-    }
     return currentSig != warm_.prevAirconStateSig;
 }
 
