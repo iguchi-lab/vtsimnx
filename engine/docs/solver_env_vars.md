@@ -10,15 +10,29 @@
 
 ## 比較試験の設定を選ぶ
 
-通常の計算では次の12変数を**すべて未設定**にする。接頭辞 VTSIMNX_BETA_ は開発時からの名称で、未設定時に使う縮約PTXや空調制御も含む。空文字列や `0` を一括設定すると、標準の自動選択から外れる場合がある。
+新しい比較に使う変数は10個。通常の計算では旧指定2個も含めて**すべて未設定**にする。接頭辞 VTSIMNX_BETA_ は開発時からの名称で、未設定時に使う縮約PTXや空調制御も含む。空文字列や `0` を一括設定すると、標準の自動選択から外れる場合がある。
 
 | 目的 | 変数（接頭辞を省略） | 扱い |
 |---|---|---|
-| 解法・制約の比較 | COUPLING、MOIST_PT、HVAC_CONSTRAINTS、DUCT_NEWTON、DUCT_COOLING_LIMIT、DUCT_HEATING_LIMIT | 標準経路との比較に使用。対象機器と併用条件を下表で確認する |
+| 解法・制約の比較 | COUPLING、MOIST_PT、HVAC_CONSTRAINTS、DUCT_NEWTON | 標準経路との比較に使用。対象機器と併用条件を下表で確認する |
 | 水分・結露・最低速度の比較 | COIL_MOISTURE、ROOM_CONDENSATION、DUCT_MIN_SPEED | 計算方式によって既定の適用範囲が異なる。物理条件の変更を伴う場合がある |
 | 既定で無効の試験機能 | DUCT_HEATING_RESTART、DUCT_CYCLING、DUCT_EARLY_STOP | 目的に合わせて個別に指定する。早期棄却と、標準AUTOの反復上限時の停止再求解は別の判定 |
 
-[比較ツール](../tools/compare_solvers.py) は、各入力をこの12変数が未設定の状態で比較し、記録した指定があれば別の比較も行う。湿り空気解法の指定は `MOIST_PT=0` と `MOIST_PT=newton_moist_coupled` を記録する。記録対象外の値や他の環境変数まで復元する機能はない。過去に保存した入力に指定の記録がない場合、元の実行環境は推定できない。
+[比較ツール](../tools/compare_solvers.py) は、各入力を旧指定を含む12変数が未設定の状態で比較し、記録した指定があれば別の比較も行う。湿り空気解法の指定は `MOIST_PT=0` と `MOIST_PT=newton_moist_coupled` を記録する。記録対象外の値や他の環境変数まで復元する機能はない。過去に保存した入力に指定の記録がない場合、元の実行環境は推定できない。
+
+## ダクト能力制約の指定
+
+比較時は `COUPLING=auto_hvac`（または `newton_hvac`）と `HVAC_CONSTRAINTS=1` を併用し、次の表から1つ選ぶ。接頭辞は省略した。実際の制約適用には対象機器・湿度計算などの条件も必要になる。
+
+| DUCT_NEWTON | 風量のNewton連成 | 能力上限の比較対象 |
+|---|---|---|
+| `0` | 無効 | なし |
+| `1` | 有効 | 旧指定がなければなし |
+| `heating` | 有効 | 暖房 |
+| `cooling` | 有効 | 冷房 |
+| `both` | 有効 | 暖房と冷房 |
+
+文字列3種は旧指定より優先する。旧版で直接実行する場合は `DUCT_NEWTON=1` と対象の旧指定を使う。比較ツールは文字列3種を基準版にだけ旧指定へ展開し、検証版には記録した値をそのまま渡す。旧形式の記録は両版でそのまま使う。
 
 ## 標準機能の解除と試験機能の指定
 
@@ -30,8 +44,8 @@
 | `VTSIMNX_BETA_MOIST_PT` | 湿り空気方式または湿度依存密度の質量収支で、未設定なら縮約PTXを試す。0 は逐次法、newton_moist_coupled は縮約PTX。詳細は [解法選択](auto_hvac.md) を参照。 |
 | `VTSIMNX_BETA_HVAC_CONSTRAINTS` | 未指定または厳密に `1` のとき直接還気の能力制約を有効化。湿度制御の連成は `1` のみ。湿度優先の冷房回路の候補判定では、空文字や `0` を含め指定の有無を確認する。ダクトの標準制御条件は上記参照 |
 | `VTSIMNX_BETA_DUCT_NEWTON` | [未指定時の標準条件と試験時の併用設定](hvac_constraints.md#duct-newton)。0でダクトの標準変更を解除 |
-| `VTSIMNX_BETA_DUCT_COOLING_LIMIT` | 標準時ON。試験時の1には DUCT_NEWTON の有効化と COUPLING=auto_hvac または newton_hvac が必要（冷房） |
-| `VTSIMNX_BETA_DUCT_HEATING_LIMIT` | 標準時ON。冷房と同じ併用条件で暖房の制約を指定 |
+| `VTSIMNX_BETA_DUCT_COOLING_LIMIT` | 旧指定。DUCT_NEWTON=1 のとき 1 で冷房の制約を追加 |
+| `VTSIMNX_BETA_DUCT_HEATING_LIMIT` | 旧指定。DUCT_NEWTON=1 のとき 1 で暖房の制約を追加 |
 | `VTSIMNX_BETA_DUCT_MIN_SPEED` | ダクト冷房能力制限が有効な場合に限る。湿り空気方式の単一ダクト冷房では最低速度での再試行と送風候補を既定で使用。0 で両方無効。顕熱方式の最低速度探索は従来どおり 1 で有効 |
 | `VTSIMNX_BETA_DUCT_HEATING_RESTART` | 1: 湿り空気方式の単一ダクト暖房で、停止候補を解いた後に最低速度で再試行。既定OFF。ダクトの暖冷房能力制限が有効で、DUCT_MIN_SPEED が無効化されていない場合のみ |
 | `VTSIMNX_BETA_DUCT_CYCLING` | 1: 低負荷電力モデル（物理モデルの変更） |

@@ -62,9 +62,24 @@ MODES = ("0", "newton", "picard", "anderson", "newton_direct", "sequential_hvac"
          "newton_hvac", "auto_hvac")
 
 
+DUCT_LIMITS = ("heating", "cooling", "both")
+
+
+def base_environment(env: dict[str, str]) -> dict[str, str]:
+    """Translate the compact setting for pre-consolidation reference solvers."""
+    mode = env.get("VTSIMNX_BETA_DUCT_NEWTON")
+    if mode not in DUCT_LIMITS:
+        return env
+    return dict(env, VTSIMNX_BETA_DUCT_NEWTON="1",
+                VTSIMNX_BETA_DUCT_HEATING_LIMIT="0" if mode == "cooling" else "1",
+                VTSIMNX_BETA_DUCT_COOLING_LIMIT="0" if mode == "heating" else "1")
+
+
 def allowed_modes(key: str) -> tuple[str, ...]:
     if key == "COUPLING":
         return MODES
+    if key == "DUCT_NEWTON":
+        return ("0", "1", *DUCT_LIMITS)
     if key == "MOIST_PT":
         return ("0", "newton_moist_coupled")
     return ("0", "1")
@@ -371,7 +386,7 @@ def compare_case(case: Path, base: Path, head: Path) -> Result:
         case = case.with_name(case_id + ".json")
         name = f"{(name or case.stem).removesuffix(' (call)')} [{', '.join(flags)}]"
     result = Result(name or case.stem, case.stem.startswith("house-"),
-                    run_solver(base, case, env), run_solver(head, case, env), input_id=case_id)
+                    run_solver(base, case, base_environment(env)), run_solver(head, case, env), input_id=case_id)
     if result.base.ok and result.head.ok:
         for key in sorted(result.base.series.keys() | result.head.series.keys()):
             gap = largest_difference(result.base.series.get(key), result.head.series.get(key))

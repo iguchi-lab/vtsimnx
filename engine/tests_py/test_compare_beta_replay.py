@@ -45,3 +45,16 @@ def test_beta_allowlist_matches_solver_provenance():
     header = Path(cmp.__file__).resolve().parents[1] / "solver/app/solver_provenance.h"
     names = re.findall(r'"VTSIMNX_BETA_([A-Z_]+)"', header.read_text(encoding="utf-8"))
     assert set(names) == set(cmp.BETA_KEYS)
+
+
+def test_duct_modes_replay_on_legacy_base():
+    key = "VTSIMNX_BETA_DUCT_NEWTON"
+    heat = "VTSIMNX_BETA_DUCT_HEATING_LIMIT"
+    cool = "VTSIMNX_BETA_DUCT_COOLING_LIMIT"
+    for mode, h, c in (("heating", "1", "0"), ("cooling", "0", "1"), ("both", "1", "1")):
+        env = {key: mode, heat: "0", cool: "0"}
+        assert mode in cmp.allowed_modes("DUCT_NEWTON")
+        assert cmp.base_environment(env) == {key: "1", heat: h, cool: c}
+        assert env[key] == mode
+    for env in ({}, {heat: "0"}, {key: "1", cool: "1"}, {key: "0"}):
+        assert cmp.base_environment(env) == env
