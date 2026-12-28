@@ -128,7 +128,9 @@ LIMITS = [
     (SPARSE, "bool solveSparseDirect", 49, 4),
     (SPARSE, "bool mapSparseValues", 12, 3),
     (SPARSE, "bool solveCholesky", 8, 4),
-    (FLOW, "bool HeatSpeedTrial::correct", 46, 2),
+    (FLOW, "bool HeatSpeedTrial::correct", 30, 2),
+    (FLOW, "bool updateDuctCentralFanAffinity", 25, 4),
+    (FLOW, "bool increaseAirflowForCoupledSolve", 29, 3),
     (FLOW, "const VertexProperties* singleSpeedTrialUnit", 13, 2),
     (FLOW, "EdgeProperties* singleSpeedTrialFan", 10, 2),
     (FLOW, "double minimumProcessHeatW", 3, 2),
@@ -251,13 +253,9 @@ def production_scores():
 
 # Each waiver covers one existing definition only, including overloads.
 EXCEPTIONS = [
-    ("aircon/aircon_airflow.cpp", "updateDuctCentralFanAffinity", 33),
-    ("aircon/aircon_airflow.cpp", "correct", 43),
-    ("aircon/aircon_airflow.cpp", "increaseAirflowForCoupledSolve", 36),
     ("aircon/aircon_controller.cpp", "controlAllAircons", 32),
     ("aircon/aircon_controller_capacity.cpp", "advanceCapacityLimitSearch", 38),
     ("aircon/aircon_controller_capacity.cpp", "checkAndAdjustCapacity", 36),
-    ("aircon/aircon_controller_duct_airflow.cpp", "checkAndAdjustDuctCentralAirflow", 41),
     ("aircon/aircon_mcp_thermal.h", "solveThermal", 33),
     ("aircon/aircon_operating_point.cpp", "advanceHumidityAirflowSearch", 37),
     ("aircon/aircon_power.cpp", "estimatePowerAndCOPForAircon", 41),

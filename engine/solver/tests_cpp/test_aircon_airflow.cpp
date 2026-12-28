@@ -802,8 +802,8 @@ int main() {
         };
         const auto correctFan = [&](double requested, double ratioTol = aircon::airflow::kFanTrialRatioTol) {
             return aircon::airflow::updateDuctCentralFanAffinity(
-                vent, node, OperationMode::Heating, node.key, 0.2 * requested,
-                ratioTol, nullptr, aircon::airflow::FanSpeedUpdate::Damped);
+                vent, node, OperationMode::Heating, 0.2 * requested,
+                {ratioTol, aircon::airflow::kCircuitFlowTolM3s, aircon::airflow::FanSpeedUpdate::Damped});
         };
         setenv("VTSIMNX_BETA_DUCT_NEWTON", "0", 1);
         expectTrue(!correctFan(0.1009), "trial keeps the rated-curve tolerance");
@@ -929,8 +929,8 @@ int main() {
             const double ratio = vg[edge].q_max / fan.q_max_rated;
             const double targetFlow = 0.2 * (4500.0 - 9000.0 * ratio) / 7200.0;
             if (!aircon::airflow::updateDuctCentralFanAffinity(
-                    vent, node, OperationMode::Heating, node.key, targetFlow,
-                    1e-3, nullptr, aircon::airflow::FanSpeedUpdate::Damped)) {
+                    vent, node, OperationMode::Heating, targetFlow,
+                    {1e-3, aircon::airflow::kCircuitFlowTolM3s, aircon::airflow::FanSpeedUpdate::Damped})) {
                 fanConverged = true;
                 break;
             }
@@ -946,8 +946,8 @@ int main() {
             const double ratio = vg[edge].q_max / fan.q_max_rated;
             const double targetFlow = 0.2 * (4500.0 - 9000.0 * ratio) / 7200.0;
             if (!aircon::airflow::updateDuctCentralFanAffinity(
-                    vent, node, OperationMode::Heating, node.key, targetFlow,
-                    1e-3, nullptr, aircon::airflow::FanSpeedUpdate::Damped, nullptr, &fixedPoint)) break;
+                    vent, node, OperationMode::Heating, targetFlow,
+                    {1e-3, aircon::airflow::kCircuitFlowTolM3s, aircon::airflow::FanSpeedUpdate::Damped, nullptr, &fixedPoint})) break;
         }
         expectTrue(secantUpdates <= 4, "secant updates settle within a few iterations");
         expectNear(vg[edge].q_max / fan.q_max_rated, 4500.0 / 16200.0, 1e-3,
@@ -961,8 +961,8 @@ int main() {
             expectTrue(aircon::airflow::increaseAirflowForCoupledSolve(vent, trial, logs, true, &search),
                        "predictor increases the fan before ownership transfers");
             expectTrue(aircon::airflow::updateDuctCentralFanAffinity(
-                           vent, node, OperationMode::Heating, node.key, 0.04,
-                           1e-3, nullptr, aircon::airflow::FanSpeedUpdate::Damped, &search),
+                           vent, node, OperationMode::Heating, 0.04,
+                           {1e-3, aircon::airflow::kCircuitFlowTolM3s, aircon::airflow::FanSpeedUpdate::Damped, &search}),
                        "outer correction reduces the fan");
         }
         expectTrue(search.ownsSpeed(), "opposing P-Q updates transfer speed ownership");

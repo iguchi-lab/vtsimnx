@@ -265,7 +265,7 @@ bool AirconController::advanceHumidityAirflowSearch(ThermalNetwork& thermal,
         const double target = nextOn ? next*design : node.vol_zero;
         aircon::airflow::applyDuctCentralTargetFlow(
             ventilation, node, OperationMode::Cooling, target,
-            aircon::airflow::kCandidateFlowTolM3s, aircon::airflow::kCandidateFlowTolM3s);
+            aircon::airflow::DuctCentralFlowWrite::humidityCandidate());
         return true;
     }
     return false;

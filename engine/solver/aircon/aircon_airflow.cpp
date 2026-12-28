@@ -117,6 +117,24 @@ bool updateDuctCentralCircuitFixedFlows(VentilationNetwork& ventNetwork,
 
 namespace {
 
+bool connectedAirconFan(const Graph& graph, Edge e, const std::string& key) {
+    return graph[e].type == "fan" && graph[e].subtype == "aircon" &&
+           (graph[graph.source(e)].key == key || graph[graph.target(e)].key == key);
+}
+
+bool needsFanUpdate(const EdgeProperties& edge, double lambda, double ratioTol, FanSpeedUpdate update) {
+    const auto desired = ventilation::flow_curve::FanPoints::atSpeed(edge, lambda);
+    const double qScale = std::max({edge.q_max_rated, edge.q_max, desired.q_max, 1e-6});
+    const double pScale = std::max({edge.p_max_rated, edge.p_max, desired.p_max, 1e-6});
+    if (update == FanSpeedUpdate::IncreaseOnly && desired.q_max <= edge.q_max + ratioTol * qScale) return false;
+    const bool same =
+        std::abs(edge.q_max - desired.q_max) <= ratioTol * qScale &&
+        std::abs(edge.q1 - desired.q1) <= ratioTol * qScale &&
+        std::abs(edge.p_max - desired.p_max) <= ratioTol * pScale &&
+        std::abs(edge.p1 - desired.p1) <= ratioTol * pScale;
+    return !same;
+}
+
 void ensureFanRatedCurve(EdgeProperties& edge) {
     if (edge.fan_curve_rated) return;
     edge.p_max_rated = edge.p_max;
@@ -137,30 +155,23 @@ void applyFanAffinity(EdgeProperties& edge, double speedRatio) {
 }
 
 bool updateDuctCentralFanAffinity(VentilationNetwork& ventNetwork,
-                                  const VertexProperties& nodeProps,
-                                  OperationMode operationMode,
-                                  const std::string& airconNode,
-                                  double targetFlowM3s,
-                                  double ratioTol,
-                                  bool* fanPresent,
-                                  FanSpeedUpdate update,
-                                  HeatingFanSpeedSearch* search,
-                                  FanSpeedFixedPoint* fixedPoint) {
-    if (fanPresent) *fanPresent = false;
-    if (airconNode.empty()) return false;
+                                const VertexProperties& nodeProps,
+                                OperationMode operationMode,
+                                double targetFlowM3s,
+                                const DuctCentralFlowWrite& write) {
+    if (write.fanPresent) *write.fanPresent = false;
+    if (nodeProps.key.empty()) return false;
 
     auto& graph = ventNetwork.getGraph();
     std::vector<Edge> fans;
-    for (auto e : graph.edges()) {
-        auto& edge = graph[e];
-        if (edge.type != "fan" || edge.subtype != "aircon") continue;
-        const auto& source = graph[graph.source(e)].key;
-        const auto& target = graph[graph.target(e)].key;
-        if (source != airconNode && target != airconNode) continue;
-        fans.push_back(e);
-    }
+    for (auto e : graph.edges())
+        if (connectedAirconFan(graph, e, nodeProps.key)) fans.push_back(e);
     if (fans.empty()) return false;
-    if (fanPresent) *fanPresent = true;
+    if (write.fanPresent) *write.fanPresent = true;
+    const auto update = write.fanUpdate;
+    auto* search = write.search;
+    auto* fixedPoint = write.fixedPoint;
+    double ratioTol = write.ratioTol;
 
     const auto vDsgn = designFlowM3s(nodeProps, operationMode);
     double lambda = 0.0;
@@ -169,7 +180,7 @@ bool updateDuctCentralFanAffinity(VentilationNetwork& ventNetwork,
     }
 
     // The outer correction compares the solved fan curve with the load command.
-    // The beta trial uses a relative tolerance at low load; the caller
+    // The coupled trial uses a relative tolerance at low load; the caller
     // may require a stricter final curve match.
     const bool refine = update == FanSpeedUpdate::Damped && DuctOptions{}.refineFan &&
         vDsgn && fans.size() == 1 && lambda > 0.0;
@@ -190,16 +201,7 @@ bool updateDuctCentralFanAffinity(VentilationNetwork& ventNetwork,
                 return true;
             }
         }
-        const auto desired = ventilation::flow_curve::FanPoints::atSpeed(edge, lambda);
-        const double qScale = std::max({edge.q_max_rated, edge.q_max, desired.q_max, 1e-6});
-        const double pScale = std::max({edge.p_max_rated, edge.p_max, desired.p_max, 1e-6});
-        if (update == FanSpeedUpdate::IncreaseOnly && desired.q_max <= edge.q_max + ratioTol * qScale) continue;
-        const bool same =
-            std::abs(edge.q_max - desired.q_max) <= ratioTol * qScale &&
-            std::abs(edge.q1 - desired.q1) <= ratioTol * qScale &&
-            std::abs(edge.p_max - desired.p_max) <= ratioTol * pScale &&
-            std::abs(edge.p1 - desired.p1) <= ratioTol * pScale;
-        if (same) continue;
+        if (!needsFanUpdate(edge, lambda, ratioTol, update)) continue;
         const double currentLambda = edge.q_max_rated > 0.0
             ? std::clamp(edge.q_max / edge.q_max_rated, 0.0, 1.0) : lambda;
         // 風量依存の負荷へ一度で追従すると二周期になりうる。
@@ -222,8 +224,9 @@ bool applyDuctCentralTargetFlow(VentilationNetwork& ventNetwork,
                                 double targetFlowM3s,
                                 const DuctCentralFlowWrite& write) {
     bool fan = false;
-    bool changed = updateDuctCentralFanAffinity(ventNetwork, nodeProps, operationMode,
-        nodeProps.key, targetFlowM3s, write.ratioTol, &fan, write.fanUpdate, write.search, write.fixedPoint);
+    auto command = write;
+    command.fanPresent = &fan;
+    const bool changed = updateDuctCentralFanAffinity(ventNetwork, nodeProps, operationMode, targetFlowM3s, command);
     if (write.fanPresent) *write.fanPresent = fan;
     if (fan) return changed;
     if (write.requireIntakeForFixedFlow && nodeProps.in_node.empty()) return changed;
@@ -232,24 +235,6 @@ bool applyDuctCentralTargetFlow(VentilationNetwork& ventNetwork,
         return changed;
     return updateDuctCentralCircuitFixedFlows(
         ventNetwork, nodeProps.in_node, nodeProps.key, targetFlowM3s, write.fixedFlowTolM3s);
-}
-
-bool applyDuctCentralTargetFlow(VentilationNetwork& ventNetwork,
-                                const VertexProperties& nodeProps,
-                                OperationMode operationMode,
-                                double targetFlowM3s,
-                                double ratioTol,
-                                double fixedFlowTolM3s,
-                                bool* fanPresent,
-                                FanSpeedUpdate update,
-                                HeatingFanSpeedSearch* search) {
-    DuctCentralFlowWrite write;
-    write.ratioTol = ratioTol;
-    write.fixedFlowTolM3s = fixedFlowTolM3s;
-    write.fanPresent = fanPresent;
-    write.fanUpdate = update;
-    write.search = search;
-    return applyDuctCentralTargetFlow(ventNetwork, nodeProps, operationMode, targetFlowM3s, write);
 }
 
 bool retryHeatingFan(VentilationNetwork& ventNetwork,
@@ -271,10 +256,8 @@ bool retryHeatingFan(VentilationNetwork& ventNetwork,
 
         for (auto e : ventGraph.edges()) {
             auto& fan = ventGraph[e];
-            if (fan.type != "fan" || fan.subtype != "aircon" ||
+            if (!connectedAirconFan(ventGraph, e, node.key) ||
                 !fan.fan_curve_rated || !(fan.q_max_rated > 0.0)) continue;
-            if (ventGraph[ventGraph.source(e)].key != node.key &&
-                ventGraph[ventGraph.target(e)].key != node.key) continue;
 
             // The fan can be on the return side, with a separate pressure
             // loss branch from the unit to its supply outlet.
@@ -337,6 +320,39 @@ std::string oppositeModeOutletAircon(const ThermalNetwork& thermal,
 }
 
 namespace {
+bool needsSpeedCorrection(const DuctOptions& options, bool aligned, bool lateCorrection,
+                          double speed, double request) {
+    if (aligned && options.coupleFan) {
+        const double tol = fanTrialTolerance(request);
+        // Large late reductions can undo a safety increase and start a
+        // two-cycle near minimum output. Leave them to the outer search.
+        if (lateCorrection && speed - request > 10 * tol) return false;
+        if (std::abs(speed - request) <= tol &&
+            std::abs(speed * speed - request * request) <= tol) return false;
+        if (request - speed > kFanTrialRatioTol) return false;
+    } else if (options.refineFan && aligned && speed < request) {
+        // Only small upward corrections left by the ordinary safety predictor.
+        if (request - speed <= fanTrialTolerance(request) || request - speed > kFanTrialRatioTol) return false;
+    } else if (speed - request <= (options.refineFan ? fanTrialTolerance(request) : kFanTrialRatioTol)) {
+        return false;
+    }
+    return true;
+}
+
+double fixedIntakeFlow(const Graph& vg, const VertexProperties& node) {
+    if (node.in_node.empty()) return 0.;
+    double currentFlow = 0.;
+    for (auto e : vg.edges()) {
+        if (vg[e].type != "fixed_flow") continue;
+        const auto& source = vg[vg.source(e)].key;
+        const auto& dest = vg[vg.target(e)].key;
+        if ((source == node.in_node && dest == node.key) ||
+            (source == node.key && dest == node.in_node))
+            currentFlow = std::max(currentFlow, std::abs(vg[e].current_vol));
+    }
+    return currentFlow;
+}
+
 const VertexProperties* singleSpeedTrialUnit(const Graph& thermal) {
     const VertexProperties* unit = nullptr;
     for (auto v : thermal.vertices()) {
@@ -351,8 +367,7 @@ const VertexProperties* singleSpeedTrialUnit(const Graph& thermal) {
 EdgeProperties* singleSpeedTrialFan(Graph& g, const VertexProperties& n) {
     EdgeProperties* fan = nullptr;
     for (auto e : g.edges()) {
-        if (g[e].type != "fan" || g[e].subtype != "aircon") continue;
-        if (g[g.source(e)].key != n.key && g[g.target(e)].key != n.key) continue;
+        if (!connectedAirconFan(g, e, n.key)) continue;
         if (fan) return nullptr;
         fan = &g[e];
     }
@@ -409,20 +424,7 @@ bool HeatSpeedTrial::correct(VentilationNetwork& ventilation, const Graph& therm
     if (!aligned && !allowOppositeFloor(startup, passes, floor, speed)) return false;
     const double request = *target / *design;
     if (!(speed <= 1 && request > 0)) return false;
-    if (aligned && options.coupleFan) {
-        const double tol = fanTrialTolerance(request);
-        // Large late reductions can undo a safety increase and start a
-        // two-cycle near minimum output. Leave them to the outer search.
-        if (lateCorrection && speed - request > 10 * tol) return false;
-        if (std::abs(speed - request) <= tol &&
-            std::abs(speed * speed - request * request) <= tol) return false;
-        if (request - speed > kFanTrialRatioTol) return false;
-    } else if (refine && aligned && speed < request) {
-        // Only small upward corrections left by the ordinary safety predictor.
-        if (request - speed <= fanTrialTolerance(request) || request - speed > kFanTrialRatioTol) return false;
-    } else if (speed - request <= (refine ? fanTrialTolerance(request) : kFanTrialRatioTol)) {
-        return false;
-    }
+    if (!needsSpeedCorrection(options, aligned, lateCorrection, speed, request)) return false;
     const double trial = root.next(speed, request, floor, true);
     if (speed < request) {
         if (!(trial > speed && trial <= request)) return false;
@@ -469,19 +471,7 @@ bool increaseAirflowForCoupledSolve(VentilationNetwork& ventNetwork,
         const auto target = computeTargetFlowFromProcessedHeat(
             node, mode, basis.heatW, node.vol_zero, minProcessW);
         if (!target || !std::isfinite(*target)) continue;
-        double currentFlow = 0.0;
-        if (!node.in_node.empty()) {
-            const auto& vg = ventNetwork.getGraph();
-            for (auto e : vg.edges()) {
-                const auto& source = vg[vg.source(e)].key;
-                const auto& dest = vg[vg.target(e)].key;
-                if (vg[e].type == "fixed_flow" &&
-                    ((source == node.in_node && dest == node.key) ||
-                     (source == node.key && dest == node.in_node))) {
-                    currentFlow = std::max(currentFlow, std::abs(vg[e].current_vol));
-                }
-            }
-        }
+        const double currentFlow = fixedIntakeFlow(ventNetwork.getGraph(), node);
         bool fanPresent = false;
         DuctCentralFlowWrite write;
         write.ratioTol = kFanTrialRatioTol;
