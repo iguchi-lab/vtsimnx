@@ -316,15 +316,25 @@ void testAirconTimestepSearchInventory() {
     searches.capacityFlowBoost.insert("AC");
     searches.humidityAirflowSearch["AC"].ratio = 0.4;
     searches.disableHumidityWarmStart = true;
-    aircon::AirconTimestepSearches trial;
+    aircon::AirconTrialState trial;
     searches.captureTrial(trial);
     searches.capacityFlowBoost.clear();
-    searches.humidityAirflowSearch["AC"].ratio = 0.9;
+    searches.disableHumidityWarmStart = false;
+    auto& search = searches.humidityAirflowSearch["AC"];
+    search.ratio = 0.9;
+    search.tried.push_back(0.4);
+    search.pending.push_back(0.7);
+    searches.humidityAirflowSearch["AC2"].ratio = 0.6;
     searches.restoreTrial(trial);
     expectTrue(searches.capacityFlowBoost.count("AC") == 1, "trial restore puts boost back");
     expectTrue(searches.disableHumidityWarmStart, "trial restore puts the warm-start block back");
     expectTrue(searches.humidityAirflowSearch["AC"].ratio == 0.9,
                "humidity airflow search is not restored from the trial snapshot");
+    const auto& retained = searches.humidityAirflowSearch.at("AC");
+    expectTrue(retained.tried == std::vector<double>{0.4} &&
+               retained.pending == std::vector<double>{0.7} &&
+               searches.humidityAirflowSearch.at("AC2").ratio == 0.6,
+               "rollback keeps rejected ratios, pending trials and other units");
     searches.capacityFlowBoost.insert("after-restore");
     searches.humidityAirflowSearch["AC"].ratio = 0.3;
     searches.disableHumidityWarmStart = true;

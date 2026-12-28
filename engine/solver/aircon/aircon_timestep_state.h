@@ -18,10 +18,8 @@
 
 namespace aircon {
 
-// 1 時間ステップのあいだだけ持つ空調探索。メンバを足しても clear / capture / restore
-// は構造体代入のまま。humidityAirflowSearch だけは候補の tried を残すので復元後に戻す。
-// ノードの探索は VertexProperties::aircon_step。運転状態は copy が別途写す。
-struct AirconTimestepSearches {
+// 風量候補の棄却時に戻す制御状態。ノードごとの値はネットワーク側で保持する。
+struct AirconTrialState {
     std::unordered_map<std::string, onoff::OnOffHoldState> onOffHold;
     capacity::CapacityBracketMap capacityLimitBracket;
     std::unordered_set<std::string> capacityFlowBoost;
@@ -30,19 +28,17 @@ struct AirconTimestepSearches {
     std::unordered_set<std::string> humidityFanTrialDone;
     std::unordered_set<std::string> humiditySearchRebase;
     std::unordered_map<std::string, SupplyHumidityStep> boundaryIterations;
-    std::unordered_map<std::string, operating_point::AirflowSearch> humidityAirflowSearch;
     std::unordered_map<std::string, airflow::FanSpeedFixedPoint> fanSpeedFixedPoint;
     bool disableHumidityWarmStart = false;
+};
+
+// 風量探索は候補をまたぐ。試した比率と未試行の候補を保存・復元の対象から外す。
+struct AirconTimestepSearches : AirconTrialState {
+    std::unordered_map<std::string, operating_point::AirflowSearch> humidityAirflowSearch;
 
     void clearTimestep() { *this = {}; }
-
-    void captureTrial(AirconTimestepSearches& out) const { out = *this; }
-
-    void restoreTrial(const AirconTimestepSearches& in) {
-        auto kept = std::move(humidityAirflowSearch);
-        *this = in;
-        humidityAirflowSearch = std::move(kept);
-    }
+    void captureTrial(AirconTrialState& out) const { out = *this; }
+    void restoreTrial(const AirconTrialState& in) { AirconTrialState::operator=(in); }
 };
 
 // 時間段階をまたいで残し、やり直しでは開始時点へ戻す。
@@ -62,7 +58,7 @@ struct HumidityCandidateSnapshot {
     std::string key;
     double ratio = 0.0;
     simulation::detail::CoupledNetworkRuntimeState network;
-    AirconTimestepSearches trial;
+    AirconTrialState trial;
 };
 
 } // namespace aircon

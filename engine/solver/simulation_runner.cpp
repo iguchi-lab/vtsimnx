@@ -666,6 +666,18 @@ struct TimestepAttemptStart {
     }
 };
 
+// The OFF result may be accepted. Only the scheduled mode is temporary,
+// including when an exception leaves the retry before it is recorded.
+struct OutletOffTrial {
+    VertexProperties& unit;
+    const AirconRequestedMode scheduled;
+    explicit OutletOffTrial(VertexProperties& node)
+        : unit(node), scheduled(std::exchange(node.current_mode, AirconRequestedMode::Off)) {
+        unit.on = false;
+    }
+    ~OutletOffTrial() { unit.current_mode = scheduled; }
+};
+
 static void solveSelectedModes(simulation::Context& ctx, TimestepResult& timestepResultOut,
                                TimestepAttemptStart& start, AutoBandControl& bandControl) {
     const auto& constants = ctx.constants;
@@ -759,9 +771,8 @@ static void solveSelectedModes(simulation::Context& ctx, TimestepResult& timeste
             attempt.stampDiscarded(event);
             restoreSelected();
             auto& unit = thermalNetwork.getNode(error.airconKey());
-            auto scheduledMode = std::exchange(unit.current_mode, AirconRequestedMode::Off);
-            unit.on = false;
-            const bool heating = scheduledMode == AirconRequestedMode::Heating;
+            const OutletOffTrial trial(unit);
+            const bool heating = trial.scheduled == AirconRequestedMode::Heating;
             writeDomainLog(logs, "空調", unit.key + (heating
                 ? " 吹出低温候補を棄却。暖房OFFで同じ時刻を再計算"
                 : " 吹出高温候補を棄却。冷房OFFで同じ時刻を再計算"));
@@ -772,7 +783,6 @@ static void solveSelectedModes(simulation::Context& ctx, TimestepResult& timeste
             try {
                 runTimestepAttempt(ctx, timestepResultOut, band, nullptr, false, bandControl);
             } catch (...) {
-                unit.current_mode = std::move(scheduledMode);
                 event["accepted"] = false;
                 ++metrics->offOutletRetryRejected;
                 retries.record(std::move(event));
@@ -783,7 +793,6 @@ static void solveSelectedModes(simulation::Context& ctx, TimestepResult& timeste
             writeDomainLog(logs, "空調", unit.key + (heating
                 ? " 予定は暖房だが、逆モード吹出のためこの時刻はOFFで確定"
                 : " 予定は冷房だが、逆モード吹出のためこの時刻はOFFで確定"));
-            unit.current_mode = std::move(scheduledMode);
             retries.record(std::move(event));
         }
     };
@@ -843,6 +852,12 @@ void simulation::detail::solveIntoScratch(simulation::Context& ctx, TimestepResu
     // timestep state, never an already committed temperature or humidity.
     start.capture(ctx);
     const auto selection = ctx.automatic;
+    // AUTO retries discard the solver selection too. Within one selected
+    // mode the heating restart bands retain failed solver history.
+    const auto restoreAuto = [&](ThermalChange change) {
+        start.restore(ctx, change);
+        ctx.automatic = selection;
+    };
     simulation::AutoBandProfile profile;
     profile.steps = 1;
     std::optional<simulation::Error> failedOn;
@@ -862,8 +877,7 @@ void simulation::detail::solveIntoScratch(simulation::Context& ctx, TimestepResu
             band.changed = true;
         } catch (const simulation::Error&) {
             if (!failedOn) throw;
-            start.restore(ctx);
-            ctx.automatic = selection;
+            restoreAuto(ThermalChange::Pattern);
             throw *failedOn;
         }
         ++profile.attempts;
@@ -875,8 +889,7 @@ void simulation::detail::solveIntoScratch(simulation::Context& ctx, TimestepResu
         profile.discardedPressureSolves += metrics->pressureSolveCalls;
         profile.discardedMs += std::chrono::duration<double, std::milli>(
             std::chrono::steady_clock::now() - begin).count();
-        start.restore(ctx, failedOn ? ThermalChange::Pattern : ThermalChange::AirconValues);
-        ctx.automatic = selection;
+        restoreAuto(failedOn ? ThermalChange::Pattern : ThermalChange::AirconValues);
         // reconsider() runs before commit. A violated OFF bound would
         // restart this unit, so return the original failure without cycling.
         if (failedOn && band.choices.front().second != AirconRequestedMode::Off) throw *failedOn;
