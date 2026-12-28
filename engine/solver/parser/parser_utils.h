@@ -1,5 +1,6 @@
 #pragma once
 
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -48,6 +49,13 @@ namespace parser_utils {
     inline std::string makePath(const std::string& prefix, std::string_view key) {
         if (prefix.empty()) return std::string(key);
         return prefix + "." + std::string(key);
+    }
+
+    inline void registerKey(std::set<std::string>& seen, const std::string& key,
+                            const std::string& where, const char* kind) {
+        if (key.empty()) throw std::runtime_error(where + ".key is required");
+        if (!seen.insert(key).second)
+            throw std::runtime_error(where + ": 重複する" + kind + "名が検出されました: \"" + key + "\"");
     }
 
     inline void requireString(const nlohmann::json& obj, std::string_view key, const std::string& prefix) {

@@ -12,18 +12,6 @@ using nlohmann::json;
 
 namespace {
 
-static inline void ensureUniqueNodeKeyOrThrow(const std::string& where,
-                                             const std::string& key,
-                                             std::set<std::string>& seen) {
-    if (key.empty()) {
-        throw std::runtime_error(where + ".key is required");
-    }
-    if (seen.find(key) != seen.end()) {
-        throw std::runtime_error(where + ": 重複するノード名が検出されました: \"" + key + "\"");
-    }
-    seen.insert(key);
-}
-
 static inline void requireNonNegativeSeriesOrScalar(const json& nodeJson,
                                                     const char* field,
                                                     const std::string& nodePrefix,
@@ -50,9 +38,8 @@ static inline void requireNonNegativeSeriesOrScalar(const json& nodeJson,
     }
 }
 
-static inline void validateNodeReferences(const std::vector<VertexProperties>& nodes) {
-    std::set<std::string> keys;
-    for (const auto& n : nodes) keys.insert(n.key);
+static inline void validateNodeReferences(const std::vector<VertexProperties>& nodes,
+                                          const std::set<std::string>& keys) {
 
     auto requireExists = [&](const std::string& ownerKey,
                              const char* field,
@@ -80,27 +67,20 @@ void readNodeIdentityAndFlags(const json& nodeJson,
                               const input_series::SeriesTable& series) {
     // 必須/基本フィールド
     parser_utils::requireString(nodeJson, "key", nodePrefix);
-    parser_utils::checkStringIfPresent(nodeJson, "name", nodePrefix);
+    const auto text = [&](const char* key) { return parser_utils::getStringIfPresent(nodeJson, key, nodePrefix); };
+    node.name = text("name");
     parser_utils::requireString(nodeJson, "type", nodePrefix);
-    parser_utils::checkStringIfPresent(nodeJson, "subtype", nodePrefix);
-    parser_utils::checkStringIfPresent(nodeJson, "comment", nodePrefix);
-    parser_utils::checkStringIfPresent(nodeJson, "ref_node", nodePrefix);
-    parser_utils::checkStringIfPresent(nodeJson, "in_node", nodePrefix);
-    parser_utils::checkStringIfPresent(nodeJson, "set_node", nodePrefix);
-    parser_utils::checkStringIfPresent(nodeJson, "outside_node", nodePrefix);
-    parser_utils::checkStringIfPresent(nodeJson, "model", nodePrefix);
+    node.subtype = text("subtype");
+    node.comment = text("comment");
+    node.ref_node = text("ref_node");
+    node.in_node = text("in_node");
+    node.set_node = text("set_node");
+    node.outside_node = text("outside_node");
+    node.model = text("model");
     parser_utils::checkNumberIfPresent(nodeJson, "moisture_capacity", nodePrefix);
     node.key = nodeJson["key"].get<std::string>();
-    ensureUniqueNodeKeyOrThrow(nodePrefix, node.key, seenKeys);
-    if (nodeJson.contains("name"))   node.name = nodeJson["name"].get<std::string>();
+    parser_utils::registerKey(seenKeys, node.key, nodePrefix, "ノード");
     node.type = nodeJson["type"].get<std::string>();
-    if (nodeJson.contains("subtype")) node.subtype = nodeJson["subtype"].get<std::string>();
-    if (nodeJson.contains("comment")) node.comment = nodeJson["comment"].get<std::string>();
-    if (nodeJson.contains("ref_node")) node.ref_node = nodeJson["ref_node"].get<std::string>();
-    if (nodeJson.contains("in_node")) node.in_node = nodeJson["in_node"].get<std::string>();
-    if (nodeJson.contains("set_node")) node.set_node = nodeJson["set_node"].get<std::string>();
-    if (nodeJson.contains("outside_node")) node.outside_node = nodeJson["outside_node"].get<std::string>();
-    if (nodeJson.contains("model")) node.model = nodeJson["model"].get<std::string>();
 
     // 計算フラグ
     node.calc_p = parser_utils::getBooleanIfPresent(nodeJson, "calc_p", nodePrefix, node.calc_p);
@@ -178,10 +158,8 @@ void readNodeModes(const json& nodeJson,
             for (const auto& v : mj) {
                 node.mode.push_back(parseAirconRequestedModeJson(v, nodePrefix + ".mode"));
             }
-            if (!node.mode.empty()) {
-                const size_t ts = (timestep < 0) ? 0u : static_cast<size_t>(timestep);
-                node.current_mode = (ts < node.mode.size()) ? node.mode[ts] : node.mode.back();
-            }
+            const size_t ts = timestep < 0 ? 0u : static_cast<size_t>(timestep);
+            node.current_mode = parser_utils::valueOrLast(node.mode, ts, node.current_mode);
         } else {
             node.current_mode = parseAirconRequestedModeJson(mj, nodePrefix + ".mode");
         }
@@ -199,28 +177,24 @@ void readNodeModes(const json& nodeJson,
         !(node.min_coil_temperature >= 0.0 && node.min_coil_temperature <= 20.0) ||
         !(node.reheat_cop > 0.0) || !std::isfinite(node.reheat_cop))
         throw std::runtime_error(nodePrefix + ": invalid humidity control limits");
-    const bool humidityControl = humidityControlMode(node.control_mode);
-    const bool idealRoomLoad = idealRoomLoadControlMode(node.control_mode);
-    if ((humidityControl || idealRoomLoad) && node.current_mode == AirconRequestedMode::Auto)
-        throw std::runtime_error(
-            nodePrefix + (idealRoomLoad
-                              ? ": ideal_room_load requires explicit COOLING/HEATING/OFF"
-                              : ": humidistat requires explicit COOLING/HEATING/OFF"));
-    if (humidityControl || idealRoomLoad) {
-        if (!config.at("simulation").at("calc_flag").value("x", false))
-            throw std::runtime_error(nodePrefix + ": humidity setpoint modes require calc_flag.x=true");
-        const auto modes =
-            node.mode.empty() ? std::vector<AirconRequestedMode>{node.current_mode} : node.mode;
-        for (size_t i = 0; i < modes.size(); ++i) {
-            if (humidityControl && modes[i] == AirconRequestedMode::Auto)
-                throw std::runtime_error(nodePrefix + ": humidistat does not support AUTO");
-            if (idealRoomLoad && modes[i] == AirconRequestedMode::Auto)
-                throw std::runtime_error(nodePrefix + ": ideal_room_load does not support AUTO");
-            const double rh = node.pre_rh.empty() ? node.current_pre_rh
-                : node.pre_rh[std::min(i, node.pre_rh.size() - 1)];
-            if (modes[i] == AirconRequestedMode::Cooling && !(rh > 0.0 && rh <= 100.0))
-                throw std::runtime_error(nodePrefix + ": cooling with humidity setpoint requires valid pre_rh");
-        }
+    const bool ideal = idealRoomLoadControlMode(node.control_mode);
+    if (!humidityControlMode(node.control_mode) && !ideal) return;
+
+    const std::string label = ideal ? "ideal_room_load" : "humidistat";
+    if (node.current_mode == AirconRequestedMode::Auto)
+        throw std::runtime_error(nodePrefix + ": " + label + " requires explicit COOLING/HEATING/OFF");
+    if (!config.at("simulation").at("calc_flag").value("x", false))
+        throw std::runtime_error(nodePrefix + ": humidity setpoint modes require calc_flag.x=true");
+
+    // Check scalar and scheduled commands without copying an annual series.
+    const auto count = node.mode.empty() ? 1u : node.mode.size();
+    for (size_t i = 0; i < count; ++i) {
+        const auto mode = parser_utils::valueOrLast(node.mode, i, node.current_mode);
+        if (mode == AirconRequestedMode::Auto)
+            throw std::runtime_error(nodePrefix + ": " + label + " does not support AUTO");
+        const double rh = parser_utils::valueOrLast(node.pre_rh, i, node.current_pre_rh);
+        if (mode == AirconRequestedMode::Cooling && !(rh > 0.0 && rh <= 100.0))
+            throw std::runtime_error(nodePrefix + ": cooling with humidity setpoint requires valid pre_rh");
     }
 }
 
@@ -332,10 +306,10 @@ void readNodeBoundaries(const json& nodeJson,
         }
         if (node.ac_spec.is_null()) node.ac_spec = nlohmann::json::object();
         node.initializeAirconSpec();
-        aircon::validateSpec(node.ac_spec, node.model, node.control_mode,
-                             node.mode.empty() ? std::vector<AirconRequestedMode>{node.current_mode}
-                                               : node.mode,
-                             node.vol_zero);
+        if (node.mode.empty())
+            aircon::validateSpec(node.ac_spec, node.model, node.control_mode, {node.current_mode}, node.vol_zero);
+        else
+            aircon::validateSpec(node.ac_spec, node.model, node.control_mode, node.mode, node.vol_zero);
     }
 
     // 重要: エアコンノード（吹出側）は A案で「未知温度」として解く必要がある。
@@ -382,6 +356,7 @@ std::vector<VertexProperties> parseNodes(const json& config, std::ostream& logs,
 
     const int verbosity = parser_utils::readVerbosity(config);
     const size_t total = config["nodes"].size();
+    nodes.reserve(total);
     size_t index = 0;
     std::set<std::string> seenKeys;
     for (const auto& nodeJson : config["nodes"]) {
@@ -411,7 +386,7 @@ std::vector<VertexProperties> parseNodes(const json& config, std::ostream& logs,
         }
     }
 
-    validateNodeReferences(nodes);
+    validateNodeReferences(nodes, seenKeys);
 
     {
         std::ostringstream oss;

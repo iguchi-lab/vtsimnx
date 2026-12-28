@@ -310,6 +310,44 @@ int main() {
                      "negative dust_generation should throw");
     }
 
+    {
+        std::ostringstream logs;
+        json loss = {{"key", "loss"}, {"source", "A"}, {"target", "B"}, {"type", "pressure_loss"},
+                     {"area", 1.}, {"diameter", 0.5}, {"lambda", 0.02}, {"friction_factor", 0.03}};
+        auto read = [&]() {
+            return parseVentilationBranches({{"ventilation_branches", json::array({loss})}}, logs, 0);
+        };
+        expectThrows([&]() { read(); }, "pressure_loss formula needs explicit length");
+        loss["length"] = 0.;
+        expectNear(read().at(0).friction_factor, 0.03, 0., "explicit factor overrides lambda at zero length");
+        loss["lambda"] = "bad";
+        expectThrows([&]() { read(); }, "validate shadowed lambda");
+        loss.erase("lambda");
+        loss["k_total"] = 1.;
+        loss["length"] = -1.;
+        expectThrows([&]() { read(); }, "negative length rejected even with k_total");
+    }
+    {
+        std::ostringstream logs;
+        json edge = {{"key", "shared"}, {"source", "A"}, {"target", "B"}, {"comment", "sample"},
+                     {"enable", {true, false}}, {"type", "fixed_flow"}, {"vol", 0.25}};
+        json cfg = {{"ventilation_branches", json::array({edge})}};
+        edge.erase("vol");
+        edge["type"] = "heat_generation";
+        edge["heat_generation"] = {10., 20.};
+        cfg["thermal_branches"] = json::array({edge});
+        const auto vent = parseVentilationBranches(cfg, logs, 4).at(0);
+        const auto heat = parseThermalBranches(cfg, logs, 4).at(0);
+        expectTrue(vent.unique_id == "shared" && heat.unique_id == vent.unique_id &&
+                   heat.comment == "sample" && !vent.current_enabled && !heat.current_enabled,
+                   "common fields and independent key scopes");
+        expectTrue(vent.has_prescribed_vol && vent.vol.size() == 1 && vent.vol.front() == 0.25,
+                   "fixed scalar is retained");
+        expectNear(heat.current_heat_generation, 20., 0., "series uses last sample");
+        cfg["thermal_branches"].push_back(edge);
+        expectThrows([&]() { parseThermalBranches(cfg, logs, 0); }, "duplicate thermal key");
+    }
+
     if (g_failures == 0) {
         std::cout << "[OK] all tests passed\n";
         return 0;
