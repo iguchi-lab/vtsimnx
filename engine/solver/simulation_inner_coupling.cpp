@@ -166,11 +166,10 @@ FanRetry retryOutletDrift(InnerCouplingContext& ctx, detail::InnerCouplingState&
         if (!history.outletDrift.update(state.coupledIter, trial.dominant, change, couplingTemperatureTol(ctx.constants)))
             return FanRetry::None;
     }
-    auto& graph = ctx.thermal.getGraph();
     if (!heating)
-        return aircon::airflow::retryCoolingFan(ctx.ventilation, graph) ? FanRetry::Boost : FanRetry::None;
-    const auto* outlet = trial.unphysicalTemperature ? nullptr : &graph[trial.dominant].key;
-    return aircon::airflow::retryHeatingFan(ctx.ventilation, graph, detail::kCouplingTemperatureAbsMax,
+        return aircon::airflow::retryCoolingFan(ctx.ventilation, ctx.thermal) ? FanRetry::Boost : FanRetry::None;
+    const auto* outlet = trial.unphysicalTemperature ? nullptr : &ctx.thermal.getGraph()[trial.dominant].key;
+    return aircon::airflow::retryHeatingFan(ctx.ventilation, ctx.thermal, detail::kCouplingTemperatureAbsMax,
                                             *ctx.fanSearch, ctx.logs, outlet) ? FanRetry::Heating : FanRetry::None;
 }
 
@@ -187,7 +186,7 @@ FanRetry adjustFan(InnerCouplingContext& ctx, detail::InnerCouplingState& state,
         (!ctx.outerFanOnly || trial.unphysicalTemperature) &&
         !(ctx.constants.moistEnthalpyEnabled && ctx.holdFanSpeed) &&
         aircon::airflow::increaseAirflowForCoupledSolve(
-            ctx.ventilation, ctx.thermal.getGraph(), ctx.logs, logEnabled, ctx.fanSearch);
+            ctx.ventilation, ctx.thermal, ctx.logs, logEnabled, ctx.fanSearch);
     // Reopen the fan solve after pressure/thermal iteration. This threshold
     // only schedules a trial. All final convergence checks still apply.
     constexpr double kFanTrialChangeK = 0.1;
@@ -198,7 +197,7 @@ FanRetry adjustFan(InnerCouplingContext& ctx, detail::InnerCouplingState& state,
     if (policy.tryHeatSpeed && !trial.unphysicalTemperature &&
         (!state.heatSpeed.lateCorrection || retryFan) &&
         coupledIter + 3 < detail::effectiveMaxCouplingIterations(ctx.constants) &&
-        state.heatSpeed.correct(ctx.ventilation, ctx.thermal.getGraph(), ctx.fanSearch))
+        state.heatSpeed.correct(ctx.ventilation, ctx.thermal, ctx.fanSearch))
         return FanRetry::Correction;
 
     return retryOutletDrift(ctx, state, policy, trial, hvacSolved);

@@ -806,9 +806,11 @@ int main() {
 
     // A provisional heating solve may need more fan speed before inner convergence.
     {
-        Graph trial;
-        auto ac = trial.addVertex(makeNode("AC", "aircon", 150.0));
-        auto& node = trial[ac];
+        ThermalNetwork trial;
+        trial.addNode(makeNode("ROOM", "normal", 20.0));
+        expectTrue(trial.nodeGroups().aircons.empty(), "no units before aircon insertion");
+        const auto ac = trial.addNode(makeNode("AC", "aircon", 150.0));
+        auto& node = trial.getGraph()[ac];
         node.on = true;
         node.model = "DUCT_CENTRAL";
         node.current_mode = AirconRequestedMode::Heating;
@@ -1089,6 +1091,12 @@ int main() {
         vg[edge].current_vol = 0.02;
         expectTrue(update(), "cooling fixed flow retries a growing negative load");
         expectNear(vg[edge].current_vol, 0.1, 1e-12, "cooling target uses load magnitude");
+        vg[edge] = fan;
+        expectTrue(aircon::airflow::retryCoolingFan(vent, trial), "one AC among normal nodes");
+        trial.addNode(makeNode("OTHER", "aircon", 25.0));
+        expectTrue(!aircon::airflow::retryCoolingFan(vent, trial), "second AC excludes single-unit retry");
+        vg[edge] = fan;
+        expectTrue(update(), "predictor still handles the active unit in a multi-unit network");
     }
 
     // DUCT_CENTRAL: in == out のループでも吹出を逆符号にしない

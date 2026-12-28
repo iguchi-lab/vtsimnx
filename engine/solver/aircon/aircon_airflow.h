@@ -139,7 +139,7 @@ struct HeatSpeedTrial {
     }
     bool startup = false;
     bool lateCorrection = false;
-    bool correct(VentilationNetwork&, const Graph&, HeatingFanSpeedSearch*);
+    bool correct(VentilationNetwork&, const ThermalNetwork&, HeatingFanSpeedSearch*);
 };
 
 // 冷暖房の設定温度拘束を小風量で解くと、内側連成が風量補正前に発散しうる。
@@ -147,16 +147,16 @@ struct HeatSpeedTrial {
 // 温度候補は呼び出し側で破棄して解き直す。
 // 減速・ON/OFF・能力制限・最低能力ホールドの決定は外側制御に残す。
 bool increaseAirflowForCoupledSolve(VentilationNetwork& ventNetwork,
-                                       const Graph& thermalGraph,
-                                       std::ostream& logs,
-                                       bool logEnabled, HeatingFanSpeedSearch* search = nullptr);
+                                    const ThermalNetwork& thermal,
+                                    std::ostream& logs,
+                                    bool logEnabled, HeatingFanSpeedSearch* search = nullptr);
 
 // Discard a divergent fixed-speed cooling trial and re-solve at higher flow.
-bool retryCoolingFan(VentilationNetwork& ventilation, const Graph& thermal);
+bool retryCoolingFan(VentilationNetwork& ventilation, const ThermalNetwork& thermal);
 
 // Reject an overheated trial or, when supplied, a drift at this fan's outlet.
 bool retryHeatingFan(VentilationNetwork& ventNetwork,
-                     const Graph& thermalGraph,
+                     const ThermalNetwork& thermal,
                      double maximumTemperature,
                      HeatingFanSpeedSearch& search,
                      std::ostream& logs,
