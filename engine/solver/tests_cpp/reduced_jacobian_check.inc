@@ -210,7 +210,7 @@ void checkZeroFlowWaterJacobian(VentilationNetwork& vent, ThermalNetwork& therma
                                  " numerical="+std::to_string(numerical));
     const auto center=model.evaluate(y,result);
     const int heatRow=model.np+model.plan.row[room];
-    const auto seed=model.pressureSeed(y,base.humidity,result);
+    const auto seed=model.pressureRows().pressureSeed(y,base.humidity,result);
     require(std::abs(seed.jac(p,p)-branch->dp)<1e-9 &&
             std::abs(center.jac(p,p)-branch->dp)<1e-9, "zero flow: pressure seed and PTX slope");
     const double heat=center.jac(heatRow,p);
