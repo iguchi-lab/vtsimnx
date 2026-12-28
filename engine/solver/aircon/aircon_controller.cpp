@@ -354,7 +354,7 @@ void AirconController::prepareAirflowForSolve(ThermalNetwork& thermalNetwork,
                 const double target = search.ratio * *coolingDesign;
                 aircon::airflow::applyDuctCentralTargetFlow(
                     ventNetwork, node, OperationMode::Cooling, target,
-                    aircon::airflow::kCandidateFlowTolM3s, aircon::airflow::kCandidateFlowTolM3s);
+                    aircon::airflow::DuctCentralFlowWrite::humidityCandidate());
                 continue;
             }
         }
@@ -379,7 +379,7 @@ void AirconController::prepareAirflowForSolve(ThermalNetwork& thermalNetwork,
                 target = trial->second.ratio * *coolingDesign;
         }
         aircon::airflow::applyDuctCentralTargetFlow(ventNetwork, node, mode, target,
-            aircon::airflow::kFanTrialRatioTol, aircon::airflow::kCircuitFlowTolM3s);
+            {aircon::airflow::kFanTrialRatioTol, aircon::airflow::kCircuitFlowTolM3s});
     }
 }
 

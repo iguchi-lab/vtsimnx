@@ -80,21 +80,6 @@ constexpr double kCandidateFlowTolM3s = 1e-6;      // [m3/s] 湿度候補・暖�
 constexpr double kExistingFlowSkipM3s = 1e-4;      // [m3/s] prepare で既に風量あり
 constexpr double kCapacityBoostFlowM3s = 1e-4;     // [m3/s] 能力超過時の増風
 
-// subtype=aircon のファン枝があるとき、負荷比 λ=targetFlow/V_dsgn で定格 PQ を相似縮小する。
-// q' = λ q_rated、p' = λ² p_rated。実風量は圧力計算の交点であり、枝へ vol は書かない。
-// fanPresent が非 null なら、対象ファン枝の有無を返す。曲線が変わったとき true。
-// Damped は速度比を旧値と目標の中点へ更新。収束判定は緩和前の目標差を使う。
-bool updateDuctCentralFanAffinity(VentilationNetwork& ventNetwork,
-                                  const VertexProperties& nodeProps,
-                                  OperationMode operationMode,
-                                  const std::string& airconNode,
-                                  double targetFlowM3s,
-                                  double ratioTol,
-                                  bool* fanPresent = nullptr,
-                                  FanSpeedUpdate update = FanSpeedUpdate::Direct,
-                                  HeatingFanSpeedSearch* search = nullptr,
-                                  FanSpeedFixedPoint* fixedPoint = nullptr);
-
 // 決まった目標風量を書く。ファン枝があれば相似だけ、無ければ還気・吹出の fixed_flow。
 // 目標の式と「書いてよいか」の除外は呼び出し側。
 struct DuctCentralFlowWrite {
@@ -106,10 +91,18 @@ struct DuctCentralFlowWrite {
     bool* fanPresent = nullptr;
     bool requireIntakeForFixedFlow = false;
     // 固定風量は target がこの値+fixedFlowTol を超えるときだけ書く（内側の先行増風）。
-    std::optional<double> increaseFixedFlowAbove;
+    std::optional<double> increaseFixedFlowAbove = std::nullopt;
+
+    static DuctCentralFlowWrite humidityCandidate() {
+        return {kCandidateFlowTolM3s, kCandidateFlowTolM3s};
+    }
 };
 
-bool applyDuctCentralTargetFlow(VentilationNetwork& ventNetwork,
+// subtype=aircon のファン枝があるとき、負荷比 λ=targetFlow/V_dsgn で定格 PQ を相似縮小する。
+// q' = λ q_rated、p' = λ² p_rated。実風量は圧力計算の交点であり、枝へ vol は書かない。
+// fanPresent が非 null なら、対象ファン枝の有無を返す。曲線が変わったとき true。
+// Damped は割線法または中点で速度比を更新。収束判定は緩和前の目標差を使う。
+bool updateDuctCentralFanAffinity(VentilationNetwork& ventNetwork,
                                 const VertexProperties& nodeProps,
                                 OperationMode operationMode,
                                 double targetFlowM3s,
@@ -119,11 +112,7 @@ bool applyDuctCentralTargetFlow(VentilationNetwork& ventNetwork,
                                 const VertexProperties& nodeProps,
                                 OperationMode operationMode,
                                 double targetFlowM3s,
-                                double ratioTol,
-                                double fixedFlowTolM3s,
-                                bool* fanPresent = nullptr,
-                                FanSpeedUpdate update = FanSpeedUpdate::Direct,
-                                HeatingFanSpeedSearch* search = nullptr);
+                                const DuctCentralFlowWrite& write);
 
 // Reduced heat/speed solve. Local to a single inner solve.
 struct HeatSpeedTrial {
