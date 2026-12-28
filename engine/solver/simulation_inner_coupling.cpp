@@ -6,6 +6,7 @@
 #include "hrv/hrv_controller.h"
 
 #include "aircon/aircon_airflow.h"
+#include "aircon/hvac_options.h"
 #include "aircon/heating_constraint.h"
 #include "core/humidity/humidity_coupling.h"
 #include "core/humidity/humidity_solver.h"
@@ -139,7 +140,7 @@ struct FanRetryPolicy {
     explicit FanRetryPolicy(const InnerCouplingContext& ctx)
         : tryHeatSpeed(ctx.constants.pressureCalc && ctx.constants.temperatureCalc &&
                        aircon::airflow::HeatSpeedTrial::shouldTry(ctx.holdFanSpeed)),
-          coupledFan(tryHeatSpeed && aircon::airflow::HeatSpeedTrial::coupledFanEnabled()) {}
+          coupledFan(tryHeatSpeed && aircon::DuctOptions{}.coupleFan) {}
 
     bool tryHeatSpeed;
     bool coupledFan;
@@ -619,7 +620,7 @@ void initializeNewtonTrial(InnerCouplingContext& ctx, detail::InnerCouplingState
     if (enabled && hasActiveDuct(ctx.thermal)) {
         // Respect an active fixed-speed boundary search. Otherwise the
         // same bounded fan-load row can participate in both PT and PTX.
-        if (aircon::airflow::ductNewtonEnabled()) {
+        if (aircon::DuctOptions{}.useNewton) {
             const bool speedOwned = ctx.holdFanSpeed || (ctx.fanSearch && ctx.fanSearch->ownsSpeed());
             state.solveDuct = !speedOwned && (!mode.moist() || ctx.constants.moistEnthalpyEnabled);
         } else if (!mode.moist()) {

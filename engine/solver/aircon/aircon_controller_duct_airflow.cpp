@@ -1,6 +1,7 @@
 #include "aircon/aircon_controller.h"
 #include "aircon/aircon_capacity.h"
 #include "aircon/aircon_airflow.h"
+#include "aircon/hvac_options.h"
 #include "aircon/aircon_latent.h"
 #include "aircon/aircon_humidity_control.h"
 #include "aircon/aircon_network_utils.h"
@@ -95,13 +96,13 @@ bool AirconController::checkAndAdjustDuctCentralAirflow(ThermalNetwork& thermalN
                                          aircon::airflow::kFanRatioTol});
 
         // ファン枝があれば速度比だけを載せ、固定風量は触らない。無いときだけ vol を書く。
-        // 既定では実風量が目標に近ければ更新を省く。βの設定温度制御では曲線も照合する。
+        // 設定温度制御の風量補正では、実風量が目標に近くても曲線を照合する。
         bool fanPresent = false;
         bool edgeUpdated = false;
         auto* heatingSearch = nodeProps.current_mode == AirconRequestedMode::Heating &&
             nodeProps.aircon_control_state != AirconControlState::CapacityLimited ? search : nullptr;
         const bool searchWasActive = heatingSearch && heatingSearch->ownsSpeed();
-        const bool checkCurve = aircon::airflow::refineDuctFan() &&
+        const bool checkCurve = aircon::DuctOptions{}.refineFan &&
             targetFlow > 0.0 && nodeProps.aircon_control_state == AirconControlState::SetpointControlled &&
             !heatBasis.unmetBoost && !timestep_.capacityFlowBoost.count(airconKey);
         const bool flowMatched = std::abs(currentFlow - targetFlow) <= aircon::airflow::kAbsFlowMatchM3s;

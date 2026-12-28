@@ -2,6 +2,7 @@
 #include "aircon/heating_constraint.h"
 #include "aircon/aircon_latent.h"
 #include "aircon/aircon_airflow.h"
+#include "aircon/hvac_options.h"
 #include "aircon/aircon_network_utils.h"
 #include "core/dry_coupling.h"
 #include "core/dry_assembly.h"
@@ -373,8 +374,9 @@ struct CoupledSystem {
         if (outlets.size() != 1 || !idleAircon.empty()) return false;
         const auto& ac = tg[vertexAtRow[outlets.front()]];
         const bool heating = ac.current_mode == AirconRequestedMode::Heating;
-        const bool capacityEnabled = heating ? aircon::airflow::ductHeatingLimitEnabled()
-                                             : humidity && aircon::airflow::ductCoolingLimitEnabled();
+        if (!heating && ac.current_mode != AirconRequestedMode::Cooling) return false;
+        const auto mode = operationModeFromRequested(ac.current_mode);
+        const bool capacityEnabled = aircon::DuctOptions{}.capacityLimit(mode, humidity);
         if (refresh && (!capacityEnabled ||
             ac.aircon_control_state != AirconControlState::CapacityLimited)) return false;
         // applyPreset can start the unit after updateForTimestep has set Off.
@@ -382,10 +384,8 @@ struct CoupledSystem {
         if (!aircon::airflow::remoteDuctTemperatureControl(ac) ||
             (!refresh && !starting && ac.aircon_control_state != AirconControlState::SetpointControlled) ||
             (!refresh && !aircon::airflow::atRequestedSetpoint(ac))) return false;
-        if (!heating && ac.current_mode != AirconRequestedMode::Cooling) return false;
         const auto* spec = ac.getAirconSpec();
         if (!spec) return false;
-        const auto mode = operationModeFromRequested(ac.current_mode);
         const auto ratings = aircon::capacity::ductRatings(*spec, modeKey(mode));
         const auto& [rated, minimum, maximum] = ratings;
         const double design = aircon::airflow::designFlowM3s(ac, mode).value_or(0.);

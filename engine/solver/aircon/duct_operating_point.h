@@ -2,6 +2,7 @@
 
 #include "core/coupling_options.h"
 #include "aircon/aircon_airflow.h"
+#include "aircon/hvac_options.h"
 #include "aircon/aircon_capacity.h"
 #include "types/aircon_control_state.h"
 
@@ -43,7 +44,7 @@ public:
     }
 
     static bool enabled(bool moist) {
-        return coupling_options::minimumSpeed(moist) && ductCoolingLimitEnabled();
+        return coupling_options::minimumSpeed(moist) && DuctOptions{}.coolingLimit;
     }
 
     // The caller has checked the global minimum-speed switch and the
@@ -53,7 +54,7 @@ public:
         if (!isDuctCentralModel(ac)) return false;
         if (ac.current_mode == AirconRequestedMode::Cooling) return true;
         if (ac.current_mode != AirconRequestedMode::Heating) return false;
-        return coupling_options::heatingRestart() && ductHeatingLimitEnabled();
+        return coupling_options::heatingRestart() && DuctOptions{}.heatingLimit;
     }
 
     bool ownsSpeed() const { return search_ == Search::Active; }

@@ -13,10 +13,6 @@
 #include <optional>
 #include <vector>
 
-bool aircon::airflow::refineDuctFan() {
-    return DuctOptions{}.refine();
-}
-
 namespace {
 
 double fanTrialTolerance(double request) {
@@ -132,20 +128,6 @@ void ensureFanRatedCurve(EdgeProperties& edge) {
 
 } // namespace
 
-bool ductNewtonEnabled() {
-    return DuctOptions{}.useNewton();
-}
-
-bool ductCoolingLimitEnabled() {
-    const DuctOptions options;
-    return options.limit(options.cooling);
-}
-
-bool ductHeatingLimitEnabled() {
-    const DuctOptions options;
-    return options.limit(options.heating);
-}
-
 void applyFanAffinity(EdgeProperties& edge, double speedRatio) {
     const auto point = ventilation::flow_curve::FanPoints::atSpeed(edge, speedRatio);
     edge.q_max = point.q_max;
@@ -189,7 +171,7 @@ bool updateDuctCentralFanAffinity(VentilationNetwork& ventNetwork,
     // The outer correction compares the solved fan curve with the load command.
     // The beta trial uses a relative tolerance at low load; the caller
     // may require a stricter final curve match.
-    const bool refine = update == FanSpeedUpdate::Damped && refineDuctFan() &&
+    const bool refine = update == FanSpeedUpdate::Damped && DuctOptions{}.refineFan &&
         vDsgn && fans.size() == 1 && lambda > 0.0;
     if (refine) {
         ratioTol = std::min(ratioTol, fanTrialTolerance(lambda));
@@ -354,10 +336,6 @@ std::string oppositeModeOutletAircon(const ThermalNetwork& thermal,
     return {};
 }
 
-bool HeatSpeedTrial::coupledFanEnabled() {
-    return DuctOptions{}.coupled();
-}
-
 namespace {
 const VertexProperties* singleSpeedTrialUnit(const Graph& thermal) {
     const VertexProperties* unit = nullptr;
@@ -404,7 +382,9 @@ bool HeatSpeedTrial::correct(VentilationNetwork& ventilation, const Graph& therm
                              HeatingFanSpeedSearch* search) {
     // Eliminate pressure and temperature at the current speed, then solve
     // s - clamp(Qreq(s)/Qrtd, floor, 1) = 0. Never accept a trial here.
-    if (passes >= (refineDuctFan() ? 3 : 2) || (search && search->ownsSpeed())) return false;
+    const DuctOptions options;
+    const bool refine = options.refineFan;
+    if (passes >= (refine ? 3 : 2) || (search && search->ownsSpeed())) return false;
     const auto* unit = singleSpeedTrialUnit(thermal);
     if (!unit) return false;
     const auto& n = *unit;
@@ -429,8 +409,7 @@ bool HeatSpeedTrial::correct(VentilationNetwork& ventilation, const Graph& therm
     if (!aligned && !allowOppositeFloor(startup, passes, floor, speed)) return false;
     const double request = *target / *design;
     if (!(speed <= 1 && request > 0)) return false;
-    const bool refine = refineDuctFan();
-    if (aligned && coupledFanEnabled()) {
+    if (aligned && options.coupleFan) {
         const double tol = fanTrialTolerance(request);
         // Large late reductions can undo a safety increase and start a
         // two-cycle near minimum output. Leave them to the outer search.
