@@ -2,7 +2,7 @@
 #include "aircon/heating_constraint.h"
 #include "aircon/aircon_latent.h"
 #include "aircon/aircon_airflow.h"
-#include "aircon/hvac_options.h"
+#include "core/coupled_duct.h"
 #include "aircon/aircon_network_utils.h"
 #include "core/dry_coupling.h"
 #include "core/coupled_balance.h"
@@ -262,29 +262,6 @@ struct CoupledSystem {
     std::vector<std::pair<int,double>> idleAircon;
     std::vector<double> x;
     int np = 0, nt = 0;
-    // Two additional unknowns, after p and T: load magnitude [W] and speed.
-    // Neither replaces the controlled room's heat balance or its setpoint row.
-    struct Duct {
-        Edge fan;
-        std::size_t branch;
-        double sign, rated, minimum, maximum;
-        bool capacityEnabled = false;
-        bool humidHeating = false;
-        bool limited = false;
-
-        bool useLimitStartup() const {
-            return capacityEnabled && (sign > 0. || limited);
-        }
-
-        AirconControlState duty(double load, double heat, double unmet) const {
-            return aircon::capacity::dutyState(load, aircon::onoff::kLoadDeadbandW, heat, maximum,
-                                               limited ? std::optional<double>(unmet) : std::nullopt);
-        }
-
-        double limitSpeed() const {
-            return aircon::airflow::projectRunningFan(maximum, minimum, rated).load / rated;
-        }
-    };
     std::optional<Duct> duct;
 
     PressureRows pressureRows() const { return {vg,plan,np,nt,duct ? &duct->fan : nullptr}; }
@@ -300,46 +277,14 @@ struct CoupledSystem {
 
     bool bindDuct(bool refresh, bool humidity) {
         if (outlets.size() != 1 || !idleAircon.empty()) return false;
-        const auto& ac = tg[vertexAtRow[outlets.front()]];
-        const bool heating = ac.current_mode == AirconRequestedMode::Heating;
-        if (!heating && ac.current_mode != AirconRequestedMode::Cooling) return false;
-        const auto mode = operationModeFromRequested(ac.current_mode);
-        const bool capacityEnabled = aircon::DuctOptions{}.capacityLimit(mode, humidity);
-        if (refresh && (!capacityEnabled ||
-            ac.aircon_control_state != AirconControlState::CapacityLimited)) return false;
-        // applyPreset can start the unit after updateForTimestep has set Off.
-        const bool starting = capacityEnabled && ac.on && ac.aircon_control_state == AirconControlState::Off;
-        if (!aircon::airflow::remoteDuctTemperatureControl(ac) ||
-            (!refresh && !starting && ac.aircon_control_state != AirconControlState::SetpointControlled) ||
-            (!refresh && !aircon::airflow::atRequestedSetpoint(ac))) return false;
-        const auto* spec = ac.getAirconSpec();
-        if (!spec) return false;
-        const auto ratings = aircon::capacity::ductRatings(*spec, modeKey(mode));
-        const auto& [rated, minimum, maximum] = ratings;
-        const double design = aircon::airflow::designFlowM3s(ac, mode).value_or(0.);
-        if (!ratings.validRange() || !(maximum > 0 && design > 0) ||
-            !std::isfinite(rated + maximum + design)) return false;
-        // Remote setpoint only. Direct connections use a different load definition.
         const int coil = outlets.front();
-        const Vertex unit = vertexAtRow[coil], room = vertexAtRow[full.colIndices[coil].front()];
-        if (tg.findEdge(unit, room) || tg.findEdge(room, unit)) return false;
-        const auto intake = aircon::airflow::ratedIntakeIndex(vg, ac);
-        if (!intake) return false;
-        const auto fan = vg.edges()[*intake];
-        const auto v = vg.target(fan);
-        if (ti[vg.source(fan)] < 0 || ti[v] != coil) return false;
-        const auto& supply = vg.outEdges(v);
-        if (supply.size() != 1 || vg[supply.front()].type == "fan" ||
-            vg[vg.target(supply.front())].key == ac.in_node) return false;
-        duct = Duct{fan, *intake, heating ? 1. : -1., rated, minimum, maximum};
-        duct->humidHeating = heating && humidity && capacityEnabled;
-        duct->capacityEnabled = capacityEnabled && maximum > aircon::onoff::kLoadDeadbandW;
-        if (refresh) {
-            // The control row has no wall columns, so reduction leaves it unchanged.
-            load[coil] = full.b[coil] = ac.current_requested_pre_temp;
-        }
+        duct = selectDuct(vg,tg,plan,coil,refresh,humidity);
+        if (!duct) return false;
+        // The control row has no wall columns, so reduction leaves it unchanged.
+        if (refresh) load[coil] = full.b[coil] = tg[vertexAtRow[coil]].current_requested_pre_temp;
         return true;
     }
+
     Mat conductance;
     Vec load;
     ThermalSolverLinearDirect::detail::LinearSystem& full;
@@ -677,16 +622,12 @@ struct CoupledSystem {
                (!cooling || core::humidity::applyReducedFleetSensitivity(*cooling,ctx,sensitivity,&massDerivative,densityOnly));
     }
 
-    double humidityAt(const Evaluation& ev, Vertex v) const {
-        return ev.humidity.empty() ? tg[v].current_x : ev.humidity[v];
-    }
-
     // The isolated row X=X_n only fixes a reference. With no inflow,
     // source or storage its forward outflow equation is m*X=0. Take
     // the same one-sided limit in the heat and water transport columns.
     double transportHumidity(const Evaluation& ev, Vertex v, double mass) const {
         if (mass==0. && water && water->network.humiditySolverContext().isolated(v)) return 0.;
-        return humidityAt(ev,v);
+        return ev.humidityAt(tg,v);
     }
 
     MoistHeatRows moistHeat() const { return {tg,plan,np,water.get()}; }
@@ -1023,38 +964,6 @@ struct CoupledSystem {
         return eliminateWalls(net,result);
     }
 
-    struct BranchState {
-        Vertex a, b;
-        double ta, tb;
-    };
-
-    using Duty = thermal_moist_air::TransportLinearization;
-
-    // Signed outlet-minus-inlet duty. PT eliminates supply X at frozen
-    // return X. With PTX the reduced water response already contains this
-    // derivative, so only the independent enthalpy partials are needed.
-    std::optional<Duty> coilDuty(const BranchState& state, Evaluation& out, double mass) const {
-        const auto& [a,b,ta,tb]=state;
-        const auto av=plan.thermalIndex[a], bv=plan.thermalIndex[b];
-        if (water) {
-            if (!(mass>0.)) return {};
-            return thermal_moist_air::linearizeTransport(ta,humidityAt(out,av),tb,humidityAt(out,bv),mass);
-        }
-        const double x=tg[av].current_x;
-        if (!duct->capacityEnabled || duct->sign>0.) {
-            const double cp=duct->humidHeating ? thermal_moist_air::moistAirCp(x) : archenv::SPECIFIC_HEAT_AIR;
-            return thermal_moist_air::linearizeFixedCp(ta,tb,mass,cp);
-        }
-        const auto& ac=tg[bv];
-        const auto trial=core::humidity::evaluateCoolingCapacityTrial(ac,ta,tb,x,mass,duct->limited);
-        if (!trial) return {};
-        out.coolingLoads=trial->loads;
-        out.coolingFeasible=ta>tb && (!aircon::latent::usesPhysicalCoil(ac) ||
-            trial->loads.coilTemp>=ac.min_coil_temperature);
-        return Duty{-aircon::latent::totalHeatCapacity(trial->loads),
-                    -trial->heat.dMass,-trial->heat.dInT,-trial->heat.dOutT,0.,0.};
-    }
-
     // Keep the summation order of each physical row. Heat transport adds
     // humidity before flow, equipment adds it after the fixed-mass terms.
     void addTransportHumidity(Evaluation& out, int row, std::size_t k, const Duty& heat,
@@ -1084,7 +993,7 @@ struct CoupledSystem {
             return;
         }
         const auto heat=duct->limited ? total : thermal_moist_air::linearizeSensible(
-            ta,humidityAt(out,plan.thermalIndex[a]),tb,humidityAt(out,plan.thermalIndex[b]),f.mass);
+            ta,out.humidityAt(tg,plan.thermalIndex[a]),tb,out.humidityAt(tg,plan.thermalIndex[b]),f.mass);
         out.residual[q]=y[q]+factor*heat.residualW;
         addFlowColumns(out.jac,q,duct->branch,factor*heat.dMass,out,dx);
         out.jac(q,np+ti[a])+=factor*heat.dSourceT;
@@ -1092,21 +1001,11 @@ struct CoupledSystem {
         addTransportHumidity(out,q,duct->branch,heat,factor,dx);
     }
 
-    // Projection of the command onto the fan speed range. Both the dry and
-    // water-eliminated trials use the same bounded sensible-load law.
-    void applyDuctSpeedRow(const Vec& y, Evaluation& out) const {
-        const int q=np+nt, s=q+1;
-        const auto fan = aircon::airflow::projectRunningFan(y[q], duct->minimum, duct->rated);
-        out.residual[s]=duct->rated*y[s]-fan.load;
-        out.jac(s,s)=duct->rated;
-        out.jac(s,q)=-fan.slope;
-    }
-
     // Pressure, heat, moisture and equipment rows share dm/d(P,T,X,speed).
     // Only the fixed-mass temperature terms belong in the frozen heat matrix.
     auto branchHeat(const Evaluation& ev, Vertex a, Vertex b, double ta, double tb, double mass) const {
         const double xa=moist.enabled ? transportHumidity(ev,plan.thermalIndex[a],mass) : 0.;
-        const double xb=moist.enabled ? humidityAt(ev,plan.thermalIndex[b]) : 0.;
+        const double xb=moist.enabled ? ev.humidityAt(tg,plan.thermalIndex[b]) : 0.;
         return thermal_moist_air::linearizeTransport(ta,xa,tb,xb,mass,moist.enabled);
     }
 
@@ -1244,7 +1143,7 @@ struct CoupledSystem {
     bool addCoilConstraint(const BranchState& state, const Vec& y, Evaluation& out,
                            const Mat* sensitivity) const {
         const auto& f=out.flows[duct->branch];
-        const auto heat=coilDuty(state,out,f.mass);
+        const auto heat=duct->coilDuty(state,out,f.mass,plan,tg,water != nullptr);
         if (!heat || !std::isfinite(heat->residualW)) return false;
         out.coilHeat=duct->sign*heat->residualW;
         assembleDuty(state,y,out,*heat,sensitivity);
@@ -1253,7 +1152,7 @@ struct CoupledSystem {
 
     bool evaluateDuctFan(const Vec& y, Evaluation& out, const Mat* sensitivity) const {
         if (!duct) return true;
-        applyDuctSpeedRow(y,out);
+        duct->applyDuctSpeedRow(np+nt,y,out);
         const auto [a,b]=plan.ventilationLinks[duct->branch];
         const auto rows = pressureRows();
         return addCoilConstraint({a,b,rows.ventilationTemperature(y,a),rows.ventilationTemperature(y,b)},
@@ -1591,8 +1490,8 @@ struct TrialCandidate {
         const bool duct = aircon::airflow::isDuctCentralModel(ac);
         if (inlet<0 || (duct && !flow.oneWay()))
             return reject("duct_transport");
-        const double xi = model.humidityAt(ev,model.vertexAtRow[inlet]);
-        const double xo = model.humidityAt(ev,model.vertexAtRow[i]);
+        const double xi = ev.humidityAt(model.tg,model.vertexAtRow[inlet]);
+        const double xo = ev.humidityAt(model.tg,model.vertexAtRow[i]);
         std::optional<double> checkedSupplyX;
         if (ac.current_mode==AirconRequestedMode::Cooling) {
             const auto it=std::find_if(model.reducedCooling.begin(),model.reducedCooling.end(),

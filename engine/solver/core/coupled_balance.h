@@ -30,6 +30,10 @@ struct Evaluation {
     std::vector<double> humidity; // local, never committed during line search
     std::vector<bool> wetRecovery; // phase set local to this candidate
     std::vector<aircon::latent::LatentProcessResult> reducedCoolingLoads;
+    double humidityAt(const Graph& tg, Vertex v) const {
+        return humidity.empty() ? tg[v].current_x : humidity[v];
+    }
+
     double norm() const { return std::max(mass / massTol, heat / heatTol); }
     bool converged(bool direct, const SimulationConstants& constants) const {
         return norm() <= 1. && (!direct ||
