@@ -55,8 +55,7 @@ public:
         if (negativeResidualSpeed_ && *negativeResidualSpeed_ <= *rejectedSpeed_)
             negativeResidualSpeed_.reset();
         const double upper = negativeResidualSpeed_.value_or(1.0);
-        return upper - *rejectedSpeed_ <= speedTolerance_
-            ? upper : (*rejectedSpeed_ + upper) / 2;
+        return aboveRejectedSpeed(*rejectedSpeed_, upper);
     }
 
     // A missing proposal leaves ordinary control in charge. Returning the
@@ -85,30 +84,8 @@ public:
             resetConflictTracking();
             return active_ ? std::optional<double>{speed} : std::nullopt;
         }
-        if (!active_) {
-            const int direction = residual > 0 ? 1 : -1;
-            const bool conflict = predictorIncreased_ && direction < 0;
-            conflicts_ = conflict ? conflicts_ + 1 : 0;
-            // A midpoint followed by the load command can produce a predictor
-            // conflict every other pass, always with a negative residual.
-            if (direction > 0 || !minimumProcess || (lastRequest_ &&
-                std::abs(*lastRequest_ - requested) > speedTolerance_)) {
-                alternatingConflicts_ = 0;
-            } else if (conflict) {
-                alternatingConflicts_ = previousConflict_ ? 1 : alternatingConflicts_ + 1;
-            } else if (!previousConflict_) {
-                alternatingConflicts_ = 0;
-            }
-            previousConflict_ = conflict;
-            lastRequest_ = requested;
-            if (previousDirection_ && previousDirection_ != direction) ++reversals_;
-            previousDirection_ = direction;
-            constexpr int repeatedConflicts = 6;
-            constexpr int repeatedReversals = 4;
-            if (conflicts_ < repeatedConflicts && alternatingConflicts_ < repeatedConflicts &&
-                reversals_ < repeatedReversals) return std::nullopt;
-            active_ = true;
-        }
+        if (!active_) active_ = needsBracket(residual, requested);
+        if (!active_) return std::nullopt;
 
         // With only one sign, evaluate the command implied by the load.
         // Once both signs are available, stay inside the bracket.
@@ -116,11 +93,8 @@ public:
         else negativeResidualSpeed_ = speed;
         if (rejectedSpeed_) {
             const double lower = std::max(*rejectedSpeed_, positiveResidualSpeed_.value_or(0.0));
-            if (negativeResidualSpeed_ && *negativeResidualSpeed_ > lower) {
-                // Within tolerance of the infeasible range, keep a solved speed.
-                return *negativeResidualSpeed_ - lower <= speedTolerance_
-                    ? *negativeResidualSpeed_ : (lower + *negativeResidualSpeed_) / 2;
-            }
+            if (negativeResidualSpeed_ && *negativeResidualSpeed_ > lower)
+                return aboveRejectedSpeed(lower, *negativeResidualSpeed_);
             if (requested <= *rejectedSpeed_) return (*rejectedSpeed_ + 1.0) / 2;
         }
         if (!positiveResidualSpeed_ || !negativeResidualSpeed_) return requested;
@@ -133,6 +107,35 @@ public:
     }
 
 private:
+    // Near the infeasible range retain the upper speed, not the midpoint.
+    static double aboveRejectedSpeed(double lower, double upper) {
+        return upper - lower <= speedTolerance_ ? upper : (lower + upper) / 2;
+    }
+
+    bool needsBracket(double residual, double requested) {
+        const int direction = residual > 0 ? 1 : -1;
+        const bool conflict = predictorIncreased_ && direction < 0;
+        conflicts_ = conflict ? conflicts_ + 1 : 0;
+        // A midpoint followed by the load command can produce a predictor
+        // conflict every other pass, always with a negative residual.
+        if (direction > 0 || !minimumProcess_ || (lastRequest_ &&
+            std::abs(*lastRequest_ - requested) > speedTolerance_)) {
+            alternatingConflicts_ = 0;
+        } else if (conflict) {
+            alternatingConflicts_ = previousConflict_ ? 1 : alternatingConflicts_ + 1;
+        } else if (!previousConflict_) {
+            alternatingConflicts_ = 0;
+        }
+        previousConflict_ = conflict;
+        lastRequest_ = requested;
+        if (previousDirection_ && previousDirection_ != direction) ++reversals_;
+        previousDirection_ = direction;
+        constexpr int repeatedConflicts = 6;
+        constexpr int repeatedReversals = 4;
+        return conflicts_ >= repeatedConflicts || alternatingConflicts_ >= repeatedConflicts ||
+               reversals_ >= repeatedReversals;
+    }
+
     void resetConflictTracking() {
         previousDirection_ = 0;
         reversals_ = 0;

@@ -204,7 +204,13 @@ private:
         std::string& activeKey;
         std::ostream& logs;
         std::vector<AirconStateProposal>* proposals;
+
+        bool defer(const std::string& key, bool humidity) const {
+            return !activeKey.empty() && (humidity || key != activeKey);
+        }
     };
+
+    bool advanceFleet(const CapacityPass& pass, const std::vector<CapacityCandidate>& candidates);
 
     CapacityUnitOutcome advanceCapacityLimitSearch(
         const CapacityPass& pass, const CapacityCandidate& candidate,

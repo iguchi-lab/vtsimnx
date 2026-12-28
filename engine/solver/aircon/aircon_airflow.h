@@ -15,6 +15,8 @@ class ThermalNetwork;
 
 namespace aircon::airflow {
 
+bool connectedAirconFan(const Graph& graph, Edge e, const std::string& key);
+
 // Running fan only. OFF and circulation-only flow are separate states.
 // The slope is the generalized derivative used by the Newton speed row.
 struct FanProjection {

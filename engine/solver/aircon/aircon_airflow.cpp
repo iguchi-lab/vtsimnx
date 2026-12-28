@@ -115,12 +115,12 @@ bool updateDuctCentralCircuitFixedFlows(VentilationNetwork& ventNetwork,
     return updated;
 }
 
-namespace {
-
 bool connectedAirconFan(const Graph& graph, Edge e, const std::string& key) {
     return graph[e].type == "fan" && graph[e].subtype == "aircon" &&
            (graph[graph.source(e)].key == key || graph[graph.target(e)].key == key);
 }
+
+namespace {
 
 bool needsFanUpdate(const EdgeProperties& edge, double lambda, double ratioTol, FanSpeedUpdate update) {
     const auto desired = ventilation::flow_curve::FanPoints::atSpeed(edge, lambda);

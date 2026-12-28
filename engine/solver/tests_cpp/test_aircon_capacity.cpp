@@ -40,8 +40,8 @@ static void checkCapacityExpansion(OperationMode mode, bool retry) {
     if (retry) brackets[node.key] = {set, set, true, true, -1., 2., true};
     std::ostringstream log;
     bool adjusted = false;
-    aircon::capacity::applyExceededCapacityAdjustment(node.key, node, mode, heating ? 10. : 40.,
-        .1, 500., 900., brackets, log, adjusted);
+    adjusted = aircon::capacity::CapacityAdjustment{
+        node.key, node, mode, heating ? 10. : 40., .1, 500., 900., brackets, log}.exceeded();
     const auto& b = brackets.at(node.key);
     expectTrue(adjusted && b.tLow == (heating ? 0. : set) && b.tHigh == (heating ? set : 50.) &&
                node.current_pre_temp == (heating ? 20. : 30.), "expand away from excess in 10, 20, 40 K steps");
@@ -92,6 +92,14 @@ int main() {
     for (int verbosity : {0, 1, 2}) checkFleetLoads(verbosity);
     checkRatingFallback();
     for (auto mode : {OperationMode::Heating, OperationMode::Cooling}) {
+        const double outlet = mode == OperationMode::Heating ? 25. : 15.;
+        using aircon::capacity::sensibleCapacityW;
+        const double watts = sensibleCapacityW(mode, 20., outlet, .2);
+        expectTrue(watts > 0. && sensibleCapacityW(mode, outlet, 20., .2) == 0.,
+                   "sensible duty respects the requested direction");
+        expectTrue(sensibleCapacityW(mode, 20., outlet, 0.) == 0. &&
+                   sensibleCapacityW(mode, 20., outlet, -0.2) == 0.,
+                   "a nonpositive process flow cannot deliver sensible duty");
         checkCapacityExpansion(mode, false);
         checkCapacityExpansion(mode, true);
     }
@@ -310,17 +318,8 @@ int main() {
         bool adjustmentMade = false;
         std::ostringstream oss;
         // inlet≈setpoint にして公式補正を nullopt にし、bracket 経路へ
-        aircon::capacity::applyExceededCapacityAdjustment(
-            "AC1",
-            node,
-            OperationMode::Cooling,
-            /*indoorTemp=*/24.0,
-            /*airFlowRate=*/0.1,
-            /*maxHeatCapacity=*/500.0,
-            /*currentTotal=*/500.4,
-            brackets,
-            oss,
-            adjustmentMade);
+        adjustmentMade = aircon::capacity::CapacityAdjustment{
+            "AC1", node, OperationMode::Cooling, 24.0, 0.1, 500.0, 500.4, brackets, oss}.exceeded();
 
         expectNear(node.current_pre_temp, 24.0, 1e-12,
                    "capacityConverged must keep current effective setpoint");
@@ -352,10 +351,8 @@ int main() {
         brackets[node.key] = {24.0, 34.0, false};
         bool adjusted = false;
         std::ostringstream oss;
-        aircon::capacity::applyExceededCapacityAdjustment(
-            node.key, node, OperationMode::Cooling, 24.0, 0.1,
-            aircon::capacity::boundedSearchTargetW(500.0),
-            500.4, brackets, oss, adjusted);
+        adjusted = aircon::capacity::CapacityAdjustment{
+            node.key, node, OperationMode::Cooling, 24.0, 0.1, aircon::capacity::boundedSearchTargetW(500.0), 500.4, brackets, oss}.exceeded();
         expectTrue(adjusted, "sub-watt excess must trigger another thermal solve");
         expectTrue(node.current_pre_temp > 24.0, "cooling excess relaxes setpoint");
     }
@@ -374,17 +371,8 @@ int main() {
         brackets["AC2"] = aircon::capacity::CapacityBracket{24.0, 34.0, false};
         bool adjustmentMade = false;
         std::ostringstream oss;
-        aircon::capacity::applyExceededCapacityAdjustment(
-            "AC2",
-            node,
-            OperationMode::Cooling,
-            /*indoorTemp=*/24.0,
-            /*airFlowRate=*/0.1,
-            /*maxHeatCapacity=*/500.0,
-            /*currentTotal=*/820.0,  // 明らかに超過 → 中点へ
-            brackets,
-            oss,
-            adjustmentMade);
+        adjustmentMade = aircon::capacity::CapacityAdjustment{
+            "AC2", node, OperationMode::Cooling, 24.0, 0.1, 500.0, 820.0, brackets, oss}.exceeded();
 
         expectTrue(adjustmentMade, "over capacity far from max must request recompute");
         expectNear(node.current_pre_temp, 29.0, 1e-9,
@@ -413,9 +401,8 @@ int main() {
 
         bool adjustmentMade = false;
         std::ostringstream oss1;
-        aircon::capacity::applyExceededCapacityAdjustment(
-            "AC3", node, OperationMode::Cooling, 24.0, 0.1, 500.0,
-            /*currentTotal=*/900.0, brackets, oss1, adjustmentMade);
+        adjustmentMade = aircon::capacity::CapacityAdjustment{
+            "AC3", node, OperationMode::Cooling, 24.0, 0.1, 500.0, 900.0, brackets, oss1}.exceeded();
 
         expectTrue(adjustmentMade, "bracket-width converge should request final verification");
         expectTrue(brackets.find("AC3") != brackets.end(), "bracket kept until final verification");
@@ -426,9 +413,8 @@ int main() {
         // 最終検証: 能力誤差はまだ大きいが、pending 消化で終了（拡張不能なら打ち切り）
         adjustmentMade = false;
         std::ostringstream oss2;
-        aircon::capacity::applyExceededCapacityAdjustment(
-            "AC3", node, OperationMode::Cooling, 24.0, 0.1, 500.0,
-            /*currentTotal=*/900.0, brackets, oss2, adjustmentMade);
+        adjustmentMade = aircon::capacity::CapacityAdjustment{
+            "AC3", node, OperationMode::Cooling, 24.0, 0.1, 500.0, 900.0, brackets, oss2}.exceeded();
 
         // inlet≈setpoint だと推定能力0なので拡張は「可行」と判定されうるが、
         // いずれにせよ最終検証後に無限ループへ入らないこと
@@ -443,9 +429,8 @@ int main() {
             brackets["AC3"].finalVerificationPending = false;
             adjustmentMade = false;
             std::ostringstream oss3;
-            aircon::capacity::applyExceededCapacityAdjustment(
-                "AC3", node, OperationMode::Cooling, 24.0, 0.1, 500.0, 900.0,
-                brackets, oss3, adjustmentMade);
+            adjustmentMade = aircon::capacity::CapacityAdjustment{
+                "AC3", node, OperationMode::Cooling, 24.0, 0.1, 500.0, 900.0, brackets, oss3}.exceeded();
             expectTrue(brackets["AC3"].finalVerificationPending, "re-arm pending on width converge");
             adjustmentMade = false;
             // 天井まで拡張済みに見せるため tHigh を天井に固定して拡張失敗→未解決例外
@@ -456,9 +441,8 @@ int main() {
             bool threw = false;
             try {
                 std::ostringstream oss4;
-                aircon::capacity::applyExceededCapacityAdjustment(
-                    "AC3", node, OperationMode::Cooling, 24.0, 0.1, 500.0, 900.0,
-                    brackets, oss4, adjustmentMade);
+                adjustmentMade = aircon::capacity::CapacityAdjustment{
+                    "AC3", node, OperationMode::Cooling, 24.0, 0.1, 500.0, 900.0, brackets, oss4}.exceeded();
             } catch (const simulation::Error& e) {
                 threw = true;
                 expectTrue(e.code() == simulation::ErrorCode::CapacityConstraintUnresolved,
@@ -484,9 +468,8 @@ int main() {
         brackets["AC4"] = aircon::capacity::CapacityBracket{24.0, 28.0, true};
         bool adjustmentMade = false;
         std::ostringstream oss;
-        aircon::capacity::applyExceededCapacityAdjustment(
-            "AC4", node, OperationMode::Cooling, 24.0, 0.1, 500.0,
-            /*currentTotal=*/499.0, brackets, oss, adjustmentMade);
+        adjustmentMade = aircon::capacity::CapacityAdjustment{
+            "AC4", node, OperationMode::Cooling, 24.0, 0.1, 500.0, 499.0, brackets, oss}.exceeded();
         expectTrue(brackets.find("AC4") == brackets.end(), "final OK erases bracket");
         expectTrue(!adjustmentMade, "final OK should not request another recompute");
         expectNear(node.current_pre_temp, 28.0, 1e-12, "final OK keeps verified setpoint");
@@ -504,17 +487,8 @@ int main() {
         aircon::capacity::CapacityBracketMap brackets;
         bool adjustmentMade = false;
         std::ostringstream oss;
-        aircon::capacity::applyExceededCapacityAdjustment(
-            "AC_UNPHYS",
-            node,
-            OperationMode::Heating,
-            /*indoorTemp=*/18.84,
-            /*airFlowRate=*/0.05,
-            /*maxHeatCapacity=*/7734.0,
-            /*currentTotal=*/61198.1,
-            brackets,
-            oss,
-            adjustmentMade);
+        adjustmentMade = aircon::capacity::CapacityAdjustment{
+            "AC_UNPHYS", node, OperationMode::Heating, 18.84, 0.05, 7734.0, 61198.1, brackets, oss}.exceeded();
         expectTrue(adjustmentMade, "exceeded measured capacity must request recompute");
         expectTrue(node.current_pre_temp < 20.0, "capacity search lowers heating target");
         expectTrue(!brackets.empty(), "inlet approximation cannot bypass capacity search");
@@ -532,17 +506,8 @@ int main() {
         aircon::capacity::CapacityBracketMap brackets;
         bool adjustmentMade = false;
         std::ostringstream oss;
-        aircon::capacity::applyExceededCapacityAdjustment(
-            "AC_REAL",
-            node,
-            OperationMode::Heating,
-            /*indoorTemp=*/0.0,
-            /*airFlowRate=*/0.5,
-            /*maxHeatCapacity=*/5000.0,
-            /*currentTotal=*/12000.0,
-            brackets,
-            oss,
-            adjustmentMade);
+        adjustmentMade = aircon::capacity::CapacityAdjustment{
+            "AC_REAL", node, OperationMode::Heating, 0.0, 0.5, 5000.0, 12000.0, brackets, oss}.exceeded();
         expectTrue(adjustmentMade, "physical over-capacity still searches setpoint");
         expectTrue(node.current_pre_temp < 20.0,
                    "physical over-capacity lowers heating setpoint");

@@ -30,15 +30,6 @@
 #include <utility>
 
 namespace {
-// Positive duty only in the requested direction. Use the same inlet
-// sample for capacity, latent heat and the power model.
-double sensibleCapacityW(OperationMode mode, double inlet, double outlet, double equivalent) {
-    const double rise = isHeating(mode) ? outlet - inlet : inlet - outlet;
-    if (!(rise > 0.) || !(equivalent > std::numeric_limits<double>::epsilon())) return 0.;
-    const double value = archenv::DENSITY_DRY_AIR * archenv::SPECIFIC_HEAT_AIR * equivalent * rise;
-    return std::isfinite(value) ? value : 0.;
-}
-
 // 設定室から直接吸い込む個別空調（温度優先）で、室温が設定の不要側にあるか。
 // 最短停止時間があると OFF から起動できないので対象にしない。
 bool startsSatisfied(const ThermalNetwork& network, const VertexProperties& unit) {
@@ -184,7 +175,7 @@ double AirconController::calculateHeatCapacity(ThermalNetwork& thermalNetwork,
     }
 
     const auto flow = aircon::network_utils::processFlow(thermalNetwork, inNode, airconNode, &flowRates);
-    return sensibleCapacityW(parseOperationModeOrDefaultCooling(mode), inletTemp, outletTemp, flow.equivalent);
+    return aircon::capacity::sensibleCapacityW(parseOperationModeOrDefaultCooling(mode), inletTemp, outletTemp, flow.equivalent);
 }
 
 double AirconController::calculateSignedProcessedHeat(ThermalNetwork& thermalNetwork,
@@ -262,8 +253,8 @@ AirconController::RuntimeContext AirconController::prepareRuntimeContext(
                     context.validData.additionalSupplyXUpperBound, *outlet.supplyXUpperBound);
         }
     }
-    context.heatCapacity = sensibleCapacityW(context.operationMode, context.validData.indoorTemp,
-                                             context.validData.airconTemp, flow.equivalent);
+    context.heatCapacity = aircon::capacity::sensibleCapacityW(
+        context.operationMode, context.validData.indoorTemp, context.validData.airconTemp, flow.equivalent);
     return context;
 }
 
@@ -334,7 +325,7 @@ void AirconController::prepareAirflowForSolve(ThermalNetwork& thermalNetwork,
         if (coolingDesign && node.on && !timestep_.disableHumidityWarmStart &&
             warm_.humidityAirflowWarmRatio.count(key)) {
             auto& search = timestep_.humidityAirflowSearch[key];
-            if (!search.initialized && !search.seededFromPrevious) {
+            if (!search.started()) {
                 if (!airflowCandidateSnapshot_) {
                     captureAirflowCandidate(thermalNetwork, ventNetwork, key, 1.0);
                     airflowCandidateSnapshot_->initialWarmStart = true;
@@ -361,7 +352,7 @@ void AirconController::prepareAirflowForSolve(ThermalNetwork& thermalNetwork,
         const auto trial = timestep_.humidityAirflowSearch.find(key);
         const bool initialHumidityPoint = humidistat &&
             (trial == timestep_.humidityAirflowSearch.end() ||
-             (!trial->second.initialized && !trial->second.seededFromPrevious));
+             !trial->second.started());
         // Without a validated preceding point, use canonical full flow.
         // A warm start pairs its flow with the previous room temperature,
         // never the warmer reset requested setpoint that can imply heating.
@@ -375,7 +366,7 @@ void AirconController::prepareAirflowForSolve(ThermalNetwork& thermalNetwork,
             if (!flow) continue;
             target = *flow;
             if (coolingDesign && trial != timestep_.humidityAirflowSearch.end() &&
-                (trial->second.initialized || trial->second.seededFromPrevious))
+                trial->second.started())
                 target = trial->second.ratio * *coolingDesign;
         }
         aircon::airflow::applyDuctCentralTargetFlow(ventNetwork, node, mode, target,
@@ -421,6 +412,31 @@ void compareFanOnlyTrial(VertexProperties& unit, bool restart, double error, std
     step.duct_fan_only_m3s = flow.value_or(0.);
     message += " (duct-fan-only trial)";
 }
+
+// Decide whether the solved load is trustworthy before consulting the minimum duty.
+struct RequiredHeatPlan {
+    bool useRequiredHeat;
+    aircon::onoff::MinProcessPlan minimum;
+};
+
+RequiredHeatPlan requiredHeatPlan(ThermalNetwork& thermalNetwork, const VertexProperties& nodeProps,
+                                  double currentTemp, const aircon::onoff::OnOffPolicy& policy,
+                                  const FlowRateMap* flowRates) {
+    std::optional<double> processFlow;
+    if (policy.trustUsesProcessFlow && flowRates && !nodeProps.in_node.empty()) {
+        processFlow = aircon::network_utils::processFlow(
+            thermalNetwork, nodeProps.in_node, nodeProps.key, flowRates).volume;
+    }
+    const auto trust = aircon::onoff::buildRequiredHeatTrust(
+        currentTemp, nodeProps.current_pre_temp, nodeProps.current_requested_pre_temp,
+        policy.trustBandK, nodeProps.aircon_control_state == AirconControlState::CapacityLimited, processFlow);
+    const double load = nodeProps.required_heat_w;
+    if (!aircon::onoff::shouldUseRequiredHeat(nodeProps.on, load, trust)) return {false, {}};
+    const auto* spec = nodeProps.getAirconSpec();
+    const auto mode = aircon::onoff::minCapacityModeKey(nodeProps.current_mode, load);
+    return {true, aircon::onoff::planMinProcess(policy, nodeProps.current_mode, load,
+        spec ? spec->getMinProcess(mode) : std::nullopt, nodeProps.aircon_step.aircon_min_process_hold)};
+}
 } // namespace
 
 bool AirconController::controlAllAircons(ThermalNetwork& thermalNetwork,
@@ -446,8 +462,8 @@ bool AirconController::controlAllAircons(ThermalNetwork& thermalNetwork,
         const std::string& key;
         AirconControlResult result;
         aircon::onoff::OnOffPolicy policy;
-        aircon::onoff::MinProcessPlan minimumPlan;
-        bool useRequiredHeat, humidistat, overcool, minimum;
+        RequiredHeatPlan load;
+        bool humidistat, overcool, minimum;
     };
     std::vector<Decision> pending;
     if (batch) pending.reserve(keys.size());
@@ -459,7 +475,7 @@ bool AirconController::controlAllAircons(ThermalNetwork& thermalNetwork,
             unit.aircon_step.humidity_overcool_hold = d.overcool;
             unit.aircon_step.aircon_min_process_hold = d.minimum;
         } else {
-            finalizeOrdinaryMinProcess(unit, d.policy, d.minimumPlan, d.useRequiredHeat, d.result.on, false);
+            finalizeOrdinaryMinProcess(unit, d.policy, d.load.minimum, d.load.useRequiredHeat, d.result.on, false);
         }
         writeDomainLog(logFile, "空調", d.result.logMessage);
         applyOnOffControlResult(thermalNetwork, d.key, unit, d.result, humidityAbsTol,
@@ -486,29 +502,7 @@ bool AirconController::controlAllAircons(ThermalNetwork& thermalNetwork,
             aircon::network_utils::getControlledRoomTemperature(thermalNetwork, nodeProps);
         const double targetTemp = nodeProps.current_requested_pre_temp;
 
-        std::optional<double> processFlow;
-        if (policy.trustUsesProcessFlow && flowRates && !nodeProps.in_node.empty()) {
-            processFlow = aircon::network_utils::processFlow(
-                thermalNetwork, nodeProps.in_node, nodeProps.key, flowRates).volume;
-        }
-        const auto trust = aircon::onoff::buildRequiredHeatTrust(
-            currentTemp,
-            nodeProps.current_pre_temp,
-            nodeProps.current_requested_pre_temp,
-            policy.trustBandK,
-            nodeProps.aircon_control_state == AirconControlState::CapacityLimited,
-            processFlow);
-        const bool useRequiredHeat =
-            aircon::onoff::shouldUseRequiredHeat(nodeProps.on, nodeProps.required_heat_w, trust);
-
-        aircon::onoff::MinProcessPlan minPlan;
-        if (useRequiredHeat) {
-            const auto* spec = nodeProps.getAirconSpec();
-            const auto mode = aircon::onoff::minCapacityModeKey(nodeProps.current_mode, nodeProps.required_heat_w);
-            minPlan = aircon::onoff::planMinProcess(
-                policy, nodeProps.current_mode, nodeProps.required_heat_w,
-                spec ? spec->getMinProcess(mode) : std::nullopt, nodeProps.aircon_step.aircon_min_process_hold);
-        }
+        const auto load = requiredHeatPlan(thermalNetwork, nodeProps, currentTemp, policy, flowRates);
 
         AirconControlResult result{false, nodeProps.on, ""};
         const bool humidityEnabled = aircon::humidity_control::enabled(nodeProps);
@@ -518,7 +512,7 @@ bool AirconController::controlAllAircons(ThermalNetwork& thermalNetwork,
             result.logMessage = nodeProps.key + " エアコン: 制御間引き (状態維持)";
         } else {
             result = controlAircon(nodeProps, currentTemp, targetTemp, tolerance, logFile,
-                                   useRequiredHeat, nodeProps.required_heat_w,
+                                   load.useRequiredHeat, nodeProps.required_heat_w,
                                    aircon::onoff::kLoadDeadbandW, policy.restartBandFloorK);
             if (humidityEnabled) {
                 applyHumidistatOnOffOverride(thermalNetwork, airconKey, nodeProps, result,
@@ -542,7 +536,7 @@ bool AirconController::controlAllAircons(ThermalNetwork& thermalNetwork,
                     compareFanOnlyTrial(nodeProps, restart, currentTemp - targetTemp, result.logMessage);
             }
         }
-        Decision decision{vertex, airconKey, std::move(result), policy, minPlan, useRequiredHeat,
+        Decision decision{vertex, airconKey, std::move(result), policy, load,
                           humidityEnabled, overcool, minimum};
         if (batch) pending.push_back(std::move(decision));
         else apply(decision);
